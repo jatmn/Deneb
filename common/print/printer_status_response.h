@@ -20,6 +20,7 @@ typedef struct {
     float bed_temp_set;
     int nozzle_temp_missing;
     int bed_temp_missing;
+    int frame_light_pct;
     float pos_x;
     float pos_y;
     float pos_z;
@@ -121,9 +122,9 @@ int deneb_printer_status_response_format_um_feeder(char *out, size_t out_sz);
 int deneb_printer_status_response_format_um_material(const char *guid,
                                                      char *out,
                                                      size_t out_sz);
-int deneb_printer_status_response_format_um_led(char *out, size_t out_sz);
-int deneb_printer_status_response_format_um_led_brightness(char *out,
-                                                           size_t out_sz);
+int deneb_printer_status_response_format_um_led(int level, char *out, size_t out_sz);
+int deneb_printer_status_response_format_um_led_brightness(int level, char *out,
+                                                          size_t out_sz);
 int deneb_printer_status_response_format_um_led_hue(char *out,
                                                     size_t out_sz);
 int deneb_printer_status_response_format_um_led_saturation(char *out,

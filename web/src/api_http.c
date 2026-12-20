@@ -103,15 +103,30 @@ static const api_route_t routes[] = {
     {"GET",  "/api/v1/deneb/admin",                                api_admin_get,             1},
     {"POST", "/api/v1/deneb/admin/upload",                         api_upload_reserve_post,   1},
     {"GET",  "/api/v1/deneb/admin/storage",                        api_admin_storage_get,     1},
+    {"POST", "/api/v1/deneb/admin/files",                          api_admin_files,           1},
+    {"PUT",  "/api/v1/deneb/admin/files",                          api_admin_files,           1},
+#ifdef DENEB_WEB_USB
+    {"POST", "/api/v1/deneb/admin/usb",                            api_admin_usb,             1},
+    {"PUT",  "/api/v1/deneb/admin/usb",                            api_admin_usb,             1},
+#endif
+    {"POST", "/api/v1/deneb/admin/reprint",                        api_admin_reprint,         1},
+    {"PUT",  "/api/v1/deneb/admin/conflict",                       api_admin_conflict,        1},
 #ifdef DENEB_RELEASE_CHECK
     {"POST", "/api/v1/deneb/admin/release",                        api_admin_release_post,    1},
 #endif
     {"PUT",  "/api/v1/deneb/admin/ssh",                            api_admin_ssh_put,         1},
+#ifndef DENEB_RAM_PREVIEW
+    {"PUT",  "/api/v1/deneb/admin/touch-sound",                    api_admin_touch_sound_put, 1},
+#endif
     {"PUT",  "/api/v1/deneb/admin/password",                       api_admin_password_put,    1},
     {"PUT",  "/api/v1/deneb/admin/wifi",                           api_admin_wifi_put,        1},
     {"GET",  "/api/v1/deneb/admin/diagnostics",                    api_admin_diagnostics_get, 1},
     {"POST", "/api/v1/deneb/admin/format",                         api_admin_format_post,     1},
     {"PUT",  "/api/v1/deneb/admin/format",                         api_admin_format_put,      1},
+#ifdef DENEB_WEB_RESTART
+    {"POST", "/api/v1/deneb/admin/restart",                        api_admin_restart,         1},
+    {"PUT",  "/api/v1/deneb/admin/restart",                        api_admin_restart,         1},
+#endif
 #endif
     {"GET",  "/api/v1/deneb/events",                               api_deneb_events_get,      0},
     {"GET",  "/api/v1/deneb/version",                              api_deneb_version_get,     0},
@@ -239,7 +254,8 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
                 memcpy(ct_buf, val, ct_len);
                 ct_buf[ct_len] = '\0';
                 const char *bp = strstr(ct_buf, "boundary=");
-                if (bp) {
+                /* Header validation takes a bounded form, never a streamed upload. */
+                if (bp && strcmp(req->path, "/api/v1/printer/validate_header")) {
                     bp += 9;
                     if (*bp == '"') bp++;
                     const char *bend = strchr(bp, ';');
@@ -325,6 +341,34 @@ static int match_path(const char *pattern, const char *path)
     return 0;
 }
 
+#ifdef DENEB_IMAGE_ADMIN
+int api_http_reject_unconfigured(const http_request_t *req, http_response_t *resp)
+{
+    /* The absence of a password is not a choice of Open Access. */
+    if (api_auth_is_setup_complete())
+        return 0;
+    if (!strcmp(req->method, "POST")) {
+        if (strcmp(req->path, "/api/v1/print_job") &&
+            strcmp(req->path, "/api/v1/printer/heads/0/position"))
+            return 0;
+    } else if (!strcmp(req->method, "PUT")) {
+        if (!strcmp(req->path, "/api/v1/print_job/state")) {
+            char action[16];
+            if (!deneb_print_action_parse(req->body, action, sizeof(action)) &&
+                (deneb_print_action_is_stop(action) || deneb_print_action_is_abort(action)))
+                return 0;
+        } else if (strncmp(req->path, "/api/v1/printer/", sizeof("/api/v1/printer/") - 1))
+            return 0;
+    } else {
+        return 0;
+    }
+    deneb_remote_attempt(req->path, req->method, true);
+    resp->status_code = 403;
+    api_http_set_body_str(resp, "{\"message\":\"Complete Web setup first\",\"outcome\":\"rejected\"}");
+    return 1;
+}
+#endif
+
 void api_http_route(const http_request_t *req, http_response_t *resp)
 {
 #ifdef DENEB_RAM_PREVIEW
@@ -343,6 +387,10 @@ void api_http_route(const http_request_t *req, http_response_t *resp)
     for (const api_route_t *r = routes; r->method; r++) {
         if (strcmp(r->method, req->method) != 0) continue;
         if (match_path(r->pattern, req->path)) {
+#ifdef DENEB_IMAGE_ADMIN
+            if (r->requires_auth && api_http_reject_unconfigured(req, resp))
+                return;
+#endif
             /* Check auth if required */
             bool denied = r->requires_auth && !api_http_check_auth(req);
 #ifdef DENEB_IMAGE_ADMIN
@@ -393,6 +441,7 @@ int api_http_serialize_headers(const http_response_t *resp, char *buf, size_t ca
         case 404: status_text = "Not Found"; break;
         case 405: status_text = "Method Not Allowed"; break;
         case 409: status_text = "Conflict"; break;
+        case 429: status_text = "Too Many Requests"; break;
         case 500: status_text = "Internal Server Error"; break;
         case 501: status_text = "Not Implemented"; break;
         case 503: status_text = "Service Unavailable"; break;
@@ -424,6 +473,9 @@ int api_http_serialize_headers(const http_response_t *resp, char *buf, size_t ca
             resp->content_type[0] ? resp->content_type : "text/event-stream",
             challenge_prefix, resp->auth_challenge, challenge_end);
     } else {
+        char retry[32] = "";
+        if (resp->retry_after)
+            snprintf(retry, sizeof(retry), "Retry-After: %u\r\n", resp->retry_after);
         n = snprintf(buf, cap,
         "HTTP/1.1 %d %s\r\n"
         "Content-Type: %s\r\n"
@@ -431,7 +483,7 @@ int api_http_serialize_headers(const http_response_t *resp, char *buf, size_t ca
         "Connection: %s\r\n"
         "Cache-Control: no-store\r\n"
         "X-Content-Type-Options: nosniff\r\n"
-        "%s"
+        "%s%s"
         "%s%s%s"
         "\r\n",
         resp->status_code, status_text,
@@ -439,6 +491,7 @@ int api_http_serialize_headers(const http_response_t *resp, char *buf, size_t ca
         resp->body_len,
         resp->keep_alive ? "keep-alive" : "close",
         resp->catalog_read_only ? "X-Deneb-Material-Catalog: stock-only\r\n" : "",
+        retry,
         challenge_prefix, resp->auth_challenge, challenge_end);
     }
 

@@ -154,23 +154,67 @@ static void apply_badge_state(deneb_print_display_state_t state)
 
 #ifndef DENEB_STATUS_ONLY
 extern const screen_ops_t screen_error;
-void error_screen_show(const char *, const char *, const char *);
 
 static bool saw_status, lost_status, last_active, show_recovery;
 static uint32_t restored_at;
 static lv_obj_t *cloud_badge;
+static lv_obj_t *warning_btn, *warning_text;
 
-static const char *fault_help(const printer_state_t *s)
+static bool has_job_warning(const printer_state_t *s)
 {
-    if (!strcmp(s->error_category, "thermal"))
-        return "error.thermal";
-    if (!strcmp(s->error_category, "motion"))
-        return "error.motion";
-    if (!strcmp(s->error_category, "serial"))
-        return "error.serial";
-    if (!strcmp(s->error_category, "storage"))
-        return "error.storage";
-    return "error.other";
+    return s->connected && !s->has_error && s->job_warning[0] &&
+           backend_has_active_print_context() && !backend_has_abort_print_context();
+}
+
+/* Leave the active job in control. A fault or lost link takes the operator
+ * back to Status instead of leaving an obsolete report on screen. */
+static void refresh_warning(void)
+{
+    const printer_state_t *s = backend_get_state();
+    if (!has_job_warning(s)) {
+        screen_mgr_pop();
+        return;
+    }
+    set_label_text(warning_text, s->job_warning);
+}
+
+static lv_obj_t *create_warning(void)
+{
+    lv_obj_t *page = ui_create_screen(10, 12, true);
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    warning_text = lv_label_create(page);
+    lv_obj_set_width(warning_text, lv_pct(100));
+    lv_obj_set_style_text_color(warning_text, lv_color_hex(UI_COLOR_WARN), 0);
+    lv_obj_t *advice = lv_label_create(page);
+    lv_obj_set_width(advice, lv_pct(100));
+    lv_label_set_text(advice, locale_get("status.job_advice"));
+    return page;
+}
+
+static const screen_ops_t screen_job_warning = {
+    .name = "status.job_warning", .show_back = true, .create = create_warning,
+    .refresh = refresh_warning, .refresh_period_ms = 250
+};
+
+#ifdef BACKEND_COMM_STUB
+static lv_obj_t *warning_example(void)
+{
+    lv_obj_t *page = create_warning();
+    lv_label_set_text(warning_text, "T1 on line 12: outside the reviewed command set; "
+                                     "2 lines outside the reviewed command set");
+    return page;
+}
+
+const screen_ops_t screen_job_warning_example = {
+    .name = "status.job_warning", .show_back = true, .create = warning_example
+};
+#endif
+
+static void warning_cb(lv_event_t *e)
+{
+    (void)e;
+    if (has_job_warning(backend_get_state()))
+        screen_mgr_push(&screen_job_warning);
 }
 
 static void fault_details_cb(lv_event_t *e)
@@ -180,8 +224,6 @@ static void fault_details_cb(lv_event_t *e)
     if (!s->connected || !s->has_error || screen_mgr_depth() >= SCREEN_STACK_MAX)
         return;
     screen_mgr_push(&screen_error);
-    error_screen_show(s->error_key[0] ? s->error_key : locale_get("status.error"),
-                      s->error_detail, locale_get(fault_help(s)));
 }
 
 static void stop_btn_cb(lv_event_t *e)
@@ -370,6 +412,7 @@ static void update_status(void)
 #ifndef DENEB_STATUS_ONLY
         lost_status = saw_status;
         lv_obj_set_hidden(cloud_badge, true);
+        lv_obj_set_hidden(warning_btn, true);
         apply_badge_state(lost_status ? DENEB_PRINT_DISPLAY_STATE_ERROR :
                                         DENEB_PRINT_DISPLAY_STATE_PREPARING);
         set_label_text(state_label, locale_get(lost_status ? "status.lost" : "status.wait"));
@@ -417,6 +460,7 @@ static void update_status(void)
     if (show_recovery)
         display_name = locale_get("status.unknown_job");
     lv_obj_set_hidden(cloud_badge, !job_active || !s->cloud_job_id[0]);
+    lv_obj_set_hidden(warning_btn, !has_job_warning(s));
     set_label_text(state_label, locale_get(s->has_error ? "error.details" :
                                           display_state_locale_key(display_state)));
 #else
@@ -516,6 +560,10 @@ static lv_obj_t *status_create(void)
     lv_label_set_text(cloud_badge, locale_get("status.cloud_job"));
     lv_obj_align(cloud_badge, LV_ALIGN_TOP_MID, 0, 3);
     lv_obj_set_hidden(cloud_badge, true);
+    warning_btn = ui_create_btn(thumb_frame, 100, 36, LV_SYMBOL_WARNING " G-code",
+                                &deneb_font_14, UI_BTN_WARN, warning_cb, NULL, NULL);
+    lv_obj_center(warning_btn);
+    lv_obj_set_hidden(warning_btn, true);
 #endif
 #ifdef DENEB_IMAGE_ADMIN
     remote_badge = lv_label_create(thumb_frame);
@@ -655,6 +703,7 @@ static void status_destroy(void)
 {
 #ifndef DENEB_STATUS_ONLY
     cloud_badge = NULL;
+    warning_btn = NULL;
     saw_status = lost_status = last_active = show_recovery = false;
 #endif
 #ifdef DENEB_IMAGE_ADMIN

@@ -13,6 +13,7 @@ void deneb_status_init(deneb_status_t *status)
 {
     memset(status, 0, sizeof(*status));
     status->state = DENEB_PRINT_STATE_IDLE;
+    status->frame_light_pct = -1;
     strcpy(status->file, DENEB_PRINT_NONE_VALUE);
     deneb_error_clear(&status->error);
 }
@@ -141,6 +142,28 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
 
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
+    /* Never displace the core status from an already full frame. */
+    if (status->frame_light_pct >= 0 && status->frame_light_pct <= 100 &&
+        out_sz - (size_t)n >= sizeof(",\"frameLightPct\":100")) {
+        int added = snprintf(out + n - 1, out_sz - (size_t)n + 1,
+                             ",\"frameLightPct\":%d}", status->frame_light_pct);
+        if (added < 0)
+            return -1;
+        n += added - 1;
+    }
+    /* An advisory must fit in full alongside the existing telemetry. */
+    if (status->job_warning[0] && deneb_status_has_active_print(status) &&
+        status->state != DENEB_PRINT_STATE_ABORTING) {
+        char warning[2 * sizeof(status->job_warning)];
+        deneb_json_escape_string(status->job_warning, warning, sizeof(warning));
+        if (out_sz - (size_t)n >= sizeof(",\"jobWarning\":\"\"") + strlen(warning)) {
+            int added = snprintf(out + n - 1, out_sz - (size_t)n + 1,
+                                 ",\"jobWarning\":\"%s\"}", warning);
+            if (added < 0)
+                return -1;
+            n += added - 1;
+        }
+    }
     return n;
 }
 

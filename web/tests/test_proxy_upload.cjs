@@ -477,7 +477,7 @@ async function main() {
         await withinDeadline('Four SSE streams did not deliver initial status and ping through lighttpd', () =>
             clients.every((client) => {
                 if (client.error) throw client.error;
-                return client.events === 1 && client.lastEvent === 'data: {"status":"idle"}' && client.ping;
+                return client.events === 1 && client.lastEvent === 'data: {"status":"idle","connected":true}' && client.ping;
             }));
         const active = [api.pid, proxy.pid].map(countDescriptors);
         assert.ok(active[0] >= baseline[1] + SSE_CLIENTS, 'API accepted four SSE clients');
@@ -844,8 +844,34 @@ async function testThumbnailUploads() {
         await withinDeadline('deneb-api preview socket did not start', () => fs.existsSync(apiSocket));
 
         const overBudget = upFilteredRgbaPng(1024, 1025, [0xff000080]);
-        const skipped = await halfClosedUpload(apiSocket, makeArchive([overBudget]), 'large-preview.ufp');
+        const archive = makeArchive([overBudget]);
+        const spool = path.join(root, 'spool');
+        const saved = path.join(spool, 'large-preview.gcode');
+        fs.mkdirSync(spool);
+        const original = fs.openSync(saved, 'wx+');
+        try {
+            // Keep the read position at zero and pin the original inode through rollback.
+            const previous = 'earlier job\n';
+            assert.equal(fs.writeSync(original, previous, 0), Buffer.byteLength(previous));
+            const before = fs.fstatSync(original, { bigint: true });
+            // Deny queue registration after UFP extraction and publication.
+            fs.mkdirSync(pendingJob + '.lock');
+            const rejected = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
+            assert.match(rejected, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+            assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
+            assert.equal(fs.readFileSync(original, 'utf8'), previous);
+            const restored = fs.lstatSync(saved, { bigint: true });
+            assert.equal(restored.dev, before.dev);
+            assert.equal(restored.ino, before.ino);
+        } finally {
+            fs.closeSync(original);
+        }
+        assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json.lock']);
+        assert.equal(fs.existsSync(path.join(root, 'accepted-commands')), false);
+        fs.rmdirSync(pendingJob + '.lock');
+        const skipped = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
         assert.match(skipped, /^HTTP\/1\.1 201 Created\r\n/);
+        assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
         assert.equal(fs.existsSync(thumbnailPath), false);
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         assert.equal(fs.readFileSync(path.join(root, 'spool/large-preview.gcode'), 'utf8'), gcode);
