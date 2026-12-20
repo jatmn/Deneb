@@ -56,6 +56,10 @@ With Open Access, anyone on your network can also:
 Choosing a password or Open Access needs a one-use code from the printer's
 console. Changing the SSH password under Open Access needs the same code.
 
+In Open Access, anyone on your network can list saved G-code uploads
+in **Jobs**. When the printer is idle, they can permanently delete
+those files from the microSD card.
+
 ## What a Web password protects
 
 With a Web password, the Web UI's controls, its settings, the live status
