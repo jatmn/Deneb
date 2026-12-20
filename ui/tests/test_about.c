@@ -43,7 +43,17 @@ static void check(const char *content, const char *prefix)
     lv_obj_t *revision = lv_obj_get_child(title, 1);
     assert(!strcmp(lv_label_get_text(name), "Deneb RAM"));
     assert(!strcmp(lv_label_get_text(revision), DENEB_VERSION));
-    assert(lv_obj_get_x2(name) < lv_obj_get_x(revision));
+    /* A complete label string can still scroll through a clipped viewport. */
+    lv_point_t size;
+    lv_text_get_size(&size, DENEB_VERSION, lv_obj_get_style_text_font(revision, 0),
+                     lv_obj_get_style_text_letter_space(revision, 0), 0,
+                     LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    lv_area_t visible;
+    lv_obj_get_content_coords(revision, &visible);
+    assert(lv_obj_area_is_visible(revision, &visible));
+    assert(lv_area_get_width(&visible) >= size.x && lv_area_get_height(&visible) >= size.y);
+    assert(lv_obj_get_x2(name) < lv_obj_get_x(revision) ||
+           lv_obj_get_y2(name) < lv_obj_get_y(revision));
     const char *platform = lv_label_get_text(lv_obj_get_child(card, 1));
     struct utsname os;
     char kernel[25], expected[80];

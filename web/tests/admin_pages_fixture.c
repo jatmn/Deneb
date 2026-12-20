@@ -2,13 +2,52 @@
 #include "admin_settings.h"
 #ifdef TEST_PANEL_FINGERPRINT
 #include "tls_fingerprint.h"
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 #endif
 #include <string.h>
+
+#ifdef TEST_PANEL_FINGERPRINT
+static volatile sig_atomic_t cancelled;
+
+static void cancel_copy(int signal_number)
+{
+    (void)signal_number;
+    cancelled = 1;
+}
+
+/* Fake USB owner for the installed HTTPS fixture. Only test files in
+ * its isolated working directory are ever opened. */
+static int usb_reply(char **argv)
+{
+    if (!getenv("PATH") || !strstr(getenv("PATH"), "/usr/bin")) return 1;
+    FILE *record = fopen("usb-calls", "a");
+    if (!record || fprintf(record, "%s\n%s\n", argv[1], argv[2]) < 0 || fclose(record))
+        return 1;
+    if (!unlink("usb-timeout")) {
+        signal(SIGTERM, unlink("usb-ignore") ? cancel_copy : SIG_IGN);
+        sleep(10);
+        if (cancelled) unlink("usb-partial");
+    }
+    FILE *reply = fopen("usb-reply", "rb");
+    if (!reply) return 2;
+    int code = fgetc(reply);
+    char body[4096];
+    size_t len = fread(body, 1, sizeof(body), reply);
+    fclose(reply);
+    return fwrite(body, 1, len, stdout) == len ? code : 1;
+}
+#endif
 
 /* Exercise the touchscreen switch against the running loopback proxy. */
 int main(int argc, char **argv)
 {
+#ifdef TEST_PANEL_FINGERPRINT
+    if (argc == 3 && (!strcmp(argv[1], "--web-usb-list") || !strcmp(argv[1], "--web-usb-save")))
+        return usb_reply(argv);
+#endif
     if (argc != 2) return 2;
 #ifdef TEST_PANEL_FINGERPRINT
     if (!strcmp(argv[1], "fingerprint")) {
