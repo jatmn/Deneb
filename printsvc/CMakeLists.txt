@@ -394,6 +394,12 @@ endif()
 
 find_program(SH_EXECUTABLE sh)
 if(BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
+    # Modern queue observations are for offline conformance only.
+    add_executable(deneb-marlin-reply-tests tests/test_marlin_reply.c tools/marlin_reply.c)
+    target_include_directories(deneb-marlin-reply-tests PRIVATE tools)
+    target_compile_options(deneb-marlin-reply-tests PRIVATE -UNDEBUG)
+    add_test(NAME deneb-marlin-reply-tests COMMAND deneb-marlin-reply-tests)
+
     # Keep this offline diagnostic out of the image and controller service.
     add_executable(deneb-slicer-preflight tools/slicer_preflight.c src/gcode_report.c
         src/gcode_rewrite.c)
