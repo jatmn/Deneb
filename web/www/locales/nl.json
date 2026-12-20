@@ -133,6 +133,7 @@
   "web.login.submit": "Aanmelden",
   "web.login.https": "Gebruik HTTPS om je aan te melden.",
   "web.login.failed": "Aanmelden mislukt. Controleer je wachtwoord en verbinding.",
+  "web.login.wait": "Te veel pogingen. Probeer het over {seconds} s opnieuw.",
   "web.setup.subtitle": "Toegang tot de webinterface van de printer instellen",
   "web.setup.password": "Kies een wachtwoord",
   "web.setup.confirm": "Bevestig het wachtwoord",
