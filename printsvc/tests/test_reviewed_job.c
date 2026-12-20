@@ -1108,7 +1108,7 @@ bool __wrap_deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 static void check_saved_job(void)
 {
     char name[128], path[256], published[256];
-    assert(snprintf(name, sizeof(name), "%0121d.gcode", 1) == 127);
+    assert(snprintf(name, sizeof(name), "Macro Lens %0110d.gcode", 1) == 127);
     snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_NAME "/%s", name);
     assert(!deneb_print_job_file_spool_path(name, published, sizeof(published)));
     assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700));
@@ -1130,6 +1130,16 @@ static void check_saved_job(void)
     assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
     assert(!finish_check() && svc.job_active && !strcmp(svc.status.source, "SD"));
     assert(!strcmp(svc.status.file, name) && !strcmp(svc.job_stream.path, published));
+    char packet[4096], retained[128] = "";
+    deneb_backend_status_state_t panel = {0};
+    assert(deneb_status_serialize_payload(&svc.status, packet, sizeof(packet)) > 0);
+    assert(!deneb_status_state_apply_json(&panel, NULL, packet, retained, sizeof(retained), NULL, 1));
+    assert(!strcmp(panel.filename, name) && !strcmp(retained, name));
+    deneb_status_filename_context_t ctx = deneb_status_state_filename_context(&panel);
+    char display[128];
+    deneb_status_payload_resolve_filename_value(panel.filename, 1, &ctx, &ctx,
+        retained, sizeof(retained), display, sizeof(display));
+    assert(!strcmp(display, name));
     assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
     assert(!strcmp(line, "M105"));
     deneb_print_service_close(&svc);

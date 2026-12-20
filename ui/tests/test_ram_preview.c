@@ -923,21 +923,21 @@ static void check_usb_review(void)
     /* Each folder scan and review runs in a fresh child. A replacement
      * stick must start at the root, even if it has the same nested job. */
     assert(!mkdir("usb/Parts", 0700));
-    assert(!rename("usb/test.gcode", "usb/Parts/test.gcode"));
+    assert(!rename("usb/test.gcode", "usb/Parts/Macro Lens.gcode"));
     usb_present = true;
     screen_print.refresh();
     finish_scan();
-    assert(has_text(list, "Parts") && !has_text(list, "test.gcode"));
+    assert(has_text(list, "Parts") && !has_text(list, "Macro Lens.gcode"));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
     finish_scan();
-    assert(has_text(list, LV_SYMBOL_UP) && has_text(list, "test.gcode"));
+    assert(has_text(list, LV_SYMBOL_UP) && has_text(list, "Macro Lens.gcode"));
     lv_obj_send_event(lv_obj_get_child(list, 1), LV_EVENT_CLICKED, NULL);
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     finish_scan();
-    assert(has_text(root(), "Parts/test.gcode") && has_text(root(), locale_get("preview.read_only")));
+    assert(has_text(root(), "Parts/Macro Lens.gcode") && has_text(root(), locale_get("preview.read_only")));
     assert(!has_text(root(), locale_get("print.import")) && !has_text(root(), locale_get("print.start")));
     screen_mgr_pop();
-    assert(!rename("usb/Parts/test.gcode", "usb/Parts/test.ufp"));
+    assert(!rename("usb/Parts/Macro Lens.gcode", "usb/Parts/test.ufp"));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
@@ -947,14 +947,14 @@ static void check_usb_review(void)
     finish_scan();
     assert(has_text(root(), "Parts/test.ufp") && has_text(root(), locale_get("print.archive")));
     assert(!has_text(root(), locale_get("print.import")) && !has_text(root(), locale_get("print.start")));
-    assert(!rename("usb/Parts/test.ufp", "usb/Parts/test.gcode"));
+    assert(!rename("usb/Parts/test.ufp", "usb/Parts/Macro Lens.gcode"));
     ++mount_id;
     screen_review.refresh();
     finish_scan();
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && has_text(list, "Parts"));
     assert(!has_text(list, LV_SYMBOL_UP) && !selected_path[0]);
     usb_present = false;
-    assert(!rename("usb/Parts/test.gcode", "usb/test.gcode") && !rmdir("usb/Parts"));
+    assert(!rename("usb/Parts/Macro Lens.gcode", "usb/test.gcode") && !rmdir("usb/Parts"));
     assert(!unlink("usb/link.gcode") && !unlink("usb/test.gcode") && !rmdir("usb"));
     assert(!unlink("uci"));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);

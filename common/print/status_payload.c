@@ -3,6 +3,7 @@
 
 #include "json_field.h"
 #include "pending_job_file.h"
+#include "print_job_file.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -455,7 +456,14 @@ void deneb_status_payload_resolve_filename_value(
     transient = has_file && deneb_print_file_is_transient(file);
 
     if (has_file && file && file[0]) {
-        if (!transient && deneb_print_file_is_candidate(file)) {
+        /* Native media jobs report a USB path or an already resolved leaf.
+         * Legacy macro reports must still defer to the pending job. */
+        int media = curr->native_media && transient &&
+                    !deneb_print_file_is_motion_macro(file) && !strchr(file, '\\') &&
+                    (!strchr(file, '/') ||
+                     !strncmp(file, DENEB_PRINT_JOB_USB_SCAN_DIR "/", sizeof(DENEB_PRINT_JOB_USB_SCAN_DIR))) &&
+                    string_equals_ci(strrchr(file, '.'), ".gcode");
+        if (media || (!transient && deneb_print_file_is_candidate(file))) {
             set_display_or_empty(out, out_sz, file);
             if (retained && retained_sz > 0)
                 set_display_or_empty(retained, retained_sz, file);

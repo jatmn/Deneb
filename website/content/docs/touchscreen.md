@@ -201,8 +201,9 @@ USB drive. Check the material and nozzle before tapping **Start Print**.
 Saving alone never starts a print.
 
 Back cancels a copy still in progress. A completed copy stays on the card.
-The copy keeps its filename without the USB folder path. UFP files get a
-`.gcode` extension. Deneb never replaces an existing file during this
+The copy keeps its filename without the USB folder path. For example,
+`Lenses/Macro Lens Cap.ufp` and `Macro Lens Cap.gcode` both save as
+`Macro Lens Cap.gcode`. Deneb never replaces an existing file during this
 import. If the name is taken, rename the file on USB and refresh the list.
 
 The review shows the file's preview beside the requirements. For G-code,

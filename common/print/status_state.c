@@ -40,7 +40,7 @@ void deneb_status_transition_init(deneb_status_transition_t *transition)
 deneb_status_filename_context_t deneb_status_state_filename_context(
     const deneb_backend_status_state_t *state)
 {
-    return deneb_status_filename_context_from_fields(
+    deneb_status_filename_context_t ctx = deneb_status_filename_context_from_fields(
         state ? state->current_req : NULL,
         state ? state->filename : NULL,
         state ? state->uuid : NULL,
@@ -50,6 +50,9 @@ deneb_status_filename_context_t deneb_status_state_filename_context(
         state ? state->nozzle_temp_set : 0.0f,
         state ? state->is_printing : 0,
         state ? state->is_paused : 0);
+    ctx.native_media = state && state->has_native_active && state->native_active &&
+        (!strcmp(state->source, DENEB_PRINT_USB_JOB_SOURCE) || !strcmp(state->source, "SD"));
+    return ctx;
 }
 
 int deneb_status_state_has_print_name(
