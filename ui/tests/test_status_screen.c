@@ -18,6 +18,11 @@ static unsigned resumes;
 static unsigned stops;
 static unsigned flushes;
 
+#ifdef DENEB_IMAGE_ADMIN
+static unsigned history_opens;
+void open_lan_history(lv_event_t *e) { (void)e; history_opens++; }
+#endif
+
 const printer_state_t *backend_get_state(void) { return &observed; }
 int backend_has_active_print_context(void)
 {
@@ -158,6 +163,16 @@ int main(void)
     lv_display_set_flush_cb(display, flush_frame);
     screen_mgr_init();
     screen_mgr_push(&screen_status);
+#ifdef DENEB_IMAGE_ADMIN
+    deneb_remote_attempt("/api/v1/print_job", "PUT", true);
+    tick(display);
+    assert(!lv_obj_is_hidden(remote_badge) && lv_obj_is_clickable(remote_badge));
+    lv_obj_send_event(remote_badge, LV_EVENT_CLICKED, NULL);
+    assert(history_opens == 1 && !pauses && !resumes && !stops);
+    assert(!unlink(DENEB_ACTIVITY_PATH));
+    tick(display);
+    assert(lv_obj_is_hidden(remote_badge));
+#endif
     assert_label(state_label, WAIT_KEY);
     assert_label(file_label, "status.no_file");
     assert_label(progress_label, "0%");

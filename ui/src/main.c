@@ -52,6 +52,7 @@ extern const screen_ops_t screen_settings;
 extern const screen_ops_t screen_update;
 extern const screen_ops_t screen_level;
 extern const screen_ops_t screen_diagnostics;
+extern const screen_ops_t screen_lan;
 extern const screen_ops_t screen_language;
 extern const screen_ops_t screen_nozzle_size;
 extern const screen_ops_t screen_network;
@@ -308,6 +309,9 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"manual-control", &screen_jog, NULL, NULL, NULL},
         {"level-build-plate", &screen_level, NULL, NULL, NULL},
         {"diagnostics", &screen_diagnostics, NULL, NULL, NULL},
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+        {"lan-history", &screen_lan, NULL, NULL, NULL},
+#endif
         {"settings", &screen_settings, NULL, NULL, NULL},
         {"language", &screen_language, NULL, NULL, NULL},
         {"nozzle-size", &screen_nozzle_size, NULL, NULL, NULL},
