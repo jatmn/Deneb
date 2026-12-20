@@ -615,10 +615,9 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 #ifdef DENEB_SD_EXT4
     struct format_context ctx = {.pin = -1, .published = -1, .lock = lock};
     bool ok = execute_confirmed(token, lock, format_ext4, &ctx);
+    ok = release_block(ctx.pin, lock) && ok;
     deneb_sd_state_t result = ok ? deneb_sd_inspect(NULL, false) : DENEB_SD_UNKNOWN;
     finish_mount(ctx.published, result);
-    if (ctx.pin >= 0)
-        close(ctx.pin);
     return result;
 #else
     if (!execute_confirmed(token, lock, DENEB_SD_FORMAT_BACKEND, NULL))
@@ -740,11 +739,16 @@ static void *prepare_first(void *unused)
     struct format_context ctx = {.pin = -1, .published = -1, .exclusive = -1,
                                  .lock = first_lock, .first = &first};
     bool ok = first_target(&ctx) && execute_locked(&first, DENEB_SD_FORMAT_BACKEND, &ctx);
-    finish_mount(ctx.published, ok ? DENEB_SD_READY : DENEB_SD_UNKNOWN);
+#ifdef DENEB_SD_EXT4
+    ok = release_block(ctx.exclusive, ctx.lock) && ok;
+    ok = release_block(ctx.pin, ctx.lock) && ok;
+#else
     if (ctx.exclusive >= 0)
         close(ctx.exclusive);
     if (ctx.pin >= 0)
         close(ctx.pin);
+#endif
+    finish_mount(ctx.published, ok ? DENEB_SD_READY : DENEB_SD_UNKNOWN);
     close(ctx.lock);
     atomic_store(&preparing, false);
     return NULL;

@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/syscall.h>
@@ -58,6 +60,21 @@ static int fixture_SYS_move_mount(int from, const char *src, int to, const char 
 
 /* Simulate a flush stuck in kernel I/O past the timeout and SIGKILL. */
 static bool stall_flush;
+static int stall_close = -1;
+static pid_t owner_pid;
+
+static int format_close(int fd)
+{
+    if (fd == stall_close && getpid() != owner_pid) {
+        /* The final reference still owns the maintenance lock even if
+         * the original device descriptor was lower than the lock. */
+        assert(fd > 0 && holds_lock(0));
+        alarm(4);
+        for (;;) pause();
+    }
+    return close(fd);
+}
+
 static int format_sync(int fd)
 {
     if (stall_flush) {
@@ -69,7 +86,7 @@ static int format_sync(int fd)
 
 static int stop_worker(pid_t child, int sig)
 {
-    return stall_flush ? 0 : kill(child, sig);
+    return stall_flush || stall_close >= 0 ? 0 : kill(child, sig);
 }
 
 #define DENEB_MKFS_TIMEOUT_MS 150
@@ -81,9 +98,11 @@ static deneb_sd_state_t short_scan(dev_t disk, uint64_t sectors, int exclusive);
 #define fstat fixture_stat
 #define fsync format_sync
 #define kill stop_worker
+#define close format_close
 #define scan_bounded short_scan
 #include "../../common/print/sd_card_ext4.h"
 #undef scan_bounded
+#undef close
 #undef kill
 #undef fsync
 #undef fstat
@@ -381,6 +400,28 @@ static void check_mkfs_wait(void)
         assert(finish_format_io(child) == !result);
         assert(format_io_idle());
     }
+    alarm(0);
+}
+
+static void check_block_release(bool lock_first)
+{
+    int lock = lock_first ? deneb_sd_format_lock() : -1;
+    int fd = open("fixture.mbr", O_RDWR);
+    if (!lock_first)
+        lock = deneb_sd_format_lock();
+    assert(fd >= 0 && lock >= 0 && (lock < fd) == lock_first);
+    owner_pid = getpid();
+    stall_close = fd;
+    alarm(3);
+    assert(!release_block(fd, lock));
+    stall_close = -1;
+    assert(fcntl(fd, F_GETFD) < 0 && errno == EBADF);
+    assert(!close(lock) && !format_io_idle() && deneb_sd_format_lock() < 0);
+    assert(pending_release[0] > 0 && !kill(pending_release[0], SIGKILL));
+    while (!format_io_idle())
+        usleep(1000);
+    lock = deneb_sd_format_lock();
+    assert(lock >= 0 && !close(lock));
     alarm(0);
 }
 
@@ -930,7 +971,10 @@ typedef struct {
 
 static model_t *confirmed_model;
 static atomic_bool hold_scan, scanning;
-static int refreshes, claimed;
+/* Model the kernel's refresh counter across the bounded worker. */
+static int *refresh_count, claimed;
+#define refreshes (*refresh_count)
+static int stall_refresh;
 static enum { NO_RACE, SAVE_IDENTITY, CHANGE_CARD, CHANGE_SEQUENCE, NEW_PARTITION } race;
 
 static int block_ioctl(int fd, unsigned long request, ...)
@@ -939,6 +983,12 @@ static int block_ioctl(int fd, unsigned long request, ...)
     assert(!fstat(fd, &st) && S_ISREG(st.st_mode));
     if (request == BLKRRPART) {
         ++refreshes;
+        if (refreshes == stall_refresh) {
+            /* Avoid leaving a paused worker if the fixture alarm fires. */
+            assert(!prctl(PR_SET_PDEATHSIG, SIGKILL));
+            alarm(4);
+            for (;;) pause();
+        }
         if (refreshes == 2) {
             /* The second refresh is immediately before the first write.
              * It must still have the open file description read by the child. */
@@ -1039,6 +1089,9 @@ static void check_first_setup(void)
 {
     model_t model = {.blank = true};
     confirmed_model = &model;
+    refresh_count = mmap(NULL, sizeof(*refresh_count), PROT_READ | PROT_WRITE,
+                         MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    assert(refresh_count != MAP_FAILED);
     int previous_disk = fake_disk;
     fake_disk = 1;
     field_t saved;
@@ -1095,6 +1148,26 @@ static void check_first_setup(void)
         if (race == NEW_PARTITION) assert(!rename(P1, "./partition1"));
     }
     race = NO_RACE;
+    /* Exercise the final check on the scanned disk and the post-write
+     * reread. A blocked refresh must never proceed to filesystem creation. */
+    for (stall_refresh = 2; stall_refresh <= 3; ++stall_refresh) {
+        refreshes = 0;
+        model.calls = 0;
+        put(SD_SYS "/diskseq", stall_refresh == 2 ? "21" : "22");
+        alarm(2);
+        assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
+        /* Timeout can precede release of the killed child's last lock. */
+        while (atomic_load(&preparing) || !format_io_idle() ||
+               deneb_background_action_running(SD_LOCK))
+            usleep(1000);
+        alarm(0);
+        assert(refreshes == stall_refresh && model.calls == 2 && !mounted);
+        fd = open(SD_DEVICE, O_RDWR);
+        assert(fd >= 0 && inspect_bytes(fd, 1024) ==
+               (stall_refresh == 2 ? DENEB_SD_EMPTY : DENEB_SD_NO_VOLUME));
+        assert(!ftruncate(fd, 0) && !ftruncate(fd, 1024) && !close(fd));
+    }
+    stall_refresh = 0;
     refreshes = 0;
     model.calls = 0;
     put(SD_SYS "/diskseq", "12");
@@ -1102,6 +1175,7 @@ static void check_first_setup(void)
     await_setup();
     assert(refreshes == 3 && model.calls == 6 && !receipt_field(saved) && saved[0] == 'a');
     assert(deneb_sd_prepare() == DENEB_SD_READY && refreshes == 3);
+    assert(!munmap(refresh_count, sizeof(*refresh_count)));
     fake_disk = previous_disk;
     confirmed_model = NULL;
 }
@@ -1265,6 +1339,8 @@ int main(void)
     check_scan();
     check_inventory();
     check_partition_table();
+    check_block_release(true);
+    check_block_release(false);
     check_mkfs_wait();
     check_acceptance();
     check_job();
