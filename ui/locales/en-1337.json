@@ -33,6 +33,8 @@
   "status.heating": "H34t1ng",
   "status.cooling": "C00l1ng",
   "status.error": "3RR0R",
+  "status.job_warning": "G-c0d3 w4rn1ng",
+  "status.job_advice": "J0b 4cc3pt3d. G0 b4ck f0r c0ntr0ls. Ch3ck th3 sl1c3r b3f0r3 r3pr1nt1ng.",
   "status.complete": "D0N3",
   "status.preparing": "Pr3p4r1ng",
   "status.nozzle": "N0zzl3",

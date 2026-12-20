@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "job_check.h"
+#include "plate.h"
 #include "print_job_review.h"
 
 #include <errno.h>
@@ -240,6 +241,12 @@ int deneb_job_check_poll(deneb_print_service_t *svc, deneb_job_check_result_t *r
     pthread_detach(check->worker);
     svc->job_check = NULL;
     int failed = check->error.code != DENEB_ERROR_NONE;
+    /* Both immediate and asynchronous admission pass here after a full
+     * file check and before the service can send any preparation command. */
+    if (!failed && !deneb_plate_claim(svc)) {
+        check->error = deneb_error_make(DENEB_ERROR_STORAGE, "cannot record build plate use");
+        failed = 1;
+    }
     if (failed) {
         svc->status.error = check->error;
     } else {

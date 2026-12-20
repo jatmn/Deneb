@@ -43,6 +43,7 @@ typedef struct {
     float bed_t_cur;
     float topcap_t_cur;
     bool topcap_present;
+    int frame_light_pct; /* Last white target sent on this link, -1 if unknown. */
     float x;
     float y;
     float z;
@@ -60,6 +61,7 @@ typedef struct {
     char flow_last_response[96];
     unsigned int job_queue_depth;
     unsigned int job_line_number;
+    char job_warning[128]; /* First advisory from admission, never a controller fault. */
     unsigned int command_latency_ms;
     unsigned int planner_starvation_count;
     unsigned int bed_report_count;
@@ -67,6 +69,7 @@ typedef struct {
     unsigned int finish_drain_ticks;
     unsigned int finish_stable_reports;
     uint64_t manual_id;
+    uint64_t plate_id; /* nonzero identifies the removal confirmation */
     deneb_manual_state_t manual_state;
     int time_total;
     int time_left;

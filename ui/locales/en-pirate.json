@@ -34,6 +34,8 @@
   "status.heating": "Stokin' the Fires",
   "status.cooling": "Coolin' the cannons",
   "status.error": "Blimey! Trouble!",
+  "status.job_warning": "G-code warning",
+  "status.job_advice": "Job aboard. Go back to the helm for controls. Check yer slicer before printing again.",
   "status.complete": "Treasure Secured",
   "status.preparing": "Riggin' the Sails",
   "status.nozzle": "Cannon",

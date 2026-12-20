@@ -23,6 +23,7 @@ int deneb_motion_runtime_open(deneb_motion_runtime_t *runtime)
     if (!runtime_valid(runtime))
         return -1;
 
+    runtime->status->frame_light_pct = -1;
     runtime->status->material_sample_ms = 0;
     runtime->status->material_probe_ms = 0;
     if (deneb_serial_open(runtime->serial, DENEB_PRINTSVC_SERIAL_DEVICE,
@@ -225,6 +226,7 @@ void deneb_motion_runtime_close(deneb_motion_runtime_t *runtime)
         return;
 
     deneb_serial_close(runtime->serial);
+    runtime->status->frame_light_pct = -1;
     *runtime->serial_ready = 0;
     runtime->status->material_sample_ms = 0;
     runtime->status->material_probe_ms = 0;

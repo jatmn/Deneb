@@ -58,8 +58,10 @@ static void apply_check_result(deneb_print_service_t *svc, const deneb_job_check
     svc->status.time_total = svc->status.time_left = svc->job_original_time_total = result->seconds;
     /* Warn, do not refuse: the service still sends these commands. The
      * text holds a canonical opcode, a line number and a fixed reason. */
-    if (result->warning[0])
+    if (result->warning[0]) {
+        snprintf(svc->status.job_warning, sizeof(svc->status.job_warning), "%s", result->warning);
         fprintf(stderr, "deneb-printsvc: job file warning: %s\n", result->warning);
+    }
 }
 
 int deneb_job_control_poll_check(deneb_print_service_t *svc)
@@ -97,6 +99,12 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
 
     if (svc->status.fault || svc->status.state == DENEB_PRINT_STATE_ERROR) {
         deneb_command_reply_error(reply, reply_sz, "controller recovery required");
+        return -1;
+    }
+
+    if (svc->status.plate_id && !svc->job_active && !svc->finish_cleanup_pending &&
+        !svc->abort_cleanup_pending) {
+        deneb_command_reply_error(reply, reply_sz, "confirm print removal on the touchscreen");
         return -1;
     }
 
