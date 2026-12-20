@@ -76,6 +76,13 @@ Deneb update: current builds are test builds, which refuse every Deneb
 image. The RAM preview has no **Install**
 step. The scan and the install screen have been tested on a computer only.
 
+**Reinstall and downgrade are unavailable on the printer.** In a computer
+simulation, **Reinstall** keeps settings and passwords when the version
+is the same. For an older release, a red warning shows both versions.
+**Erase & revert** would erase settings and passwords. Older firmware
+may lack security fixes. Neither choice would erase SD card files or
+change the controller firmware.
+
 The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen
 shows **Offline** and hides both temperatures until fresh readings arrive.

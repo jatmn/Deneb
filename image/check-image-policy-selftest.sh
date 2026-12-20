@@ -693,6 +693,20 @@ for define in -DDENEB_IMAGE_INSTALL -UDENEB_IMAGE_INSTALL; do
     fi
     cp "$tmp/program.saved" "$installed/usr/bin/deneb-ui"
 done
+# Recovery must never select the real executor by default or compile
+# into an image, even if a test override is also supplied.
+for profile in default DENEB_IMAGE_BOOT DENEB_RAM_PREVIEW; do
+    flags=(-DDENEB_IMAGE_INSTALL -DDENEB_IMAGE_INSTALL_RECOVERY)
+    if [[ $profile != default ]]; then
+        flags+=("-D$profile" '-DDENEB_SYSUPGRADE="./sysupgrade"')
+    fi
+    if cc -std=gnu11 -c "${flags[@]}" -o "$tmp/recovery.o" "$common/image_install.c" 2>"$tmp/recovery.log"; then
+        printf 'FAIL: install recovery compiled for %s\n' "$profile" >&2
+        exit 1
+    fi
+    grep -Fq 'Deneb release recovery requires the host install recorder' "$tmp/recovery.log"
+done
+printf 'PASS: install recovery excluded from the default executor and image profiles\n'
 macros=("$installed$macrodir"/*.gcode)
 echo changed >> "${macros[0]}"
 expect_fail "changed installed macro" "missing or changed print macro" "$installed" "$imf"

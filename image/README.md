@@ -453,6 +453,29 @@ with a Deneb program that names `/sbin/sysupgrade`. Every image shows **Installa
 until recovery is proven.** See the
 [install flow record](../docs/evidence/IMAGE_INSTALL_FLOW_2026-12-14.md).
 
+### Release recovery in the host recorder
+
+Only the `deneb-image-install-recovery-tests` host target defines
+`DENEB_IMAGE_INSTALL_RECOVERY`. It uses a simulated USB stick, a signature
+fixture and an argument recorder in place of `sysupgrade`. The build
+refuses this option in image and RAM preview profiles or without an
+explicit executor override.
+
+The same private copy must pass signature, board, flash layout and
+controller checks. Both OS versions must be releases. A signed `0.0.0`
+image is still refused. The installer checks the installed version again
+at confirmation and when handing off the copy.
+
+| Confirmation | What the recorder receives |
+| --- | --- |
+| **Reinstall** the same release | The checked payload with no flags, keeping settings as for a newer release. |
+| **Erase & revert** to an older release | `-n` and the checked payload, discarding settings and passwords. OpenWrt's image checks still apply. |
+
+The red downgrade warning names both versions and warns that older
+firmware may lack security fixes. Neither action programs the controller
+or formats the card. These are **HOST** checks only. Every image still
+refuses reinstall and downgrade and has no install executor.
+
 ## Factory reset
 
 Reset is disabled in every image. The touchscreen prompt and the
