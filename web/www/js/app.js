@@ -244,12 +244,30 @@ Deneb.formatCard = function() {
 Deneb.loadJobs = function() {
     var snapshot = Deneb.ui.lastStatus;
     if (Deneb.network) Deneb.network.loadUpload();
+    // A refresh during a read needs a later snapshot. Never let replies
+    // arrive out of order and restore an old pending decision.
+    if (Deneb.readingJobs) {
+        Deneb.refreshJobs = true;
+        return;
+    }
+    Deneb.readingJobs = true;
+    // Only a read begun after the reply can offer the same choice again.
+    var choices = Deneb.ui.conflictChoices;
+    Object.keys(choices).forEach(function(id) {
+        if (choices[id].done) delete choices[id];
+    });
     Deneb.api.get('/deneb/print_jobs').then(function(data) {
         // History is still useful if a new status superseded the current job.
         if (Deneb.ui.lastStatus !== snapshot) data.current = null;
         Deneb.ui.updateJobsPage(data);
     }).catch(function() {
-        Deneb.ui.updateJobsPage({});
+        Deneb.ui.updateJobsPage({readFailed: true});
+    }).finally(function() {
+        Deneb.readingJobs = false;
+        if (Deneb.refreshJobs) {
+            Deneb.refreshJobs = false;
+            if (Deneb.ui.currentPage === 'jobs') Deneb.loadJobs();
+        }
     });
 };
 

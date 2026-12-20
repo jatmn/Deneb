@@ -217,6 +217,78 @@ assert.equal(fields['jobs-current'].firstChild.getAttribute('data-i18n'), 'web.j
 writes = 0;
 ui.updateStatus(idle);
 assert.equal(writes, 0);
+// A disconnected printer or a refreshed list retires both choices.
+fields['jobs-pending'] = element();
+context.window.location = {protocol: 'https:'};
+const priorNetwork = context.Deneb.network;
+context.Deneb.network = {canPrint: () => ui.lastStatus.connected};
+const conflict = {name: 'review.gcode', status: 'wait_user_action',
+    configuration_changes_required: [
+        {type_of_change: 'material_change', origin_name: '<PLA>', target_name: 'PETG'},
+        {type_of_change: 'print_core_change', origin_name: '0.4 mm', target_name: '0.8 mm'}
+    ]};
+ui.updateJobsPage({pending: [conflict], conflict_id: 'a'.repeat(64)});
+const [, description, choices] = fields['jobs-pending'].childNodes;
+assert.match(description.textContent, /<PLA> → PETG\n.*0.4 mm → 0.8 mm/);
+assert.ok(choices.childNodes.every(button => !button.disabled));
+ui.updateStatus({connected: false, status: 'offline'});
+assert.ok(choices.childNodes.every(button => button.disabled));
+ui.updateStatus(idle);
+ui.updateJobsPage({pending: []});
+for (const button of choices.childNodes) button.onclick();
+context.Deneb.network = priorNetwork;
+delete fields['jobs-pending'];
+
+async function conflictRefresh() {
+    const list = element();
+    const client = {
+        window: {location: {protocol: 'https:'}}, confirm: () => true,
+        document: {addEventListener() {}, createElement: element,
+            getElementById: id => id === 'jobs-pending' ? list : null},
+        Deneb: {network: {canPrint: () => true, loadUpload() {}}, i18n: {t: key => key}}
+    };
+    vm.createContext(client);
+    for (const file of ['ui', 'app'])
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
+    const app = client.Deneb;
+    const data = {pending: [conflict], conflict_id: 'a'.repeat(64)};
+    const buttons = () => list.childNodes[2].childNodes;
+    const message = () => list.childNodes[3].textContent;
+    let fail, refresh, sent = 0;
+    app.api = {
+        get: () => new Promise(resolve => { refresh = resolve; }),
+        put: () => new Promise((resolve, reject) => { sent++; fail = reject; })
+    };
+    app.ui.updateJobsPage(data);
+    const decision = buttons()[1].onclick();
+    app.loadJobs();
+    refresh(data);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(buttons().every(button => button.disabled));
+    assert.equal(message(), 'web.files.busy');
+    buttons()[0].onclick();
+    assert.equal(sent, 1);
+    app.loadJobs();
+    fail(Error('lost reply'));
+    await decision;
+    assert.equal(message(), 'web.files.check');
+    refresh(data);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(message(), 'web.files.check');
+    assert.ok(buttons().every(button => button.disabled));
+    app.loadJobs();
+    refresh(data);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(buttons().every(button => !button.disabled));
+    const cancel = buttons()[0].onclick();
+    app.ui.updateJobsPage({...data, conflict_id: 'b'.repeat(64)});
+    fail(Error('old reply'));
+    await cancel;
+    assert.equal(message(), '');
+    assert.ok(buttons().every(button => !button.disabled));
+}
+conflictRefresh().catch(error => { console.error(error); process.exitCode = 1; });
+
 fields['jobs-history'] = element();
 ui.updateJobsPage({history: [], history_blocked: true});
 assert.match(fields['jobs-history'].firstChild.textContent, /microSD/);

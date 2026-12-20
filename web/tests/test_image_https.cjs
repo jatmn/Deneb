@@ -360,6 +360,9 @@ touch changed
     const reprint = (key, file, secure = true) => request(secure, admin + '/reprint', 'POST',
         key + '\n' + file.id + '\n' + file.name, { ...web, 'Content-Type': 'text/plain' });
     assert.equal((await reprint('bad', {})).status, 403);
+    const decision = (id, action, tls = true) => request(tls, admin + '/conflict', 'PUT',
+        id + '\n' + action, { ...web, 'Content-Type': 'text/plain' });
+    assert.equal((await decision('bad', 'continue')).status, 403);
     const release = (text, secure = true, headers = {}) =>
         request(secure, admin + '/release', 'POST', text, { ...web, ...headers, 'Content-Type': 'text/plain' });
     assert.equal((await release('check')).status, 403);
@@ -679,6 +682,49 @@ touch changed
         assert.equal((await submit(uncertain, model, cause + '.gcode')).status, 409);
         assert.equal(commands(), before + 'JOB\n');
     }
+    // Register real mismatches. A second browser or the panel can change
+    // the queue before this browser confirms its original selection.
+    const mismatch = ';EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:0.8\n' +
+        ';EXTRUDER_TRAIN.0.MATERIAL.GUID:e2409626-b5a0-4025-b73e-b58070219259\n' + model;
+    const review = async () => JSON.parse((await request(true, jobs)).data);
+    const beforeReview = commands();
+    for (const action of ['cancel', 'continue', 'lost']) {
+        const key = JSON.parse((await reserve()).data).key;
+        assert.equal((await submit(key, mismatch, 'review.gcode')).status, 201);
+        const {pending, conflict_id: id} = await review();
+        assert.match(id, /^[0-9a-f]{64}$/);
+        assert.equal(pending[0].configuration_changes_required.length, 2);
+        assert.equal((await decision(id, 'cancel', false)).status, 403);
+        assert.equal((await decision(id, 'abort')).status, 400);
+        const changed = fs.readFileSync(pendingPath, 'utf8').replace('0.8 mm', '0.6 mm');
+        fs.writeFileSync(pendingPath, changed);
+        assert.equal((await decision(id, 'continue')).status, 409);
+        const next = (await review()).conflict_id;
+        assert.notEqual(next, id);
+        if (action === 'lost') {
+            fs.writeFileSync(path.join(root, 'lose-pending-reply'), '');
+            const lost = await decision(next, 'continue');
+            assert.equal(lost.status, 503);
+            assert.equal(JSON.parse(lost.data).outcome, 'unknown');
+            assert.equal((await decision(next, 'continue')).status, 503);
+        } else {
+            if (action === 'cancel') {
+                for (const condition of ['service-busy', 'idle-reply-lost']) {
+                    fs.writeFileSync(path.join(root, condition), '');
+                    assert.equal((await decision(next, action)).status, 409);
+                    assert.equal((await review()).conflict_id, next);
+                }
+                fs.writeFileSync(path.join(root, 'refuse-idle-abort'), '');
+            }
+            assert.equal((await decision(next, action)).status, 200);
+            if (action === 'cancel') fs.unlinkSync(path.join(root, 'refuse-idle-abort'));
+            assert.equal((await decision(next, action)).status, 409);
+            assert.equal((await review()).conflict_id, undefined);
+        }
+        if (action !== 'cancel') fs.unlinkSync(pendingPath);
+        else assert.equal(fs.existsSync(pendingPath), false);
+    }
+    assert.equal(commands(), beforeReview + 'JOB\nJOB\n');
     assert.equal((await release('check', false)).status, 403);
     assert.equal((await release('https://other.invalid')).status, 400);
     assert.equal((await release('check\x00')).status, 400);
