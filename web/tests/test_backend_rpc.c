@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#define _GNU_SOURCE
 /* Exercise the actual transport adapters against a local in-process REP peer. */
 #ifdef TEST_WEB_BACKEND
 #include "api_deneb.h"
@@ -55,6 +56,77 @@ static const struct {
     {"{\"status\":\"ok\",\"operation\":\"18446744073709551615\"}", 0}
 };
 #ifdef TEST_WEB_BACKEND
+#include "../src/api_print_job.c"
+
+/* Borrow the published pixels only for the synchronous getter assertion. */
+void api_http_set_body(http_response_t *resp, const char *data, size_t len)
+{
+    assert(published_preview && data == (const char *)published_preview->bmp);
+    assert(len == sizeof(published_preview->bmp));
+    resp->body = (char *)published_preview->bmp;
+    resp->body_len = len;
+}
+
+static void expect_preview(const char *uuid, bool available)
+{
+    http_response_t response = {0};
+    assert(api_print_job_cura_preview(uuid, &response) == available);
+    assert(response.body_len == (available ? BMP_HEADER + PIXEL_BYTES : 0));
+}
+
+static void test_preview_lifetime(void *pub)
+{
+    const char uuid[] = "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
+    const char job[] = "10001<{\"denebActive\":true,\"source\":\"Cura\",\"file\":\"model.gcode\","
+                       "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
+    const char usb[] = "10001<{\"denebActive\":true,\"source\":\"USB\",\"file\":\"model.gcode\","
+                       "\"uuid\":\"22222222-2222-4333-8aaa-bbbbbbbbbbbb\"}";
+    const char idle[] = "10001<{\"denebActive\":false}";
+    struct cura_preview *image = calloc(1, sizeof(*image));
+    assert(image);
+    strcpy(image->uuid, uuid);
+    strcpy(image->path, "spool/model.gcode");
+    strcpy(image->source, "Cura");
+    image->tracker = 7;
+    publish_preview(image);
+    FILE *file = fopen(DENEB_PENDING_JOB_PATH, "w");
+    assert(file && fprintf(file, "[{\"deneb_tracker\":7,\"uuid\":\"%s\",\"path\":\"%s\"}]",
+                           uuid, image->path) > 0 && !fclose(file));
+    expect_preview(uuid, true);
+    assert(zmq_send(pub, usb, sizeof(usb) - 1, 0) > 0);
+    assert(!backend_zmq_poll());
+    expect_preview(uuid, false);
+    assert(zmq_send(pub, idle, sizeof(idle) - 1, 0) > 0);
+    assert(!backend_zmq_poll());
+    expect_preview(uuid, true);
+
+    state.last_update_ms -= DENEB_STATUS_STALE_MS;
+    assert(!backend_zmq_poll());
+    expect_preview(uuid, false);
+    assert(zmq_send(pub, idle, sizeof(idle) - 1, 0) > 0);
+    assert(!backend_zmq_poll());
+    expect_preview(uuid, true);
+    assert(unlink(DENEB_PENDING_JOB_PATH) == 0);
+    expect_preview(uuid, false);
+
+    assert(zmq_send(pub, job, sizeof(job) - 1, 0) > 0);
+    assert(!backend_zmq_poll());
+    expect_preview(uuid, true);
+    state.last_update_ms -= DENEB_STATUS_STALE_MS;
+    assert(!backend_zmq_poll());
+    expect_preview(uuid, false);
+    assert(zmq_send(pub, job, sizeof(job) - 1, 0) > 0);
+    assert(!backend_zmq_poll());
+    expect_preview(uuid, true);
+
+    /* Even an end and a replay of the same identity in one batch must expire it. */
+    assert(zmq_send(pub, idle, sizeof(idle) - 1, 0) > 0);
+    assert(zmq_send(pub, job, sizeof(job) - 1, 0) > 0);
+    assert(!backend_zmq_poll() && state.native_active);
+    expect_preview(uuid, false);
+    assert(unlink("fixture-history.json") == 0);
+}
+
 static void test_status_continues_after_batch(void)
 {
     const char *endpoint = "inproc://deneb-status-batch";
@@ -79,16 +151,7 @@ static void test_status_continues_after_batch(void)
     assert(!backend_zmq_poll());
     assert(state.pos_x == MAX_STATUS_MSGS + 1);
 
-    // A preview must expire even if an identical job returns in the same batch.
-    const char job[] = "10001<{\"denebActive\":true,\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
-    const char idle[] = "10001<{\"denebActive\":false}";
-    uint64_t generation = backend_zmq_job_generation();
-    assert(zmq_send(pub, job, sizeof(job) - 1, 0) > 0);
-    assert(zmq_send(pub, idle, sizeof(idle) - 1, 0) > 0);
-    assert(zmq_send(pub, job, sizeof(job) - 1, 0) > 0);
-    assert(!backend_zmq_poll() && state.native_active);
-    assert(backend_zmq_job_generation() == generation + 1);
-    assert(unlink("fixture-history.json") == 0);
+    test_preview_lifetime(pub);
     zmq_close(status_sock);
     status_sock = NULL;
     zmq_close(pub);
