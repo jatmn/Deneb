@@ -8,6 +8,7 @@
 #include "print_state_rules.h"
 #include "screen_mgr.h"
 #include "sd_card.h"
+#include "usb_media.h"
 
 #include <assert.h>
 #include <inttypes.h>
@@ -208,8 +209,9 @@ static bool named, hold_publish, publishing, stale_mount;
 static unsigned publishes;
 static const atomic_bool *publish_cancel;
 
-bool __wrap_usb_media_publish(const atomic_bool *cancel)
+bool __wrap_usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *receipt)
 {
+    *receipt = (usb_print_mount_t){0};
     pthread_mutex_lock(&mount_lock);
     publishes++;
     publish_cancel = cancel;
@@ -254,8 +256,9 @@ static void check_stale_mount(void)
     }
     lv_obj_t *notice = find_label(lv_screen_active(), warning);
     assert(notice);
-    /* The warning must be the only row, with no stale USB or local jobs. */
-    assert(lv_obj_get_child_count(lv_obj_get_parent(notice)) == 1);
+    /* Only the warning and the explicit source switch, never stale rows. */
+    lv_obj_t *list = lv_obj_get_parent(notice);
+    assert(lv_obj_get_child_count(list) == 2 && find_label(list, locale_get("print.saved")));
     screen_mgr_pop();
     pthread_mutex_lock(&mount_lock);
     stale_mount = false;

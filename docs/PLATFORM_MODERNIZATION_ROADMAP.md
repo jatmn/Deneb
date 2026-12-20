@@ -214,24 +214,6 @@ Also pending, left open by the
   not available
   ([record](evidence/SD_CARD_REFORMAT_2026-12-14.md#open-owner-decision)).
 
-Also pending as of 2026-12-15, from the [security model](SECURITY_MODEL.md):
-
-- **REST printer writes before the first Web setup.** Until setup chooses
-  a password or Open Access, route authentication treats the printer as
-  Open Access. Anyone who reaches HTTPS can heat, move, switch the lights
-  and start or control prints through the REST API; administration and
-  saved history are refused. The installed image starts in this state
-  ([security model](SECURITY_MODEL.md#who-may-do-what),
-  [probe](evidence/SECURITY_MODEL_2026-12-14.md#request-probes)). The
-  owner's acceptance of Open Access (Phase 4 item 10) covers a mode the
-  user chooses, not this default. The options are to accept the default
-  on a trusted LAN, or to refuse those writes until setup is finished,
-  like administration. Cura routes stay open either way (Phase 4 item 9).
-  Until the owner decides, the default is a
-  [release blocker](PROJECT_STATUS.md#known-defects-and-safety-blocks), so
-  no image is offered while it holds. The site and the model state the
-  current behavior.
-
 Also pending, from Phase 6 Part A item 2
 ([print preparation record](evidence/PRINT_PREPARATION_2026-12-14.md)):
 
@@ -909,6 +891,11 @@ Phase 3 item 6 is step 4.
    Part B. Stock Cura must be able to save material profiles without a
    Deneb session, including when the Web UI has a password (owner decision,
    2026-12-14). These uploads may use only an already approved microSD card.
+
+   Require a Web password or an explicit choice of Open Access before
+   accepting REST printer controls or print uploads. Keep status, setup
+   and cancellation available before that choice. This leaves the Cura
+   routes open ([access rules](SECURITY_MODEL.md#who-may-do-what)).
 10. Give the image SSH as a standard feature (owner decision, 2026-12-10):
     - SSH is off after an install and after a factory reset;
     - the owner of the printer switches it on and off from the touchscreen

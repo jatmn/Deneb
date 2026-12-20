@@ -143,7 +143,9 @@ static int send_status_probe(deneb_print_service_t *svc, int include_version)
     if (rc != 0)
         return rc;
 
-    if (svc->status.state == DENEB_PRINT_STATE_MANUAL_HEATING) {
+    if (svc->status.state == DENEB_PRINT_STATE_MANUAL_HEATING ||
+        svc->status.state == DENEB_PRINT_STATE_IDLE ||
+        svc->status.state == DENEB_PRINT_STATE_COMPLETE) {
         svc->status.material_probe_ms = deneb_service_context_monotonic_ms();
         svc->status.material_probe_sequence = sequence;
         svc->status.material_probe_seen = false;

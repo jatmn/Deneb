@@ -98,15 +98,16 @@ async function testStatusFallback() {
 
     api.connectSSE();
     const printing = sources.at(-1);
-    printing.onmessage({data: '{"status":"printing"}'});
+    printing.onmessage({data: '{"status":"printing","connected":true}'});
     api.pollStatus();
     assert.equal(requests.length, 0, 'an active status stream owns display updates');
     printing.onerror();
+    assert.equal(updates.at(-1), 'offline', 'release old data before the fallback request completes');
     timer(3000);
     assert.equal(requests.length, 1, 'a broken status stream starts REST fallback');
     requests.shift()({status: 'paused'});
     await Promise.resolve();
-    assert.deepEqual(updates, ['idle', 'printing', 'offline', 'printing', 'paused']);
+    assert.deepEqual(updates, ['idle', 'printing', 'offline', 'printing', 'offline', 'paused']);
 
     const older = api.pollStatus();
     const newer = api.pollStatus();
@@ -138,7 +139,7 @@ async function testSilentLinkLoss() {
     api.connectSSE();
     const source = sources.at(-1);
     const initial = timer(5000);
-    source.onmessage({data: '{"status":"printing"}'});
+    source.onmessage({data: '{"status":"printing","connected":true,"is_printing":true}'});
     const afterStatus = timer(5000);
     assert.notEqual(afterStatus, initial);
     source.ping();
@@ -146,6 +147,9 @@ async function testSilentLinkLoss() {
     assert.equal(updates.length, 1, 'no status redraw on ping');
     fire(5000);
     assert.equal(source.closed, true);
+    assert.equal(updates.at(-1).connected, false);
+    assert.equal(updates.at(-1).is_printing, true, 'retain Stop eligibility until fallback resolves');
+    assert.equal(updates.at(-1).serviceUnavailable, undefined, 'REST may still work');
     source.onerror();
     source.ping();
     assert.equal(requests.length, 1, 'a stalled stream triggers one fallback');

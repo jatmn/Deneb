@@ -222,8 +222,9 @@ The [image package](../image/packages/deneb-dfsvc/Makefile) installs
 `/etc/init.d/deneb-dfsvc`, disabled by default. On **Connect**, the API
 creates the pairing request, enables the service and starts it. A status
 check leaves the service alone. [Disconnect](src/screens/screen_digital_factory.c)
-takes two taps. After a successful disconnect, the touchscreen clears the
-cluster setting, stops the service and disables it.
+opens a warning. Choose **Disconnect** above **Cancel** to confirm.
+Tapping the same spot again cancels. After a successful disconnect, the
+touchscreen clears the cluster setting, stops the service and disables it.
 See [project status](../docs/PROJECT_STATUS.md) for target coverage.
 
 ## Screen Navigation
@@ -277,9 +278,18 @@ JSON locale files in /etc/deneb/locales/ on the device.
 Supported: en, nl, de, fr, zh-Hans, en-pirate, en-1337.
 Set via Settings > Language or: `uci set deneb.system.language=de && uci commit deneb`
 
-Translated UI text uses generated LVGL font subsets for non-ASCII glyphs used
-by the bundled locale files. Regenerate those fonts whenever locale text adds
-new non-ASCII characters.
+Montserrat uses a two-bit Deneb fallback for translated text. The host
+`deneb-font-tests` check renders the letters in every catalog and the built-in
+English text at all three sizes. Normal builds use the checked-in bitmaps.
+
+To refresh the subsets, download the Noto Sans CJK SC Regular OTF and the
+bundled LVGL converter archive from the [source inventory](../docs/SOURCE_PROVENANCE.md).
+With the pinned LVGL submodule, Bun 1.5.0 and jq available, run this from the
+repository root. Omit `--write` to check for byte-identical output.
+
+```sh
+bash tools/render-touch-fonts.sh NotoSansCJKsc-Regular.otf lv_font_conv-1.5.3.tgz --write
+```
 
 ## License
 
