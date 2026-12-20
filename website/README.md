@@ -34,15 +34,16 @@ hugo.yaml mount. `scripts/build.sh` runs that check again against
 `scripts/check-site-links-selftest.sh`) on every required
 `policy-validation` run. When the revision range touches website-related
 paths (same set as `.github/workflows/website.yml`), `policy-validation`
-also runs `website/scripts/build.sh` so merges cannot pass without a full
-Hugo build and post-build link validation. The Website workflow builds on
-those paths too and uploads deploy artifacts on `main`.
+also runs `website/scripts/bunny-storage-base-selftest.sh` and
+`website/scripts/build.sh` so merges cannot pass without a full Hugo build and
+post-build link validation. The Website workflow builds and deploys on `main`
+pushes and manual dispatches without duplicating PR builds.
 
 ## Deploy
 
-GitHub Actions workflow `.github/workflows/website.yml` builds on changes to
-this tree and related assets, then on `main` uploads `website/public/` to a
-Bunny Storage Zone and purges the Pull Zone.
+GitHub Actions workflow `.github/workflows/website.yml` builds on `main`
+changes to this tree and related assets (and on manual dispatches), then
+uploads `website/public/` to a Bunny Storage Zone and purges the Pull Zone.
 
 Repository secrets:
 

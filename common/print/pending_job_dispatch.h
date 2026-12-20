@@ -9,9 +9,10 @@
 typedef struct {
     void *ctx;
     int (*start_allowed)(void *ctx);
-    /* Both send callbacks propagate DENEB_COMMAND_UNCONFIRMED if the
-     * request left the client but there was no definitive reply. */
+    /* A waiting job is cancelled by confirming idle under the queue lock.
+     * Return -1 on a lost read-only reply so the cancellation can be retried. */
     int (*send_abort)(void *ctx);
+    /* A lost JOB reply must propagate DENEB_COMMAND_UNCONFIRMED. */
     int (*send_job)(void *ctx, const deneb_print_job_start_plan_t *plan);
 } deneb_pending_job_dispatch_ops_t;
 
