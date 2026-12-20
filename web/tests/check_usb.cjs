@@ -83,6 +83,53 @@ module.exports = async function checkUsb(root, request, session, until) {
     expect(await stuck, 503, unknown);
     expect(await scan(), 200, report);
 
+    // A signed image has exactly one version verdict. Keep the original
+    // six-counter action independent, including on a mixed installation.
+    const versions = () => send('POST', 'versions');
+    fs.unlinkSync(calls);
+    for (const tls of [false, null])
+        assert.equal((await send('POST', 'versions', tls)).status, 403);
+    assert.equal((await save('versions')).status, 400);
+    for (const bad of ['versions\n', 'versions\nfile', 'versions\0x', 'versions '])
+        assert.equal((await send('POST', bad)).status, 400);
+    assert.equal(fs.existsSync(calls), false);
+    const counts = {...report, signed: 4, legacy: 110, newer: 1, same: 1, older: 1, unordered: 1};
+    const verdicts = JSON.stringify(counts);
+    supply(0, verdicts);
+    expect(await versions(), 200, counts);
+    assert.equal(fs.readFileSync(calls, 'utf8'), '--web-usb-versions\nversions\n');
+    expect(await scan(), 503, unknown);
+    for (const signed of [0, 128]) {
+        const limit = {signed, bad_signature: 0, wrong_board: 0, stock: 0, raw: 0, legacy: 0,
+            newer: 0, same: signed, older: 0, unordered: 0};
+        supply(0, JSON.stringify(limit));
+        expect(await versions(), 200, limit);
+    }
+    for (const bad of [text, verdicts + '\n', verdicts + '\0', verdicts.replace('110', '111'),
+        verdicts.replace('"older":1', '"older":01'), verdicts.replace('"same":1', '"same":-1'),
+        verdicts.replace('"newer":1,"same":1', '"same":1,"newer":1'),
+        JSON.stringify({...counts, unordered: 0}), JSON.stringify({...counts, newer: 2}),
+        JSON.stringify({...counts, path: 'secret'})]) {
+        supply(0, bad);
+        expect(await versions(), 503, unknown);
+    }
+    supply(2);
+    expect(await versions(), 409, {outcome: 'rejected', reason: 'absent'});
+    supply(3);
+    expect(await versions(), 409, busy);
+    supply(4);
+    expect(await versions(), 503, unknown);
+    supply(2, verdicts);
+    expect(await versions(), 503, unknown);
+    const unranked = {...counts, newer: 0, same: 0, older: 0, unordered: 4};
+    supply(0, JSON.stringify(unranked));
+    fs.unlinkSync(file('usr/share/deneb/usb-updates'));
+    fs.unlinkSync(file('usr/share/deneb/usb-jobs'));
+    assert.equal((await scan()).status, 403);
+    expect(await versions(), 200, unranked);
+    fs.writeFileSync(file('usr/share/deneb/usb-updates'), '');
+    fs.writeFileSync(file('usr/share/deneb/usb-jobs'), '');
+
     const empty = {files: [], more: false};
     supply(0, JSON.stringify(empty));
     expect(await list('99992\n' + 'é'.repeat(63) + 'x'), 200, empty);

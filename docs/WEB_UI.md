@@ -135,6 +135,13 @@ version and controller checks on the printer. No file is selected or
 installed. An absent or busy drive returns 409. A failed or incomplete
 scan, including the 25-second timeout, returns 503 without any counts.
 
+When the same configuration reports `usb_versions: true`, POST exactly
+`versions` instead to compare signed images with the installed release.
+The reply keeps the six counters above and adds `newer`, `same`, `older`
+and `unordered`. Their sum equals `signed`. A test version on either
+side or a missing installed release identity counts as `unordered`.
+The comparison is read-only. It cannot authorize a reinstall or rollback.
+
 **Settings → Restart printer** requires visible installed Web pages and
 completed setup. Over HTTPS, POST `prepare` as plain text to
 `/api/v1/deneb/admin/restart`, then PUT the exact `confirm` string to
