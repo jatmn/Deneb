@@ -30,6 +30,11 @@
             <span id="status-text">--</span>
         </div>
     </header>
+    <aside id="cancel-notice" hidden>
+        <span id="cancel-result" role="status"></span>
+        <button id="cancel-dismiss" type="button" data-i18n="web.control.cancel_dismiss"
+                onclick="document.getElementById('cancel-notice').hidden = true">Dismiss</button>
+    </aside>
     <aside id="connection-help" role="status" hidden>
         <a id="connection-link" href="maintenance.html" data-i18n="web.error.connection">Live status unavailable. Check the printer before retrying.</a>
     </aside>
