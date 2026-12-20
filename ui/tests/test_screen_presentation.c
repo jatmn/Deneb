@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
+#include "app_fonts.h"
 #include "backend_comm.h"
 #include "command_format.h"
 #include "locale.h"
@@ -13,6 +14,7 @@
 
 #include <assert.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -28,9 +30,8 @@ extern const screen_ops_t screen_temp;
 extern const screen_ops_t screen_diagnostics;
 
 const screen_ops_t screen_set_material = {0};
-lv_font_t deneb_font_12;
-lv_font_t deneb_font_14;
 static printer_state_t observed;
+static bool aborting;
 static unsigned state_reads, saved_languages, cancel_requests;
 static unsigned root_refreshes;
 static deneb_sd_state_t card = DENEB_SD_READY;
@@ -71,6 +72,7 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
 
 const printer_state_t *backend_get_state(void) { state_reads++; return &observed; }
 int backend_has_active_print_context(void) { return observed.is_printing; }
+int backend_has_abort_print_context(void) { return aborting; }
 int backend_is_ready(void) { return 1; }
 int backend_manual_action_allowed(void) { return !observed.is_printing; }
 int backend_print_start_allowed(void) { return 0; }
@@ -239,6 +241,75 @@ static unsigned tick_count(unsigned steps)
         lv_timer_handler();
     }
     return state_reads - initial;
+}
+
+static void check_timer(const char *caption, const char *value)
+{
+    lv_obj_t *refresh = visible_button(LV_SYMBOL_REFRESH);
+    lv_obj_t *row = lv_obj_get_parent(refresh);
+    lv_obj_t *file = lv_obj_get_child(row, 0);
+    lv_obj_t *timer = lv_obj_get_child(row, 1);
+    lv_obj_update_layout(row);
+    char expected[48];
+    snprintf(expected, sizeof(expected), "%s%s%s", caption, *caption ? " " : "", value);
+    assert(!strcmp(lv_label_get_text(timer), expected));
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(file, 0)), locale_get("print.select_usb_file")));
+    lv_point_t size;
+    lv_text_get_size(&size, expected, lv_obj_get_style_text_font(timer, 0),
+                     lv_obj_get_style_text_letter_space(timer, 0), 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    assert(size.x <= lv_obj_get_content_width(timer) && size.y <= lv_obj_get_content_height(timer));
+    lv_area_t left, middle, right;
+    lv_obj_get_coords(file, &left);
+    lv_obj_get_coords(timer, &middle);
+    lv_obj_get_coords(refresh, &right);
+    assert(lv_obj_is_visible(timer) && left.x1 >= 0 && left.x2 < middle.x1);
+    assert(middle.x2 < right.x1 && right.x2 < 320 && middle.y1 >= 32 && middle.y2 < 240);
+}
+
+static void check_print_times(void)
+{
+    static const struct { const char *code, *left; } languages[] = {
+        {"en", "Left"}, {"de", "Rest"}, {"en-1337", "L3ft"}, {"en-pirate", "To go"},
+        {"fr", "Reste"}, {"nl", "Nog"}, {"zh-Hans", "待完成"},
+    };
+    for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); ++i) {
+        const char *left = languages[i].left;
+        assert(!locale_set(languages[i].code));
+        observed = (printer_state_t){ .connected = true, .is_printing = true, .time_left = 59 };
+        screen_mgr_push(&screen_print);
+        check_timer(left, "0:00:59");
+        observed.time_left = 0;
+        tick_count(1);
+        check_timer(left, "--:--");
+        observed.time_left = INT_MAX;
+        tick_count(1);
+        check_timer("", "596523:14:07");
+        /* Zeros take more room than the digits of the largest possible estimate. */
+        observed.time_left = 500000 * 3600;
+        tick_count(1);
+        check_timer("", "500000:00:00");
+        observed.is_printing = false;
+        observed.is_paused = true;
+        observed.time_left = 100 * 3600 - 1;
+        tick_count(1);
+        check_timer(left, "99:59:59");
+        observed.connected = false;
+        tick_count(1);
+        check_timer(left, "--:--");
+        observed.connected = true;
+        observed.is_paused = false;
+        tick_count(1);
+        check_timer(left, "--:--");
+        observed.is_printing = true;
+        aborting = true;
+        tick_count(1);
+        check_timer(left, "--:--");
+        aborting = false;
+        observed.has_error = true;
+        tick_count(1);
+        check_timer(left, "--:--");
+        screen_mgr_pop();
+    }
 }
 
 /* The installed image mounts USB for the export itself. The host stub
@@ -636,8 +707,7 @@ int main(int argc, char **argv)
     assert((argc == 2 || measure_only) && chdir(argv[1]) == 0);
     static uint16_t draw_buffer[320 * 40];
     lv_init();
-    deneb_font_12 = lv_font_montserrat_12;
-    deneb_font_14 = lv_font_montserrat_14;
+    deneb_fonts_init();
     lv_display_t *display = lv_display_create(320, 240);
     assert(display && locale_init("en") == 0);
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
@@ -663,7 +733,7 @@ int main(int argc, char **argv)
     lv_timer_handler();
     assert(state_reads == reads_on_reveal + 1 && root_refreshes == 2);
     unsigned visible = tick_count(8);
-    assert(find_label(lv_screen_active(), "Left 2 min"));
+    assert(find_label(lv_screen_active(), "Left 0:02:00"));
 
     click(locale_get("print.pause"));
     tick_count(2);
@@ -688,7 +758,7 @@ int main(int argc, char **argv)
     unsigned covered = tick_count(8);
     observed.time_left = 300;
     click(LV_SYMBOL_LEFT);
-    bool immediate = find_label(lv_screen_active(), "Left 5 min") != NULL;
+    bool immediate = find_label(lv_screen_active(), "Left 0:05:00") != NULL;
     if (!measure_only) {
         assert(visible == 8 && covered == 0 && immediate);
         assert(tick_count(1) == 1);
@@ -703,7 +773,7 @@ int main(int argc, char **argv)
     unsigned rebuilt_covered = tick_count(8);
     observed.time_left = 420;
     click(LV_SYMBOL_LEFT);
-    bool rebuilt_immediate = find_label(lv_screen_active(), "Left 7 min") != NULL;
+    bool rebuilt_immediate = find_label(lv_screen_active(), "Nog 0:07:00") != NULL;
     if (!measure_only) {
         assert(rebuild == 0 && rebuilt_covered == 0 && rebuilt_immediate);
         assert(find_label(lv_screen_active(), locale_get(screen_print.name)));
@@ -904,6 +974,7 @@ int main(int argc, char **argv)
     check_diagnostics_usb_export();
     check_stale_mount();
     check_print_mount_on_close();
+    check_print_times();
     lv_display_delete(display);
     locale_deinit();
     lv_deinit();

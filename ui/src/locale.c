@@ -876,6 +876,15 @@ int locale_format_ss(char *out, size_t out_size, const char *key,
     return locale_format_string_values(out, out_size, key, values, 2);
 }
 
+void locale_format_duration(char *out, size_t out_size, int seconds)
+{
+    if (seconds <= 0)
+        snprintf(out, out_size, "--:--");
+    else
+        snprintf(out, out_size, "%d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60,
+                 seconds % 60);
+}
+
 int locale_set(const char *lang)
 {
     return locale_init(lang);

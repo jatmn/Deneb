@@ -267,7 +267,9 @@ During a print, **Material** shows the type requested by the file.
 Check the loaded spool separately. A `--` means Deneb could not identify
 the requested material. **Total** and **Left** show the estimated full
 print duration and remaining time in hours, minutes and seconds. An
-unavailable estimate appears as `--:--`.
+unavailable estimate appears as `--:--`. **Print from USB** shows the
+running or paused job’s remaining time beside the file selector. If the
+label would crowd the time, only the time appears.
 
 If Deneb refuses a file before printing, tap **Error - tap for details**
 on **Status**. When **File refused** appears, read the reason and tap
