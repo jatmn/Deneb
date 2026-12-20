@@ -1143,6 +1143,7 @@ static void check_saved_job(void)
     deneb_status_payload_resolve_filename_value(panel.filename, 1, &ctx, &ctx,
         retained, sizeof(retained), display, sizeof(display));
     assert(!strcmp(display, name));
+    assert(deneb_status_state_has_print_name(&panel, display));
     assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
     assert(!strcmp(line, "M105"));
     deneb_print_service_close(&svc);
