@@ -237,6 +237,7 @@ bool plate_screen_poll(const char *current) { (void)current; return false; }
 bool notice_screen_close_if_cleared(void) { return false; }
 void notice_screen_check_update(void) {}
 
+void idle_display_start(void) { assert(0); } /* No touch device in this fixture. */
 int touch_driver_init(void) { return 0; }
 void touch_driver_deinit(void) {}
 int touch_driver_get_fd(void) { return -1; }
