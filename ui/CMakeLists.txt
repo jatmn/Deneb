@@ -729,6 +729,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/print_string.c)
     target_include_directories(deneb-status-screen-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-status-screen-tests PRIVATE
+        DENEB_IMAGE_ADMIN DENEB_ACTIVITY_PATH="${CMAKE_CURRENT_BINARY_DIR}/status-activity"
         DENEB_ACTIVE_THUMB_PATH="${CMAKE_CURRENT_BINARY_DIR}/status-test-thumbnail.rgb565")
     target_link_libraries(deneb-status-screen-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-status-screen-tests COMMAND deneb-status-screen-tests)
@@ -802,7 +803,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/print_string.c
         ../common/print/status_state.c
         ../common/print/system_language.c)
-    target_compile_definitions(deneb-screen-presentation-tests PRIVATE DENEB_IMAGE_STORAGE DENEB_USB_MEDIA)
+    target_compile_definitions(deneb-screen-presentation-tests PRIVATE DENEB_IMAGE_STORAGE DENEB_USB_MEDIA
+        DENEB_IMAGE_ADMIN DENEB_ACTIVITY_PATH="${CMAKE_CURRENT_BINARY_DIR}/presentation-activity")
     target_include_directories(deneb-screen-presentation-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-screen-presentation-tests PRIVATE LOCALE_DIR="."
         DENEB_PENDING_JOB_PATH="${CMAKE_CURRENT_BINARY_DIR}/presentation-pending.json")

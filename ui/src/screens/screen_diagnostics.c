@@ -17,6 +17,89 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+#include "remote_activity.h"
+
+static lv_obj_t *lan_empty;
+static struct {
+    lv_obj_t *card, *age, *request, *result;
+} lan_rows[DENEB_ACTIVITY_ROWS];
+
+static void lan_text(lv_obj_t *label, const char *text)
+{
+    if (strcmp(lv_label_get_text(label), text))
+        lv_label_set_text(label, text);
+}
+
+static void refresh_lan(void)
+{
+    deneb_remote_event_t events[DENEB_ACTIVITY_ROWS];
+    unsigned n = deneb_remote_history(events);
+    lv_obj_set_hidden(lan_empty, n != 0);
+    for (unsigned i = 0; i < DENEB_ACTIVITY_ROWS; i++) {
+        lv_obj_set_hidden(lan_rows[i].card, i >= n);
+        if (i >= n) continue;
+        const deneb_remote_event_t *event = &events[i];
+        const char *group = event->group == LAN_CLUSTER ? "Cura API" :
+                            event->group == LAN_JOB ? locale_get("lan.job") :
+                            event->group == LAN_PRINTER ? locale_get("network.printer") :
+                            locale_get("menu.settings");
+        char text[96], elapsed[24];
+        long long age = event->age;
+        int unit = age < 60 ? 1 : age < 3600 ? 60 : age < 86400 ? 3600 : 86400;
+        snprintf(elapsed, sizeof(elapsed), "%lld%s", age / unit,
+                 unit == 1 ? "s" : unit == 60 ? "m" : unit == 3600 ? "h" : "d");
+        locale_format_s(text, sizeof(text), "lan.age_fmt", elapsed);
+        lan_text(lan_rows[i].age, text);
+        snprintf(text, sizeof(text), "%s %s", group, event->method);
+        lan_text(lan_rows[i].request, text);
+        lv_obj_t *result = lan_rows[i].result;
+        const char *decision = locale_get(event->denied ? "lan.denied" : "lan.routed");
+        if (strcmp(lv_label_get_text(result), decision)) {
+            lv_label_set_text(result, decision);
+            lv_obj_set_style_text_color(result, lv_color_hex(event->denied ? UI_COLOR_WARN : UI_COLOR_CYAN), 0);
+        }
+    }
+}
+
+static lv_obj_t *lan_create(void)
+{
+    lv_obj_t *page = ui_create_screen(7, 5, true);
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(page, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t *tip = lv_label_create(page);
+    lv_obj_set_width(tip, 300);
+    lv_obj_set_style_text_font(tip, &deneb_font_12, 0);
+    lv_label_set_text(tip, locale_get("lan.tip"));
+    lan_empty = lv_label_create(page);
+    lv_obj_set_width(lan_empty, 300);
+    lv_label_set_text(lan_empty, locale_get("lan.empty"));
+    for (unsigned i = 0; i < DENEB_ACTIVITY_ROWS; i++) {
+        lv_obj_t *row = lan_rows[i].card = ui_create_card(page, 300, 25, 4);
+        lv_obj_set_style_text_font(row, &deneb_font_12, 0);
+        lan_rows[i].age = lv_label_create(row);
+        lv_obj_align(lan_rows[i].age, LV_ALIGN_LEFT_MID, 0, 0);
+        lv_obj_set_style_text_color(lan_rows[i].age, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+        lan_rows[i].request = lv_label_create(row);
+        lv_obj_align(lan_rows[i].request, LV_ALIGN_LEFT_MID, 72, 0);
+        lan_rows[i].result = lv_label_create(row);
+        lv_obj_align(lan_rows[i].result, LV_ALIGN_RIGHT_MID, 0, 0);
+    }
+    return page;
+}
+
+const screen_ops_t screen_lan = {
+    .name = "lan.title", .create = lan_create, .show_back = true,
+    .refresh = refresh_lan, .refresh_period_ms = 1000
+};
+
+void open_lan_history(lv_event_t *e)
+{
+    (void)e;
+    screen_mgr_push(&screen_lan);
+}
+#endif
+
 /* One switch. An image saves only through the installed touchscreen's own
  * short writable USB mount. The read-only RAM preview never writes. */
 #if !defined(DENEB_IMAGE_STORAGE) || (defined(DENEB_USB_MEDIA) && !defined(DENEB_RAM_PREVIEW))
@@ -294,6 +377,10 @@ static lv_obj_t *diagnostics_create(void)
     lv_obj_set_style_text_font(status_label, &deneb_font_12, 0);
     refresh_export();
 
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+    ui_create_btn(diagnostics_screen, 300, 36, locale_get("lan.title"),
+                  &deneb_font_12, UI_BTN_DEFAULT, open_lan_history, NULL, NULL);
+#endif
     return diagnostics_screen;
 }
 

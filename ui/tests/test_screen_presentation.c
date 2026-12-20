@@ -6,6 +6,7 @@
 #include "manual_operation.h"
 #include "pending_job_dispatch.h"
 #include "print_state_rules.h"
+#include "remote_activity.h"
 #include "screen_mgr.h"
 #include "sd_card.h"
 
@@ -185,6 +186,21 @@ static unsigned tick_count(unsigned steps)
 static void check_diagnostics_usb_export(void)
 {
     screen_mgr_push(&screen_diagnostics);
+    unlink(DENEB_ACTIVITY_PATH);
+    click(locale_get("lan.title"));
+    assert(find_label(lv_screen_active(), locale_get("lan.empty")));
+    deneb_remote_attempt("/cluster-api/v1/print_jobs/", "DELETE", false);
+    deneb_remote_attempt("/api/v1/print_job", "POST", true);
+    tick_count(3);
+    assert(find_label(lv_screen_active(), "Cura API DELETE"));
+    assert(find_label(lv_screen_active(), "Job POST"));
+    assert(find_label(lv_screen_active(), locale_get("lan.denied")));
+    assert(find_label(lv_screen_active(), locale_get("lan.routed")));
+    assert(!unlink(DENEB_ACTIVITY_PATH));
+    tick_count(3);
+    assert(!find_label(lv_screen_active(), "Job POST"));
+    assert(find_label(lv_screen_active(), locale_get("lan.empty")));
+    screen_mgr_pop();
     assert(find_label(lv_screen_active(), locale_get("diagnostics.message")));
     assert(!find_label(lv_screen_active(), locale_get("diagnostics.web_only")));
     lv_obj_t *button = visible_button(locale_get("diagnostics.export_logs"));
