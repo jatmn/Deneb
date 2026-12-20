@@ -29,7 +29,7 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
     (void)upload;
     (void)resp;
     assert(strcmp(boundary, "status-fixture") == 0);
-    assert(strcmp(upload_path, UPLOAD_FILE_TEMPLATE) == 0);
+    assert(strcmp(upload_path, UPLOAD_FD_PREFIX "17") == 0);
     assert(!atomic_load(cancelled));
     return 0;
 }
@@ -87,7 +87,7 @@ static void test_event_wait(void)
     printer_state.last_update_ms = (uint32_t)(now - 100);
     assert(next_wait_ms(now, 1) == DENEB_STATUS_STALE_MS - 100);
     upload_request_t request = { .multipart_boundary = "status-fixture",
-                                 .upload_path = UPLOAD_FILE_TEMPLATE };
+                                 .upload_path = UPLOAD_FD_PREFIX "17" };
     uploads[0].request = &request;
     uploads[0].last_progress_ms = now - UPLOAD_IDLE_TIMEOUT_MS + 350;
     assert(next_wait_ms(now, 1) == 350);

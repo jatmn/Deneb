@@ -405,7 +405,8 @@ int main(void)
     char partial[sizeof(((upload_request_t *)0)->upload_path)];
     assert(find_upload(pair[0]) && deneb_background_action_running("lock"));
     snprintf(partial, sizeof(partial), "%s", find_upload(pair[0])->request->upload_path);
-    assert(!access(partial, F_OK));
+    struct stat body;
+    assert(!stat(partial, &body) && S_ISREG(body.st_mode) && !body.st_nlink);
     close_client(pair[0]);
     assert(access(partial, F_OK) && errno == ENOENT);
     assert(!close(pair[1]) && !deneb_background_action_running("lock"));

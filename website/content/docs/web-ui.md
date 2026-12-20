@@ -94,8 +94,9 @@ clear, idle and ready.
   or **Reject job**. In Open Access anyone on your trusted network can
   change this setting.
 - **Jobs** shows transfer progress, in MiB sent, and what the upload is
-  doing. You can cancel while the browser is sending. The printer then
-  deletes the partial file. A file that arrived just before you cancelled
+  doing. You can cancel while the browser is sending. The printer releases
+  the partial file if you cancel or the API stops during transfer.
+  A file that arrived just before you cancelled
   can still start, so check Jobs before trying again. Once the whole file
   is sent, the printer checks it and the upload can no longer be
   cancelled. Check job status before trying again after an interruption.
