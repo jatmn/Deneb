@@ -759,7 +759,7 @@ Deneb.network = {
 
     controls: function() {
         return '<section id="client-settings" class="card" hidden>' +
-            '<div class="card-title">Wi-Fi</div>' +
+            '<h2 class="card-title">Wi-Fi</h2>' +
             '<p data-i18n="web.wifi.note">Use Ethernet. Changing Wi-Fi can disconnect the printer.</p>' +
             '<label for="wifi-ssid" data-i18n="web.wifi.ssid">Network name</label>' +
             '<input class="input" id="wifi-ssid" maxlength="32" autocomplete="off" spellcheck="false">' +

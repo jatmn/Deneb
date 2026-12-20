@@ -44,9 +44,18 @@ async function checkLayout(page, wide) {
     assert.ok(wide ? columns > 1 : columns === 1, 'unexpected card layout');
 }
 
+async function checkHeadings(page, title, sections) {
+    await page.getByRole('heading', { name: title, exact: true, level: 1 }).waitFor();
+    assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1);
+    for (const name of sections)
+        assert.equal(await page.getByRole('heading', { name, exact: true, level: 2 }).count(), 1, name);
+}
+
 async function checkMotion(page, strings) {
     await page.getByRole('link', { name: strings['web.nav.control'], exact: true }).click();
-    await page.getByRole('heading', { name: strings['web.control.motion'], level: 2 }).waitFor();
+    await checkHeadings(page, strings['web.nav.control'], [
+        strings['web.control.print'], strings['web.control.temperature'], strings['web.control.motion']
+    ]);
     for (const direction of ['bed_up', 'bed_down']) {
         const name = strings['web.control.build_plate'] + ' ' + strings['web.control.' + direction];
         assert.equal(await page.getByRole('button', { name, exact: true }).count(), 1);
@@ -112,6 +121,8 @@ async function checkPage(page, origin, wide) {
         await page.locator('#lang-select').selectOption(lang);
         await page.locator('html[lang="' + lang + '"]').waitFor();
         assert.equal(await page.getByLabel(strings['web.settings.language']).inputValue(), lang);
+        await checkHeadings(page, strings['web.nav.settings'], [strings['web.settings.auth'], 'Wi-Fi', 'microSD']);
+        assert.equal(await page.getByRole('heading', { name: strings['web.settings.language'], exact: true }).count(), 0);
         await checkLayout(page, wide);
         if (!wide && (lang === 'de' || lang === 'fr')) await checkReverseFocus(page, strings);
 
@@ -120,8 +131,18 @@ async function checkPage(page, origin, wide) {
         await page.locator('#jobs-history').getByText('sample.gcode', { exact: true }).waitFor();
         await page.locator('#jobs-history').getByText(strings['web.jobs.result.error'], { exact: true }).waitFor();
         assert.equal(await page.locator('#jobs-current').textContent(), strings['web.jobs.no_current']);
+        await checkHeadings(page, strings['web.nav.jobs'], [
+            strings['web.jobs.current'], strings['web.jobs.pending'], strings['web.jobs.history']
+        ]);
         await checkLayout(page, wide);
         await checkMotion(page, strings);
+
+        await page.getByRole('link', { name: strings['web.nav.about'], exact: true }).click();
+        await checkHeadings(page, strings['web.nav.about'], [strings['web.about.title']]);
+        await page.getByRole('link', { name: strings['web.nav.status'], exact: true }).click();
+        await checkHeadings(page, strings['web.nav.status'], [
+            strings['web.status.progress'], strings['web.status.temperatures'], strings['web.status.position'] + ' (mm)'
+        ]);
         assert.deepEqual(errors, []);
     }
 }
