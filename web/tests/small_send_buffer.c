@@ -109,6 +109,14 @@ const printer_state_t *__wrap_backend_zmq_get_state(void)
 int __real_backend_zmq_send_command(const char *cmd, const char *args);
 int __wrap_backend_zmq_send_command(const char *cmd, const char *args)
 {
+    if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE) && !access("usb-test", F_OK)) {
+        int lock = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+        if (lock < 0 || strcmp(args, "{}")) _exit(1);
+        close(lock);
+        if (!unlink("usb-busy")) return DENEB_COMMAND_STALE;
+        if (!unlink("usb-lost")) return DENEB_COMMAND_UNCONFIRMED;
+        return 0;
+    }
     if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_COLD)) {
         if (strcmp(args, "{}") || deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0 ||
             deneb_background_action_share("./tmp/deneb-maintenance.lock") >= 0)

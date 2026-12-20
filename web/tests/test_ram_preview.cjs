@@ -156,6 +156,10 @@ esac
             assert.equal(await request(method, '/api/v1/deneb/admin/restart', {
                 'Content-Length': 7, 'Content-Type': 'text/plain'
             }, 'prepare'), 405);
+        for (const method of ['POST', 'PUT'])
+            assert.equal(await request(method, '/api/v1/deneb/admin/usb', {
+                'Content-Length': 2, 'Content-Type': 'text/plain'
+            }, '0\n'), 405);
         const body = '--test--\r\n';
         assert.equal(await request('POST', '/api/v1/print_job', {
             'Content-Length': body.length,
