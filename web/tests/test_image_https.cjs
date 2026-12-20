@@ -393,6 +393,11 @@ touch changed
     assert.equal((await request(true, diagnostics)).status, 403);
     const changeSSH = (body, headers = {}) =>
         request(true, admin + '/ssh', 'PUT', body, { ...web, ...headers, 'Content-Type': 'text/plain' });
+    const sound = path.join(root, 'etc/deneb/touch-sound');
+    const readSound = async (headers = {}) =>
+        JSON.parse((await request(true, admin, 'GET', '', {...web, ...headers})).data).touch_sound;
+    const setSound = (value, headers = {}, tls = true) => request(tls, admin + '/touch-sound',
+        'PUT', value, {...web, 'Content-Type': 'text/plain', ...headers});
     const password = (body, headers = {}) =>
         request(true, admin + '/password', 'PUT', body, { ...web, ...headers, 'Content-Type': 'text/plain' });
     assert.equal((await request(false, admin + '/password', 'PUT', 'test', {
@@ -405,6 +410,7 @@ touch changed
     assert.equal((await sdFormat('PUT', confirmation)).status, 403);
     assert.equal((await request(true, admin)).status, 403);
     assert.equal((await changeSSH('on')).status, 403);
+    assert.equal((await setSound('on')).status, 403);
     assert.equal((await password('\ntest example')).status, 403);
     const open = { auth_required: false };
     assert.equal(await pair(open), 403);
@@ -812,6 +818,30 @@ touch changed
     assert.equal(unsupported.status, 409);
     assert.equal(JSON.parse(unsupported.data).outcome, 'rejected');
     assert.equal((await sdFormat('PUT', confirmation)).status, 409);
+    // No sound by default. Only the preference file is used by this API.
+    assert.equal(await readSound(), false);
+    for (const tls of [false, null]) assert.equal((await setSound('on', {}, tls)).status, 403);
+    for (const invalid of ['', 'ON', '1', 'on\n', 'off\0on'])
+        assert.equal((await setSound(invalid)).status, 400);
+    assert.equal((await setSound('on', {'Content-Type': 'application/json'})).status, 400);
+    fs.writeFileSync(path.join(root, 'fail-worker-start'), '');
+    const notStarted = await setSound('on');
+    assert.equal(notStarted.status, 503);
+    assert.equal(JSON.parse(notStarted.data).outcome, 'rejected');
+    assert.equal(fs.existsSync(sound), false);
+    fs.writeFileSync(sound, 'invalid\n', {mode: 0o600});
+    assert.equal(await readSound(), null);
+    fs.mkdirSync(path.join(root, 'etc/deneb/.touch-sound.tmp'));
+    const uncertain = await setSound('on');
+    assert.equal(uncertain.status, 503);
+    assert.deepEqual(JSON.parse(uncertain.data), {outcome: 'unknown'});
+    assert.equal(fs.readFileSync(sound, 'utf8'), 'invalid\n');
+    fs.rmdirSync(path.join(root, 'etc/deneb/.touch-sound.tmp'));
+    const enabled = await setSound('on');
+    assert.equal(enabled.status, 200);
+    assert.deepEqual(JSON.parse(enabled.data), {saved: true, touch_sound: true});
+    assert.equal(fs.readFileSync(sound, 'utf8'), '1\n');
+    assert.equal(await readSound(), true);
     assert.equal(JSON.parse((await request(true, admin)).data).ssh, false);
     for (const invalid of ['start', 'on\x00', 'on\n', ''])
         assert.equal((await changeSSH(invalid)).status, 400);
@@ -861,6 +891,8 @@ touch changed
         assert.equal(await usbJobs(), visible ? true : undefined);
         assert.equal((await usbRoot()).status, visible ? 409 : 403);
         assert.equal((await request(true, '/index.html')).status, visible ? 200 : 404);
+        assert.equal(await readSound(), visible ? true : undefined);
+        if (!visible) assert.equal((await setSound('off')).status, 403);
         assert.equal((await request(true, admin)).status, 200);
         assert.equal((await request(false, cluster)).data, '[]');
     }
@@ -915,6 +947,7 @@ touch changed
     const busy = await request(true, admin);
     assert.equal(busy.status, 503);
     assert.equal(JSON.parse(busy.data).outcome, 'rejected');
+    assert.equal((await setSound('off')).status, 503);
     const keepalive = Promise.all(streams.map(stream => once(stream, 'data')));
     const [rest, cura] = await Promise.all([request(true, '/api/v1/printer'), request(false, cluster)]);
     assert.equal(rest.status, 200);
@@ -1012,6 +1045,13 @@ touch changed
     assert.equal((await request(true, diagnostics, 'GET', '', {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal((await password('\ntest example')).status, 401);
     assert.equal((await changeSSH('off')).status, 401);
+    assert.equal((await setSound('off')).status, 401);
+    assert.equal(await readSound(session), true, 'saved preference must survive API restarts');
+    const disabled = await setSound('off', session);
+    assert.equal(disabled.status, 200);
+    assert.deepEqual(JSON.parse(disabled.data), {saved: true, touch_sound: false});
+    assert.equal(await readSound(session), false);
+    assert.equal(fs.readFileSync(sound, 'utf8'), '0\n');
     assert.equal((await sdFormat('POST', 'prepare')).status, 401);
     assert.equal((await sdFormat('PUT', confirmation)).status, 401);
     assert.equal((await sdFormat('PUT', confirmation, true, {Authorization: 'Bearer invalid'})).status, 401);
