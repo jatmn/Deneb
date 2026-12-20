@@ -156,7 +156,7 @@ button, .input {
     font: inherit;
 }
 button { font-weight: 600; cursor: pointer; }
-button:disabled { opacity: .55; cursor: not-allowed; }
+button:disabled, button[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
 button:enabled:hover { border-color: currentColor; }
 .btn-primary, .is-active, :is(#auth-toggle, #ssh-toggle, #sound-toggle)[aria-pressed=true] { background: var(--accent); color: var(--card); }
 .btn-warn { background: var(--card); border-color: currentColor; }

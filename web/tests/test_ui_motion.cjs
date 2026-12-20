@@ -898,10 +898,12 @@ async function firmwareSettings(app) {
     assert.equal(build.textContent, 'Deneb 1.2.3 · UM2C');
     assert.equal(scans, 0);
     const scanning = app.scanFirmware();
-    assert.ok(scan.disabled);
+    assert.ok(!scan.disabled, 'Scan USB stays focusable while checking the drive');
+    assert.equal(scan.getAttribute('aria-disabled'), 'true');
     app.scanFirmware();
     await scanning;
     assert.equal(scans, 1);
+    assert.equal(scan.getAttribute('aria-disabled'), 'false');
     assert.equal(result.firstChild.className, 'error');
     assert.equal(result.firstChild.textContent, '2 × ');
     assert.equal(result.firstChild.firstChild.textContent, app.i18n.t('web.firmware.stock'));
@@ -917,7 +919,7 @@ async function firmwareSettings(app) {
         await app.scanFirmware();
         assert.equal(result.childNodes.length, 1);
         assert.equal(result.firstChild.firstChild.textContent, app.i18n.t(message));
-        assert.equal(scan.disabled, false);
+        assert.equal(scan.getAttribute('aria-disabled'), 'false');
     }
     let deadline, finish;
     context.window.setTimeout = (fn, ms) => { assert.equal(ms, 28000); deadline = fn; };
@@ -933,7 +935,7 @@ async function firmwareSettings(app) {
     finish({...report, signed: 1});
     await previous;
     assert.equal(result.firstChild, undefined);
-    assert.equal(scan.disabled, false);
+    assert.equal(scan.getAttribute('aria-disabled'), 'false');
     app.api = api;
 }
 

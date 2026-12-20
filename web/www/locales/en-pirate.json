@@ -64,7 +64,7 @@
   "web.firmware.wrong_board": "Wrong printer or flash layout.",
   "web.firmware.raw": "OpenWrt image without a Deneb signature.",
   "web.firmware.legacy": "Legacy Deneb package.",
-  "web.firmware.review": "Review the files on the printer under Maintenance → Update Firmware → Scan USB.",
+  "web.firmware.review": "To review the files, scan the USB drive from the firmware update screen on the printer.",
   "web.firmware.empty": "No recognized firmware. Check the top level of the drive.",
   "web.firmware.busy": "USB drive in use. Wait for the current task to finish.",
   "web.firmware.failed": "Scan incomplete. Check the drive, keep at most 128 items at the top level and scan again.",

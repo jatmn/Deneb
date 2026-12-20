@@ -64,7 +64,7 @@
   "web.firmware.wrong_board": "Falscher Drucker oder falsche Flash-Aufteilung.",
   "web.firmware.raw": "OpenWrt-Image ohne Deneb-Signatur.",
   "web.firmware.legacy": "Veraltetes Deneb-Paket.",
-  "web.firmware.review": "Prüfen Sie die Dateien am Drucker unter Wartung → Firmware aktualisieren → Scan USB.",
+  "web.firmware.review": "Scannen Sie zur Prüfung der Dateien das USB-Laufwerk auf dem Druckerbildschirm für Firmware-Updates.",
   "web.firmware.empty": "Keine Firmware erkannt. Prüfen Sie das Hauptverzeichnis des Sticks.",
   "web.firmware.busy": "USB-Stick in Verwendung. Warten Sie, bis der aktuelle Vorgang abgeschlossen ist.",
   "web.firmware.failed": "Prüfung unvollständig. Prüfen Sie den Stick, begrenzen Sie das Hauptverzeichnis auf 128 Einträge und versuchen Sie es erneut.",
