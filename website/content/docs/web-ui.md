@@ -260,6 +260,15 @@ count before scanning again. Scan again after changing drives.
 The results count files by content. Deneb flags invalid signatures,
 incompatible layouts, unsigned OpenWrt files and old packages. A valid
 signature alone cannot establish that the version and controller match.
+With version review, the printer groups signed Deneb files into newer,
+same and older releases. Test builds and unreadable installed versions
+appear separately because the printer cannot compare them.
+
+**Back up settings before considering a rollback.** An older release may
+lack fixes and may require erasing settings. A matching version is a
+reinstall candidate. Neither result authorizes installation. Always check
+the printer screen for the final decision.
+
 The red UltiMaker 1.5.3 warning covers both the download archive and the
 firmware image inside it. **Restoring stock firmware would remove Deneb
 and erase its settings and passwords.** Installation is disabled on test
