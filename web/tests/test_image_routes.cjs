@@ -295,6 +295,11 @@ async function run() {
     const invalid = await validate(form.replace('223', '224'));
     assert.equal(invalid.status, 200);
     assert.equal(JSON.parse(invalid.body)[0].fault_code, 'MACHINE_TOO_SMALL_FOR_GCODE');
+    const classic = size => validate(new URLSearchParams({file: header + ';NOZZLE_DIAMETER:' + size}).toString());
+    assert.deepEqual(JSON.parse((await classic('0.40')).body), []);
+    assert.deepEqual(JSON.parse((await classic('0.6')).body).map(f => [f.fault_code, f.fault_level]),
+        [['NOZZLE_MISMATCH', 'WARNING']]);
+    assert.equal(JSON.parse((await classic('bad')).body)[0].fault_code, 'HEADER_MISSING_ITEM');
     if (fs.existsSync(path.join(root, 'spool'))) assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
     for (const name of ['accepted-commands', 'tmp/deneb-cluster-print-job.json'])
         assert.equal(fs.existsSync(path.join(root, name)), false, name);

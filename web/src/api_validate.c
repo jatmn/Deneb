@@ -88,7 +88,7 @@ static int field_index(const char *key)
         if (!strcasecmp(key, bounds[i]) || !strcasecmp(key, cura[i])) return i;
     if (!strcasecmp(key, "TIME")) return TIME_SECONDS;
     if (!strcasecmp(key, "material_guid")) return MATERIAL;
-    if (!strcasecmp(key, "nozzle_size")) return NOZZLE;
+    if (!strcasecmp(key, "nozzle_size") || !strcasecmp(key, "NOZZLE_DIAMETER")) return NOZZLE;
     return -1;
 }
 
