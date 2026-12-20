@@ -114,6 +114,7 @@ void api_printer_get(const http_request_t *req, http_response_t *resp)
                               "{\"message\":\"Printer response too large\"}");
         return;
     }
+    backend_zmq_add_job_material(buf, sizeof(buf), strlen(buf));
     api_http_set_body_str(resp, buf);
 }
 

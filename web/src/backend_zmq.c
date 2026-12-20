@@ -29,6 +29,31 @@
 static deneb_print_stop_guard_t stop_guard;
 static char stop_uuid[64];
 
+static const char *live_job_material(const printer_state_t *s)
+{
+    return s->connected && !s->has_error && s->has_native_active && s->native_active &&
+           !deneb_status_state_has_abort_context(s, 0) ? s->job_material : "";
+}
+
+size_t backend_zmq_add_job_material(char *json, size_t cap, size_t len)
+{
+    const printer_state_t *s = backend_zmq_get_state();
+    const char *material = live_job_material(s);
+    if (!*material || len < 3 || len >= cap || json[len - 1] != '}')
+        return len;
+
+    char escaped[2 * sizeof(s->job_material)];
+    deneb_json_escape_string(material, escaped, sizeof(escaped));
+    if (!*escaped || cap - len < sizeof(",\"job_material\":\"\"") + strlen(escaped))
+        return len;
+    int n = snprintf(json + len - 1, cap - len + 1, ",\"job_material\":\"%s\"}", escaped);
+    if (n < 1 || (size_t)n >= cap - len + 1) {
+        memcpy(json + len - 1, "}", 2);
+        return len;
+    }
+    return len + (size_t)n - 1;
+}
+
 static int pending_dispatch_start_allowed(void *ctx)
 {
     (void)ctx;
@@ -463,6 +488,7 @@ static bool status_fields_changed(const printer_state_t *prev)
            status_number_changed(state.pos_y, prev->pos_y) ||
            status_number_changed(state.pos_z, prev->pos_z) ||
            status_number_changed(state.progress, prev->progress) ||
+           strcmp(live_job_material(&state), live_job_material(prev)) != 0 ||
            state.time_total != prev->time_total || state.time_left != prev->time_left ||
            strcmp(state.filename, prev->filename) != 0 ||
            strcmp(state.current_req, prev->current_req) != 0 ||
@@ -674,6 +700,13 @@ const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
         if (!status_event)
             return NULL;
         status_event_len = serialize_status_event(status_event);
+        if (status_event_len > 2) {
+            /* Keep the final two SSE delimiters outside the JSON budget. */
+            size_t n = backend_zmq_add_job_material(
+                status_event, STATUS_EVENT_CAP - 2, status_event_len - 2);
+            memcpy(status_event + n, "\n\n", 3);
+            status_event_len = n + 2;
+        }
         serialized_revision = status_revision;
     }
     if (!status_event_len)

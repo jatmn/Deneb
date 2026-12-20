@@ -252,6 +252,15 @@ static void parse_status_field(const status_field_t *field, const char *value,
         return;
     }
     if (field->kind == STATUS_TEXT || field->kind == STATUS_ERROR_KEY) {
+        /* jobMaterial is optional text. A scalar such as null is not a
+         * material name, even though the shared decoder accepts scalars. */
+        if (target == payload->job_material) {
+            const char *p = value, *end = value + size;
+            while (p < end && isspace((unsigned char)*p)) ++p;
+            if (p == end || *p++ != ':') return;
+            while (p < end && isspace((unsigned char)*p)) ++p;
+            if (p == end || *p != '"') return;
+        }
         if (deneb_json_copy_value_span(value, size, target, field->value_size) != 0)
             target[0] = '\0';
         if (field->kind == STATUS_TEXT)

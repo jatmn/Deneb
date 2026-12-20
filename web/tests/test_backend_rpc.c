@@ -72,6 +72,65 @@ static void publish_until(void *pub, const char *frame, deneb_manual_state_t man
     assert(!"status publication was not observed");
 }
 
+static uint64_t test_job_material(void *pub, uint64_t previous)
+{
+    static const struct {
+        const char *fields, *expected;
+    } samples[] = {
+        {"\"denebActive\":true,\"jobMaterial\":\"PLA\"", "PLA"},
+        {"\"denebActive\":true,\"jobMaterial\":\"A\\\"B\\\\C\"", "A\"B\\C"},
+        {"\"denebActive\":true", NULL},
+        {"\"denebActive\":true,\"jobMaterial\":null", NULL},
+        {"\"denebActive\":true,\"jobMaterial\":42", NULL},
+        {"\"denebActive\":true,\"jobMaterial\":\"0123456789012345678901234567890123456789\"", NULL},
+        {"\"denebActive\":false,\"jobMaterial\":\"PLA\"", NULL},
+        {"\"req\":\"Printing\",\"jobMaterial\":\"PLA\"", NULL},
+        {"\"denebActive\":true,\"jobMaterial\":\"PLA\",\"received_faults\":[1]", NULL},
+        {"\"denebActive\":true,\"jobMaterial\":\"PLA\",\"req\":\"Aborting\"", NULL},
+        {"\"denebActive\":true,\"jobMaterial\":\"PETG\",\"req\":\"Paused\"", "PETG"},
+        {NULL, NULL}, /* Expire the paused status with the material still cached. */
+    };
+    for (size_t i = 0; i < sizeof(samples) / sizeof(*samples); ++i) {
+        const char *expected = samples[i].expected;
+        if (samples[i].fields) {
+            char frame[256];
+            snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":%d,"
+                     "\"Ttot\":244,\"Tleft\":111,%s}", (int)DENEB_MANUAL_COMPLETE, samples[i].fields);
+            publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+        } else {
+            state.last_update_ms -= DENEB_STATUS_STALE_MS;
+            backend_zmq_poll();
+            assert(!state.connected);
+        }
+        size_t len;
+        uint64_t revision;
+        const char *event = backend_zmq_get_status_event(&len, &revision);
+        assert(event && len == strlen(event) && !strcmp(event + len - 3, "}\n\n"));
+        if (i < 3 || !state.connected)
+            assert(revision > previous); /* A material-only change must invalidate the cached event. */
+        previous = revision;
+
+        deneb_printer_status_response_t response;
+        backend_zmq_get_printer_status_response(&response);
+        char rest[DENEB_PRINTER_ROOT_CAP];
+        int n = deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest));
+        assert(n > 0);
+        size_t full = backend_zmq_add_job_material(rest, sizeof(rest), (size_t)n);
+        assert(full == strlen(rest) && rest[full - 1] == '}');
+        const char *views[] = {rest, event + strlen("data: ")};
+        for (size_t j = 0; j < 2; ++j) {
+            char value[40];
+            int found = !deneb_json_get_value(views[j], "job_material", value, sizeof(value));
+            assert(found == (expected != NULL));
+            if (expected) {
+                assert(!strcmp(value, expected));
+                assert(strstr(views[j], "\"time_total\":244,\"time_left\":111"));
+            }
+        }
+    }
+    return previous;
+}
+
 static void publish_manual_until(void *pub, deneb_manual_state_t manual_state)
 {
     char frame[128];
@@ -214,6 +273,8 @@ static void test_worst_case_status_event(void)
     memset(state.machine_type, '"', sizeof(state.machine_type) - 1);
     state.machine_type[sizeof(state.machine_type) - 1] = '\0';
     state.nozzle_temp_cur = state.nozzle_temp_set = -FLT_MAX;
+    memset(state.job_material, '"', sizeof(state.job_material) - 1);
+    state.job_material[sizeof(state.job_material) - 1] = '\0';
     state.bed_temp_cur = state.bed_temp_set = state.topcap_temp_cur = -FLT_MAX;
     state.pos_x = state.pos_y = state.pos_z = state.progress = -FLT_MAX;
     state.nozzle_temp_missing = state.bed_temp_missing = state.print_interrupted = true;
@@ -226,6 +287,16 @@ static void test_worst_case_status_event(void)
     state.has_native_active = state.native_active = true;
     snprintf(state.current_req, sizeof(state.current_req), "%s", DENEB_PRINT_REQ_PREPARE);
     state.has_error = state.is_paused = state.topcap_present = false;
+    /* One byte short must preserve the core object. An exact fit must
+     * include all 39 escaped bytes, the closing brace and the terminator. */
+    char json[128] = "{\"x\":1}";
+    size_t core = strlen(json);
+    size_t cap = sizeof("{\"x\":1,\"job_material\":\"\"}") + 2 * strlen(state.job_material);
+    assert(backend_zmq_add_job_material(json, cap - 1, core) == core && !strcmp(json, "{\"x\":1}"));
+    assert(backend_zmq_add_job_material(json, cap, core) == cap - 1);
+    char value[sizeof(state.job_material)];
+    assert(!deneb_json_get_value(json, "job_material", value, sizeof(value)));
+    assert(!strcmp(value, state.job_material));
     state.pcb_id_valid = true;
     /* Pad the route URL until the route fields fill their 255-byte buffer. */
     backend_route.status_url = url;
@@ -234,6 +305,17 @@ static void test_worst_case_status_event(void)
     assert(base > 0 && base < 255);
     memset(url, 'u', (size_t)(255 - base));
     assert(deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route)) == 255);
+
+    ++status_revision;
+    size_t full;
+    uint64_t revision;
+    const char *wire = backend_zmq_get_status_event(&full, &revision);
+    assert(wire && full < STATUS_EVENT_CAP && full == strlen(wire));
+    assert(!strcmp(wire + full - 3, "}\n\n"));
+    if (strstr(wire, "\"job_material\"")) {
+        assert(!deneb_json_get_value(wire + strlen("data: "), "job_material", value, sizeof(value)));
+        assert(!strcmp(value, state.job_material));
+    }
 
     assert(!strcmp(backend_zmq_get_status_label(), DENEB_PRINT_PHASE_NAME_PRE_PRINT));
     size_t len = serialize_status_event(event);
@@ -305,6 +387,7 @@ static void test_status_projects_manual_ownership(void)
     assert(!status_event);
     publish_manual_until(pub, states[0]);
     assert(!status_event); /* Receiving status without an SSE consumer is lazy. */
+    revision = test_job_material(pub, revision);
     for (size_t i = 0; i < sizeof(states) / sizeof(states[0]); ++i) {
         publish_manual_until(pub, states[i]);
         int allowed = states[i] == DENEB_MANUAL_COMPLETE;
@@ -336,6 +419,7 @@ static void test_status_projects_manual_ownership(void)
     uint64_t expired_revision;
     const char *event = backend_zmq_get_status_event(&len, &expired_revision);
     assert(event && strstr(event, "\"connected\":false") && expired_revision > revision);
+    assert(unlink("fixture-history.json") == 0 || errno == ENOENT);
 }
 #endif
 
