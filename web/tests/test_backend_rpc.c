@@ -431,6 +431,12 @@ int main(void)
 {
 #ifdef TEST_WEB_BACKEND
     assert(backend_zmq_init() == 0);
+    /* Keep both peers silent. An unbound inproc connection can race
+     * context teardown in libzmq. */
+    void *publisher = zmq_socket(zmq_ctx, ZMQ_PUB);
+    void *responder = zmq_socket(zmq_ctx, ZMQ_REP);
+    assert(publisher && zmq_bind(publisher, backend_route.status_url) == 0);
+    assert(responder && zmq_bind(responder, backend_route.command_url) == 0);
     deneb_printer_status_response_t startup;
     backend_zmq_get_printer_status_response(&startup);
     assert(!startup.connected && !startup.manual_action_allowed && !strcmp(startup.status_label, "offline"));
@@ -438,6 +444,8 @@ int main(void)
     uint64_t revision;
     const char *event = backend_zmq_get_status_event(&len, &revision);
     assert(event && strstr(event, "\"connected\":false") && strstr(event, "\"status\":\"offline\""));
+    assert(zmq_close(publisher) == 0);
+    assert(zmq_close(responder) == 0);
     backend_zmq_deinit();
 #endif
     char dir[] = "/tmp/deneb-rpc-XXXXXX";
