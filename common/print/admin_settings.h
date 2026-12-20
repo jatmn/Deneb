@@ -15,6 +15,10 @@ bool deneb_web_pages_set(bool enabled);
  * If a save is unconfirmed, reread before displaying the current state. */
 int deneb_touch_sound_enabled(void);
 bool deneb_touch_sound_set(bool enabled);
+/* For new job checks only. 0 warns (including an absent record), 1 rejects
+ * jobs with warnings, -1 means unavailable. Reread after saving. */
+int deneb_reject_job_warnings(void);
+bool deneb_set_reject_job_warnings(bool enabled);
 #endif
 bool deneb_wifi_valid(const char *ssid, const char *password);
 /* 0 saved and reload requested, 1 saved but reload failed, -1 not confirmed,

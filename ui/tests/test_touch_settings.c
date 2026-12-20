@@ -19,6 +19,7 @@ const screen_ops_t screen_about, screen_admin, screen_digital_factory, screen_fa
                    screen_frame_lighting, screen_language, screen_network, screen_nozzle_size;
 
 #define RECORD "etc/deneb/touch-sound"
+#define WARNINGS "etc/deneb/reject-job-warnings"
 static atomic_bool hold, external_change;
 static atomic_uint writes;
 bool __real_deneb_touch_sound_set(bool enabled);
@@ -85,35 +86,56 @@ static void wait_readback(int expected, bool warning)
     assert(!lv_obj_is_disabled(refresh));
     lv_obj_update_layout(refresh);
     visible(refresh);
-    lv_obj_t *off = button("diagnostics.off"), *on = button("diagnostics.on");
+    bool jobs = !strcmp(screen_mgr_current_name(), "settings.job_warnings");
+    lv_obj_t *off = button(jobs ? "job_warnings.warn" : "diagnostics.off");
+    lv_obj_t *on = button(jobs ? "job_warnings.reject" : "diagnostics.on");
     visible(off);
     visible(on);
     assert(lv_obj_is_checked(off) == (expected == 0));
     assert(lv_obj_is_checked(on) == (expected == 1));
     assert((find(off, LV_SYMBOL_OK) != NULL) == (expected == 0));
     assert((find(on, LV_SYMBOL_OK) != NULL) == (expected == 1));
+    if (expected >= 0) {
+        lv_obj_t *chosen = expected ? on : off;
+        lv_area_t mark, text, bounds;
+        lv_obj_get_coords(find(chosen, LV_SYMBOL_OK), &mark);
+        lv_obj_get_coords(lv_obj_get_child(chosen, 0), &text);
+        lv_obj_get_coords(chosen, &bounds);
+        assert(mark.x2 < text.x1 && text.x2 < bounds.x2);
+    }
     lv_obj_t *message = find(lv_screen_active(), locale_get("settings.save_unconfirmed"));
     assert((message != NULL) == warning);
     if (message)
         visible(message);
-    if (expected == -1)
+    if (expected == -1 && !warning)
         assert(find(lv_screen_active(), locale_get("diagnostics.unknown")));
     assert(lv_obj_get_scroll_bottom(lv_obj_get_parent(refresh)) <= 0);
-    assert(deneb_touch_sound_enabled() == expected);
+    assert((jobs ? deneb_reject_job_warnings() : deneb_touch_sound_enabled()) == expected);
 }
 
-static void open_page(void)
+static void open_page(const char *key)
 {
-    lv_obj_t *row = button("settings.touch_sound");
+    lv_obj_t *row = button(key);
     lv_obj_update_layout(row);
     assert(lv_obj_get_scroll_top(lv_obj_get_parent(row)) > 0 ||
            lv_obj_get_scroll_bottom(lv_obj_get_parent(row)) > 0);
     lv_obj_scroll_to_view(row, LV_ANIM_OFF);
     lv_obj_update_layout(row);
     visible(row);
-    assert(find(row, LV_SYMBOL_VOLUME_MID));
+    assert(find(row, !strcmp(key, "settings.touch_sound") ? LV_SYMBOL_VOLUME_MID : LV_SYMBOL_WARNING));
     click(row);
-    assert(!strcmp(screen_mgr_current_name(), "settings.touch_sound"));
+    assert(!strcmp(screen_mgr_current_name(), key));
+}
+
+static void check_record(int expected)
+{
+    int fd = open(WARNINGS, O_RDONLY | O_NOFOLLOW);
+    struct stat st;
+    char text[3];
+    assert(fd >= 0 && !fstat(fd, &st));
+    assert(S_ISREG(st.st_mode) && st.st_nlink == 1 && st.st_uid == geteuid() && (st.st_mode & 0777) == 0600);
+    assert(read(fd, text, sizeof(text)) == 2 && text[0] == '0' + expected && text[1] == '\n');
+    assert(!close(fd) && access("etc/deneb/.reject-job-warnings.tmp", F_OK));
 }
 
 int main(int argc, char **argv)
@@ -132,7 +154,7 @@ int main(int argc, char **argv)
     assert(!locale_init("en"));
     screen_mgr_init();
     screen_mgr_push(&screen_settings);
-    open_page();
+    open_page("settings.touch_sound");
     wait_readback(0, false);
     assert(!writes && access(RECORD, F_OK));
 
@@ -141,7 +163,16 @@ int main(int argc, char **argv)
     assert(lv_obj_is_disabled(button("diagnostics.off")));
     lv_obj_send_event(button("diagnostics.off"), LV_EVENT_CLICKED, NULL);
     screen_mgr_pop();
-    open_page();
+    /* The pending sound write must not block or populate the other page. */
+    open_page("settings.job_warnings");
+    wait_readback(0, false);
+    assert(access(WARNINGS, F_OK));
+    click(button("job_warnings.reject"));
+    wait_readback(1, false);
+    check_record(1);
+    assert(access(RECORD, F_OK));
+    screen_mgr_pop();
+    open_page("settings.touch_sound");
     hold = false;
     wait_readback(1, false);
     assert(writes == 1);
@@ -166,12 +197,45 @@ int main(int argc, char **argv)
     assert(writes == 4);
     screen_mgr_pop();
 
+    open_page("settings.job_warnings");
+    wait_readback(1, false);
+    lock = deneb_background_action_exclusive("tmp/deneb-maintenance.lock");
+    assert(lock >= 0);
+    click(button("job_warnings.warn"));
+    wait_readback(1, true);
+    assert(!close(lock));
+    assert(deneb_set_reject_job_warnings(false));
+    click(button("admin.refresh"));
+    wait_readback(0, false);
+    check_record(0);
+    const char *invalid[] = {"", "1", "0\nx", "2\n", "invalid"};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
+        file = fopen(WARNINGS, "w");
+        assert(file && fputs(invalid[i], file) >= 0 && !fclose(file));
+        click(button("admin.refresh"));
+        wait_readback(-1, false);
+    }
+    click(button("job_warnings.reject"));
+    wait_readback(1, false);
+    check_record(1);
+    assert(!unlink(WARNINGS) && !symlink("touch-sound", WARNINGS));
+    click(button("job_warnings.reject"));
+    wait_readback(-1, true);
+    assert(deneb_touch_sound_enabled() == 0);
+    assert(!unlink(WARNINGS) && !link(RECORD, WARNINGS));
+    assert(deneb_reject_job_warnings() == -1 && !deneb_set_reject_job_warnings(true));
+    assert(!unlink(WARNINGS) && !mkfifo(WARNINGS, 0600));
+    assert(deneb_reject_job_warnings() == -1 && !deneb_set_reject_job_warnings(true));
+    assert(!unlink(WARNINGS));
+    screen_mgr_pop();
+
     const char *languages[] = {"en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337"};
     for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
         assert(!locale_set(languages[i]));
         assert(!strcmp(locale_get("settings.touch_sound"), "Touch sounds") == (i == 0));
+        assert(!strcmp(locale_get("settings.job_warnings"), "G-code warnings") == (i == 0));
         screen_mgr_rebuild_stack();
-        open_page();
+        open_page("settings.touch_sound");
         wait_readback(0, false);
         visible(find(lv_screen_active(), locale_get("touch_sound.hint")));
         int held = deneb_background_action_exclusive("tmp/deneb-admin.lock");
@@ -184,11 +248,26 @@ int main(int argc, char **argv)
         click(button("diagnostics.off"));
         wait_readback(0, false);
         screen_mgr_pop();
+        open_page("settings.job_warnings");
+        wait_readback(0, false);
+        visible(find(lv_screen_active(), locale_get("job_warnings.hint")));
+        held = deneb_background_action_exclusive("tmp/deneb-admin.lock");
+        assert(held >= 0);
+        click(button("job_warnings.reject"));
+        wait_readback(0, true);
+        assert(!close(held));
+        click(button("job_warnings.reject"));
+        wait_readback(1, false);
+        check_record(1);
+        click(button("job_warnings.warn"));
+        wait_readback(0, false);
+        check_record(0);
+        screen_mgr_pop();
     }
     lv_display_delete(display);
     locale_deinit();
     lv_deinit();
-    assert(!unlink(RECORD) && !rmdir("etc/deneb") && !rmdir("etc"));
+    assert(!unlink(RECORD) && !unlink(WARNINGS) && !rmdir("etc/deneb") && !rmdir("etc"));
     assert(!unlink("tmp/deneb-maintenance.lock") && !unlink("tmp/deneb-admin.lock") && !rmdir("tmp"));
     assert(!unlink("locales") && !chdir("..") && !rmdir(dir));
     return 0;
