@@ -254,6 +254,78 @@ assert.equal(fields['jobs-current'].firstChild.getAttribute('data-i18n'), 'web.j
 writes = 0;
 ui.updateStatus(idle);
 assert.equal(writes, 0);
+// A disconnected printer or a refreshed list retires both choices.
+fields['jobs-pending'] = element();
+context.window.location = {protocol: 'https:'};
+const priorNetwork = context.Deneb.network;
+context.Deneb.network = {canPrint: () => ui.lastStatus.connected};
+const conflict = {name: 'review.gcode', status: 'wait_user_action',
+    configuration_changes_required: [
+        {type_of_change: 'material_change', origin_name: '<PLA>', target_name: 'PETG'},
+        {type_of_change: 'print_core_change', origin_name: '0.4 mm', target_name: '0.8 mm'}
+    ]};
+ui.updateJobsPage({pending: [conflict], conflict_id: 'a'.repeat(64)});
+const [, description, choices] = fields['jobs-pending'].childNodes;
+assert.match(description.textContent, /<PLA> → PETG\n.*0.4 mm → 0.8 mm/);
+assert.ok(choices.childNodes.every(button => !button.disabled));
+ui.updateStatus({connected: false, status: 'offline'});
+assert.ok(choices.childNodes.every(button => button.disabled));
+ui.updateStatus(idle);
+ui.updateJobsPage({pending: []});
+for (const button of choices.childNodes) button.onclick();
+context.Deneb.network = priorNetwork;
+delete fields['jobs-pending'];
+
+async function conflictRefresh() {
+    const list = element();
+    const client = {
+        window: {location: {protocol: 'https:'}}, confirm: () => true,
+        document: {addEventListener() {}, createElement: element,
+            getElementById: id => id === 'jobs-pending' ? list : null},
+        Deneb: {network: {canPrint: () => true, loadUpload() {}}, i18n: {t: key => key}}
+    };
+    vm.createContext(client);
+    for (const file of ['ui', 'app'])
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
+    const app = client.Deneb;
+    const data = {pending: [conflict], conflict_id: 'a'.repeat(64)};
+    const buttons = () => list.childNodes[2].childNodes;
+    const message = () => list.childNodes[3].textContent;
+    let fail, refresh, sent = 0;
+    app.api = {
+        get: () => new Promise(resolve => { refresh = resolve; }),
+        put: () => new Promise((resolve, reject) => { sent++; fail = reject; })
+    };
+    app.ui.updateJobsPage(data);
+    const decision = buttons()[1].onclick();
+    app.loadJobs();
+    refresh(data);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(buttons().every(button => button.disabled));
+    assert.equal(message(), 'web.files.busy');
+    buttons()[0].onclick();
+    assert.equal(sent, 1);
+    app.loadJobs();
+    fail(Error('lost reply'));
+    await decision;
+    assert.equal(message(), 'web.files.check');
+    refresh(data);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(message(), 'web.files.check');
+    assert.ok(buttons().every(button => button.disabled));
+    app.loadJobs();
+    refresh(data);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(buttons().every(button => !button.disabled));
+    const cancel = buttons()[0].onclick();
+    app.ui.updateJobsPage({...data, conflict_id: 'b'.repeat(64)});
+    fail(Error('old reply'));
+    await cancel;
+    assert.equal(message(), '');
+    assert.ok(buttons().every(button => !button.disabled));
+}
+conflictRefresh().catch(error => { console.error(error); process.exitCode = 1; });
+
 fields['jobs-history'] = element();
 ui.updateJobsPage({history: [], history_blocked: true});
 assert.match(fields['jobs-history'].firstChild.textContent, /microSD/);
@@ -558,8 +630,9 @@ async function settings() {
             assert.equal(url, '/deneb/setup');
             assert.equal(body.auth_required, false);
             saves++;
-            return {};
-        }
+            return {token: 'fixture', expires: Date.now() / 1000 + 600};
+        },
+        setToken() {}, connectSSE() {}
     };
     const first = app.loadSettings();
     assert.equal(toggle.disabled, true);
@@ -599,6 +672,10 @@ async function settings() {
     let read = 0;
     const updates = [];
     let ssh = false;
+    let sound;
+    const soundCard = fields['sound-card'] = element();
+    const soundButton = fields['sound-toggle'] = element();
+    const soundResult = fields['sound-result'] = element();
     let formatSupported = false;
     let releaseBuilt = false;
     app.api.get = async (url) => {
@@ -609,7 +686,7 @@ async function settings() {
         }
         assert.equal(url, '/deneb/admin');
         read++;
-        return {ssh, data_mib: 4096, logs_mib: 256, format: formatSupported};
+        return {ssh, touch_sound: sound, data_mib: 4096, logs_mib: 256, format: formatSupported};
     };
     app.api.put = async (url, value) => {
         updates.push([url, value]);
@@ -637,6 +714,61 @@ async function settings() {
     context.window.location.protocol = 'https:';
     await app.loadSettings();
     assert.equal(fields['ssh-card'].hidden, false);
+    assert.ok(soundCard.hidden);
+    await app.saveTouchSound();
+    assert.equal(updates.length, 0);
+    sound = null;
+    await app.loadSettings();
+    assert.ok(soundCard.hidden && !retry.hidden);
+    sound = false;
+    await app.loadSettings();
+    assert.equal(soundCard.hidden, false);
+    assert.equal(soundButton['aria-pressed'], 'false');
+    Object.assign(context.window, {AbortController, setTimeout, clearTimeout});
+    const put = app.api.put;
+    const sounds = [];
+    app.api.put = async (url, value) => {
+        sounds.push([url, value]);
+        if (value === 'off') throw new Error('lost');
+        sound = true;
+        return {saved: true, touch_sound: sound};
+    };
+    const getSettings = app.api.get;
+    let finishRead;
+    app.api.get = async url => {
+        if (url === '/deneb/admin') await new Promise(resolve => { finishRead = resolve; });
+        return getSettings(url);
+    };
+    const soundWrite = app.saveTouchSound();
+    // Native disabling or hiding the focused switch drops keyboard focus.
+    assert.equal(soundButton.disabled, false);
+    assert.equal(soundButton['aria-disabled'], 'true');
+    assert.equal(app.saveTouchSound(), undefined);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof finishRead, 'function');
+    assert.equal(soundCard.hidden, false);
+    assert.equal(soundButton.disabled, false);
+    assert.equal(soundButton['aria-disabled'], 'true');
+    assert.equal(app.saveTouchSound(), undefined);
+    finishRead();
+    await soundWrite;
+    app.api.get = getSettings;
+    assert.equal(soundButton['aria-disabled'], 'false');
+    assert.equal(soundButton['aria-pressed'], 'true');
+    assert.equal(soundResult.textContent, app.i18n.t('web.ssh.saved'));
+    await app.saveTouchSound();
+    assert.equal(soundResult.textContent, app.i18n.t('web.ssh.unknown'));
+    assert.equal(soundButton['aria-pressed'], 'true');
+    assert.deepEqual(sounds, [['/deneb/admin/touch-sound', 'on'], ['/deneb/admin/touch-sound', 'off']]);
+    sound = null;
+    await app.saveTouchSound();
+    assert.ok(soundCard.hidden && !retry.hidden);
+    assert.equal(app.saveTouchSound(), undefined);
+    sound = false;
+    await app.loadSettings();
+    assert.equal(soundButton['aria-disabled'], 'false');
+    assert.equal(soundButton['aria-pressed'], 'false');
+    app.api.put = put;
     // A build without the release switch has no route, so no button.
     assert.equal(release.hidden, true);
     app.checkRelease();
@@ -859,19 +991,28 @@ previewNavigation().catch(error => { console.error(error); process.exitCode = 1;
 
 async function jobsLogin() {
     const location = {protocol: 'https:', hash: '#/jobs'};
+    // An offline printer's clock can be months behind the browser.
+    const day = 86400;
+    let browser = Date.UTC(2026, 11, 20) / 1000;
+    const expires = browser - 90 * day + 30 * day;
     const password = {value: 'test'};
     const submit = {};
     const errors = [], streams = [], stored = new Map();
     const elements = {'login-password': password, 'login-submit': submit};
     const client = {
+        Date: {now: () => browser * 1000},
         window: {location},
         document: {addEventListener() {}, getElementById: id => elements[id]},
         localStorage: {
             getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value),
             removeItem: key => stored.delete(key)
         },
-        EventSource: function(url) { this.addEventListener = () => {}; streams.push(url); },
-        setTimeout() {},
+        EventSource: function(url) {
+            this.addEventListener = () => {};
+            this.close = () => { this.closed = true; };
+            streams.push(url);
+        },
+        setTimeout() {}, clearTimeout() {},
         fetch: async () => ({status: 401})
     };
     vm.createContext(client);
@@ -916,6 +1057,32 @@ async function jobsLogin() {
     assert.equal(submit.disabled, false);
     assert.deepEqual(errors, ['web.login.failed']);
 
+    const wait = elements['login-wait'] = {};
+    app.i18n.t = (key, fallback) => key === 'web.login.wait' ? fallback : key;
+    let elapsed = 0, retries = 0, tick;
+    client.performance = {now: () => elapsed};
+    client.setTimeout = fn => { tick = fn; };
+    client.fetch = async () => {
+        retries++;
+        return {status: 429, ok: false, json: async () => ({retry_after: 15})};
+    };
+    password.value = 'test';
+    await app.signIn();
+    assert.match(app.ui.pages.login(), /id="login-wait"/);
+    assert.equal(password.value, '');
+    assert.equal(submit.disabled, true);
+    assert.match(wait.textContent, /15/);
+    password.value = 'test';
+    app.signIn();
+    elapsed = 14200;
+    tick();
+    assert.match(wait.textContent, /\b1\b/);
+    elapsed = 15000;
+    tick();
+    assert.equal(submit.disabled, false);
+    assert.equal(wait.textContent, '');
+    assert.equal(retries, 1, 'never resubmit a password when the timer expires');
+
     let posts = 0;
     const token = 'a'.repeat(63);
     client.fetch = async (url, options) => {
@@ -923,7 +1090,7 @@ async function jobsLogin() {
         assert.equal(url, '/api/v1/deneb/auth');
         assert.equal(options.method, 'POST');
         assert.deepEqual(JSON.parse(options.body), {password: 'test'});
-        return {status: 200, ok: true, json: async () => ({token, expires: Date.now() / 1000 + 600})};
+        return {status: 200, ok: true, json: async () => ({token, expires})};
     };
     location.protocol = 'http:';
     password.value = 'test';
@@ -944,5 +1111,85 @@ async function jobsLogin() {
         return {status: 200, ok: true, json: async () => ({history: ['restored']})};
     };
     assert.deepEqual((await app.api.get('/deneb/print_jobs')).history, ['restored']);
+    const previous = app.api.sseSource;
+    let confirmed = false;
+    for (const [status, reply] of [[503, {outcome: 'rejected', message: 'Access unchanged'}],
+        [503, {outcome: 'unknown', message: 'Save unconfirmed'}], [200, {}],
+        [200, {token, expires: 0}], [200, {token, expires: 'bad'}]]) {
+        elements['pair-code'] = {value: 'fixture'};
+        client.fetch = async () => ({status, ok: status === 200, json: async () => reply});
+        await app.saveAccess({password: 'updated'}, () => { confirmed = true; });
+        assert.equal(confirmed, false);
+        assert.equal(errors.at(-1), reply.message || 'web.ssh.unknown');
+        assert.equal(elements['pair-code'].value, '');
+        assert.equal(stored.get('deneb_token'), token);
+        assert.equal(app.api.sseSource, previous);
+    }
+    const replacement = 'b'.repeat(63);
+    client.fetch = async (url, options) => {
+        assert.equal(url, '/api/v1/deneb/setup');
+        assert.equal(options.headers.Authorization, 'Bearer ' + token);
+        return {status: 200, ok: true, json: async () => ({token: replacement, expires})};
+    };
+    await app.saveAccess({password: 'updated'});
+    assert.equal(stored.get('deneb_token'), replacement);
+    assert.equal(previous.closed, true);
+    assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + replacement);
+
+    // Reload uses the browser's own cache clock. The printer can still
+    // revoke access sooner, for example when its service restarts.
+    function reload() {
+        app.api.disconnectSSE();
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/api.js'), 'utf8'), client);
+        app.api.connectSSE();
+    }
+    browser += day;
+    reload();
+    assert.equal(app.api.token, replacement);
+    assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + replacement);
+    client.fetch = async () => ({status: 401});
+    await assert.rejects(app.api.get('/deneb/print_jobs'));
+    assert.equal(stored.has('deneb_token'), false);
+    assert.equal(location.hash, '#/login');
+
+    // First setup has no prior token to fall back to.
+    elements['setup-password'] = elements['setup-confirm'] = {value: 'first'};
+    for (const [enabled, destination] of [[true, '#/login'], [false, '#/status'],
+        [null, '#/setup'], [true, '#/about']]) {
+        location.hash = '#/setup';
+        elements['pair-code'] = {value: 'spent'};
+        const requests = [];
+        client.fetch = async (url, options) => {
+            requests.push([options.method, url]);
+            if (options.method === 'POST') return {status: 503, ok: false,
+                json: async () => ({outcome: 'unknown', message: 'Save unconfirmed'})};
+            if (enabled === null) throw Error('offline');
+            if (destination === '#/about') location.hash = destination;
+            return {status: 200, ok: true, json: async () => ({auth_enabled: enabled})};
+        };
+        const count = errors.length;
+        await app.setup(true);
+        assert.deepEqual(requests, [['POST', '/api/v1/deneb/setup'], ['GET', '/api/v1/deneb/config']]);
+        assert.equal(location.hash, destination);
+        assert.deepEqual(errors.slice(count), ['Save unconfirmed']);
+        assert.equal(elements['pair-code'].value, '');
+        assert.equal(stored.has('deneb_token'), false);
+    }
+    location.hash = '#/setup';
+    elements['pair-code'] = {value: 'fixture'};
+    client.fetch = async (url, options) => {
+        assert.equal(url, '/api/v1/deneb/setup');
+        assert.equal(options.headers.Authorization, undefined);
+        assert.equal(JSON.parse(options.body).pairing_code, 'fixture');
+        return {status: 200, ok: true, json: async () => ({token, expires})};
+    };
+    await app.setup(true);
+    assert.equal(location.hash, '#/status');
+    assert.equal(stored.get('deneb_token'), token);
+    assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + token);
+    browser += 30 * day;
+    reload();
+    assert.equal(stored.has('deneb_token'), false);
+    assert.equal(streams.at(-1), '/api/v1/deneb/events');
 }
 jobsLogin().catch(error => { console.error(error); process.exitCode = 1; });

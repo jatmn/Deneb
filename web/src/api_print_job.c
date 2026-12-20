@@ -6,6 +6,7 @@
 
 #define _GNU_SOURCE
 #include "api_print_job.h"
+#include "print_spool_space.h"
 #include "api_multipart.h"
 #include "backend_zmq.h"
 #include "command_format.h"
@@ -13,6 +14,7 @@
 #include "pending_job_registration.h"
 #include "print_action_dispatch.h"
 #include "print_job_file.h"
+#include "print_job_review.h"
 #include "print_job_summary.h"
 #include "print_state_rules.h"
 
@@ -22,7 +24,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -424,14 +425,7 @@ static void prepare_upload_thumbnail(const char *archive, api_print_upload_t *up
 
 int api_upload_room(int volume_fd, long long *units, unsigned long *unit)
 {
-    struct statvfs fs;
-    if (fstatvfs(volume_fd, &fs) < 0 || !fs.f_frsize)
-        return -1;
-    /* Leave at least 1 MiB for metadata after staging. */
-    long long reserve = 1 + (1024LL * 1024 - 1) / (long long)fs.f_frsize;
-    *unit = fs.f_frsize;
-    *units = (long long)fs.f_bavail - reserve;
-    return 0;
+    return deneb_print_spool_room(volume_fd, units, unit);
 }
 
 #ifdef DENEB_IMAGE_STORAGE
@@ -615,7 +609,18 @@ upload_result_t api_print_job_commit_upload(const api_print_upload_t *upload,
                                   http_response_t *resp)
 {
     const deneb_print_job_upload_storage_plan_t *storage = &upload->storage;
-    if (!upload->staged_gcode[0]) {
+    if (upload->reprint) {
+        /* Metadata came from this exact file. Recheck the public path
+         * after the worker handoff before using it in the native JOB. */
+        int fd = open(storage->dest_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        bool current = fd >= 0 && deneb_print_job_identity_current(fd, &upload->original);
+        if (fd >= 0) close(fd);
+        if (!current || !backend_zmq_print_start_allowed() || backend_zmq_has_active_job() ||
+            deneb_pending_job_file_state_default() != DENEB_PENDING_JOB_ABSENT) {
+            set_message_response(resp, 409, "Check printer and refresh saved files");
+            return UPLOAD_RETRYABLE;
+        }
+    } else if (!upload->staged_gcode[0]) {
         set_message_response(resp, 500, "Failed to save file");
         return UPLOAD_RETRYABLE;
     }
@@ -656,19 +661,19 @@ upload_result_t api_print_job_commit_upload(const api_print_upload_t *upload,
     }
 
 #ifdef DENEB_IMAGE_STORAGE
-    if (api_upload_spool_publish(upload) < 0) {
+    if (!upload->reprint && api_upload_spool_publish(upload) < 0) {
         set_message_response(resp, 503, "Print storage unavailable");
         return UPLOAD_RETRYABLE;
     }
 #else
-    if (rename(upload->staged_gcode, storage->dest_path) < 0) {
+    if (!upload->reprint && rename(upload->staged_gcode, storage->dest_path) < 0) {
         fprintf(stderr, "deneb-api: failed to save print file to %s\n", storage->dest_path);
         set_message_response(resp, 500, "Failed to save file");
         return UPLOAD_RETRYABLE;
     }
 
 #endif
-    fprintf(stderr, "deneb-api: print file saved to %s%s\n", storage->dest_path,
+    fprintf(stderr, "deneb-api: print file at %s%s\n", storage->dest_path,
             upload->ufp_normalized ? " (extracted from UFP)" : "");
     fprintf(stderr, "deneb-api: registration request sent for %s (%s)\n",
             storage->filename, storage->dest_path);
@@ -690,9 +695,9 @@ upload_result_t api_print_job_commit_upload(const api_print_upload_t *upload,
         fprintf(stderr, "deneb-api: failed to register print natively for %s\n",
                 storage->dest_path);
 #ifdef DENEB_IMAGE_STORAGE
-        unlinkat(upload->spool_fd, storage->filename, 0);
+        if (!upload->reprint) unlinkat(upload->spool_fd, storage->filename, 0);
 #else
-        unlink(storage->dest_path);
+        if (!upload->reprint) unlink(storage->dest_path);
 #endif
         set_message_response(resp, validation_status_code > 0 ? validation_status_code : 503,
                              validation_message[0] ? validation_message : "Failed to start print");
