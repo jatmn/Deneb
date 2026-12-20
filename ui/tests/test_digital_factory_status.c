@@ -11,6 +11,9 @@ lv_font_t deneb_font_16;
 static uint32_t tick;
 static int manual_commands;
 static int launch_result;
+static bool run_worker;
+
+int __real_system(const char *command);
 
 static uint32_t read_tick(void)
 {
@@ -26,6 +29,16 @@ int __wrap_system(const char *command)
         assert(!strstr(command, "uci") && !strstr(command, "/etc/init.d/"));
         assert(!strstr(command, "digital-factory disconnect "));
         manual_commands++;
+        if (run_worker) {
+            /* Run the real worker and lock trap, substituting only the local
+             * bridge executable. Wait for the background job in this fixture. */
+            const char *api = strstr(command, "/usr/bin/deneb-api");
+            char local[1024];
+            int n = snprintf(local, sizeof(local), "%.*s./bridge%s wait",
+                             (int)(api - command), command, api + strlen("/usr/bin/deneb-api"));
+            assert(n > 0 && (size_t)n < sizeof(local));
+            return __real_system(local);
+        }
         return launch_result;
     }
 #ifdef DENEB_IMAGE_STORAGE
@@ -72,6 +85,58 @@ static void expect_status(uint32_t at, bool can_connect, bool can_disconnect,
     assert(lv_obj_has_state(disconnect_button, LV_STATE_DISABLED) == !can_disconnect);
     assert(strcmp(lv_label_get_text(status_label), label) == 0);
     assert(stat("uci-calls", &calls) == 0 && calls.st_size == lookup_calls);
+}
+
+static void check_connect_timeout(void)
+{
+    assert(setenv("PATH", ".:/bin:/usr/bin", 1) == 0);
+    write_file("bridge", "#!/bin/sh\n"
+               "test -d lock && test \"$*\" = 'digital-factory connect --timeout 35' || exit 2\n"
+               "test ! -e lock.unconfirmed || exit 3\n"
+               "echo state=reconnecting >status\n"
+               "echo 'status=error reason=timeout'\nexit 1\n");
+    assert(!chmod("bridge", 0700));
+    run_worker = true;
+    const char *late[] = {"state=enter_pin pin=4321\n", "state=connected\n"};
+    for (int i = 0; i < 2; ++i) {
+        lv_obj_send_event(connect_button, LV_EVENT_CLICKED, NULL);
+        assert(!bridge_is_busy());
+        lv_obj_delete(df_screen);
+        df_destroy();
+        assert(df_create());
+        refresh_status();
+        char report[64];
+        read_status(report, sizeof(report));
+        assert(!strcmp(report, "state=reconnecting"));
+        assert(!strcmp(lv_label_get_text(status_label), "Request unconfirmed"));
+        assert(!strcmp(lv_label_get_text(connect_label), "Retry connection"));
+        assert(!lv_obj_has_state(connect_button, LV_STATE_DISABLED));
+        assert(!lv_obj_has_state(disconnect_button, LV_STATE_DISABLED));
+
+        write_file(DF_STATUS_FILE, late[i]);
+        refresh_status();
+        assert(!strcmp(lv_label_get_text(status_label), i ? "Connected" : "PIN: 4321"));
+        assert(lv_obj_has_state(connect_button, LV_STATE_DISABLED) == (i != 0));
+        write_file(DF_STATUS_FILE, "state=reconnecting\n");
+        refresh_status();
+        assert(!strcmp(lv_label_get_text(status_label),
+                       locale_get("digital_factory.status_reconnecting")));
+    }
+
+    /* A confirmed Disconnect also retires the failed Connect request. */
+    lv_obj_send_event(connect_button, LV_EVENT_CLICKED, NULL);
+    refresh_status();
+    assert(!strcmp(lv_label_get_text(status_label), "Request unconfirmed"));
+    run_worker = false;
+    launch_result = 0;
+    lv_obj_send_event(disconnect_button, LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(confirm_button, LV_EVENT_CLICKED, NULL);
+    assert(bridge_is_busy());
+    write_file(DF_STATUS_FILE, "state=disconnected\n");
+    assert(!rmdir(DF_LOCK_DIR));
+    refresh_status();
+    assert(!strcmp(lv_label_get_text(status_label), locale_get("digital_factory.status_disconnected")));
+    assert(!unlink("bridge") && !unlink(DF_STATUS_FILE));
 }
 
 int main(int argc, char **argv)
@@ -230,8 +295,9 @@ int main(int argc, char **argv)
     refresh_status();
     assert(!strcmp(lv_label_get_text(status_label), "Request unconfirmed"));
     assert(!lv_obj_has_state(disconnect_button, LV_STATE_DISABLED));
-    assert(unlink("binding") == 0 && unlink(DF_STATUS_FILE) == 0);
+    assert(unlink("binding") == 0 && access(DF_STATUS_FILE, F_OK) != 0);
 
+    check_connect_timeout();
     df_destroy();
     lv_display_delete(display);
     locale_deinit();
