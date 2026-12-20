@@ -105,6 +105,11 @@ your network. Choose **Disconnect** on the touchscreen and wait for
 unread messages from that session. Disconnecting does not cancel a print
 that has already started.
 
+If the cloud connection opens but Digital Factory sends no confirmation
+or pairing prompt within 30 seconds, the printer retries automatically.
+You can leave **Settings → Digital Factory** open to watch for a PIN or
+the **Connected** status.
+
 ## Knowing when someone used it
 
 Tap **LAN request** on Status within 15 seconds of an attempt. Later,
