@@ -888,24 +888,21 @@ async function testThumbnailUploads() {
         const spool = path.join(root, 'spool');
         const saved = path.join(spool, 'large-preview.gcode');
         fs.mkdirSync(spool);
-        const original = fs.openSync(saved, 'wx');
+        const original = fs.openSync(saved, 'wx+');
         try {
-            fs.writeFileSync(original, 'earlier job\n');
+            // Keep the read position at zero and pin the original inode through rollback.
+            const previous = 'earlier job\n';
+            assert.equal(fs.writeSync(original, previous, 0), Buffer.byteLength(previous));
+            const before = fs.fstatSync(original, { bigint: true });
             // Deny queue registration after UFP extraction and publication.
             fs.mkdirSync(pendingJob + '.lock');
             const rejected = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
             assert.match(rejected, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
             assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
-            const restored = fs.openSync(saved, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-            try {
-                const before = fs.fstatSync(original, { bigint: true });
-                const after = fs.fstatSync(restored, { bigint: true });
-                assert.equal(after.dev, before.dev);
-                assert.equal(after.ino, before.ino);
-                assert.equal(fs.readFileSync(restored, 'utf8'), 'earlier job\n');
-            } finally {
-                fs.closeSync(restored);
-            }
+            assert.equal(fs.readFileSync(original, 'utf8'), previous);
+            const restored = fs.lstatSync(saved, { bigint: true });
+            assert.equal(restored.dev, before.dev);
+            assert.equal(restored.ino, before.ino);
         } finally {
             fs.closeSync(original);
         }
