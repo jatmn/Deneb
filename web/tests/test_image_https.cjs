@@ -577,6 +577,15 @@ touch changed
     const refreshedFiles = JSON.parse((await stored('0')).data).files;
     assert.equal(refreshedFiles.length, 2);
     const actual = refreshedFiles.find(entry => entry.name === listed[0].name);
+    const receipt = JSON.parse((await reserve()).data).key;
+    const invalid = path.join(spool, 'invalid.gcode');
+    fs.writeFileSync(invalid, ';PRINT.MAX.X:999\n' + model);
+    const invalidFile = JSON.parse((await stored('0')).data).files.find(entry => entry.name === 'invalid.gcode');
+    const blocked = await reprint(receipt, invalidFile);
+    assert.equal(blocked.status, 422, blocked.data);
+    assert.equal(JSON.parse(blocked.data).outcome, 'rejected');
+    assert.equal(fs.readFileSync(invalid, 'utf8'), ';PRINT.MAX.X:999\n' + model);
+    fs.unlinkSync(invalid);
     for (const condition of ['service-busy', 'idle-reply-lost']) {
         fs.writeFileSync(path.join(root, condition), '');
         assert.equal((await remove(actual)).status, 409);
@@ -596,7 +605,6 @@ touch changed
     assert.deepEqual(page.files.concat(last.files).map(entry => entry.name).sort(),
         [...extra, 'other.gcode'].sort());
     const selection = refreshedFiles.find(entry => entry.name === 'other.gcode');
-    const receipt = JSON.parse((await reserve()).data).key;
     assert.equal((await reprint(receipt, selection, false)).status, 403);
     assert.equal((await reprint('bad', selection)).status, 400);
     assert.equal((await reprint(receipt, {...selection, name: '../other.gcode'})).status, 400);
@@ -605,14 +613,18 @@ touch changed
     const savedPath = path.join(spool, selection.name);
     const original = fs.statSync(savedPath);
     fs.writeFileSync(pendingPath, 'corrupt');
-    assert.equal((await reprint(receipt, selection)).status, 409);
+    const conflict = await reprint(receipt, selection);
+    assert.equal(conflict.status, 409);
+    assert.equal(JSON.parse(conflict.data).outcome, 'rejected');
     fs.unlinkSync(pendingPath);
     // Registration must not roll back the saved file if the queue is locked.
     const busyQueue = fs.openSync(pendingPath + '.lock', 'a', 0o600);
     try {
         assert.equal(spawnSync('flock', ['-xn', '3'],
             {stdio: ['ignore', 'ignore', 'ignore', busyQueue]}).status, 0);
-        assert.equal((await reprint(receipt, selection)).status, 503);
+        const busy = await reprint(receipt, selection);
+        assert.equal(busy.status, 503);
+        assert.equal(JSON.parse(busy.data).outcome, 'rejected');
         assert.equal(fs.statSync(savedPath).ino, original.ino);
     } finally {
         fs.closeSync(busyQueue);
