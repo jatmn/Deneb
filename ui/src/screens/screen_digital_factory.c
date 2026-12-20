@@ -26,6 +26,7 @@ static lv_obj_t *df_screen = NULL;
 static lv_obj_t *info_label = NULL;
 static lv_obj_t *status_label = NULL;
 static lv_obj_t *connect_button = NULL;
+static lv_obj_t *connect_label;
 static lv_obj_t *disconnect_button = NULL;
 static lv_obj_t *confirm_button, *cancel_button;
 static bool confirming;
@@ -105,14 +106,22 @@ static bool has_cloud_binding(void)
 static int status_value(const char *status, const char *key,
                         char *out, size_t out_size);
 
+static bool request_failed(const char *status)
+{
+    char result[16];
+    return status_value(status, "status", result, sizeof(result)) &&
+           (!strcmp(result, "error") || !strcmp(result, "timeout"));
+}
+
 static void update_button_states(const char *status)
 {
     char state[32] = "";
     status_value(status, "state", state, sizeof(state));
     bool connected = strcmp(state, "connected") == 0;
     bool disconnecting = strcmp(state, "disconnecting") == 0;
+    bool pairing = strcmp(state, "enter_pin") == 0;
     bool active = connected || strcmp(state, "reconnecting") == 0 ||
-                  strcmp(state, "connecting") == 0 || strcmp(state, "enter_pin") == 0;
+                  strcmp(state, "connecting") == 0 || pairing;
 
     /* The bridge can truncate the status before it updates the binding. */
     bool busy = disconnecting || bridge_is_busy();
@@ -122,6 +131,15 @@ static void update_button_states(const char *status)
 
     lv_obj_set_state(connect_button, LV_STATE_DISABLED, connected || busy);
     lv_obj_set_state(disconnect_button, LV_STATE_DISABLED, !can_disconnect);
+    if (!confirming) {
+        char pin[32];
+        bool have_pin = pairing && status_value(status, "pin", pin, sizeof(pin));
+        lv_label_set_text(info_label, locale_get(have_pin ? "digital_factory.enter_pin" :
+                                                           "digital_factory.last_report"));
+        bool retry = pairing || request_failed(status) || (!connected && can_disconnect);
+        lv_label_set_text(connect_label, locale_get(retry ? "digital_factory.retry" :
+                                                            "digital_factory.pair_show_pin"));
+    }
 }
 
 static int status_value(const char *status, const char *key,
@@ -165,9 +183,9 @@ static void format_status_text(const char *status, char *out, size_t out_size)
             strcmp(reason, "no-cloud-token") == 0) {
             snprintf(out, out_size, "%s",
                      locale_get("digital_factory.status_cloud_signin_required"));
-        } else if (status && strstr(status, "status=error")) {
+        } else if (request_failed(status)) {
             snprintf(out, out_size, "%s",
-                     locale_get("digital_factory.status_disconnect_failed"));
+                     locale_get("digital_factory.unconfirmed"));
         } else {
             snprintf(out, out_size, "%s", locale_get("digital_factory.unknown"));
         }
@@ -187,9 +205,11 @@ static void format_status_text(const char *status, char *out, size_t out_size)
                strcmp(state, "connecting") == 0) {
         snprintf(out, out_size, "%s",
                  locale_get("digital_factory.status_reconnecting"));
-    } else if (strcmp(state, "enter_pin") == 0 &&
-               status_value(status, "pin", pin, sizeof(pin))) {
-        locale_format_s(out, out_size, "digital_factory.status_pin_fmt", pin);
+    } else if (strcmp(state, "enter_pin") == 0) {
+        if (status_value(status, "pin", pin, sizeof(pin)))
+            locale_format_s(out, out_size, "digital_factory.status_pin_fmt", pin);
+        else
+            snprintf(out, out_size, "%s", locale_get("digital_factory.unconfirmed"));
     } else {
         snprintf(out, out_size, "%s", locale_get("digital_factory.unknown"));
     }
@@ -232,52 +252,51 @@ static void refresh_status(void)
         format_status_text(status, display, sizeof(display));
         lv_label_set_text(status_label, display);
         lv_obj_set_style_text_color(status_label, status_text_color(status), 0);
+    } else if (!*lv_label_get_text(status_label)) {
+        /* Opening Settings again while a previous request is in flight. */
+        lv_label_set_text(status_label, locale_get("digital_factory.request_running"));
     }
 }
 
 static void connect_cb(lv_event_t *e)
 {
-    char status[160];
-    int refresh_only;
-
     (void)e;
-    if (bridge_is_busy()) {
-        lv_label_set_text(status_label,
-                          locale_get("digital_factory.request_running"));
+    if (confirming)
+        return;
+
+    if (mkdir(DF_LOCK_DIR, 0700) != 0) {
+        if (errno != EEXIST)
+            lv_label_set_text(status_label, locale_get("digital_factory.unconfirmed"));
+        return;
+    }
+    /* Pairing may have completed between the last refresh and this tap. */
+    char status[160], state[32];
+    read_status(status, sizeof(status));
+    status_value(status, "state", state, sizeof(state));
+    if (!strcmp(state, "connected") || !strcmp(state, "disconnecting")) {
+        rmdir(DF_LOCK_DIR);
+        refresh_status();
         return;
     }
 
-    read_status(status, sizeof(status));
-    refresh_only = strstr(status, "state=enter_pin") != NULL ||
-                   strstr(status, "state=connected") != NULL;
-
-    /* deneb-api connect owns the pair marker and connector startup. */
-    system("if grep -q '^state=enter_pin\\|^state=connected' "
-           "/tmp/deneb-df-status 2>/dev/null; then "
-           "(/usr/bin/deneb-api digital-factory status --timeout 5 "
-           ">/tmp/deneb-df-status 2>&1) & "
-           "else "
-           "if grep -q '^state=disconnected' /tmp/deneb-df-status 2>/dev/null; then "
-           "uci -q delete ultimaker.option.cluster_id; "
-           "uci -q commit ultimaker; "
-           DENEB_DF_INIT " stop >/dev/null 2>&1; "
-           DENEB_DF_INIT " disable >/dev/null 2>&1; "
-           "fi; "
-           "rm -f /tmp/deneb-df-status; "
-           "(mkdir " DF_LOCK_DIR " 2>/dev/null || exit 0; "
-           "/usr/bin/deneb-api digital-factory connect --timeout 35 "
-           ">/tmp/deneb-df-status 2>&1; "
-           "rmdir " DF_LOCK_DIR " 2>/dev/null) & "
-           "fi");
-    binding_known = false;
-    if (refresh_only && status[0]) {
-        char display[160];
-        format_status_text(status, display, sizeof(display));
-        lv_label_set_text(status_label, display);
-        lv_obj_set_style_text_color(status_label, status_text_color(status), 0);
-    } else {
-        lv_label_set_text(status_label, locale_get("digital_factory.requesting_pin"));
-        lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_GOLD), 0);
+    /* A dropped connection can still have a valid binding. Only Disconnect
+     * may clear it. Let the connector publish the new report, even when
+     * the command times out. Never overwrite a newer report with an error. */
+    update_button_states("");
+    lv_label_set_text(status_label, locale_get("digital_factory.requesting_pin"));
+    lv_obj_set_style_text_color(status_label, lv_color_hex(UI_COLOR_GOLD), 0);
+    if ((unlink(DF_STATUS_FILE) != 0 && errno != ENOENT) ||
+        system("exec >/dev/null 2>&1 || exit 1; "
+               "(trap 'rmdir " DF_LOCK_DIR "' 0; "
+               "if ! /usr/bin/deneb-api digital-factory connect --timeout 35; then "
+               "set -C; echo status=error >" DF_STATUS_FILE "; fi) &") != 0) {
+        FILE *fp = fopen(DF_STATUS_FILE, "wx");
+        if (fp) {
+            fputs("status=error\n", fp);
+            fclose(fp);
+        }
+        rmdir(DF_LOCK_DIR);
+        refresh_status();
     }
 }
 
@@ -397,7 +416,7 @@ static lv_obj_t *df_create(void)
 
     connect_button = ui_create_btn(df_screen, 300, 40,
                                    locale_get("digital_factory.pair_show_pin"),
-                                   NULL, UI_BTN_PRIMARY, connect_cb, NULL, NULL);
+                                   NULL, UI_BTN_PRIMARY, connect_cb, NULL, &connect_label);
 
     disconnect_button = ui_create_btn(df_screen, 300, 40,
                                       locale_get("digital_factory.disconnect"),
@@ -419,6 +438,7 @@ static void df_destroy(void)
     info_label = NULL;
     status_label = NULL;
     connect_button = NULL;
+    connect_label = NULL;
     disconnect_button = NULL;
     confirm_button = cancel_button = NULL;
     confirming = false;

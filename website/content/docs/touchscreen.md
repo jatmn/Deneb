@@ -527,7 +527,7 @@ not been checked on the printer.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/digital-factory.png" data-title="Digital Factory" data-caption="Tap Connect to request a PIN. To end cloud pairing, tap Disconnect, then choose Disconnect above Cancel. If the status changes, tap Cancel and check the new status.">
+  <a class="deneb-zoom" href="/images/screens/digital-factory.png" data-title="Digital Factory" data-caption="Tap Connect and enter the PIN in Digital Factory. Retry connection requests another connection without first removing the saved pairing.">
     <div class="deneb-bezel">
       <img src="/images/screens/digital-factory.png" width="320" height="240" alt="Digital Factory screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -537,7 +537,8 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Digital Factory</h3>
-    <p>Tap Connect to request a PIN. To end cloud pairing, tap Disconnect, then choose Disconnect above Cancel. If the status changes, tap Cancel and check the new status.</p>
+    <p>Sign in to Digital Factory, tap Connect on the printer and enter the PIN in your account. Wait for Connected. If the code expires or you see Request unconfirmed, check the network and the latest status. Retry connection requests another connection without first removing the saved pairing.</p>
+    <p>To end cloud pairing, tap Disconnect, then choose Disconnect above Cancel. If the status changes, tap Cancel and check the new status.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
