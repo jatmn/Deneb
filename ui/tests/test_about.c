@@ -11,7 +11,8 @@
 extern const screen_ops_t screen_about;
 static unsigned read_calls;
 static int fragment;
-static const char *identity = "Fixture";
+static const char *host_guid, *deneb_guid, *address;
+static int command_status;
 static uint16_t pixels[240][320];
 ssize_t __real_read(int fd, void *data, size_t length);
 ssize_t __wrap_read(int fd, void *data, size_t length)
@@ -27,9 +28,36 @@ ssize_t __wrap_read(int fd, void *data, size_t length)
     return __real_read(fd, data, length);
 }
 
-void deneb_printer_identity_display_id(char *out, size_t size)
+/* Keep the real shared identity selection and normalization in the test. */
+FILE *__wrap_popen(const char *command, const char *mode)
 {
-    snprintf(out, size, "%s", identity);
+    assert(!strcmp(mode, "r"));
+    FILE *f = tmpfile();
+    assert(f);
+    const char *value;
+    command_status = 0;
+    if (strstr(command, "ultimaker.option.host_guid"))
+        value = host_guid;
+    else if (strstr(command, "deneb.system.guid"))
+        value = deneb_guid;
+    else {
+        assert(strstr(command, "/address"));
+        value = address;
+    }
+    if (value)
+        assert(fprintf(f, "%s\n", value) > 0);
+    else if (strstr(command, "uci ")) {
+        assert(fputs("uci: Entry not found\n", f) >= 0);
+        command_status = 1 << 8;
+    }
+    rewind(f);
+    return f;
+}
+
+int __wrap_pclose(FILE *f)
+{
+    assert(!fclose(f));
+    return command_status;
 }
 
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *data)
@@ -41,7 +69,6 @@ static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *data)
 
 static void check_id(const char *id, bool expect_code)
 {
-    identity = id;
     lv_obj_t *page = screen_about.create();
     lv_obj_update_layout(page);
     lv_obj_t *card = lv_obj_get_child(page, 1);
@@ -134,12 +161,22 @@ int main(void)
     assert(!strcmp(locale_get("about.description"), "Description en français"));
     check("DISTRIB_RELEASE='25.12.6'\n", "OpenWrt 25.12.6  /  Linux ");
     assert(!unlink("fr.json"));
-    check_id("00000000-0000-0000-0000-021122334455", true);
-    check_id("02:11:22:33:44:55", false);
-    check_id(DENEB_PRINTER_DEFAULT_GUID, false);
-    check_id(DENEB_PRINTER_UNAVAILABLE_ID, false);
-    check_id("00000000-0000-0000-0000-021122334455-extra", false);
+    address = "02:11:22:33:44:55";
+    deneb_guid = "F10DB942-D39B-4666-B2B1-6302C7CD58F9";
+    host_guid = "00000000-0000-0000-0000-021122334455";
+    check_id(host_guid, true);
+    host_guid = NULL;
     check_id("f10db942-d39b-4666-b2b1-6302c7cd58f9", true);
+    host_guid = DENEB_PRINTER_DEFAULT_GUID;
+    check_id(address, false);
+    host_guid = "00000000-0000-0000-0000-021122334455-extra";
+    check_id(address, false);
+    host_guid = deneb_guid = NULL;
+    check_id(address, false);
+    address = NULL;
+    check_id(DENEB_PRINTER_UNAVAILABLE_ID, false);
+    host_guid = "00000000-0000-0000-0000-021122334455";
+    check_id(host_guid, true);
     locale_deinit();
     lv_deinit();
     assert(!chdir("..") && !rmdir(tmp));
