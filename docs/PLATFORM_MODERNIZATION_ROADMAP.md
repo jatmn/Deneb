@@ -248,12 +248,12 @@ Also pending, left open by the Check for update button:
 Also pending, left open by the
 [touchscreen install flow](evidence/IMAGE_INSTALL_FLOW_2026-12-14.md):
 
-- **Reinstalling or downgrading Deneb from the touchscreen (open,
-  2026-12-14).** The touchscreen installer offers only a Deneb image newer
-  than the installed one. It refuses the same version and older versions,
-  so a damaged install cannot be repaired and a bad release cannot be
-  rolled back from USB. Decide whether either should be offered, and with
-  what warning. See the [install flow](evidence/IMAGE_INSTALL_FLOW_2026-12-14.md).
+- **Reinstalling or downgrading Deneb from the touchscreen.** The
+  [host recorder](../image/README.md#install-from-usb-on-the-touchscreen)
+  tests a same-release reinstall that keeps settings and a downgrade
+  that discards settings and passwords. Both require confirmation.
+  The downgrade warns about missing security fixes. Decide whether to
+  offer either in images. The default installer still refuses both.
 - **Enabling the touchscreen install (open, 2026-12-14).** The write is
   compiled only with `DENEB_IMAGE_INSTALL`, which no image defines, and the
   image policy check enforces that. Enabling it needs recovery after a

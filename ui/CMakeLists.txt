@@ -684,10 +684,10 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     # The install flow on a simulated stick, with private storage in the
     # test directory. The test includes the scan and install screens and
-    # image_install.c. Only the first target links the executor, with a
-    # stand-in for sysupgrade. The disabled target builds the screen as
-    # every image does.
-    foreach(install_test deneb-image-install-tests deneb-image-install-disabled-tests)
+    # image_install.c. Only the two recorder targets link the executor.
+    # The disabled target builds the screen as every image does.
+    foreach(install_test deneb-image-install-tests deneb-image-install-recovery-tests
+                         deneb-image-install-disabled-tests)
         add_executable(${install_test} tests/test_image_install.c
             ../common/print/install_file.c ../common/print/install_file_verify.c
             ../common/print/install_file_usign.c ../common/print/sha256.c
@@ -705,8 +705,10 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         add_test(NAME ${install_test} COMMAND ${install_test})
         set_tests_properties(${install_test} PROPERTIES TIMEOUT 60)
     endforeach()
-    target_compile_definitions(deneb-image-install-tests PRIVATE
-        DENEB_IMAGE_INSTALL DENEB_SYSUPGRADE="./sysupgrade")
+    foreach(recorder deneb-image-install-tests deneb-image-install-recovery-tests)
+        target_compile_definitions(${recorder} PRIVATE DENEB_IMAGE_INSTALL DENEB_SYSUPGRADE="./sysupgrade")
+    endforeach()
+    target_compile_definitions(deneb-image-install-recovery-tests PRIVATE DENEB_IMAGE_INSTALL_RECOVERY)
     # Exercise the installed image's scan and copy subprocesses, including
     # the transfer of the drive ID and the private file identity.
     target_compile_definitions(deneb-image-install-disabled-tests PRIVATE DENEB_USB_MEDIA DENEB_IMAGE_ADMIN)
