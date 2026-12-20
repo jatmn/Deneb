@@ -220,6 +220,8 @@ Also pending, from Phase 6 Part A item 2
   the owner decides, Deneb keeps warn and confirm. Blocking would remove
   Continue Anyway from both pages.
 
+Also pending, from Phase 6 Part A item 3 (Check for update).
+
 - **Public release checks.** Public builds still need a decision on
   enabling the manual check by default and whether to require a separately
   signed reply. The installed developer option is defined in
