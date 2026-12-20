@@ -77,6 +77,7 @@
   "print.resume": "Reprendre",
   "print.stop": "Arrêt",
   "print.failed": "échec",
+  "print.resume_blocked": "Buse sans consigne. Appuyez sur Arrêt.",
   "print.unconfirmed": "sans confirmation",
   "status.pausing": "Mise en pause",
   "print.pausing": "Mise en pause...",

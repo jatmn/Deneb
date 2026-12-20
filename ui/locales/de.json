@@ -77,6 +77,7 @@
   "print.resume": "Fortsetzen",
   "print.stop": "Stopp",
   "print.failed": "fehlgeschlagen",
+  "print.resume_blocked": "Kein Düsen-Soll. Stopp drücken.",
   "print.unconfirmed": "unbestätigt",
   "status.pausing": "Wird pausiert",
   "print.pausing": "Wird pausiert...",

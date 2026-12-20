@@ -548,6 +548,15 @@ int main(void)
     tick(display);
     assert_label(state_label, "status.paused");
     assert_label(pause_resume_label, "print.resume");
+    observed.resume_needs_stop = true;
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    tick(display);
+    assert(!resumes && lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+    assert_label(file_label, "print.resume_blocked");
+    observed.resume_needs_stop = false;
+    tick(display);
+    assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     reply = -1;
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
     observed.last_update_ms++;

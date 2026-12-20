@@ -91,6 +91,7 @@
   "print.resume": "Resume",
   "print.stop": "Stop",
   "print.failed": "failed",
+  "print.resume_blocked": "No nozzle target. Use Stop.",
   "print.unconfirmed": "unconfirmed",
   "status.pausing": "Pausing",
   "print.stopping": "Stopping...",
