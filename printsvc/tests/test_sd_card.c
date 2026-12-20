@@ -52,6 +52,7 @@ static int fixture_SYS_move_mount(int from, const char *src, int to, const char 
 
 /* Compile the Linux executor but use only the regular-file table writer
  * and the device refusal below. All SD paths are fixture-relative. */
+#define DENEB_MKFS_TIMEOUT_MS 150
 #include "../../common/print/sd_card_ext4.h"
 
 #define P1 SD_SYS "/mmcblk0p1"
@@ -308,6 +309,37 @@ static void check_scan(void)
 static uint32_t le_sector(const unsigned char *p)
 {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static void check_mkfs_wait(void)
+{
+    assert(mkfs_idle() && !finish_mkfs(-1));
+    alarm(5);
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+        for (;;) pause();
+    }
+    pending_mkfs = child;
+    assert(!mkfs_idle());
+    pending_mkfs = 0;
+    struct timespec start, end;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &start));
+    assert(!finish_mkfs(child));
+    assert(!clock_gettime(CLOCK_MONOTONIC, &end));
+    long elapsed = (end.tv_sec - start.tv_sec) * 1000L +
+                   (end.tv_nsec - start.tv_nsec) / 1000000L;
+    assert(elapsed >= DENEB_MKFS_TIMEOUT_MS - 1 && elapsed < 3000);
+    assert(mkfs_idle() && waitpid(child, NULL, WNOHANG) == -1 && errno == ECHILD);
+    for (int result = 1; result >= 0; --result) {
+        child = fork();
+        assert(child >= 0);
+        if (!child)
+            _exit(result);
+        assert(finish_mkfs(child) == !result);
+        assert(mkfs_idle());
+    }
+    alarm(0);
 }
 
 static void check_partition_table(void)
@@ -1060,6 +1092,7 @@ int main(void)
     check_scan();
     check_inventory();
     check_partition_table();
+    check_mkfs_wait();
     check_acceptance();
     check_job();
     check_replacement();

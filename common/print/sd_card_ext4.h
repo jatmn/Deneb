@@ -9,6 +9,9 @@
 #include <sys/ioctl.h>
 
 #define SD_MKE2FS "/usr/sbin/mke2fs"
+#ifndef DENEB_MKFS_TIMEOUT_MS
+#define DENEB_MKFS_TIMEOUT_MS 120000
+#endif
 
 struct format_context {
     int pin, published, lock;
@@ -77,6 +80,44 @@ static bool write_layout(int fd, const deneb_sd_layout_t *layout)
     return pwrite(fd, mbr, sizeof(mbr), 0) == sizeof(mbr) && !fsync(fd);
 }
 
+/* Only the exclusive maintenance owner can start or reap this worker.
+ * A killed task in kernel I/O may outlive the timeout. It must keep the
+ * inherited lock until it actually exits, even across a UI restart. */
+static pid_t pending_mkfs;
+
+static bool mkfs_idle(void)
+{
+    if (pending_mkfs) {
+        pid_t done = waitpid(pending_mkfs, NULL, WNOHANG);
+        if (!done || (done < 0 && errno != ECHILD))
+            return false;
+        pending_mkfs = 0;
+    }
+    return true;
+}
+
+static bool finish_mkfs(pid_t child)
+{
+    if (child <= 0)
+        return false;
+    int fd = syscall(SYS_pidfd_open, child, 0);
+    struct pollfd pfd = {.fd = fd, .events = POLLIN};
+    bool exited = fd >= 0 && poll(&pfd, 1, DENEB_MKFS_TIMEOUT_MS) == 1 &&
+                  (pfd.revents & POLLIN);
+    if (!exited) {
+        kill(child, SIGKILL);
+        if (fd >= 0)
+            (void)poll(&pfd, 1, 100);
+    }
+    if (fd >= 0)
+        close(fd);
+    int status;
+    pid_t done = waitpid(child, &status, WNOHANG);
+    if (!done || (done < 0 && errno != ECHILD))
+        pending_mkfs = child;
+    return exited && done == child && WIFEXITED(status) && !WEXITSTATUS(status);
+}
+
 static bool make_volume(const partition_t *part, uint64_t seq, uint64_t sectors, int lock)
 {
     int block = open_partition(part);
@@ -98,15 +139,8 @@ static bool make_volume(const partition_t *part, uint64_t seq, uint64_t sectors,
             execve(SD_MKE2FS, args, env);
             _exit(127);
         }
-        if (child > 0) {
-            int status;
-            pid_t done;
-            do {
-                done = waitpid(child, &status, 0);
-            } while (done < 0 && errno == EINTR);
-            ok = done == child && WIFEXITED(status) && !WEXITSTATUS(status) &&
-                 verify_block(block, part->dev, seq, sectors) && !fsync(block);
-        }
+        ok = finish_mkfs(child) && verify_block(block, part->dev, seq, sectors) &&
+             !fsync(block);
     }
     close(block);
     return ok;
@@ -126,6 +160,8 @@ static bool format_ext4(void *context, format_step_t step, uint64_t seq,
     if (!ok || step == SD_CHECK_ZERO)
         return false;
     if (step == SD_DETACH) {
+        if (!mkfs_idle())
+            return false;
         ctx->pin = open(SD_DEVICE, SD_READ);
         return ctx->pin >= 0 && verify_block(ctx->pin, dev, seq, sectors) &&
                deneb_sd_format_supported() && detach_card();
