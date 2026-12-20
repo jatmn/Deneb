@@ -206,6 +206,8 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"settings.nozzle_size_hint", "Select the installed nozzle size."},
     {"settings.digital_factory", "Digital Factory"},
     {"settings.frame_lighting", "Frame Lighting"},
+    {"settings.touch_sound", "Touch sounds"},
+    {"touch_sound.hint", "Play a short tone for taps, swipes and slider moves."},
     {"settings.factory_reset", "Factory Reset"},
     {"settings.save_failed", "Save failed"},
     {"settings.save_unconfirmed", "Save unconfirmed"},

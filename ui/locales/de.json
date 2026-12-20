@@ -149,6 +149,8 @@
   "settings.nozzle_size_hint": "Wählen Sie die installierte Düsengröße.",
   "settings.digital_factory": "Digital Factory",
   "settings.frame_lighting": "Rahmenbeleuchtung",
+  "settings.touch_sound": "Berührungstöne",
+  "touch_sound.hint": "Kurze Töne beim Tippen, Wischen und Verschieben von Reglern.",
   "settings.factory_reset": "Werkseinstellungen",
   "settings.save_failed": "Speichern fehlgeschlagen",
   "settings.save_unconfirmed": "Speichern unbestätigt",

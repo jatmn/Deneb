@@ -154,6 +154,8 @@
   "settings.nozzle_size_hint": "53l3c7 7h3 1n574ll3d n0zzl3 51z3.",
   "settings.digital_factory": "D1g174l F4c70ry",
   "settings.frame_lighting": "Fr4m3 L1gh71ng",
+  "settings.touch_sound": "70uch 50und5",
+  "touch_sound.hint": "Pl4y 4 5h0r7 70n3 f0r 74p5, 5w1p35 4nd 5l1d3r m0v35.",
   "settings.factory_reset": "F4c70ry R3537",
   "settings.save_failed": "54v3 f41l3d",
   "settings.save_unconfirmed": "54v3 unc0nf1rm3d",
