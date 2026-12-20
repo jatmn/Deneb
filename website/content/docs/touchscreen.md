@@ -761,6 +761,14 @@ controls vary by build.
 
 <p class="deneb-empty-state" data-screen-empty hidden>No examples match that filter. Try clearing the search box or switching to All.</p>
 
+## Idle display
+
+On the installed image, **Home** and **Status** dim in three steps
+after one, two and three idle minutes. The first touch wakes the screen
+without pressing a button. Printing, heating, a fault or a lost connection
+restores full brightness. The effect changes the displayed colors and
+leaves the backlight on.
+
 ## Compared with stock
 
 Stock menus were tap-only. Deneb adds swipe scrolling and drag sliders, puts
