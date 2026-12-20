@@ -31,7 +31,8 @@ static int level_cancel_unconfirmed = 0;
 
 static int level_backend_ready(void)
 {
-    return backend_is_ready() && backend_manual_action_allowed();
+    const printer_state_t *state = backend_get_state();
+    return state && !state->plate_id && backend_is_ready() && backend_manual_action_allowed();
 }
 
 static const char *level_step_locale_key(deneb_buildplate_level_step_t step)
@@ -53,6 +54,9 @@ static const char *level_step_locale_key(deneb_buildplate_level_step_t step)
 
 static const char *level_status_text(void)
 {
+    const printer_state_t *state = backend_get_state();
+    if (!level_workflow.moving && state && state->plate_id && backend_is_ready())
+        return locale_get("level.plate");
     if (level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_CANCELLED &&
         level_macro_rc != 0)
         return locale_get("level.failed");

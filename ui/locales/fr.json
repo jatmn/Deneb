@@ -186,6 +186,7 @@
   "diagnostics.export_exists": "Fichier existant. Déplacez-le avant de réessayer.",
   "diagnostics.export_failed": "Échec. Vérifiez si le fichier USB est incomplet.",
   "level.message": "Exécutez chaque étape de nivellement dans l’ordre, puis terminez.",
+  "level.plate": "Sur la page d’accueil, confirmez que le plateau est vide.",
   "level.step1": "Nivellement étape 1",
   "level.step2": "Nivellement étape 2",
   "level.step3": "Nivellement étape 3",

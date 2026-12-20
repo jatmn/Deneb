@@ -333,6 +333,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"diagnostics.off", "off"},
     {"diagnostics.usb_required", "Insert a writable USB drive first"},
     {"level.message", "Run each leveling step in order, then finish."},
+    {"level.plate", "Return to Home to confirm the build plate is clear."},
     {"level.busy", "Printer busy or status unavailable"},
     {"level.moving", "Moving to leveling point..."},
     {"level.ready_next", "Ready for the next leveling step."},

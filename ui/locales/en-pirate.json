@@ -174,6 +174,7 @@
   "diagnostics.off": "off",
   "diagnostics.usb_required": "Insert a writable USB drive first",
   "level.message": "Run each levelin step in order, then finish.",
+  "level.plate": "Return to Home Port to confirm the build plate is clear.",
   "level.step1": "Level Step 1",
   "level.step2": "Level Step 2",
   "level.step3": "Level Step 3",

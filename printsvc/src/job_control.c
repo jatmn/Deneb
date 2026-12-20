@@ -305,9 +305,10 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
     svc->abort_cleanup_pending = 1;
     svc->heater_wait.active = 0;
     /* Preserve observed heater targets until cleanup has drained. */
-    int stopping_heat = svc->status.state == DENEB_PRINT_STATE_MANUAL_HEATING;
+    int stopping_manual = svc->status.state == DENEB_PRINT_STATE_MANUAL_HEATING ||
+                          svc->status.manual_state == DENEB_MANUAL_CANCELLING;
     deneb_job_lifecycle_aborting(&svc->status);
-    if (stopping_heat)
+    if (stopping_manual)
         snprintf(svc->status.req, sizeof(svc->status.req), "%s",
                  DENEB_PRINT_REQ_MANUAL_STOPPING);
     if (!svc->serial_ready) {
@@ -399,8 +400,10 @@ int deneb_job_control_poll_abort_cleanup(deneb_print_service_t *svc)
     deneb_flow_clear_inflight(&svc->flow);
     svc->job_stream.line_number = 0;
     finish_abort(svc);
-    if (svc->status.manual_state == DENEB_MANUAL_CANCELLING)
+    if (svc->status.manual_state == DENEB_MANUAL_CANCELLING) {
+        svc->next_level_step = 0;
         svc->status.manual_state = DENEB_MANUAL_CANCELLED;
+    }
     svc->job_started_at = 0;
     svc->job_elapsed_seconds = 0;
     svc->job_progress_started = 0;
