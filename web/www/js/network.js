@@ -403,13 +403,29 @@ Deneb.network = {
             '<input id="wifi-password" class="input" type="password" maxlength="63" autocomplete="new-password">' +
             '<button class="btn-primary btn-block" id="wifi-save" onclick="Deneb.network.save()" data-i18n="web.wifi.save">Save Wi-Fi settings</button>' +
             '<p role="status" id="wifi-result"></p>' +
+            '</section>' +
+            '<section class="card" id="diag-card" hidden aria-labelledby="diag-title">' +
+            '<h2 class="card-title" id="diag-title" data-i18n="web.diag.title">Printer diagnostics</h2>' +
+            '<div role="status" id="diag-result"></div>' +
+            '<button class="btn-block" id="diag-read" onclick="Deneb.network.readDiagnostics()" data-i18n="web.diag.read">Read diagnostics</button>' +
             '<button class="btn-block" id="diagnostics" onclick="Deneb.network.download()" data-i18n="web.diagnostics">Download redacted diagnostics</button>' +
             '</section>';
     },
 
     show: function(allowed) {
         var card = document.getElementById('client-settings');
-        if (card) card.hidden = !(allowed && window.location.protocol === 'https:');
+        var diagnostics = document.getElementById('diag-card');
+        var visible = allowed && !Deneb.ramPreview && window.location.protocol === 'https:';
+        if (card) card.hidden = !visible;
+        if (diagnostics) diagnostics.hidden = !visible;
+        if (!visible) {
+            if (this.diagnosticRequest) this.diagnosticRequest.abort();
+            this.diagnosticRequest = null;
+            if (diagnostics) {
+                document.getElementById('diag-read').disabled = false;
+                document.getElementById('diag-result').textContent = '';
+            }
+        }
     },
 
     available: function() {
@@ -441,6 +457,61 @@ Deneb.network = {
             feedback.textContent = Deneb.i18n.t('web.wifi.unconfirmed');
         }).finally(function() {
             button.disabled = false;
+        });
+    },
+
+    diagnosticText: function(data) {
+        var t = Deneb.i18n.t.bind(Deneb.i18n);
+        var at = t('web.profile.read_at') + ' · ' + new Date().toLocaleTimeString();
+        if (!data || data.schema !== 1) throw Error();
+        if (data.connected === 0) return at + '\n' + t('web.status.offline');
+        if (data.connected !== 1 || (data.air_manager !== 0 && data.air_manager !== 1) ||
+                !['sent', 'ack', 'resend', 'reject'].every(function(key) {
+                    return Number.isInteger(data[key]) && data[key] >= 0 && data[key] <= 2147483647;
+                })) throw Error();
+
+        function temperature(value) {
+            if (value === null) return '—';
+            if (!Number.isInteger(value) || value < -1000 || value > 5000) throw Error();
+            return (value / 10).toFixed(1) + ' °C';
+        }
+        return [
+            at,
+            t('web.status.nozzle') + ' · ' + temperature(data.nozzle_deci_c),
+            t('web.status.bed') + ' · ' + temperature(data.bed_deci_c),
+            'Air Manager · ' + t(data.air_manager ? 'web.diag.present' : 'web.diag.absent'),
+            t('web.diag.volume') + ' · ' + temperature(data.air_manager ? data.volume_deci_c : null),
+            t('web.diag.sent') + ' · ' + data.sent,
+            t('web.diag.ack') + ' · ' + data.ack,
+            t('web.diag.resend') + ' · ' + data.resend,
+            t('web.diag.reject') + ' · ' + data.reject
+        ].join('\n');
+    },
+
+    readDiagnostics: function() {
+        var button = document.getElementById('diag-read');
+        if (!button || button.disabled || !this.available() || Deneb.ramPreview) return;
+        var result = document.getElementById('diag-result');
+        var controller = this.diagnosticRequest = new window.AbortController();
+        var timer = setTimeout(function() { controller.abort(); }, 10000);
+        button.disabled = true;
+        result.textContent = Deneb.i18n.t('web.diag.reading');
+        function current() {
+            return Deneb.network.diagnosticRequest === controller &&
+                document.getElementById('diag-read') === button && Deneb.network.available();
+        }
+        return Deneb.api.get('/deneb/admin/diagnostics', controller.signal).then(function(data) {
+            if (!current()) return;
+            if (controller.signal.aborted) throw Error();
+            result.textContent = Deneb.network.diagnosticText(data);
+        }).catch(function() {
+            if (current()) result.textContent = Deneb.i18n.t('web.diag.failed');
+        }).finally(function() {
+            clearTimeout(timer);
+            if (Deneb.network.diagnosticRequest === controller) {
+                Deneb.network.diagnosticRequest = null;
+                button.disabled = false;
+            }
         });
     },
 

@@ -147,6 +147,60 @@ async function run() {
     assert.equal(revoked, 'blob:fixture');
     assert.deepEqual(JSON.parse(await blob.text()), {schema: 1, connected: 0});
 
+    const get = context.Deneb.api.get;
+    const diagnostics = field('diag-result');
+    const read = field('diag-read');
+    assert.match(client.controls(), /role="status" id="diag-result"/);
+    assert.equal(field('diag-card').hidden, false);
+    let answer, signal;
+    context.Deneb.api.get = (path, abort) => {
+        assert.equal(path, '/deneb/admin/diagnostics');
+        signal = abort;
+        return new Promise(resolve => { answer = resolve; });
+    };
+    const sample = {schema: 1, connected: 1, air_manager: 1, nozzle_deci_c: 2051,
+        bed_deci_c: null, volume_deci_c: -23, sent: 74, ack: 71, resend: 3, reject: 4};
+    const reading = client.readDiagnostics();
+    assert(read.disabled);
+    assert.equal(client.readDiagnostics(), undefined);
+    answer(sample);
+    await reading;
+    assert.match(diagnostics.textContent, /web\.status\.nozzle · 205\.1 °C\nweb\.status\.bed · —/);
+    assert.match(diagnostics.textContent, /web\.diag\.present\nweb\.diag\.volume · -2\.3 °C/);
+    assert.match(diagnostics.textContent, /sent · 74\n.*ack · 71\n.*resend · 3\n.*reject · 4$/);
+    async function refresh(data) {
+        const task = client.readDiagnostics();
+        assert.equal(diagnostics.textContent, 'web.diag.reading');
+        answer(data);
+        await task;
+        assert(!read.disabled);
+        return diagnostics.textContent;
+    }
+    assert.match(await refresh({...sample, air_manager: 0}), /absent\n.*volume · —/);
+    assert.match(await refresh({schema: 1, connected: 0}), /read_at · [^\n]+\nweb.status.offline$/);
+    for (const bad of [{schema: 2}, {connected: false}, {nozzle_deci_c: 5001},
+        {ack: -1}, {bed_deci_c: '22'}, {volume_deci_c: 1.5}, {resend: 2 ** 31}]) {
+        assert.equal(await refresh({...sample, ...bad}), 'web.diag.failed');
+    }
+    const timeout = client.readDiagnostics();
+    advance(10000);
+    assert(signal.aborted);
+    answer(sample);
+    await timeout;
+    assert.equal(diagnostics.textContent, 'web.diag.failed');
+    const stale = client.readDiagnostics();
+    const late = answer;
+    client.show(false);
+    assert(signal.aborted && field('diag-card').hidden && !read.disabled);
+    assert.equal(diagnostics.textContent, '');
+    assert.equal(client.readDiagnostics(), undefined);
+    client.show(true);
+    const fresh = await refresh({...sample, sent: 91});
+    late(sample);
+    await stale;
+    assert.equal(diagnostics.textContent, fresh);
+    context.Deneb.api.get = get;
+
     const file = {name: 'fixture.txt', size: 10, arrayBuffer: async () => Buffer.from('test model')};
     field('upload-file').files = [file];
     await client.upload();
