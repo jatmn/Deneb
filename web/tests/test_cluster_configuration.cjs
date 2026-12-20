@@ -14,11 +14,12 @@ const defaultGuid = '00000000-0000-0000-0000-000000000000';
 const pla = '506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9';
 const petg = '1cbfaeb3-1906-4b26-b2e7-6f777a8c197a';
 
-function requestJson(socketPath, reqPath, timeout, body, expectedStatus, method = body ? 'PUT' : 'GET') {
+function requestJson(socketPath, reqPath, timeout, body, expectedStatus, method = body ? 'PUT' : 'GET',
+                     contentType = 'application/json') {
     return new Promise((resolve, reject) => {
         const options = {socketPath, path: reqPath, agent: false, method};
         if (body) {
-            options.headers = {'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body)};
+            options.headers = {'Content-Type': contentType, 'Content-Length': Buffer.byteLength(body)};
         }
         const req = http.request(options, (res) => {
             let response = '';
@@ -102,25 +103,28 @@ async function checkPendingActions(socketPath, tmp) {
     assert.ok(JSON.parse(fs.readFileSync(file))[0].configuration_changes_handled);
     // Cancel an independent job that has never received Continue.
     queue(3, material);
+    const refused = path.join(tmp, 'refuse-idle-abort');
+    mark(refused);
     mark(marker);
     assert.deepEqual(await action('cancel'), warning);
+    fs.unlinkSync(refused); // An idle ABORT would have consumed this flag.
     assertAbsent(marker);
     assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
     assert.deepEqual(await action('continue'), unknown);
     assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
     assert.deepEqual(await action('cancel'), unknown);
-    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT']);
+    assert.deepEqual(accepted(), ['JOB', 'JOB']);
     queue(4, material);
     assert.deepEqual(await action('continue'), {message: 'OK'});
     assert.deepEqual(await action('continue'), unknown);
-    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB']);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'JOB']);
 
     queue(5, material);
     mark(path.join(tmp, 'block-stop-cleanup'));
     const cancel = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"abort"', 200);
     assert.match(cancel.message, /Cancel accepted. Queue not cleared/);
     assert.deepEqual(await action('continue'), unknown);
-    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB', 'ABORT']);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'JOB', 'ABORT']);
 
     queue(6, material);
     mark(path.join(tmp, 'block-stop-cleanup'));
@@ -134,28 +138,36 @@ async function checkPendingActions(socketPath, tmp) {
     assert.deepEqual(await action('continue'), unknown);
     assert.deepEqual(await action('continue'), unknown);
     assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
-    mark(lost);
-    assert.deepEqual(await action('cancel'), unknown);
-    assert.deepEqual(await action('cancel'), unknown);
+    // An unanswered idle check is safe to repeat. The earlier start is not.
+    const idleLost = path.join(tmp, 'idle-reply-lost');
+    mark(idleLost);
+    assert.equal((await action('cancel', 503)).message, 'Failed to cancel print');
+    assertAbsent(idleLost);
+    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
     assert.deepEqual(await action('continue'), unknown);
-    assert.deepEqual(accepted(), ['JOB', 'JOB', 'ABORT', 'JOB', 'ABORT', 'ABORT', 'JOB', 'ABORT']);
+    assert.deepEqual(await action('cancel'), {message: 'OK'});
+    assertAbsent(file);
+    assert.equal(fs.statSync(file + '.lock').size, 0);
+    assert.deepEqual(accepted(), ['JOB', 'JOB', 'JOB', 'ABORT', 'ABORT', 'JOB']);
 
-    // Lost Continue, then Cancel refused because there is no active print.
+    // The service can be busy even while Cura's snapshot still says idle.
     queue(8, material);
     mark(lost);
     assert.deepEqual(await action('continue'), unknown);
-    const refused = path.join(tmp, 'refuse-idle-abort');
-    mark(refused);
-    assert.equal((await action('cancel', 503)).message, 'Failed to cancel print');
-    assertAbsent(refused);
+    const queued = fs.readFileSync(file);
+    const claims = fs.readFileSync(file + '.lock');
+    const busy = path.join(tmp, 'service-busy');
+    mark(busy);
+    await action('cancel', 409);
+    assertAbsent(busy);
+    assert.deepEqual(fs.readFileSync(file), queued);
+    assert.deepEqual(fs.readFileSync(file + '.lock'), claims);
     assert.deepEqual(await action('continue'), unknown);
     const beforeClear = accepted();
-    assert.equal(beforeClear.length, 9);
+    assert.equal(beforeClear.length, 7);
     assert.equal(beforeClear.at(-1), 'JOB');
     // The Web snapshot is idle, but the service may already be preparing
     // the job. A busy service or lost confirmation must preserve the claim.
-    const queued = fs.readFileSync(file);
-    const claims = fs.readFileSync(file + '.lock');
     for (const [flag, status] of [['service-busy', 409], ['idle-reply-lost', 503]]) {
         const check = path.join(tmp, flag);
         mark(check);
@@ -237,6 +249,48 @@ async function checkPendingActions(socketPath, tmp) {
     }
 }
 
+async function checkHeader(socketPath, store) {
+    const header = [
+        ';START_OF_HEADER', ';FLAVOR:Griffin', ';HEADER_VERSION:0.1', ';TARGET_MACHINE.NAME:Deneb',
+        ';GENERATOR.NAME:Cura + A&B', ';GENERATOR.VERSION:5.13', ';GENERATOR.BUILD_DATE:2025-12-01',
+        ';EXTRUDER_TRAIN.0.INITIAL_TEMPERATURE:210', ';EXTRUDER_TRAIN.0.MATERIAL.VOLUME_USED:22',
+        ';EXTRUDER_TRAIN.0.MATERIAL.GUID:' + pla, ';EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:0.40',
+        ';BUILD_PLATE.INITIAL_TEMPERATURE:60', ';PRINT.TIME:300',
+        ';PRINT.SIZE.MIN.X:1', ';PRINT.SIZE.MIN.Y:2', ';PRINT.SIZE.MIN.Z:0',
+        ';PRINT.SIZE.MAX.X:35', ';PRINT.SIZE.MAX.Y:40', ';PRINT.SIZE.MAX.Z:100',
+        ';END_OF_HEADER', 'G28', ';PRINT.SIZE.MAX.X:999'
+    ].join('\r\n');
+    const validate = async (file) => {
+        const faults = await requestJson(socketPath, '/api/v1/printer/validate_header', 2000,
+            new URLSearchParams({file}).toString(), 200, 'POST', 'application/x-www-form-urlencoded');
+        for (const fault of faults) {
+            assert.ok(fault.message.length);
+            assert.equal(typeof fault.data, 'string');
+        }
+        return faults.map(fault => [fault.fault_code, fault.fault_level]);
+    };
+    assert.deepEqual(await validate(header), []);
+    assert.deepEqual(await validate(header.replace('PRINT.TIME', 'TIME').replaceAll('PRINT.SIZE.', 'PRINT.')), []);
+    assert.deepEqual(await validate('G28\n' + header), [['HEADER_NOT_PRESENT', 'ERROR']]);
+    for (const [from, to] of [['Griffin', 'Marlin'], ['VERSION:0.1', 'VERSION:1.0'],
+        ['PRINT.TIME:300', 'PRINT.TIME:3.5'], ['TEMPERATURE:60', 'TEMPERATURE:-1'],
+        ['VOLUME_USED:22', 'VOLUME_USED:'], ['NOZZLE.DIAMETER:0.40', 'NOZZLE.DIAMETER:0'], [pla, 'bad'],
+        ['GENERATOR.NAME:', 'OTHER:'], ['MIN.X:1', 'MIN.X:1\n;MINX:0'], [';PRINT.SIZE.MAX.Z', 'G28\n;MAXZ'],
+        [';PRINT.SIZE.MAX.Z', ';END_OF_HEADER\n;MAXZ'], [';PRINT.SIZE.MAX.Z', ';LAYER:0\n;MAXZ'],
+        ...['', 'nan', 'Inf', '1e500', '20x', '0x12'].map(n => ['MIN.Y:2', 'MIN.Y:' + n])])
+        assert.deepEqual(await validate(header.replace(from, to)), [['HEADER_MISSING_ITEM', 'ERROR']], to);
+    assert.deepEqual(await validate(header.replace('TRAIN.0', 'TRAIN.1')), [['NOZZLE_AMOUNT_MISMATCH', 'ERROR']]);
+    for (const [from, to] of [['MIN.X:1', 'MIN.X:-1'], ['MIN.Y:2', 'MIN.Y:42'], ['MAX.Z:100', 'MAX.Z:205.1']])
+        assert.deepEqual(await validate(header.replace(from, to)), [['MACHINE_TOO_SMALL_FOR_GCODE', 'ERROR']], to);
+
+    // Change the loaded profile without restarting the API.
+    store('config/ultimaker', 'ultimaker.option.material_guid=' + petg + '\nultimaker.option.nozzle_size=0.6\n');
+    assert.deepEqual(await validate(header), [['GUID_MISMATCH', 'WARNING'], ['NOZZLE_MISMATCH', 'WARNING']]);
+    assert.deepEqual(await validate(header.replace(pla, petg).replace('0.40', '0.6')), []);
+    store('config/ultimaker', 'ultimaker.option.material_guid=unknown\n');
+    assert.deepEqual(await validate(header), [['MATERIAL_NOT_LOADED', 'WARNING']]);
+}
+
 function getPrinter(socketPath, timeout = 2000) {
     return getJson(socketPath, '/cluster-api/v1/printers', timeout).then((records) => {
         assert.equal(records.length, 1);
@@ -299,6 +353,8 @@ exit 1
         'ultimaker.option.nozzle_size=0.4\n' + firmware;
     store('config/ultimaker', config);
     store('config/deneb', 'deneb.system.guid=' + fallbackGuid + '\n');
+    // The paused-job check also sends a REST Resume, which needs Web setup.
+    store('web-auth.conf', 'setup_complete=1\nauth_disabled=1\n');
     const socketPath = path.join(tmp, 'api.sock');
     const api = spawn(apiBinary, [], {
         cwd: tmp,
@@ -315,6 +371,8 @@ exit 1
         for (let i = 0; i < 80 && api.exitCode === null && !fs.existsSync(socketPath); i++)
             await delay(25);
         assert.ok(fs.existsSync(socketPath), stderr);
+        await checkHeader(socketPath, store);
+        store('config/ultimaker', config);
         store('fail-once', 'ultimaker.option.host_guid io\n');
         const cold = await getPrinter(socketPath);
         assert.equal(cold.uuid, defaultGuid, 'cold failure used the alternate GUID');

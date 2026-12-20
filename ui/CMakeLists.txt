@@ -380,11 +380,15 @@ if(DENEB_IMAGE_ADMIN)
     target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_ADMIN)
     target_sources(deneb-ui PRIVATE src/screens/screen_admin.c ../common/print/admin_settings.c)
     if(NOT DENEB_RAM_PREVIEW)
-        target_sources(deneb-ui PRIVATE src/screens/screen_sd_format.c)
+        target_sources(deneb-ui PRIVATE src/screens/screen_sd_format.c src/usb_jobs.c)
     endif()
     if(NOT CMAKE_CROSSCOMPILING)
         target_compile_definitions(deneb-ui PRIVATE DENEB_ADMIN_ROOT="/dev/null")
     endif()
+endif()
+if(DENEB_IMAGE_ADMIN AND NOT DENEB_STATUS_ONLY AND NOT BACKEND_COMM_STUB AND CMAKE_CROSSCOMPILING)
+    target_sources(deneb-ui PRIVATE src/drivers/touch_sound.c)
+    target_compile_definitions(deneb-ui PRIVATE DENEB_TOUCH_SOUND)
 endif()
 if(DENEB_RELEASE_CHECK)
     if(NOT DENEB_IMAGE_ADMIN OR DENEB_RAM_PREVIEW)
@@ -409,6 +413,14 @@ endif()
 
 if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     enable_testing()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(deneb-touch-sound-tests tests/test_touch_sound.c)
+        target_include_directories(deneb-touch-sound-tests PRIVATE src ../common/print)
+        target_compile_options(deneb-touch-sound-tests PRIVATE -UNDEBUG)
+        target_link_libraries(deneb-touch-sound-tests PRIVATE pthread)
+        add_test(NAME deneb-touch-sound-tests COMMAND deneb-touch-sound-tests)
+        set_tests_properties(deneb-touch-sound-tests PROPERTIES TIMEOUT 5)
+    endif()
     add_executable(deneb-material-browser-tests
         src/settings_store.c
         ../common/print/print_job_review.c ../common/print/sha256.c
@@ -498,11 +510,36 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_options(deneb-about-tests PRIVATE -Wl,--wrap=read)
     add_test(NAME deneb-about-tests COMMAND deneb-about-tests)
 
+    add_executable(deneb-touch-settings-tests tests/test_touch_settings.c
+        src/screens/screen_settings.c src/screen_mgr.c src/locale.c src/app_fonts.c
+        src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
+        ../common/print/admin_settings.c ../common/print/background_action.c ../common/print/record_file.c)
+    target_include_directories(deneb-touch-settings-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-touch-settings-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT="."
+        LOCALE_DIR="locales")
+    target_link_libraries(deneb-touch-settings-tests PRIVATE deneb-lvgl m pthread)
+    target_link_options(deneb-touch-settings-tests PRIVATE -Wl,--wrap=deneb_touch_sound_set)
+    add_test(NAME deneb-touch-settings-tests COMMAND deneb-touch-settings-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
+    set_tests_properties(deneb-touch-settings-tests PROPERTIES TIMEOUT 15)
+
     add_executable(deneb-locale-tests tests/test_locale.c src/locale.c)
     target_include_directories(deneb-locale-tests PRIVATE src)
     target_compile_definitions(deneb-locale-tests PRIVATE LOCALE_DIR=".")
     add_test(NAME deneb-locale-tests
         COMMAND deneb-locale-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
+
+    add_executable(deneb-font-tests tests/test_fonts.c src/app_fonts.c
+        src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
+        src/fonts/deneb_font_i18n_16.c)
+    target_include_directories(deneb-font-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-font-tests PRIVATE LOCALE_DIR=".")
+    target_link_libraries(deneb-font-tests PRIVATE deneb-lvgl m pthread)
+    file(GLOB catalogs RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/locales"
+        CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.json")
+    # locale_init uses embedded English. The font test checks every default directly.
+    list(REMOVE_ITEM catalogs "en.json")
+    add_test(NAME deneb-font-tests COMMAND deneb-font-tests ${catalogs}
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/locales")
 
     # Fixture certificates in a temporary directory. No network and no
     # printer path is read.
@@ -685,6 +722,19 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_include_directories(deneb-usb-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_link_libraries(deneb-usb-tests PRIVATE m pthread)
     add_test(NAME deneb-usb-tests COMMAND deneb-usb-tests)
+
+    add_executable(deneb-usb-jobs-tests tests/test_usb_jobs.c src/usb_jobs.c src/print_import.c
+        ../common/print/print_job_file.c ../common/print/print_job_review.c
+        ../common/print/sha256.c ../common/print/print_state_rules.c
+        ../common/print/print_string.c ../common/print/json_string.c ../common/print/json_field.c
+        ../common/print/pending_job_file.c)
+    target_include_directories(deneb-usb-jobs-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-usb-jobs-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_TEST_CMAKE="${CMAKE_COMMAND}"
+        DENEB_PRINT_JOB_LOCAL_SCAN_DIR="local" DENEB_PENDING_JOB_PATH="pending.json")
+    target_compile_options(deneb-usb-jobs-tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(deneb-usb-jobs-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatvfs -Wl,--wrap=write)
+    add_test(NAME deneb-usb-jobs-tests COMMAND deneb-usb-jobs-tests)
+    set_tests_properties(deneb-usb-jobs-tests PROPERTIES TIMEOUT 30)
 
     add_executable(deneb-preview-tests tests/test_ram_preview.c src/screens/screen_admin.c
         src/screens/screen_set_material.c
