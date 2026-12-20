@@ -245,8 +245,9 @@ if(BUILD_HOST_STUB)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/macros" TIMEOUT 5)
 
     add_executable(deneb-reviewed-job-tests tests/test_reviewed_job.c
-        src/pending_job.c ../common/print/pending_job_file.c)
-    target_compile_definitions(deneb-reviewed-job-tests PRIVATE DENEB_PENDING_JOB_PATH="pending.json")
+        src/pending_job.c ../common/print/pending_job_file.c ../common/print/admin_settings.c)
+    target_compile_definitions(deneb-reviewed-job-tests PRIVATE DENEB_PENDING_JOB_PATH="pending.json"
+        DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT=".")
     target_compile_options(deneb-reviewed-job-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-reviewed-job-tests PRIVATE deneb-printsvc-core
         "-Wl,--wrap=clock_gettime" "-Wl,--wrap=pthread_create"
