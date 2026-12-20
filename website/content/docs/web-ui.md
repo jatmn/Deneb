@@ -61,6 +61,11 @@ protects Web actions. Cura routes still accept unauthenticated requests.
 The LAN request badge on the touchscreen reports recent attempts,
 including refusals. It does not identify a user.
 
+**Control** disables homing, jogging and bed movement while the printer
+waits for print removal. Clear the build plate and confirm on the
+touchscreen. Motion controls return when the printer reports it is
+clear, idle and ready.
+
 - **Settings** offers client Wi-Fi setup over Ethernet and a diagnostic
   summary. **Check for update** is off by default. Installed developer
   builds can include it with `--release-check`. Each press asks

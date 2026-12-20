@@ -181,6 +181,7 @@
   "web.control.step_input": "Stap (mm)",
   "web.control.step_invalid": "Voer een geheel getal van 1 tot 50 mm in.",
   "web.control.motion_ready": "Bewegingsbediening is gereed.",
+  "web.control.motion_plate": "Verwijder de print en bevestig dit op het touchscreen voordat je de printkop of de bouwplaat verplaatst.",
   "web.control.motion_unavailable": "Bewegen is nu niet mogelijk.",
   "web.control.motion_failed": "Bewegingsopdracht mislukt",
   "web.settings.auth": "Aanmelding",

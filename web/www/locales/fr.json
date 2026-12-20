@@ -181,6 +181,7 @@
   "web.control.step_input": "Pas (mm)",
   "web.control.step_invalid": "Saisissez un nombre entier de 1 à 50 mm.",
   "web.control.motion_ready": "Commandes de déplacement prêtes.",
+  "web.control.motion_plate": "Avant de déplacer la tête ou le plateau, retirez la pièce et confirmez le retrait sur l’écran tactile.",
   "web.control.motion_unavailable": "Déplacement indisponible pour le moment.",
   "web.control.motion_failed": "Échec de la commande de déplacement",
   "web.settings.auth": "Authentification",
