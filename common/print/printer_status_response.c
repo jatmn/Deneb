@@ -15,6 +15,7 @@ void deneb_printer_status_response_init(
     if (!status)
         return;
     memset(status, 0, sizeof(*status));
+    status->frame_light_pct = -1;
 }
 
 static const char *bool_text(int value)
@@ -197,29 +198,29 @@ int deneb_printer_status_response_format_um_material(char *out,
     return n;
 }
 
-int deneb_printer_status_response_format_um_led(char *out, size_t out_sz)
+int deneb_printer_status_response_format_um_led(int level, char *out, size_t out_sz)
 {
     int n;
 
-    if (!out || out_sz == 0)
+    if (!out || out_sz == 0 || level < 0 || level > 100)
         return -1;
 
     n = snprintf(out, out_sz,
-                 "{\"hue\":0.0,\"saturation\":0.0,\"brightness\":100.0}");
+                 "{\"hue\":0.0,\"saturation\":0.0,\"brightness\":%d.0}", level);
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
     return n;
 }
 
-int deneb_printer_status_response_format_um_led_brightness(char *out,
-                                                           size_t out_sz)
+int deneb_printer_status_response_format_um_led_brightness(int level, char *out,
+                                                          size_t out_sz)
 {
     int n;
 
-    if (!out || out_sz == 0)
+    if (!out || out_sz == 0 || level < 0 || level > 100)
         return -1;
 
-    n = snprintf(out, out_sz, "100");
+    n = snprintf(out, out_sz, "%d", level);
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
     return n;
@@ -481,6 +482,7 @@ int deneb_printer_status_response_format_um_root(
         "\"fan\":0,"
         "\"jerk\":{\"x\":20.0,\"y\":20.0,\"z\":1.0},"
         "\"max_speed\":{\"x\":300.0,\"y\":300.0,\"z\":40.0}}],"
+        "\"frame_light_pct\":%d,"
         "\"status\":\"%s\",\"connected\":%s,\"is_printing\":%s,"
         "\"is_paused\":%s,\"has_error\":%s,\"progress\":%.1f,%s%s"
         "\"native_active\":%s,\"native_stop_allowed\":%s,"
@@ -501,7 +503,7 @@ int deneb_printer_status_response_format_um_root(
             status->firmware, status->machine_type, status->pcb_id_valid),
         nozzle_id_buf,
         status->nozzle_temp_cur, status->nozzle_temp_set, status->pos_x,
-        status->pos_y, status->pos_z, status_label,
+        status->pos_y, status->pos_z, status->frame_light_pct, status_label,
         bool_text(status->connected), bool_text(status->is_printing),
         bool_text(status->is_paused), bool_text(status->has_error),
         status->progress,
