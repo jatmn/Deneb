@@ -28,6 +28,7 @@ void deneb_job_lifecycle_start(deneb_status_t *status,
     set_phase(status, DENEB_PRINT_PHASE_PREPARING);
     /* A large job can publish several frames before its check completes. */
     status->job_warning[0] = '\0';
+    status->job_material[0] = '\0';
     status->fault = false;
     deneb_error_clear(&status->error);
     snprintf(status->file, sizeof(status->file), "%s",

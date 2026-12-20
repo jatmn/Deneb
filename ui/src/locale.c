@@ -116,6 +116,8 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"status.preparing", "Preparing"},
     {"status.nozzle", "Nozzle"},
     {"status.bed", "Bed"},
+    {"status.total", "Total"},
+    {"status.left", "Left"},
     {"status.no_file", "No file loaded"},
     {"print.no_files", "No printable files found"},
     {"print.local_incomplete", "Local file scan incomplete"},

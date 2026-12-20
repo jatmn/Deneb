@@ -45,6 +45,8 @@
   "status.preparing": "Pr3p4r1ng",
   "status.nozzle": "N0zzl3",
   "status.bed": "B3d",
+  "status.total": "T0t4l",
+  "status.left": "L3ft",
   "status.no_file": "N0 f1l3 l04d3d",
   "print.no_files": "N0 pr1nt4bl3 f1l35 f0und",
   "print.local_incomplete": "L0c4l f1l3 5c4n 1nc0mpl373",

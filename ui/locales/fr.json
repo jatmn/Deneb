@@ -45,6 +45,8 @@
   "status.preparing": "Préparation",
   "status.nozzle": "Buse",
   "status.bed": "Lit",
+  "status.total": "Total",
+  "status.left": "Reste",
   "status.no_file": "Aucun fichier chargé",
   "print.no_files": "Aucun fichier imprimable trouvé",
   "print.local_incomplete": "Analyse locale incomplète",

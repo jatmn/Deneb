@@ -45,6 +45,8 @@
   "status.preparing": "准备中",
   "status.nozzle": "喷嘴",
   "status.bed": "热床",
+  "status.total": "从开始到完成",
+  "status.left": "待完成",
   "status.no_file": "未加载文件",
   "print.no_files": "未找到可打印文件",
   "print.local_incomplete": "本地文件检查未完成",

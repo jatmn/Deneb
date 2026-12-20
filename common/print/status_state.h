@@ -37,6 +37,7 @@ typedef struct {
     char error_detail[128];
     uint64_t file_refusal_id;
     char job_warning[128];
+    char job_material[40];
     char flow_last_response[128];
     int pcb_id;
     bool pcb_id_valid;
