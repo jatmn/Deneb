@@ -97,8 +97,10 @@ including refusals. It does not identify a user.
   lists every case.
   After setup, **Jobs** shows the interrupted print and any firmware
   update notice. **Last saved** marks the last progress save. The print
-  may have continued after that time. If details are missing, check the
-  microSD card and choose **Refresh Jobs** before dismissing the notice.
+  may have continued after that time. If Jobs cannot read the interrupted
+  print record, the warning is read-only. Check the microSD card and
+  choose **Refresh Jobs** to load the record, or dismiss the warning
+  on the touchscreen.
   **Dismiss notice** asks you to confirm. It only clears the message.
   It never resumes the print, heats the printer or moves it. If the
   notice changes or confirmation fails, check the printer and refresh
