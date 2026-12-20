@@ -331,6 +331,8 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
         assert(!read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin),
                                            &status, &last_rx, &want, true));
         assert(state == DF_STATE_ENTER_PIN && last_rx == session_ms);
+        /* A connected report belongs to the session until disconnect. */
+        write_status_file(DF_STATE_DISCONNECTED, "");
         assert(!unlink(DF_STATUS_FILE));
     }
     session_ms = 0;
