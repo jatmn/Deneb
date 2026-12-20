@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -44,6 +45,26 @@ static uint32_t binding_checked_at;
 #define DF_BINDING_REFRESH_MS 5000
 
 extern char **environ;
+
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+/* A cached report or a bridge reply alone cannot establish a live link.
+ * Only the connected daemon keeps the report locked. Never show a PIN here. */
+bool digital_factory_link_live(void)
+{
+    int fd = open(DF_STATUS_FILE, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return false;
+    static const char connected[] = "state=connected\n";
+    char line[sizeof(connected)];
+    struct stat st;
+    bool live = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+                st.st_nlink == 1 && !(st.st_mode & 022) &&
+                read(fd, line, sizeof(line)) == sizeof(connected) - 1 &&
+                !memcmp(line, connected, sizeof(connected) - 1) &&
+                flock(fd, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK;
+    close(fd);
+    return live;
+}
+#endif
 
 static void read_status(char *dst, size_t dst_size)
 {

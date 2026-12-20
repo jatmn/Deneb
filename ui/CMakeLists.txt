@@ -544,6 +544,18 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-image-digital-factory-status-tests PRIVATE
         DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE DENEB_IMAGE_ADMIN)
 
+    add_executable(deneb-home-status-tests tests/test_home_status.c
+        src/screens/screen_digital_factory.c src/screen_mgr.c src/locale.c src/app_fonts.c
+        src/drivers/fb_driver_stub.c src/fonts/deneb_font_i18n_12.c
+        src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c)
+    target_include_directories(deneb-home-status-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-home-status-tests PRIVATE DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE
+        DENEB_IMAGE_ADMIN HOME_NAME_CONFIG="ultimaker" DF_STATUS_FILE="report" DF_LOCK_DIR="lock"
+        LOCALE_DIR=".")
+    target_link_libraries(deneb-home-status-tests PRIVATE deneb-lvgl m pthread)
+    add_test(NAME deneb-home-status-tests COMMAND deneb-home-status-tests)
+    set_tests_properties(deneb-home-status-tests PROPERTIES TIMEOUT 10)
+
     add_executable(deneb-lvgl-png-tests tests/test_lodepng.c)
     target_include_directories(deneb-lvgl-png-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_link_libraries(deneb-lvgl-png-tests PRIVATE deneb-lvgl m pthread)

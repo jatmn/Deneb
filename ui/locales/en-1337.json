@@ -21,6 +21,8 @@
   "menu.jog": "M4nu4l C0ntr0l",
   "menu.temp": "T3mp3r4tur3",
   "menu.settings": "S3tting5",
+  "home.no_link": "N0 l1v3 l1nk",
+  "digital_factory.status_connected": "C0nn3c73d",
   "preview.locked": "Di54bl3d in RAM pr3vi3w",
   "preview.read_only": "RAM pr3vi3w - R34d only",
   "preview.card_info_fmt": "%s, %s p4rt1t10n(s)",

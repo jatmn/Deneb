@@ -21,6 +21,8 @@
   "menu.jog": "Manuel",
   "menu.temp": "Température",
   "menu.settings": "Paramètres",
+  "home.no_link": "Pas de connexion",
+  "digital_factory.status_connected": "Connecté",
   "preview.locked": "Désactivé dans l'aperçu RAM",
   "preview.read_only": "Aperçu RAM - Lecture seule",
   "preview.card_info_fmt": "%s, partitions : %s",
