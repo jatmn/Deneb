@@ -131,7 +131,7 @@
   "factory_reset.tap_again": "Touchez encore pour effacer les paramètres",
   "digital_factory.request_running": "Requête Digital Factory déjà en cours",
   "digital_factory.requesting_pin": "Demande du PIN d’association...",
-  "digital_factory.tap_disconnect": "Touchez encore pour déconnecter",
+  "digital_factory.confirm_disconnect": "Dissocier l’imprimante ?",
   "digital_factory.disconnect_requested": "Déconnexion demandée",
   "digital_factory.pair_show_pin": "Connect",
   "digital_factory.disconnect": "Déconnecter",

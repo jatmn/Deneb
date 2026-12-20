@@ -131,7 +131,7 @@
   "factory_reset.tap_again": "Erneut tippen, um Einstellungen zu löschen",
   "digital_factory.request_running": "Digital-Factory-Anfrage läuft bereits",
   "digital_factory.requesting_pin": "Kopplungs-PIN wird angefordert...",
-  "digital_factory.tap_disconnect": "Zum Trennen erneut tippen",
+  "digital_factory.confirm_disconnect": "Cloud-Kopplung beenden?",
   "digital_factory.disconnect_requested": "Trennung angefordert",
   "digital_factory.pair_show_pin": "Connect",
   "digital_factory.disconnect": "Trennen",

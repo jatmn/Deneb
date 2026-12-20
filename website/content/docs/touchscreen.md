@@ -486,7 +486,7 @@ not been checked on the printer.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/digital-factory.png" data-title="Digital Factory" data-caption="Connect to start pairing and show a PIN. Disconnect is available only while a cloud session can be ended.">
+  <a class="deneb-zoom" href="/images/screens/digital-factory.png" data-title="Digital Factory" data-caption="Tap Connect to request a PIN. To end cloud pairing, tap Disconnect, then choose Disconnect above Cancel. If the status changes, tap Cancel and check the new status.">
     <div class="deneb-bezel">
       <img src="/images/screens/digital-factory.png" width="320" height="240" alt="Digital Factory screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -496,7 +496,7 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Digital Factory</h3>
-    <p>Connect to start pairing and show a PIN. Disconnect is available only while a cloud session can be ended.</p>
+    <p>Tap Connect to request a PIN. To end cloud pairing, tap Disconnect, then choose Disconnect above Cancel. If the status changes, tap Cancel and check the new status.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
