@@ -334,9 +334,11 @@ static struct {
     uint64_t plate_id;
 } cleanup_job;
 
-static void track_cleanup_job(const printer_state_t *curr, bool started)
+static void track_cleanup_job(const printer_state_t *curr,
+                              const deneb_status_transition_t *transition)
 {
-    if (started && current_print_start_time > 0 && deneb_print_is_job_uuid(curr->uuid)) {
+    if (transition->print_started && current_print_start_time > 0 &&
+        deneb_print_is_job_uuid(curr->uuid)) {
         memset(&cleanup_job, 0, sizeof(cleanup_job));
         cleanup_job.started = current_print_start_time;
         memcpy(cleanup_job.uuid, curr->uuid, sizeof(cleanup_job.uuid));
@@ -353,8 +355,17 @@ static void track_cleanup_job(const printer_state_t *curr, bool started)
     } else if (curr->plate_id && !strcmp(curr->plate_job_uuid, cleanup_job.uuid) &&
                (!cleanup_job.plate_id || cleanup_job.plate_id == curr->plate_id)) {
         cleanup_job.plate_id = curr->plate_id;
-        if (!strcmp(curr->current_req, DENEB_PRINT_REQ_COMPLETE))
+        if (!strcmp(transition->completion_label, "completed")) {
             cleanup_job.left = 0;
+        } else if (!strcmp(transition->completion_label, "stopped")) {
+            /* Cura 5.13 needs wait_cleanup for its removal prompt and
+             * elapsed < total for Aborted. Reserve one second only in
+             * this snapshot if the estimate is absent or exhausted. */
+            if (cleanup_job.total < 1)
+                cleanup_job.total = 1;
+            if (cleanup_job.left < 1)
+                cleanup_job.left = 1;
+        }
     } else {
         memset(&cleanup_job, 0, sizeof(cleanup_job));
     }
@@ -425,7 +436,7 @@ static void log_status_transition(const printer_state_t *curr)
                 curr->current_req[0] ? curr->current_req : "unknown");
         current_print_start_time = time(NULL);
     }
-    track_cleanup_job(curr, transition.print_started);
+    track_cleanup_job(curr, &transition);
 
     int preheat_events =
         deneb_status_state_preheat_events(curr, &preheat_tracker);

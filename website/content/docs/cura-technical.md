@@ -129,6 +129,12 @@ observed that job and can still identify it. After a restart, the job list
 can be empty while the plate still needs inspection. Remove the print and
 confirm on the touchscreen. Remote job controls cannot clear the plate.
 
+Cura 5.13 uses the timer to distinguish **Aborted** from **Finished** while
+it asks you to remove the print. For a stopped job with no estimate or an
+expired estimate, the cluster response shows one second left so Cura
+displays **Aborted**. No printing time remains. Check the plate before
+confirming removal.
+
 ### UM API v1-shaped Web Endpoints
 
 | Method | Endpoint | Purpose |

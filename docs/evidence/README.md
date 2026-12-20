@@ -81,6 +81,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 
 ## Web, Cura and Digital Factory
 
+- [Cura 5.13 upload and cancellation checks](CURA_CLEANUP_2026-12-20.md)
 - [Per-printer HTTPS and proxy tests](WEB_HTTPS_2026-12-11.md)
 - [TLS range for the bundled client on the RAM preview](WEB_TLS_CLIENT_2026-12-14.md)
 - [Version, certificate and HTTPS on the wired RAM preview](WIRED_PREVIEW_IDENTITY_2026-12-17.md)
