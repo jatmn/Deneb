@@ -269,11 +269,26 @@ int main(void)
     strcpy(observed.cloud_job_id, "fixture");
     tick(display);
     assert(!lv_obj_is_hidden(cloud_badge));
+    assert(lv_obj_is_hidden(warning_btn));
+    strcpy(observed.job_warning, "M204 on line 12: acceleration kept after the job; "
+                                 "2 lines outside the reviewed command set");
+    tick(display);
+    assert(!lv_obj_is_hidden(warning_btn));
+    assert(lv_obj_get_y(warning_btn) >= lv_obj_get_y(cloud_badge) + lv_obj_get_height(cloud_badge));
+    assert_label(state_label, "status.printing");
+    assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+    lv_obj_send_event(warning_btn, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), "status.job_warning"));
+    assert_label(warning_text, observed.job_warning);
+    screen_mgr_pop();
+    assert(!pauses && !resumes && !stops && !lv_obj_is_hidden(warning_btn));
+    lv_obj_send_event(warning_btn, LV_EVENT_CLICKED, NULL);
     observed.has_error = true;
     strcpy(observed.error_key, "thermal_fault");
     strcpy(observed.error_category, "thermal");
     memset(observed.error_detail, 'W', sizeof(observed.error_detail) - 1);
     tick(display);
+    assert(screen_mgr_depth() == 1 && lv_obj_is_hidden(warning_btn));
     assert_label(state_label, "error.details");
     assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
@@ -304,6 +319,7 @@ int main(void)
     assert_label(state_label, "status.lost");
     assert_label(file_label, "status.unknown_job");
     assert(lv_obj_is_hidden(cloud_badge));
+    assert(lv_obj_is_hidden(warning_btn));
     observed.connected = true;
     observed.is_printing = false;
     observed.progress = 0;
@@ -311,6 +327,8 @@ int main(void)
     assert_label(state_label, "status.idle");
     assert_label(file_label, "status.unknown_job");
     assert(lv_obj_is_hidden(cloud_badge));
+    assert(lv_obj_is_hidden(warning_btn));
+    observed.job_warning[0] = 0;
     lv_tick_inc(10000);
     tick(display);
     observed.is_printing = true;

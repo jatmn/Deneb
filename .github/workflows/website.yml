@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
 name: Website
 
+# PR validation for website-impacting changes runs inside CI's required
+# policy-validation job. This workflow builds and deploys main pushes and
+# manual dispatches without duplicating the PR Hugo build.
 on:
   push:
     branches: [main]
@@ -11,19 +14,10 @@ on:
       - "assets/branding/**"
       - "docs/touchscreen-screens/**"
       - ".github/workflows/website.yml"
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-    paths:
-      - "website/**"
-      - "tools/ci-setup-bun.sh"
-      - "tools/install-host-js.sh"
-      - "assets/branding/**"
-      - "docs/touchscreen-screens/**"
-      - ".github/workflows/website.yml"
   workflow_dispatch:
 
 concurrency:
-  group: website-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: website-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
@@ -31,7 +25,6 @@ permissions:
 
 jobs:
   build:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
