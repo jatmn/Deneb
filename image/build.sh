@@ -27,7 +27,7 @@
 #
 # Environment:
 #   DENEB_RELEASE_VERSION  MAJOR.MINOR.PATCH for a release build from a clean
-#                      checkout (image/version.sh). Unset or empty: a test
+#                      checkout at vMAJOR.MINOR.PATCH. Unset or empty: a test
 #                      build named 0.0.0-test+COMMIT12.
 
 set -euo pipefail
@@ -84,7 +84,7 @@ usage: image/build.sh [OPTIONS]
   --jobs N           Parallel make jobs (default: nproc)
   --clean            Delete any existing --work-dir before fetching
   --verbose          Pass V=s to OpenWrt make
-Set DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH for a release version.
+Set DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH at the matching vMAJOR.MINOR.PATCH tag.
 EOF
     exit 2
 }
@@ -361,6 +361,7 @@ fi
 snapshot=$(mktemp -d)
 trap 'rm -rf -- "$snapshot"' EXIT
 deneb_worktree_dirty=false
+checkout=$repo_root
 source_changes=$(bash "$script_dir/source-tree.sh" status "$repo_root" "$deneb_commit")
 stage_args=()
 if [[ -n $source_changes ]]; then
@@ -368,7 +369,6 @@ if [[ -n $source_changes ]]; then
     deneb_worktree_dirty=true
     deneb_commit="${deneb_commit}-dirty"
 else
-    checkout=$repo_root
     git -C "$checkout" cat-file blob "$deneb_commit:image/source-tree.sh" > "$snapshot/source-tree.sh"
     bash "$snapshot/source-tree.sh" snapshot "$checkout" "$deneb_commit" | tar -xf - -C "$snapshot"
     repo_root="$snapshot/deneb"
@@ -383,6 +383,7 @@ fi
 # One version for every program, the image's version file, signed metadata
 # and the build outputs. Refuse a bad DENEB_RELEASE_VERSION before building.
 deneb_version=$(deneb_version_resolve "${DENEB_RELEASE_VERSION-}" "${deneb_commit%-dirty}" "$deneb_worktree_dirty")
+deneb_release_tag=$(deneb_version_tag "$deneb_version" "$deneb_commit" "$checkout")
 printf '==> Deneb version %s\n' "$deneb_version"
 
 # A restore from --host-cache or --build-cache that was stopped leaves stamp
@@ -1062,6 +1063,7 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'deneb_commit=%s\n' "$deneb_commit"
     printf 'deneb_worktree_dirty=%s\n' "$deneb_worktree_dirty"
     printf 'deneb_version=%s\n' "$deneb_version"
+    if [[ -n $deneb_release_tag ]]; then printf 'deneb_release_tag=%s\n' "$deneb_release_tag"; fi
     printf 'openwrt_tag=%s\n' "$OPENWRT_TAG"
     printf 'openwrt_commit=%s\n' "$OPENWRT_COMMIT"
     printf 'openwrt_packages_feed_commit=%s\n' "$OPENWRT_PACKAGES_FEED_COMMIT"

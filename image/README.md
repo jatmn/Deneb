@@ -1183,8 +1183,9 @@ bash image/build-archives-selftest.sh
 
 ## Image version
 
-One build input sets the version of an image. A release build runs from a
-clean checkout:
+One build input sets the version of an image. To rehearse a numbered
+build, use a clean checkout with the matching local Git tag. For example,
+if `v1.2.3` points to the commit being built, run
 
 ```sh
 DENEB_RELEASE_VERSION=1.2.3 bash image/build.sh
@@ -1193,10 +1194,13 @@ DENEB_RELEASE_VERSION=1.2.3 bash image/build.sh
 The value must be `MAJOR.MINOR.PATCH`: three numbers of one to six digits,
 without leading zeros, and not `0.0.0`. Signed update metadata and the
 touchscreen's version rule use the same grammar. The build stops before it
-fetches anything when the value is invalid or the checkout has changes.
+fetches anything when the value is invalid, the image sources have
+changes, or `refs/tags/vMAJOR.MINOR.PATCH` is missing or points elsewhere.
+Both lightweight and annotated tags work. The check compares commits
+and does not authenticate the tag or sign the image.
 Without the variable, or with it empty, the build is a test build named
 `0.0.0-test+` and the first 12 digits of the commit, with `.dirty` added
-for a checkout with changes. That name is not a release version. The
+for a checkout with changes. This holds even on a tagged commit. The
 touchscreen and the release check cannot order it, so it never compares
 as newer than a release. [`version.sh`](version.sh) owns these rules.
 
@@ -1230,9 +1234,22 @@ gives the time of the pinned OpenWrt commit. The record holds no time,
 host or path of the build, so the same inputs give the same bytes. The
 inventory accepts only the exact record for the revisions it checks.
 
-No workflow sets the variable, and nothing here tags, signs or publishes
-a release. The release process of roadmap Phase 4 item 9 will set it. See
-the [host checks](../docs/evidence/VERSION_IDENTITY_2026-12-14.md).
+For a numbered build, `build-metadata.txt` also records `deneb_release_tag`.
+The [inventory](inventory.sh) checks the tag again against the build
+commit, even when run from a later checkout. Its `build.json` records
+`release_tag` (null for test versions). The `release` flag in
+`build-info.json` describes the version format only. No workflow sets
+the input, and every inventory stays on the development channel with
+installation and rollback blocked.
+
+The `recovery` record identifies the stock archive and its embedded
+`omega2.bin`. The inventory requires the USB classifier and the offline
+recovery checker at that commit to agree on both SHA-256 values.
+Check a separately obtained [official archive](https://deneb3d.dev/docs/quick-start/#official-ultimaker-firmware)
+offline with `bash tools/check-stock-recovery.sh STOCK.img` from the
+matching revision. A match verifies files only. Recovery remains unproven.
+See the [version checks](../docs/evidence/VERSION_IDENTITY_2026-12-14.md)
+and [inventory self-test](inventory-selftest.sh).
 
 ## Full and incremental builds
 
