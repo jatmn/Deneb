@@ -42,6 +42,7 @@
   "print.local_incomplete": "Analyse locale incomplète",
   "print.page": "Page",
   "storage.unavailable": "Stockage indisponible. Vérifiez la carte et attendez la fin de la maintenance.",
+  "storage.preparing": "Vérification microSD. Carte vide préparée si besoin. Ne pas éteindre ni retirer la carte. Rouvrez Imprimer.",
   "print.start": "Lancer l'impression",
   "print.pause": "Pause",
   "print.resume": "Reprendre",

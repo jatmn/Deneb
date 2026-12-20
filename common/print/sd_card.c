@@ -30,6 +30,11 @@
 #endif
 #define DENEB_SD_FORMAT_BACKEND format_ext4
 #endif
+#if defined(SD_INTERACTIVE) && (defined(DENEB_SD_EXT4) || defined(DENEB_SD_FORMAT_FIXTURE))
+#include <pthread.h>
+#include <stdatomic.h>
+#define SD_FIRST_SETUP
+#endif
 #if defined(SD_INTERACTIVE) || defined(DENEB_SD_EXT4)
 #include <sys/mount.h>
 #include <linux/mount.h>
@@ -162,7 +167,7 @@ static bool valid_cid(field_t cid)
 }
 
 /* An empty prefix is not evidence of a blank card. Fail closed on a single
- * nonzero byte, a short read, or a timeout. The runtime checks never scan. */
+ * nonzero byte, a short read, or a timeout. Ordinary status checks never scan. */
 static deneb_sd_state_t inspect_bytes(int fd, uint64_t bytes)
 {
     unsigned char block[16384];
@@ -194,47 +199,76 @@ static deneb_sd_state_t scan_device(dev_t disk, uint64_t sectors)
     return state;
 }
 
-/* Only the standalone --check-empty command requests this scan. A block
- * read can sleep indefinitely even with O_NONBLOCK. Keep the device in a
- * worker and wait on its Linux process descriptor, never on the device. */
-static deneb_sd_state_t check_blank(int dir, uint64_t sectors)
+/* Allow the entire first-use scan to finish on a slower bus. Budget
+ * 4 MiB/s plus startup, with an absolute cap on the maintenance lock.
+ * The standalone tool keeps its own fixed timeout. */
+static int scan_timeout(uint64_t sectors, int exclusive)
 {
-    dev_t disk;
-    if (!read_dev(dir, &disk))
-        return DENEB_SD_UNKNOWN;
+    if (exclusive < 0 || sectors < SD_MIN_SECTORS)
+        return DENEB_SD_SCAN_TIMEOUT_MS;
+    uint64_t seconds = sectors / 8192 + 30;
+    return seconds > 7200 ? 7200000 : (int)seconds * 1000;
+}
+
+/* A read can sleep indefinitely even with O_NONBLOCK. The offline tool
+ * opens a read-only device. First-use setup lends the child its already
+ * verified, exclusive disk description, retaining ownership until write. */
+static deneb_sd_state_t scan_bounded(dev_t disk, uint64_t sectors, int exclusive)
+{
+    /* A timed-out setup reader can remain in kernel I/O. At most one
+     * may survive, even if the operator inserts another card. */
+    static pid_t pending;
+    if (exclusive >= 0 && pending) {
+        pid_t done = waitpid(pending, NULL, WNOHANG);
+        if (!done || (done < 0 && errno != ECHILD))
+            return DENEB_SD_UNKNOWN;
+        pending = 0;
+    }
     pid_t child = fork();
     if (child < 0)
         return DENEB_SD_UNKNOWN;
     if (child == 0) {
+        if (exclusive >= 0 && (dup2(exclusive, 3) < 0 || syscall(SYS_close_range, 4U, ~0U, 0)))
+            _exit(DENEB_SD_UNKNOWN);
         /* A wedged worker must not hold the caller's output pipes open. */
         close(STDIN_FILENO);
         close(STDOUT_FILENO);
         close(STDERR_FILENO);
-        _exit(scan_device(disk, sectors));
+        _exit(exclusive >= 0 ? inspect_bytes(3, sectors * 512) : scan_device(disk, sectors));
     }
 
     int pidfd = syscall(SYS_pidfd_open, child, 0);
     int status;
     struct pollfd pfd = {.fd = pidfd, .events = POLLIN};
-    if (pidfd >= 0 && poll(&pfd, 1, DENEB_SD_SCAN_TIMEOUT_MS) == 1 &&
+    if (pidfd >= 0 && poll(&pfd, 1, scan_timeout(sectors, exclusive)) == 1 &&
         (pfd.revents & POLLIN)) {
         close(pidfd);
-        if (waitpid(child, &status, WNOHANG) == child && WIFEXITED(status)) {
+        pid_t done = waitpid(child, &status, WNOHANG);
+        if ((!done || (done < 0 && errno != ECHILD)) && exclusive >= 0)
+            pending = child;
+        if (done == child && WIFEXITED(status)) {
             int result = WEXITSTATUS(status);
             if (result == DENEB_SD_EMPTY || result == DENEB_SD_NO_VOLUME)
                 return result;
         }
     } else {
         /* Uninterruptible kernel I/O can outlive SIGKILL. Never wait
-         * indefinitely to reap it. The standalone parent exits next. */
+         * indefinitely to reap it. Its disk claim survives until exit. */
         kill(child, SIGKILL);
         if (pidfd >= 0) {
             (void)poll(&pfd, 1, 100);
             close(pidfd);
         }
-        (void)waitpid(child, &status, WNOHANG);
+        if (waitpid(child, &status, WNOHANG) != child && exclusive >= 0)
+            pending = child;
     }
     return DENEB_SD_UNKNOWN;
+}
+
+static deneb_sd_state_t check_blank(int dir, uint64_t sectors)
+{
+    dev_t disk;
+    return read_dev(dir, &disk) ? scan_bounded(disk, sectors, -1) : DENEB_SD_UNKNOWN;
 }
 
 static bool writable_fd(int fd, dev_t dev)
@@ -661,14 +695,77 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
     return state;
 }
 
+#ifdef SD_FIRST_SETUP
+/* UI startup and the setup/Print prompts are the only callers. Transfer
+ * the exclusive maintenance lock to one detached worker. It owns its
+ * snapshot independently of the confirmed reformat offer. */
+static atomic_bool preparing;
+static format_card_t first;
+static int first_lock;
+
+static void *prepare_first(void *unused)
+{
+    (void)unused;
+    struct format_context ctx = {.pin = -1, .published = -1, .exclusive = -1,
+                                 .lock = first_lock, .first = &first};
+    bool ok = first_target(&ctx) && execute_locked(&first, DENEB_SD_FORMAT_BACKEND, &ctx);
+    finish_mount(ctx.published, ok ? DENEB_SD_READY : DENEB_SD_UNKNOWN);
+    if (ctx.exclusive >= 0)
+        close(ctx.exclusive);
+    if (ctx.pin >= 0)
+        close(ctx.pin);
+    close(ctx.lock);
+    atomic_store(&preparing, false);
+    return NULL;
+}
+
+static bool start_first(int lock, const char *cid, uint64_t insertion)
+{
+    static uint64_t attempted;
+    if (!insertion || insertion == attempted || !deneb_sd_format_supported() ||
+        !format_snapshot(&first) || first.diskseq != insertion || strcmp(cid, first.cid) ||
+        first.info.partitions || first.saved[0])
+        return false;
+    pthread_attr_t attr;
+    pthread_t worker;
+    if (pthread_attr_init(&attr))
+        return false;
+    first_lock = lock;
+    attempted = insertion;
+    atomic_store(&preparing, true);
+    bool ok = !pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED) &&
+              !pthread_create(&worker, &attr, prepare_first, NULL);
+    pthread_attr_destroy(&attr);
+    if (!ok)
+        atomic_store(&preparing, false);
+    return ok;
+}
+#endif
+
 deneb_sd_state_t deneb_sd_prepare(void)
 {
 #ifdef SD_INTERACTIVE
     field_t cid;
-    if (inspect(NULL, false, cid, NULL) == DENEB_SD_NO_VOLUME) {
+    deneb_sd_info_t info;
+#ifdef SD_FIRST_SETUP
+    if (atomic_load(&preparing))
+        return DENEB_SD_PREPARING;
+    uint64_t insertion;
+    if (!read_sequence(&insertion))
+        insertion = 0;
+#endif
+    if (inspect(&info, false, cid, NULL) == DENEB_SD_NO_VOLUME) {
         int lock = deneb_background_action_exclusive(SD_LOCK);
         if (lock < 0)
             return DENEB_SD_UNKNOWN;
+#ifdef SD_FIRST_SETUP
+        if (!info.partitions) {
+            if (start_first(lock, cid, insertion))
+                return DENEB_SD_PREPARING;
+            close(lock);
+            return DENEB_SD_NO_VOLUME;
+        }
+#endif
         int published = -1;
         (void)select_volume(cid, NULL, &published);
         deneb_sd_state_t state = accept_first(cid);

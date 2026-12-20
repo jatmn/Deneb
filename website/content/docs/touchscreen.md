@@ -200,6 +200,16 @@ volumes without a restart. Reformatting is not a secure erase. If the
 operation fails, check the card before starting a new format. Do not
 remove a card during formatting. Tests used a virtual card only.
 
+The experimental installed build can also prepare a completely blank
+first microSD card automatically. It checks every byte and requires
+no saved card identity and no partitions. Leave the card in and the
+printer on during the check. Reopen **Print** to check the result.
+Allow up to 18 minutes for 4 GiB and up to two hours for larger cards.
+A read error, any content or a
+previously accepted card rules out automatic formatting. Replacement
+cards still require your choice. Standard images and the RAM preview
+do not prepare blank cards.
+
 ## Notices after a restart or update
 
 In the installed build, two notices can appear on their own:

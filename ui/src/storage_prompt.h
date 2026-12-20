@@ -13,6 +13,8 @@ static inline const char *storage_prompt(deneb_sd_state_t state)
         return locale_get("storage.changed");
     case DENEB_SD_EMPTY:
         return locale_get("storage.empty");
+    case DENEB_SD_PREPARING:
+        return locale_get("storage.preparing");
     case DENEB_SD_READ_ONLY:
     case DENEB_SD_NO_VOLUME:
         return locale_get("storage.volume");

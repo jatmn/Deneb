@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* Linux executor for the confirmed operation in sd_card_format.h. The
+/* Linux executor for the storage operations in sd_card_format.h. The
  * maintenance lock is held by the caller until both mounts are accepted.
  * Never open a disk name, partition number or command supplied by a user. */
 #ifndef DENEB_SD_CARD_EXT4_H
@@ -12,10 +12,6 @@
 #ifndef DENEB_MKFS_TIMEOUT_MS
 #define DENEB_MKFS_TIMEOUT_MS 120000
 #endif
-
-struct format_context {
-    int pin, published, lock;
-};
 
 static bool verify_block(int fd, dev_t device, uint64_t seq, uint64_t sectors)
 {
@@ -157,26 +153,40 @@ static bool format_ext4(void *context, format_step_t step, uint64_t seq,
         return false;
     bool ok = read_dev(dir, &dev);
     close(dir);
-    if (!ok || step == SD_CHECK_ZERO)
+    if (!ok)
         return false;
+    if (step == SD_CHECK_ZERO) {
+        if (!ctx->first || !first_target(ctx))
+            return false;
+        ctx->exclusive = open(SD_DEVICE, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_EXCL);
+        return ctx->exclusive >= 0 && verify_block(ctx->exclusive, dev, seq, sectors) &&
+               !ioctl(ctx->exclusive, BLKRRPART) && first_target(ctx) &&
+               scan_bounded(dev, sectors, ctx->exclusive) == DENEB_SD_EMPTY;
+    }
     if (step == SD_DETACH) {
         if (!mkfs_idle())
             return false;
         ctx->pin = open(SD_DEVICE, SD_READ);
         return ctx->pin >= 0 && verify_block(ctx->pin, dev, seq, sectors) &&
-               deneb_sd_format_supported() && detach_card();
+               deneb_sd_format_supported() && (ctx->first ? first_target(ctx) : detach_card());
     }
     if (!verify_block(ctx->pin, dev, seq, sectors))
         return false;
     if (step == SD_PARTITION) {
         /* Fail before writing if any partition remains busy, including
          * mounts elsewhere. Re-read the new table before opening p1/p2. */
-        int disk = open(SD_DEVICE, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_EXCL);
+        /* First use must write through the same exclusive description
+         * that was scanned. Check identity and absence of a receipt or
+         * partitions again after the final kernel partition refresh. */
+        int disk = ctx->first ? ctx->exclusive :
+                   open(SD_DEVICE, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_EXCL);
         if (disk < 0)
             return false;
         ok = verify_block(disk, dev, seq, sectors) && !ioctl(disk, BLKRRPART) &&
+             (!ctx->first || (first_target(ctx) && verify_block(disk, dev, seq, sectors))) &&
              write_layout(disk, layout) && !ioctl(disk, BLKRRPART);
         close(disk);
+        ctx->exclusive = -1;
         return ok;
     }
 
@@ -196,13 +206,14 @@ static bool format_ext4(void *context, format_step_t step, uint64_t seq,
     ok = verify_block(disk, dev, seq, sectors) &&
          pwrite(disk, "1", 1, 7) == 1 && !fsync(disk);
     close(disk);
-    const char *previous = proposed.saved[0] && strcmp(proposed.cid, proposed.saved) ?
-                           proposed.saved : NULL;
+    const format_card_t *card = ctx->first ? ctx->first : &proposed;
+    const char *previous = card->saved[0] && strcmp(card->cid, card->saved) ?
+                           card->saved : NULL;
     int target = open(SD_DATA, SD_READ | O_DIRECTORY);
     if (target < 0)
         return false;
     ok = ok && split_layout() == 1 &&
-         select_split(target, proposed.cid, previous, &ctx->published);
+         select_split(target, card->cid, previous, &ctx->published);
     close(target);
     return ok;
 }
