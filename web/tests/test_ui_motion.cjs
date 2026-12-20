@@ -649,6 +649,10 @@ async function settings() {
     const soundCard = fields['sound-card'] = element();
     const soundButton = fields['sound-toggle'] = element();
     const soundResult = fields['sound-result'] = element();
+    let policy;
+    const policyCard = fields['policy-card'] = element();
+    const policyButton = fields['policy-toggle'] = element();
+    const policyResult = fields['policy-result'] = element();
     let formatSupported = false;
     let releaseBuilt = false;
     app.api.get = async (url) => {
@@ -659,7 +663,8 @@ async function settings() {
         }
         assert.equal(url, '/deneb/admin');
         read++;
-        return {ssh, touch_sound: sound, data_mib: 4096, logs_mib: 256, format: formatSupported};
+        return {ssh, touch_sound: sound, reject_job_warnings: policy,
+            data_mib: 4096, logs_mib: 256, format: formatSupported};
     };
     app.api.put = async (url, value) => {
         updates.push([url, value]);
@@ -719,6 +724,46 @@ async function settings() {
     sound = false;
     await app.loadSettings();
     assert.equal(soundButton['aria-pressed'], 'false');
+    assert.ok(policyCard.hidden);
+    await app.saveJobPolicy();
+    policy = null;
+    await app.loadSettings();
+    assert.ok(policyCard.hidden && !retry.hidden);
+    policy = false;
+    await app.loadSettings();
+    assert.equal(policyCard.hidden, false);
+    assert.equal(policyButton['aria-pressed'], 'false');
+    let confirmations = 0;
+    context.confirm = question => {
+        assert.equal(question, app.i18n.t('web.policy.confirm'));
+        return ++confirmations > 1;
+    };
+    const policies = [];
+    app.api.put = async (url, value) => {
+        assert.equal(url, '/deneb/admin/reject-job-warnings');
+        policies.push(value);
+        if (policies.length === 2) return {saved: true, reject_job_warnings: true};
+        policy = value === 'on';
+        return {saved: true, reject_job_warnings: policy};
+    };
+    const policyWrite = app.saveJobPolicy();
+    await app.saveJobPolicy();
+    await app.saveTouchSound();
+    assert.ok(policyButton.disabled);
+    await policyWrite;
+    assert.equal(policyButton['aria-pressed'], 'true');
+    assert.equal(policyResult.textContent, app.i18n.t('web.ssh.saved'));
+    assert.equal(confirmations, 0);
+    await app.saveJobPolicy();
+    assert.deepEqual(policies, ['on']);
+    await app.saveJobPolicy();
+    assert.equal(policyButton['aria-pressed'], 'true');
+    assert.equal(policyResult.textContent, app.i18n.t('web.ssh.unknown'));
+    await app.saveJobPolicy();
+    assert.deepEqual(policies, ['on', 'off', 'off']);
+    assert.equal(policyButton['aria-pressed'], 'false');
+    assert.equal(confirmations, 3);
+    assert.equal(sounds.length, 2);
     app.api.put = put;
     // A build without the release switch has no route, so no button.
     assert.equal(release.hidden, true);

@@ -130,6 +130,8 @@ Deneb.loadSettings = function() {
     var ssh = document.getElementById('ssh-card');
     var sound = document.getElementById('sound-card');
     if (sound) sound.hidden = true;
+    var policy = document.getElementById('policy-card');
+    if (policy) policy.hidden = true;
     var restart = document.getElementById('restart-card');
     if (restart) restart.hidden = true;
     var release = document.getElementById('release-card');
@@ -181,6 +183,14 @@ Deneb.loadSettings = function() {
                 buttonSound.disabled = false;
                 sound.hidden = false;
             } else if (state.touch_sound === null) {
+                retry.hidden = false;
+            }
+            if (policy && typeof state.reject_job_warnings === 'boolean') {
+                var policyButton = document.getElementById('policy-toggle');
+                policyButton.setAttribute('aria-pressed', String(state.reject_job_warnings));
+                policyButton.disabled = false;
+                policy.hidden = false;
+            } else if (state.reject_job_warnings === null) {
                 retry.hidden = false;
             }
             if (restart && state.restart === true) {
@@ -349,19 +359,28 @@ Deneb.restartPrinter = function() {
 };
 
 Deneb.saveTouchSound = function() {
-    var card = document.getElementById('sound-card');
-    var toggle = document.getElementById('sound-toggle');
+    return Deneb.savePreference('sound', 'touch-sound', 'touch_sound');
+};
+
+Deneb.saveJobPolicy = function() {
+    return Deneb.savePreference('policy', 'reject-job-warnings', 'reject_job_warnings');
+};
+
+Deneb.savePreference = function(id, route, field) {
+    var card = document.getElementById(id + '-card');
+    var toggle = document.getElementById(id + '-toggle');
     if (!card || card.hidden || !toggle || toggle.disabled || Deneb.savingAccess ||
             window.location.protocol !== 'https:') return;
-    var result = document.getElementById('sound-result');
+    var result = document.getElementById(id + '-result');
     var enabled = toggle.getAttribute('aria-pressed') !== 'true';
+    if (!enabled && id === 'policy' && !confirm(Deneb.i18n.t('web.policy.confirm'))) return;
     var controller = new window.AbortController();
     var timer = window.setTimeout(function() { controller.abort(); }, 10000);
     Deneb.settingsRead++;
     Deneb.savingAccess = toggle.disabled = true;
     result.textContent = Deneb.i18n.t('web.files.busy');
-    return Deneb.api.put('/deneb/admin/touch-sound', enabled ? 'on' : 'off', controller.signal).then(function(data) {
-        if (!data || data.saved !== true || data.touch_sound !== enabled) throw Error();
+    return Deneb.api.put('/deneb/admin/' + route, enabled ? 'on' : 'off', controller.signal).then(function(data) {
+        if (!data || data.saved !== true || data[field] !== enabled) throw Error();
         result.textContent = Deneb.i18n.t('web.ssh.saved');
     }).catch(function(error) {
         result.textContent = Deneb.i18n.t(error && error.rejected ? 'web.settings.retry' : 'web.ssh.unknown');
