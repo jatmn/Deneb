@@ -20,7 +20,7 @@ git -C "$repo" commit -qm base
 
 run_selector() {
     local event_name="$1"
-    local before_sha="${2:-}"
+    local base_ref="${2:-}"
     local output="${TMP_DIR}/output"
     local summary="${TMP_DIR}/summary"
     : > "$output"
@@ -28,12 +28,12 @@ run_selector() {
     (
         cd "$repo"
         EVENT_NAME="$event_name" \
-        BEFORE_SHA="$before_sha" \
+        BASE_REF="$base_ref" \
         GITHUB_OUTPUT="$output" \
         GITHUB_STEP_SUMMARY="$summary" \
         RUNNER_TEMP="$TMP_DIR" \
         bash "$SELECTOR"
-    )
+    ) || return $?
     cat "$output"
 }
 
@@ -45,6 +45,18 @@ assert_lanes() {
     grep -qx "native=${expected_native}" <<< "$actual"
     grep -qx "shell=${expected_shell}" <<< "$actual"
     grep -qx "bootstrap=${expected_bootstrap}" <<< "$actual"
+}
+
+assert_native_scope() {
+    local expected_matrix="$1"
+    local expected_web="$2"
+    local expected_dfsvc="$3"
+    local expected_selftests="$4"
+    local actual="$5"
+    grep -Fxq "native_builds_matrix=${expected_matrix}" <<< "$actual"
+    grep -Fxq "native_web=${expected_web}" <<< "$actual"
+    grep -Fxq "native_dfsvc=${expected_dfsvc}" <<< "$actual"
+    grep -Fxq "native_selftests=${expected_selftests}" <<< "$actual"
 }
 
 printf 'documentation\n' > "$repo/docs/guide.md"
@@ -288,6 +300,118 @@ git -C "$repo" add .
 git -C "$repo" commit -qm image-workflow
 assert_lanes false true false "$(run_selector pull_request)"
 
+# CodeQL workflow and selector run shell checks without triggering native builds.
+printf 'name: CodeQL\n' > "$repo/.github/workflows/codeql.yml"
+git -C "$repo" add .
+git -C "$repo" commit -qm codeql-workflow
+assert_lanes false true false "$(run_selector pull_request)"
+
+printf '#!/usr/bin/env bash\n' > "$repo/tools/select-codeql-languages.sh"
+git -C "$repo" add .
+git -C "$repo" commit -qm codeql-selector
+assert_lanes false true false "$(run_selector pull_request)"
+
+# Per-component native dependency closures.
+mkdir -p "$repo/printsvc/tests" "$repo/printsvc/src" "$repo/ui/src" "$repo/web/src" "$repo/web/www/js" \
+    "$repo/dfsvc/src" "$repo/image/packages/deneb-web/files"
+
+printf '/* printsvc test */\n' > "$repo/printsvc/tests/test_only.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm printsvc-test-only
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["printsvc"]' false false false "$out"
+
+printf '/* printsvc src */\n' > "$repo/printsvc/src/print_control.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm printsvc-src
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["printsvc","web-dfsvc"]' true false false "$out"
+
+printf '/* ui screen */\n' > "$repo/ui/src/screen_home.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm ui-screen-only
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["ui"]' false false false "$out"
+
+printf '/* shared backend rpc */\n' > "$repo/ui/src/backend_comm.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm ui-backend-comm
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["ui","web-dfsvc"]' true false false "$out"
+
+printf '/* web api */\n' > "$repo/web/src/main.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm web-src-only
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["web-dfsvc"]' true false false "$out"
+
+printf '/* web js */\n' > "$repo/web/www/js/app.js"
+git -C "$repo" add .
+git -C "$repo" commit -qm web-www-only
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["web-dfsvc"]' true false false "$out"
+
+printf '/* image web conf */\n' > "$repo/image/packages/deneb-web/files/preview.conf"
+git -C "$repo" add .
+git -C "$repo" commit -qm image-web-conf
+out=$(run_selector pull_request)
+assert_lanes true true false "$out"
+assert_native_scope '["web-dfsvc"]' true false false "$out"
+
+printf '/* dfsvc */\n' > "$repo/dfsvc/src/main.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm dfsvc-only
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["web-dfsvc"]' false true false "$out"
+
+printf '/* common print */\n' > "$repo/common/print/status.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm common-print
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["printsvc","ui","web-dfsvc"]' true true false "$out"
+
+printf '/* lodepng */\n' >> "$repo/common/lodepng/lodepng.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm common-lodepng
+out=$(run_selector pull_request)
+assert_lanes true false true "$out"
+assert_native_scope '["printsvc","ui","web-dfsvc"]' true true true "$out"
+
+printf '#!/bin/sh\necho selftest\n' > "$repo/tools/deneb-compile-all-selftest.sh"
+git -C "$repo" add .
+git -C "$repo" commit -qm selftest-only-tool
+out=$(run_selector pull_request)
+assert_lanes true true false "$out"
+assert_native_scope '[]' false false true "$out"
+
+# Optional workflow_dispatch base_ref diff selection vs default full validation.
+git -C "$repo" branch dispatch-base HEAD
+printf '/* web dispatch change */\n' >> "$repo/web/src/main.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm web-dispatch-change
+out=$(run_selector workflow_dispatch dispatch-base)
+assert_lanes true false false "$out"
+assert_native_scope '["web-dfsvc"]' true false false "$out"
+out=$(run_selector workflow_dispatch)
+assert_lanes true true true "$out"
+assert_native_scope '["printsvc","ui","web-dfsvc"]' true true true "$out"
+if run_selector workflow_dispatch '--bad-ref' >/dev/null 2>&1; then
+    printf 'Accepted invalid BASE_REF starting with dash\n' >&2
+    exit 1
+fi
+if run_selector workflow_dispatch 'bad ref' >/dev/null 2>&1; then
+    printf 'Accepted invalid BASE_REF with whitespace\n' >&2
+    exit 1
+fi
+
 # Exercise the shell blocks from the workflow so the tests track the real gates.
 extract_step() {
     awk -v job_name="$1" -v step_name="$2" '
@@ -318,17 +442,35 @@ printf 'Native build component validation: PASS\n'
 gate="$TMP_DIR/native-result.sh"
 extract_step native-validation 'Enforce native results' "$gate"
 results=(success failure cancelled skipped '')
-for fixtures in "${results[@]}"; do
-    for builds in "${results[@]}"; do
-        expected=fail
-        if [[ $fixtures == success && $builds == success ]]; then expected=pass; fi
-        actual=fail
-        if SELFTESTS="$fixtures" BUILDS="$builds" bash -e "$gate" > /dev/null; then actual=pass; fi
-        if [[ $actual != "$expected" ]]; then
-            printf 'native-validation: fixtures=%s builds=%s expected %s, got %s\n' \
-                "$fixtures" "$builds" "$expected" "$actual" >&2
-            exit 1
-        fi
+bools=(true false '')
+for sel_res in success failure ''; do
+    for fix_sel in "${bools[@]}"; do
+        for bld_sel in "${bools[@]}"; do
+            for fixtures in "${results[@]}"; do
+                for builds in "${results[@]}"; do
+                    expected=fail
+                    if [[ $sel_res == success && ($fix_sel == true || $bld_sel == true) ]]; then
+                        exp_fix=skipped
+                        if [[ $fix_sel == true ]]; then exp_fix=success; fi
+                        exp_bld=skipped
+                        if [[ $bld_sel == true ]]; then exp_bld=success; fi
+                        if [[ $fixtures == "$exp_fix" && $builds == "$exp_bld" ]]; then
+                            expected=pass
+                        fi
+                    fi
+                    actual=fail
+                    if SELECT_RESULT="$sel_res" SELFTESTS_SELECTED="$fix_sel" SELFTESTS="$fixtures" \
+                       BUILDS_SELECTED="$bld_sel" BUILDS="$builds" bash -e "$gate" > /dev/null 2>&1; then
+                        actual=pass
+                    fi
+                    if [[ $actual != "$expected" ]]; then
+                        printf 'native-validation: sel=%s fix_sel=%s fix=%s bld_sel=%s bld=%s expected %s, got %s\n' \
+                            "$sel_res" "$fix_sel" "$fixtures" "$bld_sel" "$builds" "$expected" "$actual" >&2
+                        exit 1
+                    fi
+                done
+            done
+        done
     done
 done
 printf 'Native validation result combinations: PASS\n'
