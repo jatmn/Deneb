@@ -846,10 +846,15 @@ static void check_admission(void)
     assert(deneb_reject_job_warnings() == -1);
     refuse(job);
     assert(!strcmp(svc.status.error.detail, "job policy refused M105 on line 2"));
-    assert(!unlinkat(root, setting, 0) && !symlinkat("../../sample.gcode", root, setting));
+    /* Following the link would admit the job. Keep the Warn bytes valid. */
+    assert(deneb_set_reject_job_warnings(false) && deneb_reject_job_warnings() == 0);
+    assert(!renameat(root, setting, root, "warn"));
+    assert(!symlinkat("warn", root, setting));
+    assert(deneb_reject_job_warnings() == -1);
     refuse(job);
+    assert(!strcmp(svc.status.error.detail, "job policy refused M105 on line 2"));
     assert(!unlinkat(root, setting, 0) && !svc.flow.sent_count);
-    assert(deneb_set_reject_job_warnings(false));
+    assert(!renameat(root, "warn", root, setting));
     assert(!linkat(root, setting, AT_FDCWD, "alias", 0));
     refuse(job);
     assert(!unlink("alias") && !unlinkat(root, setting, 0) && !svc.flow.sent_count);
