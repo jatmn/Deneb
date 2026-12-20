@@ -251,7 +251,7 @@ Clients using additional touchscreen labels must bundle the matching
   A status event carries `"print_interrupted":true` only while the
   print service holds an interrupted-print notice.
 - `GET /api/v1/deneb/notices` (authenticated) — `{"print_interrupted":
-  null | {...}, "update": null | {"version","previous"}}`. The print
+  null | {...}, "update": null | {"version","previous","review"}}`. The print
   object has `name`, `uuid`, `source`, `progress`, `time_elapsed`,
   `time_total`, `started_at` and `last_saved_at` (UTC, ISO 8601), or is
   `{}` when the print service reports the notice but the card record
@@ -259,12 +259,17 @@ Clients using additional touchscreen labels must bundle the matching
   used as the history entry's `finished_at`. The record is saved only
   when progress moves, so after a pause it can be much older than the
   interruption. `update` is reported by the installed image only, for
-  the running version in `/etc/deneb/version`.
+  the running version in `/etc/deneb/version`. Both readable notices
+  include a 64-character hexadecimal `review` value for dismissal.
 - `POST /api/v1/deneb/notices/dismiss` (authenticated) — body
   `{"notice":"print_interrupted"}` or, on the installed image,
-  `{"notice":"update"}`. Replies 200 `Dismissed`, 400 for a missing or
-  unknown notice, 409 when the print service is unreachable, refuses or
-  has no notice, and 500 when the update notice cannot be removed.
+  `{"notice":"update"}`. Jobs also sends the selected notice's `review`
+  in the same object. Existing clients can still omit it. A missing or
+  changed record fails the review with 409 and `"outcome":"rejected"`.
+  The print service checks the interruption again when applying the
+  request. Replies 200 `Dismissed`, 400 for an invalid request, 409 when
+  the service is unreachable or refuses, and 500 on an update removal error.
+  Jobs refreshes the list after a reply and never retries a dismissal.
   Dismissal never resumes a print, moves the printer or heats it. The
   touchscreen closes an open notice when the service confirms the
   interruption has cleared or the update record disappears from an
