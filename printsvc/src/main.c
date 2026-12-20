@@ -70,17 +70,18 @@ static int local_job_smoke(const char *path)
         return 1;
 
     deneb_print_service_init(&svc);
-    if (deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) != 0)
-        goto out;
+    int check = deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply));
     /* A pending reservation proves neither file protection nor admission.
      * Poll only the check, never preparation or the controller. */
-    for (int i = 0; svc.job_check && i < 3000; ++i) {
-        if (deneb_job_control_poll_check(&svc) < 0) {
-            fprintf(stderr, "local job rejected: %s\n", svc.status.error.detail);
-            goto out;
-        }
+    for (int i = 0; !check && svc.job_check && i < 3000; ++i) {
+        check = deneb_job_control_poll_check(&svc);
         if (svc.job_check)
             nanosleep(&(struct timespec){.tv_nsec = 10000000}, NULL);
+    }
+    if (check) {
+        if (svc.status.error.detail[0])
+            fprintf(stderr, "local job rejected: %s\n", svc.status.error.detail);
+        goto out;
     }
     if (svc.job_check || !svc.job_active || !deneb_gcode_stream_protected(&svc.job_stream))
         goto out;
@@ -142,6 +143,9 @@ int main(int argc, char **argv)
 #endif
     int rc = 0;
     deneb_print_service_init(&svc);
+#ifdef DENEB_IMAGE_STORAGE
+    svc.job_policy_dir = "/etc/deneb";
+#endif
     if (deneb_diagnostics_log_open(NULL))
         fputs("deneb-printsvc: diagnostics unavailable at startup\n", stderr);
     if (stopping)
