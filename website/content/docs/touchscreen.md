@@ -18,16 +18,23 @@ In the interactive preview, wait for Deneb to start, insert a trusted FAT
 stick and choose **Print from USB**. Deneb automatically reads the first
 partition without writing to it. Unplug the stick when you're done.
 
-The preview lists printable files in the root directory in pages of 32.
-Use the arrows to move between pages. Changing pages clears the selection.
-The refresh icon starts again at the first page. Adding or removing files can
-shift jobs between pages because each page reads the directory again.
+In the preview and the installed build, tap a folder to open it. The row
+with the up arrow shows the current folder. Tap it to go up one level.
+Swipe up to see more entries. **Review print** shows the path from the USB
+root so you can tell files with the same name apart. Back returns to the
+folder. UFP files are for preview only.
 
-The preview reads through the first file on the next page to decide
+Use the left and right page arrows to browse 32 files and folders at a
+time. Changing folders or pages clears the selection. The refresh icon
+returns to page one of the USB root. Each page reads the directory
+again, so adding or removing files can move a job to a different page.
+
+The preview reads through the first entry on the next page to decide
 whether to enable the forward arrow. It checks each name it reaches for valid
-UTF-8 and a length of at most 63 bytes including the extension. If a name
-fails either check or the preview cannot read the directory or check a
-file, it hides the list and shows **USB scan incomplete**.
+UTF-8 and a length of at most 63 bytes including the extension. The path
+from the USB root can be at most 117 bytes, counting the slashes between
+names. If a name or path fails a check or the preview cannot read the
+directory or check a file, it hides the list and shows **USB scan incomplete**.
 
 When you swap sticks, the browser refreshes the list and clears the old
 selection. Choose a file on the new stick to review it.
@@ -164,15 +171,13 @@ those two slicers state their nozzle, and their material for common
 filament types. Computer tests read those values. No printer has shown
 them yet.
 
-The normal Print screen also shows 32 printable files per page. It rereads
-the directory on each page, so adding or removing files can move a job
-to another page. After changing USB sticks or switching between USB and
-local storage, tap the refresh icon to start at page one.
-
-If it cannot check an individual file, it keeps the other files visible
-and warns that the scan is incomplete. If it cannot mount the drive or
+On the installed build, refresh after changing USB sticks or switching
+between USB and local storage. If Deneb cannot check an individual file
+or folder, it keeps the other entries visible and warns that the scan
+is incomplete. If it cannot mount the drive or
 read the directory, it hides the list. Neither error switches to local jobs.
-With no USB partition or an empty USB listing, a refresh can show local jobs.
+With no USB partition or an empty USB root listing, a refresh can show
+local jobs. Opening an empty folder keeps you on the USB drive.
 
 In the installed build, **Status** shows `-- / --` for a missing sensor
 reading and its target. **Temperature** shows `--` for the reading and

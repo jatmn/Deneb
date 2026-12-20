@@ -16,7 +16,7 @@ unsigned long long usb_media_id(int fd);
 bool usb_media_on_mount(int fd);
 /* One call per scanner. Return the verified disk sequence or zero. */
 unsigned long long usb_media_root(const char *drive, char *path, size_t size);
-int usb_scan_child(const char *drive, const char *offset, const char *name);
+int usb_scan_child(const char *drive, const char *offset, const char *folder, const char *name);
 int usb_update_child(const char *drive);
 
 /* Installed image only. Worker threads may wait up to the child timeout.
