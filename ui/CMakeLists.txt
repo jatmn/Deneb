@@ -397,6 +397,11 @@ if(DENEB_RELEASE_CHECK)
     endif()
 endif()
 
+if(DENEB_IMAGE_ADMIN AND NOT DENEB_STATUS_ONLY AND NOT BACKEND_COMM_STUB AND NOT WIN32)
+    target_sources(deneb-ui PRIVATE src/ui_watchdog.c)
+    target_compile_definitions(deneb-ui PRIVATE DENEB_UI_WATCHDOG)
+endif()
+
 if(DENEB_IMAGE_BOOT)
     target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_BOOT)
     if(NOT DENEB_STATUS_ONLY OR DENEB_RAM_PREVIEW)
@@ -486,6 +491,12 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_options(deneb-ui-loop-tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(deneb-ui-loop-tests PRIVATE -Wl,--gc-sections)
     add_test(NAME deneb-ui-loop-tests COMMAND deneb-ui-loop-tests)
+
+    add_executable(deneb-ui-watchdog-tests tests/test_ui_watchdog.c)
+    target_compile_definitions(deneb-ui-watchdog-tests PRIVATE DENEB_UI_WATCHDOG)
+    target_link_libraries(deneb-ui-watchdog-tests PRIVATE pthread)
+    add_test(NAME deneb-ui-watchdog-tests COMMAND deneb-ui-watchdog-tests)
+    set_tests_properties(deneb-ui-watchdog-tests PROPERTIES TIMEOUT 15)
 
     add_executable(deneb-about-tests tests/test_about.c src/screens/screen_about.c
         src/app_fonts.c src/locale.c src/fonts/deneb_font_i18n_12.c
