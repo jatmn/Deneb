@@ -67,7 +67,7 @@ Deneb.api = {
 
     get: function(path, signal) { return this.request('GET', path, null, signal); },
     post: function(path, body, signal) { return this.request('POST', path, body, signal); },
-    put: function(path, body) { return this.request('PUT', path, body); },
+    put: function(path, body, signal) { return this.request('PUT', path, body, signal); },
 
     jog: function(axis, distance) {
         return this.put('/printer/heads/0/position', {axis: axis, distance: distance});
