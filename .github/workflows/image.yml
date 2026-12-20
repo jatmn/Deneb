@@ -60,14 +60,14 @@ on:
       - ".github/workflows/image.yml"
   pull_request:
     # Restrict PR builds to PRs targeting main so stacked child PRs do not
-    # build until retargeted. Listen for `edited` so retargeting a stacked PR's
-    # base to main starts a build (title/body edits without changes.base are
-    # isolated into a noop concurrency group and skipped). Keep draft PRs
-    # targeting main active so merge-readiness is verified before switching to
-    # ready; omit ready_for_review and converted_to_draft to avoid cancelling
-    # and restarting an active build for the same commit on a draft/ready toggle.
+    # build until retargeted. Base retargets (`edited` with `changes.base`) are
+    # handled by image-retarget.yml so title/body edits never publish a skipped
+    # Deneb image / build check on the same SHA. Keep draft PRs targeting main
+    # active so merge-readiness is verified before switching to ready; omit
+    # ready_for_review and converted_to_draft to avoid cancelling and
+    # restarting an active build for the same commit on a draft/ready toggle.
     branches: [main]
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     paths:
       - "image/**"
       - "assets/branding/deneb-boot-320x240.png"
@@ -100,6 +100,7 @@ on:
       - "docs/SOURCE_PROVENANCE.md"
       - ".gitmodules"
       - ".github/workflows/image.yml"
+  workflow_call:
   workflow_dispatch:
     inputs:
       use_cache:
@@ -151,15 +152,7 @@ on:
 # never saves a build tree: only a build that finished and passed its checks
 # does.
 concurrency:
-  # Title/body edits (edited without changes.base) use a unique noop group so
-  # they never cancel a live image build on the same PR.
-  group: >-
-    image-${{ github.event_name }}-${{
-      (github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null)
-      && format('noop-{0}', github.run_id)
-      || github.event.pull_request.number
-      || github.ref
-    }}
+  group: image-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -167,7 +160,6 @@ permissions:
 
 jobs:
   build:
-    if: github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

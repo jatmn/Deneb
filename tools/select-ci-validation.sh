@@ -99,7 +99,7 @@ else
             common/print/install_file*|common/print/image_install*|common/print/sha256.[ch]|tools/install-file-check.c) shell=true ;;
             # tools/image-version-selftest.sh checks the host build name.
             common/deneb_version.cmake) shell=true ;;
-            .github/workflows/cura-plugin.yml|.github/workflows/image.yml|.github/workflows/codeql.yml|image/*)
+            .github/workflows/cura-plugin.yml|.github/workflows/image.yml|.github/workflows/image-retarget.yml|.github/workflows/codeql.yml|image/*)
                 shell=true
                 ;;
         esac

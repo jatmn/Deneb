@@ -503,6 +503,27 @@ git -C "$policy_repo" commit -qm ui-screen-only
 grep -Fxq 'run=false' "$image_out"
 printf 'Image audit selftest scope checks: PASS\n'
 
+# Verify image.yml does not subscribe to edited (so title/body edits cannot
+# shadow Deneb image / build), while image-retarget.yml keeps the same PR
+# path filters and guards on changes.base != null.
+extract_pr_paths() {
+    awk '
+        /^  [a-z_]+:/ { selected = ($1 == "pull_request:"); paths = 0 }
+        selected && /^    paths:/ { paths = 1; next }
+        paths && /^      - "/ { split($0, field, "\""); print field[2] }
+    ' "$1"
+}
+if grep -Eq '^    types: \[.*edited.*\]' "$SCRIPT_DIR/../.github/workflows/image.yml"; then
+    printf 'image.yml must not subscribe to edited events\n' >&2
+    exit 1
+fi
+grep -Fq 'if: github.event.changes.base != null' "$SCRIPT_DIR/../.github/workflows/image-retarget.yml"
+grep -Fq 'uses: ./.github/workflows/image.yml' "$SCRIPT_DIR/../.github/workflows/image-retarget.yml"
+diff -u \
+    <(extract_pr_paths "$SCRIPT_DIR/../.github/workflows/image.yml") \
+    <(extract_pr_paths "$SCRIPT_DIR/../.github/workflows/image-retarget.yml")
+printf 'Image retarget workflow separation and path sync: PASS\n'
+
 component_gate="$TMP_DIR/native-component.sh"
 extract_step native-builds 'Validate native component' "$component_gate"
 for component in printsvc ui web-dfsvc; do
