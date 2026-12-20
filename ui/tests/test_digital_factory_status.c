@@ -99,8 +99,41 @@ int main(int argc, char **argv)
     write_file("binding", "bound");
     write_file(DF_STATUS_FILE, "state=connected\n");
     expect_status(8000, false, true, locale_get("digital_factory.status_connected"), 1);
+    /* A status tick must not silently arm the ordinary Disconnect button. */
+    lv_obj_update_layout(df_screen);
+    int32_t original_y = lv_obj_get_y(disconnect_button);
+    lv_obj_send_event(disconnect_button, LV_EVENT_CLICKED, NULL);
+    tick = 9000;
+    screen_digital_factory.refresh();
+    lv_obj_update_layout(df_screen);
+    assert(strcmp(lv_label_get_text(status_label),
+                  locale_get("digital_factory.confirm_disconnect")) == 0);
+    assert(lv_obj_is_visible(cancel_button) && lv_obj_is_visible(confirm_button));
+    assert(!lv_obj_is_visible(connect_button) && !lv_obj_is_visible(disconnect_button));
+    assert(lv_obj_get_y(cancel_button) == original_y && lv_obj_get_y2(confirm_button) < original_y);
+    lv_obj_send_event(cancel_button, LV_EVENT_CLICKED, NULL);
+    expect_status(9000, false, true, locale_get("digital_factory.status_connected"), 1);
+    assert(!lv_obj_is_visible(confirm_button) && lv_obj_is_visible(disconnect_button));
+    assert(manual_commands == 2);
+
+    /* A changed report invalidates the offer even if the status changes back. */
+    lv_obj_send_event(disconnect_button, LV_EVENT_CLICKED, NULL);
     write_file(DF_STATUS_FILE, "state=reconnecting\n");
     expect_status(9000, true, true, locale_get("digital_factory.status_reconnecting"), 1);
+    write_file(DF_STATUS_FILE, "state=connected\n");
+    lv_obj_send_event(confirm_button, LV_EVENT_CLICKED, NULL);
+    assert(lv_obj_has_state(confirm_button, LV_STATE_DISABLED) && manual_commands == 2);
+    lv_obj_send_event(cancel_button, LV_EVENT_CLICKED, NULL);
+
+    /* The lock can arrive after the last refresh and before the tap. */
+    lv_obj_send_event(disconnect_button, LV_EVENT_CLICKED, NULL);
+    assert(mkdir(DF_LOCK_DIR, 0700) == 0);
+    lv_obj_send_event(confirm_button, LV_EVENT_CLICKED, NULL);
+    assert(lv_obj_has_state(confirm_button, LV_STATE_DISABLED) && manual_commands == 2);
+    write_file(DF_STATUS_FILE, "");
+    lv_obj_send_event(cancel_button, LV_EVENT_CLICKED, NULL);
+    expect_status(9500, false, false, locale_get("digital_factory.request_running"), 1);
+    assert(rmdir(DF_LOCK_DIR) == 0);
     write_file(DF_STATUS_FILE, "state=disconnected\n");
     const char *offline = locale_get("digital_factory.status_disconnected");
     expect_status(10000, true, true, offline, 2);
@@ -114,24 +147,33 @@ int main(int argc, char **argv)
     expect_status(19000, true, false, unknown, 3);
     expect_status(20000, true, true, unknown, 4);
 
-    disconnect_cb(NULL);
-    assert(manual_commands == 2);
-    disconnect_cb(NULL);
+    /* A cached binding alone cannot authorize a disconnect. */
+    lv_obj_send_event(disconnect_button, LV_EVENT_CLICKED, NULL);
+    assert(unlink("binding") == 0);
+    lv_obj_send_event(confirm_button, LV_EVENT_CLICKED, NULL);
+    assert(lv_obj_has_state(confirm_button, LV_STATE_DISABLED) && manual_commands == 2);
+    lv_obj_send_event(cancel_button, LV_EVENT_CLICKED, NULL);
+    write_file("binding", "bound");
+    expect_status(25000, true, true, unknown, 6);
+
+    lv_obj_send_event(disconnect_button, LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(confirm_button, LV_EVENT_CLICKED, NULL);
     assert(manual_commands == 3);
-    assert(!lv_obj_has_state(connect_button, LV_STATE_DISABLED));
+    assert(lv_obj_has_state(connect_button, LV_STATE_DISABLED));
     assert(lv_obj_has_state(disconnect_button, LV_STATE_DISABLED));
     write_file(DF_STATUS_FILE, "state=disconnecting\n");
-    expect_status(21000, true, false, locale_get("digital_factory.status_reconnecting"), 4);
+    const char *pending = locale_get("digital_factory.disconnect_requested");
+    expect_status(26000, false, false, pending, 7);
 
     /* Redirecting the command output clears the marker before UCI is updated. */
     assert(mkdir(DF_LOCK_DIR, 0700) == 0);
     write_file(DF_STATUS_FILE, "");
-    expect_status(22000, true, false, locale_get("digital_factory.status_reconnecting"), 4);
+    expect_status(27000, false, false, pending, 7);
 
     assert(unlink("binding") == 0);
     write_file(DF_STATUS_FILE, "state=disconnected\n");
     assert(rmdir(DF_LOCK_DIR) == 0);
-    expect_status(23000, true, false, offline, 5);
+    expect_status(28000, true, false, offline, 8);
 
     df_destroy();
     lv_display_delete(display);

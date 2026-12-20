@@ -306,7 +306,7 @@
   "factory_reset.tap_again": "Tap again to erase settings",
   "digital_factory.request_running": "Digital Factory request already running",
   "digital_factory.requesting_pin": "Requesting pairing PIN...",
-  "digital_factory.tap_disconnect": "Tap again to disconnect",
+  "digital_factory.confirm_disconnect": "End cloud pairing?",
   "digital_factory.disconnect_requested": "Disconnect requested",
   "digital_factory.pair_show_pin": "Connect",
   "digital_factory.disconnect": "Disconnect",
