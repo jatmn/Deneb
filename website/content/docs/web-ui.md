@@ -241,6 +241,10 @@ After Web setup, integrations can set the white frame light over HTTPS
 in the full interactive development build. Sign in if a password is set.
 Brightness changes are temporary. The saved startup level stays the same.
 
+Include `X-Deneb-Request: 1` on both PUT requests, even in Open Access.
+Without this header the printer returns HTTP 403. Send the body as
+`Content-Type: application/json`.
+
 - `PUT /api/v1/printer/led` takes a JSON object such as `{"brightness":50}`.
   If you include `hue` or `saturation`, each must be zero.
 - `PUT /api/v1/printer/led/brightness` takes a number such as `50`.
