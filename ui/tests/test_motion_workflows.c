@@ -147,7 +147,7 @@ static void test_level_plate(void)
 
 static void test_level_restart(void)
 {
-    for (unsigned attempt = 0; attempt < 6; ++attempt) {
+    for (unsigned attempt = 0; attempt < 8; ++attempt) {
         admitted_operation = 100 + attempt * 2;
         level_next_cb(NULL);
         assert(active_timer && level_sent_step == DENEB_BUILDPLATE_LEVEL_STEP_1);
@@ -169,10 +169,17 @@ static void test_level_restart(void)
             observed.connected = false;
             level_update();
             observed.connected = true;
+        } else if (attempt == 6 || attempt == 7) {
+            observed.manual_state = DENEB_MANUAL_CANCELLED;
+            if (attempt == 7)
+                ++observed.manual_id;
+            level_update();
+            assert(!strcmp(level_status_text(), attempt == 6 ? "level.cancelled" : "level.failed"));
         } else if (attempt == 4) {
             /* Expiry of this point must not turn a tap on Next into Home. */
             observed.manual_state = DENEB_MANUAL_CANCELLED;
             level_next_cb(NULL);
+            assert(!strcmp(level_status_text(), "level.cancelled"));
         } else {
             admitted_operation++;
             level_next_cb(NULL);
@@ -185,7 +192,7 @@ static void test_level_restart(void)
             ++before;
         }
         assert(level_sends == before);
-        assert(cancel_requested == (attempt >= 2 && attempt <= 4 ? 0 : admitted_operation));
+        assert(cancel_requested == (attempt < 2 || attempt == 5 ? admitted_operation : 0));
         assert(level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_CANCELLED);
         assert(!level_workflow.step_count && !level_previous_id && !active_timer);
         assert(level_workflow.current_step == DENEB_BUILDPLATE_LEVEL_STEP_1);
