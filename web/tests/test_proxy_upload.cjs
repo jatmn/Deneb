@@ -928,6 +928,16 @@ async function testMultipartFileRange() {
         assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
         assert.deepEqual(fs.readdirSync(temp), []);
 
+        // Six large but finite coordinates used to truncate the JSON reply.
+        const outside = Buffer.from(';PRINT.MIN.X:-1e38\n;PRINT.MIN.Y:-1e38\n;PRINT.MIN.Z:-1e38\n' +
+            ';PRINT.MAX.X:1e38\n;PRINT.MAX.Y:1e38\n;PRINT.MAX.Z:1e38\n');
+        const rejected = await startSocketPost(apiSocket, UPLOAD_PATH, contentType,
+            Buffer.concat([headers, outside]), suffix).finish();
+        assert.match(rejected, /^HTTP\/1\.1 422 /);
+        assert.match(JSON.parse(rejected.split('\r\n\r\n')[1]).message, /X min 0 mm, got -1e\+38 mm/);
+        assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
+        assert.deepEqual(fs.readdirSync(temp), []);
+
         const uploaded = await startSocketPost(apiSocket, UPLOAD_PATH, contentType,
             Buffer.concat([headers, gcode]), suffix).finish();
         assert.match(uploaded, /^HTTP\/1\.1 201 Created\r\n/);
