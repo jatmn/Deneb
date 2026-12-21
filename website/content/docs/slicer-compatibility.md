@@ -100,7 +100,12 @@ When a job reaches the printer, Deneb still refuses `G10`, `G11`, `M302`
 and malformed lines, and names the command and line. Other commands
 outside the checked set, such as `G28`, `M73` or `M204`, are sent as
 before. Deneb writes the first one and its line to the printer's system
-log. The touchscreen and Web UI do not show that warning yet.
+log. In the installed build, tap the amber **G-code** button on the
+touchscreen's **Status** page for the report during an active job. The
+[Web dashboard](/docs/web-ui/) also shows it under **Status**. The job
+has already been accepted. The warning does not pause it. Check the file
+and your slicer settings before printing it again. A full status message
+can leave out the warning, so keep using the offline checker.
 
 ## Why generic Marlin profiles are unsafe
 

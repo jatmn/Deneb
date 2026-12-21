@@ -108,11 +108,18 @@ async function main() {
         start(apiBinary, [], root, 'normal');
         await withinDeadline('API socket did not start', () => fs.existsSync(socket));
         assert.deepEqual(await getJobs(socket), { current: null, pending: [], history: [] });
-        // No print service reports an interrupted print and this build has no image update record.
+        // No interrupted print and no image settings directory yet.
         assert.deepEqual(await request(socket, 'GET', '/api/v1/deneb/notices'),
             { status: 200, body: { print_interrupted: null, update: null } });
-        for (const bad of ['{}', '{"notice":"resume"}', '{"notice":"update"}'])
+        for (const bad of ['{}', '{"notice":"resume"}', '{"notice":"update","review":""}',
+            '{"notice":"print_interrupted","review":"invalid"}'])
             assert.equal((await request(socket, 'POST', '/api/v1/deneb/notices/dismiss', bad)).status, 400);
+        const dismissUpdate = review => request(socket, 'POST', '/api/v1/deneb/notices/dismiss',
+            JSON.stringify({notice: 'update', review}));
+        assert.equal((await dismissUpdate()).status, 500);
+        fs.mkdirSync(path.join(root, 'etc/deneb'), {recursive: true});
+        assert.equal((await dismissUpdate('a'.repeat(64))).status, 409);
+        assert.equal((await dismissUpdate()).status, 200); // Legacy idempotent dismissal.
         // The stub print service accepts the dismissal. It never resumes anything.
         assert.deepEqual(await request(socket, 'POST', '/api/v1/deneb/notices/dismiss',
             '{"notice":"print_interrupted"}'), { status: 200, body: { message: 'Dismissed' } });

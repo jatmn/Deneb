@@ -514,6 +514,8 @@ cp "$script_dir"/../printsvc/macros/*.gcode "$installed$macrodir/"
 (cd "$installed" && printf '/%s\n' etc/init.d/deneb-printsvc usr/bin/deneb-{printsvc,storage-status} \
     etc/deneb/marlindriver/gcode/*.gcode > lib/apk/packages/deneb-printsvc.list)
 installed_verifier="$installed/usr/sbin/deneb-motion-firmware-verify"
+expect_fail "installed without unzip" "missing installed UFP extractor" "$installed" "$imf"
+ln -s ../../bin/busybox "$installed/usr/bin/unzip"
 expect_fail "offline inspection only on installed system" "missing installed controller verifier" "$installed" "$imf"
 cp "$tmp/verify" "$installed_verifier"
 "$installed_verifier" --inspect 3<"$hex" | grep -q '^Offline HEX: 71816 data bytes, 281 pages,'
@@ -544,7 +546,7 @@ sed -i 's/^START=98$/START=91/' "$installed/etc/init.d/deneb-web"
 expect_fail "Web before print service" "out-of-order installed service: deneb-web" "$installed" "$imf"
 sed -i 's/^START=91$/START=98/' "$installed/etc/init.d/deneb-web"
 mv "$installed/etc/rc.d/S91deneb-web" "$installed/etc/rc.d/S98deneb-web"
-for state in setup-v1.complete card.cid web-auth.conf booted-version update-notice motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
+for state in setup-v1.complete card.cid web-auth.conf touch-sound booted-version update-notice motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
     touch "$installed/etc/deneb/$state"
     expect_fail "inherited $state" "preinstalled owner state: $state" "$installed" "$imf"
     rm "$installed/etc/deneb/$state"
@@ -692,6 +694,20 @@ for define in -DDENEB_IMAGE_INSTALL -UDENEB_IMAGE_INSTALL; do
     fi
     cp "$tmp/program.saved" "$installed/usr/bin/deneb-ui"
 done
+# Recovery must never select the real executor by default or compile
+# into an image, even if a test override is also supplied.
+for profile in default DENEB_IMAGE_BOOT DENEB_RAM_PREVIEW; do
+    flags=(-DDENEB_IMAGE_INSTALL -DDENEB_IMAGE_INSTALL_RECOVERY)
+    if [[ $profile != default ]]; then
+        flags+=("-D$profile" '-DDENEB_SYSUPGRADE="./sysupgrade"')
+    fi
+    if cc -std=gnu11 -c "${flags[@]}" -o "$tmp/recovery.o" "$common/image_install.c" 2>"$tmp/recovery.log"; then
+        printf 'FAIL: install recovery compiled for %s\n' "$profile" >&2
+        exit 1
+    fi
+    grep -Fq 'Deneb release recovery requires the host install recorder' "$tmp/recovery.log"
+done
+printf 'PASS: install recovery excluded from the default executor and image profiles\n'
 macros=("$installed$macrodir"/*.gcode)
 echo changed >> "${macros[0]}"
 expect_fail "changed installed macro" "missing or changed print macro" "$installed" "$imf"
@@ -735,6 +751,12 @@ profile_args=()
 root="$tmp/rootfs"
 
 seed_clean "$root"
+# Early matches must still pass when the package list exceeds a pipe buffer.
+cp "$manifest" "$tmp/large.manifest"
+awk 'BEGIN { for (i = 1; i <= 16384; i++) print "fixture-" i " - 1" }' >> "$tmp/large.manifest"
+expect_pass "required packages at the start of a long manifest" "$root" "$tmp/large.manifest"
+sed '/^lighttpd /d' "$manifest" > "$tmp/modules-only.manifest"
+expect_fail "proxy modules without lighttpd" "required package missing from manifest: lighttpd" "$root" "$tmp/modules-only.manifest"
 expect_pass "clean rootfs with AVR package inventory" "$root" "$manifest"
 notices="$root/usr/share/doc/deneb"
 keep_notices=1

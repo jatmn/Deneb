@@ -21,12 +21,34 @@ static int open_action_file(const char *path, int access_mode)
     return fd;
 }
 
+/* Lock files normally contain no data. A restart owner marks its tmpfs
+ * lock before handing off to init. Check after flock, including for a
+ * descriptor opened before the owner marked and released the lock. */
+static int try_lock(int fd, int mode)
+{
+    struct stat st;
+    if (flock(fd, mode | LOCK_NB) || fstat(fd, &st))
+        return -1;
+    if (st.st_size) {
+        errno = EBUSY;
+        return -1;
+    }
+    return 0;
+}
+
+int deneb_background_action_seal(int lock)
+{
+    if (lock < 0 || try_lock(lock, LOCK_EX))
+        return -1;
+    return ftruncate(lock, 1);
+}
+
 static int acquire(const char *lock_path, int mode)
 {
     int fd = open_action_file(lock_path, O_RDWR | O_CLOEXEC);
     if (fd < 0)
         return -1;
-    if (flock(fd, mode | LOCK_NB) != 0) {
+    if (try_lock(fd, mode)) {
         close(fd);
         return -1;
     }
@@ -60,7 +82,7 @@ int deneb_background_action_start(const char *lock_path, const char *command,
     int fd = open_action_file(lock_path, O_RDWR);
     if (fd < 0)
         return -1;
-    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+    if (try_lock(fd, LOCK_EX)) {
         close(fd);
         return -1;
     }

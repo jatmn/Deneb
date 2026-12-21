@@ -8,6 +8,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <float.h>
 #include <fcntl.h>
 #include <math.h>
 #include <poll.h>
@@ -1848,28 +1849,43 @@ int deneb_print_job_file_check_build_volume(
         return -1;
     }
 
-    if (meta->min_x < DENEB_BUILD_VOLUME_X_MIN_MM ||
-        meta->min_y < DENEB_BUILD_VOLUME_Y_MIN_MM ||
-        meta->min_z < DENEB_BUILD_VOLUME_Z_MIN_MM ||
-        meta->max_x > DENEB_BUILD_VOLUME_X_MAX_MM ||
-        meta->max_y > DENEB_BUILD_VOLUME_Y_MAX_MM ||
-        meta->max_z > DENEB_BUILD_VOLUME_Z_MAX_MM) {
-        if (out_error && out_error_sz > 0) {
-            snprintf(out_error, out_error_sz,
-                     "model exceeds build volume: "
-                     "X [%.0f..%.0f] Y [%.0f..%.0f] Z [%.0f..%.0f]; "
-                     "machine supports "
-                     "X [%.0f..%.0f] Y [%.0f..%.0f] Z [%.0f..%.0f]",
-                     (double)meta->min_x, (double)meta->max_x,
-                     (double)meta->min_y, (double)meta->max_y,
-                     (double)meta->min_z, (double)meta->max_z,
-                     (double)DENEB_BUILD_VOLUME_X_MIN_MM,
-                     (double)DENEB_BUILD_VOLUME_X_MAX_MM,
-                     (double)DENEB_BUILD_VOLUME_Y_MIN_MM,
-                     (double)DENEB_BUILD_VOLUME_Y_MAX_MM,
-                     (double)DENEB_BUILD_VOLUME_Z_MIN_MM,
-                     (double)DENEB_BUILD_VOLUME_Z_MAX_MM);
-        }
+    /* Report the first violation. All six ranges can overflow the native
+     * 128-byte fault detail and even truncate the HTTP error object. */
+    const struct {
+        char axis;
+        bool minimum;
+        float value, limit;
+    } bounds[] = {
+        {'X', true,  meta->min_x, DENEB_BUILD_VOLUME_X_MIN_MM},
+        {'Y', true,  meta->min_y, DENEB_BUILD_VOLUME_Y_MIN_MM},
+        {'Z', true,  meta->min_z, DENEB_BUILD_VOLUME_Z_MIN_MM},
+        {'X', false, meta->max_x, DENEB_BUILD_VOLUME_X_MAX_MM},
+        {'Y', false, meta->max_y, DENEB_BUILD_VOLUME_Y_MAX_MM},
+        {'Z', false, meta->max_z, DENEB_BUILD_VOLUME_Z_MAX_MM},
+    };
+    for (size_t i = 0; i < sizeof(bounds) / sizeof(*bounds); ++i) {
+        bool low = bounds[i].minimum;
+        float value = bounds[i].value, limit = bounds[i].limit;
+        if (low ? value >= limit : value <= limit)
+            continue;
+        if (!out_error || !out_error_sz)
+            return -1;
+
+        /* Avoid float noise for ordinary decimals like 223.1. If it would
+         * round to the limit, use enough digits to distinguish adjacent floats. */
+        char measured[24], allowed[24];
+        snprintf(measured, sizeof(measured), "%.7g", value);
+        snprintf(allowed, sizeof(allowed), "%g", limit);
+        if (!strcmp(measured, allowed))
+            snprintf(measured, sizeof(measured), "%.*g", FLT_DECIMAL_DIG, value);
+        int n = snprintf(out_error, out_error_sz,
+                         "model exceeds build volume: %c %s %s mm, got %s mm",
+                         bounds[i].axis, low ? "min" : "max", allowed, measured);
+        if (n < 0 || (size_t)n >= out_error_sz)
+            n = snprintf(out_error, out_error_sz, "%c %s %s mm",
+                         bounds[i].axis, low ? "below" : "above", allowed);
+        if (n < 0 || (size_t)n >= out_error_sz)
+            snprintf(out_error, out_error_sz, "%c too %s", bounds[i].axis, low ? "low" : "high");
         return -1;
     }
 
