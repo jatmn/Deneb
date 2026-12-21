@@ -677,9 +677,12 @@ Deneb.cmd = function(action) {
 
 Deneb.cmdAbort = function() {
     if (Deneb.cancelling || !confirm(Deneb.i18n.t('web.control.confirm_abort', 'Cancel the print?'))) return;
-    // Never wait for Pause or Resume before sending Cancel.
-    if (Deneb.printCommand && Deneb.printCommand.pending) Deneb.printCommand.superseded = true;
-    else Deneb.printCommand = null;
+    // Never wait for Pause or Resume before sending Cancel. A new Cancel
+    // replaces any earlier accepted one, waiting command or not.
+    if (Deneb.printCommand && Deneb.printCommand.pending) {
+        Deneb.printCommand.superseded = true;
+        Deneb.printCommand.cancel = null;
+    } else Deneb.printCommand = null;
     function report(key, fallback) {
         // Connection loss can hide both Status and Control.
         var result = document.getElementById('cancel-result');

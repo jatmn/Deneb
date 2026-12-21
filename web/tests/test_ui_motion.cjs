@@ -652,27 +652,29 @@ async function checkRecovery(app) {
         assert.deepEqual(aborts, ['abort']);
     }
     /* Pause can still be waiting when the paused snapshot arrives and Cancel
-     * is accepted. Its late reply must not bring the Cancel prompt back. */
-    {
+     * is accepted. Its late reply must not bring the Cancel prompt back. A
+     * later unconfirmed Cancel replaces that acceptance, as it does when
+     * nothing is waiting. */
+    for (const [replies, shown] of [[[{accepted: true, queue_cleared: false}], reason],
+        [[{accepted: true, queue_cleared: false}, {}], app.i18n.t('web.control.resume_blocked')]]) {
         let settle;
         app.api.request = () => new Promise(resolve => { settle = resolve; });
         ui.updateStatus({...running, job_run: '6'});
         const late = app.cmd('pause');
         ui.updateStatus(blocked);
         const aborts = [];
-        app.api.request = async (method, path, action) => {
-            aborts.push(action);
-            return {accepted: true, queue_cleared: false};
-        };
-        await app.cmdAbort();
+        for (const reply of replies) {
+            app.api.request = async (method, path, action) => { aborts.push(action); return reply; };
+            await app.cmdAbort();
+        }
         assert.equal(app.printCommand.pending, true, 'Pause and Resume stay blocked until Pause settles');
         settle({message: 'OK'});
         await late;
-        assert.equal(feedback.textContent, reason, 'a late Pause reply');
+        assert.equal(feedback.textContent, shown, 'a late Pause reply after ' + JSON.stringify(replies));
         assert.ok(fields['resume-print-btn'].disabled && !fields['abort-print-btn'].disabled);
         ui.updateStatus(blocked);
-        assert.equal(feedback.textContent, reason);
-        assert.deepEqual(aborts, ['abort']);
+        assert.equal(feedback.textContent, shown);
+        assert.equal(aborts.length, replies.length);
         ui.updateStatus({...blocked, job_run: '9'});
         assert.equal(feedback.textContent, app.i18n.t('web.control.resume_blocked'));
     }
