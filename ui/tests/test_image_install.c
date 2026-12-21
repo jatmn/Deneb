@@ -218,12 +218,12 @@ void usb_media_import_done(int root)
     held_root = -1;
 }
 
-static void web_scan(int code, const char *expected)
+static void web_scan(bool versions, int code, const char *expected)
 {
     int channel[2], saved = dup(STDOUT_FILENO);
     assert(saved >= 0 && !pipe(channel));
     assert(dup2(channel[1], STDOUT_FILENO) >= 0 && !close(channel[1]));
-    assert(usb_web_updates_child() == code && held_root == -1);
+    assert(usb_web_updates_child(versions) == code && held_root == -1);
     assert(dup2(saved, STDOUT_FILENO) >= 0 && !close(saved));
     char reply[256];
     assert(read(channel[0], reply, sizeof(reply)) == (ssize_t)strlen(expected));
@@ -403,6 +403,41 @@ static void check_versions(void)
     write_text("version", "1.2.0\n");
 }
 
+#ifdef DENEB_USB_MEDIA
+static void check_web_versions(void)
+{
+    /* The filenames deliberately disagree with their signed records. */
+    const char *files[] = {"usb/0.1.0", "usb/same", "usb/9.9.9", "usb/3.0.0", "usb/other"};
+    const char *versions[] = {"1.10.0", "1.2.0", "1.1.999999", "0.0.0", "4.0.0"};
+    for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i) {
+        deneb_update(i == 4 ? "ultimaker_other" : "ultimaker_um2-connect", versions[i]);
+        write_file(files[i], data, used);
+    }
+    usign_exits(0);
+    web_scan(true, 0, "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
+                      "\"newer\":1,\"same\":1,\"older\":1,\"unordered\":1}");
+    const char *unordered = "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
+                            "\"newer\":0,\"same\":0,\"older\":0,\"unordered\":4}";
+    write_text("version", "0.0.0-test+319359d207d3.dirty\n");
+    web_scan(true, 0, unordered);
+    write_text("version", "1.02.0\n");
+    web_scan(true, 0, unordered);
+    assert(!unlink("version"));
+    web_scan(true, 0, unordered);
+    write_text("version", "1.2.0\n");
+    script("usign", "cat > /dev/null\nprintf '1.4.0\\n' > version\n");
+    web_scan(true, 0, unordered);
+    write_text("version", "1.2.0\n");
+    usign_exits(1);
+    web_scan(true, 0, "{\"signed\":0,\"bad_signature\":5,\"wrong_board\":0,\"stock\":0,\"raw\":0,\"legacy\":0,"
+                      "\"newer\":0,\"same\":0,\"older\":0,\"unordered\":0}");
+    usign_exits(2);
+    web_scan(true, 1, "");
+    for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i)
+        assert(!unlink(files[i]));
+}
+#endif
+
 static void check_copy_failures(void)
 {
     size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
@@ -519,19 +554,21 @@ static void check_verdicts(void)
 #ifdef DENEB_USB_MEDIA
     /* Stock includes both the recognized archive and its payload. A
      * failed verifier or unreadable mount invalidates the entire report. */
-    web_scan(0, "{\"signed\":1,\"bad_signature\":0,\"wrong_board\":1,\"stock\":2,\"raw\":1,\"legacy\":1}");
+    web_scan(false, 0, "{\"signed\":1,\"bad_signature\":0,\"wrong_board\":1,\"stock\":2,\"raw\":1,\"legacy\":1}");
     usign_exits(1);
-    web_scan(0, "{\"signed\":0,\"bad_signature\":2,\"wrong_board\":0,\"stock\":2,\"raw\":1,\"legacy\":1}");
+    web_scan(false, 0, "{\"signed\":0,\"bad_signature\":2,\"wrong_board\":0,\"stock\":2,\"raw\":1,\"legacy\":1}");
     usign_exits(2);
-    web_scan(1, "");
+    web_scan(false, 1, "");
     usign_exits(0);
     write_text("wrong-mount", "");
-    web_scan(1, "");
+    web_scan(false, 1, "");
     assert(!unlink("wrong-mount"));
     web_media = USB_MEDIA_ABSENT;
-    web_scan(2, "");
+    web_scan(false, 2, "");
+    web_scan(true, 2, "");
     web_media = USB_MEDIA_BUSY;
-    web_scan(3, "");
+    web_scan(false, 3, "");
+    web_scan(true, 3, "");
     web_media = 0;
 #endif
     const char *names[] = {"other.deneb", "openwrt.bin", "omega2.bin", "UM2C.img", "old.deneb", "notes.txt"};
@@ -1205,6 +1242,9 @@ int main(int argc, char **argv)
     memory(65536);
 
     check_versions();
+#ifdef DENEB_USB_MEDIA
+    check_web_versions();
+#endif
     check_copy_failures();
     check_verdicts();
     check_swap_after_copy();
