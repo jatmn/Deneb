@@ -427,6 +427,11 @@ if (( installed )); then
         fi
     done
     [[ -x $rootfs/sbin/uci && -x $rootfs/sbin/wifi ]] || fail "missing installed settings tools"
+    identity="$rootfs/etc/config/ultimaker"
+    if [[ ! -f $identity || -L $identity || $(stat -c '%a' "$identity") != 600 ]] ||
+       ! cmp -s "$script_dir/packages/deneb-dfsvc/files/ultimaker.config" "$identity"; then
+        fail "missing or changed private Digital Factory defaults"
+    fi
     if ! cmp -s "$script_dir/packages/deneb-ui/files/deneb.config" "$rootfs/etc/config/deneb" ||
        ! cmp -s "$script_dir/packages/deneb-ui/files/deneb-ui.init" "$rootfs/etc/init.d/deneb-ui" ||
        ! cmp -s "$script_dir/../web/init/deneb-api.init" "$rootfs/etc/init.d/deneb-api" ||

@@ -344,6 +344,10 @@ current request IDs and the last completed predecessor where applicable.
 
 Wait for each leveling operation to report complete. Use the same
 predecessor field for Step 3, Step 4 and `buildplate_level_finish.gcode`.
+Every step, including the initial home, requires a clear plate record.
+Cancellation remains available with a pending removal. During manual cleanup
+`MANUAL_STOPPING` keeps the printer busy without reporting a print job.
+The final cleanup acknowledgment retires the saved leveling step.
 Restart at Step 1 after cancellation, expiry, interruption or service
 restart. Material `set` names the requested temperature and previous
 setpoint and only acknowledges the command. For `load` or `unload` both

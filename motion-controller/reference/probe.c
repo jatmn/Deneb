@@ -20,6 +20,7 @@ static size_t used;
 #ifdef DENEB_TEST_PLANNER
 #include "flow_control.h"
 #include "motion_policy.h"
+#include <avr_eeprom.h>
 #include <math.h>
 static unsigned pulses;
 static int counting;
@@ -187,6 +188,52 @@ static void command(const char *text)
     exit(1);
 }
 
+/* G92 changes coordinates without a move. At 80 steps/mm X10 sets the
+ * counter to 800. Halving only the scale makes the same count read X20. */
+static void check_scale(double expected)
+{
+    command("M114");
+    const char *actual = strstr(reply, "count X:");
+    double x, count;
+    if (!actual || sscanf(reply, "X:%lf", &x) != 1 ||
+        sscanf(actual, "count X:%lf", &count) != 1 || x != 10 || count != expected) {
+        fprintf(stderr, "Expected X10 with counted X%.2f: %s\n", expected, reply);
+        exit(1);
+    }
+    printf("Logical X%.2f, counted X%.2f\n", x, count);
+}
+
+/* Both Connect programs acknowledge the proposed reset pair without
+ * restoring the scale. Never treat their ACK as proof of factory defaults. */
+static void check_defaults(void)
+{
+    uint8_t before[4096] = {0}, after[sizeof(before)];
+    avr_eeprom_desc_t ee = {.ee = before, .size = sizeof(before)};
+    if (cpu->e2end + 1 != sizeof(before) || counting)
+        exit(1);
+    command("G92 X10");
+    check_scale(10);
+    command("M92 X40");
+    check_scale(20);
+    avr_ioctl(cpu, AVR_IOCTL_EEPROM_GET, &ee);
+    const char *pair[] = {"M502", "M500"};
+    for (unsigned i = 0; i < 2; ++i) {
+        command(pair[i]);
+        run(cpu->frequency);
+        check_scale(20);
+        /* A skipped or short simulator read must also fail the comparison. */
+        for (size_t j = 0; j < sizeof(before); ++j)
+            after[j] = (uint8_t)~before[j];
+        ee.ee = after;
+        avr_ioctl(cpu, AVR_IOCTL_EEPROM_GET, &ee);
+        if (memcmp(before, after, sizeof(before))) {
+            fprintf(stderr, "EEPROM comparison failed after %s\n", pair[i]);
+            exit(1);
+        }
+        printf("%s: scale still changed, %zu EEPROM bytes unchanged\n", pair[i], sizeof(before));
+    }
+}
+
 static void check_move(int stop)
 {
     deneb_motion_policy_t policy;
@@ -277,6 +324,7 @@ int main(int argc, char **argv)
     command("G90");
     check_move(0);
     check_move(1);
+    check_defaults();
 #endif
     avr_terminate(cpu);
     return 0;

@@ -172,6 +172,7 @@ static const status_field_t status_fields[] = {
     SPECIAL("manualState", MANUAL_STATE),
     FIELD("cloud_job_id", TEXT, cloud_job_id),
     FIELD("flowInflight", INT, flow_inflight),
+    FIELD("plateJobUuid", TEXT, plate_job_uuid),
     FIELD("denebErrorKey", ERROR_KEY, error_key),
     SPECIAL("frameLightPct", FRAME_LIGHT),
     FIELD("jobLineNumber", INT, job_line_number),

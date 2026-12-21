@@ -132,6 +132,13 @@ or the modal buttons to step through the filtered gallery.
 
 ## Interactive development screens
 
+**Load / Change Material** and **Move Material** suggest the nozzle
+temperature for the built-in profile selected in **Set Material**.
+While the screen reads the selection, the target shows `---`.
+Imported or unknown profiles and unavailable settings start at 210 °C.
+Check the value against your filament. Moving the slider overrides
+the suggestion, even during the lookup. Only **Set** starts heating.
+
 Open **Material → Load / Change Material**, choose the nozzle temperature
 and tap **Set**. The displayed temperature can already match the target
 while **Load** and **Unload** are still disabled. **Waiting for status**
@@ -146,7 +153,10 @@ moves the filament forward and **Retract 1 mm** pulls it back. Wait
 for each move to finish before tapping again. Tap **Stop** to cool down.
 
 In the interactive build, open **Material → Set Material** and choose
-a brand, type and color. Brands, types and colors are listed
+a brand, type and color. Review the profile and tap **Confirm** to save.
+**Cancel** or the back arrow returns to the picker without saving.
+If a USB import refreshes the catalog during review, choose again.
+Brands, types and colors are listed
 alphabetically, ignoring upper and lower case. Page arrows appear when
 there are more than 16 choices. Tap the brand or material heading to go
 back one level.
@@ -276,6 +286,16 @@ An experimental build with the formatter prepares separate log and print
 volumes without a restart. Reformatting is not a secure erase. If the
 operation fails, check the card before starting a new format. Do not
 remove a card during formatting. Tests used a virtual card only.
+
+The experimental installed build can also prepare a completely blank
+first microSD card automatically. It checks every byte and requires
+no saved card identity and no partitions. Leave the card in and the
+printer on during the check. Reopen **Print** to check the result.
+Allow up to 18 minutes for 4 GiB and up to two hours for larger cards.
+A read error, any content or a
+previously accepted card rules out automatic formatting. Replacement
+cards still require your choice. Standard images and the RAM preview
+do not prepare blank cards.
 
 ## Notices after a restart or update
 
@@ -448,7 +468,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Set Material</h3>
-    <p>Choose a brand and type, then tap a <a href="/images/screens/set-material-color.png">color</a>. A check mark shows the current choice. Numbers distinguish profiles only when all three names match.</p>
+    <p>Choose a brand and type, then tap a <a href="/images/screens/set-material-color.png">color</a>. Review the profile and tap Confirm. A check mark shows the current choice. Numbers distinguish profiles only when all three names match.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -518,7 +538,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Level Build Plate</h3>
-    <p>In computer tests, Cancel or Back clears progress. Restarting begins with homing. A move may still be finishing after cancellation. Physical stopping remains unverified.</p>
+    <p>If a print is waiting for removal, return to Home and confirm the plate is clear before leveling. Cancel or Back clears progress. Wait for the current move and cancellation to finish. Starting Step 1 again homes the printer. Physical stopping remains unverified.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -588,7 +608,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Nozzle Size</h3>
-    <p>Select the installed nozzle diameter.</p>
+    <p>Select the installed nozzle diameter and tap Confirm to save. Cancel keeps the previous size.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -723,7 +743,10 @@ out of the USB summary and never restart the interface or stop a print.
 
 ## Network from the panel
 
-Wi-Fi and Ethernet are configured from USB files:
+On the installed developer build, finish initial setup and open **Settings
+→ Network → Set up Wi-Fi**. The [touchscreen Wi-Fi guide](/docs/wifi-setup/#set-up-wi-fi-on-the-touchscreen)
+explains how to enter the name and password and confirm WPA2 or WPA3.
+This has computer tests only. Network settings are read-only in RAM preview.
 
-- [Wi-Fi setup](/docs/wifi-setup/)
-- [Ethernet setup](/docs/ethernet-setup/)
+You can still import [Wi-Fi](/docs/wifi-setup/) and
+[Ethernet](/docs/ethernet-setup/) settings from USB.

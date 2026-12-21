@@ -541,24 +541,30 @@ out:
     return status_code;
 }
 
+/* Both admission and the single-printer fallback consume the same JSON
+ * string. Keep accepting the unquoted labels served by older builds. */
+static bool read_printer_status(char *status, size_t size)
+{
+    if (local_api_request("GET", "/api/v1/printer/status", NULL,
+                          status, size) != 200)
+        return false;
+    size_t len = strcspn(status, "\r\n \t");
+    if (status[len + strspn(status + len, "\r\n \t")])
+        return false;
+    if (status[0] == '"') {
+        if (len < 2 || status[len - 1] != '"')
+            return false;
+        len -= 2;
+        memmove(status, status + 1, len);
+    }
+    status[len] = '\0';
+    return len && !strchr(status, '"');
+}
+
 static bool df_printer_is_idle(void)
 {
     char status[64];
-    if (local_api_request("GET", "/api/v1/printer/status", NULL,
-                          status, sizeof(status)) != 200)
-        return false;
-    status[strcspn(status, "\r\n \t")] = '\0';
-    if (status[0] == '"') {
-        char unquoted[64];
-        size_t len = strlen(status);
-        if (len >= 2 && status[len - 1] == '"' &&
-            len - 1 < sizeof(unquoted)) {
-            memcpy(unquoted, status + 1, len - 2);
-            unquoted[len - 2] = '\0';
-            snprintf(status, sizeof(status), "%s", unquoted);
-        }
-    }
-    return strcmp(status, "idle") == 0;
+    return read_printer_status(status, sizeof(status)) && !strcmp(status, "idle");
 }
 
 static bool filename_has_print_extension(const char *name)
@@ -776,20 +782,25 @@ static off_t write_file_metadata(int fd, const char *material_guid,
 
 static int set_printer_name(const char *name)
 {
+    /* The only Wi-Fi interface is the station. Never rename or commit it. */
+    static const char *const keys[] = {
+        "system.@system[0].hostname", "network.wwan.hostname",
+        "ultimaker.option.printer_name"
+    };
     char safe[64];
-    char cmd[384];
     sanitize_hostname(name, safe, sizeof(safe));
-    snprintf(cmd, sizeof(cmd),
-             "uci -q set system.@system[0].hostname='%s' && "
-             "uci -q set network.wwan.hostname='%s' && "
-             "uci -q set wireless.@wifi-iface[0].ssid='%s' && "
-             "uci -q set wireless.ap.ssid='%s' && "
-             "uci -q set ultimaker.option.printer_name='%s' && "
-             "uci -q commit system && uci -q commit network && "
-             "uci -q commit wireless && uci -q commit ultimaker && "
-             "hostname '%s'",
-             safe, safe, safe, safe, safe, safe);
-    return system(cmd) == 0 ? 0 : -1;
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        char assignment[128];
+        int n = snprintf(assignment, sizeof(assignment), "%s=%s", keys[i], safe);
+        if (n < 0 || (size_t)n >= sizeof(assignment) ||
+            run_argv((char *[]){"uci", "-q", "set", assignment, NULL}) < 0)
+            return -1;
+    }
+    if (run_argv((char *[]){"uci", "-q", "commit", "system", NULL}) < 0 ||
+        run_argv((char *[]){"uci", "-q", "commit", "network", NULL}) < 0 ||
+        run_argv((char *[]){"uci", "-q", "commit", "ultimaker", NULL}) < 0)
+        return -1;
+    return sethostname(safe, strlen(safe));
 }
 
 static const char *json_array_or_empty(const char *json)
@@ -2210,10 +2221,8 @@ static DF_NOINLINE bool build_status_response(char *out, size_t out_size)
         snprintf(ip, sizeof(ip), "127.0.0.1");
     if (ip[0] == '\0')
         snprintf(ip, sizeof(ip), "127.0.0.1");
-    if (local_api_request("GET", "/api/v1/printer/status", NULL,
-                          status, sizeof(status)) != 200)
-        snprintf(status, sizeof(status), "idle");
-    status[strcspn(status, "\r\n \t")] = '\0';
+    if (!read_printer_status(status, sizeof(status)))
+        snprintf(status, sizeof(status), "unreachable");
     {
         const char *mapped_status = df_cluster_printer_status_label(status);
         if (mapped_status != status)

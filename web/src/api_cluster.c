@@ -524,7 +524,7 @@ void api_cluster_printers_get(const http_request_t *req, http_response_t *resp)
     json_str(&w, "machine_variant", DENEB_PRINT_PROFILE_MACHINE_VARIANT);
     json_str(&w, "status",
              deneb_print_cluster_printer_status_label(
-                 backend_zmq_get_status_label()));
+                 backend_zmq_get_client_status_label()));
     json_str(&w, "unique_name", hostname);
     json_str(&w, "uuid", configuration.snapshot.guid);
     write_configuration(&w);
@@ -566,7 +566,14 @@ void api_cluster_print_jobs_get(const http_request_t *req, http_response_t *resp
     char buf[2048];
     deneb_print_job_summary_t summary;
 
-    backend_zmq_get_job_summary(&summary);
+    if (backend_zmq_awaiting_removal()) {
+        if (!backend_zmq_get_cleanup_job(&summary)) {
+            api_http_set_body_str(resp, "[]");
+            return;
+        }
+    } else {
+        backend_zmq_get_job_summary(&summary);
+    }
     if (!summary.active) {
         if (serve_pending_cluster_job(resp))
             return;
@@ -590,8 +597,18 @@ void api_cluster_print_jobs_get(const http_request_t *req, http_response_t *resp
     api_http_set_body_str(resp, buf);
 }
 
+static bool awaiting_removal(http_response_t *resp)
+{
+    if (!backend_zmq_awaiting_removal())
+        return false;
+    set_json_message(resp, 409, "Confirm print removal on the touchscreen");
+    return true;
+}
+
 void api_cluster_print_jobs_post(const http_request_t *req, http_response_t *resp)
 {
+    if (awaiting_removal(resp))
+        return;
     if (strstr(req->path, "/action/move")) {
         api_cluster_print_job_move_post(req, resp);
         return;
@@ -657,6 +674,8 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
     char action[16];
     deneb_print_action_plan_t action_plan;
     deneb_print_action_route_t action_route;
+    if (awaiting_removal(resp))
+        return;
     if (!strstr(req->path, "/action")) {
         api_cluster_print_job_put(req, resp);
         return;
@@ -733,6 +752,8 @@ void api_cluster_print_job_delete(const http_request_t *req, http_response_t *re
     deneb_print_action_plan_t plan;
     deneb_print_job_summary_t current;
     char uuid[37];
+    if (awaiting_removal(resp))
+        return;
     if (!cluster_job_uuid(req->path, "", uuid)) {
         set_json_message(resp, 409, "Invalid print job UUID");
         return;

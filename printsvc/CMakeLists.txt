@@ -138,6 +138,7 @@ if(DENEB_STORAGE_SESSION)
         ../common/print/sd_card.c ../common/print/background_action.c
         src/diagnostics_log.c src/diagnostics_sd.c)
     target_include_directories(deneb-storage-session PRIVATE src ../common/print)
+    target_link_libraries(deneb-storage-session PRIVATE pthread)
     target_compile_definitions(deneb-storage-session PRIVATE DENEB_IMAGE_BOOT
         DENEB_IMAGE_STORAGE DENEB_STORAGE_SESSION DENEB_PRINTSVC_SD_LOG)
     install(TARGETS deneb-storage-session DESTINATION /usr/bin)
