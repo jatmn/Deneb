@@ -28,6 +28,20 @@ static bool controller_quiet(deneb_print_service_t *svc)
     return !fd.revents && !serial->rx_len && serial->rx_pending_pos == serial->rx_pending_len;
 }
 
+/* Immediate adjustments bypass the manual queue. Only the service's
+ * read-only probes can be outstanding while the printer is idle. */
+static bool controller_work_pending(const deneb_flow_control_t *flow)
+{
+    for (size_t i = 0; i < DENEB_FLOW_WINDOW; ++i) {
+        const deneb_flow_slot_t *slot = &flow->slots[i];
+        if (slot->occupied && !slot->acknowledged &&
+            strcmp(slot->command, "M105") && strcmp(slot->command, "M114") &&
+            strcmp(slot->command, "M115"))
+            return true;
+    }
+    return false;
+}
+
 /* Called by the maintenance owner under the queue and maintenance locks.
  * Only an actual controller sample can authorize restart, never the
  * periodically republished status frame or an idle-looking boot state. */
@@ -112,6 +126,7 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
 
         case DENEB_COMMAND_CHECK_IDLE:
             if (svc->status.fault || deneb_print_service_has_active_work(svc) ||
+                controller_work_pending(&svc->flow) ||
                 (svc->status.state != DENEB_PRINT_STATE_IDLE &&
                  svc->status.state != DENEB_PRINT_STATE_COMPLETE)) {
                 deneb_command_reply_json(reply, reply_sz, "stale", "Printer is busy");
