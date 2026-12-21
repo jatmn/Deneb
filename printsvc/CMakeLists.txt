@@ -148,6 +148,13 @@ if(DENEB_IMAGE_STORAGE)
     if(NOT DENEB_PRINTSVC_STATUS_ONLY)
         target_sources(deneb-printsvc-core PRIVATE src/diagnostics_sd.c)
         target_compile_definitions(deneb-printsvc-core PRIVATE DENEB_PRINTSVC_SD_LOG)
+        if(BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
+            target_compile_definitions(deneb-printsvc-core PRIVATE
+                DENEB_MAINTENANCE_LOCK="${CMAKE_BINARY_DIR}/deneb-maintenance.lock")
+        else()
+            target_compile_definitions(deneb-printsvc-core PRIVATE
+                DENEB_MAINTENANCE_LOCK="/tmp/deneb-maintenance.lock")
+        endif()
     endif()
     add_executable(deneb-storage-status src/storage_status.c)
     target_link_libraries(deneb-storage-status PRIVATE deneb-printsvc-core)
@@ -266,6 +273,14 @@ if(BUILD_HOST_STUB)
     target_link_libraries(deneb-material-flow-tests PRIVATE deneb-printsvc-core)
     add_test(NAME deneb-material-flow-tests COMMAND deneb-material-flow-tests)
     set_tests_properties(deneb-material-flow-tests PROPERTIES TIMEOUT 5)
+
+    add_executable(deneb-restart-guard-tests tests/test_restart_guard.c src/command_dispatch.c)
+    target_compile_definitions(deneb-restart-guard-tests PRIVATE DENEB_MAINTENANCE_LOCK="maintenance.lock")
+    target_compile_options(deneb-restart-guard-tests PRIVATE -UNDEBUG)
+    target_link_options(deneb-restart-guard-tests PRIVATE -Wl,--wrap=deneb_pending_job_file_state_default)
+    target_link_libraries(deneb-restart-guard-tests PRIVATE deneb-printsvc-core)
+    add_test(NAME deneb-restart-guard-tests COMMAND deneb-restart-guard-tests)
+    set_tests_properties(deneb-restart-guard-tests PROPERTIES TIMEOUT 5)
 
     add_executable(deneb-connect-contract-tests tests/test_connect_contract.c)
     target_link_libraries(deneb-connect-contract-tests PRIVATE deneb-printsvc-core)
@@ -387,6 +402,8 @@ if(DENEB_IMAGE_STORAGE AND BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-cli-fixture PRIVATE DENEB_PRINTSVC_HOST_STUB)
     target_link_libraries(deneb-cli-fixture PRIVATE deneb-printsvc-core m pthread)
     set(cli_test_binary deneb-cli-fixture)
+    target_link_options(deneb-reviewed-job-tests PRIVATE
+        -Wl,--wrap=deneb_sd_acquire_ready -Wl,--wrap=deneb_sd_lease_current)
     foreach(fixture IN ITEMS deneb-printsvc-tests deneb-reviewed-job-tests deneb-cli-fixture)
         target_sources(${fixture} PRIVATE tests/job_storage_fixture.c)
         target_link_options(${fixture} PRIVATE -Wl,--wrap=deneb_sd_acquire)
@@ -395,6 +412,12 @@ endif()
 
 find_program(SH_EXECUTABLE sh)
 if(BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
+    # Modern queue observations are for offline conformance only.
+    add_executable(deneb-marlin-reply-tests tests/test_marlin_reply.c tools/marlin_reply.c)
+    target_include_directories(deneb-marlin-reply-tests PRIVATE tools)
+    target_compile_options(deneb-marlin-reply-tests PRIVATE -UNDEBUG)
+    add_test(NAME deneb-marlin-reply-tests COMMAND deneb-marlin-reply-tests)
+
     # Keep this offline diagnostic out of the image and controller service.
     add_executable(deneb-slicer-preflight tools/slicer_preflight.c src/gcode_report.c
         src/gcode_rewrite.c)
