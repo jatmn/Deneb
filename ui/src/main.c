@@ -20,6 +20,9 @@
 #include "lvgl.h"
 #include "drivers/fb_driver.h"
 #include "drivers/touch_driver.h"
+#ifdef DENEB_TOUCH_SOUND
+#include "drivers/touch_sound.h"
+#endif
 #include "screen_mgr.h"
 #include "locale.h"
 #include "system_language.h"
@@ -76,6 +79,9 @@ void screen_network_set_catalog_placeholder_mode(int enabled);
 #endif
 
 static volatile sig_atomic_t running = 1;
+#ifdef DENEB_TOUCH_SOUND
+static bool startup_sound;
+#endif
 
 static const char *program_basename(const char *path)
 {
@@ -122,6 +128,9 @@ static void run_main_loop(void)
 {
     enum { STATUS_POLL_MS = 50, CONFLICT_POLL_MS = 1000 };
     uint32_t now = monotonic_ms();
+#ifdef DENEB_TOUCH_SOUND
+    uint32_t started = now;
+#endif
     uint32_t last_status_poll = now - STATUS_POLL_MS;
 #if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
     uint32_t last_conflict_poll = now - CONFLICT_POLL_MS;
@@ -154,7 +163,17 @@ static void run_main_loop(void)
         }
 
 #if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
-        if (now - last_conflict_poll >= CONFLICT_POLL_MS) {
+        bool check_prompts = now - last_conflict_poll >= CONFLICT_POLL_MS;
+#ifdef DENEB_TOUCH_SOUND
+        /* The first report can arrive between prompt checks. Consume the
+         * startup sound now so opening a prompt skips it permanently. */
+        bool first_report = startup_sound && backend_get_state()->connected;
+        if (first_report) {
+            startup_sound = false;
+            check_prompts = true;
+        }
+#endif
+        if (check_prompts) {
             last_conflict_poll = now;
             const char *current = screen_mgr_current_name();
             if (strcmp(current, "print_conflict.title") != 0 && prompt_allowed(current) &&
@@ -174,8 +193,16 @@ static void run_main_loop(void)
             }
             now = monotonic_ms();
         }
+#ifdef DENEB_TOUCH_SOUND
+        if (startup_sound || first_report) {
+            if (!running || touch_fd < 0 || now - started >= 5000 ||
+                strcmp(screen_mgr_current_name(), screen_status.name))
+                startup_sound = false;
+            else if (first_report && backend_print_start_allowed())
+                touch_sound_submit(SOUND_STARTUP);
+        }
 #endif
-
+#endif
         uint32_t wait_ms;
 #if !defined(_WIN32)
         if (zmq_fd >= 0) {
@@ -439,6 +466,9 @@ int main(int argc, char *argv[])
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
 
+#ifdef DENEB_TOUCH_SOUND
+    startup_sound = touch_sound_claim_startup();
+#endif
     lv_init();
     if (!screenshot_dir)
         lv_tick_set_cb(monotonic_ms);
@@ -462,13 +492,19 @@ int main(int argc, char *argv[])
     }
 
     if (backend_init() < 0) {
+#ifdef DENEB_TOUCH_SOUND
+        startup_sound = false;
+#endif
         fprintf(stderr, "deneb-ui: backend init failed (continuing without IPC)\n");
 #if !defined(_WIN32)
         syslog(LOG_WARNING, "backend init failed; continuing without IPC");
 #endif
     }
 
-#if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
+#if defined(DENEB_TOUCH_SOUND) && defined(DENEB_IMAGE_STORAGE)
+    if (deneb_sd_prepare() != DENEB_SD_READY)
+        startup_sound = false;
+#elif defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
     if (!screenshot_dir)
         (void)deneb_sd_prepare();
 #endif

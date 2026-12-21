@@ -68,36 +68,80 @@ static int drive(int fd, int high)
     return ioctl(fd, GPIO_V2_LINE_SET_VALUES_IOCTL, &v);
 }
 
-/* Preferred variants 4, 5 and 6 from the board test. The schedule is
- * best effort. Skip missed periods rather than replaying a burst. */
-static void play(touch_sound_t gesture)
+static pthread_t worker;
+static sem_t ready;
+static bool running;
+static atomic_int pending, stopping;
+
+bool touch_sound_claim_startup(void)
 {
-    if (deneb_touch_sound_enabled() != 1) return;
-    int fd = request_buzzer();
-    if (fd < 0) return;
-    int period = gesture == SOUND_TAP ? 416667 : gesture == SOUND_SWIPE ? 333333 : 370370;
-    int high = period / (gesture == SOUND_SLIDER ? 10 : 2);
-    int64_t start = now_ns(), end = start + 80000000;
-    for (int64_t at = start; start >= 0 && at + high <= end; at += period) {
-        if (at != start && wait_until(at)) break;
+#ifdef DENEB_STARTUP_SOUND
+    /* procd reuses argv on respawn. /tmp lasts for this boot only. */
+    int fd = open("/tmp/deneb-startup-sound", O_CREAT | O_EXCL | O_WRONLY |
+                  O_NOFOLLOW | O_CLOEXEC, 0600);
+    return fd >= 0 && !close(fd);
+#else
+    return false;
+#endif
+}
+
+static bool startup_enabled(void)
+{
+#ifdef DENEB_STARTUP_SOUND
+    return !atomic_load(&stopping) && deneb_startup_sound_enabled() == 1;
+#else
+    return false;
+#endif
+}
+
+/* Absolute times skip missed periods and keep delays out of later notes. */
+static int note(int fd, int64_t start, int period, int duty, int ms, bool startup)
+{
+    int high = period / duty;
+    int64_t end = start + ms * 1000000;
+    for (int64_t at = start; at + high <= end; at += period) {
+        if ((startup && atomic_load(&stopping)) || (at != start && wait_until(at))) return -1;
         int64_t now = now_ns();
-        if (now < 0 || now >= end) break;
+        if (now < 0 || now >= end) return -1;
         if (now >= at + period) {
             at += (now - at) / period * period;
             continue;
         }
-        if (drive(fd, 1) || wait_until(at + high) || drive(fd, 0)) break;
+        if (drive(fd, 1) || wait_until(at + high) || drive(fd, 0)) return -1;
+    }
+    return 0;
+}
+
+static void play(touch_sound_t gesture)
+{
+    bool startup = gesture == SOUND_STARTUP;
+    if (deneb_touch_sound_enabled() != 1 || (startup && !startup_enabled())) return;
+    int fd = request_buzzer();
+    if (fd < 0) return;
+    int64_t start = now_ns();
+    if (start >= 0 && startup) {
+        /* A rising third, a softer passing note and a high answer. */
+        static const struct { int offset_ms, period, duty, length_ms; } tune[] = {
+            {0, 416667, 2, 48}, {60, 333333, 2, 48},
+            {120, 370370, 10, 40}, {184, 250000, 2, 80}
+        };
+        for (size_t i = 0; i < sizeof(tune) / sizeof(tune[0]); ++i) {
+            int64_t at = start + tune[i].offset_ms * 1000000;
+            if (i && (wait_until(at) || !startup_enabled() || deneb_touch_sound_enabled() != 1))
+                break;
+            if (note(fd, at, tune[i].period, tune[i].duty, tune[i].length_ms, true))
+                break;
+        }
+    } else if (start >= 0) {
+        /* Preferred variants 4, 5 and 6 from the board test. */
+        int period = gesture == SOUND_TAP ? 416667 : gesture == SOUND_SWIPE ? 333333 : 370370;
+        note(fd, start, period, gesture == SOUND_SLIDER ? 10 : 2, 80, false);
     }
     drive(fd, 0);
     struct gpio_v2_line_config input = {.flags = GPIO_V2_LINE_FLAG_INPUT};
     ioctl(fd, GPIO_V2_LINE_SET_CONFIG_IOCTL, &input);
     close(fd);
 }
-
-static pthread_t worker;
-static sem_t ready;
-static bool running;
-static atomic_int pending, stopping;
 
 static void *sound_worker(void *unused)
 {
