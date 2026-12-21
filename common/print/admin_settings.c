@@ -259,7 +259,9 @@ static int read_preference(const char *name)
 static int write_preference(const char *name, bool enabled, bool web)
 {
     struct locks locks;
-    if (!acquire(&locks, false)) return -1;
+    /* Busy: nothing is written. Pages already hidden still refuse. */
+    if (!acquire(&locks, false))
+        return web && deneb_web_pages_enabled() != 1 ? 1 : -1;
     int result = -1;
     if (web && deneb_web_pages_enabled() != 1) {
         result = 1;

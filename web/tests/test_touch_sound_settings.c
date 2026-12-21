@@ -89,6 +89,13 @@ int main(void)
     // it is refused and creates nothing.
     assert(!mkdir("www", 0700));
     assert(deneb_web_touch_sound_set(true) == 1 && access(PREF, F_OK) && errno == ENOENT);
+    // A busy lock does not hide that refusal from the browser.
+    for (size_t i = 0; i < sizeof(locks) / sizeof(*locks); ++i) {
+        int busy = deneb_background_action_exclusive(locks[i]);
+        assert(busy >= 0 && deneb_web_touch_sound_set(true) == 1);
+        assert(deneb_web_set_reject_job_warnings(true) == 1 && !close(busy));
+    }
+    assert(access(PREF, F_OK) && errno == ENOENT);
     assert(!symlink("../usr/share/deneb/www", "www/deneb"));
     assert(deneb_web_touch_sound_set(true) == 0 && deneb_touch_sound_enabled() == 1);
     // A busy lock leaves the save unconfirmed, which is not a refusal.
