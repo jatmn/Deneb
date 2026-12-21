@@ -707,6 +707,8 @@ static void *prepare_print_upload(void *unused)
 {
     (void)unused;
     const upload_request_t *request = preparation.upload->request;
+    preparation.files.cluster_upload = !strcmp(request->path, "/cluster-api/v1/print_jobs") ||
+                                       !strcmp(request->path, "/cluster-api/v1/print_jobs/");
 #ifdef DENEB_IMAGE_STORAGE
     if (deneb_sd_inspect(NULL, false) != DENEB_SD_READY) {
         preparation.prepared = 0;
@@ -1078,6 +1080,14 @@ static void handle_client(int fd)
         api_http_set_body_str(&resp, "{\"message\":\"Read-only RAM preview\"}");
 #endif
     } else if (req.is_multipart && strcmp(req.method, "POST") == 0) {
+#ifdef DENEB_IMAGE_ADMIN
+        /* The router only sees a streamed upload after the last byte. */
+        if (api_http_reject_unconfigured(&req, &resp)) {
+            free(fragment);
+            send_response(fd, &resp);
+            return;
+        }
+#endif
         int result = start_upload(fd, &req, buf + req.body_offset, used - req.body_offset);
         if (result == 0) {
             free(fragment);
@@ -1097,6 +1107,10 @@ static void handle_client(int fd)
         backend_zmq_poll();
 #ifdef DENEB_IMAGE_ADMIN
         if (admin.active) resp.admin_action = ADMIN_BUSY;
+#ifdef DENEB_WEB_RESTART
+        for (int i = 0; i < MAX_PENDING_UPLOADS; ++i)
+            if (uploads[i].request) resp.upload_active = 1;
+#endif
 #endif
         api_http_route(&req, &resp);
         check_stream_capacity(&resp);
@@ -1242,6 +1256,9 @@ int main(int argc, char *argv[])
                     handle_client(fd);
                 }
                 if (api_auth_take_session_reset()) {
+#ifdef DENEB_WEB_RESTART
+                    api_admin_forget_restart();
+#endif
                     close_previous_web_clients();
                     /* Remaining events may name closed descriptors. All
                      * watches are level triggered, so poll again. */

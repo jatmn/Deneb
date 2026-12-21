@@ -14,6 +14,7 @@ typedef enum {
     DENEB_SD_NO_VOLUME,
     DENEB_SD_EMPTY,
     DENEB_SD_FIRST_USE,
+    DENEB_SD_PREPARING,
     DENEB_SD_READY
 } deneb_sd_state_t;
 
@@ -23,8 +24,8 @@ typedef struct {
     unsigned data_partition;
 } deneb_sd_info_t;
 
-/* No mount, format or settings writes. Only an explicit offline check may
- * read the entire card. No card identifier leaves this interface. */
+/* No mount, format or settings writes. Only an explicit offline inspection
+ * may set check_empty. No card identifier leaves this interface. */
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty);
 
 /* Read-only preview in 512-byte sectors. No partition or mount operations. */
@@ -57,8 +58,9 @@ int deneb_sd_format_lock(void);
  * DENEB_SD_READY only when the card is accepted and ready for work. */
 deneb_sd_state_t deneb_sd_format(uint64_t token, int lock);
 
-/* Interactive startup can mount an existing filesystem on first use or
- * for a known card. Never replaces an identity or formats a card. */
+/* Interactive startup may mount an existing volume. Only the opt-in
+ * installed UI may also start first-use setup of a wholly zero card.
+ * PREPARING is asynchronous. Never replaces a saved identity. */
 deneb_sd_state_t deneb_sd_prepare(void);
 
 /* Only the interactive UI may confirm use of an existing

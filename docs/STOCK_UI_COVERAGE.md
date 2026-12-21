@@ -31,7 +31,7 @@ below the table describes earlier packages.
 | Recovered print and update success | Replaced by an informational [interrupted-print notice and a one-time update notice](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md) with durable records and host tests. No resume, motion or heating | Power loss and an in-place update on the installed printer. Resume after power loss is an open owner decision |
 | USB job choice and preparation | Paged listing and material and nozzle review. [Job admission](evidence/JOB_ADMISSION_2026-12-14.md) has host tests | Installed USB handling, media changes and actual printing |
 | Brand, type and color | Present for built-ins and imported profiles with all three names, in alphabetical order. [Grouping, order, paging and saving](evidence/MATERIAL_BROWSER_2026-12-14.md) have host tests | Validate on the actual card and screen |
-| Leveling, material change and diagnostics | Replaced by guarded actions and summary export | Supervised application checks |
+| Leveling, material change and diagnostics | Guarded actions, USB summary export and a [host example of LAN requests](touchscreen-screens/lan-history.png) | Supervised application checks |
 | Digital Factory | Present with local reconnect coverage | Live clients, pairing, remote prints and sustained load |
 | Wi-Fi without USB | Replaced by client settings over Ethernet and HTTPS | Real association and fallback |
 | Access point and captive portal | Dropped by owner decision | Keep client-only mode |
@@ -109,8 +109,11 @@ as a safety or release blocker does.
    The USB review shows the preview from a G-code header or a UFP archive,
    or a No preview frame. For a G-code file whose material or nozzle differs,
    Start opens the same comparison page with Cancel and Continue Anyway
-   ([evidence](evidence/PRINT_PREPARATION_2026-12-14.md)). A UFP file still
-   cannot start a local print. This is **SOURCE + HOST** evidence. The
+   ([evidence](evidence/PRINT_PREPARATION_2026-12-14.md)). On the installed
+   build, Save G-code copies a USB G-code file or extracts a UFP model
+   to the approved card and opens the saved job for review. Starting
+   remains a separate action. RAM provides a read-only preview for both
+   formats. This is **SOURCE + HOST** evidence. The
    comparison still needs repetition on the image with real slicer files.
 
 3. Material browser depth
@@ -150,9 +153,9 @@ navigation or safety-related actions.
    check for a newer release by itself; it gets a "Check for update" button
    that looks only when pressed (owner decision, 2026-12-10;
    [roadmap Phase 6, Part A](PLATFORM_MODERNIZATION_ROADMAP.md#part-a---parity-with-ultimaker-firmware),
-   item 3). It is built with host tests, but no image includes it until the
-   owner names the release source and how its answer is trusted
-   ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)).
+   item 3). The [installed developer build](../image/README.md#installed-service-filesystem)
+   can opt in with `--release-check`. The manual stable version lookup
+   has host tests and stays off by default.
 
 2. Network configuration
 
@@ -171,10 +174,12 @@ navigation or safety-related actions.
 
 4. Diagnostics / save logs
 
-   Deneb now shows Air Manager presence, build-volume temperature, and an Air
-   Manager fan toggle. Log export writes a stock-shaped
-   `UM2C_<printer>_v<version>_<UTC>.tar.gz` containing log files plus a
-   redacted `uci_dump`.
+   The installed build shows Air Manager presence, build-volume temperature
+   and a fan toggle. Its USB export saves a short JSON summary without logs,
+   settings or LAN history. Scroll down to **LAN requests** or tap the
+   **LAN request** badge on Status within 15 seconds to see the five latest
+   attempts. The [host examples](TOUCHSCREEN_SCREEN_CATALOG.md) use sample
+   data. A routed request can still be refused.
 
 5. Material workflows
 
@@ -190,12 +195,13 @@ navigation or safety-related actions.
    Deneb uses the native `deneb-api digital-factory` command bridge for
    status/connect/disconnect and packages `deneb-dfsvc` as the long-running
    native connector service. The current native Digital Factory screen exposes a
-   `Connect` action that starts the service and requests pairing, plus a guarded
-   two-tap `Disconnect` action when the status says a disconnectable cloud state
-   is active. Pairing, reconnect, disconnect, rename, representative remote
-   printing, and print actions have bounded target evidence for their named
-   packages. Broader client and soak coverage remains open; current blockers
-   are maintained in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+   `Connect` action that starts the service and requests pairing. For an active
+   connection or saved binding, `Disconnect` opens a warning. The upper button
+   confirms and the original tap position cancels. A changed report or busy
+   bridge disables confirmation. Pairing, reconnect, disconnect, rename,
+   representative remote printing, and print actions have bounded target
+   evidence for their named packages. Broader client and soak coverage remains
+   open. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for current blockers.
 
 7. Print-state controls
 

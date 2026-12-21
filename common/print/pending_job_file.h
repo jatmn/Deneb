@@ -94,6 +94,10 @@ int deneb_pending_job_file_load(const char *path,
 int deneb_pending_job_file_load_default(deneb_pending_job_file_t *job);
 int deneb_pending_job_file_load_pending_default(deneb_pending_job_file_t *job);
 int deneb_pending_job_file_load_conflict_default(deneb_pending_job_file_t *job);
+/* Bind a choice to the exact waiting record shown by a remote client.
+ * The locked dispatcher must still compare the parsed job at commit. */
+int deneb_pending_job_file_review(const char *json, deneb_pending_job_file_t *job,
+                                  char id[65]);
 int deneb_pending_job_file_has_pending_default(void);
 /* Only a confirmed missing file is absent. Read errors are untracked. */
 deneb_pending_job_file_state_t deneb_pending_job_file_state_default(void);
