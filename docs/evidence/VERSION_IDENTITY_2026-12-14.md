@@ -175,8 +175,27 @@ With the [package date patch](../../image/patches/007-package-source-date-epoch.
 the eight packages used the tree's epoch (`1792273538`). Each reconstructed
 APK then matched its counterpart byte for byte within both profiles.
 Replacing only the public key in the reconstructed `base-files` inputs
-reproduced the other build's package in both directions. This was a
-package replay. A fresh pair of full builds is still needed.
+reproduced the other build's package in both directions.
+
+### Full development builds with the patch
+
+**HOST · 2026-12-21.** Two builds of
+`435099ad3ca17a253e6eae045aee8c600903a769` on one host used fresh
+OpenWrt checkouts and rebuilt the kernel and every target package. The
+second reused downloads, host tools and the cross-compiler. Both passed
+the image checks, the [package date test](../../image/package-epoch-selftest.sh)
+and inventory generation.
+
+| Helper modification time | RAM image SHA-256 |
+| --- | --- |
+| `1797871445` | `c0007244fc7213adc4affd4151cca0d184e9aab377ae83abfb828559f34ad6b4` |
+| `1797872566` | `7b057a5a72ca19707e74b86617ae83ba1d3bd3d7963dcf8581f634098f6620cf` |
+
+Direct comparison found 99 of 100 APKs byte-identical. All 59 files in
+the eight affected APKs carried epoch `1792273538` in both builds.
+Only `base-files` differed, with a different public key. Of 850 initramfs
+entries, only that key and the two APK database files above differed.
+`bash image/inventory.sh --compare` exited 1 on `sha256.ramboot` alone.
 
 ## Printer check
 
@@ -193,8 +212,8 @@ has the detail.
   test name.
 - Show the version on an installed image. The printer check used a RAM
   preview.
-- Compare clean builds with the timestamp patch and decide how release
-  builds should handle the APK key and image digest.
+- Decide how release builds should handle the APK key and image digest,
+  then compare builds on separate runners.
 - The release process of Phase 4 item 9 sets the input, ties it to a tag
   and signs with a release key. None of those exist yet.
 - The printer's update scan cannot read SquashFS, so it trusts the signed
