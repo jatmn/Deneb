@@ -163,7 +163,7 @@ This is a compatibility-development starting point, not a release-ready profile:
 4. M104, M140, M109, M190, M106, M107, M82, M83, M400, G0/G1, G2/G3, G21,
    G90, G91, and G92 are within the current intended Deneb boundary. This is not yet
    a complete allowlist or third-party-profile proof.
-5. Do not emit M290, M401, M405, M406, M407, M998, or M12000-series commands
+5. Do not emit M92, M290, M401, M405, M406, M407, M998, or M12000-series commands
    from a generic printer profile.
 6. Do not add lighting, top-cap, homing, probing, or controller-configuration
    commands to ordinary print-job start/end G-code.
@@ -192,8 +192,10 @@ fixtures prove the combined behavior.
 ## Job checks in the full print service
 
 The service scans the open G-code file before job homing or heating. It uses
-the stream's command rules, including rejection of raw `G10`, `G11`, `M302`
+the stream's command rules, including rejection of raw `G10`, `G11`, `M92`, `M302`
 and the Connect collisions `M290`, `M401`, `M405`, `M406` and `M407`.
+Print files and raw manual commands cannot set steps per unit with `M92`.
+The slicer can still set the extrusion coordinate with `G92 E0`.
 Deneb can still send `M401` to stop motion or cancel a material move.
 This is a narrower check than the offline tool. It allows the
 existing `G280` prime marker. Deneb's [generated sequences omit

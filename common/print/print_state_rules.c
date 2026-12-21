@@ -64,22 +64,20 @@ int deneb_print_req_is_abort(const char *req)
     return deneb_str_is_one_of_ci(req, abort_reqs);
 }
 
+int deneb_print_file_is_motion_macro(const char *file)
+{
+    return file && (deneb_str_contains_ci(file, DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD) ||
+                    deneb_str_contains_ci(file, DENEB_PRINT_MACRO_MOVE_BUILDPLATE_UP) ||
+                    deneb_str_contains_ci(file, DENEB_PRINT_MACRO_MOVE_BUILDPLATE_DOWN));
+}
+
 int deneb_print_file_is_transient(const char *file)
 {
-    if (!file || !*file || strcmp(file, DENEB_PRINT_NONE_VALUE) == 0)
-        return 0;
-
-    if (deneb_str_contains_ci(file, DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD))
-        return 1;
-    if (deneb_str_contains_ci(file, DENEB_PRINT_MACRO_MOVE_BUILDPLATE_UP))
-        return 1;
-    if (deneb_str_contains_ci(file, DENEB_PRINT_MACRO_MOVE_BUILDPLATE_DOWN))
-        return 1;
-    if (deneb_str_contains_ci(file, "macro") &&
-        deneb_str_contains_ci(file, ".gcode"))
-        return 1;
-
-    return 0;
+    /* The broad fallback is for status reports without a known job source.
+     * It must not hide real files such as Macro Lens Cap.gcode on USB. */
+    return deneb_print_file_is_motion_macro(file) ||
+           (file && deneb_str_contains_ci(file, "macro") &&
+            deneb_str_contains_ci(file, ".gcode"));
 }
 
 int deneb_print_file_is_candidate(const char *file)

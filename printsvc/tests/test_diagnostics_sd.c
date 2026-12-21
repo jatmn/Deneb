@@ -475,6 +475,13 @@ int __wrap_socketpair(int domain, int type, int protocol, int *fds)
 static unsigned receipt_checks, motion_opens, status_runs;
 static const char *blocked_reason;
 static const char *startup_hex = "controller.hex";
+bool __real_deneb_plate_restore(deneb_print_service_t *, const char *);
+bool __wrap_deneb_plate_restore(deneb_print_service_t *svc, const char *directory)
+{
+    assert(!strcmp(directory, "/etc/deneb"));
+    return __real_deneb_plate_restore(svc, "settings");
+}
+
 deneb_motion_fw_result_t __real_deneb_motion_firmware_check_cache(
     const char *, const char *, char [65]);
 deneb_motion_fw_result_t __wrap_deneb_motion_firmware_check_cache(
@@ -489,6 +496,7 @@ deneb_motion_fw_result_t __wrap_deneb_motion_firmware_check_cache(
 int __wrap_deneb_print_service_open_motion(deneb_print_service_t *svc)
 {
     assert(!blocked_reason && !svc->status.fault && !svc->serial_ready);
+    assert(svc->status.plate_id);
     ++motion_opens;
     return 0;
 }
@@ -534,6 +542,13 @@ static void service_shutdown(void)
     assert(saved >= 0 && err >= 0 && dup2(err, STDERR_FILENO) >= 0 && !close(err));
     fail_queue = true;
     assert(service_main(3, program) == 2 && !receipt_checks && !starts);
+    /* The settings directory is missing. Stop before checking firmware,
+     * opening motion or serving a status that would report a clear plate. */
+    assert(service_main(1, argv) == 1 && !deneb_sd_log_running());
+    assert(!receipt_checks && !motion_opens && !status_runs);
+    assert(!fflush(stderr) && contains("startup", "build plate record unavailable"));
+    assert(!mkdir("settings", 0700));
+    assert(!close(open("settings/plate-occupied", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     blocked_reason = "Controller firmware verification unavailable";
     check_blocked_start(argv);
     assert(!fflush(stderr) && contains("startup", "diagnostics unavailable at startup"));
@@ -581,6 +596,7 @@ static void service_shutdown(void)
     blocked_reason = "No matching controller firmware receipt";
     check_blocked_start(argv);
     assert(!rename("removed", "receipt"));
+    assert(!unlink("settings/plate-occupied") && !rmdir("settings"));
     blocked_reason = NULL;
     fail_queue = false;
     ready = false;

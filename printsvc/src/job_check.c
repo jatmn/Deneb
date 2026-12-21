@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "job_check.h"
+#include "plate.h"
 #include "print_job_review.h"
 #include "record_file.h"
 #include "manual_request.h"
@@ -142,16 +143,37 @@ static bool reject_job_warnings(const char *directory)
 
 static deneb_error_t inspect(struct deneb_job_check *check, bool reject_warnings)
 {
+    deneb_gcode_stream_t *stream = &check->stream;
 #ifdef DENEB_IMAGE_STORAGE
-    if (deneb_sd_acquire(&check->storage) < 0)
+    const char *saved = check->review[0] ? deneb_print_job_saved_name(check->path) : NULL;
+    if ((saved ? deneb_sd_acquire_ready(&check->storage) : deneb_sd_acquire(&check->storage)) < 0)
         return deneb_error_make(DENEB_ERROR_STORAGE, "storage unavailable or maintenance active");
 #endif
-    deneb_gcode_stream_t *stream = &check->stream;
-    if (atomic_load(&check->released) || deneb_gcode_stream_open(stream, check->path))
+    if (atomic_load(&check->released))
+        return deneb_error_make(DENEB_ERROR_STORAGE, "file check cancelled");
+#ifdef DENEB_IMAGE_STORAGE
+    if (saved) {
+        /* Use the service's own approved volume. The job check starts
+         * with a zeroed stream and takes ownership of this descriptor. */
+        if (!*saved || *saved == '.' || strpbrk(saved, "/\\") ||
+            strlen(saved) >= sizeof(((deneb_status_t *)0)->file))
+            return deneb_error_make(DENEB_ERROR_COMMAND, "invalid saved print file");
+        stream->fd = deneb_print_job_open_at(check->storage.volume,
+                       check->path + strlen(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/"), O_NONBLOCK);
+        if (stream->fd < 0)
+            return deneb_error_make(DENEB_ERROR_STORAGE, "failed to open saved job file");
+        snprintf(stream->path, sizeof(stream->path), "%s", check->path);
+    } else
+#endif
+    if (deneb_gcode_stream_open(stream, check->path))
         return deneb_error_make(DENEB_ERROR_STORAGE, "failed to open job file");
     struct stat original;
     if (fstat(stream->fd, &original) || !S_ISREG(original.st_mode))
         return deneb_error_make(DENEB_ERROR_STORAGE, "failed to read print job file");
+#ifdef DENEB_IMAGE_STORAGE
+    if (saved && original.st_nlink != 1)
+        return deneb_error_make(DENEB_ERROR_STORAGE, "invalid saved print file");
+#endif
     if (original.st_size > 16384)
         atomic_store(&check->large, true);
     if (deneb_gcode_stream_lease(stream->fd)) {
@@ -197,7 +219,9 @@ static deneb_error_t inspect(struct deneb_job_check *check, bool reject_warnings
     if (reject_warnings && report.warnings) {
         snprintf(reason, sizeof(reason), "job policy refused %s on line %lu",
                  report.first_code[0] ? report.first_code : "command", report.first_line);
-        return deneb_error_make(DENEB_ERROR_COMMAND, reason);
+        deneb_error_t refusal = deneb_error_make(DENEB_ERROR_COMMAND, reason);
+        refusal.policy_refused = 1;
+        return refusal;
     }
     deneb_gcode_report_warning(&report, check->result.warning, sizeof(check->result.warning));
     if (!atomic_load(&check->released) && deneb_print_job_file_has_extension(check->path, ".ufp")) {
@@ -207,6 +231,10 @@ static deneb_error_t inspect(struct deneb_job_check *check, bool reject_warnings
     }
     if (!deneb_gcode_stream_protected(stream))
         return deneb_error_make(DENEB_ERROR_STORAGE, "print job write requested");
+#ifdef DENEB_IMAGE_STORAGE
+    if (saved && !deneb_sd_lease_current(&check->storage))
+        return deneb_error_make(DENEB_ERROR_STORAGE, "saved print storage changed");
+#endif
     return (deneb_error_t){0};
 }
 
@@ -248,6 +276,12 @@ int deneb_job_check_poll(deneb_print_service_t *svc, deneb_job_check_result_t *r
     pthread_detach(check->worker);
     svc->job_check = NULL;
     int failed = check->error.code != DENEB_ERROR_NONE;
+    /* Both immediate and asynchronous admission pass here after a full
+     * file check and before the service can send any preparation command. */
+    if (!failed && !deneb_plate_claim(svc)) {
+        check->error = deneb_error_make(DENEB_ERROR_STORAGE, "cannot record build plate use");
+        failed = 1;
+    }
     if (failed) {
         /* Both immediate and deferred refusals pass here, before preparation.
          * Keep the token on this exact error so any replacement retires it. */
