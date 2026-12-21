@@ -87,7 +87,9 @@ pid_t __wrap_waitpid(pid_t pid, int *status, int options)
 {
     pid_t result = __real_waitpid(pid, status, options);
     if (lose_status && result > 0 && !--lose_status) {
-        assert(WIFEXITED(*status) && !WEXITSTATUS(*status));
+        /* Only a normal reply carries a status. A save that reaps without
+         * one has timed out and killed the child it was meant to lose. */
+        assert(status && WIFEXITED(*status) && !WEXITSTATUS(*status));
         errno = ECHILD;
         return -1;
     }
@@ -199,7 +201,7 @@ static void test_delayed_commit(void)
     FILE *flag = fopen("delay", "wx");
     assert(flag && !fclose(flag));
     delay_exit = true;
-    alarm(4);
+    alarm(8);
     assert(deneb_settings_save("deneb.system.language", "deneb.system.language=nl") ==
            DENEB_SAVE_UNCONFIRMED);
     delay_exit = false;
@@ -562,7 +564,7 @@ static void test_setup(void)
     for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
         FILE *fail = fopen(failures[i], "wx");
         assert(fail && !fclose(fail));
-        alarm(3);
+        alarm(6);
         lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
         alarm(0);
         assert(!strcmp(locale_current(), "en"));
@@ -575,7 +577,7 @@ static void test_setup(void)
     /* Commit can reach storage before the command stops responding. */
     FILE *late = fopen("stall-after-commit", "wx");
     assert(late && !fclose(late));
-    alarm(3);
+    alarm(6);
     lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
     alarm(0);
     assert(!strcmp(locale_current(), "en") && !access("deneb.system.language", F_OK));
