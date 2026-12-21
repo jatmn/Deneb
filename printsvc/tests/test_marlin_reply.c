@@ -23,6 +23,11 @@ static const struct {
     {"Resend: 0", {DENEB_MARLIN_RESEND, true, 0, 0, 0}},
     {"Resend: 65536", {DENEB_MARLIN_RESEND, true, 65536, 0, 0}},
     {"ok", {.kind = DENEB_MARLIN_PLAIN_OK}},
+    {"start\n", {.kind = DENEB_MARLIN_START}},
+    {"Error:checksum mismatch, Last Line: 1", {DENEB_MARLIN_LINE_ERROR, true, 1, 0, 0}},
+    {"Error:No Checksum with line number, Last Line: 0", {DENEB_MARLIN_LINE_ERROR, true, 0, 0, 0}},
+    {"Error:Line Number is not Last Line Number+1, Last Line: 256",
+        {DENEB_MARLIN_LINE_ERROR, true, 256, 0, 0}},
     {"echo:busy: processing", {.kind = DENEB_MARLIN_PROCESSING}},
     {"echo:busy: paused for user", {.kind = DENEB_MARLIN_PAUSED_USER}},
     {"echo:busy: paused for input\r\n", {.kind = DENEB_MARLIN_PAUSED_INPUT}}
@@ -52,7 +57,7 @@ int main(void)
         "ok P2 B3\nok", "ok\n\n", "Resend: 5\nok\n", "Resend: 12x", "Resend: ",
         "Resend: N1", "Resend: 999999999999999999999999999", "rs N7",
         "busy: processing", "echo:busy: paused", "echo:busy: processing!",
-        "Error:checksum mismatch, Last Line: 1", "o010F93"
+        "Error:checksum mismatch, Last Line: 1x", "startup", "o010F93"
     };
     const deneb_marlin_reply_t unknown = {0};
     for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++)
