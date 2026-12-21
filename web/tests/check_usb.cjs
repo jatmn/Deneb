@@ -171,5 +171,8 @@ module.exports = async function checkUsb(root, request, session, until) {
     fs.writeFileSync(file('usb-ignore'), '');
     expect(await save(selection), 503, unknown);
     expect(await save(selection), 200, saved);
+    // Every admitted copy kept the queue from its idle reply onward, so
+    // no saved print started between that reply and the copy.
+    assert.equal(fs.existsSync(file('usb-print-started')), false);
     fs.unlinkSync(file('usb-test'));
 };

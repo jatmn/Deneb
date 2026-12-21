@@ -535,15 +535,19 @@ void api_admin_usb(const http_request_t *req, http_response_t *resp)
         reject(resp, 400);
         return;
     }
-    /* Only the event loop can use this RPC socket. The media child takes
-     * the queue and spool locks itself before publishing a new name. */
-    if (save && (resp->upload_active || !maintenance_idle() ||
+    /* Only the event loop can use this RPC socket. A saved print starts
+     * under the queue lock, so confirm idle while holding it. The media
+     * child keeps the lock through the copy and takes the spool lock. */
+    int queue = save ? deneb_pending_job_file_lock_empty_default() : -1;
+    if (save && (queue < 0 || resp->upload_active || !maintenance_idle() ||
                  backend_zmq_get_print_backend() != DENEB_PRINT_BACKEND_NATIVE ||
                  backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}"))) {
+        if (queue >= 0) close(queue);
         resp->status_code = 409;
         api_http_set_body_str(resp, "{\"outcome\":\"rejected\",\"reason\":\"busy\"}");
         return;
     }
+    if (save) resp->queue_lock = queue;
     memcpy(resp->file_request, req->body, req->body_len + 1);
     resp->admin_action = action;
 }
@@ -993,7 +997,8 @@ void api_admin_format_put(const http_request_t *req, http_response_t *resp)
 
 void api_admin_abandon(http_response_t *resp)
 {
-    if (resp->admin_action == ADMIN_REMOVE || resp->admin_action == ADMIN_RESTART)
+    if (resp->admin_action == ADMIN_REMOVE || resp->admin_action == ADMIN_RESTART ||
+        resp->admin_action == ADMIN_USB_SAVE)
         close(resp->queue_lock);
     if (resp->admin_action == ADMIN_RESTART) close(resp->restart_lock);
     if (resp->admin_action == ADMIN_FORMAT) forget_format();

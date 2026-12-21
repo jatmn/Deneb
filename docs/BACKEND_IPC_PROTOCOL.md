@@ -155,6 +155,11 @@ After a lost reply wait for fresh status before taking another action.
 The touchscreen uses `REVIEWED_JOB` for local files. The service sets
 the USB source and default job UUID. It requires the exact shared frame
 format and never retries this as an ordinary `JOB`.
+For a saved microSD file the service also takes the queue lock when it
+dispatches the command. If a job waits in the queue or another process
+holds the lock, such as a Web USB copy, the start returns
+`print queue busy`, even when the touchscreen already gave up waiting
+for the reply. The touchscreen does not hold the lock during the call.
 
 For a queued `JOB`, the uploader or Continue dispatcher includes
 `deneb_start` as 40 lowercase hex digits. The first eight encode the
