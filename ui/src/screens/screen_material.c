@@ -454,7 +454,7 @@ const screen_ops_t screen_material = {
 };
 
 #ifndef DENEB_RAM_PREVIEW
-static lv_obj_t *material_workflow_build(bool step)
+static lv_obj_t *material_workflow_layout(bool step)
 {
     single_step = step;
     deneb_material_workflow_init(&workflow_state);
@@ -547,6 +547,12 @@ static lv_obj_t *material_workflow_build(bool step)
                                       workflow_stop_cb, NULL, NULL);
 
     workflow_timer = lv_timer_create(workflow_timer_cb, 500, NULL);
+    return workflow_screen;
+}
+
+static lv_obj_t *material_workflow_build(bool step)
+{
+    lv_obj_t *page = material_workflow_layout(step);
     if (workflow_timer) {
         profile_started = lv_tick_get();
         profile_state = PROFILE_START;
@@ -554,7 +560,7 @@ static lv_obj_t *material_workflow_build(bool step)
     }
     workflow_update();
 
-    return workflow_screen;
+    return page;
 }
 
 static void material_workflow_destroy(void)
@@ -600,4 +606,45 @@ const screen_ops_t screen_material_workflow = {
     .destroy = material_workflow_destroy,
     .show_back = true,
 };
+
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+static lv_obj_t *workflow_example(bool step)
+{
+    lv_obj_t *page = material_workflow_layout(step);
+    /* Supply the Generic PETG result without running a UCI reader. */
+    int target = deneb_print_profile_material_choice(2)->print_temp_c;
+    atomic_store(&profile_result, target);
+    profile_started = lv_tick_get();
+    profile_state = PROFILE_WAIT;
+    poll_material_temperature();
+
+    printer_state_t sample = {.connected = true, .nozzle_temp_cur = 24};
+    if (step) {
+        /* A heating report keeps both move buttons locked. */
+        sample.nozzle_temp_cur = 168;
+        sample.nozzle_temp_set = target;
+        strcpy(sample.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+        deneb_material_workflow_set_target(&workflow_state, target, 1);
+    }
+    backend_example_state(&sample);
+    workflow_update();
+    return page;
+}
+
+static void workflow_example_destroy(void)
+{
+    deneb_material_workflow_cancel(&workflow_state);
+    material_workflow_destroy();
+    backend_example_state(NULL);
+}
+
+static lv_obj_t *move_example(void) { return workflow_example(true); }
+static lv_obj_t *change_example(void) { return workflow_example(false); }
+const screen_ops_t screen_material_move_example = {
+    .name = "material.move", .create = move_example, .destroy = workflow_example_destroy, .show_back = true
+};
+const screen_ops_t screen_material_change_example = {
+    .name = "material.change", .create = change_example, .destroy = workflow_example_destroy, .show_back = true
+};
+#endif
 #endif

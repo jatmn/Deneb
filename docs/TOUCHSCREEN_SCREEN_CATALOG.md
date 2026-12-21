@@ -22,13 +22,15 @@ cmake -S ui -B build/catalog-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Releas
 cmake --build build/catalog-ui --parallel --target deneb-ui
 shots=$(mktemp -d)
 for slug in \
-    access-storage diagnostics error factory-reset firmware-updated \
-    format-card frame-lighting home job-warning jog-plate lan-history \
-    language level-build-plate level-plate maintenance manual-control \
-    material paused plate-cooling plate-removal print-conflict \
+    access-storage change-material diagnostics error factory-reset \
+    firmware-updated format-card frame-lighting home job-warning jog-plate \
+    lan-history language level-build-plate level-plate maintenance \
+    manual-control material material-confirm move-material nozzle-confirm \
+    nozzle-size paused plate-cooling plate-removal print-conflict \
     print-folder print-from-usb print-import print-interrupted \
-    print-review printing replace-card saved-jobs settings setup-card \
-    status temperature update-firmware update-scan
+    print-review printing replace-card saved-jobs set-material \
+    set-material-color settings settings-sound setup-card status \
+    temperature touch-sounds update-firmware update-scan
 do
     build/catalog-ui/deneb-ui --lang en --screenshot-dir "$shots" --screenshot-screen "$slug"
 done

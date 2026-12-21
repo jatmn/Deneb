@@ -84,6 +84,13 @@ extern const screen_ops_t screen_plate_cooling_example;
 extern const screen_ops_t screen_setup_card_example;
 extern const screen_ops_t screen_replace_card_example;
 extern const screen_ops_t screen_format_card_example;
+extern const screen_ops_t screen_material_confirm_example;
+extern const screen_ops_t screen_nozzle_confirm_example;
+extern const screen_ops_t screen_material_move_example;
+extern const screen_ops_t screen_material_change_example;
+extern const screen_ops_t screen_touch_sound_example;
+extern const screen_ops_t screen_settings_sound_example;
+extern const screen_ops_t screen_nozzle_size_example;
 void status_show_lan_badge_example(void);
 void diagnostics_show_lan_button(void);
 #endif
@@ -427,6 +434,12 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"setup-card", &screen_setup_card_example, NULL, NULL, NULL},
         {"replace-card", &screen_replace_card_example, NULL, NULL, NULL},
         {"format-card", &screen_format_card_example, NULL, NULL, NULL},
+        {"material-confirm", &screen_material_confirm_example, NULL, NULL, NULL},
+        {"nozzle-confirm", &screen_nozzle_confirm_example, NULL, NULL, NULL},
+        {"move-material", &screen_material_move_example, NULL, NULL, NULL},
+        {"change-material", &screen_material_change_example, NULL, NULL, NULL},
+        {"touch-sounds", &screen_touch_sound_example, NULL, NULL, NULL},
+        {"settings-sound", &screen_settings_sound_example, NULL, NULL, NULL},
 #else
         {"print-from-usb", &screen_print, NULL, NULL, NULL},
 #endif
@@ -450,7 +463,11 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 #endif
         {"settings", &screen_settings, NULL, NULL, NULL},
         {"language", &screen_language, NULL, NULL, NULL},
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+        {"nozzle-size", &screen_nozzle_size_example, NULL, NULL, NULL},
+#else
         {"nozzle-size", &screen_nozzle_size, NULL, NULL, NULL},
+#endif
         {"network", &screen_network, NULL, NULL, NULL},
         {"digital-factory", &screen_digital_factory, NULL, NULL, NULL},
         {"frame-lighting", &screen_frame_example, NULL, NULL, NULL},

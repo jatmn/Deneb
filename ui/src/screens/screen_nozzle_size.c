@@ -124,10 +124,8 @@ static void make_btn(lv_obj_t *parent, size_t index)
     style_size_button(btn, strcmp(selected_size, choice->size) == 0);
 }
 
-static lv_obj_t *nozzle_create(void)
+static lv_obj_t *nozzle_layout(void)
 {
-    load_selected_size();
-
     nozzle_screen = ui_create_screen(10, 10, false);
     lv_obj_set_flex_flow(nozzle_screen, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(nozzle_screen, LV_FLEX_ALIGN_CENTER,
@@ -164,6 +162,12 @@ static lv_obj_t *nozzle_create(void)
     return nozzle_screen;
 }
 
+static lv_obj_t *nozzle_create(void)
+{
+    load_selected_size();
+    return nozzle_layout();
+}
+
 static void nozzle_destroy(void)
 {
     nozzle_screen = NULL;
@@ -178,3 +182,25 @@ const screen_ops_t screen_nozzle_size = {
     .destroy = nozzle_destroy,
     .show_back = true,
 };
+
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+/* The catalog starts at the default size without consulting host UCI. */
+static lv_obj_t *nozzle_example(void)
+{
+    strcpy(selected_size, DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE);
+    return nozzle_layout();
+}
+
+static lv_obj_t *nozzle_confirm_example(void)
+{
+    return profile_review("settings.nozzle_size",
+                          deneb_print_profile_nozzle_label_from_size("0.6"), NULL);
+}
+
+const screen_ops_t screen_nozzle_size_example = {
+    .name = "settings.nozzle_size", .create = nozzle_example, .destroy = nozzle_destroy, .show_back = true
+};
+const screen_ops_t screen_nozzle_confirm_example = {
+    .name = "confirm.title", .create = nozzle_confirm_example, .show_back = true
+};
+#endif
