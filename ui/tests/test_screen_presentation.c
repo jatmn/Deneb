@@ -6,8 +6,10 @@
 #include "manual_operation.h"
 #include "pending_job_dispatch.h"
 #include "print_state_rules.h"
+#include "remote_activity.h"
 #include "screen_mgr.h"
 #include "sd_card.h"
+#include "usb_media.h"
 
 #include <assert.h>
 #include <inttypes.h>
@@ -34,6 +36,22 @@ static unsigned root_refreshes;
 static deneb_sd_state_t card = DENEB_SD_READY;
 static uint64_t card_token;
 static unsigned card_accepts;
+static unsigned warnings;
+static bool compatible = true;
+
+bool deneb_sd_format_supported(void) { return true; }
+uint64_t deneb_sd_replacement_choices(uint64_t *reformat)
+{
+    *reformat = card_token;
+    return compatible ? card_token : 0;
+}
+
+void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)
+{
+    assert(replacement == card_token && origin == &screen_print);
+    ++warnings;
+    screen_mgr_replace(origin); /* Cancel returns to a newly checked browser. */
+}
 
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool check_empty)
 {
@@ -56,10 +74,13 @@ int backend_has_active_print_context(void) { return observed.is_printing; }
 int backend_is_ready(void) { return 1; }
 int backend_manual_action_allowed(void) { return !observed.is_printing; }
 int backend_print_start_allowed(void) { return 0; }
+void backend_poll(void) {}
+int backend_has_stoppable_print_context(void) { return observed.is_printing; }
 int backend_is_stop_print_inflight(void) { return 0; }
-int backend_pause_print(void) { return -1; }
+static unsigned pauses, stops;
+int backend_pause_print(void) { pauses++; return DENEB_COMMAND_UNCONFIRMED; }
 int backend_resume_print(void) { return -1; }
-int backend_stop_print(void) { return -1; }
+int backend_stop_print(void) { stops++; return -1; }
 int backend_send_reviewed_job(const char *path, const char *review)
 {
     (void)path;
@@ -225,6 +246,21 @@ static unsigned tick_count(unsigned steps)
 static void check_diagnostics_usb_export(void)
 {
     screen_mgr_push(&screen_diagnostics);
+    unlink(DENEB_ACTIVITY_PATH);
+    click(locale_get("lan.title"));
+    assert(find_label(lv_screen_active(), locale_get("lan.empty")));
+    deneb_remote_attempt("/cluster-api/v1/print_jobs/", "DELETE", false);
+    deneb_remote_attempt("/api/v1/print_job", "POST", true);
+    tick_count(3);
+    assert(find_label(lv_screen_active(), "Cura API DELETE"));
+    assert(find_label(lv_screen_active(), "Job POST"));
+    assert(find_label(lv_screen_active(), locale_get("lan.denied")));
+    assert(find_label(lv_screen_active(), locale_get("lan.routed")));
+    assert(!unlink(DENEB_ACTIVITY_PATH));
+    tick_count(3);
+    assert(!find_label(lv_screen_active(), "Job POST"));
+    assert(find_label(lv_screen_active(), locale_get("lan.empty")));
+    screen_mgr_pop();
     assert(find_label(lv_screen_active(), locale_get("diagnostics.message")));
     assert(!find_label(lv_screen_active(), locale_get("diagnostics.web_only")));
     lv_obj_t *button = visible_button(locale_get("diagnostics.export_logs"));
@@ -248,8 +284,9 @@ static bool named, hold_publish, publishing, stale_mount;
 static unsigned publishes;
 static const atomic_bool *publish_cancel;
 
-bool __wrap_usb_media_publish(const atomic_bool *cancel)
+bool __wrap_usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *receipt)
 {
+    *receipt = (usb_print_mount_t){0};
     pthread_mutex_lock(&mount_lock);
     publishes++;
     publish_cancel = cancel;
@@ -294,8 +331,9 @@ static void check_stale_mount(void)
     }
     lv_obj_t *notice = find_label(lv_screen_active(), warning);
     assert(notice);
-    /* The warning must be the only row, with no stale USB or local jobs. */
-    assert(lv_obj_get_child_count(lv_obj_get_parent(notice)) == 1);
+    /* Only the warning and the explicit source switch, never stale rows. */
+    lv_obj_t *list = lv_obj_get_parent(notice);
+    assert(lv_obj_get_child_count(list) == 2 && find_label(list, locale_get("print.saved")));
     screen_mgr_pop();
     pthread_mutex_lock(&mount_lock);
     stale_mount = false;
@@ -627,6 +665,23 @@ int main(int argc, char **argv)
     unsigned visible = tick_count(8);
     assert(find_label(lv_screen_active(), "Left 2 min"));
 
+    click(locale_get("print.pause"));
+    tick_count(2);
+    assert(find_label(lv_screen_active(), "Pause - unconfirmed"));
+    assert(lv_obj_has_state(visible_button(locale_get("print.pause")), LV_STATE_DISABLED));
+    click(locale_get("print.stop"));
+    tick_count(2);
+    assert(pauses == 1 && stops == 1 && find_label(lv_screen_active(), "Stop - failed"));
+    observed.connected = false;
+    tick_count(1);
+    assert(find_label(lv_screen_active(), "Left --:--"));
+    assert(lv_obj_has_state(visible_button(locale_get("print.stop")), LV_STATE_DISABLED));
+    observed.connected = true;
+    observed.is_printing = false;
+    tick_count(1);
+    assert(!find_label(lv_screen_active(), "Stop - failed"));
+    assert(lv_obj_has_state(visible_button(locale_get("print.stop")), LV_STATE_DISABLED));
+    observed.is_printing = true;
     click(locale_get("menu.material"));
     assert(strcmp(screen_mgr_current_name(), screen_material.name) == 0);
     observed.time_left = 240;
@@ -661,15 +716,30 @@ int main(int argc, char **argv)
     observed.is_printing = false;
     card = DENEB_SD_CHANGED;
     card_token = 123;
+    compatible = false;
     click(LV_SYMBOL_REFRESH);
+    assert(!find_label(lv_screen_active(), locale_get("storage.use")));
+    assert(find_label(lv_screen_active(), locale_get("storage.reformat")));
+    compatible = true;
+    click(locale_get("admin.format"));
+    assert(warnings == 1 && !card_accepts);
+    click(locale_get("admin.format"));
+    assert(warnings == 2 && !card_accepts);
     assert(!card_accepts);
     lv_obj_t *use = visible_button(locale_get("storage.use"));
     lv_obj_update_layout(use);
-    assert(lv_obj_get_y2(use) < lv_obj_get_content_height(lv_obj_get_parent(use)));
+    lv_obj_t *row = lv_obj_get_parent(use);
+    lv_obj_t *format = visible_button(locale_get("admin.format"));
+    assert(lv_obj_get_y2(row) < lv_obj_get_content_height(lv_obj_get_parent(row)));
+    assert(lv_obj_get_y2(use) <= lv_obj_get_content_height(row));
+    assert(lv_obj_get_y2(format) <= lv_obj_get_content_height(row));
+    assert(lv_obj_get_x2(format) < lv_obj_get_x(use));
+    assert(lv_obj_get_width(lv_obj_get_child(format, 0)) <= lv_obj_get_width(format));
     card_token++;
     click(locale_get("storage.use"));
     assert(card_accepts == 1 && card == DENEB_SD_CHANGED);
     assert(find_label(lv_screen_active(), locale_get("storage.failed")));
+    assert(!find_label(lv_screen_active(), locale_get("admin.format")));
     assert(!find_label(lv_screen_active(), locale_get("storage.use")));
     click(LV_SYMBOL_REFRESH);
     click(locale_get("storage.use"));

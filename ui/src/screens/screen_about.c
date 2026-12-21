@@ -9,6 +9,8 @@
 #include "ui_theme.h"
 #include "lvgl.h"
 #include "printer_identity.h"
+#include "print_state_rules.h"
+#include <string.h>
 #ifdef DENEB_IMAGE_BOOT
 #include "image_platform.h"
 #endif
@@ -117,6 +119,22 @@ static lv_obj_t *about_create(void)
     lv_label_set_long_mode(id_lbl, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(id_lbl, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(id_lbl, &deneb_font_14, 0);
+
+    /* Only the same host UUID as the label. The fallback can be a MAC. */
+    if (deneb_print_is_cluster_guid(printer_id) &&
+        strcmp(printer_id, DENEB_PRINTER_DEFAULT_GUID)) {
+        /* A 36-byte UUID uses version 3 (29 modules). Leave four modules
+         * of white on each side at four pixels per module. */
+        lv_obj_t *frame = ui_create_transparent_box(id_card, 148, 148);
+        lv_obj_set_style_margin_left(frame, (278 - 148) / 2, 0);
+        lv_obj_set_style_bg_color(frame, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(frame, LV_OPA_COVER, 0);
+        lv_obj_t *qr = lv_qrcode_create(frame);
+        lv_qrcode_set_size(qr, 116);
+        lv_obj_center(qr);
+        if (lv_qrcode_update(qr, printer_id, strlen(printer_id)) != LV_RESULT_OK)
+            lv_obj_delete(frame);
+    }
 
     ui_create_divider(id_card, 278);
 
