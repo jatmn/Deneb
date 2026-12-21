@@ -145,6 +145,95 @@ async function checkConnectionFocus(page, settings) {
     await update(live, 'content');
 }
 
+// Turn on each Settings preference switch. The check answers each write and
+// sets the preference values Settings reads, so no write reaches the fixture.
+async function checkPreferences(page, strings, settings) {
+    const reads = url => new URL(url).pathname === '/api/v1/deneb/admin';
+    const writes = url => /^\/api\/v1\/deneb\/admin\/(touch-sound|reject-job-warnings)$/.test(new URL(url).pathname);
+    let installed;
+    let failRead = false;
+    let hold = null;
+    let write;
+    const sent = [];
+    const answerRead = async route => {
+        if (hold) {
+            const gate = hold;
+            hold = null;
+            gate.reached();
+            await gate.released;
+        }
+        if (failRead) {
+            failRead = false;
+            return route.fulfill({ status: 503, json: {} });
+        }
+        const response = await route.fetch();
+        return route.fulfill({ json: { ...await response.json(), ...installed } });
+    };
+    const answerWrite = route => {
+        const request = route.request();
+        sent.push(request.method() + ' ' + new URL(request.url()).pathname + ' ' + request.postData());
+        return route.fulfill({ json: write(request.postData() === 'on') });
+    };
+    await page.route(reads, answerRead);
+    await page.route(writes, answerWrite);
+    const result = id => page.locator('#' + id + '-result');
+    const shows = (id, text) => page.waitForFunction(([el, expected]) =>
+        globalThis.document.getElementById(el).textContent === expected, [id + '-result', text]);
+
+    for (const [id, route, field] of [['sound', 'touch-sound', 'touch_sound'],
+        ['policy', 'reject-job-warnings', 'reject_job_warnings']]) {
+        const open = async () => {
+            installed = { touch_sound: false, reject_job_warnings: false };
+            await page.locator('nav [data-page=status]').click();
+            await settings.click();
+            await page.locator('#' + id + '-card:visible #' + id + '-toggle[aria-pressed=false]:enabled').waitFor();
+            assert.equal(await result(id).textContent(), '');
+        };
+        const toggle = page.locator('#' + id + '-toggle');
+        const saved = value => ({ saved: true, [field]: value });
+
+        // The read-back matches the request.
+        await open();
+        write = value => { installed[field] = value; return saved(value); };
+        await toggle.click();
+        await shows(id, strings['web.ssh.saved']);
+        assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+
+        // The printer or another browser turns it off again before the read-back.
+        await open();
+        const gate = {};
+        gate.arrived = new Promise(resolve => { gate.reached = resolve; });
+        gate.released = new Promise(resolve => { gate.release = resolve; });
+        hold = gate;
+        write = saved;
+        // Bound the wait: a save without a read-back must fail, not hang.
+        // Await both together so either failure reaches the runner's cleanup.
+        const readBack = page.waitForRequest(request => reads(request.url()), { timeout: 5000 })
+            .catch(() => { throw new Error(id + ' sent no read-back after the write'); });
+        await Promise.all([readBack, toggle.click()]);
+        await gate.arrived;
+        assert.equal(await result(id).textContent(), strings['web.files.busy'], 'Saved before the read-back');
+        gate.release();
+        await shows(id, strings['web.settings.changed']);
+        assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+
+        // The read-back fails. Retry shows the current value and no result.
+        await open();
+        write = value => { installed[field] = value; failRead = true; return saved(value); };
+        await toggle.click();
+        await page.locator('#' + id + '-card').waitFor({ state: 'hidden' });
+        installed[field] = false;
+        await page.getByRole('button', { name: strings['web.settings.retry'], exact: true }).click();
+        await page.locator('#' + id + '-card:visible #' + id + '-toggle[aria-pressed=false]:enabled').waitFor();
+        assert.equal(await result(id).textContent(), '');
+        assert.deepEqual(sent.splice(0), Array(3).fill('PUT /api/v1/deneb/admin/' + route + ' on'));
+    }
+    await page.unroute(reads, answerRead);
+    await page.unroute(writes, answerWrite);
+    await page.locator('nav [data-page=status]').click();
+    await page.locator('nav [data-page=status][aria-current=page]').waitFor();
+}
+
 async function checkPage(page, origin, wide) {
     const errors = [];
     page.setDefaultTimeout(5000);
@@ -203,6 +292,7 @@ async function checkPage(page, origin, wide) {
         ]);
         assert.deepEqual(errors, []);
     }
+    await checkPreferences(page, require('../www/locales/en.json'), settings);
     await checkConnectionFocus(page, settings);
     assert.deepEqual(errors, []);
 }

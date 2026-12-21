@@ -277,6 +277,7 @@
   "web.jobs.time_elapsed": "Verstreken",
   "web.jobs.time_total": "Totaal",
   "web.settings.retry": "Instellingen niet beschikbaar. Opnieuw proberen",
+  "web.settings.changed": "Opgeslagen, daarna gewijzigd op de printer of in een andere browser. De schakelaar toont de huidige instelling.",
   "web.upload.free": "Vrije printopslag op de microSD-kaart:",
   "web.upload.free_unknown": "Vrije printopslag onbekend. De printer controleert bij ontvangst van het bestand.",
   "web.upload.too_large": "Dit G-code-bestand is groter dan de vrije printopslag. Er is niets verzonden.",
