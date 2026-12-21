@@ -663,6 +663,10 @@ async function checkRecovery(app) {
     assert.equal(await away(idle, run), '', 'a live change seen on another page ends it');
     assert.equal(await away(stale, {...run, filename: 'next.gcode'}), '', 'a different file is a different print');
     assert.equal(await away(stale, {...run, job_run: '8'}), '', 'a reprint of the same file is a different run');
+    const unnamed = {...run};
+    delete unnamed.job_run;
+    assert.equal(await away(stale, unnamed), app.i18n.t('web.control.resume_unknown'),
+        'a frame too full for the run ID proves nothing');
     ui.updateStatus(running);
     let expire;
     context.setTimeout = (fn, ms) => { assert.equal(ms, 10000); expire = fn; return 42; };

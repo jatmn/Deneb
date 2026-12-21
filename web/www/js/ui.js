@@ -549,11 +549,12 @@ Deneb.ui = {
 
     // Settled Pause or Resume feedback belongs to the print state it was sent
     // from. Live status for another state, file or run ends it on any page.
+    // A full status frame can omit the run ID, which then proves nothing.
     dropPrintCommand: function(data) {
         var command = Deneb.printCommand;
         if (command && !command.pending && this.hasTelemetry(data) &&
             (data.status !== command.state || data.filename !== command.filename ||
-            data.job_run !== command.run))
+            (data.job_run && command.run && data.job_run !== command.run)))
             Deneb.printCommand = null;
         return Deneb.printCommand;
     },
