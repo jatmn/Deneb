@@ -467,10 +467,10 @@ int main(void)
     write_file("eth.txt", "ntp=ntp.example\n");
     fail_ntp_restart = true;
     start(import_wifi_cb);
-    finish("WiFi saved but time sync did not restart. Reboot or fix NTP over SSH.");
+    finish("WiFi saved but time sync did not restart. Reboot when idle or fix NTP over SSH.");
     assert(locale_set("en") == 0);
     start(import_eth_cb);
-    finish("Ethernet saved but time sync did not restart. Reboot or fix NTP over SSH.");
+    finish("Ethernet saved but time sync did not restart. Reboot when idle or fix NTP over SSH.");
     fail_ntp_restart = false;
 
     wifi_switch = (lv_obj_t *)&switch_token;
