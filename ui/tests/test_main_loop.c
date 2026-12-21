@@ -138,7 +138,10 @@ const screen_ops_t screen_status = {.name = "status.title"};
 static printer_state_t panel;
 static int chimes;
 const printer_state_t *backend_get_state(void) { return &panel; }
-int backend_print_start_allowed(void) { return panel.connected && !panel.has_error; }
+int backend_print_start_allowed(void)
+{
+    return panel.connected && !panel.has_error && !panel.is_printing;
+}
 void touch_sound_submit(touch_sound_t sound)
 {
     assert(sound == SOUND_STARTUP && !startup_sound);
@@ -230,6 +233,7 @@ void backend_poll(void)
         }
         now_ms += 50;
         panel.connected = true;
+        panel.is_printing = b == 'b';
         panel.print_interrupted = b == 'i';
         notice_waiting = panel.print_interrupted;
         conflict_waiting = b == 'c';
@@ -254,7 +258,7 @@ int print_conflict_has_pending(void)
         return 0;
     }
     if (test_zmq_fd >= 0) {
-        assert(now_ms - start_ms == 50);
+        assert(now_ms - start_ms == 50 * (status_polls - 1)); /* 50 ms per report */
         return conflict_waiting;
     }
     assert(now_ms - start_ms == first_poll_cost_ms + 1000);
@@ -366,17 +370,21 @@ int main(void)
     assert(status_polls == 2 && sleeps == 0);
 
     /* First connected report 50 ms after the initial prompt check.
-     * Interrupted print, pending conflict, then a normal report. */
+     * Interrupted print, pending conflict, a busy report followed by an
+     * idle one 50 ms later, then a normal report. Each byte is its own
+     * poll, so the startup check sees busy before idle and stays silent. */
     test_touch_fd = pfd[1]; /* Idle while the status pipe is readable. */
-    const char *reports[] = {"iz", "cz", "rz"};
-    for (int i = 0; i < 3; ++i) {
+    const char *reports[] = {"iz", "cz", "brz", "rz"};
+    for (int i = 0; i < 4; ++i) {
         reset_fixture(6000, 1000, LV_NO_TIMER_READY, 0);
         panel.connected = false;
         startup_sound = true;
         chimes = 0;
-        assert(write(pfd[1], reports[i], 2) == 2);
+        size_t size = strlen(reports[i]);
+        assert(write(pfd[1], reports[i], size) == (ssize_t)size);
         run_main_loop();
-        assert(!startup_sound && chimes == (i == 2));
+        assert(!startup_sound && chimes == (i == 3) && status_polls == size + 1);
+        assert(!panel.is_printing && backend_print_start_allowed());
         assert(notice_prompts == (i == 0) && conflict_prompts == (i == 1));
     }
     test_zmq_fd = -1;

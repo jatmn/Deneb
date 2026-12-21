@@ -454,6 +454,15 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         target_link_libraries(deneb-touch-sound-tests PRIVATE pthread)
         add_test(NAME deneb-touch-sound-tests COMMAND deneb-touch-sound-tests)
         set_tests_properties(deneb-touch-sound-tests PROPERTIES TIMEOUT 5)
+
+        # Real touch driver and evdev reader; a pipe replaces the input device.
+        add_executable(deneb-touch-dispatch-tests tests/test_touch_dispatch.c src/drivers/touch_driver.c)
+        target_include_directories(deneb-touch-dispatch-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+        target_compile_definitions(deneb-touch-dispatch-tests PRIVATE DENEB_TOUCH_SOUND)
+        target_link_libraries(deneb-touch-dispatch-tests PRIVATE deneb-lvgl m pthread)
+        target_link_options(deneb-touch-dispatch-tests PRIVATE -Wl,--wrap=open -Wl,--wrap=open64)
+        add_test(NAME deneb-touch-dispatch-tests COMMAND deneb-touch-dispatch-tests)
+        set_tests_properties(deneb-touch-dispatch-tests PROPERTIES TIMEOUT 5)
     endif()
     add_executable(deneb-material-browser-tests
         src/settings_store.c
