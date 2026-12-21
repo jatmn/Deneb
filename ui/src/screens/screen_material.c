@@ -11,10 +11,13 @@
 #include "gcode_command.h"
 #include "command_format.h"
 #include "material_workflow.h"
+#include "print_profile.h"
 #include "print_state_rules.h"
 #include "ui_theme.h"
 #include "preview_menu.h"
 #include "lvgl.h"
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -45,6 +48,57 @@ static int workflow_move_unconfirmed = 0;
 static int workflow_stop_unconfirmed = 0;
 
 extern const screen_ops_t screen_material_workflow;
+
+/* Only the display thread owns the page. A single detached UCI reader
+ * publishes a number, never a widget or a command. */
+static atomic_int profile_result;
+static enum { PROFILE_DONE, PROFILE_START, PROFILE_WAIT } profile_state;
+static uint32_t profile_started;
+
+static void *read_material_temperature(void *unused)
+{
+    (void)unused;
+    deneb_material_guid_t guid;
+    deneb_print_profile_read_loaded_material_guid(guid, sizeof(guid));
+    const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(guid);
+    atomic_store(&profile_result, choice ? choice->print_temp_c : 0);
+    return NULL;
+}
+
+static void poll_material_temperature(void)
+{
+    if (profile_state == PROFILE_DONE)
+        return;
+    /* Leave the original manual default available if UCI stalls. */
+    if (lv_tick_get() - profile_started >= 1500) {
+        profile_state = PROFILE_DONE;
+        return;
+    }
+
+    int target = atomic_load(&profile_result);
+    if (target < 0)
+        return;
+    if (profile_state == PROFILE_START) {
+        /* A previous page's read may have just finished. Always read the
+         * selection again for this page instead of reusing its result. */
+        pthread_t worker;
+        atomic_store(&profile_result, -1);
+        if (pthread_create(&worker, NULL, read_material_temperature, NULL)) {
+            atomic_store(&profile_result, 0);
+            profile_state = PROFILE_DONE;
+            return;
+        }
+        pthread_detach(worker);
+        profile_state = PROFILE_WAIT;
+        return;
+    }
+
+    profile_state = PROFILE_DONE;
+    if (target >= DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C && target <= DENEB_GCODE_MAX_NOZZLE_TEMP_C) {
+        deneb_material_workflow_edit_target(&workflow_state, target);
+        lv_slider_set_value(workflow_slider, target, LV_ANIM_OFF);
+    }
+}
 
 static int material_backend_ready(void)
 {
@@ -212,9 +266,9 @@ static void workflow_update(void)
     }
 
     if (workflow_target_label) {
-        char target_text[16];
-        snprintf(target_text, sizeof(target_text), "%d\u00b0C",
-                 workflow_state.target_temp_c);
+        char target_text[16] = "---";
+        if (profile_state == PROFILE_DONE)
+            snprintf(target_text, sizeof(target_text), "%d\u00b0C", workflow_state.target_temp_c);
         set_label_if_changed(workflow_target_label, target_text);
     }
 
@@ -222,7 +276,7 @@ static void workflow_update(void)
         set_label_if_changed(workflow_status_label,
             locale_get(workflow_message(s, backend_ready, allowed, ready)));
 
-    set_btn_enabled(workflow_set_btn, allowed);
+    set_btn_enabled(workflow_set_btn, allowed && profile_state == PROFILE_DONE);
     set_btn_enabled(workflow_slider, allowed);
     set_btn_enabled(workflow_load_btn, ready);
     set_btn_enabled(workflow_unload_btn, ready);
@@ -234,11 +288,14 @@ static void workflow_update(void)
 static void workflow_timer_cb(lv_timer_t *timer)
 {
     (void)timer;
+    poll_material_temperature();
     workflow_update();
 }
 
 static void workflow_slider_cb(lv_event_t *e)
 {
+    /* A manual edit takes precedence even if the lookup is still pending. */
+    profile_state = PROFILE_DONE;
     deneb_material_workflow_edit_target(&workflow_state,
                                         lv_slider_get_value(lv_event_get_target(e)));
     workflow_update();
@@ -248,7 +305,7 @@ static void workflow_set_temp_cb(lv_event_t *e)
 {
     (void)e;
 
-    if (material_controls_allowed(backend_get_state())) {
+    if (profile_state == PROFILE_DONE && material_controls_allowed(backend_get_state())) {
         int target = workflow_state.target_temp_c;
         int rc = material_request("set", target, backend_new_manual_request());
         if (!rc)
@@ -441,8 +498,7 @@ static lv_obj_t *material_workflow_build(bool step)
     lv_obj_set_style_text_font(sep_lbl, &deneb_font_12, 0);
 
     workflow_target_label = lv_label_create(nums);
-    lv_label_set_text_fmt(workflow_target_label, "%d\u00b0C",
-                          workflow_state.target_temp_c);
+    lv_label_set_text(workflow_target_label, "---");
     lv_obj_set_style_text_color(workflow_target_label, lv_color_hex(UI_COLOR_GOLD), 0);
     lv_obj_set_style_text_font(workflow_target_label, &deneb_font_14, 0);
 
@@ -491,6 +547,11 @@ static lv_obj_t *material_workflow_build(bool step)
                                       workflow_stop_cb, NULL, NULL);
 
     workflow_timer = lv_timer_create(workflow_timer_cb, 500, NULL);
+    if (workflow_timer) {
+        profile_started = lv_tick_get();
+        profile_state = PROFILE_START;
+        poll_material_temperature();
+    }
     workflow_update();
 
     return workflow_screen;
@@ -512,6 +573,7 @@ static void material_workflow_destroy(void)
         workflow_timer = NULL;
     }
 
+    profile_state = PROFILE_DONE;
     workflow_screen = NULL;
     workflow_status_label = NULL;
     workflow_temp_label = NULL;

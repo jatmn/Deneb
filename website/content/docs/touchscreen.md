@@ -132,6 +132,13 @@ or the modal buttons to step through the filtered gallery.
 
 ## Interactive development screens
 
+**Load / Change Material** and **Move Material** suggest the nozzle
+temperature for the built-in profile selected in **Set Material**.
+While the screen reads the selection, the target shows `---`.
+Imported or unknown profiles and unavailable settings start at 210 °C.
+Check the value against your filament. Moving the slider overrides
+the suggestion, even during the lookup. Only **Set** starts heating.
+
 Open **Material → Load / Change Material**, choose the nozzle temperature
 and tap **Set**. The displayed temperature can already match the target
 while **Load** and **Unload** are still disabled. **Waiting for status**
