@@ -231,6 +231,18 @@ build, audits and settings rehearsal without uploading the filesystem or
 generating the RAM image inventory. This profile permits a host toolchain
 cache and requires a fresh target build.
 
+Add `--release-check` to `--installed-rootfs` or `--installed-layout` to
+include **Check for update** in touchscreen and HTTPS Web Settings. It is
+off by default. All RAM profiles reject the flag. Check `release_check=1`
+in `build-metadata.txt` for an opted-in build.
+
+Each press requests `https://deneb3d.dev/firmware/stable.txt` once. The
+connector verifies the site's certificate and hostname. A reply of
+`none` means the site lists no stable version. A numbered build can
+compare versions. A test build can display a stable version but cannot
+order it against its own commit. The check sends no printer identity or
+credentials and never fetches or installs firmware.
+
 The build checks the raw kernel and compiled printer device tree separately
 in the work directory. The installed layout requires Ethernet and the
 switch, plus a fixed controller reset output on GPIO 17 that starts low
@@ -396,16 +408,27 @@ Neither result proves a clean wipe, a successful boot or
 
 ## Settings during an in-place update
 
+Deneb keeps the empty, private file at `/etc/deneb/plate-occupied` when a
+print may remain on the build plate. The host backup test checks both an
+occupied and a cleared plate. After a restart the installed service reads
+the marker before opening motion control or serving commands. If it cannot
+restore the plate state, it exits.
+
 OpenWrt's normal settings backup includes UCI configuration, Dropbear
 keys and the system password file. The [Deneb settings list](files/lib/upgrade/keep.d/deneb)
 adds the setup marker, card receipt, Web sign-in settings, TLS identity,
-Web visibility link and enabled SSH startup links. Keep these archives
-private. Card files remain on the card. The controller receipt and its
-staging file stay out of the settings list. The updated system must
-verify the controller again before normal service startup.
+Web visibility link and enabled SSH startup links. It also keeps the
+saved preferences at `/etc/deneb/touch-sound`, `/etc/deneb/startup-sound` and
+`/etc/deneb/reject-job-warnings` when present and excludes their temporary
+files. A fresh install or factory reset starts silent and defaults to
+**Warn** for unreviewed G-code.
+Keep these archives private. Card files remain on the card. The controller
+receipt and its staging file stay out of the settings list. The updated
+system must verify the controller again before normal service startup.
 
 The [host rehearsal](../tools/check-image-update-selftest.sh) restores
-synthetic settings with SSH both on and off. It uses the current Web
+synthetic settings with SSH, touch sounds and the startup melody on and off and with
+both G-code warning choices. It uses the current Web
 switch code to read and change both saved visibility states. A release
 that moves either Web directory must migrate the saved links.
 
@@ -453,6 +476,29 @@ with a Deneb program that names `/sbin/sysupgrade`. Every image shows **Installa
 until recovery is proven.** See the
 [install flow record](../docs/evidence/IMAGE_INSTALL_FLOW_2026-12-14.md).
 
+### Release recovery in the host recorder
+
+Only the `deneb-image-install-recovery-tests` host target defines
+`DENEB_IMAGE_INSTALL_RECOVERY`. It uses a simulated USB stick, a signature
+fixture and an argument recorder in place of `sysupgrade`. The build
+refuses this option in image and RAM preview profiles or without an
+explicit executor override.
+
+The same private copy must pass signature, board, flash layout and
+controller checks. Both OS versions must be releases. A signed `0.0.0`
+image is still refused. The installer checks the installed version again
+at confirmation and when handing off the copy.
+
+| Confirmation | What the recorder receives |
+| --- | --- |
+| **Reinstall** the same release | The checked payload with no flags, keeping settings as for a newer release. |
+| **Erase & revert** to an older release | `-n` and the checked payload, discarding settings and passwords. OpenWrt's image checks still apply. |
+
+The red downgrade warning names both versions and warns that older
+firmware may lack security fixes. Neither action programs the controller
+or formats the card. These are **HOST** checks only. Every image still
+refuses reinstall and downgrade and has no install executor.
+
 ## Factory reset
 
 Reset is disabled in every image. The touchscreen prompt and the
@@ -466,9 +512,16 @@ they check that a controller-defaults command exists, that the flash
 overlay is mounted on `/`, and that the image's password, visible Web root
 and missing setup marker will apply after the restart. Restoring the
 controller's stored settings has no established safe command, so this
-check always fails and the prompt never offers Confirm. After Confirm the
-steps keep the exclusive maintenance lock, so no job or upload can start
-before the restart. They switch SSH off and clear only Deneb's card items
+check always fails and the prompt never offers Confirm.
+
+In the host tests, after Confirm and the final checks, the touchscreen
+marks its exclusive maintenance lock in `/tmp` before switching SSH off.
+If it cannot mark the lock, no step runs. The mark blocks new prints and
+uploads even if the touchscreen process dies and starts again. A printer
+restart clears the mark. It cannot undo a partial reset, which requires
+service.
+
+After switching SSH off, the steps clear only Deneb's card items
 (`deneb-uploads`, upload receipts, print history, `deneb-materials`,
 `deneb-logs`), keeping other card files. They then clear the writable
 overlay through the filesystem. They never write a flash device. Enabling
@@ -477,17 +530,34 @@ the [host checks and open items](../docs/evidence/IMAGE_FACTORY_RESET_2026-12-14
 
 ## Reformatting the microSD card
 
-Formatting is unavailable in every image. The installed image offers
+Formatting is disabled in the image recipes. The installed image offers
 **Reformat microSD** under **Settings → Access and storage** on the
 touchscreen and on the **Settings** page of the Web UI over HTTPS. Both
 show a red warning that the whole card is erased: print files, print
 history, the material catalog, logs and the owner's other files. Both
-report that formatting is not available in this build, because no image
-has a block-device backend that writes the partition table and creates
-the filesystems.
+report that formatting is unavailable in the standard builds.
 
-The operation has one owner, [`sd_card.c`](../common/print/sd_card.c). It
-offers a single-use confirmation bound to the card it found, and formats
+The experimental Linux executor requires a full cross-built administration
+profile with `DENEB_SD_EXT4` and OpenWrt's `/usr/sbin/mke2fs`. It runs in
+the requesting worker. It pins the SD disk, checks the kernel disk sequence
+and sector size, refuses busy mounts and writes a DOS partition table
+marked unfinished until both ext4 filesystems have been created. This
+prepares a new filesystem layout. It does not securely erase old data.
+An interrupted format needs a fresh confirmation. The executor has been
+tested on a virtual SD card only.
+
+Only the experimental installed touchscreen build also checks for a first
+blank card at startup or when setup or Print opens. With no saved identity
+and no partitions, one worker checks the entire disk for zero bytes under
+the exclusive maintenance lock and an exclusive disk claim. It keeps that
+claim through the partition write and rechecks the disk sequence, CID,
+size, mount target and missing receipt first. The scan budgets 4 MiB/s
+plus 30 seconds, capped at two hours. It runs once per insertion in
+this UI session. A read failure, timeout,
+any content or any saved identity prevents automatic setup.
+
+[`sd_card.c`](../common/print/sd_card.c) also owns explicit reformatting. It
+offers a single-use confirmation bound to the card it found, and reformats
 only with that confirmation while the caller holds the exclusive
 maintenance lock. The lock keeps print admission, uploads and other card
 work out until the card has Deneb's layout (a 1 GiB log partition and a
@@ -1183,8 +1253,9 @@ bash image/build-archives-selftest.sh
 
 ## Image version
 
-One build input sets the version of an image. A release build runs from a
-clean checkout:
+One build input sets the version of an image. To rehearse a numbered
+build, use a clean checkout with the matching local Git tag. For example,
+if `v1.2.3` points to the commit being built, run
 
 ```sh
 DENEB_RELEASE_VERSION=1.2.3 bash image/build.sh
@@ -1193,10 +1264,13 @@ DENEB_RELEASE_VERSION=1.2.3 bash image/build.sh
 The value must be `MAJOR.MINOR.PATCH`: three numbers of one to six digits,
 without leading zeros, and not `0.0.0`. Signed update metadata and the
 touchscreen's version rule use the same grammar. The build stops before it
-fetches anything when the value is invalid or the checkout has changes.
+fetches anything when the value is invalid, the image sources have
+changes, or `refs/tags/vMAJOR.MINOR.PATCH` is missing or points elsewhere.
+Both lightweight and annotated tags work. The check compares commits
+and does not authenticate the tag or sign the image.
 Without the variable, or with it empty, the build is a test build named
 `0.0.0-test+` and the first 12 digits of the commit, with `.dirty` added
-for a checkout with changes. That name is not a release version. The
+for a checkout with changes. This holds even on a tagged commit. The
 touchscreen and the release check cannot order it, so it never compares
 as newer than a release. [`version.sh`](version.sh) owns these rules.
 
@@ -1230,9 +1304,22 @@ gives the time of the pinned OpenWrt commit. The record holds no time,
 host or path of the build, so the same inputs give the same bytes. The
 inventory accepts only the exact record for the revisions it checks.
 
-No workflow sets the variable, and nothing here tags, signs or publishes
-a release. The release process of roadmap Phase 4 item 9 will set it. See
-the [host checks](../docs/evidence/VERSION_IDENTITY_2026-12-14.md).
+For a numbered build, `build-metadata.txt` also records `deneb_release_tag`.
+The [inventory](inventory.sh) checks the tag again against the build
+commit, even when run from a later checkout. Its `build.json` records
+`release_tag` (null for test versions). The `release` flag in
+`build-info.json` describes the version format only. No workflow sets
+the input, and every inventory stays on the development channel with
+installation and rollback blocked.
+
+The `recovery` record identifies the stock archive and its embedded
+`omega2.bin`. The inventory requires the USB classifier and the offline
+recovery checker at that commit to agree on both SHA-256 values.
+Check a separately obtained [official archive](https://deneb3d.dev/docs/quick-start/#official-ultimaker-firmware)
+offline with `bash tools/check-stock-recovery.sh STOCK.img` from the
+matching revision. A match verifies files only. Recovery remains unproven.
+See the [version checks](../docs/evidence/VERSION_IDENTITY_2026-12-14.md)
+and [inventory self-test](inventory-selftest.sh).
 
 ## Full and incremental builds
 
@@ -1256,11 +1343,12 @@ writes it, so every incremental build is one step away from a full build.
 `built` for a full build, `build-cache` for an incremental one, or
 `work-dir` for a work directory that was built in before).
 
-In `.github/workflows/image.yml`, pull requests get incremental builds from
-the tree that the newest full build on `main` saved. A push to `main` gets a
-full build and saves its tree. A manual run is a full build unless it asks
-for an incremental one. With the caches off it builds everything from the
-pin (owner decision, 2026-12-11).
+In `.github/workflows/image.yml`, pull requests targeting `main` get
+incremental builds from the tree that the newest full build on `main` saved
+(stacked PRs targeting other branches wait until retargeted to `main`). A push
+to `main` gets a full build and saves its tree. A manual run is a full build
+unless it asks for an incremental one. With the caches off it builds everything
+from the pin (owner decision, 2026-12-11).
 
 A pull request that changes `openwrt-pin.sh`, a patch or any input
 to the panel driver cannot use the tree of `main`. Its first build builds the kernel

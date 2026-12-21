@@ -109,8 +109,11 @@ as a safety or release blocker does.
    The USB review shows the preview from a G-code header or a UFP archive,
    or a No preview frame. For a G-code file whose material or nozzle differs,
    Start opens the same comparison page with Cancel and Continue Anyway
-   ([evidence](evidence/PRINT_PREPARATION_2026-12-14.md)). A UFP file still
-   cannot start a local print. This is **SOURCE + HOST** evidence. The
+   ([evidence](evidence/PRINT_PREPARATION_2026-12-14.md)). On the installed
+   build, Save G-code copies a USB G-code file or extracts a UFP model
+   to the approved card and opens the saved job for review. Starting
+   remains a separate action. RAM provides a read-only preview for both
+   formats. This is **SOURCE + HOST** evidence. The
    comparison still needs repetition on the image with real slicer files.
 
 3. Material browser depth
@@ -150,9 +153,9 @@ navigation or safety-related actions.
    check for a newer release by itself; it gets a "Check for update" button
    that looks only when pressed (owner decision, 2026-12-10;
    [roadmap Phase 6, Part A](PLATFORM_MODERNIZATION_ROADMAP.md#part-a---parity-with-ultimaker-firmware),
-   item 3). It is built with host tests, but no image includes it until the
-   owner names the release source and how its answer is trusted
-   ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)).
+   item 3). The [installed developer build](../image/README.md#installed-service-filesystem)
+   can opt in with `--release-check`. The manual stable version lookup
+   has host tests and stays off by default.
 
 2. Network configuration
 
@@ -192,12 +195,13 @@ navigation or safety-related actions.
    Deneb uses the native `deneb-api digital-factory` command bridge for
    status/connect/disconnect and packages `deneb-dfsvc` as the long-running
    native connector service. The current native Digital Factory screen exposes a
-   `Connect` action that starts the service and requests pairing, plus a guarded
-   two-tap `Disconnect` action when the status says a disconnectable cloud state
-   is active. Pairing, reconnect, disconnect, rename, representative remote
-   printing, and print actions have bounded target evidence for their named
-   packages. Broader client and soak coverage remains open; current blockers
-   are maintained in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+   `Connect` action that starts the service and requests pairing. For an active
+   connection or saved binding, `Disconnect` opens a warning. The upper button
+   confirms and the original tap position cancels. A changed report or busy
+   bridge disables confirmation. Pairing, reconnect, disconnect, rename,
+   representative remote printing, and print actions have bounded target
+   evidence for their named packages. Broader client and soak coverage remains
+   open. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for current blockers.
 
 7. Print-state controls
 

@@ -162,7 +162,6 @@ static void apply_badge_state(deneb_print_display_state_t state)
 
 #ifndef DENEB_STATUS_ONLY
 extern const screen_ops_t screen_error;
-void error_screen_show(const char *, const char *, const char *);
 
 static bool saw_status, lost_status, last_active, show_recovery;
 static uint32_t restored_at;
@@ -226,19 +225,6 @@ static void warning_cb(lv_event_t *e)
         screen_mgr_push(&screen_job_warning);
 }
 
-static const char *fault_help(const printer_state_t *s)
-{
-    if (!strcmp(s->error_category, "thermal"))
-        return "error.thermal";
-    if (!strcmp(s->error_category, "motion"))
-        return "error.motion";
-    if (!strcmp(s->error_category, "serial"))
-        return "error.serial";
-    if (!strcmp(s->error_category, "storage"))
-        return "error.storage";
-    return "error.other";
-}
-
 static void fault_details_cb(lv_event_t *e)
 {
     (void)e;
@@ -246,8 +232,6 @@ static void fault_details_cb(lv_event_t *e)
     if (!s->connected || !s->has_error || screen_mgr_depth() >= SCREEN_STACK_MAX)
         return;
     screen_mgr_push(&screen_error);
-    error_screen_show(s->error_key[0] ? s->error_key : locale_get("status.error"),
-                      s->error_detail, locale_get(fault_help(s)));
 }
 
 static void update_status(void);

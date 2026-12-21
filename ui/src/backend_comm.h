@@ -59,6 +59,10 @@ uint32_t backend_status_expiry_wait_ms(uint32_t now_ms);
  * Safe to call from any screen at any time.
  */
 const printer_state_t *backend_get_state(void);
+#ifdef BACKEND_COMM_STUB
+/* A NULL sample restores the state from before the capture. */
+void backend_example_state(const printer_state_t *sample);
+#endif
 deneb_print_backend_t backend_get_print_backend(void);
 const char *backend_get_print_backend_name(void);
 const char *backend_get_print_backend_status_url(void);

@@ -75,15 +75,31 @@ uint32_t backend_status_expiry_wait_ms(uint32_t now_ms)
     return DENEB_STATUS_STALE_MS;
 }
 const printer_state_t *backend_get_state(void) { return &state; }
+void backend_example_state(const printer_state_t *sample)
+{
+    static bool showing;
+    static printer_state_t saved;
+    if (sample) {
+        if (!showing)
+            saved = state;
+        state = *sample;
+    } else if (showing) {
+        state = saved;
+    }
+    showing = sample != NULL;
+}
 deneb_print_context_flags_t backend_get_print_display_context(
     char *display_name, size_t display_name_sz)
 {
     deneb_pending_job_file_display_value(state.filename, display_name, display_name_sz);
-    return (deneb_print_context_flags_t){0};
+    return (deneb_print_context_flags_t){
+        .has_active_context = state.native_active,
+        .has_stoppable_context = state.native_stop_allowed,
+    };
 }
-int backend_has_active_print_context(void) { return 0; }
-int backend_has_stoppable_print_context(void) { return 0; }
-int backend_has_abort_print_context(void) { return 0; }
+int backend_has_active_print_context(void) { return state.native_active; }
+int backend_has_stoppable_print_context(void) { return state.native_stop_allowed; }
+int backend_has_abort_print_context(void) { return deneb_print_req_is_abort(state.current_req); }
 deneb_print_backend_t backend_get_print_backend(void) { return backend_route.backend; }
 const char *backend_get_print_backend_name(void) { return deneb_print_backend_name(backend_route.backend); }
 const char *backend_get_print_backend_status_url(void) { return backend_route.status_url; }
@@ -91,9 +107,7 @@ const char *backend_get_print_backend_command_url(void) { return backend_route.c
 int backend_is_ready(void) { return state.connected && !state.has_error; }
 int backend_print_start_allowed(void)
 {
-    return !deneb_status_state_manual_busy(&state) &&
-        deneb_print_start_allowed(state.connected, state.has_error,
-                                     state.is_paused, state.is_printing);
+    return deneb_status_state_print_start_allowed(&state);
 }
 int backend_manual_action_allowed(void)
 {
@@ -141,6 +155,7 @@ void backend_deinit(void) { /* no-op */ }
 
 #else /* ========== REAL ZMQ IMPLEMENTATION ========== */
 
+#include "ui_watch.h"
 #include <zmq.h>
 #include <errno.h>
 
@@ -536,9 +551,7 @@ int backend_is_ready(void)
 
 int backend_print_start_allowed(void)
 {
-    return !deneb_status_state_manual_busy(&state) &&
-        deneb_print_start_allowed(state.connected, state.has_error,
-                                     state.is_paused, state.is_printing);
+    return deneb_status_state_print_start_allowed(&state);
 }
 
 int backend_manual_action_allowed(void)
@@ -615,7 +628,11 @@ static int send_formatted_rpc(const char *msg, int len, size_t msg_size)
         return -1;
     }
 
-    return send_rpc(msg, (size_t)len);
+    static ui_watch_t warning;
+    uint32_t start = monotonic_ms();
+    int result = send_rpc(msg, (size_t)len);
+    ui_watch_elapsed(&warning, "command", start, monotonic_ms());
+    return result;
 }
 
 int backend_send_gcode(const char *gcode)
@@ -665,10 +682,13 @@ static int pending_dispatch_start_allowed(void *ctx)
     return backend_print_start_allowed();
 }
 
-static int pending_dispatch_abort(void *ctx)
+static int pending_confirm_idle(void *ctx)
 {
     (void)ctx;
-    return backend_abort_print();
+    /* Only discard the displayed record. A lost read-only reply is safe
+     * to retry, so let the dispatcher release the cancellation claim. */
+    int rc = backend_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}");
+    return rc == DENEB_COMMAND_UNCONFIRMED ? -1 : rc;
 }
 
 static int pending_dispatch_job(void *ctx,
@@ -688,7 +708,7 @@ int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,
     deneb_pending_job_dispatch_ops_t ops = {
         NULL,
         pending_dispatch_start_allowed,
-        pending_dispatch_abort,
+        pending_confirm_idle,
         pending_dispatch_job
     };
 
