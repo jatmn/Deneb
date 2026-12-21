@@ -31,6 +31,11 @@ static void load_usb_page(unsigned long long drive, unsigned offset, bool deferr
 #include "print_utf8.h"
 #ifdef DENEB_IMAGE_STORAGE
 #include "storage_prompt.h"
+#if !defined(DENEB_STATUS_ONLY) && !defined(DENEB_RAM_PREVIEW)
+#define PRINT_SAVED_JOBS
+#include "print_import.h"
+#include <sys/file.h>
+#endif
 #endif
 #include "ui_theme.h"
 #include "lvgl.h"
@@ -55,16 +60,31 @@ static lv_obj_t *time_left_label = NULL;
 #define MAX_FILENAME 64
 #define MAX_FILE_PATH 128
 
-static char selected_path[MAX_FILE_PATH];
-static char selected_name[MAX_FILENAME];
+#ifdef PRINT_SAVED_JOBS
+static bool saved_jobs;
+/* Published uploads can have longer names than USB entries. */
+#define ENTRY_NAME sizeof(((deneb_print_job_upload_storage_plan_t *)0)->filename)
+#define ENTRY_PATH (sizeof(DENEB_SAVED_JOB_PREFIX) - 1 + ENTRY_NAME)
+#else
+#define ENTRY_NAME MAX_FILENAME
+#define ENTRY_PATH MAX_FILE_PATH
+#endif
+static char selected_path[ENTRY_PATH];
+static char selected_name[ENTRY_NAME];
+/* Relative to the USB root, with a trailing slash unless at the root. */
+static char folder[MAX_FILE_PATH];
 static lv_obj_t *file_buttons[MAX_FILES];
 static int selected_idx = -1;
 
 extern const screen_ops_t screen_material;
 
 typedef struct {
-    char name[MAX_FILENAME];
-    char path[MAX_FILE_PATH];
+    char name[ENTRY_NAME];
+    char path[ENTRY_PATH];
+#ifdef PRINT_SAVED_JOBS
+    struct stat identity;
+#endif
+    bool directory;
 } print_file_entry_t;
 
 static print_file_entry_t *file_entries = NULL;
@@ -72,6 +92,7 @@ static int file_count = 0;
 static unsigned file_offset;
 static bool more_files;
 static void draw_file_list(const char *notice);
+static void load_file_page(unsigned offset, bool refresh);
 
 #ifndef DENEB_RAM_PREVIEW
 static atomic_bool cancel_device;
@@ -172,20 +193,11 @@ static bool valid_filename_encoding(const char *name, size_t remaining)
     return true;
 }
 
-static int scan_print_files(const char *path, print_file_entry_t *entries,
-                            unsigned long long expected_drive, unsigned skip, struct scan_info *info)
+static int scan_entries(int fd, const char *path, bool folders, bool saved,
+                        print_file_entry_t *entries, unsigned skip, struct scan_info *info)
 {
-    *info = (struct scan_info){0};
     int count = 0;
-    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0)
-        return !expected_drive && !skip && errno == ENOENT ? 0 : -1;
-#ifdef DENEB_RAM_PREVIEW
-    if (!expected_drive || usb_media_id(fd) != expected_drive) {
-        close(fd);
-        return -1;
-    }
-#endif
+    size_t prefix = strlen(path);
     DIR *dir = fdopendir(fd);
     if (!dir) {
         close(fd);
@@ -207,9 +219,17 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
             break;
         }
         struct stat entry;
-        if (deneb_print_file_is_candidate(ent->d_name) &&
-            (deneb_print_job_file_has_extension(ent->d_name, ".gcode") ||
-             deneb_print_job_file_has_extension(ent->d_name, ".ufp"))) {
+        if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, ".."))
+            continue;
+#ifdef PRINT_SAVED_JOBS
+        if (saved && !print_saved_leaf(ent->d_name))
+            continue;
+#endif
+        /* Published uploads can have "macro" in an ordinary filename. */
+        bool job = (saved || deneb_print_file_is_candidate(ent->d_name)) &&
+                   (deneb_print_job_file_has_extension(ent->d_name, ".gcode") ||
+                    (!saved && deneb_print_job_file_has_extension(ent->d_name, ".ufp")));
+        if (job || (folders && (ent->d_type == DT_DIR || ent->d_type == DT_UNKNOWN))) {
             /* Recheck skipped jobs too. A directory entry can be stale
              * by the time we count it toward the page offset. */
             if (fstatat(dirfd(dir), ent->d_name, &entry, AT_SYMLINK_NOFOLLOW)) {
@@ -223,11 +243,15 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
                 info->partial = true;
                 continue;
 #endif
-            } else if (!S_ISREG(entry.st_mode))
+            }
+            bool directory = folders && S_ISDIR(entry.st_mode);
+            if (!directory && !(job && S_ISREG(entry.st_mode)))
+                continue;
+            if (saved && (entry.st_nlink != 1 || entry.st_size <= 0))
                 continue;
             size_t length = strlen(ent->d_name);
-            size_t prefix = strlen(path);
-            if (length >= MAX_FILENAME || prefix >= MAX_FILE_PATH - length - 1 ||
+            if (length >= (saved ? ENTRY_NAME : MAX_FILENAME) ||
+                prefix + length >= (saved ? ENTRY_PATH : MAX_FILE_PATH) ||
                 !valid_filename_encoding(ent->d_name, length)) {
 #ifdef DENEB_RAM_PREVIEW
                 ok = false;
@@ -237,7 +261,7 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
                 continue;
 #endif
             }
-            /* Count only eligible files, in directory order. Each scan
+            /* Count only eligible entries, in directory order. Each scan
              * keeps one page and checks one candidate beyond it. */
             if (skip) {
                 --skip;
@@ -249,12 +273,38 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
             }
             memcpy(entries[count].name, ent->d_name, length + 1);
             memcpy(entries[count].path, path, prefix);
-            entries[count].path[prefix] = '/';
-            memcpy(entries[count].path + prefix + 1, ent->d_name, length + 1);
+            memcpy(entries[count].path + prefix, ent->d_name, length + 1);
+            entries[count].directory = directory;
+#ifdef PRINT_SAVED_JOBS
+            entries[count].identity = entry;
+#endif
             count++;
         }
     }
     return closedir(dir) || !ok ? -1 : count;
+}
+
+/* A NULL folder denotes the flat local job list. The preview child's
+ * private /proc path never leaves that process. */
+static int scan_print_files(const char *root, const char *subdir, print_file_entry_t *entries,
+                            unsigned long long expected_drive, unsigned skip, struct scan_info *info)
+{
+    *info = (struct scan_info){0};
+    char path[MAX_FILE_PATH];
+    int prefix = snprintf(path, sizeof(path), "%s/%s",
+                          expected_drive ? DENEB_PRINT_JOB_USB_SCAN_DIR : root, subdir ? subdir : "");
+    if (prefix < 0 || prefix >= (int)sizeof(path))
+        return -1;
+    int fd = print_open_beneath(root, subdir ? subdir : "", O_DIRECTORY);
+    if (fd < 0)
+        return !expected_drive && !skip && (!subdir || !*subdir) && errno == ENOENT ? 0 : -1;
+#ifdef DENEB_RAM_PREVIEW
+    if (!expected_drive || usb_media_id(fd) != expected_drive) {
+        close(fd);
+        return -1;
+    }
+#endif
+    return scan_entries(fd, path, subdir != NULL, false, entries, skip, info);
 }
 
 #ifndef DENEB_RAM_PREVIEW
@@ -262,8 +312,16 @@ static int scan_print_files(const char *path, print_file_entry_t *entries,
  * completion. A refresh during slow I/O replaces the queued request. */
 static struct {
     print_file_entry_t entries[MAX_FILES];
+    char folder[MAX_FILE_PATH];
     unsigned offset;
     bool refresh, local;
+#ifdef PRINT_USB_MOUNT
+    usb_print_mount_t mount;
+#endif
+#ifdef PRINT_SAVED_JOBS
+    bool saved;
+    struct stat approval;
+#endif
     struct scan_info info;
     int count;
     atomic_bool done;
@@ -275,24 +333,66 @@ static bool local_files, device_running, device_queued, queued_refresh;
 static atomic_bool print_closed;
 #endif
 
+#ifdef PRINT_SAVED_JOBS
+static int scan_saved_jobs(void)
+{
+    device_page.info = (struct scan_info){0};
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    if (deneb_sd_acquire_ready(&lease))
+        return -1;
+    int count = -1, pin = deneb_sd_pin_approval();
+    if (pin >= 0 && !fstat(pin, &device_page.approval)) {
+        int fd = deneb_print_job_open_at(lease.volume, DENEB_PRINT_JOB_SPOOL_NAME, O_DIRECTORY);
+        if (fd < 0)
+            count = errno == ENOENT && !device_page.offset ? 0 : -1;
+        else if (flock(fd, LOCK_SH | LOCK_NB))
+            close(fd);
+        else
+            count = scan_entries(fd, DENEB_SAVED_JOB_PREFIX, false, true, device_page.entries,
+                                 device_page.offset, &device_page.info);
+        if (!print_card_current(&lease, &device_page.approval))
+            count = -1;
+    }
+    if (pin >= 0)
+        close(pin);
+    deneb_sd_release(&lease);
+    return count;
+}
+#endif
+
 static void *scan_device_page(void *unused)
 {
     (void)unused;
     bool ready = true;
 #ifdef PRINT_USB_MOUNT
-    if (device_page.refresh)
-        ready = usb_media_publish(&print_closed);
+    if (device_page.refresh) {
+        ready = usb_media_publish(&print_closed, &device_page.mount);
+#ifdef PRINT_SAVED_JOBS
+        /* Bind a USB copy to the card accepted at listing. */
+        int pin = deneb_sd_pin_approval();
+        if (pin < 0 || fstat(pin, &device_page.approval))
+            device_page.approval = (struct stat){0};
+        if (pin >= 0)
+            close(pin);
+#endif
+    }
 #endif
     /* Only a fresh listing chooses the source. Reaching the end of a
      * USB page must never switch the operator to the local spool. */
     int count = -1;
+#ifdef PRINT_SAVED_JOBS
+    if (device_page.saved)
+        count = scan_saved_jobs();
+    else
+#endif
     if (ready)
         count = scan_print_files(device_page.local ? DENEB_PRINT_JOB_LOCAL_SCAN_DIR :
-                                 DENEB_PRINT_JOB_USB_SCAN_DIR, device_page.entries, 0,
+                                 DENEB_PRINT_JOB_USB_SCAN_DIR, device_page.local ? NULL : device_page.folder,
+                                 device_page.entries, 0,
                                  device_page.offset, &device_page.info);
     if (!atomic_load(&cancel_device) && device_page.refresh && !count && !device_page.info.partial) {
         device_page.local = true;
-        count = scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR, device_page.entries,
+        count = scan_print_files(DENEB_PRINT_JOB_LOCAL_SCAN_DIR, NULL, device_page.entries,
                                  0, 0, &device_page.info);
     }
 #ifdef PRINT_USB_MOUNT
@@ -339,8 +439,16 @@ static bool poll_device_page(const char **notice)
         return false;
     device_queued = false;
     device_page.offset = file_offset;
+    strcpy(device_page.folder, folder);
     device_page.refresh = queued_refresh;
     device_page.local = !queued_refresh && local_files;
+#ifdef PRINT_SAVED_JOBS
+    device_page.saved = saved_jobs;
+    if (saved_jobs) {
+        device_page.refresh = false;
+        device_page.local = true;
+    }
+#endif
     atomic_store(&device_page.done, false);
     atomic_store(&cancel_device, false);
     pthread_t worker;
@@ -381,6 +489,12 @@ static void file_click_cb(lv_event_t *e)
     if (!file_entries || idx < 0 || idx >= file_count)
         return;
 
+    if (file_entries[idx].directory) {
+        const char *relative = file_entries[idx].path + strlen(USB_PRINT_PREFIX);
+        snprintf(folder, sizeof(folder), "%s/", relative);
+        load_file_page(0, false);
+        return;
+    }
 #ifdef DENEB_RAM_PREVIEW
     retry_review = false;
 #endif
@@ -409,9 +523,9 @@ static void file_click_cb(lv_event_t *e)
 
 #ifdef DENEB_IMAGE_STORAGE
 static void populate_file_list(void);
-static void load_file_page(unsigned offset, bool refresh);
 #ifndef DENEB_STATUS_ONLY
-static uint64_t card_offer;
+extern const screen_ops_t screen_print;
+static storage_offer_t card_offer;
 
 static void use_card(lv_event_t *event)
 {
@@ -419,7 +533,6 @@ static void use_card(lv_event_t *event)
         populate_file_list();
         return;
     }
-    lv_obj_set_hidden(lv_event_get_current_target_obj(event), true);
     lv_label_set_text(lv_event_get_user_data(event), locale_get("storage.failed"));
 }
 #endif
@@ -427,10 +540,43 @@ static void use_card(lv_event_t *event)
 
 #ifndef DENEB_RAM_PREVIEW
 static int preview_fd = -1;
+#ifdef PRINT_SAVED_JOBS
+static deneb_sd_lease_t review_card = DENEB_SD_LEASE_INIT;
+static print_import_t copy;
+static bool copying, imported;
+static lv_obj_t *copy_notice, *usb_start;
+
+static bool saved_selection_current(void)
+{
+    return selected_idx >= 0 && selected_idx < file_count &&
+           deneb_print_job_identity_current(preview_fd, imported ? &copy.published :
+                                            &file_entries[selected_idx].identity) &&
+           print_card_current(&review_card, &device_page.approval);
+}
+#endif
 #else
 static bool preview_ready;
 #endif
 static print_preview_t review;
+
+/* The USB selection stays intact behind the saved copy's separate review. */
+static const char *review_path(void)
+{
+#ifdef PRINT_SAVED_JOBS
+    if (imported)
+        return copy.saved.dest_path;
+#endif
+    return selected_path;
+}
+
+static const char *review_name(void)
+{
+#ifdef PRINT_SAVED_JOBS
+    if ((saved_jobs || imported) && *review_path())
+        return review_path() + strlen(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/");
+#endif
+    return *folder && *review_path() ? review_path() + strlen(USB_PRINT_PREFIX) : selected_name;
+}
 
 #ifndef DENEB_RAM_PREVIEW
 static void start_reviewed_job(void)
@@ -441,7 +587,8 @@ static void start_reviewed_job(void)
         return;
     }
 #endif
-    if (!selected_path[0]) {
+    const char *path = review_path();
+    if (!*path) {
         lv_label_set_text(status_msg, locale_get("print.select_first"));
         return;
     }
@@ -450,13 +597,30 @@ static void start_reviewed_job(void)
         return;
     }
 
-    if (backend_send_reviewed_job(selected_path, review.token) == 0) {
-        lv_label_set_text_fmt(status_msg, locale_get("print.starting_fmt"),
-                              selected_name);
-        fprintf(stderr, "touch-ui: sent REVIEWED_JOB command for %s\n", selected_path);
+#ifdef PRINT_SAVED_JOBS
+    /* An upload may still be awaiting its own conflict decision. Never
+     * replay a published file around that queue or race a registration. */
+    int lock = -1;
+    if (saved_jobs || imported) {
+        lock = deneb_pending_job_file_lock_empty_default();
+        if (lock < 0) {
+            lv_label_set_text(status_msg, locale_get("material.busy"));
+            return;
+        }
+    }
+#endif
+    int sent = backend_send_reviewed_job(path, review.token);
+#ifdef PRINT_SAVED_JOBS
+    if (lock >= 0)
+        close(lock);
+#endif
+    if (sent == 0) {
+        const char *slash = strrchr(path, '/');
+        lv_label_set_text_fmt(status_msg, locale_get("print.starting_fmt"), slash ? slash + 1 : path);
+        fprintf(stderr, "touch-ui: sent REVIEWED_JOB command for %s\n", path);
     } else {
         lv_label_set_text(status_msg, locale_get("print.send_failed"));
-        fprintf(stderr, "touch-ui: failed to send REVIEWED_JOB command for %s\n", selected_path);
+        fprintf(stderr, "touch-ui: failed to send REVIEWED_JOB command for %s\n", path);
     }
 }
 #endif
@@ -472,6 +636,12 @@ static void close_review(void)
 #ifndef DENEB_RAM_PREVIEW
     if (preview_fd >= 0) close(preview_fd);
     preview_fd = -1;
+#ifdef PRINT_SAVED_JOBS
+    if (copying)
+        print_import_cancel(&copy);
+    copy_notice = usb_start = NULL;
+    deneb_sd_release(&review_card);
+#endif
 #endif
     if (picture.data) {
         lv_image_cache_drop(&picture);
@@ -495,7 +665,12 @@ static void material_text(const char *guid, char *out, size_t size)
  * Nothing on these pages heats or moves the printer. */
 static void send_if_current(void)
 {
-    if (preview_fd >= 0 && preview_current(selected_path, &review))
+    bool current = preview_fd >= 0 && preview_current(review_path(), &review);
+#ifdef PRINT_SAVED_JOBS
+    if (current && (saved_jobs || imported))
+        current = saved_selection_current();
+#endif
+    if (current)
         start_reviewed_job();
     else
         lv_label_set_text(status_msg, locale_get("print.changed"));
@@ -526,7 +701,7 @@ static lv_obj_t *open_mismatch(void)
         snprintf(nozzle.loaded, sizeof(nozzle.loaded), "%s mm", review.nozzle);
     snprintf(nozzle.target, sizeof(nozzle.target), "%s mm", review.required.nozzle_size);
     lv_obj_t *page = ui_create_screen(8, 0, false), *status;
-    lv_obj_t *actions = print_conflict_card(page, selected_name, &material, &nozzle, &status);
+    lv_obj_t *actions = print_conflict_card(page, review_name(), &material, &nozzle, &status);
     ui_create_btn(actions, 132, 38, locale_get("print_conflict.cancel"), &deneb_font_12,
                   UI_BTN_DEFAULT, mismatch_cancel, NULL, NULL);
     lv_obj_t *proceed = ui_create_btn(actions, 140, 38, locale_get("print_conflict.continue"),
@@ -547,7 +722,8 @@ static const screen_ops_t screen_print_mismatch = {
 
 static void confirm_job(lv_event_t *e)
 {
-    (void)e;
+    if (lv_obj_has_state(lv_event_get_target(e), LV_STATE_DISABLED))
+        return;
     if (review.mismatch && preview_fd >= 0) {
         screen_mgr_push(&screen_print_mismatch);
         return;
@@ -603,6 +779,64 @@ static void review_picture(lv_obj_t *row)
     lv_obj_center(label);
 }
 
+#if defined(PRINT_SAVED_JOBS) && defined(PRINT_USB_MOUNT)
+static const screen_ops_t screen_review;
+
+static void save_gcode(lv_event_t *event)
+{
+    lv_obj_set_hidden(copy_notice, false);
+    if (copying || !backend_print_start_allowed()) {
+        lv_label_set_text(copy_notice, locale_get("material.busy"));
+        return;
+    }
+    if (selected_idx < 0 || selected_idx >= file_count ||
+        strncmp(selected_path, USB_PRINT_PREFIX, strlen(USB_PRINT_PREFIX)) ||
+        strlen(selected_path + strlen(USB_PRINT_PREFIX)) >= sizeof(copy.relative)) {
+        lv_label_set_text(copy_notice, locale_get("print.changed"));
+        return;
+    }
+    copy.source = fcntl(preview_fd, F_DUPFD_CLOEXEC, 0);
+    strcpy(copy.relative, selected_path + strlen(USB_PRINT_PREFIX));
+    copy.listed = file_entries[selected_idx].identity;
+    copy.approval = device_page.approval;
+    copy.mount = device_page.mount;
+    memcpy(copy.review.token, review.token, sizeof(copy.review.token));
+    atomic_store(&copy.cancel, false);
+    atomic_store(&copy.handoff, false);
+    atomic_store(&copy.done, false);
+    pthread_t worker;
+    if (copy.source < 0 || pthread_create(&worker, NULL, print_import_worker, &copy)) {
+        if (copy.source >= 0)
+            close(copy.source);
+        lv_label_set_text(copy_notice, locale_get("print.import_failed"));
+        return;
+    }
+    pthread_detach(worker);
+    copying = true;
+    if (usb_start)
+        lv_obj_add_state(usb_start, LV_STATE_DISABLED);
+    lv_obj_add_state(lv_event_get_target(event), LV_STATE_DISABLED);
+    lv_label_set_text(copy_notice, locale_get("print.importing"));
+}
+
+static void refresh_copy(void)
+{
+    if (!copying || !atomic_load(&copy.done))
+        return;
+    copying = false;
+    if (atomic_load(&copy.cancel) || !copy_notice)
+        return;
+    if (copy.error) {
+        if (usb_start)
+            lv_obj_remove_state(usb_start, LV_STATE_DISABLED);
+        lv_label_set_text(copy_notice, locale_get(copy.error));
+        return;
+    }
+    imported = true;
+    screen_mgr_replace(&screen_review);
+}
+#endif
+
 /* Lay out the review from the loaded state: the name, the preview or its
  * frame beside the requirements, then Start or the preview notice. */
 static lv_obj_t *render_review(bool ready, bool ufp)
@@ -610,7 +844,7 @@ static lv_obj_t *render_review(bool ready, bool ufp)
     lv_obj_t *page = ui_create_screen(6, 2, true);
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(page, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    review_line(page, selected_name, UI_COLOR_CYAN);
+    review_line(page, review_name(), UI_COLOR_CYAN);
     if (!ready) {
         review_line(page, locale_get("print.changed"), UI_COLOR_WARN);
         return page;
@@ -623,6 +857,15 @@ static lv_obj_t *render_review(bool ready, bool ufp)
     lv_obj_set_flex_flow(info, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(info, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     if (ufp) {
+#if defined(PRINT_SAVED_JOBS) && defined(PRINT_USB_MOUNT)
+        if (!local_files) {
+            copy_notice = review_label(info, 168, locale_get("print.import_hint"), UI_COLOR_TEXT);
+            lv_label_set_long_mode(copy_notice, LV_LABEL_LONG_MODE_WRAP);
+            ui_create_btn(page, 252, 36, locale_get("print.import"), &deneb_font_12,
+                          UI_BTN_PRIMARY, save_gcode, NULL, NULL);
+            return page;
+        }
+#endif
         lv_obj_t *notice = review_label(info, 168, locale_get("print.archive"), UI_COLOR_WARN);
         lv_label_set_long_mode(notice, LV_LABEL_LONG_MODE_WRAP);
         return page;
@@ -636,6 +879,20 @@ static lv_obj_t *render_review(bool ready, bool ufp)
 #ifdef DENEB_RAM_PREVIEW
     preview_notice(page);
 #else
+#if defined(PRINT_SAVED_JOBS) && defined(PRINT_USB_MOUNT)
+    if (!local_files && !imported) {
+        copy_notice = review_label(page, 292, "", UI_COLOR_WARN);
+        lv_obj_set_hidden(copy_notice, true);
+        lv_obj_t *actions = ui_create_transparent_box(page, 304, 36);
+        lv_obj_set_flex_flow(actions, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(actions, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        usb_start = ui_create_btn(actions, 148, 36, locale_get("print.start"),
+                                  &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL);
+        ui_create_btn(actions, 148, 36, locale_get("print.import"),
+                      &deneb_font_12, UI_BTN_DEFAULT, save_gcode, NULL, NULL);
+        return page;
+    }
+#endif
     ui_create_btn(page, 252, 36, locale_get("print.start"),
                   &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL);
 #endif
@@ -644,12 +901,30 @@ static lv_obj_t *render_review(bool ready, bool ufp)
 
 static lv_obj_t *open_review(void)
 {
-    bool ufp = deneb_print_job_file_has_extension(selected_path, ".ufp");
+    bool ufp = deneb_print_job_file_has_extension(review_path(), ".ufp");
 #ifdef DENEB_RAM_PREVIEW
     return render_review(preview_ready, ufp);
 #else
     char proc[48];
-    preview_fd = preview_open(selected_path, &review, proc);
+#ifdef PRINT_SAVED_JOBS
+    if (imported) {
+        preview_fd = copy.reader;
+        review_card = copy.card;
+        review = copy.review;
+        picture.data = copy.pixels;
+        return render_review(true, false);
+    }
+    if (saved_jobs && (deneb_sd_acquire_ready(&review_card) ||
+        !print_card_current(&review_card, &device_page.approval))) {
+        deneb_sd_release(&review_card);
+        return render_review(false, false);
+    }
+#endif
+    preview_fd = preview_open(review_path(), &review, proc);
+#ifdef PRINT_SAVED_JOBS
+    if (saved_jobs && (preview_fd < 0 || !saved_selection_current()))
+        close_review();
+#endif
     if (preview_fd >= 0)
         picture.data = ufp ? deneb_print_job_file_read_ufp_thumbnail(proc) :
                              deneb_print_job_file_read_gcode_thumbnail_fd(preview_fd);
@@ -701,6 +976,8 @@ static void request_review(void)
 static const screen_ops_t screen_review = {
 #ifdef DENEB_RAM_PREVIEW
     .refresh = refresh_review, .refresh_period_ms = 500,
+#elif defined(PRINT_SAVED_JOBS) && defined(PRINT_USB_MOUNT)
+    .refresh = refresh_copy, .refresh_period_ms = 100,
 #endif
     .name = "print.review", .create = open_review, .destroy = close_review, .show_back = true
 };
@@ -748,6 +1025,9 @@ const screen_ops_t screen_print_review_example = {
 static void review_cb(lv_event_t *e)
 {
     (void)e;
+#ifdef PRINT_SAVED_JOBS
+    imported = false;
+#endif
 #ifdef DENEB_RAM_PREVIEW
     if (scanning)
         return;
@@ -802,7 +1082,7 @@ static bool send_packet(const void *data, size_t size)
     return send(STDOUT_FILENO, data, size, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)size;
 }
 
-int usb_scan_child(const char *drive, const char *offset, const char *name)
+int usb_scan_child(const char *drive, const char *offset, const char *subdir, const char *name)
 {
     char *end;
     char root[MAX_FILE_PATH];
@@ -818,10 +1098,10 @@ int usb_scan_child(const char *drive, const char *offset, const char *name)
         size_t length = strlen(name);
         if (strchr(name, '/') || length >= MAX_FILENAME ||
             !valid_filename_encoding(name, length) || !deneb_print_file_is_candidate(name) ||
-            snprintf(path, sizeof(path), "%s/%s", root, name) >= (int)sizeof(path))
+            snprintf(path, sizeof(path), "%s%s", subdir, name) >= (int)sizeof(path))
             return 1;
         print_preview_t data;
-        int fd = preview_open_on_drive(path, &data, proc, expected);
+        int fd = preview_open_on_drive(root, path, &data, proc, expected);
         if (fd < 0)
             return 1;
         unsigned char *pixels = deneb_print_job_file_has_extension(name, ".ufp") ?
@@ -835,7 +1115,7 @@ int usb_scan_child(const char *drive, const char *offset, const char *name)
     }
     struct listing result = {0};
     struct scan_info info;
-    result.count = scan_print_files(root, result.entries, expected, (unsigned)skip, &info);
+    result.count = scan_print_files(root, subdir, result.entries, expected, (unsigned)skip, &info);
     result.more = info.more;
     return result.count < 0 || !send_packet(&result, sizeof(result));
 }
@@ -844,6 +1124,7 @@ int usb_scan_child(const char *drive, const char *offset, const char *name)
  * readdir is still waiting. No worker ever holds an LVGL reference. */
 static struct {
     struct listing result;
+    char folder[MAX_FILE_PATH];
     char name[MAX_FILENAME];
     print_preview_t metadata;
     _Atomic(unsigned char *) pixels;
@@ -906,7 +1187,8 @@ static bool run_scan(void)
     char id[32], offset[16];
     snprintf(id, sizeof(id), "%llu", scan.drive);
     snprintf(offset, sizeof(offset), "%u", scan.offset);
-    char *const args[] = {"deneb-ui", "--scan-usb", id, offset, scan.name[0] ? scan.name : NULL, NULL};
+    char *const args[] = {"deneb-ui", "--scan-usb", id, offset, scan.folder,
+                          scan.name[0] ? scan.name : NULL, NULL};
     int fd = usb_child_scan(args, &scan.pending, &scan.cancel);
     if (fd < 0)
         return false;
@@ -927,6 +1209,7 @@ static bool start_scan(const char *name)
 {
     pthread_t worker;
     scan.drive = listed_drive;
+    strcpy(scan.folder, folder);
     scan.offset = file_offset;
     snprintf(scan.name, sizeof(scan.name), "%s", name ? name : "");
     discard_scan = false;
@@ -1009,6 +1292,8 @@ static void load_file_page(unsigned offset, bool refresh)
         lv_label_set_text(status_msg, locale_get("update.incomplete"));
         return;
     }
+    if (refresh)
+        folder[0] = '\0';
     load_usb_page(drive, drive == listed_drive ? offset : 0, false);
 }
 
@@ -1017,6 +1302,12 @@ static void load_usb_page(unsigned long long drive, unsigned offset, bool deferr
 static void load_file_page(unsigned offset, bool refresh)
 #endif
 {
+#ifdef DENEB_RAM_PREVIEW
+    if (drive != listed_drive)
+#else
+    if (refresh)
+#endif
+        folder[0] = '\0';
     lv_obj_clean(file_list);
     lv_obj_scroll_to_y(file_list, 0, LV_ANIM_OFF);
     file_offset = offset;
@@ -1068,9 +1359,8 @@ static void load_file_page(unsigned offset, bool refresh)
         lv_obj_set_style_text_color(warning, lv_color_hex(UI_COLOR_WARN), 0);
         lv_label_set_text(warning, prompt);
 #ifndef DENEB_STATUS_ONLY
-        if (card_offer)
-            ui_create_btn(file_list, 284, 30, locale_get("storage.use"), &deneb_font_12,
-                          UI_BTN_DEFAULT, use_card, warning, NULL);
+        storage_choices(&card_offer, &screen_print, file_list, warning,
+                        284, 30, &deneb_font_12, use_card);
 #endif
         return;
     }
@@ -1126,8 +1416,44 @@ static void draw_file_pages(void)
         lv_obj_add_state(next, LV_STATE_DISABLED);
 }
 
+static void parent_folder(lv_event_t *event)
+{
+    (void)event;
+#ifdef DENEB_RAM_PREVIEW
+    if (scanning)
+        return;
+#endif
+    if (!*folder)
+        return;
+    folder[strlen(folder) - 1] = '\0';
+    char *slash = strrchr(folder, '/');
+    *(slash ? slash + 1 : folder) = '\0';
+    load_file_page(0, false);
+}
+
+#ifdef PRINT_SAVED_JOBS
+static void switch_source(lv_event_t *event)
+{
+    (void)event;
+    saved_jobs = !saved_jobs;
+    populate_file_list();
+}
+#endif
+
 static void draw_file_list(const char *notice)
 {
+#ifdef PRINT_SAVED_JOBS
+    if (!*folder) {
+        ui_create_list_row(file_list, 294, 28, saved_jobs ? LV_SYMBOL_USB : LV_SYMBOL_SD_CARD,
+                           UI_COLOR_CYAN, locale_get(saved_jobs ? "menu.print" : "print.saved"),
+                           &deneb_font_12, true, false, switch_source, NULL);
+        if (saved_jobs)
+            lv_label_set_text(preview_label, locale_get("print.saved"));
+    }
+#endif
+    if (*folder)
+        ui_create_list_row(file_list, 294, 28, LV_SYMBOL_UP, UI_COLOR_CYAN,
+                           folder, &deneb_font_12, false, false, parent_folder, NULL);
     bool pages = file_offset || more_files;
     if (pages)
         draw_file_pages();
@@ -1142,9 +1468,11 @@ static void draw_file_list(const char *notice)
     }
 
     for (int i = 0; i < file_count; i++) {
-        lv_obj_t *btn = ui_create_list_row(file_list, 294, 28, LV_SYMBOL_FILE,
+        bool directory = file_entries[i].directory;
+        lv_obj_t *btn = ui_create_list_row(file_list, 294, 28,
+                                           directory ? LV_SYMBOL_DIRECTORY : LV_SYMBOL_FILE,
                                            UI_COLOR_CYAN, file_entries[i].name,
-                                           &deneb_font_12, false, false,
+                                           &deneb_font_12, directory, false,
                                            file_click_cb, (void *)(intptr_t)i);
         lv_obj_set_style_bg_color(btn, lv_color_hex(UI_COLOR_CARD_ALT), 0);
         file_buttons[i] = btn;
@@ -1284,6 +1612,11 @@ static void print_destroy(void)
         cancel_scan();
 #endif
     print_screen = NULL;
+#ifdef PRINT_SAVED_JOBS
+    saved_jobs = false;
+    imported = false;
+#endif
+    folder[0] = '\0';
     file_list = NULL;
     status_msg = NULL;
     preview_label = NULL;

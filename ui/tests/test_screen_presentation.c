@@ -9,6 +9,7 @@
 #include "remote_activity.h"
 #include "screen_mgr.h"
 #include "sd_card.h"
+#include "usb_media.h"
 
 #include <assert.h>
 #include <inttypes.h>
@@ -35,6 +36,22 @@ static unsigned root_refreshes;
 static deneb_sd_state_t card = DENEB_SD_READY;
 static uint64_t card_token;
 static unsigned card_accepts;
+static unsigned warnings;
+static bool compatible = true;
+
+bool deneb_sd_format_supported(void) { return true; }
+uint64_t deneb_sd_replacement_choices(uint64_t *reformat)
+{
+    *reformat = card_token;
+    return compatible ? card_token : 0;
+}
+
+void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)
+{
+    assert(replacement == card_token && origin == &screen_print);
+    ++warnings;
+    screen_mgr_replace(origin); /* Cancel returns to a newly checked browser. */
+}
 
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool check_empty)
 {
@@ -227,8 +244,9 @@ static bool named, hold_publish, publishing, stale_mount;
 static unsigned publishes;
 static const atomic_bool *publish_cancel;
 
-bool __wrap_usb_media_publish(const atomic_bool *cancel)
+bool __wrap_usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *receipt)
 {
+    *receipt = (usb_print_mount_t){0};
     pthread_mutex_lock(&mount_lock);
     publishes++;
     publish_cancel = cancel;
@@ -273,8 +291,9 @@ static void check_stale_mount(void)
     }
     lv_obj_t *notice = find_label(lv_screen_active(), warning);
     assert(notice);
-    /* The warning must be the only row, with no stale USB or local jobs. */
-    assert(lv_obj_get_child_count(lv_obj_get_parent(notice)) == 1);
+    /* Only the warning and the explicit source switch, never stale rows. */
+    lv_obj_t *list = lv_obj_get_parent(notice);
+    assert(lv_obj_get_child_count(list) == 2 && find_label(list, locale_get("print.saved")));
     screen_mgr_pop();
     pthread_mutex_lock(&mount_lock);
     stale_mount = false;
@@ -657,15 +676,30 @@ int main(int argc, char **argv)
     observed.is_printing = false;
     card = DENEB_SD_CHANGED;
     card_token = 123;
+    compatible = false;
     click(LV_SYMBOL_REFRESH);
+    assert(!find_label(lv_screen_active(), locale_get("storage.use")));
+    assert(find_label(lv_screen_active(), locale_get("storage.reformat")));
+    compatible = true;
+    click(locale_get("admin.format"));
+    assert(warnings == 1 && !card_accepts);
+    click(locale_get("admin.format"));
+    assert(warnings == 2 && !card_accepts);
     assert(!card_accepts);
     lv_obj_t *use = visible_button(locale_get("storage.use"));
     lv_obj_update_layout(use);
-    assert(lv_obj_get_y2(use) < lv_obj_get_content_height(lv_obj_get_parent(use)));
+    lv_obj_t *row = lv_obj_get_parent(use);
+    lv_obj_t *format = visible_button(locale_get("admin.format"));
+    assert(lv_obj_get_y2(row) < lv_obj_get_content_height(lv_obj_get_parent(row)));
+    assert(lv_obj_get_y2(use) <= lv_obj_get_content_height(row));
+    assert(lv_obj_get_y2(format) <= lv_obj_get_content_height(row));
+    assert(lv_obj_get_x2(format) < lv_obj_get_x(use));
+    assert(lv_obj_get_width(lv_obj_get_child(format, 0)) <= lv_obj_get_width(format));
     card_token++;
     click(locale_get("storage.use"));
     assert(card_accepts == 1 && card == DENEB_SD_CHANGED);
     assert(find_label(lv_screen_active(), locale_get("storage.failed")));
+    assert(!find_label(lv_screen_active(), locale_get("admin.format")));
     assert(!find_label(lv_screen_active(), locale_get("storage.use")));
     click(LV_SYMBOL_REFRESH);
     click(locale_get("storage.use"));
@@ -682,10 +716,21 @@ int main(int argc, char **argv)
     tick_count(1);
     assert(strcmp(screen_mgr_current_name(), screen_material_workflow.name) == 0);
     lv_obj_t *load = visible_button(locale_get("material.load_short"));
+    /* Residual heat and the commanded setpoint alone cannot confirm a probe. */
+    assert(lv_obj_has_state(load, LV_STATE_DISABLED));
+    assert(lv_obj_has_state(visible_button(locale_get("material.unload_short")), LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(visible_button(locale_get("material.stop")), LV_STATE_DISABLED));
+    assert(find_label(lv_screen_active(), locale_get("status.wait")));
+    observed.material_sample_ms = lv_tick_get();
+    tick_count(1);
     click(locale_get("material.unload_short"));
     assert(lv_obj_has_state(load, LV_STATE_DISABLED));
     screen_mgr_push(&screen_language);
     observed.manual_state = DENEB_MANUAL_COMPLETE;
+    lv_tick_inc(DENEB_STATUS_STALE_MS);
+    tick_count(1);
+    assert(lv_obj_has_state(load, LV_STATE_DISABLED));
+    observed.material_sample_ms = lv_tick_get();
     tick_count(1);
     assert(!lv_obj_has_state(load, LV_STATE_DISABLED));
     click(LV_SYMBOL_LEFT);
@@ -697,6 +742,7 @@ int main(int argc, char **argv)
     observed.manual_state = DENEB_MANUAL_CANCELLED;
     observed.nozzle_temp_cur = 100.0f;
     observed.nozzle_temp_set = 0;
+    observed.material_sample_ms = 0;
     observed.current_req[0] = 0;
     tick_count(1);
     click(LV_SYMBOL_LEFT);
@@ -710,6 +756,8 @@ int main(int argc, char **argv)
     click(locale_get("temp.set"));
     observed.nozzle_temp_set = 210;
     strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    tick_count(1);
+    observed.material_sample_ms = lv_tick_get();
     tick_count(1);
     load = visible_button(locale_get("material.load_short"));
     click(locale_get("material.load_short"));
