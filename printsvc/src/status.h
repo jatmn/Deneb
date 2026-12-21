@@ -44,6 +44,7 @@ typedef struct {
     float bed_t_cur;
     float topcap_t_cur;
     bool topcap_present;
+    int frame_light_pct; /* Last white target sent on this link, -1 if unknown. */
     float x;
     float y;
     float z;
@@ -61,6 +62,7 @@ typedef struct {
     char flow_last_response[96];
     unsigned int job_queue_depth;
     unsigned int job_line_number;
+    char job_warning[128]; /* First advisory from admission, never a controller fault. */
     unsigned int command_latency_ms;
     unsigned int planner_starvation_count;
     unsigned int bed_report_count;
@@ -68,6 +70,7 @@ typedef struct {
     unsigned int finish_drain_ticks;
     unsigned int finish_stable_reports;
     uint64_t manual_id;
+    uint64_t plate_id; /* nonzero identifies the removal confirmation */
     deneb_manual_state_t manual_state;
     int time_total;
     int time_left;
@@ -77,9 +80,19 @@ typedef struct {
     bool print_interrupted_known;
 } deneb_status_t;
 
+/* Neither the cached reading nor a late reply to an outstanding M105
+ * can establish cold idle across a link error. */
+static inline void deneb_status_invalidate_probe(deneb_status_t *s)
+{
+    s->cold_report = false;
+    s->material_sample_ms = 0;
+    s->material_probe_ms = 0;
+}
+
 void deneb_status_init(deneb_status_t *status);
 const char *deneb_status_state_name(deneb_print_state_t state);
 int deneb_status_has_active_print(const deneb_status_t *status);
+bool deneb_status_material_sample_ready(const deneb_status_t *status);
 int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size_t out_sz);
 int deneb_status_serialize_frame(const deneb_status_t *status, char *out, size_t out_sz);
 

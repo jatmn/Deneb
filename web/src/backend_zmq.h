@@ -31,8 +31,18 @@ bool backend_zmq_poll(void);
 
 /* Get cached printer state. */
 const printer_state_t *backend_zmq_get_state(void);
+
+/* One live, recognized controller stop. No raw diagnostic data. */
+typedef struct {
+    const char *code, *message;
+    char uuid[37], timestamp[24];
+} backend_cluster_fault_t;
+const backend_cluster_fault_t *backend_zmq_get_cluster_fault(void);
+
 const char *backend_zmq_get_status_label(void);
 void backend_zmq_get_job_summary(deneb_print_job_summary_t *summary);
+/* Observe each accepted status, including transitions within a single poll. */
+void backend_zmq_set_job_observer(void (*observer)(const printer_state_t *));
 void backend_zmq_get_printer_status_response(
     deneb_printer_status_response_t *status);
 int backend_zmq_has_active_job(void);

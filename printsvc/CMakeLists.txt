@@ -87,6 +87,7 @@ set(DENEB_PRINTSVC_LIB_SOURCES
     src/heater_wait.c
     src/ipc_frame.c
     src/job_check.c
+    src/plate.c
     src/job_control.c
     src/job_lifecycle.c
     src/job_streamer.c
@@ -326,7 +327,7 @@ if(BUILD_HOST_STUB)
         -Wl,--wrap=deneb_sd_pin_approval -Wl,--wrap=deneb_sd_approval_current
         -Wl,--wrap=clock_gettime -Wl,--wrap=sendmsg -Wl,--wrap=recvmsg -Wl,--wrap=nanosleep
         -Wl,--wrap=socketpair -Wl,--wrap=pthread_create -Wl,--wrap=deneb_motion_firmware_check_cache
-        -Wl,--wrap=deneb_print_service_open_motion)
+        -Wl,--wrap=deneb_print_service_open_motion -Wl,--wrap=deneb_plate_restore)
     set_tests_properties(deneb-diagnostics-sd-tests PROPERTIES TIMEOUT 30)
     target_compile_definitions(deneb-storage-session-tests PRIVATE DENEB_STORAGE_SESSION)
     target_link_libraries(deneb-storage-session-tests PRIVATE
@@ -401,6 +402,8 @@ if(DENEB_IMAGE_STORAGE AND BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-cli-fixture PRIVATE DENEB_PRINTSVC_HOST_STUB)
     target_link_libraries(deneb-cli-fixture PRIVATE deneb-printsvc-core m pthread)
     set(cli_test_binary deneb-cli-fixture)
+    target_link_options(deneb-reviewed-job-tests PRIVATE
+        -Wl,--wrap=deneb_sd_acquire_ready -Wl,--wrap=deneb_sd_lease_current)
     foreach(fixture IN ITEMS deneb-printsvc-tests deneb-reviewed-job-tests deneb-cli-fixture)
         target_sources(${fixture} PRIVATE tests/job_storage_fixture.c)
         target_link_options(${fixture} PRIVATE -Wl,--wrap=deneb_sd_acquire)
@@ -409,6 +412,18 @@ endif()
 
 find_program(SH_EXECUTABLE sh)
 if(BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
+    # Modern queue observations are for offline conformance only.
+    add_executable(deneb-marlin-reply-tests tests/test_marlin_reply.c tools/marlin_reply.c)
+    target_include_directories(deneb-marlin-reply-tests PRIVATE tools)
+    target_compile_options(deneb-marlin-reply-tests PRIVATE -UNDEBUG)
+    add_test(NAME deneb-marlin-reply-tests COMMAND deneb-marlin-reply-tests)
+
+    add_executable(deneb-marlin-window-tests tests/test_marlin_window.c
+        tools/marlin_window.c tools/marlin_reply.c)
+    target_include_directories(deneb-marlin-window-tests PRIVATE tools)
+    target_compile_options(deneb-marlin-window-tests PRIVATE -UNDEBUG)
+    add_test(NAME deneb-marlin-window-tests COMMAND deneb-marlin-window-tests)
+
     # Keep this offline diagnostic out of the image and controller service.
     add_executable(deneb-slicer-preflight tools/slicer_preflight.c src/gcode_report.c
         src/gcode_rewrite.c)
