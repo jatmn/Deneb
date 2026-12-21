@@ -41,6 +41,7 @@ typedef struct {
     const char *error_key;
     const char *error_category;
     const char *error_detail;
+    const char *job_warning;
     const char *flow_last_response;
     int flow_inflight;
     int flow_sent;
@@ -49,6 +50,11 @@ typedef struct {
     int flow_reject;
     int job_line_number;
 } deneb_printer_status_response_t;
+
+/* Add the optional advisory to a complete JSON object only if it fits.
+ * Return the length without the terminator, as for the original object. */
+size_t deneb_printer_status_response_add_warning(char *out, size_t cap, size_t len,
+                                                const char *warning);
 
 /* The controller's M115 reply is the only source of its firmware build,
  * machine type and board ID. Empty fields mean "not reported"; never

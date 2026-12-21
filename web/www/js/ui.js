@@ -173,10 +173,23 @@ Deneb.ui = {
         var key = status === 'heating' ? 'status.heating' : 'web.status.' + status;
         this.readout('status-text', Deneb.i18n.t(key, status));
 
-        if (this.currentPage === 'status') this.updateStatusPage(this.lastStatus);
+        if (this.currentPage === 'status') {
+            this.updateStatusPage(this.lastStatus);
+            this.updateJobWarning(this.lastStatus);
+        }
         else if (this.currentPage === 'control') this.updateMotionState();
         else if (this.currentPage === 'jobs') this.updateJobsPage();
         else if (this.currentPage === 'settings' && Deneb.updateRestart) Deneb.updateRestart();
+    },
+
+    updateJobWarning: function(data) {
+        var card = document.getElementById('job-warning');
+        if (!card) return;
+        var visible = data.connected === true && data.native_active === true &&
+            !data.has_error && !data.serviceUnavailable && data.status !== 'error' && data.status !== 'offline' &&
+            typeof data.job_warning === 'string' && data.job_warning.length > 0;
+        this.readout('job-warning-text', visible ? data.job_warning : '');
+        if (card.hidden !== !visible) card.hidden = !visible;
     },
 
     /* Avoid replacing unchanged text nodes on each live event. */
@@ -581,6 +594,10 @@ Deneb.ui = {
                 '<div id="time-left">--:-- left</div>' +
                 (Deneb.ramPreview ? '' : '<button class="btn-warn" id="abort-print-btn" disabled onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel Print</button>') +
                 '</div>' +
+                '<section class="card" id="job-warning" role="status" hidden>' +
+                '<h2 class="card-title" data-i18n="web.status.job_warning">G-code warning</h2>' +
+                '<div id="job-warning-text"></div>' +
+                '<div data-i18n="web.status.job_advice">Job accepted. Check the slicer settings before printing this file again.</div></section>' +
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.status.temperatures">Temperatures</div>' +
                 '<div class="status-grid">' +

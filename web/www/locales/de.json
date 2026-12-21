@@ -95,6 +95,8 @@
   "web.status.nozzle": "Düse",
   "web.status.bed": "Druckbett",
   "web.status.progress": "Druckfortschritt",
+  "web.status.job_warning": "G-Code-Warnung",
+  "web.status.job_advice": "Auftrag angenommen. Vor dem nächsten Druck dieser Datei die Slicer-Einstellungen prüfen.",
   "web.status.position": "Position",
   "web.status.no_print": "Kein aktiver Druck",
   "web.status.idle": "Leerlauf",
