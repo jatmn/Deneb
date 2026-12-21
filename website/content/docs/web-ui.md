@@ -41,8 +41,10 @@ Hiding the tab does not pause or cancel a print.
 
 If the Web service reports **Offline**, you can still read saved history
 in **Jobs**. Heating, motion, Pause and Resume are disabled until fresh
-status permits them. You can still request Cancel or Cooldown in
-**Control**. Check the touchscreen to confirm what the printer is doing.
+status permits them. If going offline disables or removes the control
+with keyboard focus, focus moves to the top of the page. You can still
+request Cancel or Cooldown in **Control**. Check the touchscreen to
+confirm what the printer is doing.
 If the Web service itself fails to return status within 2.5 seconds, the
 dashboard hides Status, Jobs and Control and shows connection help.
 If keyboard focus was on the hidden page, it moves to the help link.

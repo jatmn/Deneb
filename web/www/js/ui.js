@@ -165,16 +165,15 @@ Deneb.ui = {
         var help = document.getElementById('connection-help');
         if (help) {
             var content = document.getElementById('content');
-            // A reachable API still serves history, Stop and cooldown.
-            var hideContent = !!data.serviceUnavailable &&
-                (this.currentPage === 'control' || this.currentPage === 'jobs' || this.currentPage === 'status');
-            // Hiding a focused element can reset activeElement to the body.
+            var servicePage = this.currentPage === 'control' || this.currentPage === 'jobs' ||
+                this.currentPage === 'status';
+            // Hiding or disabling a focused element can reset activeElement to the body.
             var focused = document.activeElement;
-            var moveFocus = focused && ((hideContent && !content.hidden && content.contains(focused)) ||
-                (live && !help.hidden && focused.id === 'connection-link'));
+            var offlineFocus = !live && servicePage && focused && !content.hidden && content.contains(focused);
+            var hideFocusedLink = live && !help.hidden && focused && focused.id === 'connection-link';
             help.hidden = live;
-            content.hidden = hideContent;
-            if (moveFocus) this.focusPage();
+            // A reachable API still serves history, Stop and cooldown.
+            content.hidden = !!data.serviceUnavailable && servicePage;
         }
         var plate = document.getElementById('plate-waiting');
         if (this.currentPage === 'status') this.updateProfileButton(data || {});
@@ -197,6 +196,11 @@ Deneb.ui = {
         else if (this.currentPage === 'about') this.updateController(live ? data : null);
         else if (this.currentPage === 'jobs') this.updateJobsPage();
         else if (this.currentPage === 'settings' && Deneb.updateRestart) Deneb.updateRestart();
+
+        // The first offline update can disable a control or remove a Jobs action
+        // before the fallback request times out.
+        if (hideFocusedLink || (offlineFocus &&
+            (content.hidden || focused.disabled || !content.contains(focused)))) this.focusPage();
     },
 
     updateJobWarning: function(data) {

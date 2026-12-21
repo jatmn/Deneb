@@ -88,22 +88,61 @@ async function checkMotion(page, strings) {
 }
 
 async function checkConnectionFocus(page, settings) {
-    // Apply the snapshots together so real status events cannot interleave.
-    const transitions = () => page.evaluate(() => {
-        const { Deneb, document } = globalThis;
-        const live = Deneb.ui.lastStatus;
-        const offline = { connected: false, status: 'offline' };
-        const outage = { serviceUnavailable: true };
-        return [offline, outage, outage, offline, live, live].map(status => {
-            Deneb.liveStatus(status);
-            return document.activeElement.id || document.activeElement.dataset.page;
-        });
+    // Stop real events while replaying the disconnect and fallback timeout.
+    const live = await page.evaluate(() => {
+        globalThis.Deneb.api.disconnectSSE();
+        return globalThis.Deneb.ui.lastStatus;
     });
+    const offline = { ...live, connected: false, status: 'offline' };
+    const outage = { connected: false, status: 'offline', serviceUnavailable: true };
+    async function update(data, expected) {
+        const focused = await page.evaluate(async status => {
+            const { Deneb, document, requestAnimationFrame } = globalThis;
+            Deneb.liveStatus(status);
+            // Let the browser process focus loss when a control becomes disabled.
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const el = document.activeElement;
+            return el.id || el.dataset.page || el.tagName;
+        }, data);
+        assert.equal(focused, expected);
+    }
+
     await page.locator('#skip-nav').press('Enter');
-    assert.deepEqual(await transitions(),
-        ['content', 'connection-link', 'connection-link', 'connection-link', 'content', 'content']);
+    await update(offline, 'content');
+    await update(outage, 'connection-link');
+    await update(outage, 'connection-link');
+    await update(offline, 'connection-link');
+    await update(live, 'content');
+    await update(live, 'content');
+
+    await page.locator('nav [data-page=control]').click();
+    const home = page.locator('.motion-home');
+    await home.focus();
+    assert.ok(await home.evaluate(el => el.matches(':enabled:focus')));
+    await update(offline, 'content');
+    assert.ok(await home.isDisabled());
+    await update(outage, 'connection-link');
+    await update(live, 'content');
+
+    await page.locator('#motion-step-input').focus();
+    await update(offline, 'motion-step-input');
     await settings.focus();
-    assert.deepEqual(await transitions(), Array(6).fill('settings'));
+    for (const status of [offline, outage, outage, offline, live, live])
+        await update(status, 'settings');
+
+    // Jobs removes the acknowledgement button when its fault is no longer live.
+    await page.locator('nav [data-page=jobs]').click();
+    await page.locator('#jobs-history').getByText('sample.gcode', { exact: true }).waitFor();
+    await update({ connected: true, status: 'error', has_error: true, native_active: false,
+        is_printing: false, is_paused: false, file_refusal_id: '23',
+        diagnostics: { error_detail: 'Simulated file refusal' } }, 'content');
+    const acknowledge = page.locator('#jobs-refusal button');
+    await acknowledge.focus();
+    assert.ok(await acknowledge.evaluate(el => el.matches(':enabled:focus')));
+    await update(offline, 'content');
+    assert.equal(await acknowledge.count(), 0);
+    await update(outage, 'connection-link');
+    await update(live, 'content');
 }
 
 async function checkPage(page, origin, wide) {
