@@ -84,6 +84,7 @@ void deneb_error_clear(deneb_error_t *error)
     if (!error)
         return;
 
+    error->policy_refused = 0;
     error->code = DENEB_ERROR_NONE;
     error->key = deneb_error_code_key(error->code);
     error->category = deneb_error_code_category(error->code);
