@@ -79,6 +79,7 @@ set(LVGL_SOURCE_GLOBS
     "${LVGL_DIR}/src/indev/lv_indev_scroll.c"
     "${LVGL_DIR}/src/layouts/lv_layout.c"
     "${LVGL_DIR}/src/layouts/flex/*.c"
+    "${LVGL_DIR}/src/libs/qrcode/qrcodegen.c"
     "${LVGL_DIR}/src/logging/lv_log.c"
     "${LVGL_DIR}/src/misc/*.c"
     "${LVGL_DIR}/src/misc/cache/*.c"
@@ -95,8 +96,10 @@ set(LVGL_SOURCE_GLOBS
     "${LVGL_DIR}/src/tick/*.c"
     "${LVGL_DIR}/src/widgets/bar/*.c"
     "${LVGL_DIR}/src/widgets/button/*.c"
+    "${LVGL_DIR}/src/widgets/canvas/*.c"
     "${LVGL_DIR}/src/widgets/image/*.c"
     "${LVGL_DIR}/src/widgets/label/*.c"
+    "${LVGL_DIR}/src/widgets/qrcode/*.c"
     "${LVGL_DIR}/src/widgets/slider/*.c"
     "${LVGL_DIR}/src/widgets/switch/*.c"
 )
@@ -514,13 +517,17 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-ui-loop-tests COMMAND deneb-ui-loop-tests)
 
     add_executable(deneb-about-tests tests/test_about.c src/screens/screen_about.c
+        ../common/print/printer_identity.c
+        ../common/print/print_state_rules.c ../common/print/print_string.c
         src/app_fonts.c src/locale.c src/fonts/deneb_font_i18n_12.c
         src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c)
     target_include_directories(deneb-about-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-about-tests PRIVATE DENEB_IMAGE_BOOT DENEB_RAM_PREVIEW
-        DENEB_OS_RELEASE="openwrt_release" LOCALE_DIR=".")
+        DENEB_OS_RELEASE="openwrt_release" LOCALE_DIR="."
+        DENEB_CLUSTER_UCI_CONFIG_DIR="." DENEB_CLUSTER_UCI_DELTA_DIR="."
+        DENEB_CLUSTER_UCI_OVERRIDE_DIR=".")
     target_link_libraries(deneb-about-tests PRIVATE deneb-lvgl m pthread)
-    target_link_options(deneb-about-tests PRIVATE -Wl,--wrap=read)
+    target_link_options(deneb-about-tests PRIVATE -Wl,--wrap=read,--wrap=popen,--wrap=pclose)
     add_test(NAME deneb-about-tests COMMAND deneb-about-tests)
 
     add_executable(deneb-touch-settings-tests tests/test_touch_settings.c
