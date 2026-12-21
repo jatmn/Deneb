@@ -227,7 +227,7 @@ them yet.
 
 When **Review print** finds a G-code duration, it shows the estimate
 beside the filename in hours, minutes and seconds. For example,
-**~0:04:01** means about four minutes. A slicer estimate can take a
+**~1:45:22** in the example means about an hour and 45 minutes. A slicer estimate can take a
 moment to appear. An archive preview alone has no time estimate.
 
 On the installed build, refresh after changing USB sticks or switching
@@ -471,9 +471,9 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
-  <a class="deneb-zoom" href="/images/screens/print-review.png" data-title="Review print" data-caption="Check the preview and compare the loaded material and nozzle with the file. Use Save G-code to keep a copy on the card.">
+  <a class="deneb-zoom" href="/images/screens/print-review.png" data-title="Review print" data-caption="The estimated time appears beside the filename. Check the material and nozzle before printing. Use Save G-code to keep a copy on the card.">
     <div class="deneb-bezel">
-      <img src="/images/screens/print-review.png" width="320" height="240" alt="Review print screen">
+      <img src="/images/screens/print-review.png" width="320" height="240" alt="Bracket.gcode with an estimated duration of 1 hour 45 minutes 22 seconds and a material and nozzle mismatch">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -481,7 +481,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Review print</h3>
-    <p>Check the preview and compare the loaded material and nozzle with the file. Use Save G-code to keep a copy on the card.</p>
+    <p>The estimated time appears beside the filename. Check the material and nozzle before printing. Use Save G-code to keep a copy on the card.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
