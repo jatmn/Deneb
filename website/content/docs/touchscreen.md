@@ -349,13 +349,13 @@ controls vary by build.
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (45)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (53)</button>
     <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (13)</button>
     <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (15)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (17)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (25)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 45 of 45</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 53 of 53</span>
 </div>
 
 <div class="deneb-catalog">
@@ -892,7 +892,7 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/network.png" data-title="Network" data-caption="Hostname, Wi-Fi, and Ethernet status. Switch Wi-Fi off to keep the network, or confirm Forget Wi-Fi to remove it. Import settings from USB or reset Ethernet to DHCP. There is no stock captive portal. At the bottom, the SHA-256 fingerprint of the Web UI certificate, to compare with your browser on the first visit.">
+  <a class="deneb-zoom" href="/images/screens/network.png" data-title="Network" data-caption="Use Set up Wi-Fi on the installed build or import settings from USB. Scroll down for Ethernet controls, Forget Wi-Fi and the Web certificate fingerprint.">
     <div class="deneb-bezel">
       <img src="/images/screens/network.png" width="320" height="240" alt="Network screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -902,7 +902,49 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Network</h3>
-    <p>Hostname, Wi-Fi, and Ethernet status. Switch Wi-Fi off to keep the network, or confirm Forget Wi-Fi to remove it. Import settings from USB or reset Ethernet to DHCP. There is no stock captive portal. At the bottom, the SHA-256 fingerprint of the Web UI certificate, to compare with your browser on the first visit.</p>
+    <p>Use Set up Wi-Fi on the installed build or import settings from USB. Scroll down for Ethernet controls, Forget Wi-Fi and the Web certificate fingerprint. Compare the SHA-256 fingerprint with the one in your browser on your first visit.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/wifi-keyboard.png" data-title="Wi-Fi password" data-caption="Enter the password for the network you named. Tap the check mark to review the connection settings.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/wifi-keyboard.png" width="320" height="240" alt="On-screen password keyboard with masked characters, a cancel button and a check mark" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Wi-Fi password</h3>
+    <p>Enter the password for the network you named. Tap the check mark to review the connection settings.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/wifi-save.png" data-title="Save Wi-Fi" data-caption="Check the network name and choose the security mode used by your network. Saving replaces the previous network.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/wifi-save.png" width="320" height="240" alt="Sample network Studio Wi-Fi with separate Save WPA2 and Save WPA3 buttons" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Save Wi-Fi</h3>
+    <p>Check the network name and choose the security mode used by your network. Saving replaces the previous network.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/wifi-forget.png" data-title="Forget Wi-Fi" data-caption="Forget Wi-Fi turns Wi-Fi off and removes the saved network and password. To keep them, cancel and use the Wi-Fi switch instead.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/wifi-forget.png" width="320" height="240" alt="Confirmation before deleting Studio Wi-Fi from the printer" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Forget Wi-Fi</h3>
+    <p>Forget Wi-Fi turns Wi-Fi off and removes the saved network and password. To keep them, cancel and use the Wi-Fi switch instead.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -917,7 +959,62 @@ controls vary by build.
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Digital Factory</h3>
     <p>Sign in to Digital Factory, tap Connect on the printer and enter the PIN in your account. Wait for Connected. If the code expires or you see Request unconfirmed, check the network and the latest status. Retry connection requests another connection without first removing the saved pairing.</p>
-    <p>To end cloud pairing, tap Disconnect, then choose Disconnect above Cancel. If the status changes, tap Cancel and check the new status.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/digital-factory-pin.png" data-title="Pair Digital Factory" data-caption="Enter the PIN shown on your own printer in Digital Factory. The example code here is fictitious.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/digital-factory-pin.png" width="320" height="240" alt="Digital Factory showing an example pairing PIN" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Pair Digital Factory</h3>
+    <p>Enter the PIN shown on your own printer in Digital Factory. The example code here is fictitious.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/digital-factory-timeout.png" data-title="Unconfirmed request" data-caption="Check the network and the latest report before you retry. A late reply can still change the status.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/digital-factory-timeout.png" width="320" height="240" alt="Digital Factory with Request unconfirmed and Retry connection" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Unconfirmed request</h3>
+    <p>Check the network and the latest report before you retry. A late reply can still change the status.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/digital-factory-retry.png" data-title="Retry connection" data-caption="Retry connection keeps the saved pairing while requesting another connection.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/digital-factory-retry.png" width="320" height="240" alt="Digital Factory reconnecting with Retry connection and Disconnect controls" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Retry connection</h3>
+    <p>Retry connection keeps the saved pairing while requesting another connection.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/digital-factory-disconnect.png" data-title="Disconnect Digital Factory" data-caption="Tap Disconnect to confirm that you want to end the pairing. Cancel keeps the existing pairing.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/digital-factory-disconnect.png" width="320" height="240" alt="End cloud pairing confirmation with Disconnect and Cancel buttons" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Disconnect Digital Factory</h3>
+    <p>Tap Disconnect above Cancel to confirm. If the status changes, tap Cancel and check the latest report.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -950,7 +1047,7 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/about.png" data-title="About Deneb" data-caption="Deneb version, stock base, repository, printer ID, and certifications.">
+  <a class="deneb-zoom" href="/images/screens/about.png" data-title="About Deneb" data-caption="Check the full build version and platform. Test versions begin with 0.0.0-test+ and show the build commit. The example uses zeros.">
     <div class="deneb-bezel">
       <img src="/images/screens/about.png" width="320" height="240" alt="About Deneb screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -960,8 +1057,22 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>About Deneb</h3>
-    <p>Open Settings → About Deneb to see the full Deneb version, OpenWrt release and running Linux version. Long build names move to a second line so you can read the whole version at once. Swipe up for the printer ID and certifications. If the printer has a valid UUID, scan the QR code to copy that ID. A fallback network address appears as text only.</p>
-    <p>Test builds show <code>0.0.0-test+</code> followed by the commit and never count as newer than a release. A release will show a number such as 1.2.3. The interactive preview says Deneb RAM. The older overlay shown here lists its stock base.</p>
+    <p>Open Settings → About Deneb to see the full Deneb version, OpenWrt release and running Linux version. Long build names move to a second line. The interactive preview says Deneb RAM.</p>
+    <p>Test builds show <code>0.0.0-test+</code> followed by the commit. This example uses zeros. Test builds never count as newer than a release such as 1.2.3.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/printer-id.png" data-title="Printer ID" data-caption="Scroll down in About Deneb. When the printer has a valid UUID, the QR code contains the same ID printed above it.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/printer-id.png" width="320" height="240" alt="Example printer UUID and its matching QR code on the About Deneb screen" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Printer ID</h3>
+    <p>Swipe up in About Deneb for the printer ID and certifications. Scan the QR code to copy the UUID shown above it. A fallback network address appears as text only.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -1000,11 +1111,10 @@ controls vary by build.
 ## Compared with stock
 
 Stock menus were tap-only. Deneb adds swipe scrolling and drag sliders, puts
-Status, Manual Control, and Temperature on the home menu, and uses USB files
-for network setup instead of a captive portal. The Update Firmware screen
-shown here comes from the retired two-file install and lists its `.deneb`
-packages only. It changes for the Deneb image; see
-[Installing Deneb](/docs/quick-start/).
+Status, Manual Control, and Temperature on the home menu, and supports
+network setup on the installed touchscreen or from USB. Update Firmware
+can scan a USB drive and report refused files. See
+[Installing Deneb](/docs/quick-start/) for the current installation options.
 
 ## Checking a slow touchscreen
 

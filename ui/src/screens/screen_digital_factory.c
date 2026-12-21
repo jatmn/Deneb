@@ -47,6 +47,12 @@ static uint32_t binding_checked_at;
 
 extern char **environ;
 
+#ifdef BACKEND_COMM_STUB
+static const char *catalog_report;
+#else
+#define catalog_report NULL
+#endif
+
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
 /* A cached report or a bridge reply alone cannot establish a live link.
  * Only the connected daemon keeps the report locked. Never show a PIN here. */
@@ -69,6 +75,12 @@ bool digital_factory_link_live(void)
 
 static void read_status(char *dst, size_t dst_size)
 {
+#ifdef BACKEND_COMM_STUB
+    if (catalog_report) {
+        snprintf(dst, dst_size, "%s", catalog_report);
+        return;
+    }
+#endif
     dst[0] = '\0';
     FILE *fp = fopen(DF_STATUS_FILE, "re");
     if (!fp)
@@ -149,17 +161,17 @@ static bool update_button_states(const char *status)
                   strcmp(state, "connecting") == 0 || pairing;
 
     /* The bridge can truncate the status before it updates the binding. */
-    bool busy = disconnecting || bridge_is_busy();
+    bool busy = disconnecting || (!catalog_report && bridge_is_busy());
     /* A command can time out while the connector is still dialing. Its
      * later confirmation supersedes the failure, including after re-entry. */
-    bool unconfirmed = !busy && access(DF_CONNECT_FAILED, F_OK) == 0;
+    bool unconfirmed = !busy && !catalog_report && access(DF_CONNECT_FAILED, F_OK) == 0;
     if (unconfirmed && (connected || have_pin)) {
         rmdir(DF_CONNECT_FAILED);
         unconfirmed = false;
     }
     if (active || busy)
         binding_known = false;
-    bool can_disconnect = !busy && (active || has_cloud_binding());
+    bool can_disconnect = !busy && (active || (!catalog_report && has_cloud_binding()));
 
     lv_obj_set_state(connect_button, LV_STATE_DISABLED, connected || busy);
     lv_obj_set_state(disconnect_button, LV_STATE_DISABLED, !can_disconnect);
@@ -486,3 +498,42 @@ const screen_ops_t screen_digital_factory = {
     .refresh = refresh_status,
     .refresh_period_ms = 1000,
 };
+
+#ifdef BACKEND_COMM_STUB
+/* Resolve controls from sample reports without consulting a live bridge,
+ * its timeout marker or a saved binding. No refresh timer is installed. */
+static lv_obj_t *df_example(const char *report, bool confirm)
+{
+    lv_obj_t *page = df_create();
+    catalog_report = report;
+    refresh_status();
+    if (confirm)
+        disconnect_cb(NULL);
+    catalog_report = NULL;
+    return page;
+}
+
+static lv_obj_t *df_disconnected(void) { return df_example("state=disconnected", false); }
+const screen_ops_t screen_digital_factory_example = {
+    .name = "settings.digital_factory", .create = df_disconnected, .destroy = df_destroy, .show_back = true
+};
+
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+static lv_obj_t *df_pin(void) { return df_example("state=enter_pin pin=0000", false); }
+static lv_obj_t *df_timeout(void) { return df_example("status=timeout", false); }
+static lv_obj_t *df_retry(void) { return df_example("state=reconnecting", false); }
+static lv_obj_t *df_disconnect(void) { return df_example("state=connected", true); }
+const screen_ops_t screen_df_pin_example = {
+    .name = "settings.digital_factory", .create = df_pin, .destroy = df_destroy, .show_back = true
+};
+const screen_ops_t screen_df_timeout_example = {
+    .name = "settings.digital_factory", .create = df_timeout, .destroy = df_destroy, .show_back = true
+};
+const screen_ops_t screen_df_retry_example = {
+    .name = "settings.digital_factory", .create = df_retry, .destroy = df_destroy, .show_back = true
+};
+const screen_ops_t screen_df_disconnect_example = {
+    .name = "settings.digital_factory", .create = df_disconnect, .destroy = df_destroy, .show_back = true
+};
+#endif
+#endif
