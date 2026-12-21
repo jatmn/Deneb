@@ -98,8 +98,9 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     fs.renameSync(pages + '.hidden', pages);
     assert.equal(fs.existsSync(log), false);
 
+    // Both 49.96 and 50.04 arrive as 50.0. Only CHECK_COLD can distinguish them.
     const idle = {connected: true, manual_action_allowed: true, status: 'idle',
-        nozzle_temp_cur: 24, nozzle_temp_set: 0, bed_temp_cur: 26, bed_temp_set: 0};
+        nozzle_temp_cur: 50, nozzle_temp_set: 0, bed_temp_cur: 50, bed_temp_set: 0};
     for (const result of ['accepted', 'uncertain', 'lost']) {
         const fields = {'status-dot': {}};
         const calls = [];
@@ -138,13 +139,34 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         const button = fields['restart-button'];
         await Deneb.loadSettings();
         assert.equal(fields['restart-card'].hidden, false);
-        for (const unsafe of [{connected: false}, {bed_temp_cur: 50}, {nozzle_temp_set: 200},
+        for (const unsafe of [{connected: false}, {bed_temp_missing: true}, {nozzle_temp_set: 200},
             {manual_action_allowed: false}, {has_error: true}, {status: 'printing'}]) {
             Deneb.ui.updateStatus({...idle, ...unsafe});
             assert.equal(button.disabled, true);
             await Deneb.restartPrinter();
         }
         assert.deepEqual(calls, []);
+        if (result === 'accepted') {
+            const temperature = {current: 50, target: 0};
+            Deneb.ui.updateStatus({...idle, bed: {temperature},
+                heads: [{extruders: [{hotend: {temperature}}]}]});
+            assert.equal(button.disabled, false);
+            fs.writeFileSync(file('cold-busy'), '');
+            await Deneb.restartPrinter();
+            assert.deepEqual(calls.splice(0), ['POST']);
+            assert.match(fields['restart-result'].textContent, /Restart refused/);
+
+            const confirm = context.confirm;
+            context.confirm = () => {
+                fs.writeFileSync(file('cold-busy'), '');
+                return true;
+            };
+            await Deneb.restartPrinter();
+            context.confirm = confirm;
+            assert.deepEqual(calls.splice(0), ['POST', 'PUT']);
+            assert.match(fields['restart-result'].textContent, /Restart refused/);
+            assert.equal(fs.existsSync(log), false);
+        }
         Deneb.ui.updateStatus(idle);
         assert.equal(button.disabled, false);
         await Deneb.restartPrinter();

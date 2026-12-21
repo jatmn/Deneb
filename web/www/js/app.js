@@ -340,16 +340,16 @@ Deneb.restartReady = function() {
     if (!data || data.connected !== true || data.status !== 'idle' ||
             data.manual_action_allowed !== true || data.native_active || data.has_error ||
             data.is_printing || data.is_paused || data.serviceUnavailable) return false;
-    function cold(sensor, component) {
+    // Readings are rounded for display. The print service checks cold at both steps.
+    function heaterOff(sensor, component) {
         var reading = component && component.temperature;
         var current = reading ? reading.current : data[sensor + '_temp_cur'];
         var target = reading ? reading.target : data[sensor + '_temp_set'];
-        return !data[sensor + '_temp_missing'] && Number.isFinite(current) &&
-            current > 0 && current < 50 && target === 0;
+        return !data[sensor + '_temp_missing'] && Number.isFinite(current) && target === 0;
     }
     var head = data.heads && data.heads[0];
     var extruder = head && head.extruders && head.extruders[0];
-    return cold('nozzle', extruder && extruder.hotend) && cold('bed', data.bed);
+    return heaterOff('nozzle', extruder && extruder.hotend) && heaterOff('bed', data.bed);
 };
 
 Deneb.updateRestart = function() {

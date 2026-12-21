@@ -91,6 +91,19 @@ int main(void)
         sample(bad[i], true);
         assert(!ready());
     }
+    /* The same displayed readings can have different CHECK_COLD results. */
+    const char *rounded[] = {
+        "T0:49.96/0@0 B49.96/0@0\n",
+        "T0:50.04/0@0 B49.96/0@0\n",
+        "T0:49.96/0@0 B50.04/0@0\n"
+    };
+    for (size_t i = 0; i < sizeof(rounded) / sizeof(*rounded); i++) {
+        char payload[1536];
+        sample(rounded[i], true);
+        assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+        assert(strstr(payload, "\"headTcur\":50.0,") && strstr(payload, "\"bedTcur\":50.0,"));
+        assert(ready() == (i == 0));
+    }
     sample(cold, true);
     assert(ready());
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
