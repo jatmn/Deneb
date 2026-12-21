@@ -19,7 +19,7 @@
 #define LOCALE_DIR      "/etc/deneb/locales"
 #endif
 #define MAX_FILE_SIZE   32768
-#define MAX_ENTRIES     416
+#define MAX_ENTRIES     448
 #define MAX_KEY_LEN     48
 #define MAX_VAL_LEN     128
 #define MAX_LANG_LEN    16
@@ -33,6 +33,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"menu.jog", "Manual Control"},
     {"menu.temp", "Temperature"},
     {"menu.settings", "Settings"},
+    {"home.no_link", "No live link"},
     {"preview.locked", "Disabled in RAM preview"},
     {"preview.read_only", "RAM preview - Read only"},
     {"preview.card_info_fmt", "%s, %s partition(s)"},
@@ -67,7 +68,8 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"reset.after", "SSH turns off. The controller resets to defaults. Setup starts after restart."},
     {"reset.disabled", "Reset is disabled until recovery is proven."},
     {"reset.unavailable", "Check the card, release reset and finish any print or upload. Open reset again."},
-    {"reset.incomplete", "Reset incomplete. Service required."},
+    {"reset.incomplete", "Reset incomplete. Prints and uploads blocked. Service required."},
+    {"reset.blocked", "Maintenance incomplete. Prints and uploads blocked. Service required."},
     {"reset.expired", "Confirmation expired. Open reset again."},
     {"reset.restarting", "Restarting into setup..."},
     {"update.hint", "Insert a USB drive and scan for updates."},
@@ -97,6 +99,13 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"setup.skip", "Continue once"},
     {"setup.retry", "Try again"},
     {"status.remote", "LAN request"},
+    {"lan.title", "LAN requests"},
+    {"lan.tip", "Routed means sent for processing. No sender or result is recorded."},
+    {"lan.empty", "No LAN records available."},
+    {"lan.age_fmt", "%s ago"},
+    {"lan.job", "Job"},
+    {"lan.routed", "Routed"},
+    {"lan.denied", "Denied"},
     {"status.idle", "Idle"},
     {"status.printing", "Printing"},
     {"status.paused", "Paused"},
@@ -104,26 +113,48 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"status.heating", "Heating"},
     {"status.cooling", "Cooling"},
     {"status.error", "Error"},
+    {"status.job_warning", "G-code warning"},
+    {"status.job_advice", "Job accepted. Go back for print controls. Check the slicer settings before printing this file again."},
+    {"refusal.title", "File refused"},
+    {"refusal.ack", "Acknowledge"},
+    {"refusal.hint", "Check the file. Acknowledging clears this message without starting a print."},
+    {"refusal.wait", "Waiting for status"},
+    {"refusal.unconfirmed", "Unconfirmed. Check Status."},
+    {"refusal.failed", "Acknowledgement failed. Check Status."},
     {"status.complete", "Complete"},
     {"status.preparing", "Preparing"},
     {"status.nozzle", "Nozzle"},
     {"status.bed", "Bed"},
+    {"status.total", "Total"},
+    {"status.left", "Left"},
     {"status.no_file", "No file loaded"},
     {"print.no_files", "No printable files found"},
     {"print.local_incomplete", "Local file scan incomplete"},
+    {"print.saved", "Saved jobs"},
+    {"print.import", "Save G-code"},
+    {"print.import_hint", "Save the model to the card, then review it before starting."},
+    {"print.importing", "Saving to card. Back cancels."},
+    {"print.import_failed", "Cannot save. Check the file and card."},
+    {"print.exists", "Name in use. Rename the file on USB."},
+    {"print.space", "Not enough space on the card."},
     {"print.page", "Page"},
     {"storage.install", "Switch off and install a microSD card.\n4 GB minimum, 8 GB recommended."},
     {"storage.changed", "Card changed. No data erased. Switch off and reinstall the accepted microSD card."},
     {"storage.empty", "Blank card verified. This test image cannot prepare it. Switch off and fit another card.\n4 GB minimum, 8 GB recommended."},
     {"storage.replace", "Card changed. Use this card and keep its files?"},
+    {"storage.reformat", "Card changed. Back up its files before formatting or use a different card."},
     {"storage.use", "Use as is"},
     {"storage.failed", "Card not accepted. Check the card and try again."},
     {"storage.volume", "Cannot write to this card. Use another microSD card or back up your files before reformatting.\n4 GB minimum, 8 GB recommended."},
     {"storage.unavailable", "Storage unavailable. Check the card and wait for maintenance to finish."},
+    {"storage.preparing", "Checking the first microSD card. A blank card will be prepared. Keep power on and leave the card in. Reopen Print to check."},
     {"print.start", "Start Print"},
     {"print.stop", "Stop"},
     {"print.pause", "Pause"},
     {"print.resume", "Resume"},
+    {"print.failed", "failed"},
+    {"print.resume_blocked", "No nozzle target. Use Stop."},
+    {"print.unconfirmed", "unconfirmed"},
     {"print.cancel", "Cancel"},
     {"print.selected_fmt", "Selected\n%s\n\nReview material/nozzle before starting."},
     {"print.ready", "Ready to start selected file"},
@@ -133,7 +164,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"print.pausing", "Pausing..."},
     {"print.resuming", "Resuming..."},
     {"print.resumed", "Resumed"},
-    {"print.stopping", "Stopping and cooling"},
+    {"print.stopping", "Stopping..."},
     {"print.queue_uncleared", "Stop sent. Queue not cleared."},
     {"print.cancelled", "Cancelled"},
     {"print.select_usb_file", "Select a USB print file"},
@@ -155,6 +186,9 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"material.change", "Change Material"},
     {"material.load_change", "Load / Change Material"},
     {"material.set", "Set Material"},
+    {"material.feed", "Feed 1 mm"},
+    {"material.retract", "Retract 1 mm"},
+    {"material.step_ready", "Ready. Each tap moves 1 mm."},
     {"material.move", "Move Material"},
     {"material.finish_move", "Finish Material Move"},
     {"material.stop", "Stop"},
@@ -199,6 +233,14 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"settings.nozzle_size_hint", "Select the installed nozzle size."},
     {"settings.digital_factory", "Digital Factory"},
     {"settings.frame_lighting", "Frame Lighting"},
+    {"settings.touch_sound", "Touch sounds"},
+    {"touch_sound.hint", "Play a short tone for taps, swipes and slider moves."},
+    {"settings.startup_sound", "Startup melody"},
+    {"startup_sound.hint", "Play a short melody at startup when Touch sounds are on."},
+    {"settings.job_warnings", "G-code warnings"},
+    {"job_warnings.hint", "For new jobs with unreviewed G-code. Jobs already being checked or printed keep their setting."},
+    {"job_warnings.warn", "Warn"},
+    {"job_warnings.reject", "Reject job"},
     {"settings.factory_reset", "Factory Reset"},
     {"settings.save_failed", "Save failed"},
     {"settings.save_unconfirmed", "Save unconfirmed"},
@@ -227,6 +269,21 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"error.serial", "Controller link fault. Printer state is uncertain. Check communication before sending another command."},
     {"error.storage", "Storage fault. Check the card and job file when the printer is idle."},
     {"error.other", "Record the fault and check the printer before reuse. Closing this report leaves the fault unchanged."},
+    {"error.nozzle", "Invalid nozzle temperature. Keep clear of hot parts. Have the nozzle sensor checked."},
+    {"error.heater", "Nozzle heating fault. Keep clear of hot parts. Have the heater and sensor checked."},
+    {"error.bed", "Invalid bed temperature. Keep clear of the plate. Have the bed sensor checked."},
+    {"error.z", "Z limit switch fault. Keep clear. Do not move or home the axes. Have the Z drive and switch checked."},
+    {"error.xy", "X/Y limit switch fault. Keep clear. Do not move or home the axes. Have the X/Y drives and switches checked."},
+    {"error.position", "Move outside the build volume. Keep clear. Check the printer profile and model placement before slicing again."},
+    {"error.electronics", "Controller electronics fault. Record the code and have the electronics checked before use."},
+    {"error.power", "24 V power check failed. Do not use the printer. Have the power supply checked."},
+    {"error.sensor_link", "Temperature sensor link lost. Keep clear of hot parts. Have the sensor connections checked."},
+    {"error.unverified", "Controller firmware unverified. Motion is disabled. Have the installed firmware and verification record checked."},
+    {"error.command", "Command failed. Check the printer state and the requested operation or G-code before retrying."},
+    {"error.firmware", "Controller fault. Record the message and have the controller checked before use."},
+    {"error.lost", "Printer state unknown. Check the printer before sending any commands."},
+    {"error.cleared", "No fault reported"},
+    {"error.recheck", "Check the printer and job status before use. Closing this page does not resume a print."},
     {"digital_factory.unknown", "No status available"},
     {"digital_factory.last_report", "Last cloud report"},
     {"error.er_code", "ER code"},
@@ -273,8 +330,14 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"network.addresses", "IPv4 addresses"},
     {"network.wifi_label", "WiFi:"},
     {"network.eth_label", "Ethernet:"},
+    {"network.setup_wifi", "Set up Wi-Fi"},
+    {"network.password", "Password (8-63)"},
+    {"network.replace_wifi", "Replace any saved Wi-Fi network and password with these settings? The printer may disconnect."},
+    {"network.save_wifi_fmt", "Save %s"},
+    {"network.wifi_reload", "Wi-Fi saved. Reload failed. Restart when idle."},
     {"network.import_wifi", "Load WiFi Settings from USB"},
-    {"network.disconnect_wifi", "Disconnect WiFi"},
+    {"network.disconnect_wifi", "Forget Wi-Fi"},
+    {"network.forget_note", "Turn off Wi-Fi and remove this saved network and password? Wi-Fi setup will be required to reconnect."},
     {"network.import_eth", "Load Ethernet Settings from USB"},
     {"network.reset_eth", "Reset Ethernet to DHCP"},
     {"network.wifi_power", "WiFi"},
@@ -291,12 +354,15 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"network.no_usb", "No USB drive found"},
     {"network.no_wifi_txt", "wifi.txt not found on USB"},
     {"network.no_eth_txt", "eth.txt not found on USB"},
-    {"network.wifi_disconnected", "WiFi disconnected"},
+    {"network.wifi_disconnected", "Saved Wi-Fi network removed"},
+    {"network.forget_reload", "Network removed. Wi-Fi may still be on until a restart."},
+    {"network.forget_failed", "Could not confirm removal. Check Wi-Fi settings when idle."},
     {"network.wifi_no_ssid", "No SSID in wifi.txt"},
     {"network.wifi_parse_error", "Parse error in wifi.txt"},
     {"network.wifi_configured_fmt", "WiFi configured: %s"},
     {"network.wifi_save_failed", "Failed to save WiFi config"},
-    {"network.wifi_restarting", "WiFi configured, restarting..."},
+    {"network.wifi_restarting", "WiFi saved. Network restart failed."},
+    {"network.wifi_ntp_restart_failed", "WiFi saved but time sync did not restart. Reboot or fix NTP over SSH."},
     {"network.wifi_setup_failed", "WiFi setup failed"},
     {"network.wifi_not_configured", "WiFi not configured"},
     {"network.wifi_off_fmt", "WiFi off (%s)"},
@@ -308,7 +374,8 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"network.eth_static_fmt", "Ethernet static: %s"},
     {"network.eth_dhcp_set", "Ethernet set to DHCP"},
     {"network.eth_save_failed", "Failed to save Ethernet config"},
-    {"network.eth_restarting", "Ethernet configured, restarting..."},
+    {"network.eth_restarting", "Ethernet saved. Network restart failed."},
+    {"network.eth_ntp_restart_failed", "Ethernet saved but time sync did not restart. Reboot or fix NTP over SSH."},
     {"network.eth_setup_failed", "Ethernet setup failed"},
     {"network.eth_status_static_fmt", "%s (static)"},
     {"network.eth_status_dhcp_fmt", "%s (DHCP)"},
@@ -331,6 +398,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"diagnostics.off", "off"},
     {"diagnostics.usb_required", "Insert a writable USB drive first"},
     {"level.message", "Run each leveling step in order, then finish."},
+    {"level.plate", "Return to Home to confirm the build plate is clear."},
     {"level.busy", "Printer busy or status unavailable"},
     {"level.moving", "Moving to leveling point..."},
     {"level.ready_next", "Ready for the next leveling step."},
@@ -355,13 +423,19 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"factory_reset.started", "Factory reset started"},
     {"factory_reset.tap_again", "Tap again to erase settings"},
     {"digital_factory.title", "Digital Factory"},
+    {"digital_factory.receiving", "Receiving print"},
+    {"digital_factory.receive_failed", "Transfer failed"},
+    {"digital_factory.check_jobs", "Unconfirmed. Check Jobs"},
     {"digital_factory.cluster", "Cluster"},
     {"digital_factory.service", "Service"},
     {"digital_factory.request_running", "Digital Factory request already running"},
     {"digital_factory.requesting_pin", "Requesting pairing PIN..."},
-    {"digital_factory.tap_disconnect", "Tap again to disconnect"},
+    {"digital_factory.confirm_disconnect", "End cloud pairing?"},
     {"digital_factory.disconnect_requested", "Disconnect requested"},
     {"digital_factory.pair_show_pin", "Connect"},
+    {"digital_factory.retry", "Retry connection"},
+    {"digital_factory.enter_pin", "Enter in Digital Factory"},
+    {"digital_factory.unconfirmed", "Request unconfirmed"},
     {"digital_factory.disconnect", "Disconnect"},
     {"digital_factory.status_connected", "Connected"},
     {"digital_factory.status_disconnected", "Disconnected"},
@@ -378,7 +452,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"format.after", "No print or upload can start until formatting ends."},
     {"format.checking", "Checking the card..."},
     {"format.disabled", "Formatting is not available in this build."},
-    {"format.unavailable", "Cannot format now. Check the card and finish any print, upload or Stop, then open this page again."},
+    {"format.unavailable", "Cannot format. Check the card. Let any print, upload or Stop finish. Reopen this page."},
     {"format.expired", "Confirmation expired. Open this page again."},
     {"format.running", "Formatting. Do not switch off or remove the card."},
     {"format.done", "Card formatted and ready."},
@@ -393,8 +467,12 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"install.disabled", "Installation is disabled until recovery is proven."},
     {"install.preparing", "Copying the file into memory and checking the copy..."},
     {"install.update_fmt", "Deneb %s replaces this version. Settings, passwords and SD card files are kept. Controller firmware %s stays."},
+    {"install.reinstall_fmt", "Reinstall Deneb %s? Settings, passwords and SD card files are kept. Controller firmware %s stays."},
+    {"install.downgrade_fmt", "Downgrade Deneb %s to %s? Older firmware may lack security fixes. Erases settings and passwords. SD card files stay."},
     {"install.stock_warning", "UltiMaker firmware. Installing it removes Deneb and erases all Deneb settings and passwords."},
     {"install.confirm", "Install"},
+    {"install.confirm_reinstall", "Reinstall"},
+    {"install.confirm_downgrade", "Erase & revert"},
     {"install.confirm_stock", "Install UltiMaker"},
     {"install.copy_failed", "The file could not be copied from USB. Nothing was installed."},
     {"install.no_space", "Not enough free memory to copy the file. Nothing was installed."},
@@ -411,6 +489,11 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"network.web_cert_label", "Web UI certificate SHA-256"},
     {"network.web_cert_absent", "Not created yet"},
     {"network.web_cert_invalid", "Cannot read the certificate"},
+    {"plate.title", "Check build plate"},
+    {"plate.cool", "Wait for the nozzle and plate to cool. Keep clear of hot parts."},
+    {"plate.inspect", "Remove any print. Confirm only when the plate is clear."},
+    {"plate.retry", "Removal not confirmed. Check the plate and try again."},
+    {"plate.removed", "Print removed"},
     {"notice.title", "Notice"},
     {"notice.dismiss", "Dismiss"},
     {"notice.interrupted_title", "Print interrupted"},
@@ -422,10 +505,13 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
 
 enum { EN_DEFAULT_COUNT = sizeof(en_defaults) / sizeof(en_defaults[0]) };
 
+/* Keep room for JSON-only keys as the embedded catalog grows. */
+enum { LOCALE_SLOTS = EN_DEFAULT_COUNT + 16 > MAX_ENTRIES ? EN_DEFAULT_COUNT + 16 : MAX_ENTRIES };
+
 typedef struct {
     int extra_count;
-    uint16_t value_offsets[MAX_ENTRIES]; /* 0 means no override, others are one-based. */
-    uint16_t extra_keys[MAX_ENTRIES - EN_DEFAULT_COUNT];
+    uint16_t value_offsets[LOCALE_SLOTS]; /* 0 means no override, others are one-based. */
+    uint16_t extra_keys[LOCALE_SLOTS - EN_DEFAULT_COUNT];
     char strings[];
 } locale_catalog_t;
 
@@ -577,7 +663,7 @@ static size_t parse_locale_json(locale_catalog_t *loaded)
     const char *p = loaded->strings;
     char *packed = loaded->strings;
 
-    while (*p && parsed < MAX_ENTRIES) {
+    while (*p && parsed < LOCALE_SLOTS) {
         /* Find next key */
         p = strchr(p, '"');
         if (!p) break;
@@ -622,7 +708,7 @@ static size_t parse_locale_json(locale_catalog_t *loaded)
         if (slot < 0) {
             int extra = find_extra(loaded, key);
             if (extra < 0) {
-                if (loaded->extra_count == MAX_ENTRIES - EN_DEFAULT_COUNT)
+                if (loaded->extra_count == LOCALE_SLOTS - EN_DEFAULT_COUNT)
                     continue;
                 extra = loaded->extra_count++;
                 loaded->extra_keys[extra] = packed - loaded->strings;
@@ -788,6 +874,15 @@ int locale_format_ss(char *out, size_t out_size, const char *key,
     const char *values[] = {first, second};
 
     return locale_format_string_values(out, out_size, key, values, 2);
+}
+
+void locale_format_duration(char *out, size_t out_size, int seconds)
+{
+    if (seconds <= 0)
+        snprintf(out, out_size, "--:--");
+    else
+        snprintf(out, out_size, "%d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60,
+                 seconds % 60);
 }
 
 int locale_set(const char *lang)

@@ -111,6 +111,14 @@ profile directly.
 
 ### Cluster API v1 (polled by Cura 5.13)
 
+The printer snapshot includes the current recognized controller fault
+(ER201–ER211) for Cura and Digital Factory. The code, short description
+and severity identify the stop without sending the controller log. The
+timestamp counts seconds since boot when Deneb first observed the fault.
+The ID stays the same while that fault remains active. A lost connection
+also clears the report, so an empty list alone does not mean the printer
+is ready.
+
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/materials` | List built-in and available saved profiles. A write-protected microSD card shows only built-ins. |
@@ -121,7 +129,19 @@ profile directly.
 | <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs/` | Trailing-slash alias for job submission |
 | <span class="deneb-method deneb-method-put">PUT</span> | `/cluster-api/v1/print_jobs/{uuid}/action` | Continue or cancel the matching queued job, or pause, resume, or abort the matching active job |
 | <span class="deneb-method deneb-method-delete">DELETE</span> | `/cluster-api/v1/print_jobs/{uuid}` | Abort the matching active job or, when idle, clear the matching queue entry |
-| <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs/{uuid}/preview` | Placeholder route; currently returns HTTP 404 with an empty body (preview retrieval not yet implemented) |
+| <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs/{uuid}/preview_image` | Cura Monitor thumbnail for the matching queued or active local Cura upload. Also available as `/preview`. Returns a 116×116 BMP or HTTP 404 when unavailable. |
+
+When Deneb asks you to remove a print, Cura and Digital Factory continue to
+show the printer as `printing`. The cluster job shows `wait_cleanup` if Deneb
+observed that job and can still identify it. After a restart, the job list
+can be empty while the plate still needs inspection. Remove the print and
+confirm on the touchscreen. Remote job controls cannot clear the plate.
+
+Cura 5.13 uses the timer to distinguish **Aborted** from **Finished** while
+it asks you to remove the print. For a stopped job with no estimate or an
+expired estimate, the cluster response shows one second left so Cura
+displays **Aborted**. No printing time remains. Check the plate before
+confirming removal.
 
 ### UM API v1-shaped Web Endpoints
 
@@ -129,15 +149,34 @@ profile directly.
 | --- | --- | --- |
 | <span class="deneb-method deneb-method-get">GET</span> | `/api/v1/deneb/version` | Real Deneb firmware build version |
 | <span class="deneb-method deneb-method-get">GET</span> | `/api/v1/print_job` | Current print job metadata |
+| <span class="deneb-method deneb-method-post">POST</span> | `/api/v1/printer/validate_header` | Check G-code header fields, build volume and loaded profile |
 | <span class="deneb-method deneb-method-post">POST</span> | `/api/v1/print_job` | Upload and start a local job |
 | <span class="deneb-method deneb-method-put">PUT</span> | `/api/v1/print_job/state` | Pause, resume, or abort via Web UI |
 | <span class="deneb-method deneb-method-get">GET</span> | `/api/v1/materials` | Installed/catalog material metadata |
+
+On the full developer image, `GET /api/v1/printer` and
+`GET /api/v1/printer/heads/0/extruders/0/active_material` report the
+material selected on the printer. The default is Generic PLA. Both
+`GUID` and `guid` are empty if the identifier is unknown. Check the
+spool yourself. Deneb cannot measure how much filament is left
+(`length_remaining` is `-1`).
 
 <div class="deneb-callout deneb-callout-warn">
   <p class="deneb-callout-title">Authentication boundary</p>
   <p>Stock Cura sends print jobs and job controls without Deneb credentials. The Deneb Web UI and UM API v1 write endpoints follow the printer's access settings.</p>
   <p>Stock Cura can save material profiles over HTTP without signing in. Anyone who can reach the printer can add or update profiles, even with a Web UI password. Use a trusted local network. Uploads cannot approve a card. The RAM preview stays read-only.</p>
 </div>
+
+For a header check, send one `file` field as `application/x-www-form-urlencoded`
+over HTTPS with the usual `X-Deneb-Request: 1` header. Send only the plain
+UTF-8 G-code header, up to 100 lines and 4095 bytes for the encoded form.
+Include the Griffin 0.1 or UltiGCode flavor and all six print bounds.
+Multipart uploads, compressed files and UFP archives are unsupported here.
+
+An empty JSON array means the declared header passed. Check each returned
+`ERROR` before printing and compare any `WARNING` with the loaded material
+and nozzle. This check does not inspect toolpath moves, queue a job or start
+the printer.
 
 Uploads require an approved writable card. A missing, changed or
 write-protected card returns HTTP 503 on upload.
@@ -163,8 +202,9 @@ instead of buffering whole jobs in RAM. A pending-job metadata file at
 `/tmp/deneb-cluster-print-job.json` keeps the job visible while Deneb validates
 metadata, waits for conflict confirmation, prepares, and preheats.
 
-Current Cura sends UM2+ Connect jobs as `.ufp` archives. Deneb extracts
-`3D/model.gcode` before native registration so material/nozzle headers and
+Current Cura sends UM2+ Connect jobs as `.ufp` archives. The installed
+image includes BusyBox `unzip` with ZIP central-directory support. Deneb
+streams only `3D/model.gcode` before native registration so material/nozzle headers and
 model build-volume bounds are validated before the upload is copied into
 Deneb spool storage, written as pending metadata, or allowed to start motion. A 2026-06-14 Cura 5.13 local-network test on
 package `ff49e86b` proved this path for material-mismatch prompt, Cancel,
@@ -189,21 +229,22 @@ the print.
 
 ### When a job still appears pending after Continue or Cancel
 
-If the print service accepts **Continue** or **Cancel** but the cluster API
-cannot update the queue file, the action endpoint returns HTTP 200 with
+The print service can accept **Continue** or confirm idle for **Cancel**
+even if the cluster API cannot update the queue file. In that case the
+action endpoint returns HTTP 200 with
 `Command accepted. Check job status. Do not retry.` Check the printer’s
 actual state before taking further action. Acceptance alone does not confirm
 that printing has started or stopped.
 
-If the print service reply is lost or the action was already claimed, the
+If the reply to **Continue** is lost or the action was already claimed, the
 API returns HTTP 200 with `Command unconfirmed. Check job status. Do not retry.`
 The touchscreen shows **Unconfirmed. Check job status.** The printer may
 already have acted. Check its actual state before making another choice.
 
 The touchscreen and API block a second **Continue** for the same job,
-even when the printer appears idle. You can still cancel a started job.
-A sent **Cancel** blocks both commands even if its reply is lost. An
-explicit refusal because a previous check is still stopping leaves
+even when the printer appears idle. If **Cancel** passed the idle check
+but cleanup failed, both actions stay blocked. An explicit refusal
+because a previous check is still stopping leaves
 **Continue** available once that check exits. A file that fails validation
 must be corrected and uploaded again.
 
@@ -212,18 +253,17 @@ remain even after the service reports idle. Deneb keeps the claim to
 avoid starting the job twice. Check the printer and the job outcome
 before using the same recovery steps as for an unconfirmed **Continue**.
 
-If **Continue** is unconfirmed and no print starts, **Cancel** can fail
-because there is no active print to cancel. The touchscreen cannot clear
-this entry. Wait until the original request has settled and verify that
-the printer is idle and the same job is still queued. Only then can a
-local client clear the queue with `DELETE /cluster-api/v1/print_jobs/{uuid}`.
-**This request aborts a matching active print.** Never
-automate this step or use it while the job status is uncertain.
+If no print starts, wait for the original request to settle and verify
+that the printer is idle. You can then choose **Cancel** on the matching
+touchscreen prompt or in Cura. Deneb asks the print service to confirm
+idle before removing the queued job. A busy reply returns HTTP 409.
+A missing reply returns HTTP 503. Both leave the entry queued. Check
+the printer and refresh the job list before trying again.
 
-Before clearing a queue entry, Deneb checks with the print service. If
-the printer became busy, the request returns HTTP 409. If the service
-cannot confirm its state, it returns HTTP 503. In both cases the entry
-stays queued. Check the printer before deciding what to do next.
+A local client can also clear a queued job with
+`DELETE /cluster-api/v1/print_jobs/{uuid}`. **Both Cura Cancel and DELETE
+abort a matching active print.** Never automate a retry or use either
+while the job status is uncertain.
 
 Use the UUID from the upload reply or the cluster job list. Deneb assigns
 one if the upload has no usable job ID. Give each new job a distinct ID.

@@ -18,10 +18,13 @@
 
 typedef struct {
     deneb_status_t status;
+    const char *plate_directory;
+    bool plate_restore_failed;
     deneb_serial_transport_t serial;
     deneb_flow_control_t flow;
     deneb_gcode_stream_t job_stream;
     struct deneb_job_check *job_check;
+    const char *job_policy_dir; /* Installed settings directory, static lifetime. */
     deneb_pending_job_key_t upload;
     int upload_cleanup_warned;
     deneb_heater_wait_t heater_wait;
@@ -36,6 +39,7 @@ typedef struct {
     long long manual_deadline_ms;
     int material_move_target;
     uint64_t last_ui_request;
+    uint64_t last_file_refusal_id;
     unsigned next_level_step; /* zero means a fresh homing step is required */
     int serial_ready;
     int fault_shutdown_started;

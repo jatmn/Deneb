@@ -29,6 +29,7 @@
 #endif
 
 #include "api_http.h"
+#include "api_auth.h"
 #include "api_cluster.h"
 #include "api_multipart.h"
 #include "api_print_job.h"
@@ -59,7 +60,7 @@
 #ifndef HTTP_WAIT_TIMEOUT_MS
 #define HTTP_WAIT_TIMEOUT_MS 30000
 #endif
-#define UPLOAD_FILE_TEMPLATE DENEB_UPLOAD_TEMP_DIR "/deneb-upload-XXXXXX"
+#define UPLOAD_FD_PREFIX "/proc/self/fd/"
 
 /* The signal handler may run on the upload worker thread. */
 _Static_assert(ATOMIC_BOOL_LOCK_FREE == 2, "Signal flag must be lock-free");
@@ -88,15 +89,16 @@ typedef struct {
 #ifdef DENEB_IMAGE_ADMIN
     int image_https;
     char upload_key[UPLOAD_KEY_LEN + 1];
+    char selection[sizeof(((http_response_t *)0)->file_request)];
 #endif
-    char upload_path[sizeof(UPLOAD_FILE_TEMPLATE)];
+    char upload_path[sizeof(UPLOAD_FD_PREFIX "2147483647")];
     char multipart_boundary[HTTP_MULTIPART_BOUNDARY_SIZE];
     int content_length;
     int upload_size;
     int body_prefix_len;
 } upload_request_t;
 
-_Static_assert(sizeof(UPLOAD_FILE_TEMPLATE) <= sizeof(((http_request_t *)0)->upload_path),
+_Static_assert(sizeof(((upload_request_t *)0)->upload_path) <= sizeof(((http_request_t *)0)->upload_path),
                "Upload name must fit in the routed request");
 
 typedef struct {
@@ -446,7 +448,6 @@ static void release_upload(upload_t *upload)
 {
     if (upload->temp_fd >= 0)
         close(upload->temp_fd);
-    unlink(upload->request->upload_path);
 #ifdef DENEB_IMAGE_STORAGE
     deneb_sd_release(&upload->request->storage);
 #endif
@@ -470,6 +471,25 @@ static void close_client(int fd)
     epoll_ctl(epoll_fd, EPOLL_CTL_DEL, fd, NULL);
     sse_remove_client(fd);
     close(fd);
+}
+
+/* These requests can outlive the session check in the router. Retire
+ * them before the next status push or print commit. Cura has no Web
+ * session, and actions already dispatched keep their existing owner. */
+static void close_previous_web_clients(void)
+{
+    while (sse_client_count)
+        close_client(sse_clients[sse_client_count - 1].fd);
+    for (int i = waiting_count - 1; i >= 0; --i)
+        if (waiting[i].response && waiting[i].response->output.sse_revision)
+            close_client(waiting[i].fd);
+    for (int i = 0; i < MAX_PENDING_UPLOADS; ++i) {
+        upload_t *upload = &uploads[i];
+        if (upload->request && upload->client_fd >= 0 &&
+            (!strcmp(upload->request->path, "/api/v1/print_job") ||
+             !strcmp(upload->request->path, "/api/v1/deneb/admin/reprint")))
+            close_client(upload->client_fd);
+    }
 }
 
 static void expire_http(uint64_t now_ms)
@@ -657,8 +677,12 @@ static int claim_upload(const upload_request_t *request)
     int status = upload_claim(volume, request->upload_key, &preparation.receipt);
     if (status) {
         preparation.response.status_code = status;
-        api_http_set_body_str(&preparation.response, status == 201 || status == 200 ?
-            "{\"replayed\":true,\"accepted\":true}" : "{\"message\":\"Check previous upload\"}");
+        const char *body = "{\"message\":\"Check previous upload\"}";
+        if (status == 201 || status == 200)
+            body = "{\"replayed\":true,\"accepted\":true}";
+        else if (status == 409)
+            body = "{\"message\":\"Check previous print\",\"outcome\":\"reservation_closed\"}";
+        api_http_set_body_str(&preparation.response, body);
     }
     return status;
 }
@@ -670,6 +694,10 @@ static void *save_upload_result(void *unused)
     if (upload_finish(&preparation.receipt, preparation.result)) {
         preparation.response.status_code = 503;
         api_http_set_body_str(&preparation.response, "{\"outcome\":\"unknown\"}");
+    } else if (preparation.files.reprint && preparation.result == UPLOAD_RETRYABLE) {
+        /* The saved job was refused and its reservation is reusable.
+         * A lost command reply must never be classified by HTTP status. */
+        api_http_set_body_str(&preparation.response, "{\"outcome\":\"rejected\"}");
     }
     atomic_store(&preparation.done, true);
     wake_event_loop();
@@ -681,6 +709,8 @@ static void *prepare_print_upload(void *unused)
 {
     (void)unused;
     const upload_request_t *request = preparation.upload->request;
+    preparation.files.cluster_upload = !strcmp(request->path, "/cluster-api/v1/print_jobs") ||
+                                       !strcmp(request->path, "/cluster-api/v1/print_jobs/");
 #ifdef DENEB_IMAGE_STORAGE
     if (deneb_sd_inspect(NULL, false) != DENEB_SD_READY) {
         preparation.prepared = 0;
@@ -697,11 +727,15 @@ static void *prepare_print_upload(void *unused)
         wake_event_loop();
         return NULL;
     }
+    if (request->selection[0])
+        preparation.prepared = api_admin_prepare_reprint(request->selection,
+            &preparation.files, &preparation.response);
+    else
 #endif
-    preparation.prepared = api_print_job_prepare_upload(
-        request->multipart_boundary, request->upload_path,
-        &preparation.files, &preparation.response,
-        &preparation.cancelled) == 0;
+        preparation.prepared = api_print_job_prepare_upload(
+            request->multipart_boundary, request->upload_path,
+            &preparation.files, &preparation.response,
+            &preparation.cancelled) == 0;
 #ifdef DENEB_IMAGE_ADMIN
     if (!preparation.prepared && preparation.receipt.fd >= 0) {
         if (preparation.response.status_code < 400)
@@ -825,15 +859,19 @@ static int route_completed_upload(upload_t *upload, http_response_t *resp)
         req.body_len += (int)n;
     }
 
-    int closed = close(upload->temp_fd);
-    upload->temp_fd = -1;
-    if (closed < 0)
-        return -1;
-
-    fprintf(stderr, "deneb-api: uploaded %d bytes to %s\n",
-            saved->upload_size, saved->upload_path);
+    fprintf(stderr, "deneb-api: uploaded %d bytes\n", saved->upload_size);
     backend_zmq_poll();
     api_http_route(&req, resp);
+    return 0;
+}
+
+static int queue_preparation(upload_t *upload)
+{
+    /* Only receive full disconnects while waiting to send the reply. */
+    struct epoll_event ev = { .data.fd = upload->client_fd };
+    if (epoll_ctl(epoll_fd, EPOLL_CTL_MOD, upload->client_fd, &ev) < 0)
+        return -1;
+    upload->preparation_order = ++next_preparation_order;
     return 0;
 }
 
@@ -845,14 +883,8 @@ static void finish_upload(upload_t *upload, int complete)
 
     if (complete && route_completed_upload(upload, &resp) == 0) {
         if (resp.prepare_print_upload) {
-            /* Only receive full disconnects while waiting to send the reply. */
-            struct epoll_event ev = { .data.fd = fd };
-            if (epoll_ctl(epoll_fd, EPOLL_CTL_MOD, fd, &ev) < 0) {
-                set_upload_failed(&resp);
-            } else {
-                upload->preparation_order = ++next_preparation_order;
-                return;
-            }
+            if (!queue_preparation(upload)) return;
+            set_upload_failed(&resp);
         }
     } else {
         set_upload_failed(&resp);
@@ -903,7 +935,7 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
     if (!upload || req->content_length > available)
         return -1;
 
-    upload_request_t *saved = malloc(sizeof(*saved));
+    upload_request_t *saved = calloc(1, sizeof(*saved));
     if (!saved)
         return -1;
     snprintf(saved->path, sizeof(saved->path), "%s", req->path);
@@ -916,7 +948,6 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
              authorization ? authorization : "");
     snprintf(saved->multipart_boundary, sizeof(saved->multipart_boundary), "%s",
              req->multipart_boundary);
-    memcpy(saved->upload_path, UPLOAD_FILE_TEMPLATE, sizeof(saved->upload_path));
     saved->content_length = req->content_length;
     saved->upload_size = 0;
     saved->body_prefix_len = req->content_length < HTTP_MAX_BODY ?
@@ -925,21 +956,40 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
     /* Stock Cura uploads without a Web session. A profile upload can
      * use an approved volume but must never enroll a card. */
     saved->storage = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
-    if (material ? deneb_sd_acquire_ready(&saved->storage) < 0
+    if ((material || !req->is_multipart) ? deneb_sd_acquire_ready(&saved->storage) < 0
                  : deneb_sd_acquire(&saved->storage) < 0) {
         free(saved);
         return -2;
     }
 #endif
-    int temp_fd = mkostemp(saved->upload_path, O_CLOEXEC);
-    if (temp_fd < 0) {
-        perror("mkostemp");
+#ifdef DENEB_IMAGE_ADMIN
+    if (!req->is_multipart) {
+        /* The router authorized and validated a saved selection. It needs
+         * a normal upload receipt and registration, but no temporary file. */
+        memcpy(saved->upload_key, req->body, UPLOAD_KEY_LEN);
+        const char *selection = req->body + UPLOAD_KEY_LEN + 1;
+        memcpy(saved->selection, selection, strlen(selection) + 1);
+        *upload = (upload_t){ .client_fd = fd, .temp_fd = -1, .request = saved };
+        if (!queue_preparation(upload)) return 0;
+        release_upload(upload);
+        return -1;
+    }
+#endif
+    /* Drop the name before the first byte. A crash cannot strand a request
+     * body on tmpfs. Keep the descriptor through routing and worker join. */
+    char name[] = DENEB_UPLOAD_TEMP_DIR "/deneb-upload-XXXXXX";
+    int temp_fd = mkostemp(name, O_CLOEXEC);
+    if (temp_fd < 0 || unlink(name) < 0) {
+        perror("create private upload");
+        if (temp_fd >= 0)
+            close(temp_fd);
 #ifdef DENEB_IMAGE_STORAGE
         deneb_sd_release(&saved->storage);
 #endif
         free(saved);
         return -1;
     }
+    snprintf(saved->upload_path, sizeof(saved->upload_path), UPLOAD_FD_PREFIX "%d", temp_fd);
     *upload = (upload_t){ .client_fd = fd, .temp_fd = temp_fd, .request = saved };
     append_upload(upload, data, len);
     return 0;
@@ -1030,6 +1080,14 @@ static void handle_client(int fd)
         api_http_set_body_str(&resp, "{\"message\":\"Read-only RAM preview\"}");
 #endif
     } else if (req.is_multipart && strcmp(req.method, "POST") == 0) {
+#ifdef DENEB_IMAGE_ADMIN
+        /* The router only sees a streamed upload after the last byte. */
+        if (api_http_reject_unconfigured(&req, &resp)) {
+            free(fragment);
+            send_response(fd, &resp);
+            return;
+        }
+#endif
         int result = start_upload(fd, &req, buf + req.body_offset, used - req.body_offset);
         if (result == 0) {
             free(fragment);
@@ -1049,11 +1107,26 @@ static void handle_client(int fd)
         backend_zmq_poll();
 #ifdef DENEB_IMAGE_ADMIN
         if (admin.active) resp.admin_action = ADMIN_BUSY;
+#ifdef DENEB_WEB_RESTART
+        for (int i = 0; i < MAX_PENDING_UPLOADS; ++i)
+            if (uploads[i].request) resp.upload_active = 1;
+#endif
 #endif
         api_http_route(&req, &resp);
         check_stream_capacity(&resp);
 #ifdef DENEB_IMAGE_ADMIN
-        if (start_admin(fd, &resp)) {
+        if (resp.prepare_print_upload) {
+            int result = start_upload(fd, &req, NULL, 0);
+            if (result == 0) {
+                free(fragment);
+                return;
+            }
+#ifdef DENEB_IMAGE_STORAGE
+            if (result == -2) set_storage_unavailable(&resp);
+            else
+#endif
+                set_upload_failed(&resp);
+        } else if (start_admin(fd, &resp)) {
             free(fragment);
             return;
         }
@@ -1181,6 +1254,15 @@ int main(int argc, char *argv[])
                     resume_response(fd);
                 } else if (!upload && (ready & EPOLLIN)) {
                     handle_client(fd);
+                }
+                if (api_auth_take_session_reset()) {
+#ifdef DENEB_WEB_RESTART
+                    api_admin_forget_restart();
+#endif
+                    close_previous_web_clients();
+                    /* Remaining events may name closed descriptors. All
+                     * watches are level triggered, so poll again. */
+                    break;
                 }
             }
         }
