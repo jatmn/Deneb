@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* Private to sd_card.c. Only a host fixture supplies an executor today, and
- * DENEB_SD_FORMAT_BACKEND names it. No image build defines it. No block
- * writer, mount command, or formatter is provided by this file. */
+/* Private to sd_card.c. The same confirmations and execution stages
+ * govern the host fixture and the opt-in Linux executor. */
 #ifndef DENEB_SD_CARD_FORMAT_H
 #define DENEB_SD_CARD_FORMAT_H
 
@@ -25,6 +24,11 @@ typedef struct {
     deneb_sd_info_t info;
     deneb_sd_layout_t layout;
 } format_card_t;
+
+struct format_context {
+    int pin, published, lock, exclusive;
+    const format_card_t *first;
+};
 
 static format_card_t proposed;
 static uint64_t format_token;
@@ -76,15 +80,7 @@ static bool same_card(const format_card_t *a, const format_card_t *b)
 
 static bool accept_layout(const format_card_t *card)
 {
-    int volume = open(SD_DATA, SD_READ | O_DIRECTORY);
-    if (volume < 0)
-        return false;
-    int logs = openat(volume, "deneb-logs", SD_READ | O_DIRECTORY);
-    bool valid = logs >= 0 && matches_layout(&card->info, &card->layout, volume, logs);
-    if (logs >= 0)
-        close(logs);
-    close(volume);
-    if (!valid || access(SD_SPOOL, F_OK))
+    if (!mounted_layout(&card->info, &card->layout) || access(SD_SPOOL, F_OK))
         return false;
     if (!card->saved[0] || !strcmp(card->saved, card->cid))
         return accept_first(card->cid) == DENEB_SD_READY;
@@ -97,12 +93,12 @@ static bool accept_layout(const format_card_t *card)
 }
 
 /* The caller holds the exclusive maintenance lock throughout. */
-static bool execute_locked(bool automatic, format_step_fn run, void *ctx)
+static bool execute_locked(const format_card_t *first, format_step_fn run, void *ctx)
 {
     format_card_t card, now;
     bool ok = format_snapshot(&card);
-    if (ok && automatic)
-        ok = !card.info.partitions && (!card.saved[0] || !strcmp(card.saved, card.cid)) &&
+    if (ok && first)
+        ok = !card.info.partitions && !card.saved[0] && same_card(&card, first) &&
              run(ctx, SD_CHECK_ZERO, card.diskseq, &card.layout);
     else if (ok)
         ok = same_card(&card, &proposed) && card.info.partitions == proposed.info.partitions;
@@ -116,6 +112,7 @@ static bool execute_locked(bool automatic, format_step_fn run, void *ctx)
     return ok && format_snapshot(&now) && same_card(&card, &now) && accept_layout(&now);
 }
 
+#ifdef DENEB_SD_FORMAT_FIXTURE
 /* Automatic setup requires a full zero scan on an unpartitioned card.
  * A replacement always needs confirmation, even when it looks blank. */
 static bool execute_layout(uint64_t token, bool automatic, format_step_fn run, void *ctx)
@@ -126,10 +123,13 @@ static bool execute_layout(uint64_t token, bool automatic, format_step_fn run, v
     int lock = deneb_background_action_exclusive(SD_LOCK);
     if (lock < 0)
         return false;
-    bool ok = execute_locked(automatic, run, ctx);
+    format_card_t first;
+    bool ok = (!automatic || format_snapshot(&first)) &&
+              execute_locked(automatic ? &first : NULL, run, ctx);
     close(lock);
     return ok;
 }
+#endif
 
 /* The caller's own descriptor holds the exclusive lock on this exact file.
  * A shared probe fails only while some descriptor holds it exclusively,
@@ -148,12 +148,37 @@ static bool holds_lock(int lock)
     return errno == EWOULDBLOCK && !flock(lock, LOCK_EX | LOCK_NB);
 }
 
+#if defined(SD_FIRST_SETUP) || defined(DENEB_SD_EXT4)
+/* A missing or unreadable settings directory is not proof that the
+ * receipt is absent. Never unmount anything to make room for first use. */
+static bool first_target(const struct format_context *ctx)
+{
+    format_card_t now;
+    if (!holds_lock(ctx->lock) || !format_snapshot(&now) || !same_card(ctx->first, &now) ||
+        now.saved[0] || now.info.partitions || !deneb_sd_format_supported())
+        return false;
+    int settings = settings_dir();
+    if (settings < 0)
+        return false;
+    struct stat st;
+    bool ok = !faccessat(settings, ".", W_OK, 0) &&
+              fstatat(settings, "card.cid", &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT;
+    close(settings);
+    int volume = open(SD_DATA, SD_READ | O_DIRECTORY);
+    if (volume < 0)
+        return false;
+    ok = ok && empty_target(volume);
+    close(volume);
+    return ok;
+}
+#endif
+
 /* The confirmed reformat of the touchscreen and the Web UI. */
 static bool execute_confirmed(uint64_t token, int lock, format_step_fn run, void *ctx)
 {
     if (!run || !token || token != format_token)
         return false;
     format_token = 0;
-    return holds_lock(lock) && execute_locked(false, run, ctx);
+    return holds_lock(lock) && execute_locked(NULL, run, ctx);
 }
 #endif

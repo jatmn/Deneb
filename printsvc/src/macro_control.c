@@ -39,7 +39,10 @@ static int level_admission(deneb_print_service_t *svc,
             continue;
         char expected[128];
         *request = consume_request(svc, cmd);
-        if (!*request || deneb_gcode_control_heater_targets_active(svc) ||
+        /* Recheck every point after consuming the request. The panel's last
+         * status may predate a print or a restored occupancy marker. */
+        if (!*request || svc->status.plate_id || svc->plate_restore_failed ||
+            deneb_gcode_control_heater_targets_active(svc) ||
             (i && (svc->next_level_step != i ||
                    svc->status.manual_state != DENEB_MANUAL_COMPLETE ||
                    deneb_gcode_control_manual_expired(svc))) ||
