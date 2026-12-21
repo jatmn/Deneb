@@ -18,6 +18,7 @@
 #endif
 
 #include "lvgl.h"
+#include "idle_display.h"
 #include "drivers/fb_driver.h"
 #include "drivers/touch_driver.h"
 #ifdef DENEB_TOUCH_SOUND
@@ -746,6 +747,10 @@ int main(int argc, char *argv[])
     syslog(LOG_INFO, "entered main loop");
 #endif
 
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+    if (touch_driver_get_fd() >= 0)
+        idle_display_start();
+#endif
     run_main_loop();
 
     fprintf(stderr, "deneb-ui: shutting down\n");
