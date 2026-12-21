@@ -8,7 +8,9 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <float.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <math.h>
 #include <poll.h>
 #include <pthread.h>
@@ -296,19 +298,61 @@ static ssize_t read_at(int fd, off_t offset, void *buf, size_t size)
     return (ssize_t)done;
 }
 
-int deneb_print_job_file_metadata_load(const char *path,
-                                       deneb_print_job_file_metadata_t *meta)
+/* PrusaSlicer and OrcaSlicer omit some zero components. Require a whole
+ * line of descending units, with each component in its usual range. */
+static int slicer_seconds(const char *p)
 {
-    if (!path || !meta)
-        return -1;
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
-        return -1;
-    int result = deneb_print_job_file_metadata_fd(fd, meta);
-    return close(fd) ? -1 : result;
+    int previous = INT_MAX, total = 0;
+    for (;;) {
+        if (*p < '0' || *p > '9')
+            return 0;
+        char *end;
+        long value = strtol(p, &end, 10);
+        int unit = *end == 'd' ? 86400 : *end == 'h' ? 3600 :
+                   *end == 'm' ? 60 : *end == 's' ? 1 : 0;
+        if (!unit || unit >= previous || value > (INT_MAX - total) / unit ||
+            (unit == 3600 && value >= 24) || (unit <= 60 && value >= 60))
+            return 0;
+        previous = unit;
+        total += (int)value * unit;
+        p = end + 1;
+        if (*p != ' ')
+            break;
+        p++;
+    }
+    return *p == '\n' || (*p == '\r' && p[1] == '\n') ? total : 0;
 }
 
-int deneb_print_job_file_metadata_fd(int fd, deneb_print_job_file_metadata_t *meta)
+/* Only the optional duration may come from outside the review window.
+ * Reuse the header buffer, retaining enough for one split estimate. */
+static int slicer_estimate(int fd, char *buf, size_t chunk, off_t size)
+{
+    static const char key[] = "\n; estimated printing time (normal mode) = ";
+    off_t start = size > 32768 ? size - 32768 : 0;
+    /* Only byte zero is known to start a line without a preceding LF. */
+    size_t carry = start ? 0 : 1;
+    buf[0] = '\n';
+    while (start < size) {
+        size_t n = chunk - carry;
+        if (size - start < (off_t)n)
+            n = (size_t)(size - start);
+        if (read_at(fd, start, buf + carry, n) != (ssize_t)n ||
+            memchr(buf + carry, '\0', n))
+            return 0;
+        size_t len = carry + n;
+        buf[len] = '\0';
+        const char *match = strstr(buf, key);
+        if (match && strchr(match + 1, '\n'))
+            return slicer_seconds(match + sizeof(key) - 1);
+        start += (off_t)n;
+        carry = len < 96 ? len : 96;
+        memmove(buf, buf + len - carry, carry);
+    }
+    return 0;
+}
+
+static int read_metadata(int fd, deneb_print_job_file_metadata_t *meta,
+                         bool with_estimate)
 {
     enum {
         META_MAX_SCAN_BYTES = DENEB_METADATA_SCAN_LIMIT,
@@ -319,7 +363,11 @@ int deneb_print_job_file_metadata_fd(int fd, deneb_print_job_file_metadata_t *me
         "PRINT.MIN.X", "PRINT.MIN.Y", "PRINT.MIN.Z",
         "PRINT.MAX.X", "PRINT.MAX.Y", "PRINT.MAX.Z"
     };
-    char buf[META_CHUNK_BYTES + 1];
+    union {
+        char bytes[META_CHUNK_BYTES + 1];
+        struct stat st;
+    } scratch;
+    char *buf = scratch.bytes;
     size_t carry = 0;
     size_t total_read = 0;
     int found = 0;
@@ -358,6 +406,8 @@ int deneb_print_job_file_metadata_fd(int fd, deneb_print_job_file_metadata_t *me
         buf[len] = '\0';
 
         int has_nul = memchr(buf + carry, '\0', got) != NULL;
+        if (has_nul)
+            with_estimate = false;
         int at_eof = (got < want) || has_nul;
         if (!at_eof && total_read >= META_MAX_SCAN_BYTES) {
             unsigned char peek;
@@ -490,7 +540,32 @@ int deneb_print_job_file_metadata_fd(int fd, deneb_print_job_file_metadata_t *me
         found = 1;
     }
 
+    if (with_estimate && !have_print_time && !have_time_fallback &&
+        !fstat(fd, &scratch.st) && S_ISREG(scratch.st.st_mode)) {
+        int seconds = slicer_estimate(fd, buf, META_CHUNK_BYTES, scratch.st.st_size);
+        if (seconds > 0) {
+            meta->print_time_seconds = seconds;
+            found = 1;
+        }
+    }
     return found ? 0 : 1;
+}
+
+int deneb_print_job_file_metadata_load(const char *path,
+                                       deneb_print_job_file_metadata_t *meta)
+{
+    if (!path || !meta)
+        return -1;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    int result = read_metadata(fd, meta, false);
+    return close(fd) ? -1 : result;
+}
+
+int deneb_print_job_file_metadata_fd(int fd, deneb_print_job_file_metadata_t *meta)
+{
+    return read_metadata(fd, meta, true);
 }
 
 int deneb_print_job_file_has_extension(const char *name, const char *extension)
@@ -585,14 +660,18 @@ static int spawn_ufp_extractor(const char *ufp_path, const char *member, int wri
     int rc = posix_spawn_file_actions_init(&actions);
     if (rc != 0)
         return rc;
-    rc = posix_spawn_file_actions_adddup2(&actions, writer, STDOUT_FILENO);
+    /* Resolve the parent's private upload while its close-on-exec
+     * descriptor is still available. Give unzip only a read-only view. */
+    rc = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, ufp_path, O_RDONLY, 0);
+    if (rc == 0)
+        rc = posix_spawn_file_actions_adddup2(&actions, writer, STDOUT_FILENO);
     if (rc == 0)
         rc = posix_spawnattr_init(&attrs);
     if (rc == 0) {
         rc = posix_spawnattr_setflags(&attrs, POSIX_SPAWN_SETPGROUP);
         if (rc == 0)
             rc = posix_spawnattr_setpgroup(&attrs, 0);
-        char *argv[] = { "unzip", "-p", (char *)ufp_path, (char *)member, NULL };
+        char *argv[] = { "unzip", "-p", "/proc/self/fd/0", (char *)member, NULL };
         if (rc == 0)
             rc = posix_spawnp(pid, argv[0], &actions, &attrs, argv, environ);
         posix_spawnattr_destroy(&attrs);
@@ -1848,28 +1927,43 @@ int deneb_print_job_file_check_build_volume(
         return -1;
     }
 
-    if (meta->min_x < DENEB_BUILD_VOLUME_X_MIN_MM ||
-        meta->min_y < DENEB_BUILD_VOLUME_Y_MIN_MM ||
-        meta->min_z < DENEB_BUILD_VOLUME_Z_MIN_MM ||
-        meta->max_x > DENEB_BUILD_VOLUME_X_MAX_MM ||
-        meta->max_y > DENEB_BUILD_VOLUME_Y_MAX_MM ||
-        meta->max_z > DENEB_BUILD_VOLUME_Z_MAX_MM) {
-        if (out_error && out_error_sz > 0) {
-            snprintf(out_error, out_error_sz,
-                     "model exceeds build volume: "
-                     "X [%.0f..%.0f] Y [%.0f..%.0f] Z [%.0f..%.0f]; "
-                     "machine supports "
-                     "X [%.0f..%.0f] Y [%.0f..%.0f] Z [%.0f..%.0f]",
-                     (double)meta->min_x, (double)meta->max_x,
-                     (double)meta->min_y, (double)meta->max_y,
-                     (double)meta->min_z, (double)meta->max_z,
-                     (double)DENEB_BUILD_VOLUME_X_MIN_MM,
-                     (double)DENEB_BUILD_VOLUME_X_MAX_MM,
-                     (double)DENEB_BUILD_VOLUME_Y_MIN_MM,
-                     (double)DENEB_BUILD_VOLUME_Y_MAX_MM,
-                     (double)DENEB_BUILD_VOLUME_Z_MIN_MM,
-                     (double)DENEB_BUILD_VOLUME_Z_MAX_MM);
-        }
+    /* Report the first violation. All six ranges can overflow the native
+     * 128-byte fault detail and even truncate the HTTP error object. */
+    const struct {
+        char axis;
+        bool minimum;
+        float value, limit;
+    } bounds[] = {
+        {'X', true,  meta->min_x, DENEB_BUILD_VOLUME_X_MIN_MM},
+        {'Y', true,  meta->min_y, DENEB_BUILD_VOLUME_Y_MIN_MM},
+        {'Z', true,  meta->min_z, DENEB_BUILD_VOLUME_Z_MIN_MM},
+        {'X', false, meta->max_x, DENEB_BUILD_VOLUME_X_MAX_MM},
+        {'Y', false, meta->max_y, DENEB_BUILD_VOLUME_Y_MAX_MM},
+        {'Z', false, meta->max_z, DENEB_BUILD_VOLUME_Z_MAX_MM},
+    };
+    for (size_t i = 0; i < sizeof(bounds) / sizeof(*bounds); ++i) {
+        bool low = bounds[i].minimum;
+        float value = bounds[i].value, limit = bounds[i].limit;
+        if (low ? value >= limit : value <= limit)
+            continue;
+        if (!out_error || !out_error_sz)
+            return -1;
+
+        /* Avoid float noise for ordinary decimals like 223.1. If it would
+         * round to the limit, use enough digits to distinguish adjacent floats. */
+        char measured[24], allowed[24];
+        snprintf(measured, sizeof(measured), "%.7g", value);
+        snprintf(allowed, sizeof(allowed), "%g", limit);
+        if (!strcmp(measured, allowed))
+            snprintf(measured, sizeof(measured), "%.*g", FLT_DECIMAL_DIG, value);
+        int n = snprintf(out_error, out_error_sz,
+                         "model exceeds build volume: %c %s %s mm, got %s mm",
+                         bounds[i].axis, low ? "min" : "max", allowed, measured);
+        if (n < 0 || (size_t)n >= out_error_sz)
+            n = snprintf(out_error, out_error_sz, "%c %s %s mm",
+                         bounds[i].axis, low ? "below" : "above", allowed);
+        if (n < 0 || (size_t)n >= out_error_sz)
+            snprintf(out_error, out_error_sz, "%c too %s", bounds[i].axis, low ? "low" : "high");
         return -1;
     }
 

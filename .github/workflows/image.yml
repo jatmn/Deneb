@@ -59,9 +59,14 @@ on:
       - ".gitmodules"
       - ".github/workflows/image.yml"
   pull_request:
-    # Unlike ci.yml, this workflow also runs on draft PRs, so omit
+    # Restrict PR builds to PRs targeting main so stacked child PRs do not
+    # build until retargeted. Base retargets (`edited` with `changes.base`) are
+    # handled by image-retarget.yml so title/body edits never publish a skipped
+    # Deneb image / build check on the same SHA. Keep draft PRs targeting main
+    # active so merge-readiness is verified before switching to ready; omit
     # ready_for_review and converted_to_draft to avoid cancelling and
     # restarting an active build for the same commit on a draft/ready toggle.
+    branches: [main]
     types: [opened, synchronize, reopened]
     paths:
       - "image/**"
@@ -95,6 +100,7 @@ on:
       - "docs/SOURCE_PROVENANCE.md"
       - ".gitmodules"
       - ".github/workflows/image.yml"
+  workflow_call:
   workflow_dispatch:
     inputs:
       use_cache:
@@ -160,7 +166,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 1
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           submodules: true
           persist-credentials: false
 
@@ -323,7 +329,41 @@ jobs:
           test -s "$RUNNER_TEMP/apt-status" || { echo "::error::apt did not finish in 280s"; exit 1; }
           exit "$(cat "$RUNNER_TEMP/apt-status")"
 
+      - name: Detect image audit selftest scope
+        id: selftest-scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          run_selftests=false
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            run_selftests=true
+          else
+            changed_files=$(mktemp)
+            trap 'rm -f "$changed_files"' EXIT
+            git diff --no-renames --name-only -z HEAD^1 HEAD > "$changed_files"
+            while IFS= read -r -d '' path; do
+              [[ -n "$path" ]] || continue
+              case "$path" in
+                image/*|.github/workflows/image.yml|\
+                printsvc/src/motion_firmware_verify.c|printsvc/macros/*.gcode|\
+                web/init/*.init|common/print/*|common/lodepng/*|\
+                motion-controller/stock/cygnus-marlin.hex|\
+                tools/sample-image-services.sh|tools/check-stock-recovery.sh|\
+                tools/install-file-check.c|tools/png-to-rgb565.c|\
+                assets/branding/*|LICENSE|LICENSES/*|REUSE.toml|notices/*|\
+                THIRD_PARTY_NOTICES.md|COMPLIANCE.md|docs/SOURCE_PROVENANCE.md)
+                  run_selftests=true
+                  break
+                  ;;
+              esac
+            done < "$changed_files"
+          fi
+          printf 'run=%s\n' "$run_selftests" >> "$GITHUB_OUTPUT"
+          printf 'Image audit self-tests: %s\n' "$run_selftests"
+
       - name: Run image audit self-tests
+        if: steps.selftest-scope.outputs.run == 'true'
         timeout-minutes: 5
         run: |
           selftests=(

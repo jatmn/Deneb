@@ -82,11 +82,12 @@ int deneb_print_job_file_metadata_extract_value(const char *buf,
                                                 const char *key,
                                                 char *out,
                                                 size_t out_sz);
-/* Zero for recognized metadata, one for a readable file without it,
+/* Header only. Zero for recognized metadata, one for a readable file without it,
  * negative on an argument or I/O error. Initialize meta before loading. */
 int deneb_print_job_file_metadata_load(const char *path,
                                        deneb_print_job_file_metadata_t *meta);
-/* Borrow the checked descriptor without moving its offset. */
+/* Worker version. Borrow the checked descriptor without moving its offset.
+ * Also try the last 32 KiB for an optional slicer time if absent above. */
 int deneb_print_job_file_metadata_fd(int fd, deneb_print_job_file_metadata_t *meta);
 int deneb_print_job_file_has_extension(const char *name, const char *extension);
 int deneb_print_job_file_replace_extension(const char *name,

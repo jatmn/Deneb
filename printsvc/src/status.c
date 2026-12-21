@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "config.h"
 #include "json_string.h"
+#include "material_workflow.h"
 #include "print_control.h"
 #include "print_state_rules.h"
+#include "service_context.h"
 #include "status.h"
+#include "status_state.h"
 #include <inttypes.h>
 
 #include <stdio.h>
@@ -13,6 +16,7 @@ void deneb_status_init(deneb_status_t *status)
 {
     memset(status, 0, sizeof(*status));
     status->state = DENEB_PRINT_STATE_IDLE;
+    status->frame_light_pct = -1;
     strcpy(status->file, DENEB_PRINT_NONE_VALUE);
     deneb_error_clear(&status->error);
 }
@@ -45,6 +49,18 @@ int deneb_status_has_active_print(const deneb_status_t *status)
 static const char *safe_file(const char *file)
 {
     return file && file[0] ? file : DENEB_PRINT_NONE_VALUE;
+}
+
+/* Check the original controller values before rounding them for display. */
+bool deneb_status_material_sample_ready(const deneb_status_t *s)
+{
+    if (!s || s->state != DENEB_PRINT_STATE_MANUAL_HEATING ||
+        s->material_sample_ms <= 0 || s->head_report_target != s->head_t_set ||
+        !deneb_material_temperature_ready(s->head_t_cur, s->head_t_set) ||
+        s->head_t_set != (int)s->head_t_set)
+        return false;
+    long long now = deneb_service_context_monotonic_ms();
+    return now >= s->material_sample_ms && now - s->material_sample_ms < DENEB_STATUS_STALE_MS;
 }
 
 int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size_t out_sz)
@@ -82,7 +98,7 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
     n = snprintf(out, out_sz,
                  "{\"file\":\"%s\",\"name\":\"%s\",\"headTset\":%.1f,"
                  "\"headTcur\":%.1f,\"bedTset\":%.1f,\"bedTcur\":%.1f,"
-                 "%s%s%s\"topcapIsPresent\":%s,\"topcapTemperature\":%.1f,"
+                 "%s%s%s%s\"topcapIsPresent\":%s,\"topcapTemperature\":%.1f,"
                  "\"X\":%.3f,\"Y\":%.3f,\"Z\":%.3f,\"E\":%.3f,"
                  "\"homeDistanceX\":%.3f,\"homeDistanceY\":%.3f,"
                  "\"homeDistanceZ\":%.3f,\"homeDistanceValid\":%s,"
@@ -112,6 +128,10 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
                  /* Omit the flag until recovery can distinguish clear from unreadable. */
                  status->print_interrupted ? "\"printInterrupted\":true," :
                  status->print_interrupted_known ? "\"printInterrupted\":false," : "",
+                 status->error.policy_refused && status->error.code == DENEB_ERROR_COMMAND &&
+                 !status->fault && !status->head_t_set && !status->bed_t_set &&
+                 (status->state == DENEB_PRINT_STATE_IDLE || status->state == DENEB_PRINT_STATE_COMPLETE)
+                     ? "\"policyRefused\":true," : "",
                  status->topcap_present ? "true" : "false",
                  status->topcap_t_cur,
                  status->x, status->y, status->z, status->e,
@@ -139,8 +159,58 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
                  status->time_total, status->time_left,
                  req, status->fault ? "[1]" : "[]");
 
+    /* Never drop core telemetry to make room for the optional probe time. */
+    if (n > 0 && (size_t)n < out_sz && deneb_status_material_sample_ready(status)) {
+        char sample[48];
+        int added = snprintf(sample, sizeof(sample), ",\"materialSampleMs\":\"%lld\"}",
+                             status->material_sample_ms);
+        if (added > 0 && (size_t)added < sizeof(sample) && (size_t)added <= out_sz - (size_t)n) {
+            memcpy(out + n - 1, sample, (size_t)added + 1);
+            n += added - 1;
+        }
+    }
+
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
+    if (status->plate_id && !status->fault &&
+        (status->state == DENEB_PRINT_STATE_IDLE || status->state == DENEB_PRINT_STATE_COMPLETE)) {
+        int added = snprintf(out + n - 1, out_sz - (size_t)n + 1,
+                             ",\"plateId\":\"%" PRIu64 "\"}", status->plate_id);
+        if (added < 0 || (size_t)added > out_sz - (size_t)n)
+            return -1;
+        n += added - 1;
+        /* Optional. Never lose the occupancy flag for lack of room. */
+        if (deneb_print_is_job_uuid(status->plate_job_uuid) &&
+            out_sz - (size_t)n >= sizeof(",\"plateJobUuid\":\"\"") + 36) {
+            added = snprintf(out + n - 1, out_sz - (size_t)n + 1,
+                             ",\"plateJobUuid\":\"%s\"}", status->plate_job_uuid);
+            if (added < 0)
+                return -1;
+            n += added - 1;
+        }
+    }
+    /* Never displace the core status from an already full frame. */
+    if (status->frame_light_pct >= 0 && status->frame_light_pct <= 100 &&
+        out_sz - (size_t)n >= sizeof(",\"frameLightPct\":100")) {
+        int added = snprintf(out + n - 1, out_sz - (size_t)n + 1,
+                             ",\"frameLightPct\":%d}", status->frame_light_pct);
+        if (added < 0)
+            return -1;
+        n += added - 1;
+    }
+    /* An advisory must fit in full alongside the existing telemetry. */
+    if (status->job_warning[0] && deneb_status_has_active_print(status) &&
+        status->state != DENEB_PRINT_STATE_ABORTING) {
+        char warning[2 * sizeof(status->job_warning)];
+        deneb_json_escape_string(status->job_warning, warning, sizeof(warning));
+        if (out_sz - (size_t)n >= sizeof(",\"jobWarning\":\"\"") + strlen(warning)) {
+            int added = snprintf(out + n - 1, out_sz - (size_t)n + 1,
+                                 ",\"jobWarning\":\"%s\"}", warning);
+            if (added < 0)
+                return -1;
+            n += added - 1;
+        }
+    }
     return n;
 }
 
