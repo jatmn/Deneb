@@ -125,6 +125,8 @@ void screen_mgr_push(const screen_ops_t *ops)
 
     uint32_t start = begin_transition();
     if (stack_top >= 0 && screen_objs[stack_top]) {
+        /* An incoming notice must not leave a top-layer editor over it. */
+        lv_obj_send_event(screen_objs[stack_top], LV_EVENT_CANCEL, NULL);
         lv_obj_add_flag(screen_objs[stack_top], LV_OBJ_FLAG_HIDDEN);
     }
 

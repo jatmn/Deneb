@@ -9,12 +9,33 @@ artifact: "wifi.txt"
 weight: 90
 ---
 
-Deneb replaces the stock WiFi setup (AP captive portal) with a simple file-based
-approach: create a `wifi.txt` file on a USB drive, insert it into the printer,
-and import via the touchscreen.
+Deneb joins an existing network. You can prepare a `wifi.txt` file on a USB
+drive and import it on the touchscreen. The installed developer build also
+supports direct entry on the printer or setup over Ethernet.
 
 Related: [Ethernet setup](/docs/ethernet-setup/), [UI README](https://github.com/jatmn/Deneb/blob/main/ui/README.md), and
 the [wifi.txt example template](https://github.com/jatmn/Deneb/blob/main/ui/wifi.txt.example).
+
+## Set up Wi-Fi on the touchscreen
+
+This option has computer tests only. It is unavailable in the RAM preview
+and on the earlier two-file install. Finish and save the printer's initial
+setup first.
+
+1. When the printer is idle, open **Settings → Network → Set up Wi-Fi**.
+2. Enter the exact network name (SSID), then tap the check mark. Enter
+   the password and tap the check mark again. The name accepts 1 to 32
+   printable ASCII characters and the masked password accepts 8 to 63.
+   Neither can be all spaces.
+3. Check the network name. **Save WPA2** or **Save WPA3** replaces the
+   saved network and password and asks Wi-Fi to reconnect. Choose the
+   type your router uses. This can disconnect the printer. To leave the
+   saved settings unchanged, tap **×** on either keyboard or **Cancel**
+   before saving.
+
+Reopen **Network** to check whether the printer joined. Saving only
+requests a connection. If the setting was saved but reloading failed,
+restart the printer when idle.
 
 ## Setup over Ethernet
 
@@ -273,13 +294,11 @@ encryption=wep
 
 ## Behavior Notes
 
-- **Boot behavior**: WiFi station mode is disabled until a successful
-  `wifi.txt` import. Deneb is a network client only: it runs no access point,
-  no captive portal, and no DHCP or DNS server. Once configured, WiFi
-  auto-connects on subsequent boots as a client.
+- Wi-Fi starts disabled. Once configured, it tries to reconnect on later
+  boots. Deneb runs no access point, captive portal, DHCP server or DNS
+  server.
 
-- **Changing WiFi**: Create a new wifi.txt and import again. The old config is
-  overwritten.
+- You can also change the saved network by importing a new `wifi.txt`.
 
 - To turn off Wi-Fi temporarily, open **Settings → Network** on the
   touchscreen and switch off **WiFi**. This keeps the saved network.

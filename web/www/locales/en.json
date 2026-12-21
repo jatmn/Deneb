@@ -35,6 +35,7 @@
   "web.upload.start": "Upload and print",
   "web.upload.cancel": "Cancel upload",
   "web.upload.invalid": "Choose a nonempty G-code or UFP file under 50 MiB.",
+  "web.jobs.plate_waiting": "Check the build plate at the printer. Confirm print removal on the touchscreen before starting another job.",
   "web.upload.busy": "Wait until the printer is connected and idle.",
   "web.upload.confirm": "Printing may start immediately. Is the build plate clear?",
   "web.upload.accepted": "Job accepted or already pending. Check Jobs.",

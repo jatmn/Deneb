@@ -35,6 +35,7 @@
   "web.upload.start": "Envoyer et imprimer",
   "web.upload.cancel": "Annuler l’envoi",
   "web.upload.invalid": "Choisissez un fichier G-code ou UFP non vide de moins de 50 Mio.",
+  "web.jobs.plate_waiting": "Vérifiez le plateau de l’imprimante. Confirmez le retrait sur l’écran tactile avant de relancer une impression.",
   "web.upload.busy": "Attendez que l’imprimante soit connectée et inactive.",
   "web.upload.confirm": "L’impression peut démarrer immédiatement. Le plateau est-il libre ?",
   "web.upload.accepted": "Tâche acceptée ou déjà en attente. Vérifiez les tâches.",
