@@ -75,15 +75,31 @@ uint32_t backend_status_expiry_wait_ms(uint32_t now_ms)
     return DENEB_STATUS_STALE_MS;
 }
 const printer_state_t *backend_get_state(void) { return &state; }
+void backend_example_state(const printer_state_t *sample)
+{
+    static bool showing;
+    static printer_state_t saved;
+    if (sample) {
+        if (!showing)
+            saved = state;
+        state = *sample;
+    } else if (showing) {
+        state = saved;
+    }
+    showing = sample != NULL;
+}
 deneb_print_context_flags_t backend_get_print_display_context(
     char *display_name, size_t display_name_sz)
 {
     deneb_pending_job_file_display_value(state.filename, display_name, display_name_sz);
-    return (deneb_print_context_flags_t){0};
+    return (deneb_print_context_flags_t){
+        .has_active_context = state.native_active,
+        .has_stoppable_context = state.native_stop_allowed,
+    };
 }
-int backend_has_active_print_context(void) { return 0; }
-int backend_has_stoppable_print_context(void) { return 0; }
-int backend_has_abort_print_context(void) { return 0; }
+int backend_has_active_print_context(void) { return state.native_active; }
+int backend_has_stoppable_print_context(void) { return state.native_stop_allowed; }
+int backend_has_abort_print_context(void) { return deneb_print_req_is_abort(state.current_req); }
 deneb_print_backend_t backend_get_print_backend(void) { return backend_route.backend; }
 const char *backend_get_print_backend_name(void) { return deneb_print_backend_name(backend_route.backend); }
 const char *backend_get_print_backend_status_url(void) { return backend_route.status_url; }

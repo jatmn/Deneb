@@ -344,6 +344,10 @@ else()
 endif()
 
 add_executable(deneb-ui ${DENEB_SOURCES})
+if(BACKEND_COMM_STUB)
+    # Never use a print thumbnail from the host for a catalog example.
+    target_compile_definitions(deneb-ui PRIVATE DENEB_ACTIVE_THUMB_PATH="/dev/null/thumbnail")
+endif()
 if(DENEB_STATUS_ONLY)
     target_compile_definitions(deneb-ui PRIVATE DENEB_STATUS_ONLY)
     target_sources(deneb-ui PRIVATE src/ram_checks.c src/screens/screen_ram_checks.c)
