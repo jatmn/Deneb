@@ -434,7 +434,12 @@ async function run() {
     list.appendChild = row => { list.row = row; };
     context.document.createElement = () => ({setAttribute(key, value) { this[key] = value; }});
     context.Deneb.ui.createJobsItem = (name, size) => ({
-        name, size, replaceChild(print) { this.print = print; }, appendChild(button) { this.button = button; }
+        name, size, replaceChild(print) { this.print = print; },
+        appendChild(child) {
+            if (child.className === 'stored-info') this.info = child;
+            else if (child['aria-controls']) this.inspect = child;
+            else this.button = child;
+        }
     });
     const offsets = [];
     context.Deneb.api.post = async (url, offset) => {
@@ -445,6 +450,72 @@ async function run() {
     await client.files(0);
     assert.equal(list.row.name, item.name);
     assert.equal(list.row.size, '123 B');
+    const inspect = list.row.inspect, info = list.row.info;
+    assert.equal(inspect['aria-controls'], info.id);
+    assert.equal(inspect['aria-label'], 'web.files.inspect ' + item.name);
+    assert.equal(inspect['aria-expanded'], 'false');
+    assert(info.hidden);
+    const pageFiles = context.Deneb.api.post;
+    let deliver, readingSignal;
+    context.Deneb.api.post = (url, body, abort) => {
+        assert.equal(url, '/deneb/admin/files/inspect');
+        assert.equal(body, item.id + '\n' + item.name);
+        readingSignal = abort;
+        return new Promise(resolve => { deliver = resolve; });
+    };
+    const sampleFile = {material: '<PLA>', nozzle_mm: '0.25', print_time_seconds: 90062, bounds: 'inside'};
+    const old = inspect.onclick();
+    const firstResult = deliver;
+    assert.equal(inspect['aria-expanded'], 'true');
+    assert.equal(info.textContent, 'web.files.busy');
+    inspect.onclick();
+    assert(readingSignal.aborted && info.hidden);
+    async function inspectFile(reply) {
+        const task = inspect.onclick();
+        deliver(reply);
+        await task;
+        assert(!info.hidden);
+        const output = info.textContent;
+        inspect.onclick();
+        assert.equal(info.textContent, '');
+        return output;
+    }
+    const latest = inspect.onclick();
+    deliver(sampleFile);
+    await latest;
+    firstResult({...sampleFile, material: 'stale'});
+    await old;
+    assert.match(info.textContent, /0\.25 mm\n.*<PLA>\n.*25:01:02\nweb\.files\.bounds_inside$/);
+    inspect.onclick();
+    assert.match(await inspectFile({...sampleFile, bounds: 'outside'}), /bounds_outside$/);
+    assert.match(await inspectFile({material: '', nozzle_mm: '', print_time_seconds: 0, bounds: 'unknown'}),
+        /nozzle · —\n.*material · —\n.*estimate · —\n.*bounds_unknown$/);
+    // The service reports a missing declaration separately from a failed check.
+    const translate = context.Deneb.i18n.t;
+    const english = JSON.parse(fs.readFileSync(path.join(__dirname, '../www/locales/en.json'), 'utf8'));
+    context.Deneb.i18n.t = key => english[key] || key;
+    assert.match(await inspectFile({...sampleFile, bounds: 'unknown'}), /declares no bounds\.$/);
+    assert.match(await inspectFile({...sampleFile, bounds: 'outside'}),
+        /incomplete, invalid or outside the build volume\.$/);
+    context.Deneb.i18n.t = translate;
+    for (const bad of [{material: null}, {bounds: 'same'}, {nozzle_mm: 0.4},
+        {print_time_seconds: -1}, {print_time_seconds: 1.5}]) {
+        assert.equal(await inspectFile({...sampleFile, ...bad}), 'web.files.inspect_failed');
+    }
+    const stalledRead = inspect.onclick();
+    advance(10000);
+    assert(readingSignal.aborted);
+    deliver(sampleFile);
+    await stalledRead;
+    assert.equal(info.textContent, 'web.files.inspect_failed');
+    inspect.onclick();
+    const detached = inspect.onclick();
+    inspect.isConnected = false;
+    deliver(sampleFile);
+    await detached;
+    assert.equal(info.textContent, 'web.files.busy');
+    context.Deneb.api.post = pageFiles;
+
     context.document.querySelectorAll = selector => selector === '[data-reprint]' ? [list.row.print] : [];
     context.Deneb.ui.lastStatus.plate_waiting = true;
     client.updatePrintButtons();

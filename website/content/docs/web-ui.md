@@ -97,7 +97,13 @@ clear, idle and ready.
   and print** and **Print again** become available after the printer
   reports that the plate is clear and it is idle.
   Use **Show files** to see saved G-code uploads and their sizes, eight
-  at a time. For UFP uploads you see the extracted G-code. To reuse a file,
+  at a time. For UFP uploads you see the extracted G-code. Choose
+  **Inspect** to read the file’s nozzle, material, estimated print time
+  and stated build limits. A dash means the nozzle, material or time
+  is unavailable. Inspect says when the header declares no bounds.
+  It flags incomplete or invalid bounds and bounds outside the build
+  volume. Even a declared fit cannot verify the tool path.
+  To reuse a file,
   clear the build plate, choose **Print again** and confirm the filename.
   Printing can start immediately. Check Jobs before retrying after a lost
   reply. Retrying from the same browser reuses the pending request.
