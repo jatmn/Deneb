@@ -71,8 +71,8 @@ static dev_t mounted;
 static int fake_disk;
 static int stalled_read = -1;
 static _Thread_local int disk_fd = -1;
-/* Shared across the independent reader and its caller. -1 arms one stall,
- * a positive PID identifies the blocked reader, and zero releases it. */
+/* Each reader reaching the simulated card records its PID. A nonzero
+ * gate stalls every such reader until the simulated card recovers. */
 static atomic_int *marker_gate;
 static unsigned candidate;
 static unsigned tried[2];
@@ -82,9 +82,8 @@ static const char *volume_path[] = {NULL, "./volume1", "./volume2"};
 
 static ssize_t fixture_read(int fd, void *buf, size_t size)
 {
-    int armed = -1;
-    if (fd == disk_fd && size == 8 &&
-        atomic_compare_exchange_strong(marker_gate, &armed, getpid())) {
+    if (fd == disk_fd && size == 8 && atomic_load(marker_gate)) {
+        atomic_store(marker_gate, getpid());
         alarm(4);
         while (atomic_load(marker_gate))
             usleep(1000);
@@ -289,8 +288,26 @@ static void check_marker_exit(void)
     assert(reader > 0 && waitpid(reader, NULL, WNOHANG) == 0);
     char byte;
     assert(read(output[0], &byte, 1) == 0 && !close(output[0]));
-    atomic_store(marker_gate, 0);
+    /* A fresh status command has no in-process record of the orphan.
+     * It must fail closed without starting another read on the same card. */
+    pid_t retry = fork();
+    assert(retry >= 0);
+    if (!retry)
+        _exit(layout_marker(makedev(179, 0)) == -1 ? 0 : 1);
+    assert(waitpid(retry, &status, 0) == retry && WIFEXITED(status) && !WEXITSTATUS(status));
+    pid_t last = atomic_exchange(marker_gate, 0);
     assert(waitpid(reader, &status, 0) == reader && WIFEXITED(status));
+    if (last != reader)
+        waitpid(last, NULL, 0);
+    assert(last == reader);
+    assert(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
+
+    /* Once the original child exits, the next command reads the card. */
+    pid_t recovered = fork();
+    assert(recovered >= 0);
+    if (!recovered)
+        _exit(layout_marker(makedev(179, 0)) == 0 ? 0 : 1);
+    assert(waitpid(recovered, &status, 0) == recovered && WIFEXITED(status) && !WEXITSTATUS(status));
     alarm(0);
     assert(!prctl(PR_SET_CHILD_SUBREAPER, 0));
 }
