@@ -448,6 +448,27 @@ out:
     return rc ? -1 : request.result;
 }
 
+#ifdef DENEB_SD_FORMAT_BACKEND
+/* Set by a format thread whose device process confirmed the completion
+ * marker. That thread still holds maintenance until it clears this, so
+ * its acceptance checks never reopen the released card. */
+static _Thread_local struct format_marker {
+    dev_t disk;
+    uint64_t seq;
+} confirmed;
+static bool read_sequence(uint64_t *seq);
+#endif
+
+static int card_marker(dev_t disk)
+{
+#ifdef DENEB_SD_FORMAT_BACKEND
+    uint64_t seq;
+    if (confirmed.seq && confirmed.disk == disk && read_sequence(&seq) && seq == confirmed.seq)
+        return 1;
+#endif
+    return layout_marker(disk);
+}
+
 static bool plan_layout(const deneb_sd_info_t *info, deneb_sd_layout_t *layout);
 static bool mounted_layout(const deneb_sd_info_t *info, const deneb_sd_layout_t *layout);
 
@@ -536,7 +557,7 @@ static deneb_sd_state_t inspect_card(DIR *card, deneb_sd_info_t *out, bool deep,
         return DENEB_SD_NO_VOLUME;
     /* A restart between the two moves can leave just the print partition
      * mounted, with an ordinary directory where the log mount belongs. */
-    int split = layout_marker(disk);
+    int split = card_marker(disk);
     deneb_sd_layout_t layout;
     if (split < 0 || (split && (!plan_layout(out, &layout) || !mounted_layout(out, &layout))))
         return DENEB_SD_UNKNOWN;
@@ -796,6 +817,7 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
     bool ok = execute_confirmed(token, lock, format_ext4, &ctx);
     ok = stop_format_io(&ctx) && ok;
     deneb_sd_state_t result = ok ? deneb_sd_inspect(NULL, false) : DENEB_SD_UNKNOWN;
+    confirmed = (struct format_marker){0};
     finish_mount(ctx.published, result);
     return result;
 #else
@@ -918,6 +940,7 @@ static void *prepare_first(void *unused)
     struct format_context ctx = {.published = -1, .lock = first_lock, .first = &first};
     bool ok = first_target(&ctx) && execute_locked(&first, DENEB_SD_FORMAT_BACKEND, &ctx);
     ok = stop_format_io(&ctx) && ok;
+    confirmed = (struct format_marker){0};
     finish_mount(ctx.published, ok ? DENEB_SD_READY : DENEB_SD_UNKNOWN);
     close(ctx.lock);
     atomic_store(&preparing, false);

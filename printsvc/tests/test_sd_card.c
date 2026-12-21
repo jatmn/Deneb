@@ -1156,7 +1156,7 @@ static void check_busy_detach(void)
 
 typedef struct {
     unsigned calls;
-    bool blank, swap, fail;
+    bool blank, swap, fail, stall_accept;
 } model_t;
 
 static model_t *confirmed_model;
@@ -1258,6 +1258,8 @@ static bool format_fixture(void *ctx, format_step_t step, uint64_t diskseq,
         break;
     case SD_MOUNT_BOTH:
         put(SD_DEVICE, "DENEBSD1");
+        if (model->stall_accept)
+            atomic_store(marker_gate, -1);
         assert(!rename("./data-fs", SD_DATA));
         assert(!rename("./log-fs", SD_DATA "/deneb-logs"));
         mounted = makedev(179, 2);
@@ -1397,12 +1399,44 @@ static void check_marker_reread(void)
     assert(ctx.published >= 0 && mounted == makedev(179, 2) && logs == makedev(179, 1));
     assert(stop_format_io(&ctx));
     finish_mount(ctx.published, DENEB_SD_UNKNOWN);
+    confirmed = (struct format_marker){0}; /* as the format callers do */
     assert(!mounted && !logs && !close(ctx.lock));
     alarm(0);
     assert(!rmdir("./volume2/deneb-uploads") && !rmdir("./volume2/deneb-logs"));
     assert(!rmdir(volume_path[1]) && !rmdir(volume_path[2]));
     assert(!rename(P1, "./partition1") && !rename(P2, "./partition2"));
     io_test->refreshes = 0;
+}
+
+/* The checks that accept a new layout after mounting must not reopen
+ * the released card. Its next read stalls, but maintenance must not be
+ * free while a read is pending. */
+static void check_accept_stall(void)
+{
+    model_t model = {.blank = true, .stall_accept = true};
+    model_t *previous = confirmed_model;
+    confirmed_model = &model;
+    int fd = open(SD_DEVICE, O_RDWR | O_TRUNC);
+    assert(fd >= 0 && !ftruncate(fd, 1024) && !close(fd));
+    put(SD_SYS "/diskseq", "30");
+    alarm(3);
+    assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
+    while (atomic_load(&preparing))
+        usleep(1000);
+    int lock = deneb_sd_format_lock();
+    assert(lock >= 0 && atomic_load(marker_gate) <= 0);
+    assert(atomic_exchange(marker_gate, 0) == -1 && !close(lock));
+    alarm(0);
+    field_t saved;
+    assert(model.calls == SD_MOUNT_BOTH + 1 && !receipt_field(saved) && saved[0] == 'a');
+    assert(mounted == makedev(179, 2) && logs == makedev(179, 1));
+    assert(!unlink(SD_RECEIPT) && !rename(SD_DATA "/deneb-logs", "./log-fs"));
+    assert(!rename(SD_DATA, "./data-fs") && !mkdir(SD_DATA, 0700));
+    mounted = logs = 0;
+    assert(!rmdir("./data-fs/deneb-uploads") && !rmdir("./data-fs") && !rmdir("./log-fs"));
+    assert(!rename(P1, "./partition1") && !rename(P2, "./partition2"));
+    io_test->refreshes = 0;
+    confirmed_model = previous;
 }
 
 static void check_first_setup(void)
@@ -1416,6 +1450,7 @@ static void check_first_setup(void)
     assert(io_test != MAP_FAILED);
     check_format_timeout();
     check_marker_reread();
+    check_accept_stall();
     io_test->scanning = false;
     field_t saved;
     int fd = open(SD_DEVICE, O_RDWR | O_TRUNC);

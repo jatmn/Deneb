@@ -395,13 +395,15 @@ static bool format_ext4(void *context, format_step_t step, uint64_t seq,
         return request_io(ctx, IO_DATA, data, DENEB_MKFS_TIMEOUT_MS);
     /* Finish even the final device close before attaching either mount.
      * The caller retains maintenance and rechecks the card before mounting.
-     * The device process already confirmed the marker; never read it here. */
+     * The device process already confirmed the marker. Neither mounting
+     * nor acceptance reads it again; the caller clears the confirmation. */
     if (step == SD_FINISH_IO) {
-        ctx->marked = request_io(ctx, IO_MARK, dev, DENEB_MKFS_TIMEOUT_MS) &&
+        bool marked = request_io(ctx, IO_MARK, dev, DENEB_MKFS_TIMEOUT_MS) &&
                       stop_format_io(ctx);
-        return ctx->marked;
+        confirmed = marked ? (struct format_marker){dev, seq} : (struct format_marker){0};
+        return marked;
     }
-    if (step != SD_MOUNT_BOTH || ctx->guard || !ctx->marked)
+    if (step != SD_MOUNT_BOTH || ctx->guard || confirmed.disk != dev || confirmed.seq != seq)
         return false;
 
     const format_card_t *card = ctx->first ? ctx->first : &proposed;
