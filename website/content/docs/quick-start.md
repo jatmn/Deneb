@@ -68,6 +68,10 @@ Keep the original files and try another card. The current images cannot
 create this layout.
 The RAM monitor cannot accept a replacement or prepare a blank card.
 
+On builds that support formatting, **Reformat microSD** opens a red warning.
+Back up any files you need first. **Erase and format** erases the entire
+card. Choose **Cancel** to return and check the card again without erasing it.
+
 The first image will not do everything UltiMaker firmware does. Known gaps
 are UltiMaker's welcome and fault pages. After a power loss during a
 print, Deneb shows a notice and records the print as interrupted. It never
@@ -108,6 +112,10 @@ What to expect from that install:
   and off. An upgrade on the printer still needs testing.
 
 ## Recovery and the way back
+
+You cannot reinstall Deneb or go back to an older Deneb release from the
+touchscreen. Both choices have only been simulated on a computer.
+The [touchscreen guide](/docs/touchscreen/) explains what each would erase.
 
 <div class="deneb-callout deneb-callout-danger">
   <p class="deneb-callout-title">Disconnect USB storage before starting the printer with reset held</p>

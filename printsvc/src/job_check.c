@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "job_check.h"
+#include "plate.h"
 #include "print_job_review.h"
 #include "record_file.h"
 
@@ -217,7 +218,9 @@ static deneb_error_t inspect(struct deneb_job_check *check, bool reject_warnings
     if (reject_warnings && report.warnings) {
         snprintf(reason, sizeof(reason), "job policy refused %s on line %lu",
                  report.first_code[0] ? report.first_code : "command", report.first_line);
-        return deneb_error_make(DENEB_ERROR_COMMAND, reason);
+        deneb_error_t refusal = deneb_error_make(DENEB_ERROR_COMMAND, reason);
+        refusal.policy_refused = 1;
+        return refusal;
     }
     deneb_gcode_report_warning(&report, check->result.warning, sizeof(check->result.warning));
     if (!atomic_load(&check->released) && deneb_print_job_file_has_extension(check->path, ".ufp")) {
@@ -272,6 +275,12 @@ int deneb_job_check_poll(deneb_print_service_t *svc, deneb_job_check_result_t *r
     pthread_detach(check->worker);
     svc->job_check = NULL;
     int failed = check->error.code != DENEB_ERROR_NONE;
+    /* Both immediate and asynchronous admission pass here after a full
+     * file check and before the service can send any preparation command. */
+    if (!failed && !deneb_plate_claim(svc)) {
+        check->error = deneb_error_make(DENEB_ERROR_STORAGE, "cannot record build plate use");
+        failed = 1;
+    }
     if (failed) {
         svc->status.error = check->error;
     } else {

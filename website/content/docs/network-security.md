@@ -111,6 +111,19 @@ touchscreen before you type a password
 address is opened with plain HTTP, pages move to HTTPS and passwords and
 Web actions are refused.
 
+## Checking for updates
+
+**Check for update** is off by default and unavailable on RAM builds.
+If your installed developer build includes it, pressing the button in
+Settings asks `https://deneb3d.dev/firmware/stable.txt` for the stable
+version. The printer checks the site's certificate and hostname. The
+site can see your network's public IP address. The request sends no
+printer identifier or credentials and needs no Digital Factory pairing.
+
+Deneb never checks automatically. A test build can show a stable version
+but cannot say whether it is newer. The result is informational. No
+firmware is downloaded or installed.
+
 ## Digital Factory
 
 Digital Factory is off after an install. If you pair the printer with an
@@ -121,15 +134,38 @@ your network. Choose **Disconnect** on the touchscreen and wait for
 unread messages from that session. Disconnecting does not cancel a print
 that has already started.
 
+Renaming changes the printer name and hostname. Your saved Wi-Fi network
+and password stay the same.
+
+Digital Factory cannot start or schedule a firmware update on Deneb.
+If it still shows an update button, the printer will reject the request.
+
+If the cloud connection opens but Digital Factory sends no confirmation
+or pairing prompt within 30 seconds, the printer retries automatically.
+You can leave **Settings → Digital Factory** open to watch for a PIN or
+the **Connected** status.
+
+Once the printer shows **Connected**, automatic retries use the saved
+pairing. If Digital Factory asks for a new PIN during a later automatic
+retry, the printer disconnects. Choose **Connect** to pair again.
+
 ## Knowing when someone used it
 
-The touchscreen's Status screen shows **LAN request** for 15 seconds after
-a network request tries to change something, including requests refused
-for a missing or wrong password. It does not say who sent it or what it
-was, and it is not a log: the record behind it stays on the printer,
-holds no addresses and is cleared at every reboot. Reading the printer's
-state, saving material profiles and requests the Web server refuses
-before they reach the printer's service do not show it.
+Tap **LAN request** on Status within 15 seconds of an attempt. Later,
+open **Maintenance → Diagnostics** on the installed touchscreen and
+scroll down to **LAN requests**. You can see up to five attempts, newest
+first, with their age, API group and method (POST, PUT or DELETE).
+
+**Denied** means the request failed an access check. **Routed** means
+the printer service received it for processing. It can still refuse the
+request. Check Status before assuming a print started or stopped.
+**Cura API** identifies a group of requests that other clients can also
+send. The printer records no sender, address, filename or request data
+in this history.
+
+The local record starts over after 128 attempts and clears at reboot.
+It excludes status reads, sign-ins, material profile saves and requests
+the Web server refuses before they reach the printer service.
 
 ## Related
 

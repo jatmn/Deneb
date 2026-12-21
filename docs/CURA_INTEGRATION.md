@@ -61,7 +61,10 @@ upload, and basic print-job actions:
 - `POST /cluster-api/v1/print_jobs/`
 - `PUT /cluster-api/v1/print_jobs/{uuid}/action`
 - `DELETE /cluster-api/v1/print_jobs/{uuid}`
-- `GET /cluster-api/v1/print_jobs/{uuid}/preview`
+- `GET /cluster-api/v1/print_jobs/{uuid}/preview_image` (also `/preview`)
+  returns the current local Cura UFP thumbnail as a 116×116 RGB565 bitmap.
+  The API keeps one preview in memory. A missing image, stale UUID or API
+  restart gives HTTP 404. The read is public like the cluster job list.
 
 The UM API v1-shaped web endpoints also include:
 
@@ -69,6 +72,12 @@ The UM API v1-shaped web endpoints also include:
 - `PUT /api/v1/print_job/state`
 - `GET /api/v1/print_job`
 - `GET /api/v1/materials`
+
+The printer root, extruder list, single extruder and
+`GET /api/v1/printer/heads/0/extruders/0/active_material` report the same
+configured material as the cluster snapshot. The `GUID` and `guid` fields
+are empty for an unknown identifier. A missing setting defaults to
+Generic PLA. Remaining length is unknown (`length_remaining` is `-1`).
 
 Cluster material uploads, print-job uploads and job control remain unauthenticated for stock Cura
 compatibility because current Cura does not send Deneb web-session credentials
@@ -91,6 +100,14 @@ Continue/start, completion, pause/resume, cancel/abort back to idle, and pending
 mismatch recovery after UI/API/print-service restarts. The first pre-fix
 Cura-local `.ufp` upload is retained as negative evidence: the raw archive
 reached native print registration and produced a Marlin payload ASCII error.
+
+When the new job has the same G-code filename as a saved print, the API
+exchanges the two files atomically. The old copy stays in private staging
+until registration returns. A definite rejection restores it. If storage
+prevents restoration, the API retains the old copy in staging and reports
+a cleanup failure. An accepted or unconfirmed start keeps the new file in
+place because the print service may still need to open it. A duplicate
+pending upload never reaches the exchange.
 
 Upload registration, conflict continue/cancel, and pending-job cancel now use
 native Deneb code paths. `deneb-api` assigns a native pending-job tracker,

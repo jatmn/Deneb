@@ -93,10 +93,12 @@ trusts the marker because no other user can reach the socket.
 The printer also makes outgoing connections. These open no port:
 
 - DHCP on Ethernet and the Wi-Fi station, and NTP to the OpenWrt pool.
-- No image has **Check for update**. A build with the `DENEB_RELEASE_CHECK`
-  switch fetches `https://deneb3d.dev/firmware/stable.txt` once per press
-  and installs nothing. No image sets the switch until the owner decides
-  where it looks ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)).
+- Only an installed developer build with `--release-check` offers **Check
+  for update**. Each press requests `https://deneb3d.dev/firmware/stable.txt`
+  once, with no printer identifier or credentials. The connector verifies
+  the hostname and certificate chain against the system CA bundle and
+  refuses redirects. The site can name a version or report `none`. This
+  information is unsigned and never authorizes a download or installation.
 - The Digital Factory connector, when paired (below).
 
 ## Transport rules
@@ -157,6 +159,7 @@ touchscreen does not show the code.
 | Event stream | Anyone | Anyone | Session |
 | REST printer writes | Cancellation only | Anyone | Session |
 | Saved print history | Refused | Anyone | Session |
+| Recent LAN activity | Refused | Anyone | Session |
 | Interrupted-print and update notices: read or dismiss | Anyone | Anyone | Session |
 | Administration: Wi-Fi, SSH on or off, touch sound, diagnostics, free storage, saved uploads, USB print files, update check, upload reservation, extruder jog, microSD reformat, restart | Refused | Anyone | Session |
 | Set the Web password or choose Open Access | Pairing code | Pairing code | Session |
@@ -245,12 +248,15 @@ administration. They also need HTTPS and a finished setup.
 | `PUT /api/v1/deneb/admin/ssh` | Switch SSH on or off |
 | `PUT /api/v1/deneb/admin/password` | Change the SSH `root` password |
 | `PUT /api/v1/deneb/admin/wifi` | Join another Wi-Fi network. Refused during a print |
+| `GET /api/v1/deneb/admin/activity` | Up to five recent LAN write attempts, newest first |
 | `GET /api/v1/deneb/admin/diagnostics` | Redacted diagnostics summary |
+| `GET /api/v1/deneb/admin/profile` | Configured nozzle size and material labels, read on the settings worker |
 | `POST /api/v1/deneb/admin/upload` | Reserve an upload key |
 | `GET /api/v1/deneb/admin/storage` | Free print storage on the card |
 | `POST /api/v1/deneb/admin/files` | List stored G-code uploads, eight at a time |
 | `PUT /api/v1/deneb/admin/files` | Delete a selected upload while idle |
-| `POST /api/v1/deneb/admin/usb` | List up to eight USB print files and folders on the visible installed Web UI. No file contents |
+| `POST /api/v1/deneb/admin/files/inspect` | Read a selected upload's declared nozzle, material, print time and build volume status. Complete in-volume bounds include X, Y and Z spans in micrometres (`size_x_um`, `size_y_um`, `size_z_um`). |
+| `POST /api/v1/deneb/admin/usb` | List up to eight USB print files and folders or count firmware verdicts on the visible installed Web UI. The firmware scan accepts no path, returns no file names and cannot install |
 | `PUT /api/v1/deneb/admin/usb` | Save a selected USB print file to the approved card while idle. No overwrite or print |
 | `POST /api/v1/deneb/admin/reprint` | Submit a saved G-code upload with a printer-issued reservation |
 | `PUT /api/v1/deneb/admin/conflict` | Continue or cancel the displayed waiting job after a configuration mismatch |
@@ -262,15 +268,15 @@ administration. They also need HTTPS and a finished setup.
 | `PUT /api/v1/deneb/admin/restart` | Spend the one-use confirmation with the same Web credentials. Recheck cold idle and exclude new work through restart |
 <!-- /check-security-model -->
 
-*Checked.* Routes behind a build switch that no image sets. They are
-absent from every image. The check fails if an image build file names the
-switch, and the [image policy](../image/check-image-policy.sh) fails an
-image that carries the route. Built, they are administration routes.
+*Checked.* Optional administration routes also require their own build
+switch. The [image policy](../image/check-image-policy.sh) requires the
+release route, both clients and the connector together only with the
+installed build opt-in. It rejects these features in all other profiles.
 
-<!-- check-security-model:unbuilt-routes -->
+<!-- check-security-model:optional-routes -->
 | Route | Switch | What it does |
 | --- | --- | --- |
-| `POST /api/v1/deneb/admin/release` | `DENEB_RELEASE_CHECK` | Check for a stable release, until the owner names its source ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)) |
+| `POST /api/v1/deneb/admin/release` | `DENEB_RELEASE_CHECK` | Check the stable version on demand from HTTPS Settings |
 <!-- /check-security-model -->
 
 Every other route in the [route table](../web/src/api_http.c) is a GET
@@ -299,7 +305,8 @@ with no route authentication.
 | `activity-records` | `128` | Records the activity file holds |
 | `route-matrix-table` | `web/src/api_http.c` | The route table the HTTPS route matrix tests |
 | `route-matrix-material-kib` | `128` | The material limit the route matrix tests |
-| `unbuilt-switch-builds` | `none` | Image build files that name the switch of an unbuilt route |
+| `release-check-builds` | `image/packages/interactive.mk` | Image build files that name the CMake release check switch |
+| `release-check-default` | `OFF` | Manual release check before explicit installed build selection |
 <!-- /check-security-model -->
 
 ## SSH
@@ -322,11 +329,18 @@ stops and disables it. It opens one outgoing TLS WebSocket to
 `api.ultimaker.com` and verifies the server against the system CA file.
 It listens only on loopback. While paired, whoever controls the UltiMaker
 account can start prints, pause, resume and abort them and rename the
-printer, from outside the LAN. The connector sends these to the API over
-its socket as Cura routes. It publishes firmware update requests on
-loopback only; no image service installs anything from them. **SOURCE**
-and **HOST** ([record](evidence/DF_CLIENT_SOAK_2026-12-12.md)); a real
-account has not been tested on the image.
+printer, from outside the LAN. The connector sends print actions to the
+API over its socket as Cura routes. It handles rename locally by updating
+the printer name, system hostname and Wi-Fi DHCP hostname. It leaves
+the wireless station settings alone. See the [client and reconnect
+checks](evidence/DF_CLIENT_SOAK_2026-12-12.md).
+
+The installed connector omits the firmware update capability and replies
+with a failure if asked to update. The stock bridge forwards those
+requests to the stock menu only while the printer is idle. The
+[host response test](../dfsvc/tests/test_response.c) checks the advertised
+capabilities and sends `update_firmware` in both configurations.
+The image has not been tested with a real account.
 
 ## Discovery
 
@@ -352,7 +366,13 @@ This is what exists today. It is not an audit log.
 - The file `/tmp/deneb-remote.activity` (mode `0600`) holds 128 fixed
   records and starts over when full. A reboot clears it.
 - The Status screen shows **LAN request** for 15 seconds after the latest
-  record. It does not say who or what.
+  record. On the installed touchscreen, tap the badge or open
+  **Maintenance → Diagnostics → LAN requests**. The five newest available
+  records show age, group, method and routing decision. **Cura API**
+  labels the cluster route group. It does not identify the client.
+- Installed [Web administration](WEB_UI.md#api-compatibility) reads the
+  same five most recent available records over HTTPS after setup.
+  Reading them adds no record and does not extend the LAN badge.
 - Not recorded: reads, requests lighttpd refuses, unknown routes, SSH
   logins and the touchscreen's own actions.
 

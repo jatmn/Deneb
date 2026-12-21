@@ -65,8 +65,10 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 
 const printer_state_t *backend_get_state(void) { return &observed; }
 int backend_has_active_print_context(void) { return 0; }
-int backend_print_start_allowed(void) { return 1; }
+int backend_print_start_allowed(void) { return observed.connected && !observed.plate_id; }
 int backend_is_stop_print_inflight(void) { return 0; }
+void backend_poll(void) { forbidden++; }
+int backend_has_stoppable_print_context(void) { return 0; }
 int backend_pause_print(void) { forbidden++; return -1; }
 int backend_resume_print(void) { forbidden++; return -1; }
 int backend_stop_print(void) { forbidden++; return -1; }
@@ -671,7 +673,7 @@ static void finish_copy(const char *message)
     }
     assert(!copying && (!message || shown(locale_get(message))));
     if (message && !imported) {
-        assert(shown(locale_get("print.start")) == shown("Parts/gear.gcode"));
+        assert(shown(locale_get("print.start")) == shown("Parts/Macro Lens Cap.gcode"));
         click(LV_SYMBOL_LEFT);
     }
 }
@@ -792,10 +794,10 @@ static void check_import(void)
 static void check_plain_copy(void)
 {
     unsigned before = sent_jobs;
-    const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/gear.gcode";
+    const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/Macro Lens Cap.gcode";
     assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700));
     write_text("receipt", "approved");
-    FILE *file = fopen("usb/Parts/gear.gcode", "w");
+    FILE *file = fopen("usb/Parts/Macro Lens Cap.gcode", "w");
     assert(file && fputs("G1 X1\n", file) >= 0);
     for (int i = 0; i < 24000; ++i)
         assert(fputs("G1 X2\n", file) >= 0);
@@ -804,7 +806,7 @@ static void check_plain_copy(void)
     wait_for_files();
     click("Parts");
     wait_for_files();
-    click("gear.gcode");
+    click("Macro Lens Cap.gcode");
     begin_copy(false);
     finish_copy("print.space");
     free_blocks = 320;
@@ -831,9 +833,9 @@ static void check_plain_copy(void)
     assert(!unlink(path));
     begin_copy(false);
     finish_copy("print.start");
-    assert(sent_jobs == before && shown("deneb-uploads/gear.gcode"));
+    assert(sent_jobs == before && shown("deneb-uploads/Macro Lens Cap.gcode"));
     assert(!shown(locale_get("print.import")));
-    assert(!unlink("usb/Parts/gear.gcode") && !rmdir("usb/Parts"));
+    assert(!unlink("usb/Parts/Macro Lens Cap.gcode") && !rmdir("usb/Parts"));
     atomic_store(&removed, true);
     file = fopen(path, "r");
     char line[16];
@@ -936,6 +938,29 @@ static void check_pages(const char *dir)
     free(broken.data);
 
     screen_mgr_push(&screen_print);
+
+    /* Deferring the plate check blocks Review and a newly occupied plate
+     * also blocks Start on an already open review. Neither sends a job. */
+    snprintf(selected_name, sizeof(selected_name), "match.gcode");
+    snprintf(selected_path, sizeof(selected_path), "usb/match.gcode");
+    observed.plate_id = 42;
+    click(locale_get("print.review"));
+    assert(shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
+    observed.connected = false;
+    click(locale_get("print.review"));
+    assert(shown(locale_get("material.busy")) && !sent_jobs);
+    observed.connected = true;
+    observed.plate_id = 0;
+    open_file("match.gcode");
+    observed.plate_id = 43;
+    click(locale_get("print.start"));
+    assert(shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
+    observed.plate_id = 0;
+    open_file("mismatch.gcode");
+    observed.plate_id = 44;
+    click(locale_get("print.start"));
+    assert(shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
+    observed.plate_id = 0;
 
     /* A matching file with a preview starts straight from the review. */
     open_file("match.gcode");

@@ -4,6 +4,7 @@
  * Printer endpoint implementations. Maps printer_state_t to UM API v1 format.
  */
 
+#include "api_cluster.h"
 #include "api_printer.h"
 #include "api_auth.h"
 #include "backend_zmq.h"
@@ -17,10 +18,21 @@
 #include <stdio.h>
 #include <string.h>
 
-static void set_motion_blocked(http_response_t *resp)
+static bool position_allowed(http_response_t *resp)
 {
-    resp->status_code = 409;
-    api_http_set_body_str(resp, "{\"message\":\"Motion unavailable while printer is disconnected, printing, paused, or in error\"}");
+    if (!backend_zmq_manual_action_allowed()) {
+        resp->status_code = 409;
+        api_http_set_body_str(resp, "{\"message\":\"Motion unavailable while printer is disconnected, printing, paused, or in error\"}");
+        return false;
+    }
+    /* Only axis travel requires clearance. The service also checks at
+     * dispatch in case the cached status predates the end of a print. */
+    if (backend_zmq_get_state()->plate_id) {
+        resp->status_code = 409;
+        api_http_set_body_str(resp, "{\"message\":\"Confirm build plate clearance on the touchscreen\"}");
+        return false;
+    }
+    return true;
 }
 
 static void set_motion_failed(http_response_t *resp)
@@ -92,6 +104,7 @@ void api_printer_status_get(const http_request_t *req, http_response_t *resp)
     char buf[32];
     deneb_printer_status_response_t status;
     backend_zmq_get_printer_status_response(&status);
+    status.status_label = backend_zmq_get_client_status_label();
     if (deneb_printer_status_response_format_status(&status, buf,
                                                     sizeof(buf)) < 0) {
         resp->status_code = 500;
@@ -109,6 +122,7 @@ void api_printer_get(const http_request_t *req, http_response_t *resp)
     deneb_printer_status_response_t status;
 
     backend_zmq_get_printer_status_response(&status);
+    status.profile = api_cluster_printer_profile();
     if (deneb_printer_status_response_format_um_root(&status, buf,
                                                      sizeof(buf)) < 0) {
         resp->status_code = 500;
@@ -217,6 +231,7 @@ void api_printer_extruders_get(const http_request_t *req, http_response_t *resp)
     deneb_printer_status_response_t status;
 
     backend_zmq_get_printer_status_response(&status);
+    status.profile = api_cluster_printer_profile();
     set_printer_response(
         resp,
         deneb_printer_status_response_format_um_extruders(&status, buf,
@@ -231,6 +246,7 @@ void api_printer_extruder_get(const http_request_t *req, http_response_t *resp)
     deneb_printer_status_response_t status;
 
     backend_zmq_get_printer_status_response(&status);
+    status.profile = api_cluster_printer_profile();
     set_printer_response(
         resp,
         deneb_printer_status_response_format_um_extruder(&status, buf,
@@ -245,6 +261,7 @@ void api_printer_hotend_get(const http_request_t *req, http_response_t *resp)
     deneb_printer_status_response_t status;
 
     backend_zmq_get_printer_status_response(&status);
+    status.profile = api_cluster_printer_profile();
     set_printer_response(
         resp,
         deneb_printer_status_response_format_um_hotend(&status, 1, buf,
@@ -278,10 +295,12 @@ void api_printer_feeder_get(const http_request_t *req, http_response_t *resp)
 void api_printer_material_get(const http_request_t *req, http_response_t *resp)
 {
     (void)req;
-    char buf[80];
+    char buf[DENEB_PRINTER_MATERIAL_CAP];
+    deneb_printer_profile_t profile = api_cluster_printer_profile();
     set_printer_response(
         resp,
-        deneb_printer_status_response_format_um_material(buf, sizeof(buf)),
+        deneb_printer_status_response_format_um_material(
+            profile.material_guid, buf, sizeof(buf)),
         buf, "{\"message\":\"Printer material response too large\"}");
 }
 
@@ -405,10 +424,7 @@ void api_printer_position_put(const http_request_t *req, http_response_t *resp)
     deneb_gcode_motion_plan_t plan;
     int rc;
 
-    if (!backend_zmq_manual_action_allowed()) {
-        set_motion_blocked(resp);
-        return;
-    }
+    if (!position_allowed(resp)) return;
 
     rc = deneb_gcode_plan_motion_from_json(req->body, &plan);
     if (rc != DENEB_GCODE_MOTION_PLAN_OK) {
@@ -428,10 +444,7 @@ void api_printer_position_post(const http_request_t *req, http_response_t *resp)
     deneb_manual_motion_plan_t plan;
     int rc;
 
-    if (!backend_zmq_manual_action_allowed()) {
-        set_motion_blocked(resp);
-        return;
-    }
+    if (!position_allowed(resp)) return;
 
     rc = deneb_manual_motion_plan_request(req->body, &plan);
     if (rc != DENEB_MANUAL_MOTION_PLAN_OK) {

@@ -84,15 +84,17 @@ static bool install_allowed(void)
            !backend_is_stop_print_inflight();
 }
 
-/* The verdicts image_install_copy gives. Anything else from the copy child
- * is a failed copy. */
+/* Only copy results may pass through. Keep the returns separate because
+ * GCC 14.2 on x86-64 at -O2 inverted the test when these cases shared a return. */
 static enum image_install_verdict copy_reply(int verdict)
 {
     switch (verdict) {
     case IMAGE_INSTALL_COPIED:
+        return IMAGE_INSTALL_COPIED;
     case IMAGE_INSTALL_NO_SPACE:
+        return IMAGE_INSTALL_NO_SPACE;
     case IMAGE_INSTALL_WRONG_BOARD:
-        return (enum image_install_verdict)verdict;
+        return IMAGE_INSTALL_WRONG_BOARD;
     default:
         return IMAGE_INSTALL_COPY_FAILED;
     }
@@ -176,7 +178,7 @@ static void *prepare(void *unused)
         install_file_read_version(DENEB_VERSION_FILE, installed);
         image_install_check(fd, &verifier, &usign.error, installed, install_file_controller_version, &plan);
     }
-    if (plan.verdict != IMAGE_INSTALL_UPDATE && plan.verdict != IMAGE_INSTALL_STOCK) {
+    if (!image_install_offered(plan.verdict)) {
         image_install_discard(fd);
         fd = -1;
     }
@@ -241,6 +243,22 @@ static void show_plan(void)
         lv_label_set_text(ui.text, text);
         lv_obj_set_style_text_color(ui.text, lv_color_hex(UI_COLOR_TEXT), 0);
         lv_label_set_text(ui.confirm_label, locale_get("install.confirm"));
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    } else if (ui.plan.verdict == IMAGE_INSTALL_REINSTALL || ui.plan.verdict == IMAGE_INSTALL_DOWNGRADE) {
+        bool downgrade = ui.plan.verdict == IMAGE_INSTALL_DOWNGRADE;
+        char text[256];
+        int result = downgrade
+            ? locale_format_ss(text, sizeof(text), "install.downgrade_fmt", ui.plan.installed_os, ui.plan.os)
+            : locale_format_ss(text, sizeof(text), "install.reinstall_fmt", ui.plan.os, ui.plan.controller);
+        if (result) {
+            refuse("install.check_error");
+            return;
+        }
+        lv_label_set_text(ui.text, text);
+        lv_obj_set_style_text_color(ui.text, lv_color_hex(UI_COLOR_DANGER), 0);
+        lv_label_set_text(ui.confirm_label, locale_get(downgrade ? "install.confirm_downgrade"
+                                                                : "install.confirm_reinstall"));
+#endif
     } else if (ui.plan.verdict == IMAGE_INSTALL_STOCK) {
         set_text("install.stock_warning", UI_COLOR_DANGER);
         lv_label_set_text(ui.confirm_label, locale_get("install.confirm_stock"));

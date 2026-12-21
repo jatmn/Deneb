@@ -107,13 +107,19 @@ files with commands outside the checked set, such as `G28`, `M73` or
 `M204`, before homing or heating. It checks this policy for each new
 file. The commands listed above are always refused.
 
+After a warning refusal, **Status** keeps the command and line number
+visible. Correct the file and upload it again, or choose another file
+on the touchscreen or Web dashboard. You can retry when the printer
+is idle, the plate is clear and there is no printer fault.
+
 In the default **Warn** mode Deneb sends those other commands and
 writes the first one and its line to the printer's system
 log. In the installed build, tap the amber **G-code** button on the
 touchscreen's **Status** page for the report during an active job. The
-job has already been accepted. The warning does not pause it. Check the
-file and your slicer settings before printing it again. The button can be
-absent when the status message is full, so keep using the offline checker.
+[Web dashboard](/docs/web-ui/) also shows it under **Status**. The job
+has already been accepted. The warning does not pause it. Check the file
+and your slicer settings before printing it again. A full status message
+can leave out the warning, so keep using the offline checker.
 
 ## Why generic Marlin profiles are unsafe
 

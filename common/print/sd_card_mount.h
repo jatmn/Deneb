@@ -98,27 +98,15 @@ static bool still_present(const char *cid, const char *previous, const partition
            now.number == part->number && now.dev == part->dev;
 }
 
-/* The first eight bytes of the reserved MBR boot area distinguish a
- * Deneb layout from an ordinary two-partition card. Never fall back to
- * using the log partition for data after an interrupted format. */
 static int split_layout(void)
 {
-    int fd = open(SD_DEVICE, SD_READ);
-    if (fd < 0)
-        return -1;
-    char tag[8];
-    struct stat st;
-    dev_t disk;
     int dir = open(SD_SYS, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    bool ok = dir >= 0 && read_dev(dir, &disk) && !fstat(fd, &st) &&
-              S_ISBLK(st.st_mode) && st.st_rdev == disk &&
-              read(fd, tag, sizeof(tag)) == sizeof(tag);
-    if (dir >= 0)
-        close(dir);
-    close(fd);
-    if (!ok || (!memcmp(tag, "DENEBSD", 7) && tag[7] != '1'))
+    if (dir < 0)
         return -1;
-    return !memcmp(tag, "DENEBSD1", 8);
+    dev_t disk;
+    int split = read_dev(dir, &disk) ? layout_marker(disk) : -1;
+    close(dir);
+    return split;
 }
 
 static void finish_mount(int published, deneb_sd_state_t state);
@@ -170,6 +158,7 @@ static bool select_split(int target, const char *cid, const char *previous, int 
     return ok;
 }
 
+#ifdef SD_INTERACTIVE
 /* A null output requests a dry run that only checks the target, sysfs and device node. A replacement
  * must never be mounted, even privately, before its explicit acceptance.
  * The caller holds the exclusive maintenance lock for any actual mounts. */
@@ -219,6 +208,7 @@ static bool select_volume(const char *cid, const char *previous, int *published)
     close(target);
     return selected;
 }
+#endif
 
 /* Undo only the mount we attached while holding the maintenance lock.
  * Resolve the pinned mount reference, never a replacement at SD_DATA. */

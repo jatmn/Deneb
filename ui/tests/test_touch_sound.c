@@ -12,7 +12,11 @@
 #include <time.h>
 #include <unistd.h>
 
-static int setting, boards, chips, claims, highs, releases, closed;
+static int setting, startup, boards, chips, claims, highs, releases, closed;
+static bool claimed, measuring;
+static bool pause_on_high;
+static int drop, notes;
+static int64_t onset[4], interval[4], width[4], last_edge;
 static bool other_board, other_bank, busy, late, interrupted, high, pause_worker;
 static int64_t now, first, pulse, second;
 static sem_t entered, resume;
@@ -26,9 +30,17 @@ int deneb_touch_sound_enabled(void)
     return setting;
 }
 
-static int fake_open(const char *path, int flags)
+int deneb_startup_sound_enabled(void) { return startup; }
+
+static int fake_open(const char *path, int flags, ...)
 {
     assert(flags & O_CLOEXEC);
+    if (!strcmp(path, "/tmp/deneb-startup-sound")) {
+        assert(flags == (O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW));
+        if (claimed) return -1;
+        claimed = true;
+        return 5;
+    }
     if (!strcmp(path, "/proc/device-tree/compatible")) {
         ++boards;
         return 1;
@@ -81,11 +93,28 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
     assert(op == GPIO_V2_LINE_SET_VALUES_IOCTL);
     struct gpio_v2_line_values *v = data;
     assert(v->mask == 1 && v->bits <= 1);
+    if (measuring && v->bits) {
+        if (!notes || now - last_edge > 1000000) {
+            assert(notes < 4);
+            onset[notes++] = now;
+        } else {
+            interval[notes - 1] = now - last_edge;
+        }
+        last_edge = now;
+    } else if (measuring && high) {
+        width[notes - 1] = now - last_edge;
+        if (drop == 1) setting = 0;
+        if (drop == 2) startup = 0;
+    }
     if (v->bits) {
         assert(!high);
         if (!highs) first = now;
         if (highs == 1) second = now;
         ++highs;
+        if (pause_on_high) {
+            sem_post(&entered);
+            assert(!sem_wait(&resume));
+        }
     } else if (highs == 1 && high) pulse = now - first;
     high = v->bits;
     return 0;
@@ -109,6 +138,7 @@ static int fake_wait(clockid_t clock, int flags, const struct timespec *ts, stru
 }
 
 /* Replace all I/O, including the board probe. Time advances only here. */
+#define DENEB_STARTUP_SOUND 1
 #define open fake_open
 #define read fake_read
 #define close fake_close
@@ -127,8 +157,50 @@ static void check(touch_sound_t gesture, int period, int duty)
     assert(releases == closed && !high);
 }
 
+static void check_startup(void)
+{
+    assert(touch_sound_claim_startup() && !touch_sound_claim_startup());
+    for (int i = -1; i <= 0; ++i) {
+        setting = i;
+        startup = 1;
+        play(SOUND_STARTUP);
+        setting = 1;
+        startup = i;
+        play(SOUND_STARTUP);
+    }
+    assert(!boards);
+    measuring = true;
+    for (drop = 0; drop <= 2; ++drop) {
+        startup = setting = 1;
+        notes = highs = 0;
+        now = 999999990;
+        play(SOUND_STARTUP);
+        assert(!high && releases == closed && closed == drop + 1);
+        if (drop) {
+            assert(notes == 1);
+            continue;
+        }
+        assert(notes == 4 && now - first <= 264000000 && now - first > 263000000);
+        const int offsets[] = {0, 60000000, 120000000, 184000000};
+        const int periods[] = {416667, 333333, 370370, 250000};
+        for (int i = 0; i < 4; ++i) {
+            assert(onset[i] - first == offsets[i]);
+            assert(interval[i] == periods[i] && width[i] == periods[i] / (i == 2 ? 10 : 2));
+        }
+    }
+    measuring = false;
+    startup = 1;
+    highs = 0;
+    interrupted = true;
+    play(SOUND_STARTUP);
+    assert(highs == 1 && !high && releases == closed && closed == 4);
+    interrupted = false;
+    boards = chips = claims = highs = releases = closed = setting = 0;
+}
+
 int main(void)
 {
+    check_startup();
     play(SOUND_TAP);
     setting = -1;
     play(SOUND_TAP);
@@ -170,6 +242,17 @@ int main(void)
     sem_post(&resume);
     touch_sound_stop();
     assert(!running && closed == 6 && second - first == 416667);
+    /* Stop during the first pulse. The line must go low and be released. */
+    pause_worker = false;
+    pause_on_high = true;
+    highs = 0;
+    touch_sound_start();
+    touch_sound_submit(SOUND_STARTUP);
+    assert(!sem_wait(&entered));
+    atomic_store(&stopping, 1);
+    sem_post(&resume);
+    touch_sound_stop();
+    assert(!running && !high && highs == 1 && closed == 7 && releases == closed);
     sem_destroy(&entered);
     sem_destroy(&resume);
     return 0;
