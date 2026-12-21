@@ -150,9 +150,10 @@ else
                 ;;
             ui/*.md)
                 ;;
-            ui/src/tls_fingerprint.[ch]|ui/src/backend_comm.[ch])
+            ui/src/tls_fingerprint.[ch]|ui/src/backend_comm.[ch]|ui/src/ui_watch.h)
                 # web/CMakeLists.txt compiles ui/src/tls_fingerprint.c and
-                # web/tests/test_backend_rpc.c includes ui/src/backend_comm.c.
+                # web/tests/test_backend_rpc.c includes ui/src/backend_comm.c,
+                # whose slow-command warning format comes from ui_watch.h.
                 native_ui=true
                 native_web=true
                 ;;
