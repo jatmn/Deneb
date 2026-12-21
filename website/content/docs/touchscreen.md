@@ -288,6 +288,21 @@ choice survives a restart. The settings backup for an in-place Deneb
 update also keeps your choice. A computer test restored both **on** and
 **off**. An update on the printer still needs testing.
 
+On installed builds with the matching print service, open
+**Settings → G-code warnings** to choose what happens when a new job
+contains a command Deneb hasn't reviewed.
+[Warn](/images/screens/gcode-warnings-warn.png) is the default.
+It allows the job to proceed with a warning if it passes the other
+checks. [Reject job](/images/screens/gcode-warnings-reject.png)
+refuses it before homing or heating. Neither
+choice overrides a refusal or changes a job already being checked or
+printed.
+
+The check mark shows the saved choice. If a save is unconfirmed, tap
+**Refresh**. If the print service can't read a saved choice, it refuses
+jobs with unreviewed commands. Select a choice to replace a damaged
+setting. An in-place update keeps the saved choice.
+
 In the installed build, **Settings → Access and storage → Reformat
 microSD** opens a red warning: formatting erases the whole card, including
 print files, print history, the material catalog, logs and any other files
@@ -779,9 +794,9 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/settings-sound.png" data-title="More settings" data-caption="Scroll down in Settings to reach Touch sounds and About Deneb.">
+  <a class="deneb-zoom" href="/images/screens/settings-sound.png" data-title="More settings" data-caption="Scroll down in Settings to reach Touch sounds, G-code warnings and About Deneb.">
     <div class="deneb-bezel">
-      <img src="/images/screens/settings-sound.png" width="320" height="240" alt="Lower Settings menu with Frame Lighting, Touch sounds, Factory Reset and About Deneb" loading="lazy">
+      <img src="/images/screens/settings-sound.png" width="320" height="240" alt="Lower Settings menu with Frame Lighting, Touch sounds, G-code warnings, Factory Reset and About Deneb" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -789,7 +804,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>More settings</h3>
-    <p>Scroll down in Settings to reach Touch sounds and About Deneb.</p>
+    <p>Scroll down in Settings to reach Touch sounds, G-code warnings and About Deneb.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

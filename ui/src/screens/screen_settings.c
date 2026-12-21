@@ -35,62 +35,81 @@ extern const screen_ops_t screen_admin;
 #include <pthread.h>
 #include <stdatomic.h>
 
-/* Only the panel thread touches LVGL. The worker can finish after Back,
- * including while a rebuilt page waits for the same readback. */
-static lv_obj_t *sound_choice[2], *sound_check[2], *sound_refresh, *sound_status;
-static atomic_bool sound_busy;
-static bool sound_displayed, sound_uncertain;
-static int sound_value;
+/* A save can finish after Back. Keep the request and readback with the
+ * setting, even if another page opens before the worker finishes. */
+struct preference {
+    const char *hint, *choices[2];
+    int (*read)(void);
+    bool (*write)(bool);
+    atomic_bool busy;
+    int requested, value;
+    bool uncertain;
+};
 
-static void *sound_work(void *arg)
+static struct preference sound = {
+    .hint = "touch_sound.hint", .choices = {"diagnostics.off", "diagnostics.on"},
+    .read = deneb_touch_sound_enabled, .write = deneb_touch_sound_set
+};
+static struct preference warnings = {
+    .hint = "job_warnings.hint", .choices = {"job_warnings.warn", "job_warnings.reject"},
+    .read = deneb_reject_job_warnings, .write = deneb_set_reject_job_warnings
+};
+
+/* Only the panel thread touches the current page and LVGL. */
+static struct preference *selected;
+static lv_obj_t *choice[2], *check[2], *refresh, *status;
+static bool displayed;
+
+static void *preference_work(void *arg)
 {
-    int requested = (intptr_t)arg; /* -1 reads without writing. */
-    bool saved = requested < 0 || deneb_touch_sound_set(requested == 1);
-    sound_value = deneb_touch_sound_enabled();
-    sound_uncertain = !saved || (requested >= 0 && sound_value != requested);
-    atomic_store(&sound_busy, false);
+    struct preference *p = arg;
+    bool saved = p->requested < 0 || p->write(p->requested == 1);
+    p->value = p->read();
+    p->uncertain = !saved || (p->requested >= 0 && p->value != p->requested);
+    atomic_store(&p->busy, false);
     return NULL;
 }
 
-static void show_sound(void)
+static void show_preference(void)
 {
-    if (sound_displayed || atomic_load(&sound_busy))
+    if (displayed || atomic_load(&selected->busy))
         return;
-    sound_displayed = true;
+    displayed = true;
     for (int i = 0; i < 2; i++) {
-        lv_obj_set_checked(sound_choice[i], sound_value == i);
-        lv_obj_set_hidden(sound_check[i], sound_value != i);
-        lv_obj_set_disabled(sound_choice[i], false);
+        lv_obj_set_checked(choice[i], selected->value == i);
+        lv_obj_set_hidden(check[i], selected->value != i);
+        lv_obj_set_disabled(choice[i], false);
     }
-    lv_obj_set_disabled(sound_refresh, false);
-    lv_label_set_text(sound_status, sound_uncertain ? locale_get("settings.save_unconfirmed") :
-                      sound_value < 0 ? locale_get("diagnostics.unknown") : "");
+    lv_obj_set_disabled(refresh, false);
+    lv_label_set_text(status, selected->uncertain ? locale_get("settings.save_unconfirmed") :
+                      selected->value < 0 ? locale_get("diagnostics.unknown") : "");
 }
 
-static void request_sound(lv_event_t *event)
+static void request_preference(lv_event_t *event)
 {
     if (event && lv_obj_is_disabled(lv_event_get_target(event)))
         return;
-    sound_displayed = false;
-    lv_obj_set_disabled(sound_choice[0], true);
-    lv_obj_set_disabled(sound_choice[1], true);
-    lv_obj_set_disabled(sound_refresh, true);
-    lv_label_set_text_static(sound_status, "...");
-    if (atomic_exchange(&sound_busy, true))
+    displayed = false;
+    lv_obj_set_disabled(choice[0], true);
+    lv_obj_set_disabled(choice[1], true);
+    lv_obj_set_disabled(refresh, true);
+    lv_label_set_text_static(status, "...");
+    if (atomic_exchange(&selected->busy, true))
         return;
     pthread_t worker;
-    void *action = event ? lv_event_get_user_data(event) : (void *)(intptr_t)-1;
-    if (!pthread_create(&worker, NULL, sound_work, action))
+    selected->requested = event ? (intptr_t)lv_event_get_user_data(event) : -1;
+    if (!pthread_create(&worker, NULL, preference_work, selected))
         pthread_detach(worker);
     else {
-        sound_value = -1;
-        sound_uncertain = true;
-        atomic_store(&sound_busy, false);
+        selected->value = -1;
+        selected->uncertain = true;
+        atomic_store(&selected->busy, false);
     }
 }
 
-static lv_obj_t *sound_layout(void)
+static lv_obj_t *preference_layout(struct preference *setting)
 {
+    selected = setting;
     lv_obj_t *page = ui_create_screen(10, 5, true);
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(page, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -98,39 +117,70 @@ static lv_obj_t *sound_layout(void)
     lv_obj_set_width(hint, 288);
     lv_obj_set_style_text_font(hint, &deneb_font_12, 0);
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_text(hint, locale_get("touch_sound.hint"));
+    lv_label_set_text(hint, locale_get(setting->hint));
     lv_obj_t *row = ui_create_transparent_box(page, 288, 42);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     for (int i = 0; i < 2; i++) {
-        sound_choice[i] = ui_create_btn(row, 138, 42, locale_get(i ? "diagnostics.on" : "diagnostics.off"),
-                                        &deneb_font_14, UI_BTN_DEFAULT, request_sound, (void *)(intptr_t)i, NULL);
-        lv_obj_set_style_bg_color(sound_choice[i], lv_color_hex(UI_COLOR_SELECT_BG), LV_STATE_CHECKED);
-        lv_obj_set_style_border_color(sound_choice[i], lv_color_hex(UI_COLOR_CYAN), LV_STATE_CHECKED);
-        sound_check[i] = lv_label_create(sound_choice[i]);
-        lv_label_set_text_static(sound_check[i], LV_SYMBOL_OK);
-        lv_obj_align(sound_check[i], LV_ALIGN_LEFT_MID, 6, 0);
-        lv_obj_set_hidden(sound_check[i], true);
+        lv_obj_t *label;
+        choice[i] = ui_create_btn(row, 138, 42, locale_get(setting->choices[i]), &deneb_font_14,
+                                  UI_BTN_DEFAULT, request_preference, (void *)(intptr_t)i, &label);
+        lv_obj_align(label, LV_ALIGN_CENTER, 8, 0);
+        lv_obj_set_style_bg_color(choice[i], lv_color_hex(UI_COLOR_SELECT_BG), LV_STATE_CHECKED);
+        lv_obj_set_style_border_color(choice[i], lv_color_hex(UI_COLOR_CYAN), LV_STATE_CHECKED);
+        check[i] = lv_label_create(choice[i]);
+        lv_label_set_text_static(check[i], LV_SYMBOL_OK);
+        lv_obj_align(check[i], LV_ALIGN_LEFT_MID, 6, 0);
+        lv_obj_set_hidden(check[i], true);
     }
-    sound_status = lv_label_create(page);
-    lv_obj_set_style_text_font(sound_status, &deneb_font_12, 0);
-    lv_obj_set_style_text_color(sound_status, lv_color_hex(UI_COLOR_WARN), 0);
-    sound_refresh = ui_create_btn(page, 288, 36, locale_get("admin.refresh"), &deneb_font_12,
-                                  UI_BTN_DEFAULT, request_sound, (void *)(intptr_t)-1, NULL);
+    status = lv_label_create(page);
+    lv_obj_set_style_text_font(status, &deneb_font_12, 0);
+    lv_obj_set_style_text_color(status, lv_color_hex(UI_COLOR_WARN), 0);
+    refresh = ui_create_btn(page, 288, 36, locale_get("admin.refresh"), &deneb_font_12,
+                            UI_BTN_DEFAULT, request_preference, (void *)(intptr_t)-1, NULL);
     return page;
 }
 
-static lv_obj_t *sound_create(void)
+static lv_obj_t *preference_create(struct preference *setting)
 {
-    lv_obj_t *page = sound_layout();
-    request_sound(NULL);
+    lv_obj_t *page = preference_layout(setting);
+    request_preference(NULL);
     return page;
 }
+
+static lv_obj_t *sound_create(void) { return preference_create(&sound); }
+static lv_obj_t *warnings_create(void) { return preference_create(&warnings); }
 
 static const screen_ops_t screen_touch_sound = {
     .name = "settings.touch_sound", .create = sound_create, .show_back = true,
-    .refresh = show_sound, .refresh_period_ms = 100
+    .refresh = show_preference, .refresh_period_ms = 100
 };
+static const screen_ops_t screen_job_warnings = {
+    .name = "settings.job_warnings", .create = warnings_create, .show_back = true,
+    .refresh = show_preference, .refresh_period_ms = 100
+};
+
+#ifdef BACKEND_COMM_STUB
+/* Render the readback without asking a worker to read the host's settings. */
+static lv_obj_t *preference_example(struct preference *setting, int value)
+{
+    lv_obj_t *page = preference_layout(setting);
+    displayed = setting->uncertain = false;
+    setting->value = value;
+    show_preference();
+    return page;
+}
+
+static lv_obj_t *warn_example(void) { return preference_example(&warnings, 0); }
+static lv_obj_t *reject_example(void) { return preference_example(&warnings, 1); }
+
+const screen_ops_t screen_warn_example = {
+    .name = "settings.job_warnings", .create = warn_example, .show_back = true
+};
+const screen_ops_t screen_reject_example = {
+    .name = "settings.job_warnings", .create = reject_example, .show_back = true
+};
+#endif
 #endif
 
 static void nav_btn_cb(lv_event_t *e)
@@ -176,6 +226,8 @@ static lv_obj_t *settings_create(void)
 #ifdef DENEB_IMAGE_ADMIN
     create_nav_btn(settings_screen, LV_SYMBOL_VOLUME_MID, UI_COLOR_CYAN,
                    locale_get("settings.touch_sound"), &screen_touch_sound);
+    create_nav_btn(settings_screen, LV_SYMBOL_WARNING, UI_COLOR_WARN,
+                   locale_get("settings.job_warnings"), &screen_job_warnings);
 #endif
 #endif
     create_nav_btn(settings_screen, LV_SYMBOL_WARNING, UI_COLOR_DANGER,
@@ -212,15 +264,7 @@ static lv_obj_t *settings_sound_example(void)
     return page;
 }
 
-static lv_obj_t *sound_example(void)
-{
-    lv_obj_t *page = sound_layout();
-    /* Show the installed default without starting a settings worker. */
-    sound_displayed = sound_uncertain = false;
-    sound_value = 0;
-    show_sound();
-    return page;
-}
+static lv_obj_t *sound_example(void) { return preference_example(&sound, 0); }
 
 const screen_ops_t screen_settings_sound_example = {
     .name = "menu.settings", .create = settings_sound_example, .destroy = settings_destroy, .show_back = true
