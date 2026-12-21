@@ -146,7 +146,21 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
             return -1;
         }
     }
+    /* A waiting upload and a Web USB copy both hold the print queue. Decide
+     * a saved start here, when it is dispatched, even if the touchscreen
+     * already gave up on this reply. Commands run one at a time, so a later
+     * idle check sees this job. */
+    int queue = -1;
+    if (cmd->review[0] && deneb_print_job_saved_name(cmd->file)) {
+        queue = deneb_pending_job_file_lock_empty_default();
+        if (queue < 0) {
+            deneb_command_reply_error(reply, reply_sz, "print queue busy");
+            return -1;
+        }
+    }
     int check = deneb_job_check_begin(svc, cmd, &result);
+    if (queue >= 0)
+        close(queue);
     /* Retire real file rejections even when they beat the RPC reply.
      * Failure to launch a worker leaves Continue available for retry. */
     if (cmd->attempt.high && check != DENEB_JOB_CHECK_REFUSED) {

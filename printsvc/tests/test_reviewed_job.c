@@ -1208,7 +1208,17 @@ static void check_saved_job(void)
     card_current = false;
     refuse(frame);
     card_current = true;
+    /* The panel gave up waiting, released the queue, and a Web USB copy
+     * reserved it before this delivered start was dispatched. */
+    int copy = deneb_pending_job_file_lock_empty_default();
+    assert(copy >= 0);
+    refuse(frame);
+    assert(!close(copy));
+    /* Dispatched first, the start wins and the copy sees a busy printer. */
     assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    copy = deneb_pending_job_file_lock_empty_default();
+    assert(copy >= 0 && deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) < 0);
+    assert(!close(copy) && !unlink(DENEB_PENDING_JOB_PATH ".lock"));
     assert(!finish_check() && svc.job_active && !strcmp(svc.status.source, "SD"));
     assert(!strcmp(svc.status.file, name) && !strcmp(svc.job_stream.path, published));
     char packet[4096], retained[128] = "";

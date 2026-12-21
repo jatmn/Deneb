@@ -98,6 +98,9 @@ int backend_send_pending_instruction(const deneb_pending_job_file_t *shown, cons
 int backend_send_reviewed_job(const char *path, const char *token)
 {
     assert(!strcmp(path, review_path()));
+    /* The print service takes the queue lock when it admits a saved start. */
+    int queue = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+    assert(queue >= 0 && !close(queue));
     snprintf(sent_path, sizeof(sent_path), "%s", path);
     snprintf(sent_token, sizeof(sent_token), "%s", token);
     sent_jobs++;
