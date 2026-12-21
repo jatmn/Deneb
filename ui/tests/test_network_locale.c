@@ -27,6 +27,7 @@ static char shown[128];
 
 static bool testing_reset;
 static bool ethernet_static;
+static bool fail_ntp_restart;
 
 static void hold_worker(void)
 {
@@ -82,7 +83,7 @@ int __wrap_system(const char *command)
         ethernet_static = false;
     FILE *file = fopen("uci-calls", "a");
     assert(file && fprintf(file, "%s\n", command) > 0 && !fclose(file));
-    return 0;
+    return fail_ntp_restart && strstr(command, "/etc/init.d/sysntpd restart");
 }
 
 void __wrap_net_read_command(char *buf, size_t size, const char *command)
@@ -99,7 +100,9 @@ const char *__real_locale_get(const char *key);
 const char *__wrap_locale_get(const char *key)
 {
     assert(pthread_equal(pthread_self(), ui_thread));
-    return __real_locale_get(key);
+    const char *text = __real_locale_get(key);
+    assert(text && *text && strcmp(text, key));
+    return text;
 }
 
 int __real_locale_format_s(char *out, size_t size, const char *key, const char *arg);
@@ -447,7 +450,18 @@ int main(void)
     finish(locale_get("network.wifi_parse_error"));
     worker_usb_result = NET_USB_CONFIG_FOUND;
 
+    /* A committed profile can still fail to restart time sync. Exercise
+     * both embedded English and a locale without either translation. */
+    write_file("wifi.txt", "ssid=Fixture Network\nntp=ntp.example\n");
+    write_file("eth.txt", "ntp=ntp.example\n");
+    fail_ntp_restart = true;
+    start(import_wifi_cb);
+    finish("WiFi saved but time sync did not restart. Reboot or fix NTP over SSH.");
     assert(locale_set("en") == 0);
+    start(import_eth_cb);
+    finish("Ethernet saved but time sync did not restart. Reboot or fix NTP over SSH.");
+    fail_ntp_restart = false;
+
     wifi_switch = (lv_obj_t *)&switch_token;
     start(wifi_switch_cb);
     network_destroy();
