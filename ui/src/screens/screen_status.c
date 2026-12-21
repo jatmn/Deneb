@@ -9,12 +9,23 @@
 #include "screen_ram_checks.h"
 #endif
 #include "locale.h"
+#include "command_format.h"
 #include "backend_comm.h"
+#include "print_controls.h"
 #include "print_job_file.h"
 #include "print_state_rules.h"
 #ifdef DENEB_IMAGE_ADMIN
 #include "remote_activity.h"
 static lv_obj_t *remote_badge;
+#ifndef DENEB_STATUS_ONLY
+extern void open_lan_history(lv_event_t *e);
+#ifdef BACKEND_COMM_STUB
+void status_show_lan_badge_example(void)
+{
+    lv_obj_set_hidden(remote_badge, false);
+}
+#endif
+#endif
 #endif
 #include "ui_theme.h"
 #include "lvgl.h"
@@ -38,6 +49,9 @@ static lv_obj_t *state_label = NULL;
 static lv_obj_t *nozzle_temp_label = NULL;
 static lv_obj_t *bed_temp_label = NULL;
 static lv_obj_t *time_left_label = NULL;
+static lv_obj_t *time_total_label = NULL;
+static lv_obj_t *material_label = NULL;
+static char material_text[sizeof(((printer_state_t *)0)->job_material)];
 static lv_obj_t *progress_bar = NULL;
 static lv_obj_t *progress_label = NULL;
 static lv_obj_t *file_label = NULL;
@@ -48,8 +62,6 @@ static lv_obj_t *pause_resume_btn = NULL;
 static lv_obj_t *pause_resume_label = NULL;
 static lv_obj_t *stop_btn = NULL;
 static int last_badge_state = -1;
-static int stop_inflight = 0;
-static bool queue_uncleared;
 static int thumb_is_job = 0;
 static ino_t thumb_inode = 0;
 static time_t thumb_mtime = 0;
@@ -154,23 +166,179 @@ static void apply_badge_state(deneb_print_display_state_t state)
 
 #ifndef DENEB_STATUS_ONLY
 extern const screen_ops_t screen_error;
-void error_screen_show(const char *, const char *, const char *);
 
 static bool saw_status, lost_status, last_active, show_recovery;
 static uint32_t restored_at;
 static lv_obj_t *cloud_badge;
+static lv_obj_t *warning_btn, *warning_text;
 
-static const char *fault_help(const printer_state_t *s)
+static bool has_job_warning(const printer_state_t *s)
 {
-    if (!strcmp(s->error_category, "thermal"))
-        return "error.thermal";
-    if (!strcmp(s->error_category, "motion"))
-        return "error.motion";
-    if (!strcmp(s->error_category, "serial"))
-        return "error.serial";
-    if (!strcmp(s->error_category, "storage"))
-        return "error.storage";
-    return "error.other";
+    return s->connected && !s->has_error && s->job_warning[0] &&
+           backend_has_active_print_context() && !backend_has_abort_print_context();
+}
+
+/* Leave the active job in control. A fault or lost link takes the operator
+ * back to Status instead of leaving an obsolete report on screen. */
+static void refresh_warning(void)
+{
+    const printer_state_t *s = backend_get_state();
+    if (!has_job_warning(s)) {
+        screen_mgr_pop();
+        return;
+    }
+    set_label_text(warning_text, s->job_warning);
+}
+
+static lv_obj_t *create_warning(void)
+{
+    lv_obj_t *page = ui_create_screen(10, 12, true);
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    warning_text = lv_label_create(page);
+    lv_obj_set_width(warning_text, lv_pct(100));
+    lv_obj_set_style_text_color(warning_text, lv_color_hex(UI_COLOR_WARN), 0);
+    lv_obj_t *advice = lv_label_create(page);
+    lv_obj_set_width(advice, lv_pct(100));
+    lv_label_set_text(advice, locale_get("status.job_advice"));
+    return page;
+}
+
+static const screen_ops_t screen_job_warning = {
+    .name = "status.job_warning", .show_back = true, .create = create_warning,
+    .refresh = refresh_warning, .refresh_period_ms = 250
+};
+
+/* Only the service can offer a refusal ID. The same command_fault text
+ * without one is an ordinary fault, with no acknowledgement action. */
+static uint64_t shown_refusal;
+static lv_obj_t *refusal_detail, *refusal_hint, *refusal_ack;
+static struct {
+    uint64_t id;
+    uint32_t frame;
+    int result;
+} ack_request;
+
+static bool has_refusal(const printer_state_t *s)
+{
+    return s->connected && s->has_error && s->file_refusal_id &&
+           !strcmp(s->error_key, "command_fault") && !strcmp(s->error_category, "command");
+}
+
+static bool same_refusal(void)
+{
+    const printer_state_t *s = backend_get_state();
+    return has_refusal(s) && s->file_refusal_id == shown_refusal &&
+           !strcmp(s->error_detail, lv_label_get_text(refusal_detail));
+}
+
+static void show_ack_result(int result)
+{
+    const char *message = result == 0 ? "refusal.wait" :
+        result == DENEB_COMMAND_UNCONFIRMED ? "refusal.unconfirmed" : "refusal.failed";
+    set_btn_enabled(refusal_ack, false);
+    set_label_text(refusal_hint, locale_get(message));
+}
+
+static void refresh_refusal(void)
+{
+    if (!same_refusal()) {
+        screen_mgr_pop();
+        return;
+    }
+    if (ack_request.id == shown_refusal)
+        show_ack_result(ack_request.result);
+}
+
+static void acknowledge_cb(lv_event_t *e)
+{
+    (void)e;
+    if (same_refusal() && ack_request.id != shown_refusal) {
+        ack_request.id = shown_refusal;
+        ack_request.result = backend_ack_file_refusal(shown_refusal);
+        ack_request.frame = backend_get_state()->last_update_ms;
+    }
+    refresh_refusal();
+}
+
+static lv_obj_t *create_refusal(void)
+{
+    const printer_state_t *s = backend_get_state();
+    shown_refusal = s->file_refusal_id;
+    /* A missing reply needs a fresh report of this refusal and an explicit
+     * new visit. Never retry on a timer, double tap or stale re-entry. */
+    if (ack_request.result != 0 && ack_request.frame != s->last_update_ms)
+        ack_request.id = 0;
+
+    lv_obj_t *page = ui_create_screen(10, 8, true);
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    refusal_detail = lv_label_create(page);
+    lv_obj_set_width(refusal_detail, lv_pct(100));
+    lv_obj_set_style_text_color(refusal_detail, lv_color_hex(UI_COLOR_WARN), 0);
+    lv_label_set_text(refusal_detail, s->error_detail);
+    refusal_hint = lv_label_create(page);
+    lv_obj_set_width(refusal_hint, lv_pct(100));
+    lv_label_set_text(refusal_hint, locale_get("refusal.hint"));
+    refusal_ack = ui_create_btn(page, lv_pct(100), 40, locale_get("refusal.ack"),
+                                &deneb_font_14, UI_BTN_PRIMARY, acknowledge_cb, NULL, NULL);
+    return page;
+}
+
+static const screen_ops_t screen_file_refusal = {
+    .name = "refusal.title", .show_back = true, .create = create_refusal,
+    .refresh = refresh_refusal, .refresh_period_ms = 250
+};
+
+#ifdef BACKEND_COMM_STUB
+static lv_obj_t *warning_example(void)
+{
+    lv_obj_t *page = create_warning();
+    lv_label_set_text(warning_text, "T1 on line 12: outside the reviewed command set; "
+                                     "2 lines outside the reviewed command set");
+    return page;
+}
+
+const screen_ops_t screen_job_warning_example = {
+    .name = "status.job_warning", .show_back = true, .create = warning_example
+};
+
+/* Display the same widgets without submitting an acknowledgement. */
+static lv_obj_t *refusal_example(void)
+{
+    lv_obj_t *page = create_refusal();
+    lv_label_set_text(refusal_detail, "job policy refused M204 on line 21");
+    return page;
+}
+
+static lv_obj_t *ack_example(int result)
+{
+    lv_obj_t *page = refusal_example();
+    show_ack_result(result);
+    return page;
+}
+
+static lv_obj_t *waiting_example(void) { return ack_example(0); }
+static lv_obj_t *unconfirmed_example(void) { return ack_example(DENEB_COMMAND_UNCONFIRMED); }
+static lv_obj_t *failed_example(void) { return ack_example(-1); }
+
+const screen_ops_t screen_refusal_example = {
+    .name = "refusal.title", .show_back = true, .create = refusal_example
+};
+const screen_ops_t screen_refusal_waiting_example = {
+    .name = "refusal.title", .show_back = true, .create = waiting_example
+};
+const screen_ops_t screen_refusal_unconfirmed_example = {
+    .name = "refusal.title", .show_back = true, .create = unconfirmed_example
+};
+const screen_ops_t screen_refusal_failed_example = {
+    .name = "refusal.title", .show_back = true, .create = failed_example
+};
+#endif
+
+static void warning_cb(lv_event_t *e)
+{
+    (void)e;
+    if (has_job_warning(backend_get_state()))
+        screen_mgr_push(&screen_job_warning);
 }
 
 static void fault_details_cb(lv_event_t *e)
@@ -179,53 +347,22 @@ static void fault_details_cb(lv_event_t *e)
     const printer_state_t *s = backend_get_state();
     if (!s->connected || !s->has_error || screen_mgr_depth() >= SCREEN_STACK_MAX)
         return;
+    if (has_refusal(s)) {
+        screen_mgr_push(&screen_file_refusal);
+        return;
+    }
     screen_mgr_push(&screen_error);
-    error_screen_show(s->error_key[0] ? s->error_key : locale_get("status.error"),
-                      s->error_detail, locale_get(fault_help(s)));
 }
 
-static void stop_btn_cb(lv_event_t *e)
+static void update_status(void);
+static print_button_t displayed_button;
+
+static void control_cb(lv_event_t *e)
 {
-    (void)e;
-
-    if (!backend_has_stoppable_print_context() || backend_is_stop_print_inflight())
-        return;
-
-    if (stop_inflight)
-        return;
-    stop_inflight = 1;
-    set_btn_enabled(stop_btn, 0);
-    int result = backend_stop_print();
-    queue_uncleared = result == BACKEND_STOP_QUEUE_UNCLEARED;
-    if (result >= 0) {
-        set_label_text(state_label, locale_get("print.stopping"));
-        if (queue_uncleared)
-            set_file_label_text(locale_get("print.queue_uncleared"));
-    } else {
-        stop_inflight = 0;
-        set_btn_enabled(stop_btn, 1);
-    }
-}
-
-static void pause_resume_btn_cb(lv_event_t *e)
-{
-    (void)e;
-
-    const printer_state_t *s = backend_get_state();
-    if (!s->connected || s->has_error || backend_has_abort_print_context())
-        return;
-
-    if (s->is_paused) {
-        if (backend_resume_print() == 0)
-            set_label_text(state_label, locale_get("print.resuming"));
-        return;
-    }
-
-    if (!backend_has_active_print_context() || !s->is_printing)
-        return;
-
-    if (backend_pause_print() == 0)
-        set_label_text(state_label, locale_get("print.pausing"));
+    /* Revalidate the action on the button the operator actually saw. */
+    print_controls_request(lv_event_get_current_target_obj(e) == stop_btn ?
+                           PRINT_STOP : displayed_button);
+    update_status();
 }
 #endif
 
@@ -240,20 +377,32 @@ static void set_temp_label(lv_obj_t *label, float cur, float target, bool missin
     set_label_text(label, text);
 }
 
-static void set_time_left_label(lv_obj_t *label, int job_active, int time_left)
+static void set_duration(lv_obj_t *label, int seconds)
 {
-    if (!label)
-        return;
-
-    if (!job_active || time_left <= 0) {
-        set_label_text(label, "Left --:--");
+    if (seconds <= 0) {
+        set_label_text(label, "--:--");
         return;
     }
 
     char text[24];
-    snprintf(text, sizeof(text), "Left %d:%02d:%02d",
-             time_left / 3600, (time_left % 3600) / 60, time_left % 60);
+    snprintf(text, sizeof(text), "%d:%02d:%02d",
+             seconds / 3600, (seconds % 3600) / 60, seconds % 60);
     set_label_text(label, text);
+}
+
+static void set_job_details(const printer_state_t *job)
+{
+    lv_obj_set_hidden(lv_obj_get_parent(material_label), !job);
+    lv_obj_set_hidden(lv_obj_get_parent(time_total_label), !job);
+    set_duration(time_left_label, job ? job->time_left : 0);
+    set_duration(time_total_label, job ? job->time_total : 0);
+
+    /* Dots mode can shorten LVGL's copy of a long imported profile name. */
+    const char *material = job && job->job_material[0] ? job->job_material : "--";
+    if (strcmp(material_text, material)) {
+        lv_label_set_text(material_label, material);
+        snprintf(material_text, sizeof(material_text), "%s", material);
+    }
 }
 
 static const char *display_state_locale_key(deneb_print_display_state_t state)
@@ -363,6 +512,7 @@ static void update_status(void)
         /* The monitor stops polling on a latched fault. The values are a
          * snapshot, and either sensor may never have reported on this link. */
         set_file_label_text(offline ? locale_get("status.no_file") : "Last reported temperatures");
+        set_job_details(NULL);
         return;
     }
 #endif
@@ -370,6 +520,7 @@ static void update_status(void)
 #ifndef DENEB_STATUS_ONLY
         lost_status = saw_status;
         lv_obj_set_hidden(cloud_badge, true);
+        lv_obj_set_hidden(warning_btn, true);
         apply_badge_state(lost_status ? DENEB_PRINT_DISPLAY_STATE_ERROR :
                                         DENEB_PRINT_DISPLAY_STATE_PREPARING);
         set_label_text(state_label, locale_get(lost_status ? "status.lost" : "status.wait"));
@@ -379,7 +530,7 @@ static void update_status(void)
         set_label_text(state_label, locale_get("status.preparing"));
         set_file_label_text(locale_get("status.no_file"));
 #endif
-        set_label_text(time_left_label, "Left --:--");
+        set_job_details(NULL);
         set_progress(0);
         set_btn_enabled(pause_resume_btn, 0);
         if (pause_resume_label)
@@ -416,15 +567,26 @@ static void update_status(void)
         show_recovery = false;
     if (show_recovery)
         display_name = locale_get("status.unknown_job");
+    print_controls_t controls = print_controls_read(s);
+    lv_obj_set_state(file_label, LV_STATE_USER_1, controls.failure[0] || controls.queue_uncleared);
+    if (controls.queue_uncleared)
+        display_name = locale_get("print.queue_uncleared");
+    else if (controls.failure[0])
+        display_name = controls.failure;
+    displayed_button = s->is_paused ? PRINT_RESUME : PRINT_PAUSE;
+    set_label_text(pause_resume_label, locale_get(s->is_paused ? "print.resume" : "print.pause"));
+    set_btn_enabled(pause_resume_btn, controls.enabled[displayed_button]);
+    set_btn_enabled(stop_btn, controls.enabled[PRINT_STOP]);
     lv_obj_set_hidden(cloud_badge, !job_active || !s->cloud_job_id[0]);
+    lv_obj_set_hidden(warning_btn, !has_job_warning(s));
     set_label_text(state_label, locale_get(s->has_error ? "error.details" :
+                                          controls.pending ? controls.pending :
                                           display_state_locale_key(display_state)));
 #else
     set_label_text(state_label, locale_get(display_state_locale_key(display_state)));
 #endif
 
-    /* Time remaining */
-    set_time_left_label(time_left_label, job_active, s->time_left);
+    set_job_details(job_active && !aborting && !s->has_error ? s : NULL);
 
     /* Progress */
     int pct = (int)s->progress;
@@ -433,32 +595,37 @@ static void update_status(void)
     set_progress(pct);
 
     /* File */
-    if (job_active && !aborting && !stop_inflight)
-        queue_uncleared = false;
-    set_file_label_text(queue_uncleared ? locale_get("print.queue_uncleared") : display_name);
-
-    if (!backend_is_stop_print_inflight())
-        stop_inflight = 0;
-
-    int pausing = display_state == DENEB_PRINT_DISPLAY_STATE_PAUSING;
-    if (pause_resume_label)
-        set_label_text(pause_resume_label,
-                       locale_get(s->is_paused ? "print.resume" : "print.pause"));
-    set_btn_enabled(pause_resume_btn,
-                    ((job_active && s->is_printing) || s->is_paused) &&
-                    !s->has_error && !aborting && !pausing);
-    set_btn_enabled(stop_btn, context.has_stoppable_context &&
-                                  !stop_inflight &&
-                                  !backend_is_stop_print_inflight());
+    set_file_label_text(display_name);
 
     /* Thumbnail */
     set_thumb_source(job_active);
 }
 
+static lv_obj_t *create_detail_row(lv_obj_t *parent, const char *key)
+{
+    lv_obj_t *row = ui_create_transparent_box(parent, 166, 15);
+    lv_obj_set_style_text_font(row, &deneb_font_12, 0);
+    lv_obj_set_style_pad_column(row, 4, 0);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    lv_obj_t *caption = lv_label_create(row);
+    lv_label_set_text(caption, locale_get(key));
+    lv_obj_set_style_text_color(caption, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+
+    lv_obj_t *value = lv_label_create(row);
+    lv_obj_set_flex_grow(value, 1);
+    lv_obj_set_height(value, 15);
+    lv_label_set_long_mode(value, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_color(value, lv_color_hex(UI_COLOR_TEXT), 0);
+    return value;
+}
+
 static lv_obj_t *create_temp_row(lv_obj_t *parent, const lv_image_dsc_t *icon,
                                  uint32_t icon_color)
 {
-    lv_obj_t *row = ui_create_transparent_box(parent, 166, 22);
+    lv_obj_t *row = ui_create_transparent_box(parent, 166, 18);
 
     lv_obj_t *icon_img = lv_image_create(row);
     lv_image_set_src(icon_img, icon);
@@ -516,6 +683,10 @@ static lv_obj_t *status_create(void)
     lv_label_set_text(cloud_badge, locale_get("status.cloud_job"));
     lv_obj_align(cloud_badge, LV_ALIGN_TOP_MID, 0, 3);
     lv_obj_set_hidden(cloud_badge, true);
+    warning_btn = ui_create_btn(thumb_frame, 100, 36, LV_SYMBOL_WARNING " G-code",
+                                &deneb_font_14, UI_BTN_WARN, warning_cb, NULL, NULL);
+    lv_obj_center(warning_btn);
+    lv_obj_set_hidden(warning_btn, true);
 #endif
 #ifdef DENEB_IMAGE_ADMIN
     remote_badge = lv_label_create(thumb_frame);
@@ -526,10 +697,16 @@ static lv_obj_t *status_create(void)
     lv_obj_set_style_pad_all(remote_badge, 3, 0);
     lv_label_set_text(remote_badge, locale_get("status.remote"));
     lv_obj_align(remote_badge, LV_ALIGN_BOTTOM_MID, 0, -3);
+#ifndef DENEB_STATUS_ONLY
+    lv_obj_set_clickable(remote_badge, true);
+    lv_obj_set_ext_click_area(remote_badge, 4);
+    lv_obj_add_event_cb(remote_badge, open_lan_history, LV_EVENT_CLICKED, NULL);
+#endif
     lv_obj_set_hidden(remote_badge, !deneb_remote_recent());
 #endif
 
     lv_obj_t *info_col = ui_create_transparent_box(top_row, 184, 116);
+    lv_obj_set_style_pad_row(info_col, 0, 0);
     lv_obj_set_flex_flow(info_col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(info_col, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
@@ -554,29 +731,22 @@ static lv_obj_t *status_create(void)
     lv_obj_center(state_label);
     apply_badge_state(DENEB_PRINT_DISPLAY_STATE_IDLE);
 
-    /* Temperature telemetry card */
-    lv_obj_t *telem_card = ui_create_card(info_col, 184, 56, 5);
+    /* Temperatures and estimates share the space beside the thumbnail. */
+    lv_obj_t *telem_card = ui_create_card(info_col, 184, 88, 2);
+    lv_obj_set_style_pad_row(telem_card, 0, 0);
     lv_obj_set_style_pad_hor(telem_card, 8, 0);
     lv_obj_set_flex_flow(telem_card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(telem_card, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 
     nozzle_temp_label = create_temp_row(telem_card, &ic_nozzle_16, UI_COLOR_GOLD);
-    ui_create_divider(telem_card, 166);
     bed_temp_label = create_temp_row(telem_card, &ic_bed_16, UI_COLOR_CYAN);
-
-    /* Time remaining strip */
-    lv_obj_t *time_card = ui_create_card(info_col, 184, 26, 4);
-    lv_obj_set_style_pad_hor(time_card, 8, 0);
-
-    time_left_label = lv_label_create(time_card);
-    lv_label_set_text(time_left_label, "Left --:--");
-    lv_obj_set_width(time_left_label, 166);
-    lv_label_set_long_mode(time_left_label, LV_LABEL_LONG_MODE_CLIP);
-    lv_obj_set_style_text_color(time_left_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
-    lv_obj_set_style_text_font(time_left_label, &deneb_font_12, 0);
-    lv_obj_set_style_text_align(time_left_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_center(time_left_label);
+    ui_create_divider(telem_card, 166);
+    material_label = create_detail_row(telem_card, "menu.material");
+    time_total_label = create_detail_row(telem_card, "status.total");
+    time_left_label = create_detail_row(telem_card, "status.left");
+    material_text[0] = '\0';
+    set_job_details(NULL);
 
     /* File & progress card */
     lv_obj_t *prog_card = ui_create_card(status_screen, 308, 36, 5);
@@ -591,6 +761,7 @@ static lv_obj_t *status_create(void)
     set_file_label_text(locale_get("status.no_file"));
     lv_obj_set_width(file_label, 240);
     lv_obj_set_style_text_color(file_label, lv_color_hex(UI_COLOR_TEXT), 0);
+    lv_obj_set_style_text_color(file_label, lv_color_hex(UI_COLOR_WARN), LV_STATE_USER_1);
     lv_obj_set_style_text_font(file_label, &deneb_font_12, 0);
     lv_label_set_long_mode(file_label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(file_label, LV_ALIGN_LEFT_MID, 0, 0);
@@ -638,13 +809,13 @@ static lv_obj_t *status_create(void)
 
     pause_resume_btn = ui_create_btn(ctrl_row, 150, 36,
                                      locale_get("print.pause"), &deneb_font_12,
-                                     UI_BTN_DEFAULT, pause_resume_btn_cb, NULL,
+                                     UI_BTN_DEFAULT, control_cb, NULL,
                                      &pause_resume_label);
     set_btn_enabled(pause_resume_btn, 0);
 
     stop_btn = ui_create_btn(ctrl_row, 150, 36,
                              locale_get("print.stop"), &deneb_font_12,
-                             UI_BTN_DANGER, stop_btn_cb, NULL, NULL);
+                             UI_BTN_DANGER, control_cb, NULL, NULL);
     set_btn_enabled(stop_btn, 0);
 #endif
 
@@ -655,6 +826,7 @@ static void status_destroy(void)
 {
 #ifndef DENEB_STATUS_ONLY
     cloud_badge = NULL;
+    warning_btn = NULL;
     saw_status = lost_status = last_active = show_recovery = false;
 #endif
 #ifdef DENEB_IMAGE_ADMIN
@@ -669,6 +841,8 @@ static void status_destroy(void)
     nozzle_temp_label = NULL;
     bed_temp_label = NULL;
     time_left_label = NULL;
+    time_total_label = NULL;
+    material_label = NULL;
     progress_bar = NULL;
     progress_label = NULL;
     file_label = NULL;
@@ -677,8 +851,6 @@ static void status_destroy(void)
     pause_resume_label = NULL;
     stop_btn = NULL;
     last_badge_state = -1;
-    stop_inflight = 0;
-    queue_uncleared = false;
     thumb_is_job = 0;
     thumb_inode = 0;
     thumb_mtime = 0;

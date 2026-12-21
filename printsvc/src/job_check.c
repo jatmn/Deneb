@@ -1,7 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "job_check.h"
+#include "plate.h"
 #include "print_job_review.h"
+#include "print_profile.h"
+#include "record_file.h"
+#include "manual_request.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -20,6 +24,7 @@ static atomic_flag occupied = ATOMIC_FLAG_INIT;
 struct deneb_job_check {
     pthread_t worker;
     atomic_bool released, large;
+    const char *policy_dir;
     char path[256], review[65];
     deneb_gcode_stream_t stream;
     int source_fd;
@@ -114,18 +119,62 @@ static int seal_snapshot(struct deneb_job_check *check, const struct stat *origi
     return 0;
 }
 
-static deneb_error_t inspect(struct deneb_job_check *check)
+/* Read one atomically replaced setting on the worker, before inspecting the
+ * file. A change affects the next check, never a running job. A missing
+ * record keeps compatibility. Damage must not turn refusal into a warning. */
+static bool reject_job_warnings(const char *directory)
 {
+    if (!directory)
+        return false;
+    int dir = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dir < 0)
+        return true;
+    const char *name = "reject-job-warnings";
+    struct stat st;
+    bool reject = true;
+    if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW)) {
+        reject = errno != ENOENT;
+    } else if (S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_nlink == 1) {
+        char value[4];
+        int n = deneb_record_file_read(dir, name, value, sizeof(value));
+        reject = n != 2 || memcmp(value, "0\n", 2);
+    }
+    return close(dir) != 0 || reject;
+}
+
+static deneb_error_t inspect(struct deneb_job_check *check, bool reject_warnings)
+{
+    deneb_gcode_stream_t *stream = &check->stream;
 #ifdef DENEB_IMAGE_STORAGE
-    if (deneb_sd_acquire(&check->storage) < 0)
+    const char *saved = check->review[0] ? deneb_print_job_saved_name(check->path) : NULL;
+    if ((saved ? deneb_sd_acquire_ready(&check->storage) : deneb_sd_acquire(&check->storage)) < 0)
         return deneb_error_make(DENEB_ERROR_STORAGE, "storage unavailable or maintenance active");
 #endif
-    deneb_gcode_stream_t *stream = &check->stream;
-    if (atomic_load(&check->released) || deneb_gcode_stream_open(stream, check->path))
+    if (atomic_load(&check->released))
+        return deneb_error_make(DENEB_ERROR_STORAGE, "file check cancelled");
+#ifdef DENEB_IMAGE_STORAGE
+    if (saved) {
+        /* Use the service's own approved volume. The job check starts
+         * with a zeroed stream and takes ownership of this descriptor. */
+        if (!*saved || *saved == '.' || strpbrk(saved, "/\\") ||
+            strlen(saved) >= sizeof(((deneb_status_t *)0)->file))
+            return deneb_error_make(DENEB_ERROR_COMMAND, "invalid saved print file");
+        stream->fd = deneb_print_job_open_at(check->storage.volume,
+                       check->path + strlen(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/"), O_NONBLOCK);
+        if (stream->fd < 0)
+            return deneb_error_make(DENEB_ERROR_STORAGE, "failed to open saved job file");
+        snprintf(stream->path, sizeof(stream->path), "%s", check->path);
+    } else
+#endif
+    if (deneb_gcode_stream_open(stream, check->path))
         return deneb_error_make(DENEB_ERROR_STORAGE, "failed to open job file");
     struct stat original;
     if (fstat(stream->fd, &original) || !S_ISREG(original.st_mode))
         return deneb_error_make(DENEB_ERROR_STORAGE, "failed to read print job file");
+#ifdef DENEB_IMAGE_STORAGE
+    if (saved && original.st_nlink != 1)
+        return deneb_error_make(DENEB_ERROR_STORAGE, "invalid saved print file");
+#endif
     if (original.st_size > 16384)
         atomic_store(&check->large, true);
     if (deneb_gcode_stream_lease(stream->fd)) {
@@ -166,7 +215,23 @@ static deneb_error_t inspect(struct deneb_job_check *check)
         deneb_gcode_report_refusal(&report, line, reason, sizeof(reason));
         return deneb_error_make(DENEB_ERROR_COMMAND, reason);
     }
+    /* Decide from the counters, even when the full advisory would not fit
+     * on the status wire. Existing command refusals take priority above. */
+    if (reject_warnings && report.warnings) {
+        snprintf(reason, sizeof(reason), "job policy refused %s on line %lu",
+                 report.first_code[0] ? report.first_code : "command", report.first_line);
+        deneb_error_t refusal = deneb_error_make(DENEB_ERROR_COMMAND, reason);
+        refusal.policy_refused = 1;
+        return refusal;
+    }
     deneb_gcode_report_warning(&report, check->result.warning, sizeof(check->result.warning));
+    /* Resolve the file's requested material here. Imported profiles can require disk I/O. */
+    if (!result && meta.material_guid[0] && !atomic_load(&check->released)) {
+        deneb_print_profile_material_name_from_guid(meta.material_guid, check->result.material,
+                                                    sizeof(check->result.material));
+        if (!strcmp(check->result.material, "Unknown"))
+            check->result.material[0] = '\0';
+    }
     if (!atomic_load(&check->released) && deneb_print_job_file_has_extension(check->path, ".ufp")) {
         stage_thumbnail(check);
         if (!deneb_gcode_stream_current(stream))
@@ -174,6 +239,10 @@ static deneb_error_t inspect(struct deneb_job_check *check)
     }
     if (!deneb_gcode_stream_protected(stream))
         return deneb_error_make(DENEB_ERROR_STORAGE, "print job write requested");
+#ifdef DENEB_IMAGE_STORAGE
+    if (saved && !deneb_sd_lease_current(&check->storage))
+        return deneb_error_make(DENEB_ERROR_STORAGE, "saved print storage changed");
+#endif
     return (deneb_error_t){0};
 }
 
@@ -182,7 +251,7 @@ static void *run_check(void *arg)
     struct deneb_job_check *check = arg;
     pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
     pthread_cleanup_push(dispose, check);
-    check->error = inspect(check);
+    check->error = inspect(check, reject_job_warnings(check->policy_dir));
     pthread_cleanup_pop(0);
     /* Last owner disposes. The exchange publishes all fields to poll, or
      * observes cancellation and cleans up after the blocked read returns. */
@@ -215,7 +284,24 @@ int deneb_job_check_poll(deneb_print_service_t *svc, deneb_job_check_result_t *r
     pthread_detach(check->worker);
     svc->job_check = NULL;
     int failed = check->error.code != DENEB_ERROR_NONE;
+    /* Both immediate and asynchronous admission pass here after a full
+     * file check and before the service can send any preparation command. */
+    if (!failed && !deneb_plate_claim(svc)) {
+        check->error = deneb_error_make(DENEB_ERROR_STORAGE, "cannot record build plate use");
+        failed = 1;
+    }
     if (failed) {
+        /* Both immediate and deferred refusals pass here, before preparation.
+         * Keep the token on this exact error so any replacement retires it. */
+        if (check->error.code == DENEB_ERROR_COMMAND && !svc->status.fault &&
+            svc->status.head_t_set == 0 && svc->status.bed_t_set == 0) {
+            uint64_t id = deneb_manual_request_now();
+            if (id && svc->last_file_refusal_id < UINT64_MAX) {
+                if (id <= svc->last_file_refusal_id)
+                    id = svc->last_file_refusal_id + 1;
+                check->error.file_refusal_id = svc->last_file_refusal_id = id;
+            }
+        }
         svc->status.error = check->error;
     } else {
         *result = check->result;
@@ -251,6 +337,7 @@ int deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd
 #endif
     atomic_init(&check->released, false);
     atomic_init(&check->large, false);
+    check->policy_dir = svc->job_policy_dir;
     snprintf(check->path, sizeof(check->path), "%s", cmd->file);
     snprintf(check->review, sizeof(check->review), "%s", cmd->review);
     if (pthread_create(&check->worker, NULL, run_check, check)) {

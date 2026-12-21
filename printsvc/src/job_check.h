@@ -7,6 +7,7 @@
 
 typedef struct {
     int seconds;
+    char material[40];
     /* First command outside the reviewed set, if any. Admission warns. */
     char warning[128];
     /* On success the caller must publish or discard this optional stage. */

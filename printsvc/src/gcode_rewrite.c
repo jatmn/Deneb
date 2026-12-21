@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "gcode_rewrite.h"
+#include "gcode_report.h"
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define DENEB_REWRITE_RETRACT_DISTANCE 6.5f
@@ -11,9 +13,19 @@
 #define DENEB_REWRITE_PRIME_SPEED 300.0f
 #define DENEB_REWRITE_SLOW_WIPE_SPEED 1200.0f
 
+static int m_allowed(unsigned code, deneb_gcode_source_t source)
+{
+    /* M92 changes the distance per step even for subsequent jobs. Neither
+     * source may set calibration or override the cold extrusion guard.
+     * Deneb still needs M401 to stop motion and cancel material. */
+    return code != 92 && code != 302 &&
+           (source != DENEB_GCODE_JOB || !deneb_gcode_job_collision(code));
+}
+
 static int opcode_allowed(const char *word, deneb_gcode_source_t source)
 {
     int letter = toupper((unsigned char)*word++);
+    const char *digits = word;
     if (!isdigit((unsigned char)*word))
         return 0;
 
@@ -24,6 +36,17 @@ static int opcode_allowed(const char *word, deneb_gcode_source_t source)
         if (code > 65535)
             return 0;
     }
+    if (letter == 'M') {
+        if (!m_allowed(code, source))
+            return 0;
+        /* Connect parses M with strtod before dispatching on a 16-bit
+         * int. An adjacent E can turn M4011e-1 into a quick stop. */
+        if (*word == 'E' || *word == 'e') {
+            float value = strtof(digits, NULL);
+            if (value >= 0 && value < 0x1p31f && !m_allowed((unsigned)value & 65535u, source))
+                return 0;
+        }
+    }
     while (isspace((unsigned char)*word)) ++word;
     if (*word && *word != ';' && !isalpha((unsigned char)*word) &&
         !(source == DENEB_GCODE_JOB && *word == '*'))
@@ -31,9 +54,6 @@ static int opcode_allowed(const char *word, deneb_gcode_source_t source)
 
     /* Connect removed firmware retract and unretract. */
     if (letter == 'G' && (code == 10 || code == 11))
-        return 0;
-    /* Neither source may override the minimum extrusion temperature. */
-    if (letter == 'M' && code == 302)
         return 0;
     if (source == DENEB_GCODE_MANUAL && letter == 'G' && code == 280)
         return 0;
