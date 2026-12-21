@@ -530,7 +530,14 @@ static void check_plate(void)
     char reply[256], clear[64], payload[1536], retained[128] = "";
     deneb_backend_status_state_t state;
     deneb_status_state_init(&state);
+    assert(!deneb_plate_restore(&svc, "settings"));
     assert(!mkdir("settings", 0700));
+    assert(!deneb_plate_claim(&svc));
+    assert(!mkdir("settings/plate-occupied", 0700));
+    assert(!deneb_plate_restore(&svc, "settings"));
+    assert(!rmdir("settings/plate-occupied"));
+    assert(!deneb_plate_claim(&svc));
+    assert(!deneb_plate_clear(&svc, 1));
     assert(deneb_plate_restore(&svc, "settings") && !svc.status.plate_id);
     long_fixture("G11\n");
     refuse(job);
@@ -869,6 +876,51 @@ static void check_snapshot(void)
     lease_error = 0;
 }
 
+#ifdef DENEB_IMAGE_STORAGE
+static bool card_current = true;
+int __wrap_deneb_sd_acquire(deneb_sd_lease_t *lease);
+int __wrap_deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+{
+    return __wrap_deneb_sd_acquire(lease);
+}
+bool __wrap_deneb_sd_lease_current(const deneb_sd_lease_t *lease)
+{
+    return card_current && lease->volume >= 0;
+}
+
+static void check_saved_job(void)
+{
+    char name[128], path[256], published[256];
+    assert(snprintf(name, sizeof(name), "%0121d.gcode", 1) == 127);
+    snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_NAME "/%s", name);
+    assert(!deneb_print_job_file_spool_path(name, published, sizeof(published)));
+    assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700));
+    fixture(1);
+    assert(!rename("sample.gcode", path));
+    int fd = open(path, O_RDONLY);
+    char frame[512], token[65], reply[256], line[64];
+    deneb_print_job_file_metadata_t meta;
+    assert(fd >= 0 && !deneb_print_job_review(fd, &meta, token) && !close(fd));
+    assert(deneb_command_format_reviewed_job(published, token, frame, sizeof(frame)) > 0);
+    assert(!rename(DENEB_PRINT_JOB_SPOOL_NAME, "moved"));
+    assert(!symlink("moved", DENEB_PRINT_JOB_SPOOL_NAME));
+    refuse(frame);
+    assert(!unlink(DENEB_PRINT_JOB_SPOOL_NAME));
+    assert(!rename("moved", DENEB_PRINT_JOB_SPOOL_NAME));
+    card_current = false;
+    refuse(frame);
+    card_current = true;
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(!finish_check() && svc.job_active && !strcmp(svc.status.source, "SD"));
+    assert(!strcmp(svc.status.file, name) && !strcmp(svc.job_stream.path, published));
+    assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
+    assert(!strcmp(line, "M105"));
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+    assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
+}
+#endif
+
 int main(void)
 {
     char directory[] = "/tmp/deneb-reviewed-job-XXXXXX";
@@ -879,6 +931,9 @@ int main(void)
     check_thumbnails();
     check_admission();
     check_snapshot();
+#ifdef DENEB_IMAGE_STORAGE
+    check_saved_job();
+#endif
     fixture(1);
     int fd = open("sample.gcode", O_RDONLY);
     assert(fd >= 0 && !fstat(fd, &original));

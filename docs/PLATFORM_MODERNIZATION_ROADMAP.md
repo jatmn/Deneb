@@ -184,16 +184,12 @@ Pending as of 2026-12-15, all left open by the [factory reset steps](evidence/IM
   firmware, including whether either command can move or heat. `M500`
   would write the controller's EEPROM. Until the owner approves a
   command, the reset prompt never offers Confirm.
-- **Lock after a failed step.** If a reset step fails, the touchscreen
-  keeps the exclusive maintenance lock for the rest of its process.
-  While it is held, print jobs and uploads cannot take their shared card
-  leases. The lock is released when that process exits. A procd respawn
-  of the touchscreen does not take the lock again, so after a crash or
-  respawn printing and uploads can start again on a half-reset printer
-  without a printer restart. SSH may be on or off after a failure: the
-  first step saves the preference, disables and stops Dropbear, and can
-  fail after any of these. Decide whether to keep the lock, to release it
-  with a service warning, or to keep it across a respawn.
+- **Lock after a failed step.** The disabled reset path now blocks new
+  print and upload leases for the rest of the boot. **HOST** tests kill
+  the touchscreen between switching SSH off and erasing files and check
+  that reopening the prompt cannot start another reset. A failure in the
+  first step can still leave SSH on or off. Confirm this policy before
+  enabling reset and verify exclusion across a procd respawn on hardware.
 - **Enabling reset in images.** No image links the reset steps. Enable
   them only after recovery is proven on hardware (step 2) and both the
   controller command and the lock policy above are decided.
@@ -213,24 +209,6 @@ Also pending, left open by the
   decided, no build defines a backend, and both screens say formatting is
   not available
   ([record](evidence/SD_CARD_REFORMAT_2026-12-14.md#open-owner-decision)).
-
-Also pending as of 2026-12-15, from the [security model](SECURITY_MODEL.md):
-
-- **REST printer writes before the first Web setup.** Until setup chooses
-  a password or Open Access, route authentication treats the printer as
-  Open Access. Anyone who reaches HTTPS can heat, move, switch the lights
-  and start or control prints through the REST API; administration and
-  saved history are refused. The installed image starts in this state
-  ([security model](SECURITY_MODEL.md#who-may-do-what),
-  [probe](evidence/SECURITY_MODEL_2026-12-14.md#request-probes)). The
-  owner's acceptance of Open Access (Phase 4 item 10) covers a mode the
-  user chooses, not this default. The options are to accept the default
-  on a trusted LAN, or to refuse those writes until setup is finished,
-  like administration. Cura routes stay open either way (Phase 4 item 9).
-  Until the owner decides, the default is a
-  [release blocker](PROJECT_STATUS.md#known-defects-and-safety-blocks), so
-  no image is offered while it holds. The site and the model state the
-  current behavior.
 
 Also pending, from Phase 6 Part A item 2
 ([print preparation record](evidence/PRINT_PREPARATION_2026-12-14.md)):
@@ -270,12 +248,12 @@ Also pending, left open by the Check for update button:
 Also pending, left open by the
 [touchscreen install flow](evidence/IMAGE_INSTALL_FLOW_2026-12-14.md):
 
-- **Reinstalling or downgrading Deneb from the touchscreen (open,
-  2026-12-14).** The touchscreen installer offers only a Deneb image newer
-  than the installed one. It refuses the same version and older versions,
-  so a damaged install cannot be repaired and a bad release cannot be
-  rolled back from USB. Decide whether either should be offered, and with
-  what warning. See the [install flow](evidence/IMAGE_INSTALL_FLOW_2026-12-14.md).
+- **Reinstalling or downgrading Deneb from the touchscreen.** The
+  [host recorder](../image/README.md#install-from-usb-on-the-touchscreen)
+  tests a same-release reinstall that keeps settings and a downgrade
+  that discards settings and passwords. Both require confirmation.
+  The downgrade warns about missing security fixes. Decide whether to
+  offer either in images. The default installer still refuses both.
 - **Enabling the touchscreen install (open, 2026-12-14).** The write is
   compiled only with `DENEB_IMAGE_INSTALL`, which no image defines, and the
   image policy check enforces that. Enabling it needs recovery after a
@@ -878,10 +856,13 @@ Phase 3 item 6 is step 4.
    (**TARGET**). Its About page showed only parts of it in a scrolling
    row. The whole string on the About page and the same checks on an
    installed image remain open.
-   The build validates `DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH` before it
-   starts. Without it, the test version is `0.0.0-test+COMMIT` and signed
-   update metadata uses `0.0.0`, older than any release. Item 9 still
-   needs a tag rule and a release signing key.
+   The [build and inventory](../image/README.md#image-version) require
+   `DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH` to match a local
+   `vMAJOR.MINOR.PATCH` tag at the build commit. Without the input,
+   even a tagged commit produces `0.0.0-test+COMMIT` and signed update
+   metadata uses `0.0.0`, older than any release. The inventory records
+   the stock recovery file hashes. Rollback remains blocked and the
+   release process still needs a signing key.
 9. Build the image's release process new: scheduled builds, release
    publication, and release channels. Nothing from the old `get-started`
    release workflow or the `.deneb` package channels is reused. There are
@@ -909,6 +890,11 @@ Phase 3 item 6 is step 4.
    Part B. Stock Cura must be able to save material profiles without a
    Deneb session, including when the Web UI has a password (owner decision,
    2026-12-14). These uploads may use only an already approved microSD card.
+
+   Require a Web password or an explicit choice of Open Access before
+   accepting REST printer controls or print uploads. Keep status, setup
+   and cancellation available before that choice. This leaves the Cura
+   routes open ([access rules](SECURITY_MODEL.md#who-may-do-what)).
 10. Give the image SSH as a standard feature (owner decision, 2026-12-10):
     - SSH is off after an install and after a factory reset;
     - the owner of the printer switches it on and off from the touchscreen
