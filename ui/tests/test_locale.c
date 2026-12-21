@@ -91,7 +91,7 @@ int main(int argc, char **argv)
         {"en-pirate", "Home Port", "Chart"},
         {"fr", "Accueil", "Page"},
         {"nl", "Startpagina", "Pagina"},
-        {"zh-Hans", "主页", "#"},
+        {"zh-Hans", "状态", "#"},
     };
     const char key[] = "menu.status";
     assert(locale_get(key) == key);
@@ -111,12 +111,20 @@ int main(int argc, char **argv)
         assert(*local && strcmp(local, "print.local_incomplete"));
         assert(*usb && strcmp(usb, "update.incomplete") && strcmp(local, usb));
         bool english = !strcmp(languages[i].code, "en");
+        assert((!strcmp(locale_get("error.cleared"), "No fault reported")) == english);
+        /* Novelty locales keep the standard English safety instructions. */
+        bool plain_advice = !strncmp(languages[i].code, "en", 2);
+        const char *bed = locale_get("error.bed");
+        assert(*bed && strcmp(bed, "error.bed") && strcmp(bed, locale_get("error.nozzle")));
+        assert((strstr(bed, "Invalid bed temperature") != NULL) == plain_advice);
         const char *timeout = locale_get("usb.review_timeout");
         const char *pending = locale_get("usb.review_pending");
         assert(strstr(timeout, locale_get("print.review")) && strcmp(timeout, locale_get("usb.waiting")));
         assert(*pending && strcmp(pending, timeout) && strcmp(pending, "usb.review_pending"));
         assert((!strcmp(timeout, "USB timed out. Tap Review print.")) == english);
         assert((!strcmp(pending, "Waiting for USB to retry review...")) == english);
+        assert((!strcmp(locale_get("print.unconfirmed"), "unconfirmed")) == english);
+        assert((!strcmp(locale_get("print.failed"), "failed")) == english);
         const char *light = locale_get("frame_lighting.unknown");
         const char *save = locale_get("frame_lighting.save_unknown");
         const char *setting = locale_get("frame_lighting.setting_fmt");

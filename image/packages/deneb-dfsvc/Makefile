@@ -20,6 +20,7 @@ CMAKE_BINARY_SUBDIR:=build
 
 include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/cmake.mk
+include $(TOPDIR)/package/deneb/interactive.mk
 
 define Package/deneb-dfsvc
   SECTION:=utils
@@ -39,6 +40,7 @@ define Build/Prepare
 endef
 
 CMAKE_OPTIONS += \
+	$(DENEB_RELEASE_OPTION) \
 	-DDENEB_IMAGE_STORAGE=ON \
 	-DCMAKE_BUILD_TYPE=MinSizeRel \
 	-DGIT_VERSION=$(shell cat $(TOPDIR)/deneb-src/version) \
