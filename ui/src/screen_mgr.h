@@ -65,4 +65,9 @@ const char *screen_mgr_current_name(void);
  */
 int screen_mgr_depth(void);
 
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+/* Refresh only the title bar. An active or interrupted job takes priority. */
+void screen_mgr_update_transfer(bool idle);
+#endif
+
 #endif /* SCREEN_MGR_H */

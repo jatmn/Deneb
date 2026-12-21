@@ -218,11 +218,12 @@ Run the narrowest relevant checks first, then the broader gates affected by the
 change. The CI source of truth is `.github/workflows/ci.yml`. Branch protection
 requires `select-validation`, `policy-validation`, `shell-validation`, and
 `native-validation`. The `shell-validation` check enforces the selected shell
-and bootstrap results. When native validation is selected, `native-selftests`
-runs alongside three `native-builds` jobs for the print service, touchscreen UI,
-and Web API with Digital Factory. All four must pass for `native-validation`.
-CI uses diff selection for PR feedback. Merge groups, main pushes and manual
-CI dispatches run all host lanes and the full site build.
+and bootstrap results. When native validation is selected, `select-validation`
+selects only the affected native component builds (`printsvc`, `ui`, `web`,
+`dfsvc`) and `native-selftests`, and `native-validation` enforces every
+selected job. CI uses diff selection for PR feedback (and for manual CI
+dispatches when `base_ref` is supplied). Merge groups, main pushes and default
+manual CI dispatches run all host lanes and the full site build.
 Title or body edits do not start CI, so they cannot replace a live required
 result on the same commit. Retargeting a PR base does not start a new run;
 re-run the checks or push a commit.
@@ -246,6 +247,7 @@ shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linu
   tools/setup-mbedtls-selftest.sh tools/build-get-started.sh tools/build-update-release.sh \
   tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh \
   tools/select-ci-validation.sh tools/select-ci-validation-selftest.sh \
+  tools/select-codeql-languages.sh tools/select-codeql-languages-selftest.sh \
   tools/inspect-cura-plugin-package.sh tools/eslint-web-selftest.sh
 shellcheck tools/check-stock-recovery.sh tools/check-stock-recovery-selftest.sh
 shellcheck tools/build-cura-plugin.sh tools/check-markdown-links.sh tools/check-publication-boundary.sh tools/inspect-cura-plugin-package-selftest.sh
@@ -271,6 +273,7 @@ bash image/notices-selftest.sh
 shellcheck tools/sample-image-services.sh tools/sample-image-services-selftest.sh
 sh tools/sample-image-services-selftest.sh
 bash tools/select-ci-validation-selftest.sh
+bash tools/select-codeql-languages-selftest.sh
 sh tools/ci-apt-install.sh --selftest
 bash image/check-no-python-selftest.sh
 bash image/check-image-policy-selftest.sh

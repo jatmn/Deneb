@@ -5,18 +5,33 @@
 #include "background_action.h"
 #include "gcode_control.h"
 #include "job_control.h"
+#include "plate.h"
 #include "macro_control.h"
 #include "pause_resume_control.h"
 #include "service_context.h"
 #include "status_state.h"
 
+#include <poll.h>
 #include <string.h>
 #include <unistd.h>
+
+/* The RPC runs before the motion tick. Leave controller input to its
+ * normal reader, but never grant clearance over an unprocessed line. */
+static bool controller_quiet(deneb_print_service_t *svc)
+{
+    const deneb_serial_transport_t *serial = &svc->serial;
+    struct pollfd fd = {.fd = serial->fd, .events = POLLIN};
+    if (fd.fd < 0 || poll(&fd, 1, 0) < 0 || (fd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+        deneb_status_invalidate_probe(&svc->status);
+        return false;
+    }
+    return !fd.revents && !serial->rx_len && serial->rx_pending_pos == serial->rx_pending_len;
+}
 
 /* Called by the maintenance owner under the queue and maintenance locks.
  * Only an actual controller sample can authorize restart, never the
  * periodically republished status frame or an idle-looking boot state. */
-static bool cold_idle(const deneb_print_service_t *svc)
+static bool cold_idle(deneb_print_service_t *svc)
 {
     const deneb_status_t *s = &svc->status;
     long long now = deneb_service_context_monotonic_ms();
@@ -33,7 +48,8 @@ static bool cold_idle(const deneb_print_service_t *svc)
            s->head_t_set == 0 && s->bed_t_set == 0 && s->cold_report &&
            s->material_sample_ms > 0 && now >= s->material_sample_ms &&
            now - s->material_sample_ms < DENEB_STATUS_STALE_MS &&
-           deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT;
+           deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT &&
+           controller_quiet(svc);
 }
 
 int deneb_command_dispatch_handle(deneb_print_service_t *svc,
@@ -50,6 +66,20 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
         strcmp(cmd->uuid, svc->status.uuid)) {
         deneb_command_reply_json(reply, reply_sz, "stale", "Print job changed");
         return -1;
+    }
+    if (cmd->type == DENEB_COMMAND_ACK_FILE_REFUSAL) {
+        /* An asynchronous refusal must reach the terminal record poll
+         * before it can be acknowledged, even by a very fast caller. */
+        if (!cmd->file_refusal_id ||
+            cmd->file_refusal_id != deneb_status_file_refusal_id(&svc->status) ||
+            svc->job_check || svc->record.tracking || svc->abort_requested ||
+            svc->gcode_queue_count || svc->fault_shutdown_started ||
+            deneb_print_service_has_active_work(svc)) {
+            deneb_command_reply_json(reply, reply_sz, "stale", "File refusal changed");
+            return -1;
+        }
+        deneb_error_clear(&svc->status.error);
+        return deneb_command_reply_ok(reply, reply_sz, "file refusal acknowledged");
     }
     if (svc->job_check && cmd->type != DENEB_COMMAND_ABORT &&
         cmd->type != DENEB_COMMAND_CHECK_IDLE &&
@@ -116,6 +146,13 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
 
         case DENEB_COMMAND_ABORT:
             return deneb_job_control_abort(svc, reply, reply_sz);
+
+        case DENEB_COMMAND_PLATE_CLEAR:
+            if (!deneb_plate_clear(svc, cmd->plate_id)) {
+                deneb_command_reply_error(reply, reply_sz, "plate clearance not confirmed");
+                return -1;
+            }
+            return deneb_command_reply_ok(reply, reply_sz, "plate cleared");
 
         case DENEB_COMMAND_CANCEL_MANUAL: {
             char operation[32];

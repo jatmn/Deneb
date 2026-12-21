@@ -14,8 +14,10 @@ static void copy_text(char *dst, size_t dst_sz, const char *src)
 
 void deneb_status_state_init(deneb_backend_status_state_t *state)
 {
-    if (state)
+    if (state) {
         memset(state, 0, sizeof(*state));
+        state->frame_light_pct = -1;
+    }
 }
 
 int deneb_status_state_manual_busy(const deneb_backend_status_state_t *state)
@@ -24,6 +26,23 @@ int deneb_status_state_manual_busy(const deneb_backend_status_state_t *state)
            state->manual_state == DENEB_MANUAL_CANCELLING ||
            deneb_print_req_is_manual_heating(state->current_req) ||
            deneb_print_req_is_manual_stopping(state->current_req);
+}
+
+int deneb_status_state_print_start_allowed(const deneb_backend_status_state_t *state)
+{
+    if (!state || state->plate_id || deneb_status_state_manual_busy(state))
+        return 0;
+
+    /* Keep the diagnostic visible. Only a preflight policy refusal permits
+     * another file through Start, never a manual action or an active job. */
+    bool retry = state->policy_refused && !strcmp(state->error_key, "command_fault") &&
+                 !strcmp(state->error_category, "command") &&
+                 state->has_native_active && !state->native_active &&
+                 state->has_native_stop_allowed && !state->native_stop_allowed &&
+                 state->manual_state != DENEB_MANUAL_ERROR &&
+                 !state->bed_temp_set && !state->nozzle_temp_set;
+    return deneb_print_start_allowed(state->connected, state->has_error && !retry,
+                                     state->is_paused, state->is_printing);
 }
 
 void deneb_status_transition_init(deneb_status_transition_t *transition)
@@ -38,7 +57,7 @@ void deneb_status_transition_init(deneb_status_transition_t *transition)
 deneb_status_filename_context_t deneb_status_state_filename_context(
     const deneb_backend_status_state_t *state)
 {
-    return deneb_status_filename_context_from_fields(
+    deneb_status_filename_context_t ctx = deneb_status_filename_context_from_fields(
         state ? state->current_req : NULL,
         state ? state->filename : NULL,
         state ? state->uuid : NULL,
@@ -48,14 +67,18 @@ deneb_status_filename_context_t deneb_status_state_filename_context(
         state ? state->nozzle_temp_set : 0.0f,
         state ? state->is_printing : 0,
         state ? state->is_paused : 0);
+    ctx.native_media = state && state->has_native_active && state->native_active &&
+        (!strcmp(state->source, DENEB_PRINT_USB_JOB_SOURCE) || !strcmp(state->source, "SD"));
+    return ctx;
 }
 
 int deneb_status_state_has_print_name(
     const deneb_backend_status_state_t *state,
     const char *display_name)
 {
-    return deneb_print_file_is_candidate(display_name) ||
-           (state && deneb_print_file_is_candidate(state->filename));
+    deneb_status_filename_context_t ctx = deneb_status_state_filename_context(state);
+    return deneb_status_filename_is_print(&ctx, display_name) ||
+           deneb_status_filename_is_print(&ctx, ctx.filename);
 }
 
 int deneb_status_state_has_print_context(
@@ -68,7 +91,7 @@ int deneb_status_state_has_print_context(
         state->current_req, state->filename, state->time_total,
         state->time_left, state->bed_temp_set, state->nozzle_temp_set,
         state->is_printing, state->is_paused,
-        deneb_print_file_is_candidate(state->filename));
+        deneb_status_state_has_print_name(state, NULL));
 }
 
 int deneb_status_state_has_abort_context(
@@ -115,11 +138,20 @@ int deneb_status_state_transition_from_pair(
     transition->print_paused = !prev->is_paused && curr->is_paused;
     transition->print_ended = prev->is_printing && !curr->is_printing;
     transition->print_started = !prev->is_printing && curr->is_printing;
-    if (transition->print_ended)
-        transition->completion_label =
-            deneb_print_completion_state_label_with_req(
-                curr->has_error, prev->time_total, prev->time_left,
-                curr->current_req);
+    if (transition->print_ended) {
+        /* The service releases a stopped job to Idle and a finished one
+         * to Complete. Trust Idle over an expired estimate only when the
+         * removal record identifies this print. */
+        if (!curr->has_error && curr->plate_id && deneb_print_is_job_uuid(prev->uuid) &&
+            !strcmp(curr->plate_job_uuid, prev->uuid) &&
+            !strcmp(curr->current_req, DENEB_PRINT_REQ_IDLE))
+            transition->completion_label = "stopped";
+        else
+            transition->completion_label =
+                deneb_print_completion_state_label_with_req(
+                    curr->has_error, prev->time_total, prev->time_left,
+                    curr->current_req);
+    }
 
     return 0;
 }
@@ -169,8 +201,10 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
     bool unavailable = !strcmp(payload.error_key, "controller_unavailable");
     state->nozzle_temp_missing = unavailable || payload.nozzle_temp_missing;
     state->bed_temp_missing = unavailable || payload.bed_temp_missing;
+    state->material_sample_ms = payload.material_sample_ms;
     state->topcap_temp_cur = payload.topcap_temp_cur;
     state->topcap_present = payload.topcap_present != 0;
+    state->frame_light_pct = payload.frame_light_pct;
     state->pos_x = payload.pos_x;
     state->pos_y = payload.pos_y;
     state->pos_z = payload.pos_z;
@@ -180,6 +214,8 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
     state->progress = payload.progress;
     copy_text(state->source, sizeof(state->source), payload.source);
     copy_text(state->uuid, sizeof(state->uuid), payload.uuid);
+    copy_text(state->plate_job_uuid, sizeof(state->plate_job_uuid),
+              payload.plate_job_uuid);
     copy_text(state->cloud_job_id, sizeof(state->cloud_job_id),
               payload.cloud_job_id);
     copy_text(state->current_req, sizeof(state->current_req), payload.req);
@@ -191,10 +227,13 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
               payload.error_category);
     copy_text(state->error_detail, sizeof(state->error_detail),
               payload.error_detail);
+    state->file_refusal_id = payload.file_refusal_id;
+    copy_text(state->job_warning, sizeof(state->job_warning), payload.job_warning);
     copy_text(state->flow_last_response, sizeof(state->flow_last_response),
               payload.flow_last_response);
     state->pcb_id = payload.pcb_id;
     state->pcb_id_valid = payload.pcb_id_valid != 0;
+    state->plate_id = payload.plate_id;
     state->manual_id = payload.manual_id;
     state->manual_state = payload.manual_state;
     state->flow_inflight = payload.flow_inflight;
@@ -224,6 +263,7 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
                                  &state->time_total, &state->time_left,
                                  &state->progress);
     state->has_error = payload.has_error != 0;
+    state->policy_refused = payload.policy_refused != 0;
 
     curr_ctx = deneb_status_state_filename_context(state);
     if (stop_guard &&
@@ -261,6 +301,7 @@ int deneb_status_state_expire(deneb_backend_status_state_t *state, uint32_t now_
     if (state && state->connected &&
         (uint32_t)(now_ms - state->last_update_ms) >= DENEB_STATUS_STALE_MS) {
         state->connected = false;
+        state->file_refusal_id = 0;
         return 1;
     }
     return 0;
