@@ -166,6 +166,12 @@ int main(int argc, char **argv)
         assert(*local && strcmp(local, "print.local_incomplete"));
         assert(*usb && strcmp(usb, "update.incomplete") && strcmp(local, usb));
         bool english = !strcmp(languages[i].code, "en");
+        const char *wifi = locale_get("network.wifi_ntp_restart_failed");
+        const char *eth = locale_get("network.eth_ntp_restart_failed");
+        assert(strcmp(wifi, eth) && strstr(wifi, "NTP") && strstr(eth, "NTP"));
+        assert(strstr(wifi, "SSH") && strstr(eth, "SSH"));
+        assert((strstr(wifi, "WiFi saved but time sync") != NULL) == english);
+        assert((strstr(eth, "Ethernet saved but time sync") != NULL) == english);
         assert((!strcmp(locale_get("error.cleared"), "No fault reported")) == english);
         /* Novelty locales keep the standard English safety instructions. */
         bool plain_advice = !strncmp(languages[i].code, "en", 2);

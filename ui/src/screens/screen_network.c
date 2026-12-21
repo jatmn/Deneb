@@ -793,6 +793,12 @@ const screen_ops_t screen_network = {
 };
 
 #if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+void network_show_time_error_example(bool ethernet)
+{
+    set_status_text(locale_get(ethernet ? "network.eth_ntp_restart_failed" :
+                                          "network.wifi_ntp_restart_failed"));
+}
+
 /* Only display the keyboard and choices. Never submit either form. */
 static const char example_ssid[] = "Studio Wi-Fi";
 

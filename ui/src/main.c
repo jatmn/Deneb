@@ -91,6 +91,7 @@ extern const screen_ops_t screen_printer_id_example;
 extern const screen_ops_t screen_wifi_keyboard_example;
 extern const screen_ops_t screen_wifi_save_example;
 extern const screen_ops_t screen_wifi_forget_example;
+void network_show_time_error_example(bool ethernet);
 extern const screen_ops_t screen_df_pin_example;
 extern const screen_ops_t screen_df_timeout_example;
 extern const screen_ops_t screen_df_retry_example;
@@ -411,6 +412,10 @@ static int render_screenshot_entry(const char *dir,
         status_show_lan_badge_example();
     if (screen->ops == &screen_diagnostics)
         diagnostics_show_lan_button();
+    if (!strcmp(screen->slug, "wifi-time-sync"))
+        network_show_time_error_example(false);
+    if (!strcmp(screen->slug, "ethernet-time-sync"))
+        network_show_time_error_example(true);
 #endif
     if (screen->er_code) {
         error_screen_show(screen->er_code, screen->er_desc,
@@ -464,6 +469,8 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"wifi-keyboard", &screen_wifi_keyboard_example, NULL, NULL, NULL},
         {"wifi-save", &screen_wifi_save_example, NULL, NULL, NULL},
         {"wifi-forget", &screen_wifi_forget_example, NULL, NULL, NULL},
+        {"wifi-time-sync", &screen_network, NULL, NULL, NULL},
+        {"ethernet-time-sync", &screen_network, NULL, NULL, NULL},
         {"digital-factory-pin", &screen_df_pin_example, NULL, NULL, NULL},
         {"digital-factory-timeout", &screen_df_timeout_example, NULL, NULL, NULL},
         {"digital-factory-retry", &screen_df_retry_example, NULL, NULL, NULL},
