@@ -14,7 +14,7 @@
 static printer_state_t state;
 static char data[256];
 static bool setup_complete = true, supported = true, printing, aborting, print_at_lock;
-static int offers, formats, held;
+static int offers, formats, held, idle_reply;
 static uint64_t next_offer = 7;
 static deneb_sd_state_t result = DENEB_SD_READY;
 
@@ -22,6 +22,12 @@ int api_auth_is_setup_complete(void) { return setup_complete; }
 const printer_state_t *backend_zmq_get_state(void) { return &state; }
 int backend_zmq_print_start_allowed(void) { return state.connected && !printing; }
 int backend_zmq_has_active_job(void) { return printing; }
+int backend_zmq_send_command(const char *cmd, const char *args)
+{
+    assert(!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE) && !strcmp(args, "{}"));
+    assert(format.lock >= 0 && deneb_background_action_share(LOCK) < 0);
+    return idle_reply;
+}
 int deneb_status_state_has_abort_context(const deneb_backend_status_state_t *s, int inflight)
 {
     (void)s;
@@ -179,6 +185,18 @@ int main(void)
     assert(send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
     assert(!deneb_background_action_running(LOCK));
     print_at_lock = printing = false;
+
+    /* Manual work passed admission after the last idle publication. A
+     * busy service or a lost reply must spend the token without erasing. */
+    const int refused[] = {DENEB_COMMAND_STALE, DENEB_COMMAND_UNCONFIRMED, -1};
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i) {
+        prepare(confirm);
+        idle_reply = refused[i];
+        assert(send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
+        assert(!deneb_background_action_running(LOCK));
+        idle_reply = 0;
+        assert(send(true, "PUT", confirm) == 409 && outcome("expired") && !formats);
+    }
 
     /* A worker that never starts gives the lock back. */
     prepare(confirm);

@@ -967,12 +967,13 @@ void api_admin_format_put(const http_request_t *req, http_response_t *resp)
         api_http_set_body_str(resp, "{\"message\":\"Confirmation expired\",\"outcome\":\"expired\"}");
         return;
     }
-    /* Take the lock here and check again under it, so nothing that
-     * started after the check above can be running when the owner starts.
-     * The worker inherits the lock; api_admin_abandon() drops it if the
-     * worker never starts. */
+    /* Cached status can predate an admitted manual command. The lock
+     * blocks new work while the service processes CHECK_IDLE after any
+     * command that already passed admission. The worker inherits the
+     * lock. api_admin_abandon() drops it if the worker never starts. */
     format.lock = deneb_sd_format_lock();
-    if (format.lock < 0 || !maintenance_idle()) {
+    if (format.lock < 0 || !maintenance_idle() ||
+        backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}")) {
         forget_format();
         refuse_format(resp);
         return;
