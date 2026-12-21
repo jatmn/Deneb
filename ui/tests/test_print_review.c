@@ -67,6 +67,8 @@ const printer_state_t *backend_get_state(void) { return &observed; }
 int backend_has_active_print_context(void) { return 0; }
 int backend_print_start_allowed(void) { return observed.connected && !observed.plate_id; }
 int backend_is_stop_print_inflight(void) { return 0; }
+void backend_poll(void) { forbidden++; }
+int backend_has_stoppable_print_context(void) { return 0; }
 int backend_pause_print(void) { forbidden++; return -1; }
 int backend_resume_print(void) { forbidden++; return -1; }
 int backend_stop_print(void) { forbidden++; return -1; }

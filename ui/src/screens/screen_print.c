@@ -8,6 +8,7 @@
 #include "screen_mgr.h"
 #include "locale.h"
 #include "backend_comm.h"
+#include "print_controls.h"
 #include "print_job_file.h"
 #include "print_preview.h"
 #include "preview_menu.h"
@@ -124,6 +125,28 @@ static void format_duration(int seconds, char *out, size_t out_sz)
         snprintf(out, out_sz, "%d min", minutes > 0 ? minutes : 1);
 }
 
+static lv_obj_t *control_buttons[PRINT_BUTTONS];
+static char control_message[128];
+
+static void update_controls(const printer_state_t *s, bool tapped)
+{
+    print_controls_t controls = print_controls_read(s);
+    for (int i = 0; i < PRINT_BUTTONS; ++i)
+        lv_obj_set_state(control_buttons[i], LV_STATE_DISABLED, !controls.enabled[i]);
+
+    /* Do not overwrite a later file selection or review warning. */
+    const char *text = lv_label_get_text(status_msg);
+    if (!tapped && *text && strcmp(text, control_message)) {
+        lv_obj_set_state(status_msg, LV_STATE_USER_1, false);
+        return;
+    }
+    const char *message = controls.queue_uncleared ? locale_get("print.queue_uncleared") :
+                          controls.pending ? locale_get(controls.pending) : controls.failure;
+    lv_obj_set_state(status_msg, LV_STATE_USER_1, controls.failure[0] || controls.queue_uncleared);
+    set_label_if_changed(status_msg, message);
+    snprintf(control_message, sizeof(control_message), "%s", message);
+}
+
 static void update_print_runtime(void)
 {
     const printer_state_t *s;
@@ -139,7 +162,8 @@ static void update_print_runtime(void)
         draw_file_list(notice);
     }
     s = backend_get_state();
-    if (!s || (!backend_has_active_print_context() && !s->is_paused)) {
+    update_controls(s, false);
+    if (!s || !s->connected || (!backend_has_active_print_context() && !s->is_paused)) {
         set_label_if_changed(time_left_label, "Left --:--");
         return;
     }
@@ -1048,34 +1072,10 @@ static void change_material_cb(lv_event_t *e)
 }
 
 #ifndef DENEB_RAM_PREVIEW
-static void pause_btn_cb(lv_event_t *e)
+static void control_cb(lv_event_t *e)
 {
-    (void)e;
-    if (backend_pause_print() == 0)
-        lv_label_set_text(status_msg, locale_get("print.pausing"));
-}
-
-static void resume_btn_cb(lv_event_t *e)
-{
-    (void)e;
-    if (backend_resume_print() == 0)
-        lv_label_set_text(status_msg, locale_get("print.resuming"));
-}
-
-static void stop_btn_cb(lv_event_t *e)
-{
-    (void)e;
-    if (backend_is_stop_print_inflight())
-        return;
-
-    fprintf(stderr, "touch-ui: stop requested\n");
-    int result = backend_stop_print();
-    if (result == BACKEND_STOP_QUEUE_UNCLEARED)
-        lv_label_set_text(status_msg, locale_get("print.queue_uncleared"));
-    else if (result == 0)
-        lv_label_set_text(status_msg, locale_get("print.stopping"));
-    else
-        lv_label_set_text(status_msg, locale_get("print.cancelled"));
+    print_controls_request((print_button_t)(uintptr_t)lv_event_get_user_data(e));
+    update_controls(backend_get_state(), true);
 }
 #endif
 
@@ -1577,12 +1577,12 @@ static lv_obj_t *print_create(void)
     lv_obj_set_flex_align(row2, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    ui_create_btn(row2, 99, 28, locale_get("print.pause"), &deneb_font_12,
-                  UI_BTN_DEFAULT, pause_btn_cb, NULL, NULL);
-    ui_create_btn(row2, 99, 28, locale_get("print.resume"), &deneb_font_12,
-                  UI_BTN_DEFAULT, resume_btn_cb, NULL, NULL);
-    ui_create_btn(row2, 100, 28, locale_get("print.stop"), &deneb_font_12,
-                  UI_BTN_DANGER, stop_btn_cb, NULL, NULL);
+    control_buttons[PRINT_PAUSE] = ui_create_btn(row2, 99, 28, locale_get("print.pause"),
+        &deneb_font_12, UI_BTN_DEFAULT, control_cb, (void *)PRINT_PAUSE, NULL);
+    control_buttons[PRINT_RESUME] = ui_create_btn(row2, 99, 28, locale_get("print.resume"),
+        &deneb_font_12, UI_BTN_DEFAULT, control_cb, (void *)PRINT_RESUME, NULL);
+    control_buttons[PRINT_STOP] = ui_create_btn(row2, 100, 28, locale_get("print.stop"),
+        &deneb_font_12, UI_BTN_DANGER, control_cb, (void *)PRINT_STOP, NULL);
 #endif
 
     /* Status feedback strip */
@@ -1591,6 +1591,7 @@ static lv_obj_t *print_create(void)
     lv_obj_set_width(status_msg, 308);
     lv_label_set_long_mode(status_msg, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_color(status_msg, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+    lv_obj_set_style_text_color(status_msg, lv_color_hex(UI_COLOR_WARN), LV_STATE_USER_1);
     lv_obj_set_style_text_font(status_msg, &deneb_font_12, 0);
 
 #ifdef DENEB_RAM_PREVIEW
@@ -1632,6 +1633,7 @@ static void print_destroy(void)
     preview_label = NULL;
 #ifndef DENEB_RAM_PREVIEW
     time_left_label = NULL;
+    control_message[0] = '\0';
 #endif
     selected_path[0] = '\0';
     selected_name[0] = '\0';
