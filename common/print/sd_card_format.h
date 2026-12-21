@@ -30,7 +30,7 @@ struct format_context {
     int published, lock, channel;
     pid_t guard;
     dev_t device;
-    bool failed;
+    bool failed, marked;
     const format_card_t *first;
 };
 

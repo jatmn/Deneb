@@ -275,20 +275,27 @@ static bool writable_directory(const char *path, dev_t dev, bool optional)
 
 /* The first eight bytes of the reserved MBR boot area distinguish a
  * Deneb layout from an ordinary two-partition card. Never fall back to
- * using the log partition for data after an interrupted format. */
+ * using the log partition for data after an interrupted format. The
+ * descriptor must be at the start of the disk. */
+static int layout_tag(int fd, dev_t disk)
+{
+    char tag[8];
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISBLK(st.st_mode) || st.st_rdev != disk ||
+        read(fd, tag, sizeof(tag)) != sizeof(tag) ||
+        (!memcmp(tag, "DENEBSD", 7) && tag[7] != '1'))
+        return -1;
+    return !memcmp(tag, "DENEBSD1", 8);
+}
+
 static int read_layout_marker(dev_t disk)
 {
     int fd = open(SD_DEVICE, SD_READ);
     if (fd < 0)
         return -1;
-    char tag[8];
-    struct stat st;
-    bool ok = !fstat(fd, &st) && S_ISBLK(st.st_mode) && st.st_rdev == disk &&
-              read(fd, tag, sizeof(tag)) == sizeof(tag);
+    int result = layout_tag(fd, disk);
     close(fd);
-    if (!ok || (!memcmp(tag, "DENEBSD", 7) && tag[7] != '1'))
-        return -1;
-    return !memcmp(tag, "DENEBSD1", 8);
+    return result;
 }
 
 /* A task in block I/O can delay reaping its entire thread group. Isolate

@@ -1342,6 +1342,69 @@ static void check_format_timeout(void)
     io_test->refreshes = 0;
 }
 
+/* The completion marker is written, then its reread stalls on the card.
+ * The caller's wait ends on time and nothing is mounted. Maintenance
+ * stays exclusive until the read returns. After recovery, the next
+ * attempt mounts both volumes without reading the disk again. */
+static void check_marker_reread(void)
+{
+    deneb_sd_layout_t layout;
+    deneb_sd_info_t info = {.sectors = 7812500};
+    assert(plan_layout(&info, &layout));
+    assert(!rename("./partition1", P1) && !rename("./partition2", P2));
+    put(P1 "/start", "2048");
+    put(P1 "/size", "2097152");
+    put(P2 "/start", "2099200");
+    put(P2 "/size", "5713300");
+    assert(!mkdir(volume_path[1], 0700) && !mkdir(volume_path[2], 0700));
+    assert(format_snapshot(&proposed) && !proposed.saved[0]);
+    struct format_context ctx = {.lock = deneb_sd_format_lock(), .published = -1};
+    assert(ctx.lock >= 0);
+    alarm(3);
+    assert(format_ext4(&ctx, SD_DETACH, 12, &layout));
+    assert(format_ext4(&ctx, SD_PARTITION, 12, &layout));
+    atomic_store(marker_gate, -1);
+    struct timespec start, end;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &start));
+    assert(!(format_ext4(&ctx, SD_FINISH_IO, 12, &layout) &&
+             format_ext4(&ctx, SD_MOUNT_BOTH, 12, &layout)));
+    bool stopped = stop_format_io(&ctx);
+    assert(!format_ext4(&ctx, SD_MOUNT_BOTH, 12, &layout));
+    assert(!clock_gettime(CLOCK_MONOTONIC, &end));
+    long elapsed = (end.tv_sec - start.tv_sec) * 1000L +
+                   (end.tv_nsec - start.tv_nsec) / 1000000L;
+    assert(elapsed < 1000 && atomic_load(marker_gate) > 0);
+    /* Only the device process holds maintenance while the read is pending. */
+    assert(!close(ctx.lock) && deneb_sd_format_lock() < 0 && !format_io_idle());
+    assert(!stopped && ctx.published < 0 && !mounted && !logs);
+    char tag[8];
+    int fd = open(SD_DEVICE, O_RDONLY);
+    assert(fd >= 0 && read(fd, tag, sizeof(tag)) == sizeof(tag) && !close(fd));
+    assert(!memcmp(tag, "DENEBSD1", sizeof(tag)));
+    atomic_store(marker_gate, 0);
+    while (!format_io_idle())
+        usleep(1000);
+    assert(!deneb_background_action_running(SD_LOCK));
+
+    /* The mount step must not read the card, even when the card stalls. */
+    ctx = (struct format_context){.lock = deneb_sd_format_lock(), .published = -1};
+    assert(ctx.lock >= 0 && format_ext4(&ctx, SD_DETACH, 12, &layout));
+    assert(format_ext4(&ctx, SD_PARTITION, 12, &layout));
+    assert(format_ext4(&ctx, SD_FINISH_IO, 12, &layout));
+    atomic_store(marker_gate, -1);
+    assert(format_ext4(&ctx, SD_MOUNT_BOTH, 12, &layout));
+    assert(atomic_exchange(marker_gate, 0) == -1);
+    assert(ctx.published >= 0 && mounted == makedev(179, 2) && logs == makedev(179, 1));
+    assert(stop_format_io(&ctx));
+    finish_mount(ctx.published, DENEB_SD_UNKNOWN);
+    assert(!mounted && !logs && !close(ctx.lock));
+    alarm(0);
+    assert(!rmdir("./volume2/deneb-uploads") && !rmdir("./volume2/deneb-logs"));
+    assert(!rmdir(volume_path[1]) && !rmdir(volume_path[2]));
+    assert(!rename(P1, "./partition1") && !rename(P2, "./partition2"));
+    io_test->refreshes = 0;
+}
+
 static void check_first_setup(void)
 {
     model_t model = {.blank = true};
@@ -1352,6 +1415,7 @@ static void check_first_setup(void)
                    MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     assert(io_test != MAP_FAILED);
     check_format_timeout();
+    check_marker_reread();
     io_test->scanning = false;
     field_t saved;
     int fd = open(SD_DEVICE, O_RDWR | O_TRUNC);

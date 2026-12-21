@@ -263,10 +263,12 @@ static bool device_worker(int channel, dev_t dev, uint64_t seq, const deneb_sd_l
                 return false;
             break;
         case IO_MARK:
+            /* Reread the marker before the last close drops the cached
+             * table. Mounting must never reopen the card for it. */
             disk = open(SD_DEVICE, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_EXCL);
             if (disk < 0 || !verify_block(disk, dev, seq, sectors) ||
                 !caller_present(channel) || pwrite(disk, "1", 1, 7) != 1 ||
-                fsync(disk) || close(disk))
+                fsync(disk) || layout_tag(disk, dev) != 1 || close(disk))
                 return false;
             disk = -1;
             break;
@@ -392,10 +394,14 @@ static bool format_ext4(void *context, format_step_t step, uint64_t seq,
     if (step == SD_DATA_FS)
         return request_io(ctx, IO_DATA, data, DENEB_MKFS_TIMEOUT_MS);
     /* Finish even the final device close before attaching either mount.
-     * The caller retains maintenance and rechecks the card before mounting. */
-    if (step == SD_FINISH_IO)
-        return request_io(ctx, IO_MARK, dev, DENEB_MKFS_TIMEOUT_MS) && stop_format_io(ctx);
-    if (step != SD_MOUNT_BOTH || ctx->guard)
+     * The caller retains maintenance and rechecks the card before mounting.
+     * The device process already confirmed the marker; never read it here. */
+    if (step == SD_FINISH_IO) {
+        ctx->marked = request_io(ctx, IO_MARK, dev, DENEB_MKFS_TIMEOUT_MS) &&
+                      stop_format_io(ctx);
+        return ctx->marked;
+    }
+    if (step != SD_MOUNT_BOTH || ctx->guard || !ctx->marked)
         return false;
 
     const format_card_t *card = ctx->first ? ctx->first : &proposed;
@@ -404,7 +410,7 @@ static bool format_ext4(void *context, format_step_t step, uint64_t seq,
     int target = open(SD_DATA, SD_READ | O_DIRECTORY);
     if (target < 0)
         return false;
-    ok = split_layout() == 1 && select_split(target, card->cid, previous, &ctx->published);
+    ok = select_split(target, card->cid, previous, &ctx->published);
     close(target);
     return ok;
 }
