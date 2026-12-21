@@ -60,7 +60,7 @@
 #ifndef HTTP_WAIT_TIMEOUT_MS
 #define HTTP_WAIT_TIMEOUT_MS 30000
 #endif
-#define UPLOAD_FILE_TEMPLATE DENEB_UPLOAD_TEMP_DIR "/deneb-upload-XXXXXX"
+#define UPLOAD_FD_PREFIX "/proc/self/fd/"
 
 /* The signal handler may run on the upload worker thread. */
 _Static_assert(ATOMIC_BOOL_LOCK_FREE == 2, "Signal flag must be lock-free");
@@ -91,14 +91,14 @@ typedef struct {
     char upload_key[UPLOAD_KEY_LEN + 1];
     char selection[sizeof(((http_response_t *)0)->file_request)];
 #endif
-    char upload_path[sizeof(UPLOAD_FILE_TEMPLATE)];
+    char upload_path[sizeof(UPLOAD_FD_PREFIX "2147483647")];
     char multipart_boundary[HTTP_MULTIPART_BOUNDARY_SIZE];
     int content_length;
     int upload_size;
     int body_prefix_len;
 } upload_request_t;
 
-_Static_assert(sizeof(UPLOAD_FILE_TEMPLATE) <= sizeof(((http_request_t *)0)->upload_path),
+_Static_assert(sizeof(((upload_request_t *)0)->upload_path) <= sizeof(((http_request_t *)0)->upload_path),
                "Upload name must fit in the routed request");
 
 typedef struct {
@@ -448,8 +448,6 @@ static void release_upload(upload_t *upload)
 {
     if (upload->temp_fd >= 0)
         close(upload->temp_fd);
-    if (upload->request->upload_path[0])
-        unlink(upload->request->upload_path);
 #ifdef DENEB_IMAGE_STORAGE
     deneb_sd_release(&upload->request->storage);
 #endif
@@ -857,13 +855,7 @@ static int route_completed_upload(upload_t *upload, http_response_t *resp)
         req.body_len += (int)n;
     }
 
-    int closed = close(upload->temp_fd);
-    upload->temp_fd = -1;
-    if (closed < 0)
-        return -1;
-
-    fprintf(stderr, "deneb-api: uploaded %d bytes to %s\n",
-            saved->upload_size, saved->upload_path);
+    fprintf(stderr, "deneb-api: uploaded %d bytes\n", saved->upload_size);
     backend_zmq_poll();
     api_http_route(&req, resp);
     return 0;
@@ -952,7 +944,6 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
              authorization ? authorization : "");
     snprintf(saved->multipart_boundary, sizeof(saved->multipart_boundary), "%s",
              req->multipart_boundary);
-    memcpy(saved->upload_path, UPLOAD_FILE_TEMPLATE, sizeof(saved->upload_path));
     saved->content_length = req->content_length;
     saved->upload_size = 0;
     saved->body_prefix_len = req->content_length < HTTP_MAX_BODY ?
@@ -971,7 +962,6 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
     if (!req->is_multipart) {
         /* The router authorized and validated a saved selection. It needs
          * a normal upload receipt and registration, but no temporary file. */
-        saved->upload_path[0] = 0;
         memcpy(saved->upload_key, req->body, UPLOAD_KEY_LEN);
         const char *selection = req->body + UPLOAD_KEY_LEN + 1;
         memcpy(saved->selection, selection, strlen(selection) + 1);
@@ -981,15 +971,21 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
         return -1;
     }
 #endif
-    int temp_fd = mkostemp(saved->upload_path, O_CLOEXEC);
-    if (temp_fd < 0) {
-        perror("mkostemp");
+    /* Drop the name before the first byte. A crash cannot strand a request
+     * body on tmpfs. Keep the descriptor through routing and worker join. */
+    char name[] = DENEB_UPLOAD_TEMP_DIR "/deneb-upload-XXXXXX";
+    int temp_fd = mkostemp(name, O_CLOEXEC);
+    if (temp_fd < 0 || unlink(name) < 0) {
+        perror("create private upload");
+        if (temp_fd >= 0)
+            close(temp_fd);
 #ifdef DENEB_IMAGE_STORAGE
         deneb_sd_release(&saved->storage);
 #endif
         free(saved);
         return -1;
     }
+    snprintf(saved->upload_path, sizeof(saved->upload_path), UPLOAD_FD_PREFIX "%d", temp_fd);
     *upload = (upload_t){ .client_fd = fd, .temp_fd = temp_fd, .request = saved };
     append_upload(upload, data, len);
     return 0;

@@ -353,6 +353,23 @@ function countDescriptors(pid) {
     return fs.readdirSync('/proc/' + pid + '/fd').length;
 }
 
+function receiveBodies(pid) {
+    const dir = '/proc/' + pid + '/fd';
+    const bodies = new Map();
+    for (const fd of fs.readdirSync(dir)) {
+        const file = path.join(dir, fd);
+        try {
+            if (!path.basename(fs.readlinkSync(file)).startsWith('deneb-upload-')) continue;
+            const stat = fs.statSync(file);
+            // The extraction worker can have a second handle on this body.
+            if (stat.size) bodies.set(stat.ino, file);
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+        }
+    }
+    return [...bodies.values()];
+}
+
 function extractorState(pid) {
     try {
         return fs.readFileSync('/proc/' + pid + '/status', 'utf8').match(/^State:\s*(.*)$/m)?.[1];
@@ -445,8 +462,7 @@ async function main() {
         execFileSync(cmake, ['-E', 'tar', 'cf', 'job.ufp', '--format=zip',
             '3D/model.gcode', 'Metadata/thumbnail.png'], { cwd: root });
         const archive = fs.readFileSync(path.join(root, 'job.ufp'));
-        const uploadedBodyExists = () => fs.readdirSync(temp).some((file) =>
-            file.startsWith('deneb-upload-') && fs.statSync(path.join(temp, file), { throwIfNoEntry: false })?.size > 0);
+        const uploadedBodyExists = () => receiveBodies(api.pid).length > 0;
 
         const port = await unusedPort();
         const config = path.join(root, 'lighttpd.conf');
@@ -531,10 +547,15 @@ async function main() {
         await withinDeadline('Partial finalization upload did not reach the API', uploadedBodyExists);
         void cancelled.finish();
         const cancelledPid = await blockedExtractor();
-        const [receiveSpool, ...otherTempFiles] = fs.readdirSync(temp);
-        assert.deepEqual(otherTempFiles, []);
-        assert.match(receiveSpool, /^deneb-upload-/);
-        assert.deepEqual(fs.readFileSync(path.join(temp, receiveSpool)), archive);
+        assert.deepEqual(fs.readdirSync(temp), []);
+        const [receiveSpool] = receiveBodies(api.pid);
+        const bodyFd = fs.openSync(receiveSpool, 'r');
+        try {
+            assert.equal(fs.fstatSync(bodyFd).nlink, 0);
+            assert.deepEqual(fs.readFileSync(bodyFd), archive);
+        } finally {
+            fs.closeSync(bodyFd);
+        }
         const [staged, ...otherSpoolEntries] = fs.readdirSync(spool);
         assert.deepEqual(otherSpoolEntries, []);
         assert.match(staged, /^\.upload-/);
@@ -629,7 +650,7 @@ async function main() {
         const previousPid = await blockedExtractor();
         const cura = startSocketUpload(apiSocket, archive, 'completed.ufp');
         await withinDeadline('Cura body did not reach the API', () =>
-            fs.readdirSync(temp).filter(name => name.startsWith('deneb-upload-')).length === 2);
+            receiveBodies(api.pid).length === 2);
         const password = randomBytes(16).toString('hex');
         const setup = await enableAuth(port, password, root, apiSocket);
         assert.equal(setup.code, 200, setup.data);
@@ -673,7 +694,7 @@ async function main() {
             ...Array.from({ length: 6 }, () => authorizedUpload([bearer]))
         ];
         await withinDeadline('Eight partial uploads did not reach the API', () =>
-            fs.readdirSync(temp).filter((name) => name.startsWith('deneb-upload-')).length === 8);
+            receiveBodies(api.pid).length === 8);
         await assertResponsive(port, clients, advanceStatus, 'with eight pending multipart uploads');
         const accepted = await uploads[0].finish();
         assert.match(accepted, /^HTTP\/1\.1 200 OK\r\n/);
@@ -796,6 +817,16 @@ async function main() {
         await withinDeadline('Restarted stack did not return to idle', () =>
             sockets.size === 0 && [process.pid, restarted.pid, proxy.pid].every(
                 (pid, index) => countDescriptors(pid) === baseline[index]));
+
+        const pendingBodyAtExit = startSocketUpload(apiSocket, archive, 'incomplete.ufp');
+        await withinDeadline('No body received before abrupt exit', () => receiveBodies(restarted.pid).length === 1);
+        const stopped = once(restarted, 'close');
+        assert.ok(restarted.kill('SIGKILL'));
+        await stopped;
+        pendingBodyAtExit.cancel();
+        assert.equal(restarted.signalCode, 'SIGKILL');
+        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
+        assert.equal(fs.readFileSync(path.join(spool, 'completed.gcode'), 'utf8'), gcode);
     } catch (error) {
         for (const child of children) process.stderr.write(child.log);
         throw error;
