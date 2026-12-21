@@ -161,7 +161,10 @@ clear, idle and ready.
   and those whose names start with a dot. For UFP
   archives, the copy contains the extracted G-code. Deneb will refuse to
   replace a file of the same name. Choose **Show files** to check the
-  copy, including after a lost reply. With Open Access, anyone on the
+  copy, including after a lost reply. After a save attempt, the result
+  stays on the card. Choose **Refresh this folder page** to list the same
+  folder page again before picking another file. Each save asks for
+  confirmation again. With Open Access, anyone on the
   trusted LAN can see these folders and print filenames and save copies.
   If a job is waiting for a different material or nozzle, **Pending Jobs**
   compares the printer settings with the file. Check the actual filament,
