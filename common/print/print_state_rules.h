@@ -110,6 +110,7 @@ int deneb_print_req_is_paused(const char *req);
 int deneb_print_req_is_lifecycle(const char *req);
 int deneb_print_req_is_abort(const char *req);
 int deneb_print_file_is_transient(const char *file);
+int deneb_print_file_is_motion_macro(const char *file);
 int deneb_print_file_is_candidate(const char *file);
 int deneb_print_has_temp_targets(float bed_target, float nozzle_target);
 int deneb_print_temp_target_ready(float current, float target, float tolerance);

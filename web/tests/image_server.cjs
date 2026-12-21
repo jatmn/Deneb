@@ -13,6 +13,8 @@ const { setTimeout: delay } = require('node:timers/promises');
 // child.log() returns its stderr so far, for failure reports.
 async function start(root, children, binary, args, ready) {
     const child = spawn(binary, args, { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] });
+    // Let the caller clean up earlier children if this executable is missing.
+    await once(child, 'spawn');
     let log = '';
     let closed = false;
     child.stderr.setEncoding('utf8').on('data', chunk => { log += chunk; });

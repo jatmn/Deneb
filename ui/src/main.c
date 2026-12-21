@@ -20,7 +20,11 @@
 #include "lvgl.h"
 #include "drivers/fb_driver.h"
 #include "drivers/touch_driver.h"
+#ifdef DENEB_TOUCH_SOUND
+#include "drivers/touch_sound.h"
+#endif
 #include "screen_mgr.h"
+#include "ui_watch.h"
 #include "locale.h"
 #include "system_language.h"
 #if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
@@ -59,7 +63,7 @@ extern const screen_ops_t screen_digital_factory;
 extern const screen_ops_t screen_frame_lighting;
 extern const screen_ops_t screen_factory_reset;
 extern const screen_ops_t screen_about;
-extern const screen_ops_t screen_error;
+extern const screen_ops_t screen_error_example;
 extern const screen_ops_t screen_print_conflict;
 extern const screen_ops_t screen_notice;
 void frame_lighting_schedule_saved_apply(void);
@@ -67,14 +71,61 @@ void error_screen_show(const char *er_code, const char *description,
                        const char *action);
 int print_conflict_has_pending(void);
 #ifdef BACKEND_COMM_STUB
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+#include "digital_factory_transfer.h"
+void screen_mgr_transfer_example(deneb_df_transfer_t example);
+extern const screen_ops_t screen_lan_example;
+extern const screen_ops_t screen_warn_example, screen_reject_example;
+extern const screen_ops_t screen_scan_example, screen_admin_example;
+extern const screen_ops_t screen_print_usb_example;
+extern const screen_ops_t screen_saved_jobs_example;
+extern const screen_ops_t screen_print_folder_example;
+extern const screen_ops_t screen_print_import_example;
+extern const screen_ops_t screen_jog_blocked_example;
+extern const screen_ops_t screen_plate_example;
+extern const screen_ops_t screen_plate_cooling_example;
+extern const screen_ops_t screen_setup_welcome_example, screen_setup_ready_example;
+extern const screen_ops_t screen_setup_network_example, screen_setup_unsaved_example;
+extern const screen_ops_t screen_setup_card_example;
+extern const screen_ops_t screen_replace_card_example;
+extern const screen_ops_t screen_format_card_example;
+extern const screen_ops_t screen_printer_id_example;
+extern const screen_ops_t screen_wifi_keyboard_example;
+extern const screen_ops_t screen_wifi_save_example;
+extern const screen_ops_t screen_wifi_forget_example;
+void network_show_time_error_example(bool ethernet);
+extern const screen_ops_t screen_df_pin_example;
+extern const screen_ops_t screen_df_timeout_example;
+extern const screen_ops_t screen_df_retry_example;
+extern const screen_ops_t screen_df_disconnect_example;
+extern const screen_ops_t screen_material_confirm_example;
+extern const screen_ops_t screen_nozzle_confirm_example;
+extern const screen_ops_t screen_material_move_example;
+extern const screen_ops_t screen_material_change_example;
+extern const screen_ops_t screen_touch_sound_example;
+extern const screen_ops_t screen_melody_off_example, screen_melody_on_example;
+extern const screen_ops_t screen_settings_sound_example;
+extern const screen_ops_t screen_nozzle_size_example;
+void status_show_lan_badge_example(void);
+void diagnostics_show_lan_button(void);
+#endif
+extern const screen_ops_t screen_about_example, screen_digital_factory_example;
+extern const screen_ops_t screen_frame_example;
 extern const screen_ops_t screen_print_conflict_example;
 extern const screen_ops_t screen_print_review_example;
 extern const screen_ops_t screen_notice_interrupted_example, screen_notice_update_example;
+extern const screen_ops_t screen_job_warning_example;
 extern const screen_ops_t screen_material_brand_example, screen_material_color_example;
 void screen_network_set_catalog_placeholder_mode(int enabled);
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+extern const screen_ops_t screen_home_example;
+#endif
 #endif
 
 static volatile sig_atomic_t running = 1;
+#ifdef DENEB_TOUCH_SOUND
+static bool startup_sound;
+#endif
 
 static const char *program_basename(const char *path)
 {
@@ -88,12 +139,46 @@ static void signal_handler(int sig)
     running = 0;
 }
 
-static uint32_t monotonic_ms(void)
+static uint32_t poll_status(void)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint32_t)ts.tv_sec * 1000u + (uint32_t)(ts.tv_nsec / 1000000);
+    static ui_watch_t warning;
+    uint32_t start = monotonic_ms();
+    backend_poll();
+    uint32_t now = monotonic_ms();
+    ui_watch_elapsed(&warning, "status", start, now);
+    return now;
 }
+
+#ifndef _WIN32
+static void watch_memory(uint32_t now)
+{
+    static ui_watch_t sample;
+    static unsigned long reference;
+    if (!ui_watch_due(&sample, now))
+        return;
+
+    FILE *file = fopen("/proc/self/statm", "re");
+    if (!file)
+        return;
+    unsigned long total, resident;
+    int fields = fscanf(file, "%lu %lu", &total, &resident);
+    fclose(file);
+    long page_kib = sysconf(_SC_PAGESIZE) / 1024;
+    if (fields != 2 || !resident || resident > total || page_kib <= 0 ||
+        resident > UINT32_MAX / page_kib)
+        return;
+
+    /* Accumulate small increases. Returning to a previously reported
+     * working set after closing a page is not further growth. */
+    unsigned long kib = resident * page_kib;
+    if (!reference)
+        reference = kib;
+    if (kib > reference && kib - reference >= 1024) {
+        syslog(LOG_WARNING, "RSS grew %lu KiB to %lu KiB", kib - reference, kib);
+        reference = kib;
+    }
+}
+#endif
 
 static uint32_t time_remaining_ms(uint32_t now, uint32_t start, uint32_t period)
 {
@@ -121,6 +206,9 @@ static void run_main_loop(void)
 {
     enum { STATUS_POLL_MS = 50, CONFLICT_POLL_MS = 1000 };
     uint32_t now = monotonic_ms();
+#ifdef DENEB_TOUCH_SOUND
+    uint32_t started = now;
+#endif
     uint32_t last_status_poll = now - STATUS_POLL_MS;
 #if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
     uint32_t last_conflict_poll = now - CONFLICT_POLL_MS;
@@ -131,32 +219,46 @@ static void run_main_loop(void)
     bool initial_zmq_poll = zmq_fd >= 0;
 #endif
 
+    ui_watchdog_start();
     while (running) {
         uint32_t lvgl_wait = lv_timer_handler();
         now = monotonic_ms();
+        ui_watchdog_expect(now);
         uint32_t lvgl_checked_at = now;
 
 #if !defined(_WIN32)
+        watch_memory(now);
         if (zmq_fd >= 0) {
             if (initial_zmq_poll || backend_status_readable() ||
                 backend_status_expiry_wait_ms(now) == 0) {
                 initial_zmq_poll = false;
-                backend_poll();
-                now = monotonic_ms();
+                now = poll_status();
             }
         } else
 #endif
         if (now - last_status_poll >= STATUS_POLL_MS) {
             last_status_poll = now;
-            backend_poll();
-            now = monotonic_ms();
+            now = poll_status();
         }
 
 #if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
-        if (now - last_conflict_poll >= CONFLICT_POLL_MS) {
+        bool check_prompts = now - last_conflict_poll >= CONFLICT_POLL_MS;
+#ifdef DENEB_TOUCH_SOUND
+        /* The first report can arrive between prompt checks. Consume the
+         * startup sound now so opening a prompt skips it permanently. */
+        bool first_report = startup_sound && backend_get_state()->connected;
+        if (first_report) {
+            startup_sound = false;
+            check_prompts = true;
+        }
+#endif
+        if (check_prompts) {
             last_conflict_poll = now;
             const char *current = screen_mgr_current_name();
-            if (strcmp(current, "print_conflict.title") != 0 && prompt_allowed(current) &&
+            if (prompt_allowed(current) && plate_screen_poll(current))
+                continue;
+            if (strcmp(current, "plate.title") && strcmp(current, "print_conflict.title") != 0 &&
+                prompt_allowed(current) &&
                 print_conflict_has_pending()) {
                 screen_mgr_push(&screen_print_conflict);
                 /* The new screen can schedule timers earlier than lvgl_wait. */
@@ -165,16 +267,29 @@ static void run_main_loop(void)
             if (!strcmp(current, "notice.title") && notice_screen_close_if_cleared())
                 continue;
             /* Inform only. A notice never resumes, moves or heats. */
-            if (strcmp(current, "notice.title") != 0 &&
+            if (strcmp(current, "plate.title") && strcmp(current, "notice.title") != 0 &&
                 strcmp(current, "print_conflict.title") != 0 && prompt_allowed(current) &&
                 notice_screen_pending()) {
                 screen_mgr_push(&screen_notice);
                 continue;
             }
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+            screen_mgr_update_transfer(prompt_allowed(current) && backend_print_start_allowed() &&
+                !backend_get_state()->plate_id && !backend_has_active_print_context() &&
+                !backend_has_stoppable_print_context() && !backend_has_abort_print_context());
+#endif
             now = monotonic_ms();
         }
+#ifdef DENEB_TOUCH_SOUND
+        if (startup_sound || first_report) {
+            if (!running || touch_fd < 0 || now - started >= 5000 ||
+                strcmp(screen_mgr_current_name(), screen_status.name))
+                startup_sound = false;
+            else if (first_report && backend_print_start_allowed())
+                touch_sound_submit(SOUND_STARTUP);
+        }
 #endif
-
+#endif
         uint32_t wait_ms;
 #if !defined(_WIN32)
         if (zmq_fd >= 0) {
@@ -205,7 +320,10 @@ static void run_main_loop(void)
             }
             if (nfds > 0) {
                 int timeout_ms = wait_ms > (uint32_t)INT32_MAX ? INT32_MAX : (int)wait_ms;
+                ui_watchdog_expect(monotonic_ms() + (uint32_t)timeout_ms);
                 int ready = poll(fds, nfds, timeout_ms);
+                if (ready != 0)
+                    ui_watchdog_expect(monotonic_ms());
                 if (ready > 0) {
                     if (touch_idx >= 0) {
                         if (fds[touch_idx].revents & (POLLERR | POLLHUP | POLLNVAL))
@@ -218,7 +336,7 @@ static void run_main_loop(void)
                             zmq_fd = -1;
                             last_status_poll = monotonic_ms();
                         } else if (fds[zmq_idx].revents & POLLIN) {
-                            backend_poll();
+                            poll_status();
                         }
                     }
                 }
@@ -228,6 +346,7 @@ static void run_main_loop(void)
             usleep(wait_ms * 1000u);
         }
     }
+    ui_watchdog_stop();
 }
 
 #ifdef BACKEND_COMM_STUB
@@ -262,7 +381,44 @@ static int render_screenshot_entry(const char *dir,
 {
     int rc = 0;
 
+    bool printing = !strcmp(screen->slug, "printing");
+    bool paused = !strcmp(screen->slug, "paused");
+    if (printing || paused) {
+        printer_state_t job = {
+            .connected = true, .filename = "Bracket.gcode", .source = "USB",
+            .is_printing = printing, .is_paused = paused,
+            .has_native_active = true, .native_active = true,
+            .has_native_stop_allowed = true, .native_stop_allowed = true,
+            .nozzle_temp_cur = 210, .nozzle_temp_set = 210,
+            .bed_temp_cur = 60, .bed_temp_set = 60,
+            .time_total = 6000, .time_left = 3420, .progress = 43,
+        };
+        strcpy(job.current_req, paused ? DENEB_PRINT_REQ_PAUSED : DENEB_PRINT_REQ_PRINTING);
+        backend_example_state(&job);
+    }
+    if (!strcmp(screen->slug, "jog-plate") || !strcmp(screen->slug, "level-plate"))
+        backend_example_state(&(printer_state_t){.connected = true, .plate_id = 1});
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+    deneb_df_transfer_t transfer = DENEB_DF_TRANSFER_NONE;
+    if (!strcmp(screen->slug, "cloud-receiving-status")) transfer = DENEB_DF_TRANSFER_RECEIVING;
+    if (!strcmp(screen->slug, "cloud-transfer-failed")) transfer = DENEB_DF_TRANSFER_FAILED;
+    if (!strcmp(screen->slug, "cloud-transfer-unconfirmed")) transfer = DENEB_DF_TRANSFER_UNCONFIRMED;
+    if (transfer != DENEB_DF_TRANSFER_NONE)
+        backend_example_state(&(printer_state_t){.connected = true, .nozzle_temp_cur = 21, .bed_temp_cur = 20});
+#endif
     screen_mgr_push(screen->ops);
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+    if (transfer != DENEB_DF_TRANSFER_NONE)
+        screen_mgr_transfer_example(transfer);
+    if (!strcmp(screen->slug, "status"))
+        status_show_lan_badge_example();
+    if (screen->ops == &screen_diagnostics)
+        diagnostics_show_lan_button();
+    if (!strcmp(screen->slug, "wifi-time-sync"))
+        network_show_time_error_example(false);
+    if (!strcmp(screen->slug, "ethernet-time-sync"))
+        network_show_time_error_example(true);
+#endif
     if (screen->er_code) {
         error_screen_show(screen->er_code, screen->er_desc,
                           screen->er_action);
@@ -274,6 +430,7 @@ static int render_screenshot_entry(const char *dir,
         rc = 1;
     }
     screen_mgr_pop();
+    backend_example_state(NULL);
     return rc;
 }
 
@@ -290,7 +447,51 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 
     const screenshot_screen_t screens[] = {
         {"status", &screen_status, NULL, NULL, NULL},
+#ifndef DENEB_STATUS_ONLY
+        {"printing", &screen_status, NULL, NULL, NULL},
+        {"paused", &screen_status, NULL, NULL, NULL},
+        {"job-warning", &screen_job_warning_example, NULL, NULL, NULL},
+#endif
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+        {"print-from-usb", &screen_print_usb_example, NULL, NULL, NULL},
+        {"cloud-receiving-status", &screen_status, NULL, NULL, NULL},
+        {"cloud-transfer-failed", &screen_status, NULL, NULL, NULL},
+        {"cloud-transfer-unconfirmed", &screen_status, NULL, NULL, NULL},
+        {"saved-jobs", &screen_saved_jobs_example, NULL, NULL, NULL},
+        {"print-folder", &screen_print_folder_example, NULL, NULL, NULL},
+        {"print-import", &screen_print_import_example, NULL, NULL, NULL},
+        {"jog-plate", &screen_jog_blocked_example, NULL, NULL, NULL},
+        {"level-plate", &screen_level, NULL, NULL, NULL},
+        {"plate-removal", &screen_plate_example, NULL, NULL, NULL},
+        {"plate-cooling", &screen_plate_cooling_example, NULL, NULL, NULL},
+        {"setup-welcome", &screen_setup_welcome_example, NULL, NULL, NULL},
+        {"setup-ready", &screen_setup_ready_example, NULL, NULL, NULL},
+        {"setup-card", &screen_setup_card_example, NULL, NULL, NULL},
+        {"replace-card", &screen_replace_card_example, NULL, NULL, NULL},
+        {"setup-network", &screen_setup_network_example, NULL, NULL, NULL},
+        {"setup-unsaved", &screen_setup_unsaved_example, NULL, NULL, NULL},
+        {"format-card", &screen_format_card_example, NULL, NULL, NULL},
+        {"printer-id", &screen_printer_id_example, NULL, NULL, NULL},
+        {"wifi-keyboard", &screen_wifi_keyboard_example, NULL, NULL, NULL},
+        {"wifi-save", &screen_wifi_save_example, NULL, NULL, NULL},
+        {"wifi-forget", &screen_wifi_forget_example, NULL, NULL, NULL},
+        {"wifi-time-sync", &screen_network, NULL, NULL, NULL},
+        {"ethernet-time-sync", &screen_network, NULL, NULL, NULL},
+        {"digital-factory-pin", &screen_df_pin_example, NULL, NULL, NULL},
+        {"digital-factory-timeout", &screen_df_timeout_example, NULL, NULL, NULL},
+        {"digital-factory-retry", &screen_df_retry_example, NULL, NULL, NULL},
+        {"digital-factory-disconnect", &screen_df_disconnect_example, NULL, NULL, NULL},
+        {"material-confirm", &screen_material_confirm_example, NULL, NULL, NULL},
+        {"nozzle-confirm", &screen_nozzle_confirm_example, NULL, NULL, NULL},
+        {"move-material", &screen_material_move_example, NULL, NULL, NULL},
+        {"change-material", &screen_material_change_example, NULL, NULL, NULL},
+        {"touch-sounds", &screen_touch_sound_example, NULL, NULL, NULL},
+        {"startup-melody-off", &screen_melody_off_example, NULL, NULL, NULL},
+        {"startup-melody-on", &screen_melody_on_example, NULL, NULL, NULL},
+        {"settings-sound", &screen_settings_sound_example, NULL, NULL, NULL},
+#else
         {"print-from-usb", &screen_print, NULL, NULL, NULL},
+#endif
         {"print-review", &screen_print_review_example, NULL, NULL, NULL},
         {"print-conflict", &screen_print_conflict_example, NULL, NULL, NULL},
         {"print-interrupted", &screen_notice_interrupted_example, NULL, NULL, NULL},
@@ -304,17 +505,27 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"manual-control", &screen_jog, NULL, NULL, NULL},
         {"level-build-plate", &screen_level, NULL, NULL, NULL},
         {"diagnostics", &screen_diagnostics, NULL, NULL, NULL},
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+        {"lan-history", &screen_lan_example, NULL, NULL, NULL},
+        {"gcode-warnings-warn", &screen_warn_example, NULL, NULL, NULL},
+        {"gcode-warnings-reject", &screen_reject_example, NULL, NULL, NULL},
+        {"update-scan", &screen_scan_example, NULL, NULL, NULL},
+        {"access-storage", &screen_admin_example, NULL, NULL, NULL},
+#endif
         {"settings", &screen_settings, NULL, NULL, NULL},
         {"language", &screen_language, NULL, NULL, NULL},
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+        {"nozzle-size", &screen_nozzle_size_example, NULL, NULL, NULL},
+#else
         {"nozzle-size", &screen_nozzle_size, NULL, NULL, NULL},
+#endif
         {"network", &screen_network, NULL, NULL, NULL},
-        {"digital-factory", &screen_digital_factory, NULL, NULL, NULL},
-        {"frame-lighting", &screen_frame_lighting, NULL, NULL, NULL},
+        {"digital-factory", &screen_digital_factory_example, NULL, NULL, NULL},
+        {"frame-lighting", &screen_frame_example, NULL, NULL, NULL},
         {"factory-reset", &screen_factory_reset, NULL, NULL, NULL},
-        {"about", &screen_about, NULL, NULL, NULL},
-        {"error", &screen_error, "ER999",
-         "Example blocking printer error shown for catalog reference.",
-         "Resolve the condition, then confirm on the printer."},
+        {"about", &screen_about_example, NULL, NULL, NULL},
+        {"error", &screen_error_example, "ER203  thermal_fault",
+         "Error:BED_MAXTEMP_ERROR", "error.bed"},
     };
 
     if (only_slug && strcmp(only_slug, "all") == 0)
@@ -359,14 +570,27 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 
 int main(int argc, char *argv[])
 {
+    /* A malformed child request must never reach UI startup and detach
+     * a print mount held by another instance. */
+    if (argc > 1 && !strncmp(argv[1], "--web-usb-", 10)) {
+#if defined(DENEB_USB_MEDIA) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+        if (argc == 3 && !strcmp(argv[1], "--web-usb-updates") && !strcmp(argv[2], "updates"))
+            return usb_web_updates_child(false);
+        if (argc == 3 && !strcmp(argv[1], "--web-usb-versions") && !strcmp(argv[2], "versions"))
+            return usb_web_updates_child(true);
+        return usb_jobs_child(argc, argv);
+#else
+        return 4;
+#endif
+    }
 #ifdef DENEB_USB_MEDIA
     if (argc == 2 && !strcmp(argv[1], "--usb-identity"))
         return usb_identity_child();
     if (argc == 3 && !strcmp(argv[1], "--scan-usb-updates"))
         return usb_update_child(argv[2]);
 #ifdef DENEB_RAM_PREVIEW
-    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--scan-usb"))
-        return usb_scan_child(argv[2], argv[3], argv[4]);
+    if ((argc == 5 || argc == 6) && !strcmp(argv[1], "--scan-usb"))
+        return usb_scan_child(argv[2], argv[3], argv[4], argv[5]);
 #else
     if (argc == 3 && !strcmp(argv[1], "--usb-export"))
         return usb_export_child(argv[2]);
@@ -425,6 +649,9 @@ int main(int argc, char *argv[])
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
 
+#ifdef DENEB_TOUCH_SOUND
+    startup_sound = touch_sound_claim_startup();
+#endif
     lv_init();
     if (!screenshot_dir)
         lv_tick_set_cb(monotonic_ms);
@@ -448,13 +675,19 @@ int main(int argc, char *argv[])
     }
 
     if (backend_init() < 0) {
+#ifdef DENEB_TOUCH_SOUND
+        startup_sound = false;
+#endif
         fprintf(stderr, "deneb-ui: backend init failed (continuing without IPC)\n");
 #if !defined(_WIN32)
         syslog(LOG_WARNING, "backend init failed; continuing without IPC");
 #endif
     }
 
-#if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
+#if defined(DENEB_TOUCH_SOUND) && defined(DENEB_IMAGE_STORAGE)
+    if (deneb_sd_prepare() != DENEB_SD_READY)
+        startup_sound = false;
+#elif defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
     if (!screenshot_dir)
         (void)deneb_sd_prepare();
 #endif
@@ -469,7 +702,12 @@ int main(int argc, char *argv[])
 #endif
     {
 #if !defined(DENEB_STATUS_ONLY) || defined(DENEB_RAM_PREVIEW)
-        screen_mgr_push(&screen_home);
+        const screen_ops_t *home = &screen_home;
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+        if (screenshot_dir)
+            home = &screen_home_example;
+#endif
+        screen_mgr_push(home);
 #endif
         if (!screenshot_dir)
             screen_mgr_push(&screen_status);

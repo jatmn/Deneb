@@ -4,7 +4,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=deneb-dfsvc
 PKG_VERSION:=1
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=MPL-2.0 Zlib Apache-2.0
 PKG_BUILD_FLAGS:=no-mips16
 
@@ -20,12 +20,17 @@ CMAKE_BINARY_SUBDIR:=build
 
 include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/cmake.mk
+include $(TOPDIR)/package/deneb/interactive.mk
 
 define Package/deneb-dfsvc
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=Deneb Digital Factory connector
   DEPENDS:=+libzmq-nc +libpthread +ca-bundle
+endef
+
+define Package/deneb-dfsvc/conffiles
+/etc/config/ultimaker
 endef
 
 define Build/Prepare
@@ -35,6 +40,7 @@ define Build/Prepare
 endef
 
 CMAKE_OPTIONS += \
+	$(DENEB_RELEASE_OPTION) \
 	-DDENEB_IMAGE_STORAGE=ON \
 	-DCMAKE_BUILD_TYPE=MinSizeRel \
 	-DGIT_VERSION=$(shell cat $(TOPDIR)/deneb-src/version) \
@@ -44,7 +50,8 @@ CMAKE_OPTIONS += \
 	-DUSE_SHARED_TF_PSA_CRYPTO_LIBRARY=OFF -DUSE_STATIC_TF_PSA_CRYPTO_LIBRARY=ON
 
 define Package/deneb-dfsvc/install
-	$(INSTALL_DIR) $(1)/usr/bin $(1)/etc/init.d
+	$(INSTALL_DIR) $(1)/usr/bin $(1)/etc/init.d $(1)/etc/config
+	$(INSTALL_CONF) ./files/ultimaker.config $(1)/etc/config/ultimaker
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/deneb-dfsvc $(1)/usr/bin/
 	$(INSTALL_BIN) ./files/deneb-dfsvc.init $(1)/etc/init.d/deneb-dfsvc
 endef

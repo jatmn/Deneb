@@ -177,10 +177,22 @@ $(runtime_metadata "$MIPS_TOOLCHAIN_GCC_VERSION" "pkg:generic/libgcc@$MIPS_TOOLC
       "externalReferences": [{
         "type": "vcs", "url": "https://github.com/lvgl/lvgl/tree/$lvgl_revision"
       }]
+    },
+    {
+      "type": "data",
+      "bom-ref": "deneb-fonts",
+      "name": "Deneb bitmap subsets of Noto Sans CJK SC Regular",
+      "version": "2.004",
+      "licenses": [{"license": {"id": "OFL-1.1"}}],
+      "externalReferences": [{
+        "type": "distribution",
+        "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+        "hashes": [{"alg": "SHA-256", "content": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b"}]
+      }]
     }
   ],
   "dependencies": [
-    {"ref": "deneb", "dependsOn": ["libzmq", "lighttpd", "mbedtls", "tf-psa-crypto", "musl", "libstdc++", "libgcc", "lodepng", "lvgl"]},
+    {"ref": "deneb", "dependsOn": ["libzmq", "lighttpd", "mbedtls", "tf-psa-crypto", "musl", "libstdc++", "libgcc", "lodepng", "lvgl", "deneb-fonts"]},
     {"ref": "mbedtls", "dependsOn": ["tf-psa-crypto"]}
   ]
 }

@@ -1,11 +1,15 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "api_admin.h"
+#ifdef DENEB_WEB_USB
+#include "admin_usb.h"
+#endif
 #ifdef DENEB_RELEASE_CHECK
 #include "release_check.h"
 #endif
 #include "admin_settings.h"
 #include "background_action.h"
 #include "manual_request.h"
+#include "manual_operation.h"
 #include "material_workflow.h"
 #include "command_format.h"
 #include <inttypes.h>
@@ -17,8 +21,11 @@
 #include "pending_job_file.h"
 #include "pending_job_dispatch.h"
 #include "print_job_review.h"
+#include "print_profile.h"
+#include "print_state_rules.h"
 #include "print_utf8.h"
 #include "sd_card.h"
+#include "remote_activity.h"
 #include "web_pairing.h"
 
 #include <fcntl.h>
@@ -32,6 +39,9 @@
 #include <strings.h>
 #include <sys/random.h>
 #include <time.h>
+#ifdef DENEB_WIFI_PROFILE
+#include <uci.h>
+#endif
 
 static void reject(http_response_t *resp, int code)
 {
@@ -60,9 +70,108 @@ static bool allowed(const http_request_t *req, http_response_t *resp)
     return true;
 }
 
+void api_admin_ack_file_refusal(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    uint64_t id = deneb_manual_id_parse(req->body);
+    if (!id || req->body[0] == '0') {
+        reject(resp, 400);
+        return;
+    }
+    const printer_state_t *s = backend_zmq_get_state();
+    if (!s || !s->connected || !s->has_error || s->native_active ||
+        s->is_printing || s->is_paused || id != s->file_refusal_id) {
+        reject(resp, 409);
+        return;
+    }
+
+    /* Only printsvc can retire the matching refusal. Wait for its next
+     * status frame even on success and never replay a lost reply. */
+    int rc = backend_zmq_send_command(DENEB_COMMAND_VERB_ACK_FILE_REFUSAL, req->body);
+    if (rc == DENEB_COMMAND_STALE) {
+        reject(resp, 409);
+    } else if (rc) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+    } else {
+        api_http_set_body_str(resp, "{\"acknowledged\":true}");
+    }
+}
+
 void api_admin_get(const http_request_t *req, http_response_t *resp)
 {
     if (allowed(req, resp)) resp->admin_action = ADMIN_READ;
+}
+
+void api_admin_profile_get(const http_request_t *req, http_response_t *resp)
+{
+    if (allowed(req, resp)) resp->admin_action = ADMIN_PROFILE;
+}
+
+#ifdef DENEB_WIFI_PROFILE
+/* Read the same installed UCI package as the panel, once. A missing
+ * option uses the factory setting. A malformed option is not a default. */
+static const char *profile_option(struct uci_context *ctx, struct uci_section *system,
+                                  const char *name, const char *fallback)
+{
+    struct uci_option *opt = uci_lookup_option(ctx, system, name);
+    if (!opt) return fallback;
+    return opt->type == UCI_TYPE_STRING && opt->v.string[0] ? opt->v.string : NULL;
+}
+
+static bool configured_profile(char *size, size_t cap, deneb_material_record_t *material)
+{
+    struct uci_context *ctx = uci_alloc_context();
+    if (!ctx) return false;
+    bool ok = false;
+    struct uci_package *pkg;
+    if (uci_load(ctx, "deneb", &pkg) != UCI_OK) goto done;
+    struct uci_section *system = uci_lookup_section(ctx, pkg, "system");
+    if (!system || strcmp(system->type, "system")) goto done;
+    const char *nozzle = profile_option(ctx, system, "nozzle_size",
+                                        DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE);
+    const char *guid = profile_option(ctx, system, "material_guid",
+                                      DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    if (!nozzle || strlen(nozzle) >= cap ||
+        deneb_print_profile_normalize_nozzle_size(nozzle, size, cap) ||
+        !guid || !deneb_material_catalog_guid_is_safe(guid))
+        goto done;
+    if (deneb_print_profile_material_label_from_guid(guid)) {
+        deneb_print_profile_material_details(guid, material);
+        ok = true;
+    } else {
+        /* A removed card or a legacy GUID-only record cannot tell us
+         * what was selected. Never substitute the generic PLA labels. */
+        ok = !deneb_material_catalog_lookup(guid, material) && material->brand[0];
+    }
+done:
+    uci_free_context(ctx);
+    return ok;
+}
+#endif
+
+static void read_profile(http_response_t *resp)
+{
+#ifdef DENEB_WIFI_PROFILE
+    char size[16], body[1024];
+    deneb_material_record_t material;
+    if (configured_profile(size, sizeof(size), &material)) {
+        json_writer_t writer;
+        json_init(&writer, body, sizeof(body));
+        json_obj_open(&writer);
+        json_str(&writer, "nozzle_mm", size);
+        json_str(&writer, "brand", material.brand);
+        json_str(&writer, "material", material.type);
+        json_str(&writer, "color", material.color);
+        json_obj_close(&writer);
+        size_t len = json_len(&writer);
+        if (len < sizeof(body) - 1) {
+            api_http_set_body(resp, body, len);
+            return;
+        }
+    }
+#endif
+    reject(resp, 503);
 }
 
 static void read_settings(http_response_t *resp)
@@ -75,16 +184,45 @@ static void read_settings(http_response_t *resp)
     }
     int ssh = deneb_ssh_running();
     bool restart = false;
-#ifdef DENEB_WEB_RESTART
-    restart = deneb_web_pages_enabled() == 1;
-#endif
     char buf[192];
-    snprintf(buf, sizeof(buf),
-             "{\"ssh\":%s,\"data_mib\":%llu,\"logs_mib\":%llu,\"format\":%s,\"restart\":%s}",
-             ssh < 0 ? "null" : ssh ? "true" : "false", data, logs,
-             deneb_sd_format_supported() ? "true" : "false", restart ? "true" : "false");
-    api_http_set_body_str(resp, buf);
+    json_writer_t w;
+    json_init(&w, buf, sizeof(buf));
+    json_obj_open(&w);
+    if (ssh < 0) json_null(&w, "ssh");
+    else json_bool(&w, "ssh", ssh);
+    json_int(&w, "data_mib", data);
+    json_int(&w, "logs_mib", logs);
+    json_bool(&w, "format", deneb_sd_format_supported());
+#ifndef DENEB_RAM_PREVIEW
+    if (deneb_web_pages_enabled() == 1) {
+        int reject_jobs = deneb_reject_job_warnings();
+        if (reject_jobs < 0) json_null(&w, "reject_job_warnings");
+        else json_bool(&w, "reject_job_warnings", reject_jobs);
+        int sound = deneb_touch_sound_enabled();
+        if (sound < 0) json_null(&w, "touch_sound");
+        else json_bool(&w, "touch_sound", sound);
+#ifdef DENEB_WEB_RESTART
+        restart = true;
+#endif
+    }
+#endif
+    json_bool(&w, "restart", restart);
+    json_obj_close(&w);
+    api_http_set_body(resp, buf, json_len(&w));
 }
+
+#ifndef DENEB_RAM_PREVIEW
+void api_admin_job_policy_put(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (!strcmp(req->body, "on"))
+        resp->admin_action = ADMIN_REJECT_WARNINGS;
+    else if (!strcmp(req->body, "off"))
+        resp->admin_action = ADMIN_ALLOW_WARNINGS;
+    else
+        reject(resp, 400);
+}
+#endif
 
 void api_upload_reserve_post(const http_request_t *req, http_response_t *resp)
 {
@@ -188,6 +326,19 @@ void api_admin_ssh_put(const http_request_t *req, http_response_t *resp)
         resp->admin_action = !strcmp(req->body, "on") ? ADMIN_SSH_ON : ADMIN_SSH_OFF;
 }
 
+#ifndef DENEB_RAM_PREVIEW
+void api_admin_touch_sound_put(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (!strcmp(req->body, "on"))
+        resp->admin_action = ADMIN_TOUCH_SOUND_ON;
+    else if (!strcmp(req->body, "off"))
+        resp->admin_action = ADMIN_TOUCH_SOUND_OFF;
+    else
+        reject(resp, 400);
+}
+#endif
+
 /* Two lines of text. A fresh pairing code (empty for a signed-in owner),
  * followed by the exact password. Neither value goes in the URL or argv. */
 void api_admin_password_put(const http_request_t *req, http_response_t *resp)
@@ -243,14 +394,18 @@ static time_t monotonic_seconds(void)
     return clock_gettime(CLOCK_MONOTONIC, &now) ? 0 : now.tv_sec;
 }
 
-/* No print, pause, error, pending Stop or manual work, and the printer
- * link is up. Uploads and job admission are excluded by the lock. The
- * printer state belongs to the event loop, so only it calls this. */
-static bool maintenance_idle(void)
+/* The event loop owns printer state. The caller holds the admission lock. */
+static bool print_idle(void)
 {
     const printer_state_t *s = backend_zmq_get_state();
     return s && backend_zmq_print_start_allowed() && !backend_zmq_has_active_job() &&
            !s->native_active && !deneb_status_state_has_abort_context(s, 0);
+}
+
+/* A refused file permits a corrected print, never a maintenance action. */
+static bool maintenance_idle(void)
+{
+    return print_idle() && !backend_zmq_get_state()->has_error;
 }
 
 #ifdef DENEB_WEB_RESTART
@@ -348,10 +503,47 @@ static void restart_printer(http_response_t *resp)
 }
 #endif
 
+#ifdef DENEB_WEB_USB
+void api_admin_usb(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    bool save = !strcmp(req->method, "PUT");
+    enum admin_action action = save ? ADMIN_USB_SAVE : ADMIN_USB_LIST;
+    if (!strcmp(req->method, "POST")) {
+        if (!strcmp(req->body, "updates")) action = ADMIN_USB_UPDATES;
+        if (!strcmp(req->body, "versions")) action = ADMIN_USB_VERSIONS;
+    }
+    if (!admin_usb_available(action)) {
+        reject(resp, 403);
+        return;
+    }
+    if (action == ADMIN_USB_UPDATES || action == ADMIN_USB_VERSIONS) {
+        resp->admin_action = action;
+        return;
+    }
+    if (req->body_len >= (int)sizeof(resp->file_request) ||
+        !admin_usb_valid(save, req->body)) {
+        reject(resp, 400);
+        return;
+    }
+    /* Only the event loop can use this RPC socket. The media child takes
+     * the queue and spool locks itself before publishing a new name. */
+    if (save && (resp->upload_active || !maintenance_idle() ||
+                 backend_zmq_get_print_backend() != DENEB_PRINT_BACKEND_NATIVE ||
+                 backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}"))) {
+        resp->status_code = 409;
+        api_http_set_body_str(resp, "{\"outcome\":\"rejected\",\"reason\":\"busy\"}");
+        return;
+    }
+    memcpy(resp->file_request, req->body, req->body_len + 1);
+    resp->admin_action = action;
+}
+#endif
+
 static int conflict_start_allowed(void *ctx)
 {
     (void)ctx;
-    return maintenance_idle();
+    return print_idle();
 }
 
 static int conflict_start(void *ctx, const deneb_print_job_start_plan_t *plan)
@@ -380,7 +572,7 @@ void api_admin_conflict(const http_request_t *req, http_response_t *resp)
     char json[8192], id[65];
     deneb_pending_job_file_t shown;
     deneb_pending_job_file_read_default_array_or_empty(json, sizeof(json));
-    if (!maintenance_idle() || deneb_pending_job_file_review(json, &shown, id) ||
+    if (!print_idle() || deneb_pending_job_file_review(json, &shown, id) ||
         memcmp(req->body, id, 64)) {
         reject(resp, 409);
         return;
@@ -436,6 +628,17 @@ void api_admin_reprint(const http_request_t *req, http_response_t *resp)
         return;
     }
     resp->prepare_print_upload = 1;
+}
+
+void api_admin_inspect(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (!stored_selection(req->body)) {
+        reject(resp, 400);
+        return;
+    }
+    memcpy(resp->file_request, req->body, req->body_len + 1);
+    resp->admin_action = ADMIN_INSPECT;
 }
 
 void api_admin_files(const http_request_t *req, http_response_t *resp)
@@ -582,11 +785,54 @@ static bool list_files(DIR *dir, const struct stat *approval, http_response_t *r
     return true;
 }
 
+/* Only called on finite, ordered coordinates within the build volume. */
+static int span_um(float min_mm, float max_mm)
+{
+    return (int)(((double)max_mm - min_mm) * 1000.0 + 0.5);
+}
+
+static void describe_file(const deneb_print_job_file_metadata_t *meta, http_response_t *resp)
+{
+    deneb_material_record_t record;
+    char imported[sizeof(record.brand) + sizeof(record.type) + sizeof(record.color)];
+    char nozzle[sizeof(meta->nozzle_size)], body[512];
+    /* A missing or unsupported requirement must not become the factory nozzle. */
+    if (!meta->nozzle_size[0] ||
+        deneb_print_profile_normalize_nozzle_size(meta->nozzle_size, nozzle, sizeof(nozzle)))
+        nozzle[0] = '\0';
+    const char *material = deneb_print_profile_material_label_from_guid(meta->material_guid);
+    if (!material && deneb_print_is_cluster_guid(meta->material_guid)) {
+        material = meta->material_guid;
+        if (!deneb_material_catalog_lookup(material, &record) && record.brand[0]) {
+            snprintf(imported, sizeof(imported), "%s %s %s", record.brand, record.type, record.color);
+            material = imported;
+        }
+    }
+    /* Report the native decision on declared bounds, without inferring a
+     * fit from missing bounds or treating this as approval to print. */
+    bool inside = meta->has_bounds && !deneb_print_job_file_check_build_volume(meta, NULL, 0);
+    json_writer_t w;
+    json_init(&w, body, sizeof(body));
+    json_obj_open(&w);
+    json_str(&w, "nozzle_mm", nozzle);
+    json_str(&w, "material", material ? material : "");
+    json_int(&w, "print_time_seconds", meta->print_time_seconds);
+    json_str(&w, "bounds", !meta->has_bounds ? "unknown" : inside ? "inside" : "outside");
+    if (inside && meta->bounds_field_mask) {
+        json_int(&w, "size_x_um", span_um(meta->min_x, meta->max_x));
+        json_int(&w, "size_y_um", span_um(meta->min_y, meta->max_y));
+        json_int(&w, "size_z_um", span_um(meta->min_z, meta->max_z));
+    }
+    json_obj_close(&w);
+    api_http_set_body(resp, body, json_len(&w));
+}
+
 static void stored_files(http_response_t *resp)
 {
     bool remove = resp->admin_action == ADMIN_REMOVE;
+    bool inspect = resp->admin_action == ADMIN_INSPECT;
     int failure = 503;
-    int pin = -1, fd = -1;
+    int pin = -1, fd = -1, file = -1;
     DIR *dir = NULL;
     struct stat approval, volume, spool;
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
@@ -601,18 +847,18 @@ static void stored_files(http_response_t *resp)
     if (!deneb_sd_lease_current(&lease)) goto done;
     pin = deneb_sd_pin_approval();
     if (pin < 0 || fstat(pin, &approval)) goto done;
-    fd = openat(lease.volume, DENEB_PRINT_JOB_SPOOL_NAME,
-                O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    const char *spool_name = DENEB_PRINT_JOB_SPOOL_NAME;
 #else
     /* HTTPS host fixture uses a private working directory. */
     lease.volume = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (lease.volume < 0 || fstat(lease.volume, &approval)) goto done;
     approval.st_ctim = (struct timespec){0}; /* Other fixtures write here. */
-    fd = openat(lease.volume, DENEB_PRINT_JOB_SPOOL_DIR,
-                O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    const char *spool_name = DENEB_PRINT_JOB_SPOOL_DIR;
 #endif
+    fd = openat(lease.volume, spool_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
-        if (errno == ENOENT && !remove) {
+        if (errno == ENOENT && inspect) failure = 409;
+        if (errno == ENOENT && resp->admin_action == ADMIN_FILES) {
             api_http_set_body_str(resp, "{\"files\":[],\"more\":false}");
             failure = 0;
         }
@@ -620,7 +866,7 @@ static void stored_files(http_response_t *resp)
     }
     if (fstat(lease.volume, &volume) || fstat(fd, &spool) || spool.st_dev != volume.st_dev ||
         flock(fd, (remove ? LOCK_EX : LOCK_SH) | LOCK_NB)) goto done;
-    if (remove) {
+    if (remove || inspect) {
         failure = 409;
         const char *name = resp->file_request + 65;
         struct stat st;
@@ -630,6 +876,29 @@ static void stored_files(http_response_t *resp)
 #endif
         if (!stored_id(fd, &approval, name, &st, id) || memcmp(id, resp->file_request, 64))
             goto done;
+        if (inspect) {
+            if (st.st_dev != volume.st_dev) goto done;
+            file = openat(fd, name, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+            if (file < 0 || !deneb_print_job_identity_current(file, &st)) goto done;
+            deneb_print_job_file_metadata_t meta;
+            deneb_print_job_file_metadata_init(&meta);
+            failure = 503;
+            if (deneb_print_job_file_metadata_fd(file, &meta) < 0) goto done;
+            describe_file(&meta, resp);
+            /* The descriptor alone cannot detect replacement of the spool
+             * or its entry while reading metadata or looking up a label. */
+            failure = 409;
+            struct stat named;
+            if (fstatat(lease.volume, spool_name, &named, AT_SYMLINK_NOFOLLOW) ||
+                named.st_dev != spool.st_dev || named.st_ino != spool.st_ino ||
+                !stored_id(fd, &approval, name, &st, id) || memcmp(id, resp->file_request, 64) ||
+                !deneb_print_job_identity_current(file, &st)) goto done;
+#ifdef DENEB_IMAGE_STORAGE
+            if (!deneb_sd_lease_current(&lease) || !deneb_sd_approval_current(pin)) goto done;
+#endif
+            failure = 0;
+            goto done;
+        }
         failure = 503;
         if (unlinkat(fd, name, 0)) goto done;
         if (fsync(fd)) {
@@ -648,6 +917,7 @@ static void stored_files(http_response_t *resp)
     failure = 0;
 done:
     if (remove) close(resp->queue_lock);
+    if (file >= 0) close(file);
     if (dir) closedir(dir);
     else if (fd >= 0) close(fd);
     if (pin >= 0) close(pin);
@@ -778,16 +1048,44 @@ void api_admin_execute(http_response_t *resp)
     case ADMIN_READ:
         read_settings(resp);
         return;
+    case ADMIN_PROFILE:
+        read_profile(resp);
+        return;
     case ADMIN_RESERVE:
         reserve_upload(resp);
         return;
+#ifndef DENEB_RAM_PREVIEW
+    case ADMIN_REJECT_WARNINGS:
+    case ADMIN_ALLOW_WARNINGS: {
+        if (deneb_web_pages_enabled() != 1) {
+            reject(resp, 403);
+            return;
+        }
+        bool enabled = resp->admin_action == ADMIN_REJECT_WARNINGS;
+        saved = deneb_set_reject_job_warnings(enabled);
+        if (!saved) break;
+        api_http_set_body_str(resp, enabled ?
+            "{\"saved\":true,\"reject_job_warnings\":true}" :
+            "{\"saved\":true,\"reject_job_warnings\":false}");
+        return;
+    }
+#endif
     case ADMIN_STORAGE:
         read_storage(resp);
         return;
     case ADMIN_FILES:
+    case ADMIN_INSPECT:
     case ADMIN_REMOVE:
         stored_files(resp);
         return;
+#ifdef DENEB_WEB_USB
+    case ADMIN_USB_LIST:
+    case ADMIN_USB_SAVE:
+    case ADMIN_USB_UPDATES:
+    case ADMIN_USB_VERSIONS:
+        admin_usb_execute(resp);
+        return;
+#endif
 #ifdef DENEB_RELEASE_CHECK
     case ADMIN_RELEASE:
         check_release(resp);
@@ -816,6 +1114,22 @@ void api_admin_execute(http_response_t *resp)
     case ADMIN_SSH_OFF:
         saved = deneb_ssh_set(resp->admin_action == ADMIN_SSH_ON);
         break;
+#ifndef DENEB_RAM_PREVIEW
+    case ADMIN_TOUCH_SOUND_ON:
+    case ADMIN_TOUCH_SOUND_OFF: {
+        if (deneb_web_pages_enabled() != 1) {
+            reject(resp, 403);
+            return;
+        }
+        bool enabled = resp->admin_action == ADMIN_TOUCH_SOUND_ON;
+        saved = deneb_touch_sound_set(enabled);
+        if (!saved) break;
+        api_http_set_body_str(resp, enabled ?
+            "{\"saved\":true,\"touch_sound\":true}" :
+            "{\"saved\":true,\"touch_sound\":false}");
+        return;
+    }
+#endif
     default:
         saved = false;
         break;
@@ -849,12 +1163,41 @@ void api_admin_wifi_put(const http_request_t *req, http_response_t *resp)
         reject(resp, 400);
         return;
     }
-    if (backend_zmq_has_active_job()) {
+    if (backend_zmq_get_state()->has_error || backend_zmq_has_active_job()) {
         reject(resp, 409);
         return;
     }
     memcpy(resp->admin_password, split + 1, strlen(split + 1) + 1);
     resp->admin_action = sae ? ADMIN_WPA3 : ADMIN_WPA2;
+}
+
+void api_admin_activity_get(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    static const char *const groups[] = {
+        [LAN_PRINTER] = "printer", [LAN_CLUSTER] = "cluster",
+        [LAN_SETTINGS] = "settings", [LAN_JOB] = "job"
+    };
+    deneb_remote_event_t events[DENEB_ACTIVITY_ROWS];
+    unsigned count = deneb_remote_history(events);
+
+    /* Both strings come from fixed vocabularies, never from the request or file. */
+    char json[512] = "{\"events\":[";
+    size_t used = strlen(json);
+    for (unsigned i = 0; i < count; i++) {
+        const deneb_remote_event_t *event = &events[i];
+        int n = snprintf(json + used, sizeof(json) - used,
+                         "%s{\"age_seconds\":%lld,\"group\":\"%s\",\"method\":\"%s\",\"denied\":%s}",
+                         i ? "," : "", event->age, groups[event->group], event->method,
+                         event->denied ? "true" : "false");
+        if (n < 0 || (size_t)n + 2 >= sizeof(json) - used) {
+            reject(resp, 503);
+            return;
+        }
+        used += (size_t)n;
+    }
+    memcpy(json + used, "]}", 2);
+    api_http_set_body(resp, json, used + 2);
 }
 
 void api_admin_diagnostics_get(const http_request_t *req, http_response_t *resp)
