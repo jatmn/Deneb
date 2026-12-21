@@ -28,6 +28,7 @@ void api_admin_touch_sound_put(const http_request_t *req, http_response_t *resp)
 #endif
 void api_admin_password_put(const http_request_t *req, http_response_t *resp);
 void api_admin_wifi_put(const http_request_t *req, http_response_t *resp);
+void api_admin_activity_get(const http_request_t *req, http_response_t *resp);
 void api_admin_diagnostics_get(const http_request_t *req, http_response_t *resp);
 /* Reformat the microSD card: POST "prepare" returns a single-use
  * confirmation, PUT with exactly that confirmation formats. HTTPS only. */
