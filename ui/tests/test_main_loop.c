@@ -58,15 +58,41 @@ void test_syslog(int level, const char *format, ...)
  * Each one carries the deneb-ui identity, PID and daemon.warning. */
 static bool logged(const char *expected)
 {
-    char prefix[32], line[128];
-    int size = snprintf(prefix, sizeof(prefix), "<28>deneb-ui[%d]: ", (int)getpid());
+    char tag[32], line[160];
+    int size = snprintf(tag, sizeof(tag), "deneb-ui[%d]: ", (int)getpid());
     ssize_t n = recv(log_fd, line, sizeof(line) - 1, MSG_DONTWAIT);
     if (!expected)
         return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
-    if (n < size)
+    if (n < 20 + size)
         return false;
     line[n] = '\0';
-    return !memcmp(line, prefix, (size_t)size) && !strcmp(line + size, expected);
+    /* logd keeps what follows the priority and the 16-byte timestamp. */
+    return !memcmp(line, "<28>", 4) && line[19] == ' ' &&
+           !memcmp(line + 20, tag, (size_t)size) && !strcmp(line + 20 + size, expected);
+}
+
+/* What OpenWrt logd stores as the message: after the priority it drops a
+ * 16-byte timestamp when the 16th byte is a space. */
+static const char *logd_message(const char *line)
+{
+    const char *p = strchr(line, '>');
+    assert(p);
+    p++;
+    return strlen(p) > 16 && p[15] == ' ' ? p + 16 : p;
+}
+
+/* A four-digit PID put the space after "deneb-ui[1234]:" exactly where
+ * logd looks for the end of a timestamp, so the tag itself was dropped. */
+static void check_log_header(void)
+{
+    char header[64];
+    assert(ui_watch_log_header(header, sizeof(header), 1234, 0) == 36);
+    assert(!strcmp(header, "<28>Jan  1 00:00:00 deneb-ui[1234]: "));
+    assert(!strcmp(logd_message(header), "deneb-ui[1234]: "));
+    assert(ui_watch_log_header(header, sizeof(header), 12, 1767225599) > 0);
+    assert(!strcmp(header, "<28>Dec 31 23:59:59 deneb-ui[12]: "));
+    assert(!strcmp(logd_message(header), "deneb-ui[12]: "));
+    assert(strcmp(logd_message("<28>deneb-ui[1234]: slow page 300 ms"), "deneb-ui[1234]: slow page 300 ms"));
 }
 
 /* Another process filling the log, one socket per line like the panel. */
@@ -264,6 +290,8 @@ static void reset_fixture(uint64_t start, uint32_t duration,
 
 int main(void)
 {
+    check_log_header();
+
     /* Six 8 ms waits before the backend deadline shortens the next wait. */
     reset_fixture(UINT32_MAX - 4, 50, 8, 0);
     run_main_loop();

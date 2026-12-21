@@ -17,16 +17,33 @@
 #define DENEB_UI_LOG_SOCKET "/dev/log"
 #endif
 
-/* A warning for OpenWrt logd, as syslog() writes it after
- * openlog("deneb-ui", LOG_PID, LOG_DAEMON). Never wait for the syslog
- * lock or room in a busy logger's queue: drop the warning instead, so
- * touch input and status updates carry on. */
+/* The header syslog() writes after openlog("deneb-ui", LOG_PID, LOG_DAEMON),
+ * RFC 3164 timestamp included. OpenWrt logd drops the 16 bytes after the
+ * priority when the 16th is a space; without the timestamp that would be
+ * the tag itself for a four-digit PID. Fixed English month names, as the
+ * format requires, whatever the locale. */
+static inline int ui_watch_log_header(char *dst, size_t size, int pid, time_t now)
+{
+    static const char months[12][4] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                       "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    struct tm tm;
+    if (!gmtime_r(&now, &tm) || tm.tm_mon < 0 || tm.tm_mon > 11)
+        return -1;
+    return snprintf(dst, size, "<%d>%s %2d %02d:%02d:%02d deneb-ui[%d]: ", LOG_DAEMON | LOG_WARNING,
+                    months[tm.tm_mon], tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, pid);
+}
+
+/* A warning for OpenWrt logd. Never wait for the syslog lock or room in a
+ * busy logger's queue: drop the warning instead, so touch input and status
+ * updates carry on. */
 __attribute__((format(printf, 1, 2)))
 static inline void ui_watch_warn(const char *format, ...)
 {
     static const struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = DENEB_UI_LOG_SOCKET};
-    char line[128];
-    int size = snprintf(line, sizeof(line), "<%d>deneb-ui[%d]: ", LOG_DAEMON | LOG_WARNING, (int)getpid());
+    char line[160];
+    int size = ui_watch_log_header(line, sizeof(line), (int)getpid(), time(NULL));
+    if (size < 0 || (size_t)size >= sizeof(line))
+        return;
     va_list args;
     va_start(args, format);
     int text = vsnprintf(line + size, sizeof(line) - (size_t)size, format, args);

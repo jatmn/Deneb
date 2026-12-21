@@ -71,9 +71,12 @@ ssize_t __wrap_sendto(int fd, const void *buf, size_t len, int flags,
     (void)to;
     (void)size;
     char prefix[32], line[80];
-    int header = snprintf(prefix, sizeof(prefix), "<28>deneb-ui[%d]: ", (int)getpid());
+    int tag = snprintf(prefix, sizeof(prefix), "deneb-ui[%d]: ", (int)getpid());
+    int header = 20 + tag;
     assert(!flags && len > (size_t)header && len - (size_t)header < sizeof(line));
-    assert(!memcmp(buf, prefix, (size_t)header));
+    /* Priority, the 16-byte timestamp logd drops, then the tag. */
+    assert(!memcmp(buf, "<28>", 4) && ((const char *)buf)[19] == ' ');
+    assert(!memcmp((const char *)buf + 20, prefix, (size_t)tag));
     memcpy(line, (const char *)buf + header, len - (size_t)header);
     line[len - (size_t)header] = '\0';
     if (!strcmp(line, "slow render 250 ms"))
