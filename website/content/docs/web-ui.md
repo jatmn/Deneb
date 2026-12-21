@@ -106,13 +106,16 @@ clear, idle and ready.
   To reuse a file,
   clear the build plate, choose **Print again** and confirm the filename.
   Printing can start immediately. Check Jobs before retrying after a lost
-  reply. Retrying from the same browser reuses the pending request.
+  reply. For **Upload and print**, sign in again if prompted and select
+  the same file in the same browser. Both actions reuse their own
+  pending request when you retry.
   If **Resolve previous request** appears, check the printer, its history
   and the build plate. An empty queue does not tell you whether the file
   printed. Once you know what happened and the plate is clear, choose
   **Resolve previous request** and confirm the filename. This clears
   the reminder in this browser without sending a print. Choose
-  **Print again** and confirm separately to start a new copy.
+  **Upload and print** or **Print again** and confirm separately to start
+  a new copy.
   To free space,
   wait for prints and uploads to finish, choose **Delete** and confirm
   the filename. This permanently removes that copy and keeps print history.

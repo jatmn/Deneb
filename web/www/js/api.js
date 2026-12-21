@@ -17,6 +17,13 @@ Deneb.api = {
     statusPoll: null,
     statusCallbacks: [],
 
+    requireLogin: function(sentToken, page) {
+        if (sentToken !== this.token || page !== window.location.hash || page === '#/login') return;
+        this.setToken(null);
+        this.afterLogin = page === '#/jobs' || page === '#/settings' ? page : '#/status';
+        window.location.hash = '#/login';
+    },
+
     request: function(method, path, body, signal) {
         var sentToken = this.token;
         var page = window.location.hash;
@@ -43,12 +50,7 @@ Deneb.api = {
         return fetch(this.base + path, opts)
             .then(function(r) {
                 if (r.status === 401) {
-                    if (path !== '/deneb/auth' && sentToken === Deneb.api.token &&
-                            page === window.location.hash && page !== '#/login') {
-                        Deneb.api.setToken(null);
-                        Deneb.api.afterLogin = page === '#/jobs' || page === '#/settings' ? page : '#/status';
-                        window.location.hash = '#/login';
-                    }
+                    if (path !== '/deneb/auth') Deneb.api.requireLogin(sentToken, page);
                     var unauthorized = new Error('Unauthorized');
                     unauthorized.rejected = true;
                     throw unauthorized;

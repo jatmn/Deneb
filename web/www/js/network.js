@@ -79,6 +79,7 @@ Deneb.network = {
             '<progress id="upload-progress" max="100" value="0" aria-describedby="upload-bytes"></progress>' +
             '<p id="upload-bytes"></p>' +
             '<button id="upload-cancel" disabled onclick="Deneb.network.cancel()" data-i18n="web.upload.cancel">Cancel upload</button>' +
+            '<button id="upload-account" hidden data-i18n="web.files.account">Resolve previous request</button>' +
             '<p role="status" id="upload-result"></p></section>' +
             '<section id="stored-card" class="card" hidden>' +
             '<h2 class="card-title" data-i18n="web.files.title">Saved uploads on microSD</h2>' +
@@ -468,14 +469,8 @@ Deneb.network = {
             result.textContent = Deneb.i18n.t('web.upload.accepted');
             if (card === document.getElementById('stored-card')) Deneb.loadJobs();
         }).catch(function(error) {
-            if (receipt && error.outcome === 'reservation_closed' &&
-                    card === document.getElementById('stored-card') && !card.hidden) {
-                account.hidden = false;
-                account.onclick = function resolve() {
-                    if (account.onclick === resolve)
-                        return Deneb.network.accountReprint(card, file, slot, receipt);
-                };
-            }
+            if (receipt && error.outcome === 'reservation_closed')
+                Deneb.network.offerResolution('stored', card, file.name, slot, receipt);
             result.textContent = Deneb.i18n.t(receipt && !error.rejected ?
                 'web.files.check' : 'web.files.rejected');
         }).finally(function() {
@@ -486,13 +481,30 @@ Deneb.network = {
 
     // Only an explicit response about a closed reservation offers this
     // action. An empty list alone says nothing about the previous print.
-    accountReprint: function(card, file, slot, receipt) {
-        var button = document.getElementById('stored-account');
-        var result = document.getElementById('stored-result');
+    offerResolution: function(prefix, card, name, slot, receipt) {
+        if (card !== document.getElementById(prefix + '-card') || card.hidden) return;
+        var button = document.getElementById(prefix + '-account');
+        button.hidden = false;
+        button.onclick = function resolve() {
+            if (!button.hidden && button.onclick === resolve && button === document.getElementById(prefix + '-account'))
+                return Deneb.network.accountRequest(prefix, card, name, slot, receipt);
+        };
+        if (prefix === 'upload')
+            document.getElementById('upload-file').onchange = function() { button.hidden = true; };
+    },
+
+    accountRequest: function(prefix, card, name, slot, receipt) {
+        var button = document.getElementById(prefix + '-account');
+        var result = document.getElementById(prefix + '-result');
         var action = button.onclick;
+        function report(key) {
+            if (card !== document.getElementById(prefix + '-card')) return;
+            if (prefix === 'upload') Deneb.network.lastResult = key;
+            result.textContent = Deneb.i18n.t(key);
+        }
         function current() {
             return !document.hidden && window.location.protocol === 'https:' &&
-                card === document.getElementById('stored-card') && !card.hidden &&
+                card === document.getElementById(prefix + '-card') && !card.hidden &&
                 !button.hidden && button.onclick === action && !Deneb.network.transfer &&
                 !Deneb.network.reprinting && Deneb.network.canPrint() &&
                 !Deneb.ui.lastStatus.plate_waiting && localStorage.getItem(slot) === receipt;
@@ -505,7 +517,7 @@ Deneb.network = {
             if (controller.signal.aborted || !current()) throw new Error();
             localStorage.removeItem(slot);
             button.hidden = true;
-            result.textContent = Deneb.i18n.t('web.files.accounted');
+            report('web.files.accounted');
         }
         return window.Promise.resolve().then(function() {
             if (!current()) throw new Error();
@@ -513,11 +525,11 @@ Deneb.network = {
         }).then(function(jobs) {
             if (controller.signal.aborted || !current() || jobs.current !== null ||
                     !Array.isArray(jobs.pending) || jobs.pending.length) throw new Error();
-            if (!confirm(Deneb.i18n.t('web.files.account_prompt') + '\n' + file.name)) return;
+            if (!confirm(Deneb.i18n.t('web.files.account_prompt') + '\n' + name)) return;
             return window.navigator && window.navigator.locks ?
                 window.navigator.locks.request(slot, {signal: controller.signal}, forget) : forget();
         }).catch(function() {
-            result.textContent = Deneb.i18n.t('web.files.check');
+            report('web.files.check');
         }).finally(function() {
             clearTimeout(timer);
             card.busy = button.disabled = false;
@@ -589,7 +601,8 @@ Deneb.network = {
 
     upload: function() {
         var card = document.getElementById('upload-card');
-        if (!card || card.hidden || window.location.protocol !== 'https:' || this.transfer || this.reprinting) return;
+        if (!card || card.hidden || card.busy || window.location.protocol !== 'https:' || this.transfer || this.reprinting) return;
+        document.getElementById('upload-account').hidden = true;
         var input = document.getElementById('upload-file');
         var file = input.files[0];
         if (!file || !/\.(gcode|ufp)$/i.test(file.name) || !file.size || file.size >= 50 * 1024 * 1024) {
@@ -607,6 +620,7 @@ Deneb.network = {
         data.append('file', file);
         var controller = new window.AbortController();
         var slot, receipt, timer, loaded = 0, opened = false, cancelled = false;
+        var sentToken, page = window.location.hash;
         /* Before the request opens nothing reached the printer. A cancel
          * after that closes the connection, so the printer deletes a partial
          * body. A body that arrived just before the cancel may still start. */
@@ -642,7 +656,7 @@ Deneb.network = {
             Deneb.network.lastResult = key;
             if (!keepFile) input.value = '';
             Deneb.network.renderTransfer();
-            if (Deneb.ui.currentPage === 'jobs') Deneb.loadJobs();
+            if (Deneb.ui.currentPage === 'jobs' && req.status !== 401) Deneb.loadJobs();
         }
         req.upload.onprogress = function(event) {
             if (event.loaded > loaded && !task.sent) {
@@ -668,14 +682,22 @@ Deneb.network = {
             Deneb.network.renderTransfer();
         };
         req.onload = function() {
-            if (req.status === 201 || req.status === 200) {
+            if (Deneb.network.transfer !== task) return;
+            var reply = req.response;
+            if ((req.status === 201 || req.status === 200) && reply &&
+                    ((typeof reply.uuid === 'string' && reply.uuid) || reply.accepted === true)) {
                 try {
                     if (localStorage.getItem(slot) === receipt) localStorage.removeItem(slot);
                 } catch (err) { /* A retained key can only replay its original result. */ }
+                return finish('web.upload.accepted');
             }
-            if (req.status === 201 || req.status === 200) finish('web.upload.accepted');
-            else if (req.status === 507) finish('web.upload.space');
-            else finish('web.upload.unknown');
+            if (req.status === 401) {
+                finish('web.upload.unknown');
+                return Deneb.api.requireLogin(sentToken, page);
+            }
+            if (req.status === 409 && reply && reply.outcome === 'reservation_closed')
+                Deneb.network.offerResolution('upload', card, file.name, slot, receipt);
+            finish(req.status === 507 ? 'web.upload.space' : 'web.upload.unknown');
         };
         /* Stopping a browser transfer cannot revoke a job already accepted. */
         req.onerror = req.ontimeout = req.onabort = interrupted;
@@ -709,11 +731,13 @@ Deneb.network = {
             if (!/^[0-9a-f]{32}$/.test(receipt) || localStorage.getItem(slot) !== receipt)
                 throw new Error('Upload reservation unavailable');
             req.open('POST', '/api/v1/print_job');
+            req.responseType = 'json';
             opened = true;
             req.setRequestHeader('Idempotency-Key', receipt);
             armTimeout(30000);
             req.setRequestHeader('X-Deneb-Request', '1');
-            if (Deneb.api.token) req.setRequestHeader('Authorization', 'Bearer ' + Deneb.api.token);
+            sentToken = Deneb.api.token;
+            if (sentToken) req.setRequestHeader('Authorization', 'Bearer ' + sentToken);
             task.phase = 'web.upload.sending';
             Deneb.network.renderTransfer();
             req.send(data);
