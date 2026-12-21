@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/syscall.h>
@@ -25,6 +27,10 @@ static ssize_t fixture_read(int fd, void *buf, size_t size);
 static int fixture_SYS_pidfd_open(pid_t pid, unsigned flags)
 {
     return syscall(SYS_pidfd_open, pid, flags);
+}
+static int fixture_SYS_close_range(unsigned from, unsigned to, unsigned flags)
+{
+    return syscall(SYS_close_range, from, to, flags);
 }
 static int fixture_SYS_umount2(const char *path, int flags);
 static int fixture_SYS_open_tree(int fd, const char *path, unsigned flags);
@@ -70,7 +76,10 @@ static int competing_writer;
 static dev_t mounted;
 static int fake_disk;
 static int stalled_read = -1;
-static int disk_fd = -1;
+static _Thread_local int disk_fd = -1;
+/* Each reader reaching the simulated card records its PID. A nonzero
+ * gate stalls every such reader until the simulated card recovers. */
+static atomic_int *marker_gate;
 static unsigned candidate;
 static unsigned tried[2];
 static int swap_on_mount, wrong_device;
@@ -79,6 +88,15 @@ static const char *volume_path[] = {NULL, "./volume1", "./volume2"};
 
 static ssize_t fixture_read(int fd, void *buf, size_t size)
 {
+    if (fd == disk_fd && size == 8 && atomic_load(marker_gate)) {
+        atomic_store(marker_gate, getpid());
+        alarm(4);
+        while (atomic_load(marker_gate))
+            usleep(1000);
+        alarm(0);
+        memcpy(buf, "ordinary", 8);
+        return 8;
+    }
     if (fd == disk_fd && stalled_read >= 0)
         return read(stalled_read, buf, size);
     return read(fd, buf, size);
@@ -255,6 +273,51 @@ static int fixture_link(int from, const char *name, int to, const char *target, 
     return linkat(from, name, to, target, flags);
 }
 
+static void check_marker_exit(void)
+{
+    /* Reap the probe ourselves after its caller exits. It must not keep
+     * the caller's output pipe open while waiting for the card. */
+    assert(!prctl(PR_SET_CHILD_SUBREAPER, 1));
+    int output[2], status;
+    assert(!pipe2(output, O_NONBLOCK));
+    atomic_store(marker_gate, -1);
+    alarm(2);
+    pid_t caller = fork();
+    assert(caller >= 0);
+    if (!caller) {
+        assert(layout_marker(makedev(179, 0)) == -1);
+        _exit(0);
+    }
+    assert(!close(output[1]));
+    assert(waitpid(caller, &status, 0) == caller && WIFEXITED(status) && !WEXITSTATUS(status));
+    pid_t reader = atomic_load(marker_gate);
+    assert(reader > 0 && waitpid(reader, NULL, WNOHANG) == 0);
+    char byte;
+    assert(read(output[0], &byte, 1) == 0 && !close(output[0]));
+    /* A fresh status command has no in-process record of the orphan.
+     * It must fail closed without starting another read on the same card. */
+    pid_t retry = fork();
+    assert(retry >= 0);
+    if (!retry)
+        _exit(layout_marker(makedev(179, 0)) == -1 ? 0 : 1);
+    assert(waitpid(retry, &status, 0) == retry && WIFEXITED(status) && !WEXITSTATUS(status));
+    pid_t last = atomic_exchange(marker_gate, 0);
+    assert(waitpid(reader, &status, 0) == reader && WIFEXITED(status));
+    if (last != reader)
+        waitpid(last, NULL, 0);
+    assert(last == reader);
+    assert(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
+
+    /* Once the original child exits, the next command reads the card. */
+    pid_t recovered = fork();
+    assert(recovered >= 0);
+    if (!recovered)
+        _exit(layout_marker(makedev(179, 0)) == 0 ? 0 : 1);
+    assert(waitpid(recovered, &status, 0) == recovered && WIFEXITED(status) && !WEXITSTATUS(status));
+    alarm(0);
+    assert(!prctl(PR_SET_CHILD_SUBREAPER, 0));
+}
+
 static void check_scan(void)
 {
     int fd = open(SD_DEVICE, O_CREAT | O_RDWR, 0600);
@@ -272,6 +335,7 @@ static void check_scan(void)
     int dir = open("./scan", O_DIRECTORY | O_RDONLY);
     assert(dir >= 0);
     fake_disk = 1;
+    check_marker_exit();
     deneb_sd_state_t state = check_blank(dir, 1);
     assert(state == DENEB_SD_EMPTY);
     deneb_sd_layout_t layout;
@@ -786,6 +850,41 @@ static void check_split_unavailable(void)
     assert(lease.lock == -1 && lease.volume == -1);
 }
 
+static void *check_pending_marker(void *unused)
+{
+    (void)unused;
+    assert(layout_marker(makedev(179, 0)) == -1);
+    return NULL;
+}
+
+static void check_marker_stall(deneb_sd_lease_t *lease)
+{
+    atomic_store(marker_gate, -1);
+    alarm(2);
+    pthread_t other_reader;
+    assert(!pthread_create(&other_reader, NULL, check_pending_marker, NULL));
+    assert(!deneb_sd_lease_current(lease));
+    assert(!pthread_join(other_reader, NULL));
+    assert(atomic_load(marker_gate) > 0);
+    /* A second reader would see an ordinary, usable card. Deny admission
+     * while the first read is stuck, without starting another one. */
+    deneb_sd_lease_t other;
+    assert(deneb_sd_inspect(NULL, false) == DENEB_SD_UNKNOWN);
+    assert(deneb_sd_acquire_ready(&other) == DENEB_SD_LEASE_UNAVAILABLE);
+    assert(other.lock == -1 && other.volume == -1);
+
+    /* The delayed ordinary marker must not mask a newly split card. */
+    put(SD_DEVICE, "DENEBSD1");
+    atomic_store(marker_gate, 0);
+    int marker;
+    while ((marker = layout_marker(makedev(179, 0))) < 0)
+        usleep(1000);
+    assert(marker == 1 && !deneb_sd_lease_current(lease));
+    put(SD_DEVICE, "ordinary");
+    assert(deneb_sd_lease_current(lease));
+    alarm(0);
+}
+
 static void check_mount(void)
 {
     deneb_sd_layout_t layout;
@@ -864,6 +963,7 @@ static void check_mount(void)
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     assert(deneb_sd_prepare() == DENEB_SD_READY);
     assert(!deneb_sd_acquire_ready(&lease));
+    check_marker_stall(&lease);
     deneb_sd_release(&lease);
 
     /* A restart between the two moves leaves deneb-logs on the print volume. */
@@ -1206,6 +1306,10 @@ int main(void)
                           "tmp", "home", SD_DATA};
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); ++i)
         assert(!mkdir(dirs[i], 0700));
+    marker_gate = mmap(NULL, sizeof(*marker_gate), PROT_READ | PROT_WRITE,
+                       MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    assert(marker_gate != MAP_FAILED);
+    atomic_init(marker_gate, 0);
     check_scan();
     check_inventory();
     check_partition_table();
@@ -1217,6 +1321,7 @@ int main(void)
     check_mount();
     check_format();
     check_confirmed_format();
+    assert(!munmap(marker_gate, sizeof(*marker_gate)));
     assert(!chdir("..") && !nftw(tmp, clean, 8, FTW_DEPTH | FTW_PHYS));
     return 0;
 }
