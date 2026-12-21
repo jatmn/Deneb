@@ -131,10 +131,20 @@ static void partition_entry(unsigned char *entry, uint64_t start, uint64_t count
 /* Only the exclusive maintenance owner can start or reap this worker.
  * A killed task in kernel I/O may outlive the timeout. It must keep the
  * inherited lock until it actually exits, even across a UI restart. */
+/* A failed operation can still have a disk and its pin to release. */
 static pid_t pending_format_io;
+static pid_t pending_release[2];
 
 static bool format_io_idle(void)
 {
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!pending_release[i])
+            continue;
+        int done = waitpid(pending_release[i], NULL, WNOHANG);
+        if (!done || (done < 0 && errno != ECHILD))
+            return false;
+        pending_release[i] = 0;
+    }
     if (pending_format_io) {
         pid_t done = waitpid(pending_format_io, NULL, WNOHANG);
         if (!done || (done < 0 && errno != ECHILD))
@@ -144,7 +154,7 @@ static bool format_io_idle(void)
     return true;
 }
 
-static bool finish_format_io(pid_t child)
+static bool wait_format_io(pid_t child, pid_t *pending)
 {
     if (child <= 0)
         return false;
@@ -162,25 +172,78 @@ static bool finish_format_io(pid_t child)
     int status;
     pid_t done = waitpid(child, &status, WNOHANG);
     if (!done || (done < 0 && errno != ECHILD))
-        pending_format_io = child;
+        *pending = child;
     return exited && done == child && WIFEXITED(status) && !WEXITSTATUS(status);
 }
 
-/* The write and its flush share one deadline. A stalled child keeps the
- * verified device description and maintenance lock, but no UI or API
- * sockets, pipes or unrelated locks. A zero length only flushes mke2fs. */
+static bool finish_format_io(pid_t child)
+{
+    return wait_format_io(child, &pending_format_io);
+}
+
+/* Keep a low-numbered lock reference through final device release even
+ * if the worker is killed. Do not retain the caller's sockets or pipes. */
+static int isolate_block(int fd, int lock)
+{
+    if (fd == STDIN_FILENO)
+        fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    if (fd < 0 || dup2(lock, STDIN_FILENO) < 0 ||
+        (fd > 1 && syscall(SYS_close_range, 1U, (unsigned)fd - 1, 0)) ||
+        syscall(SYS_close_range, (unsigned)fd + 1, ~0U, 0))
+        _exit(1);
+    return fd;
+}
+
+/* Even a read-only pin can do writeback at last close. Transfer the
+ * reference before waiting. EOF tells the child that the caller has
+ * dropped its copy, so the caller cannot perform the final release. */
+static bool release_block(int fd, int lock)
+{
+    if (fd < 0)
+        return true;
+    int gate[2];
+    if (pipe2(gate, O_CLOEXEC)) {
+        close(fd);
+        return false;
+    }
+    pid_t child = fork();
+    if (!child) {
+        close(gate[1]);
+        char byte;
+        ssize_t result;
+        do {
+            result = read(gate[0], &byte, 1);
+        } while (result < 0 && errno == EINTR);
+        int block = isolate_block(fd, lock);
+        _exit(close(block) || result != 0);
+    }
+    close(gate[0]);
+    int result = close(fd);
+    close(gate[1]);
+    return wait_format_io(child, &pending_release[pending_release[0] != 0]) && !result;
+}
+
+/* BLKRRPART can flush and read media as well. Use the original open
+ * description so the exclusive claim and zero scan stay bound together. */
+static bool refresh_partitions(int fd, int lock)
+{
+    pid_t child = fork();
+    if (!child) {
+        int block = isolate_block(fd, lock);
+        _exit(ioctl(block, BLKRRPART) != 0);
+    }
+    return finish_format_io(child);
+}
+
+/* The write and its flush share one deadline. A zero length only flushes
+ * a completed mke2fs operation. */
 static bool commit_block(int fd, int lock, const void *data, size_t size, off_t offset)
 {
     if (fd < 0 || lock < 0 || fd == lock)
         return false;
     pid_t child = fork();
     if (!child) {
-        unsigned low = fd < lock ? fd : lock;
-        unsigned high = fd < lock ? lock : fd;
-        if ((low && syscall(SYS_close_range, 0U, low - 1, 0)) ||
-            (low + 1 < high && syscall(SYS_close_range, low + 1, high - 1, 0)) ||
-            syscall(SYS_close_range, high + 1, ~0U, 0))
-            _exit(1);
+        fd = isolate_block(fd, lock);
         if (size && pwrite(fd, data, size, offset) != (ssize_t)size)
             _exit(1);
         _exit(fsync(fd) ? 1 : 0);
@@ -224,8 +287,7 @@ static bool make_volume(const partition_t *part, uint64_t seq, uint64_t sectors,
         ok = finish_format_io(child) && verify_block(block, part->dev, seq, sectors) &&
              commit_block(block, lock, NULL, 0, 0);
     }
-    close(block);
-    return ok;
+    return release_block(block, lock) && ok;
 }
 
 static bool format_ext4(void *context, format_step_t step, uint64_t seq,
@@ -242,11 +304,11 @@ static bool format_ext4(void *context, format_step_t step, uint64_t seq,
     if (!ok)
         return false;
     if (step == SD_CHECK_ZERO) {
-        if (!ctx->first || !first_target(ctx))
+        if (!ctx->first || !format_io_idle() || !first_target(ctx))
             return false;
         ctx->exclusive = open(SD_DEVICE, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_EXCL);
         return ctx->exclusive >= 0 && verify_block(ctx->exclusive, dev, seq, sectors) &&
-               !ioctl(ctx->exclusive, BLKRRPART) && first_target(ctx) &&
+               refresh_partitions(ctx->exclusive, ctx->lock) && first_target(ctx) &&
                scan_bounded(dev, sectors, ctx->exclusive) == DENEB_SD_EMPTY;
     }
     if (step == SD_DETACH) {
@@ -268,12 +330,11 @@ static bool format_ext4(void *context, format_step_t step, uint64_t seq,
                    open(SD_DEVICE, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_EXCL);
         if (disk < 0)
             return false;
-        ok = verify_block(disk, dev, seq, sectors) && !ioctl(disk, BLKRRPART) &&
+        ok = verify_block(disk, dev, seq, sectors) && refresh_partitions(disk, ctx->lock) &&
              (!ctx->first || (first_target(ctx) && verify_block(disk, dev, seq, sectors))) &&
-             write_layout(disk, ctx->lock, layout) && !ioctl(disk, BLKRRPART);
-        close(disk);
+             write_layout(disk, ctx->lock, layout) && refresh_partitions(disk, ctx->lock);
         ctx->exclusive = -1;
-        return ok;
+        return release_block(disk, ctx->lock) && ok;
     }
 
     partition_t logs = {.number = 1}, data = {.number = 2};
@@ -291,7 +352,7 @@ static bool format_ext4(void *context, format_step_t step, uint64_t seq,
         return false;
     ok = verify_block(disk, dev, seq, sectors) &&
          commit_block(disk, ctx->lock, "1", 1, 7);
-    close(disk);
+    ok = release_block(disk, ctx->lock) && ok;
     const format_card_t *card = ctx->first ? ctx->first : &proposed;
     const char *previous = card->saved[0] && strcmp(card->cid, card->saved) ?
                            card->saved : NULL;
