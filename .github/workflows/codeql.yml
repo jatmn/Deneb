@@ -11,8 +11,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # A delayed main push must not cancel validation for a different commit.
-  group: codeql-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.event.pull_request.number || github.ref }}
+  # Cancel superseded runs for the same PR or branch (including rapid merges to main).
+  group: codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -21,22 +21,37 @@ permissions:
   security-events: write
 
 jobs:
+  select-languages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      has_languages: ${{ steps.select.outputs.has_languages }}
+      languages: ${{ steps.select.outputs.languages }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          submodules: false
+          persist-credentials: false
+
+      - name: Select CodeQL languages
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: bash tools/select-codeql-languages.sh
+
   analyze:
     name: Build-backed (${{ matrix.language }})
+    needs: select-languages
+    if: needs.select-languages.outputs.has_languages == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - language: c-cpp
-            build-mode: manual
-          - language: javascript-typescript
-            build-mode: none
-          - language: python
-            build-mode: none
-          - language: actions
-            build-mode: none
+        # Guard with a non-empty fallback so skipped runs never evaluate an empty matrix.
+        language: ${{ fromJSON(needs.select-languages.outputs.has_languages == 'true' && needs.select-languages.outputs.languages || '["actions"]') }}
 
     steps:
       - name: Check out source
@@ -73,7 +88,7 @@ jobs:
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode }}
+          build-mode: ${{ matrix.language == 'c-cpp' && 'manual' || 'none' }}
           queries: security-extended
           # A default-setup cache can lack the tarballs needed by a manual build.
           trap-caching: ${{ matrix.language == 'c-cpp' && 'false' || '' }}

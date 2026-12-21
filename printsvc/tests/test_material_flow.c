@@ -67,6 +67,27 @@ static void measured(const char *line)
     ack();
 }
 
+static void check_panel_sample(bool ready)
+{
+    char frame[1536];
+    deneb_backend_status_state_t panel = {0};
+    int n = deneb_status_serialize_frame(&svc.status, frame, sizeof(frame));
+    assert(n > 6 && !strncmp(frame, "10001<", 6));
+    assert(!deneb_status_state_apply_json_span(&panel, NULL, frame + 6, n - 6,
+                                               NULL, 0, NULL, 0));
+    assert(panel.material_sample_ms == (ready ? (uint64_t)svc.status.material_sample_ms : 0));
+    assert(!!panel.material_sample_ms == ready);
+    if (ready) {
+        /* A full frame must still deliver Stop and the actual heater targets.
+         * An omitted probe must clear the previous sample on the panel. */
+        int shorter = deneb_status_serialize_frame(&svc.status, frame, (size_t)n);
+        assert(shorter > 6 && shorter < n && frame[shorter - 1] == '}');
+        assert(!deneb_status_state_apply_json_span(&panel, NULL, frame + 6, shorter - 6,
+                                                   NULL, 0, NULL, 0));
+        assert(!panel.material_sample_ms && panel.nozzle_temp_set == 210 && panel.native_stop_allowed);
+    }
+}
+
 static void drain(void)
 {
     for (int i = 0; i < 8 && svc.gcode_queue_active; ++i) {
@@ -115,28 +136,35 @@ int main(void)
     assert(submit(last_frame) < 0 && !svc.status.head_t_set);
     assert(!action("set", 210, 0));
     ack();
+    check_panel_sample(false);
     assert(action("feed", 210, 210) < 0);
     assert(action("retract", 210, 210) < 0);
     assert(action("load", 210, 210) < 0);
     sample("T0:210/210\n"); /* unsolicited */
+    check_panel_sample(false);
     assert(action("load", 210, 210) < 0);
     measured("T0:210/210\nok\n"); /* unnumbered ACK */
+    check_panel_sample(false);
     assert(action("load", 210, 210) < 0);
     measured("T0:210/210\nT0:210/210\n");
     assert(action("load", 210, 210) < 0);
     const char *bad[] = {"T0:207/210\n", "T0:213/210\n", "T0:210/0\n",
+        "T0:207.99/210\n", "T0:210/210.01\n", /* display rounding must not authorize a move */
         "T0:210\n", "T0:210/210x\n", "T0:nan/210\n", "T0:inf/210\n", "T0:bad\n"};
     for (unsigned i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
         svc.status.head_t_set = 210;
         measured("T0:210/210\n");
         measured(bad[i]);
+        check_panel_sample(false);
         assert(action("unload", 210, 210) < 0 && !svc.gcode_queue_active);
     }
     assert(!deneb_material_temperature_ready(169, 170));
     assert(!deneb_material_temperature_ready(261, 260));
     assert(!deneb_material_temperature_ready(210, NAN));
     measured("T0:208/210@0 B25/0@0\n");
+    check_panel_sample(true);
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
+    check_panel_sample(false);
     assert(action("unload", 210, 210) < 0);
     measured("T0:208/210@0 B25/0@0\n");
     svc.serial_ready = 0;
@@ -178,6 +206,7 @@ int main(void)
         ack();
     }
     assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED && svc.status.head_t_set == 0);
+    check_panel_sample(false);
     assert(!action("set", 210, 0));
     ack();
     measured("T0:210/210\n");

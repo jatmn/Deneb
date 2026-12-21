@@ -4,7 +4,6 @@
 #include "material_workflow.h"
 #include "manual_request.h"
 #include "service_context.h"
-#include "status_state.h"
 
 #include "command_reply.h"
 #include "gcode_rewrite.h"
@@ -192,13 +191,8 @@ static int enqueue_rewrite(deneb_print_service_t *svc,
 static int material_ready(const deneb_print_service_t *svc, int target)
 {
     const deneb_status_t *s = &svc->status;
-    long long now = deneb_service_context_monotonic_ms();
     return svc->serial_ready && !s->fault && !service_has_lifecycle_work(svc) &&
-           s->state == DENEB_PRINT_STATE_MANUAL_HEATING &&
-           s->material_sample_ms > 0 && now >= s->material_sample_ms &&
-           now - s->material_sample_ms < DENEB_STATUS_STALE_MS &&
-           s->head_t_set == target && s->head_report_target == target &&
-           !s->bed_t_set && deneb_material_temperature_ready(s->head_t_cur, target);
+           s->head_t_set == target && !s->bed_t_set && deneb_status_material_sample_ready(s);
 }
 
 int deneb_gcode_control_poll(deneb_print_service_t *svc)

@@ -20,6 +20,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/prctl.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -540,24 +541,30 @@ out:
     return status_code;
 }
 
+/* Both admission and the single-printer fallback consume the same JSON
+ * string. Keep accepting the unquoted labels served by older builds. */
+static bool read_printer_status(char *status, size_t size)
+{
+    if (local_api_request("GET", "/api/v1/printer/status", NULL,
+                          status, size) != 200)
+        return false;
+    size_t len = strcspn(status, "\r\n \t");
+    if (status[len + strspn(status + len, "\r\n \t")])
+        return false;
+    if (status[0] == '"') {
+        if (len < 2 || status[len - 1] != '"')
+            return false;
+        len -= 2;
+        memmove(status, status + 1, len);
+    }
+    status[len] = '\0';
+    return len && !strchr(status, '"');
+}
+
 static bool df_printer_is_idle(void)
 {
     char status[64];
-    if (local_api_request("GET", "/api/v1/printer/status", NULL,
-                          status, sizeof(status)) != 200)
-        return false;
-    status[strcspn(status, "\r\n \t")] = '\0';
-    if (status[0] == '"') {
-        char unquoted[64];
-        size_t len = strlen(status);
-        if (len >= 2 && status[len - 1] == '"' &&
-            len - 1 < sizeof(unquoted)) {
-            memcpy(unquoted, status + 1, len - 2);
-            unquoted[len - 2] = '\0';
-            snprintf(status, sizeof(status), "%s", unquoted);
-        }
-    }
-    return strcmp(status, "idle") == 0;
+    return read_printer_status(status, sizeof(status)) && !strcmp(status, "idle");
 }
 
 static bool filename_has_print_extension(const char *name)
@@ -775,20 +782,25 @@ static off_t write_file_metadata(int fd, const char *material_guid,
 
 static int set_printer_name(const char *name)
 {
+    /* The only Wi-Fi interface is the station. Never rename or commit it. */
+    static const char *const keys[] = {
+        "system.@system[0].hostname", "network.wwan.hostname",
+        "ultimaker.option.printer_name"
+    };
     char safe[64];
-    char cmd[384];
     sanitize_hostname(name, safe, sizeof(safe));
-    snprintf(cmd, sizeof(cmd),
-             "uci -q set system.@system[0].hostname='%s' && "
-             "uci -q set network.wwan.hostname='%s' && "
-             "uci -q set wireless.@wifi-iface[0].ssid='%s' && "
-             "uci -q set wireless.ap.ssid='%s' && "
-             "uci -q set ultimaker.option.printer_name='%s' && "
-             "uci -q commit system && uci -q commit network && "
-             "uci -q commit wireless && uci -q commit ultimaker && "
-             "hostname '%s'",
-             safe, safe, safe, safe, safe, safe);
-    return system(cmd) == 0 ? 0 : -1;
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        char assignment[128];
+        int n = snprintf(assignment, sizeof(assignment), "%s=%s", keys[i], safe);
+        if (n < 0 || (size_t)n >= sizeof(assignment) ||
+            run_argv((char *[]){"uci", "-q", "set", assignment, NULL}) < 0)
+            return -1;
+    }
+    if (run_argv((char *[]){"uci", "-q", "commit", "system", NULL}) < 0 ||
+        run_argv((char *[]){"uci", "-q", "commit", "network", NULL}) < 0 ||
+        run_argv((char *[]){"uci", "-q", "commit", "ultimaker", NULL}) < 0)
+        return -1;
+    return sethostname(safe, strlen(safe));
 }
 
 static const char *json_array_or_empty(const char *json)
@@ -1075,6 +1087,9 @@ static const char *df_state_name(int state)
 
 static void write_status_file(int state, const char *pin)
 {
+#ifdef DENEB_IMAGE_STORAGE
+    static int live_report = -1;
+#endif
     static int last_state = -1;
     static char last_pin[64];
     static bool last_stat_valid = false;
@@ -1095,6 +1110,14 @@ static void write_status_file(int state, const char *pin)
         st.st_size == last_size)
         return;
 
+#ifdef DENEB_IMAGE_STORAGE
+    /* A report can outlive its writer. Hold an advisory lock on the
+     * connected report only, released by a transition or process exit. */
+    if (live_report >= 0) {
+        close(live_report);
+        live_report = -1;
+    }
+#endif
     FILE *fp = deneb_fopen_write(DF_STATUS_FILE, 0644);
     if (!fp) {
         last_stat_valid = false;
@@ -1103,7 +1126,20 @@ static void write_status_file(int state, const char *pin)
     int written = pin_str[0]
         ? fprintf(fp, "state=%s pin=%s\n", df_state_name(state), pin_str)
         : fprintf(fp, "state=%s\n", df_state_name(state));
+#ifdef DENEB_IMAGE_STORAGE
+    if (state == DF_STATE_CONNECTED)
+        live_report = fcntl(fileno(fp), F_DUPFD_CLOEXEC, 3);
+#endif
     int closed = fclose(fp);
+#ifdef DENEB_IMAGE_STORAGE
+    if (state == DF_STATE_CONNECTED &&
+        (written < 0 || closed || live_report < 0 || flock(live_report, LOCK_EX | LOCK_NB))) {
+        if (live_report >= 0) close(live_report);
+        live_report = -1;
+        last_stat_valid = false;
+        return;
+    }
+#endif
     if (written < 0 || closed != 0) {
         last_stat_valid = false;
         return;
@@ -1243,16 +1279,14 @@ static int ws_tls_receive(void *context, unsigned char *buf, size_t len, uint32_
 }
 
 /* Positive: application bytes, zero: idle, negative: closed or failed. */
-static int ws_read_some(ws_client_t *ws, uint8_t *buf, size_t len,
-                        bool allow_idle, int64_t deadline)
+static int ws_read_some(ws_client_t *ws, uint8_t *buf, size_t len, bool allow_idle)
 {
+    int64_t deadline = ws->read_deadline_ms;
     while (!g_stop && monotonic_ms() < deadline) {
         // TLS may process a control record and call the transport again.
         ws->immediate_read = allow_idle;
-        ws->read_deadline_ms = deadline;
         int n = mbedtls_ssl_read(&ws->ssl, buf, len);
         ws->immediate_read = false;
-        ws->read_deadline_ms = 0;
         if (n > 0)
             return n;
         if (!n || n == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
@@ -1276,6 +1310,8 @@ static int ws_read_some(ws_client_t *ws, uint8_t *buf, size_t len,
 
 static int ws_read_bytes(ws_client_t *ws, uint8_t *buf, size_t len, bool allow_idle)
 {
+    if (g_stop || monotonic_ms() >= ws->read_deadline_ms)
+        return -1;
     size_t used = ws->upgrade_tail_len - ws->upgrade_tail_pos;
     if (used > len)
         used = len;
@@ -1284,10 +1320,8 @@ static int ws_read_bytes(ws_client_t *ws, uint8_t *buf, size_t len, bool allow_i
         ws->upgrade_tail_pos += used;
     }
 
-    int64_t deadline = monotonic_ms() + DF_WS_PING_TIMEOUT_MS;
     while (used < len) {
-        int n = ws_read_some(ws, buf + used, len - used,
-                             allow_idle && used == 0, deadline);
+        int n = ws_read_some(ws, buf + used, len - used, allow_idle && used == 0);
         if (n <= 0)
             return n == 0 ? WS_READ_IDLE : -1;
         used += (size_t)n;
@@ -1466,11 +1500,11 @@ static int release_command(int argc, char **argv)
         goto done;
     char response[RELEASE_HEADER_LIMIT + RELEASE_BODY_LIMIT + 1];
     char output[RELEASE_BODY_LIMIT + 4];
-    int64_t deadline = monotonic_ms() + 5000;
+    client.read_deadline_ms = monotonic_ms() + 5000;
     size_t used = 0;
     while (used < sizeof(response)) {
         int n = ws_read_some(&client, (uint8_t *)response + used,
-                             sizeof(response) - used, false, deadline);
+                             sizeof(response) - used, false);
         if (n == WS_READ_CLOSED) {
             int size = release_response(response, used, output);
             if (size > 0 && write(STDOUT_FILENO, output, (size_t)size) == size)
@@ -1512,11 +1546,11 @@ static int ws_connect(ws_client_t *ws, const df_url_t *url, const char *ca_direc
     char resp[1024];
     size_t used = 0;
     char *end = NULL;
-    int64_t deadline = monotonic_ms() + DF_WS_PING_TIMEOUT_MS;
+    ws->read_deadline_ms = monotonic_ms() + DF_WS_PING_TIMEOUT_MS;
     while (used + 1 < sizeof(resp)) {
         size_t available = sizeof(resp) - used - 1;
         size_t chunk = available < DF_WS_UPGRADE_CHUNK ? available : DF_WS_UPGRADE_CHUNK;
-        n = ws_read_some(ws, (uint8_t *)resp + used, chunk, false, deadline);
+        n = ws_read_some(ws, (uint8_t *)resp + used, chunk, false);
         if (n < 0)
             return -1;
         size_t scan_start = used > 3 ? used - 3 : 0;
@@ -2187,10 +2221,8 @@ static DF_NOINLINE bool build_status_response(char *out, size_t out_size)
         snprintf(ip, sizeof(ip), "127.0.0.1");
     if (ip[0] == '\0')
         snprintf(ip, sizeof(ip), "127.0.0.1");
-    if (local_api_request("GET", "/api/v1/printer/status", NULL,
-                          status, sizeof(status)) != 200)
-        snprintf(status, sizeof(status), "idle");
-    status[strcspn(status, "\r\n \t")] = '\0';
+    if (!read_printer_status(status, sizeof(status)))
+        snprintf(status, sizeof(status), "unreachable");
     {
         const char *mapped_status = df_cluster_printer_status_label(status);
         if (mapped_status != status)
@@ -2693,23 +2725,25 @@ static void configure_zmq_context(void *ctx)
 #endif
 }
 
-/* Wait for either buffered/socket WebSocket input or a ZMQ command.
- * Returns 1 if WebSocket is readable, 0 if ZMQ or timeout woke us, -1 on error. */
-static int ws_wait_readable_or_command(ws_client_t *ws, void *sub, long timeout_ms)
+/* Handle connector intent before reading even a buffered WebSocket frame.
+ * Return 1 for cloud input, 0 for a command or timeout, -1 on error. */
+static int ws_wait_readable_or_command(ws_client_t *ws, void *sub, void *pub, long timeout_ms,
+                                       bool *want_connect, bool *connect_requested)
 {
-    if (ws->upgrade_tail_pos < ws->upgrade_tail_len ||
-        (ws->connected && mbedtls_ssl_check_pending(&ws->ssl)))
-        return 1;
-
+    bool buffered = ws->upgrade_tail_pos < ws->upgrade_tail_len ||
+                    (ws->connected && mbedtls_ssl_check_pending(&ws->ssl));
     zmq_pollitem_t items[] = {
         {sub, 0, ZMQ_POLLIN, 0},
         {NULL, ws->net.fd, ZMQ_POLLIN, 0},
     };
-    int rc = zmq_poll(items, 2, timeout_ms < 0 ? 0 : timeout_ms);
+    int rc = zmq_poll(items, 2, buffered || timeout_ms < 0 ? 0 : timeout_ms);
     if (rc < 0)
         return errno == EINTR ? 0 : -1;
-    if (rc == 0)
+    if ((items[0].revents & ZMQ_POLLIN) &&
+        poll_connector_commands(sub, pub, want_connect, connect_requested))
         return 0;
+    if (buffered)
+        return 1;
     if (items[1].revents & ZMQ_POLLERR)
         return -1;
     return (items[1].revents & ZMQ_POLLIN) ? 1 : 0;
@@ -2721,16 +2755,23 @@ static DF_NOINLINE int read_and_handle_ws_message(
     bool *want_connect, bool pairing_requested)
 {
     char msg[8192];
+    /* All fragments and interleaved control frames share the receive budget. */
+    ws->read_deadline_ms = *last_rx + DF_WS_PING_TIMEOUT_MS;
     int rc = ws_read_text(ws, msg, sizeof(msg));
     if (rc < 0)
         return -1;
     if (rc == WS_READ_IDLE)
         return 0;
-    *last_rx = monotonic_ms();
+    int64_t received = monotonic_ms();
+    if (received >= ws->read_deadline_ms)
+        return -1;
     if (rc == 0)
         handle_cloud_message(pub, ws, msg, current_state, current_pin,
                              current_pin_size, last_status_request,
                              want_connect, pairing_requested);
+    /* A responsive WebSocket alone does not confirm the cloud session. */
+    if (*current_state != DF_STATE_RECONNECTING)
+        *last_rx = received;
     return 0;
 }
 
@@ -2741,7 +2782,7 @@ static long next_connected_wait_ms(int64_t now, int64_t next_status_publish,
     int64_t earliest = next_status_publish;
     if (next_ping < earliest)
         earliest = next_ping;
-    int64_t ping_deadline = last_rx + DF_WS_PING_TIMEOUT_MS + 1;
+    int64_t ping_deadline = last_rx + DF_WS_PING_TIMEOUT_MS;
     if (ping_deadline < earliest)
         earliest = ping_deadline;
     if (current_state == DF_STATE_CONNECTED && last_status_request > 0) {
@@ -2873,8 +2914,19 @@ int main(int argc, char **argv)
 
         bool reconnect_requested = false;
         while (!g_stop && want_connect) {
+            long wait_ms = next_connected_wait_ms(monotonic_ms(), next_status_publish,
+                                                  next_ping, last_rx, current_state,
+                                                  last_status_request);
             bool connect_requested = false;
-            poll_connector_commands(sub, pub, &want_connect, &connect_requested);
+            int ready = ws_wait_readable_or_command(&ws, sub, pub, wait_ms,
+                                                    &want_connect, &connect_requested);
+            if (ready < 0) {
+                logf_line("warn", "Digital Factory websocket wait failed state=%d",
+                          current_state);
+                break;
+            }
+            if (!want_connect || g_stop)
+                break;
             if (connect_requested) {
                 pairing_requested = true;
                 create_pair_request();
@@ -2903,19 +2955,9 @@ int main(int argc, char **argv)
                 }
                 next_ping = now + DF_WS_PING_INTERVAL_MS;
             }
-            if (now - last_rx > DF_WS_PING_TIMEOUT_MS) {
+            if (now - last_rx >= DF_WS_PING_TIMEOUT_MS) {
                 logf_line("warn",
                           "Digital Factory websocket receive timeout state=%d",
-                          current_state);
-                break;
-            }
-            long wait_ms = next_connected_wait_ms(now, next_status_publish,
-                                                  next_ping, last_rx,
-                                                  current_state,
-                                                  last_status_request);
-            int ready = ws_wait_readable_or_command(&ws, sub, wait_ms);
-            if (ready < 0) {
-                logf_line("warn", "Digital Factory websocket wait failed state=%d",
                           current_state);
                 break;
             }
