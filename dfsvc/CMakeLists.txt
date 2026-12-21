@@ -120,8 +120,9 @@ if(NOT CMAKE_CROSSCOMPILING)
     set_tests_properties(deneb-df-tls-tests PROPERTIES TIMEOUT 15)
     add_test(NAME deneb-df-ingestion-tests COMMAND deneb-df-ingestion-tests)
     set_tests_properties(deneb-df-ingestion-tests PROPERTIES TIMEOUT 10)
-    target_sources(deneb-df-response-tests PRIVATE ${PROFILE_SOURCES})
+    target_sources(deneb-df-response-tests PRIVATE ${PROFILE_SOURCES} ../common/print/print_job_file.c)
     target_compile_definitions(deneb-df-response-tests PRIVATE
+        DENEB_DF_TRANSFER_FILE="transfer"
         DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles")
     add_test(NAME deneb-df-response-tests COMMAND deneb-df-response-tests)
     set_tests_properties(deneb-df-response-tests PROPERTIES TIMEOUT 10)
