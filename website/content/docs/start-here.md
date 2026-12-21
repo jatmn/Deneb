@@ -11,8 +11,8 @@ sidebar:
 ---
 
 <div class="deneb-callout deneb-callout-danger">
-  <p class="deneb-callout-title">There is no Deneb release to install</p>
-  <p>Deneb is being rebuilt as one complete firmware image, and that image does not exist yet. The earlier two-file install on top of UltiMaker's firmware is retired.</p>
+  <p class="deneb-callout-title">There is no Deneb release to install yet</p>
+  <p>Deneb is being rebuilt as one complete firmware image. A developer test image boots from RAM, but there is no installable release for users yet. The earlier two-file install on top of UltiMaker's firmware is retired.</p>
 </div>
 
 <div class="deneb-hub-grid">

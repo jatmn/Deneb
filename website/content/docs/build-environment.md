@@ -1,7 +1,7 @@
 ---
 title: Building Deneb
 kicker: "04 // Building From Source"
-subtitle: "The developer RAM image includes the printer device tree and drivers for display and touch. The first Deneb application packages are for a read-only status test."
+subtitle: "How developers build the OpenWrt RAM test image, native C components, and Cura plugin on Linux."
 badge: "Early developer build"
 badgeType: warn
 audience: "Developers"
@@ -10,71 +10,31 @@ releaseNotice: false
 ---
 
 <div class="deneb-callout deneb-callout-danger">
-  <p class="deneb-callout-title">There is no installable Deneb image yet</p>
-  <p>Step 1 produces a client-only OpenWrt <code>v25.12.6</code> image for RAM testing. The kernel includes the ILI9341 display driver and FT5422 touch input. The touchscreen status screen and controller monitor start automatically. Printing is unavailable. Do not flash this image to a printer.</p>
+  <p class="deneb-callout-title">Developer RAM builds only—do not flash</p>
+  <p><code>bash image/build.sh</code> builds a client-only OpenWrt <code>v25.12.6</code> RAM test image with display, touch, and read-only status monitoring. Printing is unavailable in the default RAM test, and no installable user release exists yet.</p>
 </div>
 
-## What the image build does now
+## Building the OpenWrt image
 
-- GitHub Actions (`.github/workflows/image.yml`) and developers run the same
-  Linux build script (`bash image/build.sh`) from a clean checkout.
-- Its inputs are public: pinned OpenWrt `v25.12.6` and its `packages` feed
-  in `image/openwrt-pin.sh`, the client-only configuration seed
-  (`image/config.seed`), the printer device tree (`image/dts/`), default
-  rootfs configuration (`image/files/`), and minimal patches
-  (`image/patches/`).
-- The build finishes by checking the root filesystem and package list to fail
-  if Python is present in any form, verifying that SSH is disabled at boot
-  with a non-empty default `root` password and client-only networking, and
-  verifying the raw RAM-boot image and compiled printer device tree. It
-  checks for display and touch drivers in the kernel, panel wiring and
-  initialization, the touch interrupt and axis settings, the fixed backlight
-  output and reset button input, disabled PWM and read-only
-  flash partitions. The image README lists
-  the limits of the static checks.
-- The repository carries only the recipe, never the operating-system source
-  or any UltiMaker application file.
-- There is no Windows build.
+GitHub Actions (`.github/workflows/image.yml`) and local Linux hosts run the same script from a clean checkout: `bash image/build.sh`. There is no Windows build.
 
-Developer instructions for running `image/build.sh` are in
-[image/README.md](https://github.com/jatmn/Deneb/blob/main/image/README.md).
-The Web API, discovery, lighttpd and Digital Factory are installed but stay off at boot. See
-[Installing Deneb](/docs/quick-start/#progress) for progress.
+- **Public inputs only:** pinned OpenWrt `v25.12.6` (`image/openwrt-pin.sh`), client-only `image/config.seed`, printer device tree (`image/dts/`), default rootfs files (`image/files/`), and minimal patches (`image/patches/`). The repository carries the recipe only—never the OS source or UltiMaker application files.
+- **Automated build checks:** every build verifies that Python is absent from the rootfs and package list, SSH is off at boot with a non-empty default `root` password, networking is client-only, and the RAM-boot image and compiled device tree match the panel, touch, backlight, reset button, and read-only flash layout.
+- **Default services:** in the default RAM image, the touchscreen status monitor starts automatically; `deneb-api`, `deneb-mdns`, `lighttpd`, and Digital Factory are installed but stay off at boot.
 
-## Reading the build version
+For prerequisites, build profiles, and static-check limits, see [image/README.md](https://github.com/jatmn/Deneb/blob/main/image/README.md) and [Installing Deneb progress](/docs/quick-start/#progress).
 
-The default build reports `0.0.0-test+` followed by the first 12 digits
-of the commit, even on a tagged commit. For a local version rehearsal,
-`DENEB_RELEASE_VERSION=1.2.3 bash image/build.sh` requires clean image
-sources and the Git tag `v1.2.3` at that commit. The inventory checks
-the tag again and records it in `build.json` as `release_tag`.
+## Build versions and optional flags
 
-All builds remain for developers. A version number alone gives no
-assurance that an image is signed or safe to install. The `recovery`
-hashes in `build.json` identify the [official UltiMaker archive](/docs/quick-start/#official-ultimaker-firmware)
-and its embedded payload. Recovery is unproven and rollback is blocked.
+- **Default test version:** builds report `0.0.0-test+<12-char-commit>`, even on tagged commits.
+- **Local version rehearsal:** `DENEB_RELEASE_VERSION=1.2.3 bash image/build.sh` requires a clean tree and matching Git tag `v1.2.3`, recorded as `release_tag` in `build.json`. All builds remain for developers—a version string alone does not mean an image is signed or safe to install.
+- **Recovery hashes:** `build.json` records the hashes of the [official UltiMaker firmware](/docs/quick-start/#official-ultimaker-firmware) and its embedded payload. Recovery is unproven and rollback remains blocked.
+- **Optional version check:** pass `--release-check` with `--installed-rootfs` or `--installed-layout` to include the manual [Check for update](/docs/network-security/#checking-for-updates) button (`release_check=1` in `build-metadata.txt`). Default and RAM builds keep it off.
 
-To include the optional [manual version check](/docs/network-security/#checking-for-updates),
-add `--release-check` to `bash image/build.sh --installed-rootfs` or
-`bash image/build.sh --installed-layout`. Look for `release_check=1` in
-`build-metadata.txt`. Both profiles are for developers. The default
-build keeps the check off and RAM builds reject the option.
+## Other build targets
 
-## What the repository builds today
+- **Native C components:** the touchscreen (`ui/`), print service (`printsvc/`), Web API (`web/`), and Digital Factory connector (`dfsvc/`) build and run host tests on Linux and cross-compile for the printer.
+- **Cura desktop plugin:** built and released separately—see [Cura plugin build](/docs/cura-technical/#cura-plugin-build).
+- **Retired two-file builder:** the `Deneb_get_started.img` and `.deneb` scripts remain in Git temporarily for developer testing and will be deleted once the one-file image installer works. See [Earlier two-file install](/docs/earlier-install/) and [docs/BUILD_ENVIRONMENT.md](https://github.com/jatmn/Deneb/blob/main/docs/BUILD_ENVIRONMENT.md).
 
-- **The Deneb programs.** The touchscreen, print service, Web UI back end,
-  and network services are C programs. They build and run their tests on a
-  Linux computer, and cross-build for the printer's processor.
-- **The Cura plugin.** It is a desktop plugin, built and published
-  separately. See the [Cura technical guide](/docs/cura-technical/#cura-plugin-build).
-- **The retired two-file install.** The tools that build
-  `Deneb_get_started.img` and the `.deneb` update package are still in the
-  repository. They are kept so developers can load test code onto a printer,
-  and as the starting point for the one-file install of the image. They are
-  deleted once that install works. Their
-  output is not a release and is not supported. See
-  [Earlier two-file install](/docs/earlier-install/).
-
-Developer build notes are in the repository:
-[docs/BUILD_ENVIRONMENT.md](https://github.com/jatmn/Deneb/blob/main/docs/BUILD_ENVIRONMENT.md).
-The source is at [github.com/jatmn/Deneb](https://github.com/jatmn/Deneb).
+Browse the source at [github.com/jatmn/Deneb](https://github.com/jatmn/Deneb).
