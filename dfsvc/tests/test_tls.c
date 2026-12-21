@@ -87,6 +87,7 @@ typedef struct {
     unsigned cycle;
     const char *release_reply;
     const char *release_output;
+    const char *release_trust;
 } test_tls_server_t;
 
 static bool count_upgrade_reads;
@@ -420,7 +421,7 @@ static void assert_session_end(ws_client_t *client, unsigned cycle)
 static void assert_release_command(const test_tls_server_t *server, const char *port)
 {
     release_port = port;
-    release_ca = server->cert_file;
+    release_ca = server->release_trust ? server->release_trust : server->cert_file;
     int channel[2], saved = dup(STDOUT_FILENO);
     assert(saved >= 0 && !pipe(channel));
     assert(dup2(channel[1], STDOUT_FILENO) == STDOUT_FILENO);
@@ -619,6 +620,18 @@ static void test_release(test_tls_server_t *server)
     server->release_reply = "HTTP/1.0 200 OK\r\ncOnTeNt-LeNgTh: 5\r\n\r\nnone\n";
     server->release_output = "none\n\n200";
     assert_connection(server, "localhost", NULL);
+    server->release_reply = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n1.10.0\n";
+    server->release_output = "1.10.0\n\n200";
+    assert_connection(server, "localhost", NULL);
+    // Reject an untrusted peer, then a trusted peer for the wrong hostname.
+    test_tls_server_t refused = *server;
+    refused.expect_success = false;
+    refused.release_output = NULL;
+    refused.release_trust = "local.crt";
+    assert_connection(&refused, "localhost", NULL);
+    refused.cert_file = "local.crt";
+    refused.key_file = "local.key";
+    assert_connection(&refused, "localhost", NULL);
     server->release_reply = "HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 5\r\n\r\n1.2.3";
     server->release_output = NULL;
     assert_connection(server, "localhost", NULL);

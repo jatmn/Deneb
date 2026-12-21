@@ -220,30 +220,12 @@ Also pending, from Phase 6 Part A item 2
   the owner decides, Deneb keeps warn and confirm. Blocking would remove
   Continue Anyway from both pages.
 
-Also pending, left open by the Check for update button:
+Also pending, from Phase 6 Part A item 3 (Check for update).
 
-- **Where "Check for update" looks, and why its answer is believed**
-  (2026-12-14). Phase 6, Part A item 3 decides the button. It is on the
-  touchscreen and in the Web UI, it looks only when pressed, and it never
-  installs anything. Phase 4 item 9 says the stable channel is what the
-  site offers. Neither item names the address the button asks or how the
-  printer trusts the reply. The code built for it asks
-  `https://deneb3d.dev/firmware/stable.txt`, a one-line file on the public
-  site that says `none` today. It trusts the reply because the site's TLS
-  certificate is valid. Decide:
-  - the source: that file on deneb3d.dev, the stable releases of this
-    GitHub repository, or another address;
-  - the trust: HTTPS alone, or a reply signed with the release signing
-    key of Phase 4 item 8, so that whoever serves the file cannot name a
-    release.
-
-  Until both are decided, no image sets the `DENEB_RELEASE_CHECK` build
-  option. The image policy check fails an image that carries the request
-  ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)). The security
-  model lists its route as absent from every image. Ordered results also
-  need a release build. Builds are test builds, `0.0.0-test+COMMIT`, until
-  the release process sets a version (Phase 4 item 8), so the button would
-  show the newest release and say that it cannot compare.
+- **Public release checks.** Public builds still need a decision on
+  enabling the manual check by default and whether to require a separately
+  signed reply. The installed developer option is defined in
+  [Phase 6, Part A](#part-a---parity-with-ultimaker-firmware).
 
 Also pending, left open by the
 [touchscreen install flow](evidence/IMAGE_INSTALL_FLOW_2026-12-14.md):
@@ -1093,6 +1075,14 @@ Three rules hold for the whole phase:
      for a newer Deneb release only when it is pressed, shows what it
      found, and never installs anything. Anything more is on the wishlist
      of Part B.
+
+     The option is off by default. Only
+     [installed developer builds](../image/README.md#installed-service-filesystem)
+     can enable it with `--release-check`. Each press requests
+     `https://deneb3d.dev/firmware/stable.txt` and verifies the hostname
+     and TLS certificate. The one-line reply has no separate signature.
+     It is for display only. A test build can show the stable version
+     but cannot compare it with its own commit.
 
 Dropped on purpose, and not parity gaps:
 

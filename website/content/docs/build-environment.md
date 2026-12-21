@@ -54,6 +54,12 @@ assurance that an image is signed or safe to install. The `recovery`
 hashes in `build.json` identify the [official UltiMaker archive](/docs/quick-start/#official-ultimaker-firmware)
 and its embedded payload. Recovery is unproven and rollback is blocked.
 
+To include the optional [manual version check](/docs/network-security/#checking-for-updates),
+add `--release-check` to `bash image/build.sh --installed-rootfs` or
+`bash image/build.sh --installed-layout`. Look for `release_check=1` in
+`build-metadata.txt`. Both profiles are for developers. The default
+build keeps the check off and RAM builds reject the option.
+
 ## What the repository builds today
 
 - **The Deneb programs.** The touchscreen, print service, Web UI back end,

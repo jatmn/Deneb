@@ -111,6 +111,19 @@ touchscreen before you type a password
 address is opened with plain HTTP, pages move to HTTPS and passwords and
 Web actions are refused.
 
+## Checking for updates
+
+**Check for update** is off by default and unavailable on RAM builds.
+If your installed developer build includes it, pressing the button in
+Settings asks `https://deneb3d.dev/firmware/stable.txt` for the stable
+version. The printer checks the site's certificate and hostname. The
+site can see your network's public IP address. The request sends no
+printer identifier or credentials and needs no Digital Factory pairing.
+
+Deneb never checks automatically. A test build can show a stable version
+but cannot say whether it is newer. The result is informational. No
+firmware is downloaded or installed.
+
 ## Digital Factory
 
 Digital Factory is off after an install. If you pair the printer with an
