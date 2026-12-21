@@ -105,15 +105,19 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         const calls = [];
         let agree = false;
         let now = 100000;
+        let wallOffset = 0;
         let decisionMs = 15000;
         const context = vm.createContext({
-            Date: class extends Date { static now() { return now; } },
+            performance: {now: () => now},
+            Date: class extends Date { static now() { return now + wallOffset; } },
             document: {addEventListener() {}, getElementById: id => fields[id]},
             window: {location: {hash: '#/settings', protocol: 'https:'}, AbortController, setTimeout, clearTimeout},
             localStorage: {getItem: key => key === 'deneb_token' ? token : null},
             confirm(text) {
                 assert.match(text, /Restart the printer/);
                 now += decisionMs;
+                // Step wall time back at expiry and forward just before it.
+                if (agree) wallOffset += decisionMs === 15000 ? -1000 : 1000;
                 return agree;
             },
             async fetch(url, {method, headers, body}) {
