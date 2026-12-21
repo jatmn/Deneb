@@ -1093,6 +1093,8 @@ static lv_obj_t *review_example(bool archive)
              archive ? "Lenses/Macro Lens Cap.ufp" : "Bracket.gcode");
     review = (print_preview_t){ .nozzle = "0.4", .mismatch = true,
                                 .material_mismatch = true, .nozzle_mismatch = true };
+    if (!archive)
+        review.required.print_time_seconds = 6322;
     snprintf(review.loaded, sizeof(review.loaded), "%s", deneb_print_profile_material_choice(0)->guid);
     snprintf(review.required.material_guid, sizeof(review.required.material_guid), "%s",
              deneb_print_profile_material_choice(2)->guid);
