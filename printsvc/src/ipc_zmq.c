@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "config.h"
+#include "command_format.h"
 #include "diagnostics_log.h"
 #include "ipc_zmq.h"
 #ifdef DENEB_PRINTSVC_STATUS_ONLY
@@ -176,8 +177,10 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
         int rc = zmq_poll(items, item_count, timeout);
         if (stop && *stop)
             break;
-        if (item_count > 1 && rc > 0 && (items[1].revents & ZMQ_POLLERR))
+        if (item_count > 1 && rc > 0 && (items[1].revents & ZMQ_POLLERR)) {
             serial_poll_error = 1;
+            deneb_status_invalidate_probe(&svc->status);
+        }
 
         if (rc > 0 && (items[0].revents & ZMQ_POLLIN)) {
             char buf[1024];
@@ -192,6 +195,11 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
                 zmq_send(rep, error, strlen(error), 0);
             } else {
                 buf[n] = '\0';
+                /* An acknowledgement must match all bytes of its frame,
+                 * including any suffix hidden behind an embedded NUL. */
+                static const char ack[] = DENEB_COMMAND_VERB_ACK_FILE_REFUSAL "<";
+                if (!strncmp(buf, ack, sizeof(ack) - 1) && memchr(buf, '\0', (size_t)n))
+                    buf[0] = '\0';
                 deneb_printsvc_ipc_handle_frame(svc, buf, reply, sizeof(reply));
                 zmq_send(rep, reply, strlen(reply), 0);
             }

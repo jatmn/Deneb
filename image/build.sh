@@ -27,7 +27,7 @@
 #
 # Environment:
 #   DENEB_RELEASE_VERSION  MAJOR.MINOR.PATCH for a release build from a clean
-#                      checkout (image/version.sh). Unset or empty: a test
+#                      checkout at vMAJOR.MINOR.PATCH. Unset or empty: a test
 #                      build named 0.0.0-test+COMMIT12.
 
 set -euo pipefail
@@ -52,6 +52,7 @@ ethernet_ram=0
 install_candidate=0
 installed_rootfs=0
 installed_layout=0
+release_check=0
 avr_probe=0
 avr_program=0
 jobs=$(nproc 2>/dev/null || echo 1)
@@ -77,6 +78,7 @@ usage: image/build.sh [OPTIONS]
   --install-candidate  Full interactive preview plus a read-only SquashFS candidate
   --installed-rootfs  Build the installed services as a filesystem archive only
   --installed-layout  Check firmware fit and both signed formats without exporting them
+  --release-check     Enable manual stable version checks in either installed profile
   --interactive-ram  Full build with interactive menus and a read-only Web dashboard
   --ethernet-ram     Separate interactive RAM preview with wired DHCP at boot
   --stock-ram-verifier  Build the Step 2 diagnostic in a fresh work directory
@@ -84,7 +86,7 @@ usage: image/build.sh [OPTIONS]
   --jobs N           Parallel make jobs (default: nproc)
   --clean            Delete any existing --work-dir before fetching
   --verbose          Pass V=s to OpenWrt make
-Set DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH for a release version.
+Set DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH at the matching vMAJOR.MINOR.PATCH tag.
 EOF
     exit 2
 }
@@ -140,6 +142,10 @@ while [ "$#" -gt 0 ]; do
             installed_layout=1
             shift
             ;;
+        --release-check)
+            release_check=1
+            shift
+            ;;
         --interactive-ram)
             interactive_ram=1
             shift
@@ -181,6 +187,10 @@ if (( interactive_ram + install_candidate + ethernet_ram + installed_rootfs + in
     exit 2
 fi
 if (( installed_layout )); then installed_rootfs=1; fi
+if (( release_check && !installed_rootfs )); then
+    echo 'FAIL: --release-check requires --installed-rootfs or --installed-layout' >&2
+    exit 2
+fi
 if (( install_candidate || ethernet_ram )); then
     interactive_ram=1
 fi
@@ -361,6 +371,7 @@ fi
 snapshot=$(mktemp -d)
 trap 'rm -rf -- "$snapshot"' EXIT
 deneb_worktree_dirty=false
+checkout=$repo_root
 source_changes=$(bash "$script_dir/source-tree.sh" status "$repo_root" "$deneb_commit")
 stage_args=()
 if [[ -n $source_changes ]]; then
@@ -368,7 +379,6 @@ if [[ -n $source_changes ]]; then
     deneb_worktree_dirty=true
     deneb_commit="${deneb_commit}-dirty"
 else
-    checkout=$repo_root
     git -C "$checkout" cat-file blob "$deneb_commit:image/source-tree.sh" > "$snapshot/source-tree.sh"
     bash "$snapshot/source-tree.sh" snapshot "$checkout" "$deneb_commit" | tar -xf - -C "$snapshot"
     repo_root="$snapshot/deneb"
@@ -383,6 +393,7 @@ fi
 # One version for every program, the image's version file, signed metadata
 # and the build outputs. Refuse a bad DENEB_RELEASE_VERSION before building.
 deneb_version=$(deneb_version_resolve "${DENEB_RELEASE_VERSION-}" "${deneb_commit%-dirty}" "$deneb_worktree_dirty")
+deneb_release_tag=$(deneb_version_tag "$deneb_version" "$deneb_commit" "$checkout")
 printf '==> Deneb version %s\n' "$deneb_version"
 
 # A restore from --host-cache or --build-cache that was stopped leaves stamp
@@ -543,6 +554,11 @@ if (( installed_rootfs )); then
     sed -i 's/^DENEB_INSTALLED:=OFF$/DENEB_INSTALLED:=ON/' "$work_dir/package/deneb/interactive.mk"
     grep -Fxq 'DENEB_INSTALLED:=ON' "$work_dir/package/deneb/interactive.mk"
     profile_args+=(--installed-rootfs)
+    if (( release_check )); then
+        sed -i 's/^override DENEB_STABLE_CHECK:=OFF$/override DENEB_STABLE_CHECK:=ON/' "$work_dir/package/deneb/interactive.mk"
+        grep -Fxq 'override DENEB_STABLE_CHECK:=ON' "$work_dir/package/deneb/interactive.mk"
+        profile_args+=(--release-check)
+    fi
 elif (( interactive_ram )); then
     touch "$work_dir/.deneb-interactive-ram"
     sed -i 's/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$work_dir/package/deneb/interactive.mk"
@@ -617,6 +633,10 @@ if (( installed_rootfs )); then
     require_config_y CONFIG_TARGET_ROOTFS_TARGZ
     require_config_y CONFIG_PACKAGE_libuci
     require_config_y CONFIG_PACKAGE_uci
+    # Installed UFP jobs stream the model through BusyBox unzip -p.
+    forbid_config_y CONFIG_BUSYBOX_CUSTOM
+    require_config_y CONFIG_BUSYBOX_DEFAULT_UNZIP
+    require_config_y CONFIG_BUSYBOX_DEFAULT_FEATURE_UNZIP_CDF
 else
     require_config_y CONFIG_TARGET_ROOTFS_INITRAMFS
     require_config_y CONFIG_TARGET_INITRAMFS_COMPRESSION_LZMA
@@ -1062,12 +1082,14 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'deneb_commit=%s\n' "$deneb_commit"
     printf 'deneb_worktree_dirty=%s\n' "$deneb_worktree_dirty"
     printf 'deneb_version=%s\n' "$deneb_version"
+    if [[ -n $deneb_release_tag ]]; then printf 'deneb_release_tag=%s\n' "$deneb_release_tag"; fi
     printf 'openwrt_tag=%s\n' "$OPENWRT_TAG"
     printf 'openwrt_commit=%s\n' "$OPENWRT_COMMIT"
     printf 'openwrt_packages_feed_commit=%s\n' "$OPENWRT_PACKAGES_FEED_COMMIT"
     printf 'device=ultimaker_um2-connect\n'
     if (( installed_rootfs )); then
         printf 'installed_rootfs=deneb-installed-rootfs.tar.gz\n'
+        printf 'release_check=%s\n' "$release_check"
         if (( installed_layout )); then
             printf 'installed_layout_bytes=%s\n' "$(stat -c %s -- "${candidates[0]}")"
         fi

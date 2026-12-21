@@ -34,6 +34,8 @@ typedef struct {
 
 int deneb_print_record_save(int dir, const char *name, const deneb_print_record_t *record);
 int deneb_print_record_load(int dir, const char *name, deneb_print_record_t *record);
+/* Identity of the displayed interruption, independent of history retries. */
+void deneb_print_record_review(const deneb_print_record_t *record, char out[65]);
 
 typedef int (*deneb_print_record_history_fn)(void *ctx,
                                              const deneb_print_history_entry_t *entry);

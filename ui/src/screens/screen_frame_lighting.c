@@ -157,10 +157,8 @@ static void brightness_slider_release_cb(lv_event_t *e)
         change_light(saved_light.enabled, saved_light.enabled);
 }
 
-static lv_obj_t *frame_create(void)
+static lv_obj_t *frame_layout(void)
 {
-    load_saved_light_state();
-
     frame_screen = ui_create_screen(10, 10, false);
     lv_obj_set_flex_flow(frame_screen, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(frame_screen, LV_FLEX_ALIGN_SPACE_BETWEEN,
@@ -213,6 +211,12 @@ static lv_obj_t *frame_create(void)
     return frame_screen;
 }
 
+static lv_obj_t *frame_create(void)
+{
+    load_saved_light_state();
+    return frame_layout();
+}
+
 static void frame_destroy(void)
 {
     frame_screen = NULL;
@@ -259,6 +263,18 @@ void frame_lighting_schedule_saved_apply(void)
     startup_apply_attempts = 0;
     startup_apply_timer = lv_timer_create(startup_apply_timer_cb, 1000, NULL);
 }
+
+#ifdef BACKEND_COMM_STUB
+static lv_obj_t *frame_example(void)
+{
+    deneb_frame_light_state_init(&saved_light);
+    return frame_layout();
+}
+
+const screen_ops_t screen_frame_example = {
+    .name = "settings.frame_lighting", .create = frame_example, .destroy = frame_destroy, .show_back = true
+};
+#endif
 
 const screen_ops_t screen_frame_lighting = {
     .name = "settings.frame_lighting",
