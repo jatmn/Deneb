@@ -14,6 +14,21 @@ TMP_DIR="${TMPDIR:-/tmp}/deneb-printsvc-cli-selftest.$$"
 JOB_PATH="local-job.gcode"
 OUT="out.txt"
 
+# Resolve the binary before the cd below, including relative PATH entries.
+case "$PRINTSVC" in
+    */*) ;;
+    *)
+        if ! PRINTSVC_FOUND="$(command -v "$PRINTSVC")"; then
+            echo "FAIL: $PRINTSVC not found" >&2
+            exit 1
+        fi
+        # dash and BusyBox print a bare name for an empty PATH entry.
+        case "$PRINTSVC_FOUND" in
+            */*) PRINTSVC="$PRINTSVC_FOUND" ;;
+            *) [ ! -f "$PRINTSVC_FOUND" ] || PRINTSVC="./$PRINTSVC_FOUND" ;;
+        esac
+        ;;
+esac
 case "$PRINTSVC" in
     /*) ;;
     */*) PRINTSVC="$PWD/$PRINTSVC" ;;
