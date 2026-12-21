@@ -3,9 +3,13 @@
 #include "command_format.h"
 #include "ipc_zmq.h"
 #include "job_control.h"
+#include "job_lifecycle.h"
+#include "plate.h"
+#include <inttypes.h>
 #include "pending_job.h"
 #include "print_job_review.h"
 #include "print_state_rules.h"
+#include "status_state.h"
 
 #include <assert.h>
 #include <errno.h>
@@ -239,6 +243,8 @@ static int dispatch_upload(const deneb_pending_job_t *upload, deneb_start_attemp
     assert(!strcmp(svc.upload.uuid, upload->uuid) && !strcmp(svc.upload.path, upload->path));
     if (svc.job_check)
         assert(strstr(reply, "checking job file"));
+    else if (rc < 0)
+        assert(svc.status.error.detail[0] && strstr(reply, svc.status.error.detail));
     return rc;
 }
 
@@ -287,7 +293,9 @@ static void check_queued_upload(void)
     upload.tracker = 42;
     check_upload_fields(&upload);
     deneb_start_attempt_t attempt;
-    long_fixture("G11\n");
+    /* A Connect quick stop split across reads must reject the entire
+     * job, even after the submitter received its checking reply. */
+    long_fixture("M401\n");
 
     /* No status subscriber. Reject once before and once after the uploader
      * releases the dispatch lock. Reuse the same tracker to check claim reset. */
@@ -306,7 +314,16 @@ static void check_queued_upload(void)
         assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
         struct stat st;
         assert(!stat(DENEB_PENDING_JOB_PATH ".lock", &st) && !st.st_size);
-        assert(!strcmp(svc.status.error.detail, "unsupported G-code G11 on line 3"));
+        assert(!strcmp(svc.status.error.detail, "unsupported G-code M401 on line 3"));
+        assert(!svc.heater_wait.active && !svc.job_prepare_stage);
+        assert(!svc.status.bed_t_set && !svc.status.head_t_set);
+        char frame[1536], retained[128] = "";
+        deneb_backend_status_state_t state;
+        deneb_status_state_init(&state);
+        assert(deneb_status_serialize_frame(&svc.status, frame, sizeof(frame)) > 0);
+        assert(!deneb_status_state_apply_json(&state, NULL, frame + 6, retained,
+                                             sizeof(retained), NULL, 42));
+        assert(!strcmp(state.error_detail, svc.status.error.detail) && !state.job_warning[0]);
     }
 
     /* Continue rewrites the conflict record after the RPC. The same
@@ -354,7 +371,7 @@ static void check_queued_upload(void)
     /* A small job can be refused before the reply. Releasing the
      * Continue claim does not erase the identity needed for cleanup. */
     FILE *small = fopen(upload.path, "w");
-    assert(small && fputs("G11\n", small) >= 0 && !fclose(small));
+    assert(small && fputs("M290 Z0.1\n", small) >= 0 && !fclose(small));
     assert(!deneb_pending_job_write_default(&upload));
     fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
     assert(fd >= 0 && !deneb_pending_job_file_claim(fd, &start));
@@ -365,7 +382,8 @@ static void check_queued_upload(void)
     assert(!close(fd));
     deneb_print_service_poll_job(&svc);
     assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
-    assert(!strcmp(svc.status.error.detail, "unsupported G-code G11 on line 1"));
+    assert(!strcmp(svc.status.error.detail, "unsupported G-code M290 on line 1"));
+    assert(!svc.heater_wait.active && !svc.job_prepare_stage && !svc.flow.sent_count);
     upload.print_core_change_required = 0;
 
     /* An immediate upload rolls back under the original dispatch lock.
@@ -521,6 +539,96 @@ static void check_thumbnails(void)
     deneb_print_service_init(&svc);
 }
 
+static void check_plate(void)
+{
+    const char *job = "JOB<{\"file\":\"sample.gcode\","
+                      "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
+    char reply[256], clear[64], payload[1536], retained[128] = "";
+    deneb_backend_status_state_t state;
+    deneb_status_state_init(&state);
+    assert(!deneb_plate_restore(&svc, "settings"));
+    assert(!mkdir("settings", 0700));
+    assert(!deneb_plate_claim(&svc));
+    assert(!mkdir("settings/plate-occupied", 0700));
+    assert(!deneb_plate_restore(&svc, "settings"));
+    assert(!rmdir("settings/plate-occupied"));
+    assert(!deneb_plate_claim(&svc));
+    assert(!deneb_plate_clear(&svc, 1));
+    assert(deneb_plate_restore(&svc, "settings") && !svc.status.plate_id);
+    long_fixture("G11\n");
+    refuse(job);
+    assert(!svc.status.plate_id && access("settings/plate-occupied", F_OK));
+    /* A valid file with no writable settings must not reach preparation. */
+    assert(!rmdir("settings"));
+    fixture(1);
+    refuse(job);
+    assert(svc.status.error.code == DENEB_ERROR_STORAGE && !svc.flow.sent_count);
+    assert(!mkdir("settings", 0700));
+    long_fixture("M105\n");
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+    assert(svc.job_check && !svc.status.plate_id && !finish_check());
+    uint64_t token = svc.status.plate_id;
+    assert(token && !access("settings/plate-occupied", F_OK));
+    snprintf(clear, sizeof(clear), "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", token);
+    assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+    assert(!strstr(payload, "plateId") && !strstr(payload, "plateJobUuid"));
+    deneb_status_t completed = svc.status;
+    deneb_job_lifecycle_complete(&completed);
+    assert(!completed.uuid[0] && !strcmp(completed.plate_job_uuid, svc.status.uuid));
+    assert(deneb_status_serialize_payload(&completed, payload, sizeof(payload)) > 0);
+    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                          sizeof(retained), NULL, 40));
+    assert(state.plate_id == token && !strcmp(state.plate_job_uuid, svc.status.uuid));
+    assert(!state.uuid[0]);
+    assert(deneb_printsvc_ipc_handle_frame(&svc, clear, reply, sizeof(reply)) < 0);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)));
+    assert(!svc.job_active && svc.status.plate_id == token);
+    assert(!svc.status.uuid[0] && !strcmp(svc.status.plate_job_uuid, state.plate_job_uuid));
+    refuse(job);
+    /* Simulate a separate service that has lost all in-memory state. */
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+    assert(deneb_plate_restore(&svc, "settings"));
+    assert(svc.status.plate_id && svc.status.plate_id != token);
+    refuse(clear);
+    refuse("PLATE_CLEAR<{}");
+    refuse("PLATE_CLEAR<{\"id\":\"18446744073709551616\"}");
+    refuse("PLATE_CLEAR<{\"id\":\"01\"}");
+    refuse(job);
+    assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                          sizeof(retained), NULL, 42));
+    assert(state.plate_id == svc.status.plate_id && state.plate_id);
+    assert(!state.plate_job_uuid[0]);
+    snprintf(clear, sizeof(clear), "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", state.plate_id);
+    svc.status.fault = true;
+    refuse(clear);
+    svc.status.fault = false;
+    svc.status.bed_t_set = 60;
+    refuse(clear);
+    svc.status.bed_t_set = 0;
+    svc.finish_cleanup_pending = 1;
+    refuse(clear);
+    svc.finish_cleanup_pending = 0;
+    svc.status.state = DENEB_PRINT_STATE_COMPLETE;
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, clear, reply, sizeof(reply)));
+    assert(!svc.status.plate_id && access("settings/plate-occupied", F_OK));
+    assert(!svc.flow.sent_count);
+    assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                          sizeof(retained), NULL, 43));
+    assert(!state.plate_id);
+    fixture(1);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
+    assert(!finish_check() && svc.status.plate_id);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)));
+    refuse(clear);
+    deneb_print_service_close(&svc);
+    assert(!unlink("settings/plate-occupied") && !rmdir("settings"));
+    assert(!unlink("sample.gcode"));
+    deneb_print_service_init(&svc);
+}
+
 static void check_admission(void)
 {
     const char *job = "JOB<{\"file\":\"sample.gcode\",\"uuid\":\"check\","
@@ -541,6 +649,13 @@ static void check_admission(void)
         /* Admission refuses "G 1" too: a blank after the letter is the fault. */
         {"G 11", "unsupported or malformed G-code on line 3"},
         {"M302 S0", "unsupported G-code M302 on line 3"},
+        {"N7m00290Z0.1*9", "unsupported G-code M290 on line 3"},
+        {"M401", "unsupported G-code M401 on line 3"},
+        {"m0405S1", "unsupported G-code M405 on line 3"},
+        {"M406 ; comment", "unsupported G-code M406 on line 3"},
+        {"N42 M407 S0", "unsupported G-code M407 on line 3"},
+        {"M401 G1", "unsupported or malformed G-code on line 3"},
+        {"M4011e-1", "unsupported or malformed G-code on line 3"},
         {" G280 S777 ;test", "unsupported or malformed G-code on line 3"}
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
@@ -579,6 +694,7 @@ static void check_admission(void)
     assert(!strcmp(line, "G1 X1") && svc.job_stream.line_number == 2);
     assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
     assert(!strcmp(line, "G1 X2") && svc.job_stream.line_number == 3);
+    assert(!svc.status.job_warning[0]);
     assert(!deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)));
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
@@ -675,9 +791,29 @@ static void check_admission(void)
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
 
-    long_fixture("G100\r\n  M117 G11\n;G10\nG280\n");
+    long_fixture("G100 ;private comment\r\n  M117 G11 M401\n;G10 M290\nG280\nM73 P5\n");
     assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
     assert(!finish_check());
+    char status_frame[1536];
+    svc.status.frame_light_pct = 90;
+    assert(deneb_status_serialize_frame(&svc.status, status_frame, sizeof(status_frame)) > 0);
+    assert(!strstr(status_frame, "private comment"));
+    deneb_backend_status_state_t state;
+    deneb_status_state_init(&state);
+    char retained[128] = "";
+    assert(!deneb_status_state_apply_json(&state, NULL, status_frame + 6, retained,
+                                         sizeof(retained), NULL, 42));
+    assert(!strcmp(state.job_warning, "G100 on line 3: outside the reviewed command set; "
+                                      "2 lines outside the reviewed command set"));
+    assert(!state.has_error && state.frame_light_pct == 90);
+    /* A smaller receiver still gets a complete status. Absent advice
+     * clears the previous snapshot, including on mixed-version systems. */
+    size_t tight = strlen(status_frame);
+    int n = deneb_status_serialize_frame(&svc.status, status_frame, tight);
+    assert(n > 0 && status_frame[n - 1] == '}' && !strstr(status_frame, "jobWarning"));
+    assert(!deneb_status_state_apply_json(&state, NULL, status_frame + 6, retained,
+                                         sizeof(retained), NULL, 43));
+    assert(!state.job_warning[0] && state.frame_light_pct == 90);
     assert(deneb_print_service_poll_job(&svc) >= 0);
     assert(svc.job_active && svc.flow.sent_count && svc.job_stream.line_number == 0);
     assert(svc.heater_wait.active && svc.status.bed_t_set == 40 && svc.status.head_t_set == 175);
@@ -706,6 +842,7 @@ static void check_admission(void)
     char payload[4096];
     assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
     assert(strstr(payload, "\"denebErrorDetail\":\"print job lost write protection\""));
+    assert(!strstr(payload, "jobWarning"));
     assert(!close(wire[0]));
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
@@ -772,15 +909,75 @@ static void check_snapshot(void)
     lease_error = 0;
 }
 
+#ifdef DENEB_IMAGE_STORAGE
+static bool card_current = true;
+int __wrap_deneb_sd_acquire(deneb_sd_lease_t *lease);
+int __wrap_deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+{
+    return __wrap_deneb_sd_acquire(lease);
+}
+bool __wrap_deneb_sd_lease_current(const deneb_sd_lease_t *lease)
+{
+    return card_current && lease->volume >= 0;
+}
+
+static void check_saved_job(void)
+{
+    char name[128], path[256], published[256];
+    assert(snprintf(name, sizeof(name), "Macro Lens %0110d.gcode", 1) == 127);
+    snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_NAME "/%s", name);
+    assert(!deneb_print_job_file_spool_path(name, published, sizeof(published)));
+    assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700));
+    fixture(1);
+    assert(!rename("sample.gcode", path));
+    int fd = open(path, O_RDONLY);
+    char frame[512], token[65], reply[256], line[64];
+    deneb_print_job_file_metadata_t meta;
+    assert(fd >= 0 && !deneb_print_job_review(fd, &meta, token) && !close(fd));
+    assert(deneb_command_format_reviewed_job(published, token, frame, sizeof(frame)) > 0);
+    assert(!rename(DENEB_PRINT_JOB_SPOOL_NAME, "moved"));
+    assert(!symlink("moved", DENEB_PRINT_JOB_SPOOL_NAME));
+    refuse(frame);
+    assert(!unlink(DENEB_PRINT_JOB_SPOOL_NAME));
+    assert(!rename("moved", DENEB_PRINT_JOB_SPOOL_NAME));
+    card_current = false;
+    refuse(frame);
+    card_current = true;
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(!finish_check() && svc.job_active && !strcmp(svc.status.source, "SD"));
+    assert(!strcmp(svc.status.file, name) && !strcmp(svc.job_stream.path, published));
+    char packet[4096], retained[128] = "";
+    deneb_backend_status_state_t panel = {0};
+    assert(deneb_status_serialize_payload(&svc.status, packet, sizeof(packet)) > 0);
+    assert(!deneb_status_state_apply_json(&panel, NULL, packet, retained, sizeof(retained), NULL, 1));
+    assert(!strcmp(panel.filename, name) && !strcmp(retained, name));
+    deneb_status_filename_context_t ctx = deneb_status_state_filename_context(&panel);
+    char display[128];
+    deneb_status_payload_resolve_filename_value(panel.filename, 1, &ctx, &ctx,
+        retained, sizeof(retained), display, sizeof(display));
+    assert(!strcmp(display, name));
+    assert(deneb_status_state_has_print_name(&panel, display));
+    assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
+    assert(!strcmp(line, "M105"));
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+    assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
+}
+#endif
+
 int main(void)
 {
     char directory[] = "/tmp/deneb-reviewed-job-XXXXXX";
     assert(mkdtemp(directory) && !chdir(directory));
     deneb_print_service_init(&svc);
+    check_plate();
     check_queued_upload();
     check_thumbnails();
     check_admission();
     check_snapshot();
+#ifdef DENEB_IMAGE_STORAGE
+    check_saved_job();
+#endif
     fixture(1);
     int fd = open("sample.gcode", O_RDONLY);
     assert(fd >= 0 && !fstat(fd, &original));
@@ -814,7 +1011,9 @@ int main(void)
     refuse(frame);
     assert(!change_review && strstr(svc.status.error.detail, "reviewed print file changed"));
     assert(!svc.flow.sent_count && !svc.heater_wait.active);
+    strcpy(svc.status.job_warning, "previous job");
     assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(svc.job_check && !svc.status.job_warning[0]);
     assert(!finish_check() && svc.job_active);
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
@@ -827,6 +1026,7 @@ int main(void)
     assert(!finish_check());
     assert(svc.job_active && svc.status.time_total == 42);
     assert(!strcmp(svc.status.source, "USB"));
+    assert(strstr(svc.status.job_warning, "M105 on line 2:"));
     assert(!unlink("sample.gcode") && !close(fd));
     assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
     assert(!strcmp(line, "M105"));

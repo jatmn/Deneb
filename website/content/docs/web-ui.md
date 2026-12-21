@@ -9,6 +9,11 @@ artifact: "https://PRINTER_IP/"
 weight: 50
 ---
 
+To skip the navigation links, press **Tab** when the dashboard opens.
+When **Skip to content** appears, press **Enter** to move focus to the
+current page. If the dashboard has hidden that page, focus moves to the
+connection help link instead.
+
 The standard RAM test leaves the Web service off. In the separate
 interactive RAM preview, **Settings → Access and storage** can switch
 on a read-only HTTPS dashboard. The tested preview disabled Ethernet,
@@ -21,15 +26,39 @@ signing in. It starts off again after reboot. There are no uploads,
 Cura routes, pairing or printer controls in that preview.
 
 **Connection recovery has passed computer tests and still needs testing
-on the printer.** After five seconds of silence, the dashboard requests
-the current status once and schedules a live connection retry for three
-seconds later. If the status request fails or takes longer than 2.5
-seconds, the dashboard hides stale readings and shows connection help.
-Background tabs can delay these checks. Check the touchscreen if you
-need to confirm what the printer is doing.
+on the printer.** If the live connection fails or stays silent for five
+seconds, the dashboard clears the readings, requests status once and
+retries the live connection three seconds later. When you hide the tab,
+the dashboard releases its live connection. When you return, it waits
+for fresh readings before enabling heating, motion, Pause or Resume.
+Hiding the tab does not pause or cancel a print.
+
+If the Web service reports **Offline**, you can still read saved history
+in **Jobs**. Heating, motion, Pause and Resume are disabled until fresh
+status permits them. You can still request Cancel or Cooldown in
+**Control**. Check the touchscreen to confirm what the printer is doing.
+If the Web service itself fails to return status within 2.5 seconds, the
+dashboard hides Status, Jobs and Control and shows connection help.
+
+After you confirm **Cancel Print** on **Status** or **Control**, a notice
+stays visible even if those pages become unavailable. An accepted request
+does not prove that motion has stopped. Check the printer. If the queue
+was not cleared, check **Jobs** and do not retry. If the request fails or
+no reply arrives within ten seconds, the notice says **Cancel unconfirmed**.
+Check the printer immediately. **Dismiss** only hides this notice.
+
+When the printer reports an error, **Status** shows the fault code and
+details it received, with guidance for that type of fault. The report
+disappears if live readings stop. Check the printer before using it again.
 
 The following controls belong to the full interactive development build.
 They have computer tests and still need verification on the printer.
+
+During a print, **Status** can show a **G-code warning** below the progress
+bar. It names the first command outside the reviewed set, its line, the
+reason and how many lines were flagged. The job has already been accepted.
+Check the [slicer settings](/docs/slicer-compatibility/) before printing
+the file again. A full status message can leave out the warning.
 
 **Use a trusted network.** In Open Access anyone on the network can
 change Wi-Fi, interrupt connectivity or request a print. A password
@@ -38,12 +67,19 @@ The LAN request badge on the touchscreen reports recent attempts,
 including refusals. It does not identify a user.
 
 - **Settings** offers client Wi-Fi setup over Ethernet and a diagnostic
-  summary. A **Check for update** button, which looks for a newer Deneb
-  release only when you press it and never installs, has computer tests
-  but is not in any image yet. Where it looks is still to be decided.
+  summary. **Check for update** is off by default. Installed developer
+  builds can include it with `--release-check`. Each press asks
+  `https://deneb3d.dev/firmware/stable.txt` for the stable version.
+  The printer verifies the TLS certificate and hostname. The answer
+  is for display only. It never downloads or installs firmware.
+  **Touch sounds** controls the printer's feedback tones for taps, swipes
+  and slider changes. The switch starts off after installation or factory
+  reset. It shares the touchscreen setting and survives a restart. Reopen
+  Settings to see a change made on the printer.
 - **Jobs** shows transfer progress, in MiB sent, and what the upload is
-  doing. You can cancel while the browser is sending. The printer then
-  deletes the partial file. A file that arrived just before you cancelled
+  doing. You can cancel while the browser is sending. The printer releases
+  the partial file if you cancel or the API stops during transfer.
+  A file that arrived just before you cancelled
   can still start, so check Jobs before trying again. Once the whole file
   is sent, the printer checks it and the upload can no longer be
   cancelled. Check job status before trying again after an interruption.
@@ -72,6 +108,19 @@ including refusals. It does not identify a user.
   If deletion is unconfirmed, use **Show files** again before retrying.
   The card must be accepted, writable and have some free space.
   With Open Access, anyone on the trusted LAN can list, print and delete uploads.
+  On printers with **Browse USB**, open a folder on the printer's USB drive,
+  choose **Save to microSD** and confirm the filename. This saves a copy
+  without starting a print. It leaves the USB drive unchanged. For UFP
+  archives, the copy contains the extracted G-code. Deneb will refuse to
+  replace a file of the same name. Choose **Show files** to check the
+  copy, including after a lost reply. With Open Access, anyone on the
+  trusted LAN can see these folders and print filenames and save copies.
+  If a job is waiting for a different material or nozzle, **Pending Jobs**
+  compares the printer settings with the file. Check the actual filament,
+  nozzle and build plate before choosing **Continue anyway**. It can start
+  the job immediately. **Cancel Print** removes the waiting job. Both
+  choices require confirmation. If the reply is missing or someone else
+  changed the queue, check the printer and choose **Refresh Jobs**.
   To see saved history, finish Web setup and open Jobs over HTTPS.
   Sign in with the printer password unless you chose Open Access.
   Anyone on the trusted network can read history in Open Access.
@@ -99,13 +148,39 @@ including refusals. It does not identify a user.
   when the microSD card was unavailable or refused the write. The
   [evidence record](https://github.com/jatmn/Deneb/blob/main/docs/evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md#limits)
   lists every case.
-  The touchscreen shows a notice for it; the API reports
-  it at `/api/v1/deneb/notices` and dismisses it there. The browser page
-  does not show that notice yet.
+  After setup, **Jobs** shows the interrupted print and any firmware
+  update notice. **Last saved** marks the last progress save. The print
+  may have continued after that time. If Jobs cannot read the interrupted
+  print record, the warning is read-only. Check the microSD card and
+  choose **Refresh Jobs** to load the record, or dismiss the warning
+  on the touchscreen.
+  **Dismiss notice** asks you to confirm. It only clears the message.
+  It never resumes the print, heats the printer or moves it. If the
+  notice changes or confirmation fails, check the printer and refresh
+  Jobs. Deneb never retries a dismissal for you.
 - **Control** offers a single 1 mm feed or retraction when the bed
   target is off and nozzle feedback matches its hot target. Confirm
   within five seconds. The control never starts heating. If the result
   is uncertain, check the printer before another request.
+- In **Control → Frame light**, use the **Temporary brightness** slider
+  to pick a level from 0 to 100%, then choose **Set**. Moving the slider
+  alone sends nothing. **Off** requests 0% immediately. Neither action
+  changes the saved startup brightness.
+  **Last target** shows the last brightness sent to the controller.
+  A dash means the value is unavailable. If you see **Unconfirmed**,
+  check the light on the printer before trying again. Older versions
+  that lack light status hide this card.
+- **Control** also shows each heater’s live reading and its active target.
+  Use the slider or enter a whole number in °C, then choose **Set**.
+  The response confirms only that the printer accepted the request.
+  **Cooldown** requests zero for both heaters and reports each reply
+  separately. If either reply is unconfirmed, check the touchscreen.
+  While **Pause** or **Resume** waits for a reply, **Cancel Print**
+  stays available. If the printer refuses the request or no reply arrives
+  within ten seconds, Control shows an unconfirmed message and continues
+  to display live status. Check the printer before trying again. If the
+  nozzle target was off when you paused, the printer cannot resume.
+  Use **Cancel Print** to end that job.
 
 In **Settings**, use **Read diagnostics** for a snapshot of nozzle, bed
 and build volume temperatures, Air Manager presence and controller
@@ -156,7 +231,7 @@ saves a separate sample as JSON.
   <div class="deneb-compare-card is-accent">
     <span class="deneb-compare-kicker">Browser UI &amp; UM API v1</span>
     <h3>Password or Open Access</h3>
-    <p>First-visit setup lets you lock Web UI and UM API v1 write actions behind a local password, or keep Open Access on a private LAN.</p>
+    <p>Choose a password or Open Access before using printer controls or uploading prints. The REST API still lets you check status and cancel a print before setup.</p>
   </div>
   <div class="deneb-compare-card is-warn">
     <span class="deneb-compare-kicker">Cura Cluster API</span>
@@ -179,6 +254,17 @@ the same browser and printer address. The browser keeps the request key
 after a lost response so the printer can report an earlier acceptance.
 Clearing site data or switching browsers can start a second print.
 
+On the installed image, **Settings → Restart printer** works over HTTPS
+after Web setup. In Open Access, anyone on the network can request it.
+Finish all work and uploads, clear the queue and wait for the nozzle and
+bed to cool below 50 °C with heating off. Confirm within 15 seconds.
+The printer checks again before it accepts. A restart closes all connections.
+Wait for the printer to start, then reload the page.
+
+If the result is unclear, check the printer screen instead of trying again.
+After Deneb hands off the request, it blocks new work until the next boot,
+even if the restart fails. This feature has computer tests only.
+
 In the installed image, the microSD card on the Settings page warns in red
 that reformatting erases the whole card: print files, print history, the
 material catalog, logs and any other files on it. **Reformat microSD**
@@ -186,9 +272,41 @@ asks the printer for a one-time confirmation, shows the warning again and
 formats only after you accept. It works only over HTTPS, after Web setup,
 and with your password when one is set. In Open Access, anyone on your
 network can request it. The printer refuses during a print, a pause, an
-error or a pending Stop, and while an upload is using the card. No Deneb
-build can format a card yet, so the page says that formatting is not
-available in this build. This page has computer tests only.
+error or a pending Stop, and while an upload is using the card. Standard
+images report that formatting is unavailable. In experimental builds
+with the formatter, reformatting prepares separate volumes for logs and
+prints. It is not a secure erase. If the connection drops during
+formatting, check the printer before trying again. Tests used a virtual
+card only.
+
+## Check firmware on a USB drive
+
+After setup, open **Settings → USB firmware check** over HTTPS on an
+installed image with the USB scanner. The card shows the running Deneb
+build and platform. Place the files at the top level of a FAT USB drive
+with at most 128 entries, plug it into the printer and choose **Scan USB**.
+The printer reads the drive once. It never downloads or installs firmware
+from this screen. If a scan is incomplete, check the drive and its file
+count before scanning again. Scan again after changing drives.
+
+The results count files by content. Deneb flags invalid signatures,
+incompatible layouts, unsigned OpenWrt files and old packages. A valid
+signature alone cannot establish that the version and controller match.
+With version review, the printer groups signed Deneb files into newer,
+same and older releases. Test builds and unreadable installed versions
+appear separately because the printer cannot compare them.
+
+**Back up settings before considering a rollback.** An older release may
+lack fixes and may require erasing settings. A matching version is a
+reinstall candidate. Neither result authorizes installation. Always check
+the printer screen for the final decision.
+
+The red UltiMaker 1.5.3 warning covers both the download archive and the
+firmware image inside it. **Restoring stock firmware would remove Deneb
+and erase its settings and passwords.** Installation is disabled on test
+images. Review the drive on the [touchscreen](/docs/touchscreen/) under
+**Maintenance → Update Firmware → Scan USB**. **Printer notices** opens
+Jobs to check for any recorded update. This workflow has computer tests only.
 
 ## The first browser warning
 
@@ -251,6 +369,10 @@ unavailable. Ignore both temperatures when `connected` is false.
 The individual bed and hotend endpoints keep Cura's numeric format and
 omit these flags. Use the full printer response to check availability.
 
+Both interfaces can report `controller_identity` as `partial` even when
+`pcb_id_valid` is true. A controller can report its board number and
+firmware build without a machine name. In that case `machine_type` is empty.
+
 In Settings, choose English, Dutch,
 German, French or Simplified Chinese. The browser remembers your choice
 independently of the touchscreen. If the password setting cannot be read,
@@ -261,6 +383,36 @@ labels (`web.*` and `status.heating`). Clients that used the extra touchscreen
 labels should bundle the corresponding
 [touchscreen catalog](https://github.com/jatmn/Deneb/tree/main/ui/locales)
 before updating.
+
+### Frame light API
+
+After Web setup, integrations can set the white frame light over HTTPS
+in the full interactive development build. Sign in if a password is set.
+Brightness changes are temporary. The saved startup level stays the same.
+
+Include `X-Deneb-Request: 1` on both PUT requests, even in Open Access.
+Without this header the printer returns HTTP 403. Send the body as
+`Content-Type: application/json`.
+
+- `PUT /api/v1/printer/led` takes a JSON object such as `{"brightness":50}`.
+  If you include `hue` or `saturation`, each must be zero.
+- `PUT /api/v1/printer/led/brightness` takes a number such as `50`.
+
+Both routes accept 0 to 100 percent and round to the nearest whole
+percent. Zero turns the light off. The printer refuses changes while
+the controller is offline or reporting a fault.
+
+HTTP 204 means the printer accepted the request. If the reply is lost
+or HTTP 503 returns `{"outcome":"unknown"}`, check the light on the
+printer before sending another request. Do not retry automatically.
+
+`GET` on the same routes returns the light settings object or the
+brightness number, respectively. The percentage is the last level sent
+to the controller. The printer does not measure the light output.
+Both reads return HTTP 503 if the target is unknown or the controller
+is offline. In `GET /api/v1/printer` and the live status stream,
+`frame_light_pct` is `-1` for an unknown target. Ignore any cached
+percentage when `connected` is false.
 
 ## What it can do today
 
@@ -294,6 +446,15 @@ microSD card and the selection on the printer.
   <p class="deneb-callout-title">MVP status</p>
   <p>The Web UI is still an MVP. Connection cleanup, storage UX, security hardening, and failure recovery remain open on the <a href="https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md" target="_blank" rel="noopener noreferrer">project status board</a>.</p>
 </div>
+
+## Check the saved print settings
+
+On an installed build, `GET /api/v1/deneb/admin/profile` uses the same
+HTTPS access rules as Settings. It reads the nozzle size in millimeters
+and the material brand, type and color selected on the printer. These
+settings cannot detect which nozzle or spool is actually fitted. If the
+selected profile is unavailable, check the microSD card and the selection
+on the touchscreen before printing.
 
 ## Related
 
