@@ -260,6 +260,8 @@
   "settings.frame_lighting": "框架照明",
   "settings.touch_sound": "点击会响",
   "touch_sound.hint": "点击或移动控制项，会响一下。",
+  "settings.startup_sound": "开机会响",
+  "startup_sound.hint": "开启点击会响后，开机会响一下。",
   "settings.job_warnings": "未确认的 G-code",
   "job_warnings.hint": "用于有未确认代码的新文件。正在检查或打印的文件用原设置。",
   "job_warnings.warn": "显示并继续",

@@ -283,9 +283,16 @@ or **off** for brief tones on taps, swipes and slider moves. The check mark
 shows the setting read back from storage. If a save is unconfirmed, tap
 **Refresh** to check the saved setting.
 
-Touch sounds are off after a fresh installation or factory reset. Your
-choice survives a restart. The settings backup for an in-place Deneb
-update also keeps your choice. A computer test restored both **on** and
+For a short four-note melody when the printer starts, enable **Touch sounds**
+and set **Settings → Startup melody** to [on](/images/screens/startup-melody-on.png).
+Choose [off](/images/screens/startup-melody-off.png) to keep just the touch
+feedback. The melody plays once if the panel receives an idle report on
+the normal startup screen within five seconds. It stays silent during
+setup and when the touchscreen app restarts.
+
+Both sound settings are off after a fresh installation or factory reset.
+They survive a restart. The settings backup for an in-place Deneb
+update also keeps your choices. A computer test restored both **on** and
 **off**. An update on the printer still needs testing.
 
 On installed builds with the matching print service, open
@@ -794,9 +801,9 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/settings-sound.png" data-title="More settings" data-caption="Scroll down in Settings to reach Touch sounds, G-code warnings and About Deneb.">
+  <a class="deneb-zoom" href="/images/screens/settings-sound.png" data-title="More settings" data-caption="Scroll down in Settings to find Touch sounds, Startup melody and G-code warnings.">
     <div class="deneb-bezel">
-      <img src="/images/screens/settings-sound.png" width="320" height="240" alt="Lower Settings menu with Frame Lighting, Touch sounds, G-code warnings, Factory Reset and About Deneb" loading="lazy">
+      <img src="/images/screens/settings-sound.png" width="320" height="240" alt="Lower Settings menu with Touch sounds, Startup melody, G-code warnings, Factory Reset and About Deneb" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -804,7 +811,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>More settings</h3>
-    <p>Scroll down in Settings to reach Touch sounds, G-code warnings and About Deneb.</p>
+    <p>Scroll down in Settings to find Touch sounds, Startup melody and G-code warnings.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

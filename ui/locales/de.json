@@ -225,6 +225,8 @@
   "settings.frame_lighting": "Rahmenbeleuchtung",
   "settings.touch_sound": "Berührungstöne",
   "touch_sound.hint": "Kurze Töne beim Tippen, Wischen und Verschieben von Reglern.",
+  "settings.startup_sound": "Startmelodie",
+  "startup_sound.hint": "Kurze Melodie beim Start, wenn Berührungstöne aktiv sind.",
   "settings.job_warnings": "G-Code-Warnungen",
   "job_warnings.hint": "Für neue Aufträge mit ungeprüftem G-Code. Laufende Prüfungen und Drucke bleiben unverändert.",
   "job_warnings.warn": "Warnen",

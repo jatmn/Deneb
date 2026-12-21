@@ -100,6 +100,7 @@ extern const screen_ops_t screen_nozzle_confirm_example;
 extern const screen_ops_t screen_material_move_example;
 extern const screen_ops_t screen_material_change_example;
 extern const screen_ops_t screen_touch_sound_example;
+extern const screen_ops_t screen_melody_off_example, screen_melody_on_example;
 extern const screen_ops_t screen_settings_sound_example;
 extern const screen_ops_t screen_nozzle_size_example;
 void status_show_lan_badge_example(void);
@@ -472,6 +473,8 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"move-material", &screen_material_move_example, NULL, NULL, NULL},
         {"change-material", &screen_material_change_example, NULL, NULL, NULL},
         {"touch-sounds", &screen_touch_sound_example, NULL, NULL, NULL},
+        {"startup-melody-off", &screen_melody_off_example, NULL, NULL, NULL},
+        {"startup-melody-on", &screen_melody_on_example, NULL, NULL, NULL},
         {"settings-sound", &screen_settings_sound_example, NULL, NULL, NULL},
 #else
         {"print-from-usb", &screen_print, NULL, NULL, NULL},
