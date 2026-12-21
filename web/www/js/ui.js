@@ -623,7 +623,7 @@ Deneb.ui = {
         if (!card) return;
         card.hidden = !this.lightSupported(data);
         var available = !card.hidden && this.controlsAvailable(data);
-        var known = available && data.frame_light_pct >= 0;
+        var known = !card.hidden && this.hasTelemetry(data) && data.frame_light_pct >= 0;
         this.readout('light-target', known ? data.frame_light_pct + '%' : '—');
         var slider = document.getElementById('light-slider');
         if (known && !slider.dataset.edited) {

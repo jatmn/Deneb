@@ -220,7 +220,9 @@ clear, idle and ready.
   alone sends nothing. **Off** requests 0% immediately. Neither action
   changes the saved startup brightness.
   **Last target** shows the last brightness sent to the controller.
-  A dash means the value is unavailable. If you see **Unconfirmed**,
+  During a fault, you can still read the target if the controller stays
+  connected and reports it. The slider, **Set** and **Off** are disabled.
+  A dash means the target is unavailable. If you see **Unconfirmed**,
   check the light on the printer before trying again. Older versions
   that lack light status hide this card.
 - **Control** also shows each heater’s live reading and its active target.
