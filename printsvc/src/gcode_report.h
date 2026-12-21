@@ -38,6 +38,9 @@ typedef struct {
 
 const char *deneb_gcode_kind_name(deneb_gcode_kind_t kind);
 
+/* NULL unless this M-code conflicts with modern slicer output. */
+const deneb_gcode_rule_t *deneb_gcode_job_collision(unsigned m_code);
+
 /* Find the rule for a comment-free line. Padded, lowercase and numbered
  * forms are recognized. code receives the canonical opcode, or "" when
  * the line has none or it is too long; nothing else is ever copied. */

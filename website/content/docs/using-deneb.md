@@ -34,7 +34,7 @@ sidebar:
       <span class="deneb-hub-arrow" aria-hidden="true">→</span>
     </div>
     <span class="deneb-hub-title">Touchscreen</span>
-    <span class="deneb-hub-desc">Explore all 21 rebuilt screens, swipe scrolling, and drag sliders.</span>
+    <span class="deneb-hub-desc">Browse computer-rendered examples and learn how to scroll menus and drag sliders.</span>
   </a>
   <a class="deneb-hub-card" href="/docs/web-ui/">
     <div class="deneb-hub-top">

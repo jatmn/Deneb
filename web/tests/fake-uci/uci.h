@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* Host API fixture only. Reject any write outside the two image sections.
- * A successful commit records only the encryption mode in the test directory. */
+/* Host fixtures only. Reject any write outside the two image sections.
+ * Record only the encryption mode or removal in the test directory. */
 #ifndef DENEB_TEST_UCI_H
 #define DENEB_TEST_UCI_H
 #include <assert.h>
@@ -9,6 +9,8 @@
 #include <sys/stat.h>
 
 #define UCI_OK 0
+#define UCI_TYPE_STRING 1
+struct uci_option { int type; struct { const char *string; } v; };
 struct uci_element { const char *name; };
 struct uci_section {
     struct uci_element e;
@@ -20,6 +22,7 @@ struct uci_context {
     struct uci_package package;
     unsigned changes;
     const char *mode;
+    struct uci_option nozzle, material;
 };
 struct uci_ptr {
     struct uci_package *p;
@@ -44,6 +47,10 @@ static int uci_load(struct uci_context *ctx, const char *name, struct uci_packag
 {
     *out = &ctx->package;
     struct uci_section *s = (*out)->sections;
+    if (!strcmp(name, "deneb")) {
+        s[0] = (struct uci_section){{"system"}, *out, "system"};
+        return access("profile-failed", F_OK) == 0 ? -1 : UCI_OK;
+    }
     s[0] = (struct uci_section){{"radio0"}, *out, "wifi-device"};
     s[1] = (struct uci_section){{"sta"}, *out, "wifi-iface"};
     s[2] = (struct uci_section){{"other"}, *out,
@@ -60,19 +67,49 @@ static struct uci_section *uci_lookup_section(struct uci_context *ctx,
     return NULL;
 }
 
-static const char *uci_lookup_option_string(struct uci_context *ctx,
+static inline struct uci_option *uci_lookup_option(struct uci_context *ctx,
+    struct uci_section *s, const char *name)
+{
+    assert(s == &ctx->package.sections[0] && !strcmp(s->type, "system"));
+    if (access("profile-saved", F_OK)) return NULL;
+    if (!strcmp(name, "nozzle_size")) {
+        ctx->nozzle.type = UCI_TYPE_STRING;
+        ctx->nozzle.v.string = access("bad-nozzle", F_OK) ? "0.60" : "0.2";
+        return &ctx->nozzle;
+    }
+    assert(!strcmp(name, "material_guid"));
+    ctx->material.type = access("list-profile", F_OK) ? UCI_TYPE_STRING : 2;
+    ctx->material.v.string = "aa55aa55-12ab-43cd-9999-123412340000";
+    return &ctx->material;
+}
+
+static inline const char *uci_lookup_option_string(struct uci_context *ctx,
     struct uci_section *s, const char *name)
 {
     if (s != &ctx->package.sections[1]) return NULL;
     if (!strcmp(name, "mode")) return access("wrong-mode", F_OK) == 0 ? "ap" : "sta";
     if (!strcmp(name, "device")) return "radio0";
     if (!strcmp(name, "network")) return "wwan";
+    if (!strcmp(name, "ssid")) return "Test ' station";
     return NULL;
 }
 
-static int uci_set(struct uci_context *ctx, struct uci_ptr *ptr)
+static inline int uci_set(struct uci_context *ctx, struct uci_ptr *ptr)
 {
-    if (ptr->p != &ctx->package || !ptr->value[0]) return -1;
+    if (ptr->p != &ctx->package) return -1;
+    if (!strcmp(ptr->option, "disabled") && !strcmp(ptr->value, "1")) {
+        ctx->changes |= ptr->s == &ctx->package.sections[0] ? 32 : 64;
+        return UCI_OK;
+    }
+    if (!ptr->value[0]) {
+        if (ptr->s != &ctx->package.sections[1]) return -1;
+        if (!strcmp(ptr->option, "ssid")) ctx->changes |= 128;
+        else if (!strcmp(ptr->option, "key")) ctx->changes |= 256;
+        else if (!strcmp(ptr->option, "encryption")) ctx->changes |= 512;
+        else return -1;
+        ctx->mode = "removed";
+        return UCI_OK;
+    }
     if (!strcmp(ptr->option, "disabled") && !strcmp(ptr->value, "0")) {
         ctx->changes |= ptr->s == &ctx->package.sections[0] ? 1 : 2;
     } else if (ptr->s != &ctx->package.sections[1]) {
@@ -90,14 +127,14 @@ static int uci_set(struct uci_context *ctx, struct uci_ptr *ptr)
     return UCI_OK;
 }
 
-static int uci_commit(struct uci_context *ctx, struct uci_package **p, bool overwrite)
+static inline int uci_commit(struct uci_context *ctx, struct uci_package **p, bool overwrite)
 {
     int lease = deneb_background_action_share("./tmp/deneb-maintenance.lock");
     if (lease >= 0) {
         close(lease);
         return -1;
     }
-    if (overwrite || *p != &ctx->package || ctx->changes != 31 ||
+    if (overwrite || *p != &ctx->package || (ctx->changes != 31 && ctx->changes != (31 << 5)) ||
         !access("fail-commit", F_OK)) return -1;
     if (!access("missing-wireless", F_OK)) return UCI_OK;
     /* Model a replacement inode with wider permissions. Never write keys. */
