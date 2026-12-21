@@ -206,6 +206,8 @@ int main(void)
         }
         if (state == DENEB_SD_CHANGED)
             assert(strstr(message, "No data erased"));
+        if (state == DENEB_SD_PREPARING)
+            assert(strstr(message, "Keep power on") && strstr(message, "Reopen Print"));
         if (state == DENEB_SD_READ_ONLY || state == DENEB_SD_NO_VOLUME)
             assert(strstr(message, "another microSD card"));
     }

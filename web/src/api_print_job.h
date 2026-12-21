@@ -41,10 +41,13 @@ typedef struct {
     char staged_gcode[sizeof(DENEB_PRINT_JOB_SPOOL_DIR "/.upload-XXXXXX/job")];
 #endif
     char staged_thumbnail[128];
+    bool cluster_upload;
+    struct cura_preview *preview;
     char job_instance_uuid[96];
     char cloud_job_id[96];
     char owner[32];
     int ufp_normalized;
+    bool replaced; /* The staging name now holds the previous saved print. */
     bool reprint;
     struct stat original;
 } api_print_upload_t;
@@ -60,17 +63,25 @@ int api_upload_room(int volume_fd, long long *units, unsigned long *unit);
 bool api_upload_spool_current(const api_print_upload_t *upload);
 int api_upload_spool_space(const api_print_upload_t *upload, size_t bytes);
 int api_upload_spool_stage(api_print_upload_t *upload);
-int api_upload_spool_publish(const api_print_upload_t *upload);
-void api_upload_spool_release(const api_print_upload_t *upload);
 #endif
+typedef enum {
+    UPLOAD_PUBLISHED = 0,
+    UPLOAD_PUBLISH_FAILED = -1,
+    UPLOAD_ROLLBACK_FAILED = -2
+} upload_publish_result_t;
+upload_publish_result_t api_upload_spool_publish(api_print_upload_t *upload);
+int api_upload_spool_rollback(api_print_upload_t *upload);
+bool api_upload_spool_reprint_current(const api_print_upload_t *upload);
+void api_upload_spool_release(const api_print_upload_t *upload);
 
 int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
                                  api_print_upload_t *upload,
                                  http_response_t *resp,
                                  const atomic_bool *cancelled);
-upload_result_t api_print_job_commit_upload(const api_print_upload_t *upload,
+upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
                                   http_response_t *resp);
 void api_print_job_release_upload(const api_print_upload_t *upload);
+bool api_print_job_cura_preview(const char *uuid, http_response_t *resp);
 int api_print_job_dispatch_action(const char *action, http_response_t *resp,
                                   const char *unknown_message);
 int api_print_job_dispatch_plan(const deneb_print_action_plan_t *plan,
