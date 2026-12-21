@@ -177,8 +177,10 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
         int rc = zmq_poll(items, item_count, timeout);
         if (stop && *stop)
             break;
-        if (item_count > 1 && rc > 0 && (items[1].revents & ZMQ_POLLERR))
+        if (item_count > 1 && rc > 0 && (items[1].revents & ZMQ_POLLERR)) {
             serial_poll_error = 1;
+            deneb_status_invalidate_probe(&svc->status);
+        }
 
         if (rc > 0 && (items[0].revents & ZMQ_POLLIN)) {
             char buf[1024];

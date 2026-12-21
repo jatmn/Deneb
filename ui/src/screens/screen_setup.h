@@ -6,4 +6,6 @@
 /* Run only on an interactive image with an initialized screen manager. */
 bool deneb_setup_begin(void);
 bool deneb_setup_active(void);
+/* Persistent network changes require a completed, saved setup. */
+bool deneb_setup_ready(void);
 #endif
