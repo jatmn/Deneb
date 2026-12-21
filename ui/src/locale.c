@@ -443,7 +443,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"format.after", "No print or upload can start until formatting ends."},
     {"format.checking", "Checking the card..."},
     {"format.disabled", "Formatting is not available in this build."},
-    {"format.unavailable", "Cannot format now. Check the card and finish any print, upload or Stop, then open this page again."},
+    {"format.unavailable", "Cannot format. Check the card. Let any print, upload or Stop finish. Reopen this page."},
     {"format.expired", "Confirmation expired. Open this page again."},
     {"format.running", "Formatting. Do not switch off or remove the card."},
     {"format.done", "Card formatted and ready."},
