@@ -143,28 +143,28 @@ for (const id of ['printer-fault', 'fault-key', 'fault-detail', 'fault-help']) f
 const fault = {...idle, status: 'error', has_error: true, diagnostics: {
     error_key: 'serial_fault', error_category: 'serial', error_detail: '<img src=x> "head"'
 }};
-const oldTranslate = context.Deneb.i18n.t;
-context.Deneb.i18n.t = key => key;
+context.localStorage = {getItem: () => null};
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/i18n.js'), 'utf8'), context);
+const english = require('../www/locales/en.json');
 ui.updateStatus(fault);
 assert.equal(fields['printer-fault'].hidden, false);
 assert.equal(fields['fault-key'].textContent, 'serial_fault');
 assert.equal(fields['fault-detail'].textContent, fault.diagnostics.error_detail);
-assert.equal(fields['fault-help'].textContent, 'web.fault.serial');
+assert.equal(fields['fault-help'].textContent, english['web.fault.serial']);
 for (const category of ['motion', 'thermal', 'storage', 'constructor', 'other']) {
     ui.updateStatus({...fault, diagnostics: {error_category: category}});
-    assert.equal(fields['fault-help'].textContent, 'web.fault.' + (category === 'constructor' ? 'other' : category));
+    assert.equal(fields['fault-help'].textContent, english['web.fault.' + (category === 'constructor' ? 'other' : category)]);
     assert.equal(fields['fault-key'].textContent, '');
     assert.equal(fields['fault-detail'].textContent, '');
 }
 ui.updateStatus({...fault, diagnostics: null});
-assert.equal(fields['fault-help'].textContent, 'web.fault.other');
+assert.equal(fields['fault-help'].textContent, english['web.fault.other']);
 for (const clear of [{...fault, connected: false}, {...idle, diagnostics: fault.diagnostics}, idle]) {
     ui.updateStatus(fault);
     ui.updateStatus(clear);
     assert.equal(fields['printer-fault'].hidden, true);
     assert.equal(fields['fault-detail'].textContent, '');
 }
-context.Deneb.i18n.t = oldTranslate;
 ui.updateStatus({...running, heads: [{position: {x: 0}}]});
 assert.equal(fields['pos-x'].textContent, '0.0');
 assert.equal(fields['progress-text'].textContent, '40%');
@@ -249,8 +249,6 @@ for (const change of [{job_warning: undefined}, {connected: false}, {status: 'er
     assert.equal(fields['job-warning-text'].textContent, '');
 }
 // Render with the exact Web resources served by the locale endpoint.
-context.localStorage = {getItem: () => null};
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/i18n.js'), 'utf8'), context);
 const locales = path.join(__dirname, '../www/locales');
 const catalogs = fs.readdirSync(locales).filter(name => name.endsWith('.json'));
 assert.ok(catalogs.includes('en.json'));
@@ -1512,6 +1510,17 @@ async function language() {
     context.document.querySelectorAll = selector => selector === '[data-i18n]' ? [label] : [];
     let stored;
     context.localStorage.setItem = (key, value) => { stored = [key, value]; };
+    ui.currentPage = 'status';
+    i18n.strings = {};
+    context.fetch = async () => ({ok: false});
+    await i18n.load('en');
+    ui.updateStatus(fault);
+    assert.equal(fields['fault-help'].textContent, english['web.fault.serial']);
+    context.fetch = async () => ({ok: true, json: () => ({'web.nav.settings': 'Einstellungen'})});
+    await i18n.load('de');
+    assert.equal(label.textContent, 'Einstellungen');
+    assert.equal(fields['fault-help'].textContent, english['web.fault.serial']);
+
     const response = lang => ({ok: true, json: () => require('../www/locales/' + lang + '.json')});
     let finish;
     context.fetch = () => new Promise(resolve => { finish = resolve; });
@@ -1521,6 +1530,7 @@ async function language() {
     finish(response('de'));
     await first;
     assert.deepEqual(stored, ['deneb_lang', 'fr']);
+    assert.equal(fields['fault-help'].textContent, require('../www/locales/fr.json')['web.fault.serial']);
     assert.equal(label.textContent, 'Réglages');
     assert.equal(context.document.title, 'Réglages · Deneb');
     assert.equal(context.document.documentElement.lang, 'fr');
