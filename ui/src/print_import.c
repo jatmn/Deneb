@@ -4,6 +4,7 @@
 #include "print_spool_space.h"
 #include "pending_job_file.h"
 #include "print_state_rules.h"
+#include "print_usb_stage.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -11,6 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+
+#define STAGE_FOLDER DENEB_PRINT_JOB_USB_STAGE_NAME
+#define STAGE_FILE DENEB_PRINT_JOB_USB_STAGE_FILE
 
 static bool matches_source(const print_import_t *job, int fd, int private_root)
 {
@@ -77,7 +81,7 @@ static print_save_result_t copy_gcode(const print_import_t *job, int stage, size
 }
 
 static print_save_result_t stage_model(print_import_t *job, int private_root,
-                                       int spool, int stage, const char *temporary, bool ufp)
+                                       int spool, int folder, int stage, bool ufp)
 {
     const deneb_sd_lease_t *lease = &job->card;
     /* The unzip child has its own descriptor table. Point it at the
@@ -109,7 +113,7 @@ static print_save_result_t stage_model(print_import_t *job, int private_root,
         return PRINT_SAVE_NO_SPACE;
     struct stat named;
     if (!source_current(job, private_root) || !spool_current(spool, lease, &job->approval) ||
-        fstatat(spool, temporary, &named, AT_SYMLINK_NOFOLLOW) ||
+        fstatat(folder, STAGE_FILE, &named, AT_SYMLINK_NOFOLLOW) ||
         !S_ISREG(named.st_mode) || named.st_nlink != 1 || named.st_size != (off_t)size ||
         named.st_dev != validated.st_dev || named.st_ino != validated.st_ino ||
         !deneb_print_job_identity_current(stage, &validated) || atomic_load(&job->cancel))
@@ -117,12 +121,27 @@ static print_save_result_t stage_model(print_import_t *job, int private_root,
 
     /* A successful rename commits the copy. Never unlink a published job
      * on a later error or navigate to it after the operator went back. */
-    if (renameat2(spool, temporary, spool, job->saved.filename, RENAME_NOREPLACE))
+    if (renameat2(folder, STAGE_FILE, spool, job->saved.filename, RENAME_NOREPLACE))
         return errno == EEXIST ? PRINT_SAVE_EXISTS : PRINT_SAVE_FAILED;
     if (fsync(spool) || fstat(stage, &job->published) ||
         !spool_current(spool, lease, &job->approval))
         return PRINT_SAVE_FAILED;
     return PRINT_SAVE_OK;
+}
+
+/* One private, non-printable file on the spool's volume. No full archive
+ * copy or temporary job on flash. The caller holds the spool lock, so a
+ * staging file already here was left by a copy that was forced to stop:
+ * reclaim its space first. */
+static int open_stage(int volume, int *folder)
+{
+    if (mkdirat(volume, STAGE_FOLDER, 0700) && errno != EEXIST) {
+        *folder = -1;
+        return -1;
+    }
+    *folder = deneb_print_job_usb_stage_reclaim(volume);
+    return *folder < 0 ? -1 :
+           openat(*folder, STAGE_FILE, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
 }
 
 bool print_import_plan(const char *leaf, deneb_print_job_upload_storage_plan_t *plan)
@@ -160,21 +179,22 @@ print_save_result_t print_import_save(print_import_t *job, int private_root, int
     error = PRINT_SAVE_BUSY;
     if (flock(spool, LOCK_EX | LOCK_NB))
         goto done;
-    /* One private, non-printable file on the same volume. No full archive
-     * copy, temporary job on flash or per-job directory to leave behind. */
-    char path[64];
-    snprintf(path, sizeof(path), "/proc/self/fd/%d/.upload-XXXXXX", spool);
-    int stage = mkostemp(path, O_CLOEXEC);
+    int folder, stage = open_stage(lease->volume, &folder);
     error = PRINT_SAVE_FAILED;
     if (stage >= 0) {
-        const char *temporary = strrchr(path, '/') + 1;
-        error = stage_model(job, private_root, spool, stage, temporary, ufp);
+        error = stage_model(job, private_root, spool, folder, stage, ufp);
         struct stat leftover;
-        if (!fstatat(spool, temporary, &leftover, AT_SYMLINK_NOFOLLOW) &&
+        if (!fstatat(folder, STAGE_FILE, &leftover, AT_SYMLINK_NOFOLLOW) &&
             deneb_print_job_identity_current(stage, &leftover))
-            unlinkat(spool, temporary, 0);
+            unlinkat(folder, STAGE_FILE, 0);
         close(stage);
     }
+    /* Best effort: the result is already decided, and the next copy
+     * reclaims a staging file under the same rule or refuses. Removing
+     * the folder only succeeds once it is empty. */
+    if (folder >= 0)
+        close(folder);
+    unlinkat(lease->volume, STAGE_FOLDER, AT_REMOVEDIR);
 done:
     if (spool >= 0)
         close(spool);
