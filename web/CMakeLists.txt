@@ -520,6 +520,10 @@ if(ZMQ_TEST_INCLUDE_DIR AND ZMQ_TEST_LIBRARY)
         target_compile_options(deneb-${client}-rpc-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
         target_link_options(deneb-${client}-rpc-tests PRIVATE -Wl,--gc-sections)
         target_link_libraries(deneb-${client}-rpc-tests PRIVATE "${ZMQ_TEST_LIBRARY}" pthread)
+        if(client STREQUAL "ui")
+            # Count the panel's slow-command warning at the log socket.
+            target_link_options(deneb-${client}-rpc-tests PRIVATE -Wl,--wrap=sendto)
+        endif()
         if(client STREQUAL "web")
             target_compile_definitions(deneb-${client}-rpc-tests PRIVATE TEST_WEB_BACKEND
                 DENEB_PRINT_HISTORY_PATH="fixture-history.json")
