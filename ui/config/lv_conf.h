@@ -94,7 +94,7 @@
 #define LV_USE_BUTTON           1
 #define LV_USE_BUTTONMATRIX     0
 #define LV_USE_CALENDAR         0
-#define LV_USE_CANVAS           0
+#define LV_USE_CANVAS           1
 #define LV_USE_CHART            0
 #define LV_USE_CHECKBOX         0
 #define LV_USE_DROPDOWN         0
@@ -194,7 +194,7 @@
 #define LV_USE_GIF                 0
 #define LV_USE_GSTREAMER           0
 #define LV_USE_RLE                 0
-#define LV_USE_QRCODE              0
+#define LV_USE_QRCODE              1
 #define LV_USE_BARCODE             0
 #define LV_USE_FREETYPE            0
 #define LV_USE_TINY_TTF            0

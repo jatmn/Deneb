@@ -79,9 +79,8 @@ host can rewrite without rounding it. See the
 A clean result does not establish safe temperatures, tool paths,
 retractions, print sequencing or a supported slicer profile. The printer
 does not run this tool at job admission. Admission shares its command
-table and [warns](#job-checks-in-the-full-print-service) instead of
-refusing. Host-generated startup and prime sequences remain outside the
-file check.
+table and [refuses a smaller set](#job-checks-in-the-full-print-service).
+Host-generated startup and prime sequences remain outside the file check.
 
 ### Absolute-mode candidate exports
 
@@ -193,8 +192,10 @@ fixtures prove the combined behavior.
 ## Job checks in the full print service
 
 The service scans the open G-code file before job homing or heating. It uses
-the stream's command rules, including rejection of raw `G10`, `G11` and
-`M302`. This is a narrower check than the offline tool. It allows the
+the stream's command rules, including rejection of raw `G10`, `G11`, `M302`
+and the Connect collisions `M290`, `M401`, `M405`, `M406` and `M407`.
+Deneb can still send `M401` to stop motion or cancel a material move.
+This is a narrower check than the offline tool. It allows the
 existing `G280` prime marker. Deneb's [generated sequences omit
 `G10`](evidence/GENERATED_G10_2026-12-11.md).
 
@@ -207,19 +208,23 @@ bad line number, a blank between the letter and its number, as in
 `G 11`, or a refused rewrite reports
 `unsupported or malformed G-code on line 12`, even beside a refused
 opcode. Admission refuses such a blank whatever the number.
+Connect reads an adjacent `E` as an exponent in an M-code. For example,
+`M4011e-1` can trigger `M401`. Admission rejects such ambiguous spellings
+of a blocked M-code as malformed. Separate parameters with spaces.
 The service also rejects files with no executable commands.
 
 Admission also reports commands that it sends but the reviewed set does
 not cover. It uses the offline checker's command table. The reviewed
 commands, `G21`, `M117`, `T0` and Cura's `G280` prime marker stay quiet.
-Any other command, or a line with no opcode, is counted. The first one is
+Any other accepted command, or a line with no opcode, is counted. The first one is
 named with its line and a fixed reason, for example
 `G28 on line 3: homing belongs to Deneb; 3 lines outside the reviewed
 command set`. The service writes that line to the system log as
 `deneb-printsvc: job file warning: ...` and accepts the job. It does not
-refuse these commands, and the touchscreen and Web UI do not show the
-warning yet. Whether they should, and whether admission should refuse
-some of these commands, is an
+refuse these commands. Active-job status includes the same warning as
+`jobWarning` when the full report fits alongside the existing telemetry.
+The installed touchscreen shows it from Status after acceptance. A
+pre-start warning and any further command refusals remain an
 [open owner decision](PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions).
 Until it is made, run the offline checker before uploading.
 

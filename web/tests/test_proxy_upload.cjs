@@ -353,6 +353,23 @@ function countDescriptors(pid) {
     return fs.readdirSync('/proc/' + pid + '/fd').length;
 }
 
+function receiveBodies(pid) {
+    const dir = '/proc/' + pid + '/fd';
+    const bodies = new Map();
+    for (const fd of fs.readdirSync(dir)) {
+        const file = path.join(dir, fd);
+        try {
+            if (!path.basename(fs.readlinkSync(file)).startsWith('deneb-upload-')) continue;
+            const stat = fs.statSync(file);
+            // The extraction worker can have a second handle on this body.
+            if (stat.size) bodies.set(stat.ino, file);
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+        }
+    }
+    return [...bodies.values()];
+}
+
 function extractorState(pid) {
     try {
         return fs.readFileSync('/proc/' + pid + '/status', 'utf8').match(/^State:\s*(.*)$/m)?.[1];
@@ -445,8 +462,7 @@ async function main() {
         execFileSync(cmake, ['-E', 'tar', 'cf', 'job.ufp', '--format=zip',
             '3D/model.gcode', 'Metadata/thumbnail.png'], { cwd: root });
         const archive = fs.readFileSync(path.join(root, 'job.ufp'));
-        const uploadedBodyExists = () => fs.readdirSync(temp).some((file) =>
-            file.startsWith('deneb-upload-') && fs.statSync(path.join(temp, file), { throwIfNoEntry: false })?.size > 0);
+        const uploadedBodyExists = () => receiveBodies(api.pid).length > 0;
 
         const port = await unusedPort();
         const config = path.join(root, 'lighttpd.conf');
@@ -531,10 +547,15 @@ async function main() {
         await withinDeadline('Partial finalization upload did not reach the API', uploadedBodyExists);
         void cancelled.finish();
         const cancelledPid = await blockedExtractor();
-        const [receiveSpool, ...otherTempFiles] = fs.readdirSync(temp);
-        assert.deepEqual(otherTempFiles, []);
-        assert.match(receiveSpool, /^deneb-upload-/);
-        assert.deepEqual(fs.readFileSync(path.join(temp, receiveSpool)), archive);
+        assert.deepEqual(fs.readdirSync(temp), []);
+        const [receiveSpool] = receiveBodies(api.pid);
+        const bodyFd = fs.openSync(receiveSpool, 'r');
+        try {
+            assert.equal(fs.fstatSync(bodyFd).nlink, 0);
+            assert.deepEqual(fs.readFileSync(bodyFd), archive);
+        } finally {
+            fs.closeSync(bodyFd);
+        }
         const [staged, ...otherSpoolEntries] = fs.readdirSync(spool);
         assert.deepEqual(otherSpoolEntries, []);
         assert.match(staged, /^\.upload-/);
@@ -629,7 +650,7 @@ async function main() {
         const previousPid = await blockedExtractor();
         const cura = startSocketUpload(apiSocket, archive, 'completed.ufp');
         await withinDeadline('Cura body did not reach the API', () =>
-            fs.readdirSync(temp).filter(name => name.startsWith('deneb-upload-')).length === 2);
+            receiveBodies(api.pid).length === 2);
         const password = randomBytes(16).toString('hex');
         const setup = await enableAuth(port, password, root, apiSocket);
         assert.equal(setup.code, 200, setup.data);
@@ -673,7 +694,7 @@ async function main() {
             ...Array.from({ length: 6 }, () => authorizedUpload([bearer]))
         ];
         await withinDeadline('Eight partial uploads did not reach the API', () =>
-            fs.readdirSync(temp).filter((name) => name.startsWith('deneb-upload-')).length === 8);
+            receiveBodies(api.pid).length === 8);
         await assertResponsive(port, clients, advanceStatus, 'with eight pending multipart uploads');
         const accepted = await uploads[0].finish();
         assert.match(accepted, /^HTTP\/1\.1 200 OK\r\n/);
@@ -796,6 +817,16 @@ async function main() {
         await withinDeadline('Restarted stack did not return to idle', () =>
             sockets.size === 0 && [process.pid, restarted.pid, proxy.pid].every(
                 (pid, index) => countDescriptors(pid) === baseline[index]));
+
+        const pendingBodyAtExit = startSocketUpload(apiSocket, archive, 'incomplete.ufp');
+        await withinDeadline('No body received before abrupt exit', () => receiveBodies(restarted.pid).length === 1);
+        const stopped = once(restarted, 'close');
+        assert.ok(restarted.kill('SIGKILL'));
+        await stopped;
+        pendingBodyAtExit.cancel();
+        assert.equal(restarted.signalCode, 'SIGKILL');
+        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
+        assert.equal(fs.readFileSync(path.join(spool, 'completed.gcode'), 'utf8'), gcode);
     } catch (error) {
         for (const child of children) process.stderr.write(child.log);
         throw error;
@@ -818,6 +849,26 @@ async function testThumbnailUploads() {
     const apiSocket = path.join(root, 'api.sock');
     const thumbnailPath = path.join(root, 'deneb-active-thumb.rgb565');
     const pendingJob = path.join(temp, 'deneb-cluster-print-job.json');
+    function acceptedUuid(reply) {
+        assert.match(reply, /^HTTP\/1\.1 201 Created\r\n/);
+        const {uuid} = JSON.parse(reply.slice(reply.indexOf('\r\n\r\n') + 4));
+        assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+        return uuid;
+    }
+    async function preview(id, suffix = '/preview_image', code = 404, headers = {}) {
+        const request = http.get({socketPath: apiSocket, path: UPLOAD_PATH + '/' + id + suffix,
+            headers, agent: false});
+        request.setTimeout(DEADLINE_MS, () => request.destroy(new Error('preview timeout')));
+        const [response] = await once(request, 'response');
+        const chunks = [];
+        for await (const chunk of response) chunks.push(chunk);
+        const body = Buffer.concat(chunks);
+        assert.equal(response.statusCode, code, suffix);
+        assert.equal(response.headers['cache-control'], 'no-store');
+        if (code === 404) assert.equal(body.length, 0);
+        if (code === 200) assert.equal(response.headers['content-type'], 'image/bmp');
+        return body;
+    }
     let api;
     try {
         fs.mkdirSync(temp);
@@ -844,8 +895,34 @@ async function testThumbnailUploads() {
         await withinDeadline('deneb-api preview socket did not start', () => fs.existsSync(apiSocket));
 
         const overBudget = upFilteredRgbaPng(1024, 1025, [0xff000080]);
-        const skipped = await halfClosedUpload(apiSocket, makeArchive([overBudget]), 'large-preview.ufp');
+        const archive = makeArchive([overBudget]);
+        const spool = path.join(root, 'spool');
+        const saved = path.join(spool, 'large-preview.gcode');
+        fs.mkdirSync(spool);
+        const original = fs.openSync(saved, 'wx+');
+        try {
+            // Keep the read position at zero and pin the original inode through rollback.
+            const previous = 'earlier job\n';
+            assert.equal(fs.writeSync(original, previous, 0), Buffer.byteLength(previous));
+            const before = fs.fstatSync(original, { bigint: true });
+            // Deny queue registration after UFP extraction and publication.
+            fs.mkdirSync(pendingJob + '.lock');
+            const rejected = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
+            assert.match(rejected, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+            assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
+            assert.equal(fs.readFileSync(original, 'utf8'), previous);
+            const restored = fs.lstatSync(saved, { bigint: true });
+            assert.equal(restored.dev, before.dev);
+            assert.equal(restored.ino, before.ino);
+        } finally {
+            fs.closeSync(original);
+        }
+        assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json.lock']);
+        assert.equal(fs.existsSync(path.join(root, 'accepted-commands')), false);
+        fs.rmdirSync(pendingJob + '.lock');
+        const skipped = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
         assert.match(skipped, /^HTTP\/1\.1 201 Created\r\n/);
+        assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
         assert.equal(fs.existsSync(thumbnailPath), false);
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         assert.equal(fs.readFileSync(path.join(root, 'spool/large-preview.gcode'), 'utf8'), gcode);
@@ -861,7 +938,7 @@ async function testThumbnailUploads() {
         const eligible = upFilteredRgbaPng(2048, 512, [0xff000080, 0x00ff0080, 0x0000ff80, 0xffff0080]);
         const mixed = await halfClosedUpload(apiSocket,
             makeArchive([overBudget, eligible], metadata.slice(0, -2)), 'mixed-preview.ufp');
-        assert.match(mixed, /^HTTP\/1\.1 201 Created\r\n/);
+        const id = acceptedUuid(mixed);
         assert.equal(fs.readFileSync(path.join(root, 'spool/mixed-preview.gcode'), 'utf8'), gcode);
         const expectedPreview = Buffer.alloc(116 * 116 * 2);
         const rowColors = [0x8021, 0x0421, 0x0031, 0x8421];
@@ -874,15 +951,62 @@ async function testThumbnailUploads() {
         }
         assert.deepEqual(fs.readFileSync(thumbnailPath), expectedPreview);
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
+        const [queued] = JSON.parse(fs.readFileSync(pendingJob));
+        assert.equal(queued.uuid, id);
+        // The panel slot can be replaced by a different source at any time.
+        const replacement = path.join(root, 'other-thumb.rgb565');
+        fs.writeFileSync(replacement, Buffer.alloc(expectedPreview.length, 0xff), {flag: 'wx'});
+        fs.renameSync(replacement, thumbnailPath);
+        const bmp = await preview(id, '/preview_image', 200);
+        assert.equal(bmp.toString('ascii', 0, 2), 'BM');
+        assert.equal(bmp.readUInt32LE(2), bmp.length);
+        assert.equal(bmp.readInt32LE(18), 116);
+        assert.equal(bmp.readInt32LE(22), -116);
+        assert.equal(bmp.readUInt16LE(28), 16);
+        assert.equal(bmp.readUInt32LE(30), 3);
+        assert.deepEqual([54, 58, 62].map(at => bmp.readUInt32LE(at)), [0xf800, 0x07e0, 0x001f]);
+        assert.deepEqual(bmp.subarray(bmp.readUInt32LE(10)), expectedPreview);
+        assert.deepEqual(await preview(id, '/preview', 200), bmp);
+        await preview(id, '/preview_image', 401, {Authorization: 'Bearer invalid'});
+        await preview('22222222-2222-4333-8aaa-bbbbbbbbbbbb');
+        for (const suffix of ['/action', '/preview/extra', '/preview_image/', '/../preview_image'])
+            await preview(id, suffix);
+        assert.deepEqual(JSON.parse(fs.readFileSync(pendingJob)), [queued]);
+        fs.writeFileSync(pendingJob, JSON.stringify([{...queued, deneb_tracker: queued.deneb_tracker + 1}]));
+        await preview(id);
+        fs.writeFileSync(pendingJob, JSON.stringify([{...queued, source: 'USB'}]));
+        await preview(id);
+        fs.writeFileSync(pendingJob, JSON.stringify([queued]));
+        await stopService(api);
+        api = startService(apiBinary, [], root, process.env);
+        await withinDeadline('restarted preview socket', () => fs.existsSync(apiSocket));
+        await preview(id);
         fs.rmSync(pendingJob);
         fs.rmSync(thumbnailPath);
+        await preview(id);
 
         const late = await halfClosedUpload(apiSocket,
             makeArchive([eligible], metadata), 'late-preview.ufp');
-        assert.match(late, /^HTTP\/1\.1 201 Created\r\n/);
+        const lateId = acceptedUuid(late);
         assert.equal(fs.existsSync(thumbnailPath), false);
         assert.equal(fs.readFileSync(path.join(root, 'spool/late-preview.gcode'), 'utf8'), gcode);
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
+        assert.equal(JSON.parse(fs.readFileSync(pendingJob))[0].uuid, lateId);
+        await preview(lateId);
+        // No publication for Web or Digital Factory uploads, even on UUID reuse.
+        const image = makeArchive([upFilteredRgbaPng(2, 2, [0xff0000ff])]);
+        for (const route of [UPLOAD_PATH + '/', AUTH_UPLOAD_PATH, UPLOAD_PATH]) {
+            fs.rmSync(pendingJob);
+            const field = (key, value) => '--' + boundary + '\r\nContent-Disposition: form-data; name="' +
+                key + '"\r\n\r\n' + value + '\r\n';
+            const prefix = field('job_instance_uuid', id) +
+                (route === UPLOAD_PATH ? field('cloud_job_id', 'cloud-job') : '');
+            const result = await startSocketPost(apiSocket, route, 'multipart/form-data; boundary=' + boundary,
+                Buffer.from(prefix), multipartPayload(image, 'mixed-preview.ufp')).finish();
+            assert.match(result, /^HTTP\/1\.1 201 Created\r\n/);
+            assert.equal(JSON.parse(fs.readFileSync(pendingJob))[0].uuid, id);
+            await preview(id, '/preview_image', route === UPLOAD_PATH + '/' ? 200 : 404);
+        }
     } catch (error) {
         if (api) process.stderr.write(api.log);
         throw error;
@@ -925,6 +1049,16 @@ async function testMultipartFileRange() {
         const unreadable = await startSocketPost(apiSocket, UPLOAD_PATH, contentType,
             Buffer.concat([headers, gcode]), suffix).finish();
         assert.match(unreadable, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+        assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
+        assert.deepEqual(fs.readdirSync(temp), []);
+
+        // Six large but finite coordinates used to truncate the JSON reply.
+        const outside = Buffer.from(';PRINT.MIN.X:-1e38\n;PRINT.MIN.Y:-1e38\n;PRINT.MIN.Z:-1e38\n' +
+            ';PRINT.MAX.X:1e38\n;PRINT.MAX.Y:1e38\n;PRINT.MAX.Z:1e38\n');
+        const rejected = await startSocketPost(apiSocket, UPLOAD_PATH, contentType,
+            Buffer.concat([headers, outside]), suffix).finish();
+        assert.match(rejected, /^HTTP\/1\.1 422 /);
+        assert.match(JSON.parse(rejected.split('\r\n\r\n')[1]).message, /X min 0 mm, got -1e\+38 mm/);
         assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
         assert.deepEqual(fs.readdirSync(temp), []);
 

@@ -184,16 +184,12 @@ Pending as of 2026-12-15, all left open by the [factory reset steps](evidence/IM
   firmware, including whether either command can move or heat. `M500`
   would write the controller's EEPROM. Until the owner approves a
   command, the reset prompt never offers Confirm.
-- **Lock after a failed step.** If a reset step fails, the touchscreen
-  keeps the exclusive maintenance lock for the rest of its process.
-  While it is held, print jobs and uploads cannot take their shared card
-  leases. The lock is released when that process exits. A procd respawn
-  of the touchscreen does not take the lock again, so after a crash or
-  respawn printing and uploads can start again on a half-reset printer
-  without a printer restart. SSH may be on or off after a failure: the
-  first step saves the preference, disables and stops Dropbear, and can
-  fail after any of these. Decide whether to keep the lock, to release it
-  with a service warning, or to keep it across a respawn.
+- **Lock after a failed step.** The disabled reset path now blocks new
+  print and upload leases for the rest of the boot. **HOST** tests kill
+  the touchscreen between switching SSH off and erasing files and check
+  that reopening the prompt cannot start another reset. A failure in the
+  first step can still leave SSH on or off. Confirm this policy before
+  enabling reset and verify exclusion across a procd respawn on hardware.
 - **Enabling reset in images.** No image links the reset steps. Enable
   them only after recovery is proven on hardware (step 2) and both the
   controller command and the lock policy above are decided.
@@ -224,40 +220,22 @@ Also pending, from Phase 6 Part A item 2
   the owner decides, Deneb keeps warn and confirm. Blocking would remove
   Continue Anyway from both pages.
 
-Also pending, left open by the Check for update button:
+Also pending, from Phase 6 Part A item 3 (Check for update).
 
-- **Where "Check for update" looks, and why its answer is believed**
-  (2026-12-14). Phase 6, Part A item 3 decides the button. It is on the
-  touchscreen and in the Web UI, it looks only when pressed, and it never
-  installs anything. Phase 4 item 9 says the stable channel is what the
-  site offers. Neither item names the address the button asks or how the
-  printer trusts the reply. The code built for it asks
-  `https://deneb3d.dev/firmware/stable.txt`, a one-line file on the public
-  site that says `none` today. It trusts the reply because the site's TLS
-  certificate is valid. Decide:
-  - the source: that file on deneb3d.dev, the stable releases of this
-    GitHub repository, or another address;
-  - the trust: HTTPS alone, or a reply signed with the release signing
-    key of Phase 4 item 8, so that whoever serves the file cannot name a
-    release.
-
-  Until both are decided, no image sets the `DENEB_RELEASE_CHECK` build
-  option. The image policy check fails an image that carries the request
-  ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)). The security
-  model lists its route as absent from every image. Ordered results also
-  need a release build. Builds are test builds, `0.0.0-test+COMMIT`, until
-  the release process sets a version (Phase 4 item 8), so the button would
-  show the newest release and say that it cannot compare.
+- **Public release checks.** Public builds still need a decision on
+  enabling the manual check by default and whether to require a separately
+  signed reply. The installed developer option is defined in
+  [Phase 6, Part A](#part-a---parity-with-ultimaker-firmware).
 
 Also pending, left open by the
 [touchscreen install flow](evidence/IMAGE_INSTALL_FLOW_2026-12-14.md):
 
-- **Reinstalling or downgrading Deneb from the touchscreen (open,
-  2026-12-14).** The touchscreen installer offers only a Deneb image newer
-  than the installed one. It refuses the same version and older versions,
-  so a damaged install cannot be repaired and a bad release cannot be
-  rolled back from USB. Decide whether either should be offered, and with
-  what warning. See the [install flow](evidence/IMAGE_INSTALL_FLOW_2026-12-14.md).
+- **Reinstalling or downgrading Deneb from the touchscreen.** The
+  [host recorder](../image/README.md#install-from-usb-on-the-touchscreen)
+  tests a same-release reinstall that keeps settings and a downgrade
+  that discards settings and passwords. Both require confirmation.
+  The downgrade warns about missing security fixes. Decide whether to
+  offer either in images. The default installer still refuses both.
 - **Enabling the touchscreen install (open, 2026-12-14).** The write is
   compiled only with `DENEB_IMAGE_INSTALL`, which no image defines, and the
   image policy check enforces that. Enabling it needs recovery after a
@@ -267,15 +245,12 @@ Also pending, left open by the
 Also pending, from the third-party slicer work:
 
 - **Commands outside the reviewed slicer set** (Phase 6, Part B,
-  third-party slicers; 2026-12-14). Job admission now names the first
-  such command and its line in the system log, counts the rest and
-  accepts the job. It still refuses only `G10`, `G11`, `M302` and
-  malformed lines. Decide whether the touchscreen and Web UI show this
-  warning before a print starts, and whether admission refuses some of
-  these commands instead: the Connect collisions `M401`, `M290` and
-  `M405`–`M407`, homing, or settings such as `M204` that stay in
-  effect after the job. Until then admission only warns, so no job that
-  is accepted today is refused
+  third-party slicers). Admission refuses the Connect collisions `M290`,
+  `M401` and `M405`–`M407` before homing or heating. For other commands
+  it accepts outside the reviewed set, it logs the first one and its
+  line and counts the rest. Decide whether the touchscreen and Web UI
+  show this warning before a print starts, and whether to refuse homing
+  or settings such as `M204` that stay in effect after the job
   ([slicer compatibility](SLICER_COMPATIBILITY.md#job-checks-in-the-full-print-service)).
 
 Also pending, from the [interrupted-print notice](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md):
@@ -860,10 +835,13 @@ Phase 3 item 6 is step 4.
    (**TARGET**). Its About page showed only parts of it in a scrolling
    row. The whole string on the About page and the same checks on an
    installed image remain open.
-   The build validates `DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH` before it
-   starts. Without it, the test version is `0.0.0-test+COMMIT` and signed
-   update metadata uses `0.0.0`, older than any release. Item 9 still
-   needs a tag rule and a release signing key.
+   The [build and inventory](../image/README.md#image-version) require
+   `DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH` to match a local
+   `vMAJOR.MINOR.PATCH` tag at the build commit. Without the input,
+   even a tagged commit produces `0.0.0-test+COMMIT` and signed update
+   metadata uses `0.0.0`, older than any release. The inventory records
+   the stock recovery file hashes. Rollback remains blocked and the
+   release process still needs a signing key.
 9. Build the image's release process new: scheduled builds, release
    publication, and release channels. Nothing from the old `get-started`
    release workflow or the `.deneb` package channels is reused. There are
@@ -1086,9 +1064,8 @@ Three rules hold for the whole phase:
      for a trusted local network, and the trust-model statement on the site
      (Phase 4 item 9) names it. Like the rest of the Web UI, the page is
      served over HTTPS (Phase 4 item 12), so the Wi-Fi password is not sent
-     unencrypted. Setup on the touchscreen would need an
-     on-screen keyboard, which Deneb does not have; that is on the wishlist
-     of Part B.
+     unencrypted. See the on-screen keyboard row in Part B for
+     touchscreen Wi-Fi setup in client mode.
    - Telling the owner that a newer firmware exists. UltiMaker firmware
      checked for updates by itself and showed a notice. Old Deneb does not
      use that notice and does not install UltiMaker updates, and a Deneb
@@ -1097,6 +1074,14 @@ Three rules hold for the whole phase:
      for a newer Deneb release only when it is pressed, shows what it
      found, and never installs anything. Anything more is on the wishlist
      of Part B.
+
+     The option is off by default. Only
+     [installed developer builds](../image/README.md#installed-service-filesystem)
+     can enable it with `--release-check`. Each press requests
+     `https://deneb3d.dev/firmware/stable.txt` and verifies the hostname
+     and TLS certificate. The one-line reply has no separate signature.
+     It is for display only. A test build can show the stable version
+     but cannot compare it with its own commit.
 
 Dropped on purpose, and not parity gaps:
 
@@ -1126,11 +1111,13 @@ installed test.
 | Remote-control security: who may control the printer over the network, an audit record, and a touchscreen sign that remote control is active | The [security model](SECURITY_MODEL.md) is written, and a **HOST** [check](evidence/SECURITY_MODEL_2026-12-14.md) keeps its listener and route inventory matched to the sources. The [site page](../website/content/docs/network-security.md) states it (Phase 4 item 9). The [LAN badge](evidence/PRODUCT_PARITY_2026-12-12.md) reports attempts without identifying anyone. Cura accepts uploads and job control without authentication. Authentication is not a release condition (owner decision, 2026-12-10) | A written trusted-LAN security model, implemented and tested |
 | Extruder jog in the Web UI | [HOST checks](evidence/PRODUCT_PARITY_2026-12-12.md) cover temperature gating and confirmation | Prove the guard and bounded movement on the installed printer |
 | Network setup from USB files, Wi-Fi and Ethernet | Built | Proven on the image's client-only network configuration |
+| On-screen keyboard for Wi-Fi setup | Planned. The first step is a standalone keyboard for entering a network name and masked passphrase. | Join a Wi-Fi network from the installed touchscreen in client mode, verify cancellation leaves settings unchanged and confirm the passphrase stays hidden. |
 | Material profile import from USB | Built | Proven on the image |
 | Diagnostics: Air Manager state and fan control, build-volume temperature, redacted log export | Built in source; not installed on a tested printer | Closed in step 6; listed here so the feature list is complete |
-| Third-party slicers: PrusaSlicer, OrcaSlicer, and others | Planned. [Development profiles](../slicer-profiles/README.md) for PrusaSlicer and OrcaSlicer pass the offline check in [host runs](evidence/SLICER_PROFILES_2026-12-14.md). Admission logs commands outside the reviewed set and refuses only `G10`, `G11`, `M302` and malformed lines. Their jobs state the nozzle and material in the header lines of a Cura job (owner decision, 2026-12-18), read back in [host runs](evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md). No print has been made and no profile is released ([slicer compatibility](SLICER_COMPATIBILITY.md)) | Published, tested profiles with reviewed start and end G-code, a preflight check of each job, a clear report of any command Deneb does not support, and a review that shows a job's material and nozzle as it does for a Cura job |
+| Third-party slicers: PrusaSlicer, OrcaSlicer, and others | Planned. [Development profiles](../slicer-profiles/README.md) for PrusaSlicer and OrcaSlicer pass the offline check in [host runs](evidence/SLICER_PROFILES_2026-12-14.md). Admission refuses `G10`, `G11`, `M302`, the five Connect collisions and malformed lines. It logs other accepted commands outside the reviewed set. Their jobs state the nozzle and material in the header lines of a Cura job (owner decision, 2026-12-18), read back in [host runs](evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md). No print has been made and no profile is released ([slicer compatibility](SLICER_COMPATIBILITY.md)) | Published, tested profiles with reviewed start and end G-code, a preflight check of each job, a clear report of any command Deneb does not support, and a review that shows a job's material and nozzle as it does for a Cura job |
 | Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
-| Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. No code exists. Decided by the owner: the sounds are off after an install. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). The startup melody is not part of this row; it is on the wishlist below | Feedback tones on touch input at the recorded pitches, and the setting on both screens, off after an install and kept across a reboot |
+| Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. Decided by the owner: the sounds are off after an install. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). | Feedback tones on touch input at the recorded pitches, and the setting on both screens, off after an install and kept across a reboot |
+| A short, joyful science-fiction startup melody on GPIO 18 | Planned from the owner's wishlist (2026-12-10). Off by default. Requires both Touch sounds and a separate startup opt-in | The installed panel plays once on a healthy start, stays silent on a UI restart or failure and releases the buzzer. Verify the melody and normal touch feedback on the printer |
 | A touchscreen setting that switches the Web UI on and off | [HOST checks](evidence/IMAGE_ADMIN_SETTINGS_2026-12-12.md) cover page visibility. The owner requires Web pages on after installation. Switching them off leaves network control through the API available (step 5). | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page, the REST API and printing from Cura work as before, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
 | Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | [HOST checks](evidence/SD_CARD_REFORMAT_2026-12-14.md) cover the option on both screens: the red warning, confirmation, refusal during a print, upload or pending Stop, the lock held throughout and acceptance afterwards. No image has the block-device backend, so both screens say formatting is unavailable (open owner decision on the formatter). Step 5 requires the full-card layout of Phase 3 item 3, including for a changed card. The owner accepts that Open Access would let anyone on the LAN request formatting. The owner requires confirmation, a red warning and refusal during a print. The author added the upload exclusion and the block on new jobs and uploads during formatting. | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active or an upload is in progress, and no print and no upload starts while the card is being formatted. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
 
@@ -1142,10 +1129,6 @@ priority and no order, their details are settled when someone picks one up,
 and they are not part of the exit gate. An item gets a row in the table
 before work on it starts:
 
-- a startup melody from the buzzer. The owner wants it to feel like space or
-  science fiction, and euphoric;
-- an on-screen keyboard for the touchscreen, and with it Wi-Fi setup on the
-  touchscreen;
 - more than the "Check for update" button of Part A item 3.
 
 Exit gate: the repeated comparison shows every stock function as present,
