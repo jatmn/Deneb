@@ -8,17 +8,19 @@
 #include <string.h>
 #include <strings.h>
 
+/* Match the stock UM2+ Connect Generic print_temp by profile GUID only.
+ * Imported profiles with similar names need their own temperature data. */
 static const deneb_print_profile_material_choice_t material_choices[] = {
-    {"Generic PLA", "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9", "PLA", "Generic"},
-    {"Generic Tough PLA", "9d5d2d7c-4e77-441c-85a0-e9eefd4aa68c", "Tough PLA", "Generic"},
-    {"Generic PETG", "1cbfaeb3-1906-4b26-b2e7-6f777a8c197a", "PETG", "Generic"},
-    {"Generic ABS", "60636bb4-518f-42e7-8237-fe77b194ebe0", "ABS", "Generic"},
-    {"Generic CPE", "12f41353-1a33-415e-8b4f-a775a6c70cc6", "CPE", "Generic"},
-    {"Generic CPE+", "e2409626-b5a0-4025-b73e-b58070219259", "CPE+", "Generic"},
-    {"Generic Nylon", "28fb4162-db74-49e1-9008-d05f1e8bef5c", "Nylon", "Generic"},
-    {"Generic PC", "98c05714-bf4e-4455-ba27-57d74fe331e4", "PC", "Generic"},
-    {"Generic PP", "aa22e9c7-421f-4745-afc2-81851694394a", "PP", "Generic"},
-    {"Generic TPU 95A", "1d52b2be-a3a2-41de-a8b1-3bcdb5618695", "TPU 95A", "Generic"},
+    {"Generic PLA", "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9", "PLA", "Generic", 210},
+    {"Generic Tough PLA", "9d5d2d7c-4e77-441c-85a0-e9eefd4aa68c", "Tough PLA", "Generic", 225},
+    {"Generic PETG", "1cbfaeb3-1906-4b26-b2e7-6f777a8c197a", "PETG", "Generic", 245},
+    {"Generic ABS", "60636bb4-518f-42e7-8237-fe77b194ebe0", "ABS", "Generic", 250},
+    {"Generic CPE", "12f41353-1a33-415e-8b4f-a775a6c70cc6", "CPE", "Generic", 250},
+    {"Generic CPE+", "e2409626-b5a0-4025-b73e-b58070219259", "CPE+", "Generic", 260},
+    {"Generic Nylon", "28fb4162-db74-49e1-9008-d05f1e8bef5c", "Nylon", "Generic", 250},
+    {"Generic PC", "98c05714-bf4e-4455-ba27-57d74fe331e4", "PC", "Generic", 260},
+    {"Generic PP", "aa22e9c7-421f-4745-afc2-81851694394a", "PP", "Generic", 220},
+    {"Generic TPU 95A", "1d52b2be-a3a2-41de-a8b1-3bcdb5618695", "TPU 95A", "Generic", 235},
 };
 
 _Static_assert(sizeof(material_choices) / sizeof(material_choices[0]) ==
@@ -72,7 +74,8 @@ deneb_print_profile_material_choice(size_t index)
     return &material_choices[index];
 }
 
-const char *deneb_print_profile_material_label_from_guid(const char *guid)
+const deneb_print_profile_material_choice_t *
+deneb_print_profile_builtin_from_guid(const char *guid)
 {
     size_t i;
 
@@ -81,10 +84,16 @@ const char *deneb_print_profile_material_label_from_guid(const char *guid)
 
     for (i = 0; i < deneb_print_profile_material_choice_count(); i++) {
         if (strcasecmp(material_choices[i].guid, guid) == 0)
-            return material_choices[i].label;
+            return &material_choices[i];
     }
 
     return NULL;
+}
+
+const char *deneb_print_profile_material_label_from_guid(const char *guid)
+{
+    const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(guid);
+    return choice ? choice->label : NULL;
 }
 
 int deneb_print_profile_material_assignment(const char *guid, char *out, size_t out_sz)
