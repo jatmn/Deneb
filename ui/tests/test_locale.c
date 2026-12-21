@@ -199,7 +199,17 @@ int main(int argc, char **argv)
         assert(strcmp(locale_get("print.page"), languages[i].page) == 0);
         assert((!strcmp(local, "Local file scan incomplete")) == english);
         assert((!strcmp(usb, "USB scan incomplete")) == english);
-        assert(strcmp(locale_get("print_conflict.required"), "File requires") == 0);
+        const char *required = locale_get("print_conflict.required");
+        assert((!strcmp(required, "File requires")) == english);
+        assert(strcmp(required, locale_get("print_conflict.loaded")));
+        assert(strstr(locale_get("print_conflict.expired"), locale_get("print_conflict.close")));
+        assert(strstr(locale_get("level.cancel_unconfirmed"), locale_get("print.cancel")));
+        if (!strncmp(languages[i].code, "en-", 3)) {
+            /* Keep critical advice readable even in the novelty locales. */
+            assert(strstr(locale_get("error.power"), "24 V"));
+            assert(strstr(locale_get("error.z"), "Do not move or home"));
+            assert(strstr(locale_get("error.xy"), "Do not move or home"));
+        }
     }
 
     char formatted[128];
