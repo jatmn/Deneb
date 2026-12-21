@@ -17,6 +17,7 @@ typedef struct {
     float bed_temp_set;
     bool nozzle_temp_missing;
     bool bed_temp_missing;
+    uint64_t material_sample_ms; /* acknowledged probe, CLOCK_MONOTONIC */
     float topcap_temp_cur;
     bool topcap_present;
     int frame_light_pct;
@@ -29,6 +30,7 @@ typedef struct {
     char filename[128];
     char source[32];
     char uuid[64];
+    char plate_job_uuid[64];
     char cloud_job_id[96];
     char firmware[64];
     char machine_type[16];

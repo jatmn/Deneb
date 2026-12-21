@@ -4,8 +4,11 @@
  * Printer endpoint implementations. Maps printer_state_t to UM API v1 format.
  */
 
+#include "api_cluster.h"
 #include "api_printer.h"
+#include "api_auth.h"
 #include "backend_zmq.h"
+#include "command_format.h"
 #include "gcode_command.h"
 #include "json_field.h"
 #include "json_writer.h"
@@ -101,6 +104,7 @@ void api_printer_status_get(const http_request_t *req, http_response_t *resp)
     char buf[32];
     deneb_printer_status_response_t status;
     backend_zmq_get_printer_status_response(&status);
+    status.status_label = backend_zmq_get_client_status_label();
     if (deneb_printer_status_response_format_status(&status, buf,
                                                     sizeof(buf)) < 0) {
         resp->status_code = 500;
@@ -118,6 +122,7 @@ void api_printer_get(const http_request_t *req, http_response_t *resp)
     deneb_printer_status_response_t status;
 
     backend_zmq_get_printer_status_response(&status);
+    status.profile = api_cluster_printer_profile();
     if (deneb_printer_status_response_format_um_root(&status, buf,
                                                      sizeof(buf)) < 0) {
         resp->status_code = 500;
@@ -226,6 +231,7 @@ void api_printer_extruders_get(const http_request_t *req, http_response_t *resp)
     deneb_printer_status_response_t status;
 
     backend_zmq_get_printer_status_response(&status);
+    status.profile = api_cluster_printer_profile();
     set_printer_response(
         resp,
         deneb_printer_status_response_format_um_extruders(&status, buf,
@@ -240,6 +246,7 @@ void api_printer_extruder_get(const http_request_t *req, http_response_t *resp)
     deneb_printer_status_response_t status;
 
     backend_zmq_get_printer_status_response(&status);
+    status.profile = api_cluster_printer_profile();
     set_printer_response(
         resp,
         deneb_printer_status_response_format_um_extruder(&status, buf,
@@ -254,6 +261,7 @@ void api_printer_hotend_get(const http_request_t *req, http_response_t *resp)
     deneb_printer_status_response_t status;
 
     backend_zmq_get_printer_status_response(&status);
+    status.profile = api_cluster_printer_profile();
     set_printer_response(
         resp,
         deneb_printer_status_response_format_um_hotend(&status, 1, buf,
@@ -287,32 +295,40 @@ void api_printer_feeder_get(const http_request_t *req, http_response_t *resp)
 void api_printer_material_get(const http_request_t *req, http_response_t *resp)
 {
     (void)req;
-    char buf[80];
+    char buf[DENEB_PRINTER_MATERIAL_CAP];
+    deneb_printer_profile_t profile = api_cluster_printer_profile();
     set_printer_response(
         resp,
-        deneb_printer_status_response_format_um_material(buf, sizeof(buf)),
+        deneb_printer_status_response_format_um_material(
+            profile.material_guid, buf, sizeof(buf)),
         buf, "{\"message\":\"Printer material response too large\"}");
+}
+
+static void light_target(http_response_t *resp, int scalar)
+{
+    const printer_state_t *state = backend_zmq_get_state();
+    if (!state->connected || state->frame_light_pct < 0) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"message\":\"Light target unknown\"}");
+        return;
+    }
+    char buf[128];
+    int level = state->frame_light_pct;
+    int n = scalar ? deneb_printer_status_response_format_um_led_brightness(level, buf, sizeof(buf)) :
+                     deneb_printer_status_response_format_um_led(level, buf, sizeof(buf));
+    set_printer_response(resp, n, buf, "{\"message\":\"Invalid light target\"}");
 }
 
 void api_printer_led_get(const http_request_t *req, http_response_t *resp)
 {
     (void)req;
-    char buf[128];
-    set_printer_response(
-        resp,
-        deneb_printer_status_response_format_um_led(buf, sizeof(buf)),
-        buf, "{\"message\":\"Printer LED response too large\"}");
+    light_target(resp, 0);
 }
 
 void api_printer_led_brightness_get(const http_request_t *req, http_response_t *resp)
 {
     (void)req;
-    char buf[8];
-    set_printer_response(
-        resp,
-        deneb_printer_status_response_format_um_led_brightness(buf,
-                                                               sizeof(buf)),
-        buf, "{\"message\":\"Printer LED brightness response too large\"}");
+    light_target(resp, 1);
 }
 
 void api_printer_led_hue_get(const http_request_t *req, http_response_t *resp)
@@ -453,25 +469,98 @@ void api_printer_position_post(const http_request_t *req, http_response_t *resp)
     api_http_set_body_str(resp, "{\"message\":\"OK\"}");
 }
 
+static const char *light_space(const char *s)
+{
+    return s + strspn(s, " \t\r\n");
+}
+
+/* Decimal percentage, rounded to the nearest panel setting. Only zero
+ * hue and saturation are representable on the white frame light. */
+static int light_number(const char **cursor, int limit)
+{
+    const char *p = light_space(*cursor);
+    size_t digits = strspn(p, "0123456789");
+    if (!digits || digits > 3 || (*p == '0' && digits > 1))
+        return -1;
+    int value = 0;
+    for (size_t i = 0; i < digits; ++i)
+        value = value * 10 + (*p++ - '0');
+    if (value > limit)
+        return -1;
+    if (*p == '.') {
+        ++p;
+        size_t decimals = strspn(p, "0123456789");
+        if (!decimals || (value == limit && strspn(p, "0") != decimals))
+            return -1;
+        if (*p >= '5') ++value;
+        p += decimals;
+    }
+    *cursor = light_space(p);
+    return value;
+}
+
+static int light_level(const http_request_t *req, int scalar)
+{
+    if (req->body_len != (int)strlen(req->body) || req->is_multipart)
+        return -1;
+    const char *p = light_space(req->body);
+    if (scalar) {
+        int value = light_number(&p, 100);
+        return *p ? -1 : value;
+    }
+    if (*p++ != '{') return -1;
+    int brightness = -1;
+    unsigned seen = 0;
+    static const char *const keys[] = {"\"brightness\"", "\"hue\"", "\"saturation\""};
+    for (;;) {
+        p = light_space(p);
+        unsigned i = 0;
+        while (i < 3 && strncmp(p, keys[i], strlen(keys[i]))) ++i;
+        if (i == 3 || (seen & (1u << i))) return -1;
+        seen |= 1u << i;
+        p = light_space(p + strlen(keys[i]));
+        if (*p++ != ':') return -1;
+        int value = light_number(&p, i ? 0 : 100);
+        if (value < 0) return -1;
+        if (!i) brightness = value;
+        if (*p == '}') return *light_space(p + 1) ? -1 : brightness;
+        if (*p++ != ',') return -1;
+    }
+}
+
+static void set_light(const http_request_t *req, http_response_t *resp, int scalar)
+{
+    char command[32];
+    const printer_state_t *state = backend_zmq_get_state();
+    int level = light_level(req, scalar);
+    if (!api_auth_is_setup_complete()) {
+        resp->status_code = 403;
+    } else if (level < 0 || deneb_gcode_format_frame_light(level, command, sizeof(command))) {
+        resp->status_code = 400;
+    } else if (!state->connected || state->has_error) {
+        resp->status_code = 409;
+    } else {
+        int rc = backend_zmq_send_gcode(command);
+        if (!rc) {
+            resp->status_code = 204;
+            return;
+        }
+        if (rc == DENEB_COMMAND_UNCONFIRMED) {
+            resp->status_code = 503;
+            api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+            return;
+        }
+        resp->status_code = 409;
+    }
+    api_http_set_body_str(resp, "{\"message\":\"Light request refused\",\"outcome\":\"rejected\"}");
+}
+
 void api_printer_led_put(const http_request_t *req, http_response_t *resp)
 {
-    (void)req;
-    (void)resp;
-    resp->status_code = 501;
-    api_http_set_body_str(resp, "{\"message\":\"Not implemented\"}");
+    set_light(req, resp, 0);
 }
 
 void api_printer_led_brightness_put(const http_request_t *req, http_response_t *resp)
 {
-    (void)req;
-    (void)resp;
-    resp->status_code = 501;
-    api_http_set_body_str(resp, "{\"message\":\"Not implemented\"}");
-}
-
-void api_printer_validate_post(const http_request_t *req, http_response_t *resp)
-{
-    (void)req;
-    /* Stub: always valid */
-    api_http_set_body_str(resp, "{\"valid\":true}");
+    set_light(req, resp, 1);
 }

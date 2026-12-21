@@ -40,7 +40,7 @@ void deneb_status_transition_init(deneb_status_transition_t *transition)
 deneb_status_filename_context_t deneb_status_state_filename_context(
     const deneb_backend_status_state_t *state)
 {
-    return deneb_status_filename_context_from_fields(
+    deneb_status_filename_context_t ctx = deneb_status_filename_context_from_fields(
         state ? state->current_req : NULL,
         state ? state->filename : NULL,
         state ? state->uuid : NULL,
@@ -50,14 +50,18 @@ deneb_status_filename_context_t deneb_status_state_filename_context(
         state ? state->nozzle_temp_set : 0.0f,
         state ? state->is_printing : 0,
         state ? state->is_paused : 0);
+    ctx.native_media = state && state->has_native_active && state->native_active &&
+        (!strcmp(state->source, DENEB_PRINT_USB_JOB_SOURCE) || !strcmp(state->source, "SD"));
+    return ctx;
 }
 
 int deneb_status_state_has_print_name(
     const deneb_backend_status_state_t *state,
     const char *display_name)
 {
-    return deneb_print_file_is_candidate(display_name) ||
-           (state && deneb_print_file_is_candidate(state->filename));
+    deneb_status_filename_context_t ctx = deneb_status_state_filename_context(state);
+    return deneb_status_filename_is_print(&ctx, display_name) ||
+           deneb_status_filename_is_print(&ctx, ctx.filename);
 }
 
 int deneb_status_state_has_print_context(
@@ -70,7 +74,7 @@ int deneb_status_state_has_print_context(
         state->current_req, state->filename, state->time_total,
         state->time_left, state->bed_temp_set, state->nozzle_temp_set,
         state->is_printing, state->is_paused,
-        deneb_print_file_is_candidate(state->filename));
+        deneb_status_state_has_print_name(state, NULL));
 }
 
 int deneb_status_state_has_abort_context(
@@ -117,11 +121,20 @@ int deneb_status_state_transition_from_pair(
     transition->print_paused = !prev->is_paused && curr->is_paused;
     transition->print_ended = prev->is_printing && !curr->is_printing;
     transition->print_started = !prev->is_printing && curr->is_printing;
-    if (transition->print_ended)
-        transition->completion_label =
-            deneb_print_completion_state_label_with_req(
-                curr->has_error, prev->time_total, prev->time_left,
-                curr->current_req);
+    if (transition->print_ended) {
+        /* The service releases a stopped job to Idle and a finished one
+         * to Complete. Trust Idle over an expired estimate only when the
+         * removal record identifies this print. */
+        if (!curr->has_error && curr->plate_id && deneb_print_is_job_uuid(prev->uuid) &&
+            !strcmp(curr->plate_job_uuid, prev->uuid) &&
+            !strcmp(curr->current_req, DENEB_PRINT_REQ_IDLE))
+            transition->completion_label = "stopped";
+        else
+            transition->completion_label =
+                deneb_print_completion_state_label_with_req(
+                    curr->has_error, prev->time_total, prev->time_left,
+                    curr->current_req);
+    }
 
     return 0;
 }
@@ -171,6 +184,7 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
     bool unavailable = !strcmp(payload.error_key, "controller_unavailable");
     state->nozzle_temp_missing = unavailable || payload.nozzle_temp_missing;
     state->bed_temp_missing = unavailable || payload.bed_temp_missing;
+    state->material_sample_ms = payload.material_sample_ms;
     state->topcap_temp_cur = payload.topcap_temp_cur;
     state->topcap_present = payload.topcap_present != 0;
     state->frame_light_pct = payload.frame_light_pct;
@@ -183,6 +197,8 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
     state->progress = payload.progress;
     copy_text(state->source, sizeof(state->source), payload.source);
     copy_text(state->uuid, sizeof(state->uuid), payload.uuid);
+    copy_text(state->plate_job_uuid, sizeof(state->plate_job_uuid),
+              payload.plate_job_uuid);
     copy_text(state->cloud_job_id, sizeof(state->cloud_job_id),
               payload.cloud_job_id);
     copy_text(state->current_req, sizeof(state->current_req), payload.req);

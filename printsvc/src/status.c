@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "config.h"
 #include "json_string.h"
+#include "material_workflow.h"
 #include "print_control.h"
 #include "print_state_rules.h"
+#include "service_context.h"
 #include "status.h"
+#include "status_state.h"
 #include <inttypes.h>
 
 #include <stdio.h>
@@ -46,6 +49,18 @@ int deneb_status_has_active_print(const deneb_status_t *status)
 static const char *safe_file(const char *file)
 {
     return file && file[0] ? file : DENEB_PRINT_NONE_VALUE;
+}
+
+/* Check the original controller values before rounding them for display. */
+bool deneb_status_material_sample_ready(const deneb_status_t *s)
+{
+    if (!s || s->state != DENEB_PRINT_STATE_MANUAL_HEATING ||
+        s->material_sample_ms <= 0 || s->head_report_target != s->head_t_set ||
+        !deneb_material_temperature_ready(s->head_t_cur, s->head_t_set) ||
+        s->head_t_set != (int)s->head_t_set)
+        return false;
+    long long now = deneb_service_context_monotonic_ms();
+    return now >= s->material_sample_ms && now - s->material_sample_ms < DENEB_STATUS_STALE_MS;
 }
 
 int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size_t out_sz)
@@ -140,6 +155,17 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
                  status->time_total, status->time_left,
                  req, status->fault ? "[1]" : "[]");
 
+    /* Never drop core telemetry to make room for the optional probe time. */
+    if (n > 0 && (size_t)n < out_sz && deneb_status_material_sample_ready(status)) {
+        char sample[48];
+        int added = snprintf(sample, sizeof(sample), ",\"materialSampleMs\":\"%lld\"}",
+                             status->material_sample_ms);
+        if (added > 0 && (size_t)added < sizeof(sample) && (size_t)added <= out_sz - (size_t)n) {
+            memcpy(out + n - 1, sample, (size_t)added + 1);
+            n += added - 1;
+        }
+    }
+
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
     if (status->plate_id && !status->fault &&
@@ -149,6 +175,15 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
         if (added < 0 || (size_t)added > out_sz - (size_t)n)
             return -1;
         n += added - 1;
+        /* Optional. Never lose the occupancy flag for lack of room. */
+        if (deneb_print_is_job_uuid(status->plate_job_uuid) &&
+            out_sz - (size_t)n >= sizeof(",\"plateJobUuid\":\"\"") + 36) {
+            added = snprintf(out + n - 1, out_sz - (size_t)n + 1,
+                             ",\"plateJobUuid\":\"%s\"}", status->plate_job_uuid);
+            if (added < 0)
+                return -1;
+            n += added - 1;
+        }
     }
     /* Never displace the core status from an already full frame. */
     if (status->frame_light_pct >= 0 && status->frame_light_pct <= 100 &&

@@ -27,6 +27,8 @@ static bool new_token(uint64_t *token)
 bool deneb_plate_restore(deneb_print_service_t *svc, const char *directory)
 {
     svc->plate_directory = directory;
+    svc->plate_restore_failed = true;
+    svc->status.plate_id = 0;
     int dir = settings(svc);
     if (dir < 0)
         return false;
@@ -34,14 +36,19 @@ bool deneb_plate_restore(deneb_print_service_t *svc, const char *directory)
     uint64_t token = 0;
     bool ok = fstatat(dir, MARKER, &st, AT_SYMLINK_NOFOLLOW) ?
               errno == ENOENT : S_ISREG(st.st_mode) && new_token(&token);
+    svc->plate_restore_failed = !ok;
     close(dir);
-    if (ok)
+    if (ok) {
         svc->status.plate_id = token;
+        svc->status.plate_job_uuid[0] = '\0';
+    }
     return ok;
 }
 
 bool deneb_plate_claim(deneb_print_service_t *svc)
 {
+    if (svc->plate_restore_failed)
+        return false;
     if (!svc->plate_directory)
         return true;
     uint64_t token;
@@ -78,7 +85,9 @@ bool deneb_plate_clear(deneb_print_service_t *svc, uint64_t token)
     /* A previous unlink can have succeeded with an uncertain sync. */
     bool ok = (!unlinkat(dir, MARKER, 0) || errno == ENOENT) && !fsync(dir);
     close(dir);
-    if (ok)
+    if (ok) {
         svc->status.plate_id = 0;
+        svc->status.plate_job_uuid[0] = '\0';
+    }
     return ok;
 }
