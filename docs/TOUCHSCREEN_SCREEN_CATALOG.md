@@ -21,21 +21,9 @@ cmake -S ui -B build/catalog-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Releas
     -DGIT_VERSION=0.0.0-test+000000000000
 cmake --build build/catalog-ui --parallel --target deneb-ui
 shots=$(mktemp -d)
-for slug in \
-    access-storage change-material diagnostics error factory-reset \
-    firmware-updated format-card frame-lighting home job-warning jog-plate \
-    lan-history language level-build-plate level-plate maintenance \
-    manual-control material material-confirm move-material nozzle-confirm \
-    nozzle-size paused plate-cooling plate-removal print-conflict \
-    print-folder print-from-usb print-import print-interrupted \
-    print-review printing replace-card saved-jobs set-material \
-    set-material-color settings settings-sound setup-card status \
-    temperature touch-sounds update-firmware update-scan
-do
-    build/catalog-ui/deneb-ui --lang en --screenshot-dir "$shots" --screenshot-screen "$slug"
-done
+build/catalog-ui/deneb-ui --lang en --screenshot-dir "$shots"
 sh tools/convert-ui-screenshots.sh "$shots" "$shots/png"
-for png in "$shots"/png/*.png; do cmp "$png" "docs/touchscreen-screens/${png##*/}"; done
+diff -qr docs/touchscreen-screens "$shots/png"
 ```
 
 To update one image, start with an empty temporary directory and add
@@ -47,3 +35,6 @@ to check image dimensions, links and gallery counts.
 
 The first-card, replacement and format prompts illustrate an experimental
 build. The examples use a simulated card and never open a storage device.
+
+The printer UUID, QR code, access point and pairing code are examples.
+No pairing, network setup or cloud connection is made during capture.

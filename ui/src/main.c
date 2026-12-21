@@ -84,6 +84,14 @@ extern const screen_ops_t screen_plate_cooling_example;
 extern const screen_ops_t screen_setup_card_example;
 extern const screen_ops_t screen_replace_card_example;
 extern const screen_ops_t screen_format_card_example;
+extern const screen_ops_t screen_printer_id_example;
+extern const screen_ops_t screen_wifi_keyboard_example;
+extern const screen_ops_t screen_wifi_save_example;
+extern const screen_ops_t screen_wifi_forget_example;
+extern const screen_ops_t screen_df_pin_example;
+extern const screen_ops_t screen_df_timeout_example;
+extern const screen_ops_t screen_df_retry_example;
+extern const screen_ops_t screen_df_disconnect_example;
 extern const screen_ops_t screen_material_confirm_example;
 extern const screen_ops_t screen_nozzle_confirm_example;
 extern const screen_ops_t screen_material_move_example;
@@ -94,6 +102,7 @@ extern const screen_ops_t screen_nozzle_size_example;
 void status_show_lan_badge_example(void);
 void diagnostics_show_lan_button(void);
 #endif
+extern const screen_ops_t screen_about_example, screen_digital_factory_example;
 extern const screen_ops_t screen_frame_example;
 extern const screen_ops_t screen_print_conflict_example;
 extern const screen_ops_t screen_print_review_example;
@@ -434,6 +443,14 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"setup-card", &screen_setup_card_example, NULL, NULL, NULL},
         {"replace-card", &screen_replace_card_example, NULL, NULL, NULL},
         {"format-card", &screen_format_card_example, NULL, NULL, NULL},
+        {"printer-id", &screen_printer_id_example, NULL, NULL, NULL},
+        {"wifi-keyboard", &screen_wifi_keyboard_example, NULL, NULL, NULL},
+        {"wifi-save", &screen_wifi_save_example, NULL, NULL, NULL},
+        {"wifi-forget", &screen_wifi_forget_example, NULL, NULL, NULL},
+        {"digital-factory-pin", &screen_df_pin_example, NULL, NULL, NULL},
+        {"digital-factory-timeout", &screen_df_timeout_example, NULL, NULL, NULL},
+        {"digital-factory-retry", &screen_df_retry_example, NULL, NULL, NULL},
+        {"digital-factory-disconnect", &screen_df_disconnect_example, NULL, NULL, NULL},
         {"material-confirm", &screen_material_confirm_example, NULL, NULL, NULL},
         {"nozzle-confirm", &screen_nozzle_confirm_example, NULL, NULL, NULL},
         {"move-material", &screen_material_move_example, NULL, NULL, NULL},
@@ -469,10 +486,10 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"nozzle-size", &screen_nozzle_size, NULL, NULL, NULL},
 #endif
         {"network", &screen_network, NULL, NULL, NULL},
-        {"digital-factory", &screen_digital_factory, NULL, NULL, NULL},
+        {"digital-factory", &screen_digital_factory_example, NULL, NULL, NULL},
         {"frame-lighting", &screen_frame_example, NULL, NULL, NULL},
         {"factory-reset", &screen_factory_reset, NULL, NULL, NULL},
-        {"about", &screen_about, NULL, NULL, NULL},
+        {"about", &screen_about_example, NULL, NULL, NULL},
         {"error", &screen_error_example, "ER203  thermal_fault",
          "Error:BED_MAXTEMP_ERROR", "error.bed"},
     };
