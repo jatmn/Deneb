@@ -54,6 +54,13 @@ static int pending_dispatch_job(void *ctx,
     return backend_zmq_send_job(plan);
 }
 
+static void (*job_observer)(const printer_state_t *);
+
+void backend_zmq_set_job_observer(void (*observer)(const printer_state_t *))
+{
+    job_observer = observer;
+}
+
 int backend_zmq_send_pending_instruction(const char *uuid, const char *instruction)
 {
     deneb_pending_job_dispatch_ops_t ops = {
@@ -763,6 +770,8 @@ bool backend_zmq_poll(void)
             observe_cluster_fault(ts.tv_sec);
             if (status_fields_changed(&prev))
                 ++status_revision;
+            if (job_observer)
+                job_observer(&state);
             log_status_transition(&state);
         }
 

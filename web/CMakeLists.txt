@@ -517,7 +517,8 @@ if(ZMQ_TEST_INCLUDE_DIR AND ZMQ_TEST_LIBRARY)
         target_link_options(deneb-${client}-rpc-tests PRIVATE -Wl,--gc-sections)
         target_link_libraries(deneb-${client}-rpc-tests PRIVATE "${ZMQ_TEST_LIBRARY}" pthread)
         if(client STREQUAL "web")
-            target_compile_definitions(deneb-${client}-rpc-tests PRIVATE TEST_WEB_BACKEND)
+            target_compile_definitions(deneb-${client}-rpc-tests PRIVATE TEST_WEB_BACKEND
+                DENEB_PRINT_HISTORY_PATH="fixture-history.json")
             # The status projection regression drives the real subscription path.
             target_sources(deneb-${client}-rpc-tests PRIVATE
                 ../common/print/print_backend_route.c
@@ -526,6 +527,7 @@ if(ZMQ_TEST_INCLUDE_DIR AND ZMQ_TEST_LIBRARY)
                 ../common/print/print_timing_rules.c
                 ../common/print/printer_status_response.c
                 ../common/print/status_payload.c)
+            target_include_directories(deneb-${client}-rpc-tests PRIVATE ../printsvc/src)
         endif()
         add_test(NAME deneb-${client}-rpc-tests COMMAND deneb-${client}-rpc-tests)
         set_tests_properties(deneb-${client}-rpc-tests PROPERTIES TIMEOUT 10)

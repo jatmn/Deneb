@@ -749,7 +749,16 @@ void api_cluster_print_job_delete(const http_request_t *req, http_response_t *re
 
 void api_cluster_print_job_preview_get(const http_request_t *req, http_response_t *resp)
 {
-    (void)req;
+    char uuid[37];
+    if (cluster_job_uuid(req->path, "/preview_image", uuid) ||
+        cluster_job_uuid(req->path, "/preview", uuid)) {
+        if (req->authorization[0] && !api_cluster_material_session(req)) {
+            set_json_message(resp, 401, "Invalid session");
+            return;
+        }
+        if (api_print_job_cura_preview(uuid, resp))
+            return;
+    }
     resp->status_code = 404;
     resp->content_type[0] = '\0';
     api_http_set_body_str(resp, "");
