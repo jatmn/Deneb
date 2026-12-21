@@ -459,35 +459,7 @@ void wifi_setup_get_status(char *buf, int size)
         snprintf(buf, size, "%s", locale_get("network.wifi_configured"));
 }
 
-/* ------------------------------------------------------------------ */
-/* Clear WiFi config                                                   */
-/* ------------------------------------------------------------------ */
-
-wifi_result_t wifi_setup_clear(void)
-{
-    /* Clear STA config */
-    system("uci set wireless.sta.ssid=''");
-    system("uci set wireless.sta.key=''");
-    system("uci set wireless.sta.disabled='1'");
-
-    /* Disable radio */
-    system("uci set wireless.radio0.disabled='1'");
-
-    /* Reset network to DHCP */
-    system("uci set network.wwan.proto='dhcp'");
-    system("uci delete network.wwan.ipaddr 2>/dev/null");
-    system("uci delete network.wwan.netmask 2>/dev/null");
-    system("uci delete network.wwan.gateway 2>/dev/null");
-    system("uci delete network.wwan.dns 2>/dev/null");
-
-    int rc = system("uci commit");
-
-    /* Bring down WiFi */
-    system("(wifi down) >/dev/null 2>&1");
-
-    return rc == 0 ? WIFI_OK : WIFI_ERR_UCI_FAIL;
-}
-
+/* Switch power without deleting the saved profile. */
 wifi_result_t wifi_setup_set_enabled(bool enabled)
 {
     int rc;

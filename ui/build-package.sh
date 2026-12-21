@@ -238,8 +238,11 @@ chmod 0755 "${STAGING_DIR}/deneb-ui.init"
 cp "${REPO_ROOT}/LICENSE" "${STAGING_DIR}/LICENSE"
 cp "${REPO_ROOT}/THIRD_PARTY_NOTICES.md" "${STAGING_DIR}/THIRD_PARTY_NOTICES.md"
 cp "${SCRIPT_DIR}/lib/lvgl/LICENCE.txt" "${STAGING_DIR}/LVGL_LICENCE.txt"
+cp "${REPO_ROOT}/LICENSES/OFL-1.1.txt" "${STAGING_DIR}/OFL-1.1.txt"
 cp "${SCRIPT_DIR}/lib/lvgl/src/stdlib/builtin/LICENSE_SPRINTF.txt" "${STAGING_DIR}/LVGL_LICENSE_SPRINTF.txt"
 cp "${SCRIPT_DIR}/lib/lvgl/src/stdlib/builtin/LICENSE_TLSF.txt" "${STAGING_DIR}/LVGL_LICENSE_TLSF.txt"
+printf '\n' >> "${STAGING_DIR}/LVGL_LICENCE.txt"
+cat "${SCRIPT_DIR}/lib/lvgl/src/libs/qrcode/LICENSE.txt" >> "${STAGING_DIR}/LVGL_LICENCE.txt"
 sed -n '1,/^\*\/$/p' "${SCRIPT_DIR}/../common/lodepng/lodepng.c" > "${STAGING_DIR}/LODEPNG_LICENSE.txt"
 cp "${REPO_ROOT}/notices/libzmq-4.3.5-NOTICE.txt" "${STAGING_DIR}/LIBZMQ_NOTICE.txt"
 cp "${REPO_ROOT}/notices/MPL-2.0.txt" "${STAGING_DIR}/MPL-2.0.txt"
@@ -294,6 +297,7 @@ contents:
   LICENSE           - Deneb MPL-2.0 project license
   THIRD_PARTY_NOTICES.md - Third-party dependency notices
   LVGL_LICENCE.txt  - LVGL MIT license notice
+  OFL-1.1.txt       - SIL Open Font License for touchscreen bitmap subsets
   LVGL_LICENSE_SPRINTF.txt - LVGL bundled printf helper MIT license notice
   LVGL_LICENSE_TLSF.txt - LVGL bundled TLSF helper BSD-style license notice
   LODEPNG_LICENSE.txt - LodePNG zlib-style license notice
@@ -348,7 +352,7 @@ if [ -n "$package_runtime_key" ]; then
     set -- MUSL_COPYRIGHT.txt GCC_COPYING3.txt GCC_COPYING.RUNTIME.txt
 fi
 TAR_OPTIONS='' tar --format=gnu --sort=name --mtime="@$PACKAGE_EPOCH" --owner=0 --group=0 --numeric-owner -cf "$OUTPUT_IMG" \
-    deneb-ui deneb-ui.init update.sh ./*.json LICENSE THIRD_PARTY_NOTICES.md LVGL_LICENCE.txt LVGL_LICENSE_SPRINTF.txt LVGL_LICENSE_TLSF.txt LODEPNG_LICENSE.txt LIBZMQ_NOTICE.txt MPL-2.0.txt MBEDTLS_LICENSE.txt LIGHTTPD_LICENSE.txt "$@" manifest.txt \
+    deneb-ui deneb-ui.init update.sh ./*.json LICENSE THIRD_PARTY_NOTICES.md LVGL_LICENCE.txt LVGL_LICENSE_SPRINTF.txt LVGL_LICENSE_TLSF.txt OFL-1.1.txt LODEPNG_LICENSE.txt LIBZMQ_NOTICE.txt MPL-2.0.txt MBEDTLS_LICENSE.txt LIGHTTPD_LICENSE.txt "$@" manifest.txt \
     deneb-api deneb-dfsvc deneb-mdns deneb-printsvc deneb-printsvc-smoke deneb-printsvc-smoke-verify deneb-printsvc-smoke-compare deneb-printsvc-smoke-selftest deneb-printsvc-stability deneb-active-physical-soak-runner deneb-printsvc-stock-baseline deneb-printsvc-cli-selftest deneb-printsvc-init-selftest deneb-printsvc-native-audit deneb-printsvc-native-audit-selftest deneb-printsvc-integration-audit \
     deneb-runtime-inventory \
     deneb-printsvc-macros lighttpd deneb-api.init deneb-web.init deneb-mdns.init deneb-printsvc.init digitalfactory.init lighttpd.conf www
