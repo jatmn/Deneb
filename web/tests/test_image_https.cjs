@@ -1170,6 +1170,18 @@ touch changed
         if (!visible) assert.equal((await setPolicy('off')).status, 403);
         assert.equal((await request(false, cluster)).data, '[]');
     }
+    // The panel hides the pages after the request was accepted, just before
+    // the save takes the admin lock. The save is refused and changes nothing.
+    const hideAtLock = path.join(root, 'hide-pages-at-admin-lock');
+    for (const [save, file] of [[setSound, sound], [setPolicy, policy]]) {
+        const before = fs.readFileSync(file, 'utf8');
+        fs.writeFileSync(hideAtLock, '');
+        assert.equal((await save(before === '1\n' ? 'off' : 'on')).status, 403);
+        assert.equal(fs.existsSync(hideAtLock), false);
+        assert.equal(fs.readlinkSync(www), '../usr/share/deneb/empty');
+        assert.equal(fs.readFileSync(file, 'utf8'), before);
+        assert.equal(spawnSync(pages, ['on'], { cwd: root }).status, 0);
+    }
     // Use the installed configuration. All four TLS streams must coexist
     // with same-origin REST and native HTTP Cura clients.
     function descriptors(child) {

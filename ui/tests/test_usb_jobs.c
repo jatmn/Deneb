@@ -179,7 +179,27 @@ static void check_list(void)
     for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i)
         assert(!unlink(files[i]));
 
+    /* The touchscreen list agrees: a .ufp counts by its saved .gcode
+     * name. One folder and seven ordinary names fill exactly one page. */
     char path[160];
+    const char *lens[] = {"usb/Macro Lens Cap.ufp", "usb/Macro Lens Cap.gcode",
+        "usb/part0.gcode", "usb/part1.gcode", "usb/part2.gcode", "usb/part3.gcode",
+        "usb/part4.gcode", "usb/MOVE_BUILDPLATE_DOWN.ufp", "usb/move_buildplate_up.UFP",
+        "usb/home_and_center_head.ufp"};
+    for (size_t i = 0; i < sizeof(lens) / sizeof(*lens); ++i)
+        put(lens[i], "G1 X1\n");
+    request(LIST, "0\n", 0);
+    assert(strstr(reply, "\"name\":\"Macro Lens Cap.ufp\"") &&
+           strstr(reply, "\"name\":\"Macro Lens Cap.gcode\"") &&
+           !strstr(reply, "buildplate") && !strstr(reply, "BUILDPLATE") &&
+           !strstr(reply, "home_and") && strstr(reply, "],\"more\":false}"));
+    int names = 0;
+    for (char *p = reply; (p = strstr(p, "\"name\":")); ++p)
+        ++names;
+    assert(names == 8);
+    for (size_t i = 0; i < sizeof(lens) / sizeof(*lens); ++i)
+        assert(!unlink(lens[i]));
+
     for (int i = 0; i < 9; ++i) {
         snprintf(path, sizeof(path), "usb/%d%0120d.gcode", i, 0);
         put(path, "G1 X1\n");

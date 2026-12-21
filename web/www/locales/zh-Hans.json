@@ -27,6 +27,7 @@
   "web.usb.title": "U 盘",
   "web.usb.read": "浏览 U 盘",
   "web.usb.up": "上一级",
+  "web.usb.reload": "刷新此文件夹页",
   "web.usb.open": "打开文件夹",
   "web.usb.save": "保存到 microSD 卡",
   "web.usb.confirm": "仅保存副本到 microSD 卡，不开始打印？",

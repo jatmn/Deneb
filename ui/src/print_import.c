@@ -128,15 +128,8 @@ static print_save_result_t stage_model(print_import_t *job, int private_root,
 bool print_import_plan(const char *leaf, deneb_print_job_upload_storage_plan_t *plan)
 {
     char model[sizeof(plan->filename)];
-    if (deneb_print_job_file_has_extension(leaf, ".ufp")) {
-        if (deneb_print_job_file_replace_extension(leaf, ".gcode", model, sizeof(model)))
-            return false;
-        leaf = model;
-    } else if (!deneb_print_job_file_has_extension(leaf, ".gcode")) {
-        return false;
-    }
-    return print_saved_leaf(leaf) && !deneb_print_file_is_motion_macro(leaf) &&
-           !deneb_print_job_file_upload_storage_plan(leaf, plan) && !strcmp(leaf, plan->filename);
+    return print_usb_job_name(leaf, model, sizeof(model)) && print_saved_leaf(model) &&
+           !deneb_print_job_file_upload_storage_plan(model, plan) && !strcmp(model, plan->filename);
 }
 
 print_save_result_t print_import_save(print_import_t *job, int private_root)

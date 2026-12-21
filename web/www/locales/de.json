@@ -27,6 +27,7 @@
   "web.usb.title": "USB-Laufwerk",
   "web.usb.read": "USB durchsuchen",
   "web.usb.up": "Eine Ebene höher",
+  "web.usb.reload": "Diese Ordnerseite aktualisieren",
   "web.usb.open": "Ordner öffnen",
   "web.usb.save": "Auf microSD speichern",
   "web.usb.confirm": "Eine Kopie auf der microSD-Karte speichern, ohne zu drucken?",

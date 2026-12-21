@@ -408,18 +408,18 @@ controls vary by build.
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (57)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (58)</button>
     <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (13)</button>
     <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (15)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (29)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (30)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 57 of 57</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 58 of 58</span>
 </div>
 
 <div class="deneb-catalog">
 <article class="deneb-screen" data-category="printing">
-  <a class="deneb-zoom" href="/images/screens/home.png" data-title="Home" data-caption="Scroll to reach all controls. On the installed touchscreen, tap the printer name for Network or the connection indicator for Digital Factory. No live link means the connector has not confirmed a current connection. The Digital Factory page shows the last report.">
+  <a class="deneb-zoom" href="/images/screens/home.png" data-title="Home" data-caption="Scroll to reach all controls. On the installed touchscreen, tap the printer name for Network or the connection indicator for Digital Factory. No live link means the connector has not confirmed a current connection. The Digital Factory page shows the last report and still offers a connection retry, even when that report says Connected.">
     <div class="deneb-bezel">
       <img src="/images/screens/home.png" width="320" height="240" alt="Home screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -429,7 +429,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Home</h3>
-    <p>Scroll to reach all controls. On the installed touchscreen, tap the printer name for Network or the connection indicator for Digital Factory. No live link means the connector has not confirmed a current connection. The Digital Factory page shows the last report.</p>
+    <p>Scroll to reach all controls. On the installed touchscreen, tap the printer name for Network or the connection indicator for Digital Factory. No live link means the connector has not confirmed a current connection. The Digital Factory page shows the last report and still offers a connection retry, even when that report says Connected.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
@@ -867,7 +867,7 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/setup-welcome.png" data-title="Welcome to Deneb" data-caption="On the installed printer, choose Language to switch languages or Next to check the microSD card.">
+  <a class="deneb-zoom" href="/images/screens/setup-welcome.png" data-title="Welcome to Deneb" data-caption="Setup starts here on the installed printer. Choose Language to switch languages or Next to check the microSD card.">
     <div class="deneb-bezel">
       <img src="/images/screens/setup-welcome.png" width="320" height="240" alt="First setup step with Language and Next buttons" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -877,11 +877,11 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Welcome to Deneb</h3>
-    <p>On the installed printer, choose Language to switch languages or Next to check the microSD card.</p>
+    <p>Setup starts here on the installed printer. Choose Language to switch languages or Next to check the microSD card.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/setup-ready.png" data-title="Print storage ready" data-caption="Leave the ready microSD card in place for print jobs and uploads. Tap Next to review network access.">
+  <a class="deneb-zoom" href="/images/screens/setup-ready.png" data-title="Print storage ready" data-caption="Leave the ready microSD card in place for print jobs and uploads. Tap Next to continue setup and review network access.">
     <div class="deneb-bezel">
       <img src="/images/screens/setup-ready.png" width="320" height="240" alt="Second setup step confirming that the microSD card is ready" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -891,7 +891,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Print storage ready</h3>
-    <p>Leave the ready microSD card in place for print jobs and uploads. Tap Next to review network access.</p>
+    <p>Leave the ready microSD card in place for print jobs and uploads. Tap Next to continue setup and review network access.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -1119,6 +1119,20 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/digital-factory-no-link.png" data-title="Connector stopped" data-caption="Home shows No live link, but the last report still says Connected. Retry connection keeps the saved pairing. If the link has already come back, the retry leaves it connected.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/digital-factory-no-link.png" width="320" height="240" alt="Digital Factory with Connected as the last report and Retry connection available" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Connector stopped</h3>
+    <p>Home shows No live link, but the last report still says Connected. Retry connection keeps the saved pairing. If the link has already come back, the retry leaves it connected.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
   <a class="deneb-zoom" href="/images/screens/digital-factory-disconnect.png" data-title="Disconnect Digital Factory" data-caption="Tap Disconnect to confirm that you want to end the pairing. Cancel keeps the existing pairing.">
     <div class="deneb-bezel">
       <img src="/images/screens/digital-factory-disconnect.png" width="320" height="240" alt="End cloud pairing confirmation with Disconnect and Cancel buttons" loading="lazy">
@@ -1253,6 +1267,9 @@ report. Loading a print preview can increase memory use. A single
 warning does not establish a leak.
 These warnings contain only the activity and measurements. They stay
 out of the USB summary and never restart the interface or stop a print.
+If the system log is too busy to accept a warning, the touchscreen
+drops that warning instead of waiting, so a missing line does not
+prove that nothing was slow.
 
 ## Network from the panel
 
