@@ -1,7 +1,7 @@
 ---
 title: Ethernet setup
 kicker: "03 // Network Setup"
-subtitle: "Ethernet uses DHCP out of the box—use a plain-text eth.txt file on a FAT32 USB drive whenever you want static IP, custom DNS, hostname, or NTP servers."
+subtitle: "Ethernet uses DHCP out of the box—import a plain-text eth.txt file from USB whenever you need a static IP, custom DNS, hostname, or NTP servers."
 badge: "Interactive eth.txt builder"
 badgeType: ok
 audience: "Wired LAN"
@@ -9,16 +9,16 @@ artifact: "eth.txt"
 weight: 100
 ---
 
-Deneb supports configuring the wired Ethernet interface via a file-based
-approach: create an `eth.txt` file on a USB drive, insert it into the printer,
-and import via the touchscreen.
+<div class="deneb-callout">
+  <p class="deneb-callout-title">DHCP works out of the box</p>
+  <p>Plug in an Ethernet cable and Deneb requests an address via DHCP automatically. You only need <code>eth.txt</code> for static IP, custom DNS, hostname, or NTP settings—and you can switch back anytime with <strong>Settings → Network → Reset Ethernet to DHCP</strong>.</p>
+</div>
 
-Related: [WiFi setup](/docs/wifi-setup/), [UI README](https://github.com/jatmn/Deneb/blob/main/ui/README.md), and the
-[eth.txt example template](https://github.com/jatmn/Deneb/blob/main/ui/eth.txt.example).
+Related: [Wi-Fi setup](/docs/wifi-setup/), [eth.txt template](https://github.com/jatmn/Deneb/blob/main/ui/eth.txt.example).
 
 ## Interactive `eth.txt` builder
 
-Generate a clean `eth.txt` locally in your browser, copy it to a FAT32 USB root, and import via **Settings > Network > Load Ethernet Settings from USB**.
+Generate a clean UTF-8 (no BOM) `eth.txt` locally in your browser, copy it to the root of a FAT32 USB drive, and import via **Settings → Network → Load Ethernet Settings from USB**.
 
 <div class="deneb-builder" data-net-builder="eth">
   <div class="deneb-builder-bar">
@@ -75,126 +75,34 @@ dns=8.8.8.8
   </div>
 </div>
 
-## Quick Start
+## Supported `eth.txt` fields
 
-1. Create a file called `eth.txt` on a USB drive (FAT32 formatted)
-2. Add your desired settings (at minimum, just `ip=` for static):
+Use `key=value`, one per line (keys are case-insensitive; `#` or `;` starts a comment). Omitting `ip=` resets Ethernet to DHCP.
 
-```ini
-ip=192.168.1.100
-gateway=192.168.1.1
-```
+| Field | Description | Example | Default |
+| --- | --- | --- | --- |
+| `ip` | Static IPv4 address | `ip=192.168.1.100` | (DHCP) |
+| `netmask` | Subnet mask (static IP only) | `netmask=255.255.255.0` | `255.255.255.0` |
+| `gateway` | Default gateway (static IP only) | `gateway=192.168.1.1` | (empty) |
+| `dns` | Space-separated DNS IPv4 addresses (static IP only) | `dns=8.8.8.8 8.8.4.4` | (from DHCP) |
+| `hostname` | Device network name (up to 63 chars: `A-Z`, `0-9`, `-`, `.`) | `hostname=MyPrinter` | (unchanged) |
+| `ntp` | Space-separated NTP servers (shared with Wi-Fi; omitted keeps existing list) | `ntp=0.us.pool.ntp.org` | (unchanged) |
 
-3. Insert USB drive into the printer
-4. On the touchscreen: **Settings > Network > Load Ethernet Settings from USB**
-5. Wait for confirmation.
+If you see [Ethernet saved but time sync did not restart](/images/screens/ethernet-time-sync.png), your Ethernet settings are saved—restart when idle to retry time sync.
 
-<div class="deneb-callout">
-  <p class="deneb-callout-title">DHCP by default</p>
-  <p>If no <code>eth.txt</code> is present or all IP fields are omitted, the Ethernet interface uses DHCP automatically. You can return to DHCP anytime from <strong>Settings &gt; Network &gt; Reset Ethernet to DHCP</strong>.</p>
-</div>
+### Field name aliases
 
-## Supported Fields
+| Setting | Accepted keys |
+| --- | --- |
+| IP address | `ip`, `ip_address`, `ipaddress`, `static_ip` |
+| Netmask | `netmask`, `mask`, `subnet` |
+| Gateway | `gateway`, `gw`, `router` |
+| DNS | `dns`, `nameserver`, `dns_server` |
+| NTP server | `ntp`, `ntp_server`, `ntpserver`, `timeserver`, `time_server` |
+| Hostname | `hostname`, `host`, `name`, `device_name`, `printer_name` |
 
-All fields use `key=value` format, one per line. Keys are **case-insensitive**.
-Lines starting with `#` or `;` are comments. Blank lines are ignored.
+## File and USB rules
 
-### Optional — IP Configuration
-
-If all IP fields are omitted, DHCP is used.
-
-| Field      | Description              | Example                | Default           |
-|------------|--------------------------|------------------------|--------------------|
-| `ip`       | Static IP address        | `ip=192.168.1.100`     | (DHCP)             |
-| `netmask`  | Subnet mask              | `netmask=255.255.255.0`| `255.255.255.0`   |
-| `gateway`  | Default gateway          | `gateway=192.168.1.1`  | (empty)            |
-| `dns`      | DNS server address(es)   | `dns=8.8.8.8 8.8.4.4` | (from DHCP)        |
-
-### Optional — Device Identity
-
-| Field      | Description              | Example                | Default          |
-|------------|--------------------------|------------------------|-------------------|
-| `hostname` | Device network name      | `hostname=MyPrinter`   | (unchanged)       |
-
-The hostname is set on both the WAN interface and the system hostname.
-Use up to 63 letters, digits, hyphens and dots, not starting or ending
-with a hyphen or dot.
-
-### Optional — Time
-
-The examples use the [US NTP pool](https://www.ntppool.org/zone/us).
-Leaving out `ntp` keeps the existing time-server list; it does not reset it.
-This setting is shared by Ethernet and Wi-Fi. Importing an `ntp` line saves
-the new list and restarts the time service so sync uses it.
-If you see [Ethernet saved but time sync did not restart](/images/screens/ethernet-time-sync.png),
-the network settings are already saved. Restart the printer when it is
-idle to retry time sync.
-
-| Field  | Description          | Example                  | Default                |
-|--------|----------------------|--------------------------|------------------------|
-| `ntp`  | NTP time server(s)   | `ntp=0.us.pool.ntp.org`      | Existing system setting (unchanged)|
-
-Multiple NTP servers can be space-separated: `ntp=0.us.pool.ntp.org 1.us.pool.ntp.org`
-
-## Field Name Aliases
-
-| Setting      | Accepted keys                                          |
-|--------------|-------------------------------------------------------|
-| IP address   | `ip`, `ip_address`, `ipaddress`, `static_ip`          |
-| Netmask      | `netmask`, `mask`, `subnet`                           |
-| Gateway      | `gateway`, `gw`, `router`                             |
-| DNS          | `dns`, `nameserver`, `dns_server`                     |
-| NTP server   | `ntp`, `ntp_server`, `ntpserver`, `timeserver`, `time_server` |
-| Hostname     | `hostname`, `host`, `name`, `device_name`, `printer_name`     |
-
-## Examples
-
-### Simple static IP
-
-```ini
-ip=192.168.1.100
-gateway=192.168.1.1
-dns=8.8.8.8
-```
-
-### Full static config with hostname and NTP
-
-```ini
-hostname=Printer-3D-01
-ip=10.0.0.50
-netmask=255.255.255.0
-gateway=10.0.0.1
-dns=10.0.0.1 8.8.8.8
-ntp=0.us.pool.ntp.org 1.us.pool.ntp.org
-```
-
-### Reset to DHCP (empty file or no ip field)
-
-```ini
-# This file resets Ethernet to DHCP
-# (omit ip= to use DHCP)
-```
-
-Or simply delete `eth.txt` from the USB and use **Settings > Network >
-Reset Ethernet to DHCP** on the touchscreen.
-
-## Behavior Notes
-
-- **Default**: Ethernet uses DHCP out of the box.
-- **Changing config**: Create a new `eth.txt` and import again. The old static
-  config is overwritten.
-- **Reset to DHCP**: Use **Settings > Network > Reset Ethernet to DHCP** on the
-  touchscreen, or import an `eth.txt` with no `ip=` field.
-- **USB drive**: Use a FAT-formatted drive (FAT32 works) and put the file in
-  the root of its first partition. The touchscreen mounts the drive
-  read-only for the import and unmounts it before it shows the result.
-  Close **Print from USB** first; while it is open, the import asks you to.
-  A link, folder or other special file named `eth.txt` is refused.
-- **File limits**: The file may be up to 4 KiB, and each line up to 255
-  bytes. Each setting may appear only once, including under an alias. A
-  line without `=`, a control character or a value out of range refuses
-  the whole file, and nothing changes. Unknown keys are ignored.
-- **File name**: Must be exactly `eth.txt` (case-sensitive on Linux).
-- **Encoding**: Use plain ASCII or UTF-8. A byte order mark is ignored. Unix or Windows line endings.
-- **Both interfaces**: You can have `wifi.txt` and `eth.txt` on the same USB
-  drive. Import them separately via their respective buttons.
+- Put `eth.txt` (exact lowercase name) in the root of the first FAT/FAT32 partition. You can keep both `wifi.txt` and `eth.txt` on the same stick and import each separately. Close **Print from USB** before importing.
+- Maximum file size: 4 KiB; maximum line length: 255 bytes; UTF-8 or ASCII (LF or CRLF; BOM ignored).
+- Each setting may appear once (including aliases). Invalid lines or values refuse the whole file without changing saved settings; unknown keys are ignored.

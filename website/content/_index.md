@@ -13,7 +13,7 @@ layout: hextra-home
     <div class="deneb-hero-actions">
       <a class="deneb-btn deneb-btn-primary" href="/docs/quick-start/">Install status →</a>
       <a class="deneb-btn deneb-btn-ghost" href="/docs/">Browse documentation</a>
-      <a class="deneb-btn deneb-btn-subtle" href="/docs/touchscreen/">Browse touchscreen examples</a>
+      <a class="deneb-btn deneb-btn-subtle" href="/docs/touchscreen/">Touchscreen gallery</a>
     </div>
   </div>
   <div class="deneb-hero-visual">
@@ -65,12 +65,12 @@ layout: hextra-home
     <article class="deneb-pillar">
       <span class="deneb-pillar-num">03 / LAN</span>
       <h3>No captive portal</h3>
-      <p>Configure Wi-Fi or Ethernet by dropping <code>wifi.txt</code> or <code>eth.txt</code> on a FAT32 USB drive and importing on-screen.</p>
+      <p>Connect as a normal LAN client via on-screen Wi-Fi setup, Ethernet, or a plain-text <code>wifi.txt</code> / <code>eth.txt</code> file on USB.</p>
     </article>
     <article class="deneb-pillar">
       <span class="deneb-pillar-num">04 / RECOVERY</span>
       <h3>A way back, by design</h3>
-      <p>The image is planned to keep the printer's own bootloader. Recovery and the return to UltiMaker firmware must be proven before any install is offered.</p>
+      <p>Deneb keeps the printer's stock bootloader. Recovery and returning to UltiMaker firmware must be proven before any release is offered.</p>
     </article>
   </div>
 </section>
@@ -82,7 +82,7 @@ layout: hextra-home
       <h2 id="deneb-features-heading" class="deneb-section-title">The LVGL touchscreen</h2>
     </div>
     <p class="deneb-section-note">
-      Browse the <a href="/docs/touchscreen/">touchscreen catalog</a> for 320×240 examples rendered on a computer with sample data.
+      Explore the <a href="/docs/touchscreen/">touchscreen gallery</a> for 320×240 examples rendered on a computer with sample data.
     </p>
   </div>
   <div class="deneb-card-grid">
@@ -99,7 +99,7 @@ layout: hextra-home
       <div class="deneb-card-copy">
         <span class="deneb-card-tag">01 // Touchscreen</span>
         <h3>Native touchscreen <span class="deneb-card-arrow" aria-hidden="true">→</span></h3>
-        <p>Swipe scrolling and drag sliders for nozzle, bed, material workflows, and frame lighting—instead of tap-only stock menus.</p>
+        <p>Swipe scrolling and drag sliders for nozzle, bed, material workflows, and frame lighting—replacing tap-only stock menus.</p>
       </div>
     </a>
     <a class="deneb-card" href="/docs/web-ui/">
@@ -115,7 +115,7 @@ layout: hextra-home
       <div class="deneb-card-copy">
         <span class="deneb-card-tag">02 // Local-network</span>
         <h3>Local-network printing <span class="deneb-card-arrow" aria-hidden="true">→</span></h3>
-        <p>Cura mDNS discovery, a trusted-LAN browser Web UI over lighttpd, and USB jobs sharing one native print backend.</p>
+        <p>Cura mDNS discovery, an HTTPS browser Web UI over lighttpd, and USB jobs sharing one native print backend.</p>
       </div>
     </a>
     <a class="deneb-card" href="/docs/wifi-setup/">
@@ -130,11 +130,11 @@ layout: hextra-home
       </figure>
       <div class="deneb-card-copy">
         <span class="deneb-card-tag">03 // Connectivity</span>
-        <h3>USB network setup <span class="deneb-card-arrow" aria-hidden="true">→</span></h3>
-        <p>Drop <code>wifi.txt</code> or <code>eth.txt</code> onto a FAT32 USB stick for DHCP or static IP, custom DNS, NTP, and hostname.</p>
+        <h3>Simple network setup <span class="deneb-card-arrow" aria-hidden="true">→</span></h3>
+        <p>Enter Wi-Fi on screen or import <code>wifi.txt</code> / <code>eth.txt</code> from USB for DHCP, static IP, DNS, NTP, and hostname.</p>
       </div>
     </a>
-    <a class="deneb-card" href="/docs/">
+    <a class="deneb-card" href="/docs/network-security/#digital-factory">
       <figure class="deneb-card-screen">
         <div class="deneb-bezel">
           <img src="/images/screens/digital-factory.png" width="320" height="240" alt="Digital Factory screen">
@@ -147,7 +147,7 @@ layout: hextra-home
       <div class="deneb-card-copy">
         <span class="deneb-card-tag">04 // Cloud bridge</span>
         <h3>Digital Factory path <span class="deneb-card-arrow" aria-hidden="true">→</span></h3>
-        <p>A native C cloud connector with on-screen pairing PINs.</p>
+        <p>Optional native C cloud connector with on-screen pairing PINs, off by default.</p>
       </div>
     </a>
   </div>
@@ -160,7 +160,7 @@ layout: hextra-home
       <h2 id="deneb-install-heading" class="deneb-section-title">How installing is planned to work</h2>
     </div>
     <p class="deneb-section-note">
-      Not available yet. Deneb is being rebuilt as a complete firmware image, and no install file is offered until recovery is proven on a printer and the known safety and release-blocking problems are fixed on the image.
+      Not available yet. A developer test image boots from RAM, but no user install file is offered until recovery is proven on hardware and known safety blockers are fixed.
     </p>
   </div>
   <div class="deneb-pipeline">
@@ -170,9 +170,9 @@ layout: hextra-home
       <span class="deneb-stage-file">Maintenance &gt; Update Firmware</span>
       <p>Choose the Deneb install file in the firmware-update screen the printer already has.</p>
       <ul>
-        <li>A full wipe: no settings or files are kept</li>
-        <li>Writes the motion-controller firmware the image carries</li>
-        <li>Later Deneb versions update from USB</li>
+        <li>Full wipe: no settings or files carry over from stock or old Deneb</li>
+        <li>Flashes the carried motion-controller firmware</li>
+        <li>Later Deneb versions update in place from USB</li>
       </ul>
       <a class="deneb-stage-link" href="/docs/quick-start/">Read the install status →</a>
     </div>
@@ -180,12 +180,11 @@ layout: hextra-home
       <span class="deneb-stage-kicker">Required first · Recovery</span>
       <h3>Recover, or go back</h3>
       <span class="deneb-stage-file">Recovery partially tested</span>
-      <p>Keep USB storage disconnected when starting the printer with reset held. On the test printer, a menu timeout starts USB recovery automatically and can overwrite the firmware.</p>
+      <p>Keep USB storage unplugged when powering on with reset held—a bootloader menu timeout can automatically start USB recovery and overwrite firmware.</p>
       <ul>
-        <li>On one legacy install, the printer reported UltiMaker 1.5.3 and stock services started</li>
-        <li>The first 324 firmware blocks were unchanged. The final 179 bytes differed from the file after startup for an unknown reason</li>
-        <li>Recovery after a failed install and return from the new Deneb image still need testing</li>
-        <li>UltiMaker's firmware is linked, never redistributed</li>
+        <li>One supervised legacy test started stock 1.5.3, but printing and full verification remain open</li>
+        <li>Recovery after a failed install and return from the new Deneb image still need hardware proof</li>
+        <li>Official UltiMaker firmware is linked, never redistributed</li>
       </ul>
       <a class="deneb-stage-link" href="/docs/quick-start/#recovery-and-the-way-back">Read about recovery →</a>
     </div>

@@ -1,7 +1,7 @@
 ---
 title: Network setup
 kicker: "Section 03 // Local Connectivity"
-subtitle: "No stock captive portal—configure Wi-Fi or wired Ethernet with plain-text USB files imported directly from the touchscreen."
+subtitle: "Client-only networking with no captive portal—connect via Ethernet DHCP, on-screen Wi-Fi setup, or plain-text USB config files."
 badge: "Interactive builders"
 badgeType: ok
 weight: 80
@@ -11,19 +11,19 @@ sidebar:
 
 <div class="deneb-arch-flow deneb-arch-3" aria-label="USB network import workflow">
   <div class="deneb-arch-node">
-    <span class="deneb-arch-node-step">Step 01</span>
-    <span class="deneb-arch-node-title">Create config file</span>
-    <span class="deneb-arch-node-desc">Generate <code>wifi.txt</code> or <code>eth.txt</code> (UTF-8, no BOM) and copy to FAT32 USB root.</span>
+    <span class="deneb-arch-node-step">Option A · On screen</span>
+    <span class="deneb-arch-node-title">Touchscreen or Ethernet</span>
+    <span class="deneb-arch-node-desc">Ethernet uses DHCP automatically; on the installed build, enter Wi-Fi in <strong>Settings → Network</strong> or the Web UI.</span>
   </div>
   <div class="deneb-arch-node">
-    <span class="deneb-arch-node-step">Step 02</span>
-    <span class="deneb-arch-node-title">Import on screen</span>
-    <span class="deneb-arch-node-desc">Open <strong>Settings &gt; Network</strong> on the touchscreen and tap the matching USB import button.</span>
+    <span class="deneb-arch-node-step">Option B · USB file</span>
+    <span class="deneb-arch-node-title">Create wifi.txt / eth.txt</span>
+    <span class="deneb-arch-node-desc">Generate a plain-text config for WPA2/WPA3, static IP, DNS, hostname, or NTP and copy it to a FAT32 USB root.</span>
   </div>
   <div class="deneb-arch-node">
-    <span class="deneb-arch-node-step">Step 03</span>
+    <span class="deneb-arch-node-step">Import &amp; save</span>
     <span class="deneb-arch-node-title">Auto-connect on boot</span>
-    <span class="deneb-arch-node-desc">Settings persist in UCI across reboots, including custom hostname, static IP, DNS, and NTP.</span>
+    <span class="deneb-arch-node-desc">Import from <strong>Settings → Network</strong> on the touchscreen. Settings persist across reboots.</span>
   </div>
 </div>
 
@@ -34,7 +34,7 @@ sidebar:
       <span class="deneb-hub-arrow" aria-hidden="true">→</span>
     </div>
     <span class="deneb-hub-title">Wi-Fi setup</span>
-    <span class="deneb-hub-desc">Interactive <code>wifi.txt</code> generator, encryption types, field aliases, and time servers.</span>
+    <span class="deneb-hub-desc">On-screen setup, Ethernet Web setup, and interactive <code>wifi.txt</code> builder.</span>
   </a>
   <a class="deneb-hub-card" href="/docs/ethernet-setup/">
     <div class="deneb-hub-top">
@@ -42,6 +42,6 @@ sidebar:
       <span class="deneb-hub-arrow" aria-hidden="true">→</span>
     </div>
     <span class="deneb-hub-title">Ethernet setup</span>
-    <span class="deneb-hub-desc">Interactive <code>eth.txt</code> generator for static IP, DNS, and NTP, or resetting back to DHCP.</span>
+    <span class="deneb-hub-desc">DHCP out of the box, plus an interactive <code>eth.txt</code> builder for static IP, DNS, and NTP.</span>
   </a>
 </div>
