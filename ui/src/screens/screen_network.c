@@ -203,7 +203,6 @@ static void refresh_buttons(void)
         if (reset_eth_btn)
             lv_obj_add_flag(reset_eth_btn, LV_OBJ_FLAG_HIDDEN);
 #ifdef DENEB_IMAGE_ADMIN
-        if (setup_wifi_btn) lv_obj_set_hidden(setup_wifi_btn, true);
         if (forget_wifi_btn) lv_obj_set_hidden(forget_wifi_btn, true);
 #endif
         refresh_wifi_switch();
@@ -447,17 +446,8 @@ static void save_wifi(lv_event_t *e)
     explicit_bzero(&station, sizeof(station));
 }
 
-static void password_done(const char *value, void *user)
+static void show_wifi_choices(void)
 {
-    (void)user;
-    wifi_panel = NULL;
-    if (!value || strlen(value) >= sizeof(station.password) || !deneb_wifi_valid(station.ssid, value)) {
-        explicit_bzero(&station, sizeof(station));
-        if (value) set_status_text(locale_get("settings.save_failed"));
-        return;
-    }
-    memcpy(station.password, value, strlen(value) + 1);
-
     wifi_panel = ui_create_transparent_box(lv_layer_top(), 320, 240);
     lv_obj_set_clickable(wifi_panel, true);
     lv_obj_set_style_bg_color(wifi_panel, lv_color_hex(UI_COLOR_BG), 0);
@@ -486,6 +476,19 @@ static void password_done(const char *value, void *user)
                                       UI_BTN_PRIMARY, save_wifi, (void *)(uintptr_t)sae, NULL);
         lv_obj_set_pos(save, 12 + 152 * sae, 188);
     }
+}
+
+static void password_done(const char *value, void *user)
+{
+    (void)user;
+    wifi_panel = NULL;
+    if (!value || strlen(value) >= sizeof(station.password) || !deneb_wifi_valid(station.ssid, value)) {
+        explicit_bzero(&station, sizeof(station));
+        if (value) set_status_text(locale_get("settings.save_failed"));
+        return;
+    }
+    memcpy(station.password, value, strlen(value) + 1);
+    show_wifi_choices();
 }
 
 static void ssid_done(const char *value, void *user)
@@ -788,3 +791,43 @@ const screen_ops_t screen_network = {
     .destroy = network_destroy,
     .show_back = true,
 };
+
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+/* Only display the keyboard and choices. Never submit either form. */
+static const char example_ssid[] = "Studio Wi-Fi";
+
+static lv_obj_t *keyboard_example(void)
+{
+    lv_obj_t *page = network_create();
+    ssid_done(example_ssid, NULL);
+    if (wifi_panel) {
+        for (int i = 0; i < 8; ++i)
+            lv_obj_send_event(lv_obj_get_child(wifi_panel, i), LV_EVENT_CLICKED, NULL);
+    }
+    return page;
+}
+
+static lv_obj_t *save_example(void)
+{
+    lv_obj_t *page = network_create();
+    memcpy(station.ssid, example_ssid, sizeof(example_ssid));
+    show_wifi_choices();
+    return page;
+}
+
+static lv_obj_t *forget_example(void)
+{
+    memcpy(selected_ssid, example_ssid, sizeof(example_ssid));
+    return forget_create();
+}
+
+const screen_ops_t screen_wifi_keyboard_example = {
+    .name = "settings.network", .create = keyboard_example, .destroy = network_destroy, .show_back = true
+};
+const screen_ops_t screen_wifi_save_example = {
+    .name = "settings.network", .create = save_example, .destroy = network_destroy, .show_back = true
+};
+const screen_ops_t screen_wifi_forget_example = {
+    .name = "settings.network", .create = forget_example, .show_back = true
+};
+#endif
