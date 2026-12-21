@@ -11,6 +11,7 @@
 #include "motion_send_error.h"
 #include "motion_sender.h"
 #include "print_job_file.h"
+#include "print_job_review.h"
 #include "print_state_rules.h"
 #include "service_context.h"
 
@@ -57,8 +58,10 @@ static void apply_check_result(deneb_print_service_t *svc, const deneb_job_check
     svc->status.time_total = svc->status.time_left = svc->job_original_time_total = result->seconds;
     /* Warn, do not refuse: the service still sends these commands. The
      * text holds a canonical opcode, a line number and a fixed reason. */
-    if (result->warning[0])
+    if (result->warning[0]) {
+        snprintf(svc->status.job_warning, sizeof(svc->status.job_warning), "%s", result->warning);
         fprintf(stderr, "deneb-printsvc: job file warning: %s\n", result->warning);
+    }
 }
 
 int deneb_job_control_poll_check(deneb_print_service_t *svc)
@@ -96,6 +99,12 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
 
     if (svc->status.fault || svc->status.state == DENEB_PRINT_STATE_ERROR) {
         deneb_command_reply_error(reply, reply_sz, "controller recovery required");
+        return -1;
+    }
+
+    if (svc->status.plate_id && !svc->job_active && !svc->finish_cleanup_pending &&
+        !svc->abort_cleanup_pending) {
+        deneb_command_reply_error(reply, reply_sz, "confirm print removal on the touchscreen");
         return -1;
     }
 
@@ -173,7 +182,10 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     svc->job_progress_started = 0;
     svc->job_original_time_total = 0;
     deneb_print_job_file_clear_active_thumbnail();
-    deneb_job_lifecycle_start(&svc->status, cmd->file, cmd->source,
+    /* Keep the full checked path in the stream. The status and history
+     * fields fit the published name, including a 127-byte upload. */
+    const char *saved = cmd->review[0] ? deneb_print_job_saved_name(cmd->file) : NULL;
+    deneb_job_lifecycle_start(&svc->status, saved ? saved : cmd->file, cmd->source,
                               cmd->uuid, cmd->cloud_job_id,
                               cmd->bed_target, cmd->head_target);
     if (!check)
@@ -297,9 +309,10 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
     svc->abort_cleanup_pending = 1;
     svc->heater_wait.active = 0;
     /* Preserve observed heater targets until cleanup has drained. */
-    int stopping_heat = svc->status.state == DENEB_PRINT_STATE_MANUAL_HEATING;
+    int stopping_manual = svc->status.state == DENEB_PRINT_STATE_MANUAL_HEATING ||
+                          svc->status.manual_state == DENEB_MANUAL_CANCELLING;
     deneb_job_lifecycle_aborting(&svc->status);
-    if (stopping_heat)
+    if (stopping_manual)
         snprintf(svc->status.req, sizeof(svc->status.req), "%s",
                  DENEB_PRINT_REQ_MANUAL_STOPPING);
     if (!svc->serial_ready) {
@@ -391,8 +404,10 @@ int deneb_job_control_poll_abort_cleanup(deneb_print_service_t *svc)
     deneb_flow_clear_inflight(&svc->flow);
     svc->job_stream.line_number = 0;
     finish_abort(svc);
-    if (svc->status.manual_state == DENEB_MANUAL_CANCELLING)
+    if (svc->status.manual_state == DENEB_MANUAL_CANCELLING) {
+        svc->next_level_step = 0;
         svc->status.manual_state = DENEB_MANUAL_CANCELLED;
+    }
     svc->job_started_at = 0;
     svc->job_elapsed_seconds = 0;
     svc->job_progress_started = 0;

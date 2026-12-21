@@ -87,6 +87,7 @@ set(DENEB_PRINTSVC_LIB_SOURCES
     src/heater_wait.c
     src/ipc_frame.c
     src/job_check.c
+    src/plate.c
     src/job_control.c
     src/job_lifecycle.c
     src/job_streamer.c
@@ -137,6 +138,7 @@ if(DENEB_STORAGE_SESSION)
         ../common/print/sd_card.c ../common/print/background_action.c
         src/diagnostics_log.c src/diagnostics_sd.c)
     target_include_directories(deneb-storage-session PRIVATE src ../common/print)
+    target_link_libraries(deneb-storage-session PRIVATE pthread)
     target_compile_definitions(deneb-storage-session PRIVATE DENEB_IMAGE_BOOT
         DENEB_IMAGE_STORAGE DENEB_STORAGE_SESSION DENEB_PRINTSVC_SD_LOG)
     install(TARGETS deneb-storage-session DESTINATION /usr/bin)
@@ -244,8 +246,9 @@ if(BUILD_HOST_STUB)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/macros" TIMEOUT 5)
 
     add_executable(deneb-reviewed-job-tests tests/test_reviewed_job.c
-        src/pending_job.c ../common/print/pending_job_file.c)
-    target_compile_definitions(deneb-reviewed-job-tests PRIVATE DENEB_PENDING_JOB_PATH="pending.json")
+        src/pending_job.c ../common/print/pending_job_file.c ../common/print/admin_settings.c)
+    target_compile_definitions(deneb-reviewed-job-tests PRIVATE DENEB_PENDING_JOB_PATH="pending.json"
+        DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT=".")
     target_compile_options(deneb-reviewed-job-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-reviewed-job-tests PRIVATE deneb-printsvc-core
         "-Wl,--wrap=clock_gettime" "-Wl,--wrap=pthread_create"
@@ -326,7 +329,7 @@ if(BUILD_HOST_STUB)
         -Wl,--wrap=deneb_sd_pin_approval -Wl,--wrap=deneb_sd_approval_current
         -Wl,--wrap=clock_gettime -Wl,--wrap=sendmsg -Wl,--wrap=recvmsg -Wl,--wrap=nanosleep
         -Wl,--wrap=socketpair -Wl,--wrap=pthread_create -Wl,--wrap=deneb_motion_firmware_check_cache
-        -Wl,--wrap=deneb_print_service_open_motion)
+        -Wl,--wrap=deneb_print_service_open_motion -Wl,--wrap=deneb_plate_restore)
     set_tests_properties(deneb-diagnostics-sd-tests PROPERTIES TIMEOUT 30)
     target_compile_definitions(deneb-storage-session-tests PRIVATE DENEB_STORAGE_SESSION)
     target_link_libraries(deneb-storage-session-tests PRIVATE
@@ -401,6 +404,8 @@ if(DENEB_IMAGE_STORAGE AND BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-cli-fixture PRIVATE DENEB_PRINTSVC_HOST_STUB)
     target_link_libraries(deneb-cli-fixture PRIVATE deneb-printsvc-core m pthread)
     set(cli_test_binary deneb-cli-fixture)
+    target_link_options(deneb-reviewed-job-tests PRIVATE
+        -Wl,--wrap=deneb_sd_acquire_ready -Wl,--wrap=deneb_sd_lease_current)
     foreach(fixture IN ITEMS deneb-printsvc-tests deneb-reviewed-job-tests deneb-cli-fixture)
         target_sources(${fixture} PRIVATE tests/job_storage_fixture.c)
         target_link_options(${fixture} PRIVATE -Wl,--wrap=deneb_sd_acquire)
@@ -409,10 +414,27 @@ endif()
 
 find_program(SH_EXECUTABLE sh)
 if(BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
+    # Modern queue observations are for offline conformance only.
+    add_executable(deneb-marlin-reply-tests tests/test_marlin_reply.c tools/marlin_reply.c)
+    target_include_directories(deneb-marlin-reply-tests PRIVATE tools)
+    target_compile_options(deneb-marlin-reply-tests PRIVATE -UNDEBUG)
+    add_test(NAME deneb-marlin-reply-tests COMMAND deneb-marlin-reply-tests)
+
+    add_executable(deneb-marlin-window-tests tests/test_marlin_window.c
+        tools/marlin_window.c tools/marlin_reply.c)
+    target_include_directories(deneb-marlin-window-tests PRIVATE tools)
+    target_compile_options(deneb-marlin-window-tests PRIVATE -UNDEBUG)
+    add_test(NAME deneb-marlin-window-tests COMMAND deneb-marlin-window-tests)
+
     # Keep this offline diagnostic out of the image and controller service.
     add_executable(deneb-slicer-preflight tools/slicer_preflight.c src/gcode_report.c
         src/gcode_rewrite.c)
     target_include_directories(deneb-slicer-preflight PRIVATE src ../common/print)
+    add_executable(deneb-slicer-replay-tests tests/test_slicer_replay.c)
+    target_compile_options(deneb-slicer-replay-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-slicer-replay-tests PRIVATE deneb-printsvc-core)
+    add_test(NAME deneb-slicer-replay-tests COMMAND deneb-slicer-replay-tests)
+    set_tests_properties(deneb-slicer-replay-tests PROPERTIES TIMEOUT 10)
     if(SH_EXECUTABLE)
         add_test(NAME deneb-slicer-preflight-tests COMMAND "${SH_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_slicer_preflight.sh"
