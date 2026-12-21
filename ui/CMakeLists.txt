@@ -787,6 +787,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
             DENEB_RESET_INPUT="reset-input" DENEB_SETUP_LOCK="./tmp/deneb-maintenance.lock"
             LOCALE_DIR=".")
         target_link_libraries(${reset_test} PRIVATE deneb-lvgl m pthread)
+        target_link_options(${reset_test} PRIVATE -Wl,--wrap=fstatat)
         add_test(NAME ${reset_test} COMMAND ${reset_test})
     endforeach()
     target_compile_definitions(deneb-factory-reset-tests PRIVATE DENEB_RESET_CONTROLLER_FIXTURE)
@@ -857,7 +858,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_PRINT_JOB_LOCAL_SCAN_DIR="local" DENEB_PENDING_JOB_PATH="pending.json")
     target_compile_options(deneb-usb-jobs-tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(deneb-usb-jobs-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatvfs
-        -Wl,--wrap=ioctl -Wl,--wrap=write)
+        -Wl,--wrap=ioctl -Wl,--wrap=write -Wl,--wrap=fstatat)
     add_test(NAME deneb-usb-jobs-tests COMMAND deneb-usb-jobs-tests)
     set_tests_properties(deneb-usb-jobs-tests PROPERTIES TIMEOUT 30)
 

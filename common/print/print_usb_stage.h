@@ -18,7 +18,9 @@
 /* Open the staging folder on a card volume and remove a staging file left
  * by a copy that was forced to stop. Only a plain file under the staging
  * name counts. Anything else in the folder stays. The caller holds the
- * spool lock or keeps every card user out. Returns the folder or -1. */
+ * spool lock or keeps every card user out. Returns the folder once no
+ * staging file is left, or -1 with errno set: ENOENT means no folder.
+ * A failed lookup or removal never passes for an absent file. */
 static inline int deneb_print_job_usb_stage_reclaim(int volume)
 {
     struct open_how how = {
@@ -26,10 +28,16 @@ static inline int deneb_print_job_usb_stage_reclaim(int volume)
         .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV
     };
     int folder = (int)syscall(SYS_openat2, volume, DENEB_PRINT_JOB_USB_STAGE_NAME, &how, sizeof(how));
+    if (folder < 0)
+        return -1;
     struct stat st;
-    if (folder < 0 || fstatat(folder, DENEB_PRINT_JOB_USB_STAGE_FILE, &st, AT_SYMLINK_NOFOLLOW) ||
-        !S_ISREG(st.st_mode) || !unlinkat(folder, DENEB_PRINT_JOB_USB_STAGE_FILE, 0))
+    if (fstatat(folder, DENEB_PRINT_JOB_USB_STAGE_FILE, &st, AT_SYMLINK_NOFOLLOW)) {
+        if (errno == ENOENT)
+            return folder;
+    } else if (!S_ISREG(st.st_mode) || !unlinkat(folder, DENEB_PRINT_JOB_USB_STAGE_FILE, 0) ||
+               errno == ENOENT) {
         return folder;
+    }
     int error = errno;
     close(folder);
     errno = error;

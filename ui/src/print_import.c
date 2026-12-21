@@ -189,10 +189,12 @@ print_save_result_t print_import_save(print_import_t *job, int private_root, int
             unlinkat(folder, STAGE_FILE, 0);
         close(stage);
     }
-    if (folder >= 0) {
+    /* Best effort: the result is already decided, and the next copy
+     * reclaims a staging file under the same rule or refuses. Removing
+     * the folder only succeeds once it is empty. */
+    if (folder >= 0)
         close(folder);
-        unlinkat(lease->volume, STAGE_FOLDER, AT_REMOVEDIR);
-    }
+    unlinkat(lease->volume, STAGE_FOLDER, AT_REMOVEDIR);
 done:
     if (spool >= 0)
         close(spool);

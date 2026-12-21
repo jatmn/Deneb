@@ -10,6 +10,7 @@
 #include "../src/screens/screen_image_reset.c"
 #include "app_fonts.h"
 #include "sd_card.h"
+#include "print_usb_stage.h"
 
 #include <assert.h>
 #include <errno.h>
@@ -32,6 +33,19 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty)
     if (out)
         *out = (deneb_sd_info_t){0};
     return card_state;
+}
+
+/* One failed lookup of the USB staging file, as a card read error. */
+static bool stage_lookup_fails;
+int __real_fstatat(int fd, const char *name, struct stat *st, int flags);
+int __wrap_fstatat(int fd, const char *name, struct stat *st, int flags)
+{
+    if (stage_lookup_fails && !strcmp(name, DENEB_PRINT_JOB_USB_STAGE_FILE)) {
+        stage_lookup_fails = false;
+        errno = EIO;
+        return -1;
+    }
+    return __real_fstatat(fd, name, st, flags);
 }
 
 static void put(const char *path, const char *text)
@@ -466,6 +480,11 @@ static void check_steps(void)
     assert(!unlink(HOME ".deneb-usb-import/sub/keep.txt") && !rmdir(HOME ".deneb-usb-import/sub"));
     assert(!unlink(HOME ".deneb-usb-import/notes.txt"));
     put(HOME ".deneb-usb-import/job", "deneb");
+    /* A failed lookup is never taken for a missing file: the step fails
+     * and the staging file stays for the next attempt. */
+    stage_lookup_fails = true;
+    assert(!deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
+    assert(!stage_lookup_fails && same(HOME ".deneb-usb-import/job", "deneb"));
     assert(deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
     assert(!exists(HOME ".deneb-usb-import"));
     assert(deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));

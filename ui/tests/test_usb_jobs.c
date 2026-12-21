@@ -103,6 +103,19 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
     *fs = (struct statvfs){.f_frsize = 4096, .f_bavail = no_space ? 256 : 4096};
     return 0;
 }
+
+/* One failed lookup of the USB staging file, as a card read error. */
+static bool stage_lookup_fails;
+int __real_fstatat(int fd, const char *name, struct stat *st, int flags);
+int __wrap_fstatat(int fd, const char *name, struct stat *st, int flags)
+{
+    if (stage_lookup_fails && !strcmp(name, DENEB_PRINT_JOB_USB_STAGE_FILE)) {
+        stage_lookup_fails = false;
+        errno = EIO;
+        return -1;
+    }
+    return __real_fstatat(fd, name, st, flags);
+}
 ssize_t __real_write(int fd, const void *buf, size_t n);
 ssize_t __wrap_write(int fd, const void *buf, size_t n)
 {
@@ -396,6 +409,10 @@ static void check_save(void)
     request(SAVE, arg, 0);
     assert(!strcmp(reply, "{\"saved\":true,\"name\":\"gear.GCODE\"}"));
     assert(!fstat(copy, &st) && st.st_nlink == 0 && !close(copy));
+    assert(strays(SPOOL, NULL, STAGE_JOB) + strays("local", NULL, NULL) == 0);
+    /* A failed staging lookup is never taken for a missing file. The copy
+     * refuses before it stages or publishes anything. */
+    stage_lookup_fails = true; request(SAVE, arg, 1); stage_lookup_fails = false;
     assert(strays(SPOOL, NULL, STAGE_JOB) + strays("local", NULL, NULL) == 0);
     for (size_t i = 0; i < sizeof(kept) / sizeof(*kept); ++i) {
         FILE *file = fopen(kept[i], "r");
