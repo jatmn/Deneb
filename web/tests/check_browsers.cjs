@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MPL-2.0
+// Optional read-only browser check for test_image_routes.cjs. See docs/WEB_UI.md.
+'use strict';
+const assert = require('node:assert/strict');
+const { chromium, firefox, webkit } = require('playwright');
+const languages = ['nl', 'de', 'fr', 'zh-Hans', 'en'];
+
+async function checkLayout(page, wide) {
+    assert.ok(await page.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth),
+        'page scrolls horizontally');
+    const columns = await page.locator('main > .card:visible').evaluateAll(cards =>
+        new Set(cards.map(card => card.getBoundingClientRect().left)).size);
+    assert.ok(wide ? columns > 1 : columns === 1, 'unexpected card layout');
+}
+
+async function checkPage(page, origin, wide) {
+    const errors = [];
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => {
+        const request = route.request();
+        if (request.method() === 'GET' && new URL(request.url()).origin === origin)
+            return route.continue();
+        errors.push(request.method() + ' ' + request.url());
+        return route.abort();
+    });
+    await page.goto(origin);
+    await page.locator('header [role=status]').getByText('Idle', { exact: true }).waitFor();
+    await checkLayout(page, wide);
+
+    // Reach Settings from the top of the document without setting focus in script.
+    const settings = page.locator('nav [data-page=settings]');
+    for (let i = 0; i < 8 && !await settings.evaluate(el => el.matches(':focus-visible')); ++i)
+        await page.keyboard.press('Tab');
+    const outlined = await settings.evaluate(el => {
+        const style = el.ownerDocument.defaultView.getComputedStyle(el);
+        return el.matches(':focus-visible') && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+    });
+    assert.ok(outlined, 'Settings lacks a visible keyboard focus outline');
+    await page.keyboard.press('Enter');
+
+    // Finish in English so every selection changes the language.
+    for (const lang of languages) {
+        if (lang !== languages[0]) await settings.click();
+        const strings = require('../www/locales/' + lang + '.json');
+        await page.locator('#sd-format:disabled').waitFor();
+        await page.locator('#lang-select').selectOption(lang);
+        await page.locator('html[lang="' + lang + '"]').waitFor();
+        assert.equal(await page.getByLabel(strings['web.settings.language']).inputValue(), lang);
+        await checkLayout(page, wide);
+
+        await page.getByRole('link', { name: strings['web.nav.jobs'], exact: true }).click();
+        await page.locator('nav [data-page=jobs][aria-current=page]').waitFor();
+        await page.locator('#jobs-history').getByText('sample.gcode', { exact: true }).waitFor();
+        await page.locator('#jobs-history').getByText(strings['web.jobs.result.error'], { exact: true }).waitFor();
+        assert.equal(await page.locator('#jobs-current').textContent(), strings['web.jobs.no_current']);
+        await checkLayout(page, wide);
+        assert.deepEqual(errors, []);
+    }
+}
+
+module.exports = async function checkBrowsers(tlsPort) {
+    for (const engine of [chromium, firefox, webkit]) {
+        const browser = await engine.launch();
+        try {
+            for (const viewport of [{ width: 360, height: 740 }, { width: 1280, height: 800 }]) {
+                const label = [engine.name(), browser.version(), viewport.width + 'x' + viewport.height].join(' ');
+                const page = await browser.newPage({ viewport, ignoreHTTPSErrors: true });
+                try {
+                    await checkPage(page, 'https://127.0.0.1:' + tlsPort, viewport.width > 740);
+                    console.log('PASS:', label, languages.join(' '));
+                } catch (error) {
+                    throw new Error(label, { cause: error });
+                } finally {
+                    await page.close();
+                }
+            }
+        } finally {
+            await browser.close();
+        }
+    }
+};
