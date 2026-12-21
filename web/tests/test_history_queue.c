@@ -222,7 +222,7 @@ int main(void)
     wait_writer();
     assert(!writes && history_queue_pending() == 1);
     name[0] = 'X';
-    history_queue_retry(10);
+    unsigned revision = history_queue_retry(10);
     wait_writer();
     present = true;
     result = -1;
@@ -232,9 +232,9 @@ int main(void)
     wait_writer();
     assert(writes == 1 && !held && history_queue_pending() == 1);
     result = 0;
-    history_queue_retry(20);
+    assert(history_queue_retry(20) == revision);
     wait_writer();
-    history_queue_retry(25);
+    assert(history_queue_retry(25) == revision + 1);
     wait_writer();
     assert(writes == 2 && fcntl(last_pin, F_GETFD) < 0 && !history_queue_pending());
     assert(!history_queue_unconfirmed());
@@ -243,7 +243,7 @@ int main(void)
     history_queue_begin();
     history_queue_finish(&job);
     wait_writer();
-    history_queue_retry(30);
+    assert(history_queue_retry(30) == revision + 2);
     wait_writer();
     assert(writes == 3 && !held);
     assert(history_queue_unconfirmed() && !history_queue_pending());
