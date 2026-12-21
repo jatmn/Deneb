@@ -254,8 +254,10 @@ report whether the printer accepted the request. **Failed** means the
 request could not be sent or the printer refused it. **Unconfirmed**
 means it may have acted. Check the printer and live status before trying
 again. Deneb never retries for you. **Stop** stays available during a
-pause or resume while live status allows it. If the nozzle target was off when you paused,
-the printer cannot resume. Use **Stop** to end that print.
+pause or resume while live status allows it. If the nozzle target was
+off when you paused, the printer cannot resume. When the printer reports
+that it has no usable saved target, **Resume** is disabled on **Status**
+and **Print**. Use **Stop** to end that print.
 
 In the installed build, **Status** shows `-- / --` for a missing sensor
 reading and its target. **Temperature** shows `--` for the reading and

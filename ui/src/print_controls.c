@@ -37,7 +37,8 @@ print_controls_t print_controls_read(const printer_state_t *s)
     bool stoppable = backend_has_stoppable_print_context();
     bool ready = !s->has_error && !stopping && !aborting && !pausing;
     controls.enabled[PRINT_PAUSE] = ready && active && s->is_printing && !s->is_paused;
-    controls.enabled[PRINT_RESUME] = ready && active && s->is_paused;
+    bool paused = ready && active && s->is_paused;
+    controls.enabled[PRINT_RESUME] = paused && !s->resume_needs_stop;
     controls.enabled[PRINT_STOP] = stoppable && !stopping && !aborting;
 
     if (!same_job(s)) {
@@ -48,6 +49,10 @@ print_controls_t print_controls_read(const printer_state_t *s)
     if (active && !aborting && !stopping && !last.valid)
         last.queue_uncleared = false;
     controls.queue_uncleared = last.queue_uncleared;
+    /* A definitive refusal supersedes Pause or Resume feedback. Do not
+     * obscure a pending or unconfirmed Stop, even across navigation. */
+    if (paused && s->resume_needs_stop && (!last.valid || last.button != PRINT_STOP))
+        snprintf(controls.failure, sizeof(controls.failure), "%s", locale_get("print.resume_blocked"));
     if (!last.valid)
         return controls;
 

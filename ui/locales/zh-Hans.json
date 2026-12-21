@@ -94,6 +94,7 @@
   "print.resume": "继续",
   "print.stop": "取消打印",
   "print.failed": "失败",
+  "print.resume_blocked": "未设置喷嘴温度。请取消打印。",
   "print.unconfirmed": "未确认",
   "status.pausing": "正在暂停",
   "print.pausing": "正在暂停...",

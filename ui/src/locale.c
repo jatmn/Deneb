@@ -151,6 +151,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"print.pause", "Pause"},
     {"print.resume", "Resume"},
     {"print.failed", "failed"},
+    {"print.resume_blocked", "No nozzle target. Use Stop."},
     {"print.unconfirmed", "unconfirmed"},
     {"print.cancel", "Cancel"},
     {"print.selected_fmt", "Selected\n%s\n\nReview material/nozzle before starting."},
