@@ -309,7 +309,8 @@ add_executable(deneb-touch-sound-settings-tests tests/test_touch_sound_settings.
 target_include_directories(deneb-touch-sound-settings-tests PRIVATE ../common/print)
 target_compile_definitions(deneb-touch-sound-settings-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT=".")
 target_compile_options(deneb-touch-sound-settings-tests PRIVATE -UNDEBUG)
-target_link_options(deneb-touch-sound-settings-tests PRIVATE -Wl,--wrap=fsync)
+target_link_options(deneb-touch-sound-settings-tests PRIVATE -Wl,--wrap=fsync
+    -Wl,--wrap=deneb_background_action_exclusive)
 add_test(NAME deneb-touch-sound-settings-tests COMMAND deneb-touch-sound-settings-tests)
 set_tests_properties(deneb-touch-sound-settings-tests PROPERTIES TIMEOUT 5)
 add_executable(deneb-mdns-tests tests/test_mdns.c)
@@ -401,6 +402,7 @@ if(NODE_EXECUTABLE)
             -Wl,--wrap=pthread_create -Wl,--wrap=upload_finish -Wl,--wrap=getrandom -Wl,--wrap=clock_gettime
             -Wl,--wrap=deneb_print_job_file_metadata_load
             -Wl,--wrap=api_admin_restart -Wl,--wrap=deneb_reset_restart
+            -Wl,--wrap=deneb_background_action_exclusive
             -Wl,--wrap=backend_zmq_send_command
             -Wl,--wrap=backend_zmq_get_state
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event
