@@ -34,7 +34,14 @@ function run(dir, mode, signal) {
             if (alias !== null || !out.includes('\n')) return;
             alias = out.slice(0, out.indexOf('\n'));
             if (!signal) return;
-            assert.ok(fs.lstatSync(path.join(alias, 'd')).isSymbolicLink(), 'alias published');
+            try {
+                assert.ok(fs.lstatSync(path.join(alias, 'd')).isSymbolicLink(), 'alias published');
+            } catch (error) {
+                proc.kill('SIGKILL');
+                fs.rmSync(alias, { recursive: true, force: true });
+                reject(error);
+                return;
+            }
             proc.kill(signal);
         });
         proc.on('error', reject);
@@ -52,7 +59,8 @@ async function main() {
         assert.equal(socketAddress('/tmp/deneb-short', 'api.sock'), '/tmp/deneb-short/api.sock');
 
         let deep = root;
-        while (Buffer.byteLength(path.join(deep, 'preview.sock')) <= 107)
+        // Both names must need an alias, so nest past the shorter one.
+        while (Buffer.byteLength(path.join(deep, 'api.sock')) <= 107)
             deep = path.join(deep, 'nested-temporary-directory');
         fs.mkdirSync(deep, { recursive: true });
 
