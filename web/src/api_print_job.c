@@ -210,12 +210,14 @@ static int register_native_print(const api_print_upload_t *upload,
         return -1;
 #endif
     if (upload->preview) {
-        strcpy(upload->preview->uuid, registration.job.uuid);
-        strcpy(upload->preview->path, registration.job.path);
+        struct cura_preview *preview = upload->preview;
+        snprintf(preview->uuid, sizeof(preview->uuid), "%s", registration.job.uuid);
+        snprintf(preview->path, sizeof(preview->path), "%s", registration.job.path);
         /* Deferred starts read the queue, which omits the sender's source. */
-        strcpy(upload->preview->source, registration.should_start_immediately ?
-               registration.job.source : DENEB_PRINT_DEFAULT_JOB_SOURCE);
-        upload->preview->tracker = registration.job.tracker;
+        snprintf(preview->source, sizeof(preview->source), "%s",
+                 registration.should_start_immediately ?
+                 registration.job.source : DENEB_PRINT_DEFAULT_JOB_SOURCE);
+        preview->tracker = registration.job.tracker;
     }
     int result = -1;
     int start_lock = -1;
