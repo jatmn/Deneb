@@ -1268,16 +1268,14 @@ static int ws_tls_receive(void *context, unsigned char *buf, size_t len, uint32_
 }
 
 /* Positive: application bytes, zero: idle, negative: closed or failed. */
-static int ws_read_some(ws_client_t *ws, uint8_t *buf, size_t len,
-                        bool allow_idle, int64_t deadline)
+static int ws_read_some(ws_client_t *ws, uint8_t *buf, size_t len, bool allow_idle)
 {
+    int64_t deadline = ws->read_deadline_ms;
     while (!g_stop && monotonic_ms() < deadline) {
         // TLS may process a control record and call the transport again.
         ws->immediate_read = allow_idle;
-        ws->read_deadline_ms = deadline;
         int n = mbedtls_ssl_read(&ws->ssl, buf, len);
         ws->immediate_read = false;
-        ws->read_deadline_ms = 0;
         if (n > 0)
             return n;
         if (!n || n == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
@@ -1301,6 +1299,8 @@ static int ws_read_some(ws_client_t *ws, uint8_t *buf, size_t len,
 
 static int ws_read_bytes(ws_client_t *ws, uint8_t *buf, size_t len, bool allow_idle)
 {
+    if (g_stop || monotonic_ms() >= ws->read_deadline_ms)
+        return -1;
     size_t used = ws->upgrade_tail_len - ws->upgrade_tail_pos;
     if (used > len)
         used = len;
@@ -1309,10 +1309,8 @@ static int ws_read_bytes(ws_client_t *ws, uint8_t *buf, size_t len, bool allow_i
         ws->upgrade_tail_pos += used;
     }
 
-    int64_t deadline = monotonic_ms() + DF_WS_PING_TIMEOUT_MS;
     while (used < len) {
-        int n = ws_read_some(ws, buf + used, len - used,
-                             allow_idle && used == 0, deadline);
+        int n = ws_read_some(ws, buf + used, len - used, allow_idle && used == 0);
         if (n <= 0)
             return n == 0 ? WS_READ_IDLE : -1;
         used += (size_t)n;
@@ -1491,11 +1489,11 @@ static int release_command(int argc, char **argv)
         goto done;
     char response[RELEASE_HEADER_LIMIT + RELEASE_BODY_LIMIT + 1];
     char output[RELEASE_BODY_LIMIT + 4];
-    int64_t deadline = monotonic_ms() + 5000;
+    client.read_deadline_ms = monotonic_ms() + 5000;
     size_t used = 0;
     while (used < sizeof(response)) {
         int n = ws_read_some(&client, (uint8_t *)response + used,
-                             sizeof(response) - used, false, deadline);
+                             sizeof(response) - used, false);
         if (n == WS_READ_CLOSED) {
             int size = release_response(response, used, output);
             if (size > 0 && write(STDOUT_FILENO, output, (size_t)size) == size)
@@ -1537,11 +1535,11 @@ static int ws_connect(ws_client_t *ws, const df_url_t *url, const char *ca_direc
     char resp[1024];
     size_t used = 0;
     char *end = NULL;
-    int64_t deadline = monotonic_ms() + DF_WS_PING_TIMEOUT_MS;
+    ws->read_deadline_ms = monotonic_ms() + DF_WS_PING_TIMEOUT_MS;
     while (used + 1 < sizeof(resp)) {
         size_t available = sizeof(resp) - used - 1;
         size_t chunk = available < DF_WS_UPGRADE_CHUNK ? available : DF_WS_UPGRADE_CHUNK;
-        n = ws_read_some(ws, (uint8_t *)resp + used, chunk, false, deadline);
+        n = ws_read_some(ws, (uint8_t *)resp + used, chunk, false);
         if (n < 0)
             return -1;
         size_t scan_start = used > 3 ? used - 3 : 0;
@@ -2718,23 +2716,25 @@ static void configure_zmq_context(void *ctx)
 #endif
 }
 
-/* Wait for either buffered/socket WebSocket input or a ZMQ command.
- * Returns 1 if WebSocket is readable, 0 if ZMQ or timeout woke us, -1 on error. */
-static int ws_wait_readable_or_command(ws_client_t *ws, void *sub, long timeout_ms)
+/* Handle connector intent before reading even a buffered WebSocket frame.
+ * Return 1 for cloud input, 0 for a command or timeout, -1 on error. */
+static int ws_wait_readable_or_command(ws_client_t *ws, void *sub, void *pub, long timeout_ms,
+                                       bool *want_connect, bool *connect_requested)
 {
-    if (ws->upgrade_tail_pos < ws->upgrade_tail_len ||
-        (ws->connected && mbedtls_ssl_check_pending(&ws->ssl)))
-        return 1;
-
+    bool buffered = ws->upgrade_tail_pos < ws->upgrade_tail_len ||
+                    (ws->connected && mbedtls_ssl_check_pending(&ws->ssl));
     zmq_pollitem_t items[] = {
         {sub, 0, ZMQ_POLLIN, 0},
         {NULL, ws->net.fd, ZMQ_POLLIN, 0},
     };
-    int rc = zmq_poll(items, 2, timeout_ms < 0 ? 0 : timeout_ms);
+    int rc = zmq_poll(items, 2, buffered || timeout_ms < 0 ? 0 : timeout_ms);
     if (rc < 0)
         return errno == EINTR ? 0 : -1;
-    if (rc == 0)
+    if ((items[0].revents & ZMQ_POLLIN) &&
+        poll_connector_commands(sub, pub, want_connect, connect_requested))
         return 0;
+    if (buffered)
+        return 1;
     if (items[1].revents & ZMQ_POLLERR)
         return -1;
     return (items[1].revents & ZMQ_POLLIN) ? 1 : 0;
@@ -2746,16 +2746,23 @@ static DF_NOINLINE int read_and_handle_ws_message(
     bool *want_connect, bool pairing_requested)
 {
     char msg[8192];
+    /* All fragments and interleaved control frames share the receive budget. */
+    ws->read_deadline_ms = *last_rx + DF_WS_PING_TIMEOUT_MS;
     int rc = ws_read_text(ws, msg, sizeof(msg));
     if (rc < 0)
         return -1;
     if (rc == WS_READ_IDLE)
         return 0;
-    *last_rx = monotonic_ms();
+    int64_t received = monotonic_ms();
+    if (received >= ws->read_deadline_ms)
+        return -1;
     if (rc == 0)
         handle_cloud_message(pub, ws, msg, current_state, current_pin,
                              current_pin_size, last_status_request,
                              want_connect, pairing_requested);
+    /* A responsive WebSocket alone does not confirm the cloud session. */
+    if (*current_state != DF_STATE_RECONNECTING)
+        *last_rx = received;
     return 0;
 }
 
@@ -2766,7 +2773,7 @@ static long next_connected_wait_ms(int64_t now, int64_t next_status_publish,
     int64_t earliest = next_status_publish;
     if (next_ping < earliest)
         earliest = next_ping;
-    int64_t ping_deadline = last_rx + DF_WS_PING_TIMEOUT_MS + 1;
+    int64_t ping_deadline = last_rx + DF_WS_PING_TIMEOUT_MS;
     if (ping_deadline < earliest)
         earliest = ping_deadline;
     if (current_state == DF_STATE_CONNECTED && last_status_request > 0) {
@@ -2898,8 +2905,19 @@ int main(int argc, char **argv)
 
         bool reconnect_requested = false;
         while (!g_stop && want_connect) {
+            long wait_ms = next_connected_wait_ms(monotonic_ms(), next_status_publish,
+                                                  next_ping, last_rx, current_state,
+                                                  last_status_request);
             bool connect_requested = false;
-            poll_connector_commands(sub, pub, &want_connect, &connect_requested);
+            int ready = ws_wait_readable_or_command(&ws, sub, pub, wait_ms,
+                                                    &want_connect, &connect_requested);
+            if (ready < 0) {
+                logf_line("warn", "Digital Factory websocket wait failed state=%d",
+                          current_state);
+                break;
+            }
+            if (!want_connect || g_stop)
+                break;
             if (connect_requested) {
                 pairing_requested = true;
                 create_pair_request();
@@ -2928,19 +2946,9 @@ int main(int argc, char **argv)
                 }
                 next_ping = now + DF_WS_PING_INTERVAL_MS;
             }
-            if (now - last_rx > DF_WS_PING_TIMEOUT_MS) {
+            if (now - last_rx >= DF_WS_PING_TIMEOUT_MS) {
                 logf_line("warn",
                           "Digital Factory websocket receive timeout state=%d",
-                          current_state);
-                break;
-            }
-            long wait_ms = next_connected_wait_ms(now, next_status_publish,
-                                                  next_ping, last_rx,
-                                                  current_state,
-                                                  last_status_request);
-            int ready = ws_wait_readable_or_command(&ws, sub, wait_ms);
-            if (ready < 0) {
-                logf_line("warn", "Digital Factory websocket wait failed state=%d",
                           current_state);
                 break;
             }

@@ -111,6 +111,12 @@ int main(int argc, char **argv)
         assert(*local && strcmp(local, "print.local_incomplete"));
         assert(*usb && strcmp(usb, "update.incomplete") && strcmp(local, usb));
         bool english = !strcmp(languages[i].code, "en");
+        assert((!strcmp(locale_get("error.cleared"), "No fault reported")) == english);
+        /* Novelty locales keep the standard English safety instructions. */
+        bool plain_advice = !strncmp(languages[i].code, "en", 2);
+        const char *bed = locale_get("error.bed");
+        assert(*bed && strcmp(bed, "error.bed") && strcmp(bed, locale_get("error.nozzle")));
+        assert((strstr(bed, "Invalid bed temperature") != NULL) == plain_advice);
         const char *timeout = locale_get("usb.review_timeout");
         const char *pending = locale_get("usb.review_pending");
         assert(strstr(timeout, locale_get("print.review")) && strcmp(timeout, locale_get("usb.waiting")));

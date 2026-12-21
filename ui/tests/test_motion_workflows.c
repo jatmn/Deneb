@@ -88,7 +88,8 @@ int backend_cancel_manual(uint64_t operation)
     return abort_rc;
 }
 const char *locale_get(const char *key) { return key; }
-uint32_t lv_tick_get(void) { return 100; }
+static uint32_t tick = 100;
+uint32_t lv_tick_get(void) { return tick; }
 void lv_obj_add_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; }
 void lv_obj_remove_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; }
 bool lv_obj_has_state(const lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; return false; }
@@ -228,6 +229,7 @@ static void material_start(void)
     observed.connected = true;
     observed.nozzle_temp_set = 190;
     observed.nozzle_temp_cur = 190;
+    observed.material_sample_ms = lv_tick_get();
     observed.manual_state = DENEB_MANUAL_NONE;
     strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
     workflow_move_unconfirmed = workflow_stop_unconfirmed = 0;
@@ -272,6 +274,16 @@ static void test_material_heat(void)
     workflow_load_cb(NULL);
     assert(!strcmp(shown_status, "material.heating"));
     observed.nozzle_temp_cur = 190;
+    workflow_load_cb(NULL); /* queued sample from before Set */
+    tick += DENEB_STATUS_STALE_MS + 1;
+    observed.material_sample_ms = 0;
+    workflow_load_cb(NULL);
+    assert(!strcmp(shown_status, "status.wait"));
+    observed.material_sample_ms = (uint32_t)(lv_tick_get() - DENEB_STATUS_STALE_MS);
+    workflow_unload_cb(NULL);
+    assert(!strcmp(shown_status, "status.wait"));
+    observed.material_sample_ms = lv_tick_get();
+    assert(material_actions == 2 && !workflow_state.moving && !workflow_move_unconfirmed);
     deneb_material_workflow_edit_target(&workflow_state, 200);
     workflow_load_cb(NULL);
     assert(!strcmp(shown_status, "material.set_target"));

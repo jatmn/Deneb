@@ -20,6 +20,9 @@
 #include "lvgl.h"
 #include "drivers/fb_driver.h"
 #include "drivers/touch_driver.h"
+#ifdef DENEB_TOUCH_SOUND
+#include "drivers/touch_sound.h"
+#endif
 #include "screen_mgr.h"
 #include "locale.h"
 #include "system_language.h"
@@ -59,7 +62,7 @@ extern const screen_ops_t screen_digital_factory;
 extern const screen_ops_t screen_frame_lighting;
 extern const screen_ops_t screen_factory_reset;
 extern const screen_ops_t screen_about;
-extern const screen_ops_t screen_error;
+extern const screen_ops_t screen_error_example;
 extern const screen_ops_t screen_print_conflict;
 extern const screen_ops_t screen_notice;
 void frame_lighting_schedule_saved_apply(void);
@@ -67,9 +70,15 @@ void error_screen_show(const char *er_code, const char *description,
                        const char *action);
 int print_conflict_has_pending(void);
 #ifdef BACKEND_COMM_STUB
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+extern const screen_ops_t screen_lan_example;
+void status_show_lan_badge_example(void);
+void diagnostics_show_lan_button(void);
+#endif
 extern const screen_ops_t screen_print_conflict_example;
 extern const screen_ops_t screen_print_review_example;
 extern const screen_ops_t screen_notice_interrupted_example, screen_notice_update_example;
+extern const screen_ops_t screen_job_warning_example;
 extern const screen_ops_t screen_material_brand_example, screen_material_color_example;
 void screen_network_set_catalog_placeholder_mode(int enabled);
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
@@ -78,6 +87,9 @@ extern const screen_ops_t screen_home_example;
 #endif
 
 static volatile sig_atomic_t running = 1;
+#ifdef DENEB_TOUCH_SOUND
+static bool startup_sound;
+#endif
 
 static const char *program_basename(const char *path)
 {
@@ -124,6 +136,9 @@ static void run_main_loop(void)
 {
     enum { STATUS_POLL_MS = 50, CONFLICT_POLL_MS = 1000 };
     uint32_t now = monotonic_ms();
+#ifdef DENEB_TOUCH_SOUND
+    uint32_t started = now;
+#endif
     uint32_t last_status_poll = now - STATUS_POLL_MS;
 #if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
     uint32_t last_conflict_poll = now - CONFLICT_POLL_MS;
@@ -156,7 +171,17 @@ static void run_main_loop(void)
         }
 
 #if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
-        if (now - last_conflict_poll >= CONFLICT_POLL_MS) {
+        bool check_prompts = now - last_conflict_poll >= CONFLICT_POLL_MS;
+#ifdef DENEB_TOUCH_SOUND
+        /* The first report can arrive between prompt checks. Consume the
+         * startup sound now so opening a prompt skips it permanently. */
+        bool first_report = startup_sound && backend_get_state()->connected;
+        if (first_report) {
+            startup_sound = false;
+            check_prompts = true;
+        }
+#endif
+        if (check_prompts) {
             last_conflict_poll = now;
             const char *current = screen_mgr_current_name();
             if (strcmp(current, "print_conflict.title") != 0 && prompt_allowed(current) &&
@@ -176,8 +201,16 @@ static void run_main_loop(void)
             }
             now = monotonic_ms();
         }
+#ifdef DENEB_TOUCH_SOUND
+        if (startup_sound || first_report) {
+            if (!running || touch_fd < 0 || now - started >= 5000 ||
+                strcmp(screen_mgr_current_name(), screen_status.name))
+                startup_sound = false;
+            else if (first_report && backend_print_start_allowed())
+                touch_sound_submit(SOUND_STARTUP);
+        }
 #endif
-
+#endif
         uint32_t wait_ms;
 #if !defined(_WIN32)
         if (zmq_fd >= 0) {
@@ -266,6 +299,12 @@ static int render_screenshot_entry(const char *dir,
     int rc = 0;
 
     screen_mgr_push(screen->ops);
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+    if (screen->ops == &screen_status)
+        status_show_lan_badge_example();
+    if (screen->ops == &screen_diagnostics)
+        diagnostics_show_lan_button();
+#endif
     if (screen->er_code) {
         error_screen_show(screen->er_code, screen->er_desc,
                           screen->er_action);
@@ -293,6 +332,9 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 
     const screenshot_screen_t screens[] = {
         {"status", &screen_status, NULL, NULL, NULL},
+#ifndef DENEB_STATUS_ONLY
+        {"job-warning", &screen_job_warning_example, NULL, NULL, NULL},
+#endif
         {"print-from-usb", &screen_print, NULL, NULL, NULL},
         {"print-review", &screen_print_review_example, NULL, NULL, NULL},
         {"print-conflict", &screen_print_conflict_example, NULL, NULL, NULL},
@@ -307,6 +349,9 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"manual-control", &screen_jog, NULL, NULL, NULL},
         {"level-build-plate", &screen_level, NULL, NULL, NULL},
         {"diagnostics", &screen_diagnostics, NULL, NULL, NULL},
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+        {"lan-history", &screen_lan_example, NULL, NULL, NULL},
+#endif
         {"settings", &screen_settings, NULL, NULL, NULL},
         {"language", &screen_language, NULL, NULL, NULL},
         {"nozzle-size", &screen_nozzle_size, NULL, NULL, NULL},
@@ -315,9 +360,8 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"frame-lighting", &screen_frame_lighting, NULL, NULL, NULL},
         {"factory-reset", &screen_factory_reset, NULL, NULL, NULL},
         {"about", &screen_about, NULL, NULL, NULL},
-        {"error", &screen_error, "ER999",
-         "Example blocking printer error shown for catalog reference.",
-         "Resolve the condition, then confirm on the printer."},
+        {"error", &screen_error_example, "ER203  thermal_fault",
+         "Error:BED_MAXTEMP_ERROR", "error.bed"},
     };
 
     if (only_slug && strcmp(only_slug, "all") == 0)
@@ -362,14 +406,27 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 
 int main(int argc, char *argv[])
 {
+    /* A malformed child request must never reach UI startup and detach
+     * a print mount held by another instance. */
+    if (argc > 1 && !strncmp(argv[1], "--web-usb-", 10)) {
+#if defined(DENEB_USB_MEDIA) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+        if (argc == 3 && !strcmp(argv[1], "--web-usb-updates") && !strcmp(argv[2], "updates"))
+            return usb_web_updates_child(false);
+        if (argc == 3 && !strcmp(argv[1], "--web-usb-versions") && !strcmp(argv[2], "versions"))
+            return usb_web_updates_child(true);
+        return usb_jobs_child(argc, argv);
+#else
+        return 4;
+#endif
+    }
 #ifdef DENEB_USB_MEDIA
     if (argc == 2 && !strcmp(argv[1], "--usb-identity"))
         return usb_identity_child();
     if (argc == 3 && !strcmp(argv[1], "--scan-usb-updates"))
         return usb_update_child(argv[2]);
 #ifdef DENEB_RAM_PREVIEW
-    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--scan-usb"))
-        return usb_scan_child(argv[2], argv[3], argv[4]);
+    if ((argc == 5 || argc == 6) && !strcmp(argv[1], "--scan-usb"))
+        return usb_scan_child(argv[2], argv[3], argv[4], argv[5]);
 #else
     if (argc == 3 && !strcmp(argv[1], "--usb-export"))
         return usb_export_child(argv[2]);
@@ -428,6 +485,9 @@ int main(int argc, char *argv[])
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
 
+#ifdef DENEB_TOUCH_SOUND
+    startup_sound = touch_sound_claim_startup();
+#endif
     lv_init();
     if (!screenshot_dir)
         lv_tick_set_cb(monotonic_ms);
@@ -451,13 +511,19 @@ int main(int argc, char *argv[])
     }
 
     if (backend_init() < 0) {
+#ifdef DENEB_TOUCH_SOUND
+        startup_sound = false;
+#endif
         fprintf(stderr, "deneb-ui: backend init failed (continuing without IPC)\n");
 #if !defined(_WIN32)
         syslog(LOG_WARNING, "backend init failed; continuing without IPC");
 #endif
     }
 
-#if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
+#if defined(DENEB_TOUCH_SOUND) && defined(DENEB_IMAGE_STORAGE)
+    if (deneb_sd_prepare() != DENEB_SD_READY)
+        startup_sound = false;
+#elif defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
     if (!screenshot_dir)
         (void)deneb_sd_prepare();
 #endif
