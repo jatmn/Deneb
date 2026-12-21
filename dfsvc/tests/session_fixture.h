@@ -4,9 +4,56 @@
 #define DF_TEST_SESSIONS 4
 #endif
 static unsigned sessions_left, retry_fds;
+static int connect_phase;
+
+/* The touchscreen can send Connect just as a dropped link recovers: it
+ * removes the report, then the bridge asks for a pairing. The connected
+ * session must survive, and its live report must come back. Disconnect
+ * then Connect in one command batch ends the pairing, so that Connect
+ * must start a new session with a pairing request. */
+static void connect_while_connected(void)
+{
+    char state[80] = "";
+    FILE *fp = fopen(DF_STATUS_FILE, "r");
+    bool reported = fp != NULL;
+    if (reported) {
+        if (!fgets(state, sizeof(state), fp))
+            state[0] = '\0';
+        assert(!fclose(fp));
+    }
+    if (!connect_phase && !strcmp(state, "state=connected\n")) {
+        create_pair_request();
+        assert(!unlink(DF_STATUS_FILE));
+        publish_request(connector_pub, "deneb/df-bridge/1", CONNECT_SERVICE "@execute|D1");
+        connect_phase = 1;
+    } else if (connect_phase == 1 && reported) {
+        assert(!strcmp(state, "state=connected\n"));
+        assert(access(DF_PAIR_REQUEST_FILE, F_OK) && errno == ENOENT);
+#ifdef DENEB_IMAGE_STORAGE
+        int report = open(DF_STATUS_FILE, O_RDONLY);
+        assert(report >= 0 && flock(report, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK);
+        assert(!close(report));
+#endif
+        connect_phase = 2;
+    } else if (connect_phase == 2 && sessions_left == DF_TEST_SESSIONS - 1 &&
+               !strcmp(state, "state=connected\n")) {
+        create_pair_request();
+        publish_request(connector_pub, "deneb/df-bridge/2", DISCONNECT_SERVICE "@execute|D1");
+        publish_request(connector_pub, "deneb/df-bridge/3", CONNECT_SERVICE "@execute|D1");
+        --sessions_left; /* This session ends without a retry wait. */
+        connect_phase = 3;
+    } else if (connect_phase == 3) {
+        /* The pairing request lasts until the new session is confirmed. */
+        assert(!access(DF_PAIR_REQUEST_FILE, F_OK));
+        if (!strcmp(state, "state=reconnecting\n"))
+            connect_phase = 4;
+    }
+}
 
 static int session_poll(zmq_pollitem_t *items, int count, long timeout)
 {
+    if (sessions_left && count == 2)
+        connect_while_connected();
     /* Advance only the retry sleep. The connected loop and peer use real I/O. */
     if (!sessions_left || count != 1 || timeout <= 0)
         return zmq_poll(items, count, timeout);
@@ -69,6 +116,15 @@ static void serve_session(mbedtls_ssl_context *ssl, unsigned left)
 {
     expect_message(ssl, "connection_request", left == DF_TEST_SESSIONS ?
                    "\"cluster_id\":\"saved\"" : "\"host_name\":\"Lab\"");
+    if (left == DF_TEST_SESSIONS - 1) {
+        /* The client receives Disconnect and Connect together and must
+         * leave this session for a new one. */
+        send_message(ssl, "{\"type\":\"connection_response\"}");
+        uint8_t byte;
+        while (mbedtls_ssl_read(ssl, &byte, 1) > 0)
+            ;
+        return;
+    }
     if (left == 1) {
         /* After connection was confirmed, an automatic retry cannot use
          * the earlier Connect request to accept a different pairing. */
@@ -103,7 +159,8 @@ static void run_sessions(const char *port, unsigned count)
     assert(uci);
     fprintf(uci, "#!/bin/sh\ncase \"$3\" in\n"
             "ultimaker.option.digitalfactory_url) echo wss://localhost:%s/ ;;\n"
-            "ultimaker.option.cluster_id) echo saved ;;\n"
+            "ultimaker.option.cluster_id) if [ \"$2\" = delete ]; then : > unpaired;\n"
+            "    elif [ ! -e unpaired ]; then echo saved; fi ;;\n"
             "ultimaker.option.cluster_id=other) echo changed > replaced ;;\n"
             "system.*.hostname=Lab) echo Lab > name ;;\n"
             "system.*.hostname) read -r name < name && echo \"$name\" ;;\n"
@@ -118,4 +175,5 @@ static void run_sessions(const char *port, unsigned count)
     char *args[] = {"deneb-dfsvc", NULL};
     assert(!deneb_connector_main(1, args));
     assert(!sessions_left && access("replaced", F_OK) && !pair_request_is_fresh());
+    assert(connect_phase == 4);
 }

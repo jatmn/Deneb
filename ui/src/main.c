@@ -99,6 +99,7 @@ extern const screen_ops_t screen_df_pin_example;
 extern const screen_ops_t screen_df_timeout_example;
 extern const screen_ops_t screen_df_retry_example;
 extern const screen_ops_t screen_df_disconnect_example;
+extern const screen_ops_t screen_df_exited_example;
 extern const screen_ops_t screen_material_confirm_example;
 extern const screen_ops_t screen_nozzle_confirm_example;
 extern const screen_ops_t screen_material_move_example;
@@ -489,6 +490,7 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"digital-factory-timeout", &screen_df_timeout_example, NULL, NULL, NULL},
         {"digital-factory-retry", &screen_df_retry_example, NULL, NULL, NULL},
         {"digital-factory-disconnect", &screen_df_disconnect_example, NULL, NULL, NULL},
+        {"digital-factory-no-link", &screen_df_exited_example, NULL, NULL, NULL},
         {"material-confirm", &screen_material_confirm_example, NULL, NULL, NULL},
         {"nozzle-confirm", &screen_nozzle_confirm_example, NULL, NULL, NULL},
         {"move-material", &screen_material_move_example, NULL, NULL, NULL},

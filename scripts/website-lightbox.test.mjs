@@ -436,6 +436,77 @@ test('gallery filter combines category and search query and handles both positiv
   assert.equal(g.empty.hidden, false);
 });
 
+function visibleText(html) {
+  return html.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+}
+
+function buildPublishedGallery(body) {
+  const guide = readFileSync(new URL('../website/content/docs/touchscreen.md', import.meta.url), 'utf8');
+  const bar = body.appendChild(new FakeElement('div', { 'data-screen-filters': '' }));
+  const buttons = {};
+  for (const [, group] of guide.matchAll(/data-filter="([^"]+)"/g)) {
+    buttons[group] = bar.appendChild(new FakeElement('button', { 'data-filter': group }, group));
+  }
+  const search = bar.appendChild(new FakeElement('input', { 'data-screen-search': '' }));
+  const count = body.appendChild(new FakeElement('span', { 'data-screen-count': '' }));
+  const catalog = body.appendChild(new FakeElement('div', { class: 'deneb-catalog' }));
+  const cards = [];
+  const articles = /<article class="deneb-screen" data-category="([^"]+)">([\s\S]*?)<\/article>/g;
+  for (const [, category, inner] of guide.matchAll(articles)) {
+    const [, attrs, zoomInner] = inner.match(/<a class="deneb-zoom" ([^>]*)>([\s\S]*?)<\/a>/);
+    const attr = (name) => attrs.match(new RegExp(`${name}="([^"]*)"`))[1];
+    const card = catalog.appendChild(new FakeElement('article', { class: 'deneb-screen', 'data-category': category }));
+    // Only text nodes count toward the search, as with the browser's textContent; attributes do not.
+    const link = card.appendChild(new FakeElement('a', {
+      class: 'deneb-zoom',
+      href: attr('href'),
+      'data-title': attr('data-title'),
+      'data-caption': attr('data-caption'),
+    }, visibleText(zoomInner)));
+    link.appendChild(new FakeElement('img'));
+    const after = inner.slice(inner.indexOf('</a>') + 4);
+    card.appendChild(new FakeElement('div', {}, visibleText(after)));
+    cards.push({ card, link, href: attr('href') });
+  }
+  return { buttons, search, count, cards };
+}
+
+test('searching the published gallery for setup keeps every first-run screen in order and reachable in the lightbox', () => {
+  const firstRun = [
+    ['/images/screens/setup-welcome.png', 'Welcome to Deneb'],
+    ['/images/screens/setup-ready.png', 'Print storage ready'],
+    ['/images/screens/setup-network.png', 'Use a trusted network'],
+    ['/images/screens/setup-unsaved.png', 'Setup could not be saved'],
+  ];
+  for (const group of ['all', 'settings']) {
+    const h = createHarness();
+    const g = buildPublishedGallery(h.body);
+    h.boot();
+    const dialog = h.body.children.find((c) => c.tagName === 'DIALOG');
+    const titleEl = dialog.querySelector('.deneb-zoom-title');
+    const captionEl = dialog.querySelector('.deneb-zoom-caption');
+    const countEl = dialog.querySelector('.deneb-zoom-count');
+    const nextBtn = dialog.querySelector('[data-step="1"]');
+
+    g.buttons[group].click();
+    g.search.value = 'setup';
+    g.search.dispatch('input');
+    const shown = g.cards.filter((c) => !c.card.hidden).map((c) => c.href);
+    const wanted = firstRun.map(([href]) => href);
+    assert.deepEqual(shown.filter((href) => wanted.includes(href)), wanted, group);
+
+    const first = shown.indexOf(wanted[0]);
+    g.cards.find((c) => c.href === wanted[0]).link.dispatch('click');
+    assert.equal(dialog.open, true);
+    for (const [i, [, title]] of firstRun.entries()) {
+      if (i > 0) nextBtn.click();
+      assert.equal(titleEl.textContent, title, group);
+      assert.equal(countEl.textContent, `${first + i + 1} / ${shown.length}`, group);
+      assert.match(captionEl.textContent, /setup/i, `${group}: ${title} zoom caption`);
+    }
+  }
+});
+
 test('builders reject malformed network syntax and firmware parser buffer overruns', () => {
   const h = createHarness();
   const wifi = buildNetForm(h.body, 'wifi');

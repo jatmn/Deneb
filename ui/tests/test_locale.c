@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
-#include "locale.h"
+#include "../src/locale.c"
 
 #include <assert.h>
 #include <fcntl.h>
@@ -69,6 +69,56 @@ static void check_storage_and_notices(bool english)
     assert(current && previous && current < previous);
 }
 
+/* Sized from the compiled table, so new embedded strings keep this at capacity. */
+static void test_capacity(void)
+{
+    enum { EXTRA_SLOTS = LOCALE_SLOTS - EN_DEFAULT_COUNT, LATE = EN_DEFAULT_COUNT - 1 };
+    _Static_assert(EXTRA_SLOTS >= 16, "keep room for JSON-only locale keys");
+    char key[MAX_KEY_LEN];
+    char value[16];
+
+    /* Every default but the last, every reserved JSON-only slot, one excess
+     * key, then the last default and a replacement of the first default once
+     * the table is full. */
+    FILE *file = fopen("capacity.json", "w");
+    assert(file != NULL);
+    assert(fputc('{', file) == '{');
+    for (int i = 0; i < LATE; i++)
+        assert(fprintf(file, "\"%s\": \"T%d\",\n", en_defaults[i].key, i) > 0);
+    for (int i = 0; i <= EXTRA_SLOTS; i++)
+        assert(fprintf(file, "\"capacity.extra_%d\": \"X%d\",\n", i, i) > 0);
+    assert(fprintf(file, "\"%s\": \"Late\",\n", en_defaults[LATE].key) > 0);
+    assert(fprintf(file, "\"%s\": \"Again\"}", en_defaults[0].key) > 0);
+    assert(ftell(file) < MAX_FILE_SIZE);
+    assert(fclose(file) == 0);
+
+    assert(locale_set("capacity") == 0);
+    for (int i = 1; i < LATE; i++) {
+        snprintf(value, sizeof(value), "T%d", i);
+        assert(strcmp(locale_get(en_defaults[i].key), value) == 0);
+    }
+    for (int i = 0; i < EXTRA_SLOTS; i++) {
+        snprintf(key, sizeof(key), "capacity.extra_%d", i);
+        snprintf(value, sizeof(value), "X%d", i);
+        assert(strcmp(locale_get(key), value) == 0);
+    }
+    snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS);
+    assert(locale_get(key) == key);
+    assert(strcmp(locale_get(en_defaults[LATE].key), "Late") == 0);
+    assert(strcmp(locale_get(en_defaults[0].key), "Again") == 0);
+
+    /* A smaller catalog reuses the first JSON-only slot. */
+    assert(locale_set("fixture.custom") == 0);
+    assert(strcmp(locale_get("extra.title"), "Extra\n%s and %s") == 0);
+    snprintf(key, sizeof(key), "capacity.extra_%d", 0);
+    assert(locale_get(key) == key);
+    snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS - 1);
+    assert(locale_get(key) == key);
+    assert(strcmp(locale_get(en_defaults[0].key), "Again") != 0);
+    assert(strcmp(locale_get(en_defaults[LATE].key), en_defaults[LATE].val) == 0);
+    assert(unlink("capacity.json") == 0);
+}
+
 static void test_overlay(void)
 {
     char directory[] = "./deneb-locale-XXXXXX";
@@ -96,6 +146,7 @@ static void test_overlay(void)
     assert(strcmp(formatted, "Extra\nA and B") == 0);
     assert(strcmp(settings, "Escaped \"quote\" É") == 0);
     assert(strcmp(locale_get("menu.print"), "Print from USB") == 0);
+    test_capacity();
 
     assert(symlink("fixture.custom.json", "linked.json") == 0);
     assert(locale_set("linked") == 0);
