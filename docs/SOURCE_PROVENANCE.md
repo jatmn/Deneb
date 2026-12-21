@@ -84,6 +84,27 @@ manifest, package versions and integrity hashes before a frozen install.
 The cache path includes the lock digest. Run `bash tools/install-host-js-selftest.sh`
 to check that a competing lock, changed range and invalid digest fail.
 
+## Optional Connect comparison on Debian 13 amd64
+
+Run `bash motion-controller/reference/check.sh` on a development host with
+a C compiler, binutils, libelf, curl, dpkg and the usual build tools.
+The [script](../motion-controller/reference/check.sh) pins each input by
+SHA-256 and unpacks it in a temporary directory. For an offline run, pass
+a directory containing `reference.tgz` and the six packages named
+`gcc-avr.deb`, `binutils-avr.deb`, `avr-libc.deb`, `arduino-core-avr.deb`,
+`libsimavr-dev.deb` and `libsimavr2.deb`. Neither mode installs packages
+or keeps a generated controller image.
+
+The [public Connect tree](https://github.com/Ultimaker/UltimakerMarlin/tree/acb22046c69a50b8266d9cb047b0bdde217ec7a2)
+needs a missing include marker, raw port aliases, interrupt helpers
+and diagnostic strings to build. The script supplies those in scratch
+space and fixes the build time at the commit date. The probe boots the
+reference and stock programs separately in simavr. It models board
+straps, power feedback, SPI transfers and fixed sensor readings. It
+checks only startup, the three status responses and their acknowledgements.
+The two programs differ in size, machine identity and position format.
+Never use the reference build for programming or recovery.
+
 ## Stock motion-controller firmware
 
 Recorded 2026-12-09.
