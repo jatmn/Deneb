@@ -247,6 +247,7 @@ administration. They also need HTTPS and a finished setup.
 | `PUT /api/v1/deneb/admin/touch-sound` | Save the touchscreen feedback preference on the visible installed Web UI. Never plays a tone |
 | `PUT /api/v1/deneb/admin/ssh` | Switch SSH on or off |
 | `PUT /api/v1/deneb/admin/password` | Change the SSH `root` password |
+| `PUT /api/v1/deneb/admin/reject-job-warnings` | Reject or allow warnings on the next job check. Only available with installed Web pages enabled. Mandatory refusals always apply |
 | `PUT /api/v1/deneb/admin/wifi` | Join another Wi-Fi network. Refused during a print |
 | `GET /api/v1/deneb/admin/activity` | Up to five recent LAN write attempts, newest first |
 | `GET /api/v1/deneb/admin/diagnostics` | Redacted diagnostics summary |
