@@ -23,23 +23,29 @@
 #include <unistd.h>
 
 #ifndef TEST_WEB_BACKEND
-#include <stdarg.h>
-#include <syslog.h>
+#include <sys/socket.h>
 
+/* The panel's slow-command warning goes to the log socket, not syslog():
+ * priority, the 16-byte timestamp logd drops, then the deneb-ui tag. */
 static unsigned slow_commands;
-void syslog(int level, const char *format, ...)
+ssize_t __wrap_sendto(int fd, const void *buf, size_t len, int flags,
+                      const struct sockaddr *to, socklen_t size)
 {
-    char line[80];
-    int end = -1;
+    (void)fd;
+    (void)to;
+    (void)size;
+    char tag[32], line[80];
+    int end = -1, header = 20 + snprintf(tag, sizeof(tag), "deneb-ui[%d]: ", (int)getpid());
     unsigned elapsed;
-    va_list args;
-    va_start(args, format);
-    vsnprintf(line, sizeof(line), format, args);
-    va_end(args);
-    assert(level == LOG_WARNING);
+    assert(!flags && len > (size_t)header && len - (size_t)header < sizeof(line));
+    assert(!memcmp(buf, "<28>", 4) && ((const char *)buf)[19] == ' ');
+    assert(!memcmp((const char *)buf + 20, tag, strlen(tag)));
+    memcpy(line, (const char *)buf + header, len - (size_t)header);
+    line[len - (size_t)header] = '\0';
     assert(sscanf(line, "slow command %u ms%n", &elapsed, &end) == 1 && elapsed >= 250);
     assert(end > 0 && !line[end]);
     slow_commands++;
+    return (ssize_t)len;
 }
 #endif
 
