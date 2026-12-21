@@ -199,6 +199,36 @@ bool usb_media_on_mount(int fd)
     assert(!fstat(fd, &st) && S_ISREG(st.st_mode));
     return access("wrong-mount", F_OK) != 0;
 }
+
+static int web_media, held_root = -1;
+
+int usb_media_import_root(void)
+{
+    assert(held_root == -1);
+    if (web_media)
+        return web_media;
+    held_root = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    assert(held_root >= 0);
+    return held_root;
+}
+
+void usb_media_import_done(int root)
+{
+    assert(root == held_root && !close(root));
+    held_root = -1;
+}
+
+static void web_scan(bool versions, int code, const char *expected)
+{
+    int channel[2], saved = dup(STDOUT_FILENO);
+    assert(saved >= 0 && !pipe(channel));
+    assert(dup2(channel[1], STDOUT_FILENO) >= 0 && !close(channel[1]));
+    assert(usb_web_updates_child(versions) == code && held_root == -1);
+    assert(dup2(saved, STDOUT_FILENO) >= 0 && !close(saved));
+    char reply[256];
+    assert(read(channel[0], reply, sizeof(reply)) == (ssize_t)strlen(expected));
+    assert(!memcmp(reply, expected, strlen(expected)) && !close(channel[0]));
+}
 #endif
 
 static void script(const char *name, const char *body)
@@ -373,6 +403,41 @@ static void check_versions(void)
     write_text("version", "1.2.0\n");
 }
 
+#ifdef DENEB_USB_MEDIA
+static void check_web_versions(void)
+{
+    /* The filenames deliberately disagree with their signed records. */
+    const char *files[] = {"usb/0.1.0", "usb/same", "usb/9.9.9", "usb/3.0.0", "usb/other"};
+    const char *versions[] = {"1.10.0", "1.2.0", "1.1.999999", "0.0.0", "4.0.0"};
+    for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i) {
+        deneb_update(i == 4 ? "ultimaker_other" : "ultimaker_um2-connect", versions[i]);
+        write_file(files[i], data, used);
+    }
+    usign_exits(0);
+    web_scan(true, 0, "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
+                      "\"newer\":1,\"same\":1,\"older\":1,\"unordered\":1}");
+    const char *unordered = "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
+                            "\"newer\":0,\"same\":0,\"older\":0,\"unordered\":4}";
+    write_text("version", "0.0.0-test+319359d207d3.dirty\n");
+    web_scan(true, 0, unordered);
+    write_text("version", "1.02.0\n");
+    web_scan(true, 0, unordered);
+    assert(!unlink("version"));
+    web_scan(true, 0, unordered);
+    write_text("version", "1.2.0\n");
+    script("usign", "cat > /dev/null\nprintf '1.4.0\\n' > version\n");
+    web_scan(true, 0, unordered);
+    write_text("version", "1.2.0\n");
+    usign_exits(1);
+    web_scan(true, 0, "{\"signed\":0,\"bad_signature\":5,\"wrong_board\":0,\"stock\":0,\"raw\":0,\"legacy\":0,"
+                      "\"newer\":0,\"same\":0,\"older\":0,\"unordered\":0}");
+    usign_exits(2);
+    web_scan(true, 1, "");
+    for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i)
+        assert(!unlink(files[i]));
+}
+#endif
+
 static void check_copy_failures(void)
 {
     size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
@@ -427,6 +492,11 @@ static void check_copy_failures(void)
     assert(copy_reply(IMAGE_INSTALL_WRONG_BOARD) == IMAGE_INSTALL_WRONG_BOARD);
     assert(copy_reply(IMAGE_INSTALL_COPY_FAILED) == IMAGE_INSTALL_COPY_FAILED);
     assert(copy_reply(IMAGE_INSTALL_UPDATE) == IMAGE_INSTALL_COPY_FAILED);
+    assert(copy_reply(IMAGE_INSTALL_STOCK) == IMAGE_INSTALL_COPY_FAILED);
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    assert(copy_reply(IMAGE_INSTALL_REINSTALL) == IMAGE_INSTALL_COPY_FAILED);
+    assert(copy_reply(IMAGE_INSTALL_DOWNGRADE) == IMAGE_INSTALL_COPY_FAILED);
+#endif
     assert(copy_reply(-1) == IMAGE_INSTALL_COPY_FAILED);
     assert(copy_reply(IMAGE_INSTALL_VERDICTS) == IMAGE_INSTALL_COPY_FAILED);
     /* The private directory must be ours alone. */
@@ -444,9 +514,16 @@ static void check_verdicts(void)
     assert(judge("usb/update.deneb", 1, "1.2.0", "2022.4.4") == IMAGE_INSTALL_BAD_SIGNATURE);
     /* usign that cannot give a verdict is no verdict. */
     assert(judge("usb/update.deneb", 2, "1.2.0", "2022.4.4") == IMAGE_INSTALL_CHECK_ERROR);
-    /* Same and older versions: no owner decision allows them. */
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    assert(judge("usb/update.deneb", 0, "1.3.0", "2022.4.4") == IMAGE_INSTALL_REINSTALL);
+    assert(judge("usb/update.deneb", 0, "1.10.0", "2022.4.4") == IMAGE_INSTALL_DOWNGRADE);
+    assert(judge("usb/update.deneb", 0, "1.3.0", "2022.4.3") == IMAGE_INSTALL_CONTROLLER);
+    assert(judge("usb/update.deneb", 0, "1.10.0", "2022.4.5") == IMAGE_INSTALL_CONTROLLER);
+    assert(judge("usb/update.deneb", 1, "1.10.0", "2022.4.4") == IMAGE_INSTALL_BAD_SIGNATURE);
+#else
     assert(judge("usb/update.deneb", 0, "1.3.0", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
     assert(judge("usb/update.deneb", 0, "1.10.0", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
+#endif
     /* A test build, named 0.0.0-test+COMMIT by image/version.sh, has no
      * release version to order. */
     assert(judge("usb/update.deneb", 0, "0.0.0-test+319359d207d3", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
@@ -467,6 +544,7 @@ static void check_verdicts(void)
     deneb_update("ultimaker_other", "1.3.0");
     write_file("usb/other.deneb", data, used);
     assert(judge("usb/other.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_WRONG_BOARD);
+    assert(judge("usb/other.deneb", 0, "1.10.0", "2022.4.4") == IMAGE_INSTALL_WRONG_BOARD);
     sysupgrade_image("ultimaker_um2-connect");
     write_file("usb/openwrt.bin", data, used);
     assert(judge("usb/openwrt.bin", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_RAW_OPENWRT);
@@ -478,6 +556,26 @@ static void check_verdicts(void)
     assert(judge("usb/old.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_LEGACY);
     write_text("usb/notes.txt", "notes notes notes notes notes notes notes notes notes notes notes notes notes notes");
     assert(judge("usb/notes.txt", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_UNKNOWN);
+#ifdef DENEB_USB_MEDIA
+    /* Stock includes both the recognized archive and its payload. A
+     * failed verifier or unreadable mount invalidates the entire report. */
+    web_scan(false, 0, "{\"signed\":1,\"bad_signature\":0,\"wrong_board\":1,\"stock\":2,\"raw\":1,\"legacy\":1}");
+    usign_exits(1);
+    web_scan(false, 0, "{\"signed\":0,\"bad_signature\":2,\"wrong_board\":0,\"stock\":2,\"raw\":1,\"legacy\":1}");
+    usign_exits(2);
+    web_scan(false, 1, "");
+    usign_exits(0);
+    write_text("wrong-mount", "");
+    web_scan(false, 1, "");
+    assert(!unlink("wrong-mount"));
+    web_media = USB_MEDIA_ABSENT;
+    web_scan(false, 2, "");
+    web_scan(true, 2, "");
+    web_media = USB_MEDIA_BUSY;
+    web_scan(false, 3, "");
+    web_scan(true, 3, "");
+    web_media = 0;
+#endif
     const char *names[] = {"other.deneb", "openwrt.bin", "omega2.bin", "UM2C.img", "old.deneb", "notes.txt"};
     char path[32];
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
@@ -615,6 +713,8 @@ static enum image_install_verdict prepare_choice(int index)
     assert(!ui.preparing && atomic_load(&worker_state) == IDLE);
     for (int i = 0; i < ui.count; ++i)
         assert(lv_obj_is_hidden(ui.files[i]));
+    if (!image_install_offered(ui.plan.verdict))
+        assert(ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
     return ui.plan.verdict;
 }
 
@@ -702,7 +802,18 @@ static void check_installed_version(void)
     check_prepared_update();
     leave_installer();
     write_text("version", "1.3.0\n");
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_REINSTALL);
+    assert(!lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    assert(!strcmp(lv_label_get_text(ui.confirm_label), "Reinstall"));
+#else
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NOT_NEWER);
+    assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    leave_installer();
+    write_text("version", "1.10.0\n");
+    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NOT_NEWER);
+    assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+#endif
     leave_installer();
     const char *refused[] = {"0.0.0-test+319359d207d3\n", "0.0.0-test+319359d207d3.dirty\n", "0.0.0\n",
                              "1.2.0", "1.2.0\n\n", "v1.2.0\n", ""};
@@ -862,6 +973,94 @@ static void check_update_install(void)
     assert(!rename("sysupgrade.saved", "sysupgrade") && sysupgrade_calls() == 0);
 }
 
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+static void check_recovery_install(void)
+{
+    int index = index_of("update.deneb");
+    /* Use the same recorder as a normal update. Require the exact signed
+     * message on the private copy, including its version metadata. */
+    size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
+    write_file("expected", data, used - 64);
+    script("usign", "cmp -s expected -\n");
+    write_text("version", "1.3.0\n");
+    assert(prepare_choice(index) == IMAGE_INSTALL_REINSTALL);
+    assert(strstr(lv_label_get_text(ui.text), "Reinstall Deneb 1.3.0"));
+    assert(strstr(lv_label_get_text(ui.text), "Settings, passwords and SD card files are kept"));
+    assert(!strcmp(lv_label_get_text(ui.confirm_label), "Reinstall"));
+    assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
+    /* The same file would now be a downgrade. Never keep settings on
+     * the strength of stale confirmation. */
+    write_text("version", "1.4.0\n");
+    tap(ui.confirm);
+    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.check_error")));
+    assert(ui.lock < 0 && sysupgrade_calls() == 0);
+    leave_installer();
+
+    write_text("version", "1.3.0\n");
+    assert(prepare_choice(index) == IMAGE_INSTALL_REINSTALL);
+    tap(ui.confirm);
+    assert(sysupgrade_calls() == 0);
+    run_write();
+    const char reinstall[] = "call\n" DENEB_INSTALL_FILE "\n";
+    assert(same_bytes("sysupgrade.log", reinstall, sizeof(reinstall) - 1));
+    assert(same_bytes("sysupgrade.image", data, payload));
+    simulate_restart();
+    assert(!unlink("sysupgrade.image"));
+
+    /* Both versions at maximum width. Keep the warning and destructive
+     * action visible together at 320 x 240. */
+    write_text("version", "999999.999999.999999\n");
+    payload = deneb_update("ultimaker_um2-connect", "999999.999999.999998");
+    write_file("usb/update.deneb", data, used);
+    assert(prepare_choice(index) == IMAGE_INSTALL_BAD_SIGNATURE);
+    assert(ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    leave_installer();
+    write_file("expected", data, used - 64);
+    assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
+    visible();
+    const char *text = lv_label_get_text(ui.text);
+    assert(strstr(text, "999999.999999.999999 to 999999.999999.999998"));
+    assert(strstr(text, "may lack security fixes") && strstr(text, "Erases settings and passwords"));
+    assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
+    assert(!strcmp(lv_label_get_text(ui.confirm_label), "Erase & revert"));
+    assert(lv_obj_get_y2(ui.text) < lv_obj_get_y(ui.confirm));
+    assert(lv_obj_get_width(ui.confirm_label) <= lv_obj_get_content_width(ui.confirm));
+    assert(lv_obj_get_height(ui.confirm_label) <= lv_obj_get_content_height(ui.confirm));
+    assert(!lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    assert(image_install_write(ui.fd, &ui.plan) == IMAGE_INSTALL_WRITE_NOT_STARTED);
+    leave_installer();
+    assert(sysupgrade_calls() == 0);
+
+    assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
+    int upload = deneb_background_action_share(DENEB_SETUP_LOCK);
+    assert(upload >= 0);
+    tap(ui.confirm);
+    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
+    assert(!close(upload));
+    leave_installer();
+    /* Even after confirmation, a modified RAM copy stops the handoff. */
+    assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
+    tap(ui.confirm);
+    assert(!chmod(DENEB_INSTALL_FILE, 0600));
+    run_write();
+    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.not_started")));
+    leave_installer();
+    assert(sysupgrade_calls() == 0);
+
+    assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
+    tap(ui.confirm);
+    assert(sysupgrade_calls() == 0);
+    run_write();
+    const char downgrade[] = "call\n-n\n" DENEB_INSTALL_FILE "\n";
+    assert(same_bytes("sysupgrade.log", downgrade, sizeof(downgrade) - 1));
+    assert(same_bytes("sysupgrade.image", data, payload));
+    simulate_restart();
+    assert(!unlink("sysupgrade.image") && !unlink("expected"));
+    write_text("version", "1.2.0\n");
+    usign_exits(0);
+}
+#endif
+
 static void check_stock_install(void)
 {
     /* Named, warned in red, Cancel writes nothing. */
@@ -895,7 +1094,7 @@ static void check_swap_before_copy(void)
     assert(refused_with("update.openwrt"));
     assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
     leave_installer();
-    /* A bad signature, a wrong board and a same version, through the screen. */
+    /* A bad signature, a wrong board and a test image, through the screen. */
     usign_exits(1);
     deneb_update("ultimaker_um2-connect", "1.3.0");
     write_file("usb/update.deneb", data, used);
@@ -909,12 +1108,28 @@ static void check_swap_before_copy(void)
     leave_installer();
     deneb_update("ultimaker_um2-connect", "1.2.0");
     write_file("usb/update.deneb", data, used);
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_REINSTALL);
+    assert(!strcmp(lv_label_get_text(ui.confirm_label), "Reinstall"));
+#else
+    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NOT_NEWER);
+    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.not_newer")));
+#endif
+    leave_installer();
+    deneb_update("ultimaker_um2-connect", "0.0.0");
+    write_file("usb/update.deneb", data, used);
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NOT_NEWER);
     assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.not_newer")));
     leave_installer();
-    /* Not enough RAM for the copy. */
     deneb_update("ultimaker_um2-connect", "1.3.0");
     write_file("usb/update.deneb", data, used);
+}
+#endif
+
+/* Both the direct copy and the USB child must preserve copy errors. */
+static void check_copy_refusals(void)
+{
+    /* Not enough RAM for the copy. */
     memory(1024);
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NO_SPACE);
     assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.no_space")));
@@ -935,7 +1150,8 @@ static void check_swap_before_copy(void)
     assert(!rename("update.saved", "usb/update.deneb"));
     assert(sysupgrade_calls() == 0);
 }
-#else
+
+#ifndef DENEB_IMAGE_INSTALL
 /* Every image: the copy is checked, but nothing can be written. */
 static void check_disabled(void)
 {
@@ -972,6 +1188,9 @@ static void check_disabled(void)
     assert(file_size("checks") == 3 && refused_with("update.bad_signature") && ui.fd < 0);
     leave_installer();
     assert(!rename("scanned", "usb/update.deneb"));
+
+    check_copy_refusals();
+    assert(file_size("checks") == 3);
 
     const char *changes[] = {"changed-drive", "wrong-mount", "replace-copy"};
     for (size_t i = 0; i < sizeof(changes) / sizeof(*changes); ++i) {
@@ -1144,6 +1363,9 @@ int main(int argc, char **argv)
     memory(65536);
 
     check_versions();
+#ifdef DENEB_USB_MEDIA
+    check_web_versions();
+#endif
     check_copy_failures();
     check_verdicts();
     check_swap_after_copy();
@@ -1152,8 +1374,12 @@ int main(int argc, char **argv)
 #ifdef DENEB_IMAGE_INSTALL
     check_refusals();
     check_update_install();
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    check_recovery_install();
+#endif
     check_stock_install();
     check_swap_before_copy();
+    check_copy_refusals();
     screen_mgr_pop();
 #else
     check_disabled();

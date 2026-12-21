@@ -10,11 +10,21 @@
 #endif
 #include "locale.h"
 #include "backend_comm.h"
+#include "print_controls.h"
 #include "print_job_file.h"
 #include "print_state_rules.h"
 #ifdef DENEB_IMAGE_ADMIN
 #include "remote_activity.h"
 static lv_obj_t *remote_badge;
+#ifndef DENEB_STATUS_ONLY
+extern void open_lan_history(lv_event_t *e);
+#ifdef BACKEND_COMM_STUB
+void status_show_lan_badge_example(void)
+{
+    lv_obj_set_hidden(remote_badge, false);
+}
+#endif
+#endif
 #endif
 #include "ui_theme.h"
 #include "lvgl.h"
@@ -48,8 +58,6 @@ static lv_obj_t *pause_resume_btn = NULL;
 static lv_obj_t *pause_resume_label = NULL;
 static lv_obj_t *stop_btn = NULL;
 static int last_badge_state = -1;
-static int stop_inflight = 0;
-static bool queue_uncleared;
 static int thumb_is_job = 0;
 static ino_t thumb_inode = 0;
 static time_t thumb_mtime = 0;
@@ -154,23 +162,67 @@ static void apply_badge_state(deneb_print_display_state_t state)
 
 #ifndef DENEB_STATUS_ONLY
 extern const screen_ops_t screen_error;
-void error_screen_show(const char *, const char *, const char *);
 
 static bool saw_status, lost_status, last_active, show_recovery;
 static uint32_t restored_at;
 static lv_obj_t *cloud_badge;
+static lv_obj_t *warning_btn, *warning_text;
 
-static const char *fault_help(const printer_state_t *s)
+static bool has_job_warning(const printer_state_t *s)
 {
-    if (!strcmp(s->error_category, "thermal"))
-        return "error.thermal";
-    if (!strcmp(s->error_category, "motion"))
-        return "error.motion";
-    if (!strcmp(s->error_category, "serial"))
-        return "error.serial";
-    if (!strcmp(s->error_category, "storage"))
-        return "error.storage";
-    return "error.other";
+    return s->connected && !s->has_error && s->job_warning[0] &&
+           backend_has_active_print_context() && !backend_has_abort_print_context();
+}
+
+/* Leave the active job in control. A fault or lost link takes the operator
+ * back to Status instead of leaving an obsolete report on screen. */
+static void refresh_warning(void)
+{
+    const printer_state_t *s = backend_get_state();
+    if (!has_job_warning(s)) {
+        screen_mgr_pop();
+        return;
+    }
+    set_label_text(warning_text, s->job_warning);
+}
+
+static lv_obj_t *create_warning(void)
+{
+    lv_obj_t *page = ui_create_screen(10, 12, true);
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    warning_text = lv_label_create(page);
+    lv_obj_set_width(warning_text, lv_pct(100));
+    lv_obj_set_style_text_color(warning_text, lv_color_hex(UI_COLOR_WARN), 0);
+    lv_obj_t *advice = lv_label_create(page);
+    lv_obj_set_width(advice, lv_pct(100));
+    lv_label_set_text(advice, locale_get("status.job_advice"));
+    return page;
+}
+
+static const screen_ops_t screen_job_warning = {
+    .name = "status.job_warning", .show_back = true, .create = create_warning,
+    .refresh = refresh_warning, .refresh_period_ms = 250
+};
+
+#ifdef BACKEND_COMM_STUB
+static lv_obj_t *warning_example(void)
+{
+    lv_obj_t *page = create_warning();
+    lv_label_set_text(warning_text, "T1 on line 12: outside the reviewed command set; "
+                                     "2 lines outside the reviewed command set");
+    return page;
+}
+
+const screen_ops_t screen_job_warning_example = {
+    .name = "status.job_warning", .show_back = true, .create = warning_example
+};
+#endif
+
+static void warning_cb(lv_event_t *e)
+{
+    (void)e;
+    if (has_job_warning(backend_get_state()))
+        screen_mgr_push(&screen_job_warning);
 }
 
 static void fault_details_cb(lv_event_t *e)
@@ -180,52 +232,17 @@ static void fault_details_cb(lv_event_t *e)
     if (!s->connected || !s->has_error || screen_mgr_depth() >= SCREEN_STACK_MAX)
         return;
     screen_mgr_push(&screen_error);
-    error_screen_show(s->error_key[0] ? s->error_key : locale_get("status.error"),
-                      s->error_detail, locale_get(fault_help(s)));
 }
 
-static void stop_btn_cb(lv_event_t *e)
+static void update_status(void);
+static print_button_t displayed_button;
+
+static void control_cb(lv_event_t *e)
 {
-    (void)e;
-
-    if (!backend_has_stoppable_print_context() || backend_is_stop_print_inflight())
-        return;
-
-    if (stop_inflight)
-        return;
-    stop_inflight = 1;
-    set_btn_enabled(stop_btn, 0);
-    int result = backend_stop_print();
-    queue_uncleared = result == BACKEND_STOP_QUEUE_UNCLEARED;
-    if (result >= 0) {
-        set_label_text(state_label, locale_get("print.stopping"));
-        if (queue_uncleared)
-            set_file_label_text(locale_get("print.queue_uncleared"));
-    } else {
-        stop_inflight = 0;
-        set_btn_enabled(stop_btn, 1);
-    }
-}
-
-static void pause_resume_btn_cb(lv_event_t *e)
-{
-    (void)e;
-
-    const printer_state_t *s = backend_get_state();
-    if (!s->connected || s->has_error || backend_has_abort_print_context())
-        return;
-
-    if (s->is_paused) {
-        if (backend_resume_print() == 0)
-            set_label_text(state_label, locale_get("print.resuming"));
-        return;
-    }
-
-    if (!backend_has_active_print_context() || !s->is_printing)
-        return;
-
-    if (backend_pause_print() == 0)
-        set_label_text(state_label, locale_get("print.pausing"));
+    /* Revalidate the action on the button the operator actually saw. */
+    print_controls_request(lv_event_get_current_target_obj(e) == stop_btn ?
+                           PRINT_STOP : displayed_button);
+    update_status();
 }
 #endif
 
@@ -370,6 +387,7 @@ static void update_status(void)
 #ifndef DENEB_STATUS_ONLY
         lost_status = saw_status;
         lv_obj_set_hidden(cloud_badge, true);
+        lv_obj_set_hidden(warning_btn, true);
         apply_badge_state(lost_status ? DENEB_PRINT_DISPLAY_STATE_ERROR :
                                         DENEB_PRINT_DISPLAY_STATE_PREPARING);
         set_label_text(state_label, locale_get(lost_status ? "status.lost" : "status.wait"));
@@ -416,8 +434,20 @@ static void update_status(void)
         show_recovery = false;
     if (show_recovery)
         display_name = locale_get("status.unknown_job");
+    print_controls_t controls = print_controls_read(s);
+    lv_obj_set_state(file_label, LV_STATE_USER_1, controls.failure[0] || controls.queue_uncleared);
+    if (controls.queue_uncleared)
+        display_name = locale_get("print.queue_uncleared");
+    else if (controls.failure[0])
+        display_name = controls.failure;
+    displayed_button = s->is_paused ? PRINT_RESUME : PRINT_PAUSE;
+    set_label_text(pause_resume_label, locale_get(s->is_paused ? "print.resume" : "print.pause"));
+    set_btn_enabled(pause_resume_btn, controls.enabled[displayed_button]);
+    set_btn_enabled(stop_btn, controls.enabled[PRINT_STOP]);
     lv_obj_set_hidden(cloud_badge, !job_active || !s->cloud_job_id[0]);
+    lv_obj_set_hidden(warning_btn, !has_job_warning(s));
     set_label_text(state_label, locale_get(s->has_error ? "error.details" :
+                                          controls.pending ? controls.pending :
                                           display_state_locale_key(display_state)));
 #else
     set_label_text(state_label, locale_get(display_state_locale_key(display_state)));
@@ -433,23 +463,7 @@ static void update_status(void)
     set_progress(pct);
 
     /* File */
-    if (job_active && !aborting && !stop_inflight)
-        queue_uncleared = false;
-    set_file_label_text(queue_uncleared ? locale_get("print.queue_uncleared") : display_name);
-
-    if (!backend_is_stop_print_inflight())
-        stop_inflight = 0;
-
-    int pausing = display_state == DENEB_PRINT_DISPLAY_STATE_PAUSING;
-    if (pause_resume_label)
-        set_label_text(pause_resume_label,
-                       locale_get(s->is_paused ? "print.resume" : "print.pause"));
-    set_btn_enabled(pause_resume_btn,
-                    ((job_active && s->is_printing) || s->is_paused) &&
-                    !s->has_error && !aborting && !pausing);
-    set_btn_enabled(stop_btn, context.has_stoppable_context &&
-                                  !stop_inflight &&
-                                  !backend_is_stop_print_inflight());
+    set_file_label_text(display_name);
 
     /* Thumbnail */
     set_thumb_source(job_active);
@@ -516,6 +530,10 @@ static lv_obj_t *status_create(void)
     lv_label_set_text(cloud_badge, locale_get("status.cloud_job"));
     lv_obj_align(cloud_badge, LV_ALIGN_TOP_MID, 0, 3);
     lv_obj_set_hidden(cloud_badge, true);
+    warning_btn = ui_create_btn(thumb_frame, 100, 36, LV_SYMBOL_WARNING " G-code",
+                                &deneb_font_14, UI_BTN_WARN, warning_cb, NULL, NULL);
+    lv_obj_center(warning_btn);
+    lv_obj_set_hidden(warning_btn, true);
 #endif
 #ifdef DENEB_IMAGE_ADMIN
     remote_badge = lv_label_create(thumb_frame);
@@ -526,6 +544,11 @@ static lv_obj_t *status_create(void)
     lv_obj_set_style_pad_all(remote_badge, 3, 0);
     lv_label_set_text(remote_badge, locale_get("status.remote"));
     lv_obj_align(remote_badge, LV_ALIGN_BOTTOM_MID, 0, -3);
+#ifndef DENEB_STATUS_ONLY
+    lv_obj_set_clickable(remote_badge, true);
+    lv_obj_set_ext_click_area(remote_badge, 4);
+    lv_obj_add_event_cb(remote_badge, open_lan_history, LV_EVENT_CLICKED, NULL);
+#endif
     lv_obj_set_hidden(remote_badge, !deneb_remote_recent());
 #endif
 
@@ -591,6 +614,7 @@ static lv_obj_t *status_create(void)
     set_file_label_text(locale_get("status.no_file"));
     lv_obj_set_width(file_label, 240);
     lv_obj_set_style_text_color(file_label, lv_color_hex(UI_COLOR_TEXT), 0);
+    lv_obj_set_style_text_color(file_label, lv_color_hex(UI_COLOR_WARN), LV_STATE_USER_1);
     lv_obj_set_style_text_font(file_label, &deneb_font_12, 0);
     lv_label_set_long_mode(file_label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(file_label, LV_ALIGN_LEFT_MID, 0, 0);
@@ -638,13 +662,13 @@ static lv_obj_t *status_create(void)
 
     pause_resume_btn = ui_create_btn(ctrl_row, 150, 36,
                                      locale_get("print.pause"), &deneb_font_12,
-                                     UI_BTN_DEFAULT, pause_resume_btn_cb, NULL,
+                                     UI_BTN_DEFAULT, control_cb, NULL,
                                      &pause_resume_label);
     set_btn_enabled(pause_resume_btn, 0);
 
     stop_btn = ui_create_btn(ctrl_row, 150, 36,
                              locale_get("print.stop"), &deneb_font_12,
-                             UI_BTN_DANGER, stop_btn_cb, NULL, NULL);
+                             UI_BTN_DANGER, control_cb, NULL, NULL);
     set_btn_enabled(stop_btn, 0);
 #endif
 
@@ -655,6 +679,7 @@ static void status_destroy(void)
 {
 #ifndef DENEB_STATUS_ONLY
     cloud_badge = NULL;
+    warning_btn = NULL;
     saw_status = lost_status = last_active = show_recovery = false;
 #endif
 #ifdef DENEB_IMAGE_ADMIN
@@ -677,8 +702,6 @@ static void status_destroy(void)
     pause_resume_label = NULL;
     stop_btn = NULL;
     last_badge_state = -1;
-    stop_inflight = 0;
-    queue_uncleared = false;
     thumb_is_job = 0;
     thumb_inode = 0;
     thumb_mtime = 0;

@@ -312,7 +312,7 @@ static void check_material_pages(void)
           "[ -f selected-guid ] || exit 1\n"
           "IFS= read -r guid < selected-guid && printf '%s\\n' \"$guid\"\n", uci);
     assert(!fclose(uci) && !chmod("uci", 0700) && !setenv("PATH", ".", 1));
-    select_row(2, 1, "material.set");
+    select_row(3, 2, "material.set");
     lv_obj_t *summary = lv_obj_get_child(root(), 0);
     lv_obj_t *nav = lv_obj_get_child(root(), 1);
     lv_obj_t *up = lv_obj_get_child(nav, 1);
@@ -368,6 +368,11 @@ static void check_material_pages(void)
     assert(lv_obj_get_child_count(list) == 1 && has_text(controls, "2 / 2"));
     assert(has_text(list, "2. Blue31") && !has_text(list, LV_SYMBOL_OK));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    assert(!material_saves && has_text(root(), "Sample16\nPETG\n2. Blue31"));
+    screen_mgr_pop(); /* Back keeps the same color page. */
+    assert(!material_saves && has_text(controls, "2 / 2"));
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(lv_obj_get_child(root(), -1), LV_EVENT_CLICKED, NULL);
     const char *selection = "Current material: Sample16 PETG / 2. Blue31";
     assert(material_saves == 1 && has_text(list, LV_SYMBOL_OK) && lv_obj_is_hidden(summary));
     lv_obj_send_event(back, LV_EVENT_CLICKED, NULL);
@@ -644,7 +649,7 @@ static void check_usb_review(void)
     /* Both candidates precede the requested page, regardless of directory order. */
     assert(!close(open("usb/gone.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     struct scan_info skipped;
-    assert(scan_print_files("usb", file_entries, atomic_load(&mount_id), MAX_FILES, &skipped) < 0);
+    assert(scan_print_files("usb", "", file_entries, atomic_load(&mount_id), MAX_FILES, &skipped) < 0);
     assert(access("usb/gone.gcode", F_OK) && errno == ENOENT);
     assert(!close(open("usb/gone.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
@@ -915,6 +920,41 @@ static void check_usb_review(void)
     screen_review.refresh();
     assert(!strcmp(screen_mgr_current_name(), "menu.print"));
     assert(!has_text(root(), "test.gcode"));
+    /* Each folder scan and review runs in a fresh child. A replacement
+     * stick must start at the root, even if it has the same nested job. */
+    assert(!mkdir("usb/Parts", 0700));
+    assert(!rename("usb/test.gcode", "usb/Parts/Macro Lens.gcode"));
+    usb_present = true;
+    screen_print.refresh();
+    finish_scan();
+    assert(has_text(list, "Parts") && !has_text(list, "Macro Lens.gcode"));
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(has_text(list, LV_SYMBOL_UP) && has_text(list, "Macro Lens.gcode"));
+    lv_obj_send_event(lv_obj_get_child(list, 1), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(has_text(root(), "Parts/Macro Lens.gcode") && has_text(root(), locale_get("preview.read_only")));
+    assert(!has_text(root(), locale_get("print.import")) && !has_text(root(), locale_get("print.start")));
+    screen_mgr_pop();
+    assert(!rename("usb/Parts/Macro Lens.gcode", "usb/Parts/test.ufp"));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    lv_obj_send_event(lv_obj_get_child(list, 1), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(has_text(root(), "Parts/test.ufp") && has_text(root(), locale_get("print.archive")));
+    assert(!has_text(root(), locale_get("print.import")) && !has_text(root(), locale_get("print.start")));
+    assert(!rename("usb/Parts/test.ufp", "usb/Parts/Macro Lens.gcode"));
+    ++mount_id;
+    screen_review.refresh();
+    finish_scan();
+    assert(!strcmp(screen_mgr_current_name(), "menu.print") && has_text(list, "Parts"));
+    assert(!has_text(list, LV_SYMBOL_UP) && !selected_path[0]);
+    usb_present = false;
+    assert(!rename("usb/Parts/Macro Lens.gcode", "usb/test.gcode") && !rmdir("usb/Parts"));
     assert(!unlink("usb/link.gcode") && !unlink("usb/test.gcode") && !rmdir("usb"));
     assert(!unlink("uci"));
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
@@ -1108,13 +1148,13 @@ int main(int argc, char **argv)
         assert(rc || live_checks == 2);
         return rc;
     }
-    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--scan-usb")) {
+    if ((argc == 5 || argc == 6) && !strcmp(argv[1], "--scan-usb")) {
         /* Check the real spawn environment before substituting the fixture. */
         assert(getenv("PATH") && !strcmp(getenv("PATH"), "/sbin:/usr/sbin:/bin:/usr/bin"));
         assert(!setenv("PATH", ".", 1));
         usb_present = true;
         mount_id = (unsigned)strtoul(argv[2], NULL, 10);
-        return usb_scan_child(argv[2], argv[3], argv[4]);
+        return usb_scan_child(argv[2], argv[3], argv[4], argv[5]);
     }
     check_failed_wait(EIO);
     check_failed_wait(ECHILD);
@@ -1154,6 +1194,7 @@ int main(int argc, char **argv)
     check_thumbnail_exit();
     select_row(7, 2, "menu.material");
     locked(0, "material.load_change");
+    locked(1, "material.move");
     check_material_pages();
     screen_mgr_pop();
     check_temperatures();
@@ -1166,6 +1207,9 @@ int main(int argc, char **argv)
     screen_mgr_pop();
     screen_mgr_pop();
     select_row(7, 6, "menu.settings");
+    assert(!has_text(root(), locale_get("settings.touch_sound")));
+    assert(!has_text(root(), locale_get("settings.startup_sound")));
+    assert(!has_text(root(), locale_get("settings.job_warnings")));
     select_row(9, 2, "settings.network");
     assert(has_text(root(), "Connecting to Fixture...") && has_text(root(), "not connected"));
     const char *cert_title = locale_get("network.web_cert_label");
