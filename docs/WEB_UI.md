@@ -163,11 +163,13 @@ and the next preparation replaces it. A wrong, spent or expired value gets
 finished Web setup and, with a Web password, a signed-in session. Plain
 HTTP gets 403. The printer refuses with 409 and outcome `rejected`
 during a print, pause, error or pending Stop, while an upload or other
-card work holds the card, and when no card can be formatted. It takes the
-maintenance lock before its last idle check, so nothing admitted in
-between can run during the format. A 503 reply means the format failed
-and the card may be unusable. No image build has the block-device
-backend yet, so the settings read reports `format: false` and every
+card work holds the card, and when no card can be formatted. Under the
+maintenance lock, PUT also requires a successful reply to
+`CHECK_IDLE<{"format":true}` from the print service. Pending manual work,
+including an unacknowledged adjustment, or a missing reply causes a 409
+and spends the confirmation. A 503 reply means the format failed
+and the card may be unusable. In builds without the optional formatter,
+the settings read reports `format: false` and every
 preparation gets 409. See the [reformat record](evidence/SD_CARD_REFORMAT_2026-12-14.md).
 
 ## Resource Evidence

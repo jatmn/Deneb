@@ -97,6 +97,7 @@ lines that exceed the parser's bounds before dispatch.
 - PAUSE<{}                               - Pause print
 - RESUME<{}                              - Resume print
 - CHECK_IDLE<{}                          - Check for idle before clearing a queued job
+- CHECK_IDLE<{"format":true}             - Confirm idle before formatting the microSD card
 - CHECK_COLD<{}                          - Confirm cold idle under maintenance exclusion
 - DISMISS_NOTICE<{}                      - Forget the interrupted-print notice
 - PLATE_CLEAR<{"id":"<plateId>"}         - Confirm removal at the printer
@@ -115,6 +116,12 @@ in place of the empty object. The service returns `"status":"stale"` if
 the active UUID differs. CHECK_IDLE is a read-only service query. It
 returns OK only in Idle or Complete with no fault or active work. A busy
 reply uses the same stale status. Neither refusal changes the job.
+
+Under the exclusive maintenance lock, the Web formatter sends exactly
+`CHECK_IDLE<{"format":true}`. This form also returns stale if any command
+except a read-only status probe awaits controller acknowledgement. Queued
+job cancellation uses `CHECK_IDLE<{}` so a pending adjustment such as a
+light change does not block it.
 
 `CHECK_COLD` is read-only. It requires a live controller, both targets and
 heater outputs off, and both sensors above 0 and below 50 °C in one

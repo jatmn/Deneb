@@ -125,6 +125,8 @@ int deneb_command_parse(const char *frame, deneb_command_t *out)
         memcpy(out->review, id, 64);
         return 0;
     }
+    if (out->type == DENEB_COMMAND_CHECK_IDLE && !strcmp(out->payload, DENEB_COMMAND_CHECK_IDLE_FORMAT))
+        return 0;
     if (out->type == DENEB_COMMAND_CHECK_IDLE || out->type == DENEB_COMMAND_CHECK_COLD ||
         out->type == DENEB_COMMAND_DISMISS_NOTICE)
         return strcmp(out->payload, "{}") == 0 ? 0 : -1;

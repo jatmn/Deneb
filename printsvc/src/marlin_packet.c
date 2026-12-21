@@ -6,6 +6,12 @@
 #include <stdio.h>
 #include <string.h>
 
+int deneb_marlin_is_status_probe(const char *command)
+{
+    return command && (!strcmp(command, "M115") || !strcmp(command, "M105") ||
+                       !strcmp(command, "M114"));
+}
+
 int deneb_marlin_packet_encode(uint8_t sequence, const char *command,
                                uint8_t *out, size_t out_sz, size_t *written)
 {
@@ -19,7 +25,7 @@ int deneb_marlin_packet_encode(uint8_t sequence, const char *command,
 #ifdef DENEB_PRINTSVC_STATUS_ONLY
     /* Both initial sends and retransmissions pass this gate. Even automatic
      * fault handling must not send control commands from the RAM monitor. */
-    if (strcmp(command, "M115") && strcmp(command, "M105") && strcmp(command, "M114"))
+    if (!deneb_marlin_is_status_probe(command))
         return -1;
 #endif
 
