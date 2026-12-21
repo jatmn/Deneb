@@ -2967,10 +2967,16 @@ int main(int argc, char **argv)
             }
             if (!want_connect || g_stop)
                 break;
-            if (connect_requested && current_state == DF_STATE_CONNECTED) {
+            char saved_cluster[160] = "";
+            if (connect_requested && current_state == DF_STATE_CONNECTED)
+                uci_get("ultimaker.option.cluster_id", "", saved_cluster,
+                        sizeof(saved_cluster));
+            if (saved_cluster[0]) {
                 /* The session already satisfies Connect, for example a
                  * touchscreen retry that raced a recovering link. Keep it,
-                 * withdraw the pairing request and restore the report. */
+                 * withdraw the pairing request and restore the report.
+                 * A Disconnect in the same batch removed the pairing, so
+                 * that Connect still starts a new session. */
                 clear_pair_request();
                 publish_status(pub, current_state, current_pin);
                 continue;
