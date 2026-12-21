@@ -8,6 +8,7 @@ const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { socketAddress } = require('./socket_address.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { deflateSync } = require('node:zlib');
 
@@ -428,7 +429,7 @@ async function main() {
         const temp = path.join(root, 'tmp');
         const pendingJob = path.join(temp, 'deneb-cluster-print-job.json');
         const spool = path.join(root, 'spool');
-        const apiSocket = path.join(root, 'api.sock');
+        const apiSocket = socketAddress(root, 'api.sock');
         fs.mkdirSync(temp);
         execFileSync('mkfifo', [releaseExtraction]);
         releaseFd = fs.openSync(releaseExtraction, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
@@ -846,7 +847,7 @@ async function main() {
 async function testThumbnailUploads() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'du-'));
     const temp = path.join(root, 'tmp');
-    const apiSocket = path.join(root, 'api.sock');
+    const apiSocket = socketAddress(root, 'api.sock');
     const thumbnailPath = path.join(root, 'deneb-active-thumb.rgb565');
     const pendingJob = path.join(temp, 'deneb-cluster-print-job.json');
     function acceptedUuid(reply) {
@@ -1020,7 +1021,7 @@ async function testThumbnailUploads() {
 async function testMultipartFileRange() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'du-'));
     const temp = path.join(root, 'tmp');
-    const apiSocket = path.join(root, 'api.sock');
+    const apiSocket = socketAddress(root, 'api.sock');
     const contentType = 'multipart/form-data; boundary=' + boundary;
     let api;
     try {

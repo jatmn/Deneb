@@ -360,6 +360,9 @@ if(NODE_EXECUTABLE)
         COMMAND "${NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_api_sse.cjs")
     add_test(NAME deneb-browser-motion-tests
         COMMAND "${NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_ui_motion.cjs")
+    add_test(NAME deneb-socket-address-tests
+        COMMAND "${NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_socket_address.cjs")
+    set_tests_properties(deneb-socket-address-tests PROPERTIES TIMEOUT 60)
     if(BUILD_HOST_STUB)
         add_executable(deneb-preview-api-fixture ${DENEB_API_SOURCES}
             src/api_admin.c src/upload_receipt.c src/history_queue.c
@@ -444,9 +447,22 @@ if(NODE_EXECUTABLE)
             "${CMAKE_SOURCE_DIR}/tests/test_ram_preview.cjs" $<TARGET_FILE:deneb-preview-api-fixture>
             $<TARGET_FILE:deneb-preview-pages-fixture> --dashboard "${LIGHTTPD_EXECUTABLE}" "${OPENSSL_EXECUTABLE}")
         set_tests_properties(deneb-preview-dashboard-tests PROPERTIES TIMEOUT 20)
+        # Repeat it with fixture paths too long for a Unix socket address, so
+        # that both Node and lighttpd must reach the API socket another way.
+        set(long_tmpdir "${CMAKE_CURRENT_BINARY_DIR}/long-tmpdir")
+        foreach(level RANGE 1 4)
+            string(APPEND long_tmpdir "/nested-temporary-directory-${level}")
+        endforeach()
+        file(MAKE_DIRECTORY "${long_tmpdir}")
+        add_test(NAME deneb-preview-dashboard-long-tmpdir-tests COMMAND "${NODE_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/tests/test_ram_preview.cjs" $<TARGET_FILE:deneb-preview-api-fixture>
+            $<TARGET_FILE:deneb-preview-pages-fixture> --dashboard "${LIGHTTPD_EXECUTABLE}" "${OPENSSL_EXECUTABLE}")
+        set_tests_properties(deneb-preview-dashboard-long-tmpdir-tests PROPERTIES TIMEOUT 20
+            ENVIRONMENT "TMPDIR=${long_tmpdir}")
         if(NOT LIGHTTPD_EXECUTABLE OR NOT OPENSSL_EXECUTABLE)
             message(STATUS "Preview dashboard test disabled (requires lighttpd and OpenSSL)")
-            set_tests_properties(deneb-preview-dashboard-tests PROPERTIES DISABLED TRUE)
+            set_tests_properties(deneb-preview-dashboard-tests deneb-preview-dashboard-long-tmpdir-tests
+                PROPERTIES DISABLED TRUE)
         endif()
         if(LIGHTTPD_EXECUTABLE AND OPENSSL_EXECUTABLE)
             add_executable(deneb-admin-pages-fixture tests/admin_pages_fixture.c

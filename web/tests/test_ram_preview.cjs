@@ -6,13 +6,14 @@ const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { socketAddress } = require('./socket_address.cjs');
 const tls = require('node:tls');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-preview-'));
-const socketPath = path.join(cwd, 'preview.sock');
+const socketPath = socketAddress(cwd, 'preview.sock');
 const executable = process.argv[2];
 
 // The image's wget (uclient-fetch with Mbed TLS) offers only TLS 1.2 when
