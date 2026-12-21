@@ -137,10 +137,17 @@ that has already started.
 Renaming changes the printer name and hostname. Your saved Wi-Fi network
 and password stay the same.
 
+Digital Factory cannot start or schedule a firmware update on Deneb.
+If it still shows an update button, the printer will reject the request.
+
 If the cloud connection opens but Digital Factory sends no confirmation
 or pairing prompt within 30 seconds, the printer retries automatically.
 You can leave **Settings → Digital Factory** open to watch for a PIN or
 the **Connected** status.
+
+Once the printer shows **Connected**, automatic retries use the saved
+pairing. If Digital Factory asks for a new PIN during a later automatic
+retry, the printer disconnects. Choose **Connect** to pair again.
 
 ## Knowing when someone used it
 

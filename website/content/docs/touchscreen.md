@@ -524,7 +524,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Manual Control</h3>
-    <p>Jog X/Y, home XY, choose step size, home Z, and move the build plate up or down.</p>
+    <p>Choose a step size, jog the axes, home the head or Z axis, or move the build plate up or down. If a print is waiting for removal, clear the plate and confirm on Home before moving the head or bed.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -538,7 +538,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Level Build Plate</h3>
-    <p>If a print is waiting for removal, return to Home and confirm the plate is clear before leveling. Cancel or Back clears progress. Wait for the current move and cancellation to finish. Starting Step 1 again homes the printer. Physical stopping remains unverified.</p>
+    <p>If a print is waiting for removal, return to Home and confirm the plate is clear before leveling. Cancel or Back clears progress. Wait for the current move and cancellation to finish. Start the next step within ten minutes of starting the previous one or the wizard resets. Starting Step 1 again homes the printer. Physical stopping remains unverified.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">

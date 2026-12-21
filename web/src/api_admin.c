@@ -20,6 +20,8 @@
 #include "pending_job_file.h"
 #include "pending_job_dispatch.h"
 #include "print_job_review.h"
+#include "print_profile.h"
+#include "print_state_rules.h"
 #include "print_utf8.h"
 #include "sd_card.h"
 #include "remote_activity.h"
@@ -37,7 +39,6 @@
 #include <sys/random.h>
 #include <time.h>
 #ifdef DENEB_WIFI_PROFILE
-#include "print_profile.h"
 #include <uci.h>
 #endif
 
@@ -584,6 +585,17 @@ void api_admin_reprint(const http_request_t *req, http_response_t *resp)
     resp->prepare_print_upload = 1;
 }
 
+void api_admin_inspect(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (!stored_selection(req->body)) {
+        reject(resp, 400);
+        return;
+    }
+    memcpy(resp->file_request, req->body, req->body_len + 1);
+    resp->admin_action = ADMIN_INSPECT;
+}
+
 void api_admin_files(const http_request_t *req, http_response_t *resp)
 {
     if (!allowed(req, resp)) return;
@@ -728,11 +740,54 @@ static bool list_files(DIR *dir, const struct stat *approval, http_response_t *r
     return true;
 }
 
+/* Only called on finite, ordered coordinates within the build volume. */
+static int span_um(float min_mm, float max_mm)
+{
+    return (int)(((double)max_mm - min_mm) * 1000.0 + 0.5);
+}
+
+static void describe_file(const deneb_print_job_file_metadata_t *meta, http_response_t *resp)
+{
+    deneb_material_record_t record;
+    char imported[sizeof(record.brand) + sizeof(record.type) + sizeof(record.color)];
+    char nozzle[sizeof(meta->nozzle_size)], body[512];
+    /* A missing or unsupported requirement must not become the factory nozzle. */
+    if (!meta->nozzle_size[0] ||
+        deneb_print_profile_normalize_nozzle_size(meta->nozzle_size, nozzle, sizeof(nozzle)))
+        nozzle[0] = '\0';
+    const char *material = deneb_print_profile_material_label_from_guid(meta->material_guid);
+    if (!material && deneb_print_is_cluster_guid(meta->material_guid)) {
+        material = meta->material_guid;
+        if (!deneb_material_catalog_lookup(material, &record) && record.brand[0]) {
+            snprintf(imported, sizeof(imported), "%s %s %s", record.brand, record.type, record.color);
+            material = imported;
+        }
+    }
+    /* Report the native decision on declared bounds, without inferring a
+     * fit from missing bounds or treating this as approval to print. */
+    bool inside = meta->has_bounds && !deneb_print_job_file_check_build_volume(meta, NULL, 0);
+    json_writer_t w;
+    json_init(&w, body, sizeof(body));
+    json_obj_open(&w);
+    json_str(&w, "nozzle_mm", nozzle);
+    json_str(&w, "material", material ? material : "");
+    json_int(&w, "print_time_seconds", meta->print_time_seconds);
+    json_str(&w, "bounds", !meta->has_bounds ? "unknown" : inside ? "inside" : "outside");
+    if (inside && meta->bounds_field_mask) {
+        json_int(&w, "size_x_um", span_um(meta->min_x, meta->max_x));
+        json_int(&w, "size_y_um", span_um(meta->min_y, meta->max_y));
+        json_int(&w, "size_z_um", span_um(meta->min_z, meta->max_z));
+    }
+    json_obj_close(&w);
+    api_http_set_body(resp, body, json_len(&w));
+}
+
 static void stored_files(http_response_t *resp)
 {
     bool remove = resp->admin_action == ADMIN_REMOVE;
+    bool inspect = resp->admin_action == ADMIN_INSPECT;
     int failure = 503;
-    int pin = -1, fd = -1;
+    int pin = -1, fd = -1, file = -1;
     DIR *dir = NULL;
     struct stat approval, volume, spool;
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
@@ -747,18 +802,18 @@ static void stored_files(http_response_t *resp)
     if (!deneb_sd_lease_current(&lease)) goto done;
     pin = deneb_sd_pin_approval();
     if (pin < 0 || fstat(pin, &approval)) goto done;
-    fd = openat(lease.volume, DENEB_PRINT_JOB_SPOOL_NAME,
-                O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    const char *spool_name = DENEB_PRINT_JOB_SPOOL_NAME;
 #else
     /* HTTPS host fixture uses a private working directory. */
     lease.volume = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (lease.volume < 0 || fstat(lease.volume, &approval)) goto done;
     approval.st_ctim = (struct timespec){0}; /* Other fixtures write here. */
-    fd = openat(lease.volume, DENEB_PRINT_JOB_SPOOL_DIR,
-                O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    const char *spool_name = DENEB_PRINT_JOB_SPOOL_DIR;
 #endif
+    fd = openat(lease.volume, spool_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
-        if (errno == ENOENT && !remove) {
+        if (errno == ENOENT && inspect) failure = 409;
+        if (errno == ENOENT && resp->admin_action == ADMIN_FILES) {
             api_http_set_body_str(resp, "{\"files\":[],\"more\":false}");
             failure = 0;
         }
@@ -766,7 +821,7 @@ static void stored_files(http_response_t *resp)
     }
     if (fstat(lease.volume, &volume) || fstat(fd, &spool) || spool.st_dev != volume.st_dev ||
         flock(fd, (remove ? LOCK_EX : LOCK_SH) | LOCK_NB)) goto done;
-    if (remove) {
+    if (remove || inspect) {
         failure = 409;
         const char *name = resp->file_request + 65;
         struct stat st;
@@ -776,6 +831,29 @@ static void stored_files(http_response_t *resp)
 #endif
         if (!stored_id(fd, &approval, name, &st, id) || memcmp(id, resp->file_request, 64))
             goto done;
+        if (inspect) {
+            if (st.st_dev != volume.st_dev) goto done;
+            file = openat(fd, name, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+            if (file < 0 || !deneb_print_job_identity_current(file, &st)) goto done;
+            deneb_print_job_file_metadata_t meta;
+            deneb_print_job_file_metadata_init(&meta);
+            failure = 503;
+            if (deneb_print_job_file_metadata_fd(file, &meta) < 0) goto done;
+            describe_file(&meta, resp);
+            /* The descriptor alone cannot detect replacement of the spool
+             * or its entry while reading metadata or looking up a label. */
+            failure = 409;
+            struct stat named;
+            if (fstatat(lease.volume, spool_name, &named, AT_SYMLINK_NOFOLLOW) ||
+                named.st_dev != spool.st_dev || named.st_ino != spool.st_ino ||
+                !stored_id(fd, &approval, name, &st, id) || memcmp(id, resp->file_request, 64) ||
+                !deneb_print_job_identity_current(file, &st)) goto done;
+#ifdef DENEB_IMAGE_STORAGE
+            if (!deneb_sd_lease_current(&lease) || !deneb_sd_approval_current(pin)) goto done;
+#endif
+            failure = 0;
+            goto done;
+        }
         failure = 503;
         if (unlinkat(fd, name, 0)) goto done;
         if (fsync(fd)) {
@@ -794,6 +872,7 @@ static void stored_files(http_response_t *resp)
     failure = 0;
 done:
     if (remove) close(resp->queue_lock);
+    if (file >= 0) close(file);
     if (dir) closedir(dir);
     else if (fd >= 0) close(fd);
     if (pin >= 0) close(pin);
@@ -934,6 +1013,7 @@ void api_admin_execute(http_response_t *resp)
         read_storage(resp);
         return;
     case ADMIN_FILES:
+    case ADMIN_INSPECT:
     case ADMIN_REMOVE:
         stored_files(resp);
         return;

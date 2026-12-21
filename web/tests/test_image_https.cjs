@@ -415,6 +415,11 @@ touch changed
     const stored = (value, method = 'POST') => request(true, admin + '/files', method,
         value, { ...web, 'Content-Type': 'text/plain' });
     assert.equal((await stored('0')).status, 403);
+    const inspect = (file, secure = true, headers = {}) =>
+        request(secure, admin + '/files/inspect', 'POST', file.id + '\n' + file.name,
+            { ...web, 'Content-Type': 'text/plain', ...headers });
+    const unlisted = {id: '0'.repeat(64), name: 'sample.gcode'};
+    assert.equal((await inspect(unlisted)).status, 403);
     const reprint = (key, file, secure = true) => request(secure, admin + '/reprint', 'POST',
         key + '\n' + file.id + '\n' + file.name, { ...web, 'Content-Type': 'text/plain' });
     assert.equal((await reprint('bad', {})).status, 403);
@@ -655,6 +660,14 @@ touch changed
     assert.equal((await request(true, storage + '?all=1')).status, 400);
     assert.equal((await stored('-1')).status, 400);
     assert.deepEqual(JSON.parse((await stored('0')).data), {files: [], more: false});
+    assert.equal((await inspect(unlisted, false, {'X-Deneb-HTTPS': '1'})).status, 403);
+    assert.equal((await inspect(unlisted, true, {'Sec-Fetch-Site': 'cross-site'})).status, 403);
+    assert.equal((await inspect(unlisted, true, {'X-Deneb-Request': '0'})).status, 403);
+    assert.equal((await inspect(unlisted, true, {'Content-Type': 'application/json'})).status, 400);
+    assert.equal((await inspect({...unlisted, id: 'A'.repeat(64)})).status, 400);
+    for (const name of ['../part.gcode', '.hidden.gcode', 'a.ufp', 'a\0b.gcode', 'a\nb.gcode'])
+        assert.equal((await inspect({...unlisted, name})).status, 400);
+    assert.equal((await inspect(unlisted)).status, 409);
     // Other writers on the host can change the volume during a request, and
     // tests running in parallel can do so on every request. An answer counts
     // when it lies between the readings just before and after it.
@@ -722,6 +735,14 @@ touch changed
     const listed = JSON.parse((await stored('0')).data).files;
     assert.equal(listed.length, 1);
     assert.equal(listed[0].bytes, Buffer.byteLength(model));
+    const inspected = async file => {
+        const reply = await inspect(file);
+        assert.equal(reply.status, 200, reply.data);
+        assert.match(reply.headers['cache-control'], /no-store/);
+        return JSON.parse(reply.data);
+    };
+    const unknown = {nozzle_mm: '', material: '', print_time_seconds: 0, bounds: 'unknown'};
+    assert.deepEqual(await inspected(listed[0]), {...unknown, print_time_seconds: 12});
     const remove = entry => stored(entry.id + '\n' + entry.name, 'PUT');
     assert.equal((await remove(listed[0])).status, 409, 'must retain a pending job');
     assert.equal(commands(), 'JOB\n');
@@ -753,6 +774,7 @@ touch changed
     const first = path.join(spool, listed[0].name);
     fs.renameSync(first, first + '.backup');
     fs.writeFileSync(first, 'replacement');
+    assert.equal((await inspect(listed[0])).status, 409);
     assert.equal((await remove(listed[0])).status, 409);
     assert.equal(fs.readFileSync(first, 'utf8'), 'replacement');
     assert.equal((await remove({...listed[0], name: '../file.gcode'})).status, 400);
@@ -760,10 +782,45 @@ touch changed
     const refreshedFiles = JSON.parse((await stored('0')).data).files;
     assert.equal(refreshedFiles.length, 2);
     const actual = refreshedFiles.find(entry => entry.name === listed[0].name);
+    assert.equal((await inspect({...actual, name: 'link.gcode'})).status, 409);
+    assert.deepEqual(await inspected(actual), unknown);
+    const sample = path.join(spool, unlisted.name);
+    const checkSample = async (contents, expected) => {
+        fs.writeFileSync(sample, contents);
+        const page = JSON.parse((await stored('0')).data);
+        const file = page.files.find(item => item.name === unlisted.name);
+        assert.deepEqual(await inspected(file), {...unknown, ...expected});
+        assert.equal(fs.readFileSync(sample, 'utf8'), contents);
+        fs.unlinkSync(sample);
+    };
+    const limits = ';PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n' +
+        ';PRINT.MAX.X:223\n;PRINT.MAX.Y:220\n;PRINT.MAX.Z:205\n';
+    await checkSample(limits + ';EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:0.60\n;PRINT.TIME:456\n' +
+        ';EXTRUDER_TRAIN.0.MATERIAL.GUID:506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9\n',
+        {nozzle_mm: '0.6', material: 'Generic PLA', print_time_seconds: 456, bounds: 'inside',
+            size_x_um: 223000, size_y_um: 220000, size_z_um: 205000});
+    await checkSample(';PRINT.MIN.X:105.5\n;PRINT.MIN.Y:50\n;PRINT.MIN.Z:0.2\n' +
+        ';PRINT.MAX.X:120.625\n;PRINT.MAX.Y:50\n;PRINT.MAX.Z:10.2008\n',
+        {bounds: 'inside', size_x_um: 15125, size_y_um: 0, size_z_um: 10001});
+    await checkSample(limits.replace(';PRINT.MAX.Z:205\n', ''), {bounds: 'outside'});
+    await checkSample(limits.replace('220', 'nan'), {bounds: 'outside'});
+    await checkSample(limits.replace('MIN.X:0', 'MIN.X:224'), {bounds: 'outside'});
+    await checkSample(limits.replace('223', '223.1'), {bounds: 'outside'});
+    await checkSample(';PRINT.MIN.X:bad\n;TIME:-1\n;material_guid:private\n;nozzle_size:99\n',
+        {bounds: 'outside'});
+    await checkSample(';material_guid:' + chosen + '\n', {material: chosen});
+    fs.writeFileSync(entry, JSON.stringify({guid: chosen, version: 1,
+        brand: 'Workshop', type: 'PETG', color: 'Blau'}));
+    await checkSample(';material_guid:' + chosen + '\n', {material: 'Workshop PETG Blau'});
+    fs.unlinkSync(entry);
+    await checkSample(';'.repeat(131072) + '\n;TIME:456\n', unknown);
+    assert.ok(!fs.readdirSync(path.dirname(pendingPath)).includes(path.basename(pendingPath)));
+    assert.equal(commands(), 'JOB\nJOB\n');
     const receipt = JSON.parse((await reserve()).data).key;
     const invalid = path.join(spool, 'invalid.gcode');
     fs.writeFileSync(invalid, ';PRINT.MAX.X:999\n' + model);
     const invalidFile = JSON.parse((await stored('0')).data).files.find(entry => entry.name === 'invalid.gcode');
+    assert.equal((await inspected(invalidFile)).bounds, 'outside');
     const blocked = await reprint(receipt, invalidFile);
     assert.equal(blocked.status, 422, blocked.data);
     assert.equal(JSON.parse(blocked.data).outcome, 'rejected');
@@ -794,17 +851,18 @@ touch changed
     assert.equal((await reprint(receipt, listed[0])).status, 409);
     assert.equal((await reprint(receipt, {...selection, name: 'link.gcode'})).status, 409);
     const savedPath = path.join(spool, selection.name);
-    function checkSavedPrint() {
+    const savedFile = () => {
         const fd = fs.openSync(savedPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
         try {
-            assert.equal(fs.readFileSync(fd, 'utf8'), model);
-            return fs.fstatSync(fd).ino;
+            const {dev, ino} = fs.fstatSync(fd);
+            return {dev, ino, contents: fs.readFileSync(fd, 'utf8')};
         } finally {
             fs.closeSync(fd);
         }
-    }
-    const originalInode = checkSavedPrint();
-    fs.writeFileSync(pendingPath, 'corrupt');
+    };
+    const original = savedFile();
+    assert.equal(original.contents, model);
+    fs.writeFileSync(pendingPath, 'corrupt', {flag: 'wx'});
     const conflict = await reprint(receipt, selection);
     assert.equal(conflict.status, 409);
     assert.equal(JSON.parse(conflict.data).outcome, 'rejected');
@@ -817,7 +875,7 @@ touch changed
         const busy = await reprint(receipt, selection);
         assert.equal(busy.status, 503);
         assert.equal(JSON.parse(busy.data).outcome, 'rejected');
-        assert.equal(checkSavedPrint(), originalInode);
+        assert.deepEqual(savedFile(), original);
     } finally {
         fs.closeSync(busyQueue);
     }
@@ -832,7 +890,43 @@ touch changed
     fs.unlinkSync(pendingPath);
     assert.deepEqual(JSON.parse((await reprint(receipt, selection)).data), {replayed: true, accepted: true});
     assert.equal(commands(), 'JOB\nJOB\nJOB\n');
-    assert.equal(checkSavedPrint(), originalInode);
+    assert.deepEqual(savedFile(), original);
+    // Lost service reply after accepting Print again. The original
+    // reservation remains closed even when the job leaves the queue.
+    const finishReprint = uuid => {
+        // Claim the fixture record under the native queue lock. Keep it
+        // in the private test directory and verify which job was retired.
+        const lease = fs.openSync(pendingPath + '.lock', 'a', 0o600);
+        try {
+            assert.equal(spawnSync('flock', ['-xn', '3'],
+                {stdio: ['ignore', 'ignore', 'ignore', lease]}).status, 0);
+            const finished = path.join(fs.mkdtempSync(path.join(root, 'finished-')), 'job.json');
+            fs.renameSync(pendingPath, finished);
+            const records = JSON.parse(fs.readFileSync(finished, 'utf8'));
+            assert.deepEqual(records.map(job => job.uuid), [uuid]);
+        } finally {
+            fs.closeSync(lease);
+        }
+    };
+    const closed = JSON.parse((await reserve()).data).key;
+    fs.writeFileSync(path.join(root, 'lose-pending-reply'), '');
+    const uncertainPrint = await reprint(closed, selection);
+    assert.equal(uncertainPrint.status, 503);
+    assert.equal(JSON.parse(uncertainPrint.data).outcome, 'unknown');
+    const [prior] = JSON.parse((await request(true, cluster)).data);
+    assert.equal(prior.name, selection.name);
+    finishReprint(prior.uuid);
+    const sent = commands();
+    const old = await reprint(closed, selection);
+    assert.equal(old.status, 409);
+    assert.equal(JSON.parse(old.data).outcome, 'reservation_closed');
+    assert.equal(commands(), sent);
+    const distinct = await reprint(JSON.parse((await reserve()).data).key, selection);
+    assert.equal(distinct.status, 201, distinct.data);
+    const [later] = JSON.parse((await request(true, cluster)).data);
+    assert.notEqual(later.uuid, prior.uuid);
+    assert.equal(commands(), sent + 'JOB\n');
+    finishReprint(later.uuid);
     // The service may already be printing in either failure case.
     for (const cause of ['lose-pending-reply', 'fail-receipt-save']) {
         const uncertain = JSON.parse((await reserve()).data).key;
@@ -872,8 +966,15 @@ touch changed
         assert.equal(pending[0].configuration_changes_required.length, 2);
         assert.equal((await decision(id, 'cancel', false)).status, 403);
         assert.equal((await decision(id, 'abort')).status, 400);
-        const changed = fs.readFileSync(pendingPath, 'utf8').replace('0.8 mm', '0.6 mm');
-        fs.writeFileSync(pendingPath, changed);
+        const queueFd = fs.openSync(pendingPath, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW);
+        try {
+            const record = fs.readFileSync(queueFd);
+            const offset = record.indexOf('0.8 mm');
+            assert.ok(offset >= 0);
+            assert.equal(fs.writeSync(queueFd, '0.6 mm', offset), 6);
+        } finally {
+            fs.closeSync(queueFd);
+        }
         assert.equal((await decision(id, 'continue')).status, 409);
         const next = (await review()).conflict_id;
         assert.notEqual(next, id);
@@ -1085,6 +1186,21 @@ touch changed
     await until(() => descriptors(owner) === base && sockets(proxy) === proxyBase,
         'first disconnect did not release API and proxy descriptors');
 
+    async function checkTravel(occupied) {
+        const position = '/api/v1/printer/heads/0/position';
+        const state = JSON.parse((await request(true, '/api/v1/printer')).data);
+        assert.equal(state.plate_waiting, occupied);
+        assert.equal(state.manual_action_allowed, true);
+        assert.equal((await request(true, position)).status, 200);
+        for (const [method, body] of [['PUT', {x: 1}], ['POST', {action: 'home'}],
+            ['POST', {action: 'bed_up'}]]) {
+            const reply = await request(true, position, method, JSON.stringify(body), web);
+            assert.equal(reply.status, occupied ? 409 : 200, reply.data);
+            if (occupied) assert.match(JSON.parse(reply.data).message, /plate.*touchscreen/);
+        }
+    }
+    await checkTravel(false);
+    const plateMarker = path.join(root, 'fixture-occupied-plate');
     for (const signal of ['SIGTERM', 'SIGKILL']) {
         const interrupted = await connectFour();
         const stopped = once(owner, 'exit');
@@ -1098,7 +1214,10 @@ touch changed
         await until(() => interrupted.every(stream => stream.destroyed) &&
             sockets(proxy) === proxyBase, signal + ' retained a stream');
 
+        if (signal === 'SIGTERM') fs.writeFileSync(plateMarker, '');
+        else fs.unlinkSync(plateMarker);
         owner = await startApi();
+        await checkTravel(signal === 'SIGTERM');
         const reconnected = await connectFour();
         const inode = fs.statSync(socket).ino;
         const duplicate = spawnSync(api, [], {
@@ -1166,6 +1285,8 @@ touch changed
     assert.equal((await wifi(fixture)).status, 401);
     assert.equal((await request(true, diagnostics)).status, 401);
     assert.equal((await request(true, setupProfile)).status, 401);
+    assert.equal((await inspect(selection)).status, 401);
+    assert.equal((await inspect(selection, true, session)).status, 200);
     assert.equal((await request(true, setupProfile, 'GET', '', session)).status, 200);
     for (const headers of [{}, {Authorization: 'Bearer invalid'}]) {
         const denied = await request(true, jobs, 'GET', '', headers);

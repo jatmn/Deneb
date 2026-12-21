@@ -586,14 +586,18 @@ static int spawn_ufp_extractor(const char *ufp_path, const char *member, int wri
     int rc = posix_spawn_file_actions_init(&actions);
     if (rc != 0)
         return rc;
-    rc = posix_spawn_file_actions_adddup2(&actions, writer, STDOUT_FILENO);
+    /* Resolve the parent's private upload while its close-on-exec
+     * descriptor is still available. Give unzip only a read-only view. */
+    rc = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, ufp_path, O_RDONLY, 0);
+    if (rc == 0)
+        rc = posix_spawn_file_actions_adddup2(&actions, writer, STDOUT_FILENO);
     if (rc == 0)
         rc = posix_spawnattr_init(&attrs);
     if (rc == 0) {
         rc = posix_spawnattr_setflags(&attrs, POSIX_SPAWN_SETPGROUP);
         if (rc == 0)
             rc = posix_spawnattr_setpgroup(&attrs, 0);
-        char *argv[] = { "unzip", "-p", (char *)ufp_path, (char *)member, NULL };
+        char *argv[] = { "unzip", "-p", "/proc/self/fd/0", (char *)member, NULL };
         if (rc == 0)
             rc = posix_spawnp(pid, argv[0], &actions, &attrs, argv, environ);
         posix_spawnattr_destroy(&attrs);

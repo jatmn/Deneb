@@ -238,6 +238,28 @@ static void test_plate_removal(void *pub)
     publish_manual_until(pub, DENEB_MANUAL_COMPLETE);
     assert(!strcmp(backend_zmq_get_client_status_label(), "idle"));
     assert(!backend_zmq_get_cleanup_job(&job));
+    /* Cura 5.13 shows Finished whenever elapsed reaches total, including
+     * 0/0. Keep the removal prompt but show Aborted on a stopped print. */
+    const char stopped[] = "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Idle\","
+        "\"denebActive\":false,\"plateId\":\"987654321\","
+        "\"plateJobUuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
+    const int totals[] = {0, 120};
+    for (size_t i = 0; i < sizeof(totals) / sizeof(totals[0]); ++i) {
+        char frame[256];
+        publish_until(pub, active, DENEB_MANUAL_NONE);
+        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"ABORT\","
+                 "\"denebActive\":true,\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\","
+                 "\"Ttot\":%d,\"Tleft\":0}", totals[i]);
+        publish_until(pub, frame, DENEB_MANUAL_NONE);
+        assert(state.time_total == totals[i] && state.time_left == 0);
+        publish_until(pub, stopped, DENEB_MANUAL_COMPLETE);
+        assert(!backend_zmq_has_active_job());
+        assert(backend_zmq_get_cleanup_job(&job));
+        assert(!strcmp(job.state, "wait_cleanup"));
+        assert(job.time_elapsed >= 0 && job.time_elapsed < job.time_total);
+        publish_manual_until(pub, DENEB_MANUAL_NONE);
+        assert(!backend_zmq_get_cleanup_job(&job));
+    }
     /* A completed job after a gap may belong to another request. */
     publish_until(pub, active, DENEB_MANUAL_NONE);
     publish_until(pub, "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Complete\","

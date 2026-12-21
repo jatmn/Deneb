@@ -13,6 +13,7 @@ void api_admin_profile_get(const http_request_t *req, http_response_t *resp);
 void api_upload_reserve_post(const http_request_t *req, http_response_t *resp);
 void api_admin_storage_get(const http_request_t *req, http_response_t *resp);
 void api_admin_files(const http_request_t *req, http_response_t *resp);
+void api_admin_inspect(const http_request_t *req, http_response_t *resp);
 #ifdef DENEB_WEB_USB
 void api_admin_usb(const http_request_t *req, http_response_t *resp);
 #endif

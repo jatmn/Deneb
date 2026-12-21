@@ -15,6 +15,8 @@ Deneb.ui = {
     },
 
     showPage: function(name) {
+        this.cancelProfile();
+        if (Deneb.network && this.currentPage === 'settings') Deneb.network.show(false);
         var content = document.getElementById('content');
         var navigating = !!this.currentPage;
         var navBtns = document.querySelectorAll('nav a');
@@ -168,6 +170,7 @@ Deneb.ui = {
                 (this.currentPage === 'control' || this.currentPage === 'jobs' || this.currentPage === 'status');
         }
         var plate = document.getElementById('plate-waiting');
+        if (this.currentPage === 'status') this.updateProfileButton(data || {});
         if (plate) {
             plate.hidden = !(data.connected && data.plate_waiting);
             if (this.currentPage === 'jobs' && Deneb.network)
@@ -469,9 +472,17 @@ Deneb.ui = {
         var buttons = document.querySelectorAll('[data-motion-btn]');
         for (var i = 0; i < buttons.length; i++) this.setDisabled(buttons[i], disabled);
 
-        this.readout('motion-note', !disabled ?
-            Deneb.i18n.t('web.control.motion_ready', 'Motion controls are ready.') :
-            Deneb.i18n.t('web.control.motion_unavailable', 'Motion unavailable while disconnected, printing, paused, or in error.'));
+        var note;
+        if (!disabled) {
+            note = Deneb.i18n.t('web.control.motion_ready', 'Motion controls are ready.');
+        } else if (data.plate_waiting && this.controlsAvailable(data) && data.status === 'idle') {
+            note = Deneb.i18n.t('web.control.motion_plate',
+                'Before moving the head or bed, clear the build plate and confirm on the touchscreen.');
+        } else {
+            note = Deneb.i18n.t('web.control.motion_unavailable',
+                'Motion unavailable while disconnected, printing, paused, or in error.');
+        }
+        this.readout('motion-note', note);
         document.getElementById('motion-note').classList.toggle('is-disabled', disabled);
 
         var stepInput = document.getElementById('motion-step-input');
@@ -530,7 +541,7 @@ Deneb.ui = {
 
     motionAllowed: function(data) {
         /* The backend owns manual admission, including queued manual work. */
-        return this.controlsAvailable(data) && data.status === 'idle' &&
+        return this.controlsAvailable(data) && data.status === 'idle' && !data.plate_waiting &&
             !data.is_printing && !data.is_paused && data.manual_action_allowed !== false;
     },
 
@@ -583,6 +594,74 @@ Deneb.ui = {
         setTimeout(function() { toast.remove(); }, 3000);
     },
 
+    cancelProfile: function() {
+        if (this.profileRequest) {
+            this.profileRequest.abort();
+            this.profileRequest = null;
+        }
+    },
+
+    updateProfileButton: function(data) {
+        var button = document.getElementById('profile-read');
+        if (!button) return;
+        var live = data.connected === true && !data.serviceUnavailable &&
+            typeof data.status === 'string' && data.status && data.status !== 'offline' &&
+            window.location.protocol === 'https:';
+        if (!live) {
+            this.cancelProfile();
+            this.readout('profile-result', '');
+        }
+        button.disabled = !live || !!this.profileRequest;
+    },
+
+    readProfile: function() {
+        var button = document.getElementById('profile-read');
+        if (!button || button.disabled || this.profileRequest || Deneb.ramPreview ||
+                window.location.protocol !== 'https:') return;
+        var controller = this.profileRequest = new window.AbortController();
+        button.disabled = true;
+        var t = function(key) { return Deneb.i18n.t('web.profile.' + key); };
+        this.readout('profile-result', t('reading'));
+        var timer = setTimeout(function() { controller.abort(); }, 10000);
+        var current = function() {
+            return Deneb.ui.profileRequest === controller &&
+                document.getElementById('profile-read') === button;
+        };
+        return Deneb.api.get('/deneb/admin/profile', controller.signal).then(function(data) {
+            if (!current()) return;
+            if (controller.signal.aborted || !data ||
+                    ['0.25', '0.4', '0.6', '0.8'].indexOf(data.nozzle_mm) < 0 ||
+                    ![data.brand, data.material, data.color].every(function(label) {
+                        return typeof label === 'string' && label.trim() && label.length <= 39;
+                    })) throw new Error('profile');
+            Deneb.ui.readout('profile-result', [
+                Deneb.i18n.t('web.status.nozzle') + ' · ' + data.nozzle_mm + ' mm',
+                t('brand') + ' · ' + data.brand,
+                t('material') + ' · ' + data.material,
+                t('color') + ' · ' + data.color,
+                t('read_at') + ' · ' + new Date().toLocaleTimeString()
+            ].join('\n'));
+        }).catch(function() {
+            if (current()) Deneb.ui.readout('profile-result', t('failed'));
+        }).finally(function() {
+            clearTimeout(timer);
+            if (current()) {
+                Deneb.ui.profileRequest = null;
+                Deneb.ui.updateProfileButton(Deneb.ui.lastStatus || {});
+            }
+        });
+    },
+
+    profileCard: function() {
+        if (Deneb.ramPreview) return '';
+        return '<section class="card" aria-labelledby="profile-title">' +
+            '<h2 class="card-title" id="profile-title" data-i18n="web.profile.title">Saved print settings</h2>' +
+            '<p data-i18n="web.profile.hint">Check the fitted nozzle and spool at the printer.</p>' +
+            '<div role="status" id="profile-result"></div>' +
+            '<button class="btn-block" id="profile-read" disabled onclick="Deneb.ui.readProfile()" ' +
+            'data-i18n="web.profile.read">Read settings</button></section>';
+    },
+
     plateNotice: function() {
         return '<p class="card" role="status" id="plate-waiting" hidden data-i18n="web.jobs.plate_waiting">' +
             'Check the build plate. Confirm removal on the touchscreen before printing again.</p>';
@@ -622,7 +701,7 @@ Deneb.ui = {
                 '<div>X<div class="value" id="pos-x">--</div></div>' +
                 '<div>Y<div class="value" id="pos-y">--</div></div>' +
                 '<div>Z<div class="value" id="pos-z">--</div></div>' +
-                '</div></div>';
+                '</div></div>' + Deneb.ui.profileCard();
         },
 
         jobs: function() {
@@ -726,7 +805,7 @@ Deneb.ui = {
                 '<span>Z <strong id="motion-pos-z">--</strong></span>' +
                 '</div></div>' +
                 (Deneb.network ? Deneb.network.jogControls() : '') +
-                '<div class="motion-note" id="motion-note"></div>' +
+                '<div class="motion-note" id="motion-note" role="status"></div>' +
                 '</div>';
         },
 

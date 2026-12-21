@@ -82,6 +82,7 @@ Deneb.network = {
             '<p role="status" id="upload-result"></p></section>' +
             '<section id="stored-card" class="card" hidden>' +
             '<h2 class="card-title" data-i18n="web.files.title">Saved uploads on microSD</h2>' +
+            '<button id="stored-account" hidden data-i18n="web.files.account">Resolve previous request</button>' +
             '<div class="control-group">' +
             '<button id="stored-read" onclick="Deneb.network.files(0)" data-i18n="web.files.read">Show files</button>' +
             '<button id="stored-prev" hidden data-i18n="web.files.prev">Previous</button>' +
@@ -213,6 +214,7 @@ Deneb.network = {
         var route = '/deneb/admin/files';
         var t = function(key) { return Deneb.i18n.t('web.files.' + key); };
         if (remove && !confirm(t('confirm') + '\n' + remove.name)) return;
+        document.getElementById('stored-account').hidden = true;
         card.busy = read.disabled = true;
         prev.hidden = next.hidden = true;
         list.textContent = '';
@@ -227,7 +229,7 @@ Deneb.network = {
                 return Deneb.network.loadSpace();
             }
             if (!Array.isArray(reply.files)) throw new Error();
-            reply.files.forEach(function(file) {
+            reply.files.forEach(function(file, index) {
                 var row = Deneb.ui.createJobsItem(file.name, file.bytes.toLocaleString() + ' B', '');
                 var print = document.createElement('button');
                 print.textContent = t('print');
@@ -242,6 +244,7 @@ Deneb.network = {
                 button.onclick = function() { return Deneb.network.files(offset, file); };
                 row.replaceChild(print, row.lastChild);
                 row.appendChild(button);
+                Deneb.network.addInspection(row, card, file, index);
                 list.appendChild(row);
             });
             prev.hidden = !offset;
@@ -371,6 +374,72 @@ Deneb.network = {
         for (var i = 0; i < print.length; i++) print[i].disabled = !allowed;
     },
 
+    /* Read the selected file's header only. The service still checks the
+     * current selection and the complete file when the user starts a job. */
+    addInspection: function(row, card, file, index) {
+        var button = document.createElement('button');
+        var details = document.createElement('div');
+        var t = function(key) { return Deneb.i18n.t('web.files.' + key); };
+        details.id = 'stored-info-' + index;
+        details.className = 'stored-info';
+        details.setAttribute('role', 'status');
+        button.setAttribute('aria-controls', details.id);
+        var pending;
+        function expand(open) {
+            details.hidden = !open;
+            button.textContent = t(open ? 'hide' : 'inspect');
+            button.setAttribute('aria-label', button.textContent + ' ' + file.name);
+            button.setAttribute('aria-expanded', String(open));
+        }
+        expand(false);
+        button.onclick = function() {
+            if (!details.hidden) {
+                if (pending) pending.abort();
+                pending = null;
+                details.textContent = '';
+                expand(false);
+                return;
+            }
+            if (card !== document.getElementById('stored-card') || card.hidden || card.busy ||
+                    button.isConnected === false || window.location.protocol !== 'https:') return;
+            var controller = pending = new window.AbortController();
+            var timer = setTimeout(function() { controller.abort(); }, 10000);
+            expand(true);
+            details.textContent = t('busy');
+            function current() {
+                return pending === controller && button.isConnected !== false &&
+                    card === document.getElementById('stored-card') && !card.hidden;
+            }
+            return Deneb.api.post('/deneb/admin/files/inspect', file.id + '\n' + file.name,
+                controller.signal).then(function(data) {
+                if (!current()) return;
+                if (controller.signal.aborted || !data ||
+                        typeof data.nozzle_mm !== 'string' || !/^(?:0\.(?:25|4|6|8))?$/.test(data.nozzle_mm) ||
+                        typeof data.material !== 'string' || data.material.length > 128 ||
+                        !Number.isInteger(data.print_time_seconds) || data.print_time_seconds < 0 ||
+                        data.print_time_seconds > 2147483647 ||
+                        ['inside', 'outside', 'unknown'].indexOf(data.bounds) < 0) throw Error();
+                var seconds = data.print_time_seconds;
+                var duration = seconds ? Math.floor(seconds / 3600) + ':' +
+                    String(Math.floor(seconds / 60) % 60).padStart(2, '0') + ':' +
+                    String(seconds % 60).padStart(2, '0') : '—';
+                details.textContent = [
+                    Deneb.i18n.t('web.status.nozzle') + ' · ' + (data.nozzle_mm ? data.nozzle_mm + ' mm' : '—'),
+                    Deneb.i18n.t('web.profile.material') + ' · ' + (data.material || '—'),
+                    t('estimate') + ' · ' + duration,
+                    t('bounds_' + data.bounds)
+                ].join('\n');
+            }).catch(function() {
+                if (current()) details.textContent = t('inspect_failed');
+            }).finally(function() {
+                clearTimeout(timer);
+                if (pending === controller) pending = null;
+            });
+        };
+        row.appendChild(button);
+        row.appendChild(details);
+    },
+
     reprint: function(card, file) {
         if (card !== document.getElementById('stored-card') || card.hidden || card.busy ||
                 this.transfer || this.reprinting || window.location.protocol !== 'https:') return;
@@ -384,6 +453,8 @@ Deneb.network = {
         var controller = new window.AbortController();
         var timeout = setTimeout(function() { controller.abort(); }, 30000);
         var receipt;
+        var account = document.getElementById('stored-account');
+        account.hidden = true;
         this.reprinting = card.busy = true;
         result.textContent = Deneb.i18n.t('web.files.busy');
         return window.Promise.resolve().then(function() {
@@ -401,11 +472,59 @@ Deneb.network = {
             result.textContent = Deneb.i18n.t('web.upload.accepted');
             if (card === document.getElementById('stored-card')) Deneb.loadJobs();
         }).catch(function(error) {
+            if (receipt && error.outcome === 'reservation_closed' &&
+                    card === document.getElementById('stored-card') && !card.hidden) {
+                account.hidden = false;
+                account.onclick = function resolve() {
+                    if (account.onclick === resolve)
+                        return Deneb.network.accountReprint(card, file, slot, receipt);
+                };
+            }
             result.textContent = Deneb.i18n.t(receipt && !error.rejected ?
                 'web.files.check' : 'web.files.rejected');
         }).finally(function() {
             clearTimeout(timeout);
             Deneb.network.reprinting = card.busy = false;
+        });
+    },
+
+    // Only an explicit response about a closed reservation offers this
+    // action. An empty list alone says nothing about the previous print.
+    accountReprint: function(card, file, slot, receipt) {
+        var button = document.getElementById('stored-account');
+        var result = document.getElementById('stored-result');
+        var action = button.onclick;
+        function current() {
+            return !document.hidden && window.location.protocol === 'https:' &&
+                card === document.getElementById('stored-card') && !card.hidden &&
+                !button.hidden && button.onclick === action && !Deneb.network.transfer &&
+                !Deneb.network.reprinting && Deneb.network.canPrint() &&
+                !Deneb.ui.lastStatus.plate_waiting && localStorage.getItem(slot) === receipt;
+        }
+        if (card.busy || button.disabled) return;
+        card.busy = button.disabled = true;
+        var controller = new window.AbortController();
+        var timer = setTimeout(function() { controller.abort(); }, 10000);
+        function forget() {
+            if (controller.signal.aborted || !current()) throw new Error();
+            localStorage.removeItem(slot);
+            button.hidden = true;
+            result.textContent = Deneb.i18n.t('web.files.accounted');
+        }
+        return window.Promise.resolve().then(function() {
+            if (!current()) throw new Error();
+            return Deneb.api.get('/deneb/print_jobs', controller.signal);
+        }).then(function(jobs) {
+            if (controller.signal.aborted || !current() || jobs.current !== null ||
+                    !Array.isArray(jobs.pending) || jobs.pending.length) throw new Error();
+            if (!confirm(Deneb.i18n.t('web.files.account_prompt') + '\n' + file.name)) return;
+            return window.navigator && window.navigator.locks ?
+                window.navigator.locks.request(slot, {signal: controller.signal}, forget) : forget();
+        }).catch(function() {
+            result.textContent = Deneb.i18n.t('web.files.check');
+        }).finally(function() {
+            clearTimeout(timer);
+            card.busy = button.disabled = false;
         });
     },
 
@@ -622,13 +741,29 @@ Deneb.network = {
             '<input id="wifi-password" class="input" type="password" maxlength="63" autocomplete="new-password">' +
             '<button class="btn-primary btn-block" id="wifi-save" onclick="Deneb.network.save()" data-i18n="web.wifi.save">Save Wi-Fi settings</button>' +
             '<p role="status" id="wifi-result"></p>' +
+            '</section>' +
+            '<section class="card" id="diag-card" hidden aria-labelledby="diag-title">' +
+            '<h2 class="card-title" id="diag-title" data-i18n="web.diag.title">Printer diagnostics</h2>' +
+            '<div role="status" id="diag-result"></div>' +
+            '<button class="btn-block" id="diag-read" onclick="Deneb.network.readDiagnostics()" data-i18n="web.diag.read">Read diagnostics</button>' +
             '<button class="btn-block" id="diagnostics" onclick="Deneb.network.download()" data-i18n="web.diagnostics">Download redacted diagnostics</button>' +
             '</section>';
     },
 
     show: function(allowed) {
         var card = document.getElementById('client-settings');
-        if (card) card.hidden = !(allowed && window.location.protocol === 'https:');
+        var diagnostics = document.getElementById('diag-card');
+        var visible = allowed && !Deneb.ramPreview && window.location.protocol === 'https:';
+        if (card) card.hidden = !visible;
+        if (diagnostics) diagnostics.hidden = !visible;
+        if (!visible) {
+            if (this.diagnosticRequest) this.diagnosticRequest.abort();
+            this.diagnosticRequest = null;
+            if (diagnostics) {
+                document.getElementById('diag-read').disabled = false;
+                document.getElementById('diag-result').textContent = '';
+            }
+        }
     },
 
     available: function() {
@@ -660,6 +795,61 @@ Deneb.network = {
             feedback.textContent = Deneb.i18n.t('web.wifi.unconfirmed');
         }).finally(function() {
             button.disabled = false;
+        });
+    },
+
+    diagnosticText: function(data) {
+        var t = Deneb.i18n.t.bind(Deneb.i18n);
+        var at = t('web.profile.read_at') + ' · ' + new Date().toLocaleTimeString();
+        if (!data || data.schema !== 1) throw Error();
+        if (data.connected === 0) return at + '\n' + t('web.status.offline');
+        if (data.connected !== 1 || (data.air_manager !== 0 && data.air_manager !== 1) ||
+                !['sent', 'ack', 'resend', 'reject'].every(function(key) {
+                    return Number.isInteger(data[key]) && data[key] >= 0 && data[key] <= 2147483647;
+                })) throw Error();
+
+        function temperature(value) {
+            if (value === null) return '—';
+            if (!Number.isInteger(value) || value < -1000 || value > 5000) throw Error();
+            return (value / 10).toFixed(1) + ' °C';
+        }
+        return [
+            at,
+            t('web.status.nozzle') + ' · ' + temperature(data.nozzle_deci_c),
+            t('web.status.bed') + ' · ' + temperature(data.bed_deci_c),
+            'Air Manager · ' + t(data.air_manager ? 'web.diag.present' : 'web.diag.absent'),
+            t('web.diag.volume') + ' · ' + temperature(data.air_manager ? data.volume_deci_c : null),
+            t('web.diag.sent') + ' · ' + data.sent,
+            t('web.diag.ack') + ' · ' + data.ack,
+            t('web.diag.resend') + ' · ' + data.resend,
+            t('web.diag.reject') + ' · ' + data.reject
+        ].join('\n');
+    },
+
+    readDiagnostics: function() {
+        var button = document.getElementById('diag-read');
+        if (!button || button.disabled || !this.available() || Deneb.ramPreview) return;
+        var result = document.getElementById('diag-result');
+        var controller = this.diagnosticRequest = new window.AbortController();
+        var timer = setTimeout(function() { controller.abort(); }, 10000);
+        button.disabled = true;
+        result.textContent = Deneb.i18n.t('web.diag.reading');
+        function current() {
+            return Deneb.network.diagnosticRequest === controller &&
+                document.getElementById('diag-read') === button && Deneb.network.available();
+        }
+        return Deneb.api.get('/deneb/admin/diagnostics', controller.signal).then(function(data) {
+            if (!current()) return;
+            if (controller.signal.aborted) throw Error();
+            result.textContent = Deneb.network.diagnosticText(data);
+        }).catch(function() {
+            if (current()) result.textContent = Deneb.i18n.t('web.diag.failed');
+        }).finally(function() {
+            clearTimeout(timer);
+            if (Deneb.network.diagnosticRequest === controller) {
+                Deneb.network.diagnosticRequest = null;
+                button.disabled = false;
+            }
         });
     },
 

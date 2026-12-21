@@ -230,6 +230,16 @@ for (const name of catalogs) {
         assert.notEqual(strings['web.control.confirm_abort'], 'Are you sure you want to cancel the print?', name);
     }
     context.Deneb.i18n.strings = strings;
+    ui.currentPage = 'control';
+    ui.updateStatus({...idle, plate_waiting: true, manual_action_allowed: true});
+    assert.ok(jog.disabled && !heat.disabled, name);
+    assert.equal(fields['motion-note'].textContent, strings['web.control.motion_plate'], name);
+    ui.updateStatus({...idle, plate_waiting: true, connected: false});
+    assert.equal(fields['motion-note'].textContent, strings['web.control.motion_unavailable'], name);
+    ui.updateStatus({...idle, plate_waiting: false});
+    assert.ok(!jog.disabled, name);
+    assert.equal(fields['motion-note'].textContent, strings['web.control.motion_ready'], name);
+    ui.currentPage = 'status';
     ui.updateStatus(heating);
     assert.equal(fields['status-text'].textContent, strings['status.heating'], name);
 }
@@ -492,6 +502,9 @@ async function checkRecovery(app) {
     fields['abort-print-btn'] = {};
     context.confirm = () => true;
     ui.currentPage = 'control';
+    ui.updateStatus({...idle, plate_waiting: true});
+    app.jog('X', 1);
+    assert.deepEqual(commands, [], 'dispatch must recheck removal even if a button was enabled');
     ui.updateStatus(stale);
     app.setNozzle();
     app.setBed();
@@ -1164,6 +1177,75 @@ async function previewNavigation() {
     assert.deepEqual(pages, ['status', 'status', 'status', 'status', 'status', 'about']);
 }
 previewNavigation().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function profileRead() {
+    const rendered = {'profile-read': {disabled: true}, 'profile-result': {textContent: ''}};
+    let expire;
+    const browser = {
+        document: {getElementById: id => rendered[id]},
+        window: {AbortController, location: {protocol: 'https:'}},
+        setTimeout: fn => { expire = fn; return fn; },
+        clearTimeout: fn => { if (expire === fn) expire = null; }
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/ui.js'), 'utf8'), browser);
+    const {Deneb} = browser;
+    const view = Deneb.ui;
+    const result = rendered['profile-result'];
+    const button = rendered['profile-read'];
+    Deneb.i18n = {t: key => key};
+    let accept, signal;
+    Deneb.api = {get: (route, abort) => {
+        assert.equal(route, '/deneb/admin/profile');
+        signal = abort;
+        return new Promise((resolve, reject) => {
+            accept = resolve;
+            signal.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+    }};
+    const connected = () => view.updateProfileButton(view.lastStatus = idle);
+    const profile = {brand: '<Studio>', material: 'PETG', color: 'Sea blue', nozzle_mm: '0.6'};
+    assert.match(view.pages.status(), /id="profile-read"/);
+    Deneb.ramPreview = true;
+    assert.doesNotMatch(view.pages.status(), /id="profile-read"/);
+    Deneb.ramPreview = false;
+    connected();
+    let pending = view.readProfile();
+    assert.ok(button.disabled);
+    assert.equal(view.readProfile(), undefined);
+    assert.equal(result.textContent, 'web.profile.reading');
+    accept(profile);
+    await pending;
+    assert.match(result.textContent, /0\.6 mm[\s\S]*<Studio>[\s\S]*PETG[\s\S]*Sea blue/);
+    assert.ok(!button.disabled && !expire);
+    for (const bad of [{}, {...profile, nozzle_mm: '9'}, {...profile, color: {}}]) {
+        pending = view.readProfile();
+        accept(bad);
+        await pending;
+        assert.equal(result.textContent, 'web.profile.failed');
+    }
+    pending = view.readProfile();
+    expire();
+    await pending;
+    assert.ok(signal.aborted && !button.disabled);
+    assert.equal(result.textContent, 'web.profile.failed');
+    pending = view.readProfile();
+    accept(profile);
+    view.updateProfileButton({connected: false});
+    assert.ok(signal.aborted && button.disabled);
+    connected();
+    const next = view.readProfile();
+    await pending;
+    assert.equal(result.textContent, 'web.profile.reading');
+    assert.ok(button.disabled);
+    accept(profile);
+    await next;
+    browser.window.location.protocol = 'http:';
+    view.updateProfileButton(idle);
+    assert.equal(result.textContent, '');
+    assert.ok(button.disabled);
+    assert.equal(view.readProfile(), undefined);
+}
+profileRead().catch(error => { console.error(error); process.exitCode = 1; });
 
 async function jobsLogin() {
     const location = {protocol: 'https:', hash: '#/jobs'};

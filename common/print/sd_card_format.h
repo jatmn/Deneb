@@ -10,10 +10,11 @@ typedef enum {
     SD_PARTITION,
     SD_LOG_FS,
     SD_DATA_FS,
+    SD_FINISH_IO,
     SD_MOUNT_BOTH
 } format_step_t;
 
-/* The backend must pin the same media throughout, reject a changed disk
+/* The backend must pin the media through final device I/O, reject a changed disk
  * sequence, and refuse busy or foreign mounts before changing the layout. */
 typedef bool (*format_step_fn)(void *ctx, format_step_t step, uint64_t diskseq,
                                const deneb_sd_layout_t *layout);
@@ -26,9 +27,23 @@ typedef struct {
 } format_card_t;
 
 struct format_context {
-    int pin, published, lock, exclusive;
+    int published, lock, channel;
+    pid_t guard;
+    dev_t device;
+    bool failed;
     const format_card_t *first;
 };
+
+#if defined(SD_FIRST_SETUP) || defined(DENEB_SD_EXT4)
+static bool stop_format_io(struct format_context *ctx);
+
+/* Allow 4 MiB/s plus startup for a full first-use scan on a slower bus. */
+static int scan_timeout(uint64_t sectors)
+{
+    uint64_t seconds = sectors / 8192 + 30;
+    return seconds > 7200 ? 7200000 : (int)seconds * 1000;
+}
+#endif
 
 static format_card_t proposed;
 static uint64_t format_token;
@@ -103,7 +118,7 @@ static bool execute_locked(const format_card_t *first, format_step_fn run, void 
     else if (ok)
         ok = same_card(&card, &proposed) && card.info.partitions == proposed.info.partitions;
     const format_step_t steps[] = {SD_DETACH, SD_PARTITION, SD_LOG_FS, SD_DATA_FS,
-                                   SD_MOUNT_BOTH};
+                                   SD_FINISH_IO, SD_MOUNT_BOTH};
     for (size_t i = 0; ok && i < sizeof(steps) / sizeof(steps[0]); ++i) {
         ok = format_snapshot(&now) && same_card(&card, &now) &&
              (steps[i] > SD_PARTITION || now.info.partitions == card.info.partitions) &&

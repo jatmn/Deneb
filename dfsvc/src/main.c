@@ -61,7 +61,9 @@
 #ifndef DF_STATUS_FILE
 #define DF_STATUS_FILE "/tmp/deneb-df-status"
 #endif
+#ifndef DF_PAIR_REQUEST_FILE
 #define DF_PAIR_REQUEST_FILE "/tmp/deneb-df-pair-request"
+#endif
 
 #define DF_STATE_DISCONNECTED 0
 #define DF_STATE_ENTER_PIN 1
@@ -2021,6 +2023,9 @@ static void log_protocol_message(const char *direction, const char *json)
               keys[0] ? keys : "-");
 }
 
+#ifndef DENEB_IMAGE_STORAGE
+/* Only the stock coordinator consumes these requests and opens the
+ * firmware update screen. A local publish alone cannot start an update. */
 static bool json_bool_value(const char *json, const char *key, bool *out)
 {
     char needle[64];
@@ -2111,6 +2116,7 @@ out:
     free(data.buf);
     return rc;
 }
+#endif
 
 static void build_connection_request(char *out, size_t out_size)
 {
@@ -2140,7 +2146,10 @@ static void build_connection_request(char *out, size_t out_size)
     else
         cluster_json[0] = '\0';
     snprintf(out, out_size,
-             "{\"payload\":{\"capabilities\":[\"cluster_account_status\",\"connect_with_cluster_id\",\"status\",\"rename\",\"update_firmware\","
+             "{\"payload\":{\"capabilities\":[\"cluster_account_status\",\"connect_with_cluster_id\",\"status\",\"rename\","
+#ifndef DENEB_IMAGE_STORAGE
+             "\"update_firmware\","
+#endif
              "\"printer_faults\",\"print_job_action\","
              "\"print_job_action_response\"],%s\"host_guid\":\"%s\","
              "\"host_internal_ip\":\"%s\",\"host_name\":\"%s\",\"host_version\":\"%s\"},"
@@ -2472,11 +2481,16 @@ static void handle_printer_action_request(void *pub, ws_client_t *ws,
         json_str_value(msg, "name", name, sizeof(name)) &&
         set_printer_name(name) == 0) {
         status = "success";
-    } else if (strcmp(action, "update_firmware") == 0 &&
-               df_printer_is_idle() &&
-               publish_update_firmware_request(pub, msg) == 0) {
+    }
+#ifdef DENEB_IMAGE_STORAGE
+    (void)pub; /* Even a cached update action must receive the failed response. */
+#else
+    else if (strcmp(action, "update_firmware") == 0 &&
+             df_printer_is_idle() &&
+             publish_update_firmware_request(pub, msg) == 0) {
         status = "success";
     }
+#endif
     json_escape_string(cluster_printer_id, safe_cluster_printer_id,
                        sizeof(safe_cluster_printer_id));
     json_escape_string(action_id, safe_action_id, sizeof(safe_action_id));
@@ -2971,6 +2985,12 @@ int main(int argc, char **argv)
                 logf_line("warn", "Digital Factory websocket read failed state=%d",
                           current_state);
                 break;
+            }
+            /* A completed Connect cannot authorize a new PIN on a later
+             * automatic reconnect, even if the service restarts. */
+            if (pairing_requested && current_state == DF_STATE_CONNECTED) {
+                pairing_requested = false;
+                clear_pair_request();
             }
         }
         if (!want_connect || g_stop)

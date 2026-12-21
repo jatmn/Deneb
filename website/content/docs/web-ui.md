@@ -66,6 +66,11 @@ protects Web actions. Cura routes still accept unauthenticated requests.
 The LAN request badge on the touchscreen reports recent attempts,
 including refusals. It does not identify a user.
 
+**Control** disables homing, jogging and bed movement while the printer
+waits for print removal. Clear the build plate and confirm on the
+touchscreen. Motion controls return when the printer reports it is
+clear, idle and ready.
+
 - **Settings** offers client Wi-Fi setup over Ethernet and a diagnostic
   summary. **Check for update** is off by default. Installed developer
   builds can include it with `--release-check`. Each press asks
@@ -77,8 +82,9 @@ including refusals. It does not identify a user.
   reset. It shares the touchscreen setting and survives a restart. Reopen
   Settings to see a change made on the printer.
 - **Jobs** shows transfer progress, in MiB sent, and what the upload is
-  doing. You can cancel while the browser is sending. The printer then
-  deletes the partial file. A file that arrived just before you cancelled
+  doing. You can cancel while the browser is sending. The printer releases
+  the partial file if you cancel or the API stops during transfer.
+  A file that arrived just before you cancelled
   can still start, so check Jobs before trying again. Once the whole file
   is sent, the printer checks it and the upload can no longer be
   cancelled. Check job status before trying again after an interruption.
@@ -91,10 +97,22 @@ including refusals. It does not identify a user.
   and print** and **Print again** become available after the printer
   reports that the plate is clear and it is idle.
   Use **Show files** to see saved G-code uploads and their sizes, eight
-  at a time. For UFP uploads you see the extracted G-code. To reuse a file,
+  at a time. For UFP uploads you see the extracted G-code. Choose
+  **Inspect** to read the file’s nozzle, material, estimated print time
+  and stated build limits. A dash means the nozzle, material or time
+  is unavailable. Inspect says when the header declares no bounds.
+  It flags incomplete or invalid bounds and bounds outside the build
+  volume. Even a declared fit cannot verify the tool path.
+  To reuse a file,
   clear the build plate, choose **Print again** and confirm the filename.
   Printing can start immediately. Check Jobs before retrying after a lost
   reply. Retrying from the same browser reuses the pending request.
+  If **Resolve previous request** appears, check the printer, its history
+  and the build plate. An empty queue does not tell you whether the file
+  printed. Once you know what happened and the plate is clear, choose
+  **Resolve previous request** and confirm the filename. This clears
+  the reminder in this browser without sending a print. Choose
+  **Print again** and confirm separately to start a new copy.
   To free space,
   wait for prints and uploads to finish, choose **Delete** and confirm
   the filename. This permanently removes that copy and keeps print history.
@@ -174,6 +192,12 @@ including refusals. It does not identify a user.
   to display live status. Check the printer before trying again. If the
   nozzle target was off when you paused, the printer cannot resume.
   Use **Cancel Print** to end that job.
+
+In **Settings**, use **Read diagnostics** for a snapshot of nozzle, bed
+and build volume temperatures, Air Manager presence and controller
+message counts. A dash means the reading is unavailable. Check the read
+time and press again for a fresh sample. **Download redacted diagnostics**
+saves a separate sample as JSON.
 
 <div class="deneb-arch-flow" aria-label="Browser Web UI request architecture">
   <div class="deneb-arch-node">
@@ -402,6 +426,13 @@ is offline. In `GET /api/v1/printer` and the live status stream,
 percentage when `connected` is false.
 
 ## What it can do today
+
+In **Status → Saved print settings**, choose **Read settings** to see
+the last configured nozzle size, material brand, type and color. The
+read time is local to your browser. Read again after changing the
+selection on the touchscreen. Check the fitted nozzle and spool in
+person before printing. If the saved material cannot be read, check its
+microSD card and the selection on the printer.
 
 <div class="deneb-mini-grid">
   <div class="deneb-mini-card">
