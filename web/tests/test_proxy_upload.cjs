@@ -549,8 +549,13 @@ async function main() {
         const cancelledPid = await blockedExtractor();
         assert.deepEqual(fs.readdirSync(temp), []);
         const [receiveSpool] = receiveBodies(api.pid);
-        assert.equal(fs.statSync(receiveSpool).nlink, 0);
-        assert.deepEqual(fs.readFileSync(receiveSpool), archive);
+        const bodyFd = fs.openSync(receiveSpool, 'r');
+        try {
+            assert.equal(fs.fstatSync(bodyFd).nlink, 0);
+            assert.deepEqual(fs.readFileSync(bodyFd), archive);
+        } finally {
+            fs.closeSync(bodyFd);
+        }
         const [staged, ...otherSpoolEntries] = fs.readdirSync(spool);
         assert.deepEqual(otherSpoolEntries, []);
         assert.match(staged, /^\.upload-/);

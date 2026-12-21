@@ -478,10 +478,13 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
 
 enum { EN_DEFAULT_COUNT = sizeof(en_defaults) / sizeof(en_defaults[0]) };
 
+/* Keep room for JSON-only keys as the embedded catalog grows. */
+enum { LOCALE_SLOTS = EN_DEFAULT_COUNT + 16 > MAX_ENTRIES ? EN_DEFAULT_COUNT + 16 : MAX_ENTRIES };
+
 typedef struct {
     int extra_count;
-    uint16_t value_offsets[MAX_ENTRIES]; /* 0 means no override, others are one-based. */
-    uint16_t extra_keys[MAX_ENTRIES - EN_DEFAULT_COUNT];
+    uint16_t value_offsets[LOCALE_SLOTS]; /* 0 means no override, others are one-based. */
+    uint16_t extra_keys[LOCALE_SLOTS - EN_DEFAULT_COUNT];
     char strings[];
 } locale_catalog_t;
 
@@ -633,7 +636,7 @@ static size_t parse_locale_json(locale_catalog_t *loaded)
     const char *p = loaded->strings;
     char *packed = loaded->strings;
 
-    while (*p && parsed < MAX_ENTRIES) {
+    while (*p && parsed < LOCALE_SLOTS) {
         /* Find next key */
         p = strchr(p, '"');
         if (!p) break;
@@ -678,7 +681,7 @@ static size_t parse_locale_json(locale_catalog_t *loaded)
         if (slot < 0) {
             int extra = find_extra(loaded, key);
             if (extra < 0) {
-                if (loaded->extra_count == MAX_ENTRIES - EN_DEFAULT_COUNT)
+                if (loaded->extra_count == LOCALE_SLOTS - EN_DEFAULT_COUNT)
                     continue;
                 extra = loaded->extra_count++;
                 loaded->extra_keys[extra] = packed - loaded->strings;
