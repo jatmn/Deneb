@@ -867,7 +867,7 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/setup-welcome.png" data-title="Welcome to Deneb" data-caption="On the installed printer, choose Language to switch languages or Next to check the microSD card.">
+  <a class="deneb-zoom" href="/images/screens/setup-welcome.png" data-title="Welcome to Deneb" data-caption="Setup starts here on the installed printer. Choose Language to switch languages or Next to check the microSD card.">
     <div class="deneb-bezel">
       <img src="/images/screens/setup-welcome.png" width="320" height="240" alt="First setup step with Language and Next buttons" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -877,11 +877,11 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Welcome to Deneb</h3>
-    <p>On the installed printer, choose Language to switch languages or Next to check the microSD card.</p>
+    <p>Setup starts here on the installed printer. Choose Language to switch languages or Next to check the microSD card.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/setup-ready.png" data-title="Print storage ready" data-caption="Leave the ready microSD card in place for print jobs and uploads. Tap Next to review network access.">
+  <a class="deneb-zoom" href="/images/screens/setup-ready.png" data-title="Print storage ready" data-caption="Leave the ready microSD card in place for print jobs and uploads. Tap Next to continue setup and review network access.">
     <div class="deneb-bezel">
       <img src="/images/screens/setup-ready.png" width="320" height="240" alt="Second setup step confirming that the microSD card is ready" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -891,7 +891,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Print storage ready</h3>
-    <p>Leave the ready microSD card in place for print jobs and uploads. Tap Next to review network access.</p>
+    <p>Leave the ready microSD card in place for print jobs and uploads. Tap Next to continue setup and review network access.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
