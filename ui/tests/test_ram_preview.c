@@ -312,7 +312,7 @@ static void check_material_pages(void)
           "[ -f selected-guid ] || exit 1\n"
           "IFS= read -r guid < selected-guid && printf '%s\\n' \"$guid\"\n", uci);
     assert(!fclose(uci) && !chmod("uci", 0700) && !setenv("PATH", ".", 1));
-    select_row(2, 1, "material.set");
+    select_row(3, 2, "material.set");
     lv_obj_t *summary = lv_obj_get_child(root(), 0);
     lv_obj_t *nav = lv_obj_get_child(root(), 1);
     lv_obj_t *up = lv_obj_get_child(nav, 1);
@@ -1189,6 +1189,7 @@ int main(int argc, char **argv)
     check_thumbnail_exit();
     select_row(7, 2, "menu.material");
     locked(0, "material.load_change");
+    locked(1, "material.move");
     check_material_pages();
     screen_mgr_pop();
     check_temperatures();

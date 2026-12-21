@@ -111,6 +111,7 @@ int backend_send_command(const char *verb, const char *payload)
 {
     static const struct { const char *action; int target, previous; } moves[] = {
         {"set", 210, 0}, {"unload", 210, 210}, {"load", 210, 210},
+        {"set", 210, 0}, {"feed", 210, 210}, {"retract", 210, 210}, {"set", 0, 210},
         {"set", 210, 0}, {"load", 210, 210}, {"set", 0, 210}
     };
     unsigned i = material_requests - 1;
@@ -750,6 +751,34 @@ int main(int argc, char **argv)
     assert(cancel_requests == 1);
     click(LV_SYMBOL_LEFT);
 
+    /* The short-move page shares the heater and operation guards. */
+    click(locale_get("material.move"));
+    observed.nozzle_temp_cur = 210.0f;
+    lv_obj_t *feed = visible_button(locale_get("material.feed"));
+    lv_obj_t *retract = visible_button(locale_get("material.retract"));
+    assert(lv_obj_has_state(feed, LV_STATE_DISABLED));
+    click(locale_get("temp.set"));
+    observed.nozzle_temp_set = 210;
+    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    tick_count(1);
+    assert(lv_obj_has_state(retract, LV_STATE_DISABLED));
+    observed.material_sample_ms = lv_tick_get();
+    tick_count(1);
+    click(locale_get("material.feed"));
+    assert(lv_obj_has_state(feed, LV_STATE_DISABLED));
+    assert(lv_obj_has_state(retract, LV_STATE_DISABLED));
+    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    observed.material_sample_ms = lv_tick_get();
+    tick_count(1);
+    assert(find_label(lv_screen_active(), locale_get("material.step_ready")));
+    click(locale_get("material.retract"));
+    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    tick_count(1);
+    click(LV_SYMBOL_LEFT);
+    assert(material_requests == 7); /* Includes exit cooldown. */
+    observed.nozzle_temp_set = 0;
+    observed.material_sample_ms = 0;
+    observed.current_req[0] = 0;
     observed.nozzle_temp_cur = 210.0f;
     click(locale_get("material.load_change"));
     assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
@@ -775,7 +804,7 @@ int main(int argc, char **argv)
     screen_mgr_pop();
     screen_mgr_pop();
     assert(screen_mgr_depth() == 1);
-    assert(material_requests == 6);
+    assert(material_requests == 10);
     assert(locale_set("en") == 0);
     test_print_conflict();
     check_temperature_readings();

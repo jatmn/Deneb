@@ -140,6 +140,11 @@ For a change, tap **Unload** and wait for the prompt to replace the
 filament. Then tap **Load** and check the flow when the move finishes.
 Tap **Stop** to cool down or to cancel a move and start cooling.
 
+For a small adjustment, open **Material → Move Material**. Choose a
+temperature and tap **Set**. Once the nozzle is ready, **Feed 1 mm**
+moves the filament forward and **Retract 1 mm** pulls it back. Wait
+for each move to finish before tapping again. Tap **Stop** to cool down.
+
 In the interactive build, open **Material → Set Material** and choose
 a brand, type and color. Brands, types and colors are listed
 alphabetically, ignoring upper and lower case. Page arrows appear when

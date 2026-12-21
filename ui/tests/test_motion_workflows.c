@@ -316,15 +316,18 @@ static void test_material_heat(void)
 }
 static void test_material_ack_requires_token(void)
 {
-    lv_event_cb_t callbacks[] = {workflow_load_cb, workflow_unload_cb};
+    lv_event_cb_t callbacks[] = {workflow_load_cb, workflow_unload_cb,
+                                 workflow_load_cb, workflow_unload_cb};
+    const char *actions[] = {"load", "unload", "feed", "retract"};
     workflow_status_label = (lv_obj_t *)&timer_handle;
-    material_start();
     for (size_t i = 0; i < sizeof(callbacks) / sizeof(callbacks[0]); ++i) {
+        material_start();
         deneb_material_workflow_init(&workflow_state);
         assert(deneb_material_workflow_prepare(
             &workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE) == 0);
         deneb_material_workflow_set_target(&workflow_state, 190, 1);
-        expected_material = i ? "unload" : "load";
+        single_step = i >= 2;
+        expected_material = actions[i];
         observed.manual_id = 50;
         admitted_operation = 0; /* no reply token */
         abort_rc = 0;
@@ -364,6 +367,7 @@ static void test_material_ack_requires_token(void)
         workflow_update();
         assert(!workflow_state.moving);
     }
+    single_step = false;
 }
 
 enum { STOP_RETRY, LEAVE_AFTER_COMPLETE, LEAVE_BEFORE_COMPLETE };
