@@ -659,11 +659,11 @@ static int decode_json_string(const char *start, const char *end,
  */
 static size_t parse_locale_json(locale_catalog_t *loaded)
 {
-    int parsed = 0;
     const char *p = loaded->strings;
     char *packed = loaded->strings;
 
-    while (*p && parsed < LOCALE_SLOTS) {
+    /* MAX_FILE_SIZE bounds the work. Slots are bounded where entries are stored. */
+    while (*p) {
         /* Find next key */
         p = strchr(p, '"');
         if (!p) break;
@@ -700,7 +700,6 @@ static size_t parse_locale_json(locale_catalog_t *loaded)
         if (key_len >= sizeof(key) ||
             !decode_json_string(val_start, val_start + val_len, value, sizeof(value)))
             continue;
-        parsed++;
         memcpy(key, key_start, key_len);
         key[key_len] = '\0';
 

@@ -569,7 +569,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-touch-settings-tests COMMAND deneb-touch-settings-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
     set_tests_properties(deneb-touch-settings-tests PROPERTIES TIMEOUT 15)
 
-    add_executable(deneb-locale-tests tests/test_locale.c src/locale.c)
+    # The test includes locale.c to size its capacity fixture from the compiled table.
+    add_executable(deneb-locale-tests tests/test_locale.c)
     target_include_directories(deneb-locale-tests PRIVATE src)
     target_compile_definitions(deneb-locale-tests PRIVATE LOCALE_DIR=".")
     add_test(NAME deneb-locale-tests
