@@ -8,8 +8,15 @@ var Deneb = Deneb || {};
 Deneb.ui = {
     lastStatus: null,
 
+    focusPage: function() {
+        var content = document.getElementById('content');
+        window.scrollTo(0, 0);
+        (content.hidden ? document.getElementById('connection-link') : content).focus({preventScroll: true});
+    },
+
     showPage: function(name) {
         var content = document.getElementById('content');
+        var navigating = !!this.currentPage;
         var navBtns = document.querySelectorAll('nav a');
         var html;
 
@@ -46,11 +53,12 @@ Deneb.ui = {
             return;
         }
         this.setTrustedStaticHtml(content, html);
+        content.querySelector('h1').id = 'page-heading';
         this.currentPage = name;
-        window.scrollTo(0, 0);
         Deneb.i18n.apply();
         if (this.lastStatus) this.updateStatus(this.lastStatus);
         else if (name === 'control') this.updateMotionState();
+        if (navigating) this.focusPage();
     },
 
     /* Parse compile-time page templates. Untrusted data must not reach this. */
@@ -171,9 +179,23 @@ Deneb.ui = {
         var key = status === 'heating' ? 'status.heating' : 'web.status.' + status;
         this.readout('status-text', Deneb.i18n.t(key, status));
 
-        if (this.currentPage === 'status') this.updateStatusPage(this.lastStatus);
+        if (this.currentPage === 'status') {
+            this.updateStatusPage(this.lastStatus);
+            this.updateJobWarning(this.lastStatus);
+        }
         else if (this.currentPage === 'control') this.updateMotionState();
         else if (this.currentPage === 'jobs') this.updateJobsPage();
+        else if (this.currentPage === 'settings' && Deneb.updateRestart) Deneb.updateRestart();
+    },
+
+    updateJobWarning: function(data) {
+        var card = document.getElementById('job-warning');
+        if (!card) return;
+        var visible = data.connected === true && data.native_active === true &&
+            !data.has_error && !data.serviceUnavailable && data.status !== 'error' && data.status !== 'offline' &&
+            typeof data.job_warning === 'string' && data.job_warning.length > 0;
+        this.readout('job-warning-text', visible ? data.job_warning : '');
+        if (card.hidden !== !visible) card.hidden = !visible;
     },
 
     /* Avoid replacing unchanged text nodes on each live event. */
@@ -215,7 +237,7 @@ Deneb.ui = {
         var abort = document.getElementById('abort-print-btn');
         var disabled = !(data.is_printing || data.is_paused ||
             ((!live || data.status === 'heating') && data.native_stop_allowed));
-        this.setDisabled(abort, disabled);
+        this.setDisabled(abort, disabled || !!Deneb.cancelling);
     },
 
     conflictChoices: {},
@@ -421,15 +443,27 @@ Deneb.ui = {
 
     updateMotionState: function() {
         var data = this.lastStatus || {};
+        var command = Deneb.printCommand;
+        if (command && !command.pending && this.hasTelemetry(data) && data.status !== command.state)
+            command = Deneb.printCommand = null;
+        var feedback = '';
+        if (command && !command.superseded) {
+            if (command.pending) feedback = Deneb.i18n.t('web.heat.sending');
+            else feedback = Deneb.i18n.t(command.action === 'pause' ?
+                'web.control.pause_unknown' : 'web.control.resume_unknown');
+        }
+        this.readout('print-command-result', feedback);
         this.updateTemperatures(data);
         this.readout('motion-pos-x', this.position(data, 'x'));
         this.readout('motion-pos-y', this.position(data, 'y'));
         this.readout('motion-pos-z', this.position(data, 'z'));
         this.setDisabled(document.getElementById('pause-print-btn'), !this.printActionAllowed('pause'));
         this.setDisabled(document.getElementById('resume-print-btn'), !this.printActionAllowed('resume'));
+        this.setDisabled(document.getElementById('abort-print-btn'), !!Deneb.cancelling);
         var heatDisabled = !this.controlsAvailable(data);
         var heat = document.querySelectorAll('.heat input, .heat button');
         for (var h = 0; h < heat.length; h++) this.setDisabled(heat[h], heatDisabled);
+        this.updateFrameLight(data);
         if (Deneb.network) Deneb.network.updateJogControls();
         var disabled = !this.motionAllowed(data);
         var buttons = document.querySelectorAll('[data-motion-btn]');
@@ -453,6 +487,29 @@ Deneb.ui = {
     },
 
 
+    lightSupported: function(data) {
+        return !!data && Number.isInteger(data.frame_light_pct) &&
+            data.frame_light_pct >= -1 && data.frame_light_pct <= 100;
+    },
+
+    updateFrameLight: function(data) {
+        var card = document.getElementById('light-card');
+        if (!card) return;
+        card.hidden = !this.lightSupported(data);
+        var available = !card.hidden && this.controlsAvailable(data);
+        var known = available && data.frame_light_pct >= 0;
+        this.readout('light-target', known ? data.frame_light_pct + '%' : '—');
+        var slider = document.getElementById('light-slider');
+        if (known && !slider.dataset.edited) {
+            slider.value = String(data.frame_light_pct);
+            this.readout('light-value', slider.value + '%');
+        }
+        var disabled = !available || !!Deneb.lightPending;
+        this.setDisabled(slider, disabled);
+        this.setDisabled(document.getElementById('light-set'), disabled);
+        this.setDisabled(document.getElementById('light-off'), disabled);
+    },
+
     // A disconnected controller can retain measurements and print flags.
     hasTelemetry: function(data) {
         return !!data && data.connected === true && !data.serviceUnavailable &&
@@ -465,6 +522,7 @@ Deneb.ui = {
 
     printActionAllowed: function(action) {
         var data = this.lastStatus;
+        if (Deneb.cancelling || (Deneb.printCommand && Deneb.printCommand.pending)) return false;
         return this.controlsAvailable(data) &&
             ((action === 'pause' && data.status === 'printing' && !data.is_paused) ||
              (action === 'resume' && data.status === 'paused'));
@@ -548,6 +606,10 @@ Deneb.ui = {
                 '<div id="time-left">--:-- left</div>' +
                 (Deneb.ramPreview ? '' : '<button class="btn-warn" id="abort-print-btn" disabled onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel Print</button>') +
                 '</div>' +
+                '<section class="card" id="job-warning" role="status" hidden>' +
+                '<h2 class="card-title" data-i18n="web.status.job_warning">G-code warning</h2>' +
+                '<div id="job-warning-text"></div>' +
+                '<div data-i18n="web.status.job_advice">Job accepted. Check the slicer settings before printing this file again.</div></section>' +
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.status.temperatures">Temperatures</div>' +
                 '<div class="status-grid">' +
@@ -592,8 +654,8 @@ Deneb.ui = {
                 '<div class="control-group">' +
                 '<button id="pause-print-btn" disabled onclick="Deneb.cmd(\'pause\')" data-i18n="web.control.pause">Pause</button>' +
                 '<button id="resume-print-btn" disabled onclick="Deneb.cmd(\'resume\')" data-i18n="web.control.resume">Resume</button>' +
-                '<button class="btn-warn" onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel</button>' +
-                '</div></div>' +
+                '<button class="btn-warn" id="abort-print-btn" onclick="Deneb.cmdAbort()" data-i18n="web.control.cancel">Cancel</button>' +
+                '</div><span id="print-command-result" role="status"></span></div>' +
                 '<div class="card">' +
                 '<div class="card-title" data-i18n="web.control.temperature">Temperature</div>' +
                 '<div class="heat">' +
@@ -612,6 +674,17 @@ Deneb.ui = {
                 '</div>' +
                 '<button class="btn-block" onclick="Deneb.cmdCooldown()" data-i18n="web.control.cooldown">Cooldown</button>' +
                 '</div>' +
+                '<div class="card" id="light-card" hidden>' +
+                '<div class="card-title" id="light-title" data-i18n="web.light.title">Frame light</div>' +
+                '<span data-i18n="web.light.target">Last target</span> <strong id="light-target">—</strong>' +
+                '<label for="light-slider"><span data-i18n="web.light.level">Temporary brightness</span> ' +
+                '<strong id="light-value">50%</strong></label>' +
+                '<input type="range" class="input" id="light-slider" min="0" max="100" value="50" disabled ' +
+                'oninput="this.dataset.edited=1;Deneb.ui.readout(\'light-value\',this.value+\'%\')">' +
+                '<div class="control-group">' +
+                '<button id="light-off" aria-labelledby="light-off light-title" disabled onclick="Deneb.setLight(true)" data-i18n="web.light.off">Off</button>' +
+                '<button id="light-set" class="btn-primary" aria-labelledby="light-set light-title" disabled onclick="Deneb.setLight(false)" data-i18n="web.control.set">Set</button>' +
+                '</div><div id="light-result" role="status"></div></div>' +
                 '<div class="card motion-card">' +
                 '<div class="card-title" data-i18n="web.control.motion">Manual Control</div>' +
                 '<div class="motion-layout">' +
@@ -673,6 +746,11 @@ Deneb.ui = {
                 '<button class="btn-primary btn-block" onclick="Deneb.changePassword()" data-i18n="web.settings.change_password">Change Password</button>' +
                 '</div>' +
                 (Deneb.network ? Deneb.network.controls() : "") +
+                '<section class="card" id="sound-card" hidden>' +
+                '<div class="toggle"><span id="sound-label" data-i18n="web.sound.label">Touch sounds</span>' +
+                '<button id="sound-toggle" disabled aria-pressed="false" aria-labelledby="sound-label" onclick="Deneb.saveTouchSound()"></button></div>' +
+                '<p data-i18n="web.sound.help">Play a short tone for taps, swipes and slider changes on the printer.</p>' +
+                '<p id="sound-result" role="status"></p></section>' +
                 '<section class="card" id="ssh-card" hidden>' +
                 '<div class="card-title">SSH</div>' +
                 '<div class="toggle">' +
@@ -694,6 +772,17 @@ Deneb.ui = {
                 '<output id="sd-preview"></output>' +
                 '<button id="sd-format" class="btn-warn btn-block" disabled onclick="Deneb.formatCard()" data-i18n="web.sd.format">Reformat microSD</button>' +
                 '<p id="sd-result" role="status"></p></section>' +
+                '<section class="card" id="restart-card" hidden>' +
+                '<p data-i18n="web.restart.ready">Finish all work and wait for the nozzle and bed to cool below 50 °C.</p>' +
+                '<button class="btn-warn btn-block" id="restart-button" disabled onclick="Deneb.restartPrinter()" data-i18n="web.restart.button">Restart printer</button>' +
+                '<p id="restart-result" role="status"></p></section>' +
+                '<section class="card" id="firmware-card" hidden>' +
+                '<h2 class="card-title" data-i18n="web.firmware.title">USB firmware check</h2>' +
+                '<strong id="firmware-build"></strong>' +
+                '<p data-i18n="web.firmware.info">Place files at the top of a FAT USB drive. This check installs nothing.</p>' +
+                '<button id="firmware-scan" class="btn-primary btn-block" onclick="Deneb.scanFirmware()" data-i18n="web.firmware.scan">Scan USB</button>' +
+                '<div id="firmware-result" role="status" aria-atomic="true"></div>' +
+                '<a href="#/jobs" data-i18n="web.notice.title">Printer notices</a></section>' +
                 (Deneb.releaseCard ? Deneb.releaseCard() : '') +
                 '<div class="card">' +
                 '<label class="card-title" for="lang-select" data-i18n="web.settings.language">Language</label>' +
@@ -721,17 +810,18 @@ Deneb.ui = {
 
         login: function() {
             return '<form class="card setup-page" onsubmit="event.preventDefault(); Deneb.signIn()">' +
-                '<h1>Deneb</h1>' +
+                '<h1 data-i18n="web.login.submit">Sign in</h1>' +
                 '<label for="login-password" data-i18n="web.login.password">Web password</label>' +
-                '<input type="password" class="input" id="login-password" required autocomplete="current-password">' +
+                '<input type="password" class="input" id="login-password" required autocomplete="current-password" aria-describedby="login-wait">' +
+                '<div role="status" id="login-status"></div>' +
+                '<div role="timer" id="login-wait"></div>' +
                 '<button type="submit" id="login-submit" class="btn-primary btn-block" data-i18n="web.login.submit">Sign in</button>' +
                 '</form>';
         },
 
         setup: function() {
             return '<div class="card setup-page">' +
-                '<h1>Deneb</h1>' +
-                '<p data-i18n="web.setup.subtitle">Set up access to your printer\'s web interface</p>' +
+                '<h1 data-i18n="web.setup.subtitle">Set up access to your printer\'s web interface</h1>' +
                 '<label id="pair-label" hidden><span data-i18n="web.setup.pair">Pairing code from deneb-api --pair</span>' +
                 '<input type="password" class="input" id="pair-code" autocomplete="off" maxlength="16"></label>' +
                 '<label for="setup-password" data-i18n="web.setup.password">Choose a password</label>' +

@@ -141,6 +141,7 @@ void backend_deinit(void) { /* no-op */ }
 
 #else /* ========== REAL ZMQ IMPLEMENTATION ========== */
 
+#include "ui_watch.h"
 #include <zmq.h>
 #include <errno.h>
 
@@ -615,7 +616,11 @@ static int send_formatted_rpc(const char *msg, int len, size_t msg_size)
         return -1;
     }
 
-    return send_rpc(msg, (size_t)len);
+    static ui_watch_t warning;
+    uint32_t start = monotonic_ms();
+    int result = send_rpc(msg, (size_t)len);
+    ui_watch_elapsed(&warning, "command", start, monotonic_ms());
+    return result;
 }
 
 int backend_send_gcode(const char *gcode)
@@ -756,9 +761,10 @@ int backend_stop_print(void)
         return 0;
 
     fprintf(stderr, "backend: stop print command requested\n");
-    if (backend_send_command(DENEB_COMMAND_VERB_ABORT, "{}") != 0) {
+    int result = backend_send_command(DENEB_COMMAND_VERB_ABORT, "{}");
+    if (result != 0) {
         deneb_print_stop_guard_clear(&stop_guard);
-        return -1;
+        return result;
     }
     return deneb_pending_job_file_clear_after_stop() == 0 ? 0 : BACKEND_STOP_QUEUE_UNCLEARED;
 }

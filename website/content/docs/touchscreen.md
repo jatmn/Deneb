@@ -1,8 +1,8 @@
 ---
 title: Touchscreen
 kicker: "02 // Using Deneb"
-subtitle: "Every 320×240 screen rebuilt in native LVGL with vertical swipe scrolling, horizontal drag sliders, and direct access to status, temperature, and manual control."
-badge: "22 screens · Interactive gallery"
+subtitle: "Explore the 320×240 LVGL touchscreen, swipe through menus, and use the status, temperature and manual controls."
+badge: "Interactive gallery · Host examples"
 badgeType: info
 audience: "Printer operators"
 artifact: "deneb-ui (LVGL)"
@@ -83,6 +83,13 @@ Deneb update: current builds are test builds, which refuse every Deneb
 image. The RAM preview has no **Install**
 step. The scan and the install screen have been tested on a computer only.
 
+**Reinstall and downgrade are unavailable on the printer.** In a computer
+simulation, **Reinstall** keeps settings and passwords when the version
+is the same. For an older release, a red warning shows both versions.
+**Erase & revert** would erase settings and passwords. Older firmware
+may lack security fixes. Neither choice would erase SD card files or
+change the controller firmware.
+
 The diagnostic monitors the controller. If the controller
 link drops or either temperature stops updating for five seconds, the screen
 shows **Offline** and hides both temperatures until fresh readings arrive.
@@ -125,6 +132,19 @@ or the modal buttons to step through the filtered gallery.
 
 ## Interactive development screens
 
+Open **Material → Load / Change Material**, choose the nozzle temperature
+and tap **Set**. The displayed temperature can already match the target
+while **Load** and **Unload** are still disabled. **Waiting for status**
+means the screen needs a fresh reading confirmed by the controller.
+For a change, tap **Unload** and wait for the prompt to replace the
+filament. Then tap **Load** and check the flow when the move finishes.
+Tap **Stop** to cool down or to cancel a move and start cooling.
+
+For a small adjustment, open **Material → Move Material**. Choose a
+temperature and tap **Set**. Once the nozzle is ready, **Feed 1 mm**
+moves the filament forward and **Retract 1 mm** pulls it back. Wait
+for each move to finish before tapping again. Tap **Stop** to cool down.
+
 In the interactive build, open **Material → Set Material** and choose
 a brand, type and color. Brands, types and colors are listed
 alphabetically, ignoring upper and lower case. Page arrows appear when
@@ -165,8 +185,9 @@ USB drive. Check the material and nozzle before tapping **Start Print**.
 Saving alone never starts a print.
 
 Back cancels a copy still in progress. A completed copy stays on the card.
-The copy keeps its filename without the USB folder path. UFP files get a
-`.gcode` extension. Deneb never replaces an existing file during this
+The copy keeps its filename without the USB folder path. For example,
+`Lenses/Macro Lens Cap.ufp` and `Macro Lens Cap.gcode` both save as
+`Macro Lens Cap.gcode`. Deneb never replaces an existing file during this
 import. If the name is taken, rename the file on USB and refresh the list.
 
 The review shows the file's preview beside the requirements. For G-code,
@@ -205,6 +226,14 @@ Refresh stays in **Saved jobs**. If the card or file changed, refresh and
 review it again. Finish any pending upload first. Tap **Print from USB**
 in the list to return to the USB browser.
 
+On **Status** and **Print from USB**, **Pause**, **Resume** and **Stop**
+report whether the printer accepted the request. **Failed** means the
+request could not be sent or the printer refused it. **Unconfirmed**
+means it may have acted. Check the printer and live status before trying
+again. Deneb never retries for you. **Stop** stays available during a
+pause or resume while live status allows it. If the nozzle target was off when you paused,
+the printer cannot resume. Use **Stop** to end that print.
+
 In the installed build, **Status** shows `-- / --` for a missing sensor
 reading and its target. **Temperature** shows `--` for the reading and
 keeps the slider setting visible to the right of the arrow. If the link
@@ -220,10 +249,21 @@ while you read the report. Tap **Back** for the print controls.
 Tap a fault for details. If the link drops during a print, check the
 printer before taking action. Reconnection alone cannot confirm whether
 a print finished. The LAN request badge shows recent control attempts
-for 15 seconds. These screens have computer tests only. A **Check for
-update** button for Settings, which looks for a newer Deneb release only
-when you tap it and never installs, has computer tests but is not in any
-image yet. Where it looks is still to be decided.
+for 15 seconds. These screens have computer tests only.
+
+On installed developer builds that include **Settings → Check for
+update**, tap it to [check the stable version](/docs/network-security/#checking-for-updates)
+once. This never downloads or installs firmware.
+
+On the installed build, open **Settings → Touch sounds** and choose **on**
+or **off** for brief tones on taps, swipes and slider moves. The check mark
+shows the setting read back from storage. If a save is unconfirmed, tap
+**Refresh** to check the saved setting.
+
+Touch sounds are off after a fresh installation or factory reset. Your
+choice survives a restart. The settings backup for an in-place Deneb
+update also keeps your choice. A computer test restored both **on** and
+**off**. An update on the printer still needs testing.
 
 In the installed build, **Settings → Access and storage → Reformat
 microSD** opens a red warning: formatting erases the whole card, including
@@ -231,11 +271,11 @@ print files, print history, the material catalog, logs and any other files
 you keep on it. Nothing is erased until you tap **Erase and format**.
 Formatting is refused during a print, a pause, an error or a pending
 Stop, and while an upload is using the card. No print or upload can start
-until it ends. No Deneb build can format a card yet, so the screen says
-that formatting is not available in this build. Once a build can format
-a card, the card is ready for print files and logs afterwards without a
-restart. This screen has
-computer tests only.
+until it ends. The standard images report that formatting is unavailable.
+An experimental build with the formatter prepares separate log and print
+volumes without a restart. Reformatting is not a secure erase. If the
+operation fails, check the card before starting a new format. Do not
+remove a card during formatting. Tests used a virtual card only.
 
 ## Notices after a restart or update
 
@@ -269,17 +309,33 @@ If you dismiss either notice through the API, the touchscreen closes it
 when it sees the change. Both notices have computer tests only. They have
 not been checked on the printer.
 
+## LAN requests on the installed build
+
+On **Status** (titled **Home**), tap **LAN request** within 15 seconds
+of a control attempt. After the badge disappears, open **Maintenance →
+Diagnostics** and scroll down to **LAN requests**. Both paths show up
+to five recent attempts, newest first. The RAM preview has no history page.
+
+**Denied** means an access check failed. **Routed** means the request
+reached a handler. It can still be refused. Check Status before assuming
+the printer acted. The list identifies neither the sender nor the result.
+See [what the printer records](/docs/network-security/#knowing-when-someone-used-it).
+
 ## Screen catalog
+
+These 320×240 examples come from the LVGL interface running on a computer
+with sample data. The counts cover gallery entries. Available screens and
+controls vary by build.
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (24)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (25)</button>
     <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (6)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (8)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (9)</button>
     <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (10)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 24 of 24</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 25 of 25</span>
 </div>
 
 <div class="deneb-catalog">
@@ -298,9 +354,9 @@ not been checked on the printer.
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
-  <a class="deneb-zoom" href="/images/screens/status.png" data-title="Status" data-caption="Live print overview: state, nozzle and bed readings, progress, remaining time, active file, position, Pause/Resume, and Stop.">
+  <a class="deneb-zoom" href="/images/screens/status.png" data-title="Status" data-caption="On the installed build, tap the LAN request badge within 15 seconds to see recent attempts.">
     <div class="deneb-bezel">
-      <img src="/images/screens/status.png" width="320" height="240" alt="Status screen">
+      <img src="/images/screens/status.png" width="320" height="240" alt="Status screen with a yellow LAN request badge">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -308,7 +364,7 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Status</h3>
-    <p>Live print overview: state, nozzle and bed readings, progress, remaining time, active file, position, Pause/Resume, and Stop.</p>
+    <p>Check temperatures, file and progress, pause or resume, or stop a print. On the installed build, tap <strong>LAN request</strong> within 15 seconds to see recent attempts.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
@@ -466,9 +522,9 @@ not been checked on the printer.
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings. The RAM preview cannot save it.">
+  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="Scroll down to LAN requests on the installed build. The USB summary excludes request history, logs and settings.">
     <div class="deneb-bezel">
-      <img src="/images/screens/diagnostics.png" width="320" height="240" alt="Diagnostics screen">
+      <img src="/images/screens/diagnostics.png" width="320" height="240" alt="Diagnostics scrolled down to the LAN requests button below Save summary to USB">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -476,7 +532,21 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Diagnostics</h3>
-    <p>Save a short JSON summary to USB. It includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes logs and settings. The RAM preview cannot save it.</p>
+    <p>On the installed build, scroll down to <strong>LAN requests</strong>. The USB summary includes connection state and, when connected, print and fault flags, Air Manager presence, temperatures and command counts. It excludes history, logs and settings. The RAM preview cannot save it.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/lan-history.png" data-title="LAN requests" data-caption="Sample attempts on the installed build, newest first. Routed means sent for processing. Check Status to see what happened.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/lan-history.png" width="320" height="240" alt="Five sample LAN requests showing age, API group, method and Routed or Denied">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>LAN requests</h3>
+    <p>View the five latest attempts from Status or Diagnostics on the installed build. <strong>Routed</strong> does not confirm that the printer acted.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -522,7 +592,7 @@ not been checked on the printer.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/network.png" data-title="Network" data-caption="Hostname, Wi-Fi, and Ethernet status. Toggle Wi-Fi, import settings from a USB stick, or reset Ethernet to DHCP. There is no stock captive portal. At the bottom, the SHA-256 fingerprint of the Web UI certificate, to compare with your browser on the first visit.">
+  <a class="deneb-zoom" href="/images/screens/network.png" data-title="Network" data-caption="Hostname, Wi-Fi, and Ethernet status. Switch Wi-Fi off to keep the network, or confirm Forget Wi-Fi to remove it. Import settings from USB or reset Ethernet to DHCP. There is no stock captive portal. At the bottom, the SHA-256 fingerprint of the Web UI certificate, to compare with your browser on the first visit.">
     <div class="deneb-bezel">
       <img src="/images/screens/network.png" width="320" height="240" alt="Network screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -532,11 +602,11 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Network</h3>
-    <p>Hostname, Wi-Fi, and Ethernet status. Toggle Wi-Fi, import settings from a USB stick, or reset Ethernet to DHCP. There is no stock captive portal. At the bottom, the SHA-256 fingerprint of the Web UI certificate, to compare with your browser on the first visit.</p>
+    <p>Hostname, Wi-Fi, and Ethernet status. Switch Wi-Fi off to keep the network, or confirm Forget Wi-Fi to remove it. Import settings from USB or reset Ethernet to DHCP. There is no stock captive portal. At the bottom, the SHA-256 fingerprint of the Web UI certificate, to compare with your browser on the first visit.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/digital-factory.png" data-title="Digital Factory" data-caption="Tap Connect to request a PIN. To end cloud pairing, tap Disconnect, then choose Disconnect above Cancel. If the status changes, tap Cancel and check the new status.">
+  <a class="deneb-zoom" href="/images/screens/digital-factory.png" data-title="Digital Factory" data-caption="Tap Connect and enter the PIN in Digital Factory. Retry connection requests another connection without first removing the saved pairing.">
     <div class="deneb-bezel">
       <img src="/images/screens/digital-factory.png" width="320" height="240" alt="Digital Factory screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -546,7 +616,8 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Digital Factory</h3>
-    <p>Tap Connect to request a PIN. To end cloud pairing, tap Disconnect, then choose Disconnect above Cancel. If the status changes, tap Cancel and check the new status.</p>
+    <p>Sign in to Digital Factory, tap Connect on the printer and enter the PIN in your account. Wait for Connected. If the code expires or you see Request unconfirmed, check the network and the latest status. Retry connection requests another connection without first removing the saved pairing.</p>
+    <p>To end cloud pairing, tap Disconnect, then choose Disconnect above Cancel. If the status changes, tap Cancel and check the new status.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -564,7 +635,7 @@ not been checked on the printer.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/factory-reset.png" data-title="Factory Reset" data-caption="Tap Reset, then tap again to clear local settings and reboot.">
+  <a class="deneb-zoom" href="/images/screens/factory-reset.png" data-title="Factory Reset" data-caption="This is an earlier screen. Factory reset is disabled in all current Deneb images.">
     <div class="deneb-bezel">
       <img src="/images/screens/factory-reset.png" width="320" height="240" alt="Factory Reset screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -574,7 +645,8 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Factory Reset</h3>
-    <p>Tap Reset, then tap again to clear local settings and reboot.</p>
+    <p>Factory reset is disabled in all current Deneb images. This screenshot shows an earlier screen.</p>
+    <p>If a test build reports <strong>Reset incomplete</strong> or <strong>Maintenance incomplete</strong>, stop and request service. Prints and uploads stay blocked even if the touchscreen restarts. Restarting the printer clears the block but cannot undo a partial reset.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -588,12 +660,12 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>About Deneb</h3>
-    <p>Open Settings → About Deneb to see the full Deneb version, OpenWrt release and running Linux version. Long build names move to a second line so you can read the whole version at once. Swipe up for the printer ID and certifications.</p>
+    <p>Open Settings → About Deneb to see the full Deneb version, OpenWrt release and running Linux version. Long build names move to a second line so you can read the whole version at once. Swipe up for the printer ID and certifications. If the printer has a valid UUID, scan the QR code to copy that ID. A fallback network address appears as text only.</p>
     <p>Test builds show <code>0.0.0-test+</code> followed by the commit and never count as newer than a release. A release will show a number such as 1.2.3. The interactive preview says Deneb RAM. The older overlay shown here lists its stock base.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/error.png" data-title="Error" data-caption="Blocking recovery prompt with an ER code, description, recommended action, and OK to dismiss.">
+  <a class="deneb-zoom" href="/images/screens/error.png" data-title="Error" data-caption="Status shows the current fault, a suggested check and the controller message. A recognized report also shows its UltiMaker ER code.">
     <div class="deneb-bezel">
       <img src="/images/screens/error.png" width="320" height="240" alt="Error screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -603,7 +675,8 @@ not been checked on the printer.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Error</h3>
-    <p>Blocking recovery prompt with an ER code, description, recommended action, and OK to dismiss.</p>
+    <p>Tap the fault on Status. Read the suggested check and scroll for the complete report. Recognized controller messages include the UltiMaker ER code. This example shows ER203 for an invalid bed temperature.</p>
+    <p>The page updates if the report changes. Status lost means the printer state is unknown. Even if no fault is reported, check the printer and job before use. OK closes the page without clearing a fault or resuming a print.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -622,7 +695,7 @@ not been checked on the printer.
 </article>
 </div>
 
-<p class="deneb-empty-state" data-screen-empty hidden>No screens match that filter. Try clearing the search box or switching to All (24).</p>
+<p class="deneb-empty-state" data-screen-empty hidden>No examples match that filter. Try clearing the search box or switching to All.</p>
 
 ## Compared with stock
 
@@ -632,6 +705,21 @@ for network setup instead of a captive portal. The Update Firmware screen
 shown here comes from the retired two-file install and lists its `.deneb`
 packages only. It changes for the Deneb image; see
 [Installing Deneb](/docs/quick-start/).
+
+## Checking a slow touchscreen
+
+On a development image with console access, run `logread -e deneb-ui`.
+The system log reports a page change, redraw, status poll or printer
+command that takes 250 ms or longer. Each type can appear once per
+minute. A slow command warning describes a delay. Check the printer's
+status before repeating an action.
+
+The touchscreen also samples its resident memory (RSS) once a minute.
+It reports growth of at least 1 MiB since the first sample or the last
+report. Loading a print preview can increase memory use. A single
+warning does not establish a leak.
+These warnings contain only the activity and measurements. They stay
+out of the USB summary and never restart the interface or stop a print.
 
 ## Network from the panel
 

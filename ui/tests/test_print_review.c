@@ -34,6 +34,7 @@ bool usb_media_print_current(const usb_print_mount_t *receipt, int fd)
     return !atomic_load(&removed) && receipt->disk == 123 && receipt->mount == 456 && fd >= 0;
 }
 void usb_media_unpublish(void) {}
+unsigned long long usb_media_id(int fd) { (void)fd; abort(); } /* Never use a private mount here. */
 
 /* Substitute only the approved card and its receipt. Listing and review
  * use real descriptors, including when a receipt or file is replaced. */
@@ -66,6 +67,8 @@ const printer_state_t *backend_get_state(void) { return &observed; }
 int backend_has_active_print_context(void) { return 0; }
 int backend_print_start_allowed(void) { return observed.connected && !observed.plate_id; }
 int backend_is_stop_print_inflight(void) { return 0; }
+void backend_poll(void) { forbidden++; }
+int backend_has_stoppable_print_context(void) { return 0; }
 int backend_pause_print(void) { forbidden++; return -1; }
 int backend_resume_print(void) { forbidden++; return -1; }
 int backend_stop_print(void) { forbidden++; return -1; }
@@ -670,7 +673,7 @@ static void finish_copy(const char *message)
     }
     assert(!copying && (!message || shown(locale_get(message))));
     if (message && !imported) {
-        assert(shown(locale_get("print.start")) == shown("Parts/gear.gcode"));
+        assert(shown(locale_get("print.start")) == shown("Parts/Macro Lens Cap.gcode"));
         click(LV_SYMBOL_LEFT);
     }
 }
@@ -791,10 +794,10 @@ static void check_import(void)
 static void check_plain_copy(void)
 {
     unsigned before = sent_jobs;
-    const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/gear.gcode";
+    const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/Macro Lens Cap.gcode";
     assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700));
     write_text("receipt", "approved");
-    FILE *file = fopen("usb/Parts/gear.gcode", "w");
+    FILE *file = fopen("usb/Parts/Macro Lens Cap.gcode", "w");
     assert(file && fputs("G1 X1\n", file) >= 0);
     for (int i = 0; i < 24000; ++i)
         assert(fputs("G1 X2\n", file) >= 0);
@@ -803,7 +806,7 @@ static void check_plain_copy(void)
     wait_for_files();
     click("Parts");
     wait_for_files();
-    click("gear.gcode");
+    click("Macro Lens Cap.gcode");
     begin_copy(false);
     finish_copy("print.space");
     free_blocks = 320;
@@ -830,9 +833,9 @@ static void check_plain_copy(void)
     assert(!unlink(path));
     begin_copy(false);
     finish_copy("print.start");
-    assert(sent_jobs == before && shown("deneb-uploads/gear.gcode"));
+    assert(sent_jobs == before && shown("deneb-uploads/Macro Lens Cap.gcode"));
     assert(!shown(locale_get("print.import")));
-    assert(!unlink("usb/Parts/gear.gcode") && !rmdir("usb/Parts"));
+    assert(!unlink("usb/Parts/Macro Lens Cap.gcode") && !rmdir("usb/Parts"));
     atomic_store(&removed, true);
     file = fopen(path, "r");
     char line[16];

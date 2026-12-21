@@ -5,7 +5,13 @@
 #include <stddef.h>
 
 /* Allow for JSON escaping in the filename, firmware and fault diagnostics. */
-enum { DENEB_PRINTER_ROOT_CAP = 3072 };
+enum { DENEB_PRINTER_ROOT_CAP = 3072, DENEB_PRINTER_MATERIAL_CAP = 128 };
+
+/* Configured values, independent of controller telemetry and job history. */
+typedef struct {
+    const char *nozzle_id;
+    const char *material_guid;
+} deneb_printer_profile_t;
 
 typedef struct {
     float nozzle_temp_cur;
@@ -14,6 +20,7 @@ typedef struct {
     float bed_temp_set;
     int nozzle_temp_missing;
     int bed_temp_missing;
+    int frame_light_pct;
     float pos_x;
     float pos_y;
     float pos_z;
@@ -29,6 +36,7 @@ typedef struct {
     int plate_waiting;
     int topcap_present;
     float topcap_temp_cur;
+    deneb_printer_profile_t profile;
     const char *firmware;
     const char *machine_type;
     int pcb_id;
@@ -41,6 +49,7 @@ typedef struct {
     const char *error_key;
     const char *error_category;
     const char *error_detail;
+    const char *job_warning;
     const char *flow_last_response;
     int flow_inflight;
     int flow_sent;
@@ -49,6 +58,11 @@ typedef struct {
     int flow_reject;
     int job_line_number;
 } deneb_printer_status_response_t;
+
+/* Add the optional advisory to a complete JSON object only if it fits.
+ * Return the length without the terminator, as for the original object. */
+size_t deneb_printer_status_response_add_warning(char *out, size_t cap, size_t len,
+                                                const char *warning);
 
 /* The controller's M115 reply is the only source of its firmware build,
  * machine type and board ID. Empty fields mean "not reported"; never
@@ -112,11 +126,12 @@ int deneb_printer_status_response_format_um_hotend(
     char *out,
     size_t out_sz);
 int deneb_printer_status_response_format_um_feeder(char *out, size_t out_sz);
-int deneb_printer_status_response_format_um_material(char *out,
+int deneb_printer_status_response_format_um_material(const char *guid,
+                                                     char *out,
                                                      size_t out_sz);
-int deneb_printer_status_response_format_um_led(char *out, size_t out_sz);
-int deneb_printer_status_response_format_um_led_brightness(char *out,
-                                                           size_t out_sz);
+int deneb_printer_status_response_format_um_led(int level, char *out, size_t out_sz);
+int deneb_printer_status_response_format_um_led_brightness(int level, char *out,
+                                                          size_t out_sz);
 int deneb_printer_status_response_format_um_led_hue(char *out,
                                                     size_t out_sz);
 int deneb_printer_status_response_format_um_led_saturation(char *out,

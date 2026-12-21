@@ -42,6 +42,16 @@ typedef struct {
     unsigned char *pixels;
 } print_import_t;
 
+/* Also the exit codes of the installed Web Jobs child. */
+typedef enum {
+    PRINT_SAVE_OK, PRINT_SAVE_FAILED, PRINT_SAVE_NO_USB, PRINT_SAVE_BUSY,
+    PRINT_SAVE_CHANGED, PRINT_SAVE_EXISTS, PRINT_SAVE_NO_SPACE
+} print_save_result_t;
+
+bool print_import_plan(const char *leaf, deneb_print_job_upload_storage_plan_t *plan);
+/* The caller owns the source descriptor and ready card lease. Pass the
+ * import child's private root or -1 for the touchscreen's published USB. */
+print_save_result_t print_import_save(print_import_t *job, int private_root);
 void *print_import_worker(void *request);
 void print_import_cancel(print_import_t *job);
 #endif

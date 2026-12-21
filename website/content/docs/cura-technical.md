@@ -111,6 +111,14 @@ profile directly.
 
 ### Cluster API v1 (polled by Cura 5.13)
 
+The printer snapshot includes the current recognized controller fault
+(ER201–ER211) for Cura and Digital Factory. The code, short description
+and severity identify the stop without sending the controller log. The
+timestamp counts seconds since boot when Deneb first observed the fault.
+The ID stays the same while that fault remains active. A lost connection
+also clears the report, so an empty list alone does not mean the printer
+is ready.
+
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/materials` | List built-in and available saved profiles. A write-protected microSD card shows only built-ins. |
@@ -129,15 +137,34 @@ profile directly.
 | --- | --- | --- |
 | <span class="deneb-method deneb-method-get">GET</span> | `/api/v1/deneb/version` | Real Deneb firmware build version |
 | <span class="deneb-method deneb-method-get">GET</span> | `/api/v1/print_job` | Current print job metadata |
+| <span class="deneb-method deneb-method-post">POST</span> | `/api/v1/printer/validate_header` | Check G-code header fields, build volume and loaded profile |
 | <span class="deneb-method deneb-method-post">POST</span> | `/api/v1/print_job` | Upload and start a local job |
 | <span class="deneb-method deneb-method-put">PUT</span> | `/api/v1/print_job/state` | Pause, resume, or abort via Web UI |
 | <span class="deneb-method deneb-method-get">GET</span> | `/api/v1/materials` | Installed/catalog material metadata |
+
+On the full developer image, `GET /api/v1/printer` and
+`GET /api/v1/printer/heads/0/extruders/0/active_material` report the
+material selected on the printer. The default is Generic PLA. Both
+`GUID` and `guid` are empty if the identifier is unknown. Check the
+spool yourself. Deneb cannot measure how much filament is left
+(`length_remaining` is `-1`).
 
 <div class="deneb-callout deneb-callout-warn">
   <p class="deneb-callout-title">Authentication boundary</p>
   <p>Stock Cura sends print jobs and job controls without Deneb credentials. The Deneb Web UI and UM API v1 write endpoints follow the printer's access settings.</p>
   <p>Stock Cura can save material profiles over HTTP without signing in. Anyone who can reach the printer can add or update profiles, even with a Web UI password. Use a trusted local network. Uploads cannot approve a card. The RAM preview stays read-only.</p>
 </div>
+
+For a header check, send one `file` field as `application/x-www-form-urlencoded`
+over HTTPS with the usual `X-Deneb-Request: 1` header. Send only the plain
+UTF-8 G-code header, up to 100 lines and 4095 bytes for the encoded form.
+Include the Griffin 0.1 or UltiGCode flavor and all six print bounds.
+Multipart uploads, compressed files and UFP archives are unsupported here.
+
+An empty JSON array means the declared header passed. Check each returned
+`ERROR` before printing and compare any `WARNING` with the loaded material
+and nozzle. This check does not inspect toolpath moves, queue a job or start
+the printer.
 
 Uploads require an approved writable card. A missing, changed or
 write-protected card returns HTTP 503 on upload.

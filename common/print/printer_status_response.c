@@ -15,6 +15,7 @@ void deneb_printer_status_response_init(
     if (!status)
         return;
     memset(status, 0, sizeof(*status));
+    status->frame_light_pct = -1;
 }
 
 static const char *bool_text(int value)
@@ -66,14 +67,11 @@ static void resolve_filename(const deneb_printer_status_response_t *status,
         snprintf(out, out_sz, "%s", pending_name);
 }
 
-static void format_nozzle_id(char *out, size_t out_sz)
+static void format_nozzle_id(const deneb_printer_status_response_t *status,
+                             char *out, size_t out_sz)
 {
-    char raw[32];
-
-    if (!out || out_sz == 0)
-        return;
-    deneb_print_profile_read_loaded_nozzle_id(raw, sizeof(raw));
-    deneb_json_escape_string(raw, out, out_sz);
+    deneb_json_escape_string(status->profile.nozzle_id ? status->profile.nozzle_id :
+                             DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_ID, out, out_sz);
 }
 
 int deneb_printer_status_response_format_status(
@@ -182,7 +180,8 @@ int deneb_printer_status_response_format_um_feeder(char *out, size_t out_sz)
     return n;
 }
 
-int deneb_printer_status_response_format_um_material(char *out,
+int deneb_printer_status_response_format_um_material(const char *guid,
+                                                     char *out,
                                                      size_t out_sz)
 {
     int n;
@@ -190,36 +189,39 @@ int deneb_printer_status_response_format_um_material(char *out,
     if (!out || out_sz == 0)
         return -1;
 
+    if (!deneb_print_is_cluster_guid(guid))
+        guid = "";
     n = snprintf(out, out_sz,
-                 "{\"GUID\":\"\",\"guid\":\"\",\"length_remaining\":-1}");
+                 "{\"GUID\":\"%s\",\"guid\":\"%s\",\"length_remaining\":-1}",
+                 guid, guid);
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
     return n;
 }
 
-int deneb_printer_status_response_format_um_led(char *out, size_t out_sz)
+int deneb_printer_status_response_format_um_led(int level, char *out, size_t out_sz)
 {
     int n;
 
-    if (!out || out_sz == 0)
+    if (!out || out_sz == 0 || level < 0 || level > 100)
         return -1;
 
     n = snprintf(out, out_sz,
-                 "{\"hue\":0.0,\"saturation\":0.0,\"brightness\":100.0}");
+                 "{\"hue\":0.0,\"saturation\":0.0,\"brightness\":%d.0}", level);
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
     return n;
 }
 
-int deneb_printer_status_response_format_um_led_brightness(char *out,
-                                                           size_t out_sz)
+int deneb_printer_status_response_format_um_led_brightness(int level, char *out,
+                                                          size_t out_sz)
 {
     int n;
 
-    if (!out || out_sz == 0)
+    if (!out || out_sz == 0 || level < 0 || level > 100)
         return -1;
 
-    n = snprintf(out, out_sz, "100");
+    n = snprintf(out, out_sz, "%d", level);
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
     return n;
@@ -292,7 +294,7 @@ int deneb_printer_status_response_format_um_hotend(
     if (!status || !out || out_sz == 0)
         return -1;
 
-    format_nozzle_id(id, sizeof(id));
+    format_nozzle_id(status, id, sizeof(id));
     if (include_offset) {
         n = snprintf(out, out_sz,
                      "{\"id\":\"%s\",\"serial\":\"\","
@@ -317,6 +319,7 @@ int deneb_printer_status_response_format_um_extruder(
     size_t out_sz)
 {
     char hotend[256];
+    char material[DENEB_PRINTER_MATERIAL_CAP];
     int n;
 
     if (!status || !out || out_sz == 0)
@@ -324,14 +327,16 @@ int deneb_printer_status_response_format_um_extruder(
     if (deneb_printer_status_response_format_um_hotend(
             status, 0, hotend, sizeof(hotend)) < 0)
         return -1;
+    if (deneb_printer_status_response_format_um_material(
+            status->profile.material_guid, material, sizeof(material)) < 0)
+        return -1;
 
     n = snprintf(out, out_sz,
-                 "{\"active_material\":{\"GUID\":\"\",\"guid\":\"\","
-                 "\"length_remaining\":-1.0},"
+                 "{\"active_material\":%s,"
                  "\"feeder\":{\"acceleration\":3000.0,\"jerk\":5.0,"
                  "\"max_speed\":45.0},"
                  "\"hotend\":%s}",
-                 hotend);
+                 material, hotend);
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
     return n;
@@ -399,6 +404,24 @@ int deneb_printer_status_response_format_um_heads(
     return n;
 }
 
+size_t deneb_printer_status_response_add_warning(char *out, size_t cap, size_t len,
+                                                const char *warning)
+{
+    char escaped[256];
+    if (!warning || !*warning || strlen(warning) >= sizeof(escaped) / 2 ||
+        !out || !len || len >= cap || out[len - 1] != '}')
+        return len;
+    deneb_json_escape_string(warning, escaped, sizeof(escaped));
+    if (cap - len < sizeof(",\"job_warning\":\"\"") + strlen(escaped))
+        return len;
+    int added = snprintf(out + len - 1, cap - len + 1, ",\"job_warning\":\"%s\"}", escaped);
+    if (added < 1 || (size_t)added >= cap - len + 1) {
+        memcpy(out + len - 1, "}", 2);
+        return len;
+    }
+    return len + (size_t)added - 1;
+}
+
 int deneb_printer_status_response_format_um_root(
     const deneb_printer_status_response_t *status,
     char *out,
@@ -406,6 +429,7 @@ int deneb_printer_status_response_format_um_root(
 {
     char filename_raw[128];
     char nozzle_id_buf[64];
+    char material[DENEB_PRINTER_MATERIAL_CAP];
     char filename[256];
     char status_label[64];
     char firmware[128];
@@ -420,7 +444,10 @@ int deneb_printer_status_response_format_um_root(
         return -1;
 
     resolve_filename(status, filename_raw, sizeof(filename_raw));
-    format_nozzle_id(nozzle_id_buf, sizeof(nozzle_id_buf));
+    format_nozzle_id(status, nozzle_id_buf, sizeof(nozzle_id_buf));
+    if (deneb_printer_status_response_format_um_material(
+            status->profile.material_guid, material, sizeof(material)) < 0)
+        return -1;
     deneb_json_escape_string(filename_raw, filename, sizeof(filename));
     deneb_json_escape_string(status->status_label ? status->status_label : "",
                              status_label, sizeof(status_label));
@@ -449,8 +476,7 @@ int deneb_printer_status_response_format_um_root(
         "\"pcb_id\":%d,\"pcb_id_valid\":%s,"
         "\"controller_identity\":\"%s\","
         "\"heads\":[{\"acceleration\":3000,"
-        "\"extruders\":[{\"active_material\":{\"GUID\":\"\",\"guid\":\"\","
-        "\"length_remaining\":-1.0},"
+        "\"extruders\":[{\"active_material\":%s,"
         "\"feeder\":{\"acceleration\":3000.0,\"jerk\":5.0,"
         "\"max_speed\":45.0},"
         "\"hotend\":{\"id\":\"%s\",\"serial\":\"\","
@@ -463,6 +489,7 @@ int deneb_printer_status_response_format_um_root(
         "\"fan\":0,"
         "\"jerk\":{\"x\":20.0,\"y\":20.0,\"z\":1.0},"
         "\"max_speed\":{\"x\":300.0,\"y\":300.0,\"z\":40.0}}],"
+        "\"frame_light_pct\":%d,"
         "\"status\":\"%s\",\"connected\":%s,\"is_printing\":%s,"
         "\"is_paused\":%s,\"has_error\":%s,\"progress\":%.1f,%s%s"
         "\"native_active\":%s,\"native_stop_allowed\":%s,"
@@ -481,9 +508,9 @@ int deneb_printer_status_response_format_um_root(
         bool_text(status->pcb_id_valid),
         deneb_printer_status_response_identity_state(
             status->firmware, status->machine_type, status->pcb_id_valid),
-        nozzle_id_buf,
+        material, nozzle_id_buf,
         status->nozzle_temp_cur, status->nozzle_temp_set, status->pos_x,
-        status->pos_y, status->pos_z, status_label,
+        status->pos_y, status->pos_z, status->frame_light_pct, status_label,
         bool_text(status->connected), bool_text(status->is_printing),
         bool_text(status->is_paused), bool_text(status->has_error),
         status->progress,
@@ -500,5 +527,6 @@ int deneb_printer_status_response_format_um_root(
         status->job_line_number);
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
-    return n;
+    return (int)deneb_printer_status_response_add_warning(out, out_sz, (size_t)n,
+                                                         status->job_warning);
 }

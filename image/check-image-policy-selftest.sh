@@ -107,6 +107,17 @@ grep -q 'installed build could run .*GITHUB_STEP_SUMMARY' "$tmp/log"
 echo 'PASS: scheduled layout skips development summaries, inventory, uploads and cache saves'
 
 # Invalid combinations must fail before any build, even with an empty cache.
+for profile in '' --interactive-ram --ethernet-ram --install-candidate --avr-probe --avr-program --installed-rootfs --installed-layout; do
+    if bash "$script_dir/build.sh" ${profile:+"$profile"} --release-check --jobs 0 >"$tmp/log" 2>&1; then
+        echo "FAIL: reached the build with --jobs 0" >&2
+        exit 1
+    fi
+    if [[ $profile == --installed-* ]]; then
+        grep -Fq -- '--jobs must be a positive integer' "$tmp/log"
+    else
+        grep -Fq -- '--release-check requires --installed-rootfs or --installed-layout' "$tmp/log"
+    fi
+done
 for profile in --installed-rootfs --installed-layout --interactive-ram --ethernet-ram --install-candidate; do
     for mode in --incremental --build-cache --stock-ram-verifier; do
         args=("$mode")
@@ -170,8 +181,7 @@ for profile in OFF ON; do
     for app in ui web dfsvc; do
         metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
             recipe="$script_dir/packages/deneb-$app/Makefile" component="$app")
-        # No image builds the release check until the owner decides its source.
-        [[ $metadata != *DENEB_RELEASE_CHECK* && $metadata != *+curl* ]]
+        [[ $metadata == *-DDENEB_RELEASE_CHECK=OFF* && $metadata != *+curl* ]]
         if [[ $app == dfsvc ]]; then
             [[ $metadata == *+ca-bundle* && $metadata != *DENEB_IMAGE_ADMIN* ]]
             continue
@@ -188,7 +198,7 @@ for profile in OFF ON; do
     done
     sed -i 's/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$pkg/interactive.mk"
 done
-# Only full administration needs the interactive UI and libuci in the API.
+# Only full administration needs libuci in the interactive UI and API.
 cp "$script_dir/packages/interactive.mk" "$pkg/"
 sed -i 's/^DENEB_INSTALLED:=OFF$/DENEB_INSTALLED:=ON/' "$pkg/interactive.mk"
 metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
@@ -201,17 +211,32 @@ metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include"
 for app in ui web dfsvc; do
     metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
         recipe="$script_dir/packages/deneb-$app/Makefile" component="$app")
-    [[ $metadata != *DENEB_RELEASE_CHECK* ]]
+    [[ $metadata == *-DDENEB_RELEASE_CHECK=OFF* ]]
     [[ $app != dfsvc ]] || continue
     [[ $metadata == *-DDENEB_IMAGE_ADMIN=ON* && $metadata == *-DDENEB_RAM_PREVIEW=OFF* ]]
+    [[ $metadata == *+libuci* ]]
     if [[ $app == ui ]]; then
         [[ $metadata == *-DDENEB_STATUS_ONLY=OFF* ]]
-    else
-        [[ $metadata == *+libuci* ]]
     fi
 done
 echo 'PASS: interactive clients select the existing connector with its trust store'
-echo 'PASS: no image package sets the release check switch'
+# Even a staged opt-in must have installed administration. Command-line
+# Make variables cannot change the selected release option.
+sed -i 's/^override DENEB_STABLE_CHECK:=OFF$/override DENEB_STABLE_CHECK:=ON/' "$pkg/interactive.mk"
+for mode in installed ram; do
+    expected=ON
+    if [[ $mode == ram ]]; then
+        sed -i 's/^DENEB_INSTALLED:=ON$/DENEB_INSTALLED:=OFF/;s/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$pkg/interactive.mk"
+        expected=OFF
+    fi
+    for app in ui web dfsvc; do
+        metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
+            DENEB_STABLE_CHECK=other DENEB_RELEASE_OPTION=other \
+            recipe="$script_dir/packages/deneb-$app/Makefile" component="$app")
+        [[ $metadata == *"-DDENEB_RELEASE_CHECK=$expected"* ]]
+    done
+done
+echo 'PASS: only opted-in installed packages enable the manual release check'
 
 # Build small host ELF fixtures mimicking wpa_supplicant builds.
 cat > "$tmp/wpa_clean.c" <<'EOF'
@@ -547,7 +572,7 @@ sed -i 's/^START=98$/START=91/' "$installed/etc/init.d/deneb-web"
 expect_fail "Web before print service" "out-of-order installed service: deneb-web" "$installed" "$imf"
 sed -i 's/^START=91$/START=98/' "$installed/etc/init.d/deneb-web"
 mv "$installed/etc/rc.d/S91deneb-web" "$installed/etc/rc.d/S98deneb-web"
-for state in setup-v1.complete card.cid web-auth.conf booted-version update-notice motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
+for state in setup-v1.complete card.cid web-auth.conf touch-sound booted-version update-notice motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
     touch "$installed/etc/deneb/$state"
     expect_fail "inherited $state" "preinstalled owner state: $state" "$installed" "$imf"
     rm "$installed/etc/deneb/$state"
@@ -577,18 +602,50 @@ mv "$installed/www/deneb/assets" "$tmp/diagnostics.assets"
 expect_fail "installed Web UI without assets" "missing installed diagnostics export" "$installed" "$imf"
 mv "$tmp/diagnostics.assets" "$installed/www/deneb/assets"
 expect_pass "installed diagnostics export restored" "$installed" "$imf"
-# Each part of the release check fails the image on its own.
-for part in 'usr/bin/deneb-ui|--check-release' 'usr/bin/deneb-api|--check-release' \
-            'usr/bin/deneb-api|/api/v1/deneb/admin/release' 'usr/bin/deneb-dfsvc|--check-release' \
-            'usr/bin/deneb-dfsvc|/firmware/stable.txt' \
-            "www/deneb/assets/0123abcd.js|'/deneb/admin/release'" \
-            'www/deneb/assets/0123abcd.js|<section class="card" id="release-card" hidden>'; do
+# Each part of the release check fails the default image on its own.
+release_parts=(
+    'usr/bin/deneb-ui|--check-release' 'usr/bin/deneb-api|--check-release'
+    'usr/bin/deneb-api|/api/v1/deneb/admin/release' 'usr/bin/deneb-dfsvc|--check-release'
+    'usr/bin/deneb-dfsvc|GET /firmware/stable.txt HTTP/1.0'
+    "www/deneb/assets/0123abcd.js|'/deneb/admin/release'"
+    'www/deneb/assets/0123abcd.js|<section class="card" id="release-card" hidden>'
+)
+for part in "${release_parts[@]}"; do
     file="$installed/${part%%|*}"
     cp "$file" "$tmp/release.saved"
     printf '%s\n' "${part#*|}" >> "$file"
     expect_fail "${part%%|*} with ${part#*|}" "release check in an image" "$installed" "$imf"
     cp "$tmp/release.saved" "$file"
 done
+# The explicit installed profile must have all parts together.
+enabled="$tmp/enabled"
+cp -a "$installed" "$enabled"
+mkdir -p "$enabled/etc/ssl/certs"
+release_parts+=(
+    'usr/bin/deneb-dfsvc|Host: deneb3d.dev'
+    'usr/bin/deneb-dfsvc|/etc/ssl/certs/ca-certificates.crt'
+    'etc/ssl/certs/ca-certificates.crt|fixture CA bundle'
+    'www/deneb/index.html|<script src="assets/0123abcd.js"></script>'
+)
+for part in "${release_parts[@]}"; do
+    printf '%s\n' "${part#*|}" >> "$enabled/${part%%|*}"
+done
+profile_args=(--interactive-ram --release-check)
+expect_fail "RAM release check" "usage:" "$preview" "$tmp/interactive.manifest"
+profile_args=(--installed-rootfs --release-check)
+expect_pass "complete installed manual check" "$enabled" "$imf"
+for part in "${release_parts[@]}"; do
+    file="$enabled/${part%%|*}"
+    cp "$file" "$tmp/release.saved"
+    # The connector is an ELF fixture. Remove only the selected line.
+    grep -avF -- "${part#*|}" "$tmp/release.saved" > "$file" || [[ $? == 1 ]]
+    if [[ ${part%%|*} == usr/bin/deneb-dfsvc && ${part#*|} != --check-release ]]; then
+        grep -aFq -- --check-release "$file"
+    fi
+    expect_fail "opt-in missing ${part#*|} in ${part%%|*}" "missing release check" "$enabled" "$imf"
+    cp "$tmp/release.saved" "$file"
+done
+profile_args=(--installed-rootfs)
 # app.js still looks for the card and reads the config flag; that passes.
 asset="$installed/www/deneb/assets/0123abcd.js"
 cp "$asset" "$tmp/release.saved"
@@ -695,6 +752,20 @@ for define in -DDENEB_IMAGE_INSTALL -UDENEB_IMAGE_INSTALL; do
     fi
     cp "$tmp/program.saved" "$installed/usr/bin/deneb-ui"
 done
+# Recovery must never select the real executor by default or compile
+# into an image, even if a test override is also supplied.
+for profile in default DENEB_IMAGE_BOOT DENEB_RAM_PREVIEW; do
+    flags=(-DDENEB_IMAGE_INSTALL -DDENEB_IMAGE_INSTALL_RECOVERY)
+    if [[ $profile != default ]]; then
+        flags+=("-D$profile" '-DDENEB_SYSUPGRADE="./sysupgrade"')
+    fi
+    if cc -std=gnu11 -c "${flags[@]}" -o "$tmp/recovery.o" "$common/image_install.c" 2>"$tmp/recovery.log"; then
+        printf 'FAIL: install recovery compiled for %s\n' "$profile" >&2
+        exit 1
+    fi
+    grep -Fq 'Deneb release recovery requires the host install recorder' "$tmp/recovery.log"
+done
+printf 'PASS: install recovery excluded from the default executor and image profiles\n'
 macros=("$installed$macrodir"/*.gcode)
 echo changed >> "${macros[0]}"
 expect_fail "changed installed macro" "missing or changed print macro" "$installed" "$imf"

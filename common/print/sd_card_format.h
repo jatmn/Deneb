@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* Private to sd_card.c. Only a host fixture supplies an executor today, and
- * DENEB_SD_FORMAT_BACKEND names it. No image build defines it. No block
- * writer, mount command, or formatter is provided by this file. */
+/* Private to sd_card.c. The same confirmations and execution stages
+ * govern the host fixture and the opt-in Linux executor. */
 #ifndef DENEB_SD_CARD_FORMAT_H
 #define DENEB_SD_CARD_FORMAT_H
 
@@ -76,15 +75,7 @@ static bool same_card(const format_card_t *a, const format_card_t *b)
 
 static bool accept_layout(const format_card_t *card)
 {
-    int volume = open(SD_DATA, SD_READ | O_DIRECTORY);
-    if (volume < 0)
-        return false;
-    int logs = openat(volume, "deneb-logs", SD_READ | O_DIRECTORY);
-    bool valid = logs >= 0 && matches_layout(&card->info, &card->layout, volume, logs);
-    if (logs >= 0)
-        close(logs);
-    close(volume);
-    if (!valid || access(SD_SPOOL, F_OK))
+    if (!mounted_layout(&card->info, &card->layout) || access(SD_SPOOL, F_OK))
         return false;
     if (!card->saved[0] || !strcmp(card->saved, card->cid))
         return accept_first(card->cid) == DENEB_SD_READY;
@@ -116,6 +107,7 @@ static bool execute_locked(bool automatic, format_step_fn run, void *ctx)
     return ok && format_snapshot(&now) && same_card(&card, &now) && accept_layout(&now);
 }
 
+#ifdef DENEB_SD_FORMAT_FIXTURE
 /* Automatic setup requires a full zero scan on an unpartitioned card.
  * A replacement always needs confirmation, even when it looks blank. */
 static bool execute_layout(uint64_t token, bool automatic, format_step_fn run, void *ctx)
@@ -130,6 +122,7 @@ static bool execute_layout(uint64_t token, bool automatic, format_step_fn run, v
     close(lock);
     return ok;
 }
+#endif
 
 /* The caller's own descriptor holds the exclusive lock on this exact file.
  * A shared probe fails only while some descriptor holds it exclusively,

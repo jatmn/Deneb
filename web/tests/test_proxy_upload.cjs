@@ -844,8 +844,34 @@ async function testThumbnailUploads() {
         await withinDeadline('deneb-api preview socket did not start', () => fs.existsSync(apiSocket));
 
         const overBudget = upFilteredRgbaPng(1024, 1025, [0xff000080]);
-        const skipped = await halfClosedUpload(apiSocket, makeArchive([overBudget]), 'large-preview.ufp');
+        const archive = makeArchive([overBudget]);
+        const spool = path.join(root, 'spool');
+        const saved = path.join(spool, 'large-preview.gcode');
+        fs.mkdirSync(spool);
+        const original = fs.openSync(saved, 'wx+');
+        try {
+            // Keep the read position at zero and pin the original inode through rollback.
+            const previous = 'earlier job\n';
+            assert.equal(fs.writeSync(original, previous, 0), Buffer.byteLength(previous));
+            const before = fs.fstatSync(original, { bigint: true });
+            // Deny queue registration after UFP extraction and publication.
+            fs.mkdirSync(pendingJob + '.lock');
+            const rejected = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
+            assert.match(rejected, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+            assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
+            assert.equal(fs.readFileSync(original, 'utf8'), previous);
+            const restored = fs.lstatSync(saved, { bigint: true });
+            assert.equal(restored.dev, before.dev);
+            assert.equal(restored.ino, before.ino);
+        } finally {
+            fs.closeSync(original);
+        }
+        assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json.lock']);
+        assert.equal(fs.existsSync(path.join(root, 'accepted-commands')), false);
+        fs.rmdirSync(pendingJob + '.lock');
+        const skipped = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
         assert.match(skipped, /^HTTP\/1\.1 201 Created\r\n/);
+        assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
         assert.equal(fs.existsSync(thumbnailPath), false);
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         assert.equal(fs.readFileSync(path.join(root, 'spool/large-preview.gcode'), 'utf8'), gcode);
@@ -925,6 +951,16 @@ async function testMultipartFileRange() {
         const unreadable = await startSocketPost(apiSocket, UPLOAD_PATH, contentType,
             Buffer.concat([headers, gcode]), suffix).finish();
         assert.match(unreadable, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+        assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
+        assert.deepEqual(fs.readdirSync(temp), []);
+
+        // Six large but finite coordinates used to truncate the JSON reply.
+        const outside = Buffer.from(';PRINT.MIN.X:-1e38\n;PRINT.MIN.Y:-1e38\n;PRINT.MIN.Z:-1e38\n' +
+            ';PRINT.MAX.X:1e38\n;PRINT.MAX.Y:1e38\n;PRINT.MAX.Z:1e38\n');
+        const rejected = await startSocketPost(apiSocket, UPLOAD_PATH, contentType,
+            Buffer.concat([headers, outside]), suffix).finish();
+        assert.match(rejected, /^HTTP\/1\.1 422 /);
+        assert.match(JSON.parse(rejected.split('\r\n\r\n')[1]).message, /X min 0 mm, got -1e\+38 mm/);
         assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
         assert.deepEqual(fs.readdirSync(temp), []);
 

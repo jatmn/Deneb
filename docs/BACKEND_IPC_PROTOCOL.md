@@ -89,6 +89,7 @@ lines that exceed the parser's bounds before dispatch.
 - PAUSE<{}                               - Pause print
 - RESUME<{}                              - Resume print
 - CHECK_IDLE<{}                          - Check for idle before clearing a queued job
+- CHECK_COLD<{}                          - Confirm cold idle under maintenance exclusion
 - DISMISS_NOTICE<{}                      - Forget the interrupted-print notice
 - PLATE_CLEAR<{"id":"<plateId>"}         - Confirm removal at the printer
 
@@ -106,6 +107,17 @@ in place of the empty object. The service returns `"status":"stale"` if
 the active UUID differs. CHECK_IDLE is a read-only service query. It
 returns OK only in Idle or Complete with no fault or active work. A busy
 reply uses the same stale status. Neither refusal changes the job.
+
+`CHECK_COLD` is read-only. It requires a live controller, both targets and
+heater outputs off, and both sensors above 0 and below 50 °C in one
+fresh Connect temperature report with its numbered acknowledgement.
+Unread controller input, including a partial line, prevents clearance.
+A link error invalidates the sample and any outstanding temperature probe.
+The service refuses active, pending, manual, fault or undrained work. The caller
+holds the queue and exclusive maintenance locks. On installed builds
+maintenance blocks new commands that could start work. Stop and manual
+cancellation remain available. A restart owner can mark the maintenance
+lock in `/tmp` to keep work excluded until the next boot.
 
 `DISMISS_NOTICE` accepts only the payload `{}`. It forgets the
 interrupted-print notice, which status reports as `"printInterrupted":true`,
@@ -337,6 +349,14 @@ restart. Material `set` names the requested temperature and previous
 setpoint and only acknowledges the command. For `load` or `unload` both
 temperatures must equal the current setpoint and the service requires fresh
 controller feedback. Raw manual extrusion is refused.
+
+During standalone heating, `materialSampleMs` is the decimal string
+of the local monotonic time in milliseconds when the service requested
+a fresh, in-range T0 reading confirmed by the matching numbered M105 ACK.
+The touchscreen requires a probe newer than the last accepted Set and
+less than five seconds old at the tap. A missing field (including an older
+service or a full frame) clears readiness. Stop remains available. The
+service independently rechecks admission and movement at dispatch.
 
 The interactive Web API may request `feed` or `retract` with the same
 material fields, using the service host clock. Each moves only 1 mm
