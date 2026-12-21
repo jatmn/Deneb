@@ -133,7 +133,7 @@ static const char *setup_card_prompt(void)
         card_offer.use = card_offer.reformat = 1;
         return locale_get("storage.replace");
     }
-    if (example_card == DENEB_SD_PREPARING)
+    if (example_card == DENEB_SD_PREPARING || example_card == DENEB_SD_READY)
         return storage_prompt(example_card);
 #endif
     return storage_offer_prompt(&card_offer);
@@ -288,13 +288,13 @@ static const screen_ops_t setup_screen = {
 };
 
 #if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-/* The opt-in formatter's first-use and replacement prompts. Never inspect
- * media or retain the example choices after laying out the buttons. */
-static lv_obj_t *setup_example(deneb_sd_state_t card)
+/* Render one setup step without starting the wizard, inspecting media
+ * or saving the completion marker. */
+static lv_obj_t *setup_example(setup_page_t step, deneb_sd_state_t card)
 {
     setup_page_t previous = page;
     example_card = card;
-    page = CARD;
+    page = step;
     lv_obj_t *root = setup_create();
     page = previous;
     example_card = DENEB_SD_UNKNOWN;
@@ -302,14 +302,30 @@ static lv_obj_t *setup_example(deneb_sd_state_t card)
     return root;
 }
 
-static lv_obj_t *first_example(void) { return setup_example(DENEB_SD_PREPARING); }
-static lv_obj_t *replace_example(void) { return setup_example(DENEB_SD_CHANGED); }
+static lv_obj_t *welcome_example(void) { return setup_example(WELCOME, DENEB_SD_UNKNOWN); }
+static lv_obj_t *ready_example(void) { return setup_example(CARD, DENEB_SD_READY); }
+static lv_obj_t *first_example(void) { return setup_example(CARD, DENEB_SD_PREPARING); }
+static lv_obj_t *replace_example(void) { return setup_example(CARD, DENEB_SD_CHANGED); }
+static lv_obj_t *trust_example(void) { return setup_example(TRUST, DENEB_SD_UNKNOWN); }
+static lv_obj_t *unsaved_example(void) { return setup_example(UNSAVED, DENEB_SD_UNKNOWN); }
 
+const screen_ops_t screen_setup_welcome_example = {
+    .name = "setup.title", .create = welcome_example
+};
+const screen_ops_t screen_setup_ready_example = {
+    .name = "setup.title", .create = ready_example
+};
 const screen_ops_t screen_setup_card_example = {
     .name = "setup.title", .create = first_example
 };
 const screen_ops_t screen_replace_card_example = {
     .name = "setup.title", .create = replace_example
+};
+const screen_ops_t screen_setup_network_example = {
+    .name = "setup.title", .create = trust_example
+};
+const screen_ops_t screen_setup_unsaved_example = {
+    .name = "setup.title", .create = unsaved_example
 };
 #endif
 
