@@ -1311,6 +1311,13 @@ patch uses the image-wide epoch so the time of checkout cannot change the
 archive. The public APK key in `base-files` still varies between clean
 builds, so their RAM image digests can differ.
 
+If your local work directory predates the
+[package date patch](patches/007-package-source-date-epoch.patch),
+OpenWrt may reuse APKs such as `mtd` and `swconfig` with their old
+timestamps. For the first build with the patch, use a fresh `--work-dir`
+or pass `--clean` once. `--clean` deletes the selected work directory
+(default `build/openwrt`) before fetching OpenWrt.
+
 For a numbered build, `build-metadata.txt` also records `deneb_release_tag`.
 The [inventory](inventory.sh) checks the tag again against the build
 commit, even when run from a later checkout. Its `build.json` records
