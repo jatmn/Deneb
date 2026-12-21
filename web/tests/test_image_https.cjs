@@ -415,6 +415,11 @@ touch changed
     const stored = (value, method = 'POST') => request(true, admin + '/files', method,
         value, { ...web, 'Content-Type': 'text/plain' });
     assert.equal((await stored('0')).status, 403);
+    const inspect = (file, secure = true, headers = {}) =>
+        request(secure, admin + '/files/inspect', 'POST', file.id + '\n' + file.name,
+            { ...web, 'Content-Type': 'text/plain', ...headers });
+    const unlisted = {id: '0'.repeat(64), name: 'sample.gcode'};
+    assert.equal((await inspect(unlisted)).status, 403);
     const reprint = (key, file, secure = true) => request(secure, admin + '/reprint', 'POST',
         key + '\n' + file.id + '\n' + file.name, { ...web, 'Content-Type': 'text/plain' });
     assert.equal((await reprint('bad', {})).status, 403);
@@ -655,6 +660,14 @@ touch changed
     assert.equal((await request(true, storage + '?all=1')).status, 400);
     assert.equal((await stored('-1')).status, 400);
     assert.deepEqual(JSON.parse((await stored('0')).data), {files: [], more: false});
+    assert.equal((await inspect(unlisted, false, {'X-Deneb-HTTPS': '1'})).status, 403);
+    assert.equal((await inspect(unlisted, true, {'Sec-Fetch-Site': 'cross-site'})).status, 403);
+    assert.equal((await inspect(unlisted, true, {'X-Deneb-Request': '0'})).status, 403);
+    assert.equal((await inspect(unlisted, true, {'Content-Type': 'application/json'})).status, 400);
+    assert.equal((await inspect({...unlisted, id: 'A'.repeat(64)})).status, 400);
+    for (const name of ['../part.gcode', '.hidden.gcode', 'a.ufp', 'a\0b.gcode', 'a\nb.gcode'])
+        assert.equal((await inspect({...unlisted, name})).status, 400);
+    assert.equal((await inspect(unlisted)).status, 409);
     // Other writers on the host can change the volume during a request, and
     // tests running in parallel can do so on every request. An answer counts
     // when it lies between the readings just before and after it.
@@ -722,6 +735,14 @@ touch changed
     const listed = JSON.parse((await stored('0')).data).files;
     assert.equal(listed.length, 1);
     assert.equal(listed[0].bytes, Buffer.byteLength(model));
+    const inspected = async file => {
+        const reply = await inspect(file);
+        assert.equal(reply.status, 200, reply.data);
+        assert.match(reply.headers['cache-control'], /no-store/);
+        return JSON.parse(reply.data);
+    };
+    const unknown = {nozzle_mm: '', material: '', print_time_seconds: 0, bounds: 'unknown'};
+    assert.deepEqual(await inspected(listed[0]), {...unknown, print_time_seconds: 12});
     const remove = entry => stored(entry.id + '\n' + entry.name, 'PUT');
     assert.equal((await remove(listed[0])).status, 409, 'must retain a pending job');
     assert.equal(commands(), 'JOB\n');
@@ -742,6 +763,7 @@ touch changed
     const first = path.join(spool, listed[0].name);
     fs.renameSync(first, first + '.backup');
     fs.writeFileSync(first, 'replacement');
+    assert.equal((await inspect(listed[0])).status, 409);
     assert.equal((await remove(listed[0])).status, 409);
     assert.equal(fs.readFileSync(first, 'utf8'), 'replacement');
     assert.equal((await remove({...listed[0], name: '../file.gcode'})).status, 400);
@@ -749,10 +771,38 @@ touch changed
     const refreshedFiles = JSON.parse((await stored('0')).data).files;
     assert.equal(refreshedFiles.length, 2);
     const actual = refreshedFiles.find(entry => entry.name === listed[0].name);
+    assert.equal((await inspect({...actual, name: 'link.gcode'})).status, 409);
+    assert.deepEqual(await inspected(actual), unknown);
+    const sample = path.join(spool, unlisted.name);
+    const checkSample = async (contents, expected) => {
+        fs.writeFileSync(sample, contents);
+        const page = JSON.parse((await stored('0')).data);
+        const file = page.files.find(item => item.name === unlisted.name);
+        assert.deepEqual(await inspected(file), {...unknown, ...expected});
+        assert.equal(fs.readFileSync(sample, 'utf8'), contents);
+        fs.unlinkSync(sample);
+    };
+    const limits = ';PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n' +
+        ';PRINT.MAX.X:223\n;PRINT.MAX.Y:220\n;PRINT.MAX.Z:205\n';
+    await checkSample(limits + ';EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:0.60\n;PRINT.TIME:456\n' +
+        ';EXTRUDER_TRAIN.0.MATERIAL.GUID:506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9\n',
+        {nozzle_mm: '0.6', material: 'Generic PLA', print_time_seconds: 456, bounds: 'inside'});
+    await checkSample(limits.replace('223', '223.1'), {bounds: 'outside'});
+    await checkSample(';PRINT.MIN.X:bad\n;TIME:-1\n;material_guid:private\n;nozzle_size:99\n',
+        {bounds: 'outside'});
+    await checkSample(';material_guid:' + chosen + '\n', {material: chosen});
+    fs.writeFileSync(entry, JSON.stringify({guid: chosen, version: 1,
+        brand: 'Workshop', type: 'PETG', color: 'Blau'}));
+    await checkSample(';material_guid:' + chosen + '\n', {material: 'Workshop PETG Blau'});
+    fs.unlinkSync(entry);
+    await checkSample(';'.repeat(131072) + '\n;TIME:456\n', unknown);
+    assert.ok(!fs.readdirSync(path.dirname(pendingPath)).includes(path.basename(pendingPath)));
+    assert.equal(commands(), 'JOB\nJOB\n');
     const receipt = JSON.parse((await reserve()).data).key;
     const invalid = path.join(spool, 'invalid.gcode');
     fs.writeFileSync(invalid, ';PRINT.MAX.X:999\n' + model);
     const invalidFile = JSON.parse((await stored('0')).data).files.find(entry => entry.name === 'invalid.gcode');
+    assert.equal((await inspected(invalidFile)).bounds, 'outside');
     const blocked = await reprint(receipt, invalidFile);
     assert.equal(blocked.status, 422, blocked.data);
     assert.equal(JSON.parse(blocked.data).outcome, 'rejected');
@@ -793,7 +843,7 @@ touch changed
         }
     }
     const originalInode = checkSavedPrint();
-    fs.writeFileSync(pendingPath, 'corrupt');
+    fs.writeFileSync(pendingPath, 'corrupt', {flag: 'wx'});
     const conflict = await reprint(receipt, selection);
     assert.equal(conflict.status, 409);
     assert.equal(JSON.parse(conflict.data).outcome, 'rejected');
@@ -859,8 +909,15 @@ touch changed
         assert.equal(pending[0].configuration_changes_required.length, 2);
         assert.equal((await decision(id, 'cancel', false)).status, 403);
         assert.equal((await decision(id, 'abort')).status, 400);
-        const changed = fs.readFileSync(pendingPath, 'utf8').replace('0.8 mm', '0.6 mm');
-        fs.writeFileSync(pendingPath, changed);
+        const queueFd = fs.openSync(pendingPath, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW);
+        try {
+            const record = fs.readFileSync(queueFd);
+            const offset = record.indexOf('0.8 mm');
+            assert.ok(offset >= 0);
+            assert.equal(fs.writeSync(queueFd, '0.6 mm', offset), 6);
+        } finally {
+            fs.closeSync(queueFd);
+        }
         assert.equal((await decision(id, 'continue')).status, 409);
         const next = (await review()).conflict_id;
         assert.notEqual(next, id);
@@ -1153,6 +1210,8 @@ touch changed
     assert.equal((await wifi(fixture)).status, 401);
     assert.equal((await request(true, diagnostics)).status, 401);
     assert.equal((await request(true, setupProfile)).status, 401);
+    assert.equal((await inspect(selection)).status, 401);
+    assert.equal((await inspect(selection, true, session)).status, 200);
     assert.equal((await request(true, setupProfile, 'GET', '', session)).status, 200);
     for (const headers of [{}, {Authorization: 'Bearer invalid'}]) {
         const denied = await request(true, jobs, 'GET', '', headers);
