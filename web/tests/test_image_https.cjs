@@ -14,6 +14,7 @@ const path = require('node:path');
 const { handshake, refuses, PROTOCOL_VERSION } = require('./tls_probe.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const server = require('./image_server.cjs');
+const { socketAddress } = require('./socket_address.cjs');
 
 const [api, lighttpd, px5g, pages = path.resolve(path.dirname(api), 'deneb-admin-pages-fixture'),
     releaseCheck = '0'] = process.argv.slice(2);
@@ -118,7 +119,7 @@ async function run() {
     fs.symlinkSync(dir, path.join(root, 'link'));
     certificate(path.join(root, 'link'), false);
 
-    const socket = path.join(root, 'api.sock');
+    const socket = socketAddress(root, 'api.sock');
     const www = path.join(root, 'www/deneb');
     for (const dir of ['www', 'etc/config', 'etc/init.d', 'sbin', 'bin', 'usr/share/deneb/www', 'usr/share/deneb/empty'])
         fs.mkdirSync(path.join(root, dir), { recursive: true });

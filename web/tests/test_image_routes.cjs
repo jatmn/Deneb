@@ -14,6 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const tls = require('node:tls');
 const server = require('./image_server.cjs');
+const { socketAddress } = require('./socket_address.cjs');
 
 const browsers = process.argv[2] === '--browsers';
 const [api, lighttpd, px5g] = browsers
@@ -79,7 +80,7 @@ async function run() {
     assert.equal(identity.publicKey.asymmetricKeyDetails.namedCurve, 'prime256v1');
     assert.equal(identity.subjectAltName, 'DNS:deneb.local');
 
-    const socket = path.join(root, 'api.sock');
+    const socket = socketAddress(root, 'api.sock');
     const www = path.join(root, 'www');
     for (const name of ['tmp', 'catalog', 'spool'])
         fs.mkdirSync(path.join(root, name));

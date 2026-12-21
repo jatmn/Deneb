@@ -630,6 +630,61 @@ async function checkRecovery(app) {
     const before = commands.length;
     await app.cmd('resume');
     assert.equal(commands.length, before);
+    /* Once Cancel is accepted, Control keeps the reason but leaves the next
+     * step to the Cancel result until live status shows another print run. */
+    const blocked = {...held, resume_needs_stop: true, job_run: '6'};
+    const reason = app.i18n.t('web.control.resume_blocked_reason');
+    const ok = app.api.request;
+    for (const [reply, shown] of [[{message: 'OK'}, reason], [{accepted: true, queue_cleared: false}, reason],
+        [{}, app.i18n.t('web.control.resume_blocked')]]) {
+        ui.updateStatus(blocked);
+        assert.equal(feedback.textContent, app.i18n.t('web.control.resume_blocked'));
+        const aborts = [];
+        app.api.request = async (method, path, action) => { aborts.push(action); return reply; };
+        await app.cmdAbort();
+        assert.deepEqual(aborts, ['abort']);
+        assert.equal(feedback.textContent, shown, JSON.stringify(reply));
+        assert.ok(fields['resume-print-btn'].disabled && !fields['abort-print-btn'].disabled);
+        ui.updateStatus(blocked);
+        assert.equal(feedback.textContent, shown, 'the same run before it stops');
+        ui.updateStatus({...blocked, job_run: '9'});
+        assert.equal(feedback.textContent, app.i18n.t('web.control.resume_blocked'), 'another run');
+        assert.deepEqual(aborts, ['abort']);
+    }
+    /* Pause can still be waiting when the paused snapshot arrives and Cancel
+     * is accepted. Control shows the reason at once and the late Pause reply
+     * must not bring the Cancel prompt back. A later unconfirmed Cancel or
+     * live status for another run ends that acceptance, as it does when
+     * nothing is waiting. */
+    const prompt = app.i18n.t('web.control.resume_blocked');
+    for (const [replies, frame, shown] of [[[{accepted: true, queue_cleared: false}], blocked, reason],
+        [[{accepted: true, queue_cleared: false}, {}], blocked, prompt],
+        [[{accepted: true, queue_cleared: false}], {...blocked, job_run: '9'}, prompt]]) {
+        let settle;
+        app.api.request = () => new Promise(resolve => { settle = resolve; });
+        ui.updateStatus({...running, job_run: '6'});
+        const late = app.cmd('pause');
+        ui.updateStatus(blocked);
+        const aborts = [];
+        for (const reply of replies) {
+            app.api.request = async (method, path, action) => { aborts.push(action); return reply; };
+            await app.cmdAbort();
+        }
+        ui.updateStatus(frame);
+        const label = JSON.stringify([replies, frame.job_run]);
+        assert.equal(feedback.textContent, shown, 'before the Pause reply ' + label);
+        assert.equal(app.printCommand.pending, true, 'Pause and Resume stay blocked until Pause settles');
+        settle({message: 'OK'});
+        await late;
+        assert.equal(feedback.textContent, shown, 'after the Pause reply ' + label);
+        assert.ok(fields['resume-print-btn'].disabled && !fields['abort-print-btn'].disabled);
+        ui.updateStatus(frame);
+        assert.equal(feedback.textContent, shown);
+        assert.equal(aborts.length, replies.length);
+        ui.updateStatus({...blocked, job_run: '9'});
+        assert.equal(feedback.textContent, prompt);
+    }
+    app.api.request = ok;
     ui.updateStatus({...held, connected: false, resume_needs_stop: true});
     assert.equal(feedback.textContent, '');
     ui.updateStatus(held);

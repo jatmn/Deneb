@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { socketAddress } = require('./socket_address.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const [apiBinary, writerBinary] = process.argv.slice(2);
@@ -100,7 +101,7 @@ async function main() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dh-'));
     const directory = path.join(root, 'tmp');
     const historyFile = path.join(directory, 'deneb-print-history.json');
-    const socket = path.join(root, 'api.sock');
+    const socket = socketAddress(root, 'api.sock');
     try {
         fs.mkdirSync(directory);
         fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
