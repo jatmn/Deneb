@@ -474,9 +474,16 @@ static void check_verdicts(void)
     assert(judge("usb/update.deneb", 1, "1.2.0", "2022.4.4") == IMAGE_INSTALL_BAD_SIGNATURE);
     /* usign that cannot give a verdict is no verdict. */
     assert(judge("usb/update.deneb", 2, "1.2.0", "2022.4.4") == IMAGE_INSTALL_CHECK_ERROR);
-    /* Same and older versions: no owner decision allows them. */
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    assert(judge("usb/update.deneb", 0, "1.3.0", "2022.4.4") == IMAGE_INSTALL_REINSTALL);
+    assert(judge("usb/update.deneb", 0, "1.10.0", "2022.4.4") == IMAGE_INSTALL_DOWNGRADE);
+    assert(judge("usb/update.deneb", 0, "1.3.0", "2022.4.3") == IMAGE_INSTALL_CONTROLLER);
+    assert(judge("usb/update.deneb", 0, "1.10.0", "2022.4.5") == IMAGE_INSTALL_CONTROLLER);
+    assert(judge("usb/update.deneb", 1, "1.10.0", "2022.4.4") == IMAGE_INSTALL_BAD_SIGNATURE);
+#else
     assert(judge("usb/update.deneb", 0, "1.3.0", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
     assert(judge("usb/update.deneb", 0, "1.10.0", "2022.4.4") == IMAGE_INSTALL_NOT_NEWER);
+#endif
     /* A test build, named 0.0.0-test+COMMIT by image/version.sh, has no
      * release version to order. */
     assert(judge("usb/update.deneb", 0, "0.0.0-test+319359d207d3", "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
@@ -497,6 +504,7 @@ static void check_verdicts(void)
     deneb_update("ultimaker_other", "1.3.0");
     write_file("usb/other.deneb", data, used);
     assert(judge("usb/other.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_WRONG_BOARD);
+    assert(judge("usb/other.deneb", 0, "1.10.0", "2022.4.4") == IMAGE_INSTALL_WRONG_BOARD);
     sysupgrade_image("ultimaker_um2-connect");
     write_file("usb/openwrt.bin", data, used);
     assert(judge("usb/openwrt.bin", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_RAW_OPENWRT);
@@ -750,7 +758,18 @@ static void check_installed_version(void)
     check_prepared_update();
     leave_installer();
     write_text("version", "1.3.0\n");
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_REINSTALL);
+    assert(!lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    assert(!strcmp(lv_label_get_text(ui.confirm_label), "Reinstall"));
+#else
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NOT_NEWER);
+    assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    leave_installer();
+    write_text("version", "1.10.0\n");
+    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NOT_NEWER);
+    assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+#endif
     leave_installer();
     const char *refused[] = {"0.0.0-test+319359d207d3\n", "0.0.0-test+319359d207d3.dirty\n", "0.0.0\n",
                              "1.2.0", "1.2.0\n\n", "v1.2.0\n", ""};
@@ -910,6 +929,94 @@ static void check_update_install(void)
     assert(!rename("sysupgrade.saved", "sysupgrade") && sysupgrade_calls() == 0);
 }
 
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+static void check_recovery_install(void)
+{
+    int index = index_of("update.deneb");
+    /* Use the same recorder as a normal update. Require the exact signed
+     * message on the private copy, including its version metadata. */
+    size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
+    write_file("expected", data, used - 64);
+    script("usign", "cmp -s expected -\n");
+    write_text("version", "1.3.0\n");
+    assert(prepare_choice(index) == IMAGE_INSTALL_REINSTALL);
+    assert(strstr(lv_label_get_text(ui.text), "Reinstall Deneb 1.3.0"));
+    assert(strstr(lv_label_get_text(ui.text), "Settings, passwords and SD card files are kept"));
+    assert(!strcmp(lv_label_get_text(ui.confirm_label), "Reinstall"));
+    assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
+    /* The same file would now be a downgrade. Never keep settings on
+     * the strength of stale confirmation. */
+    write_text("version", "1.4.0\n");
+    tap(ui.confirm);
+    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.check_error")));
+    assert(ui.lock < 0 && sysupgrade_calls() == 0);
+    leave_installer();
+
+    write_text("version", "1.3.0\n");
+    assert(prepare_choice(index) == IMAGE_INSTALL_REINSTALL);
+    tap(ui.confirm);
+    assert(sysupgrade_calls() == 0);
+    run_write();
+    const char reinstall[] = "call\n" DENEB_INSTALL_FILE "\n";
+    assert(same_bytes("sysupgrade.log", reinstall, sizeof(reinstall) - 1));
+    assert(same_bytes("sysupgrade.image", data, payload));
+    simulate_restart();
+    assert(!unlink("sysupgrade.image"));
+
+    /* Both versions at maximum width. Keep the warning and destructive
+     * action visible together at 320 x 240. */
+    write_text("version", "999999.999999.999999\n");
+    payload = deneb_update("ultimaker_um2-connect", "999999.999999.999998");
+    write_file("usb/update.deneb", data, used);
+    assert(prepare_choice(index) == IMAGE_INSTALL_BAD_SIGNATURE);
+    assert(ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    leave_installer();
+    write_file("expected", data, used - 64);
+    assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
+    visible();
+    const char *text = lv_label_get_text(ui.text);
+    assert(strstr(text, "999999.999999.999999 to 999999.999999.999998"));
+    assert(strstr(text, "may lack security fixes") && strstr(text, "Erases settings and passwords"));
+    assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
+    assert(!strcmp(lv_label_get_text(ui.confirm_label), "Erase & revert"));
+    assert(lv_obj_get_y2(ui.text) < lv_obj_get_y(ui.confirm));
+    assert(lv_obj_get_width(ui.confirm_label) <= lv_obj_get_content_width(ui.confirm));
+    assert(lv_obj_get_height(ui.confirm_label) <= lv_obj_get_content_height(ui.confirm));
+    assert(!lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    assert(image_install_write(ui.fd, &ui.plan) == IMAGE_INSTALL_WRITE_NOT_STARTED);
+    leave_installer();
+    assert(sysupgrade_calls() == 0);
+
+    assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
+    int upload = deneb_background_action_share(DENEB_SETUP_LOCK);
+    assert(upload >= 0);
+    tap(ui.confirm);
+    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
+    assert(!close(upload));
+    leave_installer();
+    /* Even after confirmation, a modified RAM copy stops the handoff. */
+    assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
+    tap(ui.confirm);
+    assert(!chmod(DENEB_INSTALL_FILE, 0600));
+    run_write();
+    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.not_started")));
+    leave_installer();
+    assert(sysupgrade_calls() == 0);
+
+    assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
+    tap(ui.confirm);
+    assert(sysupgrade_calls() == 0);
+    run_write();
+    const char downgrade[] = "call\n-n\n" DENEB_INSTALL_FILE "\n";
+    assert(same_bytes("sysupgrade.log", downgrade, sizeof(downgrade) - 1));
+    assert(same_bytes("sysupgrade.image", data, payload));
+    simulate_restart();
+    assert(!unlink("sysupgrade.image") && !unlink("expected"));
+    write_text("version", "1.2.0\n");
+    usign_exits(0);
+}
+#endif
+
 static void check_stock_install(void)
 {
     /* Named, warned in red, Cancel writes nothing. */
@@ -943,7 +1050,7 @@ static void check_swap_before_copy(void)
     assert(refused_with("update.openwrt"));
     assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
     leave_installer();
-    /* A bad signature, a wrong board and a same version, through the screen. */
+    /* A bad signature, a wrong board and a test image, through the screen. */
     usign_exits(1);
     deneb_update("ultimaker_um2-connect", "1.3.0");
     write_file("usb/update.deneb", data, used);
@@ -956,6 +1063,16 @@ static void check_swap_before_copy(void)
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_WRONG_BOARD);
     leave_installer();
     deneb_update("ultimaker_um2-connect", "1.2.0");
+    write_file("usb/update.deneb", data, used);
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_REINSTALL);
+    assert(!strcmp(lv_label_get_text(ui.confirm_label), "Reinstall"));
+#else
+    assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NOT_NEWER);
+    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.not_newer")));
+#endif
+    leave_installer();
+    deneb_update("ultimaker_um2-connect", "0.0.0");
     write_file("usb/update.deneb", data, used);
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NOT_NEWER);
     assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.not_newer")));
@@ -1096,6 +1213,9 @@ int main(int argc, char **argv)
 #ifdef DENEB_IMAGE_INSTALL
     check_refusals();
     check_update_install();
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    check_recovery_install();
+#endif
     check_stock_install();
     check_swap_before_copy();
     screen_mgr_pop();

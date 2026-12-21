@@ -113,6 +113,10 @@ What to expect from that install:
 
 ## Recovery and the way back
 
+You cannot reinstall Deneb or go back to an older Deneb release from the
+touchscreen. Both choices have only been simulated on a computer.
+The [touchscreen guide](/docs/touchscreen/) explains what each would erase.
+
 <div class="deneb-callout deneb-callout-danger">
   <p class="deneb-callout-title">Disconnect USB storage before starting the printer with reset held</p>
   <p>On the test printer, the reset-button menu starts USB recovery automatically if it times out. If the drive contains a recovery image, the bootloader can overwrite the printer's firmware even if the drive is read-only.</p>
