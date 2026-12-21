@@ -3,11 +3,31 @@
 #include "sha256.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
+#include <linux/openat2.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
+
+const char *deneb_print_job_saved_name(const char *path)
+{
+    size_t prefix = sizeof(DENEB_SAVED_JOB_PREFIX) - 1;
+    return strncmp(path, DENEB_SAVED_JOB_PREFIX, prefix) ? NULL : path + prefix;
+}
+
+/* Keep listing, review and service admission on the owner's mount.
+ * O_NOFOLLOW alone would still follow a replaced parent directory. */
+int deneb_print_job_open_at(int root, const char *relative, int flags)
+{
+    struct open_how how = {
+        .flags = flags | O_RDONLY | O_CLOEXEC | O_NOFOLLOW,
+        .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV
+    };
+    return syscall(SYS_openat2, root, relative, &how, sizeof(how));
+}
 
 int deneb_print_job_identity_current(int fd, const struct stat *s)
 {
@@ -36,8 +56,8 @@ int deneb_print_job_review_init(deneb_sha256_t *sha, const struct stat *s)
     return 0;
 }
 
-int deneb_print_job_review(int fd, deneb_print_job_file_metadata_t *meta,
-                           char token[65])
+static int read_review(int fd, deneb_print_job_file_metadata_t *meta,
+                       char token[65], int worker)
 {
     char proc[48];
     struct stat original;
@@ -66,11 +86,24 @@ int deneb_print_job_review(int fd, deneb_print_job_file_metadata_t *meta,
     /* Reopen this descriptor with its own offset, never the directory entry. */
     snprintf(proc, sizeof(proc), "/proc/self/fd/%d", fd);
     deneb_print_job_file_metadata_init(meta);
-    int rc = deneb_print_job_file_metadata_load(proc, meta);
+    int rc = worker ? deneb_print_job_file_metadata_fd(fd, meta) :
+                      deneb_print_job_file_metadata_load(proc, meta);
     if (rc < 0 || !deneb_print_job_identity_current(fd, &original))
         return -1;
     uint8_t digest[32];
     deneb_sha256_final(&sha, digest);
     deneb_sha256_hex(digest, token);
     return rc;
+}
+
+int deneb_print_job_review(int fd, deneb_print_job_file_metadata_t *meta,
+                           char token[65])
+{
+    return read_review(fd, meta, token, 0);
+}
+
+int deneb_print_job_review_worker(int fd, deneb_print_job_file_metadata_t *meta,
+                                  char token[65])
+{
+    return read_review(fd, meta, token, 1);
 }

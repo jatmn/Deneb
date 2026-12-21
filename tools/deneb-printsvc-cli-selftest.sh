@@ -56,10 +56,20 @@ if "$PRINTSVC" --local-job-smoke "$JOB_PATH" >"$OUT" 2>&1; then
 fi
 require_pattern '^local job rejected: unsupported G-code G11 on line 3$' "late refusal"
 
-# Admission warns about commands outside the reviewed set and still accepts.
+# Exercise both immediate checks and reservations for large files.
 for pad in 0 32768; do
+    for collision in M290 M401 M405 M406 M407; do
+        printf ';%s\nG1 X1\n%s\n' "$(printf "%${pad}s" '')" "$collision" >"$JOB_PATH"
+        if "$PRINTSVC" --local-job-smoke "$JOB_PATH" >"$OUT" 2>&1; then
+            echo "FAIL: admitted $collision (padding $pad)" >&2
+            exit 1
+        fi
+        require_pattern "^local job rejected: unsupported G-code $collision on line 3$" \
+            "refused $collision (padding $pad)"
+    done
+    # Other commands outside the reviewed set still produce a warning.
     printf ';%s\n' "$(printf "%${pad}s" '')" >"$JOB_PATH"
-    printf 'G90\ng028 X ; homing\nM401\nG21\nT0\nM73 P1\n' >>"$JOB_PATH"
+    printf 'G90\ng028 X ; homing\nM204 S500\nG21\nT0\nM73 P1\n' >>"$JOB_PATH"
     "$PRINTSVC" --local-job-smoke "$JOB_PATH" >"$OUT" 2>&1
     require_pattern '^deneb-printsvc: job file warning: G28 on line 3: homing belongs to Deneb; 3 lines outside the reviewed command set$' \
         "admission names the first unreviewed command (padding $pad)"
