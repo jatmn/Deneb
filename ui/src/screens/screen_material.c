@@ -22,6 +22,8 @@
 static lv_obj_t *material_screen = NULL;
 extern const screen_ops_t screen_set_material;
 #ifndef DENEB_RAM_PREVIEW
+static const screen_ops_t screen_material_move;
+static bool single_step;
 static lv_obj_t *workflow_screen = NULL;
 static lv_obj_t *workflow_status_label = NULL;
 static lv_obj_t *workflow_temp_label = NULL;
@@ -32,6 +34,7 @@ static lv_obj_t *workflow_unload_btn = NULL;
 static lv_obj_t *workflow_stop_btn = NULL;
 static lv_obj_t *workflow_set_btn;
 static int workflow_heat_unconfirmed;
+static uint32_t workflow_heat_set_ms;
 static deneb_material_workflow_op_t last_move;
 static lv_timer_t *workflow_timer = NULL;
 static deneb_material_workflow_t workflow_state;
@@ -65,11 +68,22 @@ static int material_controls_allowed(const printer_state_t *s)
            s->nozzle_temp_set == workflow_state.accepted_target_temp_c;
 }
 
+static int material_probe_ready(const printer_state_t *s)
+{
+    /* Both clocks use CLOCK_MONOTONIC. Compare ages so a tick wrap is safe.
+     * A repeated Set also invalidates queued samples at the same target. */
+    uint32_t now = lv_tick_get();
+    uint32_t age = now - (uint32_t)s->material_sample_ms;
+    return s->material_sample_ms && age < DENEB_STATUS_STALE_MS &&
+           age < now - workflow_heat_set_ms;
+}
+
 static int material_temp_ready(const printer_state_t *s)
 {
     return material_controls_allowed(s) && workflow_state.target_sent &&
            !workflow_heat_unconfirmed &&
            workflow_state.target_temp_c == workflow_state.accepted_target_temp_c &&
+           material_probe_ready(s) &&
            deneb_material_temperature_ready(s->nozzle_temp_cur, s->nozzle_temp_set);
 }
 
@@ -122,14 +136,14 @@ static const char *workflow_status_locale_key(
         case DENEB_MATERIAL_WORKFLOW_STATUS_TARGET_TOO_LOW:
             return "material.target_too_low";
         case DENEB_MATERIAL_WORKFLOW_STATUS_READY_TO_MOVE:
-            return "material.ready_to_move";
+            return single_step ? "material.step_ready" : "material.ready_to_move";
         case DENEB_MATERIAL_WORKFLOW_STATUS_HEATING:
         default:
             return "material.heating";
     }
 }
 
-static const char *workflow_message(int backend_ready, int allowed, int ready)
+static const char *workflow_message(const printer_state_t *s, int backend_ready, int allowed, int ready)
 {
     if (workflow_stop_unconfirmed) return "material.stop_unconfirmed";
     if (workflow_move_unconfirmed) return "material.move_unconfirmed";
@@ -141,6 +155,9 @@ static const char *workflow_message(int backend_ready, int allowed, int ready)
     if (workflow_state.target_sent &&
         workflow_state.target_temp_c != workflow_state.accepted_target_temp_c)
         return "material.set_target";
+    if (allowed && workflow_state.target_sent && !ready &&
+        deneb_material_temperature_ready(s->nozzle_temp_cur, s->nozzle_temp_set))
+        return "status.wait";
     return workflow_status_locale_key(deneb_material_workflow_status_for_state(
         &workflow_state, backend_ready, ready));
 }
@@ -203,7 +220,7 @@ static void workflow_update(void)
 
     if (workflow_status_label)
         set_label_if_changed(workflow_status_label,
-            locale_get(workflow_message(backend_ready, allowed, ready)));
+            locale_get(workflow_message(s, backend_ready, allowed, ready)));
 
     set_btn_enabled(workflow_set_btn, allowed);
     set_btn_enabled(workflow_slider, allowed);
@@ -234,6 +251,8 @@ static void workflow_set_temp_cb(lv_event_t *e)
     if (material_controls_allowed(backend_get_state())) {
         int target = workflow_state.target_temp_c;
         int rc = material_request("set", target, backend_new_manual_request());
+        if (!rc)
+            workflow_heat_set_ms = lv_tick_get();
         workflow_heat_unconfirmed = rc != 0;
         if (!rc || (rc == DENEB_COMMAND_UNCONFIRMED && target > 0))
             deneb_material_workflow_set_target(&workflow_state, target, 1);
@@ -254,8 +273,13 @@ static void workflow_send_move(deneb_material_workflow_op_t op)
     /* Keep ownership even when the reply never arrives. Status and Stop
      * use the request ID chosen here, never an unrelated publication. */
     uint64_t operation = backend_new_manual_request();
-    int rc = material_request(deneb_material_workflow_op_name(op),
-                              workflow_state.accepted_target_temp_c, operation);
+    const char *action = deneb_material_workflow_op_name(op);
+    if (single_step) {
+        action = op == DENEB_MATERIAL_WORKFLOW_OP_LOAD ? "feed" : "retract";
+        /* A short move never completes a full load or unload. */
+        op = DENEB_MATERIAL_WORKFLOW_OP_CHANGE;
+    }
+    int rc = material_request(action, workflow_state.accepted_target_temp_c, operation);
     workflow_move_unconfirmed = rc != 0 && rc != DENEB_COMMAND_UNCONFIRMED;
     workflow_stop_unconfirmed = 0;
     if (!workflow_move_unconfirmed) {
@@ -306,6 +330,12 @@ static void workflow_stop_cb(lv_event_t *e)
     workflow_stop_material(1);
 }
 
+static void move_btn_cb(lv_event_t *e)
+{
+    (void)e;
+    screen_mgr_push(&screen_material_move);
+}
+
 static void load_change_btn_cb(lv_event_t *e)
 {
     (void)e;
@@ -328,6 +358,7 @@ static lv_obj_t *material_create(void)
 
 #ifdef DENEB_RAM_PREVIEW
     preview_locked_row(material_screen, LV_SYMBOL_LOOP, "material.load_change");
+    preview_locked_row(material_screen, LV_SYMBOL_UP, "material.move");
 #else
     lv_obj_t *info_card = ui_create_card(material_screen, 300, LV_SIZE_CONTENT, 10);
 
@@ -342,6 +373,9 @@ static lv_obj_t *material_create(void)
     ui_create_list_row(material_screen, 300, 42, LV_SYMBOL_LOOP, UI_COLOR_CYAN,
                        locale_get("material.load_change"), &deneb_font_14,
                        true, false, load_change_btn_cb, NULL);
+    ui_create_list_row(material_screen, 300, 42, LV_SYMBOL_UP, UI_COLOR_CYAN,
+                       locale_get("material.move"), &deneb_font_14,
+                       true, false, move_btn_cb, NULL);
 #endif
     ui_create_list_row(material_screen, 300, 42, LV_SYMBOL_LIST, UI_COLOR_CYAN,
                        locale_get("material.set"), &deneb_font_14,
@@ -363,8 +397,9 @@ const screen_ops_t screen_material = {
 };
 
 #ifndef DENEB_RAM_PREVIEW
-static lv_obj_t *material_workflow_create(void)
+static lv_obj_t *material_workflow_build(bool step)
 {
+    single_step = step;
     deneb_material_workflow_init(&workflow_state);
     deneb_material_workflow_prepare(&workflow_state,
                                     DENEB_MATERIAL_WORKFLOW_OP_CHANGE);
@@ -443,11 +478,11 @@ static lv_obj_t *material_workflow_create(void)
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     workflow_load_btn = ui_create_btn(actions, 96, 36,
-                                      locale_get("material.load_short"),
+                                      locale_get(single_step ? "material.feed" : "material.load_short"),
                                       &deneb_font_12, UI_BTN_SUCCESS,
                                       workflow_load_cb, NULL, NULL);
     workflow_unload_btn = ui_create_btn(actions, 96, 36,
-                                        locale_get("material.unload_short"),
+                                        locale_get(single_step ? "material.retract" : "material.unload_short"),
                                         &deneb_font_12, UI_BTN_WARN,
                                         workflow_unload_cb, NULL, NULL);
     workflow_stop_btn = ui_create_btn(actions, 96, 36,
@@ -486,6 +521,16 @@ static void material_workflow_destroy(void)
     workflow_unload_btn = NULL;
     workflow_stop_btn = workflow_set_btn = NULL;
 }
+
+static lv_obj_t *material_move_create(void) { return material_workflow_build(true); }
+static lv_obj_t *material_workflow_create(void) { return material_workflow_build(false); }
+
+static const screen_ops_t screen_material_move = {
+    .name = "material.move",
+    .create = material_move_create,
+    .destroy = material_workflow_destroy,
+    .show_back = true,
+};
 
 const screen_ops_t screen_material_workflow = {
     .name = "material.change",

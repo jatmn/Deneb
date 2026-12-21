@@ -14,6 +14,8 @@ original Deneb work. It is an engineering inventory, not legal advice.
 | Cura integration plugin | Deneb adapter for UltiMaker Cura | Tested with Cura 5.13 | LGPL-3.0-or-later | Separate override; no Cura source is copied |
 | `web/src/api_cluster_materials.h` | `Ultimaker/fdm_materials` | `886e7ad927463493cc9c64f427b1ae2cf4ce12c1` | CC0-1.0 | 280 exact GUID/version records; one malformed upstream GUID omitted |
 | LVGL | [`lvgl/lvgl` submodule](https://github.com/lvgl/lvgl/tree/776f4c4983aeaffa9cca2895845f7b3f59ad42da) | v9.6 maintenance / `776f4c4983aeaffa9cca2895845f7b3f59ad42da` | MIT plus bundled helper notices | License files retained and packaged |
+| Noto Sans CJK SC Regular | [Simplified Chinese OTF](https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf) | Sans2.004, SHA-256 `2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b` | [OFL-1.1](https://github.com/notofonts/noto-cjk/blob/523d033d6cb47f4a80c58a35753646f5c3608a78/LICENSE) | Only the Deneb bitmap subsets in `ui/src/fonts/` ship |
+| LVGL font converter | [lv_font_conv 1.5.3 with bundled dependencies](https://registry.npmjs.org/lv_font_conv/-/lv_font_conv-1.5.3.tgz) | SHA-256 `9f64fb8eb553dbab1990402eae74afbafd80b4f39a8314a01484083b6ed1000d` | MIT | Maintainer-only input to `tools/render-touch-fonts.sh` |
 | LodePNG | [lvandeve/lodepng](https://github.com/lvandeve/lodepng/tree/7b2893e35891c0c85bee5595caafaf3c2044b409) | 20261102 / `7b2893e35891c0c85bee5595caafaf3c2044b409` | Zlib | `common/lodepng/`; upstream archive SHA-256 `e0b571062acdbe187fd4e8b0ff46f6e7d1b634457ff1a4b383aaac4c78bfd59b` |
 | ZeroMQ/libzmq | `zeromq/libzmq` | 4.3.5 | MPL-2.0 | Statically linked; source URL and notice packaged |
 | Mbed TLS | [Official Mbed TLS release archive](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-4.3.0) | 4.3.0 | Apache-2.0 OR GPL-2.0-or-later | Static dependency for `deneb-dfsvc` |
@@ -82,6 +84,27 @@ manifest, package versions and integrity hashes before a frozen install.
 The cache path includes the lock digest. Run `bash tools/install-host-js-selftest.sh`
 to check that a competing lock, changed range and invalid digest fail.
 
+## Optional Connect comparison on Debian 13 amd64
+
+Run `bash motion-controller/reference/check.sh` on a development host with
+a C compiler, binutils, libelf, curl, dpkg and the usual build tools.
+The [script](../motion-controller/reference/check.sh) pins each input by
+SHA-256 and unpacks it in a temporary directory. For an offline run, pass
+a directory containing `reference.tgz` and the six packages named
+`gcc-avr.deb`, `binutils-avr.deb`, `avr-libc.deb`, `arduino-core-avr.deb`,
+`libsimavr-dev.deb` and `libsimavr2.deb`. Neither mode installs packages
+or keeps a generated controller image.
+
+The [public Connect tree](https://github.com/Ultimaker/UltimakerMarlin/tree/acb22046c69a50b8266d9cb047b0bdde217ec7a2)
+needs a missing include marker, raw port aliases, interrupt helpers
+and diagnostic strings to build. The script supplies those in scratch
+space and fixes the build time at the commit date. The probe boots the
+reference and stock programs separately in simavr. It models board
+straps, power feedback, SPI transfers and fixed sensor readings. It
+checks only startup, the three status responses and their acknowledgements.
+The two programs differ in size, machine identity and position format.
+Never use the reference build for programming or recovery.
+
 ## Stock motion-controller firmware
 
 Recorded 2026-12-09.
@@ -141,6 +164,19 @@ carried until then, and afterwards only as the way back to stock.
 
 The separate AVR bootloader image in the stock programmer directory is not
 covered by this entry and stays outside the repository.
+
+## Modern Marlin host probe
+
+Run `motion-controller/modern/check.sh` on Debian 13 with the host packages
+listed in the script. An optional argument supplies the upstream tarball
+offline. The script verifies the [Marlin 2.1.2.8 archive](https://codeload.github.com/MarlinFirmware/Marlin/tar.gz/1cd56c4ccd483045eb5a92c99e3ad3b5ab1bea6d)
+against SHA-256 `01c72492f086e549647d031f1539241e2e8e16b620a1a434e8ce2e107d829e27`.
+It builds the default RAMPS Mega 2560 example twice, enabling
+`EMERGENCY_PARSER` and `ADVANCED_OK` only for the second build.
+The simavr 1.6 probe measures time from submitting the newline of
+`M410` to the first planner quick-stop call during a dwell. It uses
+simulated temperature inputs with no movement. This measures protocol
+handling only and gives no stopping distance or timing guarantee for a printer.
 
 ## MIPS cross-toolchain
 
