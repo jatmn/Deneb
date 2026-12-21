@@ -81,6 +81,10 @@ static int format_sync(int fd)
 {
     if (stall == FLUSH_TABLE)
         stall_device();
+    /* Reach the final close even if the host filesystem is busy. A slow
+     * host fsync would exercise the earlier write timeout instead. */
+    if (stall == CLOSE_PIN)
+        return 0;
     return fsync(fd);
 }
 
@@ -1028,6 +1032,8 @@ static bool format_fixture(void *ctx, format_step_t step, uint64_t diskseq,
     case SD_DATA_FS:
         assert(!mkdir("./data-fs", 0700) && !mkdir("./data-fs/deneb-uploads", 0700));
         break;
+    case SD_FINISH_IO:
+        break;
     case SD_MOUNT_BOTH:
         assert(!rename("./data-fs", SD_DATA));
         assert(!rename("./log-fs", SD_DATA "/deneb-logs"));
@@ -1201,12 +1207,40 @@ static void check_first_setup(void)
         assert(!ftruncate(fd, 0) && !ftruncate(fd, 1024) && !close(fd));
     }
     stall_refresh = 0;
+    /* Even after filesystem creation, a stalled final close must leave
+     * both mounts unpublished and the first-use receipt absent. */
+    stall = CLOSE_PIN;
+    io_test->stalled = io_test->release = false;
+    io_test->refreshes = 0;
+    model.calls = 0;
+    put(SD_SYS "/diskseq", "23");
+    alarm(3);
+    assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
+    while (atomic_load(&preparing))
+        usleep(1000);
+    assert(io_test->stalled && deneb_sd_format_lock() < 0);
+    assert(access(SD_RECEIPT, F_OK) && errno == ENOENT);
+    assert(!mounted && !logs && model.calls == SD_FINISH_IO);
+    io_test->release = true;
+    while (!format_io_idle())
+        usleep(1000);
+    alarm(0);
+    assert(!deneb_background_action_running(SD_LOCK));
+    char tag[8];
+    fd = open(SD_DEVICE, O_RDONLY);
+    assert(fd >= 0 && read(fd, tag, sizeof(tag)) == sizeof(tag) && !close(fd));
+    assert(!memcmp(tag, "DENEBSD1", sizeof(tag)));
+    assert(!rmdir("./data-fs/deneb-uploads") && !rmdir("./data-fs") && !rmdir("./log-fs"));
+    assert(!rename(P1, "./partition1") && !rename(P2, "./partition2"));
+    assert(!truncate(SD_DEVICE, 0) && !truncate(SD_DEVICE, 1024));
+    stall = NO_STALL;
     io_test->refreshes = 0;
     model.calls = 0;
     put(SD_SYS "/diskseq", "12");
     assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
     await_setup();
-    assert(io_test->refreshes == 3 && model.calls == 6 && !receipt_field(saved) && saved[0] == 'a');
+    assert(io_test->refreshes == 3 && model.calls == SD_MOUNT_BOTH + 1);
+    assert(!receipt_field(saved) && saved[0] == 'a');
     assert(deneb_sd_prepare() == DENEB_SD_READY && io_test->refreshes == 3);
     assert(!munmap(io_test, sizeof(*io_test)));
     fake_disk = previous_disk;
@@ -1249,7 +1283,7 @@ static void check_format(void)
     token = offer_format(&layout);
     assert(execute_layout(token, false, format_fixture, &model));
     assert(!execute_layout(token, false, format_fixture, &model));
-    assert(model.calls == 5 && access(SD_DATA "/keep", F_OK));
+    assert(model.calls == SD_MOUNT_BOTH && access(SD_DATA "/keep", F_OK));
     assert(!deneb_sd_acquire(&lease));
     int log_dir = openat(lease.volume, "deneb-logs", O_RDONLY | O_DIRECTORY);
     assert(log_dir >= 0 && deneb_sd_log_partition_current(&lease, log_dir));
@@ -1286,13 +1320,14 @@ static void check_format(void)
     deneb_sd_release(&lease);
 }
 
-/* Only first-use setup exercises the Linux claim through partitioning.
+/* First-use setup exercises the Linux claim, partitioning and final release.
  * Never run a real filesystem formatter or mount in this host test. */
 bool confirmed_backend(void *ctx, format_step_t step, uint64_t diskseq,
                        const deneb_sd_layout_t *layout)
 {
     assert(confirmed_model);
-    if (ctx && step <= SD_PARTITION && !format_ext4(ctx, step, diskseq, layout))
+    if (ctx && (step <= SD_PARTITION || step == SD_FINISH_IO) &&
+        !format_ext4(ctx, step, diskseq, layout))
         return false;
     return format_fixture(confirmed_model, step, diskseq, layout);
 }
@@ -1341,8 +1376,8 @@ static void check_confirmed_format(void)
     lock = deneb_sd_format_lock();
     assert(token && lock >= 0);
     assert(deneb_sd_format(token, lock) == DENEB_SD_READY);
-    assert(model.calls == 5 && deneb_background_action_running(SD_LOCK));
-    assert(deneb_sd_format(token, lock) == DENEB_SD_UNKNOWN && model.calls == 5);
+    assert(model.calls == SD_MOUNT_BOTH && deneb_background_action_running(SD_LOCK));
+    assert(deneb_sd_format(token, lock) == DENEB_SD_UNKNOWN && model.calls == SD_MOUNT_BOTH);
     assert(!close(lock) && !deneb_background_action_running(SD_LOCK));
     assert(access(SD_DATA "/owner.gcode", F_OK) && !access(SD_SPOOL, F_OK));
     assert(!deneb_sd_acquire(&lease));

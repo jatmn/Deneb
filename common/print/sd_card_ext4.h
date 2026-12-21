@@ -303,7 +303,7 @@ static bool format_ext4(void *context, format_step_t step, uint64_t seq,
         return false;
     bool ok = read_dev(dir, &dev);
     close(dir);
-    if (!ok || (ctx->guard && ctx->device != dev))
+    if (!ok || ((ctx->guard || step == SD_MOUNT_BOTH) && ctx->device != dev))
         return false;
     if (step == SD_CHECK_ZERO) {
         return ctx->first && first_target(ctx) && start_format_io(ctx, dev, seq, layout) &&
@@ -327,7 +327,11 @@ static bool format_ext4(void *context, format_step_t step, uint64_t seq,
         return request_io(ctx, IO_LOGS, logs, DENEB_MKFS_TIMEOUT_MS);
     if (step == SD_DATA_FS)
         return request_io(ctx, IO_DATA, data, DENEB_MKFS_TIMEOUT_MS);
-    if (step != SD_MOUNT_BOTH || !request_io(ctx, IO_MARK, dev, DENEB_MKFS_TIMEOUT_MS))
+    /* Finish even the final device close before attaching either mount.
+     * The caller retains maintenance and rechecks the card before mounting. */
+    if (step == SD_FINISH_IO)
+        return request_io(ctx, IO_MARK, dev, DENEB_MKFS_TIMEOUT_MS) && stop_format_io(ctx);
+    if (step != SD_MOUNT_BOTH || ctx->guard)
         return false;
 
     const format_card_t *card = ctx->first ? ctx->first : &proposed;
