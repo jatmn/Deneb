@@ -89,7 +89,7 @@ static void request_sound(lv_event_t *event)
     }
 }
 
-static lv_obj_t *sound_create(void)
+static lv_obj_t *sound_layout(void)
 {
     lv_obj_t *page = ui_create_screen(10, 5, true);
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
@@ -117,6 +117,12 @@ static lv_obj_t *sound_create(void)
     lv_obj_set_style_text_color(sound_status, lv_color_hex(UI_COLOR_WARN), 0);
     sound_refresh = ui_create_btn(page, 288, 36, locale_get("admin.refresh"), &deneb_font_12,
                                   UI_BTN_DEFAULT, request_sound, (void *)(intptr_t)-1, NULL);
+    return page;
+}
+
+static lv_obj_t *sound_create(void)
+{
+    lv_obj_t *page = sound_layout();
     request_sound(NULL);
     return page;
 }
@@ -196,3 +202,30 @@ const screen_ops_t screen_settings = {
 #endif
     .show_back = true,
 };
+
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+static lv_obj_t *settings_sound_example(void)
+{
+    lv_obj_t *page = settings_create();
+    lv_obj_update_layout(page);
+    lv_obj_scroll_to_y(page, lv_obj_get_scroll_bottom(page), LV_ANIM_OFF);
+    return page;
+}
+
+static lv_obj_t *sound_example(void)
+{
+    lv_obj_t *page = sound_layout();
+    /* Show the installed default without starting a settings worker. */
+    sound_displayed = sound_uncertain = false;
+    sound_value = 0;
+    show_sound();
+    return page;
+}
+
+const screen_ops_t screen_settings_sound_example = {
+    .name = "menu.settings", .create = settings_sound_example, .destroy = settings_destroy, .show_back = true
+};
+const screen_ops_t screen_touch_sound_example = {
+    .name = "settings.touch_sound", .create = sound_example, .show_back = true
+};
+#endif

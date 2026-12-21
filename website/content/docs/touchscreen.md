@@ -349,13 +349,13 @@ controls vary by build.
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (39)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (45)</button>
     <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (13)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (12)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (14)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (15)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (17)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 39 of 39</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 45 of 45</span>
 </div>
 
 <div class="deneb-catalog">
@@ -556,6 +556,34 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/change-material.png" data-title="Change Material" data-caption="Check the suggested temperature for the selected profile. Heating starts only when you tap Set.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/change-material.png" width="320" height="240" alt="Change Material showing a 245 °C suggestion and the Set button" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>Change Material</h3>
+    <p>Check the suggested temperature for the selected profile. Heating starts only when you tap Set.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/move-material.png" data-title="Move Material" data-caption="Wait for the printer to confirm the nozzle temperature. Each available move feeds or retracts 1 mm.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/move-material.png" width="320" height="240" alt="Nozzle heating toward 245 °C with Feed 1 mm and Retract 1 mm disabled" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>Move Material</h3>
+    <p>Wait for the printer to confirm the nozzle temperature. Each available move feeds or retracts 1 mm.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
   <a class="deneb-zoom" href="/images/screens/set-material.png" data-title="Set Material" data-caption="Choose a brand, then a material type and color.">
     <div class="deneb-bezel">
       <img src="/images/screens/set-material.png" width="320" height="240" alt="Set Material screen">
@@ -567,6 +595,20 @@ controls vary by build.
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Set Material</h3>
     <p>Choose a brand and type, then tap a <a href="/images/screens/set-material-color.png">color</a>. Review the profile and tap Confirm. A check mark shows the current choice. Numbers distinguish profiles only when all three names match.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/material-confirm.png" data-title="Confirm material" data-caption="Check the brand, material and color. Confirm saves the profile. Cancel keeps the previous selection.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/material-confirm.png" width="320" height="240" alt="Material confirmation showing a sample brand, PETG and Green" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>Confirm material</h3>
+    <p>Check the brand, material and color. Confirm saves the profile. Cancel keeps the previous selection.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -724,6 +766,34 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/settings-sound.png" data-title="More settings" data-caption="Scroll down in Settings to reach Touch sounds and About Deneb.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/settings-sound.png" width="320" height="240" alt="Lower Settings menu with Frame Lighting, Touch sounds, Factory Reset and About Deneb" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>More settings</h3>
+    <p>Scroll down in Settings to reach Touch sounds and About Deneb.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/touch-sounds.png" data-title="Touch sounds" data-caption="Choose on or off. The check mark shows the saved value. Tap Refresh to check it again.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/touch-sounds.png" width="320" height="240" alt="Touch sounds set to off with a check mark and Refresh button" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Touch sounds</h3>
+    <p>Choose on or off. The check mark shows the saved value. Tap Refresh to check it again.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
   <a class="deneb-zoom" href="/images/screens/access-storage.png" data-title="Access and storage" data-caption="Check SSH, the Web UI and the card in use. Scroll down for the storage layout and reformat controls.">
     <div class="deneb-bezel">
       <img src="/images/screens/access-storage.png" width="320" height="240" alt="SSH off, Web UI on and microSD ready on partition 1" loading="lazy">
@@ -805,6 +875,20 @@ controls vary by build.
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Nozzle Size</h3>
     <p>Select the installed nozzle diameter and tap Confirm to save. Cancel keeps the previous size.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/nozzle-confirm.png" data-title="Confirm nozzle size" data-caption="Check the diameter against the installed nozzle before you tap Confirm.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/nozzle-confirm.png" width="320" height="240" alt="Confirmation of a change to a 0.6 mm nozzle" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Confirm nozzle size</h3>
+    <p>Check the diameter against the installed nozzle before you tap Confirm.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
