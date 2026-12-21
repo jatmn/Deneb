@@ -83,6 +83,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 
 - [Per-printer HTTPS and proxy tests](WEB_HTTPS_2026-12-11.md)
 - [TLS range for the bundled client on the RAM preview](WEB_TLS_CLIENT_2026-12-14.md)
+- [Installed HTTPS with the bundled MIPS client on loopback](WEB_TLS_LOOPBACK_2026-12-20.md)
 - [Version, certificate and HTTPS on the wired RAM preview](WIRED_PREVIEW_IDENTITY_2026-12-17.md)
 - [HTTPS route audit, certificate policy and cost procedure](WEB_HTTPS_ROUTES_2026-12-14.md)
 - [Image route and HTTPS tests under parallel load](WEB_IMAGE_TEST_FLAKES_2026-12-15.md)
