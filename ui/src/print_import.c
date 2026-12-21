@@ -12,11 +12,11 @@
 #include <string.h>
 #include <sys/file.h>
 
-/* Touchscreen and Web USB copies stage in this spool folder only while
- * they hold the spool lock. Jobs are published as files directly in the
- * spool and Web uploads stage in their own folders, so no other writer
- * makes this folder. A job published under its name blocks the copy. */
-#define STAGE_FOLDER ".usb-import"
+/* Touchscreen and Web USB copies stage in this card folder, beside the
+ * spool, only while they hold the spool lock. Every job is published in
+ * the spool and Web uploads stage in their own spool folders, so no job
+ * or other writer uses this name. */
+#define STAGE_FOLDER DENEB_PRINT_JOB_USB_STAGE_NAME
 #define STAGE_FILE "job"
 
 static bool matches_source(const print_import_t *job, int fd, int private_root)
@@ -132,16 +132,16 @@ static print_save_result_t stage_model(print_import_t *job, int private_root,
     return PRINT_SAVE_OK;
 }
 
-/* One private, non-printable file on the same volume. No full archive
+/* One private, non-printable file on the spool's volume. No full archive
  * copy or temporary job on flash. The caller holds the spool lock, so a
  * file already here was left by a copy that was forced to stop: reclaim
  * its space. Anything that is not a plain file is left alone. */
-static int open_stage(int spool, int *folder)
+static int open_stage(int volume, int *folder)
 {
     *folder = -1;
-    if (mkdirat(spool, STAGE_FOLDER, 0700) && errno != EEXIST)
+    if (mkdirat(volume, STAGE_FOLDER, 0700) && errno != EEXIST)
         return -1;
-    *folder = deneb_print_job_open_at(spool, STAGE_FOLDER, O_DIRECTORY);
+    *folder = deneb_print_job_open_at(volume, STAGE_FOLDER, O_DIRECTORY);
     if (*folder < 0)
         return -1;
     struct stat abandoned;
@@ -185,7 +185,7 @@ print_save_result_t print_import_save(print_import_t *job, int private_root, int
     error = PRINT_SAVE_BUSY;
     if (flock(spool, LOCK_EX | LOCK_NB))
         goto done;
-    int folder, stage = open_stage(spool, &folder);
+    int folder, stage = open_stage(lease->volume, &folder);
     error = PRINT_SAVE_FAILED;
     if (stage >= 0) {
         error = stage_model(job, private_root, spool, folder, stage, ufp);
@@ -197,7 +197,7 @@ print_save_result_t print_import_save(print_import_t *job, int private_root, int
     }
     if (folder >= 0) {
         close(folder);
-        unlinkat(spool, STAGE_FOLDER, AT_REMOVEDIR);
+        unlinkat(lease->volume, STAGE_FOLDER, AT_REMOVEDIR);
     }
 done:
     if (spool >= 0)

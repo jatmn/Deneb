@@ -75,7 +75,7 @@ static void dirs(const char *const *paths)
 #define ROM_SHADOW "root:$6$denebdefaultroot$hash::0:99999:7:::\n"
 static const char *const deneb_files[] = {
     HOME "deneb-uploads/job.gcode", HOME "deneb-uploads/nested/old.gcode",
-    HOME ".deneb-web-receipts", HOME "deneb-print-history.json",
+    HOME ".deneb-web-receipts", HOME ".deneb-usb-import/job", HOME "deneb-print-history.json",
     HOME ".deneb-print-history.json.0000000000000003.tmp",
     HOME "deneb-print-history.json.corrupt-0000000000000000",
     HOME "deneb-print-active", HOME ".deneb-print-active.tmp",
@@ -94,7 +94,7 @@ static void card_fixture(void)
     static const char *const paths[] = {
         "sys", "sys/class", "sys/class/block", "sys/class/block/mmcblk0", "home", HOME,
         HOME "deneb-uploads", HOME "deneb-uploads/nested", HOME "deneb-materials",
-        HOME "deneb-logs", HOME "notes", HOME "deneb-uploads-old", NULL
+        HOME "deneb-logs", HOME "notes", HOME "deneb-uploads-old", HOME ".deneb-usb-import", NULL
     };
     dirs(paths);
     put("sys/class/block/mmcblk0/diskseq", "7\n");

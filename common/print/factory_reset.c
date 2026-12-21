@@ -194,6 +194,7 @@ static bool erase_card(enum deneb_reset_step step, uint64_t card)
     switch (step) {
     case DENEB_RESET_PRINT_FILES:
         ok = clear_named(volume, DENEB_PRINT_JOB_SPOOL_NAME) &&
+             clear_named(volume, DENEB_PRINT_JOB_USB_STAGE_NAME) &&
              (!unlinkat(volume, ".deneb-web-receipts", 0) || errno == ENOENT);
         break;
     case DENEB_RESET_PRINT_HISTORY:

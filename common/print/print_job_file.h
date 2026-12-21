@@ -15,6 +15,8 @@
 #define DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/home/3D"
 #endif
 #define DENEB_PRINT_JOB_SPOOL_NAME "deneb-uploads"
+/* USB copies stage here beside the spool, outside every job name. */
+#define DENEB_PRINT_JOB_USB_STAGE_NAME ".deneb-usb-import"
 #ifndef DENEB_PRINT_JOB_SPOOL_DIR
 #define DENEB_PRINT_JOB_SPOOL_DIR DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/" DENEB_PRINT_JOB_SPOOL_NAME
 #endif
