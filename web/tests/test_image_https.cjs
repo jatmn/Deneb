@@ -860,8 +860,8 @@ touch changed
     const notStarted = await setSound('on');
     assert.equal(notStarted.status, 503);
     assert.equal(JSON.parse(notStarted.data).outcome, 'rejected');
-    assert.equal(fs.existsSync(sound), false);
-    fs.writeFileSync(sound, 'invalid\n', {mode: 0o600});
+    // Exclusive creation also verifies that the rejected save left no preference.
+    fs.writeFileSync(sound, 'invalid\n', {flag: 'wx', mode: 0o600});
     assert.equal(await readSound(), null);
     fs.mkdirSync(path.join(root, 'etc/deneb/.touch-sound.tmp'));
     const uncertain = await setSound('on');
