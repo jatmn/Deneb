@@ -31,7 +31,8 @@ static int level_cancel_unconfirmed = 0;
 
 static int level_backend_ready(void)
 {
-    return backend_is_ready() && backend_manual_action_allowed();
+    const printer_state_t *state = backend_get_state();
+    return state && !state->plate_id && backend_is_ready() && backend_manual_action_allowed();
 }
 
 static const char *level_step_locale_key(deneb_buildplate_level_step_t step)
@@ -53,6 +54,9 @@ static const char *level_step_locale_key(deneb_buildplate_level_step_t step)
 
 static const char *level_status_text(void)
 {
+    const printer_state_t *state = backend_get_state();
+    if (!level_workflow.moving && state && state->plate_id && backend_is_ready())
+        return locale_get("level.plate");
     if (level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_CANCELLED &&
         level_macro_rc != 0)
         return locale_get("level.failed");
@@ -124,11 +128,13 @@ static int level_point_lost(void)
     if (level_workflow.state != DENEB_BUILDPLATE_LEVEL_STATE_AT_TARGET)
         return 0;
     const printer_state_t *state = backend_get_state();
-    if (level_backend_ready() && level_previous_id &&
-        state->manual_id == level_previous_id && state->manual_state == DENEB_MANUAL_COMPLETE)
+    bool same_point = level_backend_ready() && level_previous_id &&
+                      state->manual_id == level_previous_id;
+    if (same_point && state->manual_state == DENEB_MANUAL_COMPLETE)
         return 0;
+    /* A drained point that expired did not fail its move. */
+    level_macro_rc = same_point && state->manual_state == DENEB_MANUAL_CANCELLED ? 0 : -1;
     level_previous_id = 0;
-    level_macro_rc = -1;
     deneb_buildplate_level_workflow_cancel(&level_workflow);
     return 1;
 }

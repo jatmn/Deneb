@@ -7,7 +7,7 @@ This file is the host-renderer capture procedure. Screenshots are written to
 `BACKEND_COMM_STUB=ON`. They are deterministic layout references with stub
 data, not live printer photos.
 
-The Home screen uses the capture slug `status` and the filename `status.png`.
+The root menu uses `home`. The print status view, titled Home, uses `status`.
 See [capture provenance](evidence/TOUCHSCREEN_CAPTURES_2026-12-13.md) for
 the original 21 images. The Set Material brand and color views now use the
 interactive RAM preview with sample profiles. The Review print capture
@@ -16,13 +16,23 @@ uses a placeholder file name, sample materials and a block drawn in code
 
 ## Regenerate
 
-Complete catalog on a Debian/Linux host, from the repository root:
+On a Debian/Linux host, start at the repository root with the pinned LVGL
+checkout. Generate the default examples first, then replace the selected
+views below with their interactive preview and installed layouts. The
+gallery counts entries across builds. Set Material includes a second
+color view within its entry.
 
 ```sh
 cmake -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/ci-ui --parallel
 shots=$(mktemp -d)
 build/ci-ui/deneb-ui --lang en --screenshot-dir "$shots"
+# Replace Home with the installed shortcuts and a fixed example identity.
+cmake -S ui -B build/catalog-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Release \
+    -DDENEB_IMAGE_ADMIN=ON -DDENEB_IMAGE_BOOT=ON -DDENEB_IMAGE_STORAGE=ON \
+    -DDENEB_STATUS_ONLY=OFF -DDENEB_RAM_PREVIEW=OFF
+cmake --build build/catalog-ui --parallel --target deneb-ui
+build/catalog-ui/deneb-ui --lang en --screenshot-dir "$shots" --screenshot-screen home
 sh tools/convert-ui-screenshots.sh "$shots" docs/touchscreen-screens
 rm -rf "$shots"
 ```
@@ -31,11 +41,11 @@ The host UI is built with stub drivers and writes temporary PPM files.
 `tools/convert-ui-screenshots.sh` converts them to PNG with
 `tools/ppm-to-png.c`, compiled on the fly against the vendored LodePNG encoder.
 
-One screen by slug after a host build:
+One default screen by slug after a host build:
 
 ```sh
 shots=$(mktemp -d)
-build/ci-ui/deneb-ui --lang en --screenshot-dir "$shots" --screenshot-screen status
+build/ci-ui/deneb-ui --lang en --screenshot-dir "$shots" --screenshot-screen temperature
 sh tools/convert-ui-screenshots.sh "$shots" docs/touchscreen-screens
 rm -rf "$shots"
 ```
@@ -57,10 +67,28 @@ sh tools/convert-ui-screenshots.sh "$shots" docs/touchscreen-screens
 rm -rf "$shots"
 ```
 
+For the installed layout, capture the Status badge, Diagnostics scrolled
+to the LAN requests button, and the five sample attempts. The host renderer
+uses fixed ages and decisions. No network requests or activity file are
+needed. The status-only and RAM builds omit the history page.
+
+```sh
+cmake -S ui -B build/catalog-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Release \
+    -DDENEB_IMAGE_ADMIN=ON -DDENEB_IMAGE_BOOT=ON -DDENEB_IMAGE_STORAGE=ON \
+    -DDENEB_STATUS_ONLY=OFF -DDENEB_RAM_PREVIEW=OFF
+cmake --build build/catalog-ui --parallel --target deneb-ui
+shots=$(mktemp -d)
+for slug in status diagnostics lan-history; do
+    build/catalog-ui/deneb-ui --lang en --screenshot-dir "$shots" --screenshot-screen "$slug"
+done
+sh tools/convert-ui-screenshots.sh "$shots" docs/touchscreen-screens
+rm -rf "$shots"
+```
+
 ## Coverage gaps to capture later
 
-The host catalog is current for static layout and default state. Add target or
-cloud-backed captures for these stateful workflows:
+The host examples illustrate selected states. Add target or cloud-backed
+captures for these workflows:
 
 - Active print with non-zero progress, remaining time, pause/resume, and stop.
 - USB file browser with real files and slicer previews, preheat/continue,
@@ -73,4 +101,4 @@ cloud-backed captures for these stateful workflows:
 - Digital Factory pairing PIN, paired, reconnecting, disconnecting,
   service-error, material-mismatch/cloud-print, and print-job-action states.
 - Firmware-package listing, confirmation, and target-side installation status.
-- Real diagnostics/log-export feedback and ER-code recovery examples.
+- Live LAN request timing, USB summary feedback and ER-code recovery examples.
