@@ -123,6 +123,25 @@ Known media refusals return 409 with outcome `rejected` and reason
 The worker waits up to seven seconds to list or 25 seconds to save,
 limits the reply to 4095 bytes and never retries.
 
+**USB firmware preflight** uses the same HTTPS and setup requirements.
+When `GET /api/v1/deneb/config` includes `usb_updates: true`, POST exactly
+`updates` as plain text without a newline to `/api/v1/deneb/admin/usb`.
+The installed media owner checks up to 128 root entries on a private
+read-only mount and releases it before reporting counts. The six fields
+are `signed`, `bad_signature`, `wrong_board` (includes wrong layout),
+`stock` (recognized UltiMaker archive or payload), `raw` (OpenWrt) and
+`legacy`. Unrecognized files do not count. A signed file still requires
+version and controller checks on the printer. No file is selected or
+installed. An absent or busy drive returns 409. A failed or incomplete
+scan, including the 25-second timeout, returns 503 without any counts.
+
+When the same configuration reports `usb_versions: true`, POST exactly
+`versions` instead to compare signed images with the installed release.
+The reply keeps the six counters above and adds `newer`, `same`, `older`
+and `unordered`. Their sum equals `signed`. A test version on either
+side or a missing installed release identity counts as `unordered`.
+The comparison is read-only. It cannot authorize a reinstall or rollback.
+
 **Settings → Restart printer** requires visible installed Web pages and
 completed setup. Over HTTPS, POST `prepare` as plain text to
 `/api/v1/deneb/admin/restart`, then PUT the exact `confirm` string to
@@ -217,11 +236,22 @@ main status and job routes.
   the SSE status stream). The controller's `M115` reply is the only source of
   `firmware`, `machine_type`, `pcb_id` and `pcb_id_valid`; `controller_identity`
   says whether that reply is `unknown`, `partial` or `complete`. Unreported
-  fields are empty, never invented. The SSE stream carries the same fields
+  fields are empty, never invented. An optional `job_warning` string reports
+  the first command flagged by the [slicer check](SLICER_COMPATIBILITY.md)
+  for an active job. It can be absent when the status frame is full.
+  The SSE stream carries the same fields
 - `GET /api/v1/print_job` — current print job
 - `GET /api/v1/system` — system information
 - `POST /api/v1/deneb/admin/upload` — interactive HTTPS clients send
   `reserve` as plain text to obtain a key for one submission.
+- `GET /api/v1/deneb/admin/activity` — installed HTTPS administration after
+  setup, with the same access as diagnostics. Returns `{"events":[]}` when
+  no usable [LAN records](SECURITY_MODEL.md#activity-record-and-lan-badge)
+  are available. Otherwise `events` holds up to five attempts, newest first.
+  Each has `age_seconds` (nonnegative integer), `group` (`printer`, `cluster`,
+  `settings` or `job`), `method` (`PUT`, `POST` or `DELETE`) and `denied`
+  (boolean). A false value means the request reached its handler. It
+  gives no result or client identity. Reading the record adds no entry.
 - `GET /api/v1/deneb/admin/storage` — `{"free_bytes":N}`, the bytes a
   staged print file may use now: available space less 1 MiB, by the
   stager's own rule. HTTPS only, after setup; 503 if the card cannot be read.
@@ -262,11 +292,11 @@ proof yet.
 | Accurate print controls and stale-state recovery across failure paths | **SOURCE + HOST, partial.** [Dashboard tests](../web/tests/test_ui_motion.cjs) cover offline readings and controls, delayed job replies and recovery. [Stream tests](../web/tests/test_api_sse.cjs) cover silence and REST fallback. |
 | Upload progress and cancel | **SOURCE + HOST.** A progress bar with MiB sent, an announced phase, and **Cancel upload** until the body is sent. A cancel removes the partial file and frees the card lease. A disconnect while the file is staged commits nothing and frees both ([record](evidence/WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md), [browser test](../web/tests/test_network.cjs), [proxy cancellation](../web/tests/test_proxy_upload.cjs)). |
 | Free-space handling | **SOURCE + HOST.** Jobs shows free print storage. A G-code file that will not fit is refused before sending, and a UFP archive larger than the free space gets a warning. The printer checks again when it stages. Target proof is **BLOCKED** ([record](evidence/WEB_UPLOAD_SPACE_2026-12-14.md#open)). |
-| Upload cleanup | **SOURCE + HOST, partial.** The API releases incomplete uploads after a disconnect or 30 seconds without progress. Jobs can remove a confirmed G-code upload from an approved card while the printer is idle. |
+| Upload cleanup | **SOURCE + HOST, partial.** The API unlinks the empty receive file before writing. A disconnect, 30 seconds without progress or an abrupt API exit releases an incomplete body. This does not clear staged or published files on the card. Jobs can remove a confirmed G-code upload from an approved card while the printer is idle. |
 | Job history | **SOURCE + HOST.** Jobs lists print history, newest first, with each result in the browser language, its local end time and the save warnings ([record](evidence/WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md), [history test](../web/tests/test_print_history.cjs)). A print cut short by a restart or power loss is listed as **Interrupted**, with a warning style. It is never added twice, but in rare cases it is missing, for example after a crash just as it is saved, or when the card was unavailable or refused the write. The [interrupted-print limits](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md#limits) list every case. |
 | Local and USB file management | **SOURCE + HOST, partial.** Jobs lists, reprints and deletes saved microSD uploads. When the installed service advertises `usb_jobs`, [Browse USB](../web/tests/test_network.cjs) lists folders and print files eight at a time. Save to microSD requests a copy. Printing needs a separate confirmation. |
 | Trusted-LAN security model with session, origin, rate and audit behavior | **SOURCE + HOST, partial.** The [written model](SECURITY_MODEL.md) has a host check against the sources. Expiring bearer sessions, [sign-in cooldown and revocation on an access change](../web/tests/test_image_https.cjs), the [browser countdown](../web/tests/test_ui_motion.cjs), the `X-Deneb-Request` header, cross-origin refusal and the anonymous [activity record](evidence/PRODUCT_PARITY_2026-12-12.md) have host tests. The activity record names no user. |
-| Redacted diagnostics, update, reboot, rollback and degraded-state UX | **SOURCE + HOST, partial.** Diagnostics download and [confirmed restart](../web/tests/check_restart.cjs) exist. The host test substitutes a recorder for reboot. A manual release check is built, but no image includes it until the owner names its source ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)). The Web UI has no update install or rollback. |
+| Redacted diagnostics, update, reboot, rollback and degraded-state UX | **SOURCE + HOST, partial.** Diagnostics download and [confirmed restart](../web/tests/check_restart.cjs) exist. The host test substitutes a recorder for reboot. Installed developer builds can opt in with `--release-check`. The manual button requests `https://deneb3d.dev/firmware/stable.txt` only when pressed, verifies the TLS certificate and hostname and displays the result. It defaults off and never downloads firmware. The Web UI has no update install or rollback. |
 | Authoritative printer identity and safe motion controls | **SOURCE + HOST, partial.** Identity comes only from `M115`. Motion follows `manual_action_allowed`, and the [jog guard](evidence/PRODUCT_PARITY_2026-12-12.md) checks temperature. |
 | Responsive, keyboard-usable, accessible presentation with readable errors across the supported browser matrix | **SOURCE, partial.** Native controls with labels, visible focus, status announcements, the system color scheme and stacked panels on small screens. No browser matrix is defined or tested. |
 

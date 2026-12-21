@@ -51,6 +51,7 @@ set(DENEB_API_SOURCES
     src/api_printer.c
     src/api_validate.c
     src/api_print_job.c
+    src/upload_spool.c
     src/api_system.c
     src/api_materials.c
     src/api_cluster.c
@@ -117,7 +118,7 @@ target_include_directories(deneb-api PRIVATE ${DENEB_API_INCLUDE_DIRS})
 
 option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
 if(DENEB_IMAGE_STORAGE)
-    target_sources(deneb-api PRIVATE src/history_queue.c src/upload_spool.c ../common/print/sd_card.c ../common/print/background_action.c)
+    target_sources(deneb-api PRIVATE src/history_queue.c ../common/print/sd_card.c ../common/print/background_action.c)
     target_compile_definitions(deneb-api PRIVATE DENEB_IMAGE_STORAGE
         DENEB_WEB_PAIR_PATH="/var/run/deneb-web-pair")
 endif()
@@ -125,8 +126,15 @@ endif()
 
 option(DENEB_RAM_PREVIEW "Read-only dashboard on the interactive RAM image" OFF)
 option(DENEB_IMAGE_ADMIN "Installed image administration over the image HTTPS proxy" OFF)
+option(DENEB_SD_EXT4 "Experimental microSD executor for isolated Linux images" OFF)
+if(DENEB_SD_EXT4)
+    if(NOT CMAKE_CROSSCOMPILING OR NOT DENEB_IMAGE_ADMIN OR DENEB_RAM_PREVIEW)
+        message(FATAL_ERROR "The microSD executor requires a full cross-built administration image")
+    endif()
+    target_compile_definitions(deneb-api PRIVATE DENEB_SD_EXT4)
+endif()
 # The owner has not named the release source or how its answer is trusted
-# (roadmap Open Owner Decisions). No image sets this.
+# for public builds. Installed developer builds can opt in with --release-check.
 option(DENEB_RELEASE_CHECK "Check for update route for the Web UI" OFF)
 if(DENEB_RAM_PREVIEW)
     if(NOT DENEB_IMAGE_ADMIN)
@@ -188,6 +196,9 @@ endif()
 target_link_libraries(deneb-api PRIVATE m pthread crypt)
 
 if(BUILD_HOST_STUB)
+    if(DENEB_SD_EXT4)
+        message(FATAL_ERROR "DENEB_SD_EXT4 requires a live controller backend")
+    endif()
     target_compile_definitions(deneb-api PRIVATE BACKEND_ZMQ_STUB)
 elseif(DENEB_IMAGE_ADMIN AND NOT DENEB_RAM_PREVIEW)
     target_compile_definitions(deneb-api PRIVATE DENEB_WEB_RESTART DENEB_WEB_USB)
@@ -249,14 +260,22 @@ target_compile_definitions(deneb-admin-format-tests PRIVATE DENEB_IMAGE_ADMIN)
 target_compile_options(deneb-admin-format-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
 target_link_options(deneb-admin-format-tests PRIVATE -Wl,--gc-sections)
 add_test(NAME deneb-admin-format-tests COMMAND deneb-admin-format-tests)
+add_test(NAME deneb-admin-format-rejects-stub
+    COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_SOURCE_DIR}" -B admin-format-stub
+        -DCMAKE_SYSTEM_NAME=Linux -DBUILD_HOST_STUB=ON
+        -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DDENEB_SD_EXT4=ON)
+set_tests_properties(deneb-admin-format-rejects-stub PROPERTIES
+    PASS_REGULAR_EXPRESSION "CMake Error.*DENEB_SD_EXT4 requires a live controller backend")
 add_executable(deneb-admin-storage-tests tests/test_admin_storage.c src/api_http.c src/api_print_job.c src/upload_spool.c
     src/json_writer.c ../common/print/print_job_file.c ../common/print/print_job_review.c
+    ../common/print/print_profile.c ../common/print/print_state_rules.c ../common/print/material_catalog.c
     ../common/print/sha256.c)
 target_include_directories(deneb-admin-storage-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
 target_compile_definitions(deneb-admin-storage-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_IMAGE_STORAGE
     DENEB_PRINT_JOB_LOCAL_SCAN_DIR=".")
 target_compile_options(deneb-admin-storage-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
-target_link_options(deneb-admin-storage-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatvfs)
+target_link_options(deneb-admin-storage-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatvfs
+    -Wl,--wrap=deneb_print_job_file_metadata_fd)
 add_test(NAME deneb-admin-storage-tests COMMAND deneb-admin-storage-tests)
 add_executable(deneb-receipt-tests tests/test_upload_receipt.c src/upload_receipt.c)
 target_include_directories(deneb-receipt-tests PRIVATE src)
@@ -318,7 +337,7 @@ foreach(upload_test IN ITEMS deneb-storage-upload-tests deneb-browser-storage-up
     target_link_options(${upload_test} PRIVATE -Wl,--gc-sections -Wl,--wrap=api_http_route
         -Wl,--wrap=api_print_job_commit_upload -Wl,--wrap=api_print_job_release_upload
         -Wl,--wrap=deneb_print_job_file_extract_ufp_model_gcode
-        -Wl,--wrap=renameat -Wl,--wrap=fstatvfs)
+        -Wl,--wrap=renameat2 -Wl,--wrap=renameat -Wl,--wrap=fstatvfs)
     target_link_libraries(${upload_test} PRIVATE m pthread)
     add_test(NAME ${upload_test} COMMAND ${upload_test})
     set_tests_properties(${upload_test} PROPERTIES TIMEOUT 5)
@@ -342,7 +361,7 @@ if(NODE_EXECUTABLE)
         COMMAND "${NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_ui_motion.cjs")
     if(BUILD_HOST_STUB)
         add_executable(deneb-preview-api-fixture ${DENEB_API_SOURCES}
-            src/upload_spool.c src/api_admin.c src/upload_receipt.c src/history_queue.c
+            src/api_admin.c src/upload_receipt.c src/history_queue.c
             ../common/print/admin_settings.c
             ../common/print/sd_card.c ../common/print/background_action.c)
         target_compile_definitions(deneb-preview-api-fixture PRIVATE
@@ -373,7 +392,7 @@ if(NODE_EXECUTABLE)
             ../common/print/sd_card.c)
         target_compile_definitions(deneb-api-upload-fixture PRIVATE
             DENEB_WEB_RESTART DENEB_RESTART_CONFIRM_SECONDS=3
-            DENEB_WEB_USB DENEB_USB_LIST_MS=1000 DENEB_USB_SAVE_MS=1200
+            DENEB_WEB_USB DENEB_USB_LIST_MS=1000 DENEB_USB_SAVE_MS=1200 DENEB_USB_UPDATES_MS=900
             DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT="." DENEB_SD_ROOT="."
             DENEB_ACTIVITY_PATH="./deneb-remote.activity")
         target_compile_definitions(deneb-api-upload-fixture PRIVATE DENEB_WIFI_PROFILE)
@@ -435,7 +454,8 @@ if(NODE_EXECUTABLE)
             target_compile_definitions(deneb-admin-pages-fixture PRIVATE DENEB_ADMIN_ROOT="." TEST_PANEL_FINGERPRINT)
             add_test(NAME deneb-image-https-tests COMMAND "${NODE_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/tests/test_image_https.cjs"
-                "$<TARGET_FILE:deneb-api-upload-fixture>" "${LIGHTTPD_EXECUTABLE}" "" "$<TARGET_FILE:deneb-admin-pages-fixture>")
+                "$<TARGET_FILE:deneb-api-upload-fixture>" "${LIGHTTPD_EXECUTABLE}" "" "$<TARGET_FILE:deneb-admin-pages-fixture>"
+                "$<BOOL:${DENEB_RELEASE_CHECK}>")
             set_tests_properties(deneb-image-https-tests PROPERTIES TIMEOUT 35)
             add_test(NAME deneb-image-routes-tests COMMAND "${NODE_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/tests/test_image_routes.cjs"
@@ -499,7 +519,8 @@ if(ZMQ_TEST_INCLUDE_DIR AND ZMQ_TEST_LIBRARY)
         target_link_options(deneb-${client}-rpc-tests PRIVATE -Wl,--gc-sections)
         target_link_libraries(deneb-${client}-rpc-tests PRIVATE "${ZMQ_TEST_LIBRARY}" pthread)
         if(client STREQUAL "web")
-            target_compile_definitions(deneb-${client}-rpc-tests PRIVATE TEST_WEB_BACKEND)
+            target_compile_definitions(deneb-${client}-rpc-tests PRIVATE TEST_WEB_BACKEND
+                DENEB_PRINT_HISTORY_PATH="fixture-history.json")
             # The status projection regression drives the real subscription path.
             target_sources(deneb-${client}-rpc-tests PRIVATE
                 ../common/print/print_backend_route.c
@@ -508,6 +529,7 @@ if(ZMQ_TEST_INCLUDE_DIR AND ZMQ_TEST_LIBRARY)
                 ../common/print/print_timing_rules.c
                 ../common/print/printer_status_response.c
                 ../common/print/status_payload.c)
+            target_include_directories(deneb-${client}-rpc-tests PRIVATE ../printsvc/src)
         endif()
         add_test(NAME deneb-${client}-rpc-tests COMMAND deneb-${client}-rpc-tests)
         set_tests_properties(deneb-${client}-rpc-tests PROPERTIES TIMEOUT 10)

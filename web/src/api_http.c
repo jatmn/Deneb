@@ -105,6 +105,7 @@ static const api_route_t routes[] = {
     {"GET",  "/api/v1/deneb/admin/storage",                        api_admin_storage_get,     1},
     {"POST", "/api/v1/deneb/admin/files",                          api_admin_files,           1},
     {"PUT",  "/api/v1/deneb/admin/files",                          api_admin_files,           1},
+    {"POST", "/api/v1/deneb/admin/files/inspect",                  api_admin_inspect,         1},
 #ifdef DENEB_WEB_USB
     {"POST", "/api/v1/deneb/admin/usb",                            api_admin_usb,             1},
     {"PUT",  "/api/v1/deneb/admin/usb",                            api_admin_usb,             1},
@@ -123,7 +124,9 @@ static const api_route_t routes[] = {
     {"PUT",  "/api/v1/deneb/admin/reject-job-warnings",            api_admin_job_policy_put,  1},
 #endif
     {"PUT",  "/api/v1/deneb/admin/wifi",                           api_admin_wifi_put,        1},
+    {"GET",  "/api/v1/deneb/admin/activity",                       api_admin_activity_get,    1},
     {"GET",  "/api/v1/deneb/admin/diagnostics",                    api_admin_diagnostics_get, 1},
+    {"GET",  "/api/v1/deneb/admin/profile",                        api_admin_profile_get,     1},
     {"POST", "/api/v1/deneb/admin/format",                         api_admin_format_post,     1},
     {"PUT",  "/api/v1/deneb/admin/format",                         api_admin_format_put,      1},
 #ifdef DENEB_WEB_RESTART

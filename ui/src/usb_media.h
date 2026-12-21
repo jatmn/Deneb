@@ -28,6 +28,7 @@ int usb_update_child(const char *drive);
  * on every compiler instead of failing to link only in unoptimised builds. */
 int usb_media_export(const char *summary);
 int usb_export_child(const char *summary);
+int usb_web_updates_child(bool versions);
 #endif
 /* Import child only. Open the root of a private read-only mount of the
  * drive present now. usb_media_id(root) names that drive. Returns

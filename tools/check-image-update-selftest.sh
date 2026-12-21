@@ -216,7 +216,8 @@ deneb=(etc/deneb/{booted-version,card.cid,setup-v1.complete,tls/server.pem,touch
 files=("${deneb[@]}" etc/config/{deneb,dropbear,network,system,wireless}
        etc/shadow etc/dropbear/authorized_keys etc/dropbear/dropbear_{ecdsa,ed25519,rsa}_host_key)
 boot=(etc/rc.d/K50dropbear etc/rc.d/S19dropbear)
-printf '/%s\n' "${deneb[@]}" "${boot[@]}" www/deneb | sort > expected
+plate=etc/deneb/plate-occupied
+printf '/%s\n' "${deneb[@]}" "$plate" "${boot[@]}" www/deneb | sort > expected
 sed '/^[[:space:]]*$/d; /^#/d' "$keep" | sort > actual
 diff -u expected actual || fail 'unexpected update settings selection'
 repo="$here/.."
@@ -251,6 +252,7 @@ if [[ -n $rootfs ]]; then
         sha256sum -c - || fail 'review the changed OpenWrt settings selector'
     sed -i 's@/etc/sysupgrade.conf /lib/upgrade/keep.d/\*@./etc/sysupgrade.conf ./lib/upgrade/keep.d/*@' selector
     stage_settings_lists "$rootfs"
+    [[ ! -e $rootfs/$plate && ! -L $rootfs/$plate ]] || fail 'preinstalled plate occupancy marker'
     for list in base-files base-files-essential deneb; do
         [[ -f old/lib/upgrade/keep.d/$list ]] || fail "missing settings list $list"
     done
@@ -290,7 +292,14 @@ for new in ssh-on ssh-off; do
         toggle=on
     fi
     paths=("${files[@]}" www/deneb)
-    if [[ $new == ssh-on ]]; then paths+=("${boot[@]}"); fi
+    # The installed service claims the plate with an empty private file.
+    # Exercise both an occupied plate and an already cleared one.
+    if [[ $new == ssh-on ]]; then
+        : > "old/$plate"
+        paths+=("${boot[@]}" "$plate")
+    else
+        rm "old/$plate"
+    fi
     printf '%s\n' "${paths[@]}" | sort > approved
     if [[ -n $rootfs ]]; then
         select_settings || fail 'installed settings selection differs'
@@ -302,6 +311,12 @@ for new in ssh-on ssh-off; do
     ln -s ../usr/share/deneb/www "$new/www/deneb"
     echo defaults > "$new/etc/config/deneb"
     tar xzf settings.tgz -C "$new"
+    if [[ -f old/$plate ]]; then
+        [[ -f $new/$plate && ! -L $new/$plate && ! -s $new/$plate &&
+           $(stat -c %a "$new/$plate") == 600 ]] || fail 'lost or changed plate occupancy marker'
+    else
+        [[ ! -e $new/$plate && ! -L $new/$plate ]] || fail 'invented plate occupancy marker'
+    fi
     for path in "${files[@]}"; do
         cmp "old/$path" "$new/$path"
         [[ $(stat -c %a "$new/$path") == 600 ]] || fail "changed permissions on $path"
@@ -323,6 +338,7 @@ for new in ssh-on ssh-off; do
     mkdir "$new/tmp"
     (cd "$new" && test -d www/deneb && ../pages "$toggle" && test -d www/deneb) ||
         fail 'restored Web visibility cannot be read or changed'
+    echo "PASS: plate occupancy matches the pre-update state ($new)"
 done
 echo 'PASS: setup, touch sounds, job warning settings, card receipt, service links and Web visibility survive a host archive round trip'
 

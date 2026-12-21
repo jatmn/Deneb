@@ -97,6 +97,14 @@ ui.updateStatus(heating);
 assert.equal(fields['abort-print-btn'].disabled, false, 'standalone heat remains stoppable');
 ui.updateStatus(idle);
 assert.equal(fields['abort-print-btn'].disabled, true);
+assert.match(ui.pages.jobs(), /id="plate-waiting"/);
+assert.match(ui.pages.status(), /id="plate-waiting"/);
+fields['plate-waiting'] = {hidden: true};
+ui.updateStatus({...idle, plate_waiting: true});
+assert.equal(fields['plate-waiting'].hidden, false);
+ui.updateStatus(idle);
+assert.equal(fields['plate-waiting'].hidden, true);
+delete fields['plate-waiting'];
 fields['connection-help'] = {};
 for (const id of ['nozzle-temp', 'nozzle-target', 'pos-x', 'progress-text', 'time-left', 'filename'])
     fields[id] = {};
@@ -191,6 +199,22 @@ for (const data of [streamed, polled]) {
     assert.equal(fields['bed-target'].textContent, ' → 50°C');
 }
 assert.match(ui.pages.status(), /abort-print-btn/);
+assert.match(ui.pages.status(), /id="job-warning"[^>]*hidden/);
+fields['job-warning'] = {};
+fields['job-warning-text'] = {};
+const warned = {...idle, status: 'pre_print', native_active: true, job_warning: 'T1 on line 2'};
+for (const status of [warned, {...warned, status: 'printing'}, {...warned, status: 'paused'}]) {
+    ui.updateStatus(status);
+    assert.equal(fields['job-warning'].hidden, false);
+    assert.equal(fields['job-warning-text'].textContent, warned.job_warning);
+}
+for (const change of [{job_warning: undefined}, {connected: false}, {status: 'error'}, {status: 'offline'},
+    {has_error: true}, {native_active: false}, {job_warning: {}}]) {
+    ui.updateStatus(warned);
+    ui.updateStatus({...warned, ...change});
+    assert.equal(fields['job-warning'].hidden, true);
+    assert.equal(fields['job-warning-text'].textContent, '');
+}
 // Render with the exact Web resources served by the locale endpoint.
 context.localStorage = {getItem: () => null};
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/i18n.js'), 'utf8'), context);
@@ -206,6 +230,16 @@ for (const name of catalogs) {
         assert.notEqual(strings['web.control.confirm_abort'], 'Are you sure you want to cancel the print?', name);
     }
     context.Deneb.i18n.strings = strings;
+    ui.currentPage = 'control';
+    ui.updateStatus({...idle, plate_waiting: true, manual_action_allowed: true});
+    assert.ok(jog.disabled && !heat.disabled, name);
+    assert.equal(fields['motion-note'].textContent, strings['web.control.motion_plate'], name);
+    ui.updateStatus({...idle, plate_waiting: true, connected: false});
+    assert.equal(fields['motion-note'].textContent, strings['web.control.motion_unavailable'], name);
+    ui.updateStatus({...idle, plate_waiting: false});
+    assert.ok(!jog.disabled, name);
+    assert.equal(fields['motion-note'].textContent, strings['web.control.motion_ready'], name);
+    ui.currentPage = 'status';
     ui.updateStatus(heating);
     assert.equal(fields['status-text'].textContent, strings['status.heating'], name);
 }
@@ -396,6 +430,52 @@ assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.j
     Object.assign(context.Deneb.i18n, {strings, lang});
 }
 
+function checkCancelFocus() {
+    const header = {offsetHeight: 138};
+    const style = {};
+    const listeners = {};
+    let resize;
+    const document = {
+        body: {hasAttribute: () => false},
+        documentElement: {style},
+        querySelector: selector => selector === 'header' ? header : null,
+        addEventListener(type, listener) { listeners[type] = listener; }
+    };
+    const dashboard = {
+        document, location: {hash: '#/control'}, addEventListener() {},
+        CSS: {supports: selector => selector === 'selector(:focus-visible)'},
+        ResizeObserver: class {
+            constructor(callback) { this.callback = callback; }
+            observe(target) { assert.equal(target, header); resize = this.callback; }
+        },
+        Deneb: {
+            api: {get: async () => ({setup_complete: true}), connectSSE() {}, onStatus() {}, pollStatus() {}},
+            i18n: {load() {}}, ui
+        }
+    };
+    dashboard.window = dashboard;
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/app.js'), 'utf8'), dashboard);
+    listeners.DOMContentLoaded();
+    assert.equal(fields['cancel-notice'].hidden, false);
+    assert.equal(fields['cancel-dismiss'].hidden, false);
+    assert.equal(fields['pause-print-btn'].disabled, false);
+
+    // Tab from Dismiss to Pause with the timeout notice still expanded.
+    document.activeElement = {...fields['cancel-dismiss'], matches: () => false};
+    resize();
+    const scrolls = [];
+    document.activeElement = {
+        ...fields['pause-print-btn'],
+        matches: selector => selector.includes('main :focus-visible'),
+        scrollIntoView({block, inline}) { scrolls.push([style.scrollPaddingTop, block, inline]); }
+    };
+    listeners.focusin();
+    assert.deepEqual(scrolls, [['143px', 'nearest', 'nearest']]);
+    header.offsetHeight = 118; // Rotate while Pause still has focus.
+    resize();
+    assert.deepEqual(scrolls[1], ['123px', 'nearest', 'nearest']);
+}
+
 async function checkRecovery(app) {
     context.window.AbortController = AbortController;
     context.setTimeout = setTimeout;
@@ -416,8 +496,15 @@ async function checkRecovery(app) {
     fields['nozzle-val'] = {value: '200'};
     fields['nozzle-result'] = {};
     fields['bed-result'] = {};
+    const cancelledResult = fields['cancel-result'] = element();
+    fields['cancel-notice'] = {hidden: true};
+    fields['cancel-dismiss'] = {};
+    fields['abort-print-btn'] = {};
     context.confirm = () => true;
     ui.currentPage = 'control';
+    ui.updateStatus({...idle, plate_waiting: true});
+    app.jog('X', 1);
+    assert.deepEqual(commands, [], 'dispatch must recheck removal even if a button was enabled');
     ui.updateStatus(stale);
     app.setNozzle();
     app.setBed();
@@ -425,7 +512,12 @@ async function checkRecovery(app) {
     app.cmd('resume');
     app.jog('X', 1);
     assert.deepEqual(commands, []);
+    context.confirm = () => false;
     app.cmdAbort();
+    assert.deepEqual(commands, []);
+    context.confirm = () => true;
+    await app.cmdAbort();
+    assert.equal(cancelledResult.textContent, app.i18n.t('web.control.cancel_accepted'));
     await app.cmdCooldown();
     assert.deepEqual(commands.map(([, body]) => body.temperature ?? body), ['abort', 0, 0]);
 
@@ -461,18 +553,51 @@ async function checkRecovery(app) {
     await stalled;
     assert.equal(feedback.textContent, app.i18n.t('web.control.pause_unknown'));
     const superseded = app.cmd('pause');
+    const expirePause = expire;
     let cancelled = false;
     app.api.request = async (method, path, action) => {
         cancelled = action === 'abort';
         return {message: 'OK'};
     };
-    app.cmdAbort();
+    await app.cmdAbort();
     assert.ok(cancelled);
     assert.ok(fields['pause-print-btn'].disabled);
     assert.equal(feedback.textContent, '');
-    expire();
+    expirePause();
     await superseded;
     assert.equal(feedback.textContent, '');
+    const stops = [];
+    app.api.request = (method, path, action, signal) => new Promise((resolve, reject) => {
+        stops.push({method, path, action, signal});
+        signal.addEventListener('abort', () => reject(Error('deadline')));
+    });
+    const aborting = app.cmdAbort();
+    assert.ok(fields['abort-print-btn'].disabled && fields['pause-print-btn'].disabled);
+    ui.currentPage = 'status';
+    ui.updateStatus(running);
+    assert.ok(fields['abort-print-btn'].disabled);
+    app.cmdAbort();
+    expire();
+    await aborting;
+    assert.equal(stops.length, 1);
+    assert.equal(stops[0].method, 'PUT');
+    assert.equal(stops[0].path, '/print_job/state');
+    assert.equal(stops[0].action, 'abort');
+    assert.equal(stops[0].signal.aborted, true);
+    assert.equal(fields['abort-print-btn'].disabled, false);
+    assert.equal(fields['cancel-dismiss'].hidden, false);
+    assert.equal(cancelledResult.textContent, app.i18n.t('web.control.cancel_unknown'));
+    checkCancelFocus();
+    ui.currentPage = 'status';
+    for (const [response, key] of [
+        [{}, 'cancel_unknown'], [{message: 'invalid'}, 'cancel_unknown'],
+        [{accepted: true, queue_cleared: false}, 'cancel_queue']
+    ]) {
+        app.api.request = async () => response;
+        await app.cmdAbort();
+        assert.equal(cancelledResult.textContent, app.i18n.t('web.control.' + key));
+    }
+    ui.currentPage = 'control';
     context.setTimeout = setTimeout;
     context.clearTimeout = clearTimeout;
     app.api.request = send;
@@ -748,6 +873,7 @@ async function settings() {
     assert.equal(htmlWrites, 0);
     assert.deepEqual(releaseResult.childNodes, []);
     assert.equal(fields['release-check'].disabled, false);
+    await firmwareSettings(app);
     assert.equal(fields['ssh-pair-label'].hidden, false);
     assert.equal(fields['ssh-toggle']['aria-pressed'], 'false');
     assert.equal(fields['sd-preview'].textContent, '4096 MiB / 256 MiB');
@@ -860,6 +986,109 @@ async function sdFormat(app, enable) {
     }
 }
 
+async function firmwareSettings(app) {
+    // Local media has its own capability, independent of the online check.
+    assert.match(ui.pages.settings(), /id="firmware-card" hidden>.*onclick="Deneb.scanFirmware\(\)"/);
+    const firmware = fields['firmware-card'] = element();
+    const build = fields['firmware-build'] = element();
+    const scan = fields['firmware-scan'] = element();
+    const result = fields['firmware-result'] = element();
+    const api = app.api;
+    const report = {signed: 0, bad_signature: 0, wrong_board: 0, stock: 0, raw: 0, legacy: 0};
+    let available = false, versions = false, scans = 0;
+    let answer = async () => ({...report, stock: 2, signed: 1});
+    app.api = {
+        get: async url => {
+            if (url === '/deneb/config') return {auth_enabled: true, image_admin: true, pairing_required: true,
+                usb_updates: available, usb_versions: versions};
+            if (url === '/deneb/version') return {deneb_version: '1.2.3', image_platform: 'UM2C'};
+            return api.get(url);
+        },
+        post(url, body, signal) {
+            assert.equal(url, '/deneb/admin/usb');
+            assert.equal(body, versions ? 'versions' : 'updates');
+            ++scans;
+            return answer(signal);
+        }
+    };
+    await app.loadSettings();
+    assert.ok(firmware.hidden);
+    available = true;
+    context.window.location.protocol = 'http:';
+    await app.loadSettings();
+    assert.ok(firmware.hidden);
+    app.scanFirmware();
+    context.window.location.protocol = 'https:';
+    await app.loadSettings();
+    assert.equal(firmware.hidden, false);
+    assert.equal(build.textContent, 'Deneb 1.2.3 · UM2C');
+    assert.equal(scans, 0);
+    const scanning = app.scanFirmware();
+    assert.ok(!scan.disabled, 'Scan USB stays focusable while checking the drive');
+    assert.equal(scan.getAttribute('aria-disabled'), 'true');
+    app.scanFirmware();
+    await scanning;
+    assert.equal(scans, 1);
+    assert.equal(scan.getAttribute('aria-disabled'), 'false');
+    assert.equal(result.firstChild.className, 'error');
+    assert.equal(result.firstChild.textContent, '2 × ');
+    assert.equal(result.firstChild.firstChild.textContent, app.i18n.t('web.firmware.stock'));
+    assert.equal(result.childNodes[2].firstChild.textContent, app.i18n.t('web.firmware.review'));
+    const split = {...report, signed: 6, older: 2, same: 1, newer: 2, unordered: 1};
+    for (const legacy of [false, true]) {
+        available = legacy;
+        versions = true;
+        await app.loadSettings();
+        assert.equal(firmware.hidden, false);
+        answer = async () => split;
+        await app.scanFirmware();
+        assert.equal(result.childNodes.length, 5);
+        for (const key of ['older', 'same', 'newer', 'unordered']) {
+            const row = result.childNodes.find(x => x.firstChild['data-i18n'] === 'web.firmware.' + key);
+            assert.equal(row.textContent, split[key] + ' × ');
+            if (key === 'older') assert.equal(row.className, 'error');
+        }
+    }
+    for (const invalid of [report, {...split, signed: 5}, {...split, newer: -1, same: 4},
+        {...split, older: '2'}, {...split, newer: 125, signed: 129}]) {
+        answer = async () => invalid;
+        await app.scanFirmware();
+        assert.equal(result.childNodes.length, 1);
+        assert.equal(result.firstChild.firstChild.textContent, app.i18n.t('web.firmware.failed'));
+    }
+    versions = false;
+    await app.loadSettings();
+    for (const [reply, message] of [
+        [report, 'web.firmware.empty'], [{signed: 1}, 'web.firmware.failed'],
+        [{...report, signed: 128, raw: 1}, 'web.firmware.failed'],
+        [{...report, stock: '<img>'}, 'web.firmware.failed'],
+        [{rejected: true, reason: 'absent'}, 'web.usb.absent'],
+        [{rejected: true, reason: 'busy'}, 'web.firmware.busy']
+    ]) {
+        answer = async () => { if (reply.rejected) throw reply; return reply; };
+        await app.scanFirmware();
+        assert.equal(result.childNodes.length, 1);
+        assert.equal(result.firstChild.firstChild.textContent, app.i18n.t(message));
+        assert.equal(scan.getAttribute('aria-disabled'), 'false');
+    }
+    let deadline, finish;
+    context.window.setTimeout = (fn, ms) => { assert.equal(ms, 28000); deadline = fn; };
+    answer = signal => new Promise((resolve, reject) => signal.addEventListener('abort', reject));
+    const stalled = app.scanFirmware();
+    deadline();
+    await stalled;
+    assert.equal(result.firstChild.firstChild.textContent, app.i18n.t('web.firmware.failed'));
+    context.window.setTimeout = setTimeout;
+    answer = () => new Promise(resolve => { finish = resolve; });
+    const previous = app.scanFirmware();
+    await app.loadSettings();
+    finish({...report, signed: 1});
+    await previous;
+    assert.equal(result.firstChild, undefined);
+    assert.equal(scan.getAttribute('aria-disabled'), 'false');
+    app.api = api;
+}
+
 async function language() {
     const i18n = context.Deneb.i18n;
     const select = fields['lang-select'] = {};
@@ -948,6 +1177,75 @@ async function previewNavigation() {
     assert.deepEqual(pages, ['status', 'status', 'status', 'status', 'status', 'about']);
 }
 previewNavigation().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function profileRead() {
+    const rendered = {'profile-read': {disabled: true}, 'profile-result': {textContent: ''}};
+    let expire;
+    const browser = {
+        document: {getElementById: id => rendered[id]},
+        window: {AbortController, location: {protocol: 'https:'}},
+        setTimeout: fn => { expire = fn; return fn; },
+        clearTimeout: fn => { if (expire === fn) expire = null; }
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/ui.js'), 'utf8'), browser);
+    const {Deneb} = browser;
+    const view = Deneb.ui;
+    const result = rendered['profile-result'];
+    const button = rendered['profile-read'];
+    Deneb.i18n = {t: key => key};
+    let accept, signal;
+    Deneb.api = {get: (route, abort) => {
+        assert.equal(route, '/deneb/admin/profile');
+        signal = abort;
+        return new Promise((resolve, reject) => {
+            accept = resolve;
+            signal.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+    }};
+    const connected = () => view.updateProfileButton(view.lastStatus = idle);
+    const profile = {brand: '<Studio>', material: 'PETG', color: 'Sea blue', nozzle_mm: '0.6'};
+    assert.match(view.pages.status(), /id="profile-read"/);
+    Deneb.ramPreview = true;
+    assert.doesNotMatch(view.pages.status(), /id="profile-read"/);
+    Deneb.ramPreview = false;
+    connected();
+    let pending = view.readProfile();
+    assert.ok(button.disabled);
+    assert.equal(view.readProfile(), undefined);
+    assert.equal(result.textContent, 'web.profile.reading');
+    accept(profile);
+    await pending;
+    assert.match(result.textContent, /0\.6 mm[\s\S]*<Studio>[\s\S]*PETG[\s\S]*Sea blue/);
+    assert.ok(!button.disabled && !expire);
+    for (const bad of [{}, {...profile, nozzle_mm: '9'}, {...profile, color: {}}]) {
+        pending = view.readProfile();
+        accept(bad);
+        await pending;
+        assert.equal(result.textContent, 'web.profile.failed');
+    }
+    pending = view.readProfile();
+    expire();
+    await pending;
+    assert.ok(signal.aborted && !button.disabled);
+    assert.equal(result.textContent, 'web.profile.failed');
+    pending = view.readProfile();
+    accept(profile);
+    view.updateProfileButton({connected: false});
+    assert.ok(signal.aborted && button.disabled);
+    connected();
+    const next = view.readProfile();
+    await pending;
+    assert.equal(result.textContent, 'web.profile.reading');
+    assert.ok(button.disabled);
+    accept(profile);
+    await next;
+    browser.window.location.protocol = 'http:';
+    view.updateProfileButton(idle);
+    assert.equal(result.textContent, '');
+    assert.ok(button.disabled);
+    assert.equal(view.readProfile(), undefined);
+}
+profileRead().catch(error => { console.error(error); process.exitCode = 1; });
 
 async function jobsLogin() {
     const location = {protocol: 'https:', hash: '#/jobs'};

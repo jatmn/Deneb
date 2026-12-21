@@ -70,6 +70,8 @@ typedef struct {
     unsigned int finish_drain_ticks;
     unsigned int finish_stable_reports;
     uint64_t manual_id;
+    uint64_t plate_id; /* nonzero identifies the removal confirmation */
+    char plate_job_uuid[37]; /* volatile, never an active command target */
     deneb_manual_state_t manual_state;
     int time_total;
     int time_left;
@@ -91,6 +93,7 @@ static inline void deneb_status_invalidate_probe(deneb_status_t *s)
 void deneb_status_init(deneb_status_t *status);
 const char *deneb_status_state_name(deneb_print_state_t state);
 int deneb_status_has_active_print(const deneb_status_t *status);
+bool deneb_status_material_sample_ready(const deneb_status_t *status);
 int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size_t out_sz);
 int deneb_status_serialize_frame(const deneb_status_t *status, char *out, size_t out_sz);
 
