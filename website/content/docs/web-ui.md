@@ -404,6 +404,13 @@ percentage when `connected` is false.
 
 ## What it can do today
 
+In **Status → Saved print settings**, choose **Read settings** to see
+the last configured nozzle size, material brand, type and color. The
+read time is local to your browser. Read again after changing the
+selection on the touchscreen. Check the fitted nozzle and spool in
+person before printing. If the saved material cannot be read, check its
+microSD card and the selection on the printer.
+
 <div class="deneb-mini-grid">
   <div class="deneb-mini-card">
     <h3>Live telemetry</h3>
