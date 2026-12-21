@@ -556,9 +556,9 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/change-material.png" data-title="Change Material" data-caption="Check the suggested temperature for the selected profile. Heating starts only when you tap Set.">
+  <a class="deneb-zoom" href="/images/screens/change-material.png" data-title="Change Material" data-caption="The built-in Generic PETG profile suggests 245 °C. Imported profiles start at 210 °C. Check the temperature for your filament before tapping Set to heat the nozzle.">
     <div class="deneb-bezel">
-      <img src="/images/screens/change-material.png" width="320" height="240" alt="Change Material showing a 245 °C suggestion and the Set button" loading="lazy">
+      <img src="/images/screens/change-material.png" width="320" height="240" alt="Change Material showing the 245 °C suggestion for Generic PETG and the Set button" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -566,7 +566,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Change Material</h3>
-    <p>Check the suggested temperature for the selected profile. Heating starts only when you tap Set.</p>
+    <p>The built-in Generic PETG profile suggests 245 °C. Imported profiles start at 210 °C. Check the temperature for your filament before tapping Set to heat the nozzle.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
