@@ -12,12 +12,12 @@
 #   open-writes   API routes other than GET with no route authentication
 #   auth-routes   routes that need a session when a Web password is set
 #   admin-routes  routes that exist only with image administration
-#   unbuilt-routes routes behind a build switch that no image sets
+#   optional-routes administration routes requiring a separate build switch
 #   upload-limits request body limits per URL in the installed lighttpd.conf
 #   facts         named limits and defaults: proxy prefixes, SSH login,
-#                 sessions, pairing, the activity record, the LAN badge
-#                 and what the HTTPS route matrix reads, and whether an
-#                 image build names a switch of an unbuilt route
+#                 sessions, pairing, the activity record, the LAN badge,
+#                 what the HTTPS route matrix reads and how the image
+#                 build selects the manual release check
 #
 # The script also fails on a socket bind or listen on a source line it
 # has not reviewed, a ZeroMQ endpoint off loopback, an administration route
@@ -256,26 +256,22 @@ check_loopback() {
     compare loopback 3 "$rows"
 }
 
-# Build switches that no image sets. A route behind one is absent from
-# every image, and no image build file may name the switch.
-UNBUILT_SWITCHES='DENEB_RELEASE_CHECK'
-
-# Print METHOD PATH FLAG ADMIN UNBUILT for each route of the API route table.
+# Print METHOD PATH FLAG ADMIN OPTIONAL for each route of the API route table.
 routes() {
     local table=$root/web/src/api_http.c materials
     materials=$(sed -n 's/^#define CLUSTER_MATERIALS_PATH "\([^"]*\)"$/\1/p' "$root/web/src/api_cluster.h")
-    awk -v materials="$materials" -v unbuilt="$UNBUILT_SWITCHES" '
-        BEGIN { depth = 0; n = split(unbuilt, list, " "); for (i = 1; i <= n; i++) off[list[i]] = 1 }
+    awk -v materials="$materials" '
+        BEGIN { depth = 0 }
         /^static const api_route_t routes\[\] = \{/ { inside = 1; next }
         !inside { next }
         /^[ \t]*\{NULL, NULL, NULL, 0\}/ { inside = 0; done = 1; next }
         /^#if/ {
-            stack[depth] = ($0 ~ /DENEB_IMAGE_ADMIN/)
-            absent_stack[depth] = ($1 == "#ifdef" && NF == 2 && ($2 in off))
+            stack[depth] = ($1 == "#ifdef" && NF == 2 && $2 == "DENEB_IMAGE_ADMIN")
+            optional_stack[depth] = ($1 == "#ifdef" && NF == 2 && $2 == "DENEB_RELEASE_CHECK")
             depth++
             next
         }
-        /^#else/ { stack[depth - 1] = 0; absent_stack[depth - 1] = 0; next }
+        /^#else/ { stack[depth - 1] = 0; optional_stack[depth - 1] = 0; next }
         /^#endif/ { depth--; next }
         /^[ \t]*\{"/ {
             line = $0
@@ -292,27 +288,26 @@ routes() {
             } else { print "UNPARSED " line; next }
             if (!match(line, /,[ \t]*[01]\},?[ \t]*(\/\*.*)?$/)) { print "UNPARSED " line; next }
             flag = substr(line, RSTART, RLENGTH); gsub(/[^01]/, "", flag); flag = substr(flag, 1, 1)
-            admin = 0; absent = 0
-            for (i = 0; i < depth; i++) { if (stack[i]) admin = 1; if (absent_stack[i]) absent = 1 }
-            print method, path, flag, admin, absent
+            admin = 0; optional = 0
+            for (i = 0; i < depth; i++) { if (stack[i]) admin = 1; if (optional_stack[i]) optional = 1 }
+            print method, path, flag, admin, optional
         }
         END { if (!done) print "UNPARSED route table end not found" }
     ' "$table"
 }
 
 check_routes() {
-    local all method path flag admin absent open='' auth='' admin_rows='' unbuilt=''
+    local all method path flag admin optional open='' auth='' admin_rows='' optional_rows=''
     all=$(routes)
     while IFS= read -r line; do
         if [[ $line == UNPARSED* ]]; then fail "routes: cannot read ${line#UNPARSED }"; fi
     done <<< "$all"
-    while read -r method path flag admin absent; do
+    while read -r method path flag admin optional; do
         [[ $method == UNPARSED ]] && continue
-        # Absent from every image, but it still needs route authentication
-        # in a build that sets the switch.
-        if [[ $absent == 1 ]]; then
-            unbuilt+="$method $path"$'\n'
-            [[ $flag == 1 ]] || fail "routes: unbuilt route without route authentication: $method $path"
+        if [[ $optional == 1 ]]; then
+            optional_rows+="$method $path"$'\n'
+            [[ $admin == 1 ]] || fail "routes: optional route outside image administration: $method $path"
+            [[ $flag == 1 ]] || fail "routes: optional route without route authentication: $method $path"
             continue
         fi
         if [[ $admin == 1 ]]; then
@@ -328,16 +323,14 @@ check_routes() {
     compare open-writes 1 "$open"
     compare auth-routes 1 "$auth"
     compare admin-routes 1 "$admin_rows"
-    compare unbuilt-routes 1 "$unbuilt"
+    compare optional-routes 1 "$optional_rows"
 }
 
-# The image build files that name a switch of UNBUILT_SWITCHES, or none.
-unbuilt_switch_users() {
-    local switch files=''
-    for switch in $UNBUILT_SWITCHES; do
-        files+=$(grep -rlF -- "$switch" "$root/image/packages" "$root/image/build.sh" \
-                     "$root/image/stage-packages.sh" 2>/dev/null || true)$'\n'
-    done
+# Only the shared profile passes the CMake switch to the packages.
+release_check_builds() {
+    local files
+    files=$(grep -rlF DENEB_RELEASE_CHECK "$root/image/packages" "$root/image/build.sh" \
+                "$root/image/stage-packages.sh" 2>/dev/null || true)
     files=$(sed "/^\$/d; s|^$root/||" <<< "$files" | LC_ALL=C sort -u | paste -sd ' ' -)
     printf '%s' "${files:-none}"
 }
@@ -400,7 +393,9 @@ check_facts() {
     rows+="route-matrix-table $value"$'\n'
     value=$(sed -n 's/^const MATERIAL_LIMIT = \([0-9]\{1,\}\) \* 1024;$/\1/p' "$matrix")
     rows+="route-matrix-material-kib $(one 'route matrix material limit' "$value")"$'\n'
-    rows+="unbuilt-switch-builds $(unbuilt_switch_users)"$'\n'
+    rows+="release-check-builds $(release_check_builds)"$'\n'
+    value=$(sed -n 's/^override DENEB_STABLE_CHECK:=//p' "$root/image/packages/interactive.mk")
+    rows+="release-check-default $(one 'release check default' "$value")"$'\n'
     compare facts 2 "$rows"
 }
 
@@ -611,8 +606,22 @@ selftest() {
     seed release-image
     sed -i 's|^\(\t-DDENEB_IMAGE_ADMIN=$(DENEB_IMAGE_ADMIN) \\\)$|\1\n\t-DDENEB_RELEASE_CHECK=ON \\|' \
         "$fixture/image/packages/deneb-web/Makefile"
-    expect_failure 'an image build that sets the release check switch' \
-        "facts: the sources have 'unbuilt-switch-builds image/packages/deneb-web/Makefile'"
+    expect_failure 'a package setting the release check independently' \
+        "facts: the sources have 'release-check-builds image/packages/deneb-web/Makefile image/packages/interactive.mk'"
+
+    seed release-default
+    sed -i 's/^override DENEB_STABLE_CHECK:=OFF$/override DENEB_STABLE_CHECK:=ON/' "$fixture/image/packages/interactive.mk"
+    expect_failure 'an enabled release check by default' "facts: the sources have 'release-check-default ON'"
+
+    seed release-auth
+    sed -i '/admin\/release/s/1},/0},/' "$fixture/web/src/api_http.c"
+    expect_failure 'the release check without authentication' 'optional route without route authentication'
+
+    seed release-admin
+    sed -i '/^#ifdef DENEB_RELEASE_CHECK$/i #endif' "$fixture/web/src/api_http.c"
+    sed -i '/^#ifdef DENEB_RELEASE_CHECK$/{N;N;a #ifdef DENEB_IMAGE_ADMIN
+    }' "$fixture/web/src/api_http.c"
+    expect_failure 'the release check outside administration' 'optional route outside image administration'
 
     seed doc-row
     sed -i '/^| `DELETE \/cluster-api\/v1\/print_jobs\/` |/d' "$fixture/docs/SECURITY_MODEL.md"

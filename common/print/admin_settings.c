@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "admin_settings.h"
 #include "background_action.h"
+#include "record_file.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -218,6 +219,85 @@ bool deneb_web_pages_set(bool enabled)
 
 #endif
 
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+#define TOUCH_SOUND "touch-sound"
+#define STARTUP_SOUND "startup-sound"
+#define REJECT_JOB_WARNINGS "reject-job-warnings"
+
+/* A damaged record can be replaced. Never follow or replace foreign links
+ * or special files. The installed image provides the settings directory. */
+static int preference_dir(const char *name)
+{
+    int dir = open(DENEB_ADMIN_ROOT "/etc/deneb", O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (dir < 0) return -1;
+    struct stat st;
+    if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW)) {
+        if (errno == ENOENT) return dir;
+    } else if (S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_nlink == 1) {
+        return dir;
+    }
+    close(dir);
+    return -1;
+}
+
+static int read_preference(const char *name)
+{
+    /* Atomic replacement lets either UI read without a lock or cache. */
+    int dir = preference_dir(name);
+    if (dir < 0) return -1;
+    char value[4];
+    int n = deneb_record_file_read(dir, name, value, sizeof(value));
+    if (close(dir)) return -1;
+    if (n == DENEB_RECORD_FILE_ABSENT) return 0;
+    if (n != 2 || value[1] != '\n' || (value[0] != '0' && value[0] != '1')) return -1;
+    return value[0] - '0';
+}
+
+static bool write_preference(const char *name, bool enabled)
+{
+    struct locks locks;
+    if (!acquire(&locks, false)) return false;
+    int dir = preference_dir(name);
+    bool ok = false;
+    if (dir >= 0) {
+        ok = !deneb_record_file_write(dir, name, enabled ? "1\n" : "0\n", 2);
+        if (close(dir)) ok = false;
+    }
+    release(&locks);
+    return ok;
+}
+
+int deneb_touch_sound_enabled(void)
+{
+    return read_preference(TOUCH_SOUND);
+}
+
+bool deneb_touch_sound_set(bool enabled)
+{
+    return write_preference(TOUCH_SOUND, enabled);
+}
+
+int deneb_startup_sound_enabled(void)
+{
+    return read_preference(STARTUP_SOUND);
+}
+
+bool deneb_startup_sound_set(bool enabled)
+{
+    return write_preference(STARTUP_SOUND, enabled);
+}
+
+int deneb_reject_job_warnings(void)
+{
+    return read_preference(REJECT_JOB_WARNINGS);
+}
+
+bool deneb_set_reject_job_warnings(bool enabled)
+{
+    return write_preference(REJECT_JOB_WARNINGS, enabled);
+}
+#endif
+
 bool deneb_wifi_valid(const char *ssid, const char *password)
 {
     size_t n = strlen(ssid);
@@ -282,6 +362,17 @@ static bool save_station(struct uci_context *ctx, const char *ssid,
         struct uci_section *s = uci_to_section(e);
         if (s != station && !strcmp(s->type, "wifi-iface")) return false;
     }
+    /* Only the local forget action passes NULL. Compare under both locks,
+     * then remove the station options and disable the radio in one commit.
+     * libuci treats an empty option value as a deletion (also if absent). */
+    if (!password)
+        return station_option(ctx, station, "ssid", ssid) &&
+               set_option(ctx, station, "ssid", "") &&
+               set_option(ctx, station, "key", "") &&
+               set_option(ctx, station, "encryption", "") &&
+               set_option(ctx, station, "disabled", "1") &&
+               set_option(ctx, radio, "disabled", "1") &&
+               uci_commit(ctx, &package, false) == UCI_OK;
     return set_option(ctx, station, "ssid", ssid) &&
            set_option(ctx, station, "key", password) &&
            set_option(ctx, station, "encryption", sae ? "sae" : "psk2") &&
@@ -291,13 +382,13 @@ static bool save_station(struct uci_context *ctx, const char *ssid,
 }
 #endif
 
-int deneb_wifi_client(const char *ssid, const char *password, bool sae)
+static int update_station(const char *ssid, const char *password, bool sae)
 {
 #ifdef DENEB_WIFI_PROFILE
     struct locks locks;
     /* Print admission and uploads take shared SD leases. The router's
      * cached idle check alone cannot protect this asynchronous worker. */
-    if (!deneb_wifi_valid(ssid, password) || !acquire(&locks, true)) return -1;
+    if (!acquire(&locks, true)) return -1;
     struct uci_context *ctx = uci_alloc_context();
     bool saved = ctx && save_station(ctx, ssid, password, sae);
     if (ctx) uci_free_context(ctx);
@@ -313,6 +404,18 @@ int deneb_wifi_client(const char *ssid, const char *password, bool sae)
     (void)sae;
     return -1;
 #endif
+}
+
+int deneb_wifi_client(const char *ssid, const char *password, bool sae)
+{
+    if (!ssid || !password || !deneb_wifi_valid(ssid, password)) return -1;
+    return update_station(ssid, password, sae);
+}
+
+int deneb_wifi_forget(const char *expected_ssid)
+{
+    if (!expected_ssid || !*expected_ssid) return -1;
+    return update_station(expected_ssid, NULL, false);
 }
 
 /* Factory reset only. The caller already holds the exclusive maintenance

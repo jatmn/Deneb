@@ -114,14 +114,6 @@ bool wifi_setup_is_enabled(void);
 void wifi_setup_get_status(char *buf, int size);
 
 /**
- * Remove WiFi configuration and disable radio.
- * Clears SSID/password from UCI, disables STA, disables radio.
- *
- * @return WIFI_OK on success
- */
-wifi_result_t wifi_setup_clear(void);
-
-/**
  * Enable or disable saved WiFi without deleting credentials.
  *
  * @param enabled true to enable radio/STA, false to disable them

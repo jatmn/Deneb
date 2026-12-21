@@ -44,6 +44,11 @@ Frame format: "10001<{json_payload}"
 - headTcur: nozzle current temp (float)
 - bedTset: bed target temp (float)
 - bedTcur: bed current temp (float)
+- `plateId` is an optional nonzero 64-bit unsigned integer encoded as a
+  decimal string. The service sends it while removal is pending in Idle
+  or Complete without a fault. Its absence during a job or fault does
+  not mean the plate is clear. A restart with an occupied plate issues
+  a fresh token.
 - `headMissing` and `bedMissing` are optional booleans. The service sends
   `true` for each sensor until its first temperature report after status
   initialization, even without a fault. The status-only monitor resets
@@ -92,13 +97,35 @@ lines that exceed the parser's bounds before dispatch.
 - PAUSE<{}                               - Pause print
 - RESUME<{}                              - Resume print
 - CHECK_IDLE<{}                          - Check for idle before clearing a queued job
+- CHECK_COLD<{}                          - Confirm cold idle under maintenance exclusion
 - DISMISS_NOTICE<{}                      - Forget the interrupted-print notice
+- PLATE_CLEAR<{"id":"<plateId>"}         - Confirm removal at the printer
+
+`PLATE_CLEAR` takes exactly the compact payload above with the current
+decimal digits, no leading zero. The service requires Idle or Complete,
+no active work, no fault and both heater targets off. The panel must
+first obtain local confirmation. A stale or refused request cannot
+authorize a start. After a lost response, wait for fresh status and
+recheck the plate before confirming again. A successful clear removes
+the record without starting a job. A failed restore blocks new jobs
+until the record can be read successfully.
 
 Cluster PAUSE, RESUME and ABORT requests carry `{"uuid":"<job UUID>"}`
 in place of the empty object. The service returns `"status":"stale"` if
 the active UUID differs. CHECK_IDLE is a read-only service query. It
 returns OK only in Idle or Complete with no fault or active work. A busy
 reply uses the same stale status. Neither refusal changes the job.
+
+`CHECK_COLD` is read-only. It requires a live controller, both targets and
+heater outputs off, and both sensors above 0 and below 50 °C in one
+fresh Connect temperature report with its numbered acknowledgement.
+Unread controller input, including a partial line, prevents clearance.
+A link error invalidates the sample and any outstanding temperature probe.
+The service refuses active, pending, manual, fault or undrained work. The caller
+holds the queue and exclusive maintenance locks. On installed builds
+maintenance blocks new commands that could start work. Stop and manual
+cancellation remain available. A restart owner can mark the maintenance
+lock in `/tmp` to keep work excluded until the next boot.
 
 `DISMISS_NOTICE` accepts only the payload `{}`. It forgets the
 interrupted-print notice, which status reports as `"printInterrupted":true`,
@@ -333,11 +360,23 @@ current request IDs and the last completed predecessor where applicable.
 
 Wait for each leveling operation to report complete. Use the same
 predecessor field for Step 3, Step 4 and `buildplate_level_finish.gcode`.
+Every step, including the initial home, requires a clear plate record.
+Cancellation remains available with a pending removal. During manual cleanup
+`MANUAL_STOPPING` keeps the printer busy without reporting a print job.
+The final cleanup acknowledgment retires the saved leveling step.
 Restart at Step 1 after cancellation, expiry, interruption or service
 restart. Material `set` names the requested temperature and previous
 setpoint and only acknowledges the command. For `load` or `unload` both
 temperatures must equal the current setpoint and the service requires fresh
 controller feedback. Raw manual extrusion is refused.
+
+During standalone heating, `materialSampleMs` is the decimal string
+of the local monotonic time in milliseconds when the service requested
+a fresh, in-range T0 reading confirmed by the matching numbered M105 ACK.
+The touchscreen requires a probe newer than the last accepted Set and
+less than five seconds old at the tap. A missing field (including an older
+service or a full frame) clears readiness. Stop remains available. The
+service independently rechecks admission and movement at dispatch.
 
 The interactive Web API may request `feed` or `retract` with the same
 material fields, using the service host clock. Each moves only 1 mm
@@ -371,7 +410,10 @@ for pending work, `M400`, `M104 S0` and the fresh `M114` report and ACK.
 Resume requires a matching position and a valid positive saved nozzle target.
 A missing, zero or invalid target returns `no valid saved nozzle target. Use Stop.`
 and leaves the job paused with position monitoring active. Only Stop can end
-that pause. A changed position faults the job, including when detected by
+that pause. While paused, the optional status flag `resumeNeedsStop=true`
+reports this condition. The live nozzle target is zero in both kinds of
+pause. A missing flag gives no assurance that Resume will be accepted.
+A changed position faults the job, including when detected by
 Resume itself. An accepted Resume enters Preparing. Reheating must be
 confirmed within ten minutes before the job continues.
 Preparation and in-file heater prerequisites survive Pause. Neither

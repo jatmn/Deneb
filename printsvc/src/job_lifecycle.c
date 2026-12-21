@@ -53,11 +53,11 @@ void deneb_job_lifecycle_streaming(deneb_status_t *status)
     set_phase(status, DENEB_PRINT_PHASE_PRINTING);
 }
 
-void deneb_job_lifecycle_complete(deneb_status_t *status)
+static void release_job(deneb_status_t *status)
 {
-    if (!status)
-        return;
-    set_phase(status, DENEB_PRINT_PHASE_COMPLETE);
+    if (status->plate_id && deneb_print_is_job_uuid(status->uuid))
+        snprintf(status->plate_job_uuid, sizeof(status->plate_job_uuid),
+                 "%.36s", status->uuid);
     deneb_print_job_file_clear_active_thumbnail();
     snprintf(status->file, sizeof(status->file), "%s", DENEB_PRINT_NONE_VALUE);
     status->source[0] = '\0';
@@ -65,6 +65,14 @@ void deneb_job_lifecycle_complete(deneb_status_t *status)
     status->cloud_job_id[0] = '\0';
     status->bed_t_set = 0.0f;
     status->head_t_set = 0.0f;
+}
+
+void deneb_job_lifecycle_complete(deneb_status_t *status)
+{
+    if (!status)
+        return;
+    set_phase(status, DENEB_PRINT_PHASE_COMPLETE);
+    release_job(status);
 }
 
 void deneb_job_lifecycle_aborting(deneb_status_t *status)
@@ -80,15 +88,9 @@ void deneb_job_lifecycle_abort(deneb_status_t *status)
         return;
 
     set_phase(status, DENEB_PRINT_PHASE_IDLE);
-    deneb_print_job_file_clear_active_thumbnail();
+    release_job(status);
     status->fault = false;
     deneb_error_clear(&status->error);
-    snprintf(status->file, sizeof(status->file), "%s", DENEB_PRINT_NONE_VALUE);
-    status->source[0] = '\0';
-    status->uuid[0] = '\0';
-    status->cloud_job_id[0] = '\0';
-    status->bed_t_set = 0.0f;
-    status->head_t_set = 0.0f;
     status->time_total = 0;
     status->time_left = 0;
 }
