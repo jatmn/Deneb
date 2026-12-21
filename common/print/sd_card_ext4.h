@@ -56,8 +56,10 @@ static uint64_t format_mount_id(int fd)
     return st.stx_mnt_id;
 }
 
-/* The original data descriptor had to close for unmount. Restore only on
- * that same mount and never cover a file or another mounted directory. */
+/* Unmount required closing the data descriptor. Check that deneb-logs is
+ * empty and still on the original mount. Mount writers must honor the
+ * maintenance lock. A privileged writer bypassing it can mount over the
+ * opened folder between openat and move_mount. */
 static void restore_logs(int logs, uint64_t mount_id)
 {
     int volume = open(SD_DATA, SD_READ | O_DIRECTORY);

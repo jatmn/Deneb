@@ -917,7 +917,7 @@ static void check_mount(void)
     assert(deneb_sd_prepare() == DENEB_SD_READY && logs);
 }
 
-static enum { BUSY_DATA, NEW_MOUNT, NEW_CARD, OCCUPIED, NO_CLONE } detach_case;
+static enum { BUSY_DATA, NEW_MOUNT, NEW_LOG_MOUNT, NEW_CARD, OCCUPIED, NO_CLONE } detach_case;
 static int detach_lock, unmounts;
 static uint64_t data_mount = 100;
 
@@ -934,7 +934,15 @@ static int fixture_SYS_statx(int fd, const char *path, int flags, unsigned mask,
     struct stat data;
     assert(!*path && flags == AT_EMPTY_PATH && mask == STATX_MNT_ID_UNIQUE);
     assert(!fixture_stat(fd, &data) && data.st_dev == mounted);
-    *(format_statx_t *)result = (format_statx_t){.stx_mask = mask, .stx_mnt_id = data_mount};
+    uint64_t mount_id = data_mount;
+    if (detach_case == NEW_LOG_MOUNT && unmounts == 2) {
+        /* Only deneb-logs has been bind-mounted from the same filesystem. */
+        struct stat folder;
+        assert(!stat(SD_DATA "/deneb-logs", &folder));
+        if (data.st_ino == folder.st_ino)
+            ++mount_id;
+    }
+    *(format_statx_t *)result = (format_statx_t){.stx_mask = mask, .stx_mnt_id = mount_id};
     return 0;
 }
 
