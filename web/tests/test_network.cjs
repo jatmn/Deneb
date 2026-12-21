@@ -534,9 +534,9 @@ async function run() {
     assert.equal(questions.at(-1), 'web.files.account_prompt\n' + item.name);
     assert.equal(receipts.get(slot), issued);
     confirmed = true;
-    const stale = account.onclick();
+    const staleResolution = account.onclick();
     receipts.set(slot, 'f'.repeat(32));
-    await stale;
+    await staleResolution;
     assert.equal(receipts.get(slot), 'f'.repeat(32));
     receipts.set(slot, issued);
     const resolving = account.onclick();
