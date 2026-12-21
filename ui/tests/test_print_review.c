@@ -4,6 +4,7 @@
 #undef NDEBUG
 #include "../src/screens/screen_print.c"
 #include "pending_job_file.h"
+#include "print_usb_stage.h"
 
 #include <assert.h>
 #include <stdint.h>
@@ -826,7 +827,7 @@ static void check_import(void)
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && access(path, F_OK));
     /* A same-length change after validation must not reach Saved jobs. */
     begin_copy(true);
-    int stage = open(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/" DENEB_PRINT_JOB_USB_STAGE_NAME "/job", O_WRONLY | O_NOFOLLOW);
+    int stage = open(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/" DENEB_PRINT_JOB_USB_STAGE_NAME "/" DENEB_PRINT_JOB_USB_STAGE_FILE, O_WRONLY | O_NOFOLLOW);
     assert(stage >= 0 && pwrite(stage, "9", 1, strlen(model) - 2) == 1);
     assert(!futimens(stage, (struct timespec[2]){{1, 0}, {1, 0}}));
     assert(!close(stage));

@@ -4,6 +4,7 @@
 #include "usb_media.h"
 #include "sd_card.h"
 #include "print_job_file.h"
+#include "print_usb_stage.h"
 #include "pending_job_file.h"
 #include <assert.h>
 #include <dirent.h>

@@ -7,6 +7,7 @@
 #include "print_history.h"
 #include "print_record.h"
 #include "print_job_file.h"
+#include "print_usb_stage.h"
 #include "sd_card.h"
 
 #include <dirent.h>
@@ -133,6 +134,20 @@ static bool clear_named(int volume, const char *name)
     return ok;
 }
 
+/* Remove only an abandoned USB staging file, by the importer's own rule,
+ * then its folder if nothing else is in it. Anything else under that
+ * name belongs to someone else and stays. */
+static bool clear_usb_stage(int volume)
+{
+    int dir = deneb_print_job_usb_stage_reclaim(volume);
+    if (dir < 0)
+        return errno == ENOENT || errno == ENOTDIR || errno == ELOOP || errno == EXDEV;
+    bool ok = !fsync(dir);
+    close(dir);
+    return (!unlinkat(volume, DENEB_PRINT_JOB_USB_STAGE_NAME, AT_REMOVEDIR) ||
+            errno == ENOTEMPTY || errno == EEXIST) && ok;
+}
+
 /* The caller, not another process, must hold the lock exclusively. A shared
  * probe fails with EWOULDBLOCK only while an exclusive owner exists. */
 static bool locked(void)
@@ -194,7 +209,7 @@ static bool erase_card(enum deneb_reset_step step, uint64_t card)
     switch (step) {
     case DENEB_RESET_PRINT_FILES:
         ok = clear_named(volume, DENEB_PRINT_JOB_SPOOL_NAME) &&
-             clear_named(volume, DENEB_PRINT_JOB_USB_STAGE_NAME) &&
+             clear_usb_stage(volume) &&
              (!unlinkat(volume, ".deneb-web-receipts", 0) || errno == ENOENT);
         break;
     case DENEB_RESET_PRINT_HISTORY:

@@ -4,6 +4,7 @@
 #include "print_spool_space.h"
 #include "pending_job_file.h"
 #include "print_state_rules.h"
+#include "print_usb_stage.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -12,12 +13,8 @@
 #include <string.h>
 #include <sys/file.h>
 
-/* Touchscreen and Web USB copies stage in this card folder, beside the
- * spool, only while they hold the spool lock. Every job is published in
- * the spool and Web uploads stage in their own spool folders, so no job
- * or other writer uses this name. */
 #define STAGE_FOLDER DENEB_PRINT_JOB_USB_STAGE_NAME
-#define STAGE_FILE "job"
+#define STAGE_FILE DENEB_PRINT_JOB_USB_STAGE_FILE
 
 static bool matches_source(const print_import_t *job, int fd, int private_root)
 {
@@ -134,20 +131,17 @@ static print_save_result_t stage_model(print_import_t *job, int private_root,
 
 /* One private, non-printable file on the spool's volume. No full archive
  * copy or temporary job on flash. The caller holds the spool lock, so a
- * file already here was left by a copy that was forced to stop: reclaim
- * its space. Anything that is not a plain file is left alone. */
+ * staging file already here was left by a copy that was forced to stop:
+ * reclaim its space first. */
 static int open_stage(int volume, int *folder)
 {
-    *folder = -1;
-    if (mkdirat(volume, STAGE_FOLDER, 0700) && errno != EEXIST)
+    if (mkdirat(volume, STAGE_FOLDER, 0700) && errno != EEXIST) {
+        *folder = -1;
         return -1;
-    *folder = deneb_print_job_open_at(volume, STAGE_FOLDER, O_DIRECTORY);
-    if (*folder < 0)
-        return -1;
-    struct stat abandoned;
-    if (!fstatat(*folder, STAGE_FILE, &abandoned, AT_SYMLINK_NOFOLLOW) && S_ISREG(abandoned.st_mode))
-        unlinkat(*folder, STAGE_FILE, 0);
-    return openat(*folder, STAGE_FILE, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    }
+    *folder = deneb_print_job_usb_stage_reclaim(volume);
+    return *folder < 0 ? -1 :
+           openat(*folder, STAGE_FILE, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
 }
 
 bool print_import_plan(const char *leaf, deneb_print_job_upload_storage_plan_t *plan)
