@@ -244,6 +244,37 @@ for (const name of catalogs) {
     assert.equal(fields['status-text'].textContent, strings['status.heating'], name);
 }
 
+// A live update must leave a draft step alone and keep describing the
+// accepted distance without announcing unchanged selections again.
+{
+    const query = context.document.querySelectorAll;
+    let changes = 0;
+    const button = {
+        'data-motion-step': '10',
+        classList: {toggle() {}},
+        getAttribute(name) { return this[name]; },
+        setAttribute(name, value) { changes++; this[name] = value; }
+    };
+    context.document.querySelectorAll = selector => selector === '[data-motion-step]' ? [button] : query(selector);
+    const distance = fields['motion-distance'] = {};
+    const draft = fields['motion-step-input'] = {value: '51'};
+    context.document.activeElement = draft;
+    context.Deneb.motion = {currentStep: () => 10};
+    ui.currentPage = 'control';
+    ui.updateStatus(idle);
+    ui.updateStatus({...idle, manual_action_allowed: false});
+    assert.equal(draft.value, '51');
+    assert.equal(distance.textContent, '10');
+    assert.equal(button['aria-pressed'], 'true');
+    assert.equal(changes, 1);
+    delete fields['motion-distance'];
+    delete fields['motion-step-input'];
+    delete context.document.activeElement;
+    delete context.Deneb.motion;
+    context.document.querySelectorAll = query;
+    ui.currentPage = 'status';
+}
+
 // Only the visible current job changes on a status event. Count writes, not
 // just equal output, so a renderer that rebuilds the row fails this test.
 let writes = 0;
