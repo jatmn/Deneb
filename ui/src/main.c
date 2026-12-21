@@ -184,9 +184,11 @@ static void run_main_loop(void)
     bool initial_zmq_poll = zmq_fd >= 0;
 #endif
 
+    ui_watchdog_start();
     while (running) {
         uint32_t lvgl_wait = lv_timer_handler();
         now = monotonic_ms();
+        ui_watchdog_expect(now);
         uint32_t lvgl_checked_at = now;
 
 #if !defined(_WIN32)
@@ -278,7 +280,10 @@ static void run_main_loop(void)
             }
             if (nfds > 0) {
                 int timeout_ms = wait_ms > (uint32_t)INT32_MAX ? INT32_MAX : (int)wait_ms;
+                ui_watchdog_expect(monotonic_ms() + (uint32_t)timeout_ms);
                 int ready = poll(fds, nfds, timeout_ms);
+                if (ready != 0)
+                    ui_watchdog_expect(monotonic_ms());
                 if (ready > 0) {
                     if (touch_idx >= 0) {
                         if (fds[touch_idx].revents & (POLLERR | POLLHUP | POLLNVAL))
@@ -301,6 +306,7 @@ static void run_main_loop(void)
             usleep(wait_ms * 1000u);
         }
     }
+    ui_watchdog_stop();
 }
 
 #ifdef BACKEND_COMM_STUB
