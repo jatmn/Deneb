@@ -66,7 +66,11 @@ Deneb.network = {
     },
 
     uploadControls: function() {
-        return '<section id="upload-card" class="card" hidden>' +
+        return '<section id="jobs-notices" class="card" hidden>' +
+            '<h2 class="card-title" data-i18n="web.notice.title">Printer notices</h2>' +
+            '<p id="notice-result" role="status"></p><div id="notice-list"></div>' +
+            '<button onclick="Deneb.loadJobs()" data-i18n="web.jobs.refresh">Refresh Jobs</button></section>' +
+            '<section id="upload-card" class="card" hidden>' +
             '<label for="upload-file" data-i18n="web.upload.file">G-code or UFP file</label>' +
             '<input id="upload-file" class="input" type="file" accept=".gcode,.ufp" aria-describedby="upload-space">' +
             '<p id="upload-space"></p>' +
@@ -82,20 +86,118 @@ Deneb.network = {
             '<button id="stored-read" onclick="Deneb.network.files(0)" data-i18n="web.files.read">Show files</button>' +
             '<button id="stored-prev" hidden data-i18n="web.files.prev">Previous</button>' +
             '<button id="stored-next" hidden data-i18n="web.files.next">Next</button></div>' +
-            '<p role="status" id="stored-result"></p><div id="stored-list"></div></section>';
+            '<p role="status" id="stored-result"></p><div id="stored-list"></div></section>' +
+            '<section id="usb-card" class="card" hidden>' +
+            '<h2 class="card-title" data-i18n="web.usb.title">USB drive</h2>' +
+            '<div id="usb-path" dir="auto"></div><div class="control-group">' +
+            '<button id="usb-read" onclick="Deneb.network.usb(0,\'\')" data-i18n="web.usb.read">Browse USB</button>' +
+            '<button id="usb-up" hidden data-i18n="web.usb.up">Up one folder</button>' +
+            '<button id="usb-prev" hidden data-i18n="web.files.prev">Previous</button>' +
+            '<button id="usb-next" hidden data-i18n="web.files.next">Next</button></div>' +
+            '<p role="status" id="usb-result"></p><div id="usb-list"></div></section>';
     },
 
     loadUpload: function() {
         var card = document.getElementById('upload-card');
         if (!card || window.location.protocol !== 'https:') return;
-        return Deneb.api.get('/deneb/config').then(function(config) {
+        var settings = Deneb.api.get('/deneb/config');
+        this.loadNotices(settings);
+        return settings.then(function(config) {
             if (config.image_admin && card === document.getElementById('upload-card')) {
                 card.hidden = false;
                 document.getElementById('stored-card').hidden = false;
+                document.getElementById('usb-card').hidden = config.usb_jobs !== true;
                 Deneb.network.renderTransfer();
                 return Deneb.network.loadSpace();
             }
         }).catch(function() { card.hidden = true; });
+    },
+
+    /* Share the installed, setup-complete gate with uploads. A refresh
+     * invalidates both old replies and their button handlers immediately. */
+    loadNotices: function(settings, feedback, dismissed) {
+        var card = document.getElementById('jobs-notices');
+        if (!card || card.dismissing || window.location.protocol !== 'https:') return;
+        var result = document.getElementById('notice-result');
+        var list = document.getElementById('notice-list');
+        var route = '/deneb/notices';
+        var t = function(key) { return Deneb.i18n.t('web.notice.' + key); };
+        var current = function() {
+            return card === document.getElementById('jobs-notices') && card.read === current;
+        };
+        card.read = current;
+        card.hidden = !feedback;
+        list.textContent = '';
+        result.textContent = feedback || '';
+
+        function show(kind, record) {
+            if (record === null) return;
+            if (!record || typeof record !== 'object' || Array.isArray(record)) throw Error();
+            /* Status may still describe the service iteration before the reply. */
+            if (dismissed && record.review === dismissed) return;
+            var interrupted = kind === 'print_interrupted';
+            var title = t(interrupted ? 'interrupted' : 'updated');
+            var details;
+            if (interrupted && !Object.keys(record).length) {
+                details = t('missing');
+            } else if (interrupted && typeof record.name === 'string' && record.name &&
+                    Number.isFinite(record.progress) && record.progress >= 0 && record.progress <= 100) {
+                var saved = Deneb.ui.historyTime(record.last_saved_at);
+                details = record.name + ' · ' + record.progress + '%' +
+                    (record.source ? ' · ' + record.source : '') +
+                    (saved ? '\n' + t('saved') + ' ' + saved : '');
+            } else if (!interrupted && typeof record.previous === 'string' && record.previous &&
+                    typeof record.version === 'string' && record.version) {
+                details = record.previous + ' → ' + record.version;
+            } else {
+                throw Error();
+            }
+            var text = document.createElement('p');
+            text.className = 'job-changes';
+            text.textContent = title + '\n' + details;
+            list.appendChild(text);
+            if (typeof record.review !== 'string' || !/^[0-9a-f]{64}$/.test(record.review)) return;
+            var button = document.createElement('button');
+            button.textContent = t('dismiss');
+            button.setAttribute('aria-label', t('dismiss') + ' · ' + title);
+            button.onclick = function() {
+                if (!current() || card.dismissing || Deneb.network.dismissing ||
+                        !confirm(text.textContent + '\n\n' + t('confirm'))) return;
+                card.dismissing = true;
+                list.textContent = '';
+                result.textContent = Deneb.i18n.t('web.files.busy');
+                var body = {notice: kind, review: record.review};
+                var accepted;
+                Deneb.network.dismissing = Deneb.api.post(route + '/dismiss', body).then(function(reply) {
+                    if (!reply || reply.message !== 'Dismissed') throw Error();
+                    accepted = record.review;
+                    return t('done');
+                }).catch(function(error) {
+                    return error.rejected ? t('changed') : t('unknown');
+                }).then(function(message) {
+                    Deneb.network.dismissing = null;
+                    card.dismissing = false;
+                    if (current()) return Deneb.network.loadNotices(Deneb.api.get('/deneb/config'), message, accepted);
+                });
+                return Deneb.network.dismissing;
+            };
+            list.appendChild(button);
+        }
+
+        return window.Promise.all([settings, this.dismissing]).then(function(values) {
+            if (!current() || !values[0].image_admin) return;
+            return Deneb.api.get(route).then(function(data) {
+                if (!current()) return;
+                show('print_interrupted', data.print_interrupted);
+                show('update', data.update);
+                card.hidden = !feedback && !list.firstChild;
+            });
+        }).catch(function() {
+            if (!current()) return;
+            list.textContent = '';
+            result.textContent = (feedback ? feedback + ' ' : '') + t('unavailable');
+            card.hidden = false;
+        });
     },
 
     /* Load on demand. The storage reader and upload reservations use the
@@ -150,6 +252,102 @@ Deneb.network = {
             result.textContent = t(remove ? 'unknown' : 'unavailable');
         }).finally(function() {
             card.busy = read.disabled = false;
+        });
+    },
+
+    /* Request a page only on a user action. Bind every rendered button to
+     * that page, even when a later scan returns the same names. */
+    usb: function(offset, folder, file) {
+        var card = document.getElementById('usb-card');
+        if (!card || card.hidden || card.busy || window.location.protocol !== 'https:') return;
+        function t(key) { return Deneb.i18n.t('web.usb.' + key); }
+        var result = document.getElementById('usb-result');
+        var path = folder ? folder + '/' : '';
+        var route = '/deneb/admin/usb';
+        if (this.usbSaving || this.transfer || this.reprinting) {
+            result.textContent = t('busy');
+            return;
+        }
+        if (file) {
+            path += file.name;
+            if (!this.canPrint()) {
+                result.textContent = Deneb.i18n.t('web.upload.busy');
+                return;
+            }
+            if (!confirm(t('confirm') + '\n' + path)) return;
+            this.usbSaving = true;
+        }
+        var read = document.getElementById('usb-read');
+        var up = document.getElementById('usb-up');
+        var prev = document.getElementById('usb-prev');
+        var next = document.getElementById('usb-next');
+        var list = document.getElementById('usb-list');
+        var current = function() {
+            return card === document.getElementById('usb-card') && card.page === current && !card.hidden;
+        };
+        var trigger = document.activeElement;
+        var restoreFocus = trigger && card.contains(trigger);
+        card.page = current;
+        card.busy = read.disabled = true;
+        prev.hidden = next.hidden = up.hidden = true;
+        document.getElementById('usb-path').textContent = '/' + folder;
+        list.textContent = '';
+        result.textContent = Deneb.i18n.t('web.files.busy');
+        var controller = new window.AbortController();
+        var timer = setTimeout(function() { controller.abort(); }, file ? 30000 : 10000);
+        var request = file ? Deneb.api.put(route, file.id + '\n' + path, controller.signal) :
+            Deneb.api.post(route, offset + '\n' + folder, controller.signal);
+        return request.then(function(reply) {
+            if (!current()) return;
+            if (file) {
+                if (reply.saved !== true || typeof reply.name !== 'string' || !reply.name) throw Error();
+                result.textContent = t('saved') + ' ' + reply.name;
+                Deneb.network.loadSpace();
+                return;
+            }
+            if (!Array.isArray(reply.files) || reply.files.length > 8 ||
+                    typeof reply.more !== 'boolean' || (reply.more && reply.files.length !== 8)) throw Error();
+            reply.files.forEach(function(item) {
+                var directory = item.folder === true;
+                if (typeof item.name !== 'string' || !item.name || /^[.]|[\\/\r\n]/.test(item.name) ||
+                        (!directory && (!Number.isInteger(item.bytes) || item.bytes <= 0 ||
+                        typeof item.id !== 'string' || !/^[0-9a-f]{64}$/.test(item.id)))) throw Error();
+                var row = Deneb.ui.createJobsItem(item.name, directory ? '' : item.bytes.toLocaleString() + ' B', '');
+                var button = document.createElement('button');
+                button.textContent = t(directory ? 'open' : 'save');
+                button.setAttribute('aria-label', button.textContent + ' ' + item.name);
+                button.onclick = function() {
+                    if (!current()) return;
+                    return directory ? Deneb.network.usb(0, path + item.name) : Deneb.network.usb(offset, folder, item);
+                };
+                row.replaceChild(button, row.lastChild);
+                list.appendChild(row);
+            });
+            prev.hidden = !offset;
+            prev.onclick = function() { if (current()) return Deneb.network.usb(offset - 8, folder); };
+            next.hidden = !reply.more || offset >= 99992;
+            next.onclick = function() { if (current()) return Deneb.network.usb(offset + 8, folder); };
+            result.textContent = reply.files.length ?
+                (offset + 1) + '–' + (offset + reply.files.length) : t('empty');
+        }).catch(function(error) {
+            if (!current()) return;
+            list.textContent = '';
+            var reason = error && error.rejected && error.reason;
+            if (reason === 'space') result.textContent = Deneb.i18n.t('web.upload.space');
+            else if (['absent', 'busy', 'changed', 'exists'].indexOf(reason) !== -1) result.textContent = t(reason);
+            else result.textContent = t(file && !(error && error.rejected) ? 'unknown' : 'changed');
+        }).finally(function() {
+            clearTimeout(timer);
+            if (file) Deneb.network.usbSaving = false;
+            card.busy = read.disabled = false;
+            up.hidden = !folder;
+            up.onclick = function() {
+                if (current()) return Deneb.network.usb(0, folder.substring(0, folder.lastIndexOf('/')));
+            };
+            if (restoreFocus && current() &&
+                    (document.activeElement === document.body || document.activeElement === trigger)) {
+                (list.querySelector('button') || (folder ? up : read)).focus();
+            }
         });
     },
 

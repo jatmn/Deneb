@@ -178,7 +178,59 @@ async function testSilentLinkLoss() {
     assert.equal(timers.size, 0, 'disconnect leaves neither poll nor stream timers');
 }
 
-testStatusFallback().then(testSilentLinkLoss).then(() => {
+async function testPageRestore() {
+    const events = {}, polls = [], updates = [];
+    context.document = {
+        hidden: true, body: {hasAttribute: () => false},
+        addEventListener(name, fn) { events[name] = fn; }
+    };
+    context.window.addEventListener = (name, fn) => { events[name] = fn; };
+    context.Deneb.i18n = {load() {}};
+    context.Deneb.ui = {updateStatus(data) { updates.push(data); }};
+    context.fetch = (url, opts) => {
+        assert.equal(opts.method, 'GET');
+        if (url === '/api/v1/deneb/version')
+            return Promise.resolve({ok: true, json: async () => ({setup_complete: true})});
+        assert.equal(url, '/api/v1/printer');
+        return new Promise(resolve => polls.push({signal: opts.signal, resolve}));
+    };
+    vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '../www/js/app.js'), 'utf8'), context);
+    context.Deneb.route = () => {};
+    const count = sources.length;
+    context.Deneb.init();
+    assert.equal(sources.length, count, 'a hidden tab does not consume a stream');
+    context.document.hidden = false;
+    events.visibilitychange({type: 'visibilitychange'});
+    events.pageshow({type: 'pageshow'});
+    assert.equal(sources.length, count + 1);
+    const old = sources.at(-1);
+    old.onmessage({data: '{"status":"printing","connected":true,"is_printing":true}'});
+    events.pagehide({type: 'pagehide'});
+    assert.ok(old.closed);
+    assert.equal(updates.at(-1).connected, false);
+    assert.equal(updates.at(-1).is_printing, true, 'preserve Stop eligibility');
+    api.pollStatus(); // A command may finish in a background tab.
+    api.connectSSE();
+    assert.equal(polls.length, 1);
+    assert.equal(sources.length, count + 1);
+    assert.equal(timers.size, 0);
+    events.pageshow({type: 'pageshow'});
+    context.document.hidden = true;
+    events.visibilitychange({type: 'visibilitychange'});
+    assert.ok(polls[1].signal.aborted);
+    context.document.hidden = false;
+    events.visibilitychange({type: 'visibilitychange'});
+    old.onmessage({data: '{"status":"idle","connected":true}'});
+    polls[1].resolve({ok: true, json: async () => ({status: 'idle', connected: true})});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(updates.at(-1).connected, false, 'late events cannot revive stale readings');
+    sources.at(-1).onmessage({data: '{"status":"paused","connected":true}'});
+    assert.equal(updates.at(-1).status, 'paused');
+    assert.ok(polls[2].signal.aborted);
+    api.disconnectSSE();
+}
+
+testStatusFallback().then(testSilentLinkLoss).then(testPageRestore).then(() => {
     console.log('SSE client lifecycle and status fallback passed');
 }).catch(error => {
     console.error(error);

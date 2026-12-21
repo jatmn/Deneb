@@ -1,9 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "api_admin.h"
+#ifdef DENEB_WEB_USB
+#include "admin_usb.h"
+#endif
 #ifdef DENEB_RELEASE_CHECK
 #include "release_check.h"
 #endif
 #include "admin_settings.h"
+#include "background_action.h"
 #include "manual_request.h"
 #include "material_workflow.h"
 #include "command_format.h"
@@ -14,6 +18,7 @@
 #include "diagnostics_export.h"
 #include "json_writer.h"
 #include "pending_job_file.h"
+#include "pending_job_dispatch.h"
 #include "print_job_review.h"
 #include "print_utf8.h"
 #include "sd_card.h"
@@ -72,12 +77,29 @@ static void read_settings(http_response_t *resp)
         logs = layout.log_sectors / 2048;
     }
     int ssh = deneb_ssh_running();
+    bool restart = false;
     char buf[192];
-    snprintf(buf, sizeof(buf),
-             "{\"ssh\":%s,\"data_mib\":%llu,\"logs_mib\":%llu,\"format\":%s}",
-             ssh < 0 ? "null" : ssh ? "true" : "false", data, logs,
-             deneb_sd_format_supported() ? "true" : "false");
-    api_http_set_body_str(resp, buf);
+    json_writer_t w;
+    json_init(&w, buf, sizeof(buf));
+    json_obj_open(&w);
+    if (ssh < 0) json_null(&w, "ssh");
+    else json_bool(&w, "ssh", ssh);
+    json_int(&w, "data_mib", data);
+    json_int(&w, "logs_mib", logs);
+    json_bool(&w, "format", deneb_sd_format_supported());
+#ifndef DENEB_RAM_PREVIEW
+    if (deneb_web_pages_enabled() == 1) {
+        int sound = deneb_touch_sound_enabled();
+        if (sound < 0) json_null(&w, "touch_sound");
+        else json_bool(&w, "touch_sound", sound);
+#ifdef DENEB_WEB_RESTART
+        restart = true;
+#endif
+    }
+#endif
+    json_bool(&w, "restart", restart);
+    json_obj_close(&w);
+    api_http_set_body(resp, buf, json_len(&w));
 }
 
 void api_upload_reserve_post(const http_request_t *req, http_response_t *resp)
@@ -182,6 +204,19 @@ void api_admin_ssh_put(const http_request_t *req, http_response_t *resp)
         resp->admin_action = !strcmp(req->body, "on") ? ADMIN_SSH_ON : ADMIN_SSH_OFF;
 }
 
+#ifndef DENEB_RAM_PREVIEW
+void api_admin_touch_sound_put(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (!strcmp(req->body, "on"))
+        resp->admin_action = ADMIN_TOUCH_SOUND_ON;
+    else if (!strcmp(req->body, "off"))
+        resp->admin_action = ADMIN_TOUCH_SOUND_OFF;
+    else
+        reject(resp, 400);
+}
+#endif
+
 /* Two lines of text. A fresh pairing code (empty for a signed-in owner),
  * followed by the exact password. Neither value goes in the URL or argv. */
 void api_admin_password_put(const http_request_t *req, http_response_t *resp)
@@ -247,6 +282,190 @@ static bool maintenance_idle(void)
            !s->native_active && !deneb_status_state_has_abort_context(s, 0);
 }
 
+#ifdef DENEB_WEB_RESTART
+#ifndef DENEB_RESTART_CONFIRM_SECONDS
+#define DENEB_RESTART_CONFIRM_SECONDS 15
+#endif
+
+/* Only the event loop owns the offer. Never hold a lease while waiting
+ * for a person to decide, or keep a copy of their bearer credential. */
+static struct {
+    char confirm[33];
+    uint8_t session[32];
+    time_t issued;
+} restart;
+
+void api_admin_forget_restart(void)
+{
+    memset(&restart, 0, sizeof(restart));
+}
+
+void api_admin_restart(const http_request_t *req, http_response_t *resp)
+{
+    bool prepare = !strcmp(req->method, "POST");
+    time_t issued = restart.issued;
+    restart.issued = 0; /* Every authorized attempt spends the previous offer. */
+    if (!allowed(req, resp)) return;
+    if (req->authorization[0] && strncasecmp(req->authorization, "Bearer ", 7)) {
+        reject(resp, 403);
+        return;
+    }
+    deneb_sha256_t hash;
+    uint8_t session[32];
+    deneb_sha256_init(&hash);
+    deneb_sha256_update(&hash, (const uint8_t *)req->authorization, strlen(req->authorization));
+    deneb_sha256_final(&hash, session);
+    time_t now = monotonic_seconds();
+    if (prepare && strcmp(req->body, "prepare")) {
+        reject(resp, 400);
+        return;
+    }
+    if (!prepare && (!issued || now < issued || now - issued >= DENEB_RESTART_CONFIRM_SECONDS ||
+                     strcmp(restart.confirm, req->body) ||
+                     memcmp(session, restart.session, sizeof(session)))) {
+        resp->status_code = 409;
+        api_http_set_body_str(resp, "{\"outcome\":\"expired\"}");
+        return;
+    }
+
+    /* Both checks take the same exclusive lease as card maintenance.
+     * This excludes all image uploads, including bodies still arriving,
+     * panel changes to Web visibility, and new print or manual commands. */
+    int lock = deneb_sd_format_lock();
+    int queue = lock < 0 ? -1 : deneb_pending_job_file_lock_empty_default();
+    if (queue < 0 || resp->upload_active || !now || deneb_web_pages_enabled() != 1 ||
+        backend_zmq_get_print_backend() != DENEB_PRINT_BACKEND_NATIVE ||
+        !maintenance_idle() || backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_COLD, "{}")) {
+        reject(resp, 409);
+    } else if (!prepare) {
+        resp->restart_lock = lock;
+        resp->queue_lock = queue;
+        resp->admin_action = ADMIN_RESTART;
+        return;
+    } else {
+        unsigned char bytes[16];
+        if (getrandom(bytes, sizeof(bytes), GRND_NONBLOCK) != (ssize_t)sizeof(bytes)) {
+            reject(resp, 503);
+        } else {
+            for (size_t i = 0; i < sizeof(bytes); ++i)
+                snprintf(restart.confirm + 2 * i, 3, "%02x", bytes[i]);
+            memcpy(restart.session, session, sizeof(session));
+            restart.issued = now;
+            char body[80];
+            snprintf(body, sizeof(body), "{\"confirm\":\"%s\",\"expires\":%d}",
+                     restart.confirm, DENEB_RESTART_CONFIRM_SECONDS);
+            api_http_set_body_str(resp, body);
+        }
+    }
+    if (queue >= 0) close(queue);
+    if (lock >= 0) close(lock);
+}
+
+static void restart_printer(http_response_t *resp)
+{
+    /* Seal before the fixed handoff. Even if the helper times out, or the
+     * API dies, this boot must not admit work while init might restart. */
+    if (deneb_background_action_seal(resp->restart_lock)) {
+        reject(resp, 503);
+    } else if (deneb_reset_restart()) {
+        api_http_set_body_str(resp, "{\"accepted\":true}");
+    } else {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+    }
+    api_admin_abandon(resp);
+}
+#endif
+
+#ifdef DENEB_WEB_USB
+void api_admin_usb(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    bool save = !strcmp(req->method, "PUT");
+    bool updates = !strcmp(req->method, "POST") && !strcmp(req->body, "updates");
+    if (!admin_usb_available(updates)) {
+        reject(resp, 403);
+        return;
+    }
+    if (updates) {
+        resp->admin_action = ADMIN_USB_UPDATES;
+        return;
+    }
+    if (req->body_len >= (int)sizeof(resp->file_request) ||
+        !admin_usb_valid(save, req->body)) {
+        reject(resp, 400);
+        return;
+    }
+    /* Only the event loop can use this RPC socket. The media child takes
+     * the queue and spool locks itself before publishing a new name. */
+    if (save && (resp->upload_active || !maintenance_idle() ||
+                 backend_zmq_get_print_backend() != DENEB_PRINT_BACKEND_NATIVE ||
+                 backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}"))) {
+        resp->status_code = 409;
+        api_http_set_body_str(resp, "{\"outcome\":\"rejected\",\"reason\":\"busy\"}");
+        return;
+    }
+    memcpy(resp->file_request, req->body, req->body_len + 1);
+    resp->admin_action = save ? ADMIN_USB_SAVE : ADMIN_USB_LIST;
+}
+#endif
+
+static int conflict_start_allowed(void *ctx)
+{
+    (void)ctx;
+    return maintenance_idle();
+}
+
+static int conflict_start(void *ctx, const deneb_print_job_start_plan_t *plan)
+{
+    (void)ctx;
+    return backend_zmq_send_job(plan);
+}
+
+static int conflict_cancel(void *ctx)
+{
+    (void)ctx;
+    /* No active job to abort. While the dispatcher holds the queue lock,
+     * require a fresh idle reply before it removes the reviewed record.
+     * A lost read-only reply leaves the cancellation safe to retry. */
+    return backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}") == 0 ? 0 : -1;
+}
+
+void api_admin_conflict(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    if (strspn(req->body, "0123456789abcdef") != 64 || req->body[64] != '\n' ||
+        (strcmp(req->body + 65, "continue") && strcmp(req->body + 65, "cancel"))) {
+        reject(resp, 400);
+        return;
+    }
+    char json[8192], id[65];
+    deneb_pending_job_file_t shown;
+    deneb_pending_job_file_read_default_array_or_empty(json, sizeof(json));
+    if (!maintenance_idle() || deneb_pending_job_file_review(json, &shown, id) ||
+        memcmp(req->body, id, 64)) {
+        reject(resp, 409);
+        return;
+    }
+    /* Never fall back to an active-job command if the queue changes. */
+    const deneb_pending_job_dispatch_ops_t ops = {
+        .start_allowed = conflict_start_allowed,
+        .send_abort = conflict_cancel,
+        .send_job = conflict_start,
+    };
+    int rc = deneb_pending_job_dispatch_conflict(&shown,
+        !strcmp(req->body + 65, "continue") ? DENEB_PRINT_REQ_PREPARE : DENEB_COMMAND_VERB_ABORT,
+        &ops);
+    if (rc == DENEB_COMMAND_UNCONFIRMED || rc == DENEB_PENDING_CONFLICT_CLEANUP_FAILED) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+    } else if (rc) {
+        reject(resp, 409);
+    } else {
+        api_http_set_body_str(resp, "{\"accepted\":true}");
+    }
+}
+
 /* The upload worker converts UFP to G-code before publication. Never
  * expose private staging directories, card records or arbitrary paths. */
 static bool stored_name(const char *name)
@@ -304,7 +523,7 @@ void api_admin_files(const http_request_t *req, http_response_t *resp)
             reject(resp, 409);
             return;
         }
-        resp->remove_lock = lock;
+        resp->queue_lock = lock;
         resp->admin_action = ADMIN_REMOVE;
     }
     memcpy(resp->file_request, req->body, req->body_len + 1);
@@ -490,7 +709,7 @@ static void stored_files(http_response_t *resp)
     }
     failure = 0;
 done:
-    if (remove) close(resp->remove_lock);
+    if (remove) close(resp->queue_lock);
     if (dir) closedir(dir);
     else if (fd >= 0) close(fd);
     if (pin >= 0) close(pin);
@@ -556,7 +775,9 @@ void api_admin_format_put(const http_request_t *req, http_response_t *resp)
 
 void api_admin_abandon(http_response_t *resp)
 {
-    if (resp->admin_action == ADMIN_REMOVE) close(resp->remove_lock);
+    if (resp->admin_action == ADMIN_REMOVE || resp->admin_action == ADMIN_RESTART)
+        close(resp->queue_lock);
+    if (resp->admin_action == ADMIN_RESTART) close(resp->restart_lock);
     if (resp->admin_action == ADMIN_FORMAT) forget_format();
 }
 
@@ -605,6 +826,11 @@ void api_admin_execute(http_response_t *resp)
 {
     bool saved;
     switch (resp->admin_action) {
+#ifdef DENEB_WEB_RESTART
+    case ADMIN_RESTART:
+        restart_printer(resp);
+        return;
+#endif
     case ADMIN_FORMAT_OFFER:
         offer_format_card(resp);
         return;
@@ -624,6 +850,13 @@ void api_admin_execute(http_response_t *resp)
     case ADMIN_REMOVE:
         stored_files(resp);
         return;
+#ifdef DENEB_WEB_USB
+    case ADMIN_USB_LIST:
+    case ADMIN_USB_SAVE:
+    case ADMIN_USB_UPDATES:
+        admin_usb_execute(resp);
+        return;
+#endif
 #ifdef DENEB_RELEASE_CHECK
     case ADMIN_RELEASE:
         check_release(resp);
@@ -652,6 +885,22 @@ void api_admin_execute(http_response_t *resp)
     case ADMIN_SSH_OFF:
         saved = deneb_ssh_set(resp->admin_action == ADMIN_SSH_ON);
         break;
+#ifndef DENEB_RAM_PREVIEW
+    case ADMIN_TOUCH_SOUND_ON:
+    case ADMIN_TOUCH_SOUND_OFF: {
+        if (deneb_web_pages_enabled() != 1) {
+            reject(resp, 403);
+            return;
+        }
+        bool enabled = resp->admin_action == ADMIN_TOUCH_SOUND_ON;
+        saved = deneb_touch_sound_set(enabled);
+        if (!saved) break;
+        api_http_set_body_str(resp, enabled ?
+            "{\"saved\":true,\"touch_sound\":true}" :
+            "{\"saved\":true,\"touch_sound\":false}");
+        return;
+    }
+#endif
     default:
         saved = false;
         break;

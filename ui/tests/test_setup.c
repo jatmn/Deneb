@@ -7,6 +7,7 @@
 #include "../src/main.c"
 #undef main
 #include "../src/screens/screen_setup.c"
+#include "../src/screens/screen_sd_format.c"
 #include "print_profile.h"
 #include "system_language.h"
 #include "frame_light.h"
@@ -28,6 +29,29 @@ static deneb_sd_state_t media = DENEB_SD_MISSING;
 deneb_sd_state_t deneb_sd_prepare(void) { return media; }
 static uint64_t inserted;
 static unsigned confirmations;
+static bool supported;
+bool deneb_sd_format_supported(void) { return supported; }
+uint64_t deneb_sd_replacement_choices(uint64_t *reformat)
+{
+    return *reformat = inserted;
+}
+uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
+{
+    *layout = (deneb_sd_layout_t){.log_sectors = 2097152, .data_sectors = 5713300};
+    return 42;
+}
+bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
+{
+    return replacement == inserted && format == 42;
+}
+int deneb_sd_format_lock(void) { assert(0); return -1; }
+deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
+{
+    (void)token;
+    (void)lock;
+    assert(0);
+    return DENEB_SD_UNKNOWN;
+}
 uint64_t deneb_sd_offer_replacement(void) { return inserted; }
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
 {
@@ -288,6 +312,31 @@ static void test_boot(void)
     assert(flush_count > 0 && screen_mgr_depth() == 1);
 }
 
+static void check_setup_reformat(bool swap)
+{
+    lv_obj_t *row = lv_obj_get_child(setup_page(), -3);
+    lv_obj_t *format = lv_obj_get_child(row, 0);
+    lv_obj_t *use = lv_obj_get_child(row, 1);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(format, 0)), locale_get("admin.format")));
+    assert(lv_obj_get_width(lv_obj_get_child(format, 0)) <= lv_obj_get_width(format));
+    assert(lv_obj_get_x2(format) < lv_obj_get_x(use));
+    if (swap)
+        ++inserted;
+    lv_obj_send_event(format, LV_EVENT_CLICKED, NULL);
+    assert(deneb_setup_active() && !setup_complete() && screen_mgr_depth() == 1);
+    assert(!strcmp(screen_mgr_current_name(), "admin.format") && !prompt_allowed("admin.format"));
+    for (int i = 0; i < 2000 && dialog.awaiting_offer; ++i) {
+        usleep(1000);
+        refresh();
+    }
+    assert(!dialog.awaiting_offer && lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED) == swap);
+    if (swap)
+        lv_obj_send_event(dialog.confirm, LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(dialog.cancel, LV_EVENT_CLICKED, NULL);
+    check_message("keep its files");
+    assert(card_offer.use == inserted && !confirmations && !setup_complete() && deneb_setup_active());
+}
+
 static void choose_light(bool success)
 {
     screen_mgr_push(&screen_frame_lighting);
@@ -538,6 +587,12 @@ static void test_setup(void)
     check_message("keep its files");
     click(-2, "Back");
     assert(!confirmations);
+    supported = true;
+    click(-1, "Next");
+    check_setup_reformat(true);
+    check_setup_reformat(false);
+    click(-2, "Back");
+    supported = false;
     click(-1, "Next");
     inserted++;
     click(-3, "Use as is");
