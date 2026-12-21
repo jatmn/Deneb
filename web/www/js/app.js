@@ -432,11 +432,12 @@ Deneb.savePreference = function(id, route, field) {
     toggle.setAttribute('aria-disabled', 'true');
     result.textContent = Deneb.i18n.t('web.files.busy');
     result.scrollIntoView({block: 'nearest'});
+    var outcome;
     return Deneb.api.put('/deneb/admin/' + route, enabled ? 'on' : 'off', controller.signal).then(function(data) {
         if (!data || data.saved !== true || data[field] !== enabled) throw Error();
-        result.textContent = Deneb.i18n.t('web.ssh.saved');
+        outcome = 'web.ssh.saved';
     }).catch(function(error) {
-        result.textContent = Deneb.i18n.t(error && error.rejected ? 'web.settings.retry' : 'web.ssh.unknown');
+        outcome = error && error.rejected ? 'web.settings.retry' : 'web.ssh.unknown';
     }).finally(function() {
         window.clearTimeout(timer);
         if (card !== document.getElementById(id + '-card')) return;
@@ -446,7 +447,12 @@ Deneb.savePreference = function(id, route, field) {
             if (!state || typeof state[field] !== 'boolean') throw Error();
             toggle.setAttribute('aria-pressed', String(state[field]));
             toggle.setAttribute('aria-disabled', 'false');
+            // The touchscreen or another browser may change it before the read.
+            if (outcome === 'web.ssh.saved' && state[field] !== enabled) outcome = 'web.settings.changed';
+            result.textContent = Deneb.i18n.t(outcome);
         }).catch(function() {
+            // Nothing is confirmed. Retry shows the switch with no stale result.
+            result.textContent = '';
             if (card !== document.getElementById(id + '-card')) return;
             card.hidden = true;
             document.getElementById('settings-retry').hidden = false;
@@ -648,7 +654,9 @@ Deneb.readJobs = function(snapshot) {
 /* Commands */
 Deneb.cmd = function(action) {
     if (!Deneb.ui.printActionAllowed(action)) return;
-    var command = Deneb.printCommand = {action: action, pending: true, state: Deneb.ui.lastStatus.status};
+    var status = Deneb.ui.lastStatus;
+    var command = Deneb.printCommand = {action: action, pending: true, state: status.status,
+        filename: status.filename, run: status.job_run};
     var request = new window.AbortController();
     var timer = setTimeout(function() { request.abort(); }, 10000);
     Deneb.ui.updateMotionState();

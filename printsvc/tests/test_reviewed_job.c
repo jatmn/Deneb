@@ -1066,9 +1066,12 @@ static void check_admission(void)
     assert(!state.has_error && state.frame_light_pct == 90);
     assert(!strcmp(state.job_material, "PETG") && state.time_total == 7200);
     /* A smaller receiver still gets a complete status. Absent advice
-     * clears the previous snapshot, including on mixed-version systems. */
-    size_t tight = strlen(status_frame);
-    int n = deneb_status_serialize_frame(&svc.status, status_frame, tight);
+     * clears the previous snapshot, including on mixed-version systems.
+     * The run ID is the last optional field, so it gives way first. */
+    assert(state.job_run && state.job_run == svc.status.job_run);
+    int n = deneb_status_serialize_frame(&svc.status, status_frame, strlen(status_frame));
+    assert(n > 0 && !strstr(status_frame, "jobRun") && strstr(status_frame, "\"jobMaterial\":\"PETG\""));
+    n = deneb_status_serialize_frame(&svc.status, status_frame, (size_t)n);
     assert(n > 0 && !strstr(status_frame, "jobMaterial"));
     assert(!deneb_status_state_apply_json(&state, NULL, status_frame + 6, retained,
                                          sizeof(retained), NULL, 43));
@@ -1208,7 +1211,17 @@ static void check_saved_job(void)
     card_current = false;
     refuse(frame);
     card_current = true;
+    /* The panel gave up waiting, released the queue, and a Web USB copy
+     * reserved it before this delivered start was dispatched. */
+    int copy = deneb_pending_job_file_lock_empty_default();
+    assert(copy >= 0);
+    refuse(frame);
+    assert(!close(copy));
+    /* Dispatched first, the start wins and the copy sees a busy printer. */
     assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    copy = deneb_pending_job_file_lock_empty_default();
+    assert(copy >= 0 && deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) < 0);
+    assert(!close(copy) && !unlink(DENEB_PENDING_JOB_PATH ".lock"));
     assert(!finish_check() && svc.job_active && !strcmp(svc.status.source, "SD"));
     assert(!strcmp(svc.status.file, name) && !strcmp(svc.job_stream.path, published));
     char packet[4096], retained[128] = "";

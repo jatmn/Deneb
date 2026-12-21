@@ -647,6 +647,27 @@ async function checkRecovery(app) {
     }
     ui.updateStatus(running);
     assert.equal(feedback.textContent, '');
+    /* An unconfirmed Resume belongs to its paused print run. Live status seen
+     * on another page ends it; offline snapshots do not. */
+    const run = {...paused, job_run: '7'};
+    const away = async (...frames) => {
+        ui.updateStatus(run);
+        await app.cmd('resume');
+        ui.currentPage = 'settings';
+        for (const frame of frames) app.liveStatus(frame);
+        ui.currentPage = 'control';
+        ui.updateStatus(ui.lastStatus);
+        return feedback.textContent;
+    };
+    assert.equal(await away(stale, run), app.i18n.t('web.control.resume_unknown'), 'reconnect to the same run');
+    assert.equal(await away(idle, run), '', 'a live change seen on another page ends it');
+    assert.equal(await away(stale, {...run, filename: 'next.gcode'}), '', 'a different file is a different print');
+    assert.equal(await away(stale, {...run, job_run: '8'}), '', 'a reprint of the same file is a different run');
+    const unnamed = {...run};
+    delete unnamed.job_run;
+    assert.equal(await away(stale, unnamed), app.i18n.t('web.control.resume_unknown'),
+        'a frame too full for the run ID proves nothing');
+    ui.updateStatus(running);
     let expire;
     context.setTimeout = (fn, ms) => { assert.equal(ms, 10000); expire = fn; return 42; };
     context.clearTimeout = id => assert.equal(id, 42);
@@ -1025,6 +1046,20 @@ async function settings() {
     await app.loadSettings();
     assert.equal(soundButton['aria-disabled'], 'false');
     assert.equal(soundButton['aria-pressed'], 'false');
+    // The write is acknowledged but its read-back fails, so nothing is confirmed.
+    const soundPut = app.api.put;
+    app.api.put = async () => {
+        sound = null;
+        return {saved: true, touch_sound: true};
+    };
+    await app.saveTouchSound();
+    assert.ok(soundCard.hidden && !retry.hidden);
+    sound = false;
+    await app.loadSettings();
+    assert.equal(soundCard.hidden, false);
+    assert.equal(soundButton['aria-pressed'], 'false');
+    assert.equal(soundResult.textContent, '', 'Retry never shows Saved beside an unconfirmed value');
+    app.api.put = soundPut;
     const soundWrites = sounds.length;
     assert.ok(policyCard.hidden);
     await app.saveJobPolicy();
@@ -1062,6 +1097,8 @@ async function settings() {
     assert.equal(policyButton.disabled, false);
     assert.equal(policyButton['aria-disabled'], 'true');
     assert.equal(app.saveJobPolicy(), undefined);
+    assert.equal(policyResult.textContent, app.i18n.t('web.files.busy'),
+        'a saved write is not confirmed until the read-back returns the current choice');
     finishRead();
     await policyWrite;
     app.api.get = getSettings;
@@ -1097,6 +1134,21 @@ async function settings() {
     app.api.get = getSettings;
     policy = false;
     await app.loadSettings();
+    assert.equal(policyCard.hidden, false);
+    assert.equal(policyButton['aria-pressed'], 'false');
+    assert.equal(policyResult.textContent, '', 'Retry never shows Saved beside an unconfirmed value');
+    // The touchscreen or another browser changes the choice between the write and the read-back.
+    app.api.put = async (url, value) => {
+        assert.equal(url, '/deneb/admin/reject-job-warnings');
+        policies.push(value);
+        return {saved: true, reject_job_warnings: true};
+    };
+    await app.saveJobPolicy();
+    assert.deepEqual(policies.slice(4), ['on']);
+    assert.equal(policyButton['aria-pressed'], 'false', 'the switch shows the installed choice');
+    assert.equal(policyButton['aria-disabled'], 'false');
+    assert.notEqual(policyResult.textContent, app.i18n.t('web.ssh.saved'));
+    assert.equal(policyResult.textContent, app.i18n.t('web.settings.changed'));
     assert.equal(policyCard.hidden, false);
     app.api.put = async () => {
         policy = null;

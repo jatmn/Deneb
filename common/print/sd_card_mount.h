@@ -98,17 +98,6 @@ static bool still_present(const char *cid, const char *previous, const partition
            now.number == part->number && now.dev == part->dev;
 }
 
-static int split_layout(void)
-{
-    int dir = open(SD_SYS, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (dir < 0)
-        return -1;
-    dev_t disk;
-    int split = read_dev(dir, &disk) ? layout_marker(disk) : -1;
-    close(dir);
-    return split;
-}
-
 static void finish_mount(int published, deneb_sd_state_t state);
 
 static bool select_split(int target, const char *cid, const char *previous, int *published)
@@ -159,6 +148,17 @@ static bool select_split(int target, const char *cid, const char *previous, int 
 }
 
 #ifdef SD_INTERACTIVE
+static int split_layout(void)
+{
+    int dir = open(SD_SYS, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir < 0)
+        return -1;
+    dev_t disk;
+    int split = read_dev(dir, &disk) ? layout_marker(disk) : -1;
+    close(dir);
+    return split;
+}
+
 /* A null output requests a dry run that only checks the target, sysfs and device node. A replacement
  * must never be mounted, even privately, before its explicit acceptance.
  * The caller holds the exclusive maintenance lock for any actual mounts. */

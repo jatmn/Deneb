@@ -277,6 +277,7 @@
   "web.jobs.time_elapsed": "Vergangen",
   "web.jobs.time_total": "Gesamt",
   "web.settings.retry": "Einstellungen nicht verfügbar. Erneut versuchen",
+  "web.settings.changed": "Gespeichert, danach am Drucker oder in einem anderen Browser geändert. Der Schalter zeigt die aktuelle Einstellung.",
   "web.upload.free": "Freier Druckspeicher auf der microSD-Karte:",
   "web.upload.free_unknown": "Freier Druckspeicher unbekannt. Der Drucker prüft beim Empfang der Datei.",
   "web.upload.too_large": "Diese G-Code-Datei ist größer als der freie Druckspeicher. Nichts wurde gesendet.",

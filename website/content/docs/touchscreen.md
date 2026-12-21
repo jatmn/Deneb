@@ -895,9 +895,9 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/setup-network.png" data-title="Use a trusted network" data-caption="Review who can send jobs and enable SSH. Tap Finish to save setup.">
+  <a class="deneb-zoom" href="/images/screens/setup-network.png" data-title="Use a trusted network" data-caption="Anyone on the local network can send print jobs. If the Web UI uses Open Access, they can also enable SSH. Change the default root password (deneb). Tap Finish to save setup.">
     <div class="deneb-bezel">
-      <img src="/images/screens/setup-network.png" width="320" height="240" alt="Third setup step showing the network access warning and the Finish button" loading="lazy">
+      <img src="/images/screens/setup-network.png" width="320" height="240" alt="Third of three setup steps, Use a trusted network, showing the network warning above the Back and Finish buttons" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -905,7 +905,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Use a trusted network</h3>
-    <p>Review who can send jobs and enable SSH. Tap Finish to save setup.</p>
+    <p>Anyone on the local network can send print jobs. If the Web UI uses Open Access, they can also enable SSH. Change the default root password (deneb). Tap Finish to save setup.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
