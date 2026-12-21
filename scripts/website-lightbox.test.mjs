@@ -368,6 +368,20 @@ test('lightbox opens, steps with prev/next and arrow keys, and hides nav for a s
   assert.equal(navEl.hidden, true);
 });
 
+test('touchscreen gallery counts match the published examples and their categories', () => {
+  const guide = readFileSync(new URL('../website/content/docs/touchscreen.md', import.meta.url), 'utf8');
+  const cards = [...guide.matchAll(/<article class="deneb-screen" data-category="([^"]+)">/g)];
+  const counts = new Map([['all', cards.length]]);
+  for (const [, category] of cards) counts.set(category, (counts.get(category) ?? 0) + 1);
+  for (const [, category, count] of guide.matchAll(/data-filter="([^"]+)"[^>]*>[^<]*\((\d+)\)/g)) {
+    assert.equal(Number(count), counts.get(category), category);
+    counts.delete(category);
+  }
+  assert.equal(counts.size, 0, 'each group needs a filter');
+  assert.ok(guide.includes('Showing ' + cards.length + ' of ' + cards.length));
+  assert.ok(guide.includes('href="/images/screens/lan-history.png"'));
+});
+
 test('gallery filter combines category and search query and handles both positive matches and empty state', () => {
   const h = createHarness();
   const g = buildGallery(h.body);

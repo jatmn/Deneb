@@ -67,9 +67,9 @@ printf 'CONFIG_PACKAGE_dropbear=y\n' > "$tmp/config-no-toolchain"
 
 identity=$(archive_identity commit-one "$tmp/patches" "$tmp/config" /work)
 for key in format host_os host_arch host_cc host_ld host_libc openwrt_commit host_patches_sha256 toolchain_config_sha256 work_dir; do
-    printf '%s\n' "$identity" | grep -q "^$key=." || fail "identity has no $key"
+    grep -q "^$key=." <<< "$identity" || fail "identity has no $key"
 done
-printf '%s\n' "$identity" | grep -Fxq "format=$BUILD_ARCHIVE_FORMAT" || fail "identity does not carry BUILD_ARCHIVE_FORMAT"
+grep -Fxq "format=$BUILD_ARCHIVE_FORMAT" <<< "$identity" || fail "identity does not carry BUILD_ARCHIVE_FORMAT"
 
 [ "$identity" = "$(archive_identity commit-one "$tmp/patches" "$tmp/config" /work)" ] ||
     fail "identity is not the same for the same inputs"
@@ -293,9 +293,9 @@ for wanted in \
     staging_dir/toolchain-test/bin/cc \
     staging_dir/toolchain-test/stamp/.gcc_installed
 do
-    printf '%s\n' "$members" | grep -Fxq "$wanted" || fail "archive lacks $wanted"
+    grep -Fxq "$wanted" <<< "$members" || fail "archive lacks $wanted"
 done
-if printf '%s\n' "$members" | grep -Eq 'large\.o|gcc-14\.3\.0/\.config'; then
+if grep -Eq 'large\.o|gcc-14\.3\.0/\.config' <<< "$members"; then
     fail "archive holds toolchain build files that are not stamps"
 fi
 
@@ -405,12 +405,12 @@ for wanted in \
     staging_dir/target-test/usr/lib/libexample.so \
     bin/targets/test/image.bin
 do
-    printf '%s\n' "$members" | grep -Fxq "$wanted" || fail "build tree archive lacks $wanted"
+    grep -Fxq "$wanted" <<< "$members" || fail "build tree archive lacks $wanted"
 done
-if printf '%s\n' "$members" | grep -Eq 'large\.o|\.dep_files'; then
+if grep -Eq 'large\.o|\.dep_files' <<< "$members"; then
     fail "build tree archive holds toolchain objects or the kernel file list"
 fi
-if printf '%s\n' "$members" | grep -Eq '(^|/)private-key\.pem$|^public-key\.pem$'; then
+if grep -Eq '(^|/)private-key\.pem$|^public-key\.pem$' <<< "$members"; then
     fail "build tree archive holds the key pair of the build"
 fi
 
@@ -470,7 +470,7 @@ expect_overlap_refusal() {
     local label=$1 output status=0
     shift
     output=$(bash "$script_dir/build.sh" "$@" 2>&1) || status=$?
-    if [ "$status" -ne 1 ] || ! printf '%s\n' "$output" | grep -q 'must not overlap'; then
+    if [ "$status" -ne 1 ] || ! grep -q 'must not overlap' <<< "$output"; then
         printf '%s\n' "$output" >&2
         fail "image/build.sh did not refuse $label"
     fi
@@ -489,14 +489,14 @@ expect_overlap_refusal "a --build-cache inside --output-dir" \
 status=0
 output=$(bash "$script_dir/build.sh" --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" \
     --host-cache "$tmp/b-cache" --build-cache "$tmp/b-cache" 2>&1) || status=$?
-if [ "$status" -ne 1 ] || ! printf '%s\n' "$output" | grep -q 'must be different directories'; then
+if [ "$status" -ne 1 ] || ! grep -q 'must be different directories' <<< "$output"; then
     printf '%s\n' "$output" >&2
     fail "image/build.sh did not refuse one directory for both archives"
 fi
 
 status=0
 output=$(bash "$script_dir/build.sh" --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" --incremental 2>&1) || status=$?
-if [ "$status" -ne 2 ] || ! printf '%s\n' "$output" | grep -q 'needs --build-cache'; then
+if [ "$status" -ne 2 ] || ! grep -q 'needs --build-cache' <<< "$output"; then
     printf '%s\n' "$output" >&2
     fail "image/build.sh did not refuse --incremental without --build-cache"
 fi
@@ -505,7 +505,7 @@ mkdir -p "$tmp/b-stopped"
 : > "$tmp/b-stopped/$ARCHIVE_EXTRACT_MARKER"
 status=0
 output=$(bash "$script_dir/build.sh" --work-dir "$tmp/b-stopped" --output-dir "$tmp/b-out" 2>&1) || status=$?
-if [ "$status" -ne 1 ] || ! printf '%s\n' "$output" | grep -q 'stopped while it restored an archive'; then
+if [ "$status" -ne 1 ] || ! grep -q 'stopped while it restored an archive' <<< "$output"; then
     printf '%s\n' "$output" >&2
     fail "image/build.sh did not refuse a work directory with a stopped restore"
 fi

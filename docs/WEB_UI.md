@@ -49,6 +49,11 @@ RAM previews lose that identity at reboot.
   within five minutes, even when choosing Open Access. Keep the code private.
   A new code invalidates the last one. An existing Web password protects
   later changes.
+- Web setup and Cura pairing replace the access file only after syncing a
+  complete record. A storage error returns HTTP 503 without a session or
+  pairing credentials. An `outcome` of `rejected` leaves prior access
+  unchanged. With `unknown`, the replacement is active but the directory
+  sync failed. Check access after restart. A consumed code stays spent.
 - In Open Access, anyone on the LAN can change Wi-Fi, switch on SSH or
   submit a print. Set a Web password before sharing the network. The
   [activity record](evidence/PRODUCT_PARITY_2026-12-12.md) and Status badge
@@ -203,10 +208,13 @@ FastCGI or SCGI. Measure TLS costs on the printer before release
 | Uploads | The API streams multipart bodies after complete headers, writing up to 8 KiB per ready upload per pass. Pending bodies share 50 MiB. Disconnect or 30 seconds without progress releases an incomplete upload. One worker extracts and stages files while REST and SSE continue. The API checks pending jobs and publishes the file before native registration. |
 | SSE | Four streams. A fifth receives HTTP 503. The proxy streams events and the API releases the slot on disconnect. |
 
-If live events and REST polling both fail, the browser hides stale print
-controls and links to `/maintenance.html`. This page needs the proxy and
-Web pages enabled. It cannot confirm job state. Check the printer before
-retrying.
+On stream loss, the browser clears live readings while it requests status.
+When the API reports the printer offline, Status, Jobs and Control still
+open. The dashboard hides the current job and disables heating, motion,
+Pause and Resume. Cancel and cooldown remain available on Control. If the
+status request also fails, the browser hides these three pages and links
+to `/maintenance.html`. This page needs the proxy and Web pages enabled.
+It cannot confirm job state. Check the printer before retrying.
 
 **HOST** checks cover [concurrent uploads and cancellation](../web/tests/test_proxy_upload.cjs),
 [stalled requests and restart](evidence/WEB_API_LIFECYCLE_2026-12-11.md)
@@ -228,7 +236,10 @@ main status and job routes.
   the SSE status stream). The controller's `M115` reply is the only source of
   `firmware`, `machine_type`, `pcb_id` and `pcb_id_valid`; `controller_identity`
   says whether that reply is `unknown`, `partial` or `complete`. Unreported
-  fields are empty, never invented. The SSE stream carries the same fields
+  fields are empty, never invented. An optional `job_warning` string reports
+  the first command flagged by the [slicer check](SLICER_COMPATIBILITY.md)
+  for an active job. It can be absent when the status frame is full.
+  The SSE stream carries the same fields
 - `GET /api/v1/print_job` — current print job
 - `GET /api/v1/system` — system information
 - `POST /api/v1/deneb/admin/upload` — interactive HTTPS clients send
@@ -270,14 +281,14 @@ proof yet.
 | Requirement | State |
 | --- | --- |
 | Bounded concurrent SSE, polling, upload, reconnect and restart behavior | **SOURCE + HOST.** [Four clients and restarts](evidence/WEB_RECOVERY_2026-12-12.md), [stalled peers](evidence/WEB_API_LIFECYCLE_2026-12-11.md) and [silent disconnects](../web/tests/test_api_sse.cjs). |
-| Accurate print controls and stale-state recovery across failure paths | **SOURCE + HOST, partial.** When events and polling both fail, stale print controls hide and the [maintenance page](../web/www/maintenance.html) is linked. That page cannot confirm job state. |
+| Accurate print controls and stale-state recovery across failure paths | **SOURCE + HOST, partial.** [Dashboard tests](../web/tests/test_ui_motion.cjs) cover offline readings and controls, delayed job replies and recovery. [Stream tests](../web/tests/test_api_sse.cjs) cover silence and REST fallback. |
 | Upload progress and cancel | **SOURCE + HOST.** A progress bar with MiB sent, an announced phase, and **Cancel upload** until the body is sent. A cancel removes the partial file and frees the card lease. A disconnect while the file is staged commits nothing and frees both ([record](evidence/WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md), [browser test](../web/tests/test_network.cjs), [proxy cancellation](../web/tests/test_proxy_upload.cjs)). |
 | Free-space handling | **SOURCE + HOST.** Jobs shows free print storage. A G-code file that will not fit is refused before sending, and a UFP archive larger than the free space gets a warning. The printer checks again when it stages. Target proof is **BLOCKED** ([record](evidence/WEB_UPLOAD_SPACE_2026-12-14.md#open)). |
 | Upload cleanup | **SOURCE + HOST, partial.** The API releases incomplete uploads after a disconnect or 30 seconds without progress. Jobs can remove a confirmed G-code upload from an approved card while the printer is idle. |
 | Job history | **SOURCE + HOST.** Jobs lists print history, newest first, with each result in the browser language, its local end time and the save warnings ([record](evidence/WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md), [history test](../web/tests/test_print_history.cjs)). A print cut short by a restart or power loss is listed as **Interrupted**, with a warning style. It is never added twice, but in rare cases it is missing, for example after a crash just as it is saved, or when the card was unavailable or refused the write. The [interrupted-print limits](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md#limits) list every case. |
-| Local and USB file management | **SOURCE + HOST, partial.** Jobs lists and deletes saved microSD uploads. Reprinting and USB management remain open. |
-| Trusted-LAN security model with session, origin, rate and audit behavior | **SOURCE + HOST, partial.** The [written model](SECURITY_MODEL.md) has a host check against the sources. Expiring bearer sessions, [revocation on a password or access change](../web/tests/test_image_https.cjs), the `X-Deneb-Request` header, cross-origin refusal and the anonymous [activity record](evidence/PRODUCT_PARITY_2026-12-12.md) have host tests. Sign-in has no rate limit and the activity record names no user. |
-| Redacted diagnostics, update, reboot, rollback and degraded-state UX | **SOURCE + HOST, partial.** Diagnostics download and [confirmed restart](../web/tests/check_restart.cjs) exist. The host test substitutes a recorder for reboot. A manual release check is built, but no image includes it until the owner names its source ([record](evidence/RELEASE_CHECK_SWITCH_2026-12-14.md)). The Web UI has no update install or rollback. |
+| Local and USB file management | **SOURCE + HOST, partial.** Jobs lists, reprints and deletes saved microSD uploads. When the installed service advertises `usb_jobs`, [Browse USB](../web/tests/test_network.cjs) lists folders and print files eight at a time. Save to microSD requests a copy. Printing needs a separate confirmation. |
+| Trusted-LAN security model with session, origin, rate and audit behavior | **SOURCE + HOST, partial.** The [written model](SECURITY_MODEL.md) has a host check against the sources. Expiring bearer sessions, [sign-in cooldown and revocation on an access change](../web/tests/test_image_https.cjs), the [browser countdown](../web/tests/test_ui_motion.cjs), the `X-Deneb-Request` header, cross-origin refusal and the anonymous [activity record](evidence/PRODUCT_PARITY_2026-12-12.md) have host tests. The activity record names no user. |
+| Redacted diagnostics, update, reboot, rollback and degraded-state UX | **SOURCE + HOST, partial.** Diagnostics download and [confirmed restart](../web/tests/check_restart.cjs) exist. The host test substitutes a recorder for reboot. Installed developer builds can opt in with `--release-check`. The manual button requests `https://deneb3d.dev/firmware/stable.txt` only when pressed, verifies the TLS certificate and hostname and displays the result. It defaults off and never downloads firmware. The Web UI has no update install or rollback. |
 | Authoritative printer identity and safe motion controls | **SOURCE + HOST, partial.** Identity comes only from `M115`. Motion follows `manual_action_allowed`, and the [jog guard](evidence/PRODUCT_PARITY_2026-12-12.md) checks temperature. |
 | Responsive, keyboard-usable, accessible presentation with readable errors across the supported browser matrix | **SOURCE, partial.** Native controls with labels, visible focus, status announcements, the system color scheme and stacked panels on small screens. No browser matrix is defined or tested. |
 
@@ -330,7 +341,11 @@ Clients using additional touchscreen labels must bundle the matching
 - `GET /api/v1/deneb/print_backend` — backend name, status and command
   endpoint URLs, `native_printsvc` and `native_only_route`
 - `POST /api/v1/deneb/setup` — First-connect setup
-- `POST /api/v1/deneb/auth` — Session authentication
+- `POST /api/v1/deneb/auth` — Sign in. Five failed Web passwords in
+  60 seconds pause new sign-ins for 15 seconds. The fifth failure and
+  attempts during the pause return HTTP 429 with `Retry-After` and JSON
+  `retry_after` in whole seconds, rounded up. Retrying does not extend
+  the pause. The browser counts down without resending the password.
 
 ## Configuration
 

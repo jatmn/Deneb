@@ -20,6 +20,8 @@ bool deneb_wifi_valid(const char *ssid, const char *password);
 /* 0 saved and reload requested, 1 saved but reload failed, -1 not confirmed,
  * -2 committed but file protection unconfirmed, reload withheld. */
 int deneb_wifi_client(const char *ssid, const char *password, bool sae);
+/* Local confirmation names the saved station. Same return values as above. */
+int deneb_wifi_forget(const char *expected_ssid);
 
 /* Factory reset only. The caller already holds the exclusive maintenance
  * lock. Switching SSH off takes only the admin lock. */

@@ -15,7 +15,8 @@ const { handshake, refuses, PROTOCOL_VERSION } = require('./tls_probe.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const server = require('./image_server.cjs');
 
-const [api, lighttpd, px5g, pages = path.resolve(path.dirname(api), 'deneb-admin-pages-fixture')] = process.argv.slice(2);
+const [api, lighttpd, px5g, pages = path.resolve(path.dirname(api), 'deneb-admin-pages-fixture'),
+    releaseCheck = '0'] = process.argv.slice(2);
 const files = path.resolve(__dirname, '../../image/packages/deneb-web/files');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-tls-'));
 const children = [];
@@ -307,12 +308,14 @@ touch changed
     assert.equal(index.headers['cache-control'], 'no-store');
     assert.equal(index.headers['referrer-policy'], 'no-referrer');
     const assets = [...index.data.matchAll(/"(assets\/([a-f0-9]{64})\.(?:css|js))"/g)];
-    // No image sets the release check switch, so its script is left out.
-    assert.equal(assets.length, 6);
+    assert.equal(assets.length, 6 + Number(releaseCheck));
+    let releaseScripts = 0;
     assert.equal(index.data.includes('release'), false);
     for (const [, asset, digest] of assets) {
         const file = await request(true, '/' + asset);
-        assert.equal(file.data.includes('/deneb/admin/release'), false);
+        const hasCheck = file.data.includes('/deneb/admin/release');
+        assert.equal(file.data.includes('id="release-card"'), hasCheck);
+        if (hasCheck) releaseScripts++;
         assert.equal(createHash('sha256').update(file.data).digest('hex'), digest);
         assert.match(file.headers['cache-control'], /immutable/);
         const head = await request(true, '/' + asset, 'HEAD');
@@ -322,6 +325,7 @@ touch changed
             'If-None-Match': head.headers.etag
         })).status, 304);
     }
+    assert.equal(releaseScripts, Number(releaseCheck));
     assert.equal((await request(true, '/test.conf')).status, 403);
     const web = { 'X-Deneb-Request': '1', Origin: 'https://deneb.local', 'Sec-Fetch-Site': 'same-origin' };
     const foreign = { Origin: 'https://other.invalid' };
@@ -392,6 +396,11 @@ touch changed
         { ...web, 'Content-Type': 'text/plain' });
     assert.equal((await jog('POST', 'feed')).status, 403);
     const diagnostics = admin + '/diagnostics';
+    const lamp = '/api/v1/printer/led';
+    const level = lamp + '/brightness';
+    const changeLight = (route, text, headers = {}) => request(true, route, 'PUT', text,
+        {...web, 'Content-Type': 'application/json', ...headers});
+    assert.equal((await changeLight(level, '52')).status, 403);
     const wifi = (body, headers = {}, secure = true) =>
         request(secure, admin + '/wifi', 'PUT', body, { ...web, ...headers, 'Content-Type': 'text/plain' });
     const setupProfile = admin + '/profile';
@@ -437,10 +446,62 @@ touch changed
     const proposed = JSON.stringify({...JSON.parse(body), pairing_code: code});
     assert.equal((await request(null, setup, 'POST', proposed, web)).status, 403);
     assert.equal(fs.existsSync(path.join(root, 'web-auth.conf')), false);
-    assert.equal(await pair(open, code), 200);
+    const accessFile = path.join(root, 'web-auth.conf');
+    const staging = path.join(root, '.web-auth.conf.tmp');
+    function assertNotSaved(reply, outcome) {
+        assert.equal(reply.status, 503);
+        const data = JSON.parse(reply.data);
+        assert.equal(data.outcome, outcome);
+        for (const key of ['id', 'key', 'token']) assert.equal(data[key], undefined);
+    }
+    fs.mkdirSync(staging);
+    assertNotSaved(await request(true, setup, 'POST', proposed, web), 'rejected');
+    assert.equal(fs.existsSync(accessFile), false);
+    assert.equal(fs.existsSync(pairFile), false, 'a consumed pairing code stays single use');
+    assert.equal((await reserve()).status, 403, 'failed initial save must not enable administration');
+    fs.rmdirSync(staging);
+    const pairCura = headers => request(true, '/api/v1/auth/request', 'POST', '', headers);
+    assert.equal((await pairCura(web)).status, 200);
+    assert.equal((await reserve()).status, 403, 'Cura pairing must not complete Web setup');
+    assert.equal(await pair(open, issue()), 200);
+    assert.equal(fs.statSync(accessFile).mode & 0o777, 0o600);
     await curaSave(false, '/', 2);
     assert.equal((await material(true, {Authorization: 'Bearer fake'}, '', 3)).status, 403);
     assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 2});
+    assert.equal((await request(true, lamp)).status, 503, 'no target received yet');
+    assert.equal((await request(true, level)).status, 503);
+    for (const invalid of ['-1', '101', '100.1', '050', '"13"', '0x10', '5\x00', '1.', 'NaN', '2,3'])
+        assert.equal((await changeLight(level, invalid)).status, 400, invalid);
+    for (const invalid of ['{}', '{"hue":0}', '{"brightness":0,"hue":1}',
+        '{"brightness":0,"brightness":4}', '{"brightness":4,}', '{"brightness":4} trailing'])
+        assert.equal((await changeLight(lamp, invalid)).status, 400, invalid);
+    assert.equal((await request(true, level, 'PUT', '50', foreign)).status, 403);
+    assert.equal((await changeLight(level, '50', {...foreign, 'Sec-Fetch-Site': 'cross-site'})).status, 403);
+    assert.equal((await changeLight(level, ' 49.5 ')).status, 204);
+    assert.equal(JSON.parse((await request(true, level)).data), 50);
+    assert.equal(JSON.parse((await request(true, '/api/v1/printer')).data).frame_light_pct, 50);
+    for (const cause of ['controller-fault', 'controller-offline']) {
+        fs.writeFileSync(path.join(root, cause), '');
+        const status = JSON.parse((await request(true, '/api/v1/printer')).data);
+        assert.equal(status.has_error, cause === 'controller-fault');
+        assert.equal((await changeLight(level, '3')).status, 409);
+        if (status.connected) {
+            assert.equal(JSON.parse((await request(true, level)).data), status.frame_light_pct);
+            assert.equal(JSON.parse((await request(true, lamp)).data).brightness, 50);
+        } else assert.equal((await request(true, level)).status, 503);
+        fs.unlinkSync(path.join(root, cause));
+    }
+    const full = await changeLight(lamp, '{"hue": 0, "brightness":100.0, "saturation": 0.0}');
+    assert.equal(full.status, 204);
+    assert.deepEqual(JSON.parse((await request(true, lamp)).data), {hue: 0, saturation: 0, brightness: 100});
+    fs.writeFileSync(path.join(root, 'lose-pending-reply'), '');
+    const lostLight = await changeLight(level, '0');
+    assert.equal(lostLight.status, 503);
+    assert.equal(JSON.parse(lostLight.data).outcome, 'unknown');
+    assert.equal(JSON.parse((await request(true, level)).data), 0);
+    const lightTrace = path.join(root, 'accepted-commands');
+    assert.equal(fs.readFileSync(lightTrace, 'utf8'), 'M142 w128\nM142 w255\nM142 w0\n');
+    fs.unlinkSync(lightTrace);
     // In Open Access, transport is the only barrier protecting saved history.
     const marker = {'X-Deneb-HTTPS': '1'};
     assert.deepEqual(JSON.parse((await request(null, jobs, 'GET', '', marker)).data).history, saved);
@@ -707,6 +768,7 @@ touch changed
     for (const cause of ['lose-pending-reply', 'fail-receipt-save']) {
         const uncertain = JSON.parse((await reserve()).data).key;
         const before = commands();
+        fs.writeFileSync(path.join(root, 'spool', cause + '.gcode'), 'previous job\n');
         fs.writeFileSync(path.join(root, cause), '');
         const lost = await submit(uncertain, model, cause + '.gcode');
         assert.equal(lost.status, 503);
@@ -1060,6 +1122,9 @@ touch changed
     assert.equal((await sdFormat('POST', 'prepare')).status, 401);
     assert.equal((await sdFormat('PUT', confirmation)).status, 401);
     assert.equal((await sdFormat('PUT', confirmation, true, {Authorization: 'Bearer invalid'})).status, 401);
+    // Check the latest attempt before another write can rotate the 128 records.
+    const auditFile = path.join(root, 'deneb-remote.activity');
+    assert.match(fs.readFileSync(auditFile, 'utf8').slice(-64), /denied settings put/);
     assert.equal((await sdFormat('POST', 'prepare', true, {Authorization: 'Bearer ' + token})).status, 409);
     fs.writeFileSync(path.join(root, 'fail-worker-start'), '');
     const signedIn = await password('\ntest example', {Authorization: 'Bearer ' + token});
@@ -1067,9 +1132,8 @@ touch changed
     assert.equal(JSON.parse(signedIn.data).outcome, 'rejected');
     assert.equal(JSON.parse(signedIn.data).pairing_consumed, undefined);
     assert.equal((await password('\ntest example', {Authorization: 'Bearer ' + token})).status, 200);
-    const audit = fs.readFileSync(path.join(root, 'deneb-remote.activity'), 'utf8');
-    assert.match(audit, /denied settings put/);
-    assert.match(audit, /routed settings put/);
+    const audit = fs.readFileSync(auditFile, 'utf8');
+    assert.match(audit.slice(-64), /routed settings put/);
     assert.ok(audit.length <= 8192 && audit.length % 64 === 0);
     for (const line of audit.trimEnd().split('\n'))
         assert.match(line, /^\d+ (denied|routed) (settings|printer|cluster|job) (post|put|delete) *$/);
@@ -1081,6 +1145,38 @@ touch changed
     assert.equal(second.status, 200);
     const otherSession = { Authorization: 'Bearer ' + JSON.parse(second.data).token };
     const next = JSON.stringify({ password: randomBytes(16).toString('hex') });
+    const clock = path.join(root, 'login-clock-ms');
+    const advanceTo = ms => fs.writeFileSync(clock, String(ms));
+    const signIn = value => request(true, auth, 'POST', value, web);
+    async function fourFailures() {
+        for (let i = 0; i < 4; ++i)
+            assert.equal((await signIn(next)).status, 401);
+    }
+    async function limited(value, seconds) {
+        const reply = await signIn(value);
+        assert.equal(reply.status, 429);
+        assert.equal(reply.headers['retry-after'], String(seconds));
+        assert.equal(reply.headers['cache-control'], 'no-store');
+        assert.equal(JSON.parse(reply.data).retry_after, seconds);
+        assert.equal(JSON.parse(reply.data).token, undefined);
+    }
+    advanceTo(1000);
+    await fourFailures();
+    advanceTo(61000); // Old failures expire. A successful sign-in resets the count too.
+    await fourFailures();
+    assert.equal((await signIn(body)).status, 200);
+    assert.equal((await signIn('{}')).status, 400);
+    await fourFailures();
+    await limited(next, 15);
+    assert.equal((await request(false, cluster)).status, 200);
+    assert.equal((await request(true, '/api/v1/print_job/state', 'PUT', 'abort', { ...web, ...session })).status, 200);
+    assert.match(commands(), /ABORT\n$/);
+    advanceTo(75999);
+    await limited(body, 1); // Even a correct password waits, without extending the deadline.
+    advanceTo(76000);
+    assert.equal((await signIn(body)).status, 200);
+    await fourFailures();
+    await limited(next, 15);
     assert.equal((await request(true, setup, 'POST', next, web)).status, 401);
     fs.writeFileSync(path.join(root, 'short-random-read'), '');
     const failedChange = await request(true, setup, 'POST', next, { ...web, ...session });
@@ -1089,6 +1185,7 @@ touch changed
     assert.equal((await request(true, jobs, 'GET', '', session)).status, 200);
     assert.equal((await request(true, jobs, 'GET', '', otherSession)).status, 200);
     assert.equal(event.res.destroyed, false);
+    await limited(body, 15); // A refused access change cannot reset the limit.
 
     const changed = await request(true, setup, 'POST', next, { ...web, ...session });
     assert.equal(changed.status, 200);
@@ -1099,6 +1196,7 @@ touch changed
     assert.equal((await request(true, jobs, 'GET', '', replacement)).status, 200);
     assert.equal((await request(true, auth, 'POST', body, web)).status, 401);
     assert.equal((await request(true, auth, 'POST', next, web)).status, 200);
+    fs.unlinkSync(clock);
     await until(() => event.res.destroyed, 'prior live status feed stayed open');
 
     // Restoring password protection must not restore tokens issued before
@@ -1110,6 +1208,52 @@ touch changed
     assert.equal((await request(true, jobs, 'GET', '', replacement)).status, 401);
     assert.equal((await request(true, events + JSON.parse(unlocked.data).token)).status, 401);
     assert.equal((await request(true, cluster)).data, '[]');
+
+    async function restartApi() {
+        const exited = once(owner, 'exit');
+        owner.kill('SIGTERM');
+        assert.deepEqual(await exited, [0, null]);
+        owner = await startApi();
+    }
+    async function accessSession(password) {
+        const reply = await request(true, auth, 'POST', password, web);
+        assert.equal(reply.status, 200);
+        return { ...web, Authorization: 'Bearer ' + JSON.parse(reply.data).token };
+    }
+    const access = await accessSession(next);
+    const pairing = await pairCura(access);
+    assert.equal(pairing.status, 200);
+    const { id, key: pairingKey } = JSON.parse(pairing.data);
+    assert.ok(id && pairingKey);
+    const checkCura = async () => JSON.parse((await request(true, '/api/v1/auth/check/' + id)).data).message;
+    const accessOriginal = fs.readFileSync(accessFile);
+    fs.writeFileSync(path.join(root, 'short-random-read'), '');
+    assertNotSaved(await pairCura(access), 'rejected');
+    for (const change of [() => pairCura(access),
+        () => request(true, setup, 'POST', body, access),
+        () => request(true, setup, 'POST', JSON.stringify(open), access)]) {
+        fs.writeFileSync(path.join(root, 'fail-auth-file-sync'), '');
+        assertNotSaved(await change(), 'rejected');
+        assert.ok(accessOriginal.equals(fs.readFileSync(accessFile)));
+        assert.equal(fs.existsSync(staging), false);
+        assert.equal((await request(true, jobs)).status, 401);
+        assert.equal((await request(true, jobs, 'GET', '', access)).status, 200);
+        assert.equal(await checkCura(), 'authorized');
+    }
+    await restartApi();
+    assert.equal(await checkCura(), 'authorized');
+    const restored = await accessSession(next);
+    fs.writeFileSync(path.join(root, 'fail-auth-directory-sync'), '');
+    assertNotSaved(await request(true, setup, 'POST', body, restored), 'unknown');
+    assert.equal((await request(true, jobs, 'GET', '', restored)).status, 401);
+    assert.equal(await checkCura(), 'unauthorized');
+    await accessSession(body);
+    await restartApi();
+    const ownerSession = await accessSession(body);
+    assert.equal((await request(true, auth, 'POST', next, web)).status, 401);
+    fs.writeFileSync(path.join(root, 'fail-auth-directory-sync'), '');
+    assertNotSaved(await pairCura(ownerSession), 'unknown');
+    assert.equal((await request(true, jobs, 'GET', '', ownerSession)).status, 200);
 }
 
 run().catch(error => {

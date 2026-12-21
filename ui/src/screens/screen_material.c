@@ -32,6 +32,7 @@ static lv_obj_t *workflow_unload_btn = NULL;
 static lv_obj_t *workflow_stop_btn = NULL;
 static lv_obj_t *workflow_set_btn;
 static int workflow_heat_unconfirmed;
+static uint32_t workflow_heat_set_ms;
 static deneb_material_workflow_op_t last_move;
 static lv_timer_t *workflow_timer = NULL;
 static deneb_material_workflow_t workflow_state;
@@ -65,11 +66,22 @@ static int material_controls_allowed(const printer_state_t *s)
            s->nozzle_temp_set == workflow_state.accepted_target_temp_c;
 }
 
+static int material_probe_ready(const printer_state_t *s)
+{
+    /* Both clocks use CLOCK_MONOTONIC. Compare ages so a tick wrap is safe.
+     * A repeated Set also invalidates queued samples at the same target. */
+    uint32_t now = lv_tick_get();
+    uint32_t age = now - (uint32_t)s->material_sample_ms;
+    return s->material_sample_ms && age < DENEB_STATUS_STALE_MS &&
+           age < now - workflow_heat_set_ms;
+}
+
 static int material_temp_ready(const printer_state_t *s)
 {
     return material_controls_allowed(s) && workflow_state.target_sent &&
            !workflow_heat_unconfirmed &&
            workflow_state.target_temp_c == workflow_state.accepted_target_temp_c &&
+           material_probe_ready(s) &&
            deneb_material_temperature_ready(s->nozzle_temp_cur, s->nozzle_temp_set);
 }
 
@@ -129,7 +141,7 @@ static const char *workflow_status_locale_key(
     }
 }
 
-static const char *workflow_message(int backend_ready, int allowed, int ready)
+static const char *workflow_message(const printer_state_t *s, int backend_ready, int allowed, int ready)
 {
     if (workflow_stop_unconfirmed) return "material.stop_unconfirmed";
     if (workflow_move_unconfirmed) return "material.move_unconfirmed";
@@ -141,6 +153,9 @@ static const char *workflow_message(int backend_ready, int allowed, int ready)
     if (workflow_state.target_sent &&
         workflow_state.target_temp_c != workflow_state.accepted_target_temp_c)
         return "material.set_target";
+    if (allowed && workflow_state.target_sent && !ready &&
+        deneb_material_temperature_ready(s->nozzle_temp_cur, s->nozzle_temp_set))
+        return "status.wait";
     return workflow_status_locale_key(deneb_material_workflow_status_for_state(
         &workflow_state, backend_ready, ready));
 }
@@ -203,7 +218,7 @@ static void workflow_update(void)
 
     if (workflow_status_label)
         set_label_if_changed(workflow_status_label,
-            locale_get(workflow_message(backend_ready, allowed, ready)));
+            locale_get(workflow_message(s, backend_ready, allowed, ready)));
 
     set_btn_enabled(workflow_set_btn, allowed);
     set_btn_enabled(workflow_slider, allowed);
@@ -234,6 +249,8 @@ static void workflow_set_temp_cb(lv_event_t *e)
     if (material_controls_allowed(backend_get_state())) {
         int target = workflow_state.target_temp_c;
         int rc = material_request("set", target, backend_new_manual_request());
+        if (!rc)
+            workflow_heat_set_ms = lv_tick_get();
         workflow_heat_unconfirmed = rc != 0;
         if (!rc || (rc == DENEB_COMMAND_UNCONFIRMED && target > 0))
             deneb_material_workflow_set_target(&workflow_state, target, 1);
