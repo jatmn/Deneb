@@ -384,13 +384,13 @@ controls vary by build.
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (53)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (57)</button>
     <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (13)</button>
     <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (15)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (25)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (29)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 53 of 53</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 57 of 57</span>
 </div>
 
 <div class="deneb-catalog">
@@ -840,6 +840,62 @@ controls vary by build.
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Access and storage</h3>
     <p>Check SSH, the Web UI and the card in use. Scroll down for the storage layout and reformat controls.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/setup-welcome.png" data-title="Welcome to Deneb" data-caption="On the installed printer, choose Language to switch languages or Next to check the microSD card.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/setup-welcome.png" width="320" height="240" alt="First setup step with Language and Next buttons" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Welcome to Deneb</h3>
+    <p>On the installed printer, choose Language to switch languages or Next to check the microSD card.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/setup-ready.png" data-title="Print storage ready" data-caption="Leave the ready microSD card in place for print jobs and uploads. Tap Next to review network access.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/setup-ready.png" width="320" height="240" alt="Second setup step confirming that the microSD card is ready" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Print storage ready</h3>
+    <p>Leave the ready microSD card in place for print jobs and uploads. Tap Next to review network access.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/setup-network.png" data-title="Use a trusted network" data-caption="Review who can send jobs and enable SSH. Tap Finish to save setup.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/setup-network.png" width="320" height="240" alt="Third setup step showing the network access warning and the Finish button" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Use a trusted network</h3>
+    <p>Review who can send jobs and enable SSH. Tap Finish to save setup.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/setup-unsaved.png" data-title="Setup could not be saved" data-caption="Tap Try again to save setup. Continue once opens Status for this session. Setup may return on restart.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/setup-unsaved.png" width="320" height="240" alt="Setup save warning with Continue once and Try again buttons" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Setup could not be saved</h3>
+    <p>Tap Try again to save setup. Continue once opens Status for this session. Setup may return on restart.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

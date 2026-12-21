@@ -84,6 +84,8 @@ extern const screen_ops_t screen_print_import_example;
 extern const screen_ops_t screen_jog_blocked_example;
 extern const screen_ops_t screen_plate_example;
 extern const screen_ops_t screen_plate_cooling_example;
+extern const screen_ops_t screen_setup_welcome_example, screen_setup_ready_example;
+extern const screen_ops_t screen_setup_network_example, screen_setup_unsaved_example;
 extern const screen_ops_t screen_setup_card_example;
 extern const screen_ops_t screen_replace_card_example;
 extern const screen_ops_t screen_format_card_example;
@@ -462,8 +464,12 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"level-plate", &screen_level, NULL, NULL, NULL},
         {"plate-removal", &screen_plate_example, NULL, NULL, NULL},
         {"plate-cooling", &screen_plate_cooling_example, NULL, NULL, NULL},
+        {"setup-welcome", &screen_setup_welcome_example, NULL, NULL, NULL},
+        {"setup-ready", &screen_setup_ready_example, NULL, NULL, NULL},
         {"setup-card", &screen_setup_card_example, NULL, NULL, NULL},
         {"replace-card", &screen_replace_card_example, NULL, NULL, NULL},
+        {"setup-network", &screen_setup_network_example, NULL, NULL, NULL},
+        {"setup-unsaved", &screen_setup_unsaved_example, NULL, NULL, NULL},
         {"format-card", &screen_format_card_example, NULL, NULL, NULL},
         {"printer-id", &screen_printer_id_example, NULL, NULL, NULL},
         {"wifi-keyboard", &screen_wifi_keyboard_example, NULL, NULL, NULL},
