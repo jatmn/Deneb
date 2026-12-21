@@ -91,7 +91,7 @@ const char *backend_get_print_backend_command_url(void) { return backend_route.c
 int backend_is_ready(void) { return state.connected && !state.has_error; }
 int backend_print_start_allowed(void)
 {
-    return !deneb_status_state_manual_busy(&state) &&
+    return !state.plate_id && !deneb_status_state_manual_busy(&state) &&
         deneb_print_start_allowed(state.connected, state.has_error,
                                      state.is_paused, state.is_printing);
 }
@@ -141,6 +141,7 @@ void backend_deinit(void) { /* no-op */ }
 
 #else /* ========== REAL ZMQ IMPLEMENTATION ========== */
 
+#include "ui_watch.h"
 #include <zmq.h>
 #include <errno.h>
 
@@ -536,7 +537,7 @@ int backend_is_ready(void)
 
 int backend_print_start_allowed(void)
 {
-    return !deneb_status_state_manual_busy(&state) &&
+    return !state.plate_id && !deneb_status_state_manual_busy(&state) &&
         deneb_print_start_allowed(state.connected, state.has_error,
                                      state.is_paused, state.is_printing);
 }
@@ -615,7 +616,11 @@ static int send_formatted_rpc(const char *msg, int len, size_t msg_size)
         return -1;
     }
 
-    return send_rpc(msg, (size_t)len);
+    static ui_watch_t warning;
+    uint32_t start = monotonic_ms();
+    int result = send_rpc(msg, (size_t)len);
+    ui_watch_elapsed(&warning, "command", start, monotonic_ms());
+    return result;
 }
 
 int backend_send_gcode(const char *gcode)
@@ -665,10 +670,13 @@ static int pending_dispatch_start_allowed(void *ctx)
     return backend_print_start_allowed();
 }
 
-static int pending_dispatch_abort(void *ctx)
+static int pending_confirm_idle(void *ctx)
 {
     (void)ctx;
-    return backend_abort_print();
+    /* Only discard the displayed record. A lost read-only reply is safe
+     * to retry, so let the dispatcher release the cancellation claim. */
+    int rc = backend_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}");
+    return rc == DENEB_COMMAND_UNCONFIRMED ? -1 : rc;
 }
 
 static int pending_dispatch_job(void *ctx,
@@ -688,7 +696,7 @@ int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,
     deneb_pending_job_dispatch_ops_t ops = {
         NULL,
         pending_dispatch_start_allowed,
-        pending_dispatch_abort,
+        pending_confirm_idle,
         pending_dispatch_job
     };
 
@@ -753,9 +761,10 @@ int backend_stop_print(void)
         return 0;
 
     fprintf(stderr, "backend: stop print command requested\n");
-    if (backend_send_command(DENEB_COMMAND_VERB_ABORT, "{}") != 0) {
+    int result = backend_send_command(DENEB_COMMAND_VERB_ABORT, "{}");
+    if (result != 0) {
         deneb_print_stop_guard_clear(&stop_guard);
-        return -1;
+        return result;
     }
     return deneb_pending_job_file_clear_after_stop() == 0 ? 0 : BACKEND_STOP_QUEUE_UNCLEARED;
 }
