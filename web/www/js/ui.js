@@ -230,7 +230,7 @@ Deneb.ui = {
         var fill = document.getElementById('progress-fill');
         var width = progress + '%';
         if (fill.style.width !== width) fill.style.width = width;
-        this.readout('progress-text', live ? progress.toFixed(0) + '%' : '--');
+        this.readout('progress-text', live ? width : '--');
         var name = data.name || data.filename;
         if (!name && data.status === 'idle') name = Deneb.i18n.t('web.status.no_print', 'No print active');
         this.readout('filename', live && name ? name : '--');
@@ -375,7 +375,7 @@ Deneb.ui = {
             var meta = elapsed + ' / ' + total + ' · ' + Deneb.i18n.t('web.jobs.left', 'left') + ': ' + left;
             var name = current.name || 'Unknown';
             var state = current.state || '';
-            var width = this.asNumber(current.progress, 0).toFixed(0) + '%';
+            var width = this.printProgress(current) + '%';
             var fields = container.firstChild && container.firstChild.readouts;
             if (!fields) {
                 container.textContent = '';
@@ -619,7 +619,7 @@ Deneb.ui = {
 
     printProgress: function(data) {
         var progress = this.asNumber(data && data.progress, 0);
-        if (progress > 0 && progress <= 1) progress *= 100;
+        // Both /printer and live status events report a percentage.
         if (progress < 0) return 0;
         if (progress > 100) return 100;
         return progress;

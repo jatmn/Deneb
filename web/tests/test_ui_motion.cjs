@@ -75,7 +75,7 @@ ui.showPage('control');
 assert.equal(pageFocus, 1);
 assert.equal(fields['motion-pos-x'].textContent, '14.0');
 assert.equal(jog.disabled, true);
-const running = {...idle, status: 'printing', is_printing: true, pos_x: 14, progress: 0.4,
+const running = {...idle, status: 'printing', is_printing: true, pos_x: 14, progress: 40,
     filename: 'prior.gcode', time_left: 120, nozzle_temp_cur: 190, nozzle_temp_set: 195};
 const stale = {...running, connected: false};
 ui.updateStatus(running);
@@ -110,6 +110,12 @@ for (const id of ['nozzle-temp', 'nozzle-target', 'pos-x', 'progress-text', 'tim
     fields[id] = {};
 ui.updateStatus(running);
 assert.equal(fields['progress-text'].textContent, '40%');
+// The printer resource and SSE both carry percentages, even below 1%.
+for (const value of [0, 0.4, 1, 1.1, 99.9, 100]) {
+    ui.updateStatus({...running, progress: value});
+    assert.equal(fields['progress-text'].textContent, value + '%');
+    assert.equal(fields['progress-fill'].style.width, value + '%');
+}
 ui.updateStatus(stale);
 assert.equal(fields.content.hidden, false);
 assert.equal(fields['connection-help'].hidden, false);
@@ -298,17 +304,21 @@ function element() {
 fields['jobs-current'] = element();
 context.document.createElement = element;
 ui.currentPage = 'jobs';
-const print = {...idle, is_printing: true, status: 'printing', progress: 0.4,
+const print = {...idle, is_printing: true, status: 'printing', progress: 40,
     name: 'part', time_left: 200, time_total: 400};
 ui.updateStatus(print);
 const row = fields['jobs-current'].firstChild;
 writes = 0;
 ui.updateStatus({...print, time_left: 199});
 assert.equal(writes, 0);
-ui.updateStatus({...print, progress: 0.45, is_paused: true});
+ui.updateStatus({...print, progress: 45, is_paused: true});
 assert.equal(fields['jobs-current'].firstChild, row);
 assert.equal(row.childNodes[1].textContent, 'paused');
 assert.equal(row.firstChild.childNodes[2].firstChild.style.width, '45%');
+ui.updateStatus({...print, progress: 0.4});
+assert.equal(row.firstChild.childNodes[2].firstChild.style.width, '0.4%');
+ui.updateStatus({...print, progress: 1});
+assert.equal(row.firstChild.childNodes[2].firstChild.style.width, '1%');
 ui.updateStatus(stale);
 ui.updateJobsPage({current: print});
 assert.equal(fields['jobs-current'].firstChild.getAttribute('data-i18n'), 'web.error.offline');
