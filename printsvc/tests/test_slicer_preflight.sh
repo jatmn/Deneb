@@ -77,6 +77,11 @@ for collision in M290 M401 M405 M406 M407; do
     grep -q "^line $number: unsafe/conflicting $collision " "$tmp/issues"
     number=$((number + 1))
 done
+printf 'G90\nM82\nG92 E0\nG1 E1\nN7m00290Z987654*9\nM401\nM405 S1\n' >"$input"
+check_result 1 --absolute-profile "$input"
+grep -Fxq 'line 5: unsafe/conflicting M290 (power budget)' "$tmp/issues"
+grep -Fxq 'line 6: unsafe/conflicting M401 (quick stop)' "$tmp/issues"
+grep -Fxq 'line 7: unsafe/conflicting M405 (flow sensor)' "$tmp/issues"
 
 for bad in 'G10' 'G11' 'N7G10*4' 'G1X1G11' 'G1X1 M401' 'G1 X1 X2' \
     'G2 X1 Y2' 'G3 R1' 'G1 Xnan' 'G1 X1.2.3' 'g1 X1' 'G1 (comment)' 'G1 X3*1' 'N1 G1 X1' \
