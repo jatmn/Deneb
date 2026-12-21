@@ -4,7 +4,6 @@
 #include "material_workflow.h"
 #include "manual_request.h"
 #include "service_context.h"
-#include "status_state.h"
 
 #include "command_reply.h"
 #include "gcode_rewrite.h"
@@ -59,7 +58,7 @@ static int parse_heater_target(const char *line, int *is_bed, float *target)
     return 1;
 }
 
-void deneb_gcode_apply_heater_target(deneb_status_t *status, const char *line)
+static void apply_heater_target(deneb_status_t *status, const char *line)
 {
     int is_bed = 0;
     float target = 0.0f;
@@ -74,6 +73,34 @@ void deneb_gcode_apply_heater_target(deneb_status_t *status, const char *line)
         status->material_probe_ms = 0;
         status->head_t_set = target;
     }
+}
+
+void deneb_gcode_note_sent(deneb_status_t *status, const char *line)
+{
+    if (!status || !line)
+        return;
+    apply_heater_target(status, line);
+    /* Panel, REST and streamed jobs share this controller. A different
+     * lighting command invalidates a previously reported white level. */
+    while (isspace((unsigned char)*line)) ++line;
+    if ((*line != 'M' && *line != 'm') || strncmp(line + 1, "142", 3) ||
+        isdigit((unsigned char)line[4]))
+        return;
+    status->frame_light_pct = -1;
+    line += 4;
+    while (isspace((unsigned char)*line)) ++line;
+    if ((*line != 'w' && *line != 'W') || !isdigit((unsigned char)line[1]))
+        return;
+    int pwm = 0;
+    for (++line; isdigit((unsigned char)*line); ++line) {
+        pwm = pwm * 10 + (*line - '0');
+        if (pwm > DENEB_GCODE_FRAME_LIGHT_MAX_PWM)
+            return;
+    }
+    while (isspace((unsigned char)*line)) ++line;
+    if (!*line || *line == ';')
+        status->frame_light_pct = (pwm * 100 + DENEB_GCODE_FRAME_LIGHT_MAX_PWM / 2) /
+                                  DENEB_GCODE_FRAME_LIGHT_MAX_PWM;
 }
 
 /* A heat wait keeps testing its own target, so a live change to that
@@ -126,7 +153,7 @@ static void apply_queued_heater_targets(deneb_print_service_t *svc)
         return;
 
     for (size_t i = 0; i < svc->gcode_queue_count; i++)
-        deneb_gcode_apply_heater_target(&svc->status, svc->gcode_queue[i]);
+        apply_heater_target(&svc->status, svc->gcode_queue[i]);
     deneb_gcode_control_refresh_manual_status(svc);
 }
 
@@ -164,13 +191,8 @@ static int enqueue_rewrite(deneb_print_service_t *svc,
 static int material_ready(const deneb_print_service_t *svc, int target)
 {
     const deneb_status_t *s = &svc->status;
-    long long now = deneb_service_context_monotonic_ms();
     return svc->serial_ready && !s->fault && !service_has_lifecycle_work(svc) &&
-           s->state == DENEB_PRINT_STATE_MANUAL_HEATING &&
-           s->material_sample_ms > 0 && now >= s->material_sample_ms &&
-           now - s->material_sample_ms < DENEB_STATUS_STALE_MS &&
-           s->head_t_set == target && s->head_report_target == target &&
-           !s->bed_t_set && deneb_material_temperature_ready(s->head_t_cur, target);
+           s->head_t_set == target && !s->bed_t_set && deneb_status_material_sample_ready(s);
 }
 
 int deneb_gcode_control_poll(deneb_print_service_t *svc)
@@ -227,7 +249,7 @@ int deneb_gcode_control_poll(deneb_print_service_t *svc)
                 deneb_error_make(deneb_motion_send_error_code(rc), "gcode failed"));
             return -1;
         }
-        deneb_gcode_apply_heater_target(&svc->status, svc->gcode_queue[index]);
+        deneb_gcode_note_sent(&svc->status, svc->gcode_queue[index]);
         svc->gcode_queue_index++;
 
         if (svc->gcode_queue_wait_bed[index]) {
@@ -335,7 +357,7 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
             deneb_gcode_format_nozzle_target(target, line, sizeof(line)) ||
             deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, svc->serial_ready, line))
             goto refused;
-        deneb_gcode_apply_heater_target(&svc->status, line);
+        deneb_gcode_note_sent(&svc->status, line);
         deneb_gcode_control_refresh_manual_status(svc);
         return deneb_command_reply_ok(reply, reply_sz, "material target accepted");
     }
@@ -418,7 +440,7 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
                 deneb_command_reply_error(reply, reply_sz, "adjustment not accepted");
                 return -1;
             }
-            deneb_gcode_apply_heater_target(&svc->status, cmd->gcode[0]);
+            deneb_gcode_note_sent(&svc->status, cmd->gcode[0]);
             deneb_gcode_control_refresh_manual_status(svc);
             deneb_command_reply_ok(reply, reply_sz, "gcode accepted");
             return 0;
