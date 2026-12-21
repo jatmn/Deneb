@@ -5,6 +5,7 @@
 #include "print_import.h"
 #include "print_utf8.h"
 #include "json_string.h"
+#include "pending_job_file.h"
 #include <dirent.h>
 #include <errno.h>
 #include <linux/msdos_fs.h>
@@ -12,6 +13,10 @@
 #include <sys/ioctl.h>
 
 enum { PAGE = 8, LAST_OFFSET = 99992, REPLY_SIZE = 4096 };
+/* The Web API took this queue reservation before it confirmed that the
+ * printer is idle. A saved print cannot start until this copy exits. */
+enum { QUEUE_FD = 3 };
+static int queue = -1;
 
 /* A Web timeout gets the same cooperative cleanup as Back on the panel.
  * This process handles one request and exits. */
@@ -135,7 +140,7 @@ static bool identify(print_import_t *job, bool saving, char id[65])
 
 static int save(print_import_t *job, int root, char *reply)
 {
-    print_save_result_t result = print_import_save(job, root);
+    print_save_result_t result = print_import_save(job, root, queue);
     if (result)
         return result;
     char name[2 * sizeof(job->saved.filename)];
@@ -253,6 +258,9 @@ int usb_jobs_child(int argc, char *argv[])
         sigemptyset(&action.sa_mask);
         if (sigaction(SIGTERM, &action, NULL))
             return PRINT_SAVE_FAILED;
+        queue = deneb_pending_job_file_adopt_empty_default(QUEUE_FD);
+        if (queue < 0)
+            return PRINT_SAVE_BUSY;
     } else {
         return PRINT_SAVE_CHANGED;
     }

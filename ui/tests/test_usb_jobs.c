@@ -4,6 +4,7 @@
 #include "usb_media.h"
 #include "sd_card.h"
 #include "print_job_file.h"
+#include "pending_job_file.h"
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>
@@ -85,6 +86,8 @@ int __wrap_ioctl(int fd, unsigned long op, ...)
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
 {
     static int calls;
+    /* A touchscreen saved print cannot start while the copy runs. */
+    assert(deneb_pending_job_file_lock_empty_default() < 0);
     if (++calls == 2) {
         if (cancel)
             assert(!raise(SIGTERM));
@@ -115,6 +118,23 @@ static void put(const char *name, const char *data)
 #define LIST "--web-usb-list"
 #define SAVE "--web-usb-save"
 static char reply[4096];
+/* The Web API passes its queue reservation as descriptor 3. */
+static enum { QUEUE_HELD, QUEUE_ABSENT, QUEUE_OTHER, QUEUE_TAKEN } queue = QUEUE_HELD;
+static void pass_queue(void)
+{
+    int fd = -1;
+    if (queue == QUEUE_HELD)
+        fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+    else if (queue == QUEUE_TAKEN)
+        fd = open(DENEB_PENDING_JOB_PATH ".lock", O_RDWR);
+    else if (queue == QUEUE_OTHER)
+        fd = open("receipt", O_RDONLY);
+    if (queue == QUEUE_ABSENT)
+        close(3); /* ctest may leave its own descriptor here */
+    else
+        assert(fd >= 0 && dup2(fd, 3) == 3);
+}
+
 static void request(char *cmd, const char *arg, int code)
 {
     int channel[2];
@@ -125,6 +145,8 @@ static void request(char *cmd, const char *arg, int code)
         close(channel[0]);
         assert(dup2(channel[1], STDOUT_FILENO) == STDOUT_FILENO);
         close(channel[1]);
+        if (!strcmp(cmd, SAVE))
+            pass_queue();
         char *args[] = {"deneb-ui", cmd, (char *)arg, NULL};
         _exit(usb_jobs_child(arg ? 3 : 2, args));
     }
@@ -280,6 +302,19 @@ static void check_save(void)
     put("pending.json", "unreadable");
     request(SAVE, arg, 3);
     assert(!unlink("pending.json"));
+    /* Only the Web API's reservation admits a copy. A saved print that
+     * took the queue first, or a missing or foreign descriptor, is busy. */
+    queue = QUEUE_ABSENT; request(SAVE, arg, 3);
+    queue = QUEUE_OTHER; request(SAVE, arg, 3);
+    int start = deneb_pending_job_file_lock_empty_default();
+    assert(start >= 0);
+    queue = QUEUE_TAKEN; request(SAVE, arg, 3);
+    assert(!close(start));
+    queue = QUEUE_HELD;
+    DIR *spool = opendir(DENEB_PRINT_JOB_SPOOL_DIR);
+    for (struct dirent *entry; spool && (entry = readdir(spool));)
+        assert(!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."));
+    assert(!spool || !closedir(spool));
     no_space = true; request(SAVE, arg, 6); no_space = false;
     int lock = open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY);
     assert(lock >= 0 && !flock(lock, LOCK_EX | LOCK_NB));
