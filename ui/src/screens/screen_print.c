@@ -201,8 +201,10 @@ static int scan_entries(int fd, const char *path, bool folders, bool saved,
         if (saved && !print_saved_leaf(ent->d_name))
             continue;
 #endif
-        /* Published uploads can have "macro" in an ordinary filename. */
-        bool job = (saved || deneb_print_file_is_candidate(ent->d_name)) &&
+        /* A real USB or published file may have "macro" in its name. */
+        bool eligible = saved || (folders ? !deneb_print_file_is_motion_macro(ent->d_name) :
+                                             deneb_print_file_is_candidate(ent->d_name));
+        bool job = eligible &&
                    (deneb_print_job_file_has_extension(ent->d_name, ".gcode") ||
                     (!saved && deneb_print_job_file_has_extension(ent->d_name, ".ufp")));
         if (job || (folders && (ent->d_type == DT_DIR || ent->d_type == DT_UNKNOWN))) {
@@ -1097,7 +1099,7 @@ int usb_scan_child(const char *drive, const char *offset, const char *subdir, co
         char path[MAX_FILE_PATH], proc[48];
         size_t length = strlen(name);
         if (strchr(name, '/') || length >= MAX_FILENAME ||
-            !valid_filename_encoding(name, length) || !deneb_print_file_is_candidate(name) ||
+            !valid_filename_encoding(name, length) || deneb_print_file_is_motion_macro(name) ||
             snprintf(path, sizeof(path), "%s%s", subdir, name) >= (int)sizeof(path))
             return 1;
         print_preview_t data;

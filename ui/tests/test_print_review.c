@@ -671,7 +671,7 @@ static void finish_copy(const char *message)
     }
     assert(!copying && (!message || shown(locale_get(message))));
     if (message && !imported) {
-        assert(shown(locale_get("print.start")) == shown("Parts/gear.gcode"));
+        assert(shown(locale_get("print.start")) == shown("Parts/Macro Lens Cap.gcode"));
         click(LV_SYMBOL_LEFT);
     }
 }
@@ -792,10 +792,10 @@ static void check_import(void)
 static void check_plain_copy(void)
 {
     unsigned before = sent_jobs;
-    const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/gear.gcode";
+    const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/Macro Lens Cap.gcode";
     assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700));
     write_text("receipt", "approved");
-    FILE *file = fopen("usb/Parts/gear.gcode", "w");
+    FILE *file = fopen("usb/Parts/Macro Lens Cap.gcode", "w");
     assert(file && fputs("G1 X1\n", file) >= 0);
     for (int i = 0; i < 24000; ++i)
         assert(fputs("G1 X2\n", file) >= 0);
@@ -804,7 +804,7 @@ static void check_plain_copy(void)
     wait_for_files();
     click("Parts");
     wait_for_files();
-    click("gear.gcode");
+    click("Macro Lens Cap.gcode");
     begin_copy(false);
     finish_copy("print.space");
     free_blocks = 320;
@@ -831,9 +831,9 @@ static void check_plain_copy(void)
     assert(!unlink(path));
     begin_copy(false);
     finish_copy("print.start");
-    assert(sent_jobs == before && shown("deneb-uploads/gear.gcode"));
+    assert(sent_jobs == before && shown("deneb-uploads/Macro Lens Cap.gcode"));
     assert(!shown(locale_get("print.import")));
-    assert(!unlink("usb/Parts/gear.gcode") && !rmdir("usb/Parts"));
+    assert(!unlink("usb/Parts/Macro Lens Cap.gcode") && !rmdir("usb/Parts"));
     atomic_store(&removed, true);
     file = fopen(path, "r");
     char line[16];

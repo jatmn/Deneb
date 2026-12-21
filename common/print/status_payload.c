@@ -3,6 +3,7 @@
 
 #include "json_field.h"
 #include "pending_job_file.h"
+#include "print_job_file.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -338,6 +339,21 @@ static int context_has_temp_targets(const deneb_status_filename_context_t *ctx)
                                                ctx->nozzle_target);
 }
 
+int deneb_status_filename_is_print(const deneb_status_filename_context_t *ctx,
+                                   const char *file)
+{
+    if (deneb_print_file_is_candidate(file))
+        return 1;
+
+    /* Only active native media can disambiguate names like Macro Lens.gcode.
+     * Accept a USB path or a resolved leaf, never a controller motion macro. */
+    return ctx && ctx->native_media && file &&
+           !deneb_print_file_is_motion_macro(file) && !strchr(file, '\\') &&
+           (!strchr(file, '/') ||
+            !strncmp(file, DENEB_PRINT_JOB_USB_SCAN_DIR "/", sizeof(DENEB_PRINT_JOB_USB_SCAN_DIR))) &&
+           string_equals_ci(strrchr(file, '.'), ".gcode");
+}
+
 int deneb_status_payload_should_hold_filename(
     const deneb_status_filename_context_t *curr,
     const deneb_status_filename_context_t *prev)
@@ -395,15 +411,14 @@ void deneb_status_payload_resolve_filename_value(
     transient = has_file && deneb_print_file_is_transient(file);
 
     if (has_file && file && file[0]) {
-        if (!transient && deneb_print_file_is_candidate(file)) {
+        if (deneb_status_filename_is_print(curr, file)) {
             set_display_or_empty(out, out_sz, file);
             if (retained && retained_sz > 0)
                 set_display_or_empty(retained, retained_sz, file);
         } else if (!transient || !resolve_pending_display_name(out, out_sz)) {
             if (retained && retained[0])
                 set_display_or_empty(out, out_sz, retained);
-            else if (prev->filename && prev->filename[0] &&
-                     deneb_print_file_is_candidate(prev->filename))
+            else if (deneb_status_filename_is_print(prev, prev->filename))
                 set_display_or_empty(out, out_sz, prev->filename);
         }
     }
@@ -413,8 +428,7 @@ void deneb_status_payload_resolve_filename_value(
         resolve_pending_display_name(out, out_sz);
     if (!out[0] && hold && retained && retained[0])
         set_display_or_empty(out, out_sz, retained);
-    if (!out[0] && hold && prev->filename && prev->filename[0] &&
-        deneb_print_file_is_candidate(prev->filename))
+    if (!out[0] && hold && deneb_status_filename_is_print(prev, prev->filename))
         set_display_or_empty(out, out_sz, prev->filename);
 
     if ((deneb_print_req_is_abort(curr->req) ||

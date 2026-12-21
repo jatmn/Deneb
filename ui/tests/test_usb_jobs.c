@@ -130,6 +130,8 @@ static void check_list(void)
     put("usb/.private.gcode", "private");
     put("usb/x\377.ufp", "?");
     put("usb/no.gcode.bak", "private");
+    put("usb/home_and_center_head.gcode", "internal");
+    put("usb/MOVE_BUILDPLATE_DOWN.ufp", "internal");
     put("usb/empty.gcode", "");
     assert(!symlink("Parts", "usb/link") && !symlink("wifi.json", "usb/link.gcode"));
     assert(!mkfifo("usb/pipe.gcode", 0600));
@@ -139,6 +141,7 @@ static void check_list(void)
     request(LIST, "0\nParts", 0);
     assert(!strcmp(reply, "{\"files\":[{\"name\":\"青\",\"folder\":true}],\"more\":false}"));
     const char *files[] = {"usb/wifi.json","usb/notes.txt","usb/.private.gcode","usb/x\377.ufp",
+        "usb/home_and_center_head.gcode","usb/MOVE_BUILDPLATE_DOWN.ufp",
         "usb/no.gcode.bak","usb/empty.gcode","usb/link","usb/link.gcode","usb/pipe.gcode"};
     for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i)
         assert(!unlink(files[i]));
@@ -214,12 +217,12 @@ static void check_save(void)
     assert(!unlink(saved));
     assert(!mkdir("3D", 0700));
     put("3D/model.gcode", "G1 X3\n");
-    assert(!system("\"" DENEB_TEST_CMAKE "\" -E tar cf usb/Parts/青/model.ufp --format=zip 3D/model.gcode"));
-    select_job(arg, "model.ufp");
+    assert(!system("\"" DENEB_TEST_CMAKE "\" -E tar cf usb/Parts/青/Macro-Lens.ufp --format=zip 3D/model.gcode"));
+    select_job(arg, "Macro-Lens.ufp");
     request(SAVE, arg, 0);
-    assert(!strcmp(reply, "{\"saved\":true,\"name\":\"model.gcode\"}"));
-    assert(!unlink("3D/model.gcode") && !rmdir("3D") && !unlink("usb/Parts/青/model.ufp"));
-    assert(!unlink(DENEB_PRINT_JOB_SPOOL_DIR "/model.gcode") && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
+    assert(!strcmp(reply, "{\"saved\":true,\"name\":\"Macro-Lens.gcode\"}"));
+    assert(!unlink("3D/model.gcode") && !rmdir("3D") && !unlink("usb/Parts/青/Macro-Lens.ufp"));
+    assert(!unlink(DENEB_PRINT_JOB_SPOOL_DIR "/Macro-Lens.gcode") && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
 }
 
 static void check_root(void)
