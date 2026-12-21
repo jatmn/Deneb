@@ -529,7 +529,8 @@ extract_pr_paths() {
 }
 # Print the pull_request activity types, one per line, from a scalar, a flow
 # list (types: [a, b], which may span lines) or a block list ("- a" items).
-# Spaces, tabs, quotes and comments around the names are dropped.
+# Spaces, tabs, quotes and comments around the names are dropped. Without a
+# list, GitHub sends its default types: opened, synchronize and reopened.
 extract_pr_types() {
     awk '
         function emit(text,    count, i, item) {
@@ -540,8 +541,10 @@ extract_pr_types() {
         }
         flow { emit($0); if ($0 ~ /\]/) flow = 0; next }
         /^[^ \t#]/ || /^  [a-z_]+:/ { selected = ($1 == "pull_request:"); types = 0 }
+        selected { seen = 1 }
         selected && /^    [a-z_]+:/ { types = 0 }
         selected && /^    types:/ {
+            listed = 1
             line = $0
             sub(/^    types:/, "", line)
             sub(/#.*/, "", line)
@@ -551,6 +554,7 @@ extract_pr_types() {
             next
         }
         types && /^    +-[ \t]/ { line = $0; sub(/^ *-/, "", line); emit(line) }
+        END { if (seen && !listed) print "opened\nsynchronize\nreopened" }
     ' "$1"
 }
 check_retarget_edited() {
@@ -617,15 +621,20 @@ for source in "$retarget_workflow" "$commented_retarget"; do
         fi
     done
 done
-# Every spelling of a list with edited must pass in the retarget copy and fail
-# in the image.yml copy.
+# Every spelling of a list with edited must pass the retarget check and fail
+# the image.yml check. A copy without a list reads as the defaults.
+write_pr_types "$retarget_workflow" '' "$types_mutant"
+reject_edited "$types_mutant"
+if [[ "$(extract_pr_types "$types_mutant")" != $'opened\nsynchronize\nreopened' ]]; then
+    printf 'A pull_request trigger without types did not read as the defaults\n' >&2
+    exit 1
+fi
 for types in '    types:\n      - opened\n      - "edited"' '    types:\n    - edited  # same indent' \
     '    types: [opened,\n      edited]' '    types: [opened,\tedited]' "    types: [ 'edited' ]"; do
     write_pr_types "$retarget_workflow" "$types" "$types_mutant"
     check_retarget_edited "$types_mutant"
-    write_pr_types "$image_workflow" "$types" "$types_mutant"
     if reject_edited "$types_mutant" 2>/dev/null; then
-        printf 'image.yml edited check accepted %s\n' "$types" >&2
+        printf 'No-edits check accepted %s\n' "$types" >&2
         exit 1
     fi
 done
