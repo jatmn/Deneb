@@ -110,6 +110,10 @@ if(NOT CMAKE_CROSSCOMPILING)
             $<TARGET_PROPERTY:deneb-dfsvc,LINK_LIBRARIES>)
     endforeach()
     add_test(NAME deneb-df-reconnect-tests COMMAND deneb-df-reconnect-tests)
+    # Exercise the actual message dispatcher after the loopback TLS upgrade.
+    get_target_property(df_sources deneb-dfsvc SOURCES)
+    list(REMOVE_ITEM df_sources src/main.c)
+    target_sources(deneb-df-tls-tests PRIVATE ${df_sources})
     target_compile_definitions(deneb-df-tls-tests PRIVATE DENEB_RELEASE_CHECK)
     add_test(NAME deneb-df-tls-tests COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_tls.sh"
         $<TARGET_FILE:deneb-df-tls-tests>)

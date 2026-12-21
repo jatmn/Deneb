@@ -109,8 +109,11 @@ as a safety or release blocker does.
    The USB review shows the preview from a G-code header or a UFP archive,
    or a No preview frame. For a G-code file whose material or nozzle differs,
    Start opens the same comparison page with Cancel and Continue Anyway
-   ([evidence](evidence/PRINT_PREPARATION_2026-12-14.md)). A UFP file still
-   cannot start a local print. This is **SOURCE + HOST** evidence. The
+   ([evidence](evidence/PRINT_PREPARATION_2026-12-14.md)). On the installed
+   build, Save G-code copies a USB G-code file or extracts a UFP model
+   to the approved card and opens the saved job for review. Starting
+   remains a separate action. RAM provides a read-only preview for both
+   formats. This is **SOURCE + HOST** evidence. The
    comparison still needs repetition on the image with real slicer files.
 
 3. Material browser depth
@@ -192,12 +195,13 @@ navigation or safety-related actions.
    Deneb uses the native `deneb-api digital-factory` command bridge for
    status/connect/disconnect and packages `deneb-dfsvc` as the long-running
    native connector service. The current native Digital Factory screen exposes a
-   `Connect` action that starts the service and requests pairing, plus a guarded
-   two-tap `Disconnect` action when the status says a disconnectable cloud state
-   is active. Pairing, reconnect, disconnect, rename, representative remote
-   printing, and print actions have bounded target evidence for their named
-   packages. Broader client and soak coverage remains open; current blockers
-   are maintained in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+   `Connect` action that starts the service and requests pairing. For an active
+   connection or saved binding, `Disconnect` opens a warning. The upper button
+   confirms and the original tap position cancels. A changed report or busy
+   bridge disables confirmation. Pairing, reconnect, disconnect, rename,
+   representative remote printing, and print actions have bounded target
+   evidence for their named packages. Broader client and soak coverage remains
+   open. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for current blockers.
 
 7. Print-state controls
 

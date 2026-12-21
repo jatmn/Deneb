@@ -24,6 +24,7 @@ int backend_has_active_print_context(void) { return printing; }
 int backend_is_stop_print_inflight(void) { return stopping; }
 
 static bool supported = true;
+static uint64_t replacement_ref;
 static uint64_t next_token = 41;
 static atomic_int offers, formats, held_during_format;
 static atomic_bool hold_format, in_format, hold_offer;
@@ -32,6 +33,14 @@ static deneb_sd_state_t format_result = DENEB_SD_READY;
 bool deneb_sd_format_supported(void)
 {
     return supported;
+}
+
+bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
+{
+    assert(replacement_ref && format == next_token);
+    bool matches = replacement_ref == replacement;
+    replacement_ref = 0;
+    return matches;
 }
 
 uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
@@ -120,6 +129,29 @@ static void close_prompt_screen(void)
     int depth = screen_mgr_depth();
     tap(dialog.cancel);
     assert(screen_mgr_depth() == depth - 1);
+}
+
+static void check_replacement(const screen_ops_t *origin)
+{
+    int depth = screen_mgr_depth();
+    replacement_ref = 71;
+    sd_format_replacement(70, origin);
+    settle("format.unavailable");
+    tap(dialog.confirm);
+    assert(!confirm_enabled() && !formats && !replacement_ref);
+    tap(dialog.cancel);
+    assert(screen_mgr_depth() == depth && !strcmp(screen_mgr_current_name(), origin->name));
+
+    replacement_ref = 72;
+    sd_format_replacement(replacement_ref, origin);
+    settle("format.after");
+    assert(!formats && !replacement_ref && confirm_enabled());
+    tap(dialog.confirm);
+    settle("format.done");
+    tap(dialog.cancel);
+    assert(formats == 1 && screen_mgr_depth() == depth);
+    assert(!strcmp(screen_mgr_current_name(), origin->name));
+    formats = 0;
 }
 
 /* The warning is red, names what is lost, and no build without a
@@ -335,6 +367,7 @@ int main(void)
     check_cancel();
     check_late_offer();
     check_busy();
+    check_replacement(&home);
     check_confirm(DENEB_SD_READY, "format.done");
     check_confirm(DENEB_SD_NO_VOLUME, "format.failed");
 
