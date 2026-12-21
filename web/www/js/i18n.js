@@ -46,5 +46,7 @@ Deneb.i18n = {
             var key = els[i].getAttribute('data-i18n');
             if (this.strings[key]) els[i].textContent = this.strings[key];
         }
+        var heading = document.getElementById('page-heading');
+        if (heading) document.title = heading.textContent + ' · Deneb';
     }
 };

@@ -9,6 +9,8 @@
 #include "ui_theme.h"
 #include "lvgl.h"
 #include "printer_identity.h"
+#include "print_state_rules.h"
+#include <string.h>
 #ifdef DENEB_IMAGE_BOOT
 #include "image_platform.h"
 #endif
@@ -39,7 +41,13 @@ static lv_obj_t *about_create(void)
     lv_obj_set_style_pad_gap(hero_card, 4, 0);
 
     lv_obj_t *top_line = ui_create_transparent_box(hero_card, 278, LV_SIZE_CONTENT);
+#ifdef DENEB_IMAGE_BOOT
+    /* Give a long build name its own line so the full version stays visible. */
+    lv_obj_set_flex_flow(top_line, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_row(top_line, 4, 0);
+#else
     lv_obj_set_flex_flow(top_line, LV_FLEX_FLOW_ROW);
+#endif
     lv_obj_set_flex_align(top_line, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
@@ -54,9 +62,7 @@ static lv_obj_t *about_create(void)
 
     lv_obj_t *ver_lbl = lv_label_create(top_line);
 #ifdef DENEB_IMAGE_BOOT
-    lv_obj_set_width(ver_lbl, 154);
-    lv_label_set_long_mode(ver_lbl, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    lv_obj_set_style_text_align(ver_lbl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_max_width(ver_lbl, lv_pct(100), 0);
     lv_label_set_text(ver_lbl, DENEB_VERSION);
 #else
     lv_label_set_text_fmt(ver_lbl, "v%s", DENEB_VERSION);
@@ -113,6 +119,22 @@ static lv_obj_t *about_create(void)
     lv_label_set_long_mode(id_lbl, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(id_lbl, lv_color_hex(UI_COLOR_TEXT), 0);
     lv_obj_set_style_text_font(id_lbl, &deneb_font_14, 0);
+
+    /* Only the same host UUID as the label. The fallback can be a MAC. */
+    if (deneb_print_is_cluster_guid(printer_id) &&
+        strcmp(printer_id, DENEB_PRINTER_DEFAULT_GUID)) {
+        /* A 36-byte UUID uses version 3 (29 modules). Leave four modules
+         * of white on each side at four pixels per module. */
+        lv_obj_t *frame = ui_create_transparent_box(id_card, 148, 148);
+        lv_obj_set_style_margin_left(frame, (278 - 148) / 2, 0);
+        lv_obj_set_style_bg_color(frame, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(frame, LV_OPA_COVER, 0);
+        lv_obj_t *qr = lv_qrcode_create(frame);
+        lv_qrcode_set_size(qr, 116);
+        lv_obj_center(qr);
+        if (lv_qrcode_update(qr, printer_id, strlen(printer_id)) != LV_RESULT_OK)
+            lv_obj_delete(frame);
+    }
 
     ui_create_divider(id_card, 278);
 
