@@ -75,6 +75,11 @@ int backend_zmq_send_pending_instruction(const char *uuid, const char *instructi
     return deneb_pending_job_dispatch_uuid(uuid, instruction, &ops);
 }
 
+int backend_zmq_print_start_allowed(void)
+{
+    return deneb_status_state_print_start_allowed(backend_zmq_get_state());
+}
+
 int backend_zmq_send_job_action(const char *uuid, const char *verb)
 {
     char args[64];
@@ -130,7 +135,13 @@ int backend_zmq_get_fd(void) { return -1; }
 bool backend_zmq_poll(void)
 {
 #ifdef DENEB_TEST_TRACE_PENDING
-    state.has_error = access("controller-fault", F_OK) == 0;
+    bool fault = access("controller-fault", F_OK) == 0;
+    state.policy_refused = !fault && access("policy-refusal", F_OK) == 0;
+    state.has_error = fault || state.policy_refused;
+    state.has_native_active = state.has_native_stop_allowed = state.policy_refused;
+    strcpy(state.error_key, state.policy_refused ? "command_fault" : "");
+    strcpy(state.error_category, state.policy_refused ? "command" : "");
+    strcpy(state.error_detail, state.policy_refused ? "job policy refused G28 on line 3" : "");
     state.connected = access("controller-offline", F_OK) != 0;
 #endif
     return false;
@@ -166,7 +177,7 @@ void backend_zmq_get_job_summary(deneb_print_job_summary_t *summary)
             "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
 #endif
     deneb_print_job_summary_init(summary, state.filename, uuid,
-                                 state.source, state.has_error,
+                                 state.source, state.has_error && !backend_zmq_print_start_allowed(),
                                  paused, state.is_printing,
                                  state.time_total, state.time_left,
                                  state.progress);
@@ -198,6 +209,7 @@ void backend_zmq_get_printer_status_response(
     status->has_native_active = state.has_native_active;
     status->has_native_stop_allowed = state.has_native_stop_allowed;
     status->manual_action_allowed = backend_zmq_manual_action_allowed();
+    status->print_start_allowed = backend_zmq_print_start_allowed();
     status->topcap_present = state.topcap_present;
     status->topcap_temp_cur = state.topcap_temp_cur;
     status->firmware = state.firmware;
@@ -209,6 +221,9 @@ void backend_zmq_get_printer_status_response(
     status->time_left = state.time_left;
     status->filename = state.filename;
     status->status_label = backend_zmq_get_status_label();
+    status->error_key = state.error_key;
+    status->error_category = state.error_category;
+    status->error_detail = state.error_detail;
 }
 int backend_zmq_has_active_job(void)
 {
@@ -216,12 +231,6 @@ int backend_zmq_has_active_job(void)
 
     backend_zmq_get_job_summary(&summary);
     return summary.active;
-}
-int backend_zmq_print_start_allowed(void)
-{
-    return !state.plate_id && !deneb_status_state_manual_busy(&state) &&
-        deneb_print_start_allowed(state.connected, state.has_error,
-                                     state.is_paused, state.is_printing);
 }
 int backend_zmq_manual_action_allowed(void)
 {
@@ -589,6 +598,7 @@ static bool status_fields_changed(const printer_state_t *prev)
            status_number_changed(state.pos_z, prev->pos_z) ||
            status_number_changed(state.progress, prev->progress) ||
            state.time_total != prev->time_total || state.time_left != prev->time_left ||
+           deneb_status_state_print_start_allowed(&state) != deneb_status_state_print_start_allowed(prev) ||
            strcmp(state.filename, prev->filename) != 0 ||
            strcmp(live_job_warning(&state), live_job_warning(prev)) != 0 ||
            strcmp(state.current_req, prev->current_req) != 0 ||
@@ -643,7 +653,7 @@ static size_t serialize_status_event(char *event)
         "\"frame_light_pct\":%d,"
         "\"pos_x\":%.1f,\"pos_y\":%.1f,\"pos_z\":%.1f,"
         "\"progress\":%.1f,\"time_total\":%d,\"time_left\":%d,"
-        "\"plate_waiting\":%s,"
+        "\"plate_waiting\":%s,\"print_start_allowed\":%s,"
         "\"filename\":\"%s\",\"status\":\"%s\","
         "\"firmware\":\"%s\",\"machine_type\":\"%s\","
         "\"pcb_id\":%d,\"pcb_id_valid\":%s,"
@@ -660,6 +670,7 @@ static size_t serialize_status_event(char *event)
         state.frame_light_pct, state.pos_x, state.pos_y, state.pos_z,
         state.progress, state.time_total, state.time_left,
         state.connected && state.plate_id ? "true" : "false",
+        backend_zmq_print_start_allowed() ? "true" : "false",
         escaped_filename,
         status,
         escaped_firmware,
@@ -851,7 +862,7 @@ void backend_zmq_get_job_summary(deneb_print_job_summary_t *summary)
     int native_active = state.has_native_active && state.native_active;
 
     deneb_print_job_summary_init(summary, state.filename, state.uuid,
-                                 state.source, state.has_error,
+                                 state.source, state.has_error && !backend_zmq_print_start_allowed(),
                                  state.is_paused,
                                  state.is_printing || native_active,
                                  state.time_total, state.time_left,
@@ -894,6 +905,7 @@ void backend_zmq_get_printer_status_response(
     status->has_native_active = state.has_native_active;
     status->has_native_stop_allowed = state.has_native_stop_allowed;
     status->manual_action_allowed = backend_zmq_manual_action_allowed();
+    status->print_start_allowed = backend_zmq_print_start_allowed();
     status->topcap_present = state.topcap_present;
     status->topcap_temp_cur = state.topcap_temp_cur;
     status->firmware = state.firmware;
@@ -924,13 +936,6 @@ int backend_zmq_has_active_job(void)
 
     backend_zmq_get_job_summary(&summary);
     return summary.active;
-}
-
-int backend_zmq_print_start_allowed(void)
-{
-    return !state.plate_id && !deneb_status_state_manual_busy(&state) &&
-        deneb_print_start_allowed(state.connected, state.has_error,
-                                     state.is_paused, state.is_printing);
 }
 
 int backend_zmq_manual_action_allowed(void)

@@ -735,7 +735,18 @@ touch changed
     assert.equal((await request(true, cluster)).data, '[]');
     assert.equal(fs.readdirSync(path.join(root, 'spool')).length, 1);
     assert.equal(commands(), 'JOB\n');
+    // The first job failed preflight after upload. Keep the refusal in
+    // status while the operator submits a corrected file with a fresh key.
+    const refusal = path.join(root, 'policy-refusal');
+    fs.writeFileSync(refusal, '', {flag: 'wx'});
+    const refused = JSON.parse((await request(true, '/api/v1/printer')).data);
+    assert.equal(refused.has_error, true);
+    assert.equal(refused.diagnostics.error_detail, 'job policy refused G28 on line 3');
+    assert.equal(refused.print_start_allowed, true);
+    assert.equal(refused.manual_action_allowed, false);
+    assert.equal((await restart('POST', 'prepare')).status, 409);
     assert.equal((await submit(nextKey, model, 'other.gcode')).status, 201);
+    fs.unlinkSync(refusal);
     assert.equal(commands(), 'JOB\nJOB\n');
     fs.unlinkSync(pendingPath);
     const spool = path.join(root, 'spool');
@@ -810,7 +821,9 @@ touch changed
     } finally {
         fs.closeSync(busyQueue);
     }
+    fs.writeFileSync(refusal, '', {flag: 'wx'});
     const printed = await reprint(receipt, selection);
+    fs.unlinkSync(refusal);
     assert.equal(printed.status, 201, printed.data);
     const [job] = JSON.parse((await request(true, cluster)).data);
     assert.equal(job.name, selection.name);

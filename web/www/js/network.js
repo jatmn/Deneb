@@ -355,8 +355,12 @@ Deneb.network = {
 
     canPrint: function() {
         var state = Deneb.ui.lastStatus;
-        return state && state.connected && !state.plate_waiting && state.status === 'idle' && !state.native_active &&
-            !state.has_error && !state.is_printing && !state.is_paused;
+        if (!state || !state.connected || state.serviceUnavailable || state.plate_waiting ||
+                state.native_active || state.is_printing || state.is_paused) return false;
+        // Only the printer can distinguish a retryable refusal from a fault.
+        if (state.print_start_allowed !== undefined)
+            return state.print_start_allowed === true && (state.status === 'idle' || state.status === 'error');
+        return state.status === 'idle' && !state.has_error;
     },
 
     updatePrintButtons: function() {

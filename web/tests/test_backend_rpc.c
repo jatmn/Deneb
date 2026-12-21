@@ -531,6 +531,51 @@ static uint64_t test_controller_identity(void *pub, uint64_t previous)
     return previous;
 }
 
+/* A policy refusal is still a diagnostic, but not an active print. Changing
+ * only the retry decision must invalidate the cached event as well. */
+static uint64_t test_policy_retry(void *pub, uint64_t previous)
+{
+    static const struct {
+        const char *fields;
+        int active, allowed;
+    } cases[] = {
+        {"\"received_faults\":[]", 0, 0},
+        {"\"received_faults\":[],\"policyRefused\":true", 0, 1},
+        {"\"received_faults\":[1],\"policyRefused\":true", 0, 0},
+        {"\"received_faults\":[],\"policyRefused\":true,\"plateId\":\"7\"", 0, 0},
+        {"\"received_faults\":[],\"policyRefused\":true", 1, 0}
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char frame[512], rest[DENEB_PRINTER_ROOT_CAP];
+        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"Idle\","
+                 "\"denebState\":\"idle\",\"denebStopAllowed\":false,"
+                 "\"denebErrorKey\":\"command_fault\",\"denebErrorCategory\":\"command\","
+                 "\"denebErrorDetail\":\"job policy refused G28 on line 3\",%s,\"denebActive\":%s}",
+                 cases[i].fields, cases[i].active ? "true" : "false");
+        publish_until(pub, frame, DENEB_MANUAL_NONE);
+        assert(backend_zmq_print_start_allowed() == cases[i].allowed);
+        assert(!backend_zmq_manual_action_allowed());
+        if (cases[i].allowed)
+            assert(!backend_zmq_has_active_job());
+        deneb_printer_status_response_t response;
+        backend_zmq_get_printer_status_response(&response);
+        assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+        size_t len;
+        uint64_t revision;
+        const char *event = backend_zmq_get_status_event(&len, &revision);
+        assert(event && revision > previous);
+        previous = revision;
+        const char *views[] = {event, rest};
+        for (size_t j = 0; j < 2; ++j) {
+            assert(strstr(views[j], "\"has_error\":true"));
+            assert(strstr(views[j], "\"error_detail\":\"job policy refused G28 on line 3\""));
+            assert(strstr(views[j], cases[i].allowed ? "\"print_start_allowed\":true" :
+                                                      "\"print_start_allowed\":false"));
+        }
+    }
+    return previous;
+}
+
 static uint64_t test_plate_status(void *pub, uint64_t previous)
 {
     const char *frames[] = {
@@ -642,6 +687,7 @@ static void test_status_projects_manual_ownership(void)
         assert(backend_zmq_get_status_event(&len, &current_revision) == event);
         assert(current_revision == revision);
     }
+    revision = test_policy_retry(pub, revision);
     revision = test_plate_status(pub, revision);
     revision = test_missing_readings(pub, revision);
     revision = test_job_warning(pub, revision);
