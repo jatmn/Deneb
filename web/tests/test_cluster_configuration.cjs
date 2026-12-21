@@ -300,6 +300,23 @@ function getPrinter(socketPath, timeout = 2000) {
     });
 }
 
+const extruders = '/api/v1/printer/heads/0/extruders';
+const activeMaterial = extruders + '/0/active_material';
+
+async function checkMaterial(socketPath, expected, nozzle) {
+    const material = {GUID: expected, guid: expected, length_remaining: -1};
+    const root = await getJson(socketPath, '/api/v1/printer');
+    const list = await getJson(socketPath, extruders);
+    const single = await getJson(socketPath, extruders + '/0');
+    for (const extruder of [root.heads[0].extruders[0], list[0], single]) {
+        assert.deepEqual(extruder.active_material, material);
+        assert.equal(extruder.hotend.id, nozzle);
+    }
+    assert.deepEqual(await getJson(socketPath, activeMaterial), material);
+    assert.equal((await getJson(socketPath, extruders + '/0/hotend')).id, nozzle);
+    assert.equal(root.heads[0].extruders[0].hotend.statistics.last_material_guid, '');
+}
+
 async function main() {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c80-'));
     const store = (name, value) => fs.writeFileSync(path.join(tmp, name), value);
@@ -337,6 +354,9 @@ if [ -r "$base" ]; then
         while IFS='=' read -r key value; do
             if [ "$key" = "$option" ]; then
                 printf '%s\\n' "$value"
+                if [ "$key" = ultimaker.option.material_guid ] && [ -f multiline-material ]; then
+                    echo extra
+                fi
                 exit 0
             fi
         done < "$file"
@@ -379,6 +399,9 @@ exit 1
         const cold = await getPrinter(socketPath);
         assert.equal(cold.uuid, defaultGuid, 'cold failure used the alternate GUID');
         assert.equal(cold.friendly_name, 'Original Name');
+        store('fail-once', 'ultimaker.option.material_guid io\n');
+        assert.deepEqual(await getJson(socketPath, activeMaterial), {GUID: '', guid: '', length_remaining: -1});
+        store('config/ultimaker', config + '# restored\n');
         store('uci-calls', '');
         const first = await getPrinter(socketPath);
         assert.equal(first.friendly_name, 'Original Name');
@@ -388,6 +411,7 @@ exit 1
         assert.equal(first.firmware_update_status, 'update_available');
         assert.equal(calls().length, 6);
 
+        await checkMaterial(socketPath, pla, '0.4 mm');
         for (let i = 0; i < 3; i++)
             assert.deepEqual(await getPrinter(socketPath), first);
         assert.equal(calls().length, 6, 'unchanged status reran UCI commands');
@@ -429,7 +453,12 @@ exit 1
         store('config/replacement', 'ultimaker.option.material_guid=' + petg + '\n' +
               'ultimaker.option.nozzle_size=0.6\n' + firmware);
         fs.renameSync(path.join(tmp, 'config/replacement'), path.join(tmp, 'config/ultimaker'));
+        // The standalone resource must see a replacement before Cura polls the cluster.
+        assert.equal((await getJson(socketPath, activeMaterial)).GUID, petg);
+        const afterReplacement = calls().length;
+        await checkMaterial(socketPath, petg, '0.6 mm');
         const replaced = await getPrinter(socketPath);
+        assert.equal(calls().length, afterReplacement, 'printer and cluster must share one refresh');
         assert.equal(replaced.friendly_name, replaced.unique_name);
         assert.equal(replaced.uuid, fallbackGuid);
         assert.equal(replaced.configuration[0].print_core_id, '0.6 mm');
@@ -446,6 +475,24 @@ exit 1
         assert.equal(overridden.configuration[0].material.guid, pla);
         assert.equal(overridden.friendly_name, 'Delta on Override');
         assert.equal(overridden.uuid, fallbackGuid);
+        await checkMaterial(socketPath, pla, '0.4 mm');
+
+        const imported = 'AABBCCDD-0123-4567-89AB-0123456789AB';
+        store('delta/ultimaker', 'ultimaker.option.material_guid=' + imported + '\n');
+        await checkMaterial(socketPath, imported, '0.4 mm');
+        store('fail-once', 'ultimaker.option.material_guid io\n');
+        store('delta/ultimaker', 'ultimaker.option.material_guid=' + petg + '\n');
+        assert.equal((await getJson(socketPath, activeMaterial)).guid, imported, 'preserve last good profile');
+        assert.equal((await getJson(socketPath, activeMaterial)).guid, petg, 'retry a failed refresh');
+        for (const invalid of [pla + 'x', 'bad","extra":true,"guid":"bad']) {
+            store('delta/ultimaker', 'ultimaker.option.material_guid=' + invalid + '\n');
+            await checkMaterial(socketPath, '', '0.4 mm');
+            assert.equal((await getPrinter(socketPath)).configuration[0].material.guid, undefined);
+        }
+        store('multiline-material', '');
+        store('delta/ultimaker', 'ultimaker.option.material_guid=' + pla + '\n');
+        await checkMaterial(socketPath, '', '0.4 mm');
+        fs.unlinkSync(path.join(tmp, 'multiline-material'));
 
         // Verify narrow GUID cache (used by active print_jobs and /api/v1/system/guid)
         // never caches transient UCI failures, preserves last good GUID on warm failure,

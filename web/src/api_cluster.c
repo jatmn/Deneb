@@ -75,7 +75,7 @@ typedef struct {
     char material_guid[48];
 } cluster_configuration_t;
 
-/* Only the cluster printer route in the API loop reads and writes this cache. */
+/* Shared by the cluster and REST printer routes in the API loop. */
 static struct {
     configuration_file_version_t files[CONFIGURATION_FILE_COUNT];
     struct timespec last_attempt;
@@ -130,6 +130,7 @@ static void read_local_ip(char *dst, size_t dst_size)
 
 typedef enum {
     UCI_VALUE_FOUND,
+    UCI_VALUE_PARTIAL,
     UCI_VALUE_MISSING,
     UCI_VALUE_ERROR,
 } uci_value_result_t;
@@ -166,11 +167,12 @@ static uci_value_result_t read_uci_value(const char *option, char *dst, size_t d
         return UCI_VALUE_ERROR;
 
     size_t length = strcspn(line, "\n");
+    bool partial = extra_output || length >= dst_size;
     if (length >= dst_size)
         length = dst_size - 1;
     memcpy(dst, line, length);
     dst[length] = '\0';
-    return UCI_VALUE_FOUND;
+    return partial ? UCI_VALUE_PARTIAL : UCI_VALUE_FOUND;
 }
 
 static bool read_firmware_setting(const char *option, const char *fallback,
@@ -206,13 +208,14 @@ static bool load_configuration(cluster_configuration_t *next, const char *hostna
     complete &= read_uci_value(DENEB_PROFILE_SECTION "nozzle_size",
                                nozzle, sizeof(nozzle)) != UCI_VALUE_ERROR;
     deneb_print_profile_normalize_nozzle_id(nozzle, next->nozzle_id, sizeof(next->nozzle_id));
-    complete &= read_uci_value(DENEB_PROFILE_SECTION "material_guid", next->material_guid,
-                               sizeof(next->material_guid)) != UCI_VALUE_ERROR;
-    if (!next->material_guid[0]) {
+    uci_value_result_t material = read_uci_value(DENEB_PROFILE_MATERIAL_KEY,
+                                                next->material_guid, sizeof(next->material_guid));
+    complete &= material != UCI_VALUE_ERROR;
+    if (material != UCI_VALUE_ERROR && !next->material_guid[0]) {
         snprintf(next->material_guid, sizeof(next->material_guid), "%s",
                  DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     }
-    if (!deneb_print_is_cluster_guid(next->material_guid))
+    if (material == UCI_VALUE_PARTIAL || !deneb_print_is_cluster_guid(next->material_guid))
         next->material_guid[0] = '\0';
 
     return complete;
@@ -276,6 +279,17 @@ static void refresh_configuration(const char *hostname)
     /* A slow UCI command must not consume the cooldown after a failure. */
     configuration.timed_attempt =
         clock_gettime(CLOCK_MONOTONIC, &configuration.last_attempt) == 0;
+}
+
+deneb_printer_profile_t api_cluster_printer_profile(void)
+{
+    char hostname[64];
+    deneb_printer_identity_hostname(hostname, sizeof(hostname));
+    refresh_configuration(hostname);
+    return (deneb_printer_profile_t){
+        .nozzle_id = configuration.snapshot.nozzle_id,
+        .material_guid = configuration.snapshot.material_guid,
+    };
 }
 
 static int json_member_value_end(const char *start, const char *limit,

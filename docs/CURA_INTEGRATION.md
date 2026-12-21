@@ -70,6 +70,12 @@ The UM API v1-shaped web endpoints also include:
 - `GET /api/v1/print_job`
 - `GET /api/v1/materials`
 
+The printer root, extruder list, single extruder and
+`GET /api/v1/printer/heads/0/extruders/0/active_material` report the same
+configured material as the cluster snapshot. The `GUID` and `guid` fields
+are empty for an unknown identifier. A missing setting defaults to
+Generic PLA. Remaining length is unknown (`length_remaining` is `-1`).
+
 Cluster material uploads, print-job uploads and job control remain unauthenticated for stock Cura
 compatibility because current Cura does not send Deneb web-session credentials
 on these cluster write requests. The Deneb web UI and UM API v1 write endpoints

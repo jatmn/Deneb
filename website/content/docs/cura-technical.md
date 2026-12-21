@@ -134,6 +134,13 @@ profile directly.
 | <span class="deneb-method deneb-method-put">PUT</span> | `/api/v1/print_job/state` | Pause, resume, or abort via Web UI |
 | <span class="deneb-method deneb-method-get">GET</span> | `/api/v1/materials` | Installed/catalog material metadata |
 
+On the full developer image, `GET /api/v1/printer` and
+`GET /api/v1/printer/heads/0/extruders/0/active_material` report the
+material selected on the printer. The default is Generic PLA. Both
+`GUID` and `guid` are empty if the identifier is unknown. Check the
+spool yourself. Deneb cannot measure how much filament is left
+(`length_remaining` is `-1`).
+
 <div class="deneb-callout deneb-callout-warn">
   <p class="deneb-callout-title">Authentication boundary</p>
   <p>Stock Cura sends print jobs and job controls without Deneb credentials. The Deneb Web UI and UM API v1 write endpoints follow the printer's access settings.</p>

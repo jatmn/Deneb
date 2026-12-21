@@ -3250,8 +3250,20 @@ static void test_printer_status_response(void)
     assert(deneb_printer_status_response_format_um_extruders(
                &status, json, sizeof(json)) > 0);
     assert(strstr(json, "[{\"active_material\"") == json);
+    const char *guid = "AABBCCDD-0123-4567-89AB-0123456789AB";
+    char material[DENEB_PRINTER_MATERIAL_CAP];
+    int size = deneb_printer_status_response_format_um_material(
+        guid, material, sizeof(material));
+    assert(size > 0 && (size_t)size == strlen(material));
+    assert(strcmp(material, "{\"GUID\":\"AABBCCDD-0123-4567-89AB-0123456789AB\","
+                            "\"guid\":\"AABBCCDD-0123-4567-89AB-0123456789AB\","
+                            "\"length_remaining\":-1}") == 0);
     assert(deneb_printer_status_response_format_um_material(
-               json, sizeof(json)) > 0);
+               guid, material, (size_t)size) < 0);
+    assert(deneb_printer_status_response_format_um_material(
+               guid, material, (size_t)size + 1) == size);
+    assert(deneb_printer_status_response_format_um_material(
+               "bad\"guid", json, sizeof(json)) > 0);
     assert(strcmp(json, "{\"GUID\":\"\",\"guid\":\"\","
                         "\"length_remaining\":-1}") == 0);
     assert(deneb_printer_status_response_format_um_led(
