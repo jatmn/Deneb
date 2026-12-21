@@ -6,6 +6,7 @@
 /* Runs on one transient worker. The event loop has already authorized
  * the action and consumed any required one-use invitation. */
 void api_admin_execute(http_response_t *resp);
+void api_admin_ack_file_refusal(const http_request_t *req, http_response_t *resp);
 void api_jog_prepare(const http_request_t *req, http_response_t *resp);
 void api_jog_submit(const http_request_t *req, http_response_t *resp);
 void api_admin_get(const http_request_t *req, http_response_t *resp);

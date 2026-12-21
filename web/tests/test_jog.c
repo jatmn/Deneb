@@ -4,7 +4,7 @@
 
 static printer_state_t state;
 static char data[192], frame[192];
-static int calls, lost;
+static int calls, lost, refusal_reply;
 
 int api_auth_is_setup_complete(void) { return 1; }
 const printer_state_t *backend_zmq_get_state(void) { return &state; }
@@ -17,6 +17,12 @@ void api_http_set_body_str(http_response_t *resp, const char *str)
 
 int backend_zmq_send_command(const char *verb, const char *payload)
 {
+    if (!strcmp(verb, "ACK_FILE_REJECT")) {
+        assert(strlen(payload) < sizeof(frame));
+        strcpy(frame, payload);
+        calls++;
+        return refusal_reply;
+    }
     assert(!strcmp(verb, "MACRO") && strlen(payload) < sizeof(frame));
     strcpy(frame, payload);
     calls++;
@@ -35,9 +41,47 @@ static int send_action(int prepare, const char *body)
     return resp.status_code;
 }
 
+static int acknowledge(const char *body)
+{
+    http_request_t req = {.method = "POST", .image_https = 1, .content_type = "text/plain"};
+    http_response_t resp = {.status_code = 200};
+    strcpy(req.body, body);
+    req.body_len = (int)strlen(body);
+    api_admin_ack_file_refusal(&req, &resp);
+    return resp.status_code;
+}
+
+static void test_file_refusal(void)
+{
+    const char *id = "18446744073709551615";
+    state = (printer_state_t){.connected = true, .file_refusal_id = UINT64_MAX};
+    assert(acknowledge(id) == 409);
+    state.has_error = true;
+    assert(acknowledge("18446744073709551616") == 400);
+    assert(acknowledge("0") == 400 && acknowledge("01") == 400);
+    assert(acknowledge(" 1") == 400 && acknowledge("9\n") == 400);
+    assert(acknowledge("18446744073709551614") == 409);
+    state.connected = false;
+    assert(acknowledge(id) == 409);
+    state.connected = true;
+    state.native_active = true;
+    assert(acknowledge(id) == 409 && !calls);
+    state.native_active = false;
+    refusal_reply = DENEB_COMMAND_STALE;
+    assert(acknowledge(id) == 409 && calls == 1 && strstr(data, "rejected"));
+    refusal_reply = DENEB_COMMAND_UNCONFIRMED;
+    assert(acknowledge(id) == 503 && calls == 2 && strstr(data, "unknown"));
+    refusal_reply = 0;
+    assert(acknowledge(id) == 200 && calls == 3 && strstr(data, "acknowledged"));
+    assert(!strcmp(frame, id) && state.has_error && state.file_refusal_id == UINT64_MAX);
+    state = (printer_state_t){0};
+    calls = 0;
+}
+
 int main(void)
 {
     char id[24], expected[160];
+    test_file_refusal();
     state.connected = true;
     state.nozzle_temp_cur = state.nozzle_temp_set = 210;
     assert(send_action(1, "feed") == 200);

@@ -9,6 +9,7 @@
 #include "admin_settings.h"
 #include "background_action.h"
 #include "manual_request.h"
+#include "manual_operation.h"
 #include "material_workflow.h"
 #include "command_format.h"
 #include <inttypes.h>
@@ -67,6 +68,34 @@ static bool allowed(const http_request_t *req, http_response_t *resp)
         return false;
     }
     return true;
+}
+
+void api_admin_ack_file_refusal(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    uint64_t id = deneb_manual_id_parse(req->body);
+    if (!id || req->body[0] == '0') {
+        reject(resp, 400);
+        return;
+    }
+    const printer_state_t *s = backend_zmq_get_state();
+    if (!s || !s->connected || !s->has_error || s->native_active ||
+        s->is_printing || s->is_paused || id != s->file_refusal_id) {
+        reject(resp, 409);
+        return;
+    }
+
+    /* Only printsvc can retire the matching refusal. Wait for its next
+     * status frame even on success and never replay a lost reply. */
+    int rc = backend_zmq_send_command(DENEB_COMMAND_VERB_ACK_FILE_REFUSAL, req->body);
+    if (rc == DENEB_COMMAND_STALE) {
+        reject(resp, 409);
+    } else if (rc) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+    } else {
+        api_http_set_body_str(resp, "{\"acknowledged\":true}");
+    }
 }
 
 void api_admin_get(const http_request_t *req, http_response_t *resp)
