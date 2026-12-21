@@ -176,7 +176,7 @@ static void *prepare(void *unused)
         install_file_read_version(DENEB_VERSION_FILE, installed);
         image_install_check(fd, &verifier, &usign.error, installed, install_file_controller_version, &plan);
     }
-    if (plan.verdict != IMAGE_INSTALL_UPDATE && plan.verdict != IMAGE_INSTALL_STOCK) {
+    if (!image_install_offered(plan.verdict)) {
         image_install_discard(fd);
         fd = -1;
     }
@@ -241,6 +241,22 @@ static void show_plan(void)
         lv_label_set_text(ui.text, text);
         lv_obj_set_style_text_color(ui.text, lv_color_hex(UI_COLOR_TEXT), 0);
         lv_label_set_text(ui.confirm_label, locale_get("install.confirm"));
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    } else if (ui.plan.verdict == IMAGE_INSTALL_REINSTALL || ui.plan.verdict == IMAGE_INSTALL_DOWNGRADE) {
+        bool downgrade = ui.plan.verdict == IMAGE_INSTALL_DOWNGRADE;
+        char text[256];
+        int result = downgrade
+            ? locale_format_ss(text, sizeof(text), "install.downgrade_fmt", ui.plan.installed_os, ui.plan.os)
+            : locale_format_ss(text, sizeof(text), "install.reinstall_fmt", ui.plan.os, ui.plan.controller);
+        if (result) {
+            refuse("install.check_error");
+            return;
+        }
+        lv_label_set_text(ui.text, text);
+        lv_obj_set_style_text_color(ui.text, lv_color_hex(UI_COLOR_DANGER), 0);
+        lv_label_set_text(ui.confirm_label, locale_get(downgrade ? "install.confirm_downgrade"
+                                                                : "install.confirm_reinstall"));
+#endif
     } else if (ui.plan.verdict == IMAGE_INSTALL_STOCK) {
         set_text("install.stock_warning", UI_COLOR_DANGER);
         lv_label_set_text(ui.confirm_label, locale_get("install.confirm_stock"));
