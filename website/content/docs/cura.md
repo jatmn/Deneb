@@ -125,6 +125,12 @@ and the printer is connected.
 
 ## If something does not work
 
+If Cura reports an upload failure, check **Monitor** and the printer
+before sending the file again. A lost reply can mean the job was accepted.
+On the image under development, an accepted upload replaces a saved print
+with the same name. If the printer refuses registration, Deneb restores the
+earlier copy. If cleanup fails, check the microSD card before reusing the file.
+
 <div class="deneb-mini-grid">
   <div class="deneb-mini-card">
     <h3>Cura does not accept the file</h3>
