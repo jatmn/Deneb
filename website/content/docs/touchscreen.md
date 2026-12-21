@@ -419,7 +419,7 @@ controls vary by build.
 
 <div class="deneb-catalog">
 <article class="deneb-screen" data-category="printing">
-  <a class="deneb-zoom" href="/images/screens/home.png" data-title="Home" data-caption="Scroll to reach all controls. On the installed touchscreen, tap the printer name for Network or the connection indicator for Digital Factory. No live link means the connector has not confirmed a current connection. The Digital Factory page shows the last report.">
+  <a class="deneb-zoom" href="/images/screens/home.png" data-title="Home" data-caption="Scroll to reach all controls. On the installed touchscreen, tap the printer name for Network or the connection indicator for Digital Factory. No live link means the connector has not confirmed a current connection. The Digital Factory page shows the last report and still offers a connection retry, even when that report says Connected.">
     <div class="deneb-bezel">
       <img src="/images/screens/home.png" width="320" height="240" alt="Home screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -429,7 +429,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Home</h3>
-    <p>Scroll to reach all controls. On the installed touchscreen, tap the printer name for Network or the connection indicator for Digital Factory. No live link means the connector has not confirmed a current connection. The Digital Factory page shows the last report.</p>
+    <p>Scroll to reach all controls. On the installed touchscreen, tap the printer name for Network or the connection indicator for Digital Factory. No live link means the connector has not confirmed a current connection. The Digital Factory page shows the last report and still offers a connection retry, even when that report says Connected.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">

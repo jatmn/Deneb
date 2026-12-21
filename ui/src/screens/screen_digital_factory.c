@@ -73,6 +73,20 @@ bool digital_factory_link_live(void)
 }
 #endif
 
+/* A connected report can outlive the connector. Keep showing it, but let
+ * only the live link that Home shows block Connect. Sample reports in the
+ * catalog have no connector. */
+static bool link_connected(const char *state)
+{
+    if (strcmp(state, "connected"))
+        return false;
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+    return catalog_report || digital_factory_link_live();
+#else
+    return true;
+#endif
+}
+
 static void read_status(char *dst, size_t dst_size)
 {
 #ifdef BACKEND_COMM_STUB
@@ -153,7 +167,7 @@ static bool update_button_states(const char *status)
 {
     char state[32] = "", pin[32];
     status_value(status, "state", state, sizeof(state));
-    bool connected = strcmp(state, "connected") == 0;
+    bool connected = link_connected(state);
     bool disconnecting = strcmp(state, "disconnecting") == 0;
     bool pairing = strcmp(state, "enter_pin") == 0;
     bool have_pin = pairing && status_value(status, "pin", pin, sizeof(pin));
@@ -163,9 +177,10 @@ static bool update_button_states(const char *status)
     /* The bridge can truncate the status before it updates the binding. */
     bool busy = disconnecting || (!catalog_report && bridge_is_busy());
     /* A command can time out while the connector is still dialing. Its
-     * later confirmation supersedes the failure, including after re-entry. */
+     * later report supersedes the failure, including after re-entry and
+     * after the connector exits. */
     bool unconfirmed = !busy && !catalog_report && access(DF_CONNECT_FAILED, F_OK) == 0;
-    if (unconfirmed && (connected || have_pin)) {
+    if (unconfirmed && (!strcmp(state, "connected") || have_pin)) {
         rmdir(DF_CONNECT_FAILED);
         unconfirmed = false;
     }
@@ -320,7 +335,7 @@ static void connect_cb(lv_event_t *e)
     char status[160], state[32];
     read_status(status, sizeof(status));
     status_value(status, "state", state, sizeof(state));
-    if (!strcmp(state, "connected") || !strcmp(state, "disconnecting")) {
+    if (link_connected(state) || !strcmp(state, "disconnecting")) {
         rmdir(DF_LOCK_DIR);
         refresh_status();
         return;
