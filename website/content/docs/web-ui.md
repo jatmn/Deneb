@@ -220,7 +220,8 @@ clear, idle and ready.
   within ten seconds, Control shows an unconfirmed message and continues
   to display live status. Check the printer before trying again. If the
   nozzle target was off when you paused, the printer cannot resume.
-  Use **Cancel Print** to end that job.
+  Control disables **Resume** when the printer reports that it has no
+  usable saved nozzle target. Use **Cancel Print** to end that job.
 
 In **Settings**, use **Read diagnostics** for a snapshot of nozzle, bed
 and build volume temperatures, Air Manager presence and controller
