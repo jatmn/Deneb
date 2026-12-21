@@ -65,6 +65,7 @@
   "print.space": "Te weinig ruimte op de kaart.",
   "print.page": "Pagina",
   "storage.unavailable": "Opslag niet beschikbaar. Controleer de kaart en wacht tot het onderhoud klaar is.",
+  "storage.preparing": "Controle microSD. Lege kaart wordt ingesteld. Laat de printer aan en de kaart zitten. Open Print opnieuw.",
   "print.start": "Start Afdruk",
   "print.pause": "Pauze",
   "print.resume": "Hervatten",
