@@ -39,6 +39,7 @@ typedef struct {
     long long material_probe_ms;
     uint8_t material_probe_sequence;
     bool material_probe_seen;
+    bool cold_report; /* Both heaters off in this numbered temperature sample. */
     float bed_t_set;
     float bed_t_cur;
     float topcap_t_cur;
@@ -69,6 +70,8 @@ typedef struct {
     unsigned int finish_drain_ticks;
     unsigned int finish_stable_reports;
     uint64_t manual_id;
+    uint64_t plate_id; /* nonzero identifies the removal confirmation */
+    char plate_job_uuid[37]; /* volatile, never an active command target */
     deneb_manual_state_t manual_state;
     int time_total;
     int time_left;
@@ -78,10 +81,20 @@ typedef struct {
     bool print_interrupted_known;
 } deneb_status_t;
 
+/* Neither the cached reading nor a late reply to an outstanding M105
+ * can establish cold idle across a link error. */
+static inline void deneb_status_invalidate_probe(deneb_status_t *s)
+{
+    s->cold_report = false;
+    s->material_sample_ms = 0;
+    s->material_probe_ms = 0;
+}
+
 void deneb_status_init(deneb_status_t *status);
 uint64_t deneb_status_file_refusal_id(const deneb_status_t *status);
 const char *deneb_status_state_name(deneb_print_state_t state);
 int deneb_status_has_active_print(const deneb_status_t *status);
+bool deneb_status_material_sample_ready(const deneb_status_t *status);
 int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size_t out_sz);
 int deneb_status_serialize_frame(const deneb_status_t *status, char *out, size_t out_sz);
 
