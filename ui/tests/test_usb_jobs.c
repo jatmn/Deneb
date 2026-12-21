@@ -26,7 +26,7 @@
  * published mount, display, backend, or command sender to fall back on. */
 static int root = -1;
 static unsigned long long disk = 123;
-static bool busy, foreign, no_space, short_write, swap_drive, swap_card, cancel;
+static bool busy, foreign, no_space, short_write, swap_drive, swap_card, cancel, killed;
 int usb_media_import_root(void)
 {
     if (busy)
@@ -91,6 +91,9 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
     if (++calls == 2) {
         if (cancel)
             assert(!raise(SIGTERM));
+        /* The Web worker's forced stop after the copy, before publication. */
+        if (killed)
+            raise(SIGKILL);
         if (swap_drive)
             ++disk;
         if (swap_card)
@@ -152,7 +155,11 @@ static void request(char *cmd, const char *arg, int code)
     }
     close(channel[1]);
     int status;
-    assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == code);
+    assert(waitpid(pid, &status, 0) == pid);
+    if (code < 0)
+        assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+    else
+        assert(WIFEXITED(status) && WEXITSTATUS(status) == code);
     ssize_t n = read(channel[0], reply, sizeof(reply));
     assert(n >= 0 && n < (ssize_t)sizeof(reply) && (n == 0) == (code != 0));
     reply[n] = 0;
@@ -259,6 +266,36 @@ static void check_list(void)
     }
 }
 
+/* Count spool entries, and those in unknown folders, other than the
+ * planted lookalikes and the saved job. Name the last file found. */
+#define SPOOL DENEB_PRINT_JOB_SPOOL_DIR
+static int strays(const char *folder, char path[256])
+{
+    static const char *const known[] = {".", "..", ".upload-web123", ".upload-abc123",
+        ".usb-import.gcode", "other.gcode", "gear.GCODE"};
+    DIR *dir = opendir(folder);
+    assert(dir);
+    int count = 0;
+    for (struct dirent *entry; (entry = readdir(dir));) {
+        size_t i = 0;
+        while (i < sizeof(known) / sizeof(*known) && strcmp(entry->d_name, known[i]))
+            ++i;
+        if (i < sizeof(known) / sizeof(*known))
+            continue;
+        ++count;
+        char name[256];
+        struct stat st;
+        assert(snprintf(name, sizeof(name), "%s/%s", folder, entry->d_name) < 256);
+        assert(!lstat(name, &st));
+        if (S_ISDIR(st.st_mode))
+            count += strays(name, path);
+        else if (path)
+            strcpy(path, name);
+    }
+    assert(!closedir(dir));
+    return count;
+}
+
 static void check_save(void)
 {
     const char *saved = DENEB_PRINT_JOB_SPOOL_DIR "/gear.GCODE";
@@ -328,8 +365,43 @@ static void check_save(void)
     put("usb/Parts/青/gear.GCODE", "G1 X2\n");
     request(SAVE, arg, 4);
     select_job(arg, "gear.GCODE");
+    /* A forced stop before publication leaves the hidden staging copy.
+     * Beside it sit entries that only look like one: a Web upload's
+     * staging folder, an older staging name, a dotted file and a job. */
+    assert(!mkdir(SPOOL, 0755) && !mkdir(SPOOL "/.upload-web123", 0700));
+    const char *kept[] = {SPOOL "/.upload-web123/job", SPOOL "/.upload-abc123",
+        SPOOL "/.usb-import.gcode", SPOOL "/other.gcode"};
+    for (size_t i = 0; i < sizeof(kept) / sizeof(*kept); ++i)
+        put(kept[i], "G1 X9\n");
+    killed = true; request(SAVE, arg, -1); killed = false;
+    char abandoned[256];
+    assert(strays(SPOOL, abandoned) >= 1);
+    int copy = open(abandoned, O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    assert(copy >= 0 && !fstat(copy, &st) && S_ISREG(st.st_mode) && st.st_size == 6);
+    /* A copy that still holds the spool lock keeps its staging file. */
+    int held = open(SPOOL, O_RDONLY | O_DIRECTORY);
+    assert(held >= 0 && !flock(held, LOCK_EX | LOCK_NB));
+    request(SAVE, arg, 3);
+    assert(!close(held) && !fstat(copy, &st) && st.st_nlink == 1);
+    /* The next copy reclaims the abandoned one, and only that one. */
     request(SAVE, arg, 0);
     assert(!strcmp(reply, "{\"saved\":true,\"name\":\"gear.GCODE\"}"));
+    assert(!fstat(copy, &st) && st.st_nlink == 0 && !close(copy));
+    assert(strays(SPOOL, NULL) == 0);
+    /* A Web upload may publish a job under the staging folder's name.
+     * The copy then fails and leaves that job alone. */
+    put(SPOOL "/.usb-import", "G1 X8\n");
+    request(SAVE, arg, 1);
+    FILE *job = fopen(SPOOL "/.usb-import", "r");
+    assert(job && fgets(reply, sizeof(reply), job) && !strcmp(reply, "G1 X8\n") && !fclose(job));
+    assert(!unlink(SPOOL "/.usb-import"));
+    for (size_t i = 0; i < sizeof(kept) / sizeof(*kept); ++i) {
+        FILE *file = fopen(kept[i], "r");
+        assert(file && fgets(reply, sizeof(reply), file) && !strcmp(reply, "G1 X9\n") && !fclose(file));
+        assert(!unlink(kept[i]));
+    }
+    assert(!rmdir(SPOOL "/.upload-web123"));
     request(SAVE, arg, 5);
     assert(!unlink("usb/Parts/青/gear.GCODE"));
     FILE *file = fopen(saved, "r");

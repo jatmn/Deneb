@@ -125,7 +125,9 @@ Known media refusals return 409 with outcome `rejected` and reason
 `absent`, `busy`, `changed`, `exists` or `space`. On a lost reply or
 `unknown` outcome, check saved uploads before taking further action.
 The worker waits up to seven seconds to list or 25 seconds to save,
-limits the reply to 4095 bytes and never retries.
+limits the reply to 4095 bytes and never retries. A copy stopped
+before publication can leave its hidden staging file on the card. The
+next USB copy, from Web Jobs or the touchscreen, removes it first.
 
 **USB firmware preflight** uses the same HTTPS and setup requirements.
 When `GET /api/v1/deneb/config` includes `usb_updates: true`, POST exactly

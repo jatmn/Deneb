@@ -12,6 +12,13 @@
 #include <string.h>
 #include <sys/file.h>
 
+/* Touchscreen and Web USB copies stage in this spool folder only while
+ * they hold the spool lock. Jobs are published as files directly in the
+ * spool and Web uploads stage in their own folders, so no other writer
+ * makes this folder. A job published under its name blocks the copy. */
+#define STAGE_FOLDER ".usb-import"
+#define STAGE_FILE "job"
+
 static bool matches_source(const print_import_t *job, int fd, int private_root)
 {
     return deneb_print_job_identity_current(fd, &job->listed) &&
@@ -77,7 +84,7 @@ static print_save_result_t copy_gcode(const print_import_t *job, int stage, size
 }
 
 static print_save_result_t stage_model(print_import_t *job, int private_root,
-                                       int spool, int stage, const char *temporary, bool ufp)
+                                       int spool, int folder, int stage, bool ufp)
 {
     const deneb_sd_lease_t *lease = &job->card;
     /* The unzip child has its own descriptor table. Point it at the
@@ -109,7 +116,7 @@ static print_save_result_t stage_model(print_import_t *job, int private_root,
         return PRINT_SAVE_NO_SPACE;
     struct stat named;
     if (!source_current(job, private_root) || !spool_current(spool, lease, &job->approval) ||
-        fstatat(spool, temporary, &named, AT_SYMLINK_NOFOLLOW) ||
+        fstatat(folder, STAGE_FILE, &named, AT_SYMLINK_NOFOLLOW) ||
         !S_ISREG(named.st_mode) || named.st_nlink != 1 || named.st_size != (off_t)size ||
         named.st_dev != validated.st_dev || named.st_ino != validated.st_ino ||
         !deneb_print_job_identity_current(stage, &validated) || atomic_load(&job->cancel))
@@ -117,12 +124,30 @@ static print_save_result_t stage_model(print_import_t *job, int private_root,
 
     /* A successful rename commits the copy. Never unlink a published job
      * on a later error or navigate to it after the operator went back. */
-    if (renameat2(spool, temporary, spool, job->saved.filename, RENAME_NOREPLACE))
+    if (renameat2(folder, STAGE_FILE, spool, job->saved.filename, RENAME_NOREPLACE))
         return errno == EEXIST ? PRINT_SAVE_EXISTS : PRINT_SAVE_FAILED;
     if (fsync(spool) || fstat(stage, &job->published) ||
         !spool_current(spool, lease, &job->approval))
         return PRINT_SAVE_FAILED;
     return PRINT_SAVE_OK;
+}
+
+/* One private, non-printable file on the same volume. No full archive
+ * copy or temporary job on flash. The caller holds the spool lock, so a
+ * file already here was left by a copy that was forced to stop: reclaim
+ * its space. Anything that is not a plain file is left alone. */
+static int open_stage(int spool, int *folder)
+{
+    *folder = -1;
+    if (mkdirat(spool, STAGE_FOLDER, 0700) && errno != EEXIST)
+        return -1;
+    *folder = deneb_print_job_open_at(spool, STAGE_FOLDER, O_DIRECTORY);
+    if (*folder < 0)
+        return -1;
+    struct stat abandoned;
+    if (!fstatat(*folder, STAGE_FILE, &abandoned, AT_SYMLINK_NOFOLLOW) && S_ISREG(abandoned.st_mode))
+        unlinkat(*folder, STAGE_FILE, 0);
+    return openat(*folder, STAGE_FILE, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
 }
 
 bool print_import_plan(const char *leaf, deneb_print_job_upload_storage_plan_t *plan)
@@ -160,20 +185,19 @@ print_save_result_t print_import_save(print_import_t *job, int private_root, int
     error = PRINT_SAVE_BUSY;
     if (flock(spool, LOCK_EX | LOCK_NB))
         goto done;
-    /* One private, non-printable file on the same volume. No full archive
-     * copy, temporary job on flash or per-job directory to leave behind. */
-    char path[64];
-    snprintf(path, sizeof(path), "/proc/self/fd/%d/.upload-XXXXXX", spool);
-    int stage = mkostemp(path, O_CLOEXEC);
+    int folder, stage = open_stage(spool, &folder);
     error = PRINT_SAVE_FAILED;
     if (stage >= 0) {
-        const char *temporary = strrchr(path, '/') + 1;
-        error = stage_model(job, private_root, spool, stage, temporary, ufp);
+        error = stage_model(job, private_root, spool, folder, stage, ufp);
         struct stat leftover;
-        if (!fstatat(spool, temporary, &leftover, AT_SYMLINK_NOFOLLOW) &&
+        if (!fstatat(folder, STAGE_FILE, &leftover, AT_SYMLINK_NOFOLLOW) &&
             deneb_print_job_identity_current(stage, &leftover))
-            unlinkat(spool, temporary, 0);
+            unlinkat(folder, STAGE_FILE, 0);
         close(stage);
+    }
+    if (folder >= 0) {
+        close(folder);
+        unlinkat(spool, STAGE_FOLDER, AT_REMOVEDIR);
     }
 done:
     if (spool >= 0)

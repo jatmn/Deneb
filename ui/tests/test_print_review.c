@@ -826,17 +826,12 @@ static void check_import(void)
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && access(path, F_OK));
     /* A same-length change after validation must not reach Saved jobs. */
     begin_copy(true);
-    DIR *dir = opendir(DENEB_PRINT_JOB_SPOOL_DIR);
-    assert(dir);
-    struct dirent *entry;
-    while ((entry = readdir(dir)) && strncmp(entry->d_name, ".upload-", 8)) {}
-    assert(entry);
-    int stage = openat(dirfd(dir), entry->d_name, O_WRONLY | O_NOFOLLOW);
+    int stage = open(DENEB_PRINT_JOB_SPOOL_DIR "/.usb-import/job", O_WRONLY | O_NOFOLLOW);
     assert(stage >= 0 && pwrite(stage, "9", 1, strlen(model) - 2) == 1);
     assert(!futimens(stage, (struct timespec[2]){{1, 0}, {1, 0}}));
-    assert(!close(stage) && !closedir(dir));
+    assert(!close(stage));
     finish_copy("print.changed");
-    assert(access(path, F_OK));
+    assert(access(path, F_OK) && access(DENEB_PRINT_JOB_SPOOL_DIR "/.usb-import", F_OK));
     begin_copy(true);
     atomic_store(&removed, true);
     finish_copy("print.changed");
