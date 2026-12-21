@@ -50,6 +50,7 @@ typedef struct {
     const char *filename;
     const char *status_label;
     uint64_t file_refusal_id;
+    uint64_t job_run; /* nonzero names one print run */
     const char *error_key;
     const char *error_category;
     const char *error_detail;

@@ -240,7 +240,10 @@ clear, idle and ready.
   While **Pause** or **Resume** waits for a reply, **Cancel Print**
   stays available. If the printer refuses the request or no reply arrives
   within ten seconds, Control shows an unconfirmed message and continues
-  to display live status. Check the printer before trying again. If the
+  to display live status. Check the printer before trying again.
+  The message stays while live status is unchanged, including after the
+  connection drops and returns. It clears when live status shows a
+  different print state, file or print run. If the
   nozzle target was off when you paused, the printer cannot resume.
   Control disables **Resume** when the printer reports that it has no
   usable saved nozzle target. Use **Cancel Print** to end that job.

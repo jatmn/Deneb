@@ -1066,9 +1066,12 @@ static void check_admission(void)
     assert(!state.has_error && state.frame_light_pct == 90);
     assert(!strcmp(state.job_material, "PETG") && state.time_total == 7200);
     /* A smaller receiver still gets a complete status. Absent advice
-     * clears the previous snapshot, including on mixed-version systems. */
-    size_t tight = strlen(status_frame);
-    int n = deneb_status_serialize_frame(&svc.status, status_frame, tight);
+     * clears the previous snapshot, including on mixed-version systems.
+     * The run ID is the last optional field, so it gives way first. */
+    assert(state.job_run && state.job_run == svc.status.job_run);
+    int n = deneb_status_serialize_frame(&svc.status, status_frame, strlen(status_frame));
+    assert(n > 0 && !strstr(status_frame, "jobRun") && strstr(status_frame, "\"jobMaterial\":\"PETG\""));
+    n = deneb_status_serialize_frame(&svc.status, status_frame, (size_t)n);
     assert(n > 0 && !strstr(status_frame, "jobMaterial"));
     assert(!deneb_status_state_apply_json(&state, NULL, status_frame + 6, retained,
                                          sizeof(retained), NULL, 43));

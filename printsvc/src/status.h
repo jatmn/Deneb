@@ -25,6 +25,7 @@ typedef struct {
     char file[128];
     char source[32];
     char uuid[64];
+    uint64_t job_run; /* nonzero names one print run, even for a reprint */
     char cloud_job_id[96];
     char req[32];
     char firmware[64];

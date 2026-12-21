@@ -652,6 +652,37 @@ static uint64_t test_resume_notice(void *pub, uint64_t previous)
     return previous;
 }
 
+static uint64_t test_job_run(void *pub, uint64_t previous)
+{
+    /* A reprint of the same paused file differs only by its run ID. Both
+     * interfaces carry it exactly, and a run change alone is an update. */
+    const char *runs[] = {"18446744073709551615", "18446744073709551614", NULL};
+    for (size_t i = 0; i < 3; ++i) {
+        char frame[256], rest[DENEB_PRINTER_ROOT_CAP], expected[48];
+        snprintf(frame, sizeof(frame),
+                 "10001<{\"manualId\":\"9\",\"manualState\":%d,\"req\":\"%s\","
+                 "\"file\":\"same.gcode\"%s%s%s}", (int)DENEB_MANUAL_COMPLETE,
+                 DENEB_PRINT_REQ_PAUSED, runs[i] ? ",\"jobRun\":\"" : "",
+                 runs[i] ? runs[i] : "", runs[i] ? "\"" : "");
+        publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+        size_t len;
+        uint64_t revision;
+        const char *event = backend_zmq_get_status_event(&len, &revision);
+        assert(event && revision > previous && len == strlen(event));
+        previous = revision;
+        deneb_printer_status_response_t response;
+        backend_zmq_get_printer_status_response(&response);
+        assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+        if (runs[i]) {
+            snprintf(expected, sizeof(expected), "\"job_run\":\"%s\",", runs[i]);
+            assert(strstr(event, expected) && strstr(rest, expected));
+        } else {
+            assert(!strstr(event, "job_run") && !strstr(rest, "job_run"));
+        }
+    }
+    return previous;
+}
+
 /* The largest possible event must still be served: an event that does not
  * fit STATUS_EVENT_CAP is dropped together with every SSE client. */
 static void test_worst_case_status_event(void)
@@ -672,6 +703,7 @@ static void test_worst_case_status_event(void)
     state.bed_temp_cur = state.bed_temp_set = state.topcap_temp_cur = -FLT_MAX;
     state.pos_x = state.pos_y = state.pos_z = state.progress = -FLT_MAX;
     state.nozzle_temp_missing = state.bed_temp_missing = state.print_interrupted = true;
+    state.job_run = UINT64_MAX;
     state.time_total = state.time_left = state.pcb_id = INT_MIN;
     state.connected = true;
     /* "pre_print" (9 bytes) is the longest label. It needs a native job in a
@@ -725,6 +757,7 @@ static void test_worst_case_status_event(void)
     }
     assert(strstr(event, "\"controller_identity\":\"complete\","));
     assert(strstr(event, "\"history_revision\":4294967295,"));
+    assert(strstr(event, "\"job_run\":\"18446744073709551615\","));
     deneb_printer_status_response_t response;
     backend_zmq_get_printer_status_response(&response);
     assert(response.history_revision == UINT_MAX);
@@ -750,6 +783,11 @@ static void test_worst_case_status_event(void)
     char detail[sizeof(state.error_detail)];
     assert(deneb_json_get_value(event + strlen("data: "), "error_detail", detail, sizeof(detail)) == 0);
     assert(!strcmp(detail, state.error_detail));
+    char rest[DENEB_PRINTER_ROOT_CAP];
+    backend_zmq_get_printer_status_response(&response);
+    response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
+    assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+    assert(strstr(rest, "\"job_run\":\"18446744073709551615\","));
     state = saved;
     backend_route = saved_route;
 }
@@ -995,6 +1033,7 @@ static void test_status_projects_manual_ownership(void)
     revision = test_file_refusal(pub, revision);
     test_worst_case_status_event();
     revision = test_resume_notice(pub, revision);
+    revision = test_job_run(pub, revision);
     revision = test_controller_identity(pub, revision);
     test_plate_removal(pub);
     test_jobs_after_error(pub);

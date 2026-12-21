@@ -30,6 +30,7 @@ typedef struct {
     char filename[128];
     char source[32];
     char uuid[64];
+    uint64_t job_run; /* nonzero names one print run */
     char plate_job_uuid[64];
     char cloud_job_id[96];
     char firmware[64];
