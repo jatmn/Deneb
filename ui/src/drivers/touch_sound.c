@@ -94,7 +94,8 @@ static bool startup_enabled(void)
 #endif
 }
 
-/* Absolute times skip missed periods and keep delays out of later notes. */
+/* Absolute times keep delays out of later pulses and notes. A late wake
+ * at or past a pulse's falling edge skips to the next period start. */
 static int note(int fd, int64_t start, int period, int duty, int ms, bool startup)
 {
     int high = period / duty;
@@ -103,7 +104,7 @@ static int note(int fd, int64_t start, int period, int duty, int ms, bool startu
         if ((startup && atomic_load(&stopping)) || (at != start && wait_until(at))) return -1;
         int64_t now = now_ns();
         if (now < 0 || now >= end) return -1;
-        if (now >= at + period) {
+        if (now >= at + high) {
             at += (now - at) / period * period;
             continue;
         }

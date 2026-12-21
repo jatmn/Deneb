@@ -1,11 +1,15 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include <assert.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <zmq.h>
 
 static char g_test_status_file[256];
@@ -18,7 +22,25 @@ static volatile sig_atomic_t *g_stop_ptr = NULL;
 
 static int test_fclose(FILE *fp)
 {
+#ifdef DENEB_IMAGE_STORAGE
+    struct stat closing, report;
+    bool status_report = g_test_status_file[0] && !fstat(fileno(fp), &closing) &&
+                         !stat(g_test_status_file, &report) &&
+                         closing.st_dev == report.st_dev && closing.st_ino == report.st_ino;
+#endif
     int rc = fclose(fp);
+#ifdef DENEB_IMAGE_STORAGE
+    /* A reader that sees a connected report from a running connector must
+     * also find it locked. The report is flushed by this close. */
+    char text[32] = "";
+    int fd = status_report && !rc ? open(g_test_status_file, O_RDONLY) : -1;
+    if (fd >= 0) {
+        assert(read(fd, text, sizeof(text) - 1) >= 0);
+        if (!strcmp(text, "state=connected\n"))
+            assert(flock(fd, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK);
+        assert(!close(fd));
+    }
+#endif
     if (g_test_status_file[0]) {
         g_status_close_count++;
         if (g_fail_next_status_close) {

@@ -343,6 +343,13 @@ out=$(run_selector pull_request)
 assert_lanes true false false "$out"
 assert_native_scope '["ui","web-dfsvc"]' true false false "$out"
 
+printf '/* panel log format */\n' > "$repo/ui/src/ui_watch.h"
+git -C "$repo" add .
+git -C "$repo" commit -qm ui-watch-header
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["ui","web-dfsvc"]' true false false "$out"
+
 printf '/* web api */\n' > "$repo/web/src/main.c"
 git -C "$repo" add .
 git -C "$repo" commit -qm web-src-only

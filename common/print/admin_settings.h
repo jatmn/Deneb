@@ -23,6 +23,10 @@ bool deneb_startup_sound_set(bool enabled);
  * jobs with warnings, -1 means unavailable. Reread after saving. */
 int deneb_reject_job_warnings(void);
 bool deneb_set_reject_job_warnings(bool enabled);
+/* Web saves. Under the same lock as the write, refuse unless the
+ * touchscreen shows the Web pages. 0 saved, 1 refused, -1 not confirmed. */
+int deneb_web_touch_sound_set(bool enabled);
+int deneb_web_set_reject_job_warnings(bool enabled);
 #endif
 bool deneb_wifi_valid(const char *ssid, const char *password);
 /* 0 saved and reload requested, 1 saved but reload failed, -1 not confirmed,

@@ -27,6 +27,7 @@
   "web.usb.title": "Clé USB",
   "web.usb.read": "Parcourir la clé USB",
   "web.usb.up": "Dossier parent",
+  "web.usb.reload": "Actualiser cette page du dossier",
   "web.usb.open": "Ouvrir le dossier",
   "web.usb.save": "Copier sur microSD",
   "web.usb.confirm": "Enregistrer une copie sur la carte microSD sans imprimer ?",

@@ -516,7 +516,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_executable(deneb-notice-tests tests/test_notice.c src/screens/screen_notice.c
         src/screens/screen_plate.c
         ../common/print/print_record.c ../common/print/record_file.c
-        ../common/print/update_notice.c src/app_fonts.c src/locale.c
+        ../common/print/update_notice.c ../common/print/status_state.c
+        src/app_fonts.c src/locale.c
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
         src/fonts/deneb_font_i18n_16.c)
     target_include_directories(deneb-notice-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
@@ -534,6 +535,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_options(deneb-ui-loop-tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(deneb-ui-loop-tests PRIVATE -Wl,--gc-sections)
     add_test(NAME deneb-ui-loop-tests COMMAND deneb-ui-loop-tests)
+    set_tests_properties(deneb-ui-loop-tests PROPERTIES TIMEOUT 15)
 
     add_executable(deneb-ui-watchdog-tests tests/test_ui_watchdog.c)
     target_compile_definitions(deneb-ui-watchdog-tests PRIVATE DENEB_UI_WATCHDOG)
@@ -567,7 +569,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-touch-settings-tests COMMAND deneb-touch-settings-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
     set_tests_properties(deneb-touch-settings-tests PROPERTIES TIMEOUT 15)
 
-    add_executable(deneb-locale-tests tests/test_locale.c src/locale.c)
+    # The test includes locale.c to size its capacity fixture from the compiled table.
+    add_executable(deneb-locale-tests tests/test_locale.c)
     target_include_directories(deneb-locale-tests PRIVATE src)
     target_compile_definitions(deneb-locale-tests PRIVATE LOCALE_DIR=".")
     add_test(NAME deneb-locale-tests
@@ -905,6 +908,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     foreach(status_test IN ITEMS deneb-status-screen-tests deneb-status-only-tests)
         target_compile_definitions(${status_test} PRIVATE LOCALE_DIR=".")
+        target_link_options(${status_test} PRIVATE -Wl,--wrap=sendto)
         set_tests_properties(${status_test} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/locales")
     endforeach()
 

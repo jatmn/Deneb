@@ -10,9 +10,9 @@
 #endif
 
 #include <assert.h>
-#include <stdarg.h>
 #include <string.h>
-#include <syslog.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 static printer_state_t observed;
 static unsigned pauses;
@@ -63,20 +63,29 @@ static lv_obj_t *slow_create(void)
     return lv_obj_create(lv_screen_active());
 }
 
-void syslog(int level, const char *format, ...)
+/* The screen manager's warnings go to the log socket, not syslog(). */
+ssize_t __wrap_sendto(int fd, const void *buf, size_t len, int flags,
+                      const struct sockaddr *to, socklen_t size)
 {
-    assert(level == LOG_WARNING);
-    va_list args;
-    char line[80];
-    va_start(args, format);
-    vsnprintf(line, sizeof(line), format, args);
-    va_end(args);
+    (void)fd;
+    (void)to;
+    (void)size;
+    char prefix[32], line[80];
+    int tag = snprintf(prefix, sizeof(prefix), "deneb-ui[%d]: ", (int)getpid());
+    int header = 20 + tag;
+    assert(!flags && len > (size_t)header && len - (size_t)header < sizeof(line));
+    /* Priority, the 16-byte timestamp logd drops, then the tag. */
+    assert(!memcmp(buf, "<28>", 4) && ((const char *)buf)[19] == ' ');
+    assert(!memcmp((const char *)buf + 20, prefix, (size_t)tag));
+    memcpy(line, (const char *)buf + header, len - (size_t)header);
+    line[len - (size_t)header] = '\0';
     if (!strcmp(line, "slow render 250 ms"))
         slow_renders++;
     else {
         assert(!strcmp(line, "slow page 250 ms"));
         slow_pages++;
     }
+    return (ssize_t)len;
 }
 
 static void flush_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)

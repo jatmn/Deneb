@@ -87,6 +87,107 @@ for (const name of ['ui', 'network'])
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/' + name + '.js'), 'utf8'), context);
 const client = context.Deneb.network;
 
+// A copy attempt drops the rows of a nested second page but keeps its
+// outcome. Refresh offers the same folder page with fresh identities.
+// Each later save asks again and nothing is ever resent on its own.
+async function usbFolderRefresh(dir, seen, copies) {
+    const usbList = field('usb-list'), result = field('usb-result');
+    const listing = context.Deneb.api.post, element = context.document.createElement;
+    const nested = dir.name + '/Sub', card = field('usb-card');
+    let rows = [], drive = 'a', scan = '', copy = async () => ({saved: true, name: 'copy.gcode'});
+    const focusable = target => { target.focus = () => { context.document.activeElement = target; }; return target; };
+    context.document.createElement = () => focusable({setAttribute(key, value) { this[key] = value; }});
+    for (const id of ['usb-read', 'usb-up', 'usb-reload']) focusable(field(id));
+    usbList.appendChild = row => { rows.push(row); usbList.row = row; };
+    Object.defineProperty(usbList, 'textContent', {configurable: true, get: () => '',
+        set(value) { assert.equal(value, ''); rows = []; }});
+    usbList.querySelector = selector => (assert.equal(selector, 'button'), rows.length ? rows[0].print : null);
+    context.document.body = {};
+    card.contains = target => target === context.document.body || Object.values(fields).includes(target) ||
+        rows.some(row => row.print === target);
+    const part = n => ({name: 'part' + n + '.gcode', bytes: 10, id: drive.repeat(64)});
+    context.Deneb.api.post = async (url, body) => {
+        assert.equal(url, '/deneb/admin/usb');
+        seen.push(body);
+        if (scan) throw Object.assign(new Error(), {rejected: true, reason: scan});
+        if (body === '0\n' + dir.name) return {files: [{folder: true, name: 'Sub'}], more: false};
+        assert.ok(body === '0\n' + nested || body === '8\n' + nested, body);
+        return body[0] === '0' ? {files: Array.from({length: 8}, (_, i) => part(i)), more: true} :
+            {files: [part(8), part(9)], more: false};
+    };
+    context.Deneb.api.put = (url, body) => { copies.push([url, body]); return copy(); };
+    const reload = field('usb-reload'), active = () => context.document.activeElement;
+    await client.usb(0, dir.name);
+    await rows[0].print.onclick();
+    await field('usb-next').onclick();
+    assert.deepEqual(seen.slice(-3), ['0\n' + dir.name, '0\n' + nested, '8\n' + nested]);
+    assert.equal(rows.length, 2);
+    assert.ok(reload.hidden);
+    const pick = async (target, expected) => {
+        const count = copies.length;
+        context.document.activeElement = target;
+        await target.onclick();
+        assert.equal(questions.at(-1), 'web.usb.confirm\n' + nested + '/part9.gcode');
+        const selection = drive.repeat(64) + '\n' + nested + '/part9.gcode';
+        assert.deepEqual(copies.slice(count), [['/deneb/admin/usb', selection]]);
+        assert.equal(result.textContent, expected);
+        assert.equal(field('usb-path').textContent, '/' + nested);
+        assert.equal(rows.length, 0);
+        assert.ok(field('usb-prev').hidden && field('usb-next').hidden);
+        assert.ok(!reload.hidden && !field('usb-up').hidden);
+        assert.equal(active(), reload);
+        // The old row belongs to a closed page and cannot copy again.
+        await target.onclick();
+        assert.equal(copies.length, count + 1);
+    };
+    // Refresh with the keyboard and land on the first fresh row.
+    const refresh = async () => {
+        context.document.activeElement = reload;
+        await reload.onclick();
+        assert.equal(seen.at(-1), '8\n' + nested);
+    };
+    await pick(rows[1].print, 'web.usb.saved copy.gcode');
+    drive = 'b';
+    await refresh();
+    assert.equal(rows.length, 2);
+    assert.equal(result.textContent, '9–10');
+    assert.ok(reload.hidden && !field('usb-prev').hidden && field('usb-next').hidden);
+    assert.equal(active(), rows[0].print);
+    confirmed = false;
+    let count = copies.length;
+    await rows[1].print.onclick();
+    assert.equal(questions.at(-1), 'web.usb.confirm\n' + nested + '/part9.gcode');
+    assert.equal(copies.length, count);
+    assert.equal(rows.length, 2);
+    confirmed = true;
+    copy = async () => { throw Object.assign(new Error(), {rejected: true, reason: 'exists'}); };
+    await pick(rows[1].print, 'web.usb.exists');
+    // A changed or removed drive keeps Refresh until a page lists again.
+    for (const reason of ['changed', 'absent']) {
+        scan = reason;
+        await refresh();
+        assert.equal(result.textContent, 'web.usb.' + reason);
+        assert.equal(rows.length, 0);
+        assert.ok(!reload.hidden && !field('usb-up').hidden);
+        assert.equal(active(), reload);
+    }
+    scan = '';
+    drive = 'c';
+    count = copies.length;
+    await refresh();
+    assert.equal(rows.length, 2);
+    assert.ok(reload.hidden);
+    assert.equal(active(), rows[0].print);
+    assert.equal(copies.length, count);
+    delete usbList.textContent;
+    delete usbList.querySelector;
+    delete card.contains;
+    delete context.document.activeElement;
+    delete context.document.body;
+    context.document.createElement = element;
+    context.Deneb.api.post = listing;
+}
+
 async function closedUploads() {
     // Reload the production clients while retaining only the browser journal.
     const reload = () => {
@@ -855,6 +956,8 @@ async function run() {
         assert.equal(result.textContent, reason === 'space' ? 'web.upload.space' : 'web.usb.' + (reason || 'unknown'));
     }
     assert.equal(copies.length, 7);
+
+    await usbFolderRefresh(dir, seen, copies);
     await client.usb(0, dir.name);
     // Exercise the production PUT helper all the way to the fetch boundary.
     let saveSignal;
