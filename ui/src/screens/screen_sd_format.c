@@ -5,7 +5,8 @@
 #include "screen_mgr.h"
 #include "backend_comm.h"
 #include "locale.h"
-#include "sd_card.h"
+#include "sd_card_prompt.h"
+#include "storage_prompt.h"
 #include "ui_theme.h"
 
 #include <pthread.h>
@@ -31,6 +32,8 @@ static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static struct work work = {.lock = -1};
 
 static struct {
+    const screen_ops_t *origin;
+    uint64_t replacement;
     uint64_t token;
     uint32_t opened;
     bool formatting, awaiting_offer;
@@ -101,19 +104,25 @@ static void refuse(const char *reason)
     lv_label_set_text(dialog.status, locale_get(reason));
 }
 
-static void show_offer(uint64_t token, const deneb_sd_layout_t *layout)
+static void display_plan(const deneb_sd_layout_t *layout)
 {
-    if (!token || !format_allowed()) {
-        refuse("format.unavailable");
-        return;
-    }
-    dialog.token = token;
-    dialog.opened = lv_tick_get();
     lv_label_set_text_fmt(dialog.plan, "%s    %u MiB  /  %u MiB", locale_get("admin.preview"),
                           (unsigned)(layout->data_sectors / 2048),
                           (unsigned)(layout->log_sectors / 2048));
     lv_label_set_text(dialog.status, locale_get("format.after"));
     lv_obj_remove_state(dialog.confirm, LV_STATE_DISABLED);
+}
+
+static void show_offer(uint64_t token, const deneb_sd_layout_t *layout)
+{
+    if (!token || !format_allowed() ||
+        (dialog.origin && !deneb_sd_replacement_matches(dialog.replacement, token))) {
+        refuse("format.unavailable");
+        return;
+    }
+    dialog.token = token;
+    dialog.opened = lv_tick_get();
+    display_plan(layout);
 }
 
 static void show_result(deneb_sd_state_t state)
@@ -151,7 +160,12 @@ static void refresh(void)
 static void cancel_format(lv_event_t *event)
 {
     (void)event;
-    if (!dialog.formatting)
+    if (dialog.formatting)
+        return;
+    /* Recreate the prompt so neither choice can survive a card change. */
+    if (dialog.origin)
+        screen_mgr_replace(dialog.origin);
+    else
         screen_mgr_pop();
 }
 
@@ -186,7 +200,7 @@ static void confirm_format(lv_event_t *event)
     lv_label_set_text(dialog.status, locale_get("format.running"));
 }
 
-static lv_obj_t *format_create(void)
+static lv_obj_t *format_layout(void)
 {
     lv_obj_t *root = ui_create_screen(10, 0, false);
     dialog.warning = lv_label_create(root);
@@ -216,6 +230,12 @@ static lv_obj_t *format_create(void)
     dialog.token = 0;
     dialog.formatting = false;
     lv_obj_add_state(dialog.confirm, LV_STATE_DISABLED);
+    return root;
+}
+
+static lv_obj_t *format_create(void)
+{
+    lv_obj_t *root = format_layout();
     /* A cancelled visit may still own the worker. Drain its offer without
      * enabling this dialog. A running format still owns the screen. */
     dialog.awaiting_offer = false;
@@ -245,7 +265,46 @@ static void close_prompt(void)
     dialog.token = 0;
 }
 
+static lv_obj_t *admin_create(void)
+{
+    dialog.origin = NULL;
+    dialog.replacement = 0;
+    return format_create();
+}
+
 const screen_ops_t screen_sd_format = {
-    .name = "admin.format", .create = format_create,
+    .name = "admin.format", .create = admin_create,
     .destroy = close_prompt, .refresh = refresh, .refresh_period_ms = 250,
 };
+
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_BOOT)
+/* Display a sample 8 GiB split without requesting a format token. */
+static lv_obj_t *format_example(void)
+{
+    lv_obj_t *root = format_layout();
+    deneb_sd_info_t card = {.sectors = 8192 * 2048};
+    deneb_sd_layout_t layout;
+    if (deneb_sd_preview(DENEB_SD_EMPTY, &card, &layout))
+        display_plan(&layout);
+    else
+        refuse("format.unavailable");
+    return root;
+}
+
+const screen_ops_t screen_format_card_example = {
+    .name = "admin.format", .create = format_example, .destroy = close_prompt
+};
+#endif
+
+void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)
+{
+    static const screen_ops_t replacement_screen = {
+        .name = "admin.format", .create = format_create,
+        .destroy = close_prompt, .refresh = refresh, .refresh_period_ms = 250,
+    };
+    if (!origin || !replacement || !deneb_sd_format_supported())
+        return;
+    dialog.origin = origin;
+    dialog.replacement = replacement;
+    screen_mgr_replace(&replacement_screen);
+}
