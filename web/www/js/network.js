@@ -231,6 +231,8 @@ Deneb.network = {
                 var row = Deneb.ui.createJobsItem(file.name, file.bytes.toLocaleString() + ' B', '');
                 var print = document.createElement('button');
                 print.textContent = t('print');
+                print.setAttribute('data-reprint', '');
+                print.disabled = !Deneb.network.canPrint();
                 print.setAttribute('aria-label', t('print') + ' ' + file.name);
                 print.onclick = function() { return Deneb.network.reprint(card, file); };
                 var button = document.createElement('button');
@@ -353,8 +355,16 @@ Deneb.network = {
 
     canPrint: function() {
         var state = Deneb.ui.lastStatus;
-        return state && state.connected && state.status === 'idle' && !state.native_active &&
+        return state && state.connected && !state.plate_waiting && state.status === 'idle' && !state.native_active &&
             !state.has_error && !state.is_printing && !state.is_paused;
+    },
+
+    updatePrintButtons: function() {
+        var allowed = this.canPrint();
+        var upload = document.getElementById('upload-start');
+        if (upload) upload.disabled = !allowed || !!this.transfer;
+        var print = document.querySelectorAll('[data-reprint]');
+        for (var i = 0; i < print.length; i++) print[i].disabled = !allowed;
     },
 
     reprint: function(card, file) {
@@ -423,7 +433,7 @@ Deneb.network = {
             if (el.textContent !== text) el.textContent = text;
         }
         function mib(bytes) { return (bytes / 1048576).toFixed(1); }
-        document.getElementById('upload-start').disabled = !!active;
+        document.getElementById('upload-start').disabled = !!active || !this.canPrint();
         document.getElementById('upload-file').disabled = !!active;
         document.getElementById('upload-progress').value = active ? active.percent : 0;
         document.getElementById('upload-cancel').disabled = !active || active.sent;
@@ -472,7 +482,7 @@ Deneb.network = {
             return this.renderTransfer();
         }
         var ufp = /\.ufp$/i.test(file.name);
-        var declined = {}, tooLarge = {};
+        var declined = {}, blocked = {}, tooLarge = {};
         var req = new XMLHttpRequest();
         var data = new FormData();
         data.append('file', file);
@@ -506,12 +516,12 @@ Deneb.network = {
         armTimeout(30000);
         this.lastResult = '';
         this.renderTransfer();
-        function finish(key) {
+        function finish(key, keepFile) {
             if (Deneb.network.transfer !== task) return;
             clearTimeout(timer);
             Deneb.network.transfer = null;
             Deneb.network.lastResult = key;
-            if (key) input.value = '';
+            if (!keepFile) input.value = '';
             Deneb.network.renderTransfer();
             if (Deneb.ui.currentPage === 'jobs') Deneb.loadJobs();
         }
@@ -555,6 +565,7 @@ Deneb.network = {
          * see, so only warn. The printer checks both again when it stages. */
         return this.loadSpace(controller.signal).then(function(free) {
             if (controller.signal.aborted) throw declined;
+            if (!Deneb.network.canPrint()) throw blocked;
             var question = Deneb.i18n.t('web.upload.confirm') + '\n' + file.name;
             if (free !== null && file.size > free) {
                 if (!ufp) throw tooLarge;
@@ -573,6 +584,8 @@ Deneb.network = {
             return Deneb.network.reserveUpload(slot, controller.signal);
         }).then(function(key) {
             if (controller.signal.aborted || Deneb.network.transfer !== task) return;
+            // The plate can become occupied during hashing or reservation.
+            if (!Deneb.network.canPrint()) throw blocked;
             receipt = key;
             if (!/^[0-9a-f]{32}$/.test(receipt) || localStorage.getItem(slot) !== receipt)
                 throw new Error('Upload reservation unavailable');
@@ -587,7 +600,8 @@ Deneb.network = {
             req.send(data);
         }).catch(function(error) {
             if (error === tooLarge) finish('web.upload.too_large');
-            else if (error === declined) finish('');
+            else if (error === blocked) finish('web.upload.not_sent', true);
+            else if (error === declined) finish('', true);
             else interrupted();
         });
     },
