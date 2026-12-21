@@ -250,6 +250,16 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
     }
     if (status->print_interrupted && status->notice_sample_ms > 0)
         n = append_sample(out, out_sz, n, "noticeSampleMs", status->notice_sample_ms);
+    /* Optional and last: a full frame keeps every older field and drops the ID.
+     * Clients treat a missing ID as unknown, never as a different run. */
+    if (status->job_run) {
+        char field[48];
+        int added = snprintf(field, sizeof(field), ",\"jobRun\":\"%" PRIu64 "\"}", status->job_run);
+        if (added > 0 && (size_t)added < sizeof(field) && (size_t)added <= out_sz - (size_t)n) {
+            memcpy(out + n - 1, field, (size_t)added + 1);
+            n += added - 1;
+        }
+    }
     return n;
 }
 

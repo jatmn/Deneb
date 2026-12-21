@@ -124,7 +124,8 @@ typedef enum {
     STATUS_ERROR_KEY,
     STATUS_FAULTS,
     STATUS_STATE,
-    STATUS_FILE_REFUSAL_ID
+    STATUS_FILE_REFUSAL_ID,
+    STATUS_JOB_RUN
 } status_value_kind_t;
 
 typedef struct {
@@ -154,6 +155,7 @@ static const status_field_t status_fields[] = {
     FIELD("Tleft", INT, time_left),
     FIELD("pcbId", INT, pcb_id),
     FIELD("source", TEXT, source),
+    SPECIAL("jobRun", JOB_RUN),
     FIELD("bedTcur", FLOAT, bed_temp_cur),
     FIELD("bedTset", FLOAT, bed_temp_set),
     FIELD("flowAck", INT, flow_ack),
@@ -316,6 +318,7 @@ static void parse_status_field(const status_field_t *field, const char *value,
         payload->native_stop_allowed = deneb_json_value_is_truthy(decoded);
         break;
     case STATUS_FILE_REFUSAL_ID: payload->file_refusal_id = refusal_id(value, size); break;
+    case STATUS_JOB_RUN: payload->job_run = refusal_id(value, size); break;
     case STATUS_FAULTS:
         payload->has_error |= json_value_has_faults(decoded);
         refusal->no_faults = !strcmp(decoded, "[]");

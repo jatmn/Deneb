@@ -275,20 +275,27 @@ static bool writable_directory(const char *path, dev_t dev, bool optional)
 
 /* The first eight bytes of the reserved MBR boot area distinguish a
  * Deneb layout from an ordinary two-partition card. Never fall back to
- * using the log partition for data after an interrupted format. */
+ * using the log partition for data after an interrupted format. The
+ * descriptor must be at the start of the disk. */
+static int layout_tag(int fd, dev_t disk)
+{
+    char tag[8];
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISBLK(st.st_mode) || st.st_rdev != disk ||
+        read(fd, tag, sizeof(tag)) != sizeof(tag) ||
+        (!memcmp(tag, "DENEBSD", 7) && tag[7] != '1'))
+        return -1;
+    return !memcmp(tag, "DENEBSD1", 8);
+}
+
 static int read_layout_marker(dev_t disk)
 {
     int fd = open(SD_DEVICE, SD_READ);
     if (fd < 0)
         return -1;
-    char tag[8];
-    struct stat st;
-    bool ok = !fstat(fd, &st) && S_ISBLK(st.st_mode) && st.st_rdev == disk &&
-              read(fd, tag, sizeof(tag)) == sizeof(tag);
+    int result = layout_tag(fd, disk);
     close(fd);
-    if (!ok || (!memcmp(tag, "DENEBSD", 7) && tag[7] != '1'))
-        return -1;
-    return !memcmp(tag, "DENEBSD1", 8);
+    return result;
 }
 
 /* A task in block I/O can delay reaping its entire thread group. Isolate
@@ -441,6 +448,27 @@ out:
     return rc ? -1 : request.result;
 }
 
+#ifdef DENEB_SD_FORMAT_BACKEND
+/* Set by a format thread whose device process confirmed the completion
+ * marker. That thread still holds maintenance until it clears this, so
+ * its acceptance checks never reopen the released card. */
+static _Thread_local struct format_marker {
+    dev_t disk;
+    uint64_t seq;
+} confirmed;
+static bool read_sequence(uint64_t *seq);
+#endif
+
+static int card_marker(dev_t disk)
+{
+#ifdef DENEB_SD_FORMAT_BACKEND
+    uint64_t seq;
+    if (confirmed.seq && confirmed.disk == disk && read_sequence(&seq) && seq == confirmed.seq)
+        return 1;
+#endif
+    return layout_marker(disk);
+}
+
 static bool plan_layout(const deneb_sd_info_t *info, deneb_sd_layout_t *layout);
 static bool mounted_layout(const deneb_sd_info_t *info, const deneb_sd_layout_t *layout);
 
@@ -529,7 +557,7 @@ static deneb_sd_state_t inspect_card(DIR *card, deneb_sd_info_t *out, bool deep,
         return DENEB_SD_NO_VOLUME;
     /* A restart between the two moves can leave just the print partition
      * mounted, with an ordinary directory where the log mount belongs. */
-    int split = layout_marker(disk);
+    int split = card_marker(disk);
     deneb_sd_layout_t layout;
     if (split < 0 || (split && (!plan_layout(out, &layout) || !mounted_layout(out, &layout))))
         return DENEB_SD_UNKNOWN;
@@ -789,6 +817,7 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
     bool ok = execute_confirmed(token, lock, format_ext4, &ctx);
     ok = stop_format_io(&ctx) && ok;
     deneb_sd_state_t result = ok ? deneb_sd_inspect(NULL, false) : DENEB_SD_UNKNOWN;
+    confirmed = (struct format_marker){0};
     finish_mount(ctx.published, result);
     return result;
 #else
@@ -911,6 +940,7 @@ static void *prepare_first(void *unused)
     struct format_context ctx = {.published = -1, .lock = first_lock, .first = &first};
     bool ok = first_target(&ctx) && execute_locked(&first, DENEB_SD_FORMAT_BACKEND, &ctx);
     ok = stop_format_io(&ctx) && ok;
+    confirmed = (struct format_marker){0};
     finish_mount(ctx.published, ok ? DENEB_SD_READY : DENEB_SD_UNKNOWN);
     close(ctx.lock);
     atomic_store(&preparing, false);

@@ -946,6 +946,8 @@ static void test_pause_resume_policy(void)
 static void test_job_lifecycle_policy(void)
 {
     deneb_status_t status;
+    deneb_backend_status_state_t state;
+    char payload[1536], retained[128] = "", expected[48];
 
     deneb_status_init(&status);
     deneb_job_lifecycle_start(&status, "/tmp/cube.gcode", "", "uuid-1",
@@ -958,6 +960,17 @@ static void test_job_lifecycle_policy(void)
     assert(strcmp(status.cloud_job_id, "cloud-job-1") == 0);
     assert(status.bed_t_set == 60.0f);
     assert(status.head_t_set == 205.0f);
+    /* Each run carries its own ID, so a client can tell a reprint of the
+     * same file from the run it saw before a connection gap. */
+    uint64_t run = status.job_run;
+    assert(run);
+    snprintf(expected, sizeof(expected), "\"jobRun\":\"%" PRIu64 "\"", run);
+    assert(deneb_status_serialize_payload(&status, payload, sizeof(payload)) > 0);
+    assert(strstr(payload, expected));
+    deneb_status_state_init(&state);
+    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                           sizeof(retained), NULL, 42));
+    assert(state.job_run == run);
 
     deneb_job_lifecycle_streaming(&status);
     assert(status.state == DENEB_PRINT_STATE_PRINTING);
@@ -972,9 +985,16 @@ static void test_job_lifecycle_policy(void)
     assert(status.cloud_job_id[0] == '\0');
     assert(status.bed_t_set == 0.0f);
     assert(status.head_t_set == 0.0f);
+    assert(!status.job_run);
+    assert(deneb_status_serialize_payload(&status, payload, sizeof(payload)) > 0);
+    assert(!strstr(payload, "jobRun"));
+    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                           sizeof(retained), NULL, 43));
+    assert(!state.job_run);
 
     deneb_job_lifecycle_start(&status, "/tmp/cube.gcode", "WEB_API", "",
                               "", 0.0f, 0.0f);
+    assert(status.job_run && status.job_run != run);
     status.time_total = 120;
     status.time_left = 90;
     deneb_job_lifecycle_abort(&status);
@@ -7633,6 +7653,61 @@ static void test_status_parser(void)
     assert(status.state == DENEB_PRINT_STATE_ERROR);
 }
 
+/* The run ID is the newest optional field. At the 1,536-byte publisher limit
+ * it must never displace an older field such as the G-code advisory or the
+ * material, which Control shows to the operator. */
+static void test_status_frame_job_run_limit(void)
+{
+    static const size_t files[] = {10, 64, sizeof(((deneb_status_t *)0)->file) - 1};
+    deneb_status_t status;
+    deneb_status_payload_t payload;
+    char without[1536], with[1536], run[48];
+    bool dropped = false, kept = false;
+
+    deneb_status_init(&status);
+    deneb_job_lifecycle_start(&status, "", "USB", "11111111-2222-4333-8aaa-bbbbbbbbbbbb",
+                              "", 60.0f, 205.0f);
+    uint64_t id = status.job_run;
+    assert(id);
+    snprintf(run, sizeof(run), ",\"jobRun\":\"%" PRIu64 "\"}", id);
+    status.state = DENEB_PRINT_STATE_PAUSED;
+    snprintf(status.req, sizeof(status.req), "%s", DENEB_PRINT_REQ_PAUSED);
+    status.resume_needs_stop = true;
+    status.frame_light_pct = 100;
+    memset(status.job_material, '"', sizeof(status.job_material) - 1);
+    status.job_material[sizeof(status.job_material) - 1] = '\0';
+    for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f) {
+        memset(status.file, '"', files[f]);
+        status.file[files[f]] = '\0';
+        for (size_t w = 0; w < sizeof(status.job_warning); ++w) {
+            memset(status.job_warning, '"', w);
+            status.job_warning[w] = '\0';
+            status.job_run = 0;
+            int a = deneb_status_serialize_frame(&status, without, sizeof(without));
+            status.job_run = id;
+            int b = deneb_status_serialize_frame(&status, with, sizeof(with));
+            assert(a > 0 && b >= a);
+            deneb_status_payload_t older;
+            assert(deneb_status_payload_parse(without + 6, &older) == 0);
+            assert(deneb_status_payload_parse(with + 6, &payload) == 0);
+            assert(!strcmp(payload.job_warning, older.job_warning));
+            assert(!strcmp(payload.job_material, older.job_material));
+            assert(payload.frame_light_pct == older.frame_light_pct);
+            /* Identical up to the closing brace, then only the ID if it fits. */
+            assert(!memcmp(with, without, (size_t)a - 1));
+            if (b == a) {
+                assert(!strcmp(with, without));
+                dropped = true;
+            } else {
+                assert(!strcmp(with + a - 1, run));
+                assert(payload.job_run == id);
+                kept = true;
+            }
+        }
+    }
+    assert(dropped && kept);
+}
+
 static void test_home_distance_parser(void)
 {
     deneb_status_t status;
@@ -9672,6 +9747,7 @@ int main(int argc, char **argv)
     test_material_catalog_scan_boundaries();
     test_first_temperature_reports();
     test_status_frame();
+    test_status_frame_job_run_limit();
     test_crc_and_packet();
     test_macro_safety();
     test_system_language_helpers();

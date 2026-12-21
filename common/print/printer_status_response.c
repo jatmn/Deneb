@@ -436,6 +436,7 @@ int deneb_printer_status_response_format_um_root(
     char firmware[128];
     char machine_type[48];
     char refusal[48] = "";
+    char run[40] = "";
     char error_key[64];
     char error_category[64];
     char error_detail[256];
@@ -456,6 +457,8 @@ int deneb_printer_status_response_format_um_root(
     if (status->connected && status->has_error && status->file_refusal_id)
         snprintf(refusal, sizeof(refusal), "\"file_refusal_id\":\"%" PRIu64 "\",",
                  status->file_refusal_id);
+    if (status->connected && status->job_run)
+        snprintf(run, sizeof(run), "\"job_run\":\"%" PRIu64 "\",", status->job_run);
     deneb_json_escape_string(status->firmware ? status->firmware : "",
                              firmware, sizeof(firmware));
     deneb_json_escape_string(status->machine_type ? status->machine_type : "",
@@ -478,7 +481,7 @@ int deneb_printer_status_response_format_um_root(
         "\"type\":\"glass\",\"pre_heat\":{\"active\":%s}},"
         "\"history_revision\":%u,"
         "\"topcap\":{\"present\":%s,\"temperature\":{\"current\":%.1f}},"
-        "%s\"firmware\":\"%s\",\"machine_type\":\"%s\","
+        "%s%s\"firmware\":\"%s\",\"machine_type\":\"%s\","
         "\"pcb_id\":%d,\"pcb_id_valid\":%s,"
         "\"controller_identity\":\"%s\","
         "\"heads\":[{\"acceleration\":3000,"
@@ -511,7 +514,7 @@ int deneb_printer_status_response_format_um_root(
         bool_text(bed_preheat_active(status)),
         status->history_revision,
         bool_text(status->topcap_present), status->topcap_temp_cur,
-        refusal, firmware, machine_type, status->pcb_id,
+        refusal, run, firmware, machine_type, status->pcb_id,
         bool_text(status->pcb_id_valid),
         deneb_printer_status_response_identity_state(
             status->firmware, status->machine_type, status->pcb_id_valid),
