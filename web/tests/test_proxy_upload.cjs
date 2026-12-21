@@ -493,7 +493,7 @@ async function main() {
         await withinDeadline('Four SSE streams did not deliver initial status and ping through lighttpd', () =>
             clients.every((client) => {
                 if (client.error) throw client.error;
-                return client.events === 1 && client.lastEvent === 'data: {"status":"idle"}' && client.ping;
+                return client.events === 1 && client.lastEvent === 'data: {"status":"idle","connected":true}' && client.ping;
             }));
         const active = [api.pid, proxy.pid].map(countDescriptors);
         assert.ok(active[0] >= baseline[1] + SSE_CLIENTS, 'API accepted four SSE clients');
@@ -844,6 +844,12 @@ async function testThumbnailUploads() {
     const apiSocket = path.join(root, 'api.sock');
     const thumbnailPath = path.join(root, 'deneb-active-thumb.rgb565');
     const pendingJob = path.join(temp, 'deneb-cluster-print-job.json');
+    function acceptedUuid(reply) {
+        assert.match(reply, /^HTTP\/1\.1 201 Created\r\n/);
+        const {uuid} = JSON.parse(reply.slice(reply.indexOf('\r\n\r\n') + 4));
+        assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+        return uuid;
+    }
     async function preview(id, suffix = '/preview_image', code = 404, headers = {}) {
         const request = http.get({socketPath: apiSocket, path: UPLOAD_PATH + '/' + id + suffix,
             headers, agent: false});
@@ -888,15 +894,24 @@ async function testThumbnailUploads() {
         const spool = path.join(root, 'spool');
         const saved = path.join(spool, 'large-preview.gcode');
         fs.mkdirSync(spool);
-        fs.writeFileSync(saved, 'earlier job\n');
-        const original = fs.statSync(saved);
-        // Deny queue registration after UFP extraction and publication.
-        fs.mkdirSync(pendingJob + '.lock');
-        const rejected = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
-        assert.match(rejected, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
-        assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
-        assert.equal(fs.statSync(saved).ino, original.ino);
-        assert.equal(fs.readFileSync(saved, 'utf8'), 'earlier job\n');
+        const original = fs.openSync(saved, 'wx+');
+        try {
+            // Keep the read position at zero and pin the original inode through rollback.
+            const previous = 'earlier job\n';
+            assert.equal(fs.writeSync(original, previous, 0), Buffer.byteLength(previous));
+            const before = fs.fstatSync(original, { bigint: true });
+            // Deny queue registration after UFP extraction and publication.
+            fs.mkdirSync(pendingJob + '.lock');
+            const rejected = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
+            assert.match(rejected, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+            assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
+            assert.equal(fs.readFileSync(original, 'utf8'), previous);
+            const restored = fs.lstatSync(saved, { bigint: true });
+            assert.equal(restored.dev, before.dev);
+            assert.equal(restored.ino, before.ino);
+        } finally {
+            fs.closeSync(original);
+        }
         assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json.lock']);
         assert.equal(fs.existsSync(path.join(root, 'accepted-commands')), false);
         fs.rmdirSync(pendingJob + '.lock');
@@ -918,7 +933,7 @@ async function testThumbnailUploads() {
         const eligible = upFilteredRgbaPng(2048, 512, [0xff000080, 0x00ff0080, 0x0000ff80, 0xffff0080]);
         const mixed = await halfClosedUpload(apiSocket,
             makeArchive([overBudget, eligible], metadata.slice(0, -2)), 'mixed-preview.ufp');
-        assert.match(mixed, /^HTTP\/1\.1 201 Created\r\n/);
+        const id = acceptedUuid(mixed);
         assert.equal(fs.readFileSync(path.join(root, 'spool/mixed-preview.gcode'), 'utf8'), gcode);
         const expectedPreview = Buffer.alloc(116 * 116 * 2);
         const rowColors = [0x8021, 0x0421, 0x0031, 0x8421];
@@ -932,9 +947,11 @@ async function testThumbnailUploads() {
         assert.deepEqual(fs.readFileSync(thumbnailPath), expectedPreview);
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         const [queued] = JSON.parse(fs.readFileSync(pendingJob));
-        const id = queued.uuid;
+        assert.equal(queued.uuid, id);
         // The panel slot can be replaced by a different source at any time.
-        fs.writeFileSync(thumbnailPath, Buffer.alloc(expectedPreview.length, 0xff));
+        const replacement = path.join(root, 'other-thumb.rgb565');
+        fs.writeFileSync(replacement, Buffer.alloc(expectedPreview.length, 0xff), {flag: 'wx'});
+        fs.renameSync(replacement, thumbnailPath);
         const bmp = await preview(id, '/preview_image', 200);
         assert.equal(bmp.toString('ascii', 0, 2), 'BM');
         assert.equal(bmp.readUInt32LE(2), bmp.length);
@@ -965,11 +982,12 @@ async function testThumbnailUploads() {
 
         const late = await halfClosedUpload(apiSocket,
             makeArchive([eligible], metadata), 'late-preview.ufp');
-        assert.match(late, /^HTTP\/1\.1 201 Created\r\n/);
+        const lateId = acceptedUuid(late);
         assert.equal(fs.existsSync(thumbnailPath), false);
         assert.equal(fs.readFileSync(path.join(root, 'spool/late-preview.gcode'), 'utf8'), gcode);
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
-        await preview(JSON.parse(fs.readFileSync(pendingJob))[0].uuid);
+        assert.equal(JSON.parse(fs.readFileSync(pendingJob))[0].uuid, lateId);
+        await preview(lateId);
         // No publication for Web or Digital Factory uploads, even on UUID reuse.
         const image = makeArchive([upFilteredRgbaPng(2, 2, [0xff0000ff])]);
         for (const route of [UPLOAD_PATH + '/', AUTH_UPLOAD_PATH, UPLOAD_PATH]) {
@@ -1026,6 +1044,16 @@ async function testMultipartFileRange() {
         const unreadable = await startSocketPost(apiSocket, UPLOAD_PATH, contentType,
             Buffer.concat([headers, gcode]), suffix).finish();
         assert.match(unreadable, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+        assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
+        assert.deepEqual(fs.readdirSync(temp), []);
+
+        // Six large but finite coordinates used to truncate the JSON reply.
+        const outside = Buffer.from(';PRINT.MIN.X:-1e38\n;PRINT.MIN.Y:-1e38\n;PRINT.MIN.Z:-1e38\n' +
+            ';PRINT.MAX.X:1e38\n;PRINT.MAX.Y:1e38\n;PRINT.MAX.Z:1e38\n');
+        const rejected = await startSocketPost(apiSocket, UPLOAD_PATH, contentType,
+            Buffer.concat([headers, outside]), suffix).finish();
+        assert.match(rejected, /^HTTP\/1\.1 422 /);
+        assert.match(JSON.parse(rejected.split('\r\n\r\n')[1]).message, /X min 0 mm, got -1e\+38 mm/);
         assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
         assert.deepEqual(fs.readdirSync(temp), []);
 

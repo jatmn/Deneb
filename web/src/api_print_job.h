@@ -64,8 +64,14 @@ bool api_upload_spool_current(const api_print_upload_t *upload);
 int api_upload_spool_space(const api_print_upload_t *upload, size_t bytes);
 int api_upload_spool_stage(api_print_upload_t *upload);
 #endif
-int api_upload_spool_publish(api_print_upload_t *upload);
+typedef enum {
+    UPLOAD_PUBLISHED = 0,
+    UPLOAD_PUBLISH_FAILED = -1,
+    UPLOAD_ROLLBACK_FAILED = -2
+} upload_publish_result_t;
+upload_publish_result_t api_upload_spool_publish(api_print_upload_t *upload);
 int api_upload_spool_rollback(api_print_upload_t *upload);
+bool api_upload_spool_reprint_current(const api_print_upload_t *upload);
 void api_upload_spool_release(const api_print_upload_t *upload);
 
 int api_print_job_prepare_upload(const char *boundary, const char *upload_path,

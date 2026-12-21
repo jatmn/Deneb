@@ -7,6 +7,7 @@
 #include "screen_mgr.h"
 #include "locale.h"
 #include "ui_theme.h"
+#include "ui_watch.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -20,7 +21,7 @@ static lv_obj_t *back_btn = NULL;
 static lv_timer_t *refresh_timer = NULL;
 
 static void update_header(void);
-static void invalidate_screen(void);
+static void finish_transition(uint32_t start);
 static void back_btn_click_cb(lv_event_t *e);
 
 static void refresh_timer_cb(lv_timer_t *timer)
@@ -29,10 +30,24 @@ static void refresh_timer_cb(lv_timer_t *timer)
     stack[stack_top]->refresh();
 }
 
-static void pause_refresh(void)
+static uint32_t begin_transition(void)
 {
+    uint32_t start = lv_tick_get();
     if (refresh_timer)
         lv_timer_pause(refresh_timer);
+    return start;
+}
+
+/* Includes layout and synchronous framebuffer flushes, even for redraws
+ * outside a page transition. LVGL uses CLOCK_MONOTONIC on the printer. */
+static void watch_refresh(lv_event_t *event)
+{
+    static uint32_t start;
+    static ui_watch_t warning;
+    if (lv_event_get_code(event) == LV_EVENT_REFR_START)
+        start = lv_tick_get();
+    else
+        ui_watch_elapsed(&warning, "render", start, lv_tick_get());
 }
 
 static void refresh_visible_screen(void)
@@ -57,6 +72,10 @@ void screen_mgr_init(void)
     stack_top = -1;
     memset(stack, 0, sizeof(stack));
     memset(screen_objs, 0, sizeof(screen_objs));
+
+    lv_display_t *display = lv_display_get_default();
+    if (lv_display_add_event_cb(display, watch_refresh, LV_EVENT_REFR_START, NULL))
+        lv_display_add_event_cb(display, watch_refresh, LV_EVENT_REFR_READY, NULL);
 
     header_bar = lv_obj_create(lv_screen_active());
     lv_obj_set_size(header_bar, UI_SCREEN_W, UI_HEADER_H);
@@ -104,7 +123,7 @@ void screen_mgr_push(const screen_ops_t *ops)
         return;
     }
 
-    pause_refresh();
+    uint32_t start = begin_transition();
     if (stack_top >= 0 && screen_objs[stack_top]) {
         lv_obj_add_flag(screen_objs[stack_top], LV_OBJ_FLAG_HIDDEN);
     }
@@ -116,7 +135,7 @@ void screen_mgr_push(const screen_ops_t *ops)
 
     refresh_visible_screen();
     update_header();
-    invalidate_screen();
+    finish_transition(start);
 }
 
 void screen_mgr_pop(void)
@@ -126,7 +145,7 @@ void screen_mgr_pop(void)
         return;
     }
 
-    pause_refresh();
+    uint32_t start = begin_transition();
     if (stack[stack_top]->destroy)
         stack[stack_top]->destroy();
     if (screen_objs[stack_top]) {
@@ -141,7 +160,7 @@ void screen_mgr_pop(void)
 
     refresh_visible_screen();
     update_header();
-    invalidate_screen();
+    finish_transition(start);
 }
 
 void screen_mgr_replace(const screen_ops_t *ops)
@@ -151,7 +170,7 @@ void screen_mgr_replace(const screen_ops_t *ops)
         return;
     }
 
-    pause_refresh();
+    uint32_t start = begin_transition();
     if (stack[stack_top]->destroy)
         stack[stack_top]->destroy();
     if (screen_objs[stack_top]) {
@@ -165,7 +184,7 @@ void screen_mgr_replace(const screen_ops_t *ops)
 
     refresh_visible_screen();
     update_header();
-    invalidate_screen();
+    finish_transition(start);
 }
 
 void screen_mgr_rebuild_stack(void)
@@ -173,7 +192,7 @@ void screen_mgr_rebuild_stack(void)
     if (stack_top < 0)
         return;
 
-    pause_refresh();
+    uint32_t start = begin_transition();
     for (int i = 0; i <= stack_top; i++) {
         if (stack[i] && stack[i]->destroy)
             stack[i]->destroy();
@@ -196,7 +215,7 @@ void screen_mgr_rebuild_stack(void)
 
     refresh_visible_screen();
     update_header();
-    invalidate_screen();
+    finish_transition(start);
 }
 
 const char *screen_mgr_current_name(void)
@@ -230,10 +249,12 @@ static void update_header(void)
     }
 }
 
-static void invalidate_screen(void)
+static void finish_transition(uint32_t start)
 {
+    static ui_watch_t warning;
     lv_obj_invalidate(lv_screen_active());
     lv_refr_now(NULL);
+    ui_watch_elapsed(&warning, "page", start, lv_tick_get());
 }
 
 static void back_btn_click_cb(lv_event_t *e)

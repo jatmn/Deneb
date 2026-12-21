@@ -6,6 +6,7 @@
 
 #define _GNU_SOURCE
 #include "api_print_job.h"
+#include "print_spool_space.h"
 #include "api_multipart.h"
 #include "backend_zmq.h"
 #include "command_format.h"
@@ -13,7 +14,6 @@
 #include "pending_job_registration.h"
 #include "print_action_dispatch.h"
 #include "print_job_file.h"
-#include "print_job_review.h"
 #include "print_job_summary.h"
 #include "print_state_rules.h"
 
@@ -23,7 +23,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -108,15 +107,43 @@ enum { BMP_HEADER = 66, PIXEL_BYTES = DENEB_THUMB_TARGET_SIZE * DENEB_THUMB_TARG
 struct cura_preview {
     char uuid[64], path[256], source[32];
     int tracker;
-    uint64_t generation;
+    bool seen_active;
     unsigned char bmp[BMP_HEADER + PIXEL_BYTES];
 };
 static struct cura_preview *published_preview;
+static void publish_preview(struct cura_preview *next);
+
+static bool preview_matches_active(const struct cura_preview *p, const printer_state_t *state)
+{
+    char name[128];
+    return state->has_native_active && state->native_active && !state->cloud_job_id[0] &&
+           !strcmp(state->uuid, p->uuid) && !strcmp(state->source, p->source) &&
+           !deneb_pending_job_file_display_value(p->path, name, sizeof(name)) &&
+           !strcmp(state->filename, name);
+}
+
+static void observe_preview_job(const printer_state_t *state)
+{
+    /* An unrelated print can run while this job waits for approval. Only
+     * retire on an observed end or replacement of this particular print.
+     * Status expiry alone hides the image until a fresh report arrives. */
+    if (preview_matches_active(published_preview, state))
+        published_preview->seen_active = true;
+    else if (published_preview->seen_active)
+        publish_preview(NULL);
+}
+
+static void publish_preview(struct cura_preview *next)
+{
+    free(published_preview);
+    published_preview = next;
+    backend_zmq_set_job_observer(next ? observe_preview_job : NULL);
+}
 
 bool api_print_job_cura_preview(const char *uuid, http_response_t *resp)
 {
     const struct cura_preview *p = published_preview;
-    if (!p || strcmp(uuid, p->uuid) || p->generation != backend_zmq_job_generation())
+    if (!p || strcmp(uuid, p->uuid))
         return false;
     const printer_state_t *state = backend_zmq_get_state();
     if (!state->connected)
@@ -124,11 +151,7 @@ bool api_print_job_cura_preview(const char *uuid, http_response_t *resp)
     deneb_print_job_summary_t current;
     backend_zmq_get_job_summary(&current);
     if (current.active) {
-        char name[128];
-        if (!state->has_native_active || !state->native_active || state->cloud_job_id[0] ||
-            strcmp(state->uuid, uuid) || strcmp(state->source, p->source) ||
-            deneb_pending_job_file_display_value(p->path, name, sizeof(name)) ||
-            strcmp(state->filename, name))
+        if (!preview_matches_active(p, state))
             return false;
     } else {
         deneb_pending_job_file_t job;
@@ -187,13 +210,14 @@ static int register_native_print(const api_print_upload_t *upload,
         return -1;
 #endif
     if (upload->preview) {
-        strcpy(upload->preview->uuid, registration.job.uuid);
-        strcpy(upload->preview->path, registration.job.path);
+        struct cura_preview *preview = upload->preview;
+        snprintf(preview->uuid, sizeof(preview->uuid), "%s", registration.job.uuid);
+        snprintf(preview->path, sizeof(preview->path), "%s", registration.job.path);
         /* Deferred starts read the queue, which omits the sender's source. */
-        strcpy(upload->preview->source, registration.should_start_immediately ?
-               registration.job.source : DENEB_PRINT_DEFAULT_JOB_SOURCE);
-        upload->preview->tracker = registration.job.tracker;
-        upload->preview->generation = backend_zmq_job_generation();
+        snprintf(preview->source, sizeof(preview->source), "%s",
+                 registration.should_start_immediately ?
+                 registration.job.source : DENEB_PRINT_DEFAULT_JOB_SOURCE);
+        preview->tracker = registration.job.tracker;
     }
     int result = -1;
     int start_lock = -1;
@@ -390,9 +414,11 @@ int api_print_job_dispatch_plan(const deneb_print_action_plan_t *plan,
 
     int result = deneb_print_action_dispatch(plan, &ops);
     if (result == DENEB_PRINT_ACTION_CLEANUP_FAILED) {
-        set_message_response(resp, 200, plan->kind == DENEB_PRINT_ACTION_PLAN_ABORT ?
-            "Cancel accepted. Queue not cleared. Check job status. Do not retry." :
-            "Stop accepted. Queue not cleared. Check job status. Do not retry.");
+        resp->status_code = 200;
+        api_http_set_body_str(resp, plan->kind == DENEB_PRINT_ACTION_PLAN_ABORT ?
+            "{\"accepted\":true,\"queue_cleared\":false,\"message\":"
+            "\"Cancel accepted. Queue not cleared. Check job status. Do not retry.\"}" :
+            "{\"message\":\"Stop accepted. Queue not cleared. Check job status. Do not retry.\"}");
         return result;
     }
     if (result < 0) {
@@ -510,14 +536,7 @@ static void prepare_upload_thumbnail(int archive, api_print_upload_t *upload)
 
 int api_upload_room(int volume_fd, long long *units, unsigned long *unit)
 {
-    struct statvfs fs;
-    if (fstatvfs(volume_fd, &fs) < 0 || !fs.f_frsize)
-        return -1;
-    /* Leave at least 1 MiB for metadata after staging. */
-    long long reserve = 1 + (1024LL * 1024 - 1) / (long long)fs.f_frsize;
-    *unit = fs.f_frsize;
-    *units = (long long)fs.f_bavail - reserve;
-    return 0;
+    return deneb_print_spool_room(volume_fd, units, unit);
 }
 
 #ifdef DENEB_IMAGE_STORAGE
@@ -691,17 +710,19 @@ void api_print_job_release_upload(const api_print_upload_t *upload)
         unlink(upload->staged_thumbnail);
 }
 
+static upload_result_t cleanup_failed(http_response_t *resp)
+{
+    set_message_response(resp, 503, "Print file cleanup failed. Check storage.");
+    return UPLOAD_RETRYABLE;
+}
+
 upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
                                   http_response_t *resp)
 {
     const deneb_print_job_upload_storage_plan_t *storage = &upload->storage;
     if (upload->reprint) {
-        /* Metadata came from this exact file. Recheck the public path
-         * after the worker handoff before using it in the native JOB. */
-        int fd = open(storage->dest_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-        bool current = fd >= 0 && deneb_print_job_identity_current(fd, &upload->original);
-        if (fd >= 0) close(fd);
-        if (!current || !backend_zmq_print_start_allowed() || backend_zmq_has_active_job() ||
+        if (!api_upload_spool_reprint_current(upload) ||
+            !backend_zmq_print_start_allowed() || backend_zmq_has_active_job() ||
             deneb_pending_job_file_state_default() != DENEB_PENDING_JOB_ABSENT) {
             set_message_response(resp, 409, "Check printer and refresh saved files");
             return UPLOAD_RETRYABLE;
@@ -746,7 +767,11 @@ upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
         uuid = generated;
     }
 
-    if (!upload->reprint && api_upload_spool_publish(upload) < 0) {
+    upload_publish_result_t published = upload->reprint ? UPLOAD_PUBLISHED :
+        api_upload_spool_publish(upload);
+    if (published == UPLOAD_ROLLBACK_FAILED)
+        return cleanup_failed(resp);
+    if (published != UPLOAD_PUBLISHED) {
 #ifdef DENEB_IMAGE_STORAGE
         set_message_response(resp, 503, "Print storage unavailable");
 #else
@@ -770,11 +795,8 @@ upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
                               &validation_status_code);
     /* An accepted or ambiguous replacement retires the previous image
      * even if the sender reused its UUID or provided no thumbnail. */
-    if (result >= 0 || result == DENEB_COMMAND_UNCONFIRMED) {
-        free(published_preview);
-        published_preview = NULL;
-    }
     if (result == DENEB_COMMAND_UNCONFIRMED) {
+        publish_preview(NULL);
         resp->status_code = 503;
         api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
         return UPLOAD_UNCONFIRMED;
@@ -782,17 +804,15 @@ upload_result_t api_print_job_commit_upload(api_print_upload_t *upload,
     if (result < 0) {
         fprintf(stderr, "deneb-api: failed to register print natively for %s\n",
                 storage->dest_path);
-        if (!upload->reprint && api_upload_spool_rollback(upload) < 0) {
-            set_message_response(resp, 503, "Print file cleanup failed. Check storage.");
-            return UPLOAD_RETRYABLE;
-        }
+        if (!upload->reprint && api_upload_spool_rollback(upload) < 0)
+            return cleanup_failed(resp);
         set_message_response(resp, validation_status_code > 0 ? validation_status_code : 503,
                              validation_message[0] ? validation_message : "Failed to start print");
         return UPLOAD_RETRYABLE;
     }
     if (upload->staged_thumbnail[0])
         (void)rename(upload->staged_thumbnail, DENEB_ACTIVE_THUMB_PATH);
-    published_preview = upload->preview;
+    publish_preview(upload->preview);
     upload->preview = NULL;
     fprintf(stderr, "deneb-api: native registration accepted and print metadata prepared for %s\n",
             storage->filename);
