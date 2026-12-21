@@ -1047,7 +1047,9 @@ static void check_admission(void)
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
 
-    long_fixture("G100 ;private comment\r\n  M117 G11 M401\n;G10 M290\nG280\nM73 P5\n");
+    long_fixture("G100 ;private comment\r\n  M117 G11 M401\n;G10 M290\nG280\nM73 P5\n"
+                 ";EXTRUDER_TRAIN.0.MATERIAL.GUID:1cbfaeb3-1906-4b26-b2e7-6f777a8c197a\n"
+                 ";TIME:7200\n");
     assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
     assert(!finish_check());
     char status_frame[1536];
@@ -1062,13 +1064,20 @@ static void check_admission(void)
     assert(!strcmp(state.job_warning, "G100 on line 3: outside the reviewed command set; "
                                       "2 lines outside the reviewed command set"));
     assert(!state.has_error && state.frame_light_pct == 90);
+    assert(!strcmp(state.job_material, "PETG") && state.time_total == 7200);
     /* A smaller receiver still gets a complete status. Absent advice
      * clears the previous snapshot, including on mixed-version systems. */
     size_t tight = strlen(status_frame);
     int n = deneb_status_serialize_frame(&svc.status, status_frame, tight);
-    assert(n > 0 && status_frame[n - 1] == '}' && !strstr(status_frame, "jobWarning"));
+    assert(n > 0 && !strstr(status_frame, "jobMaterial"));
     assert(!deneb_status_state_apply_json(&state, NULL, status_frame + 6, retained,
                                          sizeof(retained), NULL, 43));
+    assert(!state.job_material[0] && !strcmp(state.job_warning, svc.status.job_warning));
+    assert(state.frame_light_pct == 90 && state.time_total == 7200);
+    n = deneb_status_serialize_frame(&svc.status, status_frame, (size_t)n);
+    assert(n > 0 && status_frame[n - 1] == '}' && !strstr(status_frame, "jobWarning"));
+    assert(!deneb_status_state_apply_json(&state, NULL, status_frame + 6, retained,
+                                         sizeof(retained), NULL, 44));
     assert(!state.job_warning[0] && state.frame_light_pct == 90);
     assert(deneb_print_service_poll_job(&svc) >= 0);
     assert(svc.job_active && svc.flow.sent_count && svc.job_stream.line_number == 0);
@@ -1270,9 +1279,10 @@ int main(void)
     assert(!change_review && strstr(svc.status.error.detail, "reviewed print file changed"));
     assert(!svc.flow.sent_count && !svc.heater_wait.active);
     strcpy(svc.status.job_warning, "previous job");
+    strcpy(svc.status.job_material, "PETG");
     assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
-    assert(svc.job_check && !svc.status.job_warning[0]);
-    assert(!finish_check() && svc.job_active);
+    assert(svc.job_check && !svc.status.job_warning[0] && !svc.status.job_material[0]);
+    assert(!finish_check() && svc.job_active && !svc.status.job_material[0]);
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
 

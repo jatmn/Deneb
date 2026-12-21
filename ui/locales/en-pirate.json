@@ -65,6 +65,8 @@
   "status.unknown_job": "Last print outcome unknown, matey",
   "status.wait": "Awaiting status",
   "status.bed": "Deck",
+  "status.total": "Voyage",
+  "status.left": "To go",
   "status.no_file": "No treasure map loaded",
   "print.no_files": "No scrolls found in the hold",
   "print.archive": "Preview only, matey. Export G-code for USB.",

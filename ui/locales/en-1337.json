@@ -64,6 +64,8 @@
   "status.unknown_job": "Pr3v10us print outcome unknown",
   "status.wait": "W41t1ng for st4tus",
   "status.bed": "B3d",
+  "status.total": "T0t4l",
+  "status.left": "L3ft",
   "status.no_file": "N0 f1l3 l04d3d",
   "print.no_files": "N0 pr1nt4bl3 f1l35 f0und",
   "print.archive": "Pr3v13w only. Export G-code for USB.",

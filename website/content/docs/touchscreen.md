@@ -265,6 +265,12 @@ keeps the slider setting visible to the right of the arrow. If the link
 to the print service drops, both screens hide both readings. A reported
 zero still appears as **0 °C**.
 
+During a print, **Material** shows the type requested by the file.
+Check the loaded spool separately. A `--` means Deneb could not identify
+the requested material. **Total** and **Left** show the estimated full
+print duration and remaining time in hours, minutes and seconds. An
+unavailable estimate appears as `--:--`.
+
 If Deneb refuses a file before printing, tap **Error - tap for details**
 on **Status**. When [File refused](/images/screens/file-refused.png) appears,
 read the reason and note any command or line number shown. Tap

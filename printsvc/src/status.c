@@ -225,14 +225,21 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
             n += added - 1;
         }
     }
-    /* An advisory must fit in full alongside the existing telemetry. */
-    if (status->job_warning[0] && deneb_status_has_active_print(status) &&
-        status->state != DENEB_PRINT_STATE_ABORTING) {
-        char warning[2 * sizeof(status->job_warning)];
-        deneb_json_escape_string(status->job_warning, warning, sizeof(warning));
-        if (out_sz - (size_t)n >= sizeof(",\"jobWarning\":\"\"") + strlen(warning)) {
+    /* Keep existing telemetry and advisories ahead of optional job details. */
+    if (deneb_status_has_active_print(status) && status->state != DENEB_PRINT_STATE_ABORTING) {
+        const struct { const char *key, *value; } fields[] = {
+            {"jobWarning", status->job_warning},
+            {"jobMaterial", status->job_material},
+        };
+        for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
+            if (!fields[i].value[0])
+                continue;
+            char escaped[2 * sizeof(status->job_warning)];
+            deneb_json_escape_string(fields[i].value, escaped, sizeof(escaped));
+            if (out_sz - (size_t)n < sizeof(",\"\":\"\"") + strlen(fields[i].key) + strlen(escaped))
+                break;
             int added = snprintf(out + n - 1, out_sz - (size_t)n + 1,
-                                 ",\"jobWarning\":\"%s\"}", warning);
+                                 ",\"%s\":\"%s\"}", fields[i].key, escaped);
             if (added < 0)
                 return -1;
             n += added - 1;

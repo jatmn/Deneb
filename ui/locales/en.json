@@ -66,6 +66,8 @@
   "plate.removed": "Print removed",
   "status.nozzle": "Nozzle",
   "status.bed": "Bed",
+  "status.total": "Total",
+  "status.left": "Left",
   "status.no_file": "No file loaded",
   "print.no_files": "No printable files found",
   "print.local_incomplete": "Local file scan incomplete",

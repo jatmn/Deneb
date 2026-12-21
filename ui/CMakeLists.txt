@@ -869,6 +869,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         src/print_controls.c
         src/app_fonts.c
         src/screen_mgr.c
+        src/locale.c
         src/assets/deneb_logo_116.c
         src/assets/ic_nozzle_16.c
         src/assets/ic_bed_16.c
@@ -892,6 +893,11 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_options(deneb-status-only-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-status-only-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-status-only-tests COMMAND deneb-status-only-tests)
+
+    foreach(status_test IN ITEMS deneb-status-screen-tests deneb-status-only-tests)
+        target_compile_definitions(${status_test} PRIVATE LOCALE_DIR=".")
+        set_tests_properties(${status_test} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/locales")
+    endforeach()
 
     add_executable(deneb-ram-check-tests
         tests/test_ram_checks.c src/ram_checks.c src/drivers/fb_driver_stub.c

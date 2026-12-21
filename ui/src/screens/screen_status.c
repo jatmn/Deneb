@@ -49,6 +49,9 @@ static lv_obj_t *state_label = NULL;
 static lv_obj_t *nozzle_temp_label = NULL;
 static lv_obj_t *bed_temp_label = NULL;
 static lv_obj_t *time_left_label = NULL;
+static lv_obj_t *time_total_label = NULL;
+static lv_obj_t *material_label = NULL;
+static char material_text[sizeof(((printer_state_t *)0)->job_material)];
 static lv_obj_t *progress_bar = NULL;
 static lv_obj_t *progress_label = NULL;
 static lv_obj_t *file_label = NULL;
@@ -374,20 +377,32 @@ static void set_temp_label(lv_obj_t *label, float cur, float target, bool missin
     set_label_text(label, text);
 }
 
-static void set_time_left_label(lv_obj_t *label, int job_active, int time_left)
+static void set_duration(lv_obj_t *label, int seconds)
 {
-    if (!label)
-        return;
-
-    if (!job_active || time_left <= 0) {
-        set_label_text(label, "Left --:--");
+    if (seconds <= 0) {
+        set_label_text(label, "--:--");
         return;
     }
 
     char text[24];
-    snprintf(text, sizeof(text), "Left %d:%02d:%02d",
-             time_left / 3600, (time_left % 3600) / 60, time_left % 60);
+    snprintf(text, sizeof(text), "%d:%02d:%02d",
+             seconds / 3600, (seconds % 3600) / 60, seconds % 60);
     set_label_text(label, text);
+}
+
+static void set_job_details(const printer_state_t *job)
+{
+    lv_obj_set_hidden(lv_obj_get_parent(material_label), !job);
+    lv_obj_set_hidden(lv_obj_get_parent(time_total_label), !job);
+    set_duration(time_left_label, job ? job->time_left : 0);
+    set_duration(time_total_label, job ? job->time_total : 0);
+
+    /* Dots mode can shorten LVGL's copy of a long imported profile name. */
+    const char *material = job && job->job_material[0] ? job->job_material : "--";
+    if (strcmp(material_text, material)) {
+        lv_label_set_text(material_label, material);
+        snprintf(material_text, sizeof(material_text), "%s", material);
+    }
 }
 
 static const char *display_state_locale_key(deneb_print_display_state_t state)
@@ -497,6 +512,7 @@ static void update_status(void)
         /* The monitor stops polling on a latched fault. The values are a
          * snapshot, and either sensor may never have reported on this link. */
         set_file_label_text(offline ? locale_get("status.no_file") : "Last reported temperatures");
+        set_job_details(NULL);
         return;
     }
 #endif
@@ -514,7 +530,7 @@ static void update_status(void)
         set_label_text(state_label, locale_get("status.preparing"));
         set_file_label_text(locale_get("status.no_file"));
 #endif
-        set_label_text(time_left_label, "Left --:--");
+        set_job_details(NULL);
         set_progress(0);
         set_btn_enabled(pause_resume_btn, 0);
         if (pause_resume_label)
@@ -570,8 +586,7 @@ static void update_status(void)
     set_label_text(state_label, locale_get(display_state_locale_key(display_state)));
 #endif
 
-    /* Time remaining */
-    set_time_left_label(time_left_label, job_active, s->time_left);
+    set_job_details(job_active && !aborting && !s->has_error ? s : NULL);
 
     /* Progress */
     int pct = (int)s->progress;
@@ -586,10 +601,31 @@ static void update_status(void)
     set_thumb_source(job_active);
 }
 
+static lv_obj_t *create_detail_row(lv_obj_t *parent, const char *key)
+{
+    lv_obj_t *row = ui_create_transparent_box(parent, 166, 15);
+    lv_obj_set_style_text_font(row, &deneb_font_12, 0);
+    lv_obj_set_style_pad_column(row, 4, 0);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    lv_obj_t *caption = lv_label_create(row);
+    lv_label_set_text(caption, locale_get(key));
+    lv_obj_set_style_text_color(caption, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+
+    lv_obj_t *value = lv_label_create(row);
+    lv_obj_set_flex_grow(value, 1);
+    lv_obj_set_height(value, 15);
+    lv_label_set_long_mode(value, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_color(value, lv_color_hex(UI_COLOR_TEXT), 0);
+    return value;
+}
+
 static lv_obj_t *create_temp_row(lv_obj_t *parent, const lv_image_dsc_t *icon,
                                  uint32_t icon_color)
 {
-    lv_obj_t *row = ui_create_transparent_box(parent, 166, 22);
+    lv_obj_t *row = ui_create_transparent_box(parent, 166, 18);
 
     lv_obj_t *icon_img = lv_image_create(row);
     lv_image_set_src(icon_img, icon);
@@ -670,6 +706,7 @@ static lv_obj_t *status_create(void)
 #endif
 
     lv_obj_t *info_col = ui_create_transparent_box(top_row, 184, 116);
+    lv_obj_set_style_pad_row(info_col, 0, 0);
     lv_obj_set_flex_flow(info_col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(info_col, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
@@ -694,29 +731,22 @@ static lv_obj_t *status_create(void)
     lv_obj_center(state_label);
     apply_badge_state(DENEB_PRINT_DISPLAY_STATE_IDLE);
 
-    /* Temperature telemetry card */
-    lv_obj_t *telem_card = ui_create_card(info_col, 184, 56, 5);
+    /* Temperatures and estimates share the space beside the thumbnail. */
+    lv_obj_t *telem_card = ui_create_card(info_col, 184, 88, 2);
+    lv_obj_set_style_pad_row(telem_card, 0, 0);
     lv_obj_set_style_pad_hor(telem_card, 8, 0);
     lv_obj_set_flex_flow(telem_card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(telem_card, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 
     nozzle_temp_label = create_temp_row(telem_card, &ic_nozzle_16, UI_COLOR_GOLD);
-    ui_create_divider(telem_card, 166);
     bed_temp_label = create_temp_row(telem_card, &ic_bed_16, UI_COLOR_CYAN);
-
-    /* Time remaining strip */
-    lv_obj_t *time_card = ui_create_card(info_col, 184, 26, 4);
-    lv_obj_set_style_pad_hor(time_card, 8, 0);
-
-    time_left_label = lv_label_create(time_card);
-    lv_label_set_text(time_left_label, "Left --:--");
-    lv_obj_set_width(time_left_label, 166);
-    lv_label_set_long_mode(time_left_label, LV_LABEL_LONG_MODE_CLIP);
-    lv_obj_set_style_text_color(time_left_label, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
-    lv_obj_set_style_text_font(time_left_label, &deneb_font_12, 0);
-    lv_obj_set_style_text_align(time_left_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_center(time_left_label);
+    ui_create_divider(telem_card, 166);
+    material_label = create_detail_row(telem_card, "menu.material");
+    time_total_label = create_detail_row(telem_card, "status.total");
+    time_left_label = create_detail_row(telem_card, "status.left");
+    material_text[0] = '\0';
+    set_job_details(NULL);
 
     /* File & progress card */
     lv_obj_t *prog_card = ui_create_card(status_screen, 308, 36, 5);
@@ -811,6 +841,8 @@ static void status_destroy(void)
     nozzle_temp_label = NULL;
     bed_temp_label = NULL;
     time_left_label = NULL;
+    time_total_label = NULL;
+    material_label = NULL;
     progress_bar = NULL;
     progress_label = NULL;
     file_label = NULL;

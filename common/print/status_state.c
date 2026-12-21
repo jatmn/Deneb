@@ -229,6 +229,7 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
               payload.error_detail);
     state->file_refusal_id = payload.file_refusal_id;
     copy_text(state->job_warning, sizeof(state->job_warning), payload.job_warning);
+    copy_text(state->job_material, sizeof(state->job_material), payload.job_material);
     copy_text(state->flow_last_response, sizeof(state->flow_last_response),
               payload.flow_last_response);
     state->pcb_id = payload.pcb_id;

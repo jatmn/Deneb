@@ -64,6 +64,8 @@
   "status.unknown_job": "Dernière impression : résultat inconnu",
   "status.wait": "En attente de l’état",
   "status.bed": "Lit",
+  "status.total": "Total",
+  "status.left": "Reste",
   "status.no_file": "Aucun fichier chargé",
   "print.no_files": "Aucun fichier imprimable trouvé",
   "print.archive": "Aperçu seul. Exportez le G-code pour USB.",

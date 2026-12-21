@@ -3,6 +3,7 @@
 #include "job_check.h"
 #include "plate.h"
 #include "print_job_review.h"
+#include "print_profile.h"
 #include "record_file.h"
 #include "manual_request.h"
 
@@ -224,6 +225,13 @@ static deneb_error_t inspect(struct deneb_job_check *check, bool reject_warnings
         return refusal;
     }
     deneb_gcode_report_warning(&report, check->result.warning, sizeof(check->result.warning));
+    /* Resolve the file's requested material here. Imported profiles can require disk I/O. */
+    if (!result && meta.material_guid[0] && !atomic_load(&check->released)) {
+        deneb_print_profile_material_name_from_guid(meta.material_guid, check->result.material,
+                                                    sizeof(check->result.material));
+        if (!strcmp(check->result.material, "Unknown"))
+            check->result.material[0] = '\0';
+    }
     if (!atomic_load(&check->released) && deneb_print_job_file_has_extension(check->path, ".ufp")) {
         stage_thumbnail(check);
         if (!deneb_gcode_stream_current(stream))
