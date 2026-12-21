@@ -80,7 +80,7 @@ weight: 50
 
 ## The first browser warning
 
-The printer generates a self-signed certificate the first time the Web UI starts (valid for 10 years, named `deneb.local`). Your browser will show a privacy warning because no public authority signs it, even though the traffic is encrypted.
+The printer generates a self-signed certificate the first time the Web UI starts (valid for 10 years, named `deneb.local`). Your browser will show a privacy warning because no public authority signs it, even though the traffic is encrypted. If you open the Web UI by IP address, your browser may also warn that the address does not match the name on the certificate.
 
 - **Verify the fingerprint first:** on the touchscreen, open **Settings → Network** and scroll to **Web UI certificate SHA-256** (32 hex pairs in four rows). Confirm it matches your browser's certificate viewer before setting or entering a password. If the card says **Cannot read the certificate**, do not enter a password.
 - **HTTP redirects to HTTPS:** opening `http://PRINTER_IP/` redirects to `https://`; passwords and Web actions are refused over plain HTTP.
