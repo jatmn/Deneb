@@ -263,6 +263,17 @@ keeps the slider setting visible to the right of the arrow. If the link
 to the print service drops, both screens hide both readings. A reported
 zero still appears as **0 °C**.
 
+If Deneb refuses a file before printing, tap **Error - tap for details**
+on **Status**. When [File refused](/images/screens/file-refused.png) appears,
+read the reason and note any command or line number shown. Tap
+**Acknowledge** to clear only that message. **Back** leaves it in place.
+While [Waiting for status](/images/screens/file-refused-waiting.png) is
+visible, the button stays disabled. If the request
+[fails](/images/screens/file-refused-failed.png) or the reply is
+[unconfirmed](/images/screens/file-refused-unconfirmed.png), check **Status**
+again. Deneb does not retry or start a print. Correct the file before
+selecting it again. Printer faults have no **Acknowledge** button.
+
 If an amber **G-code** button appears on **Status**, tap it to see the
 first command outside the reviewed set, its line, the reason and the
 number of affected lines. The [example warning](/images/screens/job-warning.png)

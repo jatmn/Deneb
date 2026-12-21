@@ -115,6 +115,8 @@ extern const screen_ops_t screen_print_conflict_example;
 extern const screen_ops_t screen_print_review_example;
 extern const screen_ops_t screen_notice_interrupted_example, screen_notice_update_example;
 extern const screen_ops_t screen_job_warning_example;
+extern const screen_ops_t screen_refusal_example, screen_refusal_waiting_example;
+extern const screen_ops_t screen_refusal_unconfirmed_example, screen_refusal_failed_example;
 extern const screen_ops_t screen_material_brand_example, screen_material_color_example;
 void screen_network_set_catalog_placeholder_mode(int enabled);
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
@@ -451,6 +453,10 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"printing", &screen_status, NULL, NULL, NULL},
         {"paused", &screen_status, NULL, NULL, NULL},
         {"job-warning", &screen_job_warning_example, NULL, NULL, NULL},
+        {"file-refused", &screen_refusal_example, NULL, NULL, NULL},
+        {"file-refused-waiting", &screen_refusal_waiting_example, NULL, NULL, NULL},
+        {"file-refused-unconfirmed", &screen_refusal_unconfirmed_example, NULL, NULL, NULL},
+        {"file-refused-failed", &screen_refusal_failed_example, NULL, NULL, NULL},
 #endif
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
         {"print-from-usb", &screen_print_usb_example, NULL, NULL, NULL},
