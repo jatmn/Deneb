@@ -586,7 +586,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.json")
     # locale_init uses embedded English. The font test checks every default directly.
     list(REMOVE_ITEM catalogs "en.json")
-    add_test(NAME deneb-font-tests COMMAND deneb-font-tests ${catalogs}
+    # Glyphs that tools/render-touch-fonts.sh adds ahead of the catalogs.
+    add_test(NAME deneb-font-tests COMMAND deneb-font-tests ${catalogs} ../tests/font_staged_labels.json
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/locales")
 
     # Fixture certificates in a temporary directory. No network and no
