@@ -630,6 +630,28 @@ async function checkRecovery(app) {
     const before = commands.length;
     await app.cmd('resume');
     assert.equal(commands.length, before);
+    /* Once Cancel is accepted, Control keeps the reason but leaves the next
+     * step to the Cancel result until live status shows another print run. */
+    const blocked = {...held, resume_needs_stop: true, job_run: '6'};
+    const reason = app.i18n.t('web.control.resume_blocked_reason');
+    const ok = app.api.request;
+    for (const [reply, shown] of [[{message: 'OK'}, reason], [{accepted: true, queue_cleared: false}, reason],
+        [{}, app.i18n.t('web.control.resume_blocked')]]) {
+        ui.updateStatus(blocked);
+        assert.equal(feedback.textContent, app.i18n.t('web.control.resume_blocked'));
+        const aborts = [];
+        app.api.request = async (method, path, action) => { aborts.push(action); return reply; };
+        await app.cmdAbort();
+        assert.deepEqual(aborts, ['abort']);
+        assert.equal(feedback.textContent, shown, JSON.stringify(reply));
+        assert.ok(fields['resume-print-btn'].disabled && !fields['abort-print-btn'].disabled);
+        ui.updateStatus(blocked);
+        assert.equal(feedback.textContent, shown, 'the same run before it stops');
+        ui.updateStatus({...blocked, job_run: '9'});
+        assert.equal(feedback.textContent, app.i18n.t('web.control.resume_blocked'), 'another run');
+        assert.deepEqual(aborts, ['abort']);
+    }
+    app.api.request = ok;
     ui.updateStatus({...held, connected: false, resume_needs_stop: true});
     assert.equal(feedback.textContent, '');
     ui.updateStatus(held);

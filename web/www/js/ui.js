@@ -547,9 +547,10 @@ Deneb.ui = {
         this.readout('fault-help', active ? Deneb.i18n.t('web.fault.' + category, this.faultGuidance[category]) : '');
     },
 
-    // Settled Pause or Resume feedback belongs to the print state it was sent
-    // from. Live status for another state, file or run ends it on any page.
-    // A full status frame can omit the run ID, which then proves nothing.
+    // Settled Pause, Resume or accepted Cancel feedback belongs to the print
+    // state it was sent from. Live status for another state, file or run ends
+    // it on any page. A full status frame can omit the run ID, which then
+    // proves nothing.
     dropPrintCommand: function(data) {
         var command = Deneb.printCommand;
         if (command && !command.pending && this.hasTelemetry(data) &&
@@ -565,7 +566,8 @@ Deneb.ui = {
         var feedback = '';
         if (this.controlsAvailable(data) && data.status === 'paused' && data.resume_needs_stop === true &&
             !Deneb.cancelling && !(command && command.pending)) {
-            feedback = Deneb.i18n.t('web.control.resume_blocked');
+            feedback = Deneb.i18n.t(command && command.action === 'abort' ?
+                'web.control.resume_blocked_reason' : 'web.control.resume_blocked');
         } else if (command && !command.superseded) {
             if (command.pending) feedback = Deneb.i18n.t('web.heat.sending');
             else feedback = Deneb.i18n.t(command.action === 'pause' ?

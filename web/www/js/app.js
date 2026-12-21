@@ -690,6 +690,7 @@ Deneb.cmdAbort = function() {
         if (Deneb.ui.currentPage === 'status' && Deneb.ui.lastStatus)
             Deneb.ui.updateStatusPage(Deneb.ui.lastStatus);
     }
+    var status = Deneb.ui.lastStatus || {};
     var request = new window.AbortController();
     var timer = setTimeout(function() { request.abort(); }, 10000);
     Deneb.cancelling = true;
@@ -699,9 +700,16 @@ Deneb.cmdAbort = function() {
         .then(function(reply) {
             clearTimeout(timer);
             Deneb.cancelling = false;
-            if (reply && reply.accepted === true && reply.queue_cleared === false)
+            var queue = !!reply && reply.accepted === true && reply.queue_cleared === false;
+            var accepted = queue || (!!reply && reply.message === 'OK');
+            // An accepted Cancel stays with the print run it was sent from,
+            // so Control stops asking for another one. It has no message.
+            if (accepted && !(Deneb.printCommand && Deneb.printCommand.pending))
+                Deneb.printCommand = {action: 'abort', superseded: true, state: status.status,
+                    filename: status.filename, run: status.job_run};
+            if (queue)
                 report('web.control.cancel_queue', 'Cancel accepted. Queue not cleared. Check Jobs. Do not retry.');
-            else if (reply && reply.message === 'OK')
+            else if (accepted)
                 report('web.control.cancel_accepted', 'Cancel accepted. Check that the printer stops.');
             else
                 report('web.control.cancel_unknown', 'Cancel unconfirmed. Check the printer now.');
