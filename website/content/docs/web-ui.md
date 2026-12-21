@@ -86,6 +86,10 @@ including refusals. It does not identify a user.
   file larger than that is refused before anything is sent. A UFP file
   is unpacked on the printer, so Jobs only warns when the file itself is
   larger. The printer checks the space again when the file arrives.
+  When Status or Jobs asks you to check the build plate, confirm removal
+  at the touchscreen. The browser cannot dismiss this check. **Upload
+  and print** and **Print again** become available after the printer
+  reports that the plate is clear and it is idle.
   Use **Show files** to see saved G-code uploads and their sizes, eight
   at a time. For UFP uploads you see the extracted G-code. To reuse a file,
   clear the build plate, choose **Print again** and confirm the filename.
@@ -422,6 +426,15 @@ percentage when `connected` is false.
   <p class="deneb-callout-title">MVP status</p>
   <p>The Web UI is still an MVP. Connection cleanup, storage UX, security hardening, and failure recovery remain open on the <a href="https://github.com/jatmn/Deneb/blob/main/docs/PROJECT_STATUS.md" target="_blank" rel="noopener noreferrer">project status board</a>.</p>
 </div>
+
+## Check the saved print settings
+
+On an installed build, `GET /api/v1/deneb/admin/profile` uses the same
+HTTPS access rules as Settings. It reads the nozzle size in millimeters
+and the material brand, type and color selected on the printer. These
+settings cannot detect which nozzle or spool is actually fitted. If the
+selected profile is unavailable, check the microSD card and the selection
+on the touchscreen before printing.
 
 ## Related
 

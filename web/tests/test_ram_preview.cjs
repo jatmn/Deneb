@@ -160,9 +160,11 @@ esac
             await dashboard(child, process.argv[5], process.argv[6]);
             return;
         }
+        assert.equal(await request('GET',
+            '/cluster-api/v1/print_jobs/11111111-2222-4333-8aaa-bbbbbbbbbbbb/preview_image'), 404);
         for (const url of ['/api/v1/printer', '/api/v1/deneb/version', '/api/v1/deneb/locale/en', '/api/v1/deneb/events'])
             assert.equal(await request('GET', url), 200, url);
-        for (const url of ['/api/v1/deneb/settings', '/api/v1/printer/status',
+        for (const url of ['/api/v1/deneb/settings', '/api/v1/printer/status', '/api/v1/deneb/admin/activity',
             '/cluster-api/v1/print_jobs', '/api/v1/deneb/print_jobs'])
             assert.equal(await request('GET', url), 404, url);
         for (const method of ['PUT', 'DELETE', 'POST'])

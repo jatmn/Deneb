@@ -101,7 +101,12 @@ and diagnostic strings to build. The script supplies those in scratch
 space and fixes the build time at the commit date. The probe boots the
 reference and stock programs separately in simavr. It models board
 straps, power feedback, SPI transfers and fixed sensor readings. It
-checks only startup, the three status responses and their acknowledgements.
+checks startup, the three status responses and their acknowledgements.
+A second simulation uses Deneb's Pause and Stop commands. It counts X
+step pulses, checks the planner acknowledgement against the move and
+compares two position reports. Any other axis, extruder or heater
+activation fails the check. The simulation cannot measure real inertia
+or motor slip.
 The two programs differ in size, machine identity and position format.
 Never use the reference build for programming or recovery.
 

@@ -389,6 +389,9 @@ if(DENEB_IMAGE_STORAGE AND (NOT DENEB_STATUS_ONLY OR DENEB_RAM_PREVIEW))
         target_sources(deneb-ui PRIVATE src/usb_import.c src/print_import.c)
     endif()
 endif()
+if(DENEB_IMAGE_ADMIN AND NOT DENEB_RAM_PREVIEW)
+    target_sources(deneb-ui PRIVATE src/wifi_keyboard.c)
+endif()
 if(DENEB_IMAGE_ADMIN)
     if((DENEB_STATUS_ONLY AND NOT DENEB_RAM_PREVIEW) OR NOT DENEB_IMAGE_STORAGE OR NOT DENEB_IMAGE_BOOT)
         message(FATAL_ERROR "Administration requires the interactive image")
@@ -418,6 +421,11 @@ if(DENEB_RELEASE_CHECK)
     if(NOT CMAKE_CROSSCOMPILING)
         target_compile_definitions(deneb-ui PRIVATE DENEB_RELEASE_CLIENT="/dev/null")
     endif()
+endif()
+
+if(DENEB_IMAGE_ADMIN AND NOT DENEB_STATUS_ONLY AND NOT BACKEND_COMM_STUB AND NOT WIN32)
+    target_sources(deneb-ui PRIVATE src/ui_watchdog.c)
+    target_compile_definitions(deneb-ui PRIVATE DENEB_UI_WATCHDOG)
 endif()
 
 if(DENEB_IMAGE_BOOT)
@@ -520,6 +528,12 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_options(deneb-ui-loop-tests PRIVATE -Wl,--gc-sections)
     add_test(NAME deneb-ui-loop-tests COMMAND deneb-ui-loop-tests)
 
+    add_executable(deneb-ui-watchdog-tests tests/test_ui_watchdog.c)
+    target_compile_definitions(deneb-ui-watchdog-tests PRIVATE DENEB_UI_WATCHDOG)
+    target_link_libraries(deneb-ui-watchdog-tests PRIVATE pthread)
+    add_test(NAME deneb-ui-watchdog-tests COMMAND deneb-ui-watchdog-tests)
+    set_tests_properties(deneb-ui-watchdog-tests PROPERTIES TIMEOUT 15)
+
     add_executable(deneb-about-tests tests/test_about.c src/screens/screen_about.c
         ../common/print/printer_identity.c
         ../common/print/print_state_rules.c ../common/print/print_string.c
@@ -595,7 +609,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-image-network-locale-tests PRIVATE DENEB_IMAGE_BOOT)
     target_compile_definitions(deneb-installed-network-locale-tests PRIVATE DENEB_IMAGE_BOOT DENEB_USB_MEDIA)
 
-    add_executable(deneb-forget-wifi-tests tests/test_forget_wifi.c src/drivers/fb_driver_stub.c
+    add_executable(deneb-forget-wifi-tests tests/test_forget_wifi.c src/drivers/fb_driver_stub.c src/wifi_keyboard.c
         src/screen_mgr.c src/locale.c src/app_fonts.c src/screens/screen_network.c
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
         src/net_utils.c src/wifi_setup.c src/eth_setup.c src/tls_fingerprint.c
@@ -604,10 +618,22 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_include_directories(deneb-forget-wifi-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS} ../web/tests/fake-uci)
     target_compile_definitions(deneb-forget-wifi-tests PRIVATE DENEB_IMAGE_BOOT DENEB_IMAGE_ADMIN
         DENEB_WIFI_PROFILE DENEB_ADMIN_ROOT="." DENEB_WEB_TLS_DIR="." LOCALE_DIR=".")
-    target_link_options(deneb-forget-wifi-tests PRIVATE -Wl,--wrap=net_read_command -Wl,--wrap=system)
+    target_link_options(deneb-forget-wifi-tests PRIVATE -Wl,--wrap=net_read_command -Wl,--wrap=system
+        -Wl,--wrap=deneb_wifi_client)
     target_link_libraries(deneb-forget-wifi-tests PRIVATE deneb-lvgl m pthread)
-    add_test(NAME deneb-forget-wifi-tests COMMAND deneb-forget-wifi-tests)
+    add_test(NAME deneb-forget-wifi-tests
+        COMMAND deneb-forget-wifi-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
     set_tests_properties(deneb-forget-wifi-tests PROPERTIES TIMEOUT 10)
+
+    if(NOT DENEB_RAM_PREVIEW)
+        add_executable(deneb-wifi-keyboard-tests tests/test_wifi_keyboard.c
+            src/wifi_keyboard.c src/drivers/fb_driver_stub.c src/app_fonts.c
+            src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c)
+        target_include_directories(deneb-wifi-keyboard-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+        target_link_options(deneb-wifi-keyboard-tests PRIVATE -Wl,--wrap=free -Wl,--wrap=lv_label_set_text)
+        target_link_libraries(deneb-wifi-keyboard-tests PRIVATE deneb-lvgl m pthread)
+        add_test(NAME deneb-wifi-keyboard-tests COMMAND deneb-wifi-keyboard-tests)
+    endif()
 
     foreach(df_test IN ITEMS deneb-digital-factory-status-tests deneb-image-digital-factory-status-tests)
         add_executable(${df_test} tests/test_digital_factory_status.c src/locale.c)
@@ -619,6 +645,18 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     endforeach()
     target_compile_definitions(deneb-image-digital-factory-status-tests PRIVATE
         DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE DENEB_IMAGE_ADMIN)
+
+    add_executable(deneb-home-status-tests tests/test_home_status.c
+        src/screens/screen_digital_factory.c src/screen_mgr.c src/locale.c src/app_fonts.c
+        src/drivers/fb_driver_stub.c src/fonts/deneb_font_i18n_12.c
+        src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c)
+    target_include_directories(deneb-home-status-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-home-status-tests PRIVATE DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE
+        DENEB_IMAGE_ADMIN HOME_NAME_CONFIG="ultimaker" DF_STATUS_FILE="report" DF_LOCK_DIR="lock"
+        LOCALE_DIR=".")
+    target_link_libraries(deneb-home-status-tests PRIVATE deneb-lvgl m pthread)
+    add_test(NAME deneb-home-status-tests COMMAND deneb-home-status-tests)
+    set_tests_properties(deneb-home-status-tests PROPERTIES TIMEOUT 10)
 
     add_executable(deneb-lvgl-png-tests tests/test_lodepng.c)
     target_include_directories(deneb-lvgl-png-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
@@ -862,13 +900,14 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     # The installed Set Material import, with the USB child replaced.
     add_executable(deneb-set-material-import-tests tests/test_set_material_import.c
-        src/locale.c src/settings_store.c
+        src/locale.c src/settings_store.c src/screen_mgr.c ../common/print/background_action.c
         ../common/print/material_catalog.c ../common/print/print_profile.c
         ../common/print/print_job_file.c ../common/print/print_job_review.c
         ../common/print/print_state_rules.c ../common/print/sha256.c)
     target_include_directories(deneb-set-material-import-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-set-material-import-tests PRIVATE
-        DENEB_IMAGE_STORAGE DENEB_USB_MEDIA LOCALE_DIR="."
+        DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE DENEB_USB_MEDIA LOCALE_DIR="."
+        DENEB_SETUP_LOCK="maintenance.lock" DENEB_SETTINGS_TMPDIR="."
         DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles"
         DENEB_SETTINGS_UCI="./uci")
     target_compile_options(deneb-set-material-import-tests PRIVATE -ffunction-sections -fdata-sections)
@@ -910,6 +949,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_PENDING_JOB_PATH="${CMAKE_CURRENT_BINARY_DIR}/presentation-pending.json")
     target_compile_options(deneb-screen-presentation-tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(deneb-screen-presentation-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system
+        -Wl,--wrap=deneb_print_profile_read_loaded_material_guid
         -Wl,--wrap=deneb_pending_job_file_finish_locked
         -Wl,--wrap=usb_media_publish -Wl,--wrap=usb_media_unpublish)
     target_link_libraries(deneb-screen-presentation-tests PRIVATE deneb-lvgl m pthread)

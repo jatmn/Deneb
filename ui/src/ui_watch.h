@@ -9,6 +9,16 @@
 #include <syslog.h>
 #endif
 
+#ifdef DENEB_UI_WATCHDOG
+void ui_watchdog_start(void);
+void ui_watchdog_expect(uint32_t tick);
+void ui_watchdog_stop(void);
+#else
+#define ui_watchdog_start() ((void)0)
+#define ui_watchdog_expect(tick) ((void)0)
+#define ui_watchdog_stop() ((void)0)
+#endif
+
 static inline uint32_t monotonic_ms(void)
 {
     struct timespec ts = {0};

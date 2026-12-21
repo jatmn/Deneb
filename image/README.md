@@ -543,8 +543,18 @@ prepares a new filesystem layout. It does not securely erase old data.
 An interrupted format needs a fresh confirmation. The executor has been
 tested on a virtual SD card only.
 
-The operation has one owner, [`sd_card.c`](../common/print/sd_card.c). It
-offers a single-use confirmation bound to the card it found, and formats
+Only the experimental installed touchscreen build also checks for a first
+blank card at startup or when setup or Print opens. With no saved identity
+and no partitions, one worker checks the entire disk for zero bytes under
+the exclusive maintenance lock and an exclusive disk claim. It keeps that
+claim through the partition write and rechecks the disk sequence, CID,
+size, mount target and missing receipt first. The scan budgets 4 MiB/s
+plus 30 seconds, capped at two hours. It runs once per insertion in
+this UI session. A read failure, timeout,
+any content or any saved identity prevents automatic setup.
+
+[`sd_card.c`](../common/print/sd_card.c) also owns explicit reformatting. It
+offers a single-use confirmation bound to the card it found, and reformats
 only with that confirmation while the caller holds the exclusive
 maintenance lock. The lock keeps print admission, uploads and other card
 work out until the card has Deneb's layout (a 1 GiB log partition and a

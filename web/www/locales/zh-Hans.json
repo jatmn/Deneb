@@ -35,6 +35,7 @@
   "web.upload.start": "上传并打印",
   "web.upload.cancel": "取消上传",
   "web.upload.invalid": "请选择小于 50 MiB 的非空 G-code 或 UFP 文件。",
+  "web.jobs.plate_waiting": "请在打印机旁检查打印平台。开始下一项任务前，请在触摸屏上确认已移除打印件。",
   "web.upload.busy": "请等待打印机连接并空闲。",
   "web.upload.confirm": "可能会立即开始打印。打印平台已清空吗？",
   "web.upload.accepted": "任务已接受或正在等待。请检查任务列表。",

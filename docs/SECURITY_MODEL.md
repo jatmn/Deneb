@@ -159,6 +159,7 @@ touchscreen does not show the code.
 | Event stream | Anyone | Anyone | Session |
 | REST printer writes | Cancellation only | Anyone | Session |
 | Saved print history | Refused | Anyone | Session |
+| Recent LAN activity | Refused | Anyone | Session |
 | Interrupted-print and update notices: read or dismiss | Anyone | Anyone | Session |
 | Administration: Wi-Fi, SSH on or off, touch sound, diagnostics, free storage, saved uploads, USB print files, update check, upload reservation, extruder jog, microSD reformat, restart | Refused | Anyone | Session |
 | Set the Web password or choose Open Access | Pairing code | Pairing code | Session |
@@ -247,7 +248,9 @@ administration. They also need HTTPS and a finished setup.
 | `PUT /api/v1/deneb/admin/ssh` | Switch SSH on or off |
 | `PUT /api/v1/deneb/admin/password` | Change the SSH `root` password |
 | `PUT /api/v1/deneb/admin/wifi` | Join another Wi-Fi network. Refused during a print |
+| `GET /api/v1/deneb/admin/activity` | Up to five recent LAN write attempts, newest first |
 | `GET /api/v1/deneb/admin/diagnostics` | Redacted diagnostics summary |
+| `GET /api/v1/deneb/admin/profile` | Configured nozzle size and material labels, read on the settings worker |
 | `POST /api/v1/deneb/admin/upload` | Reserve an upload key |
 | `GET /api/v1/deneb/admin/storage` | Free print storage on the card |
 | `POST /api/v1/deneb/admin/files` | List stored G-code uploads, eight at a time |
@@ -325,8 +328,10 @@ stops and disables it. It opens one outgoing TLS WebSocket to
 `api.ultimaker.com` and verifies the server against the system CA file.
 It listens only on loopback. While paired, whoever controls the UltiMaker
 account can start prints, pause, resume and abort them and rename the
-printer, from outside the LAN. The connector sends these to the API over
-its socket as Cura routes. It publishes firmware update requests on
+printer, from outside the LAN. The connector sends print actions to the
+API over its socket as Cura routes. It handles rename locally by updating
+the printer name, system hostname and Wi-Fi DHCP hostname. It leaves
+the wireless station settings alone. It publishes firmware update requests on
 loopback only; no image service installs anything from them. **SOURCE**
 and **HOST** ([record](evidence/DF_CLIENT_SOAK_2026-12-12.md)); a real
 account has not been tested on the image.
@@ -359,6 +364,9 @@ This is what exists today. It is not an audit log.
   **Maintenance → Diagnostics → LAN requests**. The five newest available
   records show age, group, method and routing decision. **Cura API**
   labels the cluster route group. It does not identify the client.
+- Installed [Web administration](WEB_UI.md#api-compatibility) reads the
+  same five most recent available records over HTTPS after setup.
+  Reading them adds no record and does not extend the LAN badge.
 - Not recorded: reads, requests lighttpd refuses, unknown routes, SSH
   logins and the touchscreen's own actions.
 

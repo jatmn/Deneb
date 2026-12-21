@@ -82,6 +82,9 @@ extern const screen_ops_t screen_notice_interrupted_example, screen_notice_updat
 extern const screen_ops_t screen_job_warning_example;
 extern const screen_ops_t screen_material_brand_example, screen_material_color_example;
 void screen_network_set_catalog_placeholder_mode(int enabled);
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+extern const screen_ops_t screen_home_example;
+#endif
 #endif
 
 static volatile sig_atomic_t running = 1;
@@ -181,9 +184,11 @@ static void run_main_loop(void)
     bool initial_zmq_poll = zmq_fd >= 0;
 #endif
 
+    ui_watchdog_start();
     while (running) {
         uint32_t lvgl_wait = lv_timer_handler();
         now = monotonic_ms();
+        ui_watchdog_expect(now);
         uint32_t lvgl_checked_at = now;
 
 #if !defined(_WIN32)
@@ -275,7 +280,10 @@ static void run_main_loop(void)
             }
             if (nfds > 0) {
                 int timeout_ms = wait_ms > (uint32_t)INT32_MAX ? INT32_MAX : (int)wait_ms;
+                ui_watchdog_expect(monotonic_ms() + (uint32_t)timeout_ms);
                 int ready = poll(fds, nfds, timeout_ms);
+                if (ready != 0)
+                    ui_watchdog_expect(monotonic_ms());
                 if (ready > 0) {
                     if (touch_idx >= 0) {
                         if (fds[touch_idx].revents & (POLLERR | POLLHUP | POLLNVAL))
@@ -298,6 +306,7 @@ static void run_main_loop(void)
             usleep(wait_ms * 1000u);
         }
     }
+    ui_watchdog_stop();
 }
 
 #ifdef BACKEND_COMM_STUB
@@ -572,7 +581,12 @@ int main(int argc, char *argv[])
 #endif
     {
 #if !defined(DENEB_STATUS_ONLY) || defined(DENEB_RAM_PREVIEW)
-        screen_mgr_push(&screen_home);
+        const screen_ops_t *home = &screen_home;
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+        if (screenshot_dir)
+            home = &screen_home_example;
+#endif
+        screen_mgr_push(home);
 #endif
         if (!screenshot_dir)
             screen_mgr_push(&screen_status);

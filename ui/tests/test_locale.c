@@ -23,6 +23,23 @@ static void check_rejected_locale_path(const char *lang, const char *filename)
     assert(unlink(filename) == 0);
 }
 
+static void check_material_guidance(bool english)
+{
+    const char *replace = locale_get("material.replace");
+    const char *stop = locale_get("material.stop");
+    assert(strstr(replace, locale_get("material.load_short")) && strstr(replace, stop));
+    assert(strstr(locale_get("material.loaded"), stop));
+    assert(strstr(locale_get("material.target_too_low"), "170C"));
+    const char *heat = locale_get("material.heat_unconfirmed");
+    const char *move = locale_get("material.move_unconfirmed");
+    const char *cancel = locale_get("material.stop_unconfirmed");
+    assert(strcmp(heat, move) && strcmp(heat, cancel) && strcmp(move, cancel));
+    assert((!strcmp(move, "Material move could not be confirmed.")) == english);
+    char current[128];
+    assert(!locale_format_s(current, sizeof(current), "material.current_fmt", "Sample PLA"));
+    assert(strstr(current, "Sample PLA"));
+}
+
 static void check_light_format(const char *format, bool has_state)
 {
     const char *percent = strchr(format, '%');
@@ -91,7 +108,7 @@ int main(int argc, char **argv)
         {"en-pirate", "Home Port", "Chart"},
         {"fr", "Accueil", "Page"},
         {"nl", "Startpagina", "Pagina"},
-        {"zh-Hans", "主页", "#"},
+        {"zh-Hans", "状态", "#"},
     };
     const char key[] = "menu.status";
     assert(locale_get(key) == key);
@@ -106,6 +123,10 @@ int main(int argc, char **argv)
         assert(strstr(material, "Sample PLA"));
         assert(strcmp(locale_current(), languages[i].code) == 0);
         assert(strcmp(locale_get(key), languages[i].home) == 0);
+        check_material_guidance(!strcmp(languages[i].code, "en"));
+        assert(strstr(locale_get("usb.busy"), locale_get("menu.print")));
+        const char *archive = locale_get("print.archive");
+        assert(strstr(archive, "G-code") && strstr(archive, "USB"));
         const char *local = locale_get("print.local_incomplete");
         const char *usb = locale_get("update.incomplete");
         assert(*local && strcmp(local, "print.local_incomplete"));

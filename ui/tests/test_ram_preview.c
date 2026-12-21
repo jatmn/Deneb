@@ -368,6 +368,11 @@ static void check_material_pages(void)
     assert(lv_obj_get_child_count(list) == 1 && has_text(controls, "2 / 2"));
     assert(has_text(list, "2. Blue31") && !has_text(list, LV_SYMBOL_OK));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    assert(!material_saves && has_text(root(), "Sample16\nPETG\n2. Blue31"));
+    screen_mgr_pop(); /* Back keeps the same color page. */
+    assert(!material_saves && has_text(controls, "2 / 2"));
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(lv_obj_get_child(root(), -1), LV_EVENT_CLICKED, NULL);
     const char *selection = "Current material: Sample16 PETG / 2. Blue31";
     assert(material_saves == 1 && has_text(list, LV_SYMBOL_OK) && lv_obj_is_hidden(summary));
     lv_obj_send_event(back, LV_EVENT_CLICKED, NULL);
@@ -1218,6 +1223,7 @@ int main(int argc, char **argv)
     assert(!has_text(root(), "192.0.2.42") && has_text(root(), "not connected"));
     locked(3, "network.wifi_power");
     assert(!has_text(root(), locale_get("network.disconnect_wifi")));
+    assert(!has_text(root(), locale_get("network.setup_wifi")));
     locked(4, "network.import_wifi");
     locked(5, "network.import_eth");
     locked(6, "network.reset_eth");

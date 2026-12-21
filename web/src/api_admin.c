@@ -22,6 +22,7 @@
 #include "print_job_review.h"
 #include "print_utf8.h"
 #include "sd_card.h"
+#include "remote_activity.h"
 #include "web_pairing.h"
 
 #include <fcntl.h>
@@ -35,6 +36,10 @@
 #include <strings.h>
 #include <sys/random.h>
 #include <time.h>
+#ifdef DENEB_WIFI_PROFILE
+#include "print_profile.h"
+#include <uci.h>
+#endif
 
 static void reject(http_response_t *resp, int code)
 {
@@ -66,6 +71,77 @@ static bool allowed(const http_request_t *req, http_response_t *resp)
 void api_admin_get(const http_request_t *req, http_response_t *resp)
 {
     if (allowed(req, resp)) resp->admin_action = ADMIN_READ;
+}
+
+void api_admin_profile_get(const http_request_t *req, http_response_t *resp)
+{
+    if (allowed(req, resp)) resp->admin_action = ADMIN_PROFILE;
+}
+
+#ifdef DENEB_WIFI_PROFILE
+/* Read the same installed UCI package as the panel, once. A missing
+ * option uses the factory setting. A malformed option is not a default. */
+static const char *profile_option(struct uci_context *ctx, struct uci_section *system,
+                                  const char *name, const char *fallback)
+{
+    struct uci_option *opt = uci_lookup_option(ctx, system, name);
+    if (!opt) return fallback;
+    return opt->type == UCI_TYPE_STRING && opt->v.string[0] ? opt->v.string : NULL;
+}
+
+static bool configured_profile(char *size, size_t cap, deneb_material_record_t *material)
+{
+    struct uci_context *ctx = uci_alloc_context();
+    if (!ctx) return false;
+    bool ok = false;
+    struct uci_package *pkg;
+    if (uci_load(ctx, "deneb", &pkg) != UCI_OK) goto done;
+    struct uci_section *system = uci_lookup_section(ctx, pkg, "system");
+    if (!system || strcmp(system->type, "system")) goto done;
+    const char *nozzle = profile_option(ctx, system, "nozzle_size",
+                                        DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE);
+    const char *guid = profile_option(ctx, system, "material_guid",
+                                      DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    if (!nozzle || strlen(nozzle) >= cap ||
+        deneb_print_profile_normalize_nozzle_size(nozzle, size, cap) ||
+        !guid || !deneb_material_catalog_guid_is_safe(guid))
+        goto done;
+    if (deneb_print_profile_material_label_from_guid(guid)) {
+        deneb_print_profile_material_details(guid, material);
+        ok = true;
+    } else {
+        /* A removed card or a legacy GUID-only record cannot tell us
+         * what was selected. Never substitute the generic PLA labels. */
+        ok = !deneb_material_catalog_lookup(guid, material) && material->brand[0];
+    }
+done:
+    uci_free_context(ctx);
+    return ok;
+}
+#endif
+
+static void read_profile(http_response_t *resp)
+{
+#ifdef DENEB_WIFI_PROFILE
+    char size[16], body[1024];
+    deneb_material_record_t material;
+    if (configured_profile(size, sizeof(size), &material)) {
+        json_writer_t writer;
+        json_init(&writer, body, sizeof(body));
+        json_obj_open(&writer);
+        json_str(&writer, "nozzle_mm", size);
+        json_str(&writer, "brand", material.brand);
+        json_str(&writer, "material", material.type);
+        json_str(&writer, "color", material.color);
+        json_obj_close(&writer);
+        size_t len = json_len(&writer);
+        if (len < sizeof(body) - 1) {
+            api_http_set_body(resp, body, len);
+            return;
+        }
+    }
+#endif
+    reject(resp, 503);
 }
 
 static void read_settings(http_response_t *resp)
@@ -844,6 +920,9 @@ void api_admin_execute(http_response_t *resp)
     case ADMIN_READ:
         read_settings(resp);
         return;
+    case ADMIN_PROFILE:
+        read_profile(resp);
+        return;
     case ADMIN_RESERVE:
         reserve_upload(resp);
         return;
@@ -945,6 +1024,35 @@ void api_admin_wifi_put(const http_request_t *req, http_response_t *resp)
     }
     memcpy(resp->admin_password, split + 1, strlen(split + 1) + 1);
     resp->admin_action = sae ? ADMIN_WPA3 : ADMIN_WPA2;
+}
+
+void api_admin_activity_get(const http_request_t *req, http_response_t *resp)
+{
+    if (!allowed(req, resp)) return;
+    static const char *const groups[] = {
+        [LAN_PRINTER] = "printer", [LAN_CLUSTER] = "cluster",
+        [LAN_SETTINGS] = "settings", [LAN_JOB] = "job"
+    };
+    deneb_remote_event_t events[DENEB_ACTIVITY_ROWS];
+    unsigned count = deneb_remote_history(events);
+
+    /* Both strings come from fixed vocabularies, never from the request or file. */
+    char json[512] = "{\"events\":[";
+    size_t used = strlen(json);
+    for (unsigned i = 0; i < count; i++) {
+        const deneb_remote_event_t *event = &events[i];
+        int n = snprintf(json + used, sizeof(json) - used,
+                         "%s{\"age_seconds\":%lld,\"group\":\"%s\",\"method\":\"%s\",\"denied\":%s}",
+                         i ? "," : "", event->age, groups[event->group], event->method,
+                         event->denied ? "true" : "false");
+        if (n < 0 || (size_t)n + 2 >= sizeof(json) - used) {
+            reject(resp, 503);
+            return;
+        }
+        used += (size_t)n;
+    }
+    memcpy(json + used, "]}", 2);
+    api_http_set_body(resp, json, used + 2);
 }
 
 void api_admin_diagnostics_get(const http_request_t *req, http_response_t *resp)

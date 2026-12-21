@@ -175,6 +175,15 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
         if (added < 0 || (size_t)added > out_sz - (size_t)n)
             return -1;
         n += added - 1;
+        /* Optional. Never lose the occupancy flag for lack of room. */
+        if (deneb_print_is_job_uuid(status->plate_job_uuid) &&
+            out_sz - (size_t)n >= sizeof(",\"plateJobUuid\":\"\"") + 36) {
+            added = snprintf(out + n - 1, out_sz - (size_t)n + 1,
+                             ",\"plateJobUuid\":\"%s\"}", status->plate_job_uuid);
+            if (added < 0)
+                return -1;
+            n += added - 1;
+        }
     }
     /* Never displace the core status from an already full frame. */
     if (status->frame_light_pct >= 0 && status->frame_light_pct <= 100 &&

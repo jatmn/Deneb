@@ -33,6 +33,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"menu.jog", "Manual Control"},
     {"menu.temp", "Temperature"},
     {"menu.settings", "Settings"},
+    {"home.no_link", "No live link"},
     {"preview.locked", "Disabled in RAM preview"},
     {"preview.read_only", "RAM preview - Read only"},
     {"preview.card_info_fmt", "%s, %s partition(s)"},
@@ -138,6 +139,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"storage.failed", "Card not accepted. Check the card and try again."},
     {"storage.volume", "Cannot write to this card. Use another microSD card or back up your files before reformatting.\n4 GB minimum, 8 GB recommended."},
     {"storage.unavailable", "Storage unavailable. Check the card and wait for maintenance to finish."},
+    {"storage.preparing", "Checking the first microSD card. A blank card will be prepared. Keep power on and leave the card in. Reopen Print to check."},
     {"print.start", "Start Print"},
     {"print.stop", "Stop"},
     {"print.pause", "Pause"},
@@ -313,6 +315,11 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"network.addresses", "IPv4 addresses"},
     {"network.wifi_label", "WiFi:"},
     {"network.eth_label", "Ethernet:"},
+    {"network.setup_wifi", "Set up Wi-Fi"},
+    {"network.password", "Password (8-63)"},
+    {"network.replace_wifi", "Replace any saved Wi-Fi network and password with these settings? The printer may disconnect."},
+    {"network.save_wifi_fmt", "Save %s"},
+    {"network.wifi_reload", "Wi-Fi saved. Reload failed. Restart when idle."},
     {"network.import_wifi", "Load WiFi Settings from USB"},
     {"network.disconnect_wifi", "Forget Wi-Fi"},
     {"network.forget_note", "Turn off Wi-Fi and remove this saved network and password? Wi-Fi setup will be required to reconnect."},
@@ -374,6 +381,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"diagnostics.off", "off"},
     {"diagnostics.usb_required", "Insert a writable USB drive first"},
     {"level.message", "Run each leveling step in order, then finish."},
+    {"level.plate", "Return to Home to confirm the build plate is clear."},
     {"level.busy", "Printer busy or status unavailable"},
     {"level.moving", "Moving to leveling point..."},
     {"level.ready_next", "Ready for the next leveling step."},
@@ -477,10 +485,13 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
 
 enum { EN_DEFAULT_COUNT = sizeof(en_defaults) / sizeof(en_defaults[0]) };
 
+/* Keep room for JSON-only keys as the embedded catalog grows. */
+enum { LOCALE_SLOTS = EN_DEFAULT_COUNT + 16 > MAX_ENTRIES ? EN_DEFAULT_COUNT + 16 : MAX_ENTRIES };
+
 typedef struct {
     int extra_count;
-    uint16_t value_offsets[MAX_ENTRIES]; /* 0 means no override, others are one-based. */
-    uint16_t extra_keys[MAX_ENTRIES - EN_DEFAULT_COUNT];
+    uint16_t value_offsets[LOCALE_SLOTS]; /* 0 means no override, others are one-based. */
+    uint16_t extra_keys[LOCALE_SLOTS - EN_DEFAULT_COUNT];
     char strings[];
 } locale_catalog_t;
 
@@ -632,7 +643,7 @@ static size_t parse_locale_json(locale_catalog_t *loaded)
     const char *p = loaded->strings;
     char *packed = loaded->strings;
 
-    while (*p && parsed < MAX_ENTRIES) {
+    while (*p && parsed < LOCALE_SLOTS) {
         /* Find next key */
         p = strchr(p, '"');
         if (!p) break;
@@ -677,7 +688,7 @@ static size_t parse_locale_json(locale_catalog_t *loaded)
         if (slot < 0) {
             int extra = find_extra(loaded, key);
             if (extra < 0) {
-                if (loaded->extra_count == MAX_ENTRIES - EN_DEFAULT_COUNT)
+                if (loaded->extra_count == LOCALE_SLOTS - EN_DEFAULT_COUNT)
                     continue;
                 extra = loaded->extra_count++;
                 loaded->extra_keys[extra] = packed - loaded->strings;
