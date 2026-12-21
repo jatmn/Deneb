@@ -362,6 +362,17 @@ static bool save_station(struct uci_context *ctx, const char *ssid,
         struct uci_section *s = uci_to_section(e);
         if (s != station && !strcmp(s->type, "wifi-iface")) return false;
     }
+    /* Only the local forget action passes NULL. Compare under both locks,
+     * then remove the station options and disable the radio in one commit.
+     * libuci treats an empty option value as a deletion (also if absent). */
+    if (!password)
+        return station_option(ctx, station, "ssid", ssid) &&
+               set_option(ctx, station, "ssid", "") &&
+               set_option(ctx, station, "key", "") &&
+               set_option(ctx, station, "encryption", "") &&
+               set_option(ctx, station, "disabled", "1") &&
+               set_option(ctx, radio, "disabled", "1") &&
+               uci_commit(ctx, &package, false) == UCI_OK;
     return set_option(ctx, station, "ssid", ssid) &&
            set_option(ctx, station, "key", password) &&
            set_option(ctx, station, "encryption", sae ? "sae" : "psk2") &&
@@ -371,13 +382,13 @@ static bool save_station(struct uci_context *ctx, const char *ssid,
 }
 #endif
 
-int deneb_wifi_client(const char *ssid, const char *password, bool sae)
+static int update_station(const char *ssid, const char *password, bool sae)
 {
 #ifdef DENEB_WIFI_PROFILE
     struct locks locks;
     /* Print admission and uploads take shared SD leases. The router's
      * cached idle check alone cannot protect this asynchronous worker. */
-    if (!deneb_wifi_valid(ssid, password) || !acquire(&locks, true)) return -1;
+    if (!acquire(&locks, true)) return -1;
     struct uci_context *ctx = uci_alloc_context();
     bool saved = ctx && save_station(ctx, ssid, password, sae);
     if (ctx) uci_free_context(ctx);
@@ -393,6 +404,18 @@ int deneb_wifi_client(const char *ssid, const char *password, bool sae)
     (void)sae;
     return -1;
 #endif
+}
+
+int deneb_wifi_client(const char *ssid, const char *password, bool sae)
+{
+    if (!ssid || !password || !deneb_wifi_valid(ssid, password)) return -1;
+    return update_station(ssid, password, sae);
+}
+
+int deneb_wifi_forget(const char *expected_ssid)
+{
+    if (!expected_ssid || !*expected_ssid) return -1;
+    return update_station(expected_ssid, NULL, false);
 }
 
 /* Factory reset only. The caller already holds the exclusive maintenance

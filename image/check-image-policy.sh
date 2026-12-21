@@ -17,8 +17,8 @@
 #     read through the same short private read-only mounts, never from a
 #     shared USB path. The RAM preview never writes to or names a USB mount
 #     and has no USB import.
-#   - No image carries the Check for update request: the client mode, its
-#     URL, the Web route, or the Web card and script.
+#   - Only installed builds with --release-check carry the manual update
+#     request, fixed endpoint, Web route, card and script.
 #   - The update signature verifier /usr/bin/usign and a well-formed trusted
 #     update key are installed, and the touchscreen scan in the RAM preview
 #     and the installed filesystem uses both.
@@ -27,16 +27,17 @@
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
-# usage: image/check-image-policy.sh --rootfs DIR --manifest FILE [--installed-rootfs|--interactive-ram|--ethernet-ram|--avr-probe|--avr-program]
+# usage: image/check-image-policy.sh --rootfs DIR --manifest FILE [--installed-rootfs [--release-check]|--interactive-ram|--ethernet-ram|--avr-probe|--avr-program]
 
 set -euo pipefail
 
 usage() {
-    printf 'usage: %s --rootfs DIR --manifest FILE [--installed-rootfs|--interactive-ram|--ethernet-ram|--avr-probe|--avr-program]\n' "$0" >&2
+    printf 'usage: %s --rootfs DIR --manifest FILE [--installed-rootfs [--release-check]|--interactive-ram|--ethernet-ram|--avr-probe|--avr-program]\n' "$0" >&2
     exit 2
 }
 
 installed=0
+release_check=0
 preview=0
 ethernet_ram=0
 rootfs=''
@@ -56,6 +57,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --installed-rootfs)
             installed=1
+            shift
+            ;;
+        --release-check)
+            release_check=1
             shift
             ;;
         --interactive-ram)
@@ -86,6 +91,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 if (( avr_probe + avr_program + preview + ethernet_ram + installed > 1 )); then usage; fi
+if (( release_check && !installed )); then usage; fi
 if (( ethernet_ram )); then preview=1; fi
 if [ -z "$rootfs" ] || [ -z "$manifest" ]; then
     usage
@@ -423,6 +429,11 @@ if (( installed )); then
         fi
     done
     [[ -x $rootfs/sbin/uci && -x $rootfs/sbin/wifi ]] || fail "missing installed settings tools"
+    identity="$rootfs/etc/config/ultimaker"
+    if [[ ! -f $identity || -L $identity || $(stat -c '%a' "$identity") != 600 ]] ||
+       ! cmp -s "$script_dir/packages/deneb-dfsvc/files/ultimaker.config" "$identity"; then
+        fail "missing or changed private Digital Factory defaults"
+    fi
     if ! cmp -s "$script_dir/packages/deneb-ui/files/deneb.config" "$rootfs/etc/config/deneb" ||
        ! cmp -s "$script_dir/packages/deneb-ui/files/deneb-ui.init" "$rootfs/etc/init.d/deneb-ui" ||
        ! cmp -s "$script_dir/../web/init/deneb-api.init" "$rootfs/etc/init.d/deneb-api" ||
@@ -456,6 +467,8 @@ if (( installed )); then
        [[ -n $(find "$rootfs/mnt/sda1" -mindepth 1 -print -quit) ]]; then
         fail "missing installed USB print mount"
     fi
+    [[ $(readlink "$rootfs/usr/bin/unzip") == ../../bin/busybox ]] ||
+        fail "missing installed UFP extractor"
     # wifi.txt, eth.txt and material profiles come through the touchscreen's
     # own short read-only mounts. Nothing looks for them at a shared path.
     if ! grep -aFq -- '--usb-read' "$rootfs/usr/bin/deneb-ui" ||
@@ -559,13 +572,29 @@ done < <(cd "$rootfs" && find . \
 for bin in /usr/sbin/deneb-motion-firmware-verify /usr/sbin/lighttpd /usr/bin/deneb-{api,mdns,dfsvc,ui,printsvc}; do
     [ -x "$rootfs$bin" ] || fail "missing executable $bin"
 done
-# The Check for update button waits for the owner to name the release
-# source and how its answer is trusted. No image carries its client mode,
-# URL, Web route, Web card or script. Only shared locale strings remain.
-if grep -aFq -e --check-release -e /firmware/stable.txt -e /api/v1/deneb/admin/release \
+# Only the explicit installed profile includes both clients and the
+# connector command. Shared strings in the locales are always present.
+if (( release_check )); then
+    for bin in deneb-ui deneb-api deneb-dfsvc; do
+        grep -aFq -- --check-release "$rootfs/usr/bin/$bin" || fail "missing release check in $bin"
+    done
+    grep -aFq /api/v1/deneb/admin/release "$rootfs/usr/bin/deneb-api" || fail "missing release check route"
+    for marker in 'GET /firmware/stable.txt HTTP/1.0' 'Host: deneb3d.dev' /etc/ssl/certs/ca-certificates.crt; do
+        grep -aFq "$marker" "$rootfs/usr/bin/deneb-dfsvc" || fail "missing release check endpoint or trust store path"
+    done
+    [[ -s $rootfs/etc/ssl/certs/ca-certificates.crt ]] || fail "missing release check CA bundle"
+    release_script=0
+    for asset in "$rootfs"/www/deneb/assets/*.js; do
+        if grep -Fq /deneb/admin/release "$asset" && grep -Fq 'id="release-card"' "$asset" &&
+           grep -Fq "src=\"assets/${asset##*/}\"" "$rootfs/www/deneb/index.html"; then
+            release_script=1
+        fi
+    done
+    (( release_script )) || fail "missing release check script in Settings"
+elif grep -aFq -e --check-release -e /firmware/stable.txt -e /api/v1/deneb/admin/release \
        "$rootfs"/usr/bin/deneb-{api,dfsvc,ui} ||
    grep -rFq -e /deneb/admin/release -e 'id="release-card"' "$rootfs/www/deneb"; then
-    fail "release check in an image before the owner decides its source"
+    fail "release check in an image without --release-check"
 fi
 for data in /etc/deneb/locales/en.json /etc/deneb/lighttpd.conf /www/deneb/index.html /usr/lib/lighttpd/mod_proxy.so; do
     [ -s "$rootfs$data" ] || fail "missing application file $data"
@@ -657,7 +686,8 @@ fi
 # 4. Installed package manifest checks.
 pkgs=$(awk '{ print $1 }' "$manifest")
 for required_pkg in ubus jsonfilter dropbear usign wpa-supplicant-mbedtls lighttpd lighttpd-mod-proxy lighttpd-mod-mbedtls px5g-mbedtls libzmq-nc deneb-{printsvc,ui,web,dfsvc,controller-firmware,avr}; do
-    if ! printf '%s\n' "$pkgs" | grep -Fxq "$required_pkg"; then
+    # With pipefail, grep -q can close a producer pipe before printf finishes.
+    if ! grep -Fxq "$required_pkg" <<< "$pkgs"; then
         fail "required package missing from manifest: $required_pkg"
     fi
 done

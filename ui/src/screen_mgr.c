@@ -7,9 +7,15 @@
 #include "screen_mgr.h"
 #include "locale.h"
 #include "ui_theme.h"
+#include "ui_watch.h"
 
 #include <stdio.h>
 #include <string.h>
+
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+#include "digital_factory_transfer.h"
+static deneb_df_transfer_t transfer;
+#endif
 
 static const screen_ops_t *stack[SCREEN_STACK_MAX];
 static lv_obj_t *screen_objs[SCREEN_STACK_MAX];
@@ -20,7 +26,7 @@ static lv_obj_t *back_btn = NULL;
 static lv_timer_t *refresh_timer = NULL;
 
 static void update_header(void);
-static void invalidate_screen(void);
+static void finish_transition(uint32_t start);
 static void back_btn_click_cb(lv_event_t *e);
 
 static void refresh_timer_cb(lv_timer_t *timer)
@@ -29,10 +35,24 @@ static void refresh_timer_cb(lv_timer_t *timer)
     stack[stack_top]->refresh();
 }
 
-static void pause_refresh(void)
+static uint32_t begin_transition(void)
 {
+    uint32_t start = lv_tick_get();
     if (refresh_timer)
         lv_timer_pause(refresh_timer);
+    return start;
+}
+
+/* Includes layout and synchronous framebuffer flushes, even for redraws
+ * outside a page transition. LVGL uses CLOCK_MONOTONIC on the printer. */
+static void watch_refresh(lv_event_t *event)
+{
+    static uint32_t start;
+    static ui_watch_t warning;
+    if (lv_event_get_code(event) == LV_EVENT_REFR_START)
+        start = lv_tick_get();
+    else
+        ui_watch_elapsed(&warning, "render", start, lv_tick_get());
 }
 
 static void refresh_visible_screen(void)
@@ -57,6 +77,10 @@ void screen_mgr_init(void)
     stack_top = -1;
     memset(stack, 0, sizeof(stack));
     memset(screen_objs, 0, sizeof(screen_objs));
+
+    lv_display_t *display = lv_display_get_default();
+    if (lv_display_add_event_cb(display, watch_refresh, LV_EVENT_REFR_START, NULL))
+        lv_display_add_event_cb(display, watch_refresh, LV_EVENT_REFR_READY, NULL);
 
     header_bar = lv_obj_create(lv_screen_active());
     lv_obj_set_size(header_bar, UI_SCREEN_W, UI_HEADER_H);
@@ -104,8 +128,10 @@ void screen_mgr_push(const screen_ops_t *ops)
         return;
     }
 
-    pause_refresh();
+    uint32_t start = begin_transition();
     if (stack_top >= 0 && screen_objs[stack_top]) {
+        /* An incoming notice must not leave a top-layer editor over it. */
+        lv_obj_send_event(screen_objs[stack_top], LV_EVENT_CANCEL, NULL);
         lv_obj_add_flag(screen_objs[stack_top], LV_OBJ_FLAG_HIDDEN);
     }
 
@@ -116,7 +142,7 @@ void screen_mgr_push(const screen_ops_t *ops)
 
     refresh_visible_screen();
     update_header();
-    invalidate_screen();
+    finish_transition(start);
 }
 
 void screen_mgr_pop(void)
@@ -126,7 +152,7 @@ void screen_mgr_pop(void)
         return;
     }
 
-    pause_refresh();
+    uint32_t start = begin_transition();
     if (stack[stack_top]->destroy)
         stack[stack_top]->destroy();
     if (screen_objs[stack_top]) {
@@ -141,7 +167,7 @@ void screen_mgr_pop(void)
 
     refresh_visible_screen();
     update_header();
-    invalidate_screen();
+    finish_transition(start);
 }
 
 void screen_mgr_replace(const screen_ops_t *ops)
@@ -151,7 +177,7 @@ void screen_mgr_replace(const screen_ops_t *ops)
         return;
     }
 
-    pause_refresh();
+    uint32_t start = begin_transition();
     if (stack[stack_top]->destroy)
         stack[stack_top]->destroy();
     if (screen_objs[stack_top]) {
@@ -165,7 +191,7 @@ void screen_mgr_replace(const screen_ops_t *ops)
 
     refresh_visible_screen();
     update_header();
-    invalidate_screen();
+    finish_transition(start);
 }
 
 void screen_mgr_rebuild_stack(void)
@@ -173,7 +199,7 @@ void screen_mgr_rebuild_stack(void)
     if (stack_top < 0)
         return;
 
-    pause_refresh();
+    uint32_t start = begin_transition();
     for (int i = 0; i <= stack_top; i++) {
         if (stack[i] && stack[i]->destroy)
             stack[i]->destroy();
@@ -196,7 +222,7 @@ void screen_mgr_rebuild_stack(void)
 
     refresh_visible_screen();
     update_header();
-    invalidate_screen();
+    finish_transition(start);
 }
 
 const char *screen_mgr_current_name(void)
@@ -211,6 +237,38 @@ int screen_mgr_depth(void)
     return stack_top + 1;
 }
 
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+void screen_mgr_update_transfer(bool idle)
+{
+    const char *page = screen_mgr_current_name();
+    if (strcmp(page, "app.name") && strcmp(page, "menu.status") &&
+        strcmp(page, "settings.digital_factory"))
+        return;
+
+    deneb_df_transfer_t next = idle ? deneb_df_transfer_read() : DENEB_DF_TRANSFER_NONE;
+    /* Keep the notice legible on a panel that was idle before the download. */
+    if (next != DENEB_DF_TRANSFER_NONE)
+        lv_display_trigger_activity(lv_display_get_default());
+    if (next == transfer) return;
+    if (next == DENEB_DF_TRANSFER_NONE) {
+        update_header();
+        return;
+    }
+
+    transfer = next;
+    const char *key = next == DENEB_DF_TRANSFER_RECEIVING ? "digital_factory.receiving" :
+                      next == DENEB_DF_TRANSFER_FAILED ? "digital_factory.receive_failed" :
+                      "digital_factory.check_jobs";
+    lv_obj_set_style_text_font(header_title, &deneb_font_12, 0);
+    lv_obj_set_style_text_color(header_title, lv_color_hex(
+        next == DENEB_DF_TRANSFER_RECEIVING ? UI_COLOR_CYAN : UI_COLOR_WARN), 0);
+    /* Center the message in the space to the right of Back. */
+    if (stack_top > 0 && stack[stack_top]->show_back)
+        lv_obj_align(header_title, LV_ALIGN_CENTER, lv_obj_get_width(back_btn) / 2, 0);
+    lv_label_set_text_fmt(header_title, "%s - %s", locale_get("digital_factory.title"), locale_get(key));
+}
+#endif
+
 static void update_header(void)
 {
     if (stack_top < 0) {
@@ -218,6 +276,13 @@ static void update_header(void)
         return;
     }
 
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+    if (transfer != DENEB_DF_TRANSFER_NONE) {
+        transfer = DENEB_DF_TRANSFER_NONE;
+        lv_obj_set_style_text_font(header_title, &deneb_font_14, 0);
+        lv_obj_set_style_text_color(header_title, lv_color_hex(UI_COLOR_TEXT), 0);
+    }
+#endif
     lv_obj_remove_flag(header_bar, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(header_title, locale_get(stack[stack_top]->name));
 
@@ -230,10 +295,12 @@ static void update_header(void)
     }
 }
 
-static void invalidate_screen(void)
+static void finish_transition(uint32_t start)
 {
+    static ui_watch_t warning;
     lv_obj_invalidate(lv_screen_active());
     lv_refr_now(NULL);
+    ui_watch_elapsed(&warning, "page", start, lv_tick_get());
 }
 
 static void back_btn_click_cb(lv_event_t *e)
