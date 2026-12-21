@@ -409,17 +409,25 @@ static bool maintenance_idle(void)
 }
 
 #ifdef DENEB_WEB_RESTART
-#ifndef DENEB_RESTART_CONFIRM_SECONDS
 #define DENEB_RESTART_CONFIRM_SECONDS 15
-#endif
 
 /* Only the event loop owns the offer. Never hold a lease while waiting
  * for a person to decide, or keep a copy of their bearer credential. */
 static struct {
     char confirm[33];
     uint8_t session[32];
-    time_t issued;
+    struct timespec issued;
+    bool active;
 } restart;
+
+static bool restart_fresh(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return false;
+    time_t elapsed = now.tv_sec - restart.issued.tv_sec;
+    if (now.tv_nsec < restart.issued.tv_nsec) --elapsed;
+    return elapsed >= 0 && elapsed < DENEB_RESTART_CONFIRM_SECONDS;
+}
 
 void api_admin_forget_restart(void)
 {
@@ -429,8 +437,8 @@ void api_admin_forget_restart(void)
 void api_admin_restart(const http_request_t *req, http_response_t *resp)
 {
     bool prepare = !strcmp(req->method, "POST");
-    time_t issued = restart.issued;
-    restart.issued = 0; /* Every authorized attempt spends the previous offer. */
+    bool active = restart.active;
+    restart.active = false; /* Every authorized attempt spends the previous offer. */
     if (!allowed(req, resp)) return;
     if (req->authorization[0] && strncasecmp(req->authorization, "Bearer ", 7)) {
         reject(resp, 403);
@@ -441,12 +449,11 @@ void api_admin_restart(const http_request_t *req, http_response_t *resp)
     deneb_sha256_init(&hash);
     deneb_sha256_update(&hash, (const uint8_t *)req->authorization, strlen(req->authorization));
     deneb_sha256_final(&hash, session);
-    time_t now = monotonic_seconds();
     if (prepare && strcmp(req->body, "prepare")) {
         reject(resp, 400);
         return;
     }
-    if (!prepare && (!issued || now < issued || now - issued >= DENEB_RESTART_CONFIRM_SECONDS ||
+    if (!prepare && (!active || !restart_fresh() ||
                      strcmp(restart.confirm, req->body) ||
                      memcmp(session, restart.session, sizeof(session)))) {
         resp->status_code = 409;
@@ -459,7 +466,7 @@ void api_admin_restart(const http_request_t *req, http_response_t *resp)
      * panel changes to Web visibility, and new print or manual commands. */
     int lock = deneb_sd_format_lock();
     int queue = lock < 0 ? -1 : deneb_pending_job_file_lock_empty_default();
-    if (queue < 0 || resp->upload_active || !now || deneb_web_pages_enabled() != 1 ||
+    if (queue < 0 || resp->upload_active || deneb_web_pages_enabled() != 1 ||
         backend_zmq_get_print_backend() != DENEB_PRINT_BACKEND_NATIVE ||
         !maintenance_idle() || backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_COLD, "{}")) {
         reject(resp, 409);
@@ -472,11 +479,13 @@ void api_admin_restart(const http_request_t *req, http_response_t *resp)
         unsigned char bytes[16];
         if (getrandom(bytes, sizeof(bytes), GRND_NONBLOCK) != (ssize_t)sizeof(bytes)) {
             reject(resp, 503);
+        } else if (clock_gettime(CLOCK_MONOTONIC, &restart.issued)) {
+            reject(resp, 409);
         } else {
             for (size_t i = 0; i < sizeof(bytes); ++i)
                 snprintf(restart.confirm + 2 * i, 3, "%02x", bytes[i]);
             memcpy(restart.session, session, sizeof(session));
-            restart.issued = now;
+            restart.active = true;
             char body[80];
             snprintf(body, sizeof(body), "{\"confirm\":\"%s\",\"expires\":%d}",
                      restart.confirm, DENEB_RESTART_CONFIRM_SECONDS);

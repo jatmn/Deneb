@@ -147,8 +147,9 @@ The comparison is read-only. It cannot authorize a reinstall or rollback.
 **Settings → Restart printer** requires visible installed Web pages and
 completed setup. Over HTTPS, POST `prepare` as plain text to
 `/api/v1/deneb/admin/restart`, then PUT the exact `confirm` string to
-the same path with the same credentials within 15 seconds. The single
-offer expires on use or replacement. Both steps check cold idle at the
+the same path with the same credentials. The 15 seconds start when the
+API issues the offer after the initial checks. The offer expires on use
+or replacement. Both steps check cold idle at the
 print service under the maintenance and queue locks. The final step seals
 maintenance until a new boot before it requests a restart. An `accepted`
 reply means the request reached the system helper. If the reply is lost

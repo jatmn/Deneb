@@ -377,13 +377,13 @@ Deneb.restartPrinter = function() {
         return Deneb.api.request(method, route, body, controller.signal)
             .finally(function() { window.clearTimeout(timer); });
     }
-    var start = Date.now();
     Deneb.restartBusy = true;
     Deneb.restartMessage = 'web.restart.check';
     Deneb.updateRestart();
     return send('POST', 'prepare').then(function(offer) {
+        var start = performance.now();
         function valid() {
-            var elapsed = Date.now() - start;
+            var elapsed = performance.now() - start;
             return ready() && offer && typeof offer.confirm === 'string' &&
                 /^[0-9a-f]{32}$/.test(offer.confirm) && Number.isFinite(offer.expires) &&
                 elapsed >= 0 && elapsed < offer.expires * 1000;
