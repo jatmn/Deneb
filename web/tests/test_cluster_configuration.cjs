@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { socketAddress } = require('./socket_address.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const apiBinary = process.argv[2];
@@ -397,7 +398,7 @@ exit 1
     store('config/deneb', 'deneb.system.guid=' + fallbackGuid + '\n');
     // The paused-job check also sends a REST Resume, which needs Web setup.
     store('web-auth.conf', 'setup_complete=1\nauth_disabled=1\n');
-    const socketPath = path.join(tmp, 'api.sock');
+    const socketPath = socketAddress(tmp, 'api.sock');
     const api = spawn(apiBinary, [], {
         cwd: tmp,
         env: {...process.env, PATH: path.join(tmp, 'bin') + ':' + process.env.PATH},
