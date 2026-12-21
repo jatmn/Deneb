@@ -630,6 +630,8 @@ Deneb.ui = {
             slider.value = String(data.frame_light_pct);
             this.showLightValue(slider);
         }
+        var result = Deneb.lightResult;
+        if (result) this.readout('light-result', result.value + '% · ' + Deneb.i18n.t(result.key, result.fallback));
         var disabled = !available || !!Deneb.lightPending;
         this.setDisabled(slider, disabled);
         this.setDisabled(document.getElementById('light-set'), disabled);

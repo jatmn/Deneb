@@ -758,9 +758,9 @@ async function checkRecovery(app) {
     const level = {...idle, frame_light_pct: 25};
     const writes = [];
     let settle;
-    app.api.put = (path, body) => new Promise(resolve => {
+    app.api.put = (path, body) => new Promise((resolve, reject) => {
         writes.push([path, body]);
-        settle = resolve;
+        settle = error => error ? reject(error) : resolve({});
     });
     for (const bad of [idle, {...idle, frame_light_pct: 101}, {...idle, frame_light_pct: null}]) {
         ui.updateStatus(bad);
@@ -790,24 +790,43 @@ async function checkRecovery(app) {
     assert.equal(slider.value, '70');
     assert.equal(slider.getAttribute('aria-valuetext'), '70%');
     assert.equal(value.textContent, '70%');
-    const change = app.setLight(false);
-    app.setLight(true);
-    assert.ok(slider.disabled);
-    assert.deepEqual(writes, [['/printer/led/brightness', 70]]);
-    settle({});
-    await change;
-    assert.ok(!slider.disabled);
-    assert.equal(result.textContent, '70% · ' + app.i18n.t('web.light.accepted'));
-    assert.equal(target.textContent, '40%');
-    for (const rejected of [true, false]) {
-        app.api.put = async (path, body) => {
-            writes.push([path, body]);
-            throw Object.assign(new Error(), {rejected});
-        };
-        await app.setLight(true);
-        assert.equal(result.textContent, '0% · ' + app.i18n.t(rejected ? 'web.light.rejected' : 'web.heat.unknown'));
+    // Navigation replaces the entire card, including its live result.
+    const render = ui.setTrustedStaticHtml;
+    ui.setTrustedStaticHtml = (content, html) => {
+        for (const id of Object.keys(fields)) if (id.startsWith('light-')) delete fields[id];
+        for (const [, id] of html.matchAll(/id="(light-[^"]+)"/g)) fields[id] = element();
+        if (fields['light-slider']) Object.assign(fields['light-slider'], {dataset: {}, value: '50'});
+    };
+    for (const [percent, error, key, away] of [
+        [70, null, 'web.light.accepted'],
+        [0, {rejected: true}, 'web.light.rejected'],
+        [0, Error('lost'), 'web.heat.unknown'],
+        [0, Error('lost'), 'web.heat.unknown', true]
+    ]) {
+        const change = app.setLight(percent === 0);
+        const pending = percent + '% · ' + app.i18n.t('web.heat.sending');
+        if (percent === 70) {
+            assert.ok(slider.disabled);
+            assert.equal(result.textContent, pending);
+        }
+        ui.showPage('about');
+        ui.showPage('control');
+        assert.equal(fields['light-result'].textContent, pending);
+        for (const id of ['light-slider', 'light-set', 'light-off']) assert.equal(fields[id].disabled, true);
+        app.setLight(false);
+        app.setLight(true);
+        assert.deepEqual(writes, [['/printer/led/brightness', percent]]);
+        if (away) ui.showPage('about');
+        settle(error);
+        await change;
+        if (away) ui.showPage('control');
+        assert.equal(fields['light-result'].textContent, percent + '% · ' + app.i18n.t(key));
+        assert.equal(fields['light-target'].textContent, '40%');
+        for (const id of ['light-slider', 'light-set', 'light-off']) assert.equal(fields[id].disabled, false);
+        assert.equal(writes.length, 1);
+        writes.length = 0;
     }
-    assert.deepEqual(writes.map(pair => pair[1]), [70, 0, 0]);
+    ui.setTrustedStaticHtml = render;
 
     ui.currentPage = 'jobs';
     ui.updateStatus(running);

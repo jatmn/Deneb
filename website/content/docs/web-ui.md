@@ -219,6 +219,10 @@ clear, idle and ready.
   to pick a level from 0 to 100%, then choose **Set**. Moving the slider
   alone sends nothing. **Off** requests 0% immediately. Neither action
   changes the saved startup brightness.
+  If you switch pages and return to **Control**, the card shows the
+  requested level and whether the request is still sending, accepted,
+  refused or unconfirmed. The controls stay disabled while you wait.
+  Deneb never retries the request automatically.
   **Last target** shows the last brightness sent to the controller.
   A dash means the value is unavailable. If you see **Unconfirmed**,
   check the light on the printer before trying again. Older versions
