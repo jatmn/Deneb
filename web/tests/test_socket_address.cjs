@@ -48,7 +48,8 @@ function run(dir, mode, signal) {
 async function main() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-socket-address-'));
     try {
-        assert.equal(socketAddress(root, 'api.sock'), path.join(root, 'api.sock'));
+        // A short path is returned as is, whatever TMPDIR is. It is not created.
+        assert.equal(socketAddress('/tmp/deneb-short', 'api.sock'), '/tmp/deneb-short/api.sock');
 
         let deep = root;
         while (Buffer.byteLength(path.join(deep, 'preview.sock')) <= 107)
