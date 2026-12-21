@@ -54,7 +54,8 @@ no reply arrives within ten seconds, the notice says **Cancel unconfirmed**.
 Check the printer immediately. **Dismiss** only hides this notice.
 
 When the printer reports an error, **Status** shows the fault code and
-details it received, with guidance for that type of fault. The report
+details it received, with guidance for that type of fault. If the
+translation is unavailable, the guidance appears in English. The report
 disappears if live readings stop. Check the printer before using it again.
 
 The following controls belong to the full interactive development build.
