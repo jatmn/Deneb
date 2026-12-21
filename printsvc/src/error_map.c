@@ -84,15 +84,17 @@ void deneb_error_clear(deneb_error_t *error)
     if (!error)
         return;
 
+    error->policy_refused = 0;
     error->code = DENEB_ERROR_NONE;
     error->key = deneb_error_code_key(error->code);
     error->category = deneb_error_code_category(error->code);
     error->detail[0] = '\0';
+    error->file_refusal_id = 0;
 }
 
 deneb_error_t deneb_error_make(deneb_error_code_t code, const char *detail)
 {
-    deneb_error_t error;
+    deneb_error_t error = {0};
 
     error.code = code;
     error.key = deneb_error_code_key(code);

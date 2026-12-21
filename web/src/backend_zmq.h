@@ -31,10 +31,26 @@ bool backend_zmq_poll(void);
 
 /* Get cached printer state. */
 const printer_state_t *backend_zmq_get_state(void);
+
+/* One live, recognized controller stop. No raw diagnostic data. */
+typedef struct {
+    const char *code, *message;
+    char uuid[37], timestamp[24];
+} backend_cluster_fault_t;
+const backend_cluster_fault_t *backend_zmq_get_cluster_fault(void);
+
 const char *backend_zmq_get_status_label(void);
+/* Cura and Digital Factory see a busy printer during local removal. */
+bool backend_zmq_awaiting_removal(void);
+const char *backend_zmq_get_client_status_label(void);
+bool backend_zmq_get_cleanup_job(deneb_print_job_summary_t *summary);
 void backend_zmq_get_job_summary(deneb_print_job_summary_t *summary);
+/* Observe each accepted status, including transitions within a single poll. */
+void backend_zmq_set_job_observer(void (*observer)(const printer_state_t *));
 void backend_zmq_get_printer_status_response(
     deneb_printer_status_response_t *status);
+/* Append the active file's optional material if the complete field fits. */
+size_t backend_zmq_add_job_material(char *json, size_t cap, size_t len);
 int backend_zmq_has_active_job(void);
 int backend_zmq_print_start_allowed(void);
 int backend_zmq_manual_action_allowed(void);

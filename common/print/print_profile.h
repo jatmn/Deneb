@@ -29,6 +29,7 @@ typedef struct {
     const char *guid;
     const char *type;
     const char *color;
+    int print_temp_c;
 } deneb_print_profile_material_choice_t;
 
 typedef struct {
@@ -39,6 +40,8 @@ typedef struct {
 size_t deneb_print_profile_material_choice_count(void);
 const deneb_print_profile_material_choice_t *
 deneb_print_profile_material_choice(size_t index);
+const deneb_print_profile_material_choice_t *
+deneb_print_profile_builtin_from_guid(const char *guid);
 const char *deneb_print_profile_material_label_from_guid(const char *guid);
 int deneb_print_profile_material_assignment(const char *guid, char *out, size_t out_sz);
 size_t deneb_print_profile_nozzle_choice_count(void);
