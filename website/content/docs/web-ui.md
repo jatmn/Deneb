@@ -247,6 +247,9 @@ clear, idle and ready.
   nozzle target was off when you paused, the printer cannot resume.
   Control disables **Resume** when the printer reports that it has no
   usable saved nozzle target. Use **Cancel Print** to end that job.
+  After the printer accepts Cancel, Control still shows why **Resume**
+  is disabled but stops asking for **Cancel Print**. Follow the Cancel
+  message instead.
 
 In **Settings**, use **Read diagnostics** for a snapshot of nozzle, bed
 and build volume temperatures, Air Manager presence and controller

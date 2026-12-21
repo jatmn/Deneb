@@ -547,25 +547,33 @@ Deneb.ui = {
         this.readout('fault-help', active ? Deneb.i18n.t('web.fault.' + category, this.faultGuidance[category]) : '');
     },
 
-    // Settled Pause or Resume feedback belongs to the print state it was sent
-    // from. Live status for another state, file or run ends it on any page.
-    // A full status frame can omit the run ID, which then proves nothing.
+    // Settled Pause, Resume or accepted Cancel feedback belongs to the print
+    // state it was sent from, even while it waits on a Pause or Resume reply.
+    // Live status for another state, file or run ends it on any page. A full
+    // status frame can omit the run ID, which then proves nothing.
     dropPrintCommand: function(data) {
+        var live = this.hasTelemetry(data);
+        function ended(record) {
+            return !!record && live && (data.status !== record.state || data.filename !== record.filename ||
+                (data.job_run && record.run && data.job_run !== record.run));
+        }
         var command = Deneb.printCommand;
-        if (command && !command.pending && this.hasTelemetry(data) &&
-            (data.status !== command.state || data.filename !== command.filename ||
-            (data.job_run && command.run && data.job_run !== command.run)))
-            Deneb.printCommand = null;
+        if (command && command.pending && ended(command.cancel)) command.cancel = null;
+        if (command && !command.pending && ended(command)) Deneb.printCommand = null;
         return Deneb.printCommand;
     },
 
     updateMotionState: function() {
         var data = this.lastStatus || {};
         var command = this.dropPrintCommand(data);
+        // Only a Pause or Resume of its own hides the guidance; one that Cancel
+        // superseded still carries any accepted Cancel.
+        var cancel = command && (command.pending ? command.cancel : command.action === 'abort');
         var feedback = '';
         if (this.controlsAvailable(data) && data.status === 'paused' && data.resume_needs_stop === true &&
-            !Deneb.cancelling && !(command && command.pending)) {
-            feedback = Deneb.i18n.t('web.control.resume_blocked');
+            !Deneb.cancelling && !(command && command.pending && !command.superseded)) {
+            feedback = Deneb.i18n.t(cancel ?
+                'web.control.resume_blocked_reason' : 'web.control.resume_blocked');
         } else if (command && !command.superseded) {
             if (command.pending) feedback = Deneb.i18n.t('web.heat.sending');
             else feedback = Deneb.i18n.t(command.action === 'pause' ?
