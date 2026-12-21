@@ -248,6 +248,7 @@
   "diagnostics.export_exists": "Datei vorhanden. Zuerst verschieben.",
   "diagnostics.export_failed": "Speichern fehlgeschlagen. USB auf unvollständige Datei prüfen.",
   "level.message": "Alle Nivellierschritte der Reihe nach ausführen, dann beenden.",
+  "level.plate": "Auf der Startseite bestätigen, dass die Bauplatte frei ist.",
   "level.step1": "Nivellierung Schritt 1",
   "level.step2": "Nivellierung Schritt 2",
   "level.step3": "Nivellierung Schritt 3",

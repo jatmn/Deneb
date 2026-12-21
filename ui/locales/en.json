@@ -199,6 +199,7 @@
   "diagnostics.export_exists": "File exists. Move it before retrying.",
   "diagnostics.export_failed": "Save failed. Check USB for a partial file.",
   "level.message": "Run each leveling step in order, then finish.",
+  "level.plate": "Return to Home to confirm the build plate is clear.",
   "level.step1": "Level Step 1",
   "level.step2": "Level Step 2",
   "level.step3": "Level Step 3",

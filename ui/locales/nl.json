@@ -248,6 +248,7 @@
   "diagnostics.export_exists": "Bestand bestaat. Verplaats het eerst.",
   "diagnostics.export_failed": "Opslaan mislukt. Controleer USB op een onvolledig bestand.",
   "level.message": "Voer elke nivelleerstap op volgorde uit en rond daarna af.",
+  "level.plate": "Bevestig op de startpagina dat de bouwplaat leeg is.",
   "level.step1": "Nivelleren stap 1",
   "level.step2": "Nivelleren stap 2",
   "level.step3": "Nivelleren stap 3",
