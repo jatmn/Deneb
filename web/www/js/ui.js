@@ -16,6 +16,7 @@ Deneb.ui = {
 
     showPage: function(name) {
         this.cancelProfile();
+        if (Deneb.network && this.currentPage === 'settings') Deneb.network.show(false);
         var content = document.getElementById('content');
         var navigating = !!this.currentPage;
         var navBtns = document.querySelectorAll('nav a');

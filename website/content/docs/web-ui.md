@@ -176,6 +176,12 @@ including refusals. It does not identify a user.
   nozzle target was off when you paused, the printer cannot resume.
   Use **Cancel Print** to end that job.
 
+In **Settings**, use **Read diagnostics** for a snapshot of nozzle, bed
+and build volume temperatures, Air Manager presence and controller
+message counts. A dash means the reading is unavailable. Check the read
+time and press again for a fresh sample. **Download redacted diagnostics**
+saves a separate sample as JSON.
+
 <div class="deneb-arch-flow" aria-label="Browser Web UI request architecture">
   <div class="deneb-arch-node">
     <span class="deneb-arch-node-step">01 · Client</span>
