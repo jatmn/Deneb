@@ -253,18 +253,27 @@ static int read_preference(const char *name)
     return value[0] - '0';
 }
 
-static bool write_preference(const char *name, bool enabled)
+/* The touchscreen hides the Web pages under the admin lock. A Web save
+ * checks them under that lock too: a hide lands before the check or after
+ * the write, never between them. */
+static int write_preference(const char *name, bool enabled, bool web)
 {
     struct locks locks;
-    if (!acquire(&locks, false)) return false;
-    int dir = preference_dir(name);
-    bool ok = false;
-    if (dir >= 0) {
-        ok = !deneb_record_file_write(dir, name, enabled ? "1\n" : "0\n", 2);
-        if (close(dir)) ok = false;
+    /* Busy: nothing is written. Pages already hidden still refuse. */
+    if (!acquire(&locks, false))
+        return web && deneb_web_pages_enabled() != 1 ? 1 : -1;
+    int result = -1;
+    if (web && deneb_web_pages_enabled() != 1) {
+        result = 1;
+    } else {
+        int dir = preference_dir(name);
+        if (dir >= 0) {
+            result = deneb_record_file_write(dir, name, enabled ? "1\n" : "0\n", 2) ? -1 : 0;
+            if (close(dir)) result = -1;
+        }
     }
     release(&locks);
-    return ok;
+    return result;
 }
 
 int deneb_touch_sound_enabled(void)
@@ -274,7 +283,12 @@ int deneb_touch_sound_enabled(void)
 
 bool deneb_touch_sound_set(bool enabled)
 {
-    return write_preference(TOUCH_SOUND, enabled);
+    return !write_preference(TOUCH_SOUND, enabled, false);
+}
+
+int deneb_web_touch_sound_set(bool enabled)
+{
+    return write_preference(TOUCH_SOUND, enabled, true);
 }
 
 int deneb_startup_sound_enabled(void)
@@ -284,7 +298,7 @@ int deneb_startup_sound_enabled(void)
 
 bool deneb_startup_sound_set(bool enabled)
 {
-    return write_preference(STARTUP_SOUND, enabled);
+    return !write_preference(STARTUP_SOUND, enabled, false);
 }
 
 int deneb_reject_job_warnings(void)
@@ -294,7 +308,12 @@ int deneb_reject_job_warnings(void)
 
 bool deneb_set_reject_job_warnings(bool enabled)
 {
-    return write_preference(REJECT_JOB_WARNINGS, enabled);
+    return !write_preference(REJECT_JOB_WARNINGS, enabled, false);
+}
+
+int deneb_web_set_reject_job_warnings(bool enabled)
+{
+    return write_preference(REJECT_JOB_WARNINGS, enabled, true);
 }
 #endif
 
