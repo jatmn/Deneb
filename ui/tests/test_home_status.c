@@ -165,6 +165,7 @@ int main(void)
     assert(shows(lv_screen_active(), locale_get("setup.card")));
     assert(shows(lv_screen_active(), locale_get("setup.card_ready")));
     assert(!shows(lv_screen_active(), locale_get("storage.use")));
+    assert(!shows(lv_screen_active(), locale_get("admin.format")));
     const screen_ops_t *setup[] = {
         &screen_setup_welcome_example, &screen_setup_card_example,
         &screen_replace_card_example, &screen_setup_network_example,

@@ -1049,6 +1049,33 @@ if(NOT BACKEND_COMM_STUB AND NOT WIN32)
     endif()
 endif()
 
+# The catalog renderer as built above, run for each setup capture from its
+# startup on. Calls into microSD, wizard or marker owners abort. CI runs
+# these in the interactive build, which has the setup examples.
+if(BACKEND_COMM_STUB AND DENEB_IMAGE_ADMIN AND NOT DENEB_STATUS_ONLY
+        AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
+    foreach(property SOURCES COMPILE_DEFINITIONS COMPILE_OPTIONS INCLUDE_DIRECTORIES LINK_LIBRARIES)
+        get_target_property(ui_${property} deneb-ui ${property})
+    endforeach()
+    add_executable(deneb-setup-capture-tests ${ui_SOURCES} tests/setup_capture_guard.c)
+    target_compile_definitions(deneb-setup-capture-tests PRIVATE ${ui_COMPILE_DEFINITIONS})
+    target_compile_options(deneb-setup-capture-tests PRIVATE ${ui_COMPILE_OPTIONS})
+    target_include_directories(deneb-setup-capture-tests PRIVATE ${ui_INCLUDE_DIRECTORIES})
+    target_link_libraries(deneb-setup-capture-tests PRIVATE ${ui_LINK_LIBRARIES})
+    target_link_options(deneb-setup-capture-tests PRIVATE
+        -Wl,--wrap=deneb_sd_prepare -Wl,--wrap=deneb_sd_inspect
+        -Wl,--wrap=deneb_sd_replacement_choices -Wl,--wrap=deneb_sd_offer_replacement
+        -Wl,--wrap=deneb_sd_accept_replacement -Wl,--wrap=deneb_setup_begin
+        -Wl,--wrap=deneb_reset_button_init -Wl,--wrap=deneb_background_action_share)
+    foreach(capture setup-welcome setup-ready setup-card replace-card setup-network setup-unsaved)
+        add_test(NAME deneb-setup-capture-${capture}
+            COMMAND deneb-setup-capture-tests --lang en
+                --screenshot-dir "${CMAKE_CURRENT_BINARY_DIR}/setup-captures"
+                --screenshot-screen ${capture})
+        set_tests_properties(deneb-setup-capture-${capture} PROPERTIES TIMEOUT 20)
+    endforeach()
+endif()
+
 install(TARGETS deneb-ui DESTINATION /usr/bin)
 
 message(STATUS "Deneb UI build configuration:")

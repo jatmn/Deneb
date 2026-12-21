@@ -35,6 +35,9 @@ to check image dimensions, links and gallery counts.
 
 The first-card, replacement and format prompts illustrate an experimental
 build. The examples use a simulated card and never open a storage device.
+In a build configured as above, the `deneb-setup-capture-*` tests run each
+setup capture with doubles that abort if it checks a card, starts the
+wizard or saves the setup marker.
 
 The printer UUID, QR code, access point and pairing code are examples.
 No pairing, network setup or cloud connection is made during capture.
