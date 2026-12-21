@@ -147,6 +147,8 @@
   "web.status.job_warning": "G-code warning",
   "web.status.job_advice": "Job aboard. Check yer slicer before printing again.",
   "web.status.position": "Position",
+  "web.status.material": "Material",
+  "web.status.remaining": "Time left",
   "web.status.no_print": "No print active",
   "web.status.idle": "Idle",
   "web.status.printing": "Printing",

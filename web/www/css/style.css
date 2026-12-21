@@ -131,6 +131,16 @@ h1 { font-size: 22px; letter-spacing: -.04em; line-height: 1.2; }
     border-top: 3px solid var(--accent);
 }
 .progress .card-title { margin: 0; }
+#print-details:not([hidden]) {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px var(--gap);
+    padding-block: 4px;
+}
+#print-details > div:last-child, .progress #abort-print-btn { grid-column: 1 / -1; }
+#print-details dt { color: var(--muted); font-size: 13px; }
+#print-details dd { font-size: 16px; font-weight: 650; color: var(--text); }
 #progress-text {
     grid-area: 1 / 2 / 3;
     text-align: right;

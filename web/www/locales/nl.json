@@ -147,6 +147,8 @@
   "web.status.job_warning": "G-codewaarschuwing",
   "web.status.job_advice": "Taak geaccepteerd. Controleer de slicerinstellingen voordat je dit bestand opnieuw print.",
   "web.status.position": "Positie",
+  "web.status.material": "Materiaal",
+  "web.status.remaining": "Resterend",
   "web.status.no_print": "Geen actieve afdruk",
   "web.status.idle": "Inactief",
   "web.status.printing": "Bezig met afdrukken",

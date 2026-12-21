@@ -147,6 +147,8 @@
   "web.status.job_warning": "G-code 警告",
   "web.status.job_advice": "已接受打印任务。再次打印此文件前，请检查切片设置。",
   "web.status.position": "位置",
+  "web.status.material": "材料",
+  "web.status.remaining": "剩余时间",
   "web.status.no_print": "没有正在进行的打印",
   "web.status.idle": "空闲",
   "web.status.printing": "打印中",
