@@ -10,6 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "api_admin.h"
 #include "backend_zmq.h"
 #include "background_action.h"
 #include "command_format.h"
@@ -17,12 +18,24 @@
 #include "print_job_file.h"
 #include "upload_receipt.h"
 
-/* Advance only the boot clock in the Web sign-in scenario. Leave the
- * event loop's monotonic timeouts and real-time token expiration alone. */
+/* Only the restart handler sees simulated monotonic time. Keep the event
+ * loop's timeouts and real-time token expiration on their normal clocks. */
+static _Thread_local bool in_restart;
+
+void __real_api_admin_restart(const http_request_t *, http_response_t *);
+void __wrap_api_admin_restart(const http_request_t *req, http_response_t *resp)
+{
+    in_restart = true;
+    __real_api_admin_restart(req, resp);
+    in_restart = false;
+}
+
 int __real_clock_gettime(clockid_t, struct timespec *);
 int __wrap_clock_gettime(clockid_t id, struct timespec *now)
 {
     FILE *file = id == CLOCK_BOOTTIME ? fopen("login-clock-ms", "r") : NULL;
+    if (in_restart && id == CLOCK_MONOTONIC)
+        file = fopen("restart-clock-ms", "r");
     if (!file)
         return __real_clock_gettime(id, now);
     long ms;
@@ -140,6 +153,8 @@ int __wrap_backend_zmq_send_command(const char *cmd, const char *args)
             _exit(1);
         if (!unlink("cold-busy")) return DENEB_COMMAND_STALE;
         if (!unlink("cold-lost")) return DENEB_COMMAND_UNCONFIRMED;
+        if (rename("cold-reply-ms", "restart-clock-ms") && errno != ENOENT)
+            _exit(1);
         return 0;
     }
     if (!strcmp(cmd, DENEB_COMMAND_VERB_DISMISS_NOTICE) && !access("interrupted", F_OK)) {

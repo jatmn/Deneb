@@ -5,7 +5,6 @@ const assert = require('node:assert/strict');
 const {spawnSync} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const {setTimeout: delay} = require('node:timers/promises');
 const vm = require('node:vm');
 
 module.exports = async function checkRestart(root, request, web, password, cycle) {
@@ -28,7 +27,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         assert.equal(reply.status, 200, reply.data);
         const offer = JSON.parse(reply.data);
         assert.match(offer.confirm, /^[0-9a-f]{32}$/);
-        assert.equal(offer.expires, 3); // Shortened in this fixture only.
+        assert.equal(offer.expires, 15);
         return offer.confirm;
     };
     const spent = async value => {
@@ -50,9 +49,25 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     const bound = await prepare();
     assert.equal((await send('PUT', bound, await login())).status, 409);
     await spent(bound);
-    const expired = await prepare();
-    await delay(3050);
+    const clock = file('restart-clock-ms');
+    const delayedPrepare = async () => {
+        fs.writeFileSync(clock, '100000');
+        fs.writeFileSync(file('cold-reply-ms'), '100900');
+        const offer = await prepare();
+        assert.equal(fs.readFileSync(clock, 'utf8'), '100900');
+        return offer;
+    };
+    const current = await delayedPrepare();
+    fs.writeFileSync(clock, '115899');
+    assert.equal((await send('PUT', current)).status, 200);
+    assert.equal(fs.readFileSync(log, 'utf8'), 'accepted\n');
+    fs.unlinkSync(log);
+    await cycle(true);
+    token = await login();
+    const expired = await delayedPrepare();
+    fs.writeFileSync(clock, '115900');
     await spent(expired);
+    fs.unlinkSync(clock);
     for (const cause of ['cold-busy', 'cold-lost', 'fail-worker-start']) {
         const offer = await prepare();
         fs.writeFileSync(file(cause), '');
@@ -89,14 +104,22 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         const fields = {'status-dot': {}};
         const calls = [];
         let agree = false;
+        let now = 100000;
+        let decisionMs = 15000;
         const context = vm.createContext({
+            Date: class extends Date { static now() { return now; } },
             document: {addEventListener() {}, getElementById: id => fields[id]},
             window: {location: {hash: '#/settings', protocol: 'https:'}, AbortController, setTimeout, clearTimeout},
             localStorage: {getItem: key => key === 'deneb_token' ? token : null},
-            confirm(text) { assert.match(text, /Restart the printer/); return agree; },
+            confirm(text) {
+                assert.match(text, /Restart the printer/);
+                now += decisionMs;
+                return agree;
+            },
             async fetch(url, {method, headers, body}) {
                 if (url === route) calls.push(method);
                 const reply = await request(true, url, method, body, {...web, ...headers});
+                if (url === route && method === 'POST') now += 900;
                 if (method === 'PUT' && result === 'lost') throw Error('reply lost');
                 return {status: reply.status, ok: reply.status === 200, json: async () => JSON.parse(reply.data)};
             }
@@ -123,6 +146,9 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         await Deneb.restartPrinter();
         assert.deepEqual(calls, ['POST']);
         agree = true;
+        await Deneb.restartPrinter();
+        assert.deepEqual(calls, ['POST', 'POST'], 'do not send at the deadline');
+        decisionMs = 14999;
         if (result === 'uncertain') fs.writeFileSync(file('restart-uncertain'), '');
         await Promise.all([Deneb.restartPrinter(), Deneb.restartPrinter()]);
         assert.match(fields['restart-result'].textContent,
@@ -130,7 +156,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         Deneb.ui.updateStatus(idle);
         assert.equal(button.disabled, true);
         await Deneb.restartPrinter();
-        assert.deepEqual(calls, ['POST', 'POST', 'PUT']);
+        assert.deepEqual(calls, ['POST', 'POST', 'POST', 'PUT']);
         assert.equal(fs.readFileSync(log, 'utf8'), 'accepted\n');
         fs.unlinkSync(log);
         assert.equal((await send('POST', 'prepare')).status, 409);

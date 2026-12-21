@@ -391,7 +391,7 @@ if(NODE_EXECUTABLE)
             ../common/print/admin_settings.c ../common/print/background_action.c
             ../common/print/sd_card.c)
         target_compile_definitions(deneb-api-upload-fixture PRIVATE
-            DENEB_WEB_RESTART DENEB_RESTART_CONFIRM_SECONDS=3
+            DENEB_WEB_RESTART
             DENEB_WEB_USB DENEB_USB_LIST_MS=1000 DENEB_USB_SAVE_MS=1200 DENEB_USB_UPDATES_MS=900
             DENEB_IMAGE_ADMIN DENEB_ADMIN_ROOT="." DENEB_SD_ROOT="."
             DENEB_ACTIVITY_PATH="./deneb-remote.activity")
@@ -400,7 +400,7 @@ if(NODE_EXECUTABLE)
         target_link_options(deneb-api-upload-fixture PRIVATE
             -Wl,--wrap=pthread_create -Wl,--wrap=upload_finish -Wl,--wrap=getrandom -Wl,--wrap=clock_gettime
             -Wl,--wrap=deneb_print_job_file_metadata_load
-            -Wl,--wrap=deneb_reset_restart
+            -Wl,--wrap=api_admin_restart -Wl,--wrap=deneb_reset_restart
             -Wl,--wrap=backend_zmq_send_command
             -Wl,--wrap=backend_zmq_get_state
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event
