@@ -87,6 +87,25 @@ async function checkMotion(page, strings) {
     assert.equal(await preset(1, false).count(), 1);
 }
 
+async function checkConnectionFocus(page, settings) {
+    // Apply the snapshots together so real status events cannot interleave.
+    const transitions = () => page.evaluate(() => {
+        const { Deneb, document } = globalThis;
+        const live = Deneb.ui.lastStatus;
+        const offline = { connected: false, status: 'offline' };
+        const outage = { serviceUnavailable: true };
+        return [offline, outage, outage, offline, live, live].map(status => {
+            Deneb.liveStatus(status);
+            return document.activeElement.id || document.activeElement.dataset.page;
+        });
+    });
+    await page.locator('#skip-nav').press('Enter');
+    assert.deepEqual(await transitions(),
+        ['content', 'connection-link', 'connection-link', 'connection-link', 'content', 'content']);
+    await settings.focus();
+    assert.deepEqual(await transitions(), Array(6).fill('settings'));
+}
+
 async function checkPage(page, origin, wide) {
     const errors = [];
     page.setDefaultTimeout(5000);
@@ -145,6 +164,8 @@ async function checkPage(page, origin, wide) {
         ]);
         assert.deepEqual(errors, []);
     }
+    await checkConnectionFocus(page, settings);
+    assert.deepEqual(errors, []);
 }
 
 module.exports = async function checkBrowsers(tlsPort) {

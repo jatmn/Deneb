@@ -45,6 +45,8 @@ status permits them. You can still request Cancel or Cooldown in
 **Control**. Check the touchscreen to confirm what the printer is doing.
 If the Web service itself fails to return status within 2.5 seconds, the
 dashboard hides Status, Jobs and Control and shows connection help.
+If keyboard focus was on the hidden page, it moves to the help link.
+If you stay on the link, focus returns to the page when the link disappears.
 
 After you confirm **Cancel Print** on **Status** or **Control**, a notice
 stays visible even if those pages become unavailable. An accepted request

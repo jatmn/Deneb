@@ -164,10 +164,17 @@ Deneb.ui = {
         var status = live ? data.status : 'offline';
         var help = document.getElementById('connection-help');
         if (help) {
-            help.hidden = live;
+            var content = document.getElementById('content');
             // A reachable API still serves history, Stop and cooldown.
-            document.getElementById('content').hidden = !!data.serviceUnavailable &&
+            var hideContent = !!data.serviceUnavailable &&
                 (this.currentPage === 'control' || this.currentPage === 'jobs' || this.currentPage === 'status');
+            // Hiding a focused element can reset activeElement to the body.
+            var focused = document.activeElement;
+            var moveFocus = focused && ((hideContent && !content.hidden && content.contains(focused)) ||
+                (live && !help.hidden && focused.id === 'connection-link'));
+            help.hidden = live;
+            content.hidden = hideContent;
+            if (moveFocus) this.focusPage();
         }
         var plate = document.getElementById('plate-waiting');
         if (this.currentPage === 'status') this.updateProfileButton(data || {});
