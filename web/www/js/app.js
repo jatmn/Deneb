@@ -176,7 +176,8 @@ Deneb.loadSettings = function(savedSoundCard) {
         if (!ssh || !data.image_admin || window.location.protocol !== 'https:') return;
         if (Deneb.network) Deneb.network.show(true);
         if (release) release.hidden = data.release_check !== true;
-        if (firmware && data.image_admin === true && data.usb_updates === true) {
+        if (firmware && data.image_admin === true && (data.usb_updates === true || data.usb_versions === true)) {
+            firmware.versions = data.usb_versions === true;
             firmware.hidden = false;
             var build = document.getElementById('firmware-build');
             build.textContent = '';
@@ -241,7 +242,7 @@ Deneb.scanFirmware = function() {
     if (!current() || card.scan || window.location.protocol !== 'https:') return;
     function line(key, count) {
         var row = document.createElement('p');
-        if (key === 'web.firmware.stock') row.className = 'error';
+        if (key === 'web.firmware.stock' || key === 'web.firmware.older') row.className = 'error';
         if (count) row.textContent = count + ' × ';
         var label = document.createElement('span');
         label.setAttribute('data-i18n', key);
@@ -255,19 +256,27 @@ Deneb.scanFirmware = function() {
     var controller = new window.AbortController();
     card.scan = controller;
     var timer = window.setTimeout(function() { controller.abort(); }, 28000);
-    return Deneb.api.post('/deneb/admin/usb', 'updates', controller.signal).then(function(report) {
+    var versions = card.versions;
+    return Deneb.api.post('/deneb/admin/usb', versions ? 'versions' : 'updates', controller.signal).then(function(report) {
         if (!current()) return;
         var keys = ['stock', 'signed', 'bad_signature', 'wrong_board', 'raw', 'legacy'];
-        if (!report || Object.keys(report).length !== keys.length) throw Error();
-        var total = 0;
-        keys.forEach(function(key) {
-            if (!Number.isInteger(report[key]) || report[key] < 0) throw Error();
-            total += report[key];
-        });
+        var groups = versions ? ['older', 'same', 'newer', 'unordered'] : [];
+        if (!report || Object.keys(report).length !== keys.length + groups.length) throw Error();
+        function sum(count, key) {
+            if (!Number.isInteger(report[key]) || report[key] < 0 || report[key] > 128) throw Error();
+            return count + report[key];
+        }
+        var total = keys.reduce(sum, 0);
+        if (versions && groups.reduce(sum, 0) !== report.signed) throw Error();
         if (total > 128 || controller.signal.aborted) throw Error();
         result.textContent = '';
         keys.forEach(function(key) {
-            if (report[key]) line('web.firmware.' + key, report[key]);
+            if (!report[key]) return;
+            if (versions && key === 'signed') {
+                groups.forEach(function(group) {
+                    if (report[group]) line('web.firmware.' + group, report[group]);
+                });
+            } else line('web.firmware.' + key, report[key]);
         });
         line(total ? 'web.firmware.review' : 'web.firmware.empty');
     }).catch(function(error) {
