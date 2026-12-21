@@ -89,7 +89,8 @@ int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,
 /**
  * Send a command to the native print service.
  * Example: backend_send_command("PAUSE", "{}")
- * Returns 0 on success, -1 on send failure.
+ * Returns 0 on acceptance, DENEB_COMMAND_UNCONFIRMED if no usable reply
+ * arrived after sending, and another negative result on failure.
  */
 int backend_send_command(const char *cmd, const char *args_json);
 

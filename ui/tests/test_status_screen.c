@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include "../src/screens/screen_status.c"
+#include "command_format.h"
 #ifndef DENEB_STATUS_ONLY
 #include "../src/screens/screen_error.c"
 #define WAIT_KEY "status.wait"
@@ -9,16 +10,27 @@
 #endif
 
 #include <assert.h>
+#include <stdarg.h>
 #include <string.h>
+#include <syslog.h>
 
 static printer_state_t observed;
 static bool translated;
 static unsigned pauses;
 static unsigned resumes;
 static unsigned stops;
+static int reply;
+static bool stopping;
+static bool lose_link;
 static unsigned flushes;
 
+#ifdef DENEB_IMAGE_ADMIN
+static unsigned history_opens;
+void open_lan_history(lv_event_t *e) { (void)e; history_opens++; }
+#endif
+
 const printer_state_t *backend_get_state(void) { return &observed; }
+void backend_poll(void) { if (lose_link) observed.connected = false; }
 int backend_has_active_print_context(void)
 {
     return observed.is_printing || observed.is_paused;
@@ -28,15 +40,15 @@ deneb_print_context_flags_t backend_get_print_display_context(char *out, size_t 
     snprintf(out, size, "%s", observed.filename);
     return (deneb_print_context_flags_t){
         .has_active_context = backend_has_active_print_context(),
-        .has_stoppable_context = observed.is_printing,
+        .has_stoppable_context = backend_has_active_print_context(),
     };
 }
-int backend_has_stoppable_print_context(void) { return observed.is_printing; }
-int backend_has_abort_print_context(void) { return stops != 0; }
-int backend_is_stop_print_inflight(void) { return stops != 0; }
-int backend_pause_print(void) { pauses++; return 0; }
-int backend_resume_print(void) { resumes++; return 0; }
-int backend_stop_print(void) { stops++; return BACKEND_STOP_QUEUE_UNCLEARED; }
+int backend_has_stoppable_print_context(void) { return backend_has_active_print_context(); }
+int backend_has_abort_print_context(void) { return stopping || deneb_print_req_is_abort(observed.current_req); }
+int backend_is_stop_print_inflight(void) { return stopping; }
+int backend_pause_print(void) { pauses++; return reply; }
+int backend_resume_print(void) { resumes++; return reply; }
+int backend_stop_print(void) { stops++; stopping = reply >= 0; return reply; }
 
 const char *locale_get(const char *key)
 {
@@ -49,11 +61,37 @@ const char *locale_get(const char *key)
     return key;
 }
 
+static unsigned flush_delay, slow_pages, slow_renders;
+
+static lv_obj_t *slow_create(void)
+{
+    lv_tick_inc(250);
+    return lv_obj_create(lv_screen_active());
+}
+
+void syslog(int level, const char *format, ...)
+{
+    assert(level == LOG_WARNING);
+    va_list args;
+    char line[80];
+    va_start(args, format);
+    vsnprintf(line, sizeof(line), format, args);
+    va_end(args);
+    if (!strcmp(line, "slow render 250 ms"))
+        slow_renders++;
+    else {
+        assert(!strcmp(line, "slow page 250 ms"));
+        slow_pages++;
+    }
+}
+
 static void flush_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
     (void)area;
     (void)pixels;
     flushes++;
+    lv_tick_inc(flush_delay);
+    flush_delay = 0;
     lv_display_flush_ready(display);
 }
 
@@ -179,6 +217,63 @@ static void assert_steady(lv_display_t *display)
     assert(flushes == 0);
 }
 
+#ifndef DENEB_STATUS_ONLY
+/* Keep the report open across changes. Connect-v1 controller messages
+ * and printsvc errors can share a category without sharing a remedy. */
+static void check_fault_updates(lv_display_t *display)
+{
+    static const struct {
+        const char *key, *category, *detail, *heading, *advice;
+    } reports[] = {
+        {"thermal_fault", "thermal", "Error:EXTRUDER_MAXTEMP_ERROR:0", "ER201  thermal_fault", "error.nozzle"},
+        {"thermal_fault", "thermal", "Error: EXTRUDER_MINTEMP_ERROR:0: stopped", "ER201  thermal_fault", "error.nozzle"},
+        {"thermal_fault", "thermal", "Error:HEATER_ERROR:0", "ER202  thermal_fault", "error.heater"},
+        {"thermal_fault", "thermal", "Error:BED_MAXTEMP_ERROR", "ER203  thermal_fault", "error.bed"},
+        {"endstop_fault", "motion", "Error:Z_ENDSTOP_ERROR: stuck", "ER204  endstop_fault", "error.z"},
+        {"endstop_fault", "motion", "Error:XY_ENDSTOP_ERROR: broken", "ER205  endstop_fault", "error.xy"},
+        {"marlin_fault", "firmware", "Error:POSITION_ERROR", "ER206  marlin_fault", "error.position"},
+        {"serial_fault", "serial", "Error:SERIAL_INPUT_TIMEOUT", "ER207  serial_fault", "error.serial"},
+        {"marlin_fault", "firmware", "Error:I2C_COMM_ERROR", "ER208  marlin_fault", "error.electronics"},
+        {"marlin_fault", "firmware", "Error:PCB INIT: POWERFAIL", "ER209  marlin_fault", "error.electronics"},
+        {"marlin_fault", "firmware", "Error:24V power check failed", "ER210  marlin_fault", "error.power"},
+        {"marlin_fault", "firmware", "Error:I2C_BED_COMM_ERROR", "ER211  marlin_fault", "error.sensor_link"},
+        {"thermal_fault", "thermal", "Error:EXTRUDER_MAXTEMP_ERROR:1", "thermal_fault", "error.thermal"},
+        {"thermal_fault", "thermal", "Error:BED_MAXTEMP_ERROR_EXTRA", "thermal_fault", "error.thermal"},
+        {"controller_unverified", "firmware", "No matching controller firmware receipt", "controller_unverified", "error.unverified"},
+        {"command_fault", "command", "Error:BED_MAXTEMP_ERROR", "command_fault", "error.command"},
+        {"storage_fault", "storage", "failed to open job file", "storage_fault", "error.storage"},
+        {"marlin_fault", "firmware", "Error:unknown stop", "marlin_fault", "error.firmware"},
+        {"", "", "", "status.error", "error.other"},
+    };
+    for (size_t i = 0; i < sizeof(reports) / sizeof(reports[0]); ++i) {
+        strcpy(observed.error_key, reports[i].key);
+        strcpy(observed.error_category, reports[i].category);
+        strcpy(observed.error_detail, reports[i].detail);
+        tick(display);
+        assert_label(er_code_label, reports[i].heading);
+        assert(!lv_obj_get_scroll_y(lv_obj_get_parent(er_desc_label)));
+        assert_label(er_desc_label, reports[i].detail);
+        assert_label(er_action_label, reports[i].advice);
+    }
+    observed.connected = false;
+    tick(display);
+    assert_label(er_code_label, "status.lost");
+    assert_label(er_desc_label, "");
+    assert_label(er_action_label, "error.lost");
+    observed.connected = true;
+    observed.has_error = false;
+    tick(display);
+    assert_label(er_code_label, "error.cleared");
+    assert_label(er_action_label, "error.recheck");
+    observed.has_error = true;
+    strcpy(observed.error_key, "endstop_fault");
+    strcpy(observed.error_category, "motion");
+    tick(display);
+    assert_label(er_action_label, "error.motion");
+    assert_steady(display);
+}
+#endif
+
 int main(void)
 {
     static uint16_t draw_buffer[320 * 40];
@@ -193,6 +288,16 @@ int main(void)
     lv_display_set_flush_cb(display, flush_frame);
     screen_mgr_init();
     screen_mgr_push(&screen_status);
+#ifdef DENEB_IMAGE_ADMIN
+    deneb_remote_attempt("/api/v1/print_job", "PUT", true);
+    tick(display);
+    assert(!lv_obj_is_hidden(remote_badge) && lv_obj_is_clickable(remote_badge));
+    lv_obj_send_event(remote_badge, LV_EVENT_CLICKED, NULL);
+    assert(history_opens == 1 && !pauses && !resumes && !stops);
+    assert(!unlink(DENEB_ACTIVITY_PATH));
+    tick(display);
+    assert(lv_obj_is_hidden(remote_badge));
+#endif
     assert_label(state_label, WAIT_KEY);
     assert_label(file_label, "status.no_file");
     assert_label(progress_label, "0%");
@@ -339,6 +444,13 @@ int main(void)
     lv_obj_t *card = lv_obj_get_child(error_screen, 0);
     lv_obj_t *dismiss = lv_obj_get_child(card, -1);
     assert(lv_obj_get_y(dismiss) + lv_obj_get_height(dismiss) <= lv_obj_get_content_height(card));
+    lv_obj_t *body = lv_obj_get_parent(er_desc_label);
+    assert(lv_obj_get_y(er_action_label) < lv_obj_get_y(er_desc_label));
+    lv_obj_scroll_to_y(body, 8, LV_ANIM_OFF);
+    int scrolled = lv_obj_get_scroll_y(body);
+    tick(display);
+    assert(scrolled > 0 && lv_obj_get_scroll_y(body) == scrolled);
+    check_fault_updates(display);
     lv_obj_send_event(dismiss, LV_EVENT_CLICKED, NULL);
     assert(screen_mgr_depth() == 1 && observed.has_error);
     assert(!pauses && !resumes && !stops);
@@ -382,28 +494,95 @@ int main(void)
     assert_steady(display);
 
 #ifndef DENEB_STATUS_ONLY
+    /* A lost Pause reply and unchanged status must not both enable Pause
+     * again and erase the warning. Stop stays independent. */
+    reply = DENEB_COMMAND_UNCONFIRMED;
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    tick(display);
+    assert_label(state_label, "status.printing");
+    assert_label(file_label, "print.pause - print.unconfirmed");
+    assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
     assert(pauses == 1);
+    lose_link = true;
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    lose_link = false;
+    tick(display);
+    assert_label(state_label, "status.lost");
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    assert(!stops);
+    observed.connected = true;
+    observed.last_update_ms++;
+    tick(display);
+    assert_label(file_label, "print.pause - print.unconfirmed");
+    assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    reply = -1;
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    tick(display);
+    assert_label(file_label, "print.pause - print.failed");
+    strcpy(observed.uuid, "replacement");
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    assert(!stops);
+    tick(display);
+    assert(strstr(lv_label_get_text(file_label), "..."));
+
+    reply = 0;
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    observed.last_update_ms++;
+    tick(display);
     assert_label(state_label, "print.pausing");
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    assert(pauses == 3 && !lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+    observed.last_update_ms += DENEB_STATUS_STALE_MS;
+    tick(display);
+    assert_label(file_label, "print.pause - print.unconfirmed");
+    assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    strcpy(observed.current_req, "Pausing");
+    tick(display);
+    assert_label(state_label, "status.pausing");
+    assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    strcpy(observed.current_req, "Paused");
     observed.is_printing = false;
     observed.is_paused = true;
     tick(display);
     assert_label(state_label, "status.paused");
     assert_label(pause_resume_label, "print.resume");
+    reply = -1;
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
-    assert(resumes == 1);
+    observed.last_update_ms++;
+    tick(display);
+    assert_label(file_label, "print.resume - print.failed");
+    assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+    reply = 0;
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    tick(display);
+    assert(resumes == 2);
     assert_label(state_label, "print.resuming");
+    strcpy(observed.current_req, "Prepare");
     observed.is_printing = true;
     observed.is_paused = false;
+    /* A tap on the old Resume button must not become Pause. */
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    assert(pauses == 3 && resumes == 2);
     tick(display);
+    reply = DENEB_COMMAND_UNCONFIRMED;
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
-    assert(stops == 1 && lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+    tick(display);
+    assert_label(file_label, "print.stop - print.unconfirmed");
+    assert_label(state_label, "status.printing");
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    assert(stops == 1);
+    observed.last_update_ms++;
+    tick(display);
+    assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+    reply = BACKEND_STOP_QUEUE_UNCLEARED;
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    assert(stops == 2 && lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     assert_label(state_label, "print.stopping");
     assert_label(file_label, "print.queue_uncleared");
-#else
-    /* Simulate a backend abort without sending a UI command. */
-    stops = 1;
 #endif
+    strcpy(observed.current_req, "Abort");
     tick(display);
     assert_label(state_label, "status.cooling");
 #ifndef DENEB_STATUS_ONLY
@@ -417,7 +596,20 @@ int main(void)
     assert_label(state_label, "error.details");
 #endif
 
+#ifndef DENEB_STATUS_ONLY
+    /* Queue cleanup failed independently of aborting the print. Keep the
+     * warning through idle, then retire it for the next job. */
+    observed = (printer_state_t){.connected = true};
+    stopping = false;
+    tick(display);
+    assert_label(file_label, "print.queue_uncleared");
+    observed.is_printing = true;
+    strcpy(observed.filename, "new.gcode");
+    tick(display);
+    assert_label(file_label, "new.gcode");
+#endif
     observed = (printer_state_t){0};
+    stopping = false;
     stops = 0;
     translated = true;
     screen_mgr_rebuild_stack();
@@ -430,6 +622,25 @@ int main(void)
     assert_label(state_label, "Gereed");
     assert_label(file_label, "Geen bestand");
     assert_steady(display);
+
+    /* A delayed synchronous flush is part of both the transition and
+     * the refresh. Timer-driven redraws have no page transition. */
+    assert(!slow_pages && !slow_renders);
+    lv_tick_inc(UINT32_MAX - 100 - lv_tick_get());
+    for (int i = 0; i < 2; ++i) {
+        flush_delay = 250;
+        screen_mgr_rebuild_stack();
+        assert(slow_pages == 1 && slow_renders == 1);
+    }
+    lv_tick_inc(60000);
+    flush_delay = 250;
+    lv_obj_invalidate(lv_screen_active());
+    lv_timer_handler();
+    assert(slow_pages == 1 && slow_renders == 2);
+    const screen_ops_t page = {.name = "private title", .create = slow_create};
+    screen_mgr_push(&page);
+    assert(slow_pages == 2 && slow_renders == 2);
+    screen_mgr_pop();
 
     screen_status.destroy();
     lv_display_delete(display);
