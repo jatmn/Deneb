@@ -424,12 +424,22 @@ Deneb.network = {
                 var duration = seconds ? Math.floor(seconds / 3600) + ':' +
                     String(Math.floor(seconds / 60) % 60).padStart(2, '0') + ':' +
                     String(seconds % 60).padStart(2, '0') : '—';
-                details.textContent = [
+                var lines = [
                     Deneb.i18n.t('web.status.nozzle') + ' · ' + (data.nozzle_mm ? data.nozzle_mm + ' mm' : '—'),
                     Deneb.i18n.t('web.profile.material') + ' · ' + (data.material || '—'),
-                    t('estimate') + ' · ' + duration,
-                    t('bounds_' + data.bounds)
-                ].join('\n');
+                    t('estimate') + ' · ' + duration
+                ];
+                // Older firmware returns the bounds verdict alone.
+                var size = [data.size_x_um, data.size_y_um, data.size_z_um];
+                if (size.some(function(n) { return n !== undefined; })) {
+                    var limit = [223000, 220000, 205000];
+                    if (data.bounds !== 'inside' || size.some(function(n, i) {
+                        return !Number.isInteger(n) || n < 0 || n > limit[i];
+                    })) throw Error();
+                    lines.push(t('size') + ' · ' + size.map(function(n) { return n / 1000; }).join(' × ') + ' mm');
+                }
+                lines.push(t('bounds_' + data.bounds));
+                details.textContent = lines.join('\n');
             }).catch(function() {
                 if (current()) details.textContent = t('inspect_failed');
             }).finally(function() {
