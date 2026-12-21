@@ -20,7 +20,7 @@ git -C "$repo" commit -qm base
 
 run_selector() {
     local event_name="$1"
-    local before_sha="${2:-}"
+    local base_ref="${2:-}"
     local output="${TMP_DIR}/output"
     local summary="${TMP_DIR}/summary"
     : > "$output"
@@ -28,12 +28,12 @@ run_selector() {
     (
         cd "$repo"
         EVENT_NAME="$event_name" \
-        BEFORE_SHA="$before_sha" \
+        BASE_REF="$base_ref" \
         GITHUB_OUTPUT="$output" \
         GITHUB_STEP_SUMMARY="$summary" \
         RUNNER_TEMP="$TMP_DIR" \
         bash "$SELECTOR"
-    )
+    ) || return $?
     cat "$output"
 }
 
@@ -45,6 +45,18 @@ assert_lanes() {
     grep -qx "native=${expected_native}" <<< "$actual"
     grep -qx "shell=${expected_shell}" <<< "$actual"
     grep -qx "bootstrap=${expected_bootstrap}" <<< "$actual"
+}
+
+assert_native_scope() {
+    local expected_matrix="$1"
+    local expected_web="$2"
+    local expected_dfsvc="$3"
+    local expected_selftests="$4"
+    local actual="$5"
+    grep -Fxq "native_builds_matrix=${expected_matrix}" <<< "$actual"
+    grep -Fxq "native_web=${expected_web}" <<< "$actual"
+    grep -Fxq "native_dfsvc=${expected_dfsvc}" <<< "$actual"
+    grep -Fxq "native_selftests=${expected_selftests}" <<< "$actual"
 }
 
 printf 'documentation\n' > "$repo/docs/guide.md"
@@ -288,8 +300,120 @@ git -C "$repo" add .
 git -C "$repo" commit -qm image-workflow
 assert_lanes false true false "$(run_selector pull_request)"
 
+# CodeQL workflow and selector run shell checks without triggering native builds.
+printf 'name: CodeQL\n' > "$repo/.github/workflows/codeql.yml"
+git -C "$repo" add .
+git -C "$repo" commit -qm codeql-workflow
+assert_lanes false true false "$(run_selector pull_request)"
+
+printf '#!/usr/bin/env bash\n' > "$repo/tools/select-codeql-languages.sh"
+git -C "$repo" add .
+git -C "$repo" commit -qm codeql-selector
+assert_lanes false true false "$(run_selector pull_request)"
+
+# Per-component native dependency closures.
+mkdir -p "$repo/printsvc/tests" "$repo/printsvc/src" "$repo/ui/src" "$repo/web/src" "$repo/web/www/js" \
+    "$repo/dfsvc/src" "$repo/image/packages/deneb-web/files"
+
+printf '/* printsvc test */\n' > "$repo/printsvc/tests/test_only.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm printsvc-test-only
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["printsvc"]' false false false "$out"
+
+printf '/* printsvc src */\n' > "$repo/printsvc/src/print_control.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm printsvc-src
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["printsvc","web-dfsvc"]' true false false "$out"
+
+printf '/* ui screen */\n' > "$repo/ui/src/screen_home.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm ui-screen-only
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["ui"]' false false false "$out"
+
+printf '/* shared backend rpc */\n' > "$repo/ui/src/backend_comm.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm ui-backend-comm
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["ui","web-dfsvc"]' true false false "$out"
+
+printf '/* web api */\n' > "$repo/web/src/main.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm web-src-only
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["web-dfsvc"]' true false false "$out"
+
+printf '/* web js */\n' > "$repo/web/www/js/app.js"
+git -C "$repo" add .
+git -C "$repo" commit -qm web-www-only
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["web-dfsvc"]' true false false "$out"
+
+printf '/* image web conf */\n' > "$repo/image/packages/deneb-web/files/preview.conf"
+git -C "$repo" add .
+git -C "$repo" commit -qm image-web-conf
+out=$(run_selector pull_request)
+assert_lanes true true false "$out"
+assert_native_scope '["web-dfsvc"]' true false false "$out"
+
+printf '/* dfsvc */\n' > "$repo/dfsvc/src/main.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm dfsvc-only
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["web-dfsvc"]' false true false "$out"
+
+printf '/* common print */\n' > "$repo/common/print/status.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm common-print
+out=$(run_selector pull_request)
+assert_lanes true false false "$out"
+assert_native_scope '["printsvc","ui","web-dfsvc"]' true true false "$out"
+
+printf '/* lodepng */\n' >> "$repo/common/lodepng/lodepng.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm common-lodepng
+out=$(run_selector pull_request)
+assert_lanes true false true "$out"
+assert_native_scope '["printsvc","ui","web-dfsvc"]' true true true "$out"
+
+printf '#!/bin/sh\necho selftest\n' > "$repo/tools/deneb-compile-all-selftest.sh"
+git -C "$repo" add .
+git -C "$repo" commit -qm selftest-only-tool
+out=$(run_selector pull_request)
+assert_lanes true true false "$out"
+assert_native_scope '[]' false false true "$out"
+
+# Optional workflow_dispatch base_ref diff selection vs default full validation.
+git -C "$repo" branch dispatch-base HEAD
+printf '/* web dispatch change */\n' >> "$repo/web/src/main.c"
+git -C "$repo" add .
+git -C "$repo" commit -qm web-dispatch-change
+out=$(run_selector workflow_dispatch dispatch-base)
+assert_lanes true false false "$out"
+assert_native_scope '["web-dfsvc"]' true false false "$out"
+out=$(run_selector workflow_dispatch)
+assert_lanes true true true "$out"
+assert_native_scope '["printsvc","ui","web-dfsvc"]' true true true "$out"
+if run_selector workflow_dispatch '--bad-ref' >/dev/null 2>&1; then
+    printf 'Accepted invalid BASE_REF starting with dash\n' >&2
+    exit 1
+fi
+if run_selector workflow_dispatch 'bad ref' >/dev/null 2>&1; then
+    printf 'Accepted invalid BASE_REF with whitespace\n' >&2
+    exit 1
+fi
+
 # Exercise the shell blocks from the workflow so the tests track the real gates.
-extract_step() {
+extract_step_from() {
     awk -v job_name="$1" -v step_name="$2" '
         $0 == "  " job_name ":" { job = 1; next }
         /^  [^ ]/ { job = 0 }
@@ -297,9 +421,108 @@ extract_step() {
         body && NF { exit }
         /^      - / { step = job && $0 == "      - name: " step_name; next }
         step && /^        run: \|$/ { body = 1; next }
-    ' "$SCRIPT_DIR/../.github/workflows/ci.yml" > "$3"
-    test -s "$3"
+    ' "$3" > "$4"
+    test -s "$4"
 }
+
+extract_step() {
+    extract_step_from "$1" "$2" "$SCRIPT_DIR/../.github/workflows/ci.yml" "$3"
+}
+
+# Scoped workflow_dispatch must pass string '0' (truthy in Actions expressions),
+# never numeric 0 (which is falsy and falls back to depth 2).
+grep -Fq "fetch-depth: \${{ github.event_name == 'workflow_dispatch' && inputs.base_ref != '' && '0' || 2 }}" \
+    "$SCRIPT_DIR/../.github/workflows/ci.yml"
+printf 'Scoped dispatch checkout depth expression: PASS\n'
+
+# Verify policy-validation scope covers tool inputs to printsvc source audits
+# and ignores base-only commits on the target branch during PR checks.
+policy_scope="$TMP_DIR/policy-scope.sh"
+extract_step policy-validation 'Detect policy-validation scope' "$policy_scope"
+policy_repo="$TMP_DIR/policy-repo"
+git init -q "$policy_repo"
+git -C "$policy_repo" config user.email ci-selftest@example.invalid
+git -C "$policy_repo" config user.name "Policy scope self-test"
+mkdir -p "$policy_repo/docs" "$policy_repo/tools" "$policy_repo/website/content"
+printf 'base\n' > "$policy_repo/docs/guide.md"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm base
+default_branch=$(git -C "$policy_repo" branch --show-current)
+git -C "$policy_repo" checkout -qb pr-branch
+printf 'pr docs\n' >> "$policy_repo/docs/guide.md"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm pr-docs
+git -C "$policy_repo" checkout -q "$default_branch"
+printf 'base-only site\n' > "$policy_repo/website/content/base.md"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm base-site
+# Simulate GitHub's PR merge commit (HEAD^1 = base, HEAD^2 = PR head).
+git -C "$policy_repo" merge --no-ff --no-edit -q pr-branch
+policy_out="$TMP_DIR/policy-out"
+: > "$policy_out"
+(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$policy_out" bash "$policy_scope" >/dev/null)
+grep -Fxq 'needs_site_build=false' "$policy_out"
+grep -Fxq 'needs_printsvc_audits=false' "$policy_out"
+printf '#!/bin/sh\n' > "$policy_repo/tools/build-update-release.sh"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm tool-wrapper
+: > "$policy_out"
+(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$policy_out" bash "$policy_scope" >/dev/null)
+grep -Fxq 'needs_printsvc_audits=true' "$policy_out"
+printf 'Policy scope tool audit and base-only delta checks: PASS\n'
+
+# Verify image audit selftest scope covers direct non-image fixture inputs.
+image_scope="$TMP_DIR/image-scope.sh"
+extract_step_from build 'Detect image audit selftest scope' \
+    "$SCRIPT_DIR/../.github/workflows/image.yml" "$image_scope"
+image_out="$TMP_DIR/image-out"
+mkdir -p "$policy_repo/printsvc/src" "$policy_repo/ui/src"
+printf '/* verifier */\n' > "$policy_repo/printsvc/src/motion_firmware_verify.c"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm verifier-only
+: > "$image_out"
+(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$image_out" bash "$image_scope" >/dev/null)
+grep -Fxq 'run=true' "$image_out"
+printf '#!/bin/sh\n' > "$policy_repo/tools/sample-image-services.sh"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm sample-services-only
+: > "$image_out"
+(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$image_out" bash "$image_scope" >/dev/null)
+grep -Fxq 'run=true' "$image_out"
+printf '#!/bin/sh\n' > "$policy_repo/tools/check-stock-recovery.sh"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm stock-recovery-only
+: > "$image_out"
+(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$image_out" bash "$image_scope" >/dev/null)
+grep -Fxq 'run=true' "$image_out"
+printf '/* ui screen */\n' > "$policy_repo/ui/src/screen_home.c"
+git -C "$policy_repo" add .
+git -C "$policy_repo" commit -qm ui-screen-only
+: > "$image_out"
+(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$image_out" bash "$image_scope" >/dev/null)
+grep -Fxq 'run=false' "$image_out"
+printf 'Image audit selftest scope checks: PASS\n'
+
+# Verify image.yml does not subscribe to edited (so title/body edits cannot
+# shadow Deneb image / build), while image-retarget.yml keeps the same PR
+# path filters and guards on changes.base != null.
+extract_pr_paths() {
+    awk '
+        /^  [a-z_]+:/ { selected = ($1 == "pull_request:"); paths = 0 }
+        selected && /^    paths:/ { paths = 1; next }
+        paths && /^      - "/ { split($0, field, "\""); print field[2] }
+    ' "$1"
+}
+if grep -Eq '^    types: \[.*edited.*\]' "$SCRIPT_DIR/../.github/workflows/image.yml"; then
+    printf 'image.yml must not subscribe to edited events\n' >&2
+    exit 1
+fi
+grep -Fq 'if: github.event.changes.base != null' "$SCRIPT_DIR/../.github/workflows/image-retarget.yml"
+grep -Fq 'uses: ./.github/workflows/image.yml' "$SCRIPT_DIR/../.github/workflows/image-retarget.yml"
+diff -u \
+    <(extract_pr_paths "$SCRIPT_DIR/../.github/workflows/image.yml") \
+    <(extract_pr_paths "$SCRIPT_DIR/../.github/workflows/image-retarget.yml")
+printf 'Image retarget workflow separation and path sync: PASS\n'
 
 component_gate="$TMP_DIR/native-component.sh"
 extract_step native-builds 'Validate native component' "$component_gate"
@@ -318,17 +541,35 @@ printf 'Native build component validation: PASS\n'
 gate="$TMP_DIR/native-result.sh"
 extract_step native-validation 'Enforce native results' "$gate"
 results=(success failure cancelled skipped '')
-for fixtures in "${results[@]}"; do
-    for builds in "${results[@]}"; do
-        expected=fail
-        if [[ $fixtures == success && $builds == success ]]; then expected=pass; fi
-        actual=fail
-        if SELFTESTS="$fixtures" BUILDS="$builds" bash -e "$gate" > /dev/null; then actual=pass; fi
-        if [[ $actual != "$expected" ]]; then
-            printf 'native-validation: fixtures=%s builds=%s expected %s, got %s\n' \
-                "$fixtures" "$builds" "$expected" "$actual" >&2
-            exit 1
-        fi
+bools=(true false '')
+for sel_res in success failure ''; do
+    for fix_sel in "${bools[@]}"; do
+        for bld_sel in "${bools[@]}"; do
+            for fixtures in "${results[@]}"; do
+                for builds in "${results[@]}"; do
+                    expected=fail
+                    if [[ $sel_res == success && ($fix_sel == true || $bld_sel == true) ]]; then
+                        exp_fix=skipped
+                        if [[ $fix_sel == true ]]; then exp_fix=success; fi
+                        exp_bld=skipped
+                        if [[ $bld_sel == true ]]; then exp_bld=success; fi
+                        if [[ $fixtures == "$exp_fix" && $builds == "$exp_bld" ]]; then
+                            expected=pass
+                        fi
+                    fi
+                    actual=fail
+                    if SELECT_RESULT="$sel_res" SELFTESTS_SELECTED="$fix_sel" SELFTESTS="$fixtures" \
+                       BUILDS_SELECTED="$bld_sel" BUILDS="$builds" bash -e "$gate" > /dev/null 2>&1; then
+                        actual=pass
+                    fi
+                    if [[ $actual != "$expected" ]]; then
+                        printf 'native-validation: sel=%s fix_sel=%s fix=%s bld_sel=%s bld=%s expected %s, got %s\n' \
+                            "$sel_res" "$fix_sel" "$fixtures" "$bld_sel" "$builds" "$expected" "$actual" >&2
+                        exit 1
+                    fi
+                done
+            done
+        done
     done
 done
 printf 'Native validation result combinations: PASS\n'
