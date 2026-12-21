@@ -218,7 +218,9 @@ static deneb_error_t inspect(struct deneb_job_check *check, bool reject_warnings
     if (reject_warnings && report.warnings) {
         snprintf(reason, sizeof(reason), "job policy refused %s on line %lu",
                  report.first_code[0] ? report.first_code : "command", report.first_line);
-        return deneb_error_make(DENEB_ERROR_COMMAND, reason);
+        deneb_error_t refusal = deneb_error_make(DENEB_ERROR_COMMAND, reason);
+        refusal.policy_refused = 1;
+        return refusal;
     }
     deneb_gcode_report_warning(&report, check->result.warning, sizeof(check->result.warning));
     if (!atomic_load(&check->released) && deneb_print_job_file_has_extension(check->path, ".ufp")) {

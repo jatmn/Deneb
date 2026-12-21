@@ -630,6 +630,62 @@ static void check_plate(void)
     deneb_print_service_init(&svc);
 }
 
+static int published_start_allowed(const deneb_status_t *status)
+{
+    char frame[1536], retained[128] = "";
+    deneb_backend_status_state_t state;
+    deneb_status_state_init(&state);
+    assert(deneb_status_serialize_frame(status, frame, sizeof(frame)) > 0);
+    assert(!deneb_status_state_apply_json(&state, NULL, frame + 6, retained,
+                                         sizeof(retained), NULL, 42));
+    assert(state.has_error && !strcmp(state.error_detail, status->error.detail));
+    return deneb_status_state_print_start_allowed(&state);
+}
+
+static void check_policy_retry(int deferred)
+{
+    svc.job_policy_dir = ".";
+    int root = open(".", O_DIRECTORY | O_RDONLY);
+    assert(root >= 0 && !deneb_record_file_write(root, "reject-job-warnings", "1\n", 2));
+    const char *job = "JOB<{\"file\":\"sample.gcode\",\"uuid\":\"retry\"}";
+    char result[256];
+    if (deferred) {
+        long_fixture("M204 S600\n");
+        assert(!deneb_printsvc_ipc_handle_frame(&svc, job, result, sizeof(result)) && svc.job_check);
+        assert(finish_check() < 0);
+        assert(!strcmp(svc.status.error.detail, "job policy refused M204 on line 3"));
+    } else {
+        fixture(1);
+        hold_deadline = 1;
+        assert(deneb_printsvc_ipc_handle_frame(&svc, job, result, sizeof(result)) < 0);
+        hold_deadline = 0;
+        assert(!strcmp(svc.status.error.detail, "job policy refused M105 on line 2"));
+    }
+    assert(published_start_allowed(&svc.status));
+    deneb_status_t blocked = svc.status;
+    blocked.fault = 1;
+    assert(!published_start_allowed(&blocked));
+    blocked = svc.status;
+    blocked.state = DENEB_PRINT_STATE_ERROR;
+    assert(!published_start_allowed(&blocked));
+    blocked = svc.status;
+    blocked.error = deneb_error_make(DENEB_ERROR_COMMAND, svc.status.error.detail);
+    assert(!published_start_allowed(&blocked));
+
+    FILE *file = fopen("sample.gcode", "w");
+    assert(file && fputs("G1 X1\n", file) >= 0 && !fclose(file));
+    int fd = open("sample.gcode", O_RDONLY);
+    deneb_print_job_file_metadata_t meta;
+    char token[65], frame[512], reply[256];
+    assert(fd >= 0 && deneb_print_job_review(fd, &meta, token) >= 0 && !close(fd));
+    assert(deneb_command_format_reviewed_job("sample.gcode", token, frame, sizeof(frame)) > 0);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(!finish_check() && svc.job_active && svc.status.error.code == DENEB_ERROR_NONE);
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+    assert(!unlinkat(root, "reject-job-warnings", 0) && !close(root));
+}
+
 static void check_admission(void)
 {
     const char *job = "JOB<{\"file\":\"sample.gcode\",\"uuid\":\"check\","
@@ -1024,6 +1080,8 @@ int main(void)
     check_plate();
     check_queued_upload();
     check_thumbnails();
+    check_policy_retry(0);
+    check_policy_retry(1);
     check_admission();
     check_snapshot();
 #ifdef DENEB_IMAGE_STORAGE

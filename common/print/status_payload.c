@@ -176,6 +176,7 @@ static const status_field_t status_fields[] = {
     FIELD("denebErrorKey", ERROR_KEY, error_key),
     SPECIAL("frameLightPct", FRAME_LIGHT),
     FIELD("jobLineNumber", INT, job_line_number),
+    FIELD("policyRefused", TRUTH, policy_refused),
     SPECIAL("received_faults", FAULTS),
     FIELD("topcapIsPresent", TRUTH, topcap_present),
     SPECIAL("materialSampleMs", MATERIAL_SAMPLE),
@@ -216,9 +217,14 @@ static int find_status_field(const char *name, size_t size)
     return -1;
 }
 
+struct refusal_context {
+    const char *expected_req;
+    int no_faults;
+};
+
 static void parse_status_field(const status_field_t *field, const char *value,
                                size_t size, deneb_status_payload_t *payload,
-                               char *name)
+                               char *name, struct refusal_context *refusal)
 {
     char decoded[64];
     char *target = (char *)payload + field->offset;
@@ -272,8 +278,15 @@ static void parse_status_field(const status_field_t *field, const char *value,
         payload->has_native_stop_allowed = 1;
         payload->native_stop_allowed = deneb_json_value_is_truthy(decoded);
         break;
-    case STATUS_FAULTS: payload->has_error |= json_value_has_faults(decoded); break;
-    case STATUS_STATE: payload->has_error |= string_equals_ci(decoded, "error"); break;
+    case STATUS_FAULTS:
+        payload->has_error |= json_value_has_faults(decoded);
+        refusal->no_faults = !strcmp(decoded, "[]");
+        break;
+    case STATUS_STATE:
+        payload->has_error |= string_equals_ci(decoded, "error");
+        if (!strcmp(decoded, "idle")) refusal->expected_req = DENEB_PRINT_REQ_IDLE;
+        if (!strcmp(decoded, "finished")) refusal->expected_req = DENEB_PRINT_REQ_COMPLETE;
+        break;
     case STATUS_ERROR_KEY:
         payload->has_error |= decoded[0] && !string_equals_ci(decoded, DENEB_PRINT_NONE_VALUE);
         break;
@@ -288,6 +301,7 @@ int deneb_status_payload_parse_span(const char *json, size_t size,
 
     char name[sizeof(payload->file)] = "";
     unsigned char seen[STATUS_FIELD_COUNT] = {0};
+    struct refusal_context refusal = {0};
     deneb_status_payload_init(payload);
     const char *end = json + size;
     const char *previous_quote = NULL;
@@ -301,7 +315,7 @@ int deneb_status_payload_parse_span(const char *json, size_t size,
             if (field >= 0 && !seen[field]) {
                 seen[field] = 1;
                 parse_status_field(&status_fields[field], p + 1,
-                                   (size_t)(end - p - 1), payload, name);
+                                   (size_t)(end - p - 1), payload, name, &refusal);
             }
         }
         previous_quote = p;
@@ -326,6 +340,8 @@ int deneb_status_payload_parse_span(const char *json, size_t size,
         0 : deneb_print_observation_has_context(&payload->observation);
     if (payload->has_native_active)
         payload->is_printing = payload->native_active;
+    if (!refusal.no_faults || !refusal.expected_req || strcmp(refusal.expected_req, payload->req))
+        payload->policy_refused = 0;
     return 0;
 }
 
