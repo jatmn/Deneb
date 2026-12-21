@@ -796,7 +796,7 @@ touch changed
     await checkSample(';material_guid:' + chosen + '\n', {material: 'Workshop PETG Blau'});
     fs.unlinkSync(entry);
     await checkSample(';'.repeat(131072) + '\n;TIME:456\n', unknown);
-    assert.equal(fs.existsSync(pendingPath), false);
+    assert.ok(!fs.readdirSync(path.dirname(pendingPath)).includes(path.basename(pendingPath)));
     assert.equal(commands(), 'JOB\nJOB\n');
     const receipt = JSON.parse((await reserve()).data).key;
     const invalid = path.join(spool, 'invalid.gcode');
@@ -843,7 +843,7 @@ touch changed
         }
     }
     const originalInode = checkSavedPrint();
-    fs.writeFileSync(pendingPath, 'corrupt');
+    fs.writeFileSync(pendingPath, 'corrupt', {flag: 'wx'});
     const conflict = await reprint(receipt, selection);
     assert.equal(conflict.status, 409);
     assert.equal(JSON.parse(conflict.data).outcome, 'rejected');
@@ -909,8 +909,15 @@ touch changed
         assert.equal(pending[0].configuration_changes_required.length, 2);
         assert.equal((await decision(id, 'cancel', false)).status, 403);
         assert.equal((await decision(id, 'abort')).status, 400);
-        const changed = fs.readFileSync(pendingPath, 'utf8').replace('0.8 mm', '0.6 mm');
-        fs.writeFileSync(pendingPath, changed);
+        const queueFd = fs.openSync(pendingPath, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW);
+        try {
+            const record = fs.readFileSync(queueFd);
+            const offset = record.indexOf('0.8 mm');
+            assert.ok(offset >= 0);
+            assert.equal(fs.writeSync(queueFd, '0.6 mm', offset), 6);
+        } finally {
+            fs.closeSync(queueFd);
+        }
         assert.equal((await decision(id, 'continue')).status, 409);
         const next = (await review()).conflict_id;
         assert.notEqual(next, id);
