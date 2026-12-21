@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <sys/file.h>
 #include <zmq.h>
 
 static char g_test_status_file[256];
@@ -52,26 +53,7 @@ static int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout)
 #undef fclose
 #include <assert.h>
 #include "open_descriptors.h"
-
-static void publish_request(void *socket, const char *source, const char *target)
-{
-    mp_buf_t key = {0};
-    assert(mp_put_u8(&key, 0x83) == 0);
-    assert(mp_put_str(&key, "action") == 0);
-    assert(mp_put_str(&key, "rpc-request") == 0);
-    assert(mp_put_str(&key, "source") == 0);
-    assert(mp_put_str(&key, source) == 0);
-    assert(mp_put_str(&key, "target") == 0);
-    /* The Web bridge uses a str8 header for connector service names. */
-    size_t target_len = strlen(target);
-    assert(target_len <= UINT8_MAX);
-    assert(mp_put_u8(&key, 0xd9) == 0);
-    assert(mp_put_u8(&key, (uint8_t)target_len) == 0);
-    assert(mp_write(&key, target, target_len) == 0);
-    assert(zmq_send(socket, key.buf, key.len, ZMQ_SNDMORE) == (int)key.len);
-    assert(zmq_send(socket, "", 0, 0) == 0);
-    free(key.buf);
-}
+#include "bridge_fixture.h"
 
 typedef struct {
     void *socket;
@@ -96,23 +78,6 @@ static void read_status_contents(char *buf, size_t buf_sz)
     size_t n = fread(buf, 1, buf_sz - 1, fp);
     buf[n] = '\0';
     assert(fclose(fp) == 0);
-}
-
-static void expect_reply(void *output, const char *bridge)
-{
-    zmq_msg_t reply;
-    assert(zmq_msg_init(&reply) == 0);
-    assert(zmq_msg_recv(&reply, output, 0) > 0 && zmq_msg_more(&reply));
-    char action[32] = "", source[128] = "", target[160] = "", expected[160];
-    assert(read_key_parts(&reply, action, sizeof(action), source, sizeof(source),
-                          target, sizeof(target)) == 0);
-    assert(snprintf(expected, sizeof(expected), "%s/rpc@reply|D1", bridge) > 0);
-    assert(!strcmp(action, "rpc-reply") && !strcmp(source, SOURCE) && !strcmp(target, expected));
-    assert(zmq_msg_recv(&reply, output, 0) == 11 && !zmq_msg_more(&reply));
-    assert(!memcmp(zmq_msg_data(&reply), "\x81\xa8" "accepted\xc3", 11));
-    assert(!zmq_msg_close(&reply));
-    char extra;
-    assert(zmq_recv(output, &extra, 1, ZMQ_DONTWAIT) < 0 && errno == EAGAIN);
 }
 
 static void reconnect_cycles(void *input, void *output)
@@ -217,7 +182,9 @@ int main(void)
 
     /* With neither WS data nor ZMQ commands, wait must actually block until timeout. */
     start = monotonic_ms();
-    assert(ws_wait_readable_or_command(&idle_ws, input, 150) == 0);
+    connect_requested = false;
+    assert(ws_wait_readable_or_command(&idle_ws, input, input, 150,
+                                       &want_connect, &connect_requested) == 0);
     assert(monotonic_ms() - start >= 100);
 
     /* Publish DISCONNECT_SERVICE while blocked to prove ZMQ wakes the poll. */
@@ -231,19 +198,40 @@ int main(void)
         };
         assert(pthread_create(&pub_tid, NULL, delayed_publish_thread, &pub_ctx) == 0);
         start = monotonic_ms();
-        assert(ws_wait_readable_or_command(&idle_ws, input, 5000) == 0);
+        assert(ws_wait_readable_or_command(&idle_ws, input, input, 5000,
+                                           &want_connect, &connect_requested) == 0);
         int64_t elapsed = monotonic_ms() - start;
         assert(pthread_join(pub_tid, NULL) == 0);
         assert(elapsed >= 50 && elapsed < 1000);
     }
-    assert(poll_connector_commands(input, input, &want_connect, &connect_requested));
     assert(!want_connect && !connect_requested);
     expect_reply(output, bridge);
 
-    /* WebSocket readability must return 1. */
+    /* A replacement session wins when the socket and a command are both ready.
+     * Unrelated traffic must not starve the readable socket. */
+    want_connect = true;
     assert(write(sv[1], "x", 1) == 1);
-    assert(ws_wait_readable_or_command(&idle_ws, input, 500) == 1);
+    publish_request(output, bridge, CONNECT_SERVICE "@execute|D1");
+    assert(ws_wait_readable_or_command(&idle_ws, input, input, 500,
+                                       &want_connect, &connect_requested) == 0);
+    assert(want_connect && connect_requested);
+    expect_reply(output, bridge);
+    connect_requested = false;
+    publish_request(output, bridge, "other::service");
+    assert(ws_wait_readable_or_command(&idle_ws, input, input, 500,
+                                       &want_connect, &connect_requested) == 1);
+    assert(want_connect && !connect_requested);
     assert(read(sv[0], data, 1) == 1);
+
+    /* The HTTP upgrade can also leave the first frame in the client buffer. */
+    idle_ws.upgrade_tail_len = 2;
+    assert(ws_wait_readable_or_command(&idle_ws, input, input, 500,
+                                       &want_connect, &connect_requested) == 1);
+    publish_request(output, bridge, DISCONNECT_SERVICE "@execute|D1");
+    assert(ws_wait_readable_or_command(&idle_ws, input, input, 500,
+                                       &want_connect, &connect_requested) == 0);
+    assert(!want_connect && !connect_requested);
+    expect_reply(output, bridge);
 
     mbedtls_ssl_free(&idle_ws.ssl);
     close(sv[0]);
@@ -278,6 +266,14 @@ int main(void)
         write_status_file(DF_STATE_CONNECTED, "");
         assert(g_status_close_count == 3);
 
+#ifdef DENEB_IMAGE_STORAGE
+        /* The live link survives cached publications but drops at the
+         * transition even when a reader still has the old inode open. */
+        int report = open(DF_STATUS_FILE, O_RDONLY);
+        assert(report >= 0 && flock(report, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK);
+        write_status_file(DF_STATE_RECONNECTING, "");
+        assert(!flock(report, LOCK_SH | LOCK_NB) && !close(report));
+#endif
         reconnect_cycles(input, output);
         assert(!unlink(g_test_status_file) && !rmdir(directory));
         g_test_status_file[0] = '\0';

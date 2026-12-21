@@ -3,6 +3,7 @@
 
 #include "json_field.h"
 #include "pending_job_file.h"
+#include "print_job_file.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +14,7 @@ void deneb_status_payload_init(deneb_status_payload_t *payload)
     if (!payload)
         return;
     memset(payload, 0, sizeof(*payload));
+    payload->frame_light_pct = -1;
 }
 
 void deneb_status_filename_context_init(
@@ -109,9 +111,12 @@ typedef enum {
     STATUS_INT,
     STATUS_TRUTH,
     STATUS_INTERRUPTED,
+    STATUS_FRAME_LIGHT,
     STATUS_NAME,
+    STATUS_PLATE_ID,
     STATUS_MANUAL_ID,
     STATUS_MANUAL_STATE,
+    STATUS_MATERIAL_SAMPLE,
     STATUS_ACTIVE,
     STATUS_STOP_ALLOWED,
     STATUS_ERROR_KEY,
@@ -149,6 +154,7 @@ static const status_field_t status_fields[] = {
     FIELD("bedTcur", FLOAT, bed_temp_cur),
     FIELD("bedTset", FLOAT, bed_temp_set),
     FIELD("flowAck", INT, flow_ack),
+    SPECIAL("plateId", PLATE_ID),
     FIELD("firmware", TEXT, firmware),
     FIELD("flowSent", INT, flow_sent),
     FIELD("headTcur", FLOAT, nozzle_temp_cur),
@@ -158,6 +164,7 @@ static const status_field_t status_fields[] = {
     SPECIAL("denebState", STATE),
     FIELD("flowReject", INT, flow_reject),
     FIELD("flowResend", INT, flow_resend),
+    FIELD("jobWarning", TEXT, job_warning),
     FIELD("pcbIdValid", TRUTH, pcb_id_valid),
     SPECIAL("denebActive", ACTIVE),
     FIELD("headMissing", TRUTH, nozzle_temp_missing),
@@ -165,10 +172,13 @@ static const status_field_t status_fields[] = {
     SPECIAL("manualState", MANUAL_STATE),
     FIELD("cloud_job_id", TEXT, cloud_job_id),
     FIELD("flowInflight", INT, flow_inflight),
+    FIELD("plateJobUuid", TEXT, plate_job_uuid),
     FIELD("denebErrorKey", ERROR_KEY, error_key),
+    SPECIAL("frameLightPct", FRAME_LIGHT),
     FIELD("jobLineNumber", INT, job_line_number),
     SPECIAL("received_faults", FAULTS),
     FIELD("topcapIsPresent", TRUTH, topcap_present),
+    SPECIAL("materialSampleMs", MATERIAL_SAMPLE),
     FIELD("denebErrorDetail", TEXT, error_detail),
     SPECIAL("denebStopAllowed", STOP_ALLOWED),
     SPECIAL("printInterrupted", INTERRUPTED),
@@ -237,11 +247,20 @@ static void parse_status_field(const status_field_t *field, const char *value,
     case STATUS_FLOAT: *(float *)target = strtof(decoded, NULL); break;
     case STATUS_INT: *(int *)target = (int)strtol(decoded, NULL, 10); break;
     case STATUS_TRUTH: *(int *)target = deneb_json_value_is_truthy(decoded); break;
+    case STATUS_FRAME_LIGHT:
+        if (*decoded && strlen(decoded) <= 3 && !decoded[strspn(decoded, "0123456789")]) {
+            int level = atoi(decoded);
+            if (level <= 100)
+                payload->frame_light_pct = level;
+        }
+        break;
     case STATUS_INTERRUPTED:
         payload->print_interrupted = deneb_json_value_is_truthy(decoded);
         payload->print_interrupted_known = payload->print_interrupted || !strcmp(decoded, "false");
         break;
+    case STATUS_PLATE_ID: payload->plate_id = deneb_manual_id_parse(decoded); break;
     case STATUS_MANUAL_ID: payload->manual_id = deneb_manual_id_parse(decoded); break;
+    case STATUS_MATERIAL_SAMPLE: payload->material_sample_ms = deneb_manual_id_parse(decoded); break;
     case STATUS_MANUAL_STATE:
         payload->manual_state = (deneb_manual_state_t)strtol(decoded, NULL, 10);
         break;
@@ -321,6 +340,21 @@ static int context_has_temp_targets(const deneb_status_filename_context_t *ctx)
                                                ctx->nozzle_target);
 }
 
+int deneb_status_filename_is_print(const deneb_status_filename_context_t *ctx,
+                                   const char *file)
+{
+    if (deneb_print_file_is_candidate(file))
+        return 1;
+
+    /* Only active native media can disambiguate names like Macro Lens.gcode.
+     * Accept a USB path or a resolved leaf, never a controller motion macro. */
+    return ctx && ctx->native_media && file &&
+           !deneb_print_file_is_motion_macro(file) && !strchr(file, '\\') &&
+           (!strchr(file, '/') ||
+            !strncmp(file, DENEB_PRINT_JOB_USB_SCAN_DIR "/", sizeof(DENEB_PRINT_JOB_USB_SCAN_DIR))) &&
+           string_equals_ci(strrchr(file, '.'), ".gcode");
+}
+
 int deneb_status_payload_should_hold_filename(
     const deneb_status_filename_context_t *curr,
     const deneb_status_filename_context_t *prev)
@@ -378,15 +412,14 @@ void deneb_status_payload_resolve_filename_value(
     transient = has_file && deneb_print_file_is_transient(file);
 
     if (has_file && file && file[0]) {
-        if (!transient && deneb_print_file_is_candidate(file)) {
+        if (deneb_status_filename_is_print(curr, file)) {
             set_display_or_empty(out, out_sz, file);
             if (retained && retained_sz > 0)
                 set_display_or_empty(retained, retained_sz, file);
         } else if (!transient || !resolve_pending_display_name(out, out_sz)) {
             if (retained && retained[0])
                 set_display_or_empty(out, out_sz, retained);
-            else if (prev->filename && prev->filename[0] &&
-                     deneb_print_file_is_candidate(prev->filename))
+            else if (deneb_status_filename_is_print(prev, prev->filename))
                 set_display_or_empty(out, out_sz, prev->filename);
         }
     }
@@ -396,8 +429,7 @@ void deneb_status_payload_resolve_filename_value(
         resolve_pending_display_name(out, out_sz);
     if (!out[0] && hold && retained && retained[0])
         set_display_or_empty(out, out_sz, retained);
-    if (!out[0] && hold && prev->filename && prev->filename[0] &&
-        deneb_print_file_is_candidate(prev->filename))
+    if (!out[0] && hold && deneb_status_filename_is_print(prev, prev->filename))
         set_display_or_empty(out, out_sz, prev->filename);
 
     if ((deneb_print_req_is_abort(curr->req) ||
