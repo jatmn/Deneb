@@ -1,0 +1,24 @@
+Use the pinned tree's date before falling back to the checkout time of
+this script. Staged packages and build directories with an empty
+version.date have no source history of their own.
+
+--- a/scripts/get_source_date_epoch.sh
++++ b/scripts/get_source_date_epoch.sh
+@@ -26,10 +26,16 @@
+ 	[ -n "$SOURCE_DATE_EPOCH" ]
+ }
+ 
++try_tree_version() {
++	[ -n "$TOPDIR" ] || return 1
++	SOURCE="$TOPDIR" try_version || return 1
++	[[ "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]]
++}
++
+ try_mtime() {
+ 	SOURCE_DATE_EPOCH=$(perl -e 'print((stat $ARGV[0])[9])' "$0")
+ 	[ -n "$SOURCE_DATE_EPOCH" ]
+ }
+ 
+-try_version || try_git || try_hg || try_mtime || SOURCE_DATE_EPOCH=""
++try_version || try_git || try_hg || try_tree_version || try_mtime || SOURCE_DATE_EPOCH=""
+ echo "$SOURCE_DATE_EPOCH"

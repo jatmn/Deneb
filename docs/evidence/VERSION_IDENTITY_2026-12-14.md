@@ -71,12 +71,10 @@ epoch. The keys are in `jq -cS` order with no spaces. A test build of
 {"commit":"319359d207d39930c29ae8d46d5d53acbd42316b","openwrt":{"commit":"64900e756efa667774214f9c6b17c113222e01f7","packages_feed":"093d551675b1119a06ef224d419905e8d6b2af1a","tag":"v25.12.6"},"release":false,"source_date_epoch":1700000000,"version":"0.0.0-test+319359d207d3"}
 ```
 
-The epoch here is the fixture value. A build records the epoch OpenWrt's
-`make` exported to every package and image step, from OpenWrt's own
-`scripts/get_source_date_epoch.sh`: the commit time of the pinned OpenWrt
-checkout. Deneb does not set it. Making it the Deneb commit time would
-change the kernel and package timestamps on every Deneb commit and would
-differ between full and incremental builds, which keep earlier objects.
+The epoch here is the fixture value. The pinned OpenWrt tree supplies the
+image epoch in `version.date`. OpenWrt also runs
+`scripts/get_source_date_epoch.sh` for individual packages, which can have
+their own source dates.
 
 The inventory renders the record again from the build's pinned revisions,
 the metadata version and the record's own epoch, and refuses any other
@@ -126,7 +124,7 @@ had SHA-256 values. This is one build.
 ## Two-runner build comparison
 
 **HOST · 2026-12-17.** The shared test revision
-`422e8d40559b0d41f6dd0bd89c6c7d1e3cf07dd1` was built twice for each of two
+`422e8d40559bf910c830586ef6c23c77e2e979f6` was built twice for each of two
 profiles. All four builds ran on separate GitHub-hosted runners with no
 target cache. `bash image/inventory.sh --compare` ran from a checkout of
 that revision on downloaded artifacts. No image was executed on the host.
@@ -156,14 +154,48 @@ size and SHA-256 except three:
 
 The nine packages were the same in both pairs, out of 100 and 109:
 `base-files`, `deneb-avr`, `deneb-controller-firmware`, `deneb-dfsvc`,
-`deneb-printsvc`, `deneb-ui`, `deneb-web`, `mtd` and `swconfig`. Every file
-they install was identical, so the difference is in the package archives
-and not in their contents. Its cause was not found. Outside the initramfs
-each pair differed in six bytes of the kernel image, consistent with the
-different initramfs length.
+`deneb-printsvc`, `deneb-ui`, `deneb-web`, `mtd` and `swconfig`. Outside
+the initramfs each pair differed in six bytes of the kernel image,
+consistent with the different initramfs length.
 
 Two builds of one revision therefore carry the same programs and files,
 apart from the three entries above, but do not share an image digest.
+
+### Package timestamp replay
+
+**HOST · 2026-12-21.** Repacking the files and scripts from the four
+images with OpenWrt's pinned `apk-tools` 3.0.5 reproduced all 36 recorded
+package IDs and archive sizes for the nine packages above. The six staged
+Deneb recipes have no OpenWrt history. For `mtd` and `swconfig`, the
+default prepare step wrote an empty `version.date` before copying local
+sources. All eight packages fell back to the checkout time of the date
+helper, which differed between runners.
+
+With the [package date patch](../../image/patches/007-package-source-date-epoch.patch)
+the eight packages used the tree's epoch (`1792273538`). Each reconstructed
+APK then matched its counterpart byte for byte within both profiles.
+Replacing only the public key in the reconstructed `base-files` inputs
+reproduced the other build's package in both directions.
+
+### Full development builds with the patch
+
+**HOST · 2026-12-21.** Two builds of
+`435099ad3ca17a253e6eae045aee8c600903a769` on one host used fresh
+OpenWrt checkouts and rebuilt the kernel and every target package. The
+second reused downloads, host tools and the cross-compiler. Both passed
+the image checks, the [package date test](../../image/package-epoch-selftest.sh)
+and inventory generation.
+
+| Helper modification time | RAM image SHA-256 |
+| --- | --- |
+| `1797871445` | `c0007244fc7213adc4affd4151cca0d184e9aab377ae83abfb828559f34ad6b4` |
+| `1797872566` | `7b057a5a72ca19707e74b86617ae83ba1d3bd3d7963dcf8581f634098f6620cf` |
+
+Direct comparison found 99 of 100 APKs byte-identical. All 59 files in
+the eight affected APKs carried epoch `1792273538` in both builds.
+Only `base-files` differed, with a different public key. Of 850 initramfs
+entries, only that key and the two APK database files above differed.
+`bash image/inventory.sh --compare` exited 1 on `sha256.ramboot` alone.
 
 ## Printer check
 
@@ -180,9 +212,8 @@ has the detail.
   test name.
 - Show the version on an installed image. The printer check used a RAM
   preview.
-- Find why nine package archives differ between two builds of one
-  revision, and decide whether a release needs one image digest per
-  revision.
+- Decide how release builds should handle the APK key and image digest,
+  then compare builds on separate runners.
 - The release process of Phase 4 item 9 sets the input, ties it to a tag
   and signs with a release key. None of those exist yet.
 - The printer's update scan cannot read SquashFS, so it trusts the signed
