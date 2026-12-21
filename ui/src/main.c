@@ -177,7 +177,7 @@ static void watch_memory(uint32_t now)
     if (!reference)
         reference = kib;
     if (kib > reference && kib - reference >= 1024) {
-        syslog(LOG_WARNING, "RSS grew %lu KiB to %lu KiB", kib - reference, kib);
+        ui_watch_warn("RSS grew %lu KiB to %lu KiB", kib - reference, kib);
         reference = kib;
     }
 }

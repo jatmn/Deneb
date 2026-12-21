@@ -534,6 +534,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_options(deneb-ui-loop-tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(deneb-ui-loop-tests PRIVATE -Wl,--gc-sections)
     add_test(NAME deneb-ui-loop-tests COMMAND deneb-ui-loop-tests)
+    set_tests_properties(deneb-ui-loop-tests PROPERTIES TIMEOUT 15)
 
     add_executable(deneb-ui-watchdog-tests tests/test_ui_watchdog.c)
     target_compile_definitions(deneb-ui-watchdog-tests PRIVATE DENEB_UI_WATCHDOG)
@@ -905,6 +906,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     foreach(status_test IN ITEMS deneb-status-screen-tests deneb-status-only-tests)
         target_compile_definitions(${status_test} PRIVATE LOCALE_DIR=".")
+        target_link_options(${status_test} PRIVATE -Wl,--wrap=sendto)
         set_tests_properties(${status_test} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/locales")
     endforeach()
 

@@ -5,8 +5,6 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <sys/eventfd.h>
-#include <sys/socket.h>
-#include <sys/un.h>
 #include <unistd.h>
 
 /* Only the UI thread starts/stops the observer. It publishes the next
@@ -43,17 +41,10 @@ static bool stall_due(stall_t *state, uint32_t now, uint32_t tick)
 
 static void report_stall(uint32_t tick)
 {
-    /* OpenWrt logd. Don't wait for a syslog lock held by the UI thread
-     * or a full log socket, including while shutdown joins this worker. */
-    _Static_assert((LOG_DAEMON | LOG_WARNING) == 28, "unexpected syslog priority");
-    static const char message[] = "<28>deneb-ui: main loop stalled for at least 3 s";
-    static const struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = "/dev/log"};
-    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    if (fd < 0)
-        return;
+    /* Not syslog(): the UI thread can hold its lock, and shutdown joins
+     * this worker. Progress after sampling cancels a stale report. */
     if (!stopping && expected == tick)
-        (void)sendto(fd, message, sizeof(message) - 1, 0, (const struct sockaddr *)&addr, sizeof(addr));
-    close(fd);
+        ui_watch_warn("main loop stalled for at least 3 s");
 }
 
 static void *watch_loop(void *unused)

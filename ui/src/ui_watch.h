@@ -6,7 +6,42 @@
 #include <stdint.h>
 #include <time.h>
 #ifndef _WIN32
+#include <stdarg.h>
+#include <stdio.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <syslog.h>
+#include <unistd.h>
+
+#ifndef DENEB_UI_LOG_SOCKET
+#define DENEB_UI_LOG_SOCKET "/dev/log"
+#endif
+
+/* A warning for OpenWrt logd, as syslog() writes it after
+ * openlog("deneb-ui", LOG_PID, LOG_DAEMON). Never wait for the syslog
+ * lock or room in a busy logger's queue: drop the warning instead, so
+ * touch input and status updates carry on. */
+__attribute__((format(printf, 1, 2)))
+static inline void ui_watch_warn(const char *format, ...)
+{
+    static const struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = DENEB_UI_LOG_SOCKET};
+    char line[128];
+    int size = snprintf(line, sizeof(line), "<%d>deneb-ui[%d]: ", LOG_DAEMON | LOG_WARNING, (int)getpid());
+    va_list args;
+    va_start(args, format);
+    int text = vsnprintf(line + size, sizeof(line) - (size_t)size, format, args);
+    va_end(args);
+    if (text < 0)
+        return;
+    size_t length = (size_t)size + (size_t)text;
+    if (length >= sizeof(line))
+        length = sizeof(line) - 1;
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd < 0)
+        return;
+    (void)sendto(fd, line, length, 0, (const struct sockaddr *)&addr, sizeof(addr));
+    close(fd);
+}
 #endif
 
 #ifdef DENEB_UI_WATCHDOG
@@ -50,7 +85,7 @@ static inline void ui_watch_elapsed(ui_watch_t *gate, const char *activity,
         return;
 #ifndef _WIN32
     /* Only fixed activity names. Never log the page text or request. */
-    syslog(LOG_WARNING, "slow %s %u ms", activity, (unsigned)elapsed);
+    ui_watch_warn("slow %s %u ms", activity, (unsigned)elapsed);
 #endif
 }
 

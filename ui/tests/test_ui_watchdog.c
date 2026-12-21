@@ -18,8 +18,10 @@ ssize_t test_sendto(int fd, const void *buf, size_t len, int flags,
     assert(size == sizeof(*addr) && addr->sun_family == AF_UNIX);
     assert(!strcmp(addr->sun_path, "/dev/log"));
     assert((fcntl(fd, F_GETFL) & O_NONBLOCK) && (fcntl(fd, F_GETFD) & FD_CLOEXEC));
-    const char message[] = "<28>deneb-ui: main loop stalled for at least 3 s";
-    assert(flags == 0 && len == sizeof(message) - 1 && !memcmp(buf, message, len));
+    char message[80];
+    int length = snprintf(message, sizeof(message), "<28>deneb-ui[%d]: main loop stalled for at least 3 s",
+                          (int)getpid());
+    assert(flags == 0 && len == (size_t)length && !memcmp(buf, message, len));
     assert(write(notified[1], "!", 1) == 1);
     return (ssize_t)len;
 }
