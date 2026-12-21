@@ -651,6 +651,31 @@ async function checkRecovery(app) {
         assert.equal(feedback.textContent, app.i18n.t('web.control.resume_blocked'), 'another run');
         assert.deepEqual(aborts, ['abort']);
     }
+    /* Pause can still be waiting when the paused snapshot arrives and Cancel
+     * is accepted. Its late reply must not bring the Cancel prompt back. */
+    {
+        let settle;
+        app.api.request = () => new Promise(resolve => { settle = resolve; });
+        ui.updateStatus({...running, job_run: '6'});
+        const late = app.cmd('pause');
+        ui.updateStatus(blocked);
+        const aborts = [];
+        app.api.request = async (method, path, action) => {
+            aborts.push(action);
+            return {accepted: true, queue_cleared: false};
+        };
+        await app.cmdAbort();
+        assert.equal(app.printCommand.pending, true, 'Pause and Resume stay blocked until Pause settles');
+        settle({message: 'OK'});
+        await late;
+        assert.equal(feedback.textContent, reason, 'a late Pause reply');
+        assert.ok(fields['resume-print-btn'].disabled && !fields['abort-print-btn'].disabled);
+        ui.updateStatus(blocked);
+        assert.equal(feedback.textContent, reason);
+        assert.deepEqual(aborts, ['abort']);
+        ui.updateStatus({...blocked, job_run: '9'});
+        assert.equal(feedback.textContent, app.i18n.t('web.control.resume_blocked'));
+    }
     app.api.request = ok;
     ui.updateStatus({...held, connected: false, resume_needs_stop: true});
     assert.equal(feedback.textContent, '');

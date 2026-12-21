@@ -668,7 +668,8 @@ Deneb.cmd = function(action) {
     }).finally(function() {
         clearTimeout(timer);
         command.pending = false;
-        if (command.accepted || command.superseded) Deneb.printCommand = null;
+        // A Cancel accepted meanwhile outlives the superseded command.
+        if (command.accepted || command.superseded) Deneb.printCommand = command.cancel || null;
         if (Deneb.ui.currentPage === 'control') Deneb.ui.updateMotionState();
         Deneb.api.pollStatus();
     });
@@ -704,9 +705,11 @@ Deneb.cmdAbort = function() {
             var accepted = queue || (!!reply && reply.message === 'OK');
             // An accepted Cancel stays with the print run it was sent from,
             // so Control stops asking for another one. It has no message.
-            if (accepted && !(Deneb.printCommand && Deneb.printCommand.pending))
-                Deneb.printCommand = {action: 'abort', superseded: true, state: status.status,
-                    filename: status.filename, run: status.job_run};
+            // A Pause or Resume still waiting keeps blocking until it settles.
+            var cancel = accepted && {action: 'abort', superseded: true, state: status.status,
+                filename: status.filename, run: status.job_run};
+            if (cancel && Deneb.printCommand && Deneb.printCommand.pending) Deneb.printCommand.cancel = cancel;
+            else if (cancel) Deneb.printCommand = cancel;
             if (queue)
                 report('web.control.cancel_queue', 'Cancel accepted. Queue not cleared. Check Jobs. Do not retry.');
             else if (accepted)
