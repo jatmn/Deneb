@@ -216,8 +216,10 @@ static int scan_entries(int fd, const char *path, bool folders, bool saved,
         if (saved && !print_saved_leaf(ent->d_name))
             continue;
 #endif
-        /* A real USB or published file may have "macro" in its name. */
-        bool eligible = saved || (folders ? !deneb_print_file_is_motion_macro(ent->d_name) :
+        /* A real USB or published file may have "macro" in its name. USB
+         * skips a .ufp the importer would save under a motion macro's name. */
+        char model[sizeof(ent->d_name) + sizeof(".gcode")];
+        bool eligible = saved || (folders ? print_usb_job_name(ent->d_name, model, sizeof(model)) :
                                              deneb_print_file_is_candidate(ent->d_name));
         bool job = eligible &&
                    (deneb_print_job_file_has_extension(ent->d_name, ".gcode") ||
@@ -1195,10 +1197,10 @@ int usb_scan_child(const char *drive, const char *offset, const char *subdir, co
     if (*offset < '0' || *offset > '9' || *end || errno || skip > UINT_MAX || skip % MAX_FILES)
         return 1;
     if (name) {
-        char path[MAX_FILE_PATH], proc[48];
+        char path[MAX_FILE_PATH], proc[48], model[MAX_FILENAME + sizeof(".gcode")];
         size_t length = strlen(name);
-        if (strchr(name, '/') || length >= MAX_FILENAME ||
-            !valid_filename_encoding(name, length) || deneb_print_file_is_motion_macro(name) ||
+        if (strchr(name, '/') || length >= MAX_FILENAME || !valid_filename_encoding(name, length) ||
+            !print_usb_job_name(name, model, sizeof(model)) ||
             snprintf(path, sizeof(path), "%s%s", subdir, name) >= (int)sizeof(path))
             return 1;
         print_preview_t data;

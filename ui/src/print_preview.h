@@ -27,6 +27,21 @@ typedef struct {
 
 #define USB_PRINT_PREFIX DENEB_PRINT_JOB_USB_SCAN_DIR "/"
 
+/* The G-code name a USB job is saved under: a .ufp archive becomes the
+ * .gcode of the same name. False for other names and for motion macros.
+ * The importer and both USB lists use it, so they agree on macros. */
+static inline bool print_usb_job_name(const char *leaf, char *model, size_t size)
+{
+    if (deneb_print_job_file_has_extension(leaf, ".ufp")) {
+        if (deneb_print_job_file_replace_extension(leaf, ".gcode", model, size))
+            return false;
+    } else if (!deneb_print_job_file_has_extension(leaf, ".gcode") ||
+               snprintf(model, size, "%s", leaf) >= (int)size) {
+        return false;
+    }
+    return !deneb_print_file_is_motion_macro(model);
+}
+
 static inline int print_open_beneath(const char *root, const char *relative, int flags)
 {
     int dir = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);

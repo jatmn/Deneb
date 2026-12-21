@@ -649,6 +649,73 @@ static void check_folders(const char *pla)
     assert(!unlink("usb/Parts/Blue/model.ufp") && !rmdir("usb/Parts/Blue") && !rmdir("usb/Parts"));
 }
 
+/* The USB list skips what Save to Card refuses as a motion macro: a
+ * .ufp is judged by the .gcode name it is saved under. Folders and
+ * ordinary names with "Macro" stay; skipped names fill no page slot. */
+static void check_usb_names(void)
+{
+    static const char *const macros[] = {
+        "MOVE_BUILDPLATE_DOWN.ufp", "move_buildplate_up.UFP", "home_and_center_head.ufp",
+        "move_buildplate_down.gcode"
+    };
+    deneb_print_job_upload_storage_plan_t plan;
+    assert(!print_import_plan("MOVE_BUILDPLATE_DOWN.ufp", &plan));
+    assert(print_import_plan("Macro Lens Cap.ufp", &plan) &&
+           !strcmp(plan.filename, "Macro Lens Cap.gcode"));
+
+    char path[64];
+    assert(!mkdir("usb/Lenses", 0700) && !mkdir("usb/Lenses/move_buildplate_up.ufp", 0700));
+    write_text("usb/Lenses/Macro Lens Cap.ufp", "archive");
+    write_text("usb/Lenses/Macro Lens Cap.gcode", "G1 X1\n");
+    for (size_t i = 0; i < sizeof(macros) / sizeof(*macros); ++i) {
+        snprintf(path, sizeof(path), "usb/Lenses/%s", macros[i]);
+        write_text(path, "G1 X1\n");
+    }
+    /* One folder, two ordinary names and 30 parts: one more than a page. */
+    for (int i = 0; i < 30; ++i) {
+        snprintf(path, sizeof(path), "usb/Lenses/part%02d.gcode", i);
+        write_text(path, "G1 X1\n");
+    }
+    screen_mgr_push(&screen_print);
+    wait_for_files();
+    click("Lenses");
+    wait_for_files();
+    unsigned listed = 0, parts = 0;
+    bool lens_ufp = false, lens_gcode = false, folder_shown = false;
+    for (int page = 0; page < 2; ++page) {
+        assert(file_offset == (unsigned)page * MAX_FILES && more_files == !page);
+        assert(file_count == (page ? 1 : MAX_FILES));
+        for (int i = 0; i < file_count; ++i) {
+            const char *shown_name = file_entries[i].name;
+            for (size_t m = 0; m < sizeof(macros) / sizeof(*macros); ++m)
+                assert(file_entries[i].directory || strcmp(shown_name, macros[m]));
+            lens_ufp |= !strcmp(shown_name, "Macro Lens Cap.ufp");
+            lens_gcode |= !strcmp(shown_name, "Macro Lens Cap.gcode");
+            folder_shown |= file_entries[i].directory &&
+                            !strcmp(shown_name, "move_buildplate_up.ufp");
+            parts += !strncmp(shown_name, "part", 4);
+            ++listed;
+        }
+        if (!page) {
+            click(LV_SYMBOL_RIGHT);
+            wait_for_files();
+        }
+    }
+    assert(listed == 33 && parts == 30 && lens_ufp && lens_gcode && folder_shown);
+    screen_mgr_pop();
+
+    for (int i = 0; i < 30; ++i) {
+        snprintf(path, sizeof(path), "usb/Lenses/part%02d.gcode", i);
+        assert(!unlink(path));
+    }
+    for (size_t i = 0; i < sizeof(macros) / sizeof(*macros); ++i) {
+        snprintf(path, sizeof(path), "usb/Lenses/%s", macros[i]);
+        assert(!unlink(path));
+    }
+    assert(!unlink("usb/Lenses/Macro Lens Cap.ufp") && !unlink("usb/Lenses/Macro Lens Cap.gcode"));
+    assert(!rmdir("usb/Lenses/move_buildplate_up.ufp") && !rmdir("usb/Lenses"));
+}
+
 /* Stop the worker at the second space check, after the real copy
  * and metadata validation but before the file can become visible. */
 static atomic_bool hold_copy, copy_waiting;
@@ -1084,6 +1151,7 @@ static void check_pages(const char *dir)
 
     screen_mgr_pop();
     check_folders(pla);
+    check_usb_names();
     check_saved_jobs();
     check_import();
     check_plain_copy();
