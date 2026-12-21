@@ -185,14 +185,15 @@ static void check_setup_and_connections(bool english)
 
 int main(int argc, char **argv)
 {
-    static const struct { const char *code, *home, *page; } languages[] = {
-        {"en", "Home", "Page"},
-        {"de", "Startseite", "Seite"},
-        {"en-1337", "H0m3", "P4g3"},
-        {"en-pirate", "Home Port", "Chart"},
-        {"fr", "Accueil", "Page"},
-        {"nl", "Startpagina", "Pagina"},
-        {"zh-Hans", "状态", "#"},
+    /* idle: the catalog's wording for "when the printer is idle". */
+    static const struct { const char *code, *home, *page, *idle; } languages[] = {
+        {"en", "Home", "Page", "when idle"},
+        {"de", "Startseite", "Seite", "Im Leerlauf"},
+        {"en-1337", "H0m3", "P4g3", "wh3n 1dl3"},
+        {"en-pirate", "Home Port", "Chart", "when idle"},
+        {"fr", "Accueil", "Page", "au repos"},
+        {"nl", "Startpagina", "Pagina", "als de printer vrij is"},
+        {"zh-Hans", "状态", "#", "空闲"},
     };
     const char key[] = "menu.status";
     assert(locale_get(key) == key);
@@ -221,6 +222,8 @@ int main(int argc, char **argv)
         const char *eth = locale_get("network.eth_ntp_restart_failed");
         assert(strcmp(wifi, eth) && strstr(wifi, "NTP") && strstr(eth, "NTP"));
         assert(strstr(wifi, "SSH") && strstr(eth, "SSH"));
+        /* The restart advice waits until the printer is idle, as the guides say. */
+        assert(strstr(wifi, languages[i].idle) && strstr(eth, languages[i].idle));
         assert((strstr(wifi, "WiFi saved but time sync") != NULL) == english);
         assert((strstr(eth, "Ethernet saved but time sync") != NULL) == english);
         assert((!strcmp(locale_get("error.cleared"), "No fault reported")) == english);
