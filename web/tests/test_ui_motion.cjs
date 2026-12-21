@@ -1025,6 +1025,20 @@ async function settings() {
     await app.loadSettings();
     assert.equal(soundButton['aria-disabled'], 'false');
     assert.equal(soundButton['aria-pressed'], 'false');
+    // The write is acknowledged but its read-back fails, so nothing is confirmed.
+    const soundPut = app.api.put;
+    app.api.put = async () => {
+        sound = null;
+        return {saved: true, touch_sound: true};
+    };
+    await app.saveTouchSound();
+    assert.ok(soundCard.hidden && !retry.hidden);
+    sound = false;
+    await app.loadSettings();
+    assert.equal(soundCard.hidden, false);
+    assert.equal(soundButton['aria-pressed'], 'false');
+    assert.equal(soundResult.textContent, '', 'Retry never shows Saved beside an unconfirmed value');
+    app.api.put = soundPut;
     const soundWrites = sounds.length;
     assert.ok(policyCard.hidden);
     await app.saveJobPolicy();
@@ -1100,6 +1114,8 @@ async function settings() {
     policy = false;
     await app.loadSettings();
     assert.equal(policyCard.hidden, false);
+    assert.equal(policyButton['aria-pressed'], 'false');
+    assert.equal(policyResult.textContent, '', 'Retry never shows Saved beside an unconfirmed value');
     // The touchscreen or another browser changes the choice between the write and the read-back.
     app.api.put = async (url, value) => {
         assert.equal(url, '/deneb/admin/reject-job-warnings');

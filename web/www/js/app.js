@@ -451,7 +451,8 @@ Deneb.savePreference = function(id, route, field) {
             if (outcome === 'web.ssh.saved' && state[field] !== enabled) outcome = 'web.settings.changed';
             result.textContent = Deneb.i18n.t(outcome);
         }).catch(function() {
-            result.textContent = Deneb.i18n.t(outcome);
+            // Nothing is confirmed. Retry shows the switch with no stale result.
+            result.textContent = '';
             if (card !== document.getElementById(id + '-card')) return;
             card.hidden = true;
             document.getElementById('settings-retry').hidden = false;

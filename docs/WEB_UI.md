@@ -324,7 +324,9 @@ build/browser-tools/node_modules/.bin/playwright install chromium firefox webkit
 The [check](../web/tests/check_browsers.cjs) runs offline. It serves the
 generated image assets over loopback HTTPS with the host API stub, a
 temporary certificate and a saved error in the fixture's print history.
-It allows only GET requests to this server.
+It allows only GET requests to this server. The check answers the
+Settings preference writes itself and sets the preference values that
+Settings reads back.
 In German and French it also follows Shift+Tab from the step field back
 to Cancel Print at 360×740, 320×740 and 320×568. It rotates to 740×320
 with a button focused and checks that each control stays in view below
@@ -343,8 +345,12 @@ the language. It opens Jobs in each language and checks the saved error
 and empty current job. On Control it checks the build plate button names
 and jog distances, then uses Tab, Space and Enter to select local step
 sizes without requesting motion. It also checks for one page heading
-and translated section headings on all five pages. A failed check
-exits nonzero.
+and translated section headings on all five pages. In English it turns
+on **Touch sounds** and **Reject jobs with G-code warnings** three
+times each. It checks that the status stays busy until the read-back,
+then shows “Saved” for a matching value, the changed message and the
+current value for a different one, and no result after Retry follows a
+failed read-back. A failed check exits nonzero.
 
 ## Browser languages and locale compatibility
 
