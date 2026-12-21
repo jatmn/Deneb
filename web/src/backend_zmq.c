@@ -172,6 +172,8 @@ bool backend_zmq_poll(void)
     strcpy(state.error_category, state.policy_refused ? "command" : "");
     strcpy(state.error_detail, state.policy_refused ? "job policy refused G28 on line 3" : "");
     state.connected = access("controller-offline", F_OK) != 0;
+    if (!state.connected)
+        state.frame_light_pct = -1;
 #endif
     return false;
 }
@@ -831,6 +833,7 @@ bool backend_zmq_poll(void)
     }
 #endif
     if (deneb_status_state_expire(&state, (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000))) {
+        state.frame_light_pct = -1;
         cluster_fault.uuid[0] = '\0';
         ++status_revision;
     }

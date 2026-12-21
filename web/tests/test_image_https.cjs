@@ -540,13 +540,19 @@ touch changed
         fs.writeFileSync(path.join(root, cause), '');
         const status = JSON.parse((await request(true, '/api/v1/printer')).data);
         assert.equal(status.has_error, cause === 'controller-fault');
+        assert.equal(status.connected, cause !== 'controller-offline');
+        assert.equal(status.frame_light_pct, status.connected ? 50 : -1);
         assert.equal((await changeLight(level, '3')).status, 409);
         if (status.connected) {
             assert.equal(JSON.parse((await request(true, level)).data), status.frame_light_pct);
             assert.equal(JSON.parse((await request(true, lamp)).data).brightness, 50);
-        } else assert.equal((await request(true, level)).status, 503);
+        } else {
+            assert.equal((await request(true, level)).status, 503);
+            assert.equal((await request(true, lamp)).status, 503);
+        }
         fs.unlinkSync(path.join(root, cause));
     }
+    assert.equal((await request(true, level)).status, 503, 'no new target after reconnect');
     const full = await changeLight(lamp, '{"hue": 0, "brightness":100.0, "saturation": 0.0}');
     assert.equal(full.status, 204);
     assert.deepEqual(JSON.parse((await request(true, lamp)).data), {hue: 0, saturation: 0, brightness: 100});
