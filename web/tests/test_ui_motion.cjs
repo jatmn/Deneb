@@ -647,6 +647,22 @@ async function checkRecovery(app) {
     }
     ui.updateStatus(running);
     assert.equal(feedback.textContent, '');
+    /* An unconfirmed Resume belongs to its paused print. Live status seen on
+     * another page ends it; offline snapshots do not. */
+    const away = async (...frames) => {
+        ui.updateStatus(paused);
+        await app.cmd('resume');
+        ui.currentPage = 'settings';
+        for (const frame of frames) app.liveStatus(frame);
+        ui.currentPage = 'control';
+        ui.updateStatus(ui.lastStatus);
+        return feedback.textContent;
+    };
+    const next = {...paused, filename: 'next.gcode'};
+    assert.equal(await away(stale, paused), app.i18n.t('web.control.resume_unknown'));
+    assert.equal(await away(idle, next), '');
+    assert.equal(await away(stale, next), '', 'a different file is a different print');
+    ui.updateStatus(running);
     let expire;
     context.setTimeout = (fn, ms) => { assert.equal(ms, 10000); expire = fn; return 42; };
     context.clearTimeout = id => assert.equal(id, 42);

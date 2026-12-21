@@ -160,6 +160,7 @@ Deneb.ui = {
     updateStatus: function(data) {
         data = data || {};
         this.lastStatus = data;
+        this.dropPrintCommand(data);
         var live = this.hasTelemetry(data);
         var status = live ? data.status : 'offline';
         var help = document.getElementById('connection-help');
@@ -546,11 +547,19 @@ Deneb.ui = {
         this.readout('fault-help', active ? Deneb.i18n.t('web.fault.' + category, this.faultGuidance[category]) : '');
     },
 
+    // Settled Pause or Resume feedback belongs to the print state it was sent
+    // from. Live status for another state or file ends it on any page.
+    dropPrintCommand: function(data) {
+        var command = Deneb.printCommand;
+        if (command && !command.pending && this.hasTelemetry(data) &&
+            (data.status !== command.state || data.filename !== command.filename))
+            Deneb.printCommand = null;
+        return Deneb.printCommand;
+    },
+
     updateMotionState: function() {
         var data = this.lastStatus || {};
-        var command = Deneb.printCommand;
-        if (command && !command.pending && this.hasTelemetry(data) && data.status !== command.state)
-            command = Deneb.printCommand = null;
+        var command = this.dropPrintCommand(data);
         var feedback = '';
         if (this.controlsAvailable(data) && data.status === 'paused' && data.resume_needs_stop === true &&
             !Deneb.cancelling && !(command && command.pending)) {
