@@ -23,7 +23,7 @@ module.exports = async function checkActivity(root, request, web, session) {
     // Start a fresh record so a rotation cannot split these six attempts.
     fs.renameSync(file, file + '.saved');
     assert.deepEqual(await read(), []);
-    assert.ok(!fs.existsSync(file));
+    assert.throws(() => fs.readFileSync(file), {code: 'ENOENT'});
 
     const put = (route, data) => request(true, route, 'PUT', data, web);
     assert.equal((await put('/api/v1/print_job/state', 'invalid')).status, 401);
@@ -48,9 +48,14 @@ module.exports = async function checkActivity(root, request, web, session) {
         {group: 'job', method: 'PUT', denied: true},
         {group: 'printer', method: 'POST', denied: true}
     ]);
-    assert.deepEqual(fs.readFileSync(file), before);
-
-    fs.appendFileSync(file, '0 routed printer put private data'.padEnd(63) + '\n');
+    // Append the malformed entry to the exact history we verified.
+    const fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW);
+    try {
+        assert.deepEqual(fs.readFileSync(fd), before);
+        fs.appendFileSync(fd, '0 routed printer put private data'.padEnd(63) + '\n');
+    } finally {
+        fs.closeSync(fd);
+    }
     assert.deepEqual(await read(), []);
     fs.renameSync(file + '.saved', file);
 };
