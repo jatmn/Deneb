@@ -165,6 +165,19 @@ carried until then, and afterwards only as the way back to stock.
 The separate AVR bootloader image in the stock programmer directory is not
 covered by this entry and stays outside the repository.
 
+## Modern Marlin host probe
+
+Run `motion-controller/modern/check.sh` on Debian 13 with the host packages
+listed in the script. An optional argument supplies the upstream tarball
+offline. The script verifies the [Marlin 2.1.2.8 archive](https://codeload.github.com/MarlinFirmware/Marlin/tar.gz/1cd56c4ccd483045eb5a92c99e3ad3b5ab1bea6d)
+against SHA-256 `01c72492f086e549647d031f1539241e2e8e16b620a1a434e8ce2e107d829e27`.
+It builds the default RAMPS Mega 2560 example twice, enabling
+`EMERGENCY_PARSER` and `ADVANCED_OK` only for the second build.
+The simavr 1.6 probe measures time from submitting the newline of
+`M410` to the first planner quick-stop call during a dwell. It uses
+simulated temperature inputs with no movement. This measures protocol
+handling only and gives no stopping distance or timing guarantee for a printer.
+
 ## MIPS cross-toolchain
 
 The native package uses the [OpenWrt 25.12.6 ramips/mt76x8 toolchain](https://downloads.openwrt.org/releases/25.12.6/targets/ramips/mt76x8/).

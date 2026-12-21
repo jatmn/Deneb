@@ -15,6 +15,13 @@ The verified OpenWrt toolchain build includes these runtime components:
 The compiler distribution and corresponding source are pinned in
 [Source Provenance](docs/SOURCE_PROVENANCE.md#mips-cross-toolchain).
 
+### Optional host simulation of Marlin 2.1.2.8
+
+`motion-controller/modern/check.sh` compiles the upstream AVR example
+(GPL-3.0-or-later) and uses the host's simavr library (GPL-3.0-or-later)
+in a temporary directory. See [Source Provenance](docs/SOURCE_PROVENANCE.md#modern-marlin-host-probe).
+The test does not distribute those components or replace the stock firmware.
+
 ### Cura plugin and material identifiers
 
 - The optional Cura plugin is LGPL-3.0-or-later and integrates with Cura without copying Cura source.
