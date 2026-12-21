@@ -102,6 +102,11 @@ clear, idle and ready.
   A receipt confirms the request. The printer can still refuse the file.
   Jobs refreshes the queue and history when a print starts or ends and
   shows the printer’s error details if a check fails.
+  If **Acknowledge file refusal** appears in Jobs over HTTPS, read the
+  reason first. Acknowledging clears that refusal only. It never restarts
+  the print or resets the printer. If the reply is unconfirmed, check the
+  printer and choose **Refresh Jobs**. Wait for the current status before
+  trying again. Correct the file before submitting another print.
   Jobs also shows the free print storage on the microSD card. A G-code
   file larger than that is refused before anything is sent. A UFP file
   is unpacked on the printer, so Jobs only warns when the file itself is

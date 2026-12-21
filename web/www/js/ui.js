@@ -307,6 +307,37 @@ Deneb.ui = {
         pending.appendChild(message);
     },
 
+    showFileRefusal: function() {
+        var box = document.getElementById('jobs-refusal');
+        if (!box) return;
+        var id = Deneb.displayedRefusal();
+        var detail = id && this.lastStatus.diagnostics.error_detail;
+        var button = box.firstChild;
+        // Replace the action when its identity changes. Keep keyboard
+        // focus on an unchanged offer across ordinary telemetry updates.
+        if (button && (button.refusal !== id || button.detail !== detail)) {
+            box.textContent = '';
+            button = null;
+        }
+        var ack = Deneb.fileAck;
+        var matching = id && ack && ack.id === id;
+        this.readout('jobs-refusal-result', matching ? Deneb.i18n.t(ack.result) : '');
+        if (!id) return;
+        if (!button) {
+            button = document.createElement('button');
+            button.type = 'button';
+            button.refusal = id;
+            button.detail = detail;
+            button.setAttribute('aria-describedby', 'jobs-fault-detail jobs-refusal-result');
+            button.onclick = function() { return Deneb.ackFileRefusal(button); };
+            box.appendChild(button);
+        }
+        var label = Deneb.i18n.t('web.jobs.ack_file');
+        if (button.textContent !== label) button.textContent = label;
+        button.disabled = !!(ack && ack.pending) ||
+            !!(matching && (!ack.fresh || ack.result === 'web.jobs.ack_sent'));
+    },
+
     updateJobsPage: function(data) {
         // A newer print transition or decision has already requested a fresh list.
         if (data && Deneb.refreshJobs) return;
@@ -317,6 +348,7 @@ Deneb.ui = {
             fault.hidden = !liveError;
             this.readout('jobs-fault-detail', details && typeof details.error_detail === 'string' ?
                 details.error_detail : '');
+            this.showFileRefusal();
         }
         var hasJobsData = !!data;
         data = data || {};
@@ -727,6 +759,7 @@ Deneb.ui = {
                 '<strong data-i18n="web.status.error">Error</strong>' +
                 '<p id="jobs-fault-detail" class="job-changes"></p>' +
                 '<a href="#/status" data-i18n="web.nav.status">Status</a></div>' +
+                '<div id="jobs-refusal"></div><p id="jobs-refusal-result" role="status"></p>' +
                 '<div id="jobs-current">' +
                 '<div class="jobs-empty">--</div>' +
                 '</div></div>' +

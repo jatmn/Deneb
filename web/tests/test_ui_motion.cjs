@@ -1091,10 +1091,106 @@ async function liveJobs(app) {
     replies.shift()({});
     await finish();
     assert.equal(replies.length, 0);
+    await fileRefusal(app, error);
     delete fields['jobs-fault'];
     delete fields['jobs-fault-detail'];
     delete fields['jobs-pending'];
     app.network = oldNetwork;
+}
+
+async function fileRefusal(app, error) {
+    const original = context.window;
+    let expire, answer, reads = 0, reconnects = 0;
+    context.window = {...original, location: {protocol: 'https:', hash: '#/jobs'}, AbortController,
+        setTimeout(fn, ms) { assert.equal(ms, 10000); expire = fn; }, clearTimeout() { expire = null; }};
+    const box = fields['jobs-refusal'] = element();
+    const result = fields['jobs-refusal-result'] = element();
+    const sent = [];
+    app.network = null;
+    app.api = {
+        sseHasSnapshot: true, connectSSE() { reconnects++; }, pollStatus() {},
+        async get(path) { assert.equal(path, '/deneb/print_jobs'); reads++; return {}; },
+        post(path, body, signal) {
+            assert.equal(path, '/deneb/admin/ack-file-refusal');
+            sent.push(body);
+            return new Promise((resolve, reject) => {
+                answer = resolve;
+                signal.addEventListener('abort', () => reject(new Error('no reply')));
+            });
+        }
+    };
+    ui.currentPage = 'jobs';
+    ui.lastStatus = error;
+    const refusal = {...error, native_active: false, file_refusal_id: '18446744073709551615',
+        diagnostics: {...error.diagnostics, error_key: 'command_fault', error_category: 'command'}};
+    for (const patch of [
+        ...[null, 123, '0', '03', '-1', '1.0', '3\n', '18446744073709551616'].map(file_refusal_id => ({file_refusal_id})),
+        {connected: false}, {serviceUnavailable: true}, {has_error: false}, {status: 'idle'},
+        {native_active: true}, {is_paused: true}, {is_printing: true}, {native_stop_allowed: true},
+        {diagnostics: {error_detail: ' '}}, {diagnostics: {...refusal.diagnostics, error_category: 'thermal'}}
+    ]) {
+        ui.updateStatus({...refusal, ...patch});
+        assert.ok(!box.firstChild);
+    }
+    app.ramPreview = true;
+    ui.updateStatus(refusal);
+    assert.ok(!box.firstChild);
+    app.ramPreview = false;
+    context.window.location.protocol = 'http:';
+    ui.updateStatus(refusal);
+    assert.ok(!box.firstChild);
+    context.window.location.protocol = 'https:';
+    app.liveStatus({...refusal, file_refusal_id: '7'});
+    const old = box.firstChild;
+    app.liveStatus(refusal);
+    const button = box.firstChild;
+    assert.notEqual(button, old);
+    app.liveStatus({...refusal});
+    assert.equal(box.firstChild, button);
+    old.onclick();
+    context.window.location.hash = '#/about';
+    button.onclick();
+    context.window.location.hash = '#/jobs';
+    assert.deepEqual(sent, []);
+    const lost = button.onclick();
+    button.onclick();
+    assert.deepEqual(sent, [refusal.file_refusal_id]);
+    expire();
+    await lost;
+    assert.equal(result.textContent, app.i18n.t('web.jobs.ack_unknown'));
+    app.loadJobs();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reconnects, 1);
+    assert.ok(button.disabled, 'history and locale refresh cannot authorize another attempt');
+    assert.equal(sent.length, 1);
+    for (const [reply, key] of [
+        [{acknowledged: true, extra: true}, 'ack_unknown'],
+        [() => Promise.reject({outcome: 'stale'}), 'ack_rejected'],
+        [{acknowledged: true}, 'ack_sent']
+    ]) {
+        app.liveStatus({...refusal});
+        assert.ok(!button.disabled);
+        const request = button.onclick();
+        answer(typeof reply === 'function' ? reply() : reply);
+        await request;
+        assert.equal(result.textContent, app.i18n.t('web.jobs.' + key));
+    }
+    app.liveStatus({...refusal});
+    assert.ok(button.disabled && !expire);
+    app.liveStatus({...refusal, file_refusal_id: '8'});
+    const later = box.firstChild.onclick();
+    app.liveStatus({...refusal, file_refusal_id: '9'});
+    answer({acknowledged: true});
+    await later;
+    assert.ok(!box.firstChild.disabled && !result.textContent);
+    const before = reads;
+    app.liveStatus(idle);
+    assert.ok(!box.firstChild && fields['jobs-fault'].hidden);
+    assert.equal(reads, before + 1);
+    await new Promise(resolve => setImmediate(resolve));
+    delete fields['jobs-refusal'];
+    delete fields['jobs-refusal-result'];
+    context.window = original;
 }
 
 /* Reformat: nothing without a supported build, one prepare per click, the
