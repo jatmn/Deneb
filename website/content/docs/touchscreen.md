@@ -408,18 +408,18 @@ controls vary by build.
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (57)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (58)</button>
     <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (13)</button>
     <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (15)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (29)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (30)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 57 of 57</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 58 of 58</span>
 </div>
 
 <div class="deneb-catalog">
 <article class="deneb-screen" data-category="printing">
-  <a class="deneb-zoom" href="/images/screens/home.png" data-title="Home" data-caption="Scroll to reach all controls. On the installed touchscreen, tap the printer name for Network or the connection indicator for Digital Factory. No live link means the connector has not confirmed a current connection. The Digital Factory page shows the last report.">
+  <a class="deneb-zoom" href="/images/screens/home.png" data-title="Home" data-caption="Scroll to reach all controls. On the installed touchscreen, tap the printer name for Network or the connection indicator for Digital Factory. No live link means the connector has not confirmed a current connection. The Digital Factory page shows the last report and still offers a connection retry, even when that report says Connected.">
     <div class="deneb-bezel">
       <img src="/images/screens/home.png" width="320" height="240" alt="Home screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -429,7 +429,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Home</h3>
-    <p>Scroll to reach all controls. On the installed touchscreen, tap the printer name for Network or the connection indicator for Digital Factory. No live link means the connector has not confirmed a current connection. The Digital Factory page shows the last report.</p>
+    <p>Scroll to reach all controls. On the installed touchscreen, tap the printer name for Network or the connection indicator for Digital Factory. No live link means the connector has not confirmed a current connection. The Digital Factory page shows the last report and still offers a connection retry, even when that report says Connected.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
@@ -1116,6 +1116,20 @@ controls vary by build.
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Retry connection</h3>
     <p>Retry connection keeps the saved pairing while requesting another connection.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/digital-factory-no-link.png" data-title="Connector stopped" data-caption="Home shows No live link, but the last report still says Connected. Retry connection keeps the saved pairing. If the link has already come back, the retry leaves it connected.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/digital-factory-no-link.png" width="320" height="240" alt="Digital Factory with Connected as the last report and Retry connection available" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Connector stopped</h3>
+    <p>Home shows No live link, but the last report still says Connected. Retry connection keeps the saved pairing. If the link has already come back, the retry leaves it connected.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

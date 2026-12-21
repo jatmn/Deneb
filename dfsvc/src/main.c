@@ -1126,17 +1126,19 @@ static void write_status_file(int state, const char *pin)
         last_stat_valid = false;
         return;
     }
+#ifdef DENEB_IMAGE_STORAGE
+    /* Lock before the report says connected. A reader that finds it
+     * unlocked can then treat it as left behind by an exited connector. */
+    bool locked = state != DF_STATE_CONNECTED ||
+                  ((live_report = fcntl(fileno(fp), F_DUPFD_CLOEXEC, 3)) >= 0 &&
+                   !flock(live_report, LOCK_EX | LOCK_NB));
+#endif
     int written = pin_str[0]
         ? fprintf(fp, "state=%s pin=%s\n", df_state_name(state), pin_str)
         : fprintf(fp, "state=%s\n", df_state_name(state));
-#ifdef DENEB_IMAGE_STORAGE
-    if (state == DF_STATE_CONNECTED)
-        live_report = fcntl(fileno(fp), F_DUPFD_CLOEXEC, 3);
-#endif
     int closed = fclose(fp);
 #ifdef DENEB_IMAGE_STORAGE
-    if (state == DF_STATE_CONNECTED &&
-        (written < 0 || closed || live_report < 0 || flock(live_report, LOCK_EX | LOCK_NB))) {
+    if (state == DF_STATE_CONNECTED && (written < 0 || closed || !locked)) {
         if (live_report >= 0) close(live_report);
         live_report = -1;
         last_stat_valid = false;
@@ -2965,6 +2967,20 @@ int main(int argc, char **argv)
             }
             if (!want_connect || g_stop)
                 break;
+            char saved_cluster[160] = "";
+            if (connect_requested && current_state == DF_STATE_CONNECTED)
+                uci_get("ultimaker.option.cluster_id", "", saved_cluster,
+                        sizeof(saved_cluster));
+            if (saved_cluster[0]) {
+                /* The session already satisfies Connect, for example a
+                 * touchscreen retry that raced a recovering link. Keep it,
+                 * withdraw the pairing request and restore the report.
+                 * A Disconnect in the same batch removed the pairing, so
+                 * that Connect still starts a new session. */
+                clear_pair_request();
+                publish_status(pub, current_state, current_pin);
+                continue;
+            }
             if (connect_requested) {
                 pairing_requested = true;
                 create_pair_request();
