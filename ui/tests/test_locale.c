@@ -78,7 +78,8 @@ static void test_capacity(void)
     char value[16];
 
     /* Every default but the last, every reserved JSON-only slot, one excess
-     * key, then the last default once the table is full. */
+     * key, then the last default and a replacement of the first default once
+     * the table is full. */
     FILE *file = fopen("capacity.json", "w");
     assert(file != NULL);
     assert(fputc('{', file) == '{');
@@ -86,12 +87,13 @@ static void test_capacity(void)
         assert(fprintf(file, "\"%s\": \"T%d\",\n", en_defaults[i].key, i) > 0);
     for (int i = 0; i <= EXTRA_SLOTS; i++)
         assert(fprintf(file, "\"capacity.extra_%d\": \"X%d\",\n", i, i) > 0);
-    assert(fprintf(file, "\"%s\": \"Late\"}", en_defaults[LATE].key) > 0);
+    assert(fprintf(file, "\"%s\": \"Late\",\n", en_defaults[LATE].key) > 0);
+    assert(fprintf(file, "\"%s\": \"Again\"}", en_defaults[0].key) > 0);
     assert(ftell(file) < MAX_FILE_SIZE);
     assert(fclose(file) == 0);
 
     assert(locale_set("capacity") == 0);
-    for (int i = 0; i < LATE; i++) {
+    for (int i = 1; i < LATE; i++) {
         snprintf(value, sizeof(value), "T%d", i);
         assert(strcmp(locale_get(en_defaults[i].key), value) == 0);
     }
@@ -103,6 +105,7 @@ static void test_capacity(void)
     snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS);
     assert(locale_get(key) == key);
     assert(strcmp(locale_get(en_defaults[LATE].key), "Late") == 0);
+    assert(strcmp(locale_get(en_defaults[0].key), "Again") == 0);
 
     /* A smaller catalog reuses the first JSON-only slot. */
     assert(locale_set("fixture.custom") == 0);
@@ -111,7 +114,7 @@ static void test_capacity(void)
     assert(locale_get(key) == key);
     snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS - 1);
     assert(locale_get(key) == key);
-    assert(strcmp(locale_get(en_defaults[0].key), "T0") != 0);
+    assert(strcmp(locale_get(en_defaults[0].key), "Again") != 0);
     assert(strcmp(locale_get(en_defaults[LATE].key), en_defaults[LATE].val) == 0);
     assert(unlink("capacity.json") == 0);
 }
