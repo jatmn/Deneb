@@ -492,6 +492,11 @@ static void check_copy_failures(void)
     assert(copy_reply(IMAGE_INSTALL_WRONG_BOARD) == IMAGE_INSTALL_WRONG_BOARD);
     assert(copy_reply(IMAGE_INSTALL_COPY_FAILED) == IMAGE_INSTALL_COPY_FAILED);
     assert(copy_reply(IMAGE_INSTALL_UPDATE) == IMAGE_INSTALL_COPY_FAILED);
+    assert(copy_reply(IMAGE_INSTALL_STOCK) == IMAGE_INSTALL_COPY_FAILED);
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    assert(copy_reply(IMAGE_INSTALL_REINSTALL) == IMAGE_INSTALL_COPY_FAILED);
+    assert(copy_reply(IMAGE_INSTALL_DOWNGRADE) == IMAGE_INSTALL_COPY_FAILED);
+#endif
     assert(copy_reply(-1) == IMAGE_INSTALL_COPY_FAILED);
     assert(copy_reply(IMAGE_INSTALL_VERDICTS) == IMAGE_INSTALL_COPY_FAILED);
     /* The private directory must be ours alone. */
@@ -708,6 +713,8 @@ static enum image_install_verdict prepare_choice(int index)
     assert(!ui.preparing && atomic_load(&worker_state) == IDLE);
     for (int i = 0; i < ui.count; ++i)
         assert(lv_obj_is_hidden(ui.files[i]));
+    if (!image_install_offered(ui.plan.verdict))
+        assert(ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
     return ui.plan.verdict;
 }
 
@@ -1114,9 +1121,15 @@ static void check_swap_before_copy(void)
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NOT_NEWER);
     assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.not_newer")));
     leave_installer();
-    /* Not enough RAM for the copy. */
     deneb_update("ultimaker_um2-connect", "1.3.0");
     write_file("usb/update.deneb", data, used);
+}
+#endif
+
+/* Both the direct copy and the USB child must preserve copy errors. */
+static void check_copy_refusals(void)
+{
+    /* Not enough RAM for the copy. */
     memory(1024);
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_NO_SPACE);
     assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.no_space")));
@@ -1137,7 +1150,8 @@ static void check_swap_before_copy(void)
     assert(!rename("update.saved", "usb/update.deneb"));
     assert(sysupgrade_calls() == 0);
 }
-#else
+
+#ifndef DENEB_IMAGE_INSTALL
 /* Every image: the copy is checked, but nothing can be written. */
 static void check_disabled(void)
 {
@@ -1174,6 +1188,9 @@ static void check_disabled(void)
     assert(file_size("checks") == 3 && refused_with("update.bad_signature") && ui.fd < 0);
     leave_installer();
     assert(!rename("scanned", "usb/update.deneb"));
+
+    check_copy_refusals();
+    assert(file_size("checks") == 3);
 
     const char *changes[] = {"changed-drive", "wrong-mount", "replace-copy"};
     for (size_t i = 0; i < sizeof(changes) / sizeof(*changes); ++i) {
@@ -1258,6 +1275,7 @@ int main(int argc, char **argv)
 #endif
     check_stock_install();
     check_swap_before_copy();
+    check_copy_refusals();
     screen_mgr_pop();
 #else
     check_disabled();

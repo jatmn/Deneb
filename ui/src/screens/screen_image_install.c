@@ -84,15 +84,17 @@ static bool install_allowed(void)
            !backend_is_stop_print_inflight();
 }
 
-/* The verdicts image_install_copy gives. Anything else from the copy child
- * is a failed copy. */
+/* Only copy results may pass through. Keep the returns separate because
+ * GCC 14.2 on x86-64 at -O2 inverted the test when these cases shared a return. */
 static enum image_install_verdict copy_reply(int verdict)
 {
     switch (verdict) {
     case IMAGE_INSTALL_COPIED:
+        return IMAGE_INSTALL_COPIED;
     case IMAGE_INSTALL_NO_SPACE:
+        return IMAGE_INSTALL_NO_SPACE;
     case IMAGE_INSTALL_WRONG_BOARD:
-        return (enum image_install_verdict)verdict;
+        return IMAGE_INSTALL_WRONG_BOARD;
     default:
         return IMAGE_INSTALL_COPY_FAILED;
     }
