@@ -749,9 +749,11 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         src/fonts/deneb_font_i18n_16.c
         ../common/print/background_action.c)
     target_include_directories(deneb-setup-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    # Keep the production save deadline. A frame-light save runs four uci
+    # children, and a shorter deadline expires on a loaded CI runner.
     target_compile_definitions(deneb-setup-tests PRIVATE
         DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE DENEB_IMAGE_ADMIN DENEB_SETTINGS_UCI="./uci"
-        DENEB_SETTINGS_TMPDIR="." DENEB_SETTINGS_TIMEOUT_MS=350
+        DENEB_SETTINGS_TMPDIR="."
         DENEB_RESET_INPUT="reset-input"
         DENEB_RELEASE_CLIENT="./mock-release" DENEB_RELEASE_TIMEOUT_MS=500
         DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="maintenance.lock" LOCALE_DIR="."
