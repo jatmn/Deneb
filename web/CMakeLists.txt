@@ -360,6 +360,9 @@ if(NODE_EXECUTABLE)
         COMMAND "${NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_api_sse.cjs")
     add_test(NAME deneb-browser-motion-tests
         COMMAND "${NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_ui_motion.cjs")
+    add_test(NAME deneb-socket-address-tests
+        COMMAND "${NODE_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/test_socket_address.cjs")
+    set_tests_properties(deneb-socket-address-tests PROPERTIES TIMEOUT 60)
     if(BUILD_HOST_STUB)
         add_executable(deneb-preview-api-fixture ${DENEB_API_SOURCES}
             src/api_admin.c src/upload_receipt.c src/history_queue.c
