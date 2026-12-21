@@ -91,7 +91,7 @@ const char *backend_get_print_backend_command_url(void) { return backend_route.c
 int backend_is_ready(void) { return state.connected && !state.has_error; }
 int backend_print_start_allowed(void)
 {
-    return !deneb_status_state_manual_busy(&state) &&
+    return !state.plate_id && !deneb_status_state_manual_busy(&state) &&
         deneb_print_start_allowed(state.connected, state.has_error,
                                      state.is_paused, state.is_printing);
 }
@@ -537,7 +537,7 @@ int backend_is_ready(void)
 
 int backend_print_start_allowed(void)
 {
-    return !deneb_status_state_manual_busy(&state) &&
+    return !state.plate_id && !deneb_status_state_manual_busy(&state) &&
         deneb_print_start_allowed(state.connected, state.has_error,
                                      state.is_paused, state.is_printing);
 }

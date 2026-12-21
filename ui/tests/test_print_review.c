@@ -65,7 +65,7 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 
 const printer_state_t *backend_get_state(void) { return &observed; }
 int backend_has_active_print_context(void) { return 0; }
-int backend_print_start_allowed(void) { return 1; }
+int backend_print_start_allowed(void) { return observed.connected && !observed.plate_id; }
 int backend_is_stop_print_inflight(void) { return 0; }
 int backend_pause_print(void) { forbidden++; return -1; }
 int backend_resume_print(void) { forbidden++; return -1; }
@@ -936,6 +936,29 @@ static void check_pages(const char *dir)
     free(broken.data);
 
     screen_mgr_push(&screen_print);
+
+    /* Deferring the plate check blocks Review and a newly occupied plate
+     * also blocks Start on an already open review. Neither sends a job. */
+    snprintf(selected_name, sizeof(selected_name), "match.gcode");
+    snprintf(selected_path, sizeof(selected_path), "usb/match.gcode");
+    observed.plate_id = 42;
+    click(locale_get("print.review"));
+    assert(shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
+    observed.connected = false;
+    click(locale_get("print.review"));
+    assert(shown(locale_get("material.busy")) && !sent_jobs);
+    observed.connected = true;
+    observed.plate_id = 0;
+    open_file("match.gcode");
+    observed.plate_id = 43;
+    click(locale_get("print.start"));
+    assert(shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
+    observed.plate_id = 0;
+    open_file("mismatch.gcode");
+    observed.plate_id = 44;
+    click(locale_get("print.start"));
+    assert(shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
+    observed.plate_id = 0;
 
     /* A matching file with a preview starts straight from the review. */
     open_file("match.gcode");

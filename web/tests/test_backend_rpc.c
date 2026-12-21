@@ -572,6 +572,13 @@ static void test_pending_recovery(void)
     assert(fclose(job) == 0);
     memset(&state, 0, sizeof(state));
     state.connected = true;
+#ifndef TEST_WEB_BACKEND
+    assert(backend_print_start_allowed());
+    state.plate_id = 17;
+    assert(!backend_print_start_allowed());
+    state.plate_id = 0;
+    assert(backend_print_start_allowed());
+#endif
     backend_route.command_url = "inproc://deneb-lost-continue";
     void *peer = zmq_socket(zmq_ctx, ZMQ_REP);
     assert(peer && zmq_bind(peer, backend_route.command_url) == 0);

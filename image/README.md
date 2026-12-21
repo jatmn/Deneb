@@ -408,6 +408,12 @@ Neither result proves a clean wipe, a successful boot or
 
 ## Settings during an in-place update
 
+Deneb keeps the empty, private file at `/etc/deneb/plate-occupied` when a
+print may remain on the build plate. The host backup test checks both an
+occupied and a cleared plate. After a restart the installed service reads
+the marker before opening motion control or serving commands. If it cannot
+restore the plate state, it exits.
+
 OpenWrt's normal settings backup includes UCI configuration, Dropbear
 keys and the system password file. The [Deneb settings list](files/lib/upgrade/keep.d/deneb)
 adds the setup marker, card receipt, Web sign-in settings, TLS identity,
