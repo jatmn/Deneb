@@ -308,6 +308,9 @@
   "factory_reset.warning": "恢复出厂设置会清除本地打印机设置并重启。",
   "factory_reset.started": "恢复出厂设置已开始",
   "digital_factory.title": "Digital Factory",
+  "digital_factory.receiving": "正在下载打印文件",
+  "digital_factory.receive_failed": "下载失败",
+  "digital_factory.check_jobs": "未确认，请检查 Jobs",
   "digital_factory.cluster": "集群",
   "digital_factory.service": "服务"
 }

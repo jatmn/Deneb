@@ -250,6 +250,11 @@ static void run_main_loop(void)
                 screen_mgr_push(&screen_notice);
                 continue;
             }
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+            screen_mgr_update_transfer(prompt_allowed(current) && backend_print_start_allowed() &&
+                !backend_get_state()->plate_id && !backend_has_active_print_context() &&
+                !backend_has_stoppable_print_context() && !backend_has_abort_print_context());
+#endif
             now = monotonic_ms();
         }
 #ifdef DENEB_TOUCH_SOUND

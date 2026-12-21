@@ -14,6 +14,12 @@ preview opens setup and lets you explore the menus, review USB files,
 and check microSD and network status. It cannot start a
 print, move the printer or heat it. Settings last until the next reboot.
 
+On the installed touchscreen, the title bar on Home, Status and Digital
+Factory can show **Receiving print** or **Transfer failed** while the
+printer is idle. **Unconfirmed. Check Jobs** means the printer may already
+have queued the file. Check the printer and [Jobs in the Web UI](/docs/web-ui/)
+before sending another copy. The message clears on its own.
+
 In the interactive preview, wait for Deneb to start, insert a trusted FAT
 stick and choose **Print from USB**. Deneb automatically reads the first
 partition without writing to it. Unplug the stick when you're done.
