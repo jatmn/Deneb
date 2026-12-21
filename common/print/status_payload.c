@@ -181,6 +181,7 @@ static const status_field_t status_fields[] = {
     FIELD("jobLineNumber", INT, job_line_number),
     FIELD("policyRefused", TRUTH, policy_refused),
     SPECIAL("received_faults", FAULTS),
+    FIELD("resumeNeedsStop", TRUTH, resume_needs_stop),
     FIELD("topcapIsPresent", TRUTH, topcap_present),
     SPECIAL("materialSampleMs", MATERIAL_SAMPLE),
     FIELD("denebErrorDetail", TEXT, error_detail),
