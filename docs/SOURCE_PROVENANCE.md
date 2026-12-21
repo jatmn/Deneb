@@ -84,6 +84,27 @@ manifest, package versions and integrity hashes before a frozen install.
 The cache path includes the lock digest. Run `bash tools/install-host-js-selftest.sh`
 to check that a competing lock, changed range and invalid digest fail.
 
+## Optional Connect comparison on Debian 13 amd64
+
+Run `bash motion-controller/reference/check.sh` on a development host with
+a C compiler, binutils, libelf, curl, dpkg and the usual build tools.
+The [script](../motion-controller/reference/check.sh) pins each input by
+SHA-256 and unpacks it in a temporary directory. For an offline run, pass
+a directory containing `reference.tgz` and the six packages named
+`gcc-avr.deb`, `binutils-avr.deb`, `avr-libc.deb`, `arduino-core-avr.deb`,
+`libsimavr-dev.deb` and `libsimavr2.deb`. Neither mode installs packages
+or keeps a generated controller image.
+
+The [public Connect tree](https://github.com/Ultimaker/UltimakerMarlin/tree/acb22046c69a50b8266d9cb047b0bdde217ec7a2)
+needs a missing include marker, raw port aliases, interrupt helpers
+and diagnostic strings to build. The script supplies those in scratch
+space and fixes the build time at the commit date. The probe boots the
+reference and stock programs separately in simavr. It models board
+straps, power feedback, SPI transfers and fixed sensor readings. It
+checks only startup, the three status responses and their acknowledgements.
+The two programs differ in size, machine identity and position format.
+Never use the reference build for programming or recovery.
+
 ## Stock motion-controller firmware
 
 Recorded 2026-12-09.
@@ -143,6 +164,19 @@ carried until then, and afterwards only as the way back to stock.
 
 The separate AVR bootloader image in the stock programmer directory is not
 covered by this entry and stays outside the repository.
+
+## Modern Marlin host probe
+
+Run `motion-controller/modern/check.sh` on Debian 13 with the host packages
+listed in the script. An optional argument supplies the upstream tarball
+offline. The script verifies the [Marlin 2.1.2.8 archive](https://codeload.github.com/MarlinFirmware/Marlin/tar.gz/1cd56c4ccd483045eb5a92c99e3ad3b5ab1bea6d)
+against SHA-256 `01c72492f086e549647d031f1539241e2e8e16b620a1a434e8ce2e107d829e27`.
+It builds the default RAMPS Mega 2560 example twice, enabling
+`EMERGENCY_PARSER` and `ADVANCED_OK` only for the second build.
+The simavr 1.6 probe measures time from submitting the newline of
+`M410` to the first planner quick-stop call during a dwell. It uses
+simulated temperature inputs with no movement. This measures protocol
+handling only and gives no stopping distance or timing guarantee for a printer.
 
 ## MIPS cross-toolchain
 

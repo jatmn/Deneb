@@ -214,15 +214,16 @@ Command format: `COMMAND<json_payload`
 
 ## Digital Factory Bridge
 
-The touchscreen calls `/usr/bin/deneb-api digital-factory` locally for status,
+The touchscreen calls `/usr/bin/deneb-api digital-factory` locally for
 connect and disconnect requests. Native `deneb-dfsvc` owns the cloud
-connection. The RAM preview disables pairing.
+connection and publishes the status and PIN. The RAM preview disables pairing.
 
 The [image package](../image/packages/deneb-dfsvc/Makefile) installs
 `/etc/init.d/deneb-dfsvc`, disabled by default. On **Connect**, the API
-creates the pairing request, enables the service and starts it. A status
-check leaves the service alone. [Disconnect](src/screens/screen_digital_factory.c)
-opens a warning. Choose **Disconnect** above **Cancel** to confirm.
+creates the pairing request, enables the service and starts it. **Retry
+connection** requests another connection without first clearing the stored
+binding. Both actions share the lock with [Disconnect](src/screens/screen_digital_factory.c),
+which opens a warning. Choose **Disconnect** above **Cancel** to confirm.
 Tapping the same spot again cancels. After a successful disconnect, the
 touchscreen clears the cluster setting, stops the service and disables it.
 See [project status](../docs/PROJECT_STATUS.md) for target coverage.
@@ -262,7 +263,7 @@ Home (Deneb)
         +-- Frame Lighting
         +-- Factory Reset
         +-- About Deneb
-        +-- Check for update (only with DENEB_RELEASE_CHECK, which no image sets)
+        +-- Check for update (installed developer builds with --release-check)
 ```
 
 See the [interactive image comparison](../docs/STOCK_UI_COVERAGE.md#interactive-image-comparison)

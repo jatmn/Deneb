@@ -6,7 +6,8 @@
 # the build-info record. image/build.sh, image/stage-packages.sh,
 # image/inventory.sh and the signed update tools in tools/ use it.
 #
-# A release build sets DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH. Each part is
+# A release build sets DENEB_RELEASE_VERSION=MAJOR.MINOR.PATCH at the
+# matching vMAJOR.MINOR.PATCH tag. Each part is
 # 0 or one to six digits without a leading zero, the grammar of
 # install_file_version_valid() in common/print/install_file_verify.c, and
 # 0.0.0 is not a release. Every other build is a test build named
@@ -66,6 +67,20 @@ deneb_version_resolve() {
     fi
     if [[ $dirty == true ]]; then suffix=.dirty; fi
     printf '0.0.0-test+%s%s\n' "${commit:0:12}" "$suffix"
+}
+
+# Check the exact local ref, then peel the object it named. The build
+# uses a snapshot and the inventory may run after HEAD has moved.
+deneb_version_tag() {
+    local version=$1 commit=$2 checkout=$3 object
+    if deneb_version_test "$version"; then return 0; fi
+    deneb_version_release "$version" || return 1
+    if ! object=$(git -C "$checkout" show-ref --verify --hash "refs/tags/v$version" 2>/dev/null) ||
+       [[ $(git -C "$checkout" rev-parse --verify --quiet "$object^{commit}") != "$commit" ]]; then
+        echo "version: expected refs/tags/v$version at $commit" >&2
+        return 1
+    fi
+    printf 'v%s\n' "$version"
 }
 
 # Print the version signed update metadata must carry for an image version.
