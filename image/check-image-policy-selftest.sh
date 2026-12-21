@@ -188,7 +188,7 @@ for profile in OFF ON; do
     done
     sed -i 's/^DENEB_RAM_PREVIEW:=OFF$/DENEB_RAM_PREVIEW:=ON/' "$pkg/interactive.mk"
 done
-# Only full administration needs the interactive UI and libuci in the API.
+# Only full administration needs libuci in the interactive UI and API.
 cp "$script_dir/packages/interactive.mk" "$pkg/"
 sed -i 's/^DENEB_INSTALLED:=OFF$/DENEB_INSTALLED:=ON/' "$pkg/interactive.mk"
 metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
@@ -204,10 +204,9 @@ for app in ui web dfsvc; do
     [[ $metadata != *DENEB_RELEASE_CHECK* ]]
     [[ $app != dfsvc ]] || continue
     [[ $metadata == *-DDENEB_IMAGE_ADMIN=ON* && $metadata == *-DDENEB_RAM_PREVIEW=OFF* ]]
+    [[ $metadata == *+libuci* ]]
     if [[ $app == ui ]]; then
         [[ $metadata == *-DDENEB_STATUS_ONLY=OFF* ]]
-    else
-        [[ $metadata == *+libuci* ]]
     fi
 done
 echo 'PASS: interactive clients select the existing connector with its trust store'

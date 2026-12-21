@@ -394,6 +394,9 @@ if(DENEB_IMAGE_ADMIN)
     endif()
     if(NOT CMAKE_CROSSCOMPILING)
         target_compile_definitions(deneb-ui PRIVATE DENEB_ADMIN_ROOT="/dev/null")
+    elseif(NOT DENEB_RAM_PREVIEW)
+        target_compile_definitions(deneb-ui PRIVATE DENEB_WIFI_PROFILE)
+        target_link_libraries(deneb-ui PRIVATE uci)
     endif()
 endif()
 if(DENEB_IMAGE_ADMIN AND NOT DENEB_STATUS_ONLY AND NOT BACKEND_COMM_STUB AND CMAKE_CROSSCOMPILING)
@@ -580,6 +583,20 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     endforeach()
     target_compile_definitions(deneb-image-network-locale-tests PRIVATE DENEB_IMAGE_BOOT)
     target_compile_definitions(deneb-installed-network-locale-tests PRIVATE DENEB_IMAGE_BOOT DENEB_USB_MEDIA)
+
+    add_executable(deneb-forget-wifi-tests tests/test_forget_wifi.c src/drivers/fb_driver_stub.c
+        src/screen_mgr.c src/locale.c src/app_fonts.c src/screens/screen_network.c
+        src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
+        src/net_utils.c src/wifi_setup.c src/eth_setup.c src/tls_fingerprint.c
+        ../common/print/sha256.c ../common/print/print_string.c
+        ../common/print/admin_settings.c ../common/print/background_action.c ../common/print/record_file.c)
+    target_include_directories(deneb-forget-wifi-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS} ../web/tests/fake-uci)
+    target_compile_definitions(deneb-forget-wifi-tests PRIVATE DENEB_IMAGE_BOOT DENEB_IMAGE_ADMIN
+        DENEB_WIFI_PROFILE DENEB_ADMIN_ROOT="." DENEB_WEB_TLS_DIR="." LOCALE_DIR=".")
+    target_link_options(deneb-forget-wifi-tests PRIVATE -Wl,--wrap=net_read_command -Wl,--wrap=system)
+    target_link_libraries(deneb-forget-wifi-tests PRIVATE deneb-lvgl m pthread)
+    add_test(NAME deneb-forget-wifi-tests COMMAND deneb-forget-wifi-tests)
+    set_tests_properties(deneb-forget-wifi-tests PROPERTIES TIMEOUT 10)
 
     foreach(df_test IN ITEMS deneb-digital-factory-status-tests deneb-image-digital-factory-status-tests)
         add_executable(${df_test} tests/test_digital_factory_status.c src/locale.c)

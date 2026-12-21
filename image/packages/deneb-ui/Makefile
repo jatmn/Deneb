@@ -16,7 +16,7 @@ define Package/deneb-ui
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=Deneb touchscreen
-  DEPENDS:=+libzmq-nc +libpthread +usign $(DENEB_ADMIN_DEPS)
+  DEPENDS:=+libzmq-nc +libpthread +usign $(DENEB_ADMIN_DEPS) $(if $(DENEB_FULL_ADMIN),+libuci)
 endef
 
 define Package/deneb-ui/conffiles

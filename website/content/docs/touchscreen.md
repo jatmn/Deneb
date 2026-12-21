@@ -564,7 +564,7 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/network.png" data-title="Network" data-caption="Hostname, Wi-Fi, and Ethernet status. Toggle Wi-Fi, import settings from a USB stick, or reset Ethernet to DHCP. There is no stock captive portal. At the bottom, the SHA-256 fingerprint of the Web UI certificate, to compare with your browser on the first visit.">
+  <a class="deneb-zoom" href="/images/screens/network.png" data-title="Network" data-caption="Hostname, Wi-Fi, and Ethernet status. Switch Wi-Fi off to keep the network, or confirm Forget Wi-Fi to remove it. Import settings from USB or reset Ethernet to DHCP. There is no stock captive portal. At the bottom, the SHA-256 fingerprint of the Web UI certificate, to compare with your browser on the first visit.">
     <div class="deneb-bezel">
       <img src="/images/screens/network.png" width="320" height="240" alt="Network screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -574,7 +574,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Network</h3>
-    <p>Hostname, Wi-Fi, and Ethernet status. Toggle Wi-Fi, import settings from a USB stick, or reset Ethernet to DHCP. There is no stock captive portal. At the bottom, the SHA-256 fingerprint of the Web UI certificate, to compare with your browser on the first visit.</p>
+    <p>Hostname, Wi-Fi, and Ethernet status. Switch Wi-Fi off to keep the network, or confirm Forget Wi-Fi to remove it. Import settings from USB or reset Ethernet to DHCP. There is no stock captive portal. At the bottom, the SHA-256 fingerprint of the Web UI certificate, to compare with your browser on the first visit.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
