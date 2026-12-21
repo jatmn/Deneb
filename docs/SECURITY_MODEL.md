@@ -352,7 +352,10 @@ This is what exists today. It is not an audit log.
 - The file `/tmp/deneb-remote.activity` (mode `0600`) holds 128 fixed
   records and starts over when full. A reboot clears it.
 - The Status screen shows **LAN request** for 15 seconds after the latest
-  record. It does not say who or what.
+  record. On the installed touchscreen, tap the badge or open
+  **Maintenance → Diagnostics → LAN requests**. The five newest available
+  records show age, group, method and routing decision. **Cura API**
+  labels the cluster route group. It does not identify the client.
 - Not recorded: reads, requests lighttpd refuses, unknown routes, SSH
   logins and the touchscreen's own actions.
 

@@ -15,6 +15,15 @@
 #ifdef DENEB_IMAGE_ADMIN
 #include "remote_activity.h"
 static lv_obj_t *remote_badge;
+#ifndef DENEB_STATUS_ONLY
+extern void open_lan_history(lv_event_t *e);
+#ifdef BACKEND_COMM_STUB
+void status_show_lan_badge_example(void)
+{
+    lv_obj_set_hidden(remote_badge, false);
+}
+#endif
+#endif
 #endif
 #include "ui_theme.h"
 #include "lvgl.h"
@@ -574,6 +583,11 @@ static lv_obj_t *status_create(void)
     lv_obj_set_style_pad_all(remote_badge, 3, 0);
     lv_label_set_text(remote_badge, locale_get("status.remote"));
     lv_obj_align(remote_badge, LV_ALIGN_BOTTOM_MID, 0, -3);
+#ifndef DENEB_STATUS_ONLY
+    lv_obj_set_clickable(remote_badge, true);
+    lv_obj_set_ext_click_area(remote_badge, 4);
+    lv_obj_add_event_cb(remote_badge, open_lan_history, LV_EVENT_CLICKED, NULL);
+#endif
     lv_obj_set_hidden(remote_badge, !deneb_remote_recent());
 #endif
 
