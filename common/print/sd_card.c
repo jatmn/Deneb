@@ -56,6 +56,7 @@
 #define SD_SETTINGS DENEB_SD_ROOT "/etc/deneb"
 #define SD_RECEIPT SD_SETTINGS "/card.cid"
 #define SD_LOCK DENEB_SD_ROOT "/tmp/deneb-maintenance.lock"
+#define SD_MARKER_LOCK DENEB_SD_ROOT "/tmp/deneb-sd-marker.lock"
 #define SD_DATA DENEB_SD_ROOT DENEB_PRINT_JOB_LOCAL_SCAN_DIR
 #define SD_SPOOL DENEB_SD_ROOT DENEB_PRINT_JOB_SPOOL_DIR
 #define SD_MIN_SECTORS (UINT64_C(4000000000) / 512)
@@ -294,17 +295,35 @@ static int read_layout_marker(dev_t disk)
  * the device and drop every inherited lease, socket and pipe before open.
  * Only the worker waits for this child, so caller exit remains independent
  * and a late probe is reaped even if there are no further inspections. */
-static int probe_layout_marker(dev_t disk)
+static int probe_layout_marker(dev_t disk, struct timespec until)
 {
-    pid_t child = fork();
-    if (child < 0)
+    /* Serialize probes across services and short-lived status commands.
+     * Only the worker waits on the lock. A request can expire while another
+     * process owns it, so check the deadline again before creating a child. */
+    int slot = open(SD_MARKER_LOCK, SD_READ | O_CREAT, 0600);
+    if (slot < 0)
         return -1;
+    struct stat st;
+    struct timespec now;
+    if (fstat(slot, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+        st.st_uid != geteuid() || flock(slot, LOCK_EX) ||
+        clock_gettime(CLOCK_MONOTONIC, &now) || now.tv_sec > until.tv_sec ||
+        (now.tv_sec == until.tv_sec && now.tv_nsec >= until.tv_nsec)) {
+        close(slot);
+        return -1;
+    }
+    pid_t child = fork();
     if (!child) {
-        if (syscall(SYS_close_range, 0U, ~0U, 0))
+        /* Retain only the probe lock through device close. Never keep
+         * the maintenance lock, even when called under an active lease. */
+        if (dup2(slot, STDIN_FILENO) < 0 || syscall(SYS_close_range, 1U, ~0U, 0))
             _exit(2);
         int result = read_layout_marker(disk);
         _exit(result < 0 ? 2 : result);
     }
+    close(slot);
+    if (child < 0)
+        return -1;
     int status;
     pid_t done;
     do {
@@ -316,9 +335,10 @@ static int probe_layout_marker(dev_t disk)
 }
 
 /* Serve recurring checks in arrival order. A caller owns its request until
- * it is removed under the lock. Only the device number leaves the lock. */
+ * it is removed under the lock. Copy the device and deadline before I/O. */
 struct marker_request {
     struct marker_request *next;
+    struct timespec until;
     dev_t disk;
     int result;
     bool done;
@@ -339,9 +359,10 @@ static void *marker_worker(void *unused)
         while (!marker.first)
             pthread_cond_wait(&marker.changed, &marker.lock);
         dev_t disk = marker.first->disk;
+        struct timespec until = marker.first->until;
         marker.state = MARKER_READING;
         pthread_mutex_unlock(&marker.lock);
-        int result = probe_layout_marker(disk);
+        int result = probe_layout_marker(disk, until);
         pthread_mutex_lock(&marker.lock);
         if (marker.state != MARKER_EXPIRED) {
             marker.first->result = result;
@@ -385,7 +406,7 @@ static int layout_marker(dev_t disk)
         until.tv_sec++;
         until.tv_nsec -= 1000000000L;
     }
-    struct marker_request request = {.disk = disk, .result = -1};
+    struct marker_request request = {.disk = disk, .until = until, .result = -1};
     /* A cancelled wait must not strand the mutex or a stack request. */
     int cancel, rc = 0;
     if (pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel))
