@@ -7,6 +7,7 @@
 #include "../src/main.c"
 #undef main
 #include "../src/screens/screen_setup.c"
+#include "../src/screens/screen_sd_format.c"
 #include "print_profile.h"
 #include "system_language.h"
 #include "frame_light.h"
@@ -28,6 +29,29 @@ static deneb_sd_state_t media = DENEB_SD_MISSING;
 deneb_sd_state_t deneb_sd_prepare(void) { return media; }
 static uint64_t inserted;
 static unsigned confirmations;
+static bool supported;
+bool deneb_sd_format_supported(void) { return supported; }
+uint64_t deneb_sd_replacement_choices(uint64_t *reformat)
+{
+    return *reformat = inserted;
+}
+uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
+{
+    *layout = (deneb_sd_layout_t){.log_sectors = 2097152, .data_sectors = 5713300};
+    return 42;
+}
+bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
+{
+    return replacement == inserted && format == 42;
+}
+int deneb_sd_format_lock(void) { assert(0); return -1; }
+deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
+{
+    (void)token;
+    (void)lock;
+    assert(0);
+    return DENEB_SD_UNKNOWN;
+}
 uint64_t deneb_sd_offer_replacement(void) { return inserted; }
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
 {
@@ -209,9 +233,11 @@ const screen_ops_t screen_print_conflict = {0};
 int print_conflict_has_pending(void) { return 0; }
 const screen_ops_t screen_notice = {0};
 bool notice_screen_pending(void) { return false; }
+bool plate_screen_poll(const char *current) { (void)current; return false; }
 bool notice_screen_close_if_cleared(void) { return false; }
 void notice_screen_check_update(void) {}
 
+void idle_display_start(void) { assert(0); } /* No touch device in this fixture. */
 int touch_driver_init(void) { return 0; }
 void touch_driver_deinit(void) {}
 int touch_driver_get_fd(void) { return -1; }
@@ -221,6 +247,10 @@ void backend_deinit(void) {}
 int backend_get_status_fd(void) { return -1; }
 bool backend_status_readable(void) { return false; }
 uint32_t backend_status_expiry_wait_ms(uint32_t now) { (void)now; return 0; }
+int backend_print_start_allowed(void) { return 0; }
+const printer_state_t *backend_get_state(void) { static const printer_state_t offline; return &offline; }
+int backend_has_stoppable_print_context(void) { return 0; }
+int backend_has_abort_print_context(void) { return 0; }
 void fb_driver_present(void) {}
 void fb_driver_deinit(void) {}
 
@@ -286,6 +316,31 @@ static void test_boot(void)
     screen_mgr_init();
     assert(deneb_setup_begin() && deneb_setup_active());
     assert(flush_count > 0 && screen_mgr_depth() == 1);
+}
+
+static void check_setup_reformat(bool swap)
+{
+    lv_obj_t *row = lv_obj_get_child(setup_page(), -3);
+    lv_obj_t *format = lv_obj_get_child(row, 0);
+    lv_obj_t *use = lv_obj_get_child(row, 1);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(format, 0)), locale_get("admin.format")));
+    assert(lv_obj_get_width(lv_obj_get_child(format, 0)) <= lv_obj_get_width(format));
+    assert(lv_obj_get_x2(format) < lv_obj_get_x(use));
+    if (swap)
+        ++inserted;
+    lv_obj_send_event(format, LV_EVENT_CLICKED, NULL);
+    assert(deneb_setup_active() && !setup_complete() && screen_mgr_depth() == 1);
+    assert(!strcmp(screen_mgr_current_name(), "admin.format") && !prompt_allowed("admin.format"));
+    for (int i = 0; i < 2000 && dialog.awaiting_offer; ++i) {
+        usleep(1000);
+        refresh();
+    }
+    assert(!dialog.awaiting_offer && lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED) == swap);
+    if (swap)
+        lv_obj_send_event(dialog.confirm, LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(dialog.cancel, LV_EVENT_CLICKED, NULL);
+    check_message("keep its files");
+    assert(card_offer.use == inserted && !confirmations && !setup_complete() && deneb_setup_active());
 }
 
 static void choose_light(bool success)
@@ -481,6 +536,18 @@ static void interrupt_retry(mode_t type)
     assert(S_ISREG(st.st_mode) && !(st.st_mode & 07777) && !setup_complete());
 }
 
+static void review_nozzle(lv_obj_t *button, bool confirm)
+{
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), "confirm.title"));
+    lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_t *details = lv_obj_get_child(lv_obj_get_child(page, 1), 0);
+    assert(!strcmp(lv_label_get_text(details), "0.6 mm"));
+    assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
+    lv_obj_send_event(lv_obj_get_child(page, confirm ? -1 : -2), LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), "settings.nozzle_size"));
+}
+
 static void test_setup(void)
 {
     check_message("microSD");
@@ -538,6 +605,12 @@ static void test_setup(void)
     check_message("keep its files");
     click(-2, "Back");
     assert(!confirmations);
+    supported = true;
+    click(-1, "Next");
+    check_setup_reformat(true);
+    check_setup_reformat(false);
+    click(-2, "Back");
+    supported = false;
     click(-1, "Next");
     inserted++;
     click(-3, "Use as is");
@@ -594,23 +667,39 @@ static void test_setup(void)
     lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_t *button = lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2);
     lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(nozzle, -1), 0);
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    review_nozzle(button, false);
+    assert(!strcmp(lv_label_get_text(label), "0.4 mm"));
+    review_nozzle(button, true);
     assert(!strcmp(lv_label_get_text(label), "Save failed"));
     assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
     assert(!unlink("fail-commit"));
     int writer = open(".uci/deneb", O_RDWR | O_CLOEXEC);
     assert(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB));
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    review_nozzle(button, true);
     assert(!strcmp(lv_label_get_text(label), "Save failed"));
     assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
     assert(!close(writer));
     FILE *shared = fopen(".uci/deneb", "w");
     assert(shared && fputs("another writer", shared) >= 0 && !fclose(shared));
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    review_nozzle(button, true);
     assert(!strcmp(lv_label_get_text(label), "Save failed"));
     assert(!unlink(".uci/deneb") && !rmdir(".uci"));
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    review_nozzle(button, true);
     assert(!strcmp(lv_label_get_text(label), "0.6 mm"));
+    /* Another writer changed the setting during review. Do not overwrite it. */
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    FILE *changed = fopen("deneb.system.nozzle_size", "w");
+    assert(changed && fputs("0.8\n", changed) >= 0 && !fclose(changed));
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(lv_screen_active(), -1), -1),
+                      LV_EVENT_CLICKED, NULL);
+    char live[8];
+    deneb_print_profile_read_loaded_nozzle_size(live, sizeof(live));
+    assert(!strcmp(live, "0.8") && !strcmp(lv_label_get_text(label), "Save failed"));
+    assert(!unlink("deneb.system.nozzle_size"));
+    screen_mgr_pop();
+    screen_mgr_push(&screen_nozzle_size);
+    nozzle = lv_obj_get_child(lv_screen_active(), -1);
+    review_nozzle(lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2), true);
     screen_mgr_pop();
     assert(access("deneb.frame_light", F_OK) < 0 && errno == ENOENT);
     assert(access(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY, F_OK) < 0 && errno == ENOENT);
@@ -632,7 +721,7 @@ static void test_setup(void)
     click(-1, "Next");
     click(-1, "Next");
     click(-1, "Finish");
-    assert(setup_complete() && !deneb_setup_active());
+    assert(setup_complete() && !deneb_setup_active() && deneb_setup_ready());
     assert(!unlink(DENEB_SETUP_DIR "/" SETUP_MARKER));
 }
 
@@ -645,7 +734,7 @@ static void test_continue_once(void)
     click(-1, "Finish");
     click(-2, "Continue once");
     assert(!chmod(DENEB_SETUP_DIR, 0700));
-    assert(!deneb_setup_active() && !setup_complete());
+    assert(!deneb_setup_active() && !setup_complete() && !deneb_setup_ready());
     assert(!strcmp(screen_mgr_current_name(), "status"));
     fresh_process("--defaults");
 }

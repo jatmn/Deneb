@@ -59,6 +59,10 @@ uint32_t backend_status_expiry_wait_ms(uint32_t now_ms);
  * Safe to call from any screen at any time.
  */
 const printer_state_t *backend_get_state(void);
+#ifdef BACKEND_COMM_STUB
+/* A NULL sample restores the state from before the capture. */
+void backend_example_state(const printer_state_t *sample);
+#endif
 deneb_print_backend_t backend_get_print_backend(void);
 const char *backend_get_print_backend_name(void);
 const char *backend_get_print_backend_status_url(void);
@@ -89,7 +93,8 @@ int backend_send_pending_instruction(const deneb_pending_job_file_t *shown,
 /**
  * Send a command to the native print service.
  * Example: backend_send_command("PAUSE", "{}")
- * Returns 0 on success, -1 on send failure.
+ * Returns 0 on acceptance, DENEB_COMMAND_UNCONFIRMED if no usable reply
+ * arrived after sending, and another negative result on failure.
  */
 int backend_send_command(const char *cmd, const char *args_json);
 
@@ -98,6 +103,11 @@ int backend_send_command(const char *cmd, const char *args_json);
  */
 int backend_abort_print(void);
 int backend_cancel_manual(uint64_t operation);
+
+#ifndef DENEB_STATUS_ONLY
+/* Acknowledge only the file refusal shown to the operator. */
+int backend_ack_file_refusal(uint64_t shown);
+#endif
 
 /**
  * Force-stop the current print, cool down nozzle/bed, and home axes.

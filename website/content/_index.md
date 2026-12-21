@@ -13,7 +13,7 @@ layout: hextra-home
     <div class="deneb-hero-actions">
       <a class="deneb-btn deneb-btn-primary" href="/docs/quick-start/">Install status →</a>
       <a class="deneb-btn deneb-btn-ghost" href="/docs/">Browse documentation</a>
-      <a class="deneb-btn deneb-btn-subtle" href="/docs/touchscreen/">View all 22 screens</a>
+      <a class="deneb-btn deneb-btn-subtle" href="/docs/touchscreen/">Browse touchscreen examples</a>
     </div>
   </div>
   <div class="deneb-hero-visual">
@@ -55,7 +55,7 @@ layout: hextra-home
     <article class="deneb-pillar">
       <span class="deneb-pillar-num">01 / UI</span>
       <h3>Gesture-native touchscreen</h3>
-      <p>Vertical swipe scrolling and horizontal drag sliders replace the stock tap-only menus across 21 rebuilt screens.</p>
+      <p>Swipe vertically through menus and drag sliders horizontally to adjust settings.</p>
     </article>
     <article class="deneb-pillar">
       <span class="deneb-pillar-num">02 / PRINT</span>
@@ -79,10 +79,10 @@ layout: hextra-home
   <div class="deneb-section-head">
     <div>
       <p class="deneb-eyebrow">02 // On the printer</p>
-      <h2 id="deneb-features-heading" class="deneb-section-title">Every screen, rebuilt in LVGL</h2>
+      <h2 id="deneb-features-heading" class="deneb-section-title">The LVGL touchscreen</h2>
     </div>
     <p class="deneb-section-note">
-      Pixel-accurate 320×240 layout captures from the native interface. Explore all 22 screens in the <a href="/docs/touchscreen/">touchscreen catalog</a>.
+      Browse the <a href="/docs/touchscreen/">touchscreen catalog</a> for 320×240 examples rendered on a computer with sample data.
     </p>
   </div>
   <div class="deneb-card-grid">

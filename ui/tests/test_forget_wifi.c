@@ -1,0 +1,307 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#undef NDEBUG
+#include "admin_settings.h"
+#include "background_action.h"
+#include "drivers/fb_driver.h"
+#include "locale.h"
+#include "screen_mgr.h"
+#include <assert.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+extern const screen_ops_t screen_network;
+static bool idle = true, stopping, setup_ready;
+static pthread_t ui_thread;
+static const char *shown_ssid = "Test ' station";
+
+int backend_manual_action_allowed(void) { return idle; }
+int backend_is_stop_print_inflight(void) { return stopping; }
+bool deneb_setup_ready(void) { return setup_ready; }
+
+int __real_deneb_wifi_client(const char *ssid, const char *password, bool sae);
+int __wrap_deneb_wifi_client(const char *ssid, const char *password, bool sae)
+{
+    if (password) assert(!pthread_equal(ui_thread, pthread_self()));
+    return __real_deneb_wifi_client(ssid, password, sae);
+}
+
+int __wrap_system(const char *cmd) { (void)cmd; abort(); }
+void __wrap_net_read_command(char *buf, size_t size, const char *cmd)
+{
+    assert(!strstr(cmd, "sta.key"));
+    const char *value = "";
+    if (strstr(cmd, "sta.ssid") && access("committed-mode", F_OK)) value = shown_ssid;
+    if (strstr(cmd, ".disabled")) value = "1"; /* A powered-off station is still saved. */
+    snprintf(buf, size, "%s", value);
+}
+
+static void write_file(const char *path, const char *text)
+{
+    FILE *file = fopen(path, "w");
+    assert(file && fputs(text, file) >= 0 && !fclose(file));
+}
+
+static lv_obj_t *label(lv_obj_t *obj, const char *text)
+{
+    if (lv_obj_is_hidden(obj)) return NULL;
+    if (lv_obj_check_type(obj, &lv_label_class) && !strcmp(lv_label_get_text(obj), text))
+        return obj;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(obj); i++) {
+        lv_obj_t *found = label(lv_obj_get_child(obj, i), text);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+static void press(lv_obj_t *root, const char *caption)
+{
+    lv_obj_t *text = label(root, caption);
+    assert(text);
+    lv_obj_t *btn = lv_obj_get_parent(text);
+    assert(lv_obj_check_type(btn, &lv_button_class) && !lv_obj_is_disabled(btn));
+    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
+}
+
+static void click(const char *key)
+{
+    press(lv_screen_active(), locale_get(key));
+}
+
+static void await_result(const char *key)
+{
+    const char *done = locale_get(key);
+    for (int i = 0; i < 100 && !label(lv_screen_active(), done); i++) {
+        usleep(10000);
+        lv_tick_inc(210);
+        lv_timer_handler();
+    }
+    assert(label(lv_screen_active(), done));
+}
+
+/* The fixture UCI accepts only these two synthetic values. Drive the
+ * actual keys, including spaces, a quote and a shift on each keyboard. */
+static void tap(const char *text)
+{
+    press(lv_layer_top(), text);
+}
+
+static void enter_name(void)
+{
+    click("network.setup_wifi");
+    assert(label(lv_layer_top(), "SSID"));
+    tap(LV_SYMBOL_UP);
+    tap("T");
+    tap(LV_SYMBOL_UP);
+    tap("e"); tap("s"); tap("t"); tap("");
+    tap("#+="); tap("'"); tap("ABC"); tap("");
+    tap("s"); tap("t"); tap("a"); tap("t"); tap("i"); tap("o"); tap("n");
+    tap(LV_SYMBOL_OK);
+    assert(label(lv_layer_top(), locale_get("network.password")));
+}
+
+static void review_wifi(void)
+{
+    enter_name();
+    tap(LV_SYMBOL_UP);
+    tap("S");
+    tap(LV_SYMBOL_UP);
+    tap("y"); tap("n"); tap("t"); tap("h"); tap("e"); tap("t"); tap("i"); tap("c");
+    tap(""); tap("k"); tap("e"); tap("y");
+    assert(label(lv_layer_top(), "*************"));
+    tap(LV_SYMBOL_OK);
+    assert(label(lv_layer_top(), "Test ' station"));
+    assert(label(lv_layer_top(), locale_get("network.replace_wifi")));
+    assert(!label(lv_layer_top(), "Synthetic key"));
+    assert(!label(lv_screen_active(), "Synthetic key"));
+}
+
+static void saved_mode(const char *expected)
+{
+    FILE *mode = fopen("committed-mode", "r");
+    char result[16];
+    assert(mode && fgets(result, sizeof(result), mode) && !strcmp(result, expected) && !fclose(mode));
+}
+
+static lv_obj_t *notice_create(void)
+{
+    return lv_obj_create(lv_screen_active());
+}
+
+/* The longest name must leave the replacement warning and both
+ * localized choices readable on the 320x240 panel. */
+static void check_languages(const char *locales)
+{
+    const char *langs[] = {"de", "fr", "nl", "zh-Hans", "en-1337", "en-pirate", "en"};
+    int dir = open(".", O_DIRECTORY | O_RDONLY);
+    assert(dir >= 0);
+    for (size_t i = 0; i < sizeof(langs) / sizeof(*langs); i++) {
+        assert(!chdir(locales) && !locale_set(langs[i]) && !fchdir(dir));
+        assert(!strcmp(langs[i], "en") || strcmp(locale_get("network.setup_wifi"), "Set up Wi-Fi"));
+        screen_mgr_replace(&screen_network);
+        lv_obj_update_layout(lv_screen_active());
+        lv_obj_t *host = label(lv_screen_active(), locale_get("network.hostname_label"));
+        assert(host);
+        lv_obj_t *row = lv_obj_get_parent(host);
+        lv_obj_t *value = lv_obj_get_child(row, -1);
+        assert(lv_obj_get_x2(host) < lv_obj_get_x(value));
+        assert(lv_obj_get_x2(value) <= lv_obj_get_content_width(row));
+        click("network.setup_wifi");
+        tap(LV_SYMBOL_UP);
+        for (int j = 0; j < 32; j++) tap("W");
+        tap(LV_SYMBOL_OK);
+        lv_obj_t *top = lv_layer_top();
+        lv_refr_now(NULL);
+        assert(label(top, locale_get("network.password")));
+        for (int j = 0; j < 8; j++) tap("x");
+        tap(LV_SYMBOL_OK);
+        lv_refr_now(NULL);
+        lv_obj_t *name = label(top, "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
+        lv_obj_t *note = label(top, locale_get("network.replace_wifi"));
+        lv_obj_t *cancel = label(top, locale_get("print.cancel"));
+        assert(name && note && cancel);
+        assert(lv_obj_get_y2(name) < lv_obj_get_y(note));
+        assert(lv_obj_get_y2(note) < lv_obj_get_y(lv_obj_get_parent(cancel)));
+        for (int mode = 2; mode <= 3; mode++) {
+            char text[128];
+            assert(!locale_format_s(text, sizeof(text), "network.save_wifi_fmt", mode == 2 ? "WPA2" : "WPA3"));
+            lv_obj_t *save = label(top, text);
+            assert(save && lv_obj_get_width(save) <= lv_obj_get_content_width(lv_obj_get_parent(save)));
+        }
+        tap(locale_get("print.cancel"));
+    }
+    assert(!close(dir));
+}
+
+static void test_setup_wifi(const char *locales)
+{
+    lv_obj_t *top = lv_layer_top();
+    lv_obj_t *name = label(lv_screen_active(), "Set up Wi-Fi");
+    assert(name && lv_obj_is_disabled(lv_obj_get_parent(name)));
+    setup_ready = true;
+    check_languages(locales);
+    idle = false;
+    click("network.setup_wifi");
+    assert(!lv_obj_get_child_count(top));
+    idle = true;
+    click("network.setup_wifi");
+    tap(LV_SYMBOL_CLOSE);
+    enter_name();
+    tap("x");
+    tap(LV_SYMBOL_CLOSE);
+    review_wifi();
+    tap("Cancel");
+    assert(!lv_obj_get_child_count(top));
+
+    /* A notice can cover Network without destroying it. */
+    enter_name();
+    static const screen_ops_t notice = { .name = "notice.title", .create = notice_create };
+    screen_mgr_push(&notice);
+    assert(!lv_obj_get_child_count(top));
+    screen_mgr_pop();
+    review_wifi();
+    screen_mgr_replace(&screen_network);
+    assert(!lv_obj_get_child_count(top));
+    review_wifi();
+    stopping = true;
+    tap("Save WPA3");
+    stopping = false;
+    assert(label(lv_screen_active(), locale_get("material.busy")));
+    review_wifi();
+    setup_ready = false;
+    tap("Save WPA2");
+    setup_ready = true;
+    assert(!lv_obj_get_child_count(top) && access("committed-mode", F_OK) && access("reloaded", F_OK));
+
+    write_file("second-iface", "");
+    review_wifi();
+    tap("Save WPA3");
+    await_result("settings.save_unconfirmed");
+    assert(!unlink("second-iface") && access("committed-mode", F_OK) && access("reloaded", F_OK));
+    write_file("missing-wireless", "");
+    review_wifi();
+    tap("Save WPA3");
+    await_result("admin.unknown");
+    assert(!unlink("missing-wireless") && access("reloaded", F_OK));
+
+    review_wifi();
+    tap("Save WPA2");
+    assert(lv_obj_is_disabled(lv_obj_get_parent(label(lv_screen_active(), "Set up Wi-Fi"))));
+    assert(lv_obj_is_disabled(lv_obj_get_parent(label(lv_screen_active(), locale_get("network.import_wifi")))));
+    await_result("network.wifi_configured");
+    saved_mode("psk2");
+    assert(!unlink("reloaded") && !rename("sbin/wifi", "sbin/off"));
+    review_wifi();
+    tap("Save WPA3");
+    await_result("network.wifi_reload");
+    saved_mode("sae");
+    assert(access("reloaded", F_OK) && !rename("sbin/off", "sbin/wifi"));
+    assert(!unlink("committed-mode"));
+    screen_mgr_replace(&screen_network);
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 2);
+    char root[] = "./forget-wifi-XXXXXX";
+    assert(mkdtemp(root) && !chdir(root));
+    assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/config", 0700));
+    assert(!mkdir("sbin", 0700));
+    write_file("sbin/wifi", "#!/bin/sh\n[ \"$1\" = reload ] && touch reloaded\n");
+    assert(!chmod("sbin/wifi", 0700));
+    const char *saved = "Test ' station";
+    assert(deneb_wifi_forget("Old network") == -1);
+    assert(deneb_wifi_client(saved, NULL, false) == -1);
+    int lock = deneb_background_action_share("./tmp/deneb-maintenance.lock");
+    assert(lock >= 0 && deneb_wifi_forget(saved) == -1 && !close(lock));
+    lock = deneb_background_action_exclusive("./tmp/deneb-admin.lock");
+    assert(lock >= 0 && deneb_wifi_forget(saved) == -1 && !close(lock));
+    write_file("fail-commit", "");
+    assert(deneb_wifi_forget(saved) == -1 && !unlink("fail-commit"));
+    assert(access("committed-mode", F_OK) && access("reloaded", F_OK));
+    lv_init();
+    deneb_fonts_init();
+    assert(!fb_driver_init() && !locale_init("en"));
+    ui_thread = pthread_self();
+    screen_mgr_init();
+    screen_mgr_push(&screen_network);
+    test_setup_wifi(argv[1]);
+    click("network.disconnect_wifi");
+    assert(label(lv_screen_active(), "Test ' station"));
+    click("print.cancel");
+    assert(screen_mgr_depth() == 1 && access("committed-mode", F_OK));
+
+    click("network.disconnect_wifi");
+    idle = false;
+    click("network.disconnect_wifi");
+    assert(screen_mgr_depth() == 1 && access("committed-mode", F_OK));
+    assert(label(lv_screen_active(), locale_get("install.busy")));
+    idle = true;
+    shown_ssid = "Previous network";
+    click("network.disconnect_wifi");
+    assert(label(lv_screen_active(), shown_ssid));
+    shown_ssid = saved;
+    click("network.disconnect_wifi");
+    await_result("network.forget_failed");
+    assert(access("committed-mode", F_OK) && access("reloaded", F_OK));
+    click("network.disconnect_wifi");
+    click("network.disconnect_wifi");
+    await_result("network.wifi_disconnected");
+    assert(!access("reloaded", F_OK));
+    assert(!label(lv_screen_active(), locale_get("network.disconnect_wifi")));
+    struct stat st;
+    assert(!stat("etc/config/wireless", &st) && (st.st_mode & 0777) == 0600);
+    saved_mode("removed");
+    fb_driver_deinit();
+    lv_deinit();
+    assert(!unlink("reloaded") && !unlink("sbin/wifi"));
+    assert(deneb_wifi_forget(saved) == 1 && !unlink("committed-mode"));
+    assert(!unlink("etc/config/wireless") && !rmdir("etc/config") && !rmdir("etc"));
+    assert(!unlink("tmp/deneb-admin.lock") && !unlink("tmp/deneb-maintenance.lock"));
+    assert(!rmdir("tmp") && !rmdir("sbin") && !chdir("..") && !rmdir(root));
+    return 0;
+}

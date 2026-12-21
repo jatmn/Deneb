@@ -46,6 +46,9 @@ int locale_format_s(char *out, size_t out_size, const char *key,
 int locale_format_ss(char *out, size_t out_size, const char *key,
                      const char *first, const char *second);
 
+/* Live estimates on Status and Print use H:MM:SS, or --:-- when unavailable. */
+void locale_format_duration(char *out, size_t out_size, int seconds);
+
 /**
  * Change locale at runtime. Reloads from disk.
  * @param lang  BCP 47 locale code

@@ -9,6 +9,7 @@
 #include "ui_theme.h"
 #include "lvgl.h"
 #include "material_browser.h"
+#include "profile_review.h"
 #ifdef DENEB_IMAGE_STORAGE
 #include "sd_card.h"
 #endif
@@ -72,6 +73,55 @@ static void show_profile(unsigned i, bool card_lost)
                           card_lost ? "\n" : "", card_lost ? locale_get("storage.unavailable") : "");
 }
 
+/* Import completion can reload the catalog, freeing and reordering its
+ * entries while this page is hidden. Never save through a remembered row. */
+static deneb_material_record_t candidate;
+static unsigned candidate_index;
+static char candidate_color[56];
+
+static void apply_material(lv_event_t *event)
+{
+    (void)event;
+    screen_mgr_pop();
+    unsigned i = candidate_index;
+    deneb_material_guid_t loaded;
+    deneb_print_profile_read_loaded_material_guid(loaded, sizeof(loaded));
+    int result = MATERIAL_STALE;
+    if (browser.depth == 2 && browser_row(&browser, i) &&
+        !compare_material(&browser.entries[i], &candidate) &&
+        browser.entries[i].version == candidate.version && !strcasecmp(current_guid, loaded))
+        result = browser_save(&candidate, current_guid);
+    if (result < 0) {
+        showing_notice = true;
+        lv_obj_set_hidden(status_label, false);
+        lv_label_set_text(status_label, locale_get(browser_save_error_key(result)));
+        if (result == MATERIAL_STALE) {
+            snprintf(current_guid, sizeof(current_guid), "%s", loaded);
+            browser_load(&browser);
+            show_choices();
+        } else {
+            lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
+        }
+        return;
+    }
+    show_profile(i, result == MATERIAL_SAVED_CARD_LOST);
+    show_choices();
+}
+
+static lv_obj_t *material_review(const deneb_material_record_t *record, const char *color,
+                                 lv_event_cb_t confirm)
+{
+    char description[144];
+    snprintf(description, sizeof(description), "%s\n%s\n%s",
+             record->brand, record->type, color);
+    return profile_review("material.set", description, confirm);
+}
+
+static lv_obj_t *material_review_create(void)
+{
+    return material_review(&candidate, candidate_color, apply_material);
+}
+
 static void choose(lv_event_t *event)
 {
     unsigned i = (unsigned)(uintptr_t)lv_event_get_user_data(event);
@@ -83,22 +133,14 @@ static void choose(lv_event_t *event)
         show_choices();
         return;
     }
-    const deneb_material_record_t *entry = &browser.entries[i];
-    int result = browser_save(entry, current_guid);
-    if (result < 0) {
-        showing_notice = true;
-        lv_obj_set_hidden(status_label, false);
-        lv_label_set_text(status_label, locale_get(browser_save_error_key(result)));
-        if (result == MATERIAL_STALE) {
-            browser_load(&browser);
-            show_choices();
-        } else {
-            lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
-        }
-        return;
-    }
-    show_profile(i, result == MATERIAL_SAVED_CARD_LOST);
-    show_choices();
+    static const screen_ops_t review = {
+        .name = "confirm.title", .create = material_review_create, .show_back = true
+    };
+    candidate_index = i;
+    candidate = browser.entries[i];
+    char numbered[56];
+    snprintf(candidate_color, sizeof(candidate_color), "%s", color_label(i, numbered, sizeof(numbered)));
+    screen_mgr_push(&review);
 }
 
 static void go_up(lv_event_t *e)
@@ -429,14 +471,15 @@ const screen_ops_t screen_set_material = {
 
 #ifdef BACKEND_COMM_STUB
 /* Capture the actual picker without reading any host settings or card data. */
+static const deneb_material_record_t examples[] = {
+    {DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "Generic", "PLA", "Generic", 1},
+    {"12340001-0000-0000-0000-000000000001", "Sample", "PETG", "Blue", 1},
+    {"12340002-0000-0000-0000-000000000001", "Sample", "PETG", "Green", 1},
+    {"12340003-0000-0000-0000-000000000001", "Sample", "PETG", "Red", 1},
+};
+
 static lv_obj_t *material_example(bool colors)
 {
-    static const deneb_material_record_t examples[] = {
-        {DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "Generic", "PLA", "Generic", 1},
-        {"12340001-0000-0000-0000-000000000001", "Sample", "PETG", "Blue", 1},
-        {"12340002-0000-0000-0000-000000000001", "Sample", "PETG", "Green", 1},
-        {"12340003-0000-0000-0000-000000000001", "Sample", "PETG", "Red", 1},
-    };
     _Static_assert(sizeof(examples) <= sizeof(browser.builtins), "Example catalog must fit");
     create_layout();
     browser.entries = browser.builtins;
@@ -460,4 +503,15 @@ const screen_ops_t screen_material_brand_example = {
 const screen_ops_t screen_material_color_example = {
     .name = "material.set", .create = color_example, .destroy = set_material_destroy, .show_back = true,
 };
+
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+static lv_obj_t *confirm_example(void)
+{
+    return material_review(&examples[2], examples[2].color, NULL);
+}
+
+const screen_ops_t screen_material_confirm_example = {
+    .name = "confirm.title", .create = confirm_example, .show_back = true
+};
+#endif
 #endif

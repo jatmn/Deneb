@@ -1,76 +1,40 @@
-# Touchscreen Screen Catalog (host capture)
+# Touchscreen screen catalog
 
-Operator screen descriptions live at https://deneb3d.dev/docs/touchscreen/
+The [touchscreen guide](https://deneb3d.dev/docs/touchscreen/) shows 320×240
+PNG captures from the host LVGL renderer. They use sample data. The root menu
+is `home`. The print status page titled Home is `status`. See the
+[original capture record](evidence/TOUCHSCREEN_CAPTURES_2026-12-13.md)
+for earlier versions.
 
-This file is the host-renderer capture procedure. Screenshots are written to
-`docs/touchscreen-screens/` from the LVGL UI at 320x240 with
-`BACKEND_COMM_STUB=ON`. They are deterministic layout references with stub
-data, not live printer photos.
+## Regenerate the installed examples
 
-The Home screen uses the capture slug `status` and the filename `status.png`.
-See [capture provenance](evidence/TOUCHSCREEN_CAPTURES_2026-12-13.md) for
-the original 21 images. The Set Material brand and color views now use the
-interactive RAM preview with sample profiles. The Review print capture
-uses a placeholder file name, sample materials and a block drawn in code
-([evidence](evidence/PRINT_PREPARATION_2026-12-14.md)).
-
-## Regenerate
-
-Complete catalog on a Debian/Linux host, from the repository root:
+From the repository root on a Debian/Linux host with the pinned LVGL checkout,
+build the installed layout with stub drivers. The fixed test version keeps
+the update page independent of the current Git commit. Capture in a temporary
+directory and compare before replacing any images.
 
 ```sh
-cmake -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build build/ci-ui --parallel
+set -eu
+cmake -S ui -B build/catalog-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Release \
+    -DDENEB_IMAGE_ADMIN=ON -DDENEB_IMAGE_BOOT=ON -DDENEB_IMAGE_STORAGE=ON \
+    -DDENEB_STATUS_ONLY=OFF -DDENEB_RAM_PREVIEW=OFF -DDENEB_RELEASE_CHECK=OFF \
+    -DGIT_VERSION=0.0.0-test+000000000000
+cmake --build build/catalog-ui --parallel --target deneb-ui
 shots=$(mktemp -d)
-build/ci-ui/deneb-ui --lang en --screenshot-dir "$shots"
-sh tools/convert-ui-screenshots.sh "$shots" docs/touchscreen-screens
-rm -rf "$shots"
+build/catalog-ui/deneb-ui --lang en --screenshot-dir "$shots"
+sh tools/convert-ui-screenshots.sh "$shots" "$shots/png"
+diff -qr docs/touchscreen-screens "$shots/png"
 ```
 
-The host UI is built with stub drivers and writes temporary PPM files.
-`tools/convert-ui-screenshots.sh` converts them to PNG with
-`tools/ppm-to-png.c`, compiled on the fly against the vendored LodePNG encoder.
+To update one image, start with an empty temporary directory and add
+`--screenshot-screen printing` to the renderer command, replacing
+`printing` with the file name without its extension. Inspect the converted
+PNG, then copy it into `docs/touchscreen-screens/`. Hugo serves these files
+under `/images/screens/`. Run `node --test scripts/website-lightbox.test.mjs`
+to check image dimensions, links and gallery counts.
 
-One screen by slug after a host build:
+The first-card, replacement and format prompts illustrate an experimental
+build. The examples use a simulated card and never open a storage device.
 
-```sh
-shots=$(mktemp -d)
-build/ci-ui/deneb-ui --lang en --screenshot-dir "$shots" --screenshot-screen status
-sh tools/convert-ui-screenshots.sh "$shots" docs/touchscreen-screens
-rm -rf "$shots"
-```
-
-Regenerate both Set Material views with the interactive preview layout.
-The host renderer uses sample profiles and reads no card or user settings
-for these views.
-
-```sh
-cmake -S ui -B build/preview-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Release \
-    -DDENEB_STATUS_ONLY=ON -DDENEB_IMAGE_ADMIN=ON -DDENEB_IMAGE_BOOT=ON \
-    -DDENEB_IMAGE_STORAGE=ON -DDENEB_RAM_PREVIEW=ON
-cmake --build build/preview-ui --parallel --target deneb-ui
-shots=$(mktemp -d)
-for slug in set-material set-material-color; do
-    build/preview-ui/deneb-ui --lang en --screenshot-dir "$shots" --screenshot-screen "$slug"
-done
-sh tools/convert-ui-screenshots.sh "$shots" docs/touchscreen-screens
-rm -rf "$shots"
-```
-
-## Coverage gaps to capture later
-
-The host catalog is current for static layout and default state. Add target or
-cloud-backed captures for these stateful workflows:
-
-- Active print with non-zero progress, remaining time, pause/resume, and stop.
-- USB file browser with real files and slicer previews, preheat/continue,
-  active-print, and abort states.
-- Material load/unload/move workflows while busy, moving, or faulted.
-- Network with WiFi connected/disabled and static Ethernet applied.
-- The Web UI certificate fingerprint card at the bottom of Network. The
-  capture shows only the top of the screen, and the host renderer always
-  shows the card as "Not created yet".
-- Digital Factory pairing PIN, paired, reconnecting, disconnecting,
-  service-error, material-mismatch/cloud-print, and print-job-action states.
-- Firmware-package listing, confirmation, and target-side installation status.
-- Real diagnostics/log-export feedback and ER-code recovery examples.
+The printer UUID, QR code, access point and pairing code are examples.
+No pairing, network setup or cloud connection is made during capture.
