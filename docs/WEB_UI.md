@@ -364,7 +364,11 @@ Clients using additional touchscreen labels must bundle the matching
   object has `name`, `uuid`, `source`, `progress`, `time_elapsed`,
   `time_total`, `started_at` and `last_saved_at` (UTC, ISO 8601), or is
   `{}` when the print service reports the notice but the card record
-  cannot be read. `last_saved_at` is the last save of the job record, also
+  cannot be read. When the service confirms dismissal of a reviewed
+  interruption, the API returns `null` while the old status is cached,
+  even if the record has disappeared. A different review or a fresh
+  status ends this suppression.
+  `last_saved_at` is the last save of the job record, also
   used as the history entry's `finished_at`. The record is saved only
   when progress moves, so after a pause it can be much older than the
   interruption. `update` is reported by the installed image only, for

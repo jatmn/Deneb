@@ -40,10 +40,6 @@ module.exports = async function checkNotices(root, request, web, token) {
                 if (failRead) throw Error('link lost');
             }
             const response = await request(true, url, method, body, {...web, ...headers});
-            // The service replies before its next status publication. Keep
-            // the fixture's interruption flag set until the test clears it.
-            if (url === dismiss && response.status === 200 && JSON.parse(body).notice === 'print_interrupted')
-                fs.writeFileSync(file('interrupted'), '');
             return {status: response.status, ok: response.status === 200,
                 json: async () => JSON.parse(response.data)};
         }
@@ -54,7 +50,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     Deneb.i18n.strings = require('../www/locales/en.json');
     for (const [, id] of Deneb.ui.pages.jobs().matchAll(/id="([^"]+)"/g))
         if (!id.startsWith('jobs-') || id === 'jobs-notices') fields[id] = {};
-    const card = fields['jobs-notices'];
+    let card = fields['jobs-notices'];
     const result = fields['notice-result'];
     const rows = [];
     Object.assign(fields['notice-list'], {appendChild(el) { rows.push(el); }});
@@ -145,6 +141,10 @@ module.exports = async function checkNotices(root, request, web, token) {
     }
     await refresh();
     assert.ok(card.hidden);
+    // Reopening Jobs replaces the card while the old status is still live.
+    card = fields['jobs-notices'] = {};
+    await refresh();
+    assert.ok(card.hidden, 'a new card must not offer the same dismissal');
     fs.unlinkSync(print);
     await refresh();
     assert.ok(card.hidden, 'the dismissed record is gone but status is still catching up');
@@ -161,15 +161,33 @@ module.exports = async function checkNotices(root, request, web, token) {
     assert.equal(writes.length, 5);
     await rows[1].onclick();
     assert.equal(writes.length, 6);
-    fs.unlinkSync(file('interrupted'));
-    await refresh();
-    assert.ok(card.hidden);
 
+    // The service clears the flag and reports another interruption before
+    // Jobs reads again. Even an unreadable replacement must be shown.
+    fs.unlinkSync(file('interrupted'));
     fs.unlinkSync(print);
+    fs.writeFileSync(file('next-interruption'), '');
     fs.writeFileSync(file('interrupted'), '');
     await refresh();
     assert.deepEqual(rows.map(el => el.tag), ['p']);
     assert.match(rows[0].textContent, /interrupted\n.*microSD/);
     assert.equal(writes.length, 6);
+
+    // An observed clear also retires the dismissal, even if the fixture
+    // reuses the same status timestamp.
+    fs.writeFileSync(print, record);
+    await refresh();
+    await rows[1].onclick();
+    assert.equal(writes.length, 7);
     fs.unlinkSync(file('interrupted'));
+    await refresh();
+    assert.ok(card.hidden);
+    fs.unlinkSync(print);
+    fs.writeFileSync(file('interrupted'), '');
+    await refresh();
+    assert.deepEqual(rows.map(el => el.tag), ['p']);
+    assert.match(rows[0].textContent, /interrupted\n.*microSD/);
+    assert.equal(writes.length, 7);
+    fs.unlinkSync(file('interrupted'));
+    fs.unlinkSync(file('next-interruption'));
 };

@@ -478,6 +478,13 @@ static void update_review(const deneb_update_notice_t *update, char out[65])
 }
 #endif
 
+/* The dismissal reply can precede both card cleanup and the next status.
+ * Remember only the reviewed interruption in that cached status sample. */
+static struct {
+    uint32_t status_ms;
+    char review[65];
+} dismissed_print;
+
 /* Notices: /api/v1/deneb/notices. Read only. The print service owns the
  * interrupted-print record and the touchscreen owns the version check. */
 void api_deneb_notices_get(const http_request_t *req, http_response_t *resp)
@@ -488,14 +495,20 @@ void api_deneb_notices_get(const http_request_t *req, http_response_t *resp)
     json_init(&w, buf, sizeof(buf));
     json_obj_open(&w);
     deneb_print_record_t record;
-    if (!backend_zmq_get_state()->print_interrupted) {
+    const printer_state_t *state = backend_zmq_get_state();
+    bool readable = state->print_interrupted && deneb_print_record_read_notice(&record) == 1;
+    if (readable)
+        deneb_print_record_review(&record, review);
+    if (!state->print_interrupted || state->last_update_ms != dismissed_print.status_ms ||
+        (readable && strcmp(review, dismissed_print.review)))
+        dismissed_print.review[0] = '\0';
+    if (!state->print_interrupted || dismissed_print.review[0]) {
         json_null(&w, "print_interrupted");
     } else {
         json_key(&w, "print_interrupted");
         json_obj_open(&w);
         /* The flag comes from the print service. Details need the card. */
-        if (deneb_print_record_read_notice(&record) == 1) {
-            deneb_print_record_review(&record, review);
+        if (readable) {
             json_str(&w, "review", review);
             json_str(&w, "name", record.file);
             json_str(&w, "uuid", record.uuid);
@@ -579,6 +592,10 @@ void api_deneb_notices_dismiss_post(const http_request_t *req, http_response_t *
             resp->status_code = 409;
             api_http_set_body_str(resp, "{\"message\":\"Dismissal not confirmed\"}");
             return;
+        }
+        if (reviewed) {
+            dismissed_print.status_ms = backend_zmq_get_state()->last_update_ms;
+            memcpy(dismissed_print.review, review, sizeof(review));
         }
 #ifdef DENEB_UPDATE_NOTICE_DIR
     } else if (!strcmp(notice, "update")) {

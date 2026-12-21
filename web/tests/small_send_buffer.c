@@ -120,6 +120,8 @@ const printer_state_t *__wrap_backend_zmq_get_state(void)
     static printer_state_t interrupted;
     interrupted = *state;
     interrupted.print_interrupted = true;
+    if (!access("next-interruption", F_OK))
+        ++interrupted.last_update_ms;
     return &interrupted;
 }
 
@@ -148,7 +150,8 @@ int __wrap_backend_zmq_send_command(const char *cmd, const char *args)
             _exit(1);
         if (!unlink("lose-dismissal"))
             return DENEB_COMMAND_UNCONFIRMED;
-        return unlink("interrupted");
+        /* Reply now. The test publishes the new status separately. */
+        return 0;
     }
     if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE)) {
         return test_pending_idle();
