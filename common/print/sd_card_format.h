@@ -26,9 +26,23 @@ typedef struct {
 } format_card_t;
 
 struct format_context {
-    int pin, published, lock, exclusive;
+    int published, lock, channel;
+    pid_t guard;
+    dev_t device;
+    bool failed;
     const format_card_t *first;
 };
+
+#if defined(SD_FIRST_SETUP) || defined(DENEB_SD_EXT4)
+static bool stop_format_io(struct format_context *ctx);
+
+/* Allow 4 MiB/s plus startup for a full first-use scan on a slower bus. */
+static int scan_timeout(uint64_t sectors)
+{
+    uint64_t seconds = sectors / 8192 + 30;
+    return seconds > 7200 ? 7200000 : (int)seconds * 1000;
+}
+#endif
 
 static format_card_t proposed;
 static uint64_t format_token;

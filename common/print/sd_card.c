@@ -169,16 +169,24 @@ static bool valid_cid(field_t cid)
     return strspn(cid, "0") != 32 && strspn(cid, "f") != 32;
 }
 
+/* A slow verification may finish after shutdown. Do not begin a write
+ * or launch the formatter when the caller has already given up. */
+static bool caller_present(int channel)
+{
+    struct pollfd pfd = {.fd = channel, .events = POLLIN};
+    return poll(&pfd, 1, 0) == 0;
+}
+
 /* An empty prefix is not evidence of a blank card. Fail closed on a single
  * nonzero byte, a short read, or a timeout. Ordinary status checks never scan. */
-static deneb_sd_state_t inspect_bytes(int fd, uint64_t bytes)
+static deneb_sd_state_t inspect_bytes(int fd, uint64_t bytes, int channel)
 {
     unsigned char block[16384];
     if (!bytes)
         return DENEB_SD_UNKNOWN;
     while (bytes) {
         size_t n = bytes < sizeof(block) ? (size_t)bytes : sizeof(block);
-        if (read(fd, block, n) != (ssize_t)n)
+        if ((channel >= 0 && !caller_present(channel)) || read(fd, block, n) != (ssize_t)n)
             return DENEB_SD_UNKNOWN;
         if (block[0] || memcmp(block, block + 1, n - 1))
             return DENEB_SD_NO_VOLUME;
@@ -197,81 +205,52 @@ static deneb_sd_state_t scan_device(dev_t disk, uint64_t sectors)
     if (!fstat(fd, &st) && S_ISBLK(st.st_mode) && st.st_rdev == disk &&
         lseek(fd, 0, SEEK_END) == (off_t)(sectors * 512) &&
         lseek(fd, 0, SEEK_SET) == 0)
-        state = inspect_bytes(fd, sectors * 512);
+        state = inspect_bytes(fd, sectors * 512, -1);
     close(fd);
     return state;
 }
 
-/* Allow the entire first-use scan to finish on a slower bus. Budget
- * 4 MiB/s plus startup, with an absolute cap on the maintenance lock.
- * The standalone tool keeps its own fixed timeout. */
-static int scan_timeout(uint64_t sectors, int exclusive)
+/* Only the standalone --check-empty command requests this scan. A block
+ * read can sleep indefinitely even with O_NONBLOCK. Keep the device in a
+ * worker and wait on its Linux process descriptor, never on the device. */
+static deneb_sd_state_t check_blank(int dir, uint64_t sectors)
 {
-    if (exclusive < 0 || sectors < SD_MIN_SECTORS)
-        return DENEB_SD_SCAN_TIMEOUT_MS;
-    uint64_t seconds = sectors / 8192 + 30;
-    return seconds > 7200 ? 7200000 : (int)seconds * 1000;
-}
-
-/* A read can sleep indefinitely even with O_NONBLOCK. The offline tool
- * opens a read-only device. First-use setup lends the child its already
- * verified, exclusive disk description, retaining ownership until write. */
-static deneb_sd_state_t scan_bounded(dev_t disk, uint64_t sectors, int exclusive)
-{
-    /* A timed-out setup reader can remain in kernel I/O. At most one
-     * may survive, even if the operator inserts another card. */
-    static pid_t pending;
-    if (exclusive >= 0 && pending) {
-        pid_t done = waitpid(pending, NULL, WNOHANG);
-        if (!done || (done < 0 && errno != ECHILD))
-            return DENEB_SD_UNKNOWN;
-        pending = 0;
-    }
+    dev_t disk;
+    if (!read_dev(dir, &disk))
+        return DENEB_SD_UNKNOWN;
     pid_t child = fork();
     if (child < 0)
         return DENEB_SD_UNKNOWN;
     if (child == 0) {
-        if (exclusive >= 0 && (dup2(exclusive, 3) < 0 || syscall(SYS_close_range, 4U, ~0U, 0)))
-            _exit(DENEB_SD_UNKNOWN);
         /* A wedged worker must not hold the caller's output pipes open. */
         close(STDIN_FILENO);
         close(STDOUT_FILENO);
         close(STDERR_FILENO);
-        _exit(exclusive >= 0 ? inspect_bytes(3, sectors * 512) : scan_device(disk, sectors));
+        _exit(scan_device(disk, sectors));
     }
 
     int pidfd = syscall(SYS_pidfd_open, child, 0);
     int status;
     struct pollfd pfd = {.fd = pidfd, .events = POLLIN};
-    if (pidfd >= 0 && poll(&pfd, 1, scan_timeout(sectors, exclusive)) == 1 &&
+    if (pidfd >= 0 && poll(&pfd, 1, DENEB_SD_SCAN_TIMEOUT_MS) == 1 &&
         (pfd.revents & POLLIN)) {
         close(pidfd);
-        pid_t done = waitpid(child, &status, WNOHANG);
-        if ((!done || (done < 0 && errno != ECHILD)) && exclusive >= 0)
-            pending = child;
-        if (done == child && WIFEXITED(status)) {
+        if (waitpid(child, &status, WNOHANG) == child && WIFEXITED(status)) {
             int result = WEXITSTATUS(status);
             if (result == DENEB_SD_EMPTY || result == DENEB_SD_NO_VOLUME)
                 return result;
         }
     } else {
         /* Uninterruptible kernel I/O can outlive SIGKILL. Never wait
-         * indefinitely to reap it. Its disk claim survives until exit. */
+         * indefinitely to reap it. The standalone parent exits next. */
         kill(child, SIGKILL);
         if (pidfd >= 0) {
             (void)poll(&pfd, 1, 100);
             close(pidfd);
         }
-        if (waitpid(child, &status, WNOHANG) != child && exclusive >= 0)
-            pending = child;
+        (void)waitpid(child, &status, WNOHANG);
     }
     return DENEB_SD_UNKNOWN;
-}
-
-static deneb_sd_state_t check_blank(int dir, uint64_t sectors)
-{
-    dev_t disk;
-    return read_dev(dir, &disk) ? scan_bounded(disk, sectors, -1) : DENEB_SD_UNKNOWN;
 }
 
 static bool writable_fd(int fd, dev_t dev)
@@ -785,9 +764,9 @@ uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
 deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
 {
 #ifdef DENEB_SD_EXT4
-    struct format_context ctx = {.pin = -1, .published = -1, .lock = lock};
+    struct format_context ctx = {.published = -1, .lock = lock};
     bool ok = execute_confirmed(token, lock, format_ext4, &ctx);
-    ok = release_block(ctx.pin, lock) && ok;
+    ok = stop_format_io(&ctx) && ok;
     deneb_sd_state_t result = ok ? deneb_sd_inspect(NULL, false) : DENEB_SD_UNKNOWN;
     finish_mount(ctx.published, result);
     return result;
@@ -908,18 +887,9 @@ static int first_lock;
 static void *prepare_first(void *unused)
 {
     (void)unused;
-    struct format_context ctx = {.pin = -1, .published = -1, .exclusive = -1,
-                                 .lock = first_lock, .first = &first};
+    struct format_context ctx = {.published = -1, .lock = first_lock, .first = &first};
     bool ok = first_target(&ctx) && execute_locked(&first, DENEB_SD_FORMAT_BACKEND, &ctx);
-#ifdef DENEB_SD_EXT4
-    ok = release_block(ctx.exclusive, ctx.lock) && ok;
-    ok = release_block(ctx.pin, ctx.lock) && ok;
-#else
-    if (ctx.exclusive >= 0)
-        close(ctx.exclusive);
-    if (ctx.pin >= 0)
-        close(ctx.pin);
-#endif
+    ok = stop_format_io(&ctx) && ok;
     finish_mount(ctx.published, ok ? DENEB_SD_READY : DENEB_SD_UNKNOWN);
     close(ctx.lock);
     atomic_store(&preparing, false);
