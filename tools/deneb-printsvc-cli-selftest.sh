@@ -40,7 +40,7 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 mkdir -p "$TMP_DIR"
-cd "$TMP_DIR"
+cd -P "$TMP_DIR"
 TMP_DIR="$PWD"
 
 require_pattern() {
