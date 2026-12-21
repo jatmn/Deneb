@@ -171,6 +171,7 @@
   "web.control.step_input": "步长 (mm)",
   "web.control.step_invalid": "请输入 1 到 50 毫米之间的整数。",
   "web.control.motion_ready": "移动控制已就绪。",
+  "web.control.motion_plate": "移动打印头或打印平台前，请清空打印平台并在触摸屏上确认。",
   "web.control.motion_unavailable": "当前无法移动。",
   "web.control.motion_failed": "移动指令失败",
   "web.settings.auth": "身份验证",

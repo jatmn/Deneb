@@ -472,9 +472,17 @@ Deneb.ui = {
         var buttons = document.querySelectorAll('[data-motion-btn]');
         for (var i = 0; i < buttons.length; i++) this.setDisabled(buttons[i], disabled);
 
-        this.readout('motion-note', !disabled ?
-            Deneb.i18n.t('web.control.motion_ready', 'Motion controls are ready.') :
-            Deneb.i18n.t('web.control.motion_unavailable', 'Motion unavailable while disconnected, printing, paused, or in error.'));
+        var note;
+        if (!disabled) {
+            note = Deneb.i18n.t('web.control.motion_ready', 'Motion controls are ready.');
+        } else if (data.plate_waiting && this.controlsAvailable(data) && data.status === 'idle') {
+            note = Deneb.i18n.t('web.control.motion_plate',
+                'Before moving the head or bed, clear the build plate and confirm on the touchscreen.');
+        } else {
+            note = Deneb.i18n.t('web.control.motion_unavailable',
+                'Motion unavailable while disconnected, printing, paused, or in error.');
+        }
+        this.readout('motion-note', note);
         document.getElementById('motion-note').classList.toggle('is-disabled', disabled);
 
         var stepInput = document.getElementById('motion-step-input');
@@ -533,7 +541,7 @@ Deneb.ui = {
 
     motionAllowed: function(data) {
         /* The backend owns manual admission, including queued manual work. */
-        return this.controlsAvailable(data) && data.status === 'idle' &&
+        return this.controlsAvailable(data) && data.status === 'idle' && !data.plate_waiting &&
             !data.is_printing && !data.is_paused && data.manual_action_allowed !== false;
     },
 
@@ -797,7 +805,7 @@ Deneb.ui = {
                 '<span>Z <strong id="motion-pos-z">--</strong></span>' +
                 '</div></div>' +
                 (Deneb.network ? Deneb.network.jogControls() : '') +
-                '<div class="motion-note" id="motion-note"></div>' +
+                '<div class="motion-note" id="motion-note" role="status"></div>' +
                 '</div>';
         },
 

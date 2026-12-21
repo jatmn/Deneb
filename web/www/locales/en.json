@@ -171,6 +171,7 @@
   "web.control.step_input": "Step (mm)",
   "web.control.step_invalid": "Enter a whole number from 1 to 50 mm.",
   "web.control.motion_ready": "Motion controls are ready.",
+  "web.control.motion_plate": "Before moving the head or bed, clear the build plate and confirm on the touchscreen.",
   "web.control.motion_unavailable": "Motion unavailable while disconnected, printing, paused, or in error.",
   "web.control.motion_failed": "Motion command failed",
   "web.settings.auth": "Authentication",
