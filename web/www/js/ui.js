@@ -308,6 +308,16 @@ Deneb.ui = {
     },
 
     updateJobsPage: function(data) {
+        // A newer print transition or decision has already requested a fresh list.
+        if (data && Deneb.refreshJobs) return;
+        var fault = document.getElementById('jobs-fault');
+        if (fault) {
+            var liveError = Deneb.jobPhase(this.lastStatus) === 'error';
+            var details = liveError && this.lastStatus.diagnostics;
+            fault.hidden = !liveError;
+            this.readout('jobs-fault-detail', details && typeof details.error_detail === 'string' ?
+                details.error_detail : '');
+        }
         var hasJobsData = !!data;
         data = data || {};
         var status = this.lastStatus || {};
@@ -710,6 +720,10 @@ Deneb.ui = {
                 (Deneb.network ? Deneb.network.uploadControls() : '') +
                 '<div class="card jobs-current-card">' +
                 '<div class="card-title" data-i18n="web.jobs.current">Current Print Job</div>' +
+                '<div id="jobs-fault" role="alert" hidden>' +
+                '<strong data-i18n="web.status.error">Error</strong>' +
+                '<p id="jobs-fault-detail" class="job-changes"></p>' +
+                '<a href="#/status" data-i18n="web.nav.status">Status</a></div>' +
                 '<div id="jobs-current">' +
                 '<div class="jobs-empty">--</div>' +
                 '</div></div>' +

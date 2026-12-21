@@ -49,7 +49,7 @@
   "web.jobs.plate_waiting": "Druckplatte am Drucker prüfen. Vor dem nächsten Auftrag die Entnahme am Touchscreen bestätigen.",
   "web.upload.busy": "Warten, bis der Drucker verbunden und im Leerlauf ist.",
   "web.upload.confirm": "Druck kann sofort beginnen. Ist die Bauplatte frei?",
-  "web.upload.accepted": "Auftrag angenommen oder bereits vorgemerkt. Aufträge prüfen.",
+  "web.upload.accepted": "Anfrage erhalten. Das Ergebnis steht unter Aufträge.",
   "web.upload.space": "Nicht genügend Speicher. Vor erneutem Versuch Speicher freigeben.",
   "web.upload.not_sent": "Datei nicht gesendet.",
   "web.upload.unknown": "Upload nicht bestätigt. Vor erneutem Versuch Aufträge prüfen.",

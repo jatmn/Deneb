@@ -52,6 +52,7 @@ typedef struct {
     const char *error_detail;
     const char *job_warning;
     const char *flow_last_response;
+    unsigned history_revision;
     int flow_inflight;
     int flow_sent;
     int flow_ack;

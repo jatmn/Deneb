@@ -49,7 +49,7 @@
   "web.jobs.plate_waiting": "Controleer de bouwplaat bij de printer. Bevestig op het touchscreen dat de print is verwijderd voordat u opnieuw print.",
   "web.upload.busy": "Wacht tot de printer verbonden en inactief is.",
   "web.upload.confirm": "Het printen kan direct beginnen. Is de bouwplaat vrij?",
-  "web.upload.accepted": "Taak geaccepteerd of al in de wachtrij. Controleer de taken.",
+  "web.upload.accepted": "Verzoek ontvangen. Bekijk het resultaat bij Taken.",
   "web.upload.space": "Onvoldoende ruimte. Maak ruimte vrij en probeer het opnieuw.",
   "web.upload.not_sent": "Bestand niet verzonden.",
   "web.upload.unknown": "Upload niet bevestigd. Controleer de taken voor je het opnieuw probeert.",
