@@ -840,16 +840,17 @@ touch changed
     assert.equal((await reprint(receipt, listed[0])).status, 409);
     assert.equal((await reprint(receipt, {...selection, name: 'link.gcode'})).status, 409);
     const savedPath = path.join(spool, selection.name);
-    function checkSavedPrint() {
+    const savedFile = () => {
         const fd = fs.openSync(savedPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
         try {
-            assert.equal(fs.readFileSync(fd, 'utf8'), model);
-            return fs.fstatSync(fd).ino;
+            const {dev, ino} = fs.fstatSync(fd);
+            return {dev, ino, contents: fs.readFileSync(fd, 'utf8')};
         } finally {
             fs.closeSync(fd);
         }
-    }
-    const originalInode = checkSavedPrint();
+    };
+    const original = savedFile();
+    assert.equal(original.contents, model);
     fs.writeFileSync(pendingPath, 'corrupt', {flag: 'wx'});
     const conflict = await reprint(receipt, selection);
     assert.equal(conflict.status, 409);
@@ -863,7 +864,7 @@ touch changed
         const busy = await reprint(receipt, selection);
         assert.equal(busy.status, 503);
         assert.equal(JSON.parse(busy.data).outcome, 'rejected');
-        assert.equal(checkSavedPrint(), originalInode);
+        assert.deepEqual(savedFile(), original);
     } finally {
         fs.closeSync(busyQueue);
     }
@@ -876,7 +877,43 @@ touch changed
     fs.unlinkSync(pendingPath);
     assert.deepEqual(JSON.parse((await reprint(receipt, selection)).data), {replayed: true, accepted: true});
     assert.equal(commands(), 'JOB\nJOB\nJOB\n');
-    assert.equal(checkSavedPrint(), originalInode);
+    assert.deepEqual(savedFile(), original);
+    // Lost service reply after accepting Print again. The original
+    // reservation remains closed even when the job leaves the queue.
+    const finishReprint = uuid => {
+        // Claim the fixture record under the native queue lock. Keep it
+        // in the private test directory and verify which job was retired.
+        const lease = fs.openSync(pendingPath + '.lock', 'a', 0o600);
+        try {
+            assert.equal(spawnSync('flock', ['-xn', '3'],
+                {stdio: ['ignore', 'ignore', 'ignore', lease]}).status, 0);
+            const finished = path.join(fs.mkdtempSync(path.join(root, 'finished-')), 'job.json');
+            fs.renameSync(pendingPath, finished);
+            const records = JSON.parse(fs.readFileSync(finished, 'utf8'));
+            assert.deepEqual(records.map(job => job.uuid), [uuid]);
+        } finally {
+            fs.closeSync(lease);
+        }
+    };
+    const closed = JSON.parse((await reserve()).data).key;
+    fs.writeFileSync(path.join(root, 'lose-pending-reply'), '');
+    const uncertainPrint = await reprint(closed, selection);
+    assert.equal(uncertainPrint.status, 503);
+    assert.equal(JSON.parse(uncertainPrint.data).outcome, 'unknown');
+    const [prior] = JSON.parse((await request(true, cluster)).data);
+    assert.equal(prior.name, selection.name);
+    finishReprint(prior.uuid);
+    const sent = commands();
+    const old = await reprint(closed, selection);
+    assert.equal(old.status, 409);
+    assert.equal(JSON.parse(old.data).outcome, 'reservation_closed');
+    assert.equal(commands(), sent);
+    const distinct = await reprint(JSON.parse((await reserve()).data).key, selection);
+    assert.equal(distinct.status, 201, distinct.data);
+    const [later] = JSON.parse((await request(true, cluster)).data);
+    assert.notEqual(later.uuid, prior.uuid);
+    assert.equal(commands(), sent + 'JOB\n');
+    finishReprint(later.uuid);
     // The service may already be printing in either failure case.
     for (const cause of ['lose-pending-reply', 'fail-receipt-save']) {
         const uncertain = JSON.parse((await reserve()).data).key;
