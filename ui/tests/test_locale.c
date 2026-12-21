@@ -99,6 +99,20 @@ static void test_overlay(void)
     assert(rmdir(directory) == 0);
 }
 
+static void check_setup_and_connections(bool english)
+{
+    const char *trust = locale_get("setup.trust");
+    assert(strstr(trust, "SSH") && strstr(trust, "root") && strstr(trust, "(deneb)"));
+    assert((!strcmp(locale_get("setup.next"), "Next")) == english);
+    assert((!strcmp(locale_get("network.wifi_turning_off"), "Turning WiFi off...")) == english);
+    assert((!strcmp(locale_get("digital_factory.unknown"), "No status available")) == english);
+    char text[128];
+    assert(!locale_format_s(text, sizeof(text), "digital_factory.status_pin_fmt", "001234"));
+    assert(strstr(text, "001234"));
+    assert(!locale_format_ss(text, sizeof(text), "network.wifi_connected_fmt", "Test %s", "192.0.2.1"));
+    assert(strstr(text, "Test %s") && strstr(text, "192.0.2.1"));
+}
+
 int main(int argc, char **argv)
 {
     static const struct { const char *code, *home, *page; } languages[] = {
@@ -118,6 +132,7 @@ int main(int argc, char **argv)
     assert(chdir(argv[1]) == 0);
     for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); i++) {
         assert(locale_set(languages[i].code) == 0);
+        check_setup_and_connections(!strcmp(languages[i].code, "en"));
         char material[128];
         assert(locale_format_s(material, sizeof(material), "material.set_fmt", "Sample PLA") == 0);
         assert(strstr(material, "Sample PLA"));

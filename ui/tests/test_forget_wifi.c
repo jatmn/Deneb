@@ -143,6 +143,13 @@ static void check_languages(const char *locales)
         assert(!chdir(locales) && !locale_set(langs[i]) && !fchdir(dir));
         assert(!strcmp(langs[i], "en") || strcmp(locale_get("network.setup_wifi"), "Set up Wi-Fi"));
         screen_mgr_replace(&screen_network);
+        lv_obj_update_layout(lv_screen_active());
+        lv_obj_t *host = label(lv_screen_active(), locale_get("network.hostname_label"));
+        assert(host);
+        lv_obj_t *row = lv_obj_get_parent(host);
+        lv_obj_t *value = lv_obj_get_child(row, -1);
+        assert(lv_obj_get_x2(host) < lv_obj_get_x(value));
+        assert(lv_obj_get_x2(value) <= lv_obj_get_content_width(row));
         click("network.setup_wifi");
         tap(LV_SYMBOL_UP);
         for (int j = 0; j < 32; j++) tap("W");
