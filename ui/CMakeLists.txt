@@ -804,7 +804,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
             DENEB_USIGN="./usign" DENEB_UPDATE_KEY="update-key.pub" LOCALE_DIR="."
             ${DENEB_SYNTHETIC_STOCK})
         target_link_libraries(${install_test} PRIVATE deneb-lvgl m pthread)
-        add_test(NAME ${install_test} COMMAND ${install_test})
+        add_test(NAME ${install_test} COMMAND ${install_test} "${CMAKE_CURRENT_SOURCE_DIR}/locales")
         set_tests_properties(${install_test} PROPERTIES TIMEOUT 60)
     endforeach()
     foreach(recorder deneb-image-install-tests deneb-image-install-recovery-tests)
