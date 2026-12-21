@@ -6,6 +6,7 @@
 #include "ipc_zmq.h"
 #include "job_control.h"
 #include "macro_registry.h"
+#include "status_state.h"
 
 #include <assert.h>
 #include <inttypes.h>
@@ -62,11 +63,50 @@ static void drain(deneb_print_service_t *svc)
     assert(svc->status.manual_state == DENEB_MANUAL_COMPLETE);
 }
 
+static void test_manual_travel(int fd)
+{
+    deneb_print_service_t svc;
+    deneb_print_service_init(&svc);
+    svc.serial.fd = fd;
+    svc.serial_ready = 1;
+    const char *travel[] = {
+        "MACRO<{\"macro\":\"home_and_center_head.gcode\"}",
+        "MACRO<{\"macro\":\"home_release.gcode\"}",
+        "MACRO<{\"macro\":\"move_buildplate_up.gcode\"}",
+        "MACRO<{\"macro\":\"move_buildplate_down.gcode\"}",
+        "MACRO<{\"macro\":\"print_finish.gcode\"}",
+        "GCODE<[\"G28 Z\"]", "GCODE<[\"G91\",\"G1 Z1 F300\",\"G90\"]",
+        "GCODE<[\"G90\",\"G0 X120 Y110\"]", "GCODE<[\"n3g0028\"]",
+        "GCODE<[\"G2 I1 J1\"]", "GCODE<[\"g03x1\"]",
+        "GCODE<[\"M104 S180\",\"G1X1\"]", "GCODE<[\"M104 S180 ;G28\"]"
+    };
+    for (int failed = 0; failed < 2; ++failed) {
+        svc.plate_restore_failed = failed;
+        svc.status.plate_id = failed ? 0 : 42;
+        for (size_t i = 0; i < sizeof(travel) / sizeof(travel[0]); ++i) {
+            assert(submit(&svc, travel[i]) < 0);
+            assert(!svc.status.manual_id && !svc.gcode_queue_count && !svc.gcode_queue_active);
+            assert(!svc.status.head_t_set && !svc.flow.sent_count);
+            assert(svc.status.plate_id == (failed ? 0 : 42));
+        }
+    }
+    assert(!submit(&svc, "GCODE<[\"M104 S180\"]"));
+    assert(svc.status.head_t_set == 180);
+    assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
+    assert(!submit(&svc, "GCODE<[\"M104 S0\",\"M140 S0\",\"M106 S0\"]"));
+    drain(&svc);
+    assert(!svc.status.head_t_set && svc.plate_restore_failed);
+    svc.plate_restore_failed = false;
+    assert(!submit(&svc, travel[0]));
+    drain(&svc);
+}
+
 int main(void)
 {
     deneb_print_service_t svc;
     int fd[2];
     assert(!pipe(fd));
+    test_manual_travel(fd[1]);
     uint64_t before_startup = deneb_manual_request_now();
     deneb_print_service_init(&svc);
     svc.serial.fd = fd[1];
@@ -83,6 +123,16 @@ int main(void)
     assert(submit(&svc, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"4\"}") < 0);
     assert(submit(&svc, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"18446744073709551615\"}") < 0);
     assert(step(&svc, 1, 4) < 0);
+    /* A cached clear screen cannot start a new home on an occupied plate.
+     * Clearing it later must not make the rejected request replayable. */
+    svc.status.plate_id = 91;
+    assert(step(&svc, 0, 0) < 0);
+    assert(svc.status.plate_id == 91 && !svc.gcode_queue_active && !svc.flow.sent_count);
+    svc.status.plate_id = 0;
+    assert(submit(&svc, last_frame) < 0);
+    svc.plate_restore_failed = true;
+    assert(step(&svc, 0, 0) < 0 && !svc.gcode_queue_active);
+    svc.plate_restore_failed = false;
     assert(!step(&svc, 0, 0));
     assert(!strcmp(svc.gcode_queue[0], "G90"));
     assert(!strcmp(svc.gcode_queue[1], "G28"));
@@ -96,6 +146,13 @@ int main(void)
     assert(step(&svc, 1, first) < 0);
     cancel(&svc);
     assert(!svc.gcode_queue_active && svc.abort_cleanup_pending);
+    char frame[1536];
+    deneb_backend_status_state_t panel = {0};
+    assert(deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
+    assert(!deneb_status_state_apply_json(&panel, NULL, frame, NULL, 0, NULL, 0));
+    assert(!panel.is_printing && !panel.native_active && !panel.native_stop_allowed);
+    assert(panel.manual_id == first && panel.manual_state == DENEB_MANUAL_CANCELLING);
+    assert(deneb_status_state_manual_busy(&panel));
     assert(!deneb_job_control_poll_abort_cleanup(&svc));
     assert(svc.abort_cleanup_index == 0);
     assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
@@ -108,7 +165,7 @@ int main(void)
             assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
         }
     }
-    assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED);
+    assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED && !svc.next_level_step);
     assert(step(&svc, 1, first) < 0);
 
     /* Between steps Cancel retires the successor without any serial I/O. */
@@ -119,8 +176,12 @@ int main(void)
     assert(submit(&svc, last_frame) < 0);
     assert(!svc.gcode_queue_active && svc.flow.sent_count == sent);
     assert(svc.status.manual_id == first && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
+    svc.status.plate_id = 92;
+    assert(step(&svc, 1, first) < 0 && !svc.gcode_queue_active);
     cancel(&svc);
     assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED);
+    assert(svc.status.plate_id == 92 && !svc.next_level_step);
+    svc.status.plate_id = 0;
     assert(svc.flow.sent_count == sent && !svc.abort_cleanup_pending);
     assert(step(&svc, 1, first) < 0);
 

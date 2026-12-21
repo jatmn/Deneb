@@ -8,6 +8,7 @@
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill='%2309748d' d='M8 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z'/></svg>">
 </head>
 <body>
+    <button type="button" id="skip-nav" data-i18n="web.nav.skip" onclick="Deneb.ui.focusPage()">Skip to content</button>
     <header>
         <div class="brand">
             <svg width="36" height="36" viewBox="0 0 36 36" fill="currentColor" aria-hidden="true">
@@ -28,11 +29,16 @@
             <span class="status-dot" id="status-dot"></span>
             <span id="status-text">--</span>
         </div>
+        <div id="cancel-notice" hidden>
+            <span id="cancel-result" role="status"></span>
+            <button id="cancel-dismiss" type="button" data-i18n="web.control.cancel_dismiss"
+                    onclick="document.getElementById('cancel-notice').hidden = true">Dismiss</button>
+        </div>
     </header>
     <aside id="connection-help" role="status" hidden>
-        <a href="maintenance.html" data-i18n="web.error.connection">Live status unavailable. Check the printer before retrying.</a>
+        <a id="connection-link" href="maintenance.html" data-i18n="web.error.connection">Live status unavailable. Check the printer before retrying.</a>
     </aside>
-    <main id="content"></main>
+    <main id="content" tabindex="-1" aria-labelledby="page-heading"></main>
 
     <script src="js/i18n.js"></script>
     <script src="js/api.js"></script>

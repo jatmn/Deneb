@@ -28,6 +28,7 @@ int usb_update_child(const char *drive);
  * on every compiler instead of failing to link only in unoptimised builds. */
 int usb_media_export(const char *summary);
 int usb_export_child(const char *summary);
+int usb_web_updates_child(bool versions);
 #endif
 /* Import child only. Open the root of a private read-only mount of the
  * drive present now. usb_media_id(root) names that drive. Returns
@@ -39,7 +40,12 @@ void usb_media_import_done(int root);
 /* The print service opens a USB job by path and streams it from that
  * descriptor, so Print from USB names one read-only mount while it is open.
  * A failed refresh leaves the path untrusted. Do not scan it. */
-bool usb_media_publish(const atomic_bool *cancel);
+typedef struct {
+    unsigned long long disk, mount;
+} usb_print_mount_t;
+bool usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *receipt);
+/* Worker only. Match both the published mount and the live USB disk. */
+bool usb_media_print_current(const usb_print_mount_t *receipt, int fd);
 int usb_publish_child(void);
 /* Never blocks on the drive. An open print descriptor keeps its volume. */
 void usb_media_unpublish(void);

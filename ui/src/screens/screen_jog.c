@@ -36,6 +36,11 @@ static int current_step_idx = 1;
 
 static int motion_allowed(void)
 {
+    const printer_state_t *s = backend_get_state();
+    if (s && s->plate_id && backend_is_ready()) {
+        lv_label_set_text(jog_status_label, locale_get("level.plate"));
+        return 0;
+    }
     if (backend_manual_action_allowed())
         return 1;
     lv_label_set_text(jog_status_label, locale_get("jog.busy"));
@@ -271,7 +276,7 @@ static lv_obj_t *jog_create(void)
     jog_status_label = lv_label_create(jog_screen);
     lv_label_set_text(jog_status_label, "");
     lv_obj_set_width(jog_status_label, 308);
-    lv_label_set_long_mode(jog_status_label, LV_LABEL_LONG_MODE_DOTS);
+    lv_label_set_long_mode(jog_status_label, LV_LABEL_LONG_MODE_SCROLL);
     lv_obj_set_style_text_align(jog_status_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(jog_status_label, lv_color_hex(UI_COLOR_WARN), 0);
     lv_obj_set_style_text_font(jog_status_label, &deneb_font_12, 0);

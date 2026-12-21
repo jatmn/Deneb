@@ -30,7 +30,7 @@
 }
 
 * { margin: 0; box-sizing: border-box; }
-html { scroll-padding-top: 80px; }
+html { scroll-padding: 80px 0 5px; }
 body {
     background: var(--bg);
     color: var(--text);
@@ -39,6 +39,8 @@ body {
     accent-color: var(--accent);
 }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#skip-nav { position: fixed; top: 6px; left: 6px; z-index: 2; }
+#skip-nav:not(:focus) { transform: translateY(-150%); }
 header, nav, .brand, .state, .toggle, .control-group, .motion-toolbar,
 .motion-step-row, .motion-presets, .motion-position, .jobs-item {
     display: flex;
@@ -89,10 +91,20 @@ main {
 }
 main[hidden] { display: none; }
 #connection-help { padding: var(--gap); text-align: center; }
+#cancel-notice { order: 2; flex-basis: 100%; text-align: center; padding-bottom: var(--gap); }
 #connection-help a { color: var(--warn); }
+#printer-fault { grid-column: 1 / -1; border-color: var(--error); }
+#printer-fault h2 { color: var(--error); }
+#fault-help { margin-top: 6px; }
 /* The active tab already names the page visually. */
 main > h1 { position: absolute; clip-path: inset(50%); }
 h1 { font-size: 22px; letter-spacing: -.04em; line-height: 1.2; }
+#profile-result {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+
 .card {
     background: var(--card);
     padding: 14px;
@@ -136,6 +148,9 @@ h1 { font-size: 22px; letter-spacing: -.04em; line-height: 1.2; }
 }
 .progress-fill, .jobs-progress-fill { width: 0; height: 100%; background: var(--accent); }
 #time-left { color: var(--muted); font-weight: 600; }
+#job-warning { border-color: var(--warn); }
+#job-warning h2 { color: var(--warn); }
+#job-warning-text { font-weight: 600; margin-bottom: 6px; }
 .status-grid, .motion-side { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 .status-grid { font-size: 13px; color: var(--muted); text-align: center; }
 .status-grid > div + div { border-left: 1px solid var(--line); }
@@ -151,14 +166,17 @@ button, .input {
     font: inherit;
 }
 button { font-weight: 600; cursor: pointer; }
-button:disabled { opacity: .55; cursor: not-allowed; }
+button:disabled, button[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
 button:enabled:hover { border-color: currentColor; }
-.btn-primary, .is-active, :is(#auth-toggle, #ssh-toggle)[aria-pressed=true] { background: var(--accent); color: var(--card); }
+.btn-primary, .is-active, :is(#auth-toggle, #ssh-toggle, #sound-toggle)[aria-pressed=true] { background: var(--accent); color: var(--card); }
 .btn-warn { background: var(--card); border-color: currentColor; }
 .input, .btn-block { width: 100%; margin-top: 6px; }
 .input { background: var(--bg); }
-.heat { display: grid; grid-template-columns: 1fr 3.6em auto; gap: 6px; align-items: center; }
-.heat label { grid-column: 1 / -1; margin: 0; }
+.heat { display: grid; grid-template-columns: minmax(0, 1fr) 4.8em auto; gap: 6px; align-items: center; }
+.heat label, .heat [role=status] { grid-column: 1 / -1; }
+.heat label strong { float: right; color: var(--text); }
+.heat input[type=number] { margin: 0; min-width: 0; }
+.heat [role=status] { font-size: 14px; }
 input[type=range] { margin: 0; min-width: 0; padding: 0; height: 32px; }
 label, .motion-position, .setup-page p, .jobs-item-meta, .jobs-empty, dt { font-size: 13px; color: var(--muted); }
 label:not([hidden]) { display: block; margin-top: 8px; }
@@ -192,11 +210,14 @@ label:not([hidden]) { display: block; margin-top: 8px; }
 
 /* Settings, setup and about */
 .toggle, .jobs-item { justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); }
-:is(#auth-toggle, #ssh-toggle) { min-height: 0; width: 46px; padding: 3px; border-radius: 20px; }
-:is(#auth-toggle, #ssh-toggle)::after { content: ""; display: block; width: 19px; height: 19px; background: currentColor; border-radius: 50%; }
-:is(#auth-toggle, #ssh-toggle)[aria-pressed=true]::after { margin-left: auto; }
+:is(#auth-toggle, #ssh-toggle, #sound-toggle) { min-height: 0; width: 46px; padding: 3px; border-radius: 20px; }
+:is(#auth-toggle, #ssh-toggle, #sound-toggle)::after { content: ""; display: block; width: 19px; height: 19px; background: currentColor; border-radius: 50%; }
+:is(#auth-toggle, #ssh-toggle, #sound-toggle)[aria-pressed=true]::after { margin-left: auto; }
 .setup-page { grid-column: 1 / -1; width: min(100%, 420px); justify-self: center; }
 .about-info { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; }
+#firmware-card p, #firmware-card a { display: block; margin-top: 8px; }
+#firmware-card a { color: var(--accent); }
+#firmware-result p { padding: 6px 0; border-bottom: 1px solid var(--line); }
 
 .toast {
     position: fixed;
@@ -211,16 +232,23 @@ label:not([hidden]) { display: block; margin-top: 8px; }
 }
 
 /* Jobs */
+#jobs-notices { grid-column: 1 / -1; border-top: 3px solid var(--accent); }
+#notice-list:not(:empty), #notice-result:not(:empty) { margin-bottom: var(--gap); }
+#notice-list { display: grid; gap: 8px; justify-items: start; }
+#notice-list p::first-line { font-weight: 600; }
 .jobs-item:last-child { border: 0; }
 .jobs-item-main { flex: 1; min-width: 0; }
-#stored-list .jobs-item { flex-wrap: wrap; }
-#stored-list .jobs-item-main { flex-basis: 100%; }
-#stored-list button { flex: auto; }
+:is(#stored-list, #usb-list) .jobs-item { flex-wrap: wrap; }
+:is(#stored-list, #usb-list) .jobs-item-main { flex-basis: 100%; }
+:is(#stored-list, #usb-list) button { flex: auto; }
+#usb-path { margin-bottom: 6px; overflow-wrap: anywhere; }
 .jobs-item-name { font-weight: 600; }
+.job-changes { white-space: pre-line; overflow-wrap: anywhere; }
 .jobs-item-status { max-width: 40%; }
 .jobs-progress-bar { margin-top: 6px; }
 
 @media (min-width: 741px) {
+    #job-warning { grid-area: 2 / 1 / 3 / -1; }
     .motion-card { grid-area: 1 / 2 / 3; }
 }
 @media (min-width: 960px) {

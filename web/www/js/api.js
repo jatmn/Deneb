@@ -12,6 +12,7 @@ Deneb.api = {
     sseSource: null,
     sseTimer: null,
     sseHasSnapshot: false,
+    statusHidden: null,
     liveStatus: null,
     statusPoll: null,
     statusCallbacks: [],
@@ -57,7 +58,11 @@ Deneb.api = {
                         var error = new Error(data.message || ('HTTP ' + r.status));
                         error.rejected = data.outcome === 'rejected';
                         error.outcome = typeof data.outcome === 'string' ? data.outcome : '';
+                        error.reason = typeof data.reason === 'string' ? data.reason : '';
                         error.pairingConsumed = error.rejected && data.pairing_consumed === true;
+                        if (path === '/deneb/auth' && r.status === 429 &&
+                                Number.isInteger(data.retry_after) && data.retry_after > 0 && data.retry_after <= 60)
+                            error.retryAfter = data.retry_after;
                         throw error;
                     }
                     return data;
@@ -67,7 +72,7 @@ Deneb.api = {
 
     get: function(path, signal) { return this.request('GET', path, null, signal); },
     post: function(path, body, signal) { return this.request('POST', path, body, signal); },
-    put: function(path, body) { return this.request('PUT', path, body); },
+    put: function(path, body, signal) { return this.request('PUT', path, body, signal); },
 
     jog: function(axis, distance) {
         return this.put('/printer/heads/0/position', {axis: axis, distance: distance});
@@ -98,6 +103,7 @@ Deneb.api = {
     },
 
     connectSSE: function() {
+        if (this.statusHidden) return;
         this.disconnectSSE();
         if (!this.isTokenValid() && this.token) {
             this.setToken(null);
@@ -111,12 +117,7 @@ Deneb.api = {
         this.sseSource = source;
         function reconnect() {
             if (self.sseSource !== source) return;
-            self.disconnectSSE();
-            // Retire the last live readings now, even if the GET stalls.
-            // Keep the Stop flags until the API supplies a new snapshot.
-            if (self.liveStatus) {
-                self.publishStatus(Object.assign({}, self.liveStatus, {status: 'offline', connected: false}));
-            }
+            self.retireStatus();
             self.pollStatus();
             self.sseTimer = setTimeout(function() {
                 self.sseTimer = null;
@@ -148,6 +149,14 @@ Deneb.api = {
             self.sseHasSnapshot = true;
             self.publishStatus(data);
         };
+    },
+
+    retireStatus: function() {
+        this.disconnectSSE();
+        // Keep the Stop flags until the API supplies a new snapshot.
+        if (this.liveStatus) {
+            this.publishStatus(Object.assign({}, this.liveStatus, {status: 'offline', connected: false}));
+        }
     },
 
     disconnectSSE: function() {
@@ -196,7 +205,7 @@ Deneb.api = {
 
     /* Retire a stuck GET before the next stream attempt. */
     pollStatus: function() {
-        if (this.sseHasSnapshot) return;
+        if (this.statusHidden || this.sseHasSnapshot) return;
         this.cancelStatusPoll();
         var self = this;
         var poll = this.statusPoll = {controller: new window.AbortController()};
