@@ -400,6 +400,10 @@ sends browser pages to HTTPS and refuses Web actions and passwords.
 
 ## Compact dashboard in development
 
+Use your screen reader’s heading list to jump to a section such as
+**Print History** in Jobs or **Temperature** in Control. The page title
+is level one and section titles are level two.
+
 On a wide screen, Status puts print progress, temperatures and position side
 by side. On a phone the panels stack. Dashes mean a temperature reading
 is unavailable. If only one sensor has a reading, Status still shows it.
