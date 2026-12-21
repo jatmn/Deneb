@@ -1062,6 +1062,8 @@ async function settings() {
     assert.equal(policyButton.disabled, false);
     assert.equal(policyButton['aria-disabled'], 'true');
     assert.equal(app.saveJobPolicy(), undefined);
+    assert.equal(policyResult.textContent, app.i18n.t('web.files.busy'),
+        'a saved write is not confirmed until the read-back returns the current choice');
     finishRead();
     await policyWrite;
     app.api.get = getSettings;
@@ -1097,6 +1099,19 @@ async function settings() {
     app.api.get = getSettings;
     policy = false;
     await app.loadSettings();
+    assert.equal(policyCard.hidden, false);
+    // The touchscreen or another browser changes the choice between the write and the read-back.
+    app.api.put = async (url, value) => {
+        assert.equal(url, '/deneb/admin/reject-job-warnings');
+        policies.push(value);
+        return {saved: true, reject_job_warnings: true};
+    };
+    await app.saveJobPolicy();
+    assert.deepEqual(policies.slice(4), ['on']);
+    assert.equal(policyButton['aria-pressed'], 'false', 'the switch shows the installed choice');
+    assert.equal(policyButton['aria-disabled'], 'false');
+    assert.notEqual(policyResult.textContent, app.i18n.t('web.ssh.saved'));
+    assert.equal(policyResult.textContent, app.i18n.t('web.settings.changed'));
     assert.equal(policyCard.hidden, false);
     app.api.put = async () => {
         policy = null;

@@ -276,6 +276,7 @@
   "web.jobs.time_elapsed": "已用时间",
   "web.jobs.time_total": "总时间",
   "web.settings.retry": "无法加载设置。点击重试",
+  "web.settings.changed": "已保存，但随后在打印机或其他浏览器中被更改。开关显示当前设置。",
   "web.upload.free": "microSD 卡可用打印空间：",
   "web.upload.free_unknown": "可用打印空间未知。打印机会在收到文件时检查。",
   "web.upload.too_large": "此 G-code 文件大于可用打印空间。未发送任何内容。",
