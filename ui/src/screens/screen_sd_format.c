@@ -5,7 +5,8 @@
 #include "screen_mgr.h"
 #include "backend_comm.h"
 #include "locale.h"
-#include "sd_card.h"
+#include "sd_card_prompt.h"
+#include "storage_prompt.h"
 #include "ui_theme.h"
 
 #include <pthread.h>
@@ -31,6 +32,8 @@ static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static struct work work = {.lock = -1};
 
 static struct {
+    const screen_ops_t *origin;
+    uint64_t replacement;
     uint64_t token;
     uint32_t opened;
     bool formatting, awaiting_offer;
@@ -103,7 +106,8 @@ static void refuse(const char *reason)
 
 static void show_offer(uint64_t token, const deneb_sd_layout_t *layout)
 {
-    if (!token || !format_allowed()) {
+    if (!token || !format_allowed() ||
+        (dialog.origin && !deneb_sd_replacement_matches(dialog.replacement, token))) {
         refuse("format.unavailable");
         return;
     }
@@ -151,7 +155,12 @@ static void refresh(void)
 static void cancel_format(lv_event_t *event)
 {
     (void)event;
-    if (!dialog.formatting)
+    if (dialog.formatting)
+        return;
+    /* Recreate the prompt so neither choice can survive a card change. */
+    if (dialog.origin)
+        screen_mgr_replace(dialog.origin);
+    else
         screen_mgr_pop();
 }
 
@@ -245,7 +254,27 @@ static void close_prompt(void)
     dialog.token = 0;
 }
 
+static lv_obj_t *admin_create(void)
+{
+    dialog.origin = NULL;
+    dialog.replacement = 0;
+    return format_create();
+}
+
 const screen_ops_t screen_sd_format = {
-    .name = "admin.format", .create = format_create,
+    .name = "admin.format", .create = admin_create,
     .destroy = close_prompt, .refresh = refresh, .refresh_period_ms = 250,
 };
+
+void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)
+{
+    static const screen_ops_t replacement_screen = {
+        .name = "admin.format", .create = format_create,
+        .destroy = close_prompt, .refresh = refresh, .refresh_period_ms = 250,
+    };
+    if (!origin || !replacement || !deneb_sd_format_supported())
+        return;
+    dialog.origin = origin;
+    dialog.replacement = replacement;
+    screen_mgr_replace(&replacement_screen);
+}

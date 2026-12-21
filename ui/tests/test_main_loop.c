@@ -11,6 +11,7 @@
 /* Static musl ships syslog with openlog and closelog in the same object. */
 #define syslog test_syslog
 #define usleep test_usleep
+#define DENEB_TOUCH_SOUND 1
 #define main deneb_main
 #include "../src/main.c"
 #undef main
@@ -52,10 +53,12 @@ static uint64_t now_ms;
 static uint64_t stop_ms;
 static uint32_t lvgl_delay_ms;
 static uint32_t first_poll_cost_ms;
+static uint32_t first_frame_ms;
 static unsigned status_polls;
 static uint64_t last_status_ms;
 static unsigned conflict_checks;
 static unsigned conflict_prompts;
+static bool conflict_waiting;
 static uint64_t prompt_time_ms;
 static bool prompt_evaluated;
 static unsigned sleeps;
@@ -63,6 +66,17 @@ static unsigned iterations;
 static int test_touch_fd = -1;
 static int test_zmq_fd = -1;
 static unsigned touch_services;
+
+const screen_ops_t screen_status = {.name = "status.title"};
+static printer_state_t panel;
+static int chimes;
+const printer_state_t *backend_get_state(void) { return &panel; }
+int backend_print_start_allowed(void) { return panel.connected && !panel.has_error; }
+void touch_sound_submit(touch_sound_t sound)
+{
+    assert(sound == SOUND_STARTUP && !startup_sound);
+    ++chimes;
+}
 
 int touch_driver_get_fd(void) { return test_touch_fd; }
 void touch_driver_service_events(void)
@@ -123,6 +137,7 @@ int test_usleep(useconds_t usec)
 uint32_t lv_timer_handler(void)
 {
     assert(++iterations < 50);
+    if (iterations == 1) now_ms += first_frame_ms;
     if (conflict_prompts && !prompt_evaluated) {
         assert(now_ms == prompt_time_ms);
         prompt_evaluated = true;
@@ -139,9 +154,17 @@ void backend_poll(void)
 {
     if (test_zmq_fd >= 0 && status_polls > 0) {
         char b;
-        (void)read(test_zmq_fd, &b, 1);
+        assert(read(test_zmq_fd, &b, 1) == 1);
         status_polls++;
-        signal_handler(SIGTERM);
+        if (b == 'z') {
+            signal_handler(SIGTERM);
+            return;
+        }
+        now_ms += 50;
+        panel.connected = true;
+        panel.print_interrupted = b == 'i';
+        notice_waiting = panel.print_interrupted;
+        conflict_waiting = b == 'c';
         return;
     }
     assert(status_polls == 0 || now_ms - last_status_ms >= 50);
@@ -159,8 +182,12 @@ const char *screen_mgr_current_name(void)
 int print_conflict_has_pending(void)
 {
     if (conflict_checks++ == 0) {
-        assert(now_ms - start_ms == first_poll_cost_ms);
+        assert(now_ms - start_ms == first_frame_ms + first_poll_cost_ms);
         return 0;
+    }
+    if (test_zmq_fd >= 0) {
+        assert(now_ms - start_ms == 50);
+        return conflict_waiting;
     }
     assert(now_ms - start_ms == first_poll_cost_ms + 1000);
     return 1;
@@ -186,6 +213,7 @@ static void reset_fixture(uint64_t start, uint32_t duration,
     stop_ms = start + duration;
     lvgl_delay_ms = delay;
     first_poll_cost_ms = poll_cost;
+    first_frame_ms = 0;
     status_polls = conflict_checks = conflict_prompts = sleeps = iterations = 0;
     notice_checks = notice_prompts = 0;
     notice_waiting = false;
@@ -231,6 +259,26 @@ int main(void)
     /* Event-driven mode wakes immediately from poll() on readable touch input. */
     int pfd[2];
     assert(pipe(pfd) == 0);
+    /* Only a working status screen with a prompt service reply may chime.
+     * The touch event ends each run, even if the backend never connects. */
+    panel.connected = true;
+    startup_sound = true;
+    reset_fixture(5000, 50, LV_NO_TIMER_READY, 0);
+    run_main_loop();
+    assert(!startup_sound && !chimes); /* No touch device. */
+    test_touch_fd = pfd[0];
+    for (int i = 0; i < 5; ++i) {
+        assert(write(pfd[1], "t", 1) == 1);
+        reset_fixture(5000, 6000, LV_NO_TIMER_READY, 0);
+        first_frame_ms = i == 3 ? 5000 : 0;
+        panel.connected = i != 0;
+        panel.has_error = i == 1;
+        notice_waiting = i == 2;
+        startup_sound = true;
+        run_main_loop();
+        assert(chimes == (i == 4));
+    }
+    assert(!startup_sound);
     assert(write(pfd[1], "t", 1) == 1);
     reset_fixture(5000, 5000, LV_NO_TIMER_READY, 0);
     test_touch_fd = pfd[0];
@@ -246,6 +294,21 @@ int main(void)
     test_zmq_fd = pfd[0];
     run_main_loop();
     assert(status_polls == 2 && sleeps == 0);
+
+    /* First connected report 50 ms after the initial prompt check.
+     * Interrupted print, pending conflict, then a normal report. */
+    test_touch_fd = pfd[1]; /* Idle while the status pipe is readable. */
+    const char *reports[] = {"iz", "cz", "rz"};
+    for (int i = 0; i < 3; ++i) {
+        reset_fixture(6000, 1000, LV_NO_TIMER_READY, 0);
+        panel.connected = false;
+        startup_sound = true;
+        chimes = 0;
+        assert(write(pfd[1], reports[i], 2) == 2);
+        run_main_loop();
+        assert(!startup_sound && chimes == (i == 2));
+        assert(notice_prompts == (i == 0) && conflict_prompts == (i == 1));
+    }
     test_zmq_fd = -1;
 
     close(pfd[0]);
