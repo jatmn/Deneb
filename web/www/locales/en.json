@@ -26,6 +26,7 @@
   "web.files.unknown": "Deletion unconfirmed. Wait for jobs and uploads to finish, then refresh the list.",
   "web.usb.title": "USB drive",
   "web.usb.read": "Browse USB",
+  "web.usb.refresh": "Refresh folder",
   "web.usb.up": "Up one folder",
   "web.usb.open": "Open folder",
   "web.usb.save": "Save to microSD",

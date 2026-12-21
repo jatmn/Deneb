@@ -26,6 +26,7 @@
   "web.files.unknown": "Löschen nicht bestätigt. Druckaufträge und Uploads abwarten, dann die Liste aktualisieren.",
   "web.usb.title": "USB-Laufwerk",
   "web.usb.read": "USB durchsuchen",
+  "web.usb.refresh": "Ordner aktualisieren",
   "web.usb.up": "Eine Ebene höher",
   "web.usb.open": "Ordner öffnen",
   "web.usb.save": "Auf microSD speichern",

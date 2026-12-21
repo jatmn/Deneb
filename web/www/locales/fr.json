@@ -26,6 +26,7 @@
   "web.files.unknown": "Suppression non confirmée. Attendez la fin des impressions et des transferts, puis actualisez la liste.",
   "web.usb.title": "Clé USB",
   "web.usb.read": "Parcourir la clé USB",
+  "web.usb.refresh": "Actualiser le dossier",
   "web.usb.up": "Dossier parent",
   "web.usb.open": "Ouvrir le dossier",
   "web.usb.save": "Copier sur microSD",

@@ -93,10 +93,12 @@ Deneb.network = {
             '<h2 class="card-title" data-i18n="web.usb.title">USB drive</h2>' +
             '<div id="usb-path" dir="auto"></div><div class="control-group">' +
             '<button id="usb-read" onclick="Deneb.network.usb(0,\'\')" data-i18n="web.usb.read">Browse USB</button>' +
+            '<button id="usb-refresh" hidden data-i18n="web.usb.refresh">Refresh folder</button>' +
             '<button id="usb-up" hidden data-i18n="web.usb.up">Up one folder</button>' +
             '<button id="usb-prev" hidden data-i18n="web.files.prev">Previous</button>' +
             '<button id="usb-next" hidden data-i18n="web.files.next">Next</button></div>' +
-            '<p role="status" id="usb-result"></p><div id="usb-list"></div></section>';
+            '<p role="status" id="usb-result"></p><p role="status" id="usb-page"></p>' +
+            '<div id="usb-list"></div></section>';
     },
 
     loadUpload: function() {
@@ -263,11 +265,13 @@ Deneb.network = {
 
     /* Request a page only on a user action. Bind every rendered button to
      * that page, even when a later scan returns the same names. */
-    usb: function(offset, folder, file) {
+    usb: function(offset, folder, file, refreshing) {
         var card = document.getElementById('usb-card');
         if (!card || card.hidden || card.busy || window.location.protocol !== 'https:') return;
         function t(key) { return Deneb.i18n.t('web.usb.' + key); }
-        var result = document.getElementById('usb-result');
+        var copy = document.getElementById('usb-result');
+        var page = document.getElementById('usb-page');
+        var result = file ? copy : page;
         var path = folder ? folder + '/' : '';
         var route = '/deneb/admin/usb';
         if (this.usbSaving || this.transfer || this.reprinting) {
@@ -284,6 +288,7 @@ Deneb.network = {
             this.usbSaving = true;
         }
         var read = document.getElementById('usb-read');
+        var refresh = document.getElementById('usb-refresh');
         var up = document.getElementById('usb-up');
         var prev = document.getElementById('usb-prev');
         var next = document.getElementById('usb-next');
@@ -295,9 +300,11 @@ Deneb.network = {
         var restoreFocus = trigger && card.contains(trigger);
         card.page = current;
         card.busy = read.disabled = true;
-        prev.hidden = next.hidden = up.hidden = true;
+        prev.hidden = next.hidden = up.hidden = refresh.hidden = true;
         document.getElementById('usb-path').textContent = '/' + folder;
         list.textContent = '';
+        if (file) page.textContent = '';
+        else if (!refreshing) copy.textContent = '';
         result.textContent = Deneb.i18n.t('web.files.busy');
         var controller = new window.AbortController();
         var timer = setTimeout(function() { controller.abort(); }, file ? 30000 : 10000);
@@ -346,13 +353,20 @@ Deneb.network = {
             clearTimeout(timer);
             if (file) Deneb.network.usbSaving = false;
             card.busy = read.disabled = false;
+            if ((file || refreshing) && !list.firstChild) {
+                refresh.hidden = false;
+                refresh.onclick = function() {
+                    if (current()) return Deneb.network.usb(offset, folder, null, true);
+                };
+            }
             up.hidden = !folder;
             up.onclick = function() {
                 if (current()) return Deneb.network.usb(0, folder.substring(0, folder.lastIndexOf('/')));
             };
             if (restoreFocus && current() &&
                     (document.activeElement === document.body || document.activeElement === trigger)) {
-                (list.querySelector('button') || (folder ? up : read)).focus();
+                var fallback = refresh.hidden ? (folder ? up : read) : refresh;
+                (list.querySelector('button') || fallback).focus();
             }
         });
     },

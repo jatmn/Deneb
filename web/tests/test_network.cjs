@@ -806,56 +806,115 @@ async function run() {
     // import into a print, even when the reply is lost after committing.
     const seen = [], copies = [];
     const usbList = field('usb-list');
-    usbList.appendChild = row => { usbList.row = row; };
     const result = field('usb-result');
+    const page = field('usb-page');
+    const refreshFolder = field('usb-refresh');
+    function focus() { context.document.activeElement = this; }
+    refreshFolder.focus = field('usb-up').focus = focus;
+    field('usb-card').contains = button => button === refreshFolder || button === usbList.firstChild?.print;
+    Object.defineProperty(usbList, 'textContent', {set() { usbList.firstChild = null; }});
+    usbList.appendChild = row => { usbList.firstChild ||= row; row.print.focus = focus; };
+    usbList.querySelector = () => usbList.firstChild?.print;
     const dir = {folder: true, name: 'Pièces & 2'};
+    const folder = dir.name + '/Parts';
+    const replacement = {...item, id: '2'.repeat(64)};
+    let selected = item;
     context.Deneb.api.post = async (url, body) => {
         assert.equal(url, '/deneb/admin/usb');
         seen.push(body);
         if (body === '0\n') return {files: [dir], more: false};
-        return {files: Array(8).fill(item), more: body.startsWith('0\n')};
+        if (body === '0\n' + dir.name) return {files: [{folder: true, name: 'Parts'}], more: false};
+        if (body === '0\n' + folder) return {files: Array(8).fill(item), more: true};
+        if (!selected) throw Object.assign(Error(), {rejected: true, reason: 'absent'});
+        return {files: [selected], more: false};
     };
     context.Deneb.api.put = async (url, body) => {
         copies.push([url, body]);
+        if (copies.length === 2) throw Object.assign(Error(), {rejected: true, reason: 'exists'});
         return {saved: true, name: 'copy.gcode'};
     };
     await client.usb(0, '');
-    const open = usbList.row.print;
+    const open = usbList.firstChild.print;
     assert.equal(open.textContent, 'web.usb.open');
     await open.onclick();
     await open.onclick();
     assert.equal(field('usb-path').textContent, '/' + dir.name);
+    await usbList.firstChild.print.onclick();
     await field('usb-next').onclick();
     await field('usb-prev').onclick();
-    assert.deepEqual(seen, ['0\n', '0\n' + dir.name, '8\n' + dir.name, '0\n' + dir.name]);
-    const save = usbList.row.print;
+    await field('usb-next').onclick();
+    assert.deepEqual(seen, ['0\n', '0\n' + dir.name, '0\n' + folder,
+        '8\n' + folder, '0\n' + folder, '8\n' + folder]);
+    const save = usbList.firstChild.print;
     confirmed = false;
     await save.onclick();
-    const relative = dir.name + '/' + item.name;
+    const relative = folder + '/' + item.name;
     assert.equal(questions.at(-1), 'web.usb.confirm\n' + relative);
     confirmed = true;
     context.Deneb.ui.lastStatus.connected = false;
     await save.onclick();
     assert.equal(result.textContent, 'web.upload.busy');
     context.Deneb.ui.lastStatus.connected = true;
+    save.focus();
     const copy = save.onclick();
     await save.onclick();
     await copy;
     assert.deepEqual(copies, [['/deneb/admin/usb', item.id + '\n' + relative]]);
     assert.equal(result.textContent, 'web.usb.saved copy.gcode');
+    assert.equal(refreshFolder.hidden, false);
+    assert.equal(context.document.activeElement, refreshFolder);
+    assert.equal(usbList.firstChild, null);
+    const prompts = questions.length;
+    selected = replacement;
+    await refreshFolder.onclick();
+    assert.deepEqual(seen.slice(6), ['8\n' + folder]);
+    assert.equal(refreshFolder.hidden, true);
+    assert.equal(result.textContent, 'web.usb.saved copy.gcode');
+    assert.equal(field('usb-prev').hidden, false);
+    const freshSave = usbList.firstChild.print;
+    assert.equal(context.document.activeElement, freshSave);
+    await save.onclick();
+    assert.equal(questions.length, prompts);
+    confirmed = false;
+    await freshSave.onclick();
+    assert.equal(questions.at(-1), 'web.usb.confirm\n' + relative);
+    assert.equal(questions.length, prompts + 1);
+    assert.equal(copies.length, 1);
+    confirmed = true;
+    await freshSave.onclick();
+    assert.deepEqual(copies[1], ['/deneb/admin/usb', replacement.id + '\n' + relative]);
+    assert.equal(result.textContent, 'web.usb.exists');
+    assert.equal(context.document.activeElement, refreshFolder);
+    selected = null;
+    await refreshFolder.onclick();
+    assert.equal(seen.at(-1), '8\n' + folder);
+    assert.equal(page.textContent, 'web.usb.absent');
+    assert.equal(refreshFolder.hidden, false);
+    assert.equal(result.textContent, 'web.usb.exists');
+    assert.equal(usbList.firstChild, null);
+    await freshSave.onclick();
+    assert.equal(questions.length, prompts + 2);
+    assert.equal(copies.length, 2);
+    selected = item;
+    await refreshFolder.onclick();
+    assert.equal(context.document.activeElement, usbList.firstChild.print);
+    assert.equal(result.textContent, 'web.usb.exists');
+    context.document.activeElement = null;
+    await field('usb-up').onclick();
+    assert.equal(seen.at(-1), '0\n' + dir.name);
     await field('usb-up').onclick();
     assert.equal(seen.at(-1), '0\n');
-    for (const reason of ['absent', 'busy', 'changed', 'exists', 'space', '']) {
-        await client.usb(0, dir.name);
+    for (const reason of ['absent', 'busy', 'changed', 'space', '']) {
+        await client.usb(0, folder);
         context.Deneb.api.put = async () => {
             copies.push(reason);
             throw Object.assign(new Error(), {rejected: !!reason, reason});
         };
-        await usbList.row.print.onclick();
+        await usbList.firstChild.print.onclick();
         assert.equal(result.textContent, reason === 'space' ? 'web.upload.space' : 'web.usb.' + (reason || 'unknown'));
     }
     assert.equal(copies.length, 7);
-    await client.usb(0, dir.name);
+    await client.usb(0, folder);
     // Exercise the production PUT helper all the way to the fetch boundary.
     let saveSignal;
     context.fetch = (url, options) => {
@@ -867,7 +926,7 @@ async function run() {
         });
     };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/api.js'), 'utf8'), context);
-    const stalled = usbList.row.print.onclick();
+    const stalled = usbList.firstChild.print.onclick();
     assert.ok(saveSignal);
     advance(29999);
     assert.equal(saveSignal.aborted, false);
@@ -880,10 +939,10 @@ async function run() {
     context.Deneb.api.post = () => new Promise(resolve => { release = resolve; });
     const delayed = client.usb(0, '');
     fields['usb-card'] = {hidden: false};
-    result.textContent = 'new visit';
+    page.textContent = 'new visit';
     release({files: [dir], more: false});
     await delayed;
-    assert.equal(result.textContent, 'new visit');
+    assert.equal(page.textContent, 'new visit');
 }
 
 run().then(closedUploads).catch(err => { console.error(err); process.exitCode = 1; });

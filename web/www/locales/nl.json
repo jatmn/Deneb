@@ -26,6 +26,7 @@
   "web.files.unknown": "Verwijderen niet bevestigd. Wacht tot de taken en uploads klaar zijn en vernieuw de lijst.",
   "web.usb.title": "USB-stick",
   "web.usb.read": "USB doorzoeken",
+  "web.usb.refresh": "Map vernieuwen",
   "web.usb.up": "Map omhoog",
   "web.usb.open": "Map openen",
   "web.usb.save": "Opslaan op microSD",

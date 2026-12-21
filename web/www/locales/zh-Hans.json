@@ -26,6 +26,7 @@
   "web.files.unknown": "删除未确认。请等待打印和上传结束，然后刷新列表。",
   "web.usb.title": "U 盘",
   "web.usb.read": "浏览 U 盘",
+  "web.usb.refresh": "刷新文件夹",
   "web.usb.up": "上一级",
   "web.usb.open": "打开文件夹",
   "web.usb.save": "保存到 microSD 卡",
