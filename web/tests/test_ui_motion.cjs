@@ -761,6 +761,13 @@ async function settings() {
     const soundCard = fields['sound-card'] = element();
     const soundButton = fields['sound-toggle'] = element();
     const soundResult = fields['sound-result'] = element();
+    let policy;
+    const policyCard = fields['policy-card'] = element();
+    const policyButton = fields['policy-toggle'] = element();
+    const policyResult = fields['policy-result'] = element();
+    soundResult.scrollIntoView = policyResult.scrollIntoView = options => {
+        assert.equal(options.block, 'nearest');
+    };
     let formatSupported = false;
     let releaseBuilt = false;
     app.api.get = async (url) => {
@@ -771,7 +778,8 @@ async function settings() {
         }
         assert.equal(url, '/deneb/admin');
         read++;
-        return {ssh, touch_sound: sound, data_mib: 4096, logs_mib: 256, format: formatSupported};
+        return {ssh, touch_sound: sound, reject_job_warnings: policy,
+            data_mib: 4096, logs_mib: 256, format: formatSupported};
     };
     app.api.put = async (url, value) => {
         updates.push([url, value]);
@@ -820,10 +828,11 @@ async function settings() {
     };
     const getSettings = app.api.get;
     let finishRead;
-    app.api.get = async url => {
+    const delayedRead = async url => {
         if (url === '/deneb/admin') await new Promise(resolve => { finishRead = resolve; });
         return getSettings(url);
     };
+    app.api.get = delayedRead;
     const soundWrite = app.saveTouchSound();
     // Native disabling or hiding the focused switch drops keyboard focus.
     assert.equal(soundButton.disabled, false);
@@ -832,6 +841,7 @@ async function settings() {
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(typeof finishRead, 'function');
     assert.equal(soundCard.hidden, false);
+    assert.equal(fields['ssh-card'].hidden, false, 'read-back keeps the Settings layout');
     assert.equal(soundButton.disabled, false);
     assert.equal(soundButton['aria-disabled'], 'true');
     assert.equal(app.saveTouchSound(), undefined);
@@ -853,6 +863,87 @@ async function settings() {
     await app.loadSettings();
     assert.equal(soundButton['aria-disabled'], 'false');
     assert.equal(soundButton['aria-pressed'], 'false');
+    const soundWrites = sounds.length;
+    assert.ok(policyCard.hidden);
+    await app.saveJobPolicy();
+    policy = null;
+    await app.loadSettings();
+    assert.ok(policyCard.hidden && !retry.hidden);
+    policy = false;
+    await app.loadSettings();
+    assert.equal(policyCard.hidden, false);
+    assert.equal(policyButton['aria-pressed'], 'false');
+    let confirmations = 0;
+    context.confirm = question => {
+        assert.equal(question, app.i18n.t('web.policy.confirm'));
+        return ++confirmations > 1;
+    };
+    const policies = [];
+    app.api.put = async (url, value) => {
+        assert.equal(url, '/deneb/admin/reject-job-warnings');
+        policies.push(value);
+        if (policies.length === 2) return {saved: true, reject_job_warnings: true};
+        policy = value === 'on';
+        return {saved: true, reject_job_warnings: policy};
+    };
+    app.api.get = delayedRead;
+    finishRead = undefined;
+    const policyWrite = app.saveJobPolicy();
+    assert.equal(app.saveJobPolicy(), undefined);
+    assert.equal(app.saveTouchSound(), undefined);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof finishRead, 'function');
+    assert.equal(policyCard.hidden, false);
+    assert.equal(soundCard.hidden, false, 'the card above the active switch stays in place');
+    assert.equal(fields['ssh-card'].hidden, false, 'the page does not collapse below the switch');
+    assert.equal(app.saveTouchSound(), undefined);
+    assert.equal(policyButton.disabled, false);
+    assert.equal(policyButton['aria-disabled'], 'true');
+    assert.equal(app.saveJobPolicy(), undefined);
+    finishRead();
+    await policyWrite;
+    app.api.get = getSettings;
+    assert.equal(policyButton['aria-disabled'], 'false');
+    assert.equal(policyButton['aria-pressed'], 'true');
+    assert.equal(policyResult.textContent, app.i18n.t('web.ssh.saved'));
+    assert.equal(confirmations, 0);
+    await app.saveJobPolicy();
+    assert.deepEqual(policies, ['on']);
+    await app.saveJobPolicy();
+    assert.equal(policyButton['aria-pressed'], 'true');
+    assert.equal(policyResult.textContent, app.i18n.t('web.ssh.unknown'));
+    await app.saveJobPolicy();
+    assert.deepEqual(policies, ['on', 'off', 'off']);
+    assert.equal(policyButton['aria-pressed'], 'false');
+    assert.equal(confirmations, 3);
+    assert.equal(sounds.length, soundWrites, 'changing the warning policy never saves sound');
+    let expirePreference;
+    context.window.setTimeout = (fn, ms) => { assert.equal(ms, 10000); expirePreference = fn; };
+    app.api.get = (url, signal) => new Promise((resolve, reject) => {
+        assert.equal(url, '/deneb/admin');
+        signal.addEventListener('abort', reject);
+    });
+    const stalledPreference = app.saveJobPolicy();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(policyCard.hidden, false);
+    assert.equal(policyButton['aria-disabled'], 'true');
+    expirePreference();
+    await stalledPreference;
+    assert.ok(policyCard.hidden && !retry.hidden);
+    assert.equal(policies.length, 4, 'a read timeout never repeats a write');
+    context.window.setTimeout = setTimeout;
+    app.api.get = getSettings;
+    policy = false;
+    await app.loadSettings();
+    assert.equal(policyCard.hidden, false);
+    app.api.put = async () => {
+        policy = null;
+        return {saved: true, reject_job_warnings: true};
+    };
+    await app.saveJobPolicy();
+    assert.ok(policyCard.hidden && !retry.hidden);
+    assert.equal(app.saveJobPolicy(), undefined);
+    policy = false;
     app.api.put = put;
     // A build without the release switch has no route, so no button.
     assert.equal(release.hidden, true);
@@ -968,6 +1059,38 @@ async function sdFormat(app, enable) {
     assert.equal(requests[2][1], reply.confirm);
     assert.equal(result.textContent, app.i18n.t('web.sd.done'));
     assert.equal(button.disabled, false);
+
+    // A format can finish while a preference read-back still holds the
+    // pre-format snapshot. Only a subsequent read has the new capacity.
+    const get = app.api.get;
+    const put = app.api.put;
+    let finishFormat, finishRead;
+    formatted = new Promise(resolve => { finishFormat = resolve; });
+    app.api.put = (url, body) => url === '/deneb/admin/touch-sound' ?
+        Promise.resolve({saved: true, touch_sound: true}) : put(url, body);
+    let snapshots = 0;
+    app.api.get = async url => {
+        const state = await get(url);
+        if (url !== '/deneb/admin') return state;
+        if (++snapshots === 1) await new Promise(resolve => { finishRead = resolve; });
+        return {...state, touch_sound: true, data_mib: snapshots === 1 ? 4096 : 8192};
+    };
+    requests.length = 0;
+    const formatting = app.formatCard();
+    const saving = app.saveTouchSound();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof finishRead, 'function');
+    finishFormat({formatted: true});
+    await formatting;
+    assert.equal(button.disabled, true);
+    finishRead();
+    await saving;
+    assert.equal(button.disabled, false);
+    assert.equal(fields['sd-preview'].textContent, '8192 MiB / 256 MiB');
+    assert.equal(snapshots, 2);
+    assert.equal(requests.length, 3);
+    app.api.get = get;
+    app.api.put = put;
 
     for (const [prepared, done, message] of [
         [Object.assign(new Error(), {rejected: true}), {formatted: true}, 'web.sd.busy'],
