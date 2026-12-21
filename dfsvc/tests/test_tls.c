@@ -65,6 +65,16 @@ static int session_poll(zmq_pollitem_t *items, int count, long timeout);
     strcmp(path, "/etc/ssl/certs") ? (path) : "../trusted")
 #define clock_gettime fixture_clock_gettime
 static char status_path[4096];
+/* Keep the connector's publisher so the fixture can act as a bridge. */
+static void *connector_pub;
+static void *fixture_socket(void *ctx, int type)
+{
+    void *socket = zmq_socket(ctx, type);
+    if (type == ZMQ_PUB)
+        connector_pub = socket;
+    return socket;
+}
+#define zmq_socket fixture_socket
 #define DF_STATUS_FILE status_path
 #define mbedtls_net_connect fixture_connect
 #define mbedtls_x509_crt_parse_file fixture_ca_file
@@ -79,6 +89,7 @@ static char status_path[4096];
 #undef zmq_connect
 #undef zmq_bind
 #undef zmq_poll
+#undef zmq_socket
 #undef sethostname
 #undef mbedtls_net_connect
 #undef mbedtls_x509_crt_parse_file

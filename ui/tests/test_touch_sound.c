@@ -20,6 +20,11 @@ static int64_t onset[4], interval[4], width[4], last_edge;
 static bool other_board, other_bank, busy, late, interrupted, high, pause_worker;
 static int64_t now, first, pulse, second;
 static sem_t entered, resume;
+/* Line transitions while logging: even entries rise, odd entries fall.
+ * Wait number lag_wait (counted from 1) wakes lag ns after its deadline. */
+static bool logging;
+static int edges, waits, lag_wait;
+static int64_t edge_at[1024], lag;
 
 int deneb_touch_sound_enabled(void)
 {
@@ -93,6 +98,10 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
     assert(op == GPIO_V2_LINE_SET_VALUES_IOCTL);
     struct gpio_v2_line_values *v = data;
     assert(v->mask == 1 && v->bits <= 1);
+    if (logging && v->bits != high) {
+        assert(edges < (int)(sizeof(edge_at) / sizeof(edge_at[0])));
+        edge_at[edges++] = now;
+    }
     if (measuring && v->bits) {
         if (!notes || now - last_edge > 1000000) {
             assert(notes < 4);
@@ -133,6 +142,7 @@ static int fake_wait(clockid_t clock, int flags, const struct timespec *ts, stru
     if (interrupted) return 1;
     int64_t until = ts->tv_sec * INT64_C(1000000000) + ts->tv_nsec;
     if (until > now) now = until;
+    if (++waits == lag_wait) now += lag;
     if (late) now += 100000000;
     return 0;
 }
@@ -155,6 +165,32 @@ static void check(touch_sound_t gesture, int period, int duty)
     assert(second - first == period && pulse == period / duty);
     assert(now - first <= 80000000 && now - first > 79000000);
     assert(releases == closed && !high);
+}
+
+/* A slider cycle whose second rising edge wakes delay ns late. The first
+ * rise after the late wake is at rise ns from the start. Every pulse must
+ * rise before it falls, and every fall stays on the original schedule. */
+static void check_late_wake(int64_t delay, int64_t rise, int pulses)
+{
+    const int64_t start = 999999990, period = 370370, on = period / 10;
+    const int released = closed;
+    edges = waits = 0;
+    lag = delay;
+    lag_wait = 2;
+    logging = true;
+    now = start;
+    play(SOUND_SLIDER);
+    logging = false;
+    lag_wait = 0;
+    assert(edges == 2 * pulses && !high && closed == released + 1 && releases == closed);
+    assert(now - start <= 80000000 && edge_at[0] == start && edge_at[2] == start + rise);
+    for (int i = 0; i < edges; i += 2) {
+        int64_t k = (edge_at[i + 1] - start - on) / period;
+        assert(edge_at[i + 1] == start + k * period + on);
+        assert(edge_at[i] >= start + k * period && edge_at[i] < edge_at[i + 1]);
+        if (i > 2) assert(edge_at[i] == edge_at[i - 1] - on + period);
+    }
+    releases = closed = released;
 }
 
 static void check_startup(void)
@@ -221,6 +257,15 @@ int main(void)
     check(SOUND_TAP, 416667, 2);
     check(SOUND_SWIPE, 333333, 2);
     check(SOUND_SLIDER, 370370, 10);
+    /* 216 slider periods fit in 80 ms. A wake before the falling edge
+     * shortens that pulse; at or after it, the period is skipped; a missed
+     * period is skipped too. Later pulses keep the original schedule. */
+    check_late_wake(0, 370370, 216);
+    check_late_wake(20000, 370370 + 20000, 216);
+    check_late_wake(37037, 2 * 370370, 215);
+    check_late_wake(50000, 2 * 370370, 215);
+    check_late_wake(370370 + 10000, 3 * 370370, 214);
+    check_late_wake(370370 + 50000, 3 * 370370, 214);
     highs = 0;
     late = true;
     play(SOUND_TAP);
