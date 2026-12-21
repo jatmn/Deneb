@@ -14,8 +14,10 @@ static void copy_text(char *dst, size_t dst_sz, const char *src)
 
 void deneb_status_state_init(deneb_backend_status_state_t *state)
 {
-    if (state)
+    if (state) {
         memset(state, 0, sizeof(*state));
+        state->frame_light_pct = -1;
+    }
 }
 
 int deneb_status_state_manual_busy(const deneb_backend_status_state_t *state)
@@ -172,6 +174,7 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
     state->material_sample_ms = payload.material_sample_ms;
     state->topcap_temp_cur = payload.topcap_temp_cur;
     state->topcap_present = payload.topcap_present != 0;
+    state->frame_light_pct = payload.frame_light_pct;
     state->pos_x = payload.pos_x;
     state->pos_y = payload.pos_y;
     state->pos_z = payload.pos_z;
@@ -192,10 +195,12 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
               payload.error_category);
     copy_text(state->error_detail, sizeof(state->error_detail),
               payload.error_detail);
+    copy_text(state->job_warning, sizeof(state->job_warning), payload.job_warning);
     copy_text(state->flow_last_response, sizeof(state->flow_last_response),
               payload.flow_last_response);
     state->pcb_id = payload.pcb_id;
     state->pcb_id_valid = payload.pcb_id_valid != 0;
+    state->plate_id = payload.plate_id;
     state->manual_id = payload.manual_id;
     state->manual_state = payload.manual_state;
     state->flow_inflight = payload.flow_inflight;

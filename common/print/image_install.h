@@ -16,17 +16,28 @@
 #endif
 #define DENEB_INSTALL_FILE DENEB_INSTALL_DIR "/image"
 
-/* The result of preparing one USB file. Only UPDATE and STOCK can be
- * written, and STOCK only after the user confirms the red warning. */
+/* Only the offline recorder exercises recovery. In particular, never
+ * fall back to the system sysupgrade or include it in an image build. */
+#if defined(DENEB_IMAGE_INSTALL_RECOVERY) && \
+    (!defined(DENEB_IMAGE_INSTALL) || !defined(DENEB_SYSUPGRADE) || \
+     defined(DENEB_IMAGE_BOOT) || defined(DENEB_RAM_PREVIEW))
+#error "Deneb release recovery requires the host install recorder"
+#endif
+
+/* The result of preparing one USB file. */
 enum image_install_verdict {
     IMAGE_INSTALL_COPIED,       /* copied, not yet checked */
     IMAGE_INSTALL_UPDATE,       /* newer signed Deneb image: settings are kept */
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    IMAGE_INSTALL_REINSTALL,    /* same release: settings are kept */
+    IMAGE_INSTALL_DOWNGRADE,    /* older release: settings are erased */
+#endif
     IMAGE_INSTALL_STOCK,        /* UltiMaker omega2.bin: settings are erased */
     IMAGE_INSTALL_COPY_FAILED,
     IMAGE_INSTALL_NO_SPACE,
     IMAGE_INSTALL_BAD_SIGNATURE,
     IMAGE_INSTALL_WRONG_BOARD,
-    IMAGE_INSTALL_NOT_NEWER,    /* same or older: no owner decision allows it */
+    IMAGE_INSTALL_NOT_NEWER,    /* same or older outside recovery, or a test image */
     IMAGE_INSTALL_NO_VERSION,   /* this build has no release version to compare */
     IMAGE_INSTALL_CONTROLLER,   /* other controller firmware: no programmer yet */
     IMAGE_INSTALL_STOCK_ARCHIVE, /* the UltiMaker download itself, not omega2.bin */
@@ -37,9 +48,22 @@ enum image_install_verdict {
     IMAGE_INSTALL_VERDICTS
 };
 
+/* Only these plans keep a checked copy for confirmation. */
+static inline bool image_install_offered(enum image_install_verdict verdict)
+{
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    if (verdict == IMAGE_INSTALL_REINSTALL || verdict == IMAGE_INSTALL_DOWNGRADE)
+        return true;
+#endif
+    return verdict == IMAGE_INSTALL_UPDATE || verdict == IMAGE_INSTALL_STOCK;
+}
+
 struct image_install_plan {
     enum image_install_verdict verdict;
     char os[24], controller[24];
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    char installed_os[24];
+#endif
     /* Identity of the checked private copy, compared again before writing. */
     uint64_t size;
     dev_t dev;
@@ -65,7 +89,8 @@ void image_install_check(int private_fd, const struct install_file_verifier *ver
                          const char *installed_os, const char *installed_controller,
                          struct image_install_plan *plan);
 
-/* True when private_fd is still the checked copy at DENEB_INSTALL_FILE. */
+/* True when private_fd is still the checked copy at DENEB_INSTALL_FILE
+ * and a recovery decision still describes the installed release. */
 bool image_install_unchanged(int private_fd, const struct image_install_plan *plan);
 
 /* Remove the private copy and close it. */
@@ -74,7 +99,8 @@ void image_install_discard(int private_fd);
 /* The executor. No image build defines DENEB_IMAGE_INSTALL, and the image
  * policy check fails when a Deneb binary links it. Call only while holding
  * the exclusive maintenance lock. It hands the checked copy to OpenWrt's
- * sysupgrade once: an update keeps settings, UltiMaker firmware does not.
+ * sysupgrade once. Updates and reinstalls keep settings. Downgrades and
+ * UltiMaker firmware discard them.
  * NOT_STARTED means sysupgrade never ran, so nothing was stopped; FAILED
  * means it ran and did not succeed. */
 enum image_install_write_result {
