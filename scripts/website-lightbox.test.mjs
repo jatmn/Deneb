@@ -507,6 +507,26 @@ test('searching the published gallery for setup keeps every first-run screen in 
   }
 });
 
+test('the setup network card states the installed warning without the screenshot', () => {
+  const locale = readFileSync(new URL('../ui/src/locale.c', import.meta.url), 'utf8');
+  const [, warning] = locale.match(/\{"setup\.trust", "([^"]*)"\}/);
+  const [, password] = warning.match(/default root password \((\w+)\)/);
+  const h = createHarness();
+  const g = buildPublishedGallery(h.body);
+  h.boot();
+  const dialog = h.body.children.find((c) => c.tagName === 'DIALOG');
+  const card = g.cards.find((c) => c.href === '/images/screens/setup-network.png');
+  card.link.dispatch('click');
+  const zoom = dialog.querySelector('.deneb-zoom-caption').textContent;
+  const visible = card.card.children[1].textContent;
+  for (const [where, text] of [['zoom caption', zoom], ['card text', visible]]) {
+    assert.match(text, /anyone on the local network can send (print )?jobs/i, where);
+    assert.match(text, /Open Access[^.]*enable SSH/, where);
+    assert.match(text, new RegExp(`change the default root password \\(${password}\\)`, 'i'), where);
+    assert.match(text, /Tap Finish to save setup/, where);
+  }
+});
+
 test('builders reject malformed network syntax and firmware parser buffer overruns', () => {
   const h = createHarness();
   const wifi = buildNetForm(h.body, 'wifi');
