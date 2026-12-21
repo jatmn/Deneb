@@ -252,7 +252,7 @@ zero still appears as **0 °C**.
 
 If Deneb refuses a file before printing, tap **Error - tap for details**
 on **Status**. When [File refused](/images/screens/file-refused.png) appears,
-read the command and line number. Tap
+read the reason and note any command or line number shown. Tap
 **Acknowledge** to clear only that message. **Back** leaves it in place.
 While [Waiting for status](/images/screens/file-refused-waiting.png) is
 visible, the button stays disabled. If the request
