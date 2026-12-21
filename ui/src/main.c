@@ -73,9 +73,11 @@ int print_conflict_has_pending(void);
 #ifdef BACKEND_COMM_STUB
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
 extern const screen_ops_t screen_lan_example;
+extern const screen_ops_t screen_scan_example, screen_admin_example;
 void status_show_lan_badge_example(void);
 void diagnostics_show_lan_button(void);
 #endif
+extern const screen_ops_t screen_frame_example;
 extern const screen_ops_t screen_print_conflict_example;
 extern const screen_ops_t screen_print_review_example;
 extern const screen_ops_t screen_notice_interrupted_example, screen_notice_update_example;
@@ -341,9 +343,24 @@ static int render_screenshot_entry(const char *dir,
 {
     int rc = 0;
 
+    bool printing = !strcmp(screen->slug, "printing");
+    bool paused = !strcmp(screen->slug, "paused");
+    if (printing || paused) {
+        printer_state_t job = {
+            .connected = true, .filename = "Bracket.gcode", .source = "USB",
+            .is_printing = printing, .is_paused = paused,
+            .has_native_active = true, .native_active = true,
+            .has_native_stop_allowed = true, .native_stop_allowed = true,
+            .nozzle_temp_cur = 210, .nozzle_temp_set = 210,
+            .bed_temp_cur = 60, .bed_temp_set = 60,
+            .time_total = 6000, .time_left = 3420, .progress = 43,
+        };
+        strcpy(job.current_req, paused ? DENEB_PRINT_REQ_PAUSED : DENEB_PRINT_REQ_PRINTING);
+        backend_example_state(&job);
+    }
     screen_mgr_push(screen->ops);
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-    if (screen->ops == &screen_status)
+    if (!strcmp(screen->slug, "status"))
         status_show_lan_badge_example();
     if (screen->ops == &screen_diagnostics)
         diagnostics_show_lan_button();
@@ -359,6 +376,7 @@ static int render_screenshot_entry(const char *dir,
         rc = 1;
     }
     screen_mgr_pop();
+    backend_example_state(NULL);
     return rc;
 }
 
@@ -376,6 +394,8 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
     const screenshot_screen_t screens[] = {
         {"status", &screen_status, NULL, NULL, NULL},
 #ifndef DENEB_STATUS_ONLY
+        {"printing", &screen_status, NULL, NULL, NULL},
+        {"paused", &screen_status, NULL, NULL, NULL},
         {"job-warning", &screen_job_warning_example, NULL, NULL, NULL},
 #endif
         {"print-from-usb", &screen_print, NULL, NULL, NULL},
@@ -394,13 +414,15 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"diagnostics", &screen_diagnostics, NULL, NULL, NULL},
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
         {"lan-history", &screen_lan_example, NULL, NULL, NULL},
+        {"update-scan", &screen_scan_example, NULL, NULL, NULL},
+        {"access-storage", &screen_admin_example, NULL, NULL, NULL},
 #endif
         {"settings", &screen_settings, NULL, NULL, NULL},
         {"language", &screen_language, NULL, NULL, NULL},
         {"nozzle-size", &screen_nozzle_size, NULL, NULL, NULL},
         {"network", &screen_network, NULL, NULL, NULL},
         {"digital-factory", &screen_digital_factory, NULL, NULL, NULL},
-        {"frame-lighting", &screen_frame_lighting, NULL, NULL, NULL},
+        {"frame-lighting", &screen_frame_example, NULL, NULL, NULL},
         {"factory-reset", &screen_factory_reset, NULL, NULL, NULL},
         {"about", &screen_about, NULL, NULL, NULL},
         {"error", &screen_error_example, "ER203  thermal_fault",

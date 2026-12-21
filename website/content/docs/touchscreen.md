@@ -349,13 +349,13 @@ controls vary by build.
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (25)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (6)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (9)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (10)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (29)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (8)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (10)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (11)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 25 of 25</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 29 of 29</span>
 </div>
 
 <div class="deneb-catalog">
@@ -385,6 +385,34 @@ controls vary by build.
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Status</h3>
     <p>Check temperatures, file and progress, pause or resume, or stop a print. On the installed build, tap <strong>LAN request</strong> within 15 seconds to see recent attempts.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/printing.png" data-title="Printing" data-caption="Check the file, progress and remaining time. Tap Pause and wait for the printer to report Paused.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/printing.png" width="320" height="240" alt="Printing Bracket.gcode at 43% with 57 minutes left and Pause and Stop controls" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
+    <h3>Printing</h3>
+    <p>Check the file, progress and remaining time. Tap Pause and wait for the printer to report Paused.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/paused.png" data-title="Paused" data-caption="The filename and progress stay visible. Tap Resume to continue the same print or Stop to end it.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/paused.png" width="320" height="240" alt="Paused print with Resume and Stop available" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
+    <h3>Paused</h3>
+    <p>The filename and progress stay visible. Tap Resume to continue the same print or Stop to end it.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
@@ -500,7 +528,7 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/update-firmware.png" data-title="Update Firmware" data-caption="Lists USB .deneb packages. Select a package, then tap again to confirm. This screen does not install official UltiMaker .img files.">
+  <a class="deneb-zoom" href="/images/screens/update-firmware.png" data-title="Update Firmware" data-caption="Tap Scan USB to check for install files. Installation is disabled on current test images.">
     <div class="deneb-bezel">
       <img src="/images/screens/update-firmware.png" width="320" height="240" alt="Update Firmware screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -510,7 +538,21 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Update Firmware</h3>
-    <p>Lists USB <code>.deneb</code> packages. Select a package, then tap again to confirm. This screen does not install official UltiMaker <code>.img</code> files.</p>
+    <p>Tap Scan USB to check for install files. Installation is disabled on current test images.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/update-scan.png" data-title="USB scan results" data-caption="The scan identifies files on the drive. An old .deneb package is refused. The red warning explains what a return to UltiMaker firmware would replace.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/update-scan.png" width="320" height="240" alt="Update screen refusing an old package and warning that UltiMaker firmware would replace Deneb" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>USB scan results</h3>
+    <p>The scan identifies files on the drive. An old .deneb package is refused. The red warning explains what a return to UltiMaker firmware would replace.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -570,7 +612,7 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/settings.png" data-title="Settings" data-caption="Language, Nozzle Size, Network, Digital Factory, Frame Lighting, Factory Reset, and About Deneb.">
+  <a class="deneb-zoom" href="/images/screens/settings.png" data-title="Settings" data-caption="Choose a language, set the nozzle size, manage network access or open Digital Factory. Scroll down for more settings.">
     <div class="deneb-bezel">
       <img src="/images/screens/settings.png" width="320" height="240" alt="Settings screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -580,7 +622,21 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Settings</h3>
-    <p>Language, Nozzle Size, Network, Digital Factory, Frame Lighting, Factory Reset, and About Deneb.</p>
+    <p>Choose a language, set the nozzle size, manage network access or open Digital Factory. Scroll down for more settings.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/access-storage.png" data-title="Access and storage" data-caption="Check SSH, the Web UI and the card in use. Scroll down for the storage layout and reformat controls.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/access-storage.png" width="320" height="240" alt="SSH off, Web UI on and microSD ready on partition 1" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Access and storage</h3>
+    <p>Check SSH, the Web UI and the card in use. Scroll down for the storage layout and reformat controls.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -655,7 +711,7 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/factory-reset.png" data-title="Factory Reset" data-caption="This is an earlier screen. Factory reset is disabled in all current Deneb images.">
+  <a class="deneb-zoom" href="/images/screens/factory-reset.png" data-title="Factory Reset" data-caption="The warning names what a reset would erase. Erase and reset is disabled in current images.">
     <div class="deneb-bezel">
       <img src="/images/screens/factory-reset.png" width="320" height="240" alt="Factory Reset screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -665,7 +721,7 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Factory Reset</h3>
-    <p>Factory reset is disabled in all current Deneb images. This screenshot shows an earlier screen.</p>
+    <p>The warning names what a reset would erase. Erase and reset is disabled in current images.</p>
     <p>If a test build reports <strong>Reset incomplete</strong> or <strong>Maintenance incomplete</strong>, stop and request service. Prints and uploads stay blocked even if the touchscreen restarts. Restarting the printer clears the block but cannot undo a partial reset.</p>
   </div>
 </article>

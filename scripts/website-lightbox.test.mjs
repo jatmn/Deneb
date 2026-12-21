@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
@@ -380,6 +380,20 @@ test('touchscreen gallery counts match the published examples and their categori
   assert.equal(counts.size, 0, 'each group needs a filter');
   assert.ok(guide.includes('Showing ' + cards.length + ' of ' + cards.length));
   assert.ok(guide.includes('href="/images/screens/lan-history.png"'));
+});
+
+test('every touchscreen capture is a native 320×240 PNG linked from the guide', () => {
+  const dir = new URL('../docs/touchscreen-screens/', import.meta.url);
+  const guide = readFileSync(new URL('../website/content/docs/touchscreen.md', import.meta.url), 'utf8');
+  const linked = new Set([...guide.matchAll(/\/images\/screens\/([a-z0-9-]+\.png)/g)].map(match => match[1]));
+  const images = readdirSync(dir).filter(name => name.endsWith('.png'));
+  assert.deepEqual(linked, new Set(images));
+  for (const name of images) {
+    const png = readFileSync(new URL(name, dir));
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', name);
+    assert.equal(png.readUInt32BE(16), 320, name);
+    assert.equal(png.readUInt32BE(20), 240, name);
+  }
 });
 
 test('gallery filter combines category and search query and handles both positive matches and empty state', () => {
