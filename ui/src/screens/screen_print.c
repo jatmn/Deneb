@@ -601,22 +601,20 @@ static void start_reviewed_job(void)
         return;
 
 #ifdef PRINT_SAVED_JOBS
-    /* An upload may still be awaiting its own conflict decision. Never
-     * replay a published file around that queue or race a registration. */
-    int lock = -1;
+    /* An upload may still be awaiting its own conflict decision, or a Web
+     * USB copy may hold the queue. Say so without sending. The print
+     * service takes this lock itself when it admits the saved start, so
+     * release it first: a reply this panel gives up on can still arrive. */
     if (saved_jobs || imported) {
-        lock = deneb_pending_job_file_lock_empty_default();
+        int lock = deneb_pending_job_file_lock_empty_default();
         if (lock < 0) {
             lv_label_set_text(status_msg, locale_get("material.busy"));
             return;
         }
+        close(lock);
     }
 #endif
     int sent = backend_send_reviewed_job(path, review.token);
-#ifdef PRINT_SAVED_JOBS
-    if (lock >= 0)
-        close(lock);
-#endif
     if (sent == 0) {
         const char *slash = strrchr(path, '/');
         lv_label_set_text_fmt(status_msg, locale_get("print.starting_fmt"), slash ? slash + 1 : path);

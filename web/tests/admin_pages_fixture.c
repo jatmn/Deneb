@@ -2,9 +2,13 @@
 #include "admin_settings.h"
 #ifdef TEST_PANEL_FINGERPRINT
 #include "tls_fingerprint.h"
+#include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 #include <string.h>
@@ -18,11 +22,26 @@ static void cancel_copy(int signal_number)
     cancelled = 1;
 }
 
+/* A save inherits the queue lock the API took before its idle check, so
+ * a saved print cannot start during the copy. Nothing else gets a lock. */
+static bool queue_reserved(bool save)
+{
+    if (!save) return fcntl(3, F_GETFD) < 0;
+    struct stat held, named;
+    int fd = open("tmp/deneb-cluster-print-job.json.lock", O_RDWR | O_CLOEXEC);
+    bool ok = fd >= 0 && !fstat(3, &held) && !fstat(fd, &named) &&
+              held.st_dev == named.st_dev && held.st_ino == named.st_ino &&
+              flock(fd, LOCK_EX | LOCK_NB) && errno == EWOULDBLOCK;
+    if (fd >= 0) close(fd);
+    return ok;
+}
+
 /* Fake USB owner for the installed HTTPS fixture. Only test files in
  * its isolated working directory are ever opened. */
 static int usb_reply(char **argv)
 {
     if (!getenv("PATH") || !strstr(getenv("PATH"), "/usr/bin")) return 1;
+    if (!queue_reserved(!strcmp(argv[1], "--web-usb-save"))) return 1;
     FILE *record = fopen("usb-calls", "a");
     if (!record || fprintf(record, "%s\n%s\n", argv[1], argv[2]) < 0 || fclose(record))
         return 1;

@@ -511,6 +511,22 @@ int deneb_pending_job_file_lock_empty_default(void)
     return fd;
 }
 
+int deneb_pending_job_file_adopt_empty_default(int fd)
+{
+    /* The descriptor shares the parent's open lock. Taking the same lock
+     * again through it is a no-op; any other holder makes this fail. */
+    struct stat held, named;
+    int named_fd = open_lock(DENEB_PENDING_JOB_PATH);
+    int same = named_fd >= 0 && !fstat(fd, &held) && !fstat(named_fd, &named) &&
+               held.st_dev == named.st_dev && held.st_ino == named.st_ino;
+    if (named_fd >= 0)
+        close(named_fd);
+    if (!same || fcntl(fd, F_SETFD, FD_CLOEXEC) || flock(fd, LOCK_EX | LOCK_NB) ||
+        deneb_pending_job_file_state_default() != DENEB_PENDING_JOB_ABSENT)
+        return -1;
+    return fd;
+}
+
 /* The existing lock file lives beside exactly one queue. Store the tracker
  * plus one (zero means unset), never the printer job contents. A distinct
  * Stop slot lets an accepted emergency abort invalidate the queued start

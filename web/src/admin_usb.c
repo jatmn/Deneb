@@ -30,6 +30,8 @@
 #define DENEB_USB_UPDATES_MS 25000
 #endif
 #define CANCEL_MS 500
+/* A save child inherits the handler's queue reservation here. */
+#define QUEUE_FD 3
 _Static_assert(DENEB_USB_SAVE_MS > CANCEL_MS, "USB save deadline must allow cancellation");
 #define HEX "0123456789abcdef"
 #define DIGITS "0123456789"
@@ -197,7 +199,9 @@ static int run_owner(http_response_t *resp, char reply[4096])
         int sink = open("/dev/null", O_RDWR);
         if (setpgid(0, 0) || sink < 0 || dup2(channel[1], STDOUT_FILENO) < 0 ||
             fcntl(STDOUT_FILENO, F_SETFD, 0) || dup2(sink, STDIN_FILENO) < 0 ||
-            dup2(sink, STDERR_FILENO) < 0 || syscall(SYS_close_range, 3U, ~0U, 0))
+            dup2(sink, STDERR_FILENO) < 0 ||
+            (save && (dup2(resp->queue_lock, QUEUE_FD) < 0 || fcntl(QUEUE_FD, F_SETFD, 0))) ||
+            syscall(SYS_close_range, save ? QUEUE_FD + 1U : 3U, ~0U, 0))
             _exit(1);
         execve(args[0], args, env);
         _exit(1);
@@ -243,6 +247,8 @@ void admin_usb_execute(http_response_t *resp)
     static const char *const reasons[] = {"absent", "busy", "changed", "exists", "space"};
     char body[4096];
     int result = run_owner(resp, body);
+    /* A child stuck in media I/O keeps the queue reserved until it exits. */
+    if (resp->admin_action == ADMIN_USB_SAVE) close(resp->queue_lock);
     if (result < 0 || result == 1) {
         resp->status_code = 503;
         api_http_set_body_str(resp, result < 0 ? "{\"outcome\":\"rejected\"}" :

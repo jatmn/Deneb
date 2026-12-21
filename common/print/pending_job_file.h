@@ -110,6 +110,10 @@ int deneb_pending_job_file_plan_action(const deneb_pending_job_file_t *job,
 int deneb_pending_job_file_lock(const char *path);
 /* Reserve an empty queue until close. Fail on unreadable records too. */
 int deneb_pending_job_file_lock_empty_default(void);
+/* Keep an empty-queue reservation inherited from the process that took
+ * it. Returns fd, or -1 if it is not that lock or the queue is in use.
+ * The caller still owns fd either way. */
+int deneb_pending_job_file_adopt_empty_default(int fd);
 /* Publish a complete record while holding the queue lock. Preserve claims. */
 int deneb_pending_job_file_write_locked(const char *path, const char *json, size_t len);
 int deneb_pending_job_file_matches(const deneb_pending_job_file_t *a,

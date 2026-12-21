@@ -4,6 +4,7 @@
 #include "print_control.h"
 #include "print_job_file.h"
 #include "print_state_rules.h"
+#include "manual_request.h"
 
 #include <stdio.h>
 
@@ -36,6 +37,7 @@ void deneb_job_lifecycle_start(deneb_status_t *status,
     snprintf(status->source, sizeof(status->source), "%s",
              source && source[0] ? source : DENEB_PRINT_USB_JOB_SOURCE);
     snprintf(status->uuid, sizeof(status->uuid), "%s", uuid ? uuid : "");
+    status->job_run = deneb_manual_request_now();
     snprintf(status->cloud_job_id, sizeof(status->cloud_job_id), "%s",
              cloud_job_id ? cloud_job_id : "");
     if (bed_target > 0.0f)
@@ -62,6 +64,7 @@ static void release_job(deneb_status_t *status)
     snprintf(status->file, sizeof(status->file), "%s", DENEB_PRINT_NONE_VALUE);
     status->source[0] = '\0';
     status->uuid[0] = '\0';
+    status->job_run = 0;
     status->cloud_job_id[0] = '\0';
     status->bed_t_set = 0.0f;
     status->head_t_set = 0.0f;

@@ -63,6 +63,12 @@ static int local_job_smoke(const char *path)
         return 1;
     if (strchr(path, '"') || strchr(path, '\\'))
         return 1;
+    /* The status name check below needs the whole path in the field. */
+    if (strlen(path) >= sizeof(svc.status.file)) {
+        fprintf(stderr, "local job path is longer than the %zu-byte status file name\n",
+                sizeof(svc.status.file) - 1);
+        return 1;
+    }
 
     if (snprintf(frame, sizeof(frame),
                  "JOB<{\"file\":\"%s\",\"source\":\"USB\","

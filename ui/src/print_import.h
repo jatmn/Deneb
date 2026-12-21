@@ -50,8 +50,9 @@ typedef enum {
 
 bool print_import_plan(const char *leaf, deneb_print_job_upload_storage_plan_t *plan);
 /* The caller owns the source descriptor and ready card lease. Pass the
- * import child's private root or -1 for the touchscreen's published USB. */
-print_save_result_t print_import_save(print_import_t *job, int private_root);
+ * import child's private root or -1 for the touchscreen's published USB.
+ * Pass the caller's own empty-queue reservation, or -1 to take one here. */
+print_save_result_t print_import_save(print_import_t *job, int private_root, int queue);
 void *print_import_worker(void *request);
 void print_import_cancel(print_import_t *job);
 #endif

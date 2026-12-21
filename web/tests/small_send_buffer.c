@@ -159,11 +159,17 @@ int __real_backend_zmq_send_command(const char *cmd, const char *args);
 int __wrap_backend_zmq_send_command(const char *cmd, const char *args)
 {
     if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE) && !access("usb-test", F_OK)) {
-        int lock = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
-        if (lock < 0 || strcmp(args, "{}")) _exit(1);
-        close(lock);
+        if (strcmp(args, "{}")) _exit(1);
         if (!unlink("usb-busy")) return DENEB_COMMAND_STALE;
         if (!unlink("usb-lost")) return DENEB_COMMAND_UNCONFIRMED;
+        /* After this idle reply, a touchscreen saved print tries to start
+         * under the queue lock. It must not slip in before the copy. */
+        int start = deneb_pending_job_file_lock_empty_default();
+        if (start >= 0) {
+            FILE *log = fopen("usb-print-started", "w");
+            if (!log || fclose(log)) _exit(1);
+            close(start);
+        }
         return 0;
     }
     if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_COLD)) {

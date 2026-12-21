@@ -246,6 +246,7 @@ void backend_zmq_get_printer_status_response(
     status->topcap_temp_cur = state.topcap_temp_cur;
     status->firmware = state.firmware;
     status->file_refusal_id = state.file_refusal_id;
+    status->job_run = state.job_run;
     status->machine_type = state.machine_type;
     status->pcb_id = state.pcb_id;
     status->pcb_id_valid = state.pcb_id_valid;
@@ -649,6 +650,7 @@ static bool status_fields_changed(const printer_state_t *prev)
            strcmp(live_job_warning(&state), live_job_warning(prev)) != 0 ||
            strcmp(state.current_req, prev->current_req) != 0 ||
            state.file_refusal_id != prev->file_refusal_id ||
+           state.job_run != prev->job_run ||
            strcmp(state.firmware, prev->firmware) != 0 ||
            strcmp(state.machine_type, prev->machine_type) != 0 ||
            state.pcb_id != prev->pcb_id || state.pcb_id_valid != prev->pcb_id_valid ||
@@ -669,6 +671,7 @@ static size_t serialize_status_event(char *event)
 {
     char escaped_filename[sizeof(state.filename) * 2 + 1];
     char refusal[48] = "";
+    char run[40] = "";
     char escaped_firmware[sizeof(state.firmware) * 2 + 1];
     char escaped_machine_type[sizeof(state.machine_type) * 2 + 1];
     char route_fields[256];
@@ -689,6 +692,8 @@ static size_t serialize_status_event(char *event)
     if (state.connected && state.has_error && state.file_refusal_id)
         snprintf(refusal, sizeof(refusal), "\"file_refusal_id\":\"%" PRIu64 "\",",
                  state.file_refusal_id);
+    if (state.connected && state.job_run)
+        snprintf(run, sizeof(run), "\"job_run\":\"%" PRIu64 "\",", state.job_run);
     deneb_json_escape_string(state.firmware, escaped_firmware,
                              sizeof(escaped_firmware));
     deneb_json_escape_string(state.machine_type, escaped_machine_type,
@@ -708,7 +713,7 @@ static size_t serialize_status_event(char *event)
         "\"progress\":%.1f,\"time_total\":%d,\"time_left\":%d,"
         "\"plate_waiting\":%s,\"print_start_allowed\":%s,"
         "\"filename\":\"%s\",\"status\":\"%s\","
-        "%s\"firmware\":\"%s\",\"machine_type\":\"%s\","
+        "%s%s\"firmware\":\"%s\",\"machine_type\":\"%s\","
         "\"pcb_id\":%d,\"pcb_id_valid\":%s,"
         "\"controller_identity\":\"%s\","
         "\"is_printing\":%s,\"is_paused\":%s,%s\"has_error\":%s,"
@@ -727,7 +732,7 @@ static size_t serialize_status_event(char *event)
         backend_zmq_print_start_allowed() ? "true" : "false",
         escaped_filename,
         status,
-        refusal, escaped_firmware,
+        refusal, run, escaped_firmware,
         escaped_machine_type,
         state.pcb_id,
         state.pcb_id_valid ? "true" : "false",
@@ -987,6 +992,7 @@ void backend_zmq_get_printer_status_response(
     status->filename = state.filename;
     status->status_label = backend_zmq_get_status_label();
     status->file_refusal_id = state.file_refusal_id;
+    status->job_run = state.job_run;
     status->error_key = state.error_key;
     status->error_category = state.error_category;
     status->error_detail = state.error_detail;

@@ -23,12 +23,12 @@ SHA256
 )
 
 cd "$(dirname "$0")/.."
-# Include the Home, import, plate, fault and maintenance prompts while
-# the corresponding locale files are landing separately.
+# ui/tests/font_staged_labels.json holds glyphs for prompts that are not in
+# a locale file yet. deneb-font-tests renders them with the catalogs.
 # The primary Montserrat faces already supply ASCII, degrees and bullets.
-symbols=$(jq -jrs --arg labels 'â主人他任传何作修像其内别副功化占历及史号同向员器回型它少张当您扫拒拔括描提摸操放效旧显替束松核模测现电留示禁符签系绝统缺联自至被触许识足返通部键镜闪降题验高？' '
-    [(.[][], $labels) | explode[] | select(. > 127 and . != 176 and . != 8226)]
-    | unique | implode' ui/locales/*.json)
+symbols=$(jq -jrs '
+    [.[][] | explode[] | select(. > 127 and . != 176 and . != 8226)]
+    | unique | implode' ui/locales/*.json ui/tests/font_staged_labels.json)
 for size in 12 14 16; do
     name=deneb_font_i18n_$size
     primary="$PWD/ui/lib/lvgl/src/font/lv_font_montserrat_$size.c"
