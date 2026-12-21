@@ -1053,8 +1053,8 @@ touch changed
     const unstarted = await setPolicy('on');
     assert.equal(unstarted.status, 503);
     assert.equal(JSON.parse(unstarted.data).outcome, 'rejected');
-    assert.equal(fs.existsSync(policy), false);
-    fs.writeFileSync(policy, 'invalid\n', {mode: 0o600});
+    // Exclusive creation also verifies that the rejected save left no policy file.
+    fs.writeFileSync(policy, 'invalid\n', {flag: 'wx', mode: 0o600});
     assert.equal(await readPolicy(), null);
     const blockedWrite = path.join(root, 'etc/deneb/.reject-job-warnings.tmp');
     fs.mkdirSync(blockedWrite);
