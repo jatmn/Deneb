@@ -72,6 +72,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <float.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <math.h>
@@ -1060,11 +1061,12 @@ static void test_job_control_policy(void)
     write_build_volume_fixture(
         path,
         ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
-        ";PRINT.MAX.X:224\n;PRINT.MAX.Y:180\n;PRINT.MAX.Z:100\n");
+        ";PRINT.MAX.X:223.1\n;PRINT.MAX.Y:180\n;PRINT.MAX.Z:100\n");
     snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", path);
     assert(deneb_command_parse(frame, &cmd) == 0);
     assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) < 0);
     assert(strstr(reply, "build volume") != NULL);
+    assert(strstr(reply, "X max 223 mm, got 223.1 mm"));
     assert(!svc.job_active);
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
     assert(strcmp(svc.status.file, DENEB_PRINT_NONE_VALUE) == 0);
@@ -5167,6 +5169,7 @@ static void test_pending_job_registration_policy(void)
                &registration) != 0);
     assert(registration.failure_status_code == 422);
     assert(strstr(registration.failure_message, "build volume") != NULL);
+    assert(strstr(registration.failure_message, "X max 223 mm, got 224 mm"));
 
     write_build_volume_fixture(
         bounds_partial_path,
@@ -8537,15 +8540,38 @@ static void test_build_volume_validation(void)
     assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
     assert(strstr(err, "build volume") != NULL);
 
+    /* The next representable value above a limit must remain distinct. */
+    meta.max_x = nextafterf(223.0f, INFINITY);
+    assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
+    const char *got = strstr(err, "X max 223 mm, got ");
+    assert(got && strtof(got + strlen("X max 223 mm, got "), NULL) == meta.max_x);
+    assert(deneb_print_job_file_check_build_volume(&meta, NULL, 0) != 0);
+    char brief[16];
+    assert(deneb_print_job_file_check_build_volume(&meta, brief, sizeof(brief)) != 0);
+    assert(!strcmp(brief, "X above 223 mm"));
+    assert(deneb_print_job_file_check_build_volume(&meta, brief, 11) != 0);
+    assert(!strcmp(brief, "X too high"));
+    assert(deneb_print_job_file_check_build_volume(&meta, brief, 1) != 0 && !brief[0]);
+
     meta.max_x = 223;
     meta.max_y = 221;
     assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
+    assert(strstr(err, "Y max 220 mm, got 221 mm"));
 
     meta.max_y = 220;
     meta.max_z = 206;
     assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
+    assert(strstr(err, "Z max 205 mm, got 206 mm"));
 
     meta.max_z = 205;
+    meta.min_y = -FLT_MAX;
+    assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
+    assert(strstr(err, "Y min 0 mm, got -") && strlen(err) < 128);
+    meta.min_y = 0;
+    meta.min_z = -0.01f;
+    assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
+    assert(strstr(err, "Z min 0 mm, got -0.01 mm"));
+    meta.min_z = 0;
     meta.min_x = -1;
     assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
 
