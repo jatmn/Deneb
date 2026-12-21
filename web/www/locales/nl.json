@@ -6,6 +6,7 @@
   "web.files.inspect": "Bekijken",
   "web.files.hide": "Details verbergen",
   "web.files.estimate": "Geschatte printtijd",
+  "web.files.size": "Opgegeven afmetingen (X × Y × Z)",
   "web.files.bounds_inside": "De opgegeven grenzen passen binnen het bouwvolume.",
   "web.files.bounds_outside": "De opgegeven grenzen zijn onvolledig, ongeldig of vallen buiten het bouwvolume.",
   "web.files.bounds_unknown": "De bestandskop vermeldt geen grenzen.",

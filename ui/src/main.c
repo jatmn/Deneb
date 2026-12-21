@@ -75,6 +75,23 @@ int print_conflict_has_pending(void);
 extern const screen_ops_t screen_lan_example;
 extern const screen_ops_t screen_warn_example, screen_reject_example;
 extern const screen_ops_t screen_scan_example, screen_admin_example;
+extern const screen_ops_t screen_print_usb_example;
+extern const screen_ops_t screen_saved_jobs_example;
+extern const screen_ops_t screen_print_folder_example;
+extern const screen_ops_t screen_print_import_example;
+extern const screen_ops_t screen_jog_blocked_example;
+extern const screen_ops_t screen_plate_example;
+extern const screen_ops_t screen_plate_cooling_example;
+extern const screen_ops_t screen_setup_card_example;
+extern const screen_ops_t screen_replace_card_example;
+extern const screen_ops_t screen_format_card_example;
+extern const screen_ops_t screen_material_confirm_example;
+extern const screen_ops_t screen_nozzle_confirm_example;
+extern const screen_ops_t screen_material_move_example;
+extern const screen_ops_t screen_material_change_example;
+extern const screen_ops_t screen_touch_sound_example;
+extern const screen_ops_t screen_settings_sound_example;
+extern const screen_ops_t screen_nozzle_size_example;
 void status_show_lan_badge_example(void);
 void diagnostics_show_lan_button(void);
 #endif
@@ -241,6 +258,11 @@ static void run_main_loop(void)
                 screen_mgr_push(&screen_notice);
                 continue;
             }
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+            screen_mgr_update_transfer(prompt_allowed(current) && backend_print_start_allowed() &&
+                !backend_get_state()->plate_id && !backend_has_active_print_context() &&
+                !backend_has_stoppable_print_context() && !backend_has_abort_print_context());
+#endif
             now = monotonic_ms();
         }
 #ifdef DENEB_TOUCH_SOUND
@@ -359,6 +381,8 @@ static int render_screenshot_entry(const char *dir,
         strcpy(job.current_req, paused ? DENEB_PRINT_REQ_PAUSED : DENEB_PRINT_REQ_PRINTING);
         backend_example_state(&job);
     }
+    if (!strcmp(screen->slug, "jog-plate") || !strcmp(screen->slug, "level-plate"))
+        backend_example_state(&(printer_state_t){.connected = true, .plate_id = 1});
     screen_mgr_push(screen->ops);
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
     if (!strcmp(screen->slug, "status"))
@@ -399,7 +423,27 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"paused", &screen_status, NULL, NULL, NULL},
         {"job-warning", &screen_job_warning_example, NULL, NULL, NULL},
 #endif
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+        {"print-from-usb", &screen_print_usb_example, NULL, NULL, NULL},
+        {"saved-jobs", &screen_saved_jobs_example, NULL, NULL, NULL},
+        {"print-folder", &screen_print_folder_example, NULL, NULL, NULL},
+        {"print-import", &screen_print_import_example, NULL, NULL, NULL},
+        {"jog-plate", &screen_jog_blocked_example, NULL, NULL, NULL},
+        {"level-plate", &screen_level, NULL, NULL, NULL},
+        {"plate-removal", &screen_plate_example, NULL, NULL, NULL},
+        {"plate-cooling", &screen_plate_cooling_example, NULL, NULL, NULL},
+        {"setup-card", &screen_setup_card_example, NULL, NULL, NULL},
+        {"replace-card", &screen_replace_card_example, NULL, NULL, NULL},
+        {"format-card", &screen_format_card_example, NULL, NULL, NULL},
+        {"material-confirm", &screen_material_confirm_example, NULL, NULL, NULL},
+        {"nozzle-confirm", &screen_nozzle_confirm_example, NULL, NULL, NULL},
+        {"move-material", &screen_material_move_example, NULL, NULL, NULL},
+        {"change-material", &screen_material_change_example, NULL, NULL, NULL},
+        {"touch-sounds", &screen_touch_sound_example, NULL, NULL, NULL},
+        {"settings-sound", &screen_settings_sound_example, NULL, NULL, NULL},
+#else
         {"print-from-usb", &screen_print, NULL, NULL, NULL},
+#endif
         {"print-review", &screen_print_review_example, NULL, NULL, NULL},
         {"print-conflict", &screen_print_conflict_example, NULL, NULL, NULL},
         {"print-interrupted", &screen_notice_interrupted_example, NULL, NULL, NULL},
@@ -422,7 +466,11 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 #endif
         {"settings", &screen_settings, NULL, NULL, NULL},
         {"language", &screen_language, NULL, NULL, NULL},
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+        {"nozzle-size", &screen_nozzle_size_example, NULL, NULL, NULL},
+#else
         {"nozzle-size", &screen_nozzle_size, NULL, NULL, NULL},
+#endif
         {"network", &screen_network, NULL, NULL, NULL},
         {"digital-factory", &screen_digital_factory, NULL, NULL, NULL},
         {"frame-lighting", &screen_frame_example, NULL, NULL, NULL},

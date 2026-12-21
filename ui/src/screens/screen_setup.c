@@ -122,6 +122,22 @@ static bool active;
 static const screen_ops_t setup_screen;
 #ifndef DENEB_RAM_PREVIEW
 static storage_offer_t card_offer;
+#ifdef BACKEND_COMM_STUB
+static deneb_sd_state_t example_card;
+#endif
+
+static const char *setup_card_prompt(void)
+{
+#ifdef BACKEND_COMM_STUB
+    if (example_card == DENEB_SD_CHANGED) {
+        card_offer.use = card_offer.reformat = 1;
+        return locale_get("storage.replace");
+    }
+    if (example_card == DENEB_SD_PREPARING)
+        return storage_prompt(example_card);
+#endif
+    return storage_offer_prompt(&card_offer);
+}
 
 static void use_card(lv_event_t *event)
 {
@@ -205,7 +221,7 @@ static lv_obj_t *setup_create(void)
             warn = true;
         }
 #else
-        message = storage_offer_prompt(&card_offer);
+        message = setup_card_prompt();
         if (message)
             warn = true;
         else
@@ -270,6 +286,32 @@ static const screen_ops_t setup_screen = {
     .create = setup_create,
     .show_back = false,
 };
+
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+/* The opt-in formatter's first-use and replacement prompts. Never inspect
+ * media or retain the example choices after laying out the buttons. */
+static lv_obj_t *setup_example(deneb_sd_state_t card)
+{
+    setup_page_t previous = page;
+    example_card = card;
+    page = CARD;
+    lv_obj_t *root = setup_create();
+    page = previous;
+    example_card = DENEB_SD_UNKNOWN;
+    card_offer = (storage_offer_t){0};
+    return root;
+}
+
+static lv_obj_t *first_example(void) { return setup_example(DENEB_SD_PREPARING); }
+static lv_obj_t *replace_example(void) { return setup_example(DENEB_SD_CHANGED); }
+
+const screen_ops_t screen_setup_card_example = {
+    .name = "setup.title", .create = first_example
+};
+const screen_ops_t screen_replace_card_example = {
+    .name = "setup.title", .create = replace_example
+};
+#endif
 
 bool deneb_setup_begin(void)
 {

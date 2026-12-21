@@ -14,6 +14,12 @@ preview opens setup and lets you explore the menus, review USB files,
 and check microSD and network status. It cannot start a
 print, move the printer or heat it. Settings last until the next reboot.
 
+On the installed touchscreen, the title bar on Home, Status and Digital
+Factory can show **Receiving print** or **Transfer failed** while the
+printer is idle. **Unconfirmed. Check Jobs** means the printer may already
+have queued the file. Check the printer and [Jobs in the Web UI](/docs/web-ui/)
+before sending another copy. The message clears on its own.
+
 In the interactive preview, wait for Deneb to start, insert a trusted FAT
 stick and choose **Print from USB**. Deneb automatically reads the first
 partition without writing to it. Unplug the stick when you're done.
@@ -364,13 +370,13 @@ controls vary by build.
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (29)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (8)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (10)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (11)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (45)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (13)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (15)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (17)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 29 of 29</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 45 of 45</span>
 </div>
 
 <div class="deneb-catalog">
@@ -431,7 +437,7 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
-  <a class="deneb-zoom" href="/images/screens/print-from-usb.png" data-title="Print from USB" data-caption="Choose a G-code file from a USB stick, then start, open Material, pause, resume, or stop the job.">
+  <a class="deneb-zoom" href="/images/screens/print-from-usb.png" data-title="Print from USB" data-caption="Choose a folder on the USB drive or open Saved jobs on the microSD card.">
     <div class="deneb-bezel">
       <img src="/images/screens/print-from-usb.png" width="320" height="240" alt="Print from USB screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -441,11 +447,39 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Print from USB</h3>
-    <p>Choose a G-code file from a USB stick, then start, open Material, pause, resume, or stop the job.</p>
+    <p>Choose a folder on the USB drive or open Saved jobs on the microSD card.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
-  <a class="deneb-zoom" href="/images/screens/print-review.png" data-title="Review print" data-caption="Check the file's preview, the installed material and nozzle, and what the file requires before you start it.">
+  <a class="deneb-zoom" href="/images/screens/print-folder.png" data-title="USB folder" data-caption="Tap a file and choose Review print. Tap the folder name with the up arrow to go back one level.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/print-folder.png" width="320" height="240" alt="The Lenses folder with Macro Lens Cap.ufp selected" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
+    <h3>USB folder</h3>
+    <p>Tap a file and choose Review print. Tap the folder name with the up arrow to go back one level.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/saved-jobs.png" data-title="Saved jobs" data-caption="Open a saved job to review it again. Tap Print from USB at the top of the list to return to the drive.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/saved-jobs.png" width="320" height="240" alt="Saved jobs with a G-code file on the microSD card and a shortcut back to USB" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
+    <h3>Saved jobs</h3>
+    <p>Open a saved job to review it again. Tap Print from USB at the top of the list to return to the drive.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/print-review.png" data-title="Review print" data-caption="Check the preview and compare the loaded material and nozzle with the file. Use Save G-code to keep a copy on the card.">
     <div class="deneb-bezel">
       <img src="/images/screens/print-review.png" width="320" height="240" alt="Review print screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -455,7 +489,21 @@ controls vary by build.
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Review print</h3>
-    <p>Check the file's preview, the installed material and nozzle, and what the file requires before you start it.</p>
+    <p>Check the preview and compare the loaded material and nozzle with the file. Use Save G-code to keep a copy on the card.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/print-import.png" data-title="Save a UFP model" data-caption="Tap Save G-code to copy the model to the card. Review the saved file before starting a print.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/print-import.png" width="320" height="240" alt="Preview of Macro Lens Cap.ufp with only Save G-code available" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
+    <h3>Save a UFP model</h3>
+    <p>Tap Save G-code to copy the model to the card. Review the saved file before starting a print.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
@@ -486,6 +534,34 @@ controls vary by build.
     <p>Shown after the printer restarts or loses power during a print. Names the file and its last saved progress. It only informs: Dismiss sends no motion or heat, and the print never resumes.</p>
   </div>
 </article>
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/plate-cooling.png" data-title="Waiting for the plate to cool" data-caption="Wait for both heaters to cool. The printer keeps Print removed disabled while it reports hot parts.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/plate-cooling.png" width="320" height="240" alt="Nozzle at 87 °C and bed at 48 °C with Print removed disabled" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
+    <h3>Waiting for the plate to cool</h3>
+    <p>Wait for both heaters to cool. The printer keeps Print removed disabled while it reports hot parts.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/plate-removal.png" data-title="Confirm print removal" data-caption="Check the plate in person. Tap Print removed only after you have cleared it.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/plate-removal.png" width="320" height="240" alt="Check build plate with cooled readings and Print removed available" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
+    <h3>Confirm print removal</h3>
+    <p>Check the plate in person. Tap Print removed only after you have cleared it.</p>
+  </div>
+</article>
 <article class="deneb-screen" data-category="maintenance">
   <a class="deneb-zoom" href="/images/screens/material.png" data-title="Material" data-caption="Load, unload, choose a material, move filament, finish movement, import profiles, and set the workflow temperature.">
     <div class="deneb-bezel">
@@ -501,6 +577,34 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/change-material.png" data-title="Change Material" data-caption="The built-in Generic PETG profile suggests 245 °C. Imported profiles start at 210 °C. Check the temperature for your filament before tapping Set to heat the nozzle.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/change-material.png" width="320" height="240" alt="Change Material showing the 245 °C suggestion for Generic PETG and the Set button" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>Change Material</h3>
+    <p>The built-in Generic PETG profile suggests 245 °C. Imported profiles start at 210 °C. Check the temperature for your filament before tapping Set to heat the nozzle.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/move-material.png" data-title="Move Material" data-caption="Wait for the printer to confirm the nozzle temperature. Each available move feeds or retracts 1 mm.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/move-material.png" width="320" height="240" alt="Nozzle heating toward 245 °C with Feed 1 mm and Retract 1 mm disabled" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>Move Material</h3>
+    <p>Wait for the printer to confirm the nozzle temperature. Each available move feeds or retracts 1 mm.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
   <a class="deneb-zoom" href="/images/screens/set-material.png" data-title="Set Material" data-caption="Choose a brand, then a material type and color.">
     <div class="deneb-bezel">
       <img src="/images/screens/set-material.png" width="320" height="240" alt="Set Material screen">
@@ -512,6 +616,20 @@ controls vary by build.
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Set Material</h3>
     <p>Choose a brand and type, then tap a <a href="/images/screens/set-material-color.png">color</a>. Review the profile and tap Confirm. A check mark shows the current choice. Numbers distinguish profiles only when all three names match.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/material-confirm.png" data-title="Confirm material" data-caption="Check the brand, material and color. Confirm saves the profile. Cancel keeps the previous selection.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/material-confirm.png" width="320" height="240" alt="Material confirmation showing a sample brand, PETG and Green" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>Confirm material</h3>
+    <p>Check the brand, material and color. Confirm saves the profile. Cancel keeps the previous selection.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -585,6 +703,20 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/jog-plate.png" data-title="Movement on hold" data-caption="The panel blocks travel and homing while a print is waiting for removal. Check the plate and confirm on Home.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/jog-plate.png" width="320" height="240" alt="Manual Control with the reminder to clear the plate" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>Movement on hold</h3>
+    <p>The panel blocks travel and homing while a print is waiting for removal. Check the plate and confirm on Home.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
   <a class="deneb-zoom" href="/images/screens/level-build-plate.png" data-title="Level Build Plate" data-caption="Guided leveling. Advance each step with the single action button.">
     <div class="deneb-bezel">
       <img src="/images/screens/level-build-plate.png" width="320" height="240" alt="Level Build Plate screen">
@@ -596,6 +728,20 @@ controls vary by build.
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Level Build Plate</h3>
     <p>If a print is waiting for removal, return to Home and confirm the plate is clear before leveling. Cancel or Back clears progress. Wait for the current move and cancellation to finish. Start the next step within ten minutes of starting the previous one or the wizard resets. Starting Step 1 again homes the printer. Physical stopping remains unverified.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/level-plate.png" data-title="Leveling on hold" data-caption="If the printer is waiting for removal confirmation, return to Home and check the plate before starting Step 1.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/level-plate.png" width="320" height="240" alt="Level Build Plate prompting the operator to return to Home" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>Leveling on hold</h3>
+    <p>If the printer is waiting for removal confirmation, return to Home and check the plate before starting Step 1.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -641,6 +787,34 @@ controls vary by build.
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/settings-sound.png" data-title="More settings" data-caption="Scroll down in Settings to reach Touch sounds, G-code warnings and About Deneb.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/settings-sound.png" width="320" height="240" alt="Lower Settings menu with Frame Lighting, Touch sounds, G-code warnings, Factory Reset and About Deneb" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>More settings</h3>
+    <p>Scroll down in Settings to reach Touch sounds, G-code warnings and About Deneb.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/touch-sounds.png" data-title="Touch sounds" data-caption="Choose on or off. The check mark shows the saved value. Tap Refresh to check it again.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/touch-sounds.png" width="320" height="240" alt="Touch sounds set to off with a check mark and Refresh button" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Touch sounds</h3>
+    <p>Choose on or off. The check mark shows the saved value. Tap Refresh to check it again.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
   <a class="deneb-zoom" href="/images/screens/access-storage.png" data-title="Access and storage" data-caption="Check SSH, the Web UI and the card in use. Scroll down for the storage layout and reformat controls.">
     <div class="deneb-bezel">
       <img src="/images/screens/access-storage.png" width="320" height="240" alt="SSH off, Web UI on and microSD ready on partition 1" loading="lazy">
@@ -652,6 +826,48 @@ controls vary by build.
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Access and storage</h3>
     <p>Check SSH, the Web UI and the card in use. Scroll down for the storage layout and reformat controls.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/setup-card.png" data-title="First microSD card" data-caption="With the experimental formatter, leave the printer on and the card in place during the blank-card check. Reopen Print to check the result.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/setup-card.png" width="320" height="240" alt="Setup checking the first card for automatic preparation" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>First microSD card</h3>
+    <p>With the experimental formatter, leave the printer on and the card in place during the blank-card check. Reopen Print to check the result.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/replace-card.png" data-title="Replacement microSD card" data-caption="On builds with the formatter, Use as is keeps compatible files. Reformat microSD opens a separate warning.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/replace-card.png" width="320" height="240" alt="Setup offering Reformat microSD and Use as is for a changed card" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Replacement microSD card</h3>
+    <p>On builds with the formatter, Use as is keeps compatible files. Reformat microSD opens a separate warning.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/format-card.png" data-title="Review the card layout" data-caption="The experimental formatter shows the proposed split. Erase and format erases the entire card, including other files. Choose Cancel to leave it unchanged.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/format-card.png" width="320" height="240" alt="Reformat warning with a sample split between data and logs and a red Erase and format button" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Review the card layout</h3>
+    <p>The experimental formatter shows the proposed split. Erase and format erases the entire card, including other files. Choose Cancel to leave it unchanged.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -680,6 +896,20 @@ controls vary by build.
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Nozzle Size</h3>
     <p>Select the installed nozzle diameter and tap Confirm to save. Cancel keeps the previous size.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/nozzle-confirm.png" data-title="Confirm nozzle size" data-caption="Check the diameter against the installed nozzle before you tap Confirm.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/nozzle-confirm.png" width="320" height="240" alt="Confirmation of a change to a 0.6 mm nozzle" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Confirm nozzle size</h3>
+    <p>Check the diameter against the installed nozzle before you tap Confirm.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

@@ -627,6 +627,15 @@ async function run() {
     assert.match(info.textContent, /0\.25 mm\n.*<PLA>\n.*25:01:02\nweb\.files\.bounds_inside$/);
     inspect.onclick();
     assert.match(await inspectFile({...sampleFile, bounds: 'outside'}), /bounds_outside$/);
+    const dimensions = {...sampleFile, size_x_um: 15125, size_y_um: 0, size_z_um: 10001};
+    assert.match(await inspectFile(dimensions), /web\.files\.size · 15\.125 × 0 × 10\.001 mm\nweb\.files\.bounds_inside$/);
+    assert.match(await inspectFile({...dimensions, size_x_um: 223000, size_y_um: 220000, size_z_um: 205000}),
+        /223 × 220 × 205 mm/);
+    for (const bad of [{size_y_um: undefined}, {size_x_um: null}, {size_z_um: '10'}, {size_y_um: -1},
+        {size_x_um: 1.5}, {size_x_um: 223001}, {size_y_um: 220001}, {size_z_um: 205001},
+        {bounds: 'outside'}, {bounds: 'unknown'}]) {
+        assert.equal(await inspectFile({...dimensions, ...bad}), 'web.files.inspect_failed');
+    }
     assert.match(await inspectFile({material: '', nozzle_mm: '', print_time_seconds: 0, bounds: 'unknown'}),
         /nozzle · —\n.*material · —\n.*estimate · —\n.*bounds_unknown$/);
     // The service reports a missing declaration separately from a failed check.

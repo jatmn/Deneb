@@ -108,12 +108,18 @@ static void apply_material(lv_event_t *event)
     show_choices();
 }
 
-static lv_obj_t *material_review_create(void)
+static lv_obj_t *material_review(const deneb_material_record_t *record, const char *color,
+                                 lv_event_cb_t confirm)
 {
     char description[144];
     snprintf(description, sizeof(description), "%s\n%s\n%s",
-             candidate.brand, candidate.type, candidate_color);
-    return profile_review("material.set", description, apply_material);
+             record->brand, record->type, color);
+    return profile_review("material.set", description, confirm);
+}
+
+static lv_obj_t *material_review_create(void)
+{
+    return material_review(&candidate, candidate_color, apply_material);
 }
 
 static void choose(lv_event_t *event)
@@ -465,14 +471,15 @@ const screen_ops_t screen_set_material = {
 
 #ifdef BACKEND_COMM_STUB
 /* Capture the actual picker without reading any host settings or card data. */
+static const deneb_material_record_t examples[] = {
+    {DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "Generic", "PLA", "Generic", 1},
+    {"12340001-0000-0000-0000-000000000001", "Sample", "PETG", "Blue", 1},
+    {"12340002-0000-0000-0000-000000000001", "Sample", "PETG", "Green", 1},
+    {"12340003-0000-0000-0000-000000000001", "Sample", "PETG", "Red", 1},
+};
+
 static lv_obj_t *material_example(bool colors)
 {
-    static const deneb_material_record_t examples[] = {
-        {DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "Generic", "PLA", "Generic", 1},
-        {"12340001-0000-0000-0000-000000000001", "Sample", "PETG", "Blue", 1},
-        {"12340002-0000-0000-0000-000000000001", "Sample", "PETG", "Green", 1},
-        {"12340003-0000-0000-0000-000000000001", "Sample", "PETG", "Red", 1},
-    };
     _Static_assert(sizeof(examples) <= sizeof(browser.builtins), "Example catalog must fit");
     create_layout();
     browser.entries = browser.builtins;
@@ -496,4 +503,15 @@ const screen_ops_t screen_material_brand_example = {
 const screen_ops_t screen_material_color_example = {
     .name = "material.set", .create = color_example, .destroy = set_material_destroy, .show_back = true,
 };
+
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+static lv_obj_t *confirm_example(void)
+{
+    return material_review(&examples[2], examples[2].color, NULL);
+}
+
+const screen_ops_t screen_material_confirm_example = {
+    .name = "confirm.title", .create = confirm_example, .show_back = true
+};
+#endif
 #endif

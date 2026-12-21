@@ -6,6 +6,7 @@
   "web.files.inspect": "Inspect",
   "web.files.hide": "Hide details",
   "web.files.estimate": "Estimated print time",
+  "web.files.size": "Declared size (X × Y × Z)",
   "web.files.bounds_inside": "Declared bounds fit the build volume.",
   "web.files.bounds_outside": "The declared bounds are incomplete, invalid or outside the build volume.",
   "web.files.bounds_unknown": "The file header declares no bounds.",

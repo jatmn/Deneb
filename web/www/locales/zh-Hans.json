@@ -6,6 +6,7 @@
   "web.files.inspect": "查看详情",
   "web.files.hide": "收起详情",
   "web.files.estimate": "预计打印时间",
+  "web.files.size": "声明的尺寸 (X × Y × Z)",
   "web.files.bounds_inside": "声明的范围在成型空间内。",
   "web.files.bounds_outside": "声明的范围不完整、无效或超出成型空间。",
   "web.files.bounds_unknown": "文件头未声明模型范围。",

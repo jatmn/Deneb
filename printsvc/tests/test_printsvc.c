@@ -1674,6 +1674,7 @@ static void test_gcode_stream_rewrite_policy(void)
         "G1 0", "G1 1", "g01\t0", "N7G1 1*4", "n42 G0 10", "G 11", "G+010",
         "G65546", "N 7G10", "N7 1G11",
         "M302 S0", "N4m0302s0*7", "M3 02 S0", "M+302", "M65838",
+        "M92 X40", "n3m0092Y40*4", "M92Z800", "M92 E180", "M920e-1 X40",
         "M290 P10", "n2m0401*4", "M405", "M406", "m407S0", "T0M401",
         "M29E1", "M4010E-1", "M4011e-1", "M04010E-1", "M4070E-1 S0", "M3020E-1",
         "G1 X1 G10", "G1X1g011", "G1X1m302s0", "T0 M302", "M109 S205 G11",
@@ -5258,6 +5259,39 @@ static void test_pending_job_registration_policy(void)
     remove(bounds_partial_path);
 }
 
+static void test_slicer_estimate(void)
+{
+    static const struct { const char *header, *duration; int seconds; } cases[] = {
+        {"", "2h 48m 52s\n", 10132}, {"", "1d 3m 4s\r\n", 86584},
+        {"", "4m 4s\n", 244}, {";TIME:37\n", "1d\n", 37},
+        {";PRINT.TIME:42\n", "1d\n", 42},
+        {"", "1h 2h\n", 0}, {"", "1m 2h\n", 0}, {"", "1m 60s\n", 0},
+        {"", "24855d 3h 14m 8s\n", 0}, {"", "999999999999999999999d\n", 0},
+        {"", "-2m\n", 0}, {"", "1m 2\n", 0}, {"", "2h 3s extra\n", 0},
+        {"", "4m 1s", 0},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        FILE *f = tmpfile();
+        assert(f && fputs(cases[i].header, f) >= 0);
+        fputs("G1 X1\n; estimated first layer printing time (normal mode) = 20s\n"
+              "; estimated printing time (silent mode) = 10m\n", f);
+        /* Put the first estimate past the header, split across two reads
+         * with 24 bytes of the comment on the second side. */
+        if (!i)
+            fprintf(f, ";%*s", DENEB_METADATA_SCAN_LIMIT, "");
+        fprintf(f, "\n; estimated printing time (normal mode) = %s", cases[i].duration);
+        if (!i)
+            fprintf(f, "%-*s", 32768 - 4096 - 24, ";PRINT.MAX.X:900\n;TIME:30\n");
+        assert(!fflush(f) && !fseek(f, 1, SEEK_SET));
+        deneb_print_job_file_metadata_t meta;
+        deneb_print_job_file_metadata_init(&meta);
+        assert(deneb_print_job_file_metadata_fd(fileno(f), &meta) ==
+               (cases[i].seconds ? 0 : 1));
+        assert(!meta.has_bounds && meta.print_time_seconds == cases[i].seconds);
+        assert(ftell(f) == 1 && !fclose(f));
+    }
+}
+
 static void test_print_job_file_metadata(void)
 {
     const char *path = "/tmp/deneb-print-job-metadata-test.gcode";
@@ -6295,7 +6329,8 @@ static void test_job_poll_streams_after_preheat(void)
     char reply[256];
 
     assert(f != NULL);
-    fputs("; ignored comment\nG1 X1 Y1\nG1 X2 Y2\n", f);
+    fputs(";LAYER_CHANGE\nG1 X1 Y1\n;LAYER_CHANGE\nG1 X2 Y2\n"
+          "; estimated printing time (normal mode) = 4m 1s\n", f);
     fclose(f);
 
     deneb_print_service_init(&svc);
@@ -6306,6 +6341,7 @@ static void test_job_poll_streams_after_preheat(void)
     assert(deneb_print_service_handle_command(&svc, &cmd, reply, sizeof(reply)) == 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
     assert(svc.status.state == DENEB_PRINT_STATE_PREPARING);
+    assert(svc.status.time_left == 241 && !svc.job_progress_started);
     assert(deneb_flow_inflight(&svc.flow) == 1);
     assert(strcmp(flow_command_by_send_order(&svc.flow, 0), "G28") == 0);
 
@@ -6350,6 +6386,11 @@ static void test_job_poll_streams_after_preheat(void)
     assert(svc.status.job_queue_depth == 1);
     assert(svc.status.job_line_number == 2);
     assert(svc.status.planner_starvation_count == 1);
+    assert(svc.job_progress_started && svc.status.time_total == 241);
+    deneb_flow_clear_inflight(&svc.flow);
+    svc.job_started_at = time(NULL) - 10;
+    assert(deneb_print_service_poll_job(&svc) == 1);
+    assert(svc.status.time_left > 0 && svc.status.time_left <= 231);
     deneb_print_service_close(&svc);
     remove(job_path);
 }
@@ -9586,6 +9627,7 @@ int main(int argc, char **argv)
     test_nondefault_nozzle_registration();
     test_pending_job_registration_policy();
     test_print_job_file_metadata();
+    test_slicer_estimate();
     test_material_catalog_helpers();
     test_material_catalog_scan_boundaries();
     test_first_temperature_reports();
