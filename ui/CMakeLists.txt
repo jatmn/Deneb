@@ -666,14 +666,17 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-image-digital-factory-status-tests PRIVATE
         DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE DENEB_IMAGE_ADMIN)
 
+    # Catalog examples on the screenshot renderer. The setup examples link no
+    # microSD, wizard or marker owner: the test doubles abort if called.
     add_executable(deneb-home-status-tests tests/test_home_status.c
-        src/screens/screen_digital_factory.c src/screen_mgr.c src/locale.c src/app_fonts.c
+        src/screens/screen_digital_factory.c src/screens/screen_setup.c
+        src/screen_mgr.c src/locale.c src/app_fonts.c
         src/drivers/fb_driver_stub.c src/fonts/deneb_font_i18n_12.c
         src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c)
     target_include_directories(deneb-home-status-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-home-status-tests PRIVATE DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE
         DENEB_IMAGE_ADMIN HOME_NAME_CONFIG="ultimaker" DF_STATUS_FILE="report" DF_LOCK_DIR="lock"
-        LOCALE_DIR=".")
+        DENEB_SETUP_DIR="settings" DENEB_SETUP_LOCK="setup.lock" LOCALE_DIR=".")
     target_link_libraries(deneb-home-status-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-home-status-tests COMMAND deneb-home-status-tests)
     set_tests_properties(deneb-home-status-tests PROPERTIES TIMEOUT 10)
@@ -1053,6 +1056,33 @@ if(NOT BACKEND_COMM_STUB AND NOT WIN32)
             endif()
         endif()
     endif()
+endif()
+
+# The catalog renderer as built above, run for each setup capture from its
+# startup on. Calls into microSD, wizard or marker owners abort. CI runs
+# these in the interactive build, which has the setup examples.
+if(BACKEND_COMM_STUB AND DENEB_IMAGE_ADMIN AND NOT DENEB_STATUS_ONLY
+        AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
+    foreach(property SOURCES COMPILE_DEFINITIONS COMPILE_OPTIONS INCLUDE_DIRECTORIES LINK_LIBRARIES)
+        get_target_property(ui_${property} deneb-ui ${property})
+    endforeach()
+    add_executable(deneb-setup-capture-tests ${ui_SOURCES} tests/setup_capture_guard.c)
+    target_compile_definitions(deneb-setup-capture-tests PRIVATE ${ui_COMPILE_DEFINITIONS})
+    target_compile_options(deneb-setup-capture-tests PRIVATE ${ui_COMPILE_OPTIONS})
+    target_include_directories(deneb-setup-capture-tests PRIVATE ${ui_INCLUDE_DIRECTORIES})
+    target_link_libraries(deneb-setup-capture-tests PRIVATE ${ui_LINK_LIBRARIES})
+    target_link_options(deneb-setup-capture-tests PRIVATE
+        -Wl,--wrap=deneb_sd_prepare -Wl,--wrap=deneb_sd_inspect
+        -Wl,--wrap=deneb_sd_replacement_choices -Wl,--wrap=deneb_sd_offer_replacement
+        -Wl,--wrap=deneb_sd_accept_replacement -Wl,--wrap=deneb_setup_begin
+        -Wl,--wrap=deneb_reset_button_init -Wl,--wrap=deneb_background_action_share)
+    foreach(capture setup-welcome setup-ready setup-card replace-card setup-network setup-unsaved)
+        add_test(NAME deneb-setup-capture-${capture}
+            COMMAND deneb-setup-capture-tests --lang en
+                --screenshot-dir "${CMAKE_CURRENT_BINARY_DIR}/setup-captures"
+                --screenshot-screen ${capture})
+        set_tests_properties(deneb-setup-capture-${capture} PROPERTIES TIMEOUT 20)
+    endforeach()
 endif()
 
 install(TARGETS deneb-ui DESTINATION /usr/bin)
