@@ -81,6 +81,17 @@ clear, idle and ready.
   and slider changes. The switch starts off after installation or factory
   reset. It shares the touchscreen setting and survives a restart. Reopen
   Settings to see a change made on the printer.
+- **Reject jobs with G-code warnings** starts off (**Warn**). It shares
+  the touchscreen choice under **Settings → G-code warnings**. Reopen Web
+  Settings to see a change made on the printer. Turning it on rejects
+  files with unreviewed commands before homing or heating. Changes apply
+  to new checks only. Blocked commands are always refused.
+  If Deneb cannot read the saved choice, Web Settings hides the switch
+  and offers a retry. The printer refuses files with unreviewed commands
+  until it can read the setting. To replace a damaged choice, open
+  **Settings → G-code warnings** on the touchscreen and select **Warn**
+  or **Reject job**. In Open Access anyone on your trusted network can
+  change this setting.
 - **Jobs** shows transfer progress, in MiB sent, and what the upload is
   doing. You can cancel while the browser is sending. The printer releases
   the partial file if you cancel or the API stops during transfer.

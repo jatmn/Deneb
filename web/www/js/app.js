@@ -135,8 +135,21 @@ Deneb.showPairing = function(data) {
     if (label) label.hidden = !data.pairing_required;
 };
 
+Deneb.showStorageSettings = function(state) {
+    var card = document.getElementById('sd-card');
+    card.refreshPending = false;
+    card.hidden = false;
+    document.getElementById('sd-preview').textContent = state.data_mib > 0 ?
+        state.data_mib + ' MiB / ' + state.logs_mib + ' MiB' : Deneb.i18n.t('web.sd.unavailable');
+    var format = document.getElementById('sd-format');
+    format.disabled = state.format !== true || Deneb.formattingCard === true;
+    if (state.format !== true)
+        document.getElementById('sd-result').textContent =
+            Deneb.i18n.t('web.sd.disabled', 'Formatting is not available in this build.');
+};
+
 Deneb.settingsRead = 0;
-Deneb.loadSettings = function(savedSoundCard) {
+Deneb.loadSettings = function() {
     var toggle = document.getElementById('auth-toggle');
     if (!toggle || Deneb.savingAccess) return;
     var read = ++Deneb.settingsRead;
@@ -145,7 +158,9 @@ Deneb.loadSettings = function(savedSoundCard) {
     retry.hidden = true;
     var ssh = document.getElementById('ssh-card');
     var sound = document.getElementById('sound-card');
-    if (sound && sound !== savedSoundCard) sound.hidden = true;
+    if (sound) sound.hidden = true;
+    var policy = document.getElementById('policy-card');
+    if (policy) policy.hidden = true;
     var restart = document.getElementById('restart-card');
     if (restart) restart.hidden = true;
     var release = document.getElementById('release-card');
@@ -200,18 +215,20 @@ Deneb.loadSettings = function(savedSoundCard) {
             } else if (state.touch_sound === null) {
                 retry.hidden = false;
             }
+            if (policy && typeof state.reject_job_warnings === 'boolean') {
+                var policyButton = document.getElementById('policy-toggle');
+                policyButton.setAttribute('aria-pressed', String(state.reject_job_warnings));
+                policyButton.setAttribute('aria-disabled', 'false');
+                policyButton.disabled = false;
+                policy.hidden = false;
+            } else if (state.reject_job_warnings === null) {
+                retry.hidden = false;
+            }
             if (restart && state.restart === true) {
                 restart.hidden = false;
                 Deneb.updateRestart();
             }
-            document.getElementById('sd-card').hidden = false;
-            document.getElementById('sd-preview').textContent = state.data_mib > 0 ?
-                state.data_mib + ' MiB / ' + state.logs_mib + ' MiB' : Deneb.i18n.t('web.sd.unavailable');
-            var format = document.getElementById('sd-format');
-            format.disabled = state.format !== true || Deneb.formattingCard === true;
-            if (state.format !== true)
-                document.getElementById('sd-result').textContent =
-                    Deneb.i18n.t('web.sd.disabled', 'Formatting is not available in this build.');
+            Deneb.showStorageSettings(state);
             if (typeof state.ssh !== 'boolean') {
                 retry.hidden = false;
                 return;
@@ -366,34 +383,74 @@ Deneb.restartPrinter = function() {
 };
 
 Deneb.saveTouchSound = function() {
-    var card = document.getElementById('sound-card');
-    var toggle = document.getElementById('sound-toggle');
+    return Deneb.savePreference('sound', 'touch-sound', 'touch_sound');
+};
+
+Deneb.saveJobPolicy = function() {
+    return Deneb.savePreference('policy', 'reject-job-warnings', 'reject_job_warnings');
+};
+
+Deneb.savePreference = function(id, route, field) {
+    var card = document.getElementById(id + '-card');
+    var toggle = document.getElementById(id + '-toggle');
     if (!card || card.hidden || !toggle || toggle.disabled || Deneb.savingAccess ||
             toggle.getAttribute('aria-disabled') === 'true' ||
             window.location.protocol !== 'https:') return;
-    var result = document.getElementById('sound-result');
+    var result = document.getElementById(id + '-result');
     var enabled = toggle.getAttribute('aria-pressed') !== 'true';
+    if (!enabled && id === 'policy' && !confirm(Deneb.i18n.t('web.policy.confirm'))) return;
     var controller = new window.AbortController();
     var timer = window.setTimeout(function() { controller.abort(); }, 10000);
-    Deneb.settingsRead++;
-    // Keep the switch focusable while the write and read-back block repeat input.
+    // Keep the switch focusable and leave unrelated Settings reads in flight.
     Deneb.savingAccess = true;
     toggle.setAttribute('aria-disabled', 'true');
     result.textContent = Deneb.i18n.t('web.files.busy');
-    return Deneb.api.put('/deneb/admin/touch-sound', enabled ? 'on' : 'off', controller.signal).then(function(data) {
-        if (!data || data.saved !== true || data.touch_sound !== enabled) throw Error();
+    result.scrollIntoView({block: 'nearest'});
+    return Deneb.api.put('/deneb/admin/' + route, enabled ? 'on' : 'off', controller.signal).then(function(data) {
+        if (!data || data.saved !== true || data[field] !== enabled) throw Error();
         result.textContent = Deneb.i18n.t('web.ssh.saved');
     }).catch(function(error) {
         result.textContent = Deneb.i18n.t(error && error.rejected ? 'web.settings.retry' : 'web.ssh.unknown');
     }).finally(function() {
         window.clearTimeout(timer);
-        Deneb.savingAccess = false;
-        // Read the shared preference again. An ambiguous write is never replayed.
-        return Deneb.loadSettings(card);
+        if (card !== document.getElementById(id + '-card')) return;
+        // Refresh only this switch. Hiding adjacent cards during a full
+        // reload can scroll the focused switch and its result off screen.
+        return readSettings().then(function(state) {
+            if (!state || typeof state[field] !== 'boolean') throw Error();
+            toggle.setAttribute('aria-pressed', String(state[field]));
+            toggle.setAttribute('aria-disabled', 'false');
+        }).catch(function() {
+            if (card !== document.getElementById(id + '-card')) return;
+            card.hidden = true;
+            document.getElementById('settings-retry').hidden = false;
+        });
     }).finally(function() {
-        // An unavailable preference stays hidden until a successful retry.
-        if (toggle.getAttribute('aria-disabled') === 'true') card.hidden = true;
+        Deneb.savingAccess = false;
+        if (card !== document.getElementById(id + '-card')) return Deneb.loadSettings();
+        // A format may have finished after the preference read began.
+        // Only a new snapshot can confirm the capacity and format action.
+        var sd = document.getElementById('sd-card');
+        if (!sd || !sd.refreshPending) return;
+        sd.refreshPending = false;
+        var generation = Deneb.settingsRead;
+        function current() {
+            return generation === Deneb.settingsRead && sd === document.getElementById('sd-card');
+        }
+        return readSettings().then(function(state) {
+            if (!state || typeof state.format !== 'boolean') throw Error();
+            if (current()) Deneb.showStorageSettings(state);
+        }).catch(function() {
+            if (current()) document.getElementById('settings-retry').hidden = false;
+        });
     });
+
+    function readSettings() {
+        var read = new window.AbortController();
+        var deadline = window.setTimeout(function() { read.abort(); }, 10000);
+        return Deneb.api.get('/deneb/admin', read.signal)
+            .finally(function() { window.clearTimeout(deadline); });
+    }
 };
 
 Deneb.saveSSH = function(changePassword) {
@@ -471,6 +528,8 @@ Deneb.formatCard = function() {
         Deneb.ui.showError(result.textContent);
     }).finally(function() {
         Deneb.formattingCard = false;
+        var storage = document.getElementById('sd-card');
+        if (Deneb.savingAccess && storage) storage.refreshPending = true;
         return Deneb.loadSettings();
     });
 };
