@@ -238,14 +238,8 @@ int screen_mgr_depth(void)
 }
 
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
-void screen_mgr_update_transfer(bool idle)
+static void show_transfer(deneb_df_transfer_t next)
 {
-    const char *page = screen_mgr_current_name();
-    if (strcmp(page, "app.name") && strcmp(page, "menu.status") &&
-        strcmp(page, "settings.digital_factory"))
-        return;
-
-    deneb_df_transfer_t next = idle ? deneb_df_transfer_read() : DENEB_DF_TRANSFER_NONE;
     /* Keep the notice legible on a panel that was idle before the download. */
     if (next != DENEB_DF_TRANSFER_NONE)
         lv_display_trigger_activity(lv_display_get_default());
@@ -267,6 +261,23 @@ void screen_mgr_update_transfer(bool idle)
         lv_obj_align(header_title, LV_ALIGN_CENTER, lv_obj_get_width(back_btn) / 2, 0);
     lv_label_set_text_fmt(header_title, "%s - %s", locale_get("digital_factory.title"), locale_get(key));
 }
+
+void screen_mgr_update_transfer(bool idle)
+{
+    const char *page = screen_mgr_current_name();
+    if (strcmp(page, "app.name") && strcmp(page, "menu.status") &&
+        strcmp(page, "settings.digital_factory"))
+        return;
+
+    show_transfer(idle ? deneb_df_transfer_read() : DENEB_DF_TRANSFER_NONE);
+}
+
+#ifdef BACKEND_COMM_STUB
+void screen_mgr_transfer_example(deneb_df_transfer_t example)
+{
+    show_transfer(example);
+}
+#endif
 #endif
 
 static void update_header(void)

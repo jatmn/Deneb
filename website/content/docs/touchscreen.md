@@ -15,8 +15,10 @@ and check microSD and network status. It cannot start a
 print, move the printer or heat it. Settings last until the next reboot.
 
 On the installed touchscreen, the title bar on Home, Status and Digital
-Factory can show **Receiving print** or **Transfer failed** while the
-printer is idle. **Unconfirmed. Check Jobs** means the printer may already
+Factory can show [Receiving print](/images/screens/cloud-receiving-status.png)
+or [Transfer failed](/images/screens/cloud-transfer-failed.png) while the
+printer is idle. [Unconfirmed. Check Jobs](/images/screens/cloud-transfer-unconfirmed.png)
+means the printer may already
 have queued the file. Check the printer and [Jobs in the Web UI](/docs/web-ui/)
 before sending another copy. The message clears on its own.
 

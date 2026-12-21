@@ -72,6 +72,8 @@ void error_screen_show(const char *er_code, const char *description,
 int print_conflict_has_pending(void);
 #ifdef BACKEND_COMM_STUB
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+#include "digital_factory_transfer.h"
+void screen_mgr_transfer_example(deneb_df_transfer_t example);
 extern const screen_ops_t screen_lan_example;
 extern const screen_ops_t screen_scan_example, screen_admin_example;
 extern const screen_ops_t screen_print_usb_example;
@@ -391,8 +393,18 @@ static int render_screenshot_entry(const char *dir,
     }
     if (!strcmp(screen->slug, "jog-plate") || !strcmp(screen->slug, "level-plate"))
         backend_example_state(&(printer_state_t){.connected = true, .plate_id = 1});
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+    deneb_df_transfer_t transfer = DENEB_DF_TRANSFER_NONE;
+    if (!strcmp(screen->slug, "cloud-receiving-status")) transfer = DENEB_DF_TRANSFER_RECEIVING;
+    if (!strcmp(screen->slug, "cloud-transfer-failed")) transfer = DENEB_DF_TRANSFER_FAILED;
+    if (!strcmp(screen->slug, "cloud-transfer-unconfirmed")) transfer = DENEB_DF_TRANSFER_UNCONFIRMED;
+    if (transfer != DENEB_DF_TRANSFER_NONE)
+        backend_example_state(&(printer_state_t){.connected = true, .nozzle_temp_cur = 21, .bed_temp_cur = 20});
+#endif
     screen_mgr_push(screen->ops);
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+    if (transfer != DENEB_DF_TRANSFER_NONE)
+        screen_mgr_transfer_example(transfer);
     if (!strcmp(screen->slug, "status"))
         status_show_lan_badge_example();
     if (screen->ops == &screen_diagnostics)
@@ -433,6 +445,9 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 #endif
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
         {"print-from-usb", &screen_print_usb_example, NULL, NULL, NULL},
+        {"cloud-receiving-status", &screen_status, NULL, NULL, NULL},
+        {"cloud-transfer-failed", &screen_status, NULL, NULL, NULL},
+        {"cloud-transfer-unconfirmed", &screen_status, NULL, NULL, NULL},
         {"saved-jobs", &screen_saved_jobs_example, NULL, NULL, NULL},
         {"print-folder", &screen_print_folder_example, NULL, NULL, NULL},
         {"print-import", &screen_print_import_example, NULL, NULL, NULL},
