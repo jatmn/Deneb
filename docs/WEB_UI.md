@@ -233,7 +233,10 @@ main status and job routes.
   `native_active` and `native_stop_allowed` flags from `deneb-printsvc` and
   `manual_action_allowed`, which is false whenever the API would reject manual
   motion, including while a manual operation is still running (also published on
-  the SSE status stream). The controller's `M115` reply is the only source of
+  the SSE status stream). Both status views report `time_total` and `time_left`
+  in seconds. The optional `job_material` string names the material requested by
+  the active file. It is independent of the loaded spool. Clear it when absent.
+  The controller's `M115` reply is the only source of
   `firmware`, `machine_type`, `pcb_id` and `pcb_id_valid`; `controller_identity`
   says whether that reply is `unknown`, `partial` or `complete`. Unreported
   fields are empty, never invented. An optional `job_warning` string reports
