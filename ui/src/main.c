@@ -73,6 +73,7 @@ int print_conflict_has_pending(void);
 #ifdef BACKEND_COMM_STUB
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
 extern const screen_ops_t screen_lan_example;
+extern const screen_ops_t screen_warn_example, screen_reject_example;
 extern const screen_ops_t screen_scan_example, screen_admin_example;
 void status_show_lan_badge_example(void);
 void diagnostics_show_lan_button(void);
@@ -414,6 +415,8 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"diagnostics", &screen_diagnostics, NULL, NULL, NULL},
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
         {"lan-history", &screen_lan_example, NULL, NULL, NULL},
+        {"gcode-warnings-warn", &screen_warn_example, NULL, NULL, NULL},
+        {"gcode-warnings-reject", &screen_reject_example, NULL, NULL, NULL},
         {"update-scan", &screen_scan_example, NULL, NULL, NULL},
         {"access-storage", &screen_admin_example, NULL, NULL, NULL},
 #endif

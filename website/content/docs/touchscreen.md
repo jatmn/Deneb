@@ -277,9 +277,11 @@ update also keeps your choice. A computer test restored both **on** and
 
 On installed builds with the matching print service, open
 **Settings → G-code warnings** to choose what happens when a new job
-contains a command Deneb hasn't reviewed. **Warn** is the default.
+contains a command Deneb hasn't reviewed.
+[Warn](/images/screens/gcode-warnings-warn.png) is the default.
 It allows the job to proceed with a warning if it passes the other
-checks. **Reject job** refuses it before homing or heating. Neither
+checks. [Reject job](/images/screens/gcode-warnings-reject.png)
+refuses it before homing or heating. Neither
 choice overrides a refusal or changes a job already being checked or
 printed.
 

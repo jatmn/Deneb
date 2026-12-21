@@ -107,7 +107,7 @@ static void request_preference(lv_event_t *event)
     }
 }
 
-static lv_obj_t *preference_create(struct preference *setting)
+static lv_obj_t *preference_layout(struct preference *setting)
 {
     selected = setting;
     lv_obj_t *page = ui_create_screen(10, 5, true);
@@ -138,6 +138,12 @@ static lv_obj_t *preference_create(struct preference *setting)
     lv_obj_set_style_text_color(status, lv_color_hex(UI_COLOR_WARN), 0);
     refresh = ui_create_btn(page, 288, 36, locale_get("admin.refresh"), &deneb_font_12,
                             UI_BTN_DEFAULT, request_preference, (void *)(intptr_t)-1, NULL);
+    return page;
+}
+
+static lv_obj_t *preference_create(struct preference *setting)
+{
+    lv_obj_t *page = preference_layout(setting);
     request_preference(NULL);
     return page;
 }
@@ -153,6 +159,28 @@ static const screen_ops_t screen_job_warnings = {
     .name = "settings.job_warnings", .create = warnings_create, .show_back = true,
     .refresh = show_preference, .refresh_period_ms = 100
 };
+
+#ifdef BACKEND_COMM_STUB
+/* Render the readback without asking a worker to read the host's settings. */
+static lv_obj_t *preference_example(struct preference *setting, int value)
+{
+    lv_obj_t *page = preference_layout(setting);
+    displayed = setting->uncertain = false;
+    setting->value = value;
+    show_preference();
+    return page;
+}
+
+static lv_obj_t *warn_example(void) { return preference_example(&warnings, 0); }
+static lv_obj_t *reject_example(void) { return preference_example(&warnings, 1); }
+
+const screen_ops_t screen_warn_example = {
+    .name = "settings.job_warnings", .create = warn_example, .show_back = true
+};
+const screen_ops_t screen_reject_example = {
+    .name = "settings.job_warnings", .create = reject_example, .show_back = true
+};
+#endif
 #endif
 
 static void nav_btn_cb(lv_event_t *e)
