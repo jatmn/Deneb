@@ -752,6 +752,8 @@ async function checkRecovery(app) {
     assert.match(light, /aria-valuetext="50%"/);
     const lamp = fields['light-card'] = {};
     const slider = fields['light-slider'] = Object.assign(element(), {dataset: {}, value: '50'});
+    const lightSet = fields['light-set'] = {};
+    const lightOff = fields['light-off'] = {};
     const value = fields['light-value'] = {};
     const target = fields['light-target'] = {};
     const result = fields['light-result'] = {};
@@ -771,6 +773,7 @@ async function checkRecovery(app) {
     assert.ok(!lamp.hidden && !slider.disabled);
     assert.equal(target.textContent, '—');
     ui.updateStatus(level);
+    assert.equal(target.textContent, '25%');
     assert.equal(slider.value, '25');
     assert.equal(slider.getAttribute('aria-valuetext'), '25%');
     slider.value = '70';
@@ -779,13 +782,24 @@ async function checkRecovery(app) {
     assert.equal(slider.getAttribute('aria-valuetext'), '70%');
     assert.equal(value.textContent, '70%');
     assert.deepEqual(writes, []);
-    for (const bad of [{...level, has_error: true}, {...level, connected: false}]) {
-        ui.updateStatus(bad);
-        assert.ok(slider.disabled);
-        assert.equal(target.textContent, '—');
+    for (const [status, expected] of [
+        [{...level, has_error: true}, '25%'],
+        [{...level, status: 'error', frame_light_pct: 0}, '0%'],
+        [{...fault, frame_light_pct: -1}, '—'],
+        [{...level, connected: false}, '—'],
+        [{...level, status: 'offline'}, '—'],
+        [{...level, serviceUnavailable: true}, '—']
+    ]) {
+        ui.updateStatus(status);
+        assert.equal(lamp.hidden, false);
+        assert.equal(target.textContent, expected);
+        assert.ok(slider.disabled && lightSet.disabled && lightOff.disabled);
+        app.setLight(false);
         app.setLight(true);
+        assert.deepEqual(writes, []);
     }
     ui.updateStatus({...running, frame_light_pct: 40});
+    assert.ok(!slider.disabled && !lightSet.disabled && !lightOff.disabled);
     assert.equal(target.textContent, '40%');
     assert.equal(slider.value, '70');
     assert.equal(slider.getAttribute('aria-valuetext'), '70%');
