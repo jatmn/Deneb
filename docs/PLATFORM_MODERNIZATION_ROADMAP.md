@@ -1064,9 +1064,8 @@ Three rules hold for the whole phase:
      for a trusted local network, and the trust-model statement on the site
      (Phase 4 item 9) names it. Like the rest of the Web UI, the page is
      served over HTTPS (Phase 4 item 12), so the Wi-Fi password is not sent
-     unencrypted. Setup on the touchscreen would need an
-     on-screen keyboard, which Deneb does not have; that is on the wishlist
-     of Part B.
+     unencrypted. See the on-screen keyboard row in Part B for
+     touchscreen Wi-Fi setup in client mode.
    - Telling the owner that a newer firmware exists. UltiMaker firmware
      checked for updates by itself and showed a notice. Old Deneb does not
      use that notice and does not install UltiMaker updates, and a Deneb
@@ -1112,6 +1111,7 @@ installed test.
 | Remote-control security: who may control the printer over the network, an audit record, and a touchscreen sign that remote control is active | The [security model](SECURITY_MODEL.md) is written, and a **HOST** [check](evidence/SECURITY_MODEL_2026-12-14.md) keeps its listener and route inventory matched to the sources. The [site page](../website/content/docs/network-security.md) states it (Phase 4 item 9). The [LAN badge](evidence/PRODUCT_PARITY_2026-12-12.md) reports attempts without identifying anyone. Cura accepts uploads and job control without authentication. Authentication is not a release condition (owner decision, 2026-12-10) | A written trusted-LAN security model, implemented and tested |
 | Extruder jog in the Web UI | [HOST checks](evidence/PRODUCT_PARITY_2026-12-12.md) cover temperature gating and confirmation | Prove the guard and bounded movement on the installed printer |
 | Network setup from USB files, Wi-Fi and Ethernet | Built | Proven on the image's client-only network configuration |
+| On-screen keyboard for Wi-Fi setup | Planned. The first step is a standalone keyboard for entering a network name and masked passphrase. | Join a Wi-Fi network from the installed touchscreen in client mode, verify cancellation leaves settings unchanged and confirm the passphrase stays hidden. |
 | Material profile import from USB | Built | Proven on the image |
 | Diagnostics: Air Manager state and fan control, build-volume temperature, redacted log export | Built in source; not installed on a tested printer | Closed in step 6; listed here so the feature list is complete |
 | Third-party slicers: PrusaSlicer, OrcaSlicer, and others | Planned. [Development profiles](../slicer-profiles/README.md) for PrusaSlicer and OrcaSlicer pass the offline check in [host runs](evidence/SLICER_PROFILES_2026-12-14.md). Admission refuses `G10`, `G11`, `M302`, the five Connect collisions and malformed lines. It logs other accepted commands outside the reviewed set. Their jobs state the nozzle and material in the header lines of a Cura job (owner decision, 2026-12-18), read back in [host runs](evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md). No print has been made and no profile is released ([slicer compatibility](SLICER_COMPATIBILITY.md)) | Published, tested profiles with reviewed start and end G-code, a preflight check of each job, a clear report of any command Deneb does not support, and a review that shows a job's material and nozzle as it does for a Cura job |
@@ -1129,8 +1129,6 @@ priority and no order, their details are settled when someone picks one up,
 and they are not part of the exit gate. An item gets a row in the table
 before work on it starts:
 
-- an on-screen keyboard for the touchscreen, and with it Wi-Fi setup on the
-  touchscreen;
 - more than the "Check for update" button of Part A item 3.
 
 Exit gate: the repeated comparison shows every stock function as present,
