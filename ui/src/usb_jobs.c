@@ -2,6 +2,8 @@
 /* One installed Web Jobs request. Hold the private read-only USB mount
  * only until the listing or the guarded card copy has finished. */
 #include "usb_import.h"
+#include "backend_comm.h"
+#include "command_format.h"
 #include "print_import.h"
 #include "print_utf8.h"
 #include "json_string.h"
@@ -133,9 +135,18 @@ static bool identify(print_import_t *job, bool saving, char id[65])
            usb_media_id(job->source) == job->mount.disk;
 }
 
+/* This child runs before UI startup. Use its own bounded RPC and release
+ * the sockets before copying or launching an archive reader. */
+static bool confirm_idle(void)
+{
+    bool idle = !backend_init() && !backend_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}");
+    backend_deinit();
+    return idle;
+}
+
 static int save(print_import_t *job, int root, char *reply)
 {
-    print_save_result_t result = print_import_save(job, root);
+    print_save_result_t result = print_import_save(job, root, confirm_idle);
     if (result)
         return result;
     char name[2 * sizeof(job->saved.filename)];

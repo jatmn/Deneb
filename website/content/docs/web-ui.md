@@ -155,8 +155,10 @@ clear, idle and ready.
   The card must be accepted, writable and have some free space.
   With Open Access, anyone on the trusted LAN can list, print and delete uploads.
   On printers with **Browse USB**, open a folder on the printer's USB drive,
-  choose **Save to microSD** and confirm the filename. This saves a copy
-  without starting a print. It leaves the USB drive unchanged.
+  choose **Save to microSD** and confirm the filename while the printer is
+  idle. If a saved print starts first, Deneb asks you to wait and skips
+  the copy. Saving a copy leaves the USB drive
+  unchanged and does not start a print.
   **Browse USB** skips files and folders marked hidden on the FAT drive
   and those whose names start with a dot. For UFP
   archives, the copy contains the extracted G-code. Deneb will refuse to

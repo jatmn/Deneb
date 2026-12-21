@@ -139,7 +139,8 @@ bool print_import_plan(const char *leaf, deneb_print_job_upload_storage_plan_t *
            !deneb_print_job_file_upload_storage_plan(leaf, plan) && !strcmp(leaf, plan->filename);
 }
 
-print_save_result_t print_import_save(print_import_t *job, int private_root)
+print_save_result_t print_import_save(print_import_t *job, int private_root,
+                                      bool (*confirm_idle)(void))
 {
     const char *leaf = strrchr(job->relative, '/');
     leaf = leaf ? leaf + 1 : job->relative;
@@ -153,10 +154,12 @@ print_save_result_t print_import_save(print_import_t *job, int private_root)
     const deneb_sd_lease_t *lease = &job->card;
     int spool = -1, queue = deneb_pending_job_file_lock_empty_default();
     print_save_result_t error = PRINT_SAVE_BUSY;
-    if (queue < 0)
+    /* A saved print can start after the HTTPS check and release this lock
+     * with the queue still empty. Recheck before even creating the spool. */
+    if (queue < 0 || (private_root >= 0 && (!confirm_idle || !confirm_idle())))
         goto done;
     error = PRINT_SAVE_CHANGED;
-    if (!print_card_current(lease, &job->approval) ||
+    if (atomic_load(&job->cancel) || !print_card_current(lease, &job->approval) ||
         (mkdirat(lease->volume, DENEB_PRINT_JOB_SPOOL_NAME, 0755) && errno != EEXIST))
         goto done;
     spool = deneb_print_job_open_at(lease->volume, DENEB_PRINT_JOB_SPOOL_NAME, O_DIRECTORY);
@@ -216,7 +219,8 @@ void *print_import_worker(void *request)
         [PRINT_SAVE_CHANGED] = "print.changed", [PRINT_SAVE_EXISTS] = "print.exists",
         [PRINT_SAVE_NO_SPACE] = "print.space"
     };
-    job->error = deneb_sd_acquire_ready(&job->card) ? "print.changed" : messages[print_import_save(job, -1)];
+    job->error = deneb_sd_acquire_ready(&job->card) ? "print.changed" :
+                 messages[print_import_save(job, -1, NULL)];
     close(job->source);
     if (!job->error && !atomic_load(&job->cancel)) {
         char proc[48];

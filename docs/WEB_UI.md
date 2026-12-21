@@ -114,8 +114,10 @@ the media helper is available. Both requests use plain text at
   excluded before pagination and cannot be selected by path.
   `more` indicates another page. Paths are at most 127 UTF-8 bytes.
 - PUT the file's 64-character lowercase hex `id` and its relative path to
-  save it to the approved microSD card. This requires a live idle check.
-  The media owner rechecks the selection and refuses overwrites. A
+  save it to the approved microSD card. The API checks that the printer is
+  idle. The media owner rechecks the selection and confirms idle again
+  under the queue lock before writing to the card. If a saved print started
+  first, the copy returns `busy`. The media owner refuses overwrites. A
   successful response has `saved: true` and the published G-code `name`.
   Importing never starts a print.
 

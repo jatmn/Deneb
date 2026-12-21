@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
+#include "backend_comm.h"
+#include "command_format.h"
 #include "usb_import.h"
 #include "usb_media.h"
 #include "sd_card.h"
@@ -22,12 +24,32 @@
 #include <unistd.h>
 
 /* Stand in for the detached mount and approved card. The child has no
- * published mount, display, backend, or command sender to fall back on. */
+ * published mount or display. Only a read-only idle query is allowed. */
 static int root = -1;
 static unsigned long long disk = 123;
 static bool busy, foreign, no_space, short_write, swap_drive, swap_card, cancel;
+static bool race_start, lose_reply;
+
+static int idle_reply(void)
+{
+    if (lose_reply)
+        return DENEB_COMMAND_UNCONFIRMED;
+    return access("printing", F_OK) ? 0 : DENEB_COMMAND_STALE;
+}
+
+int backend_init(void) { return 0; }
+void backend_deinit(void) {}
+int backend_send_command(const char *verb, const char *args)
+{
+    assert(root >= 0 && !strcmp(verb, DENEB_COMMAND_VERB_CHECK_IDLE) && !strcmp(args, "{}"));
+    assert(deneb_pending_job_file_lock_empty_default() < 0 && errno == EWOULDBLOCK);
+    return idle_reply();
+}
+
 int usb_media_import_root(void)
 {
+    if (race_start)
+        assert(!raise(SIGSTOP));
     if (busy)
         return USB_MEDIA_BUSY;
     return root = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -130,6 +152,15 @@ static void request(char *cmd, const char *arg, int code)
     }
     close(channel[1]);
     int status;
+    if (race_start) {
+        /* While the copy is paused, the panel gets a saved job accepted
+         * and releases the queue without creating a pending record. */
+        assert(waitpid(pid, &status, WUNTRACED) == pid && WIFSTOPPED(status));
+        int lock = deneb_pending_job_file_lock_empty_default();
+        assert(lock >= 0);
+        put("printing", "saved.gcode");
+        assert(!close(lock) && !kill(pid, SIGCONT));
+    }
     assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == code);
     ssize_t n = read(channel[0], reply, sizeof(reply));
     assert(n >= 0 && n < (ssize_t)sizeof(reply) && (n == 0) == (code != 0));
@@ -260,6 +291,16 @@ static void check_save(void)
     put("pending.json", "unreadable");
     request(SAVE, arg, 3);
     assert(!unlink("pending.json"));
+    assert(!idle_reply()); /* HTTPS preflight */
+    race_start = true;
+    request(SAVE, arg, 3);
+    race_start = false;
+    assert(!unlink("printing"));
+    assert(access(DENEB_PRINT_JOB_SPOOL_DIR, F_OK) && errno == ENOENT);
+    lose_reply = true;
+    request(SAVE, arg, 3);
+    lose_reply = false;
+    assert(access(DENEB_PRINT_JOB_SPOOL_DIR, F_OK) && errno == ENOENT);
     no_space = true; request(SAVE, arg, 6); no_space = false;
     int lock = open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY);
     assert(lock >= 0 && !flock(lock, LOCK_EX | LOCK_NB));
