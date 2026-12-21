@@ -354,14 +354,23 @@ touch changed
     }
     const admin = '/api/v1/deneb/admin';
     const usbPanel = path.join(root, 'usr/bin/deneb-ui');
+    const versionsMarker = path.join(root, 'usr/share/deneb/usb-versions');
     const usbJobs = async (headers = web) =>
         JSON.parse((await request(true, '/api/v1/deneb/config', 'GET', '', headers)).data).usb_jobs;
     const usbUpdates = async (headers = web) =>
         JSON.parse((await request(true, '/api/v1/deneb/config', 'GET', '', headers)).data).usb_updates;
+    const usbVersions = async (headers = web) =>
+        JSON.parse((await request(true, '/api/v1/deneb/config', 'GET', '', headers)).data).usb_versions;
+    const compareVersions = () => request(true, admin + '/usb', 'POST', 'versions',
+        {...web, 'Content-Type': 'text/plain'});
     const usbRoot = () => request(true, admin + '/usb', 'POST', '0\n',
         {...web, 'Content-Type': 'text/plain'});
     fs.mkdirSync(path.dirname(usbPanel), {recursive: true});
     fs.symlinkSync(path.resolve(pages), usbPanel);
+    fs.writeFileSync(versionsMarker, '');
+    assert.equal(await usbVersions(), undefined);
+    assert.equal((await compareVersions()).status, 403);
+    fs.unlinkSync(versionsMarker);
     assert.equal(await usbJobs(), undefined);
     assert.equal((await usbRoot()).status, 403);
     assert.equal((await request(true, admin + '/restart', 'POST', 'prepare',
@@ -891,6 +900,10 @@ touch changed
     assert.equal((await request(true, admin + '/usb', 'POST', 'updates',
         {...web, 'Content-Type': 'text/plain'})).status, 403);
     fs.writeFileSync(path.join(root, 'usr/share/deneb/usb-updates'), '');
+    assert.equal(await usbVersions(), undefined);
+    assert.equal((await compareVersions()).status, 403);
+    assert.equal(fs.existsSync(path.join(root, 'usb-calls')), false);
+    fs.writeFileSync(versionsMarker, '');
     const pendingPages = www + '.next';
     fs.writeFileSync(pendingPages, 'unrelated');
     assert.notEqual(spawnSync(pages, ['off'], { cwd: root }).status, 0);
@@ -901,6 +914,8 @@ touch changed
         assert.equal(spawnSync(pages, [visible ? 'on' : 'off'], { cwd: root }).status, 0);
         assert.equal(await usbJobs(), visible ? true : undefined);
         assert.equal(await usbUpdates(), visible ? true : undefined);
+        assert.equal(await usbVersions(), visible ? true : undefined);
+        if (!visible) assert.equal((await compareVersions()).status, 403);
         assert.equal((await usbRoot()).status, visible ? 409 : 403);
         assert.equal((await request(true, '/index.html')).status, visible ? 200 : 404);
         assert.equal(await readSound(), visible ? true : undefined);
@@ -1026,12 +1041,16 @@ touch changed
     assert.equal(await usbUpdates(), undefined);
     assert.equal((await request(true, admin + '/usb', 'POST', 'updates',
         {...web, 'Content-Type': 'text/plain'})).status, 401);
+    assert.equal(await usbVersions(), undefined);
+    assert.equal((await compareVersions()).status, 401);
     assert.equal(await usbJobs({...web, ...session}), true);
     assert.equal(await usbUpdates({...web, ...session}), true);
+    assert.equal(await usbVersions({...web, ...session}), true);
     await require('./check_usb.cjs')(root, request, {...web, ...session}, until);
     fs.unlinkSync(usbPanel);
     assert.equal(await usbJobs({...web, ...session}), undefined);
     assert.equal(await usbUpdates({...web, ...session}), undefined);
+    assert.equal(await usbVersions({...web, ...session}), undefined);
     // Stock Cura sends no Deneb credentials, even with a Web UI password.
     await curaSave(false, '', 3);
     await curaSave(false, '/', 4);

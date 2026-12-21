@@ -339,8 +339,9 @@ void api_deneb_config_get(const http_request_t *req, http_response_t *resp)
     json_bool(&w, "image_admin", req->image_https && api_auth_is_setup_complete());
 #ifdef DENEB_WEB_USB
     if (req->image_https && api_auth_is_setup_complete() && api_http_check_auth(req)) {
-        if (admin_usb_available(false)) json_bool(&w, "usb_jobs", true);
-        if (admin_usb_available(true)) json_bool(&w, "usb_updates", true);
+        if (admin_usb_available(ADMIN_USB_LIST)) json_bool(&w, "usb_jobs", true);
+        if (admin_usb_available(ADMIN_USB_UPDATES)) json_bool(&w, "usb_updates", true);
+        if (admin_usb_available(ADMIN_USB_VERSIONS)) json_bool(&w, "usb_versions", true);
     }
 #endif
 #endif

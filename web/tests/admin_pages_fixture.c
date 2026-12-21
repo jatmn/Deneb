@@ -46,7 +46,7 @@ int main(int argc, char **argv)
 {
 #ifdef TEST_PANEL_FINGERPRINT
     if (argc == 3 && (!strcmp(argv[1], "--web-usb-list") || !strcmp(argv[1], "--web-usb-save") ||
-                      !strcmp(argv[1], "--web-usb-updates")))
+                      !strcmp(argv[1], "--web-usb-updates") || !strcmp(argv[1], "--web-usb-versions")))
         return usb_reply(argv);
 #endif
     if (argc != 2) return 2;
