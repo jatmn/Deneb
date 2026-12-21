@@ -300,6 +300,12 @@ git -C "$repo" add .
 git -C "$repo" commit -qm image-workflow
 assert_lanes false true false "$(run_selector pull_request)"
 
+# The retarget caller is checked by this self-test, which runs in the shell lane.
+printf 'name: Deneb image (base retarget)\n' > "$repo/.github/workflows/image-retarget.yml"
+git -C "$repo" add .
+git -C "$repo" commit -qm image-retarget-workflow
+assert_lanes false true false "$(run_selector pull_request)"
+
 # CodeQL workflow and selector run shell checks without triggering native builds.
 printf 'name: CodeQL\n' > "$repo/.github/workflows/codeql.yml"
 git -C "$repo" add .
@@ -511,8 +517,9 @@ grep -Fxq 'run=false' "$image_out"
 printf 'Image audit selftest scope checks: PASS\n'
 
 # Verify image.yml does not subscribe to edited (so title/body edits cannot
-# shadow Deneb image / build), while image-retarget.yml keeps the same PR
-# path filters and guards on changes.base != null.
+# shadow Deneb image / build), while image-retarget.yml subscribes to edited
+# (the only event a base retarget sends), keeps the same PR path filters and
+# guards on changes.base != null.
 extract_pr_paths() {
     awk '
         /^  [a-z_]+:/ { selected = ($1 == "pull_request:"); paths = 0 }
@@ -520,15 +527,76 @@ extract_pr_paths() {
         paths && /^      - "/ { split($0, field, "\""); print field[2] }
     ' "$1"
 }
-if grep -Eq '^    types: \[.*edited.*\]' "$SCRIPT_DIR/../.github/workflows/image.yml"; then
+# Print the pull_request activity types, one per line, from either the flow
+# form (types: [a, b]) or the block form (types: followed by "- a" items).
+extract_pr_types() {
+    awk '
+        /^[^ #]/ || /^  [a-z_]+:/ { selected = ($1 == "pull_request:"); types = 0 }
+        selected && /^    [a-z_]+:/ { types = 0 }
+        selected && /^    types:/ {
+            line = $0
+            sub(/^    types:/, "", line)
+            sub(/#.*/, "", line)
+            gsub(/[][ "\047]/, "", line)
+            if (line == "") { types = 1; next }
+            count = split(line, item, ",")
+            for (i = 1; i <= count; i++) if (item[i] != "") print item[i]
+            next
+        }
+        types && /^      - / {
+            line = $0
+            sub(/#.*/, "", line)
+            sub(/^      - /, "", line)
+            gsub(/[ "\047]/, "", line)
+            print line
+        }
+    ' "$1"
+}
+check_retarget_edited() {
+    local types shown
+    types=$(extract_pr_types "$1")
+    shown=${types//$'\n'/, }
+    if ! grep -Fxq edited <<< "$types"; then
+        printf '%s must subscribe to pull_request edited events (types: %s)\n' \
+            "$1" "${shown:-none}" >&2
+        return 1
+    fi
+}
+if grep -Fxq edited <<< "$(extract_pr_types "$SCRIPT_DIR/../.github/workflows/image.yml")"; then
     printf 'image.yml must not subscribe to edited events\n' >&2
     exit 1
 fi
-grep -Fq 'if: github.event.changes.base != null' "$SCRIPT_DIR/../.github/workflows/image-retarget.yml"
-grep -Fq 'uses: ./.github/workflows/image.yml' "$SCRIPT_DIR/../.github/workflows/image-retarget.yml"
+retarget_workflow="$SCRIPT_DIR/../.github/workflows/image-retarget.yml"
+check_retarget_edited "$retarget_workflow"
+# Copies whose activity list is removed or omits edited must fail; a block
+# list that includes it must pass.
+retarget_mutant="$TMP_DIR/image-retarget.yml"
+# awk -v expands \n in the replacement.
+write_retarget_types() {
+    awk -v types="$1" '
+        /^    types:/ { if (types != "") print types; skip = 1; next }
+        skip && /^      - / { next }
+        { skip = 0; print }
+    ' "$retarget_workflow" > "$retarget_mutant"
+    if cmp -s "$retarget_workflow" "$retarget_mutant"; then
+        printf 'No pull_request types to replace in %s\n' "$retarget_workflow" >&2
+        exit 1
+    fi
+}
+for types in '' '    types: [opened, synchronize]' '    types:\n      - opened'; do
+    write_retarget_types "$types"
+    if check_retarget_edited "$retarget_mutant" 2>/dev/null; then
+        printf 'Retarget edited check accepted: %s\n' "${types:-no types}" >&2
+        exit 1
+    fi
+done
+write_retarget_types '    types:\n      - opened\n      - "edited"'
+check_retarget_edited "$retarget_mutant"
+grep -Fq 'if: github.event.changes.base != null' "$retarget_workflow"
+grep -Fq 'uses: ./.github/workflows/image.yml' "$retarget_workflow"
 diff -u \
     <(extract_pr_paths "$SCRIPT_DIR/../.github/workflows/image.yml") \
-    <(extract_pr_paths "$SCRIPT_DIR/../.github/workflows/image-retarget.yml")
+    <(extract_pr_paths "$retarget_workflow")
 printf 'Image retarget workflow separation and path sync: PASS\n'
 
 component_gate="$TMP_DIR/native-component.sh"
