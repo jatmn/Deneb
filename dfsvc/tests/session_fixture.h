@@ -4,9 +4,41 @@
 #define DF_TEST_SESSIONS 4
 #endif
 static unsigned sessions_left, retry_fds;
+static int connect_phase;
+
+/* The touchscreen can send Connect just as a dropped link recovers: it
+ * removes the report, then the bridge asks for a pairing. The connected
+ * session must survive, and its live report must come back. */
+static void connect_while_connected(void)
+{
+    char state[80] = "";
+    FILE *fp = fopen(DF_STATUS_FILE, "r");
+    if (fp) {
+        if (!fgets(state, sizeof(state), fp))
+            state[0] = '\0';
+        assert(!fclose(fp));
+    }
+    if (!connect_phase && !strcmp(state, "state=connected\n")) {
+        create_pair_request();
+        assert(!unlink(DF_STATUS_FILE));
+        publish_request(connector_pub, "deneb/df-bridge/1", CONNECT_SERVICE "@execute|D1");
+        connect_phase = 1;
+    } else if (connect_phase == 1 && fp) {
+        assert(!strcmp(state, "state=connected\n"));
+        assert(access(DF_PAIR_REQUEST_FILE, F_OK) && errno == ENOENT);
+#ifdef DENEB_IMAGE_STORAGE
+        int report = open(DF_STATUS_FILE, O_RDONLY);
+        assert(report >= 0 && flock(report, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK);
+        assert(!close(report));
+#endif
+        connect_phase = 2;
+    }
+}
 
 static int session_poll(zmq_pollitem_t *items, int count, long timeout)
 {
+    if (sessions_left && count == 2)
+        connect_while_connected();
     /* Advance only the retry sleep. The connected loop and peer use real I/O. */
     if (!sessions_left || count != 1 || timeout <= 0)
         return zmq_poll(items, count, timeout);
@@ -118,4 +150,5 @@ static void run_sessions(const char *port, unsigned count)
     char *args[] = {"deneb-dfsvc", NULL};
     assert(!deneb_connector_main(1, args));
     assert(!sessions_left && access("replaced", F_OK) && !pair_request_is_fresh());
+    assert(connect_phase == 2);
 }

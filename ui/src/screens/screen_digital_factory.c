@@ -49,8 +49,11 @@ extern char **environ;
 
 #ifdef BACKEND_COMM_STUB
 static const char *catalog_report;
+/* A sample whose connector has exited, leaving a saved pairing. */
+static bool catalog_exited;
 #else
 #define catalog_report NULL
+#define catalog_exited false
 #endif
 
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
@@ -74,14 +77,14 @@ bool digital_factory_link_live(void)
 #endif
 
 /* A connected report can outlive the connector. Keep showing it, but let
- * only the live link that Home shows block Connect. Sample reports in the
- * catalog have no connector. */
+ * only the live link that Home shows block Connect. Catalog samples have
+ * no connector and say whether it has exited. */
 static bool link_connected(const char *state)
 {
     if (strcmp(state, "connected"))
         return false;
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
-    return catalog_report || digital_factory_link_live();
+    return catalog_report ? !catalog_exited : digital_factory_link_live();
 #else
     return true;
 #endif
@@ -186,7 +189,7 @@ static bool update_button_states(const char *status)
     }
     if (active || busy)
         binding_known = false;
-    bool can_disconnect = !busy && (active || (!catalog_report && has_cloud_binding()));
+    bool can_disconnect = !busy && (active || (catalog_report ? catalog_exited : has_cloud_binding()));
 
     lv_obj_set_state(connect_button, LV_STATE_DISABLED, connected || busy);
     lv_obj_set_state(disconnect_button, LV_STATE_DISABLED, !can_disconnect);
@@ -516,7 +519,8 @@ const screen_ops_t screen_digital_factory = {
 
 #ifdef BACKEND_COMM_STUB
 /* Resolve controls from sample reports without consulting a live bridge,
- * its timeout marker or a saved binding. No refresh timer is installed. */
+ * its timeout marker or a saved binding. The exited-connector sample
+ * assumes a saved binding. No refresh timer is installed. */
 static lv_obj_t *df_example(const char *report, bool confirm)
 {
     lv_obj_t *page = df_create();
@@ -538,6 +542,13 @@ static lv_obj_t *df_pin(void) { return df_example("state=enter_pin pin=0000", fa
 static lv_obj_t *df_timeout(void) { return df_example("status=timeout", false); }
 static lv_obj_t *df_retry(void) { return df_example("state=reconnecting", false); }
 static lv_obj_t *df_disconnect(void) { return df_example("state=connected", true); }
+static lv_obj_t *df_exited(void)
+{
+    catalog_exited = true;
+    lv_obj_t *page = df_example("state=connected", false);
+    catalog_exited = false;
+    return page;
+}
 const screen_ops_t screen_df_pin_example = {
     .name = "settings.digital_factory", .create = df_pin, .destroy = df_destroy, .show_back = true
 };
@@ -549,6 +560,9 @@ const screen_ops_t screen_df_retry_example = {
 };
 const screen_ops_t screen_df_disconnect_example = {
     .name = "settings.digital_factory", .create = df_disconnect, .destroy = df_destroy, .show_back = true
+};
+const screen_ops_t screen_df_exited_example = {
+    .name = "settings.digital_factory", .create = df_exited, .destroy = df_destroy, .show_back = true
 };
 #endif
 #endif
