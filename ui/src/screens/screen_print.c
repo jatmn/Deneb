@@ -641,9 +641,23 @@ static lv_image_dsc_t picture = {
     .data_size = 116 * 116 * 2
 };
 
+#ifndef DENEB_RAM_PREVIEW
+static lv_timer_t *estimate_timer;
+static bool estimate_requested;
+
+static void stop_estimate(void)
+{
+    if (estimate_timer)
+        lv_timer_delete(estimate_timer);
+    estimate_timer = NULL;
+    estimate_requested = false;
+}
+#endif
+
 static void close_review(void)
 {
 #ifndef DENEB_RAM_PREVIEW
+    stop_estimate();
     if (preview_fd >= 0) close(preview_fd);
     preview_fd = -1;
 #ifdef PRINT_SAVED_JOBS
@@ -763,6 +777,70 @@ static void review_line(lv_obj_t *parent, const char *text, uint32_t color)
     review_label(parent, 292, text, color);
 }
 
+static void show_estimate(lv_obj_t *name, int seconds)
+{
+    char duration[20];
+    snprintf(duration, sizeof(duration), "~%d:%02d:%02d",
+             seconds / 3600, seconds / 60 % 60, seconds % 60);
+    lv_obj_set_width(name, 192);
+    lv_obj_t *label = review_label(lv_obj_get_parent(name), 96, duration, UI_COLOR_TEXT);
+    lv_obj_align(label, LV_ALIGN_RIGHT_MID, 0, 0);
+}
+
+#ifndef DENEB_RAM_PREVIEW
+/* One reader even across Back and a second review. A slow device can
+ * delay a time hint, never navigation. No worker holds an LVGL object. */
+static struct {
+    atomic_bool running;
+    int fd, lock, seconds;
+    char token[65];
+} estimate;
+
+static void *read_estimate(void *unused)
+{
+    (void)unused;
+    deneb_print_job_file_metadata_t meta;
+    int rc = deneb_print_job_review_worker(estimate.fd, &meta, estimate.token);
+    estimate.seconds = rc == 0 ? meta.print_time_seconds : 0;
+    close(estimate.fd);
+    if (estimate.lock >= 0)
+        close(estimate.lock);
+    atomic_store(&estimate.running, false);
+    return NULL;
+}
+
+static void poll_estimate(lv_timer_t *timer)
+{
+    if (atomic_load(&estimate.running))
+        return;
+    if (estimate_requested) {
+        if (estimate.seconds > 0 && !strcmp(review.token, estimate.token))
+            show_estimate(lv_timer_get_user_data(timer), estimate.seconds);
+        stop_estimate();
+        return;
+    }
+    int lock = -1;
+#ifdef PRINT_SAVED_JOBS
+    /* Keep maintenance excluded if Back releases the saved review. */
+    lock = review_card.lock;
+#endif
+    estimate.fd = fcntl(preview_fd, F_DUPFD_CLOEXEC, 0);
+    estimate.lock = lock < 0 ? -1 : fcntl(lock, F_DUPFD_CLOEXEC, 0);
+    pthread_t thread;
+    atomic_store(&estimate.running, true);
+    if (estimate.fd >= 0 && (lock < 0 || estimate.lock >= 0) &&
+        !pthread_create(&thread, NULL, read_estimate, NULL)) {
+        pthread_detach(thread);
+        estimate_requested = true;
+        return;
+    }
+    atomic_store(&estimate.running, false);
+    if (estimate.fd >= 0) close(estimate.fd);
+    if (estimate.lock >= 0) close(estimate.lock);
+    stop_estimate();
+}
+#endif
+
 static void review_profile(lv_obj_t *parent, const char *title, const char *guid,
                            const char *size, uint32_t color)
 {
@@ -857,7 +935,9 @@ static lv_obj_t *render_review(bool ready, bool ufp)
     lv_obj_t *page = ui_create_screen(6, 2, true);
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(page, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    review_line(page, review_name(), UI_COLOR_CYAN);
+    lv_obj_t *title = ui_create_transparent_box(page, 292, lv_font_get_line_height(&deneb_font_12));
+    lv_obj_t *name = review_label(title, 292, review_name(), UI_COLOR_CYAN);
+    lv_obj_align(name, LV_ALIGN_LEFT_MID, 0, 0);
     if (!ready) {
         review_line(page, locale_get("print.changed"), UI_COLOR_WARN);
         return page;
@@ -883,6 +963,12 @@ static lv_obj_t *render_review(bool ready, bool ufp)
         lv_label_set_long_mode(notice, LV_LABEL_LONG_MODE_WRAP);
         return page;
     }
+    if (review.required.print_time_seconds > 0)
+        show_estimate(name, review.required.print_time_seconds);
+#ifndef DENEB_RAM_PREVIEW
+    else if (preview_fd >= 0)
+        estimate_timer = lv_timer_create(poll_estimate, 100, name);
+#endif
     review_label(info, 168, locale_get("print.requirements"), UI_COLOR_TEXT_DIM);
     review_profile(info, locale_get("print_conflict.loaded"), review.loaded, review.nozzle, UI_COLOR_TEXT);
     review_profile(info, locale_get("print_conflict.required"), review.required.material_guid,
