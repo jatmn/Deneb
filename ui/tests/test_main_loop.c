@@ -371,8 +371,8 @@ int main(void)
 
     /* First connected report 50 ms after the initial prompt check.
      * Interrupted print, pending conflict, a busy report followed by an
-     * idle one 50 ms later, then a normal report. Only the first connected
-     * report counts: a later idle report stays silent. */
+     * idle one 50 ms later, then a normal report. Each byte is its own
+     * poll, so the startup check sees busy before idle and stays silent. */
     test_touch_fd = pfd[1]; /* Idle while the status pipe is readable. */
     const char *reports[] = {"iz", "cz", "brz", "rz"};
     for (int i = 0; i < 4; ++i) {

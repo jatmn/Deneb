@@ -311,11 +311,11 @@ For a short four-note melody when the printer starts, enable **Touch sounds**
 and set **Settings → Startup melody** to [on](/images/screens/startup-melody-on.png).
 Choose [off](/images/screens/startup-melody-off.png) to keep just the touch
 feedback. The melody plays once, on the normal startup screen, if the
-first status report from the printer shows it idle and arrives within five
-seconds of the panel starting to check status. If that first report shows
-the printer busy, the melody stays silent, even when a later report shows
-it idle. It also stays silent during setup and when the touchscreen app
-restarts.
+first printer status the panel sees shows the printer idle, within five
+seconds of the panel starting to check status. If the panel sees the
+printer busy first, the melody stays silent, even when the printer is idle
+moments later. It also stays silent during setup and when the touchscreen
+app restarts.
 
 Both sound settings are off after a fresh installation or factory reset.
 They survive a restart. The settings backup for an in-place Deneb
