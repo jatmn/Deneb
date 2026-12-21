@@ -10,10 +10,11 @@ typedef enum {
     SD_PARTITION,
     SD_LOG_FS,
     SD_DATA_FS,
+    SD_FINISH_IO,
     SD_MOUNT_BOTH
 } format_step_t;
 
-/* The backend must pin the same media throughout, reject a changed disk
+/* The backend must pin the media through final device I/O, reject a changed disk
  * sequence, and refuse busy or foreign mounts before changing the layout. */
 typedef bool (*format_step_fn)(void *ctx, format_step_t step, uint64_t diskseq,
                                const deneb_sd_layout_t *layout);
@@ -117,7 +118,7 @@ static bool execute_locked(const format_card_t *first, format_step_fn run, void 
     else if (ok)
         ok = same_card(&card, &proposed) && card.info.partitions == proposed.info.partitions;
     const format_step_t steps[] = {SD_DETACH, SD_PARTITION, SD_LOG_FS, SD_DATA_FS,
-                                   SD_MOUNT_BOTH};
+                                   SD_FINISH_IO, SD_MOUNT_BOTH};
     for (size_t i = 0; ok && i < sizeof(steps) / sizeof(steps[0]); ++i) {
         ok = format_snapshot(&now) && same_card(&card, &now) &&
              (steps[i] > SD_PARTITION || now.info.partitions == card.info.partitions) &&
