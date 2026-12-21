@@ -28,7 +28,7 @@ set(ZMQ_STATIC_PATH "" CACHE PATH "Path to static libzmq.a")
 set(ZMQ_INCLUDE_DIR "" CACHE PATH "Path to directory containing zmq.h")
 
 # The owner has not named the release source or how its answer is trusted
-# (roadmap Open Owner Decisions). No image sets this.
+# for public builds. Installed developer builds can opt in with --release-check.
 option(DENEB_RELEASE_CHECK "Add the --check-release command" OFF)
 option(DENEB_IMAGE_STORAGE "Read the Deneb image print profile" OFF)
 set(PROFILE_SOURCES
@@ -110,14 +110,19 @@ if(NOT CMAKE_CROSSCOMPILING)
             $<TARGET_PROPERTY:deneb-dfsvc,LINK_LIBRARIES>)
     endforeach()
     add_test(NAME deneb-df-reconnect-tests COMMAND deneb-df-reconnect-tests)
+    # Exercise the actual message dispatcher after the loopback TLS upgrade.
+    get_target_property(df_sources deneb-dfsvc SOURCES)
+    list(REMOVE_ITEM df_sources src/main.c)
+    target_sources(deneb-df-tls-tests PRIVATE ${df_sources})
     target_compile_definitions(deneb-df-tls-tests PRIVATE DENEB_RELEASE_CHECK)
     add_test(NAME deneb-df-tls-tests COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_tls.sh"
         $<TARGET_FILE:deneb-df-tls-tests>)
     set_tests_properties(deneb-df-tls-tests PROPERTIES TIMEOUT 15)
     add_test(NAME deneb-df-ingestion-tests COMMAND deneb-df-ingestion-tests)
     set_tests_properties(deneb-df-ingestion-tests PROPERTIES TIMEOUT 10)
-    target_sources(deneb-df-response-tests PRIVATE ${PROFILE_SOURCES})
+    target_sources(deneb-df-response-tests PRIVATE ${PROFILE_SOURCES} ../common/print/print_job_file.c)
     target_compile_definitions(deneb-df-response-tests PRIVATE
+        DENEB_DF_TRANSFER_FILE="transfer"
         DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles")
     add_test(NAME deneb-df-response-tests COMMAND deneb-df-response-tests)
     set_tests_properties(deneb-df-response-tests PROPERTIES TIMEOUT 10)

@@ -266,8 +266,15 @@ void deneb_printer_identity_display_id(char *out, size_t out_sz)
     if (!out || out_sz == 0)
         return;
 
-    f = popen("uci -q get ultimaker.option.host_guid 2>/dev/null || "
-              "cat /sys/class/net/eth0/address 2>/dev/null || "
+    /* Match the published host UUID, including a Deneb-only configuration.
+     * Keep the address as a readable fallback without inventing a UUID. */
+    deneb_printer_identity_guid(line, sizeof(line));
+    if (strcmp(line, DENEB_PRINTER_DEFAULT_GUID)) {
+        snprintf(out, out_sz, "%s", line);
+        return;
+    }
+    line[0] = '\0';
+    f = popen("cat /sys/class/net/eth0/address 2>/dev/null || "
               "cat /sys/class/net/apcli0/address 2>/dev/null", "r");
     if (f) {
         (void)fgets(line, sizeof(line), f);

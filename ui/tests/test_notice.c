@@ -17,7 +17,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-extern const screen_ops_t screen_notice;
+extern const screen_ops_t screen_notice, screen_plate;
 
 static printer_state_t state;
 static char sent_cmd[64], sent_args[64];
@@ -323,6 +323,68 @@ static void test_update_screen(int dir)
     lv_obj_delete(page);
 }
 
+static unsigned pushed;
+void screen_mgr_push(const screen_ops_t *screen)
+{
+    assert(screen == &screen_plate);
+    pushed++;
+}
+
+static void test_plate(void)
+{
+    state = (printer_state_t){.connected = true, .plate_id = UINT64_MAX,
+                              .bed_temp_cur = 60, .nozzle_temp_cur = 37};
+    sends = pops = 0;
+    assert(!plate_screen_poll("install.updating"));
+    assert(plate_screen_poll("app.name") && pushed == 1);
+    lv_obj_t *page = screen_plate.create();
+    lv_obj_t *card = lv_obj_get_child(page, 0);
+    lv_obj_t *btn = lv_obj_get_child(card, -1);
+    lv_obj_t *msg = lv_obj_get_child(card, 1);
+    assert(screen_plate.show_back && lv_obj_has_state(btn, LV_STATE_DISABLED));
+    assert(!strcmp(lv_label_get_text(msg), locale_get("plate.cool")));
+    state.bed_temp_cur = 35;
+    state.nozzle_temp_missing = true;
+    screen_plate.refresh();
+    assert(lv_obj_has_state(btn, LV_STATE_DISABLED));
+    state.nozzle_temp_missing = false;
+    state.nozzle_temp_set = 100;
+    screen_plate.refresh();
+    assert(lv_obj_has_state(btn, LV_STATE_DISABLED));
+    state.nozzle_temp_set = 0;
+    screen_plate.refresh();
+    assert(!lv_obj_has_state(btn, LV_STATE_DISABLED));
+    assert(!strcmp(lv_label_get_text(msg), locale_get("plate.inspect")));
+    /* A new service, heater target or loss of status between refresh and tap. */
+    state.connected = false;
+    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
+    state.connected = true;
+    state.plate_id--;
+    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
+    assert(!sends && plate_screen_poll("plate.title") && pops == 1);
+    lv_obj_delete(page);
+
+    assert(plate_screen_poll("app.name") && pushed == 2);
+    /* Back defers the question. Entering Status offers it again. */
+    assert(!plate_screen_poll("app.name"));
+    assert(plate_screen_poll("menu.status") && pushed == 3);
+    page = screen_plate.create();
+    btn = dismiss_button(page);
+    send_rc = -1;
+    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
+    assert(sends == 1 && pops == 1);
+    assert(!strcmp(sent_cmd, "PLATE_CLEAR") && !strcmp(sent_args, "{\"id\":\"18446744073709551614\"}"));
+    send_rc = 0;
+    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
+    assert(sends == 2 && pops == 2);
+    lv_obj_delete(page);
+    assert(!plate_screen_poll("menu.print")); /* Trailing status frame. */
+    state.plate_id = 0;
+    assert(!plate_screen_poll("menu.status"));
+    state.plate_id = 9;
+    assert(plate_screen_poll("print_conflict.title"));
+}
+
 int main(void)
 {
     char tmp[] = "notice-XXXXXX";
@@ -338,6 +400,7 @@ int main(void)
     assert(lv_display_create(320, 240));
     test_interrupted_screen();
     test_update_screen(dir);
+    test_plate();
 
     assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0) && !unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0));
     assert(!close(dir));
