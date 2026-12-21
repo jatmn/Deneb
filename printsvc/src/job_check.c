@@ -3,6 +3,7 @@
 #include "job_check.h"
 #include "plate.h"
 #include "print_job_review.h"
+#include "record_file.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -21,6 +22,7 @@ static atomic_flag occupied = ATOMIC_FLAG_INIT;
 struct deneb_job_check {
     pthread_t worker;
     atomic_bool released, large;
+    const char *policy_dir;
     char path[256], review[65];
     deneb_gcode_stream_t stream;
     int source_fd;
@@ -115,7 +117,30 @@ static int seal_snapshot(struct deneb_job_check *check, const struct stat *origi
     return 0;
 }
 
-static deneb_error_t inspect(struct deneb_job_check *check)
+/* Read one atomically replaced setting on the worker, before inspecting the
+ * file. A change affects the next check, never a running job. A missing
+ * record keeps compatibility. Damage must not turn refusal into a warning. */
+static bool reject_job_warnings(const char *directory)
+{
+    if (!directory)
+        return false;
+    int dir = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dir < 0)
+        return true;
+    const char *name = "reject-job-warnings";
+    struct stat st;
+    bool reject = true;
+    if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW)) {
+        reject = errno != ENOENT;
+    } else if (S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_nlink == 1) {
+        char value[4];
+        int n = deneb_record_file_read(dir, name, value, sizeof(value));
+        reject = n != 2 || memcmp(value, "0\n", 2);
+    }
+    return close(dir) != 0 || reject;
+}
+
+static deneb_error_t inspect(struct deneb_job_check *check, bool reject_warnings)
 {
     deneb_gcode_stream_t *stream = &check->stream;
 #ifdef DENEB_IMAGE_STORAGE
@@ -188,6 +213,15 @@ static deneb_error_t inspect(struct deneb_job_check *check)
         deneb_gcode_report_refusal(&report, line, reason, sizeof(reason));
         return deneb_error_make(DENEB_ERROR_COMMAND, reason);
     }
+    /* Decide from the counters, even when the full advisory would not fit
+     * on the status wire. Existing command refusals take priority above. */
+    if (reject_warnings && report.warnings) {
+        snprintf(reason, sizeof(reason), "job policy refused %s on line %lu",
+                 report.first_code[0] ? report.first_code : "command", report.first_line);
+        deneb_error_t refusal = deneb_error_make(DENEB_ERROR_COMMAND, reason);
+        refusal.policy_refused = 1;
+        return refusal;
+    }
     deneb_gcode_report_warning(&report, check->result.warning, sizeof(check->result.warning));
     if (!atomic_load(&check->released) && deneb_print_job_file_has_extension(check->path, ".ufp")) {
         stage_thumbnail(check);
@@ -208,7 +242,7 @@ static void *run_check(void *arg)
     struct deneb_job_check *check = arg;
     pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
     pthread_cleanup_push(dispose, check);
-    check->error = inspect(check);
+    check->error = inspect(check, reject_job_warnings(check->policy_dir));
     pthread_cleanup_pop(0);
     /* Last owner disposes. The exchange publishes all fields to poll, or
      * observes cancellation and cleans up after the blocked read returns. */
@@ -283,6 +317,7 @@ int deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd
 #endif
     atomic_init(&check->released, false);
     atomic_init(&check->large, false);
+    check->policy_dir = svc->job_policy_dir;
     snprintf(check->path, sizeof(check->path), "%s", cmd->file);
     snprintf(check->review, sizeof(check->review), "%s", cmd->review);
     if (pthread_create(&check->worker, NULL, run_check, check)) {

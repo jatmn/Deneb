@@ -33,6 +33,7 @@ typedef struct {
     int has_native_active;
     int has_native_stop_allowed;
     int manual_action_allowed;
+    int print_start_allowed;
     int plate_waiting;
     int topcap_present;
     float topcap_temp_cur;

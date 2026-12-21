@@ -28,6 +28,23 @@ int deneb_status_state_manual_busy(const deneb_backend_status_state_t *state)
            deneb_print_req_is_manual_stopping(state->current_req);
 }
 
+int deneb_status_state_print_start_allowed(const deneb_backend_status_state_t *state)
+{
+    if (!state || state->plate_id || deneb_status_state_manual_busy(state))
+        return 0;
+
+    /* Keep the diagnostic visible. Only a preflight policy refusal permits
+     * another file through Start, never a manual action or an active job. */
+    bool retry = state->policy_refused && !strcmp(state->error_key, "command_fault") &&
+                 !strcmp(state->error_category, "command") &&
+                 state->has_native_active && !state->native_active &&
+                 state->has_native_stop_allowed && !state->native_stop_allowed &&
+                 state->manual_state != DENEB_MANUAL_ERROR &&
+                 !state->bed_temp_set && !state->nozzle_temp_set;
+    return deneb_print_start_allowed(state->connected, state->has_error && !retry,
+                                     state->is_paused, state->is_printing);
+}
+
 void deneb_status_transition_init(deneb_status_transition_t *transition)
 {
     if (!transition)
@@ -245,6 +262,7 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
                                  &state->time_total, &state->time_left,
                                  &state->progress);
     state->has_error = payload.has_error != 0;
+    state->policy_refused = payload.policy_refused != 0;
 
     curr_ctx = deneb_status_state_filename_context(state);
     if (stop_guard &&

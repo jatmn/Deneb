@@ -199,6 +199,16 @@ This is a narrower check than the offline tool. It allows the
 existing `G280` prime marker. Deneb's [generated sequences omit
 `G10`](evidence/GENERATED_G10_2026-12-11.md).
 
+The installed service reads the job warning preference once when it
+starts checking a file. The default is to warn. With rejection enabled,
+the first advisory opcode and physical line appear in a refusal before
+the printer homes or heats. Existing refusals always apply. The setting
+cannot change a running job or validate coordinates, speeds or materials.
+The setting is a two-byte record at `/etc/deneb/reject-job-warnings`.
+An absent record or `0` followed by a newline means warn. A `1` followed
+by a newline means reject. If the record cannot be read or is damaged,
+the service rejects jobs that would have raised a warning.
+
 A successful request can reserve a job while the service is still checking
 the file. Stop cancels the check. A line rejected during admission leaves
 the job unstarted and reports its physical line number. When the opcode
@@ -219,14 +229,14 @@ commands, `G21`, `M117`, `T0` and Cura's `G280` prime marker stay quiet.
 Any other accepted command, or a line with no opcode, is counted. The first one is
 named with its line and a fixed reason, for example
 `G28 on line 3: homing belongs to Deneb; 3 lines outside the reviewed
-command set`. The service writes that line to the system log as
-`deneb-printsvc: job file warning: ...` and accepts the job. It does not
-refuse these commands. Active-job status includes the same warning as
+command set`. In the default mode the service writes that line to the
+system log as `deneb-printsvc: job file warning: ...` and accepts the job.
+Active-job status includes the same warning as
 `jobWarning` when the full report fits alongside the existing telemetry.
-The installed touchscreen shows it from Status after acceptance. A
-pre-start warning and any further command refusals remain an
-[open owner decision](PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions).
-Until it is made, run the offline checker before uploading.
+The installed touchscreen shows it from Status after acceptance.
+See the [roadmap](PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions)
+for the open decisions on commands outside the reviewed set. Run the
+offline checker before uploading.
 
 When you review a G-code file, the touchscreen creates a token from the
 file identity and the first 128 KiB plus one lookahead byte. During

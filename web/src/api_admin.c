@@ -349,14 +349,18 @@ static time_t monotonic_seconds(void)
     return clock_gettime(CLOCK_MONOTONIC, &now) ? 0 : now.tv_sec;
 }
 
-/* No print, pause, error, pending Stop or manual work, and the printer
- * link is up. Uploads and job admission are excluded by the lock. The
- * printer state belongs to the event loop, so only it calls this. */
-static bool maintenance_idle(void)
+/* The event loop owns printer state. The caller holds the admission lock. */
+static bool print_idle(void)
 {
     const printer_state_t *s = backend_zmq_get_state();
     return s && backend_zmq_print_start_allowed() && !backend_zmq_has_active_job() &&
            !s->native_active && !deneb_status_state_has_abort_context(s, 0);
+}
+
+/* A refused file permits a corrected print, never a maintenance action. */
+static bool maintenance_idle(void)
+{
+    return print_idle() && !backend_zmq_get_state()->has_error;
 }
 
 #ifdef DENEB_WEB_RESTART
@@ -494,7 +498,7 @@ void api_admin_usb(const http_request_t *req, http_response_t *resp)
 static int conflict_start_allowed(void *ctx)
 {
     (void)ctx;
-    return maintenance_idle();
+    return print_idle();
 }
 
 static int conflict_start(void *ctx, const deneb_print_job_start_plan_t *plan)
@@ -523,7 +527,7 @@ void api_admin_conflict(const http_request_t *req, http_response_t *resp)
     char json[8192], id[65];
     deneb_pending_job_file_t shown;
     deneb_pending_job_file_read_default_array_or_empty(json, sizeof(json));
-    if (!maintenance_idle() || deneb_pending_job_file_review(json, &shown, id) ||
+    if (!print_idle() || deneb_pending_job_file_review(json, &shown, id) ||
         memcmp(req->body, id, 64)) {
         reject(resp, 409);
         return;
@@ -1098,7 +1102,7 @@ void api_admin_wifi_put(const http_request_t *req, http_response_t *resp)
         reject(resp, 400);
         return;
     }
-    if (backend_zmq_has_active_job()) {
+    if (backend_zmq_get_state()->has_error || backend_zmq_has_active_job()) {
         reject(resp, 409);
         return;
     }

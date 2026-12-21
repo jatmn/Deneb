@@ -98,7 +98,7 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
     n = snprintf(out, out_sz,
                  "{\"file\":\"%s\",\"name\":\"%s\",\"headTset\":%.1f,"
                  "\"headTcur\":%.1f,\"bedTset\":%.1f,\"bedTcur\":%.1f,"
-                 "%s%s%s\"topcapIsPresent\":%s,\"topcapTemperature\":%.1f,"
+                 "%s%s%s%s\"topcapIsPresent\":%s,\"topcapTemperature\":%.1f,"
                  "\"X\":%.3f,\"Y\":%.3f,\"Z\":%.3f,\"E\":%.3f,"
                  "\"homeDistanceX\":%.3f,\"homeDistanceY\":%.3f,"
                  "\"homeDistanceZ\":%.3f,\"homeDistanceValid\":%s,"
@@ -128,6 +128,10 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
                  /* Omit the flag until recovery can distinguish clear from unreadable. */
                  status->print_interrupted ? "\"printInterrupted\":true," :
                  status->print_interrupted_known ? "\"printInterrupted\":false," : "",
+                 status->error.policy_refused && status->error.code == DENEB_ERROR_COMMAND &&
+                 !status->fault && !status->head_t_set && !status->bed_t_set &&
+                 (status->state == DENEB_PRINT_STATE_IDLE || status->state == DENEB_PRINT_STATE_COMPLETE)
+                     ? "\"policyRefused\":true," : "",
                  status->topcap_present ? "true" : "false",
                  status->topcap_t_cur,
                  status->x, status->y, status->z, status->e,

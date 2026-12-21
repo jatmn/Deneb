@@ -607,6 +607,20 @@ async function run() {
     context.Deneb.api.post = pageFiles;
 
     context.document.querySelectorAll = selector => selector === '[data-reprint]' ? [list.row.print] : [];
+    const idle = context.Deneb.ui.lastStatus;
+    const refused = {...idle, status: 'error', has_error: true, print_start_allowed: true};
+    for (const [status, allowed] of [
+        [refused, true], [{...refused, print_start_allowed: false}, false],
+        [{...refused, print_start_allowed: undefined}, false],
+        [{...refused, plate_waiting: true}, false], [{...refused, native_active: true}, false],
+        [{...refused, connected: false}, false], [{...idle, print_start_allowed: false}, false]
+    ]) {
+        context.Deneb.ui.lastStatus = status;
+        client.updatePrintButtons();
+        assert.equal(field('upload-start').disabled, !allowed);
+        assert.equal(list.row.print.disabled, !allowed);
+    }
+    context.Deneb.ui.lastStatus = idle;
     context.Deneb.ui.lastStatus.plate_waiting = true;
     client.updatePrintButtons();
     assert.equal(list.row.print.disabled, true);
