@@ -706,6 +706,9 @@ static void check_admission(void)
         /* Admission refuses "G 1" too: a blank after the letter is the fault. */
         {"G 11", "unsupported or malformed G-code on line 3"},
         {"M302 S0", "unsupported G-code M302 on line 3"},
+        {"M92 X40", "unsupported G-code M92 on line 3"},
+        {"N7m0092Z800*9", "unsupported G-code M92 on line 3"},
+        {"M920e-1 X40", "unsupported or malformed G-code on line 3"},
         {"N7m00290Z0.1*9", "unsupported G-code M290 on line 3"},
         {"M401", "unsupported G-code M401 on line 3"},
         {"m0405S1", "unsupported G-code M405 on line 3"},
