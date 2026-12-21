@@ -206,7 +206,11 @@ async function checkPreferences(page, strings, settings) {
         gate.released = new Promise(resolve => { gate.release = resolve; });
         hold = gate;
         write = saved;
+        // Bound the wait: a save without a read-back must fail, not hang.
+        const readBack = page.waitForRequest(request => reads(request.url()), { timeout: 5000 })
+            .catch(() => { throw new Error(id + ' sent no read-back after the write'); });
         await toggle.click();
+        await readBack;
         await gate.arrived;
         assert.equal(await result(id).textContent(), strings['web.files.busy'], 'Saved before the read-back');
         gate.release();
