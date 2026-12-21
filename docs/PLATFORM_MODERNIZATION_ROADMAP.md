@@ -198,16 +198,17 @@ Also pending, left open by the
 [microSD reformat record](evidence/SD_CARD_REFORMAT_2026-12-14.md):
 
 - **Formatter for the microSD reformat option** (2026-12-14). The option
-  on both screens and its owner in `sd_card.c` exist, but writing a card
-  needs a tool that creates filesystems, and the image carries none that
-  Deneb uses. Choose one: an OpenWrt package (`e2fsprogs` or BusyBox
-  `mkfs` applets), with its flash cost measured, or Deneb's own C code.
-  With it, choose which process formats. The touchscreen owns the card's
-  mounts today, while the Web route calls the same owner from `deneb-api`.
-  Either the Web route asks the touchscreen to format, or `deneb-api`
-  gains permission to unmount and mount the card. Until both are
-  decided, no build defines a backend, and both screens say formatting is
-  not available
+  on both screens and its owner in `sd_card.c` exist. An
+  [experimental formatter](../image/README.md#reformatting-the-microsd-card)
+  uses OpenWrt's `mke2fs` and runs in the worker that received the
+  request, the touchscreen or `deneb-api`. It ran on a
+  virtual card only, and the image recipes leave it off. The owner has
+  not chosen it. Choose the tool: `mke2fs`, with its flash cost measured,
+  BusyBox `mkfs` applets, or Deneb's own C code. With it, choose which
+  process formats: the Web route asks the touchscreen to format, or
+  `deneb-api` may unmount and mount the card itself, as the experimental
+  formatter does. Until both are decided, standard builds define no
+  backend, and both screens say formatting is not available
   ([record](evidence/SD_CARD_REFORMAT_2026-12-14.md#open-owner-decision)).
 
 Also pending, from Phase 6 Part A item 2
