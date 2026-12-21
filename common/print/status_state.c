@@ -214,6 +214,7 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
     state->progress = payload.progress;
     copy_text(state->source, sizeof(state->source), payload.source);
     copy_text(state->uuid, sizeof(state->uuid), payload.uuid);
+    state->job_run = payload.job_run;
     copy_text(state->plate_job_uuid, sizeof(state->plate_job_uuid),
               payload.plate_job_uuid);
     copy_text(state->cloud_job_id, sizeof(state->cloud_job_id),

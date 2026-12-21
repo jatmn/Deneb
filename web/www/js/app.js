@@ -649,7 +649,8 @@ Deneb.readJobs = function(snapshot) {
 Deneb.cmd = function(action) {
     if (!Deneb.ui.printActionAllowed(action)) return;
     var status = Deneb.ui.lastStatus;
-    var command = Deneb.printCommand = {action: action, pending: true, state: status.status, filename: status.filename};
+    var command = Deneb.printCommand = {action: action, pending: true, state: status.status,
+        filename: status.filename, run: status.job_run};
     var request = new window.AbortController();
     var timer = setTimeout(function() { request.abort(); }, 10000);
     Deneb.ui.updateMotionState();

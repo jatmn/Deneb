@@ -69,6 +69,10 @@ Frame format: "10001<{json_payload}"
   even if the frame arrives later. Older or full frames may omit it.
 - X, Y, Z, E: position (float)
 - uuid: print job UUID (string)
+- The optional string `jobRun` names one print run from its start until it
+  completes or is cancelled, even for a reprint of the same file or UUID.
+  Its value is a nonzero unsigned 64-bit integer in decimal. The API passes
+  it on as `job_run` in live status. Clients use it only for equality.
 - source: print source (string)
 - Ttot: total time estimate (int, seconds)
 - Tleft: time remaining (int, seconds)

@@ -946,6 +946,8 @@ static void test_pause_resume_policy(void)
 static void test_job_lifecycle_policy(void)
 {
     deneb_status_t status;
+    deneb_backend_status_state_t state;
+    char payload[1536], retained[128] = "", expected[48];
 
     deneb_status_init(&status);
     deneb_job_lifecycle_start(&status, "/tmp/cube.gcode", "", "uuid-1",
@@ -958,6 +960,17 @@ static void test_job_lifecycle_policy(void)
     assert(strcmp(status.cloud_job_id, "cloud-job-1") == 0);
     assert(status.bed_t_set == 60.0f);
     assert(status.head_t_set == 205.0f);
+    /* Each run carries its own ID, so a client can tell a reprint of the
+     * same file from the run it saw before a connection gap. */
+    uint64_t run = status.job_run;
+    assert(run);
+    snprintf(expected, sizeof(expected), "\"jobRun\":\"%" PRIu64 "\"", run);
+    assert(deneb_status_serialize_payload(&status, payload, sizeof(payload)) > 0);
+    assert(strstr(payload, expected));
+    deneb_status_state_init(&state);
+    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                           sizeof(retained), NULL, 42));
+    assert(state.job_run == run);
 
     deneb_job_lifecycle_streaming(&status);
     assert(status.state == DENEB_PRINT_STATE_PRINTING);
@@ -972,9 +985,16 @@ static void test_job_lifecycle_policy(void)
     assert(status.cloud_job_id[0] == '\0');
     assert(status.bed_t_set == 0.0f);
     assert(status.head_t_set == 0.0f);
+    assert(!status.job_run);
+    assert(deneb_status_serialize_payload(&status, payload, sizeof(payload)) > 0);
+    assert(!strstr(payload, "jobRun"));
+    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
+                                           sizeof(retained), NULL, 43));
+    assert(!state.job_run);
 
     deneb_job_lifecycle_start(&status, "/tmp/cube.gcode", "WEB_API", "",
                               "", 0.0f, 0.0f);
+    assert(status.job_run && status.job_run != run);
     status.time_total = 120;
     status.time_left = 90;
     deneb_job_lifecycle_abort(&status);

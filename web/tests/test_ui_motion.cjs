@@ -647,10 +647,11 @@ async function checkRecovery(app) {
     }
     ui.updateStatus(running);
     assert.equal(feedback.textContent, '');
-    /* An unconfirmed Resume belongs to its paused print. Live status seen on
-     * another page ends it; offline snapshots do not. */
+    /* An unconfirmed Resume belongs to its paused print run. Live status seen
+     * on another page ends it; offline snapshots do not. */
+    const run = {...paused, job_run: '7'};
     const away = async (...frames) => {
-        ui.updateStatus(paused);
+        ui.updateStatus(run);
         await app.cmd('resume');
         ui.currentPage = 'settings';
         for (const frame of frames) app.liveStatus(frame);
@@ -658,10 +659,10 @@ async function checkRecovery(app) {
         ui.updateStatus(ui.lastStatus);
         return feedback.textContent;
     };
-    const next = {...paused, filename: 'next.gcode'};
-    assert.equal(await away(stale, paused), app.i18n.t('web.control.resume_unknown'));
-    assert.equal(await away(idle, next), '');
-    assert.equal(await away(stale, next), '', 'a different file is a different print');
+    assert.equal(await away(stale, run), app.i18n.t('web.control.resume_unknown'), 'reconnect to the same run');
+    assert.equal(await away(idle, run), '', 'a live change seen on another page ends it');
+    assert.equal(await away(stale, {...run, filename: 'next.gcode'}), '', 'a different file is a different print');
+    assert.equal(await away(stale, {...run, job_run: '8'}), '', 'a reprint of the same file is a different run');
     ui.updateStatus(running);
     let expire;
     context.setTimeout = (fn, ms) => { assert.equal(ms, 10000); expire = fn; return 42; };
