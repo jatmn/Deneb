@@ -289,9 +289,32 @@ static int manual_admit(deneb_print_service_t *svc, char *reply, size_t reply_sz
     return 0;
 }
 
+/* Connect's travel commands are G words. Inspect the whole outgoing packet,
+ * including compact or numbered commands. Permit only the stationary G words
+ * used by the installed macros and the guarded filament workflow. */
+static bool plate_allows_manual_line(const deneb_print_service_t *svc, const char *line)
+{
+    if ((!svc->status.plate_id && !svc->plate_restore_failed) || !strpbrk(line, "Gg"))
+        return true;
+    if (!strcmp(line, DENEB_GCODE_ABSOLUTE_MODE) ||
+        !strcmp(line, DENEB_GCODE_RELATIVE_MODE) ||
+        !strcmp(line, DENEB_GCODE_RESET_EXTRUDER))
+        return true;
+    return !strncmp(line, "G1 E", 4) && !strpbrk(line + 4, "GgXxYyZz");
+}
+
 static int manual_accept(deneb_print_service_t *svc, uint64_t request,
                          char *reply, size_t reply_sz)
 {
+    /* Check the entire expanded batch before publishing an operation or
+     * applying any heater targets. Job cleanup uses its own motion policy. */
+    for (size_t i = 0; i < svc->gcode_queue_count; ++i) {
+        if (!plate_allows_manual_line(svc, svc->gcode_queue[i])) {
+            clear_queue(svc);
+            deneb_command_reply_error(reply, reply_sz, "build plate not confirmed clear");
+            return -1;
+        }
+    }
     if (svc->gcode_queue_count >= DENEB_PRINTSVC_GCODE_QUEUE_COMMANDS) {
         clear_queue(svc);
         deneb_command_reply_error(reply, reply_sz, "gcode queue full");
@@ -412,7 +435,8 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
     }
 
     /* Allow live print adjustments while keeping the manual queue exclusive. */
-    if (cmd->gcode_count == 1 && !svc->status.fault &&
+    if (cmd->gcode_count == 1 && plate_allows_manual_line(svc, cmd->gcode[0]) &&
+        !svc->status.fault &&
         svc->status.state != DENEB_PRINT_STATE_ERROR &&
         !svc->gcode_queue_active &&
         !svc->abort_cleanup_pending && !svc->finish_cleanup_pending &&

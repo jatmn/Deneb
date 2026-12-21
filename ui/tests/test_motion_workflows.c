@@ -508,6 +508,15 @@ static void test_jog_rejection_feedback(void)
     assert(strcmp(shown_status, "jog.busy") == 0);
 
     observed.manual_state = DENEB_MANUAL_COMPLETE;
+    observed.plate_id = 42;
+    home_xy_btn_cb(NULL);
+    assert(!strcmp(shown_status, "level.plate"));
+    sent_gcode[0] = '\0';
+    home_z_btn_cb(NULL);
+    assert(!sent_gcode[0] && !strcmp(shown_status, "level.plate"));
+    bed_up_btn_cb(NULL);
+    assert(!strcmp(shown_status, "level.plate"));
+    observed.plate_id = 0;
     macro_rc = -1;
     home_xy_btn_cb(NULL);
     assert(strcmp(shown_status, "jog.unconfirmed") == 0);
