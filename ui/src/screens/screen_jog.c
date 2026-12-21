@@ -317,6 +317,20 @@ static void jog_destroy(void)
     jog_status_label = NULL;
 }
 
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+static lv_obj_t *blocked_example(void)
+{
+    lv_obj_t *page = jog_create();
+    motion_allowed();
+    return page;
+}
+
+const screen_ops_t screen_jog_blocked_example = {
+    .name = "menu.jog", .create = blocked_example, .destroy = jog_destroy,
+    .show_back = true, .refresh = update_position, .refresh_period_ms = 250
+};
+#endif
+
 const screen_ops_t screen_jog = {
     .name = "menu.jog",
     .create = jog_create,

@@ -1001,9 +1001,10 @@ static const screen_ops_t screen_review = {
 #define EXAMPLE_RGB565(r, g, b) \
     (uint16_t)(((r) & 0xf8) << 8 | ((g) & 0xfc) << 3 | (b) >> 3)
 
-static lv_obj_t *review_example_create(void)
+static lv_obj_t *review_example(bool archive)
 {
-    snprintf(selected_name, sizeof(selected_name), "Bracket.gcode");
+    snprintf(selected_name, sizeof(selected_name), "%s",
+             archive ? "Lenses/Macro Lens Cap.ufp" : "Bracket.gcode");
     review = (print_preview_t){ .nozzle = "0.4", .mismatch = true,
                                 .material_mismatch = true, .nozzle_mismatch = true };
     snprintf(review.loaded, sizeof(review.loaded), "%s", deneb_print_profile_material_choice(0)->guid);
@@ -1026,13 +1027,23 @@ static lv_obj_t *review_example_create(void)
         }
     }
     picture.data = pixels;
-    return render_review(true, false);
+    return render_review(true, archive);
 }
+
+static lv_obj_t *review_example_create(void) { return review_example(false); }
 
 const screen_ops_t screen_print_review_example = {
     .name = "print.review", .create = review_example_create, .destroy = close_review,
     .show_back = true
 };
+#if defined(PRINT_SAVED_JOBS) && defined(PRINT_USB_MOUNT)
+static lv_obj_t *import_example_create(void) { return review_example(true); }
+
+const screen_ops_t screen_print_import_example = {
+    .name = "print.review", .create = import_example_create, .destroy = close_review,
+    .show_back = true
+};
+#endif
 #endif
 
 static void review_cb(lv_event_t *e)
@@ -1504,11 +1515,8 @@ static void refresh_btn_cb(lv_event_t *e)
         populate_file_list();
 }
 
-static lv_obj_t *print_create(void)
+static void print_layout(void)
 {
-#ifdef PRINT_USB_MOUNT
-    atomic_store(&print_closed, false);
-#endif
     print_screen = ui_create_screen(6, 4, false);
     lv_obj_set_flex_flow(print_screen, LV_FLEX_FLOW_COLUMN);
 
@@ -1593,7 +1601,14 @@ static lv_obj_t *print_create(void)
     lv_obj_set_style_text_color(status_msg, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_color(status_msg, lv_color_hex(UI_COLOR_WARN), LV_STATE_USER_1);
     lv_obj_set_style_text_font(status_msg, &deneb_font_12, 0);
+}
 
+static lv_obj_t *print_create(void)
+{
+#ifdef PRINT_USB_MOUNT
+    atomic_store(&print_closed, false);
+#endif
+    print_layout();
 #ifdef DENEB_RAM_PREVIEW
     /* The screen manager refreshes immediately after creation. Let that
      * refresh perform the first lookup instead of polling twice in a row. */
@@ -1659,3 +1674,54 @@ const screen_ops_t screen_print = {
     .refresh_period_ms = 500,
 #endif
 };
+
+#if defined(BACKEND_COMM_STUB) && defined(PRINT_SAVED_JOBS)
+/* Draw the installed browser without starting a card or USB scan. */
+static lv_obj_t *browser_example(print_file_entry_t *entry)
+{
+    print_layout();
+    file_entries = entry;
+    file_count = 1;
+    draw_file_list(NULL);
+    update_controls(backend_get_state(), false);
+    return print_screen;
+}
+
+static lv_obj_t *usb_example(void)
+{
+    static print_file_entry_t directory = {
+        .name = "Lenses", .path = USB_PRINT_PREFIX "Lenses", .directory = true
+    };
+    return browser_example(&directory);
+}
+
+static lv_obj_t *folder_example(void)
+{
+    static print_file_entry_t file = {
+        .name = "Macro Lens Cap.ufp", .path = USB_PRINT_PREFIX "Lenses/Macro Lens Cap.ufp"
+    };
+    strcpy(folder, "Lenses/");
+    browser_example(&file);
+    lv_obj_send_event(file_buttons[0], LV_EVENT_CLICKED, NULL);
+    return print_screen;
+}
+
+static lv_obj_t *saved_example(void)
+{
+    static print_file_entry_t file = {
+        .name = "Macro Lens Cap.gcode", .path = DENEB_SAVED_JOB_PREFIX "Macro Lens Cap.gcode"
+    };
+    saved_jobs = true;
+    return browser_example(&file);
+}
+
+const screen_ops_t screen_print_usb_example = {
+    .name = "menu.print", .create = usb_example, .destroy = print_destroy, .show_back = true
+};
+const screen_ops_t screen_print_folder_example = {
+    .name = "menu.print", .create = folder_example, .destroy = print_destroy, .show_back = true
+};
+const screen_ops_t screen_saved_jobs_example = {
+    .name = "menu.print", .create = saved_example, .destroy = print_destroy, .show_back = true
+};
+#endif

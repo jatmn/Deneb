@@ -104,6 +104,15 @@ static void refuse(const char *reason)
     lv_label_set_text(dialog.status, locale_get(reason));
 }
 
+static void display_plan(const deneb_sd_layout_t *layout)
+{
+    lv_label_set_text_fmt(dialog.plan, "%s    %u MiB  /  %u MiB", locale_get("admin.preview"),
+                          (unsigned)(layout->data_sectors / 2048),
+                          (unsigned)(layout->log_sectors / 2048));
+    lv_label_set_text(dialog.status, locale_get("format.after"));
+    lv_obj_remove_state(dialog.confirm, LV_STATE_DISABLED);
+}
+
 static void show_offer(uint64_t token, const deneb_sd_layout_t *layout)
 {
     if (!token || !format_allowed() ||
@@ -113,11 +122,7 @@ static void show_offer(uint64_t token, const deneb_sd_layout_t *layout)
     }
     dialog.token = token;
     dialog.opened = lv_tick_get();
-    lv_label_set_text_fmt(dialog.plan, "%s    %u MiB  /  %u MiB", locale_get("admin.preview"),
-                          (unsigned)(layout->data_sectors / 2048),
-                          (unsigned)(layout->log_sectors / 2048));
-    lv_label_set_text(dialog.status, locale_get("format.after"));
-    lv_obj_remove_state(dialog.confirm, LV_STATE_DISABLED);
+    display_plan(layout);
 }
 
 static void show_result(deneb_sd_state_t state)
@@ -195,7 +200,7 @@ static void confirm_format(lv_event_t *event)
     lv_label_set_text(dialog.status, locale_get("format.running"));
 }
 
-static lv_obj_t *format_create(void)
+static lv_obj_t *format_layout(void)
 {
     lv_obj_t *root = ui_create_screen(10, 0, false);
     dialog.warning = lv_label_create(root);
@@ -225,6 +230,12 @@ static lv_obj_t *format_create(void)
     dialog.token = 0;
     dialog.formatting = false;
     lv_obj_add_state(dialog.confirm, LV_STATE_DISABLED);
+    return root;
+}
+
+static lv_obj_t *format_create(void)
+{
+    lv_obj_t *root = format_layout();
     /* A cancelled visit may still own the worker. Drain its offer without
      * enabling this dialog. A running format still owns the screen. */
     dialog.awaiting_offer = false;
@@ -265,6 +276,25 @@ const screen_ops_t screen_sd_format = {
     .name = "admin.format", .create = admin_create,
     .destroy = close_prompt, .refresh = refresh, .refresh_period_ms = 250,
 };
+
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_BOOT)
+/* Display a sample 8 GiB split without requesting a format token. */
+static lv_obj_t *format_example(void)
+{
+    lv_obj_t *root = format_layout();
+    deneb_sd_info_t card = {.sectors = 8192 * 2048};
+    deneb_sd_layout_t layout;
+    if (deneb_sd_preview(DENEB_SD_EMPTY, &card, &layout))
+        display_plan(&layout);
+    else
+        refuse("format.unavailable");
+    return root;
+}
+
+const screen_ops_t screen_format_card_example = {
+    .name = "admin.format", .create = format_example, .destroy = close_prompt
+};
+#endif
 
 void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)
 {

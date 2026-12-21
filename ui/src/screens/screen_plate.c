@@ -35,9 +35,8 @@ static bool ready(const printer_state_t *s)
            !s->is_printing && !s->is_paused && !s->native_active;
 }
 
-static void refresh(void)
+static void show_readings(const printer_state_t *s)
 {
-    const printer_state_t *s = backend_get_state();
     bool known = readings(s);
     char values[128] = "";
     if (known)
@@ -54,6 +53,11 @@ static void refresh(void)
         lv_obj_remove_state(button, LV_STATE_DISABLED);
     else
         lv_obj_add_state(button, LV_STATE_DISABLED);
+}
+
+static void refresh(void)
+{
+    show_readings(backend_get_state());
 }
 
 static void acknowledge(lv_event_t *event)
@@ -106,6 +110,29 @@ const screen_ops_t screen_plate = {
     .name = "plate.title", .create = create, .show_back = true,
     .refresh = refresh, .refresh_period_ms = 500
 };
+
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+static lv_obj_t *plate_example(float nozzle, float bed)
+{
+    lv_obj_t *page = create();
+    uint64_t previous = shown;
+    shown = 1;
+    show_readings(&(printer_state_t){.connected = true, .plate_id = shown,
+                                    .nozzle_temp_cur = nozzle, .bed_temp_cur = bed});
+    shown = previous;
+    return page;
+}
+
+static lv_obj_t *cooling_example(void) { return plate_example(87, 48); }
+static lv_obj_t *removal_example(void) { return plate_example(32, 27); }
+
+const screen_ops_t screen_plate_cooling_example = {
+    .name = "plate.title", .create = cooling_example, .show_back = true
+};
+const screen_ops_t screen_plate_example = {
+    .name = "plate.title", .create = removal_example, .show_back = true
+};
+#endif
 
 /* Back defers the question on this page. Opening Status or Print brings
  * it back. Never cover setup, an active wizard, a fault or another notice. */

@@ -74,6 +74,16 @@ int print_conflict_has_pending(void);
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
 extern const screen_ops_t screen_lan_example;
 extern const screen_ops_t screen_scan_example, screen_admin_example;
+extern const screen_ops_t screen_print_usb_example;
+extern const screen_ops_t screen_saved_jobs_example;
+extern const screen_ops_t screen_print_folder_example;
+extern const screen_ops_t screen_print_import_example;
+extern const screen_ops_t screen_jog_blocked_example;
+extern const screen_ops_t screen_plate_example;
+extern const screen_ops_t screen_plate_cooling_example;
+extern const screen_ops_t screen_setup_card_example;
+extern const screen_ops_t screen_replace_card_example;
+extern const screen_ops_t screen_format_card_example;
 void status_show_lan_badge_example(void);
 void diagnostics_show_lan_button(void);
 #endif
@@ -358,6 +368,8 @@ static int render_screenshot_entry(const char *dir,
         strcpy(job.current_req, paused ? DENEB_PRINT_REQ_PAUSED : DENEB_PRINT_REQ_PRINTING);
         backend_example_state(&job);
     }
+    if (!strcmp(screen->slug, "jog-plate") || !strcmp(screen->slug, "level-plate"))
+        backend_example_state(&(printer_state_t){.connected = true, .plate_id = 1});
     screen_mgr_push(screen->ops);
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
     if (!strcmp(screen->slug, "status"))
@@ -398,7 +410,21 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"paused", &screen_status, NULL, NULL, NULL},
         {"job-warning", &screen_job_warning_example, NULL, NULL, NULL},
 #endif
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+        {"print-from-usb", &screen_print_usb_example, NULL, NULL, NULL},
+        {"saved-jobs", &screen_saved_jobs_example, NULL, NULL, NULL},
+        {"print-folder", &screen_print_folder_example, NULL, NULL, NULL},
+        {"print-import", &screen_print_import_example, NULL, NULL, NULL},
+        {"jog-plate", &screen_jog_blocked_example, NULL, NULL, NULL},
+        {"level-plate", &screen_level, NULL, NULL, NULL},
+        {"plate-removal", &screen_plate_example, NULL, NULL, NULL},
+        {"plate-cooling", &screen_plate_cooling_example, NULL, NULL, NULL},
+        {"setup-card", &screen_setup_card_example, NULL, NULL, NULL},
+        {"replace-card", &screen_replace_card_example, NULL, NULL, NULL},
+        {"format-card", &screen_format_card_example, NULL, NULL, NULL},
+#else
         {"print-from-usb", &screen_print, NULL, NULL, NULL},
+#endif
         {"print-review", &screen_print_review_example, NULL, NULL, NULL},
         {"print-conflict", &screen_print_conflict_example, NULL, NULL, NULL},
         {"print-interrupted", &screen_notice_interrupted_example, NULL, NULL, NULL},
