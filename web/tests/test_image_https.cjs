@@ -435,6 +435,8 @@ touch changed
     assert.equal((await changeLight(level, '52')).status, 403);
     const wifi = (body, headers = {}, secure = true) =>
         request(secure, admin + '/wifi', 'PUT', body, { ...web, ...headers, 'Content-Type': 'text/plain' });
+    const setupProfile = admin + '/profile';
+    assert.equal((await request(true, setupProfile)).status, 403);
     const fixture = "psk2\nTest ' station\nSynthetic key";
     assert.equal((await wifi(fixture)).status, 403);
     assert.equal((await request(true, diagnostics)).status, 403);
@@ -572,6 +574,33 @@ touch changed
     for (const method of ['PUT', 'POST', 'DELETE'])
         assert.equal((await request(true, activity, method, '', web)).status, 405);
     assert.equal((await request(false, diagnostics)).status, 403);
+    assert.equal((await request(false, setupProfile)).status, 403);
+    assert.equal((await request(true, setupProfile + '?file=other')).status, 400);
+    const readProfile = async (expected) => {
+        const reply = await request(true, setupProfile);
+        assert.equal(reply.status, expected ? 200 : 503, reply.data);
+        assert.match(reply.headers['cache-control'], /no-store/);
+        if (expected) assert.deepEqual(JSON.parse(reply.data), expected);
+        else assert.equal(JSON.parse(reply.data).outcome, 'rejected');
+    };
+    await readProfile({nozzle_mm: '0.4', brand: 'Generic', material: 'PLA', color: 'Generic'});
+    const chosen = 'aa55aa55-12ab-43cd-9999-123412340000';
+    const entry = path.join(catalog, chosen + '.json');
+    fs.writeFileSync(path.join(root, 'profile-saved'), '');
+    await readProfile(null);
+    fs.writeFileSync(entry, JSON.stringify({guid: chosen, version: 1}));
+    await readProfile(null);
+    fs.writeFileSync(entry, JSON.stringify({guid: chosen, version: 2,
+        brand: 'Workshop', type: 'PETG', color: 'Blau'}));
+    await readProfile({nozzle_mm: '0.6', brand: 'Workshop', material: 'PETG', color: 'Blau'});
+    for (const flag of ['bad-nozzle', 'list-profile', 'profile-failed']) {
+        fs.writeFileSync(path.join(root, flag), '');
+        await readProfile(null);
+        fs.unlinkSync(path.join(root, flag));
+    }
+    fs.unlinkSync(entry);
+    await readProfile(null);
+    fs.unlinkSync(path.join(root, 'profile-saved'));
     for (const invalid of ['none\nTest\n', 'ap\nTest\nSynthetic key', 'sae\n\nSynthetic key',
         'psk2\nx\nshort', fixture + '\nmore', fixture + '\0', 'sae\n' + 'é'.repeat(17) + '\nSynthetic key'])
         assert.equal((await wifi(invalid)).status, 400);
@@ -1123,6 +1152,8 @@ touch changed
     assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '....');
     assert.equal((await wifi(fixture)).status, 401);
     assert.equal((await request(true, diagnostics)).status, 401);
+    assert.equal((await request(true, setupProfile)).status, 401);
+    assert.equal((await request(true, setupProfile, 'GET', '', session)).status, 200);
     for (const headers of [{}, {Authorization: 'Bearer invalid'}]) {
         const denied = await request(true, jobs, 'GET', '', headers);
         assert.equal(denied.status, 401);
