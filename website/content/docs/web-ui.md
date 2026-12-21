@@ -202,6 +202,13 @@ message counts. A dash means the reading is unavailable. Check the read
 time and press again for a fresh sample. **Download redacted diagnostics**
 saves a separate sample as JSON.
 
+In **Settings → LAN requests**, choose **Check requests** to read up to
+five recent attempts, newest first. Times show how old each request was
+when you checked. **Denied** means access was refused. **Routed** means
+the request reached a handler, which can still refuse it. **Cura API**
+identifies a route group. The list cannot identify a person or confirm
+that the printer acted. It clears on reboot.
+
 <div class="deneb-arch-flow" aria-label="Browser Web UI request architecture">
   <div class="deneb-arch-node">
     <span class="deneb-arch-node-step">01 · Client</span>

@@ -771,23 +771,31 @@ Deneb.network = {
             '<div role="status" id="diag-result"></div>' +
             '<button class="btn-block" id="diag-read" onclick="Deneb.network.readDiagnostics()" data-i18n="web.diag.read">Read diagnostics</button>' +
             '<button class="btn-block" id="diagnostics" onclick="Deneb.network.download()" data-i18n="web.diagnostics">Download redacted diagnostics</button>' +
+            '</section>' +
+            '<section class="card" id="lan-card" hidden aria-labelledby="lan-title">' +
+            '<h2 class="card-title" id="lan-title" data-i18n="web.lan.title">LAN requests</h2>' +
+            '<p data-i18n="web.lan.note">Up to five recent attempts. A routed request can still fail.</p>' +
+            '<div role="status" id="lan-result"></div>' +
+            '<button class="btn-block" id="lan-read" onclick="Deneb.network.readActivity()" data-i18n="web.lan.read">Check requests</button>' +
             '</section>';
     },
 
     show: function(allowed) {
         var card = document.getElementById('client-settings');
-        var diagnostics = document.getElementById('diag-card');
         var visible = allowed && !Deneb.ramPreview && window.location.protocol === 'https:';
         if (card) card.hidden = !visible;
-        if (diagnostics) diagnostics.hidden = !visible;
-        if (!visible) {
-            if (this.diagnosticRequest) this.diagnosticRequest.abort();
-            this.diagnosticRequest = null;
-            if (diagnostics) {
-                document.getElementById('diag-read').disabled = false;
-                document.getElementById('diag-result').textContent = '';
+        ['diag', 'lan'].forEach(function(id) {
+            var panel = document.getElementById(id + '-card');
+            if (!panel) return;
+            panel.hidden = !visible;
+            if (!visible) {
+                var button = document.getElementById(id + '-read');
+                if (button.request) button.request.abort();
+                button.request = null;
+                button.disabled = false;
+                document.getElementById(id + '-result').textContent = '';
             }
-        }
+        });
     },
 
     available: function() {
@@ -850,28 +858,60 @@ Deneb.network = {
         ].join('\n');
     },
 
+    activityText: function(data) {
+        var t = Deneb.i18n.t.bind(Deneb.i18n);
+        if (!data || !Array.isArray(data.events) || data.events.length > 5) throw Error();
+        var lines = [t('web.profile.read_at') + ' · ' + new Date().toLocaleTimeString()];
+        if (!data.events.length) lines.push(t('web.lan.empty'));
+        var lang = Deneb.i18n.lang;
+        var ages = window.Intl && window.Intl.RelativeTimeFormat &&
+            new window.Intl.RelativeTimeFormat(['fr', 'nl', 'de', 'zh-Hans'].includes(lang) ? lang : 'en');
+        data.events.forEach(function(event) {
+            if (!event || !Number.isSafeInteger(event.age_seconds) || event.age_seconds < 0 ||
+                    !['cluster', 'settings', 'printer', 'job'].includes(event.group) ||
+                    !['POST', 'PUT', 'DELETE'].includes(event.method) || typeof event.denied !== 'boolean') throw Error();
+            var age = event.age_seconds;
+            var unit = age < 60 ? 1 : age < 3600 ? 60 : age < 86400 ? 3600 : 86400;
+            var when = ages ? ages.format(-Math.floor(age / unit),
+                unit === 1 ? 'second' : unit === 60 ? 'minute' : unit === 3600 ? 'hour' : 'day') : age + ' s';
+            var group = event.group === 'cluster' ? 'Cura API' :
+                event.group === 'settings' ? t('web.nav.settings') : t('web.lan.' + event.group);
+            lines.push(when + ' · ' + group + ' ' + event.method + ' · ' +
+                t(event.denied ? 'web.lan.denied' : 'web.lan.routed'));
+        });
+        return lines.join('\n');
+    },
+
+    readActivity: function() {
+        return this.readSnapshot('lan', '/deneb/admin/activity', this.activityText);
+    },
+
     readDiagnostics: function() {
-        var button = document.getElementById('diag-read');
+        return this.readSnapshot('diag', '/deneb/admin/diagnostics', this.diagnosticText);
+    },
+
+    readSnapshot: function(id, url, format) {
+        var button = document.getElementById(id + '-read');
         if (!button || button.disabled || !this.available() || Deneb.ramPreview) return;
-        var result = document.getElementById('diag-result');
-        var controller = this.diagnosticRequest = new window.AbortController();
+        var result = document.getElementById(id + '-result');
+        var controller = button.request = new window.AbortController();
         var timer = setTimeout(function() { controller.abort(); }, 10000);
         button.disabled = true;
-        result.textContent = Deneb.i18n.t('web.diag.reading');
+        result.textContent = Deneb.i18n.t('web.' + id + '.reading');
         function current() {
-            return Deneb.network.diagnosticRequest === controller &&
-                document.getElementById('diag-read') === button && Deneb.network.available();
+            return button.request === controller &&
+                document.getElementById(id + '-read') === button && Deneb.network.available();
         }
-        return Deneb.api.get('/deneb/admin/diagnostics', controller.signal).then(function(data) {
+        return Deneb.api.get(url, controller.signal).then(function(data) {
             if (!current()) return;
             if (controller.signal.aborted) throw Error();
-            result.textContent = Deneb.network.diagnosticText(data);
+            result.textContent = format(data);
         }).catch(function() {
-            if (current()) result.textContent = Deneb.i18n.t('web.diag.failed');
+            if (current()) result.textContent = Deneb.i18n.t('web.' + id + '.failed');
         }).finally(function() {
             clearTimeout(timer);
-            if (Deneb.network.diagnosticRequest === controller) {
-                Deneb.network.diagnosticRequest = null;
+            if (button.request === controller) {
+                button.request = null;
                 button.disabled = false;
             }
         });

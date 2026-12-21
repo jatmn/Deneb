@@ -290,6 +290,55 @@ async function run() {
     late(sample);
     await stale;
     assert.equal(diagnostics.textContent, fresh);
+    const lan = field('lan-result');
+    const lanButton = field('lan-read');
+    assert.equal(field('lan-card').hidden, false);
+    assert.match(client.controls(), /role="status" id="lan-result"/);
+    context.Deneb.api.get = (path, abort) => {
+        assert.equal(path, '/deneb/admin/activity');
+        signal = abort;
+        return new Promise(resolve => { answer = resolve; });
+    };
+    async function attempts(events) {
+        const task = client.readActivity();
+        assert(lanButton.disabled && !read.disabled);
+        assert.equal(client.readActivity(), undefined);
+        assert.equal(lan.textContent, 'web.lan.reading');
+        answer({events});
+        await task;
+        assert(!lanButton.disabled);
+        return lan.textContent;
+    }
+    const event = {age_seconds: 0, group: 'cluster', method: 'DELETE', denied: false};
+    assert.match(await attempts([]), /\nweb.lan.empty$/);
+    assert.match(await attempts([event]), /0 s · Cura API DELETE/);
+    context.window.Intl = Intl;
+    const rows = await attempts([event, {...event, group: 'job', age_seconds: 75, method: 'PUT', denied: true},
+        {...event, group: 'printer', age_seconds: 3600, method: 'POST'},
+        {...event, group: 'settings', age_seconds: 86400}, {...event, age_seconds: 86401}]);
+    assert.match(rows, /0 seconds ago · Cura API DELETE · web.lan.routed\n1 minute ago · web.lan.job PUT · web.lan.denied/);
+    assert.match(rows, /1 hour ago · web.lan.printer POST.*\n1 day ago · web.nav.settings DELETE/);
+    for (const bad of [null, {}, Array(6).fill(event), [null], [{...event, age_seconds: -1}],
+        [{...event, age_seconds: 1.5}], [{...event, group: 'path'}], [{...event, method: 'GET'}],
+        [{...event, denied: 'false'}]]) {
+        assert.equal(await attempts(bad), 'web.lan.failed');
+    }
+    const slow = client.readActivity();
+    advance(10000);
+    assert(signal.aborted);
+    answer({events: [event]});
+    await slow;
+    assert.equal(lan.textContent, 'web.lan.failed');
+    const oldActivity = client.readActivity(), lateActivity = answer;
+    client.show(false);
+    assert(signal.aborted && field('lan-card').hidden && !lanButton.disabled);
+    assert.equal(client.readActivity(), undefined);
+    assert.equal(lan.textContent, '');
+    client.show(true);
+    const current = await attempts([]);
+    lateActivity({events: [event]});
+    await oldActivity;
+    assert.equal(lan.textContent, current);
     context.Deneb.api.get = get;
 
     const file = {name: 'fixture.txt', size: 10, arrayBuffer: async () => Buffer.from('test model')};
