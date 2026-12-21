@@ -179,6 +179,8 @@
   "network.replace_wifi": "Remplacer le réseau Wi-Fi et le mot de passe enregistrés ? La connexion peut être coupée.",
   "network.save_wifi_fmt": "Enregistrer %s",
   "network.wifi_reload": "Wi-Fi enregistré. Chargement impossible. Redémarrez au repos.",
+  "network.wifi_ntp_restart_failed": "Wi-Fi enregistré. Échec du redémarrage NTP. Redémarrez ou vérifiez NTP via SSH.",
+  "network.eth_ntp_restart_failed": "Ethernet enregistré. Échec du redémarrage NTP. Redémarrez ou vérifiez NTP via SSH.",
   "network.wifi_turning_on": "Activation du Wi-Fi...",
   "network.wifi_configured": "Wi-Fi configuré",
   "network.import_wifi": "Importer le Wi-Fi depuis USB",

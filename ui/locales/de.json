@@ -179,6 +179,8 @@
   "network.replace_wifi": "Gespeichertes WLAN und Passwort ersetzen? Der Drucker kann die Verbindung verlieren.",
   "network.save_wifi_fmt": "%s speichern",
   "network.wifi_reload": "WLAN gespeichert. Laden fehlgeschlagen. Im Leerlauf neu starten.",
+  "network.wifi_ntp_restart_failed": "WLAN gespeichert. NTP-Neustart fehlgeschlagen. Neu starten oder NTP per SSH prüfen.",
+  "network.eth_ntp_restart_failed": "Ethernet gespeichert. NTP-Neustart fehlgeschlagen. Neu starten oder NTP per SSH prüfen.",
   "network.wifi_turning_on": "WLAN wird aktiviert...",
   "network.wifi_configured": "WLAN eingerichtet",
   "network.import_wifi": "WLAN von USB importieren",

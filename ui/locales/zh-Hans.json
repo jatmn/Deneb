@@ -216,6 +216,8 @@
   "network.replace_wifi": "保存并更换已有的 WiFi 网络和安全码。打印机可能会断开连接。",
   "network.save_wifi_fmt": "保存 %s",
   "network.wifi_reload": "WiFi 已保存。重载失败。请在空闲后重新启动。",
+  "network.wifi_ntp_restart_failed": "WiFi 已保存。NTP 重启失败。请在空闲时重启或用 SSH 检查 NTP。",
+  "network.eth_ntp_restart_failed": "Ethernet 已保存。NTP 重启失败。请在空闲时重启或用 SSH 检查 NTP。",
   "network.wifi_turning_on": "正在开启 WiFi...",
   "network.wifi_configured": "WiFi 已设置",
   "network.import_wifi": "从USB导入WiFi",

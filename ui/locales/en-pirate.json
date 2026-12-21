@@ -227,6 +227,8 @@
   "network.replace_wifi": "Replace yer saved Wi-Fi and password? Ye may lose the connection.",
   "network.save_wifi_fmt": "Stow %s",
   "network.wifi_reload": "Wi-Fi stowed. Reload failed. Restart when idle.",
+  "network.wifi_ntp_restart_failed": "Wi-Fi stowed. NTP failed to restart. Reboot or mend NTP via SSH.",
+  "network.eth_ntp_restart_failed": "Ethernet stowed. NTP failed to restart. Reboot or mend NTP via SSH.",
   "network.wifi_turning_on": "Hoistin’ Wi-Fi...",
   "network.wifi_configured": "Wi-Fi set up, matey",
   "network.import_wifi": "Import WiFi from USB, arrr",

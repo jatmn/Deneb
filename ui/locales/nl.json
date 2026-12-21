@@ -179,6 +179,8 @@
   "network.replace_wifi": "Opgeslagen netwerk en wachtwoord vervangen? De printer kan de verbinding verliezen.",
   "network.save_wifi_fmt": "%s opslaan",
   "network.wifi_reload": "Wi-Fi opgeslagen. Laden mislukt. Start opnieuw als de printer vrij is.",
+  "network.wifi_ntp_restart_failed": "Wi-Fi opgeslagen. NTP niet herstart. Herstart de printer of controleer NTP via SSH.",
+  "network.eth_ntp_restart_failed": "Ethernet opgeslagen. NTP niet herstart. Herstart de printer of controleer NTP via SSH.",
   "network.wifi_turning_on": "Wi-Fi aanzetten...",
   "network.wifi_configured": "Wi-Fi ingesteld",
   "network.import_wifi": "Wi-Fi importeren vanaf USB",

@@ -1175,3 +1175,6 @@ This has computer tests only. Network settings are read-only in RAM preview.
 
 You can still import [Wi-Fi](/docs/wifi-setup/) and
 [Ethernet](/docs/ethernet-setup/) settings from USB.
+If time sync fails to restart after a [Wi-Fi import](/images/screens/wifi-time-sync.png)
+or [Ethernet import](/images/screens/ethernet-time-sync.png), the printer has
+saved the network settings. Restart the printer when idle to retry time sync.
