@@ -156,7 +156,9 @@ clear, idle and ready.
   With Open Access, anyone on the trusted LAN can list, print and delete uploads.
   On printers with **Browse USB**, open a folder on the printer's USB drive,
   choose **Save to microSD** and confirm the filename. This saves a copy
-  without starting a print. It leaves the USB drive unchanged. For UFP
+  without starting a print. It leaves the USB drive unchanged.
+  **Browse USB** skips files and folders marked hidden on the FAT drive
+  and those whose names start with a dot. For UFP
   archives, the copy contains the extracted G-code. Deneb will refuse to
   replace a file of the same name. Choose **Show files** to check the
   copy, including after a lost reply. With Open Access, anyone on the

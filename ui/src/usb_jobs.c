@@ -7,7 +7,9 @@
 #include "json_string.h"
 #include <dirent.h>
 #include <errno.h>
+#include <linux/msdos_fs.h>
 #include <signal.h>
+#include <sys/ioctl.h>
 
 enum { PAGE = 8, LAST_OFFSET = 99992, REPLY_SIZE = 4096 };
 
@@ -45,6 +47,26 @@ static bool valid_path(const char *path)
     return true;
 }
 
+/* A FAT hidden bit is independent of the name. Only skip known hidden
+ * entries in a listing. A failed attribute read invalidates the request. */
+enum { ENTRY_HIDDEN = -2 };
+static int open_visible(int parent, const char *name, int flags)
+{
+    int fd = deneb_print_job_open_at(parent, name, flags);
+    if (fd < 0)
+        return -1;
+    __u32 attrs;
+    if (!usb_media_on_mount(fd) || ioctl(fd, FAT_IOCTL_GET_ATTRIBUTES, &attrs)) {
+        close(fd);
+        return -1;
+    }
+    if (attrs & ATTR_HIDDEN) {
+        close(fd);
+        return ENTRY_HIDDEN;
+    }
+    return fd;
+}
+
 /* FAT can open a hidden directory through a different short name. Accept
  * only exact directory entries, just as they appeared in a listing. */
 static DIR *open_folder(int root, const char *folder)
@@ -65,7 +87,7 @@ static DIR *open_folder(int root, const char *folder)
             *slash = 0;
         struct dirent *entry;
         while ((entry = readdir(dir)) && strcmp(entry->d_name, path)) {}
-        fd = entry ? deneb_print_job_open_at(fd, path, O_DIRECTORY) : -1;
+        fd = entry ? open_visible(fd, path, O_DIRECTORY) : -1;
         closedir(dir);
         path = slash ? slash + 1 : "";
     }
@@ -154,11 +176,18 @@ static int scan(print_import_t *job, int root, DIR *dir, const char *folder, uns
                     job->listed.st_nlink == 1 && job->listed.st_size > 0;
         if (!file && (!directory || leaf))
             continue;
+        int fd = open_visible(dirfd(dir), name, directory ? O_DIRECTORY : O_NONBLOCK);
+        if (fd == ENTRY_HIDDEN && !leaf)
+            continue;
+        if (fd < 0)
+            return PRINT_SAVE_CHANGED;
         if (offset) {
+            close(fd);
             --offset;
             continue;
         }
         if (count == PAGE) {
+            close(fd);
             more = true;
             break;
         }
@@ -166,13 +195,12 @@ static int scan(print_import_t *job, int root, DIR *dir, const char *folder, uns
         deneb_json_escape_string(name, escaped, sizeof(escaped));
         const char *comma = count++ ? "," : "";
         if (directory) {
+            close(fd);
             n = snprintf(reply + used, REPLY_SIZE - used,
                          "%s{\"name\":\"%s\",\"folder\":true}", comma, escaped);
         } else {
-            job->source = deneb_print_job_open_at(dirfd(dir), name, O_NONBLOCK);
-            if (job->source < 0)
-                return PRINT_SAVE_CHANGED;
-            bool ok = usb_media_on_mount(job->source) && identify(job, leaf != NULL, id);
+            job->source = fd;
+            bool ok = identify(job, leaf != NULL, id);
             int result = PRINT_SAVE_CHANGED;
             if (ok && leaf && !memcmp(expected, id, 64))
                 result = save(job, root, reply);
