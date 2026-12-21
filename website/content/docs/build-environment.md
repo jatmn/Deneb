@@ -41,6 +41,25 @@ Developer instructions for running `image/build.sh` are in
 The Web API, discovery, lighttpd and Digital Factory are installed but stay off at boot. See
 [Installing Deneb](/docs/quick-start/#progress) for progress.
 
+## Reading the build version
+
+The default build reports `0.0.0-test+` followed by the first 12 digits
+of the commit, even on a tagged commit. For a local version rehearsal,
+`DENEB_RELEASE_VERSION=1.2.3 bash image/build.sh` requires clean image
+sources and the Git tag `v1.2.3` at that commit. The inventory checks
+the tag again and records it in `build.json` as `release_tag`.
+
+All builds remain for developers. A version number alone gives no
+assurance that an image is signed or safe to install. The `recovery`
+hashes in `build.json` identify the [official UltiMaker archive](/docs/quick-start/#official-ultimaker-firmware)
+and its embedded payload. Recovery is unproven and rollback is blocked.
+
+To include the optional [manual version check](/docs/network-security/#checking-for-updates),
+add `--release-check` to `bash image/build.sh --installed-rootfs` or
+`bash image/build.sh --installed-layout`. Look for `release_check=1` in
+`build-metadata.txt`. Both profiles are for developers. The default
+build keeps the check off and RAM builds reject the option.
+
 ## What the repository builds today
 
 - **The Deneb programs.** The touchscreen, print service, Web UI back end,

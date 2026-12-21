@@ -71,6 +71,9 @@ static char status_path[4096];
 #include <mbedtls/ssl_ticket.h>
 #include <psa/crypto_extra.h>
 #include "open_descriptors.h"
+#include "bridge_fixture.h"
+
+enum { PEER_DISCONNECT_CYCLES = 32, LOCAL_DISCONNECT_CYCLES = 16 };
 
 typedef struct {
     mbedtls_net_context listener;
@@ -84,6 +87,7 @@ typedef struct {
     unsigned cycle;
     const char *release_reply;
     const char *release_output;
+    const char *release_trust;
 } test_tls_server_t;
 
 static bool count_upgrade_reads;
@@ -129,11 +133,11 @@ static int fixture_ssl_check_pending(const mbedtls_ssl_context *ssl)
     return mbedtls_ssl_check_pending(ssl);
 }
 
-static void expect_client_ping(mbedtls_ssl_context *ssl)
+static void expect_client_control(mbedtls_ssl_context *ssl, uint8_t opcode)
 {
-    uint8_t ping[6];
-    assert(mbedtls_ssl_read(ssl, ping, sizeof(ping)) == (int)sizeof(ping));
-    assert(ping[0] == 0x89 && ping[1] == 0x80);
+    uint8_t frame[6];
+    assert(mbedtls_ssl_read(ssl, frame, sizeof(frame)) == (int)sizeof(frame));
+    assert(frame[0] == (0x80 | opcode) && frame[1] == 0x80);
 }
 
 static void serve_websocket(test_tls_server_t *server)
@@ -222,7 +226,18 @@ static void serve_websocket(test_tls_server_t *server)
             assert(mbedtls_ssl_write(&ssl, traffic, sizeof(traffic)) == (int)sizeof(traffic));
         } else if (server->cycle) {
             assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len) == len);
-            expect_client_ping(&ssl);
+            expect_client_control(&ssl, 0x9);
+            if (server->cycle > PEER_DISCONNECT_CYCLES) {
+                /* One TLS record with a late response still buffered when the
+                 * operator disconnects. Keep the socket quiet until close. */
+                uint8_t frames[] = "\x81\x02" "00" "\x81\x00" "{\"type\":\"connection_response\"}";
+                frames[2] = '0' + server->cycle / 10;
+                frames[3] = '0' + server->cycle % 10;
+                frames[5] = sizeof(frames) - 1 - 6;
+                assert(mbedtls_ssl_write(&ssl, frames, sizeof(frames) - 1) == (int)sizeof(frames) - 1);
+                expect_client_control(&ssl, 0x8);
+                goto done;
+            }
             /* A distinct text frame per session followed by either a clean
              * WebSocket close or a transport loss during the next frame. */
             const uint8_t frames[] = {
@@ -235,7 +250,7 @@ static void serve_websocket(test_tls_server_t *server)
             assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len) == len);
         } else if (server->version == MBEDTLS_SSL_VERSION_TLS1_3) {
             assert(mbedtls_ssl_write(&ssl, (const uint8_t *)response, (size_t)len) == len);
-            expect_client_ping(&ssl);
+            expect_client_control(&ssl, 0x9);
             const uint8_t frame[] = {0x81, 2, 'o', 'k'};
             assert(mbedtls_ssl_write(&ssl, frame, sizeof(frame)) == (int)sizeof(frame));
         } else {
@@ -244,7 +259,7 @@ static void serve_websocket(test_tls_server_t *server)
             const uint8_t end_and_frame[] = {'\n', 0x8a, 0, 0x81, 2, 'o', 'k'};
             assert(mbedtls_ssl_write(&ssl, end_and_frame, sizeof(end_and_frame)) ==
                    (int)sizeof(end_and_frame));
-            expect_client_ping(&ssl);
+            expect_client_control(&ssl, 0x9);
 
             /* One TLS application record. Keep the socket quiet until the client is done. */
             const uint8_t pong_and_frames[] = {
@@ -252,7 +267,7 @@ static void serve_websocket(test_tls_server_t *server)
             };
             assert(mbedtls_ssl_write(&ssl, pong_and_frames, sizeof(pong_and_frames)) ==
                    (int)sizeof(pong_and_frames));
-            expect_client_ping(&ssl);
+            expect_client_control(&ssl, 0x9);
             const uint8_t pong[] = {0x8a, 0};
             assert(mbedtls_ssl_write(&ssl, pong, sizeof(pong)) == (int)sizeof(pong));
         }
@@ -354,6 +369,34 @@ static void assert_idle_retries(ws_client_t *client, char *message, size_t cap)
     first_retry = 0;
 }
 
+static void disconnect_with_buffered_response(ws_client_t *client)
+{
+    assert(mbedtls_ssl_check_pending(&client->ssl));
+    void *ctx = zmq_ctx_new();
+    assert(ctx);
+    void *service = zmq_socket(ctx, ZMQ_PAIR);
+    void *bridge = zmq_socket(ctx, ZMQ_PAIR);
+    assert(service && bridge);
+    assert(!zmq_bind(service, "inproc://df-bridge"));
+    assert(!zmq_connect(bridge, "inproc://df-bridge"));
+    int timeout = 1000;
+    assert(!zmq_setsockopt(bridge, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
+    const char *source = "deneb/df-bridge/123";
+    bool want = true, requested = false;
+    publish_request(bridge, source, DISCONNECT_SERVICE "@execute|D1");
+    assert(ws_wait_readable_or_command(client, service, service, 5000, &want, &requested) == 0);
+    assert(!want && !requested);
+    expect_reply(bridge, source);
+    assert(mbedtls_ssl_check_pending(&client->ssl));
+    ws_send_close(client);
+
+    publish_request(bridge, source, CONNECT_SERVICE "@execute|D1");
+    wait_for_retry(service, service, 1, &want, &requested);
+    assert(want && requested);
+    expect_reply(bridge, source);
+    assert(!zmq_close(bridge) && !zmq_close(service) && !zmq_ctx_term(ctx));
+}
+
 static void assert_session_end(ws_client_t *client, unsigned cycle)
 {
     assert(ws_send_control(client, 0x9, NULL, 0) == 0);
@@ -367,6 +410,10 @@ static void assert_session_end(ws_client_t *client, unsigned cycle)
         rc = ws_read_text(client, message, sizeof(message));
     } while (rc == WS_READ_IDLE);
     assert(rc == 0 && !strcmp(message, expected));
+    if (cycle > PEER_DISCONNECT_CYCLES) {
+        disconnect_with_buffered_response(client);
+        return;
+    }
     assert(ws_wait_readable(client, 1000) == 1);
     assert(ws_read_text(client, message, sizeof(message)) < 0);
 }
@@ -374,7 +421,7 @@ static void assert_session_end(ws_client_t *client, unsigned cycle)
 static void assert_release_command(const test_tls_server_t *server, const char *port)
 {
     release_port = port;
-    release_ca = server->cert_file;
+    release_ca = server->release_trust ? server->release_trust : server->cert_file;
     int channel[2], saved = dup(STDOUT_FILENO);
     assert(saved >= 0 && !pipe(channel));
     assert(dup2(channel[1], STDOUT_FILENO) == STDOUT_FILENO);
@@ -573,6 +620,18 @@ static void test_release(test_tls_server_t *server)
     server->release_reply = "HTTP/1.0 200 OK\r\ncOnTeNt-LeNgTh: 5\r\n\r\nnone\n";
     server->release_output = "none\n\n200";
     assert_connection(server, "localhost", NULL);
+    server->release_reply = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n1.10.0\n";
+    server->release_output = "1.10.0\n\n200";
+    assert_connection(server, "localhost", NULL);
+    // Reject an untrusted peer, then a trusted peer for the wrong hostname.
+    test_tls_server_t refused = *server;
+    refused.expect_success = false;
+    refused.release_output = NULL;
+    refused.release_trust = "local.crt";
+    assert_connection(&refused, "localhost", NULL);
+    refused.cert_file = "local.crt";
+    refused.key_file = "local.key";
+    assert_connection(&refused, "localhost", NULL);
     server->release_reply = "HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 5\r\n\r\n1.2.3";
     server->release_output = NULL;
     assert_connection(server, "localhost", NULL);
@@ -647,10 +706,12 @@ int main(int argc, char **argv)
     server.version = MBEDTLS_SSL_VERSION_TLS1_3;
     server.expect_success = true;
     assert_connection(&server, "localhost", argv[3]);
-    /* The connector process stays alive across 32 refusals and the next
-     * successful upgrade on each retry. Only the loopback peer restarts. */
+    /* Never run host UCI when the disconnect request clears a cluster ID. */
+    assert(!setenv("PATH", "/dev/null", 1));
+    /* Each retry follows a refusal. Exercise both TLS versions with peer
+     * closes, transport loss and local cancellation in the same client. */
     unsigned baseline = open_descriptors();
-    for (unsigned i = 1; i <= 32; ++i) {
+    for (unsigned i = 1; i <= PEER_DISCONNECT_CYCLES + LOCAL_DISCONNECT_CYCLES; ++i) {
         server.cycle = i;
         server.version = (i & 1) ? MBEDTLS_SSL_VERSION_TLS1_2 : MBEDTLS_SSL_VERSION_TLS1_3;
         server.unavailable = true;

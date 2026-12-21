@@ -219,7 +219,32 @@ static void test_status_json(void)
     };
     pid = serve_replies(oversized_printers, 2);
     assert(build_status_response(out, sizeof(out)));
-    assert(strstr(out, "\"status\":\"idle\""));
+    assert(strstr(out, "\"status\":\"unreachable\""));
+    finish_replies(pid);
+}
+
+static void test_plate_removal(void)
+{
+    const local_reply_t replies[] = {
+        {"GET", PRINTERS, 200, "[{\"status\":\"printing\"}]", 0, false},
+        {"GET", JOBS, 200, "[{\"status\":\"wait_cleanup\",\"uuid\":\"" JOB_UUID "\"}]", 0, false},
+        {"GET", PRINTERS, 503, "", 0, false},
+        {"GET", STATUS, 200, "\"printing\"", 0, false},
+        {"GET", STATUS, 200, "\"printing\"", 0, false},
+        {"GET", STATUS, 200, "\"idle\" junk", 0, false},
+        {"GET", STATUS, 200, "\"idle\"\r\n", 0, false},
+        {"GET", STATUS, 200, "idle", 0, false},
+    };
+    pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(replies[0]));
+    char out[4096];
+    assert(build_status_response(out, sizeof(out)));
+    assert(strstr(out, replies[0].body) && strstr(out, replies[1].body));
+    assert(build_status_response(out, sizeof(out)));
+    assert(strstr(out, "\"status\":\"printing\"") && strstr(out, "\"print_jobs\":[]"));
+    assert(!df_printer_is_idle());
+    assert(!df_printer_is_idle());
+    assert(df_printer_is_idle());
+    assert(df_printer_is_idle());
     finish_replies(pid);
 }
 
@@ -413,7 +438,8 @@ static void test_action_confirmation(void)
         {"PUT", ACTION, 200, "{\"message\":\"OK\"}", 0, false},
         {"PUT", ACTION, 200, "{\"message\":\"Command accepted. Check job status. Do not retry.\"}", 0, false},
         {"PUT", ACTION, 200, "{\"message\":\"Command unconfirmed. Check job status. Do not retry.\"}", 0, false},
-        {"PUT", ACTION, 204, "", 0, false}
+        {"PUT", ACTION, 204, "", 0, false},
+        {"PUT", ACTION, 409, "{\"message\":\"Confirm print removal on the touchscreen\"}", 0, false}
     };
     ws_client_t ws = {0};
     size_t count = sizeof(replies) / sizeof(replies[0]);
@@ -483,6 +509,7 @@ int main(void)
     test_coalesced_reply(false);
     test_coalesced_reply(true);
     test_status_json();
+    test_plate_removal();
     test_profile_fallback();
     test_masked_frames();
     test_action_confirmation();
