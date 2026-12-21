@@ -15,6 +15,13 @@ The verified OpenWrt toolchain build includes these runtime components:
 The compiler distribution and corresponding source are pinned in
 [Source Provenance](docs/SOURCE_PROVENANCE.md#mips-cross-toolchain).
 
+### Optional host simulation of Marlin 2.1.2.8
+
+`motion-controller/modern/check.sh` compiles the upstream AVR example
+(GPL-3.0-or-later) and uses the host's simavr library (GPL-3.0-or-later)
+in a temporary directory. See [Source Provenance](docs/SOURCE_PROVENANCE.md#modern-marlin-host-probe).
+The test does not distribute those components or replace the stock firmware.
+
 ### Cura plugin and material identifiers
 
 - The optional Cura plugin is LGPL-3.0-or-later and integrates with Cura without copying Cura source.
@@ -66,6 +73,13 @@ The UI build omits a redundant assertion so the software renderer can skip a
 rounded border when its mask allocation fails.
 Release packages include LVGL's MIT license notice.
 
+### Touchscreen fallback fonts
+
+The Deneb 12, 14 and 16 px bitmap subsets are derived from
+[Noto Sans CJK SC Regular 2.004](https://github.com/notofonts/noto-cjk/releases/tag/Sans2.004)
+under the [SIL Open Font License 1.1](LICENSES/OFL-1.1.txt).
+Copyright 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google Inc.
+
 ### ZeroMQ / libzmq
 
 - Component: ZeroMQ C library, statically linked into `deneb-ui`
@@ -83,13 +97,14 @@ corresponding libzmq source.
 
 ### LVGL bundled helpers used by the selected runtime subset
 
-LVGL's selected runtime subset includes small bundled helper implementations
-under `ui/lib/lvgl/src/stdlib/builtin`:
+The selected LVGL runtime uses the following bundled helpers.
 
 - `printf`, MIT license, notice in
   `ui/lib/lvgl/src/stdlib/builtin/LICENSE_SPRINTF.txt`
 - `tlsf`, BSD-style license, notice in
   `ui/lib/lvgl/src/stdlib/builtin/LICENSE_TLSF.txt`
+- Project Nayuki QR Code generator, MIT license, notice in
+  `ui/lib/lvgl/src/libs/qrcode/LICENSE.txt`
 
 These notices are retained in the LVGL submodule and included in release
 packages.
@@ -125,6 +140,15 @@ splash converter that is not distributed.
 The file is carried in the repository only. No `.deneb` package or release
 includes it yet. See
 [Source Provenance](docs/SOURCE_PROVENANCE.md#stock-motion-controller-firmware).
+
+## Optional AVR comparison tools
+
+The [host comparison](docs/SOURCE_PROVENANCE.md#optional-connect-comparison-on-debian-13-amd64)
+uses UltiMaker Marlin and simavr 1.6 (GPL-3.0-or-later), Debian's AVR
+GCC 14.2 and binutils 2.43 packages, avr-libc 2.2.1 and Arduino AVR core
+1.8.7. Debian supplies the individual copyright and license records in
+each package under `usr/share/doc`. These tools and the resulting test
+program stay out of Deneb packages and firmware.
 
 ## Package Inventory Reconciliation
 

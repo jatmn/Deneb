@@ -4,6 +4,7 @@
 #include "command_format.h"
 #include "manual_operation.h"
 #include "json_field.h"
+#include "print_job_review.h"
 #include "print_state_rules.h"
 
 #include <stdlib.h>
@@ -21,6 +22,7 @@ static deneb_command_type_t command_type_from_verb(const char *verb)
     if (strcmp(verb, DENEB_COMMAND_VERB_RESUME) == 0) return DENEB_COMMAND_RESUME;
     if (strcmp(verb, DENEB_COMMAND_VERB_PLATE_CLEAR) == 0) return DENEB_COMMAND_PLATE_CLEAR;
     if (strcmp(verb, DENEB_COMMAND_VERB_CHECK_IDLE) == 0) return DENEB_COMMAND_CHECK_IDLE;
+    if (strcmp(verb, DENEB_COMMAND_VERB_CHECK_COLD) == 0) return DENEB_COMMAND_CHECK_COLD;
     if (strcmp(verb, DENEB_COMMAND_VERB_DISMISS_NOTICE) == 0) return DENEB_COMMAND_DISMISS_NOTICE;
     return DENEB_COMMAND_UNKNOWN;
 }
@@ -37,6 +39,7 @@ const char *deneb_command_type_name(deneb_command_type_t type)
         case DENEB_COMMAND_RESUME: return DENEB_COMMAND_VERB_RESUME;
         case DENEB_COMMAND_PLATE_CLEAR: return DENEB_COMMAND_VERB_PLATE_CLEAR;
         case DENEB_COMMAND_CHECK_IDLE: return DENEB_COMMAND_VERB_CHECK_IDLE;
+        case DENEB_COMMAND_CHECK_COLD: return DENEB_COMMAND_VERB_CHECK_COLD;
         case DENEB_COMMAND_DISMISS_NOTICE: return DENEB_COMMAND_VERB_DISMISS_NOTICE;
         default: return "UNKNOWN";
     }
@@ -110,7 +113,18 @@ int deneb_command_parse(const char *frame, deneb_command_t *out)
     memcpy(out->payload, sep + 1, payload_len);
     out->payload[payload_len] = '\0';
 
-    if (out->type == DENEB_COMMAND_CHECK_IDLE || out->type == DENEB_COMMAND_DISMISS_NOTICE)
+    if (out->type == DENEB_COMMAND_DISMISS_NOTICE && strcmp(out->payload, "{}")) {
+        /* Keep the touchscreen's {} form. Never downgrade a malformed review. */
+        const char prefix[] = "{\"review\":\"";
+        const char *id = out->payload + sizeof(prefix) - 1;
+        if (strncmp(out->payload, prefix, sizeof(prefix) - 1) ||
+            strspn(id, "0123456789abcdef") != 64 || strcmp(id + 64, "\"}"))
+            return -1;
+        memcpy(out->review, id, 64);
+        return 0;
+    }
+    if (out->type == DENEB_COMMAND_CHECK_IDLE || out->type == DENEB_COMMAND_CHECK_COLD ||
+        out->type == DENEB_COMMAND_DISMISS_NOTICE)
         return strcmp(out->payload, "{}") == 0 ? 0 : -1;
     if (out->type == DENEB_COMMAND_PLATE_CLEAR) {
         /* Require exactly the decimal string from the current status. */
@@ -135,7 +149,7 @@ int deneb_command_parse(const char *frame, deneb_command_t *out)
                                                sizeof(canonical)) < 0 ||
             strcmp(canonical, frame))
             return -1;
-        strcpy(out->source, DENEB_PRINT_USB_JOB_SOURCE);
+        strcpy(out->source, deneb_print_job_saved_name(out->file) ? "SD" : DENEB_PRINT_USB_JOB_SOURCE);
         strcpy(out->uuid, DENEB_PRINT_DEFAULT_JOB_UUID);
         return 0;
     }

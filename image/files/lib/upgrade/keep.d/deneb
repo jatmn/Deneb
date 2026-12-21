@@ -3,8 +3,10 @@
 # Select individual settings, never all of /etc/deneb or the mounted card.
 /etc/deneb/booted-version
 /etc/deneb/card.cid
+/etc/deneb/plate-occupied
 /etc/deneb/setup-v1.complete
 /etc/deneb/tls/server.pem
+/etc/deneb/touch-sound
 /etc/deneb/web-auth.conf
 # OpenWrt saves disabled services, but this image ships Dropbear disabled.
 # Preserve both links created by rc.common when the owner enables it.

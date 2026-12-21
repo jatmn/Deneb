@@ -6,6 +6,9 @@
  */
 
 #include "api_deneb.h"
+#ifdef DENEB_WEB_USB
+#include "admin_usb.h"
+#endif
 #include "backend_zmq.h"
 #include "json_field.h"
 #include "json_writer.h"
@@ -15,6 +18,9 @@
 #include "command_format.h"
 #ifdef DENEB_IMAGE_STORAGE
 #include "history_queue.h"
+#endif
+#if defined(DENEB_IMAGE_STORAGE) || defined(DENEB_UPDATE_NOTICE_DIR)
+#include "sha256.h"
 #include "update_notice.h"
 #endif
 #include "print_job_summary.h"
@@ -28,6 +34,7 @@
 #include <string.h>
 #include <time.h>
 #include <fcntl.h>
+#include <sys/random.h>
 #include <unistd.h>
 
 #include "api_auth.h"
@@ -37,21 +44,18 @@
 #define DENEB_API_LOCALE_DIR "/www/deneb/locales"
 #endif
 
-static void generate_token(char *out, size_t len)
+static int generate_token(char out[64], http_response_t *resp)
 {
-    int fd = open("/dev/urandom", O_RDONLY);
-    if (fd < 0) {
-        fprintf(stderr, "api_deneb: /dev/urandom unavailable!\n");
-        for (size_t i = 0; i < len - 1; i++) out[i] = '0';
-    } else {
-        unsigned char buf[64];
-        ssize_t r = read(fd, buf, sizeof(buf));
-        close(fd);
-        if (r < 0) r = 0;
-        for (size_t i = 0; i < len - 1 && i < (size_t)r; i++)
-            out[i] = "0123456789abcdef"[buf[i] & 0x0f];
+    unsigned char bytes[63];
+    if (getrandom(bytes, sizeof(bytes), 0) != sizeof(bytes)) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"message\":\"Cannot start Web session\"}");
+        return 0;
     }
-    out[len - 1] = '\0';
+    for (size_t i = 0; i < sizeof(bytes); ++i)
+        out[i] = "0123456789abcdef"[bytes[i] & 15];
+    out[sizeof(bytes)] = '\0';
+    return 1;
 }
 
 /* SSE: /api/v1/deneb/events */
@@ -191,6 +195,10 @@ void api_deneb_setup_post(const http_request_t *req, http_response_t *resp)
         return;
     }
 
+    /* Never consume an invitation or revoke sessions without a fresh token. */
+    char token[64];
+    if (!generate_token(token, resp))
+        return;
 #ifdef DENEB_WEB_PAIR_PATH
     /* Open Access does not confer permission to choose new credentials. */
     if (api_auth_is_disabled()) {
@@ -205,15 +213,10 @@ void api_deneb_setup_post(const http_request_t *req, http_response_t *resp)
 #endif
 
     /* Store password when supplied; auth-only updates can reuse the current hash. */
-    if (auth_required && has_password && password[0] != '\0') {
-        api_auth_set_password(password);
-    }
-    api_auth_set_setup_complete();
-    api_auth_set_disabled(!auth_required);
+    const char *new_password = auth_required && has_password && password[0] ? password : NULL;
+    if (!api_auth_apply_setup(!auth_required, new_password, resp))
+        return;
 
-    /* Generate session token for immediate use */
-    char token[64];
-    generate_token(token, sizeof(token));
     api_auth_add_session_token(token, 30);
 
     char buf[160];
@@ -246,14 +249,12 @@ void api_deneb_auth_post(const http_request_t *req, http_response_t *resp)
         return;
     }
 
-    if (!api_auth_check_password(password)) {
-        resp->status_code = 401;
-        api_http_set_body_str(resp, "{\"message\":\"Invalid password\"}");
+    if (!api_auth_check_password(password, resp))
         return;
-    }
 
     char token[64];
-    generate_token(token, sizeof(token));
+    if (!generate_token(token, resp))
+        return;
     api_auth_add_session_token(token, 30);
 
     char buf[160];
@@ -336,6 +337,13 @@ void api_deneb_config_get(const http_request_t *req, http_response_t *resp)
     json_bool(&w, "auth_enabled", !api_auth_is_disabled());
 #ifdef DENEB_IMAGE_ADMIN
     json_bool(&w, "image_admin", req->image_https && api_auth_is_setup_complete());
+#ifdef DENEB_WEB_USB
+    if (req->image_https && api_auth_is_setup_complete() && api_http_check_auth(req)) {
+        if (admin_usb_available(ADMIN_USB_LIST)) json_bool(&w, "usb_jobs", true);
+        if (admin_usb_available(ADMIN_USB_UPDATES)) json_bool(&w, "usb_updates", true);
+        if (admin_usb_available(ADMIN_USB_VERSIONS)) json_bool(&w, "usb_versions", true);
+    }
+#endif
 #endif
 #ifdef DENEB_RELEASE_CHECK
     json_bool(&w, "release_check", true);
@@ -403,6 +411,12 @@ void api_deneb_print_jobs_get(const http_request_t *req, http_response_t *resp)
     /* Pending jobs */
     deneb_pending_job_file_read_default_array_or_empty(file_buf, PRINT_JOBS_FILE_CAP);
     json_raw(&w, "pending", file_buf);
+#ifdef DENEB_IMAGE_ADMIN
+    deneb_pending_job_file_t shown;
+    char id[65];
+    if (!summary.active && !deneb_pending_job_file_review(file_buf, &shown, id))
+        json_str(&w, "conflict_id", id);
+#endif
 
     /* History */
     int history_flags = deneb_print_history_read_default_array_or_empty(
@@ -446,12 +460,25 @@ static void notice_time(json_writer_t *w, const char *key, long long seconds)
     json_str(w, key, text);
 }
 
+#ifdef DENEB_UPDATE_NOTICE_DIR
+static void update_review(const deneb_update_notice_t *update, char out[65])
+{
+    deneb_sha256_t hash;
+    uint8_t digest[32];
+    deneb_sha256_init(&hash);
+    deneb_sha256_update(&hash, (const uint8_t *)update->version, strlen(update->version) + 1);
+    deneb_sha256_update(&hash, (const uint8_t *)update->previous, strlen(update->previous));
+    deneb_sha256_final(&hash, digest);
+    deneb_sha256_hex(digest, out);
+}
+#endif
+
 /* Notices: /api/v1/deneb/notices. Read only. The print service owns the
  * interrupted-print record and the touchscreen owns the version check. */
 void api_deneb_notices_get(const http_request_t *req, http_response_t *resp)
 {
     (void)req;
-    char buf[1024];
+    char buf[3072], review[65];
     json_writer_t w;
     json_init(&w, buf, sizeof(buf));
     json_obj_open(&w);
@@ -463,6 +490,8 @@ void api_deneb_notices_get(const http_request_t *req, http_response_t *resp)
         json_obj_open(&w);
         /* The flag comes from the print service. Details need the card. */
         if (deneb_print_record_read_notice(&record) == 1) {
+            deneb_print_record_review(&record, review);
+            json_str(&w, "review", review);
             json_str(&w, "name", record.file);
             json_str(&w, "uuid", record.uuid);
             json_str(&w, "source", record.source);
@@ -474,12 +503,14 @@ void api_deneb_notices_get(const http_request_t *req, http_response_t *resp)
         }
         json_obj_close(&w);
     }
-#ifdef DENEB_IMAGE_STORAGE
+#ifdef DENEB_UPDATE_NOTICE_DIR
     deneb_update_notice_t update;
     int dir = open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dir >= 0 && deneb_update_notice_read(dir, &update) == 1) {
         json_key(&w, "update");
         json_obj_open(&w);
+        update_review(&update, review);
+        json_str(&w, "review", review);
         json_str(&w, "version", update.version);
         json_str(&w, "previous", update.previous);
         json_obj_close(&w);
@@ -496,24 +527,69 @@ void api_deneb_notices_get(const http_request_t *req, http_response_t *resp)
     api_http_set_body_str(resp, buf);
 }
 
-/* Dismiss one notice. Never resumes a print, moves or heats. */
+static void notice_changed(http_response_t *resp)
+{
+    resp->status_code = 409;
+    api_http_set_body_str(resp, "{\"message\":\"Notice changed\",\"outcome\":\"rejected\"}");
+}
+
+/* Type-only requests remain available to existing clients. Jobs always
+ * includes a review and never dismisses an unreadable record. */
 void api_deneb_notices_dismiss_post(const http_request_t *req, http_response_t *resp)
 {
-    char notice[32];
+    char notice[32], review[65], current[65];
     if (deneb_json_get_value(req->body, "notice", notice, sizeof(notice))) {
         resp->status_code = 400;
         api_http_set_body_str(resp, "{\"message\":\"Missing notice\"}");
         return;
     }
+    int reviewed = deneb_json_field_present(req->body, "review");
+    if (reviewed && (deneb_json_get_value(req->body, "review", review, sizeof(review)) ||
+                     strspn(review, "0123456789abcdef") != 64)) {
+        resp->status_code = 400;
+        api_http_set_body_str(resp, "{\"message\":\"Invalid notice review\"}");
+        return;
+    }
     if (!strcmp(notice, "print_interrupted")) {
-        if (backend_zmq_send_command(DENEB_COMMAND_VERB_DISMISS_NOTICE, "{}") != 0) {
-            resp->status_code = 409;
-            api_http_set_body_str(resp, "{\"message\":\"No notice to dismiss\"}");
+        char args[80] = "{}";
+        if (reviewed) {
+            deneb_print_record_t record;
+            if (deneb_print_record_read_notice(&record) != 1) {
+                notice_changed(resp);
+                return;
+            }
+            deneb_print_record_review(&record, current);
+            if (strcmp(current, review)) {
+                notice_changed(resp);
+                return;
+            }
+            snprintf(args, sizeof(args), "{\"review\":\"%s\"}", review);
+        }
+        int rc = backend_zmq_send_command(DENEB_COMMAND_VERB_DISMISS_NOTICE, args);
+        if (rc == DENEB_COMMAND_STALE) {
+            notice_changed(resp);
             return;
         }
-#ifdef DENEB_IMAGE_STORAGE
+        if (rc != 0) {
+            resp->status_code = 409;
+            api_http_set_body_str(resp, "{\"message\":\"Dismissal not confirmed\"}");
+            return;
+        }
+#ifdef DENEB_UPDATE_NOTICE_DIR
     } else if (!strcmp(notice, "update")) {
         int dir = open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dir >= 0 && reviewed) {
+            deneb_update_notice_t update;
+            if (deneb_update_notice_read(dir, &update) == 1)
+                update_review(&update, current);
+            else
+                current[0] = '\0';
+            if (strcmp(current, review)) {
+                close(dir);
+                notice_changed(resp);
+                return;
+            }
+        }
         int rc = dir >= 0 ? deneb_update_notice_dismiss(dir) : -1;
         if (dir >= 0)
             close(dir);

@@ -281,8 +281,16 @@ encryption=wep
 - **Changing WiFi**: Create a new wifi.txt and import again. The old config is
   overwritten.
 
-- **Disconnecting WiFi**: Use **Settings > Network > Disconnect WiFi** on the
-  touchscreen. This clears the saved config and disables the radio.
+- To turn off Wi-Fi temporarily, open **Settings → Network** on the
+  touchscreen and switch off **WiFi**. This keeps the saved network.
+
+- To remove the network, wait until the printer is idle. Select **Forget
+  Wi-Fi**, check the network name and confirm. This turns off Wi-Fi and
+  removes its saved name and password. Ethernet, static IP preferences
+  and the USB file remain unchanged. If the screen reports that Wi-Fi
+  may still be on, restart the printer when idle. Set up Wi-Fi again to
+  reconnect. This action has computer tests only and is unavailable in
+  the RAM preview.
 
 - **USB drive**: Use a FAT-formatted drive (FAT32 works) and put the file in
   the root of its first partition. The touchscreen mounts the drive
