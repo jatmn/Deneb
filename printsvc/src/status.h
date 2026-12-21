@@ -81,6 +81,7 @@ typedef struct {
     deneb_error_t error;
     bool print_interrupted;
     bool print_interrupted_known;
+    long long notice_sample_ms; /* record poll on CLOCK_MONOTONIC */
 } deneb_status_t;
 
 /* Neither the cached reading nor a late reply to an outstanding M105

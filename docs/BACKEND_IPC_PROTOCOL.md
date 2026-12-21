@@ -63,6 +63,10 @@ Frame format: "10001<{json_payload}"
   or power loss interrupted a print and its notice remains active.
   Only an explicit `false` confirms that no notice remains. Clients
   can display or dismiss the notice. The print never resumes.
+- When `printInterrupted` is true, `noticeSampleMs` gives the record
+  poll time in `CLOCK_MONOTONIC` milliseconds as a decimal string. Web
+  uses it to recognize status sampled before a confirmed dismissal
+  even if the frame arrives later. Older or full frames may omit it.
 - X, Y, Z, E: position (float)
 - uuid: print job UUID (string)
 - source: print source (string)

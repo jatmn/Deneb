@@ -75,6 +75,18 @@ bool deneb_status_material_sample_ready(const deneb_status_t *s)
     return now >= s->material_sample_ms && now - s->material_sample_ms < DENEB_STATUS_STALE_MS;
 }
 
+/* Never drop telemetry to make room for an optional sample time. */
+static int append_sample(char *out, size_t out_sz, int n, const char *key, long long ms)
+{
+    char sample[48];
+    int added = snprintf(sample, sizeof(sample), ",\"%s\":\"%lld\"}", key, ms);
+    if (added > 0 && (size_t)added < sizeof(sample) && (size_t)added <= out_sz - (size_t)n) {
+        memcpy(out + n - 1, sample, (size_t)added + 1);
+        n += added - 1;
+    }
+    return n;
+}
+
 int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size_t out_sz)
 {
     char file[256];
@@ -171,19 +183,10 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
                  status->time_total, status->time_left,
                  req, status->fault ? "[1]" : "[]");
 
-    /* Never drop core telemetry to make room for the optional probe time. */
-    if (n > 0 && (size_t)n < out_sz && deneb_status_material_sample_ready(status)) {
-        char sample[48];
-        int added = snprintf(sample, sizeof(sample), ",\"materialSampleMs\":\"%lld\"}",
-                             status->material_sample_ms);
-        if (added > 0 && (size_t)added < sizeof(sample) && (size_t)added <= out_sz - (size_t)n) {
-            memcpy(out + n - 1, sample, (size_t)added + 1);
-            n += added - 1;
-        }
-    }
-
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
+    if (deneb_status_material_sample_ready(status))
+        n = append_sample(out, out_sz, n, "materialSampleMs", status->material_sample_ms);
     if (status->plate_id && !status->fault &&
         (status->state == DENEB_PRINT_STATE_IDLE || status->state == DENEB_PRINT_STATE_COMPLETE)) {
         int added = snprintf(out + n - 1, out_sz - (size_t)n + 1,
@@ -245,6 +248,8 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
             n += added - 1;
         }
     }
+    if (status->print_interrupted && status->notice_sample_ms > 0)
+        n = append_sample(out, out_sz, n, "noticeSampleMs", status->notice_sample_ms);
     return n;
 }
 

@@ -278,6 +278,7 @@ void deneb_print_service_poll_record(deneb_print_service_t *svc, long long now_m
     deneb_print_record_tracker_poll(&svc->record, &svc->status, now_ms, wall_s);
     svc->status.print_interrupted = svc->record.notice;
     svc->status.print_interrupted_known = svc->record.moved;
+    svc->status.notice_sample_ms = svc->record.notice ? now_ms : 0;
 }
 
 int deneb_print_service_dismiss_notice(deneb_print_service_t *svc)
@@ -285,6 +286,7 @@ int deneb_print_service_dismiss_notice(deneb_print_service_t *svc)
     if (!svc || deneb_print_record_tracker_dismiss(&svc->record))
         return -1;
     svc->status.print_interrupted = false;
+    svc->status.notice_sample_ms = 0;
     return 0;
 }
 

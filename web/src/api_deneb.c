@@ -478,9 +478,10 @@ static void update_review(const deneb_update_notice_t *update, char out[65])
 }
 #endif
 
-/* The dismissal reply can precede both card cleanup and the next status.
- * Remember only the reviewed interruption in that cached status sample. */
+/* A status sampled before dismissal can arrive after the command reply.
+ * The service and Web share CLOCK_MONOTONIC on the printer. */
 static struct {
+    uint64_t confirmed_ms;
     uint32_t status_ms;
     char review[65];
 } dismissed_print;
@@ -499,7 +500,12 @@ void api_deneb_notices_get(const http_request_t *req, http_response_t *resp)
     bool readable = state->print_interrupted && deneb_print_record_read_notice(&record) == 1;
     if (readable)
         deneb_print_record_review(&record, review);
-    if (!state->print_interrupted || state->last_update_ms != dismissed_print.status_ms ||
+    /* Older or full frames lack the sample time. Only suppress the cached
+     * frame in that case so a later unreadable notice can still surface. */
+    bool newer = state->notice_sample_ms && dismissed_print.confirmed_ms
+        ? state->notice_sample_ms > dismissed_print.confirmed_ms
+        : state->last_update_ms != dismissed_print.status_ms;
+    if (!state->print_interrupted || newer ||
         (readable && strcmp(review, dismissed_print.review)))
         dismissed_print.review[0] = '\0';
     if (!state->print_interrupted || dismissed_print.review[0]) {
@@ -594,6 +600,9 @@ void api_deneb_notices_dismiss_post(const http_request_t *req, http_response_t *
             return;
         }
         if (reviewed) {
+            struct timespec now;
+            dismissed_print.confirmed_ms = clock_gettime(CLOCK_MONOTONIC, &now) == 0
+                ? (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000 : 0;
             dismissed_print.status_ms = backend_zmq_get_state()->last_update_ms;
             memcpy(dismissed_print.review, review, sizeof(review));
         }

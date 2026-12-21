@@ -120,7 +120,12 @@ const printer_state_t *__wrap_backend_zmq_get_state(void)
     static printer_state_t interrupted;
     interrupted = *state;
     interrupted.print_interrupted = true;
-    if (!access("next-interruption", F_OK))
+    /* Same later receipt, sampled on opposite sides of the dismissal. */
+    if (!access("queued-interruption", F_OK))
+        interrupted.notice_sample_ms = 1;
+    else if (!access("next-interruption", F_OK))
+        interrupted.notice_sample_ms = INT64_MAX;
+    if (interrupted.notice_sample_ms)
         ++interrupted.last_update_ms;
     return &interrupted;
 }

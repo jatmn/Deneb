@@ -145,6 +145,10 @@ module.exports = async function checkNotices(root, request, web, token) {
     card = fields['jobs-notices'] = {};
     await refresh();
     assert.ok(card.hidden, 'a new card must not offer the same dismissal');
+    // A pre-dismissal status frame can arrive after the command reply.
+    fs.writeFileSync(file('queued-interruption'), '');
+    await refresh();
+    assert.ok(card.hidden, 'a queued frame must not restore the dismissed record');
     fs.unlinkSync(print);
     await refresh();
     assert.ok(card.hidden, 'the dismissed record is gone but status is still catching up');
@@ -166,6 +170,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     // Jobs reads again. Even an unreadable replacement must be shown.
     fs.unlinkSync(file('interrupted'));
     fs.unlinkSync(print);
+    fs.unlinkSync(file('queued-interruption'));
     fs.writeFileSync(file('next-interruption'), '');
     fs.writeFileSync(file('interrupted'), '');
     await refresh();
@@ -175,6 +180,7 @@ module.exports = async function checkNotices(root, request, web, token) {
 
     // An observed clear also retires the dismissal, even if the fixture
     // reuses the same status timestamp.
+    fs.unlinkSync(file('next-interruption'));
     fs.writeFileSync(print, record);
     await refresh();
     await rows[1].onclick();
@@ -189,5 +195,4 @@ module.exports = async function checkNotices(root, request, web, token) {
     assert.match(rows[0].textContent, /interrupted\n.*microSD/);
     assert.equal(writes.length, 7);
     fs.unlinkSync(file('interrupted'));
-    fs.unlinkSync(file('next-interruption'));
 };
