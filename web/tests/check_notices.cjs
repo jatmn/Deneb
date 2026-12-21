@@ -40,6 +40,10 @@ module.exports = async function checkNotices(root, request, web, token) {
                 if (failRead) throw Error('link lost');
             }
             const response = await request(true, url, method, body, {...web, ...headers});
+            // The service replies before its next status publication. Keep
+            // the fixture's interruption flag set until the test clears it.
+            if (url === dismiss && response.status === 200 && JSON.parse(body).notice === 'print_interrupted')
+                fs.writeFileSync(file('interrupted'), '');
             return {status: response.status, ok: response.status === 200,
                 json: async () => JSON.parse(response.data)};
         }
@@ -141,4 +145,31 @@ module.exports = async function checkNotices(root, request, web, token) {
     }
     await refresh();
     assert.ok(card.hidden);
+    fs.unlinkSync(print);
+    await refresh();
+    assert.ok(card.hidden, 'the dismissed record is gone but status is still catching up');
+    saveUpdate('2.2');
+    await refresh();
+    assert.deepEqual(rows.map(el => el.tag), ['p', 'button']);
+    assert.match(rows[0].textContent, /2\.2 → 2\.3/);
+    fs.unlinkSync(update);
+
+    // A new interruption can arrive between reads without an intervening clear.
+    fs.writeFileSync(print, record.replace('<part>', 'next'));
+    await refresh();
+    assert.match(rows[0].textContent, /next\.gcode/);
+    assert.equal(writes.length, 5);
+    await rows[1].onclick();
+    assert.equal(writes.length, 6);
+    fs.unlinkSync(file('interrupted'));
+    await refresh();
+    assert.ok(card.hidden);
+
+    fs.unlinkSync(print);
+    fs.writeFileSync(file('interrupted'), '');
+    await refresh();
+    assert.deepEqual(rows.map(el => el.tag), ['p']);
+    assert.match(rows[0].textContent, /interrupted\n.*microSD/);
+    assert.equal(writes.length, 6);
+    fs.unlinkSync(file('interrupted'));
 };

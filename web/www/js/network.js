@@ -133,11 +133,15 @@ Deneb.network = {
         result.textContent = feedback || '';
 
         function show(kind, record) {
-            if (record === null) return;
-            if (!record || typeof record !== 'object' || Array.isArray(record)) throw Error();
-            /* Status may still describe the service iteration before the reply. */
-            if (dismissed && record.review === dismissed) return;
+            if (record !== null && (!record || typeof record !== 'object' || Array.isArray(record))) throw Error();
             var interrupted = kind === 'print_interrupted';
+            // The service can remove the file before it publishes the clear.
+            // Until then a refresh can return the old review or an empty record.
+            if (interrupted && card.dismissedPrint) {
+                if (record && (record.review === card.dismissedPrint || !Object.keys(record).length)) return;
+                card.dismissedPrint = null;
+            }
+            if (record === null || (dismissed && record.review === dismissed)) return;
             var title = t(interrupted ? 'interrupted' : 'updated');
             var details;
             if (interrupted && !Object.keys(record).length) {
@@ -172,7 +176,8 @@ Deneb.network = {
                 var accepted;
                 Deneb.network.dismissing = Deneb.api.post(route + '/dismiss', body).then(function(reply) {
                     if (!reply || reply.message !== 'Dismissed') throw Error();
-                    accepted = record.review;
+                    if (interrupted) card.dismissedPrint = record.review;
+                    else accepted = record.review;
                     return t('done');
                 }).catch(function(error) {
                     return error.rejected ? t('changed') : t('unknown');
