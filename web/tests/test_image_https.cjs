@@ -430,9 +430,16 @@ touch changed
     fs.chmodSync(pairFile, 0o600);
     const proposed = JSON.stringify({...JSON.parse(body), pairing_code: code});
     assert.equal((await request(null, setup, 'POST', proposed, web)).status, 403);
-    const accessFile = path.join(root, 'web-auth.conf');
-    const assertNoAccessFile = () => assert.throws(() => fs.readFileSync(accessFile), {code: 'ENOENT'});
-    assertNoAccessFile();
+    function readAccessFile() {
+        const fd = fs.openSync(path.join(root, 'web-auth.conf'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+        try {
+            assert.equal(fs.fstatSync(fd).mode & 0o777, 0o600);
+            return fs.readFileSync(fd);
+        } finally {
+            fs.closeSync(fd);
+        }
+    }
+    assert.throws(readAccessFile, {code: 'ENOENT'});
     const staging = path.join(root, '.web-auth.conf.tmp');
     function assertNotSaved(reply, outcome) {
         assert.equal(reply.status, 503);
@@ -442,7 +449,7 @@ touch changed
     }
     fs.mkdirSync(staging);
     assertNotSaved(await request(true, setup, 'POST', proposed, web), 'rejected');
-    assertNoAccessFile();
+    assert.throws(readAccessFile, {code: 'ENOENT'});
     assert.equal(fs.existsSync(pairFile), false, 'a consumed pairing code stays single use');
     assert.equal((await reserve()).status, 403, 'failed initial save must not enable administration');
     fs.rmdirSync(staging);
@@ -450,12 +457,7 @@ touch changed
     assert.equal((await pairCura(web)).status, 200);
     assert.equal((await reserve()).status, 403, 'Cura pairing must not complete Web setup');
     assert.equal(await pair(open, issue()), 200);
-    const accessFd = fs.openSync(accessFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-    try {
-        assert.equal(fs.fstatSync(accessFd).mode & 0o777, 0o600);
-    } finally {
-        fs.closeSync(accessFd);
-    }
+    readAccessFile();
     await curaSave(false, '/', 2);
     assert.equal((await material(true, {Authorization: 'Bearer fake'}, '', 3)).status, 403);
     assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version: 2});
@@ -1178,7 +1180,7 @@ touch changed
     const { id, key: pairingKey } = JSON.parse(pairing.data);
     assert.ok(id && pairingKey);
     const checkCura = async () => JSON.parse((await request(true, '/api/v1/auth/check/' + id)).data).message;
-    const accessOriginal = fs.readFileSync(accessFile);
+    const accessOriginal = readAccessFile();
     fs.writeFileSync(path.join(root, 'short-random-read'), '');
     assertNotSaved(await pairCura(access), 'rejected');
     for (const change of [() => pairCura(access),
@@ -1186,7 +1188,7 @@ touch changed
         () => request(true, setup, 'POST', JSON.stringify(open), access)]) {
         fs.writeFileSync(path.join(root, 'fail-auth-file-sync'), '');
         assertNotSaved(await change(), 'rejected');
-        assert.ok(accessOriginal.equals(fs.readFileSync(accessFile)));
+        assert.ok(accessOriginal.equals(readAccessFile()));
         assert.equal(fs.existsSync(staging), false);
         assert.equal((await request(true, jobs)).status, 401);
         assert.equal((await request(true, jobs, 'GET', '', access)).status, 200);
