@@ -233,12 +233,13 @@ static const char *after_label(const char *line, const char *label)
     return strncmp(line, label, n) == 0 ? line + n + strspn(line + n, " \t") : NULL;
 }
 
-/* Connect reports all three fields on a single line. Only publish them
- * together, after the closing quote and the end of the report. */
-static int parse_connect_identity(const char *type, deneb_status_t *status)
+/* The carried 1.5.3 controller starts at PCB_ID. The public Connect
+ * source also sends MACHINE_TYPE. Validate the entire line either way. */
+static int parse_connect_identity(const char *type, const char *board,
+                                  deneb_status_t *status)
 {
-    size_t n = strcspn(type, " \t");
-    if (!n || n >= sizeof(status->machine_type))
+    size_t n = type ? strcspn(type, " \t") : 0;
+    if (type && (!n || n >= sizeof(status->machine_type)))
         return 0;
     for (size_t i = 0; i < n; ++i) {
         unsigned char c = (unsigned char)type[i];
@@ -246,7 +247,8 @@ static int parse_connect_identity(const char *type, deneb_status_t *status)
             return 0;
     }
 
-    const char *board = after_label(type + n + strspn(type + n, " \t"), "PCB_ID:");
+    if (type)
+        board = after_label(type + n + strspn(type + n, " \t"), "PCB_ID:");
     if (!board || !isdigit((unsigned char)*board))
         return 0;
     char *end;
@@ -268,8 +270,13 @@ static int parse_connect_identity(const char *type, deneb_status_t *status)
         if (!isprint((unsigned char)build[i]))
             return 0;
 
-    memcpy(status->machine_type, type, n);
-    status->machine_type[n] = '\0';
+    if (type) {
+        memcpy(status->machine_type, type, n);
+        status->machine_type[n] = '\0';
+    } else if (status->machine_type[0]) {
+        /* Never combine a shorter response with an earlier machine name. */
+        return 1;
+    }
     status->pcb_id = (int)id;
     status->pcb_id_valid = true;
     memcpy(status->firmware, build, len);
@@ -284,8 +291,9 @@ static int parse_version_line(const char *line, deneb_status_t *status)
     if (echo)
         line = echo;
     const char *type = after_label(line, "MACHINE_TYPE:");
-    if (type)
-        return parse_connect_identity(type, status);
+    const char *board = after_label(line, "PCB_ID:");
+    if (type || board)
+        return parse_connect_identity(type, board, status);
 
     const char *firmware = strstr(line, "FIRMWARE_NAME:");
     if (firmware) {
