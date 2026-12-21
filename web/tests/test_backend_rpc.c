@@ -19,6 +19,27 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#ifndef TEST_WEB_BACKEND
+#include <stdarg.h>
+#include <syslog.h>
+
+static unsigned slow_commands;
+void syslog(int level, const char *format, ...)
+{
+    char line[80];
+    int end = -1;
+    unsigned elapsed;
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof(line), format, args);
+    va_end(args);
+    assert(level == LOG_WARNING);
+    assert(sscanf(line, "slow command %u ms%n", &elapsed, &end) == 1 && elapsed >= 250);
+    assert(end > 0 && !line[end]);
+    slow_commands++;
+}
+#endif
+
 static const struct {
     const char *reply;
     int expected;
@@ -716,6 +737,7 @@ int main(void)
 #else
     assert(backend_send_macro("home") == DENEB_COMMAND_UNCONFIRMED);
     assert(rpc_socket == NULL);
+    assert(slow_commands == 1);
 #endif
     assert(clock_gettime(CLOCK_MONOTONIC, &end) == 0);
     long elapsed_ms = (end.tv_sec - start.tv_sec) * 1000 +
@@ -726,6 +748,9 @@ int main(void)
     zmq_close(server);
     test_pending_recovery();
     zmq_ctx_term(zmq_ctx);
+#ifndef TEST_WEB_BACKEND
+    assert(slow_commands == 1); /* A second timeout inside the minute stays quiet. */
+#endif
     assert(chdir("/") == 0 && rmdir(dir) == 0);
     return 0;
 }

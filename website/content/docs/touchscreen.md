@@ -679,6 +679,21 @@ shown here comes from the retired two-file install and lists its `.deneb`
 packages only. It changes for the Deneb image; see
 [Installing Deneb](/docs/quick-start/).
 
+## Checking a slow touchscreen
+
+On a development image with console access, run `logread -e deneb-ui`.
+The system log reports a page change, redraw, status poll or printer
+command that takes 250 ms or longer. Each type can appear once per
+minute. A slow command warning describes a delay. Check the printer's
+status before repeating an action.
+
+The touchscreen also samples its resident memory (RSS) once a minute.
+It reports growth of at least 1 MiB since the first sample or the last
+report. Loading a print preview can increase memory use. A single
+warning does not establish a leak.
+These warnings contain only the activity and measurements. They stay
+out of the USB summary and never restart the interface or stop a print.
+
 ## Network from the panel
 
 Wi-Fi and Ethernet are configured from USB files:
