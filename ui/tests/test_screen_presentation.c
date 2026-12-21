@@ -6,8 +6,10 @@
 #include "manual_operation.h"
 #include "pending_job_dispatch.h"
 #include "print_state_rules.h"
+#include "remote_activity.h"
 #include "screen_mgr.h"
 #include "sd_card.h"
+#include "usb_media.h"
 
 #include <assert.h>
 #include <inttypes.h>
@@ -34,6 +36,22 @@ static unsigned root_refreshes;
 static deneb_sd_state_t card = DENEB_SD_READY;
 static uint64_t card_token;
 static unsigned card_accepts;
+static unsigned warnings;
+static bool compatible = true;
+
+bool deneb_sd_format_supported(void) { return true; }
+uint64_t deneb_sd_replacement_choices(uint64_t *reformat)
+{
+    *reformat = card_token;
+    return compatible ? card_token : 0;
+}
+
+void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)
+{
+    assert(replacement == card_token && origin == &screen_print);
+    ++warnings;
+    screen_mgr_replace(origin); /* Cancel returns to a newly checked browser. */
+}
 
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool check_empty)
 {
@@ -56,10 +74,13 @@ int backend_has_active_print_context(void) { return observed.is_printing; }
 int backend_is_ready(void) { return 1; }
 int backend_manual_action_allowed(void) { return !observed.is_printing; }
 int backend_print_start_allowed(void) { return 0; }
+void backend_poll(void) {}
+int backend_has_stoppable_print_context(void) { return observed.is_printing; }
 int backend_is_stop_print_inflight(void) { return 0; }
-int backend_pause_print(void) { return -1; }
+static unsigned pauses, stops;
+int backend_pause_print(void) { pauses++; return DENEB_COMMAND_UNCONFIRMED; }
 int backend_resume_print(void) { return -1; }
-int backend_stop_print(void) { return -1; }
+int backend_stop_print(void) { stops++; return -1; }
 int backend_send_reviewed_job(const char *path, const char *review)
 {
     (void)path;
@@ -81,6 +102,20 @@ int backend_send_gcodes(const char *const *gcodes, size_t count)
     return 0;
 }
 
+static pthread_t display_thread;
+static atomic_bool hold_selection;
+static atomic_uint selections;
+static const char *selected_guid;
+
+void __wrap_deneb_print_profile_read_loaded_material_guid(char *out, size_t size)
+{
+    assert(!pthread_equal(display_thread, pthread_self()));
+    snprintf(out, size, "%s", selected_guid);
+    atomic_fetch_add(&selections, 1);
+    while (atomic_load(&hold_selection))
+        usleep(1000);
+}
+
 static unsigned material_requests;
 uint64_t backend_new_manual_request(void)
 {
@@ -89,7 +124,8 @@ uint64_t backend_new_manual_request(void)
 int backend_send_command(const char *verb, const char *payload)
 {
     static const struct { const char *action; int target, previous; } moves[] = {
-        {"set", 210, 0}, {"unload", 210, 210}, {"load", 210, 210},
+        {"set", 245, 0}, {"unload", 245, 245}, {"load", 245, 245},
+        {"set", 230, 0}, {"feed", 230, 230}, {"retract", 230, 230}, {"set", 0, 230},
         {"set", 210, 0}, {"load", 210, 210}, {"set", 0, 210}
     };
     unsigned i = material_requests - 1;
@@ -170,6 +206,31 @@ static void click(const char *text)
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
 }
 
+static lv_obj_t *material_slider(void)
+{
+    lv_obj_t *panel = lv_obj_get_parent(visible_button(locale_get("temp.set")));
+    lv_obj_t *slider = lv_obj_get_child_by_type(panel, 0, &lv_slider_class);
+    assert(slider && lv_obj_is_visible(slider));
+    return slider;
+}
+
+static void expect_proposal(int degrees)
+{
+    lv_obj_t *set = visible_button(locale_get("temp.set"));
+    for (int i = 0; i < 300 && lv_obj_has_state(set, LV_STATE_DISABLED); ++i) {
+        usleep(1000);
+        lv_tick_inc(5);
+        lv_timer_handler();
+    }
+    assert(!lv_obj_has_state(set, LV_STATE_DISABLED));
+    char value[16];
+    snprintf(value, sizeof(value), "%d\u00b0C", degrees);
+    lv_obj_t *target = find_label(lv_obj_get_parent(set), value);
+    lv_obj_update_layout(set);
+    assert(target && lv_obj_is_visible(target));
+    assert(lv_slider_get_value(material_slider()) == degrees);
+}
+
 static unsigned tick_count(unsigned steps)
 {
     unsigned initial = state_reads;
@@ -185,6 +246,21 @@ static unsigned tick_count(unsigned steps)
 static void check_diagnostics_usb_export(void)
 {
     screen_mgr_push(&screen_diagnostics);
+    unlink(DENEB_ACTIVITY_PATH);
+    click(locale_get("lan.title"));
+    assert(find_label(lv_screen_active(), locale_get("lan.empty")));
+    deneb_remote_attempt("/cluster-api/v1/print_jobs/", "DELETE", false);
+    deneb_remote_attempt("/api/v1/print_job", "POST", true);
+    tick_count(3);
+    assert(find_label(lv_screen_active(), "Cura API DELETE"));
+    assert(find_label(lv_screen_active(), "Job POST"));
+    assert(find_label(lv_screen_active(), locale_get("lan.denied")));
+    assert(find_label(lv_screen_active(), locale_get("lan.routed")));
+    assert(!unlink(DENEB_ACTIVITY_PATH));
+    tick_count(3);
+    assert(!find_label(lv_screen_active(), "Job POST"));
+    assert(find_label(lv_screen_active(), locale_get("lan.empty")));
+    screen_mgr_pop();
     assert(find_label(lv_screen_active(), locale_get("diagnostics.message")));
     assert(!find_label(lv_screen_active(), locale_get("diagnostics.web_only")));
     lv_obj_t *button = visible_button(locale_get("diagnostics.export_logs"));
@@ -208,8 +284,9 @@ static bool named, hold_publish, publishing, stale_mount;
 static unsigned publishes;
 static const atomic_bool *publish_cancel;
 
-bool __wrap_usb_media_publish(const atomic_bool *cancel)
+bool __wrap_usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *receipt)
 {
+    *receipt = (usb_print_mount_t){0};
     pthread_mutex_lock(&mount_lock);
     publishes++;
     publish_cancel = cancel;
@@ -254,8 +331,9 @@ static void check_stale_mount(void)
     }
     lv_obj_t *notice = find_label(lv_screen_active(), warning);
     assert(notice);
-    /* The warning must be the only row, with no stale USB or local jobs. */
-    assert(lv_obj_get_child_count(lv_obj_get_parent(notice)) == 1);
+    /* Only the warning and the explicit source switch, never stale rows. */
+    lv_obj_t *list = lv_obj_get_parent(notice);
+    assert(lv_obj_get_child_count(list) == 2 && find_label(list, locale_get("print.saved")));
     screen_mgr_pop();
     pthread_mutex_lock(&mount_lock);
     stale_mount = false;
@@ -587,6 +665,23 @@ int main(int argc, char **argv)
     unsigned visible = tick_count(8);
     assert(find_label(lv_screen_active(), "Left 2 min"));
 
+    click(locale_get("print.pause"));
+    tick_count(2);
+    assert(find_label(lv_screen_active(), "Pause - unconfirmed"));
+    assert(lv_obj_has_state(visible_button(locale_get("print.pause")), LV_STATE_DISABLED));
+    click(locale_get("print.stop"));
+    tick_count(2);
+    assert(pauses == 1 && stops == 1 && find_label(lv_screen_active(), "Stop - failed"));
+    observed.connected = false;
+    tick_count(1);
+    assert(find_label(lv_screen_active(), "Left --:--"));
+    assert(lv_obj_has_state(visible_button(locale_get("print.stop")), LV_STATE_DISABLED));
+    observed.connected = true;
+    observed.is_printing = false;
+    tick_count(1);
+    assert(!find_label(lv_screen_active(), "Stop - failed"));
+    assert(lv_obj_has_state(visible_button(locale_get("print.stop")), LV_STATE_DISABLED));
+    observed.is_printing = true;
     click(locale_get("menu.material"));
     assert(strcmp(screen_mgr_current_name(), screen_material.name) == 0);
     observed.time_left = 240;
@@ -621,35 +716,84 @@ int main(int argc, char **argv)
     observed.is_printing = false;
     card = DENEB_SD_CHANGED;
     card_token = 123;
+    compatible = false;
     click(LV_SYMBOL_REFRESH);
+    assert(!find_label(lv_screen_active(), locale_get("storage.use")));
+    assert(find_label(lv_screen_active(), locale_get("storage.reformat")));
+    compatible = true;
+    click(locale_get("admin.format"));
+    assert(warnings == 1 && !card_accepts);
+    click(locale_get("admin.format"));
+    assert(warnings == 2 && !card_accepts);
     assert(!card_accepts);
     lv_obj_t *use = visible_button(locale_get("storage.use"));
     lv_obj_update_layout(use);
-    assert(lv_obj_get_y2(use) < lv_obj_get_content_height(lv_obj_get_parent(use)));
+    lv_obj_t *row = lv_obj_get_parent(use);
+    lv_obj_t *format = visible_button(locale_get("admin.format"));
+    assert(lv_obj_get_y2(row) < lv_obj_get_content_height(lv_obj_get_parent(row)));
+    assert(lv_obj_get_y2(use) <= lv_obj_get_content_height(row));
+    assert(lv_obj_get_y2(format) <= lv_obj_get_content_height(row));
+    assert(lv_obj_get_x2(format) < lv_obj_get_x(use));
+    assert(lv_obj_get_width(lv_obj_get_child(format, 0)) <= lv_obj_get_width(format));
     card_token++;
     click(locale_get("storage.use"));
     assert(card_accepts == 1 && card == DENEB_SD_CHANGED);
     assert(find_label(lv_screen_active(), locale_get("storage.failed")));
+    assert(!find_label(lv_screen_active(), locale_get("admin.format")));
     assert(!find_label(lv_screen_active(), locale_get("storage.use")));
     click(LV_SYMBOL_REFRESH);
     click(locale_get("storage.use"));
     assert(card_accepts == 2 && card == DENEB_SD_READY);
     assert(!find_label(lv_screen_active(), locale_get("storage.use")));
 
-    observed.nozzle_temp_cur = 210.0f;
+    display_thread = pthread_self();
+    observed.nozzle_temp_cur = 100.0f;
     click(locale_get("menu.material"));
+
+    /* A read may outlive its page. Pending Set cannot heat, even if a
+     * click is delivered directly. An operator edit beats a late result. */
+    selected_guid = "60636bb4-518f-42e7-8237-fe77b194ebe0";
+    atomic_store(&hold_selection, true);
+    click(locale_get("material.move"));
+    while (!atomic_load(&selections))
+        usleep(1000);
+    lv_obj_t *set = visible_button(locale_get("temp.set"));
+    assert(lv_obj_has_state(set, LV_STATE_DISABLED));
+    lv_obj_send_event(set, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *manual = material_slider();
+    lv_slider_set_value(manual, 205, LV_ANIM_OFF);
+    lv_obj_send_event(manual, LV_EVENT_VALUE_CHANGED, NULL);
+    tick_count(1);
+    expect_proposal(205);
+    click(LV_SYMBOL_LEFT);
+    selected_guid = "1CBFAEB3-1906-4B26-B2E7-6F777A8C197A";
     click(locale_get("material.load_change"));
+    atomic_store(&hold_selection, false);
+    expect_proposal(245);
+    assert(atomic_load(&selections) == 2 && !material_requests);
+    observed.nozzle_temp_cur = 245.0f;
     assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
     click(locale_get("temp.set"));
-    observed.nozzle_temp_set = 210;
+    observed.nozzle_temp_set = 245;
     strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
     tick_count(1);
     assert(strcmp(screen_mgr_current_name(), screen_material_workflow.name) == 0);
     lv_obj_t *load = visible_button(locale_get("material.load_short"));
+    /* Residual heat and the commanded setpoint alone cannot confirm a probe. */
+    assert(lv_obj_has_state(load, LV_STATE_DISABLED));
+    assert(lv_obj_has_state(visible_button(locale_get("material.unload_short")), LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(visible_button(locale_get("material.stop")), LV_STATE_DISABLED));
+    assert(find_label(lv_screen_active(), locale_get("status.wait")));
+    observed.material_sample_ms = lv_tick_get();
+    tick_count(1);
     click(locale_get("material.unload_short"));
     assert(lv_obj_has_state(load, LV_STATE_DISABLED));
     screen_mgr_push(&screen_language);
     observed.manual_state = DENEB_MANUAL_COMPLETE;
+    lv_tick_inc(DENEB_STATUS_STALE_MS);
+    tick_count(1);
+    assert(lv_obj_has_state(load, LV_STATE_DISABLED));
+    observed.material_sample_ms = lv_tick_get();
     tick_count(1);
     assert(!lv_obj_has_state(load, LV_STATE_DISABLED));
     click(LV_SYMBOL_LEFT);
@@ -661,6 +805,7 @@ int main(int argc, char **argv)
     observed.manual_state = DENEB_MANUAL_CANCELLED;
     observed.nozzle_temp_cur = 100.0f;
     observed.nozzle_temp_set = 0;
+    observed.material_sample_ms = 0;
     observed.current_req[0] = 0;
     tick_count(1);
     click(LV_SYMBOL_LEFT);
@@ -668,12 +813,73 @@ int main(int argc, char **argv)
     assert(cancel_requests == 1);
     click(LV_SYMBOL_LEFT);
 
+    /* The short-move page shares the heater and operation guards. */
+    selected_guid = "98c05714-bf4e-4455-ba27-57d74fe331e4";
+    click(locale_get("material.move"));
+    expect_proposal(260);
+    assert(material_requests == 3);
+    manual = material_slider();
+    lv_slider_set_value(manual, 230, LV_ANIM_OFF);
+    lv_obj_send_event(manual, LV_EVENT_VALUE_CHANGED, NULL);
+    expect_proposal(230);
+    observed.nozzle_temp_cur = 230.0f;
+    lv_obj_t *feed = visible_button(locale_get("material.feed"));
+    lv_obj_t *retract = visible_button(locale_get("material.retract"));
+    assert(lv_obj_has_state(feed, LV_STATE_DISABLED));
+    click(locale_get("temp.set"));
+    observed.nozzle_temp_set = 230;
+    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    tick_count(1);
+    assert(lv_obj_has_state(retract, LV_STATE_DISABLED));
+    observed.material_sample_ms = lv_tick_get();
+    tick_count(1);
+    click(locale_get("material.feed"));
+    assert(lv_obj_has_state(feed, LV_STATE_DISABLED));
+    assert(lv_obj_has_state(retract, LV_STATE_DISABLED));
+    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    observed.material_sample_ms = lv_tick_get();
+    tick_count(1);
+    assert(find_label(lv_screen_active(), locale_get("material.step_ready")));
+    click(locale_get("material.retract"));
+    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    tick_count(1);
+    click(LV_SYMBOL_LEFT);
+    assert(material_requests == 7); /* Includes exit cooldown. */
+    observed.nozzle_temp_set = 0;
+    observed.material_sample_ms = 0;
+    observed.current_req[0] = 0;
+    /* A stalled settings read must eventually leave the original
+     * manual target available. It cannot heat or revise the fallback. */
+    atomic_store(&hold_selection, true);
+    click(locale_get("material.move"));
+    while (atomic_load(&selections) < 4)
+        usleep(1000);
+    tick_count(3);
+    expect_proposal(210);
+    atomic_store(&hold_selection, false);
+    tick_count(1);
+    expect_proposal(210);
+    assert(material_requests == 7);
+    click(LV_SYMBOL_LEFT);
+
+    /* Neither a missing selection, a free-form type nor an imported
+     * identity with no stored temperature can pick a built-in preset. */
+    const char *unknown[] = {"", "PETG", "11111111-0000-0000-0000-000000000001"};
+    for (size_t i = 0; i < sizeof(unknown) / sizeof(unknown[0]); ++i) {
+        selected_guid = unknown[i];
+        click(locale_get("material.load_change"));
+        expect_proposal(210);
+        assert(material_requests == 7);
+        if (i + 1 < sizeof(unknown) / sizeof(unknown[0]))
+            click(LV_SYMBOL_LEFT);
+    }
     observed.nozzle_temp_cur = 210.0f;
-    click(locale_get("material.load_change"));
     assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
     click(locale_get("temp.set"));
     observed.nozzle_temp_set = 210;
     strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    tick_count(1);
+    observed.material_sample_ms = lv_tick_get();
     tick_count(1);
     load = visible_button(locale_get("material.load_short"));
     click(locale_get("material.load_short"));
@@ -691,7 +897,7 @@ int main(int argc, char **argv)
     screen_mgr_pop();
     screen_mgr_pop();
     assert(screen_mgr_depth() == 1);
-    assert(material_requests == 6);
+    assert(material_requests == 10);
     assert(locale_set("en") == 0);
     test_print_conflict();
     check_temperature_readings();

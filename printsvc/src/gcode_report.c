@@ -5,6 +5,7 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char *const names[] = {
@@ -51,13 +52,28 @@ static const deneb_gcode_rule_t rules[] = {
     {"M292", DENEB_GCODE_PRIVATE, NULL, "hotend configuration", 1},
     {"M301", DENEB_GCODE_PRIVATE, NULL, "heater configuration", 1},
     {"M304", DENEB_GCODE_PRIVATE, NULL, "heater configuration", 1},
-    {"M998", DENEB_GCODE_PRIVATE, NULL, "controller stop", 1},
-    {"M290", DENEB_GCODE_CONFLICT, NULL, "power budget", 1},
-    {"M401", DENEB_GCODE_CONFLICT, NULL, "quick stop", 1},
-    {"M405", DENEB_GCODE_CONFLICT, NULL, "flow sensor", 1},
-    {"M406", DENEB_GCODE_CONFLICT, NULL, "flow sensor", 1},
-    {"M407", DENEB_GCODE_CONFLICT, NULL, "flow sensor", 1}
+    {"M998", DENEB_GCODE_PRIVATE, NULL, "controller stop", 1}
 };
+
+/* Keep the file guard and offline explanations on the same list of
+ * incompatible meanings in the Connect inventory. */
+const deneb_gcode_rule_t *deneb_gcode_job_collision(unsigned m_code)
+{
+    static const deneb_gcode_rule_t power =
+        {NULL, DENEB_GCODE_CONFLICT, NULL, "power budget", 1};
+    static const deneb_gcode_rule_t stop =
+        {NULL, DENEB_GCODE_CONFLICT, NULL, "quick stop", 1};
+    static const deneb_gcode_rule_t flow =
+        {NULL, DENEB_GCODE_CONFLICT, NULL, "flow sensor", 1};
+    switch (m_code) {
+    case 290: return &power;
+    case 401: return &stop;
+    case 405:
+    case 406:
+    case 407: return &flow;
+    default: return NULL;
+    }
+}
 
 static const deneb_gcode_rule_t machine_series =
     {"M12000-series", DENEB_GCODE_PRIVATE, NULL, "machine control", 1};
@@ -103,8 +119,11 @@ const deneb_gcode_rule_t *deneb_gcode_rule_find(const char *line,
     code[0] = (char)letter;
     memcpy(code + 1, p, len);
     code[len + 1] = '\0';
-    if (!deneb_gcode_line_allowed(code, DENEB_GCODE_JOB))
-        return &refused;
+    if (!deneb_gcode_line_allowed(code, DENEB_GCODE_JOB)) {
+        const deneb_gcode_rule_t *collision = letter == 'M' ?
+            deneb_gcode_job_collision((unsigned)strtoul(code + 1, NULL, 10)) : NULL;
+        return collision ? collision : &refused;
+    }
     if (letter == 'M' && len == 5 && !strncmp(p, "120", 3))
         return &machine_series;
     for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); ++i) {

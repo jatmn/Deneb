@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -63,6 +64,72 @@ static inline void deneb_remote_attempt(const char *pattern, const char *method,
         (void)write(fd, line, sizeof(line));
     }
     close(fd);
+}
+
+enum { DENEB_ACTIVITY_ROWS = 5 };
+typedef struct {
+    long long age;
+    enum { LAN_CLUSTER, LAN_JOB, LAN_PRINTER, LAN_SETTINGS } group;
+    const char *method;
+    bool denied;
+} deneb_remote_event_t;
+
+/* Read only the visible tail. Never return strings from the file. An
+ * interrupted rotation or malformed record ends the usable history. */
+static inline unsigned deneb_remote_history(deneb_remote_event_t events[DENEB_ACTIVITY_ROWS])
+{
+    struct stat st;
+    int fd = activity_file(O_RDONLY, &st);
+    if (fd < 0)
+        return 0;
+    char rows[DENEB_ACTIVITY_ROWS][DENEB_EVENT_SIZE];
+    size_t bytes = st.st_size > (off_t)sizeof(rows) ? sizeof(rows) : (size_t)st.st_size;
+    bool ok = st.st_size > 0 && st.st_size <= DENEB_EVENT_SIZE * DENEB_EVENT_LIMIT &&
+              !(st.st_size % DENEB_EVENT_SIZE) &&
+              pread(fd, rows, bytes, st.st_size - (off_t)bytes) == (ssize_t)bytes;
+    close(fd);
+    struct timespec now;
+    if (!ok || clock_gettime(CLOCK_MONOTONIC, &now))
+        return 0;
+
+    unsigned count = 0;
+    for (size_t i = bytes / DENEB_EVENT_SIZE; i > 0; i--) {
+        char *line = rows[i - 1];
+        if (line[DENEB_EVENT_SIZE - 1] != '\n')
+            break;
+        line[DENEB_EVENT_SIZE - 1] = '\0';
+        size_t digits = strspn(line, "0123456789");
+        if (!digits || digits > 18 || line[digits] != ' ')
+            break;
+        long long stamp = strtoll(line, NULL, 10);
+        if (stamp > now.tv_sec)
+            break;
+        char *result = line + digits + 1;
+        char *group = strchr(result, ' ');
+        if (!group) break;
+        *group++ = '\0';
+        char *verb = strchr(group, ' ');
+        if (!verb) break;
+        *verb++ = '\0';
+        char *pad = strchr(verb, ' ');
+        if (!pad || pad + strspn(pad, " ") != line + DENEB_EVENT_SIZE - 1)
+            break;
+        *pad = '\0';
+        deneb_remote_event_t event = { .age = now.tv_sec - stamp };
+        if (!strcmp(result, "denied")) event.denied = true;
+        else if (strcmp(result, "routed")) break;
+        if (!strcmp(group, "cluster")) event.group = LAN_CLUSTER;
+        else if (!strcmp(group, "settings")) event.group = LAN_SETTINGS;
+        else if (!strcmp(group, "job")) event.group = LAN_JOB;
+        else if (!strcmp(group, "printer")) event.group = LAN_PRINTER;
+        else break;
+        if (!strcmp(verb, "post")) event.method = "POST";
+        else if (!strcmp(verb, "put")) event.method = "PUT";
+        else if (!strcmp(verb, "delete")) event.method = "DELETE";
+        else break;
+        events[count++] = event;
+    }
+    return count;
 }
 
 static inline bool deneb_remote_recent(void)

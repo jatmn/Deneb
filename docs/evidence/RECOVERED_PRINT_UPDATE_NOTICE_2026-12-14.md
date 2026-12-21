@@ -196,7 +196,9 @@ size was not measured.
   each save makes two fsync calls. The fsync latency on the installed card
   is not measured. Measure it before a supervised print on the image: a
   slow card could delay commands to the controller.
-- The API reports the notice. The browser page does not show it yet.
+- The [Jobs page](../WEB_UI.md) now shows both notices. The host
+  [HTTPS test](../../web/tests/check_notices.cjs) exercises the browser
+  scripts with the Web API and a stub print service.
 - The RAM monitor and RAM preview do not track jobs or show notices.
 - Resume after power loss is not built. It is an
   [open owner decision](../PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions).
