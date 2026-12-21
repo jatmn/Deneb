@@ -1,7 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include <assert.h>
-#include <stdarg.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <time.h>
+
+int test_clock_gettime(clockid_t id, struct timespec *ts);
 
 /* Exercise the production loop, including conflict handling, with a fake clock. */
 #undef BACKEND_COMM_STUB
@@ -10,6 +16,8 @@
 #define sysconf test_sysconf
 /* Static musl ships syslog with openlog and closelog in the same object. */
 #define syslog test_syslog
+/* Warnings go to a test logger, relative to a private directory. */
+#define DENEB_UI_LOG_SOCKET "log"
 #define usleep test_usleep
 #define DENEB_TOUCH_SOUND 1
 #define main deneb_main
@@ -22,8 +30,8 @@
 #undef clock_gettime
 
 static char *statm;
-static unsigned samples, warnings;
-static char last_warning[80];
+static unsigned samples;
+static int log_fd = -1;
 
 FILE *test_fopen(const char *path, const char *mode)
 {
@@ -38,14 +46,73 @@ long test_sysconf(int key)
     return 4096;
 }
 
+/* syslog() waits for its lock and for room in the log socket. */
 void test_syslog(int level, const char *format, ...)
 {
-    assert(level == LOG_WARNING);
-    va_list args;
-    va_start(args, format);
-    vsnprintf(last_warning, sizeof(last_warning), format, args);
-    va_end(args);
-    warnings++;
+    (void)level;
+    (void)format;
+    assert(!"the panel loop called syslog()");
+}
+
+/* Take the next queued warning, or with NULL check that none is left.
+ * Each one carries the deneb-ui identity, PID and daemon.warning. */
+static bool logged(const char *expected)
+{
+    char tag[32], line[160];
+    int size = snprintf(tag, sizeof(tag), "deneb-ui[%d]: ", (int)getpid());
+    ssize_t n = recv(log_fd, line, sizeof(line) - 1, MSG_DONTWAIT);
+    if (!expected)
+        return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+    if (n < 20 + size)
+        return false;
+    line[n] = '\0';
+    /* logd keeps what follows the priority and the 16-byte timestamp. */
+    return !memcmp(line, "<28>", 4) && line[19] == ' ' &&
+           !memcmp(line + 20, tag, (size_t)size) && !strcmp(line + 20 + size, expected);
+}
+
+/* What OpenWrt logd stores as the message: after the priority it drops a
+ * 16-byte timestamp when the 16th byte is a space. */
+static const char *logd_message(const char *line)
+{
+    const char *p = strchr(line, '>');
+    assert(p);
+    p++;
+    return strlen(p) > 16 && p[15] == ' ' ? p + 16 : p;
+}
+
+/* A four-digit PID put the space after "deneb-ui[1234]:" exactly where
+ * logd looks for the end of a timestamp, so the tag itself was dropped. */
+static void check_log_header(void)
+{
+    char header[64];
+    assert(ui_watch_log_header(header, sizeof(header), 1234, 0) == 36);
+    assert(!strcmp(header, "<28>Jan  1 00:00:00 deneb-ui[1234]: "));
+    assert(!strcmp(logd_message(header), "deneb-ui[1234]: "));
+    assert(ui_watch_log_header(header, sizeof(header), 12, 1767225599) > 0);
+    assert(!strcmp(header, "<28>Dec 31 23:59:59 deneb-ui[12]: "));
+    assert(!strcmp(logd_message(header), "deneb-ui[12]: "));
+    assert(strcmp(logd_message("<28>deneb-ui[1234]: slow page 300 ms"), "deneb-ui[1234]: slow page 300 ms"));
+}
+
+/* Another process filling the log, one socket per line like the panel. */
+static bool queue_other_line(void)
+{
+    static const struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = "log"};
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    assert(fd >= 0);
+    ssize_t n = sendto(fd, "x", 1, 0, (const struct sockaddr *)&addr, sizeof(addr));
+    int error = errno;
+    close(fd);
+    assert(n == 1 || error == EAGAIN || error == EWOULDBLOCK);
+    return n == 1;
+}
+
+static double real_ms(void)
+{
+    struct timespec ts;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &ts));
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
 }
 
 static uint64_t start_ms;
@@ -223,6 +290,8 @@ static void reset_fixture(uint64_t start, uint32_t duration,
 
 int main(void)
 {
+    check_log_header();
+
     /* Six 8 ms waits before the backend deadline shortens the next wait. */
     reset_fixture(UINT32_MAX - 4, 50, 8, 0);
     run_main_loop();
@@ -311,26 +380,34 @@ int main(void)
         assert(notice_prompts == (i == 0) && conflict_prompts == (i == 1));
     }
     test_zmq_fd = -1;
+    test_touch_fd = -1; /* Its number may be reused for the log. */
 
     close(pfd[0]);
     close(pfd[1]);
 
+    /* The warnings go to a datagram logger like OpenWrt logd. */
+    char dir[] = "/tmp/deneb-ui-log-XXXXXX";
+    int cwd = open(".", O_RDONLY | O_DIRECTORY);
+    assert(cwd >= 0 && mkdtemp(dir) && !chdir(dir));
+    static const struct sockaddr_un log_addr = {.sun_family = AF_UNIX, .sun_path = "log"};
+    log_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    assert(log_fd >= 0 && !bind(log_fd, (const struct sockaddr *)&log_addr, sizeof(log_addr)));
+
     /* A completed poll can cross the tick wrap. Repeated calls inside a
      * minute do not log again or reread process memory. */
-    assert(!warnings);
     samples = 0;
     uint64_t start = UINT32_MAX - 100;
     statm = "4096 1024 0 0 0 0 0\n";
     reset_fixture(start, 251, 1, 250);
     run_main_loop();
-    assert(samples == 1 && warnings == 1 && !strcmp(last_warning, "slow status 250 ms"));
+    assert(samples == 1 && logged("slow status 250 ms") && logged(NULL));
     reset_fixture(start + 300, 251, 1, 250);
     run_main_loop();
-    assert(samples == 1 && warnings == 1);
+    assert(samples == 1 && logged(NULL));
     statm = "4096 1152 0 0 0 0 0\n";
     reset_fixture(start + 60000, 251, 1, 250);
     run_main_loop();
-    assert(samples == 2 && warnings == 2 && !strcmp(last_warning, "slow status 250 ms"));
+    assert(samples == 2 && logged("slow status 250 ms") && logged(NULL));
 
     /* Small increases accumulate. A bad sample or a dip must not reset
      * the baseline and turn a return to the previous level into growth. */
@@ -339,8 +416,35 @@ int main(void)
         statm = values[i];
         reset_fixture(start + (2 + i) * 60000, 1, 1, 0);
         run_main_loop();
-        assert(samples == i + 3 && warnings == (i < 2 ? 2 : 3));
+        assert(samples == i + 3);
+        assert(i != 2 || logged("RSS grew 1024 KiB to 5120 KiB"));
+        assert(logged(NULL));
     }
-    assert(!strcmp(last_warning, "RSS grew 1024 KiB to 5120 KiB"));
+
+    /* A stalled logger: its queue is full and nobody reads it. Both
+     * warnings are dropped, and the loop returns without waiting. */
+    unsigned queued = 0;
+    while (queue_other_line())
+        assert(++queued < 100000);
+    assert(queued > 0);
+    statm = "4096 2048";
+    double before = real_ms();
+    reset_fixture(start + 7 * 60000, 251, 1, 250);
+    run_main_loop();
+    assert(real_ms() - before < 1000 && samples == 8);
+
+    /* Once the logger catches up, the next warnings arrive. A dropped
+     * warning still started its minute and moved the RSS baseline. */
+    for (char line[2]; queued; --queued)
+        assert(recv(log_fd, line, sizeof(line), MSG_DONTWAIT) == 1 && line[0] == 'x');
+    assert(logged(NULL));
+    statm = "4096 2560";
+    reset_fixture(start + 8 * 60000, 251, 1, 250);
+    run_main_loop();
+    assert(samples == 9 && logged("RSS grew 2048 KiB to 10240 KiB"));
+    assert(logged("slow status 250 ms") && logged(NULL));
+
+    close(log_fd);
+    assert(!unlink("log") && !fchdir(cwd) && !rmdir(dir) && !close(cwd));
     return 0;
 }

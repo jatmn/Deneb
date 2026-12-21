@@ -1253,6 +1253,9 @@ report. Loading a print preview can increase memory use. A single
 warning does not establish a leak.
 These warnings contain only the activity and measurements. They stay
 out of the USB summary and never restart the interface or stop a print.
+If the system log is too busy to accept a warning, the touchscreen
+drops that warning instead of waiting, so a missing line does not
+prove that nothing was slow.
 
 ## Network from the panel
 
