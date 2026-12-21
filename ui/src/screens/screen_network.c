@@ -816,15 +816,21 @@ const screen_ops_t screen_network = {
 
 #if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
 /* A Wi-Fi import restarts time sync only after it saved and switched on
- * the station. An Ethernet import leaves Wi-Fi as it was. */
-void network_show_time_error_example(bool ethernet)
+ * the station, so the page opens with it on, as for a saved station. An
+ * Ethernet import leaves Wi-Fi as it was. Both then show the result. */
+static lv_obj_t *time_sync_example(bool ethernet)
 {
     catalog_wifi_on = !ethernet;
+    lv_obj_t *page = network_create();
     import_result_argument[0] = '\0';
     import_result_key = ethernet ? "network.eth_ntp_restart_failed" :
                                    "network.wifi_ntp_restart_failed";
     show_import_result();
+    return page;
 }
+
+static lv_obj_t *wifi_time_sync_example(void) { return time_sync_example(false); }
+static lv_obj_t *eth_time_sync_example(void) { return time_sync_example(true); }
 
 /* Only display the keyboard and choices. Never submit either form. */
 static lv_obj_t *keyboard_example(void)
@@ -860,5 +866,11 @@ const screen_ops_t screen_wifi_save_example = {
 };
 const screen_ops_t screen_wifi_forget_example = {
     .name = "settings.network", .create = forget_example, .show_back = true
+};
+const screen_ops_t screen_wifi_time_sync_example = {
+    .name = "settings.network", .create = wifi_time_sync_example, .destroy = network_destroy, .show_back = true
+};
+const screen_ops_t screen_eth_time_sync_example = {
+    .name = "settings.network", .create = eth_time_sync_example, .destroy = network_destroy, .show_back = true
 };
 #endif

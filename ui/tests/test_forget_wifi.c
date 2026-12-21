@@ -16,7 +16,7 @@
 
 extern const screen_ops_t screen_network;
 void screen_network_set_catalog_placeholder_mode(int enabled);
-void network_show_time_error_example(bool ethernet);
+extern const screen_ops_t screen_wifi_time_sync_example, screen_eth_time_sync_example;
 static bool idle = true, stopping, setup_ready;
 static pthread_t ui_thread;
 static const char *shown_ssid = "Test ' station";
@@ -266,13 +266,14 @@ static void check_time_sync_examples(void)
     unsigned reads = uci_reads;
     screen_network_set_catalog_placeholder_mode(1);
     for (int ethernet = 0; ethernet <= 1; ethernet++) {
-        screen_mgr_replace(&screen_network);
-        network_show_time_error_example(ethernet);
+        screen_mgr_replace(ethernet ? &screen_eth_time_sync_example : &screen_wifi_time_sync_example);
         lv_refr_now(NULL);
         lv_obj_t *root = lv_screen_active();
         lv_obj_t *power = find_switch(root);
         assert(power && lv_obj_has_state(power, LV_STATE_CHECKED) == !ethernet);
         assert(lv_obj_is_disabled(power) == ethernet);
+        /* The capture is taken without waiting: the knob must not be moving. */
+        assert(!lv_anim_get(power, NULL));
         assert(!label(root, locale_get("network.disconnect_wifi")) == ethernet);
         /* The warning stays inside the scrolled page, below the header. */
         lv_obj_t *warning = label(root, locale_get(ethernet ? "network.eth_ntp_restart_failed" :
