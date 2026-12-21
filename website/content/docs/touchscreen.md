@@ -900,7 +900,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 
 ### Notices after a restart or update
 
-- **Check build plate:** after a print, Stop, restart, or in-place update, Deneb blocks new prints, homing, and leveling until nozzle and bed readings drop below 60 °C with both targets off and you clear the plate in person and tap **Print removed**. Those readings cannot measure the temperature of the printed part itself—check that it is cool enough to handle before clearing the plate.
+- **Check build plate:** after a print or Stop, Deneb blocks new prints, homing, and leveling until nozzle and bed readings drop below 60 °C with both targets off and you clear the plate in person and tap **Print removed**. A restart or in-place update does not clear this request. Those readings cannot measure the temperature of the printed part itself—check that it is cool enough to handle before clearing the plate.
 - **Print interrupted:** shown after a restart or power loss mid-print with the last saved progress (which can trail by up to 5% or 5 minutes). Informational only—Deneb never resumes automatically.
 - **Firmware updated:** shown once on the first start of a newer Deneb version, naming the previous version.
 - **LAN requests:** tap the **LAN request** badge on Status within 15 seconds, or open **Maintenance → Diagnostics → LAN requests**, to see the five latest remote attempts ([what is recorded](/docs/network-security/#knowing-when-someone-used-it)).

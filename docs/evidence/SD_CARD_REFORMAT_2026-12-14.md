@@ -123,6 +123,11 @@ Every Web catalog carries the new strings.
 
 ## Open owner decision
 
+This section and the next describe 2026-12-14. Since then an
+[experimental formatter](../../image/README.md#reformatting-the-microsd-card)
+that calls `mke2fs` was written and tried on a virtual card. The image
+recipes leave it off, and the owner's decision is still open.
+
 The backend needs a tool that creates filesystems on the card. The image
 recipe selects no filesystem-creation package such as `e2fsprogs` and keeps
 OpenWrt's default BusyBox selection, which this record did not inspect for
