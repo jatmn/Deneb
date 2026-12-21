@@ -129,6 +129,7 @@ bool backend_zmq_poll(void)
     return false;
 }
 const printer_state_t *backend_zmq_get_state(void) { return &state; }
+const backend_cluster_fault_t *backend_zmq_get_cluster_fault(void) { return NULL; }
 const char *backend_zmq_get_status_event(size_t *len, uint64_t *revision)
 {
     static const char event[] = "data: {\"status\":\"idle\",\"connected\":true"
@@ -294,6 +295,9 @@ void backend_zmq_deinit(void) {}
 
 #else /* ========== REAL ZMQ IMPLEMENTATION ========== */
 
+#include "controller_fault.h"
+#include <fcntl.h>
+#include <unistd.h>
 #include <zmq.h>
 #include <errno.h>
 
@@ -314,6 +318,41 @@ static void *zmq_ctx = NULL;
 static void *status_sock = NULL;
 static void *rpc_sock = NULL;
 static printer_state_t state;
+static backend_cluster_fault_t cluster_fault;
+
+const backend_cluster_fault_t *backend_zmq_get_cluster_fault(void)
+{
+    return state.connected && state.has_error && cluster_fault.uuid[0] ? &cluster_fault : NULL;
+}
+
+/* Observe every accepted publication, including recoveries between client
+ * polls. The Connect fault timestamp is monotonic seconds as a string. */
+static void observe_cluster_fault(time_t now)
+{
+    const deneb_controller_fault_t *ref = state.has_error ?
+        deneb_controller_fault(state.error_key, state.error_detail) : NULL;
+    if (!ref) {
+        cluster_fault.uuid[0] = '\0';
+        return;
+    }
+    if (cluster_fault.uuid[0] && !strcmp(cluster_fault.code, ref->cluster_code))
+        return;
+
+    cluster_fault.uuid[0] = '\0';
+    int fd = open("/proc/sys/kernel/random/uuid", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return;
+    char uuid[37] = {0};
+    ssize_t n = read(fd, uuid, sizeof(uuid) - 1);
+    close(fd);
+    if (n != 36 || !deneb_print_is_job_uuid(uuid))
+        return;
+    memcpy(cluster_fault.uuid, uuid, sizeof(uuid));
+    cluster_fault.code = ref->cluster_code;
+    cluster_fault.message = ref->message;
+    snprintf(cluster_fault.timestamp, sizeof(cluster_fault.timestamp), "%lld", (long long)now);
+}
+
 static char *status_event;
 static size_t status_event_len;
 static uint64_t status_revision = 1;
@@ -618,6 +657,7 @@ int backend_zmq_init(void)
     deneb_status_state_init(&state);
     deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
     deneb_print_preheat_tracker_init(&preheat_tracker);
+    cluster_fault.uuid[0] = '\0';
     backend_route = deneb_print_backend_route_detect();
 #ifdef DENEB_RAM_PREVIEW
     backend_route.command_url = "";
@@ -674,8 +714,10 @@ bool backend_zmq_poll(void)
 #ifdef DENEB_IMAGE_STORAGE
     history_queue_retry(now.tv_sec);
 #endif
-    if (deneb_status_state_expire(&state, (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000)))
+    if (deneb_status_state_expire(&state, (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000))) {
+        cluster_fault.uuid[0] = '\0';
         ++status_revision;
+    }
     if (!status_sock) return false;
 
     /* ZMQ_FD is edge-triggered. Refresh ZMQ_EVENTS after each receive,
@@ -714,6 +756,7 @@ bool backend_zmq_poll(void)
                 continue;
             }
 
+            observe_cluster_fault(ts.tv_sec);
             if (status_fields_changed(&prev))
                 ++status_revision;
             log_status_transition(&state);
