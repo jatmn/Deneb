@@ -703,7 +703,6 @@ Deneb.cmdAbort = function() {
 
 Deneb.setLight = function(off) {
     var slider = document.getElementById('light-slider');
-    var output = document.getElementById('light-result');
     var status = Deneb.ui.lastStatus;
     if (!slider || Deneb.lightPending || !Deneb.ui.lightSupported(status) ||
         !Deneb.ui.controlsAvailable(status)) return;
@@ -712,11 +711,12 @@ Deneb.setLight = function(off) {
     var request = new window.AbortController();
     var timer = setTimeout(function() { request.abort(); }, 10000);
     Deneb.lightPending = true;
-    Deneb.ui.updateFrameLight(status);
     function report(key, fallback) {
-        output.textContent = value + '% · ' + Deneb.i18n.t(key, fallback);
+        // Control may be closed or rebuilt before the reply arrives.
+        Deneb.lightResult = {value: value, key: key, fallback: fallback};
     }
     report('web.heat.sending', 'Sending…');
+    Deneb.ui.updateFrameLight(status);
     return Deneb.api.put('/printer/led/brightness', value, request.signal).then(function() {
         report('web.light.accepted', 'Request accepted.');
     }).catch(function(error) {
