@@ -199,6 +199,36 @@ bool usb_media_on_mount(int fd)
     assert(!fstat(fd, &st) && S_ISREG(st.st_mode));
     return access("wrong-mount", F_OK) != 0;
 }
+
+static int web_media, held_root = -1;
+
+int usb_media_import_root(void)
+{
+    assert(held_root == -1);
+    if (web_media)
+        return web_media;
+    held_root = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    assert(held_root >= 0);
+    return held_root;
+}
+
+void usb_media_import_done(int root)
+{
+    assert(root == held_root && !close(root));
+    held_root = -1;
+}
+
+static void web_scan(int code, const char *expected)
+{
+    int channel[2], saved = dup(STDOUT_FILENO);
+    assert(saved >= 0 && !pipe(channel));
+    assert(dup2(channel[1], STDOUT_FILENO) >= 0 && !close(channel[1]));
+    assert(usb_web_updates_child() == code && held_root == -1);
+    assert(dup2(saved, STDOUT_FILENO) >= 0 && !close(saved));
+    char reply[256];
+    assert(read(channel[0], reply, sizeof(reply)) == (ssize_t)strlen(expected));
+    assert(!memcmp(reply, expected, strlen(expected)) && !close(channel[0]));
+}
 #endif
 
 static void script(const char *name, const char *body)
@@ -491,6 +521,24 @@ static void check_verdicts(void)
     assert(judge("usb/old.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_LEGACY);
     write_text("usb/notes.txt", "notes notes notes notes notes notes notes notes notes notes notes notes notes notes");
     assert(judge("usb/notes.txt", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_UNKNOWN);
+#ifdef DENEB_USB_MEDIA
+    /* Stock includes both the recognized archive and its payload. A
+     * failed verifier or unreadable mount invalidates the entire report. */
+    web_scan(0, "{\"signed\":1,\"bad_signature\":0,\"wrong_board\":1,\"stock\":2,\"raw\":1,\"legacy\":1}");
+    usign_exits(1);
+    web_scan(0, "{\"signed\":0,\"bad_signature\":2,\"wrong_board\":0,\"stock\":2,\"raw\":1,\"legacy\":1}");
+    usign_exits(2);
+    web_scan(1, "");
+    usign_exits(0);
+    write_text("wrong-mount", "");
+    web_scan(1, "");
+    assert(!unlink("wrong-mount"));
+    web_media = USB_MEDIA_ABSENT;
+    web_scan(2, "");
+    web_media = USB_MEDIA_BUSY;
+    web_scan(3, "");
+    web_media = 0;
+#endif
     const char *names[] = {"other.deneb", "openwrt.bin", "omega2.bin", "UM2C.img", "old.deneb", "notes.txt"};
     char path[32];
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
