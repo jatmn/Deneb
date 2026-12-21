@@ -1,0 +1,140 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#include "marlin_window.h"
+
+#include <assert.h>
+#include <string.h>
+
+/* Synthetic read-only transcripts for Marlin 2.1.2.8. Wire reference:
+ * https://github.com/MarlinFirmware/Marlin/blob/1cd56c4ccd483045eb5a92c99e3ad3b5ab1bea6d/Marlin/src/gcode/queue.cpp#L473-L510 */
+static void observe(deneb_marlin_window_t *w, const char *record)
+{
+    deneb_marlin_window_observe(w, record, strlen(record));
+}
+
+static void expect(deneb_marlin_window_t *w, deneb_probe_t probe, const char *expected)
+{
+    char output[DENEB_PROBE_BYTES] = "old";
+    assert(deneb_marlin_window_frame(w, probe, output, sizeof(output)) == strlen(expected));
+    assert(!strcmp(output, expected));
+}
+
+static deneb_marlin_window_t full_window(void)
+{
+    deneb_marlin_window_t w = deneb_marlin_window_begin(1);
+    expect(&w, DENEB_PROBE_M115, "N1 M115*39\n");
+    observe(&w, "FIRMWARE_NAME:Marlin");
+    observe(&w, "echo:busy: processing");
+    observe(&w, "ok");
+    observe(&w, "ok P15 B3");
+    observe(&w, "ok N1 P4");
+    observe(&w, "ok N2 P15 B3");
+    expect(&w, DENEB_PROBE_M114, "");
+    observe(&w, "ok N1 P15 B3\n");
+    expect(&w, DENEB_PROBE_M114, "N2 M114*37\n");
+    expect(&w, DENEB_PROBE_M115, "N3 M115*37\n");
+    expect(&w, DENEB_PROBE_M114, "");
+    assert(w.count == 2);
+    return w;
+}
+
+static void backpressure(void)
+{
+    deneb_marlin_window_t w = full_window();
+    observe(&w, "ok N3 P15 B3"); /* Out of order. */
+    observe(&w, "ok N1 P15 B3"); /* Retired. */
+    assert(w.count == 2);
+    observe(&w, "ok N2 P15 B1"); /* One slot reserved for line 3. */
+    observe(&w, "ok N2 P15 B3"); /* Duplicate cannot raise the limit. */
+    expect(&w, DENEB_PROBE_M114, "");
+    observe(&w, "ok N3 P1 B3");
+    expect(&w, DENEB_PROBE_M114, "N4 M114*35\n");
+    expect(&w, DENEB_PROBE_M115, "");
+    observe(&w, "ok N4 P0 B3");
+    expect(&w, DENEB_PROBE_M115, "");
+
+    w = full_window();
+    observe(&w, "ok N2 P15 B0");
+    expect(&w, DENEB_PROBE_M115, "");
+    observe(&w, "ok N3 P15 B2");
+    expect(&w, DENEB_PROBE_M115, "N4 M115*34\n");
+}
+
+static void resend(void)
+{
+    deneb_marlin_window_t w = full_window();
+    observe(&w, "Error:checksum mismatch, Last Line: 1");
+    observe(&w, "ok");
+    expect(&w, DENEB_PROBE_REPLAY, "");
+    observe(&w, "Resend: 2");
+    observe(&w, "ok N2 P15 B3");
+    expect(&w, DENEB_PROBE_REPLAY, "");
+    observe(&w, "ok\r\n");
+    assert(w.count == 2);
+    expect(&w, DENEB_PROBE_REPLAY, "N2 M114*37\n");
+    expect(&w, DENEB_PROBE_REPLAY, "");
+    observe(&w, "ok N2 P15 B3");
+    observe(&w, "ok N3 P15 B3"); /* Not replayed yet. */
+    expect(&w, DENEB_PROBE_M115, "");
+    expect(&w, DENEB_PROBE_REPLAY, "N3 M115*37\n");
+    expect(&w, DENEB_PROBE_M115, "");
+    observe(&w, "ok N3 P15 B2");
+    expect(&w, DENEB_PROBE_M115, "N4 M115*34\n");
+
+    w = full_window();
+    observe(&w, "Resend: 3");
+    observe(&w, "ok");
+    expect(&w, DENEB_PROBE_REPLAY, ""); /* Resend never acknowledges line 2. */
+    observe(&w, "ok N2 P15 B2");
+    expect(&w, DENEB_PROBE_REPLAY, "N3 M115*37\n");
+    observe(&w, "Resend: 3");
+    observe(&w, "ok");
+    expect(&w, DENEB_PROBE_REPLAY, "");
+    assert(w.phase == DENEB_TRACE_CLOSED);
+
+    w = full_window();
+    observe(&w, "Resend: 3");
+    observe(&w, "ok");
+    observe(&w, "ok N2 P15 B0");
+    expect(&w, DENEB_PROBE_REPLAY, "");
+    observe(&w, "start");
+    expect(&w, DENEB_PROBE_M114, "");
+
+    w = full_window();
+    observe(&w, "Error:checksum mismatch, Last Line: 1");
+    observe(&w, "Resend: 3"); /* Disagrees with Last Line. */
+    assert(w.phase == DENEB_TRACE_CLOSED);
+}
+
+static void boundaries(void)
+{
+    const char *stop[] = {"start\r\n", "Error:Printer halted.", "Resend: 1",
+                          "Resend: 4", "Resend: -1", "Resend: 2147483648",
+                          "Error:checksum mismatch, Last Line: 2147483647"};
+    for (size_t i = 0; i < sizeof(stop) / sizeof(*stop); ++i) {
+        deneb_marlin_window_t w = full_window();
+        observe(&w, stop[i]);
+        observe(&w, "ok");
+        observe(&w, "ok N2 P15 B3");
+        assert(w.phase == DENEB_TRACE_CLOSED && !w.count);
+        expect(&w, DENEB_PROBE_REPLAY, "");
+        expect(&w, DENEB_PROBE_M115, "");
+    }
+
+    deneb_marlin_window_t w = deneb_marlin_window_begin(0);
+    expect(&w, DENEB_PROBE_M114, "");
+    w = deneb_marlin_window_begin(INT32_MAX);
+    char tiny[8] = "old";
+    assert(!deneb_marlin_window_frame(&w, DENEB_PROBE_M115, tiny, sizeof(tiny)) && !tiny[0]);
+    expect(&w, (deneb_probe_t)105, "");
+    expect(&w, DENEB_PROBE_M115, "N2147483647 M115*28\n");
+    observe(&w, "ok N2147483647 P15 B3");
+    expect(&w, DENEB_PROBE_M115, ""); /* No implicit wrap or line reset. */
+}
+
+int main(void)
+{
+    backpressure();
+    resend();
+    boundaries();
+    return 0;
+}

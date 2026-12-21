@@ -121,13 +121,28 @@ static setup_page_t page;
 static bool active;
 static const screen_ops_t setup_screen;
 #ifndef DENEB_RAM_PREVIEW
-static uint64_t card_offer;
+static storage_offer_t card_offer;
+#ifdef BACKEND_COMM_STUB
+static deneb_sd_state_t example_card;
+#endif
+
+static const char *setup_card_prompt(void)
+{
+#ifdef BACKEND_COMM_STUB
+    if (example_card == DENEB_SD_CHANGED) {
+        card_offer.use = card_offer.reformat = 1;
+        return locale_get("storage.replace");
+    }
+    if (example_card == DENEB_SD_PREPARING)
+        return storage_prompt(example_card);
+#endif
+    return storage_offer_prompt(&card_offer);
+}
 
 static void use_card(lv_event_t *event)
 {
     lv_obj_t *body = lv_event_get_user_data(event);
     bool ready = storage_use_offer(&card_offer);
-    lv_obj_set_hidden(lv_event_get_current_target_obj(event), true);
     lv_label_set_text(body, locale_get(ready ? "setup.card_ready" : "storage.failed"));
     lv_obj_set_style_text_color(body, lv_color_hex(ready ? UI_COLOR_TEXT : UI_COLOR_WARN), 0);
 }
@@ -183,7 +198,7 @@ static lv_obj_t *setup_create(void)
     char storage[192];
     message = "RAM preview. Try the menus and language. Settings last until reboot. Printing, motion and heating are disabled.";
 #else
-    card_offer = 0;
+    card_offer = (storage_offer_t){0};
 #endif
     if (page == CARD) {
         title_key = "setup.card";
@@ -206,7 +221,7 @@ static lv_obj_t *setup_create(void)
             warn = true;
         }
 #else
-        message = storage_offer_prompt(&card_offer);
+        message = setup_card_prompt();
         if (message)
             warn = true;
         else
@@ -252,12 +267,10 @@ static lv_obj_t *setup_create(void)
     lv_obj_align(body, LV_ALIGN_TOP_LEFT, 2, 42);
 
 #ifndef DENEB_RAM_PREVIEW
-    if (card_offer) {
-        lv_obj_t *use = ui_create_btn(root, 288, 36, locale_get("storage.use"),
-                                      &deneb_font_14, UI_BTN_DEFAULT, use_card, body, NULL);
-        lv_obj_align(use, LV_ALIGN_BOTTOM_MID, 0, -48);
-    }
-
+    lv_obj_t *choices = storage_choices(&card_offer, &setup_screen, root, body,
+                                       288, 36, &deneb_font_14, use_card);
+    if (choices)
+        lv_obj_align(choices, LV_ALIGN_BOTTOM_MID, 0, -48);
 #endif
     lv_obj_t *left = ui_create_btn(root, 142, 40, locale_get(left_key),
                                    &deneb_font_14, UI_BTN_DEFAULT, left_click, NULL, NULL);
@@ -273,6 +286,32 @@ static const screen_ops_t setup_screen = {
     .create = setup_create,
     .show_back = false,
 };
+
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+/* The opt-in formatter's first-use and replacement prompts. Never inspect
+ * media or retain the example choices after laying out the buttons. */
+static lv_obj_t *setup_example(deneb_sd_state_t card)
+{
+    setup_page_t previous = page;
+    example_card = card;
+    page = CARD;
+    lv_obj_t *root = setup_create();
+    page = previous;
+    example_card = DENEB_SD_UNKNOWN;
+    card_offer = (storage_offer_t){0};
+    return root;
+}
+
+static lv_obj_t *first_example(void) { return setup_example(DENEB_SD_PREPARING); }
+static lv_obj_t *replace_example(void) { return setup_example(DENEB_SD_CHANGED); }
+
+const screen_ops_t screen_setup_card_example = {
+    .name = "setup.title", .create = first_example
+};
+const screen_ops_t screen_replace_card_example = {
+    .name = "setup.title", .create = replace_example
+};
+#endif
 
 bool deneb_setup_begin(void)
 {

@@ -305,7 +305,8 @@ int deneb_gcode_stream_next(deneb_gcode_stream_t *stream, char *line, size_t lin
         p = line;
         while (*p && isspace((unsigned char)*p))
             p++;
-        if (strncmp(p, ";LAYER:0", 8) == 0) {
+        /* The streamer starts its clock only at the first layer marker. */
+        if (strncmp(p, ";LAYER:0", 8) == 0 || !strcmp(p, ";LAYER_CHANGE")) {
             stream->last_layer_zero = 1;
             continue;
         }
