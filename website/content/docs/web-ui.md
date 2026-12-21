@@ -318,7 +318,9 @@ Clearing site data or switching browsers can start a second print.
 On the installed image, **Settings → Restart printer** works over HTTPS
 after Web setup. In Open Access, anyone on the network can request it.
 Finish all work and uploads, clear the queue and wait for the nozzle and
-bed to cool below 50 °C with heating off. Confirm within 15 seconds.
+bed to cool below 50 °C with heating off. The printer checks the unrounded
+readings, so it can offer confirmation when the display rounds up to
+50.0 °C. Confirm within 15 seconds.
 The printer checks again before it accepts. A restart closes all connections.
 Wait for the printer to start, then reload the page.
 
