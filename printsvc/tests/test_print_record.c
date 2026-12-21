@@ -486,13 +486,23 @@ static void test_service_sends_nothing(bool reviewed)
     assert(screen.connected && !screen.print_interrupted_known);
 
     remove_card(&svc.record, false);
-    deneb_print_service_poll_record(&svc, svc.record.next_try_ms, 1700001015);
+    long long polled_ms = svc.record.next_try_ms;
+    deneb_print_service_poll_record(&svc, polled_ms, 1700001015);
     assert(svc.status.print_interrupted);
-    assert(deneb_status_serialize_frame(&svc.status, frame, sizeof(frame)) > 0);
+    int size = deneb_status_serialize_frame(&svc.status, frame, sizeof(frame));
+    assert(size > 0);
     assert(strstr(frame, "\"printInterrupted\":true,"));
     assert(deneb_status_state_apply_json(&screen, NULL, frame + 6, retained,
                                          sizeof(retained), NULL, 0) == 0);
     assert(screen.print_interrupted_known && screen.print_interrupted);
+    assert(polled_ms > 0 && screen.notice_sample_ms == (uint64_t)polled_ms);
+
+    /* One byte short for the optional time still carries the notice. */
+    assert(deneb_status_serialize_frame(&svc.status, frame, (size_t)size) > 0);
+    assert(!strstr(frame, "noticeSampleMs"));
+    assert(deneb_status_state_apply_json(&screen, NULL, frame + 6, retained,
+                                         sizeof(retained), NULL, 0) == 0);
+    assert(screen.print_interrupted && !screen.notice_sample_ms);
 
     char reply[256];
     /* Even with an unverified controller, only the dismissal is accepted. */
@@ -516,6 +526,7 @@ static void test_service_sends_nothing(bool reviewed)
     const char *dismiss = reviewed ? frame : "DISMISS_NOTICE<{}";
     assert(deneb_printsvc_ipc_handle_frame(&svc, dismiss, reply, sizeof(reply)) == 0);
     assert(strstr(reply, "ok") && !svc.status.print_interrupted);
+    assert(!svc.status.notice_sample_ms);
     assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) != 0);
     deneb_print_service_poll_record(&svc, 17000, 1700001016);
     assert(!exists(DENEB_PRINT_RECORD_INTERRUPTED));

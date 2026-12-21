@@ -50,7 +50,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     Deneb.i18n.strings = require('../www/locales/en.json');
     for (const [, id] of Deneb.ui.pages.jobs().matchAll(/id="([^"]+)"/g))
         if (!id.startsWith('jobs-') || id === 'jobs-notices') fields[id] = {};
-    const card = fields['jobs-notices'];
+    let card = fields['jobs-notices'];
     const result = fields['notice-result'];
     const rows = [];
     Object.assign(fields['notice-list'], {appendChild(el) { rows.push(el); }});
@@ -141,4 +141,58 @@ module.exports = async function checkNotices(root, request, web, token) {
     }
     await refresh();
     assert.ok(card.hidden);
+    // Reopening Jobs replaces the card while the old status is still live.
+    card = fields['jobs-notices'] = {};
+    await refresh();
+    assert.ok(card.hidden, 'a new card must not offer the same dismissal');
+    // A pre-dismissal status frame can arrive after the command reply.
+    fs.writeFileSync(file('queued-interruption'), '');
+    await refresh();
+    assert.ok(card.hidden, 'a queued frame must not restore the dismissed record');
+    fs.unlinkSync(print);
+    await refresh();
+    assert.ok(card.hidden, 'the dismissed record is gone but status is still catching up');
+    saveUpdate('2.2');
+    await refresh();
+    assert.deepEqual(rows.map(el => el.tag), ['p', 'button']);
+    assert.match(rows[0].textContent, /2\.2 → 2\.3/);
+    fs.unlinkSync(update);
+
+    // A new interruption can arrive between reads without an intervening clear.
+    fs.writeFileSync(print, record.replace('<part>', 'next'));
+    await refresh();
+    assert.match(rows[0].textContent, /next\.gcode/);
+    assert.equal(writes.length, 5);
+    await rows[1].onclick();
+    assert.equal(writes.length, 6);
+
+    // The service clears the flag and reports another interruption before
+    // Jobs reads again. Even an unreadable replacement must be shown.
+    fs.unlinkSync(file('interrupted'));
+    fs.unlinkSync(print);
+    fs.unlinkSync(file('queued-interruption'));
+    fs.writeFileSync(file('next-interruption'), '');
+    fs.writeFileSync(file('interrupted'), '');
+    await refresh();
+    assert.deepEqual(rows.map(el => el.tag), ['p']);
+    assert.match(rows[0].textContent, /interrupted\n.*microSD/);
+    assert.equal(writes.length, 6);
+
+    // An observed clear also retires the dismissal, even if the fixture
+    // reuses the same status timestamp.
+    fs.unlinkSync(file('next-interruption'));
+    fs.writeFileSync(print, record);
+    await refresh();
+    await rows[1].onclick();
+    assert.equal(writes.length, 7);
+    fs.unlinkSync(file('interrupted'));
+    await refresh();
+    assert.ok(card.hidden);
+    fs.unlinkSync(print);
+    fs.writeFileSync(file('interrupted'), '');
+    await refresh();
+    assert.deepEqual(rows.map(el => el.tag), ['p']);
+    assert.match(rows[0].textContent, /interrupted\n.*microSD/);
+    assert.equal(writes.length, 7);
+    fs.unlinkSync(file('interrupted'));
 };

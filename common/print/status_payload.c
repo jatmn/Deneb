@@ -118,6 +118,7 @@ typedef enum {
     STATUS_MANUAL_ID,
     STATUS_MANUAL_STATE,
     STATUS_MATERIAL_SAMPLE,
+    STATUS_NOTICE_SAMPLE,
     STATUS_ACTIVE,
     STATUS_STOP_ALLOWED,
     STATUS_ERROR_KEY,
@@ -181,6 +182,7 @@ static const status_field_t status_fields[] = {
     SPECIAL("frameLightPct", FRAME_LIGHT),
     FIELD("jobLineNumber", INT, job_line_number),
     FIELD("policyRefused", TRUTH, policy_refused),
+    SPECIAL("noticeSampleMs", NOTICE_SAMPLE),
     SPECIAL("received_faults", FAULTS),
     FIELD("resumeNeedsStop", TRUTH, resume_needs_stop),
     FIELD("topcapIsPresent", TRUTH, topcap_present),
@@ -301,6 +303,7 @@ static void parse_status_field(const status_field_t *field, const char *value,
     case STATUS_PLATE_ID: payload->plate_id = deneb_manual_id_parse(decoded); break;
     case STATUS_MANUAL_ID: payload->manual_id = deneb_manual_id_parse(decoded); break;
     case STATUS_MATERIAL_SAMPLE: payload->material_sample_ms = deneb_manual_id_parse(decoded); break;
+    case STATUS_NOTICE_SAMPLE: payload->notice_sample_ms = deneb_manual_id_parse(decoded); break;
     case STATUS_MANUAL_STATE:
         payload->manual_state = (deneb_manual_state_t)strtol(decoded, NULL, 10);
         break;
