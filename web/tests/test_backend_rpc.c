@@ -3,6 +3,7 @@
 /* Exercise the actual transport adapters against a local in-process REP peer. */
 #ifdef TEST_WEB_BACKEND
 #include "api_deneb.h"
+#include "api_printer.h"
 #include "print_profile.h"
 #include "print_backend_route.h"
 /* Exercise startup without ever connecting to the system print service. */
@@ -171,6 +172,64 @@ static void publish_until(void *pub, const char *frame, deneb_manual_state_t man
         nanosleep(&pause, NULL);
     }
     assert(!"status publication was not observed");
+}
+
+static uint64_t test_frame_light(void *pub, uint64_t previous)
+{
+    static const struct {
+        const char *fields;
+        int target;
+    } samples[] = {
+        {",\"frameLightPct\":0", 0},
+        {",\"frameLightPct\":50", 50},
+        {",\"frameLightPct\":50,\"received_faults\":[1]", 50},
+        {NULL, -1}, /* Expire the last publication. */
+        {"", -1},   /* Reconnected without a light target. */
+        {",\"frameLightPct\":75", 75}
+    };
+    for (size_t i = 0; i < sizeof(samples) / sizeof(*samples); ++i) {
+        int expected = samples[i].target;
+        if (samples[i].fields) {
+            char frame[128];
+            snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":%d%s}",
+                     (int)DENEB_MANUAL_COMPLETE, samples[i].fields);
+            publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+        } else {
+            state.last_update_ms -= DENEB_STATUS_STALE_MS;
+            backend_zmq_poll();
+        }
+        deneb_printer_status_response_t status;
+        backend_zmq_get_printer_status_response(&status);
+        char rest[DENEB_PRINTER_ROOT_CAP];
+        assert(deneb_printer_status_response_format_um_root(&status, rest, sizeof(rest)) > 0);
+        size_t len;
+        uint64_t revision;
+        const char *event = backend_zmq_get_status_event(&len, &revision);
+        assert(event && revision > previous);
+        previous = revision;
+        const char *views[] = {rest, event + strlen("data: ")};
+        for (size_t j = 0; j < 2; ++j) {
+            int connected, target;
+            assert(!deneb_json_get_bool_value(views[j], "connected", &connected));
+            assert(connected == (samples[i].fields != NULL));
+            assert(!deneb_json_get_int_value(views[j], "frame_light_pct", &target));
+            assert(target == expected);
+        }
+        http_response_t led = {.status_code = 200}, level = {.status_code = 200};
+        api_printer_led_get(NULL, &led);
+        api_printer_led_brightness_get(NULL, &level);
+        assert(led.status_code == (expected < 0 ? 503 : 200));
+        assert(level.status_code == led.status_code);
+        if (expected >= 0) {
+            char value[8];
+            snprintf(value, sizeof(value), "%d", expected);
+            assert(!strcmp(level.body, value));
+            assert(deneb_json_get_float(led.body, "brightness", -1) == expected);
+        }
+        free(led.body);
+        free(level.body);
+    }
+    return previous;
 }
 
 static uint64_t test_job_material(void *pub, uint64_t previous)
@@ -923,6 +982,7 @@ static void test_status_projects_manual_ownership(void)
     }
     revision = test_policy_retry(pub, revision);
     revision = test_plate_status(pub, revision);
+    revision = test_frame_light(pub, revision);
     revision = test_missing_readings(pub, revision);
     revision = test_job_warning(pub, revision);
     revision = test_long_status_event(pub, revision);

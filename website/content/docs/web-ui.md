@@ -484,10 +484,11 @@ printer before sending another request. Do not retry automatically.
 `GET` on the same routes returns the light settings object or the
 brightness number, respectively. The percentage is the last level sent
 to the controller. The printer does not measure the light output.
-Both reads return HTTP 503 if the target is unknown or the controller
-is offline. In `GET /api/v1/printer` and the live status stream,
-`frame_light_pct` is `-1` for an unknown target. Ignore any cached
-percentage when `connected` is false.
+If the target is unknown, the controller disconnects or status expires,
+both reads return HTTP 503. In those cases, `GET /api/v1/printer` and
+the live status stream report `frame_light_pct` as `-1`. A connected
+controller reporting a fault still shows its last known target,
+including `0` for Off.
 
 ## What it can do today
 
