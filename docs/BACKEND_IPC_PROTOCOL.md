@@ -44,6 +44,11 @@ Frame format: "10001<{json_payload}"
 - headTcur: nozzle current temp (float)
 - bedTset: bed target temp (float)
 - bedTcur: bed current temp (float)
+- `plateId` is an optional nonzero 64-bit unsigned integer encoded as a
+  decimal string. The service sends it while removal is pending in Idle
+  or Complete without a fault. Its absence during a job or fault does
+  not mean the plate is clear. A restart with an occupied plate issues
+  a fresh token.
 - `headMissing` and `bedMissing` are optional booleans. The service sends
   `true` for each sensor until its first temperature report after status
   initialization, even without a fault. The status-only monitor resets
@@ -86,6 +91,16 @@ lines that exceed the parser's bounds before dispatch.
 - CHECK_IDLE<{}                          - Check for idle before clearing a queued job
 - CHECK_COLD<{}                          - Confirm cold idle under maintenance exclusion
 - DISMISS_NOTICE<{}                      - Forget the interrupted-print notice
+- PLATE_CLEAR<{"id":"<plateId>"}         - Confirm removal at the printer
+
+`PLATE_CLEAR` takes exactly the compact payload above with the current
+decimal digits, no leading zero. The service requires Idle or Complete,
+no active work, no fault and both heater targets off. The panel must
+first obtain local confirmation. A stale or refused request cannot
+authorize a start. After a lost response, wait for fresh status and
+recheck the plate before confirming again. A successful clear removes
+the record without starting a job. A failed restore blocks new jobs
+until the record can be read successfully.
 
 Cluster PAUSE, RESUME and ABORT requests carry `{"uuid":"<job UUID>"}`
 in place of the empty object. The service returns `"status":"stale"` if

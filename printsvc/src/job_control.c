@@ -102,6 +102,12 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
         return -1;
     }
 
+    if (svc->status.plate_id && !svc->job_active && !svc->finish_cleanup_pending &&
+        !svc->abort_cleanup_pending) {
+        deneb_command_reply_error(reply, reply_sz, "confirm print removal on the touchscreen");
+        return -1;
+    }
+
     if (!cmd->file[0]) {
         deneb_command_reply_error(reply, reply_sz, "missing job file");
         return -1;

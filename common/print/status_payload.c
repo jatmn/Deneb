@@ -112,6 +112,7 @@ typedef enum {
     STATUS_INTERRUPTED,
     STATUS_FRAME_LIGHT,
     STATUS_NAME,
+    STATUS_PLATE_ID,
     STATUS_MANUAL_ID,
     STATUS_MANUAL_STATE,
     STATUS_ACTIVE,
@@ -151,6 +152,7 @@ static const status_field_t status_fields[] = {
     FIELD("bedTcur", FLOAT, bed_temp_cur),
     FIELD("bedTset", FLOAT, bed_temp_set),
     FIELD("flowAck", INT, flow_ack),
+    SPECIAL("plateId", PLATE_ID),
     FIELD("firmware", TEXT, firmware),
     FIELD("flowSent", INT, flow_sent),
     FIELD("headTcur", FLOAT, nozzle_temp_cur),
@@ -252,6 +254,7 @@ static void parse_status_field(const status_field_t *field, const char *value,
         payload->print_interrupted = deneb_json_value_is_truthy(decoded);
         payload->print_interrupted_known = payload->print_interrupted || !strcmp(decoded, "false");
         break;
+    case STATUS_PLATE_ID: payload->plate_id = deneb_manual_id_parse(decoded); break;
     case STATUS_MANUAL_ID: payload->manual_id = deneb_manual_id_parse(decoded); break;
     case STATUS_MANUAL_STATE:
         payload->manual_state = (deneb_manual_state_t)strtol(decoded, NULL, 10);
