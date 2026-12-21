@@ -527,29 +527,30 @@ extract_pr_paths() {
         paths && /^      - "/ { split($0, field, "\""); print field[2] }
     ' "$1"
 }
-# Print the pull_request activity types, one per line, from either the flow
-# form (types: [a, b]) or the block form (types: followed by "- a" items).
+# Print the pull_request activity types, one per line, from a scalar, a flow
+# list (types: [a, b], which may span lines) or a block list ("- a" items).
+# Spaces, tabs, quotes and comments around the names are dropped.
 extract_pr_types() {
     awk '
-        /^[^ #]/ || /^  [a-z_]+:/ { selected = ($1 == "pull_request:"); types = 0 }
+        function emit(text,    count, i, item) {
+            sub(/#.*/, "", text)
+            gsub(/[][ \t"\047]/, "", text)
+            count = split(text, item, ",")
+            for (i = 1; i <= count; i++) if (item[i] != "") print item[i]
+        }
+        flow { emit($0); if ($0 ~ /\]/) flow = 0; next }
+        /^[^ \t#]/ || /^  [a-z_]+:/ { selected = ($1 == "pull_request:"); types = 0 }
         selected && /^    [a-z_]+:/ { types = 0 }
         selected && /^    types:/ {
             line = $0
             sub(/^    types:/, "", line)
             sub(/#.*/, "", line)
-            gsub(/[][ "\047]/, "", line)
-            if (line == "") { types = 1; next }
-            count = split(line, item, ",")
-            for (i = 1; i <= count; i++) if (item[i] != "") print item[i]
+            if (line ~ /^[ \t]*$/) { types = 1; next }
+            flow = (line ~ /\[/ && line !~ /\]/)
+            emit(line)
             next
         }
-        types && /^      - / {
-            line = $0
-            sub(/#.*/, "", line)
-            sub(/^      - /, "", line)
-            gsub(/[ "\047]/, "", line)
-            print line
-        }
+        types && /^    +-[ \t]/ { line = $0; sub(/^ *-/, "", line); emit(line) }
     ' "$1"
 }
 check_retarget_edited() {
@@ -562,40 +563,76 @@ check_retarget_edited() {
         return 1
     fi
 }
-if grep -Fxq edited <<< "$(extract_pr_types "$SCRIPT_DIR/../.github/workflows/image.yml")"; then
-    printf 'image.yml must not subscribe to edited events\n' >&2
-    exit 1
-fi
+reject_edited() {
+    if grep -Fxq edited <<< "$(extract_pr_types "$1")"; then
+        printf '%s must not subscribe to edited events\n' "$1" >&2
+        return 1
+    fi
+}
+image_workflow="$SCRIPT_DIR/../.github/workflows/image.yml"
 retarget_workflow="$SCRIPT_DIR/../.github/workflows/image-retarget.yml"
+reject_edited "$image_workflow"
 check_retarget_edited "$retarget_workflow"
-# Copies whose activity list is removed or omits edited must fail; a block
-# list that includes it must pass.
-retarget_mutant="$TMP_DIR/image-retarget.yml"
-# awk -v expands \n in the replacement.
-write_retarget_types() {
-    awk -v types="$1" '
-        /^    types:/ { if (types != "") print types; skip = 1; next }
-        skip && /^      - / { next }
-        { skip = 0; print }
-    ' "$retarget_workflow" > "$retarget_mutant"
-    if cmp -s "$retarget_workflow" "$retarget_mutant"; then
-        printf 'No pull_request types to replace in %s\n' "$retarget_workflow" >&2
+# Write a copy of $1 whose pull_request types are replaced by $2 (empty to
+# remove them) to $3. awk -v expands \n and \t in the replacement. A block
+# list is dropped up to its last item, across comments and blank lines.
+write_pr_types() {
+    if ! awk -v types="$2" '
+        flow { if ($0 ~ /\]/) flow = 0; next }
+        /^[^ \t#]/ || /^  [a-z_]+:/ { selected = ($1 == "pull_request:") }
+        selected && /^    types:/ {
+            if (types != "") print types
+            found = 1
+            line = $0
+            sub(/^    types:/, "", line)
+            sub(/#.*/, "", line)
+            block = (line ~ /^[ \t]*$/)
+            flow = (line ~ /\[/ && line !~ /\]/)
+            next
+        }
+        # Hold comments and blank lines until the next line shows whether
+        # they are inside the list (dropped) or after it (kept).
+        block && /^    +-[ \t]/ { held = ""; next }
+        block && /^[ \t]*(#|$)/ { held = held $0 "\n"; next }
+        block { printf "%s", held; held = ""; block = 0 }
+        { print }
+        END { printf "%s", held; exit !found }
+    ' "$1" > "$3"; then
+        printf 'No pull_request types to replace in %s\n' "$1" >&2
         exit 1
     fi
 }
-for types in '' '    types: [opened, synchronize]' '    types:\n      - opened'; do
-    write_retarget_types "$types"
-    if check_retarget_edited "$retarget_mutant" 2>/dev/null; then
-        printf 'Retarget edited check accepted: %s\n' "${types:-no types}" >&2
+# Copies whose activity list is removed or omits edited must fail, also when
+# the original is a block list with a comment in it.
+types_mutant="$TMP_DIR/types-mutant.yml"
+commented_retarget="$TMP_DIR/commented-retarget.yml"
+write_pr_types "$retarget_workflow" '    types:\n      # base retarget\n\n      - edited' "$commented_retarget"
+check_retarget_edited "$commented_retarget"
+for source in "$retarget_workflow" "$commented_retarget"; do
+    for types in '' '    types: [opened, synchronize]' '    types:\n      - opened'; do
+        write_pr_types "$source" "$types" "$types_mutant"
+        if check_retarget_edited "$types_mutant" 2>/dev/null; then
+            printf 'Retarget edited check accepted %s from %s\n' "${types:-no types}" "$source" >&2
+            exit 1
+        fi
+    done
+done
+# Every spelling of a list with edited must pass in the retarget copy and fail
+# in the image.yml copy.
+for types in '    types:\n      - opened\n      - "edited"' '    types:\n    - edited  # same indent' \
+    '    types: [opened,\n      edited]' '    types: [opened,\tedited]' "    types: [ 'edited' ]"; do
+    write_pr_types "$retarget_workflow" "$types" "$types_mutant"
+    check_retarget_edited "$types_mutant"
+    write_pr_types "$image_workflow" "$types" "$types_mutant"
+    if reject_edited "$types_mutant" 2>/dev/null; then
+        printf 'image.yml edited check accepted %s\n' "$types" >&2
         exit 1
     fi
 done
-write_retarget_types '    types:\n      - opened\n      - "edited"'
-check_retarget_edited "$retarget_mutant"
 grep -Fq 'if: github.event.changes.base != null' "$retarget_workflow"
 grep -Fq 'uses: ./.github/workflows/image.yml' "$retarget_workflow"
 diff -u \
-    <(extract_pr_paths "$SCRIPT_DIR/../.github/workflows/image.yml") \
+    <(extract_pr_paths "$image_workflow") \
     <(extract_pr_paths "$retarget_workflow")
 printf 'Image retarget workflow separation and path sync: PASS\n'
 
