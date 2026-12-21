@@ -12,6 +12,7 @@ typedef struct {
     char command[DENEB_PRINTSVC_MAX_GCODE_LINE];
 } deneb_marlin_packet_t;
 
+int deneb_marlin_is_status_probe(const char *command);
 int deneb_marlin_packet_encode(uint8_t sequence, const char *command,
                                uint8_t *out, size_t out_sz, size_t *written);
 

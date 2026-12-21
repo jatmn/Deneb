@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "command_dispatch.h"
 
+#include "command_format.h"
 #include "command_reply.h"
 #include "background_action.h"
 #include "gcode_control.h"
 #include "job_control.h"
 #include "plate.h"
 #include "macro_control.h"
+#include "marlin_packet.h"
 #include "pause_resume_control.h"
 #include "service_context.h"
 #include "status_state.h"
@@ -28,15 +30,14 @@ static bool controller_quiet(deneb_print_service_t *svc)
     return !fd.revents && !serial->rx_len && serial->rx_pending_pos == serial->rx_pending_len;
 }
 
-/* Immediate adjustments bypass the manual queue. Only the service's
- * read-only probes can be outstanding while the printer is idle. */
+/* Formatting must also wait for immediate adjustments that bypass the
+ * manual queue. Read-only probes can remain outstanding. */
 static bool controller_work_pending(const deneb_flow_control_t *flow)
 {
     for (size_t i = 0; i < DENEB_FLOW_WINDOW; ++i) {
         const deneb_flow_slot_t *slot = &flow->slots[i];
         if (slot->occupied && !slot->acknowledged &&
-            strcmp(slot->command, "M105") && strcmp(slot->command, "M114") &&
-            strcmp(slot->command, "M115"))
+            !deneb_marlin_is_status_probe(slot->command))
             return true;
     }
     return false;
@@ -126,7 +127,8 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
 
         case DENEB_COMMAND_CHECK_IDLE:
             if (svc->status.fault || deneb_print_service_has_active_work(svc) ||
-                controller_work_pending(&svc->flow) ||
+                (!strcmp(cmd->payload, DENEB_COMMAND_CHECK_IDLE_FORMAT) &&
+                 controller_work_pending(&svc->flow)) ||
                 (svc->status.state != DENEB_PRINT_STATE_IDLE &&
                  svc->status.state != DENEB_PRINT_STATE_COMPLETE)) {
                 deneb_command_reply_json(reply, reply_sz, "stale", "Printer is busy");

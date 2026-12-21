@@ -298,6 +298,8 @@ static void test_command_dispatch_policy(void)
     assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) == 0);
     assert(deneb_command_reply_result(reply, strlen(reply)) == 0);
     assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<", reply, sizeof(reply)) < 0);
+    assert(deneb_command_parse("CHECK_IDLE<{\"format\":false}", &cmd) < 0);
+    assert(deneb_command_parse("CHECK_IDLE<{\"format\":true}x", &cmd) < 0);
     svc.status.fault = 1;
     assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) < 0);
     assert(deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_STALE);
@@ -7818,6 +7820,7 @@ static void test_service_poll_motion_stub(void)
 static void test_service_startup_status_probe(void)
 {
     deneb_print_service_t svc;
+    const char *format_idle = "CHECK_IDLE<{\"format\":true}";
     char reply[128];
     int wire[2];
     start_active_controller_fixture(&svc, wire);
@@ -7834,7 +7837,7 @@ static void test_service_startup_status_probe(void)
     uint8_t version = expect_controller_command(wire[1], "M115");
     uint8_t temperature = expect_controller_command(wire[1], "M105");
     uint8_t position = expect_controller_command(wire[1], "M114");
-    assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) == 0);
+    assert(deneb_printsvc_ipc_handle_frame(&svc, format_idle, reply, sizeof(reply)) == 0);
     controller_acknowledge(wire[1], version, NULL);
     controller_acknowledge(wire[1], temperature, NULL);
     controller_acknowledge(wire[1], position, NULL);
@@ -7852,10 +7855,13 @@ static void test_service_startup_status_probe(void)
     /* A manual adjustment can share the controller window with the probes. */
     assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M142 w128\"]", reply, sizeof(reply)) == 0);
     uint8_t light = expect_controller_command(wire[1], "M142 w128");
-    assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) < 0);
+    /* Cancelling a queued job does not need the adjustment to drain. */
+    assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) == 0);
+    assert(deneb_printsvc_ipc_handle_frame(&svc, format_idle, reply, sizeof(reply)) < 0);
     assert(deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_STALE);
     controller_acknowledge(wire[1], light, NULL);
     assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(deneb_printsvc_ipc_handle_frame(&svc, format_idle, reply, sizeof(reply)) == 0);
     assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) == 0);
 
     close(wire[1]);

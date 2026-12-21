@@ -973,7 +973,7 @@ void api_admin_format_put(const http_request_t *req, http_response_t *resp)
      * lock. api_admin_abandon() drops it if the worker never starts. */
     format.lock = deneb_sd_format_lock();
     if (format.lock < 0 || !maintenance_idle() ||
-        backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}")) {
+        backend_zmq_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, DENEB_COMMAND_CHECK_IDLE_FORMAT)) {
         forget_format();
         refuse_format(resp);
         return;
