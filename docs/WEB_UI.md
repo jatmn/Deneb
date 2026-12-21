@@ -110,6 +110,8 @@ the media helper is available. Both requests use plain text at
 - POST a decimal offset in steps of eight from 0 through 99992 and a
   relative folder, empty for the root. The `files` array holds up to eight
   entries with a leaf `name` and either `folder: true` or `bytes` and `id`.
+  Files and folders with a leading dot or the FAT hidden attribute are
+  excluded before pagination and cannot be selected by path.
   `more` indicates another page. Paths are at most 127 UTF-8 bytes.
 - PUT the file's 64-character lowercase hex `id` and its relative path to
   save it to the approved microSD card. This requires a live idle check.

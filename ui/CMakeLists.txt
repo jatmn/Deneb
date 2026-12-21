@@ -838,7 +838,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-usb-jobs-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_TEST_CMAKE="${CMAKE_COMMAND}"
         DENEB_PRINT_JOB_LOCAL_SCAN_DIR="local" DENEB_PENDING_JOB_PATH="pending.json")
     target_compile_options(deneb-usb-jobs-tests PRIVATE -ffunction-sections -fdata-sections)
-    target_link_options(deneb-usb-jobs-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatvfs -Wl,--wrap=write)
+    target_link_options(deneb-usb-jobs-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatvfs
+        -Wl,--wrap=ioctl -Wl,--wrap=write)
     add_test(NAME deneb-usb-jobs-tests COMMAND deneb-usb-jobs-tests)
     set_tests_properties(deneb-usb-jobs-tests PROPERTIES TIMEOUT 30)
 

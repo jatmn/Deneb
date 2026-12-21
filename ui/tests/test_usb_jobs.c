@@ -6,12 +6,16 @@
 #include "print_job_file.h"
 #include <assert.h>
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <linux/msdos_fs.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
@@ -47,6 +51,35 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 {
     assert(!close(lease->volume));
     lease->volume = -1;
+}
+
+/* Change only the FAT flags between requests, leaving the selection's
+ * timestamps and contents intact on the host filesystem. */
+static ino_t hidden_file, hidden_folder, unreadable;
+static ino_t inode(const char *path)
+{
+    struct stat st;
+    assert(!stat(path, &st));
+    return st.st_ino;
+}
+
+int __wrap_ioctl(int fd, unsigned long op, ...)
+{
+    struct stat st;
+    assert(op == FAT_IOCTL_GET_ATTRIBUTES && !fstat(fd, &st));
+    assert((fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
+    if (st.st_ino == unreadable) {
+        errno = EIO;
+        return -1;
+    }
+    va_list args;
+    va_start(args, op);
+    __u32 *attrs = va_arg(args, __u32 *);
+    va_end(args);
+    *attrs = S_ISDIR(st.st_mode) ? ATTR_DIR : ATTR_ARCH;
+    if (st.st_ino == hidden_file || st.st_ino == hidden_folder)
+        *attrs |= ATTR_HIDDEN;
+    return 0;
 }
 
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
@@ -161,6 +194,23 @@ static void check_list(void)
     assert(strstr(reply, "\"name\":") && strstr(reply, "],\"more\":false}"));
     request(LIST, "99992\n", 0);
     assert(!strcmp(reply, "{\"files\":[],\"more\":false}"));
+
+    /* Ten eligible names, but exactly one page after filtering. */
+    put("usb/Parts/visible.gcode", "G1 X2\n");
+    hidden_folder = inode("usb/Parts");
+    hidden_file = inode(path);
+    request(LIST, "0\n", 0);
+    assert(!strstr(reply, "Parts") && !strstr(reply, path + 4));
+    count = 0;
+    for (char *p = reply; (p = strstr(p, "\"id\":")); ++p)
+        ++count;
+    assert(count == 8 && strstr(reply, "],\"more\":false}"));
+    request(LIST, "8\n", 0);
+    assert(!strcmp(reply, "{\"files\":[],\"more\":false}"));
+    request(LIST, "0\nParts", 4);
+    hidden_folder = hidden_file = 0;
+    assert(!unlink("usb/Parts/visible.gcode"));
+
     for (int i = 0; i < 9; ++i) {
         snprintf(path, sizeof(path), "usb/%d%0120d.gcode", i, 0);
         assert(!unlink(path));
@@ -174,6 +224,21 @@ static void check_save(void)
     put("usb/Parts/青/gear.GCODE", "G1 X1\n");
     select_job(arg, "gear.GCODE");
     assert(strstr(reply, "\"name\":\"gear.GCODE\",\"bytes\":6,"));
+    hidden_file = inode("usb/Parts/青/gear.GCODE");
+    request(SAVE, arg, 4);
+    hidden_file = 0;
+    hidden_folder = inode("usb/Parts");
+    request(LIST, "0\nParts/青", 4);
+    request(SAVE, arg, 4);
+    hidden_folder = inode("usb/Parts/青");
+    request(LIST, "0\nParts/青", 4);
+    request(SAVE, arg, 4);
+    hidden_folder = 0;
+    unreadable = inode("usb/Parts/青/gear.GCODE");
+    request(LIST, "0\nParts/青", 4);
+    request(SAVE, arg, 4);
+    unreadable = 0;
+    assert(access(saved, F_OK) && errno == ENOENT);
     char original = arg[0];
     arg[0] = 'A';
     request(SAVE, arg, 4);
