@@ -67,6 +67,20 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
         deneb_command_reply_json(reply, reply_sz, "stale", "Print job changed");
         return -1;
     }
+    if (cmd->type == DENEB_COMMAND_ACK_FILE_REFUSAL) {
+        /* An asynchronous refusal must reach the terminal record poll
+         * before it can be acknowledged, even by a very fast caller. */
+        if (!cmd->file_refusal_id ||
+            cmd->file_refusal_id != deneb_status_file_refusal_id(&svc->status) ||
+            svc->job_check || svc->record.tracking || svc->abort_requested ||
+            svc->gcode_queue_count || svc->fault_shutdown_started ||
+            deneb_print_service_has_active_work(svc)) {
+            deneb_command_reply_json(reply, reply_sz, "stale", "File refusal changed");
+            return -1;
+        }
+        deneb_error_clear(&svc->status.error);
+        return deneb_command_reply_ok(reply, reply_sz, "file refusal acknowledged");
+    }
     if (svc->job_check && cmd->type != DENEB_COMMAND_ABORT &&
         cmd->type != DENEB_COMMAND_CHECK_IDLE &&
         cmd->type != DENEB_COMMAND_DISMISS_NOTICE) {

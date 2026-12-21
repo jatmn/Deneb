@@ -16,6 +16,7 @@ typedef enum {
     DENEB_COMMAND_ABORT,
     DENEB_COMMAND_PAUSE,
     DENEB_COMMAND_RESUME,
+    DENEB_COMMAND_ACK_FILE_REFUSAL,
     DENEB_COMMAND_CANCEL_MANUAL,
     DENEB_COMMAND_PLATE_CLEAR,
     DENEB_COMMAND_CHECK_IDLE,
@@ -28,6 +29,7 @@ typedef struct {
     uint64_t plate_id;
     char verb[16];
     char payload[512];
+    uint64_t file_refusal_id;
     char file[256];
     char review[65];
     char source[32];
