@@ -60,6 +60,9 @@ static wifi_result_t wifi_toggle_result;
 #endif
 #ifdef BACKEND_COMM_STUB
 static int catalog_placeholder_mode = 0;
+/* The example station. Set, the page shows it saved and switched on. */
+static bool catalog_wifi_on;
+static const char example_ssid[] = "Studio Wi-Fi";
 
 void screen_network_set_catalog_placeholder_mode(int enabled)
 {
@@ -140,7 +143,10 @@ static void refresh_wifi_status(void)
         return;
 #ifdef BACKEND_COMM_STUB
     if (catalog_placeholder_mode) {
-        lv_label_set_text(wifi_status_label, "WiFi not configured");
+        char status[128] = "WiFi not configured";
+        if (catalog_wifi_on)
+            locale_format_s(status, sizeof(status), "network.wifi_connecting_fmt", example_ssid);
+        lv_label_set_text(wifi_status_label, status);
         return;
     }
 #endif
@@ -179,8 +185,14 @@ static void refresh_wifi_switch(void)
 
 #ifdef BACKEND_COMM_STUB
     if (catalog_placeholder_mode) {
-        lv_obj_remove_state(wifi_switch, LV_STATE_CHECKED);
-        lv_obj_add_state(wifi_switch, LV_STATE_DISABLED);
+        /* A saved station is on, and the idle page lets it be switched off. */
+        if (catalog_wifi_on) {
+            lv_obj_add_state(wifi_switch, LV_STATE_CHECKED);
+            lv_obj_remove_state(wifi_switch, LV_STATE_DISABLED);
+        } else {
+            lv_obj_remove_state(wifi_switch, LV_STATE_CHECKED);
+            lv_obj_add_state(wifi_switch, LV_STATE_DISABLED);
+        }
         return;
     }
 #endif
@@ -203,7 +215,7 @@ static void refresh_buttons(void)
         if (reset_eth_btn)
             lv_obj_add_flag(reset_eth_btn, LV_OBJ_FLAG_HIDDEN);
 #ifdef DENEB_IMAGE_ADMIN
-        if (forget_wifi_btn) lv_obj_set_hidden(forget_wifi_btn, true);
+        if (forget_wifi_btn) lv_obj_set_hidden(forget_wifi_btn, !catalog_wifi_on);
 #endif
         refresh_wifi_switch();
         return;
@@ -267,11 +279,13 @@ static bool start_job(lv_timer_t **timer, lv_timer_cb_t poll, void *(*work)(void
 /* Timer callback for polling import result                            */
 /* ------------------------------------------------------------------ */
 
-static void import_poll_timer_cb(lv_timer_t *timer)
+/* Show the settings a finished job left, then scroll to its result: a
+ * saved or forgotten station shows or hides Forget Wi-Fi above it. */
+static void show_import_result(void)
 {
-    if (atomic_load_explicit(&job_running, memory_order_acquire))
-        return;
-
+    refresh_wifi_status();
+    refresh_eth_status();
+    refresh_buttons();
     if (import_result_argument[0]) {
         char message[128];
         locale_format_s(message, sizeof(message), import_result_key, import_result_argument);
@@ -279,11 +293,16 @@ static void import_poll_timer_cb(lv_timer_t *timer)
     } else {
         set_status_text(locale_get(import_result_key));
     }
+}
+
+static void import_poll_timer_cb(lv_timer_t *timer)
+{
+    if (atomic_load_explicit(&job_running, memory_order_acquire))
+        return;
+
     lv_timer_delete(timer);
     import_timer = NULL;
-    refresh_wifi_status();
-    refresh_eth_status();
-    refresh_buttons();
+    show_import_result();
 }
 
 static void wifi_toggle_poll_timer_cb(lv_timer_t *timer)
@@ -779,6 +798,9 @@ static void network_destroy(void)
     forget_wifi_btn = NULL;
 #endif
 #endif
+#ifdef BACKEND_COMM_STUB
+    catalog_wifi_on = false;
+#endif
     network_screen = NULL;
     hostname_label = NULL;
     wifi_status_label = NULL;
@@ -793,15 +815,18 @@ const screen_ops_t screen_network = {
 };
 
 #if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+/* A Wi-Fi import restarts time sync only after it saved and switched on
+ * the station. An Ethernet import leaves Wi-Fi as it was. */
 void network_show_time_error_example(bool ethernet)
 {
-    set_status_text(locale_get(ethernet ? "network.eth_ntp_restart_failed" :
-                                          "network.wifi_ntp_restart_failed"));
+    catalog_wifi_on = !ethernet;
+    import_result_argument[0] = '\0';
+    import_result_key = ethernet ? "network.eth_ntp_restart_failed" :
+                                   "network.wifi_ntp_restart_failed";
+    show_import_result();
 }
 
 /* Only display the keyboard and choices. Never submit either form. */
-static const char example_ssid[] = "Studio Wi-Fi";
-
 static lv_obj_t *keyboard_example(void)
 {
     lv_obj_t *page = network_create();

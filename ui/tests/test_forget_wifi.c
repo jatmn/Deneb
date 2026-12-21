@@ -15,9 +15,12 @@
 #include <unistd.h>
 
 extern const screen_ops_t screen_network;
+void screen_network_set_catalog_placeholder_mode(int enabled);
+void network_show_time_error_example(bool ethernet);
 static bool idle = true, stopping, setup_ready;
 static pthread_t ui_thread;
 static const char *shown_ssid = "Test ' station";
+static unsigned uci_reads;
 
 int backend_manual_action_allowed(void) { return idle; }
 int backend_is_stop_print_inflight(void) { return stopping; }
@@ -33,6 +36,7 @@ int __wrap_deneb_wifi_client(const char *ssid, const char *password, bool sae)
 int __wrap_system(const char *cmd) { (void)cmd; abort(); }
 void __wrap_net_read_command(char *buf, size_t size, const char *cmd)
 {
+    uci_reads++;
     assert(!strstr(cmd, "sta.key"));
     const char *value = "";
     if (strstr(cmd, "sta.ssid") && access("committed-mode", F_OK)) value = shown_ssid;
@@ -244,6 +248,46 @@ static void test_setup_wifi(const char *locales)
     screen_mgr_replace(&screen_network);
 }
 
+static lv_obj_t *find_switch(lv_obj_t *obj)
+{
+    if (lv_obj_check_type(obj, &lv_switch_class)) return obj;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(obj); i++) {
+        lv_obj_t *found = find_switch(lv_obj_get_child(obj, i));
+        if (found) return found;
+    }
+    return NULL;
+}
+
+/* The guide's time-sync examples. A Wi-Fi import reaches the time-sync
+ * restart only after it saved and powered on the station, so its example
+ * shows Wi-Fi on and saved. An Ethernet import leaves Wi-Fi as it was. */
+static void check_time_sync_examples(void)
+{
+    unsigned reads = uci_reads;
+    screen_network_set_catalog_placeholder_mode(1);
+    for (int ethernet = 0; ethernet <= 1; ethernet++) {
+        screen_mgr_replace(&screen_network);
+        network_show_time_error_example(ethernet);
+        lv_refr_now(NULL);
+        lv_obj_t *root = lv_screen_active();
+        lv_obj_t *power = find_switch(root);
+        assert(power && lv_obj_has_state(power, LV_STATE_CHECKED) == !ethernet);
+        assert(lv_obj_is_disabled(power) == ethernet);
+        assert(!label(root, locale_get("network.disconnect_wifi")) == ethernet);
+        /* The warning stays inside the scrolled page, below the header. */
+        lv_obj_t *warning = label(root, locale_get(ethernet ? "network.eth_ntp_restart_failed" :
+                                                              "network.wifi_ntp_restart_failed"));
+        assert(warning);
+        lv_area_t shown, page;
+        lv_obj_get_coords(warning, &shown);
+        lv_obj_get_coords(lv_obj_get_parent(warning), &page);
+        assert(shown.y1 >= page.y1 && shown.y2 <= page.y2);
+    }
+    assert(uci_reads == reads); /* No live network settings were read. */
+    screen_network_set_catalog_placeholder_mode(0);
+    screen_mgr_replace(&screen_network);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -269,6 +313,7 @@ int main(int argc, char **argv)
     ui_thread = pthread_self();
     screen_mgr_init();
     screen_mgr_push(&screen_network);
+    check_time_sync_examples();
     test_setup_wifi(argv[1]);
     click("network.disconnect_wifi");
     assert(label(lv_screen_active(), "Test ' station"));
