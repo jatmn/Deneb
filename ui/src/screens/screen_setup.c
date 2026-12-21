@@ -121,13 +121,12 @@ static setup_page_t page;
 static bool active;
 static const screen_ops_t setup_screen;
 #ifndef DENEB_RAM_PREVIEW
-static uint64_t card_offer;
+static storage_offer_t card_offer;
 
 static void use_card(lv_event_t *event)
 {
     lv_obj_t *body = lv_event_get_user_data(event);
     bool ready = storage_use_offer(&card_offer);
-    lv_obj_set_hidden(lv_event_get_current_target_obj(event), true);
     lv_label_set_text(body, locale_get(ready ? "setup.card_ready" : "storage.failed"));
     lv_obj_set_style_text_color(body, lv_color_hex(ready ? UI_COLOR_TEXT : UI_COLOR_WARN), 0);
 }
@@ -183,7 +182,7 @@ static lv_obj_t *setup_create(void)
     char storage[192];
     message = "RAM preview. Try the menus and language. Settings last until reboot. Printing, motion and heating are disabled.";
 #else
-    card_offer = 0;
+    card_offer = (storage_offer_t){0};
 #endif
     if (page == CARD) {
         title_key = "setup.card";
@@ -252,12 +251,10 @@ static lv_obj_t *setup_create(void)
     lv_obj_align(body, LV_ALIGN_TOP_LEFT, 2, 42);
 
 #ifndef DENEB_RAM_PREVIEW
-    if (card_offer) {
-        lv_obj_t *use = ui_create_btn(root, 288, 36, locale_get("storage.use"),
-                                      &deneb_font_14, UI_BTN_DEFAULT, use_card, body, NULL);
-        lv_obj_align(use, LV_ALIGN_BOTTOM_MID, 0, -48);
-    }
-
+    lv_obj_t *choices = storage_choices(&card_offer, &setup_screen, root, body,
+                                       288, 36, &deneb_font_14, use_card);
+    if (choices)
+        lv_obj_align(choices, LV_ALIGN_BOTTOM_MID, 0, -48);
 #endif
     lv_obj_t *left = ui_create_btn(root, 142, 40, locale_get(left_key),
                                    &deneb_font_14, UI_BTN_DEFAULT, left_click, NULL, NULL);
@@ -290,4 +287,9 @@ bool deneb_setup_begin(void)
 bool deneb_setup_active(void)
 {
     return active;
+}
+
+bool deneb_setup_ready(void)
+{
+    return !active && setup_complete();
 }

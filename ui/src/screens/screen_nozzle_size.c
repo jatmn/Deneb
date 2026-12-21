@@ -10,6 +10,7 @@
 #include "lvgl.h"
 #include "print_profile.h"
 #include "settings_store.h"
+#include "profile_review.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,9 +68,21 @@ static int save_size(const char *size)
 #endif
 }
 
-static void size_cb(lv_event_t *e)
+static const char *pending_size; /* Immutable profile choice. */
+
+static void apply_size(lv_event_t *e)
 {
-    const char *size = (const char *)lv_event_get_user_data(e);
+    (void)e;
+    screen_mgr_pop();
+    const char *size = pending_size;
+    char previous[sizeof(selected_size)];
+    snprintf(previous, sizeof(previous), "%s", selected_size);
+    load_selected_size();
+    if (strcmp(previous, selected_size)) {
+        update_button_highlights();
+        lv_label_set_text(status_label, locale_get("settings.save_failed"));
+        return;
+    }
     int result = save_size(size);
     if (result == 0) {
         snprintf(selected_size, sizeof(selected_size), "%s", size);
@@ -79,6 +92,21 @@ static void size_cb(lv_event_t *e)
     } else {
         lv_label_set_text(status_label, locale_get(deneb_save_error_key(result)));
     }
+}
+
+static lv_obj_t *nozzle_review_create(void)
+{
+    return profile_review("settings.nozzle_size",
+                          deneb_print_profile_nozzle_label_from_size(pending_size), apply_size);
+}
+
+static void size_cb(lv_event_t *e)
+{
+    static const screen_ops_t review = {
+        .name = "confirm.title", .create = nozzle_review_create, .show_back = true
+    };
+    pending_size = lv_event_get_user_data(e);
+    screen_mgr_push(&review);
 }
 
 static void make_btn(lv_obj_t *parent, size_t index)
