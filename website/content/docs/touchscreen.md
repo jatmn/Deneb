@@ -271,6 +271,11 @@ the requested material. **Total** and **Left** show the estimated full
 print duration and remaining time in hours, minutes and seconds. An
 unavailable estimate appears as `--:--`.
 
+**Print from USB** shows the current job’s remaining time beside the
+file selector, even [while paused](/images/screens/print-usb-paused.png).
+Selecting another file leaves that estimate in place. If the label would
+crowd the time, only the time appears.
+
 If Deneb refuses a file before printing, tap **Error - tap for details**
 on **Status**. When [File refused](/images/screens/file-refused.png) appears,
 read the reason and note any command or line number shown. Tap
@@ -444,7 +449,7 @@ controls vary by build.
 <article class="deneb-screen" data-category="printing">
   <a class="deneb-zoom" href="/images/screens/printing.png" data-title="Printing" data-caption="Check the file, progress and remaining time. Tap Pause and wait for the printer to report Paused.">
     <div class="deneb-bezel">
-      <img src="/images/screens/printing.png" width="320" height="240" alt="Printing Bracket.gcode at 43% with 57 minutes left and Pause and Stop controls" loading="lazy">
+      <img src="/images/screens/printing.png" width="320" height="240" alt="Bracket.gcode requests PLA and is 43% complete, with 57 minutes left of an estimated 1 hour 40 minutes" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>

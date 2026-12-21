@@ -379,14 +379,8 @@ static void set_temp_label(lv_obj_t *label, float cur, float target, bool missin
 
 static void set_duration(lv_obj_t *label, int seconds)
 {
-    if (seconds <= 0) {
-        set_label_text(label, "--:--");
-        return;
-    }
-
-    char text[24];
-    snprintf(text, sizeof(text), "%d:%02d:%02d",
-             seconds / 3600, (seconds % 3600) / 60, seconds % 60);
+    char text[16];
+    locale_format_duration(text, sizeof(text), seconds);
     set_label_text(label, text);
 }
 

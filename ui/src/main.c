@@ -385,10 +385,10 @@ static int render_screenshot_entry(const char *dir,
     int rc = 0;
 
     bool printing = !strcmp(screen->slug, "printing");
-    bool paused = !strcmp(screen->slug, "paused");
+    bool paused = !strcmp(screen->slug, "paused") || !strcmp(screen->slug, "print-usb-paused");
     if (printing || paused) {
         printer_state_t job = {
-            .connected = true, .filename = "Bracket.gcode", .source = "USB",
+            .connected = true, .filename = "Bracket.gcode", .source = "USB", .job_material = "PLA",
             .is_printing = printing, .is_paused = paused,
             .has_native_active = true, .native_active = true,
             .has_native_stop_allowed = true, .native_stop_allowed = true,
@@ -461,6 +461,7 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 #endif
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
         {"print-from-usb", &screen_print_usb_example, NULL, NULL, NULL},
+        {"print-usb-paused", &screen_print_usb_example, NULL, NULL, NULL},
         {"cloud-receiving-status", &screen_status, NULL, NULL, NULL},
         {"cloud-transfer-failed", &screen_status, NULL, NULL, NULL},
         {"cloud-transfer-unconfirmed", &screen_status, NULL, NULL, NULL},
