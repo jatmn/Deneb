@@ -69,10 +69,30 @@ static int fake_uci(int argc, char **argv)
     return access("binding", F_OK) == 0 ? 0 : 1;
 }
 
+/* Like the connector, hold a lock on the connected report until the next
+ * report replaces it or the connector exits. */
+static int live_report = -1;
+
+static void release_live_report(void)
+{
+    if (live_report >= 0)
+        assert(!close(live_report));
+    live_report = -1;
+}
+
 static void write_file(const char *path, const char *contents)
 {
+    if (!strcmp(path, DF_STATUS_FILE))
+        release_live_report();
     FILE *file = fopen(path, "w");
     assert(file && fputs(contents, file) >= 0 && fclose(file) == 0);
+}
+
+static void write_live_report(void)
+{
+    write_file(DF_STATUS_FILE, "state=connected\n");
+    live_report = open(DF_STATUS_FILE, O_RDONLY | O_CLOEXEC);
+    assert(live_report >= 0 && !flock(live_report, LOCK_EX | LOCK_NB));
 }
 
 static void expect_status(uint32_t at, bool can_connect, bool can_disconnect,
@@ -97,7 +117,6 @@ static void check_connect_timeout(void)
                "echo 'status=error reason=timeout'\nexit 1\n");
     assert(!chmod("bridge", 0700));
     run_worker = true;
-    const char *late[] = {"state=enter_pin pin=4321\n", "state=connected\n"};
     for (int i = 0; i < 2; ++i) {
         lv_obj_send_event(connect_button, LV_EVENT_CLICKED, NULL);
         assert(!bridge_is_busy());
@@ -113,7 +132,10 @@ static void check_connect_timeout(void)
         assert(!lv_obj_has_state(connect_button, LV_STATE_DISABLED));
         assert(!lv_obj_has_state(disconnect_button, LV_STATE_DISABLED));
 
-        write_file(DF_STATUS_FILE, late[i]);
+        if (i)
+            write_live_report();
+        else
+            write_file(DF_STATUS_FILE, "state=enter_pin pin=4321\n");
         refresh_status();
         assert(!strcmp(lv_label_get_text(status_label), i ? "Connected" : "PIN: 4321"));
         assert(lv_obj_has_state(connect_button, LV_STATE_DISABLED) == (i != 0));
@@ -139,6 +161,49 @@ static void check_connect_timeout(void)
     assert(!unlink("bridge") && !unlink(DF_STATUS_FILE));
 }
 
+#ifdef DENEB_IMAGE_ADMIN
+/* The connector can exit and release its lock while its connected report
+ * stays on disk. Home then shows No live link, so the panel must offer a
+ * retry that keeps the saved binding. */
+static void check_stale_connected_report(void)
+{
+    const char *connected = locale_get("digital_factory.status_connected");
+    int commands = manual_commands;
+    struct stat calls;
+    assert(!stat("uci-calls", &calls));
+    off_t lookups = calls.st_size;
+    write_file("binding", "bound");
+    launch_result = 0;
+    write_live_report();
+    expect_status(tick += DF_BINDING_REFRESH_MS, false, true, connected, lookups);
+    assert(digital_factory_link_live());
+
+    /* That report still confirms an earlier request that timed out. */
+    assert(!mkdir(DF_CONNECT_FAILED, 0700));
+    release_live_report();
+    expect_status(tick += DF_BINDING_REFRESH_MS, true, true, connected, lookups + 1);
+    assert(access(DF_CONNECT_FAILED, F_OK));
+    assert(!digital_factory_link_live());
+    assert(!strcmp(lv_label_get_text(connect_label), "Retry connection"));
+    assert(!strcmp(lv_label_get_text(info_label), locale_get("digital_factory.last_report")));
+
+    /* A real reconnection between the refresh and the tap wins. */
+    live_report = open(DF_STATUS_FILE, O_RDONLY | O_CLOEXEC);
+    assert(live_report >= 0 && !flock(live_report, LOCK_EX | LOCK_NB));
+    lv_obj_send_event(connect_button, LV_EVENT_CLICKED, NULL);
+    assert(manual_commands == commands && !bridge_is_busy());
+    assert(lv_obj_has_state(connect_button, LV_STATE_DISABLED));
+
+    release_live_report();
+    expect_status(tick, true, true, connected, lookups + 2);
+    lv_obj_send_event(connect_button, LV_EVENT_CLICKED, NULL);
+    assert(manual_commands == commands + 1 && bridge_is_busy());
+    assert(access("binding", F_OK) == 0);
+    assert(!strcmp(lv_label_get_text(status_label), locale_get("digital_factory.requesting_pin")));
+    assert(!rmdir(DF_LOCK_DIR) && !unlink("binding"));
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc != 1)
@@ -147,6 +212,7 @@ int main(int argc, char **argv)
     char directory[] = "./deneb-df-status-XXXXXX";
     int cwd = open(".", O_RDONLY | O_CLOEXEC);
     assert(cwd >= 0 && mkdtemp(directory) && chdir(directory) == 0);
+    umask(022); /* The live report must not be group or world writable. */
     assert(symlink("/proc/self/exe", "uci") == 0 && setenv("PATH", ".", 1) == 0);
 
     lv_init();
@@ -187,7 +253,7 @@ int main(int argc, char **argv)
 
     write_file("binding", "bound");
     /* The connector may already be paired when the user taps Retry. */
-    write_file(DF_STATUS_FILE, "accepted=1 state=connected\n");
+    write_live_report();
     connect_cb(NULL);
     assert(!bridge_is_busy() && manual_commands == 2);
     expect_status(8000, false, true, locale_get("digital_factory.status_connected"), 1);
@@ -213,7 +279,7 @@ int main(int argc, char **argv)
     lv_obj_send_event(disconnect_button, LV_EVENT_CLICKED, NULL);
     write_file(DF_STATUS_FILE, "state=reconnecting\n");
     expect_status(9000, true, true, locale_get("digital_factory.status_reconnecting"), 1);
-    write_file(DF_STATUS_FILE, "state=connected\n");
+    write_live_report();
     lv_obj_send_event(confirm_button, LV_EVENT_CLICKED, NULL);
     assert(lv_obj_has_state(confirm_button, LV_STATE_DISABLED) && manual_commands == 2);
     lv_obj_send_event(cancel_button, LV_EVENT_CLICKED, NULL);
@@ -270,7 +336,7 @@ int main(int argc, char **argv)
     expect_status(28000, true, false, offline, 8);
 
     /* A shell launch failure cannot strand a lock or a pending status. */
-    write_file(DF_STATUS_FILE, "state=connected\n");
+    write_live_report();
     expect_status(29000, false, true, locale_get("digital_factory.status_connected"), 8);
     launch_result = -1;
     lv_obj_send_event(disconnect_button, LV_EVENT_CLICKED, NULL);
@@ -297,6 +363,9 @@ int main(int argc, char **argv)
     assert(!lv_obj_has_state(disconnect_button, LV_STATE_DISABLED));
     assert(unlink("binding") == 0 && access(DF_STATUS_FILE, F_OK) != 0);
 
+#ifdef DENEB_IMAGE_ADMIN
+    check_stale_connected_report();
+#endif
     check_connect_timeout();
     df_destroy();
     lv_display_delete(display);

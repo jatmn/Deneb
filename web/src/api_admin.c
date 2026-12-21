@@ -1067,12 +1067,13 @@ void api_admin_execute(http_response_t *resp)
 #ifndef DENEB_RAM_PREVIEW
     case ADMIN_REJECT_WARNINGS:
     case ADMIN_ALLOW_WARNINGS: {
-        if (deneb_web_pages_enabled() != 1) {
+        bool enabled = resp->admin_action == ADMIN_REJECT_WARNINGS;
+        int result = deneb_web_set_reject_job_warnings(enabled);
+        if (result > 0) {
             reject(resp, 403);
             return;
         }
-        bool enabled = resp->admin_action == ADMIN_REJECT_WARNINGS;
-        saved = deneb_set_reject_job_warnings(enabled);
+        saved = !result;
         if (!saved) break;
         api_http_set_body_str(resp, enabled ?
             "{\"saved\":true,\"reject_job_warnings\":true}" :
@@ -1127,12 +1128,13 @@ void api_admin_execute(http_response_t *resp)
 #ifndef DENEB_RAM_PREVIEW
     case ADMIN_TOUCH_SOUND_ON:
     case ADMIN_TOUCH_SOUND_OFF: {
-        if (deneb_web_pages_enabled() != 1) {
+        bool enabled = resp->admin_action == ADMIN_TOUCH_SOUND_ON;
+        int result = deneb_web_touch_sound_set(enabled);
+        if (result > 0) {
             reject(resp, 403);
             return;
         }
-        bool enabled = resp->admin_action == ADMIN_TOUCH_SOUND_ON;
-        saved = deneb_touch_sound_set(enabled);
+        saved = !result;
         if (!saved) break;
         api_http_set_body_str(resp, enabled ?
             "{\"saved\":true,\"touch_sound\":true}" :

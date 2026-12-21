@@ -10,6 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "admin_settings.h"
 #include "api_admin.h"
 #include "backend_zmq.h"
 #include "background_action.h"
@@ -122,6 +123,17 @@ bool __wrap_deneb_reset_restart(void)
     if (!log || fputs("accepted\n", log) < 0 || fclose(log))
         _exit(1);
     return unlink("restart-uncertain") < 0;
+}
+
+/* The panel hides the Web pages after the worker started, just before
+ * the next admin lock. The hide takes that lock itself, then releases it. */
+int __real_deneb_background_action_exclusive(const char *path);
+int __wrap_deneb_background_action_exclusive(const char *path)
+{
+    if (!strcmp(path, "./tmp/deneb-admin.lock") && !unlink("hide-pages-at-admin-lock") &&
+        !deneb_web_pages_set(false))
+        _exit(1);
+    return __real_deneb_background_action_exclusive(path);
 }
 
 const printer_state_t *__real_backend_zmq_get_state(void);
