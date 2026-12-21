@@ -895,13 +895,14 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     # The installed Set Material import, with the USB child replaced.
     add_executable(deneb-set-material-import-tests tests/test_set_material_import.c
-        src/locale.c src/settings_store.c
+        src/locale.c src/settings_store.c src/screen_mgr.c ../common/print/background_action.c
         ../common/print/material_catalog.c ../common/print/print_profile.c
         ../common/print/print_job_file.c ../common/print/print_job_review.c
         ../common/print/print_state_rules.c ../common/print/sha256.c)
     target_include_directories(deneb-set-material-import-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_compile_definitions(deneb-set-material-import-tests PRIVATE
-        DENEB_IMAGE_STORAGE DENEB_USB_MEDIA LOCALE_DIR="."
+        DENEB_IMAGE_BOOT DENEB_IMAGE_STORAGE DENEB_USB_MEDIA LOCALE_DIR="."
+        DENEB_SETUP_LOCK="maintenance.lock" DENEB_SETTINGS_TMPDIR="."
         DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles"
         DENEB_SETTINGS_UCI="./uci")
     target_compile_options(deneb-set-material-import-tests PRIVATE -ffunction-sections -fdata-sections)
