@@ -82,6 +82,9 @@ extern const screen_ops_t screen_notice_interrupted_example, screen_notice_updat
 extern const screen_ops_t screen_job_warning_example;
 extern const screen_ops_t screen_material_brand_example, screen_material_color_example;
 void screen_network_set_catalog_placeholder_mode(int enabled);
+#if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+extern const screen_ops_t screen_home_example;
+#endif
 #endif
 
 static volatile sig_atomic_t running = 1;
@@ -572,7 +575,12 @@ int main(int argc, char *argv[])
 #endif
     {
 #if !defined(DENEB_STATUS_ONLY) || defined(DENEB_RAM_PREVIEW)
-        screen_mgr_push(&screen_home);
+        const screen_ops_t *home = &screen_home;
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
+        if (screenshot_dir)
+            home = &screen_home_example;
+#endif
+        screen_mgr_push(home);
 #endif
         if (!screenshot_dir)
             screen_mgr_push(&screen_status);

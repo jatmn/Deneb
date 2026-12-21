@@ -33,6 +33,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"menu.jog", "Manual Control"},
     {"menu.temp", "Temperature"},
     {"menu.settings", "Settings"},
+    {"home.no_link", "No live link"},
     {"preview.locked", "Disabled in RAM preview"},
     {"preview.read_only", "RAM preview - Read only"},
     {"preview.card_info_fmt", "%s, %s partition(s)"},

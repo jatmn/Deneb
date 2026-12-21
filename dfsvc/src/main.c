@@ -20,6 +20,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/prctl.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -1075,6 +1076,9 @@ static const char *df_state_name(int state)
 
 static void write_status_file(int state, const char *pin)
 {
+#ifdef DENEB_IMAGE_STORAGE
+    static int live_report = -1;
+#endif
     static int last_state = -1;
     static char last_pin[64];
     static bool last_stat_valid = false;
@@ -1095,6 +1099,14 @@ static void write_status_file(int state, const char *pin)
         st.st_size == last_size)
         return;
 
+#ifdef DENEB_IMAGE_STORAGE
+    /* A report can outlive its writer. Hold an advisory lock on the
+     * connected report only, released by a transition or process exit. */
+    if (live_report >= 0) {
+        close(live_report);
+        live_report = -1;
+    }
+#endif
     FILE *fp = deneb_fopen_write(DF_STATUS_FILE, 0644);
     if (!fp) {
         last_stat_valid = false;
@@ -1103,7 +1115,20 @@ static void write_status_file(int state, const char *pin)
     int written = pin_str[0]
         ? fprintf(fp, "state=%s pin=%s\n", df_state_name(state), pin_str)
         : fprintf(fp, "state=%s\n", df_state_name(state));
+#ifdef DENEB_IMAGE_STORAGE
+    if (state == DF_STATE_CONNECTED)
+        live_report = fcntl(fileno(fp), F_DUPFD_CLOEXEC, 3);
+#endif
     int closed = fclose(fp);
+#ifdef DENEB_IMAGE_STORAGE
+    if (state == DF_STATE_CONNECTED &&
+        (written < 0 || closed || live_report < 0 || flock(live_report, LOCK_EX | LOCK_NB))) {
+        if (live_report >= 0) close(live_report);
+        live_report = -1;
+        last_stat_valid = false;
+        return;
+    }
+#endif
     if (written < 0 || closed != 0) {
         last_stat_valid = false;
         return;

@@ -21,6 +21,8 @@
   "menu.jog": "Handmatig",
   "menu.temp": "Temperatuur",
   "menu.settings": "Instellingen",
+  "home.no_link": "Geen verbinding",
+  "digital_factory.status_connected": "Verbonden",
   "preview.locked": "Uit in RAM-voorbeeld",
   "preview.read_only": "RAM-voorbeeld - Alleen lezen",
   "preview.card_info_fmt": "%s, partities: %s",

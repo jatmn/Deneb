@@ -27,6 +27,12 @@ cmake -S ui -B build/ci-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/ci-ui --parallel
 shots=$(mktemp -d)
 build/ci-ui/deneb-ui --lang en --screenshot-dir "$shots"
+# Replace Home with the installed shortcuts and a fixed example identity.
+cmake -S ui -B build/catalog-ui -DBACKEND_COMM_STUB=ON -DCMAKE_BUILD_TYPE=Release \
+    -DDENEB_IMAGE_ADMIN=ON -DDENEB_IMAGE_BOOT=ON -DDENEB_IMAGE_STORAGE=ON \
+    -DDENEB_STATUS_ONLY=OFF -DDENEB_RAM_PREVIEW=OFF
+cmake --build build/catalog-ui --parallel --target deneb-ui
+build/catalog-ui/deneb-ui --lang en --screenshot-dir "$shots" --screenshot-screen home
 sh tools/convert-ui-screenshots.sh "$shots" docs/touchscreen-screens
 rm -rf "$shots"
 ```

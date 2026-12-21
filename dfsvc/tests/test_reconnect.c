@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <sys/file.h>
 #include <zmq.h>
 
 static char g_test_status_file[256];
@@ -265,6 +266,14 @@ int main(void)
         write_status_file(DF_STATE_CONNECTED, "");
         assert(g_status_close_count == 3);
 
+#ifdef DENEB_IMAGE_STORAGE
+        /* The live link survives cached publications but drops at the
+         * transition even when a reader still has the old inode open. */
+        int report = open(DF_STATUS_FILE, O_RDONLY);
+        assert(report >= 0 && flock(report, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK);
+        write_status_file(DF_STATE_RECONNECTING, "");
+        assert(!flock(report, LOCK_SH | LOCK_NB) && !close(report));
+#endif
         reconnect_cycles(input, output);
         assert(!unlink(g_test_status_file) && !rmdir(directory));
         g_test_status_file[0] = '\0';
