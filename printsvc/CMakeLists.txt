@@ -469,15 +469,16 @@ if(SH_EXECUTABLE)
                 "$<TARGET_FILE:${cli_test_binary}>"
     )
     # The job path must not depend on TMPDIR depth. Run the CLI selftest
-    # under a TMPDIR longer than the 128-byte status file name.
+    # under a TMPDIR longer than the 128-byte status file name. Each run
+    # gets its own directory, so overlapping CTest runs do not collide.
     add_test(
         NAME deneb-printsvc-cli-selftest-deep-tmpdir
         COMMAND "${SH_EXECUTABLE}" -c
-                "d=\"$3/$(printf 'nested-%0130d' 0)\"; rm -rf \"$3\" && mkdir -p \"$d\" || exit 1; TMPDIR=\"$d\" \"$0\" \"$1\" \"$2\"; rc=$?; rm -rf \"$3\"; exit $rc"
+                "b=$(mktemp -d \"$3/cli-selftest-deep-tmpdir.XXXXXX\") || exit 1; d=\"$b/$(printf 'nested-%0130d' 0)\"; mkdir \"$d\" && TMPDIR=\"$d\" \"$0\" \"$1\" \"$2\"; rc=$?; rm -rf \"$b\"; exit $rc"
                 "${SH_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/../tools/deneb-printsvc-cli-selftest.sh"
                 "$<TARGET_FILE:${cli_test_binary}>"
-                "${CMAKE_CURRENT_BINARY_DIR}/cli-selftest-deep-tmpdir"
+                "${CMAKE_CURRENT_BINARY_DIR}"
     )
     # Both binaries exercise the lifecycle code that clears the active
     # thumbnail in /tmp.
