@@ -1,10 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include <mbedtls/ssl.h>
 #include <psa/crypto.h>
+#include <unistd.h>
 
 static int fixture_ssl_write(mbedtls_ssl_context *ssl, const unsigned char *buf, size_t len);
 static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
+static int fixture_sethostname(const char *name, size_t len);
 
+#define sethostname fixture_sethostname
 #define mbedtls_ssl_write fixture_ssl_write
 #define psa_generate_random fixture_generate_random
 #define API_SOCKET_PATH "api.sock"
@@ -13,7 +16,9 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
 #undef main
 #undef psa_generate_random
 #undef mbedtls_ssl_write
+#undef sethostname
 #include <assert.h>
+#include "digital_factory_transfer.h"
 
 #ifdef DENEB_IMAGE_STORAGE
 #include "sd_card.h"
@@ -80,6 +85,22 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
         char start[128];
         snprintf(start, sizeof(start), "%s %s HTTP/1.1\r\n", reply->method, reply->path);
         assert(strncmp(request, start, strlen(start)) == 0);
+        if (!strcmp(reply->method, "POST")) {
+#ifdef DENEB_IMAGE_STORAGE
+            assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
+#endif
+            const char *length = strstr(request, "Content-Length: ");
+            assert(length);
+            size_t end = (strstr(request, "\r\n\r\n") + 4 - request) +
+                         strtoul(length + strlen("Content-Length: "), NULL, 10);
+            assert(end < sizeof(request));
+            while (used < end) {
+                ssize_t n = read(fd, request + used, end - used);
+                assert(n > 0);
+                used += (size_t)n;
+            }
+            assert(strstr(request, ";TIME:1"));
+        }
         if (strcmp(reply->method, "PUT") == 0) {
             char *body = strstr(request, "\r\n\r\n") + 4;
             size_t got = strlen(body);
@@ -311,6 +332,77 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len)
     return PSA_SUCCESS;
 }
 
+#ifdef DENEB_IMAGE_STORAGE
+static void test_transfer_lifetime(void)
+{
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (!pid) {
+        report_transfer(DENEB_DF_TRANSFER_RECEIVING);
+        assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
+        _exit(0); /* No normal shutdown. */
+    }
+    int status;
+    assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
+    int fd = open(DENEB_DF_TRANSFER_FILE, O_WRONLY | O_CLOEXEC);
+    struct stat st;
+    assert(fd >= 0 && !fstat(fd, &st) && (st.st_mode & 0777) == 0600 && st.st_size == 8);
+    assert(!flock(fd, LOCK_EX | LOCK_NB));
+    struct timespec now;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &now));
+    deneb_df_transfer_record_t stale = {DENEB_DF_TRANSFER_FAILED, (uint32_t)now.tv_sec - 60};
+    assert(write(fd, &stale, sizeof(stale)) == sizeof(stale));
+    assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
+    assert(!close(fd) && !unlink(DENEB_DF_TRANSFER_FILE));
+    assert(!mkfifo(DENEB_DF_TRANSFER_FILE, 0600));
+    assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
+    assert(!unlink(DENEB_DF_TRANSFER_FILE));
+}
+#endif
+
+static void test_transfer(void)
+{
+    const local_reply_t replies[] = {
+        {"GET", STATUS, 200, "printing", 0, false},
+        {"GET", STATUS, 200, "idle", 0, false},
+        {"GET", STATUS, 200, "idle", 0, false},
+        {"POST", JOBS, 503, "{\"outcome\":\"unknown\"}", 0, false},
+        {"GET", STATUS, 200, "idle", 0, false},
+        {"POST", JOBS, 201, "{}", 0, false}
+    };
+    const deneb_df_transfer_t expected[] = {
+        DENEB_DF_TRANSFER_NONE, DENEB_DF_TRANSFER_FAILED,
+        DENEB_DF_TRANSFER_UNCONFIRMED, DENEB_DF_TRANSFER_NONE
+    };
+    ws_client_t ws = {0};
+    pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(*replies));
+    FILE *wget = fopen("wget", "w");
+    assert(wget);
+    fputs("#!/bin/sh\ntest -z \"$FAIL_DOWNLOAD\" || exit 1\necho ';TIME:1'\n", wget);
+    assert(!fclose(wget) && !chmod("wget", 0700) && !setenv("PATH", ".", 1));
+    fail_after = sizeof(captured);
+    for (size_t i = 0; i < sizeof(expected) / sizeof(*expected); ++i) {
+        assert(!setenv("FAIL_DOWNLOAD", i == 1 ? "1" : "", 1));
+        capture_size = 0;
+        handle_print_request(&ws, "{\"job_id\":\"fixture\",\"job_name\":\"private.gcode\","
+            "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}");
+        char reply[128];
+        int n = snprintf(reply, sizeof(reply), "{\"payload\":{\"job_id\":\"fixture\","
+                         "\"status\":\"%s\"},\"type\":\"print_response\"}", i == 3 ? "queued" : "failed");
+        assert(n > 0 && n < 126 && capture_size == (size_t)n + 6);
+        for (int j = 0; j < n; ++j)
+            assert((captured[j + 6] ^ captured[2 + j % 4]) == reply[j]);
+#ifdef DENEB_IMAGE_STORAGE
+        assert(deneb_df_transfer_read() == expected[i]);
+#else
+        assert(access(DENEB_DF_TRANSFER_FILE, F_OK) < 0 && errno == ENOENT);
+#endif
+    }
+    assert(!setenv("PATH", "/nonexistent", 1) && !unlink("wget"));
+    finish_replies(pid);
+}
+
 static void test_masked_frames(void)
 {
     ws_client_t ws = {0};
@@ -344,6 +436,90 @@ static void test_masked_frames(void)
     assert(ws_send_text(&ws, text) == -1 && capture_size == fail_after && masks == 6);
 }
 
+static const char *check_action_status(bool success)
+{
+    assert(capture_size > 6 && captured[0] == 0x81 && (captured[1] & 0x80));
+    size_t len = captured[1] & 0x7f;
+    size_t mask = 2;
+    if (len == 126) {
+        len = (size_t)captured[2] * 256 + captured[3];
+        mask = 4;
+    }
+    static char response[256];
+    assert(len < sizeof(response) && capture_size == len + mask + 4);
+    for (size_t j = 0; j < len; ++j)
+        response[j] = (char)(captured[mask + 4 + j] ^ captured[mask + j % 4]);
+    response[len] = 0;
+    assert(strstr(response, success ? "\"status\":\"success\"" : "\"status\":\"failed\""));
+    return response;
+}
+
+static void check_update_rpc(void *peer)
+{
+    zmq_msg_t message;
+    assert(!zmq_msg_init(&message));
+    assert(zmq_msg_recv(&message, peer, 0) > 0 && zmq_msg_more(&message));
+    char action[32] = "", source[32] = "", target[96] = "";
+    assert(!read_key_parts(&message, action, sizeof(action), source, sizeof(source),
+                           target, sizeof(target)));
+    assert(!strcmp(action, "rpc-request") && !strcmp(source, "connector"));
+    assert(strstr(target, "coordinator::digitalfactory::handling@execute|D") == target);
+    assert(zmq_msg_recv(&message, peer, 0) > 0 && !zmq_msg_more(&message));
+    mp_reader_t payload = {zmq_msg_data(&message), zmq_msg_size(&message), 0};
+    assert(!mp_skip_value(&payload) && payload.pos == payload.len);
+    assert(!zmq_msg_close(&message));
+}
+
+static void test_firmware_action(void)
+{
+#ifdef DENEB_IMAGE_STORAGE
+    const bool stock = false;
+#else
+    const bool stock = true;
+#endif
+    char connection[2048];
+    build_connection_request(connection, sizeof(connection));
+    assert(strstr(connection, "\"rename\"") && strstr(connection, "\"print_job_action\""));
+    const local_reply_t replies[] = {
+        {"GET", STATUS, 200, "\"idle\"", 0, false},
+        {"GET", STATUS, 200, "\"idle\"", 0, false},
+        {"GET", STATUS, 200, "\"printing\"", 0, false}
+    };
+    pid_t pid = serve_replies(replies, 3);
+    void *ctx = zmq_ctx_new();
+    void *pub = zmq_socket(ctx, ZMQ_PAIR), *peer = zmq_socket(ctx, ZMQ_PAIR);
+    assert(pub && peer && !zmq_bind(pub, "inproc://update"));
+    assert(!zmq_connect(peer, "inproc://update"));
+    ws_client_t ws = {0};
+    fail_after = sizeof(captured);
+    for (int i = 0; i < 3; ++i) {
+        char request[512];
+        snprintf(request, sizeof(request), "{\"type\":\"printer_action_request\","
+                 "\"payload\":{\"cluster_printer_id\":\"fixture\",\"action_id\":\"" JOB_UUID "\","
+                 "\"action\":\"update_firmware\",\"action_details\":{\"type\":\"update_firmware\","
+                 "\"value\":{\"schedule_update\":%s}}}}", i ? "true" : "false");
+        capture_size = 0;
+        handle_printer_action_request(pub, &ws, request);
+        bool forwarded = stock && i < 2;
+        const char *response = check_action_status(forwarded);
+        assert(strstr(response, "\"type\":\"printer_action_response\""));
+        assert(strstr(response, "\"action_id\":\"" JOB_UUID "\""));
+        assert(strstr(response, "\"cluster_printer_id\":\"fixture\""));
+        /* A marker makes an unexpected publication observable without a timeout. */
+        assert(zmq_send(pub, "!", 1, 0) == 1);
+        if (forwarded)
+            check_update_rpc(peer);
+        char marker;
+        assert(zmq_recv(peer, &marker, 1, 0) == 1 && marker == '!');
+        /* The image must reject even with an idle API and a listening peer. */
+        if (!stock)
+            assert(df_printer_is_idle() == (i < 2));
+    }
+    assert(!zmq_close(peer) && !zmq_close(pub) && !zmq_ctx_term(ctx));
+    finish_replies(pid);
+    assert((strstr(connection, "\"update_firmware\"") != NULL) == stock);
+}
+
 static void test_action_confirmation(void)
 {
     const local_reply_t replies[] = {
@@ -360,21 +536,53 @@ static void test_action_confirmation(void)
     for (size_t i = 0; i < count; ++i) {
         capture_size = 0;
         handle_print_job_action_request(&ws, "{\"cluster_job_id\":\"" JOB_UUID "\",\"action\":\"resume\"}");
-        assert(capture_size > 6 && captured[0] == 0x81 && (captured[1] & 0x80));
-        size_t len = captured[1] & 0x7f;
-        size_t mask = 2;
-        if (len == 126) {
-            len = (size_t)captured[2] * 256 + captured[3];
-            mask = 4;
-        }
-        char response[256];
-        assert(len < sizeof(response) && capture_size == len + mask + 4);
-        for (size_t j = 0; j < len; ++j)
-            response[j] = (char)(captured[mask + 4 + j] ^ captured[mask + j % 4]);
-        response[len] = 0;
-        assert(strstr(response, i ? "\"status\":\"failed\"" : "\"status\":\"success\""));
+        check_action_status(i == 0);
     }
     finish_replies(pid);
+}
+
+#define NAME_SUFFIX "1234567890123456789012345678901234567890123456789012345"
+#define EXPECTED_NAME "Longest-" NAME_SUFFIX
+static unsigned hostname_calls;
+
+static int fixture_sethostname(const char *name, size_t len)
+{
+    assert(len == 63 && !strcmp(name, EXPECTED_NAME));
+    return hostname_calls++ == 0 ? 0 : -1;
+}
+
+static void test_printer_rename(void)
+{
+    ws_client_t ws = {0};
+    const char request[] = "{\"action\":\"rename\",\"action_details\":"
+                           "{\"name\":\"Longest " NAME_SUFFIX "\"}}";
+    const char expected[] =
+        "-q set system.@system[0].hostname=" EXPECTED_NAME "\n"
+        "-q set network.wwan.hostname=" EXPECTED_NAME "\n"
+        "-q set ultimaker.option.printer_name=" EXPECTED_NAME "\n"
+        "-q commit system\n-q commit network\n-q commit ultimaker\n";
+    FILE *uci = fopen("uci", "w");
+    assert(uci);
+    fputs("#!/bin/sh\n"
+          "echo \"$*\" >> calls\n"
+          "test \"$*\" != '-q commit ultimaker' || test -z \"$FAIL_COMMIT\"\n", uci);
+    assert(!fclose(uci) && !chmod("uci", 0700));
+    assert(!setenv("PATH", ".", 1));
+    fail_after = sizeof(captured);
+    /* Success, failed persistence, then failed live hostname change. */
+    for (int i = 0; i < 3; ++i) {
+        assert(!setenv("FAIL_COMMIT", i == 1 ? "yes" : "", 1));
+        capture_size = 0;
+        handle_printer_action_request(NULL, &ws, request);
+        check_action_status(i == 0);
+        assert(hostname_calls == (i == 2 ? 2u : 1u));
+        char calls[sizeof(expected)];
+        FILE *log = fopen("calls", "r");
+        assert(log && fread(calls, 1, sizeof(calls), log) == sizeof(expected) - 1);
+        assert(!memcmp(calls, expected, sizeof(expected) - 1));
+        assert(!fclose(log) && !unlink("calls"));
+    }
+    assert(!setenv("PATH", "/nonexistent", 1) && !unlink("uci"));
 }
 
 int main(void)
@@ -390,9 +598,15 @@ int main(void)
     test_coalesced_reply(true);
     test_status_json();
     test_plate_removal();
+#ifdef DENEB_IMAGE_STORAGE
+    test_transfer_lifetime();
+#endif
     test_profile_fallback();
     test_masked_frames();
+    test_transfer();
     test_action_confirmation();
+    test_printer_rename();
+    test_firmware_action();
     assert(chdir("/") == 0 && rmdir(dir) == 0);
     return 0;
 }

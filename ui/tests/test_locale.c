@@ -23,6 +23,23 @@ static void check_rejected_locale_path(const char *lang, const char *filename)
     assert(unlink(filename) == 0);
 }
 
+static void check_material_guidance(bool english)
+{
+    const char *replace = locale_get("material.replace");
+    const char *stop = locale_get("material.stop");
+    assert(strstr(replace, locale_get("material.load_short")) && strstr(replace, stop));
+    assert(strstr(locale_get("material.loaded"), stop));
+    assert(strstr(locale_get("material.target_too_low"), "170C"));
+    const char *heat = locale_get("material.heat_unconfirmed");
+    const char *move = locale_get("material.move_unconfirmed");
+    const char *cancel = locale_get("material.stop_unconfirmed");
+    assert(strcmp(heat, move) && strcmp(heat, cancel) && strcmp(move, cancel));
+    assert((!strcmp(move, "Material move could not be confirmed.")) == english);
+    char current[128];
+    assert(!locale_format_s(current, sizeof(current), "material.current_fmt", "Sample PLA"));
+    assert(strstr(current, "Sample PLA"));
+}
+
 static void check_light_format(const char *format, bool has_state)
 {
     const char *percent = strchr(format, '%');
@@ -31,6 +48,25 @@ static void check_light_format(const char *format, bool has_state)
         percent = strchr(percent + 2, '%');
     }
     assert(percent && !strcmp(percent, "%d%%"));
+}
+
+static void check_storage_and_notices(bool english)
+{
+    /* Formatting erases the card. Reset only removes Deneb's files from it. */
+    assert(strstr(locale_get("format.scope"), "microSD"));
+    assert(strstr(locale_get("reset.scope"), "Deneb"));
+    assert(strstr(locale_get("reset.scope"), "SD"));
+    assert(strstr(locale_get("reset.after"), "SSH"));
+    assert(strcmp(locale_get("format.confirm"), locale_get("reset.confirm")));
+    assert((!strcmp(locale_get("format.confirm"), "Erase and format")) == english);
+    assert((!strcmp(locale_get("reset.confirm"), "Erase and reset")) == english);
+    assert((!strcmp(locale_get("notice.interrupted_title"), "Print interrupted")) == english);
+    char line[256];
+    assert(!locale_format_s(line, sizeof(line), "notice.interrupted_progress_fmt", "73%"));
+    assert(strstr(line, "73%"));
+    assert(!locale_format_ss(line, sizeof(line), "notice.updated_fmt", "2.0", "1.9"));
+    const char *current = strstr(line, "2.0"), *previous = strstr(line, "1.9");
+    assert(current && previous && current < previous);
 }
 
 static void test_overlay(void)
@@ -82,6 +118,20 @@ static void test_overlay(void)
     assert(rmdir(directory) == 0);
 }
 
+static void check_setup_and_connections(bool english)
+{
+    const char *trust = locale_get("setup.trust");
+    assert(strstr(trust, "SSH") && strstr(trust, "root") && strstr(trust, "(deneb)"));
+    assert((!strcmp(locale_get("setup.next"), "Next")) == english);
+    assert((!strcmp(locale_get("network.wifi_turning_off"), "Turning WiFi off...")) == english);
+    assert((!strcmp(locale_get("digital_factory.unknown"), "No status available")) == english);
+    char text[128];
+    assert(!locale_format_s(text, sizeof(text), "digital_factory.status_pin_fmt", "001234"));
+    assert(strstr(text, "001234"));
+    assert(!locale_format_ss(text, sizeof(text), "network.wifi_connected_fmt", "Test %s", "192.0.2.1"));
+    assert(strstr(text, "Test %s") && strstr(text, "192.0.2.1"));
+}
+
 int main(int argc, char **argv)
 {
     static const struct { const char *code, *home, *page; } languages[] = {
@@ -91,7 +141,7 @@ int main(int argc, char **argv)
         {"en-pirate", "Home Port", "Chart"},
         {"fr", "Accueil", "Page"},
         {"nl", "Startpagina", "Pagina"},
-        {"zh-Hans", "主页", "#"},
+        {"zh-Hans", "状态", "#"},
     };
     const char key[] = "menu.status";
     assert(locale_get(key) == key);
@@ -101,27 +151,41 @@ int main(int argc, char **argv)
     assert(chdir(argv[1]) == 0);
     for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); i++) {
         assert(locale_set(languages[i].code) == 0);
+        check_setup_and_connections(!strcmp(languages[i].code, "en"));
         char material[128];
         assert(locale_format_s(material, sizeof(material), "material.set_fmt", "Sample PLA") == 0);
         assert(strstr(material, "Sample PLA"));
         assert(strcmp(locale_current(), languages[i].code) == 0);
         assert(strcmp(locale_get(key), languages[i].home) == 0);
+        check_material_guidance(!strcmp(languages[i].code, "en"));
+        assert(strstr(locale_get("usb.busy"), locale_get("menu.print")));
+        const char *archive = locale_get("print.archive");
+        assert(strstr(archive, "G-code") && strstr(archive, "USB"));
         const char *local = locale_get("print.local_incomplete");
         const char *usb = locale_get("update.incomplete");
         assert(*local && strcmp(local, "print.local_incomplete"));
         assert(*usb && strcmp(usb, "update.incomplete") && strcmp(local, usb));
         bool english = !strcmp(languages[i].code, "en");
+        assert((!strcmp(locale_get("error.cleared"), "No fault reported")) == english);
+        /* Novelty locales keep the standard English safety instructions. */
+        bool plain_advice = !strncmp(languages[i].code, "en", 2);
+        const char *bed = locale_get("error.bed");
+        assert(*bed && strcmp(bed, "error.bed") && strcmp(bed, locale_get("error.nozzle")));
+        assert((strstr(bed, "Invalid bed temperature") != NULL) == plain_advice);
         const char *timeout = locale_get("usb.review_timeout");
         const char *pending = locale_get("usb.review_pending");
         assert(strstr(timeout, locale_get("print.review")) && strcmp(timeout, locale_get("usb.waiting")));
         assert(*pending && strcmp(pending, timeout) && strcmp(pending, "usb.review_pending"));
         assert((!strcmp(timeout, "USB timed out. Tap Review print.")) == english);
         assert((!strcmp(pending, "Waiting for USB to retry review...")) == english);
+        assert((!strcmp(locale_get("print.unconfirmed"), "unconfirmed")) == english);
+        assert((!strcmp(locale_get("print.failed"), "failed")) == english);
         const char *light = locale_get("frame_lighting.unknown");
         const char *save = locale_get("frame_lighting.save_unknown");
         const char *setting = locale_get("frame_lighting.setting_fmt");
         const char *saved = locale_get("frame_lighting.status_fmt");
         const char *brightness = locale_get("frame_lighting.brightness_fmt");
+        check_storage_and_notices(english);
         check_light_format(setting, true);
         check_light_format(saved, true);
         check_light_format(brightness, false);

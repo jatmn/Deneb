@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "config.h"
 #include "json_string.h"
+#include "material_workflow.h"
 #include "print_control.h"
 #include "print_state_rules.h"
+#include "service_context.h"
 #include "status.h"
+#include "status_state.h"
 #include <inttypes.h>
 
 #include <stdio.h>
@@ -48,6 +51,18 @@ static const char *safe_file(const char *file)
     return file && file[0] ? file : DENEB_PRINT_NONE_VALUE;
 }
 
+/* Check the original controller values before rounding them for display. */
+bool deneb_status_material_sample_ready(const deneb_status_t *s)
+{
+    if (!s || s->state != DENEB_PRINT_STATE_MANUAL_HEATING ||
+        s->material_sample_ms <= 0 || s->head_report_target != s->head_t_set ||
+        !deneb_material_temperature_ready(s->head_t_cur, s->head_t_set) ||
+        s->head_t_set != (int)s->head_t_set)
+        return false;
+    long long now = deneb_service_context_monotonic_ms();
+    return now >= s->material_sample_ms && now - s->material_sample_ms < DENEB_STATUS_STALE_MS;
+}
+
 int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size_t out_sz)
 {
     char file[256];
@@ -83,7 +98,7 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
     n = snprintf(out, out_sz,
                  "{\"file\":\"%s\",\"name\":\"%s\",\"headTset\":%.1f,"
                  "\"headTcur\":%.1f,\"bedTset\":%.1f,\"bedTcur\":%.1f,"
-                 "%s%s%s\"topcapIsPresent\":%s,\"topcapTemperature\":%.1f,"
+                 "%s%s%s%s\"topcapIsPresent\":%s,\"topcapTemperature\":%.1f,"
                  "\"X\":%.3f,\"Y\":%.3f,\"Z\":%.3f,\"E\":%.3f,"
                  "\"homeDistanceX\":%.3f,\"homeDistanceY\":%.3f,"
                  "\"homeDistanceZ\":%.3f,\"homeDistanceValid\":%s,"
@@ -113,6 +128,10 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
                  /* Omit the flag until recovery can distinguish clear from unreadable. */
                  status->print_interrupted ? "\"printInterrupted\":true," :
                  status->print_interrupted_known ? "\"printInterrupted\":false," : "",
+                 status->error.policy_refused && status->error.code == DENEB_ERROR_COMMAND &&
+                 !status->fault && !status->head_t_set && !status->bed_t_set &&
+                 (status->state == DENEB_PRINT_STATE_IDLE || status->state == DENEB_PRINT_STATE_COMPLETE)
+                     ? "\"policyRefused\":true," : "",
                  status->topcap_present ? "true" : "false",
                  status->topcap_t_cur,
                  status->x, status->y, status->z, status->e,
@@ -139,6 +158,17 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
                  uuid, source, cloud_job_id,
                  status->time_total, status->time_left,
                  req, status->fault ? "[1]" : "[]");
+
+    /* Never drop core telemetry to make room for the optional probe time. */
+    if (n > 0 && (size_t)n < out_sz && deneb_status_material_sample_ready(status)) {
+        char sample[48];
+        int added = snprintf(sample, sizeof(sample), ",\"materialSampleMs\":\"%lld\"}",
+                             status->material_sample_ms);
+        if (added > 0 && (size_t)added < sizeof(sample) && (size_t)added <= out_sz - (size_t)n) {
+            memcpy(out + n - 1, sample, (size_t)added + 1);
+            n += added - 1;
+        }
+    }
 
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
