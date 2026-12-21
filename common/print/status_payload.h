@@ -14,6 +14,7 @@ typedef struct {
     float bed_temp_set;
     int nozzle_temp_missing;
     int bed_temp_missing;
+    uint64_t material_sample_ms;
     float topcap_temp_cur;
     int topcap_present;
     int frame_light_pct;
@@ -30,6 +31,7 @@ typedef struct {
     char file[256];
     char source[32];
     char uuid[64];
+    char plate_job_uuid[64];
     char cloud_job_id[96];
     char req[32];
     char firmware[64];
@@ -70,6 +72,7 @@ typedef struct {
     float nozzle_target;
     int is_printing;
     int is_paused;
+    int native_media;
 } deneb_status_filename_context_t;
 
 void deneb_status_payload_init(deneb_status_payload_t *payload);
@@ -98,6 +101,8 @@ deneb_status_filename_context_t deneb_status_filename_context_from_fields(
     float nozzle_target,
     int is_printing,
     int is_paused);
+int deneb_status_filename_is_print(const deneb_status_filename_context_t *ctx,
+                                   const char *file);
 int deneb_status_payload_should_hold_filename(
     const deneb_status_filename_context_t *curr,
     const deneb_status_filename_context_t *prev);

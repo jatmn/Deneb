@@ -33,14 +33,17 @@ These need no password, even when you set one for the Web UI:
   with its name, address and an identifier made from its network
   hardware address.
 
-## Open Access, and before you finish setup
+## Before setup and in Open Access
 
 The first time you open the Web UI you choose a password or **Open
-Access**. Until you do, the printer behaves almost like Open Access.
+Access**. Until you choose, the REST API lets anyone on your network
+check status and cancel a print. It refuses other printer controls,
+print uploads and changes to Wi-Fi or SSH. **Cura can still start
+prints**, so keep the printer on a trusted network from the start.
 
 With Open Access, anyone on your network can also:
 
-- heat the bed and nozzle, move the print head, switch the lights, and
+- heat the bed and nozzle, move the print head, and
   upload, start, pause and cancel prints from a browser or a script;
 - change the Wi-Fi network the printer uses, which can take it off your
   network;
@@ -50,22 +53,52 @@ With Open Access, anyone on your network can also:
   `deneb`**, which gives full control of the printer. SSH is off after
   an install. Change the SSH password before you switch it on.
 
-Before setup is finished, the Wi-Fi, SSH and other settings are refused,
-but heating, moving and printing are not. This is a release blocker: no
-image will be offered while it holds unless the owner decides to keep it.
-
 Choosing a password or Open Access needs a one-use code from the printer's
 console. Changing the SSH password under Open Access needs the same code.
 
+In Open Access, anyone on your network can list saved G-code uploads
+in **Jobs**. When the printer is idle, they can permanently delete
+those files from the microSD card.
+
 ## What a Web password protects
+
+On installed builds with USB browsing and the Web pages enabled,
+**Open Access** lets anyone on your network use HTTPS to browse folders
+and see print filenames on the printer's USB drive. After an idle check,
+they can save a copy to the approved microSD card. Saving a copy does
+not start a print. Set a Web password to require sign-in for browsing
+and copying.
 
 With a Web password, the Web UI's controls, its settings, the live status
 feed and the saved print history need you to sign in. The password is
 only accepted over HTTPS.
 
+On an installed printer with Web pages enabled, **Open Access** lets
+anyone on your network turn touchscreen sounds on or off over HTTPS.
+Set a Web password to require sign-in for this change.
+
 It does **not** protect Cura printing, material uploads or reading the
-printer's state. There is no limit on wrong password attempts. A
-sign-in lasts up to 30 days, and changing the password does not end it.
+printer's state. A sign-in lasts up to 30 days.
+
+Five wrong passwords within a minute pause new Web sign-ins for
+15 seconds for everyone on the network. The sign-in page counts down
+and enables **Sign in** again. The page announces the start and end of
+the pause to screen readers. Enter your password and try again.
+Trying sooner does not restart the timer. Signed-in browsers, the
+touchscreen and Cura keep working.
+
+Changing the Web password or switching to or from Open Access ends
+previous sign-ins and live status feeds. The tab that saved the setting
+reconnects automatically. Other browsers need the new password when
+protection is on. Check the printer before retrying a Web upload.
+The printer discards uploads still awaiting dispatch, but a print
+already sent to the print service continues. Cura uploads also continue.
+
+If the printer reports **Access unchanged**, the previous settings still
+apply. Get a new pairing code if the change requires one. **Save
+unconfirmed** means the change is active, but it might be lost on a power
+cut. Check access after the next restart. If Cura pairing failed at this
+stage, pair again to get new credentials.
 
 ## HTTPS and the browser warning
 
@@ -78,22 +111,58 @@ touchscreen before you type a password
 address is opened with plain HTTP, pages move to HTTPS and passwords and
 Web actions are refused.
 
+## Checking for updates
+
+**Check for update** is off by default and unavailable on RAM builds.
+If your installed developer build includes it, pressing the button in
+Settings asks `https://deneb3d.dev/firmware/stable.txt` for the stable
+version. The printer checks the site's certificate and hostname. The
+site can see your network's public IP address. The request sends no
+printer identifier or credentials and needs no Digital Factory pairing.
+
+Deneb never checks automatically. A test build can show a stable version
+but cannot say whether it is newer. The result is informational. No
+firmware is downloaded or installed.
+
 ## Digital Factory
 
 Digital Factory is off after an install. If you pair the printer with an
 UltiMaker account on the touchscreen, whoever controls that account can
 start, pause, resume and abort prints and rename the printer from outside
-your network. Disconnect it on the touchscreen to stop this.
+your network. Choose **Disconnect** on the touchscreen and wait for
+**Disconnected**. Once the printer accepts the disconnect, it discards
+unread messages from that session. Disconnecting does not cancel a print
+that has already started.
+
+Renaming changes the printer name and hostname. Your saved Wi-Fi network
+and password stay the same.
+
+If the cloud connection opens but Digital Factory sends no confirmation
+or pairing prompt within 30 seconds, the printer retries automatically.
+You can leave **Settings → Digital Factory** open to watch for a PIN or
+the **Connected** status.
+
+Once the printer shows **Connected**, automatic retries use the saved
+pairing. If Digital Factory asks for a new PIN during a later automatic
+retry, the printer disconnects. Choose **Connect** to pair again.
 
 ## Knowing when someone used it
 
-The touchscreen's Status screen shows **LAN request** for 15 seconds after
-a network request tries to change something, including requests refused
-for a missing or wrong password. It does not say who sent it or what it
-was, and it is not a log: the record behind it stays on the printer,
-holds no addresses and is cleared at every reboot. Reading the printer's
-state, saving material profiles and requests the Web server refuses
-before they reach the printer's service do not show it.
+Tap **LAN request** on Status within 15 seconds of an attempt. Later,
+open **Maintenance → Diagnostics** on the installed touchscreen and
+scroll down to **LAN requests**. You can see up to five attempts, newest
+first, with their age, API group and method (POST, PUT or DELETE).
+
+**Denied** means the request failed an access check. **Routed** means
+the printer service received it for processing. It can still refuse the
+request. Check Status before assuming a print started or stopped.
+**Cura API** identifies a group of requests that other clients can also
+send. The printer records no sender, address, filename or request data
+in this history.
+
+The local record starts over after 128 attempts and clears at reboot.
+It excludes status reads, sign-ins, material profile saves and requests
+the Web server refuses before they reach the printer service.
 
 ## Related
 
