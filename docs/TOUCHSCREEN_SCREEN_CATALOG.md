@@ -23,10 +23,12 @@ cmake --build build/catalog-ui --parallel --target deneb-ui
 shots=$(mktemp -d)
 for slug in \
     access-storage diagnostics error factory-reset firmware-updated \
-    frame-lighting home job-warning lan-history language level-build-plate \
-    maintenance manual-control material paused print-conflict \
-    print-interrupted printing settings status temperature update-firmware \
-    update-scan
+    format-card frame-lighting home job-warning jog-plate lan-history \
+    language level-build-plate level-plate maintenance manual-control \
+    material paused plate-cooling plate-removal print-conflict \
+    print-folder print-from-usb print-import print-interrupted \
+    print-review printing replace-card saved-jobs settings setup-card \
+    status temperature update-firmware update-scan
 do
     build/catalog-ui/deneb-ui --lang en --screenshot-dir "$shots" --screenshot-screen "$slug"
 done
@@ -40,3 +42,6 @@ To update one image, start with an empty temporary directory and add
 PNG, then copy it into `docs/touchscreen-screens/`. Hugo serves these files
 under `/images/screens/`. Run `node --test scripts/website-lightbox.test.mjs`
 to check image dimensions, links and gallery counts.
+
+The first-card, replacement and format prompts illustrate an experimental
+build. The examples use a simulated card and never open a storage device.
