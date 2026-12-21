@@ -25,6 +25,9 @@ static unsigned sends, pops;
 static int send_rc;
 
 const printer_state_t *backend_get_state(void) { return &state; }
+/* The service's status arrives only when a test sets it. Expiry uses the
+ * real rule; LVGL's clock is the monotonic clock on the target. */
+void backend_poll(void) { deneb_status_state_expire(&state, lv_tick_get()); }
 
 int backend_send_command(const char *cmd, const char *args_json)
 {
@@ -370,6 +373,22 @@ static void test_plate(void)
     assert(plate_screen_poll("menu.status") && pushed == 3);
     page = screen_plate.create();
     btn = dismiss_button(page);
+    assert(!lv_obj_has_state(btn, LV_STATE_DISABLED));
+    /* The tap is handled at the expiry boundary, before the main loop
+     * polls: nothing is sent until fresh readings arrive. */
+    state.last_update_ms = lv_tick_get();
+    lv_tick_inc(DENEB_STATUS_STALE_MS);
+    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
+    assert(!sends && pops == 1 && !state.connected);
+    assert(lv_obj_has_state(btn, LV_STATE_DISABLED));
+    msg = lv_obj_get_child(lv_obj_get_child(page, 0), 1);
+    assert(!strcmp(lv_label_get_text(msg), locale_get("status.wait")));
+    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
+    assert(!sends && !plate_screen_poll("plate.title") && pops == 1);
+    state.connected = true;
+    state.last_update_ms = lv_tick_get();
+    screen_plate.refresh();
+    assert(!lv_obj_has_state(btn, LV_STATE_DISABLED));
     send_rc = -1;
     lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
     assert(sends == 1 && pops == 1);

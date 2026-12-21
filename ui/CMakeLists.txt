@@ -516,7 +516,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_executable(deneb-notice-tests tests/test_notice.c src/screens/screen_notice.c
         src/screens/screen_plate.c
         ../common/print/print_record.c ../common/print/record_file.c
-        ../common/print/update_notice.c src/app_fonts.c src/locale.c
+        ../common/print/update_notice.c ../common/print/status_state.c
+        src/app_fonts.c src/locale.c
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
         src/fonts/deneb_font_i18n_16.c)
     target_include_directories(deneb-notice-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})

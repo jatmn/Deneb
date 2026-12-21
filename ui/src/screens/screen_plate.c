@@ -63,6 +63,9 @@ static void refresh(void)
 static void acknowledge(lv_event_t *event)
 {
     (void)event;
+    /* LVGL may run before the next poll. Expire stale status so an
+     * expired view never clears the marker. */
+    backend_poll();
     if (!ready(backend_get_state())) {
         refresh();
         return;
