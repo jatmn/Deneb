@@ -63,7 +63,7 @@ static int fixture_SYS_move_mount(int from, const char *src, int to, const char 
 
 /* The formatter owns its device descriptions in a separate process. */
 static struct {
-    atomic_int refreshes, reads;
+    atomic_int refreshes, reads, formatted;
     atomic_bool hold_scan, scanning, stalled, release;
 } *io_test;
 static enum {
@@ -91,19 +91,26 @@ static ssize_t format_pwrite(int fd, const void *buf, size_t size, off_t offset)
     return pwrite(fd, buf, size, offset);
 }
 
-/* Stand in for mke2fs in its child. The verified partition is on fd 3. */
+/* Stand in for mke2fs in its child. Record which verified partition it
+ * was given on fd 3, so a flush can prove it follows filesystem creation. */
 static int format_mkfs(const char *path, char *const argv[], char *const envp[])
 {
     (void)path;
     (void)argv;
     (void)envp;
-    _exit(fcntl(3, F_GETFD) < 0);
+    struct stat st;
+    if (fixture_stat(3, &st) || !S_ISBLK(st.st_mode) ||
+        (minor(st.st_rdev) != 1 && minor(st.st_rdev) != 2))
+        _exit(1);
+    atomic_fetch_or(&io_test->formatted, 1 << minor(st.st_rdev));
+    _exit(0);
 }
 
 static int format_sync(int fd)
 {
     struct stat st;
     bool partition = !fixture_stat(fd, &st) && S_ISBLK(st.st_mode) && minor(st.st_rdev);
+    assert(!partition || (atomic_load(&io_test->formatted) & (1 << minor(st.st_rdev))));
     if (stall == FLUSH_TABLE || (stall == FLUSH_MARK && marking) ||
         (stall == FLUSH_VOLUME && partition))
         stall_device();
@@ -118,15 +125,15 @@ static int format_close(int fd)
 {
     struct stat st;
     if (stall >= CLOSE_DISK && stall <= NO_FREE_FDS &&
-        !fixture_stat(fd, &st) && S_ISBLK(st.st_mode) &&
+        !fixture_stat(fd, &st) && S_ISBLK(st.st_mode) && !minor(st.st_rdev) &&
         (fcntl(fd, F_GETFL) & O_ACCMODE) == (stall >= CLOSE_PIN ? O_RDONLY : O_RDWR))
         stall_device();
     return close(fd);
 }
 
 #define DENEB_MKFS_TIMEOUT_MS 150
-/* Exercise the Linux claim, scan and table writer on regular files.
- * The filesystem and mount steps always use the in-process model. */
+/* Exercise the Linux claim, scan, table writer and filesystem requests on
+ * regular files, with a stand-in for mke2fs. Mounts use the in-process model. */
 static int block_ioctl(int fd, unsigned long request, ...);
 static deneb_sd_state_t short_scan(int fd, uint64_t bytes, int channel);
 #define ioctl block_ioctl
@@ -1313,7 +1320,7 @@ static void check_format_timeout(void)
     put(SD_SYS "/diskseq", "12");
     for (stall = SCAN; stall <= NO_FREE_FDS; ++stall) {
         put(SD_DEVICE, "ordinary");
-        io_test->refreshes = 0;
+        io_test->refreshes = io_test->formatted = 0;
         io_test->stalled = io_test->release = false;
         struct format_context ctx = {.lock = deneb_sd_format_lock(), .published = -1};
         assert(ctx.lock >= 0);
@@ -1365,7 +1372,7 @@ static void check_format_timeout(void)
      * stalled operation actually returns. */
     for (stall = FLUSH_VOLUME; stall <= FLUSH_MARK; ++stall) {
         put(SD_DEVICE, "ordinary");
-        io_test->refreshes = 0;
+        io_test->refreshes = io_test->formatted = 0;
         io_test->stalled = io_test->release = false;
         struct format_context ctx = {.lock = deneb_sd_format_lock(), .published = -1};
         assert(ctx.lock >= 0);
@@ -1395,19 +1402,20 @@ static void check_format_timeout(void)
         alarm(0);
     }
     stall = NO_STALL;
-    io_test->refreshes = 0;
+    io_test->refreshes = io_test->formatted = 0;
     struct format_context ctx = {.lock = deneb_sd_format_lock(), .published = -1};
     assert(ctx.lock >= 0 && format_ext4(&ctx, SD_DETACH, 12, &layout));
     assert(format_ext4(&ctx, SD_PARTITION, 12, &layout));
     assert(request_io(&ctx, IO_LOGS, makedev(179, 1), DENEB_MKFS_TIMEOUT_MS));
     assert(request_io(&ctx, IO_DATA, makedev(179, 2), DENEB_MKFS_TIMEOUT_MS));
+    assert(io_test->formatted == (1 << 1 | 1 << 2));
     assert(request_io(&ctx, IO_MARK, makedev(179, 0), DENEB_MKFS_TIMEOUT_MS));
     assert(stop_format_io(&ctx) && !close(ctx.lock));
     char tag[8];
     int fd = open(SD_DEVICE, O_RDONLY);
     assert(fd >= 0 && read(fd, tag, 8) == 8 && !close(fd));
     assert(!memcmp(tag, "DENEBSD1", 8));
-    io_test->refreshes = 0;
+    io_test->refreshes = io_test->formatted = 0;
 }
 
 static void check_first_setup(void)
@@ -1454,7 +1462,7 @@ static void check_first_setup(void)
     assert(io_test->refreshes == 1 && !model.calls && deneb_sd_prepare() == DENEB_SD_NO_VOLUME);
     assert(!truncate(SD_DEVICE, 1023));
     put(SD_SYS "/diskseq", "13");
-    io_test->refreshes = 0;
+    io_test->refreshes = io_test->formatted = 0;
     assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
     await_setup();
     assert(io_test->refreshes == 1 && !model.calls); /* short read */
@@ -1463,7 +1471,7 @@ static void check_first_setup(void)
         char seq[16];
         snprintf(seq, sizeof(seq), "%u", 13 + (unsigned)race);
         put(SD_SYS "/diskseq", seq);
-        io_test->refreshes = 0;
+        io_test->refreshes = io_test->formatted = 0;
         model.calls = 0;
         assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
         await_setup();
@@ -1478,7 +1486,7 @@ static void check_first_setup(void)
     /* Exercise the final check on the scanned disk and the post-write
      * reread. A blocked refresh must never proceed to filesystem creation. */
     for (stall_refresh = 2; stall_refresh <= 3; ++stall_refresh) {
-        io_test->refreshes = 0;
+        io_test->refreshes = io_test->formatted = 0;
         io_test->stalled = io_test->release = false;
         model.calls = 0;
         put(SD_SYS "/diskseq", stall_refresh == 2 ? "21" : "22");
@@ -1498,14 +1506,16 @@ static void check_first_setup(void)
         assert(!ftruncate(fd, 0) && !ftruncate(fd, 1024) && !close(fd));
     }
     stall_refresh = 0;
-    /* Even after filesystem creation, a stalled marker write or flush, or
-     * a stalled final close, must leave both mounts unpublished and the
-     * first-use receipt absent. */
-    const char *sequence[] = {"23", "24", "25"};
-    for (unsigned i = 0; i < 3; ++i) {
-        stall = i == 0 ? WRITE_MARK : i == 1 ? FLUSH_MARK : CLOSE_PIN;
+    /* A stalled flush of the new log volume must stop setup before the
+     * data volume. Even after filesystem creation, a stalled marker write
+     * or flush, or a stalled final close, must leave both mounts
+     * unpublished and the first-use receipt absent. */
+    const char *sequence[] = {"23", "24", "25", "26"};
+    for (unsigned i = 0; i < 4; ++i) {
+        stall = i == 0 ? FLUSH_VOLUME : i == 1 ? WRITE_MARK : i == 2 ? FLUSH_MARK : CLOSE_PIN;
+        bool volume = stall == FLUSH_VOLUME;
         io_test->stalled = io_test->release = false;
-        io_test->refreshes = 0;
+        io_test->refreshes = io_test->formatted = 0;
         model.calls = 0;
         put(SD_SYS "/diskseq", sequence[i]);
         alarm(3);
@@ -1514,27 +1524,33 @@ static void check_first_setup(void)
             usleep(1000);
         assert(io_test->stalled && deneb_sd_format_lock() < 0);
         assert(access(SD_RECEIPT, F_OK) && errno == ENOENT);
-        assert(!mounted && !logs && model.calls == SD_FINISH_IO);
+        assert(!mounted && !logs && model.calls == (volume ? SD_LOG_FS : SD_FINISH_IO));
         io_test->release = true;
         while (!format_io_idle())
             usleep(1000);
         alarm(0);
         assert(!deneb_background_action_running(SD_LOCK));
+        /* Only the log volume was created before its flush stalled. */
+        assert(io_test->formatted == (volume ? 1 << 1 : (1 << 1 | 1 << 2)));
         char tag[8];
         fd = open(SD_DEVICE, O_RDONLY);
         assert(fd >= 0 && read(fd, tag, sizeof(tag)) == sizeof(tag) && !close(fd));
-        assert(!memcmp(tag, "DENEBSD1", sizeof(tag)));
-        assert(!rmdir("./data-fs/deneb-uploads") && !rmdir("./data-fs") && !rmdir("./log-fs"));
+        assert(!memcmp(tag, volume ? "DENEBSD!" : "DENEBSD1", sizeof(tag)));
+        if (volume)
+            assert(access("./log-fs", F_OK) && access("./data-fs", F_OK));
+        else
+            assert(!rmdir("./data-fs/deneb-uploads") && !rmdir("./data-fs") && !rmdir("./log-fs"));
         assert(!rename(P1, "./partition1") && !rename(P2, "./partition2"));
         assert(!truncate(SD_DEVICE, 0) && !truncate(SD_DEVICE, 1024));
     }
     stall = NO_STALL;
-    io_test->refreshes = 0;
+    io_test->refreshes = io_test->formatted = 0;
     model.calls = 0;
     put(SD_SYS "/diskseq", "12");
     assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
     await_setup();
     assert(io_test->refreshes == 3 && model.calls == SD_MOUNT_BOTH + 1);
+    assert(io_test->formatted == (1 << 1 | 1 << 2));
     assert(!receipt_field(saved) && saved[0] == 'a');
     assert(deneb_sd_prepare() == DENEB_SD_READY && io_test->refreshes == 3);
     assert(!munmap(io_test, sizeof(*io_test)));
@@ -1616,13 +1632,14 @@ static void check_format(void)
     deneb_sd_release(&lease);
 }
 
-/* First-use setup exercises the Linux claim, partitioning and final release.
- * Never run a real filesystem formatter or mount in this host test. */
+/* First-use setup exercises the Linux claim, partitioning, filesystem
+ * requests and final release. Never run a real filesystem formatter or
+ * mount in this host test: mke2fs is a stand-in and mounts are modelled. */
 bool confirmed_backend(void *ctx, format_step_t step, uint64_t diskseq,
                        const deneb_sd_layout_t *layout)
 {
     assert(confirmed_model);
-    if (ctx && (step <= SD_PARTITION || step == SD_FINISH_IO) &&
+    if (ctx && step != SD_MOUNT_BOTH &&
         !format_ext4(ctx, step, diskseq, layout))
         return false;
     return format_fixture(confirmed_model, step, diskseq, layout);
