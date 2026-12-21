@@ -1127,6 +1127,9 @@ bash tools/check-stock-recovery-selftest.sh
     teardown in fbtft. `splash/prepare.sh` stages the verified, compressed
     artwork and drawing code. `splash/selftest.sh` checks the artwork
     round trip and the moving light over a full cycle.
+  - `007-package-source-date-epoch.patch` uses the pinned OpenWrt tree's
+    date for packages without a source date or revision history.
+    `package-epoch-selftest.sh` checks the patched helper after the CI build.
 - `stage-packages.sh` stages tracked application files, the Git-pinned
   LVGL sources and package recipes. A digest in each staged recipe includes
   the external sources in OpenWrt's package rebuild decision.
@@ -1298,11 +1301,15 @@ build look like a release.
 
 `build-info.json` is the version identity of the build: the version,
 whether it is a release, the Deneb commit, the OpenWrt tag, commit and
-packages feed commit, and the source date epoch OpenWrt's `make` used. That
-epoch comes from OpenWrt's own `scripts/get_source_date_epoch.sh`, which
-gives the time of the pinned OpenWrt commit. The record holds no time,
-host or path of the build, so the same inputs give the same bytes. The
-inventory accepts only the exact record for the revisions it checks.
+packages feed commit, and the image-wide source date epoch from the pinned
+OpenWrt tree's `version.date`. The inventory accepts only the exact record
+for the revisions it checks.
+
+When building an APK, OpenWrt first looks for the package's own
+`version.date` or revision history. If neither supplies a date, Deneb's
+patch uses the image-wide epoch so the time of checkout cannot change the
+archive. The public APK key in `base-files` still varies between clean
+builds, so their RAM image digests can differ.
 
 For a numbered build, `build-metadata.txt` also records `deneb_release_tag`.
 The [inventory](inventory.sh) checks the tag again against the build

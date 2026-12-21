@@ -1071,8 +1071,8 @@ cp -- "${kernel_configs[0]}" "$stage_dir/kernel.config"
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
     -C "$(dirname -- "$notices_dir")" -cf - deneb | gzip -9n > "$stage_dir/notices.tar.gz"
 # The version identity. It holds nothing that changes between builds of the
-# same inputs. The epoch is the one OpenWrt's make exported to every
-# package and image step.
+# same inputs. Record the image epoch. Individual packages can use their
+# own source dates.
 source_date_epoch=$(TOPDIR="$work_dir" "$work_dir/scripts/get_source_date_epoch.sh")
 deneb_version_record "$deneb_version" "$deneb_commit" "$OPENWRT_TAG" "$OPENWRT_COMMIT" \
     "$OPENWRT_PACKAGES_FEED_COMMIT" "$source_date_epoch" > "$stage_dir/build-info.json"
