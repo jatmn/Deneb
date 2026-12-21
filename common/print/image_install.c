@@ -128,12 +128,8 @@ static void remember(int fd, struct image_install_plan *plan)
     plan->mtime_nsec = st.st_mtim.tv_nsec;
 }
 
-/* The version rule for both parts. The installed OS must be a release, as
- * image/version.sh defines it: a test build cannot be ordered. The offered
- * OS must be newer; a test image signs as 0.0.0, older than every release.
- * The controller firmware is replaced only when it is older, and the image
- * cannot program the controller yet, so any other controller version is
- * refused. */
+/* Only releases can be ordered. Recovery changes the OS ordering rule
+ * alone. No path can program different controller firmware. */
 static enum image_install_verdict decide(const char *installed_os, const char *installed_controller,
                                          const struct install_file_report *report)
 {
@@ -143,9 +139,18 @@ static enum image_install_verdict decide(const char *installed_os, const char *i
     int controller = install_file_version_compare(installed_controller, report->controller);
     if (os == INSTALL_FILE_VERSION_INVALID || controller == INSTALL_FILE_VERSION_INVALID)
         return IMAGE_INSTALL_NO_VERSION;
-    if (os <= 0)
+    enum image_install_verdict verdict = IMAGE_INSTALL_UPDATE;
+    if (os <= 0) {
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+        /* Test builds sign as 0.0.0, older than every release. */
+        if (!install_file_version_release(report->os))
+            return IMAGE_INSTALL_NOT_NEWER;
+        verdict = os == 0 ? IMAGE_INSTALL_REINSTALL : IMAGE_INSTALL_DOWNGRADE;
+#else
         return IMAGE_INSTALL_NOT_NEWER;
-    return controller ? IMAGE_INSTALL_CONTROLLER : IMAGE_INSTALL_UPDATE;
+#endif
+    }
+    return controller ? IMAGE_INSTALL_CONTROLLER : verdict;
 }
 
 void image_install_check(int fd, const struct install_file_verifier *verifier, const bool *check_error,
@@ -164,11 +169,15 @@ void image_install_check(int fd, const struct install_file_verifier *verifier, c
         snprintf(plan->os, sizeof(plan->os), "%s", report.os);
         snprintf(plan->controller, sizeof(plan->controller), "%s", report.controller);
         plan->verdict = decide(installed_os, installed_controller, &report);
+        if (!image_install_offered(plan->verdict))
+            break;
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+        snprintf(plan->installed_os, sizeof(plan->installed_os), "%s", installed_os);
+#endif
         /* sysupgrade takes the signed payload: drop the Deneb envelope. The
          * signed bytes before it are unchanged. */
-        if (plan->verdict == IMAGE_INSTALL_UPDATE &&
-            (ftruncate(fd, (off_t)report.payload_size) || fstat(fd, &st) ||
-             (uint64_t)st.st_size != report.payload_size))
+        if (ftruncate(fd, (off_t)report.payload_size) || fstat(fd, &st) ||
+            (uint64_t)st.st_size != report.payload_size)
             plan->verdict = IMAGE_INSTALL_CHECK_ERROR;
         break;
     case INSTALL_FILE_STOCK_ULTIMAKER:
@@ -196,14 +205,23 @@ void image_install_check(int fd, const struct install_file_verifier *verifier, c
         plan->verdict = IMAGE_INSTALL_UNKNOWN;
         break;
     }
-    if (plan->verdict == IMAGE_INSTALL_UPDATE || plan->verdict == IMAGE_INSTALL_STOCK)
+    if (image_install_offered(plan->verdict))
         remember(fd, plan);
 }
 
 bool image_install_unchanged(int fd, const struct image_install_plan *plan)
 {
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    /* An update or reinstall must never silently become a downgrade
+     * that keeps settings. Recheck at confirmation and handoff. */
+    if (image_install_offered(plan->verdict) && plan->verdict != IMAGE_INSTALL_STOCK) {
+        char installed[INSTALL_FILE_VERSION_SIZE];
+        if (!install_file_read_version(DENEB_VERSION_FILE, installed) || strcmp(installed, plan->installed_os))
+            return false;
+    }
+#endif
     struct stat open_copy, named;
-    return (plan->verdict == IMAGE_INSTALL_UPDATE || plan->verdict == IMAGE_INSTALL_STOCK) &&
+    return image_install_offered(plan->verdict) &&
            !fstat(fd, &open_copy) && !lstat(DENEB_INSTALL_FILE, &named) && S_ISREG(named.st_mode) &&
            named.st_dev == plan->dev && named.st_ino == plan->ino && open_copy.st_dev == plan->dev &&
            open_copy.st_ino == plan->ino && (uint64_t)open_copy.st_size == plan->size &&
@@ -256,12 +274,18 @@ enum image_install_write_result image_install_write(int fd, const struct image_i
      * check: its exact SHA-256 was checked on this copy instead. */
     char *const update[] = {"sysupgrade", DENEB_INSTALL_FILE, NULL};
     char *const stock[] = {"sysupgrade", "-n", "-F", DENEB_INSTALL_FILE, NULL};
+    char *const *args = plan->verdict == IMAGE_INSTALL_STOCK ? stock : update;
+#ifdef DENEB_IMAGE_INSTALL_RECOVERY
+    /* Discard incompatible settings without forcing past OpenWrt checks. */
+    char *const downgrade[] = {"sysupgrade", "-n", DENEB_INSTALL_FILE, NULL};
+    if (plan->verdict == IMAGE_INSTALL_DOWNGRADE)
+        args = downgrade;
+#endif
     char *const env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", NULL};
     fprintf(stderr, "deneb-image-install-executor: %s %s\n",
             plan->verdict == IMAGE_INSTALL_STOCK ? "UltiMaker firmware" : plan->os, DENEB_INSTALL_FILE);
     pid_t pid;
-    if (posix_spawn(&pid, DENEB_SYSUPGRADE, NULL, NULL, plan->verdict == IMAGE_INSTALL_STOCK ? stock : update,
-                    env))
+    if (posix_spawn(&pid, DENEB_SYSUPGRADE, NULL, NULL, args, env))
         return IMAGE_INSTALL_WRITE_NOT_STARTED;
     int status;
     while (waitpid(pid, &status, 0) < 0)

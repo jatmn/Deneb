@@ -3,11 +3,31 @@
 #include "sha256.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
+#include <linux/openat2.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
+
+const char *deneb_print_job_saved_name(const char *path)
+{
+    size_t prefix = sizeof(DENEB_SAVED_JOB_PREFIX) - 1;
+    return strncmp(path, DENEB_SAVED_JOB_PREFIX, prefix) ? NULL : path + prefix;
+}
+
+/* Keep listing, review and service admission on the owner's mount.
+ * O_NOFOLLOW alone would still follow a replaced parent directory. */
+int deneb_print_job_open_at(int root, const char *relative, int flags)
+{
+    struct open_how how = {
+        .flags = flags | O_RDONLY | O_CLOEXEC | O_NOFOLLOW,
+        .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV
+    };
+    return syscall(SYS_openat2, root, relative, &how, sizeof(how));
+}
 
 int deneb_print_job_identity_current(int fd, const struct stat *s)
 {

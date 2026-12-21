@@ -20,6 +20,7 @@ typedef struct {
     deneb_error_code_t code;
     const char *key;
     const char *category;
+    int policy_refused; /* this file alone was refused before preparation */
     char detail[128];
 } deneb_error_t;
 

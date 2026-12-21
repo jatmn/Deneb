@@ -142,21 +142,45 @@ static bool saved(const char *guid)
     return !access(path, F_OK);
 }
 
+static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
+{
+    assert(area && pixels);
+    lv_display_flush_ready(display);
+}
+
+static void review_action(bool confirm)
+{
+    assert(!strcmp(screen_mgr_current_name(), "confirm.title"));
+    lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_t *card = lv_obj_get_child(page, 1);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(card, 0)), "Sample\nPETG\n2. Blue"));
+    lv_obj_t *cancel = lv_obj_get_child(page, -2);
+    lv_obj_t *save = lv_obj_get_child(page, -1);
+    assert(lv_obj_get_y2(card) < lv_obj_get_y(cancel) && lv_obj_get_x2(cancel) < lv_obj_get_x(save));
+    assert(lv_obj_is_visible(save) && lv_obj_is_visible(cancel));
+    lv_obj_send_event(confirm ? save : cancel, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), "material.set") && !leases);
+}
+
 int main(void)
 {
     ui_thread = pthread_self();
     char directory[] = "./set-material-XXXXXX";
     int original = open(".", O_RDONLY | O_DIRECTORY);
     assert(original >= 0 && mkdtemp(directory) && !chdir(directory) && !mkdir("profiles", 0700));
+    assert(!setenv("PATH", ".", 1));
     static uint16_t draw_buffer[320 * 20];
     lv_init();
     deneb_font_12 = lv_font_montserrat_12;
     deneb_font_14 = lv_font_montserrat_14;
     lv_display_t *display = lv_display_create(320, 240);
     assert(display && !locale_init("en"));
+    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
+    lv_display_set_flush_cb(display, flush);
     lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer),
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
-    assert(set_material_create());
+    screen_mgr_init();
+    screen_mgr_push(&screen_set_material);
 
     /* Each failed read shows its own message and saves nothing. */
     static const struct { int status; const char *key; } failures[] = {
@@ -198,11 +222,13 @@ int main(void)
      * mark hides the current-material summary, never the import error. */
     FILE *uci = fopen("uci", "wx");
     assert(uci && fprintf(uci, "#!/bin/sh\n"
+                          "if [ \"$2\" = get ]; then exec /bin/cat selected; fi\n"
                           "case $4 in\n"
-                          "set) test \"$5\" = '%s=%s' ;;\n"
-                          "commit) test \"$5\" = '%s' ;;\n"
+                          "set) echo called > attempted; test \"$5\" = '%s=%s' ;;\n"
+                          "commit) test \"$5\" = '%s' && test ! -f fail && echo '%s' > selected ;;\n"
                           "*) exit 1 ;;\nesac\n",
-                          DENEB_PROFILE_MATERIAL_KEY, reply.records[1].guid, DENEB_PROFILE_CONFIG) > 0);
+                          DENEB_PROFILE_MATERIAL_KEY, reply.records[1].guid,
+                          DENEB_PROFILE_CONFIG, reply.records[1].guid) > 0);
     assert(!fclose(uci) && !chmod("uci", 0700));
     next_reply = (usb_material_import_t){.status = USB_IMPORT_FAILED};
     import_material_cb(NULL);
@@ -213,6 +239,22 @@ int main(void)
     lv_obj_t *blue = lv_obj_get_child(material_list, 1);
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(blue, 0)), "2. Blue"));
     lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
+    review_action(false);
+    assert(access("attempted", F_OK));
+    lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
+    lease_fails = true;
+    review_action(true);
+    assert(!strcmp(shown(), locale_get("storage.unavailable")) && access("attempted", F_OK));
+    lease_fails = false;
+    FILE *fail = fopen("fail", "wx");
+    assert(fail && !fclose(fail));
+    lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
+    review_action(true);
+    assert(!strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
+    assert(!unlink("attempted") && access("selected", F_OK));
+    lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
+    review_action(true);
+    assert(!unlink("attempted") && !access("selected", F_OK));
     assert(!strcmp(current_guid, reply.records[1].guid) && lv_obj_is_hidden(status_label));
     release_reply();
     save_usb_materials(import_timer);
@@ -226,12 +268,26 @@ int main(void)
     import_material_cb(NULL);
     wait_reading();
     lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
+    review_action(true);
+    assert(!unlink("attempted"));
     assert(lv_obj_is_hidden(status_label));
+    /* Completion reloads the catalog behind an open confirmation. */
+    lv_obj_send_event(lv_obj_get_child(material_list, 1), LV_EVENT_CLICKED, NULL);
     release_reply();
     save_usb_materials(import_timer);
     assert(!lv_obj_is_hidden(status_label) && !strcmp(shown(), expected));
+    review_action(true);
+    assert(!strcmp(shown(), locale_get("material.changed")) && access("attempted", F_OK));
     assert(!strcmp(current_guid, reply.records[1].guid));
-    assert(!unlink("uci") && !leases);
+
+    /* A profile can also disappear on disk without a picker refresh. */
+    lv_obj_send_event(lv_obj_get_child(material_list, -1), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(lv_obj_get_child(material_list, 0), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(lv_obj_get_child(material_list, 1), LV_EVENT_CLICKED, NULL);
+    assert(!unlink("profiles/10000000-0000-0000-0000-000000000003.json"));
+    review_action(true);
+    assert(!strcmp(shown(), locale_get("material.changed")) && access("attempted", F_OK));
+    assert(!unlink("uci") && !unlink("selected") && !leases);
 
     /* Profiles the child refused, or a record the catalog refuses, make the
      * import incomplete. The valid record is still saved. */
@@ -292,6 +348,8 @@ int main(void)
            !saved("10000000-0000-0000-0000-000000000006") && reads == 13);
 
     locale_deinit();
-    assert(!system("rm -rf profiles") && !fchdir(original) && !close(original) && !rmdir(directory));
+    assert(!unlink("maintenance.lock") && !unlink("deneb-settings.lock"));
+    assert(!unlink(".uci/deneb") && !rmdir(".uci"));
+    assert(!system("/bin/rm -rf profiles") && !fchdir(original) && !close(original) && !rmdir(directory));
     return 0;
 }

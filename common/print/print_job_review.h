@@ -6,6 +6,11 @@
 #include "sha256.h"
 #include <sys/stat.h>
 
+/* A saved upload is a single leaf below the approved volume. */
+#define DENEB_SAVED_JOB_PREFIX DENEB_PRINT_JOB_SPOOL_DIR "/"
+const char *deneb_print_job_saved_name(const char *path);
+int deneb_print_job_open_at(int root, const char *relative, int flags);
+
 /* Both the preview and admission hash this identity followed by the
  * metadata window and its one lookahead byte. */
 #define DENEB_REVIEW_BYTES (DENEB_METADATA_SCAN_LIMIT + 1U)
