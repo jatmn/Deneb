@@ -115,7 +115,9 @@ its public half. The RAM image hash, and with it the build identifier in
 `build.json`, therefore still changes between builds of one commit. The
 Deneb version string is the 12-character commit, and the remaining
 inventory files take no time, host or path. Two builds of the same commit
-have not been compared.
+have not been compared. A
+[later change](VERSION_IDENTITY_2026-12-14.md#two-runners-without-the-build-key)
+keeps that key out of the image.
 
 The first CI image build of this change failed on `fstools`. OpenWrt's
 package scan names git snapshots with the full commit

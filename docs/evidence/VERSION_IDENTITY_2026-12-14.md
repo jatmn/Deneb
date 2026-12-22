@@ -6,7 +6,9 @@ version gets the same string. The original tests used host fixtures.
 The follow-up below inspects one CI development image. Neither run used
 a printer. On 2026-12-17 two pairs of clean builds were
 [compared](#two-runner-build-comparison), and a wired RAM preview
-[showed the version on one printer](#printer-check) (**TARGET**). No
+[showed the version on one printer](#printer-check) (**TARGET**). On
+2026-12-22 two builds on separate runners
+[gave the same image](#two-runners-without-the-build-key). No
 release was tagged, signed with a release key or published.
 
 ## Before this change
@@ -197,6 +199,43 @@ Only `base-files` differed, with a different public key. Of 850 initramfs
 entries, only that key and the two APK database files above differed.
 `bash image/inventory.sh --compare` exited 1 on `sha256.ramboot` alone.
 
+### Two runners without the build key
+
+**HOST · 2026-12-22.** The owner decided to leave the per-build key out
+of the image ([issue 294](https://github.com/jatmn/Deneb/issues/294)).
+A [patch to `base-files`](../../image/patches/008-base-files-no-build-key.patch)
+stops the copy, and the [image policy check](../../image/check-image-policy.sh)
+fails when `/etc/apk/keys` holds anything but OpenWrt's release keys.
+The build still signs its packages and checks them against the key in
+the build tree.
+
+Two manual full builds of `74a1f83d3d7430bdee41310296db5d0ad43f2460`
+ran at the same time on two GitHub-hosted runners, from two branch names
+at that commit. Each rebuilt the kernel and every target package. Both
+restored the host tools and the cross-compiler from the cache.
+
+| Run | RAM image SHA-256 |
+| --- | --- |
+| [50961957228](https://github.com/jatmn/Deneb/actions/runs/50961957228) | `d89af5f904830a11bb06df0ad7f22bbc089cfb7476f6783ed9c7b998035a5a15` |
+| [50961960359](https://github.com/jatmn/Deneb/actions/runs/50961960359) | `d89af5f904830a11bb06df0ad7f22bbc089cfb7476f6783ed9c7b998035a5a15` |
+
+- Both image artifacts passed their `SHA256SUMS`. Every file in them was
+  identical except `build-metadata.txt`, which differed only in nine
+  elapsed-time fields, and the `SHA256SUMS` line for it.
+- `bash image/inventory.sh --compare` exited 0 with "Build identities and
+  recorded image digests match."
+- The two inventory artifacts were identical in every file, `build.json`
+  and the Deneb source archive included.
+
+An earlier pair of builds of the first version of this change failed the
+policy check: it refused every file in `/etc/apk/keys`, and the image
+carries `openwrt-25.12.pem` from OpenWrt's keyring package. That key is
+the same in every build and stays. The per-build key was already absent
+from those images.
+
+Not covered: the wired, interactive and installed profiles, a build
+with the caches off, and a second build host or a later date.
+
 ## Printer check
 
 **TARGET · 2026-12-17.** The first wired preview build above was started
@@ -212,8 +251,8 @@ has the detail.
   test name.
 - Show the version on an installed image. The printer check used a RAM
   preview.
-- Decide how release builds should handle the APK key and image digest,
-  then compare builds on separate runners.
+- Repeat the [two-runner comparison](#two-runners-without-the-build-key)
+  for the other profiles and with the caches off.
 - The release process of Phase 4 item 9 sets the input, ties it to a tag
   and signs with a release key. None of those exist yet.
 - The printer's update scan cannot read SquashFS, so it trusts the signed

@@ -94,12 +94,12 @@ To check a repeat build, keep the two image output directories separate
 and run `bash image/inventory.sh --compare FIRST_BUILD SECOND_BUILD` from
 the matching checkout. This regenerates both inventories, checks their
 inputs, refuses different RAM profiles and shows the changed fields of
-`build.json`. Timing differences are ignored. The image digest still
-changes between builds: each build generates its APK key, and
-[two clean builds](../docs/evidence/VERSION_IDENTITY_2026-12-14.md#two-runner-build-comparison)
-also recorded different archive checksums for nine packages whose
-installed files were identical. The command compares the supplied
-outputs and cannot establish that they came from independent runners.
+`build.json`. Timing differences are ignored.
+[Two full builds](../docs/evidence/VERSION_IDENTITY_2026-12-14.md#two-runners-without-the-build-key)
+of one commit on separate runners gave the same development image. The
+other profiles and a build with the caches off have not been compared.
+The command compares the supplied outputs and cannot establish that they
+came from independent runners.
 
 Both artifacts also carry `sources.json`. For each installed package it
 records the source tree and, when that tree fetches one, the upstream
@@ -126,10 +126,13 @@ target base files, are not noted per package. The archives are in the
 corresponding-source artifact described below.
 
 The build fixes the kernel's build user and host to OpenWrt's `builder`
-and `buildhost` and fails unless the shipped kernel names them. The
-image still changes between builds of one commit, because OpenWrt
-installs a new package signing key in each build. See the
-[identity check](../docs/evidence/IMAGE_PRODUCT_2026-12-12.md#source-records-and-kernel-identity-on-2026-12-14).
+and `buildhost` and fails unless the shipped kernel names them. OpenWrt
+makes a new package signing key in each build. Deneb keeps its public
+half out of the image, so it cannot change the image between builds of
+one commit. See the
+[identity check](../docs/evidence/IMAGE_PRODUCT_2026-12-12.md#source-records-and-kernel-identity-on-2026-12-14)
+and the
+[two-runner comparison](../docs/evidence/VERSION_IDENTITY_2026-12-14.md#two-runners-without-the-build-key).
 
 The inventory also includes `deneb-source.tar.gz` with Deneb's application
 sources, patches, image recipe and notices from the recorded Git commit.
@@ -1311,8 +1314,9 @@ for the revisions it checks.
 When building an APK, OpenWrt first looks for the package's own
 `version.date` or revision history. If neither supplies a date, Deneb's
 patch uses the image-wide epoch so the time of checkout cannot change the
-archive. The public APK key in `base-files` still varies between clean
-builds, so their RAM image digests can differ.
+archive. OpenWrt's `base-files` would also install the public half of
+the build's package signing key, which is new in every build.
+[A patch](patches/008-base-files-no-build-key.patch) leaves it out.
 
 If your local work directory predates the
 [package date patch](patches/007-package-source-date-epoch.patch),
