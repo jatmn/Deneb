@@ -26,10 +26,11 @@ static const char *const allowed[] = {
     "QWERTYUIOP", "ASDFGHJKL@", "ZXCVBNM,/_", "ABC",
     /* Shown only if a catalog breaks the network.save_wifi_fmt template. */
     "Save %s",
-    /* Not drawn: process environments, a file name template, hex digits and
-     * the retired update command. */
+    /* Not drawn: process environments, a file name template, hex digits, the
+     * armor lines of a certificate file and the retired update command. */
     "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "PATH=/sbin:/usr/sbin:/bin:/usr/bin",
     "/deneb-settings-XXXXXX", "0123456789ABCDEF",
+    "-----BEGIN CERTIFICATE-----\\n", "-----END CERTIFICATE-----\\n",
     "rm -rf /tmp/update && mkdir -p /tmp/update && ", "tar xf %s -C /tmp/update && ",
     "chmod +x /tmp/update/update.sh && ",
 };
@@ -91,9 +92,17 @@ static int scan(const char *name, const char *code)
         } else if (p[0] == '/' && p[1] == '/') {
             p += strcspn(p, "\n");
         } else if (*p == '#' && line_start) {
+            const char *directive = p + 1 + strspn(p + 1, " \t");
+            if (!strncmp(directive, "define", 6) && (directive[6] == ' ' || directive[6] == '\t')) {
+                /* A macro can hold a label that a later call draws. Skip the
+                 * name and read its replacement text as code. */
+                p = directive + 6 + strspn(directive + 6, " \t");
+                while (isalnum((unsigned char)*p) || *p == '_') p++;
+                line_start = false;
+                continue;
+            }
             const char *end = p;
             while (*end && (*end != '\n' || end[-1] == '\\')) line += *end++ == '\n';
-            const char *directive = p + 1 + strspn(p + 1, " \t");
             if (!strncmp(directive, "if", 2)) {
                 assert(nesting < DEPTH);
                 stub[nesting++] = stub_only(directive, (size_t)(end - directive));
@@ -134,6 +143,12 @@ static int scan(const char *name, const char *code)
             p += length;
             line_start = false;
         } else {
+            if (*p == '\\' && p[1] == '\n') {
+                /* A continued macro line. */
+                line++;
+                p += 2;
+                continue;
+            }
             if (*p == '(') {
                 assert(depth < DEPTH);
                 snprintf(calls[depth++], sizeof(calls[0]), "%s", word);
@@ -180,11 +195,13 @@ static int scan_directory(const char *path)
 
 int main(int argc, char **argv)
 {
-    /* The check itself: two lines are drawn in English, the rest are not. */
+    /* The check itself: three lines hold English to draw, the rest do not. */
     static const char sample[] =
         "/* \"Comment text\" */\n"
         "#include \"Some Header.h\"\n"
-        "#define MARKER \"Setup Marker\"\n"
+        "#define MARKER \"/etc/deneb/setup-v1.complete\"\n"
+        "#define TITLE \\\n    \"Check Title\"\n"
+        "#define WARN(text) fprintf(stderr, \"Bad value %s\\n\", text)\n"
         "const char *f(lv_obj_t *label, bool lost)\n"
         "{\n"
         "    fprintf(stderr, \"Log line %d\\n\", '\"');\n"
@@ -198,8 +215,8 @@ int main(int argc, char **argv)
         "#endif\n"
         "    return \"Offline\"; // \"Trailing note\"\n"
         "}\n";
-    fputs("display-text: the next two reports are the self-check\n", stderr);
-    assert(scan("sample.c", sample) == 2);
+    fputs("display-text: the next three reports are the self-check\n", stderr);
+    assert(scan("sample.c", sample) == 3);
     assert(reads_as_text("CONTROLLER") && reads_as_text("Tap   %u ms") && !reads_as_text("%d / 3"));
 
     assert(argc == 2);
