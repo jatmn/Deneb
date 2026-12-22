@@ -11,6 +11,9 @@
 #   - No button hotplug driver, reset-related handlers or MT7628 PWM driver.
 #   - No private key ships: no Web TLS identity, no SSH host key and no PEM
 #     private key outside a program that parses one.
+#   - No package signing key of the build ships: /etc/apk/keys holds only
+#     the release keys of OpenWrt's keyring package, so the key OpenWrt
+#     makes for each build cannot change the image.
 #   - The installed filesystem carries the redacted diagnostics export on
 #     the touchscreen and the paired HTTPS download, and the touchscreen's
 #     empty USB print mount point. Network files and material profiles are
@@ -335,6 +338,19 @@ while IFS= read -r -d '' file; do
     fail "baked-in private key: ${file#"$rootfs"}"
 done < <(LC_ALL=C grep -rlazZP -- \
     '-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----\r?\n(Proc-Type:|[A-Za-z0-9+/]{40})' "$rootfs" 2>/dev/null || true)
+# OpenWrt makes a package signing key pair in each build tree. The public
+# half differs in every build and can verify nothing a printer receives
+# (patches/008-base-files-no-build-key.patch keeps it out). The release
+# keys of the openwrt-keyring package are the same in every build and stay.
+# A link in place of either directory would hide its target from the scan.
+if [[ -L $rootfs/etc/apk || -L $rootfs/etc/apk/keys ]]; then
+    fail 'linked package key directory: /etc/apk/keys'
+elif [[ -e $rootfs/etc/apk/keys ]]; then
+    while IFS= read -r -d '' file; do
+        fail "package signing key of the build in the image: ${file#"$rootfs"}"
+    done < <(find "$rootfs/etc/apk/keys" -mindepth 1 \
+        ! \( -type f -name 'openwrt-*.pem' \) -print0)
+fi
 [[ -x $rootfs/usr/sbin/px5g && -s $rootfs/usr/lib/lighttpd/mod_mbedtls.so ]] ||
     fail 'missing Web TLS runtime'
 web_conf=lighttpd.conf

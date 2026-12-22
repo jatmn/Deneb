@@ -69,7 +69,11 @@ summarizes what owners can use.
   tree](evidence/VERSION_IDENTITY_2026-12-14.md#full-development-builds-with-the-patch),
   two full builds of one revision on one host matched in 99 of 100
   packages. Only `base-files` differed, by the per-build public key
-  (**HOST**). On a [wired RAM preview](evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md#version)
+  (**HOST**). With that key
+  [left out of the image](evidence/VERSION_IDENTITY_2026-12-14.md#two-runners-without-the-build-key)
+  (owner decision, 2026-12-22), two full builds of one revision on
+  separate runners gave the same development image and build records
+  (**HOST**). The other profiles have not been compared. On a [wired RAM preview](evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md#version)
   one printer's version file and Web API reported that version
   (**TARGET**). The About page showed only parts of it.
 

@@ -1,0 +1,24 @@
+Do not install the build's package signing key in the image.
+
+OpenWrt makes a new APK signing key pair in every build tree and copies
+its public half to /etc/apk/keys/. The private half never leaves the
+build machine, so the installed key can verify nothing a printer could
+later receive, and it makes the image differ between two builds of one
+commit. The build still signs its package index with that key and reads
+the key from the build tree while it assembles the root filesystem.
+
+--- a/package/base-files/Makefile
++++ b/package/base-files/Makefile
+@@ -121,12 +121,6 @@
+ Build/Compile = $(Build/Compile/Default)
+ 
+ ifneq ($(CONFIG_USE_APK),)
+-ifndef CONFIG_BUILDBOT
+-  define Package/base-files/install-key
+-	mkdir -p $(1)/etc/apk/keys
+-	$(CP) $(BUILD_KEY_APK_PUB) $(1)/etc/apk/keys/
+-  endef
+-endif
+ else
+ ifdef CONFIG_SIGNED_PACKAGES
+   define Build/Configure
