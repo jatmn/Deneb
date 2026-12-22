@@ -206,8 +206,9 @@ of the image ([issue 294](https://github.com/jatmn/Deneb/issues/294)).
 A [patch to `base-files`](../../image/patches/008-base-files-no-build-key.patch)
 stops the copy, and the [image policy check](../../image/check-image-policy.sh)
 fails when `/etc/apk/keys` holds anything but OpenWrt's release keys.
-The build still signs its packages and checks them against the key in
-the build tree.
+The build still signs its package index with that key and reads the key
+from the build tree while it assembles the root filesystem. OpenWrt does
+not sign the package archives themselves.
 
 Two manual full builds of `74a1f83d3d7430bdee41310296db5d0ad43f2460`
 ran at the same time on two GitHub-hosted runners, from two branch names

@@ -4,8 +4,8 @@ OpenWrt makes a new APK signing key pair in every build tree and copies
 its public half to /etc/apk/keys/. The private half never leaves the
 build machine, so the installed key can verify nothing a printer could
 later receive, and it makes the image differ between two builds of one
-commit. The build still signs its packages and checks them against the
-key in the build tree while it assembles the root filesystem.
+commit. The build still signs its package index with that key and reads
+the key from the build tree while it assembles the root filesystem.
 
 --- a/package/base-files/Makefile
 +++ b/package/base-files/Makefile

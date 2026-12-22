@@ -342,7 +342,10 @@ done < <(LC_ALL=C grep -rlazZP -- \
 # half differs in every build and can verify nothing a printer receives
 # (patches/008-base-files-no-build-key.patch keeps it out). The release
 # keys of the openwrt-keyring package are the same in every build and stay.
-if [[ -e $rootfs/etc/apk/keys || -L $rootfs/etc/apk/keys ]]; then
+# A link in place of either directory would hide its target from the scan.
+if [[ -L $rootfs/etc/apk || -L $rootfs/etc/apk/keys ]]; then
+    fail 'linked package key directory: /etc/apk/keys'
+elif [[ -e $rootfs/etc/apk/keys ]]; then
     while IFS= read -r -d '' file; do
         fail "package signing key of the build in the image: ${file#"$rootfs"}"
     done < <(find "$rootfs/etc/apk/keys" -mindepth 1 \
