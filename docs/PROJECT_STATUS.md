@@ -17,13 +17,19 @@ No new hardware operation is authorized.
 **Work merged since 2026-12-18 has run on a printer only in the RAM
 preview.** [Round 1](evidence/RAM_PREVIEW_ROUND1_2026-12-22.md) covered
 languages, USB folders, the job review for slicer jobs and the read-only
-Web pages, and found three defects. Everything else from that period has
-**HOST** evidence only: computer tests, browsers, emulation and
-simulators. [Issue 366](https://github.com/jatmn/Deneb/issues/366) lists
-the printer checks that are still open. Those
-[left over from round 1](evidence/RAM_PREVIEW_ROUND1_2026-12-22.md#not-covered)
-can run in another RAM boot, except the printer name on Home. Rounds 2
-and 3 need the installed image.
+Web pages, and found three defects. A
+[follow-up boot](evidence/RAM_PREVIEW_FOLLOWUP_2026-12-22.md) confirmed
+the three fixes and covered **Run checks**, Network, Diagnostics,
+Material and a boot with no network time. The start-up time that
+[issue 666](https://github.com/jatmn/Deneb/issues/666) asks for was not
+measured. It found two more defects:
+[an unclear message](https://github.com/jatmn/Deneb/issues/673) when the
+Web UI is refused because the clock is not set, and
+[a wide apostrophe](https://github.com/jatmn/Deneb/issues/674) in
+French. Everything else from that period has **HOST** evidence only:
+computer tests, browsers, emulation and simulators.
+[Issue 366](https://github.com/jatmn/Deneb/issues/366) lists the printer
+checks that are still open. Rounds 2 and 3 need the installed image.
 
 ## Direction
 

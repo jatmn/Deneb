@@ -129,6 +129,12 @@ lifetime, the curve and the SAN.
   so an offline printer, also after a factory reset, gets a certificate
   that is valid from about the build date. The route test checks 0,
   one second before the limit and the limit.
+  **Later result, 2026-12-22:** on a RAM boot with no network the clock
+  stayed in 1970 and the Web UI was refused, because the files in a RAM
+  image carry no build time
+  ([record](RAM_PREVIEW_FOLLOWUP_2026-12-22.md#target--a-boot-with-no-network-time),
+  [issue 673](https://github.com/jatmn/Deneb/issues/673)). The installed
+  image has not been checked.
 - **Expiry and loss.** Nothing renews it. It ends ten years after the
   first start, or earlier by as much as the clock lagged behind the real
   time. Removing `/etc/deneb/tls/server.pem` and restarting `deneb-web`
