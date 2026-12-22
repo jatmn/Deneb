@@ -99,7 +99,9 @@ source "$here/fwtool-trailer.sh"
     rm script
     chmod 0755 update.sh
     printf 'name=Deneb\nversion=%s\nmode=%s\n' "$os_version" "$mode" > manifest.txt
-    tar --format=ustar --owner=0 --group=0 --mtime=@0 -cf package \
+    # No owner names: tar would take them from this host, and a rebuild on
+    # a host that names user or group 0 differently would not match.
+    tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -cf package \
         update.sh manifest.txt firmware.bin legacy.info
     [[ $(tar -tf package) == $'update.sh\nmanifest.txt\nfirmware.bin\nlegacy.info' ]] ||
         fail 'unexpected package members'

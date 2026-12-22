@@ -1159,6 +1159,10 @@ ls -lh "$output_dir"
 # The workflow keeps this image on the runner. Its digest in the log lets
 # two builds be compared without the bytes.
 if (( install_image )); then
-    printf '==> Installable image SHA-256 %s\n' \
-        "$(sha256sum < "$output_dir/deneb-install-image.bin" | cut -c1-64)"
+    image_digest=$(sha256sum < "$output_dir/deneb-install-image.bin" | cut -c1-64)
+    if [[ ! $image_digest =~ ^[0-9a-f]{64}$ ]]; then
+        echo 'FAIL: cannot hash the installable image' >&2
+        exit 1
+    fi
+    printf '==> Installable image SHA-256 %s\n' "$image_digest"
 fi

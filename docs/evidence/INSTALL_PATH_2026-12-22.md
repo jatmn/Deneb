@@ -307,19 +307,27 @@ Each build ran the device tree check with the writable firmware
 partition, compared the image with the audited files, and built,
 checked and removed both packages. The workflow uploaded nothing.
 
-**The install packages of the two builds are not the same bytes.**
-Their SHA-256 digests differ: `34f4a6f8…c7f043` locally and
-`6fb49d67…1f1599` in the workflow. Whether the images differ is **not
-established**. A package is made from the image, its version and fixed
-text, which points at the image. But its tar headers also hold owner
-names that tar takes from the host, and the workflow run did not print
-the digest of its image. The local image has SHA-256
-`5b92922b6bbfdd19c1695920e6901134d831c26df33f273520d8983e5cf4f893`. The
-build now prints that digest in its log, so the next two builds can be
-compared. [Issue 681](https://github.com/jatmn/Deneb/issues/681) tracks
-it. It has to be settled before a write: the owner must be able to name
-the build whose image is installed, and a second build must be able to
+**The local build and the workflow build do not give the same image.**
+At `256b272a` only the install packages could be compared, and their
+digests differed. The build then gained a log line with the image's
+SHA-256, and both builds were repeated at `5a2fe39a`:
+
+| | Local build | [Image workflow run 51183679322](https://github.com/jatmn/Deneb/actions/runs/51183679322) |
+| --- | --- | --- |
+| Image size | 6,750,491 bytes | 6,750,491 bytes |
+| Image SHA-256 | `9e2404663500d9ff7363bb824b8e5f3754b9f49d9059deb63c09e12e8f75fca3` | `68954304bc8a8f38c5620f16bb39877143726ef242b6e3c083af3623b0d699a4` |
+
+Same commit, same reported version, same size, different bytes. Which
+bytes differ is not known: the workflow keeps the image on the runner.
+[Issue 681](https://github.com/jatmn/Deneb/issues/681) tracks it. It
+has to be settled before a write: the owner must be able to name the
+build whose image is installed, and a second build must be able to
 confirm it.
+
+The package archive itself no longer depends on the host. It used to
+hold the names the host gives user and group 0. It now holds numbers
+only, so a rebuild on another computer compares equal for equal input.
+This changes the bytes of both packages for the same image.
 
 The new audit path was also run by hand on the local build's real
 kernel and device tree with the compiler that build made. The real

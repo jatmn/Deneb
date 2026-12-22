@@ -263,6 +263,8 @@ printf X >> altered.img
 reject_archive "$differs" altered.img signed/test.deneb public
 reject_archive "$invalid" --signature altered.img "$sig" public
 
+# The archive names no owner, so its bytes do not depend on the host's names.
+[[ $(tar -tvf "$archive" | awk '{ print $2 }' | sort -u) == 0/0 ]] || fail 'archive holds owner names from this host'
 mkdir verify/extracted
 tar -xf verify/Deneb_verify_only.img -C verify/extracted
 cmp image verify/extracted/firmware.bin
