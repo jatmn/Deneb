@@ -343,45 +343,69 @@ image", and passed as a read-only layout.
 owner's separate approval. None is approved. Before any of them, the
 [difference between the two builds](#builds) needs an answer.
 
+The order follows the roadmap: bootloader USB recovery is proven before
+any other route writes the printer's flash
+([Phase 0 item 4](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline),
+[Phase 4 item 1](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product)).
+Steps 2 and 3 are that proof. The install from the stock screen (step 4)
+and the deliberate interruption (step 8) start only after both have
+passed.
+
 1. Run the new verification package on the stock system through the
    console, as on 13 December, with the image that would be installed.
    It writes nothing to flash.
-2. Install from the stock firmware-update screen. This is the first
-   write. Before it, every condition of
+2. Install by bootloader USB recovery. This is the first write, and it
+   is the install route for a printer on old Deneb. Before it, every
+   condition of
    [Phase 0 item 4](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline)
    must hold: the recovery file at hand with its hash checked, the flash
    dumps held off the printer, and a serial console that reaches the
-   bootloader. Record the console from the request to the first Deneb
-   boot.
-3. On the installed system, compare the written image and the four
-   protected partitions with their expected bytes. Check that old
-   settings are gone, that setup runs, and that a setting survives a
-   power cycle.
-4. Create the controller receipt by readback. This pulses the
+   bootloader. With the reset button, write the image file a release
+   would publish: the same bytes the install package carries, under the
+   name the bootloader expects. Boot Deneb from flash. Compare the
+   written image and the four protected partitions with their expected
+   bytes. Check that old settings are gone, that setup runs, and that a
+   setting survives a power cycle. The trial starts from a printer whose
+   flash holds settings. Old Deneb is UltiMaker firmware with files in
+   the same settings area, so a printer on UltiMaker firmware that has
+   been set up is the same case for the bootloader.
+3. Return to UltiMaker firmware by bootloader USB recovery, with
+   UltiMaker's firmware file. Compare the restored firmware with that
+   file. Show that UltiMaker firmware starts and operates the
+   controller. A print as part of that needs its own approval.
+4. Install from the stock firmware-update screen, only after steps 2
+   and 3 have passed. The conditions of step 2 hold again. Record the
+   console from the request to the first Deneb boot.
+5. On the installed system, repeat the checks of step 2.
+6. Create the controller receipt by readback. This pulses the
    controller's reset line and needs its own approval.
-5. Return to UltiMaker firmware by bootloader USB recovery.
-6. Interrupt an install on purpose and recover.
-7. Install by bootloader USB recovery, the route for a printer on old
-   Deneb. With the reset button, write the image file a release would
-   publish: the same bytes the install package carries, under the name
-   the bootloader expects. Boot Deneb from flash and repeat the checks
-   of step 3: the image and the four protected partitions as expected,
-   old settings gone, setup runs, a setting survives a power cycle.
-   Step 5 goes the other way and does not show this. The trial starts
-   from a printer whose flash holds settings. Old Deneb is UltiMaker
-   firmware with files in the same settings area, so a printer on
-   UltiMaker firmware that has been set up is the same case for the
-   bootloader.
+7. Return to UltiMaker firmware by bootloader USB recovery, as in
+   step 3. This is the return from the image the stock screen
+   installed.
+8. Start the install from the stock screen again, interrupt it on
+   purpose and recover by bootloader USB recovery. Either file recovers
+   the printer. The trial ends on UltiMaker firmware unless the owner
+   says otherwise when approving it.
+
+Before step 2, nothing stronger than the
+[13 December recovery](STOCK_USB_RECOVERY_2026-12-13.md#target--what-changed)
+can be in hand. That day the bootloader was given UltiMaker's file while
+the flash already held all but its last 179 bytes, so the matches
+afterwards cannot tell the recovery from a reboot. A restore is shown complete only when
+the flash held something else before it. Step 2 puts something else
+there and step 3 restores over it. Step 2 therefore starts on the
+conditions of Phase 0 item 4 and the owner's approval, and every later
+write waits for steps 2 and 3.
 
 **Dropped (owner decision, 2026-12-22):** an install started from old
 Deneb's update screen. A printer on old Deneb installs by bootloader
-USB recovery with the reset button, which step 7 has to prove. That screen's
+USB recovery with the reset button, which step 2 has to prove. That screen's
 [source](../../ui/src/screens/screen_update.c) lists only files named
 `.deneb` and sends the script's output to a log file, and neither is
 being fixed.
 
 **Decided the same day:** on the first boot Deneb reads the controller
-back, and writes it only if it differs from the carried firmware. Step 4
+back, and writes it only if it differs from the carried firmware. Step 6
 is the readback. The write path is not needed on a printer whose
 controller matches.
 
@@ -390,8 +414,9 @@ The person at the printer must know not to switch it off, whatever the
 screen shows.
 
 The roadmap also lists work to finish
-[before step 4 writes flash](../PLATFORM_MODERNIZATION_ROADMAP.md#step-1-in-detail).
-This record does not change its state:
+[before the image is written to flash](../PLATFORM_MODERNIZATION_ROADMAP.md#step-1-in-detail).
+In the order above that is before step 2. This record does not change
+its state:
 
 - **Flash reset.** The device tree keeps upstream's `broken-flash-reset`.
   After a watchdog reset the bootloader may not read the flash until a

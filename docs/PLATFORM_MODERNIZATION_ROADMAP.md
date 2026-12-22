@@ -361,6 +361,15 @@ a complete replacement image with an independently tested recovery path.
    showed stock startup. Its unchanged firmware prefix and post-boot
    overlay sample cannot establish a complete rewrite. Record the
    evidence for restoring a known image and for stock operation separately.
+   The recovery proof of
+   [Phase 3 item 8](#phase-3---reproducible-current-openwrt-image) is
+   itself a write, and it is the one write that cannot wait for a proven
+   recovery path. It runs under the conditions above and needs a new
+   approval from the owner for each write: the bootloader writes the
+   Deneb image, then UltiMaker's file over it. A write to the printer's
+   flash by any other route waits until both have passed. That includes
+   the install from the stock screen and a deliberately interrupted
+   install.
 
    **Before release**, also demonstrate recovery from a failed installation
    and return from the installed Deneb image to stock. Those tests require
@@ -774,7 +783,12 @@ Phase 3 item 6 is step 4.
    complete install: the image file a release publishes, the same bytes
    the install file carries, written by the bootloader under the name it
    expects (item 2), then Deneb booting from flash with the old settings
-   gone. The install file is a new file. It is
+   gone. The way back is UltiMaker's file written over that image. Both
+   trials pass before the install from the stock screen starts. Recovery
+   from a deliberately interrupted install is shown last, after the
+   stock-screen install has worked once
+   ([order](evidence/INSTALL_PATH_2026-12-22.md#remaining-work)).
+   The install file is a new file. It is
    built from the get-started package, the one package known to install from
    the stock screen, and that package stays in the repository until this
    install works. The two-stage get-started migration itself is retired.
