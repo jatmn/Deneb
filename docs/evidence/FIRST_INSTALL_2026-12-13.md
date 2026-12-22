@@ -133,6 +133,11 @@ and after, boot the candidate or exercise settings removal.
 
 ## Remaining work
 
+The [install path record](INSTALL_PATH_2026-12-22.md) of 22 December
+continues from here. The builder there also makes an install package,
+and a build profile makes an installable image. Nothing was written.
+The text below is the state on 13 December.
+
 **BLOCKED for installation.** The builder produces only the verification
 package. A future write path needs a verifier and trusted key outside
 the replaceable archive. Authenticate the package before running any

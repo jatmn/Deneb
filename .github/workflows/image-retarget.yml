@@ -23,6 +23,7 @@ on:
       - "dfsvc/**"
       - "motion-controller/stock/**"
       - "packages/first-install/update.sh"
+      - "packages/first-install/install-tail.sh"
       - "tools/build-first-install.sh"
       - "tools/check-first-install.sh"
       - "tools/fwtool-trailer.sh"

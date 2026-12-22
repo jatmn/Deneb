@@ -9,6 +9,7 @@ assets/branding/deneb-boot-320x240.png
 assets/branding/deneb-splash.rgb565.sha256
 tools/png-to-rgb565.c
 packages/first-install/update.sh
+packages/first-install/install-tail.sh
 tools/build-first-install.sh
 tools/check-first-install.sh
 tools/fwtool-trailer.sh

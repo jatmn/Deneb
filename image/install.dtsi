@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MPL-2.0
+/*
+ * Installable image only. The firmware partition holds the system and,
+ * after it, the settings. The bootloader, its environment, the factory
+ * data and the user partition stay read-only.
+ */
+&firmware {
+	/delete-property/ read-only;
+};

@@ -243,6 +243,60 @@ Also pending, left open by the
   failed install proven on hardware (step 2) and the install itself proven
   on hardware (step 4), then the owner's approval to define it in images.
 
+Also pending, left open by the
+[install path record](evidence/INSTALL_PATH_2026-12-22.md):
+
+- **What authenticates a first install (2026-12-22).** Phase 4 item 1
+  asks for the package to be authenticated before any of it runs, by a
+  verifier and key outside the package. A printer that has never run
+  Deneb cannot do that: the stock menu and the old Deneb menu both run
+  the package's script unchecked
+  ([why](evidence/INSTALL_PATH_2026-12-22.md#authentication--what-a-stock-printer-can-and-cannot-check)).
+  The choices are:
+  - accept a check on the owner's computer as the authentication of a
+    first install. The tool exists: a detached signature over the whole
+    package, checked against a key the owner already trusts. The
+    printer then only checks that the image is undamaged;
+  - or require something stronger and name it. Nothing stronger is known
+    for a stock printer. Bootloader USB recovery checks no signature
+    either.
+
+  Until decided, the requirement in Phase 4 item 1 stays as written and
+  stays unmet.
+- **The controller on a first install (2026-12-22).** The
+  [Direction](#direction) says installing the image writes the carried
+  controller firmware. UltiMaker firmware 1.5.3 programs that same file
+  at every start, and the package refuses unless the printer's copy has
+  the carried digest. The choices are:
+  - read the controller back after the install and write it only if it
+    differs. A matching controller is then never written. The readback
+    exists and creates the receipt the print service needs
+    ([installed controller receipt](../printsvc/README.md#installed-controller-receipt));
+  - or always write it, as the Direction says. That needs the controller
+    flasher proven on hardware first (step 3), and the controller has no
+    proven way back if its bootloader is lost.
+
+  Until decided, the first install has no controller step and the
+  installed print service refuses commands.
+- **Proving the install from old Deneb (2026-12-22).** The Direction
+  says the same file installs from old Deneb. No printer runs old Deneb
+  today. Proving it on the one printer means writing old Deneb to it
+  first. The choices are: do that before a release, release with this
+  path stated as untested, or drop the claim.
+
+Also pending, from the
+[controller power-switch record](evidence/CONTROLLER_POWER_SWITCH_CHECK_2026-12-22.md):
+
+- **A warning for the controller's power-switch message
+  (2026-12-22).** At every start the stock controller on the test
+  printer reports that its 24 V switch does not switch off. UltiMaker's
+  firmware ignores the result on purpose. The source cannot tell a
+  stuck switch from a slow voltage fall. The choices are: do nothing, as
+  the stock firmware does; show the message under **Maintenance →
+  Diagnostics** and in the diagnostics summary; or refuse to heat until
+  the user has acknowledged it. Until decided, Deneb does nothing with
+  the line.
+
 Also pending, from the third-party slicer work:
 
 - **Commands outside the reviewed slicer set** (Phase 6, Part B,
@@ -766,7 +820,11 @@ Phase 3 item 6 is step 4.
    of the archive. Verify the signed image again before writing. The
    [host rehearsal](evidence/INSTALLED_LAYOUT_2026-12-14.md) and the
    [stock console check](evidence/FIRST_INSTALL_2026-12-13.md) leave
-   both menu paths open.
+   both menu paths open. The [install path record](evidence/INSTALL_PATH_2026-12-22.md)
+   adds an installable image and a package that would write it
+   (**HOST**; nothing was written), and explains why a stock printer
+   cannot do the authentication asked for here. That question is an
+   [open owner decision](#open-owner-decisions).
 2. Replace stock-patching `.deneb` installation with Deneb-owned signed image
    and package/update metadata. A `.deneb` firmware image is the raw sysupgrade
    image with version and signature metadata appended, intended so that the

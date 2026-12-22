@@ -14,6 +14,8 @@
 #   - The compiled DTB identifies the UltiMaker 2+ Connect, removes the
 #     upstream GPIO 38 reset key and 40 MHz spidev@1 node, marks every flash
 #     partition (including 0x1f30000 firmware and 0x80000 user) read-only,
+#     except that --writable-firmware requires the firmware partition, and
+#     only that one, to be writable for the installable image,
 #     enables Ethernet and esw only for wired profiles, and describes the FT5422 at
 #     I2C 0x38 (edt,edt-ft5406, GPIO 16 falling edge, raw 240x320).
 #   - GPIO 19 starts high, GPIO 38 is input only, and the buzzer on GPIO 18
@@ -26,7 +28,7 @@ set -euo pipefail
 
 usage() {
     printf 'usage: %s --image FILE (--dtb FILE|--embedded-dtb) [--kernel FILE] [--dtc BIN] [--avr-probe|--ethernet-ram]\n' "$0" >&2
-    printf '       %s --installed-components --kernel FILE --dtb FILE [--dtc BIN]\n' "$0" >&2
+    printf '       %s --installed-components [--writable-firmware] --kernel FILE --dtb FILE [--dtc BIN]\n' "$0" >&2
     exit 2
 }
 
@@ -39,10 +41,15 @@ dtc_bin='dtc'
 avr_probe=0
 ethernet_ram=0
 installed=0
+writable_firmware=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --installed-components)
             installed=1
+            shift
+            ;;
+        --writable-firmware)
+            writable_firmware=1
             shift
             ;;
         --ethernet-ram)
@@ -89,6 +96,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 if (( avr_probe + ethernet_ram + installed > 1 )); then usage; fi
+# Only the installed components can describe a system that saves settings.
+if (( writable_firmware && ! installed )); then usage; fi
 if (( installed )); then
     [[ -z $image_file && -n $kernel_file && $dtb_mode == reference ]] || usage
     image_file=$kernel_file
@@ -300,7 +309,8 @@ if ! "$dtc_bin" -I dtb -O dts -- "$dtb_file" > "$dts_file"; then
 elif [ ! -s "$dts_file" ]; then
     fail "dtc produced empty DTS output for $dtb_file"
 else
-    dts_issues=$(awk -v avr_probe="$((avr_probe || installed))" -v wired="$((ethernet_ram || installed))" '
+    dts_issues=$(awk -v avr_probe="$((avr_probe || installed))" -v wired="$((ethernet_ram || installed))" \
+        -v writable_firmware="$writable_firmware" '
         function trim(s) {
             sub(/^[[:space:]]+/, "", s)
             sub(/[[:space:]]+$/, "", s)
@@ -453,7 +463,10 @@ else
             if (n != 2 || c[1] != exp_off || c[2] != exp_len) {
                 print path " reg is " props[path SUBSEP "reg"] ", expected <" sprintf("0x%x 0x%x", exp_off, exp_len) ">"
             }
-            if (!((path SUBSEP "read-only") in props)) {
+            if (writable_firmware && exp_label == "firmware") {
+                if ((path SUBSEP "read-only") in props)
+                    print path " (" exp_label ") is read-only in an installable image"
+            } else if (!((path SUBSEP "read-only") in props)) {
                 print path " (" exp_label ") is not marked read-only"
             }
         }
@@ -492,7 +505,8 @@ else
                 print "forbidden gpio-keys node present at " has_gpio_keys
             }
 
-            # 3. Flash partitions: exact UM2C layout, all read-only in step 1
+            # 3. Flash partitions: exact UM2C layout, all read-only. Only the
+            #    installable image may write, and only to the firmware partition.
             parts_base = "/palmbus@10000000/spi@b00/flash@0/partitions"
             if (!(parts_base in nodes)) {
                 print "missing flash partitions node " parts_base
@@ -505,7 +519,8 @@ else
                 for (p in nodes) {
                     if (index(p, parts_base "/partition@") == 1 &&
                         index(substr(p, length(parts_base "/partition@") + 1), "/") == 0) {
-                        if (!((p SUBSEP "read-only") in props)) {
+                        if (!((p SUBSEP "read-only") in props) &&
+                            !(writable_firmware && p == parts_base "/partition@50000")) {
                             print "flash partition " p " is missing read-only"
                         }
                     }
@@ -673,7 +688,9 @@ if [ "$failures" -ne 0 ]; then
     exit 1
 fi
 
-if (( installed )); then
+if (( installed && writable_firmware )); then
+    echo 'PASS: installed kernel drivers and printer DTB checked separately, firmware partition writable'
+elif (( installed )); then
     echo 'PASS: installed kernel drivers and printer DTB checked separately'
     exit 0
 fi

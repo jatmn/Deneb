@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MPL-2.0
 # Compare the candidate with the local kernel and board-audited device tree.
 # With an installed rootfs, also check the services and use a temporary key
-# to build and verify the signed update and verification-only first-install archive.
+# to build and verify the signed update and both first-install archives. The
+# install archive is built, compared and removed here. Nothing runs it.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/check-image-update.sh
@@ -84,6 +85,8 @@ if [[ $# == 4 ]]; then
 
     bash "$here/build-first-install.sh" --verify-only "$update" "$tmp/public" "$tmp/first" \
         --sign-archive "$tmp/private"
+    bash "$here/build-first-install.sh" --install "$update" "$tmp/public" "$tmp/install" \
+        --sign-archive "$tmp/private"
     rm -- "$tmp/private"
     archive="$tmp/first/Deneb_verify_only.img"
     bash "$here/check-first-install.sh" --signature "$archive" "$archive.sig" "$tmp/public"
@@ -93,4 +96,18 @@ if [[ $# == 4 ]]; then
         fail 'first-install firmware differs from audited image'
     printf 'PASS: signed update (%s bytes) and verification archive (%s bytes) match the audited image\n' \
         "$(stat -c %s "$update")" "$(stat -c %s "$archive")"
+    # The same image in the package that would write it. Each package must
+    # fail the other's checks, so one can never stand in for the other.
+    install="$tmp/install/Deneb_install.img"
+    bash "$here/check-first-install.sh" --install --signature "$install" "$install.sig" "$tmp/public"
+    bash "$here/check-first-install.sh" --install "$install" "$update" "$tmp/public"
+    if bash "$here/check-first-install.sh" "$install" "$update" "$tmp/public" >/dev/null 2>&1 ||
+       bash "$here/check-first-install.sh" --signature "$install" "$install.sig" "$tmp/public" >/dev/null 2>&1 ||
+       bash "$here/check-first-install.sh" --install --signature "$archive" "$archive.sig" "$tmp/public" >/dev/null 2>&1; then
+        fail 'a first-install archive passed as the other kind'
+    fi
+    tar -xOf "$install" firmware.bin | cmp -s - "$tmp/image" ||
+        fail 'install archive firmware differs from audited image'
+    printf 'PASS: install archive (%s bytes) matches the audited image. HOST only, removed here, nothing written\n' \
+        "$(stat -c %s "$install")"
 fi

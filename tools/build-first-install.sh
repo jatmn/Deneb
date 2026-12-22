@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-# Private, supervised compatibility check only. Never run a member of the input.
+# Build the one-file first-install package from a signed Deneb update.
+# --verify-only asks the stock system to check the image and stops.
+# --install also hands the image to the stock updater, which writes flash.
+# Build an install package only for a write the owner has approved.
+# Never run a member of the input.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/check-image-update.sh
@@ -8,10 +12,21 @@ source "$here/check-image-update.sh"
 
 digest() { sha256sum < "$1" | cut -c1-64; }
 
+# The output name tells the two packages apart on a USB stick.
+archive_name() {
+    case $1 in
+        verify-only) echo Deneb_verify_only.img ;;
+        install) echo Deneb_install.img ;;
+        *) fail 'unknown package mode' ;;
+    esac
+}
+
 # Bind the detached signature to this archive format and purpose. Cover all
 # bytes including tar headers and padding, without parsing any input member.
+# The mode is part of the record, so a signature made for a verification
+# package never authenticates an install package.
 archive_record() {
-    printf 'Deneb first-install verify-only v1\nsha256=%s\n' "$1"
+    printf 'Deneb first-install %s v1\nsha256=%s\n' "$1" "$2"
 }
 
 verify_archive_signature() {
@@ -23,8 +38,9 @@ verify_archive_signature() {
 }
 
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
-[[ ${1-} == --verify-only && ( $# == 4 || ( $# == 6 && $5 == --sign-archive ) ) ]] ||
-    fail 'usage: build-first-install.sh --verify-only SIGNED_UPDATE TRUSTED_PUBLIC_KEY NEW_DIRECTORY [--sign-archive TEST_PRIVATE_KEY]'
+[[ ( ${1-} == --verify-only || ${1-} == --install ) && ( $# == 4 || ( $# == 6 && $5 == --sign-archive ) ) ]] ||
+    fail 'usage: build-first-install.sh --verify-only|--install SIGNED_UPDATE TRUSTED_PUBLIC_KEY NEW_DIRECTORY [--sign-archive PRIVATE_KEY]'
+mode=${1#--}
 umask 077
 unset TAR_OPTIONS
 scratch=$(mktemp -d)
@@ -44,23 +60,34 @@ source "$here/fwtool-trailer.sh"
     append_fwtool_trailer staged legacy.info legacy.info
     cat firmware.bin legacy.info > staged
     (( $(stat -c %s staged) <= 0x1f30000 )) || fail 'legacy trailer crosses firmware boundary'
+    # Both packages run the same script up to the stock image check. The
+    # install package then continues where the verification package ends.
+    template=$here/../packages/first-install
+    last="echo 'Deneb: stock image check passed'"
+    [[ $(tail -n 1 "$template/update.sh") == "$last" ]] || fail 'unexpected end of the package script'
+    if [[ $mode == install ]]; then
+        sed '$d' "$template/update.sh" | cat - "$template/install-tail.sh" > script
+    else
+        cp -- "$template/update.sh" script
+    fi
     sed -e "s/@CONTROLLER@/$controller_digest/g" \
         -e "s/@PAYLOAD@/$(digest firmware.bin)/g" \
         -e "s/@INFO@/$(digest legacy.info)/g" \
         -e "s/@STAGED@/$(digest staged)/g" \
-        "$here/../packages/first-install/update.sh" > update.sh
+        script > update.sh
+    rm script
     chmod 0755 update.sh
-    printf 'name=Deneb\nversion=%s\nmode=%s\n' "$os_version" "${1#--}" > manifest.txt
+    printf 'name=Deneb\nversion=%s\nmode=%s\n' "$os_version" "$mode" > manifest.txt
     tar --format=ustar --owner=0 --group=0 --mtime=@0 -cf package \
         update.sh manifest.txt firmware.bin legacy.info
     [[ $(tar -tf package) == $'update.sh\nmanifest.txt\nfirmware.bin\nlegacy.info' ]] ||
         fail 'unexpected package members'
 )
-name=Deneb_verify_only.img
+name=$(archive_name "$mode")
 archive_sha=$(digest "$scratch/package")
 if (( $# == 6 )); then
     [[ -f $6 && ! -L $6 && $6 != - ]] || fail 'expected a regular signing key'
-    archive_record "$archive_sha" > "$scratch/record"
+    archive_record "$mode" "$archive_sha" > "$scratch/record"
     openssl pkeyutl -sign -rawin -inkey "$6" -in "$scratch/record" -out "$scratch/archive.sig"
     # Use the exact public key that authenticated the inner update.
     verify_archive_signature "$scratch"

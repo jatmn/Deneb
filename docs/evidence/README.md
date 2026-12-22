@@ -10,6 +10,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [USB install files sorted by content, no installer](INSTALL_FILE_CLASSIFICATION_2026-12-14.md)
 - [Deneb signatures in the update scan, usign, host only](IMAGE_UPDATE_SIGNATURES_2026-12-14.md)
 - [Touchscreen install from USB, disabled in every image](IMAGE_INSTALL_FLOW_2026-12-14.md)
+- [Installable image and a package that would write it, nothing written](INSTALL_PATH_2026-12-22.md)
 - [One-file stock console check without menu installation](FIRST_INSTALL_2026-12-13.md)
 - [Image layout and rejected generic profiles](INSTALL_REHEARSAL_2026-12-11.md)
 - [Signed update framing and component versions](IMAGE_UPDATE_FORMAT_2026-12-11.md)
@@ -38,6 +39,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [Application inspection and simulated serial protocol](AVR_APPLICATION_REHEARSAL_2026-12-11.md)
 - [Stock programmer and board connections](CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md)
 - [Command and response compatibility](MARLIN_COMMAND_PROTOCOL_AUDIT.md)
+- [Start-up message about the 24 V power switch, from source and one stock log](CONTROLLER_POWER_SWITCH_CHECK_2026-12-22.md)
 
 ## Boot, display and storage
 

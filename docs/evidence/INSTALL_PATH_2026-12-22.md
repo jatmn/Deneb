@@ -1,0 +1,306 @@
+# Step 4 — install path built on the computer, nothing written
+
+**SOURCE + HOST + TARGET (read-only) · 2026-12-22.** The repository can
+now build an image that could be installed and a package that would
+write it. **No flash was written, and no printer has run either one.**
+Installation stays **BLOCKED** until the owner approves a write under
+[Phase 0 item 4](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline).
+This record continues the [first-install record](FIRST_INSTALL_2026-12-13.md)
+([issue 679](https://github.com/jatmn/Deneb/issues/679)).
+
+## What was missing and what exists now
+
+| Missing on 13 December | Now |
+| --- | --- |
+| Every build marked the whole firmware partition read-only, so an installed system could not keep settings | The `--install-image` build makes that one partition writable. The bootloader, its environment, the factory data and the user partition stay read-only, and the build fails if any of that differs |
+| The builder made only a package that asks the stock system to check an image | `--install` builds a second package that also hands the image to the stock updater. It has its own file name and its own signature record |
+| How the stock updater behaves during a write was not known | Read from its public source, tied to the printer by file hashes |
+| No statement of what can authenticate the package | [Written below](#authentication--what-a-stock-printer-can-and-cannot-check), with the choice left to the owner |
+
+## Source — what the stock updater does when it writes
+
+The stock system is OpenWrt 18.06. Each updater script on the printer
+has the same SHA-256 as a public source file, so its behaviour was read
+from that source. No stock file is in the repository.
+
+| File on the printer | Public source with the same digest |
+| --- | --- |
+| `/sbin/sysupgrade`, `/lib/upgrade/platform.sh`, `/etc/diag.sh` | `OnionIoT/source`, branch `openwrt-18.06` |
+| `/lib/upgrade/common.sh`, `/lib/upgrade/fwtool.sh`, `/lib/upgrade/ubnt.sh`, `/lib/upgrade/stage2`, `/lib/functions.sh`, `/lib/functions/system.sh`, `/lib/functions/leds.sh`, `/lib/config/uci.sh` | `openwrt/openwrt`, tag `v18.06.1` |
+
+The digests are the ones in the [package script](../../packages/first-install/update.sh).
+The programs `procd`, `upgraded`, `mtd`, `busybox`, `ubus`, `fwtool` and
+`jshn`, the script `jshn.sh` and the seven libraries those programs
+name are pinned by the digest read from one printer. Their behaviour is
+taken from the public source of that release. The binaries were not
+compared with a build of it.
+
+`sysupgrade -n FILE` does this:
+
+1. It runs two checks on the file. The metadata at its end must name
+   the board the stock system reports, `omega2p`, and the file must start
+   with the uImage magic number. `-T` stops here.
+2. With `-n` it keeps no settings. It copies the program `upgraded` into
+   RAM, asks init over ubus to start the upgrade, and **returns**. Init
+   replaces itself with `upgraded` and stops answering, so the request
+   can end with an error although the upgrade has started.
+3. `upgraded` runs `stage2`. That ends every other process: first
+   `telnetd`, `dropbear` and `ash` by name, then all remaining processes
+   with a terminate signal, and three seconds later with a kill signal.
+   It then moves the root to RAM and unmounts the flash filesystems.
+4. It writes the whole file to the `firmware` partition with
+   `mtd write`, waits one second and reboots.
+
+The file stays in `/tmp`, in RAM, from the request until the write has
+read it. Only the `firmware` partition is written. The bootloader, its
+environment, the factory data and the user partition are other
+partitions and are not named in any step.
+
+### What that requires of the package script
+
+- **Never delete the staged image after asking for the write.** The
+  updater returns before the write reads the file. A cleanup at exit
+  would remove the file from under the write.
+- **Never return to the menu while a write may be running.** What either
+  menu does when the script ends is not known. The script waits until
+  the updater ends it. If it is still running after three minutes, the
+  write never started, and only then does it report a failure.
+- **Treat an error from the updater as "unknown", not as "refused".**
+  See step 2.
+- **Refuse if the updater differs from the one that was read.** The
+  script checks 27 digests and the partition table before it stages
+  anything. The updater loads every script in `/lib/upgrade`, so that
+  directory must hold exactly the six known entries.
+- **Start the updater without inherited settings.** Its scripts read
+  `FAILSAFE`, `REQUIRE_IMAGE_METADATA`, `IPKG_INSTROOT` and `DEBUG` from
+  the environment, and the loader reads `LD_PRELOAD` and
+  `LD_LIBRARY_PATH`. The script unsets all six.
+- **Warn first, then give up the right to stop.** The line "Do not
+  switch the printer off" is printed while a failure still ends the
+  script and removes the image. If it cannot be printed, no write is
+  requested. After the request nothing ends the script early: not a
+  failed command, not a message that cannot be printed, and not a wait
+  that cannot start.
+
+### The wipe
+
+The image ends with OpenWrt's end-of-filesystem marker, placed by the
+standard `pad-rootfs` build step. The stock updater writes the image
+and leaves the rest of the partition as it was. On the first boot the
+new kernel's JFFS2 driver finds the marker and erases every block after
+it ([`532-jffs2_eofdetect.patch`](https://github.com/openwrt/openwrt/blob/v25.12.6/target/linux/generic/pending-6.12/532-jffs2_eofdetect.patch)
+in the pinned OpenWrt tree). That is how old settings are removed. It is
+OpenWrt's standard behaviour, read from source. **No printer has shown
+it.**
+
+## Target — read-only facts from one printer
+
+Read through the serial console on the stock system. Nothing was
+written, restarted, heated or moved.
+
+- The 21 files added to the package script today gave the digests listed
+  there. The six earlier ones passed in the 13 December check. The eight
+  libraries and `uci.sh` are regular files, and the three that were
+  compared equal their copies in the read-only ROM.
+- `sysupgrade`, `stage2`, `upgraded`, `mtd`, `procd`, `busybox`, `ubus`,
+  `fwtool` and `functions.sh` were byte-identical to their copies in the
+  read-only ROM. The settings area held no file under `/lib/upgrade` or
+  `/sbin`.
+- `/lib/upgrade` held `common.sh`, `fwtool.sh`, `keep.d`, `platform.sh`,
+  `stage2` and `ubnt.sh`, and nothing else.
+- With the stock services running and the printer idle, 13,980 kB of
+  124,584 kB were reported available. `/tmp` is a RAM disk limited to
+  62,292 kB.
+- The stock system has `usign`. It has no `openssl`.
+
+One read went wrong. A command meant to list the libraries of five
+stock programs started them instead: the variable it set does not stop
+programs on this C library from running. Four printed their usage text
+and ended. A second copy of `procd` kept running and held the console.
+Its public source shows that a copy which is not init keeps the default
+signal handling, so it was ended with Ctrl-C. Afterwards the process
+list held only the original init, the uptime was continuous, and the
+stock services still answered. Nothing was written to flash, and the
+printer did not restart. The library names were then read as text from
+the program files, without running anything.
+
+Free memory is why the script now moves the image inside `/tmp` and
+appends the compatibility record to it there. The
+[13 December check](FIRST_INSTALL_2026-12-13.md#target--stock-image-check)
+made a second copy. That check passed, but its script is not the one
+built now. **The new script has not run on a printer.**
+
+## Authentication — what a stock printer can and cannot check
+
+The [roadmap](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product)
+asks that the package is authenticated before any member runs, "using a
+verifier and trust anchor independent of the archive".
+
+On a printer that has never run Deneb this cannot be done on the
+printer. Both menus unpack the file and run its script. The stock menu
+logs a failed signature check of its own and continues. Whatever the
+script checks afterwards, the script itself was not checked by anything.
+A file with a different script would run just the same. The stock
+system does have `usign`, but a key for it would have to come from the
+same file.
+
+What exists instead:
+
+- **On the computer, before the file goes on the stick.**
+  `tools/check-first-install.sh --install --signature` checks a detached
+  Ed25519 signature over every byte of the package against a public key
+  the user already trusts. With the signed update at hand, the same tool
+  rebuilds the package and compares every byte. The signature record
+  names the package kind, so a signature for the verification package
+  does not pass for the install package.
+- **On the printer.** The script carries the SHA-256 of the image and
+  checks it three times: as unpacked, as staged, and after the stock
+  system's own check. The builder takes those digests from an image
+  whose Deneb signature it has just verified. This detects damage and
+  mix-ups. It does not detect a forged package.
+
+So the trust in a first install rests on the owner checking the file
+on a computer. Whether that meets the roadmap's requirement is the
+owner's choice and is listed under
+[Open Owner Decisions](../PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions).
+Updates from one Deneb image to the next are different: the installed
+image carries the trusted key and checks the signature itself.
+
+## The installable image
+
+`bash image/build.sh --install-image` builds the
+[installed layout](../../image/README.md#rehearse-the-full-firmware-layout)
+with [one more device tree fragment](../../image/install.dtsi). It runs
+every check of that layout and then exports the audited image as
+`deneb-install-image.bin`. The device tree check requires the firmware
+partition to be writable and the four other partitions to be read-only,
+at the measured offsets and sizes.
+
+The manual image workflow has the same profile as the input
+`install_image`. Like the other installed profiles it keeps every
+output on the runner and uploads nothing.
+
+The image is a development build. It trusts the test-only update key,
+shows installation and factory reset as disabled, and starts the full
+print service. That service refuses every command until the
+[controller receipt](../../printsvc/README.md#installed-controller-receipt)
+exists, and a fresh install has none.
+
+## Host tests
+
+Run `bash tools/first-install-selftest.sh`. It runs both package scripts
+with every device path redirected into a fixture and recorders in place
+of `sysupgrade` and `sleep`. Every case runs under the host's `sh` and
+again under BusyBox `ash`, the shell family of the stock system. CI
+installs BusyBox and fails without it.
+
+- Only `--install` builds the install package. Unknown modes are refused.
+- Its script equals the verification script up to that script's last
+  line. The verification package contains no write command.
+- Neither package passes the other's checks, by content or by signature.
+- Each of these ends the script before any write request, with no staged
+  image left behind: an argument, a wrong kernel, each of the 27 files
+  missing or changed, a wrong board, a wrong partition table, `/tmp` not
+  in RAM, a package directory that is a link, a changed image or record,
+  an extra file in the updater directory, an image that is short after
+  staging, an image that the stock check altered, a failed stock check,
+  and output that is closed or full so the warning cannot be shown.
+- Output whose reader has gone ends the script by signal before the
+  request. No write is requested. The staged image stays in RAM until
+  the printer is switched off, as after any run that a signal ends.
+- After the write request the staged image is still present and
+  unchanged in every case: the script is ended by a signal during the
+  request or during the wait, as the updater would end it; the updater
+  returns an error; and the updater returns without taking over. In the
+  last two the script completes 36 waits and reports that the write did
+  not start. It never reports success. The same holds when the first
+  waits cannot start, when the error output is full, and when the
+  reader of the output is ended during the request.
+- One run leaves a single copy of the image in RAM. A second run on the
+  same unpacked files is refused.
+
+Twenty-one deliberate faults in the two scripts each made the test
+fail, and the unchanged scripts passed in the same harness. The faults:
+keeping the cleanup, returning after the request, dropping each of
+three digests, copying the image, deleting the image on an updater
+error, skipping the directory check, adding the force option, ending on
+a failed command after the request, not ignoring a closed pipe, counting
+a failed wait, waiting one time less, dropping either check of the
+staged image, printing the warning after the cleanup is given up,
+keeping the inherited settings, accepting a linked package directory,
+accepting `/tmp` on disk, accepting arguments, and ignoring a failed
+stock check.
+
+`bash image/check-ramboot-selftest.sh` covers the device tree rule and
+`bash image/check-image-policy-selftest.sh` the workflow input.
+[`check-install-candidate.sh`](../../tools/check-install-candidate.sh)
+now builds, checks and removes an install package for the audited image
+in every installed-layout build, including the weekly one.
+
+### Independent review
+
+A second reviewer read the two scripts and their test without the
+author's notes and tried to break them. What changed as a result is in
+the lists above: the warning before the request, the handling of failed
+output and failed waits after it, the unset settings, the pins for
+`uci.sh` and the libraries, and the added test cases and the second
+shell. Four points were left as they are:
+
+- **A run that a signal ends leaves the image in RAM.** The shell runs
+  no cleanup when a signal ends it. Adding handlers would put more code
+  on the path where init ends the script during a write. Switch the
+  printer off and on before another run.
+- **The stock check passes a file with no metadata.** The script does
+  not rely on it for that: the digest of the staged file covers the
+  metadata.
+- **The candidate check builds a complete install package on every
+  installed-layout build** and removes it. If that check is killed, the
+  package stays in its temporary directory on the build machine.
+- **The checker does not tie the file name to the package kind.** The
+  signature record and the byte comparison do.
+
+## Remaining work
+
+**BLOCKED for installation.** Each step below needs the printer and the
+owner's separate approval. None is approved.
+
+1. Run the new verification package on the stock system through the
+   console, as on 13 December, with the image that would be installed.
+   It writes nothing to flash.
+2. Install from the stock firmware-update screen. This is the first
+   write. Before it, every condition of
+   [Phase 0 item 4](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline)
+   must hold: the recovery file at hand with its hash checked, the flash
+   dumps held off the printer, and a serial console that reaches the
+   bootloader. Record the console from the request to the first Deneb
+   boot.
+3. On the installed system, compare the written image and the four
+   protected partitions with their expected bytes. Check that old
+   settings are gone, that setup runs, and that a setting survives a
+   power cycle.
+4. Create the controller receipt by readback. This pulses the
+   controller's reset line and needs its own approval.
+5. Return to UltiMaker firmware by bootloader USB recovery.
+6. Interrupt an install on purpose and recover.
+
+Not covered at all: an install started from old Deneb's update screen.
+The script is the same, but no printer runs old Deneb today.
+
+The roadmap also lists work to finish
+[before step 4 writes flash](../PLATFORM_MODERNIZATION_ROADMAP.md#step-1-in-detail).
+This record does not change its state:
+
+- **Flash reset.** The device tree keeps upstream's `broken-flash-reset`.
+  After a watchdog reset the bootloader may not read the flash until a
+  power cycle. Neither a fix nor a hardware test exists. The kernel's
+  flash messages on a RAM boot would show which addressing mode it
+  uses. They have not been read.
+- **The card and the data on it.** Card setup, mounting and the
+  settings restore have **HOST** tests only on the installed layout.
+- **Frame light and fan pins.** Unchanged.
+- **Factory data and bootloader environment.** Both partitions are
+  read-only in every image, and the build fails otherwise. No installed
+  system has shown that they stay unchanged.
+
+The install package is built only for an approved write. Keep it off
+any USB stick that is in the printer for another purpose.

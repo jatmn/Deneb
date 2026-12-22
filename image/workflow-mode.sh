@@ -14,6 +14,16 @@ if [[ "$INSTALL_CANDIDATE" == true || "$ETHERNET_RAM" == true ]]; then
   fi
   INTERACTIVE_RAM=true
 fi
+# The installable image is the installed layout with a writable firmware
+# partition. It shares that profile's conflict checks, and like it keeps
+# every output on the runner.
+if [[ "$INSTALL_IMAGE" == true ]]; then
+  if [[ "$INSTALLED_LAYOUT" == true ]]; then
+    echo "::error::Select only one installed profile."
+    exit 1
+  fi
+  INSTALLED_LAYOUT=true
+fi
 if [[ "$INSTALLED_LAYOUT" == true ]]; then
   if [[ "$INSTALLED_ROOTFS" == true ]]; then
     echo "::error::Select only one installed profile."
@@ -60,6 +70,7 @@ fi
   echo "avr_program=$AVR_PROGRAM"
   echo "installed_rootfs=$INSTALLED_ROOTFS"
   echo "installed_layout=$INSTALLED_LAYOUT"
+  echo "install_image=$INSTALL_IMAGE"
   echo "install_candidate=$INSTALL_CANDIDATE"
   echo "interactive_ram=$INTERACTIVE_RAM"
   echo "ethernet_ram=$ETHERNET_RAM"
