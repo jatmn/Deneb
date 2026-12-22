@@ -88,6 +88,10 @@ absent from Deneb.
   working safeguard. The decision above does not cover it. Whether it
   stays is settled with that build
   ([issue 682](https://github.com/jatmn/Deneb/issues/682)).
+- **TARGET, read-only, still owed.** Look for the line in Deneb's print
+  service log on the next RAM boot. The decision does not depend on the
+  result. [Issue 678](https://github.com/jatmn/Deneb/issues/678) stays
+  open until it is recorded.
 - **TARGET, not planned.** Only a voltage measurement on the rail after
   `M81` can tell a stuck switch from a slow fall. It needs a meter, the
   owner at the printer and the owner's approval.

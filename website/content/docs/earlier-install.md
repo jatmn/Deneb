@@ -25,7 +25,9 @@ aliases:
 
 ## Moving to the Deneb image later
 
-Once the complete Deneb image is released, it is planned to install from a USB drive through **Maintenance → Update Firmware**. That install is a full wipe—settings, network configuration, and stored files do not carry over.
+The **Maintenance → Update Firmware** screen of this install will not install the complete Deneb image. The planned route is the printer's USB recovery with the reset button, which writes the Deneb image file from a USB drive. That route is not proven on hardware and there is no self-service procedure yet. Do not try it now.
+
+The install is a full wipe: settings, network configuration, and stored files do not carry over.
 
 ## Going back to UltiMaker firmware now
 
