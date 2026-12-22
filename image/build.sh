@@ -1030,7 +1030,10 @@ if (( install_candidate || installed_layout )); then
     [[ ${#candidates[@]} == 1 ]] || { echo 'FAIL: expected one printer SquashFS image' >&2; exit 1; }
     check_args=("${candidates[0]}" "$raw_kernel" "$dtb_file")
     if (( installed_layout )); then check_args+=("$rootfs_dir"); fi
-    bash "$repo_root/tools/check-install-candidate.sh" "${check_args[@]}"
+    # Only the installable image may yield an install archive. The builder
+    # of that archive audits the device tree with the compiler built here.
+    if (( install_image )); then check_args=(--installable "${check_args[@]}"); fi
+    DENEB_DTC=$dtc_bin bash "$repo_root/tools/check-install-candidate.sh" "${check_args[@]}"
 fi
 
 # Measure what the notices add to a SquashFS root filesystem, with

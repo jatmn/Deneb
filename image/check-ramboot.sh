@@ -23,12 +23,15 @@
 #
 # For downloaded images, --embedded-dtb checks the board policy without a
 # separate reference DTB. The build always supplies both reference files.
+# With --installed-components, --image FILE --embedded-dtb takes the
+# unpacked kernel of an installed image with its DTB appended, as a signed
+# image holds it. The first-install builder audits its input this way.
 
 set -euo pipefail
 
 usage() {
     printf 'usage: %s --image FILE (--dtb FILE|--embedded-dtb) [--kernel FILE] [--dtc BIN] [--avr-probe|--ethernet-ram]\n' "$0" >&2
-    printf '       %s --installed-components [--writable-firmware] --kernel FILE --dtb FILE [--dtc BIN]\n' "$0" >&2
+    printf '       %s --installed-components [--writable-firmware] (--kernel FILE --dtb FILE|--image FILE --embedded-dtb) [--dtc BIN]\n' "$0" >&2
     exit 2
 }
 
@@ -98,7 +101,9 @@ done
 if (( avr_probe + ethernet_ram + installed > 1 )); then usage; fi
 # Only the installed components can describe a system that saves settings.
 if (( writable_firmware && ! installed )); then usage; fi
-if (( installed )); then
+if (( installed )) && [[ $dtb_mode == embedded ]]; then
+    [[ -n $image_file && -z $kernel_file ]] || usage
+elif (( installed )); then
     [[ -z $image_file && -n $kernel_file && $dtb_mode == reference ]] || usage
     image_file=$kernel_file
 fi
@@ -221,7 +226,7 @@ case "$image_magic" in
 esac
 
 kernel_size=$((image_size - dtb_size))
-if (( installed )); then
+if (( installed )) && [[ $dtb_mode == reference ]]; then
     # No appended board data and no RAM artifact in the installed build.
     kernel_size=$image_size
 fi
@@ -688,10 +693,11 @@ if [ "$failures" -ne 0 ]; then
     exit 1
 fi
 
-if (( installed && writable_firmware )); then
-    echo 'PASS: installed kernel drivers and printer DTB checked separately, firmware partition writable'
-elif (( installed )); then
-    echo 'PASS: installed kernel drivers and printer DTB checked separately'
+if (( installed )); then
+    how='checked separately'
+    if [[ $dtb_mode == embedded ]]; then how='checked inside the unpacked image'; fi
+    if (( writable_firmware )); then how+=', firmware partition writable'; fi
+    echo "PASS: installed kernel drivers and printer DTB $how"
     exit 0
 fi
 if [[ $dtb_mode == embedded ]]; then

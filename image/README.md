@@ -328,9 +328,13 @@ the partition end is an upper bound on space for storage. Erase-block
 alignment and filesystem overhead reduce usable space. This check cannot
 prove that an installed system boots, retains settings or recovers.
 
-The same private image then goes through the signed update and both
-first-install builders: the verification-only package and the install
-package. A temporary Ed25519 key and test OS version `0.0.1` exercise
+The same private image then goes through the signed update and the
+first-install builders. The verification-only package is built from
+every such image. The install package is built only from the
+[installable image](#the-installable-image). For this read-only layout
+the build instead requires the install builder to refuse, and to refuse
+because the firmware partition is read-only. A temporary Ed25519 key
+and test OS version `0.0.1` exercise
 the formats. The host checks the signatures, rebuilds each archive and
 compares the firmware bytes from each package with the audited image.
 Each first-install package must fail the other's checks. The signed
@@ -697,10 +701,21 @@ writes the firmware partition and restarts the printer.
 approved, and keep it off any USB stick that is in the printer for
 another purpose.
 
+It is built only from the [installable image](#the-installable-image).
+The preview signed above marks the firmware partition read-only and
+could never save a setting once installed, so the builder refuses it:
+it unpacks the kernel of the signed image and runs the build's device
+tree check on it. That needs a device tree compiler, `dtc` on the
+`PATH` or the one `DENEB_DTC` names. The OpenWrt build leaves one in
+its work directory, at
+`build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/linux-*/scripts/dtc/dtc`.
+Sign the export of an `--install-image` build:
+
 ```sh
-bash tools/build-first-install.sh --install "$signed_dir/test.deneb" "$test_public_key" "$install_dir" --sign-archive "$test_private_key"
+bash tools/prepare-image-update.sh "$out_dir/deneb-install-image.bin" "$test_private_key" 0.0.0 2022.4.4 "$install_signed_dir"
+bash tools/build-first-install.sh --install "$install_signed_dir/test.deneb" "$test_public_key" "$install_dir" --sign-archive "$test_private_key"
 bash tools/check-first-install.sh --install --signature "$install_dir/Deneb_install.img" "$install_dir/Deneb_install.img.sig" "$test_public_key"
-bash tools/check-first-install.sh --install "$install_dir/Deneb_install.img" "$signed_dir/test.deneb" "$test_public_key"
+bash tools/check-first-install.sh --install "$install_dir/Deneb_install.img" "$install_signed_dir/test.deneb" "$test_public_key"
 ```
 
 Every check above takes `--install` as its first option for this

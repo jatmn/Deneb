@@ -282,7 +282,12 @@ Also pending, left open by the
   says the same file installs from old Deneb. No printer runs old Deneb
   today. Proving it on the one printer means writing old Deneb to it
   first. The choices are: do that before a release, release with this
-  path stated as untested, or drop the claim.
+  path stated as untested, or drop the claim. Two limits are known from
+  the [source of old Deneb's update screen](../ui/src/screens/screen_update.c)
+  and need a fix before that route is offered: it lists only files named
+  `.deneb`, and the install builder writes only an `.img`; and it sends
+  the script's output to a log file, so the line "Do not switch the
+  printer off" never reaches its screen.
 
 Also pending, from the
 [controller power-switch record](evidence/CONTROLLER_POWER_SWITCH_CHECK_2026-12-22.md):

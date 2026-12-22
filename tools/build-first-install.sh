@@ -3,7 +3,10 @@
 # Build the one-file first-install package from a signed Deneb update.
 # --verify-only asks the stock system to check the image and stops.
 # --install also hands the image to the stock updater, which writes flash.
-# Build an install package only for a write the owner has approved.
+# Build an install package only for a write the owner has approved, and
+# only from the installable image: --install audits the kernel and device
+# tree inside the signed image and needs a device tree compiler for that,
+# dtc on PATH or the one DENEB_DTC names.
 # Never run a member of the input.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -37,6 +40,23 @@ verify_archive_signature() {
         fail 'invalid archive signature'
 }
 
+# An install package is for the image that can keep its settings, and for
+# no other. Unpack the kernel of this exact image and put it through the
+# build's own audit of the installed kernel and device tree: the firmware
+# partition writable, the other four read-only.
+require_installable_image() {
+    local image=$1 dir=$2/audit
+    mkdir -- "$dir"
+    dd if="$image" of="$dir/kernel" iflag=count_bytes,skip_bytes skip=64 \
+        count="$((squashfs_offset - 64))" status=none
+    timeout 30 xz --memlimit-decompress=64MiB --format=lzma -dc "$dir/kernel" > "$dir/unpacked" ||
+        fail 'cannot unpack the kernel of the signed image'
+    bash "$here/../image/check-ramboot.sh" --installed-components --writable-firmware \
+        --image "$dir/unpacked" --embedded-dtb --dtc "${DENEB_DTC:-dtc}" >/dev/null ||
+        fail 'an install package takes only the installable image, built with --install-image'
+    rm -r -- "$dir"
+}
+
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 [[ ( ${1-} == --verify-only || ${1-} == --install ) && ( $# == 4 || ( $# == 6 && $5 == --sign-archive ) ) ]] ||
     fail 'usage: build-first-install.sh --verify-only|--install SIGNED_UPDATE TRUSTED_PUBLIC_KEY NEW_DIRECTORY [--sign-archive PRIVATE_KEY]'
@@ -46,6 +66,7 @@ unset TAR_OPTIONS
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 verify_signed_update "$2" "$3" "$scratch"
+if [[ $mode == install ]]; then require_installable_image "$scratch/payload" "$scratch"; fi
 
 # Add a second fwtool information record for the installed 18.06 reader.
 # CRC covers all preceding bytes, including the original printer metadata.

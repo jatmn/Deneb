@@ -13,7 +13,7 @@ This record continues the [first-install record](FIRST_INSTALL_2026-12-13.md)
 | Missing on 13 December | Now |
 | --- | --- |
 | Every build marked the whole firmware partition read-only, so an installed system could not keep settings | The `--install-image` build makes that one partition writable. The bootloader, its environment, the factory data and the user partition stay read-only, and the build fails if any of that differs |
-| The builder made only a package that asks the stock system to check an image | `--install` builds a second package that also hands the image to the stock updater. It has its own file name and its own signature record |
+| The builder made only a package that asks the stock system to check an image | `--install` builds a second package that also hands the image to the stock updater. It has its own file name and its own signature record. The builder makes it only from the installable image |
 | How the stock updater behaves during a write was not known | Read from its public source, tied to the printer by file hashes |
 | No statement of what can authenticate the package | [Written below](#authentication--what-a-stock-printer-can-and-cannot-check), with the choice left to the owner |
 
@@ -180,6 +180,19 @@ The manual image workflow has the same profile as the input
 `install_image`. Like the other installed profiles it keeps every
 output on the runner and uploads nothing.
 
+**Only this image can go into an install package.** Every other image
+marks the firmware partition read-only and could never save a setting
+once installed. `build-first-install.sh --install` therefore unpacks
+the kernel of the signed image it is given and runs the build's own
+[device tree check](../../image/check-ramboot.sh) on it: the firmware
+partition writable, the other four read-only, the installed drivers
+present. It refuses any other image, and so does the checker when it
+rebuilds a package. This needs a device tree compiler on the computer,
+`dtc` or the one `DENEB_DTC` names. The verification package still
+takes either kind of image. In every installed-layout build the
+candidate check now asserts one or the other: an install package for
+the installable image, a refusal for that reason for the rest.
+
 The image is a development build. It trusts the test-only update key,
 shows installation and factory reset as disabled, and starts the full
 print service. That service refuses every command until the
@@ -195,6 +208,10 @@ again under BusyBox `ash`, the shell family of the stock system. CI
 installs BusyBox and fails without it.
 
 - Only `--install` builds the install package. Unknown modes are refused.
+- It is built only from an image whose own device tree leaves the
+  firmware partition writable. A read-only image is refused by the
+  builder, by the checker's rebuild and by the candidate check, and a
+  missing device tree compiler is not taken for that refusal.
 - Its script equals the verification script up to that script's last
   line. The verification package contains no write command.
 - Neither package passes the other's checks, by content or by signature.
@@ -219,8 +236,12 @@ installs BusyBox and fails without it.
 - One run leaves a single copy of the image in RAM. A second run on the
   same unpacked files is refused.
 
-Twenty-one deliberate faults in the two scripts each made the test
-fail, and the unchanged scripts passed in the same harness. The faults:
+Twenty-five deliberate faults each made the test fail, and the
+unchanged files passed in the same harness. Four are in the builder and
+the checks: packaging without the device tree audit, auditing without
+the writable-firmware rule, counting any refusal as the right one, and
+accepting a separate kernel beside an unpacked image. The other
+twenty-one are in the two package scripts:
 keeping the cleanup, returning after the request, dropping each of
 three digests, copying the image, deleting the image on an updater
 error, skipping the directory check, adding the force option, ending on
@@ -234,13 +255,22 @@ stock check.
 `bash image/check-ramboot-selftest.sh` covers the device tree rule and
 `bash image/check-image-policy-selftest.sh` the workflow input.
 [`check-install-candidate.sh`](../../tools/check-install-candidate.sh)
-now builds, checks and removes an install package for the audited image
-in every installed-layout build, including the weekly one.
+runs in every installed-layout build, including the weekly one. For the
+installable image it builds, checks and removes an install package. For
+the read-only layout it requires the builder's refusal.
 
-### Independent review
+### Reviews
 
-A second reviewer read the two scripts and their test without the
-author's notes and tried to break them. What changed as a result is in
+The pull request's automatic review found that the install builder took
+any signed image, the read-only preview included, and that the README's
+example fed it exactly that. The rule above is the answer. The example
+now signs the exported installable image. The same review pointed at two
+limits of old Deneb's update screen, listed under
+[Remaining work](#remaining-work).
+
+Before that, a second reviewer read the two scripts and their test
+without the author's notes and tried to break them. What changed as a
+result is in
 the lists above: the warning before the request, the handling of failed
 output and failed waits after it, the unset settings, the pins for
 `uci.sh` and the libraries, and the added test cases and the second
@@ -284,7 +314,15 @@ owner's separate approval. None is approved.
 6. Interrupt an install on purpose and recover.
 
 Not covered at all: an install started from old Deneb's update screen.
-The script is the same, but no printer runs old Deneb today.
+The script is the same, but no printer runs old Deneb today. Its
+[source](../../ui/src/screens/screen_update.c) shows two things to fix
+first. It lists only files named `.deneb`, and the builder writes an
+`.img`. It sends the script's output to a log file, so the warning not
+to switch off never reaches the screen.
+
+Whether the stock screen shows the script's messages is not known
+either. The person at the printer must know not to switch it off,
+whatever the screen shows.
 
 The roadmap also lists work to finish
 [before step 4 writes flash](../PLATFORM_MODERNIZATION_ROADMAP.md#step-1-in-detail).

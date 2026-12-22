@@ -13,13 +13,24 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 fixture ultimaker_um2-connect
-printf 'test kernel' > raw
-printf 'test tree' > tree
-cat raw tree | xz --format=lzma -c > kernel
-be32 "$(stat -c %s kernel)" | dd of=header bs=1 seek=12 conv=notrunc status=none
-be32 "0x$(crc32 kernel)" | dd of=header bs=1 seek=24 conv=notrunc status=none
-head -c4 /dev/zero | dd of=header bs=1 seek=4 conv=notrunc status=none
-be32 "0x$(crc32 header)" | dd of=header bs=1 seek=4 conv=notrunc status=none
+# A kernel and two boards that pass the build's own audit: install.dtb with
+# a writable firmware partition, as the installable image has it, and
+# installed.dtb with a read-only one, as every other image has it. The
+# install builder decompiles them with the stand-in from the same place.
+mkdir ramboot
+bash "$here/../image/check-ramboot-selftest.sh" --fixtures "$PWD/ramboot" >/dev/null
+export DENEB_DTC="$PWD/ramboot/fake-dtc"
+cp ramboot/clean.kernel raw
+# Put a board behind the kernel and bring the image header up to date.
+use_board() {
+    cp "ramboot/$1.dtb" tree
+    cat raw tree | xz --format=lzma -c > kernel
+    be32 "$(stat -c %s kernel)" | dd of=header bs=1 seek=12 conv=notrunc status=none
+    be32 "0x$(crc32 kernel)" | dd of=header bs=1 seek=24 conv=notrunc status=none
+    head -c4 /dev/zero | dd of=header bs=1 seek=4 conv=notrunc status=none
+    be32 "0x$(crc32 header)" | dd of=header bs=1 seek=4 conv=notrunc status=none
+}
+use_board install
 path=usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
 mkdir -p "root/$(dirname "$path")"
 cp "$here/../motion-controller/stock/cygnus-marlin.hex" "root/$path"
@@ -91,7 +102,7 @@ mkdir scratch
 export TMPDIR="$PWD/scratch"
 bash "$here/check-install-candidate.sh" image raw tree >log
 if grep -Fq 'signed update' log; then fail 'packaged a preview'; fi
-bash "$here/check-install-candidate.sh" image raw tree root >log
+bash "$here/check-install-candidate.sh" --installable image raw tree root >log
 grep -Fq 'verification-only archive signature matches' log
 grep -Fq 'verification-only archive matches rebuild' log
 grep -Eq '^PASS: signed update \([0-9]+ bytes\) and verification archive \([0-9]+ bytes\) match the audited image$' log
@@ -99,6 +110,26 @@ grep -Fq 'install archive signature matches' log
 grep -Fq 'install archive matches rebuild' log
 grep -Eq '^PASS: install archive \([0-9]+ bytes\) matches the audited image[.] HOST only, removed here, nothing written$' log
 [[ -z $(find scratch -mindepth 1 -print -quit) ]] || fail 'left packaging files after success'
+# Only an image declared installable yields an install archive, and only one
+# whose own device tree leaves the firmware partition writable.
+reject_payload 'built an install archive for an image that was not declared installable'
+[[ -z $(find scratch -mindepth 1 -print -quit) ]] || fail 'left packaging files after an undeclared image'
+use_board installed
+pack_candidate
+bash "$here/check-install-candidate.sh" image raw tree root >log
+grep -Fq 'verification-only archive matches rebuild' log
+grep -Fxq 'PASS: no install archive: the firmware partition of this image is read-only' log
+if grep -Fq 'install archive signature matches' log; then fail 'packaged a read-only image for installation'; fi
+if bash "$here/check-install-candidate.sh" --installable image raw tree root >log 2>&1; then
+    fail 'accepted a read-only image as installable'
+fi
+grep -Fq '(firmware) is read-only in an installable image' log
+[[ -z $(find scratch -mindepth 1 -print -quit) ]] || fail 'left packaging files after a read-only image'
+# A compiler that is missing is another reason, and passes for neither case.
+DENEB_DTC=$PWD/missing-dtc reject_payload 'refused this image for another reason'
+cp image read-only-image
+use_board install
+pack_candidate
 
 # A correctly framed raw image can fit with too little space for the
 # signed update metadata. Exercise a late failure after key generation.
@@ -136,6 +167,7 @@ if build --verify-only image unsigned >log 2>&1; then fail 'accepted unsigned in
 grep -q 'invalid signature' log
 [[ ! -e unsigned ]]
 bash "$here/prepare-image-update.sh" image private 1.2.3 2022.4.4 signed
+bash "$here/prepare-image-update.sh" read-only-image private 1.2.3 2022.4.4 signed-read-only
 for mode in --write --verify --install-only ''; do
     if build "$mode" signed/test.deneb refused >log 2>&1; then fail "accepted mode $mode"; fi
     grep -q 'usage:' log
@@ -502,6 +534,23 @@ reject_archive "$differs" --install copy.img signed/test.deneb public
 reject_archive "$invalid" --signature "$install" "$install.sig" public
 reject_archive "$invalid" --install --signature copy.img "$sig" public
 reject_archive 'usage:' --signature --install "$install" "$install.sig" public
+# An install package takes only the image that can keep its settings. The
+# verification package takes either. The checker's rebuild refuses as well.
+takes_only='an install package takes only the installable image'
+if build --install signed-read-only/test.deneb refused --sign-archive private >log 2>&1; then
+    fail 'packaged a read-only image for installation'
+fi
+grep -Fq '(firmware) is read-only in an installable image' log
+grep -Fq "$takes_only" log
+[[ ! -e refused ]]
+build --verify-only signed-read-only/test.deneb verify-read-only
+reject_archive "$takes_only" --install "$install" signed-read-only/test.deneb public
+# Without a device tree compiler nothing is audited and nothing is built.
+if DENEB_DTC=$PWD/missing-dtc build --install signed/test.deneb refused >log 2>&1; then
+    fail 'built an install package without auditing the device tree'
+fi
+grep -Fq "$takes_only" log
+[[ ! -e refused ]]
 mkdir install/extracted
 tar -xf "$install" -C install/extracted
 cmp image install/extracted/firmware.bin
