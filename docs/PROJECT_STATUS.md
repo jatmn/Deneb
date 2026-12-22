@@ -20,17 +20,16 @@ languages, USB folders, the job review for slicer jobs and the read-only
 Web pages, and found three defects. A
 [follow-up boot](evidence/RAM_PREVIEW_FOLLOWUP_2026-12-22.md) confirmed
 the three fixes and covered **Run checks**, Network, Diagnostics,
-Material and a boot with no network time. The start-up time that
-[issue 666](https://github.com/jatmn/Deneb/issues/666) asks for was not
-measured. It found two more defects:
+Material and a boot with no network time. It found two more defects:
 [an unclear message](https://github.com/jatmn/Deneb/issues/673) when the
 Web UI is refused because the clock is not set, and
 [a wide apostrophe](https://github.com/jatmn/Deneb/issues/674) in
-French. Both are fixed with **HOST** tests only
-([message](../ui/tests/test_ram_preview.c),
-[glyph width](../ui/tests/test_fonts.c)). No printer has shown either
-fix. Everything else from that period has **HOST** evidence only: computer
-tests, browsers, emulation and simulators.
+French. A [third boot](evidence/RAM_PREVIEW_THIRD_BOOT_2026-12-22.md)
+confirmed both fixes, measured the helper start-up time that
+[issue 666](https://github.com/jatmn/Deneb/issues/666) asked for and
+passed **Run checks** by hand in Dutch. Everything else from that period
+has **HOST** evidence only: computer tests, browsers, emulation and
+simulators.
 [Issue 366](https://github.com/jatmn/Deneb/issues/366) lists the printer
 checks that are still open. Rounds 2 and 3 need the installed image.
 

@@ -136,7 +136,9 @@ lifetime, the curve and the SAN.
   [issue 673](https://github.com/jatmn/Deneb/issues/673)). The installed
   image has not been checked. The RAM preview's touchscreen now names the
   clock as the cause (**HOST**,
-  [preview test](../../ui/tests/test_ram_preview.c)).
+  [preview test](../../ui/tests/test_ram_preview.c); **TARGET** on one
+  printer,
+  [record](RAM_PREVIEW_THIRD_BOOT_2026-12-22.md#target--the-web-ui-switch-when-the-clock-is-not-set-issue-673)).
 - **Expiry and loss.** Nothing renews it. It ends ten years after the
   first start, or earlier by as much as the clock lagged behind the real
   time. Removing `/etc/deneb/tls/server.pem` and restarting `deneb-web`
