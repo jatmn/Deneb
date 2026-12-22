@@ -19,14 +19,21 @@
  * Freshness: the helper reads the drive only after it receives a request.
  * READY reports a reading whose request a lookup sent no more than
  * USB_LOOKUP_FRESH_MS before this call and after the last
- * usb_media_lookup_end(). An answer to any other request is discarded and
- * asked again. So a helper that needs more than 10 ms for every reply
- * answers on a later tick, yet no reading is older than that limit or was
+ * usb_media_lookup_fresh() or usb_media_lookup_end(). An answer to any
+ * other request is discarded and asked again. So a helper that needs more
+ * than 10 ms for every reply answers on a later tick, yet no reading is
+ * older than that limit, was requested before the operator's tap or was
  * requested by a screen that has closed. After READY no request is open:
- * the next answer belongs to a request sent later. The reading can still
- * predate the call, so whatever opens the drive must check it again. */
+ * the next answer belongs to a request sent later. Without one of those
+ * two calls the reading can predate the lookup, and the drive can change
+ * after any reading, so whatever opens the drive must check it again. */
 typedef enum { USB_LOOKUP_READY, USB_LOOKUP_PENDING, USB_LOOKUP_FAILED } usb_lookup_t;
 usb_lookup_t usb_media_lookup(unsigned long long *drive);
+/* Call before the first lookup of a scan that the operator asked for. A
+ * refresh may have left a request open from before the tap; its answer is
+ * not used. The time already spent waiting still counts, so repeated taps
+ * cannot keep a hung helper. */
+void usb_media_lookup_fresh(void);
 /* A screen that polls calls this when it closes. The next screen never
  * receives the answer to a request of this one, nor its time spent waiting. */
 void usb_media_lookup_end(void);

@@ -11,6 +11,7 @@
 #if defined(BACKEND_COMM_STUB) && !defined(DENEB_USB_FIXTURE)
 int usb_identity_child(void) { return 1; }
 usb_lookup_t usb_media_lookup(unsigned long long *drive) { *drive = 0; return USB_LOOKUP_READY; }
+void usb_media_lookup_fresh(void) {}
 void usb_media_lookup_end(void) {}
 unsigned long long usb_media_id(int fd) { (void)fd; return 0; }
 bool usb_media_on_mount(int fd) { (void)fd; return false; }
@@ -129,7 +130,7 @@ static pid_t identity_pid, retired_identity;
 static bool late_reply;
 /* When the current wait for a late helper began, or -1, and the last lookup. */
 static long long late_since = -1, last_lookup;
-/* When the newest request was sent, or -1 once its screen has closed. */
+/* When the newest request was sent, or -1 once its answer is unwanted. */
 static long long asked_at = -1;
 
 static bool start_identity(void)
@@ -173,9 +174,14 @@ static bool ask_identity(long long now)
     return send(identity_fd, "?", 1, MSG_DONTWAIT | MSG_NOSIGNAL) == 1;
 }
 
-void usb_media_lookup_end(void)
+void usb_media_lookup_fresh(void)
 {
     asked_at = -1;
+}
+
+void usb_media_lookup_end(void)
+{
+    usb_media_lookup_fresh();
     late_since = -1;
 }
 
@@ -227,8 +233,8 @@ usb_lookup_t usb_media_lookup(unsigned long long *drive)
         late_reply = false;
         /* A helper that is late on every reply would never finish if each
          * late answer were discarded. Take one whose request is recent and
-         * was not sent for a screen that has closed. Discard any other and
-         * ask again on the same socket. */
+         * was sent neither before a tap nor for a screen that has closed.
+         * Discard any other and ask again on the same socket. */
         if (asked_at >= 0 && now >= asked_at && now - asked_at <= USB_LOOKUP_FRESH_MS)
             return found_identity(drive, sequence);
     }

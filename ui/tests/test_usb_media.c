@@ -474,6 +474,30 @@ static void check_identity_timeout(void)
     expect_identity(101);
     assert(identity_pid == pid);
 
+    /* A tap wants a reading of its own. With a slow helper a refresh has
+     * left a request open. The stick is replaced after its answer arrived,
+     * then the operator taps. That answer is recent, yet the scan must not
+     * get it. The scan still finishes, on the answer to a new request. */
+    set_reply_delay(30);
+    current = 100;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+    await_reply(POLLIN);
+    set_replacement(false);
+    usb_media_lookup_fresh();
+    expect_identity(100);
+    assert(identity_pid == pid);
+    set_reply_delay(0);
+    /* The same holds when the tap comes before that answer. */
+    pause_lookup();
+    set_replacement(true);
+    usb_media_lookup_fresh();
+    current = 100;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+    assert(!kill(pid, SIGCONT));
+    await_reply(POLLIN);
+    expect_identity(101);
+    assert(identity_pid == pid);
+
     /* A wait that no screen polled to its end was abandoned. When the
      * next request is late too, it starts a new wait on the same helper. */
     pause_lookup();
@@ -502,12 +526,15 @@ static void check_identity_timeout(void)
     assert(identity_pid > 0 && identity_pid != pid && !retired_identity);
 
     /* A second stall never resumes. The lookup stays late until the limit,
-     * then fails and kills the helper. Keep its PID pending to model a
-     * killed task in kernel I/O while the new helper detects a new disk. */
+     * then fails and kills the helper. A tap meanwhile does not restart
+     * the limit, so repeated taps cannot keep a hung helper. Keep its PID
+     * pending to model a killed task in kernel I/O while the new helper
+     * detects a new disk. */
     held_pid = pause_lookup();
     assert(!unlink("replacement"));
     clock_skew_ms += DENEB_USB_TIMEOUT_MS / 2;
     assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && identity_pid == held_pid);
+    usb_media_lookup_fresh();
     clock_skew_ms += DENEB_USB_TIMEOUT_MS / 2;
     current = 100;
     assert(usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);

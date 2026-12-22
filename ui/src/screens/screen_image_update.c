@@ -498,6 +498,9 @@ static void scan_usb(lv_event_t *event)
     requested = true;
     displayed = UNDISPLAYED;
 #ifdef DENEB_USB_MEDIA
+    /* This page polls while it shows a count. The stick may have changed
+     * since its last request, so scan only a drive read after this tap. */
+    usb_media_lookup_fresh();
     atomic_store(&result, CHECKING);
 #else
     start_reader();

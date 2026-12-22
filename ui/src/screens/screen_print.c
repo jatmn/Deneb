@@ -1058,12 +1058,12 @@ static void refresh_review(void)
         screen_mgr_pop();
 }
 
-static bool listing_identity(unsigned long long *drive, bool page_change)
+static usb_lookup_t listing_identity(unsigned long long *drive, bool page_change)
 {
     usb_lookup_t check = usb_media_lookup(drive);
     if (check == USB_LOOKUP_FAILED && !page_change && !retry_listing)
         load_usb_page(0, 0, true);
-    return check == USB_LOOKUP_READY;
+    return check;
 }
 
 static void request_review(void)
@@ -1146,11 +1146,12 @@ static void review_cb(lv_event_t *e)
     if (scanning)
         return;
     unsigned long long drive;
-    if (!listing_identity(&drive, false)) {
+    usb_lookup_t check = listing_identity(&drive, false);
+    if (check == USB_LOOKUP_FAILED) {
         lv_label_set_text(status_msg, locale_get("update.incomplete"));
         return;
     }
-    if (!listed_drive || drive != listed_drive) {
+    if (check == USB_LOOKUP_READY && (!listed_drive || drive != listed_drive)) {
         load_usb_page(drive, 0, false);
         return;
     }
@@ -1158,7 +1159,12 @@ static void review_cb(lv_event_t *e)
     if (!selected_path[0])
         lv_label_set_text(status_msg, locale_get("print.select_first"));
 #ifdef DENEB_RAM_PREVIEW
-    else
+    else if (check == USB_LOOKUP_PENDING) {
+        /* Keep the tap while the lookup is late. The refresh carries it
+         * out once it has confirmed the same drive. */
+        retry_review = true;
+        lv_label_set_text(status_msg, locale_get("update.scanning"));
+    } else
         request_review();
 #else
     else if (ready_to_start())
@@ -1339,8 +1345,16 @@ static void refresh_usb(void)
         return;
     usb_child_finished(&retired_reader);
     unsigned long long drive;
-    if (!listing_identity(&drive, false))
+    bool queued = retry_review;
+    usb_lookup_t check = listing_identity(&drive, false);
+    if (check != USB_LOOKUP_READY) {
+        /* A failed lookup drops a queued review with its rows. Say so. */
+        if (check == USB_LOOKUP_FAILED && queued) {
+            retry_review = false;
+            lv_label_set_text(status_msg, locale_get("update.incomplete"));
+        }
         return;
+    }
     if (scanning) {
         if (!atomic_load(&scan.done)) {
             if (!discard_scan && drive != listed_drive)
@@ -1396,17 +1410,18 @@ static void refresh_usb(void)
 static void load_file_page(unsigned offset, bool refresh)
 {
     unsigned long long drive;
-    if (!listing_identity(&drive, !refresh)) {
-        if (!scanning && (!refresh || !listed_drive)) {
-            load_usb_page(listed_drive, offset, true);
-            return;
-        }
-        lv_label_set_text(status_msg, locale_get("update.incomplete"));
-        return;
-    }
+    /* A refresh may have left a request open from before this tap. The
+     * stick may have changed since, so never load a page on its answer. */
+    usb_media_lookup_fresh();
+    usb_lookup_t check = listing_identity(&drive, !refresh);
     if (refresh)
         folder[0] = '\0';
-    load_usb_page(drive, drive == listed_drive ? offset : 0, false);
+    /* Keep the tap while the lookup is late or has to start again. The
+     * refresh loads the page once it has confirmed the drive. */
+    if (check != USB_LOOKUP_READY)
+        load_usb_page(listed_drive, offset, true);
+    else
+        load_usb_page(drive, drive == listed_drive ? offset : 0, false);
 }
 
 static void load_usb_page(unsigned long long drive, unsigned offset, bool deferred)
