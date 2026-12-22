@@ -422,6 +422,25 @@ the part of the firmware partition that no running system changes.
   the system finding the end marker at the start of the settings area
   and rebuilding the area. The marker is part of those 179 bytes.
 
+**When the printer cannot start from flash.** After the interruption of
+step 8, or after a failed step 2 or 4, there may be no running system to
+take the first reading from. The reading after the write is taken as
+usual. For the reading before it:
+
+- Start Deneb in RAM through the bootloader and read the same range
+  there. The RAM image keeps every flash partition read-only, and the
+  build [checks that](../../image/check-ramboot.sh). The start needs
+  its own approval, and the recovery stick stays out of the printer
+  until the reading is done.
+- If that reading cannot be taken, the console record of the failed
+  start takes its place: the bootloader or the kernel refusing to start
+  from flash. A printer that could not start, and after the write
+  starts and matches the file, shows the recovery.
+- If the printer still starts after the interruption, take the reading
+  on it. If its flash matches either complete image, the write was not
+  interrupted, and the trial does not count as recovery from a failed
+  install. It is repeated.
+
 A match shows the write. It does not show that the firmware works. Steps
 3 and 7 check that apart from the comparison:
 
