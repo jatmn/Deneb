@@ -784,7 +784,8 @@ Access and storage**, switch on the Web UI. The switch needs the time from
 the network: wait for the address first. Without it the printer clock reads
 1970 and no certificate is made
 ([record](../docs/evidence/RAM_PREVIEW_FOLLOWUP_2026-12-22.md#target--a-boot-with-no-network-time)).
-The screen then says that the clock is not set (**HOST**).
+The screen then says that the clock is not set
+([record](../docs/evidence/RAM_PREVIEW_THIRD_BOOT_2026-12-22.md#target--the-web-ui-switch-when-the-clock-is-not-set-issue-673)).
 From another computer, open
 `https://PRINTER_IP/` using that address. Check live readings against
 the touchscreen, then switch the Web UI off and confirm a fresh connection

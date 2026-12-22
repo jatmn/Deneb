@@ -10,9 +10,11 @@ RAM preview
 ([record](https://github.com/jatmn/Deneb/blob/eb63657f/docs/evidence/SLICER_PREVIEW_MATERIAL_RAM_2026-12-18.md#target--material-picker)).
 The two tools below have **TARGET** evidence from the same printer, also
 in the RAM preview: 190 captures in 48 console runs
-([record](evidence/RAM_PREVIEW_ROUND1_2026-12-22.md#how-the-screens-were-read))
-and 258 captures in 43 runs
-([record](evidence/RAM_PREVIEW_FOLLOWUP_2026-12-22.md#how-the-screens-were-read)).
+([record](evidence/RAM_PREVIEW_ROUND1_2026-12-22.md#how-the-screens-were-read)),
+258 captures in 43 runs
+([record](evidence/RAM_PREVIEW_FOLLOWUP_2026-12-22.md#how-the-screens-were-read))
+and 127 captures in 18 runs
+([record](evidence/RAM_PREVIEW_THIRD_BOOT_2026-12-22.md#how-the-screens-were-read)).
 Neither the method nor the tools have run against an installed image.
 
 ## What it does and does not check
