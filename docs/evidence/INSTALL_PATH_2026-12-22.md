@@ -440,8 +440,11 @@ usual. For the reading before it:
   179 bytes has no reading before the write. In step 8 that reading is
   therefore taken earlier, on the running UltiMaker system just before
   the install starts. The Deneb image is shorter than the block's
-  offset, so the interrupted write does not reach it. With that reading
-  and the checks after the write, step 8 passes. Without it, step 8
+  offset, so the interrupted write does not reach it. A Deneb kernel
+  that starts far enough to prepare its settings area can still erase
+  the block. The early reading therefore counts only when the console
+  shows that the failed start stopped before that. With such a reading
+  and the checks after the write, step 8 passes. Otherwise step 8
   still counts as recovery from a failed install, but the record says
   that those 179 bytes were not shown there. The complete restore then
   rests on steps 3 and 7.
