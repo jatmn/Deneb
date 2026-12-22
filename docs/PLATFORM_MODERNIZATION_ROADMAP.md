@@ -361,15 +361,17 @@ a complete replacement image with an independently tested recovery path.
    showed stock startup. Its unchanged firmware prefix and post-boot
    overlay sample cannot establish a complete rewrite. Record the
    evidence for restoring a known image and for stock operation separately.
-   The recovery proof of
-   [Phase 3 item 8](#phase-3---reproducible-current-openwrt-image) is
-   itself a write, and it is the one write that cannot wait for a proven
-   recovery path. It runs under the conditions above and needs a new
-   approval from the owner for each write: the bootloader writes the
-   Deneb image, then UltiMaker's file over it. A write to the printer's
-   flash by any other route waits until both have passed. That includes
-   the install from the stock screen and a deliberately interrupted
-   install.
+   The owner decided on 2026-12-22 that this recovery is the proven
+   recovery path for the printer's flash. The decision does not change
+   what the test measured, and the two records above are still owed. They
+   come from the next two writes, both by the bootloader and each with
+   its own approval: the Deneb image, then UltiMaker's file over it
+   ([Phase 3 item 8](#phase-3---reproducible-current-openwrt-image)). A
+   write to the printer's flash by any other route waits until both have
+   passed. That includes the install from the stock screen and a
+   deliberately interrupted install. The
+   [install path record](evidence/INSTALL_PATH_2026-12-22.md#remaining-work)
+   gives the order and says how each write is shown.
 
    **Before release**, also demonstrate recovery from a failed installation
    and return from the installed Deneb image to stock. Those tests require

@@ -364,15 +364,16 @@ passed.
    would publish: the same bytes the install package carries, under the
    name the bootloader expects. Boot Deneb from flash. Compare the
    written image and the four protected partitions with their expected
-   bytes. Check that old settings are gone, that setup runs, and that a
+   bytes; the comparison is defined below the list. Check that old
+   settings are gone, that setup runs, and that a
    setting survives a power cycle. The trial starts from a printer whose
    flash holds settings. Old Deneb is UltiMaker firmware with files in
    the same settings area, so a printer on UltiMaker firmware that has
    been set up is the same case for the bootloader.
 3. Return to UltiMaker firmware by bootloader USB recovery, with
    UltiMaker's firmware file. Compare the restored firmware with that
-   file. Show that UltiMaker firmware starts and operates the
-   controller. A print as part of that needs its own approval.
+   file, and check that UltiMaker firmware starts and that the
+   controller answers. Both checks are defined below the list.
 4. Install from the stock firmware-update screen, only after steps 2
    and 3 have passed. The conditions of step 2 hold again. Record the
    console from the request to the first Deneb boot.
@@ -387,15 +388,50 @@ passed.
    the printer. The trial ends on UltiMaker firmware unless the owner
    says otherwise when approving it.
 
-Before step 2, nothing stronger than the
+**What each write waits for.** The owner decided on 2026-12-22 that the
 [13 December recovery](STOCK_USB_RECOVERY_2026-12-13.md#target--what-changed)
-can be in hand. That day the bootloader was given UltiMaker's file while
-the flash already held all but its last 179 bytes, so the matches
-afterwards cannot tell the recovery from a reboot. A restore is shown complete only when
-the flash held something else before it. Step 2 puts something else
-there and step 3 restores over it. Step 2 therefore starts on the
-conditions of Phase 0 item 4 and the owner's approval, and every later
-write waits for steps 2 and 3.
+is the proven recovery path the roadmap asks for before a write. That
+day the same bootloader route took the printer from old Deneb to running
+UltiMaker firmware. It left no byte comparison: the flash already held
+the first 21,233,664 bytes of the file, and the serial output was too
+damaged to read the bootloader's result.
+
+- Step 2 starts on that decision, the conditions of Phase 0 item 4 and
+  its own approval.
+- Step 3 starts when step 2 has passed, with its own approval. If step 2
+  fails, the same restore is the recovery, and it needs the same
+  approval.
+- Steps 4 to 8 start only after steps 2 and 3 have both passed, each
+  with its own approval.
+
+**How a write is shown.** The bootloader starts the written system by
+itself, so nothing can read the flash between the write and the first
+boot. Each write is therefore shown by two readings of the same range,
+taken read-only on the running system: one before the write, which must
+differ from the file, and one after, which must match it. The range is
+the part of the firmware partition that no running system changes.
+
+- For the Deneb image it is the kernel and the root filesystem: the
+  image up to where its settings area begins.
+- For UltiMaker's file it is the first 21,233,664 bytes, 324 blocks of
+  64 KiB. The file's last 179 bytes lie in the first block of the
+  settings area, which UltiMaker firmware rewrites as it starts. On
+  13 December they differed from the file after startup. They are not
+  compared. In their place, that block is read before the write and
+  must hold no end marker, and the console of the first start must show
+  the system finding the end marker at the start of the settings area
+  and rebuilding the area. The marker is part of those 179 bytes.
+
+A match shows the write. It does not show that the firmware works. Steps
+3 and 7 check that apart from the comparison:
+
+- UltiMaker firmware starts: the system reports version 1.5.3, the stock
+  menu, print service and coordinator run, and the screen shows no
+  alert.
+- The controller answers: the stock firmware shows or logs temperatures
+  the controller reported, at room temperature, with no heating and no
+  motion. An open serial port is not enough. A print is a further trial
+  with its own approval.
 
 **Dropped (owner decision, 2026-12-22):** an install started from old
 Deneb's update screen. A printer on old Deneb installs by bootloader
