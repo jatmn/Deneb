@@ -34,6 +34,13 @@ int locale_init(const char *lang);
 const char *locale_get(const char *key);
 
 /**
+ * Get the built-in English text of a key, whatever locale is loaded.
+ * For logs and diagnostics, which stay English. Returns the key itself if
+ * it has no built-in text.
+ */
+const char *locale_english(const char *key);
+
+/**
  * Safely substitute one or two string values into a translated template.
  * Only literal %s placeholders are recognized. Other percent sequences are
  * copied as text, so locale data is never interpreted as a printf format.

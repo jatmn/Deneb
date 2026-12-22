@@ -196,7 +196,7 @@ static lv_obj_t *setup_create(void)
 
 #ifdef DENEB_RAM_PREVIEW
     char storage[192];
-    message = "RAM preview. Try the menus and language. Settings last until reboot. Printing, motion and heating are disabled.";
+    message = locale_get("preview.setup_intro");
 #else
     card_offer = (storage_offer_t){0};
 #endif
@@ -231,7 +231,7 @@ static lv_obj_t *setup_create(void)
     } else if (page == TRUST) {
         title_key = "setup.network";
 #ifdef DENEB_RAM_PREVIEW
-        message = "SSH and Web are off. Start the read-only Web dashboard only on a trusted network. Anyone on it can see live status.";
+        message = locale_get("preview.setup_trust");
 #else
         message = locale_get("setup.trust");
 #endif

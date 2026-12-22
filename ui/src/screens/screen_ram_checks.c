@@ -2,6 +2,7 @@
 /* Read-only checks for the status-only RAM image. */
 #include "screen_ram_checks.h"
 #include "ram_checks.h"
+#include "locale.h"
 #include "drivers/touch_driver.h"
 #include "ui_theme.h"
 
@@ -44,14 +45,14 @@ static unsigned available_memory(void)
 static const char *open_inputs(void)
 {
     view.available_kib = available_memory();
-    if (!view.available_kib) return "Memory data unavailable";
+    if (!view.available_kib) return "check.memory";
     int light = open("/sys/class/gpio/deneb-backlight/value", O_RDONLY | O_CLOEXEC);
-    if (light < 0) return "Backlight unavailable";
+    if (light < 0) return "check.backlight_missing";
     int on = read_pin(light);
     close(light);
-    if (on != 1) return "Check backlight";
+    if (on != 1) return "check.backlight";
     view.button_fd = open("/sys/class/gpio/deneb-reset/value", O_RDONLY | O_CLOEXEC);
-    if (view.button_fd < 0 || read_pin(view.button_fd) < 0) return "Reset input unavailable";
+    if (view.button_fd < 0 || read_pin(view.button_fd) < 0) return "check.reset_missing";
 
     return NULL;
 }
@@ -65,7 +66,7 @@ static const char *open_touch(void)
     if (fd < 0 || ioctl(fd, EVIOCGABS(ABS_X), &x) || ioctl(fd, EVIOCGABS(ABS_Y), &y) ||
         x.minimum != 0 || x.maximum != TOUCH_RAW_MAX_X ||
         y.minimum != 0 || y.maximum != TOUCH_RAW_MAX_Y)
-        return "Check touch input";
+        return "check.touch_input";
     view.check.x = x.value;
     view.check.y = y.value;
     return NULL;
@@ -76,13 +77,13 @@ static const char *read_touch(void)
     struct input_event events[64];
     ssize_t n = read(view.touch_fd, events, sizeof(events));
     if (n < 0 && (errno == EAGAIN || errno == EINTR)) return NULL;
-    if (n <= 0 || (size_t)n % sizeof(*events)) return "Touch read failed";
+    if (n <= 0 || (size_t)n % sizeof(*events)) return "check.touch_read";
     int point = view.check.point;
     for (size_t i = 0; i < (size_t)n / sizeof(*events); ++i) {
         const char *error = ram_check_touch(&view.check, &events[i]);
         if (error) return error;
         if (view.check.point != point && view.check.down)
-            return "Wait for the next target";
+            return "check.touch_wait";
     }
     return NULL;
 }
@@ -116,6 +117,25 @@ static void text(lv_obj_t *label, const char *value)
         lv_label_set_text(label, value);
 }
 
+static void show(lv_obj_t *label, const char *key)
+{
+    text(label, locale_get(key));
+}
+
+/* Put one or two numbers into the %s placeholders of a translated line. */
+static void numbers(lv_obj_t *label, const char *key, int count, unsigned first, unsigned second)
+{
+    char a[12], b[12], value[192];
+    snprintf(a, sizeof(a), "%u", first);
+    snprintf(b, sizeof(b), "%u", second);
+    if (count == 2)
+        locale_format_ss(value, sizeof(value), key, a, b);
+    else
+        locale_format_s(value, sizeof(value), key, a);
+    text(label, value);
+}
+
+/* error is a locale key. The log keeps the built-in English text. */
 static void finish(const char *error)
 {
     ram_checks_t *c = &view.check;
@@ -123,22 +143,20 @@ static void finish(const char *error)
     lv_obj_set_hidden(view.target, true);
     lv_obj_set_hidden(view.hold, true);
     bool pass = !error && !c->misses;
-    text(view.stage, error ? "CHECKS STOPPED" : pass ? "CHECKS PASSED" : "TOUCH MISSED");
+    show(view.stage, error ? "check.stopped" : pass ? "check.passed" : "check.missed");
     lv_obj_set_style_text_color(view.stage, lv_color_hex(pass ? UI_COLOR_OK : UI_COLOR_WARN), 0);
     if (error) {
-        text(view.prompt, error);
+        show(view.prompt, error);
         text(view.reading, "");
-        text(view.detail, "Return to status before retrying");
+        show(view.detail, "check.retry");
     } else {
-        lv_label_set_text_fmt(view.prompt, "Touch   %d / %d   within 15 px",
-                              RAM_POINTS - c->misses, RAM_POINTS);
-        lv_label_set_text_fmt(view.reading, "Reset   %u ms   /   %u ms",
-                              (unsigned)c->short_ms, (unsigned)c->long_ms);
-        lv_label_set_text_fmt(view.detail, "Link OK    |    %u MiB available", view.available_kib / 1024);
+        numbers(view.prompt, "check.touch_score_fmt", 2, RAM_POINTS - c->misses, RAM_POINTS);
+        numbers(view.reading, "check.reset_times_fmt", 2, c->short_ms, c->long_ms);
+        numbers(view.detail, "check.summary_fmt", 1, view.available_kib / 1024, 0);
     }
     fprintf(stderr, "ram-check result=%s released=%d misses=%d max_dx=%d max_dy=%d "
             "short_ms=%u long_ms=%u ack=%d updates=%d max_gap_ms=%u\n",
-            error ? error : pass ? "pass" : "touch-miss", c->point, c->misses,
+            error ? locale_english(error) : pass ? "pass" : "touch-miss", c->point, c->misses,
             c->max_dx, c->max_dy, (unsigned)c->short_ms, (unsigned)c->long_ms,
             c->ack, c->updates, (unsigned)c->max_gap_ms);
 }
@@ -152,7 +170,7 @@ static void refresh(lv_timer_t *timer)
     if (c->step == RAM_VERIFY) {
         int high = read_pin(view.button_fd);
         if (high != 0) {
-            finish(high < 0 ? "Reset read failed" : "Reset pressed again");
+            finish(high < 0 ? "check.reset_read" : "check.reset_again");
             return;
         }
     }
@@ -171,9 +189,9 @@ static void refresh(lv_timer_t *timer)
         }
         if (c->step == RAM_TOUCH) {
             if (previous != c->point || lv_obj_is_hidden(view.target)) {
-                lv_label_set_text_fmt(view.stage, "TOUCH     %d / %d", c->point + 1, RAM_POINTS);
-                text(view.prompt, "Tap the gold dot");
-                text(view.detail, "Lift fully before the next tap");
+                numbers(view.stage, "check.touch_stage_fmt", 2, c->point + 1, RAM_POINTS);
+                show(view.prompt, "check.tap_dot");
+                show(view.detail, "check.lift");
                 lv_obj_set_pos(view.target, ram_targets[c->point][0] - 18,
                                ram_targets[c->point][1] - 18);
                 lv_obj_set_hidden(view.target, false);
@@ -187,16 +205,16 @@ static void refresh(lv_timer_t *timer)
     if (c->step == RAM_VERIFY) return;
     int high = read_pin(view.button_fd);
     if (high < 0) {
-        finish("Reset read failed");
+        finish("check.reset_read");
         return;
     }
     ram_check_reset(c, high, now);
     if (c->step == RAM_VERIFY) {
         lv_obj_set_hidden(view.hold, true);
-        text(view.stage, "CONTROLLER");
-        text(view.prompt, "Checking live reports");
+        show(view.stage, "check.controller");
+        show(view.prompt, "check.reports");
         text(view.reading, "");
-        text(view.detail, "Leave reset released");
+        show(view.detail, "check.leave_reset");
         return;
     }
     bool brief = c->step == RAM_SHORT;
@@ -204,22 +222,21 @@ static void refresh(lv_timer_t *timer)
     lv_obj_set_hidden(view.hold, brief);
     if (!brief)
         lv_bar_set_value(view.hold, c->high ? (int)(held / 100) : 0, LV_ANIM_OFF);
-    text(view.stage, brief ? "RESET     1 / 2" : "RESET     2 / 2");
+    numbers(view.stage, "check.reset_stage_fmt", 2, brief ? 1 : 2, 2);
     if ((!c->armed && high) || (c->high && (brief || held >= RAM_HOLD_MS))) {
-        text(view.prompt, "Release reset");
+        show(view.prompt, "check.release");
     } else {
-        text(view.prompt, brief ? "Tap reset briefly" : "Hold reset until prompted");
+        show(view.prompt, brief ? "check.tap_reset" : "check.hold_reset");
     }
-    char reading[40] = "";
     if (c->interrupted)
-        snprintf(reading, sizeof(reading), "Sampling gap - try again");
+        show(view.reading, "check.gap");
     else if (c->high)
-        snprintf(reading, sizeof(reading), "Held   %u.%u s", (unsigned)(held / 1000),
-                 (unsigned)(held / 100 % 10));
+        numbers(view.reading, "check.held_fmt", 2, held / 1000, held / 100 % 10);
     else if (!brief)
-        snprintf(reading, sizeof(reading), "Tap   %u ms", (unsigned)c->short_ms);
-    text(view.reading, reading);
-    text(view.detail, brief ? "Use the physical button" : "Hold for at least 6.5 seconds");
+        numbers(view.reading, "check.tap_fmt", 1, c->short_ms, 0);
+    else
+        text(view.reading, "");
+    show(view.detail, brief ? "check.button" : "check.hold_time");
 }
 
 static lv_obj_t *line(int y, const lv_font_t *font, uint32_t color, const char *value)
@@ -244,11 +261,11 @@ void ram_checks_open(lv_event_t *event)
     lv_obj_set_style_bg_color(view.panel, lv_color_hex(UI_COLOR_BG), 0);
     lv_obj_set_style_bg_opa(view.panel, LV_OPA_COVER, 0);
     lv_obj_set_clickable(view.panel, true);
-    view.stage = line(21, &deneb_font_12, UI_COLOR_CYAN, "CONTROLLER");
-    view.prompt = line(61, &deneb_font_16, UI_COLOR_TEXT, "Checking live reports");
+    view.stage = line(21, &deneb_font_12, UI_COLOR_CYAN, locale_get("check.controller"));
+    view.prompt = line(61, &deneb_font_16, UI_COLOR_TEXT, locale_get("check.reports"));
     view.reading = line(110, &deneb_font_16, UI_COLOR_GOLD, "");
-    view.detail = line(157, &deneb_font_14, UI_COLOR_TEXT_DIM, "Keep the printer idle");
-    lv_obj_t *back = ui_create_btn(view.panel, 146, 34, "Back to status", &deneb_font_14,
+    view.detail = line(157, &deneb_font_14, UI_COLOR_TEXT_DIM, locale_get("check.idle"));
+    lv_obj_t *back = ui_create_btn(view.panel, 146, 34, locale_get("check.back"), &deneb_font_14,
                                    UI_BTN_DEFAULT, leave, NULL, NULL);
     lv_obj_align(back, LV_ALIGN_BOTTOM_MID, 0, -12);
     view.hold = lv_bar_create(view.panel);
@@ -273,7 +290,7 @@ void ram_checks_open(lv_event_t *event)
     if (!error) {
         fprintf(stderr, "ram-check start available_kib=%u ack=%d\n", view.available_kib, view.check.ack);
         view.timer = lv_timer_create(refresh, RAM_POLL_MS, NULL);
-        if (!view.timer) error = "Timer unavailable";
+        if (!view.timer) error = "check.timer";
     }
     if (error) finish(error);
 }

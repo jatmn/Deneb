@@ -10,9 +10,12 @@
 
 #if defined(BACKEND_COMM_STUB) && !defined(DENEB_USB_FIXTURE)
 int usb_identity_child(void) { return 1; }
-bool usb_media_lookup(unsigned long long *drive) { *drive = 0; return true; }
+usb_lookup_t usb_media_lookup(unsigned long long *drive) { *drive = 0; return USB_LOOKUP_READY; }
+void usb_media_lookup_fresh(void) {}
+void usb_media_lookup_end(void) {}
 unsigned long long usb_media_id(int fd) { (void)fd; return 0; }
 bool usb_media_on_mount(int fd) { (void)fd; return false; }
+int usb_media_hidden(int fd) { (void)fd; return 0; }
 unsigned long long usb_media_root(const char *drive, char *path, size_t size)
 {
     (void)drive; (void)path; (void)size;
@@ -54,6 +57,7 @@ void usb_media_unpublish(void) {}
 #include <sys/mount.h>
 #include <linux/fs.h>
 #include <linux/mount.h>
+#include <linux/msdos_fs.h>
 #include <linux/stat.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -124,6 +128,10 @@ int usb_identity_child(void)
 static int identity_fd = -1;
 static pid_t identity_pid, retired_identity;
 static bool late_reply;
+/* When the current wait for a late helper began, or -1, and the last lookup. */
+static long long late_since = -1, last_lookup;
+/* When the newest request was sent, or -1 once its answer is unwanted. */
+static long long asked_at = -1;
 
 static bool start_identity(void)
 {
@@ -150,58 +158,109 @@ static bool start_identity(void)
     return true;
 }
 
-static void stop_identity(void)
+static usb_lookup_t stop_identity(void)
 {
     close(identity_fd);
     identity_fd = -1;
     late_reply = false;
+    late_since = -1;
     usb_child_finished(&identity_pid);
+    return USB_LOOKUP_FAILED;
 }
 
-static bool receive_identity(unsigned long long *sequence)
+static bool ask_identity(long long now)
 {
-    return recv(identity_fd, sequence, sizeof(*sequence), MSG_DONTWAIT | MSG_TRUNC) == sizeof(*sequence);
+    asked_at = now;
+    return send(identity_fd, "?", 1, MSG_DONTWAIT | MSG_NOSIGNAL) == 1;
 }
 
-bool usb_media_lookup(unsigned long long *drive)
+void usb_media_lookup_fresh(void)
+{
+    asked_at = -1;
+}
+
+void usb_media_lookup_end(void)
+{
+    usb_media_lookup_fresh();
+    late_since = -1;
+}
+
+/* One reply (1), none yet (0) or a helper that has gone (-1). */
+static int receive_identity(unsigned long long *sequence)
+{
+    ssize_t size = recv(identity_fd, sequence, sizeof(*sequence), MSG_DONTWAIT | MSG_TRUNC);
+    if (size == sizeof(*sequence))
+        return 1;
+    return size < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? 0 : -1;
+}
+
+/* A helper that is only slow keeps its socket, so a cold start can finish.
+ * The limit covers one whole wait, however many requests it takes. */
+static usb_lookup_t wait_identity(long long now)
+{
+    if (late_since < 0)
+        late_since = now;
+    if (now < 0 || now < late_since || now - late_since >= DENEB_USB_TIMEOUT_MS)
+        return stop_identity();
+    late_reply = true;
+    return USB_LOOKUP_PENDING;
+}
+
+static usb_lookup_t found_identity(unsigned long long *drive, unsigned long long sequence)
+{
+    late_since = -1;
+    *drive = sequence;
+    return USB_LOOKUP_READY;
+}
+
+usb_lookup_t usb_media_lookup(unsigned long long *drive)
 {
     *drive = 0;
     usb_child_finished(&retired_identity);
+    long long now = usb_milliseconds();
+    /* A wait that no screen has polled for the whole limit was abandoned.
+     * Do not charge it to this caller. */
+    if (now < last_lookup || now - last_lookup >= DENEB_USB_TIMEOUT_MS)
+        late_since = -1;
+    last_lookup = now;
     unsigned long long sequence;
-    /* Never reuse a previous tick's answer. If it hasn't arrived by the
-     * next request, abandon the socket and supervise a replacement. */
     if (late_reply) {
+        int reply = receive_identity(&sequence);
+        if (reply < 0)
+            return stop_identity();
+        if (!reply)
+            return wait_identity(now);
         late_reply = false;
-        if (!receive_identity(&sequence))
-            stop_identity();
+        /* A helper that is late on every reply would never finish if each
+         * late answer were discarded. Take one whose request is recent and
+         * was sent neither before a tap nor for a screen that has closed.
+         * Discard any other and ask again on the same socket. */
+        if (asked_at >= 0 && now >= asked_at && now - asked_at <= USB_LOOKUP_FRESH_MS)
+            return found_identity(drive, sequence);
     }
-    if (identity_fd < 0) {
+    if (identity_fd < 0 || !ask_identity(now)) {
+        /* No helper yet, or an idle one has gone: start another now. */
+        if (identity_fd >= 0)
+            stop_identity();
         /* A killed task may remain in kernel I/O. Reserve one spare slot
          * so a single such task cannot block detection of another stick. */
         if (!usb_child_finished(&identity_pid)) {
             if (retired_identity)
-                return false;
+                return USB_LOOKUP_FAILED;
             retired_identity = identity_pid;
             identity_pid = 0;
         }
         if (!start_identity())
-            return false;
-    }
-    if (send(identity_fd, "?", 1, MSG_DONTWAIT | MSG_NOSIGNAL) != 1) {
-        stop_identity();
-        return false;
+            return USB_LOOKUP_FAILED;
+        if (!ask_identity(now))
+            return stop_identity();
     }
     struct pollfd reply = {.fd = identity_fd, .events = POLLIN};
-    if (poll(&reply, 1, 10) != 1) {
-        late_reply = true;
-        return false;
-    }
-    if (!receive_identity(&sequence)) {
-        stop_identity();
-        return false;
-    }
-    *drive = sequence;
-    return true;
+    if (poll(&reply, 1, 10) != 1)
+        return wait_identity(now);
+    if (receive_identity(&sequence) <= 0)
+        return stop_identity();
+    return found_identity(drive, sequence);
 }
 
 static unsigned long long mount_number(int fd)
@@ -225,6 +284,14 @@ bool usb_media_on_mount(int fd)
 unsigned long long usb_media_id(int fd)
 {
     return usb_media_on_mount(fd) && disk_sequence() == scan_disk ? scan_disk : 0;
+}
+
+int usb_media_hidden(int fd)
+{
+    __u32 attrs;
+    if (ioctl(fd, FAT_IOCTL_GET_ATTRIBUTES, &attrs))
+        return -1;
+    return attrs & ATTR_HIDDEN ? 1 : 0;
 }
 
 static bool partition_free(void)

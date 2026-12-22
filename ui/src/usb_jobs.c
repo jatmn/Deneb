@@ -8,9 +8,7 @@
 #include "pending_job_file.h"
 #include <dirent.h>
 #include <errno.h>
-#include <linux/msdos_fs.h>
 #include <signal.h>
-#include <sys/ioctl.h>
 
 enum { PAGE = 8, LAST_OFFSET = 99992, REPLY_SIZE = 4096 };
 /* The Web API took this queue reservation before it confirmed that the
@@ -60,14 +58,10 @@ static int open_visible(int parent, const char *name, int flags)
     int fd = deneb_print_job_open_at(parent, name, flags);
     if (fd < 0)
         return -1;
-    __u32 attrs;
-    if (!usb_media_on_mount(fd) || ioctl(fd, FAT_IOCTL_GET_ATTRIBUTES, &attrs)) {
+    int hidden = usb_media_on_mount(fd) ? usb_media_hidden(fd) : -1;
+    if (hidden) {
         close(fd);
-        return -1;
-    }
-    if (attrs & ATTR_HIDDEN) {
-        close(fd);
-        return ENTRY_HIDDEN;
+        return hidden < 0 ? -1 : ENTRY_HIDDEN;
     }
     return fd;
 }

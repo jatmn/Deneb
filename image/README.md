@@ -859,9 +859,12 @@ warning. Signature checks also read the whole file. Neither time is
 measured on the printer: the estimate is about 2–3 seconds per UltiMaker
 file and a few seconds per Deneb image. The update scan has 30 seconds,
 in the RAM preview and on the installed image, and other USB scans keep
-4 seconds. A slower stick reports **USB scan incomplete**. A default
-build trusts only the test-only key, so it refuses every Deneb file as an
-invalid signature. The RAM preview installs nothing; see
+4 seconds. A slower stick reports **USB scan incomplete**. Before and
+after a scan the touchscreen asks a helper which drive is present. While
+the helper is late, the page keeps saying that it is scanning. A helper
+that stays late for 4 seconds, or exits, ends the scan as incomplete. A
+default build trusts only the test-only key, so it refuses every Deneb
+file as an invalid signature. The RAM preview installs nothing; see
 [Install from USB on the touchscreen](#install-from-usb-on-the-touchscreen)
 for the installed image. See the
 [classification record](../docs/evidence/INSTALL_FILE_CLASSIFICATION_2026-12-14.md)

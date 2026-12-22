@@ -249,6 +249,47 @@ static void check_job_details(lv_display_t *display)
     assert_label(time_left_label, "1:01:06");
 }
 
+#ifdef DENEB_STATUS_ONLY
+/* The notice and its button share one row. Both follow the language. */
+static void check_notice(lv_display_t *display)
+{
+    static const struct { const char *code, *notice, *run, *offline, *last; } languages[] = {
+        {"en", "Deneb RAM test - status only", "Run checks", "Offline", "Last reported temperatures"},
+        {"de", "Deneb RAM-Test - nur Status", "Prüfen", "Offline", "Letzte Temperaturwerte"},
+        {"en-1337", "Deneb RAM t3st - st4tus 0nly", "Run ch3cks", "0ffl1n3", "L4st r3p0rt3d t3mp5"},
+        {"en-pirate", "Deneb RAM test - lookout only", "Inspect ship", "Lost at sea", "Last temperatures"},
+        {"fr", "Test RAM Deneb - état seul", "Tester", "Hors ligne", "Dernières températures"},
+        {"nl", "Deneb RAM-test - alleen status", "Controleren", "Offline", "Laatst gemelde temperaturen"},
+        {"zh-Hans", "Deneb RAM 测试 - 仅显示状态", "开始检查", "离线", "上次温度"},
+    };
+    printer_state_t saved = observed;
+    for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); ++i) {
+        assert(!locale_set(languages[i].code));
+        screen_mgr_rebuild_stack();
+        tick(display);
+        lv_obj_t *checks = lv_obj_get_child(status_screen, -1);
+        lv_obj_t *notice = lv_obj_get_child(checks, 0), *run = lv_obj_get_child(checks, 1);
+        assert_label(notice, languages[i].notice);
+        assert_label(lv_obj_get_child(run, 0), languages[i].run);
+        lv_obj_update_layout(status_screen);
+        assert(lv_obj_get_width(notice) <= lv_obj_get_x(run));
+        assert(lv_obj_get_width(lv_obj_get_child(run, 0)) <= lv_obj_get_content_width(run));
+
+        observed = (printer_state_t){.connected = true, .has_error = true};
+        strcpy(observed.error_key, "controller_unavailable");
+        tick(display);
+        assert_label(state_label, languages[i].offline);
+        strcpy(observed.error_key, "thermal_fault");
+        tick(display);
+        assert_label(file_label, languages[i].last);
+        observed = saved;
+    }
+    locale_deinit();
+    screen_mgr_rebuild_stack();
+    tick(display);
+}
+#endif
+
 static void assert_steady(lv_display_t *display)
 {
     /* Finish any style transition from entering this state before sampling. */
@@ -352,8 +393,8 @@ int main(void)
 #ifdef DENEB_STATUS_ONLY
     assert(!pause_resume_btn && !stop_btn);
     lv_obj_t *checks = lv_obj_get_child(status_screen, -1);
-    assert_label(lv_obj_get_child(checks, 0), "Deneb RAM test - status only");
-    assert_label(lv_obj_get_child(lv_obj_get_child(checks, 1), 0), "Run checks");
+    assert_label(lv_obj_get_child(checks, 0), "preview.status_only");
+    assert_label(lv_obj_get_child(lv_obj_get_child(checks, 1), 0), "preview.run_checks");
     lv_obj_update_layout(status_screen);
     assert(lv_obj_get_width(lv_obj_get_child(checks, 0)) <= lv_obj_get_x(lv_obj_get_child(checks, 1)));
     assert(lv_obj_get_y(checks) + lv_obj_get_height(checks) <= lv_obj_get_content_height(status_screen));
@@ -403,14 +444,14 @@ int main(void)
     observed.has_error = true;
     strcpy(observed.error_key, "controller_unavailable");
     tick(display);
-    assert_label(state_label, "Offline");
+    assert_label(state_label, "status.offline");
     assert_label(nozzle_temp_label, "-- / --");
     assert_label(bed_temp_label, "-- / --");
     strcpy(observed.error_key, "thermal_fault");
     observed.bed_temp_cur = 19.2f;
     tick(display);
     assert_label(state_label, "status.error");
-    assert_label(file_label, "Last reported temperatures");
+    assert_label(file_label, "preview.last_temps");
     assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
     assert_label(bed_temp_label, "19 / 0 \u00b0C");
     assert_steady(display);
@@ -443,6 +484,9 @@ int main(void)
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
 #endif
     check_job_details(display);
+#ifdef DENEB_STATUS_ONLY
+    check_notice(display);
+#endif
     observed.time_total = 7200;
     strcpy(observed.job_material, "Extra long imported material profile");
     tick(display);

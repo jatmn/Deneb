@@ -10,14 +10,11 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <linux/msdos_fs.h>
 #include <signal.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
-#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
@@ -65,23 +62,15 @@ static ino_t inode(const char *path)
     return st.st_ino;
 }
 
-int __wrap_ioctl(int fd, unsigned long op, ...)
+int usb_media_hidden(int fd)
 {
     struct stat st;
-    assert(op == FAT_IOCTL_GET_ATTRIBUTES && !fstat(fd, &st));
-    assert((fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
+    assert(!fstat(fd, &st) && (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
     if (st.st_ino == unreadable) {
         errno = EIO;
         return -1;
     }
-    va_list args;
-    va_start(args, op);
-    __u32 *attrs = va_arg(args, __u32 *);
-    va_end(args);
-    *attrs = S_ISDIR(st.st_mode) ? ATTR_DIR : ATTR_ARCH;
-    if (st.st_ino == hidden_file || st.st_ino == hidden_folder)
-        *attrs |= ATTR_HIDDEN;
-    return 0;
+    return st.st_ino == hidden_file || st.st_ino == hidden_folder;
 }
 
 int __wrap_fstatvfs(int fd, struct statvfs *fs)

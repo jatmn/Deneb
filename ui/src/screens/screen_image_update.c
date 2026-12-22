@@ -264,7 +264,6 @@ int usb_update_child(const char *drive)
 static unsigned long long update_drive;
 static pid_t update_pending;
 static atomic_bool update_cancel;
-static bool update_late;
 
 /* Every named file must be a kind the count reports, with a plain name. */
 static bool choices_valid(const struct choice_packet *packet, int count)
@@ -309,6 +308,7 @@ static void cancel_update(void)
     if (atomic_load(&result) == CHECKING)
         atomic_store(&result, -1);
     atomic_store(&update_cancel, true);
+    usb_media_lookup_end();
 }
 #else
 static int count_candidates(void)
@@ -417,16 +417,13 @@ static void *read_usb(void *unused)
 static void start_reader(void)
 {
 #ifdef DENEB_USB_MEDIA
-    /* A cold identity helper may need more than the first 10 ms poll.
-     * Retry once on the next UI tick, before opening any volume. */
-    bool ready = usb_media_lookup(&update_drive);
-    if (!ready && !update_late) {
-        update_late = true;
+    /* A cold identity helper may need many UI ticks. Keep checking, before
+     * opening any volume, until it answers or the lookup gives up. */
+    usb_lookup_t lookup = usb_media_lookup(&update_drive);
+    if (lookup == USB_LOOKUP_PENDING)
         return;
-    }
-    update_late = false;
-    if (!ready || !update_drive) {
-        atomic_store(&result, ready ? NO_DRIVE : -1);
+    if (lookup == USB_LOOKUP_FAILED || !update_drive) {
+        atomic_store(&result, lookup == USB_LOOKUP_READY ? NO_DRIVE : -1);
         return;
     }
     atomic_store(&update_cancel, false);
@@ -451,16 +448,13 @@ static void refresh_scan(void)
         usb_child_finished(&update_pending);
     if (requested && count >= 0) {
         unsigned long long drive;
-        bool ready = usb_media_lookup(&drive);
-        /* Allow one delayed identity reply, but never publish a new
+        usb_lookup_t lookup = usb_media_lookup(&drive);
+        /* Wait for a late identity reply, but never publish a new
          * count before the disk is confirmed again. */
-        if (!ready && !update_late) {
-            update_late = true;
+        if (lookup == USB_LOOKUP_PENDING)
             return;
-        }
-        update_late = false;
-        if (!ready || drive != update_drive) {
-            count = ready && !drive ? NO_DRIVE : -1;
+        if (lookup == USB_LOOKUP_FAILED || drive != update_drive) {
+            count = lookup == USB_LOOKUP_READY && !drive ? NO_DRIVE : -1;
             atomic_store(&result, count);
         }
     }
@@ -504,7 +498,9 @@ static void scan_usb(lv_event_t *event)
     requested = true;
     displayed = UNDISPLAYED;
 #ifdef DENEB_USB_MEDIA
-    update_late = false;
+    /* This page polls while it shows a count. The stick may have changed
+     * since its last request, so scan only a drive read after this tap. */
+    usb_media_lookup_fresh();
     atomic_store(&result, CHECKING);
 #else
     start_reader();

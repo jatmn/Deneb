@@ -18,13 +18,24 @@
 #include <errno.h>
 #include <linux/fs.h>
 #include <linux/mount.h>
+#include <linux/msdos_fs.h>
 #include <linux/stat.h>
 #include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/ioctl.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <time.h>
 #include <unistd.h>
+
+/* Move the clock forward to end a wait without sleeping through it. */
+static long long clock_skew_ms;
+static int mock_clock(clockid_t id, struct timespec *now)
+{
+    int rc = clock_gettime(id, now);
+    now->tv_sec += clock_skew_ms / 1000;
+    return rc;
+}
 
 static pid_t held_pid, second_pid;
 static pid_t mock_waitpid(pid_t pid, int *status, int options)
@@ -34,7 +45,9 @@ static pid_t mock_waitpid(pid_t pid, int *status, int options)
     return waitpid(pid, status, options);
 }
 #define waitpid mock_waitpid
+#define clock_gettime mock_clock
 #include "../src/usb_child.h"
+#undef clock_gettime
 #undef waitpid
 
 #ifndef STATX_MNT_ID_UNIQUE
@@ -87,6 +100,13 @@ static FILE *mock_info(const char *path, const char *mode)
                 data = "101\n";
             if (!access("stall", F_OK))
                 assert(!raise(SIGSTOP));
+            /* Take this many milliseconds over every reading. */
+            FILE *slow = fopen("reply-delay", "r");
+            unsigned delay;
+            if (slow) {
+                assert(fscanf(slow, "%u", &delay) == 1 && !fclose(slow));
+                usleep(delay * 1000);
+            }
         }
     }
     return data ? fmemopen((void *)data, strlen(data), "r") : NULL;
@@ -141,14 +161,25 @@ static int mock_fstat(int fd, struct stat *st)
     return rc;
 }
 static unsigned long long unique_id = 101;
-static int mock_ioctl(int fd, unsigned long request, unsigned long long *out)
+/* The FAT attributes of the entry being read, or a read that fails. */
+static unsigned fat_attributes;
+static bool fail_attributes;
+static int mock_ioctl(int fd, unsigned long request, void *out)
 {
+    if (request == FAT_IOCTL_GET_ATTRIBUTES) {
+        if (fail_attributes || !on_usb(fd)) {
+            errno = fail_attributes ? EIO : ENOTTY;
+            return -1;
+        }
+        *(__u32 *)out = fat_attributes;
+        return 0;
+    }
     assert(request == BLKGETDISKSEQ);
     if (fd != partition_fd || !same_object(fd, partition_file)) {
         errno = ENOTTY;
         return -1;
     }
-    *out = sequence;
+    *(unsigned long long *)out = sequence;
     return 0;
 }
 static long mock_syscall(long call, ...)
@@ -278,12 +309,14 @@ static int mock_openat(int dir, const char *name, int flags)
 #undef fopen
 #undef lstat
 
+/* A helper that is still starting or reading is late, never failed. */
 static void expect_identity(unsigned long long expected)
 {
     unsigned long long current;
     long long until = usb_milliseconds() + 5000;
-    while (!usb_media_lookup(&current)) {
-        assert(!current && usb_milliseconds() < until);
+    usb_lookup_t lookup;
+    while ((lookup = usb_media_lookup(&current)) != USB_LOOKUP_READY) {
+        assert(lookup == USB_LOOKUP_PENDING && !current && usb_milliseconds() < until);
         usleep(10000);
     }
     assert(current == expected);
@@ -293,7 +326,7 @@ static pid_t pause_lookup(void)
 {
     assert(!close(open("stall", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     unsigned long long current = 100;
-    assert(!usb_media_lookup(&current) && !current && late_reply && identity_pid > 0);
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current && late_reply && identity_pid > 0);
     long long until = usb_milliseconds() + 5000;
     int status;
     pid_t pid;
@@ -306,37 +339,219 @@ static pid_t pause_lookup(void)
     return pid;
 }
 
+/* The answer to a late request has arrived, or its helper has gone. */
+static void await_reply(short events)
+{
+    struct pollfd reply = {.fd = identity_fd, .events = POLLIN};
+    assert(poll(&reply, 1, 5000) == 1 && (reply.revents & events));
+}
+
+static void set_replacement(bool replaced)
+{
+    if (replaced)
+        assert(!close(open("replacement", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    else
+        assert(!unlink("replacement"));
+}
+
+/* Make the helper take this long over every reply, or stop that. */
+static void set_reply_delay(unsigned delay_ms)
+{
+    if (!delay_ms) {
+        assert(!unlink("reply-delay"));
+        return;
+    }
+    FILE *slow = fopen("reply-delay", "wx");
+    assert(slow && fprintf(slow, "%u\n", delay_ms) > 0 && !fclose(slow));
+}
+
+/* A helper that takes this long over every reply still answers a screen
+ * that polls at this period: each request is left to finish, and its
+ * answer is taken on a later tick. No lookup fails, the helper is never
+ * replaced, and each scan ends long before the limit. Every answer is to a
+ * request made after the drive last changed. */
+static void check_slow_replies(unsigned delay_ms, unsigned period_ms)
+{
+    set_reply_delay(delay_ms);
+    pid_t pid = identity_pid;
+    for (int round = 0; round < 2; ++round) {
+        set_replacement(round % 2 == 0);
+        long long start = usb_milliseconds();
+        unsigned long long current = 0;
+        usb_lookup_t lookup = usb_media_lookup(&current);
+        /* The first lookup of a scan cannot have an answer yet. */
+        assert(lookup == USB_LOOKUP_PENDING);
+        while (lookup != USB_LOOKUP_READY) {
+            assert(lookup == USB_LOOKUP_PENDING && !current && identity_pid == pid);
+            usleep(period_ms * 1000);
+            lookup = usb_media_lookup(&current);
+        }
+        assert(current == (round % 2 ? 100 : 101) && late_since < 0 && !late_reply);
+        assert(usb_milliseconds() - start < DENEB_USB_TIMEOUT_MS / 2);
+    }
+    assert(identity_pid == pid && !retired_identity);
+    set_reply_delay(0);
+}
+
 static void check_identity_timeout(void)
 {
     alarm(30);
     char dir[] = "./identity-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
-    expect_identity(100);
 
-    /* Release a stale answer after replacement. The next lookup must
-     * discard that packet and ask for a fresh sequence on the same socket. */
-    pid_t pid = pause_lookup();
-    assert(!close(open("replacement", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    /* The first helper after boot starts slowly. Thirty lookups over more
+     * than 300 ms all wait for that one helper: none replaces it, and none
+     * reports a failure that a scan would show as incomplete. */
+    assert(!close(open("cold-start", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    unsigned long long current = 100;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current && identity_pid > 0);
+    pid_t pid = identity_pid;
+    for (int i = 0; i < 30; ++i) {
+        usleep(10000);
+        current = 100;
+        assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+        assert(identity_pid == pid && !retired_identity && identity_fd >= 0);
+    }
+    assert(!waitpid(pid, NULL, WNOHANG) && !unlink("cold-start"));
+    expect_identity(100);
+    assert(identity_pid == pid && late_since < 0);
+
+    /* Late by 30 ms, and by almost one tick of the firmware page. */
+    check_slow_replies(30, 50);
+    check_slow_replies(240, 250);
+
+    /* The slowest screen polls once a second. With the same slow helper,
+     * the answer to one tick's request is still taken on the next. */
+    set_reply_delay(30);
+    current = 100;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+    await_reply(POLLIN);
+    clock_skew_ms += 1000;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_READY && current == 100 && !late_reply);
+    assert(identity_pid == pid);
+    set_reply_delay(0);
+
+    /* An answer that waited longer than the limit is stale: the stick was
+     * replaced meanwhile. The next lookup must discard that packet and ask
+     * for a fresh sequence on the same socket. */
+    pause_lookup();
+    set_replacement(true);
     assert(!kill(pid, SIGCONT));
-    struct pollfd reply = {.fd = identity_fd, .events = POLLIN};
-    assert(poll(&reply, 1, 5000) == 1 && (reply.revents & POLLIN));
+    await_reply(POLLIN);
+    clock_skew_ms += USB_LOOKUP_FRESH_MS + 1000;
     expect_identity(101);
     assert(identity_pid == pid);
 
-    /* A second stall never resumes. Keep its PID pending to model a
-     * killed task in kernel I/O while the new helper detects a new disk. */
+    /* So is an answer to a screen that has closed, however recent. */
+    pause_lookup();
+    set_replacement(false);
+    assert(!kill(pid, SIGCONT));
+    await_reply(POLLIN);
+    usb_media_lookup_end();
+    expect_identity(100);
+    assert(identity_pid == pid);
+    /* The same holds when that answer arrives after the next screen has
+     * started to poll. */
+    pause_lookup();
+    set_replacement(true);
+    usb_media_lookup_end();
+    current = 100;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+    assert(!kill(pid, SIGCONT));
+    await_reply(POLLIN);
+    expect_identity(101);
+    assert(identity_pid == pid);
+
+    /* A closed screen's wait is not charged to the next one either. */
+    pause_lookup();
+    clock_skew_ms += DENEB_USB_TIMEOUT_MS - 1000;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING);
+    usb_media_lookup_end();
+    clock_skew_ms += DENEB_USB_TIMEOUT_MS - 1000;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && identity_pid == pid);
+    assert(!kill(pid, SIGCONT));
+    await_reply(POLLIN);
+    expect_identity(101);
+    assert(identity_pid == pid);
+
+    /* A tap wants a reading of its own. With a slow helper a refresh has
+     * left a request open. The stick is replaced after its answer arrived,
+     * then the operator taps. That answer is recent, yet the scan must not
+     * get it. The scan still finishes, on the answer to a new request. */
+    set_reply_delay(30);
+    current = 100;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+    await_reply(POLLIN);
+    set_replacement(false);
+    usb_media_lookup_fresh();
+    expect_identity(100);
+    assert(identity_pid == pid);
+    set_reply_delay(0);
+    /* The same holds when the tap comes before that answer. */
+    pause_lookup();
+    set_replacement(true);
+    usb_media_lookup_fresh();
+    current = 100;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+    assert(!kill(pid, SIGCONT));
+    await_reply(POLLIN);
+    expect_identity(101);
+    assert(identity_pid == pid);
+
+    /* A wait that no screen polled to its end was abandoned. When the
+     * next request is late too, it starts a new wait on the same helper. */
+    pause_lookup();
+    assert(!kill(pid, SIGCONT));
+    await_reply(POLLIN);
+    clock_skew_ms += DENEB_USB_TIMEOUT_MS;
+    pause_lookup();
+    assert(identity_pid == pid && !kill(pid, SIGCONT));
+    await_reply(POLLIN);
+    expect_identity(101);
+    assert(identity_pid == pid);
+
+    /* A helper that exits while a request is open fails that lookup at
+     * once. An idle one that has gone is replaced within the next lookup. */
+    pause_lookup();
+    siginfo_t info = {0};
+    assert(!kill(pid, SIGKILL) && !waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
+    await_reply(POLLHUP);
+    current = 100;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
+    assert(!identity_pid && !retired_identity);
+    expect_identity(101);
+    pid = identity_pid;
+    assert(pid > 0 && !kill(pid, SIGKILL) && !waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
+    expect_identity(101);
+    assert(identity_pid > 0 && identity_pid != pid && !retired_identity);
+
+    /* A second stall never resumes. The lookup stays late until the limit,
+     * then fails and kills the helper. A tap meanwhile does not restart
+     * the limit, so repeated taps cannot keep a hung helper. Keep its PID
+     * pending to model a killed task in kernel I/O while the new helper
+     * detects a new disk. */
     held_pid = pause_lookup();
     assert(!unlink("replacement"));
-    expect_identity(100);
-    assert(identity_pid != held_pid && retired_identity == held_pid);
-    siginfo_t info = {0};
+    clock_skew_ms += DENEB_USB_TIMEOUT_MS / 2;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && identity_pid == held_pid);
+    usb_media_lookup_fresh();
+    clock_skew_ms += DENEB_USB_TIMEOUT_MS / 2;
+    current = 100;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
     assert(!waitid(P_PID, held_pid, &info, WEXITED | WNOWAIT));
     assert(info.si_code == CLD_KILLED && info.si_status == SIGKILL);
+    expect_identity(100);
+    assert(identity_pid != held_pid && retired_identity == held_pid);
     /* With both slots occupied, never spawn a third helper. Freeing
      * either slot must allow a new lookup while the other stays held. */
     second_pid = pause_lookup();
-    unsigned long long current = 100;
-    assert(!usb_media_lookup(&current) && !current && identity_fd < 0);
+    clock_skew_ms += DENEB_USB_TIMEOUT_MS / 2;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && identity_pid == second_pid);
+    clock_skew_ms += DENEB_USB_TIMEOUT_MS / 2;
+    for (int i = 0; i < 2; ++i) {
+        current = 100;
+        assert(usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
+    }
     assert(identity_pid == second_pid && retired_identity == held_pid);
     assert(!waitid(P_PID, second_pid, &info, WEXITED | WNOWAIT));
     assert(info.si_code == CLD_KILLED && info.si_status == SIGKILL);
@@ -353,6 +568,27 @@ static void check_identity_timeout(void)
     assert(WIFEXITED(status) && !WEXITSTATUS(status));
     assert(!chdir("..") && !rmdir(dir));
     alarm(0);
+}
+
+/* Only the hidden bit hides an entry, alone or with others. A read that
+ * fails, or a descriptor that is not on the FAT volume, gives no verdict. */
+static void check_hidden(int other)
+{
+    static const struct { unsigned attributes; int hidden; } entries[] = {
+        {ATTR_DIR | ATTR_HIDDEN | ATTR_SYS, 1}, /* System Volume Information */
+        {ATTR_HIDDEN, 1}, {ATTR_ARCH | ATTR_HIDDEN, 1}, {ATTR_DIR | ATTR_HIDDEN, 1},
+        {ATTR_NONE, 0}, {ATTR_DIR, 0}, {ATTR_ARCH, 0}, {ATTR_ARCH | ATTR_SYS | ATTR_RO, 0},
+    };
+    for (size_t i = 0; i < sizeof(entries) / sizeof(*entries); ++i) {
+        fat_attributes = entries[i].attributes;
+        assert(usb_media_hidden(usb_file) == entries[i].hidden);
+    }
+    fat_attributes = ATTR_HIDDEN;
+    assert(usb_media_hidden(other) == -1 && usb_media_hidden(-1) == -1);
+    fail_attributes = true;
+    assert(usb_media_hidden(usb_file) == -1);
+    fail_attributes = false;
+    fat_attributes = 0;
 }
 
 static unsigned open_fds(void)
@@ -856,6 +1092,9 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--usb-identity")) {
         identity_fixture = true;
+        /* A cold start: the program is not ready to answer yet. */
+        while (!access("cold-start", F_OK))
+            usleep(1000);
         return usb_identity_child();
     }
     /* Children start from the fixture's defaults in the caller's directory. */
@@ -888,6 +1127,7 @@ int main(int argc, char **argv)
     usb_file = open(".", O_RDONLY | O_DIRECTORY);
     assert(usb_file >= 0);
     assert(disk_sequence() == 100 && !usb_media_id(-1) && !usb_media_id(usb_file));
+    check_hidden(fileno(other));
     assert(partition_fd == -1);
     const char *good = sys_path;
     sys_path = "/sys/devices/platform/host0/target0/block/sda/sda1";

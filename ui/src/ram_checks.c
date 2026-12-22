@@ -14,20 +14,20 @@ const int ram_targets[RAM_POINTS][2] = {
 const char *ram_check_status(ram_checks_t *c, const printer_state_t *s, uint32_t now)
 {
     if (now - c->started >= 180000)
-        return "Check timed out";
+        return "check.timeout";
     if (s->has_error)
-        return "Check controller status";
+        return "check.controller_status";
     if (!s->connected || now - s->last_update_ms >= DENEB_STATUS_STALE_MS)
-        return "Status unavailable";
+        return "check.no_status";
     if (deneb_status_state_manual_busy(s) || s->is_printing || s->is_paused || s->native_active ||
         s->nozzle_temp_set != 0 || s->bed_temp_set != 0)
-        return "Printer is not idle";
+        return "check.not_idle";
     if (s->nozzle_temp_missing || s->bed_temp_missing ||
         !(s->nozzle_temp_cur > 0 && s->nozzle_temp_cur < 50 &&
           s->bed_temp_cur > 0 && s->bed_temp_cur < 50))
-        return "Check temperatures";
+        return "check.temperatures";
     if (s->flow_ack < 0 || s->flow_ack < c->ack || now - c->last_ack_at >= DENEB_STATUS_STALE_MS)
-        return "Controller link interrupted";
+        return "check.link";
     if (s->flow_ack > c->ack) {
         c->ack = s->flow_ack;
         c->updates++;
@@ -47,18 +47,18 @@ const char *ram_check_touch(ram_checks_t *c, const struct input_event *e)
         if (e->code == ABS_Y) c->y = e->value;
         if (e->code == ABS_MT_TRACKING_ID) {
             c->contacts += e->value < 0 ? -1 : 1;
-            if (c->contacts < 0 || c->contacts > 1) return "Use one finger";
+            if (c->contacts < 0 || c->contacts > 1) return "check.one_finger";
         }
     } else if (e->type == EV_KEY && e->code == BTN_TOUCH) {
         c->pressed = e->value != 0;
     } else if (e->type == EV_SYN && e->code == SYN_DROPPED) {
-        return "Touch reports lost";
+        return "check.touch_lost";
     } else if (e->type == EV_SYN && e->code == SYN_REPORT && c->down != c->pressed) {
         if (c->step != RAM_TOUCH || c->point >= RAM_POINTS)
-            return "Unexpected touch";
+            return "check.touch_unexpected";
         if (c->contacts != (int)c->pressed || c->x < 0 || c->x > TOUCH_RAW_MAX_X ||
             c->y < 0 || c->y > TOUCH_RAW_MAX_Y)
-            return "Check touch report";
+            return "check.touch_report";
         c->down = c->pressed;
         if (c->down) {
             int x, y;

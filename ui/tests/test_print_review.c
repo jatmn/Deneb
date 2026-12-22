@@ -37,6 +37,33 @@ bool usb_media_print_current(const usb_print_mount_t *receipt, int fd)
 void usb_media_unpublish(void) {}
 unsigned long long usb_media_id(int fd) { (void)fd; abort(); } /* Never use a private mount here. */
 
+/* The FAT attributes of the simulated stick, by inode. */
+static ino_t hidden_folder, hidden_file, unreadable;
+static ino_t inode(const char *path)
+{
+    struct stat st;
+    assert(!stat(path, &st));
+    return st.st_ino;
+}
+
+int usb_media_hidden(int fd)
+{
+    /* Only the stick is FAT. The local and saved lists must never ask. */
+    char link[32], path[PATH_MAX], usb[PATH_MAX];
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    ssize_t length = readlink(link, path, sizeof(path) - 1);
+    assert(length > 0 && getcwd(usb, sizeof(usb) - 5) && strcat(usb, "/usb/"));
+    path[length] = '\0';
+    assert(!strncmp(path, usb, strlen(usb)));
+    struct stat st;
+    assert(!fstat(fd, &st) && (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
+    if (st.st_ino == unreadable) {
+        errno = EIO;
+        return -1;
+    }
+    return st.st_ino == hidden_folder || st.st_ino == hidden_file;
+}
+
 /* Substitute only the approved card and its receipt. Listing and review
  * use real descriptors, including when a receipt or file is replaced. */
 static bool ready = true;
@@ -653,9 +680,46 @@ static void check_folders(const char *pla)
     assert(!unlink("usb/Parts/Blue/model.ufp") && !rmdir("usb/Parts/Blue") && !rmdir("usb/Parts"));
 }
 
+/* The drive marks a folder and a job hidden, as Windows marks System
+ * Volume Information. The list shows neither. The attribute decides, not
+ * the name. An entry whose attributes cannot be read is left out, and the
+ * list says that it is incomplete. */
+static void check_hidden(void)
+{
+    assert(!mkdir("usb/System Volume Information", 0700) && !mkdir("usb/Visible", 0700));
+    write_text("usb/hidden.gcode", "G1 X1\n");
+    hidden_folder = inode("usb/System Volume Information");
+    hidden_file = inode("usb/hidden.gcode");
+    screen_mgr_push(&screen_print);
+    wait_for_files();
+    int visible = file_count;
+    assert(shown("Visible") && shown("match.gcode") && !shown(locale_get("update.incomplete")));
+    assert(!shown("System Volume Information") && !shown("hidden.gcode"));
+    screen_mgr_pop();
+
+    hidden_folder = hidden_file = 0;
+    screen_mgr_push(&screen_print);
+    wait_for_files();
+    assert(file_count == visible + 2 && shown("System Volume Information") && shown("hidden.gcode"));
+    screen_mgr_pop();
+
+    for (int i = 0; i < 2; ++i) {
+        unreadable = inode(i ? "usb/System Volume Information" : "usb/hidden.gcode");
+        screen_mgr_push(&screen_print);
+        wait_for_files();
+        assert(file_count == visible + 1 && shown(locale_get("update.incomplete")));
+        assert(shown("Visible") && shown("match.gcode"));
+        assert(shown("System Volume Information") == !i && shown("hidden.gcode") == i);
+        screen_mgr_pop();
+    }
+    unreadable = 0;
+    assert(!rmdir("usb/System Volume Information") && !rmdir("usb/Visible") && !unlink("usb/hidden.gcode"));
+}
+
 /* The USB list skips what Save to Card refuses as a motion macro: a
  * .ufp is judged by the .gcode name it is saved under. Folders and
- * ordinary names with "Macro" stay; skipped names fill no page slot. */
+ * ordinary names with "Macro" stay; skipped names fill no page slot.
+ * Neither do the folder and the job that the drive marks hidden. */
 static void check_usb_names(void)
 {
     static const char *const macros[] = {
@@ -671,6 +735,10 @@ static void check_usb_names(void)
     assert(!mkdir("usb/Lenses", 0700) && !mkdir("usb/Lenses/move_buildplate_up.ufp", 0700));
     write_text("usb/Lenses/Macro Lens Cap.ufp", "archive");
     write_text("usb/Lenses/Macro Lens Cap.gcode", "G1 X1\n");
+    assert(!mkdir("usb/Lenses/Hidden folder", 0700));
+    write_text("usb/Lenses/hidden.gcode", "G1 X1\n");
+    hidden_folder = inode("usb/Lenses/Hidden folder");
+    hidden_file = inode("usb/Lenses/hidden.gcode");
     for (size_t i = 0; i < sizeof(macros) / sizeof(*macros); ++i) {
         snprintf(path, sizeof(path), "usb/Lenses/%s", macros[i]);
         write_text(path, "G1 X1\n");
@@ -693,6 +761,7 @@ static void check_usb_names(void)
             const char *shown_name = file_entries[i].name;
             for (size_t m = 0; m < sizeof(macros) / sizeof(*macros); ++m)
                 assert(file_entries[i].directory || strcmp(shown_name, macros[m]));
+            assert(strcmp(shown_name, "Hidden folder") && strcmp(shown_name, "hidden.gcode"));
             lens_ufp |= !strcmp(shown_name, "Macro Lens Cap.ufp");
             lens_gcode |= !strcmp(shown_name, "Macro Lens Cap.gcode");
             folder_shown |= file_entries[i].directory &&
@@ -717,6 +786,8 @@ static void check_usb_names(void)
         assert(!unlink(path));
     }
     assert(!unlink("usb/Lenses/Macro Lens Cap.ufp") && !unlink("usb/Lenses/Macro Lens Cap.gcode"));
+    hidden_folder = hidden_file = 0;
+    assert(!rmdir("usb/Lenses/Hidden folder") && !unlink("usb/Lenses/hidden.gcode"));
     assert(!rmdir("usb/Lenses/move_buildplate_up.ufp") && !rmdir("usb/Lenses"));
 }
 
@@ -1151,6 +1222,7 @@ static void check_pages(const char *dir)
     screen_mgr_pop();
     check_folders(pla);
     check_usb_names();
+    check_hidden();
     check_saved_jobs();
     check_import();
     check_plain_copy();

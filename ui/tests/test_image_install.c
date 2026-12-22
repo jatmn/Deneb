@@ -169,11 +169,14 @@ static void write_text(const char *name, const char *text)
  * mount operations and disk identity, keeping the real socket replies. */
 static const unsigned long long disk = 4294967301ULL;
 
-bool usb_media_lookup(unsigned long long *drive)
+usb_lookup_t usb_media_lookup(unsigned long long *drive)
 {
     *drive = disk;
-    return true;
+    return USB_LOOKUP_READY;
 }
+
+void usb_media_lookup_fresh(void) {}
+void usb_media_lookup_end(void) {}
 
 unsigned long long usb_media_root(const char *drive, char *path, size_t size)
 {

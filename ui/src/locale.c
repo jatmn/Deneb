@@ -18,7 +18,7 @@
 #ifndef LOCALE_DIR
 #define LOCALE_DIR      "/etc/deneb/locales"
 #endif
-#define MAX_FILE_SIZE   32768
+#define MAX_FILE_SIZE   49152   /* value_offsets are 16 bits wide */
 #define MAX_ENTRIES     448
 #define MAX_KEY_LEN     48
 #define MAX_VAL_LEN     128
@@ -501,6 +501,69 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"notice.interrupted_body", "The printer restarted or lost power during this print. It will not resume. Check the plate and nozzle first."},
     {"notice.updated_title", "Firmware updated"},
     {"notice.updated_fmt", "Deneb %s is running.\nPrevious version: %s"},
+    {"preview.setup_intro", "RAM preview. Try the menus and language. Settings last until reboot. Printing, motion and heating are disabled."},
+    {"preview.setup_trust", "SSH and Web are off. Start the read-only Web dashboard only on a trusted network. Anyone on it can see live status."},
+    /* image/check-image-policy.sh tells the two RAM builds apart by their Home
+     * notice, so each carries only its own. The other stays a catalog key. */
+#if !defined(DENEB_STATUS_ONLY) || defined(DENEB_RAM_PREVIEW)
+    {"preview.home", "RAM preview - no control"},
+#endif
+#ifndef DENEB_RAM_PREVIEW
+    {"preview.status_only", "Deneb RAM test - status only"},
+#endif
+    {"preview.run_checks", "Run checks"},
+    {"status.offline", "Offline"},
+    {"preview.last_temps", "Last reported temperatures"},
+    {"preview.admin_ssh", "RAM preview. No changes to network settings."},
+    {"preview.admin_web", "HTTPS status only. Anyone on this network can view it while enabled."},
+    {"preview.ssh_off", "SSH disabled"},
+    {"preview.ssh_check", "Check SSH status"},
+    {"admin.web_ui", "Web UI"},
+    {"preview.maintenance_off", "Updates and factory reset are disabled on this test image."},
+    {"check.memory", "Memory data unavailable"},
+    {"check.backlight_missing", "Backlight unavailable"},
+    {"check.backlight", "Check backlight"},
+    {"check.reset_missing", "Reset input unavailable"},
+    {"check.touch_input", "Check touch input"},
+    {"check.touch_read", "Touch read failed"},
+    {"check.touch_wait", "Wait for the next target"},
+    {"check.stopped", "CHECKS STOPPED"},
+    {"check.passed", "CHECKS PASSED"},
+    {"check.missed", "TOUCH MISSED"},
+    {"check.retry", "Return to status before retrying"},
+    {"check.touch_score_fmt", "Touch   %s / %s   within 15 px"},
+    {"check.reset_times_fmt", "Reset   %s ms   /   %s ms"},
+    {"check.summary_fmt", "Link OK    |    %s MiB available"},
+    {"check.reset_read", "Reset read failed"},
+    {"check.reset_again", "Reset pressed again"},
+    {"check.touch_stage_fmt", "TOUCH     %s / %s"},
+    {"check.tap_dot", "Tap the gold dot"},
+    {"check.lift", "Lift fully before the next tap"},
+    {"check.controller", "CONTROLLER"},
+    {"check.reports", "Checking live reports"},
+    {"check.leave_reset", "Leave reset released"},
+    {"check.reset_stage_fmt", "RESET     %s / %s"},
+    {"check.release", "Release reset"},
+    {"check.tap_reset", "Tap reset briefly"},
+    {"check.hold_reset", "Hold reset until prompted"},
+    {"check.gap", "Sampling gap - try again"},
+    {"check.held_fmt", "Held   %s.%s s"},
+    {"check.tap_fmt", "Tap   %s ms"},
+    {"check.button", "Use the physical button"},
+    {"check.hold_time", "Hold for at least 6.5 seconds"},
+    {"check.idle", "Keep the printer idle"},
+    {"check.back", "Back to status"},
+    {"check.timer", "Timer unavailable"},
+    {"check.timeout", "Check timed out"},
+    {"check.controller_status", "Check controller status"},
+    {"check.no_status", "Status unavailable"},
+    {"check.not_idle", "Printer is not idle"},
+    {"check.temperatures", "Check temperatures"},
+    {"check.link", "Controller link interrupted"},
+    {"check.one_finger", "Use one finger"},
+    {"check.touch_lost", "Touch reports lost"},
+    {"check.touch_unexpected", "Unexpected touch"},
+    {"check.touch_report", "Check touch report"},
 };
 
 enum { EN_DEFAULT_COUNT = sizeof(en_defaults) / sizeof(en_defaults[0]) };
@@ -514,6 +577,8 @@ typedef struct {
     uint16_t extra_keys[LOCALE_SLOTS - EN_DEFAULT_COUNT];
     char strings[];
 } locale_catalog_t;
+
+_Static_assert(MAX_FILE_SIZE <= UINT16_MAX, "value_offsets index the whole file");
 
 static locale_catalog_t *catalog;
 static bool initialized;
@@ -813,6 +878,12 @@ const char *locale_get(const char *key)
         if (offset)
             return catalog->strings + offset - 1;
     }
+    return slot >= 0 ? en_defaults[slot].val : key;
+}
+
+const char *locale_english(const char *key)
+{
+    int slot = find_default(key);
     return slot >= 0 ? en_defaults[slot].val : key;
 }
 

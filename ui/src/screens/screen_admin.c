@@ -105,10 +105,10 @@ static void refresh(void)
     pages_active = state.pages;
     lv_label_set_text_fmt(ssh_text, "SSH    %s", ssh_active < 0 ? "?" :
                           locale_get(ssh_active ? "admin.on" : "admin.off"));
-    lv_label_set_text_fmt(web_text, "Web UI    %s", pages_active < 0 ? "?" :
+    lv_label_set_text_fmt(web_text, "%s    %s", locale_get("admin.web_ui"), pages_active < 0 ? "?" :
                           locale_get(pages_active ? "admin.on" : "admin.off"));
 #ifdef DENEB_RAM_PREVIEW
-    lv_label_set_text(ssh_text, ssh_active == 0 ? "SSH disabled" : "Check SSH status");
+    lv_label_set_text(ssh_text, locale_get(ssh_active == 0 ? "preview.ssh_off" : "preview.ssh_check"));
 #else
     if (ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
 #endif
@@ -165,17 +165,18 @@ static lv_obj_t *layout(void)
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(page, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 #ifdef DENEB_RAM_PREVIEW
-    note(page, "RAM preview. No changes to network settings.", UI_COLOR_WARN);
+    note(page, locale_get("preview.admin_ssh"), UI_COLOR_WARN);
 #else
     note(page, locale_get("admin.ssh"), UI_COLOR_WARN);
 #endif
     ssh = ui_create_btn(page, 296, 34, "SSH ...", &deneb_font_12, UI_BTN_DEFAULT, toggle, NULL, &ssh_text);
 #ifdef DENEB_RAM_PREVIEW
-    note(page, "HTTPS status only. Anyone on this network can view it while enabled.", UI_COLOR_TEXT);
+    note(page, locale_get("preview.admin_web"), UI_COLOR_TEXT);
 #else
     note(page, locale_get("admin.web"), UI_COLOR_TEXT);
 #endif
-    web = ui_create_btn(page, 296, 34, "Web UI ...", &deneb_font_12, UI_BTN_DEFAULT, toggle, NULL, &web_text);
+    web = ui_create_btn(page, 296, 34, "", &deneb_font_12, UI_BTN_DEFAULT, toggle, NULL, &web_text);
+    lv_label_set_text_fmt(web_text, "%s ...", locale_get("admin.web_ui"));
     warning = note(page, "", UI_COLOR_DANGER);
     storage = note(page, "", UI_COLOR_TEXT);
     ui_create_btn(page, 296, 34, locale_get("admin.refresh"), &deneb_font_12, UI_BTN_DEFAULT, reload, NULL, NULL);

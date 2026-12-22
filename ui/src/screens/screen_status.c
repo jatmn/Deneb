@@ -502,10 +502,10 @@ static void update_status(void)
 #ifdef DENEB_STATUS_ONLY
     if (s->connected && s->has_error) {
         apply_badge_state(DENEB_PRINT_DISPLAY_STATE_ERROR);
-        set_label_text(state_label, offline ? "Offline" : locale_get("status.error"));
+        set_label_text(state_label, locale_get(offline ? "status.offline" : "status.error"));
         /* The monitor stops polling on a latched fault. The values are a
          * snapshot, and either sensor may never have reported on this link. */
-        set_file_label_text(offline ? locale_get("status.no_file") : "Last reported temperatures");
+        set_file_label_text(locale_get(offline ? "status.no_file" : "preview.last_temps"));
         set_job_details(NULL);
         return;
     }
@@ -786,12 +786,12 @@ static lv_obj_t *status_create(void)
     lv_obj_set_style_text_font(notice, &deneb_font_12, 0);
     lv_obj_align(notice, LV_ALIGN_LEFT_MID, 0, 0);
 #ifdef DENEB_RAM_PREVIEW
-    lv_label_set_text(notice, "RAM preview - no control");
+    lv_label_set_text(notice, locale_get("preview.home"));
 #else
-    lv_label_set_text(notice, "Deneb RAM test - status only");
+    lv_label_set_text(notice, locale_get("preview.status_only"));
 #endif
     lv_obj_set_style_text_color(notice, lv_color_hex(UI_COLOR_WARN), 0);
-    lv_obj_t *run = ui_create_btn(checks, 115, 34, "Run checks", &deneb_font_14,
+    lv_obj_t *run = ui_create_btn(checks, 115, 34, locale_get("preview.run_checks"), &deneb_font_14,
                                   UI_BTN_PRIMARY, ram_checks_open, NULL, NULL);
     lv_obj_align(run, LV_ALIGN_RIGHT_MID, 0, 0);
 #else
