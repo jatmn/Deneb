@@ -8,8 +8,10 @@ screen descriptions live at https://deneb3d.dev/docs/touchscreen/.
 **Evidence.** The method has **TARGET** evidence from one printer in the
 RAM preview
 ([record](https://github.com/jatmn/Deneb/blob/eb63657f/docs/evidence/SLICER_PREVIEW_MATERIAL_RAM_2026-12-18.md#target--material-picker)).
-The two tools below have **HOST** tests only. They have not run on a
-printer or against an installed image.
+The two tools below have **TARGET** evidence from the same printer, also
+in the RAM preview: 190 captures in 48 console runs
+([record](evidence/RAM_PREVIEW_ROUND1_2026-12-22.md#how-the-screens-were-read)).
+Neither the method nor the tools have run against an installed image.
 
 ## What it does and does not check
 

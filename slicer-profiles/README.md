@@ -74,8 +74,10 @@ template to the end of each file, and the `{initial_extruder}`
 placeholder stops Deneb from reading that copy. Deneb reads the first
 128 KiB of a file for these lines, so very large thumbnails can hide
 them. [Host runs](../docs/evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md)
-read the values from files of both slicers. No printer has shown them
-yet.
+read the values from files of both slicers, and one printer showed them
+on the job review in a
+[RAM boot](../docs/evidence/RAM_PREVIEW_ROUND1_2026-12-22.md#target--usb-folders-and-job-review).
+No such job has been printed.
 
 Check every exported file before you upload it:
 
