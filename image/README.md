@@ -1130,6 +1130,9 @@ bash tools/check-stock-recovery-selftest.sh
   - `007-package-source-date-epoch.patch` uses the pinned OpenWrt tree's
     date for packages without a source date or revision history.
     `package-epoch-selftest.sh` checks the patched helper after the CI build.
+  - `008-base-files-no-build-key.patch` stops OpenWrt from installing the
+    package signing key of the build in `/etc/apk/keys/`. The image policy
+    check fails if the directory holds anything but OpenWrt's release keys.
 - `stage-packages.sh` stages tracked application files, the Git-pinned
   LVGL sources and package recipes. A digest in each staged recipe includes
   the external sources in OpenWrt's package rebuild decision.
