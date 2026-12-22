@@ -13,6 +13,7 @@ int usb_identity_child(void) { return 1; }
 usb_lookup_t usb_media_lookup(unsigned long long *drive) { *drive = 0; return USB_LOOKUP_READY; }
 unsigned long long usb_media_id(int fd) { (void)fd; return 0; }
 bool usb_media_on_mount(int fd) { (void)fd; return false; }
+int usb_media_hidden(int fd) { (void)fd; return 0; }
 unsigned long long usb_media_root(const char *drive, char *path, size_t size)
 {
     (void)drive; (void)path; (void)size;
@@ -54,6 +55,7 @@ void usb_media_unpublish(void) {}
 #include <sys/mount.h>
 #include <linux/fs.h>
 #include <linux/mount.h>
+#include <linux/msdos_fs.h>
 #include <linux/stat.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -257,6 +259,14 @@ bool usb_media_on_mount(int fd)
 unsigned long long usb_media_id(int fd)
 {
     return usb_media_on_mount(fd) && disk_sequence() == scan_disk ? scan_disk : 0;
+}
+
+int usb_media_hidden(int fd)
+{
+    __u32 attrs;
+    if (ioctl(fd, FAT_IOCTL_GET_ATTRIBUTES, &attrs))
+        return -1;
+    return attrs & ATTR_HIDDEN ? 1 : 0;
 }
 
 static bool partition_free(void)

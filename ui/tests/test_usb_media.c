@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <linux/fs.h>
 #include <linux/mount.h>
+#include <linux/msdos_fs.h>
 #include <linux/stat.h>
 #include <sys/syscall.h>
 #include <sys/un.h>
@@ -153,14 +154,25 @@ static int mock_fstat(int fd, struct stat *st)
     return rc;
 }
 static unsigned long long unique_id = 101;
-static int mock_ioctl(int fd, unsigned long request, unsigned long long *out)
+/* The FAT attributes of the entry being read, or a read that fails. */
+static unsigned fat_attributes;
+static bool fail_attributes;
+static int mock_ioctl(int fd, unsigned long request, void *out)
 {
+    if (request == FAT_IOCTL_GET_ATTRIBUTES) {
+        if (fail_attributes || !on_usb(fd)) {
+            errno = fail_attributes ? EIO : ENOTTY;
+            return -1;
+        }
+        *(__u32 *)out = fat_attributes;
+        return 0;
+    }
     assert(request == BLKGETDISKSEQ);
     if (fd != partition_fd || !same_object(fd, partition_file)) {
         errno = ENOTTY;
         return -1;
     }
-    *out = sequence;
+    *(unsigned long long *)out = sequence;
     return 0;
 }
 static long mock_syscall(long call, ...)
@@ -426,6 +438,27 @@ static void check_identity_timeout(void)
     assert(WIFEXITED(status) && !WEXITSTATUS(status));
     assert(!chdir("..") && !rmdir(dir));
     alarm(0);
+}
+
+/* Only the hidden bit hides an entry, alone or with others. A read that
+ * fails, or a descriptor that is not on the FAT volume, gives no verdict. */
+static void check_hidden(int other)
+{
+    static const struct { unsigned attributes; int hidden; } entries[] = {
+        {ATTR_DIR | ATTR_HIDDEN | ATTR_SYS, 1}, /* System Volume Information */
+        {ATTR_HIDDEN, 1}, {ATTR_ARCH | ATTR_HIDDEN, 1}, {ATTR_DIR | ATTR_HIDDEN, 1},
+        {ATTR_NONE, 0}, {ATTR_DIR, 0}, {ATTR_ARCH, 0}, {ATTR_ARCH | ATTR_SYS | ATTR_RO, 0},
+    };
+    for (size_t i = 0; i < sizeof(entries) / sizeof(*entries); ++i) {
+        fat_attributes = entries[i].attributes;
+        assert(usb_media_hidden(usb_file) == entries[i].hidden);
+    }
+    fat_attributes = ATTR_HIDDEN;
+    assert(usb_media_hidden(other) == -1 && usb_media_hidden(-1) == -1);
+    fail_attributes = true;
+    assert(usb_media_hidden(usb_file) == -1);
+    fail_attributes = false;
+    fat_attributes = 0;
 }
 
 static unsigned open_fds(void)
@@ -964,6 +997,7 @@ int main(int argc, char **argv)
     usb_file = open(".", O_RDONLY | O_DIRECTORY);
     assert(usb_file >= 0);
     assert(disk_sequence() == 100 && !usb_media_id(-1) && !usb_media_id(usb_file));
+    check_hidden(fileno(other));
     assert(partition_fd == -1);
     const char *good = sys_path;
     sys_path = "/sys/devices/platform/host0/target0/block/sda/sda1";

@@ -18,6 +18,11 @@ int usb_identity_child(void);
 unsigned long long usb_media_id(int fd);
 /* For files between two live directory checks, verify just the mount ID. */
 bool usb_media_on_mount(int fd);
+/* Never on the UI thread. An entry of a FAT drive can be hidden whatever
+ * its name is: Windows marks System Volume Information this way. Returns
+ * 1 for a hidden entry, 0 for a visible one and -1 when the attributes
+ * cannot be read. USB lists skip a hidden entry. */
+int usb_media_hidden(int fd);
 /* One call per scanner. Return the verified disk sequence or zero. */
 unsigned long long usb_media_root(const char *drive, char *path, size_t size);
 int usb_scan_child(const char *drive, const char *offset, const char *folder, const char *name);

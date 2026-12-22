@@ -184,6 +184,21 @@ static bool valid_filename_encoding(const char *name, size_t remaining)
     return true;
 }
 
+#ifdef DENEB_USB_MEDIA
+/* The touchscreen mounts a USB drive as FAT. Its Web list reads the same
+ * attribute and skips the same entries. */
+static int usb_entry_hidden(int dir, const char *name, bool directory)
+{
+    int fd = deneb_print_job_open_at(dir, name, directory ? O_DIRECTORY : O_NONBLOCK);
+    if (fd < 0)
+        return -1;
+    int hidden = usb_media_hidden(fd);
+    close(fd);
+    return hidden;
+}
+#endif
+
+/* Only the USB list has folders. */
 static int scan_entries(int fd, const char *path, bool folders, bool saved,
                         print_file_entry_t *entries, unsigned skip, struct scan_info *info)
 {
@@ -244,8 +259,17 @@ static int scan_entries(int fd, const char *path, bool folders, bool saved,
                 continue;
             if (saved && (entry.st_nlink != 1 || entry.st_size <= 0))
                 continue;
+            /* A hidden entry, such as System Volume Information, fills no
+             * page slot. One that cannot be checked is never listed. */
+            int hidden = 0;
+#ifdef DENEB_USB_MEDIA
+            if (folders)
+                hidden = usb_entry_hidden(dirfd(dir), ent->d_name, directory);
+            if (hidden > 0)
+                continue;
+#endif
             size_t length = strlen(ent->d_name);
-            if (length >= (saved ? ENTRY_NAME : MAX_FILENAME) ||
+            if (hidden < 0 || length >= (saved ? ENTRY_NAME : MAX_FILENAME) ||
                 prefix + length >= (saved ? ENTRY_PATH : MAX_FILE_PATH) ||
                 !valid_filename_encoding(ent->d_name, length)) {
 #ifdef DENEB_RAM_PREVIEW

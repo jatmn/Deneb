@@ -139,6 +139,22 @@ bool usb_media_on_mount(int fd)
     assert(!fstat(fd, &st) && S_ISREG(st.st_mode));
     return access("wrong-file", F_OK) != 0;
 }
+/* The FAT attributes of the fixture. The drive marks two entries hidden
+ * until a marker clears the bit, and cannot read those of a third. */
+int usb_media_hidden(int fd)
+{
+    static const char *const hidden[] = {"usb/System Volume Information", "usb/hidden.gcode"};
+    struct stat opened, named;
+    assert(!fstat(fd, &opened) && (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
+    if (!stat("usb/unreadable.gcode", &named) && named.st_ino == opened.st_ino) {
+        errno = EIO;
+        return -1;
+    }
+    for (size_t i = 0; i < sizeof(hidden) / sizeof(*hidden) && access("not-hidden", F_OK); ++i)
+        if (!stat(hidden[i], &named) && named.st_ino == opened.st_ino)
+            return 1;
+    return 0;
+}
 static unsigned live_checks;
 unsigned long long usb_media_id(int fd)
 {
@@ -993,6 +1009,34 @@ static void check_usb_review(void)
     list = lv_obj_get_child(root(), 1);
     review = lv_obj_get_child(lv_obj_get_child(root(), 2), 0);
     assert(has_text(list, "Parts") && !has_text(list, "Macro Lens.gcode"));
+    /* Windows marks System Volume Information hidden, and a job can be
+     * hidden too. Neither is listed. The attribute decides, not the name:
+     * without it both are ordinary entries. */
+    assert(!mkdir("usb/System Volume Information", 0700));
+    assert(!close(open("usb/hidden.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    assert(!close(open("usb/shown.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(file_count == 2 && has_text(list, "Parts") && has_text(list, "shown.gcode"));
+    assert(!has_text(list, "System Volume Information") && !has_text(list, "hidden.gcode"));
+    assert(!has_text(root(), locale_get("update.incomplete")));
+    assert(!close(open("not-hidden", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(file_count == 4 && has_text(list, "System Volume Information") && has_text(list, "hidden.gcode"));
+    assert(!unlink("not-hidden"));
+    /* An entry whose attributes cannot be read is never taken as visible.
+     * The preview shows no list that it could not check. */
+    assert(!close(open("usb/unreadable.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(!file_count && has_text(root(), locale_get("update.incomplete")));
+    assert(!has_text(list, "shown.gcode") && !has_text(list, "unreadable.gcode"));
+    assert(!unlink("usb/unreadable.gcode") && !unlink("usb/hidden.gcode") && !unlink("usb/shown.gcode"));
+    assert(!rmdir("usb/System Volume Information"));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(file_count == 1 && has_text(list, "Parts"));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(has_text(list, LV_SYMBOL_UP) && has_text(list, "Macro Lens.gcode"));
