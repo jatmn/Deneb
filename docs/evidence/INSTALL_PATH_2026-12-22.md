@@ -436,6 +436,15 @@ usual. For the reading before it:
   start takes its place: the bootloader or the kernel refusing to start
   from flash. A printer that could not start, and after the write
   starts and matches the file, shows the recovery.
+- With only the console record, the block that holds UltiMaker's last
+  179 bytes has no reading before the write. In step 8 that reading is
+  therefore taken earlier, on the running UltiMaker system just before
+  the install starts. The Deneb image is shorter than the block's
+  offset, so the interrupted write does not reach it. With that reading
+  and the checks after the write, step 8 passes. Without it, step 8
+  still counts as recovery from a failed install, but the record says
+  that those 179 bytes were not shown there. The complete restore then
+  rests on steps 3 and 7.
 - If the printer still starts after the interruption, take the reading
   on it. If its flash matches either complete image, the write was not
   interrupted, and the trial does not count as recovery from a failed
