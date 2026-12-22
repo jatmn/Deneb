@@ -133,6 +133,9 @@ usb_lookup_t usb_media_lookup(unsigned long long *drive)
     *drive = usb_present ? atomic_load(&mount_id) : 0;
     return identity;
 }
+/* Each screen that polls reports its close exactly once. */
+static int lookups_ended;
+void usb_media_lookup_end(void) { ++lookups_ended; }
 bool usb_media_on_mount(int fd)
 {
     struct stat st;
@@ -627,7 +630,11 @@ static void check_usb_review(void)
     identity = USB_LOOKUP_READY;
     screen_print.refresh();
     assert(has_text(root(), locale_get("update.scanning")));
+    /* Closing Print ends its lookups, so the next screen never receives
+     * an answer that this one asked for. */
+    int ended = lookups_ended;
     screen_mgr_pop();
+    assert(lookups_ended == ended + 1);
     /* Leaving Print must cancel and reap the scan before we reopen it. */
     wait_for_signal(&scan_reaped);
     atomic_store(&freeze_deadline, false);
@@ -972,7 +979,10 @@ static void check_usb_review(void)
     screen_review.refresh();
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
     identity = LOST;
+    ended = lookups_ended;
     screen_review.refresh();
+    /* The review returns to its own list, which keeps polling. */
+    assert(lookups_ended == ended);
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && !has_text(root(), "test.gcode"));
     assert(!has_text(root(), locale_get("preview.no_usb")) && !scanning && retry_listing);
     identity = USB_LOOKUP_READY;
@@ -1266,9 +1276,10 @@ static void check_update_info(void)
     identity = LATE;
     lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
     assert(atomic_load(&result) == CHECKING);
+    int ended = lookups_ended;
     screen_mgr_pop();
     identity = USB_LOOKUP_READY;
-    assert(atomic_load(&result) == -1 && !update_pending);
+    assert(atomic_load(&result) == -1 && !update_pending && lookups_ended == ended + 1);
     select_row(5, 1, "maintenance.update_firmware");
     scan = lv_obj_get_child(root(), -1);
     assert(has_text(root(), locale_get("update.hint")) && !lv_obj_has_state(scan, LV_STATE_DISABLED));

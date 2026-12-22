@@ -308,6 +308,7 @@ static void cancel_update(void)
     if (atomic_load(&result) == CHECKING)
         atomic_store(&result, -1);
     atomic_store(&update_cancel, true);
+    usb_media_lookup_end();
 }
 #else
 static int count_candidates(void)

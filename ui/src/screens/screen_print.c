@@ -1725,6 +1725,7 @@ static void print_destroy(void)
     retry_review = false;
     if (scanning)
         cancel_scan();
+    usb_media_lookup_end();
 #endif
     print_screen = NULL;
 #ifdef PRINT_SAVED_JOBS

@@ -100,6 +100,13 @@ static FILE *mock_info(const char *path, const char *mode)
                 data = "101\n";
             if (!access("stall", F_OK))
                 assert(!raise(SIGSTOP));
+            /* Take this many milliseconds over every reading. */
+            FILE *slow = fopen("reply-delay", "r");
+            unsigned delay;
+            if (slow) {
+                assert(fscanf(slow, "%u", &delay) == 1 && !fclose(slow));
+                usleep(delay * 1000);
+            }
         }
     }
     return data ? fmemopen((void *)data, strlen(data), "r") : NULL;
@@ -339,6 +346,53 @@ static void await_reply(short events)
     assert(poll(&reply, 1, 5000) == 1 && (reply.revents & events));
 }
 
+static void set_replacement(bool replaced)
+{
+    if (replaced)
+        assert(!close(open("replacement", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    else
+        assert(!unlink("replacement"));
+}
+
+/* Make the helper take this long over every reply, or stop that. */
+static void set_reply_delay(unsigned delay_ms)
+{
+    if (!delay_ms) {
+        assert(!unlink("reply-delay"));
+        return;
+    }
+    FILE *slow = fopen("reply-delay", "wx");
+    assert(slow && fprintf(slow, "%u\n", delay_ms) > 0 && !fclose(slow));
+}
+
+/* A helper that takes this long over every reply still answers a screen
+ * that polls at this period: each request is left to finish, and its
+ * answer is taken on a later tick. No lookup fails, the helper is never
+ * replaced, and each scan ends long before the limit. Every answer is to a
+ * request made after the drive last changed. */
+static void check_slow_replies(unsigned delay_ms, unsigned period_ms)
+{
+    set_reply_delay(delay_ms);
+    pid_t pid = identity_pid;
+    for (int round = 0; round < 2; ++round) {
+        set_replacement(round % 2 == 0);
+        long long start = usb_milliseconds();
+        unsigned long long current = 0;
+        usb_lookup_t lookup = usb_media_lookup(&current);
+        /* The first lookup of a scan cannot have an answer yet. */
+        assert(lookup == USB_LOOKUP_PENDING);
+        while (lookup != USB_LOOKUP_READY) {
+            assert(lookup == USB_LOOKUP_PENDING && !current && identity_pid == pid);
+            usleep(period_ms * 1000);
+            lookup = usb_media_lookup(&current);
+        }
+        assert(current == (round % 2 ? 100 : 101) && late_since < 0 && !late_reply);
+        assert(usb_milliseconds() - start < DENEB_USB_TIMEOUT_MS / 2);
+    }
+    assert(identity_pid == pid && !retired_identity);
+    set_reply_delay(0);
+}
+
 static void check_identity_timeout(void)
 {
     alarm(30);
@@ -362,10 +416,59 @@ static void check_identity_timeout(void)
     expect_identity(100);
     assert(identity_pid == pid && late_since < 0);
 
-    /* Release a stale answer after replacement. The next lookup must
-     * discard that packet and ask for a fresh sequence on the same socket. */
-    pid = pause_lookup();
-    assert(!close(open("replacement", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    /* Late by 30 ms, and by almost one tick of the firmware page. */
+    check_slow_replies(30, 50);
+    check_slow_replies(240, 250);
+
+    /* The slowest screen polls once a second. With the same slow helper,
+     * the answer to one tick's request is still taken on the next. */
+    set_reply_delay(30);
+    current = 100;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+    await_reply(POLLIN);
+    clock_skew_ms += 1000;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_READY && current == 100 && !late_reply);
+    assert(identity_pid == pid);
+    set_reply_delay(0);
+
+    /* An answer that waited longer than the limit is stale: the stick was
+     * replaced meanwhile. The next lookup must discard that packet and ask
+     * for a fresh sequence on the same socket. */
+    pause_lookup();
+    set_replacement(true);
+    assert(!kill(pid, SIGCONT));
+    await_reply(POLLIN);
+    clock_skew_ms += USB_LOOKUP_FRESH_MS + 1000;
+    expect_identity(101);
+    assert(identity_pid == pid);
+
+    /* So is an answer to a screen that has closed, however recent. */
+    pause_lookup();
+    set_replacement(false);
+    assert(!kill(pid, SIGCONT));
+    await_reply(POLLIN);
+    usb_media_lookup_end();
+    expect_identity(100);
+    assert(identity_pid == pid);
+    /* The same holds when that answer arrives after the next screen has
+     * started to poll. */
+    pause_lookup();
+    set_replacement(true);
+    usb_media_lookup_end();
+    current = 100;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+    assert(!kill(pid, SIGCONT));
+    await_reply(POLLIN);
+    expect_identity(101);
+    assert(identity_pid == pid);
+
+    /* A closed screen's wait is not charged to the next one either. */
+    pause_lookup();
+    clock_skew_ms += DENEB_USB_TIMEOUT_MS - 1000;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING);
+    usb_media_lookup_end();
+    clock_skew_ms += DENEB_USB_TIMEOUT_MS - 1000;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && identity_pid == pid);
     assert(!kill(pid, SIGCONT));
     await_reply(POLLIN);
     expect_identity(101);

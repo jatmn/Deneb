@@ -175,6 +175,8 @@ usb_lookup_t usb_media_lookup(unsigned long long *drive)
     return USB_LOOKUP_READY;
 }
 
+void usb_media_lookup_end(void) {}
+
 unsigned long long usb_media_root(const char *drive, char *path, size_t size)
 {
     assert(!strcmp(drive, "4294967301") && size >= sizeof("usb"));
