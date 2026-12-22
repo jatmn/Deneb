@@ -1156,3 +1156,9 @@ stage_dir=''
 
 printf '==> Build complete in %ds. Artifacts in %s:\n' "$total_seconds" "$output_dir"
 ls -lh "$output_dir"
+# The workflow keeps this image on the runner. Its digest in the log lets
+# two builds be compared without the bytes.
+if (( install_image )); then
+    printf '==> Installable image SHA-256 %s\n' \
+        "$(sha256sum < "$output_dir/deneb-install-image.bin" | cut -c1-64)"
+fi
