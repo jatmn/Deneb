@@ -29,7 +29,7 @@ For prerequisites, build profiles, and static-check limits, see [image/README.md
 - **Default test version:** builds report `0.0.0-test+<12-char-commit>`, even on tagged commits.
 - **Local version rehearsal:** `DENEB_RELEASE_VERSION=1.2.3 bash image/build.sh` requires a clean tree and matching Git tag `v1.2.3`, recorded as `release_tag` in `build.json`. All builds remain for developers—a version string alone does not mean an image is signed or safe to install.
 - **Recovery hashes:** `build.json` records the hashes of the [official UltiMaker firmware](/docs/quick-start/#official-ultimaker-firmware) and its embedded payload. Recovery is unproven and rollback remains blocked.
-- **Optional version check:** pass `--release-check` with `--installed-rootfs` or `--installed-layout` to include the manual [Check for update](/docs/network-security/#checking-for-updates) button (`release_check=1` in `build-metadata.txt`). Default and RAM builds keep it off.
+- **Optional version check:** pass `--release-check` with `--installed-rootfs`, `--installed-layout` or `--install-image` to include the manual [Check for update](/docs/network-security/#checking-for-updates) button (`release_check=1` in `build-metadata.txt`). Default and RAM builds keep it off.
 
 ## Other build targets
 

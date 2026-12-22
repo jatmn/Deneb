@@ -29,7 +29,7 @@ trap 'rm -rf "$tmp"' EXIT
 workflow_mode() {
     : > "$tmp/outputs"
     env GITHUB_OUTPUT="$tmp/outputs" EVENT_NAME=workflow_dispatch USE_CACHE=true \
-        ASKED_INCREMENTAL=false INSTALLED_ROOTFS=false INSTALLED_LAYOUT=false \
+        ASKED_INCREMENTAL=false INSTALLED_ROOTFS=false INSTALLED_LAYOUT=false INSTALL_IMAGE=false \
         INSTALL_CANDIDATE=false INTERACTIVE_RAM=false ETHERNET_RAM=false \
         AVR_PROGRAM=false AVR_PROBE=false STOCK_RAM_VERIFIER=false \
         "$@" bash "$script_dir/workflow-mode.sh" > "$tmp/log" 2>&1
@@ -38,6 +38,7 @@ for event in pull_request push workflow_dispatch; do
     workflow_mode EVENT_NAME="$event"
     grep -Fxq 'installed_rootfs=false' "$tmp/outputs"
     grep -Fxq 'installed_layout=false' "$tmp/outputs"
+    grep -Fxq 'install_image=false' "$tmp/outputs"
     if [[ $event == pull_request ]]; then
         grep -Fxq 'incremental=true' "$tmp/outputs"
     else
@@ -61,6 +62,26 @@ for conflict in INSTALLED_ROOTFS ASKED_INCREMENTAL INSTALL_CANDIDATE INTERACTIVE
                 ETHERNET_RAM AVR_PROGRAM AVR_PROBE STOCK_RAM_VERIFIER; do
     if workflow_mode INSTALLED_LAYOUT=true "$conflict=true"; then
         echo "FAIL: workflow accepted $conflict with installed layout" >&2
+        exit 1
+    fi
+    grep -q '^::error::' "$tmp/log"
+    [[ ! -s $tmp/outputs ]]
+done
+# The installable image is selected only by its own input. It takes the
+# installed layout's full build and upload exclusions, and its conflicts.
+grep -Fxq 'install_image=false' "$tmp/scheduled"
+for cache in true false; do
+    workflow_mode INSTALL_IMAGE=true USE_CACHE="$cache"
+    grep -Fxq "cache=$cache" "$tmp/outputs"
+    grep -Fxq 'incremental=false' "$tmp/outputs"
+    grep -Fxq 'installed_rootfs=true' "$tmp/outputs"
+    grep -Fxq 'installed_layout=true' "$tmp/outputs"
+    grep -Fxq 'install_image=true' "$tmp/outputs"
+done
+for conflict in INSTALLED_LAYOUT INSTALLED_ROOTFS ASKED_INCREMENTAL INSTALL_CANDIDATE INTERACTIVE_RAM \
+                ETHERNET_RAM AVR_PROGRAM AVR_PROBE STOCK_RAM_VERIFIER; do
+    if workflow_mode INSTALL_IMAGE=true "$conflict=true"; then
+        echo "FAIL: workflow accepted $conflict with the installable image" >&2
         exit 1
     fi
     grep -q '^::error::' "$tmp/log"
@@ -107,18 +128,18 @@ grep -q 'installed build could run .*GITHUB_STEP_SUMMARY' "$tmp/log"
 echo 'PASS: scheduled layout skips development summaries, inventory, uploads and cache saves'
 
 # Invalid combinations must fail before any build, even with an empty cache.
-for profile in '' --interactive-ram --ethernet-ram --install-candidate --avr-probe --avr-program --installed-rootfs --installed-layout; do
+for profile in '' --interactive-ram --ethernet-ram --install-candidate --avr-probe --avr-program --installed-rootfs --installed-layout --install-image; do
     if bash "$script_dir/build.sh" ${profile:+"$profile"} --release-check --jobs 0 >"$tmp/log" 2>&1; then
         echo "FAIL: reached the build with --jobs 0" >&2
         exit 1
     fi
-    if [[ $profile == --installed-* ]]; then
+    if [[ $profile == --installed-* || $profile == --install-image ]]; then
         grep -Fq -- '--jobs must be a positive integer' "$tmp/log"
     else
-        grep -Fq -- '--release-check requires --installed-rootfs or --installed-layout' "$tmp/log"
+        grep -Fq -- '--release-check requires --installed-rootfs, --installed-layout or --install-image' "$tmp/log"
     fi
 done
-for profile in --installed-rootfs --installed-layout --interactive-ram --ethernet-ram --install-candidate; do
+for profile in --installed-rootfs --installed-layout --install-image --interactive-ram --ethernet-ram --install-candidate; do
     for mode in --incremental --build-cache --stock-ram-verifier; do
         args=("$mode")
         if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
@@ -129,15 +150,23 @@ for profile in --installed-rootfs --installed-layout --interactive-ram --etherne
         grep -Fq -- "$profile needs a full build" "$tmp/log"
     done
 done
-for mode in --installed-rootfs --installed-layout --interactive-ram --install-candidate; do
+for mode in --installed-rootfs --installed-layout --install-image --interactive-ram --install-candidate; do
     if bash "$script_dir/build.sh" --ethernet-ram "$mode" --jobs 0 >"$tmp/log" 2>&1; then
         echo "FAIL: accepted $mode with --ethernet-ram" >&2
         exit 1
     fi
     grep -Fq 'select only one image profile' "$tmp/log"
 done
+# The installable image is a profile of its own, not an option on another.
+for mode in --installed-rootfs --installed-layout --install-candidate; do
+    if bash "$script_dir/build.sh" --install-image "$mode" --jobs 0 >"$tmp/log" 2>&1; then
+        echo "FAIL: accepted $mode with --install-image" >&2
+        exit 1
+    fi
+    grep -Fq 'select only one image profile' "$tmp/log"
+done
 
-for mode in --incremental --build-cache --stock-ram-verifier --interactive-ram --ethernet-ram --installed-rootfs --installed-layout --avr-probe; do
+for mode in --incremental --build-cache --stock-ram-verifier --interactive-ram --ethernet-ram --installed-rootfs --installed-layout --install-image --avr-probe; do
     args=("$mode")
     if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
     if bash "$script_dir/build.sh" --avr-program "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then

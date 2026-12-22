@@ -234,7 +234,8 @@ build, audits and settings rehearsal without uploading the filesystem or
 generating the RAM image inventory. This profile permits a host toolchain
 cache and requires a fresh target build.
 
-Add `--release-check` to `--installed-rootfs` or `--installed-layout` to
+Add `--release-check` to `--installed-rootfs`, `--installed-layout` or
+`--install-image` to
 include **Check for update** in touchscreen and HTTPS Web Settings. It is
 off by default. All RAM profiles reject the flag. Check `release_check=1`
 in `build-metadata.txt` for an opted-in build.
@@ -327,15 +328,42 @@ the partition end is an upper bound on space for storage. Erase-block
 alignment and filesystem overhead reduce usable space. This check cannot
 prove that an installed system boots, retains settings or recovers.
 
-The same private image then goes through the signed update and
-verification-only first-install builders. A temporary Ed25519 key and
-test OS version `0.0.1` exercise the formats. The host checks both
-signatures, rebuilds the archive and compares the firmware bytes from
-each package with the audited image. The signed update and the stock
-handoff with its compatibility trailer must each fit the partition.
-The host reports both package sizes and removes the test key and packages
-on exit. No archive member runs. This provides no release signature or
-printer-side authentication.
+The same private image then goes through the signed update and the
+first-install builders. The verification-only package is built from
+every such image. The install package is built only from the
+[installable image](#the-installable-image). For this read-only layout
+the build instead requires the install builder to refuse, and to refuse
+because the firmware partition is read-only. A temporary Ed25519 key
+and test OS version `0.0.1` exercise
+the formats. The host checks the signatures, rebuilds each archive and
+compares the firmware bytes from each package with the audited image.
+Each first-install package must fail the other's checks. The signed
+update and the stock handoff with its compatibility trailer must each
+fit the partition. The host reports the package sizes and removes the
+test key and packages on exit. No archive member runs. This provides no
+release signature or printer-side authentication.
+
+### The installable image
+
+`bash image/build.sh --install-image` is the layout rehearsal above with
+one difference: [`install.dtsi`](install.dtsi) makes the firmware
+partition writable, so an installed system can keep settings. The
+bootloader, its environment, the factory data and the user partition
+stay read-only, and the device tree check fails if any of the five
+partitions differs from that. Use a fresh work directory. The build
+exports the audited image as `deneb-install-image.bin` and records its
+SHA-256 as `install_image_sha256` in `build-metadata.txt`.
+
+The manual workflow input `install_image` runs the same build and
+checks. Like the other installed profiles it uploads nothing.
+
+**This image is what a first install would write. Nothing here writes
+it.** Build it locally for a supervised install the owner has approved,
+and keep it out of Git and off recovery media. It is a development
+build: it trusts the test-only update key unless `DENEB_UPDATE_KEY` is
+set, shows installation and factory reset as disabled, and its print
+service refuses commands until the controller receipt exists. See the
+[install path record](../docs/evidence/INSTALL_PATH_2026-12-22.md).
 
 The format rules exist once, in C. The host checkers build
 [`install-file-check`](../tools/install-file-check.c) with the host `cc`
@@ -585,6 +613,8 @@ The development inventory includes both hashes.
 **Do not install this preview.** It has no persistent setup. CI does
 not create an installer. Use a private directory outside Git for the
 following host checks, with OpenSSL 3 and a verified local build.
+Where `busybox` is installed, the self-test runs the package scripts
+under its `ash` as well as under `sh`.
 A test key exercises the format only. Never distribute it or trust a
 key received alongside an unknown package.
 
@@ -654,19 +684,66 @@ The list covers the bytes of the entry script, manifest, firmware
 and compatibility metadata. It cannot detect extra files, authenticate
 itself or protect a later change to a staged file.
 
-The builder accepts only `--verify-only`. Its tar uses the installed
-stock system's test mode. Keep it out of both menus. Stock stops
+With `--verify-only` the tar uses the installed stock system's test
+mode. Keep it out of both menus. Stock stops
 services before running the package. For a supervised console test,
 check the whole archive against the trusted host SHA-256 before
 extraction and verify the entry script before running it. Never put
 either raw payload on recovery media.
+
+### The install package
+
+`--install` in place of `--verify-only` builds `Deneb_install.img`.
+Its script is the verification script up to the stock system's image
+check. It then hands the staged image to the stock updater, which
+writes the firmware partition and restarts the printer.
+**Running it writes flash.** Build it only for a write the owner has
+approved, and keep it off any USB stick that is in the printer for
+another purpose.
+
+It is built only from the [installable image](#the-installable-image).
+The preview signed above marks the firmware partition read-only and
+could never save a setting once installed, so the builder refuses it:
+it unpacks the kernel of the signed image and runs the build's device
+tree check on it. That needs a device tree compiler, `dtc` on the
+`PATH` or the one `DENEB_DTC` names. The OpenWrt build leaves one in
+its work directory, at
+`build_dir/target-mipsel_24kc_musl/linux-ramips_mt76x8/linux-*/scripts/dtc/dtc`.
+Sign the export of an `--install-image` build:
+
+```sh
+bash tools/prepare-image-update.sh "$out_dir/deneb-install-image.bin" "$test_private_key" 0.0.0 2022.4.4 "$install_signed_dir"
+bash tools/build-first-install.sh --install "$install_signed_dir/test.deneb" "$test_public_key" "$install_dir" --sign-archive "$test_private_key"
+bash tools/check-first-install.sh --install --signature "$install_dir/Deneb_install.img" "$install_dir/Deneb_install.img.sig" "$test_public_key"
+bash tools/check-first-install.sh --install "$install_dir/Deneb_install.img" "$install_signed_dir/test.deneb" "$test_public_key"
+```
+
+Every check above takes `--install` as its first option for this
+package, `--handoff` and `--staged` included. Without it the checker
+expects the verification package and refuses this one, and a signature
+made for one package never passes for the other. Check the copy on the
+stick itself, on a computer, before it goes into the printer: neither
+printer menu checks anything before it runs the script.
+
+The script prints "Do not switch the printer off" before it asks for the
+write, and asks for nothing if that line cannot be shown. After it asks,
+it keeps the staged image and never returns to the menu, whatever fails.
+The stock updater ends it. If the script is still running after three
+minutes, the write did not start, and it says so. A run that a signal
+ends before the request leaves the image in RAM: switch the printer off
+and on before another run.
+The [install path record](../docs/evidence/INSTALL_PATH_2026-12-22.md)
+gives the updater's sequence and what no printer has shown yet.
 
 The [measured legacy Deneb overlay](../docs/evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md#inputs)
 uses the stock 1.5.3 kernel (Linux 4.14.81). Other kernels are outside
 this compatibility test. Neither old screen authenticates the entry
 script. A future installer needs an independent way to authenticate
 the package before execution and the signed image before writing, plus
-the [recovery and hardware conditions](../docs/evidence/FIRST_INSTALL_2026-12-13.md#remaining-work).
+the [recovery and hardware conditions](../docs/evidence/INSTALL_PATH_2026-12-22.md#remaining-work).
+What a stock printer can and cannot authenticate is
+[written down](../docs/evidence/INSTALL_PATH_2026-12-22.md#authentication--what-a-stock-printer-can-and-cannot-check),
+and the choice is the owner's.
 
 ## Step 3 controller readback
 
@@ -1120,6 +1197,8 @@ bash tools/check-stock-recovery-selftest.sh
   touch controller, SPI display and named GPIO exports described above).
 - `ethernet-ram.dtsi` enables only the two wired network nodes for the
   manual Ethernet RAM preview.
+- `install.dtsi` makes the `firmware` partition writable, for
+  `--install-image` only.
 - `files/`: default rootfs overlay (`/etc/config/network`,
   `/etc/config/wireless`, `/etc/config/dropbear`, `/etc/config/system`, and
   `/etc/shadow` with the Phase 4 item 10 default `root` password `deneb`).

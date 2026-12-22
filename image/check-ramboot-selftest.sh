@@ -23,8 +23,20 @@ set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 checker="$script_dir/check-ramboot.sh"
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# --fixtures DIR runs every check as usual and leaves its files in DIR, an
+# existing empty directory. Other self-tests take from there the stand-in
+# dtc (fake-dtc), a kernel that passes (clean.kernel) and the installed
+# board with a read-only and with a writable firmware partition
+# (installed.dtb, install.dtb).
+if [[ ${1-} == --fixtures && $# == 2 && -d $2 && -z $(find "$2" -mindepth 1 -print -quit) ]]; then
+    tmp=$2
+elif (( $# )); then
+    printf 'usage: %s [--fixtures EMPTY_DIRECTORY]\n' "$0" >&2
+    exit 2
+else
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+fi
 
 # Stand-in dtc: rejects any invocation other than "-I dtb -O dts -- FILE".
 # Synthetic DTB files start with a 40-byte valid FDT header (magic 0xd00dfeed +
@@ -483,6 +495,38 @@ expect_fail "installed kernel from Linux link step" "ELF magic" \
 LC_ALL=C sed 's/smaps_rollup/            /' "$clean_kernel" > "$tmp/kernel/vmlinux"
 expect_pass "installed board without preview sampler" "${installed_args[@]}" --kernel "$tmp/kernel/vmlinux"
 expect_fail "installed components with RAM image" "usage:" "${installed_args[@]}" --image "$clean_img" --kernel "$clean_kernel"
+# The installable image writes to the firmware partition and to nothing else.
+expect_fail "installed board with a writable-firmware claim" "(firmware) is read-only in an installable image" \
+    "${installed_args[@]}" --writable-firmware --kernel "$clean_kernel"
+awk '/label = "firmware";/ { in_fw=1 } in_fw && /read-only;/ { in_fw=0; next } { print }' "$tmp/installed.dts" > "$tmp/install.dts"
+make_dtb "$tmp/install.dtb" "$tmp/install.dts"
+install_args=(--installed-components --writable-firmware --kernel "$clean_kernel")
+expect_pass "installable board" "${install_args[@]}" --dtb "$tmp/install.dtb"
+expect_fail "installable board checked as read-only" "partition@50000 (firmware) is not marked read-only" \
+    "${installed_args[@]}" --kernel "$clean_kernel" --dtb "$tmp/install.dtb"
+# The same rule on an unpacked image, where the board data follows the kernel.
+make_raw_image "$tmp/install.bin" "$tmp/install.dtb" "$clean_kernel"
+make_raw_image "$tmp/installed.bin" "$tmp/installed.dtb" "$clean_kernel"
+unpacked=(--installed-components --embedded-dtb --image)
+expect_pass "installable board inside an unpacked image" --writable-firmware "${unpacked[@]}" "$tmp/install.bin"
+grep -Fxq 'PASS: installed kernel drivers and printer DTB checked inside the unpacked image, firmware partition writable' "$tmp/out.log"
+expect_pass "installed board inside an unpacked image" "${unpacked[@]}" "$tmp/installed.bin"
+expect_fail "read-only board inside an unpacked image as installable" "(firmware) is read-only in an installable image" \
+    --writable-firmware "${unpacked[@]}" "$tmp/installed.bin"
+expect_fail "installable board inside an unpacked image as read-only" "partition@50000 (firmware) is not marked read-only" \
+    "${unpacked[@]}" "$tmp/install.bin"
+expect_fail "unpacked image without board data" "aligned trailing DTB" --writable-firmware "${unpacked[@]}" "$clean_kernel"
+expect_fail "unpacked image with a separate kernel" "usage:" --writable-firmware "${unpacked[@]}" "$tmp/install.bin" --kernel "$clean_kernel"
+expect_fail "unpacked image without a DTB source" "usage:" --installed-components --writable-firmware --image "$tmp/install.bin"
+for label in u-boot u-boot-env factory user; do
+    awk -v label="label = \"$label\";" 'index($0, label) { in_p=1 } in_p && /read-only;/ { in_p=0; next } { print }' \
+        "$tmp/install.dts" > "$mut"
+    make_dtb "$tmp/unprotected.dtb" "$mut"
+    expect_fail "installable board with writable $label" "($label) is not marked read-only" \
+        "${install_args[@]}" --dtb "$tmp/unprotected.dtb"
+done
+expect_fail "writable firmware in a RAM image" "usage:" --writable-firmware --image "$clean_img" --dtb "$clean_dtb"
+expect_fail "writable firmware in the wired preview" "usage:" --writable-firmware "${wired_args[@]}"
 expect_fail "installed components with RAM profile" "usage:" "${installed_args[@]}" --avr-probe --kernel "$clean_kernel"
 expect_fail "installed board without controller reset" "must export deneb-avr-reset" \
     --installed-components --kernel "$clean_kernel" --dtb "$tmp/wired.dtb"

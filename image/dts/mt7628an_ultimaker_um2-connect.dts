@@ -8,7 +8,8 @@
  *   - replaces the OpenWrt reset key with a passive GPIO 38 input and
  *     gives Deneb a GPIO 19 backlight output;
  *   - marks the 0x1f30000 firmware partition and 0x80000 user partition
- *     read-only (stays read-only until step 4);
+ *     read-only (image/install.dtsi makes firmware writable, for the
+ *     installable image only);
  *   - disables ethernet and esw so no router/LAN traffic leaves the board
  *     during early RAM-boot bring-up;
  *   - replaces upstream's 40 MHz linux,spidev node on SPI0 CS1 with

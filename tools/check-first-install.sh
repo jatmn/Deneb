@@ -6,11 +6,21 @@ here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/build-first-install.sh
 source "$here/build-first-install.sh"
 usage() {
-    fail 'usage: check-first-install.sh ARCHIVE.img SIGNED_UPDATE TRUSTED_PUBLIC_KEY
-       check-first-install.sh --signature ARCHIVE.img SIGNATURE TRUSTED_PUBLIC_KEY
-       check-first-install.sh --handoff ARCHIVE.img SIGNATURE SIGNED_UPDATE TRUSTED_PUBLIC_KEY
-       check-first-install.sh --staged ARCHIVE.img SIGNATURE SIGNED_UPDATE TRUSTED_PUBLIC_KEY STAGING_DIRECTORY'
+    fail 'usage: check-first-install.sh [--install] ARCHIVE.img SIGNED_UPDATE TRUSTED_PUBLIC_KEY
+       check-first-install.sh [--install] --signature ARCHIVE.img SIGNATURE TRUSTED_PUBLIC_KEY
+       check-first-install.sh [--install] --handoff ARCHIVE.img SIGNATURE SIGNED_UPDATE TRUSTED_PUBLIC_KEY
+       check-first-install.sh [--install] --staged ARCHIVE.img SIGNATURE SIGNED_UPDATE TRUSTED_PUBLIC_KEY STAGING_DIRECTORY
+Without --install the archive must be the verification-only package.'
 }
+# The caller states which package it expects. Nothing is read from the
+# archive to decide, and each mode has its own signature record.
+mode=verify-only
+kind=verification-only
+if [[ ${1-} == --install ]]; then
+    mode=install
+    kind=install
+    shift
+fi
 signature=
 update=
 staged=
@@ -50,13 +60,13 @@ archive_sha=$(digest "$scratch/archive")
 if [[ -n $signature ]]; then
     read_update_key "$scratch/public" "$scratch/key"
     head -c 65 < "$signature" > "$scratch/archive.sig"
-    archive_record "$archive_sha" > "$scratch/record"
+    archive_record "$mode" "$archive_sha" > "$scratch/record"
     verify_archive_signature "$scratch"
 fi
 if [[ -n $update ]]; then
-    bash "$here/build-first-install.sh" --verify-only "$update" "$scratch/public" "$scratch/rebuilt" >/dev/null
-    expected=$scratch/rebuilt/Deneb_verify_only.img
-    cmp -s "$expected" "$scratch/archive" || fail 'archive differs from the verification-only rebuild'
+    bash "$here/build-first-install.sh" "--$mode" "$update" "$scratch/public" "$scratch/rebuilt" >/dev/null
+    expected=$scratch/rebuilt/$(archive_name "$mode")
+    cmp -s "$expected" "$scratch/archive" || fail "archive differs from the $kind rebuild"
 fi
 if [[ -n $signature && -n $update ]]; then
     # Derive an independent manifest for the four files after transfer.
@@ -102,17 +112,17 @@ if [[ -n $signature && -n $update ]]; then
         fi
     done
     if [[ -n $staged ]]; then
-        printf 'PASS: staged files match the signed verification-only archive and rebuild (%s bytes, SHA-256 %s)\n' "$bytes" "$archive_sha"
+        printf 'PASS: staged files match the signed %s archive and rebuild (%s bytes, SHA-256 %s)\n' "$kind" "$bytes" "$archive_sha"
         echo 'HOST only. No hardware action is authorized.'
         exit 0
     fi
     cat "$scratch/members" || fail 'cannot write handoff manifest'
-    printf 'PASS: verification-only archive matches signature and rebuild (%s bytes, SHA-256 %s)\n' "$bytes" "$archive_sha" >&2
+    printf 'PASS: %s archive matches signature and rebuild (%s bytes, SHA-256 %s)\n' "$kind" "$bytes" "$archive_sha" >&2
     echo 'HOST only. Check the staged files separately. No hardware action is authorized.' >&2
     exit 0
 elif [[ -n $signature ]]; then
-    printf 'PASS: verification-only archive signature matches (%s bytes, SHA-256 %s)\n' "$bytes" "$archive_sha"
+    printf 'PASS: %s archive signature matches (%s bytes, SHA-256 %s)\n' "$kind" "$bytes" "$archive_sha"
 else
-    printf 'PASS: verification-only archive matches rebuild (%s bytes, SHA-256 %s)\n' "$bytes" "$archive_sha"
+    printf 'PASS: %s archive matches rebuild (%s bytes, SHA-256 %s)\n' "$kind" "$bytes" "$archive_sha"
 fi
 echo 'HOST only. No hardware action is authorized.'

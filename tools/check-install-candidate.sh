@@ -2,12 +2,23 @@
 # SPDX-License-Identifier: MPL-2.0
 # Compare the candidate with the local kernel and board-audited device tree.
 # With an installed rootfs, also check the services and use a temporary key
-# to build and verify the signed update and verification-only first-install archive.
+# to build and verify the signed update and the verification archive.
+# --installable declares the image with a writable firmware partition. For
+# it the install archive is built, compared and removed here, and nothing
+# runs it. For every other image the builder must refuse to make one.
+# The install builder needs a device tree compiler: dtc or DENEB_DTC.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=tools/check-image-update.sh
 source "$here/check-image-update.sh"
-[[ $# == 3 || $# == 4 ]] || fail 'usage: check-install-candidate.sh SYSUPGRADE RAW_KERNEL AUDITED_DTB [INSTALLED_ROOTFS]'
+installable=0
+if [[ ${1-} == --installable ]]; then
+    installable=1
+    shift
+fi
+[[ $# == 4 || ( $# == 3 && $installable == 0 ) ]] ||
+    fail 'usage: check-install-candidate.sh SYSUPGRADE RAW_KERNEL AUDITED_DTB [INSTALLED_ROOTFS]
+       check-install-candidate.sh --installable SYSUPGRADE RAW_KERNEL AUDITED_DTB INSTALLED_ROOTFS'
 for file in "$1" "$2" "$3"; do
     [[ -f $file && -s $file && ! -L $file ]] || fail 'missing regular build product'
 done
@@ -84,6 +95,17 @@ if [[ $# == 4 ]]; then
 
     bash "$here/build-first-install.sh" --verify-only "$update" "$tmp/public" "$tmp/first" \
         --sign-archive "$tmp/private"
+    if (( installable )); then
+        bash "$here/build-first-install.sh" --install "$update" "$tmp/public" "$tmp/install" \
+            --sign-archive "$tmp/private"
+    elif bash "$here/build-first-install.sh" --install "$update" "$tmp/public" "$tmp/install" \
+            --sign-archive "$tmp/private" > "$tmp/refusal" 2>&1; then
+        fail 'built an install archive for an image that was not declared installable'
+    elif [[ -e $tmp/install ]] ||
+         ! grep -Fq '(firmware) is read-only in an installable image' "$tmp/refusal"; then
+        cat "$tmp/refusal" >&2
+        fail 'the install builder refused this image for another reason than its read-only firmware partition'
+    fi
     rm -- "$tmp/private"
     archive="$tmp/first/Deneb_verify_only.img"
     bash "$here/check-first-install.sh" --signature "$archive" "$archive.sig" "$tmp/public"
@@ -93,4 +115,22 @@ if [[ $# == 4 ]]; then
         fail 'first-install firmware differs from audited image'
     printf 'PASS: signed update (%s bytes) and verification archive (%s bytes) match the audited image\n' \
         "$(stat -c %s "$update")" "$(stat -c %s "$archive")"
+    if (( ! installable )); then
+        echo 'PASS: no install archive: the firmware partition of this image is read-only'
+        exit 0
+    fi
+    # The same image in the package that would write it. Each package must
+    # fail the other's checks, so one can never stand in for the other.
+    install="$tmp/install/Deneb_install.img"
+    bash "$here/check-first-install.sh" --install --signature "$install" "$install.sig" "$tmp/public"
+    bash "$here/check-first-install.sh" --install "$install" "$update" "$tmp/public"
+    if bash "$here/check-first-install.sh" "$install" "$update" "$tmp/public" >/dev/null 2>&1 ||
+       bash "$here/check-first-install.sh" --signature "$install" "$install.sig" "$tmp/public" >/dev/null 2>&1 ||
+       bash "$here/check-first-install.sh" --install --signature "$archive" "$archive.sig" "$tmp/public" >/dev/null 2>&1; then
+        fail 'a first-install archive passed as the other kind'
+    fi
+    tar -xOf "$install" firmware.bin | cmp -s - "$tmp/image" ||
+        fail 'install archive firmware differs from audited image'
+    printf 'PASS: install archive (%s bytes) matches the audited image. HOST only, removed here, nothing written\n' \
+        "$(stat -c %s "$install")"
 fi

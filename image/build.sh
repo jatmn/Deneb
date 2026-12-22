@@ -52,6 +52,7 @@ ethernet_ram=0
 install_candidate=0
 installed_rootfs=0
 installed_layout=0
+install_image=0
 release_check=0
 avr_probe=0
 avr_program=0
@@ -78,6 +79,8 @@ usage: image/build.sh [OPTIONS]
   --install-candidate  Full interactive preview plus a read-only SquashFS candidate
   --installed-rootfs  Build the installed services as a filesystem archive only
   --installed-layout  Check firmware fit and both signed formats without exporting them
+  --install-image     The installed layout with a writable firmware partition.
+                      Exports the image a supervised install would write
   --release-check     Enable manual stable version checks in either installed profile
   --interactive-ram  Full build with interactive menus and a read-only Web dashboard
   --ethernet-ram     Separate interactive RAM preview with wired DHCP at boot
@@ -142,6 +145,10 @@ while [ "$#" -gt 0 ]; do
             installed_layout=1
             shift
             ;;
+        --install-image)
+            install_image=1
+            shift
+            ;;
         --release-check)
             release_check=1
             shift
@@ -182,13 +189,15 @@ done
 
 # Reuse all interactive preview restrictions, including the fresh tree
 # and target-cache exclusion.
-if (( interactive_ram + install_candidate + ethernet_ram + installed_rootfs + installed_layout > 1 )); then
+if (( interactive_ram + install_candidate + ethernet_ram + installed_rootfs + installed_layout + install_image > 1 )); then
     echo 'FAIL: select only one image profile' >&2
     exit 2
 fi
+# The installable image is the installed layout with one partition writable.
+if (( install_image )); then installed_layout=1; fi
 if (( installed_layout )); then installed_rootfs=1; fi
 if (( release_check && !installed_rootfs )); then
-    echo 'FAIL: --release-check requires --installed-rootfs or --installed-layout' >&2
+    echo 'FAIL: --release-check requires --installed-rootfs, --installed-layout or --install-image' >&2
     exit 2
 fi
 if (( install_candidate || ethernet_ram )); then
@@ -206,6 +215,7 @@ if (( interactive_ram || installed_rootfs )) && { (( stock_ram_verifier || incre
     profile=--interactive-ram
     if (( installed_rootfs )); then profile=--installed-rootfs; fi
     if (( installed_layout )); then profile=--installed-layout; fi
+    if (( install_image )); then profile=--install-image; fi
     if (( ethernet_ram )); then profile=--ethernet-ram; fi
     if (( install_candidate )); then profile=--install-candidate; fi
     echo "FAIL: $profile needs a full build without a target cache or stock verifier" >&2
@@ -815,6 +825,9 @@ fi
 if (( ethernet_ram || installed_rootfs )); then
     cat "$script_dir/ethernet-ram.dtsi" >> "$ramips/dts/mt7628an_ultimaker_um2-connect.dts"
 fi
+if (( install_image )); then
+    cat "$script_dir/install.dtsi" >> "$ramips/dts/mt7628an_ultimaker_um2-connect.dts"
+fi
 
 # 5. Download upstream sources (SHA-256 verified by OpenWrt Makefiles).
 t0=$(date +%s)
@@ -964,7 +977,9 @@ if (( installed_rootfs )); then
     fi
     tar -tzf "$archive" >/dev/null
     # Check the board and drivers in place before inspecting any combined output.
-    bash "$script_dir/check-ramboot.sh" --installed-components \
+    installed_args=(--installed-components)
+    if (( install_image )); then installed_args+=(--writable-firmware); fi
+    bash "$script_dir/check-ramboot.sh" "${installed_args[@]}" \
         --kernel "$raw_kernel" --dtb "$dtb_file" --dtc "$dtc_bin"
 else
     if [ "${#images[@]}" -ne 1 ]; then
@@ -1015,7 +1030,10 @@ if (( install_candidate || installed_layout )); then
     [[ ${#candidates[@]} == 1 ]] || { echo 'FAIL: expected one printer SquashFS image' >&2; exit 1; }
     check_args=("${candidates[0]}" "$raw_kernel" "$dtb_file")
     if (( installed_layout )); then check_args+=("$rootfs_dir"); fi
-    bash "$repo_root/tools/check-install-candidate.sh" "${check_args[@]}"
+    # Only the installable image may yield an install archive. The builder
+    # of that archive audits the device tree with the compiler built here.
+    if (( install_image )); then check_args=(--installable "${check_args[@]}"); fi
+    DENEB_DTC=$dtc_bin bash "$repo_root/tools/check-install-candidate.sh" "${check_args[@]}"
 fi
 
 # Measure what the notices add to a SquashFS root filesystem, with
@@ -1064,6 +1082,10 @@ fi
 if (( install_candidate )); then
     cp -- "${candidates[0]}" "$stage_dir/deneb-squashfs.candidate"
 fi
+if (( install_image )); then
+    # The exact bytes that passed check-install-candidate.sh above.
+    cp -- "${candidates[0]}" "$stage_dir/deneb-install-image.bin"
+fi
 cp -- "$manifest_file" "$stage_dir/"
 cp -- "$work_dir/.config" "$stage_dir/openwrt.config"
 cp -- "${kernel_configs[0]}" "$stage_dir/kernel.config"
@@ -1092,6 +1114,10 @@ total_seconds=$(( $(date +%s) - build_start ))
         printf 'release_check=%s\n' "$release_check"
         if (( installed_layout )); then
             printf 'installed_layout_bytes=%s\n' "$(stat -c %s -- "${candidates[0]}")"
+        fi
+        if (( install_image )); then
+            printf 'install_image=deneb-install-image.bin\n'
+            printf 'install_image_sha256=%s\n' "$(sha256sum < "${candidates[0]}" | cut -c1-64)"
         fi
     else
         printf 'ramboot_image=%s\n' "$ramboot_name"
@@ -1130,3 +1156,13 @@ stage_dir=''
 
 printf '==> Build complete in %ds. Artifacts in %s:\n' "$total_seconds" "$output_dir"
 ls -lh "$output_dir"
+# The workflow keeps this image on the runner. Its digest in the log lets
+# two builds be compared without the bytes.
+if (( install_image )); then
+    image_digest=$(sha256sum < "$output_dir/deneb-install-image.bin" | cut -c1-64)
+    if [[ ! $image_digest =~ ^[0-9a-f]{64}$ ]]; then
+        echo 'FAIL: cannot hash the installable image' >&2
+        exit 1
+    fi
+    printf '==> Installable image SHA-256 %s\n' "$image_digest"
+fi
