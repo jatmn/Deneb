@@ -6,7 +6,8 @@ Cura job carries. Deneb's review reader returned the expected values for
 33 files sliced by PrusaSlicer 2.9.2 and OrcaSlicer 2.5.4. No printer was
 used for this record. A
 [later RAM boot](RAM_PREVIEW_ROUND1_2026-12-22.md#target--usb-folders-and-job-review)
-showed the values on the touchscreen for four of the files.
+showed the values on the touchscreen for comment-only copies of four of
+the files.
 
 The owner decided on 2026-12-18 that these jobs state their material and
 nozzle as Cura jobs do

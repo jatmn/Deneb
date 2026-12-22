@@ -142,7 +142,7 @@ Tough PLA or an imported PLA included.
 The review reader returned the expected values for files from both
 slicers in the [host runs](evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md),
 and the profile test reads them for every preset. One printer showed
-them for four such files in a
+them for comment-only copies of four such files in a
 [RAM boot](evidence/RAM_PREVIEW_ROUND1_2026-12-22.md#target--usb-folders-and-job-review).
 None of those jobs was printed.
 
