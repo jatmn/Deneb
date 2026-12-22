@@ -24,7 +24,17 @@
 #include <sys/ioctl.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <time.h>
 #include <unistd.h>
+
+/* Move the clock forward to end a wait without sleeping through it. */
+static long long clock_skew_ms;
+static int mock_clock(clockid_t id, struct timespec *now)
+{
+    int rc = clock_gettime(id, now);
+    now->tv_sec += clock_skew_ms / 1000;
+    return rc;
+}
 
 static pid_t held_pid, second_pid;
 static pid_t mock_waitpid(pid_t pid, int *status, int options)
@@ -34,7 +44,9 @@ static pid_t mock_waitpid(pid_t pid, int *status, int options)
     return waitpid(pid, status, options);
 }
 #define waitpid mock_waitpid
+#define clock_gettime mock_clock
 #include "../src/usb_child.h"
+#undef clock_gettime
 #undef waitpid
 
 #ifndef STATX_MNT_ID_UNIQUE
@@ -278,12 +290,14 @@ static int mock_openat(int dir, const char *name, int flags)
 #undef fopen
 #undef lstat
 
+/* A helper that is still starting or reading is late, never failed. */
 static void expect_identity(unsigned long long expected)
 {
     unsigned long long current;
     long long until = usb_milliseconds() + 5000;
-    while (!usb_media_lookup(&current)) {
-        assert(!current && usb_milliseconds() < until);
+    usb_lookup_t lookup;
+    while ((lookup = usb_media_lookup(&current)) != USB_LOOKUP_READY) {
+        assert(lookup == USB_LOOKUP_PENDING && !current && usb_milliseconds() < until);
         usleep(10000);
     }
     assert(current == expected);
@@ -293,7 +307,7 @@ static pid_t pause_lookup(void)
 {
     assert(!close(open("stall", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     unsigned long long current = 100;
-    assert(!usb_media_lookup(&current) && !current && late_reply && identity_pid > 0);
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current && late_reply && identity_pid > 0);
     long long until = usb_milliseconds() + 5000;
     int status;
     pid_t pid;
@@ -306,37 +320,96 @@ static pid_t pause_lookup(void)
     return pid;
 }
 
+/* The answer to a late request has arrived, or its helper has gone. */
+static void await_reply(short events)
+{
+    struct pollfd reply = {.fd = identity_fd, .events = POLLIN};
+    assert(poll(&reply, 1, 5000) == 1 && (reply.revents & events));
+}
+
 static void check_identity_timeout(void)
 {
     alarm(30);
     char dir[] = "./identity-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
+
+    /* The first helper after boot starts slowly. Thirty lookups over more
+     * than 300 ms all wait for that one helper: none replaces it, and none
+     * reports a failure that a scan would show as incomplete. */
+    assert(!close(open("cold-start", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    unsigned long long current = 100;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current && identity_pid > 0);
+    pid_t pid = identity_pid;
+    for (int i = 0; i < 30; ++i) {
+        usleep(10000);
+        current = 100;
+        assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+        assert(identity_pid == pid && !retired_identity && identity_fd >= 0);
+    }
+    assert(!waitpid(pid, NULL, WNOHANG) && !unlink("cold-start"));
     expect_identity(100);
+    assert(identity_pid == pid && late_since < 0);
 
     /* Release a stale answer after replacement. The next lookup must
      * discard that packet and ask for a fresh sequence on the same socket. */
-    pid_t pid = pause_lookup();
+    pid = pause_lookup();
     assert(!close(open("replacement", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     assert(!kill(pid, SIGCONT));
-    struct pollfd reply = {.fd = identity_fd, .events = POLLIN};
-    assert(poll(&reply, 1, 5000) == 1 && (reply.revents & POLLIN));
+    await_reply(POLLIN);
     expect_identity(101);
     assert(identity_pid == pid);
 
-    /* A second stall never resumes. Keep its PID pending to model a
+    /* A wait that no screen polled to its end was abandoned. When the
+     * next request is late too, it starts a new wait on the same helper. */
+    pause_lookup();
+    assert(!kill(pid, SIGCONT));
+    await_reply(POLLIN);
+    clock_skew_ms += DENEB_USB_TIMEOUT_MS;
+    pause_lookup();
+    assert(identity_pid == pid && !kill(pid, SIGCONT));
+    await_reply(POLLIN);
+    expect_identity(101);
+    assert(identity_pid == pid);
+
+    /* A helper that exits while a request is open fails that lookup at
+     * once. An idle one that has gone is replaced within the next lookup. */
+    pause_lookup();
+    siginfo_t info = {0};
+    assert(!kill(pid, SIGKILL) && !waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
+    await_reply(POLLHUP);
+    current = 100;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
+    assert(!identity_pid && !retired_identity);
+    expect_identity(101);
+    pid = identity_pid;
+    assert(pid > 0 && !kill(pid, SIGKILL) && !waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
+    expect_identity(101);
+    assert(identity_pid > 0 && identity_pid != pid && !retired_identity);
+
+    /* A second stall never resumes. The lookup stays late until the limit,
+     * then fails and kills the helper. Keep its PID pending to model a
      * killed task in kernel I/O while the new helper detects a new disk. */
     held_pid = pause_lookup();
     assert(!unlink("replacement"));
-    expect_identity(100);
-    assert(identity_pid != held_pid && retired_identity == held_pid);
-    siginfo_t info = {0};
+    clock_skew_ms += DENEB_USB_TIMEOUT_MS / 2;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && identity_pid == held_pid);
+    clock_skew_ms += DENEB_USB_TIMEOUT_MS / 2;
+    current = 100;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
     assert(!waitid(P_PID, held_pid, &info, WEXITED | WNOWAIT));
     assert(info.si_code == CLD_KILLED && info.si_status == SIGKILL);
+    expect_identity(100);
+    assert(identity_pid != held_pid && retired_identity == held_pid);
     /* With both slots occupied, never spawn a third helper. Freeing
      * either slot must allow a new lookup while the other stays held. */
     second_pid = pause_lookup();
-    unsigned long long current = 100;
-    assert(!usb_media_lookup(&current) && !current && identity_fd < 0);
+    clock_skew_ms += DENEB_USB_TIMEOUT_MS / 2;
+    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && identity_pid == second_pid);
+    clock_skew_ms += DENEB_USB_TIMEOUT_MS / 2;
+    for (int i = 0; i < 2; ++i) {
+        current = 100;
+        assert(usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
+    }
     assert(identity_pid == second_pid && retired_identity == held_pid);
     assert(!waitid(P_PID, second_pid, &info, WEXITED | WNOWAIT));
     assert(info.si_code == CLD_KILLED && info.si_status == SIGKILL);
@@ -856,6 +929,9 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--usb-identity")) {
         identity_fixture = true;
+        /* A cold start: the program is not ready to answer yet. */
+        while (!access("cold-start", F_OK))
+            usleep(1000);
         return usb_identity_child();
     }
     /* Children start from the fixture's defaults in the caller's directory. */

@@ -121,13 +121,17 @@ unsigned long long usb_media_root(const char *drive, char *path, size_t size)
     memcpy(path, "usb", sizeof("usb"));
     return expected;
 }
-static bool miss_identity;
-bool usb_media_lookup(unsigned long long *drive)
+/* PENDING is a helper that has not answered yet. FAILED is one that the
+ * lookup gave up on. */
+#define LATE USB_LOOKUP_PENDING
+#define LOST USB_LOOKUP_FAILED
+static usb_lookup_t identity = USB_LOOKUP_READY;
+usb_lookup_t usb_media_lookup(unsigned long long *drive)
 {
-    /* A failed lookup must never be used as evidence that a disk is
-     * still present, even if the output holds the last valid sequence. */
+    /* A late or failed lookup must never be used as evidence that a disk
+     * is still present, even if the output holds the last valid sequence. */
     *drive = usb_present ? atomic_load(&mount_id) : 0;
-    return !miss_identity;
+    return identity;
 }
 bool usb_media_on_mount(int fd)
 {
@@ -569,10 +573,19 @@ static void check_usb_review(void)
                    "'-q get " DENEB_PROFILE_SECTION "nozzle_size') echo 0.6 ;;\n"
                    "*) exit 1 ;;\nesac\n", deneb_print_profile_material_choice(2)->guid) > 0);
     assert(!fclose(uci) && !chmod("uci", 0700));
-    miss_identity = true;
+    /* The first USB screen after boot can open before the identity helper
+     * has started. The page keeps scanning for as many refreshes as that
+     * takes, and for a failed lookup too: it never reports a result. */
+    identity = LATE;
     select_row(7, 1, "menu.print");
-    assert(!scanning && has_text(root(), locale_get("update.scanning")));
-    miss_identity = false;
+    for (int i = 0; i < 9; ++i) {
+        assert(!scanning && retry_listing && has_text(root(), locale_get("update.scanning")));
+        assert(!has_text(root(), locale_get("update.incomplete")));
+        assert(!has_text(root(), locale_get("preview.no_usb")));
+        identity = i == 7 ? LOST : LATE;
+        screen_print.refresh();
+    }
+    identity = USB_LOOKUP_READY;
     screen_print.refresh();
     assert(has_text(root(), locale_get("preview.no_usb")));
     assert(has_text(root(), locale_get("preview.read_only")));
@@ -592,10 +605,10 @@ static void check_usb_review(void)
     usb_present = true;
     screen_print.refresh();
     wait_for_marker("reading");
-    miss_identity = true;
+    identity = LATE;
     screen_print.refresh();
     assert(scanning && !discard_scan && !atomic_load(&scan.cancel));
-    miss_identity = false;
+    identity = USB_LOOKUP_READY;
     screen_print.refresh();
     assert(has_text(root(), locale_get("update.scanning")));
     screen_mgr_pop();
@@ -731,27 +744,29 @@ static void check_usb_review(void)
     assert(selected_idx == 0);
     lv_obj_t *pager = lv_obj_get_child(overflow, -1);
     assert(lv_obj_has_state(lv_obj_get_child(pager, 0), LV_STATE_DISABLED));
-    /* Even if Next itself is a second miss, retain the page without
+    /* Even if Next itself meets a failed lookup, retain the page without
      * reading a directory until a fresh identity matches the disk. */
-    miss_identity = true;
+    identity = LATE;
     screen_print.refresh();
+    identity = LOST;
     lv_obj_send_event(lv_obj_get_child(pager, -1), LV_EVENT_CLICKED, NULL);
     assert(retry_listing && !scanning && !file_count && file_offset == MAX_FILES);
     assert(has_text(overflow, locale_get("update.scanning")));
     screen_print.refresh();
+    identity = LATE;
     screen_print.refresh();
     assert(retry_listing && !scanning && !file_count && file_offset == MAX_FILES);
     assert(!has_text(overflow, locale_get("preview.no_usb")));
-    miss_identity = false;
+    identity = USB_LOOKUP_READY;
     finish_scan();
     assert(selected_idx == -1 && !selected_name[0] && !selected_path[0]);
     assert(file_count == 1 && !more_files && has_text(overflow, "Page 2"));
     lv_obj_send_event(file_buttons[0], LV_EVENT_CLICKED, NULL);
-    miss_identity = true;
+    identity = LATE;
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(root(), 2), 0), LV_EVENT_CLICKED, NULL);
     assert(!scanning && selected_idx == 0 && file_offset == MAX_FILES);
     assert(has_text(root(), locale_get("update.incomplete")));
-    miss_identity = false;
+    identity = USB_LOOKUP_READY;
     screen_print.refresh();
     assert(file_count == 1 && has_text(overflow, "Page 2"));
     for (int i = 0; i < MAX_FILES; ++i)
@@ -770,15 +785,16 @@ static void check_usb_review(void)
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(root(), 2), 0), LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(scan.pending && has_text(status_msg, locale_get("usb.review_timeout")));
-    miss_identity = true;
+    identity = LATE;
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
     assert(retry_listing && !scanning && file_offset == MAX_FILES);
     assert(has_text(overflow, locale_get("usb.waiting")));
     assert(!has_text(overflow, locale_get("update.scanning")));
+    identity = LOST;
     screen_print.refresh();
     assert(scan.pending && retry_listing && file_offset == MAX_FILES);
     assert(has_text(overflow, locale_get("usb.waiting")));
-    miss_identity = false;
+    identity = USB_LOOKUP_READY;
     screen_print.refresh();
     assert(scan.pending && !scanning && has_text(overflow, locale_get("usb.waiting")));
     assert(!unlink("usb/extra.gcode"));
@@ -798,22 +814,24 @@ static void check_usb_review(void)
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(file_count == MAX_FILES && !file_offset && has_text(overflow, "Page 1"));
-    /* The same rule holds when the replacement arrives during a missed lookup. */
-    miss_identity = true;
+    /* The same rule holds when the replacement arrives during a late lookup. */
+    identity = LATE;
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
+    identity = LOST;
     screen_print.refresh();
     assert(retry_listing && !scanning && file_offset == MAX_FILES);
     ++mount_id;
-    miss_identity = false;
+    identity = USB_LOOKUP_READY;
     finish_scan();
     assert(file_count == MAX_FILES && !file_offset && has_text(overflow, "Page 1"));
     /* Confirmed removal drops a queued page and clears the pager. */
-    miss_identity = true;
+    identity = LATE;
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
+    identity = LOST;
     screen_print.refresh();
     assert(retry_listing && !scanning && file_offset == MAX_FILES);
     usb_present = false;
-    miss_identity = false;
+    identity = USB_LOOKUP_READY;
     screen_print.refresh();
     assert(!retry_listing && !scanning && !file_offset && !file_count);
     assert(has_text(overflow, locale_get("preview.no_usb")));
@@ -873,9 +891,9 @@ static void check_usb_review(void)
     assert(retry_review && !scanning && scan.pending);
     assert(has_text(root(), "Waiting for USB to retry review..."));
     /* Refresh cancels the request even when the drive reply is late. */
-    miss_identity = true;
+    identity = LATE;
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
-    miss_identity = false;
+    identity = USB_LOOKUP_READY;
     screen_print.refresh();
     assert(!retry_review && !scanning && scan.pending && selected_idx == 0);
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
@@ -896,23 +914,23 @@ static void check_usb_review(void)
     assert(!has_text(root(), locale_get("print.requirements")));
     screen_mgr_pop();
     assert(!unlink("wrong-file"));
-    miss_identity = true;
+    identity = LATE;
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     assert(!scanning && selected_idx == 0 && has_text(list, "test.gcode"));
-    miss_identity = false;
+    identity = USB_LOOKUP_READY;
     screen_print.refresh();
-    miss_identity = true;
+    identity = LATE;
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     assert(!scanning && selected_idx == 0 && has_text(root(), locale_get("update.incomplete")));
-    miss_identity = false;
+    identity = USB_LOOKUP_READY;
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     until = test_ms() + 5000;
     while (!atomic_load(&scan.done))
         wait_step(until, NULL);
-    miss_identity = true;
+    identity = LATE;
     screen_print.refresh();
     assert(scanning && !strcmp(screen_mgr_current_name(), "menu.print"));
-    miss_identity = false;
+    identity = USB_LOOKUP_READY;
     finish_scan();
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
     assert(has_text(root(), locale_get("print.requirements")));
@@ -924,19 +942,24 @@ static void check_usb_review(void)
     assert(has_text(root(), locale_get("preview.read_only")));
     assert(!has_text(root(), locale_get("print.start")));
     assert(!has_text(root(), locale_get("print_conflict.continue")));
-    miss_identity = true;
+    /* A late lookup keeps the review open, however long it stays late.
+     * Only a failed one closes it and clears the rows behind it. */
+    identity = LATE;
+    for (int i = 0; i < 8; ++i) {
+        screen_review.refresh();
+        assert(!strcmp(screen_mgr_current_name(), "print.review"));
+    }
+    identity = USB_LOOKUP_READY;
     screen_review.refresh();
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
-    miss_identity = false;
+    identity = LATE;
     screen_review.refresh();
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
-    miss_identity = true;
-    screen_review.refresh();
-    assert(!strcmp(screen_mgr_current_name(), "print.review"));
+    identity = LOST;
     screen_review.refresh();
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && !has_text(root(), "test.gcode"));
     assert(!has_text(root(), locale_get("preview.no_usb")) && !scanning && retry_listing);
-    miss_identity = false;
+    identity = USB_LOOKUP_READY;
     screen_print.refresh();
     finish_scan();
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
@@ -951,9 +974,24 @@ static void check_usb_review(void)
      * stick must start at the root, even if it has the same nested job. */
     assert(!mkdir("usb/Parts", 0700));
     assert(!rename("usb/test.gcode", "usb/Parts/Macro Lens.gcode"));
+    /* Open Print from USB with a stick in while the helper is still late.
+     * The list appears when it answers, without a tap. */
+    screen_mgr_pop();
     usb_present = true;
+    identity = LATE;
+    select_row(7, 1, "menu.print");
+    for (int i = 0; i < 8; ++i) {
+        screen_print.refresh();
+        assert(!scanning && !file_count && has_text(root(), locale_get("update.scanning")));
+        assert(!has_text(root(), locale_get("update.incomplete")));
+    }
+    identity = USB_LOOKUP_READY;
     screen_print.refresh();
+    assert(scanning);
     finish_scan();
+    refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
+    list = lv_obj_get_child(root(), 1);
+    review = lv_obj_get_child(lv_obj_get_child(root(), 2), 0);
     assert(has_text(list, "Parts") && !has_text(list, "Macro Lens.gcode"));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
     finish_scan();
@@ -1094,25 +1132,53 @@ static void check_update_info(void)
     usb_present = false;
     check_update_scan(scan, locale_get("preview.no_usb"));
     usb_present = true;
-    miss_identity = true;
+    /* The first scan after boot: the identity helper is still starting.
+     * The page says it is scanning for as many refreshes as that takes,
+     * then scans. It never reports an incomplete scan for a late helper. */
+    identity = LATE;
     lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
-    assert(lv_obj_has_state(scan, LV_STATE_DISABLED));
-    assert(has_text(root(), locale_get("update.scanning")));
-    miss_identity = false;
+    for (int i = 0; i < 20; ++i) {
+        assert(lv_obj_has_state(scan, LV_STATE_DISABLED) && atomic_load(&result) == CHECKING);
+        assert(has_text(root(), locale_get("update.scanning")));
+        assert(!has_text(root(), locale_get("update.incomplete")));
+        screen_update.refresh();
+    }
+    identity = USB_LOOKUP_READY;
     long long deadline = test_ms() + 5000;
     while (lv_obj_has_state(scan, LV_STATE_DISABLED))
         wait_step(deadline, &screen_update);
     assert(has_text(root(), deneb_found(1)));
-    miss_identity = true;
-    screen_update.refresh();
-    assert(has_text(root(), deneb_found(1)));
-    miss_identity = false;
+    /* A late confirmation keeps the count. A new disk withdraws it. */
+    identity = LATE;
+    for (int i = 0; i < 20; ++i) {
+        screen_update.refresh();
+        assert(has_text(root(), deneb_found(1)));
+    }
+    identity = USB_LOOKUP_READY;
     ++mount_id;
     screen_update.refresh();
     assert(has_text(root(), locale_get("update.incomplete")));
-    miss_identity = true;
-    check_update_scan(scan, locale_get("update.incomplete"));
-    miss_identity = false;
+    /* A helper that the lookup gave up on ends the scan at once, before
+     * any volume is opened, and withdraws a count it cannot confirm. */
+    identity = LOST;
+    lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
+    assert(!lv_obj_has_state(scan, LV_STATE_DISABLED) && atomic_load(&result) == -1);
+    assert(has_text(root(), locale_get("update.incomplete")));
+    identity = USB_LOOKUP_READY;
+    check_update_scan(scan, deneb_found(1));
+    identity = LOST;
+    screen_update.refresh();
+    assert(has_text(root(), locale_get("update.incomplete")));
+    assert(!lv_obj_has_state(scan, LV_STATE_DISABLED));
+    /* The lookup may be late first and fail afterwards. */
+    identity = LATE;
+    lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
+    screen_update.refresh();
+    assert(lv_obj_has_state(scan, LV_STATE_DISABLED) && has_text(root(), locale_get("update.scanning")));
+    identity = LOST;
+    screen_update.refresh();
+    assert(!lv_obj_has_state(scan, LV_STATE_DISABLED) && has_text(root(), locale_get("update.incomplete")));
+    identity = USB_LOOKUP_READY;
     const char *faults[] = {"wrong-directory", "wrong-file", "fail-read", "swap-during-scan"};
     for (size_t i = 0; i < sizeof(faults) / sizeof(*faults); ++i) {
         assert(!close(open(faults[i], O_WRONLY | O_CREAT | O_EXCL, 0600)));
@@ -1149,6 +1215,21 @@ static void check_update_info(void)
     atomic_store(&freeze_deadline, false);
     assert(!sem_destroy(&scan_reaped));
     assert(!unlink("hold-scan") && !unlink("reading"));
+    /* Back while the helper is still late ends the request. Nothing scans
+     * when it answers afterwards, and the reopened page starts clean. */
+    select_row(5, 1, "maintenance.update_firmware");
+    scan = lv_obj_get_child(root(), -1);
+    identity = LATE;
+    lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
+    assert(atomic_load(&result) == CHECKING);
+    screen_mgr_pop();
+    identity = USB_LOOKUP_READY;
+    assert(atomic_load(&result) == -1 && !update_pending);
+    select_row(5, 1, "maintenance.update_firmware");
+    scan = lv_obj_get_child(root(), -1);
+    assert(has_text(root(), locale_get("update.hint")) && !lv_obj_has_state(scan, LV_STATE_DISABLED));
+    check_update_scan(scan, deneb_found(1));
+    screen_mgr_pop();
     usb_present = false;
     assert(!unlink("usb/test.bin") && !rmdir("usb"));
     assert(!unlink("usign") && !unlink("update-key.pub"));

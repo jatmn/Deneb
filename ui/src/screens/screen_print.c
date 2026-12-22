@@ -1023,36 +1023,23 @@ static lv_obj_t *open_review(void)
 }
 
 #ifdef DENEB_RAM_PREVIEW
-/* Two missed polls clear stale rows or an open review. A queued page
- * has no rows to expose, so wait for a confirmed identity or removal. */
-static bool missed_lookup;
-enum drive_status { DRIVE_CONFIRMED, DRIVE_LATE, DRIVE_STALE };
-
-static enum drive_status refresh_drive(unsigned long long *drive)
-{
-    if (usb_media_lookup(drive)) {
-        missed_lookup = false;
-        return DRIVE_CONFIRMED;
-    }
-    bool repeated = missed_lookup;
-    missed_lookup = true;
-    return repeated ? DRIVE_STALE : DRIVE_LATE;
-}
-
+/* A late lookup keeps what is shown. A failed one clears stale rows or an
+ * open review. A queued page has no rows to expose, so wait for a
+ * confirmed identity or removal. */
 static void refresh_review(void)
 {
     unsigned long long drive;
-    enum drive_status check = refresh_drive(&drive);
-    if (check == DRIVE_STALE || (check == DRIVE_CONFIRMED && drive != listed_drive))
+    usb_lookup_t check = usb_media_lookup(&drive);
+    if (check == USB_LOOKUP_FAILED || (check == USB_LOOKUP_READY && drive != listed_drive))
         screen_mgr_pop();
 }
 
 static bool listing_identity(unsigned long long *drive, bool page_change)
 {
-    enum drive_status check = refresh_drive(drive);
-    if (check == DRIVE_STALE && !page_change && !retry_listing)
+    usb_lookup_t check = usb_media_lookup(drive);
+    if (check == USB_LOOKUP_FAILED && !page_change && !retry_listing)
         load_usb_page(0, 0, true);
-    return check == DRIVE_CONFIRMED;
+    return check == USB_LOOKUP_READY;
 }
 
 static void request_review(void)
@@ -1710,7 +1697,6 @@ static void print_destroy(void)
 #endif
 #ifdef DENEB_RAM_PREVIEW
     listed_drive = 0;
-    missed_lookup = false;
     retry_listing = false;
     retry_review = false;
     if (scanning)

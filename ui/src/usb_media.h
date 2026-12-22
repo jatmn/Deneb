@@ -5,9 +5,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* UI thread only. A completed lookup returns true, with zero for an absent drive.
- * A missed reply returns false and clears the output. */
-bool usb_media_lookup(unsigned long long *drive);
+/* UI thread only. It waits at most 10 ms for the helper. READY sets the
+ * drive, zero when none is present. PENDING means the helper has not
+ * answered yet: ask again on a later tick. FAILED means it has been late
+ * for DENEB_USB_TIMEOUT_MS, has exited or cannot start, and the next lookup
+ * starts another one. PENDING and FAILED clear the output. */
+typedef enum { USB_LOOKUP_READY, USB_LOOKUP_PENDING, USB_LOOKUP_FAILED } usb_lookup_t;
+usb_lookup_t usb_media_lookup(unsigned long long *drive);
 int usb_identity_child(void);
 
 /* Scanner only. Verify a descriptor against the child's private mount. */
