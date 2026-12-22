@@ -129,11 +129,18 @@ static usb_lookup_t identity = USB_LOOKUP_READY;
 /* Whether the last lookup came after a request for a fresh reading, with
  * no other lookup between them. Only a tap may ask for one. */
 static bool fresh_wanted, fresh_lookup;
+/* Fail the next lookup only. */
+static bool lose_once;
 void usb_media_lookup_fresh(void) { fresh_wanted = true; }
 usb_lookup_t usb_media_lookup(unsigned long long *drive)
 {
     fresh_lookup = fresh_wanted;
     fresh_wanted = false;
+    if (lose_once) {
+        lose_once = false;
+        *drive = 0;
+        return LOST;
+    }
     /* A late or failed lookup must never be used as evidence that a disk
      * is still present, even if the output holds the last valid sequence. */
     *drive = usb_present ? atomic_load(&mount_id) : 0;
@@ -600,18 +607,29 @@ static void check_usb_review(void)
     assert(!fclose(uci) && !chmod("uci", 0700));
     /* The first USB screen after boot can open before the identity helper
      * has started. The page keeps scanning for as many refreshes as that
-     * takes, and for a failed lookup too: it never reports a result. */
+     * takes. It never reports a result for a late lookup. */
     identity = LATE;
     select_row(7, 1, "menu.print");
-    for (int i = 0; i < 9; ++i) {
+    for (int i = 0; i < 8; ++i) {
         assert(!scanning && retry_listing && has_text(root(), locale_get("update.scanning")));
         assert(!has_text(root(), locale_get("update.incomplete")));
         assert(!has_text(root(), locale_get("preview.no_usb")));
-        identity = i == 7 ? LOST : LATE;
         screen_print.refresh();
+    }
+    /* A lookup that fails must not leave the page saying that it is
+     * scanning. It says that the scan is incomplete, while the lookups
+     * fail or the next one is late, and keeps the load queued: the result
+     * appears by itself as soon as a lookup answers. */
+    for (int i = 0; i < 4; ++i) {
+        identity = i == 3 ? LATE : LOST;
+        screen_print.refresh();
+        assert(!scanning && retry_listing && has_text(root(), locale_get("update.incomplete")));
+        assert(!has_text(root(), locale_get("update.scanning")));
+        assert(!has_text(root(), locale_get("preview.no_usb")));
     }
     identity = USB_LOOKUP_READY;
     screen_print.refresh();
+    assert(!retry_listing && !has_text(root(), locale_get("update.incomplete")));
     assert(has_text(root(), locale_get("preview.no_usb")));
     assert(has_text(root(), locale_get("preview.read_only")));
     assert(has_text(root(), locale_get("print.review")));
@@ -774,19 +792,32 @@ static void check_usb_review(void)
     lv_obj_t *pager = lv_obj_get_child(overflow, -1);
     assert(lv_obj_has_state(lv_obj_get_child(pager, 0), LV_STATE_DISABLED));
     /* Even if Next itself meets a failed lookup, retain the page without
-     * reading a directory until a fresh identity matches the disk. */
+     * reading a directory until a fresh identity matches the disk. The
+     * page says that the scan is incomplete meanwhile, not that it is
+     * scanning, and loads by itself once a lookup answers. */
     identity = LATE;
     screen_print.refresh();
     identity = LOST;
     lv_obj_send_event(lv_obj_get_child(pager, -1), LV_EVENT_CLICKED, NULL);
     assert(fresh_lookup && retry_listing && !scanning && !file_count && file_offset == MAX_FILES);
-    assert(has_text(overflow, locale_get("update.scanning")));
+    assert(has_text(overflow, locale_get("update.incomplete")));
+    assert(!has_text(overflow, locale_get("update.scanning")));
     screen_print.refresh();
     identity = LATE;
     screen_print.refresh();
     assert(retry_listing && !scanning && !file_count && file_offset == MAX_FILES);
+    assert(has_text(overflow, locale_get("update.incomplete")));
     assert(!has_text(overflow, locale_get("preview.no_usb")));
+    /* Review has no rows to act on and reports its own failed lookup on
+     * the status line. That report goes too when the page loads. */
+    identity = LOST;
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(root(), 2), 0), LV_EVENT_CLICKED, NULL);
+    assert(has_text(status_msg, locale_get("update.incomplete")));
+    assert(retry_listing && !retry_review && file_offset == MAX_FILES);
     identity = USB_LOOKUP_READY;
+    screen_print.refresh();
+    assert(scanning && !*lv_label_get_text(status_msg));
+    assert(!has_text(root(), locale_get("update.incomplete")));
     finish_scan();
     assert(selected_idx == -1 && !selected_name[0] && !selected_path[0]);
     assert(file_count == 1 && !more_files && has_text(overflow, "Page 2"));
@@ -851,11 +882,16 @@ static void check_usb_review(void)
     /* The same rule holds when the replacement arrives during a late lookup. */
     identity = LATE;
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(overflow, 0), -1), LV_EVENT_CLICKED, NULL);
+    assert(has_text(overflow, locale_get("update.scanning")));
     identity = LOST;
     screen_print.refresh();
     assert(retry_listing && !scanning && file_offset == MAX_FILES);
+    assert(has_text(overflow, locale_get("update.incomplete")));
+    assert(!has_text(overflow, locale_get("update.scanning")));
     ++mount_id;
     identity = USB_LOOKUP_READY;
+    screen_print.refresh();
+    assert(scanning && !has_text(overflow, locale_get("update.incomplete")));
     finish_scan();
     assert(file_count == MAX_FILES && !file_offset && has_text(overflow, "Page 1"));
     /* Confirmed removal drops a queued page and clears the pager. */
@@ -958,9 +994,54 @@ static void check_usb_review(void)
         screen_print.refresh();
         assert(!fresh_lookup && retry_listing && !scanning);
     }
+    /* When that lookup fails instead, the page must not go on saying that
+     * it is scanning. It says that the scan is incomplete and keeps the
+     * Refresh, also while the next lookup is late. */
+    identity = LOST;
+    screen_print.refresh();
+    identity = LATE;
+    for (int i = 0; i < 2; ++i) {
+        assert(retry_listing && !scanning && has_text(root(), locale_get("update.incomplete")));
+        assert(!has_text(root(), locale_get("update.scanning")));
+        screen_print.refresh();
+    }
+    /* Then the list is read without another tap, and the report goes. */
     identity = USB_LOOKUP_READY;
     screen_print.refresh();
-    assert(scanning && !retry_listing);
+    assert(scanning && !retry_listing && !has_text(root(), locale_get("update.incomplete")));
+    finish_scan();
+    assert(has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
+    /* The same for a Refresh whose own lookup fails. A second Refresh
+     * during the next late lookup says that it is scanning again. */
+    identity = LOST;
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(retry_listing && !scanning && !has_text(list, "test.gcode"));
+    assert(has_text(root(), locale_get("update.incomplete")));
+    assert(!has_text(root(), locale_get("update.scanning")));
+    identity = LATE;
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(retry_listing && has_text(root(), locale_get("update.scanning")));
+    assert(!has_text(root(), locale_get("update.incomplete")));
+    identity = USB_LOOKUP_READY;
+    screen_print.refresh();
+    assert(scanning);
+    finish_scan();
+    assert(has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
+    /* A lookup that fails during a scan stops it. The page says that the
+     * scan is incomplete, not that it is scanning. As soon as a lookup
+     * answers it is scanning again, and reads the list. */
+    assert(!close(open("hold-scan", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    wait_for_marker("reading");
+    identity = LOST;
+    screen_print.refresh();
+    assert(scanning && discard_scan && has_text(root(), locale_get("update.incomplete")));
+    assert(!has_text(root(), locale_get("update.scanning")));
+    assert(!unlink("hold-scan") && !unlink("reading"));
+    identity = USB_LOOKUP_READY;
+    screen_print.refresh();
+    assert(has_text(root(), locale_get("update.scanning")));
+    assert(!has_text(root(), locale_get("update.incomplete")));
     finish_scan();
     assert(has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
     /* Review during a late lookup is kept too. A lookup that fails drops
@@ -974,6 +1055,7 @@ static void check_usb_review(void)
     screen_print.refresh();
     assert(!retry_review && !scanning && !has_text(list, "test.gcode"));
     assert(has_text(status_msg, locale_get("update.incomplete")));
+    assert(has_text(list, locale_get("update.incomplete")) && retry_listing);
     identity = USB_LOOKUP_READY;
     screen_print.refresh();
     finish_scan();
@@ -1021,16 +1103,17 @@ static void check_usb_review(void)
     finish_scan();
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && has_text(list, "test.gcode"));
     /* Kept through any number of late refreshes, the review starts at the
-     * first one that confirms the same drive. It does not need a reading
-     * of its own: the reader checks the drive before it opens the file. */
+     * first one that confirms the same drive. The tap asks for a reading
+     * of its own, like every tap here. The refreshes that wait do not. */
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
     identity = LATE;
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
-    assert(!fresh_lookup);
+    assert(fresh_lookup);
     for (int i = 0; i < 6; ++i) {
         assert(retry_review && !scanning && selected_idx == 0);
         assert(!has_text(root(), locale_get("update.incomplete")));
         screen_print.refresh();
+        assert(!fresh_lookup);
     }
     identity = USB_LOOKUP_READY;
     screen_print.refresh();
@@ -1080,6 +1163,22 @@ static void check_usb_review(void)
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
+    /* One failed lookup closes the review even when the list behind it
+     * then gets an answer. The list does not keep its rows as if nothing
+     * had happened: it says why, and reads the drive again by itself. */
+    lose_once = true;
+    screen_review.refresh();
+    assert(!lose_once && !strcmp(screen_mgr_current_name(), "menu.print"));
+    assert(!has_text(root(), "test.gcode") && retry_listing && !scanning);
+    assert(has_text(root(), locale_get("update.incomplete")));
+    screen_print.refresh();
+    assert(scanning && !has_text(root(), locale_get("update.incomplete")));
+    finish_scan();
+    assert(has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
+    lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
+    finish_scan();
+    assert(!strcmp(screen_mgr_current_name(), "print.review"));
     usb_present = false;
     screen_review.refresh();
     assert(!strcmp(screen_mgr_current_name(), "menu.print"));
@@ -1099,10 +1198,24 @@ static void check_usb_review(void)
         assert(!scanning && !file_count && has_text(root(), locale_get("update.scanning")));
         assert(!has_text(root(), locale_get("update.incomplete")));
     }
+    /* Lookups that fail say so, and the list still appears without a tap. */
+    identity = LOST;
+    for (int i = 0; i < 3; ++i) {
+        screen_print.refresh();
+        assert(!scanning && !file_count && retry_listing);
+        assert(has_text(root(), locale_get("update.incomplete")));
+        assert(!has_text(root(), locale_get("update.scanning")));
+    }
+    /* A screen opened again while they still fail reports it again. */
+    screen_mgr_pop();
+    select_row(7, 1, "menu.print");
+    assert(retry_listing && has_text(root(), locale_get("update.incomplete")));
+    assert(!has_text(root(), locale_get("update.scanning")));
     identity = USB_LOOKUP_READY;
     screen_print.refresh();
-    assert(scanning);
+    assert(scanning && !has_text(root(), locale_get("update.incomplete")));
     finish_scan();
+    assert(!has_text(root(), locale_get("update.incomplete")));
     refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
     list = lv_obj_get_child(root(), 1);
     review = lv_obj_get_child(lv_obj_get_child(root(), 2), 0);
@@ -1135,9 +1248,23 @@ static void check_usb_review(void)
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(file_count == 1 && has_text(list, "Parts"));
+    /* A folder tap that meets a failed lookup says that the scan is
+     * incomplete. The folder stays chosen and opens by itself when a
+     * lookup answers. */
+    identity = LOST;
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
+    assert(fresh_lookup && retry_listing && !scanning && !strcmp(folder, "Parts/"));
+    for (int i = 0; i < 2; ++i) {
+        assert(has_text(list, locale_get("update.incomplete")));
+        assert(!has_text(list, locale_get("update.scanning")));
+        screen_print.refresh();
+    }
+    identity = USB_LOOKUP_READY;
+    screen_print.refresh();
+    assert(scanning && !retry_listing && !has_text(root(), locale_get("update.incomplete")));
     finish_scan();
     assert(has_text(list, LV_SYMBOL_UP) && has_text(list, "Macro Lens.gcode"));
+    assert(!has_text(root(), locale_get("update.incomplete")));
     lv_obj_send_event(lv_obj_get_child(list, 1), LV_EVENT_CLICKED, NULL);
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     finish_scan();
