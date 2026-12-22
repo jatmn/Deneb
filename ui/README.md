@@ -286,7 +286,10 @@ English text at all three sizes. Normal builds use the checked-in bitmaps.
 The fallback is a CJK face. It draws the typographic apostrophe (U+2019) and
 the one-character ellipsis (U+2026) as wide as an ideograph, which leaves a
 gap inside a word. Write `'` and `...` in the catalogs. The same check
-rejects any other fallback glyph of that width below the CJK range.
+rejects any other fallback glyph of that width below the CJK range. Both
+glyphs stay in the fallback through
+[`font_staged_labels.json`](tests/font_staged_labels.json), so a file name
+that carries them is still drawn.
 
 To refresh the subsets, download the Noto Sans CJK SC Regular OTF and the
 bundled LVGL converter archive from the [source inventory](../docs/SOURCE_PROVENANCE.md).

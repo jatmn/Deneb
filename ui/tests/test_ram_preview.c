@@ -231,8 +231,14 @@ void net_read_command(char *dst, size_t size, const char *cmd)
 int deneb_ssh_running(void) { return 0; }
 int deneb_web_pages_enabled(void) { return 0; }
 /* The fixture has no Web service. Only a refused start is exercised. */
-static atomic_bool clock_set = true;
-bool deneb_web_pages_set(bool enabled) { assert(enabled); return false; }
+static atomic_bool clock_set = true, time_arrives;
+bool deneb_web_pages_set(bool enabled)
+{
+    assert(enabled);
+    if (time_arrives)
+        clock_set = true;
+    return false;
+}
 bool deneb_clock_is_set(void) { return clock_set; }
 extern const screen_ops_t screen_admin;
 extern const screen_ops_t screen_temp;
@@ -1707,7 +1713,12 @@ int main(int argc, char **argv)
     wait_for_storage(web, "The clock is not set. Connect a network that provides the time, then try again.");
     assert(!has_text(root(), locale_get("admin.unknown")));
     assert(has_text(web, "Web UI    Off - tap to turn on"));
-    clock_set = true;
+    /* Network time that arrives during the refused start does not hide it. */
+    time_arrives = true;
+    lv_obj_send_event(web, LV_EVENT_CLICKED, NULL);
+    wait_for_storage(web, locale_get("admin.clock_unset"));
+    assert(clock_set);
+    time_arrives = false;
     lv_obj_send_event(web, LV_EVENT_CLICKED, NULL);
     wait_for_storage(web, locale_get("admin.unknown"));
     assert(!has_text(root(), locale_get("admin.clock_unset")));

@@ -42,7 +42,7 @@ static bool full_width(const lv_font_t *font, uint32_t cp, unsigned px)
            glyph.resolved_font != font && glyph.adv_w >= px;
 }
 
-static bool check(const char *name, const char *key, const char *text)
+static bool check(const char *name, const char *key, const char *text, bool catalog)
 {
     bool ok = true;
     const lv_font_t *fonts[] = {&deneb_font_12, &deneb_font_14, &deneb_font_16};
@@ -54,7 +54,7 @@ static bool check(const char *name, const char *key, const char *text)
             if (!renders(fonts[f], cp)) {
                 fprintf(stderr, "%s %s: U+%04X missing at %u px\n", name, key, cp, 12 + 2 * f);
                 ok = false;
-            } else if (full_width(fonts[f], cp, 12 + 2 * f)) {
+            } else if (catalog && full_width(fonts[f], cp, 12 + 2 * f)) {
                 fprintf(stderr, "%s %s: U+%04X is as wide as an ideograph at %u px. Use ASCII.\n",
                         name, key, cp, 12 + 2 * f);
                 ok = false;
@@ -70,8 +70,15 @@ int main(int argc, char **argv)
     deneb_fonts_init();
     bool ok = argc > 1;
     for (int i = 0; i < EN_DEFAULT_COUNT; ++i)
-        ok &= check("defaults", en_defaults[i].key, en_defaults[i].val);
+        ok &= check("defaults", en_defaults[i].key, en_defaults[i].val, true);
+    /* Files after --staged only add glyphs, such as the wide punctuation
+     * that a file name from a computer can carry. They are not catalogs. */
+    bool catalog = true;
     for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--staged")) {
+            catalog = false;
+            continue;
+        }
         locale_catalog_t *loaded = load_catalog(argv[i]);
         if (!loaded)
             return 1;
@@ -80,7 +87,7 @@ int main(int argc, char **argv)
                 continue;
             const char *key = j < EN_DEFAULT_COUNT ? en_defaults[j].key :
                 loaded->strings + loaded->extra_keys[j - EN_DEFAULT_COUNT];
-            ok &= check(argv[i], key, loaded->strings + loaded->value_offsets[j] - 1);
+            ok &= check(argv[i], key, loaded->strings + loaded->value_offsets[j] - 1, catalog);
         }
         free(loaded);
     }

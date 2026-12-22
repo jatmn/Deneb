@@ -43,12 +43,15 @@ static void *work(void *arg)
     case SSH_OFF: state.failed = !deneb_ssh_set(false); break;
 #endif
     case WEB_ON:
-        state.failed = !deneb_web_pages_set(true);
 #ifdef DENEB_RAM_PREVIEW
         /* This start makes the certificate, and no certificate is made
-         * before the clock is set. Name that cause: it has a remedy. */
-        state.no_clock = state.failed && !deneb_clock_is_set();
+         * before the clock is set. Name that cause: it has a remedy. Read
+         * the clock first. Network time that arrives during a refused
+         * start must not hide why it was refused. */
+        state.no_clock = !deneb_clock_is_set();
 #endif
+        state.failed = !deneb_web_pages_set(true);
+        state.no_clock &= state.failed;
         break;
     case WEB_OFF: state.failed = !deneb_web_pages_set(false); break;
     }

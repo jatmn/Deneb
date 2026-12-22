@@ -24,7 +24,8 @@ SHA256
 
 cd "$(dirname "$0")/.."
 # ui/tests/font_staged_labels.json holds glyphs for prompts that are not in
-# a locale file yet. deneb-font-tests renders them with the catalogs.
+# a locale file yet, and punctuation that file names carry but the catalogs
+# must not use. deneb-font-tests renders them with the catalogs.
 # The primary Montserrat faces already supply ASCII, degrees and bullets.
 symbols=$(jq -jrs '
     [.[][] | explode[] | select(. > 127 and . != 176 and . != 8226)]
