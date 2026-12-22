@@ -230,7 +230,10 @@ void net_read_command(char *dst, size_t size, const char *cmd)
 }
 int deneb_ssh_running(void) { return 0; }
 int deneb_web_pages_enabled(void) { return 0; }
-bool deneb_web_pages_set(bool enabled) { (void)enabled; assert(0); return false; }
+/* The fixture has no Web service. Only a refused start is exercised. */
+static atomic_bool clock_set = true;
+bool deneb_web_pages_set(bool enabled) { assert(enabled); return false; }
+bool deneb_clock_is_set(void) { return clock_set; }
 extern const screen_ops_t screen_admin;
 extern const screen_ops_t screen_temp;
 LEAF(about);
@@ -1542,6 +1545,13 @@ static void check_admin_text(void)
         assert(strcmp(lv_label_get_text(ssh_line), locale_english("preview.ssh_off")));
         snprintf(expected, sizeof(expected), "%s    %s", locale_get("admin.web_ui"), locale_get("admin.off"));
         assert(!strcmp(lv_label_get_text(web_line), expected));
+        /* A start refused for the clock says so in this language. */
+        clock_set = false;
+        lv_obj_send_event(web, LV_EVENT_CLICKED, NULL);
+        wait_for_storage(web, locale_get("admin.card_missing"));
+        assert(has_text(page, locale_get("admin.clock_unset")));
+        assert(!has_text(page, locale_english("admin.clock_unset")));
+        clock_set = true;
         for (int on = 0; on < 2; ++on) {
             lv_label_set_text(ssh_line, locale_get(on ? "preview.ssh_check" : "preview.ssh_off"));
             lv_label_set_text_fmt(web_line, "%s    %s", locale_get("admin.web_ui"),
@@ -1690,6 +1700,21 @@ int main(int argc, char **argv)
     assert(has_text(root(), "RAM preview. No changes to network settings."));
     assert(has_text(root(), "HTTPS status only. Anyone on this network can view it while enabled."));
     assert(has_text(web, "Web UI    Off - tap to turn on"));
+    /* A refused start names the clock only when the clock is the cause,
+     * and the next refresh clears either message. */
+    clock_set = false;
+    lv_obj_send_event(web, LV_EVENT_CLICKED, NULL);
+    wait_for_storage(web, "The clock is not set. Connect a network that provides the time, then try again.");
+    assert(!has_text(root(), locale_get("admin.unknown")));
+    assert(has_text(web, "Web UI    Off - tap to turn on"));
+    clock_set = true;
+    lv_obj_send_event(web, LV_EVENT_CLICKED, NULL);
+    wait_for_storage(web, locale_get("admin.unknown"));
+    assert(!has_text(root(), locale_get("admin.clock_unset")));
+    select_row(7, -1, "settings.admin");
+    wait_for_storage(web, locale_get("admin.card_missing"));
+    assert(!has_text(root(), locale_get("admin.unknown")));
+    assert(!has_text(root(), locale_get("admin.clock_unset")));
     check_admin_text();
     assert(!close(locale_dir) && !close(work_dir));
     locale_deinit();

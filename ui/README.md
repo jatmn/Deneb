@@ -283,6 +283,11 @@ Montserrat uses a two-bit Deneb fallback for translated text. The host
 `deneb-font-tests` check renders the letters in every catalog and the built-in
 English text at all three sizes. Normal builds use the checked-in bitmaps.
 
+The fallback is a CJK face. It draws the typographic apostrophe (U+2019) and
+the one-character ellipsis (U+2026) as wide as an ideograph, which leaves a
+gap inside a word. Write `'` and `...` in the catalogs. The same check
+rejects any other fallback glyph of that width below the CJK range.
+
 To refresh the subsets, download the Noto Sans CJK SC Regular OTF and the
 bundled LVGL converter archive from the [source inventory](../docs/SOURCE_PROVENANCE.md).
 With the pinned LVGL submodule, Bun 1.5.0 and jq available, run this from the

@@ -32,7 +32,9 @@ install uses a separate [HTTP-only configuration](../web/lighttpd.conf).
 Use a trusted, isolated LAN. The first Web service start creates a self-signed
 certificate. Verify its fingerprint locally before entering a password: the
 touchscreen shows it at the bottom of **Settings → Network**.
-RAM previews lose that identity at reboot.
+RAM previews lose that identity at reboot. A RAM preview with no network
+time makes no certificate: its clock reads 1970, the switch does not start
+the service and the touchscreen says that the clock is not set.
 
 - Use [HTTPS on port 443](evidence/WEB_HTTPS_2026-12-11.md) for pages and
   Web actions. The full proxy redirects plain HTTP page GET and HEAD requests

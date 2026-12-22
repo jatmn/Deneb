@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef DENEB_ADMIN_ROOT
@@ -158,6 +159,11 @@ bool deneb_ssh_password_set(const char *password)
     bool ok = !run(BUSYBOX, "passwd", "root", password);
     release(&locks);
     return ok;
+}
+
+bool deneb_clock_is_set(void)
+{
+    return time(NULL) >= DENEB_CLOCK_FLOOR;
 }
 
 #ifdef DENEB_RAM_PREVIEW
