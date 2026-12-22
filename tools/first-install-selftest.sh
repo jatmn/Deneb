@@ -102,6 +102,11 @@ mkdir scratch
 export TMPDIR="$PWD/scratch"
 bash "$here/check-install-candidate.sh" image raw tree >log
 if grep -Fq 'signed update' log; then fail 'packaged a preview'; fi
+# The claim is checked only where the install archive is built.
+if bash "$here/check-install-candidate.sh" --installable image raw tree >log 2>&1; then
+    fail 'accepted an installable claim without the audit that checks it'
+fi
+grep -Fq 'usage:' log
 bash "$here/check-install-candidate.sh" --installable image raw tree root >log
 grep -Fq 'verification-only archive signature matches' log
 grep -Fq 'verification-only archive matches rebuild' log

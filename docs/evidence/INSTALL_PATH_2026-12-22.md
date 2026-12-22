@@ -289,10 +289,44 @@ shell. Four points were left as they are:
 - **The checker does not tie the file name to the package kind.** The
   signature record and the byte comparison do.
 
+## Builds
+
+**HOST.** Two builds of the installable image at commit `256b272a`,
+both from empty work directories, both with every build check passing:
+
+| | Local build | [Image workflow run 51176710418](https://github.com/jatmn/Deneb/actions/runs/51176710418) |
+| --- | --- | --- |
+| Host | Debian 13, host tools built from source | Ubuntu 24.04 runner, host tools restored from cache |
+| Reported version | `0.0.0-test+256b272a94ea` | `0.0.0-test+256b272a94ea` |
+| Image | 6,750,491 bytes, 25,951,973 bytes left in the partition | The same two numbers |
+| Signed update and verification package | 6,750,779 and 6,768,640 bytes | The same |
+| Install package | 6,768,640 bytes | 6,768,640 bytes |
+| Time | 1,177 s | 844 s |
+
+Each build ran the device tree check with the writable firmware
+partition, compared the image with the audited files, and built,
+checked and removed both packages. The workflow uploaded nothing.
+
+**The two images are not the same bytes.** The install packages have
+different SHA-256 digests, and a package depends on nothing but the
+image and its version. The local image has SHA-256
+`5b92922b6bbfdd19c1695920e6901134d831c26df33f273520d8983e5cf4f893`. The
+workflow does not print the digest of its image, so which bytes differ
+is not known. [Issue 681](https://github.com/jatmn/Deneb/issues/681)
+tracks it. It has to be settled before a write: the owner must be able
+to name the build whose image is installed.
+
+The new audit path was also run by hand on the local build's real
+kernel and device tree with the compiler that build made. The real
+device tree passed. A copy with `read-only` added to the firmware
+partition was refused with "(firmware) is read-only in an installable
+image", and passed as a read-only layout.
+
 ## Remaining work
 
 **BLOCKED for installation.** Each step below needs the printer and the
-owner's separate approval. None is approved.
+owner's separate approval. None is approved. Before any of them, the
+[difference between the two builds](#builds) needs an answer.
 
 1. Run the new verification package on the stock system through the
    console, as on 13 December, with the image that would be installed.

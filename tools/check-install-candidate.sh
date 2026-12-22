@@ -16,7 +16,9 @@ if [[ ${1-} == --installable ]]; then
     installable=1
     shift
 fi
-[[ $# == 3 || $# == 4 ]] || fail 'usage: check-install-candidate.sh [--installable] SYSUPGRADE RAW_KERNEL AUDITED_DTB [INSTALLED_ROOTFS]'
+[[ $# == 4 || ( $# == 3 && $installable == 0 ) ]] ||
+    fail 'usage: check-install-candidate.sh SYSUPGRADE RAW_KERNEL AUDITED_DTB [INSTALLED_ROOTFS]
+       check-install-candidate.sh --installable SYSUPGRADE RAW_KERNEL AUDITED_DTB INSTALLED_ROOTFS'
 for file in "$1" "$2" "$3"; do
     [[ -f $file && -s $file && ! -L $file ]] || fail 'missing regular build product'
 done
