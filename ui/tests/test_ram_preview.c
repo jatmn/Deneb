@@ -224,6 +224,33 @@ static void step(const char *message, int button)
     lv_obj_send_event(lv_obj_get_child(content, button), LV_EVENT_CLICKED, NULL);
 }
 
+static int locale_dir = -1, work_dir = -1;
+static const char *const translations[] = {"nl", "de", "fr", "zh-Hans", "en-pirate", "en-1337"};
+
+/* LOCALE_DIR is the working directory. Load a catalog from the source tree,
+ * then return to the fixture directory. */
+static void language(const char *code)
+{
+    assert(!fchdir(locale_dir) && !locale_set(code) && !fchdir(work_dir));
+    assert(!strcmp(code, "en") || strcmp(locale_get("menu.status"), "Home"));
+}
+
+/* The preview's own setup text follows the language and ends above the buttons. */
+static void check_setup_text(const char *key)
+{
+    for (size_t i = 0; i < sizeof(translations) / sizeof(*translations); ++i) {
+        language(translations[i]);
+        screen_mgr_rebuild_stack();
+        lv_obj_t *content = root();
+        lv_obj_t *body = lv_obj_get_child(content, -3);
+        assert(!strcmp(lv_label_get_text(body), locale_get(key)));
+        assert(strcmp(lv_label_get_text(body), locale_english(key)));
+        assert(lv_obj_get_y2(body) < lv_obj_get_y(lv_obj_get_child(content, -1)));
+    }
+    language("en");
+    screen_mgr_rebuild_stack();
+}
+
 static void select_row(unsigned rows, int row, const char *name)
 {
     lv_obj_t *content = root();
@@ -1138,6 +1165,39 @@ static void wait_for_storage(lv_obj_t *web, const char *message)
     assert(!has_text(root(), locale_get("admin.format")));
 }
 
+/* The Access and storage notices follow the language, and each button line
+ * fits its button in either state. */
+static void check_admin_text(void)
+{
+    static const char *const notes[] = {"preview.admin_ssh", "preview.admin_web"};
+    for (size_t i = 0; i < sizeof(translations) / sizeof(*translations); ++i) {
+        language(translations[i]);
+        screen_mgr_rebuild_stack();
+        wait_for_storage(lv_obj_get_child(root(), 3), locale_get("admin.card_missing"));
+        lv_obj_t *page = root();
+        for (int j = 0; j < 2; ++j) {
+            assert(!strcmp(lv_label_get_text(lv_obj_get_child(page, 2 * j)), locale_get(notes[j])));
+            assert(!has_text(page, locale_english(notes[j])));
+        }
+        lv_obj_t *ssh = lv_obj_get_child(page, 1), *web = lv_obj_get_child(page, 3);
+        lv_obj_t *ssh_line = lv_obj_get_child(ssh, 0), *web_line = lv_obj_get_child(web, 0);
+        char expected[192];
+        assert(!strcmp(lv_label_get_text(ssh_line), locale_get("preview.ssh_off")));
+        assert(strcmp(lv_label_get_text(ssh_line), locale_english("preview.ssh_off")));
+        snprintf(expected, sizeof(expected), "%s    %s", locale_get("admin.web_ui"), locale_get("admin.off"));
+        assert(!strcmp(lv_label_get_text(web_line), expected));
+        for (int on = 0; on < 2; ++on) {
+            lv_label_set_text(ssh_line, locale_get(on ? "preview.ssh_check" : "preview.ssh_off"));
+            lv_label_set_text_fmt(web_line, "%s    %s", locale_get("admin.web_ui"),
+                                  locale_get(on ? "admin.on" : "admin.off"));
+            lv_obj_update_layout(page);
+            assert(lv_obj_get_width(ssh_line) <= lv_obj_get_content_width(ssh));
+            assert(lv_obj_get_width(web_line) <= lv_obj_get_content_width(web));
+        }
+    }
+    language("en");
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "--scan-usb-updates")) {
@@ -1165,8 +1225,12 @@ int main(int argc, char **argv)
         for (size_t cut = 2; cut < length; ++cut)
             assert(!valid_filename_encoding(names[i], cut));
     }
+    assert(argc == 2);
+    locale_dir = open(argv[1], O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     char tmp[] = "./preview-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
+    work_dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    assert(locale_dir >= 0 && work_dir >= 0);
     lv_init();
     deneb_fonts_init();
     assert(!locale_init("en"));
@@ -1178,6 +1242,7 @@ int main(int argc, char **argv)
     lv_display_set_flush_cb(display, flush);
     screen_mgr_init();
     assert(deneb_setup_begin());
+    check_setup_text("preview.setup_intro");
     step("until reboot", -1);
     step("No microSD", -2);
     media = DENEB_SD_FIRST_USE;
@@ -1186,6 +1251,7 @@ int main(int argc, char **argv)
     media = DENEB_SD_READY;
     step("trusted network", -2);
     step("microSD ready on partition 2", -1);
+    check_setup_text("preview.setup_trust");
     step("trusted network", -1);
     assert(setup_complete() && !deneb_setup_active() && inspections == 3);
     assert(!strcmp(screen_mgr_current_name(), "status"));
@@ -1265,6 +1331,11 @@ int main(int argc, char **argv)
     wait_for_storage(web, locale_get("admin.card_missing"));
     assert(lv_obj_has_state(ssh, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(ssh, 0)), "SSH disabled"));
+    assert(has_text(root(), "RAM preview. No changes to network settings."));
+    assert(has_text(root(), "HTTPS status only. Anyone on this network can view it while enabled."));
+    assert(has_text(web, "Web UI    Off - tap to turn on"));
+    check_admin_text();
+    assert(!close(locale_dir) && !close(work_dir));
     locale_deinit();
     lv_deinit();
     assert(!unlink(DENEB_SETUP_DIR "/" SETUP_MARKER) && !unlink(DENEB_SETUP_LOCK));

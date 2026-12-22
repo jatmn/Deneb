@@ -17,6 +17,7 @@ typedef struct {
 } ram_checks_t;
 
 extern const int ram_targets[RAM_POINTS][2];
+/* A failed check returns the locale key of its message, NULL otherwise. */
 const char *ram_check_status(ram_checks_t *c, const printer_state_t *s, uint32_t now);
 const char *ram_check_touch(ram_checks_t *c, const struct input_event *e);
 void ram_check_reset(ram_checks_t *c, bool high, uint32_t now);

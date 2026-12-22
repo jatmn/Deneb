@@ -585,6 +585,12 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME deneb-locale-tests
         COMMAND deneb-locale-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
 
+    # English written into the UI sources cannot be translated.
+    add_executable(deneb-display-text-tests tests/test_display_text.c)
+    target_include_directories(deneb-display-text-tests PRIVATE src)
+    add_test(NAME deneb-display-text-tests
+        COMMAND deneb-display-text-tests "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
     add_executable(deneb-font-tests tests/test_fonts.c src/app_fonts.c
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
         src/fonts/deneb_font_i18n_16.c)
@@ -890,7 +896,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         -Wl,--wrap=realloc
         -Wl,--wrap=pthread_create -Wl,--wrap=clock_gettime -Wl,--wrap=waitpid)
     target_link_libraries(deneb-preview-tests PRIVATE deneb-lvgl m pthread)
-    add_test(NAME deneb-preview-tests COMMAND deneb-preview-tests)
+    add_test(NAME deneb-preview-tests
+        COMMAND deneb-preview-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
 
     add_executable(deneb-status-screen-tests
         tests/test_status_screen.c
@@ -937,7 +944,9 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(deneb-ram-check-tests PRIVATE deneb-lvgl m pthread)
     target_link_options(deneb-ram-check-tests PRIVATE
         -Wl,--wrap=open -Wl,--wrap=open64 -Wl,--wrap=ioctl)
-    add_test(NAME deneb-ram-check-tests COMMAND deneb-ram-check-tests)
+    target_compile_definitions(deneb-ram-check-tests PRIVATE LOCALE_DIR=".")
+    add_test(NAME deneb-ram-check-tests
+        COMMAND deneb-ram-check-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
 
     target_sources(deneb-ram-check-tests PRIVATE
         ../common/print/print_state_rules.c ../common/print/print_string.c)

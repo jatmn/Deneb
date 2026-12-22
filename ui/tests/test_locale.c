@@ -3,6 +3,7 @@
 #include "../src/locale.c"
 
 #include <assert.h>
+#include <ctype.h>
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -183,6 +184,102 @@ static void check_setup_and_connections(bool english)
     assert(strstr(text, "Test %s") && strstr(text, "192.0.2.1"));
 }
 
+/* The conversions of a text in order, each from its percent sign to its
+ * letter. "%%" is a literal percent sign. */
+static void placeholders(const char *text, char *out, size_t size)
+{
+    size_t used = 0;
+    while ((text = strchr(text, '%'))) {
+        if (text[1] == '%') {
+            text += 2;
+            continue;
+        }
+        do {
+            assert(used + 1 < size);
+            out[used++] = *text;
+        } while (*text && !isalpha((unsigned char)*text++));
+    }
+    out[used] = '\0';
+}
+
+/* A key that is missing, too long for the loader or badly escaped falls back
+ * to English on the panel without any error. A changed placeholder prints the
+ * wrong value. Read the file itself: the loader drops what it cannot use. */
+static void check_catalog(const char *code)
+{
+    static char text[MAX_FILE_SIZE];
+    char name[32];
+    snprintf(name, sizeof(name), "%s.json", code);
+    FILE *file = fopen(name, "r");
+    assert(file);
+    size_t size = fread(text, 1, sizeof(text), file);
+    assert(size > 0 && size < sizeof(text) && feof(file) && !fclose(file));
+    text[size] = '\0';
+
+    int faults = 0;
+    for (int i = 0; i < EN_DEFAULT_COUNT; i++) {
+        const char *key = en_defaults[i].key, *english = en_defaults[i].val;
+        char entry[MAX_KEY_LEN + 8], value[MAX_VAL_LEN], expected[32], actual[32];
+        snprintf(entry, sizeof(entry), "\"%s\": \"", key);
+        const char *start = strstr(text, entry);
+        if (!start) {
+            fprintf(stderr, "%s: %s is missing\n", name, key);
+            faults++;
+            continue;
+        }
+        start += strlen(entry);
+        const char *end = start;
+        while (*end && *end != '"')
+            end += *end == '\\' && end[1] ? 2 : 1;
+        if (!*end || !decode_json_string(start, end, value, sizeof(value))) {
+            fprintf(stderr, "%s: %s is longer than %d bytes or not valid JSON text\n",
+                    name, key, MAX_VAL_LEN - 1);
+            faults++;
+            continue;
+        }
+        placeholders(english, expected, sizeof(expected));
+        placeholders(value, actual, sizeof(actual));
+        if (strcmp(expected, actual)) {
+            fprintf(stderr, "%s: %s has placeholders \"%s\", English has \"%s\"\n",
+                    name, key, actual, expected);
+            faults++;
+        }
+        /* en.json is the built-in table in file form. */
+        if (!strcmp(code, "en") && strcmp(value, english)) {
+            fprintf(stderr, "%s: %s differs from the built-in text\n", name, key);
+            faults++;
+        }
+    }
+    assert(!faults);
+}
+
+/* The RAM preview and test image text follows the language like the rest. */
+static void check_preview_text(bool english)
+{
+    static const char *const keys[] = {
+        "preview.setup_intro", "preview.setup_trust", "preview.home", "preview.status_only",
+        "preview.run_checks", "preview.last_temps", "preview.admin_ssh", "preview.admin_web",
+        "preview.ssh_off", "preview.ssh_check", "preview.maintenance_off", "check.passed",
+        "check.tap_dot", "check.hold_reset", "check.back", "check.timeout",
+        "settings.admin", "release.check", "admin.ssh", "admin.on",
+        "update.complete", "update.failed", "update.deneb",
+    };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
+        const char *text = locale_get(keys[i]);
+        assert(*text && strcmp(text, keys[i]));
+        assert((!strcmp(text, locale_english(keys[i]))) == english);
+    }
+    /* The log needs the English text whatever language is shown. */
+    assert(!strcmp(locale_english("check.timeout"), "Check timed out"));
+    const char unknown[] = "check.unknown";
+    assert(locale_english(unknown) == unknown);
+    char line[64];
+    assert(!locale_format_ss(line, sizeof(line), "check.touch_stage_fmt", "2", "5"));
+    assert(strstr(line, "2 / 5"));
+    assert(!locale_format_s(line, sizeof(line), "network.hostname_fmt", "deneb"));
+    assert(strstr(line, "deneb"));
+}
+
 int main(int argc, char **argv)
 {
     /* idle: the catalog's wording for "when the printer is idle". */
@@ -202,7 +299,9 @@ int main(int argc, char **argv)
     assert(argc == 2);
     assert(chdir(argv[1]) == 0);
     for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); i++) {
+        check_catalog(languages[i].code);
         assert(locale_set(languages[i].code) == 0);
+        check_preview_text(!strcmp(languages[i].code, "en"));
         check_setup_and_connections(!strcmp(languages[i].code, "en"));
         char material[128];
         assert(locale_format_s(material, sizeof(material), "material.set_fmt", "Sample PLA") == 0);
