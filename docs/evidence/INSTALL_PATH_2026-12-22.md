@@ -361,10 +361,21 @@ owner's separate approval. None is approved. Before any of them, the
    controller's reset line and needs its own approval.
 5. Return to UltiMaker firmware by bootloader USB recovery.
 6. Interrupt an install on purpose and recover.
+7. Install by bootloader USB recovery, the route for a printer on old
+   Deneb. With the reset button, write the image file a release would
+   publish: the same bytes the install package carries, under the name
+   the bootloader expects. Boot Deneb from flash and repeat the checks
+   of step 3: the image and the four protected partitions as expected,
+   old settings gone, setup runs, a setting survives a power cycle.
+   Step 5 goes the other way and does not show this. The trial starts
+   from a printer whose flash holds settings. Old Deneb is UltiMaker
+   firmware with files in the same settings area, so a printer on
+   UltiMaker firmware that has been set up is the same case for the
+   bootloader.
 
 **Dropped (owner decision, 2026-12-22):** an install started from old
 Deneb's update screen. A printer on old Deneb installs by bootloader
-USB recovery with the reset button, the route step 5 uses. That screen's
+USB recovery with the reset button, which step 7 has to prove. That screen's
 [source](../../ui/src/screens/screen_update.c) lists only files named
 `.deneb` and sends the script's output to a log file, and neither is
 being fixed.

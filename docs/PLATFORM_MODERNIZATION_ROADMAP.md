@@ -770,7 +770,11 @@ Phase 3 item 6 is step 4.
    printer on old Deneb installs by bootloader USB recovery. Prove that
    recovery with the reset button first, on hardware, as the fallback for
    a failed install, as the install route from old Deneb and as the way
-   back to UltiMaker firmware. The install file is a new file. It is
+   back to UltiMaker firmware. For the old Deneb route that proof is a
+   complete install: the image file a release publishes, the same bytes
+   the install file carries, written by the bootloader under the name it
+   expects (item 2), then Deneb booting from flash with the old settings
+   gone. The install file is a new file. It is
    built from the get-started package, the one package known to install from
    the stock screen, and that package stays in the repository until this
    install works. The two-stage get-started migration itself is retired.
@@ -1015,12 +1019,16 @@ and protocol port:
 6. Inventory every E2-specific hardware behavior from the UltiMaker branch:
    pins, ADC/ADS101X, PWM, steppers/current, power FET sequencing, board ID,
    watchdog, thermals, endstops, fan/light behavior, bootloader and flash size.
-   Leave out the start-up test of the 24 V switch. On the test printer it
-   reports at every start that the switch does not switch off, and
-   UltiMaker's firmware ignores the result. Until Deneb has its own build,
-   Deneb ignores the message as well (owner decision, 2026-12-22,
-   [record](evidence/CONTROLLER_POWER_SWITCH_CHECK_2026-12-22.md),
-   [issue 682](https://github.com/jatmn/Deneb/issues/682)).
+   The start-up test of the 24 V switch has two halves. The switch-off
+   half reports on the test printer at every start that the switch does
+   not switch off, and UltiMaker's firmware ignores that result. Deneb
+   ignores the message as well, and Deneb's own build is to drop that half
+   (owner decision, 2026-12-22,
+   [record](evidence/CONTROLLER_POWER_SWITCH_CHECK_2026-12-22.md)). The
+   other half stops the controller when the rail does not reach about
+   24 V. It is a working safeguard and the decision does not cover it:
+   whether it stays is decided here, under
+   [issue 682](https://github.com/jatmn/Deneb/issues/682).
 7. Choose between:
    - forward-porting security/reliability fixes into the UltiMaker E2 branch
      first; or

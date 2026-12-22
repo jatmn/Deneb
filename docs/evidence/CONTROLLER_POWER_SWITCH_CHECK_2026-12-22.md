@@ -81,7 +81,12 @@ absent from Deneb.
 
 - **Owner decision, 2026-12-22.** Deneb ignores the message, as
   UltiMaker's firmware does: no warning on the screen and none in
-  Diagnostics. Deneb's own controller build is to leave the test out
+  Diagnostics. Deneb's own controller build is to drop the switch-off
+  half of the test, the half that prints this message.
+- **Open for Deneb's own build.** The other half of the same test stops
+  the controller when the rail does not reach about 24 V. That is a
+  working safeguard. The decision above does not cover it. Whether it
+  stays is settled with that build
   ([issue 682](https://github.com/jatmn/Deneb/issues/682)).
 - **TARGET, not planned.** Only a voltage measurement on the rail after
   `M81` can tell a stuck switch from a slow fall. It needs a meter, the
