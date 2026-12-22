@@ -114,11 +114,11 @@ static int format_sync(int fd)
     if (stall == FLUSH_TABLE || (stall == FLUSH_MARK && marking) ||
         (stall == FLUSH_VOLUME && partition))
         stall_device();
-    /* Reach the final close even if the host filesystem is busy. A slow
-     * host fsync would exercise the earlier write timeout instead. */
-    if (stall == CLOSE_PIN)
-        return 0;
-    return fsync(fd);
+    /* Only a stall chosen by the test may outlast a request. A flush of
+     * the host filesystem can take longer than DENEB_MKFS_TIMEOUT_MS and
+     * would end setup at an earlier step, before the stall under test.
+     * The fixture files are only read back, so check the descriptor. */
+    return fcntl(fd, F_GETFL) < 0 ? -1 : 0;
 }
 
 static int format_close(int fd)
@@ -1314,6 +1314,15 @@ static void await_setup(void)
     assert(!atomic_load(&preparing) && !deneb_background_action_running(SD_LOCK));
 }
 
+/* A caller stops waiting on its own clock, but the host may run the
+ * device process late. Wait until that process stalls or is gone. */
+static bool await_stall(void)
+{
+    while (!atomic_load(&io_test->stalled) && !format_io_idle())
+        usleep(1000);
+    return atomic_load(&io_test->stalled);
+}
+
 static void check_format_timeout(void)
 {
     deneb_sd_layout_t layout;
@@ -1347,12 +1356,9 @@ static void check_format_timeout(void)
             assert(!setrlimit(RLIMIT_NOFILE, &limit));
         }
         assert(!stop_format_io(&ctx));
-        if (stall == NO_FREE_FDS) {
+        if (stall == NO_FREE_FDS)
             assert(!setrlimit(RLIMIT_NOFILE, &saved));
-            while (!io_test->stalled)
-                usleep(1000);
-        }
-        assert(io_test->stalled);
+        assert(await_stall());
         /* The caller has no device reference. Only the guard keeps
          * maintenance exclusive while the last device close is stuck. */
         assert(!close(ctx.lock) && !format_io_idle() && deneb_sd_format_lock() < 0);
@@ -1390,7 +1396,7 @@ static void check_format_timeout(void)
         long elapsed = (end.tv_sec - start.tv_sec) * 1000L +
                        (end.tv_nsec - start.tv_nsec) / 1000000L;
         assert(elapsed >= DENEB_MKFS_TIMEOUT_MS - 1 && elapsed < 1000);
-        assert(ctx.failed && !stop_format_io(&ctx) && io_test->stalled);
+        assert(ctx.failed && !stop_format_io(&ctx) && await_stall());
         assert(!close(ctx.lock) && !format_io_idle() && deneb_sd_format_lock() < 0);
         io_test->release = true;
         while (!format_io_idle())
@@ -1593,7 +1599,7 @@ static void check_first_setup(void)
         assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
         while (atomic_load(&preparing))
             usleep(1000);
-        assert(io_test->stalled && deneb_sd_format_lock() < 0);
+        assert(await_stall() && deneb_sd_format_lock() < 0);
         io_test->release = true;
         while (!format_io_idle())
             usleep(1000);
@@ -1621,7 +1627,7 @@ static void check_first_setup(void)
         assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
         while (atomic_load(&preparing))
             usleep(1000);
-        assert(io_test->stalled && deneb_sd_format_lock() < 0);
+        assert(await_stall() && deneb_sd_format_lock() < 0);
         assert(access(SD_RECEIPT, F_OK) && errno == ENOENT);
         assert(!mounted && !logs && model.calls == (volume ? SD_LOG_FS : SD_FINISH_IO));
         io_test->release = true;
