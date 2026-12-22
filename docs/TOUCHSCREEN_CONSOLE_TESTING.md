@@ -10,7 +10,9 @@ RAM preview
 ([record](https://github.com/jatmn/Deneb/blob/eb63657f/docs/evidence/SLICER_PREVIEW_MATERIAL_RAM_2026-12-18.md#target--material-picker)).
 The two tools below have **TARGET** evidence from the same printer, also
 in the RAM preview: 190 captures in 48 console runs
-([record](evidence/RAM_PREVIEW_ROUND1_2026-12-22.md#how-the-screens-were-read)).
+([record](evidence/RAM_PREVIEW_ROUND1_2026-12-22.md#how-the-screens-were-read))
+and 258 captures in 43 runs
+([record](evidence/RAM_PREVIEW_FOLLOWUP_2026-12-22.md#how-the-screens-were-read)).
 Neither the method nor the tools have run against an installed image.
 
 ## What it does and does not check
@@ -22,6 +24,12 @@ panel draws from. That checks what a screen shows and what a control does.
 It does not check the glass or the finger: touch accuracy, missed or
 double touches, brightness, the backlight, viewing angle and whether
 text is comfortable to read still need a person at the printer.
+
+**Run checks** in the RAM preview cannot be done from the console. Its
+touch step counts fingers from the touch controller's own reports, which
+the helper does not send, and stops at the first console tap
+([record](evidence/RAM_PREVIEW_FOLLOWUP_2026-12-22.md#target--run-checks)).
+It needs a hand, and its last two steps need the reset button.
 
 ## Safety
 
