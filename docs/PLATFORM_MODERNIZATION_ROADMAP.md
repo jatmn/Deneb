@@ -63,10 +63,21 @@ checklist item, or plan disagrees, this section wins.
     and logs. Other files on a card that is used as it is stay. The SD card
     reformat option erases the whole card. The two installs above carry no
     setting and no password over.
-- **Install route.** A printer on UltiMaker firmware or old Deneb installs the
-  image from one file on a USB stick, chosen in the firmware-update screen it
-  already has. Bootloader USB recovery with the reset button is the fallback.
-  It is proven on hardware before the install file is offered to anyone.
+- **Install route.** A printer on UltiMaker firmware installs the image
+  from one file on a USB stick, chosen in the stock firmware-update screen.
+  A printer on old Deneb installs it by bootloader USB recovery with the
+  reset button: old Deneb's update screen is not an install route (owner
+  decision, 2026-12-22). The same recovery is the fallback for a failed
+  install. It is proven on hardware before the install file is offered to
+  anyone.
+- **A first install has no authentication step (owner decision,
+  2026-12-22).** UltiMaker firmware runs an install file unchecked, and
+  Deneb does not control that firmware. The user copies the file to a USB
+  stick and nothing more is asked of them. Each release publishes the
+  SHA-256 of the install file for anyone who wants to compare it. On the
+  printer the package checks the image's digest, which finds a damaged
+  file and not a forged one. An installed Deneb checks the signature of
+  every later update itself.
 - **The old release process is removed, not adapted.** Nothing builds or
   publishes old Deneb: the rolling `get-started` release and its nightly
   pre-release are stopped, and no `.deneb` package is released on any
@@ -91,8 +102,10 @@ checklist item, or plan disagrees, this section wins.
   [Source Provenance](SOURCE_PROVENANCE.md). Deneb's own Marlin build, with
   published source, comes last (Phase 5).
 - **Deneb flashes the controller itself.** The image has one controller
-  flasher, Deneb's own. Installing the image writes the carried controller
-  firmware to the board. A later update rewrites it only when the image
+  flasher, Deneb's own. After a first install Deneb reads the controller
+  back and writes the carried firmware only if the controller holds
+  something else (owner decision, 2026-12-22). A controller that already
+  matches is never written. A later update rewrites it only when the image
   carries a different build.
 - **Parity and features follow the rollout.** The rollout ships what the
   application does today, with the safety and release blockers closed. The
@@ -242,65 +255,6 @@ Also pending, left open by the
   image policy check enforces that. Enabling it needs recovery after a
   failed install proven on hardware (step 2) and the install itself proven
   on hardware (step 4), then the owner's approval to define it in images.
-
-Also pending, left open by the
-[install path record](evidence/INSTALL_PATH_2026-12-22.md):
-
-- **What authenticates a first install (2026-12-22).** Phase 4 item 1
-  asks for the package to be authenticated before any of it runs, by a
-  verifier and key outside the package. A printer that has never run
-  Deneb cannot do that: the stock menu and the old Deneb menu both run
-  the package's script unchecked
-  ([why](evidence/INSTALL_PATH_2026-12-22.md#authentication--what-a-stock-printer-can-and-cannot-check)).
-  The choices are:
-  - accept a check on the owner's computer as the authentication of a
-    first install. The tool exists: a detached signature over the whole
-    package, checked against a key the owner already trusts. The
-    printer then only checks that the image is undamaged;
-  - or require something stronger and name it. Nothing stronger is known
-    for a stock printer. Bootloader USB recovery checks no signature
-    either.
-
-  Until decided, the requirement in Phase 4 item 1 stays as written and
-  stays unmet.
-- **The controller on a first install (2026-12-22).** The
-  [Direction](#direction) says installing the image writes the carried
-  controller firmware. UltiMaker firmware 1.5.3 programs that same file
-  at every start, and the package refuses unless the printer's copy has
-  the carried digest. The choices are:
-  - read the controller back after the install and write it only if it
-    differs. A matching controller is then never written. The readback
-    exists and creates the receipt the print service needs
-    ([installed controller receipt](../printsvc/README.md#installed-controller-receipt));
-  - or always write it, as the Direction says. That needs the controller
-    flasher proven on hardware first (step 3), and the controller has no
-    proven way back if its bootloader is lost.
-
-  Until decided, the first install has no controller step and the
-  installed print service refuses commands.
-- **Proving the install from old Deneb (2026-12-22).** The Direction
-  says the same file installs from old Deneb. No printer runs old Deneb
-  today. Proving it on the one printer means writing old Deneb to it
-  first. The choices are: do that before a release, release with this
-  path stated as untested, or drop the claim. Two limits are known from
-  the [source of old Deneb's update screen](../ui/src/screens/screen_update.c)
-  and need a fix before that route is offered: it lists only files named
-  `.deneb`, and the install builder writes only an `.img`; and it sends
-  the script's output to a log file, so the line "Do not switch the
-  printer off" never reaches its screen.
-
-Also pending, from the
-[controller power-switch record](evidence/CONTROLLER_POWER_SWITCH_CHECK_2026-12-22.md):
-
-- **A warning for the controller's power-switch message
-  (2026-12-22).** At every start the stock controller on the test
-  printer reports that its 24 V switch does not switch off. UltiMaker's
-  firmware ignores the result on purpose. The source cannot tell a
-  stuck switch from a slow voltage fall. The choices are: do nothing, as
-  the stock firmware does; show the message under **Maintenance →
-  Diagnostics** and in the diagnostics summary; or refuse to heat until
-  the user has acknowledged it. Until decided, Deneb does nothing with
-  the line.
 
 Also pending, from the third-party slicer work:
 
@@ -809,27 +763,37 @@ Phase 3 item 6 is step 4.
 
 ## Phase 4 - Independent Firmware Product
 
-1. Build and prove the install route (decided 2026-12-09). One install file on
-   a USB stick, in the package format the stock firmware-update screen
-   accepts, wipes the printer and writes the Deneb image. The same file
-   installs from old Deneb. Prove bootloader USB recovery with the reset
-   button first, on hardware, as the fallback for a failed install and as the
-   way back to UltiMaker firmware. The install file is a new file. It is
+1. Build and prove the install route (decided 2026-12-09, changed
+   2026-12-22). One install file on a USB stick, in the package format the
+   stock firmware-update screen accepts, wipes the printer and writes the
+   Deneb image. Old Deneb's update screen is not an install route: a
+   printer on old Deneb installs by bootloader USB recovery. Prove that
+   recovery with the reset button first, on hardware, as the fallback for
+   a failed install, as the install route from old Deneb and as the way
+   back to UltiMaker firmware. The install file is a new file. It is
    built from the get-started package, the one package known to install from
-   that screen, and that package stays in the repository until this install
-   works. The two-stage get-started migration itself is retired. Every step
-   here writes flash and needs the owner's explicit authorization.
-   Both menus must accept the same content, even if stock requires an
-   `.img` name and old Deneb requires `.deneb`. Authenticate the package
-   before running any member, using a verifier and trust anchor independent
-   of the archive. Verify the signed image again before writing. The
-   [host rehearsal](evidence/INSTALLED_LAYOUT_2026-12-14.md) and the
+   the stock screen, and that package stays in the repository until this
+   install works. The two-stage get-started migration itself is retired.
+   Every step here writes flash and needs the owner's explicit
+   authorization.
+   A first install has no authentication step, because the stock screen
+   runs the package unchecked
+   ([why](evidence/INSTALL_PATH_2026-12-22.md#authentication--what-a-stock-printer-can-and-cannot-check)).
+   Publish the SHA-256 of the install file with each release. The package
+   checks the image's digest on the printer as unpacked, as staged and
+   after the stock system's own check.
+   After the first boot Deneb reads the controller back and creates the
+   [receipt](../printsvc/README.md#installed-controller-receipt) the print
+   service needs. It writes the carried firmware only on a mismatch. That
+   write needs the controller flasher proven on hardware (step 3 of the
+   [planned sequence](PROJECT_STATUS.md#planned-sequence)). An install on
+   a controller that matches needs only the readback. Neither step is
+   built into the first boot yet.
+   The [host rehearsal](evidence/INSTALLED_LAYOUT_2026-12-14.md) and the
    [stock console check](evidence/FIRST_INSTALL_2026-12-13.md) leave
-   both menu paths open. The [install path record](evidence/INSTALL_PATH_2026-12-22.md)
+   the stock menu path open. The [install path record](evidence/INSTALL_PATH_2026-12-22.md)
    adds an installable image and a package that would write it
-   (**HOST**; nothing was written), and explains why a stock printer
-   cannot do the authentication asked for here. That question is an
-   [open owner decision](#open-owner-decisions).
+   (**HOST**; nothing was written).
 2. Replace stock-patching `.deneb` installation with Deneb-owned signed image
    and package/update metadata. A `.deneb` firmware image is the raw sysupgrade
    image with version and signature metadata appended, intended so that the
@@ -1051,6 +1015,12 @@ and protocol port:
 6. Inventory every E2-specific hardware behavior from the UltiMaker branch:
    pins, ADC/ADS101X, PWM, steppers/current, power FET sequencing, board ID,
    watchdog, thermals, endstops, fan/light behavior, bootloader and flash size.
+   Leave out the start-up test of the 24 V switch. On the test printer it
+   reports at every start that the switch does not switch off, and
+   UltiMaker's firmware ignores the result. Until Deneb has its own build,
+   Deneb ignores the message as well (owner decision, 2026-12-22,
+   [record](evidence/CONTROLLER_POWER_SWITCH_CHECK_2026-12-22.md),
+   [issue 682](https://github.com/jatmn/Deneb/issues/682)).
 7. Choose between:
    - forward-porting security/reliability fixes into the UltiMaker E2 branch
      first; or

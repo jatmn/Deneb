@@ -15,7 +15,7 @@ This record continues the [first-install record](FIRST_INSTALL_2026-12-13.md)
 | Every build marked the whole firmware partition read-only, so an installed system could not keep settings | The `--install-image` build makes that one partition writable. The bootloader, its environment, the factory data and the user partition stay read-only, and the build fails if any of that differs |
 | The builder made only a package that asks the stock system to check an image | `--install` builds a second package that also hands the image to the stock updater. It has its own file name and its own signature record. The builder makes it only from the installable image |
 | How the stock updater behaves during a write was not known | Read from its public source, tied to the printer by file hashes |
-| No statement of what can authenticate the package | [Written below](#authentication--what-a-stock-printer-can-and-cannot-check), with the choice left to the owner |
+| No statement of what can authenticate the package | [Written below](#authentication--what-a-stock-printer-can-and-cannot-check). The owner then decided that a first install has no authentication step |
 
 ## Source — what the stock updater does when it writes
 
@@ -159,10 +159,12 @@ What exists instead:
   whose Deneb signature it has just verified. This detects damage and
   mix-ups. It does not detect a forged package.
 
-So the trust in a first install rests on the owner checking the file
-on a computer. Whether that meets the roadmap's requirement is the
-owner's choice and is listed under
-[Open Owner Decisions](../PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions).
+So nothing on a stock printer can authenticate a first install.
+**Owner decision, 2026-12-22:** a first install has no authentication
+step. The user copies the file to a USB stick. Each release publishes
+the SHA-256 of the file for anyone who wants to compare it. The
+signature check above stays a tool for whoever builds a package. The
+[roadmap](../PLATFORM_MODERNIZATION_ROADMAP.md#direction) says so now.
 Updates from one Deneb image to the next are different: the installed
 image carries the trusted key and checks the signature itself.
 
@@ -360,16 +362,21 @@ owner's separate approval. None is approved. Before any of them, the
 5. Return to UltiMaker firmware by bootloader USB recovery.
 6. Interrupt an install on purpose and recover.
 
-Not covered at all: an install started from old Deneb's update screen.
-The script is the same, but no printer runs old Deneb today. Its
-[source](../../ui/src/screens/screen_update.c) shows two things to fix
-first. It lists only files named `.deneb`, and the builder writes an
-`.img`. It sends the script's output to a log file, so the warning not
-to switch off never reaches the screen.
+**Dropped (owner decision, 2026-12-22):** an install started from old
+Deneb's update screen. A printer on old Deneb installs by bootloader
+USB recovery with the reset button, the route step 5 uses. That screen's
+[source](../../ui/src/screens/screen_update.c) lists only files named
+`.deneb` and sends the script's output to a log file, and neither is
+being fixed.
 
-Whether the stock screen shows the script's messages is not known
-either. The person at the printer must know not to switch it off,
-whatever the screen shows.
+**Decided the same day:** on the first boot Deneb reads the controller
+back, and writes it only if it differs from the carried firmware. Step 4
+is the readback. The write path is not needed on a printer whose
+controller matches.
+
+Whether the stock screen shows the script's messages is not known.
+The person at the printer must know not to switch it off, whatever the
+screen shows.
 
 The roadmap also lists work to finish
 [before step 4 writes flash](../PLATFORM_MODERNIZATION_ROADMAP.md#step-1-in-detail).
