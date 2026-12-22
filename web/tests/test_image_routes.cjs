@@ -61,9 +61,12 @@ async function run() {
     });
     // A clock that was never set would make an expired certificate. The
     // generator refuses it, leaves no identity and succeeds once time is set.
+    // The touchscreen names the clock as the cause from the same limit.
+    const floor = /^#define DENEB_CLOCK_FLOOR (\d+)$/m.exec(fs.readFileSync(
+        path.join(__dirname, '../../common/print/admin_settings.h'), 'utf8'))[1];
     const unset = path.join(root, 'unset-clock');
     fs.mkdirSync(unset);
-    for (const [seconds, ok] of [['0', false], ['1735689599', false], ['1735689600', true]]) {
+    for (const [seconds, ok] of [['0', false], [String(floor - 1), false], [floor, true]]) {
         fs.writeFileSync(path.join(unset, 'date'), '#!/bin/sh\necho ' + seconds + '\n', { mode: 0o700 });
         const early = generate(unset + path.delimiter);
         assert.equal(early.status === 0, ok, 'clock ' + seconds);

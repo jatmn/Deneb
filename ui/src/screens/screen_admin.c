@@ -12,7 +12,7 @@
 enum action { QUERY, SSH_ON, SSH_OFF, WEB_ON, WEB_OFF };
 struct state {
     int ssh, pages;
-    bool failed;
+    bool failed, no_clock;
     deneb_sd_state_t card;
     unsigned partition;
 #ifndef DENEB_RAM_PREVIEW
@@ -42,7 +42,17 @@ static void *work(void *arg)
     case SSH_ON: state.failed = !deneb_ssh_set(true); break;
     case SSH_OFF: state.failed = !deneb_ssh_set(false); break;
 #endif
-    case WEB_ON: state.failed = !deneb_web_pages_set(true); break;
+    case WEB_ON:
+#ifdef DENEB_RAM_PREVIEW
+        /* This start makes the certificate, and no certificate is made
+         * before the clock is set. Name that cause: it has a remedy. Read
+         * the clock first. Network time that arrives during a refused
+         * start must not hide why it was refused. */
+        state.no_clock = !deneb_clock_is_set();
+#endif
+        state.failed = !deneb_web_pages_set(true);
+        state.no_clock &= state.failed;
+        break;
     case WEB_OFF: state.failed = !deneb_web_pages_set(false); break;
     }
     state.ssh = deneb_ssh_running();
@@ -113,7 +123,8 @@ static void refresh(void)
     if (ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
 #endif
     if (pages_active >= 0) lv_obj_remove_state(web, LV_STATE_DISABLED);
-    lv_label_set_text(warning, state.failed || ssh_active < 0 || pages_active < 0 ?
+    lv_label_set_text(warning, state.no_clock ? locale_get("admin.clock_unset") :
+                      state.failed || ssh_active < 0 || pages_active < 0 ?
                       locale_get("admin.unknown") : "");
     if (state.card == DENEB_SD_READY && state.partition)
         lv_label_set_text_fmt(storage, "%s %u", locale_get("admin.card_ready"), state.partition);

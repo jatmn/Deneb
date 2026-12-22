@@ -26,8 +26,11 @@ measured. It found two more defects:
 [an unclear message](https://github.com/jatmn/Deneb/issues/673) when the
 Web UI is refused because the clock is not set, and
 [a wide apostrophe](https://github.com/jatmn/Deneb/issues/674) in
-French. Everything else from that period has **HOST** evidence only:
-computer tests, browsers, emulation and simulators.
+French. Both are fixed with **HOST** tests only
+([message](../ui/tests/test_ram_preview.c),
+[glyph width](../ui/tests/test_fonts.c)). No printer has shown either
+fix. Everything else from that period has **HOST** evidence only: computer
+tests, browsers, emulation and simulators.
 [Issue 366](https://github.com/jatmn/Deneb/issues/366) lists the printer
 checks that are still open. Rounds 2 and 3 need the installed image.
 

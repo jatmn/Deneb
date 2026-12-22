@@ -76,7 +76,7 @@ weight: 50
   </div>
 </div>
 
-> **Development build note:** the standard RAM test leaves the Web UI off, and the interactive RAM preview offers only a read-only HTTPS dashboard (toggled under **Settings → Access and storage**). Full upload, control, and settings features belong to the installed build and currently have computer tests only.
+> **Development build note:** the standard RAM test leaves the Web UI off, and the interactive RAM preview offers only a read-only HTTPS dashboard (toggled under **Settings → Access and storage**). The dashboard needs the wired RAM preview: the printer takes its time from the network, and without it the switch reports that the clock is not set. Plug in the cable, wait a few seconds after the address appears, then tap the switch again. The regular interactive preview has no network and cannot start the dashboard. Full upload, control, and settings features belong to the installed build and currently have computer tests only.
 
 ## The first browser warning
 

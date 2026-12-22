@@ -780,7 +780,12 @@ and the dashboard start off.
 
 Use a trusted private network with DHCP. In **Settings → Network**,
 refresh and check for an address marked **(DHCP)**. In **Settings →
-Access and storage**, switch on the Web UI. From another computer, open
+Access and storage**, switch on the Web UI. The switch needs the time from
+the network: wait for the address first. Without it the printer clock reads
+1970 and no certificate is made
+([record](../docs/evidence/RAM_PREVIEW_FOLLOWUP_2026-12-22.md#target--a-boot-with-no-network-time)).
+The screen then says that the clock is not set (**HOST**).
+From another computer, open
 `https://PRINTER_IP/` using that address. Check live readings against
 the touchscreen, then switch the Web UI off and confirm a fresh connection
 fails. Anyone on the LAN can read the dashboard while it is on.
@@ -885,7 +890,11 @@ have host coverage only. The RAM monitor does not run a print job.
 
 **Settings → Access and storage** can start and stop an HTTPS dashboard.
 It starts off. The regular interactive preview disables Ethernet. The supervised
-test reached the dashboard over loopback only. Anyone who can reach
+test reached the dashboard over loopback only. That was before the
+certificate needed a set clock. This preview has no network to set it, so
+the switch cannot start the dashboard and the screen says that the clock
+is not set (**SOURCE**; the wired preview refused the same way with its
+cable out). Use the wired preview for the dashboard. Anyone who can reach
 the service can view status and version information without signing in.
 Use it only on a trusted network. Its self-signed identity lasts for
 this boot. The dashboard excludes pairing, Cura, uploads and controls.

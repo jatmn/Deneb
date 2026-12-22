@@ -10,6 +10,11 @@ bool deneb_ssh_password_valid(const char *password);
 bool deneb_ssh_password_set(const char *password);
 int deneb_web_pages_enabled(void);
 bool deneb_web_pages_set(bool enabled);
+/* A clock that was never set reads 1970. The Web certificate takes its dates
+ * from the clock, so deneb-web-certificate makes none before this time
+ * (2025-01-01 UTC) and the Web service does not start. Keep both in step. */
+#define DENEB_CLOCK_FLOOR 1735689600
+bool deneb_clock_is_set(void);
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
 /* Missing preference means silent. Only a result of 1 enables feedback.
  * If a save is unconfirmed, reread before displaying the current state. */
