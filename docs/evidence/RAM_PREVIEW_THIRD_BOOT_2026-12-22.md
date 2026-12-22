@@ -91,10 +91,11 @@ those in steps of 10 ms.
 | 236.0 to 236.1 | The scan process ended, about 7.1 s after its start |
 | Capture after the loop | "USB install files 1" and the warning that UltiMaker firmware was found |
 
-The helper answered at most 0.31 s after it started. It was asleep
-0.24 s after its start with 50 ms of processor time used. The sampling
-loop and the screen were using the processor at the same time, so the
-helper alone is faster:
+The helper's answer had arrived at most 0.31 s after the helper started.
+The samples do not say when in that time it was sent. The helper was
+asleep at the sample 0.24 s after its start and had used 50 ms of
+processor time by then. The sampling loop and the screen were using the
+processor at the same time, so the helper alone is faster:
 
 | Helper run from the idle console | Time |
 | --- | --- |
@@ -105,12 +106,14 @@ With no socket the helper leaves at its first read, so this is the time
 to start the program and reach the request loop.
 
 The code before [pull request 671](https://github.com/jatmn/Deneb/pull/671)
-waited 10 ms, tried once more 250 ms later and replaced a helper that
-had not answered by then. On this printer the answer of a first helper
-was ready between 0.05 s and 0.24 s after its start, and the scan could
-use it 0.31 s after its start. That is close enough to the old limit to
-explain the failure of round 1. It does not prove it: the old code was
-not run again.
+waited 10 ms and tried once more at the next refresh of the page. The
+page refreshes every 250 ms, so the second try came between 0 and
+250 ms after the tap, depending on when the tap fell. A helper that had
+not answered by then was replaced. On this printer the first helper
+needed about 0.06 s when nothing else ran, and during a first scan its
+answer was in use 0.31 s after its start at the latest. A helper that
+slow can miss the old second try, which fits the failure of round 1. It
+does not prove it: the old code was not run again.
 
 The first scan after boot ended with the result, as in the second run.
 
@@ -172,7 +175,8 @@ The second try passed.
 | Touch | 5 of 5 within 15 px. Largest error 11 px across and 11 px down |
 | Brief press of reset | 113 ms |
 | Long hold of reset | 6,673 ms |
-| Controller updates during the check | 39, longest sampling gap 156 ms |
+| Controller updates during the check | 39 |
+| Sampling of the reset button | Longest gap between two samples 156 ms |
 | End screen | "CONTROLE GESLAAGD", with the touch score, both reset times, "Verbinding OK" and 66 MiB free |
 
 The captures of the passing run show the controller step, the touch
@@ -203,7 +207,9 @@ baseline at 19:26:37.
 - **The old scan code on this printer.** The timing above makes the
   cause given in issue 666 likely. It was not reproduced.
 - **A boot with no network time on the installed image.** There the Web
-  service starts at boot and the switch only shows or hides the pages.
+  service is enabled at boot and the switch only shows or hides the
+  pages. What that service does with no network time and no certificate
+  yet is not verified.
 - **The clock message in German, Pirate English and L33T English**, and
   the other strings that used the typographic apostrophe.
 - **Run checks by hand in the other five languages.**
