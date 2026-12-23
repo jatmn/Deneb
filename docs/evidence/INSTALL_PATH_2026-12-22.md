@@ -439,11 +439,13 @@ usual. For the reading before it:
 - With only the console record, the block that holds UltiMaker's last
   179 bytes has no reading before the write. In step 8 that reading is
   therefore taken earlier, on the running UltiMaker system just before
-  the install starts. The Deneb image is shorter than the block's
-  offset, so the interrupted write does not reach it. A Deneb kernel
-  that starts far enough to prepare its settings area can still erase
-  the block. The early reading therefore counts only when the console
-  shows that the failed start stopped before that. With such a reading
+  the install starts. It counts on two conditions. The image used in
+  the trial ends before byte 21,233,664, the block's offset, so the
+  interrupted write does not reach the block. The image built for this
+  record does, but the device profile allows a larger one, so the size
+  of the trial's own file is checked. And the console shows that the
+  failed start stopped before a Deneb kernel could prepare its settings
+  area, which erases the block. With such a reading
   and the checks after the write, step 8 passes. Otherwise step 8
   still counts as recovery from a failed install, but the record says
   that those 179 bytes were not shown there. The complete restore then
