@@ -267,6 +267,64 @@ archive_extract_unfinished() {
     [ -e "$1/$ARCHIVE_EXTRACT_MARKER" ]
 }
 
+# work_dir_checkout WORK_DIR COMMIT
+# Put the OpenWrt checkout in WORK_DIR back to COMMIT, ready for the patches.
+# A reset alone keeps the files that the patches of an earlier build created.
+# patch then refuses to create them again, and a kernel patch from another
+# Deneb revision would stay in use. Every untracked file that OpenWrt does
+# not ignore was staged by an earlier build, and each build stages its own
+# again. The build's marker files (.deneb-*) stay, and so does everything
+# OpenWrt ignores: the downloads, the build trees and the configuration.
+work_dir_checkout() {
+    git -C "$1" checkout --detach --force "$2" || return 1
+    git -C "$1" reset --hard "$2" || return 1
+    git -C "$1" clean -fdq -e '/.deneb-*'
+}
+
+# work_dir_apply_patches WORK_DIR PATCH_DIR LABEL_ROOT
+# Apply the patches in PATCH_DIR to WORK_DIR in lexical order. A patch is
+# named in the log relative to LABEL_ROOT.
+work_dir_apply_patches() {
+    local work_dir=$1 patch_dir=$2 label_root=$3 patch_file
+    local -a patch_files
+    [ -d "$patch_dir" ] || return 0
+    shopt -s nullglob
+    patch_files=("$patch_dir"/*.patch)
+    shopt -u nullglob
+    for patch_file in "${patch_files[@]}"; do
+        printf '==> Applying patch %s\n' "${patch_file#"$label_root"/}"
+        patch -d "$work_dir" -p1 --batch --forward < "$patch_file" || return 1
+    done
+}
+
+# The identity of the host tools and cross-toolchain that a work directory
+# holds, written before the first of them is built or right after they are
+# restored. A later build in the same directory reuses them, so it must have
+# the same identity.
+WORK_DIR_TOOLS_ID=.deneb-host-tools.id
+
+# work_dir_tools_mark WORK_DIR IDENTITY
+# Record that the tools in WORK_DIR are, or are about to be, those of
+# IDENTITY.
+work_dir_tools_mark() {
+    printf '%s\n' "$2" > "$1/$WORK_DIR_TOOLS_ID"
+}
+
+# work_dir_tools_state WORK_DIR IDENTITY
+# For a work directory that already holds built tools, print "same" when
+# they were recorded with IDENTITY, "different" when with another one, and
+# "unmarked" when nothing was recorded: a build from before the record
+# existed made them.
+work_dir_tools_state() {
+    if [ ! -f "$1/$WORK_DIR_TOOLS_ID" ]; then
+        printf 'unmarked\n'
+    elif [ "$(cat "$1/$WORK_DIR_TOOLS_ID")" != "$2" ]; then
+        printf 'different\n'
+    else
+        printf 'same\n'
+    fi
+}
+
 # host_tools_members WORK_DIR
 # Print, NUL-separated and relative to WORK_DIR, what the tools and toolchain
 # stages leave behind: their install trees under staging_dir/ and their stamp

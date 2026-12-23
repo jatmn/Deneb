@@ -1245,6 +1245,11 @@ bash tools/check-stock-recovery-selftest.sh
   which build may use it) and their self-test.
 - `check-no-python.sh` and `check-no-python-selftest.sh`: post-build rootfs
   and package-list Python audit and its six-form self-test.
+- `check-build-host.sh` and `check-build-host-selftest.sh`: post-build audit
+  (and self-test) that the root filesystem carries no trace of the build
+  machine: no file or directory writable by its group or by everyone, and
+  no file that holds the path of a build directory. See
+  [Same commit, same image](#same-commit-same-image).
 - `check-image-policy.sh` and `check-image-policy-selftest.sh`: post-build
   audit (and self-test) for SSH-off-at-boot, non-empty `root` password hash,
   client-only networking, WPA3-capable `wpa_supplicant` built without AP or
@@ -1265,6 +1270,77 @@ bash tools/check-stock-recovery-selftest.sh
   default pin mux, GPIO consumers, fixed exports and disabled PWM. It looks
   for display, touch and GPIO driver strings in the kernel before the DTB.
   Only a target test can prove binding, output and input behaviour.
+
+## Same commit, same image
+
+Two builds of one commit must give the same image bytes, on any machine
+and in any directory. Then a second build can confirm the image that is
+installed. Three things used to tie the image to the machine that built
+it ([record](../docs/evidence/IMAGE_HOST_INDEPENDENCE_2026-12-23.md)):
+
+To build an image again and compare it, keep these the same:
+
+- the commit, in a checkout without changes (a checkout with changes
+  reports a `.dirty` version, which is in the image);
+- every option that selects what is built: the profile option, such as
+  `--install-image`, and `--release-check`, which adds **Check for
+  update** to an installed image;
+- `DENEB_RELEASE_VERSION` and `DENEB_UPDATE_KEY`, when either is set:
+  the version and the trusted update key are in the image.
+
+`build-metadata.txt` in the output directory records the commit, whether
+the checkout had changes, the version, the profile and `release_check`.
+
+Start from an empty work directory (`--clean`). The compared builds all
+did; a build in a used work directory has not been compared. The
+machine, the work and output directories, the download cache, the number
+of jobs and the caller's umask may differ. Compare the SHA-256 of the
+image file, which an `--install-image` build also prints.
+
+- **The caller's umask.** git gives the OpenWrt checkout the file modes
+  the umask allows, and OpenWrt copies some of those files into the
+  root filesystem unchanged. `build.sh` now sets umask 022 itself. A
+  build from a Deneb checkout with changes stages that checkout's own
+  files, so `build.sh` and `stage-packages.sh` set their modes again.
+- **The build directory.** GCC's `libstdc++` held the absolute path of
+  the build tree. Patch `009` maps it away, as OpenWrt already does for
+  packages and the kernel.
+- **The build directory again, in the kernel.** The kernel's vDSO is
+  linked with a build ID over its debug information, which named the
+  directory the kernel was built in. Those 20 bytes stay in the kernel
+  image. Patch `010` maps the directory away for the vDSO's objects. Its
+  code does not change.
+
+`check-build-host.sh` fails a build whose root filesystem has a file or
+directory writable by its group or by everyone, or a file that holds the
+path of the work directory or of the checkout. A directory with the
+sticky bit, such as a `/tmp` of mode 1777, is not a finding: a package
+sets that on purpose. The image has none today. It searches the kernel's
+unstripped vDSO for those paths too. A path counts as whole
+components, so `/build` does not match `/build_dir`. A work directory
+that was checked out under another umask keeps its modes; build it again
+with `--clean`.
+
+A build in a work directory that an earlier build used starts by putting
+the OpenWrt checkout back to the pinned commit. It also removes the files
+that the earlier build's patches created and the Deneb files it staged,
+then applies the patches and stages the files again. The downloads, the
+build trees and the build's own marker files stay. A `--dl-dir` must be
+outside the work directory; the build refuses one inside it.
+
+A work directory keeps its host tools and toolchain from one build to
+the next, and OpenWrt does not build them again when a patch changes.
+`build.sh` therefore records in the work directory what they were made
+from (`.deneb-host-tools.id`: the OpenWrt commit, the patches that reach
+the tools, the host and the toolchain options). A later build with other
+inputs, or in a work directory without the record, stops before it
+builds anything and asks for `--clean`.
+
+Not covered: `kernel.config` and `build-metadata.txt` in the output
+directory describe the build and still differ between machines. They
+name the build directory, the builder's user number, the host's Rust
+compiler version and the time each stage took. None of that reaches the
+image.
 
 ## Checking a downloaded RAM image
 
@@ -1315,8 +1391,9 @@ Options:
 - `--work-dir DIR`: OpenWrt checkout and build tree (default: `build/openwrt`).
 - `--output-dir DIR`: collected images, manifest, resolved config, metadata,
   and `SHA256SUMS` (default: `build/image`).
-- `--dl-dir DIR`: optional OpenWrt tarball download cache directory. OpenWrt
-  verifies every archive against the SHA-256 recorded in the pinned Makefiles.
+- `--dl-dir DIR`: optional OpenWrt tarball download cache directory, outside
+  `--work-dir`. OpenWrt verifies every archive against the SHA-256 recorded
+  in the pinned Makefiles.
 - `--host-cache DIR`: optional directory for one archive of the built host
   tools and cross-toolchain, which are most of a full build. The build
   restores the archive in `DIR` and skips both stages when the archive was
@@ -1348,6 +1425,7 @@ OpenSSL library (`libssl-dev`) to model the kernel SHA-256 interface.
 
 ```sh
 bash image/check-no-python-selftest.sh
+bash image/check-build-host-selftest.sh
 bash image/check-image-policy-selftest.sh
 bash image/check-ramboot-selftest.sh
 bash image/stock-ram/selftest.sh

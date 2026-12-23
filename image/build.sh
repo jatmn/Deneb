@@ -11,7 +11,7 @@
 # usage: image/build.sh [OPTIONS]
 #   --work-dir DIR     OpenWrt checkout/build directory (default: <repo>/build/openwrt)
 #   --output-dir DIR   Output directory for images and checksums (default: <repo>/build/image)
-#   --dl-dir DIR       Optional OpenWrt tarball download cache directory
+#   --dl-dir DIR       Optional OpenWrt tarball download cache directory, outside --work-dir
 #   --host-cache DIR   Optional directory holding an archive of the built host
 #                      tools and cross-toolchain; reused when it matches this
 #                      build, created after the toolchain stage otherwise
@@ -31,6 +31,14 @@
 #                      build named 0.0.0-test+COMMIT12.
 
 set -euo pipefail
+
+# The image must not depend on the caller's umask. git gives the files of
+# the OpenWrt checkout the modes the umask allows, and OpenWrt copies some of
+# them into the root filesystem as they are. Under umask 002 those files
+# are writable by their group in the image. image/check-build-host.sh
+# checks the finished root filesystem. Files staged from a Deneb checkout
+# with changes keep that checkout's modes, so staging sets them again.
+umask 022
 
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$script_dir/.." && pwd)
@@ -65,7 +73,7 @@ usage() {
 usage: image/build.sh [OPTIONS]
   --work-dir DIR     OpenWrt checkout/build directory (default: <repo>/build/openwrt)
   --output-dir DIR   Output directory for images and checksums (default: <repo>/build/image)
-  --dl-dir DIR       Optional OpenWrt tarball download cache directory
+  --dl-dir DIR       Optional OpenWrt tarball download cache directory, outside --work-dir
   --host-cache DIR   Optional directory holding an archive of the built host
                      tools and cross-toolchain; reused when it matches this
                      build, created after the toolchain stage otherwise
@@ -285,6 +293,12 @@ fi
 mkdir -p "$(dirname -- "$work_dir")" "$(dirname -- "$output_dir")"
 if [ -n "$dl_dir" ]; then
     dl_dir=$(realpath -m -- "$dl_dir")
+    # --clean deletes the work directory, and every build removes what an
+    # earlier one left untracked in it. Downloads kept there would be lost.
+    if is_same_or_ancestor "$work_dir" "$dl_dir"; then
+        printf 'FAIL: --dl-dir (%s) must not be --work-dir (%s) or inside it\n' "$dl_dir" "$work_dir" >&2
+        exit 1
+    fi
     mkdir -p "$dl_dir"
 fi
 if [ -n "$host_cache_dir" ]; then
@@ -475,8 +489,7 @@ if [ "$tag_commit" != "$OPENWRT_COMMIT" ]; then
         "$OPENWRT_TAG" "$tag_commit" "$OPENWRT_COMMIT" >&2
     exit 1
 fi
-git -C "$work_dir" checkout --detach --force "$OPENWRT_COMMIT"
-git -C "$work_dir" reset --hard "$OPENWRT_COMMIT"
+work_dir_checkout "$work_dir" "$OPENWRT_COMMIT"
 actual_commit=$(git -C "$work_dir" rev-parse HEAD)
 if [ "$actual_commit" != "$OPENWRT_COMMIT" ]; then
     printf 'FAIL: OpenWrt HEAD is %s, expected %s\n' "$actual_commit" "$OPENWRT_COMMIT" >&2
@@ -486,15 +499,7 @@ record_stage fetch "$t0"
 
 # 2. Apply Deneb OpenWrt patches in lexical order.
 t0=$(date +%s)
-if [ -d "$script_dir/patches" ]; then
-    shopt -s nullglob
-    patches=("$script_dir"/patches/*.patch)
-    shopt -u nullglob
-    for patch_file in "${patches[@]}"; do
-        printf '==> Applying patch %s\n' "${patch_file#"$repo_root"/}"
-        patch -d "$work_dir" -p1 --batch --forward < "$patch_file"
-    done
-fi
+work_dir_apply_patches "$work_dir" "$script_dir/patches" "$repo_root"
 if [ "$stock_ram_verifier" -eq 1 ]; then
     install -Dm644 "$script_dir/stock-ram/952-deneb-stock.patch" "$stock_patch"
     install -Dm644 "$script_dir/stock-ram/deneb-stock.h" "$stock_header"
@@ -704,6 +709,8 @@ done
 # Stage default rootfs files cleanly and enforce shadow permissions.
 rm -rf "$work_dir/files"
 cp -a "$script_dir/files" "$work_dir/files"
+# A checkout with changes is staged as it is, with the modes its umask gave.
+chmod -R u+rwX,go=rX -- "$work_dir/files"
 # The image reports the version its programs were built with.
 install -Dm0644 "$work_dir/deneb-src/version" "$work_dir/files/$deneb_version_file"
 chmod 0600 "$work_dir/files/etc/shadow" "$work_dir/files/etc/config/wireless"
@@ -729,6 +736,29 @@ record_stage configure "$t0"
 # one step away from a build that built everything.
 build_identity=$(archive_identity "$OPENWRT_COMMIT" "$script_dir/patches" "$work_dir/.config" "$work_dir")
 tree_identity=$(build_tree_identity "$build_identity" "$script_dir/patches" "$OPENWRT_PACKAGES_FEED_COMMIT")
+
+# A work directory that was built in before keeps its tools and toolchain:
+# OpenWrt sees their stamp files and builds neither again, whatever has
+# changed since. They are reused only when they were made from the inputs of
+# this build. Otherwise a patch to the toolchain would not reach the image,
+# and --host-cache would save the old toolchain under the new identity.
+if [ "$host_tools_source" = work-dir ]; then
+    case "$(work_dir_tools_state "$work_dir" "$build_identity")" in
+        same) ;;
+        unmarked)
+            printf 'FAIL: %s holds host tools and a toolchain from a build that did not record what they were made from. Build again with --clean.\n' "$work_dir" >&2
+            exit 1
+            ;;
+        different)
+            printf 'FAIL: %s holds host tools and a toolchain made for a different build. Build again with --clean.\n' "$work_dir" >&2
+            printf '    work directory:\n' >&2
+            sed 's/^/      /' "$work_dir/$WORK_DIR_TOOLS_ID" >&2
+            printf '    this build:\n' >&2
+            printf '%s\n' "$build_identity" | sed 's/^/      /' >&2
+            exit 1
+            ;;
+    esac
+fi
 if [ "$incremental" -eq 1 ]; then
     t0=$(date +%s)
     if [ "$target_build_source" = work-dir ] || [ "$host_tools_source" = work-dir ]; then
@@ -799,6 +829,10 @@ if [ -n "$host_cache_dir" ]; then
     fi
     record_stage host_cache_restore "$t0"
 fi
+
+# The tools this work directory holds from here on are those of this build:
+# restored from an archive with this identity, or built below.
+work_dir_tools_mark "$work_dir" "$build_identity"
 
 # 4c. Stage Deneb printer device trees into the OpenWrt target DTS directory.
 # Done after build_tree_restore so checkout_set_file_times never backdates
@@ -942,6 +976,17 @@ bash "$script_dir/check-no-python.sh" --rootfs "$rootfs_dir" --manifest "$manife
 
 printf '==> Checking image policy (SSH, root password, client-only networking)\n'
 bash "$script_dir/check-image-policy.sh" "${profile_args[@]}" --rootfs "$rootfs_dir" --manifest "$manifest_file"
+printf '==> Checking the root filesystem and the vDSO for traces of the build machine\n'
+shopt -s nullglob
+vdso_debug=("$kernel_build_dir"/linux-*/arch/mips/vdso/vdso.so.dbg)
+shopt -u nullglob
+if [ "${#vdso_debug[@]}" -ne 1 ]; then
+    printf 'FAIL: expected 1 unstripped vDSO in %s, found %d\n' "$kernel_build_dir" "${#vdso_debug[@]}" >&2
+    exit 1
+fi
+bash "$script_dir/check-build-host.sh" --rootfs "$rootfs_dir" --file "${vdso_debug[0]}" \
+    --build-path "$work_dir" --build-path "$(cd -- "$work_dir" && pwd -P)" \
+    --build-path "$repo_root" --build-path "$(cd -- "$repo_root" && pwd -P)"
 printf '==> Checking that the image and its programs report version %s\n' "$deneb_version"
 deneb_version_check_rootfs "$rootfs_dir" "$deneb_version"
 if (( ethernet_ram || installed_rootfs )); then

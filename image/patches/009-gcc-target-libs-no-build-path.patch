@@ -1,0 +1,25 @@
+Keep the build directory out of GCC's target libraries.
+
+OpenWrt compiles packages with a prefix map that replaces the build
+directory in __FILE__, and the kernel likewise. The libraries GCC builds
+for the target get no such map. libstdc++ uses __FILE__ in its
+assertions, so libstdc++.so holds the absolute path of the build tree
+seven times. The image then differs between two build directories, and
+it names a directory of the machine that built it.
+
+Pass the same kind of map to the target libraries, for the whole build
+tree.
+
+--- a/toolchain/gcc/common.mk
++++ b/toolchain/gcc/common.mk
+@@ -178,6 +178,10 @@
+   TARGET_CFLAGS+=-fno-split-stack
+ endif
+ 
++# Keep the build directory out of the target libraries (libstdc++ uses
++# __FILE__ in its assertions).
++TARGET_CFLAGS+= $(call iremap,$(TOPDIR),openwrt)
++
+ CFLAGS:=$(HOST_CFLAGS) -pipe
+ ifneq ($(shell gcc --version 2>&1 | grep -E "Apple.(LLVM|clang)"),)
+   CFLAGS+= -fbracket-depth=512
