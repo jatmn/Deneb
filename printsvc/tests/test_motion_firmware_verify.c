@@ -781,7 +781,10 @@ static void configure_pty_raw(int fd)
     tio.c_iflag &= ~(tcflag_t)(IGNBRK | BRKINT | PARMRK | ISTRIP |
                                INLCR | IGNCR | ICRNL | IXON);
     tio.c_oflag &= ~(tcflag_t)OPOST;
-    tio.c_lflag &= ~(tcflag_t)(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+    tio.c_lflag &= ~(tcflag_t)(ICANON | ISIG | IEXTEN);
+    /* A port nobody has configured since boot echoes. The verifier must
+     * leave echo off and put every other setting back, ECHOK included. */
+    tio.c_lflag |= (tcflag_t)(ECHO | ECHONL | ECHOK);
     /* Preset distinct standard RX/TX speeds so configure_tty() must clear CIBAUD too. */
     tio.c_cflag &= ~(tcflag_t)(CSIZE | PARENB | CBAUD | CIBAUD);
     tio.c_cflag |= (tcflag_t)(CS8 | B19200 | (B9600 << IBSHIFT));
@@ -933,7 +936,9 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
         if (sim_mode == SIM_STOCK_UART_FAILURE || sim_mode == SIM_INSTALLED_UART_FAILURE)
             assert(tio.c_ispeed == 250000 && tio.c_ospeed == 250000);
         else
-            assert(tio.c_ispeed == 9600 && tio.c_ospeed == 19200);
+            assert(tio.c_ispeed == 9600 && tio.c_ospeed == 19200 && (tio.c_lflag & ECHOK));
+        /* Every session configured the port, so none may leave it echoing. */
+        assert(!expect_session || !(tio.c_lflag & (ECHO | ECHONL)));
         assert(close(slave_check) == 0);
     }
 
@@ -1558,6 +1563,7 @@ int main(int argc, char **argv)
         struct termios2 tio;
         assert(ioctl(shared_slave, TCGETS2, &tio) == 0);
         assert(tio.c_ispeed == 9600 && tio.c_ospeed == 19200);
+        assert((tio.c_lflag & (ECHO | ECHONL | ECHOK)) == ECHOK);
         assert(close(shared_slave) == 0);
         assert(close(master) == 0);
     }

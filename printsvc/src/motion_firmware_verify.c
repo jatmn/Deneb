@@ -382,6 +382,10 @@ static bool configure_tty(peer_t *peer, unsigned int baud)
 
     if (ioctl(peer->fd, TCSETS2, &tio) != 0)
         return false;
+    /* Restore what was found, except echo. An echoing port sends the
+     * controller's own output back to it as input, and a port nobody has
+     * configured since boot echoes by default. */
+    orig.c_lflag &= ~(tcflag_t)(ECHO | ECHONL);
     peer->saved_tio = orig;
     peer->tio_saved = true;
     return true;
