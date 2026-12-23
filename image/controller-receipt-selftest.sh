@@ -117,9 +117,14 @@ run_boot() {
     boot_status=0
     # A function stands in for logger. A program on PATH would not do:
     # some BusyBox builds run their own logger first.
+    # Run in an empty private directory: nothing may be written beside the script.
+    rm -rf -- "$tmp/cwd"
+    mkdir "$tmp/cwd"
     # shellcheck disable=SC2086,SC2016
-    DENEB_TEST_LOG="$root/log" $shell -c 'logger() { printf "%s\n" "$*" >> "$DENEB_TEST_LOG"; }; . "$1"; boot' \
-        sh "$copy" > "$tmp/out" 2>&1 || boot_status=$?
+    (cd "$tmp/cwd" && DENEB_TEST_LOG="$root/log" $shell -c \
+        'logger() { printf "%s\n" "$*" >> "$DENEB_TEST_LOG"; }; . "$1"; boot' sh "$copy") \
+        > "$tmp/out" 2>&1 || boot_status=$?
+    [[ -z $(ls -A "$tmp/cwd") ]] || fail "$shell: $1: boot left files in its directory: $(ls -A "$tmp/cwd")"
     [[ $boot_status == 0 ]] || fail "$shell: $1: boot returned $boot_status"
     [[ ! -s $tmp/out ]] || fail "$shell: $1: boot printed: $(< "$tmp/out")"
 }

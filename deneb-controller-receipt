@@ -1,2 +1,0 @@
--t deneb-controller-receipt -p daemon.err an unfinished receipt blocks the controller check; the printer refuses commands
--t deneb-controller-receipt -p daemon.err an unfinished receipt blocks the controller check; the printer refuses commands
