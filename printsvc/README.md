@@ -245,6 +245,8 @@ latched in its existing fault state.
 - Exit 14 means the receipt directory failed validation or the verifier
   could not write the receipt.
 - Exit 16 means the receipt is visible but its persistence is uncertain.
+  The service accepts a visible receipt. The controller did match, and
+  a receipt lost to a power failure only repeats the check.
 - Exit 17 means a receipt or staging entry already exists. The verifier
   leaves it in place. If present at the initial check, it blocks reset.
 - Exit 18 means the verifier could not confirm staging file identity,

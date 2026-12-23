@@ -322,12 +322,17 @@ controller's flash.
   and refuses commands. A controller that holds other firmware gives
   verifier status 10. Deneb does not write the controller yet, so that
   printer has to return to UltiMaker firmware.
+- **Status 16 is a pass with a warning.** The controller matched and
+  the receipt is in place, but the verifier could not confirm that it
+  reached flash. The print service uses the receipt on that boot. If it
+  is gone after a power loss, that boot checks again.
 - **Where to look.** `logread -e deneb-controller-receipt` shows the
   result of the last boot.
 
 The image check accepts this one script, unchanged, in the installed
-profile only, and still fails the build for any other start-up reference
-to the verifier. `bash image/controller-receipt-selftest.sh` runs the
+profile only, with exactly one link to it in the whole image. It fails
+the build for a second link under any name, for any other file that
+names the script, and for any other start-up reference to the verifier. `bash image/controller-receipt-selftest.sh` runs the
 script against a stand-in verifier on a computer.
 
 **HOST only.** No printer has run the check. The

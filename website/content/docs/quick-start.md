@@ -53,7 +53,7 @@ Nothing in this section is available or proven on hardware yet.
 What to expect:
 
 - **Full wipe on first install:** settings, network credentials, and stored files do not carry over from UltiMaker firmware or the earlier two-file Deneb install.
-- **Motion controller checked on first start:** Deneb reads the controller's firmware and compares it with the copy it carries. It writes the carried firmware only if the controller holds something else.
+- **Motion controller checked on first start:** Deneb restarts the controller once, reads its firmware and compares it with the copy it carries. This check is built and has computer tests only. Writing the carried firmware when the controller holds something else is not built yet; until it is, such a printer would refuse to print under Deneb.
 - **No signature check on a first install:** UltiMaker firmware runs an install file without checking who made it, and Deneb cannot change that. Each release will publish the file's SHA-256 so you can compare your download.
 - **Printers on the earlier two-file install take another route:** that install's update screen cannot install the image. The planned route is [USB recovery with the reset button](/docs/earlier-install/#moving-to-the-deneb-image-later), which is not available yet.
 - **Client-only networking:** connects via Ethernet or Wi-Fi DHCP; Deneb runs no access point or captive portal.
@@ -87,7 +87,7 @@ Steps 1–6 are required before the first user release. For detailed measurement
 | ---: | --- | --- |
 | 1 | Build and boot from RAM | **Passed on one printer.** OpenWrt `v25.12.6` builds in CI and boots from RAM with working display, touch, reset button, and live controller temperatures. |
 | 2 | Recovery and return to stock | **Partial.** Stock 1.5.3 started on one legacy install, but full verification, failed-install recovery, and returning from the new image remain untested. |
-| 3 | Motion-controller flasher | **Partial.** Read-only 256 KiB backup matched stock files; flashing and recovery have host tests only. |
+| 3 | Motion-controller flasher | **Partial.** Read-only 256 KiB backup matched stock files. The installable image compares the controller with the carried firmware on its first start, which restarts the controller once; that comparison, flashing, and recovery have host tests only. |
 | 4 | One-file USB install | **Host tests only.** Layout, signature checks, and install screens pass on a computer; writing flash stays disabled until recovery is proven. |
 | 5 | Updates, setup, and Web UI | **Partial.** Interactive RAM preview ran setup and USB review on one printer; persistence, HTTPS access from LAN, updates, reset, and card formatting still need installed hardware proof. |
 | 6 | Printing safety and soak | **Blocked on hardware proof.** Revised Pause/Stop, material, leveling Cancel, diagnostics, and Web recovery pass computer tests; physical printer tests and a long soak remain open. |

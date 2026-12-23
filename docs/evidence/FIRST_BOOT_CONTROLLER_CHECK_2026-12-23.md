@@ -43,11 +43,20 @@ back and only then writes the receipt.
 | --- | --- |
 | The controller matches | The receipt exists. The print service starts and opens the controller. |
 | The controller holds other firmware | Nothing is written. No receipt. The print service reports the controller as unverified, keeps the serial port closed and refuses every command. |
-| The check fails for another reason | The same, and the next boot tries again. |
+| The controller matches, but the verifier cannot confirm that the receipt reached flash (status 16) | The receipt is in place, and the print service uses it on this boot. The log carries a warning. If the receipt is gone after a power loss, that boot checks again. |
+| The check fails for another reason | No receipt, the print service refuses commands, and the next boot tries again. |
 | An unfinished receipt is left | The same, and no later boot tries again until the file is removed by hand. |
 
 Each result goes to the system log under `deneb-controller-receipt`. No
 result stops the boot.
+
+**Why status 16 enables the printer.** The receipt records that the
+controller was compared and matched. With status 16 that comparison has
+passed; only the safe arrival of the file on flash is unknown. Losing
+the file costs one more check, so the print service is not held back
+for it. The log line never says that the printer refuses commands while
+a receipt exists, because the print service decides from the receipt
+and not from the script's result.
 
 **When it runs again.** The receipt is not among the settings an
 in-place update keeps, so the first boot after an update checks the
@@ -110,7 +119,12 @@ exactly one, in the installed image only:
 - the script is the repository's file, byte for byte, a regular
   executable file and not a link;
 - it has one start-up link, at its own position, and that position is
-  before the print service's;
+  before the print service's. Links are found by what they point to,
+  anywhere in the image and under any name, so a second link to the
+  script fails the build. OpenWrt runs every start-up link, and a second
+  one would reset the controller a second time in one boot whenever the
+  first run left no receipt;
+- no other file names the script, so nothing else can start it;
 - the package inventory lists the verifier and this script, nothing
   else;
 - any other start-up file or link that names the verifier still fails
@@ -125,50 +139,64 @@ The check already refused an image that ships a receipt.
 | --- | --- | --- |
 | [`image/controller-receipt-selftest.sh`](../../image/controller-receipt-selftest.sh), part 1 | The six paths in the script are the ones the verifier is pinned to and the package installs | PASS |
 | Part 2 | Only `boot` acts, the script is not a supervised service, and it starts before the print service | PASS |
-| Part 3, with a stand-in for the verifier | A receipt or an unfinished receipt, also as a dangling link, stops the check before the verifier runs. So does a missing verifier, firmware file, port or reset line. Otherwise the verifier is called once with `--verify-installed`, the port open for reading and writing on descriptor 0, the firmware for reading on 3 and the reset line for writing on 4. A match, other firmware and six failure statuses are each logged in their own words, and `boot` returns success every time | PASS under `sh` and BusyBox `sh` |
-| [`image/check-image-policy-selftest.sh`](../../image/check-image-policy-selftest.sh) | 16 new cases for the rules above | PASS |
+| Part 3, with a stand-in for the verifier | A receipt or an unfinished receipt, also as a dangling link, stops the check before the verifier runs. So does a missing verifier, firmware file, port or reset line. Otherwise the verifier is called once with `--verify-installed`, the port open for reading and writing on descriptor 0, the firmware for reading on 3 and the reset line for writing on 4. A match, other firmware, a receipt whose arrival on flash is unconfirmed, seven failure statuses and a failure that leaves a receipt behind are each logged in their own words, and `boot` returns success every time. Nothing is written beside the script | PASS under `sh` and BusyBox `sh` |
+| [`image/check-image-policy-selftest.sh`](../../image/check-image-policy-selftest.sh) | 22 new cases for the rules above | PASS |
 | `deneb-motion-firmware-verify-tests` | The verifier against a simulated controller, now from an echoing port | PASS |
 
 Each rule was also broken on purpose to see the tests fail:
 
-- 24 changed copies of the start-up script, for example the receipt
+- 27 changed copies of the start-up script, for example the receipt
   test removed, the port opened read-only, the reset line on another
   descriptor, `boot` failing on a failed check, a `start` action added,
   a result not logged;
-- 11 changed copies of the image check, one per rule;
+- 14 changed copies of the image check, one per rule;
 - two of the verifier: echo restored, and every local setting dropped.
 
-36 of the 37 were caught at once. One changed image check passed: it
-allowed a second start-up link whose name sorts after the first. The
-self-test gained a case for it, the 16th, and now catches it.
+41 of the 43 were caught at once. Two changed image checks passed at
+first. One allowed a second start-up link whose name sorts after the
+first; the other ignored an entry that carries the script's name and
+points elsewhere. The self-test gained a case for each and now catches
+both.
+
+A review then found a hole that none of these had reached: the image
+check counted start-up links by name, so a link under another name to
+the same script passed. That is fixed as described above, with five
+more cases.
 
 ## Builds
 
-Two builds of `d1f9a67e`, the commit that adds the script, with the
-installable image profile. Each started from an empty work directory.
-The later commits of this change touch tests and documents only.
+Two builds of `b09729fd`, the last commit that changes the script or
+the image check, with the installable image profile. Each started from
+an empty work directory. The later commits of this change touch a test
+and documents only.
 
 | Build | Installable image | Size |
 | --- | --- | --- |
-| Local, Debian 13, umask 002 | `3658bc478753258c66f02b16248a2bb96b3359af39213b4dd88cc475c7474bf0` | 6,750,491 bytes |
-| [Workflow run 51272922044](https://github.com/jatmn/Deneb/actions/runs/51272922044) | `3658bc478753258c66f02b16248a2bb96b3359af39213b4dd88cc475c7474bf0` | 6,750,491 bytes |
+| Local, Debian 13, umask 002 | `616acba36e95de303c67fd477211b6f892f22f0c8b6376a39111dd4e13763ec7` | 6,750,491 bytes |
+| [Workflow run 51279559648](https://github.com/jatmn/Deneb/actions/runs/51279559648) | `616acba36e95de303c67fd477211b6f892f22f0c8b6376a39111dd4e13763ec7` | 6,750,491 bytes |
 
 Both builds passed the image check with the new rules, and both gave
 the same verification package
-(`3e00863b09cc6f1db3223ffbdf75a3572f4db9586f77ec229963290721cad1b3`)
+(`66f2f4b98a27aa6f0de4e866a64e6e7821248433e64f186931da686aa69f6020`)
 and install package
-(`bf22ce53b3eb426cdd4461be9308774d523fe690dfd0026366e9b673da7f8da6`).
+(`3af5b3b68f791e1a8603072eead7de9b74640fd7df88e333c45dec875502e77e`).
 
 Read from the local image file itself, not from the build directory:
 
 - `/etc/init.d/deneb-controller-receipt` is there, owned by `root`,
   mode 755, and identical to the repository's file;
-- its one link is `/etc/rc.d/S93deneb-controller-receipt`, ahead of
-  `S94deneb-printsvc` and of `S95done`, the script that copies
-  first-boot settings to flash;
+- the image holds exactly one link to it,
+  `/etc/rc.d/S93deneb-controller-receipt`, ahead of `S94deneb-printsvc`
+  and of `S95done`, the script that copies first-boot settings to
+  flash;
 - `/etc/deneb` is owned by `root` with mode 755, which the verifier
   requires of the receipt's directory;
 - the image holds no receipt.
+
+An earlier pair of builds, of `d1f9a67e` before the review changes,
+also agreed with each other
+(`3658bc478753258c66f02b16248a2bb96b3359af39213b4dd88cc475c7474bf0`,
+local and [workflow run 51272922044](https://github.com/jatmn/Deneb/actions/runs/51272922044)).
 
 These are test builds: the image trusts the test-only update key.
 Nothing was installed or started.
