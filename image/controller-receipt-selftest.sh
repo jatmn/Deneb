@@ -61,8 +61,6 @@ echo 'PASS: only boot acts, and it runs before the print service'
 # 3. Run "boot" against a stand-in verifier in a private directory.
 root="$tmp/root"
 copy="$tmp/hook"
-bin="$tmp/bin"
-mkdir -p "$bin"
 make_root() {
     rm -rf -- "$root"
     mkdir -p "$root/etc/deneb" "$root/share" "$root/sbin" "$root/dev" "$root/gpio"
@@ -98,11 +96,6 @@ STANDIN
     echo 0 > "$root/answer.status"
     : > "$root/log"
 }
-cat > "$bin/logger" <<LOGGER
-#!/bin/sh
-printf '%s\n' "\$*" >> "$root/log"
-LOGGER
-chmod +x "$bin/logger"
 
 # Point the six paths at the private directory. Each must be replaced once.
 sed -e "s|^VERIFIER=.*|VERIFIER=$root/sbin/verify|" \
@@ -122,8 +115,11 @@ if command -v busybox > /dev/null && busybox sh -c : 2> /dev/null; then shells+=
 # usage: run_boot  (sets boot_status; the script's own output must be empty)
 run_boot() {
     boot_status=0
+    # A function stands in for logger. A program on PATH would not do:
+    # some BusyBox builds run their own logger first.
     # shellcheck disable=SC2086,SC2016
-    PATH="$bin:$PATH" $shell -c '. "$1"; boot' sh "$copy" > "$tmp/out" 2>&1 || boot_status=$?
+    DENEB_TEST_LOG="$root/log" $shell -c 'logger() { printf "%s\n" "$*" >> "$DENEB_TEST_LOG"; }; . "$1"; boot' \
+        sh "$copy" > "$tmp/out" 2>&1 || boot_status=$?
     [[ $boot_status == 0 ]] || fail "$shell: $1: boot returned $boot_status"
     [[ ! -s $tmp/out ]] || fail "$shell: $1: boot printed: $(< "$tmp/out")"
 }
