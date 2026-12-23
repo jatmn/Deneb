@@ -23,7 +23,7 @@ installed or written to flash.
 
 Every local build named here started from an empty work directory
 (`--clean`). `DENEB_RELEASE_VERSION` and `DENEB_UPDATE_KEY` were not
-set on either machine.
+set on either machine, and no build used `--release-check`.
 
 ## Before the fix
 
@@ -194,13 +194,14 @@ case.
   distribution, another host compiler or another architecture is not
   covered. The check catches the three known causes, not unknown ones.
 - **Same inputs only.** The image holds its version, which names the
-  commit. Two commits give two images. So do two profile options, two
-  values of `DENEB_RELEASE_VERSION` or two update keys
-  (`DENEB_UPDATE_KEY`). A workflow build of a pull request builds
-  GitHub's merge commit, not the branch head, so it does not match a
-  local build of the head; start the workflow by hand on the branch to
-  compare. The [image guide](../../image/README.md#same-commit-same-image)
-  lists what to keep the same.
+  commit. Two commits give two images. So do two profile options, a
+  build with `--release-check` and one without, two values of
+  `DENEB_RELEASE_VERSION` or two update keys (`DENEB_UPDATE_KEY`). A
+  workflow build of a pull request builds GitHub's merge commit, not the
+  branch head, so it does not match a local build of the head; start the
+  workflow by hand on the branch to compare. The
+  [image guide](../../image/README.md#same-commit-same-image) lists what
+  to keep the same.
 - **Empty work directories only.** Every compared build started from
   one. A build in a used work directory has not been compared.
 - **Two files beside the image still differ.** `kernel.config` and
