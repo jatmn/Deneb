@@ -105,6 +105,19 @@ chmod 664 "$root/etc/banner"
 expect_fail 'group-writable file' "$root" 'FAIL [mode]: /etc/banner is writable by its group or by everyone (mode 664)' "${paths[@]}"
 grep -Fq 'Build again with --clean' "$tmp/err" || { echo 'FAIL: no advice for a mode finding' >&2; exit 1; }
 
+# A package may ship a directory everyone may write, with the sticky bit.
+seed_clean "$root"
+mkdir "$root/tmp"
+chmod 1777 "$root/tmp"
+expect_pass 'sticky directory everyone may write' "$root" "${paths[@]}"
+chmod 777 "$root/tmp"
+expect_fail 'directory everyone may write, no sticky bit' "$root" 'FAIL [mode]: /tmp is writable by its group or by everyone (mode 777)' "${paths[@]}"
+chmod 1775 "$root/tmp"
+expect_pass 'sticky directory its group may write' "$root" "${paths[@]}"
+seed_clean "$root"
+chmod 1664 "$root/etc/banner"
+expect_fail 'sticky file its group may write' "$root" 'FAIL [mode]: /etc/banner is writable by its group or by everyone (mode 1664)' "${paths[@]}"
+
 seed_clean "$root"
 chmod 646 "$root/etc/banner"
 expect_fail 'world-writable file' "$root" 'FAIL [mode]: /etc/banner is writable by its group or by everyone (mode 646)' "${paths[@]}"

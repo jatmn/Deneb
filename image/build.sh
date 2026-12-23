@@ -36,7 +36,8 @@ set -euo pipefail
 # the OpenWrt checkout the modes the umask allows, and OpenWrt copies some of
 # them into the root filesystem as they are. Under umask 002 those files
 # are writable by their group in the image. image/check-build-host.sh
-# checks the finished root filesystem.
+# checks the finished root filesystem. Files staged from a Deneb checkout
+# with changes keep that checkout's modes, so staging sets them again.
 umask 022
 
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -711,6 +712,8 @@ done
 # Stage default rootfs files cleanly and enforce shadow permissions.
 rm -rf "$work_dir/files"
 cp -a "$script_dir/files" "$work_dir/files"
+# A checkout with changes is staged as it is, with the modes its umask gave.
+chmod -R u+rwX,go=rX -- "$work_dir/files"
 # The image reports the version its programs were built with.
 install -Dm0644 "$work_dir/deneb-src/version" "$work_dir/files/$deneb_version_file"
 chmod 0600 "$work_dir/files/etc/shadow" "$work_dir/files/etc/config/wireless"

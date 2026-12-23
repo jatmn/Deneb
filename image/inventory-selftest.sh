@@ -105,7 +105,14 @@ rm "$lvgl/src/extra.c"
 printf '%s\n' 'printsvc/ignored.o' 'image/packages/ignored.mk' >> "$repo/.git/info/exclude"
 touch "$repo/printsvc/ignored.o" "$repo/image/packages/ignored.mk"
 bash "$here/stage-packages.sh" --check-local
+# The staged files do not keep the modes of the checkout.
+chmod 664 "$repo/printsvc/new file.c"
+chmod 600 "$repo/$recipe"
+chmod 775 "$repo/printsvc"
 bash "$here/stage-packages.sh" local-work
+[[ $(stat -c %a 'local-work/deneb-src/printsvc/new file.c') == 644 ]]
+[[ $(stat -c %a local-work/package/deneb/deneb-fixture/Makefile) == 644 ]]
+[[ -z $(find local-work/deneb-src local-work/package/deneb ! -type l \( -perm /022 -o ! -perm -444 \) -print -quit) ]]
 # A checkout with changes is always a test build.
 [[ $(cat local-work/deneb-src/version) == "0.0.0-test+$(git -C "$repo" rev-parse --short=12 HEAD).dirty" ]]
 cmp "$repo/printsvc/new file.c" 'local-work/deneb-src/printsvc/new file.c'

@@ -6,7 +6,8 @@
 # commit:
 #   1. a file or directory that its group or everyone may write. A source
 #      tree checked out under umask 002 has such modes, and OpenWrt copies
-#      them into the image;
+#      them into the image. A directory with the sticky bit is exempt: a
+#      package sets that on purpose (mode 1777) and no umask produces it;
 #   2. a file that holds the path of a build directory.
 #
 # --file names a file outside the root filesystem to search for build paths
@@ -102,8 +103,9 @@ shown_limit=20
 list_file=$(mktemp)
 trap 'rm -f -- "$list_file"' EXIT
 
-# 1. Modes. A link has no mode of its own in the image.
-if ! find "$rootfs" \( -type f -o -type d \) -perm /022 -print0 > "$list_file"; then
+# 1. Modes. A link has no mode of its own in the image. A sticky
+# directory is writable on purpose.
+if ! find "$rootfs" \( -type f -o \( -type d ! -perm -1000 \) \) -perm /022 -print0 > "$list_file"; then
     printf 'FAIL: could not read every path under %s\n' "$rootfs" >&2
     exit 1
 fi

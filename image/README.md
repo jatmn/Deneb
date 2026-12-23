@@ -1280,7 +1280,9 @@ it ([record](../docs/evidence/IMAGE_HOST_INDEPENDENCE_2026-12-23.md)):
 
 - **The caller's umask.** git gives the OpenWrt checkout the file modes
   the umask allows, and OpenWrt copies some of those files into the
-  root filesystem unchanged. `build.sh` now sets umask 022 itself.
+  root filesystem unchanged. `build.sh` now sets umask 022 itself. A
+  build from a Deneb checkout with changes stages that checkout's own
+  files, so `build.sh` and `stage-packages.sh` set their modes again.
 - **The build directory.** GCC's `libstdc++` held the absolute path of
   the build tree. Patch `009` maps it away, as OpenWrt already does for
   packages and the kernel.
@@ -1292,7 +1294,9 @@ it ([record](../docs/evidence/IMAGE_HOST_INDEPENDENCE_2026-12-23.md)):
 
 `check-build-host.sh` fails a build whose root filesystem has a file or
 directory writable by its group or by everyone, or a file that holds the
-path of the work directory or of the checkout. It searches the kernel's
+path of the work directory or of the checkout. A directory with the
+sticky bit, such as a `/tmp` of mode 1777, is not a finding: a package
+sets that on purpose. The image has none today. It searches the kernel's
 unstripped vDSO for those paths too. A path counts as whole
 components, so `/build` does not match `/build_dir`. A work directory
 that was checked out under another umask keeps its modes; build it again

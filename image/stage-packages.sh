@@ -80,3 +80,8 @@ digest=$(cd "$src" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha25
 for package in "$work"/package/deneb/deneb-*; do
     printf '%s\n' "$digest" > "$package/deneb-source.sha256"
 done
+
+# The working tree has the modes its checkout's umask gave, and the files
+# written above have the caller's. Packages copy some of these files into
+# the image as they are.
+chmod -R u+rwX,go=rX -- "$src" "$work/package/deneb"
