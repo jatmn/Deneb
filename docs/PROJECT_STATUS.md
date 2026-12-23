@@ -81,7 +81,11 @@ summarizes what owners can use.
   [left out of the image](evidence/VERSION_IDENTITY_2026-12-14.md#two-runners-without-the-build-key)
   (owner decision, 2026-12-22), two full builds of one revision on
   separate runners gave the same development image and build records
-  (**HOST**). The other profiles have not been compared. On a [wired RAM preview](evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md#version)
+  (**HOST**). A local build and a workflow build of one revision used to
+  differ; with [three causes fixed](evidence/IMAGE_HOST_INDEPENDENCE_2026-12-23.md),
+  both give the same RAM-boot image and the same installable image
+  (**HOST**, two x86-64 machines). The remaining profiles have not been
+  compared. On a [wired RAM preview](evidence/WIRED_PREVIEW_IDENTITY_2026-12-17.md#version)
   one printer's version file and Web API reported that version
   (**TARGET**). The About page showed only parts of it.
 

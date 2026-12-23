@@ -320,11 +320,17 @@ SHA-256, and both builds were repeated at `5a2fe39a`:
 | Image SHA-256 | `9e2404663500d9ff7363bb824b8e5f3754b9f49d9059deb63c09e12e8f75fca3` | `68954304bc8a8f38c5620f16bb39877143726ef242b6e3c083af3623b0d699a4` |
 
 Same commit, same reported version, same size, different bytes. Which
-bytes differ is not known: the workflow keeps the image on the runner.
-[Issue 681](https://github.com/jatmn/Deneb/issues/681) tracks it. It
-has to be settled before a write: the owner must be able to name the
-build whose image is installed, and a second build must be able to
+bytes differ was not known then: the workflow keeps the image on the
+runner. [Issue 681](https://github.com/jatmn/Deneb/issues/681) tracked
+it. It had to be settled before a write: the owner must be able to name
+the build whose image is installed, and a second build must be able to
 confirm it.
+
+**Settled on 2026-12-23.** The
+[comparison record](IMAGE_HOST_INDEPENDENCE_2026-12-23.md) names three
+causes and their fixes. A local build and a workflow build of one commit
+now print the same SHA-256 for the installable image, and the same
+digests for both packages.
 
 The package archive itself no longer depends on the host. It used to
 hold the names the host gives user and group 0. It now holds numbers
@@ -340,8 +346,9 @@ image", and passed as a read-only layout.
 ## Remaining work
 
 **BLOCKED for installation.** Each step below needs the printer and the
-owner's separate approval. None is approved. Before any of them, the
-[difference between the two builds](#builds) needs an answer.
+owner's separate approval. None is approved. The
+[difference between the two builds](#builds) has its answer: a second
+build now confirms the image.
 
 The order follows the roadmap: bootloader USB recovery is proven before
 any other route writes the printer's flash
