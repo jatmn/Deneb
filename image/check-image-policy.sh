@@ -507,10 +507,36 @@ if (( installed )); then
     done
 fi
 
-# The verifier is an explicit maintenance tool only. Check literal startup
-# references and direct links without following symlinks outside the rootfs.
-# Scan interpreter inputs outside the hook directories too. APK records
-# the installed path in its database and in a one-line package inventory.
+# The verifier runs from one place only: the installed image's first-boot
+# controller check. That file is the repository's, unchanged, and it starts
+# before the print service. Every other image has no such check, and the
+# verifier is a maintenance tool there. Check literal startup references
+# and direct links without following symlinks outside the rootfs. Scan
+# interpreter inputs outside the hook directories too. APK records the
+# installed paths in its database and in the package inventory.
+receipt_check=/etc/init.d/deneb-controller-receipt
+shopt -s nullglob
+receipt_links=("$rootfs"/etc/rc.d/*deneb-controller-receipt)
+shopt -u nullglob
+if (( installed )); then
+    receipt_source="$script_dir/packages/deneb-avr/files/deneb-controller-receipt.init"
+    if [[ ! -f $rootfs$receipt_check || -L $rootfs$receipt_check || ! -x $rootfs$receipt_check ]] ||
+       ! cmp -s "$receipt_source" "$rootfs$receipt_check"; then
+        fail "expected the first-boot controller check"
+    fi
+    receipt_start=$(sed -n 's/^START=\([0-9][0-9]\)$/\1/p' "$receipt_source")
+    service_start=$(sed -n 's/^START=\([0-9][0-9]\)$/\1/p' "$rootfs/etc/init.d/deneb-printsvc")
+    if [[ -z $receipt_start || -z $service_start ]] || (( 10#$receipt_start >= 10#$service_start )); then
+        fail "the controller check must start before the print service"
+    fi
+    if [[ ${#receipt_links[@]} != 1 ||
+          ${receipt_links[0]} != "$rootfs/etc/rc.d/S${receipt_start}deneb-controller-receipt" ||
+          $(readlink -- "${receipt_links[0]}") != "../init.d/deneb-controller-receipt" ]]; then
+        fail "expected a single startup link for the controller check"
+    fi
+elif [[ -e $rootfs$receipt_check || -L $rootfs$receipt_check || ${#receipt_links[@]} != 0 ]]; then
+    fail "unexpected first-boot controller check"
+fi
 verifier="$rootfs/usr/sbin/deneb-motion-firmware-verify"
 [[ -f $verifier && ! -L $verifier ]] || fail "expected regular controller verifier"
 if (( installed )); then
@@ -557,9 +583,14 @@ while IFS= read -r -d '' entry; do
         fi
         fail "controller verifier in startup link"
     elif [[ $entry == ./lib/apk/packages/deneb-avr.list ]]; then
-        if [[ -x $file ]] || ! cmp -s -- "$file" - <<< /usr/sbin/deneb-motion-firmware-verify; then
+        inventory=(/usr/sbin/deneb-motion-firmware-verify)
+        if (( installed )); then inventory+=("$receipt_check"); fi
+        if [[ -x $file ]] || ! LC_ALL=C sort "$file" | cmp -s - <(printf '%s\n' "${inventory[@]}" | LC_ALL=C sort); then
             fail "invalid AVR package inventory"
         fi
+    elif (( installed )) && [[ $entry == ".$receipt_check" ]]; then
+        # Compared with the repository's file above.
+        :
     elif grep -aFq deneb-motion-firmware-verify "$file"; then
         fail "controller verifier in startup file"
     elif [[ $? != 1 ]]; then

@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=deneb-avr
 PKG_VERSION:=1
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 PKG_LICENSE:=MPL-2.0
 PKG_BUILD_FLAGS:=no-mips16
 
@@ -39,6 +39,8 @@ endef
 define Package/deneb-avr/install
 	$(INSTALL_DIR) $(1)/usr/sbin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/deneb-motion-firmware-verify $(1)/usr/sbin/
+	$(if $(filter ON,$(DENEB_INSTALLED)),$(INSTALL_DIR) $(1)/etc/init.d)
+	$(if $(filter ON,$(DENEB_INSTALLED)),$(INSTALL_BIN) ./files/deneb-controller-receipt.init $(1)/etc/init.d/deneb-controller-receipt)
 endef
 
 $(eval $(call BuildPackage,deneb-avr))

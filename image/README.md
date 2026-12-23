@@ -1430,6 +1430,7 @@ bash image/check-image-policy-selftest.sh
 bash image/check-ramboot-selftest.sh
 bash image/stock-ram/selftest.sh
 bash image/build-archives-selftest.sh
+bash image/controller-receipt-selftest.sh
 ```
 
 ## Image version

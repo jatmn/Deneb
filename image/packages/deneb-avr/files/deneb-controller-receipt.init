@@ -1,0 +1,62 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: MPL-2.0
+#
+# First boot after an install or an update: compare the motion controller
+# with the carried firmware. A match creates the receipt the print service
+# needs before it opens the controller. Nothing here writes the
+# controller's flash.
+#
+# The comparison resets the controller once. Only "boot" runs it, before
+# the print service starts, so it happens at most once per boot. "start"
+# and "restart" do nothing.
+
+# /etc/rc.common reads this after sourcing the script.
+# shellcheck disable=SC2034
+START=93
+
+VERIFIER=/usr/sbin/deneb-motion-firmware-verify
+FIRMWARE=/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
+RECEIPT=/etc/deneb/motion-controller-firmware.sha256
+UNFINISHED=/etc/deneb/.motion-controller-firmware.sha256.new
+UART=/dev/ttyS1
+RESET=/sys/class/gpio/deneb-avr-reset/value
+
+say() {
+	logger -t deneb-controller-receipt -p "daemon.$1" "$2"
+}
+
+# A failure never stops the boot. Without a receipt the print service
+# reports the controller as unverified and refuses commands.
+boot() {
+	if [ -e "$RECEIPT" ] || [ -L "$RECEIPT" ]; then
+		return 0
+	fi
+	# The verifier leaves this file only when it could not finish. It then
+	# refuses to reset the controller again until someone has looked.
+	if [ -e "$UNFINISHED" ] || [ -L "$UNFINISHED" ]; then
+		say err "an unfinished receipt blocks the controller check; the printer refuses commands"
+		return 0
+	fi
+	if [ ! -x "$VERIFIER" ] || [ ! -r "$FIRMWARE" ] || [ ! -c "$UART" ] || [ ! -w "$RESET" ]; then
+		say err "the controller check cannot start; the printer refuses commands"
+		return 0
+	fi
+
+	# The verifier checks that these are the controller's port, the
+	# carried firmware and the reset line before it changes anything.
+	result=$("$VERIFIER" --verify-installed 2>&1 0<>"$UART" 3<"$FIRMWARE" 4>"$RESET")
+	status=$?
+	result=$(printf '%s' "$result" | tr '\n' ' ')
+	case "$status" in
+	0)
+		say notice "the controller holds the carried firmware; receipt created"
+		;;
+	10)
+		say err "the controller holds other firmware ($result); nothing was written and the printer refuses commands"
+		;;
+	*)
+		say err "the controller check failed with status $status ($result); the printer refuses commands"
+		;;
+	esac
+	return 0
+}
