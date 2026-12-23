@@ -266,12 +266,13 @@ has no receipt, so the service publishes a `controller_unverified` fault
 and refuses commands. It does the same if the file or receipt cannot be
 checked. The service cannot create a receipt or run the old programmer.
 
-The startup check compares local files only. The installed profile also
-includes a [manual readback verifier](../printsvc/README.md#installed-controller-receipt)
-that can create the first receipt after a complete controller comparison.
-It never runs at boot. The host tests use a simulated controller. The
-installer still needs to program the board and supervise verification
-on hardware. Do not create a receipt from the bundled file to enable motion.
+The startup check compares local files only. The receipt comes from the
+[readback verifier](../printsvc/README.md#installed-controller-receipt),
+which creates it after a complete comparison with the controller. The
+installed profile runs that verifier at boot whenever no receipt exists:
+see [First-boot controller check](#first-boot-controller-check). Nothing
+in the image programs the controller. Do not create a receipt from the
+bundled file to enable motion.
 
 The touchscreen is the only service that mounts USB drives, and only the
 first FAT partition. **Update Firmware → Scan USB** uses the preview's
@@ -297,6 +298,43 @@ Booting from flash, retaining settings across power loss, USB media on
 the installed system, controller recovery and printing still need
 integration and hardware tests. The existing install candidate remains
 restricted to verification.
+
+### First-boot controller check
+
+The installed profile has one more start-up script,
+[`deneb-controller-receipt`](packages/deneb-avr/files/deneb-controller-receipt.init),
+at position 93, one before the print service. On a boot with no receipt
+it runs the verifier once. The verifier resets the controller with one
+20 ms pulse, compares all 281 application pages with the carried
+firmware and writes the receipt on a match. Nothing writes the
+controller's flash.
+
+- **When it runs.** The first boot after an install, after an in-place
+  update (the receipt is not among the kept settings) and after anything
+  that clears the settings. Only the `boot` action runs it, so it resets
+  the controller at most once per boot. `start` and `restart` do nothing.
+- **When it does not.** A receipt exists, or the verifier left an
+  unfinished receipt (`.motion-controller-firmware.sha256.new`). The
+  second case is logged as an error and needs a person: remove the file
+  only after finding out why the verifier stopped.
+- **A failed check never stops the boot.** Without a receipt the print
+  service reports `controller_unverified`, keeps the serial port closed
+  and refuses commands. A controller that holds other firmware gives
+  verifier status 10. Deneb does not write the controller yet, so that
+  printer has to return to UltiMaker firmware.
+- **Where to look.** `logread -e deneb-controller-receipt` shows the
+  result of the last boot.
+
+The image check accepts this one script, unchanged, in the installed
+profile only, and still fails the build for any other start-up reference
+to the verifier. `bash image/controller-receipt-selftest.sh` runs the
+script against a stand-in verifier on a computer.
+
+**HOST only.** No printer has run the check. The
+[record](../docs/evidence/FIRST_BOOT_CONTROLLER_CHECK_2026-12-23.md)
+lists what a printer still has to show. Booting an installed image
+resets the controller, so the owner's approval for that boot has to
+cover the reset.
 
 ### Rehearse the full firmware layout
 
@@ -362,7 +400,9 @@ it.** Build it locally for a supervised install the owner has approved,
 and keep it out of Git and off recovery media. It is a development
 build: it trusts the test-only update key unless `DENEB_UPDATE_KEY` is
 set, shows installation and factory reset as disabled, and its print
-service refuses commands until the controller receipt exists. See the
+service refuses commands until the
+[first-boot controller check](#first-boot-controller-check) has created
+the receipt. See the
 [install path record](../docs/evidence/INSTALL_PATH_2026-12-22.md).
 
 The format rules exist once, in C. The host checkers build
@@ -1243,6 +1283,10 @@ bash tools/check-stock-recovery-selftest.sh
 - `build-archives.sh` and `build-archives-selftest.sh`: the functions behind
   `build.sh --host-cache` and `--build-cache` (what an archive holds, and
   which build may use it) and their self-test.
+- `packages/deneb-avr/files/deneb-controller-receipt.init` and
+  `controller-receipt-selftest.sh`: the installed profile's
+  [first-boot controller check](#first-boot-controller-check) and its
+  host test.
 - `check-no-python.sh` and `check-no-python-selftest.sh`: post-build rootfs
   and package-list Python audit and its six-form self-test.
 - `check-build-host.sh` and `check-build-host-selftest.sh`: post-build audit

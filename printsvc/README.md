@@ -62,7 +62,10 @@ identity.
   symlink, FIFO or mismatched digest blocks startup of the controller link.
   The service keeps the serial port closed, publishes `controller_unverified` with missing temperatures
   and rejects every command until restart. A fresh installation has no
-  receipt. The check alone cannot verify the physical controller.
+  receipt until the installed image's
+  [first-boot controller check](../image/README.md#first-boot-controller-check)
+  has read the controller back. The service's own check cannot verify
+  the physical controller.
 - The service tries `M115` up to six times per connection. A firmware name
   alone leaves the machine and board unknown. The carried 1.5.3 controller
   reports only `PCB_ID:` and `BUILD:` under emulation. Both are published
@@ -217,9 +220,12 @@ receipt.
 
 Only the installed filesystem builds the verifier with
 `DENEB_AVR_VERIFY_INSTALLED`. It accepts `--inspect` for offline checks
-and `--verify-installed` for supervised readback. It has no flash writer
-or startup hook. The supervisor must supply the same UART and GPIO
-descriptors as the RAM probe and the installed stock HEX on fd 3. The
+and `--verify-installed` for the readback. It has no flash writer. The
+installed image runs the readback at boot when no receipt exists
+([first-boot controller check](../image/README.md#first-boot-controller-check));
+a person can also run it under supervision. The caller must supply the
+same UART and GPIO descriptors as the RAM probe and the installed stock
+HEX on fd 3. The
 verifier checks all three bindings, the file digest and the parsed
 application before reset. The controller must return the ATmega2560
 signature and match all 281 application pages, including 120 zero bytes
@@ -227,6 +233,9 @@ at the end. The bootloader region is outside this comparison.
 
 Only after a successful leave reply and UART restoration does the verifier
 write the first receipt in `/etc/deneb` while holding both serial locks.
+It restores the serial settings it found, except echo, which it leaves
+off. A port nobody has configured since boot echoes, and would send the
+controller's start-up text back to it as input.
 It syncs a private staging file, renames it without replacing an existing
 entry, then syncs the directory. It retries interrupted syncs and checks
 that the staging name still identifies its file before publishing or

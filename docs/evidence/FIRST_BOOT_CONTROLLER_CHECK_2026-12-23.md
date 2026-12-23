@@ -1,0 +1,192 @@
+# First boot — the controller is read back before the print service starts
+
+**HOST · 2026-12-23.** An installed Deneb refuses every controller
+command until a receipt says that the controller holds the carried
+firmware. Until now only a person at the console could create that
+receipt. The installed image now does it by itself at boot
+([issue 685](https://github.com/jatmn/Deneb/issues/685)). This follows
+the owner's decision of 2026-12-22: on the first boot Deneb reads the
+controller back, and writes it only if it differs
+([roadmap, Phase 4 item 1](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product)).
+
+This record covers the readback. The write is not built.
+
+**Nothing here ran on a printer.** No controller was reset, read or
+written. The tests use a stand-in for the verifier and a simulated
+controller.
+
+## What the installed image does at boot
+
+The image has one more start-up script,
+[`deneb-controller-receipt`](../../image/packages/deneb-avr/files/deneb-controller-receipt.init).
+It starts at position 93, one before the print service. OpenWrt runs
+start-up scripts one at a time, so the check ends before the print
+service starts (**SOURCE**, `rcS.c` of the pinned `procd`).
+
+1. If the receipt exists, the script does nothing. This is every boot
+   after the first.
+2. If the verifier left an unfinished receipt behind, the script does
+   nothing and logs an error. The verifier itself refuses to reset the
+   controller again in that state, until someone has looked.
+3. Otherwise it runs the
+   [verifier](../../printsvc/README.md#installed-controller-receipt)
+   once, with the controller's serial port, the carried firmware file
+   and the reset line.
+
+The verifier is unchanged in what it does. It checks that it was given
+the right port, file and reset line, resets the controller with one
+20 ms pulse, reads all 281 pages of the application and compares them
+with the carried firmware. It ends the session, puts the serial port
+back and only then writes the receipt.
+
+| Result | What happens next |
+| --- | --- |
+| The controller matches | The receipt exists. The print service starts and opens the controller. |
+| The controller holds other firmware | Nothing is written. No receipt. The print service reports the controller as unverified, keeps the serial port closed and refuses every command. |
+| The check fails for another reason | The same, and the next boot tries again. |
+| An unfinished receipt is left | The same, and no later boot tries again until the file is removed by hand. |
+
+Each result goes to the system log under `deneb-controller-receipt`. No
+result stops the boot.
+
+**When it runs again.** The receipt is not among the settings an
+in-place update keeps, so the first boot after an update checks the
+controller again. The same holds after anything that clears the
+settings. The check resets the controller at most once per boot: only
+the `boot` action runs it, and `start` and `restart` do nothing.
+
+**Where the first receipt is stored.** When OpenWrt starts with a
+settings area it has not prepared yet, it keeps settings in memory and
+copies them to flash in the start-up script at position 95
+(**SOURCE**, `mount_root.c` and `libfstools/overlay.c` of the pinned
+`fstools`). On such a boot the receipt is written to memory first. If
+the power fails before the copy, the next boot has no receipt and
+checks again.
+
+## What it does not do
+
+- **It never writes the controller.** The decision asks for a write when
+  the controller differs. That needs the controller flasher proven on
+  hardware, which is step 3 of the
+  [planned sequence](../PROJECT_STATUS.md#planned-sequence). Until then
+  a printer whose controller differs stays unusable under Deneb and has
+  to return to UltiMaker firmware.
+- **It does not ask whether the printer is idle.** Nothing may talk to
+  the controller before the check has passed, so the check cannot read
+  temperatures or targets first. The supervised readback of
+  [13 December](AVR_RAM_PROBE_2026-12-13.md#full-page-readback-passed-on-the-same-boot)
+  did. The reset restarts the controller's firmware, as switching the
+  printer on does.
+
+## One fault found and fixed on the way
+
+The verifier puts the serial port's settings back when it is done. On
+13 December the status service had configured the port before the
+readback, so those settings were harmless. At boot nobody has configured
+the port yet. A serial port then echoes, at 9,600 baud, and it keeps its
+settings from one program to the next (**SOURCE**, `tty_io.c` and
+`serial_core.c` of the pinned kernel, 6.12.112). The port would have
+sent the controller's start-up text back to the controller as input,
+from the end of the readback until the print service configured the
+port.
+
+The verifier now restores every setting except echo. The tests start
+from an echoing port and check that echo is off after every session and
+that the other settings are back.
+
+One short window remains and is not measured. The start-up script opens
+the port before the verifier runs, and the verifier configures the port
+only after it has read and checked the firmware file. For that time the
+port still echoes, at the wrong speed for the controller. The reset
+follows in every run that gets as far as the session, and in the other
+runs the print service keeps the port closed.
+
+## What the image check enforces
+
+[`check-image-policy.sh`](../../image/check-image-policy.sh) used to
+refuse every start-up file that names the verifier. It now allows
+exactly one, in the installed image only:
+
+- the script is the repository's file, byte for byte, a regular
+  executable file and not a link;
+- it has one start-up link, at its own position, and that position is
+  before the print service's;
+- the package inventory lists the verifier and this script, nothing
+  else;
+- any other start-up file or link that names the verifier still fails
+  the build, a copy of the script under another name included;
+- every other image must not contain the script or a link to it.
+
+The check already refused an image that ships a receipt.
+
+## Host tests
+
+| Test | What it shows | Result |
+| --- | --- | --- |
+| [`image/controller-receipt-selftest.sh`](../../image/controller-receipt-selftest.sh), part 1 | The six paths in the script are the ones the verifier is pinned to and the package installs | PASS |
+| Part 2 | Only `boot` acts, the script is not a supervised service, and it starts before the print service | PASS |
+| Part 3, with a stand-in for the verifier | A receipt or an unfinished receipt, also as a dangling link, stops the check before the verifier runs. So does a missing verifier, firmware file, port or reset line. Otherwise the verifier is called once with `--verify-installed`, the port open for reading and writing on descriptor 0, the firmware for reading on 3 and the reset line for writing on 4. A match, other firmware and six failure statuses are each logged in their own words, and `boot` returns success every time | PASS under `sh` and BusyBox `sh` |
+| [`image/check-image-policy-selftest.sh`](../../image/check-image-policy-selftest.sh) | 16 new cases for the rules above | PASS |
+| `deneb-motion-firmware-verify-tests` | The verifier against a simulated controller, now from an echoing port | PASS |
+
+Each rule was also broken on purpose to see the tests fail:
+
+- 24 changed copies of the start-up script, for example the receipt
+  test removed, the port opened read-only, the reset line on another
+  descriptor, `boot` failing on a failed check, a `start` action added,
+  a result not logged;
+- 11 changed copies of the image check, one per rule;
+- two of the verifier: echo restored, and every local setting dropped.
+
+36 of the 37 were caught at once. One changed image check passed: it
+allowed a second start-up link whose name sorts after the first. The
+self-test gained a case for it, the 16th, and now catches it.
+
+## Builds
+
+Two builds of `d1f9a67e`, the commit that adds the script, with the
+installable image profile. Each started from an empty work directory.
+The later commits of this change touch tests and documents only.
+
+| Build | Installable image | Size |
+| --- | --- | --- |
+| Local, Debian 13, umask 002 | `3658bc478753258c66f02b16248a2bb96b3359af39213b4dd88cc475c7474bf0` | 6,750,491 bytes |
+| [Workflow run 51272922044](https://github.com/jatmn/Deneb/actions/runs/51272922044) | `3658bc478753258c66f02b16248a2bb96b3359af39213b4dd88cc475c7474bf0` | 6,750,491 bytes |
+
+Both builds passed the image check with the new rules, and both gave
+the same verification package
+(`3e00863b09cc6f1db3223ffbdf75a3572f4db9586f77ec229963290721cad1b3`)
+and install package
+(`bf22ce53b3eb426cdd4461be9308774d523fe690dfd0026366e9b673da7f8da6`).
+
+Read from the local image file itself, not from the build directory:
+
+- `/etc/init.d/deneb-controller-receipt` is there, owned by `root`,
+  mode 755, and identical to the repository's file;
+- its one link is `/etc/rc.d/S93deneb-controller-receipt`, ahead of
+  `S94deneb-printsvc` and of `S95done`, the script that copies
+  first-boot settings to flash;
+- `/etc/deneb` is owned by `root` with mode 755, which the verifier
+  requires of the receipt's directory;
+- the image holds no receipt.
+
+These are test builds: the image trusts the test-only update key.
+Nothing was installed or started.
+
+## What a printer still has to show
+
+- **The check itself.** It has not run on a printer. The first Deneb
+  boot from flash will reset the controller by itself, so the approval
+  for that boot has to cover the reset. The
+  [install path record](INSTALL_PATH_2026-12-22.md#remaining-work) now
+  says so at each step that boots Deneb from flash.
+- **The reset line in the installed image.** The readback of 13 December
+  used the same reset line and the same 20 ms pulse from a RAM image.
+  No installed image has driven it.
+- **The print service right after a controller restart.** On 13 December
+  a person restarted the status-only monitor some time after the
+  readback. At boot the full print service starts as soon as the check
+  ends, while the controller is still starting.
+- **The echo window** described above.
+- **The receipt on the first boot**, written to memory and copied to
+  flash, and still there after a power cycle.
