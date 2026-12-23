@@ -11,7 +11,9 @@ set -euo pipefail
 script_dir=$(cd "$(dirname "$0")" && pwd)
 repo_root=$(cd "$script_dir/.." && pwd)
 hook="$script_dir/packages/deneb-avr/files/deneb-controller-receipt.init"
+# An absolute path: the script under test runs in another directory.
 tmp=$(mktemp -d)
+tmp=$(cd "$tmp" && pwd)
 trap 'rm -rf -- "$tmp"' EXIT
 
 fail() {
