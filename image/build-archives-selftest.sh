@@ -520,6 +520,71 @@ work_dir_tools_mark "$tmp/w-mark" "$mark_patched"
 [ "$(work_dir_tools_state "$tmp/w-mark" "$mark_identity")" = different ] ||
     fail "an empty record is taken for a matching one"
 
+# A work directory is prepared the same way every time. A patch that
+# creates a file must apply again after an earlier build applied it.
+co="$tmp/w-checkout"
+mkdir -p "$co/target/patches" "$tmp/co-patches"
+git init -q "$co"
+printf 'one\n' > "$co/target/Makefile"
+printf '/build_dir\n/.config\n' > "$co/.gitignore"
+git -C "$co" add .
+git -C "$co" -c user.name=selftest -c user.email=selftest@example.invalid commit -qm base
+co_commit=$(git -C "$co" rev-parse HEAD)
+cat > "$tmp/co-patches/001-change.patch" <<'PATCH'
+--- a/target/Makefile
++++ b/target/Makefile
+@@ -1 +1,2 @@
+ one
++two
+PATCH
+cat > "$tmp/co-patches/002-create.patch" <<'PATCH'
+--- /dev/null
++++ b/target/patches/950-created.patch
+@@ -0,0 +1 @@
++created
+PATCH
+co_prepare() {
+    work_dir_checkout "$co" "$co_commit" > "$tmp/co.log" 2>&1 &&
+        work_dir_apply_patches "$co" "$tmp/co-patches" "$tmp" >> "$tmp/co.log" 2>&1
+}
+co_prepare || { cat "$tmp/co.log" >&2; fail "the first preparation of a work directory failed"; }
+grep -Fxq '==> Applying patch co-patches/002-create.patch' "$tmp/co.log" ||
+    fail "a patch is not named relative to the label root"
+# What an earlier build leaves behind.
+mkdir -p "$co/build_dir" "$co/deneb-src" "$co/package/deneb/old"
+printf 'old\n' > "$co/target/patches/940-other-revision.patch"
+printf 'src\n' > "$co/deneb-src/file"
+printf 'pkg\n' > "$co/package/deneb/old/Makefile"
+printf 'built\n' > "$co/build_dir/stamp"
+printf 'config\n' > "$co/.config"
+work_dir_tools_mark "$co" "$mark_identity"
+: > "$co/.deneb-installed-rootfs"
+co_prepare || { cat "$tmp/co.log" >&2; fail "a second preparation of the same work directory failed"; }
+[ "$(cat "$co/target/Makefile")" = "$(printf 'one\ntwo')" ] ||
+    fail "the second preparation did not leave the tracked file patched once"
+[ "$(cat "$co/target/patches/950-created.patch")" = created ] ||
+    fail "the second preparation did not create the patch's new file"
+[ ! -e "$co/target/patches/940-other-revision.patch" ] ||
+    fail "a kernel patch of another revision survived the preparation"
+if [ -e "$co/deneb-src" ] || [ -e "$co/package/deneb" ]; then
+    fail "files staged by an earlier build survived the preparation"
+fi
+if [ ! -f "$co/build_dir/stamp" ] || [ ! -f "$co/.config" ]; then
+    fail "the preparation removed files that OpenWrt ignores"
+fi
+[ "$(work_dir_tools_state "$co" "$mark_identity")" = same ] ||
+    fail "the preparation removed the record of the host tools"
+[ -e "$co/.deneb-installed-rootfs" ] || fail "the preparation removed a profile marker"
+# A patch that does not apply stops the preparation.
+cat > "$tmp/co-patches/003-wrong.patch" <<'PATCH'
+--- a/target/Makefile
++++ b/target/Makefile
+@@ -1 +1 @@
+-absent
++three
+PATCH
+if co_prepare; then fail "a patch that does not apply did not stop the preparation"; fi
+
 mkdir -p "$tmp/b-stopped"
 : > "$tmp/b-stopped/$ARCHIVE_EXTRACT_MARKER"
 status=0

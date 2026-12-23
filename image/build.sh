@@ -483,8 +483,7 @@ if [ "$tag_commit" != "$OPENWRT_COMMIT" ]; then
         "$OPENWRT_TAG" "$tag_commit" "$OPENWRT_COMMIT" >&2
     exit 1
 fi
-git -C "$work_dir" checkout --detach --force "$OPENWRT_COMMIT"
-git -C "$work_dir" reset --hard "$OPENWRT_COMMIT"
+work_dir_checkout "$work_dir" "$OPENWRT_COMMIT"
 actual_commit=$(git -C "$work_dir" rev-parse HEAD)
 if [ "$actual_commit" != "$OPENWRT_COMMIT" ]; then
     printf 'FAIL: OpenWrt HEAD is %s, expected %s\n' "$actual_commit" "$OPENWRT_COMMIT" >&2
@@ -494,15 +493,7 @@ record_stage fetch "$t0"
 
 # 2. Apply Deneb OpenWrt patches in lexical order.
 t0=$(date +%s)
-if [ -d "$script_dir/patches" ]; then
-    shopt -s nullglob
-    patches=("$script_dir"/patches/*.patch)
-    shopt -u nullglob
-    for patch_file in "${patches[@]}"; do
-        printf '==> Applying patch %s\n' "${patch_file#"$repo_root"/}"
-        patch -d "$work_dir" -p1 --batch --forward < "$patch_file"
-    done
-fi
+work_dir_apply_patches "$work_dir" "$script_dir/patches" "$repo_root"
 if [ "$stock_ram_verifier" -eq 1 ]; then
     install -Dm644 "$script_dir/stock-ram/952-deneb-stock.patch" "$stock_patch"
     install -Dm644 "$script_dir/stock-ram/deneb-stock.h" "$stock_header"

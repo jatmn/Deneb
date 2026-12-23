@@ -1302,6 +1302,12 @@ components, so `/build` does not match `/build_dir`. A work directory
 that was checked out under another umask keeps its modes; build it again
 with `--clean`.
 
+A build in a work directory that an earlier build used starts by putting
+the OpenWrt checkout back to the pinned commit. It also removes the files
+that the earlier build's patches created and the Deneb files it staged,
+then applies the patches and stages the files again. The downloads, the
+build trees and the build's own marker files stay.
+
 A work directory keeps its host tools and toolchain from one build to
 the next, and OpenWrt does not build them again when a patch changes.
 `build.sh` therefore records in the work directory what they were made
