@@ -11,7 +11,7 @@
 # usage: image/build.sh [OPTIONS]
 #   --work-dir DIR     OpenWrt checkout/build directory (default: <repo>/build/openwrt)
 #   --output-dir DIR   Output directory for images and checksums (default: <repo>/build/image)
-#   --dl-dir DIR       Optional OpenWrt tarball download cache directory
+#   --dl-dir DIR       Optional OpenWrt tarball download cache directory, outside --work-dir
 #   --host-cache DIR   Optional directory holding an archive of the built host
 #                      tools and cross-toolchain; reused when it matches this
 #                      build, created after the toolchain stage otherwise
@@ -73,7 +73,7 @@ usage() {
 usage: image/build.sh [OPTIONS]
   --work-dir DIR     OpenWrt checkout/build directory (default: <repo>/build/openwrt)
   --output-dir DIR   Output directory for images and checksums (default: <repo>/build/image)
-  --dl-dir DIR       Optional OpenWrt tarball download cache directory
+  --dl-dir DIR       Optional OpenWrt tarball download cache directory, outside --work-dir
   --host-cache DIR   Optional directory holding an archive of the built host
                      tools and cross-toolchain; reused when it matches this
                      build, created after the toolchain stage otherwise
@@ -293,6 +293,12 @@ fi
 mkdir -p "$(dirname -- "$work_dir")" "$(dirname -- "$output_dir")"
 if [ -n "$dl_dir" ]; then
     dl_dir=$(realpath -m -- "$dl_dir")
+    # --clean deletes the work directory, and every build removes what an
+    # earlier one left untracked in it. Downloads kept there would be lost.
+    if is_same_or_ancestor "$work_dir" "$dl_dir"; then
+        printf 'FAIL: --dl-dir (%s) must not be --work-dir (%s) or inside it\n' "$dl_dir" "$work_dir" >&2
+        exit 1
+    fi
     mkdir -p "$dl_dir"
 fi
 if [ -n "$host_cache_dir" ]; then

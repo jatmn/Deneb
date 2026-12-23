@@ -1306,7 +1306,8 @@ A build in a work directory that an earlier build used starts by putting
 the OpenWrt checkout back to the pinned commit. It also removes the files
 that the earlier build's patches created and the Deneb files it staged,
 then applies the patches and stages the files again. The downloads, the
-build trees and the build's own marker files stay.
+build trees and the build's own marker files stay. A `--dl-dir` must be
+outside the work directory; the build refuses one inside it.
 
 A work directory keeps its host tools and toolchain from one build to
 the next, and OpenWrt does not build them again when a patch changes.
@@ -1371,8 +1372,9 @@ Options:
 - `--work-dir DIR`: OpenWrt checkout and build tree (default: `build/openwrt`).
 - `--output-dir DIR`: collected images, manifest, resolved config, metadata,
   and `SHA256SUMS` (default: `build/image`).
-- `--dl-dir DIR`: optional OpenWrt tarball download cache directory. OpenWrt
-  verifies every archive against the SHA-256 recorded in the pinned Makefiles.
+- `--dl-dir DIR`: optional OpenWrt tarball download cache directory, outside
+  `--work-dir`. OpenWrt verifies every archive against the SHA-256 recorded
+  in the pinned Makefiles.
 - `--host-cache DIR`: optional directory for one archive of the built host
   tools and cross-toolchain, which are most of a full build. The build
   restores the archive in `DIR` and skips both stages when the archive was

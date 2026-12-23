@@ -501,6 +501,18 @@ if [ "$status" -ne 2 ] || ! grep -q 'needs --build-cache' <<< "$output"; then
     fail "image/build.sh did not refuse --incremental without --build-cache"
 fi
 
+# The download cache is kept outside the work directory, which a build
+# cleans.
+for inside in "$tmp/b-work" "$tmp/b-work/cache" "$tmp/b-work/dl"; do
+    status=0
+    output=$(bash "$script_dir/build.sh" --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" --dl-dir "$inside" 2>&1) || status=$?
+    if [ "$status" -ne 1 ] || ! grep -q 'must not be --work-dir .* or inside it' <<< "$output"; then
+        printf '%s\n' "$output" >&2
+        fail "image/build.sh did not refuse --dl-dir $inside inside the work directory"
+    fi
+    [ ! -e "$inside" ] || fail "image/build.sh created the refused --dl-dir $inside"
+done
+
 # A work directory records what its tools were made from.
 mark_identity=$(archive_identity commit-one "$tmp/patches" "$tmp/config" /work)
 mark_patched=$(archive_identity commit-one "$tmp/patches-changed" "$tmp/config" /work)
