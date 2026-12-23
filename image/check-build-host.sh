@@ -9,8 +9,10 @@
 #      them into the image;
 #   2. a file that holds the path of a build directory.
 #
-# A build path matches wherever its text occurs, also as the start of a
-# longer path.
+# A build path matches as whole path components: /build matches /build and
+# /build/x, not /build_dir or /builder. It matches after any text, so that
+# -I/build is found. A short path such as /build can therefore also match
+# a relative path with the same components, such as src/build/x.
 #
 # usage: image/check-build-host.sh --rootfs DIR --build-path PATH [--build-path PATH]...
 
@@ -70,7 +72,7 @@ if [ ! -d "$rootfs" ] || [ -L "$rootfs" ]; then
     exit 1
 fi
 
-for tool in find grep stat; do
+for tool in find grep sed stat; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf 'FAIL: required host tool is missing: %s\n' "$tool" >&2
         exit 1
@@ -105,13 +107,15 @@ if [ "$failures" -gt 0 ]; then
     printf 'FAIL: these modes come from a source tree checked out under a umask other than 022. Build again with --clean.\n' >&2
 fi
 
-# 2. Build paths, in any file, text or binary.
+# 2. Build paths, in any file, text or binary. After the path comes a
+# slash, the end of the line, or a character that is no part of a file name.
 grep_args=()
 for build_path in "${build_paths[@]}"; do
-    grep_args+=(-e "$build_path")
+    escaped=$(printf '%s' "$build_path" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+    grep_args+=(-e "$escaped(/|[^A-Za-z0-9._+~-]|\$)")
 done
 status=0
-LC_ALL=C grep -rlFaZ "${grep_args[@]}" -- "$rootfs" > "$list_file" || status=$?
+LC_ALL=C grep -rlEaZ "${grep_args[@]}" -- "$rootfs" > "$list_file" || status=$?
 if [ "$status" -gt 1 ]; then
     printf 'FAIL: could not read every file under %s\n' "$rootfs" >&2
     exit 1

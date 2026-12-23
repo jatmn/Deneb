@@ -1287,9 +1287,18 @@ it ([record](../docs/evidence/IMAGE_HOST_INDEPENDENCE_2026-12-23.md)):
 
 `check-build-host.sh` fails a build whose root filesystem has a file or
 directory writable by its group or by everyone, or a file that holds the
-path of the work directory or of the checkout. A work directory that was
-checked out under another umask keeps its modes; build it again with
-`--clean`.
+path of the work directory or of the checkout. A path counts as whole
+components, so `/build` does not match `/build_dir`. A work directory
+that was checked out under another umask keeps its modes; build it again
+with `--clean`.
+
+A work directory keeps its host tools and toolchain from one build to
+the next, and OpenWrt does not build them again when a patch changes.
+`build.sh` therefore records in the work directory what they were made
+from (`.deneb-host-tools.id`: the OpenWrt commit, the patches that reach
+the tools, the host and the toolchain options). A later build with other
+inputs, or in a work directory without the record, stops before it
+builds anything and asks for `--clean`.
 
 Not covered: `kernel.config` and `build-metadata.txt` in the output
 directory describe the build and still differ between machines. They

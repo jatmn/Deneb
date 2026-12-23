@@ -501,6 +501,25 @@ if [ "$status" -ne 2 ] || ! grep -q 'needs --build-cache' <<< "$output"; then
     fail "image/build.sh did not refuse --incremental without --build-cache"
 fi
 
+# A work directory records what its tools were made from.
+mark_identity=$(archive_identity commit-one "$tmp/patches" "$tmp/config" /work)
+mark_patched=$(archive_identity commit-one "$tmp/patches-changed" "$tmp/config" /work)
+[ "$mark_identity" != "$mark_patched" ] || fail "the two identities for the work directory record are equal"
+mkdir -p "$tmp/w-mark"
+[ "$(work_dir_tools_state "$tmp/w-mark" "$mark_identity")" = unmarked ] ||
+    fail "a work directory without a record is not reported as unmarked"
+work_dir_tools_mark "$tmp/w-mark" "$mark_identity"
+[ "$(work_dir_tools_state "$tmp/w-mark" "$mark_identity")" = same ] ||
+    fail "a work directory is not recognised by the identity recorded in it"
+[ "$(work_dir_tools_state "$tmp/w-mark" "$mark_patched")" = different ] ||
+    fail "a patch that reaches the toolchain does not make the recorded tools different"
+work_dir_tools_mark "$tmp/w-mark" "$mark_patched"
+[ "$(work_dir_tools_state "$tmp/w-mark" "$mark_identity")" = different ] ||
+    fail "a second record does not replace the first"
+: > "$tmp/w-mark/$WORK_DIR_TOOLS_ID"
+[ "$(work_dir_tools_state "$tmp/w-mark" "$mark_identity")" = different ] ||
+    fail "an empty record is taken for a matching one"
+
 mkdir -p "$tmp/b-stopped"
 : > "$tmp/b-stopped/$ARCHIVE_EXTRACT_MARKER"
 status=0

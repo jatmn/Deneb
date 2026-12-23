@@ -138,6 +138,41 @@ chmod 644 "$root/etc/banner"
 expect_fail 'second build path in a text file' "$root" 'FAIL [build-path]: /etc/banner holds the path of a build directory' "${paths[@]}"
 expect_pass 'that file with only the first path given' "$root" --build-path "$build_a"
 
+# A path counts as whole components. The text after it decides.
+write_banner() {
+    printf '%b' "$1" > "$root/etc/banner"
+    chmod 644 "$root/etc/banner"
+}
+short=(--build-path /bld)
+seed_clean "$root"
+write_banner 'openwrt/bld_dir/toolchain/gcc/libstdc++-v3/src/debug.cc\n'
+expect_pass 'remapped path that only starts like the work directory' "$root" "${short[@]}"
+write_banner 'made by /blder and /bld-2 and /bld.old and /bld+x and /bld~\n'
+expect_pass 'longer names that start like the work directory' "$root" "${short[@]}"
+write_banner 'cc -I/bld/include x.c\n'
+expect_fail 'path after an option letter' "$root" 'FAIL [build-path]: /etc/banner' "${short[@]}"
+write_banner 'dir=/bld\n'
+expect_fail 'path at the end of a line' "$root" 'FAIL [build-path]: /etc/banner' "${short[@]}"
+write_banner 'dir=/bld'
+expect_fail 'path at the end of the file' "$root" 'FAIL [build-path]: /etc/banner' "${short[@]}"
+write_banner 'dir="/bld" x\n'
+expect_fail 'path before a quote' "$root" 'FAIL [build-path]: /etc/banner' "${short[@]}"
+write_banner 'A\0000/bld\0000B'
+expect_fail 'path before a NUL byte' "$root" 'FAIL [build-path]: /etc/banner' "${short[@]}"
+write_banner '/bld:/usr/bin\n'
+expect_fail 'path before a colon' "$root" 'FAIL [build-path]: /etc/banner' "${short[@]}"
+
+# The characters of a path stand for themselves.
+# shellcheck disable=SC2016
+odd_path='/b.ild/c++/[x]/a|b/$HOME/(y)'
+odd=(--build-path "$odd_path")
+seed_clean "$root"
+# shellcheck disable=SC2016
+write_banner '/bXild/c++/[x]/a|b/$HOME/(y)/f and /b.ild/c/[x]/a|b/$HOME/(y)/f and /b.ild/c++/x/a|b/$HOME/(y)/f\n'
+expect_pass 'text that a pattern would match and the path does not' "$root" "${odd[@]}"
+write_banner "see $odd_path/f\n"
+expect_fail 'path with pattern characters' "$root" 'FAIL [build-path]: /etc/banner' "${odd[@]}"
+
 # Both kinds are reported in one run.
 seed_clean "$root"
 printf 'built in %s\n' "$build_a" > "$root/etc/banner"

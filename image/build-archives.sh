@@ -267,6 +267,34 @@ archive_extract_unfinished() {
     [ -e "$1/$ARCHIVE_EXTRACT_MARKER" ]
 }
 
+# The identity of the host tools and cross-toolchain that a work directory
+# holds, written before the first of them is built or right after they are
+# restored. A later build in the same directory reuses them, so it must have
+# the same identity.
+WORK_DIR_TOOLS_ID=.deneb-host-tools.id
+
+# work_dir_tools_mark WORK_DIR IDENTITY
+# Record that the tools in WORK_DIR are, or are about to be, those of
+# IDENTITY.
+work_dir_tools_mark() {
+    printf '%s\n' "$2" > "$1/$WORK_DIR_TOOLS_ID"
+}
+
+# work_dir_tools_state WORK_DIR IDENTITY
+# For a work directory that already holds built tools, print "same" when
+# they were recorded with IDENTITY, "different" when with another one, and
+# "unmarked" when nothing was recorded: a build from before the record
+# existed made them.
+work_dir_tools_state() {
+    if [ ! -f "$1/$WORK_DIR_TOOLS_ID" ]; then
+        printf 'unmarked\n'
+    elif [ "$(cat "$1/$WORK_DIR_TOOLS_ID")" != "$2" ]; then
+        printf 'different\n'
+    else
+        printf 'same\n'
+    fi
+}
+
 # host_tools_members WORK_DIR
 # Print, NUL-separated and relative to WORK_DIR, what the tools and toolchain
 # stages leave behind: their install trees under staging_dir/ and their stamp
