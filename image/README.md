@@ -332,7 +332,11 @@ controller's flash.
 The image check accepts this one script, unchanged, in the installed
 profile only, with exactly one link to it in the whole image. It fails
 the build for a second link under any name, for any other file that
-names the script, and for any other start-up reference to the verifier. `bash image/controller-receipt-selftest.sh` runs the
+names the script, and for any other start-up reference to the verifier.
+In every profile it also requires each entry of `/etc/rc.d` to be a link
+named after the script it runs (`S` or `K`, a number, the script's
+name), so no service can be started a second time or at another position
+under an alias. `bash image/controller-receipt-selftest.sh` runs the
 script against a stand-in verifier on a computer.
 
 **HOST only.** No printer has run the check. The

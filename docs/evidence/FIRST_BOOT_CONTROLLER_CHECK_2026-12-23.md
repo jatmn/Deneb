@@ -125,6 +125,17 @@ exactly one, in the installed image only:
   one would reset the controller a second time in one boot whenever the
   first run left no receipt;
 - no other file names the script, so nothing else can start it;
+- every start-up entry, in every image, is a link named `S` or `K`, a
+  number and the name of the script it points to, and that script is a
+  regular file in `/etc/init.d`. The other rules find a service's
+  links by name, and this is what makes a name mean something. Without
+  it a link such as `S92print-alias` to the print service's script
+  would start the print service before the controller check. With no
+  receipt yet, it would stay unverified for that boot even after a
+  successful readback. The same rule stops the SSH server from being
+  started at boot under another link name;
+- no other file under `/etc` starts the print service, a copy of its
+  script included;
 - the package inventory lists the verifier and this script, nothing
   else;
 - any other start-up file or link that names the verifier still fails
@@ -140,7 +151,7 @@ The check already refused an image that ships a receipt.
 | [`image/controller-receipt-selftest.sh`](../../image/controller-receipt-selftest.sh), part 1 | The six paths in the script are the ones the verifier is pinned to and the package installs | PASS |
 | Part 2 | Only `boot` acts, the script is not a supervised service, and it starts before the print service | PASS |
 | Part 3, with a stand-in for the verifier | A receipt or an unfinished receipt, also as a dangling link, stops the check before the verifier runs. So does a missing verifier, firmware file, port or reset line. Otherwise the verifier is called once with `--verify-installed`, the port open for reading and writing on descriptor 0, the firmware for reading on 3 and the reset line for writing on 4. A match, other firmware, a receipt whose arrival on flash is unconfirmed, seven failure statuses and a failure that leaves a receipt behind are each logged in their own words, and `boot` returns success every time. Nothing is written beside the script | PASS under `sh` and BusyBox `sh` |
-| [`image/check-image-policy-selftest.sh`](../../image/check-image-policy-selftest.sh) | 22 new cases for the rules above | PASS |
+| [`image/check-image-policy-selftest.sh`](../../image/check-image-policy-selftest.sh) | 30 new cases for the rules above | PASS |
 | `deneb-motion-firmware-verify-tests` | The verifier against a simulated controller, now from an echoing port | PASS |
 
 Each rule was also broken on purpose to see the tests fail:
@@ -149,19 +160,23 @@ Each rule was also broken on purpose to see the tests fail:
   test removed, the port opened read-only, the reset line on another
   descriptor, `boot` failing on a failed check, a `start` action added,
   a result not logged;
-- 14 changed copies of the image check, one per rule;
+- 22 changed copies of the image check, one per rule;
 - two of the verifier: echo restored, and every local setting dropped.
 
-41 of the 43 were caught at once. Two changed image checks passed at
-first. One allowed a second start-up link whose name sorts after the
-first; the other ignored an entry that carries the script's name and
-points elsewhere. The self-test gained a case for each and now catches
-both.
+46 of the 51 were caught at once. The other five were changed image
+checks. Three passed because a case was missing: a second start-up link
+whose name sorts after the first, an entry that carries the script's
+name and points elsewhere, and a start-up link that does not point into
+`/etc/init.d`. The self-test gained a case for each. Two passed because
+the condition they removed was already covered by its neighbour; those
+two conditions were taken out.
 
-A review then found a hole that none of these had reached: the image
-check counted start-up links by name, so a link under another name to
-the same script passed. That is fixed as described above, with five
-more cases.
+Two reviews then found holes that none of these had reached. The image
+check counted the controller check's start-up links by name, so a link
+under another name to the same script passed. And it found the print
+service's start-up link by name too, so a second link under another
+name could have started the print service before the controller check.
+Both are fixed as described above, with twelve more cases.
 
 ## Builds
 
@@ -197,6 +212,12 @@ An earlier pair of builds, of `d1f9a67e` before the review changes,
 also agreed with each other
 (`3658bc478753258c66f02b16248a2bb96b3359af39213b4dd88cc475c7474bf0`,
 local and [workflow run 51272922044](https://github.com/jatmn/Deneb/actions/runs/51272922044)).
+
+The image check gained its rule about start-up link names after these
+builds. The final check was run again on the root filesystem of the
+local build and passed. It failed, as it should, when a link named
+`S92print-alias` to the print service's script was added, and likewise
+for `S19ssh` to the SSH server's script.
 
 These are test builds: the image trusts the test-only update key.
 Nothing was installed or started.

@@ -387,6 +387,34 @@ if (( preview )); then
 elif [[ -e $session || -L $session ]]; then
     fail "unexpected manual storage helper"
 fi
+# The checks below find a service's start-up links by name. That only
+# holds if a link's name says what it runs: OpenWrt runs every S* entry
+# of /etc/rc.d at boot, whatever it is called. So each entry must be a
+# link named S or K, a number, and the name of a script in /etc/init.d
+# that is a regular file. A link under another name could start a
+# service a second time or at another position, for example the print
+# service ahead of the controller check, or the SSH server at boot.
+shopt -s nullglob
+for link in "$rootfs"/etc/rc.d/*; do
+    entry=${link##*/}
+    if [[ ! -L $link ]]; then
+        fail "startup entry is not a link: $entry"
+        continue
+    fi
+    target=$(readlink -- "$link")
+    script=${target#../init.d/}
+    # What is left of the entry's name once the script's name is taken
+    # off its end. An entry that does not end in it stays whole and fails,
+    # and so does one whose target lies below /etc/init.d.
+    position=${entry%"$script"}
+    if [[ $target != ../init.d/* || ! $position =~ ^[SK][0-9]+$ ]]; then
+        fail "startup entry does not carry the name of its script: $entry"
+    elif [[ ! -f $rootfs/etc/init.d/$script || -L $rootfs/etc/init.d/$script ]]; then
+        fail "startup entry does not lead to a regular script: $entry"
+    fi
+done
+shopt -u nullglob
+
 # On installed systems, start the print service before its clients,
 # and advertise only after starting the Web stack. Compare two-digit
 # priorities independently of the script/link consistency checks.
@@ -606,6 +634,15 @@ while IFS= read -r -d '' entry; do
         fail "controller verifier in startup file"
     elif [[ $? != 1 ]]; then
         fail "could not inspect startup file"
+    fi
+    # Only its own start-up script runs the print service. A copy under
+    # another name would start it outside the order checked above.
+    if [[ ! -L $file && $entry == ./etc/* && $entry != ./etc/init.d/deneb-printsvc ]]; then
+        if grep -aFq /usr/bin/deneb-printsvc "$file"; then
+            fail "print service started from another file"
+        elif [[ $? != 1 ]]; then
+            fail "could not inspect file for the print service"
+        fi
     fi
     # Nothing else may name the check, so nothing else can start it.
     if [[ ! -L $file && $entry != ./lib/apk/packages/deneb-avr.list && $entry != ".$receipt_check" ]]; then
