@@ -88,6 +88,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
         printf 'fd%s=%s:%s\n' "$fd" "$target" "$mode"
     done
 } >> "$root/calls"
+if [ -f "$root/answer.receipt" ]; then echo hash > "$root/etc/deneb/receipt"; fi
 if [ -f "$root/answer.out" ]; then cat "$root/answer.out"; fi
 if [ -f "$root/answer.err" ]; then cat "$root/answer.err" >&2; fi
 exit "$(cat "$root/answer.status")"
@@ -191,11 +192,27 @@ for shell in "${shells[@]}"; do
     echo 10 > "$root/answer.status"
     echo 'Flash mismatch at byte 0x11888' > "$root/answer.err"
     expect_run "other firmware" 'the controller holds other firmware (Flash mismatch at byte 0x11888); nothing was written' err
-    for status in 2 6 14 17 18 126; do
+    for status in 2 6 14 15 17 18 126; do
         make_root
         echo "$status" > "$root/answer.status"
         printf 'first line\nsecond line\n' > "$root/answer.err"
-        expect_run "status $status" "the controller check failed with status $status (first line second line)" err
+        expect_run "status $status" "the controller check failed with status $status (first line second line); the printer refuses commands" err
     done
+
+    # Status 16: the receipt is in place and the print service will use
+    # it. The log must not say that the printer refuses commands.
+    make_root
+    echo 16 > "$root/answer.status"
+    : > "$root/answer.receipt"
+    echo 'Controller receipt published but directory sync failed' > "$root/answer.err"
+    expect_run "receipt written, sync uncertain" 'the receipt is written but may not survive a power loss' warn
+    if grep -Fq 'refuses commands' "$root/log"; then fail "$shell: status 16 logged as a refusal"; fi
+    # Any other failure that leaves a receipt behind is not called a refusal either.
+    make_root
+    echo 17 > "$root/answer.status"
+    : > "$root/answer.receipt"
+    echo 'Controller receipt or staging file already exists' > "$root/answer.err"
+    expect_run "failure with a receipt" 'failed with status 17 (Controller receipt or staging file already exists), yet a receipt exists' err
+    if grep -Fq 'refuses commands' "$root/log"; then fail "$shell: a failure with a receipt logged as a refusal"; fi
 done
 printf 'PASS: boot under %s\n' "${shells[*]}"

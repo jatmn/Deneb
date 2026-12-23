@@ -515,9 +515,20 @@ fi
 # interpreter inputs outside the hook directories too. APK records the
 # installed paths in its database and in the package inventory.
 receipt_check=/etc/init.d/deneb-controller-receipt
-shopt -s nullglob
-receipt_links=("$rootfs"/etc/rc.d/*deneb-controller-receipt)
-shopt -u nullglob
+# Every entry that could run the check: a link to it from anywhere, under
+# any name, and anything else that carries its name. A second one would
+# reset the controller a second time in one boot.
+receipt_links=()
+receipt_scan=0
+while IFS= read -r -d '' entry; do
+    if [[ -z $entry ]]; then
+        receipt_scan=1
+        break
+    fi
+    receipt_links+=("$rootfs/${entry#./}")
+done < <(cd "$rootfs" && find . ! -path ".$receipt_check" \
+    \( -lname '*deneb-controller-receipt*' -o -name '*deneb-controller-receipt*' \) -print0 && printf '\0')
+[[ $receipt_scan == 1 ]] || fail "incomplete scan for the controller check"
 if (( installed )); then
     receipt_source="$script_dir/packages/deneb-avr/files/deneb-controller-receipt.init"
     if [[ ! -f $rootfs$receipt_check || -L $rootfs$receipt_check || ! -x $rootfs$receipt_check ]] ||
@@ -595,6 +606,14 @@ while IFS= read -r -d '' entry; do
         fail "controller verifier in startup file"
     elif [[ $? != 1 ]]; then
         fail "could not inspect startup file"
+    fi
+    # Nothing else may name the check, so nothing else can start it.
+    if [[ ! -L $file && $entry != ./lib/apk/packages/deneb-avr.list && $entry != ".$receipt_check" ]]; then
+        if grep -aFq deneb-controller-receipt "$file"; then
+            fail "controller check named in another file"
+        elif [[ $? != 1 ]]; then
+            fail "could not inspect file for the controller check"
+        fi
     fi
     if [[ $entry == ./lib/apk/packages/deneb-printsvc.list ]]; then
         inventory=(/etc/init.d/deneb-printsvc /usr/bin/deneb-printsvc /usr/bin/deneb-storage-status)

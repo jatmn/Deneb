@@ -54,8 +54,18 @@ boot() {
 	10)
 		say err "the controller holds other firmware ($result); nothing was written and the printer refuses commands"
 		;;
+	16)
+		# The comparison passed and the receipt is in place. Only its
+		# safe arrival on flash is unknown, so the print service may use
+		# it. A boot that finds no receipt checks the controller again.
+		say warn "the controller holds the carried firmware; the receipt is written but may not survive a power loss"
+		;;
 	*)
-		say err "the controller check failed with status $status ($result); the printer refuses commands"
+		if [ -e "$RECEIPT" ] || [ -L "$RECEIPT" ]; then
+			say err "the controller check failed with status $status ($result), yet a receipt exists; the print service decides from that receipt"
+		else
+			say err "the controller check failed with status $status ($result); the printer refuses commands"
+		fi
 		;;
 	esac
 	return 0
