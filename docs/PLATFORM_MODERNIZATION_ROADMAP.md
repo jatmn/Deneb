@@ -807,8 +807,11 @@ Phase 3 item 6 is step 4.
    service needs. It writes the carried firmware only on a mismatch. That
    write needs the controller flasher proven on hardware (step 3 of the
    [planned sequence](PROJECT_STATUS.md#planned-sequence)). An install on
-   a controller that matches needs only the readback. Neither step is
-   built into the first boot yet.
+   a controller that matches needs only the readback. The readback is
+   built into the installed image's boot
+   (**HOST**; [record](evidence/FIRST_BOOT_CONTROLLER_CHECK_2026-12-23.md)),
+   and no printer has run it. The write is not built: a controller that
+   differs gets no receipt, and the print service refuses commands.
    The [host rehearsal](evidence/INSTALLED_LAYOUT_2026-12-14.md) and the
    [stock console check](evidence/FIRST_INSTALL_2026-12-13.md) leave
    the stock menu path open. The [install path record](evidence/INSTALL_PATH_2026-12-22.md)

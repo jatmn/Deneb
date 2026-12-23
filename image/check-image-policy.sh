@@ -387,6 +387,34 @@ if (( preview )); then
 elif [[ -e $session || -L $session ]]; then
     fail "unexpected manual storage helper"
 fi
+# The checks below find a service's start-up links by name. That only
+# holds if a link's name says what it runs: OpenWrt runs every S* entry
+# of /etc/rc.d at boot, whatever it is called. So each entry must be a
+# link named S or K, a number, and the name of a script in /etc/init.d
+# that is a regular file. A link under another name could start a
+# service a second time or at another position, for example the print
+# service ahead of the controller check, or the SSH server at boot.
+shopt -s nullglob
+for link in "$rootfs"/etc/rc.d/*; do
+    entry=${link##*/}
+    if [[ ! -L $link ]]; then
+        fail "startup entry is not a link: $entry"
+        continue
+    fi
+    target=$(readlink -- "$link")
+    script=${target#../init.d/}
+    # What is left of the entry's name once the script's name is taken
+    # off its end. An entry that does not end in it stays whole and fails,
+    # and so does one whose target lies below /etc/init.d.
+    position=${entry%"$script"}
+    if [[ $target != ../init.d/* || ! $position =~ ^[SK][0-9]+$ ]]; then
+        fail "startup entry does not carry the name of its script: $entry"
+    elif [[ ! -f $rootfs/etc/init.d/$script || -L $rootfs/etc/init.d/$script ]]; then
+        fail "startup entry does not lead to a regular script: $entry"
+    fi
+done
+shopt -u nullglob
+
 # On installed systems, start the print service before its clients,
 # and advertise only after starting the Web stack. Compare two-digit
 # priorities independently of the script/link consistency checks.
@@ -507,10 +535,47 @@ if (( installed )); then
     done
 fi
 
-# The verifier is an explicit maintenance tool only. Check literal startup
-# references and direct links without following symlinks outside the rootfs.
-# Scan interpreter inputs outside the hook directories too. APK records
-# the installed path in its database and in a one-line package inventory.
+# The verifier runs from one place only: the installed image's first-boot
+# controller check. That file is the repository's, unchanged, and it starts
+# before the print service. Every other image has no such check, and the
+# verifier is a maintenance tool there. Check literal startup references
+# and direct links without following symlinks outside the rootfs. Scan
+# interpreter inputs outside the hook directories too. APK records the
+# installed paths in its database and in the package inventory.
+receipt_check=/etc/init.d/deneb-controller-receipt
+# Every entry that could run the check: a link to it from anywhere, under
+# any name, and anything else that carries its name. A second one would
+# reset the controller a second time in one boot.
+receipt_links=()
+receipt_scan=0
+while IFS= read -r -d '' entry; do
+    if [[ -z $entry ]]; then
+        receipt_scan=1
+        break
+    fi
+    receipt_links+=("$rootfs/${entry#./}")
+done < <(cd "$rootfs" && find . ! -path ".$receipt_check" \
+    \( -lname '*deneb-controller-receipt*' -o -name '*deneb-controller-receipt*' \) -print0 && printf '\0')
+[[ $receipt_scan == 1 ]] || fail "incomplete scan for the controller check"
+if (( installed )); then
+    receipt_source="$script_dir/packages/deneb-avr/files/deneb-controller-receipt.init"
+    if [[ ! -f $rootfs$receipt_check || -L $rootfs$receipt_check || ! -x $rootfs$receipt_check ]] ||
+       ! cmp -s "$receipt_source" "$rootfs$receipt_check"; then
+        fail "expected the first-boot controller check"
+    fi
+    receipt_start=$(sed -n 's/^START=\([0-9][0-9]\)$/\1/p' "$receipt_source")
+    service_start=$(sed -n 's/^START=\([0-9][0-9]\)$/\1/p' "$rootfs/etc/init.d/deneb-printsvc")
+    if [[ -z $receipt_start || -z $service_start ]] || (( 10#$receipt_start >= 10#$service_start )); then
+        fail "the controller check must start before the print service"
+    fi
+    if [[ ${#receipt_links[@]} != 1 ||
+          ${receipt_links[0]} != "$rootfs/etc/rc.d/S${receipt_start}deneb-controller-receipt" ||
+          $(readlink -- "${receipt_links[0]}") != "../init.d/deneb-controller-receipt" ]]; then
+        fail "expected a single startup link for the controller check"
+    fi
+elif [[ -e $rootfs$receipt_check || -L $rootfs$receipt_check || ${#receipt_links[@]} != 0 ]]; then
+    fail "unexpected first-boot controller check"
+fi
 verifier="$rootfs/usr/sbin/deneb-motion-firmware-verify"
 [[ -f $verifier && ! -L $verifier ]] || fail "expected regular controller verifier"
 if (( installed )); then
@@ -557,13 +622,35 @@ while IFS= read -r -d '' entry; do
         fi
         fail "controller verifier in startup link"
     elif [[ $entry == ./lib/apk/packages/deneb-avr.list ]]; then
-        if [[ -x $file ]] || ! cmp -s -- "$file" - <<< /usr/sbin/deneb-motion-firmware-verify; then
+        inventory=(/usr/sbin/deneb-motion-firmware-verify)
+        if (( installed )); then inventory+=("$receipt_check"); fi
+        if [[ -x $file ]] || ! LC_ALL=C sort "$file" | cmp -s - <(printf '%s\n' "${inventory[@]}" | LC_ALL=C sort); then
             fail "invalid AVR package inventory"
         fi
+    elif (( installed )) && [[ $entry == ".$receipt_check" ]]; then
+        # Compared with the repository's file above.
+        :
     elif grep -aFq deneb-motion-firmware-verify "$file"; then
         fail "controller verifier in startup file"
     elif [[ $? != 1 ]]; then
         fail "could not inspect startup file"
+    fi
+    # Only its own start-up script runs the print service. A copy under
+    # another name would start it outside the order checked above.
+    if [[ ! -L $file && $entry == ./etc/* && $entry != ./etc/init.d/deneb-printsvc ]]; then
+        if grep -aFq /usr/bin/deneb-printsvc "$file"; then
+            fail "print service started from another file"
+        elif [[ $? != 1 ]]; then
+            fail "could not inspect file for the print service"
+        fi
+    fi
+    # Nothing else may name the check, so nothing else can start it.
+    if [[ ! -L $file && $entry != ./lib/apk/packages/deneb-avr.list && $entry != ".$receipt_check" ]]; then
+        if grep -aFq deneb-controller-receipt "$file"; then
+            fail "controller check named in another file"
+        elif [[ $? != 1 ]]; then
+            fail "could not inspect file for the controller check"
+        fi
     fi
     if [[ $entry == ./lib/apk/packages/deneb-printsvc.list ]]; then
         inventory=(/etc/init.d/deneb-printsvc /usr/bin/deneb-printsvc /usr/bin/deneb-storage-status)

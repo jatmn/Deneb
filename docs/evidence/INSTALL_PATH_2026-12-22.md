@@ -373,20 +373,29 @@ passed.
    written image and the four protected partitions with their expected
    bytes; the comparison is defined below the list. Check that old
    settings are gone, that setup runs, and that a
-   setting survives a power cycle. The trial starts from a printer whose
-   flash holds settings. Old Deneb is UltiMaker firmware with files in
-   the same settings area, so a printer on UltiMaker firmware that has
-   been set up is the same case for the bootloader.
+   setting survives a power cycle. Since 2026-12-23 that boot also
+   resets the controller once and reads it back
+   ([first-boot check](FIRST_BOOT_CONTROLLER_CHECK_2026-12-23.md)), so
+   the approval for this step has to cover the reset. The trial starts
+   from a printer whose flash holds settings. Old Deneb is UltiMaker
+   firmware with files in the same settings area, so a printer on
+   UltiMaker firmware that has been set up is the same case for the
+   bootloader.
 3. Return to UltiMaker firmware by bootloader USB recovery, with
    UltiMaker's firmware file. Compare the restored firmware with that
    file, and check that UltiMaker firmware starts and that the
    controller answers. Both checks are defined below the list.
 4. Install from the stock firmware-update screen, only after steps 2
    and 3 have passed. The conditions of step 2 hold again. Record the
-   console from the request to the first Deneb boot.
+   console from the request to the first Deneb boot. As in step 2, that
+   boot resets the controller once, and the approval has to cover it.
 5. On the installed system, repeat the checks of step 2.
-6. Create the controller receipt by readback. This pulses the
-   controller's reset line and needs its own approval.
+6. Confirm the controller receipt. The first Deneb boot of steps 2
+   and 4 runs the readback by itself. Read its line in the system log
+   and the receipt, and check that the print service reports the
+   controller's temperatures, with no heating and no motion. Nothing in
+   this step resets the controller. If the readback failed, a repeat is
+   another boot with another reset, and needs its own approval.
 7. Return to UltiMaker firmware by bootloader USB recovery, as in
    step 3. This is the return from the image the stock screen
    installed.
@@ -481,9 +490,11 @@ USB recovery with the reset button, which step 2 has to prove. That screen's
 being fixed.
 
 **Decided the same day:** on the first boot Deneb reads the controller
-back, and writes it only if it differs from the carried firmware. Step 6
-is the readback. The write path is not needed on a printer whose
-controller matches.
+back, and writes it only if it differs from the carried firmware. The
+readback is part of the installed image's boot since 2026-12-23
+([record](FIRST_BOOT_CONTROLLER_CHECK_2026-12-23.md), **HOST**), and
+step 6 confirms its result. The write is not built. It is not needed on
+a printer whose controller matches.
 
 Whether the stock screen shows the script's messages is not known.
 The person at the printer must know not to switch it off, whatever the
