@@ -22,7 +22,8 @@ installed or written to flash.
 | Parallel jobs | 16 | 4 |
 
 Every local build named here started from an empty work directory
-(`--clean`).
+(`--clean`). `DENEB_RELEASE_VERSION` and `DENEB_UPDATE_KEY` were not
+set on either machine.
 
 ## Before the fix
 
@@ -129,10 +130,16 @@ the comparison is between the SHA-256 that each build prints.
 | Build | Image size | Image SHA-256 |
 | --- | --- | --- |
 | Local, umask 002, empty work directory | 6,750,491 bytes | `6f86c36373971935c778986215214da3943b2379f890334aef50c3a2a5c422ab` |
+| Local again, umask 022, an empty work directory at another path | 6,750,491 bytes | `6f86c36373971935c778986215214da3943b2379f890334aef50c3a2a5c422ab` |
 | [Workflow run 51234932135](https://github.com/jatmn/Deneb/actions/runs/51234932135) | 6,750,491 bytes | `6f86c36373971935c778986215214da3943b2379f890334aef50c3a2a5c422ab` |
 
-Both builds also made the two packages from that image and removed them
-again. Their digests agree as well: the verification package
+The two local builds answer the issue's question whether one machine
+agrees with itself. `cmp` finds no differing byte between their images.
+Their other output files are identical too, except `build-metadata.txt`
+with the stage times and `SHA256SUMS`, which lists it.
+
+All three builds also made the two packages from that image and removed
+them again. Their digests agree as well: the verification package
 `0ada026d89055fc7039f4c9850f6283b7c6a34649aceab23798d0e38c7792e05` and
 the install package
 `2dce20734144186aa428d110d7b681f56dea7a75cbbff5723412b8d87dcfe7e9`,
@@ -186,11 +193,16 @@ case.
 - **Two machines, one architecture.** Both are x86-64 Linux. Another
   distribution, another host compiler or another architecture is not
   covered. The check catches the three known causes, not unknown ones.
-- **Same commit only.** The image holds its version, which names the
-  commit. Two commits give two images. A workflow build of a pull
-  request builds GitHub's merge commit, not the branch head, so it does
-  not match a local build of the head; start the workflow by hand on the
-  branch to compare.
+- **Same inputs only.** The image holds its version, which names the
+  commit. Two commits give two images. So do two profile options, two
+  values of `DENEB_RELEASE_VERSION` or two update keys
+  (`DENEB_UPDATE_KEY`). A workflow build of a pull request builds
+  GitHub's merge commit, not the branch head, so it does not match a
+  local build of the head; start the workflow by hand on the branch to
+  compare. The [image guide](../../image/README.md#same-commit-same-image)
+  lists what to keep the same.
+- **Empty work directories only.** Every compared build started from
+  one. A build in a used work directory has not been compared.
 - **Two files beside the image still differ.** `kernel.config` and
   `build-metadata.txt` in the output directory name the build directory,
   the builder's user number, the host's Rust compiler version and the

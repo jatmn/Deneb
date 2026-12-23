@@ -1278,6 +1278,20 @@ and in any directory. Then a second build can confirm the image that is
 installed. Three things used to tie the image to the machine that built
 it ([record](../docs/evidence/IMAGE_HOST_INDEPENDENCE_2026-12-23.md)):
 
+To build an image again and compare it, keep these the same:
+
+- the commit, in a checkout without changes (a checkout with changes
+  reports a `.dirty` version, which is in the image);
+- the profile option, such as `--install-image`;
+- `DENEB_RELEASE_VERSION` and `DENEB_UPDATE_KEY`, when either is set:
+  the version and the trusted update key are in the image.
+
+Start from an empty work directory (`--clean`). The compared builds all
+did; a build in a used work directory has not been compared. The
+machine, the work and output directories, the download cache and the
+caller's umask may differ. Compare the SHA-256 of the image file, which
+an `--install-image` build also prints.
+
 - **The caller's umask.** git gives the OpenWrt checkout the file modes
   the umask allows, and OpenWrt copies some of those files into the
   root filesystem unchanged. `build.sh` now sets umask 022 itself. A
