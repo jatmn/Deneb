@@ -1275,7 +1275,7 @@ bash tools/check-stock-recovery-selftest.sh
 
 Two builds of one commit must give the same image bytes, on any machine
 and in any directory. Then a second build can confirm the image that is
-installed. Two things used to tie the image to the machine that built
+installed. Three things used to tie the image to the machine that built
 it ([record](../docs/evidence/IMAGE_HOST_INDEPENDENCE_2026-12-23.md)):
 
 - **The caller's umask.** git gives the OpenWrt checkout the file modes
@@ -1284,10 +1284,16 @@ it ([record](../docs/evidence/IMAGE_HOST_INDEPENDENCE_2026-12-23.md)):
 - **The build directory.** GCC's `libstdc++` held the absolute path of
   the build tree. Patch `009` maps it away, as OpenWrt already does for
   packages and the kernel.
+- **The build directory again, in the kernel.** The kernel's vDSO is
+  linked with a build ID over its debug information, which named the
+  directory the kernel was built in. Those 20 bytes stay in the kernel
+  image. Patch `010` maps the directory away for the vDSO's objects. Its
+  code does not change.
 
 `check-build-host.sh` fails a build whose root filesystem has a file or
 directory writable by its group or by everyone, or a file that holds the
-path of the work directory or of the checkout. A path counts as whole
+path of the work directory or of the checkout. It searches the kernel's
+unstripped vDSO for those paths too. A path counts as whole
 components, so `/build` does not match `/build_dir`. A work directory
 that was checked out under another umask keeps its modes; build it again
 with `--clean`.

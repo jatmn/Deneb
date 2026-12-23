@@ -1,0 +1,30 @@
+Keep the build directory out of the kernel's vDSO.
+
+The MIPS vDSO is compiled with debug information and linked with a build
+ID over it. The debug information names the directory the kernel was
+built in, so the build ID, which stays in the vDSO inside the kernel
+image, differs between two build directories. These 20 bytes were the
+last difference between two builds of one commit.
+
+Map the kernel's directory to "." for the vDSO's objects. The kernel's
+own flags do not reach them: the vDSO Makefile takes only selected
+options from KBUILD_CFLAGS. The vDSO's code does not change.
+
+--- /dev/null
++++ b/target/linux/ramips/patches-6.12/953-mips-vdso-no-build-path.patch
+@@ -0,0 +1,15 @@
++--- a/arch/mips/vdso/Makefile
+++++ b/arch/mips/vdso/Makefile
++@@ -21,6 +21,12 @@
++ ccflags-vdso += -DBUILD_VDSO32
++ endif
++ 
+++# The vDSO is compiled with debug information and linked with a build ID
+++# over it. Keep the build directory out of both.
+++ccflags-vdso += \
+++	$(call cc-option,-ffile-prefix-map=$(realpath $(srctree))=.) \
+++	$(call cc-option,-ffile-prefix-map=$(CURDIR)=.)
+++
++ #
++ # The -fno-jump-tables flag only prevents the compiler from generating
++ # jump tables but does not prevent the compiler from emitting absolute

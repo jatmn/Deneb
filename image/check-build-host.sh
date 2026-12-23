@@ -2,29 +2,34 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # Fail when a finished root filesystem carries a trace of the machine that
-# built it. Either trace makes the image differ between two builds of one
+# built it. Such a trace makes the image differ between two builds of one
 # commit:
 #   1. a file or directory that its group or everyone may write. A source
 #      tree checked out under umask 002 has such modes, and OpenWrt copies
 #      them into the image;
 #   2. a file that holds the path of a build directory.
 #
+# --file names a file outside the root filesystem to search for build paths
+# as well. The build passes the kernel's unstripped vDSO: the vDSO's build
+# ID, which stays in the kernel image, is a hash over that file.
+#
 # A build path matches as whole path components: /build matches /build and
 # /build/x, not /build_dir or /builder. It matches after any text, so that
 # -I/build is found. A short path such as /build can therefore also match
 # a relative path with the same components, such as src/build/x.
 #
-# usage: image/check-build-host.sh --rootfs DIR --build-path PATH [--build-path PATH]...
+# usage: image/check-build-host.sh --rootfs DIR --build-path PATH [--build-path PATH]... [--file FILE]...
 
 set -euo pipefail
 
 usage() {
-    printf 'usage: %s --rootfs DIR --build-path PATH [--build-path PATH]...\n' "$0" >&2
+    printf 'usage: %s --rootfs DIR --build-path PATH [--build-path PATH]... [--file FILE]...\n' "$0" >&2
     exit 2
 }
 
 rootfs=''
 build_paths=()
+extra_files=()
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -36,6 +41,11 @@ while [ "$#" -gt 0 ]; do
         --build-path)
             [ "$#" -ge 2 ] || usage
             build_paths+=("$2")
+            shift 2
+            ;;
+        --file)
+            [ "$#" -ge 2 ] || usage
+            extra_files+=("$2")
             shift 2
             ;;
         *)
@@ -71,6 +81,13 @@ if [ ! -d "$rootfs" ] || [ -L "$rootfs" ]; then
     printf 'FAIL: rootfs directory does not exist: %s\n' "$rootfs" >&2
     exit 1
 fi
+
+for extra_file in "${extra_files[@]}"; do
+    if [ ! -f "$extra_file" ] || [ -L "$extra_file" ]; then
+        printf 'FAIL: file to search does not exist: %s\n' "$extra_file" >&2
+        exit 1
+    fi
+done
 
 for tool in find grep sed stat; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -126,8 +143,21 @@ while IFS= read -r -d '' path; do
     printf 'FAIL [build-path]: %s holds the path of a build directory\n' "$rel" >&2
 done < "$list_file"
 
+for extra_file in "${extra_files[@]}"; do
+    status=0
+    LC_ALL=C grep -qEa "${grep_args[@]}" -- "$extra_file" || status=$?
+    if [ "$status" -gt 1 ]; then
+        printf 'FAIL: could not read %s\n' "$extra_file" >&2
+        exit 1
+    fi
+    if [ "$status" -eq 0 ]; then
+        failures=$((failures + 1))
+        printf 'FAIL [build-path]: %s holds the path of a build directory\n' "$extra_file" >&2
+    fi
+done
+
 if [ "$failures" -ne 0 ]; then
-    printf 'FAIL: %d trace(s) of the build machine in %s\n' "$failures" "$rootfs" >&2
+    printf 'FAIL: %d trace(s) of the build machine\n' "$failures" >&2
     exit 1
 fi
 

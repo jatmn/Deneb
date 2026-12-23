@@ -976,8 +976,15 @@ bash "$script_dir/check-no-python.sh" --rootfs "$rootfs_dir" --manifest "$manife
 
 printf '==> Checking image policy (SSH, root password, client-only networking)\n'
 bash "$script_dir/check-image-policy.sh" "${profile_args[@]}" --rootfs "$rootfs_dir" --manifest "$manifest_file"
-printf '==> Checking the root filesystem for traces of the build machine\n'
-bash "$script_dir/check-build-host.sh" --rootfs "$rootfs_dir" \
+printf '==> Checking the root filesystem and the vDSO for traces of the build machine\n'
+shopt -s nullglob
+vdso_debug=("$kernel_build_dir"/linux-*/arch/mips/vdso/vdso.so.dbg)
+shopt -u nullglob
+if [ "${#vdso_debug[@]}" -ne 1 ]; then
+    printf 'FAIL: expected 1 unstripped vDSO in %s, found %d\n' "$kernel_build_dir" "${#vdso_debug[@]}" >&2
+    exit 1
+fi
+bash "$script_dir/check-build-host.sh" --rootfs "$rootfs_dir" --file "${vdso_debug[0]}" \
     --build-path "$work_dir" --build-path "$(cd -- "$work_dir" && pwd -P)" \
     --build-path "$repo_root" --build-path "$(cd -- "$repo_root" && pwd -P)"
 printf '==> Checking that the image and its programs report version %s\n' "$deneb_version"

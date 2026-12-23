@@ -173,6 +173,21 @@ expect_pass 'text that a pattern would match and the path does not' "$root" "${o
 write_banner "see $odd_path/f\n"
 expect_fail 'path with pattern characters' "$root" 'FAIL [build-path]: /etc/banner' "${odd[@]}"
 
+# A file outside the root filesystem is searched for build paths too.
+seed_clean "$root"
+printf 'ELF\000debug\000.\000arch/mips/vdso/vgettimeofday.c\000' > "$tmp/vdso.so.dbg"
+expect_pass 'clean extra file' "$root" "${paths[@]}" --file "$tmp/vdso.so.dbg"
+printf 'ELF\000debug\000%s/build_dir/linux\000' "$build_a" > "$tmp/vdso.so.dbg"
+expect_fail 'build path in an extra file' "$root" "FAIL [build-path]: $tmp/vdso.so.dbg holds the path of a build directory" "${paths[@]}" --file "$tmp/vdso.so.dbg"
+printf 'clean\n' > "$tmp/other.dbg"
+expect_fail 'build path in the second extra file' "$root" "FAIL [build-path]: $tmp/vdso.so.dbg" "${paths[@]}" --file "$tmp/other.dbg" --file "$tmp/vdso.so.dbg"
+status=0
+run_check "$root" "${paths[@]}" --file "$tmp/no-such-file" || status=$?
+if [ "$status" -ne 1 ] || ! grep -Fq 'file to search does not exist' "$tmp/err"; then
+    echo 'FAIL: a missing extra file must fail' >&2
+    exit 1
+fi
+
 # Both kinds are reported in one run.
 seed_clean "$root"
 printf 'built in %s\n' "$build_a" > "$root/etc/banner"
@@ -203,6 +218,7 @@ expect_usage 'relative build path' --rootfs "$root" --build-path build/openwrt
 expect_usage 'root directory as build path' --rootfs "$root" --build-path /
 expect_usage 'empty build path' --rootfs "$root" --build-path ''
 expect_usage 'unknown option' --rootfs "$root" --build-path "$build_a" --other
+expect_usage 'file option without a file' --rootfs "$root" --build-path "$build_a" --file
 
 status=0
 bash "$checker" --rootfs "$tmp/missing" "${paths[@]}" > "$tmp/out" 2> "$tmp/err" || status=$?
