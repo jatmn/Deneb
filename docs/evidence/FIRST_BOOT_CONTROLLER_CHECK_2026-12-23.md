@@ -180,23 +180,36 @@ Both are fixed as described above, with twelve more cases.
 
 ## Builds
 
-Two builds of `b09729fd`, the last commit that changes the script or
-the image check, with the installable image profile. Each started from
-an empty work directory. The later commits of this change touch a test
-and documents only.
+The image check changed twice during review, and every commit gives a
+different image because the image carries its commit. So each row names
+the commit that was built and the image check that build ran. Every
+build used the installable image profile and started from an empty work
+directory. Each commit was built twice, locally (Debian 13, umask 002)
+and in a workflow run, and the two builds of a commit gave the same
+image each time.
 
-| Build | Installable image | Size |
-| --- | --- | --- |
-| Local, Debian 13, umask 002 | `616acba36e95de303c67fd477211b6f892f22f0c8b6376a39111dd4e13763ec7` | 6,750,491 bytes |
-| [Workflow run 51279559648](https://github.com/jatmn/Deneb/actions/runs/51279559648) | `616acba36e95de303c67fd477211b6f892f22f0c8b6376a39111dd4e13763ec7` | 6,750,491 bytes |
+| Commit built | Image check the build ran | Installable image | Workflow run |
+| --- | --- | --- | --- |
+| `0ee37217` | Complete: every rule of this change | `cbc52f8f61c97df3882e1c07d0c2bbda243f2f6c5dc2b3ff78fe8e7a9930e25b` | [51287564649](https://github.com/jatmn/Deneb/actions/runs/51287564649) |
+| `b09729fd` | Without the rule about start-up link names | `616acba36e95de303c67fd477211b6f892f22f0c8b6376a39111dd4e13763ec7` | [51279559648](https://github.com/jatmn/Deneb/actions/runs/51279559648) |
+| `d1f9a67e` | The first version: without that rule, and with the controller check's links counted by name | `3658bc478753258c66f02b16248a2bb96b3359af39213b4dd88cc475c7474bf0` | [51272922044](https://github.com/jatmn/Deneb/actions/runs/51272922044) |
 
-Both builds passed the image check with the new rules, and both gave
-the same verification package
-(`66f2f4b98a27aa6f0de4e866a64e6e7821248433e64f186931da686aa69f6020`)
+All three images are 6,750,491 bytes.
+
+`0ee37217` is the last commit that changes the script, the image or the
+image check; the commits after it change documents only. Its two builds
+are the ones that passed the complete image check inside a build. They
+gave the same verification package
+(`43b63dae29cd67d094accb37ef3d49790118c5020478a04caf4b77c91f741099`)
 and install package
-(`3af5b3b68f791e1a8603072eead7de9b74640fd7df88e333c45dec875502e77e`).
+(`37cc5dfa1e4fb4c4bf43cdf0cfb653a4b8295e8871a82c52a24049635f13e703`).
+The two builds of `b09729fd` also agreed on both packages
+(`66f2f4b98a27aa6f0de4e866a64e6e7821248433e64f186931da686aa69f6020`
+and
+`3af5b3b68f791e1a8603072eead7de9b74640fd7df88e333c45dec875502e77e`).
 
-Read from the local image file itself, not from the build directory:
+Read from the local image file of `0ee37217` itself, not from the build
+directory:
 
 - `/etc/init.d/deneb-controller-receipt` is there, owned by `root`,
   mode 755, and identical to the repository's file;
@@ -208,16 +221,12 @@ Read from the local image file itself, not from the build directory:
   requires of the receipt's directory;
 - the image holds no receipt.
 
-An earlier pair of builds, of `d1f9a67e` before the review changes,
-also agreed with each other
-(`3658bc478753258c66f02b16248a2bb96b3359af39213b4dd88cc475c7474bf0`,
-local and [workflow run 51272922044](https://github.com/jatmn/Deneb/actions/runs/51272922044)).
+The same four points were read from the local image file of `b09729fd`.
 
-The image check gained its rule about start-up link names after these
-builds. The final check was run again on the root filesystem of the
-local build and passed. It failed, as it should, when a link named
-`S92print-alias` to the print service's script was added, and likewise
-for `S19ssh` to the SSH server's script.
+Outside any build, the complete image check was also run by hand on the
+root filesystem of the local `b09729fd` build. It passed. It failed, as
+it should, when a link named `S92print-alias` to the print service's
+script was added, and likewise for `S19ssh` to the SSH server's script.
 
 These are test builds: the image trusts the test-only update key.
 Nothing was installed or started.
