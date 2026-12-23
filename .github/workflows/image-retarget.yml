@@ -13,6 +13,8 @@ on:
     # Keep in sync with .github/workflows/image.yml and image/source-paths.txt.
     paths:
       - "image/**"
+      # The README changes with documentation and builds nothing.
+      - "!image/README.md"
       - "assets/branding/deneb-boot-320x240.png"
       - "assets/branding/deneb-splash.rgb565.sha256"
       - "tools/png-to-rgb565.c"

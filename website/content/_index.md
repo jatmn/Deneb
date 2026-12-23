@@ -168,10 +168,11 @@ layout: hextra-home
       <span class="deneb-stage-kicker">Planned · Install</span>
       <h3>One file on a USB drive</h3>
       <span class="deneb-stage-file">Maintenance &gt; Update Firmware</span>
-      <p>Choose the Deneb install file in the firmware-update screen the printer already has.</p>
+      <p>On UltiMaker firmware, choose the Deneb install file in the firmware-update screen the printer already has.</p>
       <ul>
         <li>Full wipe: no settings or files carry over from stock or old Deneb</li>
-        <li>Flashes the carried motion-controller firmware</li>
+        <li>Checks the motion controller on first start and writes the carried firmware only if it differs</li>
+        <li>Printers on the earlier two-file install are planned to install by USB recovery instead</li>
         <li>Later Deneb versions update in place from USB</li>
       </ul>
       <a class="deneb-stage-link" href="/docs/quick-start/">Read the install status →</a>

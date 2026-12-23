@@ -208,7 +208,9 @@ When hardware work is explicitly authorized:
   2026-12-10): there is one printer and no spare, so the recovery path cannot
   be proven before the first write. That first write is the recovery proof of
   roadmap Phase 0 item 4 and runs only under the conditions listed there.
-  Every later write needs the proven path.
+  Every later write needs the proven path. For the printer's flash that
+  path is the bootloader USB recovery of 13 December (owner decision,
+  2026-12-22). Each write still needs its own explicit approval.
 - A reboot does not erase an alert or convert an unsafe result into a pass.
 
 These limits are maximum permissions, not default test targets. Prefer

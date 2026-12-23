@@ -737,13 +737,15 @@ gives the updater's sequence and what no printer has shown yet.
 
 The [measured legacy Deneb overlay](../docs/evidence/OPENWRT_6.12_TARGET_PROBE_2026-12-09.md#inputs)
 uses the stock 1.5.3 kernel (Linux 4.14.81). Other kernels are outside
-this compatibility test. Neither old screen authenticates the entry
-script. A future installer needs an independent way to authenticate
-the package before execution and the signed image before writing, plus
-the [recovery and hardware conditions](../docs/evidence/INSTALL_PATH_2026-12-22.md#remaining-work).
-What a stock printer can and cannot authenticate is
-[written down](../docs/evidence/INSTALL_PATH_2026-12-22.md#authentication--what-a-stock-printer-can-and-cannot-check),
-and the choice is the owner's.
+this compatibility test, and old Deneb's update screen is no longer an
+install route: a printer on old Deneb installs by bootloader USB
+recovery. The stock screen does not authenticate the entry script, and
+[nothing on a stock printer can](../docs/evidence/INSTALL_PATH_2026-12-22.md#authentication--what-a-stock-printer-can-and-cannot-check).
+The owner decided on 2026-12-22 that a first install has no
+authentication step: a release publishes the SHA-256 of the file for
+anyone who wants to compare it. The signature check above is for
+whoever builds a package. An install still needs the
+[recovery and hardware conditions](../docs/evidence/INSTALL_PATH_2026-12-22.md#remaining-work).
 
 ## Step 3 controller readback
 

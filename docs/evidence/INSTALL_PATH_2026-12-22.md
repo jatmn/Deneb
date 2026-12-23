@@ -15,7 +15,7 @@ This record continues the [first-install record](FIRST_INSTALL_2026-12-13.md)
 | Every build marked the whole firmware partition read-only, so an installed system could not keep settings | The `--install-image` build makes that one partition writable. The bootloader, its environment, the factory data and the user partition stay read-only, and the build fails if any of that differs |
 | The builder made only a package that asks the stock system to check an image | `--install` builds a second package that also hands the image to the stock updater. It has its own file name and its own signature record. The builder makes it only from the installable image |
 | How the stock updater behaves during a write was not known | Read from its public source, tied to the printer by file hashes |
-| No statement of what can authenticate the package | [Written below](#authentication--what-a-stock-printer-can-and-cannot-check), with the choice left to the owner |
+| No statement of what can authenticate the package | [Written below](#authentication--what-a-stock-printer-can-and-cannot-check). The owner then decided that a first install has no authentication step |
 
 ## Source — what the stock updater does when it writes
 
@@ -159,10 +159,12 @@ What exists instead:
   whose Deneb signature it has just verified. This detects damage and
   mix-ups. It does not detect a forged package.
 
-So the trust in a first install rests on the owner checking the file
-on a computer. Whether that meets the roadmap's requirement is the
-owner's choice and is listed under
-[Open Owner Decisions](../PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions).
+So nothing on a stock printer can authenticate a first install.
+**Owner decision, 2026-12-22:** a first install has no authentication
+step. The user copies the file to a USB stick. Each release publishes
+the SHA-256 of the file for anyone who wants to compare it. The
+signature check above stays a tool for whoever builds a package. The
+[roadmap](../PLATFORM_MODERNIZATION_ROADMAP.md#direction) says so now.
 Updates from one Deneb image to the next are different: the installed
 image carries the trusted key and checks the signature itself.
 
@@ -341,39 +343,149 @@ image", and passed as a read-only layout.
 owner's separate approval. None is approved. Before any of them, the
 [difference between the two builds](#builds) needs an answer.
 
+The order follows the roadmap: bootloader USB recovery is proven before
+any other route writes the printer's flash
+([Phase 0 item 4](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline),
+[Phase 4 item 1](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product)).
+Steps 2 and 3 are that proof. The install from the stock screen (step 4)
+and the deliberate interruption (step 8) start only after both have
+passed.
+
 1. Run the new verification package on the stock system through the
    console, as on 13 December, with the image that would be installed.
    It writes nothing to flash.
-2. Install from the stock firmware-update screen. This is the first
-   write. Before it, every condition of
+2. Install by bootloader USB recovery. This is the first write, and it
+   is the install route for a printer on old Deneb. Before it, every
+   condition of
    [Phase 0 item 4](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-0---truth-and-recovery-baseline)
    must hold: the recovery file at hand with its hash checked, the flash
    dumps held off the printer, and a serial console that reaches the
-   bootloader. Record the console from the request to the first Deneb
-   boot.
-3. On the installed system, compare the written image and the four
-   protected partitions with their expected bytes. Check that old
-   settings are gone, that setup runs, and that a setting survives a
-   power cycle.
-4. Create the controller receipt by readback. This pulses the
+   bootloader. With the reset button, write the image file a release
+   would publish: the same bytes the install package carries, under the
+   name the bootloader expects. Boot Deneb from flash. Compare the
+   written image and the four protected partitions with their expected
+   bytes; the comparison is defined below the list. Check that old
+   settings are gone, that setup runs, and that a
+   setting survives a power cycle. The trial starts from a printer whose
+   flash holds settings. Old Deneb is UltiMaker firmware with files in
+   the same settings area, so a printer on UltiMaker firmware that has
+   been set up is the same case for the bootloader.
+3. Return to UltiMaker firmware by bootloader USB recovery, with
+   UltiMaker's firmware file. Compare the restored firmware with that
+   file, and check that UltiMaker firmware starts and that the
+   controller answers. Both checks are defined below the list.
+4. Install from the stock firmware-update screen, only after steps 2
+   and 3 have passed. The conditions of step 2 hold again. Record the
+   console from the request to the first Deneb boot.
+5. On the installed system, repeat the checks of step 2.
+6. Create the controller receipt by readback. This pulses the
    controller's reset line and needs its own approval.
-5. Return to UltiMaker firmware by bootloader USB recovery.
-6. Interrupt an install on purpose and recover.
+7. Return to UltiMaker firmware by bootloader USB recovery, as in
+   step 3. This is the return from the image the stock screen
+   installed.
+8. Start the install from the stock screen again, interrupt it on
+   purpose and recover by bootloader USB recovery. Either file recovers
+   the printer. The trial ends on UltiMaker firmware unless the owner
+   says otherwise when approving it.
 
-Not covered at all: an install started from old Deneb's update screen.
-The script is the same, but no printer runs old Deneb today. Its
-[source](../../ui/src/screens/screen_update.c) shows two things to fix
-first. It lists only files named `.deneb`, and the builder writes an
-`.img`. It sends the script's output to a log file, so the warning not
-to switch off never reaches the screen.
+**What each write waits for.** The owner decided on 2026-12-22 that the
+[13 December recovery](STOCK_USB_RECOVERY_2026-12-13.md#target--what-changed)
+is the proven recovery path the roadmap asks for before a write. That
+day the same bootloader route took the printer from old Deneb to running
+UltiMaker firmware. It left no byte comparison: the flash already held
+the first 21,233,664 bytes of the file, and the serial output was too
+damaged to read the bootloader's result.
 
-Whether the stock screen shows the script's messages is not known
-either. The person at the printer must know not to switch it off,
-whatever the screen shows.
+- Step 2 starts on that decision, the conditions of Phase 0 item 4 and
+  its own approval.
+- Step 3 starts when step 2 has passed, with its own approval. If step 2
+  fails, the same restore is the recovery, and it needs the same
+  approval.
+- Steps 4 to 8 start only after steps 2 and 3 have both passed, each
+  with its own approval.
+
+**How a write is shown.** The bootloader starts the written system by
+itself, so nothing can read the flash between the write and the first
+boot. Each write is therefore shown by two readings of the same range,
+taken read-only on the running system: one before the write, which must
+differ from the file, and one after, which must match it. The range is
+the part of the firmware partition that no running system changes.
+
+- For the Deneb image it is the kernel and the root filesystem: the
+  image up to where its settings area begins.
+- For UltiMaker's file it is the first 21,233,664 bytes, 324 blocks of
+  64 KiB. The file's last 179 bytes lie in the first block of the
+  settings area, which UltiMaker firmware rewrites as it starts. On
+  13 December they differed from the file after startup. They are not
+  compared. In their place, that block is read before the write and
+  must hold no end marker, and the console of the first start must show
+  the system finding the end marker at the start of the settings area
+  and rebuilding the area. The marker is part of those 179 bytes.
+
+**When the printer cannot start from flash.** After the interruption of
+step 8, or after a failed step 2 or 4, there may be no running system to
+take the first reading from. The reading after the write is taken as
+usual. For the reading before it:
+
+- Start Deneb in RAM through the bootloader and read the same range
+  there. The RAM image keeps every flash partition read-only, and the
+  build [checks that](../../image/check-ramboot.sh). The start needs
+  its own approval, and the recovery stick stays out of the printer
+  until the reading is done.
+- If that reading cannot be taken, the console record of the failed
+  start takes its place: the bootloader or the kernel refusing to start
+  from flash. A printer that could not start, and after the write
+  starts and matches the file, shows the recovery.
+- With only the console record, the block that holds UltiMaker's last
+  179 bytes has no reading before the write. In step 8 that reading is
+  therefore taken earlier, on the running UltiMaker system just before
+  the install starts. It counts on two conditions. The image used in
+  the trial ends before byte 21,233,664, the block's offset, so the
+  interrupted write does not reach the block. The image built for this
+  record does, but the device profile allows a larger one, so the size
+  of the trial's own file is checked. And the console shows that the
+  failed start stopped before a Deneb kernel could prepare its settings
+  area, which erases the block. With such a reading
+  and the checks after the write, step 8 passes. Otherwise step 8
+  still counts as recovery from a failed install, but the record says
+  that those 179 bytes were not shown there. The complete restore then
+  rests on steps 3 and 7.
+- If the printer still starts after the interruption, take the reading
+  on it. If its flash matches either complete image, the write was not
+  interrupted, and the trial does not count as recovery from a failed
+  install. It is repeated.
+
+A match shows the write. It does not show that the firmware works. Steps
+3 and 7 check that apart from the comparison:
+
+- UltiMaker firmware starts: the system reports version 1.5.3, the stock
+  menu, print service and coordinator run, and the screen shows no
+  alert.
+- The controller answers: the stock firmware shows or logs temperatures
+  the controller reported, at room temperature, with no heating and no
+  motion. An open serial port is not enough. A print is a further trial
+  with its own approval.
+
+**Dropped (owner decision, 2026-12-22):** an install started from old
+Deneb's update screen. A printer on old Deneb installs by bootloader
+USB recovery with the reset button, which step 2 has to prove. That screen's
+[source](../../ui/src/screens/screen_update.c) lists only files named
+`.deneb` and sends the script's output to a log file, and neither is
+being fixed.
+
+**Decided the same day:** on the first boot Deneb reads the controller
+back, and writes it only if it differs from the carried firmware. Step 6
+is the readback. The write path is not needed on a printer whose
+controller matches.
+
+Whether the stock screen shows the script's messages is not known.
+The person at the printer must know not to switch it off, whatever the
+screen shows.
 
 The roadmap also lists work to finish
-[before step 4 writes flash](../PLATFORM_MODERNIZATION_ROADMAP.md#step-1-in-detail).
-This record does not change its state:
+[before the image is written to flash](../PLATFORM_MODERNIZATION_ROADMAP.md#step-1-in-detail).
+In the order above that is before step 2. This record does not change
+its state:
 
 - **Flash reset.** The device tree keeps upstream's `broken-flash-reset`.
   After a watchdog reset the bootloader may not read the flash until a

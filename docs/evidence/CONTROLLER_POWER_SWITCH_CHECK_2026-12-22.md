@@ -77,13 +77,21 @@ binary unchanged, so the controller's own stops behave as on stock. The
 [command audit](MARLIN_COMMAND_PROTOCOL_AUDIT.md) lists `M12020` as
 absent from Deneb.
 
-## Open
+## Decided and open
 
-- **TARGET, read-only.** Look for the line in Deneb's print service log
-  on the next RAM boot.
+- **Owner decision, 2026-12-22.** Deneb ignores the message, as
+  UltiMaker's firmware does: no warning on the screen and none in
+  Diagnostics. Deneb's own controller build is to drop the switch-off
+  half of the test, the half that prints this message.
+- **Open for Deneb's own build.** The other half of the same test stops
+  the controller when the rail does not reach about 24 V. That is a
+  working safeguard. The decision above does not cover it. Whether it
+  stays is settled with that build
+  ([issue 682](https://github.com/jatmn/Deneb/issues/682)).
+- **TARGET, read-only, still owed.** Look for the line in Deneb's print
+  service log on the next RAM boot. The decision does not depend on the
+  result. [Issue 678](https://github.com/jatmn/Deneb/issues/678) stays
+  open until it is recorded.
 - **TARGET, not planned.** Only a voltage measurement on the rail after
   `M81` can tell a stuck switch from a slow fall. It needs a meter, the
   owner at the printer and the owner's approval.
-- **Owner decision.** Whether Deneb shows a warning when it receives
-  this line is listed under
-  [Open Owner Decisions](../PLATFORM_MODERNIZATION_ROADMAP.md#open-owner-decisions).

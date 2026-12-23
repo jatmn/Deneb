@@ -47,13 +47,15 @@ Nothing in this section is available or proven on hardware yet.
 
 1. Download one Deneb install file.
 2. Copy it to a FAT32 USB drive.
-3. Select it on the printer under **Maintenance → Update Firmware**.
+3. On a printer running UltiMaker firmware, select it under **Maintenance → Update Firmware**.
 4. The printer wipes its flash and restarts into Deneb.
 
 What to expect:
 
 - **Full wipe on first install:** settings, network credentials, and stored files do not carry over from UltiMaker firmware or the earlier two-file Deneb install.
-- **Motion controller updated automatically:** the install writes the carried controller firmware.
+- **Motion controller checked on first start:** Deneb reads the controller's firmware and compares it with the copy it carries. It writes the carried firmware only if the controller holds something else.
+- **No signature check on a first install:** UltiMaker firmware runs an install file without checking who made it, and Deneb cannot change that. Each release will publish the file's SHA-256 so you can compare your download.
+- **Printers on the earlier two-file install take another route:** that install's update screen cannot install the image. The planned route is [USB recovery with the reset button](/docs/earlier-install/#moving-to-the-deneb-image-later), which is not available yet.
 - **Client-only networking:** connects via Ethernet or Wi-Fi DHCP; Deneb runs no access point or captive portal.
 - **In-place Deneb updates later:** future Deneb releases will update from USB while keeping your settings, passwords, and microSD files.
 
