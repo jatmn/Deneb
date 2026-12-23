@@ -1245,6 +1245,11 @@ bash tools/check-stock-recovery-selftest.sh
   which build may use it) and their self-test.
 - `check-no-python.sh` and `check-no-python-selftest.sh`: post-build rootfs
   and package-list Python audit and its six-form self-test.
+- `check-build-host.sh` and `check-build-host-selftest.sh`: post-build audit
+  (and self-test) that the root filesystem carries no trace of the build
+  machine: no file or directory writable by its group or by everyone, and
+  no file that holds the path of a build directory. See
+  [Same commit, same image](#same-commit-same-image).
 - `check-image-policy.sh` and `check-image-policy-selftest.sh`: post-build
   audit (and self-test) for SSH-off-at-boot, non-empty `root` password hash,
   client-only networking, WPA3-capable `wpa_supplicant` built without AP or
@@ -1265,6 +1270,32 @@ bash tools/check-stock-recovery-selftest.sh
   default pin mux, GPIO consumers, fixed exports and disabled PWM. It looks
   for display, touch and GPIO driver strings in the kernel before the DTB.
   Only a target test can prove binding, output and input behaviour.
+
+## Same commit, same image
+
+Two builds of one commit must give the same image bytes, on any machine
+and in any directory. Then a second build can confirm the image that is
+installed. Two things used to tie the image to the machine that built
+it ([record](../docs/evidence/IMAGE_HOST_INDEPENDENCE_2026-12-23.md)):
+
+- **The caller's umask.** git gives the OpenWrt checkout the file modes
+  the umask allows, and OpenWrt copies some of those files into the
+  root filesystem unchanged. `build.sh` now sets umask 022 itself.
+- **The build directory.** GCC's `libstdc++` held the absolute path of
+  the build tree. Patch `009` maps it away, as OpenWrt already does for
+  packages and the kernel.
+
+`check-build-host.sh` fails a build whose root filesystem has a file or
+directory writable by its group or by everyone, or a file that holds the
+path of the work directory or of the checkout. A work directory that was
+checked out under another umask keeps its modes; build it again with
+`--clean`.
+
+Not covered: `kernel.config` and `build-metadata.txt` in the output
+directory describe the build and still differ between machines. They
+name the build directory, the builder's user number, the host's Rust
+compiler version and the time each stage took. None of that reaches the
+image.
 
 ## Checking a downloaded RAM image
 
@@ -1348,6 +1379,7 @@ OpenSSL library (`libssl-dev`) to model the kernel SHA-256 interface.
 
 ```sh
 bash image/check-no-python-selftest.sh
+bash image/check-build-host-selftest.sh
 bash image/check-image-policy-selftest.sh
 bash image/check-ramboot-selftest.sh
 bash image/stock-ram/selftest.sh

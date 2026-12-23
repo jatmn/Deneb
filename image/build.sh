@@ -32,6 +32,13 @@
 
 set -euo pipefail
 
+# The image must not depend on the caller's umask. git gives the files of
+# the OpenWrt checkout the modes the umask allows, and OpenWrt copies some of
+# them into the root filesystem as they are. Under umask 002 those files
+# are writable by their group in the image. image/check-build-host.sh
+# checks the finished root filesystem.
+umask 022
+
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$script_dir/.." && pwd)
 
@@ -942,6 +949,10 @@ bash "$script_dir/check-no-python.sh" --rootfs "$rootfs_dir" --manifest "$manife
 
 printf '==> Checking image policy (SSH, root password, client-only networking)\n'
 bash "$script_dir/check-image-policy.sh" "${profile_args[@]}" --rootfs "$rootfs_dir" --manifest "$manifest_file"
+printf '==> Checking the root filesystem for traces of the build machine\n'
+bash "$script_dir/check-build-host.sh" --rootfs "$rootfs_dir" \
+    --build-path "$work_dir" --build-path "$(cd -- "$work_dir" && pwd -P)" \
+    --build-path "$repo_root" --build-path "$(cd -- "$repo_root" && pwd -P)"
 printf '==> Checking that the image and its programs report version %s\n' "$deneb_version"
 deneb_version_check_rootfs "$rootfs_dir" "$deneb_version"
 if (( ethernet_ram || installed_rootfs )); then

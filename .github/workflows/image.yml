@@ -383,6 +383,7 @@ jobs:
             "bash image/build-archives-selftest.sh"
             "bash image/stock-ram/selftest.sh"
             "bash image/check-no-python-selftest.sh"
+            "bash image/check-build-host-selftest.sh"
             "bash image/notices-selftest.sh"
             "bash image/splash/selftest.sh"
           )
