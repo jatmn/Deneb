@@ -242,6 +242,25 @@ static bool same_refusal(void)
            !strcmp(s->error_detail, lv_label_get_text(refusal_detail));
 }
 
+/* The operator has seen this report, whatever opened its page. */
+static bool report_seen(const printer_state_t *s, uint64_t refusal)
+{
+    /* The service withholds the ID of a refusal while a heater is on. */
+    return announced.fault && (!refusal || refusal == announced.refusal) &&
+           !strcmp(announced.key, s->error_key) && !strcmp(announced.detail, s->error_detail);
+}
+
+void fault_report_shown(uint64_t refusal)
+{
+    const printer_state_t *s = backend_get_state();
+    if (report_seen(s, refusal))
+        return;
+    announced.fault = true;
+    announced.refusal = refusal;
+    snprintf(announced.key, sizeof(announced.key), "%s", s->error_key);
+    snprintf(announced.detail, sizeof(announced.detail), "%s", s->error_detail);
+}
+
 static void show_ack_result(int result)
 {
     const char *message = result == 0 ? "refusal.wait" :
@@ -259,6 +278,7 @@ static void refresh_refusal(void)
         screen_mgr_pop();
         return;
     }
+    fault_report_shown(shown_refusal);
     if (ack_request.id == shown_refusal)
         show_ack_result(ack_request.result);
 }
@@ -381,24 +401,18 @@ bool fault_screen_poll(const char *current)
         announced.fault = false;
         return open;
     }
-    /* The service withholds the ID of a refusal while a heater is on. */
     uint64_t refusal = has_refusal(s) ? s->file_refusal_id : 0;
-    if (announced.fault && (!refusal || refusal == announced.refusal) &&
-        !strcmp(announced.key, s->error_key) && !strcmp(announced.detail, s->error_detail))
+    if (report_seen(s, refusal))
         return open;
-
-    if (refusal_open && refusal != shown_refusal)
-        return true; /* It closes itself. */
-    if (!open && (page_in_use() || screen_mgr_depth() >= SCREEN_STACK_MAX))
+    if (open) {
+        /* Either page follows its report. Only the refusal page acknowledges. */
+        if (fault_open && refusal)
+            screen_mgr_replace(&screen_file_refusal);
+        return true;
+    }
+    if (page_in_use() || screen_mgr_depth() >= SCREEN_STACK_MAX)
         return false;
-    announced.fault = true;
-    announced.refusal = refusal;
-    snprintf(announced.key, sizeof(announced.key), "%s", s->error_key);
-    snprintf(announced.detail, sizeof(announced.detail), "%s", s->error_detail);
-    if (!open)
-        screen_mgr_push(refusal ? &screen_file_refusal : &screen_error);
-    else if (fault_open && refusal)
-        screen_mgr_replace(&screen_file_refusal);
+    screen_mgr_push(refusal ? &screen_file_refusal : &screen_error);
     return true;
 }
 

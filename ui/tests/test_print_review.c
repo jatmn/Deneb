@@ -676,12 +676,35 @@ static void refresh_page(void)
     lv_timer_handler();
 }
 
-/* A fault or a refusal ends the job that the page still names. An older
- * refusal stays on record until the service has taken the new job. */
+static char starting[64];
+static lv_obj_t *covering_page(void) { return lv_obj_create(lv_screen_active()); }
+
+/* Send the job, then cover the Print page before its next refresh. */
+static void start_covered(void)
+{
+    static const screen_ops_t covering = {.name = "covering", .create = covering_page};
+    open_file("match.gcode");
+    click(locale_get("print.start"));
+    assert(shown(starting));
+    screen_mgr_push(&covering);
+}
+
+static bool names_start(void) { return !strcmp(lv_label_get_text(status_msg), starting); }
+
+static void return_to_print(bool named)
+{
+    screen_mgr_pop();
+    assert(!strcmp(screen_mgr_current_name(), "menu.print") && shown(starting) == named);
+}
+
+/* The page names a job until that job ends, also while another page covers it. */
 static void check_ended_start(void)
 {
-    char starting[64];
+    printer_state_t idle = observed;
+    int sent = sent_jobs;
     assert(!locale_format_s(starting, sizeof(starting), "print.starting_fmt", "match.gcode"));
+
+    /* Nothing covers it: a lost link says nothing, a fault ends the job. */
     refresh_page();
     assert(shown(starting));
     observed.has_error = true;
@@ -691,23 +714,94 @@ static void check_ended_start(void)
     observed.connected = true;
     refresh_page();
     assert(!shown(starting));
+    observed = idle;
 
-    observed.file_refusal_id = 7;
-    open_file("match.gcode");
-    click(locale_get("print.start"));
+    /* A fault that clears before the operator returns. */
+    start_covered();
+    observed.has_error = true;
     refresh_page();
-    assert(sent_jobs == 2 && shown(starting));
+    observed.has_error = false;
+    return_to_print(false);
+
+    /* A refusal that the operator acknowledges before returning. */
+    start_covered();
+    observed.has_error = true;
+    observed.file_refusal_id = 7;
+    refresh_page();
+    observed = idle;
+    return_to_print(false);
+
+    /* An older refusal stays on record until the service takes the job. */
+    observed.has_error = true;
+    observed.file_refusal_id = 7;
+    start_covered();
+    refresh_page();
+    assert(names_start());
     observed.file_refusal_id = 8;
     refresh_page();
-    assert(!shown(starting));
+    observed = idle;
+    return_to_print(false);
 
-    /* A message about a later choice stays. */
-    lv_label_set_text(status_msg, locale_get("print.ready"));
+    /* The job runs, a report leaves out its run, and it is stopped. */
+    start_covered();
+    observed.is_printing = true;
+    observed.job_run = 3;
     refresh_page();
+    observed.job_run = 0;
+    refresh_page();
+    observed.is_paused = true;
+    observed.is_printing = false;
+    refresh_page();
+    assert(names_start());
+    observed = idle;
+    refresh_page();
+    return_to_print(false);
+
+    /* It ends while the link is lost. */
+    start_covered();
+    observed.is_printing = true;
+    refresh_page();
+    observed.connected = false;
+    observed.is_printing = false;
+    refresh_page();
+    assert(names_start());
+    observed.connected = true;
+    refresh_page();
+    return_to_print(false);
+
+    /* Another job takes its place between two reports. */
+    start_covered();
+    observed.is_printing = true;
+    observed.job_run = 4;
+    refresh_page();
+    observed.job_run = 5;
+    refresh_page();
+    return_to_print(false);
+    observed = idle;
+
+    /* It ends before any report of it arrives. */
+    start_covered();
+    for (int ms = 500; ms < DENEB_STATUS_STALE_MS; ms += 500)
+        refresh_page();
+    assert(names_start());
+    refresh_page();
+    return_to_print(false);
+
+    /* A later message is about something else, so it stays. */
+    start_covered();
+    lv_label_set_text(status_msg, locale_get("print.ready"));
+    observed.has_error = true;
+    refresh_page();
+    observed = idle;
+    return_to_print(false);
     assert(shown(locale_get("print.ready")));
-    observed.has_error = false;
-    observed.file_refusal_id = 0;
-    sent_jobs--;
+
+    /* The page closes before the job ends. */
+    start_covered();
+    return_to_print(true);
+    screen_mgr_replace(&screen_print);
+    assert(!started.timer);
+    sent_jobs = sent;
 }
 
 static void wait_for_estimate(void)

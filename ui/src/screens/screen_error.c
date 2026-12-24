@@ -9,6 +9,7 @@
 #include "backend_comm.h"
 #include "controller_fault.h"
 #include "locale.h"
+#include "screen_notice.h"
 #include "ui_theme.h"
 #include "lvgl.h"
 #include <stdio.h>
@@ -58,6 +59,9 @@ static void refresh_fault(void)
                               s->error_key : locale_get("status.error");
             show_report(key, s->error_detail, advice);
         }
+#ifndef DENEB_STATUS_ONLY
+        fault_report_shown(0);
+#endif
     }
 }
 

@@ -15,6 +15,8 @@ bool plate_screen_poll(const char *current);
 /* Open a new controller fault or file refusal once. True after a navigation
  * change and while its page is open, so that no other prompt covers it. */
 bool fault_screen_poll(const char *current);
+/* The visible page shows the reported fault, or this refusal if not zero. */
+void fault_report_shown(uint64_t refusal);
 /* Poll only while the real notice is the visible screen. */
 bool notice_screen_close_if_cleared(void);
 

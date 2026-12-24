@@ -130,19 +130,6 @@ static void set_time_left(int seconds)
 static lv_obj_t *control_buttons[PRINT_BUTTONS];
 static char control_message[128];
 
-/* The refusal still on record when the last job was sent, or zero. */
-static uint64_t start_refusal;
-
-/* "Starting" is out of date once that job ended in a fault or a refusal. */
-static bool start_ended(const printer_state_t *s, const char *text)
-{
-    const char *starting = locale_get("print.starting_fmt");
-    size_t prefix = strcspn(starting, "%");
-    return s && s->connected && s->has_error &&
-           (!s->file_refusal_id || s->file_refusal_id != start_refusal) &&
-           prefix && !strncmp(text, starting, prefix);
-}
-
 static void update_controls(const printer_state_t *s, bool tapped)
 {
     print_controls_t controls = print_controls_read(s);
@@ -151,7 +138,7 @@ static void update_controls(const printer_state_t *s, bool tapped)
 
     /* Do not overwrite a later file selection or review warning. */
     const char *text = lv_label_get_text(status_msg);
-    if (!tapped && *text && strcmp(text, control_message) && !start_ended(s, text)) {
+    if (!tapped && *text && strcmp(text, control_message)) {
         lv_obj_set_state(status_msg, LV_STATE_USER_1, false);
         return;
     }
@@ -641,6 +628,52 @@ static const char *review_name(void)
 }
 
 #ifndef DENEB_RAM_PREVIEW
+/* The job that "Starting" names. A timer follows it, because the page's own
+ * refresh pauses while another page covers it. */
+static struct {
+    lv_timer_t *timer;
+    uint32_t sent;
+    uint64_t refusal, run;
+    bool active;
+} started;
+
+static void stop_following(void)
+{
+    if (started.timer)
+        lv_timer_delete(started.timer);
+    started.timer = NULL;
+}
+
+static bool start_ended(const printer_state_t *s)
+{
+    /* An older refusal stays on record until the service takes the job. */
+    if (s->has_error && (!s->file_refusal_id || s->file_refusal_id != started.refusal))
+        return true;
+    /* The first idle reports can predate the job. */
+    if (!s->is_printing && !s->is_paused)
+        return started.active || lv_tick_elaps(started.sent) >= DENEB_STATUS_STALE_MS;
+    started.active = true;
+    if (!started.run)
+        started.run = s->job_run;
+    /* A report may leave out the run. */
+    return s->job_run && s->job_run != started.run;
+}
+
+static void follow_start(lv_timer_t *timer)
+{
+    (void)timer;
+    const printer_state_t *s = backend_get_state();
+    /* A lost link says nothing about the job. */
+    if (!s || !s->connected || !start_ended(s))
+        return;
+    stop_following();
+    /* Leave a later message alone. */
+    const char *starting = locale_get("print.starting_fmt");
+    size_t prefix = strcspn(starting, "%");
+    if (prefix && !strncmp(lv_label_get_text(status_msg), starting, prefix))
+        lv_label_set_text(status_msg, "");
+}
+
 static void start_reviewed_job(void)
 {
 #ifdef DENEB_IMAGE_STORAGE
@@ -672,11 +705,16 @@ static void start_reviewed_job(void)
     }
 #endif
     const printer_state_t *s = backend_get_state();
-    start_refusal = s && s->has_error ? s->file_refusal_id : 0;
+    uint64_t refusal = s && s->has_error ? s->file_refusal_id : 0;
     int sent = backend_send_reviewed_job(path, review.token);
     if (sent == 0) {
         const char *slash = strrchr(path, '/');
         lv_label_set_text_fmt(status_msg, locale_get("print.starting_fmt"), slash ? slash + 1 : path);
+        stop_following();
+        memset(&started, 0, sizeof(started));
+        started.sent = lv_tick_get();
+        started.refusal = refusal;
+        started.timer = lv_timer_create(follow_start, 250, NULL);
         fprintf(stderr, "touch-ui: sent REVIEWED_JOB command for %s\n", path);
     } else {
         lv_label_set_text(status_msg, locale_get("print.send_failed"));
@@ -2050,6 +2088,7 @@ static void print_destroy(void)
     status_msg = NULL;
     preview_label = NULL;
 #ifndef DENEB_RAM_PREVIEW
+    stop_following();
     time_left_label = NULL;
     control_message[0] = '\0';
 #endif

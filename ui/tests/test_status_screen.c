@@ -235,6 +235,65 @@ static void read_finger(lv_indev_t *input, lv_indev_data_t *data)
     data->state = finger;
 }
 
+static void open_details(const char *title)
+{
+    lv_obj_send_event(state_badge, LV_EVENT_CLICKED, NULL);
+    assert(showing(title));
+}
+
+/* A report counts as seen once its page shows it, whatever opened that page.
+ * Here the operator opens and closes it between two checks of the loop. */
+static void check_seen_reports(lv_display_t *display)
+{
+    report("thermal_fault", "thermal", "Error:BED_MAXTEMP_ERROR", 0);
+    open_details("error.title");
+    screen_mgr_pop();
+    assert(!poll_fault(display) && screen_mgr_depth() == 1);
+    report("thermal_fault", "thermal", "Error:BED_MINTEMP_ERROR", 0);
+    assert(poll_fault(display) && showing("error.title"));
+
+    /* The open page shows a second fault, but not yet a third. */
+    report("endstop_fault", "motion", "Error:Z_ENDSTOP_ERROR", 0);
+    tick(display);
+    screen_mgr_pop();
+    assert(!poll_fault(display) && screen_mgr_depth() == 1);
+    open_details("error.title");
+    report("endstop_fault", "motion", "Error:XY_ENDSTOP_ERROR", 0);
+    screen_mgr_pop();
+    assert(poll_fault(display) && showing("error.title"));
+    screen_mgr_pop();
+
+    /* A refusal stays seen while its ID is withheld and after that. */
+    report("command_fault", "command", "M206 on line 3", 9);
+    open_details("refusal.title");
+    screen_mgr_pop();
+    assert(!poll_fault(display) && screen_mgr_depth() == 1);
+    observed.file_refusal_id = 0;
+    open_details("error.title");
+    screen_mgr_pop();
+    assert(!poll_fault(display));
+    observed.file_refusal_id = 9;
+    assert(!poll_fault(display) && screen_mgr_depth() == 1);
+
+    /* The ID can also arrive while the fault page shows the refusal. */
+    report("command_fault", "command", "M207 on line 4", 0);
+    open_details("error.title");
+    observed.file_refusal_id = 10;
+    assert(poll_fault(display) && showing("refusal.title") && screen_mgr_depth() == 2);
+    screen_mgr_pop();
+    assert(!poll_fault(display) && screen_mgr_depth() == 1);
+
+    /* A lost link, not the operator, closes this one. */
+    observed.file_refusal_id = 11;
+    open_details("refusal.title");
+    observed.connected = false;
+    tick(display);
+    assert(screen_mgr_depth() == 1);
+    observed.connected = true;
+    assert(poll_fault(display) && showing("refusal.title"));
+    screen_mgr_pop();
+}
+
 /* The panel loop opens each fault and refusal once, over any page. */
 static void check_fault_poll(lv_display_t *display)
 {
@@ -301,12 +360,9 @@ static void check_fault_poll(lv_display_t *display)
     assert(poll_fault(display) && showing("error.title"));
     screen_mgr_pop();
 
-    /* Opened from Status first: the loop does not open it again. */
-    report("thermal_fault", "thermal", "Error:BED_MAXTEMP_ERROR", 0);
-    screen_mgr_push(&screen_error);
-    assert(poll_fault(display) && screen_mgr_depth() == 3);
     screen_mgr_pop();
-    assert(!poll_fault(display) && showing("below"));
+    check_seen_reports(display);
+    screen_mgr_push(&below);
 
     /* Wait for a lifted finger, the end of typing and room on the stack. */
     lv_indev_t *input = lv_indev_create();
