@@ -152,6 +152,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"print.delete_busy", "Not deleted. The printer is busy or a file is being uploaded. Try again later."},
     {"print.delete_unknown", "Deletion unconfirmed. The job may be back after a restart. Check the card."},
     {"print.delete_failed", "Not deleted. Check the card."},
+    {"print.unreadable", "Cannot read this file."},
     {"storage.install", "Switch off and install a microSD card.\n4 GB minimum, 8 GB recommended."},
     {"storage.changed", "Card changed. No data erased. Switch off and reinstall the accepted microSD card."},
     {"storage.empty", "Blank card verified. This test image cannot prepare it. Switch off and fit another card.\n4 GB minimum, 8 GB recommended."},

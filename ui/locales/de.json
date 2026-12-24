@@ -95,6 +95,7 @@
   "print.delete_busy": "Nicht gelöscht. Der Drucker ist beschäftigt oder eine Datei wird hochgeladen. Später erneut versuchen.",
   "print.delete_unknown": "Löschen nicht bestätigt. Der Druck kann nach einem Neustart wieder da sein. Karte prüfen.",
   "print.delete_failed": "Nicht gelöscht. Karte prüfen.",
+  "print.unreadable": "Diese Datei kann nicht gelesen werden.",
   "storage.install": "Ausschalten und microSD-Karte einsetzen.\nMindestens 4 GB, empfohlen 8 GB.",
   "storage.changed": "Karte gewechselt. Nichts gelöscht. Ausschalten und die akzeptierte microSD-Karte wieder einsetzen.",
   "storage.empty": "Leere Karte erkannt. Dieser Testbuild kann sie nicht einrichten. Ausschalten und Karte wechseln.\nMin. 4 GB, besser 8 GB.",

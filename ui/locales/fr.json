@@ -95,6 +95,7 @@
   "print.delete_busy": "Non supprimé. L'imprimante est occupée ou un fichier est en cours de transfert. Réessayez plus tard.",
   "print.delete_unknown": "Suppression non confirmée. Le fichier peut revenir après un redémarrage. Vérifiez la carte.",
   "print.delete_failed": "Non supprimé. Vérifiez la carte.",
+  "print.unreadable": "Impossible de lire ce fichier.",
   "storage.install": "Éteignez et insérez une carte microSD.\n4 Go minimum, 8 Go recommandés.",
   "storage.changed": "Carte changée. Aucun effacement. Éteignez et remettez la microSD acceptée.",
   "storage.empty": "Carte vide. Cette version de test ne peut la préparer. Éteignez et changez de carte.\n4 Go min., 8 Go conseillés.",

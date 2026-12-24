@@ -96,6 +96,7 @@
   "print.delete_busy": "Not deleted. The ship be busy or a file is bein' uploaded. Try again later.",
   "print.delete_unknown": "Deletion unconfirmed. The job may be back after a restart. Check the card.",
   "print.delete_failed": "Not deleted. Check yer card.",
+  "print.unreadable": "Cannot read this file.",
   "storage.install": "Power off and fit yer microSD card.\n4 GB minimum, 8 GB recommended.",
   "storage.changed": "Card changed. Nothing erased. Switch off and put the accepted microSD card back aboard.",
   "storage.empty": "Blank card. This test build can't prepare it. Power off and fit another.\n4 GB minimum, 8 GB recommended.",

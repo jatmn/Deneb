@@ -95,6 +95,7 @@
   "print.delete_busy": "Niet verwijderd. De printer is bezig of er wordt een bestand geüpload. Probeer het later opnieuw.",
   "print.delete_unknown": "Verwijderen niet bevestigd. De print kan na een herstart terug zijn. Controleer de kaart.",
   "print.delete_failed": "Niet verwijderd. Controleer de kaart.",
+  "print.unreadable": "Dit bestand kan niet worden gelezen.",
   "storage.install": "Schakel uit en plaats een microSD-kaart.\nMinimaal 4 GB, 8 GB aanbevolen.",
   "storage.changed": "Kaart gewisseld. Niets gewist. Schakel uit en plaats de eerder geaccepteerde microSD terug.",
   "storage.empty": "Lege kaart. Deze testversie kan de kaart niet instellen. Schakel uit en wissel de kaart.\nMin. 4 GB, 8 GB aanbevolen.",

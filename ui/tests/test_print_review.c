@@ -93,7 +93,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     if (lease->volume >= 0)
         return 0;
     deneb_sd_release(lease);
-    return DENEB_SD_LEASE_ABSENT;
+    return DENEB_SD_LEASE_UNAVAILABLE;
 }
 int deneb_sd_pin_approval(void) { return open("receipt", O_RDONLY); }
 bool deneb_sd_approval_current(int pin)
@@ -1169,6 +1169,7 @@ int __wrap_fsync(int fd)
 
 #define KEEP DENEB_PRINT_JOB_SPOOL_DIR "/Keep.gcode"
 #define BRACKET DENEB_PRINT_JOB_SPOOL_DIR "/Bracket.gcode"
+#define BROKEN DENEB_PRINT_JOB_SPOOL_DIR "/Broken.gcode"
 
 static unsigned open_files(void)
 {
@@ -1181,14 +1182,17 @@ static unsigned open_files(void)
     return count;
 }
 
-/* Open the confirmation for a listed job. It must name that job. */
+/* Open the confirmation for a listed job. It must name that job. Only a
+ * job whose preview was read can start. */
 static void ask_to_delete(const char *name)
 {
+    bool readable = strcmp(name, "Broken.gcode");
     lv_obj_t *row = find_button(lv_screen_active(), name);
     assert(row);
     lv_obj_send_event(row, LV_EVENT_CLICKED, NULL);
     click(locale_get("print.review"));
-    assert(button("print.start") && button("print.delete"));
+    assert(!button("print.start") == !readable && button("print.delete"));
+    assert(shown(locale_get("print.unreadable")) == !readable);
     press("print.delete");
     assert(!strcmp(screen_mgr_current_name(), "print.delete") && shown(name));
     assert(shown(locale_get("print.delete_confirm")) && !button("print.start"));
@@ -1215,6 +1219,17 @@ static void expect_deleted(const char *name)
     wait_for_files();
     snprintf(message, sizeof(message), locale_get("print.deleted_fmt"), name);
     assert(shown(message) && !shown(name) && !*selected_path);
+}
+
+static void open_second_page(void)
+{
+    click(LV_SYMBOL_REFRESH);
+    wait_for_files();
+    lv_obj_t *number = find_label(lv_screen_active(), "Page 1");
+    assert(number && more_files);
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_parent(number), 2), LV_EVENT_CLICKED, NULL);
+    wait_for_files();
+    assert(file_offset == MAX_FILES && file_count == 1);
 }
 
 static void check_delete(void)
@@ -1281,15 +1296,38 @@ static void check_delete(void)
     write_text("receipt", "accepted");
     expect_refusal("print.changed");
     assert(!access(BRACKET, F_OK));
+
+    /* A card that was not accepted needs more than a look at the card. */
     ask_to_delete("Bracket.gcode");
     ready = false;
-    press("print.delete");
-    for (int i = 0; i < 5000 && !button("print_conflict.close"); ++i)
-        run_timers();
+    expect_refusal("storage.changed");
     ready = true;
-    assert(shown(locale_get("print.delete_failed")) && !access(BRACKET, F_OK));
-    press("print_conflict.close");
+    click(LV_SYMBOL_REFRESH);
     wait_for_files();
+    int spool = open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY);
+    ask_to_delete("Bracket.gcode");
+    assert(spool >= 0 && !flock(spool, LOCK_SH));
+    expect_refusal("print.delete_failed");
+    assert(!close(spool) && !access(BRACKET, F_OK));
+
+    /* A job whose preview cannot be read can still be deleted, but only
+     * the listed file. */
+    write_text(BROKEN, "PK archive");
+    click(LV_SYMBOL_REFRESH);
+    wait_for_files();
+    ask_to_delete("Broken.gcode");
+    press("print.cancel");
+    assert(!button("print.start") && button("print.delete") && !access(BROKEN, F_OK));
+    click(LV_SYMBOL_LEFT);
+    ask_to_delete("Broken.gcode");
+    assert(!unlink("previous") && !rename(BROKEN, "previous"));
+    write_text(BROKEN, "PK archive");
+    expect_refusal("print.changed");
+    assert(!access(BROKEN, F_OK));
+    ask_to_delete("Broken.gcode");
+    press("print.delete");
+    expect_deleted("Broken.gcode");
+    assert(access(BROKEN, F_OK) && !access(BRACKET, F_OK));
 
     /* The card did not confirm the deletion, so never claim success. */
     ask_to_delete("Bracket.gcode");
@@ -1326,20 +1364,29 @@ static void check_delete(void)
     other = card_lock(LOCK_EX);
     assert(queue >= 0 && !close(queue) && other >= 0 && !close(other));
 
-    /* The only job of the second page: show the first page again. */
+    /* The only job of the second page. Stay there while it exists, and show
+     * the first page once it is gone, whatever the page said about it. */
     char path[80];
     for (int i = 0; i < MAX_FILES; ++i) {
         snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_DIR "/part%02d.gcode", i);
         write_text(path, "G1 X1\n");
     }
-    click(LV_SYMBOL_REFRESH);
-    wait_for_files();
-    lv_obj_t *number = find_label(lv_screen_active(), "Page 1");
-    assert(number && more_files);
-    lv_obj_send_event(lv_obj_get_child(lv_obj_get_parent(number), 2), LV_EVENT_CLICKED, NULL);
-    wait_for_files();
-    assert(file_offset == MAX_FILES && file_count == 1);
+    open_second_page();
     char last[64];
+    strcpy(last, file_entries[0].name);
+    ask_to_delete(last);
+    other = card_lock(LOCK_SH);
+    expect_refusal("print.delete_busy");
+    assert(!close(other) && file_offset == MAX_FILES && file_count == 1 && shown(last));
+    ask_to_delete(last);
+    atomic_store(&fail_sync, true);
+    expect_refusal("print.delete_unknown");
+    atomic_store(&fail_sync, false);
+    assert(!file_offset && file_count == MAX_FILES && !more_files);
+    write_text(KEEP, "G1 X1\n");
+    snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_DIR "/%s", last);
+    write_text(path, "G1 X1\n");
+    open_second_page();
     strcpy(last, file_entries[0].name);
     ask_to_delete(last);
     press("print.delete");
@@ -1551,6 +1598,18 @@ static void check_delete_layout(void)
     lv_obj_update_layout(page);
     lv_area_t start = fitted_button(page, "print.start"), ask = fitted_button(page, "print.delete");
     assert(ask.x1 - start.x2 > 24 && lv_obj_get_scroll_bottom(page) <= 0);
+
+    /* Without a preview, Delete keeps its place and Start is absent. */
+    deletable = true;
+    lv_obj_t *unread = render_review(false, false);
+    lv_obj_update_layout(unread);
+    lv_area_t alone = fitted_button(unread, "print.delete");
+    assert(!memcmp(&alone, &ask, sizeof(ask)) && !find_button(unread, locale_get("print.start")));
+    lv_point_t size;
+    lv_text_get_size(&size, locale_get("print.unreadable"), &deneb_font_12, 0, 0, LV_COORD_MAX, 0);
+    assert(size.x <= 292);
+    lv_obj_delete(unread);
+    deletable = false;
     lv_obj_send_event(find_button(page, locale_get("print.delete")), LV_EVENT_CLICKED, NULL);
     close_review();
     lv_obj_delete(page);
@@ -1566,7 +1625,7 @@ static void check_delete_layout(void)
     assert(area.x1 >= 0 && area.x2 < 320 && area.y2 < cancel.y1);
     assert(cancel.x2 < confirm.x1 && confirm.y2 < ask.y1);
     const char *reasons[] = {"print.changed", "print.deleting", "print.delete_busy",
-                             "print.delete_unknown", "print.delete_failed"};
+                             "print.delete_unknown", "print.delete_failed", "storage.changed"};
     for (size_t i = 0; i < sizeof(reasons) / sizeof(reasons[0]); i++) {
         lv_label_set_text(status, locale_get(reasons[i]));
         lv_obj_update_layout(page);
