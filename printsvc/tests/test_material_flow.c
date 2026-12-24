@@ -161,7 +161,10 @@ int main(void)
         assert(action("unload", 210, 210) < 0 && !svc.gcode_queue_active);
     }
     assert(!deneb_material_temperature_ready(169, 170));
-    assert(!deneb_material_temperature_ready(261, 260));
+    /* The highest target has the same 2 C either way as any other. */
+    assert(deneb_material_temperature_ready(261.9f, 260));
+    assert(!deneb_material_temperature_ready(262.1f, 260));
+    assert(!deneb_material_temperature_ready(261, 261));
     assert(!deneb_material_temperature_ready(210, NAN));
     measured("T0:208/210@0 B25/0@0\n");
     check_panel_sample(true);
