@@ -746,7 +746,7 @@ touch changed
         'disconnected upload did not release its staging files');
     // The saved file list would never show these jobs, so none of them is kept.
     for (const name of ['none.txt', 'part', '.hidden.gcode', '.hidden.ufp', 'a\x7fb.gcode',
-        'x'.repeat(122) + '.gcode', 'x'.repeat(122) + '.ufp', '.ufp']) {
+        'x'.repeat(122) + '.gcode', 'x'.repeat(121) + '.gcode.txt', 'x'.repeat(122) + '.ufp', '.ufp']) {
         const refused = await submit(key, model, name);
         assert.equal(refused.status, 400, name);
         assert.match(JSON.parse(refused.data).message, /^Rename the file/);

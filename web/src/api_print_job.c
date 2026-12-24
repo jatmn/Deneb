@@ -559,8 +559,9 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
                                  http_response_t *resp,
                                  const atomic_bool *cancelled)
 {
-    char filename[128];
-    char extracted_name[sizeof(filename)];
+    char extracted_name[sizeof(upload->storage.filename)];
+    /* One byte more than a job name can have: a name that fills it was cut. */
+    char filename[sizeof(extracted_name) + 1];
     char validation_message[256] = "";
     multipart_range_t file;
     multipart_field_t fields[] = {
@@ -583,14 +584,14 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
 
     bool ufp = deneb_print_job_file_has_extension(filename, ".ufp");
     const char *job_name = filename;
-    if (ufp) {
-        if (deneb_print_job_file_replace_extension(filename, ".gcode", extracted_name,
-                                                    sizeof(extracted_name)) < 0) {
-            set_message_response(resp, 400, rename_message);
-            goto done;
-        }
-        job_name = extracted_name;
+    if (strlen(filename) >= sizeof(extracted_name) ||
+        (ufp && deneb_print_job_file_replace_extension(filename, ".gcode", extracted_name,
+                                                       sizeof(extracted_name)) < 0)) {
+        set_message_response(resp, 400, rename_message);
+        goto done;
     }
+    if (ufp)
+        job_name = extracted_name;
     if (atomic_load(cancelled))
         goto done;
 
