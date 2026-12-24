@@ -361,7 +361,7 @@ static int scan_saved_jobs(void)
 {
     device_page.info = (struct scan_info){0};
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    if (deneb_sd_acquire_ready(&lease))
+    if (deneb_sd_acquire_action(&lease, false))
         return -1;
     int count = -1, pin = deneb_sd_pin_approval();
     if (pin >= 0 && !fstat(pin, &device_page.approval)) {

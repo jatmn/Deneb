@@ -231,7 +231,7 @@ void *print_import_worker(void *request)
         [PRINT_SAVE_CHANGED] = "print.changed", [PRINT_SAVE_EXISTS] = "print.exists",
         [PRINT_SAVE_NO_SPACE] = "print.space"
     };
-    job->error = deneb_sd_acquire_ready(&job->card) ? "print.changed" : messages[print_import_save(job, -1, -1)];
+    job->error = deneb_sd_acquire_action(&job->card, false) ? "print.changed" : messages[print_import_save(job, -1, -1)];
     close(job->source);
     if (!job->error && !atomic_load(&job->cancel)) {
         char proc[48];

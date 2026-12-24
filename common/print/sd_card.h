@@ -77,7 +77,8 @@ uint64_t deneb_sd_offer_replacement(void);
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token);
 
 /* Keep the volume open against ordinary unmount and exclude maintenance.
- * Release after all work, including cleanup, has finished. */
+ * Release after all work, including cleanup, has finished. Until then the
+ * card's marker is read once; everything else is checked each time. */
 typedef struct {
     int lock;
     int volume;
@@ -92,6 +93,18 @@ int deneb_sd_acquire(deneb_sd_lease_t *lease);
 #define DENEB_SD_LEASE_UNAVAILABLE (-2)
 #define DENEB_SD_LEASE_READ_ONLY (-3)
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease);
+/* For one action somebody asked for, such as an upload, a print start or a
+ * copy: only enroll accepts a first card, as deneb_sd_acquire does. A busy
+ * card may take up to a second to answer, so never call this on the panel,
+ * on an event loop or while streaming a print. Results as
+ * deneb_sd_acquire_ready. */
+int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll);
+/* The same in two steps, for an event loop. The first step never reads the
+ * marker, but it refuses for every other reason and keeps maintenance out.
+ * Nothing may use the volume until the second step has succeeded, on a
+ * thread that can wait. Only that step accepts a first card. */
+int deneb_sd_acquire_unread(deneb_sd_lease_t *lease, bool enroll);
+bool deneb_sd_confirm_action(const deneb_sd_lease_t *lease, bool enroll);
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease);
 /* For a separate log mount, require Deneb's exact two-partition layout. */
 bool deneb_sd_log_partition_current(const deneb_sd_lease_t *lease, int logs);

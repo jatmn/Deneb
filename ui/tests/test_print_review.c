@@ -15,6 +15,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 const screen_ops_t screen_material = { .name = "menu.material" };
@@ -94,6 +95,12 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
         return 0;
     deneb_sd_release(lease);
     return DENEB_SD_LEASE_UNAVAILABLE;
+}
+/* It can wait for a second, so never on the panel. */
+int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
+{
+    assert(!enroll && syscall(SYS_gettid) != getpid());
+    return deneb_sd_acquire_ready(lease);
 }
 int deneb_sd_pin_approval(void) { return open("receipt", O_RDONLY); }
 bool deneb_sd_approval_current(int pin)

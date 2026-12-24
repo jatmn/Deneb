@@ -259,7 +259,7 @@ static void reserve_upload(http_response_t *resp)
     char key[UPLOAD_KEY_LEN + 1], body[64];
 #ifdef DENEB_IMAGE_STORAGE
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    int result = deneb_sd_acquire(&lease);
+    int result = deneb_sd_acquire_action(&lease, true);
     if (!result) result = upload_reserve(lease.volume, key);
     deneb_sd_release(&lease);
 #else
@@ -291,7 +291,7 @@ static void read_storage(http_response_t *resp)
     unsigned long unit;
 #ifdef DENEB_IMAGE_STORAGE
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    int result = deneb_sd_acquire_ready(&lease);
+    int result = deneb_sd_acquire_action(&lease, false);
     if (!result) {
         int spool = deneb_print_job_open_at(lease.volume, DENEB_PRINT_JOB_SPOOL_NAME, O_DIRECTORY);
         if (spool >= 0) {
@@ -897,7 +897,7 @@ static void stored_files(http_response_t *resp)
     struct stat approval, volume, spool;
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
 #ifdef DENEB_IMAGE_STORAGE
-    if (deneb_sd_acquire_ready(&lease) || !deneb_sd_lease_current(&lease)) goto done;
+    if (deneb_sd_acquire_action(&lease, false) || !deneb_sd_lease_current(&lease)) goto done;
     pin = deneb_sd_pin_approval();
     if (pin < 0 || fstat(pin, &approval)) goto done;
     const char *spool_name = DENEB_PRINT_JOB_SPOOL_NAME;

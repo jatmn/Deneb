@@ -868,14 +868,19 @@ static uint64_t test_controller_identity(void *pub, uint64_t previous)
     return previous;
 }
 
-/* A policy refusal is still a diagnostic, but not an active print. Changing
+/* A preflight refusal is still a diagnostic, but not an active print. Changing
  * only the retry decision must invalidate the cached event as well. */
 static uint64_t test_policy_retry(void *pub, uint64_t previous)
 {
     static const struct {
         const char *fields;
         int active, allowed;
+        const char *category;
     } cases[] = {
+        {"\"received_faults\":[]", 0, 0, "storage"},
+        {"\"received_faults\":[],\"policyRefused\":true", 0, 1, "storage"},
+        {"\"received_faults\":[1],\"policyRefused\":true", 0, 0, "storage"},
+        {"\"received_faults\":[],\"policyRefused\":true", 0, 0, "thermal"},
         {"\"received_faults\":[]", 0, 0},
         {"\"received_faults\":[],\"policyRefused\":true", 0, 1},
         {"\"received_faults\":[1],\"policyRefused\":true", 0, 0},
@@ -884,11 +889,12 @@ static uint64_t test_policy_retry(void *pub, uint64_t previous)
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         char frame[512], rest[DENEB_PRINTER_ROOT_CAP];
+        const char *category = cases[i].category ? cases[i].category : "command";
         snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"Idle\","
                  "\"denebState\":\"idle\",\"denebStopAllowed\":false,"
-                 "\"denebErrorKey\":\"command_fault\",\"denebErrorCategory\":\"command\","
+                 "\"denebErrorKey\":\"%s_fault\",\"denebErrorCategory\":\"%s\","
                  "\"denebErrorDetail\":\"job policy refused G28 on line 3\",%s,\"denebActive\":%s}",
-                 cases[i].fields, cases[i].active ? "true" : "false");
+                 category, category, cases[i].fields, cases[i].active ? "true" : "false");
         publish_until(pub, frame, DENEB_MANUAL_NONE);
         assert(backend_zmq_print_start_allowed() == cases[i].allowed);
         assert(!backend_zmq_manual_action_allowed());

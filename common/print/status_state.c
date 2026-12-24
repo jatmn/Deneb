@@ -33,10 +33,14 @@ int deneb_status_state_print_start_allowed(const deneb_backend_status_state_t *s
     if (!state || state->plate_id || deneb_status_state_manual_busy(state))
         return 0;
 
-    /* Keep the diagnostic visible. Only a preflight policy refusal permits
-     * another file through Start, never a manual action or an active job. */
-    bool retry = state->policy_refused && !strcmp(state->error_key, "command_fault") &&
-                 !strcmp(state->error_category, "command") &&
+    /* Keep the diagnostic visible. Only a preflight refusal, by the policy or
+     * for storage, permits another start, never a manual action or an active
+     * job. */
+    bool preflight = (!strcmp(state->error_key, "command_fault") &&
+                      !strcmp(state->error_category, "command")) ||
+                     (!strcmp(state->error_key, "storage_fault") &&
+                      !strcmp(state->error_category, "storage"));
+    bool retry = state->policy_refused && preflight &&
                  state->has_native_active && !state->native_active &&
                  state->has_native_stop_allowed && !state->native_stop_allowed &&
                  state->manual_state != DENEB_MANUAL_ERROR &&

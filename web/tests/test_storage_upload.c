@@ -70,6 +70,7 @@ bool api_admin_prepare_reprint(const char *selection, api_print_upload_t *upload
 
 static deneb_sd_state_t storage = DENEB_SD_MISSING;
 static unsigned enroll_attempts, ready_attempts;
+static bool confirmed_enroll;
 
 int api_cluster_material_session(const http_request_t *req)
 {
@@ -84,10 +85,18 @@ static int acquire(deneb_sd_lease_t *lease)
     return lease->lock < 0 ? -1 : 0;
 }
 
-int deneb_sd_acquire(deneb_sd_lease_t *lease)
+/* The only first lease for a job: its start must not wait for the card. */
+int deneb_sd_acquire_unread(deneb_sd_lease_t *lease, bool enroll)
 {
-    ++enroll_attempts;
+    ++*(enroll ? &enroll_attempts : &ready_attempts);
     return acquire(lease);
+}
+
+bool deneb_sd_confirm_action(const deneb_sd_lease_t *lease, bool enroll)
+{
+    assert(lease->lock >= 0);
+    confirmed_enroll = enroll;
+    return storage == DENEB_SD_READY;
 }
 
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
@@ -179,7 +188,7 @@ static void stage(int pair[2])
     upload->request->storage.volume = storage_fd;
     start_print_preparation();
     assert(preparation.upload == upload && !pthread_join(preparation.thread, NULL));
-    assert(preparation.prepared == !consume_space);
+    assert(confirmed_enroll && preparation.prepared == !consume_space);
     assert(!access(preparation.files.staged_gcode, F_OK));
 #ifdef DENEB_IMAGE_ADMIN
     /* A refused stage already saved its retryable result. Successful
@@ -684,6 +693,11 @@ int main(void)
         assert(!enroll_attempts && ready_attempts == before + 2);
     }
 #ifdef DENEB_IMAGE_ADMIN
+    /* Printing a saved file again never accepts a first card either. */
+    const http_request_t reprint = {.method = "POST", .path = "/api/v1/deneb/admin/reprint"};
+    unsigned before = ready_attempts;
+    assert(start_upload(-1, &reprint, NULL, 0) == -2);
+    assert(!enroll_attempts && ready_attempts == before + 1);
     /* Refuse on headers, before a partial Web upload enrolls or leases a card. */
     storage = DENEB_SD_READY;
     start(pair);
@@ -717,6 +731,18 @@ int main(void)
 #ifdef DENEB_IMAGE_ADMIN
     /* Reuse one browser reservation after the space refusal and disconnect. */
     assert(!upload_reserve(storage_fd, key));
+    /* The worker of a reprint may not accept a first card either. */
+    http_request_t again = reprint;
+    memset(again.body, 'a', UPLOAD_KEY_LEN + 66);
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair) && !watch_fd(pair[0]));
+    assert(!start_upload(pair[0], &again, NULL, 0));
+    storage = DENEB_SD_FIRST_USE;
+    confirmed_enroll = true;
+    start_print_preparation();
+    assert(!pthread_join(preparation.thread, NULL) && !confirmed_enroll);
+    collect();
+    expect_status(pair[1], "503 Service Unavailable");
+    storage = DENEB_SD_READY;
 #endif
     /* The file fits at preflight but the reserve is gone after copying.
      * The commit wrapper aborts if any attempt reaches the print service. */

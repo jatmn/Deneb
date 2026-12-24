@@ -171,15 +171,34 @@ static bool broken_read;
 static _Thread_local int disk_fd = -1;
 /* Each reader reaching the simulated card records its PID. A nonzero
  * gate stalls every such reader until the simulated card recovers. */
-static atomic_int *marker_gate;
+static atomic_int *marker_gate, *marker_reads;
+/* Start a hold at this read of the disk sequence, counted down to 0. */
+static int hold_at_sequence;
+static deneb_sd_lease_t late_hold = DENEB_SD_LEASE_INIT;
 static unsigned candidate;
 static unsigned tried[2];
 static int swap_on_mount, wrong_device;
 static dev_t logs;
 static const char *volume_path[] = {NULL, "./volume1", "./volume2"};
 
+static void put(const char *path, const char *text);
+static void start_late_hold(int fd)
+{
+    struct stat opened, sequence;
+    if (fstat(fd, &opened) || stat(SD_SYS "/diskseq", &sequence) ||
+        opened.st_ino != sequence.st_ino || --hold_at_sequence)
+        return;
+    put(SD_DEVICE, "ordinary");
+    while (deneb_sd_acquire_ready(&late_hold))
+        usleep(1000);
+}
+
 static ssize_t fixture_read(int fd, void *buf, size_t size)
 {
+    if (hold_at_sequence && size == sizeof(field_t))
+        start_late_hold(fd);
+    if (fd == disk_fd && size == 8)
+        atomic_fetch_add(marker_reads, 1);
     if (fd == disk_fd && size == 8 && atomic_load(marker_gate)) {
         atomic_store(marker_gate, getpid());
         alarm(4);
@@ -997,7 +1016,8 @@ static void check_marker_stall(deneb_sd_lease_t *lease)
     assert(deneb_sd_acquire_ready(&other) == DENEB_SD_LEASE_UNAVAILABLE);
     assert(other.lock == -1 && other.volume == -1);
 
-    /* The delayed ordinary marker must not mask a newly split card. */
+    /* The delayed ordinary marker must not mask a newly split card. This
+     * card has no disk sequence, so the lease keeps no marker for it. */
     put(SD_DEVICE, "DENEBSD1");
     atomic_store(marker_gate, 0);
     int marker;
@@ -1007,6 +1027,208 @@ static void check_marker_stall(deneb_sd_lease_t *lease)
     put(SD_DEVICE, "ordinary");
     assert(deneb_sd_lease_current(lease));
     alarm(0);
+}
+
+/* No format can run while a lease is held, so the marker of the card in
+ * the slot is read once. The first read can be late on a busy host. */
+static void check_held_marker(void)
+{
+    deneb_sd_lease_t lease, other;
+    put(SD_SYS "/diskseq", "41");
+    alarm(10);
+    while (deneb_sd_acquire_ready(&lease))
+        usleep(1000);
+    atomic_store(marker_gate, -1);
+    int reads = atomic_load(marker_reads);
+    assert(deneb_sd_lease_current(&lease) && deneb_sd_lease_current(&lease));
+    assert(deneb_sd_inspect(NULL, false) == DENEB_SD_READY && !deneb_sd_acquire(&other));
+
+    /* Everything else is checked each time. */
+    put(SD_SYS "/ro", "1");
+    assert(deneb_sd_inspect(NULL, false) == DENEB_SD_READ_ONLY && !deneb_sd_lease_current(&lease));
+    put(SD_SYS "/ro", "0");
+    put(P2 "/ro", "1");
+    assert(!deneb_sd_lease_current(&lease));
+    put(P2 "/ro", "0");
+    identity(CID, 'b');
+    assert(deneb_sd_inspect(NULL, false) == DENEB_SD_CHANGED && !deneb_sd_lease_current(&lease));
+    identity(CID, 'd');
+    identity(SD_RECEIPT, 'b');
+    assert(!deneb_sd_lease_current(&lease));
+    identity(SD_RECEIPT, 'd');
+    mounted = makedev(8, 1);
+    assert(!deneb_sd_lease_current(&lease));
+    mounted = makedev(179, 2);
+
+    /* The hold lasts until its last lease ends. */
+    deneb_sd_release(&lease);
+    assert(deneb_sd_lease_current(&other));
+    assert(atomic_load(marker_gate) == -1 && atomic_load(marker_reads) == reads);
+
+    /* Another card needs its own answer. A late one is no answer. */
+    put(SD_SYS "/diskseq", "42");
+    assert(!deneb_sd_lease_current(&other));
+    assert(await_marker_reader() > 0);
+    put(SD_DEVICE, "DENEBSD1");
+    atomic_store(marker_gate, 0);
+    int marker;
+    while ((marker = card_marker(makedev(179, 0))) < 0)
+        usleep(1000);
+    assert(marker == 1 && !deneb_sd_lease_current(&other));
+    /* An unsupported marker is refused, and never kept. */
+    put(SD_SYS "/diskseq", "43");
+    put(SD_DEVICE, "DENEBSD9");
+    assert(!deneb_sd_lease_current(&other));
+    put(SD_DEVICE, "ordinary");
+    while (!deneb_sd_lease_current(&other))
+        usleep(1000);
+
+    /* A format can follow the last lease. Nothing is kept without one, and
+     * the next hold reads again. */
+    deneb_sd_release(&other);
+    while (deneb_sd_inspect(NULL, false) != DENEB_SD_READY)
+        usleep(1000);
+    atomic_store(marker_gate, -1);
+    assert(deneb_sd_inspect(NULL, false) == DENEB_SD_UNKNOWN);
+    assert(deneb_sd_acquire_ready(&lease) == DENEB_SD_LEASE_UNAVAILABLE && lease.lock == -1);
+    assert(await_marker_reader() > 0);
+    atomic_store(marker_gate, 0);
+
+    /* Nor may a hold keep a marker that was read before it began. */
+    do {
+        put(SD_DEVICE, "DENEBSD1");
+        hold_at_sequence = 2;
+        assert(deneb_sd_inspect(NULL, false) == DENEB_SD_UNKNOWN);
+    } while (hold_at_sequence);
+    assert(deneb_sd_lease_current(&late_hold));
+    deneb_sd_release(&late_hold);
+    alarm(0);
+    assert(!deneb_background_action_running(SD_LOCK) && !unlink(SD_SYS "/diskseq"));
+}
+
+static long long elapsed_ms(const struct timespec *start)
+{
+    struct timespec now;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &now));
+    return (now.tv_sec - start->tv_sec) * 1000LL + (now.tv_nsec - start->tv_nsec) / 1000000;
+}
+
+/* Let the card answer soon after its next reader has arrived. */
+static void *answer_late(void *unused)
+{
+    (void)unused;
+    assert(await_marker_reader() > 0);
+    usleep(100000);
+    atomic_store(marker_gate, 0);
+    return NULL;
+}
+
+/* Right after a large write the card can answer late. A repeated check
+ * gives up after 25 ms, but a lease for an action waits up to a second. */
+static void check_action_wait(void)
+{
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    struct timespec start;
+    pthread_t card;
+    put(SD_SYS "/diskseq", "44");
+    alarm(20);
+    while (deneb_sd_inspect(NULL, false) != DENEB_SD_READY)
+        usleep(1000);
+    atomic_store(marker_gate, -1);
+    assert(!pthread_create(&card, NULL, answer_late, NULL));
+    assert(!deneb_sd_acquire_action(&lease, false) && !pthread_join(card, NULL));
+    deneb_sd_release(&lease);
+
+    /* A check soon after an action is quick again. Its read is still in the device:
+     * the next action waits for the end of that, then reads for itself. */
+    atomic_store(marker_gate, -1);
+    assert(!clock_gettime(CLOCK_MONOTONIC, &start));
+    assert(deneb_sd_inspect(NULL, false) == DENEB_SD_UNKNOWN && elapsed_ms(&start) < 600);
+    int reads = atomic_load(marker_reads);
+    assert(!pthread_create(&card, NULL, answer_late, NULL));
+    assert(!deneb_sd_acquire_action(&lease, true) && !pthread_join(card, NULL));
+    assert(atomic_load(marker_reads) > reads);
+    deneb_sd_release(&lease);
+
+    /* The longer wait has an end too. */
+    atomic_store(marker_gate, -1);
+    assert(!clock_gettime(CLOCK_MONOTONIC, &start));
+    assert(deneb_sd_acquire_action(&lease, true) == DENEB_SD_LEASE_UNAVAILABLE && lease.lock == -1);
+    assert(elapsed_ms(&start) >= 900 && elapsed_ms(&start) < 3000);
+    pid_t reader = await_marker_reader();
+    assert(reader > 0 && !clock_gettime(CLOCK_MONOTONIC, &start));
+    assert(deneb_sd_acquire(&lease) < 0 && deneb_sd_inspect(NULL, false) == DENEB_SD_UNKNOWN);
+    assert(elapsed_ms(&start) < 900 && atomic_load(marker_gate) == reader);
+    atomic_store(marker_gate, 0);
+
+    /* It accepts no other answer than a check does. */
+    put(SD_DEVICE, "DENEBSD9");
+    assert(deneb_sd_acquire_action(&lease, true) == DENEB_SD_LEASE_UNAVAILABLE);
+    put(SD_DEVICE, "ordinary");
+    identity(CID, 'b');
+    assert(deneb_sd_acquire_action(&lease, true) == DENEB_SD_LEASE_UNAVAILABLE);
+    identity(CID, 'd');
+    assert(!deneb_sd_acquire_action(&lease, true));
+    deneb_sd_release(&lease);
+    alarm(0);
+    assert(!deneb_background_action_running(SD_LOCK) && !unlink(SD_SYS "/diskseq"));
+}
+
+/* The API's request loop takes the lease of an upload, and its worker
+ * confirms the card later. The first step must never wait for the card. */
+static void check_split_action(void)
+{
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    pthread_t card;
+    put(SD_SYS "/diskseq", "45");
+    alarm(20);
+    atomic_store(marker_gate, -1);
+    int reads = atomic_load(marker_reads);
+    assert(!deneb_sd_acquire_unread(&lease, true) && atomic_load(marker_reads) == reads);
+    assert(deneb_sd_format_lock() < 0);
+    assert(!pthread_create(&card, NULL, answer_late, NULL));
+    assert(deneb_sd_confirm_action(&lease, true) && !pthread_join(card, NULL));
+    assert(atomic_load(marker_reads) == reads + 1);
+    /* The answer counts for the rest of the lease. */
+    atomic_store(marker_gate, -1);
+    assert(deneb_sd_lease_current(&lease) && atomic_load(marker_reads) == reads + 1);
+    deneb_sd_release(&lease);
+
+    /* Without an answer in time there is no confirmation. */
+    assert(!deneb_sd_acquire_unread(&lease, true) && !deneb_sd_confirm_action(&lease, true));
+    deneb_sd_release(&lease);
+    assert(await_marker_reader() > 0);
+    atomic_store(marker_gate, 0);
+    put(SD_DEVICE, "DENEBSD9");
+    assert(!deneb_sd_acquire_unread(&lease, true) && !deneb_sd_confirm_action(&lease, true));
+    deneb_sd_release(&lease);
+    put(SD_DEVICE, "ordinary");
+
+    /* Nor for another volume at the same place. */
+    assert(!deneb_sd_acquire_unread(&lease, true) && !rename(SD_DATA, "./away"));
+    assert(!mkdir(SD_DATA, 0700) && !mkdir(SD_SPOOL, 0700));
+    assert(!deneb_sd_confirm_action(&lease, true));
+    assert(!rmdir(SD_SPOOL) && !rmdir(SD_DATA) && !rename("./away", SD_DATA));
+    assert(deneb_sd_confirm_action(&lease, true));
+    deneb_sd_release(&lease);
+
+    /* Every other reason to refuse is known without a read. */
+    put(SD_SYS "/ro", "1");
+    assert(deneb_sd_acquire_unread(&lease, true) == DENEB_SD_LEASE_READ_ONLY && lease.lock == -1);
+    put(SD_SYS "/ro", "0");
+    identity(CID, 'b');
+    assert(deneb_sd_acquire_unread(&lease, true) == DENEB_SD_LEASE_UNAVAILABLE);
+    identity(CID, 'd');
+
+    /* Only the confirmation accepts a first card, and only if asked to. */
+    assert(!unlink(SD_RECEIPT));
+    assert(deneb_sd_acquire_unread(&lease, false) == DENEB_SD_LEASE_UNAVAILABLE);
+    assert(!deneb_sd_acquire_unread(&lease, true) && !deneb_sd_confirm_action(&lease, false));
+    assert(access(SD_RECEIPT, F_OK) && deneb_sd_confirm_action(&lease, true));
+    assert(!access(SD_RECEIPT, F_OK));
+    deneb_sd_release(&lease);
+    alarm(0);
+    assert(!deneb_background_action_running(SD_LOCK) && !unlink(SD_SYS "/diskseq"));
 }
 
 static void check_mount(void)
@@ -1103,6 +1325,9 @@ static void check_mount(void)
     assert(!deneb_sd_acquire_ready(&lease));
     check_marker_stall(&lease);
     deneb_sd_release(&lease);
+    check_held_marker();
+    check_action_wait();
+    check_split_action();
 
     /* A restart between the two moves leaves deneb-logs on the print volume. */
     put(SD_DEVICE, "DENEBSD1");
@@ -1866,10 +2091,12 @@ int main(void)
                           "tmp", "home", SD_DATA};
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); ++i)
         assert(!mkdir(dirs[i], 0700));
-    marker_gate = mmap(NULL, sizeof(*marker_gate), PROT_READ | PROT_WRITE,
+    marker_gate = mmap(NULL, 2 * sizeof(*marker_gate), PROT_READ | PROT_WRITE,
                        MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     assert(marker_gate != MAP_FAILED);
     atomic_init(marker_gate, 0);
+    marker_reads = marker_gate + 1;
+    atomic_init(marker_reads, 0);
     check_scan();
     check_inventory();
     check_partition_table();
@@ -1881,7 +2108,7 @@ int main(void)
     check_mount();
     check_format();
     check_confirmed_format();
-    assert(!munmap(marker_gate, sizeof(*marker_gate)));
+    assert(!munmap(marker_gate, 2 * sizeof(*marker_gate)));
     assert(!chdir("..") && !nftw(tmp, clean, 8, FTW_DEPTH | FTW_PHYS));
     return 0;
 }
