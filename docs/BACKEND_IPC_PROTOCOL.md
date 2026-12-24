@@ -321,7 +321,11 @@ the Web API and the touchscreen. Its caller first reserves the empty print
 queue and sends `CHECK_IDLE`, and keeps the reservation until the result is
 known.
 `common/print/printer_identity.*` owns the fallback hostname and system GUID
-reads shared by Cura cluster printer/job responses and UM system endpoints.
+reads shared by Cura cluster printer/job responses and UM system endpoints. It
+also owns renaming the printer, for a USB network import and Digital Factory. It
+saves the name and makes it the running hostname, and keeps the old hostname
+when the name cannot be saved. `common/print/printer_name_watch.*` tells the
+Home screen and `deneb-mdns` when to read the name again.
 `common/print/material_catalog.*` owns Cura/touchscreen material XML
 GUID/version parsing, safe catalog record storage, and dynamic
 stock-plus-uploaded material response assembly.

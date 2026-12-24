@@ -9,6 +9,7 @@
 #include "eth_setup.h"
 #include "net_utils.h"
 #include "locale.h"
+#include "printer_identity.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -162,10 +163,12 @@ eth_result_t eth_setup_apply(const eth_config_t *cfg)
         stage_dhcp();
     }
 
-    /* Set hostname */
-    if (cfg->hostname[0] != '\0') {
-        net_uci_option("set", ETHERNET_SECTION ".hostname", cfg->hostname);
-        net_uci_option("set", "system.@system[0].hostname", cfg->hostname);
+    /* Use the new name before the network restart sends it to DHCP. If that
+     * fails, drop the settings above too: nothing of the file is saved. */
+    if (cfg->hostname[0] != '\0' &&
+        deneb_printer_identity_set_name(cfg->hostname, ETHERNET_SECTION ".hostname") != 0) {
+        system("uci revert network");
+        return ETH_ERR_UCI_FAIL;
     }
 
     /* Configure NTP server if specified */

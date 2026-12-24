@@ -137,6 +137,25 @@ static bool network_busy(void)
 /* UI refresh                                                          */
 /* ------------------------------------------------------------------ */
 
+static void refresh_hostname(void)
+{
+    if (!hostname_label)
+        return;
+#ifdef BACKEND_COMM_STUB
+    if (catalog_placeholder_mode) {
+        lv_label_set_text(hostname_label, "Deneb-Printer");
+        return;
+    }
+#endif
+    char name[96];
+    net_read_command(name, sizeof(name),
+                     "uci -q get system.@system[0].hostname 2>/dev/null || "
+                     "uci -q get ultimaker.system.printer_name 2>/dev/null || "
+                     "cat /proc/sys/kernel/hostname");
+    lv_label_set_text(hostname_label,
+                      name[0] ? name : locale_get("diagnostics.unknown"));
+}
+
 static void refresh_wifi_status(void)
 {
     if (!wifi_status_label)
@@ -283,6 +302,7 @@ static bool start_job(lv_timer_t **timer, lv_timer_cb_t poll, void *(*work)(void
  * saved or forgotten station shows or hides Forget Wi-Fi above it. */
 static void show_import_result(void)
 {
+    refresh_hostname();
     refresh_wifi_status();
     refresh_eth_status();
     refresh_buttons();
@@ -699,18 +719,6 @@ static void create_certificate_card(lv_obj_t *parent)
 
 static lv_obj_t *network_create(void)
 {
-    char name[96];
-
-#ifdef BACKEND_COMM_STUB
-    if (catalog_placeholder_mode) {
-        snprintf(name, sizeof(name), "Deneb-Printer");
-    } else
-#endif
-    net_read_command(name, sizeof(name),
-                     "uci -q get system.@system[0].hostname 2>/dev/null || "
-                     "uci -q get ultimaker.system.printer_name 2>/dev/null || "
-                     "cat /proc/sys/kernel/hostname");
-
     network_screen = ui_create_screen(8, 6, true);
     lv_obj_set_flex_flow(network_screen, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(network_screen, LV_FLEX_ALIGN_START,
@@ -724,8 +732,7 @@ static lv_obj_t *network_create(void)
 
     create_status_row(info_card, locale_get("network.hostname_label"),
                       UI_COLOR_TEXT, &hostname_label);
-    lv_label_set_text(hostname_label,
-                      name[0] ? name : locale_get("diagnostics.unknown"));
+    refresh_hostname();
 
     ui_create_divider(info_card, 278);
 

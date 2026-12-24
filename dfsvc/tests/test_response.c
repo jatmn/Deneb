@@ -5,9 +5,7 @@
 
 static int fixture_ssl_write(mbedtls_ssl_context *ssl, const unsigned char *buf, size_t len);
 static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
-static int fixture_sethostname(const char *name, size_t len);
 
-#define sethostname fixture_sethostname
 #define mbedtls_ssl_write fixture_ssl_write
 #define psa_generate_random fixture_generate_random
 #define API_SOCKET_PATH "api.sock"
@@ -16,7 +14,6 @@ static int fixture_sethostname(const char *name, size_t len);
 #undef main
 #undef psa_generate_random
 #undef mbedtls_ssl_write
-#undef sethostname
 #include <assert.h>
 #include "digital_factory_transfer.h"
 
@@ -543,12 +540,21 @@ static void test_action_confirmation(void)
 
 #define NAME_SUFFIX "1234567890123456789012345678901234567890123456789012345"
 #define EXPECTED_NAME "Longest-" NAME_SUFFIX
-static unsigned hostname_calls;
+static char running_name[65] = "Before";
+static bool fail_hostname;
 
-static int fixture_sethostname(const char *name, size_t len)
+int __wrap_gethostname(char *name, size_t len)
 {
-    assert(len == 63 && !strcmp(name, EXPECTED_NAME));
-    return hostname_calls++ == 0 ? 0 : -1;
+    return snprintf(name, len, "%s", running_name) < (int)len ? 0 : -1;
+}
+
+int __wrap_sethostname(const char *name, size_t len)
+{
+    assert(len == strlen(name) && len < sizeof(running_name));
+    if (fail_hostname)
+        return -1;
+    memcpy(running_name, name, len + 1);
+    return 0;
 }
 
 static void test_printer_rename(void)
@@ -556,11 +562,17 @@ static void test_printer_rename(void)
     ws_client_t ws = {0};
     const char request[] = "{\"action\":\"rename\",\"action_details\":"
                            "{\"name\":\"Longest " NAME_SUFFIX "\"}}";
-    const char expected[] =
-        "-q set system.@system[0].hostname=" EXPECTED_NAME "\n"
-        "-q set network.wwan.hostname=" EXPECTED_NAME "\n"
-        "-q set ultimaker.option.printer_name=" EXPECTED_NAME "\n"
-        "-q commit system\n-q commit network\n-q commit ultimaker\n";
+#define SAVE_CALLS \
+        "-q set system.@system[0].hostname=" EXPECTED_NAME "\n" \
+        "-q set network.wwan.hostname=" EXPECTED_NAME "\n" \
+        "-q set ultimaker.option.printer_name=" EXPECTED_NAME "\n" \
+        "-q commit system\n-q commit network\n-q commit ultimaker\n"
+    /* A name that was not saved must not stay staged: uci get returns it. */
+#define REVERT_CALLS \
+        "-q revert system.@system[0].hostname\n" \
+        "-q revert network.wwan.hostname\n" \
+        "-q revert ultimaker.option.printer_name\n"
+    static const char *const expected[] = {SAVE_CALLS, SAVE_CALLS REVERT_CALLS, ""};
     FILE *uci = fopen("uci", "w");
     assert(uci);
     fputs("#!/bin/sh\n"
@@ -572,14 +584,16 @@ static void test_printer_rename(void)
     /* Success, failed persistence, then failed live hostname change. */
     for (int i = 0; i < 3; ++i) {
         assert(!setenv("FAIL_COMMIT", i == 1 ? "yes" : "", 1));
+        fail_hostname = i == 2;
+        strcpy(running_name, "Before");
         capture_size = 0;
         handle_printer_action_request(NULL, &ws, request);
         check_action_status(i == 0);
-        assert(hostname_calls == (i == 2 ? 2u : 1u));
-        char calls[sizeof(expected)];
-        FILE *log = fopen("calls", "r");
-        assert(log && fread(calls, 1, sizeof(calls), log) == sizeof(expected) - 1);
-        assert(!memcmp(calls, expected, sizeof(expected) - 1));
+        assert(!strcmp(running_name, i == 0 ? EXPECTED_NAME : "Before"));
+        char calls[sizeof(SAVE_CALLS REVERT_CALLS)] = "";
+        FILE *log = fopen("calls", "a+");
+        assert(log && fread(calls, 1, sizeof(calls), log) == strlen(expected[i]));
+        assert(!strcmp(calls, expected[i]));
         assert(!fclose(log) && !unlink("calls"));
     }
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("uci"));

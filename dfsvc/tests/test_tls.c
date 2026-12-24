@@ -57,13 +57,18 @@ static int session_poll(zmq_pollitem_t *items, int count, long timeout);
 #define DENEB_DF_INIT "./service"
 #define DF_PAIR_REQUEST_FILE "pair"
 #define API_SOCKET_PATH "api.sock"
-#define sethostname(name, len) (0)
 #define zmq_poll session_poll
 #define zmq_bind(socket, url) zmq_bind(socket, "inproc://df-test")
 #define zmq_connect(socket, url) zmq_connect(socket, "inproc://df-test")
 #define mbedtls_x509_crt_parse_path(chain, path) mbedtls_x509_crt_parse_path(chain, \
     strcmp(path, "/etc/ssl/certs") ? (path) : "../trusted")
 #define clock_gettime fixture_clock_gettime
+int __wrap_sethostname(const char *name, size_t len)
+{
+    (void)name;
+    (void)len;
+    return 0;
+}
 static char status_path[4096];
 /* Keep the connector's publisher so the fixture can act as a bridge. */
 static void *connector_pub;
@@ -90,7 +95,6 @@ static void *fixture_socket(void *ctx, int type)
 #undef zmq_bind
 #undef zmq_poll
 #undef zmq_socket
-#undef sethostname
 #undef mbedtls_net_connect
 #undef mbedtls_x509_crt_parse_file
 #undef ws_upgrade_header_is_text

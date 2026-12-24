@@ -1,16 +1,22 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE /* sethostname */
 #include "printer_identity.h"
 
 #include "print_state_rules.h"
 
 #include <ctype.h>
 #include <errno.h>
+#include <spawn.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
+
+extern char **environ;
 
 #ifndef DENEB_CLUSTER_UCI_CONFIG_DIR
 #define DENEB_CLUSTER_UCI_CONFIG_DIR "/etc/config"
@@ -183,6 +189,55 @@ void deneb_printer_identity_friendly_name(char *out, size_t out_sz)
         pclose(f);
     }
     deneb_printer_identity_copy_line_or_default(line, hostname, out, out_sz);
+}
+
+static bool uci_run(char *operation, char *argument)
+{
+    char *argv[] = {"uci", "-q", operation, argument, NULL};
+    pid_t pid, done;
+    int status;
+
+    if (posix_spawnp(&pid, argv[0], NULL, NULL, argv, environ) != 0)
+        return false;
+    do {
+        done = waitpid(pid, &status, 0);
+    } while (done < 0 && errno == EINTR);
+    return done == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+int deneb_printer_identity_set_name(const char *name, const char *dhcp_option)
+{
+    const char *const options[] = {
+        "system.@system[0].hostname", dhcp_option,
+        "ultimaker.option.printer_name"
+    };
+    char *const packages[] = {"system", "network", "ultimaker"};
+    const size_t count = sizeof(options) / sizeof(options[0]);
+    char previous[65] = "", argument[128];
+    bool saved = true;
+
+    /* The running name first: if it cannot change, nothing is saved. */
+    if (gethostname(previous, sizeof(previous) - 1) != 0 ||
+        sethostname(name, strlen(name)) != 0)
+        return -1;
+
+    for (size_t i = 0; saved && i < count; i++) {
+        int n = snprintf(argument, sizeof(argument), "%s=%s", options[i], name);
+        saved = n > 0 && (size_t)n < sizeof(argument) && uci_run("set", argument);
+    }
+    /* One package at a time: "uci commit" alone reports no failure. */
+    for (size_t i = 0; saved && i < count; i++)
+        saved = uci_run("commit", packages[i]);
+    if (saved)
+        return 0;
+
+    /* A staged name would be read as the saved one. */
+    for (size_t i = 0; i < count; i++) {
+        snprintf(argument, sizeof(argument), "%s", options[i]);
+        (void)uci_run("revert", argument);
+    }
+    (void)sethostname(previous, strlen(previous));
+    return -1;
 }
 
 void deneb_printer_identity_normalize_guid(const char *value,

@@ -41,6 +41,7 @@
 #include "file_write.h"
 #include "print_job_file.h"
 #include "print_profile.h"
+#include "printer_identity.h"
 #include "ws_upgrade_header.h"
 #ifdef DENEB_RELEASE_CHECK
 #include "release_response.h"
@@ -786,24 +787,9 @@ static off_t write_file_metadata(int fd, const char *material_guid,
 static int set_printer_name(const char *name)
 {
     /* The only Wi-Fi interface is the station. Never rename or commit it. */
-    static const char *const keys[] = {
-        "system.@system[0].hostname", "network.wwan.hostname",
-        "ultimaker.option.printer_name"
-    };
     char safe[64];
     sanitize_hostname(name, safe, sizeof(safe));
-    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
-        char assignment[128];
-        int n = snprintf(assignment, sizeof(assignment), "%s=%s", keys[i], safe);
-        if (n < 0 || (size_t)n >= sizeof(assignment) ||
-            run_argv((char *[]){"uci", "-q", "set", assignment, NULL}) < 0)
-            return -1;
-    }
-    if (run_argv((char *[]){"uci", "-q", "commit", "system", NULL}) < 0 ||
-        run_argv((char *[]){"uci", "-q", "commit", "network", NULL}) < 0 ||
-        run_argv((char *[]){"uci", "-q", "commit", "ultimaker", NULL}) < 0)
-        return -1;
-    return sethostname(safe, strlen(safe));
+    return deneb_printer_identity_set_name(safe, "network.wwan.hostname");
 }
 
 static const char *json_array_or_empty(const char *json)

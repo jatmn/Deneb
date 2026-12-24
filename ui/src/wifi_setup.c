@@ -10,6 +10,7 @@
 #include "net_utils.h"
 #include "locale.h"
 #include "print_string.h"
+#include "printer_identity.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -288,11 +289,13 @@ wifi_result_t wifi_setup_apply(const wifi_config_t *cfg)
         system("uci delete network.wwan.dns 2>/dev/null");
     }
 
-    /* Set hostname. A file without one changes no name. */
-    if (cfg->hostname[0] != '\0') {
-        net_uci_option("set", "network.wwan.hostname", cfg->hostname);
-        /* Also set system hostname */
-        net_uci_option("set", "system.@system[0].hostname", cfg->hostname);
+    /* A file without a hostname changes no name. Use a new one before the
+     * network restart sends it to DHCP. If that fails, drop the settings
+     * above too: nothing of the file is saved. */
+    if (cfg->hostname[0] != '\0' &&
+        deneb_printer_identity_set_name(cfg->hostname, "network.wwan.hostname") != 0) {
+        system("uci revert wireless; uci revert network");
+        return WIFI_ERR_UCI_FAIL;
     }
 
     /* Configure NTP server if specified */
