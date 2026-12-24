@@ -319,8 +319,25 @@ async function run() {
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(typeof answerSpace, 'function');
     assert.equal(field('upload-space').textContent, '');
-    answerSpace({free_bytes: 0});
+    // Nor may that visit's reading, answered only after Jobs was opened once
+    // more, bring such advice back before the new visit has its own.
+    const answerOld = answerSpace;
+    const readApi = context.Deneb.api.get;
+    let answerConfig;
+    context.Deneb.api.get = url => url === '/deneb/config' ?
+        new Promise(resolve => { answerConfig = resolve; }) : readApi(url);
+    const reopened = client.loadUpload();
+    context.Deneb.api.get = readApi;
+    answerOld(Promise.reject(Object.assign(new Error(), {rejected: true, reason: 'changed'})));
     await returning;
+    assert.equal(field('upload-space').textContent, '');
+    answerConfig({image_admin: true, usb_jobs: true});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.notEqual(answerSpace, answerOld);
+    assert.equal(field('upload-space').textContent, '');
+    answerSpace({free_bytes: 0});
+    await reopened;
+    assert.equal(field('upload-space').textContent, 'web.upload.free 0 MiB');
     storage = usable;
     await client.loadUpload();
     assert.equal(field('upload-space').textContent, 'web.upload.free 1024 MiB');

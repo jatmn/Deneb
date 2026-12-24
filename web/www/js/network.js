@@ -105,7 +105,8 @@ Deneb.network = {
         var card = document.getElementById('upload-card');
         if (!card || window.location.protocol !== 'https:') return;
         /* Advice from an earlier visit may be to switch the printer off, while
-         * a format now keeps the new reading waiting. */
+         * a format now keeps the new reading waiting. Drop late replies too. */
+        this.spaceRead++;
         if (this.cardProblem) {
             this.cardProblem = '';
             this.space = undefined;
