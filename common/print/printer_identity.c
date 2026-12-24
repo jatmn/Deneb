@@ -1,16 +1,23 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE /* sethostname */
 #include "printer_identity.h"
 
 #include "print_state_rules.h"
 
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <spawn.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
+
+extern char **environ;
 
 #ifndef DENEB_CLUSTER_UCI_CONFIG_DIR
 #define DENEB_CLUSTER_UCI_CONFIG_DIR "/etc/config"
@@ -21,6 +28,9 @@
 #ifndef DENEB_CLUSTER_UCI_OVERRIDE_DIR
 #define DENEB_CLUSTER_UCI_OVERRIDE_DIR "/var/run/uci"
 #endif
+
+/* ultimaker, system, one more, network */
+#define SAVED_PACKAGES 4
 
 typedef enum {
     UCI_READ_FOUND = 0,
@@ -183,6 +193,98 @@ void deneb_printer_identity_friendly_name(char *out, size_t out_sz)
         pclose(f);
     }
     deneb_printer_identity_copy_line_or_default(line, hostname, out, out_sz);
+}
+
+/* input, if it is not negative, becomes the standard input of uci. */
+static bool uci_run(const char *operation, const char *argument, int input)
+{
+    char *argv[] = {"uci", "-q", (char *)operation, (char *)argument, NULL};
+    posix_spawn_file_actions_t actions;
+    pid_t pid, done;
+    int status;
+
+    if (posix_spawn_file_actions_init(&actions) != 0)
+        return false;
+    bool started = (input < 0 || posix_spawn_file_actions_adddup2(
+                        &actions, input, STDIN_FILENO) == 0) &&
+                   posix_spawnp(&pid, argv[0], &actions, NULL, argv, environ) == 0;
+    posix_spawn_file_actions_destroy(&actions);
+    if (!started)
+        return false;
+    do {
+        done = waitpid(pid, &status, 0);
+    } while (done < 0 && errno == EINTR);
+    return done == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+static bool stage_name(const char *option, const char *name)
+{
+    char argument[128];
+    int n = snprintf(argument, sizeof(argument), "%s=%s", option, name);
+
+    return n > 0 && (size_t)n < sizeof(argument) && uci_run("set", argument, -1);
+}
+
+/* Save all packages or none, and leave nothing staged: uci get would return
+ * a staged setting as if it were saved. */
+static bool save_packages(const char *const packages[], size_t count, bool staged)
+{
+    int before[SAVED_PACKAGES];
+    char path[128];
+    size_t done = 0;
+    bool saved = staged;
+
+    /* uci replaces a file, so an open one still has the previous settings. */
+    for (size_t i = 0; i < count; i++) {
+        snprintf(path, sizeof(path), DENEB_CLUSTER_UCI_CONFIG_DIR "/%s", packages[i]);
+        before[i] = open(path, O_RDONLY | O_CLOEXEC);
+        saved = saved && before[i] >= 0;
+    }
+    /* One package at a time, so that the ones already saved can go back. */
+    while (saved && done < count) {
+        saved = uci_run("commit", packages[done], -1);
+        if (saved)
+            done++;
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (!saved) {
+            (void)uci_run("revert", packages[i], -1);
+            if (i < done)
+                (void)uci_run("import", packages[i], before[i]);
+        }
+        if (before[i] >= 0)
+            close(before[i]);
+    }
+    return saved;
+}
+
+int deneb_printer_identity_save(const char *name, const char *dhcp_option,
+                                const char *other_package)
+{
+    const char *packages[SAVED_PACKAGES];
+    char previous[65] = "";
+    size_t count = 0;
+    bool named = name[0] != '\0', renamed, staged;
+
+    if (named)
+        packages[count++] = "ultimaker";
+    packages[count++] = "system";
+    if (other_package)
+        packages[count++] = other_package;
+    packages[count++] = "network";
+
+    /* The running name first: if it cannot change, nothing is saved. */
+    renamed = named && gethostname(previous, sizeof(previous) - 1) == 0 &&
+              sethostname(name, strlen(name)) == 0;
+    staged = !named || (renamed &&
+                        stage_name("ultimaker.option.printer_name", name) &&
+                        stage_name("system.@system[0].hostname", name) &&
+                        stage_name(dhcp_option, name));
+    if (save_packages(packages, count, staged))
+        return 0;
+    if (renamed)
+        (void)sethostname(previous, strlen(previous));
+    return -1;
 }
 
 void deneb_printer_identity_normalize_guid(const char *value,

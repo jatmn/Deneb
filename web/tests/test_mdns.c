@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+#define _GNU_SOURCE /* memmem */
 #define main deneb_mdns_main
 #include "../src/mdns_advertiser.c"
 #undef main
@@ -17,7 +18,7 @@ static uint64_t now;
 static size_t query_index;
 static bool pending_query;
 static int route_reads, address_reads, builds, interface_sets, joins, drops;
-static int joined;
+static int joined, name_reads;
 static struct in_addr outgoing;
 static packet_t announced;
 
@@ -35,6 +36,7 @@ static const struct {
     {22000, "192.0.2.9", 5353},
     {22250, "192.0.2.9", 50321},
     {52000, "192.0.2.9", 5353},
+    {57000, "192.0.2.9", 5353}, /* Renamed at 53000. */
 };
 static size_t sent;
 
@@ -42,12 +44,13 @@ FILE *__wrap_popen(const char *command, const char *mode)
 {
     (void)command;
     (void)mode;
+    name_reads++;
     return NULL;
 }
 
 FILE *__wrap_fopen(const char *path, const char *mode)
 {
-    static char hostname[] = "Fixture\n";
+    static char hostname[] = "Fixture\n", renamed[] = "Renamed\n";
     static char mac[] = "00:11:22:33:44:55\n";
     static char eth_route[] = "Iface Destination Gateway Flags\neth0 00000000 00000000 0001\n";
     static char wifi_route[] = "Iface Destination Gateway Flags\nwlan0 00000000 00000000 0001\n";
@@ -60,6 +63,8 @@ FILE *__wrap_fopen(const char *path, const char *mode)
     if (strcmp(path, "/sys/class/net/eth0/address") == 0)
         return fmemopen(mac, sizeof(mac) - 1, mode);
     assert(strcmp(path, "/proc/sys/kernel/hostname") == 0);
+    if (now >= 53000)
+        return fmemopen(renamed, sizeof(renamed) - 1, mode);
     return fmemopen(hostname, sizeof(hostname) - 1, mode);
 }
 
@@ -172,7 +177,7 @@ int __wrap_select(int nfds, fd_set *readfds, fd_set *writefds,
         return 1;
     }
     now = deadline;
-    if (now >= 54000)
+    if (now >= 60000)
         on_signal(SIGTERM);
     return 0;
 }
@@ -215,6 +220,8 @@ ssize_t __wrap_sendto(int fd, const void *data, size_t size, int flags,
     const uint8_t *bytes = data;
     assert(bytes[2] == 0x84 && bytes[7] == 4);
     assert(memcmp(bytes + size - 4, &outgoing.s_addr, 4) == 0);
+    const char *name = now < 53000 ? "\x19name=Fixture (Deneb UM2C)" : "\x19name=Renamed (Deneb UM2C)";
+    assert(memmem(bytes, size, name, strlen(name)));
     if (now % 1000 == 0) {
         memcpy(announced.data, data, size);
         announced.len = size;
@@ -229,7 +236,9 @@ int main(void)
 {
     assert(deneb_mdns_main() == 0);
     assert(sent == sizeof(expected_sends) / sizeof(expected_sends[0]));
-    assert(route_reads == 13 && address_reads == route_reads);
-    assert(builds == 4 && interface_sets == builds && joins == 3 && drops == 2);
+    assert(route_reads == 14 && address_reads == route_reads);
+    assert(builds == 5 && interface_sets == builds && joins == 3 && drops == 2);
+    /* Polling for a new name starts no process. */
+    assert(name_reads == 2);
     return 0;
 }

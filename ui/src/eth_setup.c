@@ -9,6 +9,7 @@
 #include "eth_setup.h"
 #include "net_utils.h"
 #include "locale.h"
+#include "printer_identity.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -162,12 +163,6 @@ eth_result_t eth_setup_apply(const eth_config_t *cfg)
         stage_dhcp();
     }
 
-    /* Set hostname */
-    if (cfg->hostname[0] != '\0') {
-        net_uci_option("set", ETHERNET_SECTION ".hostname", cfg->hostname);
-        net_uci_option("set", "system.@system[0].hostname", cfg->hostname);
-    }
-
     /* Configure NTP server if specified */
     if (cfg->ntp_server[0] != '\0') {
         system("uci delete system.ntp.server 2>/dev/null");
@@ -181,9 +176,9 @@ eth_result_t eth_setup_apply(const eth_config_t *cfg)
         }
     }
 
-    /* Commit all changes */
-    rc = system("uci commit");
-    if (rc != 0)
+    /* Save the whole file or nothing of it. A new name is in use before the
+     * network restart sends it to DHCP. */
+    if (deneb_printer_identity_save(cfg->hostname, ETHERNET_SECTION ".hostname", NULL) != 0)
         return ETH_ERR_UCI_FAIL;
 
     /* Restart networking to apply */

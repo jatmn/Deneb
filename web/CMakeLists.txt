@@ -170,7 +170,11 @@ endif()
 # Host stub build (no ZMQ)
 option(BUILD_HOST_STUB "Build with stub ZMQ for host testing" OFF)
 
-add_executable(deneb-mdns src/mdns_advertiser.c)
+set(DENEB_MDNS_NAME_SOURCES ../common/print/printer_name_watch.c
+    ../common/print/printer_identity.c ../common/print/print_state_rules.c
+    ../common/print/print_string.c)
+add_executable(deneb-mdns src/mdns_advertiser.c ${DENEB_MDNS_NAME_SOURCES})
+target_include_directories(deneb-mdns PRIVATE ../common/print)
 target_compile_definitions(deneb-mdns PRIVATE DENEB_VERSION="${GIT_VERSION}")
 
 # ZMQ (static link for MIPS target)
@@ -312,7 +316,8 @@ target_link_options(deneb-touch-sound-settings-tests PRIVATE -Wl,--wrap=fsync
     -Wl,--wrap=deneb_background_action_exclusive)
 add_test(NAME deneb-touch-sound-settings-tests COMMAND deneb-touch-sound-settings-tests)
 set_tests_properties(deneb-touch-sound-settings-tests PROPERTIES TIMEOUT 5)
-add_executable(deneb-mdns-tests tests/test_mdns.c)
+add_executable(deneb-mdns-tests tests/test_mdns.c ${DENEB_MDNS_NAME_SOURCES})
+target_include_directories(deneb-mdns-tests PRIVATE ../common/print)
 target_compile_options(deneb-mdns-tests PRIVATE -UNDEBUG)
 foreach(function popen fopen getifaddrs freeifaddrs if_nametoindex inet_ntop
                  socket bind fcntl close setsockopt clock_gettime select recvfrom sendto)

@@ -3,13 +3,17 @@
 #include "../src/screens/screen_home.c"
 #include "drivers/fb_driver.h"
 #include "background_action.h"
+#include "printer_identity.h"
 #include "sd_card_prompt.h"
 #include "../src/screens/screen_image_reset.h"
 #include "../src/screens/screen_setup.h"
 #include <assert.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 const screen_ops_t screen_status, screen_print, screen_maintenance, screen_material;
@@ -104,7 +108,7 @@ int main(void)
     screen_mgr_pop();
     assert(!strcmp(lv_label_get_text(printer), hostname) && lookups == 2);
     friendly = "West studio";
-    int config = open(HOME_NAME_CONFIG, O_WRONLY | O_CREAT, 0600);
+    int config = open(DENEB_PRINTER_NAME_CONFIG, O_WRONLY | O_CREAT, 0600);
     assert(config >= 0 && !close(config));
     frame();
     assert(!strcmp(lv_label_get_text(printer), friendly) && lookups == 3);
@@ -129,7 +133,7 @@ int main(void)
     assert(!flock(report, LOCK_EX | LOCK_NB));
     expect_link(false);
     assert(!close(report) && !unlink(DF_STATUS_FILE));
-    assert(!symlink(HOME_NAME_CONFIG, DF_STATUS_FILE));
+    assert(!symlink(DENEB_PRINTER_NAME_CONFIG, DF_STATUS_FILE));
     expect_link(false);
     assert(!unlink(DF_STATUS_FILE));
     assert(!mkfifo(DF_STATUS_FILE, 0600));
@@ -137,7 +141,7 @@ int main(void)
     assert(!unlink(DF_STATUS_FILE) && lookups == 3);
 
     friendly = "A very long printer name that must not overlap Digital Factory";
-    assert(!unlink(HOME_NAME_CONFIG));
+    assert(!unlink(DENEB_PRINTER_NAME_CONFIG));
     frame();
     lv_area_t left, right;
     lv_obj_get_coords(printer, &left);

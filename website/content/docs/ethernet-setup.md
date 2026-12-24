@@ -88,6 +88,8 @@ Use `key=value`, one per line (keys are case-insensitive; `#` or `;` starts a co
 | `hostname` | Device network name (up to 63 chars: `A-Z`, `0-9`, `-`, `.`) | `hostname=MyPrinter` | (unchanged: `Deneb-2C-` and four digits after install) |
 | `ntp` | Space-separated NTP servers (shared with Wi-Fi; omitted keeps existing list) | `ntp=0.us.pool.ntp.org` | (unchanged) |
 
+A new `hostname` is used as soon as the import finishes. The touchscreen, the API and Cura show it without a restart. If Cura already found the printer, click **Refresh** in its **Connect via Network** window.
+
 If you see [Ethernet saved but time sync did not restart](/images/screens/ethernet-time-sync.png), your Ethernet settings are saved—restart when idle to retry time sync.
 
 ### Field name aliases

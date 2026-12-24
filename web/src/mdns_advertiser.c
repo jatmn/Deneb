@@ -7,6 +7,8 @@
  * Deneb's existing HTTP endpoint on port 80 and avoid a general mDNS daemon.
  */
 
+#include "printer_name_watch.h"
+
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -94,37 +96,17 @@ static int read_first_line(const char *path, char *buf, size_t size)
     return buf[0] ? 0 : -1;
 }
 
-static int read_command_line(const char *command, char *buf, size_t size)
+/* Update the advertised name. Returns true when it may have changed. */
+static bool refresh_printer_name(char *buf, size_t size)
 {
-    FILE *f = popen(command, "r");
-    if (!f)
-        return -1;
-    if (!fgets(buf, (int)size, f)) {
-        pclose(f);
-        return -1;
-    }
-    pclose(f);
-    buf[strcspn(buf, "\r\n")] = '\0';
-    return buf[0] ? 0 : -1;
-}
+    static deneb_printer_name_watch_t watch;
+    char name[96];
 
-static void get_printer_name(char *buf, size_t size)
-{
-    char name[96] = "";
-
-    if (read_command_line("uci -q get ultimaker.option.printer_name 2>/dev/null",
-                          name, sizeof(name)) < 0 &&
-        read_command_line("uci -q get system.@system[0].hostname 2>/dev/null",
-                          name, sizeof(name)) < 0 &&
-        read_first_line("/proc/sys/kernel/hostname", name, sizeof(name)) < 0 &&
-        read_first_line("/etc/hostname", name, sizeof(name)) < 0) {
-        snprintf(name, sizeof(name), "Deneb");
-    }
-
-    if (strstr(name, "Deneb UM2C"))
-        snprintf(buf, size, "%s", name);
-    else
-        snprintf(buf, size, "%s (Deneb UM2C)", name);
+    if (!deneb_printer_name_watch(&watch, name, sizeof(name)))
+        return false;
+    snprintf(buf, size, "%s%s", name,
+             strstr(name, "Deneb UM2C") ? "" : " (Deneb UM2C)");
+    return true;
 }
 
 static void get_instance_id(char *buf, size_t size)
@@ -442,7 +424,6 @@ int main(void)
 
     char printer_name[128];
     char instance_id[96];
-    get_printer_name(printer_name, sizeof(printer_name));
     get_instance_id(instance_id, sizeof(instance_id));
 
     const char *machine = env_or_default("DENEB_MDNS_MACHINE", DENEB_DEFAULT_CURA_MACHINE);
@@ -464,10 +445,11 @@ int main(void)
         uint64_t now = monotonic_ms();
         if (now >= next_recheck) {
             interface_t current;
+            bool renamed = refresh_printer_name(printer_name, sizeof(printer_name));
             if (get_primary_ipv4(&current) < 0) {
                 ready = false;
                 (void)set_multicast_membership(fd, &joined_ifindex, 0);
-            } else if (!ready || current.ifindex != active.ifindex ||
+            } else if (!ready || renamed || current.ifindex != active.ifindex ||
                        current.addr.s_addr != active.addr.s_addr) {
                 ready = build_response(&response, &current.addr, instance_id,
                                        printer_name, machine, firmware) == 0 &&

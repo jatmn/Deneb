@@ -12,13 +12,7 @@
 #include "lvgl.h"
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
 #define HOME_SHORTCUTS
-#include "printer_identity.h"
-#include <stdio.h>
-#include <string.h>
-#include <sys/stat.h>
-#ifndef HOME_NAME_CONFIG
-#define HOME_NAME_CONFIG "/etc/config/ultimaker"
-#endif
+#include "printer_name_watch.h"
 #endif
 
 extern const screen_ops_t screen_status;
@@ -42,8 +36,7 @@ static void btn_click_cb(lv_event_t *e)
 extern const screen_ops_t screen_network, screen_digital_factory;
 extern bool digital_factory_link_live(void);
 static lv_obj_t *printer, *cloud;
-static char previous_host[128];
-static struct timespec name_changed;
+static deneb_printer_name_watch_t shown_name;
 static int previous_link;
 
 static void show_link(int live)
@@ -57,20 +50,10 @@ static void show_link(int live)
 
 static void refresh_home(void)
 {
-    /* Check the committed name and kernel hostname without spawning uci
-     * on every tick. Digital Factory can rename the printer while visible. */
-    char host[128];
-    deneb_printer_identity_hostname(host, sizeof(host));
-    struct stat st;
-    struct timespec changed = stat(HOME_NAME_CONFIG, &st) ? (struct timespec){0} : st.st_ctim;
-    if (strcmp(previous_host, host) || changed.tv_sec != name_changed.tv_sec ||
-        changed.tv_nsec != name_changed.tv_nsec) {
-        char name[128];
-        deneb_printer_identity_friendly_name(name, sizeof(name));
+    /* Digital Factory can rename the printer while visible. */
+    char name[128];
+    if (deneb_printer_name_watch(&shown_name, name, sizeof(name)))
         lv_label_set_text(printer, name);
-        snprintf(previous_host, sizeof(previous_host), "%s", host);
-        name_changed = changed;
-    }
     show_link(digital_factory_link_live());
 }
 
@@ -117,7 +100,7 @@ static lv_obj_t *home_create(void)
     printer = shortcut(row, &screen_network);
     lv_obj_set_style_text_color(printer, lv_color_hex(UI_COLOR_CYAN), 0);
     cloud = shortcut(row, &screen_digital_factory);
-    previous_host[0] = '\0';
+    shown_name = (deneb_printer_name_watch_t){0};
     previous_link = -1;
 #endif
 
