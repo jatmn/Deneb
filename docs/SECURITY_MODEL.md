@@ -29,7 +29,8 @@ expose it to the internet. The image has no firewall.
   not change this. Cura uses plain HTTP on port 80.
 - **Reads are open.** Printer state, the current job, system information
   including the last 20 lines of the system log, materials and the Cura
-  job list need no sign-in, also when a Web password is set.
+  job list need no sign-in, also when a Web password is set. System
+  information includes the printer ID, which contains the Ethernet address.
 - **Before Web setup**, the REST API allows cancellation but refuses
   other printer controls and print uploads. Cura routes stay open.
 - **Open Access** lets anyone on the network heat, move, upload
@@ -114,13 +115,14 @@ The check below confirms it still reads that table.
 | Request | HTTP, port 80 | HTTPS, port 443 |
 | --- | --- | --- |
 | Pages and assets | GET and HEAD redirect to HTTPS. Other methods: refused | Served to anyone |
+| `/legal/`, the license notices in `/usr/share/doc/deneb/` | Same as pages | Served to anyone, read-only, while the Web pages are on |
 | `/api/` | Refused | Passed to the API |
 | `/cluster-api/v1/` | Passed to the API | Passed to the API |
 | Any request with an `Authorization` header | Refused | Allowed |
 | `/api/` writes without `X-Deneb-Request: 1`, or with `Origin: null` | Refused | Refused |
 | `/cluster-api/v1/` with a browser `Origin` or `Sec-Fetch-Site` header | Refused | Refused |
 | Cross-site browser requests and `OPTIONS` | Refused | Refused |
-| `.conf`, `.pem`, `.sh`, `.md`, `.txt` and `.init` files | Refused | Refused |
+| `.conf`, `.pem`, `.sh`, `.md`, `.init` and, outside `/legal/`, `.txt` files | Refused | Refused |
 
 The header and origin rules stop a web page in a LAN user's browser from
 driving the printer, Cura routes included. They do not stop a program on
@@ -261,7 +263,7 @@ administration. They also need HTTPS and a finished setup.
 <!-- check-security-model:admin-routes -->
 | Route | What it does |
 | --- | --- |
-| `GET /api/v1/deneb/admin` | SSH state, SD card layout, restart availability and touch sound |
+| `GET /api/v1/deneb/admin` | SSH state, SD card state and layout, restart availability and touch sound |
 | `PUT /api/v1/deneb/admin/touch-sound` | Save the touchscreen feedback preference on the visible installed Web UI. Never plays a tone |
 | `PUT /api/v1/deneb/admin/ssh` | Switch SSH on or off |
 | `PUT /api/v1/deneb/admin/password` | Change the SSH `root` password |
@@ -271,7 +273,7 @@ administration. They also need HTTPS and a finished setup.
 | `GET /api/v1/deneb/admin/diagnostics` | Redacted diagnostics summary |
 | `GET /api/v1/deneb/admin/profile` | Configured nozzle size and material labels, read on the settings worker |
 | `POST /api/v1/deneb/admin/upload` | Reserve an upload key |
-| `GET /api/v1/deneb/admin/storage` | Free print storage on the card |
+| `GET /api/v1/deneb/admin/storage` | Free print storage on the card, or why it cannot be used |
 | `POST /api/v1/deneb/admin/files` | List stored G-code uploads, eight at a time |
 | `PUT /api/v1/deneb/admin/files` | Delete a selected upload while idle |
 | `POST /api/v1/deneb/admin/files/inspect` | Read a selected upload's declared nozzle, material, print time and build volume status. Complete in-volume bounds include X, Y and Z spans in micrometres (`size_x_um`, `size_y_um`, `size_z_um`). |

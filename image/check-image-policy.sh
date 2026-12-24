@@ -27,6 +27,8 @@
 #     and the installed filesystem uses both.
 #   - No file in the image holds the touchscreen install executor, and no
 #     Deneb program calls sysupgrade: installation stays disabled.
+#   - The first-boot step that gives the printer its ID and name is the
+#     repository's file, unchanged, and no image ships with an ID.
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
@@ -121,6 +123,19 @@ for path in /etc/config/ /etc/dropbear/; do
     grep -Fxq "$path" "$keep/base-files" || fail "upgrade selection missing $path"
 done
 grep -Fxq /etc/shadow "$keep/base-files-essential" || fail "upgrade selection missing /etc/shadow"
+
+# Each printer makes its own ID and name on the first boot. Without this
+# file all printers share one of each, and so with an ID in the image.
+first_boot=/etc/uci-defaults/20-deneb-identity
+if [[ ! -f $rootfs$first_boot || -L $rootfs$first_boot ]] ||
+   ! cmp -s "$(dirname -- "$0")/files$first_boot" "$rootfs$first_boot"; then
+    fail "missing or changed first-boot printer ID and name"
+fi
+for config in deneb ultimaker; do
+    if grep -Eqs "^[[:space:]]*option[[:space:]]+['\"]?(host_)?guid['\"]?[[:space:]]" "$rootfs/etc/config/$config"; then
+        fail "printer ID in the image: /etc/config/$config"
+    fi
+done
 
 # 1. SSH server installed, disabled at boot, and non-empty root password.
 [ -x "$rootfs/usr/sbin/dropbear" ] || fail "dropbear binary missing at /usr/sbin/dropbear"
@@ -784,6 +799,14 @@ if (( notices_ok )); then
              sed 's/^ *//; s/ *$//' | grep -vx -e '-' -e '' | sort -u)
     grep -Fq '/usr/share/deneb/motion-controller/stock/README.md' "$doc/SOURCE-OFFER.txt" ||
         fail "source offer does not route the stock controller firmware to its notice"
+    # The Web pages serve this folder at /legal/. Its index links every other
+    # file once, and all of them are plain text files the server lets through.
+    [[ $(readlink "$rootfs/usr/share/deneb/www/legal") == ../../doc/deneb ]] ||
+        fail "the Web pages do not link the licence notices"
+    held=$(find "$doc" -mindepth 1 ! -type d ! -path "$doc/index.html" -printf '%P %y\n' | sort)
+    linked=$({ sed -n 's|^<li><a href="\([A-Za-z0-9._+~/-]*\.txt\)">\1</a>$|\1 f|p' "$doc/index.html" 2>/dev/null || true; } | sort)
+    [[ -n $linked && $linked == "$held" && ! -L $doc/index.html ]] ||
+        fail "the licence notices index does not link each file once"
 fi
 
 # 4. Installed package manifest checks.

@@ -179,6 +179,10 @@ touch changed
     for (const name of ['index.html', 'maintenance.html', 'assets'])
         fs.cpSync(path.join(staged, name), path.join(www, name), {recursive: true});
     fs.writeFileSync(path.join(www, 'test.conf'), 'private');
+    const notices = path.join(root, 'usr/share/doc/deneb');
+    fs.mkdirSync(notices, {recursive: true});
+    fs.writeFileSync(path.join(notices, 'README.txt'), 'notices');
+    fs.symlinkSync('../../doc/deneb', path.join(www, 'legal'));
     const installed = fs.readFileSync(path.join(files, 'lighttpd.conf'), 'utf8');
     const configure = (port, tlsPort) => installed
         .replace('server.port = 80', 'server.port = ' + port)
@@ -1042,9 +1046,41 @@ touch changed
     assert.equal(releaseReply.status, 200);
     assert.deepEqual(JSON.parse(releaseReply.data), { result: 'none', stable: '' });
     assert.equal(fs.readFileSync(path.join(root, 'release-count'), 'utf8'), '...');
+    // Settings names the card's state from the readings the touchscreen uses.
+    // Naming it never accepts a card, and maintenance is not cut short by
+    // advice to take the card out.
+    async function cardStates() {
+        const problem = async () => JSON.parse((await request(true, admin)).data).card_problem;
+        const card = path.join(root, 'sys/class/block/mmcblk0');
+        const receipt = path.join(root, 'etc/deneb/card.cid');
+        fs.chmodSync(path.dirname(receipt), 0o755); // As installed, whatever this host's umask.
+        const set = values => Object.entries(values).forEach(([name, value]) =>
+            fs.writeFileSync(path.join(card, name), value + '\n'));
+        assert.equal(await problem(), 'missing');
+        fs.mkdirSync(path.join(card, 'device'), {recursive: true});
+        set({'device/type': 'SD', 'device/cid': 'a'.repeat(32), dev: '179:0', size: 7812499, ro: 0});
+        assert.equal(await problem(), 'too_small');
+        set({size: 7812500});
+        assert.equal(await problem(), 'no_volume');
+        set({ro: 1});
+        assert.equal(await problem(), 'read_only');
+        // An exclusive create fails if one of these readings had accepted the card.
+        fs.writeFileSync(receipt, 'b'.repeat(32), {mode: 0o600, flag: 'wx'});
+        assert.equal(await problem(), 'changed');
+        const maintenance = fs.openSync(path.join(root, 'tmp/deneb-maintenance.lock'), 'a', 0o600);
+        assert.equal(spawnSync('flock', ['-xn', '3'],
+            {stdio: ['ignore', 'ignore', 'ignore', maintenance]}).status, 0);
+        assert.equal(await problem(), 'unavailable');
+        fs.closeSync(maintenance);
+        assert.equal(await problem(), 'changed');
+        assert.equal(fs.readFileSync(receipt, 'utf8'), 'b'.repeat(32));
+        fs.unlinkSync(receipt);
+        fs.rmSync(path.join(root, 'sys'), {recursive: true});
+    }
     // Reformat: HTTPS only, an explicit prepare step, and a confirmation.
     // This fixture, like every image build, has no block-device backend.
     assert.equal(JSON.parse((await request(true, admin)).data).format, false);
+    await cardStates();
     assert.equal(await readPolicy(), false);
     for (const tls of [false, null]) assert.equal((await setPolicy('on', {}, tls)).status, 403);
     for (const invalid of ['', 'ON', '1', 'on\n', 'off\0on'])
@@ -1164,7 +1200,8 @@ touch changed
         assert.equal(await usbVersions(), visible ? true : undefined);
         if (!visible) assert.equal((await compareVersions()).status, 403);
         assert.equal((await usbRoot()).status, visible ? 409 : 403);
-        assert.equal((await request(true, '/index.html')).status, visible ? 200 : 404);
+        for (const page of ['/index.html', '/legal/README.txt'])
+            assert.equal((await request(true, page)).status, visible ? 200 : 404, page);
         assert.equal(await readSound(), visible ? true : undefined);
         if (!visible) assert.equal((await setSound('off')).status, 403);
         assert.equal((await request(true, admin)).status, 200);

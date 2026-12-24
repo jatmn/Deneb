@@ -14,11 +14,13 @@
 #include "print_controls.h"
 #include "print_job_file.h"
 #include "print_state_rules.h"
+#include "screen_notice.h"
 #ifdef DENEB_IMAGE_ADMIN
 #include "remote_activity.h"
 static lv_obj_t *remote_badge;
 #ifndef DENEB_STATUS_ONLY
 extern void open_lan_history(lv_event_t *e);
+extern bool network_editor_open(void);
 #ifdef BACKEND_COMM_STUB
 void status_show_lan_badge_example(void)
 {
@@ -218,6 +220,15 @@ static struct {
     int result;
 } ack_request;
 
+/* The fault or refusal that has had its page. Each refusal has its own ID.
+ * A fault only has its text, and ends with a report that has no fault. */
+static struct {
+    bool fault;
+    uint64_t refusal;
+    char key[sizeof(((printer_state_t *)0)->error_key)];
+    char detail[sizeof(((printer_state_t *)0)->error_detail)];
+} announced;
+
 static bool has_refusal(const printer_state_t *s)
 {
     return s->connected && s->has_error && s->file_refusal_id &&
@@ -231,6 +242,25 @@ static bool same_refusal(void)
            !strcmp(s->error_detail, lv_label_get_text(refusal_detail));
 }
 
+/* The operator has seen this report, whatever opened its page. */
+static bool report_seen(const printer_state_t *s, uint64_t refusal)
+{
+    /* The service withholds the ID of a refusal while a heater is on. */
+    return announced.fault && (!refusal || refusal == announced.refusal) &&
+           !strcmp(announced.key, s->error_key) && !strcmp(announced.detail, s->error_detail);
+}
+
+void fault_report_shown(uint64_t refusal)
+{
+    const printer_state_t *s = backend_get_state();
+    if (report_seen(s, refusal))
+        return;
+    announced.fault = true;
+    announced.refusal = refusal;
+    snprintf(announced.key, sizeof(announced.key), "%s", s->error_key);
+    snprintf(announced.detail, sizeof(announced.detail), "%s", s->error_detail);
+}
+
 static void show_ack_result(int result)
 {
     const char *message = result == 0 ? "refusal.wait" :
@@ -242,9 +272,13 @@ static void show_ack_result(int result)
 static void refresh_refusal(void)
 {
     if (!same_refusal()) {
+        /* A lost link closed the page, not the operator. */
+        if (!backend_get_state()->connected)
+            announced.fault = false;
         screen_mgr_pop();
         return;
     }
+    fault_report_shown(shown_refusal);
     if (ack_request.id == shown_refusal)
         show_ack_result(ack_request.result);
 }
@@ -339,6 +373,47 @@ static void warning_cb(lv_event_t *e)
     (void)e;
     if (has_job_warning(backend_get_state()))
         screen_mgr_push(&screen_job_warning);
+}
+
+/* The page below keeps its own work, but a finger on one of its buttons
+ * would act on the page that opens, and typed text would be lost. */
+static bool page_in_use(void)
+{
+#ifdef DENEB_IMAGE_ADMIN
+    if (network_editor_open())
+        return true;
+#endif
+    const lv_indev_t *touch = lv_indev_get_next(NULL);
+    return touch && lv_indev_get_state(touch) == LV_INDEV_STATE_PRESSED;
+}
+
+/* Display only. Nothing here clears a fault, moves or heats. */
+bool fault_screen_poll(const char *current)
+{
+    const printer_state_t *s = backend_get_state();
+    bool fault_open = !strcmp(current, screen_error.name);
+    bool refusal_open = !strcmp(current, screen_file_refusal.name);
+    bool open = fault_open || refusal_open;
+    /* A lost link does not end a fault. */
+    if (!s->connected)
+        return open;
+    if (!s->has_error) {
+        announced.fault = false;
+        return open;
+    }
+    uint64_t refusal = has_refusal(s) ? s->file_refusal_id : 0;
+    if (report_seen(s, refusal))
+        return open;
+    if (open) {
+        /* Either page follows its report. Only the refusal page acknowledges. */
+        if (fault_open && refusal)
+            screen_mgr_replace(&screen_file_refusal);
+        return true;
+    }
+    if (page_in_use() || screen_mgr_depth() >= SCREEN_STACK_MAX)
+        return false;
+    screen_mgr_push(refusal ? &screen_file_refusal : &screen_error);
+    return true;
 }
 
 static void fault_details_cb(lv_event_t *e)

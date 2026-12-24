@@ -388,6 +388,8 @@ seed_clean() {
     mkdir -p "$dir/lib/upgrade/keep.d"
     cp "$script_dir/files/lib/upgrade/keep.d/deneb" "$dir/lib/upgrade/keep.d/"
     printf '%s\n' /etc/config/ /etc/dropbear/ > "$dir/lib/upgrade/keep.d/base-files"
+    mkdir -p "$dir/etc/uci-defaults"
+    cp "$script_dir/files/etc/uci-defaults/20-deneb-identity" "$dir/etc/uci-defaults/"
     echo /etc/shadow > "$dir/lib/upgrade/keep.d/base-files-essential"
     cp "$tmp/wpa_clean" "$dir/usr/sbin/wpa_supplicant"
     cp "$tmp/wpa_clean" "$dir/usr/sbin/dropbear"
@@ -417,6 +419,8 @@ seed_clean() {
     for data in etc/deneb/locales/en.json www/deneb/index.html usr/lib/lighttpd/mod_{proxy,mbedtls}.so; do
         echo test > "$dir/$data"
     done
+    mkdir -p "$dir/usr/share/deneb/www"
+    ln -s ../../doc/deneb "$dir/usr/share/deneb/www/legal"
     local web="$script_dir/packages/deneb-web/files"
     mkdir -p "$dir/usr/libexec"
     cp "$tmp/wpa_clean" "$dir/usr/sbin/px5g"
@@ -444,6 +448,7 @@ write_notices() {
         printf 'Deneb image: licences and notices\n\n# PACKAGE VERSION | LICENCE | TEXTS | NOTICES\n'
         awk '{print $1 " " $3 " | GPL-2.0 | licenses/GPL-2.0.txt | " (NR == 1 ? "notices/example-1.0.txt" : "-")}' "$mf"
     } > "$dir/README.txt"
+    printf '<li><a href="%s">%s</a>\n' {README,SOURCE-OFFER,licenses/GPL-2.0,notices/example-1.0}.txt{,} | sort > "$dir/index.html"
 }
 
 expect_pass() {
@@ -964,6 +969,21 @@ keep_notices=1
 echo 'No exception.' > "$notices/SOURCE-OFFER.txt"
 expect_fail "offer without the controller exception" "does not route the stock controller" "$root" "$manifest"
 keep_notices=0
+write_notices "$root" "$manifest"
+keep_notices=1
+index="the licence notices index does not link each file once"
+echo 'Copyright 2026 Unlisted' > "$notices/notices/unlisted-1.0.txt"
+expect_fail "notice file without a link" "$index" "$root" "$manifest"
+echo '<li><a href="notices/unlisted-1.0.txt">notices/unlisted-1.0.txt</a>' >> "$notices/index.html"
+expect_pass "every notice file linked" "$root" "$manifest"
+ln -sf /etc/shadow "$notices/notices/unlisted-1.0.txt"
+expect_fail "notice file that links outside the folder" "$index" "$root" "$manifest"
+rm "$notices/notices/unlisted-1.0.txt" "$notices/index.html"
+expect_fail "missing notices index" "$index" "$root" "$manifest"
+keep_notices=0
+ln -sfn ../../doc "$root/usr/share/deneb/www/legal"
+expect_fail "Web link to more than the notices" "the Web pages do not link the licence notices" "$root" "$manifest"
+ln -sfn ../../doc/deneb "$root/usr/share/deneb/www/legal"
 echo /home/3D/ >> "$root/lib/upgrade/keep.d/deneb"
 expect_fail "changed backup paths" "changed Deneb upgrade settings list" "$root" "$manifest"
 seed_clean "$root"
@@ -1195,5 +1215,23 @@ expect_fail "dropbear boot symlink under another name" "startup entry does not c
 seed_clean "$root"
 sed -i 's/^root:[^:]*:/root::/' "$root/etc/shadow"
 expect_fail "empty root password" "does not have a valid non-empty crypt password hash" "$root" "$manifest"
+
+# Every image must carry the first-boot step for the printer's ID and
+# name as it is in the repository, and no ID of its own.
+seed_clean "$root"
+first_boot="$root/etc/uci-defaults/20-deneb-identity"
+echo '# changed' >> "$first_boot"
+expect_fail "changed first-boot ID and name" "missing or changed first-boot printer ID and name" "$root" "$manifest"
+rm "$first_boot"
+expect_fail "no first-boot ID and name" "missing or changed first-boot printer ID and name" "$root" "$manifest"
+ln -s "$script_dir/files/etc/uci-defaults/20-deneb-identity" "$first_boot"
+expect_fail "linked first-boot ID and name" "missing or changed first-boot printer ID and name" "$root" "$manifest"
+seed_clean "$root"
+for option in 'ultimaker host_guid' 'deneb guid'; do
+    config="$root/etc/config/${option% *}"
+    printf "config test\n\toption %s '00000000-0000-0000-0000-021122334455'\n" "${option#* }" > "$config"
+    expect_fail "ID in ${option% *} settings" "printer ID in the image: /etc/config/${option% *}" "$root" "$manifest"
+    rm "$config"
+done
 
 printf 'PASS: check-image-policy self-test passed\n'

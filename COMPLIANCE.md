@@ -84,6 +84,11 @@ copyright notice in the package's sources.
   each package under BSD, ISC, MIT, X11 or Apache-2.0 terms.
 - `SOURCE-OFFER.txt` names the revisions and every upstream archive with its
   SHA-256, and states where the corresponding source is.
+- `index.html` links each of these files.
+
+While the Web pages are on, the printer serves this folder read-only at
+`/legal/`, without a sign-in. The Web About page links it, and the
+touchscreen About page points there.
 
 [image/licenses.map](image/licenses.map) maps each label word to a text and
 says whether it requires notices. The `deneb-corresponding-source` artifact

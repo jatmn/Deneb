@@ -85,7 +85,7 @@ Use `key=value`, one per line (keys are case-insensitive; `#` or `;` starts a co
 | `netmask` | Subnet mask (static IP only) | `netmask=255.255.255.0` | `255.255.255.0` |
 | `gateway` | Default gateway (static IP only) | `gateway=192.168.1.1` | (empty) |
 | `dns` | Space-separated DNS IPv4 addresses (static IP only) | `dns=8.8.8.8 8.8.4.4` | (from DHCP) |
-| `hostname` | Device network name (up to 63 chars: `A-Z`, `0-9`, `-`, `.`) | `hostname=MyPrinter` | (unchanged) |
+| `hostname` | Device network name (up to 63 chars: `A-Z`, `0-9`, `-`, `.`) | `hostname=MyPrinter` | (unchanged: `Deneb-2C-` and four digits after install) |
 | `ntp` | Space-separated NTP servers (shared with Wi-Fi; omitted keeps existing list) | `ntp=0.us.pool.ntp.org` | (unchanged) |
 
 If you see [Ethernet saved but time sync did not restart](/images/screens/ethernet-time-sync.png), your Ethernet settings are saved—restart when idle to retry time sync.

@@ -27,7 +27,7 @@ below the table describes earlier packages.
 | Owner function | Development state | What remains |
 | --- | --- | --- |
 | Welcome and first setup | Replaced by the setup wizard | Real first start and persistence |
-| Status and fault pages | Missing temperatures show dashes. Real zero readings remain visible | Check startup, faults and recovery on the installed panel |
+| Status and fault pages | Missing temperatures show dashes. Real zero readings remain visible. A new fault or file refusal opens its page once from any page, except during setup, factory reset, a running installation or Wi-Fi entry | Check startup, faults and recovery on the installed panel |
 | Recovered print and update success | Replaced by an informational [interrupted-print notice and a one-time update notice](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md) with durable records and host tests. No resume, motion or heating | Power loss and an in-place update on the installed printer. Resume after power loss is an open owner decision |
 | USB job choice and preparation | Paged listing and material and nozzle review. [Job admission](evidence/JOB_ADMISSION_2026-12-14.md) has host tests | Installed USB handling, media changes and actual printing |
 | Brand, type and color | Present for built-ins and imported profiles with all three names, in alphabetical order. [Grouping, order, paging and saving](evidence/MATERIAL_BROWSER_2026-12-14.md) have host tests | Validate on the actual card and screen |
@@ -112,7 +112,8 @@ as a safety or release blocker does.
    ([evidence](evidence/PRINT_PREPARATION_2026-12-14.md)). On the installed
    build, Save G-code copies a USB G-code file or extracts a UFP model
    to the approved card and opens the saved job for review. Starting
-   remains a separate action. RAM provides a read-only preview for both
+   remains a separate action. The review of a saved job can also delete it.
+   RAM provides a read-only preview for both
    formats. This is **SOURCE + HOST** evidence. The
    comparison still needs repetition on the image with real slicer files.
 

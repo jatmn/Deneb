@@ -27,6 +27,10 @@ typedef struct {
 /* No mount, format or settings writes. Only an explicit offline inspection
  * may set check_empty. No card identifier leaves this interface. */
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty);
+/* The state to name to a user, from the same readings. UNKNOWN while
+ * maintenance holds the card: one that is being prepared or reformatted can
+ * look changed or blank, and nobody may be advised to switch off then. */
+deneb_sd_state_t deneb_sd_report(void);
 
 /* Read-only preview in 512-byte sectors. No partition or mount operations. */
 typedef struct {

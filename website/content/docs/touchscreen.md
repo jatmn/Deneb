@@ -42,13 +42,13 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (59)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (13)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (61)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (15)</button>
     <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (15)</button>
     <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (31)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 59 of 59</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 61 of 61</span>
 </div>
 
 <div class="deneb-catalog">
@@ -148,6 +148,34 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Saved jobs</h3>
     <p>Reprint G-code saved on the microSD card without a USB drive. Tap Print from USB to switch back.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/saved-job-review.png" data-title="Review a saved job" data-caption="Start a job from the microSD card again, or tap Delete to remove it.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/saved-job-review.png" width="320" height="240" alt="Bracket.gcode from the microSD card with Start Print on the left and Delete on the right" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
+    <h3>Review a saved job</h3>
+    <p>Start a job from the microSD card again, or tap Delete to remove it.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/saved-job-delete.png" data-title="Delete a saved job" data-caption="Check the name, then tap Delete to remove the job from the microSD card for good. Cancel keeps it.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/saved-job-delete.png" width="320" height="240" alt="Question whether to permanently delete Bracket.gcode from the microSD card, with Cancel and Delete buttons" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
+    <h3>Delete a saved job</h3>
+    <p>Check the name, then tap Delete to remove the job from the microSD card for good. Cancel keeps it.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
@@ -823,7 +851,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/about.png" data-title="About Deneb" data-caption="Shows the Deneb build version, OpenWrt release, and Linux kernel version. Test builds start with 0.0.0-test+.">
+  <a class="deneb-zoom" href="/images/screens/about.png" data-title="About Deneb" data-caption="Shows the Deneb build version, OpenWrt release, and Linux kernel version. Test builds start with 0.0.0-test+. The license files are on the About page of the Web UI.">
     <div class="deneb-bezel">
       <img src="/images/screens/about.png" width="320" height="240" alt="About Deneb screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -833,7 +861,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>About Deneb</h3>
-    <p>Shows the Deneb build version, OpenWrt release, and Linux kernel version. Test builds start with <code>0.0.0-test+</code>.</p>
+    <p>Shows the Deneb build version, OpenWrt release, and Linux kernel version. Test builds start with <code>0.0.0-test+</code>. The license files are on the <a href="/docs/web-ui/#about">About page of the Web UI</a>.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -847,11 +875,11 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Printer ID</h3>
-    <p>Swipe up in About Deneb to view the printer UUID and matching QR code.</p>
+    <p>Swipe up in About Deneb to view the printer UUID and matching QR code. It is the same ID the printer has with UltiMaker firmware.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/error.png" data-title="Error" data-caption="Tap a fault on Status for a suggested check and the controller report (including UltiMaker ER codes). OK closes the screen without clearing the fault.">
+  <a class="deneb-zoom" href="/images/screens/error.png" data-title="Error" data-caption="A new fault opens this screen once, with a suggested check and the controller report (including UltiMaker ER codes). OK closes the screen without clearing the fault. Tap the fault on Status to open it again.">
     <div class="deneb-bezel">
       <img src="/images/screens/error.png" width="320" height="240" alt="Error screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -861,7 +889,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Error</h3>
-    <p>Tap a fault on Status for a suggested check and controller report (including ER codes). OK closes the screen without clearing the fault.</p>
+    <p>A new fault opens this screen once, with a suggested check and controller report (including ER codes). OK closes the screen without clearing the fault. Tap the fault on Status to open it again.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -889,8 +917,10 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 - **Browse USB folders:** insert a FAT32 drive and open **Print from USB**. Deneb mounts the first partition read-only and shows 32 entries per page; tap the up-arrow row to go up one folder. Files and folders that the drive marks hidden, such as the `System Volume Information` folder from Windows, are not listed. If a scan times out or shows **USB scan incomplete**, tap Refresh or replug the drive.
 - **Review before starting:** tap **Review print** to check the embedded PNG thumbnail (if present), estimated duration, and required material and nozzle (`?` means the file omitted that field). If material or nozzle differs from what is configured, **Start Print** opens **Print conflict** so you can confirm or cancel.
 - **Save to microSD (or extract UFP):** plain G-code can print directly from USB (leave the stick plugged in). Tap **Save G-code** to copy G-code or extract a `.ufp` archive into **Saved jobs** on the microSD card without overwriting existing files—once the review shows `deneb-uploads/`, you can remove the USB drive.
+- **Delete a saved job:** in **Saved jobs**, select the job and tap **Review print**, then [Delete](/images/screens/saved-job-review.png). [The next page names the job](/images/screens/saved-job-delete.png); tap **Delete** there to remove it from the microSD card for good. Deneb keeps the job and says why if the printer is busy, a file is being uploaded, or the file or card changed after the list was loaded. If the result is [unconfirmed](/images/screens/saved-job-unconfirmed.png), the job may be back after a restart, so check **Saved jobs** again. Files on a USB drive are never deleted.
 - **Pause, Resume, and Stop:** **Status** and **Print from USB** show whether each command was accepted, **Failed**, or **Unconfirmed** (check the printer before retrying; Deneb never retries automatically). Remaining time stays visible even [while paused](/images/screens/print-usb-paused.png). If the nozzle target was off when paused, **Resume** stays disabled—use **Stop**.
-- **File refusals and G-code warnings:** if a job is refused, tap **Error - tap for details** ([File refused](/images/screens/file-refused.png)), note the reason/line, and tap **Acknowledge** ([waiting](/images/screens/file-refused-waiting.png), [failed](/images/screens/file-refused-failed.png), [unconfirmed](/images/screens/file-refused-unconfirmed.png)). During a print, an amber **G-code** button opens [unreviewed-command warnings](/images/screens/job-warning.png) without pausing.
+- **Faults:** a new controller fault opens the [Error](/images/screens/error.png) screen whatever page is open. It waits while setup, factory reset, or a firmware installation is on the screen, or while you type Wi-Fi details. After **OK** it stays closed until the fault clears or a different one is reported. Tap **Error - tap for details** on **Status** to read it again.
+- **File refusals and G-code warnings:** a refused job opens [File refused](/images/screens/file-refused.png) in the same way. Note the reason/line, and tap **Acknowledge** ([waiting](/images/screens/file-refused-waiting.png), [failed](/images/screens/file-refused-failed.png), [unconfirmed](/images/screens/file-refused-unconfirmed.png)). During a print, an amber **G-code** button opens [unreviewed-command warnings](/images/screens/job-warning.png) without pausing.
 - **Cloud transfers:** while idle, the title bar on Home, Status, and Digital Factory can briefly show [Receiving print](/images/screens/cloud-receiving-status.png), [Transfer failed](/images/screens/cloud-transfer-failed.png), or [Unconfirmed. Check Jobs](/images/screens/cloud-transfer-unconfirmed.png) (check the printer and [Web UI Jobs](/docs/web-ui/) before resending).
 
 ### Materials and temperatures

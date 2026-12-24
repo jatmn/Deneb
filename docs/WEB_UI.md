@@ -93,9 +93,13 @@ pending, wait for the queue to clear before submitting the same file again.
 If the result is uncertain, check Jobs and the printer before retrying.
 Stopping a transfer does not stop a print.
 The card shows the free print storage on the microSD card and reads it again
-before asking. It refuses a G-code file larger than that before sending
-anything. A UFP file unpacks on the printer, so the card only warns when the
-archive alone is larger. The printer checks again when it stages the file
+before asking. If the printer cannot use the card, that line says what is
+wrong and what to do instead, and nothing is asked or sent. The browser
+cannot approve or prepare a card, so the text sends the user to the
+touchscreen for that. It refuses a G-code file larger than the free
+storage before sending anything. A UFP file unpacks on the printer, so the
+card only warns when the archive alone is larger. The printer checks again
+when it stages the file
 ([free-space record](evidence/WEB_UPLOAD_SPACE_2026-12-14.md)).
 See the [host evidence and remaining target checks](evidence/WEB_WIFI_2026-12-12.md).
 
@@ -164,7 +168,14 @@ maintenance until a new boot before it requests a restart. An `accepted`
 reply means the request reached the system helper. If the reply is lost
 or `unknown`, check the printer in person and do not retry.
 
-**Settings → microSD** can reformat the card. Its red warning says the
+**Settings → microSD** says what is wrong with the card when the printer
+cannot use it. `GET /api/v1/deneb/admin` reports it as `card_problem`:
+`missing`, `too_small`, `changed`, `read_only`, `no_volume` (blank, full,
+or not set up) or `unavailable` (maintenance holds the card, or its state
+cannot be read). It is `null` when nothing is known to be wrong. Reading
+it never accepts, mounts or writes to a card.
+
+**Settings → microSD** can also reformat the card. Its red warning says the
 whole card is erased: print files, print history, the material catalog,
 logs and every other file on it. POST `prepare` as plain text to
 `/api/v1/deneb/admin/format`. The reply holds a random 32-character
@@ -256,6 +267,10 @@ main status and job routes.
   fields are empty, never invented. An optional `job_warning` string reports
   the first command flagged by the [slicer check](SLICER_COMPATIBILITY.md)
   for an active job. It can be absent when the status frame is full.
+  While `has_error` is true, `diagnostics` also names the touchscreen's
+  advice for the fault in `error_advice` and, if the fault has one, its
+  UltiMaker ER code in `error_code`. The browser has its own text for each
+  advice and shows general advice for a name it does not know.
   The SSE stream carries the same fields
 - `GET /api/v1/print_job` — current print job
 - `GET /api/v1/system` — system information
@@ -271,7 +286,9 @@ main status and job routes.
   gives no result or client identity. Reading the record adds no entry.
 - `GET /api/v1/deneb/admin/storage` — `{"free_bytes":N}`, the bytes a
   staged print file may use now: available space less 1 MiB, by the
-  stager's own rule. HTTPS only, after setup; 503 if the card cannot be read.
+  stager's own rule. HTTPS only, after setup; 503 if the card cannot be read,
+  with the `card_problem` value of `GET /api/v1/deneb/admin` as `reason` when
+  the printer knows it.
 - `POST` and `PUT /api/v1/deneb/admin/format` — HTTPS-only two-step
   microSD reformat (see [installed-image controls](#installed-image-controls)).
 - `POST /api/v1/print_job` — multipart upload and start handler. The

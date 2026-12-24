@@ -73,7 +73,7 @@ Generate a clean UTF-8 (no BOM) `wifi.txt` locally in your browser—nothing lea
       </div>
       <div class="deneb-field">
         <label for="wifi-host">Hostname (optional)</label>
-        <input id="wifi-host" type="text" data-field="hostname" placeholder="Ultimaker-2C" maxlength="63" autocomplete="off">
+        <input id="wifi-host" type="text" data-field="hostname" placeholder="Printer-3D-01" maxlength="63" autocomplete="off">
       </div>
       <div class="deneb-field">
         <label for="wifi-ip">Static IP (optional)</label>
@@ -124,7 +124,7 @@ Use `key=value`, one per line (keys are case-insensitive; `#` or `;` starts a co
 | `password` | If encrypted | See [Password rules](#password-rules) | (empty) |
 | `encryption` | No | See [Encryption types](#encryption-types) | `psk2` with password, else `none` |
 | `country` | No | 2-letter regulatory code (e.g. `US`) | `US` |
-| `hostname` | No | Up to 63 chars (`A-Z`, `0-9`, `-`, `.`) | `Ultimaker-2C` |
+| `hostname` | No | Up to 63 chars (`A-Z`, `0-9`, `-`, `.`) | (unchanged: `Deneb-2C-` and four digits after install) |
 | `ip` | No | Static IPv4 address | (DHCP) |
 | `netmask` | No | Subnet mask (static IP only) | `255.255.255.0` |
 | `gateway` | No | Default gateway (static IP only) | (empty) |
@@ -132,6 +132,8 @@ Use `key=value`, one per line (keys are case-insensitive; `#` or `;` starts a co
 | `ntp` | No | Space-separated NTP servers (shared with Ethernet; omitted keeps existing list) | (unchanged) |
 
 If you see [WiFi saved but time sync did not restart](/images/screens/wifi-time-sync.png), your Wi-Fi settings are saved—restart when idle to retry time sync.
+
+Older Deneb images used `Ultimaker-2C` as the Wi-Fi name when `wifi.txt` had no `hostname`. An update removes that name unless it is the printer's hostname too. If you chose it yourself and later gave the printer another name with `eth.txt`, import `wifi.txt` with `hostname=Ultimaker-2C` again, then `eth.txt`.
 
 ### Encryption types
 

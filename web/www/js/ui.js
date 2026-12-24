@@ -214,6 +214,14 @@ Deneb.ui = {
         if (card.hidden !== !visible) card.hidden = !visible;
     },
 
+    /* The text for what is wrong with the card and what to do. A newer printer
+     * may name a state this page has no text for. */
+    cardAdviceKey: function(problem) {
+        var texts = Deneb.i18n.strings;
+        var key = 'web.card.' + problem;
+        return texts['web.card.unavailable'] && !texts[key] ? 'web.card.unavailable' : key;
+    },
+
     /* Avoid replacing unchanged text nodes on each live event. */
     readout: function(id, value) {
         var el = document.getElementById(id);
@@ -524,6 +532,7 @@ Deneb.ui = {
         }
     },
 
+    /* Precautions by kind of fault while no catalog is loaded. */
     faultGuidance: {
         thermal: 'Temperature fault. Keep clear of hot parts. Have the heater and sensor checked before use.',
         motion: 'Position may be unknown. Keep clear of the axes and check the motion system before use.',
@@ -540,11 +549,14 @@ Deneb.ui = {
         var category = fault.error_category;
         if (typeof category !== 'string' || !Object.prototype.hasOwnProperty.call(this.faultGuidance, category))
             category = 'other';
+        var key = typeof fault.error_key === 'string' && fault.error_key !== 'none' ? fault.error_key : '';
         panel.hidden = !active;
-        this.readout('fault-key', typeof fault.error_key === 'string' && fault.error_key !== 'none'
-            ? fault.error_key : '');
+        this.readout('fault-key', key && typeof fault.error_code === 'string' ? fault.error_code + ' · ' + key : key);
         this.readout('fault-detail', typeof fault.error_detail === 'string' ? fault.error_detail : '');
-        this.readout('fault-help', active ? Deneb.i18n.t('web.fault.' + category, this.faultGuidance[category]) : '');
+        /* The printer picks the advice, as for its touchscreen. A newer one
+         * may name advice this page has no text for. */
+        this.readout('fault-help', active ? Deneb.i18n.t('web.fault.' + fault.error_advice,
+            Deneb.i18n.t('web.fault.other', this.faultGuidance[category])) : '');
     },
 
     // Settled Pause, Resume or accepted Cancel feedback belongs to the print
@@ -1002,6 +1014,7 @@ Deneb.ui = {
                 '<button id="ssh-save" class="btn-primary btn-block" disabled onclick="Deneb.saveSSH(true)" data-i18n="web.ssh.change">Change root password</button>' +
                 '<p id="ssh-result" role="status"></p></section>' +
                 '<section class="card" id="sd-card" hidden><h2 class="card-title">microSD</h2>' +
+                '<p id="sd-problem" hidden></p>' +
                 '<p class="error" data-i18n="web.sd.warning">Reformatting erases the whole card: print files, print history, material catalog, logs and all your other files on it.</p>' +
                 '<p data-i18n="web.sd.preview">Preview only (data / logs)</p>' +
                 '<output id="sd-preview"></output>' +
@@ -1039,7 +1052,8 @@ Deneb.ui = {
                 '<dt data-i18n="web.about.version">Version</dt><dd><span id="about-version">--</span><div id="about-platform"></div></dd>' +
                 '<dt data-i18n="web.about.printer">Target printer</dt><dd>Ultimaker 2+ Connect</dd>' +
                 '<dt data-i18n="web.about.api">API</dt><dd>UltiMaker REST API v1</dd>' +
-                '<dt data-i18n="web.about.license">License</dt><dd>MPL-2.0</dd>' +
+                '<dt data-i18n="web.about.license">License</dt><dd>MPL-2.0' +
+                '<div><a id="about-legal" href="legal/" data-i18n="web.about.notices" hidden>License files and source offer</a></div></dd>' +
                 '</dl></div>' +
                 '<section class="card">' +
                 '<h2 class="card-title" data-i18n="web.about.controller">Motion controller</h2>' +

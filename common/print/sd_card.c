@@ -605,6 +605,16 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty)
     return inspect(out, check_empty, cid, NULL);
 }
 
+deneb_sd_state_t deneb_sd_report(void)
+{
+    int lock = deneb_background_action_share(SD_LOCK);
+    if (lock < 0)
+        return DENEB_SD_UNKNOWN;
+    deneb_sd_state_t state = deneb_sd_inspect(NULL, false);
+    close(lock);
+    return state;
+}
+
 static bool plan_layout(const deneb_sd_info_t *info, deneb_sd_layout_t *layout)
 {
     if (info->sectors < SD_MIN_SECTORS || info->sectors > UINT32_MAX)

@@ -7,6 +7,8 @@
 #include <sys/statvfs.h>
 
 static int lease_result, acquisitions, readings;
+static deneb_sd_state_t card = DENEB_SD_READY;
+static const char *reason;
 static int volume = -1;
 static unsigned free_blocks;
 static bool stat_error;
@@ -24,6 +26,13 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     lease->lock = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     assert(lease->lock >= 0 && !flock(lease->lock, LOCK_SH | LOCK_NB));
     return 0;
+}
+
+/* Asked only for a refused lease or a failed reading, after its release. */
+deneb_sd_state_t deneb_sd_report(void)
+{
+    assert(acquisitions == 1 && volume < 0);
+    return card;
 }
 
 void deneb_sd_release(deneb_sd_lease_t *lease)
@@ -202,6 +211,9 @@ static void check_storage(unsigned blocks, const char *expected)
         assert(resp.status_code == 200 && !strcmp(resp.body, expected));
     else
         assert(resp.status_code == 503 && !strstr(resp.body, "free_bytes"));
+    char named[64];
+    snprintf(named, sizeof(named), "\"outcome\":\"rejected\",\"reason\":\"%s\"}", reason ? reason : "");
+    assert(!strstr(resp.body, "reason") == !reason && (!reason || strstr(resp.body, named)));
     free(resp.body);
 }
 
@@ -234,5 +246,19 @@ int main(void)
     check_storage(258, NULL);
     lease_result = DENEB_SD_LEASE_READ_ONLY;
     check_storage(258, NULL);
+    /* A refused reading names the card's state for the browser, but not a
+     * first card, which the upload itself still accepts. */
+    static const struct { deneb_sd_state_t state; const char *reason; } cards[] = {
+        {DENEB_SD_UNKNOWN, "unavailable"}, {DENEB_SD_MISSING, "missing"},
+        {DENEB_SD_TOO_SMALL, "too_small"}, {DENEB_SD_CHANGED, "changed"},
+        {DENEB_SD_READ_ONLY, "read_only"}, {DENEB_SD_NO_VOLUME, "no_volume"},
+        {DENEB_SD_EMPTY, "unavailable"}, {DENEB_SD_PREPARING, "unavailable"},
+        {DENEB_SD_FIRST_USE, NULL}, {DENEB_SD_READY, NULL},
+    };
+    for (size_t i = 0; i < sizeof(cards) / sizeof(cards[0]); ++i) {
+        card = cards[i].state;
+        reason = cards[i].reason;
+        check_storage(258, NULL);
+    }
     return 0;
 }

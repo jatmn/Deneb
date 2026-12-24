@@ -12,6 +12,7 @@
 #   licenses/          each distinct licence text once
 #   notices/           copyright notices from the package sources, for the
 #                      packages whose licence requires them
+#   index.html         a link to each of the files above, for the Web pages
 #
 # image/licenses.map names the accepted licence words and their texts. The
 # build stops on a word that is not listed, a text that is missing, an
@@ -370,6 +371,23 @@ EOF
     printf '\nPackages built from the OpenWrt or Deneb tree alone (package, tree):\n'
     awk -F'\t' '$5 == "" {print $1 "  " $4}' "$tmp/packages"
 } > "$out/SOURCE-OFFER.txt"
+
+# The page that the Web pages open at /legal/: a link to each file above.
+# It holds file names only, so there is nothing to translate.
+links=$(find "$out" -type f -printf '%P\n' | sort | sed 's|.*|<li><a href="&">&</a>|')
+{
+    cat <<'EOF'
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Deneb</title>
+<style>body { font: 16px/2 system-ui, sans-serif }</style>
+<ul>
+EOF
+    printf '%s\n</ul>\n' "$links"
+} > "$out/index.html"
 
 chmod -R u=rwX,go=rX -- "$out"
 mv -nT -- "$out" "$dest"

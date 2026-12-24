@@ -145,22 +145,45 @@ assert.equal(fields['connection-help'].hidden, true);
 assert.match(ui.pages.status(), /id="printer-fault" role="alert" hidden/);
 for (const id of ['printer-fault', 'fault-key', 'fault-detail', 'fault-help']) fields[id] = {};
 const fault = {...idle, status: 'error', has_error: true, diagnostics: {
-    error_key: 'serial_fault', error_category: 'serial', error_detail: '<img src=x> "head"'
+    error_key: 'serial_fault', error_category: 'serial', error_detail: '<img src=x> "head"',
+    error_code: 'ER207', error_advice: 'serial'
 }};
 context.localStorage = {getItem: () => null};
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/i18n.js'), 'utf8'), context);
 const english = require('../www/locales/en.json');
+context.Deneb.i18n.strings = english;
 ui.updateStatus(fault);
 assert.equal(fields['printer-fault'].hidden, false);
-assert.equal(fields['fault-key'].textContent, 'serial_fault');
+assert.equal(fields['fault-key'].textContent, 'ER207 · serial_fault');
 assert.equal(fields['fault-detail'].textContent, fault.diagnostics.error_detail);
 assert.equal(fields['fault-help'].textContent, english['web.fault.serial']);
-for (const category of ['motion', 'thermal', 'storage', 'constructor', 'other']) {
-    ui.updateStatus({...fault, diagnostics: {error_category: category}});
-    assert.equal(fields['fault-help'].textContent, english['web.fault.' + (category === 'constructor' ? 'other' : category)]);
-    assert.equal(fields['fault-key'].textContent, '');
-    assert.equal(fields['fault-detail'].textContent, '');
+// Every advice the printer can name has its own text in every language.
+const advices = new Set(Array.from(fs.readFileSync(
+    path.join(__dirname, '../../common/print/controller_fault.h'), 'utf8').matchAll(/"error\.(\w+)"/g), match => match[1]));
+assert.ok(advices.has('nozzle') && advices.has('other'));
+for (const name of fs.readdirSync(path.join(__dirname, '../www/locales'))) {
+    const strings = context.Deneb.i18n.strings = require('../www/locales/' + name);
+    const seen = new Set();
+    for (const advice of advices) {
+        ui.updateStatus({...fault, diagnostics: {error_category: 'thermal', error_advice: advice}});
+        assert.ok(strings['web.fault.' + advice], name + ' ' + advice);
+        assert.equal(fields['fault-help'].textContent, strings['web.fault.' + advice]);
+        assert.equal(fields['fault-key'].textContent, '');
+        assert.equal(fields['fault-detail'].textContent, '');
+        seen.add(fields['fault-help'].textContent);
+    }
+    assert.equal(seen.size, advices.size, name);
 }
+context.Deneb.i18n.strings = english;
+// A newer printer may name advice this page has no text for.
+for (const advice of ['constructor', 'new', {}, null, undefined]) {
+    ui.updateStatus({...fault, diagnostics: {error_key: 'none', error_advice: advice}});
+    assert.equal(fields['fault-help'].textContent, english['web.fault.other']);
+    assert.equal(fields['fault-key'].textContent, '');
+}
+ui.updateStatus({...fault, diagnostics: {error_key: 'new_fault', error_code: null, error_advice: 'other'}});
+assert.equal(fields['fault-key'].textContent, 'new_fault');
+context.Deneb.i18n.strings = {};
 ui.updateStatus({...fault, diagnostics: null});
 assert.equal(fields['fault-help'].textContent, english['web.fault.other']);
 for (const clear of [{...fault, connected: false}, {...idle, diagnostics: fault.diagnostics}, idle]) {
@@ -993,7 +1016,7 @@ async function settings() {
 
     for (const id of ['ssh-card', 'sd-card', 'sd-preview', 'ssh-toggle', 'ssh-save',
             'ssh-result', 'ssh-pair-label', 'ssh-password', 'ssh-confirm', 'ssh-pair', 'sd-format',
-            'sd-result']) {
+            'sd-result', 'sd-problem']) {
         fields[id] = element();
     }
     let read = 0;
@@ -1011,6 +1034,7 @@ async function settings() {
         assert.equal(options.block, 'nearest');
     };
     let formatSupported = false;
+    let cardProblem = null;
     let releaseBuilt = false;
     app.api.get = async (url) => {
         if (url === '/deneb/config') {
@@ -1021,7 +1045,7 @@ async function settings() {
         assert.equal(url, '/deneb/admin');
         read++;
         return {ssh, touch_sound: sound, reject_job_warnings: policy,
-            data_mib: 4096, logs_mib: 256, format: formatSupported};
+            data_mib: 4096, logs_mib: 256, format: formatSupported, card_problem: cardProblem};
     };
     app.api.put = async (url, value) => {
         updates.push([url, value]);
@@ -1241,6 +1265,31 @@ async function settings() {
     assert.equal(fields['ssh-pair-label'].hidden, false);
     assert.equal(fields['ssh-toggle']['aria-pressed'], 'false');
     assert.equal(fields['sd-preview'].textContent, '4096 MiB / 256 MiB');
+    // Settings says what is wrong with the card in the browser's language.
+    // A language switch on the same page translates it again.
+    const problem = fields['sd-problem'];
+    const spoken = app.i18n.strings;
+    assert.ok(problem.hidden && !problem.textContent);
+    for (const name of catalogs) {
+        app.i18n.strings = JSON.parse(fs.readFileSync(path.join(locales, name), 'utf8'));
+        for (cardProblem of ['missing', 'too_small', 'changed', 'read_only', 'no_volume', 'unavailable']) {
+            await app.loadSettings();
+            assert.equal(problem.hidden, false);
+            assert.ok(problem.textContent, name);
+            assert.equal(problem.textContent, app.i18n.strings['web.card.' + cardProblem], name + ' ' + cardProblem);
+            assert.equal(problem['data-i18n'], 'web.card.' + cardProblem);
+        }
+        // A newer printer may name a state this page has no text for.
+        for (cardProblem of ['worn_out', 'constructor']) {
+            await app.loadSettings();
+            assert.equal(problem.textContent, app.i18n.strings['web.card.unavailable'], name);
+            assert.equal(problem['data-i18n'], 'web.card.unavailable');
+        }
+    }
+    app.i18n.strings = spoken;
+    cardProblem = null;
+    await app.loadSettings();
+    assert.ok(problem.hidden && !problem.textContent);
     const pending = app.saveSSH(false);
     app.saveSSH(false);
     await pending;
@@ -1525,6 +1574,32 @@ async function sdFormat(app, enable) {
     app.api.get = get;
     app.api.put = put;
 
+    // Older advice to switch the printer off must not stand beside a format,
+    // not even after Settings is read again. Then a fresh reading decides.
+    const problem = fields['sd-problem'];
+    let cardProblem = 'changed';
+    app.api.get = async url => url === '/deneb/admin' ? {...await get(url), card_problem: cardProblem} : get(url);
+    await app.loadSettings();
+    assert.equal(problem.hidden, false);
+    formatted = new Promise(resolve => { finishFormat = resolve; });
+    const replacing = app.formatCard();
+    assert.equal(problem.hidden, true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(result.textContent, app.i18n.t('web.sd.running'));
+    await app.loadSettings();
+    assert.equal(problem.hidden, true);
+    cardProblem = null;
+    finishFormat({formatted: true});
+    await replacing;
+    assert.equal(problem.hidden, true);
+    cardProblem = 'changed';
+    answer = false;
+    await app.formatCard();
+    assert.equal(result.textContent, app.i18n.t('web.sd.cancelled'));
+    assert.equal(problem.hidden, false);
+    answer = true;
+    app.api.get = get;
+
     for (const [prepared, done, message] of [
         [Object.assign(new Error(), {rejected: true}), {formatted: true}, 'web.sd.busy'],
         [{confirm: 'short'}, {formatted: true}, 'web.sd.busy'],
@@ -1658,6 +1733,20 @@ async function language() {
     i18n.strings = {};
     context.fetch = async () => ({ok: false});
     await i18n.load('en');
+    // Without a catalog the precautions for the kind of fault still show, in
+    // English. The exact advice replaces them when the catalog arrives.
+    for (const [category, advice, precaution] of [['thermal', 'nozzle', 'thermal'], ['motion', 'z', 'motion'],
+        ['serial', 'serial', 'serial'], ['storage', 'storage', 'storage'], ['firmware', 'power', 'other'],
+        ['constructor', 'other', 'other'], [undefined, 'other', 'other']]) {
+        i18n.strings = {};
+        const reported = {...fault, diagnostics: {error_category: category, error_advice: advice}};
+        ui.updateStatus(reported);
+        assert.equal(fields['fault-help'].textContent, english['web.fault.' + precaution], category);
+        context.fetch = async () => ({ok: true, json: () => require('../www/locales/de.json')});
+        await i18n.load('de');
+        assert.equal(fields['fault-help'].textContent, require('../www/locales/de.json')['web.fault.' + advice]);
+    }
+    i18n.strings = {};
     ui.updateStatus(fault);
     assert.equal(fields['fault-help'].textContent, english['web.fault.serial']);
     context.fetch = async () => ({ok: true, json: () => ({'web.nav.settings': 'Einstellungen'})});
@@ -1717,12 +1806,19 @@ async function previewNavigation() {
         assert.equal(pages.pop(), 'status');
     }
     preview.Deneb.ramPreview = true;
-    const labels = {'about-version': {}, 'about-platform': {}};
+    const labels = {'about-version': {}, 'about-platform': {}, 'about-legal': {hidden: true}};
     preview.document.getElementById = id => labels[id];
     let version = {deneb_version: 'abc123', image_platform: 'OpenWrt test / Linux 6'};
     preview.Deneb.api.get = async url => {
         assert.equal(url, '/deneb/version');
         return version;
+    };
+    // The link to the notices shows only where the printer serves them.
+    let notices = {ok: true};
+    preview.fetch = async url => {
+        assert.equal(url, 'legal/');
+        if (!notices) throw new Error('offline');
+        return notices;
     };
     preview.window.location.hash = '#/about';
     preview.Deneb.route();
@@ -1731,6 +1827,15 @@ async function previewNavigation() {
     assert.equal(labels['about-version'].textContent, 'Deneb RAM  abc123');
     assert.equal(labels['about-platform'].textContent, 'OpenWrt test / Linux 6');
     assert.match(ui.pages.about(), /id="about-platform"/);
+    assert.match(ui.pages.about(), /<a id="about-legal" href="legal\/"[^>]* hidden>/);
+    assert.equal(labels['about-legal'].hidden, false);
+    for (const reply of [{ok: false}, null]) {
+        labels['about-legal'].hidden = true;
+        notices = reply;
+        preview.Deneb.loadAbout();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(labels['about-legal'].hidden, true);
+    }
     version = {};
     preview.Deneb.loadAbout();
     await Promise.resolve();

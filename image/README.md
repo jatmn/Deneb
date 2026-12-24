@@ -172,15 +172,16 @@ package with its label, texts and notices, and
 [check-image-policy.sh](check-image-policy.sh) checks it against the
 manifest. `SOURCE-OFFER.txt` names the revisions and each upstream archive
 with its SHA-256, and routes the stock controller firmware to its notice.
-The bundle is plain text. The SquashFS and initramfs already compress it,
-so it is not compressed twice, and `licenses/GPL-3.0-or-later.txt` is
+`index.html` links each file, and the `deneb-web` package links the folder
+into the Web pages as `/legal/`, so owners can read it from the Web About
+page. The bundle is not compressed twice, because the SquashFS and
+initramfs already compress it, and `licenses/GPL-3.0-or-later.txt` is
 identical to the copy in `/usr/share/deneb/LICENSES/`, which SquashFS
 stores once. The image artifact also carries the bundle as
 `notices.tar.gz`, and `build-metadata.txt` records `notices_bytes` and
 `notices_squashfs_bytes`, the SquashFS growth the bundle causes. The
 [measurements](../docs/evidence/IMAGE_PRODUCT_2026-12-12.md#licence-notices-and-corresponding-source-on-2026-12-14)
-give the sizes. The touchscreen and Web interface do not show the notices
-yet.
+give the sizes.
 
 The image workflow then runs
 [corresponding-source.sh](corresponding-source.sh) and uploads the
@@ -347,6 +348,46 @@ script against a stand-in verifier on a computer.
 lists what a printer still has to show. Booting an installed image
 resets the controller, so the owner's approval for that boot has to
 cover the reset.
+
+### Printer ID and name
+
+[`20-deneb-identity`](files/etc/uci-defaults/20-deneb-identity) runs once
+on the first boot after an install or an in-place update. OpenWrt runs it
+before it applies the hostname and starts the network, so the first boot
+already uses the result. Both values come from the Ethernet address in the
+printer's factory data:
+
+| Value | For `40:a3:6b:c0:ff:ee` | Setting | Replaced |
+| --- | --- | --- | --- |
+| ID | `00000000-0000-0000-0000-40a36bc0ffee` | `deneb.system.guid` | Never. Not set when `ultimaker.option.host_guid` exists |
+| Name | `Deneb-2C-FFEE` | `system.@system[0].hostname` | Only the image's default `deneb`. An owner who set that name in `wifi.txt`, `eth.txt` or Digital Factory keeps it |
+
+UltiMaker's firmware makes the same ID. Its device tree and this image's
+read the address from the same place, offset `0x28` of the `factory`
+partition.
+
+If the factory data holds no valid address, the kernel makes up a new one
+on every boot. The step does not use it. It leaves the ID and name unset,
+logs `deneb-identity: no usable Ethernet address` and tries again on the
+next boot. A valid address with the locally administered bit is used, as
+UltiMaker's firmware does.
+
+Importing `wifi.txt` without a hostname used to set `Ultimaker-2C` as the
+Wi-Fi DHCP name on every printer. The step removes that name unless it is
+the printer's hostname too, which means the owner chose it.
+
+One case looks the same as the old default: an owner who chose
+`Ultimaker-2C` in `wifi.txt` and later gave the printer another name with
+`eth.txt`. The update removes the Wi-Fi name there too, and Wi-Fi then uses
+the printer's name. To get both names back, import `wifi.txt` with
+`hostname=Ultimaker-2C` and then `eth.txt` again.
+
+The [Ethernet RAM preview](#ethernet-ram-preview) runs the step in RAM on
+every boot and stores nothing. The other RAM images have no Ethernet port,
+so they keep the zero ID and the name `deneb`.
+
+`bash image/printer-identity-selftest.sh` runs the step on a computer. No
+printer has run it (**HOST** only).
 
 ### Rehearse the full firmware layout
 
@@ -1266,8 +1307,9 @@ bash tools/check-stock-recovery-selftest.sh
 - `install.dtsi` makes the `firmware` partition writable, for
   `--install-image` only.
 - `files/`: default rootfs overlay (`/etc/config/network`,
-  `/etc/config/wireless`, `/etc/config/dropbear`, `/etc/config/system`, and
-  `/etc/shadow` with the Phase 4 item 10 default `root` password `deneb`).
+  `/etc/config/wireless`, `/etc/config/dropbear`, `/etc/config/system`,
+  `/etc/shadow` with the Phase 4 item 10 default `root` password `deneb`, and
+  the first-boot step for the [printer ID and name](#printer-id-and-name)).
 - `patches/`: minimal OpenWrt patches:
   - `001-support-disabled-services.patch` passes `DISABLED_SERVICES` to
     `prepare_rootfs` so `dropbear` has no boot symlink in `/etc/rc.d/`;
@@ -1311,6 +1353,8 @@ bash tools/check-stock-recovery-selftest.sh
   `controller-receipt-selftest.sh`: the installed profile's
   [first-boot controller check](#first-boot-controller-check) and its
   host test.
+- `printer-identity-selftest.sh`: the host test of the
+  [printer ID and name](#printer-id-and-name).
 - `check-no-python.sh` and `check-no-python-selftest.sh`: post-build rootfs
   and package-list Python audit and its six-form self-test.
 - `check-build-host.sh` and `check-build-host-selftest.sh`: post-build audit
@@ -1324,7 +1368,8 @@ bash tools/check-stock-recovery-selftest.sh
   mesh support, absence of reset-related button handlers, the update
   signature verifier and trusted key, no linked install executor, and
   forbidden packages. It also checks that the license notices list every
-  installed package.
+  installed package, that their index links each file, and that the Web
+  pages link exactly that folder.
 - `licenses.map`, `notices.sh` and `notices-selftest.sh`: the license
   label map, the generator of `/usr/share/doc/deneb/` and its self-test.
   The self-test also covers `corresponding-source.sh`, which assembles the
@@ -1499,6 +1544,7 @@ bash image/check-ramboot-selftest.sh
 bash image/stock-ram/selftest.sh
 bash image/build-archives-selftest.sh
 bash image/controller-receipt-selftest.sh
+bash image/printer-identity-selftest.sh
 ```
 
 ## Image version

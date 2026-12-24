@@ -93,13 +93,14 @@ The printer generates a self-signed certificate the first time the Web UI starts
 
 - **Live readings:** displays state, nozzle/bed temperatures and targets (responsive side-by-side layout on desktop, stacked on mobile), active material, and estimated total/remaining time. Dashes (`--`) mean a reading is unavailable.
 - **Saved print settings:** click **Read settings** to inspect the configured nozzle size and material profile (always check the physical nozzle and spool before printing).
-- **Faults and G-code warnings:** controller faults display their code and guidance. During an active print, a **G-code warning** banner lists the first unreviewed command and line number without pausing the job ([slicer rules](/docs/slicer-compatibility/)).
+- **Faults and G-code warnings:** **Status** shows a controller fault with its UltiMaker ER code, if it has one, and the same advice as the touchscreen. During an active print, a **G-code warning** banner lists the first unreviewed command and line number without pausing the job ([slicer rules](/docs/slicer-compatibility/)).
 - **Connection recovery:** if live updates stop for 5 seconds, Status clears readings and retries automatically. Hiding the browser tab pauses the live stream without affecting the print. If the API stops answering within 2.5 seconds, pages hide behind a connection help link; **Offline** still allows viewing saved history in **Jobs** and requesting Cancel or Cooldown.
 
 ### Jobs
 
 - **Upload and print:** streams G-code or `.ufp` files up to **50 MiB** (stalled transfers close after 30 seconds). Shows free microSD space and MiB sent; you can cancel while uploading, before the printer begins checking the completed file. A file that arrived right before **Cancel upload** can still start—check **Jobs** before retrying. If power is lost while the printer saves a file, the unfinished copy is cleared automatically before the next upload. A FAT-formatted card keeps it.
 - **Saved files (`Show files`):** lists stored uploads (8 per page). Choose **Inspect** to view declared nozzle, material, estimated time, and build bounds; **Print again** to reprint after clearing the plate; or **Delete** when idle to free space.
+- **microSD card problems:** if the card is missing, too small, changed, read-only, or blank, full or not set up, the upload form says which and what to do, and sends no file. **Settings → microSD** shows the same line. The browser cannot accept a changed card: open **Print from USB** on the touchscreen to check it or choose **Use as is**.
 - **Browse USB:** browse non-hidden folders on the printer's USB drive and choose **Save to microSD** to copy G-code (or extract `.ufp`) without starting a print or overwriting existing files. Choose **Refresh this folder page** after a save.
 - **Pending Jobs & refusals:** if a queued job mismatches the configured material or nozzle, **Pending Jobs** compares the printer settings with the file. Check the actual fitted nozzle, loaded filament, and build plate before choosing **Continue anyway** (it can start the job immediately), or choose **Cancel Print**. If a file is refused before printing, read the reason and click **Acknowledge file refusal** to clear the message (it never restarts a print).
 - **Print history & notices:** lists completed, stopped, error, and **Interrupted** prints newest first (sign in over HTTPS unless in Open Access). Interrupted-print and firmware-update notices can be dismissed here; **Dismiss notice** only clears the message and never resumes, heats, or moves the printer.
@@ -124,6 +125,8 @@ The printer generates a self-signed certificate the first time the Web UI starts
 ### About
 
 Shows **Motion controller** firmware, machine type, and PCB ID from `M115` (**Partial** if some fields are omitted, **Unknown** if unreported, `--` when unavailable) plus **Target printer**.
+
+**License files and source offer** opens the license texts, copyright notices and source offer that the image carries. You can also open `https://PRINTER_IP/legal/`. Anyone on the network can read them without signing in, while the Web pages are on.
 
 ## Cura and plain HTTP
 

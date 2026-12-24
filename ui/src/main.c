@@ -82,6 +82,9 @@ extern const screen_ops_t screen_warn_example, screen_reject_example;
 extern const screen_ops_t screen_scan_example, screen_admin_example, screen_web_pair_example;
 extern const screen_ops_t screen_print_usb_example;
 extern const screen_ops_t screen_saved_jobs_example;
+extern const screen_ops_t screen_saved_review_example;
+extern const screen_ops_t screen_saved_delete_example;
+extern const screen_ops_t screen_saved_delete_unknown_example;
 extern const screen_ops_t screen_print_folder_example;
 extern const screen_ops_t screen_print_import_example;
 extern const screen_ops_t screen_jog_blocked_example;
@@ -195,7 +198,8 @@ static uint32_t time_remaining_ms(uint32_t now, uint32_t start, uint32_t period)
 
 #if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
 /* Setup, factory reset and the updating state of screen_image_install.c
- * keep the screen. A print conflict or a notice waits until they end. */
+ * keep the screen. A fault, a print conflict or a notice waits until
+ * they end. */
 static bool prompt_allowed(const char *current)
 {
 #ifdef DENEB_IMAGE_BOOT
@@ -304,6 +308,8 @@ static void run_main_loop(void)
                 start_card_retry();
 #endif
             const char *current = screen_mgr_current_name();
+            if (prompt_allowed(current) && fault_screen_poll(current))
+                continue;
             if (prompt_allowed(current) && plate_screen_poll(current))
                 continue;
             if (strcmp(current, "plate.title") && strcmp(current, "print_conflict.title") != 0 &&
@@ -514,6 +520,9 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"cloud-transfer-failed", &screen_status, NULL, NULL, NULL},
         {"cloud-transfer-unconfirmed", &screen_status, NULL, NULL, NULL},
         {"saved-jobs", &screen_saved_jobs_example, NULL, NULL, NULL},
+        {"saved-job-review", &screen_saved_review_example, NULL, NULL, NULL},
+        {"saved-job-delete", &screen_saved_delete_example, NULL, NULL, NULL},
+        {"saved-job-unconfirmed", &screen_saved_delete_unknown_example, NULL, NULL, NULL},
         {"print-folder", &screen_print_folder_example, NULL, NULL, NULL},
         {"print-import", &screen_print_import_example, NULL, NULL, NULL},
         {"jog-plate", &screen_jog_blocked_example, NULL, NULL, NULL},

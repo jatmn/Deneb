@@ -136,8 +136,33 @@ static void check(const char *content, const char *prefix)
         assert(!unlink(DENEB_OS_RELEASE));
 }
 
-int main(void)
+/* One line in every shipped language says where to read the notices. */
+static void check_notices(const char *catalogs)
 {
+    static const char *const languages[] = {"en", "nl", "de", "fr", "zh-Hans", "en-pirate", "en-1337"};
+    assert(!symlink(catalogs, "locales"));
+    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
+        assert(!locale_set(languages[i]));
+        /* A catalog that did not load would show English here. */
+        assert(!i == !strcmp(locale_get("about.description"), locale_english("about.description")));
+        lv_obj_t *page = screen_about.create();
+        lv_obj_update_layout(page);
+        lv_obj_t *card = lv_obj_get_child(page, 0);
+        lv_obj_t *line = lv_obj_get_child(card, 5);
+        const char *text = lv_label_get_text(line);
+        assert(!strcmp(text, locale_get("about.notices")) && strchr(text, '>'));
+        const lv_font_t *font = lv_obj_get_style_text_font(line, 0);
+        assert(lv_obj_get_height(line) == lv_font_get_line_height(font));
+        assert(lv_obj_get_width(line) <= lv_obj_get_content_width(card));
+        screen_about.destroy();
+        lv_obj_delete(page);
+    }
+    assert(!locale_set("en") && !unlink("locales"));
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 2);
     char tmp[] = "about-XXXXXX";
     assert(mkdtemp(tmp) && !chdir(tmp));
     lv_init();
@@ -155,12 +180,14 @@ int main(void)
     assert(read_calls > 2);
     check("DISTRIB_RELEASE='25.12.6' extra\n", "OpenWrt  /  Linux ");
     check(NULL, "OpenWrt  /  Linux ");
-    FILE *fr = fopen("fr.json", "wx");
+    assert(!mkdir("locales", 0700));
+    FILE *fr = fopen("locales/fr.json", "wx");
     assert(fr && fputs("{\"about.description\":\"Description en français\"}", fr) >= 0 && !fclose(fr));
     assert(!locale_set("fr"));
     assert(!strcmp(locale_get("about.description"), "Description en français"));
     check("DISTRIB_RELEASE='25.12.6'\n", "OpenWrt 25.12.6  /  Linux ");
-    assert(!unlink("fr.json"));
+    assert(!unlink("locales/fr.json") && !rmdir("locales"));
+    check_notices(argv[1]);
     address = "02:11:22:33:44:55";
     deneb_guid = "F10DB942-D39B-4666-B2B1-6302C7CD58F9";
     host_guid = "00000000-0000-0000-0000-021122334455";
