@@ -472,6 +472,9 @@ jobs:
       - name: Check package timestamps with the patched OpenWrt helper
         run: bash image/package-epoch-selftest.sh "$RUNNER_TEMP/openwrt-build"
 
+      - name: Check that the patched uci keeps a settings file when a save fails
+        run: bash image/uci-commit-selftest.sh "$RUNNER_TEMP/openwrt-build"
+
       # The same run compares the printer's usign verifier with openssl. It
       # uses the host usign that the OpenWrt build makes from the image's
       # usign source.

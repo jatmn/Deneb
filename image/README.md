@@ -1336,6 +1336,13 @@ bash tools/check-stock-recovery-selftest.sh
   - `008-base-files-no-build-key.patch` stops OpenWrt from installing the
     package signing key of the build in `/etc/apk/keys/`. The image policy
     check fails if the directory holds anything but OpenWrt's release keys.
+  - `011-uci-report-failed-commits.patch` patches `uci`. When a settings
+    file cannot be written completely, `uci commit` fails, keeps the saved
+    file and drops the staged change, so set the value again before a retry.
+    Before, it replaced the file with the incomplete one and reported
+    success. `uci commit` without a package name now also reports errors.
+    `uci-commit-selftest.sh` compiles the patched source after the CI build
+    and makes a save run out of room.
 - `stage-packages.sh` stages tracked application files, the Git-pinned
   LVGL sources and package recipes. A digest in each staged recipe includes
   the external sources in OpenWrt's package rebuild decision.

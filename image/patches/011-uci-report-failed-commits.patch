@@ -1,0 +1,68 @@
+Do not let a failed write destroy a settings file.
+
+OpenWrt's uci replaces a settings file with the new version even when that
+version is incomplete because a write failed, and reports success. An
+empty or cut off /etc/config/network leaves the printer without a network
+after a restart. Make "uci commit" fail and keep the saved file instead,
+also when it commits every package at once.
+
+--- /dev/null
++++ b/package/system/uci/patches/100-report-failed-commits.patch
+@@ -0,0 +1,57 @@
++Report a failed commit and keep the saved settings.
++
++uci_file_commit() ignored failed writes and renamed the temporary file
++over the saved one all the same. When storage ran out during the save,
++the file ended up cut off or empty, while "uci commit" reported success.
++"uci commit" without a package also ignored every error it printed.
++
++Set the error only after UCI_TRAP_RESTORE(). uci_export() has replaced the
++inner error handler, so UCI_THROW() before that would jump into a function
++that has returned.
++
++The staged change is dropped when a commit fails, as it already was when
++the temporary file could not be created. A later commit of something else
++therefore cannot apply a change that was reported as not saved.
++
++--- a/cli.c
+++++ b/cli.c
++@@ -428,11 +428,12 @@ static int uci_do_package_cmd(int cmd, i
++ 		goto out;
++ 	}
++ 
+++	ret = 0;
++ 	for (p = configs; *p; p++) {
++-		package_cmd(cmd, *p);
+++		/* a failed save must not look like a success */
+++		if (package_cmd(cmd, *p) && cmd == CMD_COMMIT)
+++			ret = 1;
++ 	}
++-
++-	ret = 0;
++ out:
++ 	free(configs);
++ 	return ret;
++--- a/file.c
+++++ b/file.c
++@@ -805,14 +805,17 @@ static void uci_file_commit(struct uci_c
++ 
++ 	uci_export(ctx, f2, p, false);
++ 
++-	fflush(f2);
++-	fsync(fileno(f2));
+++	/* a file that is not complete must not replace the saved one */
+++	do_rename = !fflush(f2) && !ferror(f2) && !fsync(fileno(f2));
++ 	uci_close_stream(f2);
++ 
++-	do_rename = true;
++-
++ 	UCI_TRAP_RESTORE(ctx);
++ 
+++	if (!do_rename) {
+++		unlink(filename);
+++		ctx->err = UCI_ERR_IO;
+++	}
+++
++ done:
++ 	free(name);
++ 	free(path);
