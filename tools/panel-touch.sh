@@ -39,8 +39,9 @@ panel_word() { panel_byte "$1"; panel_byte $(($1 >> 8)); panel_byte $(($1 >> 16)
 # One input_event of a 32-bit kernel on stdout. The kernel ignores the
 # eight timestamp bytes of a written event, and refuses part of an event.
 # printf writes early when a byte is 10, a newline, so dd joins the pieces.
+# Its statistics are of no use, but a failed write must be seen.
 # shellcheck disable=SC2059  # The format is the escape string built above.
-panel_event() { printf "\0\0\0\0\0\0\0\0$(panel_body "$1" "$2" "$3")" | dd bs=16 count=1 iflag=fullblock 2>/dev/null; }
+panel_event() { printf "\0\0\0\0\0\0\0\0$(panel_body "$1" "$2" "$3")" | dd bs=16 count=1 iflag=fullblock 2>/dev/null || { echo 'panel-touch: a touch event was not written' >&2; return 1; }; }
 
 # The raw ABS_X and ABS_Y values that the touchscreen maps to screen x y.
 panel_across() { echo $((PANEL_TOUCH_MIN_X + ($1 * (PANEL_TOUCH_MAX_X - PANEL_TOUCH_MIN_X) + 318) / 319)); }
