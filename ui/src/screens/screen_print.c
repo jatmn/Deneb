@@ -628,13 +628,12 @@ static const char *review_name(void)
 }
 
 #ifndef DENEB_RAM_PREVIEW
-/* The job that "Starting" names. A timer follows it, because the page's own
- * refresh pauses while another page covers it. */
+/* "Starting" says only that a job was sent. A timer ends it, because the
+ * page's own refresh pauses while another page covers it. */
 static struct {
     lv_timer_t *timer;
     uint32_t sent;
-    uint64_t refusal, run;
-    bool active;
+    uint64_t refusal;
 } started;
 
 static void stop_following(void)
@@ -644,27 +643,16 @@ static void stop_following(void)
     started.timer = NULL;
 }
 
-static bool start_ended(const printer_state_t *s)
-{
-    /* An older refusal stays on record until the service takes the job. */
-    if (s->has_error && (!s->file_refusal_id || s->file_refusal_id != started.refusal))
-        return true;
-    /* The first idle reports can predate the job. */
-    if (!s->is_printing && !s->is_paused)
-        return started.active || lv_tick_elaps(started.sent) >= DENEB_STATUS_STALE_MS;
-    started.active = true;
-    if (!started.run)
-        started.run = s->job_run;
-    /* A report may leave out the run. */
-    return s->job_run && s->job_run != started.run;
-}
-
 static void follow_start(lv_timer_t *timer)
 {
     (void)timer;
     const printer_state_t *s = backend_get_state();
-    /* A lost link says nothing about the job. */
-    if (!s || !s->connected || !start_ended(s))
+    /* Any active job ends it, also one that replaced the job sent here. An
+     * older refusal stays on record until the service takes the job. */
+    bool reported = s && s->connected && (s->is_printing || s->is_paused ||
+        (s->has_error && (!s->file_refusal_id || s->file_refusal_id != started.refusal)));
+    /* An idle report can predate the job, and a lost link brings none. */
+    if (!reported && lv_tick_elaps(started.sent) < DENEB_STATUS_STALE_MS)
         return;
     stop_following();
     /* Leave a later message alone. */
@@ -711,7 +699,6 @@ static void start_reviewed_job(void)
         const char *slash = strrchr(path, '/');
         lv_label_set_text_fmt(status_msg, locale_get("print.starting_fmt"), slash ? slash + 1 : path);
         stop_following();
-        memset(&started, 0, sizeof(started));
         started.sent = lv_tick_get();
         started.refusal = refusal;
         started.timer = lv_timer_create(follow_start, 250, NULL);

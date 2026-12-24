@@ -697,14 +697,15 @@ static void return_to_print(bool named)
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && shown(starting) == named);
 }
 
-/* The page names a job until that job ends, also while another page covers it. */
+/* "Starting" ends with the first report of a job or of a new error, also while
+ * another page covers it. It never describes a running or a later job. */
 static void check_ended_start(void)
 {
     printer_state_t idle = observed;
     int sent = sent_jobs;
     assert(!locale_format_s(starting, sizeof(starting), "print.starting_fmt", "match.gcode"));
 
-    /* Nothing covers it: a lost link says nothing, a fault ends the job. */
+    /* Nothing covers it: old state behind a lost link does not count. */
     refresh_page();
     assert(shown(starting));
     observed.has_error = true;
@@ -742,50 +743,36 @@ static void check_ended_start(void)
     observed = idle;
     return_to_print(false);
 
-    /* The job runs, a report leaves out its run, and it is stopped. */
+    /* The link drops before any report of the job. The first report after
+     * that is of another client's job, which keeps running. */
     start_covered();
-    observed.is_printing = true;
-    observed.job_run = 3;
-    refresh_page();
-    observed.job_run = 0;
-    refresh_page();
-    observed.is_paused = true;
-    observed.is_printing = false;
-    refresh_page();
-    assert(names_start());
-    observed = idle;
-    refresh_page();
-    return_to_print(false);
-
-    /* It ends while the link is lost. */
-    start_covered();
-    observed.is_printing = true;
-    refresh_page();
     observed.connected = false;
-    observed.is_printing = false;
     refresh_page();
     assert(names_start());
-    observed.connected = true;
-    refresh_page();
-    return_to_print(false);
-
-    /* Another job takes its place between two reports. */
-    start_covered();
-    observed.is_printing = true;
-    observed.job_run = 4;
-    refresh_page();
+    observed.connected = observed.is_printing = true;
     observed.job_run = 5;
     refresh_page();
     return_to_print(false);
     observed = idle;
 
-    /* It ends before any report of it arrives. */
+    /* That job can also be paused. */
     start_covered();
-    for (int ms = 500; ms < DENEB_STATUS_STALE_MS; ms += 500)
-        refresh_page();
-    assert(names_start());
+    observed.is_paused = true;
     refresh_page();
     return_to_print(false);
+    observed = idle;
+
+    /* The job ends before any report of it arrives, or the link stays lost. */
+    for (int lost = 0; lost < 2; ++lost) {
+        start_covered();
+        observed.connected = !lost;
+        for (int ms = 500; ms < DENEB_STATUS_STALE_MS; ms += 500)
+            refresh_page();
+        assert(names_start());
+        refresh_page();
+        return_to_print(false);
+        observed = idle;
+    }
 
     /* A later message is about something else, so it stays. */
     start_covered();
