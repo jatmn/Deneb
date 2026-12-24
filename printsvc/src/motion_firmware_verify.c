@@ -29,6 +29,7 @@ enum {
     RESET_FD = 4,
     CACHE_FD = 5,
     WRITE_ATTEMPTS = 3,
+    STOP_PAGE_WRITES = 3,
     /* ATmega2560 flash minus the largest possible bootloader section. */
     APPLICATION_BYTES = 0x3e000,
     HEX_RECORD_BYTES = 5 + UINT8_MAX,
@@ -112,7 +113,9 @@ typedef enum {
     VERIFY_STAGE_UNCONFIRMED,
     VERIFY_UNSTABLE,
     VERIFY_ATTEMPTS,
-    VERIFY_MARK
+    VERIFY_MARK,
+    VERIFY_STOP_PAGE,
+    VERIFY_NOT_NEEDED
 } verify_result_t;
 
 #if defined(DENEB_AVR_PROBE_ONLY) + defined(DENEB_AVR_INSPECT_ONLY) + \
@@ -1168,7 +1171,8 @@ static void clear_write_marks(int dir)
 }
 
 /* Other firmware is confirmed only by two complete readbacks, each in its
- * own session, that agree on every byte. Anything else is not a mismatch. */
+ * own session, that agree on every byte. Two that agree with the carried
+ * firmware instead are a match, on twice the proof of the ordinary check. */
 static verify_result_t confirm_mismatch(const peer_t *peer, uint8_t *sequence,
                                         const firmware_image_t *image)
 {
@@ -1194,8 +1198,29 @@ static verify_result_t confirm_mismatch(const peer_t *peer, uint8_t *sequence,
         if (result != VERIFY_MATCH)
             return result;
     }
-    /* The caller saw a mismatch just before this. A match now contradicts it. */
-    return differs ? VERIFY_MISMATCH : VERIFY_UNSTABLE;
+    return differs ? VERIFY_MISMATCH : VERIFY_MATCH;
+}
+
+/* Put the stop instruction in the first page. No other page may change
+ * before a new session has read it back. */
+static verify_result_t write_stop_page(const peer_t *peer, uint8_t *sequence,
+                                       bool *flash_mutated)
+{
+    uint8_t stop[FLASH_PAGE_BYTES] = { 0xf8, 0x94, 0xff, 0xcf };  /* cli; rjmp to itself */
+    memset(stop + 4, 0xff, sizeof(stop) - 4);
+    uint8_t reply[RESPONSE_BYTES + 1];
+
+    verify_result_t result = restart_session(peer, sequence);
+    for (int i = 0; result == VERIFY_MATCH && i < STOP_PAGE_WRITES; ++i) {
+        result = program_flash_page(peer, sequence, 0, stop, flash_mutated);
+        if (result == VERIFY_MATCH)
+            result = restart_session(peer, sequence);
+        if (result == VERIFY_MATCH)
+            result = read_flash_page(peer, sequence, 0, reply);
+        if (result == VERIFY_MATCH && memcmp(reply + 2, stop, sizeof(stop)) == 0)
+            return VERIFY_MATCH;
+    }
+    return result == VERIFY_MATCH ? VERIFY_STOP_PAGE : result;
 }
 
 /*
@@ -1203,29 +1228,28 @@ static verify_result_t confirm_mismatch(const peer_t *peer, uint8_t *sequence,
  *
  * The stock bootloader starts the application by itself, about a second
  * after the last command and at every power-on, and does not check that it
- * is complete. So the first page holds a stop instruction from the first
- * write until every other page has been read back. Whatever interrupts the
- * write in between, the controller then stands still with its outputs off.
+ * is complete. So the first page holds a stop instruction, itself read
+ * back, before any other page changes and until all of them have been read
+ * back. Whatever interrupts the write in between, the controller then stands
+ * still with its outputs off. A match means nothing had to be written.
  */
 static verify_result_t repair_application(const peer_t *peer, uint8_t *sequence,
                                           const firmware_image_t *image, int dir,
                                           bool *flash_mutated)
 {
-    uint8_t stop[FLASH_PAGE_BYTES] = { 0xf8, 0x94, 0xff, 0xcf };  /* cli; rjmp to itself */
-    memset(stop + 4, 0xff, sizeof(stop) - 4);
-
     verify_result_t result = confirm_mismatch(peer, sequence, image);
     if (result != VERIFY_MISMATCH)
         return result;
+    /* Saving the mark can outlast the bootloader's wait. In reset the other
+     * firmware cannot start meanwhile. */
+    if (!write_reset_level('0'))
+        return VERIFY_RESET;
     result = mark_write_attempt(dir);
     if (result != VERIFY_MATCH)
         return result;
-    /* Every step starts from a reset. Saving the mark can outlast the
-     * bootloader's wait, and it reports a stale status when it is read
-     * after a write in the same session. */
-    result = restart_session(peer, sequence);
-    if (result == VERIFY_MATCH)
-        result = program_flash_page(peer, sequence, 0, stop, flash_mutated);
+    /* Each readback starts from a reset: the bootloader reports a stale
+     * status when it is read after a write in the same session. */
+    result = write_stop_page(peer, sequence, flash_mutated);
     if (result == VERIFY_MATCH)
         result = program_flash_pages(peer, sequence, image, FLASH_PAGE_BYTES,
                                      last_page(image), flash_mutated);
@@ -1246,11 +1270,10 @@ static verify_result_t repair_application(const peer_t *peer, uint8_t *sequence,
 #endif
 
 static verify_result_t run_controller(const peer_t *peer, const firmware_image_t *image,
-                                      const verify_options_t *opts)
+                                      const verify_options_t *opts, bool *flash_mutated)
 {
     uint8_t sequence = 1;
     bool use_session = opts->session || opts->write_flash || peer->is_tty;
-    bool flash_mutated = false;
     verify_result_t result = VERIFY_MATCH;
     /*
      * A RAM write session might start with an incomplete application, and an
@@ -1286,7 +1309,7 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
     if (result == VERIFY_MATCH) {
 #ifdef DENEB_CONTROLLER_REPAIR
         result = opts->write_flash
-            ? repair_application(peer, &sequence, image, opts->receipt_dir, &flash_mutated)
+            ? repair_application(peer, &sequence, image, opts->receipt_dir, flash_mutated)
             : verify_flash_pages(peer, &sequence, image, 0);
 #elif defined(DENEB_AVR_VERIFY_INSTALLED)
         result = verify_flash_pages(peer, &sequence, image, 0);
@@ -1296,7 +1319,7 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
         result = verify_flash_sparse(peer, &sequence, image);
 #else
         result = opts->write_flash
-            ? program_and_verify_flash(peer, &sequence, image, opts, &flash_mutated)
+            ? program_and_verify_flash(peer, &sequence, image, opts, flash_mutated)
             : verify_flash_sparse(peer, &sequence, image);
 #endif
     }
@@ -1304,7 +1327,7 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
     if (use_session) {
         if (result == VERIFY_MATCH) {
             result = leave_progmode(peer, &sequence);
-        } else if (leave_after_failure && !flash_mutated &&
+        } else if (leave_after_failure && !*flash_mutated &&
                    result != VERIFY_DISCONNECT &&
                    result != VERIFY_PEER) {
             if (result == VERIFY_TIMEOUT || result == VERIFY_TRUNCATED) {
@@ -1321,8 +1344,10 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
 #endif
 
 #ifdef DENEB_AVR_VERIFY_INSTALLED
-/* First receipt only. An existing entry, including an interrupted staging
- * file, requires operator review before another reset. */
+/* First receipt only. An existing one requires operator review before
+ * another reset. A staging file is not a receipt: it is what an interrupted
+ * publication left, whatever it holds. Remove that name, never what a link
+ * there points to, and compare the controller again. */
 #define RECEIPT_STAGE "." DENEB_MOTION_FW_NAME ".new"
 static verify_result_t receipt_directory(int *out)
 {
@@ -1334,13 +1359,15 @@ static verify_result_t receipt_directory(int *out)
         close(dir);
         return VERIFY_CACHE;
     }
-    const char *names[] = { DENEB_MOTION_FW_NAME, RECEIPT_STAGE };
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
-        int rc = fstatat(dir, names[i], &st, AT_SYMLINK_NOFOLLOW);
-        if (rc < 0 && errno == ENOENT)
-            continue;
+    verify_result_t result = VERIFY_MATCH;
+    if (fstatat(dir, DENEB_MOTION_FW_NAME, &st, AT_SYMLINK_NOFOLLOW) == 0)
+        result = VERIFY_RECEIPT_EXISTS;
+    else if (errno != ENOENT ||
+             (unlinkat(dir, RECEIPT_STAGE, 0) != 0 && errno != ENOENT))
+        result = VERIFY_CACHE;
+    if (result != VERIFY_MATCH) {
         close(dir);
-        return rc == 0 ? VERIFY_RECEIPT_EXISTS : VERIFY_CACHE;
+        return result;
     }
     *out = dir;
     return VERIFY_MATCH;
@@ -1380,7 +1407,6 @@ static verify_result_t publish_receipt(int dir)
         if (errno == EEXIST)
             result = VERIFY_RECEIPT_EXISTS;
     }
-    /* A leftover staging entry blocks the next supervised readback. */
     if (!same_receipt_stage(dir, &created) || unlinkat(dir, RECEIPT_STAGE, 0) != 0 || !sync_fd(dir))
         return VERIFY_STAGE_UNCONFIRMED;
     return result;
@@ -1512,6 +1538,7 @@ int main(int argc, char **argv)
 #endif
     peer_t peer = {0};
     verify_result_t result;
+    bool flash_mutated = false;
 #ifndef DENEB_AVR_FIXED_SESSION
     if (opts.cache_fd && !validate_cache_fd()) {
         result = VERIFY_CACHE;
@@ -1541,8 +1568,16 @@ int main(int argc, char **argv)
         if (result == VERIFY_MATCH && opts.reset) {
             result = pulse_reset_gpio(&peer);
         }
-        if (result == VERIFY_MATCH)
-            result = run_controller(&peer, image, &opts);
+        if (result == VERIFY_MATCH) {
+            result = run_controller(&peer, image, &opts, &flash_mutated);
+#ifdef DENEB_CONTROLLER_REPAIR
+            /* The bootloader would start whatever the controller holds. Leave
+             * it in reset instead: the line keeps its level after this
+             * process, so nothing runs until a repair or the next start. */
+            if (result != VERIFY_MATCH && !write_reset_level('0'))
+                result = VERIFY_RESET;
+#endif
+        }
         /* Always release both locks. Preserve an earlier protocol failure
          * and never report success when UART cleanup failed. */
         if (!restore_peer(&peer) && result == VERIFY_MATCH)
@@ -1552,8 +1587,11 @@ int main(int argc, char **argv)
         if (result == VERIFY_MATCH)
             result = publish_receipt(dir);
 #ifdef DENEB_CONTROLLER_REPAIR
-        if (result == VERIFY_MATCH)
+        if (result == VERIFY_MATCH) {
             clear_write_marks(dir);
+            if (opts.write_flash && !flash_mutated)
+                result = VERIFY_NOT_NEEDED;
+        }
 #endif
         if (dir >= 0)
             close(dir);
@@ -1591,6 +1629,8 @@ int main(int argc, char **argv)
         [VERIFY_UNSTABLE] = "Controller readback is not repeatable",
         [VERIFY_ATTEMPTS] = "All controller write attempts are used up",
         [VERIFY_MARK] = "Cannot record the controller write attempt",
+        [VERIFY_STOP_PAGE] = "Controller stop page does not read back",
+        [VERIFY_NOT_NEEDED] = "Both confirming readbacks match the carried firmware",
 #endif
     };
     if (result == VERIFY_MATCH) {

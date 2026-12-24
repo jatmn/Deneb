@@ -318,10 +318,12 @@ controller's flash.
   update (the receipt is not among the kept settings) and after anything
   that clears the settings. Only the `boot` action runs it, so it resets
   the controller at most once per boot. `start` and `restart` do nothing.
-- **When it does not.** A receipt exists, or the verifier left an
-  unfinished receipt (`.motion-controller-firmware.sha256.new`). The
-  second case is logged as an error and needs a person: remove the file
-  only after finding out why the verifier stopped.
+- **When it does not.** A receipt exists.
+- **After a power cut while the receipt was written.** An unfinished
+  receipt (`.motion-controller-firmware.sha256.new` in `/etc/deneb`) counts
+  for nothing. The verifier removes it and compares again. Only if it
+  cannot be removed, for example because it is a directory, does the check
+  end with status 14 at every start. A person then has to remove it.
 - **A failed check never stops the boot.** Without a receipt the print
   service reports `controller_unverified`, keeps the serial port closed
   and refuses commands. A controller that holds other firmware gives
@@ -381,12 +383,21 @@ On a boot with no receipt, after the check has found other firmware:
    If either fails, nothing is written.
 2. The verifier reads the application twice, each time after a reset.
    Both must agree, and differ from the carried firmware. Anything else
-   writes nothing.
-3. It records the attempt on flash, writes all 281 application pages,
-   reads them back, starts the firmware and creates the receipt.
+   writes nothing. If both match the carried firmware, the first check
+   was wrong: the receipt is created without a write.
+3. It records the attempt on flash and writes a stop instruction to the
+   first page. Only after reading that back does it write the other pages.
+   It reads all 281 pages back, starts the firmware and creates the
+   receipt.
+
+From the failed check until the firmware has been read back, and after any
+failure, the controller is in reset or in its bootloader, so the other
+firmware does not run.
 
 A failure or a power cut leaves no receipt, and the next boot starts
-again from the check. After three attempts no boot writes again. The
+again from the check. If the write had finished, that check creates the
+receipt without another write, also after the third attempt. After three
+failed attempts no boot writes again. The
 printer then stays unverified and refuses commands. An in-place update
 or anything else that clears the settings allows three new attempts.
 `logread -e deneb-controller-receipt` shows each step.

@@ -37,8 +37,6 @@ grep -Fq "#define DENEB_MOTION_FW_NAME \"${receipt##*/}\"" "$config" ||
     fail "RECEIPT does not have the receipt's name"
 grep -Fq '#define RECEIPT_STAGE "." DENEB_MOTION_FW_NAME ".new"' "$verifier_source" ||
     fail "the verifier's unfinished receipt has another name"
-[[ $(setting UNFINISHED) == "${receipt%/*}/.${receipt##*/}.new" ]] ||
-    fail "UNFINISHED is not the verifier's unfinished receipt"
 grep -Fq "#define DENEB_AVR_UART_PATH \"$(setting UART)\"" "$verifier_source" ||
     fail "UART is not the port the verifier is pinned to"
 grep -Fq "#define DENEB_AVR_RESET_PATH \"$(setting RESET)\"" "$verifier_source" ||
@@ -130,11 +128,10 @@ STANDIN
     : > "$root/log"
 }
 
-# Point the twelve paths at the private directory. Each must be replaced once.
+# Point the eleven paths at the private directory. Each must be replaced once.
 sed -e "s|^VERIFIER=.*|VERIFIER=$root/sbin/verify|" \
     -e "s|^FIRMWARE=.*|FIRMWARE=$root/share/firmware.hex|" \
     -e "s|^RECEIPT=.*|RECEIPT=$root/etc/deneb/receipt|" \
-    -e "s|^UNFINISHED=.*|UNFINISHED=$root/etc/deneb/.receipt.new|" \
     -e "s|^LAST_ATTEMPT=.*|LAST_ATTEMPT=$root/etc/deneb/.write.3|" \
     -e "s|^UART=.*|UART=$root/dev/uart|" \
     -e "s|^RESET=.*|RESET=$root/gpio/value|" \
@@ -143,11 +140,14 @@ sed -e "s|^VERIFIER=.*|VERIFIER=$root/sbin/verify|" \
     -e "s|^MOUNT_ROOT=.*|MOUNT_ROOT=$root/sbin/mount_root|" \
     -e "s|^MOUNTS=.*|MOUNTS=$root/mounts|" \
     -e "s|^SETTINGS_STATE=.*|SETTINGS_STATE=$root/state|" "$hook" > "$copy"
-[[ $(grep -c "=$root/" "$copy") == 12 ]] || fail "could not redirect the script's paths"
+[[ $(grep -c "=$root/" "$copy") == 11 ]] || fail "could not redirect the script's paths"
 if grep -v -e '^[[:space:]]*#' -e "=$root/" "$copy" | sed 's|>/dev/null||g; s|2>/dev/null||g' |
     grep -Eq '(^|[^A-Za-z_$.])/(usr|etc|dev|sys|proc|tmp|var)/'; then
     fail "the script names a system path outside its settings"
 fi
+
+# The verifier names its staging file after the receipt.
+unfinished=.receipt.new
 
 shells=(sh)
 if command -v busybox > /dev/null && busybox sh -c : 2> /dev/null; then shells+=('busybox sh'); fi
@@ -231,14 +231,6 @@ for shell in "${shells[@]}"; do
     ln -s missing "$root/etc/deneb/receipt"
     expect_not_run "receipt is a dangling link"
 
-    # An unfinished receipt: nothing runs, and the log says why.
-    make_root
-    : > "$root/etc/deneb/.receipt.new"
-    expect_not_run "unfinished receipt" 'an unfinished receipt blocks the controller check'
-    make_root
-    ln -s missing "$root/etc/deneb/.receipt.new"
-    expect_not_run "unfinished receipt is a dangling link" 'an unfinished receipt blocks the controller check'
-
     # Anything the verifier needs is missing: it is not started.
     for missing in sbin/verify share/firmware.hex dev/uart gpio/value; do
         make_root
@@ -257,6 +249,42 @@ for shell in "${shells[@]}"; do
     make_root
     echo 'ATmega2560 application image bytes verified by readback' > "$root/answer.out"
     expect_run "match" 'the controller holds the carried firmware; receipt created' notice
+    # What a power cut leaves while the receipt is published: the staging
+    # file, created, partly written or complete (synced or not, up to the
+    # rename). The verifier runs each time, and one that finds other firmware
+    # still leads to a refusal. After the rename there is a receipt.
+    for left in created partial complete link; do
+        for status in 0 10; do
+            make_root
+            echo "$status" > "$root/answer.status"
+            echo 'Flash mismatch at byte 0x11888' > "$root/answer.err"
+            case $left in
+            created) : > "$root/etc/deneb/$unfinished" ;;
+            partial) echo ha > "$root/etc/deneb/$unfinished" ;;
+            complete) echo hash > "$root/etc/deneb/$unfinished" ;;
+            link) ln -s missing "$root/etc/deneb/$unfinished" ;;
+            esac
+            if [[ $status == 0 ]]; then
+                expect_run "unfinished receipt, $left" 'the controller holds the carried firmware; receipt created' notice
+            else
+                expect_run "unfinished receipt, $left, other firmware" 'nothing was written and the printer refuses commands' err
+            fi
+        done
+    done
+    # The same after a repair on its last attempt: a check, no other write.
+    repair_root
+    echo 0 > "$root/answer.status"
+    : > "$root/etc/deneb/.write.3"
+    echo hash > "$root/etc/deneb/$unfinished"
+    run_boot "unfinished receipt after the last attempt"
+    [[ $(< "$root/steps") == '--verify-installed with the panel showing splash' ]] ||
+        fail "$shell: unfinished receipt after the last attempt led to: $(< "$root/steps")"
+    grep -Fq 'receipt created' "$root/log" || fail "$shell: unfinished receipt after the last attempt: not logged"
+    make_root
+    echo hash > "$root/etc/deneb/receipt"
+    echo hash > "$root/etc/deneb/$unfinished"
+    expect_not_run "receipt beside an unfinished one"
+
     make_root
     echo 10 > "$root/answer.status"
     echo 'Flash mismatch at byte 0x11888' > "$root/answer.err"
@@ -290,10 +318,19 @@ for shell in "${shells[@]}"; do
     expect_repair "repair" 'the carried firmware was written to the controller and read back; receipt created' notice
     repair_root
     echo 16 > "$root/repair.status"
-    expect_repair "repair, sync uncertain" 'the receipt may not survive a power loss' warn
+    expect_repair "repair, sync uncertain" 'the controller holds the carried firmware; the receipt is written but may not survive a power loss' warn
     if grep -Fq 'refuses commands' "$root/log"; then fail "$shell: a repair with a receipt logged as a refusal"; fi
+    # Nothing had to be written after all. The log must not blame the
+    # readback, speak of a write or call it a refusal.
+    repair_root
+    echo 23 > "$root/repair.status"
+    expect_repair "repair not needed" 'two more complete readbacks match the carried firmware; nothing was written; receipt created' warn
+    if grep -Eq 'refuses commands|did not read the same|was written to' "$root/log"; then
+        fail "$shell: a repair that was not needed is logged as something else: $(< "$root/log")"
+    fi
     for case in '19:the controller did not read the same twice; nothing was written' \
                 '21:the write attempt could not be recorded; nothing was written' \
+                '22:the controller did not take the stop instruction, so no other page was changed' \
                 '10:the controller repair failed with status 10 (first line second line)' \
                 '13:the controller repair failed with status 13 (first line second line)'; do
         repair_root

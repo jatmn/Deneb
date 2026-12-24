@@ -3,7 +3,8 @@
 #
 # First boot after an install or an update: compare the motion controller
 # with the carried firmware. A match creates the receipt the print service
-# needs before it opens the controller.
+# needs before it opens the controller. A receipt that a power cut left
+# unfinished counts for nothing: the verifier removes it and compares again.
 #
 # The comparison resets the controller once. Only "boot" runs it, before
 # the print service starts, so it happens at most once per boot. "start"
@@ -20,7 +21,6 @@ START=93
 VERIFIER=/usr/sbin/deneb-motion-firmware-verify
 FIRMWARE=/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
 RECEIPT=/etc/deneb/motion-controller-firmware.sha256
-UNFINISHED=/etc/deneb/.motion-controller-firmware.sha256.new
 LAST_ATTEMPT=/etc/deneb/.motion-controller-write.3
 UART=/dev/ttyS1
 RESET=/sys/class/gpio/deneb-avr-reset/value
@@ -42,7 +42,10 @@ verifier() {
 	result=$(printf '%s' "$result" | tr '\n' ' ')
 }
 
-# The controller holds other firmware: write the carried one.
+# The controller holds other firmware: write the carried one. The verifier
+# of a repair image leaves a controller that failed its check in reset, so the
+# other firmware cannot start while this prepares the write, nor afterwards if
+# nothing is written.
 repair() {
 	say warn "the controller holds other firmware ($result)"
 	# The verifier counts its attempts in /etc/deneb, and the count must
@@ -72,13 +75,19 @@ repair() {
 		say notice "the carried firmware was written to the controller and read back; receipt created"
 		;;
 	16)
-		say warn "the carried firmware was written to the controller and read back; the receipt may not survive a power loss"
+		say warn "the controller holds the carried firmware; the receipt is written but may not survive a power loss"
 		;;
 	19)
 		say err "the controller did not read the same twice; nothing was written and the printer refuses commands"
 		;;
 	21)
 		say err "the write attempt could not be recorded; nothing was written and the printer refuses commands"
+		;;
+	22)
+		say err "the controller did not take the stop instruction, so no other page was changed; the printer refuses commands and the next start tries again while attempts are left"
+		;;
+	23)
+		say warn "the first check found a difference, but two more complete readbacks match the carried firmware; nothing was written; receipt created"
 		;;
 	*)
 		say err "the controller repair failed with status $status ($result); the printer refuses commands and the next start tries again while attempts are left"
@@ -90,12 +99,6 @@ repair() {
 # reports the controller as unverified and refuses commands.
 boot() {
 	if [ -e "$RECEIPT" ] || [ -L "$RECEIPT" ]; then
-		return 0
-	fi
-	# The verifier leaves this file only when it could not finish. It then
-	# refuses to reset the controller again until someone has looked.
-	if [ -e "$UNFINISHED" ] || [ -L "$UNFINISHED" ]; then
-		say err "an unfinished receipt blocks the controller check; the printer refuses commands"
 		return 0
 	fi
 	if [ ! -x "$VERIFIER" ] || [ ! -r "$FIRMWARE" ] || [ ! -c "$UART" ] || [ ! -w "$RESET" ]; then
