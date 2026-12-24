@@ -14,7 +14,9 @@ typedef struct {
     size_t count;
 } deneb_motion_policy_t;
 
-void deneb_motion_policy_abort(deneb_motion_policy_t *policy);
+/* From the first finish move on, E counts from where the job left the
+ * filament, and Stop puts it back there. */
+void deneb_motion_policy_abort(deneb_motion_policy_t *policy, bool finishing);
 /* The end of a job: once its last move has ended, heaters off, then a fresh
  * nozzle reading and position. They decide the moves that follow. */
 void deneb_motion_policy_finish(deneb_motion_policy_t *policy);

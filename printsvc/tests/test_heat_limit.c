@@ -7,7 +7,7 @@
 #include <inttypes.h>
 #include <sys/stat.h>
 
-enum { MINUTE = 60000, STEP = 1000 };
+enum { MINUTE = 60000, STEP = 1000, LAST = 5 };
 #define JOB_UUID "12345678-1234-4123-8123-123456789abc"
 
 static const char path[] = "heat.gcode", settings[] = "settings";
@@ -217,6 +217,55 @@ static void test_resume_dip(void)
     stop();
 }
 
+/* Resume has its own limit for the nozzle, and it names the nozzle too. */
+static void resume_until_late(double reached, int turns)
+{
+    start("M109 S210\nG1 X1 Y1\nM400\nG1 X2 Y2\nM400\nG1 X3 Y3\nM400\nG1 X10 Y10\n", "");
+    until_wait(FAKE_NOZZLE);
+    f.current[FAKE_NOZZLE] = 210;
+    until("G1 X1 Y1");
+    send_ok("PAUSE<{}");
+    for (int i = 0; i < 50 && svc.status.state != DENEB_PRINT_STATE_PAUSED; ++i)
+        fake_turn(&f, &svc, STEP);
+    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    f.current[FAKE_NOZZLE] = 30;
+    /* The time of Resume decides when the readings come. */
+    while (turns-- > 0)
+        fake_turn(&f, &svc, STEP / 4);
+    send_ok("RESUME<{}");
+    f.current[FAKE_NOZZLE] = reached;
+    hold(10 * MINUTE - LAST * STEP, DENEB_PRINT_STATE_PREPARING);
+}
+
+static void test_resume_nozzle(double reached)
+{
+    resume_until_late(reached, 0);
+    expect_stop("nozzle_timeout", "nozzle did not reach 210 C within 10 minutes");
+}
+
+/* A nozzle that gets hot in the last seconds: the reason follows the last
+ * reading that the service has, also one that arrives when the time is up. */
+static void test_resume_last_reading(void)
+{
+    unsigned cold = 0, unconfirmed = 0, resumed = 0;
+    for (int turn = 0; turn < 8 * (LAST + 1); ++turn) {
+        int late = turn / 8;
+        resume_until_late(30, turn % 8);
+        for (int i = 0; i < 2 * LAST && svc.status.state == DENEB_PRINT_STATE_PREPARING; ++i) {
+            if (i == late)
+                f.current[FAKE_NOZZLE] = 210;
+            fake_turn(&f, &svc, STEP);
+        }
+        bool stopped = svc.status.state == DENEB_PRINT_STATE_ABORTING;
+        assert(stopped == (svc.status.head_t_cur < 209));
+        cold += stopped;
+        unconfirmed += svc.status.state == DENEB_PRINT_STATE_ERROR;
+        resumed += svc.status.state == DENEB_PRINT_STATE_PRINTING;
+        stop();
+    }
+    assert(cold && unconfirmed && resumed && cold + unconfirmed + resumed == 8 * (LAST + 1));
+}
+
 int main(void)
 {
     char dir[] = "./heat-XXXXXX";
@@ -228,6 +277,9 @@ int main(void)
     test_pause(true);
     test_pause(false);
     test_resume_dip();
+    test_resume_nozzle(30);
+    test_resume_nozzle(208.5);
+    test_resume_last_reading();
     assert(!chdir("..") && !rmdir(dir));
     return 0;
 }

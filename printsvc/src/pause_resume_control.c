@@ -135,7 +135,15 @@ void deneb_pause_resume_arm_probe(deneb_print_service_t *svc, uint8_t sequence)
         .sequence = sequence,
         .pending = true,
         .previous_hot = svc->resume_probe.previous_hot,
+        .cold = svc->resume_probe.cold,
     };
+}
+
+/* At the last confirmed reading, also if poll_resume has yet to take it. */
+static bool resume_nozzle_cold(const deneb_print_service_t *svc)
+{
+    return svc->resume_probe.confirmed ?
+        svc->status.head_t_cur < svc->paused_nozzle_setpoint - 1.0f : svc->resume_probe.cold;
 }
 
 static int poll_resume(deneb_print_service_t *svc)
@@ -177,6 +185,7 @@ static int poll_resume(deneb_print_service_t *svc)
     deneb_resume_probe_t *probe = &svc->resume_probe;
     if (!probe->confirmed)
         return 0;
+    probe->cold = resume_nozzle_cold(svc);
     probe->confirmed = false;
     const deneb_heater_wait_t *saved = &svc->paused_heater_wait;
     bool need_bed = saved->active && saved->wait_bed;
@@ -191,8 +200,7 @@ static int poll_resume(deneb_print_service_t *svc)
             deneb_error_make(DENEB_ERROR_SERIAL, "resume heat not confirmed"));
         return -1;
     }
-    if (svc->status.head_t_cur < svc->paused_nozzle_setpoint - 1.0f ||
-        (need_bed && !probe->has_bed) ||
+    if (probe->cold || (need_bed && !probe->has_bed) ||
         !deneb_heater_wait_ready(saved, &svc->status)) {
         probe->previous_hot = false;
         return 0;
@@ -261,7 +269,16 @@ int deneb_pause_resume_control_pause(deneb_print_service_t *svc,
     return 0;
 }
 
-#define RESUME_TIMEOUT_MS 600000
+#define RESUME_LIMIT_MINUTES 10
+#define RESUME_TIMEOUT_MS (RESUME_LIMIT_MINUTES * 60000LL)
+
+/* End the job as Stop does, and keep the reason. */
+static int stop_late(deneb_print_service_t *svc, deneb_error_t late)
+{
+    svc->status.error = late;
+    svc->abort_requested = 1;
+    return -1;
+}
 
 /* Resume also ends a plate wait that Pause interrupted. The plate keeps the
  * rest of its own time, and Resume's own limit starts when it is ready. */
@@ -275,11 +292,8 @@ static int poll_resume_plate(deneb_print_service_t *svc)
     }
     deneb_error_t late = deneb_heater_wait_count(&svc->paused_heater_wait, &svc->status,
                                                  deneb_service_context_monotonic_ms());
-    if (late.code != DENEB_ERROR_NONE) {
-        svc->status.error = late;
-        svc->abort_requested = 1;
-        return -1;
-    }
+    if (late.code != DENEB_ERROR_NONE)
+        return stop_late(svc, late);
     svc->resume_deadline_ms = deadline_after_ms(RESUME_TIMEOUT_MS);
     return 0;
 }
@@ -343,6 +357,9 @@ int deneb_pause_resume_control_poll(deneb_print_service_t *svc)
     if (check_held_position(svc) < 0 || poll_resume_plate(svc) < 0)
         return -1;
     if (svc->resume_policy_pending && deadline_expired(svc->resume_deadline_ms)) {
+        if (resume_nozzle_cold(svc))
+            return stop_late(svc, deneb_heater_late_error(
+                false, svc->paused_nozzle_setpoint, RESUME_LIMIT_MINUTES));
         svc->resume_policy_pending = 0;
         svc->heater_wait.active = 0;
         deneb_job_lifecycle_error(&svc->status,

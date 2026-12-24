@@ -59,6 +59,14 @@ int deneb_heater_wait_ready(const deneb_heater_wait_t *wait,
                                           wait->tolerance));
 }
 
+deneb_error_t deneb_heater_late_error(bool bed, float target, int minutes)
+{
+    char detail[96];
+    snprintf(detail, sizeof(detail), "%s did not reach %.0f C within %d minutes",
+             bed ? "build plate" : "nozzle", (double)target, minutes);
+    return deneb_error_make(bed ? DENEB_ERROR_BED_TIMEOUT : DENEB_ERROR_NOZZLE_TIMEOUT, detail);
+}
+
 deneb_error_t deneb_heater_wait_count(deneb_heater_wait_t *wait,
                                       const deneb_status_t *status,
                                       long long now_ms)
@@ -74,12 +82,7 @@ deneb_error_t deneb_heater_wait_count(deneb_heater_wait_t *wait,
     wait->counted_at_ms = now_ms;
     if (*spent < limit * 60000LL)
         return deneb_error_make(DENEB_ERROR_NONE, "");
-
-    char detail[96];
-    snprintf(detail, sizeof(detail), "%s did not reach %.0f C within %d minutes",
-             bed ? "build plate" : "nozzle",
-             (double)(bed ? wait->bed_target : wait->head_target), limit);
-    return deneb_error_make(bed ? DENEB_ERROR_BED_TIMEOUT : DENEB_ERROR_NOZZLE_TIMEOUT, detail);
+    return deneb_heater_late_error(bed, bed ? wait->bed_target : wait->head_target, limit);
 }
 
 void deneb_heater_wait_apply_status(const deneb_heater_wait_t *wait,

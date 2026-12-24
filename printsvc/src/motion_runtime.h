@@ -14,6 +14,7 @@ typedef struct {
     bool has_bed;
     bool confirmed;
     bool previous_hot;
+    bool cold; /* the nozzle, at the last confirmed reading */
     uint8_t position_sequence;
     bool position_expected;
     bool position_seen;

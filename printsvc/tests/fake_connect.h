@@ -38,6 +38,10 @@ typedef struct {
     bool relative, relative_e, homed[3];
     double target[2], current[2];
     double idle_loss; /* what a hot nozzle without a target cools in M400 or G28 */
+    double motor_e;   /* E as the motor has counted it */
+    double last_e;    /* the last E move, and how much of it M401 drops */
+    double cut;
+    double flow;      /* M221, as the difference from 100 % */
     bool hide_position;
     unsigned next;    /* the packet number that it takes */
     const char *bad;  /* the only command that the next two are about, or NULL */
@@ -90,6 +94,8 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
     if ((!strncmp(line, "G28", 3) || !strcmp(line, "M400")) && !f->target[FAKE_NOZZLE] &&
         f->current[FAKE_NOZZLE] > 100)
         f->current[FAKE_NOZZLE] -= f->idle_loss;
+    if ((letter == 'M' && code == 400) || (letter == 'G' && (code == 28 || code == 92)))
+        f->last_e = 0; /* they wait until the moves have ended */
     if (letter == 'G' && code <= 1) {
         double from[4];
         memcpy(from, f->pos, sizeof(from));
@@ -100,8 +106,11 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
                 continue;
             if (f->relative || (i == FAKE_E && f->relative_e))
                 value += f->pos[i];
-            if (i == FAKE_E && f->current[FAKE_NOZZLE] >= 170)
-                f->fed += value - f->pos[i];
+            if (i == FAKE_E && f->current[FAKE_NOZZLE] >= 170) {
+                f->last_e = (value - f->pos[i]) * (100 + f->flow) / 100;
+                f->fed += f->last_e;
+                f->motor_e += f->last_e;
+            }
             if (i < FAKE_E) {
                 f->at[i] += value - f->pos[i];
                 f->least[i] = fmin(f->least[i], f->at[i]);
@@ -124,10 +133,13 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
                     (fake_word(line, "XYZ"[i], &value) && (long)value ? value : home[i]);
                 f->homed[i] = true;
             }
+        f->motor_e = f->pos[FAKE_E]; /* and it counts from the planned E */
     } else if (letter == 'G' && code == 92) {
         for (int i = FAKE_X; i <= FAKE_E; ++i)
             if (fake_word(line, "XYZE"[i], &value))
                 f->pos[i] = value;
+        if (fake_word(line, 'E', &value))
+            f->motor_e = value;
     } else if (letter == 'G' && (code == 90 || code == 91)) {
         f->relative = code == 91;
     } else if (letter == 'M' && (code == 82 || code == 83)) {
@@ -139,6 +151,14 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         /* There is one nozzle. */
         if (code == 140 || !fake_word(line, 'T', &value) || value < 1)
             (void)fake_word(line, 'S', &f->target[code == 140]);
+    } else if (letter == 'M' && code == 221) {
+        if (fake_word(line, 'S', &value))
+            f->flow = value - 100;
+    } else if (letter == 'M' && code == 401) {
+        /* Moves end where they are, and E is then what the motor has done. */
+        double cut = copysign(fmin(f->cut, fabs(f->last_e)), f->last_e);
+        f->fed -= cut;
+        f->pos[FAKE_E] = f->motor_e -= cut;
     } else if (letter == 'M' && (code == 18 || code == 84)) {
         for (int i = FAKE_X; i <= FAKE_Z; ++i)
             if (!strpbrk(line + 1, "XYZE") || strchr(line + 1, "XYZ"[i]))

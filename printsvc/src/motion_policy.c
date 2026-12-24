@@ -20,7 +20,7 @@ static void policy_add(deneb_motion_policy_t *policy, const char *command)
     policy->count++;
 }
 
-void deneb_motion_policy_abort(deneb_motion_policy_t *policy)
+void deneb_motion_policy_abort(deneb_motion_policy_t *policy, bool finishing)
 {
     policy_clear(policy);
     /* Stop may interrupt preparation or any XYZ or extrusion mode. */
@@ -31,6 +31,10 @@ void deneb_motion_policy_abort(deneb_motion_policy_t *policy)
     policy_add(policy, DENEB_GCODE_WAIT_FOR_MOVES);
     policy_add(policy, DENEB_GCODE_ABSOLUTE_MODE);
     policy_add(policy, "M82");
+    /* M401 takes the real position over from the motors, so this feeds what
+     * the finish has pulled back and not yet returned. */
+    if (finishing)
+        policy_add(policy, "G1 E0 F900");
     policy_add(policy, DENEB_GCODE_DISABLE_ALL_STEPPERS);
 }
 
@@ -67,6 +71,10 @@ void deneb_motion_policy_finish_moves(deneb_motion_policy_t *policy, float nozzl
         snprintf(retract, sizeof(retract), "G1 X%d Y%d E-6.5 F9000",
                  x < DENEB_GCODE_MAX_POSITION_X_MM / 2 ? 10 : -10,
                  y < DENEB_GCODE_MAX_POSITION_Y_MM / 2 ? 10 : -10);
+    /* For a Stop during these moves. With another flow, the motor would not
+     * feed what the controller counts. */
+    policy_add(policy, "G92 E0");
+    policy_add(policy, DENEB_GCODE_DEFAULT_FLOW);
     /* Relative mode covers E too, whatever mode the job left behind. */
     policy_add(policy, DENEB_GCODE_RELATIVE_MODE);
     if (hot)

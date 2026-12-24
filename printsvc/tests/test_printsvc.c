@@ -1875,7 +1875,7 @@ static void test_motion_sender_policy(void)
            DENEB_ERROR_COMMAND);
 
     deneb_flow_init(&flow);
-    deneb_motion_policy_abort(&policy);
+    deneb_motion_policy_abort(&policy, false);
     assert(deneb_motion_sender_apply_policy(&flow, &serial, 0, &policy) == 0);
     assert(flow.sent_count == policy.count);
     assert(deneb_flow_inflight(&flow) == policy.count);
@@ -8945,7 +8945,7 @@ static void test_motion_policy(void)
 {
     deneb_motion_policy_t policy;
 
-    deneb_motion_policy_abort(&policy);
+    deneb_motion_policy_abort(&policy, false);
     assert(policy.count == 8);
     assert(strcmp(policy.commands[0], "M401") == 0);
     assert(strcmp(policy.commands[1], "M104 S0") == 0);
@@ -8967,8 +8967,8 @@ static void test_motion_policy(void)
     assert(strcmp(policy.commands[3], "M105") == 0);
     assert(strcmp(policy.commands[4], "M114") == 0);
     static const char *const moves[] = {
-        DENEB_GCODE_RELATIVE_MODE, "G1 X10 Y-10 E-6.5 F9000", "G1 Z3 F2400", "G28 X Y",
-        "G1 E6.5 F900", DENEB_GCODE_ABSOLUTE_MODE, DENEB_GCODE_HOME_Z,
+        "G92 E0", "M221 S100", DENEB_GCODE_RELATIVE_MODE, "G1 X10 Y-10 E-6.5 F9000", "G1 Z3 F2400",
+        "G28 X Y", "G1 E6.5 F900", DENEB_GCODE_ABSOLUTE_MODE, DENEB_GCODE_HOME_Z,
         DENEB_GCODE_FAN_OFF, DENEB_GCODE_WAIT_FOR_MOVES, DENEB_GCODE_DISABLE_ALL_STEPPERS};
     deneb_motion_policy_finish_moves(&policy, 210, true, 40, 200);
     assert(policy.count == sizeof(moves) / sizeof(moves[0]));
@@ -8976,12 +8976,12 @@ static void test_motion_policy(void)
         assert(strcmp(policy.commands[i], moves[i]) == 0);
     assert(deneb_motion_policy_contains_xy_home(&policy));
     deneb_motion_policy_finish_moves(&policy, 210, false, 40, 200);
-    assert(strcmp(policy.commands[1], "G1 E-6.5 F2700") == 0);
+    assert(strcmp(policy.commands[3], "G1 E-6.5 F2700") == 0);
     /* Too cold to give the filament back in time: no retract either. */
     deneb_motion_policy_finish_moves(&policy, 189, true, 40, 200);
     assert(policy.count == sizeof(moves) / sizeof(moves[0]) - 2);
-    assert(strcmp(policy.commands[1], "G1 Z3 F2400") == 0);
-    assert(strcmp(policy.commands[3], DENEB_GCODE_ABSOLUTE_MODE) == 0);
+    assert(strcmp(policy.commands[3], "G1 Z3 F2400") == 0);
+    assert(strcmp(policy.commands[5], DENEB_GCODE_ABSOLUTE_MODE) == 0);
 
     deneb_motion_policy_pause(&policy);
     assert(policy.count == 2);

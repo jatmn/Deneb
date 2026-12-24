@@ -109,6 +109,10 @@ identity.
   and homes XY. It feeds the 6.5 mm forward again, homes Z, stops the fan, waits,
   releases the motors and clears the active file/source/UUID/heater state. Each
   move names its own speed, so the last one of the file has no effect.
+  - These moves start with `G92 E0` and `M221 S100`. After `M401`, E is what the
+    motor has really done, so on Abort `G1 E0` returns the part of the retract
+    that is missing. The controller does not count a flow override of the file in
+    E, so both moves use 100 %. The next job starts with 100 % too.
   - The filament goes forward again because a job without a `G280` prime starts
     from the nozzle tip, and a prime of 8.5 mm does not make up for this retract
     and Cura's own 6.5 mm at the end of a file.

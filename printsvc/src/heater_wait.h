@@ -45,6 +45,8 @@ int deneb_heater_wait_ready(const deneb_heater_wait_t *wait,
                             const deneb_status_t *status);
 bool deneb_heater_wait_bed_ready(const deneb_heater_wait_t *wait,
                                  const deneb_status_t *status);
+/* The error that names the heater that took too long. */
+deneb_error_t deneb_heater_late_error(bool bed, float target, int minutes);
 /* Count the time since the last call and return the error to stop the job
  * with once a heater has used up its limit. The nozzle's time starts when
  * the plate is ready. Resume clears counted_at_ms to skip the time in Pause. */
