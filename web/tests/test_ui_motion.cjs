@@ -2141,3 +2141,110 @@ async function jobsLogin() {
     assert.equal(streams.at(-1), '/api/v1/deneb/events');
 }
 jobsLogin().catch(error => { console.error(error); process.exitCode = 1; });
+
+// Drive the real Settings and setup handlers. Each password message uses the
+// page language and follows a switch while it shows.
+async function passwordMessages() {
+    const toasts = [], timers = [];
+    const node = () => {
+        const attributes = {};
+        return {
+            textContent: '', value: '',
+            setAttribute(name, value) { attributes[name] = String(value); },
+            getAttribute(name) { return attributes[name] ?? null; },
+            removeAttribute(name) { delete attributes[name]; },
+            remove() { toasts.splice(toasts.indexOf(this), 1); }
+        };
+    };
+    const elements = {};
+    let reply;
+    const answer = (status, data) => ({status, ok: status === 200, json: async () => data});
+    const client = {
+        window: {location: {protocol: 'https:', hash: '#/settings'}},
+        document: {
+            addEventListener() {}, createElement: node, documentElement: {},
+            body: {appendChild: toast => toasts.push(toast)},
+            getElementById: id => elements[id] || null,
+            querySelectorAll: selector => selector !== '[data-i18n]' ? [] :
+                [...toasts, ...Object.values(elements)].filter(el => el.getAttribute('data-i18n'))
+        },
+        localStorage: {getItem: () => null, setItem() {}, removeItem() {}},
+        EventSource: function() { this.addEventListener = this.close = () => {}; },
+        setTimeout: (fn, ms) => { if (ms === 3000) timers.push(fn); }, clearTimeout() {},
+        fetch: async url => {
+            if (url.endsWith('/deneb/setup')) return reply();
+            if (url.endsWith('/deneb/config')) return answer(200, {auth_enabled: true});
+            return answer(200, require('../www/locales/' + url.split('/locale/')[1] + '.json'));
+        }
+    };
+    vm.createContext(client);
+    for (const file of ['i18n', 'api', 'ui', 'app'])
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
+    const {Deneb: app} = client;
+    const accepted = () => answer(200, {token: 'fixture', expires: Date.now() / 1000 + 600});
+    const text = (lang, key) => require('../www/locales/' + lang + '.json')[key];
+    // The page templates own the elements and their live regions.
+    function open(name) {
+        for (const id of Object.keys(elements)) delete elements[id];
+        for (const [tag, id] of app.ui.pages[name]().matchAll(/<[^>]* id="([^"]+)"[^>]*>/g)) {
+            elements[id] = node();
+            for (const [, attribute, value] of tag.matchAll(/ ([\w-]+)="([^"]*)"/g))
+                elements[id].setAttribute(attribute, value);
+        }
+    }
+    const languages = ['nl', 'de', 'fr', 'zh-Hans', 'en'];
+    for (const [at, lang] of languages.entries()) {
+        const next = languages[(at + 1) % languages.length];
+        for (const [page, key, act] of [
+            ['settings', 'web.settings.password_required', () => app.toggleAuth()],
+            ['setup', 'web.setup.mismatch', () => {
+                elements['setup-password'].value = 'one';
+                elements['setup-confirm'].value = 'two';
+                app.setup(true);
+            }]
+        ]) {
+            await app.i18n.load(lang);
+            open(page);
+            reply = () => assert.fail('no request without a usable password');
+            act();
+            assert.equal(toasts.length, 1);
+            assert.equal(toasts[0].getAttribute('role'), 'alert');
+            assert.equal(toasts[0].textContent, text(lang, key));
+            await app.i18n.load(next);
+            assert.equal(toasts[0].textContent, text(next, key), key + ' keeps ' + lang);
+            timers.splice(0).forEach(expire => expire());
+            assert.equal(toasts.length, 0);
+        }
+
+        // A change that worked is a status next to the button, never an alert.
+        await app.i18n.load(lang);
+        open('settings');
+        elements['new-password'].value = 'example';
+        reply = accepted;
+        await app.changePassword();
+        assert.deepEqual(toasts.map(toast => toast.textContent), []);
+        const result = elements['auth-result'];
+        assert.equal(result.getAttribute('role'), 'status');
+        assert.equal(result.textContent, text(lang, 'web.settings.password_changed'));
+        await app.i18n.load(next);
+        assert.equal(result.textContent, text(next, 'web.settings.password_changed'));
+
+        // The next attempt drops it for good, whatever its outcome.
+        reply = () => {
+            assert.equal(result.textContent, '');
+            return answer(503, {outcome: 'rejected', message: 'Access unchanged'});
+        };
+        await app.changePassword();
+        await app.i18n.load(lang);
+        assert.equal(result.textContent, '');
+        assert.deepEqual(toasts.map(toast => toast.textContent), ['Access unchanged']);
+        timers.splice(0).forEach(expire => expire());
+    }
+    // Settings can close before the reply arrives. A saved change is no error.
+    open('settings');
+    elements['new-password'].value = 'example';
+    reply = () => { open('about'); return accepted(); };
+    await app.changePassword();
+    assert.equal(toasts.length, 0);
+}
+passwordMessages().catch(error => { console.error(error); process.exitCode = 1; });

@@ -732,11 +732,12 @@ Deneb.ui = {
         return m + 'm';
     },
 
-    showError: function(msg) {
-        /* Simple toast */
+    /* Simple toast. With its catalog key it follows a language switch. */
+    showError: function(msg, key) {
         var toast = document.createElement('div');
         toast.className = 'toast';
         toast.setAttribute('role', 'alert');
+        if (key) toast.setAttribute('data-i18n', key);
         toast.textContent = msg;
         document.body.appendChild(toast);
         setTimeout(function() { toast.remove(); }, 3000);
@@ -986,6 +987,7 @@ Deneb.ui = {
                 '<label for="new-password" data-i18n="web.settings.new_password">New Password</label>' +
                 '<input type="password" class="input" id="new-password" placeholder="">' +
                 '<button class="btn-primary btn-block" onclick="Deneb.changePassword()" data-i18n="web.settings.change_password">Change Password</button>' +
+                '<p id="auth-result" role="status"></p>' +
                 '</div>' +
                 (Deneb.network ? Deneb.network.controls() : "") +
                 '<section class="card" id="sound-card" hidden>' +
