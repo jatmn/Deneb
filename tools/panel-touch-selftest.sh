@@ -43,6 +43,37 @@ events() {
     od -An -v -tx1 -w16 "$work_dir/events" | sed 's/^ //'
 }
 
+# Print the size of each write that a command makes to its stdout. A pipe in
+# packet mode keeps the writes apart, however late they are read.
+cat > "$work_dir/writes.c" <<'EOT'
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+
+int main(int argc, char **argv)
+{
+    int ends[2];
+    char data[64];
+    ssize_t size;
+
+    if (argc < 2 || pipe2(ends, O_DIRECT))
+        return 1;
+    if (!fork()) {
+        dup2(ends[1], 1);
+        close(ends[0]);
+        close(ends[1]);
+        execvp(argv[1], argv + 1);
+        _exit(127);
+    }
+    close(ends[1]);
+    while ((size = read(ends[0], data, sizeof(data))) > 0)
+        printf("%zd ", size);
+    return 0;
+}
+EOT
+cc -O2 -o "$work_dir/writes" "$work_dir/writes.c"
+
 zero='00 00 00 00 00 00 00 00'
 press="$zero 01 00 4a 01 01 00 00 00"
 release="$zero 01 00 4a 01 00 00 00 00"
@@ -63,6 +94,22 @@ $report"
     run "$shell" panel_tap 319 0
     [[ $(events | sed -n 1,2p) == "$zero 03 00 00 00 fb ff ff ff
 $zero 03 00 01 00 3f 01 00 00" ]] || fail "$shell: wrong position for a tap at 319 0"
+
+    # The kernel refuses part of an event. The image's printf writes early
+    # when a byte is 10 (row 15, columns 10 and 266): print in two pieces.
+    # shellcheck disable=SC2016,SC2086  # As in run.
+    writes=$("$work_dir/writes" $shell -c 'printf() { command printf "$@" | { dd bs=9 count=1 2>/dev/null; cat; }; }
+        . "$1"; panel_press 266 15; panel_release' sh "$helper")
+    [[ $writes == '16 16 16 16 16 16 ' ]] || fail "$shell: a tap was written in pieces of $writes"
+    run "$shell" panel_tap 266 15
+    [[ $(events | sed -n 1,2p) == "$zero 03 00 00 00 0a 00 00 00
+$zero 03 00 01 00 0a 01 00 00" ]] || fail "$shell: wrong position for a tap at 266 15"
+
+    # shellcheck disable=SC2016,SC2086  # As in run.
+    if PANEL_TOUCH_DEVICE=/dev/full $shell -c '. "$1"; panel_tap 266 15' sh "$helper" 2> "$work_dir/errors"; then
+        fail "$shell: a failed write looks like a tap"
+    fi
+    grep -q '^panel-touch: ' "$work_dir/errors" || fail "$shell: a failed write gives no message"
 
     for point in "320 5" "5 240" "-1 5" "08 5" "1e2 5" "5" "5 1000000000000000000000"; do
         : > "$work_dir/events"
