@@ -24,6 +24,11 @@ typedef enum {
 typedef struct {
     float position[DENEB_AXES];     /* millimetres, as in the job file */
     bool known[DENEB_AXES];
+    /* Where the next move starts. An arc that the controller skips changes
+     * the position it reports, but not this. */
+    float start[DENEB_AXES];
+    bool start_known[DENEB_AXES];
+    bool doubt[DENEB_AXES];         /* or it starts at the position */
     bool homed[DENEB_AXIS_E];
     deneb_positioning_t axes;       /* G90/G91. G91 includes the extruder. */
     deneb_positioning_t extruder;   /* M82/M83 */
@@ -31,7 +36,6 @@ typedef struct {
     float highest;                  /* highest Z at which this job fed filament */
     float pulled_back;              /* filament retracted and not yet returned */
     bool unclear;                   /* an unreviewed or dropped command */
-    bool behind;                    /* until the next move: the last arc may not have run */
     bool origin_changed;            /* outlives the job: M206 and similar */
 } deneb_position_tracker_t;
 

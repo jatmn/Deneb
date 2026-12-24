@@ -73,105 +73,135 @@ static deneb_positioning_t axis_positioning(const deneb_position_tracker_t *t, i
     return t->extruder;
 }
 
+/* Whether the next move may start somewhere else than at the position. */
+static bool is_behind(const deneb_position_tracker_t *t, int axis)
+{
+    return t->doubt[axis] || t->start_known[axis] != t->known[axis] ||
+           t->start[axis] != t->position[axis];
+}
+
+static void start_at_position(deneb_position_tracker_t *t, int axis)
+{
+    t->start[axis] = t->position[axis];
+    t->start_known[axis] = t->known[axis];
+    t->doubt[axis] = false;
+}
+
+/* G28 and G92 for X, Y or Z make the controller start from the position it
+ * reports. An axis that was elsewhere then has another origin, and filament
+ * that a skipped arc left out is never fed. */
+static void accept_position(deneb_position_tracker_t *t)
+{
+    for (int axis = 0; axis < DENEB_AXES; axis++) {
+        if (axis != DENEB_AXIS_E && is_behind(t, axis))
+            t->homed[axis] = false;
+        start_at_position(t, axis);
+    }
+}
+
+typedef enum { ARC_RUNS, ARC_SKIPPED, ARC_DOUBTFUL } arc_t;
+
 /* The controller takes the center from I and J, zero if missing. It turns
  * from the start to the direction of the end, backwards for G2, and moves to
  * the end itself last. The distance of the end from the center plays no part.
  * If the turn and the height come to less than 0.001 mm, it skips the arc but
  * still reports the end as its position. With the end in line with start and
- * center, that is a full circle or nothing, and rounding can decide which. */
-static bool arc_reaches_end(const float from[], const float to[], float rise,
-                            const words_t *words, bool clockwise)
+ * center, that is a full circle or nothing, and rounding can decide which.
+ * A change that is not known is NAN and leaves the answer open. */
+static arc_t arc_outcome(const float change[], const words_t *words, bool clockwise)
 {
     float i = words->value['I' - 'A'], j = words->value['J' - 'A'];
-    float dx = to[DENEB_AXIS_X] - from[DENEB_AXIS_X], dy = to[DENEB_AXIS_Y] - from[DENEB_AXIS_Y];
+    float dx = change[DENEB_AXIS_X], dy = change[DENEB_AXIS_Y];
+    float rise = fabsf(change[DENEB_AXIS_Z]);
     float x = dx - i, y = dy - j, radius = hypotf(i, j);
-    if (fabsf(rise) > 2 * ARC_SHORTEST_MM)
-        return true;
+    if (rise > 2 * ARC_SHORTEST_MM)
+        return ARC_RUNS;
     if (!(radius > 0))
-        return false;
+        return rise < ARC_SHORTEST_MM / 2 ? ARC_SKIPPED : ARC_DOUBTFUL;
     /* Along one axis nothing is rounded, and G2 always turns all the way. */
     if (clockwise && ((i == 0 && dx == 0) || (j == 0 && dy == 0)))
-        return true;
+        return ARC_RUNS;
     /* The turn from the line to the end, measured where the arc starts. More
      * than half a circle comes out negative. */
     float turn = atan2f(j * x - i * y, -i * x - j * y) * radius * (clockwise ? -1 : 1);
     /* What rounding can add or take away, with room to spare. An end close to
      * the center hardly has a direction. */
     float doubt = (0.0005f + 2e-6f * radius) * fmaxf(1, radius / hypotf(x, y));
-    return turn < -doubt || turn > ARC_SHORTEST_MM + doubt;
+    return turn < -doubt || turn > ARC_SHORTEST_MM + doubt ? ARC_RUNS : ARC_DOUBTFUL;
 }
 
 /* Filament fed along a move can stand on the plate up to its higher end. */
-static void raise_highest(deneb_position_tracker_t *t, const float before[],
-                          const bool was_known[])
+static void raise_highest(deneb_position_tracker_t *t)
 {
     float top = DENEB_GCODE_MAX_POSITION_Z_MM;
-    if (was_known[DENEB_AXIS_Z] && t->known[DENEB_AXIS_Z])
-        top = fmaxf(before[DENEB_AXIS_Z], t->position[DENEB_AXIS_Z]);
+    if (t->homed[DENEB_AXIS_Z] && t->known[DENEB_AXIS_Z] && t->start_known[DENEB_AXIS_Z])
+        top = fmaxf(t->start[DENEB_AXIS_Z], t->position[DENEB_AXIS_Z]);
     if (top > t->highest)
         t->highest = top;
 }
 
 /* Any filament fed along a path counts. In one spot only new filament does,
  * not what a retract had pulled back, so repeated pauses do not raise this. */
-static void track_filament(deneb_position_tracker_t *t, const float before[],
-                           const bool was_known[], bool path)
+static void track_filament(deneb_position_tracker_t *t, bool path)
 {
-    float fed = t->position[DENEB_AXIS_E] - before[DENEB_AXIS_E];
-    bool fresh = !was_known[DENEB_AXIS_E] || fed > t->pulled_back;
+    float fed = t->position[DENEB_AXIS_E] - t->start[DENEB_AXIS_E];
+    bool fresh = t->doubt[DENEB_AXIS_E] || fed > t->pulled_back ||
+                 t->known[DENEB_AXIS_E] != t->start_known[DENEB_AXIS_E];
 
     t->pulled_back = fresh ? 0 : t->pulled_back - fed;
     if (fresh || (path && fed > 0))
-        raise_highest(t, before, was_known);
+        raise_highest(t);
 }
 
 static void track_move(deneb_position_tracker_t *t, const words_t *words, unsigned long code)
 {
-    float before[DENEB_AXES];
-    bool was_known[DENEB_AXES], arc = code == 2 || code == 3;
-    bool path = arc; /* an arc that ends where it starts is a full circle */
-    bool catching_up = t->behind;
+    float change[DENEB_AXES] = {0}, pulled_back = t->pulled_back;
+    bool path = code == 2 || code == 3; /* ending where it starts is a full circle */
 
     if (words->bare) {
         t->unclear = true;
         return;
     }
-    memcpy(before, t->position, sizeof(before));
-    memcpy(was_known, t->known, sizeof(was_known));
     for (int axis = 0; axis < DENEB_AXES; axis++) {
         char letter = "XYZE"[axis];
         deneb_positioning_t mode = axis_positioning(t, axis);
-        if (!has(words, letter))
-            continue;
-        float value = words->value[letter - 'A'];
-        if (mode == DENEB_POSITIONING_RELATIVE) {
-            /* Same order and precision as the controller. */
-            t->position[axis] = value + t->position[axis];
-        } else {
-            t->position[axis] = value;
-            t->known[axis] = mode == DENEB_POSITIONING_ABSOLUTE;
+        if (has(words, letter)) {
+            float value = words->value[letter - 'A'], before = t->position[axis];
+            if (mode == DENEB_POSITIONING_RELATIVE) {
+                /* Same order and precision as the controller. */
+                t->position[axis] = value + before;
+                change[axis] = t->position[axis] - before;
+            } else {
+                bool absolute = mode == DENEB_POSITIONING_ABSOLUTE;
+                t->position[axis] = value;
+                change[axis] = absolute && t->known[axis] ? value - before : NAN;
+                t->known[axis] = absolute;
+                t->doubt[axis] |= !absolute;
+            }
         }
-        if (axis != DENEB_AXIS_E && (!t->known[axis] || t->position[axis] != before[axis]))
+        if (axis != DENEB_AXIS_E && is_behind(t, axis))
             path = true;
     }
     if (has(words, 'F') && words->value['F' - 'A'] > 0)
         t->feedrate = words->value['F' - 'A'];
-    float rise = was_known[DENEB_AXIS_Z] ?
-        t->position[DENEB_AXIS_Z] - before[DENEB_AXIS_Z] : 0;
-    t->behind = arc && (!was_known[DENEB_AXIS_X] || !was_known[DENEB_AXIS_Y] ||
-                        !arc_reaches_end(before, t->position, rise, words, code == 2));
-    if (has(words, 'E'))
-        track_filament(t, before, was_known, path);
-    if (catching_up) /* this move feeds what the skipped arc left out */
-        raise_highest(t, before, was_known);
+    arc_t arc = code < 2 ? ARC_RUNS : arc_outcome(change, words, code == 2);
+    if (arc == ARC_SKIPPED)
+        return; /* the next move starts where this one did */
+    track_filament(t, path);
+    if (arc == ARC_DOUBTFUL)
+        t->pulled_back = fminf(t->pulled_back, pulled_back);
+    for (int axis = 0; axis < DENEB_AXES; axis++) {
+        if (arc == ARC_DOUBTFUL)
+            t->doubt[axis] = is_behind(t, axis);
+        else
+            start_at_position(t, axis);
+    }
 }
 
 static void track_home(deneb_position_tracker_t *t, const words_t *words)
 {
     bool all = !has(words, 'X') && !has(words, 'Y') && !has(words, 'Z');
-    /* This gives the axes that stay the reported position as their own. */
-    if (t->behind && !all)
-        t->unclear = true;
+    accept_position(t);
     for (int axis = 0; axis < DENEB_AXIS_E; axis++) {
         char letter = "XYZ"[axis];
         if (!all && !has(words, letter))
@@ -180,7 +210,7 @@ static void track_home(deneb_position_tracker_t *t, const words_t *words)
         t->homed[axis] = words->value[letter - 'A'] == 0;
         /* The home coordinate is not in the reply. The next absolute move
          * gives the axis a known one. */
-        t->known[axis] = false;
+        t->known[axis] = t->start_known[axis] = false;
     }
 }
 
@@ -194,21 +224,24 @@ static void track_set_position(deneb_position_tracker_t *t, const words_t *words
         char letter = "XYZE"[axis];
         if (!has(words, letter))
             continue;
-        float value = words->value[letter - 'A'];
-        if (axis != DENEB_AXIS_E && t->behind)
-            t->unclear = true; /* as for a single homed axis */
-        /* Another X, Y or Z origin hides where the build volume ends. */
-        if (axis != DENEB_AXIS_E && (!t->known[axis] || t->position[axis] != value))
-            t->homed[axis] = false;
-        t->position[axis] = value;
+        t->position[axis] = words->value[letter - 'A'];
         t->known[axis] = true;
+        /* Another X, Y or Z origin hides where the build volume ends. */
+        if (axis == DENEB_AXIS_E)
+            start_at_position(t, axis);
+        else
+            accept_position(t);
     }
 }
 
 static void release_axes(deneb_position_tracker_t *t)
 {
+    for (int axis = 0; axis < DENEB_AXES; axis++) {
+        t->doubt[axis] |= t->start_known[axis] != t->known[axis];
+        t->known[axis] = t->start_known[axis] = false;
+    }
     memset(t->homed, 0, sizeof(t->homed));
-    memset(t->known, 0, sizeof(t->known));
+    t->pulled_back = 0;
 }
 
 static void track_m_code(deneb_position_tracker_t *t, unsigned code, const char *args)
@@ -307,11 +340,11 @@ bool deneb_position_tracker_trusted(const deneb_position_tracker_t *t)
 {
     static const float limit[] = {DENEB_GCODE_MAX_POSITION_X_MM, DENEB_GCODE_MAX_POSITION_Y_MM,
                                   DENEB_GCODE_MAX_POSITION_Z_MM};
-    if (t->unclear || t->behind || t->origin_changed || !(t->feedrate > 0) ||
+    if (t->unclear || t->origin_changed || !(t->feedrate > 0) ||
         t->axes == DENEB_POSITIONING_UNKNOWN || t->extruder == DENEB_POSITIONING_UNKNOWN)
         return false;
     for (int axis = 0; axis < DENEB_AXES; axis++) {
-        if (!t->known[axis] || !isfinite(t->position[axis]))
+        if (!t->known[axis] || is_behind(t, axis) || !isfinite(t->position[axis]))
             return false;
         if (axis < DENEB_AXIS_E &&
             (!t->homed[axis] || t->position[axis] < 0 || t->position[axis] > limit[axis]))

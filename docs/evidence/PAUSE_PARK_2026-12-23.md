@@ -31,12 +31,12 @@ report. The head leaves the part only if
 - the report matches the followed position within 0.02 mm on all four axes.
 
 In every other case Pause holds in place as before. That includes a pause
-during preparation or a heat wait, a moved origin (`G92` on X, Y or Z,
-`M206`), released motors, a command the tracker does not know or cannot read
-without doubt, and a sequence reset that may have dropped a command. Any of
-these ends parking for the rest of that job, because the modes or the origin
-may have changed. Commands that change stored offsets or axis settings end it
-until the service restarts.
+during preparation or a heat wait, a moved origin (`G92` on X, Y or Z, or
+`G28` with a number) and released motors. Homing the axis ends the last two.
+A command that the tracker does not know or cannot read without doubt, and a
+sequence reset that may have dropped a command, end parking for the rest of
+that job. Commands that change stored offsets or axis settings, such as `M206`,
+end it until the service restarts.
 
 Arcs need more care. The controller turns from the start to the direction of
 the end, backwards for G2, and moves to the end itself last. If turn and height
@@ -55,17 +55,35 @@ and filament that it never fed. The tracker makes the same calculation:
 | Changes the height by 0.001 mm or more | Always runs |
 | Only feeds filament | Skipped |
 
-Where rounding could change the result, the tracker assumes a skipped arc. That
-is up to 0.0005 mm at each limit, plus 0.002 mm per meter of radius, and more
-if the end is closer to the center than the start.
+Where rounding could change the result, the tracker expects both. That is up to
+0.0005 mm at each limit, plus 0.002 mm per meter of radius, and more if the end
+is closer to the center than the start.
 
-A skipped arc matters only until the next move. The controller plans that move
-from the place where it really is to the place that the job names, and feeds the
-missing filament on the way. So a Pause directly after the arc holds in place,
-and after the next move the head parks again. That move counts as printed up to
-its higher end. Two commands in between end parking for the rest of the job:
-`G28` for single axes and `G92` on X, Y or Z turn the reported position into
-the real one.
+After a skipped arc the controller keeps two positions: the one it reports, and
+the one from which it plans the next move. The tracker keeps both too. As long
+as they differ, Pause holds in place. What brings them together decides what
+happens to the distance and the filament that the arc left out:
+
+| Next command | Position | Filament |
+| --- | --- | --- |
+| A move, with or without X, Y, Z or E | The head goes from the real place to the place in the job. It can park again. | Fed on this move, which counts as printed up to its higher end |
+| `G92 E` | Still differs until the next move | Never fed. The next move prints nothing. |
+| `G28` | Known again with the next absolute move | Never fed |
+| `G28` for single axes, or `G92` on X, Y or Z | The other axes that were left behind have another origin. Pause holds in place until they are homed. | Never fed |
+| `M84` | Unknown until `G28` | Fed on the next move |
+
+The tracker knows less than the controller, so it stays careful in these cases:
+
+- After `G28` an axis has no known place until the job names one. The reply does
+  not contain the home coordinate. Filament fed before that counts as printed at
+  the top of the build volume, and so does filament fed while the origin of Z has
+  moved or its motor was released.
+- An origin that was moved counts as moved until the axis is homed, even if a
+  later `G92` happens to restore it.
+- `M84` for one of X, Y and Z counts for all of them.
+- An arc within the rounding margin counts as run and as skipped.
+- Filament that returns after a retract counts as printed if the head moves at
+  the same time.
 
 The stock controller firmware on the emulated printer ran and skipped these as
 the published source predicts:
@@ -84,6 +102,18 @@ the published source predicts:
 | X100 Y100 | `G3 X110 Y120 I10` | Three quarters of the circle, then to the end |
 | X100 Y100 | `G2 X110 Y110` | Skipped |
 | X100 Y100 | `G2 X110 Y110 Z0.6` | Straight to the end |
+
+It also did what the table above says after a skipped arc. Each row starts at
+X100 Y100 with `G3 X120 Y110 R10` and ends with `G0 X60 Y60`:
+
+| In between | Head at the end | Filament fed on the way |
+| --- | --- | --- |
+| `G92 E0` (the arc had 5 mm) | X60 Y60 | None |
+| `G28` (the arc had 5 mm) | X60 Y60 | None |
+| `G28 X` (the arc had 5 mm) | X60 Y50 | None |
+| `G92 X120` | X40 Y50 | - |
+| `G92 X100` | X60 Y50 | - |
+| `M84` (the arc had 5 mm) | X60 Y60 | 5.00 mm |
 
 The controller skips other moves too, but these need no care. It leaves out a
 move of five steps or less (0.06 mm in X and Y, 0.01 mm of filament), and the
@@ -150,11 +180,8 @@ as in a run without a pause.
   hold in place.
 - Six skipped arcs: Pause holds in place directly after the arc and parks after
   the next move. The simulated controller skips arcs by the published formula,
-  and its next move feeds what they left out.
-- The tracker against that formula: 36 arcs for every way to a zero length,
-  12 commands after a skipped arc, and 20,000 random arcs, most of them around
-  the zero point. It never trusts an arc that the formula skips, and doubts
-  others only within the margin.
+  and its next move feeds what they left out. Four more jobs go on with `G92 E0`
+  and a travel at Z203, or with `G28`. Pause parks 10 mm above the print there too.
 - Draining, leaving or holding, and returning that take 59 seconds each, and a
   drain that takes longer than its 60 seconds.
 - A lost reply, a lost command, a damaged packet, a garbled or shifted
@@ -163,9 +190,23 @@ as in a run without a pause.
 - While parked: a second Pause, refused heater and motion commands, a head
   that was moved, and a closed port.
 
+[test_position_tracker.c](../../printsvc/tests/test_position_tracker.c) compares
+the tracker with a small model of the published controller source. The model
+keeps the reported position, the place where the next move starts, the place of
+the head, and the highest point with new filament.
+
+- 50,000 random jobs of about 45 commands each: straight moves and arcs, with
+  and without E, many of the arcs skipped or within the margin, `G28` for all
+  and for single axes, `G92` on each axis, M82/M83, G90/G91 and M84. After every
+  command the tracker must not trust a wrong position or miss a printed height.
+  It must also trust a right position and count no height without filament,
+  except in the cases listed above.
+- 36 arcs for every way to a zero length, 12 commands after a skipped arc, and
+  20,000 random arcs, most of them around the zero point.
+
 With the print service from before this change the first pause fails at the
 check for the parked position. All print service tests pass in the development
-and in the image configuration. The new test also passes with the address and
+and in the image configuration. Both tests also pass with the address and
 undefined behavior sanitizers.
 
 ```sh
@@ -182,10 +223,11 @@ four layers, nozzle 210 °C, plate 40 °C. The bench reads the machine once a
 second. Filament is the length the extruder has moved forward since the bench
 started, so 27.00 → 20.50 is a 6.5 mm retract.
 
-The two runs with a skipped arc used the pause code described here. The tower of
-circles ran before the rule for arcs that end in line with start and center, and
-the runs without arcs before the 3 mm margin, all arc rules and the deadline per
-stage.
+The last row used the final build. The others used earlier builds of this
+change. The two single runs with a skipped arc below had the arc table above, but
+not yet the two positions. The tower of circles ran before the rule for arcs that
+end in line with start and center, and the runs without arcs before the 3 mm
+margin, all arc rules and the deadline per stage.
 
 | Run | Point of the pause | Parked | After Resume |
 | --- | --- | --- | --- |
@@ -193,9 +235,12 @@ stage.
 | M83, first pause | X93 Y107 Z0.40, filament 27.00 | X5 Y10 Z10.40 with 10.50 | 20.50 on the way back at Z10.40, then down at X93 Y107 to Z0.40, prints on |
 | M83, second pause, after the job's own retract | X93 Y93 Z0.60, filament 36.80 | X5 Y10 Z10.60 with 20.30 | 30.30 at Z10.60, then down at X93 Y93 to Z0.60, prints on |
 | Arcs, M82: a tower of circles, two arcs each, to Z3.00, then a low part | X109 Y100 Z0.40, filament 40.58 | X5 Y10 Z13.00 with 24.08 | 34.08 on the way back at Z13.00, then down at X109 Y100 to Z0.40, prints on |
+| Skipped arcs, M82: one with filament, `G92 E2` and a travel at Z203, then another one and `G28` | X93 Y107 Z0.40, filament 26.30 | X5 Y10 Z10.40 with 9.80 | 19.80 on the way back at Z10.40, then down at X93 Y107 to Z0.40, prints on |
 
-- All three jobs finished. The filament total is 50.40 mm for the squares and
-  57.76 mm for the arcs, which is what the files contain.
+- All four jobs finished. The filament total is 50.40 mm for the squares and
+  57.76 mm for the tower of circles, which is what the files contain. It is
+  49.70 mm for the last row: the controller never feeds the 0.70 mm of the two
+  skipped arcs.
 - The lift in the arc job starts from the circles at Z3.00, not from the layer
   at Z0.40 that was being printed.
 - The head reached full height before it moved sideways, and the second lift

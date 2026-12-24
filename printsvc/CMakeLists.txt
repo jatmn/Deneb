@@ -256,6 +256,12 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-pause-park-tests COMMAND deneb-pause-park-tests)
     set_tests_properties(deneb-pause-park-tests PROPERTIES TIMEOUT 30)
 
+    add_executable(deneb-position-tracker-tests tests/test_position_tracker.c)
+    target_compile_options(deneb-position-tracker-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-position-tracker-tests PRIVATE deneb-printsvc-core m)
+    add_test(NAME deneb-position-tracker-tests COMMAND deneb-position-tracker-tests)
+    set_tests_properties(deneb-position-tracker-tests PROPERTIES TIMEOUT 30)
+
     add_executable(deneb-reviewed-job-tests tests/test_reviewed_job.c
         src/pending_job.c ../common/print/pending_job_file.c ../common/print/admin_settings.c)
     target_compile_definitions(deneb-reviewed-job-tests PRIVATE DENEB_PENDING_JOB_PATH="pending.json"
