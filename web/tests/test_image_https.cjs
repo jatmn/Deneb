@@ -746,14 +746,14 @@ touch changed
         'disconnected upload did not release its staging files');
     // The saved file list would never show these jobs, so none of them is kept.
     for (const name of ['none.txt', 'part', '.hidden.gcode', '.hidden.ufp', 'a\x7fb.gcode',
-        'x'.repeat(122) + '.gcode']) {
+        'x'.repeat(122) + '.gcode', 'x'.repeat(122) + '.ufp', '.ufp']) {
         const refused = await submit(key, model, name);
         assert.equal(refused.status, 400, name);
         assert.match(JSON.parse(refused.data).message, /^Rename the file/);
     }
     assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
     fs.writeFileSync(path.join(root, 'fail-metadata-read'), '');
-    assert.equal((await submit(key, model)).status, 503);
+    assert.equal((await submit(key, model, 'x'.repeat(121) + '.gcode')).status, 503);
     const queueLease = fs.openSync(pendingPath + '.lock', 'a', 0o600);
     try {
         assert.equal(spawnSync('flock', ['-xn', '3'],

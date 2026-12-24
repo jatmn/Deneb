@@ -549,6 +549,11 @@ static bool room_for_upload(const api_print_upload_t *upload, size_t bytes, http
 }
 #endif
 
+/* A saved .ufp becomes a .gcode, which is two bytes longer. */
+static const char rename_message[] =
+    "Rename the file. Its name must end in .gcode (at most 127 bytes) or .ufp (at most 125 bytes), "
+    "must not start with a dot, and can only have visible UTF-8 text";
+
 int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
                                  api_print_upload_t *upload,
                                  http_response_t *resp,
@@ -581,7 +586,7 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
     if (ufp) {
         if (deneb_print_job_file_replace_extension(filename, ".gcode", extracted_name,
                                                     sizeof(extracted_name)) < 0) {
-            set_message_response(resp, 400, "Failed to extract UFP model.gcode");
+            set_message_response(resp, 400, rename_message);
             goto done;
         }
         job_name = extracted_name;
@@ -596,9 +601,7 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
         goto done;
     }
     if (!deneb_print_job_file_listed(upload->storage.filename)) {
-        set_message_response(resp, 400, "Rename the file. Its name must end in .gcode or .ufp, "
-                                        "must not start with a dot, and can have at most 125 bytes "
-                                        "of visible UTF-8 text");
+        set_message_response(resp, 400, rename_message);
         goto done;
     }
 
