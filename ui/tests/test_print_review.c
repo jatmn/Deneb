@@ -1060,7 +1060,7 @@ static void check_import(void)
     click("Parts");
     wait_for_files();
     begin_copy(false);
-    finish_copy("print.too_large");
+    finish_copy("print.bad_size");
     assert(access(path, F_OK));
 
     /* Replacing even a valid archive requires a fresh listing. */
@@ -1840,7 +1840,7 @@ static void check_action_layout(const char *locales)
         assert(size.x <= lv_obj_get_width(hint) && line.y2 < buttons[0].y1);
         assert(lv_obj_get_scroll_bottom(page) <= 0);
         /* It stays when a save reports something, and all of it fits. */
-        static const char *const reports[] = {"print.importing", "print.import_failed", "print.space", "print.too_large",
+        static const char *const reports[] = {"print.importing", "print.import_failed", "print.space", "print.bad_size",
                                               "print.changed", "material.busy"};
         lv_obj_set_hidden(copy_notice, false);
         for (size_t r = 0; r < sizeof(reports) / sizeof(reports[0]); ++r) {

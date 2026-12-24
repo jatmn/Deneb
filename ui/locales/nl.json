@@ -88,7 +88,7 @@
   "print.import_failed": "Controleer het bestand en de kaart.",
   "print.exists": "Naam in gebruik. Hernoem het bestand op USB.",
   "print.space": "Te weinig ruimte op de kaart.",
-  "print.too_large": "Formaat niet binnen 223 x 220 x 205 mm.",
+  "print.bad_size": "Maat onduidelijk of buiten 223 x 220 x 205 mm.",
   "print.page": "Pagina",
   "print.delete": "Verwijderen",
   "print.delete_confirm": "Deze print definitief van de microSD-kaart verwijderen?",

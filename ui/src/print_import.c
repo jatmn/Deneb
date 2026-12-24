@@ -109,7 +109,7 @@ static print_save_result_t stage_model(print_import_t *job, int private_root,
     if (fstat(stage, &validated) || deneb_print_job_review(stage, &meta, token) < 0)
         return PRINT_SAVE_FAILED;
     if (deneb_print_job_file_check_build_volume(&meta, NULL, 0))
-        return PRINT_SAVE_TOO_LARGE;
+        return PRINT_SAVE_BAD_SIZE;
     if (fsync(stage))
         return PRINT_SAVE_FAILED;
     if (deneb_print_spool_space(lease->volume, 0) != 1)
@@ -232,7 +232,7 @@ void *print_import_worker(void *request)
         [PRINT_SAVE_OK] = NULL, [PRINT_SAVE_FAILED] = "print.import_failed",
         [PRINT_SAVE_NO_USB] = "print.changed", [PRINT_SAVE_BUSY] = "material.busy",
         [PRINT_SAVE_CHANGED] = "print.changed", [PRINT_SAVE_EXISTS] = "print.exists",
-        [PRINT_SAVE_NO_SPACE] = "print.space", [PRINT_SAVE_TOO_LARGE] = "print.too_large"
+        [PRINT_SAVE_NO_SPACE] = "print.space", [PRINT_SAVE_BAD_SIZE] = "print.bad_size"
     };
     job->error = deneb_sd_acquire_action(&job->card, false) ? "print.changed" : messages[print_import_save(job, -1, -1)];
     close(job->source);

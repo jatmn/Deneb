@@ -88,7 +88,7 @@
   "print.import_failed": "Datei und Karte prüfen.",
   "print.exists": "Name vergeben. Datei auf USB umbenennen.",
   "print.space": "Zu wenig Platz auf der Karte.",
-  "print.too_large": "Größe nicht innerhalb 223 x 220 x 205 mm.",
+  "print.bad_size": "Größe unklar oder über 223 x 220 x 205 mm.",
   "print.page": "Seite",
   "print.delete": "Löschen",
   "print.delete_confirm": "Diesen Druck endgültig von der microSD-Karte löschen?",

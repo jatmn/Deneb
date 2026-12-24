@@ -81,6 +81,7 @@ Select the new network printer in Cura, confirm the printer type is **UltiMaker 
 - Cura **Monitor** displays a thumbnail for the current local Cura upload when the `.ufp` includes one (visible to anyone on the LAN; cleared on API restart; a missing preview does not mean the upload failed).
 - If Cura reports an upload error, check **Monitor** and the printer before re-sending—a lost reply can mean the job was already accepted.
 - If Cura sent the file but the printer shows **Storage fault** and does not start, do not send it again. Check the microSD card, then start the file from **Print from USB → Saved jobs** on the touchscreen.
+- Deneb refuses a print when the size in the file header is incomplete, unreadable, or outside 223 × 220 × 205 mm. Cura counts travel moves in that size. A Z hop, or the 5 mm lift at the end of a **One at a Time** print, can put a part of almost full height over the limit: turn off **Z Hop When Retracted** or make the part a little lower.
 
 ## Troubleshooting
 

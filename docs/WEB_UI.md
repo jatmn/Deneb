@@ -133,9 +133,10 @@ the media helper is available. Both requests use plain text at
   Importing never starts a print.
 
 Known media refusals return 409 with outcome `rejected` and reason
-`absent`, `busy`, `changed`, `exists`, `space` or `size` (the print does
-not fit the build volume). On a lost reply or `unknown` outcome, check
-saved uploads before taking further action.
+`absent`, `busy`, `changed`, `exists`, `space` or `size` (the size in the
+file header is incomplete, unreadable or outside the build volume). On a
+lost reply or `unknown` outcome, check saved uploads before taking further
+action.
 The worker waits up to seven seconds to list or 25 seconds to save,
 limits the reply to 4095 bytes and never retries. A copy stopped
 before publication can leave its staging file in `.deneb-usb-import`

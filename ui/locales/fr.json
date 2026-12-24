@@ -88,7 +88,7 @@
   "print.import_failed": "Échec. Vérifiez le fichier et la carte.",
   "print.exists": "Nom utilisé. Renommez le fichier sur la clé USB.",
   "print.space": "Espace insuffisant sur la carte.",
-  "print.too_large": "Taille au-delà de 223 x 220 x 205 mm.",
+  "print.bad_size": "Taille inconnue ou hors de 223 x 220 x 205 mm.",
   "print.page": "Page",
   "print.delete": "Supprimer",
   "print.delete_confirm": "Supprimer définitivement cette impression de la carte microSD ?",
