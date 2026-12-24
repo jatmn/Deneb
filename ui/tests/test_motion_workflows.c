@@ -566,7 +566,7 @@ static void test_material_load_end(bool early, bool stop_too_late)
         workflow_load_cb(NULL);
     }
     assert(!strcmp(shown_status, "material.loaded") && material_loads == 1);
-    assert(!nozzle_holds_other && !hotter_target && !material_unnamed_since);
+    assert(!nozzle_holds_other && !hotter_target && !load_unnamed);
     poll_material_temperature();
     assert(!proposal_open && workflow_state.target_temp_c == 205);
     workflow_stop_cb(NULL);

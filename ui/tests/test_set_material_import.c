@@ -35,7 +35,6 @@ static bool reading, released;
 static usb_material_import_t next_reply;
 static bool lease_fails;
 static unsigned leases, reads;
-uint32_t material_unnamed_since;
 static const char *lost_after; /* The card is lost once this file is saved. */
 
 /* The reply the USB child would send. It waits until the test lets it go. */
@@ -149,6 +148,8 @@ static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
     lv_display_flush_ready(display);
 }
 
+/* The answer is off on every new page: a selection names the next material. */
+static bool in_nozzle;
 static void review_action(bool confirm)
 {
     assert(!strcmp(screen_mgr_current_name(), "confirm.title"));
@@ -157,7 +158,13 @@ static void review_action(bool confirm)
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(card, 0)), "Sample\nPETG\n2. Blue"));
     lv_obj_t *cancel = lv_obj_get_child(page, -2);
     lv_obj_t *save = lv_obj_get_child(page, -1);
-    assert(lv_obj_get_y2(card) < lv_obj_get_y(cancel) && lv_obj_get_x2(cancel) < lv_obj_get_x(save));
+    lv_obj_t *row = lv_obj_get_parent(in_nozzle_switch);
+    assert(lv_obj_get_y2(card) < lv_obj_get_y(row) && lv_obj_get_y2(row) < lv_obj_get_y(cancel));
+    assert(lv_obj_get_x2(cancel) < lv_obj_get_x(save));
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(row, 0)), locale_get("material.in_nozzle")));
+    assert(!lv_obj_has_state(in_nozzle_switch, LV_STATE_CHECKED));
+    if (in_nozzle)
+        lv_obj_add_state(in_nozzle_switch, LV_STATE_CHECKED);
     assert(lv_obj_is_visible(save) && lv_obj_is_visible(cancel));
     lv_obj_send_event(confirm ? save : cancel, LV_EVENT_CLICKED, NULL);
     assert(!strcmp(screen_mgr_current_name(), "material.set") && !leases);
@@ -259,20 +266,19 @@ int main(void)
     lease_fails = false;
     FILE *fail = fopen("fail", "wx");
     assert(fail && !fclose(fail));
-    /* Just after a load that nobody had selected a material for, this names
-     * what the nozzle holds. The material before it is gone. */
-    uint32_t loaded = lv_tick_get() - 1;
-    material_unnamed_since = loaded;
+    /* With the switch on, this names what the nozzle holds. The material
+     * before it is gone. */
+    in_nozzle = true;
     lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
     review_action(true);
     assert(!strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
-    assert(material_unnamed_since == loaded && !recorded_old_material());
+    assert(!recorded_old_material());
     assert(!unlink("attempted") && access("selected", F_OK));
-    /* Later it is the next material, and the old one is still in there. */
-    lv_tick_inc(NAME_LOADED_MS);
+    /* Without it this is the next material, and the old one is still in there. */
+    in_nozzle = false;
     lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
     review_action(true);
-    assert(!material_unnamed_since && recorded_old_material());
+    assert(recorded_old_material());
     assert(!unlink("attempted") && !access("selected", F_OK));
     assert(!strcmp(current_guid, reply.records[1].guid) && lv_obj_is_hidden(status_label));
     release_reply();

@@ -32,9 +32,6 @@ static lv_obj_t *screen = NULL;
 static lv_obj_t *status_label = NULL;
 static lv_obj_t *material_list = NULL;
 static deneb_material_guid_t current_guid;
-extern uint32_t material_unnamed_since;
-/* Later, the selection is more likely for the next change. */
-enum { NAME_LOADED_MS = 10 * 60 * 1000 };
 static bool showing_notice;
 
 static material_browser_t browser;
@@ -81,10 +78,14 @@ static void show_profile(unsigned i, bool card_lost)
 static deneb_material_record_t candidate;
 static unsigned candidate_index;
 static char candidate_color[56];
+/* Only the person knows whether the selection is what has just been loaded or
+ * what comes next. Off means next. */
+static lv_obj_t *in_nozzle_switch;
 
 static void apply_material(lv_event_t *event)
 {
     (void)event;
+    bool in_nozzle = lv_obj_has_state(in_nozzle_switch, LV_STATE_CHECKED);
     screen_mgr_pop();
     unsigned i = candidate_index;
     deneb_material_guid_t loaded;
@@ -93,10 +94,7 @@ static void apply_material(lv_event_t *event)
     if (browser.depth == 2 && browser_row(&browser, i) &&
         !compare_material(&browser.entries[i], &candidate) &&
         browser.entries[i].version == candidate.version && !strcasecmp(current_guid, loaded))
-        result = browser_save(&candidate, current_guid, material_unnamed_since &&
-                              lv_tick_elaps(material_unnamed_since) < NAME_LOADED_MS);
-    if (result >= 0)
-        material_unnamed_since = 0;
+        result = browser_save(&candidate, current_guid, in_nozzle);
     if (result < 0) {
         showing_notice = true;
         lv_obj_set_hidden(status_label, false);
@@ -120,7 +118,13 @@ static lv_obj_t *material_review(const deneb_material_record_t *record, const ch
     char description[144];
     snprintf(description, sizeof(description), "%s\n%s\n%s",
              record->brand, record->type, color);
-    return profile_review("material.set", description, confirm);
+    lv_obj_t *page = profile_review("material.set", description, confirm);
+    lv_obj_set_height(lv_obj_get_child(page, 1), 74);
+    in_nozzle_switch = ui_create_switch_row(page, locale_get("material.in_nozzle"));
+    lv_obj_t *row = lv_obj_get_parent(in_nozzle_switch);
+    lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 104);
+    lv_obj_move_to_index(row, 2);
+    return page;
 }
 
 static lv_obj_t *material_review_create(void)

@@ -657,20 +657,7 @@ static void create_action_btn(lv_obj_t *parent, const char *icon,
 
 static void create_wifi_switch(lv_obj_t *parent)
 {
-    lv_obj_t *card = ui_create_card(parent, 300, 36, 6);
-    lv_obj_set_style_pad_hor(card, 10, 0);
-    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_SPACE_BETWEEN,
-                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-    lv_obj_t *lbl = lv_label_create(card);
-    lv_label_set_text(lbl, locale_get("network.wifi_power"));
-    lv_obj_set_style_text_color(lbl, lv_color_hex(UI_COLOR_TEXT), 0);
-    lv_obj_set_style_text_font(lbl, &deneb_font_12, 0);
-
-    wifi_switch = lv_switch_create(card);
-    lv_obj_set_size(wifi_switch, 46, 24);
-    ui_style_switch(wifi_switch);
+    wifi_switch = ui_create_switch_row(parent, locale_get("network.wifi_power"));
     lv_obj_add_event_cb(wifi_switch, wifi_switch_cb, LV_EVENT_VALUE_CHANGED,
                         NULL);
     refresh_wifi_switch();

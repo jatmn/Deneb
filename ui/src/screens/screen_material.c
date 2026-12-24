@@ -26,9 +26,6 @@
 
 static lv_obj_t *material_screen = NULL;
 extern const screen_ops_t screen_set_material;
-/* When a confirmed load ended without another material selected before it.
- * Zero again once Set Material has named it, or the material pages close. */
-uint32_t material_unnamed_since;
 #ifndef DENEB_RAM_PREVIEW
 static const screen_ops_t screen_material_move;
 static bool single_step;
@@ -49,6 +46,7 @@ static deneb_material_workflow_op_t hand_steps;
 static int workflow_finishing;
 /* A load has ended, but nobody has said that the new material came out. */
 static bool load_unconfirmed;
+static bool load_unnamed; /* confirmed without another material selected before it */
 static int load_save_error;
 static int workflow_heat_unconfirmed;
 static uint32_t workflow_heat_set_ms;
@@ -255,8 +253,7 @@ static void confirm_load(void)
     if (load_save_error)
         return;
     load_unconfirmed = false;
-    uint32_t now = lv_tick_get();
-    material_unnamed_since = nozzle_holds_other ? 0 : now ? now : UINT32_MAX;
+    load_unnamed = !nozzle_holds_other;
     nozzle_holds_other = false;
     hotter_target = 0;
     if (!workflow_state.target_sent)
@@ -283,7 +280,7 @@ static const char *workflow_message(const printer_state_t *s, int backend_ready,
         if (last_move == DENEB_MATERIAL_WORKFLOW_OP_LOAD)
             return load_save_error ? deneb_save_error_key(load_save_error) :
                    load_unconfirmed ? "material.loaded_check" :
-                   material_unnamed_since ? "material.loaded_name" : "material.loaded";
+                   load_unnamed ? "material.loaded_name" : "material.loaded";
         if (hotter_target && workflow_state.target_temp_c == hotter_target)
             return "material.old_hotter";
         /* The suggestion fits only when the new material is known. */
@@ -481,7 +478,6 @@ static void workflow_set_temp_cb(lv_event_t *e)
             workflow_heat_set_ms = lv_tick_get();
             last_move = DENEB_MATERIAL_WORKFLOW_OP_NONE;
             load_unconfirmed = false;
-            material_unnamed_since = 0;
             deneb_material_workflow_set_target(&workflow_state, target, 1);
             /* The service first brings the head to the front. */
             if (target > 0)
@@ -643,7 +639,6 @@ static lv_obj_t *material_create(void)
 
 static void material_destroy(void)
 {
-    material_unnamed_since = 0;
     material_screen = NULL;
 }
 

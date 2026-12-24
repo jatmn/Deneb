@@ -512,7 +512,8 @@ static void test_grouping_and_order(void)
                            DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n"
                            "-p commit deneb\n"));
     assert(!unlink("uci.log"));
-    /* Nothing was loaded since. The first material is still in the nozzle. */
+    /* Nothing was loaded since, so the first material is still in the nozzle.
+     * The second one can be in there too, but is not known to need more. */
     char directory[512], *path = strdup(getenv("PATH"));
     assert(path && getcwd(directory, sizeof(directory)) && !setenv("PATH", directory, 1));
     file = fopen("held", "wx");
@@ -528,8 +529,17 @@ static void test_grouping_and_order(void)
     memset(actual, 0, sizeof(actual));
     assert(file && fread(actual, 1, sizeof(actual) - 1, file) && !fclose(file));
     assert(!strstr(actual, "nozzle_material_guid"));
-    /* A load without a selection before it was confirmed, so this names what
-     * the nozzle holds. Nothing older may stay recorded. */
+    /* The built-in one is hotter than the one recorded. */
+    assert(!unlink("uci.log") && !browser_save(&b.entries[second], selected, false) && !leases);
+    file = fopen("uci.log", "r");
+    memset(actual, 0, sizeof(actual));
+    assert(file && fread(actual, 1, sizeof(actual) - 1, file) && !fclose(file));
+    char hotter[96];
+    snprintf(hotter, sizeof(hotter), "-P set deneb.system.nozzle_material_guid=%s\n",
+             b.entries[builtin].guid);
+    assert(strstr(actual, hotter));
+    /* The person says that this one is in the nozzle. Nothing older may stay
+     * recorded. */
     assert(!unlink("uci.log") && !browser_save(&b.entries[second], selected, true) && !leases);
     file = fopen("uci.log", "r");
     memset(actual, 0, sizeof(actual));

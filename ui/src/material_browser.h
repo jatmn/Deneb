@@ -198,8 +198,14 @@ static inline const char *browser_save_error_key(int result)
     return deneb_save_error_key(result);
 }
 
-/* in_nozzle: the person names the material that a load has just brought in,
- * not one to load next. */
+static int browser_print_temp(const char *guid)
+{
+    const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(guid);
+    return choice ? choice->print_temp_c : 0;
+}
+
+/* in_nozzle: the person says that clean filament of this material already came
+ * out, so nothing older is left. */
 static int browser_save(const deneb_material_record_t *entry, deneb_material_guid_t current_guid,
                         bool in_nozzle)
 {
@@ -214,14 +220,14 @@ static int browser_save(const deneb_material_record_t *entry, deneb_material_gui
         if (!dir)
             return stale ? MATERIAL_STALE : MATERIAL_UNAVAILABLE;
     }
-    /* The material selected so far stays in the nozzle until a load of the new
-     * one is confirmed. After a second change the first one is still there. */
+    /* Otherwise the material selected so far can still be in the nozzle, like
+     * one that is already recorded. Keep the hotter one: both have to melt. */
     char before[sizeof(DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=") + 36];
     deneb_material_guid_t held;
     deneb_print_profile_read_nozzle_material_guid(held, sizeof(held));
     bool changed = in_nozzle ? held[0] != '\0' :
-                   !held[0] && deneb_print_is_cluster_guid(current_guid) &&
-                   strcasecmp(current_guid, entry->guid);
+                   deneb_print_is_cluster_guid(current_guid) && strcasecmp(current_guid, entry->guid) &&
+                   (!held[0] || browser_print_temp(current_guid) > browser_print_temp(held));
     snprintf(before, sizeof(before), DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=%.36s",
              in_nozzle ? "" : current_guid);
     char *const changes[] = {assignment, changed ? before : NULL, NULL};

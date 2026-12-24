@@ -1007,7 +1007,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         src/locale.c
         src/screen_mgr.c
         src/screens/screen_language.c
-        src/screens/screen_material.c
+        src/screens/screen_material.c src/screens/screen_set_material.c
         src/screens/screen_print.c
         src/screens/screen_print_conflict.c
         src/screens/screen_temp.c

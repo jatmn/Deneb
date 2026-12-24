@@ -331,6 +331,7 @@
   "material.loaded": "Load finished, nozzle off.",
   "material.loaded_check": "Load ended, nozzle off. Tap Done if clean filament came out. If not, heat and load again.",
   "material.loaded_name": "Load finished, nozzle off. If it is another material, choose it under Set Material now.",
+  "material.in_nozzle": "Already in the nozzle",
   "material.busy": "Printer busy or status unavailable",
   "material.cooling": "Cooling nozzle to 0C.",
   "material.heating": "Heating nozzle to target temperature...",

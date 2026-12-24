@@ -328,6 +328,25 @@ static inline void ui_style_switch(lv_obj_t *sw)
     lv_obj_set_style_pad_all(sw, -2, LV_PART_KNOB);
 }
 
+static inline lv_obj_t *ui_create_switch_row(lv_obj_t *parent, const char *text)
+{
+    lv_obj_t *card = ui_create_card(parent, 300, 36, 6);
+    lv_obj_set_style_pad_hor(card, 10, 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    lv_obj_t *lbl = lv_label_create(card);
+    lv_label_set_text(lbl, text);
+    lv_obj_set_style_text_color(lbl, lv_color_hex(UI_COLOR_TEXT), 0);
+    lv_obj_set_style_text_font(lbl, &deneb_font_12, 0);
+
+    lv_obj_t *sw = lv_switch_create(card);
+    lv_obj_set_size(sw, 46, 24);
+    ui_style_switch(sw);
+    return sw;
+}
+
 static inline void ui_style_badge(lv_obj_t *badge, lv_obj_t *lbl,
                                   uint32_t bg_hex, uint32_t fg_hex)
 {

@@ -208,6 +208,7 @@
   "material.loaded": "Laden beendet, Düse aus.",
   "material.loaded_check": "Laden beendet, Düse aus. Fertig antippen, wenn sauberes Filament kam. Sonst erneut heizen und laden.",
   "material.loaded_name": "Laden beendet, Düse aus. Anderes Material? Jetzt unter Material festlegen wählen.",
+  "material.in_nozzle": "Schon in der Düse",
   "material.cancelling": "Materialbewegung wird gestoppt. Düse kühlt ab...",
   "material.heat_unconfirmed": "Temperaturänderung unbestätigt. Vor dem Fortfahren Sollwert prüfen.",
   "material.move_unconfirmed": "Materialbewegung unbestätigt.",

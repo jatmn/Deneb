@@ -97,8 +97,10 @@ image without this change heated at once at X100 Y120 and fed 8 mm there.
   was offered afterwards. After **Done** the slider went to 210 °C.
 - **Done** was grey while the head homed and moved to the front, and the page
   said so. It became available when the feeder moved.
-- PETG was selected only after a confirmed load. The PLA before it was not kept
-  as the material in the nozzle, and the page suggested 245 °C.
+- ABS was loaded again and confirmed with **Done**, then PLA was selected for the
+  next change. The page suggested 250 °C, also after a restart of the panel
+  program and after PETG was selected instead. PLA selected with **Already in
+  the nozzle** switched on brought it to 210 °C.
 - `init.gcode` ran to its end. Its `G92 E0` is the only extruder line in the
   installed macros, and the service accepts exactly that line in a macro file.
 
@@ -107,8 +109,12 @@ the same order of commands, a cancellation during the homing, an occupied
 plate, both ends of a load and a feed from the Web UI after its own heating. It
 also runs every macro file that the image installs.
 [deneb-screen-presentation-tests](../../ui/tests/test_screen_presentation.c)
-covers a change to a hotter and to a cooler material, a load that ran its time,
-and a material that is named only after the load.
+covers a change to a hotter and to a cooler material and a load that ran its
+time. It also walks 15 orders of selecting, loading, stopping and unloading ABS,
+PETG and PLA through the pages, at once and with 15 minutes and closed pages in
+between. The suggestion always has to cover each material that nobody has
+confirmed to be gone. The confirmation is **Done**, or **Already in the nozzle**
+in Set Material.
 
 The emulator has no filament. Whether 2 mm stop the oozing, and how far a
 person has to push the filament by hand, is not tested.
