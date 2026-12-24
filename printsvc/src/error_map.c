@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "error_map.h"
+#include "print_state_rules.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -47,6 +48,10 @@ const char *deneb_error_code_key(deneb_error_code_t code)
             return "storage_fault";
         case DENEB_ERROR_COMMAND:
             return "command_fault";
+        case DENEB_ERROR_BED_TIMEOUT:
+            return DENEB_PRINT_BED_TIMEOUT;
+        case DENEB_ERROR_NOZZLE_TIMEOUT:
+            return DENEB_PRINT_NOZZLE_TIMEOUT;
         case DENEB_ERROR_UNKNOWN:
             return "unknown_fault";
         case DENEB_ERROR_NONE:
@@ -71,6 +76,9 @@ const char *deneb_error_code_category(deneb_error_code_t code)
         case DENEB_ERROR_FIRMWARE_UNVERIFIED:
         case DENEB_ERROR_MARLIN_FAULT:
             return "firmware";
+        case DENEB_ERROR_BED_TIMEOUT:
+        case DENEB_ERROR_NOZZLE_TIMEOUT:
+            return "heating";
         case DENEB_ERROR_UNKNOWN:
             return "unknown";
         case DENEB_ERROR_NONE:

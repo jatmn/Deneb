@@ -1017,6 +1017,8 @@ static void test_fault_help(void *pub)
         {"serial_fault", "serial", "flow desync", NULL, "serial"},
         {"storage_fault", "storage", "failed to open job file", NULL, "storage"},
         {"command_fault", "command", "Error:BED_MAXTEMP_ERROR", NULL, "command"},
+        {"bed_timeout", "heating", "build plate too slow", NULL, "slow_bed"},
+        {"nozzle_timeout", "heating", "nozzle too slow", NULL, "slow_nozzle"},
         {"marlin_fault", "firmware", "Error:unknown stop", NULL, "firmware"},
         {"new_fault", "new", "", NULL, "other"},
     };

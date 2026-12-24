@@ -159,6 +159,8 @@
   "web.fault.motion": "La position peut être inconnue. Restez à distance des axes et vérifiez le système de déplacement avant utilisation.",
   "web.fault.serial": "La liaison avec le contrôleur est défaillante. L’état de l’imprimante est incertain. Vérifiez la liaison avant toute nouvelle commande.",
   "web.fault.storage": "Défaut de stockage. Vérifiez la carte et le fichier lorsque l’imprimante est au repos.",
+  "web.fault.slow_bed": "Le plateau n'a pas chauffé à temps. L'impression est arrêtée. Évitez les courants d'air, puis réessayez.",
+  "web.fault.slow_nozzle": "La buse n'a pas chauffé à temps. L'impression est arrêtée. Si cela se répète, faites vérifier le chauffage.",
   "web.fault.other": "Notez le défaut et vérifiez l’imprimante avant de la réutiliser.",
   "web.fault.nozzle": "Température de buse invalide. Restez à distance des pièces chaudes. Faites vérifier le capteur de la buse.",
   "web.fault.heater": "Défaut de chauffage de la buse. Restez à distance des pièces chaudes. Faites vérifier le chauffage et le capteur.",
@@ -330,5 +332,7 @@
   "web.jobs.result.completed": "Terminée",
   "web.jobs.result.stopped": "Arrêtée",
   "web.jobs.result.error": "Erreur",
-  "web.jobs.result.interrupted": "Interrompue"
+  "web.jobs.result.interrupted": "Interrompue",
+  "web.jobs.result.bed_timeout": "Arrêtée : plateau trop froid",
+  "web.jobs.result.nozzle_timeout": "Arrêtée : buse trop froide"
 }

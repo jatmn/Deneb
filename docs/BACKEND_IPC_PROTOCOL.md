@@ -460,6 +460,10 @@ confirmed within ten minutes before the job continues.
 Preparation and in-file heater prerequisites survive Pause. Neither
 operation adds any travel or extrusion.
 
+If Pause interrupted a plate wait, Resume's ten minutes start when the plate is
+ready. Until then the plate has what is left of its
+[own limit](FAULT_POLICY.md#heating-time-limits).
+
 The touchscreen and API each suppress duplicate Stop requests for up to
 three seconds. Web Stop and cluster PUT Stop share the API window. Expiry
 allows another explicit request even if the print still appears active.

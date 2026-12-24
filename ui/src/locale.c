@@ -288,6 +288,8 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"error.motion", "Position may be unknown. Keep clear of the axes and check the motion system before use."},
     {"error.serial", "Controller link fault. Printer state is uncertain. Check communication before sending another command."},
     {"error.storage", "Storage fault. Check the card and job file when the printer is idle."},
+    {"error.slow_bed", "The build plate did not get hot enough in time. The print has stopped. Keep cold drafts away, then try again."},
+    {"error.slow_nozzle", "The nozzle did not get hot enough in time. The print has stopped. If it happens again, have the heater checked."},
     {"error.other", "Record the fault and check the printer before reuse. Closing this report leaves the fault unchanged."},
     {"error.nozzle", "Invalid nozzle temperature. Keep clear of hot parts. Have the nozzle sensor checked."},
     {"error.heater", "Nozzle heating fault. Keep clear of hot parts. Have the heater and sensor checked."},

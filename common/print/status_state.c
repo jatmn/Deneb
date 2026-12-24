@@ -43,19 +43,32 @@ int deneb_status_state_heater_allowed(const deneb_backend_status_state_t *state)
                                              state->is_paused, state->is_printing);
 }
 
+/* The service ended the last job because a heater was too slow. Returns the
+ * history result, or NULL. */
+static const char *heat_timeout(const deneb_backend_status_state_t *state)
+{
+    if (!state->has_error)
+        return NULL;
+    if (!strcmp(state->error_key, DENEB_PRINT_BED_TIMEOUT))
+        return DENEB_PRINT_BED_TIMEOUT;
+    if (!strcmp(state->error_key, DENEB_PRINT_NOZZLE_TIMEOUT))
+        return DENEB_PRINT_NOZZLE_TIMEOUT;
+    return NULL;
+}
+
 int deneb_status_state_print_start_allowed(const deneb_backend_status_state_t *state)
 {
     if (!state || state->plate_id || deneb_status_state_manual_busy(state))
         return 0;
 
     /* Keep the diagnostic visible. Only a preflight refusal, by the policy or
-     * for storage, permits another start, never a manual action or an active
-     * job. */
+     * for storage, or a job that a slow heater ended permits another start,
+     * never a manual action or an active job. */
     bool preflight = (!strcmp(state->error_key, "command_fault") &&
                       !strcmp(state->error_category, "command")) ||
                      (!strcmp(state->error_key, "storage_fault") &&
                       !strcmp(state->error_category, "storage"));
-    bool retry = state->policy_refused && preflight &&
+    bool retry = ((state->policy_refused && preflight) || heat_timeout(state)) &&
                  state->has_native_active && !state->native_active &&
                  state->has_native_stop_allowed && !state->native_stop_allowed &&
                  state->manual_state != DENEB_MANUAL_ERROR &&
@@ -165,6 +178,8 @@ int deneb_status_state_transition_from_pair(
             !strcmp(curr->plate_job_uuid, prev->uuid) &&
             !strcmp(curr->current_req, DENEB_PRINT_REQ_IDLE))
             transition->completion_label = "stopped";
+        else if (heat_timeout(curr))
+            transition->completion_label = heat_timeout(curr);
         else
             transition->completion_label =
                 deneb_print_completion_state_label_with_req(

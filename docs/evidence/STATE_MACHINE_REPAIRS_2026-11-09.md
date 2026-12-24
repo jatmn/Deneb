@@ -51,7 +51,7 @@ it is not a claim that the corresponding workflow is fully resolved.
 | P04 | Resume handshake | Repair: active-job guard, bounded restoration and saved preparation/in-file heater wait. Physical restoration remains unproven. |
 | P05 | Abort cleanup | Repair: repeat ABORT is idempotent during cleanup; manual cancellation avoids print homing/parking; faults remain latched. |
 | P06 | EOF/finish cleanup | Retained: existing EOF and cleanup ACK drain. No new claim of sensor-confirmed mechanical stability. |
-| P07 | Heater waits/preheat | Repair: a heat wait cannot overwrite ERROR; paused waits are preserved. A universal thermal deadline is not added. |
+| P07 | Heater waits/preheat | Repair: a heat wait cannot overwrite ERROR; paused waits are preserved. A universal thermal deadline is not added. Heat waits of a job got [time limits](../FAULT_POLICY.md#heating-time-limits) later. |
 | P08 | Manual G-code queue | Repair: monotonic operation token survives service restart without counter reuse; running/cancelling/terminal results, final barrier and progress timeout. |
 | P09 | Macro execution | Repair: production dispatch admits the bounded queue and returns promptly; ABORT can be received during execution. The unused generic runner remains. |
 | P10 | Progress clock | Retained: elapsed-time estimates remain separate from completion. |

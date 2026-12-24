@@ -226,9 +226,9 @@ static void finish_abort(deneb_print_service_t *svc)
      * Stop, but never carry an old error through an operator's Stop. */
     deneb_error_t reason = svc->status.error;
     deneb_job_lifecycle_abort(&svc->status);
-    if (svc->abort_for_storage)
+    if (svc->abort_keeps_reason)
         svc->status.error = reason;
-    svc->abort_for_storage = false;
+    svc->abort_keeps_reason = false;
 }
 
 int deneb_job_control_abort(deneb_print_service_t *svc,
@@ -267,8 +267,7 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
         return -1;
     }
 
-    svc->abort_for_storage = svc->job_active && svc->abort_requested &&
-                             svc->status.error.code == DENEB_ERROR_STORAGE;
+    svc->abort_keeps_reason = svc->job_active && svc->abort_requested;
     if (svc->job_active) {
         deneb_motion_policy_abort(&abort_policy);
     } else {

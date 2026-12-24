@@ -2,6 +2,8 @@
 #ifndef DENEB_CONTROLLER_FAULT_H
 #define DENEB_CONTROLLER_FAULT_H
 
+#include "print_state_rules.h"
+
 #include <string.h>
 
 /* Connect v1 stop markers and their UltiMaker 2+ Connect support codes.
@@ -74,6 +76,10 @@ static inline const char *deneb_fault_advice(const char *key, const char *catego
         return ref->advice;
     if (!strcmp(key, "controller_unverified"))
         return "error.unverified";
+    if (!strcmp(key, DENEB_PRINT_BED_TIMEOUT))
+        return "error.slow_bed";
+    if (!strcmp(key, DENEB_PRINT_NOZZLE_TIMEOUT))
+        return "error.slow_nozzle";
     if (!strcmp(category, "thermal"))
         return "error.thermal";
     if (!strcmp(category, "motion"))

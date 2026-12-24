@@ -287,6 +287,17 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-material-flow-tests COMMAND deneb-material-flow-tests)
     set_tests_properties(deneb-material-flow-tests PROPERTIES TIMEOUT 5)
 
+    add_executable(deneb-heat-limit-tests tests/test_heat_limit.c)
+    target_compile_options(deneb-heat-limit-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-heat-limit-tests PRIVATE deneb-printsvc-core m
+        "-Wl,--wrap=clock_gettime")
+    if(DENEB_IMAGE_STORAGE)
+        target_sources(deneb-heat-limit-tests PRIVATE tests/job_storage_fixture.c)
+        target_link_options(deneb-heat-limit-tests PRIVATE -Wl,--wrap=deneb_sd_acquire_action)
+    endif()
+    add_test(NAME deneb-heat-limit-tests COMMAND deneb-heat-limit-tests)
+    set_tests_properties(deneb-heat-limit-tests PROPERTIES TIMEOUT 10)
+
     add_executable(deneb-restart-guard-tests tests/test_restart_guard.c src/command_dispatch.c)
     target_compile_definitions(deneb-restart-guard-tests PRIVATE DENEB_MAINTENANCE_LOCK="maintenance.lock")
     target_compile_options(deneb-restart-guard-tests PRIVATE -UNDEBUG)

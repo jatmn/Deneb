@@ -338,6 +338,8 @@
   "error.motion": "Position may be unknown. Keep clear of all axes and check the motion system before use.",
   "error.serial": "Controller link fault. Printer state uncertain. Check communication before another command.",
   "error.storage": "Storage fault. Wait until the printer is idle, then check the card and job file.",
+  "error.slow_bed": "The build plate did not get hot enough in time. The print has stopped. Keep cold drafts away, then try again.",
+  "error.slow_nozzle": "The nozzle did not get hot enough in time. The print has stopped. If it happens again, have the heater checked.",
   "error.other": "Record the fault and check the printer before reuse. Closing the report does not clear the fault.",
   "error.nozzle": "Invalid nozzle temperature. Stay clear of hot parts. Have the nozzle sensor checked.",
   "error.heater": "Nozzle heating fault. Stay clear of hot parts. Have the heater and sensor checked.",

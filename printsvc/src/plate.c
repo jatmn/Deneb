@@ -88,6 +88,10 @@ bool deneb_plate_clear(deneb_print_service_t *svc, uint64_t token)
     if (ok) {
         svc->status.plate_id = 0;
         svc->status.plate_job_uuid[0] = '\0';
+        /* Until here, say which slow heater ended the job. */
+        if (svc->status.error.code == DENEB_ERROR_BED_TIMEOUT ||
+            svc->status.error.code == DENEB_ERROR_NOZZLE_TIMEOUT)
+            deneb_error_clear(&svc->status.error);
     }
     return ok;
 }

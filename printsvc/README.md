@@ -90,7 +90,8 @@ identity.
   [Host evidence and open target checks](../docs/evidence/PAUSE_STOP_2026-12-11.md)
   cover the limits of this approach.
 - Job prepare homes once, centers the head, waits for heat and sets the
-  initial modes, E origin and feed rate. Startup and the `G280` rewrite
+  initial modes, E origin and feed rate. This wait and each `M190` or `M109` of
+  the file have a [time limit](../docs/FAULT_POLICY.md#heating-time-limits). Startup and the `G280` rewrite
   omit unsupported `G10` commands. Bare `G280` still generates motion
   and extrusion, at a speed that follows the set nozzle size. Deneb intentionally does not release Z
   during normal print prepare, so it does not perform the old second `G28 Z`

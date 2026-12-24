@@ -8,6 +8,7 @@
 #include "motion_policy.h"
 #include "motion_send_error.h"
 #include "motion_sender.h"
+#include "service_context.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -193,6 +194,27 @@ static void apply_gcode_timing_markers(deneb_job_streamer_t *streamer)
     streamer->status->time_left = streamer->status->time_total - elapsed;
 }
 
+/* Keep the normal Stop sequence in charge of outstanding commands. */
+static int stop_with_reason(deneb_job_streamer_t *streamer, deneb_error_t reason)
+{
+    streamer->status->error = reason;
+    *streamer->abort_requested = 1;
+    return -1;
+}
+
+/* 1 when the heaters are ready, 0 while they still have time, else the Stop. */
+static int poll_heat(deneb_job_streamer_t *streamer)
+{
+    if (deneb_heater_wait_ready(streamer->heater_wait, streamer->status)) {
+        streamer->heater_wait->active = 0;
+        return 1;
+    }
+    deneb_heater_wait_apply_status(streamer->heater_wait, streamer->status);
+    deneb_error_t late = deneb_heater_wait_count(streamer->heater_wait, streamer->status,
+                                                 deneb_service_context_monotonic_ms());
+    return late.code == DENEB_ERROR_NONE ? 0 : stop_with_reason(streamer, late);
+}
+
 static int send_command_list(deneb_job_streamer_t *streamer,
                              const char *const *commands,
                              size_t command_count,
@@ -237,10 +259,7 @@ static int send_job_startup(deneb_job_streamer_t *streamer)
 
 static int stop_for_storage(deneb_job_streamer_t *streamer, const char *detail)
 {
-    /* Keep the normal Stop sequence in charge of outstanding commands. */
-    streamer->status->error = deneb_error_make(DENEB_ERROR_STORAGE, detail);
-    *streamer->abort_requested = 1;
-    return -1;
+    return stop_with_reason(streamer, deneb_error_make(DENEB_ERROR_STORAGE, detail));
 }
 
 /* G92 X or Y moves the origin that M114 counts from, and homing that axis
@@ -313,17 +332,9 @@ static int poll_job_prepare(deneb_job_streamer_t *streamer)
             return 0;
 
         case DENEB_JOB_PREPARE_HEAT:
-            if (deneb_heater_wait_ready(streamer->heater_wait,
-                                        streamer->status)) {
-                streamer->heater_wait->active = 0;
-                *streamer->job_prepare_stage = DENEB_JOB_PREPARE_STARTUP;
-                return 0;
-            }
-            if (streamer->heater_wait->active) {
-                deneb_heater_wait_apply_status(streamer->heater_wait,
-                                               streamer->status);
-                return 0;
-            }
+            rc = poll_heat(streamer);
+            if (rc <= 0)
+                return rc;
             *streamer->job_prepare_stage = DENEB_JOB_PREPARE_STARTUP;
             return 0;
 
@@ -411,12 +422,9 @@ int deneb_job_streamer_poll(deneb_job_streamer_t *streamer)
     if (*streamer->job_prepare_stage != DENEB_JOB_PREPARE_DONE)
         return poll_job_prepare(streamer);
 
-    if (deneb_heater_wait_ready(streamer->heater_wait, streamer->status)) {
-        streamer->heater_wait->active = 0;
-    } else if (streamer->heater_wait->active) {
-        deneb_heater_wait_apply_status(streamer->heater_wait, streamer->status);
-        return 0;
-    }
+    rc = poll_heat(streamer);
+    if (rc <= 0)
+        return rc;
 
     if (deneb_flow_has_pending_barrier(streamer->flow) ||
         !deneb_flow_can_send(streamer->flow) ||

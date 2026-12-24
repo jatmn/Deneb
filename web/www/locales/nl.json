@@ -159,6 +159,8 @@
   "web.fault.motion": "De positie is mogelijk onbekend. Blijf uit de buurt van de assen en controleer het bewegingssysteem voor gebruik.",
   "web.fault.serial": "De verbinding met de controller is verstoord. De printerstatus is onzeker. Controleer de verbinding voordat u een nieuwe opdracht geeft.",
   "web.fault.storage": "Opslagfout. Controleer de kaart en het afdrukbestand wanneer de printer in rust is.",
+  "web.fault.slow_bed": "De plaat werd niet op tijd warm genoeg. De print is gestopt. Vermijd koude tocht en probeer het opnieuw.",
+  "web.fault.slow_nozzle": "De spuitmond werd niet op tijd warm genoeg. De print is gestopt. Laat bij herhaling de verwarming controleren.",
   "web.fault.other": "Noteer de fout en controleer de printer voordat u deze weer gebruikt.",
   "web.fault.nozzle": "Ongeldige temperatuur van de spuitmond. Blijf uit de buurt van hete onderdelen. Laat de spuitmondsensor controleren.",
   "web.fault.heater": "Storing in de spuitmondverwarming. Blijf uit de buurt van hete onderdelen. Laat de verwarming en sensor controleren.",
@@ -330,5 +332,7 @@
   "web.jobs.result.completed": "Voltooid",
   "web.jobs.result.stopped": "Gestopt",
   "web.jobs.result.error": "Fout",
-  "web.jobs.result.interrupted": "Onderbroken"
+  "web.jobs.result.interrupted": "Onderbroken",
+  "web.jobs.result.bed_timeout": "Gestopt: plaat te koud",
+  "web.jobs.result.nozzle_timeout": "Gestopt: spuitmond te koud"
 }

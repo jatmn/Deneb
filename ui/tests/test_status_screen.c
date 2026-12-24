@@ -601,6 +601,8 @@ static void check_fault_updates(lv_display_t *display)
         {"controller_unverified", "firmware", "No matching controller firmware receipt", "controller_unverified", "error.unverified"},
         {"command_fault", "command", "Error:BED_MAXTEMP_ERROR", "command_fault", "error.command"},
         {"storage_fault", "storage", "failed to open job file", "storage_fault", "error.storage"},
+        {"bed_timeout", "heating", "build plate did not reach 110 C within 30 minutes", "bed_timeout", "error.slow_bed"},
+        {"nozzle_timeout", "heating", "nozzle did not reach 210 C within 3 minutes", "nozzle_timeout", "error.slow_nozzle"},
         {"marlin_fault", "firmware", "Error:unknown stop", "marlin_fault", "error.firmware"},
         {"", "", "", "status.error", "error.other"},
     };
