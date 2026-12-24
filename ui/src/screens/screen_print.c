@@ -949,7 +949,7 @@ static const screen_ops_t screen_review;
 
 static void save_gcode(lv_event_t *event)
 {
-    lv_obj_set_style_text_color(copy_notice, lv_color_hex(UI_COLOR_WARN), 0);
+    lv_obj_set_hidden(copy_notice, false);
     if (copying || !backend_print_start_allowed()) {
         lv_label_set_text(copy_notice, locale_get("material.busy"));
         return;
@@ -1239,8 +1239,13 @@ static lv_obj_t *render_review(bool ready, bool ufp)
 #else
 #if defined(PRINT_SAVED_JOBS) && defined(PRINT_USB_MOUNT)
     if (!local_files && !imported) {
-        /* The print reads the file from the drive until it ends. */
-        copy_notice = review_label(page, 292, locale_get("print.keep_usb"), UI_COLOR_TEXT);
+        /* The print reads the file from the drive until it ends. A failed
+         * save still leaves that choice, so its message gets its own line. */
+        lv_obj_set_style_pad_ver(page, 4, 0);
+        lv_obj_set_style_pad_gap(page, 0, 0);
+        review_label(page, 292, locale_get("print.keep_usb"), UI_COLOR_TEXT);
+        copy_notice = review_label(page, 292, "", UI_COLOR_WARN);
+        lv_obj_set_hidden(copy_notice, true);
         lv_obj_t *actions = ui_create_transparent_box(page, 304, 36);
         lv_obj_set_flex_flow(actions, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(actions, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
