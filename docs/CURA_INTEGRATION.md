@@ -101,6 +101,11 @@ mismatch recovery after UI/API/print-service restarts. The first pre-fix
 Cura-local `.ufp` upload is retained as negative evidence: the raw archive
 reached native print registration and produced a Marlin payload ASCII error.
 
+An upload name must end in `.gcode` (at most 127 bytes) or `.ufp` (at most 125
+bytes), must not start with a dot and can only have visible UTF-8 text. The API
+answers HTTP `400` to any other name: the saved file lists would not show the
+file, so nobody could print it again or delete it.
+
 When the new job has the same G-code filename as a saved print, the API
 exchanges the two files atomically. The old copy stays in private staging
 until registration returns. A definite rejection restores it. If storage

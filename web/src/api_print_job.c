@@ -549,13 +549,19 @@ static bool room_for_upload(const api_print_upload_t *upload, size_t bytes, http
 }
 #endif
 
+/* A saved .ufp becomes a .gcode, which is two bytes longer. */
+static const char rename_message[] =
+    "Rename the file. Its name must end in .gcode (at most 127 bytes) or .ufp (at most 125 bytes), "
+    "must not start with a dot, and can only have visible UTF-8 text";
+
 int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
                                  api_print_upload_t *upload,
                                  http_response_t *resp,
                                  const atomic_bool *cancelled)
 {
-    char filename[128];
-    char extracted_name[sizeof(filename)];
+    char extracted_name[sizeof(upload->storage.filename)];
+    /* One byte more than a job name can have: a name that fills it was cut. */
+    char filename[sizeof(extracted_name) + 1];
     char validation_message[256] = "";
     multipart_range_t file;
     multipart_field_t fields[] = {
@@ -578,14 +584,14 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
 
     bool ufp = deneb_print_job_file_has_extension(filename, ".ufp");
     const char *job_name = filename;
-    if (ufp) {
-        if (deneb_print_job_file_replace_extension(filename, ".gcode", extracted_name,
-                                                    sizeof(extracted_name)) < 0) {
-            set_message_response(resp, 400, "Failed to extract UFP model.gcode");
-            goto done;
-        }
-        job_name = extracted_name;
+    if (strlen(filename) >= sizeof(extracted_name) ||
+        (ufp && deneb_print_job_file_replace_extension(filename, ".gcode", extracted_name,
+                                                       sizeof(extracted_name)) < 0)) {
+        set_message_response(resp, 400, rename_message);
+        goto done;
     }
+    if (ufp)
+        job_name = extracted_name;
     if (atomic_load(cancelled))
         goto done;
 
@@ -593,6 +599,10 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
         fprintf(stderr, "deneb-api: failed to prepare print spool path for %s: %s\n",
                 job_name, strerror(errno));
         set_message_response(resp, 500, "Failed to prepare print storage");
+        goto done;
+    }
+    if (!deneb_print_job_file_listed(upload->storage.filename)) {
+        set_message_response(resp, 400, rename_message);
         goto done;
     }
 

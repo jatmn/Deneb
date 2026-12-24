@@ -231,10 +231,8 @@ static int scan_entries(int fd, const char *path, bool folders, bool saved,
         struct stat entry;
         if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, ".."))
             continue;
-#ifdef PRINT_SAVED_JOBS
-        if (saved && !print_saved_leaf(ent->d_name))
+        if (saved && *ent->d_name == '.')
             continue;
-#endif
         /* A real USB or published file may have "macro" in its name. USB
          * skips a .ufp the importer would save under a motion macro's name. */
         char model[sizeof(ent->d_name) + sizeof(".gcode")];
@@ -273,9 +271,9 @@ static int scan_entries(int fd, const char *path, bool folders, bool saved,
                 continue;
 #endif
             size_t length = strlen(ent->d_name);
-            if (hidden < 0 || length >= (saved ? ENTRY_NAME : MAX_FILENAME) ||
-                prefix + length >= (saved ? ENTRY_PATH : MAX_FILE_PATH) ||
-                !valid_filename_encoding(ent->d_name, length)) {
+            if (hidden < 0 || prefix + length >= (saved ? ENTRY_PATH : MAX_FILE_PATH) ||
+                (saved ? !deneb_print_job_file_listed(ent->d_name) :
+                         length >= MAX_FILENAME || !valid_filename_encoding(ent->d_name, length))) {
 #ifdef DENEB_RAM_PREVIEW
                 ok = false;
                 break;

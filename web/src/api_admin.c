@@ -23,7 +23,6 @@
 #include "print_job_review.h"
 #include "print_profile.h"
 #include "print_state_rules.h"
-#include "print_utf8.h"
 #include "sd_card.h"
 #include "remote_activity.h"
 #include "saved_job.h"
@@ -645,26 +644,10 @@ void api_admin_conflict(const http_request_t *req, http_response_t *resp)
     }
 }
 
-/* The upload worker converts UFP to G-code before publication. Never
- * expose private staging directories, card records or arbitrary paths. */
-static bool stored_name(const char *name)
-{
-    if (!*name || *name == '.' || strlen(name) >= 128 || strpbrk(name, "/\\") ||
-        !deneb_print_job_file_has_extension(name, ".gcode"))
-        return false;
-    for (const unsigned char *p = (const unsigned char *)name; *p;) {
-        if (*p < 32 || *p == 127) return false;
-        size_t n = *p < 128 ? 1 : utf8_character_length(p);
-        if (!n) return false;
-        p += n;
-    }
-    return true;
-}
-
 static bool stored_selection(const char *selection)
 {
     return strspn(selection, "0123456789abcdef") == 64 &&
-           selection[64] == '\n' && stored_name(selection + 65);
+           selection[64] == '\n' && deneb_print_job_file_listed(selection + 65);
 }
 
 void api_admin_reprint(const http_request_t *req, http_response_t *resp)
@@ -794,7 +777,8 @@ static bool list_files(DIR *dir, const struct stat *approval, http_response_t *r
         }
         struct stat st;
         char id[65];
-        if (!stored_name(item->d_name)) continue;
+        /* Never expose staging directories or card records. */
+        if (!deneb_print_job_file_listed(item->d_name)) continue;
         errno = 0;
         if (!stored_id(dirfd(dir), approval, item->d_name, &st, id)) {
             if (errno) return false;

@@ -90,7 +90,7 @@ Looking to install the plugin and add your printer? Start with [Cura plugin setu
 | <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/materials` | Save a validated material profile (up to 128 KiB) to an approved writable microSD card |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/printers` | Single-printer status snapshot (includes recognized ER201–ER211 faults; clears if link drops) |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs` | Active and pending cluster print jobs |
-| <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs` | Stream `.ufp` upload and register print job (trailing-slash `/print_jobs/` alias also accepted) |
+| <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs` | Stream `.ufp` upload and register print job (trailing-slash `/print_jobs/` alias also accepted; HTTP `400` unless the name ends in `.gcode` (≤ 127 bytes) or `.ufp` (≤ 125 bytes), does not start with a dot and is visible UTF-8 text) |
 | <span class="deneb-method deneb-method-put">PUT</span> | `/cluster-api/v1/print_jobs/{uuid}/action` | Continue/cancel matching queued job, or pause/resume/abort matching active job |
 | <span class="deneb-method deneb-method-delete">DELETE</span> | `/cluster-api/v1/print_jobs/{uuid}` | Clear matching queued job when idle, or **abort matching active print** |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs/{uuid}/preview_image` | 116×116 BMP thumbnail for the matching queued/active Cura upload (alias: `/preview`; HTTP 404 when absent) |

@@ -366,7 +366,8 @@ static void test_transfer(void)
         {"GET", STATUS, 200, "idle", 0, false},
         {"POST", JOBS, 503, "{\"outcome\":\"unknown\"}", 0, false},
         {"GET", STATUS, 200, "idle", 0, false},
-        {"POST", JOBS, 201, "{}", 0, false}
+        {"POST", JOBS, 201, "{}", 0, false},
+        {"GET", STATUS, 200, "idle", 0, false}
     };
     const deneb_df_transfer_t expected[] = {
         DENEB_DF_TRANSFER_NONE, DENEB_DF_TRANSFER_FAILED,
@@ -376,7 +377,7 @@ static void test_transfer(void)
     pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(*replies));
     FILE *wget = fopen("wget", "w");
     assert(wget);
-    fputs("#!/bin/sh\ntest -z \"$FAIL_DOWNLOAD\" || exit 1\necho ';TIME:1'\n", wget);
+    fputs("#!/bin/sh\n>downloaded\ntest -z \"$FAIL_DOWNLOAD\" || exit 1\necho ';TIME:1'\n", wget);
     assert(!fclose(wget) && !chmod("wget", 0700) && !setenv("PATH", ".", 1));
     fail_after = sizeof(captured);
     for (size_t i = 0; i < sizeof(expected) / sizeof(*expected); ++i) {
@@ -396,6 +397,14 @@ static void test_transfer(void)
         assert(access(DENEB_DF_TRANSFER_FILE, F_OK) < 0 && errno == ENOENT);
 #endif
     }
+    /* A name that does not fit could have lost its .ufp, so nothing is downloaded. */
+    char message[JOB_NAME_SIZE + 512];
+    assert(!unlink("downloaded"));
+    snprintf(message, sizeof(message), "{\"job_id\":\"fixture\",\"job_name\":\"%0*d.ufp\","
+             "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}",
+             JOB_NAME_SIZE - 4, 0);
+    handle_print_request(&ws, message);
+    assert(access("downloaded", F_OK) < 0 && errno == ENOENT);
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("wget"));
     finish_replies(pid);
 }
@@ -614,6 +623,39 @@ static void test_printer_rename(void)
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("uci") && !rmdir("config"));
 }
 
+static void test_job_filename(void)
+{
+    /* The API refuses a job that its saved file list would not show. */
+    static const char *const names[][2] = {
+        {"part.gcode", "part.gcode"}, {"My part.UFP", "My_part.UFP"},
+        {"part.ufp!", "part.ufp"}, {"part.gco", "part.gco.gcode"},
+        {"..hidden.gcode", "__hidden.gcode"},
+        {"...", "___.gcode"}, {"", "digital_factory.gcode"},
+        {".gcode", "digital_factory.gcode"},
+        {"\xe6\xa8\xa1\xe5\x9e\x8b.ufp", "digital_factory.ufp"}
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        char out[JOB_NAME_SIZE];
+        sanitize_filename(names[i][0], out, sizeof(out));
+        assert(!strcmp(out, names[i][1]));
+    }
+    /* It keeps 127 characters. */
+    static const char *const endings[][2] = {
+        {".gcode", ".gcode"}, {".gco", ".gcode"}, {".ufp", ".ufp"}, {"", ".gcode"}
+    };
+    for (size_t i = 0; i < sizeof(endings) / sizeof(endings[0]); i++) {
+        for (int length = 116; length < 300; length++) {
+            char in[JOB_NAME_SIZE], out[JOB_NAME_SIZE], kept[JOB_NAME_SIZE];
+            snprintf(in, sizeof(in), "%0*d%s", length, 0, endings[i][0]);
+            sanitize_filename(in, out, sizeof(out));
+            replace_file_extension(out, ".gcode", kept, sizeof(kept));
+            assert(strlen(kept) <= 127 && deneb_print_job_file_listed(kept));
+            assert(filename_ends_with_ci(out, endings[i][1]));
+            assert(strlen(out) - strlen(endings[i][1]) >= (length < 121 ? (size_t)length : 121));
+        }
+    }
+}
+
 int main(void)
 {
     const char *tmp = getenv("TMPDIR");
@@ -622,6 +664,7 @@ int main(void)
     assert(n > 0 && (size_t)n < sizeof(dir));
     assert(mkdtemp(dir) && chdir(dir) == 0);
     assert(setenv("PATH", "/nonexistent", 1) == 0); /* Use built-in UCI/IP fallbacks. */
+    test_job_filename();
     test_local_http();
     test_coalesced_reply(false);
     test_coalesced_reply(true);

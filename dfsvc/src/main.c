@@ -579,17 +579,20 @@ static bool filename_has_print_extension(const char *name)
         return false;
     len = strlen(name);
     return (len >= 6 && strcasecmp(name + len - 6, ".gcode") == 0) ||
-           (len >= 4 && strcasecmp(name + len - 4, ".gco") == 0) ||
            (len >= 4 && strcasecmp(name + len - 4, ".ufp") == 0);
 }
 
+#define JOB_NAME_SIZE 1024 /* 255 characters of UTF-8 and more */
+
+/* The API keeps a job only under a name that ends in .gcode, does not start
+ * with a dot and has at most 127 characters. An .ufp becomes a .gcode there.
+ * "out" needs room for all of "in", or the ending could get lost. */
 static void sanitize_filename(const char *in, char *out, size_t out_size)
 {
+    char extension[] = ".gcode";
+    size_t limit = 127 - strlen(extension);
     size_t n = 0;
-    if (!out || out_size == 0)
-        return;
-    if (!in || !in[0])
-        in = "digital_factory.gcode";
+
     while (*in && n + 1 < out_size) {
         unsigned char c = (unsigned char)*in++;
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -599,13 +602,17 @@ static void sanitize_filename(const char *in, char *out, size_t out_size)
             out[n++] = '_';
     }
     out[n] = '\0';
-    if (n == 0)
-        snprintf(out, out_size, "digital_factory.gcode");
-    if (!filename_has_print_extension(out)) {
-        size_t len = strlen(out);
-        if (len + 6 < out_size)
-            snprintf(out + len, out_size - len, ".gcode");
+    if (filename_has_print_extension(out)) {
+        const char *dot = strrchr(out, '.');
+        n = (size_t)(dot - out);
+        snprintf(extension, sizeof(extension), "%s", dot);
+        out[n] = '\0';
     }
+    if (n > limit)
+        n = limit;
+    for (char *p = out; *p == '.'; p++)
+        *p = '_';
+    snprintf(out + n, out_size - n, "%s%s", n ? "" : "digital_factory", extension);
 }
 
 static void sanitize_hostname(const char *in, char *out, size_t out_size)
@@ -2344,12 +2351,12 @@ static DF_NOINLINE void handle_print_request(ws_client_t *ws, const char *msg)
 {
     char job_id[96] = "";
     char job_instance_uuid[96] = "";
-    char job_name[160] = "";
+    char job_name[JOB_NAME_SIZE] = "";
     char download_url[4096] = "";
     char material_guid[96] = "";
     char print_core_id[32] = "";
-    char file_name[192];
-    char upload_name[192];
+    char file_name[JOB_NAME_SIZE];
+    char upload_name[JOB_NAME_SIZE];
     char model_path[48];
     char api_body[1024] = "";
     char response[512];
@@ -2362,12 +2369,13 @@ static DF_NOINLINE void handle_print_request(ws_client_t *ws, const char *msg)
     int extract_rc = 0;
     int archive_fd = -1;
     int model_fd = -1;
+    bool has_job_name = false;
     bool has_download_url = false;
 
     json_str_value(msg, "job_id", job_id, sizeof(job_id));
     json_str_value(msg, "job_instance_uuid", job_instance_uuid,
                    sizeof(job_instance_uuid));
-    json_str_value(msg, "job_name", job_name, sizeof(job_name));
+    has_job_name = json_str_value(msg, "job_name", job_name, sizeof(job_name)) != NULL;
     has_download_url = json_str_value(msg, "download_url", download_url,
                                       sizeof(download_url)) != NULL;
     json_str_value(msg, "guid", material_guid, sizeof(material_guid));
@@ -2382,8 +2390,8 @@ static DF_NOINLINE void handle_print_request(ws_client_t *ws, const char *msg)
         reason = "printer_not_idle";
     } else if (!job_id[0]) {
         reason = "missing_job_id";
-    } else if (!job_name[0]) {
-        reason = "missing_job_name";
+    } else if (!has_job_name || !job_name[0]) {
+        reason = job_name[0] ? "job_name_too_long" : "missing_job_name";
     } else if (!job_instance_uuid[0]) {
         reason = "missing_job_instance_uuid";
     } else if (!df_is_guid(job_instance_uuid)) {

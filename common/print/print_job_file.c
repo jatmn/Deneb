@@ -5,6 +5,7 @@
 
 #include "lodepng.h"
 #include "print_state_rules.h"
+#include "print_utf8.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -1784,6 +1785,20 @@ int deneb_print_job_file_spool_path(const char *name, char *out,
     }
 
     return 0;
+}
+
+int deneb_print_job_file_listed(const char *name)
+{
+    if (!*name || *name == '.' || strlen(name) >= 128 || strpbrk(name, "/\\") ||
+        !deneb_print_job_file_has_extension(name, ".gcode"))
+        return 0;
+    for (const unsigned char *p = (const unsigned char *)name; *p;) {
+        if (*p < 32 || *p == 127) return 0;
+        size_t n = *p < 128 ? 1 : utf8_character_length(p);
+        if (!n) return 0;
+        p += n;
+    }
+    return 1;
 }
 
 int deneb_print_job_file_upload_storage_plan(
