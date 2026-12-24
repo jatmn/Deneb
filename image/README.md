@@ -348,6 +348,36 @@ lists what a printer still has to show. Booting an installed image
 resets the controller, so the owner's approval for that boot has to
 cover the reset.
 
+### Printer ID and name
+
+[`20-deneb-identity`](files/etc/uci-defaults/20-deneb-identity) runs once
+on the first boot after an install or an in-place update. OpenWrt runs it
+before it applies the hostname and starts the network, so the first boot
+already uses the result. Both values come from the Ethernet address in the
+printer's factory data:
+
+| Value | For `40:a3:6b:c0:ff:ee` | Setting | Replaced |
+| --- | --- | --- | --- |
+| ID | `00000000-0000-0000-0000-40a36bc0ffee` | `deneb.system.guid` | Never. Not set when `ultimaker.option.host_guid` exists |
+| Name | `Deneb-2C-FFEE` | `system.@system[0].hostname` | Only the image's default `deneb`. An owner who set that name in `wifi.txt`, `eth.txt` or Digital Factory keeps it |
+
+UltiMaker's firmware makes the same ID. Its device tree and this image's
+read the address from the same place, offset `0x28` of the `factory`
+partition.
+
+If the factory data holds no valid address, the kernel makes up a new one
+on every boot. The step does not use it. It leaves the ID and name unset,
+logs `deneb-identity: no usable Ethernet address` and tries again on the
+next boot. A valid address with the locally administered bit is used, as
+UltiMaker's firmware does.
+
+The [Ethernet RAM preview](#ethernet-ram-preview) runs the step in RAM on
+every boot and stores nothing. The other RAM images have no Ethernet port,
+so they keep the zero ID and the name `deneb`.
+
+`bash image/printer-identity-selftest.sh` runs the step on a computer. No
+printer has run it (**HOST** only).
+
 ### Rehearse the full firmware layout
 
 The image workflow rehearses this layout on the default branch each
@@ -1254,8 +1284,9 @@ bash tools/check-stock-recovery-selftest.sh
 - `install.dtsi` makes the `firmware` partition writable, for
   `--install-image` only.
 - `files/`: default rootfs overlay (`/etc/config/network`,
-  `/etc/config/wireless`, `/etc/config/dropbear`, `/etc/config/system`, and
-  `/etc/shadow` with the Phase 4 item 10 default `root` password `deneb`).
+  `/etc/config/wireless`, `/etc/config/dropbear`, `/etc/config/system`,
+  `/etc/shadow` with the Phase 4 item 10 default `root` password `deneb`, and
+  the first-boot step for the [printer ID and name](#printer-id-and-name)).
 - `patches/`: minimal OpenWrt patches:
   - `001-support-disabled-services.patch` passes `DISABLED_SERVICES` to
     `prepare_rootfs` so `dropbear` has no boot symlink in `/etc/rc.d/`;
@@ -1299,6 +1330,8 @@ bash tools/check-stock-recovery-selftest.sh
   `controller-receipt-selftest.sh`: the installed profile's
   [first-boot controller check](#first-boot-controller-check) and its
   host test.
+- `printer-identity-selftest.sh`: the host test of the
+  [printer ID and name](#printer-id-and-name).
 - `check-no-python.sh` and `check-no-python-selftest.sh`: post-build rootfs
   and package-list Python audit and its six-form self-test.
 - `check-build-host.sh` and `check-build-host-selftest.sh`: post-build audit
@@ -1487,6 +1520,7 @@ bash image/check-ramboot-selftest.sh
 bash image/stock-ram/selftest.sh
 bash image/build-archives-selftest.sh
 bash image/controller-receipt-selftest.sh
+bash image/printer-identity-selftest.sh
 ```
 
 ## Image version

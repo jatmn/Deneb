@@ -402,6 +402,8 @@ int main(void)
     expect_uci_call("2|set|wireless.radio0.country=CA\n");
     expect_uci_call("2|set|wireless.sta.ssid=Fixture Network\n");
     expect_uci_call("2|set|wireless.sta.key=Bob's $guest key\n");
+    /* No hostname in wifi.txt: DHCP sends the printer's own name. */
+    expect_uci_call("uci delete network.wwan.hostname 2>/dev/null\n");
     expect_uci_call("2|set|" EXPECTED_ETH ".ipaddr=192.0.2.80\n");
     expect_uci_call("2|set|" EXPECTED_ETH ".netmask=255.255.255.0\n");
     expect_uci_call("2|set|" EXPECTED_ETH ".gateway=192.0.2.1\n");

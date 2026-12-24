@@ -73,7 +73,7 @@ Generate a clean UTF-8 (no BOM) `wifi.txt` locally in your browser—nothing lea
       </div>
       <div class="deneb-field">
         <label for="wifi-host">Hostname (optional)</label>
-        <input id="wifi-host" type="text" data-field="hostname" placeholder="Ultimaker-2C" maxlength="63" autocomplete="off">
+        <input id="wifi-host" type="text" data-field="hostname" placeholder="Printer-3D-01" maxlength="63" autocomplete="off">
       </div>
       <div class="deneb-field">
         <label for="wifi-ip">Static IP (optional)</label>
@@ -124,7 +124,7 @@ Use `key=value`, one per line (keys are case-insensitive; `#` or `;` starts a co
 | `password` | If encrypted | See [Password rules](#password-rules) | (empty) |
 | `encryption` | No | See [Encryption types](#encryption-types) | `psk2` with password, else `none` |
 | `country` | No | 2-letter regulatory code (e.g. `US`) | `US` |
-| `hostname` | No | Up to 63 chars (`A-Z`, `0-9`, `-`, `.`) | `Ultimaker-2C` |
+| `hostname` | No | Up to 63 chars (`A-Z`, `0-9`, `-`, `.`) | (unchanged: `Deneb-2C-` and four digits after install) |
 | `ip` | No | Static IPv4 address | (DHCP) |
 | `netmask` | No | Subnet mask (static IP only) | `255.255.255.0` |
 | `gateway` | No | Default gateway (static IP only) | (empty) |

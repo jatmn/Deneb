@@ -388,6 +388,8 @@ seed_clean() {
     mkdir -p "$dir/lib/upgrade/keep.d"
     cp "$script_dir/files/lib/upgrade/keep.d/deneb" "$dir/lib/upgrade/keep.d/"
     printf '%s\n' /etc/config/ /etc/dropbear/ > "$dir/lib/upgrade/keep.d/base-files"
+    mkdir -p "$dir/etc/uci-defaults"
+    cp "$script_dir/files/etc/uci-defaults/20-deneb-identity" "$dir/etc/uci-defaults/"
     echo /etc/shadow > "$dir/lib/upgrade/keep.d/base-files-essential"
     cp "$tmp/wpa_clean" "$dir/usr/sbin/wpa_supplicant"
     cp "$tmp/wpa_clean" "$dir/usr/sbin/dropbear"
@@ -1195,5 +1197,23 @@ expect_fail "dropbear boot symlink under another name" "startup entry does not c
 seed_clean "$root"
 sed -i 's/^root:[^:]*:/root::/' "$root/etc/shadow"
 expect_fail "empty root password" "does not have a valid non-empty crypt password hash" "$root" "$manifest"
+
+# Every image must carry the first-boot step for the printer's ID and
+# name as it is in the repository, and no ID of its own.
+seed_clean "$root"
+first_boot="$root/etc/uci-defaults/20-deneb-identity"
+echo '# changed' >> "$first_boot"
+expect_fail "changed first-boot ID and name" "missing or changed first-boot printer ID and name" "$root" "$manifest"
+rm "$first_boot"
+expect_fail "no first-boot ID and name" "missing or changed first-boot printer ID and name" "$root" "$manifest"
+ln -s "$script_dir/files/etc/uci-defaults/20-deneb-identity" "$first_boot"
+expect_fail "linked first-boot ID and name" "missing or changed first-boot printer ID and name" "$root" "$manifest"
+seed_clean "$root"
+for option in 'ultimaker host_guid' 'deneb guid'; do
+    config="$root/etc/config/${option% *}"
+    printf "config test\n\toption %s '00000000-0000-0000-0000-021122334455'\n" "${option#* }" > "$config"
+    expect_fail "ID in ${option% *} settings" "printer ID in the image: /etc/config/${option% *}" "$root" "$manifest"
+    rm "$config"
+done
 
 printf 'PASS: check-image-policy self-test passed\n'
