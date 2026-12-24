@@ -212,6 +212,10 @@ static const char *workflow_message(const printer_state_t *s, int backend_ready,
     if (allowed && workflow_state.target_sent && !ready &&
         deneb_material_temperature_ready(s->nozzle_temp_cur, s->nozzle_temp_set))
         return "status.wait";
+    if (allowed && workflow_state.target_sent && !ready &&
+        s->nozzle_temp_set >= DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C &&
+        s->nozzle_temp_cur > s->nozzle_temp_set)
+        return "status.cooling";
     return workflow_status_locale_key(deneb_material_workflow_status_for_state(
         &workflow_state, backend_ready, ready));
 }
