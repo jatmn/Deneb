@@ -305,7 +305,9 @@ int api_http_parse(http_request_t *req, const char *raw, size_t len)
                        !req->authorization[0] && val_len >= 7 &&
                        (strncasecmp(val, "Bearer ", 7) == 0 ||
                         strncasecmp(val, "Digest ", 7) == 0)) {
-                size_t copy_len = val_len < sizeof(req->authorization) - 1 ? val_len : sizeof(req->authorization) - 1;
+                /* Keep only the scheme of an oversized value. Part of a Digest
+                 * header would look like a wrong password. */
+                size_t copy_len = val_len < sizeof(req->authorization) ? val_len : 7;
                 memcpy(req->authorization, val, copy_len);
                 req->authorization[copy_len] = '\0';
             }
@@ -404,6 +406,8 @@ void api_http_route(const http_request_t *req, http_response_t *resp)
             deneb_remote_attempt(r->pattern, r->method, denied);
 #endif
             if (denied) {
+                if (api_http_refuse_paused(req, resp))
+                    return;
                 resp->status_code = 401;
                 /* Send Digest auth challenge so Cura can authenticate */
                 char challenge[256];
@@ -544,6 +548,12 @@ int api_http_check_auth(const http_request_t *req)
         return api_auth_validate_digest(value + 7, req->method, req->path);
     }
     return api_auth_is_disabled();
+}
+
+int api_http_refuse_paused(const http_request_t *req, http_response_t *resp)
+{
+    const char *value = api_http_authorization(req);
+    return value && strncasecmp(value, "Digest ", 7) == 0 && api_auth_refuse_paused(resp);
 }
 
 static void handle_not_found(const http_request_t *req, http_response_t *resp)

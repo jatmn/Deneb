@@ -8,11 +8,12 @@ const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { deflateSync } = require('node:zlib');
 
-const [apiBinary, lighttpd, packagedConfig, cmake, unzip, digestFixture] = process.argv.slice(2);
+const [apiBinary, lighttpd, packagedConfig, cmake, unzip] = process.argv.slice(2);
 const DEADLINE_MS = 2000;
 const SSE_CLIENTS = 4;
 const STATUS_PATH = '/api/v1/printer/status';
@@ -332,19 +333,9 @@ async function enableAuth(port, password, root, apiSocket) {
 }
 
 function digestAuthorization(challenge, password) {
-    const match = /WWW-Authenticate: Digest realm="([^"]+)", nonce="([^"]+)"/i.exec(challenge);
+    const match = /WWW-Authenticate: (Digest [^\r\n]+)/i.exec(challenge);
     assert.ok(match, 'Digest challenge is present');
-    const [, realm, nonce] = match;
-    const nc = '00000001';
-    const cnonce = 'upload-fixture';
-    // Match the running Deneb server's existing Digest hash implementation.
-    const md5 = (value) => execFileSync(digestFixture, { input: value, encoding: 'utf8' });
-    const ha1 = md5('operator:' + realm + ':' + password);
-    const ha2 = md5('POST:' + AUTH_UPLOAD_PATH);
-    const response = md5([ha1, nonce, nc, cnonce, 'auth', ha2].join(':'));
-    return 'Digest username="operator", realm="' + realm + '", nonce="' + nonce +
-        '", uri="' + AUTH_UPLOAD_PATH + '", response="' + response +
-        '", qop=auth, nc=' + nc + ', cnonce="' + cnonce + '"';
+    return digestAnswer(match[1], 'operator', password, 'POST', AUTH_UPLOAD_PATH);
 }
 
 // A single persistent sibling lock serializes metadata replacement and cleanup.
@@ -707,13 +698,13 @@ async function main() {
             countDescriptors(api.pid) === active[0] &&
             fs.readdirSync(temp).sort().join() === pendingFiles.join());
 
-        const digest = digestAuthorization(rejected, password);
+        const digest = await digestAuthorization(rejected, password);
         const digestAccepted = await authorizedUpload([digest]).finish();
         assert.match(digestAccepted, /^HTTP\/1\.1 200 OK\r\n/);
         assert.match(digestAccepted, /Print job already queued/);
         const challenge = await authorizedUpload([]).finish();
         assert.match(challenge, /^HTTP\/1\.1 401 Unauthorized\r\n/);
-        const badDigest = digestAuthorization(challenge, randomBytes(16).toString('hex'));
+        const badDigest = await digestAuthorization(challenge, randomBytes(16).toString('hex'));
         const digestRejected = await authorizedUpload([badDigest]).finish();
         assert.match(digestRejected, /^HTTP\/1\.1 401 Unauthorized\r\n/);
         assert.deepEqual(JSON.parse(fs.readFileSync(pendingJob, 'utf8')), pending);

@@ -16,6 +16,7 @@
 #define HTTP_MAX_PATH    256
 #define HTTP_MAX_HEADERS 16
 #define HTTP_HEADER_VALUE_SIZE 256
+#define HTTP_AUTHORIZATION_SIZE 512 /* a Digest answer for a paired client exceeds 255 */
 #define HTTP_MAX_BODY    4096
 #define HTTP_MAX_CONTENT_LENGTH (50 * 1024 * 1024)
 #define HTTP_MULTIPART_BOUNDARY_SIZE 128
@@ -25,7 +26,7 @@ typedef struct {
     char method[8];                    /* GET, POST, PUT, DELETE */
     char path[HTTP_MAX_PATH];          /* e.g. /api/v1/printer/status */
     char query[HTTP_MAX_PATH];         /* query string after ? */
-    char authorization[HTTP_HEADER_VALUE_SIZE]; /* first Bearer/Digest Authorization header */
+    char authorization[HTTP_AUTHORIZATION_SIZE]; /* first Bearer/Digest Authorization header */
     char body[HTTP_MAX_BODY];
     size_t body_offset;
     int body_len;
@@ -113,6 +114,10 @@ void api_http_set_body_str(http_response_t *resp, const char *str);
 
 /* Check if request requires auth and validate it. Returns 1 if authorized. */
 int api_http_check_auth(const http_request_t *req);
+
+/* For a request that failed the check. Returns 1 with a prepared response,
+ * the same for every Digest answer, while a sign-in pause is running. */
+int api_http_refuse_paused(const http_request_t *req, http_response_t *resp);
 
 /* Borrow the first Authorization header with a supported scheme, if any. */
 const char *api_http_authorization(const http_request_t *req);

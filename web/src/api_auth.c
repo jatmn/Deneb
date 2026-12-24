@@ -59,7 +59,8 @@ static session_token_t tokens[MAX_TOKENS];
 static int token_count = 0;
 static int session_reset_pending;
 
-/* The Web UI has one shared password. Only the API event loop signs in. */
+/* Web sign-in and Digest accept the same password and share one limit.
+ * Only the API event loop signs in. */
 enum { LOGIN_LIMIT = 5, LOGIN_WINDOW_MS = 60000, LOGIN_WAIT_MS = 15000 };
 static uint64_t failed_at[LOGIN_LIMIT];
 static unsigned failures;
@@ -67,6 +68,51 @@ static uint64_t retry_at;
 
 static digest_nonce_t nonces[MAX_NONCES];
 static int nonce_count = 0;
+
+static int login_clock(uint64_t *ms)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_BOOTTIME, &now))
+        return 0;
+    *ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+    return 1;
+}
+
+static void count_failure(void)
+{
+    uint64_t ms;
+    if (!login_clock(&ms))
+        return;
+    unsigned recent = 0;
+    for (unsigned i = 0; i < failures; ++i)
+        if (ms - failed_at[i] < LOGIN_WINDOW_MS)
+            failed_at[recent++] = failed_at[i];
+    failed_at[recent++] = ms;
+    failures = recent;
+    if (failures == LOGIN_LIMIT) {
+        failures = 0;
+        retry_at = ms + LOGIN_WAIT_MS;
+    }
+}
+
+int api_auth_refuse_paused(http_response_t *resp)
+{
+    uint64_t ms;
+    if (!login_clock(&ms)) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"message\":\"Sign-in unavailable\"}");
+        return 1;
+    }
+    if (ms >= retry_at)
+        return 0;
+    resp->status_code = 429;
+    resp->retry_after = (unsigned)((retry_at - ms + 999) / 1000);
+    char body[96];
+    snprintf(body, sizeof(body), "{\"message\":\"Too many failed sign-ins\",\"retry_after\":%u}",
+             resp->retry_after);
+    api_http_set_body_str(resp, body);
+    return 1;
+}
 
 static int generate_random_hex(char *out, size_t len)
 {
@@ -99,7 +145,9 @@ static void load_config(void)
                 auth_disabled = parsed;
         } else if (strncmp(line, "password=", 9) == 0)
             snprintf(password_hash, sizeof(password_hash), "%s", line + 9);
-        else if (strncmp(line, "digest_ha1=", 11) == 0)
+        /* Ignore digest_ha1. Builds with a wrong MD5 table wrote it, so a
+         * correct answer would count as a wrong password. */
+        else if (strncmp(line, "digest_md5=", 11) == 0)
             snprintf(cura.ha1, sizeof(cura.ha1), "%s", line + 11);
         else if (strncmp(line, "digest_user=", 12) == 0)
             snprintf(cura.username, sizeof(cura.username), "%s", line + 12);
@@ -115,7 +163,7 @@ static int save_config(int complete, int disabled, const char *hash, const diges
 {
     char text[512];
     int n = snprintf(text, sizeof(text),
-        "setup_complete=%d\nauth_disabled=%d\npassword=%s\ndigest_ha1=%s\ndigest_user=%s\n",
+        "setup_complete=%d\nauth_disabled=%d\npassword=%s\ndigest_md5=%s\ndigest_user=%s\n",
         complete, disabled, hash, digest->ha1, digest->username);
     if (n <= 0 || (size_t)n >= sizeof(text))
         return DENEB_RECORD_FILE_IO;
@@ -203,7 +251,8 @@ static void set_digest_credentials(digest_credentials_t *out, const char *userna
     out->ha1[32] = '\0';
 }
 
-/* Extract a quoted field value from a string: field="value" */
+/* Extract a quoted field value from a string: field="value".
+ * A value that does not fit is refused, never cut. */
 static int extract_quoted(const char *haystack, const char *field, char *out, size_t out_sz)
 {
     char search[64];
@@ -214,7 +263,7 @@ static int extract_quoted(const char *haystack, const char *field, char *out, si
     const char *end = strchr(p, '"');
     if (!end) return -1;
     size_t len = (size_t)(end - p);
-    if (len >= out_sz) len = out_sz - 1;
+    if (len >= out_sz) return -1;
     memcpy(out, p, len);
     out[len] = '\0';
     return 0;
@@ -231,7 +280,7 @@ static int extract_unquoted(const char *haystack, const char *field, char *out, 
     const char *end = p;
     while (*end && *end != ',' && *end != ' ' && *end != '\r' && *end != '\n') end++;
     size_t len = (size_t)(end - p);
-    if (len >= out_sz) len = out_sz - 1;
+    if (len >= out_sz) return -1;
     memcpy(out, p, len);
     out[len] = '\0';
     return 0;
@@ -248,6 +297,8 @@ void api_auth_init(void)
 void api_auth_request_post(const http_request_t *req, http_response_t *resp)
 {
     if (!api_auth_is_disabled() && !api_http_check_auth(req)) {
+        if (api_http_refuse_paused(req, resp))
+            return;
         resp->status_code = 403;
         api_http_set_body_str(resp, "{\"message\":\"Pairing requires Open Access or an existing web session\"}");
         return;
@@ -331,6 +382,18 @@ int api_auth_validate_token(const char *token)
     return 0;
 }
 
+/* A Digest uri is the request target: a path or an absolute URI, with or
+ * without the query. No route with authentication reads the query. */
+static int uri_names_path(const char *uri, const char *path)
+{
+    if (strncasecmp(uri, "http://", 7) == 0 || strncasecmp(uri, "https://", 8) == 0) {
+        uri = strchr(strchr(uri, '/') + 2, '/');
+        if (!uri) return 0;
+    }
+    size_t len = strcspn(uri, "?");
+    return strlen(path) == len && memcmp(uri, path, len) == 0;
+}
+
 int api_auth_validate_digest(const char *digest_header, const char *method, const char *path)
 {
     if (auth_disabled || !setup_complete) return 1;
@@ -345,12 +408,14 @@ int api_auth_validate_digest(const char *digest_header, const char *method, cons
     if (extract_quoted(digest_header, "nonce", nonce, sizeof(nonce)) < 0) return 0;
     if (extract_quoted(digest_header, "uri", uri, sizeof(uri)) < 0) return 0;
     if (extract_quoted(digest_header, "response", response, sizeof(response)) < 0) return 0;
+    if (strlen(response) != 32 || strspn(response, "0123456789abcdef") != 32) return 0;
 
-    /* qop, nc, cnonce are optional but required for auth-int/auth */
+    /* qop, nc and cnonce are optional, but only together */
     int has_qop = (extract_quoted(digest_header, "qop", qop, sizeof(qop)) == 0 ||
                    extract_unquoted(digest_header, "qop", qop, sizeof(qop)) == 0);
     int has_nc = (extract_unquoted(digest_header, "nc", nc, sizeof(nc)) == 0);
     int has_cnonce = (extract_quoted(digest_header, "cnonce", cnonce, sizeof(cnonce)) == 0);
+    if (has_nc != has_qop || has_cnonce != has_qop) return 0;
 
     /* Validate username matches */
     if (strcmp(username, cura.username) != 0) return 0;
@@ -358,13 +423,19 @@ int api_auth_validate_digest(const char *digest_header, const char *method, cons
     /* Validate nonce is still valid */
     if (!validate_nonce(nonce)) return 0;
 
+    if (!uri_names_path(uri, path)) return 0;
+
+    /* From here on this is a password guess. Never check one during a pause. */
+    uint64_t ms;
+    if (!login_clock(&ms) || ms < retry_at) return 0;
+
     /* Compute HA2 = MD5(method:uri) */
     char ha2[33];
     md5_hex_concat(method, uri, ha2);
 
     /* Compute expected response */
     char expected[33];
-    if (has_qop && has_nc && has_cnonce) {
+    if (has_qop) {
         /* response = MD5(HA1:nonce:nc:cnonce:qop:HA2) */
         md5_ctx_t ctx;
         uint8_t digest[16];
@@ -408,7 +479,13 @@ int api_auth_validate_digest(const char *digest_header, const char *method, cons
     volatile unsigned char diff = 0;
     for (int i = 0; i < 32; i++)
         diff |= (unsigned char)(expected[i] ^ response[i]);
-    return diff == 0 ? 1 : 0;
+    if (diff) {
+        count_failure();
+        return 0;
+    }
+    /* Keep earlier failures. A client that sends Digest with every request
+     * would otherwise clear them for someone else who is guessing. */
+    return 1;
 }
 
 int api_auth_is_disabled(void)
@@ -498,44 +575,32 @@ static int password_matches(const char *password)
 
 int api_auth_check_password(const char *password, http_response_t *resp)
 {
-    struct timespec now;
-    if (clock_gettime(CLOCK_BOOTTIME, &now)) {
-        resp->status_code = 503;
-        api_http_set_body_str(resp, "{\"message\":\"Sign-in unavailable\"}");
-        return 0;
-    }
-    uint64_t ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
     /* Skip the password hash during a pause. Retries never extend it. */
-    if (ms >= retry_at) {
-        if (password_matches(password)) {
-            failures = 0;
-            return 1;
-        }
-        unsigned recent = 0;
-        for (unsigned i = 0; i < failures; ++i)
-            if (ms - failed_at[i] < LOGIN_WINDOW_MS)
-                failed_at[recent++] = failed_at[i];
-        if (password_hash[0])
-            failed_at[recent++] = ms;
-        failures = recent;
-        if (failures < LOGIN_LIMIT) {
-            resp->status_code = 401;
-            api_http_set_body_str(resp, "{\"message\":\"Invalid password\"}");
-            return 0;
-        }
+    if (api_auth_refuse_paused(resp))
+        return 0;
+    if (password_matches(password)) {
         failures = 0;
-        retry_at = ms + LOGIN_WAIT_MS;
+        /* Replace an ignored digest_ha1. If it cannot be saved, the next
+         * sign-in tries again. */
+        if (!cura.ha1[0]) {
+            digest_credentials_t candidate;
+            set_digest_credentials(&candidate, "operator", password);
+            int result = save_config(setup_complete, auth_disabled, password_hash, &candidate);
+            if (!result || result == DENEB_RECORD_FILE_UNCONFIRMED)
+                cura = candidate;
+        }
+        return 1;
     }
-    resp->status_code = 429;
-    resp->retry_after = (unsigned)((retry_at - ms + 999) / 1000);
-    char body[96];
-    snprintf(body, sizeof(body), "{\"message\":\"Too many failed sign-ins\",\"retry_after\":%u}",
-             resp->retry_after);
-    api_http_set_body_str(resp, body);
+    if (password_hash[0])
+        count_failure();
+    if (!api_auth_refuse_paused(resp)) {
+        resp->status_code = 401;
+        api_http_set_body_str(resp, "{\"message\":\"Invalid password\"}");
+    }
     return 0;
 }
 
 int api_auth_has_password(void)
 {
-    return password_hash[0] != '\0' && cura.ha1[0] != '\0';
+    return password_hash[0] != '\0';
 }

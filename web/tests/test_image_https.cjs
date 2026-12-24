@@ -11,6 +11,7 @@ const https = require('node:https');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { digestAnswer } = require('./digest_client.cjs');
 const { handshake, refuses, PROTOCOL_VERSION } = require('./tls_probe.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const server = require('./image_server.cjs');
@@ -1459,6 +1460,102 @@ touch changed
     assert.equal((await request(true, jobs, 'GET', '', replacement)).status, 200);
     assert.equal((await request(true, auth, 'POST', body, web)).status, 401);
     assert.equal((await request(true, auth, 'POST', next, web)).status, 200);
+
+    // Digest accepts the same password, so it shares the limit.
+    const verify = '/api/v1/auth/verify';
+    const right = JSON.parse(next).password;
+    const digest = (url = verify, headers = {}) => request(true, url, 'GET', '', headers);
+    async function challenge() {
+        const reply = await digest();
+        assert.equal(reply.status, 401);
+        return reply.headers['www-authenticate'];
+    }
+    const answer = async (given, secret, { uri = verify, user = 'operator', method = 'GET' } = {}) =>
+        ({ Authorization: await digestAnswer(given, user, secret, method, uri) });
+    async function wrongDigests(count) {
+        const given = await challenge();
+        for (let i = 0; i < count; ++i)
+            assert.equal((await digest(verify, await answer(given, 'wrong' + i))).status, 401);
+    }
+    async function digestPaused(headers, seconds, url = verify, method = 'GET', body = '') {
+        const reply = await request(true, url, method, body, headers);
+        assert.equal(reply.status, 429);
+        assert.equal(reply.headers['retry-after'], String(seconds));
+        assert.equal(reply.headers['www-authenticate'], undefined, 'a challenge invites an automatic retry');
+        assert.equal(JSON.parse(reply.data).retry_after, seconds);
+    }
+    advanceTo(200000);
+    let given = await challenge();
+    // The uri may carry the query or omit it.
+    for (const [url, uri] of [[verify, verify], [verify + '?a=1', verify + '?a=1'], [verify + '?a=1', verify]])
+        assert.equal((await digest(url, await answer(given, right, { uri }))).status, 200, uri);
+    // None of these checks a password, so none counts.
+    const change = (from, to) => async fresh =>
+        [verify, { Authorization: (await answer(fresh, right)).Authorization.replace(from, to) }];
+    const uncounted = {
+        'another path': async fresh => [jobs, await answer(fresh, right)],
+        'longer path': async fresh => [verify, await answer(fresh, right, { uri: verify + '/' })],
+        'no path': change(/uri="[^"]*"/, 'uri="https://deneb.local"'),
+        'unknown nonce': async fresh =>
+            [verify, await answer(fresh.replace(/nonce="[^"]*"/, 'nonce="' + '0'.repeat(63) + '"'), right)],
+        'unknown user': async fresh => [verify, await answer(fresh, right, { user: 'someone' })],
+        'short response': change(/response="[^"]*"/, 'response=""'),
+        'invalid response': change(/response="[^"]*"/, 'response="' + 'z'.repeat(32) + '"'),
+        'no cnonce': change(/cnonce="[^"]*", /, ''),
+        'oversized cnonce': change(/cnonce="[^"]*"/, 'cnonce="' + 'x'.repeat(64) + '"'),
+        'oversized header': async fresh => [verify, await answer(fresh + ', opaque="' + 'x'.repeat(300) + '"', right)]
+    };
+    for (const [name, make] of Object.entries(uncounted)) {
+        const [url, headers] = await make(await challenge());
+        for (let i = 0; i < 2; ++i) {
+            const refused = await digest(url, headers);
+            assert.equal(refused.status, 401, name);
+            assert.ok(refused.headers['www-authenticate'], name);
+        }
+    }
+    // Config is public, but shows the USB pages only to a right answer.
+    const config = '/api/v1/deneb/config';
+    const usbWith = async secret => usbJobs(await answer(given, secret, { uri: config }));
+    fs.writeFileSync(usbPanel, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+    given = await challenge();
+    assert.equal(await usbWith(right), true);
+    // A right Digest answer does not clear wrong ones. Both sign-ins add up.
+    await wrongDigests(3);
+    // curl signs only a path. With an absolute uri its answer is wrong, but it
+    // names this path. It must count, or the pause below starts too late.
+    const absolute = (await answer(given, right)).Authorization.replace('uri="', 'uri="https://deneb.local');
+    assert.equal((await digest(verify, { Authorization: absolute })).status, 401);
+    assert.equal((await digest(verify, await answer(given, right))).status, 200);
+    await limited(JSON.stringify({ password: 'wrong' }), 15);
+    // During the pause a right answer looks like a wrong one everywhere.
+    for (const secret of [right, 'wrong']) {
+        await digestPaused(await answer(given, secret), 15);
+        for (const uri of [setup, '/api/v1/auth/request'])
+            await digestPaused({ ...web, ...await answer(given, secret, { uri, method: 'POST' }) }, 15, uri, 'POST', next);
+        assert.equal(await usbWith(secret), undefined);
+    }
+    fs.unlinkSync(usbPanel);
+    assert.equal((await digest(jobs, replacement)).status, 200);
+    assert.equal((await digest(jobs, { Authorization: 'Bearer invalid' })).status, 401);
+    assert.equal((await request(false, cluster)).status, 200);
+    advanceTo(214999);
+    await digestPaused(await answer(given, right), 1);
+    advanceTo(215000);
+    assert.equal((await digest(verify, await answer(given, right))).status, 200);
+    // Five wrong Digest answers alone also pause Web sign-in.
+    await wrongDigests(4);
+    await digestPaused(await answer(given, 'wrong'), 15);
+    await limited(next, 15);
+    // Pairing works during the pause and replaces the Digest credentials.
+    const paired = await pairCura({ ...web, ...replacement });
+    assert.equal(paired.status, 200);
+    advanceTo(230000);
+    const issued = JSON.parse(paired.data);
+    given = await challenge();
+    const pairedAnswer = await answer(given, issued.key, { user: issued.id });
+    assert.ok(pairedAnswer.Authorization.length > 255, 'a paired client needs the larger header limit');
+    assert.equal((await digest(verify, pairedAnswer)).status, 200);
+    assert.equal((await digest(verify, await answer(given, right))).status, 401);
     fs.unlinkSync(clock);
     await until(() => event.res.destroyed, 'prior live status feed stayed open');
 
@@ -1517,6 +1614,35 @@ touch changed
     fs.writeFileSync(path.join(root, 'fail-auth-directory-sync'), '');
     assertNotSaved(await pairCura(ownerSession), 'unknown');
     assert.equal((await request(true, jobs, 'GET', '', ownerSession)).status, 200);
+
+    // Updates keep the access file. Earlier builds saved a Digest hash there
+    // that no correct answer matches. Such answers must not pause Web sign-in.
+    async function startWithOldRecord(open) {
+        fs.writeFileSync(path.join(root, 'web-auth.conf'), readAccessFile().toString()
+            .replace(/^digest_.*\n/gm, '').replace(/^auth_disabled=.*/m, 'auth_disabled=' + open) +
+            'digest_ha1=' + '0'.repeat(32) + '\ndigest_user=operator\n');
+        await restartApi();
+    }
+    const current = JSON.parse(body).password;
+    const signDigest = async () => (await digest(verify, await answer(await challenge(), current))).status;
+    await startWithOldRecord(0);
+    for (let i = 0; i < 6; ++i)
+        assert.equal(await signDigest(), 401);
+    // A sign-in has the password, so it saves a new hash. If that fails, the
+    // sign-in still works and the next one tries again.
+    fs.writeFileSync(path.join(root, 'fail-auth-file-sync'), '');
+    await accessSession(body);
+    assert.equal(fs.existsSync(path.join(root, 'fail-auth-file-sync')), false);
+    assert.equal(await signDigest(), 401);
+    await accessSession(body);
+    assert.equal(await signDigest(), 200);
+    await restartApi();
+    assert.equal(await signDigest(), 200);
+    // Without a Digest hash, Open Access can still return to the saved password.
+    await startWithOldRecord(1);
+    assert.equal(await pair({ auth_required: true }, issue()), 200);
+    assert.equal(await signDigest(), 401);
+    await accessSession(body);
 }
 
 run().catch(error => {

@@ -174,13 +174,27 @@ console, or SSH after it is switched on. The RAM preview creates no codes.
   actions and Cura uploads continue.
 - The Web password is stored as a SHA-256 crypt hash in
   `/etc/deneb/web-auth.conf` (mode `0600`). An MD5 Digest hash of the
-  same password is stored for UltiMaker API compatibility.
-- Five failed Web sign-ins within 60 seconds pause new sign-ins for
-  15 seconds across all clients. The API counts failures in memory
-  against the single Web password. A successful sign-in, a change of
-  password or access mode, or an API restart clears them. Retries
-  during a pause return HTTP 429 without extending it. Existing
-  sessions, pairing and Cura keep working during the pause.
+  same password is stored for UltiMaker API compatibility. The API
+  ignores the faulty hash (`digest_ha1`) that earlier builds stored and
+  saves a new one at the next Web sign-in.
+- HTTP Digest, over HTTPS only, accepts the same password for the user
+  `operator` on every route that needs a session, except the event
+  stream. `POST /api/v1/auth/request` replaces both with a random user
+  name and key until the Web password is set again.
+- Five wrong passwords within 60 seconds pause new sign-ins for
+  15 seconds across all clients. Web sign-in and Digest share this
+  limit, which the API counts in memory. A successful Web sign-in, a
+  change of password or access mode, or an API restart clears it. A
+  correct Digest answer does not: a client that sends one with every
+  request would keep clearing the count for someone who is guessing.
+  During a pause both return HTTP 429, also for the correct password.
+  Retries do not extend it. Existing sessions, pairing and Cura keep
+  working.
+- A Digest answer counts only if its user name and nonce are valid. An
+  unknown or expired nonce, a malformed header and a `uri` that names
+  another path are refused without checking the answer. Until its nonce
+  expires after five minutes, a captured header still opens the same
+  method and path, with any body.
 - The Web password only has to be non-empty. The SSH password
   must be 8 to 63 printable ASCII characters.
 - The browser keeps the session in the HTTPS origin's local storage. The
@@ -393,9 +407,9 @@ Part B goal of knowing who controls the printer remotely is not met.
 - Anyone on the network cancelling through the REST API before setup,
   using all controls in Open Access and taking SSH in Open Access until the
   default password changes.
-- Password guessing outside the Web sign-in limit, including through
-  the separate Digest interface. Another client can trigger a pause
-  for everyone on the network.
+- Slow password guessing. The sign-in limit still allows about 20
+  guesses a minute. Another client can trigger a pause for everyone on
+  the network, also by retrying an old password.
 - A first visit to a certificate the user did not compare.
 - Programs on the printer: the loopback buses have no credentials.
 - Anyone with the Digital Factory account while the connector is paired.

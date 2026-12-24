@@ -28,6 +28,8 @@ int api_auth_is_setup_complete(void);
 int api_auth_apply_setup(int disabled, const char *password, http_response_t *resp);
 int api_auth_take_session_reset(void);
 int api_auth_check_password(const char *password, http_response_t *resp);
+/* Returns 1 with a prepared response while failed sign-ins pause new ones. */
+int api_auth_refuse_paused(http_response_t *resp);
 int api_auth_has_password(void);
 int api_auth_add_session_token(const char *token, int expiry_days);
 

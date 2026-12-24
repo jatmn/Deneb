@@ -85,7 +85,7 @@ typedef struct {
     deneb_sd_lease_t storage;
 #endif
     char path[HTTP_MAX_PATH];
-    char authorization[HTTP_HEADER_VALUE_SIZE];
+    char authorization[HTTP_AUTHORIZATION_SIZE];
 #ifdef DENEB_IMAGE_ADMIN
     int image_https;
     char upload_key[UPLOAD_KEY_LEN + 1];
