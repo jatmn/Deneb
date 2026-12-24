@@ -414,7 +414,9 @@ ID across its confirmation step. Both actions require the same live
 temperature and admission checks as Load and Unload.
 
 Macros use the same bounded 64-command manual queue as G-code, reserving a slot
-for a final `M400`. Dispatch remains available while the poll loop executes
+for a final `M400`. Load and Unload send theirs only when the planned time of
+the move is over: the controller takes no command during `M400`, so `M401` from
+Stop would wait until the move ends. Dispatch remains available while the poll loop executes
 commands. Completion requires the final barrier and all outstanding ACKs;
 it does not constitute independent sensor proof of physical stability.
 Manual execution is bounded to ten minutes from admission. The touchscreen

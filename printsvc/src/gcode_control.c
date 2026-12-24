@@ -172,6 +172,7 @@ static void clear_queue(deneb_print_service_t *svc)
         return;
     svc->gcode_queue_count = 0;
     svc->material_move_target = 0;
+    svc->material_drain_ms = 0;
     svc->gcode_queue_index = 0;
     svc->gcode_queue_active = 0;
 }
@@ -245,6 +246,11 @@ int deneb_gcode_control_poll(deneb_print_service_t *svc)
             svc->status.manual_state = DENEB_MANUAL_ERROR;
             return -1;
         }
+        /* The controller takes no command during M400. A load can last
+         * minutes, so send M400 only at its end or Stop has to wait too. */
+        if (index + 1 == svc->gcode_queue_count &&
+            deneb_service_context_monotonic_ms() < svc->material_drain_ms)
+            return 0;
         rc = deneb_motion_sender_send_gcode(&svc->flow, &svc->serial,
                                             svc->serial_ready,
                                             svc->gcode_queue[index]);
@@ -393,7 +399,7 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
         deneb_gcode_control_refresh_manual_status(svc);
         return deneb_command_reply_ok(reply, reply_sz, "material target accepted");
     }
-    deneb_gcode_material_move_sequence_t seq;
+    deneb_gcode_material_move_sequence_t seq = {0};
     if (target != previous || !material_ready(svc, target))
         goto refused;
     if (!strcmp(action, "feed") || !strcmp(action, "retract")) {
@@ -407,6 +413,8 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
         goto refused;
     }
     svc->material_move_target = target;
+    if (seq.duration_ms)
+        svc->material_drain_ms = deneb_service_context_monotonic_ms() + seq.duration_ms;
     for (size_t i = 0; i < 2; i++) {
         strcpy(svc->gcode_queue[i], seq.lines[i]);
         svc->gcode_queue_wait_bed[i] = svc->gcode_queue_wait_nozzle[i] = 0;
