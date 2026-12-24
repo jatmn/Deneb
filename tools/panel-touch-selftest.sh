@@ -43,6 +43,7 @@ events() {
     od -An -v -tx1 -w16 "$work_dir/events" | sed 's/^ //'
 }
 
+mkfifo "$work_dir/pipe"
 zero='00 00 00 00 00 00 00 00'
 press="$zero 01 00 4a 01 01 00 00 00"
 release="$zero 01 00 4a 01 00 00 00 00"
@@ -63,6 +64,17 @@ $report"
     run "$shell" panel_tap 319 0
     [[ $(events | sed -n 1,2p) == "$zero 03 00 00 00 fb ff ff ff
 $zero 03 00 01 00 3f 01 00 00" ]] || fail "$shell: wrong position for a tap at 319 0"
+
+    # The kernel refuses part of an event. The image's printf writes early
+    # when a byte is 10 (row 15, columns 10 and 266): print in two pieces.
+    dd bs=16 if="$work_dir/pipe" of="$work_dir/events" 2> "$work_dir/reads" &
+    # shellcheck disable=SC2016,SC2086  # As in run.
+    PANEL_TOUCH_DEVICE=$work_dir/pipe $shell -c 'printf() { command printf "$@" | { dd bs=9 count=1 2>/dev/null; sleep 0.01; cat; }; }
+        . "$1"; panel_tap 266 15' sh "$helper"
+    wait "$!"
+    grep -qx '6+0 records in' "$work_dir/reads" || fail "$shell: an event was written in pieces: $(head -n 1 "$work_dir/reads")"
+    [[ $(events | sed -n 1,2p) == "$zero 03 00 00 00 0a 00 00 00
+$zero 03 00 01 00 0a 01 00 00" ]] || fail "$shell: wrong position for a tap at 266 15"
 
     for point in "320 5" "5 240" "-1 5" "08 5" "1e2 5" "5" "5 1000000000000000000000"; do
         : > "$work_dir/events"
