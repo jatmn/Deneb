@@ -101,7 +101,7 @@ static bool matches_host(const rule_t *rule, const char *line)
     deneb_gcode_rewrite_t rewrite;
     /* Exactly the decision used by deneb_gcode_stream_next. A new host
      * rewrite must also invalidate a formerly pass-through assumption. */
-    int rc = deneb_gcode_rewrite_special(line, &rewrite);
+    int rc = deneb_gcode_rewrite_special(line, 1, &rewrite);
     if (rule->kind == PASS)
         return rc == 0;
     if (rc != 1)

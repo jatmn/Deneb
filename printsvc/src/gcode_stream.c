@@ -208,7 +208,8 @@ int deneb_gcode_stream_check(deneb_gcode_stream_t *stream, int source_fd, const 
     }
     /* Use the actual parser, including whitespace, special rewrites and
      * their pending commands, without advancing the live stream. */
-    deneb_gcode_stream_t trial = {.fd = stream->fd, .verified = v, .report = report};
+    deneb_gcode_stream_t trial = {.fd = stream->fd, .verified = v, .report = report,
+                                  .nozzle = stream->nozzle};
     char line[DENEB_PRINTSVC_MAX_GCODE_LINE];
     int rc = deneb_gcode_stream_next(&trial, line, sizeof(line));
     if (!rc) {
@@ -254,6 +255,7 @@ int deneb_gcode_stream_open(deneb_gcode_stream_t *stream, const char *path)
         return -1;
 
     memset(stream, 0, sizeof(*stream));
+    stream->nozzle = 1;
     stream->fd = -1;
     stream->fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (stream->fd < 0)
@@ -342,7 +344,7 @@ int deneb_gcode_stream_next(deneb_gcode_stream_t *stream, char *line, size_t lin
             deneb_gcode_report_line(stream->report, stream->line_number, p);
         if (p != line)
             memmove(line, p, len + 1);
-        int rc = deneb_gcode_rewrite_special(line, &stream->pending);
+        int rc = deneb_gcode_rewrite_special(line, stream->nozzle, &stream->pending);
         if (rc < 0)
             return -1;
         if (rc == 0)

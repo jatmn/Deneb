@@ -5,6 +5,7 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -215,6 +216,14 @@ int deneb_print_profile_normalize_nozzle_size(const char *value,
 
     snprintf(out, out_sz, "%s", tmp);
     return 0;
+}
+
+float deneb_print_profile_nozzle_ratio(void)
+{
+    char size[24];
+    deneb_print_profile_read_loaded_nozzle_size(size, sizeof(size));
+    (void)deneb_print_profile_normalize_nozzle_size(size, size, sizeof(size));
+    return strtof(size, NULL) / 0.4f;
 }
 
 void deneb_print_profile_normalize_nozzle_id(const char *value,

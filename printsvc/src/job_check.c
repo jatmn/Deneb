@@ -177,6 +177,7 @@ static deneb_error_t inspect(struct deneb_job_check *check, bool reject_warnings
 #endif
     if (original.st_size > 16384)
         atomic_store(&check->large, true);
+    stream->nozzle = deneb_print_profile_nozzle_ratio();
     if (deneb_gcode_stream_lease(stream->fd)) {
         if (errno != EOPNOTSUPP && errno != ENOSYS && errno != EINVAL)
             return deneb_error_make(DENEB_ERROR_STORAGE, "cannot protect print job from changes");

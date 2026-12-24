@@ -7,14 +7,17 @@
 #include "ipc_zmq.h"
 #include "job_control.h"
 #include "material_workflow.h"
+#include "print_profile.h"
 #include "service_context.h"
 #include "status_state.h"
 
 #include <assert.h>
 #include <fcntl.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static deneb_print_service_t svc;
@@ -132,8 +135,21 @@ static void drain(void)
     assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
 }
 
+/* The nozzle size that the owner has set, as uci returns it */
+static void set_nozzle(const char *dir, const char *size)
+{
+    char path[128];
+    snprintf(path, sizeof(path), "%s/uci", dir);
+    FILE *f = fopen(path, "w");
+    assert(f);
+    fprintf(f, "#!/bin/sh\n[ \"$3\" = " DENEB_PROFILE_SECTION "nozzle_size ] && echo %s\n", size);
+    assert(!fclose(f) && !chmod(path, 0700));
+}
+
 int main(void)
 {
+    char tools[] = "/tmp/deneb-material-nozzle-XXXXXX";
+    assert(mkdtemp(tools) && !setenv("PATH", tools, 1));
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
     deneb_print_service_init(&svc);
     svc.serial.fd = wire[0];
@@ -239,11 +255,11 @@ int main(void)
     assert(!svc.gcode_queue_active && svc.flow.sent_count == sent);
     assert(svc.status.manual_id == prior && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     assert(!action("load", 210, 210));
-    assert(!strcmp(svc.gcode_queue[3], "G1 E360 F60"));
+    assert(!strcmp(svc.gcode_queue[3], "G1 E180 F60")); /* three minutes */
     assert(svc.status.manual_id != prior);
     char reply[128];
     long long now = deneb_service_context_monotonic_ms();
-    assert(svc.material_drain_ms > now + 355000 && svc.material_drain_ms <= now + 362000);
+    assert(svc.material_drain_ms > now + 175000 && svc.material_drain_ms <= now + 182000);
     hold();
     assert(deneb_job_control_cancel_manual(&svc, prior, reply, sizeof(reply)) < 0);
     assert(!deneb_job_control_cancel_manual(&svc, svc.status.manual_id, reply, sizeof(reply)));
@@ -261,6 +277,26 @@ int main(void)
     assert(!action("feed", 210, 210)); /* does not wait for the stopped load */
     drain();
     measured("T0:210/210\n");
+    static const char *const sizes[][3] = {
+        {"0.25", "G1 E112 F37.5", "G1 E1 F37.5"}, {"0.6", "G1 E270 F90", "G1 E1 F90"},
+        {"0.80", "G1 E360 F120", "G1 E1 F120"}, {"1.2", "G1 E180 F60", "G1 E1 F60"}
+    };
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        set_nozzle(tools, sizes[i][0]);
+        assert(!action("load", 210, 210));
+        assert(!strcmp(svc.gcode_queue[3], sizes[i][1]));
+        svc.material_drain_ms = 1;
+        drain();
+        measured("T0:210/210\n");
+        assert(!action("feed", 210, 210) && !strcmp(svc.gcode_queue[3], sizes[i][2]));
+        drain();
+        measured("T0:210/210\n");
+        /* Unloading does not press filament through the nozzle. */
+        assert(!action("unload", 210, 210) && !strcmp(svc.gcode_queue[3], "G1 E-360 F300"));
+        svc.material_drain_ms = 1;
+        drain();
+        measured("T0:210/210\n");
+    }
     assert(!action("load", 210, 210));
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
     assert(deneb_gcode_control_poll(&svc) < 0 && !deneb_flow_inflight(&svc.flow));
@@ -271,9 +307,9 @@ int main(void)
     ack();
     measured("T0:210/210\n");
     assert(!action("load", 210, 210));
-    sent_lines();
+    while (*sent_lines()) {}
     svc.gcode_queue_index = svc.gcode_queue_count - 2;
-    assert(!strcmp(svc.gcode_queue[svc.gcode_queue_index], "G1 E360 F60"));
+    assert(!strcmp(svc.gcode_queue[svc.gcode_queue_index], "G1 E180 F60"));
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
     assert(deneb_gcode_control_poll(&svc) < 0 && !*sent_lines());
     assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR);
@@ -283,5 +319,8 @@ int main(void)
     assert(svc.status.plate_id == 27);
     close(wire[0]);
     close(wire[1]);
+    char uci[64];
+    snprintf(uci, sizeof(uci), "%s/uci", tools);
+    assert(!unlink(uci) && !rmdir(tools));
     return 0;
 }

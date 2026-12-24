@@ -243,18 +243,30 @@ static void check_host_commands(void)
     fixture = "rewrites";
     row = 0;
     deneb_gcode_rewrite_t r;
-    CHECK(deneb_gcode_rewrite_special("M109 S190", &r) == 1);
+    CHECK(deneb_gcode_rewrite_special("M109 S190", 1, &r) == 1);
     CHECK(r.count == 1 && !strcmp(r.commands[0], "M104 S190"));
     CHECK(r.wait_for_nozzle && !r.wait_for_bed && r.wait_target == 190);
-    CHECK(deneb_gcode_rewrite_special("M190 S45", &r) == 1);
+    CHECK(deneb_gcode_rewrite_special("M190 S45", 1, &r) == 1);
     CHECK(r.count == 1 && !strcmp(r.commands[0], "M140 S45"));
     CHECK(r.wait_for_bed && !r.wait_for_nozzle && r.wait_target == 45);
-    CHECK(deneb_gcode_rewrite_special("M117 Example", &r) == 1 && r.count == 0);
-    CHECK(deneb_gcode_rewrite_special("G280 S1", &r) == 1);
+    CHECK(deneb_gcode_rewrite_special("M117 Example", 1, &r) == 1 && r.count == 0);
+    CHECK(deneb_gcode_rewrite_special("G280 S1", 1, &r) == 1);
     CHECK(r.count == 1 && !strcmp(r.commands[0], "G92 E-16.5"));
-    CHECK(deneb_gcode_rewrite_special("G280", &r) == 1 && r.count > 0);
-    for (size_t i = 0; i < r.count; i++)
-        CHECK(valid_prime_command(r.commands[i]));
+    static const char *const primes[][3] = {
+        {"G1 E7.65 F46.88", "G1 E8.5 Z6 F93.75", "G1 E-6.5 F375"},
+        {"G1 E7.65 F75", "G1 E8.5 Z6 F150", "G1 E-6.5 F600"},
+        {"G1 E7.65 F150", "G1 E8.5 Z6 F300", "G1 E-6.5 F1200"}
+    };
+    static const float nozzles[] = {0.25f / 0.4f, 1, 0.8f / 0.4f};
+    for (row = 0; row < 3; row++) {
+        CHECK(deneb_gcode_rewrite_special("G280", nozzles[row], &r) == 1 && r.count == 13);
+        for (size_t i = 0; i < r.count; i++)
+            CHECK(valid_prime_command(r.commands[i]));
+        CHECK(!strcmp(r.commands[2], primes[row][0]));
+        CHECK(!strcmp(r.commands[3], primes[row][1]));
+        CHECK(!strcmp(r.commands[6], primes[row][2]));
+    }
+    row = 0;
     CHECK(valid_prime_command("n3 g01 X1"));
     CHECK(!valid_prime_command("g10"));
     CHECK(!valid_prime_command("g11"));

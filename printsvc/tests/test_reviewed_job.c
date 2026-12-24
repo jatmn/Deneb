@@ -157,10 +157,11 @@ ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t pos)
 }
 
 /* A future rewrite refusal must be caught even when the opcode is legal. */
-int __real_deneb_gcode_rewrite_special(const char *line, deneb_gcode_rewrite_t *rewrite);
-int __wrap_deneb_gcode_rewrite_special(const char *line, deneb_gcode_rewrite_t *rewrite)
+int __real_deneb_gcode_rewrite_special(const char *line, float nozzle, deneb_gcode_rewrite_t *rewrite);
+int __wrap_deneb_gcode_rewrite_special(const char *line, float nozzle, deneb_gcode_rewrite_t *rewrite)
 {
-    return !strcmp(line, "G280 S777") ? -1 : __real_deneb_gcode_rewrite_special(line, rewrite);
+    assert(nozzle == 1); /* the check sees the same prime as the print */
+    return !strcmp(line, "G280 S777") ? -1 : __real_deneb_gcode_rewrite_special(line, nozzle, rewrite);
 }
 
 /* Simulate a filesystem whose timestamp granularity misses an edit. */
