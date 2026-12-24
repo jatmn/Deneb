@@ -270,6 +270,17 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-print-record-tests COMMAND deneb-print-record-tests)
     set_tests_properties(deneb-print-record-tests PROPERTIES TIMEOUT 10)
 
+    add_executable(deneb-finish-tests tests/test_finish.c)
+    target_compile_options(deneb-finish-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-finish-tests PRIVATE deneb-printsvc-core m
+        "-Wl,--wrap=clock_gettime")
+    if(DENEB_IMAGE_STORAGE)
+        target_sources(deneb-finish-tests PRIVATE tests/job_storage_fixture.c)
+        target_link_options(deneb-finish-tests PRIVATE -Wl,--wrap=deneb_sd_acquire_action)
+    endif()
+    add_test(NAME deneb-finish-tests COMMAND deneb-finish-tests)
+    set_tests_properties(deneb-finish-tests PROPERTIES TIMEOUT 10)
+
     add_executable(deneb-material-flow-tests tests/test_material_flow.c)
     target_compile_options(deneb-material-flow-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-material-flow-tests PRIVATE deneb-printsvc-core)

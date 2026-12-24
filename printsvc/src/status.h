@@ -52,6 +52,7 @@ typedef struct {
     float z;
     float e;
     float r0;
+    bool origin_shifted[2]; /* X and Y by the running job, so x and y mislead */
     float home_x;
     float home_y;
     float home_z;

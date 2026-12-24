@@ -51,7 +51,7 @@ The [profiles in Git](https://github.com/jatmn/Deneb/tree/main/slicer-profiles) 
 
 - **Machine & filament:** 223 × 220 × 205 mm build volume (bed-clip corners excluded), 2.85 mm filament, absolute extrusion, and plain-text Marlin (legacy) G-code.
 - **Required toggles:** keep firmware retraction off, binary G-code off, color-change/pause G-code empty, and (in OrcaSlicer) accelerations at `0` so the slicer does not emit persistent `M204` commands.
-- **Start/end ownership:** Deneb homes before the job starts and lifts, homes, and disables motors afterward. Start G-code heats bed and nozzle; end G-code retracts 2 mm and turns heaters/fan off.
+- **Start/end ownership:** Deneb homes before the job starts. Afterward it turns the heaters off, retracts 6.5 mm while the nozzle moves 10 mm aside, lowers the plate, homes, moves the filament forward again, and disables the motors. A nozzle that is already below 190 °C keeps its filament and does not move aside. A hotter one only moves aside if Deneb knows its position, so not after a file shifted its X or Y origin with `G92` without homing that axis again. Start G-code heats bed and nozzle; end G-code retracts 2 mm and turns heaters/fan off.
 - **Thumbnails, time, and material checks:** PNG comment thumbnails can be enabled in the printer preset; Deneb reads the normal-mode duration estimate near the end of the file; filament types (`PLA`, `PETG`, `ABS`, `CPE`, `PA`/`NYLON`, `PC`, `PP`, `TPU`) map to the matching Generic material for mismatch prompts (other types show **Unknown**).
 
 ## G-code admission checks and warnings

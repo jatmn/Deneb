@@ -5,6 +5,7 @@
 #include "ipc_zmq.h"
 #include "job_control.h"
 #include "job_lifecycle.h"
+#include "job_streamer.h"
 #include "plate.h"
 #include <inttypes.h>
 #include "pending_job.h"
@@ -575,7 +576,7 @@ static void check_queued_upload(void)
             assert(fd >= 0);
         }
         deneb_gcode_stream_close(&svc.job_stream);
-        svc.finish_cleanup_pending = 1;
+        svc.finish_cleanup_pending = DENEB_FINISH_MOVE;
         assert(deneb_job_control_poll_finish_cleanup(&svc) == 1);
         if (!busy) {
             fail_digest_read = 1;

@@ -118,8 +118,15 @@ A job then runs in this order:
 3. The slicer writes `G21`, `G90`, `M82` and `G92 E0`, then the print.
 4. The reviewed end G-code retracts 2 mm with `G92 E0` and `G1 E-2`, then
    sends `M104 S0`, `M140 S0` and `M107`.
-5. Deneb lifts 3 mm, homes X, Y and Z, switches the heaters and fan off
-   and switches the motors off.
+5. When the last move has ended, Deneb switches the heaters off, pulls the
+   filament back 6.5 mm while the head moves 10 mm in X and in Y toward the
+   middle, and lowers the plate 3 mm. It homes X and Y, pushes the 6.5 mm
+   forward again, homes Z and switches the fan and the motors off. The next job
+   finds the filament where the end G-code left it. A nozzle
+   below 190 °C keeps its filament and does not move aside. Above that, the
+   sideways move also needs a position report and an X and Y origin that the
+   file has not shifted: `G92 X` or `G92 Y` leaves it out until that axis is
+   homed again.
 
 The templates use only reviewed commands. They do not home, prime, park,
 switch motors off, use lights or change machine settings, because Deneb

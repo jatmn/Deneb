@@ -186,6 +186,7 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     svc->finish_cleanup_index = 0;
     svc->finish_drain_ticks = 0;
     svc->finish_position_report_count = 0;
+    svc->finish_head_report_count = 0;
     svc->finish_stable_reports = 0;
     svc->job_prepare_stage = 1;
     svc->job_prepare_index = 0;
@@ -318,6 +319,7 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
     svc->gcode_queue_active = 0;
     svc->finish_drain_ticks = 0;
     svc->finish_position_report_count = 0;
+    svc->finish_head_report_count = 0;
     svc->finish_stable_reports = 0;
     svc->abort_cleanup_policy = abort_policy;
     svc->abort_cleanup_index = 0;
@@ -435,6 +437,13 @@ int deneb_job_control_poll_finish_cleanup(deneb_print_service_t *svc)
     if (!svc || !svc->finish_cleanup_pending)
         return 0;
 
+    /* Until the first command, the wait for the last move, is acknowledged,
+     * every report is too old to show where and how hot the job ended. */
+    if (svc->finish_cleanup_pending == DENEB_FINISH_COOL && svc->finish_cleanup_index <= 1) {
+        svc->finish_position_report_count = svc->status.position_report_count;
+        svc->finish_head_report_count = svc->status.head_report_count;
+    }
+
     while (svc->finish_cleanup_index < svc->finish_cleanup_policy.count) {
         int send_rc;
         if (deneb_flow_has_pending_barrier(&svc->flow) ||
@@ -462,6 +471,18 @@ int deneb_job_control_poll_finish_cleanup(deneb_print_service_t *svc)
 
     if (deneb_flow_inflight(&svc->flow) != 0)
         return 0;
+
+    if (svc->finish_cleanup_pending == DENEB_FINISH_COOL) {
+        const deneb_status_t *end = &svc->status;
+        bool read = end->head_report_count != svc->finish_head_report_count;
+        bool known = end->position_report_count != svc->finish_position_report_count &&
+                     !end->origin_shifted[0] && !end->origin_shifted[1];
+        deneb_motion_policy_finish_moves(&svc->finish_cleanup_policy,
+                                         read ? end->head_t_cur : 0, known, end->x, end->y);
+        svc->finish_cleanup_index = 0;
+        svc->finish_cleanup_pending = DENEB_FINISH_MOVE;
+        return 0;
+    }
 
     if (!svc->serial_ready) {
         svc->finish_cleanup_pending = 0;

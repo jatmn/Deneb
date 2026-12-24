@@ -1251,7 +1251,8 @@ static void test_job_control_policy(void)
     svc.flow.controller_free_space = 4;
     assert(deneb_job_control_poll_finish_cleanup(&svc) == 0);
     assert(svc.finish_cleanup_index > 0);
-    while (svc.finish_cleanup_index < svc.finish_cleanup_policy.count) {
+    while (svc.finish_cleanup_pending == DENEB_FINISH_COOL ||
+           svc.finish_cleanup_index < svc.finish_cleanup_policy.count) {
         deneb_flow_clear_inflight(&svc.flow);
         assert(deneb_job_control_poll_finish_cleanup(&svc) == 0);
     }
@@ -6525,7 +6526,8 @@ static void test_job_completion_waits_for_finish_cleanup(void)
     assert(svc.finish_cleanup_index > 0);
     assert(svc.status.finish_drain_ticks == 0);
 
-    while (svc.finish_cleanup_index < svc.finish_cleanup_policy.count) {
+    while (svc.finish_cleanup_pending == DENEB_FINISH_COOL ||
+           svc.finish_cleanup_index < svc.finish_cleanup_policy.count) {
         deneb_flow_clear_inflight(&svc.flow);
         assert(deneb_job_control_poll_finish_cleanup(&svc) == 0);
         assert(svc.finish_cleanup_pending);
@@ -8746,20 +8748,31 @@ static void test_motion_policy(void)
     assert(strcmp(policy.commands[7], DENEB_GCODE_DISABLE_ALL_STEPPERS) == 0);
     assert(!deneb_motion_policy_contains_xy_home(&policy));
 
+    /* The end of the print, heaters, then the reading and the position that
+     * decide the moves. */
     deneb_motion_policy_finish(&policy);
-    assert(policy.count == 11);
+    assert(policy.count == 5);
     assert(strcmp(policy.commands[0], DENEB_GCODE_WAIT_FOR_MOVES) == 0);
-    assert(strcmp(policy.commands[1], DENEB_GCODE_RELATIVE_MODE) == 0);
-    assert(strcmp(policy.commands[2], "G1 Z3") == 0);
-    assert(strcmp(policy.commands[3], DENEB_GCODE_ABSOLUTE_MODE) == 0);
-    assert(strcmp(policy.commands[4], "G28 X Y") == 0);
-    assert(strcmp(policy.commands[5], DENEB_GCODE_HOME_Z) == 0);
-    assert(strcmp(policy.commands[6], "M104 S0") == 0);
-    assert(strcmp(policy.commands[7], "M140 S0") == 0);
-    assert(strcmp(policy.commands[8], DENEB_GCODE_FAN_OFF) == 0);
-    assert(strcmp(policy.commands[9], DENEB_GCODE_WAIT_FOR_MOVES) == 0);
-    assert(strcmp(policy.commands[10], DENEB_GCODE_DISABLE_ALL_STEPPERS) == 0);
+    assert(strcmp(policy.commands[1], "M104 S0") == 0);
+    assert(strcmp(policy.commands[2], "M140 S0") == 0);
+    assert(strcmp(policy.commands[3], "M105") == 0);
+    assert(strcmp(policy.commands[4], "M114") == 0);
+    static const char *const moves[] = {
+        DENEB_GCODE_RELATIVE_MODE, "G1 X10 Y-10 E-6.5 F9000", "G1 Z3 F2400", "G28 X Y",
+        "G1 E6.5 F900", DENEB_GCODE_ABSOLUTE_MODE, DENEB_GCODE_HOME_Z,
+        DENEB_GCODE_FAN_OFF, DENEB_GCODE_WAIT_FOR_MOVES, DENEB_GCODE_DISABLE_ALL_STEPPERS};
+    deneb_motion_policy_finish_moves(&policy, 210, true, 40, 200);
+    assert(policy.count == sizeof(moves) / sizeof(moves[0]));
+    for (size_t i = 0; i < policy.count; ++i)
+        assert(strcmp(policy.commands[i], moves[i]) == 0);
     assert(deneb_motion_policy_contains_xy_home(&policy));
+    deneb_motion_policy_finish_moves(&policy, 210, false, 40, 200);
+    assert(strcmp(policy.commands[1], "G1 E-6.5 F2700") == 0);
+    /* Too cold to give the filament back in time: no retract either. */
+    deneb_motion_policy_finish_moves(&policy, 189, true, 40, 200);
+    assert(policy.count == sizeof(moves) / sizeof(moves[0]) - 2);
+    assert(strcmp(policy.commands[1], "G1 Z3 F2400") == 0);
+    assert(strcmp(policy.commands[3], DENEB_GCODE_ABSOLUTE_MODE) == 0);
 
     deneb_motion_policy_pause(&policy);
     assert(policy.count == 2);

@@ -144,6 +144,7 @@ void deneb_service_context_close(deneb_print_service_t *svc)
     svc->gcode_queue_active = 0;
     svc->finish_drain_ticks = 0;
     svc->finish_position_report_count = 0;
+    svc->finish_head_report_count = 0;
     svc->finish_stable_reports = 0;
     svc->heater_wait.active = 0;
 

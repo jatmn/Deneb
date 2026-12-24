@@ -64,6 +64,7 @@ typedef struct {
     size_t finish_cleanup_index;
     unsigned int finish_drain_ticks;
     unsigned int finish_position_report_count;
+    unsigned int finish_head_report_count;
     unsigned int finish_stable_reports;
     float finish_last_x;
     float finish_last_y;
