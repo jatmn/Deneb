@@ -29,7 +29,8 @@ expose it to the internet. The image has no firewall.
   not change this. Cura uses plain HTTP on port 80.
 - **Reads are open.** Printer state, the current job, system information
   including the last 20 lines of the system log, materials and the Cura
-  job list need no sign-in, also when a Web password is set.
+  job list need no sign-in, also when a Web password is set. System
+  information includes the printer ID, which contains the Ethernet address.
 - **Before Web setup**, the REST API allows cancellation but refuses
   other printer controls and print uploads. Cura routes stay open.
 - **Open Access** lets anyone on the network heat, move, upload

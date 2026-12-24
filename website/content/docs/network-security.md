@@ -21,7 +21,7 @@ These work without a password, even when a Web UI password is set:
 
 - **Print from Cura:** upload and start prints, pause/resume/abort jobs, clear queued jobs, and save material profiles (up to 128 KiB) to an approved microSD card. Cura uses plain HTTP on port 80, so this traffic is unencrypted.
 - **Read printer state:** temperatures, current job, Cura job list, system info, and the last 20 lines of the system log.
-- **Discover the printer:** Deneb announces itself via mDNS (`_ultimaker._tcp.local.`) with its name, IP address, and an identifier derived from its MAC address.
+- **Discover the printer:** Deneb announces itself via mDNS (`_ultimaker._tcp.local.`) with its name, IP address, and an identifier derived from its MAC address. The default name ends in the last four digits of that address, and the printer ID that anyone on the LAN can read contains the whole Ethernet address.
 
 ## Before setup and in Open Access
 

@@ -875,7 +875,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Printer ID</h3>
-    <p>Swipe up in About Deneb to view the printer UUID and matching QR code.</p>
+    <p>Swipe up in About Deneb to view the printer UUID and matching QR code. It is the same ID the printer has with UltiMaker firmware.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

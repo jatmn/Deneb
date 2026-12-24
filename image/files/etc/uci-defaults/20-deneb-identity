@@ -1,0 +1,64 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+#
+# First boot after an install or an update: give the printer its own ID and
+# name, made from its Ethernet address. The ID is the one UltiMaker's
+# firmware makes from the same address. An ID or name that is set stays.
+#
+# /etc/init.d/boot runs this before the hostname is applied and before any
+# network or Deneb service starts. It deletes the file after status 0. Any
+# other status keeps it for the next boot. The boot goes on either way, and
+# the output goes to the system log.
+
+ETHERNET=/sys/class/net/eth0
+
+# Type 0 is the address from the printer's factory data. Without a valid
+# one there, the kernel makes up another address on every boot (type 1).
+digits=
+if [ "$(cat "$ETHERNET/addr_assign_type" 2>/dev/null)" = 0 ]; then
+	digits=$(tr -d : 2>/dev/null < "$ETHERNET/address")
+fi
+case "$digits" in
+*[!0-9a-f]* | 000000000000 | ?[13579bdf]*)
+	# Not an address, all zero, or multicast (which includes broadcast).
+	digits=
+	;;
+????????????) ;;
+*) digits= ;;
+esac
+
+# Set and save one option: config, option path, value.
+save() {
+	if [ -z "$digits" ]; then
+		echo "deneb-identity: no usable Ethernet address, $1.$2 is not set"
+		return 1
+	fi
+	uci -q set "$1.$2=$3" && uci -q commit "$1" && return 0
+	echo "deneb-identity: could not save $1.$2"
+	return 1
+}
+
+status=0
+if ! uci -q get ultimaker.option.host_guid >/dev/null &&
+	! uci -q get deneb.system.guid >/dev/null; then
+	save deneb system.guid "00000000-0000-0000-0000-$digits" || status=1
+fi
+
+# "deneb" is the image's default. An owner who chose that name also has it
+# in the network settings: every way to rename the printer writes both.
+if [ "$(uci -q get "system.@system[0].hostname")" = deneb ] &&
+	! uci -q show network | grep -q "\.hostname='deneb'\$"; then
+	save system "@system[0].hostname" \
+		"Deneb-2C-$(echo "${digits#????????}" | tr a-f A-F)" || status=1
+fi
+
+# Importing wifi.txt without a hostname used to set this name for DHCP on
+# every printer. Without it, DHCP sends the hostname. An owner who chose the
+# name has it as the hostname too and keeps it.
+if [ "$(uci -q get network.wwan.hostname)" = Ultimaker-2C ] &&
+	[ "$(uci -q get "system.@system[0].hostname")" != Ultimaker-2C ] &&
+	! { uci -q delete network.wwan.hostname && uci -q commit network; }; then
+	echo "deneb-identity: could not remove network.wwan.hostname"
+	status=1
+fi
+exit "$status"

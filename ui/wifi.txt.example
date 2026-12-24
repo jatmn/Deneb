@@ -16,7 +16,7 @@
 #   gateway = 192.168.1.1          # Default gateway
 #   dns = 8.8.8.8 8.8.4.4         # DNS servers (space-separated)
 #   ntp = pool.ntp.org             # NTP time server(s), space-separated
-#   hostname = MyPrinter           # Device name on network (default: Ultimaker-2C)
+#   hostname = MyPrinter           # Device name on network (default: unchanged)
 #
 # Lines starting with # are comments.
 # Keys are case-insensitive.

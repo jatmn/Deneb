@@ -70,7 +70,7 @@ Install the Deneb plugin in UltiMaker Cura on your computer so Cura can discover
 1. Power on your Deneb printer and make sure it has joined your network.
 2. In Cura, open **Settings → Printer → Add Printer**.
 3. Choose **UltiMaker printer → Add local printer**.
-4. Select your printer named `<name> (Deneb UM2C)` (click **Refresh** if needed) and finish the prompt.
+4. Select your printer named `<name> (Deneb UM2C)` (click **Refresh** if needed) and finish the prompt. The name is `Deneb-2C-` and the last four digits of the printer's Ethernet address, unless you changed it.
 
 The plugin maps Deneb to Cura's stock **UltiMaker 2+ Connect** profile—no custom machine profile is needed.
 

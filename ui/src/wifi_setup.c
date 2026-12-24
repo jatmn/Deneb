@@ -288,13 +288,11 @@ wifi_result_t wifi_setup_apply(const wifi_config_t *cfg)
         system("uci delete network.wwan.dns 2>/dev/null");
     }
 
-    /* Set hostname */
+    /* Set hostname. A file without one changes no name. */
     if (cfg->hostname[0] != '\0') {
         net_uci_option("set", "network.wwan.hostname", cfg->hostname);
         /* Also set system hostname */
         net_uci_option("set", "system.@system[0].hostname", cfg->hostname);
-    } else {
-        system("uci set network.wwan.hostname='Ultimaker-2C'");
     }
 
     /* Configure NTP server if specified */
