@@ -82,6 +82,9 @@ reproduce it.
   `CFG_KERN_ADDR`: flash offset 0x50000, the start of `firmware` and the same
   address the bootloader boots from. It does not write the `u-boot`,
   `u-boot-env`, or `factory` regions. This is a source reading, not a test.
+  A later record read and emulated [the printer's own
+  build](BOOTLOADER_USB_RECOVERY_2026-12-23.md), which differs: its menu
+  writes from USB after 4.8 s.
 - The same source contains other menu entries that write the bootloader itself
   (from serial or TFTP). Which of them this build offers was not determined;
   they must never be used for recovery.

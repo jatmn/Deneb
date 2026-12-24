@@ -203,6 +203,9 @@ Nothing in step 1 writes flash or publishes a release.
 command prompt is confirmed.** On the test printer the reset-button menu
 [defaults to USB firmware recovery on timeout](../docs/evidence/OPENWRT_25.12.6_DISPLAY_2026-12-11.md#host--why-the-recovery-menu-timed-out).
 A read-only USB stick does not protect the printer's internal flash.
+Only `1` leads to the command prompt. Enter, or any stray byte, restarts
+the countdown to a write, and `m` changes the factory partition
+([bootloader record](../docs/evidence/BOOTLOADER_USB_RECOVERY_2026-12-23.md#the-menu)).
 For garbled replies or a repeating packet, see
 [Unreliable USB serial adapters](#unreliable-usb-serial-adapters).
 

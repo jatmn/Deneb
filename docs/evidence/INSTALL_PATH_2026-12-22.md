@@ -369,7 +369,29 @@ passed.
    dumps held off the printer, and a serial console that reaches the
    bootloader. With the reset button, write the image file a release
    would publish: the same bytes the install package carries, under the
-   name the bootloader expects. Boot Deneb from flash. Compare the
+   name the bootloader expects.
+   [What the bootloader does with it](BOOTLOADER_USB_RECOVERY_2026-12-23.md)
+   sets five rules:
+   - The file is the plain image, named `omega2.bin`, never
+     `Deneb_install.img` or UltiMaker's `.img`. The stick has an MBR and
+     a FAT32 first partition. The bootloader checks nothing, so the hash
+     is checked on the stick after copying.
+   - The menu writes by itself after 4.8 seconds. Send nothing on the
+     serial line: Enter does not start Linux, and `m` changes the
+     factory partition. To stop, send `1`.
+   - Release the reset button when the menu appears. Held until the
+     printer restarts, it starts a second write.
+   - The console must show the file's exact length in "Bytes read" and
+     then "Done!". A line with "write incorrect" is a failed write, even
+     though the printer restarts by itself.
+   - If either text is missing or garbled, the write is unconfirmed, as
+     on [13 December](STOCK_USB_RECOVERY_2026-12-13.md#target--supervised-recovery).
+     So first record a normal start with the same adapter and check that
+     every line is readable. Leave power and USB connected until a new
+     start appears. An unconfirmed write counts only after the
+     comparison below.
+
+   Boot Deneb from flash. Compare the
    written image and the four protected partitions with their expected
    bytes; the comparison is defined below the list. Check that old
    settings are gone, that setup runs, and that a
