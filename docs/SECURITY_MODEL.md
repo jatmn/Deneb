@@ -182,7 +182,9 @@ console, or SSH after it is switched on. The RAM preview creates no codes.
 - HTTP Digest, over HTTPS only, accepts the same password for the user
   `operator` on every route that needs a session, except the event
   stream. `POST /api/v1/auth/request` replaces both with a random user
-  name and key until the Web password is set again.
+  name and key until the Web password is set again or Open Access ends.
+  After Open Access ends without a new password, `operator` works again
+  from the next Web sign-in.
 - Five wrong passwords within 60 seconds pause new sign-ins for
   15 seconds across all clients. Web sign-in and Digest share this
   limit, which the API counts in memory. A successful Web sign-in, a

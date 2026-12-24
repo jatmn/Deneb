@@ -532,6 +532,10 @@ int api_auth_apply_setup(int disabled, const char *password, http_response_t *re
             return save_error(resp, DENEB_RECORD_FILE_IO);
         strcpy(hash, hashed);
         set_digest_credentials(&digest, "operator", password);
+    } else if (!disabled && api_auth_is_disabled() && strcmp(digest.username, "operator")) {
+        /* Open Access gave these to anyone who asked. The next Web sign-in
+         * saves new ones for the password. */
+        digest = (digest_credentials_t){.username = "operator"};
     }
     int result = save_config(1, disabled, password ? hash : password_hash, &digest);
     if (result && result != DENEB_RECORD_FILE_UNCONFIRMED)
