@@ -130,11 +130,28 @@ static void set_time_left(int seconds)
 static lv_obj_t *control_buttons[PRINT_BUTTONS];
 static char control_message[128];
 
+/* Whether a print can start, as last written on the status line. */
+static const char *start_hint;
+
+static void show_start_hint(void)
+{
+    const printer_state_t *s = backend_get_state();
+    start_hint = backend_print_start_allowed() ? "print.ready" :
+                 s && s->connected && !s->has_error && s->plate_id ? "plate.title" : "material.busy";
+    set_label_if_changed(status_msg, locale_get(start_hint));
+}
+
 static void update_controls(const printer_state_t *s, bool tapped)
 {
     print_controls_t controls = print_controls_read(s);
     for (int i = 0; i < PRINT_BUTTONS; ++i)
         lv_obj_set_state(control_buttons[i], LV_STATE_DISABLED, !controls.enabled[i]);
+
+    /* The hint follows the printer until another message replaces it. */
+    if (start_hint && !strcmp(lv_label_get_text(status_msg), locale_get(start_hint)))
+        show_start_hint();
+    else
+        start_hint = NULL;
 
     /* Do not overwrite a later file selection or review warning. */
     const char *text = lv_label_get_text(status_msg);
@@ -514,9 +531,7 @@ static bool ready_to_start(void)
 {
     if (backend_print_start_allowed())
         return true;
-    const printer_state_t *s = backend_get_state();
-    bool occupied = s && s->connected && !s->has_error && s->plate_id;
-    lv_label_set_text(status_msg, locale_get(occupied ? "plate.title" : "material.busy"));
+    show_start_hint();
     return false;
 }
 #endif
@@ -555,8 +570,7 @@ static void file_click_cb(lv_event_t *e)
 #ifdef DENEB_RAM_PREVIEW
     lv_label_set_text(status_msg, "");
 #else
-    if (ready_to_start())
-        lv_label_set_text(status_msg, locale_get("print.ready"));
+    show_start_hint();
     fprintf(stderr, "touch-ui: file selected for print: %s (%s)\n", selected_name, selected_path);
 #endif
 }
@@ -684,6 +698,8 @@ static void start_reviewed_job(void)
     if (saved_jobs || imported) {
         int lock = deneb_pending_job_file_lock_empty_default();
         if (lock < 0) {
+            /* The hint can use the same words. This is not about the printer. */
+            start_hint = NULL;
             lv_label_set_text(status_msg, locale_get("material.busy"));
             return;
         }
@@ -2076,6 +2092,9 @@ static void print_destroy(void)
     folder[0] = '\0';
     file_list = NULL;
     status_msg = NULL;
+#ifndef DENEB_RAM_PREVIEW
+    start_hint = NULL;
+#endif
     preview_label = NULL;
 #ifndef DENEB_RAM_PREVIEW
     stop_following();
