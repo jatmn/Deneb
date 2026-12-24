@@ -447,7 +447,8 @@ static void track_cleanup_job(const printer_state_t *curr,
         cleanup_job.plate_id = curr->plate_id;
         if (!strcmp(transition->completion_label, "completed")) {
             cleanup_job.left = 0;
-        } else if (!strcmp(transition->completion_label, "stopped")) {
+        } else if (!strcmp(transition->completion_label, "stopped") ||
+                   deneb_status_state_heat_timeout(curr)) {
             /* Cura 5.13 needs wait_cleanup for its removal prompt and
              * elapsed < total for Aborted. Reserve one second only in
              * this snapshot if the estimate is absent or exhausted. */
@@ -1176,7 +1177,11 @@ bool backend_zmq_awaiting_removal(void)
 const char *backend_zmq_get_client_status_label(void)
 {
     const char *label = backend_zmq_get_status_label();
-    return backend_zmq_awaiting_removal() && !strcmp(label, "idle") ? "printing" : label;
+    /* A slow heater ends a job like Stop does. Its reason must not hide the
+     * plate that waits. */
+    bool ended = !strcmp(label, "idle") ||
+                 (state.connected && deneb_status_state_heat_timeout(&state));
+    return backend_zmq_awaiting_removal() && ended ? "printing" : label;
 }
 
 bool backend_zmq_get_cleanup_job(deneb_print_job_summary_t *summary)
@@ -1185,7 +1190,8 @@ bool backend_zmq_get_cleanup_job(deneb_print_job_summary_t *summary)
     (void)summary;
     return false;
 #else
-    if (!summary || !state.connected || state.has_error || !state.plate_id ||
+    if (!summary || !state.connected || !state.plate_id ||
+        (state.has_error && !deneb_status_state_heat_timeout(&state)) ||
         state.plate_id != cleanup_job.plate_id || !cleanup_job.name[0])
         return false;
     /* Only the cluster GET serializer sees this as a job. Command routes

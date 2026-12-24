@@ -334,6 +334,8 @@
   "error.motion": "Position incertaine. Restez à distance des axes. Faites vérifier le mécanisme avant utilisation.",
   "error.serial": "Liaison avec le contrôleur perdue. État incertain. Vérifiez la liaison avant toute autre commande.",
   "error.storage": "Erreur de stockage. Vérifiez la carte et le fichier une fois l'imprimante au repos.",
+  "error.slow_bed": "Le plateau n'a pas chauffé à temps. L'impression est arrêtée. Évitez les courants d'air, puis réessayez.",
+  "error.slow_nozzle": "La buse n'a pas chauffé à temps. L'impression est arrêtée. Si cela se répète, faites vérifier le chauffage.",
   "error.other": "Notez le défaut et vérifiez l'imprimante avant usage. Fermer ce rapport ne corrige pas le défaut.",
   "error.nozzle": "Température de buse invalide. Évitez les parties chaudes. Faites vérifier le capteur de buse.",
   "error.heater": "Chauffage de buse en défaut. Évitez les parties chaudes. Faites vérifier le chauffage et le capteur.",

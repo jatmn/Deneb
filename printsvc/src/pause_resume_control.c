@@ -261,6 +261,29 @@ int deneb_pause_resume_control_pause(deneb_print_service_t *svc,
     return 0;
 }
 
+#define RESUME_TIMEOUT_MS 600000
+
+/* Resume also ends a plate wait that Pause interrupted. The plate keeps the
+ * rest of its own time, and Resume's own limit starts when it is ready. */
+static int poll_resume_plate(deneb_print_service_t *svc)
+{
+    if (!svc->resume_policy_pending)
+        return 0;
+    if (deneb_heater_wait_bed_ready(&svc->paused_heater_wait, &svc->status)) {
+        svc->paused_heater_wait.counted_at_ms = 0; /* not the time at its target */
+        return 0;
+    }
+    deneb_error_t late = deneb_heater_wait_count(&svc->paused_heater_wait, &svc->status,
+                                                 deneb_service_context_monotonic_ms());
+    if (late.code != DENEB_ERROR_NONE) {
+        svc->status.error = late;
+        svc->abort_requested = 1;
+        return -1;
+    }
+    svc->resume_deadline_ms = deadline_after_ms(RESUME_TIMEOUT_MS);
+    return 0;
+}
+
 int deneb_pause_resume_control_resume(deneb_print_service_t *svc,
                                       char *reply, size_t reply_sz)
 {
@@ -298,7 +321,8 @@ int deneb_pause_resume_control_resume(deneb_print_service_t *svc,
     svc->resume_policy_index = 0;
     svc->resume_policy_pending = 1;
     svc->resume_probe = (deneb_resume_probe_t){0};
-    svc->resume_deadline_ms = deadline_after_ms(600000);
+    svc->resume_deadline_ms = deadline_after_ms(RESUME_TIMEOUT_MS);
+    svc->paused_heater_wait.counted_at_ms = 0; /* not the time in Pause */
     svc->status.head_t_set = svc->paused_nozzle_setpoint;
     if (deneb_pause_resume_resume(&svc->status) < 0) {
         svc->resume_policy_pending = 0;
@@ -316,7 +340,7 @@ int deneb_pause_resume_control_poll(deneb_print_service_t *svc)
     if (!svc)
         return -1;
 
-    if (check_held_position(svc) < 0)
+    if (check_held_position(svc) < 0 || poll_resume_plate(svc) < 0)
         return -1;
     if (svc->resume_policy_pending && deadline_expired(svc->resume_deadline_ms)) {
         svc->resume_policy_pending = 0;

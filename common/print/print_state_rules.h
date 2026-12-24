@@ -26,6 +26,10 @@
 #define DENEB_PRINT_REQ_ABORTING "Aborting"
 #define DENEB_PRINT_REQ_COMPLETE "Complete"
 #define DENEB_PRINT_REQ_ERROR "Error"
+/* The service ended a job because a heater did not reach its target in time.
+ * Error key and print history result alike. */
+#define DENEB_PRINT_BED_TIMEOUT "bed_timeout"
+#define DENEB_PRINT_NOZZLE_TIMEOUT "nozzle_timeout"
 #define DENEB_PRINT_ACTION_PAUSE_TEXT "pause"
 #define DENEB_PRINT_ACTION_PRINT_TEXT "print"
 #define DENEB_PRINT_ACTION_RESUME_TEXT "resume"

@@ -448,6 +448,41 @@ static void test_plate_removal(void *pub)
         publish_manual_until(pub, DENEB_MANUAL_NONE);
         assert(!backend_zmq_get_cleanup_job(&job));
     }
+    /* A slow heater ends a print like Stop does. The reason stays for our own
+     * pages, and stock clients still get the removal prompt. A controller
+     * fault never looks like a print that waits for its removal. */
+    const struct { const char *key, *category; bool prompt; } ends[] = {
+        {"bed_timeout", "heating", true}, {"nozzle_timeout", "heating", true},
+        {"serial_fault", "transport", false},
+    };
+    for (size_t i = 0; i < sizeof(ends) / sizeof(ends[0]); ++i) {
+        char reason[128], frame[512];
+        snprintf(reason, sizeof(reason), "\"denebErrorKey\":\"%s\",\"denebErrorCategory\":\"%s\","
+                 "\"denebErrorDetail\":\"too slow\"", ends[i].key, ends[i].category);
+        publish_until(pub, active, DENEB_MANUAL_NONE);
+        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"ABORT\",\"denebActive\":true,"
+                 "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\",\"Ttot\":120,\"Tleft\":0,%s}", reason);
+        publish_until(pub, frame, DENEB_MANUAL_NONE);
+        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Idle\","
+                 "\"denebActive\":false,\"plateId\":\"987654321\","
+                 "\"plateJobUuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\",%s}", reason);
+        publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+        publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+        assert(state.has_error && !strcmp(state.error_key, ends[i].key));
+        assert(!strcmp(backend_zmq_get_status_label(), "error"));
+        assert(!strcmp(backend_zmq_get_client_status_label(), ends[i].prompt ? "printing" : "error"));
+        assert(backend_zmq_get_cleanup_job(&job) == ends[i].prompt);
+        if (ends[i].prompt) {
+            assert(!strcmp(job.state, "wait_cleanup") && !strcmp(job.name, "fixture.gcode"));
+            assert(job.time_elapsed >= 0 && job.time_elapsed < job.time_total);
+        }
+        state.last_update_ms -= DENEB_STATUS_STALE_MS;
+        backend_zmq_poll();
+        assert(!backend_zmq_get_cleanup_job(&job));
+        assert(strcmp(backend_zmq_get_client_status_label(), "printing"));
+        publish_manual_until(pub, DENEB_MANUAL_NONE);
+        assert(!backend_zmq_get_cleanup_job(&job));
+    }
     /* A completed job after a gap may belong to another request. */
     publish_until(pub, active, DENEB_MANUAL_NONE);
     publish_until(pub, "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Complete\","
@@ -1017,6 +1052,8 @@ static void test_fault_help(void *pub)
         {"serial_fault", "serial", "flow desync", NULL, "serial"},
         {"storage_fault", "storage", "failed to open job file", NULL, "storage"},
         {"command_fault", "command", "Error:BED_MAXTEMP_ERROR", NULL, "command"},
+        {"bed_timeout", "heating", "build plate too slow", NULL, "slow_bed"},
+        {"nozzle_timeout", "heating", "nozzle too slow", NULL, "slow_nozzle"},
         {"marlin_fault", "firmware", "Error:unknown stop", NULL, "firmware"},
         {"new_fault", "new", "", NULL, "other"},
     };

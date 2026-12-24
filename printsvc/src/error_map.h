@@ -14,7 +14,11 @@ typedef enum {
     DENEB_ERROR_STORAGE,
     DENEB_ERROR_COMMAND,
     DENEB_ERROR_UNKNOWN,
-    DENEB_ERROR_FIRMWARE_UNVERIFIED
+    DENEB_ERROR_FIRMWARE_UNVERIFIED,
+    /* A heater that was too slow ended the job. The printer itself is fine
+     * to use again. */
+    DENEB_ERROR_BED_TIMEOUT,
+    DENEB_ERROR_NOZZLE_TIMEOUT
 } deneb_error_code_t;
 
 typedef struct {

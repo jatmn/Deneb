@@ -19,9 +19,24 @@ reply about one packet does not replace the latched fault.
 | Thermal or firmware fault | Stop host submission; retain ERROR; operator/controller recovery required |
 | Endstop or homing fault | Stop host submission; retain ERROR; investigate before supervised recovery |
 | Storage or host workflow timeout | Stop host submission; retain ERROR; repair the cause before restarting work |
+| Plate or nozzle misses the time limit of a job's heat wait | Normal Stop, then Idle with the reason `bed_timeout` or `nozzle_timeout` |
 | Recoverable serial resend/sequence response | Existing bounded flow recovery while no fault is latched |
 | Transport recovery failure | Latch ERROR and stop host submission |
 | Invalid RPC or rejected command | Return an error; do not advance client state as successful work |
+
+## Heating time limits
+
+Each heat wait of a job has its own limit: 30 minutes for the plate and
+3 minutes for the nozzle. That covers the wait during preparation and each
+`M190` or `M109` in the file. A wait for both counts the plate first, and the
+nozzle's time starts when the plate is ready. Pause stops the count, and Resume
+continues it for the plate. The nozzle is off during Pause, so Resume heats it
+again within its own 10-minute limit.
+
+The limit is not a controller fault. The job ends through the same cleanup as
+an operator's Stop, and the reason stays in the status until the build plate is
+confirmed clear or another job starts. The print history saves `bed_timeout` or
+`nozzle_timeout` as the result.
 
 ## Best-effort shutdown
 

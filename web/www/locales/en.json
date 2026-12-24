@@ -159,6 +159,8 @@
   "web.fault.motion": "Position may be unknown. Keep clear of the axes and check the motion system before use.",
   "web.fault.serial": "Controller link fault. Printer state is uncertain. Check communication before sending another command.",
   "web.fault.storage": "Storage fault. Check the card and job file when the printer is idle.",
+  "web.fault.slow_bed": "The build plate did not get hot enough in time. The print has stopped. Keep cold drafts away, then try again.",
+  "web.fault.slow_nozzle": "The nozzle did not get hot enough in time. The print has stopped. If it happens again, have the heater checked.",
   "web.fault.other": "Record the fault and check the printer before reuse.",
   "web.fault.nozzle": "Invalid nozzle temperature. Keep clear of hot parts. Have the nozzle sensor checked.",
   "web.fault.heater": "Nozzle heating fault. Keep clear of hot parts. Have the heater and sensor checked.",
@@ -330,5 +332,7 @@
   "web.jobs.result.completed": "Completed",
   "web.jobs.result.stopped": "Stopped",
   "web.jobs.result.error": "Error",
-  "web.jobs.result.interrupted": "Interrupted"
+  "web.jobs.result.interrupted": "Interrupted",
+  "web.jobs.result.bed_timeout": "Stopped: plate too cold",
+  "web.jobs.result.nozzle_timeout": "Stopped: nozzle too cold"
 }

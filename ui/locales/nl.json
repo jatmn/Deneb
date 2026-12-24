@@ -334,6 +334,8 @@
   "error.motion": "Positie onzeker. Blijf uit de buurt van de assen en laat de aandrijving controleren.",
   "error.serial": "Verbinding met de controller gestoord. Status onzeker. Controleer de verbinding voor een nieuwe opdracht.",
   "error.storage": "Opslagfout. Controleer de kaart en het bestand als de printer stilstaat.",
+  "error.slow_bed": "De plaat werd niet op tijd warm genoeg. De print is gestopt. Vermijd koude tocht en probeer het opnieuw.",
+  "error.slow_nozzle": "De nozzle werd niet op tijd warm genoeg. De print is gestopt. Laat bij herhaling de verwarming controleren.",
   "error.other": "Noteer de fout en controleer de printer voor gebruik. Sluiten verhelpt de fout niet.",
   "error.nozzle": "Ongeldige spuitmondtemperatuur. Blijf uit de buurt van hete delen. Laat de sensor controleren.",
   "error.heater": "Probleem met de spuitmondverwarming. Blijf uit de buurt van hete delen. Laat verwarming en sensor controleren.",
