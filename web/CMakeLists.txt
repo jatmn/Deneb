@@ -436,6 +436,7 @@ if(NODE_EXECUTABLE)
             -Wl,--wrap=backend_zmq_send_command
             -Wl,--wrap=backend_zmq_get_state
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event
+            -Wl,--wrap=getifaddrs -Wl,--wrap=freeifaddrs
             -Wl,--wrap=deneb_pending_job_file_finish_locked
             -Wl,--wrap=fsync
             -Wl,--wrap=deneb_pending_job_file_clear_after_stop)
@@ -448,6 +449,7 @@ if(NODE_EXECUTABLE)
             DENEB_API_AUTH_CONFIG_PATH="web-auth.conf"
             DENEB_WEB_PAIR_PATH="web-pair"
             DENEB_API_LOCALE_DIR="locales"
+            DENEB_NET_CLASS_DIR="net"
             DENEB_CLUSTER_UCI_CONFIG_DIR="config"
             DENEB_CLUSTER_UCI_DELTA_DIR="delta"
             DENEB_CLUSTER_UCI_OVERRIDE_DIR="override"

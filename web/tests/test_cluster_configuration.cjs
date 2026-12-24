@@ -338,6 +338,54 @@ async function checkMaterial(socketPath, expected, nozzle) {
     assert.equal(root.heads[0].extruders[0].hotend.statistics.last_material_guid, '');
 }
 
+// UltiMaker's network object, from the kernel's list of interfaces.
+async function checkNetwork(socketPath, tmp, store) {
+    const route = '/api/v1/printer/network';
+    const UP = 0x1, RUNNING = 0x40, NO_CARRIER = UP, LINKED = UP | RUNNING;
+    const interfaces = (...list) => store('interfaces', [['lo', LINKED, '127.0.0.1'], ...list]
+        .map(([name, flags, address = '-']) => name + ' ' + flags.toString(16) + ' ' + address + '\n').join(''));
+    const expected = (ethernet, wifi, mode) => ({
+        ethernet: {connected: ethernet === 'connected', enabled: ethernet !== 'off'},
+        wifi: {connected: wifi === 'connected', enabled: wifi !== 'off', mode, ssid: ''}
+    });
+    const unavailable = async () => assert.deepEqual(
+        await requestJson(socketPath, route, 2000, null, 503), {message: 'Network state unavailable'});
+    const station = path.join(tmp, 'net/phy0-sta0');
+
+    // netifd names the station. The radio behind it makes it Wi-Fi.
+    fs.mkdirSync(path.join(station, 'phy80211'), {recursive: true});
+    const wired = ['eth0', LINKED, '192.0.2.5'], wireless = ['phy0-sta0', LINKED, '198.51.100.7'];
+    const other = ['usb0', LINKED, '203.0.113.9'];
+    for (const [list, ...state] of [
+        [[['eth0', LINKED], wired], 'connected', 'off', 'CABLE'],
+        [[['eth0', LINKED], ['phy0-sta0', LINKED], wired, wireless], 'connected', 'connected', 'AUTO'],
+        [[['eth0', NO_CARRIER], wireless], 'enabled', 'connected', 'AUTO'],
+        // Without a cable or an access point a fixed address does not connect.
+        [[['eth0', NO_CARRIER, '192.0.2.5'], ['phy0-sta0', NO_CARRIER, '198.51.100.7']],
+            'enabled', 'enabled', 'AUTO'],
+        // The link is up, but DHCP has not answered.
+        [[['eth0', LINKED], ['phy0-sta0', LINKED]], 'enabled', 'enabled', 'AUTO'],
+        [[['eth0', 0], wireless], 'off', 'connected', 'WIRELESS'],
+        [[['eth0', 0], ['phy0-sta0', 0], other], 'off', 'off', 'OFFLINE']
+    ]) {
+        interfaces(...list);
+        assert.deepEqual(await getJson(socketPath, route), expected(...state), JSON.stringify(list));
+    }
+
+    // An unreadable state is an error, never "not connected": no interface
+    // list, a radio that cannot be checked, or no sysfs to check it in.
+    interfaces(wired, wireless);
+    store('fail-interfaces', '');
+    await unavailable();
+    assert.ok(!fs.existsSync(path.join(tmp, 'fail-interfaces')));
+    fs.rmdirSync(path.join(station, 'phy80211'));
+    fs.symlinkSync('phy80211', path.join(station, 'phy80211'));
+    await unavailable();
+    fs.rmSync(path.join(tmp, 'net'), {recursive: true});
+    await unavailable();
+    fs.unlinkSync(path.join(tmp, 'interfaces'));
+}
+
 async function main() {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c80-'));
     const store = (name, value) => fs.writeFileSync(path.join(tmp, name), value);
@@ -583,6 +631,7 @@ exit 1
         for (let i = 0; i < 3; i++)
             assert.equal((await getJson(socketPath, '/api/v1/deneb/config')).language, 'en');
         assert.equal(calls().length, afterMissingLang, 'confirmed missing language reran UCI');
+        await checkNetwork(socketPath, tmp, store);
         await checkPendingActions(socketPath, tmp);
     } finally {
         if (api.exitCode === null && api.signalCode === null) api.kill('SIGTERM');

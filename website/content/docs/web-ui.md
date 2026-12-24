@@ -145,6 +145,7 @@ For LAN integrations on the full interactive build (all writes require HTTPS, au
 
 - **Printer telemetry:** `GET /api/v1/printer` and the SSE stream include `nozzle_temp_missing` / `bed_temp_missing` (ignore temperatures when `connected` is `false`), `controller_identity` (`partial` when `machine_type` is empty), and `frame_light_pct` (`-1` when unavailable).
 - **Bed and nozzle routes:** the `temperature` object in `GET /api/v1/printer/bed`, `…/extruders`, `…/extruders/0` and `…/hotend`, and the two `…/temperature` routes, contain the same flag when that reading is missing or the connection is lost. Ignore the numbers next to it.
+- **Network state:** `GET /api/v1/printer/network` returns `connected` and `enabled` for `ethernet` and `wifi`. `wifi.ssid` is always empty, because anyone on the LAN can read this route. HTTP `503` means the state could not be read, not that the printer is disconnected.
 - **Saved profile:** `GET /api/v1/deneb/admin/profile` returns configured nozzle size and material labels.
 - **Browser locales:** `GET /api/v1/deneb/locale/{lang}` returns browser labels (`web.*` and `status.heating`); touchscreen catalogs live under [`ui/locales`](https://github.com/jatmn/Deneb/tree/main/ui/locales).
 - **Frame light:** `GET`/`PUT /api/v1/printer/led` (`{"brightness":50}`, with `hue`/`saturation` omitted or `0`) and `GET`/`PUT /api/v1/printer/led/brightness` (`50`) accept 0–100%. Returns HTTP `204` on accept, or `503` (`{"outcome":"unknown"}`) if unconfirmed—do not retry automatically.
