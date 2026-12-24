@@ -850,6 +850,10 @@ touch changed
     await checkSample(';PRINT.MIN.X:105.5\n;PRINT.MIN.Y:50\n;PRINT.MIN.Z:0.2\n' +
         ';PRINT.MAX.X:120.625\n;PRINT.MAX.Y:50\n;PRINT.MAX.Z:10.2008\n',
         {bounds: 'inside', size_x_um: 15125, size_y_um: 0, size_z_um: 10001});
+    const curaLimits = limits.replaceAll('PRINT.', 'PRINT.SIZE.');
+    await checkSample(curaLimits,
+        {bounds: 'inside', size_x_um: 223000, size_y_um: 220000, size_z_um: 205000});
+    await checkSample(curaLimits.replace('223', '310'), {bounds: 'outside'});
     await checkSample(limits.replace(';PRINT.MAX.Z:205\n', ''), {bounds: 'outside'});
     await checkSample(limits.replace('220', 'nan'), {bounds: 'outside'});
     await checkSample(limits.replace('MIN.X:0', 'MIN.X:224'), {bounds: 'outside'});

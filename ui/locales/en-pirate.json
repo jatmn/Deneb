@@ -89,6 +89,7 @@
   "print.import_failed": "Check yer file and card.",
   "print.exists": "Name taken. Rename yer file on USB.",
   "print.space": "No room on yer card.",
+  "print.bad_size": "Murky size, or it won't fit 223 x 220 x 205 mm.",
   "print.page": "Chart",
   "print.delete": "Delete",
   "print.delete_confirm": "Permanently delete this job from the microSD card?",

@@ -145,6 +145,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"print.import_failed", "Cannot save. Check the file and card."},
     {"print.exists", "Name in use. Rename the file on USB."},
     {"print.space", "Not enough space on the card."},
+    {"print.bad_size", "Size unclear or outside 223 x 220 x 205 mm."},
     {"print.page", "Page"},
     {"print.delete", "Delete"},
     {"print.delete_confirm", "Permanently delete this job from the microSD card?"},

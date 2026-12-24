@@ -354,6 +354,7 @@ Deneb.network = {
             list.textContent = '';
             var reason = error && error.rejected && error.reason;
             if (reason === 'space') result.textContent = Deneb.i18n.t('web.upload.space');
+            else if (reason === 'size') result.textContent = Deneb.i18n.t('web.files.bounds_outside');
             else if (['absent', 'busy', 'changed', 'exists'].indexOf(reason) !== -1) result.textContent = t(reason);
             else result.textContent = t(file && !(error && error.rejected) ? 'unknown' : 'changed');
         }).finally(function() {

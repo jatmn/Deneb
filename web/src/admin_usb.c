@@ -229,7 +229,7 @@ static int run_owner(http_response_t *resp, char reply[4096])
             ssize_t n = read(channel[0], reply, 4096);
             int code = WEXITSTATUS(status);
             char extra;
-            if (!n && code >= 2 && code <= (updates ? 3 : 6)) result = code;
+            if (!n && code >= 2 && code <= (updates ? 3 : 7)) result = code;
             if (!code && n > 0 && n < 4096 && !memchr(reply, 0, n) &&
                 read(channel[0], &extra, 1) == 0) {
                 reply[n] = '\0';
@@ -244,7 +244,7 @@ static int run_owner(http_response_t *resp, char reply[4096])
 
 void admin_usb_execute(http_response_t *resp)
 {
-    static const char *const reasons[] = {"absent", "busy", "changed", "exists", "space"};
+    static const char *const reasons[] = {"absent", "busy", "changed", "exists", "space", "size"};
     char body[4096];
     int result = run_owner(resp, body);
     /* A child stuck in media I/O keeps the queue reserved until it exits. */
