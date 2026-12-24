@@ -375,6 +375,12 @@ Importing `wifi.txt` without a hostname used to set `Ultimaker-2C` as the
 Wi-Fi DHCP name on every printer. The step removes that name unless it is
 the printer's hostname too, which means the owner chose it.
 
+One case looks the same as the old default: an owner who chose
+`Ultimaker-2C` in `wifi.txt` and later gave the printer another name with
+`eth.txt`. The update removes the Wi-Fi name there too, and Wi-Fi then uses
+the printer's name. To get both names back, import `wifi.txt` with
+`hostname=Ultimaker-2C` and then `eth.txt` again.
+
 The [Ethernet RAM preview](#ethernet-ram-preview) runs the step in RAM on
 every boot and stores nothing. The other RAM images have no Ethernet port,
 so they keep the zero ID and the name `deneb`.
