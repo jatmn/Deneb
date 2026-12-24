@@ -52,6 +52,7 @@ static char password_hash[128] = "";
 typedef struct {
     char ha1[33];
     char username[64];
+    int guest; /* Given out while anyone could ask, so they end with Open Access */
 } digest_credentials_t;
 static digest_credentials_t cura = {.username = "operator"};
 
@@ -130,6 +131,7 @@ static void load_config(void)
     FILE *f = fopen(DENEB_API_AUTH_CONFIG_PATH, "r");
     if (!f) { setup_complete = 0; return; }
     setup_complete = 0;
+    cura.guest = -1;
 
     char line[256];
     while (fgets(line, sizeof(line), f)) {
@@ -151,8 +153,12 @@ static void load_config(void)
             snprintf(cura.ha1, sizeof(cura.ha1), "%s", line + 11);
         else if (strncmp(line, "digest_user=", 12) == 0)
             snprintf(cura.username, sizeof(cura.username), "%s", line + 12);
+        else if (strncmp(line, "digest_guest=", 13) == 0)
+            cura.guest = line[13] != '0';
     }
     fclose(f);
+    if (cura.guest < 0) /* Earlier builds did not note it */
+        cura.guest = auth_disabled && strcmp(cura.username, "operator");
 
     if (!setup_complete && (password_hash[0] != '\0' || auth_disabled)) {
         setup_complete = 1;
@@ -163,8 +169,8 @@ static int save_config(int complete, int disabled, const char *hash, const diges
 {
     char text[512];
     int n = snprintf(text, sizeof(text),
-        "setup_complete=%d\nauth_disabled=%d\npassword=%s\ndigest_md5=%s\ndigest_user=%s\n",
-        complete, disabled, hash, digest->ha1, digest->username);
+        "setup_complete=%d\nauth_disabled=%d\npassword=%s\ndigest_md5=%s\ndigest_user=%s\ndigest_guest=%d\n",
+        complete, disabled, hash, digest->ha1, digest->username, digest->guest);
     if (n <= 0 || (size_t)n >= sizeof(text))
         return DENEB_RECORD_FILE_IO;
     char path[] = DENEB_API_AUTH_CONFIG_PATH;
@@ -234,6 +240,7 @@ static int validate_nonce(const char *nonce)
 static void set_digest_credentials(digest_credentials_t *out, const char *username, const char *password)
 {
     snprintf(out->username, sizeof(out->username), "%s", username);
+    out->guest = 0;
 
     md5_ctx_t ctx;
     uint8_t digest[16];
@@ -312,6 +319,7 @@ void api_auth_request_post(const http_request_t *req, http_response_t *resp)
     }
     digest_credentials_t candidate;
     set_digest_credentials(&candidate, id, key);
+    candidate.guest = api_auth_is_disabled();
     int result = save_config(setup_complete, auth_disabled, password_hash, &candidate);
     if (!result || result == DENEB_RECORD_FILE_UNCONFIRMED)
         cura = candidate;
@@ -532,9 +540,8 @@ int api_auth_apply_setup(int disabled, const char *password, http_response_t *re
             return save_error(resp, DENEB_RECORD_FILE_IO);
         strcpy(hash, hashed);
         set_digest_credentials(&digest, "operator", password);
-    } else if (!disabled && api_auth_is_disabled() && strcmp(digest.username, "operator")) {
-        /* Open Access gave these to anyone who asked. The next Web sign-in
-         * saves new ones for the password. */
+    } else if (!disabled && digest.guest) {
+        /* The next Web sign-in saves new ones for the password. */
         digest = (digest_credentials_t){.username = "operator"};
     }
     int result = save_config(1, disabled, password ? hash : password_hash, &digest);
