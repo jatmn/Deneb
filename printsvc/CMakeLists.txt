@@ -95,6 +95,7 @@ set(DENEB_PRINTSVC_LIB_SOURCES
     src/macro_control.c
     src/macro_registry.c
     src/macro_runner.c
+    src/manual_position.c
     src/marlin_packet.c
     src/motion_firmware.c
     src/motion_observer.c
@@ -281,6 +282,19 @@ if(BUILD_HOST_STUB)
     endif()
     add_test(NAME deneb-finish-tests COMMAND deneb-finish-tests)
     set_tests_properties(deneb-finish-tests PROPERTIES TIMEOUT 10)
+
+    add_executable(deneb-manual-range-tests tests/test_manual_range.c)
+    target_compile_options(deneb-manual-range-tests PRIVATE -UNDEBUG)
+    target_compile_definitions(deneb-manual-range-tests PRIVATE
+        DENEB_MACRO_SOURCE="${CMAKE_SOURCE_DIR}/macros")
+    target_link_libraries(deneb-manual-range-tests PRIVATE deneb-printsvc-core m
+        "-Wl,--wrap=clock_gettime" "-Wl,--wrap=deneb_macro_resolve")
+    if(DENEB_IMAGE_STORAGE)
+        target_sources(deneb-manual-range-tests PRIVATE tests/job_storage_fixture.c)
+        target_link_options(deneb-manual-range-tests PRIVATE -Wl,--wrap=deneb_sd_acquire_action)
+    endif()
+    add_test(NAME deneb-manual-range-tests COMMAND deneb-manual-range-tests)
+    set_tests_properties(deneb-manual-range-tests PROPERTIES TIMEOUT 10)
 
     add_executable(deneb-material-flow-tests tests/test_material_flow.c)
     target_compile_options(deneb-material-flow-tests PRIVATE -UNDEBUG)

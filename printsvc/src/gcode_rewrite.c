@@ -37,6 +37,25 @@ unsigned deneb_gcode_integer(const char *text)
     return value > -0x1p31f && value < 0x1p31f ? (unsigned)(int)value & 65535u : 0;
 }
 
+deneb_gcode_opcode_t deneb_gcode_opcode(const char *line)
+{
+    const char *word = strchr(line, 'G');
+    if (word)
+        return (deneb_gcode_opcode_t){'G', (unsigned)strtol(word + 1, NULL, 10)};
+    word = strchr(line, 'M');
+    if (word)
+        return (deneb_gcode_opcode_t){'M', deneb_gcode_integer(word + 1)};
+    return (deneb_gcode_opcode_t){0};
+}
+
+bool deneb_gcode_word(const char *line, char letter, float *value)
+{
+    const char *word = strchr(line, letter);
+    if (word)
+        *value = deneb_gcode_number(word + 1);
+    return word != NULL;
+}
+
 static int opcode_allowed(const char *word, deneb_gcode_source_t source)
 {
     int letter = toupper((unsigned char)*word++);

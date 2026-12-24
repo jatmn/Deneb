@@ -5,6 +5,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 char deneb_gcode_normalize_motion_axis(char axis)
 {
@@ -56,9 +57,36 @@ int deneb_gcode_valid_position_value(char axis, float value)
 
 int deneb_gcode_valid_move_speed(float speed_mm_s)
 {
+    /* Anything slower would go out as F0, which changes no speed. */
     return isfinite(speed_mm_s) &&
-           speed_mm_s > 0.0f &&
+           speed_mm_s * 60.0f >= 0.001f &&
            speed_mm_s <= DENEB_GCODE_MAX_MOVE_SPEED_MM_S;
+}
+
+/* Writes "G1" and one word per letter, in steps of 0.001. The controller reads
+ * exponents, but the print service takes their E for the extruder and refuses
+ * the line. */
+static int format_move(char *out, size_t out_sz, const char *letters,
+                       const float *values)
+{
+    int used = snprintf(out, out_sz, "G1");
+
+    for (; *letters; letters++, values++) {
+        char number[48];
+        int len = snprintf(number, sizeof(number), "%.3f", (double)*values);
+
+        if (!isfinite(*values) || len >= (int)sizeof(number))
+            return -1;
+        while (number[len - 1] == '0')
+            number[--len] = '\0';
+        if (number[len - 1] == '.')
+            number[len - 1] = '\0';
+        if (used >= (int)out_sz)
+            return -1;
+        used += snprintf(out + used, out_sz - (size_t)used, " %c%s", *letters,
+                         strcmp(number, "-0") ? number : "0");
+    }
+    return used < (int)out_sz ? 0 : -1;
 }
 
 int deneb_gcode_format_jog(char axis, float distance, char *out, size_t out_sz)
@@ -66,10 +94,8 @@ int deneb_gcode_format_jog(char axis, float distance, char *out, size_t out_sz)
     axis = deneb_gcode_normalize_motion_axis(axis);
     if (!deneb_gcode_axis_is_motion_axis(axis) || !out || out_sz == 0)
         return -1;
-    if (snprintf(out, out_sz, "G1 %c%.3g F3000", axis, distance) >=
-        (int)out_sz)
-        return -1;
-    return 0;
+    return format_move(out, out_sz, (char[]){axis, 'F', '\0'},
+                       (float[]){distance, 3000.0f});
 }
 
 int deneb_gcode_build_jog_sequence(char axis, float distance,
@@ -92,10 +118,7 @@ int deneb_gcode_format_extrude(float distance, float feedrate,
 {
     if (!out || out_sz == 0)
         return -1;
-    if (snprintf(out, out_sz, "G1 E%.3g F%.3g", distance, feedrate) >=
-        (int)out_sz)
-        return -1;
-    return 0;
+    return format_move(out, out_sz, "EF", (float[]){distance, feedrate});
 }
 
 int deneb_gcode_build_material_move_sequence(
@@ -126,30 +149,20 @@ int deneb_gcode_format_absolute_position(int has_x, float x,
                                          float speed_mm_s,
                                          char *out, size_t out_sz)
 {
-    int len;
+    char letters[5] = "";
+    float values[4];
+    int count = 0;
 
     if (!out || out_sz == 0 || (!has_x && !has_y && !has_z))
         return -1;
-
-    len = snprintf(out, out_sz, "G1");
-    if (len < 0 || (size_t)len >= out_sz)
-        return -1;
     if (has_x)
-        len += snprintf(out + len, out_sz - (size_t)len, " X%.3g", x);
-    if (len < 0 || (size_t)len >= out_sz)
-        return -1;
+        letters[count] = 'X', values[count++] = x;
     if (has_y)
-        len += snprintf(out + len, out_sz - (size_t)len, " Y%.3g", y);
-    if (len < 0 || (size_t)len >= out_sz)
-        return -1;
+        letters[count] = 'Y', values[count++] = y;
     if (has_z)
-        len += snprintf(out + len, out_sz - (size_t)len, " Z%.3g", z);
-    if (len < 0 || (size_t)len >= out_sz)
-        return -1;
-    if (snprintf(out + len, out_sz - (size_t)len, " F%.3g",
-                 speed_mm_s * 60.0f) >= (int)(out_sz - (size_t)len))
-        return -1;
-    return 0;
+        letters[count] = 'Z', values[count++] = z;
+    letters[count] = 'F', values[count] = speed_mm_s * 60.0f;
+    return format_move(out, out_sz, letters, values);
 }
 
 void deneb_gcode_motion_plan_init(deneb_gcode_motion_plan_t *plan)

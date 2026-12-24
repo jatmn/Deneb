@@ -70,10 +70,14 @@ int backend_manual_action_allowed(void)
 {
     return backend_is_ready() && observed.manual_state != DENEB_MANUAL_RUNNING;
 }
+static const char *jog_event_data;
+void *lv_event_get_user_data(lv_event_t *e) { (void)e; return (void *)jog_event_data; }
+static int gcodes_rc;
 int backend_send_gcodes(const char *const *lines, size_t count)
 {
-    assert(lines && count == 2);
-    return 0;
+    assert(lines && count == 3 && !strcmp(lines[0], "G91") && !strcmp(lines[2], "G90"));
+    snprintf(sent_gcode, sizeof(sent_gcode), "%s", lines[1]);
+    return gcodes_rc;
 }
 int backend_send_gcode(const char *line)
 {
@@ -99,10 +103,14 @@ void lv_label_set_text(lv_obj_t *obj, const char *text)
     (void)obj;
     shown_status = text;
 }
+static char shown_format[96];
 void lv_label_set_text_fmt(lv_obj_t *obj, const char *fmt, ...)
 {
     (void)obj;
-    (void)fmt;
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(shown_format, sizeof(shown_format), fmt, args);
+    va_end(args);
 }
 void lv_slider_set_value(lv_obj_t *obj, int32_t value, lv_anim_enable_t anim)
 {
@@ -597,6 +605,29 @@ static void test_jog_rejection_feedback(void)
     macro_rc = -1;
     home_xy_btn_cb(NULL);
     assert(strcmp(shown_status, "jog.unconfirmed") == 0);
+
+    /* The service homed first, or cut the move off at the end of the axis. */
+    macro_rc = DENEB_COMMAND_HOMES_FIRST | DENEB_COMMAND_SHORTENED;
+    bed_down_btn_cb(NULL);
+    assert(!strcmp(shown_format, "Z: jog.homes_end"));
+    macro_rc = DENEB_COMMAND_SHORTENED;
+    bed_down_btn_cb(NULL);
+    assert(!strcmp(shown_format, "Z: jog.end"));
+    static const struct { const char *button, *line, *shown; int rc; } jogs[] = {
+        {"X+", "G1 X50 F3000", "X: jog.end", DENEB_COMMAND_SHORTENED},
+        {"Y-", "G1 Y-50 F3000", "Y: jog.homes", DENEB_COMMAND_HOMES_FIRST},
+        {"Z-", "G1 Z-50 F3000", NULL, 0}
+    };
+    current_step_idx = 2;
+    for (size_t i = 0; i < sizeof(jogs) / sizeof(jogs[0]); ++i) {
+        jog_event_data = jogs[i].button;
+        gcodes_rc = jogs[i].rc;
+        bed_up_btn_cb(NULL);
+        jog_btn_cb(NULL);
+        assert(!strcmp(sent_gcode, jogs[i].line));
+        assert(jogs[i].shown ? !strcmp(shown_format, jogs[i].shown) : !*shown_status);
+    }
+    macro_rc = gcodes_rc = 0;
 }
 
 int main(void)

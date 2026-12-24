@@ -192,6 +192,7 @@ int main(void)
     svc.plate_restore_failed = true;
     assert(step(&svc, 0, 0) < 0 && !svc.gcode_queue_active);
     svc.plate_restore_failed = false;
+    svc.manual_position.ready = true;
     assert(!step(&svc, 0, 0));
     assert(!strcmp(svc.gcode_queue[0], "G90"));
     assert(!strcmp(svc.gcode_queue[1], "G28 Z"));

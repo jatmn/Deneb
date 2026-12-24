@@ -192,7 +192,7 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     svc->job_prepare_index = 0;
     svc->job_startup_index = 0;
     svc->job_active = 1;
-    svc->next_level_step = 0;
+    deneb_gcode_control_position_lost(svc);
     svc->job_started_at = 0;
     svc->job_elapsed_seconds = 0;
     svc->job_progress_started = 0;
@@ -285,6 +285,7 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
     /* Retain outstanding sequence numbers until ACK, but never replay a
      * move or a heater request after Stop has taken ownership. */
     deneb_flow_cancel_inflight(&svc->flow);
+    deneb_gcode_control_position_lost(svc);
     long long now = deneb_service_context_monotonic_ms();
     svc->abort_cleanup_deadline_ms = now < 0 ? 0 : now + 60000;
     if (svc->pause_position_probe_pending &&

@@ -613,7 +613,7 @@ async function checkRecovery(app) {
             await record(path, body);
             return {message: 'OK'};
         },
-        pollStatus() {}, jog: (axis, step) => record(axis, step)
+        pollStatus() {}, jog: async (axis, step) => { await record(axis, step); return {message: 'OK'}; }
     };
     fields['nozzle-slider'] = {value: '200'};
     fields['bed-slider'] = {value: '50'};
@@ -824,6 +824,25 @@ async function checkRecovery(app) {
         await app.setBed();
         assert.equal(commands.length, 8);
     }
+
+    // Say what the print service made of a move, until the next one.
+    assert.match(ui.pages.control(), /<div id="motion-result" role="status"><\/div>/);
+    const moved = fields['motion-result'] = element();
+    const jog = app.api.jog;
+    for (const [move, reply, shown] of [
+        [() => app.jog('Z', 1), {homes_first: true, shortened: true}, 'Z: ' + app.i18n.t('web.control.motion_homes_end')],
+        [() => app.jog('Y', 1), {homes_first: true, shortened: false}, 'Y: ' + app.i18n.t('web.control.motion_homes')],
+        [() => app.jog('X', 1), {homes_first: false, shortened: true}, 'X: ' + app.i18n.t('web.control.motion_end')],
+        [() => app.bedDown(), {homes_first: false, shortened: true}, 'Z: ' + app.i18n.t('web.control.motion_end')],
+        [() => app.jog('Y', 1), {homes_first: false, shortened: false}, '']
+    ]) {
+        app.api.jog = app.api.bedDown = async () => reply;
+        move();
+        await new Promise(setImmediate);
+        ui.updateStatus(idle);
+        assert.equal(moved.textContent, shown);
+    }
+    app.api.jog = jog;
     fields['bed-val'].value = '62';
     let finishHeat;
     const heating = new Promise(resolve => { finishHeat = resolve; });

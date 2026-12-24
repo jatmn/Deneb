@@ -46,6 +46,7 @@ int deneb_service_context_motion_runtime(deneb_print_service_t *svc,
     runtime->flow = &svc->flow;
     runtime->serial = &svc->serial;
     runtime->serial_ready = &svc->serial_ready;
+    runtime->position_lost = 0;
     /* Discarding pending packets is not a substitute for the ACKs that
      * gate cooling, reheating, or the final stop barrier. */
     runtime->hold_position = svc->paused_position_valid;

@@ -16,6 +16,7 @@
 #include "screen_mgr.h"
 #include "locale.h"
 #include "backend_comm.h"
+#include "command_format.h"
 #include "gcode_command.h"
 #include "manual_motion.h"
 #include "ui_theme.h"
@@ -47,9 +48,14 @@ static int motion_allowed(void)
     return 0;
 }
 
-static void show_command_result(int rc)
+static void show_command_result(int rc, char axis)
 {
-    lv_label_set_text(jog_status_label, rc == 0 ? "" : locale_get("jog.unconfirmed"));
+    if (rc > 0)
+        lv_label_set_text_fmt(jog_status_label, "%c: %s", axis, locale_get(
+            rc == DENEB_COMMAND_HOMES_FIRST ? "jog.homes" :
+            rc == DENEB_COMMAND_SHORTENED ? "jog.end" : "jog.homes_end"));
+    else
+        lv_label_set_text(jog_status_label, rc == 0 ? "" : locale_get("jog.unconfirmed"));
 }
 
 static void set_position_label(lv_obj_t *label, const char *axis, float pos)
@@ -97,7 +103,7 @@ static void jog_btn_cb(lv_event_t *e)
 
     if (deneb_gcode_build_jog_sequence(axis, (float)(step * sign), &seq) < 0)
         return;
-    show_command_result(backend_send_gcodes(seq.lines, 3));
+    show_command_result(backend_send_gcodes(seq.lines, 3), axis);
 }
 
 static void home_xy_btn_cb(lv_event_t *e)
@@ -110,7 +116,7 @@ static void home_xy_btn_cb(lv_event_t *e)
     if (deneb_manual_motion_plan_action(DENEB_MANUAL_MOTION_ACTION_HOME,
                                         &plan) == 0 &&
         plan.kind == DENEB_MANUAL_MOTION_MACRO)
-        show_command_result(backend_send_macro(plan.command));
+        show_command_result(backend_send_macro(plan.command), 'X');
 }
 
 static void home_z_btn_cb(lv_event_t *e)
@@ -123,7 +129,7 @@ static void home_z_btn_cb(lv_event_t *e)
     if (deneb_manual_motion_plan_action(DENEB_MANUAL_MOTION_ACTION_Z_HOME,
                                         &plan) == 0 &&
         plan.kind == DENEB_MANUAL_MOTION_GCODE)
-        show_command_result(backend_send_gcode(plan.command));
+        show_command_result(backend_send_gcode(plan.command), 'Z');
 }
 
 static void step_select_cb(lv_event_t *e)
@@ -145,7 +151,7 @@ static void bed_up_btn_cb(lv_event_t *e)
     if (deneb_manual_motion_plan_action(DENEB_MANUAL_MOTION_ACTION_BED_UP,
                                         &plan) == 0 &&
         plan.kind == DENEB_MANUAL_MOTION_MACRO)
-        show_command_result(backend_send_macro(plan.command));
+        show_command_result(backend_send_macro(plan.command), 'Z');
 }
 
 static void bed_down_btn_cb(lv_event_t *e)
@@ -158,7 +164,7 @@ static void bed_down_btn_cb(lv_event_t *e)
     if (deneb_manual_motion_plan_action(DENEB_MANUAL_MOTION_ACTION_BED_DOWN,
                                         &plan) == 0 &&
         plan.kind == DENEB_MANUAL_MOTION_MACRO)
-        show_command_result(backend_send_macro(plan.command));
+        show_command_result(backend_send_macro(plan.command), 'Z');
 }
 
 static lv_obj_t *create_jog_btn(lv_obj_t *parent, int32_t w, int32_t h,

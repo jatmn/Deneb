@@ -80,7 +80,8 @@ int backend_has_abort_print_context(void);
 /**
  * Send a G-code command to the printer.
  * Example: backend_send_gcode("M140 S60")
- * Returns 0 on success, -1 on send failure.
+ * Returns 0 on success and a negative value on failure. A move or a macro
+ * can also return the positive DENEB_COMMAND_* notes about an accepted move.
  */
 int backend_send_gcode(const char *gcode);
 int backend_send_gcodes(const char *const *gcodes, size_t count);

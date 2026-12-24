@@ -813,9 +813,14 @@ Deneb.cmdCooldown = function() {
 Deneb.setNozzle = function() { return Deneb.sendHeat('nozzle', false); };
 Deneb.setBed = function() { return Deneb.sendHeat('bed', false); };
 
-Deneb.runMotion = function(fn) {
+Deneb.runMotion = function(axis, fn) {
     if (!Deneb.ui.motionAllowed(Deneb.ui.lastStatus)) return;
-    fn().then(function() {
+    Deneb.motion.result = null;
+    fn().then(function(reply) {
+        var note = reply.homes_first && reply.shortened ? 'web.control.motion_homes_end' :
+            reply.homes_first ? 'web.control.motion_homes' :
+            reply.shortened ? 'web.control.motion_end' : null;
+        Deneb.motion.result = note && {axis: axis, note: note};
         Deneb.api.pollStatus();
     }).catch(function(err) {
         Deneb.ui.showError(err.message || Deneb.i18n.t('web.control.motion_failed'));
@@ -825,7 +830,7 @@ Deneb.runMotion = function(fn) {
 Deneb.jog = function(axis, direction) {
     if (!Deneb.motion.setStepFromInput()) return;
     var step = Deneb.motion.currentStep() * direction;
-    Deneb.runMotion(function() {
+    Deneb.runMotion(axis, function() {
         return Deneb.api.jog(axis, step);
     });
 };
@@ -835,25 +840,25 @@ Deneb.setMotionStep = function(value) {
 };
 
 Deneb.home = function() {
-    Deneb.runMotion(function() {
+    Deneb.runMotion('X', function() {
         return Deneb.api.home();
     });
 };
 
 Deneb.zHome = function() {
-    Deneb.runMotion(function() {
+    Deneb.runMotion('Z', function() {
         return Deneb.api.zHome();
     });
 };
 
 Deneb.bedUp = function() {
-    Deneb.runMotion(function() {
+    Deneb.runMotion('Z', function() {
         return Deneb.api.bedUp();
     });
 };
 
 Deneb.bedDown = function() {
-    Deneb.runMotion(function() {
+    Deneb.runMotion('Z', function() {
         return Deneb.api.bedDown();
     });
 };

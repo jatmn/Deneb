@@ -6,6 +6,7 @@
 #include "flow_control.h"
 #include "gcode_stream.h"
 #include "heater_wait.h"
+#include "manual_position.h"
 #include "motion_policy.h"
 #include "motion_runtime.h"
 #include "pending_job_file.h"
@@ -36,6 +37,7 @@ typedef struct {
     size_t gcode_queue_count;
     size_t gcode_queue_index;
     int gcode_queue_active;
+    deneb_manual_position_t manual_position;
     long long manual_deadline_ms;
     int material_move_target;
     long long material_drain_ms; /* a load or unload ends at about this time */

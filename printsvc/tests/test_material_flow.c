@@ -278,7 +278,7 @@ int main(void)
     drain();
     measured("T0:210/210\n");
     static const char *const sizes[][3] = {
-        {"0.25", "G1 E112 F37.5", "G1 E1 F37.5"}, {"0.6", "G1 E270 F90", "G1 E1 F90"},
+        {"0.25", "G1 E112.5 F37.5", "G1 E1 F37.5"}, {"0.6", "G1 E270 F90", "G1 E1 F90"},
         {"0.80", "G1 E360 F120", "G1 E1 F120"}, {"1.2", "G1 E180 F60", "G1 E1 F60"}
     };
     for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {

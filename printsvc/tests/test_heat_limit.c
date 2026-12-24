@@ -152,7 +152,7 @@ static void test_slow_heaters(void)
 static void test_job_targets(void)
 {
     start("G1 X10 Y10\n", ",\"bedTset\":110,\"headTset\":210");
-    until("G28");
+    until("G28 X Y Z");
     hold(20 * MINUTE, DENEB_PRINT_STATE_PREPARING);
     f.current[FAKE_BED] = 110;
     hold(3 * MINUTE - 5 * STEP, DENEB_PRINT_STATE_PREPARING);

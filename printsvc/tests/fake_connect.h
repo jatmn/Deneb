@@ -30,6 +30,8 @@ typedef struct {
     char log[1024][64]; /* every command except the periodic probes */
     size_t count;
     double pos[4];                    /* logical, as M114 reports it */
+    double offset[3];                 /* M206, added at each homing */
+    unsigned swept; /* homings that moved the head before the plate was down */
     double at[3], least[3], most[3];  /* where the head and the plate are */
     double fed;                       /* filament pushed through the feeder */
     double feed, seconds;             /* the last F, and the time in G0 and G1 */
@@ -111,12 +113,15 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         double way = hypot(hypot(f->pos[0] - from[0], f->pos[1] - from[1]), f->pos[2] - from[2]);
         f->seconds += (way > 0 ? way : fabs(f->pos[3] - from[3])) * 60 / f->feed;
     } else if (letter == 'G' && code == 28) {
+        /* Z goes first if it is named. Without a letter all three start together. */
         bool all = !strpbrk(line, "XYZ");
+        f->swept += !strchr(line, 'Z') && f->at[FAKE_Z] < home[FAKE_Z];
         for (int i = FAKE_X; i <= FAKE_Z; ++i)
             if (all || strchr(line, "XYZ"[i])) {
                 /* A number after the letter names the end of the axis. */
                 f->at[i] = home[i];
-                f->pos[i] = fake_word(line, "XYZ"[i], &value) && (long)value ? value : home[i];
+                f->pos[i] = f->offset[i] +
+                    (fake_word(line, "XYZ"[i], &value) && (long)value ? value : home[i]);
                 f->homed[i] = true;
             }
     } else if (letter == 'G' && code == 92) {
@@ -127,13 +132,17 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         f->relative = code == 91;
     } else if (letter == 'M' && (code == 82 || code == 83)) {
         f->relative_e = code == 83;
+    } else if (letter == 'M' && code == 206) {
+        for (int i = FAKE_X; i <= FAKE_Z; ++i)
+            (void)fake_word(line, "XYZ"[i], &f->offset[i]);
     } else if (letter == 'M' && (code == 104 || code == 140)) {
         /* There is one nozzle. */
         if (code == 140 || !fake_word(line, 'T', &value) || value < 1)
             (void)fake_word(line, 'S', &f->target[code == 140]);
     } else if (letter == 'M' && (code == 18 || code == 84)) {
-        if (!strpbrk(line + 1, "XYZE"))
-            memset(f->homed, 0, sizeof(f->homed));
+        for (int i = FAKE_X; i <= FAKE_Z; ++i)
+            if (!strpbrk(line + 1, "XYZE") || strchr(line + 1, "XYZ"[i]))
+                f->homed[i] = false;
     } else if (letter == 'M' && code == 105) {
         snprintf(report, size, "T0:%.1f/%.1f@%d B%.1f/%.1f@%d\n", f->current[0],
                  f->target[0], f->target[0] > 0, f->current[1], f->target[1],
@@ -225,6 +234,17 @@ static void fake_stop(fake_connect_t *f, deneb_print_service_t *svc)
 {
     deneb_print_service_close(svc);
     close(f->fd);
+}
+
+/* It starts again, which it reports, and calls the place where it stands 0. */
+static void fake_restart(fake_connect_t *f)
+{
+    static const char started[] = "echo:Marlin started\n";
+    memset(f->pos, 0, sizeof(f->pos));
+    memset(f->offset, 0, sizeof(f->offset));
+    memset(f->homed, 0, sizeof(f->homed));
+    f->relative = f->relative_e = false;
+    assert(write(f->fd, started, sizeof(started) - 1) == sizeof(started) - 1);
 }
 
 /* One turn of the main loop, then the controller's answers. */
