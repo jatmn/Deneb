@@ -441,6 +441,12 @@ static void cancel_wifi(lv_event_t *e)
     explicit_bzero(&station, sizeof(station));
 }
 
+/* Covering this page would discard the name or password being typed. */
+bool network_editor_open(void)
+{
+    return wifi_panel != NULL;
+}
+
 static bool can_setup_wifi(void)
 {
     return !network_busy() && deneb_setup_ready() && backend_manual_action_allowed() &&

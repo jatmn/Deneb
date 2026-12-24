@@ -196,7 +196,8 @@ static uint32_t time_remaining_ms(uint32_t now, uint32_t start, uint32_t period)
 
 #if !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
 /* Setup, factory reset and the updating state of screen_image_install.c
- * keep the screen. A print conflict or a notice waits until they end. */
+ * keep the screen. A fault, a print conflict or a notice waits until
+ * they end. */
 static bool prompt_allowed(const char *current)
 {
 #ifdef DENEB_IMAGE_BOOT
@@ -263,6 +264,8 @@ static void run_main_loop(void)
         if (check_prompts) {
             last_conflict_poll = now;
             const char *current = screen_mgr_current_name();
+            if (prompt_allowed(current) && fault_screen_poll(current))
+                continue;
             if (prompt_allowed(current) && plate_screen_poll(current))
                 continue;
             if (strcmp(current, "plate.title") && strcmp(current, "print_conflict.title") != 0 &&

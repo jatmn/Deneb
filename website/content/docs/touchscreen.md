@@ -879,7 +879,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/error.png" data-title="Error" data-caption="Tap a fault on Status for a suggested check and the controller report (including UltiMaker ER codes). OK closes the screen without clearing the fault.">
+  <a class="deneb-zoom" href="/images/screens/error.png" data-title="Error" data-caption="A new fault opens this screen once, with a suggested check and the controller report (including UltiMaker ER codes). OK closes the screen without clearing the fault. Tap the fault on Status to open it again.">
     <div class="deneb-bezel">
       <img src="/images/screens/error.png" width="320" height="240" alt="Error screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -889,7 +889,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Error</h3>
-    <p>Tap a fault on Status for a suggested check and controller report (including ER codes). OK closes the screen without clearing the fault.</p>
+    <p>A new fault opens this screen once, with a suggested check and controller report (including ER codes). OK closes the screen without clearing the fault. Tap the fault on Status to open it again.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -919,7 +919,8 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 - **Save to microSD (or extract UFP):** plain G-code can print directly from USB (leave the stick plugged in). Tap **Save G-code** to copy G-code or extract a `.ufp` archive into **Saved jobs** on the microSD card without overwriting existing files—once the review shows `deneb-uploads/`, you can remove the USB drive.
 - **Delete a saved job:** in **Saved jobs**, select the job and tap **Review print**, then [Delete](/images/screens/saved-job-review.png). [The next page names the job](/images/screens/saved-job-delete.png); tap **Delete** there to remove it from the microSD card for good. Deneb keeps the job and says why if the printer is busy, a file is being uploaded, or the file or card changed after the list was loaded. If the result is [unconfirmed](/images/screens/saved-job-unconfirmed.png), the job may be back after a restart, so check **Saved jobs** again. Files on a USB drive are never deleted.
 - **Pause, Resume, and Stop:** **Status** and **Print from USB** show whether each command was accepted, **Failed**, or **Unconfirmed** (check the printer before retrying; Deneb never retries automatically). Remaining time stays visible even [while paused](/images/screens/print-usb-paused.png). If the nozzle target was off when paused, **Resume** stays disabled—use **Stop**.
-- **File refusals and G-code warnings:** if a job is refused, tap **Error - tap for details** ([File refused](/images/screens/file-refused.png)), note the reason/line, and tap **Acknowledge** ([waiting](/images/screens/file-refused-waiting.png), [failed](/images/screens/file-refused-failed.png), [unconfirmed](/images/screens/file-refused-unconfirmed.png)). During a print, an amber **G-code** button opens [unreviewed-command warnings](/images/screens/job-warning.png) without pausing.
+- **Faults:** a new controller fault opens the [Error](/images/screens/error.png) screen whatever page is open. It waits while setup, factory reset, or a firmware installation is on the screen, or while you type Wi-Fi details. After **OK** it stays closed until the fault clears or a different one is reported. Tap **Error - tap for details** on **Status** to read it again.
+- **File refusals and G-code warnings:** a refused job opens [File refused](/images/screens/file-refused.png) in the same way. Note the reason/line, and tap **Acknowledge** ([waiting](/images/screens/file-refused-waiting.png), [failed](/images/screens/file-refused-failed.png), [unconfirmed](/images/screens/file-refused-unconfirmed.png)). During a print, an amber **G-code** button opens [unreviewed-command warnings](/images/screens/job-warning.png) without pausing.
 - **Cloud transfers:** while idle, the title bar on Home, Status, and Digital Factory can briefly show [Receiving print](/images/screens/cloud-receiving-status.png), [Transfer failed](/images/screens/cloud-transfer-failed.png), or [Unconfirmed. Check Jobs](/images/screens/cloud-transfer-unconfirmed.png) (check the printer and [Web UI Jobs](/docs/web-ui/) before resending).
 
 ### Materials and temperatures

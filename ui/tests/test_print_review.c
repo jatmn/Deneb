@@ -670,6 +670,127 @@ static void open_file(const char *name)
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
 }
 
+static void refresh_page(void)
+{
+    lv_tick_inc(500);
+    lv_timer_handler();
+}
+
+static char starting[64];
+static lv_obj_t *covering_page(void) { return lv_obj_create(lv_screen_active()); }
+
+/* Send the job, then cover the Print page before its next refresh. */
+static void start_covered(void)
+{
+    static const screen_ops_t covering = {.name = "covering", .create = covering_page};
+    open_file("match.gcode");
+    click(locale_get("print.start"));
+    assert(shown(starting));
+    screen_mgr_push(&covering);
+}
+
+static bool names_start(void) { return !strcmp(lv_label_get_text(status_msg), starting); }
+
+static void return_to_print(bool named)
+{
+    screen_mgr_pop();
+    assert(!strcmp(screen_mgr_current_name(), "menu.print") && shown(starting) == named);
+}
+
+/* "Starting" ends with the first report of a job or of a new error, also while
+ * another page covers it. It never describes a running or a later job. */
+static void check_ended_start(void)
+{
+    printer_state_t idle = observed;
+    int sent = sent_jobs;
+    assert(!locale_format_s(starting, sizeof(starting), "print.starting_fmt", "match.gcode"));
+
+    /* Nothing covers it: old state behind a lost link does not count. */
+    refresh_page();
+    assert(shown(starting));
+    observed.has_error = true;
+    observed.connected = false;
+    refresh_page();
+    assert(shown(starting));
+    observed.connected = true;
+    refresh_page();
+    assert(!shown(starting));
+    observed = idle;
+
+    /* A fault that clears before the operator returns. */
+    start_covered();
+    observed.has_error = true;
+    refresh_page();
+    observed.has_error = false;
+    return_to_print(false);
+
+    /* A refusal that the operator acknowledges before returning. */
+    start_covered();
+    observed.has_error = true;
+    observed.file_refusal_id = 7;
+    refresh_page();
+    observed = idle;
+    return_to_print(false);
+
+    /* An older refusal stays on record until the service takes the job. */
+    observed.has_error = true;
+    observed.file_refusal_id = 7;
+    start_covered();
+    refresh_page();
+    assert(names_start());
+    observed.file_refusal_id = 8;
+    refresh_page();
+    observed = idle;
+    return_to_print(false);
+
+    /* The link drops before any report of the job. The first report after
+     * that is of another client's job, which keeps running. */
+    start_covered();
+    observed.connected = false;
+    refresh_page();
+    assert(names_start());
+    observed.connected = observed.is_printing = true;
+    observed.job_run = 5;
+    refresh_page();
+    return_to_print(false);
+    observed = idle;
+
+    /* That job can also be paused. */
+    start_covered();
+    observed.is_paused = true;
+    refresh_page();
+    return_to_print(false);
+    observed = idle;
+
+    /* The job ends before any report of it arrives, or the link stays lost. */
+    for (int lost = 0; lost < 2; ++lost) {
+        start_covered();
+        observed.connected = !lost;
+        for (int ms = 500; ms < DENEB_STATUS_STALE_MS; ms += 500)
+            refresh_page();
+        assert(names_start());
+        refresh_page();
+        return_to_print(false);
+        observed = idle;
+    }
+
+    /* A later message is about something else, so it stays. */
+    start_covered();
+    lv_label_set_text(status_msg, locale_get("print.ready"));
+    observed.has_error = true;
+    refresh_page();
+    observed = idle;
+    return_to_print(false);
+    assert(shown(locale_get("print.ready")));
+
+    /* The page closes before the job ends. */
+    start_covered();
+    return_to_print(true);
+    screen_mgr_replace(&screen_print);
+    assert(!started.timer);
+    sent_jobs = sent;
+}
+
 static void wait_for_estimate(void)
 {
     for (int i = 0; i < 5000 && estimate_timer; ++i) {
@@ -1479,6 +1600,7 @@ static void check_pages(const char *dir)
     click(locale_get("print.start"));
     assert(sent_jobs == 1 && !strcmp(screen_mgr_current_name(), "menu.print"));
     assert(!picture.data && preview_fd < 0);
+    check_ended_start();
 
     /* Leave a pending read, then review a file changed before its read.
      * Neither result may appear on the new page. */
