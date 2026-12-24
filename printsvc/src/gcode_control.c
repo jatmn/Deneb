@@ -238,9 +238,9 @@ int deneb_gcode_control_poll(deneb_print_service_t *svc)
             deneb_flow_inflight(&svc->flow) >= DENEB_PRINTSVC_STREAM_WINDOW)
             return 0;
 
-        /* A full send window can delay either part of the material pair.
+        /* A full send window can delay the move and what goes before it.
          * Keep the final drain barrier even if telemetry later ages out. */
-        if (svc->material_move_target && index < 2 &&
+        if (svc->material_move_target && index + 1 < svc->gcode_queue_count &&
             !material_ready(svc, svc->material_move_target)) {
             clear_queue(svc);
             svc->status.manual_state = DENEB_MANUAL_ERROR;
@@ -420,7 +420,7 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
     const char *const lines[] = {DENEB_GCODE_DEFAULT_EXTRUDER_LIMIT, DENEB_GCODE_DEFAULT_FLOW,
                                  seq.lines[0], seq.lines[1]};
     for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
-        strcpy(svc->gcode_queue[i], lines[i]);
+        snprintf(svc->gcode_queue[i], sizeof(svc->gcode_queue[i]), "%s", lines[i]);
         svc->gcode_queue_wait_bed[i] = svc->gcode_queue_wait_nozzle[i] = 0;
         svc->gcode_queue_count++;
     }

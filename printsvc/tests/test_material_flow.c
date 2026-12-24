@@ -265,6 +265,18 @@ int main(void)
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
     assert(deneb_gcode_control_poll(&svc) < 0 && !deneb_flow_inflight(&svc.flow));
     assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR);
+    /* Also when only the move itself is left to send */
+    assert(!action("set", 0, 210) && !action("set", 210, 0));
+    ack();
+    ack();
+    measured("T0:210/210\n");
+    assert(!action("load", 210, 210));
+    sent_lines();
+    svc.gcode_queue_index = svc.gcode_queue_count - 2;
+    assert(!strcmp(svc.gcode_queue[svc.gcode_queue_index], "G1 E360 F60"));
+    svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
+    assert(deneb_gcode_control_poll(&svc) < 0 && !*sent_lines());
+    assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR);
     assert(action("set", 0, 190) < 0);
     assert(!action("set", 0, 210));
     assert(!svc.status.head_t_set);
