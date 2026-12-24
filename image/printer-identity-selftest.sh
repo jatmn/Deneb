@@ -60,16 +60,27 @@ options() {
     ' "$root/config/$1"
     cat "$root/saved/$1" "$root/delta/$1" 2> /dev/null
 }
+# The last change of an option counts. "-NAME" is a deleted one.
+current() {
+    options "$1" | awk '
+        /^-/ { delete value[substr($0, 2)]; next }
+        { at = index($0, "="); value[substr($0, 1, at - 1)] = substr($0, at + 1) }
+        END { for (name in value) print name "=" value[name] }'
+}
 case "$1" in
 get)
-    options "$package" | awk -v key="${2#*.}=" '
+    current "$package" | awk -v key="${2#*.}=" '
         index($0, key) == 1 { value = substr($0, length(key) + 1); found = 1 }
         END { if (found) print value; exit !found }'
     ;;
-show) options "$2" | sed "s/^/$2./; s/=\(.*\)/='\1'/" ;;
+show) current "$2" | sed "s/^/$2./; s/=\(.*\)/='\1'/" ;;
 set)
     [ ! -e "$root/set-fails" ] || exit 1
     echo "${2#*.}" >> "$root/delta/$package"
+    ;;
+delete)
+    [ ! -e "$root/set-fails" ] || exit 1
+    echo "-${2#*.}" >> "$root/delta/$package"
     ;;
 commit)
     [ ! -e "$root/commit-fails" ] || exit 1
@@ -136,6 +147,11 @@ expect() {
         [[ ! -s $root/log ]] || fail "$label: unexpected output: $(< "$root/log")"
     fi
 }
+expect_wifi_name() {
+    local wifi
+    wifi=$(value network.wwan.hostname)
+    [[ $wifi == "$1" ]] || fail "$label: the Wi-Fi name is $wifi, expected $1"
+}
 set_option() {
     "$root/bin/uci" set "$1" && "$root/bin/uci" commit "${1%%.*}"
 }
@@ -188,12 +204,30 @@ run_cases() {
         set_option "$key=deneb"
         boot
         expect "$id" deneb gone
+        [[ $(value "$key") == deneb ]] || fail "$label: $key changed"
         # Another name there does not make "deneb" a choice.
         make_root 40:a3:6b:c0:ff:ee
         set_option "$key=Ultimaker-2C"
         boot
         expect "$id" "$name" gone
+        expect_wifi_name unset
     done
+
+    # The name wifi.txt used to give every printer goes, also when the ID and
+    # name are set. It stays when it is the hostname too: the owner chose it.
+    make_root
+    set_option "deneb.system.guid=$id"
+    set_option 'system.@system[0].hostname=Workshop'
+    set_option network.wwan.hostname=Ultimaker-2C
+    boot
+    expect "$id" Workshop gone
+    expect_wifi_name unset
+    make_root 40:a3:6b:c0:ff:ee
+    set_option 'system.@system[0].hostname=Ultimaker-2C'
+    set_option network.wwan.hostname=Ultimaker-2C
+    boot
+    expect "$id" Ultimaker-2C gone
+    expect_wifi_name Ultimaker-2C
 
     # Without a usable address nothing is invented. A later boot tries again.
     # Type 1 is an address the kernel made up for this boot.
@@ -231,6 +265,17 @@ run_cases() {
         rm -f "$root/$bad" "$root"/delta/*
         boot
         expect "$id" "$name" gone
+        # The same when the old Wi-Fi name is all that is left to do.
+        new_image
+        set_option network.wwan.hostname=Ultimaker-2C
+        touch "$root/$bad"
+        boot
+        [[ -e $root/uci-defaults/$step ]] || fail "$label: the step was removed with the Wi-Fi name left"
+        grep -Fq 'could not remove network.wwan.hostname' "$root/log" || fail "$label: nothing logged for the Wi-Fi name"
+        rm -f "$root/$bad" "$root"/delta/*
+        boot
+        expect "$id" "$name" gone
+        expect_wifi_name unset
     done
 }
 

@@ -173,6 +173,16 @@ static void expect_uci_call(const char *call)
     assert(fclose(file) == 0 && found);
 }
 
+static void expect_no_uci_call(const char *part)
+{
+    FILE *file = fopen("uci-calls", "r");
+    assert(file);
+    char line[256];
+    while (fgets(line, sizeof(line), file))
+        assert(!strstr(line, part));
+    assert(fclose(file) == 0);
+}
+
 static void start(void (*event)(lv_event_t *))
 {
     pthread_mutex_lock(&worker_lock);
@@ -402,8 +412,8 @@ int main(void)
     expect_uci_call("2|set|wireless.radio0.country=CA\n");
     expect_uci_call("2|set|wireless.sta.ssid=Fixture Network\n");
     expect_uci_call("2|set|wireless.sta.key=Bob's $guest key\n");
-    /* No hostname in wifi.txt: DHCP sends the printer's own name. */
-    expect_uci_call("uci delete network.wwan.hostname 2>/dev/null\n");
+    /* wifi.txt has no hostname, so a name the owner chose stays. */
+    expect_no_uci_call("network.wwan.hostname");
     expect_uci_call("2|set|" EXPECTED_ETH ".ipaddr=192.0.2.80\n");
     expect_uci_call("2|set|" EXPECTED_ETH ".netmask=255.255.255.0\n");
     expect_uci_call("2|set|" EXPECTED_ETH ".gateway=192.0.2.1\n");

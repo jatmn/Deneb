@@ -51,4 +51,14 @@ if [ "$(uci -q get "system.@system[0].hostname")" = deneb ] &&
 	save system "@system[0].hostname" \
 		"Deneb-2C-$(echo "${digits#????????}" | tr a-f A-F)" || status=1
 fi
+
+# Importing wifi.txt without a hostname used to set this name for DHCP on
+# every printer. Without it, DHCP sends the hostname. An owner who chose the
+# name has it as the hostname too and keeps it.
+if [ "$(uci -q get network.wwan.hostname)" = Ultimaker-2C ] &&
+	[ "$(uci -q get "system.@system[0].hostname")" != Ultimaker-2C ] &&
+	! { uci -q delete network.wwan.hostname && uci -q commit network; }; then
+	echo "deneb-identity: could not remove network.wwan.hostname"
+	status=1
+fi
 exit "$status"

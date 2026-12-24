@@ -371,6 +371,10 @@ logs `deneb-identity: no usable Ethernet address` and tries again on the
 next boot. A valid address with the locally administered bit is used, as
 UltiMaker's firmware does.
 
+Importing `wifi.txt` without a hostname used to set `Ultimaker-2C` as the
+Wi-Fi DHCP name on every printer. The step removes that name unless it is
+the printer's hostname too, which means the owner chose it.
+
 The [Ethernet RAM preview](#ethernet-ram-preview) runs the step in RAM on
 every boot and stores nothing. The other RAM images have no Ethernet port,
 so they keep the zero ID and the name `deneb`.
