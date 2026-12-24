@@ -977,9 +977,9 @@ Deneb.toggleAuth = function() {
 Deneb.changePassword = function() {
     var pw = document.getElementById('new-password').value;
     if (!pw) return;
+    // A Settings page opened before the reply arrives has its own, empty line.
+    var result = document.getElementById('auth-result');
     return Deneb.saveAccess({password: pw, auth_required: true}, function() {
-        var result = document.getElementById('auth-result');
-        if (!result) return; // Settings may be closed before the reply arrives.
         result.setAttribute('data-i18n', 'web.settings.password_changed');
         result.textContent = Deneb.i18n.t('web.settings.password_changed', 'Password changed');
     });

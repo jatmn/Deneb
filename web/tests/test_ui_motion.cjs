@@ -2240,11 +2240,39 @@ async function passwordMessages() {
         assert.deepEqual(toasts.map(toast => toast.textContent), ['Access unchanged']);
         timers.splice(0).forEach(expire => expire());
     }
-    // Settings can close before the reply arrives. A saved change is no error.
-    open('settings');
-    elements['new-password'].value = 'example';
-    reply = () => { open('about'); return accepted(); };
-    await app.changePassword();
-    assert.equal(toasts.length, 0);
+    // Settings can close, and open again, before the reply arrives. The new
+    // page shows no result of the earlier change, also after a switch. A
+    // saved change is no error, and a failed one is reported on any page.
+    const refused = () => answer(503, {outcome: 'rejected', message: 'Access unchanged'});
+    for (const [from, pages, outcome, alerts] of [
+        ['settings', ['about'], accepted, []],
+        ['settings', ['about', 'settings'], accepted, []],
+        ['settings', ['about', 'settings'], refused, ['Access unchanged']],
+        ['setup', ['about', 'settings'], accepted, []],
+        ['setup', ['about', 'settings'], refused, ['Access unchanged']]
+    ]) {
+        await app.i18n.load('de');
+        open(from);
+        reply = () => { pages.forEach(open); return outcome(); };
+        if (from === 'setup') {
+            elements['setup-password'].value = elements['setup-confirm'].value = 'example';
+            await app.setup(true);
+        } else {
+            elements['new-password'].value = 'example';
+            await app.changePassword();
+        }
+        await app.i18n.load('fr');
+        assert.deepEqual(toasts.map(toast => toast.textContent), alerts);
+        timers.splice(0).forEach(expire => expire());
+        if (pages.at(-1) !== 'settings') continue;
+        const line = elements['auth-result'];
+        assert.equal(line.textContent, '', from + ' confirms on a new Settings page');
+
+        // A change made on the new page still gets its own confirmation.
+        elements['new-password'].value = 'example';
+        reply = accepted;
+        await app.changePassword();
+        assert.equal(line.textContent, text('fr', 'web.settings.password_changed'));
+    }
 }
 passwordMessages().catch(error => { console.error(error); process.exitCode = 1; });
