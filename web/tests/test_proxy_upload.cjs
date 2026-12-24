@@ -61,6 +61,11 @@ function startService(binary, args, cwd, env) {
     return service;
 }
 
+// The socket file exists before the service just started listens on it.
+function apiListening() {
+    return children.at(-1).log.includes('deneb-api: listening on ');
+}
+
 async function stopService(service) {
     if (service.stopped) return;
     const timer = setTimeout(() => service.process.kill('SIGKILL'), DEADLINE_MS);
@@ -295,7 +300,8 @@ function startSocketPost(apiSocket, pathname, contentType, firstBody, restBody, 
     return {
         finish: () => {
             socket.setTimeout(DEADLINE_MS, () => socket.destroy(new Error('Half-closed upload reply timed out')));
-            socket.end(restBody);
+            // The service may have answered and closed once the body was complete.
+            if (restBody.length) socket.end(restBody); else socket.end();
             return result;
         },
         cancel: () => socket.destroy()
@@ -474,7 +480,7 @@ async function main() {
             DENEB_EXTRACTION_STARTED: extractionStarted,
             DENEB_RELEASE_EXTRACTION: releaseExtraction
         }).process;
-        await withinDeadline('deneb-api socket did not start', () => fs.existsSync(apiSocket));
+        await withinDeadline('deneb-api socket did not start', apiListening);
         const proxy = startService(lighttpd, ['-D', '-f', config], root).process;
         await withinDeadline('lighttpd did not start listening', () => children[1].log.includes('server started'));
         assert.equal((await get(port, STATUS_PATH)).code, 200);
@@ -793,7 +799,7 @@ async function main() {
         assert.deepEqual(fs.readdirSync(spool), ['completed.gcode']);
 
         const restarted = startService(apiBinary, [], root).process;
-        await withinDeadline('Authenticated deneb-api socket did not start', () => fs.existsSync(apiSocket));
+        await withinDeadline('Authenticated deneb-api socket did not start', apiListening);
         const unauthorized = await get(port, '/api/v1/auth/verify');
         assert.equal(unauthorized.code, 401);
         assert.match(unauthorized.headers['www-authenticate'], /^Digest realm="[^"]+", nonce="[a-f0-9]+", qop="auth"$/);
@@ -884,7 +890,7 @@ async function testThumbnailUploads() {
         api = startService(apiBinary, [], root, {
             ...process.env, PATH: path.dirname(unzip) + path.delimiter + process.env.PATH
         });
-        await withinDeadline('deneb-api preview socket did not start', () => fs.existsSync(apiSocket));
+        await withinDeadline('deneb-api preview socket did not start', apiListening);
 
         const overBudget = upFilteredRgbaPng(1024, 1025, [0xff000080]);
         const archive = makeArchive([overBudget]);
@@ -971,7 +977,7 @@ async function testThumbnailUploads() {
         fs.writeFileSync(pendingJob, JSON.stringify([queued]));
         await stopService(api);
         api = startService(apiBinary, [], root, process.env);
-        await withinDeadline('restarted preview socket', () => fs.existsSync(apiSocket));
+        await withinDeadline('restarted preview socket', apiListening);
         await preview(id);
         fs.rmSync(pendingJob);
         fs.rmSync(thumbnailPath);
@@ -1019,7 +1025,7 @@ async function testMultipartFileRange() {
         fs.mkdirSync(temp);
         fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
         api = startService(apiBinary, [], root, process.env);
-        await withinDeadline('deneb-api multipart socket did not start', () => fs.existsSync(apiSocket));
+        await withinDeadline('deneb-api multipart socket did not start', apiListening);
 
         const field = (name, value, padding = '') => '--' + boundary + padding +
             '\r\nContent-Disposition: form-data; name="' + name + '"\r\n\r\n' + value + '\r\n';

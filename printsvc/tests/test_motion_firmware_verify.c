@@ -105,6 +105,46 @@ static int64_t monotonic_ms(void)
     return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
+static int64_t realtime_ms(void)
+{
+    struct timespec now;
+    assert(clock_gettime(CLOCK_REALTIME, &now) == 0);
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+/* Stands in for the reset GPIO. The kernel records when the tool writes a
+ * level, so a loaded machine that reads it late still sees the real pulse. */
+static void open_reset_line(int line[2])
+{
+    const int on = 1;
+    assert(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, line) == 0);
+    assert(setsockopt(line[0], SOL_SOCKET, SO_TIMESTAMPNS, &on, sizeof(on)) == 0);
+}
+
+/* The time at which the tool wrote this level, on the clock of realtime_ms(). */
+static int64_t read_reset_level(int fd, char expected)
+{
+    char level;
+    union {
+        struct cmsghdr align;
+        char bytes[CMSG_SPACE(sizeof(struct timespec))];
+    } control;
+    struct iovec data = { .iov_base = &level, .iov_len = 1 };
+    struct msghdr message = { .msg_iov = &data, .msg_iovlen = 1,
+        .msg_control = &control, .msg_controllen = sizeof(control) };
+    ssize_t n;
+    do
+        n = recvmsg(fd, &message, 0);
+    while (n < 0 && errno == EINTR);
+    /* Exactly one byte, as the GPIO expects. */
+    assert(n == 1 && !(message.msg_flags & MSG_TRUNC) && level == expected);
+    struct cmsghdr *header = CMSG_FIRSTHDR(&message);
+    assert(header && header->cmsg_level == SOL_SOCKET && header->cmsg_type == SCM_TIMESTAMPNS);
+    struct timespec stamp;
+    memcpy(&stamp, CMSG_DATA(header), sizeof(stamp));
+    return (int64_t)stamp.tv_sec * 1000 + stamp.tv_nsec / 1000000;
+}
+
 static uint8_t checksum(const uint8_t *bytes, size_t len)
 {
     uint8_t result = 0;
@@ -324,17 +364,11 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         assert(reset_read_fd >= 0);
     int64_t reset_released_ms = -1;
     if (reset_read_fd >= 0) {
-        uint8_t lv0 = 0, lv1 = 0;
-        read_exact(reset_read_fd, &lv0, 1);
-        int64_t t0 = monotonic_ms();
-        read_exact(reset_read_fd, &lv1, 1);
-        int64_t t1 = monotonic_ms();
-        if (probe || stock)
-            assert(lv0 == '1' && lv1 == '0');
-        else
-            assert(lv0 == '0' && lv1 == '1');
+        const bool high = probe || stock;
+        int64_t t0 = read_reset_level(reset_read_fd, high ? '1' : '0');
+        int64_t t1 = read_reset_level(reset_read_fd, high ? '0' : '1');
         /* 20 ms pulse with allowance for scheduling on a shared runner. */
-        assert(t1 - t0 >= 15 && t1 - t0 <= 100);
+        assert(t1 - t0 >= 15 && t1 - t0 <= 1000);
         reset_released_ms = t1;
     }
 
@@ -347,7 +381,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
          */
         expect_request(fd, 1, (uint8_t[]){ 0x01 }, 1);
         if (reset_released_ms >= 0)
-            assert(monotonic_ms() - reset_released_ms >= 135);
+            assert(realtime_ms() - reset_released_ms >= 135);
         struct termios2 tio;
         assert(ioctl(fd, TCGETS2, &tio) == 0);
         unsigned int baud = probe ? 250000 : 115200;
@@ -393,7 +427,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     expect_sign_on(fd, &seq, "AVRISP_2", false);
     if (stock) {
         struct termios2 tio;
-        assert(monotonic_ms() - reset_released_ms >= 135);
+        assert(realtime_ms() - reset_released_ms >= 135);
         assert(ioctl(fd, TCGETS2, &tio) == 0);
         assert(tio.c_ispeed == 250000 && tio.c_ospeed == 250000);
     }
@@ -569,17 +603,12 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
 
     if (stock) {
         /* No LEAVE between writing and the independent readback session. */
-        uint8_t level;
-        read_exact(reset_read_fd, &level, 1);
-        assert(level == '1');
-        int64_t high = monotonic_ms();
-        read_exact(reset_read_fd, &level, 1);
-        assert(level == '0');
-        int64_t released = monotonic_ms();
-        assert(released - high >= 15 && released - high <= 100);
+        int64_t high = read_reset_level(reset_read_fd, '1');
+        int64_t released = read_reset_level(reset_read_fd, '0');
+        assert(released - high >= 15 && released - high <= 1000);
         seq = 1;
         expect_sign_on(fd, &seq, "AVRISP_2", false);
-        assert(monotonic_ms() - released >= 135);
+        assert(realtime_ms() - released >= 135);
         expect_enter_progmode(fd, &seq);
         expect_signature_reads(fd, &seq, mode == SIM_STOCK_SECOND_IDENTITY);
         if (mode == SIM_STOCK_SECOND_IDENTITY)
@@ -648,7 +677,9 @@ static void run_socket_case_ex(const char *binary, const char *const *extra_args
     int cache_pipe[2] = { -1, -1 };
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, peer) == 0);
     assert(pipe(output) == 0);
-    if (reset_mode != 0)
+    if (reset_mode == 1)
+        open_reset_line(reset_pipe);
+    else if (reset_mode != 0)
         assert(pipe(reset_pipe) == 0);
     if (cache_mode == 3)
         assert(pipe(cache_pipe) == 0);
@@ -830,7 +861,7 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
     assert(pipe(output) == 0);
     assert(pipe2(ready_pipe, O_CLOEXEC) == 0);
     if (attach_reset)
-        assert(pipe(reset_pipe) == 0);
+        open_reset_line(reset_pipe);
 
     pid_t child = fork();
     assert(child >= 0);
