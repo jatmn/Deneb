@@ -78,6 +78,9 @@ static void start(enum action action)
     bool had_web = !lv_obj_has_state(web, LV_STATE_DISABLED);
     lv_obj_add_state(ssh, LV_STATE_DISABLED);
     lv_obj_add_state(web, LV_STATE_DISABLED);
+#ifndef DENEB_RAM_PREVIEW
+    lv_obj_add_state(pair, LV_STATE_DISABLED);
+#endif
     pthread_mutex_lock(&mutex);
     if (!running) {
         ready = false;
@@ -89,6 +92,9 @@ static void start(enum action action)
         } else {
             if (had_ssh && ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
             if (had_web && pages_active >= 0) lv_obj_remove_state(web, LV_STATE_DISABLED);
+#ifndef DENEB_RAM_PREVIEW
+            lv_obj_set_state(pair, LV_STATE_DISABLED, pages_active <= 0);
+#endif
             lv_label_set_text(warning, locale_get("settings.save_failed"));
         }
     }

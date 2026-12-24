@@ -27,7 +27,14 @@ static atomic_int pages;
 int deneb_ssh_running(void) { return 0; }
 bool deneb_ssh_set(bool enabled) { (void)enabled; return true; }
 int deneb_web_pages_enabled(void) { return pages; }
-bool deneb_web_pages_set(bool enabled) { pages = enabled; return true; }
+static atomic_bool switch_fails;
+bool deneb_web_pages_set(bool enabled)
+{
+    if (switch_fails)
+        return false;
+    pages = enabled;
+    return true;
+}
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool enroll)
 {
     (void)info;
@@ -157,6 +164,21 @@ static void answer(char code[17])
     check_layout();
 }
 
+/* The button waits for the switch and then follows its result. */
+static void switch_pages(const char *shown, bool works)
+{
+    char text[64];
+    snprintf(text, sizeof(text), "%s    %s", locale_get("admin.web_ui"), locale_get(shown));
+    lv_obj_t *web = lv_obj_get_parent(find(lv_screen_active(), text));
+    switch_fails = !works;
+    lv_obj_send_event(web, LV_EVENT_CLICKED, NULL);
+    assert(lv_obj_is_disabled(button("admin.pair")));
+    for (int i = 0; i < 2000 && lv_obj_is_disabled(web); i++)
+        tick();
+    assert(!lv_obj_is_disabled(web));
+    assert(lv_obj_is_disabled(button("admin.pair")) == !pages);
+}
+
 static void open_code(char code[17])
 {
     tap("admin.pair");
@@ -207,7 +229,10 @@ int main(int argc, char **argv)
     tap("admin.refresh");
     for (int i = 0; i < 2000 && lv_obj_is_disabled(button("admin.pair")); i++)
         tick();
-    assert(access(DENEB_WEB_PAIR_PATH, F_OK));
+    switch_pages("admin.on", false);
+    switch_pages("admin.on", true);
+    switch_pages("admin.off", true);
+    assert(pages && access(DENEB_WEB_PAIR_PATH, F_OK));
 
     /* The Web API accepts the code on the screen once. */
     char code[17], other[17];
