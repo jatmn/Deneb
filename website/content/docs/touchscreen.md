@@ -42,13 +42,13 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (61)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (62)</button>
     <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (15)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (15)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (16)</button>
     <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (31)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 61 of 61</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 62 of 62</span>
 </div>
 
 <div class="deneb-catalog">
@@ -417,7 +417,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/level-build-plate.png" data-title="Level Build Plate" data-caption="Guided build-plate leveling. Cancel or Back resets progress (physical stop remains unproven); idle steps time out after 10 minutes.">
+  <a class="deneb-zoom" href="/images/screens/level-build-plate.png" data-title="Level Build Plate" data-caption="Guided leveling with the calibration card. Step 1 homes the printer and moves the nozzle to the back wheel. Cancel or Back ends the wizard; an idle step times out after 10 minutes.">
     <div class="deneb-bezel">
       <img src="/images/screens/level-build-plate.png" width="320" height="240" alt="Level Build Plate screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -427,7 +427,21 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Level Build Plate</h3>
-    <p>Guided build-plate leveling. Cancel or Back resets progress (physical stop remains unproven); idle steps time out after 10 minutes.</p>
+    <p>Guided leveling with the calibration card. Step 1 homes the printer and moves the nozzle to the back wheel. Cancel or Back ends the wizard; an idle step times out after 10 minutes.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/level-wheel.png" data-title="Leveling at a wheel" data-caption="At each stop the page names the wheel to turn. Turn it until the card drags slightly, take out the card, then tap the next step.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/level-wheel.png" width="320" height="240" alt="Level Build Plate asking for the front right wheel" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>Leveling at a wheel</h3>
+    <p>At each stop the page names the wheel to turn. Turn it until the card drags slightly, take out the card, then tap the next step.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -930,6 +944,18 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 - **Load, Change, or Move Material:** built-in profiles suggest their nozzle temperature (imported/unknown profiles start at 210 °C). Adjust the slider if needed, tap **Set** to heat, wait for confirmed status, then tap **Unload** / **Load** or **Feed 1 mm** / **Retract 1 mm**. They need a target and a nozzle temperature of at least 170 °C, and work from 2 °C below to 25 °C above the target; while the nozzle is hotter than that, the page says **Cooling**. **Load** pushes filament slowly for up to three minutes, at a speed that fits the set **Nozzle Size**: tap **Stop** when the new material comes out of the nozzle. Stop ends the move at once and cools the nozzle down.
 - **Temperature:** the page opens with the targets that are set now. **Set** and **Cooldown** also work while a heater is on. They are grey during a print or pause, during an **Error**, and while the printer moves an axis or material.
 - **Temperature readings:** `--` means a sensor has not reported; **Offline** hides readings if updates stop for 5 seconds. During an **Error** the readings stay live, so you can watch the nozzle and bed cool down. They change to `--` if the controller does not answer for 5 seconds. The default RAM test stops reading instead and shows **Last reported temperatures**.
+
+### Leveling the build plate
+
+Level the plate when the first layer does not stick evenly or the nozzle scrapes. You need the calibration card that came with the printer. Let the nozzle cool down, clean it, and take everything off the plate.
+
+1. Open **Maintenance → Level Build Plate** and tap **Level Step 1**. The printer homes, then stops the nozzle 0.1 mm above the plate at the back wheel.
+2. Slide the card between nozzle and plate and [turn the wheel named on the screen](/images/screens/level-wheel.png) until you feel a slight drag. Then take out the card and keep your hands clear: the next tap moves the plate and the head.
+3. Tap **Level Step 2** for the front right wheel and **Level Step 3** for the front left wheel, and do the same there.
+4. Tap **Level Step 4** to check the back wheel once more, because turning the front wheels moves the back too.
+5. Tap **Finish Leveling**. The plate and head go home and the motors switch off.
+
+**Cancel** ends the wizard. A move that has started still runs to its end, and the nozzle can then stand 0.1 mm above the plate. Do not push the head by hand there: start again with **Level Step 1**, or tap **Z Home** in **Manual Control** to lower the plate. A step left alone for 10 minutes ends the wizard as well. Starting again always homes first.
 
 ### Settings, sound, and network
 

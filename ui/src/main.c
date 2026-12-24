@@ -88,6 +88,7 @@ extern const screen_ops_t screen_saved_delete_unknown_example;
 extern const screen_ops_t screen_print_folder_example;
 extern const screen_ops_t screen_print_import_example;
 extern const screen_ops_t screen_jog_blocked_example;
+extern const screen_ops_t screen_level_wheel_example;
 extern const screen_ops_t screen_plate_example;
 extern const screen_ops_t screen_plate_cooling_example;
 extern const screen_ops_t screen_setup_welcome_example, screen_setup_ready_example;
@@ -527,6 +528,7 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"print-import", &screen_print_import_example, NULL, NULL, NULL},
         {"jog-plate", &screen_jog_blocked_example, NULL, NULL, NULL},
         {"level-plate", &screen_level, NULL, NULL, NULL},
+        {"level-wheel", &screen_level_wheel_example, NULL, NULL, NULL},
         {"plate-removal", &screen_plate_example, NULL, NULL, NULL},
         {"plate-cooling", &screen_plate_cooling_example, NULL, NULL, NULL},
         {"setup-welcome", &screen_setup_welcome_example, NULL, NULL, NULL},
