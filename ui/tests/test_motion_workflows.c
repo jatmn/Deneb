@@ -307,6 +307,12 @@ static void test_material_heat(void)
     observed.nozzle_temp_cur = 216; /* from the last material: cools to the target */
     workflow_load_cb(NULL);
     assert(!strcmp(shown_status, "status.cooling"));
+    observed.nozzle_temp_set = 160; /* waiting cannot make this target usable */
+    deneb_material_workflow_set_target(&workflow_state, 160, 1);
+    workflow_load_cb(NULL);
+    assert(!strcmp(shown_status, "material.target_too_low"));
+    observed.nozzle_temp_set = 190;
+    deneb_material_workflow_set_target(&workflow_state, 190, 1);
     observed.nozzle_temp_cur = 190;
     workflow_load_cb(NULL); /* queued sample from before Set */
     tick += DENEB_STATUS_STALE_MS + 1;
