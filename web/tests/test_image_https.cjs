@@ -1598,10 +1598,29 @@ touch changed
 
     // Restoring password protection must not restore tokens issued before
     // or during Open Access, even when the stored password is reused.
-    const unlocked = await request(true, setup, 'POST', JSON.stringify(open), { ...web, ...replacement });
+    const digestAs = async (secret, user = 'operator') =>
+        (await digest(verify, await answer(await challenge(), secret, { user }))).status;
+    const unlock = headers => request(true, setup, 'POST', JSON.stringify(open), { ...web, ...headers });
+    let unlocked = await unlock(replacement);
     assert.equal(unlocked.status, 200);
-    assert.equal((await request(true, jobs)).status, 200);
     assert.equal(await pair({ auth_required: true }, issue()), 200);
+    assert.equal(await digestAs(issued.key, issued.id), 200, 'a client paired by the owner stays paired');
+    // In Open Access anyone may ask for Digest credentials. They end with it,
+    // also when a build that did not note their origin saved them.
+    let guest;
+    for (const earlier of [true, false]) {
+        unlocked = await unlock(await accessSession(next));
+        assert.equal(unlocked.status, 200);
+        assert.equal((await request(true, jobs)).status, 200);
+        guest = JSON.parse((await pairCura(web)).data);
+        if (earlier) {
+            fs.writeFileSync(path.join(root, 'web-auth.conf'),
+                             readAccessFile().toString().replace(/^digest_guest=.*\n/m, ''));
+            await restartApi();
+        }
+        assert.equal(await pair({ auth_required: true }, issue()), 200);
+        assert.equal(await digestAs(guest.key, guest.id), 401);
+    }
     assert.equal((await request(true, jobs, 'GET', '', replacement)).status, 401);
     assert.equal((await request(true, events + JSON.parse(unlocked.data).token)).status, 401);
     assert.equal((await request(true, cluster)).data, '[]');
@@ -1617,7 +1636,15 @@ touch changed
         assert.equal(reply.status, 200);
         return { ...web, Authorization: 'Bearer ' + JSON.parse(reply.data).token };
     }
-    const access = await accessSession(next);
+    await restartApi();
+    assert.equal(await digestAs(guest.key, guest.id), 401);
+    let access = await accessSession(next);
+    assert.equal(await digestAs(right), 200);
+    // Open Access did not give the owner's own Digest sign-in to anyone.
+    assert.equal((await unlock(access)).status, 200);
+    assert.equal(await pair({ auth_required: true }, issue()), 200);
+    assert.equal(await digestAs(right), 200);
+    access = await accessSession(next);
     const pairing = await pairCura(access);
     assert.equal(pairing.status, 200);
     const { id, key: pairingKey } = JSON.parse(pairing.data);
