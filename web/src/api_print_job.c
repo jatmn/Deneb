@@ -596,8 +596,9 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
         goto done;
     }
     if (!deneb_print_job_file_listed(upload->storage.filename)) {
-        set_message_response(resp, 400, "Rename the file. Its name must end in .gcode or .ufp "
-                                        "and must not start with a dot");
+        set_message_response(resp, 400, "Rename the file. Its name must end in .gcode or .ufp, "
+                                        "must not start with a dot, and can have at most 125 bytes "
+                                        "of visible UTF-8 text");
         goto done;
     }
 

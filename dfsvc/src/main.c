@@ -2384,12 +2384,13 @@ static DF_NOINLINE void handle_print_request(ws_client_t *ws, const char *msg)
     int extract_rc = 0;
     int archive_fd = -1;
     int model_fd = -1;
+    bool has_job_name = false;
     bool has_download_url = false;
 
     json_str_value(msg, "job_id", job_id, sizeof(job_id));
     json_str_value(msg, "job_instance_uuid", job_instance_uuid,
                    sizeof(job_instance_uuid));
-    json_str_value(msg, "job_name", job_name, sizeof(job_name));
+    has_job_name = json_str_value(msg, "job_name", job_name, sizeof(job_name)) != NULL;
     has_download_url = json_str_value(msg, "download_url", download_url,
                                       sizeof(download_url)) != NULL;
     json_str_value(msg, "guid", material_guid, sizeof(material_guid));
@@ -2404,8 +2405,8 @@ static DF_NOINLINE void handle_print_request(ws_client_t *ws, const char *msg)
         reason = "printer_not_idle";
     } else if (!job_id[0]) {
         reason = "missing_job_id";
-    } else if (!job_name[0]) {
-        reason = "missing_job_name";
+    } else if (!has_job_name || !job_name[0]) {
+        reason = job_name[0] ? "job_name_too_long" : "missing_job_name";
     } else if (!job_instance_uuid[0]) {
         reason = "missing_job_instance_uuid";
     } else if (!df_is_guid(job_instance_uuid)) {

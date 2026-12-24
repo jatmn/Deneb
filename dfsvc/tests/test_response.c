@@ -369,7 +369,8 @@ static void test_transfer(void)
         {"GET", STATUS, 200, "idle", 0, false},
         {"POST", JOBS, 503, "{\"outcome\":\"unknown\"}", 0, false},
         {"GET", STATUS, 200, "idle", 0, false},
-        {"POST", JOBS, 201, "{}", 0, false}
+        {"POST", JOBS, 201, "{}", 0, false},
+        {"GET", STATUS, 200, "idle", 0, false}
     };
     const deneb_df_transfer_t expected[] = {
         DENEB_DF_TRANSFER_NONE, DENEB_DF_TRANSFER_FAILED,
@@ -379,7 +380,7 @@ static void test_transfer(void)
     pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(*replies));
     FILE *wget = fopen("wget", "w");
     assert(wget);
-    fputs("#!/bin/sh\ntest -z \"$FAIL_DOWNLOAD\" || exit 1\necho ';TIME:1'\n", wget);
+    fputs("#!/bin/sh\n>downloaded\ntest -z \"$FAIL_DOWNLOAD\" || exit 1\necho ';TIME:1'\n", wget);
     assert(!fclose(wget) && !chmod("wget", 0700) && !setenv("PATH", ".", 1));
     fail_after = sizeof(captured);
     for (size_t i = 0; i < sizeof(expected) / sizeof(*expected); ++i) {
@@ -399,6 +400,14 @@ static void test_transfer(void)
         assert(access(DENEB_DF_TRANSFER_FILE, F_OK) < 0 && errno == ENOENT);
 #endif
     }
+    /* A name that does not fit could have lost its .ufp, so nothing is downloaded. */
+    char message[JOB_NAME_SIZE + 512];
+    assert(!unlink("downloaded"));
+    snprintf(message, sizeof(message), "{\"job_id\":\"fixture\",\"job_name\":\"%0*d.ufp\","
+             "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}",
+             JOB_NAME_SIZE - 4, 0);
+    handle_print_request(&ws, message);
+    assert(access("downloaded", F_OK) < 0 && errno == ENOENT);
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("wget"));
     finish_replies(pid);
 }

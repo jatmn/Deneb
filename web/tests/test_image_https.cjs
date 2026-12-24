@@ -745,7 +745,8 @@ touch changed
     await until(() => !fs.readdirSync(path.join(root, 'spool')).length,
         'disconnected upload did not release its staging files');
     // The saved file list would never show these jobs, so none of them is kept.
-    for (const name of ['none.txt', 'part', '.hidden.gcode', '.hidden.ufp', 'a\x7fb.gcode']) {
+    for (const name of ['none.txt', 'part', '.hidden.gcode', '.hidden.ufp', 'a\x7fb.gcode',
+        'x'.repeat(122) + '.gcode']) {
         const refused = await submit(key, model, name);
         assert.equal(refused.status, 400, name);
         assert.match(JSON.parse(refused.data).message, /^Rename the file/);
