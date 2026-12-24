@@ -1309,6 +1309,26 @@ int __wrap_fsync(int fd)
     return __real_fsync(fd);
 }
 
+/* Another service's card lease that ends once it has refused an exclusive
+ * lock on the card. */
+static atomic_int short_lease = -1;
+int __real_flock(int fd, int operation);
+int __wrap_flock(int fd, int operation)
+{
+    int result = __real_flock(fd, operation), error = errno;
+    int lease = atomic_load(&short_lease);
+    struct stat wanted, held;
+    if (result && error == EWOULDBLOCK && (operation & LOCK_EX) && lease >= 0) {
+        assert(!fstat(fd, &wanted) && !fstat(lease, &held));
+        if (wanted.st_ino == held.st_ino) {
+            atomic_store(&short_lease, -1);
+            assert(!close(lease));
+        }
+    }
+    errno = error;
+    return result;
+}
+
 #define KEEP DENEB_PRINT_JOB_SPOOL_DIR "/Keep.gcode"
 #define BRACKET DENEB_PRINT_JOB_SPOOL_DIR "/Bracket.gcode"
 #define BROKEN DENEB_PRINT_JOB_SPOOL_DIR "/Broken.gcode"
@@ -1466,9 +1486,13 @@ static void check_delete(void)
     write_text(BROKEN, "PK archive");
     expect_refusal("print.changed");
     assert(!access(BROKEN, F_OK));
+    /* The print service still writes its log line about the idle check. */
     ask_to_delete("Broken.gcode");
+    atomic_store(&short_lease, card_lock(LOCK_SH));
+    assert(atomic_load(&short_lease) >= 0);
     press("print.delete");
     expect_deleted("Broken.gcode");
+    assert(atomic_load(&short_lease) < 0);
     assert(access(BROKEN, F_OK) && !access(BRACKET, F_OK));
 
     /* The card did not confirm the deletion, so never claim success. */
