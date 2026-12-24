@@ -371,6 +371,8 @@ static void assert_standalone_heat(const deneb_status_t *status)
     assert(state.has_native_active && !state.native_active);
     assert(state.has_native_stop_allowed && state.native_stop_allowed);
     assert(deneb_status_state_manual_busy(&state));
+    /* A new target may follow, but not while a queue of commands runs. */
+    assert(deneb_status_state_heater_allowed(&state) == (state.manual_state != DENEB_MANUAL_RUNNING));
     assert(!deneb_status_state_has_print_context(&state));
     assert(!strcmp(deneb_print_status_label_with_req(
         state.connected, state.has_error, state.is_paused, state.is_printing,
@@ -6756,7 +6758,7 @@ static void test_standalone_heat_stop_and_fault(void)
             assert(deneb_status_state_apply_json(&state, NULL, payload, retained,
                                                   sizeof(retained), NULL, 42) == 0);
             assert(!state.is_printing && !state.native_active && !state.native_stop_allowed);
-            assert(deneb_status_state_manual_busy(&state));
+            assert(deneb_status_state_manual_busy(&state) && !deneb_status_state_heater_allowed(&state));
             assert(!strcmp(deneb_print_status_label_with_req(1, 0, 0, 0, state.current_req, 0),
                            "aborting"));
             static const char *const stop[] = {

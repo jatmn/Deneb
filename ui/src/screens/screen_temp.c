@@ -25,13 +25,18 @@ static lv_obj_t *bed_cur_label = NULL;
 static lv_obj_t *bed_target_label = NULL;
 static lv_obj_t *nozzle_slider = NULL;
 static lv_obj_t *bed_slider = NULL;
+static lv_obj_t *action_btns[3];
+static size_t action_btn_count;
 
 #ifdef DENEB_RAM_PREVIEW
 static lv_obj_t *preview_status;
 #else
+static bool nozzle_chosen;
+static bool bed_chosen;
+
 static int temp_actions_allowed(void)
 {
-    return backend_manual_action_allowed();
+    return deneb_status_state_heater_allowed(backend_get_state());
 }
 #endif
 
@@ -82,8 +87,18 @@ static void update_temperatures(void)
                  available ? s->bed_temp_set : 0);
 }
 #else
-/* Only the current readings come from the service. The slider targets
- * are local selections and must survive a missed reading. */
+/* Start from what is set, or Set could turn off a heated nozzle. */
+static void show_set_target(lv_obj_t *slider, lv_obj_t *label, float target, bool *chosen)
+{
+    if (*chosen)
+        return;
+    lv_slider_set_value(slider, (int)lroundf(target), LV_ANIM_OFF);
+    lv_label_set_text_fmt(label, "%d\u00b0C", (int)lv_slider_get_value(slider));
+    *chosen = true;
+}
+
+/* The slider targets come from the service once. After that they are local
+ * selections and must survive a missed reading. */
 static void update_temperatures(void)
 {
     const printer_state_t *s = backend_get_state();
@@ -93,16 +108,25 @@ static void update_temperatures(void)
     if (bed_cur_label)
         set_celsius_label(bed_cur_label, s->bed_temp_cur,
                           s->connected && !s->bed_temp_missing);
+    if (s->connected) {
+        show_set_target(nozzle_slider, nozzle_target_label, s->nozzle_temp_set, &nozzle_chosen);
+        show_set_target(bed_slider, bed_target_label, s->bed_temp_set, &bed_chosen);
+    }
+    bool allowed = temp_actions_allowed();
+    for (size_t i = 0; i < action_btn_count; i++)
+        lv_obj_set_disabled(action_btns[i], !allowed);
 }
 
 static void nozzle_slider_cb(lv_event_t *e)
 {
+    nozzle_chosen = true;
     int temp = lv_slider_get_value(lv_event_get_target(e));
     lv_label_set_text_fmt(nozzle_target_label, "%d\u00b0C", temp);
 }
 
 static void bed_slider_cb(lv_event_t *e)
 {
+    bed_chosen = true;
     int temp = lv_slider_get_value(lv_event_get_target(e));
     lv_label_set_text_fmt(bed_target_label, "%d\u00b0C", temp);
 }
@@ -141,11 +165,10 @@ static void cooldown_btn_cb(lv_event_t *e)
     if (!temp_actions_allowed())
         return;
 
-    {
-        deneb_gcode_cooldown_sequence_t seq;
-        if (deneb_gcode_build_cooldown_sequence(&seq) == 0)
-            backend_send_gcodes(seq.lines, 3);
-    }
+    deneb_gcode_cooldown_sequence_t seq;
+    if (deneb_gcode_build_cooldown_sequence(&seq) != 0 ||
+        backend_send_gcodes(seq.lines, 3) != 0)
+        return;
     lv_slider_set_value(nozzle_slider, 0, LV_ANIM_ON);
     lv_slider_set_value(bed_slider, 0, LV_ANIM_ON);
     lv_label_set_text(nozzle_target_label, "0\u00b0C");
@@ -226,6 +249,7 @@ static lv_obj_t *create_temp_control(lv_obj_t *parent, const char *title,
                                       &deneb_font_12, set_variant, set_cb,
                                       NULL, NULL);
     lv_obj_align(set_btn, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+    action_btns[action_btn_count++] = set_btn;
 
     return panel;
 }
@@ -261,10 +285,14 @@ static lv_obj_t *temp_create(void)
 
     /* Cooldown button */
     lv_obj_t *cd_lbl = NULL;
-    ui_create_btn(temp_screen, 304, 34, "", &deneb_font_14,
-                  UI_BTN_COOL, cooldown_btn_cb, NULL, &cd_lbl);
+    action_btns[action_btn_count++] =
+        ui_create_btn(temp_screen, 304, 34, "", &deneb_font_14,
+                      UI_BTN_COOL, cooldown_btn_cb, NULL, &cd_lbl);
     lv_label_set_text_fmt(cd_lbl, "%s  %s", LV_SYMBOL_POWER,
                           locale_get("temp.cooldown"));
+
+    nozzle_chosen = bed_chosen = false;
+    update_temperatures();
 #endif
 
     return temp_screen;
@@ -279,6 +307,7 @@ static void temp_destroy(void)
     bed_target_label = NULL;
     nozzle_slider = NULL;
     bed_slider = NULL;
+    action_btn_count = 0;
 #ifdef DENEB_RAM_PREVIEW
     preview_status = NULL;
 #endif

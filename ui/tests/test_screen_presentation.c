@@ -90,18 +90,19 @@ int backend_send_reviewed_job(const char *path, const char *review)
     return -1;
 }
 
+static char heater_lines[64];
+static int heater_result;
 int backend_send_gcode(const char *gcode)
 {
-    assert(strncmp(gcode, "M104 S", 6) == 0);
-    return 0;
+    snprintf(heater_lines, sizeof(heater_lines), "%s", gcode);
+    return heater_result;
 }
 
 int backend_send_gcodes(const char *const *gcodes, size_t count)
 {
-    assert(gcodes && count == 2);
-    observed.manual_id++;
-    observed.manual_state = DENEB_MANUAL_RUNNING;
-    return 0;
+    assert(count == 3);
+    snprintf(heater_lines, sizeof(heater_lines), "%s|%s|%s", gcodes[0], gcodes[1], gcodes[2]);
+    return heater_result;
 }
 
 static pthread_t display_thread;
@@ -482,6 +483,64 @@ static void check_temperature_readings(void)
     observed.bed_temp_cur = 20;
     tick_count(1);
     assert(!strcmp(lv_label_get_text(bed), "20\u00b0C"));
+    screen_mgr_pop();
+}
+
+static bool heater_tap(lv_obj_t *button, const char *lines)
+{
+    heater_lines[0] = '\0';
+    tick_count(1);
+    bool enabled = !lv_obj_has_state(button, LV_STATE_DISABLED);
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(heater_lines, enabled ? lines : ""));
+    return enabled;
+}
+
+/* Heating by hand must not lock the page that ends it. */
+static void check_temperature_actions(void)
+{
+    observed = (printer_state_t){.nozzle_temp_cur = 158,
+        .nozzle_temp_set = 160, .bed_temp_cur = 41, .bed_temp_set = 40,
+        .current_req = DENEB_PRINT_REQ_MANUAL_HEATING};
+    screen_mgr_push(&screen_temp);
+    lv_obj_t *cards = lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(
+        find_label(lv_screen_active(), "0\u00b0C"))));
+    lv_obj_t *nozzle = lv_obj_get_child(lv_obj_get_child(cards, 0), -1);
+    lv_obj_t *bed = lv_obj_get_child(lv_obj_get_child(cards, 1), -1);
+    lv_obj_t *cooldown = lv_obj_get_child(cards, 2);
+    const char *off = "M104 S0|M140 S0|M106 S0";
+
+    /* Opened offline: Set must not send the 0 of a slider that was never moved. */
+    assert(!heater_tap(nozzle, "") && !find_label(lv_screen_active(), "160\u00b0C"));
+    lv_obj_t *slider = lv_obj_get_child(lv_obj_get_child(cards, 1), -2);
+    lv_slider_set_value(slider, 55, LV_ANIM_OFF);
+    lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
+    observed.connected = true;
+    assert(heater_tap(nozzle, "M104 S160") && heater_tap(bed, "M140 S55"));
+    screen_mgr_pop();
+
+    screen_mgr_push(&screen_temp);
+    assert(find_label(lv_screen_active(), "160\u00b0C") && find_label(lv_screen_active(), "40\u00b0C"));
+    cards = lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(
+        find_label(lv_screen_active(), "160\u00b0C"))));
+    nozzle = lv_obj_get_child(lv_obj_get_child(cards, 0), -1);
+    bed = lv_obj_get_child(lv_obj_get_child(cards, 1), -1);
+    cooldown = lv_obj_get_child(cards, 2);
+    assert(heater_tap(nozzle, "M104 S160") && heater_tap(bed, "M140 S40"));
+    heater_result = -1;
+    assert(heater_tap(cooldown, off) && find_label(lv_screen_active(), "160\u00b0C"));
+    heater_result = 0;
+    assert(heater_tap(cooldown, off) && !find_label(lv_screen_active(), "160\u00b0C"));
+
+    observed.manual_state = DENEB_MANUAL_RUNNING;
+    assert(!heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
+    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    snprintf(observed.current_req, sizeof(observed.current_req), "Printing");
+    observed.is_printing = true;
+    assert(!heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
+    snprintf(observed.current_req, sizeof(observed.current_req), DENEB_PRINT_REQ_IDLE);
+    observed.is_printing = false;
+    assert(heater_tap(cooldown, off));
     screen_mgr_pop();
 }
 
@@ -971,6 +1030,7 @@ int main(int argc, char **argv)
     assert(locale_set("en") == 0);
     test_print_conflict();
     check_temperature_readings();
+    check_temperature_actions();
     check_diagnostics_usb_export();
     check_stale_mount();
     check_print_mount_on_close();

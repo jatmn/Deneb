@@ -20,12 +20,27 @@ void deneb_status_state_init(deneb_backend_status_state_t *state)
     }
 }
 
+/* A manual action moves the printer or is being stopped. */
+static int manual_action_runs(const deneb_backend_status_state_t *state)
+{
+    return state->manual_state == DENEB_MANUAL_RUNNING ||
+           state->manual_state == DENEB_MANUAL_CANCELLING ||
+           deneb_print_req_is_manual_stopping(state->current_req);
+}
+
 int deneb_status_state_manual_busy(const deneb_backend_status_state_t *state)
 {
-    return !state || state->manual_state == DENEB_MANUAL_RUNNING ||
-           state->manual_state == DENEB_MANUAL_CANCELLING ||
-           deneb_print_req_is_manual_heating(state->current_req) ||
-           deneb_print_req_is_manual_stopping(state->current_req);
+    return !state || manual_action_runs(state) ||
+           deneb_print_req_is_manual_heating(state->current_req);
+}
+
+/* Unlike motion, a new target may follow another one: heating by hand
+ * keeps the printer busy until its targets are changed back to 0. */
+int deneb_status_state_heater_allowed(const deneb_backend_status_state_t *state)
+{
+    return state && !manual_action_runs(state) &&
+           deneb_print_manual_action_allowed(state->connected, state->has_error,
+                                             state->is_paused, state->is_printing);
 }
 
 int deneb_status_state_print_start_allowed(const deneb_backend_status_state_t *state)
