@@ -392,7 +392,9 @@ On a boot with no receipt, after the check has found other firmware:
 
 From the failed check until the firmware has been read back, and after any
 failure, the controller is in reset or in its bootloader, so the other
-firmware does not run.
+firmware does not run. There is one exception: if a reply gets lost, the
+bootloader can start that firmware for one to five seconds, until the
+verifier stops waiting and resets the controller.
 
 A failure or a power cut leaves no receipt, and the next boot starts
 again from the check. If the write had finished, that check creates the
