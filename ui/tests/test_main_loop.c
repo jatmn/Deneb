@@ -232,6 +232,14 @@ int test_clock_gettime(clockid_t id, struct timespec *ts)
 int test_usleep(useconds_t usec)
 {
     assert(usec > 0 && usec % 1000 == 0);
+    if (!running) {
+        /* The loop has ended and waits for the slow card. */
+        void *(*worker)(void *) = card_worker;
+        assert(worker && !card_attempts);
+        card_worker = NULL;
+        worker(NULL);
+        return 0;
+    }
     sleeps++;
     now_ms += usec / 1000;
     assert(now_ms <= stop_ms);
@@ -382,16 +390,15 @@ int main(void)
     }
 
     /* The panel keeps running while a card is slow to mount, and starts no
-     * other attempt until that one ends. */
+     * other attempt until that one ends. It does not exit before that. */
     reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
     card_retries = 5;
     card = DENEB_SD_UNKNOWN;
     card_attempts = 0;
     card_slow = true;
     run_main_loop();
-    assert(status_polls == 21 && conflict_checks == 2 && card_worker && !card_attempts);
-    assert(!card_worker(NULL) && card_attempts == 1 && card_retries == 4);
-    card_worker = NULL;
+    assert(status_polls == 21 && conflict_checks == 2);
+    assert(!card_worker && card_attempts == 1 && card_retries == 4);
     card_slow = false;
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
     run_main_loop();
