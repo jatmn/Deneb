@@ -10,6 +10,8 @@
 #include "motion_sender.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 enum {
@@ -241,6 +243,28 @@ static int stop_for_storage(deneb_job_streamer_t *streamer, const char *detail)
     return -1;
 }
 
+/* G92 X or Y moves the origin that M114 counts from, and homing that axis
+ * restores it. A number after G28 X is where the controller then says it is.
+ * Without a letter G92 changes nothing and G28 homes every axis. Like the
+ * controller, take capital letters only. */
+static void note_origin(deneb_status_t *status, const char *line)
+{
+    char code[DENEB_GCODE_CODE_SIZE];
+
+    if (!strncmp(line, "G0 ", 3) || !strncmp(line, "G1 ", 3))
+        return;
+    (void)deneb_gcode_rule_find(line, code);
+    bool home = !strcmp(code, "G28");
+    if (!home && strcmp(code, "G92"))
+        return;
+    bool all = home && !strpbrk(line, "XYZ");
+    for (int i = 0; i < 2; ++i) {
+        const char *axis = strchr(line, "XY"[i]);
+        if (axis || all)
+            status->origin_shifted[i] = !home || (axis && strtof(axis + 1, NULL) != 0);
+    }
+}
+
 static int poll_job_prepare(deneb_job_streamer_t *streamer)
 {
     int rc;
@@ -283,6 +307,8 @@ static int poll_job_prepare(deneb_job_streamer_t *streamer)
         case DENEB_JOB_PREPARE_HOME_DRAIN:
             if (deneb_flow_inflight(streamer->flow) != 0)
                 return 0;
+            memset(streamer->status->origin_shifted, 0,
+                   sizeof(streamer->status->origin_shifted));
             *streamer->job_prepare_stage = DENEB_JOB_PREPARE_HEAT;
             return 0;
 
@@ -421,7 +447,7 @@ int deneb_job_streamer_poll(deneb_job_streamer_t *streamer)
         streamer->heater_wait->active = 0;
         deneb_motion_policy_finish(streamer->finish_cleanup_policy);
         *streamer->finish_cleanup_index = 0;
-        *streamer->finish_cleanup_pending = 1;
+        *streamer->finish_cleanup_pending = DENEB_FINISH_COOL;
         deneb_job_lifecycle_streaming(streamer->status);
         return 1;
     }
@@ -454,6 +480,8 @@ int deneb_job_streamer_poll(deneb_job_streamer_t *streamer)
      * Pause, without waiting for a later temperature poll. */
     if (*line == 'M' || *line == 'm')
         deneb_gcode_note_sent(streamer->status, line);
+    else
+        note_origin(streamer->status, line);
     {
         int wait_bed = 0;
         int wait_nozzle = 0;

@@ -15,7 +15,11 @@ typedef struct {
 } deneb_motion_policy_t;
 
 void deneb_motion_policy_abort(deneb_motion_policy_t *policy);
+/* The end of a job: once its last move has ended, heaters off, then a fresh
+ * nozzle reading and position. They decide the moves that follow. */
 void deneb_motion_policy_finish(deneb_motion_policy_t *policy);
+void deneb_motion_policy_finish_moves(deneb_motion_policy_t *policy, float nozzle,
+                                      bool position_known, float x, float y);
 void deneb_motion_policy_pause(deneb_motion_policy_t *policy);
 bool deneb_motion_policy_resume_target_valid(float nozzle_setpoint);
 int deneb_motion_policy_resume(deneb_motion_policy_t *policy, float nozzle_setpoint);

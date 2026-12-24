@@ -100,9 +100,21 @@ identity.
   default modes and motor release. It stays in `aborting` through the final
   ACK. A timeout or transport failure requires recovery.
 - Completion keeps the job active until Deneb-authored finish cleanup and flow
-  drain complete. Finish cleanup waits for motion, lowers the bed slightly,
-  homes XY/Z, cools heaters/fan, waits again, releases motors, then clears
-  active file/source/UUID/heater state.
+  drain complete. Finish cleanup waits for the last move, because the
+  controller applies `M104` ahead of queued moves. It then switches the heaters
+  off, asks for the nozzle temperature and the position, retracts 6.5 mm while
+  moving 10 mm in X and in Y toward the middle of the plate, lowers the bed 3 mm
+  and homes XY. It feeds the 6.5 mm forward again, homes Z, stops the fan, waits,
+  releases the motors and clears the active file/source/UUID/heater state. Each
+  move names its own speed, so the last one of the file has no effect.
+  - The filament goes forward again because a job without a `G280` prime starts
+    from the nozzle tip, and a prime of 8.5 mm does not make up for this retract
+    and Cura's own 6.5 mm at the end of a file.
+  - The controller feeds nothing below 170 °C. Without a reading of at least
+    190 °C, which leaves time to home, both filament moves and the sideways move
+    are left out.
+  - Without a position, or after a `G92 X` or `G92 Y` that no homing of that axis
+    followed, only the sideways move is left out.
 - G-code streaming is bounded and line-oriented; jobs and macros are not loaded
   fully into memory.
 - Deneb-owned macros are resolved from `/etc/deneb/marlindriver/gcode/` and
