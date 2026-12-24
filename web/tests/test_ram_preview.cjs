@@ -3,7 +3,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
-const https = require('node:https');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
@@ -111,8 +110,9 @@ async function dashboard(owner, lighttpd, openssl) {
         if (apiCount === apiBase && proxyCount === proxyBase) {
             // The licence notices are readable as text here too. Ask last:
             // the proxy can keep a static file open for a while.
-            const [reply] = await once(https.get({host: '127.0.0.1', port, servername: 'deneb.local', ca: cert,
-                path: '/legal/README.txt', agent: false}), 'response');
+            const [reply] = await once(http.get('http://deneb.local/legal/README.txt', {
+                createConnection: () => tls.connect({host: '127.0.0.1', port, servername: 'deneb.local', ca: cert})
+            }), 'response');
             reply.resume();
             await once(reply, 'end');
             assert.equal(reply.statusCode, 200);
