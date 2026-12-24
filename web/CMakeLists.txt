@@ -482,13 +482,10 @@ if(NODE_EXECUTABLE)
         endif()
         find_program(UNZIP_EXECUTABLE unzip)
         if(LIGHTTPD_EXECUTABLE AND UNZIP_EXECUTABLE)
-            add_executable(deneb-upload-digest-fixture tests/upload_digest_fixture.c src/md5.c)
-            target_include_directories(deneb-upload-digest-fixture PRIVATE src)
             add_test(NAME deneb-proxy-upload-tests COMMAND "${NODE_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/tests/test_proxy_upload.cjs"
                 "$<TARGET_FILE:deneb-api-upload-fixture>" "${LIGHTTPD_EXECUTABLE}"
-                "${CMAKE_SOURCE_DIR}/lighttpd.conf" "${CMAKE_COMMAND}" "${UNZIP_EXECUTABLE}"
-                "$<TARGET_FILE:deneb-upload-digest-fixture>")
+                "${CMAKE_SOURCE_DIR}/lighttpd.conf" "${CMAKE_COMMAND}" "${UNZIP_EXECUTABLE}")
             set_tests_properties(deneb-proxy-upload-tests PROPERTIES TIMEOUT 20)
         endif()
 

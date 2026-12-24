@@ -175,6 +175,8 @@ void api_deneb_setup_post(const http_request_t *req, http_response_t *resp)
     int already_setup = api_auth_is_setup_complete();
 
     if (already_setup && !api_http_check_auth(req)) {
+        if (api_http_refuse_paused(req, resp))
+            return;
         resp->status_code = 401;
         api_http_set_body_str(resp, "{\"message\":\"Unauthorized\"}");
         return;

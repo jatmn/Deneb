@@ -12,7 +12,7 @@ const { socketAddress } = require('./socket_address.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { deflateSync } = require('node:zlib');
 
-const [apiBinary, lighttpd, packagedConfig, cmake, unzip, digestFixture] = process.argv.slice(2);
+const [apiBinary, lighttpd, packagedConfig, cmake, unzip] = process.argv.slice(2);
 const DEADLINE_MS = 2000;
 const SSE_CLIENTS = 4;
 const STATUS_PATH = '/api/v1/printer/status';
@@ -337,8 +337,7 @@ function digestAuthorization(challenge, password) {
     const [, realm, nonce] = match;
     const nc = '00000001';
     const cnonce = 'upload-fixture';
-    // Match the running Deneb server's existing Digest hash implementation.
-    const md5 = (value) => execFileSync(digestFixture, { input: value, encoding: 'utf8' });
+    const md5 = (value) => createHash('md5').update(value).digest('hex');
     const ha1 = md5('operator:' + realm + ':' + password);
     const ha2 = md5('POST:' + AUTH_UPLOAD_PATH);
     const response = md5([ha1, nonce, nc, cnonce, 'auth', ha2].join(':'));

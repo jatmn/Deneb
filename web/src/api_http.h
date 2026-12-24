@@ -114,6 +114,10 @@ void api_http_set_body_str(http_response_t *resp, const char *str);
 /* Check if request requires auth and validate it. Returns 1 if authorized. */
 int api_http_check_auth(const http_request_t *req);
 
+/* For a request that failed the check. Returns 1 with a prepared response,
+ * the same for every Digest answer, while a sign-in pause is running. */
+int api_http_refuse_paused(const http_request_t *req, http_response_t *resp);
+
 /* Borrow the first Authorization header with a supported scheme, if any. */
 const char *api_http_authorization(const http_request_t *req);
 
