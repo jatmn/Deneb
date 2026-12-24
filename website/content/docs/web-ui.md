@@ -91,7 +91,7 @@ The printer generates a self-signed certificate the first time the Web UI starts
 
 ### Status
 
-- **Live readings:** displays state, nozzle/bed temperatures and targets (responsive side-by-side layout on desktop, stacked on mobile), active material, and estimated total/remaining time. Dashes (`--`) mean a reading is unavailable.
+- **Live readings:** displays state, nozzle/bed temperatures and targets (responsive side-by-side layout on desktop, stacked on mobile), active material, and estimated total/remaining time. Readings stay live after a controller fault. Dashes (`--`) mean a reading is unavailable.
 - **Saved print settings:** click **Read settings** to inspect the configured nozzle size and material profile (always check the physical nozzle and spool before printing).
 - **Faults and G-code warnings:** **Status** shows a controller fault with its UltiMaker ER code, if it has one, and the same advice as the touchscreen. During an active print, a **G-code warning** banner lists the first unreviewed command and line number without pausing the job ([slicer rules](/docs/slicer-compatibility/)).
 - **Connection recovery:** if live updates stop for 5 seconds, Status clears readings and retries automatically. Hiding the browser tab pauses the live stream without affecting the print. If the API stops answering within 2.5 seconds, pages hide behind a connection help link; **Offline** still allows viewing saved history in **Jobs** and requesting Cancel or Cooldown.

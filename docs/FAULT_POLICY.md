@@ -10,7 +10,9 @@ it. Normal print parking/homing is never launched as fault cleanup.
 Recoverable controller resend/sequence responses remain part of transport flow
 control while the service is healthy. Once a fault is latched, subsequent
 responses, including responses in the same receive batch, cannot replay queued
-movement or automatically resynchronize it.
+movement or automatically resynchronize it. The only packet the service repeats
+during a fault is its own temperature request, described below. A `ProtoError`
+reply about one packet does not replace the latched fault.
 
 | Fault | Response |
 | --- | --- |
@@ -36,9 +38,30 @@ operator's physical emergency response. Recovery requires resolving the cause
 and restarting the service/controller as appropriate; there is no automatic
 fault-clear transition from JOB or ABORT.
 
+## Temperatures during a fault
+
+The fault stays latched, but the printer can still be hot. Once the controller
+has acknowledged the whole shutdown, the service sends `M105` at the idle status
+interval, with at most one request open. It sends nothing else. Current values
+and targets are what the controller reports, not what the host last commanded.
+
+If the controller does not acknowledge the shutdown, the service stays silent.
+Each accepted command restarts the controller's own five-minute serial timeout,
+which switches the heaters off if `M104` or `M140` was lost.
+
+An unanswered request is repeated at the same interval, under the same packet
+number or the one the controller says it expects. A failed write ends the
+requests. A sensor with no report for five seconds is published as missing
+(`headMissing`, `bedMissing`), never with its old number. The next report makes
+it live again.
+
+The status-only monitor is separate. It stops polling on a fault and labels its
+readings **Last reported temperatures**.
+
 ## Evidence boundary
 
 Host fixtures cover fault precedence over heat waits, cancellation of host
-queues, fault-plus-resend in one receive batch, one-shot shutdown, and retained
-ERROR. They do not prove physical stop latency, cooling, or recovery on a
-printer. Do not induce destructive hardware faults in automated tests.
+queues, fault-plus-resend in one receive batch, one-shot shutdown, retained
+ERROR, and live, missing and returning temperatures. They do not prove physical
+stop latency, cooling, or recovery on a printer. Do not induce destructive
+hardware faults in automated tests.

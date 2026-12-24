@@ -16,6 +16,12 @@
 
 #include <time.h>
 
+/* One sensor's last report during a latched fault, and when it expires. */
+typedef struct {
+    unsigned int count;
+    long long deadline_ms;
+} deneb_fault_reading_t;
+
 typedef struct {
     deneb_status_t status;
     const char *plate_directory;
@@ -43,6 +49,9 @@ typedef struct {
     unsigned next_level_step; /* zero means a fresh homing step is required */
     int serial_ready;
     int fault_shutdown_started;
+    int fault_request_sent; /* The open packet is our own M105, not the shutdown. */
+    deneb_fault_reading_t fault_nozzle;
+    deneb_fault_reading_t fault_bed;
     int job_active;
     time_t job_started_at;
     int job_elapsed_seconds;
