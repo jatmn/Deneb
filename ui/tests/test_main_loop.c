@@ -229,13 +229,34 @@ int test_clock_gettime(clockid_t id, struct timespec *ts)
     return 0;
 }
 
+/* The stall observer. The loop reports to it only while it runs. */
+static bool watching;
+
+void ui_watchdog_start(void)
+{
+    assert(!watching);
+    watching = true;
+}
+
+void ui_watchdog_expect(uint32_t tick)
+{
+    (void)tick;
+    assert(watching);
+}
+
+void ui_watchdog_stop(void)
+{
+    assert(watching);
+    watching = false;
+}
+
 int test_usleep(useconds_t usec)
 {
     assert(usec > 0 && usec % 1000 == 0);
     if (!running) {
-        /* The loop has ended and waits for the slow card. */
+        /* The loop has ended and waits for the slow card. This is no stall. */
         void *(*worker)(void *) = card_worker;
-        assert(worker && !card_attempts);
+        assert(worker && !card_attempts && !watching);
         card_worker = NULL;
         worker(NULL);
         return 0;
