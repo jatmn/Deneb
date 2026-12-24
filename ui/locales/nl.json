@@ -135,6 +135,7 @@
   "settings.about": "Over Deneb",
   "about.description": "Deneb is een community firmware-mod voor de UltiMaker 2+ Connect. Lokaal, responsief, lichtgewicht.",
   "about.license": "Deneb MPL-2.0; LVGL MIT",
+  "about.notices": "Licentiebestanden: Web-UI > Info",
   "error.ok": "OK",
   "confirm.yes": "Ja",
   "confirm.no": "Nee",

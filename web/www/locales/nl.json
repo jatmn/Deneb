@@ -226,6 +226,7 @@
   "web.about.printer": "Doelprinter",
   "web.about.api": "API",
   "web.about.license": "Licentie",
+  "web.about.notices": "Licentiebestanden en broncode-aanbod",
   "web.about.controller": "Bewegingscontroller",
   "web.about.identity": "M115-antwoord",
   "web.about.firmware": "Firmware",

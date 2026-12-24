@@ -226,6 +226,7 @@
   "web.about.printer": "Imprimante cible",
   "web.about.api": "API",
   "web.about.license": "Licence",
+  "web.about.notices": "Fichiers de licence et offre du code source",
   "web.about.controller": "Carte de commande",
   "web.about.identity": "Réponse M115",
   "web.about.firmware": "Micrologiciel",

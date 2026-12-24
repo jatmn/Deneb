@@ -93,6 +93,14 @@ static lv_obj_t *about_page(const char *printer_id, const char *version, const c
     lv_obj_set_style_text_color(license_lbl, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(license_lbl, &deneb_font_12, 0);
 
+#ifdef DENEB_IMAGE_ADMIN
+    /* The Web UI of this image serves /usr/share/doc/deneb. */
+    lv_obj_t *notices_lbl = lv_label_create(hero_card);
+    lv_label_set_text(notices_lbl, locale_get("about.notices"));
+    lv_obj_set_style_text_color(notices_lbl, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+    lv_obj_set_style_text_font(notices_lbl, &deneb_font_12, 0);
+#endif
+
     lv_obj_t *gh_lbl = lv_label_create(hero_card);
     lv_label_set_text(gh_lbl, "github.com/jatmn/Deneb");
     lv_obj_set_style_text_color(gh_lbl, lv_color_hex(UI_COLOR_CYAN), 0);

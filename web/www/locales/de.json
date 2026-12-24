@@ -226,6 +226,7 @@
   "web.about.printer": "Zieldrucker",
   "web.about.api": "API",
   "web.about.license": "Lizenz",
+  "web.about.notices": "Lizenzdateien und Quellcode-Angebot",
   "web.about.controller": "Bewegungssteuerung",
   "web.about.identity": "M115-Antwort",
   "web.about.firmware": "Firmware",

@@ -1039,7 +1039,8 @@ Deneb.ui = {
                 '<dt data-i18n="web.about.version">Version</dt><dd><span id="about-version">--</span><div id="about-platform"></div></dd>' +
                 '<dt data-i18n="web.about.printer">Target printer</dt><dd>Ultimaker 2+ Connect</dd>' +
                 '<dt data-i18n="web.about.api">API</dt><dd>UltiMaker REST API v1</dd>' +
-                '<dt data-i18n="web.about.license">License</dt><dd>MPL-2.0</dd>' +
+                '<dt data-i18n="web.about.license">License</dt><dd>MPL-2.0' +
+                '<div><a id="about-legal" href="legal/" data-i18n="web.about.notices" hidden>License files and source offer</a></div></dd>' +
                 '</dl></div>' +
                 '<section class="card">' +
                 '<h2 class="card-title" data-i18n="web.about.controller">Motion controller</h2>' +

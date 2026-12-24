@@ -137,6 +137,7 @@
   "settings.maintenance": "维护",
   "about.description": "Deneb 是一个 UltiMaker 2+ Connect 的社区固件改装项目。本地优先、响应迅速、轻量级。",
   "about.license": "Deneb MPL-2.0; LVGL MIT",
+  "about.notices": "许可证文件：Web UI > 关于",
   "error.title": "错误",
   "status.lost": "状态连接中断",
   "error.details": "错误，点击诊断",

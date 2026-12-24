@@ -226,6 +226,7 @@
   "web.about.printer": "Target printer",
   "web.about.api": "API",
   "web.about.license": "License",
+  "web.about.notices": "License files and source offer",
   "web.about.controller": "Motion controller",
   "web.about.identity": "M115 reply",
   "web.about.firmware": "Firmware",

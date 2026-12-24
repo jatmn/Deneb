@@ -114,13 +114,14 @@ The check below confirms it still reads that table.
 | Request | HTTP, port 80 | HTTPS, port 443 |
 | --- | --- | --- |
 | Pages and assets | GET and HEAD redirect to HTTPS. Other methods: refused | Served to anyone |
+| `/legal/`, the license notices in `/usr/share/doc/deneb/` | Same as pages | Served to anyone, read-only, while the Web pages are on |
 | `/api/` | Refused | Passed to the API |
 | `/cluster-api/v1/` | Passed to the API | Passed to the API |
 | Any request with an `Authorization` header | Refused | Allowed |
 | `/api/` writes without `X-Deneb-Request: 1`, or with `Origin: null` | Refused | Refused |
 | `/cluster-api/v1/` with a browser `Origin` or `Sec-Fetch-Site` header | Refused | Refused |
 | Cross-site browser requests and `OPTIONS` | Refused | Refused |
-| `.conf`, `.pem`, `.sh`, `.md`, `.txt` and `.init` files | Refused | Refused |
+| `.conf`, `.pem`, `.sh`, `.md`, `.init` and, outside `/legal/`, `.txt` files | Refused | Refused |
 
 The header and origin rules stop a web page in a LAN user's browser from
 driving the printer, Cura routes included. They do not stop a program on
