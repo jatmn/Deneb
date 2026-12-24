@@ -395,13 +395,13 @@ static void run_main_loop(void)
             usleep(wait_ms * 1000u);
         }
     }
+    ui_watchdog_stop();
 #if defined(DENEB_IMAGE_STORAGE) && !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
     /* A card needs two mounts, and what is attached outlives this process.
      * Exit after the worker has attached both or undone the first. */
     while (atomic_load(&card_busy))
         usleep(10000);
 #endif
-    ui_watchdog_stop();
 }
 
 #ifdef BACKEND_COMM_STUB
