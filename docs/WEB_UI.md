@@ -254,6 +254,10 @@ main status and job routes.
   fields are empty, never invented. An optional `job_warning` string reports
   the first command flagged by the [slicer check](SLICER_COMPATIBILITY.md)
   for an active job. It can be absent when the status frame is full.
+  While `has_error` is true, `diagnostics` also names the touchscreen's
+  advice for the fault in `error_advice` and, if the fault has one, its
+  UltiMaker ER code in `error_code`. The browser has its own text for each
+  advice and shows general advice for a name it does not know.
   The SSE stream carries the same fields
 - `GET /api/v1/print_job` — current print job
 - `GET /api/v1/system` — system information

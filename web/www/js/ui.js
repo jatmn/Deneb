@@ -524,27 +524,19 @@ Deneb.ui = {
         }
     },
 
-    faultGuidance: {
-        thermal: 'Temperature fault. Keep clear of hot parts. Have the heater and sensor checked before use.',
-        motion: 'Position may be unknown. Keep clear of the axes and check the motion system before use.',
-        serial: 'Controller link fault. Printer state is uncertain. Check communication before sending another command.',
-        storage: 'Storage fault. Check the card and job file when the printer is idle.',
-        other: 'Record the fault and check the printer before reuse.'
-    },
-
     updateFault: function(data) {
         var panel = document.getElementById('printer-fault');
         if (!panel) return;
         var active = this.hasTelemetry(data) && (data.has_error === true || data.status === 'error');
         var fault = active && data.diagnostics || {};
-        var category = fault.error_category;
-        if (typeof category !== 'string' || !Object.prototype.hasOwnProperty.call(this.faultGuidance, category))
-            category = 'other';
+        var key = typeof fault.error_key === 'string' && fault.error_key !== 'none' ? fault.error_key : '';
         panel.hidden = !active;
-        this.readout('fault-key', typeof fault.error_key === 'string' && fault.error_key !== 'none'
-            ? fault.error_key : '');
+        this.readout('fault-key', key && typeof fault.error_code === 'string' ? fault.error_code + ' · ' + key : key);
         this.readout('fault-detail', typeof fault.error_detail === 'string' ? fault.error_detail : '');
-        this.readout('fault-help', active ? Deneb.i18n.t('web.fault.' + category, this.faultGuidance[category]) : '');
+        /* The printer picks the advice, as for its touchscreen. A newer one
+         * may name advice this page has no text for. */
+        this.readout('fault-help', active ? Deneb.i18n.t('web.fault.' + fault.error_advice,
+            Deneb.i18n.t('web.fault.other', 'Record the fault and check the printer before reuse.')) : '');
     },
 
     // Settled Pause, Resume or accepted Cancel feedback belongs to the print

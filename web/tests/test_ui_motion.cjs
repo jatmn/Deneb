@@ -141,22 +141,45 @@ assert.equal(fields['connection-help'].hidden, true);
 assert.match(ui.pages.status(), /id="printer-fault" role="alert" hidden/);
 for (const id of ['printer-fault', 'fault-key', 'fault-detail', 'fault-help']) fields[id] = {};
 const fault = {...idle, status: 'error', has_error: true, diagnostics: {
-    error_key: 'serial_fault', error_category: 'serial', error_detail: '<img src=x> "head"'
+    error_key: 'serial_fault', error_category: 'serial', error_detail: '<img src=x> "head"',
+    error_code: 'ER207', error_advice: 'serial'
 }};
 context.localStorage = {getItem: () => null};
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/i18n.js'), 'utf8'), context);
 const english = require('../www/locales/en.json');
+context.Deneb.i18n.strings = english;
 ui.updateStatus(fault);
 assert.equal(fields['printer-fault'].hidden, false);
-assert.equal(fields['fault-key'].textContent, 'serial_fault');
+assert.equal(fields['fault-key'].textContent, 'ER207 · serial_fault');
 assert.equal(fields['fault-detail'].textContent, fault.diagnostics.error_detail);
 assert.equal(fields['fault-help'].textContent, english['web.fault.serial']);
-for (const category of ['motion', 'thermal', 'storage', 'constructor', 'other']) {
-    ui.updateStatus({...fault, diagnostics: {error_category: category}});
-    assert.equal(fields['fault-help'].textContent, english['web.fault.' + (category === 'constructor' ? 'other' : category)]);
-    assert.equal(fields['fault-key'].textContent, '');
-    assert.equal(fields['fault-detail'].textContent, '');
+// Every advice the printer can name has its own text in every language.
+const advices = new Set(Array.from(fs.readFileSync(
+    path.join(__dirname, '../../common/print/controller_fault.h'), 'utf8').matchAll(/"error\.(\w+)"/g), match => match[1]));
+assert.ok(advices.has('nozzle') && advices.has('other'));
+for (const name of fs.readdirSync(path.join(__dirname, '../www/locales'))) {
+    const strings = context.Deneb.i18n.strings = require('../www/locales/' + name);
+    const seen = new Set();
+    for (const advice of advices) {
+        ui.updateStatus({...fault, diagnostics: {error_category: 'thermal', error_advice: advice}});
+        assert.ok(strings['web.fault.' + advice], name + ' ' + advice);
+        assert.equal(fields['fault-help'].textContent, strings['web.fault.' + advice]);
+        assert.equal(fields['fault-key'].textContent, '');
+        assert.equal(fields['fault-detail'].textContent, '');
+        seen.add(fields['fault-help'].textContent);
+    }
+    assert.equal(seen.size, advices.size, name);
 }
+context.Deneb.i18n.strings = english;
+// A newer printer may name advice this page has no text for.
+for (const advice of ['constructor', 'new', {}, null, undefined]) {
+    ui.updateStatus({...fault, diagnostics: {error_key: 'none', error_advice: advice}});
+    assert.equal(fields['fault-help'].textContent, english['web.fault.other']);
+    assert.equal(fields['fault-key'].textContent, '');
+}
+ui.updateStatus({...fault, diagnostics: {error_key: 'new_fault', error_code: null, error_advice: 'other'}});
+assert.equal(fields['fault-key'].textContent, 'new_fault');
+context.Deneb.i18n.strings = {};
 ui.updateStatus({...fault, diagnostics: null});
 assert.equal(fields['fault-help'].textContent, english['web.fault.other']);
 for (const clear of [{...fault, connected: false}, {...idle, diagnostics: fault.diagnostics}, idle]) {
@@ -1655,11 +1678,12 @@ async function language() {
     context.fetch = async () => ({ok: false});
     await i18n.load('en');
     ui.updateStatus(fault);
-    assert.equal(fields['fault-help'].textContent, english['web.fault.serial']);
+    // Never a bare key where safety advice belongs, even without a catalog.
+    assert.equal(fields['fault-help'].textContent, english['web.fault.other']);
     context.fetch = async () => ({ok: true, json: () => ({'web.nav.settings': 'Einstellungen'})});
     await i18n.load('de');
     assert.equal(label.textContent, 'Einstellungen');
-    assert.equal(fields['fault-help'].textContent, english['web.fault.serial']);
+    assert.equal(fields['fault-help'].textContent, english['web.fault.other']);
 
     const response = lang => ({ok: true, json: () => require('../www/locales/' + lang + '.json')});
     let finish;
