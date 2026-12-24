@@ -80,6 +80,9 @@ extern const screen_ops_t screen_warn_example, screen_reject_example;
 extern const screen_ops_t screen_scan_example, screen_admin_example, screen_web_pair_example;
 extern const screen_ops_t screen_print_usb_example;
 extern const screen_ops_t screen_saved_jobs_example;
+extern const screen_ops_t screen_saved_review_example;
+extern const screen_ops_t screen_saved_delete_example;
+extern const screen_ops_t screen_saved_delete_unknown_example;
 extern const screen_ops_t screen_print_folder_example;
 extern const screen_ops_t screen_print_import_example;
 extern const screen_ops_t screen_jog_blocked_example;
@@ -464,6 +467,9 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"cloud-transfer-failed", &screen_status, NULL, NULL, NULL},
         {"cloud-transfer-unconfirmed", &screen_status, NULL, NULL, NULL},
         {"saved-jobs", &screen_saved_jobs_example, NULL, NULL, NULL},
+        {"saved-job-review", &screen_saved_review_example, NULL, NULL, NULL},
+        {"saved-job-delete", &screen_saved_delete_example, NULL, NULL, NULL},
+        {"saved-job-unconfirmed", &screen_saved_delete_unknown_example, NULL, NULL, NULL},
         {"print-folder", &screen_print_folder_example, NULL, NULL, NULL},
         {"print-import", &screen_print_import_example, NULL, NULL, NULL},
         {"jog-plate", &screen_jog_blocked_example, NULL, NULL, NULL},

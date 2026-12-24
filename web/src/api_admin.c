@@ -26,6 +26,7 @@
 #include "print_utf8.h"
 #include "sd_card.h"
 #include "remote_activity.h"
+#include "saved_job.h"
 #include "web_pairing.h"
 
 #include <fcntl.h>
@@ -718,24 +719,11 @@ void api_admin_files(const http_request_t *req, http_response_t *resp)
     memcpy(resp->file_request, req->body, req->body_len + 1);
 }
 
-/* A selection identifies the file and the card approval at listing time.
- * The receipt is replaced when a different card is accepted. Never send
- * its contents, or trust a directory offset as authority to delete. */
 static bool stored_id(int dir, const struct stat *approval, const char *name,
                       struct stat *entry, char id[65])
 {
-    deneb_sha256_t hash;
-    if (fstatat(dir, name, entry, AT_SYMLINK_NOFOLLOW) || entry->st_nlink != 1 ||
-        deneb_print_job_review_init(&hash, entry))
-        return false;
-    uint64_t identity[] = { approval->st_dev, approval->st_ino,
-                            approval->st_ctim.tv_sec, approval->st_ctim.tv_nsec };
-    deneb_sha256_update(&hash, (const uint8_t *)identity, sizeof(identity));
-    deneb_sha256_update(&hash, (const uint8_t *)name, strlen(name));
-    uint8_t digest[32];
-    deneb_sha256_final(&hash, digest);
-    deneb_sha256_hex(digest, id);
-    return true;
+    return !fstatat(dir, name, entry, AT_SYMLINK_NOFOLLOW) &&
+           deneb_saved_job_id(approval, name, entry, id);
 }
 
 /* Use the upload worker's existing lease. Keep the spool locked until
@@ -875,9 +863,33 @@ static void describe_file(const deneb_print_job_file_metadata_t *meta, http_resp
     api_http_set_body(resp, body, json_len(&w));
 }
 
+static void remove_stored(http_response_t *resp)
+{
+    deneb_saved_delete_t result = deneb_saved_job_delete(resp->file_request + 65, resp->file_request);
+    close(resp->queue_lock);
+    switch (result) {
+    case DENEB_SAVED_DELETE_DONE:
+        api_http_set_body_str(resp, "{\"deleted\":true}");
+        break;
+    case DENEB_SAVED_DELETE_UNKNOWN:
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
+        break;
+    case DENEB_SAVED_DELETE_BUSY:
+    case DENEB_SAVED_DELETE_CHANGED:
+        reject(resp, 409);
+        break;
+    default:
+        reject(resp, 503);
+    }
+}
+
 static void stored_files(http_response_t *resp)
 {
-    bool remove = resp->admin_action == ADMIN_REMOVE;
+    if (resp->admin_action == ADMIN_REMOVE) {
+        remove_stored(resp);
+        return;
+    }
     bool inspect = resp->admin_action == ADMIN_INSPECT;
     int failure = 503;
     int pin = -1, fd = -1, file = -1;
@@ -885,14 +897,7 @@ static void stored_files(http_response_t *resp)
     struct stat approval, volume, spool;
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
 #ifdef DENEB_IMAGE_STORAGE
-    if (deneb_sd_acquire_ready(&lease)) goto done;
-    /* Every admitted print and upload holds a shared lease. Upgrading can
-     * drop our shared lock, so check the volume again after the upgrade. */
-    if (remove && flock(lease.lock, LOCK_EX | LOCK_NB)) {
-        failure = 409;
-        goto done;
-    }
-    if (!deneb_sd_lease_current(&lease)) goto done;
+    if (deneb_sd_acquire_ready(&lease) || !deneb_sd_lease_current(&lease)) goto done;
     pin = deneb_sd_pin_approval();
     if (pin < 0 || fstat(pin, &approval)) goto done;
     const char *spool_name = DENEB_PRINT_JOB_SPOOL_NAME;
@@ -906,15 +911,15 @@ static void stored_files(http_response_t *resp)
     fd = openat(lease.volume, spool_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
         if (errno == ENOENT && inspect) failure = 409;
-        if (errno == ENOENT && resp->admin_action == ADMIN_FILES) {
+        if (errno == ENOENT && !inspect) {
             api_http_set_body_str(resp, "{\"files\":[],\"more\":false}");
             failure = 0;
         }
         goto done;
     }
     if (fstat(lease.volume, &volume) || fstat(fd, &spool) || spool.st_dev != volume.st_dev ||
-        flock(fd, (remove ? LOCK_EX : LOCK_SH) | LOCK_NB)) goto done;
-    if (remove || inspect) {
+        flock(fd, LOCK_SH | LOCK_NB)) goto done;
+    if (inspect) {
         failure = 409;
         const char *name = resp->file_request + 65;
         struct stat st;
@@ -924,37 +929,25 @@ static void stored_files(http_response_t *resp)
 #endif
         if (!stored_id(fd, &approval, name, &st, id) || memcmp(id, resp->file_request, 64))
             goto done;
-        if (inspect) {
-            if (st.st_dev != volume.st_dev) goto done;
-            file = openat(fd, name, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
-            if (file < 0 || !deneb_print_job_identity_current(file, &st)) goto done;
-            deneb_print_job_file_metadata_t meta;
-            deneb_print_job_file_metadata_init(&meta);
-            failure = 503;
-            if (deneb_print_job_file_metadata_fd(file, &meta) < 0) goto done;
-            describe_file(&meta, resp);
-            /* The descriptor alone cannot detect replacement of the spool
-             * or its entry while reading metadata or looking up a label. */
-            failure = 409;
-            struct stat named;
-            if (fstatat(lease.volume, spool_name, &named, AT_SYMLINK_NOFOLLOW) ||
-                named.st_dev != spool.st_dev || named.st_ino != spool.st_ino ||
-                !stored_id(fd, &approval, name, &st, id) || memcmp(id, resp->file_request, 64) ||
-                !deneb_print_job_identity_current(file, &st)) goto done;
-#ifdef DENEB_IMAGE_STORAGE
-            if (!deneb_sd_lease_current(&lease) || !deneb_sd_approval_current(pin)) goto done;
-#endif
-            failure = 0;
-            goto done;
-        }
+        if (st.st_dev != volume.st_dev) goto done;
+        file = openat(fd, name, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+        if (file < 0 || !deneb_print_job_identity_current(file, &st)) goto done;
+        deneb_print_job_file_metadata_t meta;
+        deneb_print_job_file_metadata_init(&meta);
         failure = 503;
-        if (unlinkat(fd, name, 0)) goto done;
-        if (fsync(fd)) {
-            resp->status_code = 503;
-            api_http_set_body_str(resp, "{\"outcome\":\"unknown\"}");
-        } else {
-            api_http_set_body_str(resp, "{\"deleted\":true}");
-        }
+        if (deneb_print_job_file_metadata_fd(file, &meta) < 0) goto done;
+        describe_file(&meta, resp);
+        /* The descriptor alone cannot detect replacement of the spool
+         * or its entry while reading metadata or looking up a label. */
+        failure = 409;
+        struct stat named;
+        if (fstatat(lease.volume, spool_name, &named, AT_SYMLINK_NOFOLLOW) ||
+            named.st_dev != spool.st_dev || named.st_ino != spool.st_ino ||
+            !stored_id(fd, &approval, name, &st, id) || memcmp(id, resp->file_request, 64) ||
+            !deneb_print_job_identity_current(file, &st)) goto done;
+#ifdef DENEB_IMAGE_STORAGE
+        if (!deneb_sd_lease_current(&lease) || !deneb_sd_approval_current(pin)) goto done;
+#endif
     } else {
         dir = fdopendir(fd);
         if (!dir || !list_files(dir, &approval, resp)) goto done;
@@ -964,7 +957,6 @@ static void stored_files(http_response_t *resp)
     }
     failure = 0;
 done:
-    if (remove) close(resp->queue_lock);
     if (file >= 0) close(file);
     if (dir) closedir(dir);
     else if (fd >= 0) close(fd);

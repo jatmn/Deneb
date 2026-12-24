@@ -112,7 +112,8 @@ as a safety or release blocker does.
    ([evidence](evidence/PRINT_PREPARATION_2026-12-14.md)). On the installed
    build, Save G-code copies a USB G-code file or extracts a UFP model
    to the approved card and opens the saved job for review. Starting
-   remains a separate action. RAM provides a read-only preview for both
+   remains a separate action. The review of a saved job can also delete it.
+   RAM provides a read-only preview for both
    formats. This is **SOURCE + HOST** evidence. The
    comparison still needs repetition on the image with real slicer files.
 

@@ -158,7 +158,7 @@ if(DENEB_IMAGE_ADMIN)
     endif()
     target_compile_definitions(deneb-api PRIVATE DENEB_IMAGE_ADMIN
         DENEB_API_LOCALE_DIR="/usr/share/deneb/www/locales")
-    target_sources(deneb-api PRIVATE src/api_admin.c ../common/print/admin_settings.c)
+    target_sources(deneb-api PRIVATE src/api_admin.c ../common/print/admin_settings.c ../common/print/saved_job.c)
     if(NOT CMAKE_CROSSCOMPILING)
         target_compile_definitions(deneb-api PRIVATE DENEB_ADMIN_ROOT="/dev/null")
     elseif(NOT DENEB_RAM_PREVIEW)
@@ -268,7 +268,7 @@ set_tests_properties(deneb-admin-format-rejects-stub PROPERTIES
 add_executable(deneb-admin-storage-tests tests/test_admin_storage.c src/api_http.c src/api_print_job.c src/upload_spool.c
     src/json_writer.c ../common/print/print_job_file.c ../common/print/print_job_review.c
     ../common/print/print_profile.c ../common/print/print_state_rules.c ../common/print/material_catalog.c
-    ../common/print/sha256.c)
+    ../common/print/sha256.c ../common/print/saved_job.c)
 target_include_directories(deneb-admin-storage-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
 target_compile_definitions(deneb-admin-storage-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_IMAGE_STORAGE
     DENEB_PRINT_JOB_LOCAL_SCAN_DIR=".")
@@ -367,7 +367,7 @@ if(NODE_EXECUTABLE)
     if(BUILD_HOST_STUB)
         add_executable(deneb-preview-api-fixture ${DENEB_API_SOURCES}
             src/api_admin.c src/upload_receipt.c src/history_queue.c
-            ../common/print/admin_settings.c
+            ../common/print/admin_settings.c ../common/print/saved_job.c
             ../common/print/sd_card.c ../common/print/background_action.c)
         target_compile_definitions(deneb-preview-api-fixture PRIVATE
             BACKEND_ZMQ_STUB DENEB_RAM_PREVIEW DENEB_IMAGE_ADMIN DENEB_IMAGE_STORAGE
@@ -394,7 +394,7 @@ if(NODE_EXECUTABLE)
             DENEB_RELEASE_CLIENT="./mock-release" DENEB_RELEASE_TIMEOUT_MS=1500)
         target_sources(deneb-api-upload-fixture PRIVATE src/api_admin.c src/admin_usb.c
             ../common/print/admin_settings.c ../common/print/background_action.c
-            ../common/print/sd_card.c)
+            ../common/print/saved_job.c ../common/print/sd_card.c)
         target_compile_definitions(deneb-api-upload-fixture PRIVATE
             DENEB_WEB_RESTART
             DENEB_WEB_USB DENEB_USB_LIST_MS=1000 DENEB_USB_SAVE_MS=1200 DENEB_USB_UPDATES_MS=900
