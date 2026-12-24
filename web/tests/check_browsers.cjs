@@ -286,6 +286,8 @@ async function checkPage(page, origin, wide) {
 
         await page.getByRole('link', { name: strings['web.nav.about'], exact: true }).click();
         await checkHeadings(page, strings['web.nav.about'], [strings['web.about.title']]);
+        await page.getByRole('link', { name: strings['web.about.notices'], exact: true }).waitFor();
+        await checkLayout(page, wide);
         await page.getByRole('link', { name: strings['web.nav.status'], exact: true }).click();
         await checkHeadings(page, strings['web.nav.status'], [
             strings['web.status.progress'], strings['web.status.temperatures'], strings['web.status.position'] + ' (mm)'

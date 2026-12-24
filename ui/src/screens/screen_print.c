@@ -35,7 +35,9 @@ static void load_usb_page(unsigned long long drive, unsigned offset, bool deferr
 #include "storage_prompt.h"
 #if !defined(DENEB_STATUS_ONLY) && !defined(DENEB_RAM_PREVIEW)
 #define PRINT_SAVED_JOBS
+#include "command_format.h"
 #include "print_import.h"
+#include "saved_job.h"
 #include <sys/file.h>
 #endif
 #endif
@@ -458,6 +460,15 @@ static bool poll_device_page(const char **notice)
             return false;
         device_running = false;
         if (!atomic_load(&cancel_device)) {
+#ifdef PRINT_SAVED_JOBS
+            /* The last job of a later page is gone. Read the page before it. */
+            if (saved_jobs && file_offset && !device_page.count && !device_page.info.partial) {
+                file_offset -= MAX_FILES;
+                queued_refresh = false;
+                device_queued = true;
+                return poll_device_page(notice);
+            }
+#endif
             local_files = device_page.local;
             file_entries = device_page.entries;
             file_count = device_page.count < 0 ? 0 : device_page.count;
@@ -588,13 +599,20 @@ static int preview_fd = -1;
 static deneb_sd_lease_t review_card = DENEB_SD_LEASE_INIT;
 static print_import_t copy;
 static bool copying, imported;
+/* The review shows a job on the accepted card that may be deleted, even if
+ * its preview cannot be read. */
+static bool deletable;
 static lv_obj_t *copy_notice, *usb_start;
+
+static const struct stat *saved_identity(void)
+{
+    return imported ? &copy.published : &file_entries[selected_idx].identity;
+}
 
 static bool saved_selection_current(void)
 {
     return selected_idx >= 0 && selected_idx < file_count &&
-           deneb_print_job_identity_current(preview_fd, imported ? &copy.published :
-                                            &file_entries[selected_idx].identity) &&
+           deneb_print_job_identity_current(preview_fd, saved_identity()) &&
            print_card_current(&review_card, &device_page.approval);
 }
 #endif
@@ -696,6 +714,7 @@ static void close_review(void)
     if (copying)
         print_import_cancel(&copy);
     copy_notice = usb_start = NULL;
+    deletable = false;
     deneb_sd_release(&review_card);
 #endif
 #endif
@@ -960,6 +979,183 @@ static void refresh_copy(void)
 }
 #endif
 
+#ifdef PRINT_SAVED_JOBS
+/* One deletion at a time. The worker owns the queue reservation and no
+ * screen object. The page stays until the result is known. */
+static struct {
+    char name[ENTRY_NAME], id[65];
+    int queue;
+    deneb_saved_delete_t result;
+    bool other_card;
+    atomic_bool done;
+} deletion;
+static bool deleting, delete_ended;
+static lv_obj_t *delete_status, *delete_button, *delete_cancel, *delete_cancel_label;
+
+static void *delete_worker(void *unused)
+{
+    (void)unused;
+    deletion.result = deneb_saved_job_delete(deletion.name, deletion.id);
+    /* A card that was not accepted fails like any other card problem. */
+    deletion.other_card = deletion.result == DENEB_SAVED_DELETE_FAILED &&
+                          deneb_sd_inspect(NULL, false) == DENEB_SD_CHANGED;
+    close(deletion.queue);
+    atomic_store(&deletion.done, true);
+    return NULL;
+}
+
+/* An attempt gives up the review's file and card, so both pages close and
+ * the list is read again. */
+static void leave_delete(void)
+{
+    screen_mgr_pop();
+    screen_mgr_pop();
+    if (saved_jobs)
+        load_file_page(file_offset, false);
+}
+
+/* The attempt is over. Say why, and leave only the way back. */
+static void show_delete_reason(deneb_saved_delete_t result, bool other_card)
+{
+    static const char *const reasons[] = {
+        [DENEB_SAVED_DELETE_UNKNOWN] = "print.delete_unknown",
+        [DENEB_SAVED_DELETE_BUSY] = "print.delete_busy",
+        [DENEB_SAVED_DELETE_CHANGED] = "print.changed",
+        [DENEB_SAVED_DELETE_FAILED] = "print.delete_failed"
+    };
+    delete_ended = true;
+    lv_label_set_text(delete_status, locale_get(other_card ? "storage.changed" : reasons[result]));
+    lv_obj_set_hidden(delete_button, true);
+    lv_label_set_text(delete_cancel_label, locale_get("print_conflict.close"));
+    lv_obj_remove_state(delete_cancel, LV_STATE_DISABLED);
+}
+
+static void refresh_delete(void)
+{
+    if (!deleting || !atomic_load(&deletion.done))
+        return;
+    deleting = false;
+    if (deletion.result == DENEB_SAVED_DELETE_DONE) {
+        leave_delete();
+        lv_label_set_text_fmt(status_msg, locale_get("print.deleted_fmt"), deletion.name);
+        return;
+    }
+    show_delete_reason(deletion.result, deletion.other_card);
+}
+
+static void cancel_delete(lv_event_t *event)
+{
+    (void)event;
+    if (delete_ended)
+        leave_delete();
+    else
+        screen_mgr_pop();
+}
+
+static void confirm_delete(lv_event_t *event)
+{
+    (void)event;
+    /* The status feed may lag. As the Web API does, reserve the empty
+     * queue, then ask the print service. Keep the queue until the worker
+     * ends, so nothing can wait for or start this file meanwhile. */
+    int queue = deneb_pending_job_file_lock_empty_default();
+    if (queue < 0 || atomic_load(&estimate.running) || !backend_print_start_allowed() ||
+        backend_send_command(DENEB_COMMAND_VERB_CHECK_IDLE, "{}")) {
+        if (queue >= 0)
+            close(queue);
+        lv_label_set_text(delete_status, locale_get("print.delete_busy"));
+        return;
+    }
+    strcpy(deletion.name, strrchr(review_path(), '/') + 1);
+    if (!deneb_saved_job_id(&device_page.approval, deletion.name, saved_identity(), deletion.id))
+        deletion.id[0] = '\0';
+    deletion.queue = queue;
+    deletion.result = DENEB_SAVED_DELETE_FAILED;
+    deletion.other_card = false;
+    atomic_store(&deletion.done, false);
+
+    /* The review holds a shared card lease, which would refuse our own
+     * deletion. Its open file would also move the freeing to this thread. */
+    stop_estimate();
+    if (preview_fd >= 0)
+        close(preview_fd);
+    preview_fd = -1;
+    deneb_sd_release(&review_card);
+    deleting = true;
+    lv_obj_add_state(delete_button, LV_STATE_DISABLED);
+    lv_obj_add_state(delete_cancel, LV_STATE_DISABLED);
+    lv_label_set_text(delete_status, locale_get("print.deleting"));
+    pthread_t worker;
+    if (pthread_create(&worker, NULL, delete_worker, NULL)) {
+        close(queue);
+        atomic_store(&deletion.done, true);
+    } else {
+        pthread_detach(worker);
+    }
+}
+
+/* Both buttons stay above the review's own row, so that a second tap on
+ * its Delete button cannot confirm. */
+static lv_obj_t *delete_layout(void)
+{
+    lv_obj_t *page = ui_create_screen(10, 0, false);
+    const char *slash = strrchr(review_name(), '/');
+    lv_obj_t *name = review_label(page, 300, slash ? slash + 1 : review_name(), UI_COLOR_CYAN);
+    lv_obj_set_style_text_font(name, &deneb_font_14, 0);
+    lv_obj_align(name, LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_t *question = review_label(page, 300, locale_get("print.delete_confirm"), UI_COLOR_TEXT);
+    lv_label_set_long_mode(question, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_align(question, LV_ALIGN_TOP_MID, 0, 28);
+    delete_cancel = ui_create_btn(page, 142, 40, locale_get("print.cancel"), &deneb_font_14,
+                                  UI_BTN_DEFAULT, cancel_delete, NULL, &delete_cancel_label);
+    lv_obj_align(delete_cancel, LV_ALIGN_TOP_LEFT, 0, 80);
+    delete_button = ui_create_btn(page, 142, 40, locale_get("print.delete"), &deneb_font_14,
+                                  UI_BTN_DANGER, confirm_delete, NULL, NULL);
+    lv_obj_align(delete_button, LV_ALIGN_TOP_RIGHT, 0, 80);
+    delete_status = review_label(page, 300, "", UI_COLOR_WARN);
+    lv_label_set_long_mode(delete_status, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_align(delete_status, LV_ALIGN_TOP_MID, 0, 130);
+    delete_ended = false;
+    return page;
+}
+
+static lv_obj_t *open_delete(void)
+{
+    lv_obj_t *page = delete_layout();
+    /* A rebuilt stack reopens the review first. If that lost the file,
+     * offer Cancel only. */
+    if (!deletable) {
+        lv_obj_add_state(delete_button, LV_STATE_DISABLED);
+        lv_label_set_text(delete_status, locale_get("print.changed"));
+    }
+    return page;
+}
+
+static void ask_delete(lv_event_t *event)
+{
+    (void)event;
+    static const screen_ops_t confirm = {
+        .name = "print.delete", .create = open_delete, .show_back = false,
+        .refresh = refresh_delete, .refresh_period_ms = 100
+    };
+    screen_mgr_push(&confirm);
+}
+
+/* Start only for a job whose preview was read. Delete keeps its place. */
+static void saved_actions(lv_obj_t *page, bool ready)
+{
+    lv_obj_t *actions = ui_create_transparent_box(page, 304, 36);
+    lv_obj_set_flex_flow(actions, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(actions, ready ? LV_FLEX_ALIGN_SPACE_BETWEEN : LV_FLEX_ALIGN_END,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    if (ready)
+        ui_create_btn(actions, 172, 36, locale_get("print.start"),
+                      &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL);
+    ui_create_btn(actions, 100, 36, locale_get("print.delete"),
+                  &deneb_font_12, UI_BTN_DEFAULT, ask_delete, NULL, NULL);
+}
+#endif
+
 /* Lay out the review from the loaded state: the name, the preview or its
  * frame beside the requirements, then Start or the preview notice. */
 static lv_obj_t *render_review(bool ready, bool ufp)
@@ -971,6 +1167,14 @@ static lv_obj_t *render_review(bool ready, bool ufp)
     lv_obj_t *name = review_label(title, 292, review_name(), UI_COLOR_CYAN);
     lv_obj_align(name, LV_ALIGN_LEFT_MID, 0, 0);
     if (!ready) {
+#ifdef PRINT_SAVED_JOBS
+        if (deletable) {
+            lv_obj_t *box = ui_create_transparent_box(page, 292, 116);
+            lv_obj_center(review_label(box, 292, locale_get("print.unreadable"), UI_COLOR_WARN));
+            saved_actions(page, false);
+            return page;
+        }
+#endif
         review_line(page, locale_get("print.changed"), UI_COLOR_WARN);
         return page;
     }
@@ -1024,6 +1228,12 @@ static lv_obj_t *render_review(bool ready, bool ufp)
         return page;
     }
 #endif
+#ifdef PRINT_SAVED_JOBS
+    if (saved_jobs || imported) {
+        saved_actions(page, true);
+        return page;
+    }
+#endif
     ui_create_btn(page, 252, 36, locale_get("print.start"),
                   &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL);
 #endif
@@ -1043,6 +1253,7 @@ static lv_obj_t *open_review(void)
         review_card = copy.card;
         review = copy.review;
         picture.data = copy.pixels;
+        deletable = true;
         return render_review(true, false);
     }
     if (saved_jobs && (deneb_sd_acquire_ready(&review_card) ||
@@ -1053,8 +1264,14 @@ static lv_obj_t *open_review(void)
 #endif
     preview_fd = preview_open(review_path(), &review, proc);
 #ifdef PRINT_SAVED_JOBS
-    if (saved_jobs && (preview_fd < 0 || !saved_selection_current()))
-        close_review();
+    if (saved_jobs) {
+        bool unreadable = preview_fd < 0 && selected_idx >= 0 && selected_idx < file_count;
+        bool current = preview_fd >= 0 && saved_selection_current();
+        if (!current)
+            close_review();
+        /* The delete steps check again that this is the listed file. */
+        deletable = current || unreadable;
+    }
 #endif
     if (preview_fd >= 0)
         picture.data = ufp ? deneb_print_job_file_read_ufp_thumbnail(proc) :
@@ -1156,6 +1373,47 @@ const screen_ops_t screen_print_review_example = {
     .name = "print.review", .create = review_example_create, .destroy = close_review,
     .show_back = true
 };
+#ifdef PRINT_SAVED_JOBS
+static lv_obj_t *saved_review_example(void)
+{
+    saved_jobs = true;
+    strcpy(selected_path, DENEB_SAVED_JOB_PREFIX "Bracket.gcode");
+    local_files = true;
+    return review_example(false);
+}
+
+static lv_obj_t *delete_example(void)
+{
+    saved_jobs = true;
+    strcpy(selected_path, DENEB_SAVED_JOB_PREFIX "Bracket.gcode");
+    return delete_layout();
+}
+
+static lv_obj_t *delete_unknown_example(void)
+{
+    lv_obj_t *page = delete_example();
+    show_delete_reason(DENEB_SAVED_DELETE_UNKNOWN, false);
+    return page;
+}
+
+static void close_saved_example(void)
+{
+    close_review();
+    saved_jobs = local_files = false;
+    selected_path[0] = '\0';
+}
+
+const screen_ops_t screen_saved_review_example = {
+    .name = "print.review", .create = saved_review_example, .destroy = close_saved_example,
+    .show_back = true
+};
+const screen_ops_t screen_saved_delete_example = {
+    .name = "print.delete", .create = delete_example, .destroy = close_saved_example
+};
+const screen_ops_t screen_saved_delete_unknown_example = {
+    .name = "print.delete", .create = delete_unknown_example, .destroy = close_saved_example
+};
+#endif
 #if defined(PRINT_SAVED_JOBS) && defined(PRINT_USB_MOUNT)
 static lv_obj_t *import_example_create(void) { return review_example(true); }
 

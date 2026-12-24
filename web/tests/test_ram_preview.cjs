@@ -74,6 +74,8 @@ async function dashboard(owner, lighttpd, openssl) {
         .replace('/var/run/deneb-api.sock', socketPath)
         .replace('mod_mbedtls', 'mod_openssl');
     fs.writeFileSync(path.join(cwd, 'preview.conf'), config);
+    fs.mkdirSync(path.join(cwd, 'locales/legal'));
+    fs.writeFileSync(path.join(cwd, 'locales/legal/README.txt'), 'notices');
     const proxy = spawn(lighttpd, ['-D', '-f', 'preview.conf'], {cwd});
     let log = '';
     proxy.stderr.on('data', chunk => { log += chunk; });
@@ -102,8 +104,21 @@ async function dashboard(owner, lighttpd, openssl) {
         for (let i = 0; i < 150; i++) {
             apiCount = descriptors(owner);
             proxyCount = descriptors(proxy);
-            if (apiCount === apiBase && proxyCount === proxyBase) return;
+            if (apiCount === apiBase && proxyCount === proxyBase) break;
             await delay(20);
+        }
+        if (apiCount === apiBase && proxyCount === proxyBase) {
+            // The licence notices are readable as text here too. Ask last:
+            // the proxy can keep a static file open for a while.
+            const [reply] = await once(http.get('http://deneb.local/legal/README.txt', {
+                createConnection: () => tls.connect({host: '127.0.0.1', port, servername: 'deneb.local', ca: cert})
+            }), 'response');
+            reply.resume();
+            await once(reply, 'end');
+            assert.equal(reply.statusCode, 200);
+            assert.equal(reply.headers['content-type'], 'text/plain; charset=utf-8');
+            assert.equal(reply.headers['x-content-type-options'], 'nosniff');
+            return;
         }
         assert.fail(`Preview connections did not drain to idle. API had ${apiCount} descriptors, expected ${apiBase}. ` +
             `Proxy had ${proxyCount}, expected ${proxyBase}.`);

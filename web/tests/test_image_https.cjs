@@ -179,6 +179,10 @@ touch changed
     for (const name of ['index.html', 'maintenance.html', 'assets'])
         fs.cpSync(path.join(staged, name), path.join(www, name), {recursive: true});
     fs.writeFileSync(path.join(www, 'test.conf'), 'private');
+    const notices = path.join(root, 'usr/share/doc/deneb');
+    fs.mkdirSync(notices, {recursive: true});
+    fs.writeFileSync(path.join(notices, 'README.txt'), 'notices');
+    fs.symlinkSync('../../doc/deneb', path.join(www, 'legal'));
     const installed = fs.readFileSync(path.join(files, 'lighttpd.conf'), 'utf8');
     const configure = (port, tlsPort) => installed
         .replace('server.port = 80', 'server.port = ' + port)
@@ -1196,7 +1200,8 @@ touch changed
         assert.equal(await usbVersions(), visible ? true : undefined);
         if (!visible) assert.equal((await compareVersions()).status, 403);
         assert.equal((await usbRoot()).status, visible ? 409 : 403);
-        assert.equal((await request(true, '/index.html')).status, visible ? 200 : 404);
+        for (const page of ['/index.html', '/legal/README.txt'])
+            assert.equal((await request(true, page)).status, visible ? 200 : 404, page);
         assert.equal(await readSound(), visible ? true : undefined);
         if (!visible) assert.equal((await setSound('off')).status, 403);
         assert.equal((await request(true, admin)).status, 200);

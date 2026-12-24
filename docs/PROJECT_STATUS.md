@@ -53,8 +53,9 @@ summarizes what owners can use.
   archive digest](evidence/IMAGE_PRODUCT_2026-12-12.md#source-records-and-kernel-identity-on-2026-12-14)
   (**HOST**). Each image carries its [license texts, notices and source
   offer](evidence/IMAGE_PRODUCT_2026-12-12.md#licence-notices-and-corresponding-source-on-2026-12-14),
-  and CI keeps its corresponding source beside it (**HOST**). Signed releases
-  and an image hash that is the same for every build of a commit remain open.
+  which the Web About page opens, and CI keeps its corresponding source
+  beside it (**HOST**). Signed releases and an image hash that is the same
+  for every build of a commit remain open.
 - The [RAM preview](evidence/USB_REVIEW_2026-12-14.md) tested setup, live
   temperatures and removal during USB review on one printer. It started
   no print. The six flash comparisons exclude the writable overlay.

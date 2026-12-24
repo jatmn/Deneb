@@ -4,7 +4,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=deneb-web
 PKG_VERSION:=1
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 PKG_LICENSE:=MPL-2.0 Zlib
 PKG_BUILD_FLAGS:=no-mips16
 
@@ -51,6 +51,7 @@ define Package/deneb-web/install
 	$(INSTALL_BIN) ./files/deneb-web.init $(1)/etc/init.d/deneb-web
 	$(INSTALL_DATA) ./files/$(if $(filter ON,$(DENEB_RAM_PREVIEW)),preview.conf,lighttpd.conf) $(1)/etc/deneb/lighttpd.conf
 	$(CP) $(PKG_INSTALL_DIR)/usr/share/deneb/www/* $(PKG_BUILD_DIR)/web/www/locales $(1)/usr/share/deneb/www/
+	ln -s ../../doc/deneb $(1)/usr/share/deneb/www/legal
 	ln -s ../usr/share/deneb/www $(1)/www/deneb
 endef
 

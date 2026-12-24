@@ -784,6 +784,14 @@ if (( notices_ok )); then
              sed 's/^ *//; s/ *$//' | grep -vx -e '-' -e '' | sort -u)
     grep -Fq '/usr/share/deneb/motion-controller/stock/README.md' "$doc/SOURCE-OFFER.txt" ||
         fail "source offer does not route the stock controller firmware to its notice"
+    # The Web pages serve this folder at /legal/. Its index links every other
+    # file once, and all of them are plain text files the server lets through.
+    [[ $(readlink "$rootfs/usr/share/deneb/www/legal") == ../../doc/deneb ]] ||
+        fail "the Web pages do not link the licence notices"
+    held=$(find "$doc" -mindepth 1 ! -type d ! -path "$doc/index.html" -printf '%P %y\n' | sort)
+    linked=$({ sed -n 's|^<li><a href="\([A-Za-z0-9._+~/-]*\.txt\)">\1</a>$|\1 f|p' "$doc/index.html" 2>/dev/null || true; } | sort)
+    [[ -n $linked && $linked == "$held" && ! -L $doc/index.html ]] ||
+        fail "the licence notices index does not link each file once"
 fi
 
 # 4. Installed package manifest checks.

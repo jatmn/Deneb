@@ -90,6 +90,19 @@ async function run() {
     const staged = path.resolve(path.dirname(api), 'image-www');
     fs.cpSync(staged, www, { recursive: true });
     fs.writeFileSync(path.join(www, 'private.conf'), 'private');
+    // The licence notices, linked into the static root as in the package.
+    const notices = path.join(root, 'doc/deneb');
+    for (const name of ['licenses', 'notices'])
+        fs.mkdirSync(path.join(notices, name), { recursive: true });
+    const notice = 'Notices from tool\nCopyright © 2026 Example\n';
+    for (const name of ['README.txt', 'SOURCE-OFFER.txt', 'licenses/GPL-2.0.txt', 'notices/tool-1.0~a1b2.txt'])
+        fs.writeFileSync(path.join(notices, name), notice);
+    fs.writeFileSync(path.join(notices, 'index.html'), '<!DOCTYPE html>');
+    for (const name of ['.init', '.sh', '.md', '.conf', '.pem'].map(suffix => 'notices/private' + suffix))
+        fs.writeFileSync(path.join(notices, name), 'private');
+    for (const file of [path.join(www, 'private.txt'), path.join(root, 'doc/private.txt')])
+        fs.writeFileSync(file, 'private');
+    fs.symlinkSync('../doc/deneb', path.join(www, 'legal'));
     const installed = fs.readFileSync(path.join(files, 'lighttpd.conf'), 'utf8');
     const configure = (port, tlsPort) => installed
         .replace('server.port = 80', 'server.port = ' + port)
@@ -226,10 +239,13 @@ async function run() {
     // redirect. A query string is dropped; no page reads one.
     const asset = 'assets/' + fs.readdirSync(path.join(www, 'assets')).find(name => name.endsWith('.css'));
     const pages = { '/': 200, '/index.html': 200, '/maintenance.html': 200, ['/' + asset]: 200,
-                    '/missing.html': 404 };
+                    '/missing.html': 404, '/legal/': 200, '/legal/README.txt': 200,
+                    '/legal/notices/tool-1.0~a1b2.txt': 200, '/legal/missing.txt': 404 };
     // Private file types are refused on both transports, before any redirect.
     for (const secure of [false, true])
-        refusedByProxy(await request(secure, '/private.conf'), 'private file');
+        for (const file of ['/private.conf', '/private.txt',
+            ...['.init', '.sh', '.md', '.conf', '.pem'].map(suffix => '/legal/notices/private' + suffix)])
+            refusedByProxy(await request(secure, file), file);
     for (const [page, status] of Object.entries(pages)) {
         for (const method of ['GET', 'HEAD']) {
             const redirect = await request(false, page + '?q=1', method);
@@ -244,6 +260,24 @@ async function run() {
         const secure = await request(true, page);
         assert.equal(secure.status, status, page);
         transportHeaders(secure, page);
+    }
+    // The notices are plain text files, sent as they are, to same-origin
+    // and direct requests only, and lead nowhere outside their folder.
+    for (const name of ['README.txt', 'SOURCE-OFFER.txt', 'licenses/GPL-2.0.txt', 'notices/tool-1.0~a1b2.txt']) {
+        const reply = await request(true, '/legal/' + name, 'GET', '', { 'Sec-Fetch-Site': 'same-origin' });
+        assert.equal(reply.status, 200, name);
+        assert.equal(Buffer.from(reply.body, 'latin1').toString(), notice);
+        assert.equal(reply.headers['content-type'], 'text/plain; charset=utf-8');
+        assert.equal(reply.headers['cache-control'], 'no-store');
+    }
+    refusedByProxy(await request(true, '/legal/README.txt', 'GET', '', { 'Sec-Fetch-Site': 'cross-site' }), 'cross-site');
+    refusedByProxy(await request(true, '/legal/README.txt', 'OPTIONS'), 'OPTIONS');
+    refusedByProxy(await request(true, '/legal/licenses/'), 'folder without an index');
+    for (const target of ['/legal/../private.txt', '/legal/%2e%2e/private.txt', '/legal/..%2fprivate.txt',
+        '/legal/../../doc/private.txt', '/legal/%2e%2e%2f%2e%2e%2fdoc/private.txt', '/legal/..%5cprivate.txt']) {
+        const reply = await request(true, target);
+        assert.ok([400, 403, 404].includes(reply.status), shown(reply, target));
+        assert.doesNotMatch(reply.body, /private$/, target);
     }
     // Mixed content: staged pages and assets load nothing over plain HTTP.
     const svgNamespace = /http:\/\/www\.w3\.org\/2000\/svg/g;

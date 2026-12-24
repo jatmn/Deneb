@@ -154,6 +154,11 @@ Deneb.loadAbout = function() {
         var platform = document.getElementById('about-platform');
         if (platform) platform.textContent = data.image_platform || '';
     });
+    // Only an image build carries the notices. Without them, show no link.
+    fetch('legal/', {credentials: 'omit'}).then(function(reply) {
+        var link = document.getElementById('about-legal');
+        if (link) link.hidden = !reply.ok;
+    }).catch(function() {});
 };
 
 Deneb.showPairing = function(data) {

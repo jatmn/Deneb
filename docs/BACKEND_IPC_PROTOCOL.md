@@ -316,6 +316,10 @@ web/API path spools a file or registers a pending native job, and before
 the local cluster upload API. Invalid, incomplete, or out-of-volume bounds
 produce a non-overridable validation failure instead of falling back to stock
 coordinator file handling.
+`common/print/saved_job.*` owns deleting a saved job from the microSD card, for
+the Web API and the touchscreen. Its caller first reserves the empty print
+queue and sends `CHECK_IDLE`, and keeps the reservation until the result is
+known.
 `common/print/printer_identity.*` owns the fallback hostname and system GUID
 reads shared by Cura cluster printer/job responses and UM system endpoints.
 `common/print/material_catalog.*` owns Cura/touchscreen material XML

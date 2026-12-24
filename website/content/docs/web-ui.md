@@ -126,6 +126,8 @@ The printer generates a self-signed certificate the first time the Web UI starts
 
 Shows **Motion controller** firmware, machine type, and PCB ID from `M115` (**Partial** if some fields are omitted, **Unknown** if unreported, `--` when unavailable) plus **Target printer**.
 
+**License files and source offer** opens the license texts, copyright notices and source offer that the image carries. You can also open `https://PRINTER_IP/legal/`. Anyone on the network can read them without signing in, while the Web pages are on.
+
 ## Cura and plain HTTP
 
 Cura communicates over plain HTTP on port 80 without a password, even when the Web UI is password-protected. Print jobs, job controls, and material uploads from Cura are unencrypted on the LAN; browser requests on port 80 redirect to HTTPS. See [Network security](/docs/network-security/) for the full boundary.
