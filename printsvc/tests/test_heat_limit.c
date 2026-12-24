@@ -193,6 +193,30 @@ static void test_pause(bool warm)
     expect_stop("bed_timeout", "build plate did not reach 110 C within 30 minutes");
 }
 
+/* A plate that is ready costs nothing while Resume heats the nozzle. */
+static void test_resume_dip(void)
+{
+    start("M104 S210\nM190 S110\nG1 X10 Y10\n", "");
+    until_wait(FAKE_BED);
+    f.current[FAKE_NOZZLE] = 210;
+    f.current[FAKE_BED] = 60;
+    hold(30 * MINUTE - 30 * STEP, DENEB_PRINT_STATE_PREPARING);
+    send_ok("PAUSE<{}");
+    for (int i = 0; i < 50 && svc.status.state != DENEB_PRINT_STATE_PAUSED; ++i)
+        fake_turn(&f, &svc, STEP);
+    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    f.current[FAKE_NOZZLE] = 30;
+    send_ok("RESUME<{}");
+    for (int i = 0; i < 80; ++i) {
+        f.current[FAKE_BED] = i < 5 || (i >= 65 && i < 70) ? 108.5 : 110;
+        fake_turn(&f, &svc, STEP);
+        assert(svc.job_active && !svc.abort_requested && !svc.status.fault);
+    }
+    f.current[FAKE_NOZZLE] = 210;
+    until("G1 X10 Y10");
+    stop();
+}
+
 int main(void)
 {
     char dir[] = "./heat-XXXXXX";
@@ -203,6 +227,7 @@ int main(void)
     test_job_targets();
     test_pause(true);
     test_pause(false);
+    test_resume_dip();
     assert(!chdir("..") && !rmdir(dir));
     return 0;
 }

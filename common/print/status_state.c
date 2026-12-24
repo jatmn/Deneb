@@ -43,11 +43,9 @@ int deneb_status_state_heater_allowed(const deneb_backend_status_state_t *state)
                                              state->is_paused, state->is_printing);
 }
 
-/* The service ended the last job because a heater was too slow. Returns the
- * history result, or NULL. */
-static const char *heat_timeout(const deneb_backend_status_state_t *state)
+const char *deneb_status_state_heat_timeout(const deneb_backend_status_state_t *state)
 {
-    if (!state->has_error)
+    if (!state || !state->has_error)
         return NULL;
     if (!strcmp(state->error_key, DENEB_PRINT_BED_TIMEOUT))
         return DENEB_PRINT_BED_TIMEOUT;
@@ -68,7 +66,7 @@ int deneb_status_state_print_start_allowed(const deneb_backend_status_state_t *s
                       !strcmp(state->error_category, "command")) ||
                      (!strcmp(state->error_key, "storage_fault") &&
                       !strcmp(state->error_category, "storage"));
-    bool retry = ((state->policy_refused && preflight) || heat_timeout(state)) &&
+    bool retry = ((state->policy_refused && preflight) || deneb_status_state_heat_timeout(state)) &&
                  state->has_native_active && !state->native_active &&
                  state->has_native_stop_allowed && !state->native_stop_allowed &&
                  state->manual_state != DENEB_MANUAL_ERROR &&
@@ -178,8 +176,8 @@ int deneb_status_state_transition_from_pair(
             !strcmp(curr->plate_job_uuid, prev->uuid) &&
             !strcmp(curr->current_req, DENEB_PRINT_REQ_IDLE))
             transition->completion_label = "stopped";
-        else if (heat_timeout(curr))
-            transition->completion_label = heat_timeout(curr);
+        else if (deneb_status_state_heat_timeout(curr))
+            transition->completion_label = deneb_status_state_heat_timeout(curr);
         else
             transition->completion_label =
                 deneb_print_completion_state_label_with_req(

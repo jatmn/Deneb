@@ -267,9 +267,12 @@ int deneb_pause_resume_control_pause(deneb_print_service_t *svc,
  * rest of its own time, and Resume's own limit starts when it is ready. */
 static int poll_resume_plate(deneb_print_service_t *svc)
 {
-    if (!svc->resume_policy_pending ||
-        deneb_heater_wait_bed_ready(&svc->paused_heater_wait, &svc->status))
+    if (!svc->resume_policy_pending)
         return 0;
+    if (deneb_heater_wait_bed_ready(&svc->paused_heater_wait, &svc->status)) {
+        svc->paused_heater_wait.counted_at_ms = 0; /* not the time at its target */
+        return 0;
+    }
     deneb_error_t late = deneb_heater_wait_count(&svc->paused_heater_wait, &svc->status,
                                                  deneb_service_context_monotonic_ms());
     if (late.code != DENEB_ERROR_NONE) {
