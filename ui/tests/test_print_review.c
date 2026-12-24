@@ -3,6 +3,7 @@
  * mismatch page. Every fixture is generated here; none is a slicer file. */
 #undef NDEBUG
 #include "../src/screens/screen_print.c"
+#include "command_format.h"
 #include "pending_job_file.h"
 #include "print_usb_stage.h"
 
@@ -11,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -74,12 +76,31 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool empty)
 }
 uint64_t deneb_sd_offer_replacement(void) { return 0; }
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token) { abort(); }
+static int card_lock(int mode)
+{
+    int fd = open("maintenance.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    assert(fd >= 0);
+    if (flock(fd, mode | LOCK_NB)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
-    lease->volume = ready ? open("local", O_RDONLY | O_DIRECTORY) : -1;
-    return lease->volume < 0 ? DENEB_SD_LEASE_ABSENT : 0;
+    lease->lock = ready ? card_lock(LOCK_SH) : -1;
+    lease->volume = lease->lock >= 0 ? open("local", O_RDONLY | O_DIRECTORY) : -1;
+    if (lease->volume >= 0)
+        return 0;
+    deneb_sd_release(lease);
+    return DENEB_SD_LEASE_ABSENT;
 }
 int deneb_sd_pin_approval(void) { return open("receipt", O_RDONLY); }
+bool deneb_sd_approval_current(int pin)
+{
+    struct stat pinned, named;
+    return !fstat(pin, &pinned) && !stat("receipt", &named) && pinned.st_ino == named.st_ino;
+}
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 {
     return ready && lease->volume >= 0;
@@ -88,6 +109,8 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 {
     if (lease->volume >= 0)
         assert(!close(lease->volume));
+    if (lease->lock >= 0)
+        assert(!close(lease->lock));
     *lease = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
 }
 
@@ -109,12 +132,19 @@ int backend_send_gcodes(const char *const *gcodes, size_t count)
     forbidden++;
     return -1;
 }
+/* Deleting asks only whether the print service is idle. The queue must be
+ * reserved by then, or a job could be queued after the answer. */
+static unsigned idle_checks;
+static bool service_busy;
 int backend_send_command(const char *cmd, const char *args)
 {
-    (void)cmd;
-    (void)args;
-    forbidden++;
-    return -1;
+    if (strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE) || strcmp(args, "{}")) {
+        forbidden++;
+        return -1;
+    }
+    assert(deneb_pending_job_file_lock_empty_default() < 0);
+    idle_checks++;
+    return service_busy ? -1 : 0;
 }
 int backend_send_pending_instruction(const deneb_pending_job_file_t *shown, const char *instruction)
 {
@@ -558,6 +588,40 @@ static void click(const char *text)
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
 }
 
+/* The page title may equal a button's text, so look only at buttons. */
+static lv_obj_t *find_button(lv_obj_t *object, const char *text)
+{
+    if (lv_obj_is_hidden(object))
+        return NULL;
+    if (lv_obj_check_type(object, &lv_button_class) && find_label(object, text))
+        return object;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(object); i++) {
+        lv_obj_t *button = find_button(lv_obj_get_child(object, i), text);
+        if (button)
+            return button;
+    }
+    return NULL;
+}
+
+static lv_obj_t *button(const char *key)
+{
+    return find_button(lv_screen_active(), locale_get(key));
+}
+
+static void press(const char *key)
+{
+    lv_obj_t *target = button(key);
+    assert(target && !lv_obj_has_state(target, LV_STATE_DISABLED));
+    lv_obj_send_event(target, LV_EVENT_CLICKED, NULL);
+}
+
+static void run_timers(void)
+{
+    lv_tick_inc(100);
+    lv_timer_handler();
+    usleep(1000);
+}
+
 static void write_text(const char *path, const char *text)
 {
     FILE *f = fopen(path, "w");
@@ -941,6 +1005,17 @@ static void check_import(void)
     assert(fcntl(volume, F_GETFD) < 0 && errno == EBADF);
     assert(!unlink(path));
 
+    /* The new copy is a saved job, so it can go. The drive keeps its file. */
+    begin_copy(false);
+    finish_copy("print.start");
+    press("print.delete");
+    assert(shown("gear.gcode") && shown(locale_get("print.delete_confirm")));
+    press("print.delete");
+    for (int i = 0; i < 5000 && strcmp(screen_mgr_current_name(), "menu.print"); ++i)
+        run_timers();
+    assert(shown("Deleted: gear.gcode") && shown("gear.ufp") && access(path, F_OK));
+    assert(!access("usb/Parts/gear.ufp", F_OK) && sent_jobs == before);
+
     begin_copy(false);
     finish_copy("print.start");
     assert(imported && shown("deneb-uploads/gear.gcode") && sent_jobs == before);
@@ -1072,6 +1147,224 @@ static void check_saved_jobs(void)
     assert(!unlink(DENEB_PRINT_JOB_SPOOL_DIR "/link.gcode"));
     assert(!unlink(DENEB_PRINT_JOB_SPOOL_DIR "/.temp.gcode"));
     assert(!unlink(DENEB_PRINT_JOB_SPOOL_DIR "/file.ufp") && !unlink(path));
+    assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("local"));
+}
+
+/* Fail or hold the write that makes a deletion last. */
+static atomic_bool fail_sync, hold_sync, sync_waiting;
+int __real_fsync(int fd);
+int __wrap_fsync(int fd)
+{
+    if (atomic_load(&hold_sync)) {
+        atomic_store(&sync_waiting, true);
+        while (atomic_load(&hold_sync))
+            usleep(1000);
+    }
+    if (atomic_load(&fail_sync)) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_fsync(fd);
+}
+
+#define KEEP DENEB_PRINT_JOB_SPOOL_DIR "/Keep.gcode"
+#define BRACKET DENEB_PRINT_JOB_SPOOL_DIR "/Bracket.gcode"
+
+static unsigned open_files(void)
+{
+    unsigned count = 0;
+    DIR *dir = opendir("/proc/self/fd");
+    assert(dir);
+    while (readdir(dir))
+        count++;
+    assert(!closedir(dir));
+    return count;
+}
+
+/* Open the confirmation for a listed job. It must name that job. */
+static void ask_to_delete(const char *name)
+{
+    lv_obj_t *row = find_button(lv_screen_active(), name);
+    assert(row);
+    lv_obj_send_event(row, LV_EVENT_CLICKED, NULL);
+    click(locale_get("print.review"));
+    assert(button("print.start") && button("print.delete"));
+    press("print.delete");
+    assert(!strcmp(screen_mgr_current_name(), "print.delete") && shown(name));
+    assert(shown(locale_get("print.delete_confirm")) && !button("print.start"));
+}
+
+/* Confirm, and expect the reason on the page. Close returns to a list
+ * that was read again. */
+static void expect_refusal(const char *reason)
+{
+    press("print.delete");
+    for (int i = 0; i < 5000 && !button("print_conflict.close"); ++i)
+        run_timers();
+    assert(shown(locale_get(reason)) && !button("print.delete") && !button("print.cancel"));
+    press("print_conflict.close");
+    assert(!strcmp(screen_mgr_current_name(), "menu.print"));
+    wait_for_files();
+}
+
+static void expect_deleted(const char *name)
+{
+    char message[128];
+    for (int i = 0; i < 5000 && strcmp(screen_mgr_current_name(), "menu.print"); ++i)
+        run_timers();
+    wait_for_files();
+    snprintf(message, sizeof(message), locale_get("print.deleted_fmt"), name);
+    assert(shown(message) && !shown(name) && !*selected_path);
+}
+
+static void check_delete(void)
+{
+    unsigned before = sent_jobs, checks = idle_checks;
+    assert(!mkdir("local", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0700));
+    write_text("receipt", "accepted");
+    write_text(KEEP, "G1 X1\n;TIME:60\n");
+    write_text(BRACKET, "G1 X1\n");
+
+    /* A file on the drive never gets the button. */
+    screen_mgr_push(&screen_print);
+    wait_for_files();
+    click("match.gcode");
+    click(locale_get("print.review"));
+    assert(button("print.start") && button("print.import") && !button("print.delete"));
+    click(LV_SYMBOL_LEFT);
+    click(locale_get("print.saved"));
+    wait_for_files();
+    assert(file_count == 2);
+
+    /* Cancel returns to a review that can still start the job. */
+    ask_to_delete("Bracket.gcode");
+    press("print.cancel");
+    assert(!strcmp(screen_mgr_current_name(), "print.review") && preview_fd >= 0);
+    assert(!access(BRACKET, F_OK) && button("print.start") && idle_checks == checks);
+    click(LV_SYMBOL_LEFT);
+
+    /* A waiting job, a busy printer or service, and a time estimate that
+     * still reads the file. None of them costs the page its file. */
+    ask_to_delete("Bracket.gcode");
+    write_text(DENEB_PENDING_JOB_PATH, "pending");
+    press("print.delete");
+    assert(shown(locale_get("print.delete_busy")) && idle_checks == checks);
+    assert(!unlink(DENEB_PENDING_JOB_PATH));
+    observed.plate_id = 42;
+    press("print.delete");
+    observed.plate_id = 0;
+    atomic_store(&estimate.running, true);
+    press("print.delete");
+    atomic_store(&estimate.running, false);
+    assert(shown(locale_get("print.delete_busy")) && idle_checks == checks);
+    service_busy = true;
+    press("print.delete");
+    service_busy = false;
+    assert(shown(locale_get("print.delete_busy")) && idle_checks == ++checks);
+    int queue = deneb_pending_job_file_lock_empty_default();
+    assert(queue >= 0 && !close(queue) && preview_fd >= 0 && !access(BRACKET, F_OK));
+
+    /* An upload or a print holds the card. */
+    int other = card_lock(LOCK_SH);
+    assert(other >= 0);
+    expect_refusal("print.delete_busy");
+    assert(!close(other) && !access(BRACKET, F_OK) && shown("Bracket.gcode"));
+
+    /* A replaced file and a replaced card are not what was shown. */
+    ask_to_delete("Bracket.gcode");
+    assert(!rename(BRACKET, "previous"));
+    write_text(BRACKET, "G1 X1\n");
+    expect_refusal("print.changed");
+    assert(!access(BRACKET, F_OK));
+    ask_to_delete("Bracket.gcode");
+    assert(!rename("receipt", "old-receipt"));
+    write_text("receipt", "accepted");
+    expect_refusal("print.changed");
+    assert(!access(BRACKET, F_OK));
+    ask_to_delete("Bracket.gcode");
+    ready = false;
+    press("print.delete");
+    for (int i = 0; i < 5000 && !button("print_conflict.close"); ++i)
+        run_timers();
+    ready = true;
+    assert(shown(locale_get("print.delete_failed")) && !access(BRACKET, F_OK));
+    press("print_conflict.close");
+    wait_for_files();
+
+    /* The card did not confirm the deletion, so never claim success. */
+    ask_to_delete("Bracket.gcode");
+    atomic_store(&fail_sync, true);
+    expect_refusal("print.delete_unknown");
+    atomic_store(&fail_sync, false);
+    assert(!shown("Bracket.gcode") && !shown("Deleted: Bracket.gcode") && shown("Keep.gcode"));
+
+    /* Until the result is known nothing can use the card or the queue,
+     * and the page cannot be left. */
+    write_text(BRACKET, "G1 X1\n");
+    click(LV_SYMBOL_REFRESH);
+    wait_for_files();
+    unsigned files = open_files();
+    ask_to_delete("Bracket.gcode");
+    atomic_store(&hold_sync, true);
+    press("print.delete");
+    for (int i = 0; i < 5000 && !atomic_load(&sync_waiting); ++i)
+        usleep(1000);
+    run_timers();
+    assert(atomic_load(&sync_waiting) && shown(locale_get("print.deleting")));
+    assert(!button(LV_SYMBOL_LEFT) && card_lock(LOCK_SH) < 0);
+    assert(deneb_pending_job_file_lock_empty_default() < 0);
+    assert(lv_obj_has_state(button("print.cancel"), LV_STATE_DISABLED));
+    assert(lv_obj_has_state(button("print.delete"), LV_STATE_DISABLED));
+    lv_obj_send_event(button("print.cancel"), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(button("print.delete"), LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), "print.delete"));
+    atomic_store(&hold_sync, false);
+    expect_deleted("Bracket.gcode");
+    assert(access(BRACKET, F_OK) && !access(KEEP, F_OK) && shown("Keep.gcode"));
+    assert(file_count == 1 && open_files() == files);
+    queue = deneb_pending_job_file_lock_empty_default();
+    other = card_lock(LOCK_EX);
+    assert(queue >= 0 && !close(queue) && other >= 0 && !close(other));
+
+    /* The only job of the second page: show the first page again. */
+    char path[80];
+    for (int i = 0; i < MAX_FILES; ++i) {
+        snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_DIR "/part%02d.gcode", i);
+        write_text(path, "G1 X1\n");
+    }
+    click(LV_SYMBOL_REFRESH);
+    wait_for_files();
+    lv_obj_t *number = find_label(lv_screen_active(), "Page 1");
+    assert(number && more_files);
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_parent(number), 2), LV_EVENT_CLICKED, NULL);
+    wait_for_files();
+    assert(file_offset == MAX_FILES && file_count == 1);
+    char last[64];
+    strcpy(last, file_entries[0].name);
+    ask_to_delete(last);
+    press("print.delete");
+    expect_deleted(last);
+    assert(!file_offset && file_count == MAX_FILES && !more_files);
+
+    /* A rebuilt stack, as after a language change, loses the file. */
+    ask_to_delete(file_entries[0].name);
+    screen_mgr_rebuild_stack();
+    assert(shown(locale_get("print.changed")));
+    assert(lv_obj_has_state(button("print.delete"), LV_STATE_DISABLED));
+    press("print.cancel");
+    assert(shown(locale_get("print.changed")) && !button("print.delete"));
+    click(LV_SYMBOL_LEFT);
+    screen_mgr_pop();
+
+    assert(sent_jobs == before && !access("usb/match.gcode", F_OK));
+    write_text(KEEP, "");
+    assert(!unlink(KEEP));
+    for (int i = 0; i < MAX_FILES; ++i) {
+        snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_DIR "/part%02d.gcode", i);
+        write_text(path, "");
+        assert(!unlink(path));
+    }
+    assert(!unlink("receipt") && !unlink("old-receipt") && !unlink("previous"));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("local"));
 }
 
@@ -1224,15 +1517,67 @@ static void check_pages(const char *dir)
     check_usb_names();
     check_hidden();
     check_saved_jobs();
+    check_delete();
     check_import();
     check_plain_copy();
     assert(forbidden == 0);
     free(red.data);
     const char *names[] = { "usb/match.gcode", "usb/mismatch.gcode", "usb/nozzle.gcode",
-                            "usb/broken.gcode", "uci", "material", "nozzle" };
+                            "usb/broken.gcode", "uci", "material", "nozzle", "maintenance.lock" };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         assert(!unlink(names[i]));
     assert(!rmdir("usb"));
+}
+
+/* The button for this key, with its whole text inside the display. */
+static lv_area_t fitted_button(lv_obj_t *page, const char *key)
+{
+    lv_obj_t *target = find_button(page, locale_get(key));
+    assert(target);
+    lv_area_t area;
+    lv_obj_get_coords(target, &area);
+    assert(area.x1 >= 0 && area.x2 < 320 && area.y1 >= UI_HEADER_H && area.y2 < 240);
+    lv_obj_t *text = find_label(target, locale_get(key));
+    assert(lv_obj_get_width(text) <= lv_obj_get_content_width(target));
+    return area;
+}
+
+/* Delete stands apart from Start. Its confirmation is above both, so a
+ * second tap in the same place cannot confirm. */
+static void check_delete_layout(void)
+{
+    saved_jobs = local_files = true;
+    lv_obj_t *page = render_review(true, false);
+    lv_obj_update_layout(page);
+    lv_area_t start = fitted_button(page, "print.start"), ask = fitted_button(page, "print.delete");
+    assert(ask.x1 - start.x2 > 24 && lv_obj_get_scroll_bottom(page) <= 0);
+    lv_obj_send_event(find_button(page, locale_get("print.delete")), LV_EVENT_CLICKED, NULL);
+    close_review();
+    lv_obj_delete(page);
+    saved_jobs = local_files = false;
+
+    page = lv_screen_active();
+    lv_obj_t *question = find_label(page, locale_get("print.delete_confirm"));
+    lv_obj_t *status = find_label(page, locale_get("print.changed"));
+    assert(question && status);
+    lv_obj_update_layout(page);
+    lv_area_t cancel = fitted_button(page, "print.cancel"), confirm = fitted_button(page, "print.delete"), area;
+    lv_obj_get_coords(question, &area);
+    assert(area.x1 >= 0 && area.x2 < 320 && area.y2 < cancel.y1);
+    assert(cancel.x2 < confirm.x1 && confirm.y2 < ask.y1);
+    const char *reasons[] = {"print.changed", "print.deleting", "print.delete_busy",
+                             "print.delete_unknown", "print.delete_failed"};
+    for (size_t i = 0; i < sizeof(reasons) / sizeof(reasons[0]); i++) {
+        lv_label_set_text(status, locale_get(reasons[i]));
+        lv_obj_update_layout(page);
+        lv_obj_get_coords(status, &area);
+        assert(area.x1 >= 0 && area.x2 < 320 && area.y1 > confirm.y2 && area.y2 < 240);
+    }
+    lv_label_set_text(find_label(button("print.cancel"), locale_get("print.cancel")),
+                      locale_get("print_conflict.close"));
+    lv_obj_update_layout(page);
+    fitted_button(page, "print_conflict.close");
+    screen_mgr_pop();
 }
 
 static void check_action_layout(const char *locales)
@@ -1264,6 +1609,7 @@ static void check_action_layout(const char *locales)
         assert(lv_obj_get_scroll_bottom(page) <= 0);
         close_review();
         lv_obj_delete(page);
+        check_delete_layout();
     }
     assert(!locale_set("en") && !fchdir(cwd) && !close(cwd));
 }
