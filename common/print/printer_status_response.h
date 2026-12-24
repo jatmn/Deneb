@@ -65,6 +65,12 @@ typedef struct {
     int job_line_number;
 } deneb_printer_status_response_t;
 
+/* The touchscreen's support code, if the fault has one, and its advice, as
+ * members to append to a JSON object that is not empty. */
+enum { DENEB_FAULT_HELP_CAP = 64 };
+void deneb_printer_status_response_fault_help(const char *key, const char *category,
+                                              const char *detail, char *out, size_t cap);
+
 /* Add the optional advisory to a complete JSON object only if it fits.
  * Return the length without the terminator, as for the original object. */
 size_t deneb_printer_status_response_add_warning(char *out, size_t cap, size_t len,

@@ -680,13 +680,15 @@ static size_t serialize_status_event(char *event)
 
     if (state.has_error) {
         char key[sizeof(state.error_key) * 2], category[sizeof(state.error_category) * 2];
-        char detail[sizeof(state.error_detail) * 2];
+        char detail[sizeof(state.error_detail) * 2], help[DENEB_FAULT_HELP_CAP];
         deneb_json_escape_string(state.error_key, key, sizeof(key));
         deneb_json_escape_string(state.error_category, category, sizeof(category));
         deneb_json_escape_string(state.error_detail, detail, sizeof(detail));
+        deneb_printer_status_response_fault_help(state.error_key, state.error_category,
+                                                 state.error_detail, help, sizeof(help));
         snprintf(fault, sizeof(fault),
                  "\"diagnostics\":{\"error_key\":\"%s\",\"error_category\":\"%s\","
-                 "\"error_detail\":\"%s\"},", key, category, detail);
+                 "\"error_detail\":\"%s\"%s},", key, category, detail, help);
     }
     deneb_json_escape_string(state.filename, escaped_filename, sizeof(escaped_filename));
     if (state.connected && state.has_error && state.file_refusal_id)

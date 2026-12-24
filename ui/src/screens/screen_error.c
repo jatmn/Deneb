@@ -25,25 +25,6 @@ static void dismiss_btn_cb(lv_event_t *e)
     screen_mgr_pop();
 }
 
-static const char *fault_help(const printer_state_t *s)
-{
-    if (!strcmp(s->error_key, "controller_unverified"))
-        return "error.unverified";
-    if (!strcmp(s->error_category, "thermal"))
-        return "error.thermal";
-    if (!strcmp(s->error_category, "motion"))
-        return "error.motion";
-    if (!strcmp(s->error_category, "serial"))
-        return "error.serial";
-    if (!strcmp(s->error_category, "storage"))
-        return "error.storage";
-    if (!strcmp(s->error_category, "command"))
-        return "error.command";
-    if (!strcmp(s->error_category, "firmware"))
-        return "error.firmware";
-    return "error.other";
-}
-
 static void show_report(const char *heading, const char *detail, const char *advice)
 {
     /* Keep the operator's scroll position until the report changes. */
@@ -67,14 +48,15 @@ static void refresh_fault(void)
         show_report(locale_get("error.cleared"), "", "error.recheck");
     } else {
         const deneb_controller_fault_t *ref = deneb_controller_fault(s->error_key, s->error_detail);
+        const char *advice = deneb_fault_advice(s->error_key, s->error_category, s->error_detail);
         if (ref) {
             char heading[sizeof(s->error_key) + 7];
             snprintf(heading, sizeof(heading), "%s  %s", ref->code, ref->key);
-            show_report(heading, s->error_detail, ref->advice);
+            show_report(heading, s->error_detail, advice);
         } else {
             const char *key = s->error_key[0] && strcmp(s->error_key, "none") ?
                               s->error_key : locale_get("status.error");
-            show_report(key, s->error_detail, fault_help(s));
+            show_report(key, s->error_detail, advice);
         }
     }
 }

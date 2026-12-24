@@ -64,4 +64,29 @@ static inline const deneb_controller_fault_t *deneb_controller_fault(const char 
     return NULL;
 }
 
+/* What to do about a reported fault, as the touchscreen's text key. The Web
+ * API sends the part after "error." and the browser has a text for each. */
+static inline const char *deneb_fault_advice(const char *key, const char *category,
+                                             const char *detail)
+{
+    const deneb_controller_fault_t *ref = deneb_controller_fault(key, detail);
+    if (ref)
+        return ref->advice;
+    if (!strcmp(key, "controller_unverified"))
+        return "error.unverified";
+    if (!strcmp(category, "thermal"))
+        return "error.thermal";
+    if (!strcmp(category, "motion"))
+        return "error.motion";
+    if (!strcmp(category, "serial"))
+        return "error.serial";
+    if (!strcmp(category, "storage"))
+        return "error.storage";
+    if (!strcmp(category, "command"))
+        return "error.command";
+    if (!strcmp(category, "firmware"))
+        return "error.firmware";
+    return "error.other";
+}
+
 #endif

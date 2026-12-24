@@ -783,6 +783,7 @@ static void test_worst_case_status_event(void)
     char detail[sizeof(state.error_detail)];
     assert(deneb_json_get_value(event + strlen("data: "), "error_detail", detail, sizeof(detail)) == 0);
     assert(!strcmp(detail, state.error_detail));
+    assert(strstr(event, "\"error_advice\":\"other\"},"));
     char rest[DENEB_PRINTER_ROOT_CAP];
     backend_zmq_get_printer_status_response(&response);
     response.profile.material_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
@@ -938,6 +939,54 @@ static uint64_t test_plate_status(void *pub, uint64_t previous)
     return previous;
 }
 
+/* Live and polled status name the touchscreen's support code and advice, or
+ * neither without a fault. The code is absent for a fault that has none. */
+static void check_fault_help(const char *er, const char *advice)
+{
+    char event[STATUS_EVENT_CAP], rest[DENEB_PRINTER_ROOT_CAP], value[32];
+    deneb_printer_status_response_t response;
+    backend_zmq_get_printer_status_response(&response);
+    assert(serialize_status_event(event));
+    assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+    const char *views[] = {event + strlen("data: "), rest};
+    for (size_t i = 0; i < sizeof(views) / sizeof(views[0]); ++i) {
+        assert(!strstr(views[i], "\"error_advice\":") == !advice);
+        assert(!strstr(views[i], "\"error_code\":") == !er);
+        assert(!advice || (!deneb_json_get_value(views[i], "error_advice", value, sizeof(value)) &&
+                           !strcmp(value, advice)));
+        assert(!er || (!deneb_json_get_value(views[i], "error_code", value, sizeof(value)) &&
+                       !strcmp(value, er)));
+    }
+}
+
+static void test_fault_help(void *pub)
+{
+    static const struct {
+        const char *key, *category, *detail, *er, *advice;
+    } reports[] = {
+        {"thermal_fault", "thermal", "Error:EXTRUDER_MAXTEMP_ERROR:0", "ER201", "nozzle"},
+        {"serial_fault", "serial", "Error:SERIAL_INPUT_TIMEOUT", "ER207", "serial"},
+        {"thermal_fault", "thermal", "Error:EXTRUDER_MAXTEMP_ERROR:1", NULL, "thermal"},
+        {"controller_unverified", "firmware", "No matching controller firmware receipt", NULL, "unverified"},
+        {"endstop_fault", "motion", "stuck", NULL, "motion"},
+        {"serial_fault", "serial", "flow desync", NULL, "serial"},
+        {"storage_fault", "storage", "failed to open job file", NULL, "storage"},
+        {"command_fault", "command", "Error:BED_MAXTEMP_ERROR", NULL, "command"},
+        {"marlin_fault", "firmware", "Error:unknown stop", NULL, "firmware"},
+        {"new_fault", "new", "", NULL, "other"},
+    };
+    char frame[384];
+    for (size_t i = 0; i < sizeof(reports) / sizeof(reports[0]); ++i) {
+        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":0,"
+                 "\"denebErrorKey\":\"%s\",\"denebErrorCategory\":\"%s\",\"denebErrorDetail\":\"%s\"}",
+                 reports[i].key, reports[i].category, reports[i].detail);
+        publish_until(pub, frame, DENEB_MANUAL_NONE);
+        check_fault_help(reports[i].er, reports[i].advice);
+    }
+    publish_manual_until(pub, DENEB_MANUAL_NONE);
+    check_fault_help(NULL, NULL);
+}
+
 /* SSE and polled status must show the same manual ownership the motion gate
  * enforces, from the real status subscription path. */
 static void test_cluster_faults(void *pub)
@@ -1003,6 +1052,7 @@ static void test_status_projects_manual_ownership(void)
     uint64_t revision = 0;
     assert(!status_event);
     test_cluster_faults(pub);
+    test_fault_help(pub);
     publish_manual_until(pub, states[0]);
     assert(!status_event); /* Receiving status without an SSE consumer is lazy. */
     revision = test_job_material(pub, revision);

@@ -532,6 +532,7 @@ Deneb.ui = {
         }
     },
 
+    /* Precautions by kind of fault while no catalog is loaded. */
     faultGuidance: {
         thermal: 'Temperature fault. Keep clear of hot parts. Have the heater and sensor checked before use.',
         motion: 'Position may be unknown. Keep clear of the axes and check the motion system before use.',
@@ -548,11 +549,14 @@ Deneb.ui = {
         var category = fault.error_category;
         if (typeof category !== 'string' || !Object.prototype.hasOwnProperty.call(this.faultGuidance, category))
             category = 'other';
+        var key = typeof fault.error_key === 'string' && fault.error_key !== 'none' ? fault.error_key : '';
         panel.hidden = !active;
-        this.readout('fault-key', typeof fault.error_key === 'string' && fault.error_key !== 'none'
-            ? fault.error_key : '');
+        this.readout('fault-key', key && typeof fault.error_code === 'string' ? fault.error_code + ' · ' + key : key);
         this.readout('fault-detail', typeof fault.error_detail === 'string' ? fault.error_detail : '');
-        this.readout('fault-help', active ? Deneb.i18n.t('web.fault.' + category, this.faultGuidance[category]) : '');
+        /* The printer picks the advice, as for its touchscreen. A newer one
+         * may name advice this page has no text for. */
+        this.readout('fault-help', active ? Deneb.i18n.t('web.fault.' + fault.error_advice,
+            Deneb.i18n.t('web.fault.other', this.faultGuidance[category])) : '');
     },
 
     // Settled Pause, Resume or accepted Cancel feedback belongs to the print

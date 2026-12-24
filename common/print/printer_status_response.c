@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "printer_status_response.h"
 
+#include "controller_fault.h"
 #include "json_string.h"
 #include "pending_job_file.h"
 #include "print_profile.h"
@@ -405,6 +406,15 @@ int deneb_printer_status_response_format_um_heads(
     return n;
 }
 
+void deneb_printer_status_response_fault_help(const char *key, const char *category,
+                                              const char *detail, char *out, size_t cap)
+{
+    const deneb_controller_fault_t *ref = deneb_controller_fault(key, detail);
+    snprintf(out, cap, "%s%s%s,\"error_advice\":\"%s\"",
+             ref ? ",\"error_code\":\"" : "", ref ? ref->code : "", ref ? "\"" : "",
+             deneb_fault_advice(key, category, detail) + strlen("error."));
+}
+
 size_t deneb_printer_status_response_add_warning(char *out, size_t cap, size_t len,
                                                 const char *warning)
 {
@@ -440,6 +450,7 @@ int deneb_printer_status_response_format_um_root(
     char error_key[64];
     char error_category[64];
     char error_detail[256];
+    char fault_help[DENEB_FAULT_HELP_CAP] = "";
     char flow_last_response[256];
     int n;
 
@@ -470,6 +481,11 @@ int deneb_printer_status_response_format_um_root(
                              error_category, sizeof(error_category));
     deneb_json_escape_string(status->error_detail ? status->error_detail : "",
                              error_detail, sizeof(error_detail));
+    if (status->has_error)
+        deneb_printer_status_response_fault_help(
+            status->error_key ? status->error_key : "",
+            status->error_category ? status->error_category : "",
+            status->error_detail ? status->error_detail : "", fault_help, sizeof(fault_help));
     deneb_json_escape_string(status->flow_last_response ?
                              status->flow_last_response : "",
                              flow_last_response, sizeof(flow_last_response));
@@ -505,7 +521,7 @@ int deneb_printer_status_response_format_um_root(
         "\"manual_action_allowed\":%s,\"plate_waiting\":%s,\"print_start_allowed\":%s,"
         "\"time_total\":%d,\"time_left\":%d,\"filename\":\"%s\","
         "\"diagnostics\":{\"error_key\":\"%s\","
-        "\"error_category\":\"%s\",\"error_detail\":\"%s\","
+        "\"error_category\":\"%s\",\"error_detail\":\"%s\"%s,"
         "\"flow_last_response\":\"%s\",\"flow_inflight\":%d,"
         "\"flow_sent\":%d,\"flow_ack\":%d,\"flow_resend\":%d,"
         "\"flow_reject\":%d,\"job_line_number\":%d}"
@@ -535,7 +551,7 @@ int deneb_printer_status_response_format_um_root(
         bool_text(status->manual_action_allowed), bool_text(status->plate_waiting),
         bool_text(status->print_start_allowed),
         status->time_total, status->time_left, filename,
-        error_key, error_category, error_detail, flow_last_response,
+        error_key, error_category, error_detail, fault_help, flow_last_response,
         status->flow_inflight, status->flow_sent, status->flow_ack,
         status->flow_resend, status->flow_reject,
         status->job_line_number);
