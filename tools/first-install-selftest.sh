@@ -21,14 +21,27 @@ mkdir ramboot
 bash "$here/../image/check-ramboot-selftest.sh" --fixtures "$PWD/ramboot" >/dev/null
 export DENEB_DTC="$PWD/ramboot/fake-dtc"
 cp ramboot/clean.kernel raw
-# Put a board behind the kernel and bring the image header up to date.
-use_board() {
-    cp "ramboot/$1.dtb" tree
-    cat raw tree | xz --format=lzma -c > kernel
+# Write a 64-bit little-endian number into a file.
+put_le64() {
+    local shift octets=''
+    for shift in 0 8 16 24 32 40 48 56; do octets+=$(printf '\\%03o' "$(($3 >> shift & 255))"); done
+    printf '%b' "$octets" | dd of="$1" bs=1 seek="$2" conv=notrunc status=none
+}
+# Bring the image header up to date with the packed kernel.
+seal_kernel() {
     be32 "$(stat -c %s kernel)" | dd of=header bs=1 seek=12 conv=notrunc status=none
     be32 "0x$(crc32 kernel)" | dd of=header bs=1 seek=24 conv=notrunc status=none
     head -c4 /dev/zero | dd of=header bs=1 seek=4 conv=notrunc status=none
     be32 "0x$(crc32 header)" | dd of=header bs=1 seek=4 conv=notrunc status=none
+}
+# Put a board behind the kernel. xz leaves the unpacked size in the LZMA
+# header unknown, OpenWrt's lzma states it.
+use_board() {
+    cp "ramboot/$1.dtb" tree
+    cat raw tree > unpacked
+    xz --format=lzma -c unpacked > kernel
+    put_le64 kernel 5 "$(stat -c %s unpacked)"
+    seal_kernel
 }
 use_board install
 path=usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
@@ -51,9 +64,19 @@ ln -s ../init.d/deneb-printsvc root/etc/rc.d/S94deneb-printsvc
 ln -s ../init.d/deneb-ui root/etc/rc.d/S96deneb-ui
 ln -s ../init.d/deneb-web root/etc/rc.d/S98deneb-web
 ln -s ../init.d/deneb-mdns root/etc/rc.d/S99deneb-mdns
+# End the image as OpenWrt's pad-rootfs step does: fill the last 64 KiB
+# flash block with 0xff and put a JFFS2 end marker on the next one.
+end_marker() {
+    local size
+    size=$(stat -c %s image)
+    head -c "$((-size & 0xffff))" /dev/zero | tr '\0' '\377' >> image
+    printf '\336\255\300\336' >> image
+}
 pack_candidate() {
-    mksquashfs root fs -noappend -no-progress -processors 1 >/dev/null
-    cat header kernel fs info > image
+    mksquashfs root fs -noappend -nopad -no-progress -processors 1 >/dev/null
+    cat header kernel fs > image
+    end_marker
+    cat info >> image
     seal
 }
 reject_payload() {
@@ -102,6 +125,67 @@ mkdir scratch
 export TMPDIR="$PWD/scratch"
 bash "$here/check-install-candidate.sh" image raw tree >log
 if grep -Fq 'signed update' log; then fail 'packaged a preview'; fi
+# The kernel erases the old settings only if the end marker is on the first
+# flash block after the SquashFS. Leave it out, then put it one block late.
+cat header kernel fs info > image
+seal
+reject_payload 'no JFFS2 end marker at'
+cat header kernel fs > image
+truncate -s +64K image
+end_marker
+cat info >> image
+seal
+reject_payload 'no JFFS2 end marker at'
+# A SquashFS that ends exactly on a block has the marker right there. The
+# next block is one too late. Without compression a filler grows the
+# filesystem byte for byte.
+filler=1
+for _ in 1 2 3; do
+    head -c "$filler" /dev/zero | tr '\0' x > root/filler
+    mksquashfs root fs -noappend -nopad -noI -noId -noD -noF -no-progress -processors 1 >/dev/null
+    cat header kernel fs > image
+    size=$(stat -c %s image)
+    if (( (size & 0xffff) == 0 )); then break; fi
+    filler=$((filler + (-size & 0xffff)))
+done
+rm root/filler
+(( (size & 0xffff) == 0 )) || fail 'cannot end the fixture filesystem on a flash block'
+cp image boundary
+end_marker
+cat info >> image
+seal
+bash "$here/check-install-candidate.sh" image raw tree >log
+grep -Fq "$(printf 'JFFS2 end marker at %#x,' "$size")" log
+mv boundary image
+truncate -s +64K image
+end_marker
+cat info >> image
+seal
+reject_payload 'no JFFS2 end marker at'
+# The bootloader needs the unpacked size, and room below its own copy.
+for stated in -1 "$(($(stat -c %s unpacked) - 1))" "$(($(stat -c %s unpacked) + 1))"; do
+    put_le64 kernel 5 "$stated"
+    seal_kernel
+    pack_candidate
+    if [[ $stated == -1 ]]; then
+        reject_payload 'the LZMA header states 18446744073709551615 unpacked bytes'
+    else
+        reject_payload 'unexpected kernel or DTB'
+    fi
+done
+cp raw saved
+truncate -s "$((0xc00000 - $(stat -c %s tree)))" raw
+use_board install
+pack_candidate
+reject_payload "kernel and DTB unpack to $((0xc00000)) bytes"
+truncate -s -1 raw
+use_board install
+pack_candidate
+bash "$here/check-install-candidate.sh" image raw tree >log
+grep -Fq "unpack to $((0xc00000 - 1)) of less than $((0xc00000)) bytes" log
+mv saved raw
+use_board install
+pack_candidate
 # The claim is checked only where the install archive is built.
 if bash "$here/check-install-candidate.sh" --installable image raw tree >log 2>&1; then
     fail 'accepted an installable claim without the audit that checks it'
@@ -140,6 +224,7 @@ pack_candidate
 # signed update metadata. Exercise a late failure after key generation.
 mv image original
 cat header kernel fs > image
+end_marker
 truncate -s "$((0x1f30000 - 16 - $(stat -c %s info)))" image
 cat info >> image
 seal

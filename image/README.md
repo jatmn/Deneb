@@ -363,7 +363,18 @@ this file or copy it to recovery media.** The board still marks every
 flash partition read-only. The build exports only the same filesystem and metadata as `--installed-rootfs`.
 
 The rehearsal checks the partition limit, image framing, board metadata,
-controller firmware, compressed kernel and exact device tree. It compares
+controller firmware, compressed kernel and exact device tree. It also
+checks two things the printer needs from an image written to its flash:
+
+- **Old settings are erased.** An install overwrites only the settings
+  that lie inside the image's range. The first boot erases the rest, but
+  only if it finds the JFFS2 end marker (`de ad c0 de`) on the first
+  64 KiB flash block after the SquashFS.
+- **The bootloader can unpack the kernel.** With its device tree the
+  kernel must unpack to less than 12 MiB, where the bootloader keeps the
+  compressed copy. The LZMA header must state the exact unpacked size.
+
+The rehearsal compares
 the embedded print service, storage tool, UI, API, discovery service,
 Digital Factory connector, controller verifier
 and six startup scripts with the files in the audited build directory.
@@ -658,8 +669,9 @@ The manual `install_candidate` workflow input (locally
 preview build. Use a fresh work directory and no other diagnostics or
 target cache. It adds `deneb-squashfs.candidate` to the RAM output.
 The candidate uses the same read-only device tree, status service and
-restricted menus. CI verifies its uImage, compressed kernel, exact
-appended tree, SquashFS framing, controller HEX, metadata and size.
+restricted menus. CI verifies its uImage, compressed kernel and its
+unpacked size, exact appended tree, SquashFS framing, end marker,
+controller HEX, metadata and size.
 The development inventory includes both hashes.
 
 **Do not install this preview.** It has no persistent setup. CI does

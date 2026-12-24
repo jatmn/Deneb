@@ -27,6 +27,16 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 head -c $((0x1f30000 + 1)) -- "$1" > "$tmp/image"
 verify_layout "$tmp/image" "$tmp"
+# Old settings beyond the end of the image survive the write. On the first
+# boot the kernel starts the settings area at the first 64 KiB flash block
+# after the SquashFS and erases it only if a JFFS2 end marker is there. The
+# firmware partition starts on a block, so offsets in the image round the
+# same way.
+used=$(od -An -tu4 --endian=little -j "$((squashfs_offset + 40))" -N4 "$tmp/image")
+settings=$(((squashfs_offset + used + 0xffff) & ~0xffff))
+marker=$(tail -c "+$((settings + 1))" "$tmp/image" | head -c 4 | od -An -tx1) || true
+[[ $marker == ' de ad c0 de' ]] ||
+    fail "$(printf 'no JFFS2 end marker at %#x, where the settings area starts: old settings would stay' "$settings")"
 verify_controller "$tmp/image" "$tmp"
 # The kernel runs from after the 64-byte uImage header to the filesystem.
 dd if="$tmp/image" of="$tmp/kernel" iflag=count_bytes,skip_bytes skip=64 \
@@ -34,7 +44,18 @@ dd if="$tmp/image" of="$tmp/kernel" iflag=count_bytes,skip_bytes skip=64 \
 cat -- "$2" "$3" > "$tmp/expected"
 timeout 30 xz --memlimit-decompress=64MiB --format=lzma -dc "$tmp/kernel" |
     cmp - "$tmp/expected" || fail 'unexpected kernel or DTB'
+# The bootloader reads the compressed copy at 0x80c00000 while it unpacks
+# to 0x80000000. It refuses a header that leaves the unpacked size unknown,
+# which xz accepts.
+unpacked=$(stat -c %s "$tmp/expected")
+(( unpacked < 0xc00000 )) ||
+    fail "kernel and DTB unpack to $unpacked bytes, the bootloader needs less than $((0xc00000))"
+stated=$(od -An -tu8 --endian=little -j 5 -N8 "$tmp/kernel")
+[[ ${stated// /} == "$unpacked" ]] ||
+    fail "the LZMA header states ${stated// /} unpacked bytes, the kernel and DTB have $unpacked"
 echo 'PASS: printer SquashFS contains the pinned controller file and matches the kernel and audited DTB'
+printf 'PASS: JFFS2 end marker at %#x, kernel and DTB unpack to %d of less than %d bytes\n' \
+    "$settings" "$unpacked" "$((0xc00000))"
 
 if [[ $# == 4 ]]; then
     # Match the first-boot inputs audited by check-image-policy.sh and
