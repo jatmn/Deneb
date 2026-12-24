@@ -147,7 +147,7 @@ static deneb_error_t inspect(struct deneb_job_check *check, bool reject_warnings
     deneb_gcode_stream_t *stream = &check->stream;
 #ifdef DENEB_IMAGE_STORAGE
     const char *saved = check->review[0] ? deneb_print_job_saved_name(check->path) : NULL;
-    if ((saved ? deneb_sd_acquire_ready(&check->storage) : deneb_sd_acquire(&check->storage)) < 0)
+    if (deneb_sd_acquire_action(&check->storage, !saved))
         return deneb_error_make(DENEB_ERROR_STORAGE, "storage unavailable or maintenance active");
 #endif
     if (atomic_load(&check->released))

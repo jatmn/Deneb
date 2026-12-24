@@ -1106,6 +1106,74 @@ static void check_held_marker(void)
     assert(!deneb_background_action_running(SD_LOCK) && !unlink(SD_SYS "/diskseq"));
 }
 
+static long long elapsed_ms(const struct timespec *start)
+{
+    struct timespec now;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &now));
+    return (now.tv_sec - start->tv_sec) * 1000LL + (now.tv_nsec - start->tv_nsec) / 1000000;
+}
+
+/* Let the card answer soon after its next reader has arrived. */
+static void *answer_late(void *unused)
+{
+    (void)unused;
+    assert(await_marker_reader() > 0);
+    usleep(100000);
+    atomic_store(marker_gate, 0);
+    return NULL;
+}
+
+/* Right after a large write the card can answer late. A repeated check
+ * gives up after 25 ms, but a lease for an action waits up to a second. */
+static void check_action_wait(void)
+{
+    deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
+    struct timespec start;
+    pthread_t card;
+    put(SD_SYS "/diskseq", "44");
+    alarm(20);
+    while (deneb_sd_inspect(NULL, false) != DENEB_SD_READY)
+        usleep(1000);
+    atomic_store(marker_gate, -1);
+    assert(!pthread_create(&card, NULL, answer_late, NULL));
+    assert(!deneb_sd_acquire_action(&lease, false) && !pthread_join(card, NULL));
+    deneb_sd_release(&lease);
+
+    /* A check soon after an action is quick again. Its read is still in the device:
+     * the next action waits for the end of that, then reads for itself. */
+    atomic_store(marker_gate, -1);
+    assert(!clock_gettime(CLOCK_MONOTONIC, &start));
+    assert(deneb_sd_inspect(NULL, false) == DENEB_SD_UNKNOWN && elapsed_ms(&start) < 600);
+    int reads = atomic_load(marker_reads);
+    assert(!pthread_create(&card, NULL, answer_late, NULL));
+    assert(!deneb_sd_acquire_action(&lease, true) && !pthread_join(card, NULL));
+    assert(atomic_load(marker_reads) > reads);
+    deneb_sd_release(&lease);
+
+    /* The longer wait has an end too. */
+    atomic_store(marker_gate, -1);
+    assert(!clock_gettime(CLOCK_MONOTONIC, &start));
+    assert(deneb_sd_acquire_action(&lease, true) == DENEB_SD_LEASE_UNAVAILABLE && lease.lock == -1);
+    assert(elapsed_ms(&start) >= 900 && elapsed_ms(&start) < 3000);
+    pid_t reader = await_marker_reader();
+    assert(reader > 0 && !clock_gettime(CLOCK_MONOTONIC, &start));
+    assert(deneb_sd_acquire(&lease) < 0 && deneb_sd_inspect(NULL, false) == DENEB_SD_UNKNOWN);
+    assert(elapsed_ms(&start) < 900 && atomic_load(marker_gate) == reader);
+    atomic_store(marker_gate, 0);
+
+    /* It accepts no other answer than a check does. */
+    put(SD_DEVICE, "DENEBSD9");
+    assert(deneb_sd_acquire_action(&lease, true) == DENEB_SD_LEASE_UNAVAILABLE);
+    put(SD_DEVICE, "ordinary");
+    identity(CID, 'b');
+    assert(deneb_sd_acquire_action(&lease, true) == DENEB_SD_LEASE_UNAVAILABLE);
+    identity(CID, 'd');
+    assert(!deneb_sd_acquire_action(&lease, true));
+    deneb_sd_release(&lease);
+    alarm(0);
+    assert(!deneb_background_action_running(SD_LOCK) && !unlink(SD_SYS "/diskseq"));
+}
+
 static void check_mount(void)
 {
     deneb_sd_layout_t layout;
@@ -1201,6 +1269,7 @@ static void check_mount(void)
     check_marker_stall(&lease);
     deneb_sd_release(&lease);
     check_held_marker();
+    check_action_wait();
 
     /* A restart between the two moves leaves deneb-logs on the print volume. */
     put(SD_DEVICE, "DENEBSD1");

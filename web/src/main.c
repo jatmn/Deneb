@@ -956,8 +956,8 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
     /* Stock Cura uploads without a Web session. A profile upload can
      * use an approved volume but must never enroll a card. */
     saved->storage = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
-    if ((material || !req->is_multipart) ? deneb_sd_acquire_ready(&saved->storage) < 0
-                 : deneb_sd_acquire(&saved->storage) < 0) {
+    if (material ? deneb_sd_acquire_ready(&saved->storage)
+                 : deneb_sd_acquire_action(&saved->storage, req->is_multipart)) {
         free(saved);
         return -2;
     }

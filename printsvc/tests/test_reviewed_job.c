@@ -1179,10 +1179,14 @@ static void check_snapshot(void)
 
 #ifdef DENEB_IMAGE_STORAGE
 static bool card_current = true;
-int __wrap_deneb_sd_acquire(deneb_sd_lease_t *lease);
+extern bool storage_enroll;
+int __wrap_deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll);
 int __wrap_deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
-    return __wrap_deneb_sd_acquire(lease);
+    bool job = storage_enroll; /* the material catalog is no job */
+    int result = __wrap_deneb_sd_acquire_action(lease, false);
+    storage_enroll = job;
+    return result;
 }
 bool __wrap_deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 {
@@ -1193,6 +1197,8 @@ static void check_saved_job(void)
 {
     char name[128], path[256], published[256];
     assert(snprintf(name, sizeof(name), "Macro Lens %0110d.gcode", 1) == 127);
+    /* A new upload may accept a first card, a saved start never does. */
+    assert(storage_enroll);
     snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_NAME "/%s", name);
     assert(!deneb_print_job_file_spool_path(name, published, sizeof(published)));
     assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700));
@@ -1223,6 +1229,7 @@ static void check_saved_job(void)
     assert(copy >= 0 && deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) < 0);
     assert(!close(copy) && !unlink(DENEB_PENDING_JOB_PATH ".lock"));
     assert(!finish_check() && svc.job_active && !strcmp(svc.status.source, "SD"));
+    assert(!storage_enroll);
     assert(!strcmp(svc.status.file, name) && !strcmp(svc.job_stream.path, published));
     char packet[4096], retained[128] = "";
     deneb_backend_status_state_t panel = {0};

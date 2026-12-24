@@ -266,7 +266,7 @@ int usb_jobs_child(int argc, char *argv[])
     char reply[REPLY_SIZE];
     int result = PRINT_SAVE_BUSY;
     int pin = deneb_sd_pin_approval();
-    if (pin >= 0 && !fstat(pin, &request.approval) && !deneb_sd_acquire_ready(&request.card)) {
+    if (pin >= 0 && !fstat(pin, &request.approval) && !deneb_sd_acquire_action(&request.card, false)) {
         result = PRINT_SAVE_CHANGED;
         DIR *dir = request.mount.disk ? open_folder(root, folder) : NULL;
         if (dir) {

@@ -409,24 +409,49 @@ static bool start_marker_worker(void)
     return true;
 }
 
+/* The panel, a running print and repeated checks cannot wait for a busy
+ * card. An action that somebody asked for can: a card may stay busy for some
+ * hundred milliseconds after a large write, and refusing then loses the job.
+ * The API takes such a lease on its event loop, so stay within the second it
+ * already allows for a command reply. */
+#define MARKER_CHECK_MS 25
+#define MARKER_ACTION_MS 1000
+
+/* Set while this thread takes a lease for an action: the end of its wait. */
+static _Thread_local struct timespec action_until;
+
+static bool deadline(struct timespec *until, long ms)
+{
+    if (clock_gettime(CLOCK_MONOTONIC, until))
+        return false;
+    until->tv_sec += ms / 1000;
+    until->tv_nsec += ms % 1000 * 1000000L;
+    if (until->tv_nsec >= 1000000000L) {
+        until->tv_sec++;
+        until->tv_nsec -= 1000000000L;
+    }
+    return true;
+}
+
 static int layout_marker(dev_t disk)
 {
-    /* Share one 25 ms budget between contention and the read itself. */
+    /* Share one budget between contention and the read itself. */
     struct timespec until;
-    if (clock_gettime(CLOCK_MONOTONIC, &until))
+    if (!deadline(&until, MARKER_CHECK_MS))
         return MARKER_UNKNOWN;
-    until.tv_nsec += 25000000L;
-    if (until.tv_nsec >= 1000000000L) {
-        until.tv_sec++;
-        until.tv_nsec -= 1000000000L;
-    }
+    bool action = action_until.tv_sec > until.tv_sec ||
+                  (action_until.tv_sec == until.tv_sec && action_until.tv_nsec > until.tv_nsec);
+    if (action)
+        until = action_until;
     struct marker_request request = {.disk = disk, .until = until, .result = MARKER_UNKNOWN};
     /* A cancelled wait must not strand the mutex or a stack request. */
     int cancel, rc = 0;
     if (pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel))
         return MARKER_UNKNOWN;
     pthread_mutex_lock(&marker.lock);
-    if (marker.state == MARKER_EXPIRED ||
+    /* While a late read is still in the device, a check fails at once. An
+     * action waits for its end and then gets a read of its own. */
+    if ((marker.state == MARKER_EXPIRED && !action) ||
         (marker.state == MARKER_OFF && !start_marker_worker()))
         goto out;
     struct marker_request **slot = &marker.first;
@@ -435,7 +460,7 @@ static int layout_marker(dev_t disk)
     *slot = &request;
     if (marker.state == MARKER_IDLE)
         pthread_cond_broadcast(&marker.changed);
-    while (!request.done && marker.state != MARKER_EXPIRED && !rc)
+    while (!request.done && (action || marker.state != MARKER_EXPIRED) && !rc)
         rc = pthread_cond_timedwait(&marker.changed, &marker.lock, &until);
     if (!request.done) {
         /* Discard an in-flight read even if another caller is waiting for
@@ -1119,6 +1144,15 @@ int deneb_sd_acquire(deneb_sd_lease_t *lease)
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
     return acquire_volume(lease, false);
+}
+
+int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
+{
+    if (!deadline(&action_until, MARKER_ACTION_MS))
+        action_until = (struct timespec){0};
+    int result = acquire_volume(lease, enroll);
+    action_until = (struct timespec){0};
+    return result;
 }
 
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)

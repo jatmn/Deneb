@@ -93,6 +93,11 @@ int deneb_sd_acquire(deneb_sd_lease_t *lease);
 #define DENEB_SD_LEASE_UNAVAILABLE (-2)
 #define DENEB_SD_LEASE_READ_ONLY (-3)
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease);
+/* For one action somebody asked for, such as an upload, a print start or a
+ * copy: only enroll accepts a first card, as deneb_sd_acquire does. A busy
+ * card may take up to a second to answer, so never call this on the panel
+ * or while streaming a print. Results as deneb_sd_acquire_ready. */
+int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll);
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease);
 /* For a separate log mount, require Deneb's exact two-partition layout. */
 bool deneb_sd_log_partition_current(const deneb_sd_lease_t *lease, int logs);

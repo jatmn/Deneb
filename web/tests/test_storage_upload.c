@@ -84,9 +84,9 @@ static int acquire(deneb_sd_lease_t *lease)
     return lease->lock < 0 ? -1 : 0;
 }
 
-int deneb_sd_acquire(deneb_sd_lease_t *lease)
+int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
 {
-    ++enroll_attempts;
+    ++*(enroll ? &enroll_attempts : &ready_attempts);
     return acquire(lease);
 }
 
@@ -684,6 +684,11 @@ int main(void)
         assert(!enroll_attempts && ready_attempts == before + 2);
     }
 #ifdef DENEB_IMAGE_ADMIN
+    /* Printing a saved file again never accepts a first card either. */
+    const http_request_t reprint = {.method = "POST", .path = "/api/v1/deneb/admin/reprint"};
+    unsigned before = ready_attempts;
+    assert(start_upload(-1, &reprint, NULL, 0) == -2);
+    assert(!enroll_attempts && ready_attempts == before + 1);
     /* Refuse on headers, before a partial Web upload enrolls or leases a card. */
     storage = DENEB_SD_READY;
     start(pair);
