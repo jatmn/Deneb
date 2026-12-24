@@ -88,6 +88,39 @@ static void check_panel_sample(bool ready)
     }
 }
 
+/* What the controller has received since the last call */
+static const char *sent_lines(void)
+{
+    static char buf[1024];
+    ssize_t n = read(wire[1], buf, sizeof(buf) - 1);
+    if (n < 0) n = 0;
+    for (ssize_t i = 0; i < n; i++)
+        if (!buf[i]) buf[i] = ' ';
+    buf[n] = 0;
+    return buf;
+}
+
+/* M400 holds the controller until the move ends, and Stop behind it. */
+static void hold(void)
+{
+    sent_lines();
+    for (int i = 0; i < 6; ++i) {
+        assert(!deneb_gcode_control_poll(&svc));
+        ack();
+    }
+    const char *sent = sent_lines();
+    /* The planned time counts only with the limits that a print may change. */
+    const char *move = strstr(sent, "G1 E");
+    assert(move && strstr(sent, "M203 E45") && strstr(sent, "M203 E45") < move);
+    assert(strstr(sent, "M221 S100") && strstr(sent, "M221 S100") < move);
+    assert(!strstr(sent, "M400"));
+    assert(svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_RUNNING);
+    /* The controller still answers, so the shown temperature stays live. */
+    assert(deneb_print_service_poll_motion(&svc) >= 0); /* the queue had its turn */
+    measured("T0:211/210\n");
+    assert(svc.status.head_t_cur == 211 && svc.status.material_sample_ms);
+}
+
 static void drain(void)
 {
     for (int i = 0; i < 8 && svc.gcode_queue_active; ++i) {
@@ -184,33 +217,40 @@ int main(void)
     svc.status.plate_id = 27;
     for (int direction = 0; direction < 2; direction++) {
         assert(!action(direction ? "feed" : "retract", 210, 210));
-        assert(!strcmp(svc.gcode_queue[0], "G92 E0"));
-        assert(!strcmp(svc.gcode_queue[1], direction ? "G1 E1 F60" : "G1 E-1 F60"));
-        assert(!strcmp(svc.gcode_queue[2], "M400"));
+        assert(!strcmp(svc.gcode_queue[2], "G92 E0"));
+        assert(!strcmp(svc.gcode_queue[3], direction ? "G1 E1 F60" : "G1 E-1 F60"));
+        assert(!strcmp(svc.gcode_queue[4], "M400"));
         drain();
         assert(submit(last_frame) < 0 && !svc.gcode_queue_active);
     }
     assert(!action("unload", 210, 210));
     char retry[sizeof(last_frame)];
     strcpy(retry, last_frame);
-    assert(!strcmp(svc.gcode_queue[1], "G1 E-360 F300"));
-    assert(!strcmp(svc.gcode_queue[2], "M400"));
+    assert(!strcmp(svc.gcode_queue[3], "G1 E-360 F300"));
+    assert(!strcmp(svc.gcode_queue[4], "M400"));
     assert(action("set", 0, 210) < 0 && action("load", 210, 210) < 0);
+    hold();
+    svc.material_drain_ms = 1; /* the planned time is over */
     drain();
+    assert(strstr(sent_lines(), "M400"));
     uint64_t prior = svc.status.manual_id;
     unsigned sent = svc.flow.sent_count;
     assert(submit(retry) < 0);
     assert(!svc.gcode_queue_active && svc.flow.sent_count == sent);
     assert(svc.status.manual_id == prior && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     assert(!action("load", 210, 210));
-    assert(!strcmp(svc.gcode_queue[1], "G1 E360 F60"));
+    assert(!strcmp(svc.gcode_queue[3], "G1 E360 F60"));
     assert(svc.status.manual_id != prior);
     char reply[128];
+    long long now = deneb_service_context_monotonic_ms();
+    assert(svc.material_drain_ms > now + 355000 && svc.material_drain_ms <= now + 362000);
+    hold();
     assert(deneb_job_control_cancel_manual(&svc, prior, reply, sizeof(reply)) < 0);
     assert(!deneb_job_control_cancel_manual(&svc, svc.status.manual_id, reply, sizeof(reply)));
     for (int i = 0; i < 16 && svc.abort_cleanup_pending; i++) {
         assert(svc.status.manual_state == DENEB_MANUAL_CANCELLING);
         assert(deneb_job_control_poll_abort_cleanup(&svc) >= 0);
+        if (!i) assert(strstr(sent_lines(), "M401"));
         ack();
     }
     assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED && svc.status.head_t_set == 0);
@@ -218,9 +258,24 @@ int main(void)
     assert(!action("set", 210, 0));
     ack();
     measured("T0:210/210\n");
+    assert(!action("feed", 210, 210)); /* does not wait for the stopped load */
+    drain();
+    measured("T0:210/210\n");
     assert(!action("load", 210, 210));
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
     assert(deneb_gcode_control_poll(&svc) < 0 && !deneb_flow_inflight(&svc.flow));
+    assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR);
+    /* Also when only the move itself is left to send */
+    assert(!action("set", 0, 210) && !action("set", 210, 0));
+    ack();
+    ack();
+    measured("T0:210/210\n");
+    assert(!action("load", 210, 210));
+    sent_lines();
+    svc.gcode_queue_index = svc.gcode_queue_count - 2;
+    assert(!strcmp(svc.gcode_queue[svc.gcode_queue_index], "G1 E360 F60"));
+    svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
+    assert(deneb_gcode_control_poll(&svc) < 0 && !*sent_lines());
     assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR);
     assert(action("set", 0, 190) < 0);
     assert(!action("set", 0, 210));
