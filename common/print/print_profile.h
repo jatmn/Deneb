@@ -55,6 +55,9 @@ void deneb_print_profile_read_loaded_material_guid(char *out, size_t out_sz);
 void deneb_print_profile_read_loaded_cluster_material_guid(char *out,
                                                            size_t out_sz);
 void deneb_print_profile_read_loaded_nozzle_size(char *out, size_t out_sz);
+/* Width of the set nozzle relative to 0.4 mm. UltiMaker scales the speed of
+ * loading and priming with it, not with the area of the opening. */
+float deneb_print_profile_nozzle_ratio(void);
 int deneb_print_profile_normalize_nozzle_size(const char *value,
                                               char *out,
                                               size_t out_sz);

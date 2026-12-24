@@ -24,8 +24,9 @@ typedef enum {
 int deneb_gcode_line_allowed(const char *line, deneb_gcode_source_t source);
 
 /* Returns 0 for an unchanged line, 1 for a handled line, or -1 for invalid input.
- * A handled line with count zero is suppressed. */
-int deneb_gcode_rewrite_special(const char *line, deneb_gcode_rewrite_t *rewrite);
+ * A handled line with count zero is suppressed. The prime follows the nozzle
+ * width, given relative to 0.4 mm. */
+int deneb_gcode_rewrite_special(const char *line, float nozzle, deneb_gcode_rewrite_t *rewrite);
 int deneb_gcode_rewrite_line(const char *line, deneb_gcode_rewrite_t *rewrite);
 
 #endif

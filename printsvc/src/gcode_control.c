@@ -9,6 +9,7 @@
 #include "gcode_rewrite.h"
 #include "motion_send_error.h"
 #include "motion_sender.h"
+#include "print_profile.h"
 #include "print_state_rules.h"
 #include "job_lifecycle.h"
 #include <inttypes.h>
@@ -402,14 +403,15 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
     deneb_gcode_material_move_sequence_t seq = {0};
     if (target != previous || !material_ready(svc, target))
         goto refused;
+    float nozzle = deneb_print_profile_nozzle_ratio();
     if (!strcmp(action, "feed") || !strcmp(action, "retract")) {
         if (deneb_gcode_format_extrude(!strcmp(action, "feed") ? 1 : -1,
-                                       DENEB_GCODE_MATERIAL_LOAD_FEEDRATE_MM_MIN,
+                                       DENEB_GCODE_MATERIAL_LOAD_FEEDRATE_MM_MIN * nozzle,
                                        seq.move, sizeof(seq.move)))
             goto refused;
         seq.lines[0] = DENEB_GCODE_RESET_EXTRUDER;
         seq.lines[1] = seq.move;
-    } else if (deneb_gcode_build_material_move_sequence(!strcmp(action, "unload"), &seq)) {
+    } else if (deneb_gcode_build_material_move_sequence(!strcmp(action, "unload"), nozzle, &seq)) {
         goto refused;
     }
     svc->material_move_target = target;

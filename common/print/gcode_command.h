@@ -31,8 +31,9 @@
 #define DENEB_GCODE_MAX_BED_TEMP_C 110.0f
 /* Those are targets. A heater that holds one also reads a little above it. */
 #define DENEB_GCODE_HEATER_OVERSHOOT_C 15.0f
-#define DENEB_GCODE_MATERIAL_MOVE_DISTANCE_MM 360.0f
-#define DENEB_GCODE_MATERIAL_LOAD_FEEDRATE_MM_MIN 60.0f
+#define DENEB_GCODE_MATERIAL_UNLOAD_DISTANCE_MM 360.0f
+#define DENEB_GCODE_MATERIAL_LOAD_MINUTES 3.0f
+#define DENEB_GCODE_MATERIAL_LOAD_FEEDRATE_MM_MIN 60.0f /* 0.4 mm nozzle */
 #define DENEB_GCODE_MATERIAL_UNLOAD_FEEDRATE_MM_MIN 300.0f
 #define DENEB_GCODE_MATERIAL_MOVE_MARGIN_MS 2000U
 
@@ -93,8 +94,9 @@ int deneb_gcode_build_jog_sequence(char axis, float distance,
                                    deneb_gcode_jog_sequence_t *seq);
 int deneb_gcode_format_extrude(float distance, float feedrate,
                                char *out, size_t out_sz);
+/* nozzle: width of the nozzle opening relative to 0.4 mm */
 int deneb_gcode_build_material_move_sequence(
-    int unload, deneb_gcode_material_move_sequence_t *seq);
+    int unload, float nozzle, deneb_gcode_material_move_sequence_t *seq);
 int deneb_gcode_format_absolute_position(int has_x, float x,
                                          int has_y, float y,
                                          int has_z, float z,

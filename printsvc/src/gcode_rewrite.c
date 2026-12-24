@@ -3,6 +3,7 @@
 #include "gcode_report.h"
 
 #include <ctype.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,7 +11,7 @@
 #define DENEB_REWRITE_RETRACT_DISTANCE 6.5f
 #define DENEB_REWRITE_COLD_ZONE_DISTANCE 16.5f
 #define DENEB_REWRITE_PRIME_DISTANCE 8.5f
-#define DENEB_REWRITE_PRIME_SPEED 300.0f
+#define DENEB_REWRITE_PRIME_SPEED 300.0f /* 0.4 mm nozzle */
 #define DENEB_REWRITE_SLOW_WIPE_SPEED 1200.0f
 
 static int m_allowed(unsigned code, deneb_gcode_source_t source)
@@ -131,13 +132,16 @@ static void rewrite_add(deneb_gcode_rewrite_t *rewrite, const char *command)
     rewrite->count++;
 }
 
-static void rewrite_addf(deneb_gcode_rewrite_t *rewrite, const char *fmt,
-                         float value)
+__attribute__((format(printf, 2, 3)))
+static void rewrite_addf(deneb_gcode_rewrite_t *rewrite, const char *fmt, ...)
 {
     if (!rewrite || rewrite->count >= DENEB_PRINTSVC_MAX_COMMANDS)
         return;
-    snprintf(rewrite->commands[rewrite->count],
-             sizeof(rewrite->commands[rewrite->count]), fmt, value);
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(rewrite->commands[rewrite->count],
+              sizeof(rewrite->commands[rewrite->count]), fmt, args);
+    va_end(args);
     rewrite->count++;
 }
 
@@ -170,8 +174,9 @@ static int rewrite_wait_command(const char *line, deneb_gcode_rewrite_t *rewrite
     return 0;
 }
 
-static int rewrite_prime_command(const char *line, deneb_gcode_rewrite_t *rewrite)
+static int rewrite_prime_command(const char *line, float nozzle, deneb_gcode_rewrite_t *rewrite)
 {
+    float speed = DENEB_REWRITE_PRIME_SPEED * nozzle;
     float strategy = 0.0f;
     float e;
     float wait_speed;
@@ -188,14 +193,14 @@ static int rewrite_prime_command(const char *line, deneb_gcode_rewrite_t *rewrit
     rewrite_add(rewrite, "G0 Z2 F9000");
     rewrite_add(rewrite, "G92 E0");
     e = DENEB_REWRITE_PRIME_DISTANCE * 0.9f;
-    rewrite_addf(rewrite, "G1 E%.3g F75", e);
+    rewrite_addf(rewrite, "G1 E%.3g F%.4g", e, speed / 4);
     e += DENEB_REWRITE_PRIME_DISTANCE * 0.1f;
-    rewrite_addf(rewrite, "G1 E%.3g Z6 F150", e);
+    rewrite_addf(rewrite, "G1 E%.3g Z6 F%.4g", e, speed / 2);
     wait_speed = 0.2f * 0.1f * 60.0f;
     rewrite_addf(rewrite, "G0 Z6.1 F%.3g", wait_speed);
     rewrite_add(rewrite, "G92 E0");
-    rewrite_addf(rewrite, "G1 E%.3g F600",
-                 -DENEB_REWRITE_RETRACT_DISTANCE);
+    rewrite_addf(rewrite, "G1 E%.3g F%.4g",
+                 -DENEB_REWRITE_RETRACT_DISTANCE, speed * 2);
     wait_speed = 0.4f * 0.1f * 60.0f;
     rewrite_addf(rewrite, "G0 Z6.2 F%.3g", wait_speed);
     rewrite_add(rewrite, "G91");
@@ -206,7 +211,7 @@ static int rewrite_prime_command(const char *line, deneb_gcode_rewrite_t *rewrit
     return 1;
 }
 
-int deneb_gcode_rewrite_special(const char *line, deneb_gcode_rewrite_t *rewrite)
+int deneb_gcode_rewrite_special(const char *line, float nozzle, deneb_gcode_rewrite_t *rewrite)
 {
     if (!line || !rewrite)
         return -1;
@@ -220,14 +225,14 @@ int deneb_gcode_rewrite_special(const char *line, deneb_gcode_rewrite_t *rewrite
         return 1;
     if (rewrite_wait_command(line, rewrite))
         return 1;
-    if (rewrite_prime_command(line, rewrite))
+    if (rewrite_prime_command(line, nozzle, rewrite))
         return 1;
     return 0;
 }
 
 int deneb_gcode_rewrite_line(const char *line, deneb_gcode_rewrite_t *rewrite)
 {
-    int rc = deneb_gcode_rewrite_special(line, rewrite);
+    int rc = deneb_gcode_rewrite_special(line, 1, rewrite); /* manual: never a prime */
     if (rc < 0)
         return -1;
     if (rc == 0)

@@ -3623,19 +3623,19 @@ static void test_gcode_command_helpers(void)
     assert(strcmp(value, "G1 E-360 F300") == 0);
     {
         deneb_gcode_material_move_sequence_t seq;
-        assert(DENEB_GCODE_MATERIAL_MOVE_DISTANCE_MM == 360.0f);
+        assert(DENEB_GCODE_MATERIAL_UNLOAD_DISTANCE_MM == 360.0f);
         assert(DENEB_GCODE_MATERIAL_LOAD_FEEDRATE_MM_MIN == 60.0f);
         assert(DENEB_GCODE_MATERIAL_UNLOAD_FEEDRATE_MM_MIN == 300.0f);
         assert(DENEB_GCODE_MATERIAL_MOVE_MARGIN_MS == 2000U);
-        assert(deneb_gcode_build_material_move_sequence(0, &seq) == 0);
+        assert(deneb_gcode_build_material_move_sequence(0, 1, &seq) == 0);
         assert(strcmp(seq.lines[0], DENEB_GCODE_RESET_EXTRUDER) == 0);
-        assert(strcmp(seq.lines[1], "G1 E360 F60") == 0);
-        assert(seq.duration_ms == 362000U);
-        assert(deneb_gcode_build_material_move_sequence(1, &seq) == 0);
+        assert(strcmp(seq.lines[1], "G1 E180 F60") == 0);
+        assert(seq.duration_ms == 182000U);
+        assert(deneb_gcode_build_material_move_sequence(1, 2, &seq) == 0);
         assert(strcmp(seq.lines[0], DENEB_GCODE_RESET_EXTRUDER) == 0);
         assert(strcmp(seq.lines[1], "G1 E-360 F300") == 0);
         assert(seq.duration_ms == 74000U);
-        assert(deneb_gcode_build_material_move_sequence(0, NULL) != 0);
+        assert(deneb_gcode_build_material_move_sequence(0, 1, NULL) != 0);
     }
 
     assert(deneb_gcode_format_absolute_position(1, 12.0f, 1, 34.5f,
@@ -5121,6 +5121,31 @@ static void test_nondefault_nozzle_registration(void)
     assert(deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 124,
                                                   &registration) == 0);
     assert(!registration.change_count && registration.should_start_immediately);
+
+    /* The prime of an accepted job presses for this nozzle, not for 0.4 mm. */
+    f = fopen(path, "w");
+    assert(f);
+    fputs("G280\n", f);
+    assert(fclose(f) == 0);
+    static deneb_print_service_t svc;
+    deneb_command_t cmd;
+    char frame[256], reply[256], line[DENEB_PRINTSVC_MAX_GCODE_LINE];
+    deneb_print_service_init(&svc);
+    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", path);
+    assert(deneb_command_parse(frame, &cmd) == 0);
+    assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) == 0);
+    static const char *const prime[] = {
+        "G0 Z2 F9000", "G92 E0", "G1 E7.65 F112.5", "G1 E8.5 Z6 F225", "G0 Z6.1 F1.2",
+        "G92 E0", "G1 E-6.5 F900", "G0 Z6.2 F2.4", "G91", "G0 Y10 F1.2e+03",
+        "G90", "G0 Z2 F1.2e+03", "G0 F9000"
+    };
+    for (size_t i = 0; i < sizeof(prime) / sizeof(prime[0]); i++) {
+        assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
+        assert(strcmp(line, prime[i]) == 0);
+    }
+    assert(deneb_job_control_abort(&svc, reply, sizeof(reply)) == 0);
+    deneb_print_service_close(&svc);
+
     assert(setenv("PATH", old_path, 1) == 0);
     free(old_path);
     assert(unlink(path) == 0 && unlink(uci) == 0 && rmdir(dir) == 0);
