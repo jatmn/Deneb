@@ -20,9 +20,14 @@ int test_clock_gettime(clockid_t id, struct timespec *ts);
 #define DENEB_UI_LOG_SOCKET "log"
 #define usleep test_usleep
 #define DENEB_TOUCH_SOUND 1
+#define DENEB_IMAGE_STORAGE
+#define pthread_create test_pthread_create
+#define pthread_detach test_pthread_detach
 #define main deneb_main
 #include "../src/main.c"
 #undef main
+#undef pthread_detach
+#undef pthread_create
 #undef usleep
 #undef syslog
 #undef sysconf
@@ -130,6 +135,10 @@ static uint64_t prompt_time_ms;
 static bool prompt_evaluated;
 static unsigned sleeps;
 static unsigned iterations;
+static deneb_sd_state_t card;
+static unsigned card_attempts;
+static bool card_slow;
+static void *(*card_worker)(void *);
 static int test_touch_fd = -1;
 static int test_zmq_fd = -1;
 static unsigned touch_services;
@@ -163,6 +172,32 @@ uint32_t backend_status_expiry_wait_ms(uint32_t now)
 {
     (void)now;
     return DENEB_STATUS_STALE_MS;
+}
+
+/* A slow card keeps its worker until the test runs it. */
+int test_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
+                        void *(*start)(void *), void *arg)
+{
+    *thread = pthread_self();
+    (void)attr;
+    assert(!card_worker && !arg);
+    if (card_slow)
+        card_worker = start;
+    else
+        start(arg);
+    return 0;
+}
+
+int test_pthread_detach(pthread_t thread)
+{
+    (void)thread;
+    return 0;
+}
+
+/* The second attempt gets the answer in `card`. */
+deneb_sd_state_t deneb_sd_prepare(void)
+{
+    return card_attempts++ ? card : DENEB_SD_UNKNOWN;
 }
 
 const screen_ops_t screen_print_conflict = {0};
@@ -213,9 +248,38 @@ int test_clock_gettime(clockid_t id, struct timespec *ts)
     return 0;
 }
 
+/* The stall observer. The loop reports to it only while it runs. */
+static bool watching;
+
+void ui_watchdog_start(void)
+{
+    assert(!watching);
+    watching = true;
+}
+
+void ui_watchdog_expect(uint32_t tick)
+{
+    (void)tick;
+    assert(watching);
+}
+
+void ui_watchdog_stop(void)
+{
+    assert(watching);
+    watching = false;
+}
+
 int test_usleep(useconds_t usec)
 {
     assert(usec > 0 && usec % 1000 == 0);
+    if (!running) {
+        /* The loop has ended and waits for the slow card. This is no stall. */
+        void *(*worker)(void *) = card_worker;
+        assert(worker && !card_attempts && !watching);
+        card_worker = NULL;
+        worker(NULL);
+        return 0;
+    }
     sleeps++;
     now_ms += usec / 1000;
     assert(now_ms <= stop_ms);
@@ -349,6 +413,38 @@ int main(void)
     notice_prompts = 1;
     run_main_loop();
     assert(cleared && !notice_checks && !conflict_prompts);
+
+    /* A busy card at startup is tried again a second later, until there is
+     * an answer or no attempt is left. */
+    const struct { unsigned left; deneb_sd_state_t answer; unsigned attempts, after; } cards[] = {
+        {5, DENEB_SD_READY, 2, 0}, {5, DENEB_SD_CHANGED, 2, 0}, {5, DENEB_SD_UNKNOWN, 2, 3},
+        {1, DENEB_SD_READY, 1, 0}, {0, DENEB_SD_READY, 0, 0}
+    };
+    for (size_t i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
+        reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
+        card_retries = cards[i].left;
+        card = cards[i].answer;
+        card_attempts = 0;
+        run_main_loop();
+        assert(conflict_checks == 2 && card_attempts == cards[i].attempts);
+        assert(card_retries == cards[i].after);
+    }
+
+    /* The panel keeps running while a card is slow to mount, and starts no
+     * other attempt until that one ends. It does not exit before that. */
+    reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
+    card_retries = 5;
+    card = DENEB_SD_UNKNOWN;
+    card_attempts = 0;
+    card_slow = true;
+    run_main_loop();
+    assert(status_polls == 21 && conflict_checks == 2);
+    assert(!card_worker && card_attempts == 1 && card_retries == 4);
+    card_slow = false;
+    reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
+    run_main_loop();
+    assert(card_attempts == 2 && card_retries == 3);
+    card_retries = 0;
 
     /* An open fault page holds back the plate, conflict and notice pages. */
     reset_fixture(4000, 1050, LV_NO_TIMER_READY, 0);

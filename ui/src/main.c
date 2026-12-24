@@ -29,6 +29,8 @@
 #include "locale.h"
 #include "system_language.h"
 #if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
+#include <pthread.h>
+#include <stdatomic.h>
 #include "sd_card.h"
 #endif
 #include "backend_comm.h"
@@ -211,6 +213,44 @@ static bool prompt_allowed(const char *current)
 }
 #endif
 
+#if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
+/* Without the card no job from Cura or the Web UI is accepted. Startup is
+ * the printer's busiest time, so the first attempt can find the card in use
+ * or too slow to answer. Repeat it once a second until there is an answer.
+ * A worker that is still busy owns the remaining attempts. */
+static unsigned card_retries;
+static atomic_bool card_busy;
+
+static bool mount_card(void)
+{
+    deneb_sd_state_t state = deneb_sd_prepare();
+    if (state != DENEB_SD_UNKNOWN)
+        card_retries = 0;
+    return state == DENEB_SD_READY;
+}
+
+static void *retry_card(void *unused)
+{
+    (void)unused;
+    (void)mount_card();
+    atomic_store(&card_busy, false);
+    return NULL;
+}
+
+/* Mounting can wait for a slow card or replay its journal. By now the
+ * panel is in use, so keep that off its thread. */
+static void start_card_retry(void)
+{
+    pthread_t worker;
+    card_retries--;
+    atomic_store(&card_busy, true);
+    if (pthread_create(&worker, NULL, retry_card, NULL))
+        atomic_store(&card_busy, false);
+    else
+        pthread_detach(worker);
+}
+#endif
+
 static void run_main_loop(void)
 {
     enum { STATUS_POLL_MS = 50, CONFLICT_POLL_MS = 1000 };
@@ -263,6 +303,10 @@ static void run_main_loop(void)
 #endif
         if (check_prompts) {
             last_conflict_poll = now;
+#ifdef DENEB_IMAGE_STORAGE
+            if (!atomic_load(&card_busy) && card_retries)
+                start_card_retry();
+#endif
             const char *current = screen_mgr_current_name();
             if (prompt_allowed(current) && fault_screen_poll(current))
                 continue;
@@ -358,6 +402,12 @@ static void run_main_loop(void)
         }
     }
     ui_watchdog_stop();
+#if defined(DENEB_IMAGE_STORAGE) && !defined(BACKEND_COMM_STUB) && !defined(DENEB_STATUS_ONLY)
+    /* A card needs two mounts, and what is attached outlives this process.
+     * Exit after the worker has attached both or undone the first. */
+    while (atomic_load(&card_busy))
+        usleep(10000);
+#endif
 }
 
 #ifdef BACKEND_COMM_STUB
@@ -701,12 +751,15 @@ int main(int argc, char *argv[])
 #endif
     }
 
+#if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
+    card_retries = screenshot_dir ? 0 : 30;
+#endif
 #if defined(DENEB_TOUCH_SOUND) && defined(DENEB_IMAGE_STORAGE)
-    if (deneb_sd_prepare() != DENEB_SD_READY)
+    if (!mount_card())
         startup_sound = false;
 #elif defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
     if (!screenshot_dir)
-        (void)deneb_sd_prepare();
+        (void)mount_card();
 #endif
 #if defined(DENEB_IMAGE_BOOT) && !defined(DENEB_STATUS_ONLY)
     /* Before setup decides: a first start records its version silently. */

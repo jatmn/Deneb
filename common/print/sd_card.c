@@ -276,23 +276,30 @@ static bool writable_directory(const char *path, dev_t dev, bool optional)
 /* The first eight bytes of the reserved MBR boot area distinguish a
  * Deneb layout from an ordinary two-partition card. Never fall back to
  * using the log partition for data after an interrupted format. The
- * descriptor must be at the start of the disk. */
+ * descriptor must be at the start of the disk. 1 for a Deneb layout, 0 for
+ * an ordinary card, -1 for an unsupported marker or another device.
+ * MARKER_UNKNOWN when the marker was not read, or not in time: a later
+ * read can succeed. */
+#define MARKER_UNKNOWN (-2)
+
 static int layout_tag(int fd, dev_t disk)
 {
     char tag[8];
     struct stat st;
-    if (fstat(fd, &st) || !S_ISBLK(st.st_mode) || st.st_rdev != disk ||
-        read(fd, tag, sizeof(tag)) != sizeof(tag) ||
-        (!memcmp(tag, "DENEBSD", 7) && tag[7] != '1'))
+    if (fstat(fd, &st) || !S_ISBLK(st.st_mode) || st.st_rdev != disk)
         return -1;
-    return !memcmp(tag, "DENEBSD1", 8);
+    if (read(fd, tag, sizeof(tag)) != sizeof(tag))
+        return MARKER_UNKNOWN;
+    if (memcmp(tag, "DENEBSD", 7))
+        return 0;
+    return tag[7] == '1' ? 1 : -1;
 }
 
 static int read_layout_marker(dev_t disk)
 {
     int fd = open(SD_DEVICE, SD_READ);
     if (fd < 0)
-        return -1;
+        return MARKER_UNKNOWN;
     int result = layout_tag(fd, disk);
     close(fd);
     return result;
@@ -309,7 +316,7 @@ static int probe_layout_marker(dev_t disk, struct timespec until)
      * process owns it, so check the deadline again before creating a child. */
     int slot = open(SD_MARKER_LOCK, SD_READ | O_CREAT, 0600);
     if (slot < 0)
-        return -1;
+        return MARKER_UNKNOWN;
     struct stat st;
     struct timespec now;
     if (fstat(slot, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
@@ -317,28 +324,28 @@ static int probe_layout_marker(dev_t disk, struct timespec until)
         clock_gettime(CLOCK_MONOTONIC, &now) || now.tv_sec > until.tv_sec ||
         (now.tv_sec == until.tv_sec && now.tv_nsec >= until.tv_nsec)) {
         close(slot);
-        return -1;
+        return MARKER_UNKNOWN;
     }
     pid_t child = fork();
     if (!child) {
         /* Retain only the probe lock through device close. Never keep
          * the maintenance lock, even when called under an active lease. */
         if (dup2(slot, STDIN_FILENO) < 0 || syscall(SYS_close_range, 1U, ~0U, 0))
-            _exit(2);
+            _exit(3);
         int result = read_layout_marker(disk);
-        _exit(result < 0 ? 2 : result);
+        _exit(result == MARKER_UNKNOWN ? 3 : result < 0 ? 2 : result);
     }
     close(slot);
     if (child < 0)
-        return -1;
+        return MARKER_UNKNOWN;
     int status;
     pid_t done;
     do {
         done = waitpid(child, &status, 0);
     } while (done < 0 && errno == EINTR);
-    if (done != child || !WIFEXITED(status) || WEXITSTATUS(status) > 1)
-        return -1;
-    return WEXITSTATUS(status);
+    if (done != child || !WIFEXITED(status) || WEXITSTATUS(status) > 2)
+        return MARKER_UNKNOWN;
+    return WEXITSTATUS(status) == 2 ? -1 : WEXITSTATUS(status);
 }
 
 /* Serve recurring checks in arrival order. A caller owns its request until
@@ -407,17 +414,17 @@ static int layout_marker(dev_t disk)
     /* Share one 25 ms budget between contention and the read itself. */
     struct timespec until;
     if (clock_gettime(CLOCK_MONOTONIC, &until))
-        return -1;
+        return MARKER_UNKNOWN;
     until.tv_nsec += 25000000L;
     if (until.tv_nsec >= 1000000000L) {
         until.tv_sec++;
         until.tv_nsec -= 1000000000L;
     }
-    struct marker_request request = {.disk = disk, .until = until, .result = -1};
+    struct marker_request request = {.disk = disk, .until = until, .result = MARKER_UNKNOWN};
     /* A cancelled wait must not strand the mutex or a stack request. */
     int cancel, rc = 0;
     if (pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel))
-        return -1;
+        return MARKER_UNKNOWN;
     pthread_mutex_lock(&marker.lock);
     if (marker.state == MARKER_EXPIRED ||
         (marker.state == MARKER_OFF && !start_marker_worker()))
@@ -445,7 +452,7 @@ static int layout_marker(dev_t disk)
 out:
     pthread_mutex_unlock(&marker.lock);
     pthread_setcancelstate(cancel, NULL);
-    return rc ? -1 : request.result;
+    return rc ? MARKER_UNKNOWN : request.result;
 }
 
 #ifdef DENEB_SD_FORMAT_BACKEND
@@ -873,7 +880,7 @@ uint64_t deneb_sd_replacement_choices(uint64_t *reformat)
 #endif
     deneb_sd_state_t state = inspect(NULL, false, offer.cid, offer.previous);
 #ifdef SD_INTERACTIVE
-    if (state == DENEB_SD_NO_VOLUME && select_volume(offer.cid, offer.previous, NULL))
+    if (state == DENEB_SD_NO_VOLUME && select_volume(offer.cid, offer.previous, NULL) > 0)
         state = DENEB_SD_CHANGED;
 #endif
     if (state == DENEB_SD_CHANGED || state == DENEB_SD_NO_VOLUME) {
@@ -1005,8 +1012,9 @@ deneb_sd_state_t deneb_sd_prepare(void)
         }
 #endif
         int published = -1;
-        (void)select_volume(cid, NULL, &published);
-        deneb_sd_state_t state = accept_first(cid);
+        deneb_sd_state_t state = DENEB_SD_UNKNOWN;
+        if (select_volume(cid, NULL, &published) >= 0)
+            state = accept_first(cid);
         finish_mount(published, state);
         close(lock);
         return state;
