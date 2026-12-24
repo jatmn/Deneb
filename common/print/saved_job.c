@@ -3,9 +3,11 @@
 #include "print_job_review.h"
 #include "sd_card.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <string.h>
 #include <sys/file.h>
+#include <time.h>
 #include <unistd.h>
 
 bool deneb_saved_job_id(const struct stat *approval, const char *name,
@@ -24,6 +26,21 @@ bool deneb_saved_job_id(const struct stat *approval, const char *name,
     return true;
 }
 
+#ifdef DENEB_IMAGE_STORAGE
+/* Every admitted print and upload holds a shared lease until it ends. The
+ * print service also holds one while it writes a log line, such as the one
+ * for the idle check just before a deletion. Give those a second to end. */
+static bool exclude_leases(int lock)
+{
+    for (int tries = 20; flock(lock, LOCK_EX | LOCK_NB); --tries) {
+        if (!tries || (errno != EWOULDBLOCK && errno != EINTR))
+            return false;
+        nanosleep(&(struct timespec){.tv_nsec = 50000000}, NULL);
+    }
+    return true;
+}
+#endif
+
 deneb_saved_delete_t deneb_saved_job_delete(const char *name, const char id[65])
 {
     deneb_saved_delete_t result = DENEB_SAVED_DELETE_FAILED;
@@ -34,9 +51,8 @@ deneb_saved_delete_t deneb_saved_job_delete(const char *name, const char id[65])
 #ifdef DENEB_IMAGE_STORAGE
     if (deneb_sd_acquire_action(&lease, false))
         goto done;
-    /* Every admitted print and upload holds a shared lease. Upgrading can
-     * drop our shared lock, so check the volume again after the upgrade. */
-    if (flock(lease.lock, LOCK_EX | LOCK_NB)) {
+    /* Upgrading can drop our shared lock, so check the volume again. */
+    if (!exclude_leases(lease.lock)) {
         result = DENEB_SAVED_DELETE_BUSY;
         goto done;
     }

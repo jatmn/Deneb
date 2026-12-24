@@ -1057,7 +1057,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_PENDING_JOB_PATH="${CMAKE_CURRENT_BINARY_DIR}/print-review-pending.json")
     target_compile_options(deneb-print-review-tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(deneb-print-review-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatvfs
-        -Wl,--wrap=fsync)
+        -Wl,--wrap=fsync -Wl,--wrap=flock)
     target_link_libraries(deneb-print-review-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-print-review-tests COMMAND deneb-print-review-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
     set_tests_properties(deneb-print-review-tests PROPERTIES TIMEOUT 60)
