@@ -16,6 +16,7 @@
 #define HTTP_MAX_PATH    256
 #define HTTP_MAX_HEADERS 16
 #define HTTP_HEADER_VALUE_SIZE 256
+#define HTTP_AUTHORIZATION_SIZE 512 /* a Digest answer for a paired client exceeds 255 */
 #define HTTP_MAX_BODY    4096
 #define HTTP_MAX_CONTENT_LENGTH (50 * 1024 * 1024)
 #define HTTP_MULTIPART_BOUNDARY_SIZE 128
@@ -25,7 +26,7 @@ typedef struct {
     char method[8];                    /* GET, POST, PUT, DELETE */
     char path[HTTP_MAX_PATH];          /* e.g. /api/v1/printer/status */
     char query[HTTP_MAX_PATH];         /* query string after ? */
-    char authorization[HTTP_HEADER_VALUE_SIZE]; /* first Bearer/Digest Authorization header */
+    char authorization[HTTP_AUTHORIZATION_SIZE]; /* first Bearer/Digest Authorization header */
     char body[HTTP_MAX_BODY];
     size_t body_offset;
     int body_len;

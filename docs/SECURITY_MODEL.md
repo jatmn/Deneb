@@ -173,7 +173,9 @@ touchscreen does not show the code.
   actions and Cura uploads continue.
 - The Web password is stored as a SHA-256 crypt hash in
   `/etc/deneb/web-auth.conf` (mode `0600`). An MD5 Digest hash of the
-  same password is stored for UltiMaker API compatibility.
+  same password is stored for UltiMaker API compatibility. The API
+  ignores the faulty hash (`digest_ha1`) that earlier builds stored and
+  saves a new one at the next Web sign-in.
 - HTTP Digest, over HTTPS only, accepts the same password for the user
   `operator` on every route that needs a session, except the event
   stream. `POST /api/v1/auth/request` replaces both with a random user

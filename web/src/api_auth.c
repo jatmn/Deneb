@@ -145,7 +145,9 @@ static void load_config(void)
                 auth_disabled = parsed;
         } else if (strncmp(line, "password=", 9) == 0)
             snprintf(password_hash, sizeof(password_hash), "%s", line + 9);
-        else if (strncmp(line, "digest_ha1=", 11) == 0)
+        /* Ignore digest_ha1. Builds with a wrong MD5 table wrote it, so a
+         * correct answer would count as a wrong password. */
+        else if (strncmp(line, "digest_md5=", 11) == 0)
             snprintf(cura.ha1, sizeof(cura.ha1), "%s", line + 11);
         else if (strncmp(line, "digest_user=", 12) == 0)
             snprintf(cura.username, sizeof(cura.username), "%s", line + 12);
@@ -161,7 +163,7 @@ static int save_config(int complete, int disabled, const char *hash, const diges
 {
     char text[512];
     int n = snprintf(text, sizeof(text),
-        "setup_complete=%d\nauth_disabled=%d\npassword=%s\ndigest_ha1=%s\ndigest_user=%s\n",
+        "setup_complete=%d\nauth_disabled=%d\npassword=%s\ndigest_md5=%s\ndigest_user=%s\n",
         complete, disabled, hash, digest->ha1, digest->username);
     if (n <= 0 || (size_t)n >= sizeof(text))
         return DENEB_RECORD_FILE_IO;
@@ -249,7 +251,8 @@ static void set_digest_credentials(digest_credentials_t *out, const char *userna
     out->ha1[32] = '\0';
 }
 
-/* Extract a quoted field value from a string: field="value" */
+/* Extract a quoted field value from a string: field="value".
+ * A value that does not fit is refused, never cut. */
 static int extract_quoted(const char *haystack, const char *field, char *out, size_t out_sz)
 {
     char search[64];
@@ -260,7 +263,7 @@ static int extract_quoted(const char *haystack, const char *field, char *out, si
     const char *end = strchr(p, '"');
     if (!end) return -1;
     size_t len = (size_t)(end - p);
-    if (len >= out_sz) len = out_sz - 1;
+    if (len >= out_sz) return -1;
     memcpy(out, p, len);
     out[len] = '\0';
     return 0;
@@ -277,7 +280,7 @@ static int extract_unquoted(const char *haystack, const char *field, char *out, 
     const char *end = p;
     while (*end && *end != ',' && *end != ' ' && *end != '\r' && *end != '\n') end++;
     size_t len = (size_t)(end - p);
-    if (len >= out_sz) len = out_sz - 1;
+    if (len >= out_sz) return -1;
     memcpy(out, p, len);
     out[len] = '\0';
     return 0;
@@ -405,13 +408,14 @@ int api_auth_validate_digest(const char *digest_header, const char *method, cons
     if (extract_quoted(digest_header, "nonce", nonce, sizeof(nonce)) < 0) return 0;
     if (extract_quoted(digest_header, "uri", uri, sizeof(uri)) < 0) return 0;
     if (extract_quoted(digest_header, "response", response, sizeof(response)) < 0) return 0;
-    if (strlen(response) != 32) return 0;
+    if (strlen(response) != 32 || strspn(response, "0123456789abcdef") != 32) return 0;
 
-    /* qop, nc, cnonce are optional but required for auth-int/auth */
+    /* qop, nc and cnonce are optional, but only together */
     int has_qop = (extract_quoted(digest_header, "qop", qop, sizeof(qop)) == 0 ||
                    extract_unquoted(digest_header, "qop", qop, sizeof(qop)) == 0);
     int has_nc = (extract_unquoted(digest_header, "nc", nc, sizeof(nc)) == 0);
     int has_cnonce = (extract_quoted(digest_header, "cnonce", cnonce, sizeof(cnonce)) == 0);
+    if (has_nc != has_qop || has_cnonce != has_qop) return 0;
 
     /* Validate username matches */
     if (strcmp(username, cura.username) != 0) return 0;
@@ -431,7 +435,7 @@ int api_auth_validate_digest(const char *digest_header, const char *method, cons
 
     /* Compute expected response */
     char expected[33];
-    if (has_qop && has_nc && has_cnonce) {
+    if (has_qop) {
         /* response = MD5(HA1:nonce:nc:cnonce:qop:HA2) */
         md5_ctx_t ctx;
         uint8_t digest[16];
@@ -576,6 +580,12 @@ int api_auth_check_password(const char *password, http_response_t *resp)
         return 0;
     if (password_matches(password)) {
         failures = 0;
+        /* Replace an ignored digest_ha1. If saving fails, the next sign-in
+         * after a restart tries again. */
+        if (!cura.ha1[0]) {
+            set_digest_credentials(&cura, "operator", password);
+            save_config(setup_complete, auth_disabled, password_hash, &cura);
+        }
         return 1;
     }
     if (password_hash[0])
@@ -589,5 +599,5 @@ int api_auth_check_password(const char *password, http_response_t *resp)
 
 int api_auth_has_password(void)
 {
-    return password_hash[0] != '\0' && cura.ha1[0] != '\0';
+    return password_hash[0] != '\0';
 }
