@@ -58,10 +58,10 @@ restarts. It writes nothing.
 ## The file and the stick
 
 - The file is `omega2.bin` in the top folder, in any letter case (source).
-- It is written as it is, so it has to be the plain image. That is the
-  image file or the signed `.deneb` file, which starts with the same
-  bytes. `Deneb_install.img` and UltiMaker's `.img` are archives: the
-  bootloader would write the archive over the kernel.
+- It is written as it is, so it has to be the plain image, the file the
+  build exports. `Deneb_install.img` and UltiMaker's `.img` are archives:
+  the bootloader would write the archive over the kernel. A signed
+  `.deneb` file has extra bytes after the image and was not tried.
 - The first partition of an MBR stick, or a stick without partitions,
   with FAT12, FAT16 or FAT32 and 512-byte sectors (source). The build
   holds no GPT signature text, so expect a GPT stick to fail.

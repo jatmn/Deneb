@@ -371,7 +371,7 @@ passed.
    would publish: the same bytes the install package carries, under the
    name the bootloader expects.
    [What the bootloader does with it](BOOTLOADER_USB_RECOVERY_2026-12-23.md)
-   sets four rules:
+   sets five rules:
    - The file is the plain image, named `omega2.bin`, never
      `Deneb_install.img` or UltiMaker's `.img`. The stick has an MBR and
      a FAT32 first partition. The bootloader checks nothing, so the hash
@@ -384,6 +384,12 @@ passed.
    - The console must show the file's exact length in "Bytes read" and
      then "Done!". A line with "write incorrect" is a failed write, even
      though the printer restarts by itself.
+   - If either text is missing or garbled, the write is unconfirmed, as
+     on [13 December](STOCK_USB_RECOVERY_2026-12-13.md#target--supervised-recovery).
+     So first record a normal start with the same adapter and check that
+     every line is readable. Leave power and USB connected until a new
+     start appears. An unconfirmed write counts only after the
+     comparison below.
 
    Boot Deneb from flash. Compare the
    written image and the four protected partitions with their expected
