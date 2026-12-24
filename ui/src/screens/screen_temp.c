@@ -31,17 +31,12 @@ static size_t action_btn_count;
 #ifdef DENEB_RAM_PREVIEW
 static lv_obj_t *preview_status;
 #else
-/* Heating by hand locks motion and new jobs. This page sets and ends that
- * heat, so only a running manual action stops it here. */
+static bool nozzle_chosen;
+static bool bed_chosen;
+
 static int temp_actions_allowed(void)
 {
-    const printer_state_t *s = backend_get_state();
-    if (!deneb_print_req_is_manual_heating(s->current_req))
-        return backend_manual_action_allowed();
-    return s->manual_state != DENEB_MANUAL_RUNNING &&
-           s->manual_state != DENEB_MANUAL_CANCELLING && !s->native_active &&
-           deneb_print_manual_action_allowed(s->connected, s->has_error,
-                                             s->is_paused, s->is_printing);
+    return deneb_status_state_heater_allowed(backend_get_state());
 }
 #endif
 
@@ -92,8 +87,18 @@ static void update_temperatures(void)
                  available ? s->bed_temp_set : 0);
 }
 #else
-/* Only the current readings come from the service. The slider targets
- * are local selections and must survive a missed reading. */
+/* Start from what is set, or Set could turn off a heated nozzle. */
+static void show_set_target(lv_obj_t *slider, lv_obj_t *label, float target, bool *chosen)
+{
+    if (*chosen)
+        return;
+    lv_slider_set_value(slider, (int)lroundf(target), LV_ANIM_OFF);
+    lv_label_set_text_fmt(label, "%d\u00b0C", (int)lv_slider_get_value(slider));
+    *chosen = true;
+}
+
+/* The slider targets come from the service once. After that they are local
+ * selections and must survive a missed reading. */
 static void update_temperatures(void)
 {
     const printer_state_t *s = backend_get_state();
@@ -103,26 +108,25 @@ static void update_temperatures(void)
     if (bed_cur_label)
         set_celsius_label(bed_cur_label, s->bed_temp_cur,
                           s->connected && !s->bed_temp_missing);
+    if (s->connected) {
+        show_set_target(nozzle_slider, nozzle_target_label, s->nozzle_temp_set, &nozzle_chosen);
+        show_set_target(bed_slider, bed_target_label, s->bed_temp_set, &bed_chosen);
+    }
     bool allowed = temp_actions_allowed();
     for (size_t i = 0; i < action_btn_count; i++)
         lv_obj_set_disabled(action_btns[i], !allowed);
 }
 
-/* Start from what is set, or the page would show 0 for a heated nozzle. */
-static void show_set_target(lv_obj_t *slider, lv_obj_t *label, float target)
-{
-    lv_slider_set_value(slider, (int)lroundf(target), LV_ANIM_OFF);
-    lv_label_set_text_fmt(label, "%d\u00b0C", (int)lv_slider_get_value(slider));
-}
-
 static void nozzle_slider_cb(lv_event_t *e)
 {
+    nozzle_chosen = true;
     int temp = lv_slider_get_value(lv_event_get_target(e));
     lv_label_set_text_fmt(nozzle_target_label, "%d\u00b0C", temp);
 }
 
 static void bed_slider_cb(lv_event_t *e)
 {
+    bed_chosen = true;
     int temp = lv_slider_get_value(lv_event_get_target(e));
     lv_label_set_text_fmt(bed_target_label, "%d\u00b0C", temp);
 }
@@ -287,9 +291,7 @@ static lv_obj_t *temp_create(void)
     lv_label_set_text_fmt(cd_lbl, "%s  %s", LV_SYMBOL_POWER,
                           locale_get("temp.cooldown"));
 
-    const printer_state_t *s = backend_get_state();
-    show_set_target(nozzle_slider, nozzle_target_label, s->connected ? s->nozzle_temp_set : 0);
-    show_set_target(bed_slider, bed_target_label, s->connected ? s->bed_temp_set : 0);
+    nozzle_chosen = bed_chosen = false;
     update_temperatures();
 #endif
 

@@ -74,10 +74,7 @@ const printer_state_t *backend_get_state(void) { state_reads++; return &observed
 int backend_has_active_print_context(void) { return observed.is_printing; }
 int backend_has_abort_print_context(void) { return aborting; }
 int backend_is_ready(void) { return 1; }
-int backend_manual_action_allowed(void)
-{
-    return !observed.is_printing && !deneb_status_state_manual_busy(&observed);
-}
+int backend_manual_action_allowed(void) { return !observed.is_printing; }
 int backend_print_start_allowed(void) { return 0; }
 void backend_poll(void) {}
 int backend_has_stoppable_print_context(void) { return observed.is_printing; }
@@ -502,18 +499,33 @@ static bool heater_tap(lv_obj_t *button, const char *lines)
 /* Heating by hand must not lock the page that ends it. */
 static void check_temperature_actions(void)
 {
-    observed = (printer_state_t){.connected = true, .nozzle_temp_cur = 158,
+    observed = (printer_state_t){.nozzle_temp_cur = 158,
         .nozzle_temp_set = 160, .bed_temp_cur = 41, .bed_temp_set = 40,
         .current_req = DENEB_PRINT_REQ_MANUAL_HEATING};
     screen_mgr_push(&screen_temp);
-    assert(find_label(lv_screen_active(), "160\u00b0C") && find_label(lv_screen_active(), "40\u00b0C"));
     lv_obj_t *cards = lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(
-        find_label(lv_screen_active(), "160\u00b0C"))));
+        find_label(lv_screen_active(), "0\u00b0C"))));
     lv_obj_t *nozzle = lv_obj_get_child(lv_obj_get_child(cards, 0), -1);
     lv_obj_t *bed = lv_obj_get_child(lv_obj_get_child(cards, 1), -1);
     lv_obj_t *cooldown = lv_obj_get_child(cards, 2);
     const char *off = "M104 S0|M140 S0|M106 S0";
 
+    /* Opened offline: Set must not send the 0 of a slider that was never moved. */
+    assert(!heater_tap(nozzle, "") && !find_label(lv_screen_active(), "160\u00b0C"));
+    lv_obj_t *slider = lv_obj_get_child(lv_obj_get_child(cards, 1), -2);
+    lv_slider_set_value(slider, 55, LV_ANIM_OFF);
+    lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
+    observed.connected = true;
+    assert(heater_tap(nozzle, "M104 S160") && heater_tap(bed, "M140 S55"));
+    screen_mgr_pop();
+
+    screen_mgr_push(&screen_temp);
+    assert(find_label(lv_screen_active(), "160\u00b0C") && find_label(lv_screen_active(), "40\u00b0C"));
+    cards = lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(
+        find_label(lv_screen_active(), "160\u00b0C"))));
+    nozzle = lv_obj_get_child(lv_obj_get_child(cards, 0), -1);
+    bed = lv_obj_get_child(lv_obj_get_child(cards, 1), -1);
+    cooldown = lv_obj_get_child(cards, 2);
     assert(heater_tap(nozzle, "M104 S160") && heater_tap(bed, "M140 S40"));
     heater_result = -1;
     assert(heater_tap(cooldown, off) && find_label(lv_screen_active(), "160\u00b0C"));
