@@ -12,9 +12,7 @@ static inline const char *deneb_save_error_key(int result)
  * its own delta directory, including on the legacy overlay. */
 int deneb_settings_save(char *option, char *assignment);
 
-#ifdef DENEB_IMAGE_BOOT
-/* Null-terminated list of validated Deneb assignments for one commit. */
+/* Null-terminated list of validated assignments for one commit. */
 int deneb_settings_save_group(char *const assignments[]);
-#endif
 
 #endif

@@ -12,6 +12,7 @@
 #include "motion_sender.h"
 #include "print_profile.h"
 #include "print_state_rules.h"
+#include "status_state.h"
 #include "job_lifecycle.h"
 #include <inttypes.h>
 #include <time.h>
@@ -69,6 +70,8 @@ static void apply_heater_target(deneb_status_t *status, const char *line)
         status->material_sample_ms = 0;
         status->material_probe_ms = 0;
         status->head_t_set = target;
+        if (target <= 0.0f)
+            status->head_parked = false;
     }
 }
 
@@ -265,8 +268,12 @@ static void clear_queue(deneb_print_service_t *svc)
     if (!svc)
         return;
     svc->gcode_queue_count = 0;
+    svc->material_park_count = 0;
     svc->material_move_target = 0;
+    svc->material_move_index = 0;
+    svc->material_move_ms = 0;
     svc->material_drain_ms = 0;
+    svc->material_loading = false;
     svc->gcode_queue_index = 0;
     svc->gcode_queue_active = 0;
 }
@@ -305,6 +312,15 @@ static int material_ready(const deneb_print_service_t *svc, int target)
            s->head_t_set == target && !s->bed_t_set && deneb_status_material_sample_ready(s);
 }
 
+/* The controller reports no temperature while it homes. Give it the time for
+ * one report before the filament moves. */
+static bool material_sample_due(const deneb_print_service_t *svc)
+{
+    return svc->material_park_count &&
+           svc->status.material_sample_ms < svc->material_parked_ms &&
+           deneb_service_context_monotonic_ms() - svc->material_parked_ms < DENEB_STATUS_STALE_MS;
+}
+
 int deneb_gcode_control_poll(deneb_print_service_t *svc)
 {
     if (!svc || !svc->gcode_queue_active)
@@ -338,17 +354,26 @@ int deneb_gcode_control_poll(deneb_print_service_t *svc)
             deneb_flow_inflight(&svc->flow) >= DENEB_PRINTSVC_STREAM_WINDOW)
             return 0;
 
+        /* The barrier behind the homing and the way to the front has drained. */
+        if (svc->material_park_count && index == svc->material_park_count &&
+            !svc->status.head_parked) {
+            svc->status.head_parked = true;
+            svc->material_parked_ms = deneb_service_context_monotonic_ms();
+        }
         /* A full send window can delay the move and what goes before it.
-         * Keep the final drain barrier even if telemetry later ages out. */
-        if (svc->material_move_target && index + 1 < svc->gcode_queue_count &&
+         * Keep the lines after it even if telemetry later ages out. */
+        if (svc->material_move_target && index >= svc->material_park_count &&
+            index <= svc->material_move_index &&
             !material_ready(svc, svc->material_move_target)) {
+            if (material_sample_due(svc))
+                return 0;
             clear_queue(svc);
             svc->status.manual_state = DENEB_MANUAL_ERROR;
             return -1;
         }
         /* The controller takes no command during M400. A load can last
          * minutes, so send M400 only at its end or Stop has to wait too. */
-        if (index + 1 == svc->gcode_queue_count &&
+        if (svc->material_drain_ms && index == svc->material_move_index + 1 &&
             deneb_service_context_monotonic_ms() < svc->material_drain_ms)
             return 0;
         rc = deneb_motion_sender_send_gcode(&svc->flow, &svc->serial,
@@ -368,6 +393,8 @@ int deneb_gcode_control_poll(deneb_print_service_t *svc)
         deneb_gcode_note_sent(&svc->status, svc->gcode_queue[index]);
         if (needs_heat(svc->gcode_queue[index]))
             heat_used(svc);
+        if (svc->material_move_ms && index == svc->material_move_index)
+            svc->material_drain_ms = deneb_service_context_monotonic_ms() + svc->material_move_ms;
         svc->gcode_queue_index++;
 
         if (svc->gcode_queue_wait_bed[index]) {
@@ -388,6 +415,9 @@ int deneb_gcode_control_poll(deneb_print_service_t *svc)
 
     if (deneb_flow_inflight(&svc->flow) != 0)
         return 0;
+    /* A temperature report from before the last heater command can have put
+     * the old target back. The controller has taken every command by now. */
+    apply_queued_heater_targets(svc);
     clear_queue(svc);
     svc->status.manual_state = DENEB_MANUAL_COMPLETE;
     deneb_gcode_control_refresh_manual_status(svc);
@@ -407,18 +437,21 @@ static int manual_admit(deneb_print_service_t *svc, char *reply, size_t reply_sz
     return 0;
 }
 
+static bool plate_occupied(const deneb_print_service_t *svc)
+{
+    return svc->status.plate_id || svc->plate_restore_failed;
+}
+
 /* Connect's travel commands are G words. Inspect the whole outgoing packet,
  * including compact or numbered commands. Permit only the stationary G words
- * used by the installed macros and the guarded filament workflow. */
+ * used by the installed macros. Filament needs a clear plate as well: it
+ * would land on the part. */
 static bool plate_allows_manual_line(const deneb_print_service_t *svc, const char *line)
 {
-    if ((!svc->status.plate_id && !svc->plate_restore_failed) || !strpbrk(line, "Gg"))
-        return true;
-    if (!strcmp(line, DENEB_GCODE_ABSOLUTE_MODE) ||
-        !strcmp(line, DENEB_GCODE_RELATIVE_MODE) ||
-        !strcmp(line, DENEB_GCODE_RESET_EXTRUDER))
-        return true;
-    return !strncmp(line, "G1 E", 4) && !strpbrk(line + 4, "GgXxYyZz");
+    return !plate_occupied(svc) || !strpbrk(line, "Gg") ||
+           !strcmp(line, DENEB_GCODE_ABSOLUTE_MODE) ||
+           !strcmp(line, DENEB_GCODE_RELATIVE_MODE) ||
+           !strcmp(line, DENEB_GCODE_RESET_EXTRUDER);
 }
 
 static int queue_insert(deneb_print_service_t *svc, size_t slot, const char *line)
@@ -437,6 +470,9 @@ static int queue_insert(deneb_print_service_t *svc, size_t slot, const char *lin
     svc->gcode_queue_wait_bed[slot] = svc->gcode_queue_wait_nozzle[slot] = 0;
     svc->gcode_queue_wait_target[slot] = 0.0f;
     svc->gcode_queue_count++;
+    /* The plan of a material action counts its lines. */
+    svc->material_park_count += svc->material_park_count > slot;
+    svc->material_move_index += svc->material_move_target && svc->material_move_index >= slot;
     return 0;
 }
 
@@ -489,7 +525,7 @@ static int queue_check_moves(deneb_print_service_t *svc)
     return notes;
 }
 
-static int manual_accept(deneb_print_service_t *svc, uint64_t request,
+static int manual_accept(deneb_print_service_t *svc, uint64_t request, bool material,
                          char *reply, size_t reply_sz)
 {
     /* Check the entire expanded batch before publishing an operation or
@@ -539,7 +575,12 @@ static int manual_accept(deneb_print_service_t *svc, uint64_t request,
     svc->next_level_step = 0;
     svc->manual_deadline_ms = (long long)(id / UINT64_C(1000000)) +
                               DENEB_MANUAL_TIMEOUT_MS;
-    apply_queued_heater_targets(svc);
+    /* A material action heats only after its homing, and its last line can
+     * switch off again. Anything else may leave the head anywhere. */
+    if (!material) {
+        svc->status.head_parked = false;
+        apply_queued_heater_targets(svc);
+    }
     svc->gcode_queue_active = 1;
     /* Reply is acceptance, never completion. Publish terminal state only after
      * poll has drained the barrier. No commands execute inside dispatch. */
@@ -551,11 +592,46 @@ static int manual_accept(deneb_print_service_t *svc, uint64_t request,
     return n >= 0 && (size_t)n < reply_sz ? 0 : -1;
 }
 
+static void queue_line(deneb_print_service_t *svc, const char *line)
+{
+    size_t slot = svc->gcode_queue_count++;
+    snprintf(svc->gcode_queue[slot], sizeof(svc->gcode_queue[slot]), "%s", line);
+    svc->gcode_queue_wait_bed[slot] = svc->gcode_queue_wait_nozzle[slot] = 0;
+}
+
+/* Melted filament must not land on a part or on the plate, so a material
+ * action starts in front of it. A plain G28 moves all axes at once. Lower the
+ * plate first, so that the head never crosses it close by, as after a leveling
+ * step. The caller has checked that the plate is clear. */
+static void queue_park(deneb_print_service_t *svc)
+{
+    if (svc->status.head_parked)
+        return;
+    queue_line(svc, DENEB_GCODE_ABSOLUTE_MODE);
+    queue_line(svc, DENEB_GCODE_HOME_Z);
+    queue_line(svc, DENEB_GCODE_HOME_XY);
+    queue_line(svc, DENEB_GCODE_FRONT_CENTER);
+    queue_line(svc, DENEB_GCODE_WAIT_FOR_MOVES);
+    svc->material_park_count = svc->gcode_queue_count;
+}
+
+/* The person sees clean filament before the planned end. Drop the rest of the
+ * move. What follows a full load then follows here too. */
+static int finish_load(deneb_print_service_t *svc)
+{
+    size_t next = svc->material_move_index + 1;
+    if (!svc->gcode_queue_active || !svc->material_loading || svc->gcode_queue_index != next ||
+        !svc->material_drain_ms || svc->status.fault)
+        return -1;
+    snprintf(svc->gcode_queue[next], sizeof(svc->gcode_queue[next]), "%s",
+             DENEB_GCODE_STOP_MATERIAL);
+    svc->material_drain_ms = 0;
+    return 0;
+}
+
 int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command_t *cmd,
                                  uint64_t request, char *reply, size_t reply_sz)
 {
-    if (manual_admit(svc, reply, reply_sz))
-        return -1;
     char action[8], expected[128];
     int target, previous;
     if (sscanf(cmd->payload, "{\"macro\":\"" DENEB_MATERIAL_MACRO "\","
@@ -565,14 +641,32 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
         strcmp(expected, cmd->payload) || !svc->serial_ready ||
         svc->status.head_t_set != previous || svc->heater_wait.active)
         goto refused;
+    if (!strcmp(action, "finish")) {
+        if (finish_load(svc))
+            goto refused;
+        return deneb_command_reply_ok(reply, reply_sz, "material load ending");
+    }
+    if (manual_admit(svc, reply, reply_sz))
+        return -1;
+    if (target && plate_occupied(svc)) {
+        deneb_command_reply_error(reply, reply_sz, "build plate not confirmed clear");
+        return -1;
+    }
     if (!strcmp(action, "set")) {
         char line[32];
         if ((svc->status.state != DENEB_PRINT_STATE_MANUAL_HEATING &&
              svc->status.state != DENEB_PRINT_STATE_IDLE &&
              svc->status.state != DENEB_PRINT_STATE_COMPLETE) ||
             (target && svc->status.bed_t_set != 0) ||
-            deneb_gcode_format_nozzle_target(target, line, sizeof(line)) ||
-            deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, svc->serial_ready, line))
+            deneb_gcode_format_nozzle_target(target, line, sizeof(line)))
+            goto refused;
+        if (target) {
+            queue_park(svc);
+            queue_line(svc, line);
+            return manual_accept(svc, request, true, reply, reply_sz);
+        }
+        /* Nothing to wait for: switch off at once, wherever the head is. */
+        if (deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, svc->serial_ready, line))
             goto refused;
         deneb_gcode_note_sent(&svc->status, line);
         heat_used(svc);
@@ -593,19 +687,28 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
     } else if (deneb_gcode_build_material_move_sequence(!strcmp(action, "unload"), nozzle, &seq)) {
         goto refused;
     }
+    /* After Web heating or a print the head can stand anywhere. */
+    queue_park(svc);
     svc->material_move_target = target;
-    if (seq.duration_ms)
-        svc->material_drain_ms = deneb_service_context_monotonic_ms() + seq.duration_ms;
+    svc->material_move_ms = seq.duration_ms;
+    svc->material_loading = !strcmp(action, "load");
     /* A print can leave a lower feeder limit or another flow percentage in the
      * controller. Either changes how far and how long these moves run. */
-    const char *const lines[] = {DENEB_GCODE_DEFAULT_EXTRUDER_LIMIT, DENEB_GCODE_DEFAULT_FLOW,
-                                 seq.lines[0], seq.lines[1]};
-    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
-        snprintf(svc->gcode_queue[i], sizeof(svc->gcode_queue[i]), "%s", lines[i]);
-        svc->gcode_queue_wait_bed[i] = svc->gcode_queue_wait_nozzle[i] = 0;
-        svc->gcode_queue_count++;
+    queue_line(svc, DENEB_GCODE_DEFAULT_EXTRUDER_LIMIT);
+    queue_line(svc, DENEB_GCODE_DEFAULT_FLOW);
+    queue_line(svc, seq.lines[0]);
+    queue_line(svc, seq.lines[1]);
+    svc->material_move_index = svc->gcode_queue_count - 1;
+    if (svc->material_loading) {
+        /* Nothing is left to do hot. Pull the filament out of the melt zone,
+         * then cool: M104 does not wait for the moves before it. */
+        queue_line(svc, DENEB_GCODE_WAIT_FOR_MOVES);
+        queue_line(svc, DENEB_GCODE_RESET_EXTRUDER);
+        queue_line(svc, DENEB_GCODE_MATERIAL_LOADED_RETRACT);
+        queue_line(svc, DENEB_GCODE_WAIT_FOR_MOVES);
+        queue_line(svc, "M104 S0");
     }
-    return manual_accept(svc, request, reply, reply_sz);
+    return manual_accept(svc, request, true, reply, reply_sz);
 refused:
     deneb_command_reply_error(reply, reply_sz, "material action unavailable");
     return -1;
@@ -701,7 +804,7 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
             return -1;
         }
     }
-    return manual_accept(svc, 0, reply, reply_sz);
+    return manual_accept(svc, 0, false, reply, reply_sz);
 }
 
 int deneb_gcode_control_run_file(deneb_print_service_t *svc, const char *path,
@@ -726,7 +829,9 @@ int deneb_gcode_control_run_file_scoped(deneb_print_service_t *svc, const char *
     }
     while ((rc = deneb_gcode_stream_next(&stream, line, sizeof(line))) > 0) {
         size_t index = svc->gcode_queue_count;
-        if (index >= DENEB_PRINTSVC_GCODE_QUEUE_COMMANDS - 1) {
+        /* As for a single command: only a material action moves filament,
+         * because only it checks the temperature and parks the head first. */
+        if (index >= DENEB_PRINTSVC_GCODE_QUEUE_COMMANDS - 1 || !manual_line_allowed(line)) {
             rc = -1;
             break;
         }
@@ -741,8 +846,8 @@ int deneb_gcode_control_run_file_scoped(deneb_print_service_t *svc, const char *
     deneb_gcode_stream_close(&stream);
     if (rc < 0) {
         clear_queue(svc);
-        deneb_command_reply_error(reply, reply_sz, "macro failed or too large");
+        deneb_command_reply_error(reply, reply_sz, "macro failed, refused or too large");
         return -1;
     }
-    return manual_accept(svc, request, reply, reply_sz);
+    return manual_accept(svc, request, false, reply, reply_sz);
 }

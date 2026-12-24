@@ -144,7 +144,7 @@ static int guard_shared_delta(void)
 }
 #endif
 
-static int save_group(char *const assignments[])
+int deneb_settings_save_group(char *const assignments[])
 {
     const struct commit_locks *locks = NULL;
 #ifdef DENEB_IMAGE_BOOT
@@ -194,18 +194,11 @@ done:
     return result;
 }
 
-#ifdef DENEB_IMAGE_BOOT
-int deneb_settings_save_group(char *const assignments[])
-{
-    return save_group(assignments);
-}
-#endif
-
 int deneb_settings_save(char *option, char *assignment)
 {
     if (!option || !assignment || strncmp(assignment, option, strlen(option)) ||
         assignment[strlen(option)] != '=')
         return -1;
     char *const changes[] = {assignment, NULL};
-    return save_group(changes);
+    return deneb_settings_save_group(changes);
 }

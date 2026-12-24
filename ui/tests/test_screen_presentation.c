@@ -6,6 +6,7 @@
 #include "locale.h"
 #include "manual_operation.h"
 #include "pending_job_dispatch.h"
+#include "print_profile.h"
 #include "print_state_rules.h"
 #include "remote_activity.h"
 #include "screen_mgr.h"
@@ -119,6 +120,22 @@ void __wrap_deneb_print_profile_read_loaded_material_guid(char *out, size_t size
         usleep(1000);
 }
 
+static const char *nozzle_guid = "";
+void __wrap_deneb_print_profile_read_nozzle_material_guid(char *out, size_t size)
+{
+    assert(!pthread_equal(display_thread, pthread_self()));
+    snprintf(out, size, "%s", nozzle_guid);
+}
+
+static unsigned nozzle_saves;
+int deneb_settings_save(char *option, char *assignment)
+{
+    assert(!strcmp(option, DENEB_PROFILE_NOZZLE_MATERIAL_KEY));
+    assert(!strcmp(assignment, DENEB_PROFILE_NOZZLE_MATERIAL_KEY "="));
+    ++nozzle_saves;
+    return 0;
+}
+
 static unsigned material_requests;
 uint64_t backend_new_manual_request(void)
 {
@@ -129,7 +146,8 @@ int backend_send_command(const char *verb, const char *payload)
     static const struct { const char *action; int target, previous; } moves[] = {
         {"set", 245, 0}, {"unload", 245, 245}, {"load", 245, 245},
         {"set", 230, 0}, {"feed", 230, 230}, {"retract", 230, 230}, {"set", 0, 230},
-        {"set", 210, 0}, {"load", 210, 210}, {"set", 0, 210}
+        {"set", 210, 0}, {"load", 210, 210}, {"set", 0, 210},
+        {"set", 250, 0}, {"load", 250, 250}, {"finish", 250, 250}
     };
     unsigned i = material_requests - 1;
     assert(!strcmp(verb, "MACRO") && i < sizeof(moves) / sizeof(moves[0]));
@@ -140,7 +158,7 @@ int backend_send_command(const char *verb, const char *payload)
              "\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
              moves[i].action, moves[i].target, moves[i].previous, request);
     assert(!strcmp(payload, expected));
-    if (strcmp(moves[i].action, "set")) {
+    if (moves[i].target && strcmp(moves[i].action, "finish")) {
         observed.manual_id = request;
         observed.manual_state = DENEB_MANUAL_RUNNING;
     }
@@ -232,6 +250,51 @@ static void expect_proposal(int degrees)
     lv_obj_update_layout(set);
     assert(target && lv_obj_is_visible(target));
     assert(lv_slider_get_value(material_slider()) == degrees);
+}
+
+/* The service has brought the head to the front and set the target. */
+static void head_in_front(int target)
+{
+    assert(find_label(lv_screen_active(), locale_get("material.parking")));
+    assert(!lv_obj_has_state(visible_button(locale_get("material.stop")), LV_STATE_DISABLED));
+    observed.nozzle_temp_set = (float)target;
+    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+}
+
+/* The steps to do by hand come before the feeder moves, and a double tap
+ * on the button must land on Back instead of starting it. */
+static void show_steps(bool load)
+{
+    static const char *const keys[2][3] = {
+        {"material.unload_feeder", "material.unload_lever", "material.unload_pull"},
+        {"material.load_lever", "material.load_push", "material.load_close"}
+    };
+    const char *name = locale_get(load ? "material.load_short" : "material.unload_short");
+    char steps[400];
+    snprintf(steps, sizeof(steps), "%s\n%s\n%s", locale_get(keys[load][0]),
+             locale_get(keys[load][1]), locale_get(keys[load][2]));
+    unsigned sent = material_requests;
+    lv_obj_t *button = visible_button(name);
+    lv_obj_update_layout(button);
+    int32_t x = lv_obj_get_x(button);
+    for (int round = 0; round < 2; ++round) {
+        assert(!find_label(lv_screen_active(), steps));
+        click(name);
+        lv_obj_t *text = find_label(lv_screen_active(), steps);
+        assert(text && !find_label(lv_screen_active(), locale_get("temp.set")));
+        lv_obj_t *back = visible_button(locale_get("setup.back"));
+        lv_obj_update_layout(back);
+        assert(lv_obj_get_x(back) == x && lv_obj_get_x(visible_button(name)) != x);
+        assert(lv_obj_get_height(text) <= lv_obj_get_content_height(lv_obj_get_parent(text)));
+        assert(!lv_obj_has_state(visible_button(locale_get("material.stop")), LV_STATE_DISABLED));
+        assert(material_requests == sent);
+        if (!round) {
+            click(locale_get("setup.back"));
+            lv_obj_update_layout(button);
+            assert(lv_obj_get_x(button) == x && lv_obj_is_visible(material_slider()));
+        }
+    }
 }
 
 static unsigned tick_count(unsigned steps)
@@ -766,6 +829,61 @@ static void test_print_conflict(void)
     assert(screen_mgr_depth() == 1);
 }
 
+/* A new material after another one: hot enough for both, and the end of the
+ * load switches the nozzle off. */
+static void check_material_change(void)
+{
+    selected_guid = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
+    nozzle_guid = "60636bb4-518f-42e7-8237-fe77b194ebe0"; /* ABS */
+    observed.connected = true;
+    observed.nozzle_temp_set = observed.bed_temp_set = 0;
+    observed.material_sample_ms = 0;
+    observed.manual_state = DENEB_MANUAL_NONE;
+    observed.current_req[0] = 0;
+    screen_mgr_push(&screen_material_workflow);
+    expect_proposal(250);
+    tick_count(1);
+    assert(find_label(lv_screen_active(), locale_get("material.old_hotter")));
+    lv_slider_set_value(material_slider(), 230, LV_ANIM_OFF);
+    lv_obj_send_event(material_slider(), LV_EVENT_VALUE_CHANGED, NULL);
+    assert(find_label(lv_screen_active(), locale_get("material.set_target")));
+    lv_slider_set_value(material_slider(), 250, LV_ANIM_OFF);
+    lv_obj_send_event(material_slider(), LV_EVENT_VALUE_CHANGED, NULL);
+
+    observed.plate_id = 7;
+    tick_count(1);
+    assert(find_label(lv_screen_active(), locale_get("level.plate")));
+    assert(lv_obj_has_state(visible_button(locale_get("temp.set")), LV_STATE_DISABLED));
+    observed.plate_id = 0;
+    tick_count(1);
+
+    click(locale_get("temp.set"));
+    head_in_front(250);
+    observed.nozzle_temp_cur = 250;
+    tick_count(1);
+    observed.material_sample_ms = lv_tick_get();
+    tick_count(1);
+    show_steps(true);
+    click(locale_get("material.load_short"));
+    assert(find_label(lv_screen_active(), locale_get("material.load_running")));
+    assert(lv_obj_has_state(visible_button(locale_get("material.unload_short")), LV_STATE_DISABLED));
+    click(locale_get("material.done"));
+    lv_obj_t *done = visible_button(locale_get("material.done"));
+    assert(lv_obj_has_state(done, LV_STATE_DISABLED) && material_requests == 13 && !nozzle_saves);
+    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    observed.nozzle_temp_set = 0;
+    observed.current_req[0] = 0;
+    tick_count(1);
+    assert(nozzle_saves == 1);
+    assert(find_label(lv_screen_active(), locale_get("material.loaded")));
+    assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
+    assert(lv_obj_has_state(visible_button(locale_get("material.stop")), LV_STATE_DISABLED));
+    expect_proposal(250);
+    screen_mgr_pop();
+    assert(material_requests == 13 && screen_mgr_depth() == 1);
+    nozzle_guid = "";
+}
+
 int main(int argc, char **argv)
 {
     bool measure_only = argc == 3 && strcmp(argv[2], "--measure") == 0;
@@ -911,8 +1029,7 @@ int main(int argc, char **argv)
     observed.nozzle_temp_cur = 245.0f;
     assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
     click(locale_get("temp.set"));
-    observed.nozzle_temp_set = 245;
-    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    head_in_front(245);
     tick_count(1);
     assert(strcmp(screen_mgr_current_name(), screen_material_workflow.name) == 0);
     lv_obj_t *load = visible_button(locale_get("material.load_short"));
@@ -923,6 +1040,7 @@ int main(int argc, char **argv)
     assert(find_label(lv_screen_active(), locale_get("status.wait")));
     observed.material_sample_ms = lv_tick_get();
     tick_count(1);
+    show_steps(false);
     click(locale_get("material.unload_short"));
     assert(lv_obj_has_state(load, LV_STATE_DISABLED));
     screen_mgr_push(&screen_language);
@@ -935,6 +1053,7 @@ int main(int argc, char **argv)
     assert(!lv_obj_has_state(load, LV_STATE_DISABLED));
     click(LV_SYMBOL_LEFT);
 
+    show_steps(true);
     click(locale_get("material.load_short"));
     click(locale_get("material.stop"));
     assert(cancel_requests == 1 && lv_obj_has_state(load, LV_STATE_DISABLED));
@@ -964,8 +1083,7 @@ int main(int argc, char **argv)
     lv_obj_t *retract = visible_button(locale_get("material.retract"));
     assert(lv_obj_has_state(feed, LV_STATE_DISABLED));
     click(locale_get("temp.set"));
-    observed.nozzle_temp_set = 230;
-    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    head_in_front(230);
     tick_count(1);
     assert(lv_obj_has_state(retract, LV_STATE_DISABLED));
     observed.material_sample_ms = lv_tick_get();
@@ -1013,18 +1131,20 @@ int main(int argc, char **argv)
     observed.nozzle_temp_cur = 210.0f;
     assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
     click(locale_get("temp.set"));
-    observed.nozzle_temp_set = 210;
-    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    head_in_front(210);
     tick_count(1);
     observed.material_sample_ms = lv_tick_get();
     tick_count(1);
     load = visible_button(locale_get("material.load_short"));
+    show_steps(true);
     click(locale_get("material.load_short"));
     screen_mgr_push(&screen_language);
     lv_tick_inc(DENEB_MANUAL_TIMEOUT_MS + 9500U);
     lv_timer_handler();
-    assert(lv_obj_has_state(load, LV_STATE_DISABLED));
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(load, 0)), locale_get("material.done")));
     tick_count(1);
+    assert(lv_obj_has_state(load, LV_STATE_DISABLED));
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(load, 0)), locale_get("material.load_short")));
     click(LV_SYMBOL_LEFT);
     assert(find_label(lv_screen_active(), locale_get("material.move_unconfirmed")));
     assert(cancel_requests == 1);
@@ -1035,6 +1155,7 @@ int main(int argc, char **argv)
     screen_mgr_pop();
     assert(screen_mgr_depth() == 1);
     assert(material_requests == 10);
+    check_material_change();
     assert(locale_set("en") == 0);
     test_print_conflict();
     check_temperature_readings();

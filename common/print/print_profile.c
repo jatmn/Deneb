@@ -166,6 +166,12 @@ void deneb_print_profile_read_loaded_material_guid(char *out, size_t out_sz)
                       DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
 }
 
+void deneb_print_profile_read_nozzle_material_guid(char *out, size_t out_sz)
+{
+    read_line_command("uci -q get " DENEB_PROFILE_NOZZLE_MATERIAL_KEY " 2>/dev/null",
+                      out, out_sz, "");
+}
+
 void deneb_print_profile_read_loaded_cluster_material_guid(char *out,
                                                            size_t out_sz)
 {

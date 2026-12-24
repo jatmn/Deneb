@@ -684,6 +684,7 @@ async function run() {
     const count = calls.length;
     await client.jog(true);
     assert.equal(calls.length, count);
+    assert.equal(questions.at(-1), 'web.jog.feed (210 °C)?\nweb.jog.motion', 'the head may move first');
     confirmed = true;
     reply = {accepted: true};
     const pending = client.jog(false);
@@ -701,6 +702,11 @@ async function run() {
     assert.ok(field('jog-feed').disabled && field('jog-retract').disabled);
     await client.jog(true);
     assert.deepEqual(directions, ['feed', 'retract', 'retract']);
+    context.Deneb.ui.lastStatus = {...live, plate_waiting: true};
+    client.updateJogControls();
+    assert.ok(field('jog-feed').disabled && field('jog-retract').disabled);
+    await client.jog(true);
+    assert.equal(directions.length, 3, 'a part on the plate blocks the head');
     context.Deneb.ui.lastStatus = live;
     client.updateJogControls();
     assert.ok(!field('jog-feed').disabled && !field('jog-retract').disabled);

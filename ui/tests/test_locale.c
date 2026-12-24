@@ -29,7 +29,12 @@ static void check_material_guidance(bool english)
     const char *replace = locale_get("material.replace");
     const char *stop = locale_get("material.stop");
     assert(strstr(replace, locale_get("material.load_short")) && strstr(replace, stop));
-    assert(strstr(locale_get("material.loaded"), stop));
+    /* Each instruction names the button as it is labelled. */
+    assert(strstr(locale_get("material.load_close"), locale_get("material.load_short")));
+    assert(strstr(locale_get("material.unload_feeder"), locale_get("material.unload_short")));
+    assert(strstr(locale_get("material.load_running"), locale_get("material.done")));
+    assert(strstr(locale_get("material.old_hotter"), locale_get("temp.set")));
+    assert(strstr(locale_get("material.insert_material"), locale_get("material.load_change")));
     assert(strstr(locale_get("material.target_too_low"), "170C"));
     const char *heat = locale_get("material.heat_unconfirmed");
     const char *move = locale_get("material.move_unconfirmed");

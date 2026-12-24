@@ -16,9 +16,11 @@ Each material macro ends with a decimal string field named `request`.
 The local UI sets bit 63 on a monotonic nanosecond reading. The service
 only accepts readings after its startup and the previous request,
 at most the current reading and less than five seconds old. It consumes
-the token even if a later check rejects the action. Set changes the
-target only. For a move the same token becomes `manualId`, so a missing
-admission reply leaves the UI able to monitor or stop that exact move.
+the token even if a later check rejects the action. The same token becomes
+`manualId`, so a missing admission reply leaves the UI able to monitor or
+stop that exact action. Set only changed the target then. Since
+[24 December](#head-position-and-hand-steps-on-the-emulated-printer) it is an
+operation as well.
 The UI never retries a move automatically.
 
 The service pairs a complete controller T0 report with the immediately
@@ -64,3 +66,38 @@ flow, physical stop latency or cooling. The interactive image still needs
 supervised hardware checks for load, unload, change, heater display, Stop
 during heat and motion, and exit cooldown. These require separate
 authorization for heat and motion. No such operation ran here.
+
+## Head position and hand steps on the emulated printer
+
+2026-12-24 · **HOST · EMULATED**. Load used to heat and push filament wherever
+the head stood, and the page did not say how the filament gets to the nozzle
+([issue 743](https://github.com/jatmn/Deneb/issues/743)).
+
+The run used an installed Deneb image in QEMU with the panel program and the
+print service of this change. UltiMaker's controller firmware ran in a
+simulated controller that counts motor steps and models the end switches and
+the heaters. Taps went through the panel's input device. The same steps on the
+image without this change heated at once at X100 Y120 and fed 8 mm there.
+
+| Tap | What the printer did | What the page said |
+| --- | --- | --- |
+| Set, 210 °C | Plate down to Z207, X and Y home, X105 Y0, then heater on | Keep your hands clear, then heating |
+| Stop during the homing | Homing ended, heater never on, no filament moved | Set a target |
+| Load | Nothing | Three steps at the feeder |
+| Load again | Fed 1 mm/s at X105 Y0 | Tap Done when clean filament comes out |
+| Done | Stopped feeding, 2 mm back, heater off | Load finished, nozzle off |
+| No Done | The same after 180 mm in three minutes | The same |
+| Unload, twice | 360 mm back | Pull the filament out by hand |
+
+- A print was stopped at X30 Y30 Z0.4. Until **Print removed** was tapped, Set
+  stayed grey, the page opened the plate question, and no motor turned. After
+  it, Set lowered the plate from Z0.4 to Z207 before X or Y moved.
+- ABS was selected, then PLA. The page suggested 250 °C, the value for ABS, and
+  said why. After a finished load it suggested 210 °C again.
+
+[deneb-material-flow-tests](../../printsvc/tests/test_material_flow.c) checks
+the same order of commands, a cancellation during the homing, an occupied
+plate, both ends of a load and a feed from the Web UI after its own heating.
+
+The emulator has no filament. Whether 2 mm stop the oozing, and how far a
+person has to push the filament by hand, is not tested.

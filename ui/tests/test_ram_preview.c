@@ -364,10 +364,13 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
     lease->volume = -1;
 }
 
-int deneb_settings_save(char *key, char *assignment)
+int deneb_settings_save_group(char *const assignments[])
 {
-    assert(!strcmp(key, DENEB_PROFILE_MATERIAL_KEY));
+    char *assignment = assignments[0];
     assert(!strcmp(assignment, DENEB_PROFILE_MATERIAL_KEY "=00000020-0000-0000-0000-000000000001"));
+    /* The material selected before is still in the nozzle. */
+    assert(!strcmp(assignments[1], DENEB_PROFILE_NOZZLE_MATERIAL_KEY
+                                   "=0000001f-0000-0000-0000-000000000001") && !assignments[2]);
     FILE *file = fopen("selected-guid", "w");
     assert(file && fprintf(file, "%s\n", strchr(assignment, '=') + 1) > 0 && !fclose(file));
     ++material_saves;

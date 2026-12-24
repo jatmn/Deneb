@@ -143,8 +143,8 @@ const screen_ops_t screen_plate_example = {
 };
 #endif
 
-/* Back defers the question on this page. Opening Status or Print brings
- * it back. Never cover setup, an active wizard, a fault or another notice. */
+/* Back defers the question on this page. Opening Status, Print or a
+ * material page, where the head has to move, brings it back. Never cover setup, an active wizard, a fault or another notice. */
 bool plate_screen_poll(const char *current)
 {
     static int previous;
@@ -161,7 +161,9 @@ bool plate_screen_poll(const char *current)
     int page = !strcmp(current, "app.name") ? 1 :
                !strcmp(current, "menu.status") ? 2 :
                !strcmp(current, "menu.print") ? 3 :
-               !strcmp(current, "print_conflict.title") ? 4 : 0;
+               !strcmp(current, "print_conflict.title") ? 4 :
+               !strcmp(current, "material.change") ? 5 :
+               !strcmp(current, "material.move") ? 6 : 0;
     bool entered = previous != page;
     previous = page;
     if (!page || !id || id == confirmed || (id == shown && !entered))

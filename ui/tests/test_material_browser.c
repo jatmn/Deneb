@@ -264,9 +264,9 @@ static void test_material_save(const deneb_material_record_t *entry)
           "printf '%s %s %s\\n' \"$2\" \"$4\" \"$5\" >> uci.log\n"
           "case \"$2:$4\" in\n"
           "  -P:set)\n"
-          "    test ! -e \"$3/deneb\"\n"
+          "    case \"$5\" in *.material_guid=*) test ! -e \"$3/deneb\" ;; esac\n"
           "    echo \"$3\" > last_dir\n"
-          "    echo \"$5\" > \"$3/deneb\"\n"
+          "    echo \"$5\" >> \"$3/deneb\"\n"
           "    if [ -e stall-set ]; then exec /bin/sleep 20; fi ;;\n"
           "  -p:commit) test -s \"$3/deneb\"\n"
           "    if [ -f lose-card ]; then : > card-lost; fi\n"
@@ -328,8 +328,11 @@ static void test_material_save(const deneb_material_record_t *entry)
         char actual[256] = {0}, expected[256];
         size_t n = fread(actual, 1, sizeof(actual), file);
         assert(n < sizeof(actual) && feof(file) && !fclose(file));
+        /* The old selection stays known as the material in the nozzle. */
         snprintf(expected, sizeof(expected), "-P set deneb.system.material_guid=%s\n%s", id,
-                 (!failures[i] || strstr(failures[i], "-commit")) ? "-p commit deneb\n" : "");
+                 (!failures[i] || strstr(failures[i], "-commit")) ?
+                     "-P set deneb.system.nozzle_material_guid="
+                     DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n-p commit deneb\n" : "");
         assert(!strcmp(actual, expected));
         assert(!unlink("uci.log"));
         if (failures[i])
@@ -489,9 +492,11 @@ static void test_grouping_and_order(void)
     FILE *file = fopen("uci", "wx");
     assert(file);
     fputs("#!/bin/sh\nset -eu\n"
+          "if [ \"$2\" = get ]; then\n"
+          "  [ \"$3\" = deneb.system.nozzle_material_guid ] && exec /bin/cat held\nfi\n"
           "printf '%s %s %s\\n' \"$2\" \"$4\" \"$5\" >> uci.log\n"
           "case \"$2:$4\" in\n"
-          "  -P:set) echo \"$5\" > \"$3/deneb\" ;;\n"
+          "  -P:set) echo \"$5\" >> \"$3/deneb\" ;;\n"
           "  -p:commit) test -s \"$3/deneb\" ;;\n"
           "  *) exit 2 ;;\n"
           "esac\n", file);
@@ -503,8 +508,15 @@ static void test_grouping_and_order(void)
     char actual[256] = {0};
     assert(file && fread(actual, 1, sizeof(actual) - 1, file) && !fclose(file));
     assert(!strcmp(actual, "-P set deneb.system.material_guid=00000007-0000-0000-0000-00000000000b\n"
+                           "-P set deneb.system.nozzle_material_guid="
+                           DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n"
                            "-p commit deneb\n"));
     assert(!unlink("uci.log"));
+    /* Nothing was loaded since. The first material is still in the nozzle. */
+    char directory[512], *path = strdup(getenv("PATH"));
+    assert(path && getcwd(directory, sizeof(directory)) && !setenv("PATH", directory, 1));
+    file = fopen("held", "wx");
+    assert(file && fputs(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n", file) >= 0 && !fclose(file));
     /* A built-in needs no card and is saved the same way. */
     up_to_brands(&b);
     open_row(&b, "Generic", 0);
@@ -512,6 +524,12 @@ static void test_grouping_and_order(void)
     unsigned builtin = open_row(&b, "Generic", 0);
     assert(!browser_save(&b.entries[builtin], selected) && !leases);
     assert(!strcmp(selected, deneb_print_profile_material_choice(3)->guid));
+    file = fopen("uci.log", "r");
+    memset(actual, 0, sizeof(actual));
+    assert(file && fread(actual, 1, sizeof(actual) - 1, file) && !fclose(file));
+    assert(!strstr(actual, "nozzle_material_guid"));
+    assert(!setenv("PATH", path, 1) && !unlink("held"));
+    free(path);
     assert(!unlink("uci.log") && !unlink("uci"));
     browser_clear(&b);
     clear_profiles();

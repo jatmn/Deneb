@@ -11,9 +11,5 @@
 #define DENEB_PRINT_MACRO_BUILDPLATE_LEVEL_STEP3 "buildplate_level_step3.gcode"
 #define DENEB_PRINT_MACRO_BUILDPLATE_LEVEL_STEP4 "buildplate_level_step4.gcode"
 #define DENEB_PRINT_MACRO_BUILDPLATE_LEVEL_FINISH "buildplate_level_finish.gcode"
-#define DENEB_PRINT_MACRO_MATERIAL_DOWN "material_down.gcode"
-#define DENEB_PRINT_MACRO_MOVE_MATERIAL_UP "move_material_up.gcode"
-#define DENEB_PRINT_MACRO_MOVE_MATERIAL_FINISH "move_material_finish.gcode"
-#define DENEB_PRINT_MACRO_RETRACT "retract.gcode"
 
 #endif

@@ -102,6 +102,7 @@ int deneb_material_workflow_begin_move(deneb_material_workflow_t *wf,
         return -1;
     if (op != DENEB_MATERIAL_WORKFLOW_OP_UNLOAD &&
         op != DENEB_MATERIAL_WORKFLOW_OP_LOAD &&
+        op != DENEB_MATERIAL_WORKFLOW_OP_HEAT &&
         op != DENEB_MATERIAL_WORKFLOW_OP_CHANGE)
         return -1;
     if (wf->state != DENEB_MATERIAL_WORKFLOW_STATE_BUSY &&
@@ -191,6 +192,8 @@ const char *deneb_material_workflow_op_name(deneb_material_workflow_op_t op)
             return "unload";
         case DENEB_MATERIAL_WORKFLOW_OP_LOAD:
             return "load";
+        case DENEB_MATERIAL_WORKFLOW_OP_HEAT:
+            return "set";
         case DENEB_MATERIAL_WORKFLOW_OP_CHANGE:
             return "change";
         case DENEB_MATERIAL_WORKFLOW_OP_NONE:
@@ -281,7 +284,7 @@ int deneb_material_payload(char *out, size_t size, const char *action,
 {
     if (!out || !request || !action || (strcmp(action, "set") && strcmp(action, "load") &&
                             strcmp(action, "unload") && strcmp(action, "feed") &&
-                            strcmp(action, "retract")) ||
+                            strcmp(action, "retract") && strcmp(action, "finish")) ||
         target < 0 || target > DENEB_GCODE_MAX_NOZZLE_TEMP_C ||
         previous < 0 || previous > DENEB_GCODE_MAX_NOZZLE_TEMP_C)
         return -1;

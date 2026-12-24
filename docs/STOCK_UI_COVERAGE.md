@@ -187,7 +187,10 @@ navigation or safety-related actions.
 5. Material workflows
 
    Deneb now exposes all stock material menu entries. Load, unload, change, and
-   move are backed by known stock macros/G-code. Set Material persists the same
+   move run as material actions of the print service. It homes and brings the
+   head to the front center before it heats, and a finished load retracts and
+   switches the nozzle off ([record](evidence/MATERIAL_FLOW_2026-12-12.md)).
+   The page names the hand steps at the feeder. Set Material persists the same
    `ultimaker.option.material_guid` value as stock for Generic materials, and
    Import Material reads USB material profiles with the native catalog
    parser. The installed image reads them through its own short read-only

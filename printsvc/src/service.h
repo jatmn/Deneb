@@ -53,8 +53,13 @@ typedef struct {
     int gcode_queue_active;
     deneb_manual_position_t manual_position;
     long long manual_deadline_ms;
+    size_t material_park_count;    /* queued lines that bring the head to the front */
+    long long material_parked_ms;
     int material_move_target;
-    long long material_drain_ms; /* a load or unload ends at about this time */
+    size_t material_move_index;    /* the queued line that moves the filament */
+    uint32_t material_move_ms;     /* its planned time */
+    long long material_drain_ms;   /* a load or unload ends at about this time */
+    bool material_loading;         /* may end early, when clean filament comes out */
     long long heat_used_ms; /* manual heaters on without use since then, 0 if unknown */
     deneb_heat_off_t heat_off;
     uint64_t last_ui_request;

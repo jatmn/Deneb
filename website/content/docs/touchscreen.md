@@ -291,7 +291,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/change-material.png" data-title="Change Material" data-caption="Suggests the nozzle temperature for the selected built-in profile (210 °C for imported profiles). Check the value before tapping Set.">
+  <a class="deneb-zoom" href="/images/screens/change-material.png" data-title="Change Material" data-caption="Suggests the nozzle temperature for the selected material. Tapping Set brings the head to the front, then heats.">
     <div class="deneb-bezel">
       <img src="/images/screens/change-material.png" width="320" height="240" alt="Change Material showing the 245 °C suggestion for Generic PETG and the Set button" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -301,7 +301,21 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Change Material</h3>
-    <p>Suggests the nozzle temperature for the selected built-in profile (210 °C for imported profiles). Check the value before tapping Set.</p>
+    <p>Suggests the nozzle temperature for the selected material. Tapping <strong>Set</strong> brings the head to the front, then heats.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/load-steps.png" data-title="Load steps" data-caption="Names what to do by hand before the feeder moves: open the lever, push the filament to the nozzle, close the lever.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/load-steps.png" width="320" height="240" alt="Three numbered steps for loading filament above Back, Load and Stop" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>Load steps</h3>
+    <p>Names what to do by hand before the feeder moves: open the lever, push the filament to the nozzle, close the lever.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -971,7 +985,15 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 
 - **Set Material:** open **Material → Set Material** to browse built-in profiles and up to 256 microSD profiles alphabetically by brand, type, and color, then tap **Confirm**.
 - **Import from USB:** tap **Import Material** at the bottom of Set Material to import `.fdm_material`, `.xml`, or `.material` files from a FAT USB drive (close **Print from USB** first).
-- **Load, Change, or Move Material:** built-in profiles suggest their nozzle temperature (imported/unknown profiles start at 210 °C). Adjust the slider if needed, tap **Set** to heat, wait for confirmed status, then tap **Unload** / **Load** or **Feed 1 mm** / **Retract 1 mm**. They need a target and a nozzle temperature of at least 170 °C, and work from 2 °C below to 25 °C above the target; while the nozzle is hotter than that, the page says **Cooling**. **Load** pushes filament slowly for up to three minutes, at a speed that fits the set **Nozzle Size**: tap **Stop** when the new material comes out of the nozzle. Stop ends the move at once and cools the nozzle down.
+- **Change the filament:** open **Material → Load / Change Material**.
+  1. Check the temperature and tap **Set**. The printer homes, moves the head to the front and then heats the nozzle, so keep your hands clear.
+  2. Tap **Unload** and read the steps, then tap **Unload** again. When the feeder stops, open its lever and pull the rest of the filament out by hand. Skip this step if the feeder is empty.
+  3. Tap **Load** and [follow the steps](/images/screens/load-steps.png): open the feeder lever, push the new filament in until it reaches the nozzle, close the lever. Then tap **Load** again.
+  4. Tap **Done** when clean filament comes out of the nozzle. Without a tap the load ends after three minutes. The feeder then pulls the filament back 2 mm and the nozzle switches off. If nothing came out, heat and load again.
+- **Suggested temperature:** built-in profiles suggest their own nozzle temperature; imported and unknown profiles start at 210 °C. After you select another material, the page suggests the higher value of the old and the new one until a load has finished, because the old filament in the nozzle has to melt too. You can change it with the slider.
+- **Plate first:** while a finished or stopped print waits for **Print removed**, these pages heat and move nothing and open that question instead.
+- **Move Material:** heats in the same way, then **Feed 1 mm** and **Retract 1 mm** make small adjustments.
+- **When the buttons work:** they need a target and a nozzle temperature of at least 170 °C, and work from 2 °C below to 25 °C above the target; while the nozzle is hotter than that, the page says **Cooling**. The load speed fits the set **Nozzle Size**. **Stop** ends any move at once and cools the nozzle down.
 - **Temperature:** the page opens with the targets that are set now. **Set** and **Cooldown** also work while a heater is on. They are grey during a print or pause, during an **Error**, and while the printer moves an axis or material.
 - **Heaters turn off by themselves:** a nozzle or bed that you heated by hand goes off after 30 minutes without use, and a notice says so. If the printer does not confirm that they are off, you get an error instead: switch it off. Each **Set** starts the 30 minutes again, also with the same value. So does feeding, loading or unloading material. The same limit covers heat that was set in the Web UI or over the API. A print, also a paused one, keeps its heat.
 - **Temperature readings:** `--` means a sensor has not reported; **Offline** hides readings if updates stop for 5 seconds. During an **Error** the readings stay live, so you can watch the nozzle and bed cool down. They change to `--` if the controller does not answer for 5 seconds. The default RAM test stops reading instead and shows **Last reported temperatures**.

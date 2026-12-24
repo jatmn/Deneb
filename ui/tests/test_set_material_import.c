@@ -222,11 +222,13 @@ int main(void)
      * mark hides the current-material summary, never the import error. */
     FILE *uci = fopen("uci", "wx");
     assert(uci && fprintf(uci, "#!/bin/sh\n"
-                          "if [ \"$2\" = get ]; then exec /bin/cat selected; fi\n"
+                          "if [ \"$2 $3\" = 'get %s' ]; then exec /bin/cat selected; fi\n"
                           "case $4 in\n"
-                          "set) echo called > attempted; test \"$5\" = '%s=%s' ;;\n"
+                          "set) echo called > attempted; test \"$5\" = '%s=%s' ||\n"
+                          "  test \"${5%%%%=*}\" = " DENEB_PROFILE_NOZZLE_MATERIAL_KEY " ;;\n"
                           "commit) test \"$5\" = '%s' && test ! -f fail && echo '%s' > selected ;;\n"
                           "*) exit 1 ;;\nesac\n",
+                          DENEB_PROFILE_MATERIAL_KEY,
                           DENEB_PROFILE_MATERIAL_KEY, reply.records[1].guid,
                           DENEB_PROFILE_CONFIG, reply.records[1].guid) > 0);
     assert(!fclose(uci) && !chmod("uci", 0700));

@@ -211,7 +211,16 @@ static int browser_save(const deneb_material_record_t *entry, deneb_material_gui
         if (!dir)
             return stale ? MATERIAL_STALE : MATERIAL_UNAVAILABLE;
     }
-    int rc = deneb_settings_save(DENEB_PROFILE_MATERIAL_KEY, assignment);
+    /* The material selected so far stays in the nozzle until the new one is
+     * loaded. After a second change it is still the first one that is there. */
+    char before[sizeof(DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=") + 36];
+    deneb_material_guid_t held;
+    deneb_print_profile_read_nozzle_material_guid(held, sizeof(held));
+    bool changed = !held[0] && deneb_print_is_cluster_guid(current_guid) &&
+                   strcasecmp(current_guid, entry->guid);
+    snprintf(before, sizeof(before), DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=%.36s", current_guid);
+    char *const changes[] = {assignment, changed ? before : NULL, NULL};
+    int rc = deneb_settings_save_group(changes);
     bool current = !dir || deneb_material_catalog_finish(dir, &lease);
     if (rc)
         return rc;
