@@ -96,6 +96,7 @@ Looking to install the plugin and add your printer? Start with [Cura plugin setu
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs/{uuid}/preview_image` | 116×116 BMP thumbnail for the matching queued/active Cura upload (alias: `/preview`; HTTP 404 when absent) |
 
 - **Build-plate clearance:** while waiting for print removal, Cura sees the printer as `printing` and the job as `wait_cleanup` (stopped jobs report 1 second remaining so Cura 5.13 displays **Aborted** rather than **Finished**). Clear the plate and confirm on the touchscreen—remote actions cannot dismiss it.
+- **Interrupted uploads:** if power is lost while a job is being saved, the next upload removes the hidden `.upload-*` folder left in `deneb-uploads`. A saved job of the same name is still there as the old or the new file. On a FAT card the folder stays, and a job that was being replaced at that moment can be damaged; check the card on a computer before deleting it. If an upload fails with **Print file cleanup failed. Check storage.**, the job it was replacing may be in such a folder as `previous`; with the printer off, copy it from the card.
 - **Abandoned material imports:** an interrupted import can leave hidden `.import-<pid>-<slot>` files in `deneb-materials` (up to 64 per process); back up the card with the printer off before removing abandoned temp files.
 
 ### UM API v1-shaped Web endpoints

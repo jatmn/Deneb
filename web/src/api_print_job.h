@@ -63,6 +63,9 @@ int api_upload_room(int volume_fd, long long *units, unsigned long *unit);
 bool api_upload_spool_current(const api_print_upload_t *upload);
 int api_upload_spool_space(const api_print_upload_t *upload, size_t bytes);
 int api_upload_spool_stage(api_print_upload_t *upload);
+/* Takes an open spool and leaves it locked if it found a candidate. Never
+ * waits for the lock and never on the event loop. */
+void api_upload_spool_reclaim(int spool);
 #endif
 typedef enum {
     UPLOAD_PUBLISHED = 0,

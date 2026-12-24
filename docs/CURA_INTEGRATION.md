@@ -104,10 +104,18 @@ reached native print registration and produced a Marlin payload ASCII error.
 When the new job has the same G-code filename as a saved print, the API
 exchanges the two files atomically. The old copy stays in private staging
 until registration returns. A definite rejection restores it. If storage
-prevents restoration, the API retains the old copy in staging and reports
-a cleanup failure. An accepted or unconfirmed start keeps the new file in
-place because the print service may still need to open it. A duplicate
-pending upload never reaches the exchange.
+prevents restoration, the API reports a cleanup failure and keeps the old
+copy as `previous` in its hidden staging folder, which later cleanup leaves
+alone. If the card refuses that rename too, a later upload can remove the
+copy, and the complete new file keeps the name. An accepted or unconfirmed
+start keeps the new file in place because the print service may still need
+to open it. A duplicate pending upload never reaches the exchange.
+
+The new file is synced before the exchange. If the API or the power stops
+at any step, the name keeps the old or the new file, complete, and the
+[next upload removes the leftover](WEB_UI.md#first-class-product-requirements).
+A FAT card has no atomic exchange, so neither holds there: a power cut in
+that moment can damage the saved print, and the leftover stays.
 
 Upload registration, conflict continue/cancel, and pending-job cancel now use
 native Deneb code paths. `deneb-api` assigns a native pending-job tracker,
