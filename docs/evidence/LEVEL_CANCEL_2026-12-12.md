@@ -59,3 +59,36 @@ stopping distance and latency during each move, compare actual position
 with the controller report, check for alerts and confirm that a deliberate
 restart homes before positioning. An acknowledgment alone cannot establish
 physical position.
+
+## Wheel positions on the emulated printer
+
+2026-12-23 · **HOST · EMULATED**. The macros used to stop 12 mm above the
+plate at points that are not the leveling wheels, so the plate could not be
+leveled ([issue 737](https://github.com/jatmn/Deneb/issues/737)).
+
+The run used an installed Deneb image in QEMU with the panel program and
+macros of this change. UltiMaker's controller firmware ran in a simulated
+controller that counts motor steps and models the end switches. Taps went
+through the panel's input device.
+
+| Tap | Nozzle stops at | Page asks for |
+| --- | --- | --- |
+| Level Step 1 | X122 Y216 Z0.10 | Back wheel |
+| Level Step 2 | X222 Y40 Z0.10 | Front right wheel |
+| Level Step 3 | X23 Y40 Z0.10 | Front left wheel |
+| Level Step 4 | X122 Y216 Z0.10 | Another check of the back |
+| Finish Leveling | Home, plate down | Nothing, leveling is complete |
+
+- Every recorded position below 5 mm was above one of the wheels.
+- Cancel after Step 1 moved nothing. The next Step 1 lowered the plate to
+  its end switch before the head moved.
+- With the X switch held closed, homing in Step 1 opened the error page with
+  ER205. After **OK** the wizard showed the failed move and both buttons
+  stayed grey.
+
+[deneb-level-control-tests](../../printsvc/tests/test_level_control.c) follows
+the tracked macros line by line and fails if the head crosses the plate lower
+than 5 mm, misses a wheel or stops at another height.
+
+The emulator has no plate that bends and no springs. How the card feels at
+0.1 mm on a real plate is not tested.

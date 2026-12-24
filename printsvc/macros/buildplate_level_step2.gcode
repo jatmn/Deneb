@@ -1,5 +1,7 @@
 ; SPDX-License-Identifier: MPL-2.0
-; Leveling position 2: front-left adjustment point.
+; Leveling position 2: the front right wheel.
 G90
-G1 X35 Y35 Z12 F6000
+G1 Z5 F6000
+G1 X222 Y40 F6000
+G1 Z0.1 F300
 M400

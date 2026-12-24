@@ -52,6 +52,22 @@ static const char *level_step_locale_key(deneb_buildplate_level_step_t step)
     }
 }
 
+/* What to do once the nozzle stands at a point. */
+static const char *level_adjust_locale_key(deneb_buildplate_level_step_t step)
+{
+    switch (step) {
+        case DENEB_BUILDPLATE_LEVEL_STEP_2:
+            return "level.adjust_right";
+        case DENEB_BUILDPLATE_LEVEL_STEP_3:
+            return "level.adjust_left";
+        case DENEB_BUILDPLATE_LEVEL_STEP_4:
+            return "level.check_back";
+        case DENEB_BUILDPLATE_LEVEL_STEP_1:
+        default:
+            return "level.adjust_back";
+    }
+}
+
 static const char *level_status_text(void)
 {
     const printer_state_t *state = backend_get_state();
@@ -69,7 +85,7 @@ static const char *level_status_text(void)
                                                              "level.cancelling");
             return locale_get("level.moving");
         case DENEB_BUILDPLATE_LEVEL_STATE_AT_TARGET:
-            return locale_get("level.ready_next");
+            return locale_get(level_adjust_locale_key(level_workflow.current_step));
         case DENEB_BUILDPLATE_LEVEL_STATE_FINAL:
             return locale_get("level.done");
         case DENEB_BUILDPLATE_LEVEL_STATE_CANCELLED:
@@ -397,6 +413,35 @@ static void level_destroy(void)
         (level_macro_running && (!level_macro_cancelled || level_cancel_unconfirmed)))
         level_cancel_cb(NULL);
 }
+
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+/* The nozzle stands at the front right wheel. */
+static lv_obj_t *level_wheel_example(void)
+{
+    backend_example_state(&(printer_state_t){
+        .connected = true, .manual_id = 1, .manual_state = DENEB_MANUAL_COMPLETE});
+    deneb_buildplate_level_workflow_init(&level_workflow);
+    deneb_buildplate_level_workflow_prepare(&level_workflow);
+    deneb_buildplate_level_workflow_start(&level_workflow);
+    deneb_buildplate_level_workflow_complete_move(&level_workflow);
+    deneb_buildplate_level_workflow_advance(&level_workflow, DENEB_BUILDPLATE_LEVEL_STEP_2);
+    deneb_buildplate_level_workflow_complete_move(&level_workflow);
+    level_previous_id = 1;
+    return level_create();
+}
+
+static void level_wheel_example_destroy(void)
+{
+    level_previous_id = 0;
+    deneb_buildplate_level_workflow_init(&level_workflow);
+    level_destroy();
+}
+
+const screen_ops_t screen_level_wheel_example = {
+    .name = "maintenance.level_buildplate", .create = level_wheel_example,
+    .destroy = level_wheel_example_destroy, .show_back = true
+};
+#endif
 
 const screen_ops_t screen_level = {
     .name = "maintenance.level_buildplate",

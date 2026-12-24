@@ -145,6 +145,27 @@ static void test_level_plate(void)
     observed.plate_id = 0;
 }
 
+/* Every point must name its own wheel, and none may be named before the
+ * nozzle stands there. */
+static void test_level_instructions(void)
+{
+    static const char *const shown[] = {
+        "level.adjust_back", "level.adjust_right", "level.adjust_left", "level.check_back"
+    };
+    level_workflow = (deneb_buildplate_level_workflow_t){0};
+    assert(!deneb_buildplate_level_workflow_prepare(&level_workflow));
+    assert(!strcmp(level_status_text(), "level.message"));
+    for (int i = 0; i <= DENEB_BUILDPLATE_LEVEL_STEP_FINISH; ++i) {
+        assert(!(i ? deneb_buildplate_level_workflow_advance(&level_workflow, i) :
+                     deneb_buildplate_level_workflow_start(&level_workflow)));
+        assert(!strcmp(level_status_text(), "level.moving"));
+        assert(!deneb_buildplate_level_workflow_complete_move(&level_workflow));
+        assert(!strcmp(level_status_text(),
+                       i < DENEB_BUILDPLATE_LEVEL_STEP_FINISH ? shown[i] : "level.done"));
+    }
+    level_workflow = (deneb_buildplate_level_workflow_t){0};
+}
+
 static void test_level_restart(void)
 {
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
@@ -546,6 +567,7 @@ int main(void)
 {
     observed.connected = true;
     test_level_plate();
+    test_level_instructions();
     test_level_restart();
     test_level_failed_abort(false);
     test_level_failed_abort(true);
