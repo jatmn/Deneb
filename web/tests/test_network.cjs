@@ -61,7 +61,7 @@ const context = {
         }
     },
     Deneb: {
-        i18n: {t: key => key},
+        i18n: {t: key => key, strings: {}},
         api: {
             token: 'fixture',
             async post(url, body) {
@@ -311,6 +311,16 @@ async function run() {
     storage = () => Promise.reject(Object.assign(new Error(), {rejected: true, reason: 'too_small'}));
     await client.loadUpload();
     assert.equal(field('upload-space').textContent, 'web.card.too_small');
+    // Coming back to Jobs waits for a new reading. A format in Settings keeps
+    // it waiting, and the older advice may be to switch the printer off.
+    let answerSpace;
+    storage = () => new Promise(resolve => { answerSpace = resolve; });
+    const returning = client.loadUpload();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof answerSpace, 'function');
+    assert.equal(field('upload-space').textContent, '');
+    answerSpace({free_bytes: 0});
+    await returning;
     storage = usable;
     await client.loadUpload();
     assert.equal(field('upload-space').textContent, 'web.upload.free 1024 MiB');

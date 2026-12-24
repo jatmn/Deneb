@@ -104,6 +104,12 @@ Deneb.network = {
     loadUpload: function() {
         var card = document.getElementById('upload-card');
         if (!card || window.location.protocol !== 'https:') return;
+        /* Advice from an earlier visit may be to switch the printer off, while
+         * a format now keeps the new reading waiting. */
+        if (this.cardProblem) {
+            this.cardProblem = '';
+            this.space = undefined;
+        }
         var settings = Deneb.api.get('/deneb/config');
         this.loadNotices(settings);
         return settings.then(function(config) {
@@ -598,7 +604,7 @@ Deneb.network = {
         show('upload-bytes', active && active.total ?
             mib(active.loaded) + ' / ' + mib(active.total) + ' MiB' : '');
         show('upload-space', this.space === undefined ? '' :
-            this.cardProblem ? Deneb.ui.cardAdvice(this.cardProblem) :
+            this.cardProblem ? Deneb.i18n.t(Deneb.ui.cardAdviceKey(this.cardProblem)) :
             this.space === null ? Deneb.i18n.t('web.upload.free_unknown') :
             Deneb.i18n.t('web.upload.free') + ' ' + Math.floor(this.space / 1048576) + ' MiB');
         show('upload-result', active ? Deneb.i18n.t(active.phase) :

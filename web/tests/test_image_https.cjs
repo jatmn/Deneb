@@ -1059,8 +1059,8 @@ touch changed
         assert.equal(await problem(), 'no_volume');
         set({ro: 1});
         assert.equal(await problem(), 'read_only');
-        assert.ok(!fs.existsSync(receipt));
-        fs.writeFileSync(receipt, 'b'.repeat(32), {mode: 0o600});
+        // An exclusive create fails if one of these readings had accepted the card.
+        fs.writeFileSync(receipt, 'b'.repeat(32), {mode: 0o600, flag: 'wx'});
         assert.equal(await problem(), 'changed');
         const maintenance = fs.openSync(path.join(root, 'tmp/deneb-maintenance.lock'), 'a', 0o600);
         assert.equal(spawnSync('flock', ['-xn', '3'],

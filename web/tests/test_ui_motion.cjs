@@ -1256,6 +1256,7 @@ async function settings() {
         for (cardProblem of ['worn_out', 'constructor']) {
             await app.loadSettings();
             assert.equal(problem.textContent, app.i18n.strings['web.card.unavailable'], name);
+            assert.equal(problem['data-i18n'], 'web.card.unavailable');
         }
     }
     app.i18n.strings = spoken;
@@ -1545,6 +1546,32 @@ async function sdFormat(app, enable) {
     assert.equal(requests.length, 3);
     app.api.get = get;
     app.api.put = put;
+
+    // Older advice to switch the printer off must not stand beside a format,
+    // not even after Settings is read again. Then a fresh reading decides.
+    const problem = fields['sd-problem'];
+    let cardProblem = 'changed';
+    app.api.get = async url => url === '/deneb/admin' ? {...await get(url), card_problem: cardProblem} : get(url);
+    await app.loadSettings();
+    assert.equal(problem.hidden, false);
+    formatted = new Promise(resolve => { finishFormat = resolve; });
+    const replacing = app.formatCard();
+    assert.equal(problem.hidden, true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(result.textContent, app.i18n.t('web.sd.running'));
+    await app.loadSettings();
+    assert.equal(problem.hidden, true);
+    cardProblem = null;
+    finishFormat({formatted: true});
+    await replacing;
+    assert.equal(problem.hidden, true);
+    cardProblem = 'changed';
+    answer = false;
+    await app.formatCard();
+    assert.equal(result.textContent, app.i18n.t('web.sd.cancelled'));
+    assert.equal(problem.hidden, false);
+    answer = true;
+    app.api.get = get;
 
     for (const [prepared, done, message] of [
         [Object.assign(new Error(), {rejected: true}), {formatted: true}, 'web.sd.busy'],

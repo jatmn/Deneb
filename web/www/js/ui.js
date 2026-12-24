@@ -214,10 +214,12 @@ Deneb.ui = {
         if (card.hidden !== !visible) card.hidden = !visible;
     },
 
-    /* What is wrong with the card and what to do. A newer printer may name a
-     * state this page has no text for. */
-    cardAdvice: function(problem) {
-        return Deneb.i18n.t('web.card.' + problem, Deneb.i18n.t('web.card.unavailable'));
+    /* The text for what is wrong with the card and what to do. A newer printer
+     * may name a state this page has no text for. */
+    cardAdviceKey: function(problem) {
+        var texts = Deneb.i18n.strings;
+        var key = 'web.card.' + problem;
+        return texts['web.card.unavailable'] && !texts[key] ? 'web.card.unavailable' : key;
     },
 
     /* Avoid replacing unchanged text nodes on each live event. */
