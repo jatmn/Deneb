@@ -304,6 +304,9 @@ static void test_material_heat(void)
     observed.nozzle_temp_cur = 180;
     workflow_load_cb(NULL);
     assert(!strcmp(shown_status, "material.heating"));
+    observed.nozzle_temp_cur = 216; /* from the last material: cools to the target */
+    workflow_load_cb(NULL);
+    assert(!strcmp(shown_status, "status.cooling"));
     observed.nozzle_temp_cur = 190;
     workflow_load_cb(NULL); /* queued sample from before Set */
     tick += DENEB_STATUS_STALE_MS + 1;

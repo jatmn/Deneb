@@ -150,7 +150,7 @@ int main(void)
     assert(action("load", 210, 210) < 0);
     measured("T0:210/210\nT0:210/210\n");
     assert(action("load", 210, 210) < 0);
-    const char *bad[] = {"T0:207/210\n", "T0:213/210\n", "T0:210/0\n",
+    const char *bad[] = {"T0:207/210\n", "T0:235.1/210\n", "T0:210/0\n",
         "T0:207.99/210\n", "T0:210/210.01\n", /* display rounding must not authorize a move */
         "T0:210\n", "T0:210/210x\n", "T0:nan/210\n", "T0:inf/210\n", "T0:bad\n"};
     for (unsigned i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
@@ -161,11 +161,14 @@ int main(void)
         assert(action("unload", 210, 210) < 0 && !svc.gcode_queue_active);
     }
     assert(!deneb_material_temperature_ready(169, 170));
-    /* The highest target has the same 2 C either way as any other. */
-    assert(deneb_material_temperature_ready(261.9f, 260));
-    assert(!deneb_material_temperature_ready(262.1f, 260));
+    /* A nozzle that is too hot does not hold up filament as a cold one does. */
+    assert(deneb_material_temperature_ready(208, 210) && !deneb_material_temperature_ready(207.9f, 210));
+    assert(deneb_material_temperature_ready(235, 210) && !deneb_material_temperature_ready(235.1f, 210));
+    assert(deneb_material_temperature_ready(262.1f, 260));
     assert(!deneb_material_temperature_ready(261, 261));
     assert(!deneb_material_temperature_ready(210, NAN));
+    measured("T0:213/210@0 B25/0@0\n");
+    check_panel_sample(true);
     measured("T0:208/210@0 B25/0@0\n");
     check_panel_sample(true);
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;

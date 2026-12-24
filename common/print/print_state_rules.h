@@ -37,6 +37,8 @@
 #define DENEB_PRINT_ACTION_STOP_TEXT "stop"
 #define DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C 170.0f
 #define DENEB_PRINT_MATERIAL_READY_TOLERANCE_C 2.0f
+/* Above the target the limit is UltiMaker's: too hot does not block filament. */
+#define DENEB_PRINT_MATERIAL_HOT_TOLERANCE_C 25.0f
 
 typedef struct {
     const char *req;
