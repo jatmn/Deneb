@@ -83,6 +83,7 @@
   "print.saved": "Gespeicherte Drucke",
   "print.import": "G-Code speichern",
   "print.import_hint": "Modell auf der Karte speichern und vor dem Start prüfen.",
+  "print.keep_usb": "USB bis zum Ende drin lassen oder speichern.",
   "print.importing": "Speichern. Zurück bricht ab.",
   "print.import_failed": "Datei und Karte prüfen.",
   "print.exists": "Name vergeben. Datei auf USB umbenennen.",

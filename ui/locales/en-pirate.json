@@ -84,6 +84,7 @@
   "print.saved": "Stowed jobs",
   "print.import": "Stow G-code",
   "print.import_hint": "Stow the model on the card. Check it before ye sail.",
+  "print.keep_usb": "Keep USB aboard till done, or Stow G-code.",
   "print.importing": "Stowing. Back cancels.",
   "print.import_failed": "Check yer file and card.",
   "print.exists": "Name taken. Rename yer file on USB.",

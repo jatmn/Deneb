@@ -83,6 +83,7 @@
   "print.saved": "Impressions enregistrées",
   "print.import": "Enregistrer le G-code",
   "print.import_hint": "Enregistrez le modèle sur la carte, puis vérifiez-le avant de lancer le travail.",
+  "print.keep_usb": "Laissez la clé jusqu'à la fin ou enregistrez.",
   "print.importing": "Enregistrement. Retour pour annuler.",
   "print.import_failed": "Échec. Vérifiez le fichier et la carte.",
   "print.exists": "Nom utilisé. Renommez le fichier sur la clé USB.",

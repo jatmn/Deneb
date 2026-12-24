@@ -849,7 +849,8 @@ static void check_folders(const char *pla)
     wait_for_files();
     click("model.ufp");
     click(locale_get("print.review"));
-    assert(shown(locale_get("print.import")) && !shown(locale_get("print.start")));
+    assert(shown(locale_get("print.import")) && !shown(locale_get("print.start")) &&
+           !shown(locale_get("print.keep_usb")));
     click(LV_SYMBOL_LEFT);
     click("match.gcode");
     click(locale_get("print.review"));
@@ -1038,6 +1039,8 @@ static void finish_copy(const char *message)
     assert(!copying && (!message || shown(locale_get(message))));
     if (message && !imported) {
         assert(shown(locale_get("print.start")) == shown("Parts/Macro Lens Cap.gcode"));
+        /* A failed save leaves printing from the drive possible. */
+        assert(shown(locale_get("print.keep_usb")) == shown(locale_get("print.start")));
         click(LV_SYMBOL_LEFT);
     }
 }
@@ -1182,6 +1185,7 @@ static void check_plain_copy(void)
     free_blocks = 320;
     /* A stale review token must fail even if the FAT timestamps match. */
     click(locale_get("print.review"));
+    assert(shown(locale_get("print.keep_usb")));
     review.token[0] ^= 1;
     click(locale_get("print.import"));
     finish_copy("print.changed");
@@ -1204,7 +1208,7 @@ static void check_plain_copy(void)
     begin_copy(false);
     finish_copy("print.start");
     assert(sent_jobs == before && shown("deneb-uploads/Macro Lens Cap.gcode"));
-    assert(!shown(locale_get("print.import")));
+    assert(!shown(locale_get("print.import")) && !shown(locale_get("print.keep_usb")));
     assert(!unlink("usb/Parts/Macro Lens Cap.gcode") && !rmdir("usb/Parts"));
     atomic_store(&removed, true);
     file = fopen(path, "r");
@@ -1801,10 +1805,23 @@ static void check_action_layout(const char *locales)
             assert(lv_obj_get_width(text) <= lv_obj_get_content_width(button));
         }
         assert(buttons[0].x2 < buttons[1].x1);
-        lv_label_set_text(copy_notice, locale_get("print.importing"));
-        lv_obj_set_hidden(copy_notice, false);
-        lv_obj_update_layout(page);
+        /* The advice to leave the drive in is readable at a glance. */
+        lv_obj_t *hint = find_label(page, locale_get("print.keep_usb"));
+        lv_point_t size;
+        lv_area_t line;
+        lv_text_get_size(&size, lv_label_get_text(hint), &deneb_font_12, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        lv_obj_get_coords(hint, &line);
+        assert(size.x <= lv_obj_get_width(hint) && line.y2 < buttons[0].y1);
         assert(lv_obj_get_scroll_bottom(page) <= 0);
+        /* It stays when a save reports something, and all of it fits. */
+        static const char *const reports[] = {"print.importing", "print.import_failed", "print.space",
+                                              "print.changed", "material.busy"};
+        lv_obj_set_hidden(copy_notice, false);
+        for (size_t r = 0; r < sizeof(reports) / sizeof(reports[0]); ++r) {
+            lv_label_set_text(copy_notice, locale_get(reports[r]));
+            lv_obj_update_layout(page);
+            assert(lv_obj_get_scroll_bottom(page) <= 0);
+        }
         close_review();
         lv_obj_delete(page);
         check_delete_layout();

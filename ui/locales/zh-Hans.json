@@ -83,6 +83,7 @@
   "print.saved": "已保存的打印文件",
   "print.import": "保存 G-code",
   "print.import_hint": "将模型保存至存储卡，开始打印前请复核。",
+  "print.keep_usb": "打印结束前请勿拔出 USB 盘，或先保存。",
   "print.importing": "正在保存至存储卡。返回可取消。",
   "print.import_failed": "无法保存。请检查文件和存储卡。",
   "print.exists": "文件名已被占用。请重命名 U 盘中的文件。",

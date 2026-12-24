@@ -1239,6 +1239,11 @@ static lv_obj_t *render_review(bool ready, bool ufp)
 #else
 #if defined(PRINT_SAVED_JOBS) && defined(PRINT_USB_MOUNT)
     if (!local_files && !imported) {
+        /* The print reads the file from the drive until it ends. A failed
+         * save still leaves that choice, so its message gets its own line. */
+        lv_obj_set_style_pad_ver(page, 4, 0);
+        lv_obj_set_style_pad_gap(page, 0, 0);
+        review_label(page, 292, locale_get("print.keep_usb"), UI_COLOR_TEXT);
         copy_notice = review_label(page, 292, "", UI_COLOR_WARN);
         lv_obj_set_hidden(copy_notice, true);
         lv_obj_t *actions = ui_create_transparent_box(page, 304, 36);
