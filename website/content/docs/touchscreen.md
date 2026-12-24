@@ -431,7 +431,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/level-wheel.png" data-title="Leveling at a wheel" data-caption="At each stop the page names the wheel to turn. Turn it until the card drags slightly, then tap the next step.">
+  <a class="deneb-zoom" href="/images/screens/level-wheel.png" data-title="Leveling at a wheel" data-caption="At each stop the page names the wheel to turn. Turn it until the card drags slightly, take out the card, then tap the next step.">
     <div class="deneb-bezel">
       <img src="/images/screens/level-wheel.png" width="320" height="240" alt="Level Build Plate asking for the front right wheel" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -441,7 +441,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Leveling at a wheel</h3>
-    <p>At each stop the page names the wheel to turn. Turn it until the card drags slightly, then tap the next step.</p>
+    <p>At each stop the page names the wheel to turn. Turn it until the card drags slightly, take out the card, then tap the next step.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -950,8 +950,8 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 Level the plate when the first layer does not stick evenly or the nozzle scrapes. You need the calibration card that came with the printer. Let the nozzle cool down, clean it, and take everything off the plate.
 
 1. Open **Maintenance → Level Build Plate** and tap **Level Step 1**. The printer homes, then stops the nozzle 0.1 mm above the plate at the back wheel.
-2. Slide the card between nozzle and plate and [turn the wheel named on the screen](/images/screens/level-wheel.png) until you feel a slight drag.
-3. Tap **Level Step 2** for the front right wheel and **Level Step 3** for the front left wheel, and do the same there. The plate drops 5 mm for each trip, so keep your hands clear until the page shows the next instruction.
+2. Slide the card between nozzle and plate and [turn the wheel named on the screen](/images/screens/level-wheel.png) until you feel a slight drag. Then take out the card and keep your hands clear: the next tap moves the plate and the head.
+3. Tap **Level Step 2** for the front right wheel and **Level Step 3** for the front left wheel, and do the same there.
 4. Tap **Level Step 4** to check the back wheel once more, because turning the front wheels moves the back too.
 5. Tap **Finish Leveling**. The plate and head go home and the motors switch off.
 

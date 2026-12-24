@@ -370,7 +370,7 @@ static lv_obj_t *level_create(void)
         level_step_nodes[i] = level_create_step_node(steps_card, step_labels[i]);
 
     /* Instruction / status card */
-    lv_obj_t *info_card = ui_create_card(level_screen, 304, 82, 10);
+    lv_obj_t *info_card = ui_create_card(level_screen, 304, 90, 10);
 
     status_label = lv_label_create(info_card);
     lv_label_set_text(status_label, locale_get("level.message"));
