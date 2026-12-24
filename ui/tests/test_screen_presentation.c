@@ -799,6 +799,8 @@ int main(int argc, char **argv)
     assert(find_label(lv_screen_active(), "Pause - unconfirmed"));
     assert(lv_obj_has_state(visible_button(locale_get("print.pause")), LV_STATE_DISABLED));
     click(locale_get("print.stop"));
+    assert(!stops && !strcmp(screen_mgr_current_name(), "stop.title"));
+    click(locale_get("print.stop"));
     tick_count(2);
     assert(pauses == 1 && stops == 1 && find_label(lv_screen_active(), "Stop - failed"));
     observed.connected = false;

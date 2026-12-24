@@ -381,7 +381,7 @@ if(DENEB_RAM_PREVIEW)
     endif()
     target_compile_definitions(deneb-ui PRIVATE DENEB_RAM_PREVIEW)
 else()
-    target_sources(deneb-ui PRIVATE src/print_controls.c)
+    target_sources(deneb-ui PRIVATE src/print_controls.c src/screens/screen_stop.c)
 endif()
 # The touchscreen owns USB mounting wherever it scans for image updates:
 # the RAM preview and the installed image.
@@ -922,7 +922,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     add_executable(deneb-status-screen-tests
         tests/test_status_screen.c
-        src/print_controls.c
+        src/print_controls.c src/screens/screen_stop.c
         src/app_fonts.c
         src/screen_mgr.c
         src/locale.c
@@ -1000,7 +1000,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/diagnostics_export.c src/screens/screen_diagnostics.c src/usb_media.c
         src/print_import.c ../common/print/saved_job.c
         tests/test_screen_presentation.c tests/no_material_card.c
-        src/print_controls.c
+        src/print_controls.c src/screens/screen_stop.c
         src/locale.c
         src/screen_mgr.c
         src/screens/screen_language.c
@@ -1042,7 +1042,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         src/print_import.c src/app_fonts.c
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
         src/locale.c src/screen_mgr.c src/screens/screen_print_conflict.c
-        src/print_controls.c
+        src/print_controls.c src/screens/screen_stop.c
         ../common/print/print_job_file.c ../common/print/print_job_review.c
         ../common/print/sha256.c ../common/print/print_profile.c
         ../common/print/material_catalog.c ../common/print/print_state_rules.c

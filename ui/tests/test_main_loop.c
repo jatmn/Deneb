@@ -222,6 +222,15 @@ bool plate_screen_poll(const char *current)
     assert(!fault_open && ++plate_checks == fault_checks);
     return false;
 }
+static unsigned stop_checks;
+bool stop_screen_close_if_over(void)
+{
+    assert(!strcmp(page, "stop.title") && !fault_checks);
+    stop_checks++;
+    page = NULL;
+    return true;
+}
+
 static bool notice_waiting;
 static unsigned notice_checks;
 static unsigned notice_prompts;
@@ -462,7 +471,14 @@ int main(void)
         run_main_loop();
         assert(!fault_checks && !plate_checks);
     }
-    page = NULL;
+    /* The Stop question closes once its job is over, before a fault page
+     * can cover it. The fault then opens at once. */
+    page = "stop.title";
+    fault_open = true;
+    reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
+    run_main_loop();
+    assert(stop_checks == 1 && !page && fault_checks == 1 && !notice_checks);
+    fault_open = false;
 
     /* Event-driven mode wakes immediately from poll() on readable touch input. */
     int pfd[2];

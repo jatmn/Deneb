@@ -773,7 +773,13 @@ int backend_stop_print(void)
         return 0;
 
     fprintf(stderr, "backend: stop print command requested\n");
-    int result = backend_send_command(DENEB_COMMAND_VERB_ABORT, "{}");
+    /* Name the job on the panel, so that a job that started since then goes
+     * on. A fault and manual heating have no job to name. */
+    char args[80] = "{}";
+    if (backend_has_active_print_context() && !state.has_error &&
+        (deneb_print_is_job_uuid(state.uuid) || !strcmp(state.uuid, DENEB_PRINT_DEFAULT_JOB_UUID)))
+        snprintf(args, sizeof(args), "{\"uuid\":\"%s\"}", state.uuid);
+    int result = backend_send_command(DENEB_COMMAND_VERB_ABORT, args);
     if (result != 0) {
         deneb_print_stop_guard_clear(&stop_guard);
         return result;
