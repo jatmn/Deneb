@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -95,7 +96,8 @@ typedef enum {
     SIM_INSTALLED_RACE,
     SIM_INSTALLED_STAGE_RACE,
     SIM_INSTALLED_PREFLIGHT,
-    SIM_INSTALLED_FOREIGN_DIR
+    SIM_INSTALLED_FOREIGN_DIR,
+    SIM_REPAIR
 } sim_mode_t;
 
 static int64_t monotonic_ms(void)
@@ -344,10 +346,183 @@ static void assert_receipt_invalidated(const char *image_path, const char *cache
         assert(errno == ENOENT);
 }
 
+static uint8_t flash[0x3e000];
+
+enum {
+    REPAIR_PAGES = 281,
+    REPAIR_BYTES = REPAIR_PAGES * 256,
+    POWER_CUT = 128 + SIGKILL
+};
+
+/* The faults of one repair run, and what the controller saw of it.
+ * A count of n means the n-th command of that kind. */
+typedef struct {
+    int cut_program;    /* Power goes with the page half written. */
+    int cut_read;
+    int cut_leave;
+    int fail_program;   /* The bootloader reports an error. */
+    int silent_session; /* No reply to ENTER after the n-th reset. */
+    int changed_read;   /* One bit reads differently. */
+    int other_chip;     /* Another signature after the n-th reset. */
+    int stuck_program;  /* One bit does not take, */
+    int stuck_writes;   /* in this many writes in a row (0 means 1). */
+} repair_faults_t;
+
+static struct {
+    repair_faults_t fault;
+    pid_t verifier;
+    const char *mark;   /* Must be there before the first write. */
+    const uint8_t *carried;
+    int resets, programs, reads, leaves;
+    bool held;          /* In reset, also after the verifier has exited. */
+    int64_t longest_hold;
+} repair;
+
+static bool repair_cut(int command, int count)
+{
+    if (command != count)
+        return false;
+    assert(kill(repair.verifier, SIGKILL) == 0);
+    return true;
+}
+
+/* Answer a repair like the stock bootloader, on flash that keeps its
+ * content between runs, until the verifier exits or the power is cut. */
+static void simulate_repair(int fd, int reset_fd)
+{
+    uint8_t stop[256] = { 0xf8, 0x94, 0xff, 0xcf };  /* cli; rjmp to itself */
+    memset(stop + 4, 0xff, sizeof(stop) - 4);
+    uint32_t address = UINT32_MAX;
+    bool written = false;
+    bool stopped = false;   /* The stop page was read back, in a new session. */
+    int identity = 0;
+    int pages = 0;      /* Pages 1 and up written. */
+    int verified = 0;   /* Pages 1 and up read back since the last write. */
+    int64_t held_since = 0;
+    for (;;) {
+        struct pollfd peers[] = { { .fd = reset_fd, .events = POLLIN },
+                                  { .fd = fd, .events = POLLIN } };
+        assert(poll(peers, 2, 10000) > 0);
+        if (peers[0].revents) {
+            uint8_t level;
+            ssize_t n = read(reset_fd, &level, 1);
+            assert(n >= 0);
+            if (n == 0)
+                return;     /* The verifier has exited. */
+            if (level == '1') {
+                /* Until the release nothing runs, however long it takes. */
+                if (!repair.held)
+                    held_since = monotonic_ms();
+                repair.held = true;
+                continue;
+            }
+            assert(level == '0' && repair.held);
+            repair.held = false;
+            if (monotonic_ms() - held_since > repair.longest_hold)
+                repair.longest_hold = monotonic_ms() - held_since;
+            ++repair.resets;
+            address = UINT32_MAX;
+            written = false;
+            identity = 0;
+            continue;
+        }
+
+        uint8_t seq, body[10 + 256];
+        size_t len;
+        read_request_frame(fd, &seq, body, &len);
+        assert(repair.resets > 0 && !repair.held);
+        uint8_t answer[256 + 3] = { body[0], 0 };
+        size_t answer_len = 2;
+        switch (body[0]) {
+        case 0x01:
+            answer[2] = 8;
+            memcpy(answer + 3, "AVRISP_2", 8);
+            answer_len = 11;
+            break;
+        case 0x10:
+            if (repair.fault.silent_session == repair.resets)
+                continue;
+            break;
+        case 0x1b: {
+            const uint8_t bytes[] = { 0x1e, 0x98, 0x01 };
+            assert(body[4] == identity && identity < 3);
+            answer[2] = bytes[identity++];
+            if (repair.fault.other_chip == repair.resets && identity == 2)
+                answer[2] = 0x97;
+            answer_len = 4;
+            break;
+        }
+        case 0x06:
+            assert(len == 5 && body[1] == 0x80 && identity == 3);
+            address = (((uint32_t)body[2] << 16) | ((uint32_t)body[3] << 8) | body[4]) * 2;
+            assert(address % 256 == 0 && address < REPAIR_BYTES);
+            break;
+        case 0x14:
+            assert(len == 4 && body[1] == 1 && body[2] == 0 && address < REPAIR_BYTES);
+            if (repair_cut(++repair.reads, repair.fault.cut_read))
+                return;
+            memcpy(answer + 2, flash + address, 256);
+            if (repair.reads == repair.fault.changed_read)
+                answer[2] ^= 1;
+            /* After a write in the same session the stock bootloader ends
+             * a read with a leftover byte instead of its status. */
+            answer[2 + 256] = written ? 0xff : 0;
+            answer_len = 256 + 3;
+            if (address == 0)
+                stopped = !written && memcmp(flash, stop, sizeof(stop)) == 0;
+            verified = address == 0 ? 0 : verified + 1;
+            address = UINT32_MAX;
+            break;
+        case 0x13:
+            assert(len == 10 + 256 && body[1] == 1 && body[2] == 0 && address < REPAIR_BYTES);
+            assert(access(repair.mark, F_OK) == 0);
+            ++repair.programs;
+            /* The controller stands still until everything else is in. */
+            if (address != 0) {
+                assert(stopped && memcmp(flash, stop, sizeof(stop)) == 0);
+                assert(address == (uint32_t)++pages * 256);
+            } else if (memcmp(body + 10, stop, sizeof(stop)) == 0) {
+                assert(pages == 0);
+                stopped = false;
+            } else {
+                assert(pages == REPAIR_PAGES - 1 && verified == REPAIR_PAGES - 1);
+                assert(memcmp(flash + 256, repair.carried + 256, REPAIR_BYTES - 256) == 0);
+            }
+            memset(flash + address, 0xff, 256);
+            memcpy(flash + address, body + 10, 128);
+            if (repair_cut(repair.programs, repair.fault.cut_program))
+                return;
+            memcpy(flash + address, body + 10, 256);
+            if (repair.fault.stuck_program && repair.programs >= repair.fault.stuck_program &&
+                repair.programs <= repair.fault.stuck_program +
+                                   (repair.fault.stuck_writes ? repair.fault.stuck_writes - 1 : 0))
+                flash[address] ^= 1;
+            if (repair.programs == repair.fault.fail_program)
+                answer[1] = 0xc0;
+            written = true;
+            verified = 0;
+            address = UINT32_MAX;
+            break;
+        case 0x11:
+            if (repair_cut(++repair.leaves, repair.fault.cut_leave))
+                return;
+            /* Only a complete application is ever started on purpose. */
+            assert(memcmp(flash, repair.carried, REPAIR_BYTES) == 0);
+            break;
+        default:
+            assert(!"unexpected bootloader command");
+        }
+        reply(fd, seq, answer, answer_len, PEER_MATCH);
+    }
+}
+
 static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
                                 const char *image_path, const char *cache_path)
 {
-    static uint8_t flash[0x3e000];
+    if (mode == SIM_REPAIR) {
+        simulate_repair(fd, reset_read_fd);
+        return;
+    }
     /* Preserve the flash seeded by SIM_WRITE_CARRIED across RAM sessions. */
     const bool stock = mode >= SIM_STOCK_REFRESH;
     if (!stock)
@@ -652,12 +827,12 @@ static void collect_child(pid_t child, int output_fd, const char *expected, int 
 
     int status = 0;
     assert(waitpid(child, &status, 0) == child);
-    assert(WIFEXITED(status));
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
     bool ok = exact_match ? (strcmp(diagnostic, expected) == 0)
                           : (strstr(diagnostic, expected) != NULL);
-    if (!ok || WEXITSTATUS(status) != exit_code) {
+    if (!ok || code != exit_code) {
         fprintf(stderr, "Wanted exit %d and %sGot exit %d and %s",
-                exit_code, expected, WEXITSTATUS(status), diagnostic);
+                exit_code, expected, code, diagnostic);
         abort();
     }
 }
@@ -927,6 +1102,7 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
         _exit(127);
     }
 
+    repair.verifier = child;
     close(output[1]);
     close(ready_pipe[1]);
     if (attach_reset)
@@ -959,7 +1135,7 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
     }
 
     /* Verify original TTY termios2 settings were restored before exit. */
-    if (!hold_printsvc_lock && master >= 0) {
+    if (!hold_printsvc_lock && master >= 0 && exit_code != POWER_CUT) {
         int slave_check = open(slave_name, O_RDWR | O_NOCTTY);
         assert(slave_check >= 0);
         struct termios2 tio;
@@ -1062,10 +1238,24 @@ static void installed_receipt_tests(const char *writer, const char *binary,
         assert(access(path, F_OK) < 0 && errno == ENOENT);
     }
     const char *stage = "receipt-dir/.motion-controller-firmware.sha256.new";
-    assert(symlinkat("missing", root, stage) == 0);
+    const char *verified = "ATmega2560 application image bytes verified by readback\n";
+    struct stat st;
+    /* A staging file alone is no receipt and does not stop the check. A link
+     * is replaced, and what it points to stays. */
+    int saved = openat(root, "receipt-dir/saved", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    assert(saved >= 0 && write(saved, "keep", 4) == 4 && close(saved) == 0);
+    assert(symlinkat("saved", root, stage) == 0);
     run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_PREFLIGHT, exists, 17);
-    assert(unlinkat(root, stage, 0) == 0);
+                    SIM_INSTALLED_VERIFY, verified, 0);
+    assert(lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 65 && st.st_nlink == 1);
+    assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
+    assert(fstatat(root, "receipt-dir/saved", &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_size == 4);
+    assert(unlinkat(root, "receipt-dir/saved", 0) == 0 && unlink(path) == 0);
+    /* What cannot be removed stops the check before the reset. */
+    assert(mkdirat(root, stage, 0700) == 0);
+    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
+                    SIM_INSTALLED_PREFLIGHT, refused, 14);
+    assert(unlinkat(root, stage, AT_REMOVEDIR) == 0);
     run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
                     SIM_INSTALLED_STAGE_RACE, exists, 17);
     assert(unlinkat(root, stage, 0) == 0);
@@ -1073,7 +1263,6 @@ static void installed_receipt_tests(const char *writer, const char *binary,
     assert(symlink("missing", path) == 0);
     run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
                     SIM_INSTALLED_PREFLIGHT, exists, 17);
-    struct stat st;
     assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     assert(unlink(path) == 0);
     run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
@@ -1086,14 +1275,16 @@ static void installed_receipt_tests(const char *writer, const char *binary,
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
 
     /* A stopped verifier may leave even a complete digest in staging. It
-     * must neither authorize startup nor be reused by another readback. */
+     * must neither authorize startup nor count for a controller that holds
+     * something else. */
     run_pty_case_ex(binary, args, hex, true, NULL, dir, "stop-after-sync", O_RDWR, false,
                     SIM_INSTALLED_VERIFY, "", 99);
     assert(deneb_motion_firmware_check_cache(hex, path, hash) == DENEB_MOTION_FW_PROGRAM_REQUIRED);
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_PREFLIGHT, exists, 17);
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_size == 65);
-    assert(unlinkat(root, stage, 0) == 0);
+    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
+                    SIM_INSTALLED_BAD_PADDING, "Flash mismatch at byte 0x11888\n", 10);
+    assert(deneb_motion_firmware_check_cache(hex, path, hash) == DENEB_MOTION_FW_PROGRAM_REQUIRED);
+    assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
 
     const char *uncertain = "Controller receipt staging cleanup unconfirmed\n";
     run_pty_case_ex(binary, args, hex, true, NULL, dir, "all", O_RDWR, false,
@@ -1145,8 +1336,223 @@ static void installed_receipt_tests(const char *writer, const char *binary,
     assert(rmdir(dir) == 0);
 }
 
+static void run_repair(const char *binary, const char *operation, const char *hex,
+                       const char *dir, const char *fsync_fault, repair_faults_t fault,
+                       const char *expected, int exit_code)
+{
+    const char *args[] = { operation, NULL };
+    repair.fault = fault;
+    repair.resets = repair.programs = repair.reads = repair.leaves = 0;
+    repair.held = false;
+    repair.longest_hold = 0;
+    run_pty_case_ex(binary, args, hex, true, NULL, dir, fsync_fault, O_RDWR, false,
+                    SIM_REPAIR, expected, exit_code);
+    /* Firmware that failed the check never runs: the controller stays in
+     * reset. One that passed is started, and was the only one. */
+    if (exit_code != POWER_CUT)
+        assert(repair.held == (repair.resets > 0 && repair.leaves == 0));
+}
+
+static int count_marks(int root)
+{
+    static const char *const marks[] = {
+        "receipt-dir/.motion-controller-write.1", "receipt-dir/.motion-controller-write.2",
+        "receipt-dir/.motion-controller-write.3"
+    };
+    int count = 0;
+    while (count < 3 && faccessat(root, marks[count], F_OK, 0) == 0)
+        ++count;
+    for (int i = count; i < 3; ++i)
+        assert(faccessat(root, marks[i], F_OK, 0) < 0 && errno == ENOENT);
+    return count;
+}
+
+/* The repair that only --controller-repair images can do. */
+static void installed_repair_tests(const char *writer, const char *plain,
+                                   const char *binary, const char *hex)
+{
+    const char *seed[] = { "--write-flash", NULL };
+    run_socket_case(writer, seed, hex, 0, PEER_UNUSED, true, SIM_WRITE_CARRIED,
+                    "ATmega2560 application image programmed and verified by readback\n", 0, true);
+    static uint8_t carried[REPAIR_BYTES], other[sizeof(flash)];
+    memcpy(carried, flash, 71816);  /* The rest is the zero tail. */
+    for (size_t i = 0; i < sizeof(other); ++i)
+        other[i] = (uint8_t)(i * 7 + i / 256);
+    char dir[] = "/tmp/deneb-repair-XXXXXX";
+    assert(mkdtemp(dir));
+    int root = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    assert(root >= 0 && mkdirat(root, "receipt-dir", 0700) == 0);
+    char receipt[4096], first_mark[4096], hash[65];
+    assert((size_t)snprintf(receipt, sizeof(receipt), "%s/receipt-dir/motion-controller-firmware.sha256",
+                            dir) < sizeof(receipt));
+    assert((size_t)snprintf(first_mark, sizeof(first_mark), "%s/receipt-dir/.motion-controller-write.1",
+                            dir) < sizeof(first_mark));
+    repair.carried = carried;
+    repair.mark = first_mark;
+    const char *verify = "--verify-installed", *write = "--repair-installed";
+    const char *verified = "ATmega2560 application image bytes verified by readback\n";
+    const char *repaired = "ATmega2560 application image programmed and verified by readback\n";
+    const repair_faults_t none = { 0 };
+
+    /* Every other image has no such operation. */
+    const char *write_args[] = { write, NULL };
+    run_socket_case(plain, write_args, hex, 1, PEER_UNUSED, false, SIM_SESSION_READ_OK,
+                    " --inspect or --verify-installed\n", 2, false);
+
+    /* The check alone changes nothing and does not start the application. */
+    memcpy(flash, other, sizeof(flash));
+    run_repair(binary, verify, hex, dir, NULL, none, "Flash mismatch at byte 0x00000\n", 10);
+    assert(repair.resets == 1 && repair.leaves == 0);
+
+    /* None of these is a confirmed mismatch, or the attempt cannot be
+     * recorded. Nothing is written and no attempt is used up. */
+    static const struct {
+        repair_faults_t fault;
+        const char *fsync_fault;
+        int status;
+        const char *message;
+    } refused[] = {
+        { { .changed_read = 400 }, NULL, 19, "Controller readback is not repeatable\n" },
+        { { .other_chip = 1 }, NULL, 5, "Unexpected controller signature\n" },
+        { { .other_chip = 2 }, NULL, 5, "Unexpected controller signature\n" },
+        { { .silent_session = 2 }, NULL, 6, "Controller reply timed out\n" },
+        { { 0 }, "file", 21, "Cannot record the controller write attempt\n" },
+        { { 0 }, "1", 21, "Cannot record the controller write attempt\n" },
+    };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i) {
+        run_repair(binary, write, hex, dir, refused[i].fsync_fault, refused[i].fault,
+                   refused[i].message, refused[i].status);
+        assert(repair.programs == 0 && repair.leaves == 0 && count_marks(root) == 0);
+        assert(memcmp(flash, other, sizeof(flash)) == 0);
+    }
+    /* Both readbacks match the carried firmware after all. That is the proof
+     * of the ordinary check, twice: the receipt follows, without a write. */
+    memcpy(flash, carried, sizeof(carried));
+    run_repair(binary, write, hex, dir, NULL, none,
+               "Both confirming readbacks match the carried firmware\n", 23);
+    assert(repair.resets == 2 && repair.reads == 2 * REPAIR_PAGES && repair.programs == 0);
+    assert(repair.leaves == 1 && count_marks(root) == 0);
+    assert(deneb_motion_firmware_check_cache(hex, receipt, hash) == DENEB_MOTION_FW_CACHE_MATCH);
+    assert(unlink(receipt) == 0);
+
+    /* The stop instruction does not take. One failure is written again.
+     * After three, no other page has changed. Saving the mark is slow here,
+     * and the other firmware must not start meanwhile. */
+    memcpy(flash, other, sizeof(flash));
+    run_repair(binary, write, hex, dir, "slow-mark",
+               (repair_faults_t){ .stuck_program = 1, .stuck_writes = 3 },
+               "Controller stop page does not read back\n", 22);
+    assert(repair.programs == 3 && count_marks(root) == 1 && repair.longest_hold >= 300);
+    assert(memcmp(flash + 256, other + 256, sizeof(flash) - 256) == 0);
+    run_repair(binary, write, hex, dir, NULL, (repair_faults_t){ .stuck_program = 1 }, repaired, 0);
+    assert(repair.resets == 7 && repair.programs == REPAIR_PAGES + 2 && count_marks(root) == 0);
+    assert(memcmp(flash, carried, sizeof(carried)) == 0 && unlink(receipt) == 0);
+
+    /* Cut the power, then start again: check, repair if needed, receipt. */
+    static const struct {
+        repair_faults_t fault;
+        const char *differs;    /* NULL: the application is complete. */
+    } cuts[] = {
+        { { .cut_program = 1 }, "Flash mismatch at byte 0x00000\n" },
+        { { .cut_read = 2 * REPAIR_PAGES + 1 }, "Flash mismatch at byte 0x00000\n" },
+        { { .cut_program = 140 }, "Flash mismatch at byte 0x00000\n" },
+        { { .cut_program = REPAIR_PAGES }, "Flash mismatch at byte 0x00000\n" },
+        { { .cut_read = 2 * REPAIR_PAGES + 100 }, "Flash mismatch at byte 0x00000\n" },
+        { { .cut_program = REPAIR_PAGES + 1 }, "Flash mismatch at byte 0x00080\n" },
+        { { .cut_leave = 1 }, NULL },
+    };
+    for (size_t i = 0; i < sizeof(cuts) / sizeof(cuts[0]); ++i) {
+        memcpy(flash, other, sizeof(flash));
+        run_repair(binary, write, hex, dir, NULL, cuts[i].fault, "", POWER_CUT);
+        assert(access(receipt, F_OK) < 0 && errno == ENOENT);
+        assert(count_marks(root) == 1);
+        if (cuts[i].differs) {
+            run_repair(binary, verify, hex, dir, NULL, none, cuts[i].differs, 10);
+            assert(repair.leaves == 0 && count_marks(root) == 1);
+            run_repair(binary, write, hex, dir, NULL, none, repaired, 0);
+            assert(repair.resets == 6 && repair.programs == REPAIR_PAGES + 1);
+        } else {
+            run_repair(binary, verify, hex, dir, NULL, none, verified, 0);
+            assert(repair.programs == 0);
+        }
+        assert(repair.leaves == 1 && count_marks(root) == 0);
+        assert(memcmp(flash, carried, sizeof(carried)) == 0);
+        assert(memcmp(flash + REPAIR_BYTES, other + REPAIR_BYTES,
+                      sizeof(flash) - REPAIR_BYTES) == 0);
+        assert(deneb_motion_firmware_check_cache(hex, receipt, hash) == DENEB_MOTION_FW_CACHE_MATCH);
+        assert(unlink(receipt) == 0);
+    }
+
+    /* Cut the power while the receipt of a finished write is published, on
+     * the last attempt. The next check must publish one without a write. */
+    static const struct {
+        const char *step;
+        off_t staged;   /* -1: no staging file is left, but a receipt. */
+    } publications[] = {
+        { "cut-created", 0 }, { "cut-partial", 32 }, { "cut-written", 65 },
+        { "cut-synced", 65 }, { "cut-before-rename", 65 }, { "cut-renamed", -1 },
+    };
+    const char *stage = "receipt-dir/.motion-controller-firmware.sha256.new";
+    for (size_t i = 0; i < sizeof(publications) / sizeof(publications[0]); ++i) {
+        memcpy(flash, other, sizeof(flash));
+        for (int mark = 1; mark <= 2; ++mark) {
+            char name[64];
+            snprintf(name, sizeof(name), "receipt-dir/.motion-controller-write.%d", mark);
+            int fd = openat(root, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+            assert(fd >= 0 && close(fd) == 0);
+        }
+        run_repair(binary, write, hex, dir, publications[i].step, none, "", POWER_CUT);
+        assert(repair.leaves == 1 && count_marks(root) == 3);
+        struct stat st;
+        if (publications[i].staged >= 0) {
+            assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+                   st.st_size == publications[i].staged);
+            assert(access(receipt, F_OK) < 0 && errno == ENOENT);
+            run_repair(binary, verify, hex, dir, NULL, none, verified, 0);
+            assert(repair.programs == 0 && count_marks(root) == 0);
+        }
+        assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
+        assert(deneb_motion_firmware_check_cache(hex, receipt, hash) == DENEB_MOTION_FW_CACHE_MATCH);
+        assert(unlink(receipt) == 0);
+    }
+    /* The last one had its receipt, so nothing cleared its marks. */
+    assert(count_marks(root) == 3);
+    memcpy(flash, carried, sizeof(carried));
+    run_repair(binary, verify, hex, dir, NULL, none, verified, 0);
+    assert(count_marks(root) == 0 && unlink(receipt) == 0);
+
+    /* Three failed writes, each in its own way, use up the attempts. Then
+     * the controller is not even reset. */
+    memcpy(flash, other, sizeof(flash));
+    run_repair(binary, write, hex, dir, NULL, (repair_faults_t){ .stuck_program = 101 },
+               "Flash mismatch at byte 0x06400\n", 10);
+    assert(repair.programs == REPAIR_PAGES && repair.leaves == 0 && count_marks(root) == 1);
+    run_repair(binary, write, hex, dir, NULL, (repair_faults_t){ .stuck_program = REPAIR_PAGES + 1 },
+               "Flash mismatch at byte 0x00000\n", 10);
+    assert(repair.programs == REPAIR_PAGES + 1 && repair.leaves == 0 && count_marks(root) == 2);
+    run_repair(binary, write, hex, dir, NULL, (repair_faults_t){ .fail_program = 7 },
+               "Controller flash programming failed\n", 13);
+    assert(repair.programs == 7 && repair.leaves == 0 && count_marks(root) == 3);
+    run_repair(binary, write, hex, dir, NULL, none, "All controller write attempts are used up\n", 20);
+    assert(repair.resets == 0 && count_marks(root) == 3);
+    assert(access(receipt, F_OK) < 0 && errno == ENOENT);
+
+    /* A controller that turns out right still gets its receipt, which ends
+     * the count. */
+    memcpy(flash, carried, sizeof(carried));
+    run_repair(binary, verify, hex, dir, NULL, none, verified, 0);
+    assert(count_marks(root) == 0 && unlink(receipt) == 0);
+
+    assert(unlinkat(root, "receipt-dir", AT_REMOVEDIR) == 0);
+    assert(close(root) == 0 && rmdir(dir) == 0);
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 6 && strcmp(argv[1], "--repair") == 0) {
+        installed_repair_tests(argv[2], argv[3], argv[4], argv[5]);
+        return 0;
+    }
     assert(argc >= 2 && argc <= 7);
     const char *binary = argv[1];
     const char *fsync_probe = (argc >= 3) ? argv[2] : NULL;

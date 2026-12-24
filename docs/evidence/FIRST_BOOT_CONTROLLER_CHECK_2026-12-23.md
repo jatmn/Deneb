@@ -9,7 +9,14 @@ the owner's decision of 2026-12-22: on the first boot Deneb reads the
 controller back, and writes it only if it differs
 ([roadmap, Phase 4 item 1](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product)).
 
-This record covers the readback. The write is not built.
+This record covers the readback. The write has
+[its own record](CONTROLLER_REPAIR_2026-12-23.md) and is off in every
+image.
+
+**Changed since:** an unfinished receipt no longer stops the check. A
+power cut could leave one and lock a good printer out for good. The
+verifier now removes it and compares again
+([issue 739](https://github.com/jatmn/Deneb/issues/739)).
 
 **Nothing here ran on a printer.** No controller was reset, read or
 written. The tests use a stand-in for the verifier and a simulated

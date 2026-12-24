@@ -398,12 +398,21 @@ if(BUILD_HOST_STUB)
         DENEB_IMAGE_STORAGE DENEB_MOTION_FW_DIR="receipt-dir"
         DENEB_AVR_IMAGE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../motion-controller/stock/cygnus-marlin.hex"
         DENEB_AVR_UART_PATH="/proc/self/fd/0" DENEB_AVR_RESET_PATH="/proc/self/fd/4")
+    # The same peer with the option that only --controller-repair images set.
+    add_executable(deneb-avr-repair-test-peer src/motion_firmware_verify.c
+        ../common/print/sha256.c tests/wrap_avr_ioctl.c tests/wrap_fsync.c)
+    target_link_libraries(deneb-avr-repair-test-peer PRIVATE
+        -Wl,--wrap=ioctl -Wl,--wrap=fsync -Wl,--wrap=geteuid
+        -Wl,--wrap=write -Wl,--wrap=renameat2)
+    target_include_directories(deneb-avr-repair-test-peer PRIVATE ../common/print)
+    target_compile_definitions(deneb-avr-repair-test-peer PRIVATE DENEB_CONTROLLER_REPAIR
+        $<TARGET_PROPERTY:deneb-avr-installed-test-peer,COMPILE_DEFINITIONS>)
     add_executable(deneb-motion-firmware-verify-tests tests/test_motion_firmware_verify.c)
     target_link_libraries(deneb-motion-firmware-verify-tests PRIVATE deneb-printsvc-core)
     add_dependencies(deneb-motion-firmware-verify-tests
         deneb-motion-firmware-verify
         deneb-motion-firmware-verify-fsync-probe deneb-avr-probe deneb-avr-program-test-peer
-        deneb-avr-installed-test-peer)
+        deneb-avr-installed-test-peer deneb-avr-repair-test-peer)
     add_test(NAME deneb-motion-firmware-verify-tests
         COMMAND deneb-motion-firmware-verify-tests
                 "$<TARGET_FILE:deneb-motion-firmware-verify>"
@@ -413,6 +422,13 @@ if(BUILD_HOST_STUB)
                 "$<TARGET_FILE:deneb-avr-program-test-peer>"
                 "$<TARGET_FILE:deneb-avr-installed-test-peer>")
     set_tests_properties(deneb-motion-firmware-verify-tests PROPERTIES TIMEOUT 45)
+    add_test(NAME deneb-controller-repair-tests
+        COMMAND deneb-motion-firmware-verify-tests --repair
+                "$<TARGET_FILE:deneb-motion-firmware-verify>"
+                "$<TARGET_FILE:deneb-avr-installed-test-peer>"
+                "$<TARGET_FILE:deneb-avr-repair-test-peer>"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../motion-controller/stock/cygnus-marlin.hex")
+    set_tests_properties(deneb-controller-repair-tests PROPERTIES TIMEOUT 120)
 endif()
 
 set(cli_test_binary deneb-printsvc)

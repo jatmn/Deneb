@@ -129,16 +129,28 @@ echo 'PASS: scheduled layout skips development summaries, inventory, uploads and
 
 # Invalid combinations must fail before any build, even with an empty cache.
 for profile in '' --interactive-ram --ethernet-ram --install-candidate --avr-probe --avr-program --installed-rootfs --installed-layout --install-image; do
-    if bash "$script_dir/build.sh" ${profile:+"$profile"} --release-check --jobs 0 >"$tmp/log" 2>&1; then
-        echo "FAIL: reached the build with --jobs 0" >&2
-        exit 1
-    fi
-    if [[ $profile == --installed-* || $profile == --install-image ]]; then
-        grep -Fq -- '--jobs must be a positive integer' "$tmp/log"
-    else
-        grep -Fq -- '--release-check requires --installed-rootfs, --installed-layout or --install-image' "$tmp/log"
-    fi
+    for option in --release-check --controller-repair; do
+        if bash "$script_dir/build.sh" ${profile:+"$profile"} "$option" --jobs 0 >"$tmp/log" 2>&1; then
+            echo "FAIL: reached the build with --jobs 0" >&2
+            exit 1
+        fi
+        if [[ $profile == --installed-* || $profile == --install-image ]]; then
+            grep -Fq -- '--jobs must be a positive integer' "$tmp/log"
+        else
+            grep -Fq -- "$option requires --installed-rootfs, --installed-layout or --install-image" "$tmp/log"
+        fi
+    done
 done
+if DENEB_RELEASE_VERSION=1.2.3 bash "$script_dir/build.sh" --install-image --controller-repair --jobs 0 >"$tmp/log" 2>&1; then
+    echo 'FAIL: accepted a release that can write the motion controller' >&2
+    exit 1
+fi
+grep -Fq -- '--controller-repair is for test builds, never for a release' "$tmp/log"
+# No workflow builds with the option, so no published artifact has it.
+if grep -rFq -e --controller-repair -e DENEB_CONTROLLER_REPAIR "$script_dir/../.github"; then
+    echo 'FAIL: a workflow names the controller repair' >&2
+    exit 1
+fi
 for profile in --installed-rootfs --installed-layout --install-image --interactive-ram --ethernet-ram --install-candidate; do
     for mode in --incremental --build-cache --stock-ram-verifier; do
         args=("$mode")
@@ -232,7 +244,27 @@ cp "$script_dir/packages/interactive.mk" "$pkg/"
 sed -i 's/^DENEB_INSTALLED:=OFF$/DENEB_INSTALLED:=ON/' "$pkg/interactive.mk"
 metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
     recipe="$script_dir/packages/deneb-avr/Makefile" component=avr)
-[[ $metadata == *"DENEB_AVR_VERIFY_INSTALLED -DDENEB_IMAGE_STORAGE "*sha256.c* ]]
+[[ $metadata == *"DENEB_AVR_VERIFY_INSTALLED -DDENEB_IMAGE_STORAGE "*sha256.c* && $metadata != *CONTROLLER_REPAIR* ]]
+# The controller writer needs the staged switch and the installed profile.
+# A Make variable cannot select it.
+sed 's/^override DENEB_CONTROLLER_REPAIR:=OFF$/override DENEB_CONTROLLER_REPAIR:=ON/' "$pkg/interactive.mk" > "$tmp/repair.mk"
+cp "$pkg/interactive.mk" "$tmp/interactive.saved"
+for case in saved:ON:no repair:ON:yes repair:OFF:no; do
+    IFS=: read -r file mode expected <<< "$case"
+    if [[ $file == repair ]]; then file=repair.mk; else file=interactive.saved; fi
+    sed "s/^DENEB_INSTALLED:=ON$/DENEB_INSTALLED:=$mode/" "$tmp/$file" > "$pkg/interactive.mk"
+    metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
+        DENEB_CONTROLLER_REPAIR=ON recipe="$script_dir/packages/deneb-avr/Makefile" component=avr)
+    recipe=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
+        DENEB_CONTROLLER_REPAIR=ON recipe="$script_dir/packages/deneb-avr/Makefile" component=avr/install)
+    if [[ $expected == yes ]]; then
+        [[ $metadata == *-DDENEB_CONTROLLER_REPAIR* && $recipe == *controller-update.rgb565* ]]
+    else
+        [[ $metadata != *-DDENEB_CONTROLLER_REPAIR* && $recipe != *controller-update.rgb565* ]]
+    fi
+done
+cp "$tmp/interactive.saved" "$pkg/interactive.mk"
+echo 'PASS: only the staged switch builds the controller writer'
 metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
     recipe="$script_dir/packages/deneb-printsvc/Makefile" component=printsvc)
 [[ $metadata == *-DDENEB_PRINTSVC_STATUS_ONLY=OFF* && $metadata == *-DDENEB_STORAGE_SESSION=OFF* &&
@@ -305,6 +337,7 @@ cc -O2 -s -DDENEB_AVR_INSPECT_ONLY -o "$tmp/inspect" "$src" & cc_pids+=($!)
 cc -O2 -s -DDENEB_AVR_PROBE_ONLY -o "$tmp/probe" "$src" & cc_pids+=($!)
 cc -O2 -s -DDENEB_AVR_PROGRAM_STOCK -I"$common" -o "$tmp/program" "$src" "$common/sha256.c" & cc_pids+=($!)
 cc -O2 -s -DDENEB_AVR_VERIFY_INSTALLED -DDENEB_IMAGE_STORAGE -I"$common" -o "$tmp/verify" "$src" "$common/sha256.c" & cc_pids+=($!)
+cc -O2 -s -DDENEB_AVR_VERIFY_INSTALLED -DDENEB_IMAGE_STORAGE -DDENEB_CONTROLLER_REPAIR -I"$common" -o "$tmp/repair" "$src" "$common/sha256.c" & cc_pids+=($!)
 cc -O2 -s -o "$tmp/full" "$src" & cc_pids+=($!)
 for pid in "${cc_pids[@]}"; do
     wait "$pid"
@@ -689,6 +722,44 @@ for override in 'ssl.openssl.ssl-conf-cmd = ( "MinProtocol" => "TLSv1.2" )' 'ssl
     expect_fail "installed TLS override: $override" 'override outside the RAM preview' "$installed" "$imf"
     cp "$script_dir/packages/deneb-web/files/lighttpd.conf" "$web_conf"
 done
+# Only an image built with --controller-repair can write the controller.
+# These are the real verifier with and without the option, and the notice
+# the build makes. Without the option each part of it fails on its own.
+notice="$installed/usr/share/deneb/controller-update.rgb565"
+mkdir -p "$tmp/notice"
+cp "$script_dir/packages/deneb-avr/files/controller-update-320x240.png" "$tmp/notice/"
+bash "$script_dir/panel-notice.sh" "$tmp/notice"
+cp "$tmp/repair" "$installed_verifier"
+expect_fail "controller writer without the option" "controller writer in /usr/sbin/deneb-motion-firmware-verify" "$installed" "$imf"
+cp "$tmp/verify" "$installed_verifier"
+cp "$tmp/repair" "$installed/usr/lib/helper"
+expect_fail "controller writer under another name" "controller writer in /usr/lib/helper" "$installed" "$imf"
+rm "$installed/usr/lib/helper"
+echo ' or --repair-installed' >> "$installed_verifier"
+expect_fail "repair operation without the option" "controller writer in /usr/sbin/deneb-motion-firmware-verify" "$installed" "$imf"
+cp "$tmp/verify" "$installed_verifier"
+cp "$tmp/notice/controller-update.rgb565" "$notice"
+expect_fail "repair notice without the option" "controller repair notice in an image without --controller-repair" "$installed" "$imf"
+rm "$notice"
+profile_args=(--interactive-ram --controller-repair)
+expect_fail "controller repair in RAM" "usage:" "$preview" "$tmp/interactive.manifest"
+profile_args=(--installed-rootfs --controller-repair)
+expect_fail "repair image without the writer" "missing controller repair" "$installed" "$imf"
+cp "$tmp/repair" "$installed_verifier"
+expect_fail "repair image without the notice" "missing panel notice for the controller repair" "$installed" "$imf"
+cp "$tmp/notice/controller-update.rgb565" "$notice"
+expect_fail "repair notice missing from its package" "invalid AVR package inventory" "$installed" "$imf"
+cp "$avr_list" "$tmp/avr.saved"
+echo /usr/share/deneb/controller-update.rgb565 >> "$avr_list"
+expect_pass "controller repair test image" "$installed" "$imf"
+grep -Fq 'NOTE: test image: its first boot can write the motion controller' "$tmp/out.log"
+: > "$installed/etc/deneb/.motion-controller-write.1"
+expect_fail "write attempt in the image" "preinstalled owner state: .motion-controller-write.1" "$installed" "$imf"
+rm "$installed/etc/deneb/.motion-controller-write.1" "$notice"
+cp "$tmp/avr.saved" "$avr_list"
+cp "$tmp/verify" "$installed_verifier"
+profile_args=(--installed-rootfs)
+expect_pass "installed image without the controller repair" "$installed" "$imf"
 printf '%s\n' '--program-stock' >> "$installed_verifier"
 expect_fail "programmer on installed system" "unexpected stock controller programmer" "$installed" "$imf"
 cp "$tmp/verify" "$installed_verifier"

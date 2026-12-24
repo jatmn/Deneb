@@ -810,8 +810,11 @@ Phase 3 item 6 is step 4.
    a controller that matches needs only the readback. The readback is
    built into the installed image's boot
    (**HOST**; [record](evidence/FIRST_BOOT_CONTROLLER_CHECK_2026-12-23.md)),
-   and no printer has run it. The write is not built: a controller that
-   differs gets no receipt, and the print service refuses commands.
+   and no printer has run it. The write is built behind an option that is
+   off in every image (**HOST**; [record](evidence/CONTROLLER_REPAIR_2026-12-23.md)).
+   It may be switched on only after the hardware proof that record lists.
+   Until then a controller that differs gets no receipt, and the print
+   service refuses commands.
    The [host rehearsal](evidence/INSTALLED_LAYOUT_2026-12-14.md) and the
    [stock console check](evidence/FIRST_INSTALL_2026-12-13.md) leave
    the stock menu path open. The [install path record](evidence/INSTALL_PATH_2026-12-22.md)

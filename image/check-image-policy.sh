@@ -22,6 +22,8 @@
 #     and has no USB import.
 #   - Only installed builds with --release-check carry the manual update
 #     request, fixed endpoint, Web route, card and script.
+#   - Only installed builds with --controller-repair hold a program that can
+#     write the motion controller, and the panel notice it needs.
 #   - The update signature verifier /usr/bin/usign and a well-formed trusted
 #     update key are installed, and the touchscreen scan in the RAM preview
 #     and the installed filesystem uses both.
@@ -32,17 +34,18 @@
 #   - Forbidden package classes (LuCI, DHCP/DNS servers, AP daemons, router
 #     PPPoE/firewall, compilers, databases, pip/setuptools) are absent.
 #
-# usage: image/check-image-policy.sh --rootfs DIR --manifest FILE [--installed-rootfs [--release-check]|--interactive-ram|--ethernet-ram|--avr-probe|--avr-program]
+# usage: image/check-image-policy.sh --rootfs DIR --manifest FILE [--installed-rootfs [--release-check] [--controller-repair]|--interactive-ram|--ethernet-ram|--avr-probe|--avr-program]
 
 set -euo pipefail
 
 usage() {
-    printf 'usage: %s --rootfs DIR --manifest FILE [--installed-rootfs [--release-check]|--interactive-ram|--ethernet-ram|--avr-probe|--avr-program]\n' "$0" >&2
+    printf 'usage: %s --rootfs DIR --manifest FILE [--installed-rootfs [--release-check] [--controller-repair]|--interactive-ram|--ethernet-ram|--avr-probe|--avr-program]\n' "$0" >&2
     exit 2
 }
 
 installed=0
 release_check=0
+controller_repair=0
 preview=0
 ethernet_ram=0
 rootfs=''
@@ -66,6 +69,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --release-check)
             release_check=1
+            shift
+            ;;
+        --controller-repair)
+            controller_repair=1
             shift
             ;;
         --interactive-ram)
@@ -96,7 +103,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 if (( avr_probe + avr_program + preview + ethernet_ram + installed > 1 )); then usage; fi
-if (( release_check && !installed )); then usage; fi
+if (( (release_check || controller_repair) && !installed )); then usage; fi
 if (( ethernet_ram )); then preview=1; fi
 if [ -z "$rootfs" ] || [ -z "$manifest" ]; then
     usage
@@ -482,7 +489,8 @@ fi
 if (( installed )); then
     for state in setup-v1.complete card.cid web-auth.conf touch-sound startup-sound .startup-sound.tmp \
                  reject-job-warnings .reject-job-warnings.tmp \
-                 booted-version update-notice motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
+                 booted-version update-notice motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new \
+                 .motion-controller-write.{1,2,3}; do
         if [[ -e $rootfs/etc/deneb/$state || -L $rootfs/etc/deneb/$state ]]; then
             fail "preinstalled owner state: $state"
         fi
@@ -619,6 +627,37 @@ else
         fail "unexpected controller probe"
     fi
 fi
+# Only --controller-repair images can write the controller at boot. The
+# verifier in every other image has no such operation, no file holds the
+# message of the code that writes, and there is no notice to show. The
+# supervised RAM programmer is checked above and never runs at boot.
+writer_message='Controller flash programming failed'
+repair_notice=/usr/share/deneb/controller-update.rgb565
+if (( controller_repair )); then
+    for marker in "$writer_message" ' or --repair-installed'; do
+        grep -aFq -- "$marker" "$verifier" || fail "missing controller repair"
+    done
+    if [[ ! -f $rootfs$repair_notice || -L $rootfs$repair_notice ||
+          $(stat -c %s -- "$rootfs$repair_notice") != 153600 ]]; then
+        fail "missing panel notice for the controller repair"
+    fi
+    printf 'NOTE: test image: its first boot can write the motion controller\n'
+else
+    if [[ -e $rootfs$repair_notice || -L $rootfs$repair_notice ]]; then
+        fail "controller repair notice in an image without --controller-repair"
+    fi
+    if grep -aFq -- --repair-installed "$verifier" || [[ $? != 1 ]]; then
+        fail "controller writer in ${verifier#"$rootfs"}"
+    fi
+fi
+if hits=$(grep -rlaF -D skip -e "$writer_message" -- "$rootfs"); then
+    while IFS= read -r hit; do
+        if (( controller_repair || avr_program )) && [[ $hit == "$verifier" ]]; then continue; fi
+        fail "controller writer in ${hit#"$rootfs"}"
+    done <<< "$hits"
+elif [[ $? != 1 ]]; then
+    fail "could not inspect the root filesystem for a controller writer"
+fi
 if grep -aFq -e '--write-flash' -e '--reset' -e '--session' -e '--cache-fd' -e '--baud' "$verifier"; then
     fail "unrestricted controller access in verifier"
 elif [[ $? != 1 ]]; then
@@ -639,6 +678,7 @@ while IFS= read -r -d '' entry; do
     elif [[ $entry == ./lib/apk/packages/deneb-avr.list ]]; then
         inventory=(/usr/sbin/deneb-motion-firmware-verify)
         if (( installed )); then inventory+=("$receipt_check"); fi
+        if (( controller_repair )); then inventory+=("$repair_notice"); fi
         if [[ -x $file ]] || ! LC_ALL=C sort "$file" | cmp -s - <(printf '%s\n' "${inventory[@]}" | LC_ALL=C sort); then
             fail "invalid AVR package inventory"
         fi

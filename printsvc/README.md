@@ -233,8 +233,8 @@ receipt.
 
 Only the installed filesystem builds the verifier with
 `DENEB_AVR_VERIFY_INSTALLED`. It accepts `--inspect` for offline checks
-and `--verify-installed` for the readback. It has no flash writer. The
-installed image runs the readback at boot when no receipt exists
+and `--verify-installed` for the readback. It has no flash writer, except
+in a [controller repair test image](#controller-repair). The installed image runs the readback at boot when no receipt exists
 ([first-boot controller check](../image/README.md#first-boot-controller-check));
 a person can also run it under supervision. The caller must supply the
 same UART and GPIO descriptors as the RAM probe and the installed stock
@@ -260,16 +260,64 @@ latched in its existing fault state.
 - Exit 16 means the receipt is visible but its persistence is uncertain.
   The service accepts a visible receipt. The controller did match, and
   a receipt lost to a power failure only repeats the check.
-- Exit 17 means a receipt or staging entry already exists. The verifier
-  leaves it in place. If present at the initial check, it blocks reset.
+- Exit 17 means a receipt already exists, or something else created a
+  receipt or staging file during the run. The verifier leaves it in
+  place. A receipt present at the initial check blocks reset.
 - Exit 18 means the verifier could not confirm staging file identity,
   removal or the directory sync after cleanup. Inspect the directory
   before retrying.
+
+A staging file alone, such as a power cut leaves, is not a receipt. The
+next run removes it before the reset, without reading it or following a
+link, and makes the full comparison again. If it cannot be removed, the
+run ends with exit 14 and no reset.
 
 **HOST only.** The simulated readback checks the handoff to the service's
 receipt reader. The installed kernel still needs the named reset export.
 First-install programming, supervised reset and readback, recovery and
 subsequent service startup still need separate hardware acceptance.
+
+#### Controller repair
+
+`DENEB_CONTROLLER_REPAIR` adds `--repair-installed` to the installed
+verifier. Only an image built with
+[`--controller-repair`](../image/README.md#controller-repair-test-image)
+defines it. **HOST only**: it has run in a simulation, never on a printer
+([record](../docs/evidence/CONTROLLER_REPAIR_2026-12-23.md)).
+
+The operation takes the same descriptors and makes the same checks as
+`--verify-installed`. It reads the application twice, each time after a
+reset, and writes only if both readbacks agree and differ from the
+carried firmware. Before the first write it records the attempt as
+`/etc/deneb/.motion-controller-write.1`, `.2` or `.3`, synced to flash.
+The controller is held in reset meanwhile.
+
+The stock bootloader starts the application about a second after the
+last command and at every power-on, complete or not. So the first page
+gets a stop instruction before anything else is written, and that page
+is read back after a reset. If it is wrong, the verifier writes it again,
+three times at most. The real first
+page replaces it only after the other 280 pages have been read back. A
+last readback covers all 281 pages. Then the verifier starts the
+application, restores the UART, creates the receipt and removes the
+attempt marks. It sends no command for the bootloader area, fuses, lock
+bits, EEPROM or a chip erase.
+
+The exit codes above apply, and exit 10 or 13 can follow a failed write.
+With this option, `--verify-installed` and `--repair-installed` leave a
+controller that failed the comparison or the write in reset. The reset
+line keeps its level after the program ends (**SOURCE**, `gpiolib-sysfs.c`
+of the pinned kernel), so nothing runs on the controller until a repair or
+the next start of the printer.
+
+- Exit 19 means the two readbacks differ. Nothing was written.
+- Exit 20 means three attempts are used up. The controller was not reset.
+- Exit 21 means the attempt could not be recorded. Nothing was written.
+- Exit 22 means the stop instruction did not read back. No other page was
+  changed.
+- Exit 23 means both readbacks match the carried firmware, although an
+  earlier check found a difference. Nothing was written. The receipt was
+  created: this is the proof of `--verify-installed`, twice.
 
 #### Manual RAM programmer
 

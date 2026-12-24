@@ -274,9 +274,10 @@ The startup check compares local files only. The receipt comes from the
 [readback verifier](../printsvc/README.md#installed-controller-receipt),
 which creates it after a complete comparison with the controller. The
 installed profile runs that verifier at boot whenever no receipt exists:
-see [First-boot controller check](#first-boot-controller-check). Nothing
-in the image programs the controller. Do not create a receipt from the
-bundled file to enable motion.
+see [First-boot controller check](#first-boot-controller-check). No
+image programs the controller, except a local
+[controller repair test image](#controller-repair-test-image). Do not
+create a receipt from the bundled file to enable motion.
 
 The touchscreen is the only service that mounts USB drives, and only the
 first FAT partition. **Update Firmware → Scan USB** uses the preview's
@@ -310,21 +311,24 @@ The installed profile has one more start-up script,
 at position 93, one before the print service. On a boot with no receipt
 it runs the verifier once. The verifier resets the controller with one
 20 ms pulse, compares all 281 application pages with the carried
-firmware and writes the receipt on a match. Nothing writes the
+firmware and writes the receipt on a match. It does not write the
 controller's flash.
 
 - **When it runs.** The first boot after an install, after an in-place
   update (the receipt is not among the kept settings) and after anything
   that clears the settings. Only the `boot` action runs it, so it resets
   the controller at most once per boot. `start` and `restart` do nothing.
-- **When it does not.** A receipt exists, or the verifier left an
-  unfinished receipt (`.motion-controller-firmware.sha256.new`). The
-  second case is logged as an error and needs a person: remove the file
-  only after finding out why the verifier stopped.
+- **When it does not.** A receipt exists.
+- **After a power cut while the receipt was written.** An unfinished
+  receipt (`.motion-controller-firmware.sha256.new` in `/etc/deneb`) counts
+  for nothing. The verifier removes it and compares again. Only if it
+  cannot be removed, for example because it is a directory, does the check
+  end with status 14 at every start. A person then has to remove it.
 - **A failed check never stops the boot.** Without a receipt the print
   service reports `controller_unverified`, keeps the serial port closed
   and refuses commands. A controller that holds other firmware gives
-  verifier status 10. Deneb does not write the controller yet, so that
+  verifier status 10. Writing the carried firmware is
+  [switched off in every image](#controller-repair-test-image), so that
   printer has to return to UltiMaker firmware.
 - **Status 16 is a pass with a warning.** The controller matched and
   the receipt is in place, but the verifier could not confirm that it
@@ -348,6 +352,57 @@ script against a stand-in verifier on a computer.
 lists what a printer still has to show. Booting an installed image
 resets the controller, so the owner's approval for that boot has to
 cover the reset.
+
+### Controller repair test image
+
+`--controller-repair` builds an installed image whose first boot writes
+the carried firmware to a controller that holds other firmware. **It is
+off in every image: no workflow uses it, and it may not be used for a
+release.** It has run only in a simulation. The
+[record](../docs/evidence/CONTROLLER_REPAIR_2026-12-23.md) lists what a
+printer has to show before it may be switched on. Do not install such an
+image without the owner's approval for writing the controller.
+
+```sh
+bash image/build.sh --install-image --controller-repair \
+    --work-dir build/openwrt-repair --output-dir build/repair
+```
+
+It works with `--installed-rootfs`, `--installed-layout` and
+`--install-image`, and refuses `DENEB_RELEASE_VERSION`. The output files
+carry `-controller-repair` in their names and `build-metadata.txt` says
+`controller_repair=1`. The image check fails any image without the option
+that holds the code that writes, the repair operation or the panel
+notice.
+
+On a boot with no receipt, after the check has found other firmware:
+
+1. The script puts the settings on flash and marks them ready
+   (`mount_root done`), because the attempts are counted there. It then
+   shows a notice on the panel: keep the power on, about half a minute.
+   If either fails, nothing is written.
+2. The verifier reads the application twice, each time after a reset.
+   Both must agree, and differ from the carried firmware. Anything else
+   writes nothing. If both match the carried firmware, the first check
+   was wrong: the receipt is created without a write.
+3. It records the attempt on flash and writes a stop instruction to the
+   first page. Only after reading that back does it write the other pages.
+   It reads all 281 pages back, starts the firmware and creates the
+   receipt.
+
+From the failed check until the firmware has been read back, and after any
+failure, the controller is in reset or in its bootloader, so the other
+firmware does not run. There is one exception: if a reply gets lost, the
+bootloader can start that firmware for one to five seconds, until the
+verifier stops waiting and resets the controller.
+
+A failure or a power cut leaves no receipt, and the next boot starts
+again from the check. If the write had finished, that check creates the
+receipt without another write, also after the third attempt. After three
+failed attempts no boot writes again. The
+printer then stays unverified and refuses commands. An in-place update
+or anything else that clears the settings allows three new attempts.
+`logread -e deneb-controller-receipt` shows each step.
 
 ### Printer ID and name
 
@@ -1360,6 +1415,10 @@ bash tools/check-stock-recovery-selftest.sh
   `controller-receipt-selftest.sh`: the installed profile's
   [first-boot controller check](#first-boot-controller-check) and its
   host test.
+- `panel-notice.sh` and
+  `packages/deneb-avr/files/controller-update-320x240.png`: the notice of
+  the [controller repair](#controller-repair-test-image) and its
+  conversion for the panel, used only with `--controller-repair`.
 - `printer-identity-selftest.sh`: the host test of the
   [printer ID and name](#printer-id-and-name).
 - `check-no-python.sh` and `check-no-python-selftest.sh`: post-build rootfs
@@ -1373,8 +1432,8 @@ bash tools/check-stock-recovery-selftest.sh
   audit (and self-test) for SSH-off-at-boot, non-empty `root` password hash,
   client-only networking, WPA3-capable `wpa_supplicant` built without AP or
   mesh support, absence of reset-related button handlers, the update
-  signature verifier and trusted key, no linked install executor, and
-  forbidden packages. It also checks that the license notices list every
+  signature verifier and trusted key, no linked install executor, no
+  controller writer without `--controller-repair`, and forbidden packages. It also checks that the license notices list every
   installed package, that their index links each file, and that the Web
   pages link exactly that folder.
 - `licenses.map`, `notices.sh` and `notices-selftest.sh`: the license
@@ -1403,13 +1462,14 @@ To build an image again and compare it, keep these the same:
 - the commit, in a checkout without changes (a checkout with changes
   reports a `.dirty` version, which is in the image);
 - every option that selects what is built: the profile option, such as
-  `--install-image`, and `--release-check`, which adds **Check for
-  update** to an installed image;
+  `--install-image`, `--release-check`, which adds **Check for
+  update** to an installed image, and `--controller-repair`;
 - `DENEB_RELEASE_VERSION` and `DENEB_UPDATE_KEY`, when either is set:
   the version and the trusted update key are in the image.
 
 `build-metadata.txt` in the output directory records the commit, whether
-the checkout had changes, the version, the profile and `release_check`.
+the checkout had changes, the version, the profile, `release_check` and
+`controller_repair`.
 
 Start from an empty work directory (`--clean`). The compared builds all
 did; a build in a used work directory has not been compared. The
