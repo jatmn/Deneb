@@ -167,7 +167,26 @@ uint32_t backend_status_expiry_wait_ms(uint32_t now)
 
 const screen_ops_t screen_print_conflict = {0};
 const screen_ops_t screen_notice = {.name = "notice.title"};
-bool plate_screen_poll(const char *current) { (void)current; return false; }
+const screen_ops_t screen_factory_reset = {.name = "settings.factory_reset"};
+static const char *page;
+static bool setup_active;
+bool deneb_setup_active(void) { return setup_active; }
+
+/* The fault page comes before every other prompt and keeps them waiting. */
+static bool fault_open;
+static unsigned fault_checks, plate_checks;
+bool fault_screen_poll(const char *current)
+{
+    assert(!strcmp(current, screen_mgr_current_name()));
+    fault_checks++;
+    return fault_open;
+}
+bool plate_screen_poll(const char *current)
+{
+    (void)current;
+    assert(!fault_open && ++plate_checks == fault_checks);
+    return false;
+}
 static bool notice_waiting;
 static unsigned notice_checks;
 static unsigned notice_prompts;
@@ -247,7 +266,7 @@ void backend_poll(void)
 
 const char *screen_mgr_current_name(void)
 {
-    return conflict_prompts ? "print_conflict.title" :
+    return page ? page : conflict_prompts ? "print_conflict.title" :
            notice_prompts ? "notice.title" : "status.title";
 }
 
@@ -288,6 +307,7 @@ static void reset_fixture(uint64_t start, uint32_t duration,
     first_frame_ms = 0;
     status_polls = conflict_checks = conflict_prompts = sleeps = iterations = 0;
     notice_checks = notice_prompts = 0;
+    fault_checks = plate_checks = 0;
     notice_waiting = false;
     prompt_evaluated = false;
 }
@@ -329,6 +349,24 @@ int main(void)
     notice_prompts = 1;
     run_main_loop();
     assert(cleared && !notice_checks && !conflict_prompts);
+
+    /* An open fault page holds back the plate, conflict and notice pages. */
+    reset_fixture(4000, 1050, LV_NO_TIMER_READY, 0);
+    fault_open = notice_waiting = true;
+    run_main_loop();
+    assert(fault_checks == 2 && !plate_checks && !conflict_checks && !notice_checks);
+    fault_open = false;
+
+    /* Setup, factory reset and a running installation keep the screen. */
+    static const char *const kept[] = {"setup.title", "settings.factory_reset", "install.updating"};
+    for (int i = 0; i < 3; ++i) {
+        page = kept[i];
+        setup_active = i == 0;
+        reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
+        run_main_loop();
+        assert(!fault_checks && !plate_checks);
+    }
+    page = NULL;
 
     /* Event-driven mode wakes immediately from poll() on readable touch input. */
     int pfd[2];

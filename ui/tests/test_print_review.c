@@ -606,6 +606,46 @@ static void open_file(const char *name)
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
 }
 
+static void refresh_page(void)
+{
+    lv_tick_inc(500);
+    lv_timer_handler();
+}
+
+/* A fault or a refusal ends the job that the page still names. An older
+ * refusal stays on record until the service has taken the new job. */
+static void check_ended_start(void)
+{
+    char starting[64];
+    assert(!locale_format_s(starting, sizeof(starting), "print.starting_fmt", "match.gcode"));
+    refresh_page();
+    assert(shown(starting));
+    observed.has_error = true;
+    observed.connected = false;
+    refresh_page();
+    assert(shown(starting));
+    observed.connected = true;
+    refresh_page();
+    assert(!shown(starting));
+
+    observed.file_refusal_id = 7;
+    open_file("match.gcode");
+    click(locale_get("print.start"));
+    refresh_page();
+    assert(sent_jobs == 2 && shown(starting));
+    observed.file_refusal_id = 8;
+    refresh_page();
+    assert(!shown(starting));
+
+    /* A message about a later choice stays. */
+    lv_label_set_text(status_msg, locale_get("print.ready"));
+    refresh_page();
+    assert(shown(locale_get("print.ready")));
+    observed.has_error = false;
+    observed.file_refusal_id = 0;
+    sent_jobs--;
+}
+
 static void wait_for_estimate(void)
 {
     for (int i = 0; i < 5000 && estimate_timer; ++i) {
@@ -1139,6 +1179,7 @@ static void check_pages(const char *dir)
     click(locale_get("print.start"));
     assert(sent_jobs == 1 && !strcmp(screen_mgr_current_name(), "menu.print"));
     assert(!picture.data && preview_fd < 0);
+    check_ended_start();
 
     /* Leave a pending read, then review a file changed before its read.
      * Neither result may appear on the new page. */

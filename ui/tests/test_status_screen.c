@@ -26,6 +26,8 @@ static unsigned flushes;
 #ifdef DENEB_IMAGE_ADMIN
 static unsigned history_opens;
 void open_lan_history(lv_event_t *e) { (void)e; history_opens++; }
+static bool typing;
+bool network_editor_open(void) { return typing; }
 #endif
 
 const printer_state_t *backend_get_state(void) { return &observed; }
@@ -201,6 +203,137 @@ static void check_refusal(lv_display_t *display)
     observed = idle;
     tick(display);
     assert(screen_mgr_depth() == 1 && !pauses && !resumes && !stops);
+}
+#endif
+
+#ifndef DENEB_STATUS_ONLY
+static lv_obj_t *plain_page(void) { return lv_obj_create(lv_screen_active()); }
+
+static void report(const char *key, const char *category, const char *detail, uint64_t refusal)
+{
+    observed.has_error = true;
+    observed.file_refusal_id = refusal;
+    strcpy(observed.error_key, key);
+    strcpy(observed.error_category, category);
+    strcpy(observed.error_detail, detail);
+}
+
+/* One pass of the panel loop, then the pages' own refresh. */
+static bool poll_fault(lv_display_t *display)
+{
+    bool moved = fault_screen_poll(screen_mgr_current_name());
+    tick(display);
+    return moved;
+}
+
+static bool showing(const char *name) { return !strcmp(screen_mgr_current_name(), name); }
+
+static lv_indev_state_t finger = LV_INDEV_STATE_RELEASED;
+static void read_finger(lv_indev_t *input, lv_indev_data_t *data)
+{
+    (void)input;
+    data->state = finger;
+}
+
+/* The panel loop opens each fault and refusal once, over any page. */
+static void check_fault_poll(lv_display_t *display)
+{
+    static const screen_ops_t below = {.name = "below", .create = plain_page, .show_back = true};
+    printer_state_t idle = observed;
+    unsigned sent = acknowledgements;
+    screen_mgr_push(&below);
+    assert(!poll_fault(display) && showing("below"));
+
+    /* A fault without any text is still a fault. */
+    report("", "", "", 0);
+    assert(poll_fault(display) && showing("error.title") && screen_mgr_depth() == 3);
+    assert(poll_fault(display) && screen_mgr_depth() == 3); /* Holds other prompts. */
+    screen_mgr_pop();
+    assert(!poll_fault(display) && showing("below"));
+
+    /* Another fault opens. While its page is open, it shows what is new. */
+    report("endstop_fault", "motion", "Error:Z_ENDSTOP_ERROR", 0);
+    assert(poll_fault(display) && showing("error.title"));
+    report("endstop_fault", "motion", "Error:XY_ENDSTOP_ERROR", 0);
+    assert(poll_fault(display) && screen_mgr_depth() == 3);
+    assert_label(er_desc_label, "Error:XY_ENDSTOP_ERROR");
+    screen_mgr_pop();
+    assert(!poll_fault(display) && showing("below"));
+
+    /* A lost link is not a new fault. The fault ending is. */
+    observed.connected = false;
+    assert(!poll_fault(display));
+    observed.connected = true;
+    assert(!poll_fault(display) && showing("below"));
+    observed.has_error = false;
+    assert(!poll_fault(display));
+    observed.has_error = true;
+    assert(poll_fault(display) && showing("error.title"));
+    screen_mgr_pop();
+
+    /* A refusal replaces an open fault page. Its page closes with it, and
+     * comes back after a lost link unless the operator closed it. */
+    report("storage_fault", "storage", "failed to open job file", 0);
+    assert(poll_fault(display) && showing("error.title"));
+    report("command_fault", "command", "M204 on line 21", 5);
+    assert(poll_fault(display) && showing("refusal.title") && screen_mgr_depth() == 3);
+    observed.connected = false;
+    assert(poll_fault(display) && showing("below"));
+    assert(!poll_fault(display));
+    observed.connected = true;
+    assert(poll_fault(display) && showing("refusal.title"));
+    screen_mgr_pop();
+    observed.connected = false;
+    assert(!poll_fault(display));
+    observed.connected = true;
+    assert(!poll_fault(display) && showing("below"));
+
+    /* The ID is withheld while a heater is on. The same text with a new ID
+     * is a new refusal. */
+    observed.file_refusal_id = 0;
+    assert(!poll_fault(display));
+    observed.file_refusal_id = 5;
+    assert(!poll_fault(display) && showing("below"));
+    observed.file_refusal_id = 6;
+    assert(poll_fault(display) && showing("refusal.title"));
+    report("thermal_fault", "thermal", "Error:HEATER_ERROR:0", 0);
+    assert(poll_fault(display) && showing("below"));
+    assert(poll_fault(display) && showing("error.title"));
+    screen_mgr_pop();
+
+    /* Opened from Status first: the loop does not open it again. */
+    report("thermal_fault", "thermal", "Error:BED_MAXTEMP_ERROR", 0);
+    screen_mgr_push(&screen_error);
+    assert(poll_fault(display) && screen_mgr_depth() == 3);
+    screen_mgr_pop();
+    assert(!poll_fault(display) && showing("below"));
+
+    /* Wait for a lifted finger, the end of typing and room on the stack. */
+    lv_indev_t *input = lv_indev_create();
+    lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(input, read_finger);
+    lv_indev_set_display(input, display);
+    finger = LV_INDEV_STATE_PRESSED;
+    tick(display);
+    report("marlin_fault", "firmware", "Error:POSITION_ERROR", 0);
+    assert(!poll_fault(display) && showing("below"));
+    finger = LV_INDEV_STATE_RELEASED;
+    tick(display);
+    typing = true;
+    assert(!poll_fault(display) && showing("below"));
+    typing = false;
+    while (screen_mgr_depth() < SCREEN_STACK_MAX)
+        screen_mgr_push(&below);
+    assert(!poll_fault(display) && showing("below"));
+    screen_mgr_pop();
+    assert(poll_fault(display) && showing("error.title") && screen_mgr_depth() == SCREEN_STACK_MAX);
+    lv_indev_delete(input);
+
+    while (screen_mgr_depth() > 1)
+        screen_mgr_pop();
+    observed = idle;
+    assert(!poll_fault(display));
+    assert(acknowledgements == sent && !pauses && !resumes && !stops);
 }
 #endif
 
@@ -414,6 +547,7 @@ int main(void)
     assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
 #ifndef DENEB_STATUS_ONLY
     check_refusal(display);
+    check_fault_poll(display);
 #endif
     observed.nozzle_temp_cur = 21.4f;
     assert_steady(display);

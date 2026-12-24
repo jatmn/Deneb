@@ -128,6 +128,19 @@ static void set_time_left(int seconds)
 static lv_obj_t *control_buttons[PRINT_BUTTONS];
 static char control_message[128];
 
+/* The refusal still on record when the last job was sent, or zero. */
+static uint64_t start_refusal;
+
+/* "Starting" is out of date once that job ended in a fault or a refusal. */
+static bool start_ended(const printer_state_t *s, const char *text)
+{
+    const char *starting = locale_get("print.starting_fmt");
+    size_t prefix = strcspn(starting, "%");
+    return s && s->connected && s->has_error &&
+           (!s->file_refusal_id || s->file_refusal_id != start_refusal) &&
+           prefix && !strncmp(text, starting, prefix);
+}
+
 static void update_controls(const printer_state_t *s, bool tapped)
 {
     print_controls_t controls = print_controls_read(s);
@@ -136,7 +149,7 @@ static void update_controls(const printer_state_t *s, bool tapped)
 
     /* Do not overwrite a later file selection or review warning. */
     const char *text = lv_label_get_text(status_msg);
-    if (!tapped && *text && strcmp(text, control_message)) {
+    if (!tapped && *text && strcmp(text, control_message) && !start_ended(s, text)) {
         lv_obj_set_state(status_msg, LV_STATE_USER_1, false);
         return;
     }
@@ -640,6 +653,8 @@ static void start_reviewed_job(void)
         close(lock);
     }
 #endif
+    const printer_state_t *s = backend_get_state();
+    start_refusal = s && s->has_error ? s->file_refusal_id : 0;
     int sent = backend_send_reviewed_job(path, review.token);
     if (sent == 0) {
         const char *slash = strrchr(path, '/');
