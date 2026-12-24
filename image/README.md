@@ -1341,6 +1341,8 @@ bash tools/check-stock-recovery-selftest.sh
     file and drops the staged change, so set the value again before a retry.
     Before, it replaced the file with the incomplete one and reported
     success. `uci commit` without a package name now also reports errors.
+    `uci-commit-selftest.sh` compiles the patched source after the CI build
+    and makes a save run out of room.
 - `stage-packages.sh` stages tracked application files, the Git-pinned
   LVGL sources and package recipes. A digest in each staged recipe includes
   the external sources in OpenWrt's package rebuild decision.
