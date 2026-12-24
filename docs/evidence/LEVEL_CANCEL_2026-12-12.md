@@ -80,6 +80,8 @@ through the panel's input device.
 | Finish Leveling | Home, plate down | Nothing, leveling is complete |
 
 - Every recorded position below 5 mm was above one of the wheels.
+- Step 1 raised the plate only once the nozzle was above the back wheel. The
+  head homes above a corner that slicers keep free for a plate clip.
 - Cancel after Step 1 moved nothing. The next Step 1 lowered the plate to
   its end switch before the head moved.
 - With the X switch held closed, homing in Step 1 opened the error page with
@@ -88,7 +90,8 @@ through the panel's input device.
 
 [deneb-level-control-tests](../../printsvc/tests/test_level_control.c) follows
 the tracked macros line by line and fails if the head crosses the plate lower
-than 5 mm, misses a wheel or stops at another height.
+than 5 mm, the plate comes up anywhere but below a wheel, or the nozzle stops
+at another point or height.
 
 The emulator has no plate that bends and no springs. How the card feels at
 0.1 mm on a real plate is not tested.

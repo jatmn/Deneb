@@ -100,6 +100,9 @@ static void check_level_motion(const deneb_print_service_t *svc, unsigned index)
                 assert(z >= 5);
             else
                 assert(sscanf(line, "G1 Z%lf F%lf", &to_z, &feed) == 2);
+            /* Homing leaves the head above a plate clip. */
+            assert(to_z >= z || (index < DENEB_BUILDPLATE_LEVEL_STEP_FINISH &&
+                                x == wheel[index].x && y == wheel[index].y));
             /* Approach the plate slowly. */
             assert(feed > 0 && (to_z >= 5 || feed <= 300));
             x = to_x;
