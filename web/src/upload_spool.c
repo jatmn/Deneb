@@ -9,11 +9,13 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/magic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 
 #ifdef DENEB_IMAGE_STORAGE
@@ -98,9 +100,16 @@ static bool reclaim_folder(int spool, const char *name)
  * Until publication the leftover is a file nobody was offered. Afterwards it
  * is the previous print of a name that already holds the new file. That file
  * was checked and synced before one rename exchanged the two, so removing
- * the leftover never removes the only complete copy of a saved print. */
+ * the leftover never removes the only complete copy of a saved print.
+ *
+ * FAT has no such rename. A power cut can write one of its two directory
+ * entries, and then the leftover and the saved print share their data.
+ * Removing either frees both, so leftovers on a FAT card stay. */
 void api_upload_spool_reclaim(int spool)
 {
+    struct statfs fs;
+    if (fstatfs(spool, &fs) || fs.f_type == MSDOS_SUPER_MAGIC)
+        return;
     int scan = openat(spool, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     DIR *entries = scan < 0 ? NULL : fdopendir(scan);
     if (!entries) {

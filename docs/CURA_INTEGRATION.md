@@ -114,6 +114,8 @@ to open it. A duplicate pending upload never reaches the exchange.
 The new file is synced before the exchange. If the API or the power stops
 at any step, the name keeps the old or the new file, complete, and the
 [next upload removes the leftover](WEB_UI.md#first-class-product-requirements).
+A FAT card has no atomic exchange, so neither holds there: a power cut in
+that moment can damage the saved print, and the leftover stays.
 
 Upload registration, conflict continue/cancel, and pending-job cancel now use
 native Deneb code paths. `deneb-api` assigns a native pending-job tracker,

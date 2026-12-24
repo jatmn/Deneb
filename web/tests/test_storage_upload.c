@@ -7,13 +7,24 @@
 #include "background_action.h"
 #include <assert.h>
 #include <dirent.h>
+#include <linux/magic.h>
 #include <sys/statvfs.h>
+#include <sys/vfs.h>
 #include <sys/wait.h>
 
 static int storage_fd;
 enum { BLOCK_BYTES = 4096, RESERVE_BLOCKS = 1024 * 1024 / BLOCK_BYTES };
 static unsigned free_blocks;
 static bool consume_space;
+
+static bool fat_card;
+int __real_fstatfs(int fd, struct statfs *fs);
+int __wrap_fstatfs(int fd, struct statfs *fs)
+{
+    int result = __real_fstatfs(fd, fs);
+    if (fat_card) fs->f_type = MSDOS_SUPER_MAGIC;
+    return result;
+}
 
 /* Hidden names in the spool, or only the staged files below them. */
 static unsigned hidden_uploads(bool files)
@@ -587,6 +598,11 @@ static void check_foreign_kept(void)
     api_upload_spool_reclaim(spool);
     assert(hidden_uploads(false) == kept + LEFTOVERS);
     assert(!close(holder));
+    /* A leftover on FAT can share its data with a saved print. */
+    fat_card = true;
+    api_upload_spool_reclaim(spool);
+    assert(hidden_uploads(false) == kept + LEFTOVERS);
+    fat_card = false;
 
     upload = (api_print_upload_t){ .volume_fd = storage_fd, .spool_fd = -1 };
     assert(!api_upload_spool_stage(&upload));
