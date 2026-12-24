@@ -152,7 +152,8 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
                  /* Omit the flag until recovery can distinguish clear from unreadable. */
                  status->print_interrupted ? "\"printInterrupted\":true," :
                  status->print_interrupted_known ? "\"printInterrupted\":false," : "",
-                 status->error.policy_refused && status->error.code == DENEB_ERROR_COMMAND &&
+                 status->error.policy_refused &&
+                 (status->error.code == DENEB_ERROR_COMMAND || status->error.code == DENEB_ERROR_STORAGE) &&
                  !status->fault && !status->head_t_set && !status->bed_t_set &&
                  (status->state == DENEB_PRINT_STATE_IDLE || status->state == DENEB_PRINT_STATE_COMPLETE)
                      ? "\"policyRefused\":true," : "",

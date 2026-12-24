@@ -54,10 +54,13 @@ Frame format: "10001<{json_payload}"
   initialization, even without a fault. The status-only monitor resets
   both flags to `true` when it loses the controller link. After reconnecting,
   each sensor's first report clears its own flag, even for a reading of
-  zero. The service omits cleared flags. Ignore a reading while its flag
-  is set. While `controller_unavailable` is active, ignore both readings,
-  even if one sensor has already reported. These flags do not measure
-  freshness.
+  zero. The service omits cleared flags. During a latched fault, the
+  service sets a sensor's flag again when its last report is five seconds
+  old, and the next report clears it. Ignore a reading while its flag is
+  set.
+  While `controller_unavailable` is active, ignore both readings, even if
+  one sensor has already reported. Without a fault, these flags do not
+  measure freshness.
 - `printInterrupted` is an optional boolean. The service omits it until
   startup recovery checks the job record. Then `true` means a restart
   or power loss interrupted a print and its notice remains active.
@@ -417,7 +420,11 @@ ID across its confirmation step. Both actions require the same live
 temperature and admission checks as Load and Unload.
 
 Macros use the same bounded 64-command manual queue as G-code, reserving a slot
-for a final `M400`. Dispatch remains available while the poll loop executes
+for a final `M400`. Load and Unload send theirs only when the planned time of
+the move is over: the controller takes no command during `M400`, so `M401` from
+Stop would wait until the move ends. Material moves first restore the feeder
+limit (`M203 E45`) and flow (`M221 S100`) that the controller starts with,
+because a print can leave others behind. Dispatch remains available while the poll loop executes
 commands. Completion requires the final barrier and all outstanding ACKs;
 it does not constitute independent sensor proof of physical stability.
 Manual execution is bounded to ten minutes from admission. The touchscreen

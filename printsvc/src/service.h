@@ -38,11 +38,13 @@ typedef struct {
     int gcode_queue_active;
     long long manual_deadline_ms;
     int material_move_target;
+    long long material_drain_ms; /* a load or unload ends at about this time */
     uint64_t last_ui_request;
     uint64_t last_file_refusal_id;
     unsigned next_level_step; /* zero means a fresh homing step is required */
     int serial_ready;
     int fault_shutdown_started;
+    int fault_request_sent; /* The open packet is our own M105, not the shutdown. */
     int job_active;
     time_t job_started_at;
     int job_elapsed_seconds;

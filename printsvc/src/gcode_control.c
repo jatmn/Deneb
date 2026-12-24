@@ -9,6 +9,7 @@
 #include "gcode_rewrite.h"
 #include "motion_send_error.h"
 #include "motion_sender.h"
+#include "print_profile.h"
 #include "print_state_rules.h"
 #include "job_lifecycle.h"
 #include <inttypes.h>
@@ -172,6 +173,7 @@ static void clear_queue(deneb_print_service_t *svc)
         return;
     svc->gcode_queue_count = 0;
     svc->material_move_target = 0;
+    svc->material_drain_ms = 0;
     svc->gcode_queue_index = 0;
     svc->gcode_queue_active = 0;
 }
@@ -237,14 +239,19 @@ int deneb_gcode_control_poll(deneb_print_service_t *svc)
             deneb_flow_inflight(&svc->flow) >= DENEB_PRINTSVC_STREAM_WINDOW)
             return 0;
 
-        /* A full send window can delay either part of the material pair.
+        /* A full send window can delay the move and what goes before it.
          * Keep the final drain barrier even if telemetry later ages out. */
-        if (svc->material_move_target && index < 2 &&
+        if (svc->material_move_target && index + 1 < svc->gcode_queue_count &&
             !material_ready(svc, svc->material_move_target)) {
             clear_queue(svc);
             svc->status.manual_state = DENEB_MANUAL_ERROR;
             return -1;
         }
+        /* The controller takes no command during M400. A load can last
+         * minutes, so send M400 only at its end or Stop has to wait too. */
+        if (index + 1 == svc->gcode_queue_count &&
+            deneb_service_context_monotonic_ms() < svc->material_drain_ms)
+            return 0;
         rc = deneb_motion_sender_send_gcode(&svc->flow, &svc->serial,
                                             svc->serial_ready,
                                             svc->gcode_queue[index]);
@@ -393,22 +400,29 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
         deneb_gcode_control_refresh_manual_status(svc);
         return deneb_command_reply_ok(reply, reply_sz, "material target accepted");
     }
-    deneb_gcode_material_move_sequence_t seq;
+    deneb_gcode_material_move_sequence_t seq = {0};
     if (target != previous || !material_ready(svc, target))
         goto refused;
+    float nozzle = deneb_print_profile_nozzle_ratio();
     if (!strcmp(action, "feed") || !strcmp(action, "retract")) {
         if (deneb_gcode_format_extrude(!strcmp(action, "feed") ? 1 : -1,
-                                       DENEB_GCODE_MATERIAL_LOAD_FEEDRATE_MM_MIN,
+                                       DENEB_GCODE_MATERIAL_LOAD_FEEDRATE_MM_MIN * nozzle,
                                        seq.move, sizeof(seq.move)))
             goto refused;
         seq.lines[0] = DENEB_GCODE_RESET_EXTRUDER;
         seq.lines[1] = seq.move;
-    } else if (deneb_gcode_build_material_move_sequence(!strcmp(action, "unload"), &seq)) {
+    } else if (deneb_gcode_build_material_move_sequence(!strcmp(action, "unload"), nozzle, &seq)) {
         goto refused;
     }
     svc->material_move_target = target;
-    for (size_t i = 0; i < 2; i++) {
-        strcpy(svc->gcode_queue[i], seq.lines[i]);
+    if (seq.duration_ms)
+        svc->material_drain_ms = deneb_service_context_monotonic_ms() + seq.duration_ms;
+    /* A print can leave a lower feeder limit or another flow percentage in the
+     * controller. Either changes how far and how long these moves run. */
+    const char *const lines[] = {DENEB_GCODE_DEFAULT_EXTRUDER_LIMIT, DENEB_GCODE_DEFAULT_FLOW,
+                                 seq.lines[0], seq.lines[1]};
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        snprintf(svc->gcode_queue[i], sizeof(svc->gcode_queue[i]), "%s", lines[i]);
         svc->gcode_queue_wait_bed[i] = svc->gcode_queue_wait_nozzle[i] = 0;
         svc->gcode_queue_count++;
     }

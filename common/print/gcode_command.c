@@ -99,12 +99,12 @@ int deneb_gcode_format_extrude(float distance, float feedrate,
 }
 
 int deneb_gcode_build_material_move_sequence(
-    int unload, deneb_gcode_material_move_sequence_t *seq)
+    int unload, float nozzle, deneb_gcode_material_move_sequence_t *seq)
 {
-    float distance = unload ? -DENEB_GCODE_MATERIAL_MOVE_DISTANCE_MM :
-                              DENEB_GCODE_MATERIAL_MOVE_DISTANCE_MM;
     float feedrate = unload ? DENEB_GCODE_MATERIAL_UNLOAD_FEEDRATE_MM_MIN :
-                              DENEB_GCODE_MATERIAL_LOAD_FEEDRATE_MM_MIN;
+                              DENEB_GCODE_MATERIAL_LOAD_FEEDRATE_MM_MIN * nozzle;
+    float distance = unload ? -DENEB_GCODE_MATERIAL_UNLOAD_DISTANCE_MM :
+                              feedrate * DENEB_GCODE_MATERIAL_LOAD_MINUTES;
 
     if (!seq)
         return -1;
@@ -115,8 +115,7 @@ int deneb_gcode_build_material_move_sequence(
     seq->lines[0] = DENEB_GCODE_RESET_EXTRUDER;
     seq->lines[1] = seq->move;
     seq->duration_ms =
-        (uint32_t)((DENEB_GCODE_MATERIAL_MOVE_DISTANCE_MM * 60000.0f) /
-                   feedrate) +
+        (uint32_t)((unload ? -distance : distance) * 60000.0f / feedrate) +
         DENEB_GCODE_MATERIAL_MOVE_MARGIN_MS;
     return 0;
 }

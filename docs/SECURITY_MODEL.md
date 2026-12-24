@@ -31,6 +31,9 @@ expose it to the internet. The image has no firewall.
   including the last 20 lines of the system log, materials and the Cura
   job list need no sign-in, also when a Web password is set. System
   information includes the printer ID, which contains the Ethernet address.
+  The network route tells whether Ethernet and Wi-Fi are on and connected,
+  never the Wi-Fi name or password. The log can contain the Wi-Fi name,
+  because the system logs each attempt to join.
 - **Before Web setup**, the REST API allows cancellation but refuses
   other printer controls and print uploads. Cura routes stay open.
 - **Open Access** lets anyone on the network heat, move, upload
@@ -182,7 +185,9 @@ console, or SSH after it is switched on. The RAM preview creates no codes.
 - HTTP Digest, over HTTPS only, accepts the same password for the user
   `operator` on every route that needs a session, except the event
   stream. `POST /api/v1/auth/request` replaces both with a random user
-  name and key until the Web password is set again.
+  name and key until the Web password is set again. A name and key that
+  were given out before setup or in Open Access also end when Open Access
+  does. `operator` then works again from the next Web sign-in.
 - Five wrong passwords within 60 seconds pause new sign-ins for
   15 seconds across all clients. Web sign-in and Digest share this
   limit, which the API counts in memory. A successful Web sign-in, a

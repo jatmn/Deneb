@@ -7,9 +7,9 @@
  */
 
 #include "wifi_setup.h"
+#include "admin_settings.h"
 #include "net_utils.h"
 #include "locale.h"
-#include "print_string.h"
 #include "printer_identity.h"
 
 #include <stdio.h>
@@ -385,25 +385,16 @@ bool wifi_setup_is_configured(void)
 
 bool wifi_setup_is_enabled(void)
 {
-    char buf[128] = {0};
-    int radio_disabled = 1;
-    int sta_disabled = 1;
+    char radio_disabled[8] = "", station_disabled[8] = "";
 
     if (!wifi_setup_is_configured())
         return false;
 
-    net_read_command(buf, sizeof(buf),
+    net_read_command(radio_disabled, sizeof(radio_disabled),
                      "uci -q get wireless.radio0.disabled 2>/dev/null");
-    if (deneb_parse_int(buf, &radio_disabled) != 0)
-        radio_disabled = 1;
-
-    buf[0] = '\0';
-    net_read_command(buf, sizeof(buf),
+    net_read_command(station_disabled, sizeof(station_disabled),
                      "uci -q get wireless.sta.disabled 2>/dev/null");
-    if (deneb_parse_int(buf, &sta_disabled) != 0)
-        sta_disabled = 1;
-
-    return radio_disabled != 1 && sta_disabled != 1;
+    return deneb_wifi_switch_on(radio_disabled, station_disabled);
 }
 
 void wifi_setup_get_status(char *buf, int size)

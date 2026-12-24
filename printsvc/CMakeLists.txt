@@ -408,7 +408,7 @@ if(DENEB_IMAGE_STORAGE AND BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
         -Wl,--wrap=deneb_sd_acquire_ready -Wl,--wrap=deneb_sd_lease_current)
     foreach(fixture IN ITEMS deneb-printsvc-tests deneb-reviewed-job-tests deneb-cli-fixture)
         target_sources(${fixture} PRIVATE tests/job_storage_fixture.c)
-        target_link_options(${fixture} PRIVATE -Wl,--wrap=deneb_sd_acquire)
+        target_link_options(${fixture} PRIVATE -Wl,--wrap=deneb_sd_acquire_action)
     endforeach()
 endif()
 

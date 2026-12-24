@@ -55,7 +55,7 @@ static int uci_load(struct uci_context *ctx, const char *name, struct uci_packag
     s[1] = (struct uci_section){{"sta"}, *out, "wifi-iface"};
     s[2] = (struct uci_section){{"other"}, *out,
         access("second-iface", F_OK) == 0 ? "wifi-iface" : "other"};
-    return strcmp(name, "wireless");
+    return strcmp(name, "wireless") || !access("wireless-failed", F_OK);
 }
 
 static struct uci_section *uci_lookup_section(struct uci_context *ctx,
@@ -86,11 +86,22 @@ static inline struct uci_option *uci_lookup_option(struct uci_context *ctx,
 static inline const char *uci_lookup_option_string(struct uci_context *ctx,
     struct uci_section *s, const char *name)
 {
-    if (s != &ctx->package.sections[1]) return NULL;
+    bool radio = s == &ctx->package.sections[0];
+    if (!strcmp(name, "disabled")) {
+        /* Off, as shipped, until a station is committed. */
+        char mode[8] = "removed";
+        FILE *f = fopen("committed-mode", "r");
+        if (f) {
+            assert(fgets(mode, sizeof(mode), f));
+            fclose(f);
+        }
+        return strcmp(mode, "removed") && access(radio ? "radio-off" : "station-off", F_OK) ? "0" : "1";
+    }
+    if (radio || s != &ctx->package.sections[1]) return NULL;
     if (!strcmp(name, "mode")) return access("wrong-mode", F_OK) == 0 ? "ap" : "sta";
     if (!strcmp(name, "device")) return "radio0";
     if (!strcmp(name, "network")) return "wwan";
-    if (!strcmp(name, "ssid")) return "Test ' station";
+    if (!strcmp(name, "ssid")) return access("no-ssid", F_OK) ? "Test ' station" : NULL;
     return NULL;
 }
 

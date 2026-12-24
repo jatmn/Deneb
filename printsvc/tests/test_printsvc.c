@@ -3248,8 +3248,7 @@ static void test_printer_status_response(void)
     assert(strcmp(json, "{\"active\":false}") == 0);
     status.bed_temp_set = 60.0f;
     assert(deneb_printer_status_response_format_um_temperature(
-               status.bed_temp_cur, status.bed_temp_set,
-               json, sizeof(json)) > 0);
+               &status, 1, json, sizeof(json)) > 0);
     assert(strcmp(json, "{\"current\":57.8,\"target\":60.0}") == 0);
     assert(deneb_printer_status_response_format_um_position(
                &status, json, sizeof(json)) > 0);
@@ -3624,19 +3623,19 @@ static void test_gcode_command_helpers(void)
     assert(strcmp(value, "G1 E-360 F300") == 0);
     {
         deneb_gcode_material_move_sequence_t seq;
-        assert(DENEB_GCODE_MATERIAL_MOVE_DISTANCE_MM == 360.0f);
+        assert(DENEB_GCODE_MATERIAL_UNLOAD_DISTANCE_MM == 360.0f);
         assert(DENEB_GCODE_MATERIAL_LOAD_FEEDRATE_MM_MIN == 60.0f);
         assert(DENEB_GCODE_MATERIAL_UNLOAD_FEEDRATE_MM_MIN == 300.0f);
         assert(DENEB_GCODE_MATERIAL_MOVE_MARGIN_MS == 2000U);
-        assert(deneb_gcode_build_material_move_sequence(0, &seq) == 0);
+        assert(deneb_gcode_build_material_move_sequence(0, 1, &seq) == 0);
         assert(strcmp(seq.lines[0], DENEB_GCODE_RESET_EXTRUDER) == 0);
-        assert(strcmp(seq.lines[1], "G1 E360 F60") == 0);
-        assert(seq.duration_ms == 362000U);
-        assert(deneb_gcode_build_material_move_sequence(1, &seq) == 0);
+        assert(strcmp(seq.lines[1], "G1 E180 F60") == 0);
+        assert(seq.duration_ms == 182000U);
+        assert(deneb_gcode_build_material_move_sequence(1, 2, &seq) == 0);
         assert(strcmp(seq.lines[0], DENEB_GCODE_RESET_EXTRUDER) == 0);
         assert(strcmp(seq.lines[1], "G1 E-360 F300") == 0);
         assert(seq.duration_ms == 74000U);
-        assert(deneb_gcode_build_material_move_sequence(0, NULL) != 0);
+        assert(deneb_gcode_build_material_move_sequence(0, 1, NULL) != 0);
     }
 
     assert(deneb_gcode_format_absolute_position(1, 12.0f, 1, 34.5f,
@@ -5122,6 +5121,31 @@ static void test_nondefault_nozzle_registration(void)
     assert(deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 124,
                                                   &registration) == 0);
     assert(!registration.change_count && registration.should_start_immediately);
+
+    /* The prime of an accepted job presses for this nozzle, not for 0.4 mm. */
+    f = fopen(path, "w");
+    assert(f);
+    fputs("G280\n", f);
+    assert(fclose(f) == 0);
+    static deneb_print_service_t svc;
+    deneb_command_t cmd;
+    char frame[256], reply[256], line[DENEB_PRINTSVC_MAX_GCODE_LINE];
+    deneb_print_service_init(&svc);
+    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", path);
+    assert(deneb_command_parse(frame, &cmd) == 0);
+    assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) == 0);
+    static const char *const prime[] = {
+        "G0 Z2 F9000", "G92 E0", "G1 E7.65 F112.5", "G1 E8.5 Z6 F225", "G0 Z6.1 F1.2",
+        "G92 E0", "G1 E-6.5 F900", "G0 Z6.2 F2.4", "G91", "G0 Y10 F1.2e+03",
+        "G90", "G0 Z2 F1.2e+03", "G0 F9000"
+    };
+    for (size_t i = 0; i < sizeof(prime) / sizeof(prime[0]); i++) {
+        assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
+        assert(strcmp(line, prime[i]) == 0);
+    }
+    assert(deneb_job_control_abort(&svc, reply, sizeof(reply)) == 0);
+    deneb_print_service_close(&svc);
+
     assert(setenv("PATH", old_path, 1) == 0);
     free(old_path);
     assert(unlink(path) == 0 && unlink(uci) == 0 && rmdir(dir) == 0);
@@ -5592,7 +5616,7 @@ static void test_print_job_file_metadata(void)
     assert(meta.max_z == 180.5f);
 
     /* Idle controller probe wait accounts for probe timestamp newer than publish
-     * and disables probe wakeups when a controller fault or error is latched. */
+     * and keeps the same calm interval while a fault or error is latched. */
     {
         deneb_print_service_t probe_svc;
         deneb_print_service_init(&probe_svc);
@@ -5602,10 +5626,10 @@ static void test_print_job_file_metadata(void)
         assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 2000) == 50);
         assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 2050) == 0);
         probe_svc.status.fault = true;
-        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 5000) == -1);
+        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 2000) == 50);
         probe_svc.status.fault = false;
         probe_svc.status.state = DENEB_PRINT_STATE_ERROR;
-        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 5000) == -1);
+        assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 2000) == 50);
         probe_svc.status.state = DENEB_PRINT_STATE_IDLE;
         probe_svc.startup_status_probe_pending = 1;
         assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 1100) == 0);
@@ -7094,6 +7118,277 @@ static void test_shutdown_once_per_fault(void)
     }
     close(wire[1]);
     deneb_print_service_close(&svc);
+}
+
+/* What the IPC loop does between two status reports. */
+static void poll_faulted(deneb_print_service_t *svc)
+{
+    assert(deneb_print_service_poll_motion(svc) < 0);
+    assert(deneb_print_service_poll_job(svc) < 0);
+}
+
+/* One second passes. Return the number of the only request that is allowed. */
+static uint8_t faulted_request(deneb_print_service_t *svc, int peer)
+{
+    test_monotonic_ms += 999;
+    poll_faulted(svc);
+    expect_controller_quiet(peer);
+    test_monotonic_ms += 1;
+    assert(deneb_print_service_idle_probe_wait_ms(svc, test_monotonic_ms) == 0);
+    poll_faulted(svc);
+    uint8_t seq = expect_controller_command(peer, "M105");
+    /* The IPC loop sleeps until the next one, also without an answer. */
+    assert(deneb_print_service_idle_probe_wait_ms(svc, test_monotonic_ms) == 1000);
+    expect_controller_quiet(peer);
+    return seq;
+}
+
+static void expect_faulted_readings(const deneb_print_service_t *svc, bool missing,
+                                    float nozzle, float nozzle_target,
+                                    float bed, float bed_target)
+{
+    deneb_backend_status_state_t screen = {0};
+    char json[1536], retained[128] = "";
+    assert(deneb_status_serialize_payload(&svc->status, json, sizeof(json)) > 0);
+    assert(deneb_status_state_apply_json(&screen, NULL, json, retained, sizeof(retained),
+                                         NULL, 0) == 0);
+    assert(screen.has_error && !strcmp(screen.error_key, "thermal_fault"));
+    assert(!strcmp(screen.error_detail, "Error:HEATER_ERROR:0"));
+    assert(svc->status.fault && svc->status.state == DENEB_PRINT_STATE_ERROR);
+    assert(screen.nozzle_temp_missing == missing && screen.bed_temp_missing == missing);
+    assert(screen.nozzle_temp_cur == nozzle && screen.nozzle_temp_set == nozzle_target);
+    assert(screen.bed_temp_cur == bed && screen.bed_temp_set == bed_target);
+    assert(screen.topcap_present == !missing);
+}
+
+/* A hot print fails. Leave the shutdown unanswered in the fixture's wire. */
+static void start_faulted_fixture(deneb_print_service_t *svc, int wire[2], uint8_t shutdown[3])
+{
+    test_monotonic_ms = 1000;
+    start_active_controller_fixture(svc, wire);
+    svc->last_status_probe_ms = test_monotonic_ms;
+    svc->status.head_t_set = 260;
+    svc->status.bed_t_set = 40;
+    /* Movement that the controller has not taken yet. */
+    assert(deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, 1, "G1 X9") == 0);
+    expect_controller_command(wire[1], "G1 X9");
+    const char fault[] = "T0:221.0/260.0@255f0/0 B40.0/40.0@9t1/25\nError:HEATER_ERROR:0\n";
+    controller_send(wire[1], fault, sizeof(fault) - 1);
+    poll_faulted(svc);
+    shutdown[0] = expect_controller_command(wire[1], "M401");
+    shutdown[1] = expect_controller_command(wire[1], "M104 S0");
+    shutdown[2] = expect_controller_command(wire[1], "M140 S0");
+    expect_controller_quiet(wire[1]);
+}
+
+static void test_faulted_temperatures_stay_live(void)
+{
+    deneb_print_service_t svc;
+    int wire[2];
+    uint8_t shutdown[3];
+    char reply[256];
+    start_faulted_fixture(&svc, wire, shutdown);
+    for (int i = 0; i < 3; ++i)
+        controller_acknowledge(wire[1], shutdown[i], NULL);
+
+    /* The panel follows the cooling printer. Only temperatures are asked. */
+    uint8_t seq = faulted_request(&svc, wire[1]);
+    controller_acknowledge(wire[1], seq, "T0:165.0/0.0@0f0/0 B38.0/0.0@0t1/25\n");
+    poll_faulted(&svc);
+    expect_faulted_readings(&svc, false, 165, 0, 38, 0);
+
+    /* Fully cold readings admit nothing that the fault refuses. */
+    seq = faulted_request(&svc, wire[1]);
+    controller_acknowledge(wire[1], seq, "T0:24.0/0.0@0f0/0 B23.0/0.0@0t1/25\n");
+    poll_faulted(&svc);
+    expect_faulted_readings(&svc, false, 24, 0, 23, 0);
+    svc.status.plate_id = 7;
+    static const char *const refused[] = {
+        "CHECK_COLD<{}", "CHECK_IDLE<{}", "PLATE_CLEAR<{\"id\":\"7\"}", "RESUME<{}",
+        "PAUSE<{}", "GCODE<[\"M104 S0\"]", "GCODE<[\"G28\"]", "JOB<{\"file\":\"/tmp/next.gcode\"}"
+    };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+        assert(deneb_printsvc_ipc_handle_frame(&svc, refused[i], reply, sizeof(reply)) < 0);
+    svc.status.plate_id = 0;
+    expect_controller_quiet(wire[1]);
+
+    /* A damaged request is repeated under its own number. The complaint
+     * about the packet must not replace the fault. */
+    seq = faulted_request(&svc, wire[1]);
+    char complaint[160], reject[8];
+    format_sync_packet('r', seq, 5, reject);
+    snprintf(complaint, sizeof(complaint),
+             "\nProtoError:Payload size is too big for packet with sequence number: %u\n%s\n",
+             seq, reject);
+    controller_send(wire[1], complaint, strlen(complaint));
+    poll_faulted(&svc);
+    expect_controller_quiet(wire[1]);
+    assert(faulted_request(&svc, wire[1]) == seq);
+
+    /* A controller that restarted counts from zero again. */
+    format_sync_packet('r', 0, 15, reject);
+    snprintf(complaint, sizeof(complaint), "Marlin started\n\nProtoError:Sequence number is "
+             "unexpected (received, expected): %u,0\n%s\n", seq, reject);
+    controller_send(wire[1], complaint, strlen(complaint));
+    poll_faulted(&svc);
+    expect_faulted_readings(&svc, false, 24, 0, 23, 0);
+    assert(faulted_request(&svc, wire[1]) == 0);
+    controller_acknowledge(wire[1], 0, "T0:23.5/0.0@0f0/0 B22.5/0.0@0t1/25\n");
+    poll_faulted(&svc);
+    expect_faulted_readings(&svc, false, 23.5f, 0, 22.5f, 0);
+
+    /* A silent controller ends in missing readings, with one open request. */
+    long long answered = test_monotonic_ms;
+    seq = faulted_request(&svc, wire[1]);
+    for (int i = 0; i < 3; ++i)
+        assert(faulted_request(&svc, wire[1]) == seq);
+    test_monotonic_ms = answered + 4999;
+    poll_faulted(&svc);
+    expect_faulted_readings(&svc, false, 23.5f, 0, 22.5f, 0);
+    test_monotonic_ms = answered + 5000;
+    poll_faulted(&svc);
+    expect_faulted_readings(&svc, true, 0, 0, 0, 0);
+    assert(expect_controller_command(wire[1], "M105") == seq);
+    for (int i = 0; i < 600; ++i)
+        assert(faulted_request(&svc, wire[1]) == seq);
+    assert(deneb_flow_inflight(&svc.flow) == 1);
+    expect_faulted_readings(&svc, true, 0, 0, 0, 0);
+
+    /* One sensor alone never brings the other one back. */
+    controller_send(wire[1], "T0:22.0/0.0\n", 12);
+    poll_faulted(&svc);
+    assert(svc.status.head_report_count && !svc.status.bed_report_count);
+    controller_acknowledge(wire[1], seq, "T0:22.0/0.0@0f0/0 B21.0/0.0@0t1/25\n");
+    poll_faulted(&svc);
+    expect_faulted_readings(&svc, false, 22, 0, 21, 0);
+
+    /* A write that fails is the last one. It may block for a second. */
+    close(wire[1]);
+    int full = open("/dev/full", O_WRONLY | O_CLOEXEC);
+    assert(full >= 0 && dup2(full, svc.serial.fd) == svc.serial.fd);
+    close(full);
+    unsigned int sent = svc.flow.sent_count;
+    for (int i = 0; i < 20; ++i) {
+        test_monotonic_ms += 1000;
+        poll_faulted(&svc);
+    }
+    assert(svc.flow.sent_count == sent + 1);
+    expect_faulted_readings(&svc, true, 0, 0, 0, 0);
+    deneb_print_service_close(&svc);
+    test_monotonic_ms = -1;
+}
+
+/* The controller answers nothing during a long command. A fault that ends it
+ * must not present the readings from before as new ones. */
+static void test_fault_after_silence_hides_old_readings(void)
+{
+    /* 0: the bed reported later. 1: nothing did. 2: the host gives up. */
+    for (int fault = 0; fault < 3; ++fault) {
+        deneb_print_service_t svc;
+        int wire[2];
+        test_monotonic_ms = 1000;
+        start_active_controller_fixture(&svc, wire);
+        svc.job_active = 0;
+        svc.last_status_probe_ms = 100000;
+        const char report[] = "T0:221.0/260.0@255f0/0 B40.0/40.0@9t1/25\n";
+        controller_send(wire[1], report, sizeof(report) - 1);
+        assert(deneb_print_service_poll_motion(&svc) >= 0);
+        test_monotonic_ms += 4999;
+        if (fault == 0)
+            controller_send(wire[1], " B41.0/40.0@9\n", 14);
+        assert(deneb_print_service_poll_motion(&svc) >= 0);
+        /* Without a fault a silent controller can just be busy. */
+        test_monotonic_ms += 1;
+        assert(deneb_print_service_poll_motion(&svc) >= 0);
+        assert(deneb_print_service_poll_job(&svc) == 0);
+        assert(svc.status.head_report_count && svc.status.head_t_cur == 221);
+        assert(svc.status.bed_report_count && svc.status.bed_t_cur == (fault ? 40 : 41));
+
+        if (fault < 2) {
+            controller_send(wire[1], "Error:HEATER_ERROR:0\n", 21);
+            poll_faulted(&svc);
+        } else {
+            svc.job_active = 1; /* Its file cannot be read. */
+            assert(deneb_print_service_poll_job(&svc) < 0);
+            assert(svc.status.state == DENEB_PRINT_STATE_ERROR);
+        }
+        assert(!svc.status.head_report_count);
+        assert(svc.status.head_t_cur == 0 && svc.status.head_t_set == 0);
+        assert(!svc.status.bed_report_count == (fault != 0));
+        assert(svc.status.bed_t_cur == (fault ? 0 : 41));
+        close(wire[1]);
+        deneb_print_service_close(&svc);
+    }
+    test_monotonic_ms = -1;
+}
+
+/* Connect switches hot heaters off after five minutes without a command it
+ * accepts. That is the last resort when the shutdown was lost, so nothing may
+ * be sent that it could accept in place of an unanswered shutdown command. */
+static void test_unconfirmed_shutdown_stays_quiet(void)
+{
+    for (int answered = 0; answered < 3; ++answered) {
+        deneb_print_service_t svc;
+        int wire[2];
+        uint8_t shutdown[3];
+        start_faulted_fixture(&svc, wire, shutdown);
+        for (int i = 0; i < answered; ++i)
+            controller_acknowledge(wire[1], shutdown[i], NULL);
+        char lost[128], reject[8];
+        format_sync_packet('r', shutdown[answered], 5, reject);
+        snprintf(lost, sizeof(lost), "\nProtoError:Sequence number is unexpected (received, "
+                 "expected): %u,%u\n%s\n", shutdown[2], shutdown[answered], reject);
+        controller_send(wire[1], lost, strlen(lost));
+        for (int second = 0; second < 600; ++second) {
+            test_monotonic_ms += 1000;
+            poll_faulted(&svc);
+            assert(deneb_print_service_idle_probe_wait_ms(&svc, test_monotonic_ms) > 0);
+            expect_controller_quiet(wire[1]);
+            if (second == 3)
+                expect_faulted_readings(&svc, false, 221, 260, 40, 40);
+            if (second == 4)
+                expect_faulted_readings(&svc, true, 0, 0, 0, 0);
+        }
+        /* A late answer to the whole shutdown brings the readings back. */
+        if (answered == 0) {
+            controller_acknowledge(wire[1], shutdown[2], NULL);
+            poll_faulted(&svc);
+            controller_acknowledge(wire[1], faulted_request(&svc, wire[1]),
+                                   "T0:60.0/0.0@0f0/0 B30.0/0.0@0t1/25\n");
+            poll_faulted(&svc);
+            expect_faulted_readings(&svc, false, 60, 0, 30, 0);
+        }
+        close(wire[1]);
+        deneb_print_service_close(&svc);
+    }
+    test_monotonic_ms = -1;
+}
+
+/* The first line on a new link can already be a fault. The unsent start-up
+ * queries must neither follow it nor keep the IPC loop awake. */
+static void test_startup_fault_reports_temperatures(void)
+{
+    deneb_print_service_t svc;
+    int wire[2];
+    test_monotonic_ms = 1000;
+    start_active_controller_fixture(&svc, wire);
+    svc.job_active = 0;
+    svc.status.state = DENEB_PRINT_STATE_IDLE;
+    svc.startup_status_probe_pending = svc.firmware_probe_pending = 1;
+    controller_send(wire[1], "Error:HEATER_ERROR:0\n", 21);
+    poll_faulted(&svc);
+    static const char *const shutdown[] = {"M401", "M104 S0", "M140 S0"};
+    for (size_t i = 0; i < 3; ++i)
+        controller_acknowledge(wire[1], expect_controller_command(wire[1], shutdown[i]), NULL);
+    poll_faulted(&svc);
+    expect_faulted_readings(&svc, true, 0, 0, 0, 0);
+    controller_acknowledge(wire[1], faulted_request(&svc, wire[1]),
+                           "T0:31.0/0.0@0f0/0 B29.0/0.0@0t1/25\n");
+    poll_faulted(&svc);
+    expect_faulted_readings(&svc, false, 31, 0, 29, 0);
+    close(wire[1]);
+    deneb_print_service_close(&svc);
+    test_monotonic_ms = -1;
 }
 
 static void test_pause_after_nozzle_off(void)
@@ -9781,6 +10076,10 @@ int main(int argc, char **argv)
     test_standalone_heat_stop_and_fault();
     test_manual_material_stop();
     test_shutdown_once_per_fault();
+    test_faulted_temperatures_stay_live();
+    test_fault_after_silence_hides_old_readings();
+    test_unconfirmed_shutdown_stays_quiet();
+    test_startup_fault_reports_temperatures();
     test_stationary_pause_wire_protocol();
     test_resume_requires_fresh_heat_confirmation();
     test_rejected_pause_position();

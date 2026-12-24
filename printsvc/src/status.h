@@ -36,6 +36,7 @@ typedef struct {
     float head_t_cur;
     float head_report_target;
     unsigned int head_report_count;
+    long long head_report_ms; /* when the last report arrived */
     long long material_sample_ms; /* complete T0 sample on this link */
     long long material_probe_ms;
     uint8_t material_probe_sequence;
@@ -69,6 +70,7 @@ typedef struct {
     unsigned int command_latency_ms;
     unsigned int planner_starvation_count;
     unsigned int bed_report_count;
+    long long bed_report_ms;
     unsigned int position_report_count;
     unsigned int finish_drain_ticks;
     unsigned int finish_stable_reports;

@@ -18,6 +18,7 @@ typedef struct {
     size_t read_len;
     int eof;
     unsigned long line_number;
+    float nozzle; /* width relative to 0.4 mm */
     deneb_gcode_rewrite_t pending;
     size_t pending_index;
     int last_wait_for_bed;

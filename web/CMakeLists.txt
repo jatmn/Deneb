@@ -353,6 +353,32 @@ target_compile_definitions(deneb-browser-storage-upload-tests PRIVATE
     DENEB_IMAGE_ADMIN DENEB_ACTIVITY_PATH="activity")
 target_sources(deneb-browser-storage-upload-tests PRIVATE src/upload_receipt.c
     ../common/print/print_action_rules.c ../common/print/print_string.c)
+# The same upload path to the print service in a second process, both with
+# the real card checks.
+file(GLOB service_sources ../printsvc/src/*.c)
+list(FILTER service_sources EXCLUDE REGEX
+    "/(diagnostics_sd|ipc_zmq|main|motion_firmware_verify|status_monitor|status_only_main|storage_[a-z]+)[.]c$")
+add_executable(deneb-upload-marker-tests tests/test_upload_marker.c src/api_http.c src/upload_spool.c
+    src/api_multipart.c src/api_print_job.c ${service_sources} ../common/lodepng/lodepng.c
+    ../common/print/background_action.c ../common/print/buildplate_level.c ../common/print/command_format.c
+    ../common/print/gcode_command.c ../common/print/json_field.c ../common/print/json_string.c
+    ../common/print/material_catalog.c ../common/print/material_workflow.c ../common/print/pending_job_file.c
+    ../common/print/print_job_file.c ../common/print/print_job_review.c ../common/print/print_job_summary.c
+    ../common/print/print_profile.c ../common/print/print_record.c ../common/print/print_state_rules.c
+    ../common/print/print_string.c ../common/print/print_timing_rules.c ../common/print/printer_identity.c
+    ../common/print/record_file.c ../common/print/sha256.c ../common/print/status_payload.c
+    ../common/print/status_state.c)
+target_include_directories(deneb-upload-marker-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
+target_compile_definitions(deneb-upload-marker-tests PRIVATE
+    DENEB_IMAGE_STORAGE DENEB_WEB_PAIR_PATH="pair" DENEB_UPLOAD_TEMP_DIR="." DENEB_PRINT_JOB_LOCAL_SCAN_DIR="card"
+    DENEB_API_SOCKET_PATH="api.sock" DENEB_PENDING_JOB_PATH="pending.json" DENEB_ACTIVE_THUMB_PATH="active-thumb"
+    DENEB_PRINTSVC_DIAGNOSTIC_LOG="service.log" DENEB_PRINTSVC_DIAGNOSTIC_LOG_FALLBACK="service.log")
+target_compile_options(deneb-upload-marker-tests PRIVATE -ffunction-sections -fdata-sections)
+target_link_options(deneb-upload-marker-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=api_http_route
+    -Wl,--wrap=api_http_init)
+target_link_libraries(deneb-upload-marker-tests PRIVATE m pthread)
+add_test(NAME deneb-upload-marker-tests COMMAND deneb-upload-marker-tests)
+set_tests_properties(deneb-upload-marker-tests PROPERTIES TIMEOUT 30)
 add_executable(deneb-ufp-thumbnail-tests tests/test_ufp_thumbnail.c)
 target_include_directories(deneb-ufp-thumbnail-tests PRIVATE ../common/lodepng)
 target_compile_options(deneb-ufp-thumbnail-tests PRIVATE -ffunction-sections -fdata-sections)
@@ -415,6 +441,7 @@ if(NODE_EXECUTABLE)
             -Wl,--wrap=backend_zmq_send_command
             -Wl,--wrap=backend_zmq_get_state
             -Wl,--wrap=accept4 -Wl,--wrap=backend_zmq_get_status_event
+            -Wl,--wrap=getifaddrs -Wl,--wrap=freeifaddrs
             -Wl,--wrap=deneb_pending_job_file_finish_locked
             -Wl,--wrap=fsync
             -Wl,--wrap=deneb_pending_job_file_clear_after_stop)
@@ -427,6 +454,7 @@ if(NODE_EXECUTABLE)
             DENEB_API_AUTH_CONFIG_PATH="web-auth.conf"
             DENEB_WEB_PAIR_PATH="web-pair"
             DENEB_API_LOCALE_DIR="locales"
+            DENEB_NET_CLASS_DIR="net"
             DENEB_CLUSTER_UCI_CONFIG_DIR="config"
             DENEB_CLUSTER_UCI_DELTA_DIR="delta"
             DENEB_CLUSTER_UCI_OVERRIDE_DIR="override"

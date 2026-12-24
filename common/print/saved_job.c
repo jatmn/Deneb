@@ -32,7 +32,7 @@ deneb_saved_delete_t deneb_saved_job_delete(const char *name, const char id[65])
     char current[65];
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
 #ifdef DENEB_IMAGE_STORAGE
-    if (deneb_sd_acquire_ready(&lease))
+    if (deneb_sd_acquire_action(&lease, false))
         goto done;
     /* Every admitted print and upload holds a shared lease. Upgrading can
      * drop our shared lock, so check the volume again after the upgrade. */

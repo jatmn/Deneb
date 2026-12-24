@@ -15,8 +15,9 @@ static bool stat_error;
 
 int api_auth_is_setup_complete(void) { return 1; }
 
-int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
 {
+    assert(!enroll);
     ++acquisitions;
     if (lease_result) return lease_result;
     assert(volume < 0);
@@ -27,6 +28,8 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     assert(lease->lock >= 0 && !flock(lease->lock, LOCK_SH | LOCK_NB));
     return 0;
 }
+/* The material catalog only. */
+int deneb_sd_acquire_ready(deneb_sd_lease_t *lease) { return deneb_sd_acquire_action(lease, false); }
 
 /* Asked only for a refused lease or a failed reading, after its release. */
 deneb_sd_state_t deneb_sd_report(void)

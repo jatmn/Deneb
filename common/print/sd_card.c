@@ -409,24 +409,50 @@ static bool start_marker_worker(void)
     return true;
 }
 
+/* The panel, a running print and repeated checks cannot wait for a busy
+ * card. An action that somebody asked for can: a card may stay busy for some
+ * hundred milliseconds after a large write, and refusing then loses the job.
+ * Its limit is the second that a command reply may take as well. */
+#define MARKER_CHECK_MS 25
+#define MARKER_ACTION_MS 1000
+
+/* Set while this thread takes a lease for an action: the end of its wait. */
+static _Thread_local struct timespec action_until;
+/* Set while this thread takes a lease that another thread will confirm. */
+static _Thread_local bool leave_unread;
+
+static bool deadline(struct timespec *until, long ms)
+{
+    if (clock_gettime(CLOCK_MONOTONIC, until))
+        return false;
+    until->tv_sec += ms / 1000;
+    until->tv_nsec += ms % 1000 * 1000000L;
+    if (until->tv_nsec >= 1000000000L) {
+        until->tv_sec++;
+        until->tv_nsec -= 1000000000L;
+    }
+    return true;
+}
+
 static int layout_marker(dev_t disk)
 {
-    /* Share one 25 ms budget between contention and the read itself. */
+    /* Share one budget between contention and the read itself. */
     struct timespec until;
-    if (clock_gettime(CLOCK_MONOTONIC, &until))
+    if (!deadline(&until, MARKER_CHECK_MS))
         return MARKER_UNKNOWN;
-    until.tv_nsec += 25000000L;
-    if (until.tv_nsec >= 1000000000L) {
-        until.tv_sec++;
-        until.tv_nsec -= 1000000000L;
-    }
+    bool action = action_until.tv_sec > until.tv_sec ||
+                  (action_until.tv_sec == until.tv_sec && action_until.tv_nsec > until.tv_nsec);
+    if (action)
+        until = action_until;
     struct marker_request request = {.disk = disk, .until = until, .result = MARKER_UNKNOWN};
     /* A cancelled wait must not strand the mutex or a stack request. */
     int cancel, rc = 0;
     if (pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel))
         return MARKER_UNKNOWN;
     pthread_mutex_lock(&marker.lock);
-    if (marker.state == MARKER_EXPIRED ||
+    /* While a late read is still in the device, a check fails at once. An
+     * action waits for its end and then gets a read of its own. */
+    if ((marker.state == MARKER_EXPIRED && !action) ||
         (marker.state == MARKER_OFF && !start_marker_worker()))
         goto out;
     struct marker_request **slot = &marker.first;
@@ -435,7 +461,7 @@ static int layout_marker(dev_t disk)
     *slot = &request;
     if (marker.state == MARKER_IDLE)
         pthread_cond_broadcast(&marker.changed);
-    while (!request.done && marker.state != MARKER_EXPIRED && !rc)
+    while (!request.done && (action || marker.state != MARKER_EXPIRED) && !rc)
         rc = pthread_cond_timedwait(&marker.changed, &marker.lock, &until);
     if (!request.done) {
         /* Discard an in-flight read even if another caller is waiting for
@@ -455,6 +481,36 @@ out:
     return rc ? MARKER_UNKNOWN : request.result;
 }
 
+static bool read_sequence(uint64_t *seq)
+{
+    field_t text;
+    return !field(AT_FDCWD, SD_SYS "/diskseq", text) && decimal(text, seq) && *seq;
+}
+
+/* A format needs the exclusive maintenance lock. While this process holds
+ * a lease, the marker of the card in the slot cannot change, so one read
+ * serves every check until the last lease ends. Another card has another
+ * disk sequence. Without a sequence, every check reads the marker. */
+static struct {
+    pthread_mutex_t lock;
+    unsigned leases;
+    uint64_t hold; /* changes when the first lease begins and the last one ends */
+    uint64_t seq;  /* 0 while no marker is kept */
+    dev_t disk;
+    int marker;
+} held = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+/* Only while the shared maintenance lock of that lease is held. */
+static void count_lease(bool begin)
+{
+    pthread_mutex_lock(&held.lock);
+    if (begin ? !held.leases++ : held.leases && !--held.leases) {
+        held.hold++;
+        held.seq = 0;
+    }
+    pthread_mutex_unlock(&held.lock);
+}
+
 #ifdef DENEB_SD_FORMAT_BACKEND
 /* Set by a format thread whose device process confirmed the completion
  * marker. That thread still holds maintenance until it clears this, so
@@ -463,17 +519,36 @@ static _Thread_local struct format_marker {
     dev_t disk;
     uint64_t seq;
 } confirmed;
-static bool read_sequence(uint64_t *seq);
 #endif
 
 static int card_marker(dev_t disk)
 {
+    uint64_t seq, end;
+    if (!read_sequence(&seq))
+        return layout_marker(disk);
 #ifdef DENEB_SD_FORMAT_BACKEND
-    uint64_t seq;
-    if (confirmed.seq && confirmed.disk == disk && read_sequence(&seq) && seq == confirmed.seq)
+    if (confirmed.disk == disk && confirmed.seq == seq)
         return 1;
 #endif
-    return layout_marker(disk);
+    pthread_mutex_lock(&held.lock);
+    uint64_t hold = held.hold;
+    int result = held.disk == disk && held.seq == seq ? held.marker : MARKER_UNKNOWN;
+    pthread_mutex_unlock(&held.lock);
+    if (result != MARKER_UNKNOWN)
+        return result;
+    result = layout_marker(disk);
+    /* Keep only a supported marker, and only if the same hold and the same
+     * card lasted for the whole read. */
+    if (result >= 0 && read_sequence(&end) && end == seq) {
+        pthread_mutex_lock(&held.lock);
+        if (held.leases && held.hold == hold) {
+            held.disk = disk;
+            held.seq = seq;
+            held.marker = result;
+        }
+        pthread_mutex_unlock(&held.lock);
+    }
+    return result;
 }
 
 static bool plan_layout(const deneb_sd_info_t *info, deneb_sd_layout_t *layout);
@@ -564,7 +639,7 @@ static deneb_sd_state_t inspect_card(DIR *card, deneb_sd_info_t *out, bool deep,
         return DENEB_SD_NO_VOLUME;
     /* A restart between the two moves can leave just the print partition
      * mounted, with an ordinary directory where the log mount belongs. */
-    int split = card_marker(disk);
+    int split = leave_unread ? 0 : card_marker(disk);
     deneb_sd_layout_t layout;
     if (split < 0 || (split && (!plan_layout(out, &layout) || !mounted_layout(out, &layout))))
         return DENEB_SD_UNKNOWN;
@@ -1032,8 +1107,11 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 {
     if (lease->volume >= 0)
         close(lease->volume);
-    if (lease->lock >= 0)
+    if (lease->lock >= 0) {
+        /* Forget the marker before a format can start. */
+        count_lease(false);
         close(lease->lock);
+    }
     *lease = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
 }
 
@@ -1043,12 +1121,15 @@ static int acquire_volume(deneb_sd_lease_t *lease, bool enroll)
     lease->lock = deneb_background_action_share(SD_LOCK);
     if (lease->lock < 0)
         return DENEB_SD_LEASE_UNAVAILABLE;
+    count_lease(true);
     lease->volume = open(SD_DATA, SD_READ | O_DIRECTORY);
     deneb_sd_state_t state = DENEB_SD_UNKNOWN;
     if (lease->volume >= 0)
-        state = enroll ? accept_first(NULL) : deneb_sd_inspect(NULL, false);
+        state = enroll && !leave_unread ? accept_first(NULL) : deneb_sd_inspect(NULL, false);
     else if (!enroll && errno == ENOENT)
         state = deneb_sd_inspect(NULL, false);
+    if (leave_unread && enroll && state == DENEB_SD_FIRST_USE)
+        state = DENEB_SD_READY; /* The confirmation accepts it. */
     if (state != DENEB_SD_READY || lease->volume < 0 || !same_volume(lease->volume)) {
         deneb_sd_release(lease);
         if (state == DENEB_SD_READ_ONLY)
@@ -1066,6 +1147,32 @@ int deneb_sd_acquire(deneb_sd_lease_t *lease)
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
     return acquire_volume(lease, false);
+}
+
+int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
+{
+    if (!deadline(&action_until, MARKER_ACTION_MS))
+        action_until = (struct timespec){0};
+    int result = acquire_volume(lease, enroll);
+    action_until = (struct timespec){0};
+    return result;
+}
+
+int deneb_sd_acquire_unread(deneb_sd_lease_t *lease, bool enroll)
+{
+    leave_unread = true;
+    int result = acquire_volume(lease, enroll);
+    leave_unread = false;
+    return result;
+}
+
+bool deneb_sd_confirm_action(const deneb_sd_lease_t *lease, bool enroll)
+{
+    if (!deadline(&action_until, MARKER_ACTION_MS))
+        action_until = (struct timespec){0};
+    deneb_sd_state_t state = enroll ? accept_first(NULL) : deneb_sd_inspect(NULL, false);
+    action_until = (struct timespec){0};
+    return state == DENEB_SD_READY && same_volume(lease->volume);
 }
 
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)

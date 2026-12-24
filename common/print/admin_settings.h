@@ -2,6 +2,7 @@
 #ifndef DENEB_ADMIN_SETTINGS_H
 #define DENEB_ADMIN_SETTINGS_H
 #include <stdbool.h>
+#include <string.h>
 
 /* Installed image only. Queries return 1 on, 0 off, -1 unavailable. */
 int deneb_ssh_running(void);
@@ -34,6 +35,17 @@ int deneb_web_touch_sound_set(bool enabled);
 int deneb_web_set_reject_job_warnings(bool enabled);
 #endif
 bool deneb_wifi_valid(const char *ssid, const char *password);
+/* The one rule for the saved Wi-Fi switch: on only when both "disabled"
+ * options of the client profile are saved as 0. NULL is a missing option. */
+static inline bool deneb_wifi_switch_on(const char *radio_disabled, const char *station_disabled)
+{
+    return radio_disabled && station_disabled &&
+           !strcmp(radio_disabled, "0") && !strcmp(station_disabled, "0");
+}
+/* The saved Wi-Fi switch, as the touchscreen shows it: 1 on, 0 off or no
+ * saved network, -1 unavailable. It says nothing about the connection. Reads
+ * the settings in this process, so the API can call it for each request. */
+int deneb_wifi_enabled(void);
 /* 0 saved and reload requested, 1 saved but reload failed, -1 not confirmed,
  * -2 committed but file protection unconfirmed, reload withheld. */
 int deneb_wifi_client(const char *ssid, const char *password, bool sae);

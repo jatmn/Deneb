@@ -107,9 +107,11 @@ int deneb_printer_status_response_format_um_bed_preheat(
     const deneb_printer_status_response_t *status,
     char *out,
     size_t out_sz);
+/* A reading that is not available carries nozzle_temp_missing or
+ * bed_temp_missing, like the whole printer's status. */
 int deneb_printer_status_response_format_um_temperature(
-    float current,
-    float target,
+    const deneb_printer_status_response_t *status,
+    int bed,
     char *out,
     size_t out_sz);
 int deneb_printer_status_response_format_um_heads(

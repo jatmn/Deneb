@@ -459,6 +459,42 @@ static void test_plate_removal(void *pub)
     assert(!unlink(DENEB_PRINT_HISTORY_PATH));
 }
 
+static void expect_missing_flags(const char *json, bool nozzle, bool bed)
+{
+    assert((strstr(json, "\"nozzle_temp_missing\":true") != NULL) == nozzle);
+    assert((strstr(json, "\"bed_temp_missing\":true") != NULL) == bed);
+}
+
+/* The routes for one part of the printer have no connected field, so a lost
+ * print service is a missing reading there. */
+static void expect_part_routes(bool nozzle, bool bed)
+{
+    static void (*const routes[])(const http_request_t *, http_response_t *) = {
+        api_printer_bed_get, api_printer_bed_temp_get, api_printer_hotend_temp_get
+    };
+    for (size_t i = 0; i < 3; ++i) {
+        http_response_t part = {.status_code = 200};
+        routes[i](NULL, &part);
+        assert(part.status_code == 200 && strstr(part.body, "\"current\":0.0,\"target\":0.0"));
+        expect_missing_flags(part.body, i == 2 && nozzle, i < 2 && bed);
+        free(part.body);
+    }
+    static int (*const formats[])(const deneb_printer_status_response_t *, char *, size_t) = {
+        deneb_printer_status_response_format_um_extruder,
+        deneb_printer_status_response_format_um_extruders
+    };
+    deneb_printer_status_response_t response;
+    char part[640];
+    backend_zmq_get_printer_status_response(&response);
+    for (size_t i = 0; i < 2; ++i) {
+        assert(formats[i](&response, part, sizeof(part)) > 0);
+        expect_missing_flags(part, nozzle, false);
+        assert(deneb_printer_status_response_format_um_hotend(&response, (int)i, part,
+                                                              sizeof(part)) > 0);
+        expect_missing_flags(part, nozzle, false);
+    }
+}
+
 static uint64_t test_missing_readings(void *pub, uint64_t previous)
 {
     /* Only availability changes. The numeric placeholders stay zero. */
@@ -492,11 +528,14 @@ static uint64_t test_missing_readings(void *pub, uint64_t previous)
         const char *event = backend_zmq_get_status_event(&len, &revision);
         assert(event && revision > previous && len == strlen(event));
         previous = revision;
-        assert((strstr(event, "\"nozzle_temp_missing\":true") != NULL) == nozzle);
-        assert((strstr(event, "\"bed_temp_missing\":true") != NULL) == bed);
-        assert((strstr(rest, "\"nozzle_temp_missing\":true") != NULL) == nozzle);
-        assert((strstr(rest, "\"bed_temp_missing\":true") != NULL) == bed);
+        expect_missing_flags(event, nozzle, bed);
+        expect_missing_flags(rest, nozzle, bed);
+        expect_part_routes(nozzle, bed);
     }
+    state.last_update_ms -= DENEB_STATUS_STALE_MS;
+    backend_zmq_poll();
+    assert(!state.connected);
+    expect_part_routes(true, true);
     /* The interrupted-print notice reaches SSE only while it is published. */
     for (int shown = 1; shown >= 0; --shown) {
         char frame[256];
@@ -868,14 +907,19 @@ static uint64_t test_controller_identity(void *pub, uint64_t previous)
     return previous;
 }
 
-/* A policy refusal is still a diagnostic, but not an active print. Changing
+/* A preflight refusal is still a diagnostic, but not an active print. Changing
  * only the retry decision must invalidate the cached event as well. */
 static uint64_t test_policy_retry(void *pub, uint64_t previous)
 {
     static const struct {
         const char *fields;
         int active, allowed;
+        const char *category;
     } cases[] = {
+        {"\"received_faults\":[]", 0, 0, "storage"},
+        {"\"received_faults\":[],\"policyRefused\":true", 0, 1, "storage"},
+        {"\"received_faults\":[1],\"policyRefused\":true", 0, 0, "storage"},
+        {"\"received_faults\":[],\"policyRefused\":true", 0, 0, "thermal"},
         {"\"received_faults\":[]", 0, 0},
         {"\"received_faults\":[],\"policyRefused\":true", 0, 1},
         {"\"received_faults\":[1],\"policyRefused\":true", 0, 0},
@@ -884,11 +928,12 @@ static uint64_t test_policy_retry(void *pub, uint64_t previous)
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         char frame[512], rest[DENEB_PRINTER_ROOT_CAP];
+        const char *category = cases[i].category ? cases[i].category : "command";
         snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"Idle\","
                  "\"denebState\":\"idle\",\"denebStopAllowed\":false,"
-                 "\"denebErrorKey\":\"command_fault\",\"denebErrorCategory\":\"command\","
+                 "\"denebErrorKey\":\"%s_fault\",\"denebErrorCategory\":\"%s\","
                  "\"denebErrorDetail\":\"job policy refused G28 on line 3\",%s,\"denebActive\":%s}",
-                 cases[i].fields, cases[i].active ? "true" : "false");
+                 category, category, cases[i].fields, cases[i].active ? "true" : "false");
         publish_until(pub, frame, DENEB_MANUAL_NONE);
         assert(backend_zmq_print_start_allowed() == cases[i].allowed);
         assert(!backend_zmq_manual_action_allowed());

@@ -20,7 +20,7 @@ This page summarizes the Deneb firmware image under development (not yet install
 These work without a password, even when a Web UI password is set:
 
 - **Print from Cura:** upload and start prints, pause/resume/abort jobs, clear queued jobs, and save material profiles (up to 128 KiB) to an approved microSD card. Cura uses plain HTTP on port 80, so this traffic is unencrypted.
-- **Read printer state:** temperatures, current job, Cura job list, system info, and the last 20 lines of the system log.
+- **Read printer state:** temperatures, current job, Cura job list, system info, whether Ethernet and Wi-Fi are connected, and the last 20 lines of the system log.
 - **Discover the printer:** Deneb announces itself via mDNS (`_ultimaker._tcp.local.`) with its name, IP address, and an identifier derived from its MAC address. The default name ends in the last four digits of that address, and the printer ID that anyone on the LAN can read contains the whole Ethernet address.
 
 ## Before setup and in Open Access
@@ -41,6 +41,7 @@ Setting a Web password (accepted only over HTTPS) requires sign-in for Web UI co
 - **What it does not protect:** Cura printing, Cura material uploads, and public status reads.
 - **Session lifetime & lockout:** sign-ins last up to 30 days (cleared on API restart). Five wrong passwords in 60 seconds pause new sign-ins for 15 seconds across all LAN clients (existing sessions, the touchscreen, and Cura keep working).
 - **API clients:** programs that sign in with HTTP Digest over HTTPS (user `operator`, the Web password) share this pause. If one keeps failing, stop it and correct its password; you can sign in again after at most 15 seconds. If the password is correct, sign in to the Web UI once: after an update from an early build, that sign-in turns Digest back on.
+- **API pairing in Open Access:** credentials that a program gets from the API while Open Access is on stop working when you switch the Web password back on. Pair the program again from a signed-in session. If you use the user `operator` instead, sign in to the Web UI once to turn it back on. Earlier builds kept such credentials. If the printer ever used Open Access on an earlier build, set a new Web password once after the update, even if you had already switched back to a password. That ends every earlier API pairing.
 - **Changing access settings:** changing the password or switching to/from Open Access ends other browser sessions and live feeds; the current tab reconnects. Pending Web uploads awaiting dispatch are discarded, while active prints and Cura uploads continue.
 - **Save notices:** **Access unchanged** means previous rules still apply (get a new pairing code if required). **Save unconfirmed** means the change is active now but may not survive a power cut—check again after reboot.
 
