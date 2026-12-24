@@ -232,7 +232,7 @@ static int scan_entries(int fd, const char *path, bool folders, bool saved,
         if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, ".."))
             continue;
 #ifdef PRINT_SAVED_JOBS
-        if (saved && !print_saved_leaf(ent->d_name))
+        if (saved && !deneb_print_job_file_listed(ent->d_name))
             continue;
 #endif
         /* A real USB or published file may have "macro" in its name. USB

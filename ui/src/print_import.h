@@ -7,14 +7,6 @@
 #include "usb_media.h"
 #include <unistd.h>
 
-static inline bool print_saved_leaf(const char *name)
-{
-    const unsigned char *p = (const unsigned char *)name;
-    while (*p >= 32 && *p != 127 && *p != '\\' && *p != '/')
-        ++p;
-    return !*p && *name && *name != '.';
-}
-
 static inline bool print_card_current(const deneb_sd_lease_t *lease, const struct stat *approval)
 {
     int pin = deneb_sd_pin_approval();

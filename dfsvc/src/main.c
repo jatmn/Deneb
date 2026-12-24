@@ -590,7 +590,7 @@ static void sanitize_filename(const char *in, char *out, size_t out_size)
 {
     char extension[] = ".gcode";
     size_t limit = 127 - strlen(extension);
-    size_t n = 0, first;
+    size_t n = 0;
 
     while (*in && n + 1 < out_size) {
         unsigned char c = (unsigned char)*in++;
@@ -607,11 +607,10 @@ static void sanitize_filename(const char *in, char *out, size_t out_size)
         snprintf(extension, sizeof(extension), "%s", dot);
         out[n] = '\0';
     }
-    first = strspn(out, ".");
-    n -= first;
     if (n > limit)
         n = limit;
-    memmove(out, out + first, n);
+    for (char *p = out; *p == '.'; p++)
+        *p = '_';
     snprintf(out + n, out_size - n, "%s%s", n ? "" : "digital_factory", extension);
 }
 

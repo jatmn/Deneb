@@ -147,7 +147,7 @@ static int open_stage(int volume, int *folder)
 bool print_import_plan(const char *leaf, deneb_print_job_upload_storage_plan_t *plan)
 {
     char model[sizeof(plan->filename)];
-    return print_usb_job_name(leaf, model, sizeof(model)) && print_saved_leaf(model) &&
+    return print_usb_job_name(leaf, model, sizeof(model)) && deneb_print_job_file_listed(model) &&
            !deneb_print_job_file_upload_storage_plan(model, plan) && !strcmp(model, plan->filename);
 }
 

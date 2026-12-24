@@ -600,8 +600,8 @@ static void test_job_filename(void)
     static const char *const names[][2] = {
         {"part.gcode", "part.gcode"}, {"My part.UFP", "My_part.UFP"},
         {"part.ufp!", "part.ufp"}, {"part.gco", "part.gco.gcode"},
-        {"..hidden.gcode", "hidden.gcode"},
-        {"...", "digital_factory.gcode"}, {"", "digital_factory.gcode"},
+        {"..hidden.gcode", "__hidden.gcode"},
+        {"...", "___.gcode"}, {"", "digital_factory.gcode"},
         {".gcode", "digital_factory.gcode"},
         {"\xe6\xa8\xa1\xe5\x9e\x8b.ufp", "digital_factory.ufp"}
     };
