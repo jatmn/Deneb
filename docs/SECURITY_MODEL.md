@@ -243,7 +243,7 @@ administration. They also need HTTPS and a finished setup.
 <!-- check-security-model:admin-routes -->
 | Route | What it does |
 | --- | --- |
-| `GET /api/v1/deneb/admin` | SSH state, SD card layout, restart availability and touch sound |
+| `GET /api/v1/deneb/admin` | SSH state, SD card state and layout, restart availability and touch sound |
 | `PUT /api/v1/deneb/admin/touch-sound` | Save the touchscreen feedback preference on the visible installed Web UI. Never plays a tone |
 | `PUT /api/v1/deneb/admin/ssh` | Switch SSH on or off |
 | `PUT /api/v1/deneb/admin/password` | Change the SSH `root` password |
@@ -253,7 +253,7 @@ administration. They also need HTTPS and a finished setup.
 | `GET /api/v1/deneb/admin/diagnostics` | Redacted diagnostics summary |
 | `GET /api/v1/deneb/admin/profile` | Configured nozzle size and material labels, read on the settings worker |
 | `POST /api/v1/deneb/admin/upload` | Reserve an upload key |
-| `GET /api/v1/deneb/admin/storage` | Free print storage on the card |
+| `GET /api/v1/deneb/admin/storage` | Free print storage on the card, or why it cannot be used |
 | `POST /api/v1/deneb/admin/files` | List stored G-code uploads, eight at a time |
 | `PUT /api/v1/deneb/admin/files` | Delete a selected upload while idle |
 | `POST /api/v1/deneb/admin/files/inspect` | Read a selected upload's declared nozzle, material, print time and build volume status. Complete in-volume bounds include X, Y and Z spans in micrometres (`size_x_um`, `size_y_um`, `size_z_um`). |

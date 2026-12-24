@@ -307,6 +307,12 @@ async function run() {
     usb = true;
     await client.loadUpload();
     assert.equal(field('usb-card').hidden, false);
+    const usable = storage;
+    storage = () => Promise.reject(Object.assign(new Error(), {rejected: true, reason: 'too_small'}));
+    await client.loadUpload();
+    assert.equal(field('upload-space').textContent, 'web.card.too_small');
+    storage = usable;
+    await client.loadUpload();
     assert.equal(field('upload-space').textContent, 'web.upload.free 1024 MiB');
     field('wifi-ssid').value = 'é'.repeat(17);
     field('wifi-password').value = 'Synthetic value';
@@ -525,6 +531,19 @@ async function run() {
         assert.equal(questions.at(-1), 'web.upload.confirm\nfixture.gcode');
         assert.equal(field('upload-space').textContent, 'web.upload.free_unknown');
     }
+    // A card the printer cannot use is named under the file before anything
+    // is asked or reserved. The chosen file stays for when it is fixed.
+    const asked = questions.length;
+    for (const [reason, text] of [['changed', 'web.card.changed'], ['missing', 'web.card.missing']]) {
+        storage = () => Promise.reject(Object.assign(new Error(), {rejected: true, reason}));
+        await client.upload();
+        assert.equal(field('upload-space').textContent, text);
+        assert.equal(field('upload-result').textContent, 'web.upload.not_sent');
+        assert.equal(field('upload-file').files[0], file);
+        assert.equal(client.transfer, null);
+    }
+    assert.equal(questions.length, asked);
+    assert.equal(reserved, 0);
     storage = () => Promise.resolve({free_bytes: 1 << 30});
     file.name = 'fixture.ufp';
     assert.equal(transfers.length, 0);

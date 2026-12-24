@@ -629,6 +629,8 @@ static void check_acceptance(void)
 {
     fake_disk = 1;
     deneb_sd_lease_t background = DENEB_SD_LEASE_INIT;
+    /* Naming the state is not the acceptance: nothing is enrolled. */
+    assert(deneb_sd_report() == DENEB_SD_FIRST_USE);
     assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_UNAVAILABLE);
     assert(background.volume == -1 && background.lock == -1);
     assert(access(SD_RECEIPT, F_OK) < 0);
@@ -672,6 +674,7 @@ static void check_acceptance(void)
     assert(deneb_sd_prepare() == DENEB_SD_READY);
     identity(CID, 'b');
     assert(deneb_sd_prepare() == DENEB_SD_CHANGED);
+    assert(deneb_sd_report() == DENEB_SD_CHANGED);
     assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_UNAVAILABLE);
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     identity(CID, 'a');
@@ -933,6 +936,11 @@ static void check_maintenance(void)
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     assert(deneb_sd_acquire_ready(&upload) == DENEB_SD_LEASE_UNAVAILABLE);
     assert(upload.lock == -1 && upload.volume == -1);
+    /* Whatever the card looks like meanwhile, do not advise to take it out. */
+    identity(CID, 'c');
+    assert(deneb_sd_inspect(NULL, false) == DENEB_SD_CHANGED);
+    assert(deneb_sd_report() == DENEB_SD_UNKNOWN);
+    identity(CID, 'b');
     assert(!deneb_background_action_seal(maintenance));
     assert(!close(maintenance));
     /* A reset owner exited. Neither enrollment nor a ready-only upload
@@ -944,6 +952,7 @@ static void check_maintenance(void)
     assert(deneb_background_action_start(SD_LOCK, ":", "./tmp/test-log", &child) < 0);
     assert(!child && deneb_background_action_running(SD_LOCK));
     assert(!unlink(SD_LOCK)); /* Simulate a fresh /tmp. */
+    assert(deneb_sd_report() == DENEB_SD_READY && !deneb_background_action_running(SD_LOCK));
     assert(!deneb_sd_acquire(&job) && !deneb_sd_acquire_ready(&upload));
     deneb_sd_release(&job);
     deneb_sd_release(&upload);

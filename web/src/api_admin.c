@@ -174,6 +174,23 @@ static void read_profile(http_response_t *resp)
     reject(resp, 503);
 }
 
+/* Why the card takes no print, named for the browser's own texts. NULL if
+ * nothing is known to be wrong. A first card is not a problem either: the
+ * upload accepts it. */
+static const char *card_problem(void)
+{
+    switch (deneb_sd_report()) {
+    case DENEB_SD_READY:
+    case DENEB_SD_FIRST_USE: return NULL;
+    case DENEB_SD_MISSING: return "missing";
+    case DENEB_SD_TOO_SMALL: return "too_small";
+    case DENEB_SD_CHANGED: return "changed";
+    case DENEB_SD_READ_ONLY: return "read_only";
+    case DENEB_SD_NO_VOLUME: return "no_volume";
+    default: return "unavailable";
+    }
+}
+
 static void read_settings(http_response_t *resp)
 {
     deneb_sd_layout_t layout;
@@ -193,6 +210,9 @@ static void read_settings(http_response_t *resp)
     json_int(&w, "data_mib", data);
     json_int(&w, "logs_mib", logs);
     json_bool(&w, "format", deneb_sd_format_supported());
+    const char *problem = card_problem();
+    if (problem) json_str(&w, "card_problem", problem);
+    else json_null(&w, "card_problem");
 #ifndef DENEB_RAM_PREVIEW
     if (deneb_web_pages_enabled() == 1) {
         int reject_jobs = deneb_reject_job_warnings();
@@ -279,7 +299,14 @@ static void read_storage(http_response_t *resp)
     if (fd >= 0) close(fd);
 #endif
     if (result) {
+        const char *problem = card_problem();
         reject(resp, 503);
+        if (problem) {
+            char refusal[96];
+            snprintf(refusal, sizeof(refusal),
+                     "{\"message\":\"Card unavailable\",\"outcome\":\"rejected\",\"reason\":\"%s\"}", problem);
+            api_http_set_body_str(resp, refusal);
+        }
         return;
     }
     char body[48];

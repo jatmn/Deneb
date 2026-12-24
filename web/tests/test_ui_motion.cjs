@@ -989,7 +989,7 @@ async function settings() {
 
     for (const id of ['ssh-card', 'sd-card', 'sd-preview', 'ssh-toggle', 'ssh-save',
             'ssh-result', 'ssh-pair-label', 'ssh-password', 'ssh-confirm', 'ssh-pair', 'sd-format',
-            'sd-result']) {
+            'sd-result', 'sd-problem']) {
         fields[id] = element();
     }
     let read = 0;
@@ -1007,6 +1007,7 @@ async function settings() {
         assert.equal(options.block, 'nearest');
     };
     let formatSupported = false;
+    let cardProblem = null;
     let releaseBuilt = false;
     app.api.get = async (url) => {
         if (url === '/deneb/config') {
@@ -1017,7 +1018,7 @@ async function settings() {
         assert.equal(url, '/deneb/admin');
         read++;
         return {ssh, touch_sound: sound, reject_job_warnings: policy,
-            data_mib: 4096, logs_mib: 256, format: formatSupported};
+            data_mib: 4096, logs_mib: 256, format: formatSupported, card_problem: cardProblem};
     };
     app.api.put = async (url, value) => {
         updates.push([url, value]);
@@ -1237,6 +1238,30 @@ async function settings() {
     assert.equal(fields['ssh-pair-label'].hidden, false);
     assert.equal(fields['ssh-toggle']['aria-pressed'], 'false');
     assert.equal(fields['sd-preview'].textContent, '4096 MiB / 256 MiB');
+    // Settings says what is wrong with the card in the browser's language.
+    // A language switch on the same page translates it again.
+    const problem = fields['sd-problem'];
+    const spoken = app.i18n.strings;
+    assert.ok(problem.hidden && !problem.textContent);
+    for (const name of catalogs) {
+        app.i18n.strings = JSON.parse(fs.readFileSync(path.join(locales, name), 'utf8'));
+        for (cardProblem of ['missing', 'too_small', 'changed', 'read_only', 'no_volume', 'unavailable']) {
+            await app.loadSettings();
+            assert.equal(problem.hidden, false);
+            assert.ok(problem.textContent, name);
+            assert.equal(problem.textContent, app.i18n.strings['web.card.' + cardProblem], name + ' ' + cardProblem);
+            assert.equal(problem['data-i18n'], 'web.card.' + cardProblem);
+        }
+        // A newer printer may name a state this page has no text for.
+        for (cardProblem of ['worn_out', 'constructor']) {
+            await app.loadSettings();
+            assert.equal(problem.textContent, app.i18n.strings['web.card.unavailable'], name);
+        }
+    }
+    app.i18n.strings = spoken;
+    cardProblem = null;
+    await app.loadSettings();
+    assert.ok(problem.hidden && !problem.textContent);
     const pending = app.saveSSH(false);
     app.saveSSH(false);
     await pending;

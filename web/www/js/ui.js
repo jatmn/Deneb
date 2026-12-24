@@ -214,6 +214,12 @@ Deneb.ui = {
         if (card.hidden !== !visible) card.hidden = !visible;
     },
 
+    /* What is wrong with the card and what to do. A newer printer may name a
+     * state this page has no text for. */
+    cardAdvice: function(problem) {
+        return Deneb.i18n.t('web.card.' + problem, Deneb.i18n.t('web.card.unavailable'));
+    },
+
     /* Avoid replacing unchanged text nodes on each live event. */
     readout: function(id, value) {
         var el = document.getElementById(id);
@@ -1002,6 +1008,7 @@ Deneb.ui = {
                 '<button id="ssh-save" class="btn-primary btn-block" disabled onclick="Deneb.saveSSH(true)" data-i18n="web.ssh.change">Change root password</button>' +
                 '<p id="ssh-result" role="status"></p></section>' +
                 '<section class="card" id="sd-card" hidden><h2 class="card-title">microSD</h2>' +
+                '<p id="sd-problem" hidden></p>' +
                 '<p class="error" data-i18n="web.sd.warning">Reformatting erases the whole card: print files, print history, material catalog, logs and all your other files on it.</p>' +
                 '<p data-i18n="web.sd.preview">Preview only (data / logs)</p>' +
                 '<output id="sd-preview"></output>' +
