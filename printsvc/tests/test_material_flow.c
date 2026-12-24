@@ -104,12 +104,16 @@ static const char *sent_lines(void)
 static void hold(void)
 {
     sent_lines();
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 6; ++i) {
         assert(!deneb_gcode_control_poll(&svc));
         ack();
     }
     const char *sent = sent_lines();
-    assert(strstr(sent, "G1 E") && !strstr(sent, "M400"));
+    /* The planned time counts only with the limits that a print may change. */
+    const char *move = strstr(sent, "G1 E");
+    assert(move && strstr(sent, "M203 E45") && strstr(sent, "M203 E45") < move);
+    assert(strstr(sent, "M221 S100") && strstr(sent, "M221 S100") < move);
+    assert(!strstr(sent, "M400"));
     assert(svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_RUNNING);
     /* The controller still answers, so the shown temperature stays live. */
     assert(deneb_print_service_poll_motion(&svc) >= 0); /* the queue had its turn */
@@ -213,17 +217,17 @@ int main(void)
     svc.status.plate_id = 27;
     for (int direction = 0; direction < 2; direction++) {
         assert(!action(direction ? "feed" : "retract", 210, 210));
-        assert(!strcmp(svc.gcode_queue[0], "G92 E0"));
-        assert(!strcmp(svc.gcode_queue[1], direction ? "G1 E1 F60" : "G1 E-1 F60"));
-        assert(!strcmp(svc.gcode_queue[2], "M400"));
+        assert(!strcmp(svc.gcode_queue[2], "G92 E0"));
+        assert(!strcmp(svc.gcode_queue[3], direction ? "G1 E1 F60" : "G1 E-1 F60"));
+        assert(!strcmp(svc.gcode_queue[4], "M400"));
         drain();
         assert(submit(last_frame) < 0 && !svc.gcode_queue_active);
     }
     assert(!action("unload", 210, 210));
     char retry[sizeof(last_frame)];
     strcpy(retry, last_frame);
-    assert(!strcmp(svc.gcode_queue[1], "G1 E-360 F300"));
-    assert(!strcmp(svc.gcode_queue[2], "M400"));
+    assert(!strcmp(svc.gcode_queue[3], "G1 E-360 F300"));
+    assert(!strcmp(svc.gcode_queue[4], "M400"));
     assert(action("set", 0, 210) < 0 && action("load", 210, 210) < 0);
     hold();
     svc.material_drain_ms = 1; /* the planned time is over */
@@ -235,7 +239,7 @@ int main(void)
     assert(!svc.gcode_queue_active && svc.flow.sent_count == sent);
     assert(svc.status.manual_id == prior && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     assert(!action("load", 210, 210));
-    assert(!strcmp(svc.gcode_queue[1], "G1 E360 F60"));
+    assert(!strcmp(svc.gcode_queue[3], "G1 E360 F60"));
     assert(svc.status.manual_id != prior);
     char reply[128];
     long long now = deneb_service_context_monotonic_ms();

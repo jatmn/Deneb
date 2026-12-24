@@ -415,8 +415,12 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
     svc->material_move_target = target;
     if (seq.duration_ms)
         svc->material_drain_ms = deneb_service_context_monotonic_ms() + seq.duration_ms;
-    for (size_t i = 0; i < 2; i++) {
-        strcpy(svc->gcode_queue[i], seq.lines[i]);
+    /* A print can leave a lower feeder limit or another flow percentage in the
+     * controller. Either changes how far and how long these moves run. */
+    const char *const lines[] = {DENEB_GCODE_DEFAULT_EXTRUDER_LIMIT, DENEB_GCODE_DEFAULT_FLOW,
+                                 seq.lines[0], seq.lines[1]};
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        strcpy(svc->gcode_queue[i], lines[i]);
         svc->gcode_queue_wait_bed[i] = svc->gcode_queue_wait_nozzle[i] = 0;
         svc->gcode_queue_count++;
     }
