@@ -529,12 +529,10 @@ static void update_file_selection_styles(void)
 #ifndef DENEB_RAM_PREVIEW
 static bool ready_to_start(void)
 {
-    if (!backend_print_start_allowed()) {
-        show_start_hint();
-        return false;
-    }
-    start_hint = NULL;
-    return true;
+    if (backend_print_start_allowed())
+        return true;
+    show_start_hint();
+    return false;
 }
 #endif
 
@@ -700,6 +698,8 @@ static void start_reviewed_job(void)
     if (saved_jobs || imported) {
         int lock = deneb_pending_job_file_lock_empty_default();
         if (lock < 0) {
+            /* The hint can use the same words. This is not about the printer. */
+            start_hint = NULL;
             lv_label_set_text(status_msg, locale_get("material.busy"));
             return;
         }

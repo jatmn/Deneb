@@ -1274,12 +1274,21 @@ static void check_saved_jobs(void)
             write_text(path, "G1 X2\n");
         else if (step == 2)
             ready = false;
-        else if (step == 3)
+        else if (step == 3) {
             write_text(DENEB_PENDING_JOB_PATH, "incomplete");
+            observed.connected = false;
+            update_print_runtime();
+            assert(!strcmp(lv_label_get_text(status_msg), locale_get("material.busy")));
+            observed.connected = true;
+        }
         click(locale_get("print.start"));
         assert(sent_jobs == before + (step == 4));
-        if (step == 3)
+        if (step == 3) {
+            /* The queue is busy, not the printer. The warning stays. */
+            update_print_runtime();
+            assert(shown(locale_get("material.busy")) && !shown(locale_get("print.ready")));
             assert(!unlink(DENEB_PENDING_JOB_PATH));
+        }
         ready = true;
     }
     assert(!strcmp(selected_path, path));
@@ -1645,6 +1654,16 @@ static void check_pages(const char *dir)
     observed.plate_id = 44;
     click(locale_get("print.start"));
     assert(shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
+    observed.plate_id = 0;
+
+    /* A hint left behind an open review still follows the printer. */
+    update_print_runtime();
+    assert(shown(locale_get("print.ready")));
+    open_file("match.gcode");
+    observed.plate_id = 45;
+    click(LV_SYMBOL_LEFT);
+    update_print_runtime();
+    assert(shown(locale_get("plate.title")) && !shown(locale_get("print.ready")));
     observed.plate_id = 0;
 
     /* A matching file with a preview starts straight from the review. */
