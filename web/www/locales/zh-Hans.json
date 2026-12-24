@@ -208,7 +208,7 @@
   "web.settings.new_password": "新密码",
   "web.settings.change_password": "更改密码",
   "web.settings.language": "语言",
-  "web.setup.pair": "deneb-api --pair 提供的配对码",
+  "web.setup.pair": "配对码（在打印机上：设置 → 访问和存储 → Web UI 配对码）",
   "web.login.password": "网页密码",
   "web.login.submit": "登录",
   "web.login.https": "请使用 HTTPS 登录。",

@@ -147,9 +147,10 @@ in the preview configuration other than its single default.
 
 `deneb-api` has three states. The installed image starts **unconfigured**.
 First Web setup chooses a password or Open Access and needs a one-use
-pairing code from `deneb-api --pair` on a private printer terminal: a
-serial console, or SSH after it is switched on at the touchscreen. The
-touchscreen does not show the code.
+pairing code. Anyone at the touchscreen can create one under **Settings →
+Access and storage → Web UI pairing code** while the Web pages are on.
+`deneb-api --pair` prints one on a private printer terminal: a serial
+console, or SSH after it is switched on. The RAM preview creates no codes.
 
 | Action | Unconfigured | Open Access | Web password |
 | --- | --- | --- | --- |
@@ -185,7 +186,10 @@ touchscreen does not show the code.
 - The browser keeps the session in the HTTPS origin's local storage. The
   event stream carries it as a query parameter. Access logging is off.
 - A pairing code is 16 hexadecimal digits, lasts five minutes and is
-  used once. A new code replaces the last one.
+  used once. A new code replaces the last one, whichever way it was
+  created. The touchscreen removes the code from the display once it is
+  used or replaced, when it expires, and when the page closes. A code is
+  never logged.
 
 *Checked.* API writes with no route authentication. Each handler applies
 the rule in the last column.

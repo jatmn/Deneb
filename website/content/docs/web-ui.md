@@ -61,7 +61,8 @@ weight: 50
 1. Put the printer on Ethernet or Wi-Fi ([Wi-Fi](/docs/wifi-setup/) / [Ethernet](/docs/ethernet-setup/)).
 2. Browse to `https://PRINTER_IP/`.
 3. Verify the [first browser warning](#the-first-browser-warning) against the fingerprint shown on the touchscreen before typing a password.
-4. Complete first-time setup with a one-use pairing code from `deneb-api --pair` on the printer console to set a **Web password** or choose **Open Access**.
+4. On the touchscreen, open **Settings → Access and storage → Web UI pairing code**. The code works once and lasts five minutes. **New code** replaces it.
+5. Enter the code on the setup page, with or without the spaces, then set a **Web password** or choose **Open Access**. On a printer console, `deneb-api --pair` prints a code too.
 
 <div class="deneb-compare" aria-label="Web UI authentication vs Cura cluster endpoints">
   <div class="deneb-compare-card is-accent">

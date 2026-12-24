@@ -22,7 +22,7 @@ struct state {
 
 static lv_obj_t *ssh, *web, *ssh_text, *web_text, *warning, *storage;
 #ifndef DENEB_RAM_PREVIEW
-static lv_obj_t *preview;
+static lv_obj_t *preview, *pair;
 #endif
 static int ssh_active, pages_active;
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -78,6 +78,9 @@ static void start(enum action action)
     bool had_web = !lv_obj_has_state(web, LV_STATE_DISABLED);
     lv_obj_add_state(ssh, LV_STATE_DISABLED);
     lv_obj_add_state(web, LV_STATE_DISABLED);
+#ifndef DENEB_RAM_PREVIEW
+    lv_obj_add_state(pair, LV_STATE_DISABLED);
+#endif
     pthread_mutex_lock(&mutex);
     if (!running) {
         ready = false;
@@ -89,6 +92,9 @@ static void start(enum action action)
         } else {
             if (had_ssh && ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
             if (had_web && pages_active >= 0) lv_obj_remove_state(web, LV_STATE_DISABLED);
+#ifndef DENEB_RAM_PREVIEW
+            lv_obj_set_state(pair, LV_STATE_DISABLED, pages_active <= 0);
+#endif
             lv_label_set_text(warning, locale_get("settings.save_failed"));
         }
     }
@@ -123,6 +129,10 @@ static void refresh(void)
     if (ssh_active >= 0) lv_obj_remove_state(ssh, LV_STATE_DISABLED);
 #endif
     if (pages_active >= 0) lv_obj_remove_state(web, LV_STATE_DISABLED);
+#ifndef DENEB_RAM_PREVIEW
+    /* The code is entered on the Web pages. */
+    lv_obj_set_state(pair, LV_STATE_DISABLED, pages_active <= 0);
+#endif
     lv_label_set_text(warning, state.no_clock ? locale_get("admin.clock_unset") :
                       state.failed || ssh_active < 0 || pages_active < 0 ?
                       locale_get("admin.unknown") : "");
@@ -151,12 +161,18 @@ static void reload(lv_event_t *event)
 }
 
 #ifndef DENEB_RAM_PREVIEW
-extern const screen_ops_t screen_sd_format;
+extern const screen_ops_t screen_sd_format, screen_web_pair;
 
 static void open_format(lv_event_t *event)
 {
     (void)event;
     screen_mgr_push(&screen_sd_format);
+}
+
+static void open_pair(lv_event_t *event)
+{
+    (void)event;
+    screen_mgr_push(&screen_web_pair);
 }
 #endif
 
@@ -188,6 +204,11 @@ static lv_obj_t *layout(void)
 #endif
     web = ui_create_btn(page, 296, 34, "", &deneb_font_12, UI_BTN_DEFAULT, toggle, NULL, &web_text);
     lv_label_set_text_fmt(web_text, "%s ...", locale_get("admin.web_ui"));
+#ifndef DENEB_RAM_PREVIEW
+    pair = ui_create_btn(page, 296, 34, locale_get("admin.pair"), &deneb_font_12, UI_BTN_DEFAULT,
+                         open_pair, NULL, NULL);
+    lv_obj_add_state(pair, LV_STATE_DISABLED);
+#endif
     warning = note(page, "", UI_COLOR_DANGER);
     storage = note(page, "", UI_COLOR_TEXT);
     ui_create_btn(page, 296, 34, locale_get("admin.refresh"), &deneb_font_12, UI_BTN_DEFAULT, reload, NULL, NULL);

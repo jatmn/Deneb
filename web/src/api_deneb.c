@@ -206,7 +206,7 @@ void api_deneb_setup_post(const http_request_t *req, http_response_t *resp)
         if (deneb_json_get_value(body, "pairing_code", code, sizeof(code)) ||
             !web_pair_consume(code)) {
             resp->status_code = 403;
-            api_http_set_body_str(resp, "{\"message\":\"Use a fresh console pairing code\"}");
+            api_http_set_body_str(resp, "{\"message\":\"Use a fresh pairing code\"}");
             return;
         }
     }

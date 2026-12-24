@@ -969,8 +969,8 @@ Deneb.ui = {
                 '<button id="auth-toggle" disabled aria-pressed="false" aria-labelledby="auth-label" onclick="Deneb.toggleAuth()"></button>' +
                 '</div>' +
                 '<button id="settings-retry" hidden onclick="Deneb.loadSettings()" data-i18n="web.settings.retry">Settings unavailable. Retry</button>' +
-                '<label id="pair-label" hidden><span data-i18n="web.setup.pair">Pairing code from deneb-api --pair</span>' +
-                '<input type="password" class="input" id="pair-code" autocomplete="off" maxlength="16"></label>' +
+                '<label id="pair-label" hidden><span data-i18n="web.setup.pair">Pairing code (on the printer: Settings \u2192 Access and storage \u2192 Web UI pairing code)</span>' +
+                '<input type="password" class="input" id="pair-code" autocomplete="off" maxlength="24"></label>' +
                 '<label for="new-password" data-i18n="web.settings.new_password">New Password</label>' +
                 '<input type="password" class="input" id="new-password" placeholder="">' +
                 '<button class="btn-primary btn-block" onclick="Deneb.changePassword()" data-i18n="web.settings.change_password">Change Password</button>' +
@@ -997,8 +997,8 @@ Deneb.ui = {
                 '<input type="password" class="input" id="ssh-password" autocomplete="new-password" maxlength="63">' +
                 '<label for="ssh-confirm" data-i18n="web.setup.confirm">Confirm password</label>' +
                 '<input type="password" class="input" id="ssh-confirm" autocomplete="new-password" maxlength="63">' +
-                '<label id="ssh-pair-label" hidden><span data-i18n="web.setup.pair">Pairing code from deneb-api --pair</span>' +
-                '<input type="password" class="input" id="ssh-pair" autocomplete="off" maxlength="16"></label>' +
+                '<label id="ssh-pair-label" hidden><span data-i18n="web.setup.pair">Pairing code (on the printer: Settings \u2192 Access and storage \u2192 Web UI pairing code)</span>' +
+                '<input type="password" class="input" id="ssh-pair" autocomplete="off" maxlength="24"></label>' +
                 '<button id="ssh-save" class="btn-primary btn-block" disabled onclick="Deneb.saveSSH(true)" data-i18n="web.ssh.change">Change root password</button>' +
                 '<p id="ssh-result" role="status"></p></section>' +
                 '<section class="card" id="sd-card" hidden><h2 class="card-title">microSD</h2>' +
@@ -1065,8 +1065,8 @@ Deneb.ui = {
         setup: function() {
             return '<div class="card setup-page">' +
                 '<h1 data-i18n="web.setup.subtitle">Set up access to your printer\'s web interface</h1>' +
-                '<label id="pair-label" hidden><span data-i18n="web.setup.pair">Pairing code from deneb-api --pair</span>' +
-                '<input type="password" class="input" id="pair-code" autocomplete="off" maxlength="16"></label>' +
+                '<label id="pair-label" hidden><span data-i18n="web.setup.pair">Pairing code (on the printer: Settings \u2192 Access and storage \u2192 Web UI pairing code)</span>' +
+                '<input type="password" class="input" id="pair-code" autocomplete="off" maxlength="24"></label>' +
                 '<label for="setup-password" data-i18n="web.setup.password">Choose a password</label>' +
                 '<input type="password" class="input" id="setup-password" placeholder="">' +
                 '<label for="setup-confirm" data-i18n="web.setup.confirm">Confirm password</label>' +

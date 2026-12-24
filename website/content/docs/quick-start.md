@@ -23,7 +23,7 @@ Deneb is becoming a single firmware image for the UltiMaker 2+ Connect, built fr
 The image includes:
 
 - **Deneb services:** the native C [touchscreen](/docs/touchscreen/), print service, [Web UI](/docs/web-ui/), and [Cura](/docs/cura/) local-network printing—with no Python and no UltiMaker application files.
-- **HTTPS Web UI:** served with a self-signed certificate (your browser [warns on the first visit](/docs/web-ui/#the-first-browser-warning)—verify its SHA-256 fingerprint on the touchscreen before entering a password). First-time Web setup uses a one-use pairing code from `deneb-api --pair` on the printer console to set a Web password or choose **Open Access**.
+- **HTTPS Web UI:** served with a self-signed certificate (your browser [warns on the first visit](/docs/web-ui/#the-first-browser-warning)—verify its SHA-256 fingerprint on the touchscreen before entering a password). First-time Web setup uses a one-use pairing code from the touchscreen ([steps](/docs/web-ui/#open-the-web-ui)) to set a Web password or choose **Open Access**.
 - **Trusted-LAN security model:** keep Deneb on a network you trust. Cura printing and material uploads stay on plain HTTP without a password, and **Open Access** lets anyone on the LAN control the printer, change Wi-Fi, or switch on SSH. See [Network security](/docs/network-security/) for the full boundary.
 - **SSH (off by default):** turned on only from the touchscreen or Web UI. It ships with the public default `root` password `deneb`—change it before enabling SSH.
 - **Stock motion-controller firmware:** the one UltiMaker-built file carried unchanged in the image. Deneb's own Marlin build comes later.

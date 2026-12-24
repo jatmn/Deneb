@@ -46,9 +46,11 @@ the service and the touchscreen says that the clock is not set.
   The proxy accepts material uploads up to 128 KiB and print uploads up to
   50 MiB. The [route audit](evidence/WEB_HTTPS_ROUTES_2026-12-14.md) tests
   every route over both ports and records why there is no HSTS.
-- For initial setup or credential changes from Open Access, run
-  `deneb-api --pair` on a private printer terminal. Enter the one-use code
-  within five minutes, even when choosing Open Access. Keep the code private.
+- For initial setup or credential changes from Open Access, create a
+  pairing code on the touchscreen under **Settings → Access and storage →
+  Web UI pairing code**, or run `deneb-api --pair` on a private printer
+  terminal. Enter the one-use code within five minutes, with or without the
+  spaces, even when choosing Open Access. Keep the code private.
   A new code invalidates the last one. An existing Web password protects
   later changes.
 - Web setup and Cura pairing replace the access file only after syncing a

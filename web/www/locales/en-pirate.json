@@ -208,7 +208,7 @@
   "web.settings.new_password": "New Password",
   "web.settings.change_password": "Change Password",
   "web.settings.language": "Language",
-  "web.setup.pair": "Pairing code from deneb-api --pair",
+  "web.setup.pair": "Pairing code (on the printer: Captain's Orders → Access and cargo hold → Web UI pairin' code)",
   "web.login.password": "Web password",
   "web.login.submit": "Sign in",
   "web.login.https": "Use HTTPS to sign in.",

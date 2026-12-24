@@ -42,13 +42,13 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (58)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (59)</button>
     <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (13)</button>
     <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (15)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (30)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (31)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 58 of 58</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 59 of 59</span>
 </div>
 
 <div class="deneb-catalog">
@@ -487,9 +487,9 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/access-storage.png" data-title="Access and storage" data-caption="Switch SSH or the Web UI on/off and check microSD status. Scroll down for storage layout and reformat controls.">
+  <a class="deneb-zoom" href="/images/screens/access-storage.png" data-title="Access and storage" data-caption="Switch SSH or the Web UI on/off, create a pairing code for Web setup, and check microSD status. Scroll down for storage layout and reformat controls.">
     <div class="deneb-bezel">
-      <img src="/images/screens/access-storage.png" width="320" height="240" alt="SSH off, Web UI on and microSD ready on partition 1" loading="lazy">
+      <img src="/images/screens/access-storage.png" width="320" height="240" alt="SSH off, Web UI on and a Web UI pairing code button" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -497,7 +497,21 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Access and storage</h3>
-    <p>Switch SSH or the Web UI on/off and check microSD status. Scroll down for storage layout and reformat controls.</p>
+    <p>Switch SSH or the Web UI on/off, create a pairing code for Web setup, and check microSD status. Scroll down for storage layout and reformat controls.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="settings">
+  <a class="deneb-zoom" href="/images/screens/web-pairing-code.png" data-title="Web UI pairing code" data-caption="A one-use code for Web setup, valid for five minutes. It leaves the screen when it is used, when time runs out, or when you go back. Tap New code to replace it.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/web-pairing-code.png" width="320" height="240" alt="A made-up 16-digit code in four groups, valid for 4 minutes 52 seconds, above a New code button" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Settings &amp; System</span>
+    <h3>Web UI pairing code</h3>
+    <p>A one-use code for Web setup, valid for five minutes. It leaves the screen when it is used, when time runs out, or when you go back. Tap New code to replace it.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
@@ -891,7 +905,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 - **Network:** enter Wi-Fi directly under **Settings → Network → Set up Wi-Fi** ([Wi-Fi setup](/docs/wifi-setup/#set-up-wi-fi-on-the-touchscreen)), or import `wifi.txt` / [eth.txt](/docs/ethernet-setup/) from USB. If time sync fails to restart ([Wi-Fi](/images/screens/wifi-time-sync.png) / [Ethernet](/images/screens/ethernet-time-sync.png)), your network settings are already saved—restart when idle.
 - **Sounds:** **Touch sounds** and **Startup melody** ([on](/images/screens/startup-melody-on.png) / [off](/images/screens/startup-melody-off.png)) start off after install or factory reset. With both enabled, the four-note melody plays once on normal startup if the first printer status the panel sees is idle within five seconds of starting to check (if it sees busy first, it stays silent even if idle moments later; it also stays silent during setup and touchscreen restarts).
 - **G-code warnings:** under **Settings → G-code warnings**, pick [Warn](/images/screens/gcode-warnings-warn.png) (default) or [Reject job](/images/screens/gcode-warnings-reject.png) for commands outside the reviewed set. Blocked commands are always refused.
-- **Access, storage, and updates:** **Settings → Access and storage** toggles SSH and the Web UI and manages microSD status. **Reformat microSD** erases the entire card on experimental formatter builds (standard test images report formatting unavailable; experimental builds can also auto-prepare a completely blank first card). Optional developer builds include **Check for update** ([details](/docs/network-security/#checking-for-updates)).
+- **Access, storage, and updates:** **Settings → Access and storage** toggles SSH and the Web UI, creates the [pairing code for Web setup](/docs/web-ui/#open-the-web-ui) (**Web UI pairing code**, available while the Web UI is on), and manages microSD status. **Reformat microSD** erases the entire card on experimental formatter builds (standard test images report formatting unavailable; experimental builds can also auto-prepare a completely blank first card). Optional developer builds include **Check for update** ([details](/docs/network-security/#checking-for-updates)).
 
 ### Firmware updates
 

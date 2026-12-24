@@ -382,7 +382,7 @@ check_facts() {
     sessions=$(sed -n 's/^[[:space:]]*api_auth_add_session_token(token, \([0-9]\{1,\}\));$/\1/p' "$root/web/src/api_deneb.c" | LC_ALL=C sort -u)
     rows+="session-days $(one 'session lifetime' "$sessions")"$'\n'
     rows+="sessions-kept $(one 'session count' "$(sed -n 's/^#define MAX_TOKENS[[:space:]]\{1,\}\([0-9]\{1,\}\)$/\1/p' "$root/web/src/api_auth.c")")"$'\n'
-    rows+="pair-code-seconds $(one 'pairing code lifetime' "$(sed -n 's/^.*now\.tv_sec - invite\.issued < \([0-9]\{1,\}\);$/\1/p' "$root/web/src/web_pairing.c")")"$'\n'
+    rows+="pair-code-seconds $(one 'pairing code lifetime' "$(sed -n 's/^#define DENEB_WEB_PAIR_SECONDS \([0-9]\{1,\}\)$/\1/p' "$root/common/print/web_pairing.h")")"$'\n'
     rows+="badge-seconds $(one 'badge duration' "$(sed -n 's/^.*now\.tv_sec - stamp < \([0-9]\{1,\}\);$/\1/p' "$root/common/print/remote_activity.h")")"$'\n'
     rows+="activity-records $(one 'activity record size' "$(sed -n 's/^enum { DENEB_EVENT_SIZE = [0-9]\{1,\}, DENEB_EVENT_LIMIT = \([0-9]\{1,\}\) };$/\1/p' "$root/common/print/remote_activity.h")")"$'\n'
     # The HTTPS route matrix must read this route table and test the same

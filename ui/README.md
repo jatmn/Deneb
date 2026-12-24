@@ -85,6 +85,7 @@ ui/
       screen_setup.c                    First-run setup
       screen_admin.c                    Access and storage
       screen_sd_format.c                microSD reformat confirmation
+      screen_web_pair.c                 One-use code for Web setup
       screen_image_update.c             Read-only image discovery
       screen_image_reset.c              Image reset confirmation
       screen_update.c                   Retired test-package updater
@@ -258,6 +259,7 @@ Home (Deneb)
               +-- Load Ethernet Settings from USB
               +-- Reset Ethernet to DHCP
         +-- Access and storage
+              +-- Web UI pairing code
               +-- Reformat microSD
         +-- Digital Factory
         +-- Frame Lighting

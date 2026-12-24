@@ -39,5 +39,6 @@ In a build configured as above, the `deneb-setup-capture-*` tests run each
 setup capture with doubles that abort if it checks a card, starts the
 wizard or saves the setup marker.
 
-The printer UUID, QR code, access point and pairing code are examples.
-No pairing, network setup or cloud connection is made during capture.
+The printer UUID, QR code, access point and pairing codes are examples.
+No pairing, network setup or cloud connection is made during capture, and
+no Web pairing code is created.
