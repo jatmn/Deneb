@@ -9,7 +9,9 @@ the owner's decision of 2026-12-22: on the first boot Deneb reads the
 controller back, and writes it only if it differs
 ([roadmap, Phase 4 item 1](../PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product)).
 
-This record covers the readback. The write is not built.
+This record covers the readback. The write has
+[its own record](CONTROLLER_REPAIR_2026-12-23.md) and is off in every
+image.
 
 **Nothing here ran on a printer.** No controller was reset, read or
 written. The tests use a stand-in for the verifier and a simulated

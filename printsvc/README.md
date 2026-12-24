@@ -233,8 +233,8 @@ receipt.
 
 Only the installed filesystem builds the verifier with
 `DENEB_AVR_VERIFY_INSTALLED`. It accepts `--inspect` for offline checks
-and `--verify-installed` for the readback. It has no flash writer. The
-installed image runs the readback at boot when no receipt exists
+and `--verify-installed` for the readback. It has no flash writer, except
+in a [controller repair test image](#controller-repair). The installed image runs the readback at boot when no receipt exists
 ([first-boot controller check](../image/README.md#first-boot-controller-check));
 a person can also run it under supervision. The caller must supply the
 same UART and GPIO descriptors as the RAM probe and the installed stock
@@ -270,6 +270,38 @@ latched in its existing fault state.
 receipt reader. The installed kernel still needs the named reset export.
 First-install programming, supervised reset and readback, recovery and
 subsequent service startup still need separate hardware acceptance.
+
+#### Controller repair
+
+`DENEB_CONTROLLER_REPAIR` adds `--repair-installed` to the installed
+verifier. Only an image built with
+[`--controller-repair`](../image/README.md#controller-repair-test-image)
+defines it. **HOST only**: it has run in a simulation, never on a printer
+([record](../docs/evidence/CONTROLLER_REPAIR_2026-12-23.md)).
+
+The operation takes the same descriptors and makes the same checks as
+`--verify-installed`. It reads the application twice, each time after a
+reset, and writes only if both readbacks agree and differ from the
+carried firmware. Before the first write it records the attempt as
+`/etc/deneb/.motion-controller-write.1`, `.2` or `.3`, synced to flash.
+
+The stock bootloader starts the application about a second after the
+last command and at every power-on, complete or not. So the first page
+gets a stop instruction before anything else is written. The real first
+page replaces it only after the other 280 pages have been read back. A
+last readback covers all 281 pages. Then the verifier starts the
+application, restores the UART, creates the receipt and removes the
+attempt marks. It sends no command for the bootloader area, fuses, lock
+bits, EEPROM or a chip erase.
+
+The exit codes above apply, and exit 10 or 13 can follow a failed write.
+With this option the verifier never asks the bootloader to start the
+application after a failure.
+
+- Exit 19 means the two readbacks differ, or both match the carried
+  firmware. Nothing was written.
+- Exit 20 means three attempts are used up. The controller was not reset.
+- Exit 21 means the attempt could not be recorded. Nothing was written.
 
 #### Manual RAM programmer
 

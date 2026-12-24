@@ -28,6 +28,7 @@ enum {
     IMAGE_FD = 3,
     RESET_FD = 4,
     CACHE_FD = 5,
+    WRITE_ATTEMPTS = 3,
     /* ATmega2560 flash minus the largest possible bootloader section. */
     APPLICATION_BYTES = 0x3e000,
     HEX_RECORD_BYTES = 5 + UINT8_MAX,
@@ -76,6 +77,7 @@ typedef struct {
     bool cache_fd;
     bool baud_set;
     unsigned int baud;
+    int receipt_dir;
 } verify_options_t;
 
 typedef struct {
@@ -107,12 +109,21 @@ typedef enum {
     VERIFY_RESTORE,
     VERIFY_UNCONFIRMED,
     VERIFY_RECEIPT_EXISTS,
-    VERIFY_STAGE_UNCONFIRMED
+    VERIFY_STAGE_UNCONFIRMED,
+    VERIFY_UNSTABLE,
+    VERIFY_ATTEMPTS,
+    VERIFY_MARK
 } verify_result_t;
 
 #if defined(DENEB_AVR_PROBE_ONLY) + defined(DENEB_AVR_INSPECT_ONLY) + \
     defined(DENEB_AVR_PROGRAM_STOCK) + defined(DENEB_AVR_VERIFY_INSTALLED) > 1
 #error "Choose exactly one restricted AVR mode"
+#endif
+
+/* DENEB_CONTROLLER_REPAIR adds --repair-installed to the installed
+ * verifier. Only an image built with --controller-repair defines it. */
+#if defined(DENEB_CONTROLLER_REPAIR) && !defined(DENEB_AVR_VERIFY_INSTALLED)
+#error "The controller repair belongs to the installed verifier"
 #endif
 
 #ifdef DENEB_AVR_VERIFY_INSTALLED
@@ -124,7 +135,8 @@ typedef enum {
 #if defined(DENEB_AVR_PROBE_ONLY) || defined(DENEB_AVR_PINNED)
 #define DENEB_AVR_FIXED_SESSION
 #endif
-#if defined(DENEB_AVR_PROGRAM_STOCK) || (!defined(DENEB_AVR_FIXED_SESSION) && !defined(DENEB_AVR_INSPECT_ONLY))
+#if defined(DENEB_AVR_PROGRAM_STOCK) || defined(DENEB_CONTROLLER_REPAIR) || \
+    (!defined(DENEB_AVR_FIXED_SESSION) && !defined(DENEB_AVR_INSPECT_ONLY))
 #define DENEB_AVR_CAN_PROGRAM
 #endif
 
@@ -977,13 +989,14 @@ static uint8_t programmed_byte(const firmware_image_t *image, uint32_t address)
 #endif
 }
 
-/* Compare every byte in the programmed span, including final padding. */
+/* Compare every byte from the given page to the end of the programmed
+ * span, including final padding. */
 static verify_result_t verify_flash_pages(const peer_t *peer, uint8_t *sequence,
-                                          const firmware_image_t *image)
+                                          const firmware_image_t *image, uint32_t page)
 {
     const uint32_t max_page = last_page(image);
     uint8_t reply[RESPONSE_BYTES + 1];
-    for (uint32_t page = 0; page <= max_page; page += FLASH_PAGE_BYTES) {
+    for (; page <= max_page; page += FLASH_PAGE_BYTES) {
         verify_result_t result = read_flash_page(peer, sequence, page, reply);
         if (result != VERIFY_MATCH)
             return result;
@@ -1003,19 +1016,75 @@ static verify_result_t verify_flash_pages(const peer_t *peer, uint8_t *sequence,
 #endif
 
 #ifdef DENEB_AVR_CAN_PROGRAM
+#if defined(DENEB_AVR_PROGRAM_STOCK) || defined(DENEB_CONTROLLER_REPAIR)
+/* Reset the controller and open a new bootloader session on it. */
+static verify_result_t restart_session(const peer_t *peer, uint8_t *sequence)
+{
+    verify_result_t result = pulse_reset_gpio(peer);
+    *sequence = 1;
+    if (result == VERIFY_MATCH)
+        result = sign_on(peer, sequence);
+    if (result == VERIFY_MATCH)
+        result = enter_progmode(peer, sequence);
+    if (result == VERIFY_MATCH)
+        result = verify_signature(peer, sequence);
+    return result;
+}
+#endif
+
+static verify_result_t program_flash_page(const peer_t *peer, uint8_t *sequence,
+                                          uint32_t page, const uint8_t *data,
+                                          bool *flash_mutated)
+{
+    uint8_t request[PROGRAM_HEADER_BYTES + FLASH_PAGE_BYTES] = {
+        STK_PROGRAM_FLASH,
+        (uint8_t)(FLASH_PAGE_BYTES >> 8),
+        (uint8_t)(FLASH_PAGE_BYTES & 0xff),
+        0xc1,  /* Page mode, RDY/BSY poll, write page (AVR068). */
+        10,    /* Delay ms (ATmega2560 tWD_FLASH >= 4.5 ms). */
+        0x40,  /* Load Program Memory Page, Low byte. */
+        0x4c,  /* Write Program Memory Page. */
+        0x20,  /* Read Program Memory, Low byte. */
+        0xff,
+        0xff
+    };
+    uint8_t reply[3];
+
+    verify_result_t result = load_word_address(peer, sequence, page);
+    if (result != VERIFY_MATCH)
+        return result;
+    memcpy(request + PROGRAM_HEADER_BYTES, data, FLASH_PAGE_BYTES);
+    *flash_mutated = true;
+    return exchange(peer, sequence, request, sizeof(request), reply, 2);
+}
+
+/* Program sequentially, using the same padding as the verification pass. */
+static verify_result_t program_flash_pages(const peer_t *peer, uint8_t *sequence,
+                                           const firmware_image_t *image, uint32_t page,
+                                           uint32_t max_page, bool *flash_mutated)
+{
+    uint8_t data[FLASH_PAGE_BYTES];
+    verify_result_t result = VERIFY_MATCH;
+    for (; result == VERIFY_MATCH && page <= max_page; page += FLASH_PAGE_BYTES) {
+        for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i)
+            data[i] = programmed_byte(image, page + i);
+        result = program_flash_page(peer, sequence, page, data, flash_mutated);
+    }
+    return result;
+}
+
+#ifndef DENEB_CONTROLLER_REPAIR
 static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *sequence,
                                                 const firmware_image_t *image,
                                                 const verify_options_t *opts,
                                                 bool *flash_mutated)
 {
-    const uint32_t max_page = last_page(image);
-
 #ifdef DENEB_AVR_PROGRAM_STOCK
     /* This RAM build has no installed receipt. Normal programming only
      * refreshes an identified, matching application. A separately requested
      * restore must also work after interruption left a partial image. */
     if (!opts->recover) {
-        verify_result_t before = verify_flash_pages(peer, sequence, image);
+        verify_result_t before = verify_flash_pages(peer, sequence, image, 0);
         if (before != VERIFY_MATCH)
             return before;
     }
@@ -1030,59 +1099,149 @@ static verify_result_t program_and_verify_flash(const peer_t *peer, uint8_t *seq
         return cache_result;
 #endif
 
-    uint8_t request[PROGRAM_HEADER_BYTES + FLASH_PAGE_BYTES];
-    uint8_t reply[RESPONSE_BYTES + 1];
-
     /*
-     * Program sequentially from page 0 through the highest populated page,
-     * using the same padding as the verification pass. Sequential page
-     * programming keeps ATmega2560 STK500v2 bootloaders that auto-erase on
-     * write aligned with the target page address while staying strictly below
-     * the 8 KiB bootloader boundary (APPLICATION_BYTES = 0x3e000).
+     * Program sequentially from page 0 through the highest populated page.
+     * Sequential page programming keeps ATmega2560 STK500v2 bootloaders that
+     * auto-erase on write aligned with the target page address while staying
+     * strictly below the 8 KiB bootloader boundary (APPLICATION_BYTES = 0x3e000).
      */
-    for (uint32_t page = 0; page <= max_page; page += FLASH_PAGE_BYTES) {
-        verify_result_t result = load_word_address(peer, sequence, page);
-        if (result != VERIFY_MATCH)
-            return result;
-
-        request[0] = STK_PROGRAM_FLASH;
-        request[1] = (uint8_t)(FLASH_PAGE_BYTES >> 8);
-        request[2] = (uint8_t)(FLASH_PAGE_BYTES & 0xff);
-        request[3] = 0xc1;  /* Page mode, RDY/BSY poll, write page (AVR068). */
-        request[4] = 10;    /* Delay ms (ATmega2560 tWD_FLASH >= 4.5 ms). */
-        request[5] = 0x40;  /* Load Program Memory Page, Low byte. */
-        request[6] = 0x4c;  /* Write Program Memory Page. */
-        request[7] = 0x20;  /* Read Program Memory, Low byte. */
-        request[8] = 0xff;
-        request[9] = 0xff;
-        for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i) {
-            uint32_t a = page + i;
-            request[PROGRAM_HEADER_BYTES + i] = programmed_byte(image, a);
-        }
-        *flash_mutated = true;
-        result = exchange(peer, sequence, request, sizeof(request), reply, 2);
-        if (result != VERIFY_MATCH)
-            return result;
-    }
+    verify_result_t result = program_flash_pages(peer, sequence, image, 0,
+                                                 last_page(image), flash_mutated);
+    if (result != VERIFY_MATCH)
+        return result;
 
 #ifdef DENEB_AVR_PROGRAM_STOCK
     /* With the stock loader in emulation, a read immediately after the
      * final write ended in 0xff instead of STK_OK. Keep both locks and
      * start a fresh session without sending LEAVE or relaxing framing.
      * The owner must authorize both reset pulses before programming. */
-    verify_result_t result = pulse_reset_gpio(peer);
-    *sequence = 1;
-    if (result == VERIFY_MATCH)
-        result = sign_on(peer, sequence);
-    if (result == VERIFY_MATCH)
-        result = enter_progmode(peer, sequence);
-    if (result == VERIFY_MATCH)
-        result = verify_signature(peer, sequence);
+    result = restart_session(peer, sequence);
     if (result != VERIFY_MATCH)
         return result;
 #endif
-    return verify_flash_pages(peer, sequence, image);
+    return verify_flash_pages(peer, sequence, image, 0);
 }
+#endif
+
+#ifdef DENEB_CONTROLLER_REPAIR
+/* One mark per write attempt, made before the attempt changes flash. They
+ * bound the writes over any number of boots. Only a receipt removes them. */
+static const char *const write_marks[WRITE_ATTEMPTS] = {
+    ".motion-controller-write.1", ".motion-controller-write.2", ".motion-controller-write.3"
+};
+
+/* Marks are made in order, so the last one stands for all of them. */
+static verify_result_t check_write_attempts(int dir)
+{
+    struct stat st;
+    if (fstatat(dir, write_marks[WRITE_ATTEMPTS - 1], &st, AT_SYMLINK_NOFOLLOW) == 0)
+        return VERIFY_ATTEMPTS;
+    return errno == ENOENT ? VERIFY_MATCH : VERIFY_MARK;
+}
+
+static verify_result_t mark_write_attempt(int dir)
+{
+    for (int i = 0; i < WRITE_ATTEMPTS; ++i) {
+        int fd = openat(dir, write_marks[i], O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (fd < 0 && errno == EEXIST)
+            continue;
+        if (fd < 0)
+            return VERIFY_MARK;
+        bool saved = sync_fd(fd);
+        if (close(fd) != 0)
+            saved = false;
+        if (saved && sync_fd(dir))
+            return VERIFY_MATCH;
+        /* Without a safe mark nothing is written, so this was no attempt. */
+        (void)unlinkat(dir, write_marks[i], 0);
+        return VERIFY_MARK;
+    }
+    return VERIFY_ATTEMPTS;
+}
+
+/* Last mark first: what a power cut leaves still counts from one. */
+static void clear_write_marks(int dir)
+{
+    for (int i = WRITE_ATTEMPTS; i-- > 0;)
+        (void)unlinkat(dir, write_marks[i], 0);
+    (void)sync_fd(dir);
+}
+
+/* Other firmware is confirmed only by two complete readbacks, each in its
+ * own session, that agree on every byte. Anything else is not a mismatch. */
+static verify_result_t confirm_mismatch(const peer_t *peer, uint8_t *sequence,
+                                        const firmware_image_t *image)
+{
+    static uint8_t first[APPLICATION_BYTES];
+    const uint32_t max_page = last_page(image);
+    uint8_t reply[RESPONSE_BYTES + 1];
+    bool differs = false;
+
+    for (int pass = 0; pass < 2; ++pass) {
+        verify_result_t result = pass == 0 ? VERIFY_MATCH : restart_session(peer, sequence);
+        for (uint32_t page = 0; result == VERIFY_MATCH && page <= max_page;
+             page += FLASH_PAGE_BYTES) {
+            result = read_flash_page(peer, sequence, page, reply);
+            if (result != VERIFY_MATCH)
+                break;
+            if (pass == 0)
+                memcpy(first + page, reply + 2, FLASH_PAGE_BYTES);
+            else if (memcmp(first + page, reply + 2, FLASH_PAGE_BYTES) != 0)
+                return VERIFY_UNSTABLE;
+            for (uint32_t i = 0; i < FLASH_PAGE_BYTES; ++i)
+                differs |= reply[2 + i] != programmed_byte(image, page + i);
+        }
+        if (result != VERIFY_MATCH)
+            return result;
+    }
+    /* The caller saw a mismatch just before this. A match now contradicts it. */
+    return differs ? VERIFY_MISMATCH : VERIFY_UNSTABLE;
+}
+
+/*
+ * One attempt to write the carried application.
+ *
+ * The stock bootloader starts the application by itself, about a second
+ * after the last command and at every power-on, and does not check that it
+ * is complete. So the first page holds a stop instruction from the first
+ * write until every other page has been read back. Whatever interrupts the
+ * write in between, the controller then stands still with its outputs off.
+ */
+static verify_result_t repair_application(const peer_t *peer, uint8_t *sequence,
+                                          const firmware_image_t *image, int dir,
+                                          bool *flash_mutated)
+{
+    uint8_t stop[FLASH_PAGE_BYTES] = { 0xf8, 0x94, 0xff, 0xcf };  /* cli; rjmp to itself */
+    memset(stop + 4, 0xff, sizeof(stop) - 4);
+
+    verify_result_t result = confirm_mismatch(peer, sequence, image);
+    if (result != VERIFY_MISMATCH)
+        return result;
+    result = mark_write_attempt(dir);
+    if (result != VERIFY_MATCH)
+        return result;
+    /* Every step starts from a reset. Saving the mark can outlast the
+     * bootloader's wait, and it reports a stale status when it is read
+     * after a write in the same session. */
+    result = restart_session(peer, sequence);
+    if (result == VERIFY_MATCH)
+        result = program_flash_page(peer, sequence, 0, stop, flash_mutated);
+    if (result == VERIFY_MATCH)
+        result = program_flash_pages(peer, sequence, image, FLASH_PAGE_BYTES,
+                                     last_page(image), flash_mutated);
+    if (result == VERIFY_MATCH)
+        result = restart_session(peer, sequence);
+    if (result == VERIFY_MATCH)
+        result = verify_flash_pages(peer, sequence, image, FLASH_PAGE_BYTES);
+    if (result == VERIFY_MATCH)
+        result = program_flash_pages(peer, sequence, image, 0, 0, flash_mutated);
+    if (result == VERIFY_MATCH)
+        result = restart_session(peer, sequence);
+    if (result == VERIFY_MATCH)
+        result = verify_flash_pages(peer, sequence, image, 0);
+    return result;
+}
+#endif
 
 #endif
 
@@ -1093,6 +1252,19 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
     bool use_session = opts->session || opts->write_flash || peer->is_tty;
     bool flash_mutated = false;
     verify_result_t result = VERIFY_MATCH;
+    /*
+     * A RAM write session might start with an incomplete application, and an
+     * interrupted repair can leave one for any later check. Never explicitly
+     * launch it after a failed check or write. A read-only probe can leave
+     * if the peer is still connected.
+     */
+#if defined(DENEB_CONTROLLER_REPAIR)
+    const bool leave_after_failure = false;
+#elif defined(DENEB_AVR_PROGRAM_STOCK)
+    const bool leave_after_failure = !opts->write_flash;
+#else
+    const bool leave_after_failure = true;
+#endif
 
     if (use_session) {
         result = sign_on(peer, &sequence);
@@ -1112,8 +1284,12 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
     if (result == VERIFY_MATCH)
         result = verify_signature(peer, &sequence);
     if (result == VERIFY_MATCH) {
-#ifdef DENEB_AVR_VERIFY_INSTALLED
-        result = verify_flash_pages(peer, &sequence, image);
+#ifdef DENEB_CONTROLLER_REPAIR
+        result = opts->write_flash
+            ? repair_application(peer, &sequence, image, opts->receipt_dir, &flash_mutated)
+            : verify_flash_pages(peer, &sequence, image, 0);
+#elif defined(DENEB_AVR_VERIFY_INSTALLED)
+        result = verify_flash_pages(peer, &sequence, image, 0);
 #elif defined(DENEB_AVR_PROBE_ONLY)
         puts("ATmega2560 signature matched");
         fflush(stdout);
@@ -1128,17 +1304,9 @@ static verify_result_t run_controller(const peer_t *peer, const firmware_image_t
     if (use_session) {
         if (result == VERIFY_MATCH) {
             result = leave_progmode(peer, &sequence);
-        } else if (!flash_mutated &&
-#ifdef DENEB_AVR_PROGRAM_STOCK
-                   !opts->write_flash &&
-#endif
+        } else if (leave_after_failure && !flash_mutated &&
                    result != VERIFY_DISCONNECT &&
                    result != VERIFY_PEER) {
-            /*
-             * A RAM write session might start with an incomplete application.
-             * Never explicitly launch it after a failed check or write.
-             * A read-only probe can leave if the peer is still connected.
-             */
             if (result == VERIFY_TIMEOUT || result == VERIFY_TRUNCATED) {
                 if (peer->is_tty)
                     (void)ioctl(peer->fd, TCFLSH, TCIFLUSH);
@@ -1239,8 +1407,15 @@ int main(int argc, char **argv)
     opts.write_flash = opts.recover || (argc == 2 && strcmp(argv[1], "--program-stock") == 0);
 #endif
 #ifdef DENEB_AVR_VERIFY_INSTALLED
-    if (!opts.inspect && (argc != 2 || strcmp(argv[1], "--verify-installed") != 0)) {
-        fprintf(stderr, "Usage: %s --inspect or --verify-installed\n", argv[0]);
+#ifdef DENEB_CONTROLLER_REPAIR
+    opts.write_flash = argc == 2 && strcmp(argv[1], "--repair-installed") == 0;
+    static const char operations[] = "--inspect or --verify-installed or --repair-installed";
+#else
+    static const char operations[] = "--inspect or --verify-installed";
+#endif
+    if (!opts.inspect && !opts.write_flash &&
+        (argc != 2 || strcmp(argv[1], "--verify-installed") != 0)) {
+        fprintf(stderr, "Usage: %s %s\n", argv[0], operations);
         return VERIFY_USAGE;
     }
     if (!opts.inspect && !bound_to(IMAGE_FD, DENEB_AVR_IMAGE_PATH)) {
@@ -1358,6 +1533,11 @@ int main(int argc, char **argv)
         if (result == VERIFY_MATCH)
             result = receipt_directory(&dir);
 #endif
+#ifdef DENEB_CONTROLLER_REPAIR
+        opts.receipt_dir = dir;
+        if (result == VERIFY_MATCH && opts.write_flash)
+            result = check_write_attempts(dir);
+#endif
         if (result == VERIFY_MATCH && opts.reset) {
             result = pulse_reset_gpio(&peer);
         }
@@ -1371,6 +1551,10 @@ int main(int argc, char **argv)
         /* Keep both UART locks until the verified result is published. */
         if (result == VERIFY_MATCH)
             result = publish_receipt(dir);
+#ifdef DENEB_CONTROLLER_REPAIR
+        if (result == VERIFY_MATCH)
+            clear_write_marks(dir);
+#endif
         if (dir >= 0)
             close(dir);
 #endif
@@ -1399,9 +1583,14 @@ int main(int argc, char **argv)
 #endif
 #ifdef DENEB_AVR_CAN_PROGRAM
         [VERIFY_PROGRAM] = "Controller flash programming failed",
-#ifndef DENEB_AVR_PROGRAM_STOCK
+#ifndef DENEB_AVR_PINNED
         [VERIFY_CACHE] = "Firmware cache receipt invalidation failed"
 #endif
+#endif
+#ifdef DENEB_CONTROLLER_REPAIR
+        [VERIFY_UNSTABLE] = "Controller readback is not repeatable",
+        [VERIFY_ATTEMPTS] = "All controller write attempts are used up",
+        [VERIFY_MARK] = "Cannot record the controller write attempt",
 #endif
     };
     if (result == VERIFY_MATCH) {

@@ -9,4 +9,7 @@ DENEB_ADMIN_DEPS:=$(if $(filter ON,$(DENEB_IMAGE_ADMIN)),+deneb-dfsvc)
 # Only --release-check changes this in the staged feed. Explicitly clear
 # the CMake option for every other build, including both RAM profiles.
 override DENEB_STABLE_CHECK:=OFF
+# Only --controller-repair changes this. Every other installed build gets a
+# controller verifier that cannot write.
+override DENEB_CONTROLLER_REPAIR:=OFF
 override DENEB_RELEASE_OPTION:=-DDENEB_RELEASE_CHECK=$(if $(DENEB_FULL_ADMIN),$(DENEB_STABLE_CHECK),OFF)

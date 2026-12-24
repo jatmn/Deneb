@@ -62,6 +62,7 @@ installed_rootfs=0
 installed_layout=0
 install_image=0
 release_check=0
+controller_repair=0
 avr_probe=0
 avr_program=0
 jobs=$(nproc 2>/dev/null || echo 1)
@@ -90,6 +91,9 @@ usage: image/build.sh [OPTIONS]
   --install-image     The installed layout with a writable firmware partition.
                       Exports the image a supervised install would write
   --release-check     Enable manual stable version checks in either installed profile
+  --controller-repair  Test builds only, installed profiles only: let the first
+                      boot write the carried firmware to a motion controller
+                      that holds other firmware. Not proven on a printer
   --interactive-ram  Full build with interactive menus and a read-only Web dashboard
   --ethernet-ram     Separate interactive RAM preview with wired DHCP at boot
   --stock-ram-verifier  Build the Step 2 diagnostic in a fresh work directory
@@ -161,6 +165,10 @@ while [ "$#" -gt 0 ]; do
             release_check=1
             shift
             ;;
+        --controller-repair)
+            controller_repair=1
+            shift
+            ;;
         --interactive-ram)
             interactive_ram=1
             shift
@@ -206,6 +214,14 @@ if (( install_image )); then installed_layout=1; fi
 if (( installed_layout )); then installed_rootfs=1; fi
 if (( release_check && !installed_rootfs )); then
     echo 'FAIL: --release-check requires --installed-rootfs, --installed-layout or --install-image' >&2
+    exit 2
+fi
+if (( controller_repair && !installed_rootfs )); then
+    echo 'FAIL: --controller-repair requires --installed-rootfs, --installed-layout or --install-image' >&2
+    exit 2
+fi
+if (( controller_repair )) && [[ -n ${DENEB_RELEASE_VERSION-} ]]; then
+    echo 'FAIL: --controller-repair is for test builds, never for a release' >&2
     exit 2
 fi
 if (( install_candidate || ethernet_ram )); then
@@ -573,6 +589,12 @@ if (( installed_rootfs )); then
         sed -i 's/^override DENEB_STABLE_CHECK:=OFF$/override DENEB_STABLE_CHECK:=ON/' "$work_dir/package/deneb/interactive.mk"
         grep -Fxq 'override DENEB_STABLE_CHECK:=ON' "$work_dir/package/deneb/interactive.mk"
         profile_args+=(--release-check)
+    fi
+    if (( controller_repair )); then
+        sed -i 's/^override DENEB_CONTROLLER_REPAIR:=OFF$/override DENEB_CONTROLLER_REPAIR:=ON/' "$work_dir/package/deneb/interactive.mk"
+        grep -Fxq 'override DENEB_CONTROLLER_REPAIR:=ON' "$work_dir/package/deneb/interactive.mk"
+        bash "$script_dir/panel-notice.sh" "$work_dir/package/deneb/deneb-avr/files"
+        profile_args+=(--controller-repair)
     fi
 elif (( interactive_ram )); then
     touch "$work_dir/.deneb-interactive-ram"
@@ -1119,8 +1141,11 @@ if [ -n "$build_cache_dir" ] && [ "$target_build_source" = built ]; then
 fi
 
 # 8. Stage artifacts, verify checksums, then swap staged directory into output_dir.
+# The names say when the image can write the motion controller.
+variant=''
+if (( controller_repair )); then variant=-controller-repair; fi
 if (( installed_rootfs )); then
-    cp -- "$archive" "$stage_dir/deneb-installed-rootfs.tar.gz"
+    cp -- "$archive" "$stage_dir/deneb-installed-rootfs$variant.tar.gz"
 else
     cp -- "$ramboot_image" "$stage_dir/$ramboot_name"
 fi
@@ -1129,7 +1154,7 @@ if (( install_candidate )); then
 fi
 if (( install_image )); then
     # The exact bytes that passed check-install-candidate.sh above.
-    cp -- "${candidates[0]}" "$stage_dir/deneb-install-image.bin"
+    cp -- "${candidates[0]}" "$stage_dir/deneb-install-image$variant.bin"
 fi
 cp -- "$manifest_file" "$stage_dir/"
 cp -- "$work_dir/.config" "$stage_dir/openwrt.config"
@@ -1155,13 +1180,14 @@ total_seconds=$(( $(date +%s) - build_start ))
     printf 'openwrt_packages_feed_commit=%s\n' "$OPENWRT_PACKAGES_FEED_COMMIT"
     printf 'device=ultimaker_um2-connect\n'
     if (( installed_rootfs )); then
-        printf 'installed_rootfs=deneb-installed-rootfs.tar.gz\n'
+        printf 'installed_rootfs=deneb-installed-rootfs%s.tar.gz\n' "$variant"
         printf 'release_check=%s\n' "$release_check"
+        printf 'controller_repair=%s\n' "$controller_repair"
         if (( installed_layout )); then
             printf 'installed_layout_bytes=%s\n' "$(stat -c %s -- "${candidates[0]}")"
         fi
         if (( install_image )); then
-            printf 'install_image=deneb-install-image.bin\n'
+            printf 'install_image=deneb-install-image%s.bin\n' "$variant"
             printf 'install_image_sha256=%s\n' "$(sha256sum < "${candidates[0]}" | cut -c1-64)"
         fi
     else
@@ -1204,10 +1230,13 @@ ls -lh "$output_dir"
 # The workflow keeps this image on the runner. Its digest in the log lets
 # two builds be compared without the bytes.
 if (( install_image )); then
-    image_digest=$(sha256sum < "$output_dir/deneb-install-image.bin" | cut -c1-64)
+    image_digest=$(sha256sum < "$output_dir/deneb-install-image$variant.bin" | cut -c1-64)
     if [[ ! $image_digest =~ ^[0-9a-f]{64}$ ]]; then
         echo 'FAIL: cannot hash the installable image' >&2
         exit 1
     fi
     printf '==> Installable image SHA-256 %s\n' "$image_digest"
+fi
+if (( controller_repair )); then
+    echo '==> NOTE: test image: its first boot can write the motion controller'
 fi

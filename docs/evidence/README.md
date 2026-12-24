@@ -12,6 +12,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [Touchscreen install from USB, disabled in every image](IMAGE_INSTALL_FLOW_2026-12-14.md)
 - [Installable image and a package that would write it, nothing written](INSTALL_PATH_2026-12-22.md)
 - [First boot reads the controller back and creates the receipt, host tests only](FIRST_BOOT_CONTROLLER_CHECK_2026-12-23.md)
+- [First boot can write the controller, off in every image, simulation only](CONTROLLER_REPAIR_2026-12-23.md)
 - [What the printer's bootloader does with a USB stick, read and emulated](BOOTLOADER_USB_RECOVERY_2026-12-23.md)
 - [One-file stock console check without menu installation](FIRST_INSTALL_2026-12-13.md)
 - [Image layout and rejected generic profiles](INSTALL_REHEARSAL_2026-12-11.md)

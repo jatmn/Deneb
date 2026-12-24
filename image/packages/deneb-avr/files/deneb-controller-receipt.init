@@ -3,12 +3,15 @@
 #
 # First boot after an install or an update: compare the motion controller
 # with the carried firmware. A match creates the receipt the print service
-# needs before it opens the controller. Nothing here writes the
-# controller's flash.
+# needs before it opens the controller.
 #
 # The comparison resets the controller once. Only "boot" runs it, before
 # the print service starts, so it happens at most once per boot. "start"
 # and "restart" do nothing.
+#
+# Nothing here writes the controller's flash, except in a test image built
+# with --controller-repair. Only that image holds the panel notice below
+# and a verifier that can write. Every other image has neither.
 
 # /etc/rc.common reads this after sourcing the script.
 # shellcheck disable=SC2034
@@ -18,11 +21,69 @@ VERIFIER=/usr/sbin/deneb-motion-firmware-verify
 FIRMWARE=/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
 RECEIPT=/etc/deneb/motion-controller-firmware.sha256
 UNFINISHED=/etc/deneb/.motion-controller-firmware.sha256.new
+LAST_ATTEMPT=/etc/deneb/.motion-controller-write.3
 UART=/dev/ttyS1
 RESET=/sys/class/gpio/deneb-avr-reset/value
+NOTICE=/usr/share/deneb/controller-update.rgb565
+PANEL=/dev/fb0
+MOUNT_ROOT=/sbin/mount_root
+MOUNTS=/proc/mounts
+SETTINGS_STATE=/overlay/.fs_state
 
 say() {
 	logger -t deneb-controller-receipt -p "daemon.$1" "$2"
+}
+
+# The verifier checks that these are the controller's port, the carried
+# firmware and the reset line before it changes anything.
+verifier() {
+	result=$("$VERIFIER" "$1" 2>&1 0<>"$UART" 3<"$FIRMWARE" 4>"$RESET")
+	status=$?
+	result=$(printf '%s' "$result" | tr '\n' ' ')
+}
+
+# The controller holds other firmware: write the carried one.
+repair() {
+	say warn "the controller holds other firmware ($result)"
+	# The verifier counts its attempts in /etc/deneb, and the count must
+	# survive a power cut. On the first start settings are still in memory,
+	# and until OpenWrt marks them ready (state 2) the next start would
+	# clear them. Do both now. The "done" script repeats this later.
+	"$MOUNT_ROOT" "done" >/dev/null 2>&1
+	if [ "$(readlink "$SETTINGS_STATE")" != 2 ] || ! grep -q '^overlayfs:/overlay / ' "$MOUNTS"; then
+		say err "settings cannot be kept on flash; nothing was written and the printer refuses commands"
+		return
+	fi
+	if [ -e "$LAST_ATTEMPT" ] || [ -L "$LAST_ATTEMPT" ]; then
+		say err "every attempt to write the controller failed, and no start will try again; the printer refuses commands"
+		return
+	fi
+	# Never write without telling the person at the printer. The notice
+	# stays until the touchscreen starts.
+	if [ ! -w "$PANEL" ] || ! cat "$NOTICE" 2>/dev/null >"$PANEL"; then
+		say err "the panel cannot show the notice; nothing was written and the printer refuses commands"
+		return
+	fi
+
+	say warn "writing the carried firmware to the controller"
+	verifier --repair-installed
+	case "$status" in
+	0)
+		say notice "the carried firmware was written to the controller and read back; receipt created"
+		;;
+	16)
+		say warn "the carried firmware was written to the controller and read back; the receipt may not survive a power loss"
+		;;
+	19)
+		say err "the controller did not read the same twice; nothing was written and the printer refuses commands"
+		;;
+	21)
+		say err "the write attempt could not be recorded; nothing was written and the printer refuses commands"
+		;;
+	*)
+		say err "the controller repair failed with status $status ($result); the printer refuses commands and the next start tries again while attempts are left"
+		;;
+	esac
 }
 
 # A failure never stops the boot. Without a receipt the print service
@@ -42,17 +103,17 @@ boot() {
 		return 0
 	fi
 
-	# The verifier checks that these are the controller's port, the
-	# carried firmware and the reset line before it changes anything.
-	result=$("$VERIFIER" --verify-installed 2>&1 0<>"$UART" 3<"$FIRMWARE" 4>"$RESET")
-	status=$?
-	result=$(printf '%s' "$result" | tr '\n' ' ')
+	verifier --verify-installed
 	case "$status" in
 	0)
 		say notice "the controller holds the carried firmware; receipt created"
 		;;
 	10)
-		say err "the controller holds other firmware ($result); nothing was written and the printer refuses commands"
+		if [ -e "$NOTICE" ]; then
+			repair
+		else
+			say err "the controller holds other firmware ($result); nothing was written and the printer refuses commands"
+		fi
 		;;
 	16)
 		# The comparison passed and the receipt is in place. Only its
