@@ -14,9 +14,21 @@
 #include "json_writer.h"
 #include "manual_motion.h"
 #include "printer_status_response.h"
+#ifdef DENEB_IMAGE_ADMIN
+#include "admin_settings.h"
+#endif
 
+#include <errno.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#ifndef DENEB_NET_CLASS_DIR
+#define DENEB_NET_CLASS_DIR "/sys/class/net"
+#endif
 
 static bool position_allowed(http_response_t *resp)
 {
@@ -353,25 +365,90 @@ void api_printer_led_saturation_get(const http_request_t *req, http_response_t *
         buf, "{\"message\":\"Printer LED saturation response too large\"}");
 }
 
+/* 1 if a network device has a Wi-Fi radio, 0 if not, -1 if unknown. */
+static int has_radio(const char *device)
+{
+    char path[sizeof(DENEB_NET_CLASS_DIR "//phy80211") + IF_NAMESIZE];
+    snprintf(path, sizeof(path), DENEB_NET_CLASS_DIR "/%s", device);
+    if (access(path, F_OK) != 0)
+        return -1;
+    strcat(path, "/phy80211");
+    if (access(path, F_OK) == 0)
+        return 1;
+    return errno == ENOENT ? 0 : -1;
+}
+
+typedef struct {
+    bool ethernet_enabled;
+    bool ethernet_connected;
+    bool wifi_connected;
+} network_links_t;
+
+/* An interface is connected while its link is up and it holds the IPv4
+ * address the touchscreen shows. This runs on the event loop, so ask the
+ * kernel instead of starting the commands the touchscreen uses. False means
+ * that a state could not be read. */
+static bool read_links(network_links_t *links)
+{
+    struct ifaddrs *interfaces;
+    if (getifaddrs(&interfaces) != 0)
+        return false;
+
+    bool complete = true;
+    for (const struct ifaddrs *ifa = interfaces; ifa; ifa = ifa->ifa_next) {
+        /* The label of an extra address, like eth0:1, names its device. */
+        char device[IF_NAMESIZE];
+        snprintf(device, sizeof(device), "%.*s",
+                 (int)strcspn(ifa->ifa_name, ":"), ifa->ifa_name);
+        bool connected = (ifa->ifa_flags & IFF_UP) && (ifa->ifa_flags & IFF_RUNNING) &&
+                         ifa->ifa_addr && ifa->ifa_addr->sa_family == AF_INET;
+        if (strcmp(device, "eth0") == 0) {
+            links->ethernet_enabled |= (ifa->ifa_flags & IFF_UP) != 0;
+            links->ethernet_connected |= connected;
+            continue;
+        }
+        /* netifd names the Wi-Fi station itself. */
+        int radio = has_radio(device);
+        if (radio < 0)
+            complete = false;
+        else if (radio)
+            links->wifi_connected |= connected;
+    }
+    freeifaddrs(interfaces);
+    return complete;
+}
+
 void api_printer_network_get(const http_request_t *req, http_response_t *resp)
 {
     (void)req;
-    /* Basic network info - read from system */
-    char buf[512];
+    network_links_t links = {0};
+    int wifi_enabled = -1;
+#ifdef DENEB_IMAGE_ADMIN
+    wifi_enabled = deneb_wifi_enabled();
+#endif
+    if (wifi_enabled < 0 || !read_links(&links)) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"message\":\"Network state unavailable\"}");
+        return;
+    }
+
+    char buf[192];
     json_writer_t w;
     json_init(&w, buf, sizeof(buf));
     json_obj_open(&w);
-    json_key(&w, "wifi");
-    json_obj_open(&w);
-    json_str(&w, "ssid", "");
-    json_str(&w, "security", "");
-    json_int(&w, "strength", 0);
-    json_str(&w, "state", "not_connected");
-    json_obj_close(&w);
     json_key(&w, "ethernet");
     json_obj_open(&w);
-    json_str(&w, "state", "not_connected");
-    json_str(&w, "ip_address", "");
+    json_bool(&w, "connected", links.ethernet_connected);
+    json_bool(&w, "enabled", links.ethernet_enabled);
+    json_obj_close(&w);
+    json_key(&w, "wifi");
+    json_obj_open(&w);
+    json_bool(&w, "connected", links.wifi_connected);
+    json_bool(&w, "enabled", wifi_enabled);
+    json_str(&w, "mode", wifi_enabled ? (links.ethernet_enabled ? "AUTO" : "WIRELESS")
+                                      : (links.ethernet_enabled ? "CABLE" : "OFFLINE"));
+    /* Anyone on the network can read this route: never name the Wi-Fi. */
+    json_str(&w, "ssid", "");
     json_obj_close(&w);
     json_obj_close(&w);
     json_len(&w);

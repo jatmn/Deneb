@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
+#include <arpa/inet.h>
 #include <errno.h>
+#include <ifaddrs.h>
 #include <inttypes.h>
+#include <net/if.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -45,6 +48,53 @@ int __wrap_clock_gettime(clockid_t id, struct timespec *now)
     fclose(file);
     *now = (struct timespec){ .tv_sec = ms / 1000, .tv_nsec = ms % 1000 * 1000000 };
     return 0;
+}
+
+/* A file replaces the host's interfaces. Each line has a name, hexadecimal
+ * flags and an IPv4 address, or "-" for the entry without an address. */
+static struct {
+    struct ifaddrs entry;
+    struct sockaddr_in address;
+    char name[IF_NAMESIZE];
+} interfaces[8];
+
+int __real_getifaddrs(struct ifaddrs **);
+int __wrap_getifaddrs(struct ifaddrs **result)
+{
+    if (!unlink("fail-interfaces")) {
+        errno = ENOBUFS;
+        return -1;
+    }
+    FILE *file = fopen("interfaces", "r");
+    if (!file)
+        return __real_getifaddrs(result);
+    memset(interfaces, 0, sizeof(interfaces));
+    char address[INET_ADDRSTRLEN];
+    size_t count = 0;
+    while (count < sizeof(interfaces) / sizeof(interfaces[0]) &&
+           fscanf(file, "%15s %x %15s", interfaces[count].name,
+                  &interfaces[count].entry.ifa_flags, address) == 3) {
+        struct ifaddrs *entry = &interfaces[count].entry;
+        entry->ifa_name = interfaces[count].name;
+        interfaces[count].address.sin_family = AF_INET;
+        if (inet_pton(AF_INET, address, &interfaces[count].address.sin_addr) == 1)
+            entry->ifa_addr = (struct sockaddr *)&interfaces[count].address;
+        if (count)
+            interfaces[count - 1].entry.ifa_next = entry;
+        count++;
+    }
+    if (!feof(file) || !count)
+        _exit(1);
+    fclose(file);
+    *result = &interfaces[0].entry;
+    return 0;
+}
+
+void __real_freeifaddrs(struct ifaddrs *);
+void __wrap_freeifaddrs(struct ifaddrs *list)
+{
+    if (list != &interfaces[0].entry)
+        __real_freeifaddrs(list);
 }
 
 ssize_t __real_getrandom(void *, size_t, unsigned);
