@@ -205,12 +205,15 @@ int deneb_command_parse(const char *frame, deneb_command_t *out)
         /* Only the existing empty frame is unscoped. Never downgrade a
          * malformed job-specific request to a command for the current job. */
         static const char prefix[] = "{\"uuid\":\"";
-        if (payload_len != sizeof(prefix) - 1 + 36 + 2 ||
+        size_t id_len = payload_len - (sizeof(prefix) - 1) - 2;
+        if (payload_len < sizeof(prefix) + 2 || id_len >= sizeof(out->uuid) ||
             memcmp(out->payload, prefix, sizeof(prefix) - 1) ||
             strcmp(out->payload + payload_len - 2, "\"}"))
             return -1;
-        memcpy(out->uuid, out->payload + sizeof(prefix) - 1, 36);
-        if (!deneb_print_is_job_uuid(out->uuid))
+        memcpy(out->uuid, out->payload + sizeof(prefix) - 1, id_len);
+        out->uuid[id_len] = '\0';
+        /* USB and card jobs share one fixed ID. */
+        if (!deneb_print_is_job_uuid(out->uuid) && strcmp(out->uuid, DENEB_PRINT_DEFAULT_JOB_UUID))
             return -1;
     }
 

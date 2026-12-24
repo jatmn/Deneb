@@ -1201,10 +1201,15 @@ static void *serve_cancel(void *peer)
         assert(zmq_send(peer, replies[i], strlen(replies[i]), 0) >= 0);
     }
 #ifndef TEST_WEB_BACKEND
-    /* Explicit Stop on the touchscreen still reaches the active print. */
-    expect_frame(peer, "ABORT<{}");
+    /* Explicit Stop on the touchscreen names the print that it shows. */
+    static const char *const stops[] = {
+        "ABORT<{\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}",
+        "ABORT<{\"uuid\":\"" DENEB_PRINT_DEFAULT_JOB_UUID "\"}", "ABORT<{}", "ABORT<{}"};
     const char ok[] = "{\"status\":\"ok\"}";
-    assert(zmq_send(peer, ok, sizeof(ok) - 1, 0) >= 0);
+    for (size_t i = 0; i < 4; ++i) {
+        expect_frame(peer, stops[i]);
+        assert(zmq_send(peer, ok, sizeof(ok) - 1, 0) >= 0);
+    }
 #endif
     return NULL;
 }
@@ -1286,9 +1291,14 @@ static void test_pending_recovery(void)
     assert(send_pending(&shown, DENEB_COMMAND_VERB_ABORT) == 0);
     assert(access(DENEB_PENDING_JOB_PATH, F_OK) < 0 && errno == ENOENT);
 #ifndef TEST_WEB_BACKEND
-    state.is_printing = true;
-    deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
-    assert(backend_stop_print() == 0);
+    /* An upload, a USB job, a fault during that job, then manual heating. */
+    for (int i = 0; i < 4; ++i) {
+        state.is_printing = i < 3;
+        state.has_error = i == 2;
+        strcpy(state.uuid, i ? DENEB_PRINT_DEFAULT_JOB_UUID : "11111111-2222-4333-8aaa-bbbbbbbbbbbb");
+        deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
+        assert(backend_stop_print() == 0);
+    }
 #endif
     assert(!pthread_join(thread, NULL));
 #ifdef TEST_WEB_BACKEND

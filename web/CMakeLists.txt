@@ -559,6 +559,7 @@ if(ZMQ_TEST_INCLUDE_DIR AND ZMQ_TEST_LIBRARY)
             ../common/print/print_job_file.c
             ../common/print/print_state_rules.c
             ../common/print/print_string.c
+            ../common/print/status_payload.c
             ../common/print/status_state.c)
         target_compile_definitions(deneb-${client}-rpc-tests PRIVATE
             DENEB_PENDING_JOB_PATH="pending.json")
@@ -582,8 +583,7 @@ if(ZMQ_TEST_INCLUDE_DIR AND ZMQ_TEST_LIBRARY)
                 ../common/print/print_history.c
                 ../common/print/print_job_summary.c
                 ../common/print/print_timing_rules.c
-                ../common/print/printer_status_response.c
-                ../common/print/status_payload.c)
+                ../common/print/printer_status_response.c)
             target_include_directories(deneb-${client}-rpc-tests PRIVATE ../printsvc/src)
         endif()
         add_test(NAME deneb-${client}-rpc-tests COMMAND deneb-${client}-rpc-tests)

@@ -331,6 +331,19 @@ static void test_command_dispatch_policy(void)
         "ABORT<{\"uuid\":\"22222222-2222-4333-8aaa-bbbbbbbbbbbb\"}", reply, sizeof(reply)) == 0);
     assert(deneb_command_reply_result(reply, strlen(reply)) == 0);
 
+    /* A Stop meant for a USB job leaves an upload that replaced it alone. */
+    static const char usb_stop[] = "ABORT<{\"uuid\":\"" DENEB_PRINT_DEFAULT_JOB_UUID "\"}";
+    assert(deneb_command_parse("ABORT<{\"uuid\":\"deneb-current-jobs\"}", &cmd) < 0);
+    deneb_print_service_init(&svc);
+    deneb_job_lifecycle_start(&svc.status, "next.gcode", "Cura", id, NULL, 0, 0);
+    svc.job_active = 1;
+    assert(deneb_printsvc_ipc_handle_frame(&svc, usb_stop, reply, sizeof(reply)) < 0);
+    assert(deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_STALE && svc.job_active);
+    deneb_print_service_init(&svc);
+    deneb_job_lifecycle_start(&svc.status, "usb.gcode", "USB", DENEB_PRINT_DEFAULT_JOB_UUID, NULL, 0, 0);
+    svc.job_active = 1;
+    assert(deneb_printsvc_ipc_handle_frame(&svc, usb_stop, reply, sizeof(reply)) == 0);
+
     deneb_print_service_init(&svc);
     assert(deneb_command_parse("GCODE<[\"M105\",\"G28 X Y\"]", &cmd) == 0);
     assert(deneb_command_dispatch_handle(&svc, &cmd, reply, sizeof(reply)) == 0);

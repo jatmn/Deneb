@@ -311,6 +311,11 @@ static void run_main_loop(void)
                 start_card_retry();
 #endif
             const char *current = screen_mgr_current_name();
+            /* Close it before a fault page can cover it, then look again. */
+            if (!strcmp(current, "stop.title") && stop_screen_close_if_over()) {
+                last_conflict_poll = now - CONFLICT_POLL_MS;
+                continue;
+            }
             if (prompt_allowed(current) && fault_screen_poll(current))
                 continue;
             if (prompt_allowed(current) && plate_screen_poll(current))
@@ -322,8 +327,6 @@ static void run_main_loop(void)
                 /* The new screen can schedule timers earlier than lvgl_wait. */
                 continue;
             }
-            if (!strcmp(current, "stop.title") && stop_screen_close_if_over())
-                continue;
             if (!strcmp(current, "notice.title") && notice_screen_close_if_cleared())
                 continue;
             /* Inform only. A notice never resumes, moves or heats. */

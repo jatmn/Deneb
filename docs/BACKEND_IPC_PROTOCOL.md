@@ -125,7 +125,9 @@ the record without starting a job. A failed restore blocks new jobs
 until the record can be read successfully.
 
 Cluster PAUSE, RESUME and ABORT requests carry `{"uuid":"<job UUID>"}`
-in place of the empty object. The service returns `"status":"stale"` if
+in place of the empty object. So does Stop on the touchscreen, unless a fault
+is reported or only a heater is on. Jobs started from USB or the card share
+the fixed ID `deneb-current-job`. The service returns `"status":"stale"` if
 the active UUID differs. CHECK_IDLE is a read-only service query. It
 returns OK only in Idle or Complete with no fault or active work. A busy
 reply uses the same stale status. Neither refusal changes the job.
