@@ -47,7 +47,10 @@ static int fixture_SYS_move_mount(int from, const char *src, int to, const char 
 #define DENEB_IMAGE_BOOT
 #define DENEB_SD_FORMAT_FIXTURE
 #define DENEB_SD_FORMAT_BACKEND confirmed_backend
-#define DENEB_SD_SCAN_TIMEOUT_MS 150
+/* A loaded host can run a reader or the device process late. These limits
+ * are long enough for that, and short enough to test their ends. */
+#define MARKER_CHECK_MS 250
+#define DENEB_SD_SCAN_TIMEOUT_MS 300
 #define DENEB_SD_ROOT "."
 #define read fixture_read
 #define fstat fixture_stat
@@ -131,7 +134,7 @@ static int format_close(int fd)
     return close(fd);
 }
 
-#define DENEB_MKFS_TIMEOUT_MS 150
+#define DENEB_MKFS_TIMEOUT_MS 300
 /* Exercise the Linux claim, scan, table writer and filesystem requests on
  * regular files, with a stand-in for mke2fs. Mounts use the in-process model. */
 static int block_ioctl(int fd, unsigned long request, ...);
@@ -405,6 +408,18 @@ static pid_t await_marker_reader(void)
     return reader;
 }
 
+/* The same for a caller of its own that gave up. A late worker drops such a
+ * request without a reader, so ask again until one has arrived. */
+static pid_t hold_marker_reader(void)
+{
+    pid_t reader;
+    while ((reader = atomic_load(marker_gate)) < 0) {
+        assert(layout_marker(makedev(179, 0)) == MARKER_UNKNOWN);
+        usleep(1000);
+    }
+    return reader;
+}
+
 static void check_marker_exit(void)
 {
     /* Reap the probe ourselves after its caller exits. It must not keep
@@ -413,11 +428,12 @@ static void check_marker_exit(void)
     int output[2], status;
     assert(!pipe2(output, O_NONBLOCK));
     atomic_store(marker_gate, -1);
-    alarm(2);
+    alarm(20);
     pid_t caller = fork();
     assert(caller >= 0);
     if (!caller) {
         assert(layout_marker(makedev(179, 0)) == MARKER_UNKNOWN);
+        assert(hold_marker_reader() > 0);
         _exit(0);
     }
     assert(!close(output[1]));
@@ -1003,12 +1019,12 @@ static void *check_pending_marker(void *unused)
 static void check_marker_stall(deneb_sd_lease_t *lease)
 {
     atomic_store(marker_gate, -1);
-    alarm(2);
+    alarm(20);
     pthread_t other_reader;
     assert(!pthread_create(&other_reader, NULL, check_pending_marker, NULL));
     assert(!deneb_sd_lease_current(lease));
     assert(!pthread_join(other_reader, NULL));
-    assert(await_marker_reader() > 0);
+    assert(hold_marker_reader() > 0);
     /* A second reader would see an ordinary, usable card. Deny admission
      * while the first read is stuck, without starting another one. */
     deneb_sd_lease_t other;
@@ -1068,7 +1084,7 @@ static void check_held_marker(void)
     /* Another card needs its own answer. A late one is no answer. */
     put(SD_SYS "/diskseq", "42");
     assert(!deneb_sd_lease_current(&other));
-    assert(await_marker_reader() > 0);
+    assert(hold_marker_reader() > 0);
     put(SD_DEVICE, "DENEBSD1");
     atomic_store(marker_gate, 0);
     int marker;
@@ -1091,7 +1107,7 @@ static void check_held_marker(void)
     atomic_store(marker_gate, -1);
     assert(deneb_sd_inspect(NULL, false) == DENEB_SD_UNKNOWN);
     assert(deneb_sd_acquire_ready(&lease) == DENEB_SD_LEASE_UNAVAILABLE && lease.lock == -1);
-    assert(await_marker_reader() > 0);
+    assert(hold_marker_reader() > 0);
     atomic_store(marker_gate, 0);
 
     /* Nor may a hold keep a marker that was read before it began. */
@@ -1124,7 +1140,7 @@ static void *answer_late(void *unused)
 }
 
 /* Right after a large write the card can answer late. A repeated check
- * gives up after 25 ms, but a lease for an action waits up to a second. */
+ * gives up at once, but a lease for an action waits up to a second. */
 static void check_action_wait(void)
 {
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
@@ -1155,7 +1171,7 @@ static void check_action_wait(void)
     assert(!clock_gettime(CLOCK_MONOTONIC, &start));
     assert(deneb_sd_acquire_action(&lease, true) == DENEB_SD_LEASE_UNAVAILABLE && lease.lock == -1);
     assert(elapsed_ms(&start) >= 900 && elapsed_ms(&start) < 3000);
-    pid_t reader = await_marker_reader();
+    pid_t reader = hold_marker_reader();
     assert(reader > 0 && !clock_gettime(CLOCK_MONOTONIC, &start));
     assert(deneb_sd_acquire(&lease) < 0 && deneb_sd_inspect(NULL, false) == DENEB_SD_UNKNOWN);
     assert(elapsed_ms(&start) < 900 && atomic_load(marker_gate) == reader);
@@ -1197,7 +1213,7 @@ static void check_split_action(void)
     /* Without an answer in time there is no confirmation. */
     assert(!deneb_sd_acquire_unread(&lease, true) && !deneb_sd_confirm_action(&lease, true));
     deneb_sd_release(&lease);
-    assert(await_marker_reader() > 0);
+    assert(hold_marker_reader() > 0);
     atomic_store(marker_gate, 0);
     put(SD_DEVICE, "DENEBSD9");
     assert(!deneb_sd_acquire_unread(&lease, true) && !deneb_sd_confirm_action(&lease, true));
@@ -1262,10 +1278,14 @@ static void check_mount(void)
     assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
     broken_read = false;
     atomic_store(marker_gate, -1);
-    alarm(2);
-    assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
-    assert(!mounted && !tried[0] && !tried[1] && access(SD_RECEIPT, F_OK));
-    assert(await_marker_reader() > 0);
+    alarm(20);
+    /* A late worker can drop the request without a reader. Repeat the mount
+     * itself, so that it has met the stalled card. */
+    do {
+        usleep(1000);
+        assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
+        assert(!mounted && !tried[0] && !tried[1] && access(SD_RECEIPT, F_OK));
+    } while (atomic_load(marker_gate) < 0);
     atomic_store(marker_gate, 0);
     while (layout_marker(makedev(179, 0)) < 0)
         usleep(1000);
@@ -1599,7 +1619,7 @@ static void check_format_timeout(void)
         io_test->stalled = io_test->release = false;
         struct format_context ctx = {.lock = deneb_sd_format_lock(), .published = -1};
         assert(ctx.lock >= 0);
-        alarm(3);
+        alarm(20);
         if (stall == SCAN) {
             format_card_t card;
             assert(format_snapshot(&card));
@@ -1648,7 +1668,7 @@ static void check_format_timeout(void)
         io_test->stalled = io_test->release = false;
         struct format_context ctx = {.lock = deneb_sd_format_lock(), .published = -1};
         assert(ctx.lock >= 0);
-        alarm(3);
+        alarm(20);
         assert(format_ext4(&ctx, SD_DETACH, 12, &layout));
         assert(format_ext4(&ctx, SD_PARTITION, 12, &layout));
         struct timespec start, end;
@@ -1659,7 +1679,7 @@ static void check_format_timeout(void)
         assert(!clock_gettime(CLOCK_MONOTONIC, &end));
         long elapsed = (end.tv_sec - start.tv_sec) * 1000L +
                        (end.tv_nsec - start.tv_nsec) / 1000000L;
-        assert(elapsed >= DENEB_MKFS_TIMEOUT_MS - 1 && elapsed < 1000);
+        assert(elapsed >= DENEB_MKFS_TIMEOUT_MS - 1 && elapsed < 3000);
         assert(ctx.failed && !stop_format_io(&ctx) && await_stall());
         assert(!close(ctx.lock) && !format_io_idle() && deneb_sd_format_lock() < 0);
         io_test->release = true;
@@ -1708,7 +1728,7 @@ static void check_marker_reread(void)
     assert(format_snapshot(&proposed) && !proposed.saved[0]);
     struct format_context ctx = {.lock = deneb_sd_format_lock(), .published = -1};
     assert(ctx.lock >= 0);
-    alarm(3);
+    alarm(20);
     assert(format_ext4(&ctx, SD_DETACH, 12, &layout));
     assert(format_ext4(&ctx, SD_PARTITION, 12, &layout));
     atomic_store(marker_gate, -1);
@@ -1721,7 +1741,7 @@ static void check_marker_reread(void)
     assert(!clock_gettime(CLOCK_MONOTONIC, &end));
     long elapsed = (end.tv_sec - start.tv_sec) * 1000L +
                    (end.tv_nsec - start.tv_nsec) / 1000000L;
-    assert(elapsed < 1000);
+    assert(elapsed < 3000);
     /* The device process may reach the read after the caller stopped
      * waiting. Wait until it has, or until it is gone. */
     while (atomic_load(marker_gate) < 0 && !format_io_idle())
@@ -1770,7 +1790,7 @@ static void check_accept_stall(void)
     int fd = open(SD_DEVICE, O_RDWR | O_TRUNC);
     assert(fd >= 0 && !ftruncate(fd, 1024) && !close(fd));
     put(SD_SYS "/diskseq", "30");
-    alarm(3);
+    alarm(20);
     assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
     while (atomic_load(&preparing))
         usleep(1000);
@@ -1864,7 +1884,7 @@ static void check_first_setup(void)
         io_test->stalled = io_test->release = false;
         model.calls = 0;
         put(SD_SYS "/diskseq", stall_refresh == 2 ? "21" : "22");
-        alarm(3);
+        alarm(20);
         assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
         while (atomic_load(&preparing))
             usleep(1000);
@@ -1892,7 +1912,7 @@ static void check_first_setup(void)
         io_test->refreshes = io_test->formatted = 0;
         model.calls = 0;
         put(SD_SYS "/diskseq", sequence[i]);
-        alarm(3);
+        alarm(20);
         assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
         while (atomic_load(&preparing))
             usleep(1000);

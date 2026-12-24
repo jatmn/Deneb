@@ -413,7 +413,9 @@ static bool start_marker_worker(void)
  * card. An action that somebody asked for can: a card may stay busy for some
  * hundred milliseconds after a large write, and refusing then loses the job.
  * Its limit is the second that a command reply may take as well. */
+#ifndef MARKER_CHECK_MS
 #define MARKER_CHECK_MS 25
+#endif
 #define MARKER_ACTION_MS 1000
 
 /* Set while this thread takes a lease for an action: the end of its wait. */

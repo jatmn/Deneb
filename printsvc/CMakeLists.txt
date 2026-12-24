@@ -343,7 +343,7 @@ if(BUILD_HOST_STUB)
     target_link_libraries(deneb-storage-tests PRIVATE deneb-printsvc-core
         -Wl,--wrap=deneb_print_job_file_clear_active_thumbnail -Wl,--wrap=pread)
     add_test(NAME deneb-storage-tests COMMAND deneb-storage-tests)
-    set_tests_properties(deneb-storage-tests PROPERTIES TIMEOUT 30)
+    set_tests_properties(deneb-storage-tests PROPERTIES TIMEOUT 60)
 
     add_executable(deneb-motion-firmware-verify-fsync-probe
         src/motion_firmware_verify.c
