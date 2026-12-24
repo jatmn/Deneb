@@ -21,9 +21,13 @@ int test_clock_gettime(clockid_t id, struct timespec *ts);
 #define usleep test_usleep
 #define DENEB_TOUCH_SOUND 1
 #define DENEB_IMAGE_STORAGE
+#define pthread_create test_pthread_create
+#define pthread_detach test_pthread_detach
 #define main deneb_main
 #include "../src/main.c"
 #undef main
+#undef pthread_detach
+#undef pthread_create
 #undef usleep
 #undef syslog
 #undef sysconf
@@ -133,6 +137,8 @@ static unsigned sleeps;
 static unsigned iterations;
 static deneb_sd_state_t card;
 static unsigned card_attempts;
+static bool card_slow;
+static void *(*card_worker)(void *);
 static int test_touch_fd = -1;
 static int test_zmq_fd = -1;
 static unsigned touch_services;
@@ -166,6 +172,26 @@ uint32_t backend_status_expiry_wait_ms(uint32_t now)
 {
     (void)now;
     return DENEB_STATUS_STALE_MS;
+}
+
+/* A slow card keeps its worker until the test runs it. */
+int test_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
+                        void *(*start)(void *), void *arg)
+{
+    *thread = pthread_self();
+    (void)attr;
+    assert(!card_worker && !arg);
+    if (card_slow)
+        card_worker = start;
+    else
+        start(arg);
+    return 0;
+}
+
+int test_pthread_detach(pthread_t thread)
+{
+    (void)thread;
+    return 0;
 }
 
 /* The second attempt gets the answer in `card`. */
@@ -354,6 +380,23 @@ int main(void)
         assert(conflict_checks == 2 && card_attempts == cards[i].attempts);
         assert(card_retries == cards[i].after);
     }
+
+    /* The panel keeps running while a card is slow to mount, and starts no
+     * other attempt until that one ends. */
+    reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
+    card_retries = 5;
+    card = DENEB_SD_UNKNOWN;
+    card_attempts = 0;
+    card_slow = true;
+    run_main_loop();
+    assert(status_polls == 21 && conflict_checks == 2 && card_worker && !card_attempts);
+    assert(!card_worker(NULL) && card_attempts == 1 && card_retries == 4);
+    card_worker = NULL;
+    card_slow = false;
+    reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
+    run_main_loop();
+    assert(card_attempts == 2 && card_retries == 3);
+    card_retries = 0;
 
     /* Event-driven mode wakes immediately from poll() on readable touch input. */
     int pfd[2];

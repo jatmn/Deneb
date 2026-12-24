@@ -167,6 +167,7 @@ static int competing_writer;
 static dev_t mounted;
 static int fake_disk;
 static int stalled_read = -1;
+static bool broken_read;
 static _Thread_local int disk_fd = -1;
 /* Each reader reaching the simulated card records its PID. A nonzero
  * gate stalls every such reader until the simulated card recovers. */
@@ -187,6 +188,10 @@ static ssize_t fixture_read(int fd, void *buf, size_t size)
         alarm(0);
         memcpy(buf, "ordinary", 8);
         return 8;
+    }
+    if (fd == disk_fd && size == 8 && broken_read) {
+        errno = EIO;
+        return -1;
     }
     if (fd == disk_fd && stalled_read >= 0)
         return read(stalled_read, buf, size);
@@ -393,7 +398,7 @@ static void check_marker_exit(void)
     pid_t caller = fork();
     assert(caller >= 0);
     if (!caller) {
-        assert(layout_marker(makedev(179, 0)) == MARKER_LATE);
+        assert(layout_marker(makedev(179, 0)) == MARKER_UNKNOWN);
         _exit(0);
     }
     assert(!close(output[1]));
@@ -407,7 +412,7 @@ static void check_marker_exit(void)
     pid_t retry = fork();
     assert(retry >= 0);
     if (!retry)
-        _exit(layout_marker(makedev(179, 0)) == MARKER_LATE ? 0 : 1);
+        _exit(layout_marker(makedev(179, 0)) == MARKER_UNKNOWN ? 0 : 1);
     assert(waitpid(retry, &status, 0) == retry && WIFEXITED(status) && !WEXITSTATUS(status));
     pid_t last = atomic_exchange(marker_gate, 0);
     assert(waitpid(reader, &status, 0) == reader && WIFEXITED(status));
@@ -963,7 +968,7 @@ static void check_split_unavailable(void)
 static void *check_pending_marker(void *unused)
 {
     (void)unused;
-    assert(layout_marker(makedev(179, 0)) == MARKER_LATE);
+    assert(layout_marker(makedev(179, 0)) == MARKER_UNKNOWN);
     return NULL;
 }
 
@@ -1021,11 +1026,15 @@ static void check_mount(void)
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     assert(!tried[0] && !tried[1]);
 
-    /* A marker that is read too late says nothing about the volume. */
+    /* A marker that is not read, or too late, says nothing about the volume. */
+    broken_read = true;
+    assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
+    broken_read = false;
     atomic_store(marker_gate, -1);
     alarm(2);
     assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
     assert(!mounted && !tried[0] && !tried[1] && access(SD_RECEIPT, F_OK));
+    assert(await_marker_reader() > 0);
     atomic_store(marker_gate, 0);
     while (layout_marker(makedev(179, 0)) < 0)
         usleep(1000);

@@ -29,6 +29,8 @@
 #include "locale.h"
 #include "system_language.h"
 #if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
+#include <pthread.h>
+#include <stdatomic.h>
 #include "sd_card.h"
 #endif
 #include "backend_comm.h"
@@ -210,8 +212,10 @@ static bool prompt_allowed(const char *current)
 #if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
 /* Without the card no job from Cura or the Web UI is accepted. Startup is
  * the printer's busiest time, so the first attempt can find the card in use
- * or too slow to answer. Repeat it once a second until there is an answer. */
+ * or too slow to answer. Repeat it once a second until there is an answer.
+ * A worker that is still busy owns the remaining attempts. */
 static unsigned card_retries;
+static atomic_bool card_busy;
 
 static bool mount_card(void)
 {
@@ -219,6 +223,27 @@ static bool mount_card(void)
     if (state != DENEB_SD_UNKNOWN)
         card_retries = 0;
     return state == DENEB_SD_READY;
+}
+
+static void *retry_card(void *unused)
+{
+    (void)unused;
+    (void)mount_card();
+    atomic_store(&card_busy, false);
+    return NULL;
+}
+
+/* Mounting can wait for a slow card or replay its journal. By now the
+ * panel is in use, so keep that off its thread. */
+static void start_card_retry(void)
+{
+    pthread_t worker;
+    card_retries--;
+    atomic_store(&card_busy, true);
+    if (pthread_create(&worker, NULL, retry_card, NULL))
+        atomic_store(&card_busy, false);
+    else
+        pthread_detach(worker);
 }
 #endif
 
@@ -275,10 +300,8 @@ static void run_main_loop(void)
         if (check_prompts) {
             last_conflict_poll = now;
 #ifdef DENEB_IMAGE_STORAGE
-            if (card_retries) {
-                card_retries--;
-                (void)mount_card();
-            }
+            if (!atomic_load(&card_busy) && card_retries)
+                start_card_retry();
 #endif
             const char *current = screen_mgr_current_name();
             if (prompt_allowed(current) && plate_screen_poll(current))

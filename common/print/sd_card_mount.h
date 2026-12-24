@@ -152,9 +152,9 @@ static int split_layout(void)
 {
     int dir = open(SD_SYS, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dir < 0)
-        return -1;
+        return MARKER_UNKNOWN;
     dev_t disk;
-    int split = read_dev(dir, &disk) ? layout_marker(disk) : -1;
+    int split = read_dev(dir, &disk) ? layout_marker(disk) : MARKER_UNKNOWN;
     close(dir);
     return split;
 }
@@ -162,7 +162,7 @@ static int split_layout(void)
 /* A null output requests a dry run that only checks the target, sysfs and device node. A replacement
  * must never be mounted, even privately, before its explicit acceptance.
  * The caller holds the exclusive maintenance lock for any actual mounts.
- * Positive if selected, 0 if there is no usable volume, MARKER_LATE if
+ * Positive if selected, 0 if there is no usable volume, MARKER_UNKNOWN if
  * nothing is known about it yet. */
 static int select_volume(const char *cid, const char *previous, int *published)
 {
@@ -173,7 +173,7 @@ static int select_volume(const char *cid, const char *previous, int *published)
     if (split) {
         bool ok = split > 0 && select_split(target, cid, previous, published);
         close(target);
-        return split == MARKER_LATE ? split : ok;
+        return split == MARKER_UNKNOWN ? split : ok;
     }
     bool selected = false;
     partition_t part = {0};
