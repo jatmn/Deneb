@@ -88,6 +88,7 @@
   "print.import_failed": "无法保存。请检查文件和存储卡。",
   "print.exists": "文件名已被占用。请重命名 U 盘中的文件。",
   "print.space": "存储卡空间不足。",
+  "print.too_large": "尺寸超出 223 x 220 x 205 mm。",
   "print.page": "#",
   "print.delete": "清除",
   "print.delete_confirm": "从 microSD 卡清除此打印文件？清除后无法恢复。",

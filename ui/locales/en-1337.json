@@ -88,6 +88,7 @@
   "print.import_failed": "Ch3ck f1l3 4nd c4rd.",
   "print.exists": "N4m3 74k3n. R3n4m3 f1l3 0n USB.",
   "print.space": "N0 r00m 0n c4rd.",
+  "print.too_large": "S1z3 n07 w17h1n 223 x 220 x 205 mm.",
   "print.page": "P4g3",
   "print.delete": "D3l3t3",
   "print.delete_confirm": "Permanently delete this job from the microSD card?",

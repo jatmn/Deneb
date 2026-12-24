@@ -1052,13 +1052,15 @@ static void check_import(void)
     const char *model = ";FLAVOR:Griffin\n; nozzle_size: 0.6\nG1 X1\n";
     assert(!mkdir("3D", 0700) && !mkdir("usb/Parts", 0700) && !mkdir("local", 0700));
     write_text("receipt", "approved");
-    write_archive(";PRINT.MAX.X:999\nG1 X1\n");
+    /* A Cura print for a larger printer. */
+    write_archive(";PRINT.SIZE.MIN.X:9\n;PRINT.SIZE.MIN.Y:9\n;PRINT.SIZE.MIN.Z:0.2\n"
+                  ";PRINT.SIZE.MAX.X:310\n;PRINT.SIZE.MAX.Y:200\n;PRINT.SIZE.MAX.Z:50\nG1 X1\n");
     screen_mgr_push(&screen_print);
     wait_for_files();
     click("Parts");
     wait_for_files();
     begin_copy(false);
-    finish_copy("print.import_failed");
+    finish_copy("print.too_large");
     assert(access(path, F_OK));
 
     /* Replacing even a valid archive requires a fresh listing. */
@@ -1838,7 +1840,7 @@ static void check_action_layout(const char *locales)
         assert(size.x <= lv_obj_get_width(hint) && line.y2 < buttons[0].y1);
         assert(lv_obj_get_scroll_bottom(page) <= 0);
         /* It stays when a save reports something, and all of it fits. */
-        static const char *const reports[] = {"print.importing", "print.import_failed", "print.space",
+        static const char *const reports[] = {"print.importing", "print.import_failed", "print.space", "print.too_large",
                                               "print.changed", "material.busy"};
         lv_obj_set_hidden(copy_notice, false);
         for (size_t r = 0; r < sizeof(reports) / sizeof(reports[0]); ++r) {

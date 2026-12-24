@@ -360,9 +360,12 @@ static int read_metadata(int fd, deneb_print_job_file_metadata_t *meta,
         META_CHUNK_BYTES = 4096,
         META_OVERLAP_BYTES = 256
     };
-    static const char *const bound_keys[6] = {
-        "PRINT.MIN.X", "PRINT.MIN.Y", "PRINT.MIN.Z",
-        "PRINT.MAX.X", "PRINT.MAX.Y", "PRINT.MAX.Z"
+    /* Cura writes the first set for this printer. */
+    static const char *const bound_keys[2][6] = {
+        {"PRINT.SIZE.MIN.X", "PRINT.SIZE.MIN.Y", "PRINT.SIZE.MIN.Z",
+         "PRINT.SIZE.MAX.X", "PRINT.SIZE.MAX.Y", "PRINT.SIZE.MAX.Z"},
+        {"PRINT.MIN.X", "PRINT.MIN.Y", "PRINT.MIN.Z",
+         "PRINT.MAX.X", "PRINT.MAX.Y", "PRINT.MAX.Z"}
     };
     union {
         char bytes[META_CHUNK_BYTES + 1];
@@ -489,7 +492,11 @@ static int read_metadata(int fd, deneb_print_job_file_metadata_t *meta,
                     continue;
                 const char *bound_defer = NULL;
                 int rc = metadata_extract_float(buf, search_limit,
-                                                bound_keys[i], &bounds[i],
+                                                bound_keys[0][i], &bounds[i],
+                                                at_eof, &bound_defer);
+                if (rc < 0 && !bound_defer)
+                    rc = metadata_extract_float(buf, search_limit,
+                                                bound_keys[1][i], &bounds[i],
                                                 at_eof, &bound_defer);
                 if (rc == 0) {
                     bounds_seen_mask |= (1u << i);

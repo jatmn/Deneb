@@ -9378,6 +9378,34 @@ static void test_build_volume_validation(void)
         assert(strstr(err, "incomplete") != NULL);
         remove(path);
     }
+
+    /* The names in the header that Cura writes for this printer. The size
+     * comes after the material, nozzle and time. */
+    static const struct { const char *max; int result; const char *reason; } cura[] = {
+        {";PRINT.SIZE.MAX.X:223\n;PRINT.SIZE.MAX.Y:220\n;PRINT.SIZE.MAX.Z:205\n", 0, NULL},
+        {";PRINT.SIZE.MAX.X:310\n;PRINT.SIZE.MAX.Y:215\n;PRINT.SIZE.MAX.Z:50.2\n", -1,
+         "model exceeds build volume: X max 223 mm, got 310 mm"},
+        {";PRINT.SIZE.MAX.X:200\n;PRINT.SIZE.MAX.Y:200\n;PRINT.SIZE.MAX.Z:300\n", -1,
+         "model exceeds build volume: Z max 205 mm, got 300 mm"},
+        {";PRINT.SIZE.MAX.X:200\n", -1, "model build-volume metadata is incomplete"},
+    };
+    for (size_t i = 0; i < sizeof(cura) / sizeof(*cura); i++) {
+        const char *path = "/tmp/deneb-build-volume-cura-test.gcode";
+        FILE *f = fopen(path, "wb");
+        assert(f != NULL);
+        fprintf(f, ";START_OF_HEADER\n;FLAVOR:Griffin\n"
+                ";EXTRUDER_TRAIN.0.MATERIAL.GUID:506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9\n"
+                ";EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:0.4\n;PRINT.TIME:72\n;PRINT.GROUPS:1\n"
+                ";PRINT.SIZE.MIN.X:9.5\n;PRINT.SIZE.MIN.Y:9.5\n;PRINT.SIZE.MIN.Z:0.27\n"
+                "%s;END_OF_HEADER\nG0 X10 Y10\n", cura[i].max);
+        fclose(f);
+        deneb_print_job_file_metadata_init(&meta);
+        assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+        assert(meta.has_bounds && meta.min_x == 9.5f);
+        assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) == cura[i].result);
+        assert(!cura[i].reason || !strcmp(err, cura[i].reason));
+        remove(path);
+    }
 }
 static void test_material_workflow_state_machine(void)
 {

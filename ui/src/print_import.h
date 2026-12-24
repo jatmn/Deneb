@@ -37,7 +37,8 @@ typedef struct {
 /* Also the exit codes of the installed Web Jobs child. */
 typedef enum {
     PRINT_SAVE_OK, PRINT_SAVE_FAILED, PRINT_SAVE_NO_USB, PRINT_SAVE_BUSY,
-    PRINT_SAVE_CHANGED, PRINT_SAVE_EXISTS, PRINT_SAVE_NO_SPACE
+    PRINT_SAVE_CHANGED, PRINT_SAVE_EXISTS, PRINT_SAVE_NO_SPACE,
+    PRINT_SAVE_TOO_LARGE
 } print_save_result_t;
 
 bool print_import_plan(const char *leaf, deneb_print_job_upload_storage_plan_t *plan);

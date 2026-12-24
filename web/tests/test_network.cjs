@@ -992,16 +992,17 @@ async function run() {
     assert.equal(result.textContent, 'web.usb.saved copy.gcode');
     await field('usb-up').onclick();
     assert.equal(seen.at(-1), '0\n');
-    for (const reason of ['absent', 'busy', 'changed', 'exists', 'space', '']) {
+    for (const reason of ['absent', 'busy', 'changed', 'exists', 'space', 'size', '']) {
         await client.usb(0, dir.name);
         context.Deneb.api.put = async () => {
             copies.push(reason);
             throw Object.assign(new Error(), {rejected: !!reason, reason});
         };
         await usbList.row.print.onclick();
-        assert.equal(result.textContent, reason === 'space' ? 'web.upload.space' : 'web.usb.' + (reason || 'unknown'));
+        assert.equal(result.textContent, {space: 'web.upload.space', size: 'web.files.bounds_outside'}[reason] ||
+            'web.usb.' + (reason || 'unknown'));
     }
-    assert.equal(copies.length, 7);
+    assert.equal(copies.length, 8);
 
     await usbFolderRefresh(dir, seen, copies);
     await client.usb(0, dir.name);

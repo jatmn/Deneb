@@ -144,12 +144,12 @@ module.exports = async function checkUsb(root, request, session, until) {
         supply(0, bad);
         expect(await list('0\n'), 503, unknown);
     }
-    for (const [i, reason] of ['absent', 'busy', 'changed', 'exists', 'space'].entries()) {
+    for (const [i, reason] of ['absent', 'busy', 'changed', 'exists', 'space', 'size'].entries()) {
         supply(i + 2);
         expect(await save(selection), 409, {outcome: 'rejected', reason});
     }
     const saved = {saved: true, name: '模型 "test".gcode'};
-    for (const [exit, reply] of [[1, ''], [7, ''], [0, ''], [0, '{"saved":true,"name":"other.gcode"}'],
+    for (const [exit, reply] of [[1, ''], [8, ''], [0, ''], [0, '{"saved":true,"name":"other.gcode"}'],
         [5, JSON.stringify(saved)]]) {
         supply(exit, reply);
         expect(await save(selection), 503, unknown);
