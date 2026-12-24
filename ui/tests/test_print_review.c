@@ -1625,7 +1625,17 @@ static void check_pages(const char *dir)
     click(locale_get("print.review"));
     assert(shown(locale_get("material.busy")) && !sent_jobs);
     observed.connected = true;
+    /* The hint goes with its reason, without another tap. */
+    update_print_runtime();
+    assert(shown(locale_get("plate.title")) && !shown(locale_get("material.busy")));
     observed.plate_id = 0;
+    update_print_runtime();
+    assert(shown(locale_get("print.ready")) && !shown(locale_get("plate.title")));
+    /* Anything else on the line stays. */
+    lv_label_set_text(status_msg, locale_get("material.busy"));
+    update_print_runtime();
+    update_print_runtime();
+    assert(shown(locale_get("material.busy")) && !shown(locale_get("print.ready")));
     open_file("match.gcode");
     observed.plate_id = 43;
     click(locale_get("print.start"));
