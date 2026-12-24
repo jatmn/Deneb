@@ -463,6 +463,9 @@ static void test_lift(void)
         {AFTER("G2 X50 Y50 I10 J0 E1 F1500\n"), 40}, /* full circles */
         {AFTER("G2 I10 E1 F1500\n"), 40},
         {AFTER("G3 X50 Y50.1 I10 J0 E1 F1500\n"), 40},
+        {AFTER("G3 X50 Y50.005 I10 E1 F1500\n"), 40}, /* almost full circles */
+        {AFTER("G2 X50 Y49.999 I10 E1 F1500\n"), 40},
+        {AFTER("G3 X50 Y50 I10 E1 F1500\n"), 70}, /* skipped, and fed on the way up to Z60 */
         {AFTER("G3 X50 Y50 Z35 I10 J0 E1 F1500\n"), 45},
         {AFTER("G3 X70 Y50 Z20 I10 J0 E1 F1500\n"), 40}, /* counts from its higher end */
         {AFTER("G2 X50 Y50 Z35 I10 J0 E1 F1500\n"), 45},
@@ -535,18 +538,17 @@ static void test_no_target(void)
     end();
 }
 
-/* Pause directly after a line, or after one more move. */
-static void hold_after(const char *line, bool one_more)
+/* Pause after a line and one more move. */
+static void hold_after(const char *line)
 {
     char job[512];
     snprintf(job, sizeof(job), "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s\n"
              "G1 Y110 E2\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, line);
     print_reference(job);
     start(job);
-    print_lines(reference_lines - 5 + one_more);
+    print_lines(reference_lines - 4);
     pause_job();
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-    assert(one_more || !strcmp(c.job[c.job_lines - 1].command, line));
     check_held(60);
     resume_job();
     wait_resumed();
@@ -556,6 +558,41 @@ static void hold_after(const char *line, bool one_more)
     end();
 }
 
+/* After an arc that the controller skips, it reports a place where the head
+ * is not and filament that it did not feed. The next move makes up for both.
+ * So a pause directly after the arc holds in place, and the next one parks. */
+static void test_skipped_arc(void)
+{
+    static const char *const arcs[] = {
+        "G2 X120 Y110 E1.5", "G3 X120 Y110 R10 E1.5", "G3 X105 Y100 I-10 J0 E1.5",
+        "G3 X110.04 Y100 I10 E20", "G3 X110 Y100 I0 J10 E20", "G2 X110 Y100 I6.3 J4.2 E20",
+    };
+    for (size_t i = 0; i < sizeof(arcs) / sizeof(*arcs); i++) {
+        char job[512];
+        snprintf(job, sizeof(job), "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s\n"
+                 "G1 Y110 E2\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, arcs[i]);
+        print_reference(job);
+        start(job);
+        print_lines(reference_lines - 5);
+        pause_job();
+        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+        assert(!strcmp(c.job[c.job_lines - 1].command, arcs[i]) && c.planned[E] != c.logical[E]);
+        check_held(60);
+        resume_job();
+        wait_resumed();
+        assert(!c.move_count);
+        print_lines(reference_lines - 4);
+        pause_job();
+        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+        check_parked(15, 16.5f);
+        resume_job();
+        wait_resumed();
+        print_rest();
+        check_print();
+        end();
+    }
+}
+
 /* Anything that leaves the position or the modes in doubt holds in place. */
 static void test_hold(void)
 {
@@ -563,17 +600,8 @@ static void test_hold(void)
         "G92 X0", "G92 Z3", "G28 X10", "M84 X", "M206 Z1", "M900 K1", "M501", "N7 G0 X90",
         "G0 X9E1", "G0 X90 X90", "g0 x90", "G5 X90", "M12000 X1", "T1",
     };
-    static const char *const arcs[] = {
-        /* Without a radius, and with an end that is not on the circle */
-        "G2 X120 Y110 E1.5", "G3 X120 Y110 R10 E1.5", "G3 X105 Y100 I-10 J0 E1.5",
-        /* With an end in line with start and center: the controller skips
-         * each of these, and the next move feeds the filament instead. */
-        "G3 X110.04 Y100 I10 E20", "G3 X110 Y100 I0 J10 E20", "G2 X110 Y100 I6.3 J4.2 E20",
-    };
     for (size_t i = 0; i < sizeof(doubt) / sizeof(*doubt); i++)
-        hold_after(doubt[i], true);
-    for (size_t i = 0; i < 2 * sizeof(arcs) / sizeof(*arcs); i++)
-        hold_after(arcs[i / 2], i % 2);
+        hold_after(doubt[i]);
     /* A heat wait or preparation in progress. */
     start(HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 E1\nM109 S230\nG1 X120 E2\nG1 X130 E3\n");
     RUN_UNTIL(svc.job_prepare_stage && c.job_lines == 1);
@@ -779,25 +807,137 @@ static void test_parked(void)
     }
 }
 
+static const char *const prepare[] = {
+    "G28", "G0 X105 Y0 F9000", "G90", "M82", "G92 E0", "G0 F9000", "G0 X105 Y0 Z1"
+};
+
+/* Whether Pause trusts the position after an arc from X105 Y100 Z1, and after
+ * one more command and a move. Never where the published formula skips it. */
+static void check_arc(const char *arc, bool runs, const char *then, bool recovers)
+{
+    static const float from[] = {105, 100, 1, 0};
+    deneb_position_tracker_t t = {0};
+    float next[4], value;
+    deneb_position_tracker_start_job(&t);
+    for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
+        deneb_position_tracker_sent(&t, prepare[p]);
+    deneb_position_tracker_sent(&t, "G0 X105 Y100");
+    deneb_position_tracker_sent(&t, arc);
+    memcpy(c.logical, from, sizeof(from));
+    for (int i = X; i <= E; i++)
+        next[i] = word(arc, "XYZE"[i], &value) ? value : from[i];
+    assert(!runs || !arc_skipped(arc, next));
+    assert(deneb_position_tracker_trusted(&t) == runs);
+    if (then)
+        deneb_position_tracker_sent(&t, then);
+    deneb_position_tracker_sent(&t, "G0 X100 Y100 Z2");
+    assert(deneb_position_tracker_trusted(&t) == recovers);
+}
+
+static double chance(void)
+{
+    static unsigned seed = 1;
+    seed = seed * 1103515245u + 12345u;
+    return (seed >> 8 & 0xffff) / 65536.0;
+}
+
+/* Every way in which the controller comes to the length of an arc. */
+static void test_arcs(void)
+{
+    static const struct { const char *arc; bool runs; } edges[] = {
+        /* The end where the start is, in line with one axis or with none */
+        {"G2 X105 Y100 I10", true}, {"G3 X105 Y100 I10", false},
+        {"G2 J-10", true}, {"G3 J-10", false}, {"G2 I3 J4", false}, {"G3 I3 J4", false},
+        /* The end just before and just behind the start */
+        {"G2 X105.005 Y100 J10", true}, {"G3 X105.005 Y100 J10", true},
+        {"G2 X104.995 Y100 J10", true}, {"G3 X104.995 Y100 J10", true},
+        {"G2 X105.002 Y100 J10", true}, {"G3 X105.002 Y100 J10", true},
+        {"G2 X105.001 Y100 J10", true}, {"G3 X105.001 Y100 J10", false},
+        {"G2 X104.999 Y100 J10", false}, {"G3 X104.999 Y100 J10", true},
+        {"G2 X104.9999 Y100 J10", false}, {"G3 X104.9999 Y100 J10", false},
+        /* The same distances mean less on a large circle. */
+        {"G2 X105.01 Y100 J10000", false}, {"G3 X104.99 Y100 J10000", false},
+        /* No center, and one that this controller does not know */
+        {"G2 X105 Y100", false}, {"G3 X115 Y110", false}, {"G2 X115 Y110 R10", false},
+        {"G2 X115 Y110 I0 J0", false},
+        /* An end that is not on the circle: only its direction counts. */
+        {"G3 X115.1 Y110 J10", true}, {"G2 X105 Y80 J10", true}, {"G3 X105 Y105 J10", false},
+        {"G2 X105 Y105 J10", true}, {"G3 X105.04 Y100 I10", false},
+        {"G3 X105 Y110 J10", false}, {"G2 X108 Y104 I3 J4", false},
+        /* The height counts, the filament does not. */
+        {"G3 X105 Y100 Z1.2 J10", true}, {"G2 Z1.2", true}, {"G3 X115 Y110 Z0.8", true},
+        {"G3 X105 Y100 Z1 J10 E5", false}, {"G2 E5", false},
+    };
+    static const struct { const char *command; bool recovers; } then[] = {
+        {"G0 F600", true}, {"G1 E1", true}, {"G92 E0", true}, {"M83", true}, {"G28", true},
+        {"G3 X115 Y110 J10", true}, {"G3 X115 Y110", true}, {"M400", true},
+        /* These make the reported position of the other axes the real one. */
+        {"G28 X", false}, {"G28 Z", false}, {"G92 Y100", false}, {"G92 Z1", false},
+    };
+    for (size_t i = 0; i < sizeof(edges) / sizeof(*edges); i++)
+        check_arc(edges[i].arc, edges[i].runs, NULL, true);
+    for (size_t i = 0; i < sizeof(then) / sizeof(*then); i++)
+        check_arc("G3 X115 Y110 E5", false, then[i].command, then[i].recovers);
+
+    /* After homing, nothing tells whether this arc changes the height. */
+    deneb_position_tracker_t t = {0};
+    deneb_position_tracker_start_job(&t);
+    for (size_t p = 0; p + 1 < sizeof(prepare) / sizeof(*prepare); p++)
+        deneb_position_tracker_sent(&t, prepare[p]);
+    deneb_position_tracker_sent(&t, "G0 X105 Y0");
+    deneb_position_tracker_sent(&t, "G3 X105 Y0 Z1 I10");
+    assert(!deneb_position_tracker_trusted(&t));
+    deneb_position_tracker_sent(&t, "G0 X100 Y100");
+    assert(deneb_position_tracker_trusted(&t));
+
+    /* Random arcs, most of them around the point where the length is zero.
+     * The tracker may doubt an arc only where rounding could matter. */
+    int certain = 0, skipped = 0;
+    for (int i = 0; i < 20000; i++) {
+        char arc[128];
+        double radius = pow(10, 4 * chance() - 0.5), angle = 2 * M_PI * chance();
+        double end = i % 2 ? radius : radius * (0.5 + chance());
+        double turn = i % 8 ? (chance() - 0.5) * (0.01 + 2e-5 * radius) / radius : 7 * chance();
+        double I = -radius * cos(angle), J = -radius * sin(angle);
+        bool clockwise = i % 4 < 2;
+        snprintf(arc, sizeof(arc), "G%d X%.4f Y%.4f I%.4f J%.4f E1", clockwise ? 2 : 3,
+                 105 + I + end * cos(angle + turn), 100 + J + end * sin(angle + turn), I, J);
+        t = (deneb_position_tracker_t){
+            .position = {105, 100, 1, 0}, .known = {true, true, true, true},
+            .homed = {true, true, true}, .axes = DENEB_POSITIONING_ABSOLUTE,
+            .extruder = DENEB_POSITIONING_ABSOLUTE, .feedrate = 1500,
+        };
+        float next[4] = {0, 0, 1, 1}, center[2];
+        assert(word(arc, 'X', &next[X]) && word(arc, 'Y', &next[Y]));
+        assert(word(arc, 'I', &center[X]) && word(arc, 'J', &center[Y]));
+        deneb_position_tracker_sent(&t, arc);
+        memcpy(c.logical, t.position, sizeof(c.logical));
+        c.logical[X] = 105;
+        c.logical[Y] = 100;
+        double x = (double)next[X] - 105 - center[X], y = (double)next[Y] - 100 - center[Y];
+        double from = hypot(center[X], center[Y]);
+        double length = from * atan2(center[Y] * x - center[X] * y,
+                                     -center[X] * x - center[Y] * y) * (clockwise ? -1 : 1);
+        double doubt = (0.001 + 4e-6 * from) * fmax(1, from / hypot(x, y));
+        bool skips = arc_skipped(arc, next);
+        assert(skips ? t.behind : !t.behind || (length > -doubt && length < 0.001 + doubt));
+        certain += !t.behind;
+        skipped += skips;
+    }
+    assert(certain > 5000 && skipped > 1000);
+}
+
 /* What outlives a job, and a job line lost to a sequence reset. */
 static void test_tracker(void)
 {
-    static const char *const prepare[] = {
-        "G28", "G0 X105 Y0 F9000", "G90", "M82", "G92 E0", "G0 F9000",
-        "G0 X105 Y0 Z1"
-    };
     static const struct { const char *line; bool same_job, next_job; } cases[] = {
         {"M900 K1", false, true}, {"M206 X1", false, false}, {"M502", false, false},
         {"M12001 X1", false, false}, {"M84 E", true, true}, {"M84", false, true},
         {"M401", false, true}, {"M220 S50", true, true}, {"G4 P10", true, true},
         {"G92 X105", true, true}, {"G92 Y1", false, true}, {"G0 Z206", false, true},
         {"G0 X-1", false, true}, {"M104 S200", true, true}, {"G1 X1 Y", false, true},
-        {"G2 X115 Y10 I0 J10", true, true}, {"G3 X115.001 Y10 J10", true, true},
-        {"G3 X115.1 Y10 I0 J10", false, true}, {"G2 X105 Y0 I5", true, true},
-        {"G2 X105 Y0", false, true}, {"G3 X115 Y10", false, true}, {"G2 X115 I", false, true},
-        {"G3 X105 Y0 I5", false, true}, {"G3 X105 Y0 Z2 I5", true, true},
-        {"G2 X105 Y0 I3 J4", false, true}, {"G3 X105.005 Y0 J10", false, true},
-        {"G3 X105.02 Y0 J10", true, true}, {"G2 X105.005 Y0 J10", false, true},
+        {"G2 X115 Y10 I0 J10", true, true}, {"G3 X105 Y0 I5", false, true},
+        {"G2 X115 I", false, true},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
         deneb_position_tracker_t t = {0};
@@ -838,6 +978,8 @@ int main(void)
     test_cold_nozzle();
     test_no_target();
     test_hold();
+    test_skipped_arc();
+    test_arcs();
     test_trouble();
     test_deadlines();
     test_parked();

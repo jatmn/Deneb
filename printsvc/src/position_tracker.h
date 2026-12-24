@@ -31,6 +31,7 @@ typedef struct {
     float highest;                  /* highest Z at which this job fed filament */
     float pulled_back;              /* filament retracted and not yet returned */
     bool unclear;                   /* an unreviewed or dropped command */
+    bool behind;                    /* until the next move: the last arc may not have run */
     bool origin_changed;            /* outlives the job: M206 and similar */
 } deneb_position_tracker_t;
 

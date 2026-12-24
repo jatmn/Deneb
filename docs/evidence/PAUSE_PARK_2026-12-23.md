@@ -33,18 +33,42 @@ report. The head leaves the part only if
 In every other case Pause holds in place as before. That includes a pause
 during preparation or a heat wait, a moved origin (`G92` on X, Y or Z,
 `M206`), released motors, a command the tracker does not know or cannot read
-without doubt, and a sequence reset that may have dropped a command. It also
-includes three kinds of arc: without a radius, with an end that is not on its
-circle, and with an end in line with start and center. The
-[published arc planner](https://github.com/Ultimaker/UltimakerMarlin/blob/acb22046c69a50b8266d9cb047b0bdde217ec7a2/Marlin/motion_control.cpp#L29-L51)
-can skip such an arc, and the controller then reports an end that the head
-never reached and filament that it never fed. An unknown command or such an arc
-ends parking for the rest of that job. Commands that change stored offsets or
-axis settings end it until the service restarts.
+without doubt, and a sequence reset that may have dropped a command. Any of
+these ends parking for the rest of that job, because the modes or the origin
+may have changed. Commands that change stored offsets or axis settings end it
+until the service restarts.
 
-The third kind includes most circles that end where they start. The stock
-controller firmware on the emulated printer ran and skipped these as the
-published source predicts:
+Arcs need more care. The controller turns from the start to the direction of
+the end, backwards for G2, and moves to the end itself last. If turn and height
+together come to less than 0.001 mm, the
+[published arc planner](https://github.com/Ultimaker/UltimakerMarlin/blob/acb22046c69a50b8266d9cb047b0bdde217ec7a2/Marlin/motion_control.cpp#L29-L51)
+skips the arc. The controller then reports an end that the head never reached
+and filament that it never fed. The tracker makes the same calculation:
+
+| Arc | Controller |
+| --- | --- |
+| Ends in line with start and center, on the same side of the center | G3 skips it, G2 makes a full circle. With both I and J, rounding can swap the two. |
+| Ends just ahead of that line, in the direction of the arc | Short arc, skipped below 0.001 mm |
+| Ends just behind that line | Almost a full circle |
+| Has neither I nor J, such as one with R | Skipped |
+| Ends closer to the center or farther away than it starts | Decided by the direction alone, as above |
+| Changes the height by 0.001 mm or more | Always runs |
+| Only feeds filament | Skipped |
+
+Where rounding could change the result, the tracker assumes a skipped arc. That
+is up to 0.0005 mm at each limit, plus 0.002 mm per meter of radius, and more
+if the end is closer to the center than the start.
+
+A skipped arc matters only until the next move. The controller plans that move
+from the place where it really is to the place that the job names, and feeds the
+missing filament on the way. So a Pause directly after the arc holds in place,
+and after the next move the head parks again. That move counts as printed up to
+its higher end. Two commands in between end parking for the rest of the job:
+`G28` for single axes and `G92` on X, Y or Z turn the reported position into
+the real one.
+
+The stock controller firmware on the emulated printer ran and skipped these as
+the published source predicts:
 
 | From | Arc | Result |
 | --- | --- | --- |
@@ -54,10 +78,12 @@ published source predicts:
 | X95.6 Y90.8 | `G2 X95.6 Y90.8 I3.5 J3.2` | Skipped |
 | X95.6 Y90.8 | `G3 X95.6 Y90.8 I3.5 J3.2` | Full circle |
 | X105.4 Y105.1 | `G2 X105.4 Y105.1 I5.5 J5.8` | Full circle |
-
-With both I and J, the rounding in the controller decides. So only a clockwise
-circle with I or J zero counts as certain. An arc that also changes Z always
-reaches its end.
+| X100 Y100 | `G3 X100 Y100.005 I10`, `G2 X100 Y99.999 I10` | Almost full circles |
+| X100 Y100 | `G2 X100.04 Y100 I10`, `G2 X105 Y100 I10` | Full circles, then to the end |
+| X100 Y100 | `G3 X105 Y100 I10` | Skipped |
+| X100 Y100 | `G3 X110 Y120 I10` | Three quarters of the circle, then to the end |
+| X100 Y100 | `G2 X110 Y110` | Skipped |
+| X100 Y100 | `G2 X110 Y110 Z0.6` | Straight to the end |
 
 The controller skips other moves too, but these need no care. It leaves out a
 move of five steps or less (0.06 mm in X and Y, 0.01 mm of filament), and the
@@ -120,9 +146,15 @@ as in a run without a pause.
 - The lift beside a taller finished object that was printed with lines, full
   circles, arcs that rise or fall, a vertical move or a dot in one spot, and over
   three pauses in the same place. The lift does not add up.
-- A cold nozzle, a zero nozzle target, and 20 commands after which Pause must
-  hold in place, for arcs also directly after the arc. The simulated controller
-  skips arcs by the published formula, and its next move feeds what they left out.
+- A cold nozzle, a zero nozzle target, and 14 commands after which Pause must
+  hold in place.
+- Six skipped arcs: Pause holds in place directly after the arc and parks after
+  the next move. The simulated controller skips arcs by the published formula,
+  and its next move feeds what they left out.
+- The tracker against that formula: 36 arcs for every way to a zero length,
+  12 commands after a skipped arc, and 20,000 random arcs, most of them around
+  the zero point. It never trusts an arc that the formula skips, and doubts
+  others only within the margin.
 - Draining, leaving or holding, and returning that take 59 seconds each, and a
   drain that takes longer than its 60 seconds.
 - A lost reply, a lost command, a damaged packet, a garbled or shifted
@@ -150,8 +182,8 @@ four layers, nozzle 210 °C, plate 40 °C. The bench reads the machine once a
 second. Filament is the length the extruder has moved forward since the bench
 started, so 27.00 → 20.50 is a 6.5 mm retract.
 
-The run with a skipped arc used the pause code described here. The other two arc
-jobs ran before the rule for arcs that end in line with start and center, and
+The two runs with a skipped arc used the pause code described here. The tower of
+circles ran before the rule for arcs that end in line with start and center, and
 the runs without arcs before the 3 mm margin, all arc rules and the deadline per
 stage.
 
@@ -173,11 +205,11 @@ stage.
 - **A pause of 60 seconds:** the nozzle cooled to 167.6 °C. Resume heated it for
   18 seconds, and the filament moved only at 210 °C. The job finished with the
   same 50.40 mm.
-- **An arc without a center in the file:** Pause held in place at X109 Y100 Z0.40
-  with the nozzle off, and the print went on from there after Resume.
-- **An arc that the controller skipped:** the square with
-  `G3 X100.04 Y100 I10 J0` from X100 Y100 in its first layer. A pause in the
-  second layer held in place at X93 Y107 Z0.40. The job finished with 50.40 mm.
+- **An arc that the controller skipped, earlier in the job:** the square with
+  `G3 X100.04 Y100 I10 J0` from X100 Y100 in its first layer, and a job with an
+  arc without a center. A pause a few moves later parked at X5 Y10 Z10.40,
+  returned to Z0.40, and both jobs finished with the filament in their files,
+  50.40 and 33.55 mm.
 - **Stop while parked:** both heaters went off, the head stayed at X5 Y10
   Z10.60, and no job line followed.
 - **Nozzle heater without power, found at Resume:** the controller reported the

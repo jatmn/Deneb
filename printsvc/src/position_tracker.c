@@ -9,11 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Slicers round to about 0.001 mm. More than this is not a rounded arc. */
-#define ARC_TOLERANCE_MM 0.05f
-/* The controller skips an arc shorter than 0.001 mm. The rest is room for its
- * rounding, which stays below 0.002 mm up to a radius of 10 m. */
-#define ARC_SHORTEST_MM 0.01f
+/* The controller skips an arc shorter than this. */
+#define ARC_SHORTEST_MM 0.001f
 
 typedef struct {
     float value[26];
@@ -76,37 +73,38 @@ static deneb_positioning_t axis_positioning(const deneb_position_tracker_t *t, i
     return t->extruder;
 }
 
-/* The controller takes the center from I and J, zero if missing, and never
- * checks that the end is on that circle. It skips an arc without length and
+/* The controller takes the center from I and J, zero if missing. It turns
+ * from the start to the direction of the end, backwards for G2, and moves to
+ * the end itself last. The distance of the end from the center plays no part.
+ * If the turn and the height come to less than 0.001 mm, it skips the arc but
  * still reports the end as its position. With the end in line with start and
- * center, its rounding decides between that and a full circle. Only the
- * clockwise circle with its center straight beside the start is certain. */
-static bool arc_reaches_end(const float from[], const float to[], const words_t *words,
-                            bool clockwise)
+ * center, that is a full circle or nothing, and rounding can decide which. */
+static bool arc_reaches_end(const float from[], const float to[], float rise,
+                            const words_t *words, bool clockwise)
 {
     float i = words->value['I' - 'A'], j = words->value['J' - 'A'];
     float dx = to[DENEB_AXIS_X] - from[DENEB_AXIS_X], dy = to[DENEB_AXIS_Y] - from[DENEB_AXIS_Y];
     float x = dx - i, y = dy - j, radius = hypotf(i, j);
-    if (!(radius > 0) || fabsf(hypotf(x, y) - radius) > ARC_TOLERANCE_MM)
-        return false;
-    if (clockwise && dx == 0 && dy == 0 && (i == 0 || j == 0))
+    if (fabsf(rise) > 2 * ARC_SHORTEST_MM)
         return true;
-    float length = atan2f(j * x - i * y, -i * x - j * y) * radius;
-    return hypotf(length, to[DENEB_AXIS_Z] - from[DENEB_AXIS_Z]) > ARC_SHORTEST_MM;
+    if (!(radius > 0))
+        return false;
+    /* Along one axis nothing is rounded, and G2 always turns all the way. */
+    if (clockwise && ((i == 0 && dx == 0) || (j == 0 && dy == 0)))
+        return true;
+    /* The turn from the line to the end, measured where the arc starts. More
+     * than half a circle comes out negative. */
+    float turn = atan2f(j * x - i * y, -i * x - j * y) * radius * (clockwise ? -1 : 1);
+    /* What rounding can add or take away, with room to spare. An end close to
+     * the center hardly has a direction. */
+    float doubt = (0.0005f + 2e-6f * radius) * fmaxf(1, radius / hypotf(x, y));
+    return turn < -doubt || turn > ARC_SHORTEST_MM + doubt;
 }
 
-/* Any filament fed along a path can stand on the plate, up to the higher end
- * of the path. In one spot only new filament counts, not what a retract had
- * pulled back, so repeated pauses do not raise this. */
-static void track_filament(deneb_position_tracker_t *t, const float before[],
-                           const bool was_known[], bool path)
+/* Filament fed along a move can stand on the plate up to its higher end. */
+static void raise_highest(deneb_position_tracker_t *t, const float before[],
+                          const bool was_known[])
 {
-    float fed = t->position[DENEB_AXIS_E] - before[DENEB_AXIS_E];
-    bool fresh = !was_known[DENEB_AXIS_E] || fed > t->pulled_back;
-
-    t->pulled_back = fresh ? 0 : t->pulled_back - fed;
-    if (!fresh && (!path || fed <= 0))
-        return;
     float top = DENEB_GCODE_MAX_POSITION_Z_MM;
     if (was_known[DENEB_AXIS_Z] && t->known[DENEB_AXIS_Z])
         top = fmaxf(before[DENEB_AXIS_Z], t->position[DENEB_AXIS_Z]);
@@ -114,11 +112,25 @@ static void track_filament(deneb_position_tracker_t *t, const float before[],
         t->highest = top;
 }
 
+/* Any filament fed along a path counts. In one spot only new filament does,
+ * not what a retract had pulled back, so repeated pauses do not raise this. */
+static void track_filament(deneb_position_tracker_t *t, const float before[],
+                           const bool was_known[], bool path)
+{
+    float fed = t->position[DENEB_AXIS_E] - before[DENEB_AXIS_E];
+    bool fresh = !was_known[DENEB_AXIS_E] || fed > t->pulled_back;
+
+    t->pulled_back = fresh ? 0 : t->pulled_back - fed;
+    if (fresh || (path && fed > 0))
+        raise_highest(t, before, was_known);
+}
+
 static void track_move(deneb_position_tracker_t *t, const words_t *words, unsigned long code)
 {
     float before[DENEB_AXES];
     bool was_known[DENEB_AXES], arc = code == 2 || code == 3;
     bool path = arc; /* an arc that ends where it starts is a full circle */
+    bool catching_up = t->behind;
 
     if (words->bare) {
         t->unclear = true;
@@ -144,16 +156,22 @@ static void track_move(deneb_position_tracker_t *t, const words_t *words, unsign
     }
     if (has(words, 'F') && words->value['F' - 'A'] > 0)
         t->feedrate = words->value['F' - 'A'];
-    if (arc && (!was_known[DENEB_AXIS_X] || !was_known[DENEB_AXIS_Y] ||
-                !arc_reaches_end(before, t->position, words, code == 2)))
-        t->unclear = true;
+    float rise = was_known[DENEB_AXIS_Z] ?
+        t->position[DENEB_AXIS_Z] - before[DENEB_AXIS_Z] : 0;
+    t->behind = arc && (!was_known[DENEB_AXIS_X] || !was_known[DENEB_AXIS_Y] ||
+                        !arc_reaches_end(before, t->position, rise, words, code == 2));
     if (has(words, 'E'))
         track_filament(t, before, was_known, path);
+    if (catching_up) /* this move feeds what the skipped arc left out */
+        raise_highest(t, before, was_known);
 }
 
 static void track_home(deneb_position_tracker_t *t, const words_t *words)
 {
     bool all = !has(words, 'X') && !has(words, 'Y') && !has(words, 'Z');
+    /* This gives the axes that stay the reported position as their own. */
+    if (t->behind && !all)
+        t->unclear = true;
     for (int axis = 0; axis < DENEB_AXIS_E; axis++) {
         char letter = "XYZ"[axis];
         if (!all && !has(words, letter))
@@ -177,6 +195,8 @@ static void track_set_position(deneb_position_tracker_t *t, const words_t *words
         if (!has(words, letter))
             continue;
         float value = words->value[letter - 'A'];
+        if (axis != DENEB_AXIS_E && t->behind)
+            t->unclear = true; /* as for a single homed axis */
         /* Another X, Y or Z origin hides where the build volume ends. */
         if (axis != DENEB_AXIS_E && (!t->known[axis] || t->position[axis] != value))
             t->homed[axis] = false;
@@ -287,7 +307,7 @@ bool deneb_position_tracker_trusted(const deneb_position_tracker_t *t)
 {
     static const float limit[] = {DENEB_GCODE_MAX_POSITION_X_MM, DENEB_GCODE_MAX_POSITION_Y_MM,
                                   DENEB_GCODE_MAX_POSITION_Z_MM};
-    if (t->unclear || t->origin_changed || !(t->feedrate > 0) ||
+    if (t->unclear || t->behind || t->origin_changed || !(t->feedrate > 0) ||
         t->axes == DENEB_POSITIONING_UNKNOWN || t->extruder == DENEB_POSITIONING_UNKNOWN)
         return false;
     for (int axis = 0; axis < DENEB_AXES; axis++) {
