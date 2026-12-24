@@ -1220,6 +1220,8 @@ static void check_plain_copy(void)
     assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("local") && !unlink("receipt"));
 }
 
+#define LEGACY DENEB_PRINT_JOB_SPOOL_DIR "/caf\xe9.gcode"
+
 static void check_saved_jobs(void)
 {
     unsigned before = sent_jobs;
@@ -1230,12 +1232,20 @@ static void check_saved_jobs(void)
     write_text(DENEB_PRINT_JOB_SPOOL_DIR "/.temp.gcode", "G1 X1\n");
     write_text(DENEB_PRINT_JOB_SPOOL_DIR "/file.ufp", "archive");
     assert(!symlink("Macro Lens Cap.gcode", DENEB_PRINT_JOB_SPOOL_DIR "/link.gcode"));
+    /* An older build could save a name that no list shows. Say so. */
+    assert(!rename(path, "held"));
+    write_text(LEGACY, "G1 X1\n");
 
     screen_mgr_push(&screen_print);
     wait_for_files();
     click("match.gcode");
     click(locale_get("print.saved"));
     wait_for_files();
+    assert(!*selected_path && !file_count && shown(locale_get("print.local_incomplete")));
+    assert(!unlink(LEGACY) && !rename("held", path));
+    click(LV_SYMBOL_REFRESH);
+    wait_for_files();
+    assert(!shown(locale_get("print.local_incomplete")));
     assert(!*selected_path && file_count == 1 && shown("Macro Lens Cap.gcode"));
     click("Macro Lens Cap.gcode");
     assert(!strcmp(selected_path, path));
