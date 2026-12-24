@@ -360,7 +360,7 @@ static void choose_light(bool success)
     assert(light_calls == (success ? 1u : 2u));
     assert(!strcmp(light_command[0], "M142 w161")); /* 63% of 255, rounded */
     if (!success)
-        assert(!strcmp(light_command[1], "M142 w0"));
+        assert(!strcmp(light_command[1], "M142 w255")); /* on until it is saved off */
     assert(lv_slider_get_value(slider) == (success ? 63 : DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS));
     assert(!strcmp(lv_label_get_text(label), success ? "Saved: on at 63%" : "Save failed"));
     screen_mgr_pop();
@@ -418,7 +418,7 @@ void backend_poll(void)
         assert(deneb_setup_active() && screen_mgr_depth() == 1);
         check_message(locale_get("setup.intro"));
     } else if (!strcmp(restart_mode, "--finished")) {
-        check_restored_settings("0.4 mm", "M142 w0", 100, "Setting: off at 100%");
+        check_restored_settings("0.4 mm", "M142 w255", 100, "Setting: on at 100%");
     } else if (!strcmp(restart_mode, "--restart")) {
         check_restored_settings("0.6 mm", "M142 w161", 63, "Setting: on at 63%");
     } else {

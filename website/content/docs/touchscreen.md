@@ -837,7 +837,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/frame-lighting.png" data-title="Frame Lighting" data-caption="Drag to set brightness and tap On or Off. Neither button highlights if a save is unconfirmed.">
+  <a class="deneb-zoom" href="/images/screens/frame-lighting.png" data-title="Frame Lighting" data-caption="The light is on at full brightness until you change it here. Drag to set brightness and tap On or Off. Neither button highlights if a save is unconfirmed.">
     <div class="deneb-bezel">
       <img src="/images/screens/frame-lighting.png" width="320" height="240" alt="Frame Lighting screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -847,7 +847,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>Frame Lighting</h3>
-    <p>Drag to set brightness and tap On or Off. Neither button highlights if a save is unconfirmed.</p>
+    <p>The light is on at full brightness until you change it here. Drag to set brightness and tap On or Off. Neither button highlights if a save is unconfirmed.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
