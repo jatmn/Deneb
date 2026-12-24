@@ -580,11 +580,14 @@ int api_auth_check_password(const char *password, http_response_t *resp)
         return 0;
     if (password_matches(password)) {
         failures = 0;
-        /* Replace an ignored digest_ha1. If saving fails, the next sign-in
-         * after a restart tries again. */
+        /* Replace an ignored digest_ha1. If it cannot be saved, the next
+         * sign-in tries again. */
         if (!cura.ha1[0]) {
-            set_digest_credentials(&cura, "operator", password);
-            save_config(setup_complete, auth_disabled, password_hash, &cura);
+            digest_credentials_t candidate;
+            set_digest_credentials(&candidate, "operator", password);
+            int result = save_config(setup_complete, auth_disabled, password_hash, &candidate);
+            if (!result || result == DENEB_RECORD_FILE_UNCONFIRMED)
+                cura = candidate;
         }
         return 1;
     }

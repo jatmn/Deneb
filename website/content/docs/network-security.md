@@ -40,7 +40,7 @@ Setting a Web password (accepted only over HTTPS) requires sign-in for Web UI co
 
 - **What it does not protect:** Cura printing, Cura material uploads, and public status reads.
 - **Session lifetime & lockout:** sign-ins last up to 30 days (cleared on API restart). Five wrong passwords in 60 seconds pause new sign-ins for 15 seconds across all LAN clients (existing sessions, the touchscreen, and Cura keep working).
-- **API clients:** programs that sign in with HTTP Digest over HTTPS (user `operator`, the Web password) share this pause. If one keeps failing, stop it and correct its password; you can sign in again after at most 15 seconds.
+- **API clients:** programs that sign in with HTTP Digest over HTTPS (user `operator`, the Web password) share this pause. If one keeps failing, stop it and correct its password; you can sign in again after at most 15 seconds. If the password is correct, sign in to the Web UI once: after an update from an early build, that sign-in turns Digest back on.
 - **Changing access settings:** changing the password or switching to/from Open Access ends other browser sessions and live feeds; the current tab reconnects. Pending Web uploads awaiting dispatch are discarded, while active prints and Cura uploads continue.
 - **Save notices:** **Access unchanged** means previous rules still apply (get a new pairing code if required). **Save unconfirmed** means the change is active now but may not survive a power cut—check again after reboot.
 

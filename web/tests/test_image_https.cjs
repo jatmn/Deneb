@@ -1628,7 +1628,13 @@ touch changed
     await startWithOldRecord(0);
     for (let i = 0; i < 6; ++i)
         assert.equal(await signDigest(), 401);
-    await accessSession(body); // This has the password, so it saves a new hash.
+    // A sign-in has the password, so it saves a new hash. If that fails, the
+    // sign-in still works and the next one tries again.
+    fs.writeFileSync(path.join(root, 'fail-auth-file-sync'), '');
+    await accessSession(body);
+    assert.equal(fs.existsSync(path.join(root, 'fail-auth-file-sync')), false);
+    assert.equal(await signDigest(), 401);
+    await accessSession(body);
     assert.equal(await signDigest(), 200);
     await restartApi();
     assert.equal(await signDigest(), 200);
