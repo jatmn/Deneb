@@ -927,7 +927,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 
 - **Set Material:** open **Material → Set Material** to browse built-in profiles and up to 256 microSD profiles alphabetically by brand, type, and color, then tap **Confirm**.
 - **Import from USB:** tap **Import Material** at the bottom of Set Material to import `.fdm_material`, `.xml`, or `.material` files from a FAT USB drive (close **Print from USB** first).
-- **Load, Change, or Move Material:** built-in profiles suggest their nozzle temperature (imported/unknown profiles start at 210 °C). Adjust the slider if needed, tap **Set** to heat, wait for confirmed status, then tap **Unload** / **Load** or **Feed 1 mm** / **Retract 1 mm**. They are available from 2 °C below to 25 °C above the target; while the nozzle is hotter than that, the page says **Cooling**. Tap **Stop** to cool down.
+- **Load, Change, or Move Material:** built-in profiles suggest their nozzle temperature (imported/unknown profiles start at 210 °C). Adjust the slider if needed, tap **Set** to heat, wait for confirmed status, then tap **Unload** / **Load** or **Feed 1 mm** / **Retract 1 mm**. They need a target and a nozzle temperature of at least 170 °C, and work from 2 °C below to 25 °C above the target; while the nozzle is hotter than that, the page says **Cooling**. Tap **Stop** to cool down.
 - **Temperature readings:** `--` means a sensor has not reported; **Offline** hides readings if updates stop for 5 seconds; **Error** freezes **Last reported temperatures** until inspected.
 
 ### Settings, sound, and network
