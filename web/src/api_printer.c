@@ -14,6 +14,9 @@
 #include "json_writer.h"
 #include "manual_motion.h"
 #include "printer_status_response.h"
+#ifdef DENEB_IMAGE_ADMIN
+#include "admin_settings.h"
+#endif
 
 #include <errno.h>
 #include <ifaddrs.h>
@@ -362,42 +365,54 @@ void api_printer_led_saturation_get(const http_request_t *req, http_response_t *
         buf, "{\"message\":\"Printer LED saturation response too large\"}");
 }
 
+/* 1 if a network device has a Wi-Fi radio, 0 if not, -1 if unknown. */
+static int has_radio(const char *device)
+{
+    char path[sizeof(DENEB_NET_CLASS_DIR "//phy80211") + IF_NAMESIZE];
+    snprintf(path, sizeof(path), DENEB_NET_CLASS_DIR "/%s", device);
+    if (access(path, F_OK) != 0)
+        return -1;
+    strcat(path, "/phy80211");
+    if (access(path, F_OK) == 0)
+        return 1;
+    return errno == ENOENT ? 0 : -1;
+}
+
 typedef struct {
-    bool enabled;
-    bool connected;
-} network_link_t;
+    bool ethernet_enabled;
+    bool ethernet_connected;
+    bool wifi_connected;
+} network_links_t;
 
 /* An interface is connected while its link is up and it holds the IPv4
  * address the touchscreen shows. This runs on the event loop, so ask the
  * kernel instead of starting the commands the touchscreen uses. False means
  * that a state could not be read. */
-static bool read_network(network_link_t *ethernet, network_link_t *wifi)
+static bool read_links(network_links_t *links)
 {
     struct ifaddrs *interfaces;
-    if (access(DENEB_NET_CLASS_DIR, X_OK) != 0 || getifaddrs(&interfaces) != 0)
+    if (getifaddrs(&interfaces) != 0)
         return false;
 
     bool complete = true;
     for (const struct ifaddrs *ifa = interfaces; ifa; ifa = ifa->ifa_next) {
-        network_link_t *link = ethernet;
-        if (strcmp(ifa->ifa_name, "eth0") != 0) {
-            /* netifd names the Wi-Fi station itself. */
-            char radio[sizeof(DENEB_NET_CLASS_DIR "//phy80211") + IF_NAMESIZE];
-            snprintf(radio, sizeof(radio), DENEB_NET_CLASS_DIR "/%s/phy80211",
-                     ifa->ifa_name);
-            if (access(radio, F_OK) != 0) {
-                if (errno != ENOENT)
-                    complete = false;
-                continue;
-            }
-            link = wifi;
-        }
-        if (!(ifa->ifa_flags & IFF_UP))
+        /* The label of an extra address, like eth0:1, names its device. */
+        char device[IF_NAMESIZE];
+        snprintf(device, sizeof(device), "%.*s",
+                 (int)strcspn(ifa->ifa_name, ":"), ifa->ifa_name);
+        bool connected = (ifa->ifa_flags & IFF_UP) && (ifa->ifa_flags & IFF_RUNNING) &&
+                         ifa->ifa_addr && ifa->ifa_addr->sa_family == AF_INET;
+        if (strcmp(device, "eth0") == 0) {
+            links->ethernet_enabled |= (ifa->ifa_flags & IFF_UP) != 0;
+            links->ethernet_connected |= connected;
             continue;
-        link->enabled = true;
-        if ((ifa->ifa_flags & IFF_RUNNING) && ifa->ifa_addr &&
-            ifa->ifa_addr->sa_family == AF_INET)
-            link->connected = true;
+        }
+        /* netifd names the Wi-Fi station itself. */
+        int radio = has_radio(device);
+        if (radio < 0)
+            complete = false;
+        else if (radio)
+            links->wifi_connected |= connected;
     }
     freeifaddrs(interfaces);
     return complete;
@@ -406,9 +421,12 @@ static bool read_network(network_link_t *ethernet, network_link_t *wifi)
 void api_printer_network_get(const http_request_t *req, http_response_t *resp)
 {
     (void)req;
-    network_link_t ethernet = {0};
-    network_link_t wifi = {0};
-    if (!read_network(&ethernet, &wifi)) {
+    network_links_t links = {0};
+    int wifi_enabled = -1;
+#ifdef DENEB_IMAGE_ADMIN
+    wifi_enabled = deneb_wifi_enabled();
+#endif
+    if (wifi_enabled < 0 || !read_links(&links)) {
         resp->status_code = 503;
         api_http_set_body_str(resp, "{\"message\":\"Network state unavailable\"}");
         return;
@@ -420,15 +438,15 @@ void api_printer_network_get(const http_request_t *req, http_response_t *resp)
     json_obj_open(&w);
     json_key(&w, "ethernet");
     json_obj_open(&w);
-    json_bool(&w, "connected", ethernet.connected);
-    json_bool(&w, "enabled", ethernet.enabled);
+    json_bool(&w, "connected", links.ethernet_connected);
+    json_bool(&w, "enabled", links.ethernet_enabled);
     json_obj_close(&w);
     json_key(&w, "wifi");
     json_obj_open(&w);
-    json_bool(&w, "connected", wifi.connected);
-    json_bool(&w, "enabled", wifi.enabled);
-    json_str(&w, "mode", wifi.enabled ? (ethernet.enabled ? "AUTO" : "WIRELESS")
-                                      : (ethernet.enabled ? "CABLE" : "OFFLINE"));
+    json_bool(&w, "connected", links.wifi_connected);
+    json_bool(&w, "enabled", wifi_enabled);
+    json_str(&w, "mode", wifi_enabled ? (links.ethernet_enabled ? "AUTO" : "WIRELESS")
+                                      : (links.ethernet_enabled ? "CABLE" : "OFFLINE"));
     /* Anyone on the network can read this route: never name the Wi-Fi. */
     json_str(&w, "ssid", "");
     json_obj_close(&w);

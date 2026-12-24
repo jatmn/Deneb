@@ -34,6 +34,10 @@ int deneb_web_touch_sound_set(bool enabled);
 int deneb_web_set_reject_job_warnings(bool enabled);
 #endif
 bool deneb_wifi_valid(const char *ssid, const char *password);
+/* The saved Wi-Fi switch, as the touchscreen shows it: 1 on, 0 off or no
+ * saved network, -1 unavailable. It says nothing about the connection. Reads
+ * the settings in this process, so the API can call it for each request. */
+int deneb_wifi_enabled(void);
 /* 0 saved and reload requested, 1 saved but reload failed, -1 not confirmed,
  * -2 committed but file protection unconfirmed, reload withheld. */
 int deneb_wifi_client(const char *ssid, const char *password, bool sae);

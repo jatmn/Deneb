@@ -431,6 +431,25 @@ static int update_station(const char *ssid, const char *password, bool sae)
 #endif
 }
 
+int deneb_wifi_enabled(void)
+{
+    int enabled = -1;
+#ifdef DENEB_WIFI_PROFILE
+    struct uci_context *ctx = uci_alloc_context();
+    struct uci_package *package;
+    if (ctx && uci_load(ctx, "wireless", &package) == UCI_OK) {
+        struct uci_section *radio = uci_lookup_section(ctx, package, "radio0");
+        struct uci_section *station = uci_lookup_section(ctx, package, "sta");
+        const char *ssid = station ? uci_lookup_option_string(ctx, station, "ssid") : NULL;
+        enabled = radio && ssid && *ssid &&
+                  station_option(ctx, station, "disabled", "0") &&
+                  station_option(ctx, radio, "disabled", "0");
+    }
+    if (ctx) uci_free_context(ctx);
+#endif
+    return enabled;
+}
+
 int deneb_wifi_client(const char *ssid, const char *password, bool sae)
 {
     if (!ssid || !password || !deneb_wifi_valid(ssid, password)) return -1;

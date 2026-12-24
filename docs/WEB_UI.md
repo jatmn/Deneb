@@ -274,12 +274,14 @@ main status and job routes.
   The SSE stream carries the same fields
 - `GET /api/v1/printer/network` — `ethernet` and `wifi`, each with the
   booleans `connected` and `enabled`, in the format of UltiMaker's API.
-  `enabled` means the interface is switched on. `connected` means its link is
-  up and it has an IPv4 address. `wifi.mode` names what is switched on:
-  `AUTO` (both), `CABLE`, `WIRELESS` or `OFFLINE`. `wifi.ssid` is always
-  empty, because this route needs no sign-in. There is no `wifi_networks`
-  list: Deneb does not scan. If a state cannot be read, the reply is HTTP 503
-  with a `message`, never "not connected"
+  `connected` means the link is up and has an IPv4 address.
+  `ethernet.enabled` means the interface is up. `wifi.enabled` is the saved
+  switch the touchscreen shows, also when Wi-Fi could not start. `wifi.mode`
+  names what is enabled: `AUTO` (both), `CABLE`, `WIRELESS` or `OFFLINE`.
+  `wifi.ssid` is always empty, because this route needs no sign-in. There is
+  no `wifi_networks` list: Deneb does not scan. If a state cannot be read,
+  the reply is HTTP 503 with a `message`, never "not connected". Only the
+  installed image can read the switch, so other builds always answer 503
 - `GET /api/v1/print_job` — current print job
 - `GET /api/v1/system` — system information
 - `POST /api/v1/deneb/admin/upload` — interactive HTTPS clients send

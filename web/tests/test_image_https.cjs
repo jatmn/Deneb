@@ -661,6 +661,14 @@ touch changed
     fs.writeFileSync(path.join(root, 'fail-reload'), '');
     assert.deepEqual(JSON.parse((await wifi(fixture.replace('psk2', 'sae'))).data),
         {saved: true, reload: false});
+    // Wi-Fi is on, as the touchscreen shows, although no station came up.
+    fs.mkdirSync(path.join(root, 'net/lo'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'interfaces'), 'lo 41 127.0.0.1\neth0 41 192.0.2.5\n');
+    assert.deepEqual(JSON.parse((await request(true, '/api/v1/printer/network')).data), {
+        ethernet: { connected: true, enabled: true },
+        wifi: { connected: false, enabled: true, mode: 'AUTO', ssid: '' }
+    });
+    fs.unlinkSync(path.join(root, 'interfaces'));
     fs.unlinkSync(path.join(root, 'fail-reload'));
     assert.equal(fs.readFileSync(path.join(root, 'committed-mode'), 'utf8'), 'sae');
     assert.equal((await ack('1')).status, 409);
