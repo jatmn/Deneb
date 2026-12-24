@@ -165,6 +165,12 @@ Deneb.showStorageSettings = function(state) {
     var card = document.getElementById('sd-card');
     card.refreshPending = false;
     card.hidden = false;
+    var problem = document.getElementById('sd-problem');
+    problem.hidden = !state.card_problem || Deneb.formattingCard === true;
+    var advice = state.card_problem ? Deneb.ui.cardAdviceKey(state.card_problem) : '';
+    // The attribute translates it again after a language switch on this page.
+    if (advice) problem.setAttribute('data-i18n', advice);
+    problem.textContent = advice && Deneb.i18n.t(advice);
     document.getElementById('sd-preview').textContent = state.data_mib > 0 ?
         state.data_mib + ' MiB / ' + state.logs_mib + ' MiB' : Deneb.i18n.t('web.sd.unavailable');
     var format = document.getElementById('sd-format');
@@ -539,6 +545,8 @@ Deneb.formatCard = function() {
             window.location.protocol !== 'https:') return;
     var t = function(key, text) { return Deneb.i18n.t(key, text); };
     Deneb.formattingCard = true;
+    /* It may say to switch the printer off. A new reading follows the format. */
+    document.getElementById('sd-problem').hidden = true;
     button.disabled = true;
     result.textContent = '';
     return Deneb.api.post('/deneb/admin/format', 'prepare').then(function(offer) {

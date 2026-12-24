@@ -5,6 +5,7 @@ Deneb.network = {
     transfer: null,
     lastResult: '',
     space: undefined, /* Not read yet. Null when the printer cannot measure it. */
+    cardProblem: '', /* The printer's name for what is wrong with the card. */
     spaceRead: 0,
 
     jogControls: function() {
@@ -103,6 +104,13 @@ Deneb.network = {
     loadUpload: function() {
         var card = document.getElementById('upload-card');
         if (!card || window.location.protocol !== 'https:') return;
+        /* Advice from an earlier visit may be to switch the printer off, while
+         * a format now keeps the new reading waiting. Drop late replies too. */
+        this.spaceRead++;
+        if (this.cardProblem) {
+            this.cardProblem = '';
+            this.space = undefined;
+        }
         var settings = Deneb.api.get('/deneb/config');
         this.loadNotices(settings);
         return settings.then(function(config) {
@@ -559,20 +567,22 @@ Deneb.network = {
     },
 
     /* Free print storage by the printer's own staging rule, or null when the
-     * printer cannot measure it. The printer checks again when it stages. */
+     * printer cannot measure it, and what is wrong with the card if the printer
+     * says so. The printer checks again when it stages. */
     loadSpace: function(signal) {
         var read = ++this.spaceRead;
         return Deneb.api.get('/deneb/admin/storage', signal).then(function(reply) {
             var free = reply && reply.free_bytes;
-            return Number.isSafeInteger(free) && free >= 0 ? free : null;
-        }, function() {
-            return null;
-        }).then(function(free) {
+            return {free: Number.isSafeInteger(free) && free >= 0 ? free : null, problem: ''};
+        }, function(error) {
+            return {free: null, problem: error && error.rejected && error.reason || ''};
+        }).then(function(reading) {
             if (read === Deneb.network.spaceRead && !(signal && signal.aborted)) {
-                Deneb.network.space = free;
+                Deneb.network.space = reading.free;
+                Deneb.network.cardProblem = reading.problem;
                 Deneb.network.renderTransfer();
             }
-            return free;
+            return reading;
         });
     },
 
@@ -595,6 +605,7 @@ Deneb.network = {
         show('upload-bytes', active && active.total ?
             mib(active.loaded) + ' / ' + mib(active.total) + ' MiB' : '');
         show('upload-space', this.space === undefined ? '' :
+            this.cardProblem ? Deneb.i18n.t(Deneb.ui.cardAdviceKey(this.cardProblem)) :
             this.space === null ? Deneb.i18n.t('web.upload.free_unknown') :
             Deneb.i18n.t('web.upload.free') + ' ' + Math.floor(this.space / 1048576) + ' MiB');
         show('upload-result', active ? Deneb.i18n.t(active.phase) :
@@ -723,12 +734,14 @@ Deneb.network = {
         };
         /* Stopping a browser transfer cannot revoke a job already accepted. */
         req.onerror = req.ontimeout = req.onabort = interrupted;
-        /* Ask only after a fresh reading of free print storage. A G-code file
+        /* Ask only after a fresh reading of free print storage. That also names
+         * a card the printer cannot use, shown under the file. A G-code file
          * stages at its own size. A UFP unpacks to a size the browser cannot
          * see, so only warn. The printer checks both again when it stages. */
-        return this.loadSpace(controller.signal).then(function(free) {
+        return this.loadSpace(controller.signal).then(function(reading) {
+            var free = reading.free;
             if (controller.signal.aborted) throw declined;
-            if (!Deneb.network.canPrint()) throw blocked;
+            if (reading.problem || !Deneb.network.canPrint()) throw blocked;
             var question = Deneb.i18n.t('web.upload.confirm') + '\n' + file.name;
             if (free !== null && file.size > free) {
                 if (!ufp) throw tooLarge;
