@@ -5,6 +5,8 @@
 #include "sd_card.h"
 #include "print_job_review.h"
 
+#include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -39,6 +41,87 @@ int api_upload_spool_space(const api_print_upload_t *upload, size_t bytes)
     return deneb_print_spool_space(upload->volume_fd, bytes);
 }
 
+#define STAGE_PREFIX ".upload-"
+#define STAGE_FILE "job"
+enum { MAX_RECLAIMED = 64 };
+
+/* Exactly what mkdtemp makes of the stager's template. */
+static bool staging_name(const char *name)
+{
+    size_t n = sizeof(STAGE_PREFIX) - 1;
+    if (strncmp(name, STAGE_PREFIX, n))
+        return false;
+    for (int i = 0; i < 6; ++i)
+        if (!isalnum((unsigned char)name[n++]))
+            return false;
+    return !name[n];
+}
+
+/* Remove one staging folder, but only a private folder of this service that
+ * holds nothing except the staged file. Anything else in it stays. */
+static bool reclaim_folder(int spool, const char *name)
+{
+    int folder = deneb_print_job_open_at(spool, name, O_DIRECTORY);
+    if (folder < 0)
+        return false;
+    DIR *entries = fdopendir(folder);
+    if (!entries) {
+        close(folder);
+        return false;
+    }
+    struct stat st;
+    bool job = false;
+    bool ours = !fstat(folder, &st) && st.st_uid == geteuid() && !(st.st_mode & 077);
+    while (ours) {
+        errno = 0;
+        struct dirent *entry = readdir(entries);
+        if (!entry) {
+            ours = !errno;
+            break;
+        }
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
+            continue;
+        ours = job = !strcmp(entry->d_name, STAGE_FILE) &&
+                     !fstatat(folder, STAGE_FILE, &st, AT_SYMLINK_NOFOLLOW) &&
+                     S_ISREG(st.st_mode) && st.st_nlink == 1;
+    }
+    bool removed = ours && (!job || !unlinkat(folder, STAGE_FILE, 0)) &&
+                   !unlinkat(spool, name, AT_REMOVEDIR);
+    closedir(entries);
+    return removed;
+}
+
+/* Remove what a power loss or an abrupt exit left of earlier uploads. The
+ * lock is taken only once a candidate exists. Whoever gets it knows that no
+ * upload still uses the folder.
+ *
+ * Until publication the leftover is a file nobody was offered. Afterwards it
+ * is the previous print of a name that already holds the new file. That file
+ * was checked and synced before one rename exchanged the two, so removing
+ * the leftover never removes the only complete copy of a saved print. */
+void api_upload_spool_reclaim(int spool)
+{
+    int scan = openat(spool, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    DIR *entries = scan < 0 ? NULL : fdopendir(scan);
+    if (!entries) {
+        if (scan >= 0)
+            close(scan);
+        return;
+    }
+    struct dirent *entry;
+    for (int removed = 0; removed < MAX_RECLAIMED && (entry = readdir(entries));) {
+        if (!staging_name(entry->d_name))
+            continue;
+        if (flock(spool, LOCK_EX | LOCK_NB))
+            break;
+        if (reclaim_folder(spool, entry->d_name)) {
+            fprintf(stderr, "deneb-api: removed interrupted upload %s\n", entry->d_name);
+            ++removed;
+        }
+    }
+    closedir(entries);
+}
+
 int api_upload_spool_stage(api_print_upload_t *upload)
 {
     if (mkdirat(upload->volume_fd, DENEB_PRINT_JOB_SPOOL_NAME, 0755) < 0 && errno != EEXIST)
@@ -52,15 +135,16 @@ int api_upload_spool_stage(api_print_upload_t *upload)
     if (upload->spool_fd < 0 || flock(upload->spool_fd, LOCK_EX | LOCK_NB) < 0 ||
         !api_upload_spool_current(upload))
         return -1;
+    api_upload_spool_reclaim(upload->spool_fd);
 
     /* mkdtemp and the shared UFP extractor require a path. Linux resolves
      * this one through the open spool even if the mount disappears. */
     char dir[sizeof(upload->staged_directory)];
-    int n = snprintf(dir, sizeof(dir), "/proc/self/fd/%d/.upload-XXXXXX", upload->spool_fd);
+    int n = snprintf(dir, sizeof(dir), "/proc/self/fd/%d/" STAGE_PREFIX "XXXXXX", upload->spool_fd);
     if (n < 0 || (size_t)n >= sizeof(dir) || !mkdtemp(dir))
         return -1;
     memcpy(upload->staged_directory, dir, (size_t)n + 1);
-    snprintf(upload->staged_gcode, sizeof(upload->staged_gcode), "%s/job", dir);
+    snprintf(upload->staged_gcode, sizeof(upload->staged_gcode), "%s/" STAGE_FILE, dir);
     return 0;
 }
 
@@ -114,9 +198,15 @@ int api_upload_spool_rollback(api_print_upload_t *upload)
     if (!renameat(AT_FDCWD, upload->staged_gcode, dir, name))
         return 0;
 
-    /* A media error must not turn release into deletion of the old copy. */
+    /* A media error must not turn release into deletion of the old copy.
+     * Its own name keeps it out of later cleanup too. A card that refuses
+     * even this rename still has the complete new file under the job's name. */
+    int error = errno;
+    char kept[sizeof(upload->staged_directory) + sizeof("/previous")];
+    snprintf(kept, sizeof(kept), "%s/previous", upload->staged_directory);
+    bool renamed = !renameat(AT_FDCWD, upload->staged_gcode, AT_FDCWD, kept);
     fprintf(stderr, "deneb-api: could not restore %s from %s: %s\n",
-            name, upload->staged_gcode, strerror(errno));
+            name, renamed ? kept : upload->staged_gcode, strerror(error));
     upload->staged_gcode[0] = '\0';
     return -1;
 }

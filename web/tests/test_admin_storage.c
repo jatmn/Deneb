@@ -173,12 +173,15 @@ static void check_files(void)
     assert(!unlink("receipt") && !unlink("old") && !chdir("..") && !rmdir(root));
 }
 
+#define LEFTOVER DENEB_PRINT_JOB_SPOOL_NAME "/.upload-abc123"
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
 {
     assert(volume >= 0 && fd == volume);
     ++readings;
     if (stat_error) return -1;
-    *fs = (struct statvfs){ .f_frsize = 4096, .f_bavail = free_blocks };
+    /* An interrupted upload uses the last free blocks. */
+    unsigned available = access(LEFTOVER "/job", F_OK) ? free_blocks : 0;
+    *fs = (struct statvfs){ .f_frsize = 4096, .f_bavail = available };
     return 0;
 }
 
@@ -209,6 +212,19 @@ int main(void)
     check_storage(255, "{\"free_bytes\":0}");
     check_storage(256, "{\"free_bytes\":0}");
     check_storage(258, "{\"free_bytes\":8192}");
+    /* The browser refuses a file above this reading and sends nothing, so
+     * the reading itself must clear a leftover, but never a held upload. */
+    char root[] = "space-XXXXXX";
+    assert(mkdtemp(root) && !chdir(root));
+    assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0755) && !mkdir(LEFTOVER, 0700));
+    assert(!close(open(LEFTOVER "/job", O_CREAT | O_WRONLY, 0600)));
+    int upload = open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY);
+    assert(upload >= 0 && !flock(upload, LOCK_EX | LOCK_NB));
+    check_storage(258, "{\"free_bytes\":0}");
+    assert(!access(LEFTOVER "/job", F_OK) && !close(upload));
+    check_storage(258, "{\"free_bytes\":8192}");
+    assert(access(LEFTOVER, F_OK) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
+    assert(!chdir("..") && !rmdir(root));
     stat_error = true;
     check_storage(258, NULL);
     stat_error = false;

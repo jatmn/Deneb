@@ -260,9 +260,10 @@ void api_admin_storage_get(const http_request_t *req, http_response_t *resp)
     if (allowed(req, resp)) resp->admin_action = ADMIN_STORAGE;
 }
 
-/* Bytes a staged print file may use now, by the stager's own rule. A
- * reading only: it never enrolls or mounts a card, and the upload checks
- * again when it stages. */
+/* Bytes a staged print file may use now, by the stager's own rule. It never
+ * enrolls or mounts a card, and the upload checks again when it stages. The
+ * browser sends no file that is too large for this reading, so interrupted
+ * uploads must be cleared here too or they could refuse every new one. */
 static void read_storage(http_response_t *resp)
 {
     long long units;
@@ -270,7 +271,14 @@ static void read_storage(http_response_t *resp)
 #ifdef DENEB_IMAGE_STORAGE
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     int result = deneb_sd_acquire_ready(&lease);
-    if (!result) result = api_upload_room(lease.volume, &units, &unit);
+    if (!result) {
+        int spool = deneb_print_job_open_at(lease.volume, DENEB_PRINT_JOB_SPOOL_NAME, O_DIRECTORY);
+        if (spool >= 0) {
+            api_upload_spool_reclaim(spool);
+            close(spool);
+        }
+        result = api_upload_room(lease.volume, &units, &unit);
+    }
     deneb_sd_release(&lease);
 #else
     /* Host-only HTTPS fixture, isolated working directory. */
