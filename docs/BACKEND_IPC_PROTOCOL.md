@@ -55,8 +55,9 @@ Frame format: "10001<{json_payload}"
   both flags to `true` when it loses the controller link. After reconnecting,
   each sensor's first report clears its own flag, even for a reading of
   zero. The service omits cleared flags. During a latched fault, the
-  service sets a sensor's flag again after five seconds without a report,
-  and the next report clears it. Ignore a reading while its flag is set.
+  service sets a sensor's flag again when its last report is five seconds
+  old, and the next report clears it. Ignore a reading while its flag is
+  set.
   While `controller_unavailable` is active, ignore both readings, even if
   one sensor has already reported. Without a fault, these flags do not
   measure freshness.

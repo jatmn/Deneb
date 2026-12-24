@@ -52,8 +52,10 @@ which switches the heaters off if `M104` or `M140` was lost.
 An unanswered request is repeated at the same interval, under the same packet
 number or the one the controller says it expects. A failed write ends the
 requests. A sensor with no report for five seconds is published as missing
-(`headMissing`, `bedMissing`), never with its old number. The next report makes
-it live again.
+(`headMissing`, `bedMissing`), never with its old number. The five seconds count
+from its last report, also when that came before the fault. The next report
+makes it live again. Without a fault, silence is not a sign of a lost sensor: the
+controller answers no `M105` during homing, `M400` or other long commands.
 
 The status-only monitor is separate. It stops polling on a fault and labels its
 readings **Last reported temperatures**.

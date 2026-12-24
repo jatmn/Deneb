@@ -3248,8 +3248,7 @@ static void test_printer_status_response(void)
     assert(strcmp(json, "{\"active\":false}") == 0);
     status.bed_temp_set = 60.0f;
     assert(deneb_printer_status_response_format_um_temperature(
-               status.bed_temp_cur, status.bed_temp_set,
-               json, sizeof(json)) > 0);
+               &status, 1, json, sizeof(json)) > 0);
     assert(strcmp(json, "{\"current\":57.8,\"target\":60.0}") == 0);
     assert(deneb_printer_status_response_format_um_position(
                &status, json, sizeof(json)) > 0);
@@ -7096,15 +7095,22 @@ static void test_shutdown_once_per_fault(void)
     deneb_print_service_close(&svc);
 }
 
+/* What the IPC loop does between two status reports. */
+static void poll_faulted(deneb_print_service_t *svc)
+{
+    assert(deneb_print_service_poll_motion(svc) < 0);
+    assert(deneb_print_service_poll_job(svc) < 0);
+}
+
 /* One second passes. Return the number of the only request that is allowed. */
 static uint8_t faulted_request(deneb_print_service_t *svc, int peer)
 {
     test_monotonic_ms += 999;
-    assert(deneb_print_service_poll_motion(svc) < 0);
+    poll_faulted(svc);
     expect_controller_quiet(peer);
     test_monotonic_ms += 1;
     assert(deneb_print_service_idle_probe_wait_ms(svc, test_monotonic_ms) == 0);
-    assert(deneb_print_service_poll_motion(svc) < 0);
+    poll_faulted(svc);
     uint8_t seq = expect_controller_command(peer, "M105");
     /* The IPC loop sleeps until the next one, also without an answer. */
     assert(deneb_print_service_idle_probe_wait_ms(svc, test_monotonic_ms) == 1000);
@@ -7143,7 +7149,7 @@ static void start_faulted_fixture(deneb_print_service_t *svc, int wire[2], uint8
     expect_controller_command(wire[1], "G1 X9");
     const char fault[] = "T0:221.0/260.0@255f0/0 B40.0/40.0@9t1/25\nError:HEATER_ERROR:0\n";
     controller_send(wire[1], fault, sizeof(fault) - 1);
-    assert(deneb_print_service_poll_motion(svc) < 0);
+    poll_faulted(svc);
     shutdown[0] = expect_controller_command(wire[1], "M401");
     shutdown[1] = expect_controller_command(wire[1], "M104 S0");
     shutdown[2] = expect_controller_command(wire[1], "M140 S0");
@@ -7163,13 +7169,13 @@ static void test_faulted_temperatures_stay_live(void)
     /* The panel follows the cooling printer. Only temperatures are asked. */
     uint8_t seq = faulted_request(&svc, wire[1]);
     controller_acknowledge(wire[1], seq, "T0:165.0/0.0@0f0/0 B38.0/0.0@0t1/25\n");
-    assert(deneb_print_service_poll_motion(&svc) < 0);
+    poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 165, 0, 38, 0);
 
     /* Fully cold readings admit nothing that the fault refuses. */
     seq = faulted_request(&svc, wire[1]);
     controller_acknowledge(wire[1], seq, "T0:24.0/0.0@0f0/0 B23.0/0.0@0t1/25\n");
-    assert(deneb_print_service_poll_motion(&svc) < 0);
+    poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 24, 0, 23, 0);
     svc.status.plate_id = 7;
     static const char *const refused[] = {
@@ -7190,7 +7196,7 @@ static void test_faulted_temperatures_stay_live(void)
              "\nProtoError:Payload size is too big for packet with sequence number: %u\n%s\n",
              seq, reject);
     controller_send(wire[1], complaint, strlen(complaint));
-    assert(deneb_print_service_poll_motion(&svc) < 0);
+    poll_faulted(&svc);
     expect_controller_quiet(wire[1]);
     assert(faulted_request(&svc, wire[1]) == seq);
 
@@ -7199,11 +7205,11 @@ static void test_faulted_temperatures_stay_live(void)
     snprintf(complaint, sizeof(complaint), "Marlin started\n\nProtoError:Sequence number is "
              "unexpected (received, expected): %u,0\n%s\n", seq, reject);
     controller_send(wire[1], complaint, strlen(complaint));
-    assert(deneb_print_service_poll_motion(&svc) < 0);
+    poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 24, 0, 23, 0);
     assert(faulted_request(&svc, wire[1]) == 0);
     controller_acknowledge(wire[1], 0, "T0:23.5/0.0@0f0/0 B22.5/0.0@0t1/25\n");
-    assert(deneb_print_service_poll_motion(&svc) < 0);
+    poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 23.5f, 0, 22.5f, 0);
 
     /* A silent controller ends in missing readings, with one open request. */
@@ -7212,10 +7218,10 @@ static void test_faulted_temperatures_stay_live(void)
     for (int i = 0; i < 3; ++i)
         assert(faulted_request(&svc, wire[1]) == seq);
     test_monotonic_ms = answered + 4999;
-    assert(deneb_print_service_poll_motion(&svc) < 0);
+    poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 23.5f, 0, 22.5f, 0);
     test_monotonic_ms = answered + 5000;
-    assert(deneb_print_service_poll_motion(&svc) < 0);
+    poll_faulted(&svc);
     expect_faulted_readings(&svc, true, 0, 0, 0, 0);
     assert(expect_controller_command(wire[1], "M105") == seq);
     for (int i = 0; i < 600; ++i)
@@ -7225,10 +7231,10 @@ static void test_faulted_temperatures_stay_live(void)
 
     /* One sensor alone never brings the other one back. */
     controller_send(wire[1], "T0:22.0/0.0\n", 12);
-    assert(deneb_print_service_poll_motion(&svc) < 0);
+    poll_faulted(&svc);
     assert(svc.status.head_report_count && !svc.status.bed_report_count);
     controller_acknowledge(wire[1], seq, "T0:22.0/0.0@0f0/0 B21.0/0.0@0t1/25\n");
-    assert(deneb_print_service_poll_motion(&svc) < 0);
+    poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 22, 0, 21, 0);
 
     /* A write that fails is the last one. It may block for a second. */
@@ -7239,11 +7245,55 @@ static void test_faulted_temperatures_stay_live(void)
     unsigned int sent = svc.flow.sent_count;
     for (int i = 0; i < 20; ++i) {
         test_monotonic_ms += 1000;
-        assert(deneb_print_service_poll_motion(&svc) < 0);
+        poll_faulted(&svc);
     }
     assert(svc.flow.sent_count == sent + 1);
     expect_faulted_readings(&svc, true, 0, 0, 0, 0);
     deneb_print_service_close(&svc);
+    test_monotonic_ms = -1;
+}
+
+/* The controller answers nothing during a long command. A fault that ends it
+ * must not present the readings from before as new ones. */
+static void test_fault_after_silence_hides_old_readings(void)
+{
+    /* 0: the bed reported later. 1: nothing did. 2: the host gives up. */
+    for (int fault = 0; fault < 3; ++fault) {
+        deneb_print_service_t svc;
+        int wire[2];
+        test_monotonic_ms = 1000;
+        start_active_controller_fixture(&svc, wire);
+        svc.job_active = 0;
+        svc.last_status_probe_ms = 100000;
+        const char report[] = "T0:221.0/260.0@255f0/0 B40.0/40.0@9t1/25\n";
+        controller_send(wire[1], report, sizeof(report) - 1);
+        assert(deneb_print_service_poll_motion(&svc) >= 0);
+        test_monotonic_ms += 4999;
+        if (fault == 0)
+            controller_send(wire[1], " B41.0/40.0@9\n", 14);
+        assert(deneb_print_service_poll_motion(&svc) >= 0);
+        /* Without a fault a silent controller can just be busy. */
+        test_monotonic_ms += 1;
+        assert(deneb_print_service_poll_motion(&svc) >= 0);
+        assert(deneb_print_service_poll_job(&svc) == 0);
+        assert(svc.status.head_report_count && svc.status.head_t_cur == 221);
+        assert(svc.status.bed_report_count && svc.status.bed_t_cur == (fault ? 40 : 41));
+
+        if (fault < 2) {
+            controller_send(wire[1], "Error:HEATER_ERROR:0\n", 21);
+            poll_faulted(&svc);
+        } else {
+            svc.job_active = 1; /* Its file cannot be read. */
+            assert(deneb_print_service_poll_job(&svc) < 0);
+            assert(svc.status.state == DENEB_PRINT_STATE_ERROR);
+        }
+        assert(!svc.status.head_report_count);
+        assert(svc.status.head_t_cur == 0 && svc.status.head_t_set == 0);
+        assert(!svc.status.bed_report_count == (fault != 0));
+        assert(svc.status.bed_t_cur == (fault ? 0 : 41));
+        close(wire[1]);
+        deneb_print_service_close(&svc);
+    }
     test_monotonic_ms = -1;
 }
 
@@ -7266,7 +7316,7 @@ static void test_unconfirmed_shutdown_stays_quiet(void)
         controller_send(wire[1], lost, strlen(lost));
         for (int second = 0; second < 600; ++second) {
             test_monotonic_ms += 1000;
-            assert(deneb_print_service_poll_motion(&svc) < 0);
+            poll_faulted(&svc);
             assert(deneb_print_service_idle_probe_wait_ms(&svc, test_monotonic_ms) > 0);
             expect_controller_quiet(wire[1]);
             if (second == 3)
@@ -7277,10 +7327,10 @@ static void test_unconfirmed_shutdown_stays_quiet(void)
         /* A late answer to the whole shutdown brings the readings back. */
         if (answered == 0) {
             controller_acknowledge(wire[1], shutdown[2], NULL);
-            assert(deneb_print_service_poll_motion(&svc) < 0);
+            poll_faulted(&svc);
             controller_acknowledge(wire[1], faulted_request(&svc, wire[1]),
                                    "T0:60.0/0.0@0f0/0 B30.0/0.0@0t1/25\n");
-            assert(deneb_print_service_poll_motion(&svc) < 0);
+            poll_faulted(&svc);
             expect_faulted_readings(&svc, false, 60, 0, 30, 0);
         }
         close(wire[1]);
@@ -7301,15 +7351,15 @@ static void test_startup_fault_reports_temperatures(void)
     svc.status.state = DENEB_PRINT_STATE_IDLE;
     svc.startup_status_probe_pending = svc.firmware_probe_pending = 1;
     controller_send(wire[1], "Error:HEATER_ERROR:0\n", 21);
-    assert(deneb_print_service_poll_motion(&svc) < 0);
+    poll_faulted(&svc);
     static const char *const shutdown[] = {"M401", "M104 S0", "M140 S0"};
     for (size_t i = 0; i < 3; ++i)
         controller_acknowledge(wire[1], expect_controller_command(wire[1], shutdown[i]), NULL);
-    assert(deneb_print_service_poll_motion(&svc) < 0);
+    poll_faulted(&svc);
     expect_faulted_readings(&svc, true, 0, 0, 0, 0);
     controller_acknowledge(wire[1], faulted_request(&svc, wire[1]),
                            "T0:31.0/0.0@0f0/0 B29.0/0.0@0t1/25\n");
-    assert(deneb_print_service_poll_motion(&svc) < 0);
+    poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 31, 0, 29, 0);
     close(wire[1]);
     deneb_print_service_close(&svc);
@@ -10002,6 +10052,7 @@ int main(int argc, char **argv)
     test_manual_material_stop();
     test_shutdown_once_per_fault();
     test_faulted_temperatures_stay_live();
+    test_fault_after_silence_hides_old_readings();
     test_unconfirmed_shutdown_stays_quiet();
     test_startup_fault_reports_temperatures();
     test_stationary_pause_wire_protocol();

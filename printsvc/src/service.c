@@ -34,9 +34,6 @@ int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc)
          * sequence numbering. Shutdown is best effort, not proof of cooling. */
         deneb_flow_clear_inflight(&svc->flow);
         svc->fault_request_sent = 0;
-        long long deadline = deneb_service_context_monotonic_ms() + DENEB_STATUS_STALE_MS;
-        svc->fault_nozzle = (deneb_fault_reading_t){svc->status.head_report_count, deadline};
-        svc->fault_bed = (deneb_fault_reading_t){svc->status.bed_report_count, deadline};
         if (svc->serial_ready) {
             static const char *shutdown[] = {"M401", "M104 S0", "M140 S0"};
             for (size_t i = 0; i < sizeof(shutdown) / sizeof(shutdown[0]); ++i) {
@@ -171,17 +168,24 @@ static int send_status_probe(deneb_print_service_t *svc, int include_version)
     return rc == DENEB_MOTION_SEND_FLOW_FULL ? 0 : rc;
 }
 
-/* A reading that the controller no longer repeats is missing, as if the
- * sensor had never reported. Never leave the old number in its place. */
-static void expire_faulted_reading(deneb_fault_reading_t *last, long long now,
-                                   unsigned int *count, float *current, float *target)
+/* During a fault, a reading that the controller has not repeated for five
+ * seconds is missing, as if the sensor had never reported. Without a fault,
+ * silence can just mean that the controller is busy with a long command. */
+static void expire_faulted_readings(deneb_status_t *s)
 {
-    if (*count != last->count) {
-        last->count = *count;
-        last->deadline_ms = now + DENEB_STATUS_STALE_MS;
-    } else if (now >= last->deadline_ms) {
-        last->count = *count = 0;
-        *current = *target = 0;
+    long long now = deneb_service_context_monotonic_ms();
+
+    if (!s->fault && s->state != DENEB_PRINT_STATE_ERROR)
+        return;
+    if (now - s->head_report_ms >= DENEB_STATUS_STALE_MS) {
+        s->head_report_count = 0;
+        s->head_t_cur = s->head_t_set = 0;
+    }
+    if (now - s->bed_report_ms >= DENEB_STATUS_STALE_MS) {
+        s->bed_report_count = 0;
+        s->bed_t_cur = s->bed_t_set = 0;
+        s->topcap_present = false; /* Connect reports both in one line. */
+        s->topcap_t_cur = 0;
     }
 }
 
@@ -192,18 +196,6 @@ static void expire_faulted_reading(deneb_fault_reading_t *last, long long now,
  * the numbers from wrapping around to the one a lost command left open. */
 static void poll_faulted_temperatures(deneb_print_service_t *svc)
 {
-    deneb_status_t *s = &svc->status;
-    long long now = deneb_service_context_monotonic_ms();
-
-    expire_faulted_reading(&svc->fault_nozzle, now, &s->head_report_count,
-                           &s->head_t_cur, &s->head_t_set);
-    expire_faulted_reading(&svc->fault_bed, now, &s->bed_report_count,
-                           &s->bed_t_cur, &s->bed_t_set);
-    if (!s->bed_report_count) { /* Connect reports both in one line. */
-        s->topcap_present = false;
-        s->topcap_t_cur = 0;
-    }
-
     if (!svc->serial_ready || !status_probe_due(svc))
         return;
     if (deneb_flow_inflight(&svc->flow) != 0) {
@@ -376,6 +368,9 @@ static int poll_job(deneb_print_service_t *svc)
 int deneb_print_service_poll_job(deneb_print_service_t *svc)
 {
     int result = poll_job(svc);
+    /* The last step before a status report, whichever step found the fault. */
+    if (svc)
+        expire_faulted_readings(&svc->status);
     /* Retire the queued start on rejection, completion or Stop. The
      * sender may still own the lock, so retry on subsequent idle polls. */
     if (svc && svc->upload.attempt.high && !svc->job_active &&
