@@ -91,7 +91,7 @@ The printer generates a self-signed certificate the first time the Web UI starts
 
 ### Status
 
-- **Live readings:** displays state, nozzle/bed temperatures and targets (responsive side-by-side layout on desktop, stacked on mobile), active material, and estimated total/remaining time. Dashes (`--`) mean a reading is unavailable.
+- **Live readings:** displays state, nozzle/bed temperatures and targets (responsive side-by-side layout on desktop, stacked on mobile), active material, and estimated total/remaining time. Readings stay live after a controller fault. Dashes (`--`) mean a reading is unavailable.
 - **Saved print settings:** click **Read settings** to inspect the configured nozzle size and material profile (always check the physical nozzle and spool before printing).
 - **Faults and G-code warnings:** **Status** shows a controller fault with its UltiMaker ER code, if it has one, and the same advice as the touchscreen. During an active print, a **G-code warning** banner lists the first unreviewed command and line number without pausing the job ([slicer rules](/docs/slicer-compatibility/)).
 - **Connection recovery:** if live updates stop for 5 seconds, Status clears readings and retries automatically. Hiding the browser tab pauses the live stream without affecting the print. If the API stops answering within 2.5 seconds, pages hide behind a connection help link; **Offline** still allows viewing saved history in **Jobs** and requesting Cancel or Cooldown.
@@ -144,6 +144,7 @@ Cura communicates over plain HTTP on port 80 without a password, even when the W
 For LAN integrations on the full interactive build (all writes require HTTPS, auth/Open Access, and `X-Deneb-Request: 1`):
 
 - **Printer telemetry:** `GET /api/v1/printer` and the SSE stream include `nozzle_temp_missing` / `bed_temp_missing` (ignore temperatures when `connected` is `false`), `controller_identity` (`partial` when `machine_type` is empty), and `frame_light_pct` (`-1` when unavailable).
+- **Bed and nozzle routes:** the `temperature` object in `GET /api/v1/printer/bed`, `…/extruders`, `…/extruders/0` and `…/hotend`, and the two `…/temperature` routes, contain the same flag when that reading is missing or the connection is lost. Ignore the numbers next to it.
 - **Saved profile:** `GET /api/v1/deneb/admin/profile` returns configured nozzle size and material labels.
 - **Browser locales:** `GET /api/v1/deneb/locale/{lang}` returns browser labels (`web.*` and `status.heating`); touchscreen catalogs live under [`ui/locales`](https://github.com/jatmn/Deneb/tree/main/ui/locales).
 - **Frame light:** `GET`/`PUT /api/v1/printer/led` (`{"brightness":50}`, with `hue`/`saturation` omitted or `0`) and `GET`/`PUT /api/v1/printer/led/brightness` (`50`) accept 0–100%. Returns HTTP `204` on accept, or `503` (`{"outcome":"unknown"}`) if unconfirmed—do not retry automatically.

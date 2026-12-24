@@ -96,18 +96,24 @@ int deneb_printer_status_response_format_status(
 }
 
 int deneb_printer_status_response_format_um_temperature(
-    float current,
-    float target,
+    const deneb_printer_status_response_t *status,
+    int bed,
     char *out,
     size_t out_sz)
 {
     int n;
 
-    if (!out || out_sz == 0)
+    if (!status || !out || out_sz == 0)
         return -1;
 
-    n = snprintf(out, out_sz, "{\"current\":%.1f,\"target\":%.1f}",
-                 current, target);
+    /* The routes that use this have no connected field of their own. */
+    int missing = !status->connected ||
+                  (bed ? status->bed_temp_missing : status->nozzle_temp_missing);
+    n = snprintf(out, out_sz, "{\"current\":%.1f,\"target\":%.1f%s}",
+                 bed ? status->bed_temp_cur : status->nozzle_temp_cur,
+                 bed ? status->bed_temp_set : status->nozzle_temp_set,
+                 !missing ? "" : bed ? ",\"bed_temp_missing\":true" :
+                                       ",\"nozzle_temp_missing\":true");
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
     return n;
@@ -118,16 +124,19 @@ int deneb_printer_status_response_format_um_bed(
     char *out,
     size_t out_sz)
 {
+    char temperature[160];
     int n;
 
     if (!status || !out || out_sz == 0)
         return -1;
+    if (deneb_printer_status_response_format_um_temperature(
+            status, 1, temperature, sizeof(temperature)) < 0)
+        return -1;
 
     n = snprintf(out, out_sz,
-                 "{\"temperature\":{\"current\":%.1f,\"target\":%.1f},"
+                 "{\"temperature\":%s,"
                  "\"type\":\"glass\",\"pre_heat\":{\"active\":%s}}",
-                 status->bed_temp_cur, status->bed_temp_set,
-                 bool_text(bed_preheat_active(status)));
+                 temperature, bool_text(bed_preheat_active(status)));
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
     return n;
@@ -291,24 +300,28 @@ int deneb_printer_status_response_format_um_hotend(
     size_t out_sz)
 {
     char id[64];
+    char temperature[160];
     int n;
 
     if (!status || !out || out_sz == 0)
+        return -1;
+    if (deneb_printer_status_response_format_um_temperature(
+            status, 0, temperature, sizeof(temperature)) < 0)
         return -1;
 
     format_nozzle_id(status, id, sizeof(id));
     if (include_offset) {
         n = snprintf(out, out_sz,
                      "{\"id\":\"%s\",\"serial\":\"\","
-                     "\"temperature\":{\"current\":%.1f,\"target\":%.1f},"
+                     "\"temperature\":%s,"
                      "\"offset\":{\"x\":0.0,\"y\":0.0,\"z\":0.0,"
                      "\"state\":\"valid\"}}",
-                     id, status->nozzle_temp_cur, status->nozzle_temp_set);
+                     id, temperature);
     } else {
         n = snprintf(out, out_sz,
                      "{\"id\":\"%s\",\"serial\":\"\","
-                     "\"temperature\":{\"current\":%.1f,\"target\":%.1f}}",
-                     id, status->nozzle_temp_cur, status->nozzle_temp_set);
+                     "\"temperature\":%s}",
+                     id, temperature);
     }
     if (n < 0 || (size_t)n >= out_sz)
         return -1;

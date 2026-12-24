@@ -7,6 +7,7 @@
 #include "motion_observer.h"
 #include "motion_sender.h"
 #include "print_state_rules.h"
+#include "service_context.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -169,6 +170,10 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
         int flow_rc = deneb_motion_observer_handle_line(
             runtime->status, runtime->heater_wait, runtime->flow, line,
             &resend_sequence);
+        if (status->head_report_count != heads)
+            runtime->status->head_report_ms = deneb_service_context_monotonic_ms();
+        if (status->bed_report_count != beds)
+            runtime->status->bed_report_ms = deneb_service_context_monotonic_ms();
         observe_material_probe(runtime->status, line, status->head_report_count != heads,
                                status->bed_report_count != beds,
                                runtime->flow->ack_count != acks);

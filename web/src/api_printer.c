@@ -157,7 +157,7 @@ void api_printer_bed_temp_get(const http_request_t *req, http_response_t *resp)
     set_printer_response(
         resp,
         deneb_printer_status_response_format_um_temperature(
-            status.bed_temp_cur, status.bed_temp_set, buf, sizeof(buf)),
+            &status, 1, buf, sizeof(buf)),
         buf, "{\"message\":\"Printer temperature response too large\"}");
 }
 
@@ -279,7 +279,7 @@ void api_printer_hotend_temp_get(const http_request_t *req, http_response_t *res
     set_printer_response(
         resp,
         deneb_printer_status_response_format_um_temperature(
-            status.nozzle_temp_cur, status.nozzle_temp_set, buf, sizeof(buf)),
+            &status, 0, buf, sizeof(buf)),
         buf, "{\"message\":\"Printer temperature response too large\"}");
 }
 
