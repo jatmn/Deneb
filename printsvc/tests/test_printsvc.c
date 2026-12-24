@@ -6912,7 +6912,7 @@ static void test_resume_requires_fresh_heat_confirmation(void)
 {
     static const char *const replies[] = {
         "T0:190.0/190.0\n", "T0:190.0/0.0\n", "T0:nan/190.0\n", "T0:190.0\n",
-        "T0:500.0/190.0\n"
+        "T0:276.0/190.0\n", "T0:190.0/190.0 B126.0/110.0@0\n"
     };
     test_monotonic_ms = 1000;
     for (size_t i = 0; i < sizeof(replies) / sizeof(replies[0]); ++i) {
@@ -6924,6 +6924,8 @@ static void test_resume_requires_fresh_heat_confirmation(void)
         svc.status.position_report_count = 1;
         svc.paused_position_valid = 1;
         svc.paused_nozzle_setpoint = 190;
+        if (strchr(replies[i], 'B'))
+            deneb_heater_wait_start_bed(&svc.paused_heater_wait, 110, 1);
         assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) == 0);
         assert(deneb_print_service_poll_motion(&svc) == 0);
         uint8_t heat = expect_controller_command(wire[1], "M104 S190");
@@ -9613,6 +9615,18 @@ static void test_pause_preparation_and_timeout(void)
     assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) == 0);
     confirm_resume(&svc, "M104 S180", "T0:180/180 B20/50@0\n", "T0:180/180 B50/50@0\n");
     assert(svc.status.state == DENEB_PRINT_STATE_PRINTING);
+
+    /* Heaters that hold the highest targets also read a little above them. */
+    svc.status.state = DENEB_PRINT_STATE_PAUSED;
+    svc.paused_position_valid = 1;
+    svc.paused_nozzle_setpoint = DENEB_GCODE_MAX_NOZZLE_TEMP_C;
+    svc.status.bed_t_cur = 20;
+    deneb_heater_wait_start(&svc.paused_heater_wait, DENEB_GCODE_MAX_BED_TEMP_C,
+                            DENEB_GCODE_MAX_NOZZLE_TEMP_C, 1);
+    assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) == 0);
+    confirm_resume(&svc, "M104 S260", "T0:260.8/260 B20/110@0\n",
+                   "T0:264.5/260 B111.2/110@0\n");
+    assert(svc.status.state == DENEB_PRINT_STATE_PRINTING && !svc.status.fault);
 }
 
 static void test_background_action_ownership(void)

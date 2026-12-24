@@ -181,9 +181,10 @@ static int poll_resume(deneb_print_service_t *svc)
     const deneb_heater_wait_t *saved = &svc->paused_heater_wait;
     bool need_bed = saved->active && saved->wait_bed;
     if ((need_bed && probe->has_bed &&
-         (!isfinite(svc->status.bed_t_cur) || svc->status.bed_t_cur > DENEB_GCODE_MAX_BED_TEMP_C)) ||
+         (!isfinite(svc->status.bed_t_cur) ||
+          svc->status.bed_t_cur > DENEB_GCODE_MAX_BED_TEMP_C + DENEB_GCODE_HEATER_OVERSHOOT_C)) ||
         !isfinite(svc->status.head_t_cur) ||
-        svc->status.head_t_cur > DENEB_GCODE_MAX_NOZZLE_TEMP_C ||
+        svc->status.head_t_cur > DENEB_GCODE_MAX_NOZZLE_TEMP_C + DENEB_GCODE_HEATER_OVERSHOOT_C ||
         !isfinite(svc->status.head_report_target) ||
         fabsf(svc->status.head_report_target - svc->paused_nozzle_setpoint) > 0.5f) {
         deneb_job_lifecycle_error(&svc->status,

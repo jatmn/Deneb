@@ -294,7 +294,6 @@ int deneb_material_payload(char *out, size_t size, const char *action,
 int deneb_material_temperature_ready(float actual, float target)
 {
     return actual >= DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C &&
-           actual <= DENEB_GCODE_MAX_NOZZLE_TEMP_C &&
            target <= DENEB_GCODE_MAX_NOZZLE_TEMP_C &&
            deneb_print_material_move_ready(actual, target) &&
            actual <= target + DENEB_PRINT_MATERIAL_READY_TOLERANCE_C;
