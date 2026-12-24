@@ -394,7 +394,7 @@ static void workflow_update(void)
     if (s && s->heat_off_id && s->heat_off_id != workflow_heat_off_id &&
         !workflow_state.moving && workflow_state.target_sent) {
         deneb_material_workflow_set_target(&workflow_state, workflow_state.target_temp_c, 0);
-        workflow_stop_unconfirmed = workflow_heat_unconfirmed = 0;
+        workflow_stop_unconfirmed = workflow_move_unconfirmed = workflow_heat_unconfirmed = 0;
     }
 
     int allowed = material_controls_allowed(s);

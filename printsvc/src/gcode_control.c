@@ -199,6 +199,7 @@ int deneb_gcode_control_heat_off(deneb_print_service_t *svc)
     off->heads = s->head_report_count;
     off->beds = s->bed_report_count;
     svc->status.material_sample_ms = svc->status.material_probe_ms = 0;
+    svc->status.head_parked = false;
     /* The targets in the status stay as they are until the next report. */
     while (off->sent < count &&
            !deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, svc->serial_ready,
@@ -214,14 +215,12 @@ static void heat_used(deneb_print_service_t *svc)
     svc->heat_off = (deneb_heat_off_t){0};
 }
 
-/* Whether the controller sets a heater or moves filament for this command. */
+/* Whether the controller sets a heater for this command. Only a material action
+ * moves filament, and that counts as use as long as it runs. */
 static bool needs_heat(const char *command)
 {
-    deneb_gcode_opcode_t op = deneb_gcode_opcode(command);
     int is_bed;
     float target;
-    if (op.letter == 'G')
-        return op.code <= 3 && strchr(command, 'E');
     return parse_heater_target(command, &is_bed, &target);
 }
 

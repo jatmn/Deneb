@@ -471,11 +471,11 @@ Standalone heater activity publishes `req=MANUAL_HEATING`,
 Temperature targets remain visible. Job start and manual motion controls
 stay unavailable in the Web and LCD clients, and Stop remains available.
 Thirty minutes after the last use the service sends `M104 S0` and `M140 S0`.
-A new `M104` or `M140`, also with the same target, and a command or material
-action that moves filament count as use. Nothing else does, so fan and light
-commands leave the time as it is, also in a manual queue. The heaters wait for
-the end of such a queue. The limit never applies during a job, a pause or their
-cleanup.
+A new `M104` or `M140`, also with the same target, and a material action that
+moves filament count as use. Such an action is never cut short: the time starts
+again at its end. Nothing else counts, so fan and light commands leave the time
+as it is, also in a manual queue. The heaters wait for the end of such a queue.
+The limit never applies during a job, a pause or their cleanup.
 The targets stay in the status until the controller reports both as 0. Only
 then `heatOffId` appears. The service repeats lost packets or both commands
 every 3 seconds. After eight tries without that report it latches a `serial`

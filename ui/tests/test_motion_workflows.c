@@ -475,6 +475,7 @@ static void test_material_heat(void)
  * old target, and an ID that was there before Set says nothing about it. */
 static void test_material_heat_off(void)
 {
+    enum { HEATING, STEPS_OPEN, MOVE_REFUSED, STAGES };
     material_start();
     observed.nozzle_temp_set = 0;
     observed.current_req[0] = 0;
@@ -482,28 +483,53 @@ static void test_material_heat_off(void)
     deneb_material_workflow_init(&workflow_state);
     deneb_material_workflow_prepare(&workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE);
     deneb_material_workflow_edit_target(&workflow_state, 190);
-    expected_material = "heat";
-    material_actions = 0;
-    workflow_set_temp_cb(NULL);
-    assert(material_actions == 1 && workflow_state.target_sent);
-    observed.heat_off_id = 0;
-    observed.nozzle_temp_set = 190;
-    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
-    workflow_update();
-    assert(workflow_state.target_sent);
+    material_loads = 0;
+    for (int stage = HEATING; stage < STAGES; ++stage) {
+        expected_material = "heat";
+        material_actions = 0;
+        admitted_operation = 70 + stage;
+        workflow_set_temp_cb(NULL);
+        assert(material_actions == 1 && workflow_state.target_sent);
+        observed.manual_id = admitted_operation;
+        observed.manual_state = DENEB_MANUAL_RUNNING;
+        workflow_update();
+        assert(workflow_state.target_sent && workflow_state.moving);
+        observed.heat_off_id = 0;
+        observed.nozzle_temp_set = observed.nozzle_temp_cur = 190;
+        strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+        observed.manual_state = DENEB_MANUAL_COMPLETE;
+        tick += 1000;
+        observed.material_sample_ms = lv_tick_get();
+        workflow_update();
+        assert(workflow_state.target_sent && !workflow_state.moving);
+        nozzle_holds_other = stage != HEATING;
+        hotter_target = nozzle_holds_other ? 190 : 0;
+        if (stage != HEATING) {
+            workflow_load_cb(NULL);
+            assert(hand_steps == DENEB_MATERIAL_WORKFLOW_OP_LOAD && material_actions == 1);
+        }
+        if (stage == MOVE_REFUSED) {
+            expected_material = "load";
+            material_rc = -1;
+            workflow_load_cb(NULL);
+            material_rc = 0;
+            assert(!strcmp(shown_status, "material.move_unconfirmed"));
+        }
 
-    observed.heat_off_id = 2000;
-    observed.nozzle_temp_set = 0;
-    observed.current_req[0] = 0;
-    workflow_update();
-    assert(!workflow_state.target_sent && !strcmp(shown_status, "material.set_target"));
-    workflow_stop_cb(NULL);
-    assert(material_actions == 1);
-    workflow_set_temp_cb(NULL);
-    assert(material_actions == 2 && workflow_state.accepted_target_temp_c == 190);
+        observed.heat_off_id = 2000 + stage;
+        observed.nozzle_temp_set = 0;
+        observed.current_req[0] = 0;
+        workflow_update();
+        assert(!workflow_state.target_sent && !hand_steps && !workflow_move_unconfirmed);
+        assert(!strcmp(shown_status, stage ? "material.old_hotter" : "material.choose_first"));
+        /* No load was confirmed, so the old material still counts. */
+        assert(nozzle_holds_other == (stage != HEATING) && !material_loads);
+        material_actions = 0;
+        workflow_stop_cb(NULL);
+        workflow_load_cb(NULL);
+        assert(!material_actions && workflow_state.target_temp_c == 190);
+    }
     observed.heat_off_id = 0;
-    tick += 1000;
-    deneb_material_workflow_set_target(&workflow_state, 0, 0);
 }
 
 /* The service ends a load with the nozzle off. Nothing is left to stop. */

@@ -42,13 +42,13 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (64)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (65)</button>
     <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (16)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (17)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (18)</button>
     <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (31)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 64 of 64</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 65 of 65</span>
 </div>
 
 <div class="deneb-catalog">
@@ -998,7 +998,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 - **Move Material:** heats in the same way, then **Feed 1 mm** and **Retract 1 mm** make small adjustments.
 - **When the buttons work:** they need a target and a nozzle temperature of at least 170 °C, and work from 2 °C below to 25 °C above the target; while the nozzle is hotter than that, the page says **Cooling**. The load speed fits the set **Nozzle Size**. **Stop** ends any move at once and cools the nozzle down.
 - **Temperature:** the page opens with the targets that are set now. **Set** and **Cooldown** also work while a heater is on. They are grey during a print or pause, during an **Error**, and while the printer moves an axis or material.
-- **Heaters turn off by themselves:** a nozzle or bed that you heated by hand goes off after 30 minutes without use, and a notice says so. If the printer does not confirm that they are off, you get an error instead: switch it off. Each **Set** starts the 30 minutes again, also with the same value. So does feeding, loading or unloading material. The same limit covers heat that was set in the Web UI or over the API. A print, also a paused one, keeps its heat.
+- **Heaters turn off by themselves:** a nozzle or bed that you heated by hand goes off after 30 minutes without use, and a notice says so. If the printer does not confirm that they are off, you get an error instead: switch it off. Each **Set** starts the 30 minutes again, also with the same value. So does feeding, loading or unloading material. If the nozzle goes off while you change the filament, tap **Set** on that page again: the old filament still counts as in the nozzle. The same limit covers heat that was set in the Web UI or over the API. A print, also a paused one, keeps its heat.
 - **Temperature readings:** `--` means a sensor has not reported; **Offline** hides readings if updates stop for 5 seconds. During an **Error** the readings stay live, so you can watch the nozzle and bed cool down. They change to `--` if the controller does not answer for 5 seconds. The default RAM test stops reading instead and shows **Last reported temperatures**.
 
 ### Leveling the build plate
