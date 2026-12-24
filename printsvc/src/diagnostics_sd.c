@@ -59,7 +59,9 @@ static atomic_uint generation;
 static int store_event(const deneb_diag_event_t *event, bool verify_write)
 {
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
-    if (deneb_sd_acquire_ready(&lease))
+    /* Only the writer waits here. On a loaded printer the card check takes
+     * longer than a quick check allows. That must not lose the record. */
+    if (deneb_sd_acquire_action(&lease, false))
         return -1;
 #ifndef DENEB_STORAGE_SESSION
     if (approval < 0 || !deneb_sd_approval_current(approval)) {

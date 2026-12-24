@@ -51,14 +51,10 @@ static void reject(http_response_t *resp, int code)
 
 /* Authentication already ran in api_http_route. Only the image's HTTPS
  * proxy supplies this marker. No remote administration before pairing. */
-static bool allowed(const http_request_t *req, http_response_t *resp)
+static bool authorized(const http_request_t *req, http_response_t *resp)
 {
     if (!req->image_https || !api_auth_is_setup_complete()) {
         reject(resp, 403);
-        return false;
-    }
-    if (resp->admin_action == ADMIN_BUSY) {
-        reject(resp, 503);
         return false;
     }
     if (req->query[0] || (strcmp(req->method, "GET") &&
@@ -70,9 +66,20 @@ static bool allowed(const http_request_t *req, http_response_t *resp)
     return true;
 }
 
+/* For requests that the worker finishes. It takes one at a time. */
+static bool allowed(const http_request_t *req, http_response_t *resp)
+{
+    if (!authorized(req, resp)) return false;
+    if (resp->admin_action == ADMIN_BUSY) {
+        reject(resp, 503);
+        return false;
+    }
+    return true;
+}
+
 void api_admin_ack_file_refusal(const http_request_t *req, http_response_t *resp)
 {
-    if (!allowed(req, resp)) return;
+    if (!authorized(req, resp)) return;
     uint64_t id = deneb_manual_id_parse(req->body);
     if (!id || req->body[0] == '0') {
         reject(resp, 400);
@@ -1056,6 +1063,21 @@ static void format_card(http_response_t *resp)
     }
 }
 
+/* The status when the summary was asked for. Written on the event loop, and
+ * only while no admin action runs. Card and log are read on the worker. */
+static printer_state_t diagnosed;
+
+static void read_diagnostics(http_response_t *resp)
+{
+    int n;
+    char *json = deneb_diagnostics_report(&diagnosed, DENEB_VERSION, &n);
+    if (json)
+        api_http_set_body(resp, json, (size_t)n);
+    else
+        reject(resp, 503);
+    free(json);
+}
+
 void api_admin_execute(http_response_t *resp)
 {
     bool saved;
@@ -1099,6 +1121,9 @@ void api_admin_execute(http_response_t *resp)
 #endif
     case ADMIN_STORAGE:
         read_storage(resp);
+        return;
+    case ADMIN_DIAGNOSTICS:
+        read_diagnostics(resp);
         return;
     case ADMIN_FILES:
     case ADMIN_INSPECT:
@@ -1201,7 +1226,7 @@ void api_admin_wifi_put(const http_request_t *req, http_response_t *resp)
 
 void api_admin_activity_get(const http_request_t *req, http_response_t *resp)
 {
-    if (!allowed(req, resp)) return;
+    if (!authorized(req, resp)) return;
     static const char *const groups[] = {
         [LAN_PRINTER] = "printer", [LAN_CLUSTER] = "cluster",
         [LAN_SETTINGS] = "settings", [LAN_JOB] = "job"
@@ -1231,12 +1256,8 @@ void api_admin_activity_get(const http_request_t *req, http_response_t *resp)
 void api_admin_diagnostics_get(const http_request_t *req, http_response_t *resp)
 {
     if (!allowed(req, resp)) return;
-    char json[DENEB_DIAGNOSTICS_SUMMARY_SIZE];
-    int n = deneb_diagnostics_summary(backend_zmq_get_state(), json, sizeof(json));
-    if (n < 0)
-        reject(resp, 503);
-    else
-        api_http_set_body(resp, json, (size_t)n);
+    diagnosed = *backend_zmq_get_state();
+    resp->admin_action = ADMIN_DIAGNOSTICS;
 }
 
 /* Event-loop owned. Bind one confirmation to the sampled setpoint and
@@ -1261,7 +1282,7 @@ static int jog_target(void)
 
 void api_jog_prepare(const http_request_t *req, http_response_t *resp)
 {
-    if (!allowed(req, resp)) return;
+    if (!authorized(req, resp)) return;
     jog.request = 0;
     if (strcmp(req->body, "feed") && strcmp(req->body, "retract")) {
         reject(resp, 400);
@@ -1281,7 +1302,7 @@ void api_jog_prepare(const http_request_t *req, http_response_t *resp)
 
 void api_jog_submit(const http_request_t *req, http_response_t *resp)
 {
-    if (!allowed(req, resp)) return;
+    if (!authorized(req, resp)) return;
     uint64_t id = deneb_manual_id_parse(req->body);
     uint64_t now = deneb_manual_request_now();
     if (!id || id != jog.request) {

@@ -2,9 +2,9 @@
 #ifndef DENEB_PRINTSVC_DIAGNOSTICS_SD_H
 #define DENEB_PRINTSVC_DIAGNOSTICS_SD_H
 
-#include <stddef.h>
+#include "diagnostics_log_extract.h"
 
-#define DENEB_DIAG_PREVIOUS_SUFFIX ".deneb-previous"
+#include <stddef.h>
 
 typedef struct {
     char text[2048];
@@ -14,9 +14,6 @@ typedef struct {
 #ifdef DENEB_PRINTSVC_SD_LOG
 #include <stdbool.h>
 #include <sys/stat.h>
-
-#define DENEB_SD_LOG_NAME "deneb-printsvc.log"
-#define DENEB_SD_LOG_HEADER "# Deneb printsvc microSD diagnostics v1\n"
 
 /* The service thread only queues records. The writer owns the lease,
  * directory and rotation state until it has closed the event's files. */

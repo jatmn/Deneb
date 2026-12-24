@@ -415,10 +415,15 @@ unsigned long long usb_media_root(const char *drive, char *path, size_t size)
  * directory and the volume, then drop the last mount reference. */
 static int usb_media_write(const char *summary)
 {
+    static const char begins[] = "{\"schema\":2,";
     size_t length = strlen(summary);
-    if (!length || length >= DENEB_DIAGNOSTICS_SUMMARY_SIZE || summary[length - 1] != '\n' ||
-        strspn(summary, "{}\":,_-0123456789abcdefghijklmnopqrstuvwxyz\n") != length)
+    if (length >= DENEB_DIAGNOSTICS_SUMMARY_SIZE || strncmp(summary, begins, sizeof(begins) - 1) ||
+        summary[length - 1] != '\n')
         return DENEB_EXPORT_FAILED;
+    /* Plain text only, as the formatter writes it. */
+    for (size_t i = 0; i < length; ++i)
+        if ((summary[i] < ' ' && summary[i] != '\n') || summary[i] > '~' || strchr("\\/<>&", summary[i]))
+            return DENEB_EXPORT_FAILED;
     unsigned long long expected = disk_sequence();
     int volume = attach(expected, true);
     if (volume < 0)

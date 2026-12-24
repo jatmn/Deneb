@@ -423,7 +423,7 @@
   "network.title": "网络配置",
   "network.printer": "打印机",
   "network.addresses": "IPv4 地址",
-  "diagnostics.message": "将温度和打印机状态保存到 USB。不包含名称、日志或设置。",
+  "diagnostics.message": "将版本、状态、上次错误和最新日志保存到 USB。不包含文件名、网络名称、地址或密码。",
   "diagnostics.web_only": "请在 Web 设置中下载。暂不能保存到 USB。",
   "diagnostics.export_logs": "保存摘要到 USB",
   "diagnostics.export_started": "正在保存摘要...",

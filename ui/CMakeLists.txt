@@ -282,6 +282,7 @@ set(DENEB_SOURCES
     ../common/print/print_job_review.c
     ../common/print/sha256.c
     ../common/print/diagnostics_export.c
+    ../common/print/diagnostics_log_extract.c
     ../common/print/frame_light.c
     ../common/print/gcode_command.c
     ../common/print/json_field.c
@@ -870,7 +871,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-image-install-disabled-tests PRIVATE DENEB_USB_MEDIA DENEB_IMAGE_ADMIN)
 
     add_executable(deneb-usb-tests tests/test_usb_media.c ../common/print/diagnostics_export.c
-        ../common/print/material_catalog.c)
+        ../common/print/diagnostics_log_extract.c ../common/print/material_catalog.c)
     target_include_directories(deneb-usb-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
     target_link_libraries(deneb-usb-tests PRIVATE m pthread)
     add_test(NAME deneb-usb-tests COMMAND deneb-usb-tests)
@@ -997,7 +998,8 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     add_executable(deneb-screen-presentation-tests
         ../common/print/print_job_review.c ../common/print/sha256.c
-        ../common/print/diagnostics_export.c src/screens/screen_diagnostics.c src/usb_media.c
+        ../common/print/diagnostics_export.c ../common/print/diagnostics_log_extract.c
+        src/screens/screen_diagnostics.c src/usb_media.c
         src/print_import.c ../common/print/saved_job.c
         tests/test_screen_presentation.c tests/no_material_card.c
         src/print_controls.c src/screens/screen_stop.c

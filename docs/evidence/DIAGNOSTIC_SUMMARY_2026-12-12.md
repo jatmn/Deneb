@@ -6,6 +6,10 @@ connection.
 
 ## What leaves the printer
 
+Since 2026-12-24 the file also holds the
+[last fault and recent events](#last-fault-and-recent-events). This section
+and the size below describe the first version.
+
 The [shared formatter](../../common/print/diagnostics_export.c) produces
 one JSON object in a 384-byte buffer. Schema 1 reports connection state.
 When disconnected it omits all cached readings. When connected it adds
@@ -91,3 +95,54 @@ network name, serial, password, token or number shape. No such value
 reached the summary in either connection state. It contained only key
 names, digits, signs and JSON punctuation. The largest possible summary
 is 219 bytes with its newline and fits the 384-byte buffer.
+
+## Last fault and recent events
+
+2026-12-24 · **SOURCE + HOST + emulated printer**. No physical printer was
+used.
+
+The first version could not tell what had gone wrong before the tap.
+Schema 2 answers that. The file is one JSON object of at most 40 KiB with:
+
+- the Deneb version, the time and the time since the start
+- the firmware, machine type and PCB number that the controller reports
+- the readings and counters of schema 1
+- `last_fault`: the time it began, the fault name, its `ER` number and the
+  controller's own words, or `null`. The time is `null` when the log no
+  longer shows the beginning
+- `log`: up to 50 of the newest lines from the print service log on the
+  accepted microSD card, oldest first, or `null` without a readable log
+
+The [log reader](../../common/print/diagnostics_log_extract.c) keeps only
+fields on a fixed list. It never copies a file, macro or material name.
+The controller's words are copied up to the first character that is not a
+letter, a digit, a space or one of ``.,:_!?()[]=+-``. The controller puts
+an unknown command in quotes, so text from a print file is cut there. A
+line that repeats the last status is left out, unless a target temperature
+or the state changed. The Web API reads the card and the log on its settings
+worker, so status updates and print controls go on meanwhile.
+
+The print service's log writer and both exports now allow the check of the
+accepted card up to a second. Before, the writer gave up after 25 ms and
+lost the record. On an emulated printer with four busy loops, 14 of 120
+exports with the 25 ms limit came without the log, and the service lost a
+record. With the longer limit all 120 had it.
+
+The [writer test](../../printsvc/tests/test_diagnostics_sd.c) sends private
+names through the real log writer and compares the summary made from its
+files. The [print service test](../../printsvc/tests/test_printsvc.c)
+covers a full log, private values in every text field and the size limit.
+The [USB test](../../ui/tests/test_usb_media.c) refuses a file that is not
+such a summary.
+
+On an emulated printer that had stopped on ER202 (`HEATER_ERROR`):
+
+- the HTTPS route refused a request without a session and returned about
+  10 KB with one
+- the file named the versions, ER202 with its time, and 50 lines in order
+- **Save summary to USB** wrote the same content to an emulated USB stick
+- a second tap reported that the file exists and left it unchanged
+- no file name from the log was in either file
+
+**TARGET pending.** Save the file on a printer after a real fault and
+inspect it privately.

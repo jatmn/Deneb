@@ -78,7 +78,7 @@ const context = {
                 if (url === '/deneb/notices') return Promise.resolve({print_interrupted: null, update: null});
                 if (url === '/deneb/admin/storage') return storage();
                 assert.equal(url, '/deneb/admin/diagnostics');
-                return Promise.resolve({schema: 1, connected: 0});
+                return Promise.resolve({schema: 2, connected: 0});
             }
         }
     }
@@ -370,7 +370,7 @@ async function run() {
     await client.download();
     assert.ok(clicked);
     assert.equal(revoked, 'blob:fixture');
-    assert.deepEqual(JSON.parse(await blob.text()), {schema: 1, connected: 0});
+    assert.deepEqual(JSON.parse(await blob.text()), {schema: 2, connected: 0});
 
     const get = context.Deneb.api.get;
     const diagnostics = field('diag-result');
@@ -383,7 +383,7 @@ async function run() {
         signal = abort;
         return new Promise(resolve => { answer = resolve; });
     };
-    const sample = {schema: 1, connected: 1, air_manager: 1, nozzle_deci_c: 2051,
+    const sample = {schema: 2, connected: 1, air_manager: 1, nozzle_deci_c: 2051,
         bed_deci_c: null, volume_deci_c: -23, sent: 74, ack: 71, resend: 3, reject: 4};
     const reading = client.readDiagnostics();
     assert(read.disabled);
@@ -402,8 +402,8 @@ async function run() {
         return diagnostics.textContent;
     }
     assert.match(await refresh({...sample, air_manager: 0}), /absent\n.*volume · —/);
-    assert.match(await refresh({schema: 1, connected: 0}), /read_at · [^\n]+\nweb.status.offline$/);
-    for (const bad of [{schema: 2}, {connected: false}, {nozzle_deci_c: 5001},
+    assert.match(await refresh({schema: 2, connected: 0}), /read_at · [^\n]+\nweb.status.offline$/);
+    for (const bad of [{schema: 1}, {connected: false}, {nozzle_deci_c: 5001},
         {ack: -1}, {bed_deci_c: '22'}, {volume_deci_c: 1.5}, {resend: 2 ** 31}]) {
         assert.equal(await refresh({...sample, ...bad}), 'web.diag.failed');
     }

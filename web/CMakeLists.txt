@@ -64,6 +64,7 @@ set(DENEB_API_SOURCES
     ../common/print/buildplate_level.c
     ../common/print/command_format.c
     ../common/print/diagnostics_export.c
+    ../common/print/diagnostics_log_extract.c
     ../common/print/frame_light.c
     ../common/print/gcode_command.c
     ../common/print/json_field.c
@@ -272,7 +273,8 @@ set_tests_properties(deneb-admin-format-rejects-stub PROPERTIES
 add_executable(deneb-admin-storage-tests tests/test_admin_storage.c src/api_http.c src/api_print_job.c src/upload_spool.c
     src/json_writer.c ../common/print/print_job_file.c ../common/print/print_job_review.c
     ../common/print/print_profile.c ../common/print/print_state_rules.c ../common/print/material_catalog.c
-    ../common/print/sha256.c ../common/print/saved_job.c)
+    ../common/print/sha256.c ../common/print/saved_job.c
+    ../common/print/diagnostics_export.c ../common/print/diagnostics_log_extract.c)
 target_include_directories(deneb-admin-storage-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
 target_compile_definitions(deneb-admin-storage-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_IMAGE_STORAGE
     DENEB_PRINT_JOB_LOCAL_SCAN_DIR=".")

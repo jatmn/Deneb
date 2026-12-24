@@ -178,8 +178,8 @@ navigation or safety-related actions.
 4. Diagnostics / save logs
 
    The installed build shows Air Manager presence, build-volume temperature
-   and a fan toggle. Its USB export saves a short JSON summary without logs,
-   settings or LAN history. Scroll down to **LAN requests** or tap the
+   and a fan toggle. Its USB export saves a JSON summary with the last fault
+   and recent print service events, without settings or LAN history. Scroll down to **LAN requests** or tap the
    **LAN request** badge on Status within 15 seconds to see the five latest
    attempts. The [host examples](TOUCHSCREEN_SCREEN_CATALOG.md) use sample
    data. A routed request can still be refused.

@@ -275,7 +275,7 @@ administration. They also need HTTPS and a finished setup.
 | `PUT /api/v1/deneb/admin/reject-job-warnings` | Reject or allow warnings on the next job check. Only available with installed Web pages enabled. Mandatory refusals always apply |
 | `PUT /api/v1/deneb/admin/wifi` | Join another Wi-Fi network. Refused during a print |
 | `GET /api/v1/deneb/admin/activity` | Up to five recent LAN write attempts, newest first |
-| `GET /api/v1/deneb/admin/diagnostics` | Redacted diagnostics summary |
+| `GET /api/v1/deneb/admin/diagnostics` | Versions, status, last fault and up to 50 filtered print service log lines. No file names, network details or passwords |
 | `GET /api/v1/deneb/admin/profile` | Configured nozzle size and material labels, read on the settings worker |
 | `POST /api/v1/deneb/admin/upload` | Reserve an upload key |
 | `GET /api/v1/deneb/admin/storage` | Free print storage on the card, or why it cannot be used |

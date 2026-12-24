@@ -2,6 +2,7 @@
 /* The HTTPS fixture measures its working directory. Exercise the image
  * worker here with a simulated card and the real upload reserve. */
 #include "../src/api_admin.c"
+#include "diagnostics_log_extract.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <sys/statvfs.h>
@@ -220,9 +221,43 @@ static void check_storage(unsigned blocks, const char *expected)
     free(resp.body);
 }
 
+static printer_state_t live;
+const printer_state_t *backend_zmq_get_state(void) { return &live; }
+
+/* The request loop only takes the status. The card and its log can take a
+ * second, so they wait for the worker. */
+static void check_diagnostics(void)
+{
+    http_request_t req = { .method = "GET", .image_https = 1 };
+    http_response_t resp;
+    api_http_response_init(&resp);
+    char root[] = "logs-XXXXXX";
+    assert(mkdtemp(root) && !chdir(root) && !mkdir(DENEB_SD_LOG_DIR, 0700));
+    FILE *log = fopen(DENEB_SD_LOG_DIR "/" DENEB_SD_LOG_NAME, "w");
+    assert(log && fputs(DENEB_SD_LOG_HEADER "ts=\"t1\" event=log_open component=deneb-printsvc\n", log) >= 0);
+    assert(!fclose(log));
+    live = (printer_state_t){ .connected = true, .flow_sent = 41 };
+    acquisitions = 0;
+    resp.admin_action = ADMIN_BUSY;
+    api_admin_diagnostics_get(&req, &resp);
+    assert(resp.status_code == 503 && resp.admin_action == ADMIN_BUSY);
+    free(resp.body);
+    api_http_response_init(&resp);
+    api_admin_diagnostics_get(&req, &resp);
+    assert(resp.admin_action == ADMIN_DIAGNOSTICS && !resp.body && !acquisitions);
+    live.flow_sent = 42;
+    read_diagnostics(&resp);
+    assert(resp.status_code == 200 && acquisitions == 1 && volume < 0);
+    assert(strstr(resp.body, "\"sent\":41,") && strstr(resp.body, "\"log\":[\n\"t1 log_open\"\n]}\n"));
+    free(resp.body);
+    assert(!unlink(DENEB_SD_LOG_DIR "/" DENEB_SD_LOG_NAME) && !rmdir(DENEB_SD_LOG_DIR));
+    assert(!chdir("..") && !rmdir(root));
+}
+
 int main(void)
 {
     check_files();
+    check_diagnostics();
     /* 256 blocks are reserved for metadata. */
     check_storage(255, "{\"free_bytes\":0}");
     check_storage(256, "{\"free_bytes\":0}");

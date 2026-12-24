@@ -384,7 +384,7 @@
   "network.eth_status_dhcp_fmt": "%s (DHCP)",
   "network.not_connected": "not moored",
   "network.eth_reset": "Ethernet reset to DHCP, arrr",
-  "diagnostics.message": "Stow temperatures and ship status on USB. No names, logs or settings.",
+  "diagnostics.message": "Stow versions, status, the last fault and recent events on USB. No file names, network details or passwords.",
   "diagnostics.web_only": "Fetch this summary from the Web settings. Stowin' on USB comes later.",
   "diagnostics.export_logs": "Stow Summary on USB",
   "diagnostics.export_started": "Stowing summary...",

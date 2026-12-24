@@ -32,7 +32,8 @@ int backend_zmq_send_command(const char *verb, const char *payload)
 static int send_action(int prepare, const char *body)
 {
     http_request_t req = {.image_https = 1, .content_type = "text/plain"};
-    http_response_t resp = {.status_code = 200};
+    /* The settings worker may be busy. These requests do not need it. */
+    http_response_t resp = {.status_code = 200, .admin_action = ADMIN_BUSY};
     strcpy(req.method, prepare ? "POST" : "PUT");
     strcpy(req.body, body);
     req.body_len = (int)strlen(body);
@@ -44,7 +45,7 @@ static int send_action(int prepare, const char *body)
 static int acknowledge(const char *body)
 {
     http_request_t req = {.method = "POST", .image_https = 1, .content_type = "text/plain"};
-    http_response_t resp = {.status_code = 200};
+    http_response_t resp = {.status_code = 200, .admin_action = ADMIN_BUSY};
     strcpy(req.body, body);
     req.body_len = (int)strlen(body);
     api_admin_ack_file_refusal(&req, &resp);

@@ -15,6 +15,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
@@ -318,12 +319,16 @@ static void *write_summary(void *unused)
     /* Unreachable: export_summary_cb returns early under the same switch,
      * and the RAM preview has no writable USB mount to save through. */
     deneb_export_result_t result = DENEB_EXPORT_FAILED;
-#elif defined(DENEB_USB_MEDIA)
-    char json[DENEB_DIAGNOSTICS_SUMMARY_SIZE];
-    deneb_export_result_t result = deneb_diagnostics_summary(&snapshot, json, sizeof(json)) < 0 ?
-        DENEB_EXPORT_FAILED : (deneb_export_result_t)usb_media_export(json);
 #else
-    deneb_export_result_t result = deneb_diagnostics_export_usb(&snapshot);
+    int count;
+    char *json = deneb_diagnostics_report(&snapshot, DENEB_VERSION, &count);
+    deneb_export_result_t result = !json ? DENEB_EXPORT_FAILED :
+#ifdef DENEB_USB_MEDIA
+        (deneb_export_result_t)usb_media_export(json);
+#else
+        deneb_diagnostics_export_usb(json, count);
+#endif
+    free(json);
 #endif
     memset(&snapshot, 0, sizeof(snapshot));
     atomic_store(&export_state, result);

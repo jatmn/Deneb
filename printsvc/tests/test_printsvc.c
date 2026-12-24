@@ -3894,29 +3894,40 @@ static void test_diagnostics_export_helpers(void)
         .topcap_present = true, .topcap_temp_cur = 23,
         .flow_sent = 7, .flow_ack = 4, .flow_resend = 2, .flow_reject = 1,
         .filename = "../../private", .source = "private", .uuid = "private",
-        .cloud_job_id = "private", .firmware = "private", .machine_type = "private",
-        .error_key = "private", .error_category = "private", .error_detail = "private",
+        .cloud_job_id = "private", .firmware = "Apr  4 2022 13:13:25", .machine_type = "UM2C",
+        .pcb_id = 4, .pcb_id_valid = true, .error_key = "thermal_fault",
+        .error_category = "private", .error_detail = "Error:HEATER_ERROR:0",
         .flow_last_response = "private\n\"extra\":1", .current_req = "private"
     };
+    const deneb_diagnostics_facts_t facts = {
+        .version = "v1.2-3-gabc", .time = "2026-12-24T07:26:21+0000", .uptime_s = 4242
+    };
     const char expected[] =
-        "{\"schema\":1,\"connected\":1,\"printing\":1,\"paused\":0,\"fault\":1,"
+        "{\"schema\":2,\"deneb\":\"v1.2-3-gabc\",\"time\":\"2026-12-24T07:26:21+0000\","
+        "\"uptime_s\":4242,\"connected\":1,\n"
+        "\"controller\":\"Apr  4 2022 13:13:25\",\"machine\":\"UM2C\",\"pcb\":4,\n"
+        "\"printing\":1,\"paused\":0,\"fault\":1,"
         "\"air_manager\":1,\"nozzle_deci_c\":243,\"bed_deci_c\":-13,\"volume_deci_c\":230,"
-        "\"sent\":7,\"ack\":4,\"resend\":2,\"reject\":1}\n";
-    char buffer[DENEB_DIAGNOSTICS_SUMMARY_SIZE];
-    assert(deneb_diagnostics_summary(&state, buffer, sizeof(buffer)) == (int)strlen(expected));
+        "\"sent\":7,\"ack\":4,\"resend\":2,\"reject\":1,\n"
+        "\"last_fault\":{\"time\":null,\"key\":\"thermal_fault\",\"code\":\"ER202\","
+        "\"text\":\"Error:HEATER_ERROR:0\"},\n\"log\":null}\n";
+    static char buffer[DENEB_DIAGNOSTICS_SUMMARY_SIZE];
+    assert(deneb_diagnostics_summary(&state, &facts, buffer, sizeof(buffer)) == (int)strlen(expected));
     assert(!strcmp(buffer, expected));
-    assert(deneb_diagnostics_summary(&state, buffer, strlen(expected)) < 0 && !buffer[0]);
-    assert(deneb_diagnostics_summary(NULL, buffer, sizeof(buffer)) < 0);
-    assert(deneb_diagnostics_summary(&state, NULL, sizeof(buffer)) < 0);
+    assert(deneb_diagnostics_summary(&state, &facts, buffer, strlen(expected)) < 0 && !buffer[0]);
+    assert(deneb_diagnostics_summary(NULL, &facts, buffer, sizeof(buffer)) < 0);
+    assert(deneb_diagnostics_summary(&state, NULL, buffer, sizeof(buffer)) < 0);
+    assert(deneb_diagnostics_summary(&state, &facts, NULL, sizeof(buffer)) < 0);
 
     char path[] = "./diag-usb-XXXXXX";
     assert(mkdtemp(path));
     int dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     assert(dir >= 0);
-    assert(deneb_diagnostics_export_at(AT_FDCWD, &state) == DENEB_EXPORT_FAILED);
-    assert(deneb_diagnostics_export_at(dir, NULL) == DENEB_EXPORT_FAILED);
+    const int length = (int)strlen(expected);
+    assert(deneb_diagnostics_write_at(AT_FDCWD, expected, length) == DENEB_EXPORT_FAILED);
+    assert(deneb_diagnostics_write_at(dir, NULL, length) == DENEB_EXPORT_FAILED);
     assert(!symlinkat("other-file", dir, DENEB_DIAGNOSTICS_FILENAME));
-    assert(deneb_diagnostics_export_at(dir, &state) == DENEB_EXPORT_EXISTS);
+    assert(deneb_diagnostics_write_at(dir, expected, length) == DENEB_EXPORT_EXISTS);
     assert(faccessat(dir, "other-file", F_OK, 0) < 0 && errno == ENOENT);
     assert(!unlinkat(dir, DENEB_DIAGNOSTICS_FILENAME, 0));
 
@@ -3924,10 +3935,9 @@ static void test_diagnostics_export_helpers(void)
     char moved[64];
     snprintf(moved, sizeof(moved), "%s-moved", path);
     assert(!rename(path, moved) && !mkdir(path, 0700));
-    assert(deneb_diagnostics_export_at(dir, &state) == DENEB_EXPORT_SAVED);
+    assert(deneb_diagnostics_write_at(dir, expected, length) == DENEB_EXPORT_SAVED);
     assert(!rmdir(path)); /* still empty */
-    state.connected = false;
-    assert(deneb_diagnostics_export_at(dir, &state) == DENEB_EXPORT_EXISTS);
+    assert(deneb_diagnostics_write_at(dir, "{}\n", 3) == DENEB_EXPORT_EXISTS);
     int fd = openat(dir, DENEB_DIAGNOSTICS_FILENAME, O_RDONLY | O_NOFOLLOW);
     struct stat file;
     assert(fd >= 0 && !fstat(fd, &file) && !(file.st_mode & 077));
@@ -3936,72 +3946,195 @@ static void test_diagnostics_export_helpers(void)
     assert(!close(fd) && !unlinkat(dir, DENEB_DIAGNOSTICS_FILENAME, 0));
     assert(!close(dir) && !rmdir(moved));
 
-    assert(deneb_diagnostics_summary(&state, buffer, sizeof(buffer)) > 0);
-    assert(!strcmp(buffer, "{\"schema\":1,\"connected\":0}\n"));
+    /* Without the print service nothing cached is presented as current. */
+    state.connected = false;
+    assert(deneb_diagnostics_summary(&state, &facts, buffer, sizeof(buffer)) > 0);
+    assert(!strcmp(buffer, "{\"schema\":2,\"deneb\":\"v1.2-3-gabc\",\"time\":\"2026-12-24T07:26:21+0000\","
+                           "\"uptime_s\":4242,\"connected\":0,\n\"last_fault\":null,\n\"log\":null}\n"));
     state.connected = true;
     state.nozzle_temp_missing = true;
     state.bed_temp_cur = NAN;
     state.topcap_temp_cur = INFINITY;
-    assert(deneb_diagnostics_summary(&state, buffer, sizeof(buffer)) > 0);
+    assert(deneb_diagnostics_summary(&state, &facts, buffer, sizeof(buffer)) > 0);
     assert(strstr(buffer, "\"nozzle_deci_c\":null,\"bed_deci_c\":null,\"volume_deci_c\":null"));
     state.topcap_present = false;
     state.topcap_temp_cur = 25;
     state.bed_temp_cur = 999999;
-    assert(deneb_diagnostics_summary(&state, buffer, sizeof(buffer)) > 0);
+    assert(deneb_diagnostics_summary(&state, &facts, buffer, sizeof(buffer)) > 0);
     assert(strstr(buffer, "\"bed_deci_c\":null,\"volume_deci_c\":null"));
 }
 
-/* Every text field holds an address, network name, serial, secret or token
- * shape. None may reach the summary, which carries only fixed keys and
- * integers. The largest possible summary must fit the fixed buffer. */
+/* Job, network and account text has no way into the summary. Text from
+ * the controller ends before a command that it quotes from a print file. */
 static void test_diagnostics_export_redaction_and_bound(void)
 {
     static const char *const secrets[] = {
         "192.0.2.10", "2001:db8::10", "02:00:5e:00:53:01", "Example-SSID",
-        "SN-TEST-000001", "pw-test-secret", "Bearer tok-test", "123456789"
+        "SN-TEST-000001", "pw-test-secret", "Bearer tok-test", "Private part.gcode"
     };
+    const deneb_diagnostics_facts_t facts = {.version = "v1", .time = "now", .uptime_s = 1};
     deneb_backend_status_state_t state = {
-        .connected = true, .is_printing = true, .is_paused = true, .has_error = true,
-        .topcap_present = true, .pcb_id = 123456789, .pcb_id_valid = true,
-        .nozzle_temp_cur = -99.96f, .bed_temp_cur = -99.96f, .topcap_temp_cur = -99.96f,
-        .flow_sent = INT_MIN, .flow_ack = INT_MIN, .flow_resend = INT_MIN,
-        .flow_reject = INT_MIN, .flow_inflight = INT_MAX, .job_line_number = INT_MAX,
-        .manual_id = UINT64_MAX, .time_total = INT_MAX, .time_left = INT_MAX
+        .firmware = "Apr  4 2022 13:13:25", .machine_type = "UM2C", .error_key = "command_fault"
     };
     char *const fields[] = {
-        state.filename, state.source, state.uuid, state.cloud_job_id, state.firmware,
-        state.machine_type, state.error_key, state.error_category, state.error_detail,
-        state.flow_last_response, state.current_req
+        state.filename, state.source, state.uuid, state.plate_job_uuid, state.cloud_job_id,
+        state.job_warning, state.job_material, state.flow_last_response, state.current_req,
+        state.error_category
     };
-    const size_t sizes[] = {
-        sizeof(state.filename), sizeof(state.source), sizeof(state.uuid),
-        sizeof(state.cloud_job_id), sizeof(state.firmware), sizeof(state.machine_type),
-        sizeof(state.error_key), sizeof(state.error_category), sizeof(state.error_detail),
-        sizeof(state.flow_last_response), sizeof(state.current_req)
-    };
-    char buffer[DENEB_DIAGNOSTICS_SUMMARY_SIZE];
+    static char buffer[DENEB_DIAGNOSTICS_SUMMARY_SIZE];
     for (size_t s = 0; s < sizeof(secrets) / sizeof(secrets[0]); s++) {
         for (size_t f = 0; f < sizeof(fields) / sizeof(fields[0]); f++)
-            snprintf(fields[f], sizes[f], "%s", secrets[s]);
-        for (int connected = 0; connected < 2; connected++) {
-            state.connected = connected;
-            int n = deneb_diagnostics_summary(&state, buffer, sizeof(buffer));
-            assert(n > 0 && (size_t)n < sizeof(buffer) && buffer[n - 1] == '\n');
-            for (size_t k = 0; k < sizeof(secrets) / sizeof(secrets[0]); k++)
-                assert(!strstr(buffer, secrets[k]));
-            /* No dot, letter outside key names, space, slash or at sign. */
-            assert(strspn(buffer, "{}\":,_-0123456789abcdefghijklmnopqrstuvwxyz\n") == (size_t)n);
+            snprintf(fields[f], 32, "%s", secrets[s]);
+        for (int form = 0; form < 4; form++) {
+            static const char *const errors[] = {
+                "Error:Unknown command: \"M117 %s\"", "Error:open failed /home/3D/%s",
+                "Error:bad line \\%s", "Error:bad line\n%s"
+            };
+            snprintf(state.error_detail, sizeof(state.error_detail), errors[form], secrets[s]);
+            for (int connected = 0; connected < 2; connected++) {
+                state.connected = connected;
+                int n = deneb_diagnostics_summary(&state, &facts, buffer, sizeof(buffer));
+                assert(n > 0 && (size_t)n < sizeof(buffer) && buffer[n - 1] == '\n');
+                assert(!strstr(buffer, secrets[s]) && !strpbrk(buffer, "\\/<>&"));
+                assert(!connected == !strstr(buffer, "\"text\":\"Error:"));
+            }
         }
     }
-    const char largest[] =
-        "{\"schema\":1,\"connected\":1,\"printing\":1,\"paused\":1,\"fault\":1,"
-        "\"air_manager\":1,\"nozzle_deci_c\":-1000,\"bed_deci_c\":-1000,\"volume_deci_c\":-1000,"
-        "\"sent\":-2147483648,\"ack\":-2147483648,\"resend\":-2147483648,"
-        "\"reject\":-2147483648}\n";
-    assert(sizeof(largest) <= DENEB_DIAGNOSTICS_SUMMARY_SIZE);
-    assert(deneb_diagnostics_summary(&state, buffer, sizeof(buffer)) == (int)strlen(largest));
-    assert(!strcmp(buffer, largest));
-    assert(deneb_diagnostics_summary(&state, buffer, strlen(largest)) < 0 && !buffer[0]);
+
+    /* The longest log lines and values still fit. */
+    static deneb_log_extract_t log;
+    log.count = DENEB_LOG_EXTRACT_LINES;
+    for (size_t i = 0; i < DENEB_LOG_EXTRACT_LINES; i++)
+        memset(log.lines[i], 'a', DENEB_LOG_EXTRACT_LINE_SIZE - 1);
+    memset(log.fault_time, '1', sizeof(log.fault_time) - 1);
+    memset(log.fault_key, 'k', sizeof(log.fault_key) - 1);
+    memset(log.fault_detail, 'd', sizeof(log.fault_detail) - 1);
+    memset(state.firmware, 'f', sizeof(state.firmware) - 1);
+    memset(state.machine_type, 'm', sizeof(state.machine_type) - 1);
+    memset(state.error_key, 'k', sizeof(state.error_key) - 1);
+    memset(state.error_detail, 'd', sizeof(state.error_detail) - 1);
+    state.error_detail[sizeof(state.error_detail) - 1] = '\0';
+    state.flow_sent = state.flow_ack = state.flow_resend = state.flow_reject = INT_MIN;
+    char version[256];
+    memset(version, 'v', sizeof(version) - 1);
+    version[sizeof(version) - 1] = '\0';
+    const deneb_diagnostics_facts_t largest = {
+        .version = version, .time = "2026-12-24T07:26:21+0000", .uptime_s = LONG_MAX, .log = &log
+    };
+    int n = deneb_diagnostics_summary(&state, &largest, buffer, sizeof(buffer));
+    assert(n > DENEB_LOG_EXTRACT_LINES * DENEB_LOG_EXTRACT_LINE_SIZE);
+    assert(strstr(buffer, "\"time\":\"1111111111111111111111111111111\",\"key\":\"kkkk"));
+}
+
+static void write_log(int dir, const char *name, const char *text)
+{
+    int fd = openat(dir, name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    assert(fd >= 0 && write(fd, text, strlen(text)) == (ssize_t)strlen(text) && !close(fd));
+}
+
+#define LOG_STATUS(time, phase, active, line, key, detail) \
+    "ts=\"" time "\" event=status component=deneb-printsvc stock.req=\"Printing\" " \
+    "stock.file=\"/home/3D/Private \\\"part\\\".gcode\" stock.headTcur=23.1 native.phase=" phase \
+    " native.active=" active " native.jobLine=" line " serial.lastFlowResponse=\"o900F5E\" " \
+    "native.errorKey=\"" key "\" native.errorDetail=\"" detail "\" \n"
+
+static void test_diagnostics_log_extract(void)
+{
+    static const char previous[] = DENEB_SD_LOG_NAME DENEB_DIAG_PREVIOUS_SUFFIX;
+    static const char fault[] = "Error:HEATER_ERROR:0";
+    static deneb_log_extract_t log;
+    char path[] = "./diag-log-XXXXXX";
+    assert(mkdtemp(path));
+    int dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    assert(dir >= 0 && !deneb_log_extract(dir, &log));
+
+    /* A file that is not ours is never read, not even through a link. */
+    write_log(dir, DENEB_SD_LOG_NAME, LOG_STATUS("t1", "idle", "0", "0", "none", ""));
+    assert(!deneb_log_extract(dir, &log));
+    write_log(dir, "other", DENEB_SD_LOG_HEADER);
+    assert(!symlinkat("other", dir, previous) && !deneb_log_extract(dir, &log));
+    assert(!unlinkat(dir, previous, 0) && !unlinkat(dir, "other", 0));
+
+    /* The fault began in the older file. Its repeats are left out, as are
+     * unlisted fields, broken lines and one that is still being written. */
+    char text[4096];
+    snprintf(text, sizeof(text), "%s%s%s%s%s", DENEB_SD_LOG_HEADER,
+             LOG_STATUS("t1", "printing", "1", "41", "none", ""),
+             LOG_STATUS("t2", "printing", "1", "42", "none", ""),
+             LOG_STATUS("t3", "error", "0", "42", "thermal_fault", "Error:HEATER_ERROR:0"),
+             LOG_STATUS("t4", "error", "0", "42", "thermal_fault", "Error:HEATER_ERROR:0"));
+    write_log(dir, previous, text);
+    snprintf(text, sizeof(text), "%s%s%s%s%s%s", DENEB_SD_LOG_HEADER,
+             "ts=\"t5\" event=command component=deneb-printsvc command.verb=\"MACRO\" "
+             "command.file=\"Private.gcode\" command.macro=\"/etc/private.gcode\" "
+             "command.gcodeCount=0 result=ok rc=0 latencyMs=3\n",
+             LOG_STATUS("t6", "error", "0", "42", "thermal_fault", "Error:HEATER_ERROR:0"),
+             "event=storage_probe component=deneb-printsvc\n",
+             "ts=\"t7\" event=status stock.req=\"Private\n",
+             "ts=\"t8\" event=log_close comp");
+    write_log(dir, DENEB_SD_LOG_NAME, text);
+    assert(deneb_log_extract(dir, &log) && log.count == 4);
+    assert(!strcmp(deneb_log_extract_line(&log, 0), "t1 status stock.req=Printing stock.headTcur=23.1 "
+        "native.phase=printing native.active=1 native.jobLine=41 native.errorKey=none native.errorDetail="));
+    assert(strstr(deneb_log_extract_line(&log, 1), "native.jobLine=42"));
+    assert(strstr(deneb_log_extract_line(&log, 2), "native.errorDetail=Error:HEATER_ERROR:0"));
+    assert(!strcmp(deneb_log_extract_line(&log, 3),
+                   "t5 command command.verb=MACRO command.gcodeCount=0 result=ok rc=0 latencyMs=3"));
+    assert(!strcmp(log.fault_time, "t3") && !strcmp(log.fault_key, "thermal_fault") &&
+           !strcmp(log.fault_detail, fault));
+
+    /* The status gives the current fault, and the log the time it began. */
+    static char buffer[DENEB_DIAGNOSTICS_SUMMARY_SIZE];
+    const deneb_diagnostics_facts_t facts = {.version = "v1", .time = "t9", .log = &log};
+    deneb_backend_status_state_t state = {
+        .connected = true, .error_key = "thermal_fault", .error_detail = "Error:HEATER_ERROR:0"
+    };
+    static const char began[] = "\"last_fault\":{\"time\":\"t3\",\"key\":\"thermal_fault\",\"code\":\"ER202\"";
+    assert(deneb_diagnostics_summary(&state, &facts, buffer, sizeof(buffer)) > 0 && strstr(buffer, began));
+    assert(strstr(buffer, "\"log\":[\n\"t1 status ") && strstr(buffer, " latencyMs=3\"\n]}\n"));
+    /* It is still the last fault after the error was closed. */
+    strcpy(state.error_key, "none");
+    assert(deneb_diagnostics_summary(&state, &facts, buffer, sizeof(buffer)) > 0 && strstr(buffer, began));
+    /* Never give another fault that time. */
+    strcpy(state.error_key, "serial_fault");
+    strcpy(state.error_detail, "resume heat not confirmed");
+    assert(deneb_diagnostics_summary(&state, &facts, buffer, sizeof(buffer)) > 0 &&
+           strstr(buffer, "\"last_fault\":{\"time\":null,\"key\":\"serial_fault\",\"code\":null,"
+                          "\"text\":\"resume heat not confirmed\"}"));
+
+    /* Without the older file nobody knows when the fault began. */
+    assert(!unlinkat(dir, previous, 0) && deneb_log_extract(dir, &log));
+    assert(!log.fault_time[0] && !strcmp(log.fault_key, "thermal_fault"));
+    strcpy(state.error_key, "thermal_fault");
+    strcpy(state.error_detail, fault);
+    assert(deneb_diagnostics_summary(&state, &facts, buffer, sizeof(buffer)) > 0 &&
+           strstr(buffer, "\"last_fault\":{\"time\":null,\"key\":\"thermal_fault\",\"code\":\"ER202\""));
+    /* It does when the log starts with the service. A new target is news. */
+    snprintf(text, sizeof(text), "%s%s%s%s%s%s", DENEB_SD_LOG_HEADER,
+             "ts=\"s0\" event=log_open component=deneb-printsvc\n",
+             LOG_STATUS("s1", "idle", "0 stock.headTset=0.0 stock.bedTset=0.0", "0", "serial_fault", ""),
+             LOG_STATUS("s2", "idle", "0 stock.headTset=210.0 stock.bedTset=0.0", "0", "serial_fault", ""),
+             LOG_STATUS("s3", "idle", "0 stock.headTset=210.0 stock.bedTset=60.0", "0", "serial_fault", ""),
+             LOG_STATUS("s4", "idle", "0 stock.headTset=210.0 stock.bedTset=60.0", "0", "serial_fault", ""));
+    write_log(dir, DENEB_SD_LOG_NAME, text);
+    assert(deneb_log_extract(dir, &log) && log.count == 4 && !strcmp(log.fault_time, "s1"));
+    assert(strstr(deneb_log_extract_line(&log, 2), "s2 status ") &&
+           strstr(deneb_log_extract_line(&log, 3), "s3 status "));
+
+    /* Only the newest lines stay, in order. */
+    int fd = openat(dir, DENEB_SD_LOG_NAME, O_WRONLY | O_TRUNC | O_CLOEXEC);
+    assert(fd >= 0 && dprintf(fd, "%s", DENEB_SD_LOG_HEADER) > 0);
+    for (int i = 0; i < DENEB_LOG_EXTRACT_LINES + 7; i++)
+        assert(dprintf(fd, "ts=\"n%d\" event=log_open component=deneb-printsvc\n", i) > 0);
+    /* A repeat that is left out must not take the place of a kept line. */
+    for (int i = 0; i < 3; i++)
+        assert(dprintf(fd, "%s", LOG_STATUS("idle", "idle", "0", "0", "none", "")) > 0);
+    assert(!close(fd));
+    assert(deneb_log_extract(dir, &log) && log.count == DENEB_LOG_EXTRACT_LINES && !log.fault_key[0]);
+    assert(!strcmp(deneb_log_extract_line(&log, 0), "n8 log_open"));
+    assert(!strcmp(deneb_log_extract_line(&log, DENEB_LOG_EXTRACT_LINES - 2), "n56 log_open"));
+    assert(strstr(deneb_log_extract_line(&log, DENEB_LOG_EXTRACT_LINES - 1), "idle status "));
+    assert(!unlinkat(dir, DENEB_SD_LOG_NAME, 0) && !close(dir) && !rmdir(path));
 }
 
 static void test_manual_motion_helpers(void)
@@ -10070,6 +10203,7 @@ int main(int argc, char **argv)
     test_parse_int_helpers();
     test_diagnostics_export_helpers();
     test_diagnostics_export_redaction_and_bound();
+    test_diagnostics_log_extract();
     test_manual_motion_helpers();
     test_buildplate_level_helpers();
     test_material_workflow_helpers();

@@ -473,7 +473,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="View controller health, save a redacted summary to USB (no logs, history, or passwords), or open LAN requests.">
+  <a class="deneb-zoom" href="/images/screens/diagnostics.png" data-title="Diagnostics" data-caption="View controller health, save versions, status, the last fault and recent print service events to USB, or open LAN requests.">
     <div class="deneb-bezel">
       <img src="/images/screens/diagnostics.png" width="320" height="240" alt="Diagnostics scrolled down to the LAN requests button below Save summary to USB">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -483,7 +483,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Diagnostics</h3>
-    <p>View controller health, save a redacted summary to USB (no logs, history, or passwords), or open <strong>LAN requests</strong>.</p>
+    <p>View controller health, save a summary to USB, or open <strong>LAN requests</strong>. The file holds the versions, the current status, the last fault and up to 50 recent print service events. It leaves out file names, network details and passwords.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">

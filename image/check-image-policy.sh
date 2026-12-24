@@ -510,7 +510,7 @@ if (( installed )); then
     # The redacted diagnostics summary: the shared formatter, the touchscreen
     # export through its own short writable USB mount, the paired HTTPS route
     # and the Web download button.
-    summary='{"schema":1,"connected":1,"printing":'
+    summary='{"schema":2,"deneb":"'
     if ! grep -aFq "$summary" "$rootfs/usr/bin/deneb-ui" ||
        ! grep -aFq -- '--usb-export' "$rootfs/usr/bin/deneb-ui" ||
        ! grep -aFq "$summary" "$rootfs/usr/bin/deneb-api" ||

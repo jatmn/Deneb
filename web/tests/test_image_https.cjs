@@ -679,10 +679,16 @@ touch changed
     assert.equal((await jog('PUT', '123')).status, 409);
     const report = await request(true, diagnostics);
     assert.match(report.headers['cache-control'], /no-store/);
-    assert.deepEqual(JSON.parse(report.data), {
-        schema: 1, connected: 1, ack: 0, sent: 0, resend: 0, reject: 0,
+    const summary = JSON.parse(report.data);
+    assert.match(summary.time, /^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}$/);
+    assert(summary.deneb && Number.isInteger(summary.uptime_s) && summary.uptime_s > 0);
+    assert.deepEqual(summary, {
+        schema: 2, deneb: summary.deneb, time: summary.time, uptime_s: summary.uptime_s, connected: 1,
+        controller: '', machine: '', pcb: -1,
+        ack: 0, sent: 0, resend: 0, reject: 0,
         printing: 0, paused: 0, fault: 0, air_manager: 0,
-        nozzle_deci_c: 0, bed_deci_c: 0, volume_deci_c: null
+        nozzle_deci_c: 0, bed_deci_c: 0, volume_deci_c: null,
+        last_fault: null, log: null
     });
     assert.equal(fs.existsSync(pairFile), false);
     assert.equal(await pair(JSON.parse(body), code), 403);
