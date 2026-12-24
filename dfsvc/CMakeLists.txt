@@ -115,7 +115,8 @@ if(NOT CMAKE_CROSSCOMPILING)
     get_target_property(df_sources deneb-dfsvc SOURCES)
     list(REMOVE_ITEM df_sources src/main.c)
     target_sources(deneb-df-tls-tests PRIVATE ${df_sources})
-    target_compile_definitions(deneb-df-tls-tests PRIVATE DENEB_RELEASE_CHECK)
+    target_compile_definitions(deneb-df-tls-tests PRIVATE DENEB_RELEASE_CHECK
+        DENEB_CLUSTER_UCI_CONFIG_DIR="config")
     # No test may rename the machine it runs on.
     target_link_options(deneb-df-tls-tests PRIVATE -Wl,--wrap=sethostname)
     add_test(NAME deneb-df-tls-tests COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_tls.sh"
@@ -127,7 +128,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         ../common/print/printer_identity.c)
     target_link_options(deneb-df-response-tests PRIVATE -Wl,--wrap=sethostname -Wl,--wrap=gethostname)
     target_compile_definitions(deneb-df-response-tests PRIVATE
-        DENEB_DF_TRANSFER_FILE="transfer"
+        DENEB_DF_TRANSFER_FILE="transfer" DENEB_CLUSTER_UCI_CONFIG_DIR="config"
         DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles")
     add_test(NAME deneb-df-response-tests COMMAND deneb-df-response-tests)
     set_tests_properties(deneb-df-response-tests PROPERTIES TIMEOUT 10)

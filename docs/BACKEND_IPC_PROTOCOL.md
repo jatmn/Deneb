@@ -323,9 +323,11 @@ known.
 `common/print/printer_identity.*` owns the fallback hostname and system GUID
 reads shared by Cura cluster printer/job responses and UM system endpoints. It
 also owns renaming the printer, for a USB network import and Digital Factory. It
-saves the name and makes it the running hostname, and keeps the old hostname
-when the name cannot be saved. `common/print/printer_name_watch.*` tells the
-Home screen and `deneb-mdns` when to read the name again.
+saves the name together with the other settings of an import and makes it the
+running hostname. When one settings file cannot be saved, it keeps the old
+hostname and writes back the files that it already saved.
+`common/print/printer_name_watch.*` tells the Home screen and `deneb-mdns` when
+to read the name again.
 `common/print/material_catalog.*` owns Cura/touchscreen material XML
 GUID/version parsing, safe catalog record storage, and dynamic
 stock-plus-uploaded material response assembly.

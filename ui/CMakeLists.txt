@@ -640,6 +640,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
             src/tls_fingerprint.c ../common/print/sha256.c)
         target_include_directories(${network_test} PRIVATE ${DENEB_UI_INCLUDE_DIRS})
         target_compile_definitions(${network_test} PRIVATE LV_DISABLE_API_MAPPING LOCALE_DIR="."
+            DENEB_CLUSTER_UCI_CONFIG_DIR="config"
             NETWORK_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}")
         target_compile_options(${network_test} PRIVATE -ffunction-sections -fdata-sections)
         target_link_options(${network_test} PRIVATE -Wl,--gc-sections

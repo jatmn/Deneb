@@ -562,41 +562,56 @@ static void test_printer_rename(void)
     ws_client_t ws = {0};
     const char request[] = "{\"action\":\"rename\",\"action_details\":"
                            "{\"name\":\"Longest " NAME_SUFFIX "\"}}";
+    /* A name that was not saved must not stay staged: uci get returns it. */
 #define SAVE_CALLS \
+        "-q set ultimaker.option.printer_name=" EXPECTED_NAME "\n" \
         "-q set system.@system[0].hostname=" EXPECTED_NAME "\n" \
         "-q set network.wwan.hostname=" EXPECTED_NAME "\n" \
-        "-q set ultimaker.option.printer_name=" EXPECTED_NAME "\n" \
-        "-q commit system\n-q commit network\n-q commit ultimaker\n"
-    /* A name that was not saved must not stay staged: uci get returns it. */
-#define REVERT_CALLS \
-        "-q revert system.@system[0].hostname\n" \
-        "-q revert network.wwan.hostname\n" \
-        "-q revert ultimaker.option.printer_name\n"
-    static const char *const expected[] = {SAVE_CALLS, SAVE_CALLS REVERT_CALLS, ""};
+        "-q commit ultimaker\n-q commit system\n"
+#define REVERT_SYSTEM "-q revert system\n-q revert network\n"
+    static const char *const expected[] = {
+        SAVE_CALLS "-q commit network\n",
+        SAVE_CALLS "-q revert ultimaker\n-q import ultimaker\n" REVERT_SYSTEM,
+        "-q revert ultimaker\n" REVERT_SYSTEM
+    };
+    static const char *const packages[] = {"config/ultimaker", "config/system", "config/network"};
     FILE *uci = fopen("uci", "w");
-    assert(uci);
+    assert(uci && !mkdir("config", 0700));
     fputs("#!/bin/sh\n"
           "echo \"$*\" >> calls\n"
-          "test \"$*\" != '-q commit ultimaker' || test -z \"$FAIL_COMMIT\"\n", uci);
+          "case $2 in\n"
+          "commit) test \"$3\" != \"$FAIL_COMMIT\" && echo new > new && /bin/mv new config/$3;;\n"
+          "import) /bin/cat > new && /bin/mv new config/$3;;\nesac\n", uci);
     assert(!fclose(uci) && !chmod("uci", 0700));
     assert(!setenv("PATH", ".", 1));
     fail_after = sizeof(captured);
-    /* Success, failed persistence, then failed live hostname change. */
+    /* Success, a failure after the first package was saved, then a failed
+     * live hostname change. */
     for (int i = 0; i < 3; ++i) {
-        assert(!setenv("FAIL_COMMIT", i == 1 ? "yes" : "", 1));
+        for (int j = 0; j < 3; ++j) {
+            FILE *config = fopen(packages[j], "w");
+            assert(config && fputs("old\n", config) >= 0 && !fclose(config));
+        }
+        assert(!setenv("FAIL_COMMIT", i == 1 ? "system" : "", 1));
         fail_hostname = i == 2;
         strcpy(running_name, "Before");
         capture_size = 0;
         handle_printer_action_request(NULL, &ws, request);
         check_action_status(i == 0);
         assert(!strcmp(running_name, i == 0 ? EXPECTED_NAME : "Before"));
-        char calls[sizeof(SAVE_CALLS REVERT_CALLS)] = "";
+        for (int j = 0; j < 3; ++j) {
+            char saved[8] = "";
+            FILE *config = fopen(packages[j], "r");
+            assert(config && fgets(saved, sizeof(saved), config) && !fclose(config));
+            assert(!strcmp(saved, i == 0 ? "new\n" : "old\n") && !unlink(packages[j]));
+        }
+        char calls[512] = "";
         FILE *log = fopen("calls", "a+");
         assert(log && fread(calls, 1, sizeof(calls), log) == strlen(expected[i]));
         assert(!strcmp(calls, expected[i]));
         assert(!fclose(log) && !unlink("calls"));
     }
-    assert(!setenv("PATH", "/nonexistent", 1) && !unlink("uci"));
+    assert(!setenv("PATH", "/nonexistent", 1) && !unlink("uci") && !rmdir("config"));
 }
 
 int main(void)

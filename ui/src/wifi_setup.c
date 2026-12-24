@@ -289,15 +289,6 @@ wifi_result_t wifi_setup_apply(const wifi_config_t *cfg)
         system("uci delete network.wwan.dns 2>/dev/null");
     }
 
-    /* A file without a hostname changes no name. Use a new one before the
-     * network restart sends it to DHCP. If that fails, drop the settings
-     * above too: nothing of the file is saved. */
-    if (cfg->hostname[0] != '\0' &&
-        deneb_printer_identity_set_name(cfg->hostname, "network.wwan.hostname") != 0) {
-        system("uci revert wireless; uci revert network");
-        return WIFI_ERR_UCI_FAIL;
-    }
-
     /* Configure NTP server if specified */
     if (cfg->ntp_server[0] != '\0') {
         /* Remove existing NTP servers and add new ones */
@@ -312,9 +303,10 @@ wifi_result_t wifi_setup_apply(const wifi_config_t *cfg)
         }
     }
 
-    /* Commit all changes */
-    rc = system("uci commit");
-    if (rc != 0)
+    /* Save the whole file or nothing of it. A file without a hostname
+     * changes no name. A new one is in use before the network restart sends
+     * it to DHCP. */
+    if (deneb_printer_identity_save(cfg->hostname, "network.wwan.hostname", "wireless") != 0)
         return WIFI_ERR_UCI_FAIL;
 
     /* Restart networking to apply */

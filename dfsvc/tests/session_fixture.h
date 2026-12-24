@@ -166,6 +166,13 @@ static void run_sessions(const char *port, unsigned count)
             "system.*.hostname) read -r name < name && echo \"$name\" ;;\n"
             "esac\n", port);
     assert(!fclose(uci) && !chmod("uci", 0700));
+    /* A rename opens the saved files that it replaces. */
+    static const char *const saved[] = {"config/ultimaker", "config/system", "config/network"};
+    assert(!mkdir("config", 0700));
+    for (size_t i = 0; i < 3; ++i) {
+        FILE *config = fopen(saved[i], "w");
+        assert(config && !fclose(config));
+    }
     assert(!symlink("uci", "hostname") && !symlink("uci", "ip") && !symlink("uci", "awk"));
     strcpy(status_path, "status");
     create_pair_request();

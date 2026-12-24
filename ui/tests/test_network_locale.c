@@ -214,9 +214,9 @@ static void expect_no_uci_call(const char *part)
 static void expect_rename(const char *name, const char *dhcp_option)
 {
     const char *const calls[] = {
-        "sethostname %s\n", "3|set|system.@system[0].hostname=%s\n", dhcp_option,
-        "3|set|ultimaker.option.printer_name=%s\n",
-        "3|commit|system\n", "3|commit|network\n", "3|commit|ultimaker\n",
+        "sethostname %s\n", "3|set|ultimaker.option.printer_name=%s\n",
+        "3|set|system.@system[0].hostname=%s\n", dhcp_option,
+        "3|commit|ultimaker\n", "3|commit|system\n", "3|commit|network\n",
         "/etc/init.d/network restart"
     };
     FILE *file = fopen("uci-calls", "r");
@@ -428,33 +428,62 @@ static void expect_client_only(void)
     assert(!fclose(file));
 }
 
-/* A name that cannot be saved or used changes nothing and is not
- * reported as set. uci get returns staged values, so none stay. */
-static void check_failed_rename(void (*import)(lv_event_t *), const char *key,
-                                const char *dhcp_option, const char *config)
+static bool uci_called(const char *operation, const char *package)
 {
-    assert(!strcmp(running_name, "fixture"));
-    write_file("fail-commit", "");
-    assert(!unlink("uci-calls"));
-    start(import);
-    finish(locale_get(key));
-    expect_uci_call("sethostname Refused\n");
-    expect_uci_call("3|revert|system.@system[0].hostname\n");
-    expect_uci_call(dhcp_option);
-    expect_uci_call("3|revert|ultimaker.option.printer_name\n");
-    expect_uci_call(config);
-    expect_no_uci_call("restart");
-    assert(!strcmp(running_name, "fixture") && !strcmp(shown_hostname, "fixture"));
+    char expected[64], line[256];
+    bool found = false;
+    snprintf(expected, sizeof(expected), "3|%s|%s\n", operation, package);
+    FILE *file = fopen("uci-calls", "r");
+    assert(file);
+    while (fgets(line, sizeof(line), file))
+        found |= !strcmp(line, expected);
+    assert(!fclose(file));
+    return found;
+}
 
-    fail_hostname = true;
-    assert(!unlink("fail-commit") && !unlink("uci-calls"));
-    start(import);
-    finish(locale_get(key));
-    expect_uci_call(config);
-    expect_no_uci_call("Refused");
-    expect_no_uci_call("commit");
-    expect_no_uci_call("restart");
-    assert(!strcmp(running_name, "fixture") && !strcmp(shown_hostname, "fixture"));
+static void read_store(const char *directory, const char *package, char text[1024])
+{
+    char path[64];
+    snprintf(path, sizeof(path), "%s/%s", directory, package);
+    FILE *file = fopen(path, "r");
+    assert(file);
+    size_t length = fread(text, 1, 1023, file);
+    assert(length < 1023 && !fclose(file));
+    text[length] = '\0';
+}
+
+/* Fail to save each package in turn, then to change the running name. The
+ * saved files stay as they were, also those saved before the failure. uci
+ * get returns staged settings, so none stay. */
+static void check_failed_save(void (*import)(lv_event_t *), const char *key,
+                              const char *const packages[], size_t count)
+{
+    char before[4][1024], text[1024], flag[64];
+    bool named = !strcmp(packages[0], "ultimaker");
+    assert(count <= 4 && !strcmp(running_name, "fixture"));
+    for (size_t i = 0; i < count; i++)
+        read_store("config", packages[i], before[i]);
+    for (size_t failed = 0; failed < count + named; failed++) {
+        fail_hostname = failed == count;
+        if (!fail_hostname) {
+            snprintf(flag, sizeof(flag), "fail-%s", packages[failed]);
+            write_file(flag, "");
+        }
+        assert(!unlink("uci-calls"));
+        start(import);
+        finish(locale_get(key));
+        for (size_t i = 0; i < count; i++) {
+            assert(uci_called("commit", packages[i]) == (!fail_hostname && i <= failed));
+            assert(uci_called("import", packages[i]) == (!fail_hostname && i < failed));
+            read_store("config", packages[i], text);
+            assert(!strcmp(text, before[i]));
+            read_store("staged", packages[i], text);
+            assert(!text[0]);
+        }
+        expect_no_uci_call("restart");
+        assert(!strcmp(running_name, "fixture") && !strcmp(shown_hostname, "fixture"));
+        assert(fail_hostname || !unlink(flag));
+    }
     fail_hostname = false;
 }
 
@@ -464,9 +493,26 @@ int main(void)
     char directory[] = "./deneb-network-locale-XXXXXX";
     int original_directory = open(".", O_RDONLY);
     assert(original_directory >= 0 && mkdtemp(directory) && chdir(directory) == 0);
+    /* Like uci: set stages a change, commit and import replace the file. */
     write_file("uci", "#!/bin/sh\ncount=$#\n[ \"$1\" != -q ] || shift\n"
                       "printf '%s|%s|%s\\n' \"$count\" \"$1\" \"$2\" >> uci-calls\n"
-                      "[ ! -e \"fail-$1\" ]\n");
+                      "case $1 in\n"
+                      "set) echo \"$2\" >> \"staged/${2%%.*}\";;\n"
+                      "revert) : > \"staged/$2\";;\n"
+                      "import) /bin/cat > new && /bin/mv new \"config/$2\";;\n"
+                      "commit) [ ! -e \"fail-$2\" ] || exit 1\n"
+                      "/bin/cat \"config/$2\" \"staged/$2\" > new && /bin/mv new \"config/$2\" &&\n"
+                      ": > \"staged/$2\";;\nesac\n");
+    static const char *const packages[] = {"ultimaker", "system", "wireless", "network"};
+    static const char *const eth_packages[] = {"ultimaker", "system", "network"};
+    assert(!mkdir("config", 0700) && !mkdir("staged", 0700));
+    for (size_t i = 0; i < 4; i++) {
+        char path[32];
+        snprintf(path, sizeof(path), "config/%s", packages[i]);
+        write_file(path, "installed\n");
+        snprintf(path, sizeof(path), "staged/%s", packages[i]);
+        write_file(path, "");
+    }
     assert(chmod("uci", 0700) == 0 && setenv("PATH", ".", 1) == 0);
     write_file("wifi.txt", "ssid=Fixture Network\npassword=Bob's $guest key\ncountry=ca\n");
     write_file("eth.txt", "ip=192.0.2.80\ndns=192.0.2.53, 192.0.2.54\n"
@@ -488,7 +534,8 @@ int main(void)
     assert(locale_set("fixture") == 0);
     finish("New Wi-Fi Fixture Network");
     expect_no_uci_call("hostname");
-    expect_no_uci_call("printer_name");
+    expect_no_uci_call("ultimaker");
+    assert(uci_called("commit", "wireless") && uci_called("commit", "network"));
     assert(!strcmp(running_name, "deneb") && !strcmp(shown_hostname, "deneb"));
 
     start(import_eth_cb);
@@ -537,11 +584,13 @@ int main(void)
     finish("Ethernet set to DHCP");
     write_file("wifi.txt", "ssid=Fixture Network\nhostname=Refused\n");
     write_file("eth.txt", "ip=192.0.2.80\nhostname=Refused\n");
-    check_failed_rename(import_wifi_cb, "network.wifi_save_failed",
-                        "3|revert|network.wwan.hostname\n",
-                        "uci revert wireless; uci revert network\n");
-    check_failed_rename(import_eth_cb, "network.eth_save_failed",
-                        "3|revert|" EXPECTED_ETH ".hostname\n", "uci revert network\n");
+    check_failed_save(import_wifi_cb, "network.wifi_save_failed", packages, 4);
+    check_failed_save(import_eth_cb, "network.eth_save_failed", eth_packages, 3);
+    /* The same without a new name. */
+    write_file("wifi.txt", "ssid=Fixture Network\nip=192.0.2.81\nntp=ntp.example\n");
+    write_file("eth.txt", "ip=192.0.2.80\nntp=ntp.example\n");
+    check_failed_save(import_wifi_cb, "network.wifi_save_failed", packages + 1, 3);
+    check_failed_save(import_eth_cb, "network.eth_save_failed", eth_packages + 1, 2);
     write_file("wifi.txt", "ssid=Fixture Network\npassword=Bob's $guest key\ncountry=ca\n");
     write_file("eth.txt", "hostname=fixture\n");
 
@@ -596,6 +645,14 @@ int main(void)
     locale_deinit();
 
     assert(unlink("fixture.json") == 0 && unlink("eth.txt") == 0 && unlink("wifi.txt") == 0);
+    for (size_t i = 0; i < 4; i++) {
+        char path[32];
+        snprintf(path, sizeof(path), "config/%s", packages[i]);
+        assert(!unlink(path));
+        snprintf(path, sizeof(path), "staged/%s", packages[i]);
+        assert(!unlink(path));
+    }
+    assert(!rmdir("config") && !rmdir("staged"));
     assert(unlink("uci") == 0 && unlink("uci-calls") == 0);
     assert(fchdir(original_directory) == 0 && close(original_directory) == 0);
     assert(rmdir(directory) == 0);

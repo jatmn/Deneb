@@ -131,7 +131,7 @@ Use `key=value`, one per line (keys are case-insensitive; `#` or `;` starts a co
 | `dns` | No | Space-separated DNS IPv4 addresses (static IP only) | (from DHCP) |
 | `ntp` | No | Space-separated NTP servers (shared with Ethernet; omitted keeps existing list) | (unchanged) |
 
-A new `hostname` is used as soon as the import finishes. The touchscreen, the API and Cura show it without a restart.
+A new `hostname` is used as soon as the import finishes. The touchscreen, the API and Cura show it without a restart. If Cura already found the printer, click **Refresh** in its **Connect via Network** window.
 
 If you see [WiFi saved but time sync did not restart](/images/screens/wifi-time-sync.png), your Wi-Fi settings are saved—restart when idle to retry time sync.
 

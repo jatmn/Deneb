@@ -789,7 +789,7 @@ static int set_printer_name(const char *name)
     /* The only Wi-Fi interface is the station. Never rename or commit it. */
     char safe[64];
     sanitize_hostname(name, safe, sizeof(safe));
-    return deneb_printer_identity_set_name(safe, "network.wwan.hostname");
+    return deneb_printer_identity_save(safe, "network.wwan.hostname", NULL);
 }
 
 static const char *json_array_or_empty(const char *json)
