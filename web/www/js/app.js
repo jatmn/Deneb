@@ -924,6 +924,11 @@ Deneb.saveAccess = function(body, done) {
     Deneb.settingsRead++;
     var toggle = document.getElementById('auth-toggle');
     if (toggle) toggle.disabled = true;
+    var result = document.getElementById('auth-result');
+    if (result) {
+        result.removeAttribute('data-i18n');
+        result.textContent = '';
+    }
     var code = document.getElementById('pair-code');
     if (code && code.value) body.pairing_code = Deneb.pairingCode(code);
     return Deneb.api.post('/deneb/setup', body).then(function(data) {
@@ -960,7 +965,8 @@ Deneb.toggleAuth = function() {
     } else {
         var pw = document.getElementById('new-password').value;
         if (!pw) {
-            Deneb.ui.showError('Enter a password first');
+            Deneb.ui.showError(Deneb.i18n.t('web.settings.password_required', 'Enter a password first'),
+                'web.settings.password_required');
             return;
         }
         body.password = pw;
@@ -971,8 +977,11 @@ Deneb.toggleAuth = function() {
 Deneb.changePassword = function() {
     var pw = document.getElementById('new-password').value;
     if (!pw) return;
+    // A Settings page opened before the reply arrives has its own, empty line.
+    var result = document.getElementById('auth-result');
     return Deneb.saveAccess({password: pw, auth_required: true}, function() {
-        Deneb.ui.showError('Password changed');
+        result.setAttribute('data-i18n', 'web.settings.password_changed');
+        result.textContent = Deneb.i18n.t('web.settings.password_changed', 'Password changed');
     });
 };
 
@@ -980,7 +989,7 @@ Deneb.setup = function(withAuth) {
     var pw = document.getElementById('setup-password').value;
     var confirm = document.getElementById('setup-confirm').value;
     if (withAuth && pw !== confirm) {
-        Deneb.ui.showError('Passwords do not match');
+        Deneb.ui.showError(Deneb.i18n.t('web.setup.mismatch', 'Passwords do not match'), 'web.setup.mismatch');
         return;
     }
     return Deneb.saveAccess({
