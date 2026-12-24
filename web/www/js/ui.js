@@ -915,6 +915,7 @@ Deneb.ui = {
                 '<span id="bed-result" role="status"></span>' +
                 '</div>' +
                 '<button class="btn-block" onclick="Deneb.cmdCooldown()" data-i18n="web.control.cooldown">Cooldown</button>' +
+                '<p data-i18n="web.control.auto_off">The heaters turn off after 30 minutes without a new target or a material move.</p>' +
                 '</div>' +
                 '<div class="card" id="light-card" hidden>' +
                 '<h2 class="card-title" id="light-title" data-i18n="web.light.title">Frame light</h2>' +

@@ -124,6 +124,7 @@ extern const screen_ops_t screen_frame_example;
 extern const screen_ops_t screen_print_conflict_example;
 extern const screen_ops_t screen_print_review_example;
 extern const screen_ops_t screen_notice_interrupted_example, screen_notice_update_example;
+extern const screen_ops_t screen_notice_heat_off_example;
 extern const screen_ops_t screen_job_warning_example;
 extern const screen_ops_t screen_stop;
 extern const screen_ops_t screen_refusal_example, screen_refusal_waiting_example;
@@ -575,6 +576,7 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"print-review", &screen_print_review_example, NULL, NULL, NULL},
         {"print-conflict", &screen_print_conflict_example, NULL, NULL, NULL},
         {"print-interrupted", &screen_notice_interrupted_example, NULL, NULL, NULL},
+        {"heaters-off", &screen_notice_heat_off_example, NULL, NULL, NULL},
         {"firmware-updated", &screen_notice_update_example, NULL, NULL, NULL},
         {"material", &screen_material, NULL, NULL, NULL},
         {"set-material", &screen_material_brand_example, NULL, NULL, NULL},

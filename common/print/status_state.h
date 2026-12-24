@@ -50,6 +50,7 @@ typedef struct {
     int flow_resend;
     int flow_reject;
     int job_line_number;
+    uint64_t heat_off_id; /* nonzero names the last time idle heaters were turned off */
     uint64_t manual_id;
     uint64_t plate_id; /* nonzero identifies the removal confirmation */
     deneb_manual_state_t manual_state;

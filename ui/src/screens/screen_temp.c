@@ -186,7 +186,7 @@ static lv_obj_t *create_temp_control(lv_obj_t *parent, const char *title,
                                      lv_obj_t **out_cur,
                                      lv_obj_t **out_target)
 {
-    lv_obj_t *panel = ui_create_card(parent, 304, 70, 7);
+    lv_obj_t *panel = ui_create_card(parent, 304, 62, 7);
     lv_obj_set_style_pad_hor(panel, 9, 0);
 
     lv_obj_t *icon_img = lv_image_create(panel);
@@ -256,7 +256,7 @@ static lv_obj_t *create_temp_control(lv_obj_t *parent, const char *title,
 
 static lv_obj_t *temp_create(void)
 {
-    temp_screen = ui_create_screen(8, 8, false);
+    temp_screen = ui_create_screen(8, 6, false);
     lv_obj_set_flex_flow(temp_screen, LV_FLEX_FLOW_COLUMN);
 
 #ifdef DENEB_RAM_PREVIEW
@@ -286,10 +286,16 @@ static lv_obj_t *temp_create(void)
     /* Cooldown button */
     lv_obj_t *cd_lbl = NULL;
     action_btns[action_btn_count++] =
-        ui_create_btn(temp_screen, 304, 34, "", &deneb_font_14,
+        ui_create_btn(temp_screen, 304, 32, "", &deneb_font_14,
                       UI_BTN_COOL, cooldown_btn_cb, NULL, &cd_lbl);
     lv_label_set_text_fmt(cd_lbl, "%s  %s", LV_SYMBOL_POWER,
                           locale_get("temp.cooldown"));
+
+    /* The print service keeps the time, also for the Web UI. */
+    lv_obj_t *limit = lv_label_create(temp_screen);
+    lv_label_set_text(limit, locale_get("temp.auto_off"));
+    lv_obj_set_style_text_color(limit, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+    lv_obj_set_style_text_font(limit, &deneb_font_12, 0);
 
     nozzle_chosen = bed_chosen = false;
     update_temperatures();

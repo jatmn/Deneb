@@ -38,6 +38,7 @@ static lv_obj_t *workflow_stop_btn = NULL;
 static lv_obj_t *workflow_set_btn;
 static int workflow_heat_unconfirmed;
 static uint32_t workflow_heat_set_ms;
+static uint64_t workflow_heat_off_id; /* already reported at the last Set */
 static deneb_material_workflow_op_t last_move;
 static lv_timer_t *workflow_timer = NULL;
 static deneb_material_workflow_t workflow_state;
@@ -260,6 +261,14 @@ static void workflow_update(void)
         }
     }
 
+    /* The service turned the unused nozzle off. This page has no target to
+     * end any more, and Set can start again. */
+    if (s && s->heat_off_id && s->heat_off_id != workflow_heat_off_id &&
+        !workflow_state.moving && workflow_state.target_sent) {
+        deneb_material_workflow_set_target(&workflow_state, workflow_state.target_temp_c, 0);
+        workflow_stop_unconfirmed = workflow_heat_unconfirmed = 0;
+    }
+
     int allowed = material_controls_allowed(s);
     int ready = material_temp_ready(s);
     if (workflow_temp_label) {
@@ -311,6 +320,7 @@ static void workflow_set_temp_cb(lv_event_t *e)
 
     if (profile_state == PROFILE_DONE && material_controls_allowed(backend_get_state())) {
         int target = workflow_state.target_temp_c;
+        workflow_heat_off_id = backend_get_state()->heat_off_id;
         int rc = material_request("set", target, backend_new_manual_request());
         if (!rc)
             workflow_heat_set_ms = lv_tick_get();

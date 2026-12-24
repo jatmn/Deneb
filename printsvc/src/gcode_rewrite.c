@@ -23,6 +23,20 @@ static int m_allowed(unsigned code, deneb_gcode_source_t source)
            (source != DENEB_GCODE_JOB || !deneb_gcode_job_collision(code));
 }
 
+float deneb_gcode_number(const char *text)
+{
+    /* Unlike this strtof, the one of Connect knows no hexadecimal. */
+    char decimal[DENEB_PRINTSVC_MAX_GCODE_LINE];
+    snprintf(decimal, sizeof(decimal), "%.*s", (int)strcspn(text, "xX"), text);
+    return strtof(decimal, NULL);
+}
+
+unsigned deneb_gcode_integer(const char *text)
+{
+    float value = deneb_gcode_number(text);
+    return value > -0x1p31f && value < 0x1p31f ? (unsigned)(int)value & 65535u : 0;
+}
+
 static int opcode_allowed(const char *word, deneb_gcode_source_t source)
 {
     int letter = toupper((unsigned char)*word++);
@@ -38,15 +52,9 @@ static int opcode_allowed(const char *word, deneb_gcode_source_t source)
             return 0;
     }
     if (letter == 'M') {
-        if (!m_allowed(code, source))
+        /* An adjacent E can turn M4011e-1 into a quick stop. */
+        if (!m_allowed(code, source) || !m_allowed(deneb_gcode_integer(digits), source))
             return 0;
-        /* Connect parses M with strtod before dispatching on a 16-bit
-         * int. An adjacent E can turn M4011e-1 into a quick stop. */
-        if (*word == 'E' || *word == 'e') {
-            float value = strtof(digits, NULL);
-            if (value >= 0 && value < 0x1p31f && !m_allowed((unsigned)value & 65535u, source))
-                return 0;
-        }
     }
     while (isspace((unsigned char)*word)) ++word;
     if (*word && *word != ';' && !isalpha((unsigned char)*word) &&

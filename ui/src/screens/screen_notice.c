@@ -1,9 +1,10 @@
 /**
  * SPDX-License-Identifier: MPL-2.0
  *
- * One-time notices: a print that a restart or power loss interrupted, and
- * the first start of a new firmware version. Both only inform. Neither
- * offers to resume a print, and dismissal sends no motion or heat.
+ * One-time notices: a print that a restart or power loss interrupted,
+ * heaters that the print service turned off because nobody used them, and
+ * the first start of a new firmware version. All only inform. None offers
+ * to resume a print or to heat, and dismissal sends no motion or heat.
  */
 
 #include "screen_mgr.h"
@@ -21,7 +22,7 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef enum { NOTICE_NONE, NOTICE_INTERRUPTED, NOTICE_UPDATE } notice_kind_t;
+typedef enum { NOTICE_NONE, NOTICE_INTERRUPTED, NOTICE_HEAT_OFF, NOTICE_UPDATE } notice_kind_t;
 
 static deneb_update_notice_t update;
 static bool update_pending;
@@ -30,6 +31,8 @@ static deneb_print_record_t record;
 static int record_state;
 /* Set by a confirmed dismissal until a status frame without the flag. */
 static bool interrupted_dismissed;
+/* The service drops its ID when a heater is set again. */
+static uint64_t heat_off_shown, heat_off_dismissed;
 
 void notice_screen_check_update(void)
 {
@@ -52,6 +55,13 @@ static bool interrupted_pending(void)
     return flagged && !interrupted_dismissed;
 }
 
+static uint64_t heat_off_pending(void)
+{
+    const printer_state_t *state = backend_get_state();
+    uint64_t id = state && state->connected ? state->heat_off_id : 0;
+    return id != heat_off_dismissed ? id : 0;
+}
+
 static bool update_still_pending(void)
 {
 #if defined(DENEB_IMAGE_BOOT) && !defined(DENEB_STATUS_ONLY)
@@ -72,7 +82,7 @@ static bool update_still_pending(void)
 
 bool notice_screen_pending(void)
 {
-    return interrupted_pending() || update_still_pending();
+    return interrupted_pending() || heat_off_pending() || update_still_pending();
 }
 
 bool notice_screen_close_if_cleared(void)
@@ -81,6 +91,10 @@ bool notice_screen_close_if_cleared(void)
         const printer_state_t *state = backend_get_state();
         if (!state || !state->connected || !state->print_interrupted_known ||
             state->print_interrupted)
+            return false;
+    } else if (kind == NOTICE_HEAT_OFF) {
+        const printer_state_t *state = backend_get_state();
+        if (!state || !state->connected || state->heat_off_id == heat_off_shown)
             return false;
     } else if (kind != NOTICE_UPDATE || update_still_pending()) {
         return false;
@@ -99,6 +113,8 @@ static void dismiss_cb(lv_event_t *e)
         if (backend_send_command(DENEB_COMMAND_VERB_DISMISS_NOTICE, "{}") != 0)
             return;
         interrupted_dismissed = true;
+    } else if (kind == NOTICE_HEAT_OFF) {
+        heat_off_dismissed = heat_off_shown;
     } else if (kind == NOTICE_UPDATE) {
 #if defined(DENEB_IMAGE_BOOT) && !defined(DENEB_STATUS_ONLY)
         int dir = open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -149,8 +165,8 @@ static void update_body(lv_obj_t *body)
 
 static lv_obj_t *render(void)
 {
-    bool interrupted = kind == NOTICE_INTERRUPTED;
-    uint32_t accent = interrupted ? UI_COLOR_WARN : UI_COLOR_CYAN;
+    bool warn = kind == NOTICE_INTERRUPTED || kind == NOTICE_HEAT_OFF;
+    uint32_t accent = warn ? UI_COLOR_WARN : UI_COLOR_CYAN;
     lv_obj_t *screen = ui_create_screen(8, 0, false);
     lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(screen, LV_FLEX_ALIGN_CENTER,
@@ -164,8 +180,9 @@ static lv_obj_t *render(void)
     lv_obj_set_style_pad_gap(card, 4, 0);
 
     char title[96];
-    snprintf(title, sizeof(title), "%s %s", interrupted ? LV_SYMBOL_WARNING : LV_SYMBOL_OK,
-             locale_get(interrupted ? "notice.interrupted_title" : "notice.updated_title"));
+    snprintf(title, sizeof(title), "%s %s", warn ? LV_SYMBOL_WARNING : LV_SYMBOL_OK,
+             locale_get(kind == NOTICE_INTERRUPTED ? "notice.interrupted_title" :
+                        warn ? "notice.heat_off_title" : "notice.updated_title"));
     text(card, title, accent, &deneb_font_16);
 
     lv_obj_t *body = ui_create_transparent_box(card, 280, 1);
@@ -176,8 +193,10 @@ static lv_obj_t *render(void)
     lv_obj_set_style_pad_gap(body, 4, 0);
     lv_obj_set_scrollable(body, true);
     lv_obj_set_scroll_dir(body, LV_DIR_VER);
-    if (interrupted)
+    if (kind == NOTICE_INTERRUPTED)
         interrupted_body(body);
+    else if (kind == NOTICE_HEAT_OFF)
+        text(body, locale_get("notice.heat_off_body"), UI_COLOR_TEXT, &deneb_font_14);
     else
         update_body(body);
 
@@ -188,7 +207,9 @@ static lv_obj_t *render(void)
 
 static lv_obj_t *notice_create(void)
 {
+    heat_off_shown = heat_off_pending();
     kind = interrupted_pending() ? NOTICE_INTERRUPTED :
+           heat_off_shown ? NOTICE_HEAT_OFF :
            update_pending ? NOTICE_UPDATE : NOTICE_NONE;
     if (kind == NOTICE_INTERRUPTED)
         record_state = deneb_print_record_read_notice(&record);
@@ -219,6 +240,12 @@ static lv_obj_t *interrupted_example_create(void)
     return render();
 }
 
+static lv_obj_t *heat_off_example_create(void)
+{
+    kind = NOTICE_HEAT_OFF;
+    return render();
+}
+
 static lv_obj_t *update_example_create(void)
 {
     kind = NOTICE_UPDATE;
@@ -229,6 +256,12 @@ static lv_obj_t *update_example_create(void)
 const screen_ops_t screen_notice_interrupted_example = {
     .name = "notice.title",
     .create = interrupted_example_create,
+    .destroy = notice_destroy,
+};
+
+const screen_ops_t screen_notice_heat_off_example = {
+    .name = "notice.title",
+    .create = heat_off_example_create,
     .destroy = notice_destroy,
 };
 

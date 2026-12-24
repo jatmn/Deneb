@@ -55,6 +55,7 @@ int deneb_service_context_motion_runtime(deneb_print_service_t *svc,
         !svc->resume_policy_pending &&
         !svc->abort_cleanup_pending &&
         (svc->job_active || svc->gcode_queue_active || svc->finish_cleanup_pending);
+    runtime->turning_heat_off = svc->heat_off.tries && !svc->gcode_queue_active;
     return 0;
 }
 

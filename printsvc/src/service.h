@@ -39,6 +39,8 @@ typedef struct {
     long long manual_deadline_ms;
     int material_move_target;
     long long material_drain_ms; /* a load or unload ends at about this time */
+    long long heat_used_ms; /* manual heaters on without use since then, 0 if unknown */
+    deneb_heat_off_t heat_off;
     uint64_t last_ui_request;
     uint64_t last_file_refusal_id;
     unsigned next_level_step; /* zero means a fresh homing step is required */

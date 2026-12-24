@@ -24,6 +24,7 @@ typedef struct {
     deneb_status_t *status;
     deneb_resume_probe_t *resume_probe;
     deneb_heater_wait_t *heater_wait;
+    bool turning_heat_off; /* lost packets are sent again, not a fault */
     deneb_flow_control_t *flow;
     deneb_serial_transport_t *serial;
     int *serial_ready;

@@ -307,6 +307,17 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-restart-guard-tests COMMAND deneb-restart-guard-tests)
     set_tests_properties(deneb-restart-guard-tests PROPERTIES TIMEOUT 5)
 
+    add_executable(deneb-manual-heat-tests tests/test_manual_heat.c)
+    target_compile_options(deneb-manual-heat-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-manual-heat-tests PRIVATE deneb-printsvc-core m
+        "-Wl,--wrap=clock_gettime" "-Wl,--wrap=deneb_serial_write_all")
+    if(DENEB_IMAGE_STORAGE)
+        target_sources(deneb-manual-heat-tests PRIVATE tests/job_storage_fixture.c)
+        target_link_options(deneb-manual-heat-tests PRIVATE -Wl,--wrap=deneb_sd_acquire_action)
+    endif()
+    add_test(NAME deneb-manual-heat-tests COMMAND deneb-manual-heat-tests)
+    set_tests_properties(deneb-manual-heat-tests PROPERTIES TIMEOUT 10)
+
     add_executable(deneb-connect-contract-tests tests/test_connect_contract.c)
     target_link_libraries(deneb-connect-contract-tests PRIVATE deneb-printsvc-core)
     add_test(NAME deneb-connect-contract-tests COMMAND deneb-connect-contract-tests)

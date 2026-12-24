@@ -20,5 +20,11 @@ int deneb_gcode_control_run_file(deneb_print_service_t *svc, const char *path,
                                   char *reply, size_t reply_sz);
 int deneb_gcode_control_poll(deneb_print_service_t *svc);
 void deneb_gcode_control_refresh_manual_status(deneb_print_service_t *svc);
+/* Turns both heaters off. Call it on every turn, without a job or a manual
+ * queue, until it returns 1: the controller reports that both targets are 0.
+ * Until then it returns 0 and repeats what got lost. -1: no confirmation. */
+int deneb_gcode_control_heat_off(deneb_print_service_t *svc);
+/* Turns off manual heaters that nobody has used for the time limit. */
+void deneb_gcode_control_poll_idle_heat(deneb_print_service_t *svc);
 
 #endif

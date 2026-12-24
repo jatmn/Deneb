@@ -375,6 +375,42 @@ static void test_material_heat(void)
     workflow_stop_cb(NULL);
     assert(!workflow_state.target_sent);
 }
+
+/* The service turned the unused nozzle off. The page must not wait for its
+ * old target, and an ID that was there before Set says nothing about it. */
+static void test_material_heat_off(void)
+{
+    material_start();
+    observed.nozzle_temp_set = 0;
+    observed.current_req[0] = 0;
+    observed.heat_off_id = 1000;
+    deneb_material_workflow_init(&workflow_state);
+    deneb_material_workflow_prepare(&workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE);
+    deneb_material_workflow_edit_target(&workflow_state, 190);
+    expected_material = "heat";
+    material_actions = 0;
+    workflow_set_temp_cb(NULL);
+    assert(material_actions == 1 && workflow_state.target_sent);
+    observed.heat_off_id = 0;
+    observed.nozzle_temp_set = 190;
+    strcpy(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING);
+    workflow_update();
+    assert(workflow_state.target_sent);
+
+    observed.heat_off_id = 2000;
+    observed.nozzle_temp_set = 0;
+    observed.current_req[0] = 0;
+    workflow_update();
+    assert(!workflow_state.target_sent && !strcmp(shown_status, "material.set_target"));
+    workflow_stop_cb(NULL);
+    assert(material_actions == 1);
+    workflow_set_temp_cb(NULL);
+    assert(material_actions == 2 && workflow_state.accepted_target_temp_c == 190);
+    observed.heat_off_id = 0;
+    tick += 1000;
+    deneb_material_workflow_set_target(&workflow_state, 0, 0);
+}
+
 static void test_material_ack_requires_token(void)
 {
     lv_event_cb_t callbacks[] = {workflow_load_cb, workflow_unload_cb,
@@ -572,6 +608,7 @@ int main(void)
     test_level_failed_abort(false);
     test_level_failed_abort(true);
     test_material_heat();
+    test_material_heat_off();
     test_material_ack_requires_token();
     test_material_stop_race_keeps_cooldown(STOP_RETRY);
     test_material_stop_race_keeps_cooldown(LEAVE_AFTER_COMPLETE);

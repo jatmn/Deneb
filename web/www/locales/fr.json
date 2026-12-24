@@ -204,6 +204,7 @@
   "web.control.set_bed": "Plateau (°C)",
   "web.control.set": "Régler",
   "web.control.cooldown": "Refroidir",
+  "web.control.auto_off": "Le chauffage s'arrête après 30 minutes sans nouvelle cible ni mouvement du filament.",
   "web.control.motion": "Contrôle manuel",
   "web.control.home": "Origine",
   "web.control.z_home": "Origine Z",

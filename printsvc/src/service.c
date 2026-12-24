@@ -259,6 +259,7 @@ int deneb_print_service_poll_motion(deneb_print_service_t *svc)
     if (deneb_print_service_stop_faulted_work(svc))
         return -1;
     deneb_job_control_poll_finish_cleanup(svc);
+    deneb_gcode_control_poll_idle_heat(svc);
     deneb_gcode_control_refresh_manual_status(svc);
     if (status_has_identity(svc))
         svc->firmware_probe_pending = 0;

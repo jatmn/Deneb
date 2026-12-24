@@ -75,7 +75,7 @@ bool deneb_status_material_sample_ready(const deneb_status_t *s)
     return now >= s->material_sample_ms && now - s->material_sample_ms < DENEB_STATUS_STALE_MS;
 }
 
-/* Never drop telemetry to make room for an optional sample time. */
+/* Never drop telemetry to make room for an optional time. */
 static int append_sample(char *out, size_t out_sz, int n, const char *key, long long ms)
 {
     char sample[48];
@@ -249,6 +249,8 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
             n += added - 1;
         }
     }
+    if (status->heat_off_id)
+        n = append_sample(out, out_sz, n, "heatOffId", (long long)status->heat_off_id);
     if (status->print_interrupted && status->notice_sample_ms > 0)
         n = append_sample(out, out_sz, n, "noticeSampleMs", status->notice_sample_ms);
     /* Optional and last: a full frame keeps every older field and drops the ID.
