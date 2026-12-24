@@ -1677,13 +1677,26 @@ async function language() {
     i18n.strings = {};
     context.fetch = async () => ({ok: false});
     await i18n.load('en');
+    // Without a catalog the precautions for the kind of fault still show, in
+    // English. The exact advice replaces them when the catalog arrives.
+    for (const [category, advice, precaution] of [['thermal', 'nozzle', 'thermal'], ['motion', 'z', 'motion'],
+        ['serial', 'serial', 'serial'], ['storage', 'storage', 'storage'], ['firmware', 'power', 'other'],
+        ['constructor', 'other', 'other'], [undefined, 'other', 'other']]) {
+        i18n.strings = {};
+        const reported = {...fault, diagnostics: {error_category: category, error_advice: advice}};
+        ui.updateStatus(reported);
+        assert.equal(fields['fault-help'].textContent, english['web.fault.' + precaution], category);
+        context.fetch = async () => ({ok: true, json: () => require('../www/locales/de.json')});
+        await i18n.load('de');
+        assert.equal(fields['fault-help'].textContent, require('../www/locales/de.json')['web.fault.' + advice]);
+    }
+    i18n.strings = {};
     ui.updateStatus(fault);
-    // Never a bare key where safety advice belongs, even without a catalog.
-    assert.equal(fields['fault-help'].textContent, english['web.fault.other']);
+    assert.equal(fields['fault-help'].textContent, english['web.fault.serial']);
     context.fetch = async () => ({ok: true, json: () => ({'web.nav.settings': 'Einstellungen'})});
     await i18n.load('de');
     assert.equal(label.textContent, 'Einstellungen');
-    assert.equal(fields['fault-help'].textContent, english['web.fault.other']);
+    assert.equal(fields['fault-help'].textContent, english['web.fault.serial']);
 
     const response = lang => ({ok: true, json: () => require('../www/locales/' + lang + '.json')});
     let finish;
