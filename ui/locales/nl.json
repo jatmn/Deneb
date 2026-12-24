@@ -83,6 +83,7 @@
   "print.saved": "Opgeslagen prints",
   "print.import": "G-code opslaan",
   "print.import_hint": "Sla het model op de kaart op en controleer het voor de start.",
+  "print.keep_usb": "Laat USB zitten tot het einde of sla eerst op.",
   "print.importing": "Opslaan. Terug om te annuleren.",
   "print.import_failed": "Controleer het bestand en de kaart.",
   "print.exists": "Naam in gebruik. Hernoem het bestand op USB.",

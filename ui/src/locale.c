@@ -140,6 +140,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"print.saved", "Saved jobs"},
     {"print.import", "Save G-code"},
     {"print.import_hint", "Save the model to the card, then review it before starting."},
+    {"print.keep_usb", "Leave USB in until done, or tap Save G-code."},
     {"print.importing", "Saving to card. Back cancels."},
     {"print.import_failed", "Cannot save. Check the file and card."},
     {"print.exists", "Name in use. Rename the file on USB."},

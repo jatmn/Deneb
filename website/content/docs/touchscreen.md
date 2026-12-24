@@ -193,7 +193,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
-  <a class="deneb-zoom" href="/images/screens/print-review.png" data-title="Review print" data-caption="Check thumbnail, estimated print time, material, and nozzle before starting. Use Save G-code to copy the file to microSD.">
+  <a class="deneb-zoom" href="/images/screens/print-review.png" data-title="Review print" data-caption="Check thumbnail, estimated print time, material, and nozzle before starting. Leave the USB drive in until the print ends, or tap Save G-code first and print the copy on the microSD card.">
     <div class="deneb-bezel">
       <img src="/images/screens/print-review.png" width="320" height="240" alt="Bracket.gcode with an estimated duration of 1 hour 45 minutes 22 seconds and a material and nozzle mismatch">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -203,7 +203,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Review print</h3>
-    <p>Check thumbnail, estimated print time, material, and nozzle before starting. Use Save G-code to copy the file to microSD.</p>
+    <p>Check thumbnail, estimated print time, material, and nozzle before starting. Leave the USB drive in until the print ends, or tap Save G-code first and print the copy on the microSD card.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
@@ -944,7 +944,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 
 - **Browse USB folders:** insert a FAT32 drive and open **Print from USB**. Deneb mounts the first partition read-only and shows 32 entries per page; tap the up-arrow row to go up one folder. Files and folders that the drive marks hidden, such as the `System Volume Information` folder from Windows, are not listed. If a scan times out or shows **USB scan incomplete**, tap Refresh or replug the drive.
 - **Review before starting:** tap **Review print** to check the embedded PNG thumbnail (if present), estimated duration, and required material and nozzle (`?` means the file omitted that field). If material or nozzle differs from what is configured, **Start Print** opens **Print conflict** so you can confirm or cancel.
-- **Save to microSD (or extract UFP):** plain G-code can print directly from USB (leave the stick plugged in). Tap **Save G-code** to copy G-code or extract a `.ufp` archive into **Saved jobs** on the microSD card without overwriting existing files—once the review shows `deneb-uploads/`, you can remove the USB drive.
+- **Save to microSD (or extract UFP):** plain G-code can print directly from USB. The printer reads the file until the print ends, so leave the drive in: pulling it out ends the print. Tap **Save G-code** to copy G-code or extract a `.ufp` archive into **Saved jobs** on the microSD card without overwriting existing files—once the review shows `deneb-uploads/`, you can remove the USB drive.
 - **Delete a saved job:** in **Saved jobs**, select the job and tap **Review print**, then [Delete](/images/screens/saved-job-review.png). [The next page names the job](/images/screens/saved-job-delete.png); tap **Delete** there to remove it from the microSD card for good. Deneb keeps the job and says why if the printer is busy, a file is being uploaded, or the file or card changed after the list was loaded. If the result is [unconfirmed](/images/screens/saved-job-unconfirmed.png), the job may be back after a restart, so check **Saved jobs** again. Files on a USB drive are never deleted.
 - **Pause, Resume, and Stop:** **Status** and **Print from USB** show whether each command was accepted, **Failed**, or **Unconfirmed** (check the printer before retrying; Deneb never retries automatically). Remaining time stays visible even [while paused](/images/screens/print-usb-paused.png). If the nozzle target was off when paused, **Resume** stays disabled—use **Stop**. **Stop** [asks first](/images/screens/stop-print.png), because a stopped print cannot be continued: tap **Stop** again to end it or **No, go back** to leave it as it is. It does not ask during a controller fault, when only a heater is on, or when you repeat a Stop that was not carried out.
 - **Faults:** a new controller fault opens the [Error](/images/screens/error.png) screen whatever page is open. It waits while setup, factory reset, or a firmware installation is on the screen, or while you type Wi-Fi details. After **OK** it stays closed until the fault clears or a different one is reported. Tap **Error - tap for details** on **Status** to read it again. If **Storage fault** appears before a print starts, check the microSD card and start the job again; a file sent from Cura or the browser is under **Print from USB → Saved jobs**.
