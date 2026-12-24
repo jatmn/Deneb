@@ -25,14 +25,14 @@ These work without a password, even when a Web UI password is set:
 
 ## Before setup and in Open Access
 
-On first visit to the Web UI, you use a one-use console pairing code (`deneb-api --pair`) to set a **Web password** or choose **Open Access**.
+On first visit to the Web UI, you use a one-use pairing code to set a **Web password** or choose **Open Access**. Anyone who can touch the printer's screen can create one under **Settings → Access and storage → Web UI pairing code**. It lasts five minutes, and a new code replaces the last one. On a printer console, `deneb-api --pair` prints one too.
 
 - **Before setup:** the REST API allows reading status and cancelling a print, and refuses other controls, uploads, and settings changes. **Cura routes still accept prints**, so keep the printer on a trusted LAN from first boot.
 - **In Open Access:** anyone on the LAN can also use HTTPS to:
   - heat the nozzle/bed, move axes, upload/start/pause/cancel prints, and read print history;
   - browse USB folders, save copies to microSD, list or delete saved uploads, and toggle touchscreen sounds or G-code warnings;
   - change Wi-Fi settings (which can disconnect the printer), restart the printer, or reformat the microSD card (once a formatter build exists);
-  - **enable SSH and log in as `root` with the public default password `deneb`**, gaining full control of the printer. SSH starts off after install—change the SSH password before turning it on. (Changing the SSH password in Open Access still requires a fresh console pairing code.)
+  - **enable SSH and log in as `root` with the public default password `deneb`**, gaining full control of the printer. SSH starts off after install—change the SSH password before turning it on. (Changing the SSH password in Open Access still requires a fresh pairing code.)
 
 ## What a Web password protects
 

@@ -1136,13 +1136,29 @@ static void handle_client(int fd)
     send_response(fd, &resp);
 }
 
+#ifdef DENEB_WEB_PAIR_PATH
+static int print_pairing_code(void)
+{
+#ifdef DENEB_IMAGE_STORAGE
+    if (!isatty(STDOUT_FILENO)) {
+        fputs("deneb-api --pair requires a private terminal. Run it without redirecting output.\n",
+              stderr);
+        return 1;
+    }
+#endif
+    char code[DENEB_WEB_PAIR_DIGITS + 1];
+    if (web_pair_create(code)) return 1;
+    return printf("%s\n", code) < 0;
+}
+#endif
+
 int main(int argc, char *argv[])
 {
 #ifdef DENEB_RAM_PREVIEW
     if (argc != 1) return 2;
 #endif
 #ifdef DENEB_WEB_PAIR_PATH
-    if (argc == 2 && strcmp(argv[1], "--pair") == 0) return web_pair_issue();
+    if (argc == 2 && strcmp(argv[1], "--pair") == 0) return print_pairing_code();
 #endif
     if (argc >= 2 && strcmp(argv[1], "digital-factory") == 0) {
         if (argc < 3) {

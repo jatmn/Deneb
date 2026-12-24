@@ -208,7 +208,7 @@
   "web.settings.new_password": "Nieuw wachtwoord",
   "web.settings.change_password": "Wachtwoord wijzigen",
   "web.settings.language": "Taal",
-  "web.setup.pair": "Koppelcode van deneb-api --pair",
+  "web.setup.pair": "Koppelcode (op de printer: Instellingen → Toegang en opslag → Koppelcode voor Web-UI)",
   "web.login.password": "Webwachtwoord",
   "web.login.submit": "Aanmelden",
   "web.login.https": "Gebruik HTTPS om je aan te melden.",

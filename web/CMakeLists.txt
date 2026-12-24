@@ -57,7 +57,6 @@ set(DENEB_API_SOURCES
     src/api_cluster.c
     src/api_auth.c
     src/api_deneb.c
-    src/web_pairing.c
     src/backend_zmq.c
     src/df_bridge.c
     src/json_writer.c
@@ -95,6 +94,7 @@ set(DENEB_API_SOURCES
     ../common/print/status_payload.c
     ../common/print/status_state.c
     ../common/print/system_language.c
+    ../common/print/web_pairing.c
     ../common/lodepng/lodepng.c
     ../printsvc/src/pending_job.c
     ../printsvc/src/pending_job_registration.c
@@ -119,8 +119,7 @@ target_include_directories(deneb-api PRIVATE ${DENEB_API_INCLUDE_DIRS})
 option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
 if(DENEB_IMAGE_STORAGE)
     target_sources(deneb-api PRIVATE src/history_queue.c ../common/print/sd_card.c ../common/print/background_action.c)
-    target_compile_definitions(deneb-api PRIVATE DENEB_IMAGE_STORAGE
-        DENEB_WEB_PAIR_PATH="/var/run/deneb-web-pair")
+    target_compile_definitions(deneb-api PRIVATE DENEB_IMAGE_STORAGE)
 endif()
 
 

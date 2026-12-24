@@ -406,10 +406,12 @@ if(DENEB_IMAGE_ADMIN)
     target_compile_definitions(deneb-ui PRIVATE DENEB_IMAGE_ADMIN)
     target_sources(deneb-ui PRIVATE src/screens/screen_admin.c ../common/print/admin_settings.c)
     if(NOT DENEB_RAM_PREVIEW)
-        target_sources(deneb-ui PRIVATE src/screens/screen_sd_format.c src/usb_jobs.c)
+        target_sources(deneb-ui PRIVATE src/screens/screen_sd_format.c src/screens/screen_web_pair.c
+            src/usb_jobs.c ../common/print/web_pairing.c)
     endif()
     if(NOT CMAKE_CROSSCOMPILING)
-        target_compile_definitions(deneb-ui PRIVATE DENEB_ADMIN_ROOT="/dev/null")
+        target_compile_definitions(deneb-ui PRIVATE DENEB_ADMIN_ROOT="/dev/null"
+            DENEB_WEB_PAIR_PATH="/dev/null/web-pair")
     elseif(NOT DENEB_RAM_PREVIEW)
         target_compile_definitions(deneb-ui PRIVATE DENEB_WIFI_PROFILE)
         target_link_libraries(deneb-ui PRIVATE uci)
@@ -577,6 +579,19 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_link_options(deneb-touch-settings-tests PRIVATE -Wl,--wrap=deneb_touch_sound_set)
     add_test(NAME deneb-touch-settings-tests COMMAND deneb-touch-settings-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
     set_tests_properties(deneb-touch-settings-tests PROPERTIES TIMEOUT 15)
+
+    # The screens and the code that the Web API checks, in a private directory.
+    add_executable(deneb-web-pair-tests tests/test_web_pair.c
+        src/screens/screen_admin.c src/screens/screen_web_pair.c ../common/print/web_pairing.c
+        src/screen_mgr.c src/locale.c src/app_fonts.c
+        src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c)
+    target_include_directories(deneb-web-pair-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
+    target_compile_definitions(deneb-web-pair-tests PRIVATE DENEB_IMAGE_ADMIN DENEB_IMAGE_STORAGE
+        DENEB_WEB_PAIR_PATH="web-pair" LOCALE_DIR="locales")
+    target_link_libraries(deneb-web-pair-tests PRIVATE deneb-lvgl m pthread)
+    target_link_options(deneb-web-pair-tests PRIVATE -Wl,--wrap=clock_gettime -Wl,--wrap=getrandom)
+    add_test(NAME deneb-web-pair-tests COMMAND deneb-web-pair-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
+    set_tests_properties(deneb-web-pair-tests PROPERTIES TIMEOUT 15)
 
     # The test includes locale.c to size its capacity fixture from the compiled table.
     add_executable(deneb-locale-tests tests/test_locale.c)

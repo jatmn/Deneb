@@ -208,7 +208,7 @@
   "web.settings.new_password": "Neues Passwort",
   "web.settings.change_password": "Passwort ändern",
   "web.settings.language": "Sprache",
-  "web.setup.pair": "Kopplungscode von deneb-api --pair",
+  "web.setup.pair": "Kopplungscode (am Drucker: Einstellungen → Zugriff und Speicher → Kopplungscode für Web-UI)",
   "web.login.password": "Web-Passwort",
   "web.login.submit": "Anmelden",
   "web.login.https": "Verwende HTTPS zur Anmeldung.",

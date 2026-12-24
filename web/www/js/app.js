@@ -485,6 +485,11 @@ Deneb.savePreference = function(id, route, field) {
     }
 };
 
+/* The touchscreen shows the code in groups of four. */
+Deneb.pairingCode = function(input) {
+    return input.value.replace(/\s/g, '');
+};
+
 Deneb.saveSSH = function(changePassword) {
     var card = document.getElementById('ssh-card');
     if (!card || card.hidden || Deneb.savingAccess || window.location.protocol !== 'https:') return;
@@ -502,7 +507,7 @@ Deneb.saveSSH = function(changePassword) {
             result.textContent = Deneb.i18n.t('web.ssh.invalid');
             return;
         }
-        value = (document.getElementById('ssh-pair-label').hidden ? '' : code.value.trim()) + '\n' + password.value;
+        value = (document.getElementById('ssh-pair-label').hidden ? '' : Deneb.pairingCode(code)) + '\n' + password.value;
         password.value = check.value = code.value = '';
     }
     result.textContent = '';
@@ -907,7 +912,7 @@ Deneb.saveAccess = function(body, done) {
     var toggle = document.getElementById('auth-toggle');
     if (toggle) toggle.disabled = true;
     var code = document.getElementById('pair-code');
-    if (code && code.value) body.pairing_code = code.value.trim();
+    if (code && code.value) body.pairing_code = Deneb.pairingCode(code);
     return Deneb.api.post('/deneb/setup', body).then(function(data) {
         if (!Deneb.acceptSession(data))
             throw new Error(Deneb.i18n.t('web.ssh.unknown', 'Outcome unknown. Check the settings before retrying.'));
@@ -926,7 +931,7 @@ Deneb.saveAccess = function(body, done) {
         }
     }).finally(function() {
         // A one-use invitation may already be spent when the save fails.
-        if (code && code.value.trim() === body.pairing_code) code.value = '';
+        if (code && Deneb.pairingCode(code) === body.pairing_code) code.value = '';
         Deneb.savingAccess = false;
         return Deneb.loadSettings();
     });

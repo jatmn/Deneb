@@ -1528,6 +1528,8 @@ static void wait_for_storage(lv_obj_t *web, const char *message)
     assert(has_text(root(), message));
     assert(!has_text(root(), locale_get("admin.format_note")));
     assert(!has_text(root(), locale_get("admin.format")));
+    /* The preview dashboard is read-only and takes no pairing code. */
+    assert(!has_text(root(), locale_get("admin.pair")));
 }
 
 /* The Access and storage notices follow the language, and each button line

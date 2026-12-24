@@ -20,6 +20,10 @@ for (const invalid of [null, {}, {status: 'idle'}, {connected: true},
 }
 assert.match(ui.pages.status(), /id="progress-text">--</);
 assert.doesNotMatch(ui.pages.jobs(), /No active print job/);
+// The touchscreen shows the pairing code in four groups. Leave room for the spaces.
+const pairInputs = (ui.pages.setup() + ui.pages.settings()).match(/<input[^>]*id="(?:pair-code|ssh-pair)"[^>]*>/g);
+assert.equal(pairInputs.length, 3);
+for (const input of pairInputs) assert.ok(/maxlength="(\d+)"/.exec(input)[1] >= '0123 4567 89ab cdef'.length);
 
 /* Live events should update the open controls without repeatedly announcing
  * the same status. Keep the newest position when returning from another tab. */
@@ -1242,14 +1246,14 @@ async function settings() {
     await pending;
     assert.deepEqual(updates, [['/deneb/admin/ssh', 'on']]);
     assert.equal(fields['ssh-toggle']['aria-pressed'], 'true');
-    fields['ssh-pair'].value = 'fixture';
+    fields['ssh-pair'].value = ' 0000 1111 2222 3333';
     fields['ssh-password'].value = 'fixture value';
     fields['ssh-confirm'].value = 'mismatch';
     await app.saveSSH(true);
     assert.equal(updates.length, 1);
     fields['ssh-confirm'].value = 'fixture value';
     await app.saveSSH(true);
-    assert.deepEqual(updates[1], ['/deneb/admin/password', 'fixture\nfixture value']);
+    assert.deepEqual(updates[1], ['/deneb/admin/password', '0000111122223333\nfixture value']);
     for (const id of ['ssh-password', 'ssh-confirm', 'ssh-pair']) assert.equal(fields[id].value, '');
     app.ui.showError = () => {};
     fields['ssh-pair'].value = 'fixture';
@@ -1996,7 +2000,7 @@ async function jobsLogin() {
     for (const [enabled, destination] of [[true, '#/login'], [false, '#/status'],
         [null, '#/setup'], [true, '#/about']]) {
         location.hash = '#/setup';
-        elements['pair-code'] = {value: 'spent'};
+        elements['pair-code'] = {value: '0123 4567 89ab cdef'};
         const requests = [];
         client.fetch = async (url, options) => {
             requests.push([options.method, url]);
@@ -2015,11 +2019,11 @@ async function jobsLogin() {
         assert.equal(stored.has('deneb_token'), false);
     }
     location.hash = '#/setup';
-    elements['pair-code'] = {value: 'fixture'};
+    elements['pair-code'] = {value: '0123 4567 89ab cdef '};
     client.fetch = async (url, options) => {
         assert.equal(url, '/api/v1/deneb/setup');
         assert.equal(options.headers.Authorization, undefined);
-        assert.equal(JSON.parse(options.body).pairing_code, 'fixture');
+        assert.equal(JSON.parse(options.body).pairing_code, '0123456789abcdef');
         return {status: 200, ok: true, json: async () => ({token, expires})};
     };
     await app.setup(true);
