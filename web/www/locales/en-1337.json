@@ -204,6 +204,7 @@
   "web.control.set_bed": "Bed (C)",
   "web.control.set": "Set",
   "web.control.cooldown": "Cooldown",
+  "web.control.auto_off": "The heaters turn off after 30 minutes without a new target or a material move.",
   "web.control.motion": "Manual Control",
   "web.control.home": "Home",
   "web.control.z_home": "Z Home",

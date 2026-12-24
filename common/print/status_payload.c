@@ -115,6 +115,7 @@ typedef enum {
     STATUS_FRAME_LIGHT,
     STATUS_NAME,
     STATUS_PLATE_ID,
+    STATUS_HEAT_OFF_ID,
     STATUS_MANUAL_ID,
     STATUS_MANUAL_STATE,
     STATUS_MATERIAL_SAMPLE,
@@ -165,6 +166,7 @@ static const status_field_t status_fields[] = {
     FIELD("headTcur", FLOAT, nozzle_temp_cur),
     FIELD("headTset", FLOAT, nozzle_temp_set),
     SPECIAL("manualId", MANUAL_ID),
+    SPECIAL("heatOffId", HEAT_OFF_ID),
     FIELD("bedMissing", TRUTH, bed_temp_missing),
     SPECIAL("denebState", STATE),
     FIELD("flowReject", INT, flow_reject),
@@ -303,6 +305,7 @@ static void parse_status_field(const status_field_t *field, const char *value,
         payload->print_interrupted_known = payload->print_interrupted || !strcmp(decoded, "false");
         break;
     case STATUS_PLATE_ID: payload->plate_id = deneb_manual_id_parse(decoded); break;
+    case STATUS_HEAT_OFF_ID: payload->heat_off_id = deneb_manual_id_parse(decoded); break;
     case STATUS_MANUAL_ID: payload->manual_id = deneb_manual_id_parse(decoded); break;
     case STATUS_MATERIAL_SAMPLE: payload->material_sample_ms = deneb_manual_id_parse(decoded); break;
     case STATUS_NOTICE_SAMPLE: payload->notice_sample_ms = deneb_manual_id_parse(decoded); break;

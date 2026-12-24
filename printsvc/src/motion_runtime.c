@@ -143,15 +143,16 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
     const float x = status->x, y = status->y, z = status->z, e = status->e;
     /* Standalone heat still requires serial fault handling after a manual
      * operation has drained and is no longer running. */
-    int manual_pending = runtime->status->state == DENEB_PRINT_STATE_MANUAL_HEATING ||
-                         deneb_print_req_is_manual_stopping(runtime->status->req) ||
-                         runtime->status->manual_state == DENEB_MANUAL_RUNNING ||
-                         runtime->status->manual_state == DENEB_MANUAL_CANCELLING;
+    int manual_work = runtime->status->state == DENEB_PRINT_STATE_MANUAL_HEATING ||
+                      deneb_print_req_is_manual_stopping(runtime->status->req) ||
+                      runtime->status->manual_state == DENEB_MANUAL_RUNNING ||
+                      runtime->status->manual_state == DENEB_MANUAL_CANCELLING;
+    int manual_pending = manual_work && !runtime->turning_heat_off;
     for (;;) {
         int n = deneb_serial_read_line(runtime->serial, line, sizeof(line));
         if (n < 0) {
             deneb_status_invalidate_probe(runtime->status);
-            if ((manual_pending || deneb_status_has_active_print(runtime->status)) &&
+            if ((manual_work || deneb_status_has_active_print(runtime->status)) &&
                 !runtime->status->fault &&
                 runtime->status->state != DENEB_PRINT_STATE_ERROR) {
                 runtime->status->state = DENEB_PRINT_STATE_ERROR;

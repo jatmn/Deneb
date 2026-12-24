@@ -17,7 +17,14 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+/* Overridden only to try the limit out. */
+#ifndef DENEB_MANUAL_HEAT_MINUTES
+#define DENEB_MANUAL_HEAT_MINUTES 30
+#endif
+#define HEAT_OFF_RETRY_MS 3000
 
 int deneb_gcode_control_manual_expired(const deneb_print_service_t *svc)
 {
@@ -28,34 +35,24 @@ int deneb_gcode_control_manual_expired(const deneb_print_service_t *svc)
            svc->manual_deadline_ms;
 }
 
+/* Whether Connect sets a heater for this admitted command. It finds the M
+ * wherever it stands, reads capital letters only, takes 0 for a missing number,
+ * and refuses a nozzle that is not there. */
 static int parse_heater_target(const char *line, int *is_bed, float *target)
 {
-    char letter;
-    int code;
-    const char *s;
+    const char *m = strchr(line, 'M');
+    const char *s = strchr(line, 'S');
+    const char *tool = strchr(line, 'T');
+    unsigned code = m ? deneb_gcode_integer(m + 1) : 0;
 
-    if (!line || !is_bed || !target)
+    if (!s || (code != 104 && code != 140))
+        return 0;
+    if (code == 104 && tool && (deneb_gcode_integer(tool + 1) & 255))
         return 0;
 
-    if (sscanf(line, " %c%d", &letter, &code) != 2 ||
-        toupper((unsigned char)letter) != 'M')
-        return 0;
-
-    if (code == 104)
-        *is_bed = 0;
-    else if (code == 140)
-        *is_bed = 1;
-    else
-        return 0;
-
-    s = strchr(line, 'S');
-    if (!s)
-        s = strchr(line, 's');
-    if (!s || sscanf(s + 1, "%f", target) != 1)
-        return 0;
-
-    if (*target < 0.0f)
-        *target = 0.0f;
+    float value = deneb_gcode_number(s + 1);
+    *is_bed = code == 140;
+    *target = value > 0 ? value : 0;
     return 1;
 }
 
@@ -155,6 +152,90 @@ void deneb_gcode_control_refresh_manual_status(deneb_print_service_t *svc)
     svc->status.state = DENEB_PRINT_STATE_IDLE;
     snprintf(svc->status.req, sizeof(svc->status.req), "%s",
              DENEB_PRINT_REQ_IDLE);
+}
+
+int deneb_gcode_control_heat_off(deneb_print_service_t *svc)
+{
+    static const char *const commands[] = {"M104 S0", "M140 S0"};
+    deneb_heat_off_t *off = &svc->heat_off;
+    const deneb_status_t *s = &svc->status;
+    long long now = deneb_service_context_monotonic_ms();
+    bool unanswered = deneb_flow_inflight(&svc->flow) != 0;
+
+    if (off->sent && !unanswered && s->head_report_count != off->heads &&
+        s->bed_report_count != off->beds && !deneb_gcode_control_heater_targets_active(svc)) {
+        *off = (deneb_heat_off_t){0};
+        return 1;
+    }
+    if (off->tries && now - off->tried_ms < HEAT_OFF_RETRY_MS)
+        return 0;
+    if (off->tries >= DENEB_FLOW_RESEND_ATTEMPT_LIMIT) {
+        *off = (deneb_heat_off_t){0};
+        return -1;
+    }
+    off->tries++;
+    off->tried_ms = now;
+    if (unanswered) {
+        /* The controller may have missed these. Then it takes no others. */
+        (void)deneb_motion_sender_resend_pending(&svc->flow, &svc->serial, svc->serial_ready);
+        return 0;
+    }
+    off->sent = true;
+    off->heads = s->head_report_count;
+    off->beds = s->bed_report_count;
+    svc->status.material_sample_ms = svc->status.material_probe_ms = 0;
+    /* The targets in the status stay as they are until the next report. */
+    for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i)
+        if (deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, svc->serial_ready,
+                                           commands[i]))
+            break;
+    return 0;
+}
+
+/* The time limit of manual heaters starts again. */
+static void heat_used(deneb_print_service_t *svc)
+{
+    svc->heat_used_ms = 0;
+    svc->heat_off = (deneb_heat_off_t){0};
+}
+
+/* Whether the controller sets a heater or moves filament for this command. */
+static bool needs_heat(const char *command)
+{
+    const char *g = strchr(command, 'G');
+    int is_bed;
+    float target;
+    if (g)
+        return strtol(g + 1, NULL, 10) <= 3 && strchr(command, 'E');
+    return parse_heater_target(command, &is_bed, &target);
+}
+
+void deneb_gcode_control_poll_idle_heat(deneb_print_service_t *svc)
+{
+    long long now = deneb_service_context_monotonic_ms();
+    bool heating = deneb_gcode_control_heater_targets_active(svc);
+    /* A job, a pause or a material move needs the heat. Other manual commands
+     * do not, but the heaters wait until those have ended. */
+    bool used = svc->gcode_queue_active ? svc->material_move_target != 0 :
+                                          deneb_print_service_has_active_work(svc);
+
+    if (heating)
+        svc->status.heat_off_id = 0;
+    if ((!heating && !svc->heat_off.tries) || used || !svc->serial_ready || now <= 0 ||
+        svc->status.fault || svc->status.state == DENEB_PRINT_STATE_ERROR) {
+        heat_used(svc);
+        return;
+    }
+    if (!svc->heat_used_ms)
+        svc->heat_used_ms = now;
+    if (now - svc->heat_used_ms < DENEB_MANUAL_HEAT_MINUTES * 60000LL || svc->gcode_queue_active)
+        return;
+    int rc = deneb_gcode_control_heat_off(svc);
+    if (rc > 0)
+        svc->status.heat_off_id = (uint64_t)now;
+    else if (rc < 0)
+        deneb_job_lifecycle_error(&svc->status,
+            deneb_error_make(DENEB_ERROR_SERIAL, "heaters not confirmed off"));
 }
 
 static void apply_queued_heater_targets(deneb_print_service_t *svc)
@@ -266,6 +347,8 @@ int deneb_gcode_control_poll(deneb_print_service_t *svc)
             return -1;
         }
         deneb_gcode_note_sent(&svc->status, svc->gcode_queue[index]);
+        if (needs_heat(svc->gcode_queue[index]))
+            heat_used(svc);
         svc->gcode_queue_index++;
 
         if (svc->gcode_queue_wait_bed[index]) {
@@ -397,6 +480,7 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
             deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, svc->serial_ready, line))
             goto refused;
         deneb_gcode_note_sent(&svc->status, line);
+        heat_used(svc);
         deneb_gcode_control_refresh_manual_status(svc);
         return deneb_command_reply_ok(reply, reply_sz, "material target accepted");
     }
@@ -443,10 +527,21 @@ static int manual_line_allowed(const char *line)
     return deneb_gcode_line_allowed(line, DENEB_GCODE_MANUAL);
 }
 
+/* The controller knows no comments and would act on the letters in them. */
+static void copy_command(char out[DENEB_PRINTSVC_MAX_GCODE_LINE], const char *line)
+{
+    size_t len = strcspn(line, ";");
+    while (len && line[len - 1] == ' ')
+        --len;
+    memcpy(out, line, len);
+    out[len] = '\0';
+}
+
 int deneb_gcode_control_run(deneb_print_service_t *svc,
                             const deneb_command_t *cmd,
                             char *reply, size_t reply_sz)
 {
+    char line[DENEB_PRINTSVC_MAX_GCODE_LINE];
     if (!svc || !cmd || !reply || !reply_sz)
         return -1;
 
@@ -458,7 +553,8 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
     }
 
     /* Allow live print adjustments while keeping the manual queue exclusive. */
-    if (cmd->gcode_count == 1 && plate_allows_manual_line(svc, cmd->gcode[0]) &&
+    copy_command(line, cmd->gcode_count == 1 ? cmd->gcode[0] : "");
+    if (*line && plate_allows_manual_line(svc, line) &&
         !svc->status.fault &&
         svc->status.state != DENEB_PRINT_STATE_ERROR &&
         !svc->gcode_queue_active &&
@@ -467,7 +563,7 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
         !svc->resume_policy_pending) {
         char letter;
         int code;
-        if (sscanf(cmd->gcode[0], " %c%d", &letter, &code) == 2 &&
+        if (sscanf(line, " %c%d", &letter, &code) == 2 &&
             toupper((unsigned char)letter) == 'M' &&
             (code == 104 || code == 140 || code == 106 || code == 107 || code == 142)) {
             int is_bed;
@@ -476,18 +572,20 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
                 deneb_command_reply_error(reply, reply_sz, "heater targets locked during pause");
                 return -1;
             }
-            if (parse_heater_target(cmd->gcode[0], &is_bed, &target) &&
+            if (parse_heater_target(line, &is_bed, &target) &&
                 heater_held_by_wait(svc, is_bed)) {
                 deneb_command_reply_error(reply, reply_sz, "heater held by print heat wait");
                 return -1;
             }
             int rc = deneb_motion_sender_send_gcode(&svc->flow, &svc->serial,
-                                                     svc->serial_ready, cmd->gcode[0]);
+                                                     svc->serial_ready, line);
             if (rc != 0) {
                 deneb_command_reply_error(reply, reply_sz, "adjustment not accepted");
                 return -1;
             }
-            deneb_gcode_note_sent(&svc->status, cmd->gcode[0]);
+            deneb_gcode_note_sent(&svc->status, line);
+            if (needs_heat(line))
+                heat_used(svc);
             deneb_gcode_control_refresh_manual_status(svc);
             deneb_command_reply_ok(reply, reply_sz, "gcode accepted");
             return 0;
@@ -498,7 +596,10 @@ int deneb_gcode_control_run(deneb_print_service_t *svc,
         return -1;
     for (size_t i = 0; i < cmd->gcode_count; ++i) {
         deneb_gcode_rewrite_t rewrite;
-        if (deneb_gcode_rewrite_line(cmd->gcode[i], &rewrite) < 0 ||
+        copy_command(line, cmd->gcode[i]);
+        if (!*line)
+            continue;
+        if (deneb_gcode_rewrite_line(line, &rewrite) < 0 ||
             enqueue_rewrite(svc, &rewrite) != 0) {
             clear_queue(svc);
             deneb_command_reply_error(reply, reply_sz, "gcode failed");

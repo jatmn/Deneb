@@ -75,6 +75,7 @@ typedef struct {
     unsigned int position_report_count;
     unsigned int finish_drain_ticks;
     unsigned int finish_stable_reports;
+    uint64_t heat_off_id; /* nonzero names the last time idle heaters were turned off */
     uint64_t manual_id;
     uint64_t plate_id; /* nonzero identifies the removal confirmation */
     char plate_job_uuid[37]; /* volatile, never an active command target */

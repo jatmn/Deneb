@@ -26,6 +26,14 @@ typedef struct {
     long long counted_at_ms;
 } deneb_heater_wait_t;
 
+/* Both heaters are being turned off by deneb_gcode_control_heat_off. */
+typedef struct {
+    unsigned tries;
+    long long tried_ms;
+    bool sent;            /* the commands went out after this many reports */
+    unsigned heads, beds;
+} deneb_heat_off_t;
+
 void deneb_heater_wait_init(deneb_heater_wait_t *wait);
 void deneb_heater_wait_start(deneb_heater_wait_t *wait, float bed_target,
                              float head_target, float tolerance);

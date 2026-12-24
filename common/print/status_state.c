@@ -268,6 +268,7 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
     state->pcb_id = payload.pcb_id;
     state->pcb_id_valid = payload.pcb_id_valid != 0;
     state->plate_id = payload.plate_id;
+    state->heat_off_id = payload.heat_off_id;
     state->manual_id = payload.manual_id;
     state->manual_state = payload.manual_state;
     state->flow_inflight = payload.flow_inflight;

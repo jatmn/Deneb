@@ -204,6 +204,7 @@
   "web.control.set_bed": "Bed (°C)",
   "web.control.set": "Instellen",
   "web.control.cooldown": "Afkoelen",
+  "web.control.auto_off": "De verwarming gaat uit na 30 minuten zonder nieuwe doeltemperatuur of materiaalbeweging.",
   "web.control.motion": "Handmatige bediening",
   "web.control.home": "Nulpunt",
   "web.control.z_home": "Z-nulpunt",

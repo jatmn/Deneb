@@ -204,6 +204,7 @@
   "web.control.set_bed": "热床 (°C)",
   "web.control.set": "设置",
   "web.control.cooldown": "冷却",
+  "web.control.auto_off": "如果 30 分钟内没有设置新温度或移动材料，加热会自动停止。",
   "web.control.motion": "手动控制",
   "web.control.home": "归零",
   "web.control.z_home": "Z 轴归零",

@@ -204,6 +204,7 @@
   "web.control.set_bed": "Bett (°C)",
   "web.control.set": "Setzen",
   "web.control.cooldown": "Abkühlen",
+  "web.control.auto_off": "Die Heizung schaltet nach 30 Minuten ohne neue Zieltemperatur oder Materialbewegung ab.",
   "web.control.motion": "Manuelle Steuerung",
   "web.control.home": "Referenz",
   "web.control.z_home": "Z-Referenz",

@@ -20,6 +20,12 @@ typedef enum {
     DENEB_GCODE_MANUAL
 } deneb_gcode_source_t;
 
+/* The number at text as Connect reads it after M, T or S: in decimal, also with
+ * an exponent. The one after G is a plain integer for it. */
+float deneb_gcode_number(const char *text);
+/* The same number as an M command or a tool, which Connect cuts to 16 bits. */
+unsigned deneb_gcode_integer(const char *text);
+
 /* Check the complete command before any rewrite can consume its arguments. */
 int deneb_gcode_line_allowed(const char *line, deneb_gcode_source_t source);
 

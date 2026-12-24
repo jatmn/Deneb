@@ -37,6 +37,10 @@ typedef struct {
     double target[2], current[2];
     double idle_loss; /* what a hot nozzle without a target cools in M400 or G28 */
     bool hide_position;
+    unsigned next;    /* the packet number that it takes */
+    const char *bad;  /* the only command that the next two are about, or NULL */
+    unsigned lost;    /* so many packets never arrive */
+    unsigned unheard; /* so many answers never arrive */
 } fake_connect_t;
 
 static long long fake_now_ms = 100000;
@@ -51,25 +55,40 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
     return 0;
 }
 
+/* Connect reads exponents too, but no hexadecimal numbers. */
+static double fake_number(const char *text)
+{
+    char decimal[256];
+    snprintf(decimal, sizeof(decimal), "%.*s", (int)strcspn(text, "xX"), text);
+    return strtod(decimal, NULL);
+}
+
 static bool fake_word(const char *line, char letter, double *value)
 {
     const char *p = strchr(line + 1, letter);
     if (!p)
         return false;
-    *value = strtod(p + 1, NULL);
+    *value = fake_number(p + 1);
     return true;
 }
 
 static void fake_run(fake_connect_t *f, const char *line, char *report, size_t size)
 {
     static const double home[] = {0, 220, 207};
-    double value;
-    int code = atoi(line + 1);
+    /* Like Connect: the first G, or else the first M, wherever it stands. */
+    const char *word = strchr(line, 'G') ? strchr(line, 'G') : strchr(line, 'M');
+    char letter = word ? *word : '\0';
+    /* It reads G as a whole number, and M as any number that it then cuts to
+     * 16 bits. */
+    long code = letter == 'G' ? strtol(word + 1, NULL, 10) : 0;
+    double value = letter == 'M' ? fake_number(word + 1) : 0;
+    if (letter == 'M' && value < 0x1p31)
+        code = (long)value & 0xffff;
     *report = '\0';
     if ((!strncmp(line, "G28", 3) || !strcmp(line, "M400")) && !f->target[FAKE_NOZZLE] &&
         f->current[FAKE_NOZZLE] > 100)
         f->current[FAKE_NOZZLE] -= f->idle_loss;
-    if (*line == 'G' && code <= 1) {
+    if (letter == 'G' && code <= 1) {
         double from[4];
         memcpy(from, f->pos, sizeof(from));
         if (fake_word(line, 'F', &value) && value > 0)
@@ -91,7 +110,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         /* The feed rate counts along the axes, or for the filament alone. */
         double way = hypot(hypot(f->pos[0] - from[0], f->pos[1] - from[1]), f->pos[2] - from[2]);
         f->seconds += (way > 0 ? way : fabs(f->pos[3] - from[3])) * 60 / f->feed;
-    } else if (*line == 'G' && code == 28) {
+    } else if (letter == 'G' && code == 28) {
         bool all = !strpbrk(line, "XYZ");
         for (int i = FAKE_X; i <= FAKE_Z; ++i)
             if (all || strchr(line, "XYZ"[i])) {
@@ -100,51 +119,90 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
                 f->pos[i] = fake_word(line, "XYZ"[i], &value) && (long)value ? value : home[i];
                 f->homed[i] = true;
             }
-    } else if (*line == 'G' && code == 92) {
+    } else if (letter == 'G' && code == 92) {
         for (int i = FAKE_X; i <= FAKE_E; ++i)
             if (fake_word(line, "XYZE"[i], &value))
                 f->pos[i] = value;
-    } else if (*line == 'G' && (code == 90 || code == 91)) {
+    } else if (letter == 'G' && (code == 90 || code == 91)) {
         f->relative = code == 91;
-    } else if (*line == 'M' && (code == 82 || code == 83)) {
+    } else if (letter == 'M' && (code == 82 || code == 83)) {
         f->relative_e = code == 83;
-    } else if (*line == 'M' && (code == 104 || code == 140)) {
-        assert(fake_word(line, 'S', &f->target[code == 140]));
-    } else if (*line == 'M' && (code == 18 || code == 84)) {
+    } else if (letter == 'M' && (code == 104 || code == 140)) {
+        /* There is one nozzle. */
+        if (code == 140 || !fake_word(line, 'T', &value) || value < 1)
+            (void)fake_word(line, 'S', &f->target[code == 140]);
+    } else if (letter == 'M' && (code == 18 || code == 84)) {
         if (!strpbrk(line + 1, "XYZE"))
             memset(f->homed, 0, sizeof(f->homed));
-    } else if (*line == 'M' && code == 105) {
+    } else if (letter == 'M' && code == 105) {
         snprintf(report, size, "T0:%.1f/%.1f@%d B%.1f/%.1f@%d\n", f->current[0],
                  f->target[0], f->target[0] > 0, f->current[1], f->target[1],
                  f->target[1] > 0);
-    } else if (*line == 'M' && code == 114 && !f->hide_position) {
+    } else if (letter == 'M' && code == 114 && !f->hide_position) {
         snprintf(report, size, "X:%.2fY:%.2fZ:%.2fE:%.2f\n", f->pos[0], f->pos[1],
                  f->pos[2], f->pos[3]);
     }
 }
 
-/* Take whole packets from the wire, act on them and acknowledge each one. */
+static bool fake_loses(const fake_connect_t *f, unsigned *count, const char *line)
+{
+    if (!*count || (f->bad && strcmp(line, f->bad)))
+        return false;
+    --*count;
+    return true;
+}
+
+static void fake_answer(fake_connect_t *f, const char *report, char code, unsigned number)
+{
+    char reply[8], line[176];
+    snprintf(reply, sizeof(reply), "%c%02X0F", code, number);
+    snprintf(line, sizeof(line), "%s%s%02X\n", report, reply,
+             deneb_crc8((const unsigned char *)reply, 5));
+    assert(write(f->fd, line, strlen(line)) == (ssize_t)strlen(line));
+}
+
+static void fake_packet(fake_connect_t *f, unsigned number, const char *line)
+{
+    char report[128];
+    if (fake_loses(f, &f->lost, line))
+        return;
+    if (number != f->next) {
+        snprintf(report, sizeof(report), "ProtoError:Sequence number is unexpected "
+                 "(received, expected): %u,%u\n", number, f->next);
+        fake_answer(f, report, 'r', f->next);
+        return;
+    }
+    f->next = (f->next + 1) % 255;
+    if (strcmp(line, "M105") && strcmp(line, "M114") && strcmp(line, "M115")) {
+        assert(f->count < sizeof(f->log) / sizeof(f->log[0]));
+        snprintf(f->log[f->count++], sizeof(f->log[0]), "%.63s", line);
+    }
+    fake_run(f, line, report, sizeof(report));
+    if (!fake_loses(f, &f->unheard, line))
+        fake_answer(f, report, 'o', number);
+}
+
+/* Take whole packets from the wire, act on them and answer each one. */
 static void fake_serve(fake_connect_t *f)
 {
     ssize_t n;
     while ((n = read(f->fd, f->in + f->len, sizeof(f->in) - f->len)) > 0) {
         f->len += (size_t)n;
-        while (f->len >= 6 && f->len >= (size_t)f->in[3] + 6) {
+        for (;;) {
+            /* A resend starts with two more start bytes. */
+            size_t extra = 0;
+            while (f->len > extra + 2 && f->in[extra + 2] == 0xff)
+                extra++;
+            f->len -= extra;
+            memmove(f->in, f->in + extra, f->len);
+            if (f->len < 6 || f->len < (size_t)f->in[3] + 6)
+                break;
             size_t size = f->in[3];
-            char line[256], report[128], ack[136];
+            char line[256];
             assert(f->in[0] == 0xff && f->in[1] == 0xff);
             memcpy(line, f->in + 4, size);
             line[size] = '\0';
-            if (strcmp(line, "M105") && strcmp(line, "M114") && strcmp(line, "M115")) {
-                assert(f->count < sizeof(f->log) / sizeof(f->log[0]));
-                snprintf(f->log[f->count++], sizeof(f->log[0]), "%.63s", line);
-            }
-            fake_run(f, line, report, sizeof(report));
-            char reply[8];
-            snprintf(reply, sizeof(reply), "o%02X0F", f->in[2]);
-            snprintf(ack, sizeof(ack), "%s%s%02X\n", report, reply,
-                     deneb_crc8((const unsigned char *)reply, 5));
-            assert(write(f->fd, ack, strlen(ack)) == (ssize_t)strlen(ack));
+            fake_packet(f, f->in[2], line);
             f->len -= size + 6;
             memmove(f->in, f->in + size + 6, f->len);
         }

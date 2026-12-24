@@ -42,13 +42,13 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (63)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (64)</button>
     <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (16)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (16)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (17)</button>
     <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (31)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 63 of 63</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 64 of 64</span>
 </div>
 
 <div class="deneb-catalog">
@@ -361,7 +361,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/temperature.png" data-title="Temperature" data-caption="Drag nozzle and bed sliders, apply targets, or cool down both heaters.">
+  <a class="deneb-zoom" href="/images/screens/temperature.png" data-title="Temperature" data-caption="Drag nozzle and bed sliders, apply targets, or cool down both heaters. Unused heaters turn off after 30 minutes.">
     <div class="deneb-bezel">
       <img src="/images/screens/temperature.png" width="320" height="240" alt="Temperature screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -371,7 +371,21 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Temperature</h3>
-    <p>Drag nozzle and bed sliders, apply targets, or cool down both heaters.</p>
+    <p>Drag nozzle and bed sliders, apply targets, or cool down both heaters. Unused heaters turn off after 30 minutes.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/heaters-off.png" data-title="Heaters turned off" data-caption="Shown when the printer turned off heaters that were on for 30 minutes without use. Informational only: Dismiss never heats or moves the printer.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/heaters-off.png" width="320" height="240" alt="Heaters turned off notice" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>Heaters turned off</h3>
+    <p>Shown when the printer turned off heaters that were on for 30 minutes without use. Informational only: Dismiss never heats or moves the printer.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -958,6 +972,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 - **Import from USB:** tap **Import Material** at the bottom of Set Material to import `.fdm_material`, `.xml`, or `.material` files from a FAT USB drive (close **Print from USB** first).
 - **Load, Change, or Move Material:** built-in profiles suggest their nozzle temperature (imported/unknown profiles start at 210 °C). Adjust the slider if needed, tap **Set** to heat, wait for confirmed status, then tap **Unload** / **Load** or **Feed 1 mm** / **Retract 1 mm**. They need a target and a nozzle temperature of at least 170 °C, and work from 2 °C below to 25 °C above the target; while the nozzle is hotter than that, the page says **Cooling**. **Load** pushes filament slowly for up to three minutes, at a speed that fits the set **Nozzle Size**: tap **Stop** when the new material comes out of the nozzle. Stop ends the move at once and cools the nozzle down.
 - **Temperature:** the page opens with the targets that are set now. **Set** and **Cooldown** also work while a heater is on. They are grey during a print or pause, during an **Error**, and while the printer moves an axis or material.
+- **Heaters turn off by themselves:** a nozzle or bed that you heated by hand goes off after 30 minutes without use, and a notice says so. If the printer does not confirm that they are off, you get an error instead: switch it off. Each **Set** starts the 30 minutes again, also with the same value. So does feeding, loading or unloading material. The same limit covers heat that was set in the Web UI or over the API. A print, also a paused one, keeps its heat.
 - **Temperature readings:** `--` means a sensor has not reported; **Offline** hides readings if updates stop for 5 seconds. During an **Error** the readings stay live, so you can watch the nozzle and bed cool down. They change to `--` if the controller does not answer for 5 seconds. The default RAM test stops reading instead and shows **Last reported temperatures**.
 
 ### Leveling the build plate

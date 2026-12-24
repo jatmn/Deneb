@@ -290,6 +290,53 @@ static void test_interrupted_screen(void)
     state.print_interrupted = false;
 }
 
+/* The print service names each time that it turned unused heaters off. */
+static void test_heat_off_screen(void)
+{
+    sends = pops = 0;
+    assert(!notice_screen_pending());
+    state.heat_off_id = 1000;
+    state.connected = false;
+    assert(!notice_screen_pending());
+    state.connected = true;
+    assert(notice_screen_pending());
+    lv_obj_t *page = screen_notice.create();
+    assert(!strcmp(body_text(page, 0), locale_get("notice.heat_off_body")));
+    state.connected = false;
+    assert(!notice_screen_close_if_cleared());
+    state.connected = true;
+    assert(!notice_screen_close_if_cleared());
+
+    /* Dismissal stays on this panel. The service still reports the ID. */
+    lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
+    assert(pops == 1 && sends == 0 && !notice_screen_pending());
+    screen_notice.destroy();
+    lv_obj_delete(page);
+
+    /* The next time opens again. Heating again closes it without a tap. */
+    state.heat_off_id = 0;
+    assert(!notice_screen_pending());
+    state.heat_off_id = 2000;
+    assert(notice_screen_pending());
+    page = screen_notice.create();
+    state.heat_off_id = 0;
+    assert(notice_screen_close_if_cleared() && pops == 2 && !notice_screen_pending());
+    screen_notice.destroy();
+    lv_obj_delete(page);
+
+    /* An interrupted print comes first and does not swallow this one. */
+    state.heat_off_id = 3000;
+    state.print_interrupted = state.print_interrupted_known = true;
+    page = screen_notice.create();
+    assert(!strcmp(body_text(page, 0), locale_get("notice.interrupted_body")));
+    lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
+    screen_notice.destroy();
+    lv_obj_delete(page);
+    state.print_interrupted = false;
+    assert(sends == 1 && notice_screen_pending());
+    state.heat_off_id = 0;
+}
+
 static void test_update_screen(int dir)
 {
     sends = pops = 0;
@@ -418,6 +465,7 @@ int main(void)
     assert(!locale_init("en"));
     assert(lv_display_create(320, 240));
     test_interrupted_screen();
+    test_heat_off_screen();
     test_update_screen(dir);
     test_plate();
 

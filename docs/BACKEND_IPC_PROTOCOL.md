@@ -70,6 +70,12 @@ Frame format: "10001<{json_payload}"
   poll time in `CLOCK_MONOTONIC` milliseconds as a decimal string. Web
   uses it to recognize status sampled before a confirmed dismissal
   even if the frame arrives later. Older or full frames may omit it.
+- The optional string `heatOffId` is present after the service turned off
+  manual heaters that nobody had used for 30 minutes and the controller
+  reported both targets as 0. Its value is a nonzero
+  unsigned 64-bit integer in decimal, with a new one for each time. It
+  disappears when a heater is on again. The touchscreen shows it as a notice
+  and remembers a dismissal itself.
 - X, Y, Z, E: position (float)
 - uuid: print job UUID (string)
 - The optional string `jobRun` names one print run from its start until it
@@ -405,7 +411,8 @@ Restart at Step 1 after cancellation, expiry, interruption or service
 restart. Material `set` names the requested temperature and previous
 setpoint and only acknowledges the command. For `load` or `unload` both
 temperatures must equal the current setpoint and the service requires fresh
-controller feedback. Raw manual extrusion is refused.
+controller feedback. Raw manual extrusion is refused. The service removes
+comments from manual G-code, because the controller would act on their letters.
 
 During standalone heating, `materialSampleMs` is the decimal string
 of the local monotonic time in milliseconds when the service requested
@@ -437,6 +444,16 @@ Standalone heater activity publishes `req=MANUAL_HEATING`,
 `denebState=heating`, `denebActive=false` and `denebStopAllowed=true`.
 Temperature targets remain visible. Job start and manual motion controls
 stay unavailable in the Web and LCD clients, and Stop remains available.
+Thirty minutes after the last use the service sends `M104 S0` and `M140 S0`.
+A new `M104` or `M140`, also with the same target, and a command or material
+action that moves filament count as use. Nothing else does, so fan and light
+commands leave the time as it is, also in a manual queue. The heaters wait for
+the end of such a queue. A restarted service counts from its own start. The
+limit never applies during a job, a pause or their cleanup.
+The targets stay in the status until the controller reports both as 0. Only
+then `heatOffId` appears. The service repeats lost packets or both commands
+every 3 seconds. After eight tries without that report it latches a `serial`
+error instead.
 While Stop drains, `MANUAL_STOPPING` reports `aborting` with both active
 and stop flags false so no print is recorded.
 The normal job preparation state and active job flags are unchanged.

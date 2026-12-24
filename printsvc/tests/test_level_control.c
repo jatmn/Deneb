@@ -135,7 +135,7 @@ static void test_manual_travel(int fd)
         "GCODE<[\"G28 Z\"]", "GCODE<[\"G91\",\"G1 Z1 F300\",\"G90\"]",
         "GCODE<[\"G90\",\"G0 X120 Y110\"]", "GCODE<[\"n3g0028\"]",
         "GCODE<[\"G2 I1 J1\"]", "GCODE<[\"g03x1\"]",
-        "GCODE<[\"M104 S180\",\"G1X1\"]", "GCODE<[\"M104 S180 ;G28\"]"
+        "GCODE<[\"M104 S180\",\"G1X1\"]"
     };
     for (int failed = 0; failed < 2; ++failed) {
         svc.plate_restore_failed = failed;
@@ -147,7 +147,9 @@ static void test_manual_travel(int fd)
             assert(svc.status.plate_id == (failed ? 0 : 42));
         }
     }
-    assert(!submit(&svc, "GCODE<[\"M104 S180\"]"));
+    /* The controller would home for the letters in a comment. */
+    assert(!submit(&svc, "GCODE<[\"M104 S180 ;G28\"]"));
+    assert(!strcmp(svc.flow.slots[0].command, "M104 S180"));
     assert(svc.status.head_t_set == 180);
     assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
     assert(!submit(&svc, "GCODE<[\"M104 S0\",\"M140 S0\",\"M106 S0\"]"));

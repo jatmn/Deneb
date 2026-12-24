@@ -458,6 +458,12 @@ static void check_temperature_readings(void)
     assert(nozzle && bed);
     lv_obj_t *target = lv_obj_get_child(lv_obj_get_parent(nozzle), -1);
     assert(target != nozzle && !strcmp(lv_label_get_text(target), "0\u00b0C"));
+    lv_obj_t *limit = find_label(lv_screen_active(), locale_get("temp.auto_off"));
+    lv_area_t area;
+    assert(limit);
+    lv_obj_update_layout(limit);
+    lv_obj_get_coords(limit, &area);
+    assert(area.x1 >= 8 && area.x2 <= 311 && area.y2 <= 235);
 
     observed.connected = false;
     tick_count(1);

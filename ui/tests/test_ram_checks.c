@@ -192,7 +192,8 @@ static bool listed(const char *const *keys, size_t count, const char *key)
 /* The lines are single and centred, so a long translation would run off the
  * 320 px panel. Measure every check.* text in every language with its font
  * and the longest numbers a run can show, and the Home row that opens the
- * checks: a notice beside the 115 px Run checks button in a 308 px row. */
+ * checks: a notice beside the 115 px Run checks button in a 308 px row. The
+ * Temperature page has one such line too, as wide as its cards. */
 static void check_widths(void)
 {
     static const char *const languages[] = {"en", "nl", "de", "fr", "zh-Hans", "en-pirate", "en-1337"};
@@ -216,6 +217,9 @@ static void check_widths(void)
             } else if (!strcmp(key, "preview.run_checks")) {
                 font = &deneb_font_14;
                 room = 115 - 12;
+            } else if (!strcmp(key, "temp.auto_off")) {
+                font = &deneb_font_12;
+                room = 304;
             } else if (strncmp(key, "check.", 6)) {
                 continue;
             } else if (listed(stage, sizeof(stage) / sizeof(*stage), key)) {
@@ -240,7 +244,7 @@ static void check_widths(void)
             measured++;
         }
     }
-    assert(measured == 7 * (44 + 3));
+    assert(measured == 7 * (44 + 4));
     lv_obj_delete(label);
 }
 

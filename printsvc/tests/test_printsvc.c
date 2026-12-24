@@ -484,6 +484,14 @@ static void test_frame_light_status(void)
     assert(svc.status.frame_light_pct == 0);
     deneb_gcode_note_sent(&svc.status, "M142 w20.5");
     assert(svc.status.frame_light_pct == -1);
+    /* Targets follow what the controller makes of the numbers. */
+    deneb_gcode_note_sent(&svc.status, "N7 M1400e-1 S6e1");
+    deneb_gcode_note_sent(&svc.status, "M104e-1 S250");
+    deneb_gcode_note_sent(&svc.status, "M104 T1 S250");
+    deneb_gcode_note_sent(&svc.status, "m104 S250");
+    assert(svc.status.bed_t_set == 60 && svc.status.head_t_set == 170);
+    deneb_gcode_note_sent(&svc.status, "M104 S");
+    assert(svc.status.head_t_set == 0);
 }
 
 static void test_gcode_control_policy(void)
