@@ -39,8 +39,8 @@ static struct {
     uint8_t rx[4096];
     size_t rx_len;
     float logical[4], origin[3], filament, feedrate;
+    float planned[4]; /* stays behind the reported position after a skipped arc */
     bool relative, e_relative, released;
-    bool astray; /* a dropped arc: the head is not where the report says */
     long long drain_ms, busy_until; /* how long each M400 takes */
     float nozzle, nozzle_target, bed, bed_target;
     trace_t job[LINES];
@@ -71,18 +71,18 @@ static bool word(const char *line, char letter, float *value)
 static void machine(float out[4])
 {
     for (int i = X; i <= Z; i++)
-        out[i] = c.logical[i] + c.origin[i];
+        out[i] = c.planned[i] + c.origin[i];
     out[E] = c.filament;
 }
 
-/* The published planner drops an arc without length. That is any arc whose
- * radius is zero or whose end is in line with start and center. */
-static bool arc_dropped(const char *line, const float next[4])
+/* The same steps in the same precision as mc_arc() in the published firmware. */
+static bool arc_skipped(const char *line, const float next[4])
 {
     float i = 0, j = 0;
     (void)word(line, 'I', &i);
     (void)word(line, 'J', &j);
-    float x = next[X] - c.logical[X] - i, y = next[Y] - c.logical[Y] - j;
+    float center_x = c.logical[X] + i, center_y = c.logical[Y] + j;
+    float x = next[X] - center_x, y = next[Y] - center_y;
     float angle = atan2f(-i * y + j * x, -i * x - j * y);
     if (angle < 0)
         angle += 2 * (float)M_PI;
@@ -101,17 +101,13 @@ static void move(const char *line)
     }
     if (word(line, 'F', &value) && value > 0)
         c.feedrate = value;
-    /* Straight up from a place that is not under the head is not straight. */
-    assert(!c.paused || !c.astray);
     machine(from);
-    bool dropped = line[0] == 'G' && (line[1] == '2' || line[1] == '3') &&
-        arc_dropped(line, next);
-    if (!dropped)
-        c.astray = false;
-    else if (hypotf(next[X] - c.logical[X], next[Y] - c.logical[Y]) > 0.05f)
-        c.astray = true;
-    if (c.nozzle >= 170) /* the controller drops cold extrusion but counts it */
-        c.filament += next[E] - c.logical[E];
+    /* The next move makes up for whatever a skipped arc left out. */
+    if ((line[1] != '2' && line[1] != '3') || !arc_skipped(line, next)) {
+        if (c.nozzle >= 170) /* the controller drops cold extrusion but counts it */
+            c.filament += next[E] - c.planned[E];
+        memcpy(c.planned, next, sizeof(next));
+    }
     memcpy(c.logical, next, sizeof(next));
     machine(to);
     assert(!c.released);
@@ -147,7 +143,7 @@ static void execute(const char *line, char *reply, size_t size)
         for (int i = X; i <= Z; i++) {
             if (all || strchr(line + 3, "XYZ"[i])) {
                 c.origin[i] = 0;
-                c.logical[i] = (const float[]){0, 220, 205}[i];
+                c.logical[i] = c.planned[i] = (const float[]){0, 220, 205}[i];
             }
         }
         c.released = false;
@@ -159,8 +155,8 @@ static void execute(const char *line, char *reply, size_t size)
             if (!word(line, "XYZE"[i], &value))
                 continue;
             if (i < E)
-                c.origin[i] += c.logical[i] - value;
-            c.logical[i] = value;
+                c.origin[i] += c.planned[i] - value;
+            c.logical[i] = c.planned[i] = value;
         }
     } else if (!strcmp(line, "M82") || !strcmp(line, "M83")) {
         c.e_relative = line[2] == '3';
@@ -466,7 +462,8 @@ static void test_lift(void)
         {AFTER("G1 X60 Y50 E1 F1500\n"), 40},
         {AFTER("G2 X50 Y50 I10 J0 E1 F1500\n"), 40}, /* full circles */
         {AFTER("G2 I10 E1 F1500\n"), 40},
-        {AFTER("G3 X50 Y50 I0 J10 E1 F1500\n"), 40},
+        {AFTER("G3 X50 Y50.1 I10 J0 E1 F1500\n"), 40},
+        {AFTER("G3 X50 Y50 Z35 I10 J0 E1 F1500\n"), 45},
         {AFTER("G3 X70 Y50 Z20 I10 J0 E1 F1500\n"), 40}, /* counts from its higher end */
         {AFTER("G2 X50 Y50 Z35 I10 J0 E1 F1500\n"), 45},
         {AFTER("G1 Z20 E1 F1500\n"), 40},
@@ -538,32 +535,45 @@ static void test_no_target(void)
     end();
 }
 
+/* Pause directly after a line, or after one more move. */
+static void hold_after(const char *line, bool one_more)
+{
+    char job[512];
+    snprintf(job, sizeof(job), "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s\n"
+             "G1 Y110 E2\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, line);
+    print_reference(job);
+    start(job);
+    print_lines(reference_lines - 5 + one_more);
+    pause_job();
+    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    assert(one_more || !strcmp(c.job[c.job_lines - 1].command, line));
+    check_held(60);
+    resume_job();
+    wait_resumed();
+    assert(!c.move_count);
+    print_rest();
+    check_print();
+    end();
+}
+
 /* Anything that leaves the position or the modes in doubt holds in place. */
 static void test_hold(void)
 {
     static const char *const doubt[] = {
         "G92 X0", "G92 Z3", "G28 X10", "M84 X", "M206 Z1", "M900 K1", "M501", "N7 G0 X90",
         "G0 X9E1", "G0 X90 X90", "g0 x90", "G5 X90", "M12000 X1", "T1",
-        /* Arcs without a radius, and with an end that is not on the circle */
-        "G2 X120 Y110 E1.5", "G3 X120 Y110 R10 E1.5", "G3 X105 Y100 I-10 J0 E1.5",
     };
-    for (size_t i = 0; i < sizeof(doubt) / sizeof(*doubt); i++) {
-        char job[512];
-        snprintf(job, sizeof(job), "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s\n"
-                 "G1 Y110 E2\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, doubt[i]);
-        print_reference(job);
-        start(job);
-        print_lines(reference_lines - 4);
-        pause_job();
-        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-        check_held(60);
-        resume_job();
-        wait_resumed();
-        assert(!c.move_count);
-        print_rest();
-        check_print();
-        end();
-    }
+    static const char *const arcs[] = {
+        /* Without a radius, and with an end that is not on the circle */
+        "G2 X120 Y110 E1.5", "G3 X120 Y110 R10 E1.5", "G3 X105 Y100 I-10 J0 E1.5",
+        /* With an end in line with start and center: the controller skips
+         * each of these, and the next move feeds the filament instead. */
+        "G3 X110.04 Y100 I10 E20", "G3 X110 Y100 I0 J10 E20", "G2 X110 Y100 I6.3 J4.2 E20",
+    };
+    for (size_t i = 0; i < sizeof(doubt) / sizeof(*doubt); i++)
+        hold_after(doubt[i], true);
+    for (size_t i = 0; i < 2 * sizeof(arcs) / sizeof(*arcs); i++)
+        hold_after(arcs[i / 2], i % 2);
     /* A heat wait or preparation in progress. */
     start(HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 E1\nM109 S230\nG1 X120 E2\nG1 X130 E3\n");
     RUN_UNTIL(svc.job_prepare_stage && c.job_lines == 1);
@@ -785,6 +795,9 @@ static void test_tracker(void)
         {"G2 X115 Y10 I0 J10", true, true}, {"G3 X115.001 Y10 J10", true, true},
         {"G3 X115.1 Y10 I0 J10", false, true}, {"G2 X105 Y0 I5", true, true},
         {"G2 X105 Y0", false, true}, {"G3 X115 Y10", false, true}, {"G2 X115 I", false, true},
+        {"G3 X105 Y0 I5", false, true}, {"G3 X105 Y0 Z2 I5", true, true},
+        {"G2 X105 Y0 I3 J4", false, true}, {"G3 X105.005 Y0 J10", false, true},
+        {"G3 X105.02 Y0 J10", true, true}, {"G2 X105.005 Y0 J10", false, true},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
         deneb_position_tracker_t t = {0};

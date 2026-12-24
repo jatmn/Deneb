@@ -34,12 +34,36 @@ In every other case Pause holds in place as before. That includes a pause
 during preparation or a heat wait, a moved origin (`G92` on X, Y or Z,
 `M206`), released motors, a command the tracker does not know or cannot read
 without doubt, and a sequence reset that may have dropped a command. It also
-includes an arc without a radius, or with an end that is not on its circle. The
+includes three kinds of arc: without a radius, with an end that is not on its
+circle, and with an end in line with start and center. The
 [published arc planner](https://github.com/Ultimaker/UltimakerMarlin/blob/acb22046c69a50b8266d9cb047b0bdde217ec7a2/Marlin/motion_control.cpp#L29-L51)
-can drop such an arc, and the controller then reports an end that the head
-never reached. An unknown command or such an arc ends parking for the rest of
-that job. Commands that change stored offsets or axis settings end it until the
-service restarts.
+can skip such an arc, and the controller then reports an end that the head
+never reached and filament that it never fed. An unknown command or such an arc
+ends parking for the rest of that job. Commands that change stored offsets or
+axis settings end it until the service restarts.
+
+The third kind includes most circles that end where they start. The stock
+controller firmware on the emulated printer ran and skipped these as the
+published source predicts:
+
+| From | Arc | Result |
+| --- | --- | --- |
+| X100 Y100 | `G3 X100.04 Y100 I10 J0` | Skipped |
+| X100 Y100 | `G3 X100 Y100 I10 J0` | Skipped |
+| X100 Y100 | `G2 X100 Y100 I10 J0` | Full circle |
+| X95.6 Y90.8 | `G2 X95.6 Y90.8 I3.5 J3.2` | Skipped |
+| X95.6 Y90.8 | `G3 X95.6 Y90.8 I3.5 J3.2` | Full circle |
+| X105.4 Y105.1 | `G2 X105.4 Y105.1 I5.5 J5.8` | Full circle |
+
+With both I and J, the rounding in the controller decides. So only a clockwise
+circle with I or J zero counts as certain. An arc that also changes Z always
+reaches its end.
+
+The controller skips other moves too, but these need no care. It leaves out a
+move of five steps or less (0.06 mm in X and Y, 0.01 mm of filament), and the
+next move makes up for it. Below 170 °C, or above 1000 mm in one line, it feeds
+no filament but counts it, so the forward feed at Resume still equals the
+retract.
 
 ## The moves
 
@@ -96,8 +120,9 @@ as in a run without a pause.
 - The lift beside a taller finished object that was printed with lines, full
   circles, arcs that rise or fall, a vertical move or a dot in one spot, and over
   three pauses in the same place. The lift does not add up.
-- A cold nozzle, a zero nozzle target, and 17 commands after which Pause must
-  hold in place.
+- A cold nozzle, a zero nozzle target, and 20 commands after which Pause must
+  hold in place, for arcs also directly after the arc. The simulated controller
+  skips arcs by the published formula, and its next move feeds what they left out.
 - Draining, leaving or holding, and returning that take 59 seconds each, and a
   drain that takes longer than its 60 seconds.
 - A lost reply, a lost command, a damaged packet, a garbled or shifted
@@ -125,16 +150,17 @@ four layers, nozzle 210 °C, plate 40 °C. The bench reads the machine once a
 second. Filament is the length the extruder has moved forward since the bench
 started, so 27.00 → 20.50 is a 6.5 mm retract.
 
-The two arc jobs ran with the pause code described here. The other runs used
-earlier builds of it, before the 3 mm margin, the arc rules and the deadline per
-stage were added.
+The run with a skipped arc used the pause code described here. The other two arc
+jobs ran before the rule for arcs that end in line with start and center, and
+the runs without arcs before the 3 mm margin, all arc rules and the deadline per
+stage.
 
 | Run | Point of the pause | Parked | After Resume |
 | --- | --- | --- | --- |
 | M82, one pause | X110 Y110 Z0.60, filament 29.70 | Seen at X104.69 Y104.94 Z10.60 with 23.20, then X5 Y10 Z10.60 with 13.20 | 23.20 on the way back at Z10.60, then X110 Y110 Z0.60 with 29.70 |
 | M83, first pause | X93 Y107 Z0.40, filament 27.00 | X5 Y10 Z10.40 with 10.50 | 20.50 on the way back at Z10.40, then down at X93 Y107 to Z0.40, prints on |
 | M83, second pause, after the job's own retract | X93 Y93 Z0.60, filament 36.80 | X5 Y10 Z10.60 with 20.30 | 30.30 at Z10.60, then down at X93 Y93 to Z0.60, prints on |
-| Arcs, M82: a tower of full circles to Z3.00, then a low part | X109 Y100 Z0.40, filament 40.58 | X5 Y10 Z13.00 with 24.08 | 34.08 on the way back at Z13.00, then down at X109 Y100 to Z0.40, prints on |
+| Arcs, M82: a tower of circles, two arcs each, to Z3.00, then a low part | X109 Y100 Z0.40, filament 40.58 | X5 Y10 Z13.00 with 24.08 | 34.08 on the way back at Z13.00, then down at X109 Y100 to Z0.40, prints on |
 
 - All three jobs finished. The filament total is 50.40 mm for the squares and
   57.76 mm for the arcs, which is what the files contain.
@@ -149,6 +175,9 @@ stage were added.
   same 50.40 mm.
 - **An arc without a center in the file:** Pause held in place at X109 Y100 Z0.40
   with the nozzle off, and the print went on from there after Resume.
+- **An arc that the controller skipped:** the square with
+  `G3 X100.04 Y100 I10 J0` from X100 Y100 in its first layer. A pause in the
+  second layer held in place at X93 Y107 Z0.40. The job finished with 50.40 mm.
 - **Stop while parked:** both heaters went off, the head stayed at X5 Y10
   Z10.60, and no job line followed.
 - **Nozzle heater without power, found at Resume:** the controller reported the
