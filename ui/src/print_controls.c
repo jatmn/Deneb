@@ -2,9 +2,12 @@
 #include "print_controls.h"
 #include "command_format.h"
 #include "locale.h"
+#include "screen_mgr.h"
 
 #include <stdio.h>
 #include <string.h>
+
+extern const screen_ops_t screen_stop;
 
 /* The UI thread owns both the cached status and the synchronous RPC.
  * Remember its source frame, never a widget or a translated string. */
@@ -85,6 +88,16 @@ print_controls_t print_controls_read(const printer_state_t *s)
     return controls;
 }
 
+static void send_request(print_button_t button, const printer_state_t *s)
+{
+    last.valid = true;
+    last.button = button;
+    last.frame = s->last_update_ms;
+    last.result = button == PRINT_STOP ? backend_stop_print() :
+                  button == PRINT_RESUME ? backend_resume_print() : backend_pause_print();
+    last.queue_uncleared = last.result == BACKEND_STOP_QUEUE_UNCLEARED;
+}
+
 void print_controls_request(print_button_t button)
 {
     if ((unsigned)button >= PRINT_BUTTONS)
@@ -98,10 +111,30 @@ void print_controls_request(print_button_t button)
     print_controls_t controls = print_controls_read(s);
     if (!controls.enabled[button])
         return;
-    last.valid = true;
-    last.button = button;
-    last.frame = s->last_update_ms;
-    last.result = button == PRINT_STOP ? backend_stop_print() :
-                  button == PRINT_RESUME ? backend_resume_print() : backend_pause_print();
-    last.queue_uncleared = last.result == BACKEND_STOP_QUEUE_UNCLEARED;
+    if (button == PRINT_STOP && backend_has_active_print_context() && !s->has_error &&
+        !(last.valid && last.button == PRINT_STOP)) {
+        screen_mgr_push(&screen_stop);
+        return;
+    }
+    send_request(button, s);
+}
+
+stop_question_t print_controls_stop_question(void)
+{
+    const printer_state_t *s = backend_get_state();
+    if (!s || !s->connected)
+        return STOP_QUESTION_WAIT;
+    /* Compare before a read adopts another job. */
+    if (!same_job(s) || !backend_has_active_print_context() || s->has_error)
+        return STOP_QUESTION_OVER;
+    return print_controls_read(s).enabled[PRINT_STOP] ? STOP_QUESTION_ASK : STOP_QUESTION_OVER;
+}
+
+bool print_controls_stop_confirmed(void)
+{
+    backend_poll();
+    stop_question_t question = print_controls_stop_question();
+    if (question == STOP_QUESTION_ASK)
+        send_request(PRINT_STOP, backend_get_state());
+    return question != STOP_QUESTION_WAIT;
 }

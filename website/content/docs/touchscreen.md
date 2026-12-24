@@ -42,13 +42,13 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (62)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (15)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (63)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (16)</button>
     <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (16)</button>
     <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (31)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 62 of 62</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 63 of 63</span>
 </div>
 
 <div class="deneb-catalog">
@@ -106,6 +106,20 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Paused</h3>
     <p>The filename and progress stay visible. Tap Resume to continue the print or Stop to end it.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="printing">
+  <a class="deneb-zoom" href="/images/screens/stop-print.png" data-title="Stop this print?" data-caption="Stop asks before it ends a print or a pause. No, go back leaves the job as it is. The page closes by itself when the job ends.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/stop-print.png" width="320" height="240" alt="Question before a print is stopped, with Stop and No, go back" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Printing &amp; Status</span>
+    <h3>Stop this print?</h3>
+    <p>Stop asks before it ends a print or a pause. <strong>No, go back</strong> leaves the job as it is. The page closes by itself when the job ends.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
@@ -932,7 +946,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 - **Review before starting:** tap **Review print** to check the embedded PNG thumbnail (if present), estimated duration, and required material and nozzle (`?` means the file omitted that field). If material or nozzle differs from what is configured, **Start Print** opens **Print conflict** so you can confirm or cancel.
 - **Save to microSD (or extract UFP):** plain G-code can print directly from USB (leave the stick plugged in). Tap **Save G-code** to copy G-code or extract a `.ufp` archive into **Saved jobs** on the microSD card without overwriting existing files—once the review shows `deneb-uploads/`, you can remove the USB drive.
 - **Delete a saved job:** in **Saved jobs**, select the job and tap **Review print**, then [Delete](/images/screens/saved-job-review.png). [The next page names the job](/images/screens/saved-job-delete.png); tap **Delete** there to remove it from the microSD card for good. Deneb keeps the job and says why if the printer is busy, a file is being uploaded, or the file or card changed after the list was loaded. If the result is [unconfirmed](/images/screens/saved-job-unconfirmed.png), the job may be back after a restart, so check **Saved jobs** again. Files on a USB drive are never deleted.
-- **Pause, Resume, and Stop:** **Status** and **Print from USB** show whether each command was accepted, **Failed**, or **Unconfirmed** (check the printer before retrying; Deneb never retries automatically). Remaining time stays visible even [while paused](/images/screens/print-usb-paused.png). If the nozzle target was off when paused, **Resume** stays disabled—use **Stop**.
+- **Pause, Resume, and Stop:** **Status** and **Print from USB** show whether each command was accepted, **Failed**, or **Unconfirmed** (check the printer before retrying; Deneb never retries automatically). Remaining time stays visible even [while paused](/images/screens/print-usb-paused.png). If the nozzle target was off when paused, **Resume** stays disabled—use **Stop**. **Stop** [asks first](/images/screens/stop-print.png), because a stopped print cannot be continued: tap **Stop** again to end it or **No, go back** to leave it as it is. It does not ask during a controller fault, when only a heater is on, or when you repeat a Stop that was not carried out.
 - **Faults:** a new controller fault opens the [Error](/images/screens/error.png) screen whatever page is open. It waits while setup, factory reset, or a firmware installation is on the screen, or while you type Wi-Fi details. After **OK** it stays closed until the fault clears or a different one is reported. Tap **Error - tap for details** on **Status** to read it again. If **Storage fault** appears before a print starts, check the microSD card and start the job again; a file sent from Cura or the browser is under **Print from USB → Saved jobs**.
 - **File refusals and G-code warnings:** a refused job opens [File refused](/images/screens/file-refused.png) in the same way. Note the reason/line, and tap **Acknowledge** ([waiting](/images/screens/file-refused-waiting.png), [failed](/images/screens/file-refused-failed.png), [unconfirmed](/images/screens/file-refused-unconfirmed.png)). During a print, an amber **G-code** button opens [unreviewed-command warnings](/images/screens/job-warning.png) without pausing.
 - **Cloud transfers:** while idle, the title bar on Home, Status, and Digital Factory can briefly show [Receiving print](/images/screens/cloud-receiving-status.png), [Transfer failed](/images/screens/cloud-transfer-failed.png), or [Unconfirmed. Check Jobs](/images/screens/cloud-transfer-unconfirmed.png) (check the printer and [Web UI Jobs](/docs/web-ui/) before resending).

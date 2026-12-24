@@ -222,6 +222,14 @@ bool plate_screen_poll(const char *current)
     assert(!fault_open && ++plate_checks == fault_checks);
     return false;
 }
+static unsigned stop_checks;
+bool stop_screen_close_if_over(void)
+{
+    assert(!strcmp(page, "stop.title"));
+    stop_checks++;
+    return true;
+}
+
 static bool notice_waiting;
 static unsigned notice_checks;
 static unsigned notice_prompts;
@@ -462,6 +470,11 @@ int main(void)
         run_main_loop();
         assert(!fault_checks && !plate_checks);
     }
+    /* The Stop question closes itself once its job is over. */
+    page = "stop.title";
+    reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
+    run_main_loop();
+    assert(stop_checks == 1 && !notice_checks);
     page = NULL;
 
     /* Event-driven mode wakes immediately from poll() on readable touch input. */

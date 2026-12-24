@@ -19,7 +19,7 @@ static unsigned pauses;
 static unsigned resumes;
 static unsigned stops;
 static int reply;
-static bool stopping;
+static bool stopping, heating;
 static bool lose_link;
 static unsigned flushes;
 
@@ -41,10 +41,10 @@ deneb_print_context_flags_t backend_get_print_display_context(char *out, size_t 
     snprintf(out, size, "%s", observed.filename);
     return (deneb_print_context_flags_t){
         .has_active_context = backend_has_active_print_context(),
-        .has_stoppable_context = backend_has_active_print_context(),
+        .has_stoppable_context = backend_has_stoppable_print_context(),
     };
 }
-int backend_has_stoppable_print_context(void) { return backend_has_active_print_context(); }
+int backend_has_stoppable_print_context(void) { return heating || backend_has_active_print_context(); }
 int backend_has_abort_print_context(void) { return stopping || deneb_print_req_is_abort(observed.current_req); }
 int backend_is_stop_print_inflight(void) { return stopping; }
 int backend_pause_print(void) { pauses++; return reply; }
@@ -115,6 +115,87 @@ static void assert_label(lv_obj_t *label, const char *text)
 }
 
 #ifndef DENEB_STATUS_ONLY
+extern const screen_ops_t screen_stop;
+bool stop_screen_close_if_over(void);
+
+static bool asking(void)
+{
+    return !strcmp(screen_mgr_current_name(), screen_stop.name);
+}
+
+static lv_obj_t *button_with(lv_obj_t *parent, const char *text)
+{
+    for (uint32_t i = 0; i < lv_obj_get_child_count(parent); ++i) {
+        lv_obj_t *child = lv_obj_get_child(parent, (int32_t)i);
+        lv_obj_t *found = lv_obj_check_type(child, &lv_label_class) &&
+                          lv_obj_check_type(parent, &lv_button_class) &&
+                          lv_obj_is_visible(child) &&
+                          !strcmp(lv_label_get_text(child), text) ? parent : button_with(child, text);
+        if (found)
+            return found;
+    }
+    return NULL;
+}
+
+static void answer(const char *text)
+{
+    assert(asking());
+    lv_obj_t *button = button_with(lv_screen_active(), text);
+    assert(button && !lv_obj_has_state(button, LV_STATE_DISABLED));
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+}
+
+/* Stop ends nothing before the answer. The question belongs to the job it
+ * was asked for and closes with it. */
+static void check_stop_question(lv_display_t *display)
+{
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *stop = button_with(lv_screen_active(), "print.stop");
+    lv_obj_t *back = button_with(lv_screen_active(), "stop.back");
+    lv_area_t tapped, yes;
+    lv_obj_update_layout(lv_screen_active());
+    lv_obj_get_coords(stop_btn, &tapped);
+    lv_obj_get_coords(stop, &yes);
+    assert(yes.x2 < tapped.x1 && lv_obj_get_x(back) > lv_obj_get_x(stop));
+    tick(display);
+    assert(!stop_screen_close_if_over());
+    answer("stop.back");
+    assert(!asking() && !stops);
+
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    bool printing = observed.is_printing;
+    observed.is_printing = false;
+    assert(stop_screen_close_if_over() && !asking());
+    observed.is_printing = printing;
+    tick(display);
+
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    observed.has_error = true;
+    assert(stop_screen_close_if_over() && !asking());
+    observed.has_error = false;
+    tick(display);
+
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    char uuid[sizeof(observed.uuid)];
+    memcpy(uuid, observed.uuid, sizeof(uuid));
+    strcpy(observed.uuid, "next job");
+    answer("print.stop");
+    assert(!asking() && !stops);
+    memcpy(observed.uuid, uuid, sizeof(uuid));
+    tick(display);
+
+    /* A printer that does not answer gets no Stop, and the page stays. */
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    lose_link = true;
+    answer("print.stop");
+    lose_link = false;
+    assert(asking() && !stop_screen_close_if_over() && !stops);
+    assert(lv_obj_has_state(button_with(lv_screen_active(), "print.stop"), LV_STATE_DISABLED));
+    observed.connected = true;
+    tick(display);
+    tick(display);
+}
+
 static unsigned acknowledgements;
 static int ack_result;
 
@@ -865,8 +946,10 @@ int main(void)
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
     assert(pauses == 3 && resumes == 2);
     tick(display);
+    check_stop_question(display);
     reply = DENEB_COMMAND_UNCONFIRMED;
-    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    answer("print.stop");
+    assert(!asking() && stops == 1);
     tick(display);
     assert_label(file_label, "print.stop - print.unconfirmed");
     assert_label(state_label, "status.printing");
@@ -875,6 +958,7 @@ int main(void)
     observed.last_update_ms++;
     tick(display);
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+    /* The answer was given. Another try does not ask again. */
     reply = BACKEND_STOP_QUEUE_UNCLEARED;
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
     assert(stops == 2 && lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
@@ -907,6 +991,20 @@ int main(void)
     strcpy(observed.filename, "new.gcode");
     tick(display);
     assert_label(file_label, "new.gcode");
+
+    /* No question while a fault is reported or for manual heating. */
+    observed.has_error = true;
+    reply = -1;
+    tick(display);
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    assert(!asking() && stops == 3);
+    observed = (printer_state_t){.connected = true};
+    heating = true;
+    tick(display);
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    assert(!asking() && stops == 4);
+    heating = false;
+    reply = 0;
 #endif
     observed = (printer_state_t){0};
     stopping = false;

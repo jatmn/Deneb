@@ -34,6 +34,7 @@
 #include "sd_card.h"
 #endif
 #include "backend_comm.h"
+#include "print_controls.h"
 #include "screens/screen_notice.h"
 #ifdef DENEB_USB_MEDIA
 #include "usb_media.h"
@@ -124,6 +125,7 @@ extern const screen_ops_t screen_print_conflict_example;
 extern const screen_ops_t screen_print_review_example;
 extern const screen_ops_t screen_notice_interrupted_example, screen_notice_update_example;
 extern const screen_ops_t screen_job_warning_example;
+extern const screen_ops_t screen_stop;
 extern const screen_ops_t screen_refusal_example, screen_refusal_waiting_example;
 extern const screen_ops_t screen_refusal_unconfirmed_example, screen_refusal_failed_example;
 extern const screen_ops_t screen_material_brand_example, screen_material_color_example;
@@ -320,6 +322,8 @@ static void run_main_loop(void)
                 /* The new screen can schedule timers earlier than lvgl_wait. */
                 continue;
             }
+            if (!strcmp(current, "stop.title") && stop_screen_close_if_over())
+                continue;
             if (!strcmp(current, "notice.title") && notice_screen_close_if_cleared())
                 continue;
             /* Inform only. A notice never resumes, moves or heats. */
@@ -443,7 +447,7 @@ static int render_screenshot_entry(const char *dir,
 {
     int rc = 0;
 
-    bool printing = !strcmp(screen->slug, "printing");
+    bool printing = !strcmp(screen->slug, "printing") || !strcmp(screen->slug, "stop-print");
     bool paused = !strcmp(screen->slug, "paused") || !strcmp(screen->slug, "print-usb-paused");
     if (printing || paused) {
         printer_state_t job = {
@@ -457,6 +461,10 @@ static int render_screenshot_entry(const char *dir,
         };
         strcpy(job.current_req, paused ? DENEB_PRINT_REQ_PAUSED : DENEB_PRINT_REQ_PRINTING);
         backend_example_state(&job);
+#ifndef DENEB_STATUS_ONLY
+        /* Status shows the job before its Stop can be tapped. */
+        (void)print_controls_read(backend_get_state());
+#endif
     }
     if (!strcmp(screen->slug, "jog-plate") || !strcmp(screen->slug, "level-plate"))
         backend_example_state(&(printer_state_t){.connected = true, .plate_id = 1});
@@ -508,6 +516,7 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
 #ifndef DENEB_STATUS_ONLY
         {"printing", &screen_status, NULL, NULL, NULL},
         {"paused", &screen_status, NULL, NULL, NULL},
+        {"stop-print", &screen_stop, NULL, NULL, NULL},
         {"job-warning", &screen_job_warning_example, NULL, NULL, NULL},
         {"file-refused", &screen_refusal_example, NULL, NULL, NULL},
         {"file-refused-waiting", &screen_refusal_waiting_example, NULL, NULL, NULL},
