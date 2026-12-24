@@ -412,13 +412,14 @@ static bool start_marker_worker(void)
 /* The panel, a running print and repeated checks cannot wait for a busy
  * card. An action that somebody asked for can: a card may stay busy for some
  * hundred milliseconds after a large write, and refusing then loses the job.
- * The API takes such a lease on its event loop, so stay within the second it
- * already allows for a command reply. */
+ * Its limit is the second that a command reply may take as well. */
 #define MARKER_CHECK_MS 25
 #define MARKER_ACTION_MS 1000
 
 /* Set while this thread takes a lease for an action: the end of its wait. */
 static _Thread_local struct timespec action_until;
+/* Set while this thread takes a lease that another thread will confirm. */
+static _Thread_local bool leave_unread;
 
 static bool deadline(struct timespec *until, long ms)
 {
@@ -638,7 +639,7 @@ static deneb_sd_state_t inspect_card(DIR *card, deneb_sd_info_t *out, bool deep,
         return DENEB_SD_NO_VOLUME;
     /* A restart between the two moves can leave just the print partition
      * mounted, with an ordinary directory where the log mount belongs. */
-    int split = card_marker(disk);
+    int split = leave_unread ? 0 : card_marker(disk);
     deneb_sd_layout_t layout;
     if (split < 0 || (split && (!plan_layout(out, &layout) || !mounted_layout(out, &layout))))
         return DENEB_SD_UNKNOWN;
@@ -1124,9 +1125,11 @@ static int acquire_volume(deneb_sd_lease_t *lease, bool enroll)
     lease->volume = open(SD_DATA, SD_READ | O_DIRECTORY);
     deneb_sd_state_t state = DENEB_SD_UNKNOWN;
     if (lease->volume >= 0)
-        state = enroll ? accept_first(NULL) : deneb_sd_inspect(NULL, false);
+        state = enroll && !leave_unread ? accept_first(NULL) : deneb_sd_inspect(NULL, false);
     else if (!enroll && errno == ENOENT)
         state = deneb_sd_inspect(NULL, false);
+    if (leave_unread && enroll && state == DENEB_SD_FIRST_USE)
+        state = DENEB_SD_READY; /* The confirmation accepts it. */
     if (state != DENEB_SD_READY || lease->volume < 0 || !same_volume(lease->volume)) {
         deneb_sd_release(lease);
         if (state == DENEB_SD_READ_ONLY)
@@ -1153,6 +1156,23 @@ int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
     int result = acquire_volume(lease, enroll);
     action_until = (struct timespec){0};
     return result;
+}
+
+int deneb_sd_acquire_unread(deneb_sd_lease_t *lease, bool enroll)
+{
+    leave_unread = true;
+    int result = acquire_volume(lease, enroll);
+    leave_unread = false;
+    return result;
+}
+
+bool deneb_sd_confirm_action(const deneb_sd_lease_t *lease, bool enroll)
+{
+    if (!deadline(&action_until, MARKER_ACTION_MS))
+        action_until = (struct timespec){0};
+    deneb_sd_state_t state = enroll ? accept_first(NULL) : deneb_sd_inspect(NULL, false);
+    action_until = (struct timespec){0};
+    return state == DENEB_SD_READY && same_volume(lease->volume);
 }
 
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)

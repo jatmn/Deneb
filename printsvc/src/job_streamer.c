@@ -264,6 +264,7 @@ static int poll_job_prepare(deneb_job_streamer_t *streamer)
                 deneb_job_lifecycle_abort(streamer->status);
                 streamer->status->error = deneb_error_make(DENEB_ERROR_STORAGE,
                                                             "print job changed or unreadable");
+                streamer->status->error.policy_refused = 1; /* Nothing was sent. */
                 return -1;
             }
             rc = send_command_list(

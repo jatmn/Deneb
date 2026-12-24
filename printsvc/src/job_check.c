@@ -276,6 +276,14 @@ void deneb_job_check_cancel(deneb_print_service_t *svc)
     pthread_detach(worker);
 }
 
+/* Nothing was sent for this job, and the card may answer the next start. */
+static deneb_error_t before_start(deneb_error_t error)
+{
+    if (error.code == DENEB_ERROR_STORAGE)
+        error.policy_refused = 1;
+    return error;
+}
+
 int deneb_job_check_poll(deneb_print_service_t *svc, deneb_job_check_result_t *result)
 {
     struct deneb_job_check *check = svc->job_check;
@@ -302,7 +310,7 @@ int deneb_job_check_poll(deneb_print_service_t *svc, deneb_job_check_result_t *r
                 check->error.file_refusal_id = svc->last_file_refusal_id = id;
             }
         }
-        svc->status.error = check->error;
+        svc->status.error = before_start(check->error);
     } else {
         *result = check->result;
         check->result.thumbnail[0] = '\0';
@@ -321,7 +329,8 @@ int deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd
                           deneb_job_check_result_t *result)
 {
     if (atomic_flag_test_and_set(&occupied)) {
-        svc->status.error = deneb_error_make(DENEB_ERROR_STORAGE, "previous file check still stopping");
+        svc->status.error = before_start(deneb_error_make(DENEB_ERROR_STORAGE,
+                                                          "previous file check still stopping"));
         return DENEB_JOB_CHECK_REFUSED;
     }
     struct deneb_job_check *check = calloc(1, sizeof(*check));
@@ -360,6 +369,7 @@ int deneb_job_check_begin(deneb_print_service_t *svc, const deneb_command_t *cmd
     return atomic_load(&check->large) ? 1 : deneb_job_check_poll(svc, result);
 
 failed:
-    svc->status.error = deneb_error_make(DENEB_ERROR_STORAGE, "cannot start print file check");
+    svc->status.error = before_start(deneb_error_make(DENEB_ERROR_STORAGE,
+                                                      "cannot start print file check"));
     return DENEB_JOB_CHECK_REFUSED;
 }

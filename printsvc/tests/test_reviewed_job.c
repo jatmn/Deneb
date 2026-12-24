@@ -329,6 +329,18 @@ static void check_file_refusal(const char *job)
     assert(svc.status.error.code == DENEB_ERROR_STORAGE);
 }
 
+static int published_start_allowed(const deneb_status_t *status)
+{
+    char frame[1536], retained[128] = "";
+    deneb_backend_status_state_t state;
+    deneb_status_state_init(&state);
+    assert(deneb_status_serialize_frame(status, frame, sizeof(frame)) > 0);
+    assert(!deneb_status_state_apply_json(&state, NULL, frame + 6, retained,
+                                         sizeof(retained), NULL, 42));
+    assert(state.has_error && !strcmp(state.error_detail, status->error.detail));
+    return deneb_status_state_print_start_allowed(&state);
+}
+
 static int dispatch_upload(const deneb_pending_job_t *upload, deneb_start_attempt_t attempt,
                            const char *error)
 {
@@ -479,6 +491,7 @@ static void check_queued_upload(void)
     dispatch_upload(&other, start.attempt, "invalid or expired queue start");
     fail_start = 1;
     dispatch_upload(&upload, start.attempt, "cannot start print file check");
+    assert(published_start_allowed(&svc.status));
     fail_start = 0;
     dispatch_upload(&upload, start.attempt, "invalid or expired queue start");
     deneb_pending_job_file_release_claim(fd, &start);
@@ -753,18 +766,6 @@ static void check_plate(void)
     deneb_print_service_init(&svc);
 }
 
-static int published_start_allowed(const deneb_status_t *status)
-{
-    char frame[1536], retained[128] = "";
-    deneb_backend_status_state_t state;
-    deneb_status_state_init(&state);
-    assert(deneb_status_serialize_frame(status, frame, sizeof(frame)) > 0);
-    assert(!deneb_status_state_apply_json(&state, NULL, frame + 6, retained,
-                                         sizeof(retained), NULL, 42));
-    assert(state.has_error && !strcmp(state.error_detail, status->error.detail));
-    return deneb_status_state_print_start_allowed(&state);
-}
-
 static void check_policy_retry(int deferred)
 {
     svc.job_policy_dir = ".";
@@ -1003,6 +1004,7 @@ static void check_admission(void)
     assert(!deneb_pending_job_file_plan_action(&current, DENEB_PRINT_REQ_PREPARE, &plan));
     assert(!deneb_pending_job_file_claim(fd, &plan));
     dispatch_upload(&queued, plan.attempt, "previous file check still stopping");
+    assert(published_start_allowed(&svc.status));
     deneb_pending_job_file_release_claim(fd, &plan);
     assert(!close(fd));
     deneb_print_service_poll_job(&svc);
@@ -1018,6 +1020,7 @@ static void check_admission(void)
     contend_after_stat = 1;
     assert(deneb_print_service_poll_job(&svc) < 0);
     assert(!contend_after_stat && !svc.job_active && !svc.flow.sent_count && svc.job_stream.fd < 0);
+    assert(svc.status.error.code == DENEB_ERROR_STORAGE && published_start_allowed(&svc.status));
     assert(!truncate("sample.gcode", 5));
 
     /* Losing the lease must fail closed even without a competing open. */
@@ -1107,6 +1110,10 @@ static void check_admission(void)
     }
     assert(!svc.abort_cleanup_pending && svc.status.state == DENEB_PRINT_STATE_IDLE);
     assert(!svc.status.fault && svc.status.error.code == DENEB_ERROR_STORAGE);
+    /* Commands were sent, so this is not a refusal before the start. */
+    deneb_status_t stopped = svc.status;
+    memset(&stopped.plate_id, 0, sizeof(stopped.plate_id));
+    assert(!published_start_allowed(&stopped));
     char payload[4096];
     assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
     assert(strstr(payload, "\"denebErrorDetail\":\"print job lost write protection\""));

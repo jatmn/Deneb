@@ -712,7 +712,9 @@ static void *prepare_print_upload(void *unused)
     preparation.files.cluster_upload = !strcmp(request->path, "/cluster-api/v1/print_jobs") ||
                                        !strcmp(request->path, "/cluster-api/v1/print_jobs/");
 #ifdef DENEB_IMAGE_STORAGE
-    if (deneb_sd_inspect(NULL, false) != DENEB_SD_READY) {
+    /* The request loop took this lease without reading the card. A reprint
+     * has no received file and must not accept a first card. */
+    if (!deneb_sd_confirm_action(&request->storage, preparation.upload->temp_fd >= 0)) {
         preparation.prepared = 0;
         set_storage_unavailable(&preparation.response);
         atomic_store(&preparation.done, true);
@@ -954,10 +956,11 @@ static int start_upload(int fd, const http_request_t *req, const char *data, siz
         req->content_length : HTTP_MAX_BODY - 1;
 #ifdef DENEB_IMAGE_STORAGE
     /* Stock Cura uploads without a Web session. A profile upload can
-     * use an approved volume but must never enroll a card. */
+     * use an approved volume but must never enroll a card. A job's worker
+     * waits for a busy card, so Cancel and status never wait here. */
     saved->storage = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
     if (material ? deneb_sd_acquire_ready(&saved->storage)
-                 : deneb_sd_acquire_action(&saved->storage, req->is_multipart)) {
+                 : deneb_sd_acquire_unread(&saved->storage, req->is_multipart)) {
         free(saved);
         return -2;
     }

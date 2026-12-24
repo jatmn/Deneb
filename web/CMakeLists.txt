@@ -361,14 +361,16 @@ add_executable(deneb-upload-marker-tests tests/test_upload_marker.c src/api_http
     ../common/print/print_job_file.c ../common/print/print_job_review.c ../common/print/print_job_summary.c
     ../common/print/print_profile.c ../common/print/print_record.c ../common/print/print_state_rules.c
     ../common/print/print_string.c ../common/print/print_timing_rules.c ../common/print/printer_identity.c
-    ../common/print/record_file.c ../common/print/sha256.c)
+    ../common/print/record_file.c ../common/print/sha256.c ../common/print/status_payload.c
+    ../common/print/status_state.c)
 target_include_directories(deneb-upload-marker-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
 target_compile_definitions(deneb-upload-marker-tests PRIVATE
     DENEB_IMAGE_STORAGE DENEB_WEB_PAIR_PATH="pair" DENEB_UPLOAD_TEMP_DIR="." DENEB_PRINT_JOB_LOCAL_SCAN_DIR="card"
-    DENEB_PENDING_JOB_PATH="pending.json" DENEB_ACTIVE_THUMB_PATH="active-thumb"
+    DENEB_API_SOCKET_PATH="api.sock" DENEB_PENDING_JOB_PATH="pending.json" DENEB_ACTIVE_THUMB_PATH="active-thumb"
     DENEB_PRINTSVC_DIAGNOSTIC_LOG="service.log" DENEB_PRINTSVC_DIAGNOSTIC_LOG_FALLBACK="service.log")
 target_compile_options(deneb-upload-marker-tests PRIVATE -ffunction-sections -fdata-sections)
-target_link_options(deneb-upload-marker-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=api_http_route)
+target_link_options(deneb-upload-marker-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=api_http_route
+    -Wl,--wrap=api_http_init)
 target_link_libraries(deneb-upload-marker-tests PRIVATE m pthread)
 add_test(NAME deneb-upload-marker-tests COMMAND deneb-upload-marker-tests)
 set_tests_properties(deneb-upload-marker-tests PROPERTIES TIMEOUT 30)
