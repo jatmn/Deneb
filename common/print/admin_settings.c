@@ -442,8 +442,8 @@ int deneb_wifi_enabled(void)
         struct uci_section *station = uci_lookup_section(ctx, package, "sta");
         const char *ssid = station ? uci_lookup_option_string(ctx, station, "ssid") : NULL;
         enabled = radio && ssid && *ssid &&
-                  station_option(ctx, station, "disabled", "0") &&
-                  station_option(ctx, radio, "disabled", "0");
+                  deneb_wifi_switch_on(uci_lookup_option_string(ctx, radio, "disabled"),
+                                       uci_lookup_option_string(ctx, station, "disabled"));
     }
     if (ctx) uci_free_context(ctx);
 #endif

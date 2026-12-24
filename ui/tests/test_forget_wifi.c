@@ -5,6 +5,7 @@
 #include "drivers/fb_driver.h"
 #include "locale.h"
 #include "screen_mgr.h"
+#include "wifi_setup.h"
 #include <assert.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -21,6 +22,7 @@ static bool idle = true, stopping, setup_ready;
 static pthread_t ui_thread;
 static const char *shown_ssid = "Test ' station";
 static unsigned uci_reads;
+static const char *radio_off = "1", *station_off = "1"; /* A powered-off station is still saved. */
 
 int backend_manual_action_allowed(void) { return idle; }
 int backend_is_stop_print_inflight(void) { return stopping; }
@@ -40,7 +42,8 @@ void __wrap_net_read_command(char *buf, size_t size, const char *cmd)
     assert(!strstr(cmd, "sta.key"));
     const char *value = "";
     if (strstr(cmd, "sta.ssid") && access("committed-mode", F_OK)) value = shown_ssid;
-    if (strstr(cmd, ".disabled")) value = "1"; /* A powered-off station is still saved. */
+    if (strstr(cmd, "radio0.disabled")) value = radio_off;
+    if (strstr(cmd, "sta.disabled")) value = station_off;
     snprintf(buf, size, "%s", value);
 }
 
@@ -308,6 +311,15 @@ int main(int argc, char **argv)
     write_file("fail-commit", "");
     assert(deneb_wifi_forget(saved) == -1 && !unlink("fail-commit"));
     assert(access("committed-mode", F_OK) && access("reloaded", F_OK));
+    static const struct { const char *radio, *station; bool on; } switches[] = {
+        {"0", "0", true}, {"1", "0", false}, {"0", "1", false}, {"00", "0", false}, {"0", "", false}
+    };
+    for (size_t i = 0; i < sizeof(switches) / sizeof(switches[0]); i++) {
+        radio_off = switches[i].radio;
+        station_off = switches[i].station;
+        assert(wifi_setup_is_enabled() == switches[i].on);
+    }
+    radio_off = station_off = "1";
     lv_init();
     deneb_fonts_init();
     assert(!fb_driver_init() && !locale_init("en"));
