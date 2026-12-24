@@ -48,12 +48,6 @@ static int scan_timeout(uint64_t sectors)
 static format_card_t proposed;
 static uint64_t format_token;
 
-static bool read_sequence(uint64_t *seq)
-{
-    field_t text;
-    return !field(AT_FDCWD, SD_SYS "/diskseq", text) && decimal(text, seq) && *seq;
-}
-
 static bool format_snapshot(format_card_t *card)
 {
     uint64_t end;

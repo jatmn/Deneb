@@ -348,6 +348,19 @@ target_compile_definitions(deneb-browser-storage-upload-tests PRIVATE
     DENEB_IMAGE_ADMIN DENEB_ACTIVITY_PATH="activity")
 target_sources(deneb-browser-storage-upload-tests PRIVATE src/upload_receipt.c
     ../common/print/print_action_rules.c ../common/print/print_string.c)
+# The same upload path against the real card checks.
+add_executable(deneb-upload-marker-tests tests/test_upload_marker.c src/api_http.c src/api_deneb.c
+    src/upload_spool.c src/api_multipart.c src/api_print_job.c ../common/print/print_job_file.c
+    ../common/print/print_job_review.c ../common/lodepng/lodepng.c ../common/print/background_action.c)
+target_include_directories(deneb-upload-marker-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
+target_compile_definitions(deneb-upload-marker-tests PRIVATE
+    DENEB_IMAGE_STORAGE DENEB_WEB_PAIR_PATH="pair" DENEB_UPLOAD_TEMP_DIR="." DENEB_PRINT_JOB_LOCAL_SCAN_DIR="card")
+target_compile_options(deneb-upload-marker-tests PRIVATE -ffunction-sections -fdata-sections)
+target_link_options(deneb-upload-marker-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=api_http_route
+    -Wl,--wrap=api_print_job_commit_upload)
+target_link_libraries(deneb-upload-marker-tests PRIVATE m pthread)
+add_test(NAME deneb-upload-marker-tests COMMAND deneb-upload-marker-tests)
+set_tests_properties(deneb-upload-marker-tests PROPERTIES TIMEOUT 20)
 add_executable(deneb-ufp-thumbnail-tests tests/test_ufp_thumbnail.c)
 target_include_directories(deneb-ufp-thumbnail-tests PRIVATE ../common/lodepng)
 target_compile_options(deneb-ufp-thumbnail-tests PRIVATE -ffunction-sections -fdata-sections)

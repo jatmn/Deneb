@@ -77,7 +77,8 @@ uint64_t deneb_sd_offer_replacement(void);
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token);
 
 /* Keep the volume open against ordinary unmount and exclude maintenance.
- * Release after all work, including cleanup, has finished. */
+ * Release after all work, including cleanup, has finished. Until then the
+ * card's marker is read once; everything else is checked each time. */
 typedef struct {
     int lock;
     int volume;

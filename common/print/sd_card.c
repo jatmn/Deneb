@@ -455,6 +455,36 @@ out:
     return rc ? MARKER_UNKNOWN : request.result;
 }
 
+static bool read_sequence(uint64_t *seq)
+{
+    field_t text;
+    return !field(AT_FDCWD, SD_SYS "/diskseq", text) && decimal(text, seq) && *seq;
+}
+
+/* A format needs the exclusive maintenance lock. While this process holds
+ * a lease, the marker of the card in the slot cannot change, so one read
+ * serves every check until the last lease ends. Another card has another
+ * disk sequence. Without a sequence, every check reads the marker. */
+static struct {
+    pthread_mutex_t lock;
+    unsigned leases;
+    uint64_t hold; /* changes when the first lease begins and the last one ends */
+    uint64_t seq;  /* 0 while no marker is kept */
+    dev_t disk;
+    int marker;
+} held = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+/* Only while the shared maintenance lock of that lease is held. */
+static void count_lease(bool begin)
+{
+    pthread_mutex_lock(&held.lock);
+    if (begin ? !held.leases++ : held.leases && !--held.leases) {
+        held.hold++;
+        held.seq = 0;
+    }
+    pthread_mutex_unlock(&held.lock);
+}
+
 #ifdef DENEB_SD_FORMAT_BACKEND
 /* Set by a format thread whose device process confirmed the completion
  * marker. That thread still holds maintenance until it clears this, so
@@ -463,17 +493,36 @@ static _Thread_local struct format_marker {
     dev_t disk;
     uint64_t seq;
 } confirmed;
-static bool read_sequence(uint64_t *seq);
 #endif
 
 static int card_marker(dev_t disk)
 {
+    uint64_t seq, end;
+    if (!read_sequence(&seq))
+        return layout_marker(disk);
 #ifdef DENEB_SD_FORMAT_BACKEND
-    uint64_t seq;
-    if (confirmed.seq && confirmed.disk == disk && read_sequence(&seq) && seq == confirmed.seq)
+    if (confirmed.disk == disk && confirmed.seq == seq)
         return 1;
 #endif
-    return layout_marker(disk);
+    pthread_mutex_lock(&held.lock);
+    uint64_t hold = held.hold;
+    int result = held.disk == disk && held.seq == seq ? held.marker : MARKER_UNKNOWN;
+    pthread_mutex_unlock(&held.lock);
+    if (result != MARKER_UNKNOWN)
+        return result;
+    result = layout_marker(disk);
+    /* Keep only a supported marker, and only if the same hold and the same
+     * card lasted for the whole read. */
+    if (result >= 0 && read_sequence(&end) && end == seq) {
+        pthread_mutex_lock(&held.lock);
+        if (held.leases && held.hold == hold) {
+            held.disk = disk;
+            held.seq = seq;
+            held.marker = result;
+        }
+        pthread_mutex_unlock(&held.lock);
+    }
+    return result;
 }
 
 static bool plan_layout(const deneb_sd_info_t *info, deneb_sd_layout_t *layout);
@@ -1032,8 +1081,11 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 {
     if (lease->volume >= 0)
         close(lease->volume);
-    if (lease->lock >= 0)
+    if (lease->lock >= 0) {
+        /* Forget the marker before a format can start. */
+        count_lease(false);
         close(lease->lock);
+    }
     *lease = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
 }
 
@@ -1043,6 +1095,7 @@ static int acquire_volume(deneb_sd_lease_t *lease, bool enroll)
     lease->lock = deneb_background_action_share(SD_LOCK);
     if (lease->lock < 0)
         return DENEB_SD_LEASE_UNAVAILABLE;
+    count_lease(true);
     lease->volume = open(SD_DATA, SD_READ | O_DIRECTORY);
     deneb_sd_state_t state = DENEB_SD_UNKNOWN;
     if (lease->volume >= 0)
