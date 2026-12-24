@@ -864,7 +864,7 @@ Deneb.network = {
     diagnosticText: function(data) {
         var t = Deneb.i18n.t.bind(Deneb.i18n);
         var at = t('web.profile.read_at') + ' · ' + new Date().toLocaleTimeString();
-        if (!data || data.schema !== 1) throw Error();
+        if (!data || data.schema !== 2) throw Error();
         if (data.connected === 0) return at + '\n' + t('web.status.offline');
         if (data.connected !== 1 || (data.air_manager !== 0 && data.air_manager !== 1) ||
                 !['sent', 'ack', 'resend', 'reject'].every(function(key) {
@@ -951,8 +951,8 @@ Deneb.network = {
     download: function() {
         if (!this.available()) return;
         return Deneb.api.get('/deneb/admin/diagnostics').then(function(summary) {
-            if (!summary || summary.schema !== 1) throw Error();
-            var file = new Blob([JSON.stringify(summary) + '\n'], {type: 'application/json'});
+            if (!summary || summary.schema !== 2) throw Error();
+            var file = new Blob([JSON.stringify(summary, null, 1) + '\n'], {type: 'application/json'});
             var link = document.createElement('a');
             var url = URL.createObjectURL(file);
             link.href = url;

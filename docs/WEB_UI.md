@@ -72,7 +72,10 @@ Use **Settings → Wi-Fi** over Ethernet. Enter the network name and
 WPA2 or WPA3 password. Saving can interrupt the current connection.
 Check the printer to confirm it joined the network. USB setup remains
 available. **Download redacted diagnostics** saves a local JSON file with
-connection and print state, temperatures and controller counters.
+the versions, connection and print state, temperatures, controller
+counters, the last fault and recent events from the print service log on
+the accepted microSD card. It holds
+[no file names, network details or passwords](evidence/DIAGNOSTIC_SUMMARY_2026-12-12.md#last-fault-and-recent-events).
 
 When installed Web pages are visible, `GET /api/v1/deneb/admin` reports
 `touch_sound` as a boolean. A missing setting means off. `null` means

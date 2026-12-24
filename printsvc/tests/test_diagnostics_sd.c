@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "diagnostics_log.h"
+#include "diagnostics_export.h"
 #include "diagnostics_sd.h"
 #include "sd_card.h"
 
@@ -84,8 +85,10 @@ bool __wrap_deneb_sd_approval_current(int pin)
 }
 #endif
 
-int __wrap_deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
+/* Both the writer and the exporter use the lease that waits for a busy card. */
+int __wrap_deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
 {
+    assert(!enroll);
 #ifndef DENEB_STORAGE_SESSION
     assert(!pthread_mutex_lock(&gate));
     assert(!pthread_mutex_unlock(&gate));
@@ -766,6 +769,65 @@ static bool attempt(void)
     return !lstat(CURRENT, &st) && S_ISREG(st.st_mode) && contains(CURRENT, "event=status");
 }
 
+/* From the service's own records on the card to the summary that leaves
+ * the printer. */
+static void exported_summary(void)
+{
+    deneb_status_t status = {.state = DENEB_PRINT_STATE_PRINTING, .job_line_number = 41,
+                             .flow_last_response = "Private reply"};
+    strcpy(status.file, "/home/3D/Private part.gcode");
+    strcpy(status.firmware, "Apr  4 2022 13:13:25");
+    deneb_command_t command = {.file = "/home/3D/Private part.gcode", .macro = "Private.gcode"};
+    assert(!deneb_diagnostics_log_open(NULL));
+    deneb_diagnostics_log_command(&command, 0, 3);
+    deneb_diagnostics_log_status(&status, 1);
+    status.job_line_number = 42;
+    status.state = DENEB_PRINT_STATE_ERROR;
+    status.fault = true;
+    status.error = deneb_error_from_marlin_line("Error:HEATER_ERROR:0");
+    for (int i = 0; i < 4; i++)
+        deneb_diagnostics_log_status(&status, 1);
+    status.error = deneb_error_from_marlin_line("Error:Unknown command: \"M117 Private note\"");
+    deneb_diagnostics_log_status(&status, 1);
+    finish_writer();
+    assert(contains(CURRENT, "Private part") && contains(CURRENT, "Private note"));
+
+    deneb_backend_status_state_t shown = {.connected = true, .error_key = "thermal_fault",
+                                          .error_detail = "Error:HEATER_ERROR:0"};
+    int count, before = acquired;
+    char *json = deneb_diagnostics_report(&shown, "v1", &count);
+    assert(json && count == (int)strlen(json) && acquired == before + 1 && acquired == released);
+    assert(!strstr(json, "Private") && !strstr(json, "gcode\"") && !strchr(json, '/'));
+    /* The status names the fault. The newest one in the log is another. */
+    assert(strstr(json, "\"last_fault\":{\"time\":null,\"key\":\"thermal_fault\",\"code\":\"ER202\""));
+    free(json);
+    shown.connected = false;
+    json = deneb_diagnostics_report(&shown, "v1", &count);
+    assert(json && strstr(json, "\"last_fault\":{\"time\":\"20") &&
+           strstr(json, "\"text\":\"Error:Unknown command: \"}"));
+    const char *const lines[] = {" log_open\"", " command command.verb=", " native.phase=printing ",
+                                 " native.jobLine=41 ", " native.jobLine=42 ",
+                                 "native.errorDetail=Error:HEATER_ERROR:0\"",
+                                 "native.errorDetail='Error:Unknown command: '\"", " log_close\"\n]}\n"};
+    const char *at = strstr(json, "\"log\":[\n");
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        at = at ? strstr(at, lines[i]) : NULL;
+        assert(at);
+    }
+    /* An unchanged stop is told once. */
+    at = strstr(json, "Error:HEATER_ERROR:0");
+    assert(at && !strstr(at + 1, "Error:HEATER_ERROR:0"));
+    free(json);
+
+    /* Without the card the rest of the summary is still saved. */
+    ready = false;
+    json = deneb_diagnostics_report(&shown, "v1", &count);
+    assert(json && strstr(json, "\"last_fault\":null,\n\"log\":null}\n"));
+    free(json);
+    ready = true;
+    assert(!unlink(CURRENT));
+}
+
 static void session_tests(void)
 {
     assert(!sem_init(&first_release, 0, 0) && !sem_init(&writer_done, 0, 0));
@@ -773,6 +835,7 @@ static void session_tests(void)
     service_shutdown();
     queue_recovery();
     receiver_recovery();
+    exported_summary();
     change_approval(true);
     change_approval(false);
     stalled_shutdown();

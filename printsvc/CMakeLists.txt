@@ -45,6 +45,7 @@ set(DENEB_PRINTSVC_LIB_SOURCES
     ../common/print/buildplate_level.c
     ../common/print/command_format.c
     ../common/print/diagnostics_export.c
+    ../common/print/diagnostics_log_extract.c
     ../common/print/frame_light.c
     ../common/print/gcode_command.c
     ../common/print/json_field.c
@@ -328,7 +329,7 @@ if(BUILD_HOST_STUB)
             DENEB_PRINTSVC_DIAGNOSTIC_LOG_FALLBACK="fallback.log")
         target_include_directories(${t} PRIVATE src ../common/print)
         target_compile_options(${t} PRIVATE -UNDEBUG)
-        target_link_libraries(${t} PRIVATE -Wl,--wrap=deneb_sd_acquire_ready
+        target_link_libraries(${t} PRIVATE -Wl,--wrap=deneb_sd_acquire_action
             -Wl,--wrap=deneb_sd_lease_current -Wl,--wrap=deneb_sd_log_partition_current
             -Wl,--wrap=deneb_sd_release)
         add_test(NAME ${t} COMMAND ${t})
@@ -336,6 +337,8 @@ if(BUILD_HOST_STUB)
     endforeach()
     target_compile_definitions(deneb-diagnostics-sd-tests PRIVATE
         TEST_STOCK_HEX="${CMAKE_CURRENT_SOURCE_DIR}/../motion-controller/stock/cygnus-marlin.hex")
+    # The exporter with the storage part that the image compiles.
+    target_sources(deneb-diagnostics-sd-tests PRIVATE ../common/print/diagnostics_export.c)
     target_link_libraries(deneb-diagnostics-sd-tests PRIVATE deneb-printsvc-core pthread
         -Wl,--wrap=deneb_sd_pin_approval -Wl,--wrap=deneb_sd_approval_current
         -Wl,--wrap=clock_gettime -Wl,--wrap=sendmsg -Wl,--wrap=recvmsg -Wl,--wrap=nanosleep

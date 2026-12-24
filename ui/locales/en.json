@@ -226,7 +226,7 @@
   "network.hostname_fmt": "Hostname: %s",
   "network.printer": "Printer",
   "network.addresses": "IPv4 addresses",
-  "diagnostics.message": "Save temperatures and printer status to USB. No names, logs or settings.",
+  "diagnostics.message": "Save versions, status, the last fault and recent events to USB. No file names, network details or passwords.",
   "diagnostics.web_only": "Download this summary in Web settings. Saving to USB comes later.",
   "diagnostics.export_logs": "Save summary to USB",
   "diagnostics.export_started": "Saving summary...",

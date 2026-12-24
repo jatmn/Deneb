@@ -561,7 +561,7 @@ printf '%s\n' /usr/bin/usign /usr/share/deneb/update-key.pub >> "$installed/usr/
 # Diagnostics export markers: shared formatter, touchscreen USB export,
 # route and button. Print from USB names its mount at an empty directory.
 # Network files and material profiles have their own read-only children.
-diag_summary='{"schema":1,"connected":1,"printing":%d'
+diag_summary='{"schema":2,"deneb":"%s"'
 printf '%s\n' "$diag_summary" --usb-export --usb-publish --usb-read --usb-materials >> "$installed/usr/bin/deneb-ui"
 mkdir -p "$installed/mnt/sda1"
 printf '%s\n' "$diag_summary" '/api/v1/deneb/admin/diagnostics' >> "$installed/usr/bin/deneb-api"
@@ -715,8 +715,8 @@ echo 'Read-only RAM preview' >> "$installed/usr/bin/deneb-api"
 expect_fail "installed preview API" "expected installed setup" "$installed" "$imf"
 sed -i '$d' "$installed/usr/bin/deneb-api"
 # Each piece of the diagnostics export is required on its own.
-for missing in 'usr/bin/deneb-ui|"schema":1' 'usr/bin/deneb-ui|--usb-export' \
-               'usr/bin/deneb-api|"schema":1' 'usr/bin/deneb-api|/admin/diagnostics' \
+for missing in 'usr/bin/deneb-ui|"schema":2' 'usr/bin/deneb-ui|--usb-export' \
+               'usr/bin/deneb-api|"schema":2' 'usr/bin/deneb-api|/admin/diagnostics' \
                "www/deneb/assets/0123abcd.js|'/deneb/admin/diagnostics'" \
                'www/deneb/assets/0123abcd.js|Deneb.network.download()'; do
     file="$installed/${missing%%|*}"

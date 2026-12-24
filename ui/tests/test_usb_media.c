@@ -621,7 +621,8 @@ static void expect_released(void)
     assert(volume_fd >= 0 && fcntl(volume_fd, F_GETFD) == -1 && errno == EBADF);
 }
 
-static const char summary[] = "{\"schema\":1,\"connected\":0}\n";
+static const char summary[] = "{\"schema\":2,\"deneb\":\"v1.2\",\"connected\":0,\n\"last_fault\":null,\n"
+                              "\"log\":[\n\"2026-12-24T07:26:21+0000 status native.phase=error\"\n]}\n";
 
 static void expect_summary(const char *name)
 {
@@ -677,15 +678,23 @@ static void check_export(void)
     }
 
     /* Only the redacted summary shape is written. It is never mounted. */
-    char long_summary[DENEB_DIAGNOSTICS_SUMMARY_SIZE + 1];
-    memset(long_summary, 'a', sizeof(long_summary) - 2);
-    long_summary[sizeof(long_summary) - 2] = '\n';
-    long_summary[sizeof(long_summary) - 1] = '\0';
-    const char *bad[] = {"", "{}", "{\"ip\":\"192.0.2.1\"}\n", "/x\n", long_summary};
+    static char longest[DENEB_DIAGNOSTICS_SUMMARY_SIZE + 1];
+    memset(longest, 'a', sizeof(longest) - 1);
+    memcpy(longest, "{\"schema\":2,", 12);
+    longest[sizeof(longest) - 2] = '\n';
+    const char *bad[] = {"", "{}", "{\"schema\":2,", "{\"ip\":\"192.0.2.1\"}\n", "/x\n",
+                         "{\"schema\":2,\"file\":\"/home/3D/part\"}\n", "{\"schema\":2,\"text\":\"\\\"\"}\n",
+                         "{\"schema\":2,\"text\":\"\xc3\xa9\"}\n", longest};
     for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
         fresh_child(ROOT);
         assert(usb_media_write(bad[i]) == DENEB_EXPORT_FAILED && volume_fd == -1);
     }
+    /* The largest one that the formatter can return is written. */
+    longest[sizeof(longest) - 3] = '\n';
+    longest[sizeof(longest) - 2] = '\0';
+    fresh_child(ROOT);
+    assert(usb_media_write(longest) == DENEB_EXPORT_SAVED && !unlink(name));
+    expect_released();
 
     /* The UI side reports only what the exited child sent. */
     assert(!chdir(dir));
@@ -693,6 +702,8 @@ static void check_export(void)
     expect_summary(DENEB_DIAGNOSTICS_FILENAME);
     assert(!close(open(DENEB_DIAGNOSTICS_FILENAME, O_CREAT | O_EXCL | O_WRONLY, 0600)));
     assert(usb_media_export(summary) == DENEB_EXPORT_EXISTS && !export_pending);
+    assert(!unlink(DENEB_DIAGNOSTICS_FILENAME));
+    assert(usb_media_export(longest) == DENEB_EXPORT_SAVED && !export_pending);
     assert(!unlink(DENEB_DIAGNOSTICS_FILENAME));
     assert(usb_media_export("{}") == DENEB_EXPORT_FAILED && !export_pending);
     assert(!chdir("..") && !close(usb_file) && !rmdir(dir));
