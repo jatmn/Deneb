@@ -8,6 +8,7 @@
 #include "job_control.h"
 #include "motion_sender.h"
 #include "pause_resume_control.h"
+#include "plate.h"
 #include "printer_status_response.h"
 
 #include <stdio.h>
@@ -315,7 +316,12 @@ static int poll_job(deneb_print_service_t *svc)
     if (svc->gcode_queue_active)
         return deneb_gcode_control_poll(svc);
 
-    return deneb_job_streamer_poll(&streamer);
+    int result = deneb_job_streamer_poll(&streamer);
+    /* The claim needed a clear plate, and a job refused before its first
+     * command left it clear. If this fails, the operator confirms it. */
+    if (result < 0 && !svc->job_active && svc->status.error.policy_refused)
+        (void)deneb_plate_clear(svc, svc->status.plate_id);
+    return result;
 }
 
 int deneb_print_service_poll_job(deneb_print_service_t *svc)

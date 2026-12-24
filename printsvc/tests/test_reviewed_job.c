@@ -1013,14 +1013,19 @@ static void check_admission(void)
     assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
     pthread_mutex_unlock(&retiring);
 
-    /* A fresh check can start while the pipe is still open and empty. */
+    /* A fresh check can start while the pipe is still open and empty. Nothing
+     * is sent for a job refused then, so its plate needs no confirmation. */
+    assert(!mkdir("settings", 0700) && deneb_plate_restore(&svc, "settings"));
     restart(job);
     assert(!finish_check());
+    assert(svc.status.plate_id && !access("settings/plate-occupied", F_OK));
     assert(!close(stalled[0]) && !close(stalled[1]));
     contend_after_stat = 1;
     assert(deneb_print_service_poll_job(&svc) < 0);
     assert(!contend_after_stat && !svc.job_active && !svc.flow.sent_count && svc.job_stream.fd < 0);
     assert(svc.status.error.code == DENEB_ERROR_STORAGE && published_start_allowed(&svc.status));
+    assert(!svc.status.plate_id && !rmdir("settings"));
+    svc.plate_directory = NULL;
     assert(!truncate("sample.gcode", 5));
 
     /* Losing the lease must fail closed even without a competing open. */
