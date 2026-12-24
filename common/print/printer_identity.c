@@ -240,7 +240,7 @@ static bool save_packages(const char *const packages[], size_t count, bool stage
         before[i] = open(path, O_RDONLY | O_CLOEXEC);
         saved = saved && before[i] >= 0;
     }
-    /* One package at a time: "uci commit" alone reports no failure. */
+    /* One package at a time, so that the ones already saved can go back. */
     while (saved && done < count) {
         saved = uci_run("commit", packages[done], -1);
         if (saved)
