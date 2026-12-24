@@ -188,6 +188,14 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
         return -1;
     if (deneb_status_material_sample_ready(status))
         n = append_sample(out, out_sz, n, "materialSampleMs", status->material_sample_ms);
+    if (status->manual_state == DENEB_MANUAL_RUNNING && status->material_phase &&
+        out_sz - (size_t)n >= sizeof(",\"materialPhase\":2")) {
+        int added = snprintf(out + n - 1, out_sz - (size_t)n + 1,
+                             ",\"materialPhase\":%d}", (int)status->material_phase);
+        if (added < 0)
+            return -1;
+        n += added - 1;
+    }
     if (status->plate_id && !status->fault &&
         (status->state == DENEB_PRINT_STATE_IDLE || status->state == DENEB_PRINT_STATE_COMPLETE)) {
         int added = snprintf(out + n - 1, out_sz - (size_t)n + 1,

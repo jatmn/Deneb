@@ -315,7 +315,8 @@ if(BUILD_HOST_STUB)
     add_executable(deneb-material-flow-tests tests/test_material_flow.c)
     target_compile_options(deneb-material-flow-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-material-flow-tests PRIVATE deneb-printsvc-core)
-    add_test(NAME deneb-material-flow-tests COMMAND deneb-material-flow-tests)
+    add_test(NAME deneb-material-flow-tests COMMAND deneb-material-flow-tests
+        "${CMAKE_SOURCE_DIR}/macros")
     set_tests_properties(deneb-material-flow-tests PROPERTIES TIMEOUT 5)
 
     add_executable(deneb-heat-limit-tests tests/test_heat_limit.c)

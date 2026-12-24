@@ -198,7 +198,10 @@ static inline const char *browser_save_error_key(int result)
     return deneb_save_error_key(result);
 }
 
-static int browser_save(const deneb_material_record_t *entry, deneb_material_guid_t current_guid)
+/* in_nozzle: the person names the material that a load has just brought in,
+ * not one to load next. */
+static int browser_save(const deneb_material_record_t *entry, deneb_material_guid_t current_guid,
+                        bool in_nozzle)
 {
     char assignment[sizeof(DENEB_PROFILE_MATERIAL_KEY "=") + 36];
     if (deneb_print_profile_material_assignment(entry->guid, assignment, sizeof(assignment)))
@@ -211,14 +214,16 @@ static int browser_save(const deneb_material_record_t *entry, deneb_material_gui
         if (!dir)
             return stale ? MATERIAL_STALE : MATERIAL_UNAVAILABLE;
     }
-    /* The material selected so far stays in the nozzle until the new one is
-     * loaded. After a second change it is still the first one that is there. */
+    /* The material selected so far stays in the nozzle until a load of the new
+     * one is confirmed. After a second change the first one is still there. */
     char before[sizeof(DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=") + 36];
     deneb_material_guid_t held;
     deneb_print_profile_read_nozzle_material_guid(held, sizeof(held));
-    bool changed = !held[0] && deneb_print_is_cluster_guid(current_guid) &&
+    bool changed = in_nozzle ? held[0] != '\0' :
+                   !held[0] && deneb_print_is_cluster_guid(current_guid) &&
                    strcasecmp(current_guid, entry->guid);
-    snprintf(before, sizeof(before), DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=%.36s", current_guid);
+    snprintf(before, sizeof(before), DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=%.36s",
+             in_nozzle ? "" : current_guid);
     char *const changes[] = {assignment, changed ? before : NULL, NULL};
     int rc = deneb_settings_save_group(changes);
     bool current = !dir || deneb_material_catalog_finish(dir, &lease);

@@ -32,6 +32,9 @@ static lv_obj_t *screen = NULL;
 static lv_obj_t *status_label = NULL;
 static lv_obj_t *material_list = NULL;
 static deneb_material_guid_t current_guid;
+extern uint32_t material_unnamed_since;
+/* Later, the selection is more likely for the next change. */
+enum { NAME_LOADED_MS = 10 * 60 * 1000 };
 static bool showing_notice;
 
 static material_browser_t browser;
@@ -90,7 +93,10 @@ static void apply_material(lv_event_t *event)
     if (browser.depth == 2 && browser_row(&browser, i) &&
         !compare_material(&browser.entries[i], &candidate) &&
         browser.entries[i].version == candidate.version && !strcasecmp(current_guid, loaded))
-        result = browser_save(&candidate, current_guid);
+        result = browser_save(&candidate, current_guid, material_unnamed_since &&
+                              lv_tick_elaps(material_unnamed_since) < NAME_LOADED_MS);
+    if (result >= 0)
+        material_unnamed_since = 0;
     if (result < 0) {
         showing_notice = true;
         lv_obj_set_hidden(status_label, false);

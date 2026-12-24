@@ -277,9 +277,9 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/material.png" data-title="Material" data-caption="Load or change filament, nudge material 1 mm, select the active profile, or import profiles from USB.">
+  <a class="deneb-zoom" href="/images/screens/material.png" data-title="Material" data-caption="Select the material, load or change the filament, or move it by 1 mm. For another material, start with Set Material.">
     <div class="deneb-bezel">
-      <img src="/images/screens/material.png" width="320" height="240" alt="Material screen">
+      <img src="/images/screens/material.png" width="320" height="240" alt="Material screen with Set Material, Load / Change Material and Move Material">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -287,7 +287,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Material</h3>
-    <p>Load or change filament, nudge material 1 mm, select the active profile, or import profiles from USB.</p>
+    <p>Select the material, load or change the filament, or move it by 1 mm. For another material, start with Set Material.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -986,11 +986,14 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 - **Set Material:** open **Material → Set Material** to browse built-in profiles and up to 256 microSD profiles alphabetically by brand, type, and color, then tap **Confirm**.
 - **Import from USB:** tap **Import Material** at the bottom of Set Material to import `.fdm_material`, `.xml`, or `.material` files from a FAT USB drive (close **Print from USB** first).
 - **Change the filament:** open **Material → Load / Change Material**.
-  1. Check the temperature and tap **Set**. The printer homes, moves the head to the front and then heats the nozzle, so keep your hands clear.
-  2. Tap **Unload** and read the steps, then tap **Unload** again. When the feeder stops, open its lever and pull the rest of the filament out by hand. Skip this step if the feeder is empty.
-  3. Tap **Load** and [follow the steps](/images/screens/load-steps.png): open the feeder lever, push the new filament in until it reaches the nozzle, close the lever. Then tap **Load** again.
-  4. Tap **Done** when clean filament comes out of the nozzle. Without a tap the load ends after three minutes. The feeder then pulls the filament back 2 mm and the nozzle switches off. If nothing came out, heat and load again.
-- **Suggested temperature:** built-in profiles suggest their own nozzle temperature; imported and unknown profiles start at 210 °C. After you select another material, the page suggests the higher value of the old and the new one until a load has finished, because the old filament in the nozzle has to melt too. You can change it with the slider.
+  1. If the new filament is another material, select it under **Material → Set Material** first. The printer needs to know both materials to suggest the right temperature.
+  2. Check the temperature and tap **Set**. The printer homes, moves the head to the front and then heats the nozzle, so keep your hands clear.
+  3. Tap **Unload** and read the steps, then tap **Unload** again. When the feeder stops, open its lever and pull the rest of the filament out by hand. Skip this step if the feeder is empty.
+  4. Tap **Load** and [follow the steps](/images/screens/load-steps.png): open the feeder lever, push the new filament in until it reaches the nozzle, close the lever. Then tap **Load** again. **Done** stays grey until the feeder moves.
+  5. Tap **Done** when clean filament comes out of the nozzle. The feeder pulls the filament back 2 mm and the nozzle switches off.
+- **Load without a tap on Done:** the load ends after three minutes in the same way. If clean filament came out, tap **Done** now. If not, heat and load again.
+- **Suggested temperature:** built-in profiles suggest their own nozzle temperature; imported and unknown profiles start at 210 °C. After you select another material, the page suggests the higher value of the old and the new one until you confirm the load with **Done**, because the old filament in the nozzle has to melt too. You can change it with the slider.
+- **Material not selected before the load:** when the page asks for it after **Done**, select the material that you have just loaded. The printer then does not count the previous one as still in the nozzle.
 - **Plate first:** while a finished or stopped print waits for **Print removed**, these pages heat and move nothing and open that question instead.
 - **Move Material:** heats in the same way, then **Feed 1 mm** and **Retract 1 mm** make small adjustments.
 - **When the buttons work:** they need a target and a nozzle temperature of at least 170 °C, and work from 2 °C below to 25 °C above the target; while the nozzle is hotter than that, the page says **Cooling**. The load speed fits the set **Nozzle Size**. **Stop** ends any move at once and cools the nozzle down.

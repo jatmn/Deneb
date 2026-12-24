@@ -284,6 +284,16 @@ void deneb_gcode_control_position_lost(deneb_print_service_t *svc)
     svc->next_level_step = 0;
 }
 
+/* The panel offers to end a load only while finish_load() can take it. */
+static void update_material_phase(deneb_print_service_t *svc)
+{
+    svc->status.material_phase =
+        !svc->gcode_queue_active ? DENEB_MATERIAL_PHASE_NONE :
+        svc->material_park_count && !svc->status.head_parked ? DENEB_MATERIAL_PHASE_PARK :
+        svc->material_drain_ms && svc->gcode_queue_index == svc->material_move_index + 1 ?
+            DENEB_MATERIAL_PHASE_FEED : DENEB_MATERIAL_PHASE_NONE;
+}
+
 static int enqueue_rewrite(deneb_print_service_t *svc,
                            const deneb_gcode_rewrite_t *rewrite)
 {
@@ -321,11 +331,8 @@ static bool material_sample_due(const deneb_print_service_t *svc)
            deneb_service_context_monotonic_ms() - svc->material_parked_ms < DENEB_STATUS_STALE_MS;
 }
 
-int deneb_gcode_control_poll(deneb_print_service_t *svc)
+static int poll_queue(deneb_print_service_t *svc)
 {
-    if (!svc || !svc->gcode_queue_active)
-        return 0;
-
     if (svc->status.fault || svc->status.state == DENEB_PRINT_STATE_ERROR ||
         deneb_gcode_control_manual_expired(svc)) {
         clear_queue(svc);
@@ -422,6 +429,15 @@ int deneb_gcode_control_poll(deneb_print_service_t *svc)
     svc->status.manual_state = DENEB_MANUAL_COMPLETE;
     deneb_gcode_control_refresh_manual_status(svc);
     return 1;
+}
+
+int deneb_gcode_control_poll(deneb_print_service_t *svc)
+{
+    if (!svc || !svc->gcode_queue_active)
+        return 0;
+    int rc = poll_queue(svc);
+    update_material_phase(svc);
+    return rc;
 }
 
 static int manual_admit(deneb_print_service_t *svc, char *reply, size_t reply_sz)
@@ -582,6 +598,7 @@ static int manual_accept(deneb_print_service_t *svc, uint64_t request, bool mate
         apply_queued_heater_targets(svc);
     }
     svc->gcode_queue_active = 1;
+    update_material_phase(svc);
     /* Reply is acceptance, never completion. Publish terminal state only after
      * poll has drained the barrier. No commands execute inside dispatch. */
     int n = snprintf(reply, reply_sz,
@@ -626,6 +643,7 @@ static int finish_load(deneb_print_service_t *svc)
     snprintf(svc->gcode_queue[next], sizeof(svc->gcode_queue[next]), "%s",
              DENEB_GCODE_STOP_MATERIAL);
     svc->material_drain_ms = 0;
+    update_material_phase(svc);
     return 0;
 }
 
@@ -830,8 +848,10 @@ int deneb_gcode_control_run_file_scoped(deneb_print_service_t *svc, const char *
     while ((rc = deneb_gcode_stream_next(&stream, line, sizeof(line))) > 0) {
         size_t index = svc->gcode_queue_count;
         /* As for a single command: only a material action moves filament,
-         * because only it checks the temperature and parks the head first. */
-        if (index >= DENEB_PRINTSVC_GCODE_QUEUE_COMMANDS - 1 || !manual_line_allowed(line)) {
+         * because only it checks the temperature and parks the head first.
+         * The reset of the coordinate moves nothing. */
+        if (index >= DENEB_PRINTSVC_GCODE_QUEUE_COMMANDS - 1 ||
+            (!manual_line_allowed(line) && strcmp(line, DENEB_GCODE_RESET_EXTRUDER))) {
             rc = -1;
             break;
         }

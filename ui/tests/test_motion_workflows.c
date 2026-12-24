@@ -1,8 +1,21 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../src/screens/screen_level.c"
+#include <pthread.h>
+/* The lookup of the selected material is done at once here. */
+static int run_lookup(pthread_t *thread, const void *attributes, void *(*start)(void *), void *arg)
+{
+    (void)thread;
+    (void)attributes;
+    start(arg);
+    return 0;
+}
+#define pthread_create run_lookup
+#define pthread_detach(thread) ((void)(thread))
 #define set_btn_enabled material_set_btn_enabled
 #include "../src/screens/screen_material.c"
 #undef set_btn_enabled
+#undef pthread_create
+#undef pthread_detach
 #include "../src/screens/screen_jog.c"
 #include <assert.h>
 #include <inttypes.h>
@@ -63,6 +76,21 @@ int backend_send_command(const char *verb, const char *payload)
         strcpy(sent_gcode, "M104 S0");
     return material_rc;
 }
+static char loaded_guid[] = "selected", old_guid[8];
+void deneb_print_profile_read_loaded_material_guid(char *out, size_t size)
+{
+    snprintf(out, size, "%s", loaded_guid);
+}
+void deneb_print_profile_read_nozzle_material_guid(char *out, size_t size)
+{
+    snprintf(out, size, "%s", old_guid);
+}
+const deneb_print_profile_material_choice_t *deneb_print_profile_builtin_from_guid(const char *guid)
+{
+    static const deneb_print_profile_material_choice_t selected = {.print_temp_c = 205};
+    return strcmp(guid, loaded_guid) ? NULL : &selected;
+}
+
 static unsigned material_loads;
 int deneb_settings_save(char *option, char *assignment)
 {
@@ -491,11 +519,23 @@ static void test_material_load_end(bool early, bool stop_too_late)
     uint64_t operation = 60 + early + 2 * stop_too_late;
     admitted_operation = operation;
     start_move(workflow_load_cb, DENEB_MATERIAL_WORKFLOW_OP_LOAD);
-    observed.manual_id = operation;
+    unsigned before = material_actions;
+    /* A phase that belongs to an earlier operation starts nothing here. */
+    observed.manual_id = operation - 1;
     observed.manual_state = DENEB_MANUAL_RUNNING;
+    observed.material_phase = DENEB_MATERIAL_PHASE_FEED;
+    workflow_load_cb(NULL);
+    assert(!strcmp(shown_status, "material.moving"));
+    observed.manual_id = operation;
+    observed.material_phase = DENEB_MATERIAL_PHASE_PARK;
+    workflow_load_cb(NULL);
+    assert(!strcmp(shown_status, "material.parking"));
+    observed.material_phase = DENEB_MATERIAL_PHASE_NONE;
+    workflow_load_cb(NULL);
+    assert(!strcmp(shown_status, "material.moving") && material_actions == before);
+    observed.material_phase = DENEB_MATERIAL_PHASE_FEED;
     workflow_update();
     assert(!strcmp(shown_status, "material.load_running"));
-    unsigned before = material_actions;
     if (early) {
         expected_material = "finish";
         material_rc = -1; /* refused: may be tried again */
@@ -508,6 +548,7 @@ static void test_material_load_end(bool early, bool stop_too_late)
         assert(workflow_operation_id == operation);
     }
     observed.manual_state = DENEB_MANUAL_COMPLETE;
+    observed.material_phase = DENEB_MATERIAL_PHASE_NONE;
     observed.nozzle_temp_set = 0;
     observed.current_req[0] = 0;
     if (stop_too_late) {
@@ -518,12 +559,21 @@ static void test_material_load_end(bool early, bool stop_too_late)
     before = material_actions;
     workflow_update();
     assert(!workflow_state.moving && !workflow_state.target_sent && !workflow_stop_unconfirmed);
-    assert(!strcmp(shown_status, "material.loaded") && workflow_state.target_temp_c == 190);
-    assert(material_loads == 1 && !nozzle_holds_other && !hotter_target);
+    if (!early) {
+        /* Nobody has seen the new material yet, so the old one counts. */
+        assert(!strcmp(shown_status, "material.loaded_check") && workflow_state.target_temp_c == 190);
+        assert(!material_loads && nozzle_holds_other && hotter_target == 190);
+        workflow_load_cb(NULL);
+    }
+    assert(!strcmp(shown_status, "material.loaded") && material_loads == 1);
+    assert(!nozzle_holds_other && !hotter_target && !material_unnamed_since);
+    poll_material_temperature();
+    assert(!proposal_open && workflow_state.target_temp_c == 205);
     workflow_stop_cb(NULL);
     material_workflow_destroy();
     assert(material_actions == before);
 }
+
 static void test_material_ack_requires_token(void)
 {
     lv_event_cb_t callbacks[] = {workflow_load_cb, workflow_unload_cb,

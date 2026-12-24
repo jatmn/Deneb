@@ -35,6 +35,7 @@ static bool reading, released;
 static usb_material_import_t next_reply;
 static bool lease_fails;
 static unsigned leases, reads;
+uint32_t material_unnamed_since;
 static const char *lost_after; /* The card is lost once this file is saved. */
 
 /* The reply the USB child would send. It waits until the test lets it go. */
@@ -162,6 +163,14 @@ static void review_action(bool confirm)
     assert(!strcmp(screen_mgr_current_name(), "material.set") && !leases);
 }
 
+static bool recorded_old_material(void)
+{
+    char lines[256] = "";
+    FILE *file = fopen("attempted", "r");
+    assert(file && fread(lines, 1, sizeof(lines) - 1, file) && !fclose(file));
+    return strstr(lines, DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+}
+
 int main(void)
 {
     ui_thread = pthread_self();
@@ -224,7 +233,7 @@ int main(void)
     assert(uci && fprintf(uci, "#!/bin/sh\n"
                           "if [ \"$2 $3\" = 'get %s' ]; then exec /bin/cat selected; fi\n"
                           "case $4 in\n"
-                          "set) echo called > attempted; test \"$5\" = '%s=%s' ||\n"
+                          "set) echo \"$5\" >> attempted; test \"$5\" = '%s=%s' ||\n"
                           "  test \"${5%%%%=*}\" = " DENEB_PROFILE_NOZZLE_MATERIAL_KEY " ;;\n"
                           "commit) test \"$5\" = '%s' && test ! -f fail && echo '%s' > selected ;;\n"
                           "*) exit 1 ;;\nesac\n",
@@ -250,12 +259,20 @@ int main(void)
     lease_fails = false;
     FILE *fail = fopen("fail", "wx");
     assert(fail && !fclose(fail));
+    /* Just after a load that nobody had selected a material for, this names
+     * what the nozzle holds. The material before it is gone. */
+    uint32_t loaded = lv_tick_get() - 1;
+    material_unnamed_since = loaded;
     lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
     review_action(true);
     assert(!strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
+    assert(material_unnamed_since == loaded && !recorded_old_material());
     assert(!unlink("attempted") && access("selected", F_OK));
+    /* Later it is the next material, and the old one is still in there. */
+    lv_tick_inc(NAME_LOADED_MS);
     lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
     review_action(true);
+    assert(!material_unnamed_since && recorded_old_material());
     assert(!unlink("attempted") && !access("selected", F_OK));
     assert(!strcmp(current_guid, reply.records[1].guid) && lv_obj_is_hidden(status_label));
     release_reply();

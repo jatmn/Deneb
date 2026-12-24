@@ -22,9 +22,13 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 static lv_obj_t *material_screen = NULL;
 extern const screen_ops_t screen_set_material;
+/* When a confirmed load ended without another material selected before it.
+ * Zero again once Set Material has named it, or the material pages close. */
+uint32_t material_unnamed_since;
 #ifndef DENEB_RAM_PREVIEW
 static const screen_ops_t screen_material_move;
 static bool single_step;
@@ -43,6 +47,9 @@ static lv_obj_t *workflow_back_btn, *workflow_load_label;
 /* The move that waits until the person has done the steps by hand */
 static deneb_material_workflow_op_t hand_steps;
 static int workflow_finishing;
+/* A load has ended, but nobody has said that the new material came out. */
+static bool load_unconfirmed;
+static int load_save_error;
 static int workflow_heat_unconfirmed;
 static uint32_t workflow_heat_set_ms;
 static uint64_t workflow_heat_off_id; /* already reported at the last Set */
@@ -65,6 +72,7 @@ static bool nozzle_holds_other; /* material from before the last selection */
 static int hotter_target;       /* chosen for that material, or zero */
 static enum { PROFILE_DONE, PROFILE_START, PROFILE_WAIT } profile_state;
 static uint32_t profile_started;
+static bool proposal_open; /* the target still follows the lookup */
 
 static void *read_material_temperature(void *unused)
 {
@@ -74,7 +82,7 @@ static void *read_material_temperature(void *unused)
     deneb_print_profile_read_nozzle_material_guid(old, sizeof(old));
     const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(guid);
     int result = choice ? choice->print_temp_c : DENEB_MATERIAL_WORKFLOW_DEFAULT_TEMP_C;
-    if (old[0]) {
+    if (old[0] && strcasecmp(old, guid)) {
         /* What is left of it has to melt before the new material can push it out. */
         choice = deneb_print_profile_builtin_from_guid(old);
         if (choice && choice->print_temp_c > result)
@@ -87,13 +95,11 @@ static void *read_material_temperature(void *unused)
 
 static void poll_material_temperature(void)
 {
+    /* Leave the target of the slider available if UCI stalls. */
+    if (lv_tick_get() - profile_started >= 1500)
+        proposal_open = false;
     if (profile_state == PROFILE_DONE)
         return;
-    /* Leave the original manual default available if UCI stalls. */
-    if (lv_tick_get() - profile_started >= 1500) {
-        profile_state = PROFILE_DONE;
-        return;
-    }
 
     int target = atomic_load(&profile_result);
     if (target < 0)
@@ -106,6 +112,7 @@ static void poll_material_temperature(void)
         if (pthread_create(&worker, NULL, read_material_temperature, NULL)) {
             atomic_store(&profile_result, 0);
             profile_state = PROFILE_DONE;
+            proposal_open = false;
             return;
         }
         pthread_detach(worker);
@@ -117,10 +124,20 @@ static void poll_material_temperature(void)
     nozzle_holds_other = target & NOZZLE_HOLDS_OTHER;
     hotter_target = target & NOZZLE_NEEDS_MORE ? target & PROFILE_TEMP_MASK : 0;
     target &= PROFILE_TEMP_MASK;
-    if (target >= DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C && target <= DENEB_GCODE_MAX_NOZZLE_TEMP_C) {
+    if (proposal_open &&
+        target >= DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C && target <= DENEB_GCODE_MAX_NOZZLE_TEMP_C) {
         deneb_material_workflow_edit_target(&workflow_state, target);
         lv_slider_set_value(workflow_slider, target, LV_ANIM_OFF);
     }
+    proposal_open = false;
+}
+
+static void propose_temperature(void)
+{
+    profile_started = lv_tick_get();
+    profile_state = PROFILE_START;
+    proposal_open = true;
+    poll_material_temperature();
 }
 
 static int material_backend_ready(void)
@@ -220,6 +237,32 @@ static const char *workflow_status_locale_key(
     }
 }
 
+/* Only now can the service end the load early. */
+static bool load_feeding(const printer_state_t *s)
+{
+    return workflow_state.moving && workflow_state.operation == DENEB_MATERIAL_WORKFLOW_OP_LOAD &&
+           !workflow_cancelling && !workflow_finishing && s->manual_id == workflow_operation_id &&
+           s->material_phase == DENEB_MATERIAL_PHASE_FEED;
+}
+
+/* The person has seen the new material come out, so nothing is left of the
+ * one before it. A load that only ran its time does not prove that. */
+static void confirm_load(void)
+{
+    char empty[] = DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=";
+    load_save_error = nozzle_holds_other ?
+        deneb_settings_save(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, empty) : 0;
+    if (load_save_error)
+        return;
+    load_unconfirmed = false;
+    uint32_t now = lv_tick_get();
+    material_unnamed_since = nozzle_holds_other ? 0 : now ? now : UINT32_MAX;
+    nozzle_holds_other = false;
+    hotter_target = 0;
+    if (!workflow_state.target_sent)
+        propose_temperature();
+}
+
 static const char *workflow_message(const printer_state_t *s, int backend_ready, int allowed, int ready)
 {
     if (workflow_stop_unconfirmed) return "material.stop_unconfirmed";
@@ -228,17 +271,25 @@ static const char *workflow_message(const printer_state_t *s, int backend_ready,
     if (workflow_cancelling) return "material.cancelling";
     if (workflow_state.moving && workflow_state.operation == DENEB_MATERIAL_WORKFLOW_OP_HEAT)
         return s->nozzle_temp_set > 0 ? "material.heating" : "material.parking";
-    if (workflow_state.moving && workflow_state.operation == DENEB_MATERIAL_WORKFLOW_OP_LOAD &&
-        !workflow_finishing)
-        return "material.load_running";
+    if (workflow_state.moving && s->manual_id == workflow_operation_id &&
+        s->material_phase == DENEB_MATERIAL_PHASE_PARK)
+        return "material.parking";
+    if (load_feeding(s)) return "material.load_running";
     if (!workflow_state.moving && backend_ready && s->plate_id) return "level.plate";
     if (!workflow_state.moving && !allowed) return "material.busy";
     if (ready && !hand_steps && last_move == DENEB_MATERIAL_WORKFLOW_OP_UNLOAD)
         return "material.replace";
     if (!workflow_state.target_sent) {
-        if (last_move == DENEB_MATERIAL_WORKFLOW_OP_LOAD) return "material.loaded";
+        if (last_move == DENEB_MATERIAL_WORKFLOW_OP_LOAD)
+            return load_save_error ? deneb_save_error_key(load_save_error) :
+                   load_unconfirmed ? "material.loaded_check" :
+                   material_unnamed_since ? "material.loaded_name" : "material.loaded";
         if (hotter_target && workflow_state.target_temp_c == hotter_target)
             return "material.old_hotter";
+        /* The suggestion fits only when the new material is known. */
+        if (!single_step && !nozzle_holds_other && profile_state == PROFILE_DONE &&
+            workflow_state.target_temp_c >= DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C)
+            return "material.choose_first";
     }
     if (workflow_state.target_sent &&
         workflow_state.target_temp_c != workflow_state.accepted_target_temp_c)
@@ -306,14 +357,12 @@ static void workflow_update(void)
                     deneb_material_workflow_set_target(&workflow_state,
                                                        workflow_state.target_temp_c, 0);
                 }
-                if (nozzle_holds_other) {
-                    /* The new material has pushed the old one out. */
-                    char empty[] = DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=";
-                    if (!deneb_settings_save(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, empty))
-                        nozzle_holds_other = false;
-                }
-                hotter_target = 0;
+                load_unconfirmed = true;
+                load_save_error = 0;
+                if (workflow_finishing)
+                    confirm_load();
             }
+            workflow_finishing = 0;
         } else if (result == DENEB_MANUAL_CANCELLED || result == DENEB_MANUAL_ERROR) {
             /* Only a confirmed cancellation ran the backend heater cleanup.
              * A backend error retires the move, not the accepted target:
@@ -357,6 +406,7 @@ static void workflow_update(void)
         show_hand_steps(DENEB_MATERIAL_WORKFLOW_OP_NONE);
     int loading = workflow_state.moving && !workflow_cancelling &&
                   workflow_state.operation == DENEB_MATERIAL_WORKFLOW_OP_LOAD;
+    int confirming = load_unconfirmed && !workflow_state.target_sent;
     if (workflow_temp_label) {
         if (s && backend_ready && !s->nozzle_temp_missing)
             set_celsius_label(workflow_temp_label, s->nozzle_temp_cur);
@@ -366,7 +416,7 @@ static void workflow_update(void)
 
     if (workflow_target_label) {
         char target_text[16] = "---";
-        if (profile_state == PROFILE_DONE)
+        if (!proposal_open)
             snprintf(target_text, sizeof(target_text), "%d\u00b0C", workflow_state.target_temp_c);
         set_label_if_changed(workflow_target_label, target_text);
     }
@@ -375,13 +425,14 @@ static void workflow_update(void)
         set_label_if_changed(workflow_status_label,
             locale_get(workflow_message(s, backend_ready, allowed, ready)));
 
-    set_btn_enabled(workflow_set_btn, allowed && profile_state == PROFILE_DONE);
+    set_btn_enabled(workflow_set_btn, allowed && !proposal_open);
     set_btn_enabled(workflow_slider, allowed);
     if (workflow_load_label)
         set_label_if_changed(workflow_load_label,
             locale_get(single_step ? "material.feed" :
-                       loading ? "material.done" : "material.load_short"));
-    set_btn_enabled(workflow_load_btn, ready || (loading && backend_ready && !workflow_finishing));
+                       loading || confirming ? "material.done" : "material.load_short"));
+    set_btn_enabled(workflow_load_btn, ready || (confirming && allowed) ||
+                    (backend_ready && load_feeding(s)));
     set_btn_enabled(workflow_unload_btn, ready);
     set_btn_enabled(workflow_stop_btn,
                     backend_ready && (!workflow_cancelling || workflow_stop_unconfirmed) &&
@@ -398,7 +449,7 @@ static void workflow_timer_cb(lv_timer_t *timer)
 static void workflow_slider_cb(lv_event_t *e)
 {
     /* A manual edit takes precedence even if the lookup is still pending. */
-    profile_state = PROFILE_DONE;
+    proposal_open = false;
     deneb_material_workflow_edit_target(&workflow_state,
                                         lv_slider_get_value(lv_event_get_target(e)));
     workflow_update();
@@ -419,7 +470,7 @@ static void workflow_set_temp_cb(lv_event_t *e)
 {
     (void)e;
 
-    if (profile_state == PROFILE_DONE && material_controls_allowed(backend_get_state())) {
+    if (!proposal_open && material_controls_allowed(backend_get_state())) {
         int target = workflow_state.target_temp_c;
         workflow_heat_off_id = backend_get_state()->heat_off_id;
         uint64_t operation = backend_new_manual_request();
@@ -429,6 +480,8 @@ static void workflow_set_temp_cb(lv_event_t *e)
         if (sent) {
             workflow_heat_set_ms = lv_tick_get();
             last_move = DENEB_MATERIAL_WORKFLOW_OP_NONE;
+            load_unconfirmed = false;
+            material_unnamed_since = 0;
             deneb_material_workflow_set_target(&workflow_state, target, 1);
             /* The service first brings the head to the front. */
             if (target > 0)
@@ -476,9 +529,15 @@ static void workflow_load_cb(lv_event_t *e)
 {
     (void)e;
     if (workflow_state.moving && workflow_state.operation == DENEB_MATERIAL_WORKFLOW_OP_LOAD) {
-        if (!workflow_cancelling && !workflow_finishing)
+        if (load_feeding(backend_get_state()))
             workflow_finishing = !material_request("finish", workflow_state.accepted_target_temp_c,
                                                    backend_new_manual_request());
+        workflow_update();
+        return;
+    }
+    if (load_unconfirmed && !workflow_state.target_sent) {
+        if (material_controls_allowed(backend_get_state()))
+            confirm_load();
         workflow_update();
         return;
     }
@@ -565,6 +624,12 @@ static lv_obj_t *material_create(void)
     lv_label_set_long_mode(info_label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(info_label, LV_TEXT_ALIGN_LEFT, 0);
 
+#endif
+    /* First, because the load needs to know the new material. */
+    ui_create_list_row(material_screen, 300, 42, LV_SYMBOL_LIST, UI_COLOR_CYAN,
+                       locale_get("material.set"), &deneb_font_14,
+                       true, false, set_material_btn_cb, NULL);
+#ifndef DENEB_RAM_PREVIEW
     ui_create_list_row(material_screen, 300, 42, LV_SYMBOL_LOOP, UI_COLOR_CYAN,
                        locale_get("material.load_change"), &deneb_font_14,
                        true, false, load_change_btn_cb, NULL);
@@ -572,15 +637,13 @@ static lv_obj_t *material_create(void)
                        locale_get("material.move"), &deneb_font_14,
                        true, false, move_btn_cb, NULL);
 #endif
-    ui_create_list_row(material_screen, 300, 42, LV_SYMBOL_LIST, UI_COLOR_CYAN,
-                       locale_get("material.set"), &deneb_font_14,
-                       true, false, set_material_btn_cb, NULL);
 
     return material_screen;
 }
 
 static void material_destroy(void)
 {
+    material_unnamed_since = 0;
     material_screen = NULL;
 }
 
@@ -604,8 +667,8 @@ static lv_obj_t *material_workflow_layout(bool step)
 
     workflow_cancelling = workflow_heat_unconfirmed = workflow_finishing = 0;
     last_move = hand_steps = DENEB_MATERIAL_WORKFLOW_OP_NONE;
-    nozzle_holds_other = false;
-    hotter_target = 0;
+    nozzle_holds_other = load_unconfirmed = proposal_open = false;
+    hotter_target = load_save_error = 0;
     workflow_screen = ui_create_screen(8, 8, false);
     lv_obj_set_flex_flow(workflow_screen, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(workflow_screen, LV_FLEX_ALIGN_SPACE_BETWEEN,
@@ -707,11 +770,8 @@ static lv_obj_t *material_workflow_layout(bool step)
 static lv_obj_t *material_workflow_build(bool step)
 {
     lv_obj_t *page = material_workflow_layout(step);
-    if (workflow_timer) {
-        profile_started = lv_tick_get();
-        profile_state = PROFILE_START;
-        poll_material_temperature();
-    }
+    if (workflow_timer)
+        propose_temperature();
     workflow_update();
 
     return page;
@@ -773,6 +833,7 @@ static lv_obj_t *workflow_example(bool step, bool hands)
     atomic_store(&profile_result, target);
     profile_started = lv_tick_get();
     profile_state = PROFILE_WAIT;
+    proposal_open = true;
     poll_material_temperature();
 
     printer_state_t sample = {.connected = true, .nozzle_temp_cur = 24};

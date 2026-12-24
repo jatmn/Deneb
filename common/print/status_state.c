@@ -272,6 +272,8 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
     state->heat_off_id = payload.heat_off_id;
     state->manual_id = payload.manual_id;
     state->manual_state = payload.manual_state;
+    state->material_phase = payload.manual_state == DENEB_MANUAL_RUNNING ?
+                            payload.material_phase : DENEB_MATERIAL_PHASE_NONE;
     state->flow_inflight = payload.flow_inflight;
     state->flow_sent = payload.flow_sent;
     state->flow_ack = payload.flow_ack;

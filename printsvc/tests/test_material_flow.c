@@ -12,6 +12,7 @@
 #include "status_state.h"
 
 #include <assert.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <math.h>
 #include <stdlib.h>
@@ -90,6 +91,18 @@ static void check_panel_sample(bool ready)
                                                    NULL, 0, NULL, 0));
         assert(!panel.material_sample_ms && panel.nozzle_temp_set == 210 && panel.native_stop_allowed);
     }
+}
+
+/* What the panel is told that the running operation does */
+static int panel_phase(void)
+{
+    char frame[1536];
+    deneb_backend_status_state_t panel = {0};
+    int n = deneb_status_serialize_frame(&svc.status, frame, sizeof(frame));
+    assert(n > 6 && !deneb_status_state_apply_json_span(&panel, NULL, frame + 6, n - 6,
+                                                        NULL, 0, NULL, 0));
+    assert(!panel.material_phase || panel.manual_state == DENEB_MANUAL_RUNNING);
+    return panel.material_phase;
 }
 
 /* What the controller has received since the last call */
@@ -189,6 +202,7 @@ static void check_park(const char *dir)
     /* Homing is under way: the nozzle stays cold and Stop still works. */
     sent_lines();
     assert(!action("set", 210, 0));
+    assert(panel_phase() == DENEB_MATERIAL_PHASE_PARK);
     assert(!svc.status.head_t_set && !svc.status.head_parked);
     assert(!deneb_gcode_control_poll(&svc));
     ack(); /* G90 */
@@ -196,7 +210,9 @@ static void check_park(const char *dir)
         assert(!deneb_gcode_control_poll(&svc));
     const char *sent = sent_lines();
     assert(strstr(sent, "G28 Z") && !strstr(sent, "G28 X") && !strstr(sent, "M104"));
+    assert(panel_phase() == DENEB_MATERIAL_PHASE_PARK);
     cancel();
+    assert(!panel_phase());
     sent = sent_lines();
     assert(strstr(sent, "M401") && strstr(sent, "M104 S0") && !strstr(sent, "M104 S210"));
     assert(!strstr(sent, "G28 X") && !svc.status.head_parked);
@@ -240,9 +256,13 @@ static void check_park(const char *dir)
             /* The controller reports nothing while it homes. */
             svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
             assert(!deneb_gcode_control_poll(&svc));
+            assert(panel_phase() == (svc.status.head_parked ? DENEB_MATERIAL_PHASE_NONE :
+                                                              DENEB_MATERIAL_PHASE_PARK));
+            assert(action("finish", 210, 210) < 0);
             ack();
         }
         assert(!deneb_gcode_control_poll(&svc) && svc.status.head_parked);
+        assert(!panel_phase() && action("finish", 210, 210) < 0);
         in_order(sent_lines(), park);
         if (late < 2) {
             assert(!deneb_print_service_poll_motion(&svc));
@@ -261,14 +281,57 @@ static void check_park(const char *dir)
     }
 
     /* A macro cannot get around it. */
+    static const char *const extrusions[] = {"M83\nG1 E20 F300\nM82\n", "G92 E0\nG1 E1\n",
+                                             "G92 E5\n", "G92 E0 E5\n", "G92 X0 E0\n"};
     char path[128], reply[128];
     snprintf(path, sizeof(path), "%s/feed.gcode", dir);
-    FILE *f = fopen(path, "w");
-    assert(f && fputs("M83\nG1 E20 F300\nM82\n", f) >= 0 && !fclose(f));
-    assert(deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)) < 0);
-    assert(!svc.gcode_queue_active && !*sent_lines() && !unlink(path));
+    for (size_t i = 0; i < sizeof(extrusions) / sizeof(extrusions[0]); i++) {
+        FILE *f = fopen(path, "w");
+        assert(f && fputs(extrusions[i], f) >= 0 && !fclose(f));
+        assert(deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)) < 0);
+        assert(!svc.gcode_queue_active && !*sent_lines() && !unlink(path));
+    }
     assert(!action("set", 0, 210));
     ack();
+}
+
+/* Every macro that ships still runs, up to its last line. */
+static void check_installed_macros(const char *dir)
+{
+    DIR *macros = opendir(dir);
+    assert(macros);
+    int count = 0, resets = 0;
+    for (struct dirent *entry; (entry = readdir(macros)); ) {
+        const char *end = strrchr(entry->d_name, '.');
+        if (!end || strcmp(end, ".gcode"))
+            continue;
+        char path[512], line[160], last[160] = "", reply[128], sent[2048] = "";
+        assert(snprintf(path, sizeof(path), "%s/%s", dir, entry->d_name) < (int)sizeof(path));
+        FILE *f = fopen(path, "r");
+        assert(f);
+        while (fgets(line, sizeof(line), f)) {
+            line[strcspn(line, ";\r\n")] = '\0';
+            if (*line)
+                strcpy(last, line);
+        }
+        assert(!fclose(f));
+        while (*sent_lines()) {}
+        if (deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply))) {
+            fprintf(stderr, "%s: %s\n", entry->d_name, reply);
+            abort();
+        }
+        for (int i = 0; i < 64 && svc.gcode_queue_active; i++) {
+            assert(deneb_gcode_control_poll(&svc) >= 0);
+            ack();
+            const char *more = sent_lines();
+            assert(strlen(sent) + strlen(more) < sizeof(sent));
+            strcat(sent, more);
+        }
+        assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && strstr(sent, last));
+        resets += strstr(sent, "G92 E0") != NULL;
+        count++;
+    }
+    assert(!closedir(macros) && count >= 13 && resets == 1);
 }
 
 /* With a part on the plate the head would run into it, and the filament would
@@ -307,17 +370,22 @@ static void check_load_end(void)
     for (int done = 0; done < 2; done++) {
         heat();
         assert(!action("load", 210, 210));
-        assert(action("finish", 210, 210) < 0); /* nothing has moved yet */
+        assert(!panel_phase() && action("finish", 210, 210) < 0); /* nothing has moved yet */
         hold();
+        /* The panel offers Done now, and only now. */
+        assert(panel_phase() == DENEB_MATERIAL_PHASE_FEED);
         assert(action("finish", 0, 0) < 0);
+        sent_lines();
         if (done) {
             uint64_t id = svc.status.manual_id;
             assert(!action("finish", 210, 210));
-            assert(svc.status.manual_id == id && action("finish", 210, 210) < 0);
+            assert(svc.status.manual_id == id && !panel_phase());
+            assert(action("finish", 210, 210) < 0);
         } else {
             svc.material_drain_ms = 1; /* the planned time is over */
+            assert(!deneb_gcode_control_poll(&svc) && !panel_phase());
+            assert(action("finish", 210, 210) < 0);
         }
-        sent_lines();
         for (int i = 0; i < 6 && svc.status.head_t_set; i++) {
             ack();
             assert(!deneb_gcode_control_poll(&svc));
@@ -340,8 +408,9 @@ static void check_load_end(void)
     cancel();
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    assert(argc == 2);
     char tools[] = "/tmp/deneb-material-nozzle-XXXXXX";
     assert(mkdtemp(tools) && !setenv("PATH", tools, 1));
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
@@ -379,6 +448,7 @@ int main(void)
     assert(action("set", 210, 0) < 0);
     svc.job_active = 0;
     assert(submit(last_frame) < 0 && !svc.status.head_t_set);
+    check_installed_macros(argv[1]);
     check_park(tools);
     check_occupied_plate();
     check_load_end();

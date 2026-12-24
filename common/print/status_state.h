@@ -54,6 +54,7 @@ typedef struct {
     uint64_t manual_id;
     uint64_t plate_id; /* nonzero identifies the removal confirmation */
     deneb_manual_state_t manual_state;
+    int material_phase; /* deneb_material_phase_t of the running operation */
     int time_total;
     int time_left;
     float progress;

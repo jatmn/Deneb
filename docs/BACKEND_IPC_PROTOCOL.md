@@ -424,14 +424,21 @@ only then, so a cancellation during the homing leaves the nozzle cold. `set`
 with target 0 is acknowledged at once and moves nothing. For `load` or
 `unload` both temperatures must equal the current setpoint and the service
 requires fresh controller feedback. Raw manual extrusion is refused, also in
-a macro file. The service removes comments from manual G-code, because the
-controller would act on their letters.
+a macro file. The exact line `G92 E0` is accepted there because it only resets
+the coordinate; `init.gcode` uses it. The service removes comments from manual
+G-code, because the controller would act on their letters.
 
 After the planned time a load ends with `G92 E0`, `G1 E-2`, `M400` and
 `M104 S0`, so its completion also means that the nozzle is off. `finish` ends
 a running load early in the same way, with `M401` in place of the first
 `M400`. It keeps the `manualId` of the load. It is refused before the feeder
 moves, after the planned time and for other actions.
+
+While a material action runs, the optional status number `materialPhase` is 1
+as long as the head homes and moves to the front, and 2 while the feeder moves
+for `load` or `unload`. It is absent between the two and once the end of a load
+has begun. `finish` is accepted only during phase 2 of a load, so a client
+offers it only then.
 
 During standalone heating, `materialSampleMs` is the decimal string
 of the local monotonic time in milliseconds when the service requested
