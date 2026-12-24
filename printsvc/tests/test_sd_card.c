@@ -1279,9 +1279,13 @@ static void check_mount(void)
     broken_read = false;
     atomic_store(marker_gate, -1);
     alarm(20);
-    assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
-    assert(!mounted && !tried[0] && !tried[1] && access(SD_RECEIPT, F_OK));
-    assert(hold_marker_reader() > 0);
+    /* A late worker can drop the request without a reader. Repeat the mount
+     * itself, so that it has met the stalled card. */
+    do {
+        usleep(1000);
+        assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
+        assert(!mounted && !tried[0] && !tried[1] && access(SD_RECEIPT, F_OK));
+    } while (atomic_load(marker_gate) < 0);
     atomic_store(marker_gate, 0);
     while (layout_marker(makedev(179, 0)) < 0)
         usleep(1000);
