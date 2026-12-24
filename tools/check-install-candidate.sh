@@ -27,10 +27,11 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 head -c $((0x1f30000 + 1)) -- "$1" > "$tmp/image"
 verify_layout "$tmp/image" "$tmp"
-# An install writes nothing over the old settings. On the first boot the
-# kernel starts the settings area at the first 64 KiB flash block after the
-# SquashFS and erases it only if a JFFS2 end marker is there. The firmware
-# partition starts on a block, so offsets in the image round the same way.
+# Old settings beyond the end of the image survive the write. On the first
+# boot the kernel starts the settings area at the first 64 KiB flash block
+# after the SquashFS and erases it only if a JFFS2 end marker is there. The
+# firmware partition starts on a block, so offsets in the image round the
+# same way.
 used=$(od -An -tu4 --endian=little -j "$((squashfs_offset + 40))" -N4 "$tmp/image")
 settings=$(((squashfs_offset + used + 0xffff) & ~0xffff))
 marker=$(tail -c "+$((settings + 1))" "$tmp/image" | head -c 4 | od -An -tx1) || true

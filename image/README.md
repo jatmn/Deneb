@@ -363,9 +363,10 @@ The rehearsal checks the partition limit, image framing, board metadata,
 controller firmware, compressed kernel and exact device tree. It also
 checks two things the printer needs from an image written to its flash:
 
-- **Old settings are erased.** Nothing in an install writes over them.
-  The first boot erases them only if it finds the JFFS2 end marker
-  (`de ad c0 de`) on the first 64 KiB flash block after the SquashFS.
+- **Old settings are erased.** An install overwrites only the settings
+  that lie inside the image's range. The first boot erases the rest, but
+  only if it finds the JFFS2 end marker (`de ad c0 de`) on the first
+  64 KiB flash block after the SquashFS.
 - **The bootloader can unpack the kernel.** With its device tree the
   kernel must unpack to less than 12 MiB, where the bootloader keeps the
   compressed copy. The LZMA header must state the exact unpacked size.
