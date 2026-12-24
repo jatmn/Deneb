@@ -55,6 +55,7 @@ static struct {
     const char *lose_line;
     bool status_poll; /* the lost reply or corrupt command was only M105 */
     float lowest_travel, most_filament;
+    float fed, printed; /* the most filament so far, and the highest place with new one */
 } c;
 
 static deneb_print_service_t svc;
@@ -68,6 +69,19 @@ static void machine(float out[4])
     out[E] = c.filament;
 }
 
+/* One straight line of the planner. */
+static void plan_line(const float end[4])
+{
+    float z = fmaxf(c.planned[Z], end[Z]) + c.origin[Z];
+    if (c.nozzle >= 170) /* the controller drops cold extrusion but counts it */
+        c.filament += end[E] - c.planned[E];
+    memcpy(c.planned, end, sizeof(c.planned));
+    if (c.filament > c.fed + 0.001f) {
+        c.fed = c.filament;
+        c.printed = fmaxf(c.printed, z);
+    }
+}
+
 static void move(const char *line)
 {
     float next[4], value, from[4], to[4];
@@ -79,12 +93,15 @@ static void move(const char *line)
     if (word(line, 'F', &value) && value > 0)
         c.feedrate = value;
     machine(from);
-    /* The next move makes up for whatever a skipped arc left out. */
-    if ((line[1] != '2' && line[1] != '3') || !arc_skipped(line, c.logical, next)) {
-        if (c.nozzle >= 170) /* the controller drops cold extrusion but counts it */
-            c.filament += next[E] - c.planned[E];
-        memcpy(c.planned, next, sizeof(next));
+    /* The next line makes up for whatever a skipped arc left out. */
+    unsigned lines = line[1] > '1' ? arc_lines(line, c.logical, next) : 1;
+    memcpy(to, c.logical, sizeof(to));
+    for (unsigned n = 1; n < lines; n++) {
+        arc_line(c.logical, next, lines, to);
+        plan_line(to);
     }
+    if (lines)
+        plan_line(next);
     memcpy(c.logical, next, sizeof(next));
     machine(to);
     assert(!c.released);
@@ -383,6 +400,7 @@ static void check_parked(float lift_to, float pulled_back)
     assert(c.nozzle_target == 0 && svc.status.head_t_set == 0 && c.bed_target == 60);
     assert(svc.status.bed_t_set == 60 && !c.released && !c.stop_count);
     assert(c.lowest_travel >= lift_to - 0.001f);
+    assert(c.lowest_travel >= fminf(c.printed + 10, 205) - 0.001f);
 }
 
 static void check_held(float bed)
@@ -553,7 +571,12 @@ static void hold_after(const char *line)
  * So a pause directly after the arc holds in place, and the next one parks. */
 static void test_skipped_arc(void)
 {
-    static const struct { const char *arc, *then; int moves; } jobs[] = {
+    static const struct {
+        const char *arc, *then;
+        int moves;
+        const char *before;
+        float z; /* the park height, 0 for 15 */
+    } jobs[] = {
         {"G2 X120 Y110 E1.5", "G1 Y110 E2", 1}, {"G3 X120 Y110 R10 E1.5", "G1 Y110 E2", 1},
         {"G3 X105 Y100 I-10 J0 E1.5", "G1 Y110 E2", 1},
         {"G3 X110.04 Y100 I10 E20", "G1 Y110 E2", 1},
@@ -564,11 +587,15 @@ static void test_skipped_arc(void)
         {"G3 X110.04 Y100 I10 E1.5", "G92 E0\nG0 Z203\nG0 Y110 Z5", 2},
         {"G3 X120 Y110 R10 E1.5", "G28\nG0 X120 Y110 Z5", 1},
         {"G3 X110.04 Y100 I10 E1.5", "G28\nG0 X110 Y110 Z5", 1},
+        /* The first line of the next arc feeds it, and the others take it back. */
+        {"G3 X120 Y110 R10 E5", "G2 X110 Y100 I-5 J-5 E1\nG0 Y110 Z5", 2, "G0 Z50\n", 60},
+        {"G3 X110.04 Y100 I10 E5", "G3 X110 Y120 J10 E1\nG0 Y110 Z5", 2, "G0 Z50\n", 60},
     };
     for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
         char job[512];
-        snprintf(job, sizeof(job), "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s\n"
-                 "%s\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, jobs[i].arc, jobs[i].then);
+        snprintf(job, sizeof(job), "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s%s\n"
+                 "%s\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, jobs[i].before ? jobs[i].before : "",
+                 jobs[i].arc, jobs[i].then);
         print_reference(job);
         start(job);
         print_lines(reference_lines - 4 - jobs[i].moves);
@@ -583,7 +610,7 @@ static void test_skipped_arc(void)
         print_lines(reference_lines - 4);
         pause_job();
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-        check_parked(15, 16.5f);
+        check_parked(jobs[i].z > 0 ? jobs[i].z : 15, 16.5f);
         resume_job();
         wait_resumed();
         print_rest();

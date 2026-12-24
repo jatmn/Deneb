@@ -4,6 +4,7 @@
 
 #include <math.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,8 +16,9 @@ static bool word(const char *line, char letter, float *value)
     return p;
 }
 
-/* The same steps in the same precision as mc_arc() in the published firmware. */
-static bool arc_skipped(const char *line, const float from[], const float to[])
+/* Into how many lines mc_arc() of the published firmware cuts an arc, or 0 if
+ * it skips it. The same steps in the same precision. */
+static unsigned arc_lines(const char *line, const float from[], const float to[])
 {
     float i = 0, j = 0;
     (void)word(line, 'I', &i);
@@ -28,7 +30,19 @@ static bool arc_skipped(const char *line, const float from[], const float to[])
         angle += 2 * (float)M_PI;
     if (line[1] == '2')
         angle -= 2 * (float)M_PI;
-    return hypotf(angle * hypotf(i, j), to[2] - from[2]) < 0.001f;
+    float length = hypotf(angle * hypotf(i, j), to[2] - from[2]);
+    if (length < 0.001f)
+        return 0;
+    return (uint16_t)length ? (uint16_t)length : 1;
+}
+
+/* The end of the next of these lines. The first one starts where the planner
+ * is, but is aimed from the position that the controller reports. Here X and Y
+ * take a straight way: only their ends matter in these tests. */
+static void arc_line(const float from[], const float to[], unsigned lines, float end[])
+{
+    for (int i = 0; i < 4; i++)
+        end[i] += (to[i] - from[i]) / lines;
 }
 
 #endif

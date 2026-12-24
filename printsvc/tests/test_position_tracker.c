@@ -10,6 +10,7 @@
 
 enum { X, Y, Z, E };
 #define TOP 205.0 /* of the build volume */
+#define HARDLY 0.001 /* mm of filament, less than the extruder can feed */
 
 typedef struct {
     float at[4];      /* current_position: what the controller reports */
@@ -29,7 +30,7 @@ typedef struct {
 
 static model_t m;
 static deneb_position_tracker_t t;
-static struct { long commands, trusted, skipped, doubtful, back, clear; } seen;
+static struct { long commands, trusted, skipped, doubtful, hidden, back, clear; } seen;
 
 static double chance(void)
 {
@@ -51,15 +52,15 @@ static void model_line(const float to[], bool arc)
     }
     double top = fmin(fmax(from, m.real[Z]), TOP);
     m.fed += fed;
-    bool fresh = m.fed > m.most_fed;
+    bool fresh = m.fed > m.most_fed + HARDLY;
+    /* Filament that returns during a move counts too, and in one spot if
+     * nothing tells how much was pulled back. */
+    if (fresh || (fed > 0 && (path || m.vague || m.fed > m.most_fed - HARDLY)) || m.near[E])
+        m.counted = fmax(m.counted, m.sound[Z] && m.given[Z] && !m.near[Z] ? top : TOP);
     if (fresh) {
         m.most_fed = m.fed;
         m.printed = fmax(m.printed, top);
     }
-    /* Filament that returns during a move counts too, and in one spot if
-     * nothing tells how much was pulled back. */
-    if (fresh || (fed > 0 && (path || m.vague)) || m.near[E])
-        m.counted = fmax(m.counted, m.sound[Z] && m.given[Z] && !m.near[Z] ? top : TOP);
     m.vague = !fresh && (m.vague || m.near[E]);
     memcpy(m.planned, to, sizeof(m.planned));
     memset(m.near, 0, sizeof(m.near));
@@ -78,7 +79,7 @@ static bool mode_known(int axis)
 
 /* Whether rounding could decide if this arc runs. The margin is twice that of
  * the tracker, which allows for more rounding than there is. */
-static bool close_call(const char *line, const float from[], const float to[])
+static bool close_call(const char *line, const float from[], const float to[], bool *lines)
 {
     float i = 0, j = 0;
     (void)word(line, 'I', &i);
@@ -87,6 +88,8 @@ static bool close_call(const char *line, const float from[], const float to[])
     double x = (double)to[X] - from[X] - i, y = (double)to[Y] - from[Y] - j;
     double length = radius * atan2(j * x - i * y, -i * x - j * y) * (line[1] == '2' ? -1 : 1);
     double doubt = (0.001 + 4e-6 * radius) * fmax(1, radius / hypot(x, y));
+    double whole = hypot(length < 0 ? length + 2 * M_PI * radius : length, rise);
+    *lines = !(fabs(length) > doubt && fabs(whole - round(whole)) > doubt + 0.001);
     if (!(radius > 0))
         return rise > 0.0004 && rise < 0.003;
     return rise < 0.003 && length > -doubt && length < 0.001 + doubt;
@@ -95,7 +98,8 @@ static bool close_call(const char *line, const float from[], const float to[])
 static void model_move(const char *line)
 {
     static const char axes[] = "XYZE";
-    bool arc = line[1] > '1', named[4], known = true;
+    bool arc = line[1] > '1', named[4], known = true, close_lines = false;
+    bool left_out = m.at[E] != m.planned[E] || m.near[E];
     float to[4], value;
     memcpy(to, m.at, sizeof(to));
     for (int i = X; i <= E; i++) {
@@ -108,9 +112,9 @@ static void model_move(const char *line)
     }
     if (word(line, 'F', &value) && value > 0)
         m.has_feedrate = true;
-    bool skipped = arc && arc_skipped(line, m.at, to);
-    bool near = arc && (!known || close_call(line, m.at, to));
-    seen.skipped += skipped;
+    unsigned count = arc ? arc_lines(line, m.at, to) : 1;
+    bool near = arc && (close_call(line, m.at, to, &close_lines) || !known);
+    seen.skipped += !count;
     seen.doubtful += near;
     for (int i = X; i <= E; i++) {
         bool named_place = named[i] && !(mode_known(i) && moves_relative(i));
@@ -120,16 +124,26 @@ static void model_move(const char *line)
         if (named_place)
             m.given[i] = mode_known(i);
     }
-    if (near && m.near[E]) {
+    m.near[E] |= left_out && (near || close_lines);
+    bool unsure = arc && m.near[E];
+    if (unsure) {
         /* It may have printed, and may not have. */
         double top = fmin(fmax(m.real[Z], m.real[Z] + to[Z] - m.planned[Z]), TOP);
         m.counted = fmax(m.counted, m.sound[Z] && m.given[Z] && !m.near[Z] ? top : TOP);
-        m.vague = true;
     }
     bool unsettled[4];
     memcpy(unsettled, m.near, sizeof(unsettled));
-    if (!skipped)
+    float end[4], before[4];
+    memcpy(end, m.at, sizeof(end));
+    memcpy(before, m.planned, sizeof(before));
+    for (unsigned n = 1; n < count; n++) {
+        arc_line(m.at, to, count, end);
+        model_line(end, true);
+        seen.hidden += n == 1 && end[E] > before[E] + 0.1f && end[E] > to[E] + 0.1f;
+    }
+    if (count)
         model_line(to, arc);
+    m.vague |= unsure;
     if (near)
         memcpy(m.near, unsettled, sizeof(unsettled));
     memcpy(m.at, to, sizeof(m.at));
@@ -345,6 +359,32 @@ static void test_leftover_filament(void)
     assert(m.printed > 0);
 }
 
+/* Filament that a skipped arc left out, and that the next arc feeds with its
+ * first line and takes back with the others. All of it starts at E0 and Z1. */
+static void test_feed_and_retract(void)
+{
+    static const struct { const char *lines[5]; double printed; } jobs[] = {
+        {{"G3 X115 Y10 E5", "G2 X105 Y0 I-5 J-5 E0"}, 1},
+        {{"G3 X115 Y10 E5", "G3 X105 Y0 Z3 E0"}, 2},   /* exactly two lines */
+        {{"G3 X115 Y10 E5", "G3 X105 Y0 Z2.9 E0"}, 0}, /* only one, which feeds nothing */
+        {{"G3 E5", "G2 I3 J4 E0"}, 1}, /* a full circle or nothing, here the circle */
+        /* The count has 16 bits. These 65538 lines come out as two, so the first
+         * one feeds only 2.5 mm, and the last command 0.5 mm of new filament. */
+        {{"G3 E5", "G2 J-10430.776 E0", "G0 Z4", "G1 E3"}, 4},
+        /* All but one line in 62 of the 5 mm went in, so this is no new filament. */
+        {{"G3 E5", "G2 J-10 E0", "G0 Z4", "G1 E4.9"}, 1},
+    };
+    for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
+        begin();
+        for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
+            run(prepare[p]);
+        for (size_t n = 0; jobs[i].lines[n]; n++)
+            run(jobs[i].lines[n]);
+        assert(fabs(m.printed - jobs[i].printed) < 0.001 || complain("prints elsewhere"));
+        assert(i != 5 || t.highest == 1);
+    }
+}
+
 static void test_random_programs(void)
 {
     char line[96];
@@ -360,10 +400,11 @@ static void test_random_programs(void)
         }
     }
     printf("%ld commands, %ld trusted, %ld of them clear, %ld arcs skipped, %ld doubtful, "
-           "trust came back %ld times\n", seen.commands, seen.trusted, seen.clear, seen.skipped,
-           seen.doubtful, seen.back);
+           "%ld feed and retract, trust came back %ld times\n", seen.commands, seen.trusted,
+           seen.clear, seen.skipped, seen.doubtful, seen.hidden, seen.back);
     assert(seen.trusted > seen.commands / 20 && seen.clear > seen.trusted / 10);
     assert(seen.skipped > 10000 && seen.doubtful > 10000 && seen.back > 10000);
+    assert(seen.hidden > 1000);
 }
 
 /* Whether Pause trusts the position after an arc from X105 Y100 Z1, and after
@@ -382,7 +423,7 @@ static void check_arc(const char *line, bool runs, const char *then, bool recove
     deneb_position_tracker_sent(&t, arc);
     for (int i = X; i <= E; i++)
         to[i] = word(arc, "XYZE"[i], &value) ? value : from[i];
-    assert(!runs || !arc_skipped(arc, from, to));
+    assert(!runs || arc_lines(arc, from, to));
     assert(deneb_position_tracker_trusted(&t) == runs);
     if (then)
         deneb_position_tracker_sent(&t, then);
@@ -415,7 +456,7 @@ static void test_arcs(void)
         {"G3 X105 Y110 J10", false}, {"G2 X108 Y104 I3 J4", false},
         /* The height counts, the filament does not. */
         {"G3 X105 Y100 Z1.2 J10", true}, {"G2 Z1.2", true}, {"G3 X115 Y110 Z0.8", true},
-        {"G3 X105 Y100 Z1 J10 E5", false}, {"G2 E5", false},
+        {"G3 X105 Y100 Z1 J10 E5", false}, {"G2 E5", false}, {"G2 Z1.0012", false},
     };
     static const struct { const char *command; bool recovers; } then[] = {
         {"G0 F600", true}, {"G1 E1", true}, {"G92 E0", true}, {"M83", true}, {"G28", true},
@@ -467,8 +508,8 @@ static void test_arcs(void)
         float to[4] = {0, 0, 1, 1};
         assert(word(arc, 'X', &to[X]) && word(arc, 'Y', &to[Y]));
         deneb_position_tracker_sent(&t, arc);
-        bool skips = arc_skipped(arc, start, to), sure = !t.doubt[E];
-        assert(skips ? !sure : sure || close_call(arc, start, to));
+        bool skips = !arc_lines(arc, start, to), sure = !t.doubt[E];
+        assert(skips ? !sure : sure || close_call(arc, start, to, &(bool){false}));
         certain += sure;
         skipped += skips;
     }
@@ -510,6 +551,7 @@ int main(void)
     test_arcs();
     test_tracker();
     test_leftover_filament();
+    test_feed_and_retract();
     test_random_programs();
     return 0;
 }

@@ -107,27 +107,39 @@ typedef enum { ARC_RUNS, ARC_SKIPPED, ARC_DOUBTFUL } arc_t;
  * If the turn and the height come to less than 0.001 mm, it skips the arc but
  * still reports the end as its position. With the end in line with start and
  * center, that is a full circle or nothing, and rounding can decide which.
- * A change that is not known is NAN and leaves the answer open. */
-static arc_t arc_outcome(const float change[], const words_t *words, bool clockwise)
+ * Otherwise it cuts the arc into straight lines, one for each whole
+ * millimeter. The number is 0 if rounding can decide that too.
+ * A change that is not known is NAN and leaves both open. */
+static arc_t arc_outcome(const float change[], const words_t *words, bool clockwise, float *lines)
 {
     float i = words->value['I' - 'A'], j = words->value['J' - 'A'];
     float dx = change[DENEB_AXIS_X], dy = change[DENEB_AXIS_Y];
     float rise = fabsf(change[DENEB_AXIS_Z]);
-    float x = dx - i, y = dy - j, radius = hypotf(i, j);
-    if (rise > 2 * ARC_SHORTEST_MM)
-        return ARC_RUNS;
-    if (!(radius > 0))
-        return rise < ARC_SHORTEST_MM / 2 ? ARC_SKIPPED : ARC_DOUBTFUL;
-    /* Along one axis nothing is rounded, and G2 always turns all the way. */
-    if (clockwise && ((i == 0 && dx == 0) || (j == 0 && dy == 0)))
-        return ARC_RUNS;
-    /* The turn from the line to the end, measured where the arc starts. More
-     * than half a circle comes out negative. */
-    float turn = atan2f(j * x - i * y, -i * x - j * y) * radius * (clockwise ? -1 : 1);
-    /* What rounding can add or take away, with room to spare. An end close to
-     * the center hardly has a direction. */
-    float doubt = (0.0005f + 2e-6f * radius) * fmaxf(1, radius / hypotf(x, y));
-    return turn < -doubt || turn > ARC_SHORTEST_MM + doubt ? ARC_RUNS : ARC_DOUBTFUL;
+    float x = dx - i, y = dy - j, radius = hypotf(i, j), circle = 2 * (float)M_PI * radius;
+    float least = 0, most = 0;
+
+    if (radius > 0) {
+        /* The turn from the line to the end, measured where the arc starts.
+         * More than half a circle comes out negative. */
+        float turn = atan2f(j * x - i * y, -i * x - j * y) * radius * (clockwise ? -1 : 1);
+        /* What rounding can add or take away, with room to spare. An end
+         * close to the center hardly has a direction. */
+        float doubt = (0.0005f + 2e-6f * radius) * fmaxf(1, radius / hypotf(x, y));
+        /* Along one axis nothing is rounded, and G2 always turns all the way. */
+        if (turn < -doubt ||
+            (turn <= 0 && clockwise && ((i == 0 && dx == 0) || (j == 0 && dy == 0))))
+            turn += circle;
+        else if (!(turn > doubt))
+            turn = NAN;
+        least = isnan(turn) ? 0 : fmaxf(turn - doubt, 0);
+        most = isnan(turn) ? circle + doubt : turn + doubt;
+    }
+    least = hypotf(least, fmaxf(rise - 0.0005f, 0));
+    most = isnan(rise) ? INFINITY : hypotf(most, rise + 0.0005f);
+    *lines = fmaxf(floorf(least), 1);
+    if (*lines != fmaxf(floorf(most), 1) || most > UINT16_MAX)
+        *lines = 0;
+    return least > ARC_SHORTEST_MM ? ARC_RUNS : most < ARC_SHORTEST_MM ? ARC_SKIPPED : ARC_DOUBTFUL;
 }
 
 /* Filament fed along a move can stand on the plate up to its higher end. */
@@ -156,7 +168,9 @@ static void track_filament(deneb_position_tracker_t *t, bool path)
 static void track_move(deneb_position_tracker_t *t, const words_t *words, unsigned long code)
 {
     float change[DENEB_AXES] = {0}, pulled_back = t->pulled_back;
+    float z = t->position[DENEB_AXIS_Z], e = t->position[DENEB_AXIS_E], lines = 1;
     bool path = code == 2 || code == 3; /* ending where it starts is a full circle */
+    bool left_out = is_behind(t, DENEB_AXIS_E);
 
     if (words->bare) {
         t->unclear = true;
@@ -184,9 +198,24 @@ static void track_move(deneb_position_tracker_t *t, const words_t *words, unsign
     }
     if (has(words, 'F') && words->value['F' - 'A'] > 0)
         t->feedrate = words->value['F' - 'A'];
-    arc_t arc = code < 2 ? ARC_RUNS : arc_outcome(change, words, code == 2);
+    arc_t arc = code < 2 ? ARC_RUNS : arc_outcome(change, words, code == 2, &lines);
     if (arc == ARC_SKIPPED)
         return; /* the next move starts where this one did */
+    if (left_out && (!lines || isnan(change[DENEB_AXIS_E]))) {
+        t->doubt[DENEB_AXIS_E] = true;
+    } else if (left_out && lines > 1) {
+        /* The controller divides the way from the position that it reports. So
+         * the first line alone makes up for what skipped arcs left out, and the
+         * others can take that back. */
+        float end_z = t->position[DENEB_AXIS_Z], end_e = t->position[DENEB_AXIS_E];
+        t->position[DENEB_AXIS_Z] = z + change[DENEB_AXIS_Z] / lines;
+        t->position[DENEB_AXIS_E] = e + change[DENEB_AXIS_E] / lines;
+        track_filament(t, path);
+        start_at_position(t, DENEB_AXIS_Z);
+        start_at_position(t, DENEB_AXIS_E);
+        t->position[DENEB_AXIS_Z] = end_z;
+        t->position[DENEB_AXIS_E] = end_e;
+    }
     track_filament(t, path);
     if (arc == ARC_DOUBTFUL)
         t->pulled_back = fminf(t->pulled_back, pulled_back);
