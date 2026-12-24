@@ -686,7 +686,8 @@ Deneb.ui = {
         var data = this.lastStatus;
         if (Deneb.cancelling || (Deneb.printCommand && Deneb.printCommand.pending)) return false;
         return this.controlsAvailable(data) &&
-            ((action === 'pause' && data.status === 'printing' && !data.is_paused) ||
+            ((action === 'pause' && data.status === 'printing' && !data.is_paused &&
+              data.pause_unavailable !== true) ||
              (action === 'resume' && data.status === 'paused' && data.resume_needs_stop !== true));
     },
 

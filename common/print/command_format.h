@@ -25,6 +25,10 @@
  * leaves the outcome unknown, so the client must not retry. */
 #define DENEB_COMMAND_STALE (-2)
 #define DENEB_COMMAND_UNCONFIRMED (-4)
+/* The print still prepares, so it cannot pause yet. Nothing has changed, and
+ * the same request can work later. */
+#define DENEB_COMMAND_PREPARING (-5)
+#define DENEB_COMMAND_PREPARING_MESSAGE "Pause is not possible yet. The print has to heat the nozzle first."
 /* An accepted manual move can do more or less than asked. Both can apply. */
 #define DENEB_COMMAND_HOMES_FIRST 1
 #define DENEB_COMMAND_SHORTENED 2

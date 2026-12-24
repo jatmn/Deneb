@@ -190,6 +190,7 @@ static const status_field_t status_fields[] = {
     SPECIAL("received_faults", FAULTS),
     FIELD("resumeNeedsStop", TRUTH, resume_needs_stop),
     FIELD("topcapIsPresent", TRUTH, topcap_present),
+    FIELD("pauseUnavailable", TRUTH, pause_unavailable),
     SPECIAL("materialSampleMs", MATERIAL_SAMPLE),
     FIELD("denebErrorDetail", TEXT, error_detail),
     SPECIAL("denebStopAllowed", STOP_ALLOWED),

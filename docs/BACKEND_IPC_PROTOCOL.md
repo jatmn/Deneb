@@ -491,7 +491,20 @@ owns execution. Single heater, fan and light adjustments remain available
 outside manual queues and pause/resume/cleanup transitions. A heater held by a
 print heat wait, including a wait saved across Pause, rejects target changes
 until that wait is satisfied. Pause also holds the nozzle off while paused.
-Pause and Resume require an active print. Pause has a 60-second deadline
+Pause and Resume require an active print. Pause also needs a nozzle target that
+Resume can return to. A file that homes or waits for the plate first has none
+yet, and Resume counts as preparing until the print goes on. Pause then returns `"status":"preparing"` and changes nothing. The same
+request works later, so both HTTP routes answer it with 409 and a message. A
+lost reply is not a refusal, the print may pause. The REST route then answers
+as for any other failure, with 503 and `Failed to pause print`, and the
+Cura-compatible route
+[with 200 and a warning](CURA_INTEGRATION.md#upload-and-start-flow). After
+either, look at the job status before another request. Once the job has had a
+nozzle target, Pause also works
+in a later wait for the plate with the nozzle off. The optional status flag
+`pauseUnavailable=true` reports a refusal in advance, so that clients can disable
+Pause. A missing flag gives no assurance that Pause
+will be accepted. Pause has a 60-second deadline
 for pending work, `M400` and a fresh `M114` report and ACK. If that report
 matches the homed position the service has followed, the head
 [lifts and parks](evidence/PAUSE_PARK_2026-12-23.md) within another

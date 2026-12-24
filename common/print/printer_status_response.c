@@ -553,7 +553,8 @@ int deneb_printer_status_response_format_um_root(
         bool_text(status->connected), bool_text(status->is_printing),
         bool_text(status->is_paused),
         status->connected && status->is_paused && status->resume_needs_stop ?
-            "\"resume_needs_stop\":true," : "",
+            "\"resume_needs_stop\":true," :
+        status->connected && status->pause_unavailable ? "\"pause_unavailable\":true," : "",
         bool_text(status->has_error),
         status->progress,
         status->nozzle_temp_missing ? "\"nozzle_temp_missing\":true," : "",

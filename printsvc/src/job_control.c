@@ -199,6 +199,7 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     svc->job_elapsed_seconds = 0;
     svc->job_progress_started = 0;
     svc->job_original_time_total = 0;
+    svc->job_had_nozzle_target = false;
     deneb_print_job_file_clear_active_thumbnail();
     /* Keep the full checked path in the stream. The status, record and
      * history fields fit the file name, including a 127-byte upload. */

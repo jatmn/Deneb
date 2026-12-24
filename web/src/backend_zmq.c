@@ -125,6 +125,8 @@ int test_pending_idle(void);
 
 static int trace_command(const char *command)
 {
+    if (!strcmp(command, DENEB_COMMAND_VERB_PAUSE) && access("still-preparing", F_OK) == 0)
+        return DENEB_COMMAND_PREPARING;
     FILE *trace = fopen("accepted-commands", "a");
     if (!trace || fprintf(trace, "%s\n", command) < 0 || fclose(trace) != 0)
         abort();
@@ -235,6 +237,7 @@ void backend_zmq_get_printer_status_response(
     status->is_printing = state.is_printing;
     status->is_paused = state.is_paused;
     status->resume_needs_stop = state.resume_needs_stop;
+    status->pause_unavailable = state.pause_unavailable;
     status->has_error = state.has_error;
     status->native_active = state.native_active;
     status->native_stop_allowed = state.native_stop_allowed;
@@ -323,7 +326,7 @@ int backend_zmq_send_job(const deneb_print_job_start_plan_t *plan)
     return 0;
 #endif
 }
-int backend_zmq_pause(void) { return 0; }
+int backend_zmq_pause(void) { return backend_zmq_send_command(DENEB_COMMAND_VERB_PAUSE, "{}"); }
 int backend_zmq_resume(void)
 {
 #ifdef DENEB_TEST_TRACE_PENDING
@@ -657,6 +660,7 @@ static bool status_fields_changed(const printer_state_t *prev)
            state.pcb_id != prev->pcb_id || state.pcb_id_valid != prev->pcb_id_valid ||
            state.is_printing != prev->is_printing || state.is_paused != prev->is_paused ||
            state.resume_needs_stop != prev->resume_needs_stop ||
+           state.pause_unavailable != prev->pause_unavailable ||
            state.has_error != prev->has_error || state.connected != prev->connected ||
            (state.has_error && (strcmp(state.error_key, prev->error_key) ||
                                 strcmp(state.error_category, prev->error_category) ||
@@ -744,7 +748,8 @@ static size_t serialize_status_event(char *event)
         state.is_printing ? "true" : "false",
         state.is_paused ? "true" : "false",
         state.connected && state.is_paused && state.resume_needs_stop ?
-            "\"resume_needs_stop\":true," : "",
+            "\"resume_needs_stop\":true," :
+        state.connected && state.pause_unavailable ? "\"pause_unavailable\":true," : "",
         state.has_error ? "true" : "false",
         state.connected ? "true" : "false",
         state.has_native_active && state.native_active ? "true" : "false",
@@ -976,6 +981,7 @@ void backend_zmq_get_printer_status_response(
     status->is_printing = state.is_printing;
     status->is_paused = state.is_paused;
     status->resume_needs_stop = state.resume_needs_stop;
+    status->pause_unavailable = state.pause_unavailable;
     status->has_error = state.has_error;
     status->native_active = state.native_active;
     status->native_stop_allowed = state.native_stop_allowed;

@@ -235,6 +235,21 @@ async function checkPendingActions(socketPath, tmp) {
         // With no queue, cluster Resume still targets the paused job.
         fs.unlinkSync(file);
         assert.deepEqual(await action('resume'), {message: 'OK'});
+
+        // A Pause that comes too early says so on both routes, and works later.
+        const state = (status) => requestJson(socketPath, '/api/v1/print_job/state', 2000, '"pause"', status);
+        const preparing = path.join(tmp, 'still-preparing');
+        const early = {message: 'Pause is not possible yet. The print has to heat the nozzle first.'};
+        const sent = accepted();
+        mark(preparing);
+        assert.deepEqual(await action('pause', 409), early);
+        assert.deepEqual(await state(409), early);
+        assert.deepEqual(accepted(), sent);
+        fs.unlinkSync(preparing);
+        assert.deepEqual(await action('pause'), {message: 'OK'});
+        assert.deepEqual(await state(200), {message: 'OK'});
+        assert.deepEqual(accepted(), [...sent, 'PAUSE', 'PAUSE']);
+        fs.writeFileSync(path.join(tmp, 'accepted-commands'), sent.join('\n') + '\n');
         assert.deepEqual(accepted(), [...beforeClear, 'RESUME', 'RESUME']);
         queue(10, material, fallbackGuid);
         assert.deepEqual(await action('cancel'), {message: 'OK'});

@@ -121,6 +121,12 @@ Looking to install the plugin and add your printer? Start with [Cura plugin setu
 
 `deneb-api` streams multipart `.ufp` uploads directly to storage instead of buffering in RAM, uses BusyBox `unzip` to inspect `3D/model.gcode` headers and build-volume bounds before spooling, and tracks pending jobs in `/tmp/deneb-cluster-print-job.json`. Jobs without conflicts start via `deneb-printsvc`; material/nozzle mismatches wait for confirmation. If whole-file validation fails after upload completes, the printer returns to idle and clears the queue entry.
 
+### When Pause is refused
+
+A print cannot pause until its file has set a nozzle temperature, for example while it still waits for the plate, or while it resumes. Both Pause endpoints then return HTTP `409` with `Pause is not possible yet. The print has to heat the nozzle first.` Nothing has changed, and the same request works once the nozzle heats or the print goes on. A file that never heats the nozzle can only be stopped.
+
+HTTP `503` from `/api/v1/print_job/state` means that the command failed or that its reply was lost. The print can have paused all the same, so check the job status before you send it again. The cluster endpoint returns `200` with `Command unconfirmed. Check job status. Do not retry.` for a lost reply.
+
 ### When a job still appears pending after Continue or Cancel
 
 - **Accepted or unconfirmed actions:** if `deneb-printsvc` accepts **Continue** or **Cancel** (or a reply is lost) while the queue file cannot be updated, the API returns HTTP `200` with `Command accepted. Check job status. Do not retry.` or `Command unconfirmed. Check job status. Do not retry.` Check the printer's live state before taking further action—Deneb blocks a second **Continue** for the same job to prevent double starts.

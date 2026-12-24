@@ -253,8 +253,8 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
         n = append_sample(out, out_sz, n, "heatOffId", (long long)status->heat_off_id);
     if (status->print_interrupted && status->notice_sample_ms > 0)
         n = append_sample(out, out_sz, n, "noticeSampleMs", status->notice_sample_ms);
-    /* Optional and last: a full frame keeps every older field and drops the ID.
-     * Clients treat a missing ID as unknown, never as a different run. */
+    /* A full frame keeps every older field and drops the ID. Clients treat a
+     * missing ID as unknown, never as a different run. */
     if (status->job_run) {
         char field[48];
         int added = snprintf(field, sizeof(field), ",\"jobRun\":\"%" PRIu64 "\"}", status->job_run);
@@ -262,6 +262,13 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
             memcpy(out + n - 1, field, (size_t)added + 1);
             n += added - 1;
         }
+    }
+    /* Optional and last. Without it Pause is offered, then refused. */
+    static const char no_pause[] = ",\"pauseUnavailable\":true}";
+    if (status->pause_unavailable &&
+        out_sz - (size_t)n >= sizeof(no_pause) - 1) {
+        memcpy(out + n - 1, no_pause, sizeof(no_pause));
+        n += (int)sizeof(no_pause) - 2;
     }
     return n;
 }

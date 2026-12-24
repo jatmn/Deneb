@@ -55,6 +55,8 @@ static const struct {
 } cases[] = {
     {"{\"status\":\"error\",\"message\":\"busy\"}", -1},
     {"{\"status\":\"stale\",\"message\":\"Print job changed\"}", DENEB_COMMAND_STALE},
+    {"{\"status\":\"preparing\",\"message\":\"no pause yet\"}", DENEB_COMMAND_PREPARING},
+    {"{\"status\":\"prepared\"}", DENEB_COMMAND_UNCONFIRMED},
     {"{\"status\":\"ok\",\"message\":\"accepted\"}", 0},
     {"{\"status\":\"ok\"", DENEB_COMMAND_UNCONFIRMED},
     {"{\"status\":\"error\"", DENEB_COMMAND_UNCONFIRMED},
@@ -769,6 +771,32 @@ static uint64_t test_resume_notice(void *pub, uint64_t previous)
     return previous;
 }
 
+/* The same for Pause while a print prepares. Without a print it means nothing. */
+static uint64_t test_pause_notice(void *pub, uint64_t previous)
+{
+    for (unsigned i = 0; i < 4; ++i) {
+        char frame[256], rest[DENEB_PRINTER_ROOT_CAP];
+        snprintf(frame, sizeof(frame),
+                 "10001<{\"manualId\":\"9\",\"manualState\":%d,\"req\":\"%s\"%s}",
+                 (int)DENEB_MANUAL_COMPLETE, i == 3 ? DENEB_PRINT_REQ_IDLE : DENEB_PRINT_REQ_PREPARE,
+                 i == 3 ? ",\"pauseUnavailable\":true" :
+                 i == 1 ? ",\"denebActive\":true,\"pauseUnavailable\":true" : ",\"denebActive\":true");
+        publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+        size_t len;
+        uint64_t revision;
+        const char *event = backend_zmq_get_status_event(&len, &revision);
+        assert(event && revision > previous && len == strlen(event));
+        previous = revision;
+        deneb_printer_status_response_t response;
+        backend_zmq_get_printer_status_response(&response);
+        assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
+        const char *hint = "\"pause_unavailable\":true,";
+        assert((strstr(event, hint) != NULL) == (i == 1));
+        assert((strstr(rest, hint) != NULL) == (i == 1));
+    }
+    return previous;
+}
+
 static uint64_t test_job_run(void *pub, uint64_t previous)
 {
     /* A reprint of the same paused file differs only by its run ID. Both
@@ -1208,6 +1236,7 @@ static void test_status_projects_manual_ownership(void)
     revision = test_file_refusal(pub, revision);
     test_worst_case_status_event();
     revision = test_resume_notice(pub, revision);
+    revision = test_pause_notice(pub, revision);
     revision = test_job_run(pub, revision);
     revision = test_controller_identity(pub, revision);
     test_plate_removal(pub);
