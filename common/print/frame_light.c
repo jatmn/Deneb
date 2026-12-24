@@ -18,7 +18,7 @@ void deneb_frame_light_state_init(deneb_frame_light_state_t *state)
 {
     if (!state)
         return;
-    state->enabled = 0;
+    state->enabled = 1;
     state->brightness = DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS;
 }
 
@@ -36,8 +36,9 @@ void deneb_frame_light_state_from_values(int legacy_brightness,
     if (brightness < 0)
         brightness = legacy_brightness >= 0 ? legacy_brightness :
                                              DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS;
+    /* The light is on until the owner switches it off. */
     if (enabled < 0)
-        enabled = legacy_brightness > 0 ? 1 : 0;
+        enabled = legacy_brightness != 0;
 
     state->brightness = deneb_frame_light_clamp_brightness(brightness);
     if (state->brightness == 0)

@@ -3824,9 +3824,16 @@ static void test_frame_light_helpers(void)
     assert(deneb_frame_light_clamp_brightness(42) == 42);
 
     deneb_frame_light_state_init(&state);
-    assert(!state.enabled);
-    assert(state.brightness == DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS);
-    assert(deneb_frame_light_output_brightness(&state) == 0);
+    assert(state.enabled && deneb_frame_light_output_brightness(&state) == 100);
+
+    /* Nothing saved means on. A saved off stays off. */
+    state = (deneb_frame_light_state_t){0};
+    deneb_frame_light_state_from_values(-1, -1, -1, &state);
+    assert(state.enabled && deneb_frame_light_output_brightness(&state) == 100);
+    deneb_frame_light_state_from_values(-1, 60, 0, &state);
+    assert(!state.enabled && deneb_frame_light_output_brightness(&state) == 0);
+    deneb_frame_light_state_from_values(0, -1, -1, &state);
+    assert(!state.enabled && deneb_frame_light_output_brightness(&state) == 0);
 
     deneb_frame_light_state_from_values(75, -1, -1, &state);
     assert(state.enabled);
