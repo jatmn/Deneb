@@ -40,6 +40,8 @@ static struct {
     size_t rx_len;
     float logical[4], origin[3], filament, feedrate;
     bool relative, e_relative, released;
+    bool astray; /* a dropped arc: the head is not where the report says */
+    long long drain_ms, busy_until; /* how long each M400 takes */
     float nozzle, nozzle_target, bed, bed_target;
     trace_t job[LINES];
     int job_lines;
@@ -73,6 +75,22 @@ static void machine(float out[4])
     out[E] = c.filament;
 }
 
+/* The published planner drops an arc without length. That is any arc whose
+ * radius is zero or whose end is in line with start and center. */
+static bool arc_dropped(const char *line, const float next[4])
+{
+    float i = 0, j = 0;
+    (void)word(line, 'I', &i);
+    (void)word(line, 'J', &j);
+    float x = next[X] - c.logical[X] - i, y = next[Y] - c.logical[Y] - j;
+    float angle = atan2f(-i * y + j * x, -i * x - j * y);
+    if (angle < 0)
+        angle += 2 * (float)M_PI;
+    if (line[1] == '2')
+        angle -= 2 * (float)M_PI;
+    return hypotf(angle * hypotf(i, j), next[Z] - c.logical[Z]) < 0.001f;
+}
+
 static void move(const char *line)
 {
     float next[4], value, from[4], to[4];
@@ -83,7 +101,15 @@ static void move(const char *line)
     }
     if (word(line, 'F', &value) && value > 0)
         c.feedrate = value;
+    /* Straight up from a place that is not under the head is not straight. */
+    assert(!c.paused || !c.astray);
     machine(from);
+    bool dropped = line[0] == 'G' && (line[1] == '2' || line[1] == '3') &&
+        arc_dropped(line, next);
+    if (!dropped)
+        c.astray = false;
+    else if (hypotf(next[X] - c.logical[X], next[Y] - c.logical[Y]) > 0.05f)
+        c.astray = true;
     if (c.nozzle >= 170) /* the controller drops cold extrusion but counts it */
         c.filament += next[E] - c.logical[E];
     memcpy(c.logical, next, sizeof(next));
@@ -193,6 +219,13 @@ static void controller_run(void)
         uint8_t sequence = c.rx[2];
         memcpy(line, c.rx + 4, len);
         line[len] = 0;
+        if (c.drain_ms && sequence == c.expected && !strcmp(line, "M400")) {
+            if (!c.busy_until)
+                c.busy_until = now_ms + c.drain_ms;
+            if (now_ms < c.busy_until)
+                return;
+            c.busy_until = 0;
+        }
         c.rx_len -= len + 6;
         memmove(c.rx, c.rx + len + 6, c.rx_len);
         if (sequence != c.expected) {
@@ -417,25 +450,44 @@ static void test_every_line(const char *job)
     }
 }
 
-/* Only the height above everything printed matters, capped by the volume. */
+#define AT_HEIGHT(z) HEAT "G0 X100 Y100 Z" z " F9000\nG1 X110 Y100 E1 F1500\n" \
+    "G1 X120 Y100 E2\nG1 X130 Y100 E3\nG1 X140 Y100 E4\n"
+/* A finished tall object, then a new one from the plate. */
+#define AFTER(first) HEAT "G0 X50 Y50 Z30 F9000\n" first "G0 Z60\nG0 X100 Y100\nG0 Z0.2\n" \
+    "G1 X120 Y100 E12\nG1 X120 Y120 E13\nG1 X100 Y120 E14\nG1 X100 Y100 E15\n"
+
+/* Only the height above everything printed matters, capped by the volume.
+ * Zero: too little room to clear the part, so the head must not leave it. */
 static void test_lift(void)
 {
     static const struct { const char *job; float z; } cases[] = {
-        {HEAT "G0 X100 Y100 Z198 F9000\nG1 X110 Y100 E1 F1500\nG1 X120 Y100 E2\n", 205},
-        {HEAT "G0 X100 Y100 Z205 F9000\nG1 X110 Y100 E1 F1500\nG1 X120 Y100 E2\n", 205},
-        /* A finished tall object, then a new one from the plate. */
-        {HEAT "G0 X10 Y10 Z30 F9000\nG1 X20 Y10 E1 F1500\nG0 Z40\nG0 X100 Y100\nG0 Z0.2\n"
-         "G1 X120 Y100 E2\nG1 X120 Y120 E3\n", 40},
+        {AT_HEIGHT("192"), 202}, {AT_HEIGHT("198"), 205}, {AT_HEIGHT("201.99"), 205},
+        {AT_HEIGHT("202"), 205}, {AT_HEIGHT("202.01"), 0}, {AT_HEIGHT("205"), 0},
+        {AFTER("G1 X60 Y50 E1 F1500\n"), 40},
+        {AFTER("G2 X50 Y50 I10 J0 E1 F1500\n"), 40}, /* full circles */
+        {AFTER("G2 I10 E1 F1500\n"), 40},
+        {AFTER("G3 X50 Y50 I0 J10 E1 F1500\n"), 40},
+        {AFTER("G3 X70 Y50 Z20 I10 J0 E1 F1500\n"), 40}, /* counts from its higher end */
+        {AFTER("G2 X50 Y50 Z35 I10 J0 E1 F1500\n"), 45},
+        {AFTER("G1 Z20 E1 F1500\n"), 40},
+        {AFTER("G1 E1 F1500\n"), 40}, /* a dot in one spot */
+        {AFTER("G1 E-6 F1500\nG0 X60\nG1 E0.1 F1500\n"), 40},
+        /* Nothing new was fed up there. */
+        {AFTER("G2 X50 Y50 I10 J0 F1500\nG1 E-6 F1500\nG0 X60\nG1 E0 F1500\n"), 10.2f},
+        {AFTER("G2 X50 Y50 I10 J0 E-6 F1500\n"), 10.2f},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
         print_reference(cases[i].job);
         start(cases[i].job);
-        print_lines(reference_lines - 3);
+        print_lines(reference_lines - 5);
         /* A second and third pause at the same height go no higher. */
         for (int again = 0; again < 3; again++) {
             pause_job();
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-            check_parked(cases[i].z, 16.5f);
+            if (cases[i].z > 0)
+                check_parked(cases[i].z, 16.5f);
+            else
+                check_held(60);
             resume_job();
             wait_resumed();
         }
@@ -492,6 +544,8 @@ static void test_hold(void)
     static const char *const doubt[] = {
         "G92 X0", "G92 Z3", "G28 X10", "M84 X", "M206 Z1", "M900 K1", "M501", "N7 G0 X90",
         "G0 X9E1", "G0 X90 X90", "g0 x90", "G5 X90", "M12000 X1", "T1",
+        /* Arcs without a radius, and with an end that is not on the circle */
+        "G2 X120 Y110 E1.5", "G3 X120 Y110 R10 E1.5", "G3 X105 Y100 I-10 J0 E1.5",
     };
     for (size_t i = 0; i < sizeof(doubt) / sizeof(*doubt); i++) {
         char job[512];
@@ -636,6 +690,40 @@ static void test_trouble(void)
     }
 }
 
+/* The time to drain, to leave or hold, and to return each count on their own. */
+static void test_deadlines(void)
+{
+    print_reference(FAULT_JOB);
+    for (int hold = 0; hold <= 1; hold++) {
+        for (int late = 0; late <= 1; late++) {
+            start(FAULT_JOB);
+            print_lines(3);
+            pause_job();
+            c.drain_ms = late ? 60500 : 59000;
+            c.shift_position = hold ? 3 : 0; /* the first M114 */
+            long long began = now_ms;
+            RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED ||
+                      svc.status.state == DENEB_PRINT_STATE_ERROR);
+            if (late) {
+                assert(now_ms - began < 61000);
+                check_fault(c.job_lines);
+                end();
+                continue;
+            }
+            assert(now_ms - began > 118000);
+            if (hold)
+                check_held(60);
+            else
+                check_parked(15, 16.5f);
+            resume_job();
+            wait_resumed();
+            print_rest();
+            check_print();
+            end();
+        }
+    }
+}
+
 /* While parked: a second Pause changes nothing, other work is refused, a
  * moved head is a fault, and so is a closed port. */
 static void test_parked(void)
@@ -694,6 +782,9 @@ static void test_tracker(void)
         {"M401", false, true}, {"M220 S50", true, true}, {"G4 P10", true, true},
         {"G92 X105", true, true}, {"G92 Y1", false, true}, {"G0 Z206", false, true},
         {"G0 X-1", false, true}, {"M104 S200", true, true}, {"G1 X1 Y", false, true},
+        {"G2 X115 Y10 I0 J10", true, true}, {"G3 X115.001 Y10 J10", true, true},
+        {"G3 X115.1 Y10 I0 J10", false, true}, {"G2 X105 Y0 I5", true, true},
+        {"G2 X105 Y0", false, true}, {"G3 X115 Y10", false, true}, {"G2 X115 I", false, true},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
         deneb_position_tracker_t t = {0};
@@ -735,6 +826,7 @@ int main(void)
     test_no_target();
     test_hold();
     test_trouble();
+    test_deadlines();
     test_parked();
     test_tracker();
     return 0;

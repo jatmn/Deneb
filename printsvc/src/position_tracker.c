@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Slicers round to about 0.001 mm. More than this is not a rounded arc. */
+#define ARC_TOLERANCE_MM 0.05f
+
 typedef struct {
     float value[26];
     uint32_t seen;
@@ -70,10 +73,43 @@ static deneb_positioning_t axis_positioning(const deneb_position_tracker_t *t, i
     return t->extruder;
 }
 
-static void track_move(deneb_position_tracker_t *t, const words_t *words)
+/* The controller takes the center from I and J, zero if missing, and never
+ * checks that the end is on that circle. With no radius, or with the end in
+ * line with start and center, it can drop the move and still report the end
+ * as its position. */
+static bool arc_reaches_end(const float from[], const float to[], const words_t *words)
+{
+    float i = words->value['I' - 'A'], j = words->value['J' - 'A'];
+    float radius = hypotf(i, j);
+    float end = hypotf(to[DENEB_AXIS_X] - from[DENEB_AXIS_X] - i,
+                       to[DENEB_AXIS_Y] - from[DENEB_AXIS_Y] - j);
+    return radius > 0 && fabsf(end - radius) <= ARC_TOLERANCE_MM;
+}
+
+/* Any filament fed along a path can stand on the plate, up to the higher end
+ * of the path. In one spot only new filament counts, not what a retract had
+ * pulled back, so repeated pauses do not raise this. */
+static void track_filament(deneb_position_tracker_t *t, const float before[],
+                           const bool was_known[], bool path)
+{
+    float fed = t->position[DENEB_AXIS_E] - before[DENEB_AXIS_E];
+    bool fresh = !was_known[DENEB_AXIS_E] || fed > t->pulled_back;
+
+    t->pulled_back = fresh ? 0 : t->pulled_back - fed;
+    if (!fresh && (!path || fed <= 0))
+        return;
+    float top = DENEB_GCODE_MAX_POSITION_Z_MM;
+    if (was_known[DENEB_AXIS_Z] && t->known[DENEB_AXIS_Z])
+        top = fmaxf(before[DENEB_AXIS_Z], t->position[DENEB_AXIS_Z]);
+    if (top > t->highest)
+        t->highest = top;
+}
+
+static void track_move(deneb_position_tracker_t *t, const words_t *words, bool arc)
 {
     float before[DENEB_AXES];
-    bool was_known[DENEB_AXES], moved[DENEB_AXES];
+    bool was_known[DENEB_AXES];
+    bool path = arc; /* an arc that ends where it starts is a full circle */
 
     if (words->bare) {
         t->unclear = true;
@@ -84,8 +120,7 @@ static void track_move(deneb_position_tracker_t *t, const words_t *words)
     for (int axis = 0; axis < DENEB_AXES; axis++) {
         char letter = "XYZE"[axis];
         deneb_positioning_t mode = axis_positioning(t, axis);
-        moved[axis] = has(words, letter);
-        if (!moved[axis])
+        if (!has(words, letter))
             continue;
         float value = words->value[letter - 'A'];
         if (mode == DENEB_POSITIONING_RELATIVE) {
@@ -95,25 +130,16 @@ static void track_move(deneb_position_tracker_t *t, const words_t *words)
             t->position[axis] = value;
             t->known[axis] = mode == DENEB_POSITIONING_ABSOLUTE;
         }
-        moved[axis] = !t->known[axis] || t->position[axis] != before[axis];
+        if (axis != DENEB_AXIS_E && (!t->known[axis] || t->position[axis] != before[axis]))
+            path = true;
     }
     if (has(words, 'F') && words->value['F' - 'A'] > 0)
         t->feedrate = words->value['F' - 'A'];
-
-    /* Only extrusion along a path adds height to the part. A plain retract,
-     * prime or purge does not, so repeated pauses never raise this. */
-    bool across = moved[DENEB_AXIS_X] || moved[DENEB_AXIS_Y];
-    if (!moved[DENEB_AXIS_E] || (!across && !moved[DENEB_AXIS_Z]) ||
-        (was_known[DENEB_AXIS_E] && t->known[DENEB_AXIS_E] &&
-         t->position[DENEB_AXIS_E] < before[DENEB_AXIS_E]))
-        return;
-    float top = t->position[DENEB_AXIS_Z];
-    if (across && before[DENEB_AXIS_Z] > top)
-        top = before[DENEB_AXIS_Z];
-    if (!t->known[DENEB_AXIS_Z] || (across && !was_known[DENEB_AXIS_Z]))
-        top = DENEB_GCODE_MAX_POSITION_Z_MM;
-    if (top > t->highest)
-        t->highest = top;
+    if (arc && (!was_known[DENEB_AXIS_X] || !was_known[DENEB_AXIS_Y] ||
+                !arc_reaches_end(before, t->position, words)))
+        t->unclear = true;
+    if (has(words, 'E'))
+        track_filament(t, before, was_known, path);
 }
 
 static void track_home(deneb_position_tracker_t *t, const words_t *words)
@@ -224,9 +250,11 @@ void deneb_position_tracker_sent(deneb_position_tracker_t *t, const char *line)
     switch (code) {
     case 0:
     case 1:
+        track_move(t, &words, false);
+        break;
     case 2:
     case 3:
-        track_move(t, &words);
+        track_move(t, &words, true);
         break;
     case 4:
     case 21:

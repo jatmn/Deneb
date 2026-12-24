@@ -16,21 +16,30 @@ commands to know these things, and moves the head only when it does.
 [position_tracker.c](../../printsvc/src/position_tracker.c) reads every
 command that is written to the controller during a job. It keeps the
 position, which axes are homed, the G90/G91 and M82/M83 modes, the feed rate
-and the highest point at which the job has printed.
+and the highest point at which the job has printed. Every move that feeds
+filament counts toward that height, up to the higher end of the move. That
+includes arcs that end where they start, and new filament fed in one spot. It
+leaves out filament that only returns after a retract.
 
 Pause first drains the queued moves with `M400` and asks for a fresh `M114`
 report. The head leaves the part only if
 
 - X, Y and Z are homed and inside 0..223, 0..220 and 0..205 mm,
-- both modes and the feed rate are known, and
+- both modes and the feed rate are known,
+- at least 3 mm of lift are left above the head and the highest printed point,
+  the clearance with which the head already crosses a finished print, and
 - the report matches the followed position within 0.02 mm on all four axes.
 
 In every other case Pause holds in place as before. That includes a pause
 during preparation or a heat wait, a moved origin (`G92` on X, Y or Z,
 `M206`), released motors, a command the tracker does not know or cannot read
-without doubt, and a sequence reset that may have dropped a command. An
-unknown command ends parking for the rest of that job. Commands that change
-stored offsets or axis settings end it until the service restarts.
+without doubt, and a sequence reset that may have dropped a command. It also
+includes an arc without a radius, or with an end that is not on its circle. The
+[published arc planner](https://github.com/Ultimaker/UltimakerMarlin/blob/acb22046c69a50b8266d9cb047b0bdde217ec7a2/Marlin/motion_control.cpp#L29-L51)
+can drop such an arc, and the controller then reports an end that the head
+never reached. An unknown command or such an arc ends parking for the rest of
+that job. Commands that change stored offsets or axis settings end it until the
+service restarts.
 
 ## The moves
 
@@ -46,10 +55,10 @@ stored offsets or axis settings end it until the service restarts.
 The plate stays warm. The moves are plain `G0` and `G1`. Firmware retraction
 (`G10`, `G11`) is not used.
 
-Pause and Resume put back exactly the filament they pull back. A purge that
-feeds more would leave a loose thread beside or on the part, and the extruder
-position would no longer say what the part received. There is also no wipe
-across the part, because at print height the nozzle could hit a taller object.
+Resume puts back exactly the filament that Pause pulled back, as [UltiMaker
+firmware does](https://github.com/jatmn/Deneb/issues/741). Any more would hang
+from the nozzle and be dragged onto the part. There is also no wipe across the
+part, because at print height the nozzle could hit a taller object.
 
 The controller ignores extrusion below 170 °C but still counts it. The
 filament moves are therefore left out when the nozzle target or its reading is
@@ -59,13 +68,17 @@ below 175 °C. The head still parks.
 
 - No job line is sent between Pause and the confirmed return. The service
   reports Paused only when the head is parked and the nozzle target is zero.
-- Draining, leaving the part and returning have 60 seconds each. Reheating
-  keeps its ten minutes. A missed deadline is a fault.
+- Draining, leaving the part or holding in place, and returning have 60 seconds
+  each, however long the stage before took. Reheating keeps its ten minutes. A
+  missed deadline is a fault.
 - A lost or garbled reply, a request to resend, a closed port, or a park or
   return position that does not match is a fault. The service then tries to
   stop the motors and turn off both heaters, and the job does not continue.
 - Stop works in every phase. It sends no move and leaves the head where it is.
   A move that the controller has already accepted still finishes.
+- After Stop or a fault while parked, the filament stays pulled back by up to
+  16.5 mm, because Stop moves nothing and the nozzle is cold. The next job does
+  not know this, so its start can come out thin or empty.
 - A job whose nozzle target is zero is parked too, but Resume refuses it.
   Only Stop ends that pause.
 
@@ -79,20 +92,24 @@ as in a run without a pause.
 
 - A pause after every single line of an M82 job (with arcs, `G92` and
   retracts), an M83 job and a G91 job.
-- The lift near the top of the build volume, beside a taller finished object
-  and over three pauses in the same place. The lift does not add up.
-- A cold nozzle, a zero nozzle target, and 14 commands or states after which
-  Pause must hold in place.
+- The lift near the top of the build volume, with 2.99, 3.00 and 3.01 mm left.
+- The lift beside a taller finished object that was printed with lines, full
+  circles, arcs that rise or fall, a vertical move or a dot in one spot, and over
+  three pauses in the same place. The lift does not add up.
+- A cold nozzle, a zero nozzle target, and 17 commands after which Pause must
+  hold in place.
+- Draining, leaving or holding, and returning that take 59 seconds each, and a
+  drain that takes longer than its 60 seconds.
 - A lost reply, a lost command, a damaged packet, a garbled or shifted
   position report, a closed port and Stop, each at every command of Pause and
   of Resume.
 - While parked: a second Pause, refused heater and motion commands, a head
   that was moved, and a closed port.
 
-With the previous print service the first pause fails at the check for the
-parked position. All print service tests pass in the development and in the
-image configuration. The new test also passes with the address and undefined
-behavior sanitizers.
+With the print service from before this change the first pause fails at the
+check for the parked position. All print service tests pass in the development
+and in the image configuration. The new test also passes with the address and
+undefined behavior sanitizers.
 
 ```sh
 cmake -S printsvc -B build/ci-printsvc -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
@@ -108,14 +125,21 @@ four layers, nozzle 210 °C, plate 40 °C. The bench reads the machine once a
 second. Filament is the length the extruder has moved forward since the bench
 started, so 27.00 → 20.50 is a 6.5 mm retract.
 
+The two arc jobs ran with the pause code described here. The other runs used
+earlier builds of it, before the 3 mm margin, the arc rules and the deadline per
+stage were added.
+
 | Run | Point of the pause | Parked | After Resume |
 | --- | --- | --- | --- |
 | M82, one pause | X110 Y110 Z0.60, filament 29.70 | Seen at X104.69 Y104.94 Z10.60 with 23.20, then X5 Y10 Z10.60 with 13.20 | 23.20 on the way back at Z10.60, then X110 Y110 Z0.60 with 29.70 |
 | M83, first pause | X93 Y107 Z0.40, filament 27.00 | X5 Y10 Z10.40 with 10.50 | 20.50 on the way back at Z10.40, then down at X93 Y107 to Z0.40, prints on |
 | M83, second pause, after the job's own retract | X93 Y93 Z0.60, filament 36.80 | X5 Y10 Z10.60 with 20.30 | 30.30 at Z10.60, then down at X93 Y93 to Z0.60, prints on |
+| Arcs, M82: a tower of full circles to Z3.00, then a low part | X109 Y100 Z0.40, filament 40.58 | X5 Y10 Z13.00 with 24.08 | 34.08 on the way back at Z13.00, then down at X109 Y100 to Z0.40, prints on |
 
-- Both jobs finished. The filament total is 50.40 mm in both, which is what
-  the files contain.
+- All three jobs finished. The filament total is 50.40 mm for the squares and
+  57.76 mm for the arcs, which is what the files contain.
+- The lift in the arc job starts from the circles at Z3.00, not from the layer
+  at Z0.40 that was being printed.
 - The head reached full height before it moved sideways, and the second lift
   started from the printed height, not from the first park height.
 - The state became Paused after the last park move and with the nozzle heater
@@ -123,6 +147,8 @@ started, so 27.00 → 20.50 is a 6.5 mm retract.
 - **A pause of 60 seconds:** the nozzle cooled to 167.6 °C. Resume heated it for
   18 seconds, and the filament moved only at 210 °C. The job finished with the
   same 50.40 mm.
+- **An arc without a center in the file:** Pause held in place at X109 Y100 Z0.40
+  with the nozzle off, and the print went on from there after Resume.
 - **Stop while parked:** both heaters went off, the head stayed at X5 Y10
   Z10.60, and no job line followed.
 - **Nozzle heater without power, found at Resume:** the controller reported the

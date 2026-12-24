@@ -132,16 +132,25 @@ void deneb_motion_policy_check(deneb_motion_policy_t *policy)
 #define PARK_Z_FEEDRATE 1200
 #define PARK_XY_FEEDRATE 9000
 #define PARK_LIFT_MM 10.0f
+/* A finished print crosses the part with this clearance. */
+#define PARK_MIN_LIFT_MM 3.0f
 #define PARK_X_MM 5
 #define PARK_Y_MM 10
+
+static float top_of_print(const deneb_position_tracker_t *from)
+{
+    return fmaxf(from->highest, from->position[DENEB_AXIS_Z]);
+}
+
+bool deneb_motion_policy_can_clear(const deneb_position_tracker_t *from)
+{
+    return DENEB_GCODE_MAX_POSITION_Z_MM - top_of_print(from) >= PARK_MIN_LIFT_MM;
+}
 
 void deneb_motion_policy_park(deneb_motion_policy_t *policy,
                               const deneb_position_tracker_t *from, bool retract)
 {
-    float z = from->position[DENEB_AXIS_Z];
-    z = (from->highest > z ? from->highest : z) + PARK_LIFT_MM;
-    if (z > DENEB_GCODE_MAX_POSITION_Z_MM)
-        z = DENEB_GCODE_MAX_POSITION_Z_MM;
+    float z = fminf(top_of_print(from) + PARK_LIFT_MM, DENEB_GCODE_MAX_POSITION_Z_MM);
 
     policy_clear(policy);
     policy_add(policy, DENEB_GCODE_ABSOLUTE_MODE);

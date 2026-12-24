@@ -129,7 +129,7 @@ set_source_files_properties(
 )
 
 add_library(deneb-printsvc-core STATIC ${DENEB_PRINTSVC_LIB_SOURCES})
-target_link_libraries(deneb-printsvc-core PUBLIC pthread)
+target_link_libraries(deneb-printsvc-core PUBLIC m pthread)
 
 option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
 option(DENEB_STORAGE_SESSION "Build a manual existing-card probe for supervised RAM use" OFF)
@@ -250,7 +250,7 @@ if(BUILD_HOST_STUB)
 
     add_executable(deneb-pause-park-tests tests/test_pause_park.c)
     target_compile_options(deneb-pause-park-tests PRIVATE -UNDEBUG)
-    target_link_libraries(deneb-pause-park-tests PRIVATE deneb-printsvc-core m
+    target_link_libraries(deneb-pause-park-tests PRIVATE deneb-printsvc-core
         "-Wl,--wrap=deneb_service_context_monotonic_ms"
         "-Wl,--wrap=deneb_print_job_file_clear_active_thumbnail")
     add_test(NAME deneb-pause-park-tests COMMAND deneb-pause-park-tests)

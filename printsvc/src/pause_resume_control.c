@@ -76,13 +76,15 @@ static int check_held_position(deneb_print_service_t *svc)
     return -1;
 }
 
-/* Send pause_policy one drained command at a time, then ask for a position. */
+/* Send pause_policy one drained command at a time, then ask for a position.
+ * Each stage has the full time, however long the one before it took. */
 static void start_moves(deneb_print_service_t *svc, deneb_park_stage_t stage)
 {
     svc->park.stage = stage;
     svc->pause_policy_index = 0;
     svc->pause_position_probe_pending = 1;
     svc->pause_position_probe_sent = 0;
+    svc->pause_probe_deadline_ms = deadline_after_ms(DENEB_PAUSE_MOVE_TIMEOUT_MS);
 }
 
 static int fail_moves(deneb_print_service_t *svc, deneb_error_code_t code, const char *detail)
@@ -98,7 +100,8 @@ static int fail_moves(deneb_print_service_t *svc, deneb_error_code_t code, const
 static bool can_park(const deneb_print_service_t *svc)
 {
     return svc->serial_ready && !svc->job_prepare_stage && !svc->heater_wait.active &&
-           deneb_position_tracker_trusted(&svc->flow.position);
+           deneb_position_tracker_trusted(&svc->flow.position) &&
+           deneb_motion_policy_can_clear(&svc->flow.position);
 }
 
 /* The job has drained and the controller reported where it stands. */
@@ -116,7 +119,6 @@ static void leave_part(deneb_print_service_t *svc)
         s->head_t_cur >= DENEB_PAUSE_MIN_EXTRUDE_C &&
         deneb_service_context_monotonic_ms() - s->head_report_ms < DENEB_STATUS_STALE_MS;
     deneb_motion_policy_park(&svc->pause_policy, &svc->park.saved, svc->park.retracted);
-    svc->pause_probe_deadline_ms = deadline_after_ms(DENEB_PAUSE_MOVE_TIMEOUT_MS);
     start_moves(svc, DENEB_PARK_LEAVING);
 }
 
@@ -318,9 +320,8 @@ static int poll_resume(deneb_print_service_t *svc)
     svc->paused_position_valid = 0;
     svc->heater_wait.active = 0;
     deneb_motion_policy_return(&svc->pause_policy, &svc->park.saved, svc->park.retracted);
-    svc->pause_probe_deadline_ms = svc->resume_deadline_ms =
-        deadline_after_ms(DENEB_PAUSE_MOVE_TIMEOUT_MS);
     start_moves(svc, DENEB_PARK_RETURNING);
+    svc->resume_deadline_ms = svc->pause_probe_deadline_ms;
     return 0;
 }
 
@@ -365,7 +366,6 @@ int deneb_pause_resume_control_pause(deneb_print_service_t *svc,
     else
         deneb_motion_policy_pause(&svc->pause_policy);
     start_moves(svc, park ? DENEB_PARK_CHECKING : DENEB_PARK_NONE);
-    svc->pause_probe_deadline_ms = deadline_after_ms(DENEB_PAUSE_MOVE_TIMEOUT_MS);
     svc->paused_heater_wait = svc->heater_wait;
     svc->heater_wait.active = 0;
 
