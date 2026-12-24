@@ -172,15 +172,16 @@ package with its label, texts and notices, and
 [check-image-policy.sh](check-image-policy.sh) checks it against the
 manifest. `SOURCE-OFFER.txt` names the revisions and each upstream archive
 with its SHA-256, and routes the stock controller firmware to its notice.
-The bundle is plain text. The SquashFS and initramfs already compress it,
-so it is not compressed twice, and `licenses/GPL-3.0-or-later.txt` is
+`index.html` links each file, and the `deneb-web` package links the folder
+into the Web pages as `/legal/`, so owners can read it from the Web About
+page. The bundle is not compressed twice, because the SquashFS and
+initramfs already compress it, and `licenses/GPL-3.0-or-later.txt` is
 identical to the copy in `/usr/share/deneb/LICENSES/`, which SquashFS
 stores once. The image artifact also carries the bundle as
 `notices.tar.gz`, and `build-metadata.txt` records `notices_bytes` and
 `notices_squashfs_bytes`, the SquashFS growth the bundle causes. The
 [measurements](../docs/evidence/IMAGE_PRODUCT_2026-12-12.md#licence-notices-and-corresponding-source-on-2026-12-14)
-give the sizes. The touchscreen and Web interface do not show the notices
-yet.
+give the sizes.
 
 The image workflow then runs
 [corresponding-source.sh](corresponding-source.sh) and uploads the
@@ -1324,7 +1325,8 @@ bash tools/check-stock-recovery-selftest.sh
   mesh support, absence of reset-related button handlers, the update
   signature verifier and trusted key, no linked install executor, and
   forbidden packages. It also checks that the license notices list every
-  installed package.
+  installed package, that their index links each file, and that the Web
+  pages link exactly that folder.
 - `licenses.map`, `notices.sh` and `notices-selftest.sh`: the license
   label map, the generator of `/usr/share/doc/deneb/` and its self-test.
   The self-test also covers `corresponding-source.sh`, which assembles the

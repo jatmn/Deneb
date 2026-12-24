@@ -1806,12 +1806,19 @@ async function previewNavigation() {
         assert.equal(pages.pop(), 'status');
     }
     preview.Deneb.ramPreview = true;
-    const labels = {'about-version': {}, 'about-platform': {}};
+    const labels = {'about-version': {}, 'about-platform': {}, 'about-legal': {hidden: true}};
     preview.document.getElementById = id => labels[id];
     let version = {deneb_version: 'abc123', image_platform: 'OpenWrt test / Linux 6'};
     preview.Deneb.api.get = async url => {
         assert.equal(url, '/deneb/version');
         return version;
+    };
+    // The link to the notices shows only where the printer serves them.
+    let notices = {ok: true};
+    preview.fetch = async url => {
+        assert.equal(url, 'legal/');
+        if (!notices) throw new Error('offline');
+        return notices;
     };
     preview.window.location.hash = '#/about';
     preview.Deneb.route();
@@ -1820,6 +1827,15 @@ async function previewNavigation() {
     assert.equal(labels['about-version'].textContent, 'Deneb RAM  abc123');
     assert.equal(labels['about-platform'].textContent, 'OpenWrt test / Linux 6');
     assert.match(ui.pages.about(), /id="about-platform"/);
+    assert.match(ui.pages.about(), /<a id="about-legal" href="legal\/"[^>]* hidden>/);
+    assert.equal(labels['about-legal'].hidden, false);
+    for (const reply of [{ok: false}, null]) {
+        labels['about-legal'].hidden = true;
+        notices = reply;
+        preview.Deneb.loadAbout();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(labels['about-legal'].hidden, true);
+    }
     version = {};
     preview.Deneb.loadAbout();
     await Promise.resolve();

@@ -851,7 +851,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">
-  <a class="deneb-zoom" href="/images/screens/about.png" data-title="About Deneb" data-caption="Shows the Deneb build version, OpenWrt release, and Linux kernel version. Test builds start with 0.0.0-test+.">
+  <a class="deneb-zoom" href="/images/screens/about.png" data-title="About Deneb" data-caption="Shows the Deneb build version, OpenWrt release, and Linux kernel version. Test builds start with 0.0.0-test+. The license files are on the About page of the Web UI.">
     <div class="deneb-bezel">
       <img src="/images/screens/about.png" width="320" height="240" alt="About Deneb screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -861,7 +861,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Settings &amp; System</span>
     <h3>About Deneb</h3>
-    <p>Shows the Deneb build version, OpenWrt release, and Linux kernel version. Test builds start with <code>0.0.0-test+</code>.</p>
+    <p>Shows the Deneb build version, OpenWrt release, and Linux kernel version. Test builds start with <code>0.0.0-test+</code>. The license files are on the <a href="/docs/web-ui/#about">About page of the Web UI</a>.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="settings">

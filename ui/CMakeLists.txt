@@ -560,13 +560,13 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         src/app_fonts.c src/locale.c src/fonts/deneb_font_i18n_12.c
         src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c)
     target_include_directories(deneb-about-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
-    target_compile_definitions(deneb-about-tests PRIVATE DENEB_IMAGE_BOOT DENEB_RAM_PREVIEW
-        DENEB_OS_RELEASE="openwrt_release" LOCALE_DIR="."
+    target_compile_definitions(deneb-about-tests PRIVATE DENEB_IMAGE_BOOT DENEB_IMAGE_ADMIN DENEB_RAM_PREVIEW
+        DENEB_OS_RELEASE="openwrt_release" LOCALE_DIR="locales"
         DENEB_CLUSTER_UCI_CONFIG_DIR="." DENEB_CLUSTER_UCI_DELTA_DIR="."
         DENEB_CLUSTER_UCI_OVERRIDE_DIR=".")
     target_link_libraries(deneb-about-tests PRIVATE deneb-lvgl m pthread)
     target_link_options(deneb-about-tests PRIVATE -Wl,--wrap=read,--wrap=popen,--wrap=pclose)
-    add_test(NAME deneb-about-tests COMMAND deneb-about-tests)
+    add_test(NAME deneb-about-tests COMMAND deneb-about-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
 
     add_executable(deneb-touch-settings-tests tests/test_touch_settings.c
         src/screens/screen_settings.c src/screen_mgr.c src/locale.c src/app_fonts.c

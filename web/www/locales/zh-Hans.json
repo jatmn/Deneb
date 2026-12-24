@@ -238,6 +238,7 @@
   "web.about.printer": "适用机型",
   "web.about.api": "接口",
   "web.about.license": "许可证",
+  "web.about.notices": "许可证文件和源代码提供说明",
   "web.about.controller": "运动控制器",
   "web.about.identity": "M115 响应",
   "web.about.firmware": "固件",

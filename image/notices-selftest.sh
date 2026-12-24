@@ -160,6 +160,11 @@ grep -Fxq '/usr/share/deneb/motion-controller/stock/README.md.' "$a/SOURCE-OFFER
 grep -Fxq 'base-files kernel libc tool-extra' "$a/SOURCE-OFFER.txt" ||
     fail 'offer does not name exactly the GPL packages'
 echo 'PASS: offer names the revisions, archives and the controller exception'
+sed -n 's|^<li><a href="\(.*\)">\1</a>$|\1|p' "$a/index.html" > "$tmp/linked"
+(cd "$a" && find . -type f ! -name index.html | sed 's|^\./||' | sort) | diff - "$tmp/linked" ||
+    fail 'the index does not link each file once'
+[[ $(wc -l < "$tmp/linked") == 10 ]] || fail 'unexpected number of linked files'
+echo 'PASS: the index page links each file'
 run "$tmp/b" > /dev/null 2>&1
 diff -r "$a" "$tmp/b" || fail 'output is not reproducible'
 echo 'PASS: reproducible output'
