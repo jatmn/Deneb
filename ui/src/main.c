@@ -207,6 +207,21 @@ static bool prompt_allowed(const char *current)
 }
 #endif
 
+#if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
+/* Without the card no job from Cura or the Web UI is accepted. Startup is
+ * the printer's busiest time, so the first attempt can find the card in use
+ * or too slow to answer. Repeat it once a second until there is an answer. */
+static unsigned card_retries;
+
+static bool mount_card(void)
+{
+    deneb_sd_state_t state = deneb_sd_prepare();
+    if (state != DENEB_SD_UNKNOWN)
+        card_retries = 0;
+    return state == DENEB_SD_READY;
+}
+#endif
+
 static void run_main_loop(void)
 {
     enum { STATUS_POLL_MS = 50, CONFLICT_POLL_MS = 1000 };
@@ -259,6 +274,12 @@ static void run_main_loop(void)
 #endif
         if (check_prompts) {
             last_conflict_poll = now;
+#ifdef DENEB_IMAGE_STORAGE
+            if (card_retries) {
+                card_retries--;
+                (void)mount_card();
+            }
+#endif
             const char *current = screen_mgr_current_name();
             if (prompt_allowed(current) && plate_screen_poll(current))
                 continue;
@@ -692,12 +713,15 @@ int main(int argc, char *argv[])
 #endif
     }
 
+#if defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
+    card_retries = screenshot_dir ? 0 : 30;
+#endif
 #if defined(DENEB_TOUCH_SOUND) && defined(DENEB_IMAGE_STORAGE)
-    if (deneb_sd_prepare() != DENEB_SD_READY)
+    if (!mount_card())
         startup_sound = false;
 #elif defined(DENEB_IMAGE_STORAGE) && !defined(DENEB_STATUS_ONLY)
     if (!screenshot_dir)
-        (void)deneb_sd_prepare();
+        (void)mount_card();
 #endif
 #if defined(DENEB_IMAGE_BOOT) && !defined(DENEB_STATUS_ONLY)
     /* Before setup decides: a first start records its version silently. */

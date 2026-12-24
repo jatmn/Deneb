@@ -393,7 +393,7 @@ static void check_marker_exit(void)
     pid_t caller = fork();
     assert(caller >= 0);
     if (!caller) {
-        assert(layout_marker(makedev(179, 0)) == -1);
+        assert(layout_marker(makedev(179, 0)) == MARKER_LATE);
         _exit(0);
     }
     assert(!close(output[1]));
@@ -407,7 +407,7 @@ static void check_marker_exit(void)
     pid_t retry = fork();
     assert(retry >= 0);
     if (!retry)
-        _exit(layout_marker(makedev(179, 0)) == -1 ? 0 : 1);
+        _exit(layout_marker(makedev(179, 0)) == MARKER_LATE ? 0 : 1);
     assert(waitpid(retry, &status, 0) == retry && WIFEXITED(status) && !WEXITSTATUS(status));
     pid_t last = atomic_exchange(marker_gate, 0);
     assert(waitpid(reader, &status, 0) == reader && WIFEXITED(status));
@@ -963,7 +963,7 @@ static void check_split_unavailable(void)
 static void *check_pending_marker(void *unused)
 {
     (void)unused;
-    assert(layout_marker(makedev(179, 0)) == -1);
+    assert(layout_marker(makedev(179, 0)) == MARKER_LATE);
     return NULL;
 }
 
@@ -1020,6 +1020,16 @@ static void check_mount(void)
     assert(deneb_sd_inspect(NULL, false) == DENEB_SD_NO_VOLUME);
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     assert(!tried[0] && !tried[1]);
+
+    /* A marker that is read too late says nothing about the volume. */
+    atomic_store(marker_gate, -1);
+    alarm(2);
+    assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
+    assert(!mounted && !tried[0] && !tried[1] && access(SD_RECEIPT, F_OK));
+    atomic_store(marker_gate, 0);
+    while (layout_marker(makedev(179, 0)) < 0)
+        usleep(1000);
+    alarm(0);
 
     swap_on_mount = 1;
     assert(deneb_sd_prepare() == DENEB_SD_NO_VOLUME);

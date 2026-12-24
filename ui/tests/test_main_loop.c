@@ -20,6 +20,7 @@ int test_clock_gettime(clockid_t id, struct timespec *ts);
 #define DENEB_UI_LOG_SOCKET "log"
 #define usleep test_usleep
 #define DENEB_TOUCH_SOUND 1
+#define DENEB_IMAGE_STORAGE
 #define main deneb_main
 #include "../src/main.c"
 #undef main
@@ -130,6 +131,8 @@ static uint64_t prompt_time_ms;
 static bool prompt_evaluated;
 static unsigned sleeps;
 static unsigned iterations;
+static deneb_sd_state_t card;
+static unsigned card_attempts;
 static int test_touch_fd = -1;
 static int test_zmq_fd = -1;
 static unsigned touch_services;
@@ -163,6 +166,12 @@ uint32_t backend_status_expiry_wait_ms(uint32_t now)
 {
     (void)now;
     return DENEB_STATUS_STALE_MS;
+}
+
+/* The second attempt gets the answer in `card`. */
+deneb_sd_state_t deneb_sd_prepare(void)
+{
+    return card_attempts++ ? card : DENEB_SD_UNKNOWN;
 }
 
 const screen_ops_t screen_print_conflict = {0};
@@ -329,6 +338,22 @@ int main(void)
     notice_prompts = 1;
     run_main_loop();
     assert(cleared && !notice_checks && !conflict_prompts);
+
+    /* A busy card at startup is tried again a second later, until there is
+     * an answer or no attempt is left. */
+    const struct { unsigned left; deneb_sd_state_t answer; unsigned attempts, after; } cards[] = {
+        {5, DENEB_SD_READY, 2, 0}, {5, DENEB_SD_CHANGED, 2, 0}, {5, DENEB_SD_UNKNOWN, 2, 3},
+        {1, DENEB_SD_READY, 1, 0}, {0, DENEB_SD_READY, 0, 0}
+    };
+    for (size_t i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
+        reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
+        card_retries = cards[i].left;
+        card = cards[i].answer;
+        card_attempts = 0;
+        run_main_loop();
+        assert(conflict_checks == 2 && card_attempts == cards[i].attempts);
+        assert(card_retries == cards[i].after);
+    }
 
     /* Event-driven mode wakes immediately from poll() on readable touch input. */
     int pfd[2];

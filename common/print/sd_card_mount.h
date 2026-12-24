@@ -161,8 +161,10 @@ static int split_layout(void)
 
 /* A null output requests a dry run that only checks the target, sysfs and device node. A replacement
  * must never be mounted, even privately, before its explicit acceptance.
- * The caller holds the exclusive maintenance lock for any actual mounts. */
-static bool select_volume(const char *cid, const char *previous, int *published)
+ * The caller holds the exclusive maintenance lock for any actual mounts.
+ * Positive if selected, 0 if there is no usable volume, MARKER_LATE if
+ * nothing is known about it yet. */
+static int select_volume(const char *cid, const char *previous, int *published)
 {
     int target = open(SD_DATA, SD_READ | O_DIRECTORY);
     if (target < 0)
@@ -171,7 +173,7 @@ static bool select_volume(const char *cid, const char *previous, int *published)
     if (split) {
         bool ok = split > 0 && select_split(target, cid, previous, published);
         close(target);
-        return ok;
+        return split == MARKER_LATE ? split : ok;
     }
     bool selected = false;
     partition_t part = {0};
