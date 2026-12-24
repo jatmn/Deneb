@@ -581,19 +581,19 @@ static bool filename_has_print_extension(const char *name)
            (len >= 4 && strcasecmp(name + len - 4, ".ufp") == 0);
 }
 
-/* The API keeps no job under a name that starts with a dot or has another
- * ending than .gcode (or .ufp, until it is unpacked). */
+#define JOB_NAME_SIZE 1024 /* 255 characters of UTF-8 and more */
+
+/* The API keeps a job only under a name that ends in .gcode, does not start
+ * with a dot and has at most 127 characters. An .ufp becomes a .gcode there.
+ * "out" needs room for all of "in", or the ending could get lost. */
 static void sanitize_filename(const char *in, char *out, size_t out_size)
 {
-    size_t n = 0;
-    if (!out || out_size == 0)
-        return;
-    if (!in || !in[0])
-        in = "digital_factory.gcode";
+    char extension[] = ".gcode";
+    size_t limit = 127 - strlen(extension);
+    size_t n = 0, first;
+
     while (*in && n + 1 < out_size) {
         unsigned char c = (unsigned char)*in++;
-        if (!n && c == '.')
-            continue;
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
             (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')
             out[n++] = (char)c;
@@ -601,13 +601,18 @@ static void sanitize_filename(const char *in, char *out, size_t out_size)
             out[n++] = '_';
     }
     out[n] = '\0';
-    if (n == 0)
-        snprintf(out, out_size, "digital_factory.gcode");
-    if (!filename_has_print_extension(out)) {
-        size_t len = strlen(out);
-        if (len + 6 < out_size)
-            snprintf(out + len, out_size - len, ".gcode");
+    if (filename_has_print_extension(out)) {
+        const char *dot = strrchr(out, '.');
+        n = (size_t)(dot - out);
+        snprintf(extension, sizeof(extension), "%s", dot);
+        out[n] = '\0';
     }
+    first = strspn(out, ".");
+    n -= first;
+    if (n > limit)
+        n = limit;
+    memmove(out, out + first, n);
+    snprintf(out + n, out_size - n, "%s%s", n ? "" : "digital_factory", extension);
 }
 
 static void sanitize_hostname(const char *in, char *out, size_t out_size)
@@ -2361,12 +2366,12 @@ static DF_NOINLINE void handle_print_request(ws_client_t *ws, const char *msg)
 {
     char job_id[96] = "";
     char job_instance_uuid[96] = "";
-    char job_name[160] = "";
+    char job_name[JOB_NAME_SIZE] = "";
     char download_url[4096] = "";
     char material_guid[96] = "";
     char print_core_id[32] = "";
-    char file_name[192];
-    char upload_name[192];
+    char file_name[JOB_NAME_SIZE];
+    char upload_name[JOB_NAME_SIZE];
     char model_path[48];
     char api_body[1024] = "";
     char response[512];

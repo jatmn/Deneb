@@ -590,13 +590,31 @@ static void test_job_filename(void)
     /* The API refuses a job that its saved file list would not show. */
     static const char *const names[][2] = {
         {"part.gcode", "part.gcode"}, {"My part.UFP", "My_part.UFP"},
-        {"part.gco", "part.gco.gcode"}, {"..hidden.gcode", "hidden.gcode"},
-        {"...", "digital_factory.gcode"}, {NULL, "digital_factory.gcode"}
+        {"part.ufp!", "part.ufp"}, {"part.gco", "part.gco.gcode"},
+        {"..hidden.gcode", "hidden.gcode"},
+        {"...", "digital_factory.gcode"}, {"", "digital_factory.gcode"},
+        {".gcode", "digital_factory.gcode"},
+        {"\xe6\xa8\xa1\xe5\x9e\x8b.ufp", "digital_factory.ufp"}
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-        char out[64];
+        char out[JOB_NAME_SIZE];
         sanitize_filename(names[i][0], out, sizeof(out));
         assert(!strcmp(out, names[i][1]));
+    }
+    /* It keeps 127 characters. */
+    static const char *const endings[][2] = {
+        {".gcode", ".gcode"}, {".gco", ".gcode"}, {".ufp", ".ufp"}, {"", ".gcode"}
+    };
+    for (size_t i = 0; i < sizeof(endings) / sizeof(endings[0]); i++) {
+        for (int length = 116; length < 300; length++) {
+            char in[JOB_NAME_SIZE], out[JOB_NAME_SIZE], kept[JOB_NAME_SIZE];
+            snprintf(in, sizeof(in), "%0*d%s", length, 0, endings[i][0]);
+            sanitize_filename(in, out, sizeof(out));
+            replace_file_extension(out, ".gcode", kept, sizeof(kept));
+            assert(strlen(kept) <= 127 && deneb_print_job_file_listed(kept));
+            assert(filename_ends_with_ci(out, endings[i][1]));
+            assert(strlen(out) - strlen(endings[i][1]) >= (length < 121 ? (size_t)length : 121));
+        }
     }
 }
 
