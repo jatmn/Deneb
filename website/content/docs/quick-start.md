@@ -96,7 +96,7 @@ Steps 1–6 are required before the first user release. For detailed measurement
 
 <div class="deneb-callout deneb-callout-danger">
   <p class="deneb-callout-title">Safety blocker: Pause is unproven on hardware</p>
-  <p>In an earlier physical test, motion continued after Pause. The revised Pause, Resume, and Stop behavior (which holds in place, requires fresh position/temperature readings, and blocks Resume if the nozzle target was off) has computer tests only. Do not leave prints unattended and wait for physical proof before relying on Pause.</p>
+  <p>In an earlier physical test, motion continued after Pause. The revised Pause parks the nozzle beside the part, or holds it in place if the position is not certain. Resume needs fresh position and temperature readings and is blocked if the nozzle target was off. All of this has computer tests only. Do not leave prints unattended and wait for physical proof before relying on Pause.</p>
 </div>
 
 ## What you can do today

@@ -184,7 +184,8 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
          * in this same read batch. ACKs/temperatures may still be observed. */
         if (runtime->status->fault || runtime->status->state == DENEB_PRINT_STATE_ERROR)
             continue;
-        if ((runtime->hold_position || status->state == DENEB_PRINT_STATE_PAUSING) &&
+        if ((runtime->hold_position || runtime->expect_position ||
+             status->state == DENEB_PRINT_STATE_PAUSING) &&
             looks_like_position(line) && status->position_report_count == positions) {
             deneb_job_lifecycle_error(runtime->status,
                 deneb_error_make(DENEB_ERROR_SERIAL, "invalid pause position"));
@@ -231,8 +232,11 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
              * acknowledgment of a manual command or its drain barrier. */
             int would_drop_manual_work = manual_pending &&
                                          deneb_flow_inflight(runtime->flow) != 0;
-            if (!would_drop_manual_work)
+            if (!would_drop_manual_work) {
+                if (deneb_flow_inflight(runtime->flow) != 0)
+                    runtime->flow->position.unclear = true;
                 deneb_flow_resync_to_expected(runtime->flow);
+            }
             if (would_drop_manual_work || (fatal && !runtime->allow_sequence_resync)) {
                 runtime->status->state = DENEB_PRINT_STATE_ERROR;
                 runtime->status->error = deneb_error_make(

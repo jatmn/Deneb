@@ -1,0 +1,41 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#ifndef DENEB_PRINTSVC_POSITION_TRACKER_H
+#define DENEB_PRINTSVC_POSITION_TRACKER_H
+
+#include <stdbool.h>
+
+enum {
+    DENEB_AXIS_X,
+    DENEB_AXIS_Y,
+    DENEB_AXIS_Z,
+    DENEB_AXIS_E,
+    DENEB_AXES
+};
+
+typedef enum {
+    DENEB_POSITIONING_UNKNOWN,
+    DENEB_POSITIONING_ABSOLUTE,
+    DENEB_POSITIONING_RELATIVE
+} deneb_positioning_t;
+
+/* The controller reports its position, but not whether it is homed or which
+ * modes and feed rate are active. This follows the commands sent to it in the
+ * current job. Pause moves the head only while all of it is known. */
+typedef struct {
+    float position[DENEB_AXES];     /* millimetres, as in the job file */
+    bool known[DENEB_AXES];
+    bool homed[DENEB_AXIS_E];
+    deneb_positioning_t axes;       /* G90/G91. G91 includes the extruder. */
+    deneb_positioning_t extruder;   /* M82/M83 */
+    float feedrate;                 /* mm/min, zero when unknown */
+    float highest;                  /* highest Z printed by this job */
+    bool unclear;                   /* an unreviewed or dropped command */
+    bool origin_changed;            /* outlives the job: M206 and similar */
+} deneb_position_tracker_t;
+
+void deneb_position_tracker_start_job(deneb_position_tracker_t *t);
+/* Call once for each command written to the controller, not for a resend. */
+void deneb_position_tracker_sent(deneb_position_tracker_t *t, const char *line);
+bool deneb_position_tracker_trusted(const deneb_position_tracker_t *t);
+
+#endif

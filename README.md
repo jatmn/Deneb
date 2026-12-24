@@ -54,8 +54,9 @@ separate community mod, not official UltiMaker firmware.
 **Pause limitation in the host-tested print service.** If a job has already
 turned the nozzle off when you pause, Resume is unavailable. Stop ends the
 job. Deneb will not guess a temperature or continue printing cold.
-[Pause and Stop evidence](docs/evidence/PAUSE_STOP_2026-12-11.md) covers
-the host tests and remaining printer checks.
+[Pause](docs/evidence/PAUSE_PARK_2026-12-23.md) and
+[Stop](docs/evidence/PAUSE_STOP_2026-12-11.md) evidence covers the host
+tests and remaining printer checks.
 
 See [Project Status](docs/PROJECT_STATUS.md) for the detailed work board and
 [Modernization Roadmap](docs/PLATFORM_MODERNIZATION_ROADMAP.md) for phase gates.

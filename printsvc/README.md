@@ -78,17 +78,25 @@ identity.
   the retries end still fills them in.
 - Pause blocks new job lines, waits for queued motion (`M400`), turns the
   nozzle off (`M104 S0`), and requires a fresh `M114` report and ACK.
-  Periodic position requests wait for this probe. The head stays in place.
+  Periodic position requests wait for this probe. If the service knows a
+  homed position, the modes and the feed rate, and `M114` agrees, it first
+  retracts, lifts up to 10 mm above the highest printed point (at most Z205)
+  and parks at X5 Y10. Otherwise, and during preparation or a heat wait, the
+  head stays in place. [position_tracker.c](src/position_tracker.c) follows
+  the sent commands for this. A command it does not know ends parking for
+  that job.
 - Resume requires matching position telemetry and a valid positive saved
   nozzle target. If the job has already switched off the nozzle with
   `M104 S0`, or the saved target is missing or invalid, Stop is the only
   way to end the pause. The service keeps monitoring position and never
   substitutes an earlier temperature. An accepted Resume enters Preparing
   and waits for a fresh `M105` report confirming the `M104` target and heat,
-  plus all outstanding ACKs, before streaming.
-  Pause and Resume add no moves, homing, extrusion or mode changes.
-  [Host evidence and open target checks](../docs/evidence/PAUSE_STOP_2026-12-11.md)
-  cover the limits of this approach.
+  plus all outstanding ACKs. A parked head then refills the nozzle, returns
+  above the saved point, goes down to it, and restores the extruder
+  position, modes and feed rate before streaming.
+  [Parking](../docs/evidence/PAUSE_PARK_2026-12-23.md) and
+  [holding in place](../docs/evidence/PAUSE_STOP_2026-12-11.md) have
+  evidence records with the open target checks.
 - Job prepare homes once, centers the head, waits for heat and sets the
   initial modes, E origin and feed rate. This wait and each `M190` or `M109` of
   the file have a [time limit](../docs/FAULT_POLICY.md#heating-time-limits). Startup and the `G280` rewrite

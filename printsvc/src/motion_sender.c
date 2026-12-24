@@ -24,6 +24,7 @@ int deneb_motion_sender_send_gcode(deneb_flow_control_t *flow,
     if (!serial)
         return DENEB_MOTION_SEND_SERIAL;
 
+    deneb_position_tracker_sent(&flow->position, line);
     return deneb_serial_write_all(serial, packet, written) == 0 ?
                0 :
                DENEB_MOTION_SEND_SERIAL;

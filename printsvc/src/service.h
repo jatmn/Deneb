@@ -17,6 +17,20 @@
 
 #include <time.h>
 
+typedef enum {
+    DENEB_PARK_NONE,      /* not paused, or held at the point of the pause */
+    DENEB_PARK_CHECKING,  /* comparing the controller's position with ours */
+    DENEB_PARK_LEAVING,
+    DENEB_PARK_PARKED,
+    DENEB_PARK_RETURNING
+} deneb_park_stage_t;
+
+typedef struct {
+    deneb_park_stage_t stage;
+    deneb_position_tracker_t saved; /* where and how the job continues */
+    bool retracted;
+} deneb_pause_park_t;
+
 typedef struct {
     deneb_status_t status;
     const char *plate_directory;
@@ -91,6 +105,7 @@ typedef struct {
     float paused_e;
     float paused_r0;
     float paused_nozzle_setpoint;
+    deneb_pause_park_t park;
     unsigned int planner_starvation_count;
     long long last_status_probe_ms;
     int periodic_status_probe_inflight;

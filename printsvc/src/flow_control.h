@@ -3,6 +3,7 @@
 #define DENEB_PRINTSVC_FLOW_CONTROL_H
 
 #include "config.h"
+#include "position_tracker.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -33,6 +34,7 @@ typedef struct {
     unsigned int ack_count;
     unsigned int resend_count;
     unsigned int reject_count;
+    deneb_position_tracker_t position; /* follows the commands sent here */
 } deneb_flow_control_t;
 
 void deneb_flow_init(deneb_flow_control_t *flow);

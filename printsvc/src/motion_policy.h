@@ -3,6 +3,7 @@
 #define DENEB_PRINTSVC_MOTION_POLICY_H
 
 #include "config.h"
+#include "position_tracker.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -25,6 +26,13 @@ void deneb_motion_policy_finish_moves(deneb_motion_policy_t *policy, float nozzl
 void deneb_motion_policy_pause(deneb_motion_policy_t *policy);
 bool deneb_motion_policy_resume_target_valid(float nozzle_setpoint);
 int deneb_motion_policy_resume(deneb_motion_policy_t *policy, float nozzle_setpoint);
+/* deneb_motion_policy_pause holds in place. These leave the part from a known
+ * position and come back to it. */
+void deneb_motion_policy_check(deneb_motion_policy_t *policy);
+void deneb_motion_policy_park(deneb_motion_policy_t *policy,
+                              const deneb_position_tracker_t *from, bool retract);
+void deneb_motion_policy_return(deneb_motion_policy_t *policy,
+                                const deneb_position_tracker_t *to, bool retracted);
 int deneb_motion_policy_contains_xy_home(const deneb_motion_policy_t *policy);
 
 #endif
