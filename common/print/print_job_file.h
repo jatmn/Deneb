@@ -116,6 +116,9 @@ int deneb_print_job_file_sanitize_name(const char *name, char *out,
                                        size_t out_sz);
 int deneb_print_job_file_spool_path(const char *name, char *out,
                                     size_t out_sz);
+/* The saved file lists show only these names. Keep no upload under another:
+ * nobody could see it there or free its space. */
+int deneb_print_job_file_listed(const char *name);
 int deneb_print_job_file_upload_storage_plan(
     const char *filename,
     deneb_print_job_upload_storage_plan_t *plan);

@@ -595,6 +595,11 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
         set_message_response(resp, 500, "Failed to prepare print storage");
         goto done;
     }
+    if (!deneb_print_job_file_listed(upload->storage.filename)) {
+        set_message_response(resp, 400, "Rename the file. Its name must end in .gcode or .ufp "
+                                        "and must not start with a dot");
+        goto done;
+    }
 
     /* The private directory keeps publication atomic and bulk scratch off /tmp. */
 #ifdef DENEB_IMAGE_STORAGE

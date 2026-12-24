@@ -585,6 +585,21 @@ static void test_printer_rename(void)
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("uci"));
 }
 
+static void test_job_filename(void)
+{
+    /* The API refuses a job that its saved file list would not show. */
+    static const char *const names[][2] = {
+        {"part.gcode", "part.gcode"}, {"My part.UFP", "My_part.UFP"},
+        {"part.gco", "part.gco.gcode"}, {"..hidden.gcode", "hidden.gcode"},
+        {"...", "digital_factory.gcode"}, {NULL, "digital_factory.gcode"}
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        char out[64];
+        sanitize_filename(names[i][0], out, sizeof(out));
+        assert(!strcmp(out, names[i][1]));
+    }
+}
+
 int main(void)
 {
     const char *tmp = getenv("TMPDIR");
@@ -593,6 +608,7 @@ int main(void)
     assert(n > 0 && (size_t)n < sizeof(dir));
     assert(mkdtemp(dir) && chdir(dir) == 0);
     assert(setenv("PATH", "/nonexistent", 1) == 0); /* Use built-in UCI/IP fallbacks. */
+    test_job_filename();
     test_local_http();
     test_coalesced_reply(false);
     test_coalesced_reply(true);

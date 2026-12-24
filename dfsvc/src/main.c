@@ -578,10 +578,11 @@ static bool filename_has_print_extension(const char *name)
         return false;
     len = strlen(name);
     return (len >= 6 && strcasecmp(name + len - 6, ".gcode") == 0) ||
-           (len >= 4 && strcasecmp(name + len - 4, ".gco") == 0) ||
            (len >= 4 && strcasecmp(name + len - 4, ".ufp") == 0);
 }
 
+/* The API keeps no job under a name that starts with a dot or has another
+ * ending than .gcode (or .ufp, until it is unpacked). */
 static void sanitize_filename(const char *in, char *out, size_t out_size)
 {
     size_t n = 0;
@@ -591,6 +592,8 @@ static void sanitize_filename(const char *in, char *out, size_t out_size)
         in = "digital_factory.gcode";
     while (*in && n + 1 < out_size) {
         unsigned char c = (unsigned char)*in++;
+        if (!n && c == '.')
+            continue;
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
             (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')
             out[n++] = (char)c;
