@@ -22,10 +22,10 @@ command:
   than a minute, the last one goes out again as the same packet, so they never fill
   the list of waiting packets. The service also asks if the controller does not say
   that its full planner has room again.
-- A controller with a hot nozzle or plate stops after five minutes without a command:
-  it turns the heaters off and ignores all moves, but still acknowledges them. It
-  reports that only once, so a broken link can hide it. Work therefore ends with a
-  fault after 290 seconds without an answer. `G28`, `G92`, `M400` and `M84` wait
+- A controller whose nozzle or plate is above 50 °C stops after five minutes without
+  a command: it turns the heaters off and ignores all moves, but still acknowledges
+  them. It reports that only once, so a broken link can hide it. Work therefore ends
+  with a fault after 290 seconds without an answer. `G28`, `G92`, `M400` and `M84` wait
   until all queued moves are done. If one of them is the first command without an
   answer, that can be the reason for the silence, so the limit is one hour. The work
   then only goes on if the first answer confirms that command.
@@ -47,10 +47,9 @@ of a print is lost, the finish does not retract. If the last position is lost, i
 retracts without moving to the side.
 
 Once a fault is latched, subsequent responses, including responses in the same
-receive batch, cannot replay queued movement or automatically resynchronize it. The
-only packet the service repeats during a fault is its own temperature request,
-described below. A `ProtoError` reply about one packet does not replace the latched
-fault.
+receive batch, cannot replay queued movement. The service then repeats only the
+heater shutdown and its own temperature request, both described below. A
+`ProtoError` reply about one packet does not replace the latched fault.
 
 | Fault | Response |
 | --- | --- |
@@ -92,15 +91,29 @@ without an error is not covered.
 
 ## Best-effort shutdown
 
-On the first fault poll, obsolete resend slots are retired. The shutdown starts with
-the packet number that the controller named if it has just refused a packet, or else
-with the next one. If the serial link is open, the service attempts
-`M401`, `M104 S0` and `M140 S0` once. Repeated polls and ABORT do not repeat this
-sequence or erase ERROR. Status retains observed heater targets until telemetry
-reports otherwise; submitting a shutdown command is not cooling evidence.
+On the first fault poll the service retires every waiting command, so no older
+movement can go out again. If the serial link is open, it then sends `M401`,
+`M104 S0` and `M140 S0`. When a packet before them was lost, the controller waits
+for its number and refuses all three. The service then sends all three again under
+that number. If no answer comes, it repeats the same packets after 250 ms and then
+after waits that double, at most eight times in about a minute. Late answers do not
+make these waits short again, because the refusals of needless copies would use up the
+repeats. Right after its own start it does not know the number yet, so `M401` goes out
+alone until the controller has taken it.
 
-This is **best effort**. A broken serial link, partial write or sequence gap can
-prevent acceptance. Connect's M401 is queued and cannot interrupt every blocked
+An acknowledgement does not show that the controller took the shutdown. An older
+command can have had the same number, and its answer can come late. So once
+everything is acknowledged and no answer has come for half a second, the service sends
+one `M105`. The shutdown is confirmed only when the answer to this request reports
+both targets as 0. Otherwise all three commands go out again, at most eight times
+together with those after a refusal.
+
+ABORT does not start the shutdown again or erase ERROR. Status retains observed
+heater targets until telemetry reports otherwise; submitting a shutdown command is
+not cooling evidence.
+
+This is **best effort**. A broken serial link, or one that damages every packet,
+can prevent acceptance. Connect's M401 is queued and cannot interrupt every blocked
 controller command. This path does not replace MCU thermal protection or an
 operator's physical emergency response. Recovery requires resolving the cause
 and restarting the service/controller as appropriate; there is no automatic
@@ -108,14 +121,17 @@ fault-clear transition from JOB or ABORT.
 
 ## Temperatures during a fault
 
-The fault stays latched, but the printer can still be hot. Once the controller
-has acknowledged the whole shutdown, the service sends `M105` at the idle status
-interval, with at most one request open. It sends nothing else. Current values
-and targets are what the controller reports, not what the host last commanded.
+The fault stays latched, but the printer can still be hot. Once a report has
+confirmed the shutdown, the service sends `M105` at the idle status interval, with at
+most one request open. It sends nothing else. Current values and targets are what the
+controller reports, not what the host last commanded.
 
-If the controller does not acknowledge the shutdown, the service stays silent.
-Each accepted command restarts the controller's own five-minute serial timeout,
-which switches the heaters off if `M104` or `M140` was lost.
+Until then the service sends only the shutdown and the request for that report, and
+after the last repeat nothing at all. Each accepted command restarts the controller's
+own five-minute serial timeout, which switches the heaters off if `M104` or `M140`
+was lost. This timeout works only while the nozzle or the plate measures above 50 °C.
+If no repeat of `M140 S0` arrives, a plate with a target of 50 °C or less can
+therefore stay on once the nozzle is cold, until the printer is switched off.
 
 An unanswered request is repeated at the same interval, under the same packet
 number or the one the controller says it expects. A failed write ends the
@@ -131,7 +147,7 @@ readings **Last reported temperatures**.
 ## Evidence boundary
 
 Host fixtures cover fault precedence over heat waits, cancellation of host
-queues, fault-plus-resend in one receive batch, one-shot shutdown, retained
-ERROR, and live, missing and returning temperatures. They do not prove physical
-stop latency, cooling, or recovery on a printer. Do not induce destructive
-hardware faults in automated tests.
+queues, fault-plus-resend in one receive batch, a lost, damaged or refused
+shutdown, retained ERROR, and live, missing and returning temperatures. They do
+not prove physical stop latency, cooling, or recovery on a printer. Do not induce
+destructive hardware faults in automated tests.
