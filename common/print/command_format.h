@@ -29,9 +29,12 @@
  * the same request can work later. */
 #define DENEB_COMMAND_PREPARING (-5)
 #define DENEB_COMMAND_PREPARING_MESSAGE "Pause is not possible yet. The print has to heat the nozzle first."
-/* A material change holds back Resume. Only its page on the touchscreen can end
- * it or confirm what is loaded. The print stays paused. */
+/* Resume waits until a person has confirmed on the touchscreen what a material
+ * change has loaded. The print stays paused. */
 #define DENEB_COMMAND_MATERIAL (-6)
+/* Resume waits for the end of the change itself. There is nothing to confirm yet. */
+#define DENEB_COMMAND_CHANGING (-7)
+/* For both of them */
 #define DENEB_COMMAND_MATERIAL_MESSAGE \
     "Resume is not possible yet. Finish the material change on the touchscreen first."
 /* An accepted manual move can do more or less than asked. Both can apply. */

@@ -7,6 +7,7 @@
 #include "locale.h"
 #include "manual_operation.h"
 #include "pending_job_dispatch.h"
+#include "print_controls.h"
 #include "print_profile.h"
 #include "print_state_rules.h"
 #include "remote_activity.h"
@@ -76,7 +77,7 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
 }
 
 const printer_state_t *backend_get_state(void) { state_reads++; return &observed; }
-int backend_has_active_print_context(void) { return observed.is_printing; }
+int backend_has_active_print_context(void) { return observed.is_printing || observed.is_paused; }
 int backend_has_abort_print_context(void) { return aborting; }
 int backend_is_ready(void) { return 1; }
 int backend_manual_action_allowed(void) { return !observed.is_printing; }
@@ -86,7 +87,8 @@ int backend_has_stoppable_print_context(void) { return observed.is_printing; }
 int backend_is_stop_print_inflight(void) { return 0; }
 static unsigned pauses, stops;
 int backend_pause_print(void) { pauses++; return DENEB_COMMAND_UNCONFIRMED; }
-int backend_resume_print(void) { return -1; }
+static int resume_result = -1;
+int backend_resume_print(void) { return resume_result; }
 int backend_stop_print(void) { stops++; return -1; }
 int backend_send_reviewed_job(const char *path, const char *review)
 {
@@ -1457,6 +1459,170 @@ static void change_material(char action, int target)
  *   X      Stop during the load
  *   U      only unload
  * Each number is what the page has to suggest after the step. */
+/* Resume waits for somebody to say what a change has loaded. It opens the
+ * question that was left without an answer, as often as it takes. */
+static void check_resume_question(void)
+{
+    static const char abs_guid[] = "60636bb4-518f-42e7-8237-fe77b194ebe0";
+    static const char pla_guid[] = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
+    printer_state_t before = observed;
+    unsigned sent = material_requests;
+    observed.connected = observed.is_paused = true;
+    observed.nozzle_temp_set = 0;
+    observed.bed_temp_set = 60;
+    observed.plate_id = 7;
+    observed.change_target = 210;
+    observed.manual_state = DENEB_MANUAL_NONE;
+    strcpy(observed.current_req, "Paused");
+    resume_result = DENEB_COMMAND_MATERIAL;
+    for (int visit = 0; visit < 3; ++visit) {
+        /* Twice the selected material, then one selected after another */
+        settings_hold(visit < 2 ? pla_guid : abs_guid, pla_guid);
+        assert(print_controls_read(&observed).enabled[PRINT_RESUME]);
+        print_controls_request(PRINT_RESUME);
+        assert(!strcmp(screen_mgr_current_name(), screen_material_workflow.name));
+        look_up_again();
+        assert(asks_for("Generic PLA") == (visit < 2));
+        assert(!find_label(lv_screen_active(), locale_get("material.loaded_check")) == (visit != 2));
+        if (visit) {
+            click(locale_get("material.done"));
+            assert(!*nozzle_guid && find_label(lv_screen_active(), locale_get("material.loaded")));
+            look_up_again();
+            assert(find_label(lv_screen_active(), locale_get("material.loaded")));
+        }
+        click(LV_SYMBOL_LEFT);
+        assert(screen_mgr_depth() == 1);
+    }
+    /* From the menu the same page begins a new change. Nothing is loaded yet. */
+    screen_mgr_push(&screen_material_workflow);
+    look_up_again();
+    assert(!find_label(lv_screen_active(), locale_get("material.loaded_check")));
+    click(LV_SYMBOL_LEFT);
+    assert(material_requests == sent);
+    resume_result = -1;
+    observed = before;
+}
+
+/* The touchscreen has just started, and a print waits with an open change. */
+static void open_change(deneb_manual_state_t state, deneb_material_phase_t phase, int target)
+{
+    observed.is_paused = true;
+    observed.manual_id++;
+    observed.manual_state = state;
+    observed.material_phase = phase;
+    observed.nozzle_temp_set = observed.nozzle_temp_cur = (float)target;
+    screen_mgr_push(&screen_material_workflow);
+    look_up_again();
+}
+
+static void end_move(void)
+{
+    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    observed.material_phase = DENEB_MATERIAL_PHASE_NONE;
+    observed.nozzle_temp_set = 230;
+    tick_count(1);
+}
+
+/* The page owns the hot nozzle, so leaving it turns the nozzle off. */
+static void leave_hot(void)
+{
+    observed.nozzle_temp_cur = 230;
+    tick_count(1);
+    observed.material_sample_ms = lv_tick_get();
+    tick_count(1);
+    assert(find_label(lv_screen_active(), locale_get("material.ready_to_move")));
+    assert(lv_slider_get_value(material_slider()) == 230);
+    look_up_again();
+    assert(lv_slider_get_value(material_slider()) == 230);
+    expect_move("set", 0, 230);
+    click(LV_SYMBOL_LEFT);
+    assert(!expected_count && screen_mgr_depth() == 1);
+}
+
+/* Nothing else could end a change that a restart of the touchscreen has left. */
+static void check_change_taken_over(void)
+{
+    static const char pla_guid[] = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
+    printer_state_t before = observed;
+    unsigned sent = material_requests, cancelled = cancel_requests;
+    settings_hold(pla_guid, pla_guid);
+    observed.connected = true;
+    observed.bed_temp_set = 60;
+    observed.plate_id = 7;
+    observed.change_target = 210;
+    strcpy(observed.current_req, "Paused");
+
+    /* An unload: until it has settled, then left, and stopped. The status names
+     * the same phase as for a load, but there is nothing to end with Done. */
+    open_change(DENEB_MANUAL_RUNNING, DENEB_MATERIAL_PHASE_FEED, 230);
+    assert(find_label(lv_screen_active(), locale_get("material.moving")));
+    assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
+    end_move();
+    assert(cancel_requests == cancelled && material_requests == sent);
+    leave_hot();
+    open_change(DENEB_MANUAL_RUNNING, DENEB_MATERIAL_PHASE_FEED, 230);
+    click(LV_SYMBOL_LEFT);
+    assert(cancel_requests == ++cancelled && screen_mgr_depth() == 1);
+    open_change(DENEB_MANUAL_RUNNING, DENEB_MATERIAL_PHASE_FEED, 230);
+    click(locale_get("material.stop"));
+    assert(cancel_requests == ++cancelled);
+    assert(find_label(lv_screen_active(), locale_get("material.cancelling")));
+    observed.manual_state = DENEB_MANUAL_CANCELLED;
+    observed.nozzle_temp_set = 0;
+    tick_count(1);
+    assert(!lv_obj_has_state(visible_button(locale_get("temp.set")), LV_STATE_DISABLED));
+    click(LV_SYMBOL_LEFT);
+
+    /* The way to the front, where the nozzle has no target yet */
+    open_change(DENEB_MANUAL_RUNNING, DENEB_MATERIAL_PHASE_PARK, 0);
+    assert(find_label(lv_screen_active(), locale_get("material.parking")));
+    end_move();
+    leave_hot();
+    open_change(DENEB_MANUAL_RUNNING, DENEB_MATERIAL_PHASE_PARK, 0);
+    observed.manual_state = DENEB_MANUAL_ERROR; /* it never got there, so Set can try again */
+    tick_count(1);
+    assert(find_label(lv_screen_active(), locale_get("material.heat_unconfirmed")));
+    assert(!lv_obj_has_state(visible_button(locale_get("temp.set")), LV_STATE_DISABLED));
+    click(LV_SYMBOL_LEFT);
+    open_change(DENEB_MANUAL_RUNNING, DENEB_MATERIAL_PHASE_PARK, 0);
+    click(LV_SYMBOL_LEFT);
+    assert(cancel_requests == ++cancelled);
+
+    /* A load turns the nozzle off at its end, and so does a cancelled move. */
+    sent = material_requests;
+    open_change(DENEB_MANUAL_RUNNING, DENEB_MATERIAL_PHASE_FEED, 230);
+    end_load();
+    assert(!lv_obj_has_state(visible_button(locale_get("temp.set")), LV_STATE_DISABLED));
+    click(LV_SYMBOL_LEFT);
+    open_change(DENEB_MANUAL_CANCELLING, DENEB_MATERIAL_PHASE_NONE, 230);
+    click(LV_SYMBOL_LEFT);
+    assert(material_requests == sent && cancel_requests == cancelled);
+
+    /* The page was open before the first status, and the settings answer late. */
+    observed.is_paused = false;
+    observed.manual_state = DENEB_MANUAL_NONE;
+    atomic_store(&hold_selection, true);
+    screen_mgr_push(&screen_material_workflow);
+    observed.is_paused = true;
+    end_move();
+    atomic_store(&hold_selection, false);
+    finish_lookups();
+    leave_hot();
+
+    /* After Stop here, an older status does not bring the heat back. */
+    open_change(DENEB_MANUAL_COMPLETE, DENEB_MATERIAL_PHASE_NONE, 230);
+    expect_move("set", 0, 230);
+    click(locale_get("material.stop"));
+    tick_count(2);
+    assert(lv_obj_has_state(visible_button(locale_get("material.stop")), LV_STATE_DISABLED));
+    observed.nozzle_temp_set = 0;
+    tick_count(1);
+    observed.nozzle_temp_set = 230; /* a change that is new to this page */
+    tick_count(1);
+    leave_hot();
+    observed = before;
+}
+
 static void check_material_orders(void)
 {
     static const struct {
@@ -1962,6 +2128,8 @@ int main(int argc, char **argv)
     assert(material_requests == 10);
     check_material_change();
     check_material_orders();
+    check_resume_question();
+    check_change_taken_over();
     assert(locale_set("en") == 0);
     check_change_before_start();
     check_unload_without_save();

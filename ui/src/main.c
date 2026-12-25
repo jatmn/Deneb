@@ -462,7 +462,7 @@ static int render_screenshot_entry(const char *dir,
             .is_printing = printing, .is_paused = paused,
             .has_native_active = true, .native_active = true,
             .has_native_stop_allowed = true, .native_stop_allowed = true,
-            .nozzle_temp_cur = 210, .nozzle_temp_set = 210,
+            .nozzle_temp_cur = paused ? 74 : 210, .nozzle_temp_set = paused ? 0 : 210,
             .bed_temp_cur = 60, .bed_temp_set = 60,
             .time_total = 6000, .time_left = 3420, .progress = 43,
         };

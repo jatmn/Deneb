@@ -255,6 +255,11 @@ static void check_catalog(const char *code)
             faults++;
         }
     }
+    /* English has only the built-in table and would show the bare key. */
+    locale_catalog_t *loaded = load_catalog(name);
+    for (int i = 0; loaded && i < loaded->extra_count; i++, faults++)
+        fprintf(stderr, "%s: %s has no built-in text\n", name, loaded->strings + loaded->extra_keys[i]);
+    free(loaded);
     assert(!faults);
 }
 

@@ -62,6 +62,8 @@ typedef struct {
     bool is_printing;
     bool is_paused;
     bool resume_needs_stop;
+    int change_target; /* least nozzle target for a material change in this pause, or 0 */
+    bool needs_load;   /* Resume waits for a complete load */
     bool pause_unavailable;
     bool has_error;
     bool policy_refused;

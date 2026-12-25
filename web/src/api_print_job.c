@@ -425,7 +425,7 @@ int api_print_job_dispatch_plan(const deneb_print_action_plan_t *plan,
         set_message_response(resp, 409, DENEB_COMMAND_PREPARING_MESSAGE);
         return -1;
     }
-    if (result == DENEB_COMMAND_MATERIAL) {
+    if (result == DENEB_COMMAND_MATERIAL || result == DENEB_COMMAND_CHANGING) {
         set_message_response(resp, 409, DENEB_COMMAND_MATERIAL_MESSAGE);
         return -1;
     }

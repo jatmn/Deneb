@@ -8,6 +8,7 @@
 #include <string.h>
 
 extern const screen_ops_t screen_stop;
+extern const screen_ops_t screen_material_confirm;
 
 /* The UI thread owns both the cached status and the synchronous RPC.
  * Remember its source frame, never a widget or a translated string. */
@@ -42,7 +43,9 @@ print_controls_t print_controls_read(const printer_state_t *s)
     controls.enabled[PRINT_PAUSE] = ready && active && s->is_printing && !s->is_paused &&
                                     !s->pause_unavailable;
     bool paused = ready && active && s->is_paused;
-    controls.enabled[PRINT_RESUME] = paused && !s->resume_needs_stop;
+    /* A hot nozzle means that a material change has not ended yet. */
+    controls.enabled[PRINT_RESUME] = paused && !s->resume_needs_stop && !s->needs_load &&
+                                     !s->nozzle_temp_set;
     controls.enabled[PRINT_STOP] = stoppable && !stopping && !aborting;
 
     if (!same_job(s)) {
@@ -55,8 +58,13 @@ print_controls_t print_controls_read(const printer_state_t *s)
     controls.queue_uncleared = last.queue_uncleared;
     /* A definitive refusal supersedes Pause or Resume feedback. Do not
      * obscure a pending or unconfirmed Stop, even across navigation. */
-    if (paused && s->resume_needs_stop && (!last.valid || last.button != PRINT_STOP))
-        snprintf(controls.failure, sizeof(controls.failure), "%s", locale_get("print.resume_blocked"));
+    if (paused && (s->resume_needs_stop || s->needs_load) &&
+        (!last.valid || last.button != PRINT_STOP))
+        snprintf(controls.failure, sizeof(controls.failure), "%s",
+                 locale_get(s->resume_needs_stop ? "print.resume_blocked" : "print.load_first"));
+    /* A material change that is still ending needs nothing from the person. */
+    if (last.result == DENEB_COMMAND_CHANGING && last.frame != s->last_update_ms)
+        last.valid = false;
     if (!last.valid)
         return controls;
 
@@ -97,11 +105,14 @@ static void send_request(print_button_t button, const printer_state_t *s)
     last.result = button == PRINT_STOP ? backend_stop_print() :
                   button == PRINT_RESUME ? backend_resume_print() : backend_pause_print();
     /* The print service has just started and had nothing to stop. No later
-     * status can confirm that, so wait for none and keep the queue warning. */
-    if (last.result == DENEB_COMMAND_NOTHING_STOPPED)
+     * status can confirm that, so wait for none and keep the queue warning.
+     * A Resume that waits for the loaded material leaves its question instead. */
+    if (last.result == DENEB_COMMAND_NOTHING_STOPPED || last.result == DENEB_COMMAND_MATERIAL)
         last.valid = false;
     else
         last.queue_uncleared = last.result == BACKEND_STOP_QUEUE_UNCLEARED;
+    if (last.result == DENEB_COMMAND_MATERIAL)
+        screen_mgr_push(&screen_material_confirm);
 }
 
 void print_controls_request(print_button_t button)

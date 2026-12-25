@@ -645,7 +645,9 @@ target. `load` and `unload` run as described above, but a load does not end with
 its own 2 mm retract.
 
 A finished or shortened load, `set` with target 0, `CANCEL_MANUAL`, a lost
-temperature and the heat limit all end the change with the same commands:
+temperature and the heat limit all end the change with the same commands.
+`CANCEL_MANUAL` with the ID of the last operation also does so if that operation has
+just completed, because the nozzle is hot then:
 
 1. `M401`, if a filament move could still run.
 2. `M221` with the flow of the job.
@@ -660,20 +662,22 @@ Resume is the same with and without a change: it heats to the target of the job
 and feeds back what Pause retracted.
 
 The print stays Paused all the time. `manualState` becomes complete, cancelled or
-failed when the end is confirmed. Resume waits for the person at the printer:
+failed when the end is confirmed. Resume waits for the end of the change, and then for
+the person at the printer:
 
-| Reply | Reason |
-| --- | --- |
-| `material change in progress` | The change is still open, or its end is not confirmed yet. |
-| `no material loaded` | An unload, or a load that did not end. `needsLoad=true` reports it from the first move until a load is complete. |
-| `loaded material not confirmed` | A change was opened in this pause, and the settings do not count the selected material as loaded. |
+| `status` | `message` | Reason |
+| --- | --- | --- |
+| `changing` | `material change in progress` | The change is still open, or its end is not confirmed yet. |
+| `changing` | `no material loaded` | An unload, or a load that did not end. `needsLoad=true` reports it from the first move until a load is complete. |
+| `material` | `loaded material not confirmed` | A change was opened in this pause, and the settings do not count the selected material as loaded. |
 
 The last rule also applies if the feeder has not moved, because somebody can have
 changed the filament by hand at the hot nozzle. The service reads the settings again
 at each Resume, within 1.5 seconds, and a failed read confirms nothing. A client
 confirms the material as after any other load, with `deneb_settings_confirm_load`.
-All three replies have `"status":"material"`. Nothing has changed then, and both HTTP
-routes answer with 409 and a message.
+Only `material` asks for that. The touchscreen then opens its question about the loaded
+material. In all three cases nothing has changed, and both HTTP routes answer with 409
+and a message.
 
 Stop ends the print at any time. If a command of the change is not
 confirmed within 60 seconds, or the head is not where it should be, the job ends

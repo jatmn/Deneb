@@ -1,13 +1,16 @@
 # Material change during a pause, 2026-12-24
 
-**SOURCE + HOST. TARGET remains blocked.** No printer was connected, heated or
-moved.
+**SOURCE + HOST + emulated printer. TARGET remains blocked.** No printer was
+connected, heated or moved. The emulated printer runs the image and the stock
+controller firmware, but its heaters, motors and filament are models.
 
 After [Pause parks the nozzle](PAUSE_PARK_2026-12-23.md), a spool that ran out
 could still end the print: every material action was refused while a job was
 paused ([issue 742](https://github.com/jatmn/Deneb/issues/742)). The
 [print service](../BACKEND_IPC_PROTOCOL.md#material-change-during-a-pause) now
-takes a change from the park position.
+takes a change from the park position, and the paused
+[Status page](../../website/content/docs/touchscreen.md#printing-from-usb-and-saved-jobs)
+has a **Material** button for it.
 
 ## Decisions
 
@@ -34,12 +37,26 @@ takes a change from the park position.
   settings that count the selected material as loaded. Load and Unload end that
   before they move filament, as without a print, so somebody has to confirm the new
   material first. The service checks it for every client. A pause without a change
-  asks nothing.
+  asks nothing. A Resume that comes while the change still ends, or while a load is
+  missing, has a reply of its own, because there is nothing to confirm yet.
 - **Temperature.** The nozzle still holds what the job has melted, so the target
   of the job is the lowest one for a change. Resume heats to the target of the job.
   The plate keeps its target all the time.
 - **Heat limit.** The nozzle goes off 30 minutes after the last filament move, as
   in a change without a print. The print stays paused.
+- **Panel.** The page is the one for a change without a print. In a pause it takes
+  the higher of the temperatures of the old and the new material and of the target
+  of the job, and the slider does not go below the last one. **Move Material** stays
+  locked. Leaving the page ends the change.
+- **Restart of the touchscreen.** The page takes over the change that it finds, or
+  nothing on the touchscreen could end it: a hot nozzle, and also a move that still
+  runs. The status does not tell a load from an unload, so such a load cannot be ended
+  early with **Done**, only stopped. If it runs to its end, **Resume** asks what came out.
+- **Recorded material.** The first tap on **Unload** or **Load** ends the confirmation of
+  the selected material in the settings, and **Done** gives it again, as without a
+  print. If that cannot be saved, the page says so and nothing moves. If Resume is
+  refused because the confirmation is missing, it opens the page with that question.
+  Any other refusal of **Resume** opens nothing.
 - **Web and Cura** get no new command. Their 1 mm moves stay refused in a pause.
 
 ## Host tests
@@ -67,7 +84,10 @@ same, also for a second pause.
   without a change does not ask, and Stop works all the time.
 - Resume refused for the change, with 409, from the first heating until its end is
   confirmed. While Pause or Resume itself is still running, and after Stop or a fault
-  during the change, the reason is another one.
+  during the change, the reason is another one. Only the missing confirmation has the
+  reply that opens the question.
+- Leaving just after the nozzle has become hot, when the page does not know that yet.
+  The change still ends, and the nozzle goes off.
 - The next print after a Stop with the filament out. It does not wait for a load.
 - The print service restarted while the controller keeps a feeder limit of 30 mm/s
   from the job before. The next job has 45 mm/s, with and without a change.
@@ -88,11 +108,85 @@ same, also for a second pause.
   restart in any stage the record brings up the notice about the interrupted print.
 
 [test_cluster_configuration.cjs](../../web/tests/test_cluster_configuration.cjs) checks
-that both HTTP routes give the reason for a refused Resume.
+that both HTTP routes give the reason for a refused Resume, for both replies.
 
-45 changes to the code, one at a time, each make a test fail.
+[test_motion_workflows.c](../../ui/tests/test_motion_workflows.c) runs the page
+against sample status reports: a whole change, the suggested temperature (the highest
+of the new material, the one still in the nozzle and the print), the refusal without a
+park, an unload that cannot be saved, leaving in each stage, and a change that the
+service has ended.
+[test_screen_presentation.c](../../ui/tests/test_screen_presentation.c) checks the
+question that a refused **Resume** opens: with and without another selection, answered
+or left, and not on a page opened from the menu. It also opens the page like after a
+restart of the touchscreen: on the way to the front, during an unload or a load, with a
+hot nozzle, and before the first status. The page waits, is left, or stops the move.
+[test_status_screen.c](../../ui/tests/test_status_screen.c) checks the three buttons
+in all seven languages, that **Resume** is locked while the nozzle is hot or a load
+is missing, and that it stays available after the question. A refusal while the change
+still ends opens no page and is gone with the next status.
 
-## Known limit
+[test_locale.c](../../ui/tests/test_locale.c) now also fails for a text that is only in
+the language files. English would show its bare key.
+
+94 changes to the code, one at a time, each make a test fail.
+
+## On the emulated printer
+
+The installed image ran with this print service, panel and Web API against the stock
+controller firmware, operated on the panel. The job is for PLA at 190 °C and has
+relative extrusion, a flow of 85 % and a feeder limit of 30 mm/s. Filament is what
+the motor has moved.
+
+| Step | Place | Filament |
+| --- | --- | --- |
+| The whole job without a pause | | 40.78 mm |
+| Paused in the third layer, and another material (ABS) selected | X5 Y10 Z10.6 | 2.97 mm since the start |
+| **Set** at the suggested 250 °C: the plate goes down, then the head to the front, then the nozzle heats | X105 Y0 Z205 | no move |
+| **Unload** | X105 Y0 Z205 | -360 mm |
+| **Load**, and **Done** after 16 mm | X105 Y0 Z205 | then back by 14.0 mm, 85 % of 16.5 mm |
+| **Resume** to the end | from X130 Y130 Z0.60 | 37.81 mm |
+
+2.97 and 37.81 mm together are the 40.78 mm of the job without a pause.
+
+- Resume over the API was refused with 409 during the unload, and accepted after
+  **Done**: the ABS was selected and somebody had seen it come out.
+- The next print of the same file asked first, because it needs PLA.
+- That print paused in the fourth layer, after 8.07 mm. This time the change was only
+  a load, without another selection, and the person left without an answer. Resume over
+  the API was refused with 409, and **Resume** on the panel opened the question with the
+  name of the material. After **Done**, **Resume** printed the other 32.71 mm.
+
+Another print of the same file, with a restart of the touchscreen program in the middle
+of a move:
+
+- During an unload. The page that was opened next showed the running move with **Stop**.
+  Once it had ended, going back turned the nozzle off. The print stayed paused, and
+  **Resume** was locked with **Load material first.**
+- During an unload again, and back while it still ran. The motor stopped and the nozzle
+  went off.
+- During a load, which then ran to its end. **Resume** asked for the name of the material.
+  After **Done**, **Resume** printed the rest: 1.27 mm before the pause and 39.52 mm after
+  it, which is the 40.78 mm of the whole job up to the rounding of the readings.
+
+In that print, **Resume** was also tapped right after leaving the page, while the head was
+still on its way to the front. No page opened, the API gave 409, and the print stayed
+paused.
+
+An earlier version of this change ran these cases:
+
+- **Unload** while another program held the settings lock showed **Save failed**, and
+  nothing moved. When the lock was free, a second tap recorded the unload and the
+  feeder pulled back. **Done** removed the record.
+- Going back during a load stopped it and turned the nozzle off. The print stayed
+  paused, and **Resume** was locked with **Load material first.**
+- Stop from the Web during a load ended the print with both heaters off, and the panel
+  asked for the plate.
+- At a flow of 0 % Pause held at X90 Y90 Z0.80, and the page refused the change.
+
+## Known limits
+
+Resume does not wait until a nozzle that was hotter for the change has cooled down to
+the target of the job. The first lines can print hotter.
 
 If a job retracts, then changes the flow, and the pause falls before the filament
 returns, the service does not know that retract any more. After a load the new filament
