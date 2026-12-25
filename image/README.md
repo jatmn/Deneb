@@ -1398,6 +1398,12 @@ bash tools/check-stock-recovery-selftest.sh
     success. `uci commit` without a package name now also reports errors.
     `uci-commit-selftest.sh` compiles the patched source after the CI build
     and makes a save run out of room.
+  - `lighttpd/900-note-connection-limit-once.patch`: lighttpd notes that its
+    eight connections are in use, and that it accepts new ones again, only
+    the first time after a start. It still notes every time that it ran out
+    of files. `lighttpd-notes-selftest.sh` compiles the patched source after
+    the CI build and counts the notes. `build.sh` copies the patch into the
+    packages feed.
 - `stage-packages.sh` stages tracked application files, the Git-pinned
   LVGL sources and package recipes. A digest in each staged recipe includes
   the external sources in OpenWrt's package rebuild decision.
@@ -1504,9 +1510,11 @@ with `--clean`.
 A build in a work directory that an earlier build used starts by putting
 the OpenWrt checkout back to the pinned commit. It also removes the files
 that the earlier build's patches created and the Deneb files it staged,
-then applies the patches and stages the files again. The downloads, the
-build trees and the build's own marker files stay. A `--dl-dir` must be
-outside the work directory; the build refuses one inside it.
+then applies the patches and stages the files again. It fetches the
+packages feed again, because each build changes the lighttpd recipe in it.
+The downloads, the build trees and the build's own marker files stay. A
+`--dl-dir` must be outside the work directory; the build refuses one
+inside it.
 
 A work directory keeps its host tools and toolchain from one build to
 the next, and OpenWrt does not build them again when a patch changes.
