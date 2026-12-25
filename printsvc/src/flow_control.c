@@ -320,6 +320,20 @@ int deneb_flow_prepare_check(deneb_flow_control_t *flow, uint8_t *out, size_t ou
     return prepare_packet(flow, "M105", out, out_sz, written, &sequence);
 }
 
+/* The number that the controller expects, as the reason for a refusal names it, or
+ * -1. After a character that is not allowed it only names the place in the packet. */
+static int number_in_reason(const char *reason)
+{
+    const char *packet = strstr(reason, "packet with sequence number:");
+    unsigned number;
+
+    if (packet ? sscanf(packet, "packet with sequence number: %u", &number) != 1 :
+                 sscanf(reason, "ProtoError:Sequence number is unexpected (received, expected): "
+                                "%*u,%u", &number) != 1)
+        return -1;
+    return number < DENEB_FLOW_SEQUENCE_MODULO ? (int)number : -1;
+}
+
 static int parse_response_sequence(const char *line, uint8_t *sequence)
 {
     unsigned int value;
@@ -355,8 +369,16 @@ int deneb_flow_handle_response(deneb_flow_control_t *flow, const char *line,
         *resend_sequence = 0;
 
     sync_rc = parse_sync_packet(line, &code, &seq, &free_space);
+    int named = flow->named_sequence;
+    if (sync_rc != 0)
+        flow->named_sequence = 0;
     if (sync_rc < 0) {
         flow->reject_count++;
+        /* If no packet waits, it was about a copy, and the controller has all. */
+        if (line[0] == 'r' && named && deneb_flow_inflight(flow)) {
+            flow->last_proto_expected_sequence = (uint8_t)(named - 1);
+            flow->handling_resend = 1;
+        }
         return -1;
     }
     if (sync_rc > 0) {
@@ -378,9 +400,13 @@ int deneb_flow_handle_response(deneb_flow_control_t *flow, const char *line,
     }
 
     /* This only says why a packet was refused. The request to resend follows,
-     * and that one has a checksum. */
-    if (strstr(line, "ProtoError:"))
+     * and that one has a checksum. If it is damaged, the work ends, and the
+     * number here is the best guess for the heater shutdown. */
+    const char *reason = strstr(line, "ProtoError:");
+    if (reason) {
+        flow->named_sequence = number_in_reason(reason) + 1;
         return 0;
+    }
 
     if (strstr(line, "Resend") || strstr(line, "rs ") || strstr(line, "rs N")) {
         if (parse_response_sequence(line, &seq))

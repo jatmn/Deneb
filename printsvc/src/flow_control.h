@@ -35,6 +35,7 @@ typedef struct {
 typedef struct {
     uint8_t next_sequence;
     uint8_t last_proto_expected_sequence; /* in the last refusal */
+    int named_sequence; /* one more than in the reason for it, which comes first, or 0 */
     uint8_t controller_free_space;
     int controller_free_space_known;
     int handling_resend; /* a refused packet goes out again before any new one */
