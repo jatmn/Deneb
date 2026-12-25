@@ -2,6 +2,7 @@
 #ifndef DENEB_PRINTSVC_PENDING_JOB_H
 #define DENEB_PRINTSVC_PENDING_JOB_H
 
+#include "print_profile.h"
 #include "start_attempt.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -17,11 +18,11 @@ typedef struct {
     char machine_family[64];
     char material_guid[64];
     char origin_material_guid[64];
-    char origin_material_name[64];
-    char target_material_name[64];
-    char material_brand[32];
-    char material_type[32];
-    char material_color[16];
+    char origin_material_name[DENEB_PRINT_PROFILE_FULL_NAME];
+    char target_material_name[DENEB_PRINT_PROFILE_FULL_NAME];
+    char material_brand[40];
+    char material_type[40];
+    char material_color[40];
     char nozzle_id[24];
     char origin_nozzle_id[24];
     int tracker;

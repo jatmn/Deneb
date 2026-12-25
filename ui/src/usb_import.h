@@ -27,14 +27,16 @@ int usb_text_child(const char *name);
 /* Material profiles anywhere within DENEB_MATERIAL_IMPORT_MAX_DEPTH folders
  * of the root, parsed with the catalog's own limits. One record per GUID.
  * refused counts profiles that could not be read or parsed, links and
- * other non-regular files with a profile name, and anything past the
- * entry or catalog limits. */
+ * other non-regular files with a profile name, profiles for filament that does
+ * not fit this printer, and anything past the entry or profile limits. The
+ * reply has to fit in one datagram. */
 #define USB_IMPORT_MATERIAL_ENTRIES 4096
+#define USB_IMPORT_MATERIAL_LIMIT 256
 typedef struct {
     int status;
     unsigned refused;
     unsigned count;
-    deneb_material_record_t records[DENEB_MATERIAL_CARD_LIMIT];
+    deneb_material_record_t records[USB_IMPORT_MATERIAL_LIMIT];
 } usb_material_import_t;
 usb_import_result_t usb_import_materials(usb_material_import_t *result);
 int usb_materials_child(void);

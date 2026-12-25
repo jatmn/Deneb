@@ -14,7 +14,7 @@
 #define DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_BRAND "Generic"
 #define DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_TYPE "PLA"
 #define DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_COLOR "Generic"
-#define DENEB_PRINT_PROFILE_BUILTIN_COUNT 10
+#define DENEB_PRINT_PROFILE_BUILTIN_COUNT 83
 #define DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE "0.4"
 #define DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_ID "0.4 mm"
 
@@ -35,8 +35,10 @@
 typedef struct {
     const char *label;
     const char *guid;
+    const char *brand;
     const char *type;
     const char *color;
+    int version;
     int print_temp_c;
 } deneb_print_profile_material_choice_t;
 
@@ -101,6 +103,14 @@ void deneb_print_profile_material_details(const char *guid, deneb_material_recor
  * an empty text without a profile. DENEB_PRINT_PROFILE_FULL_NAME holds them all. */
 #define DENEB_PRINT_PROFILE_FULL_NAME 128
 int deneb_print_profile_material_full_name(const char *guid, char *out, size_t out_sz);
+/* Print temperature of a built-in material. A newer version of it on the card,
+ * from Cura or USB, brings its own. One known by its GUID only has none. */
+int deneb_print_profile_builtin_print_temp(const deneb_print_profile_material_choice_t *choice,
+                                           const deneb_material_record_t *saved);
+/* The same for a built-in or imported material, or 0 when the printer does not
+ * know it. An imported one is read from the card, and -1 means that the card
+ * cannot be read now, for example while Cura saves a profile. */
+int deneb_print_profile_material_print_temp(const char *guid);
 void deneb_print_profile_material_name_from_guid(const char *guid,
                                                  char *out,
                                                  size_t out_sz);

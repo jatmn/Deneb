@@ -6,6 +6,9 @@ repository's [coverage comparison](../STOCK_UI_COVERAGE.md): stock browses
 materials by brand, type and color. No stock profile, screen or asset was
 used.
 
+The number of built-in and card profiles below is the one of that day.
+[A later record](BUILT_IN_MATERIALS_2026-12-24.md) describes the present list.
+
 ## SOURCE
 
 **Material → Set Material** (`ui/src/screens/screen_set_material.c`) already

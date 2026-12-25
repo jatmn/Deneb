@@ -989,7 +989,14 @@ static void check_material_import(void)
     assert(!mkdir("sub", 0700) && !mkdir("d1", 0700) && !mkdir("d1/d2", 0700) &&
            !mkdir("d1/d2/d3", 0700) && !mkdir("d1/d2/d3/d4", 0700) && !mkdir("d1/d2/d3/d4/d5", 0700));
     put_profile("sub/upper.fdm_material", "506C9F0D-E3AA-4BD4-B2D2-23E2425B1AA9", 3, "");
-    put_profile("sub/b.material", GUID_B, 2, "");
+    put_profile("sub/b.material", GUID_B, 2,
+                "<name><brand>Acme</brand><material>ABS</material><color>Red</color></name><properties>"
+                "<diameter>2.85</diameter></properties><settings>"
+                "<setting key=\"print temperature\">240</setting></settings>");
+    /* The same material for printers with thinner filament */
+    put_profile("sub/thin.xml", "33333333-2222-3333-4444-555555555555", 1,
+                "<name><brand>Acme</brand><material>ABS</material><color>Red</color></name>"
+                "<properties><diameter>1.75</diameter></properties>");
     put_profile("d1/d2/d3/d4/deep.xml", GUID_C, 1, "");
     put_profile("d1/d2/d3/d4/d5/deeper.xml", "11111111-2222-3333-4444-555555555555", 1, "");
     put_profile(".hidden.xml", "22222222-2222-3333-4444-555555555555", 1, "");
@@ -1008,8 +1015,8 @@ static void check_material_import(void)
     fresh_child(ROOT);
     read_materials(&reply);
     assert(reply.status == USB_IMPORT_OK && reply.count == 3);
-    /* bad, late, the file link, the folder link and the FIFO. */
-    assert(reply.refused == 5);
+    /* bad, late, thin, the file link, the folder link and the FIFO. */
+    assert(reply.refused == 6);
     const deneb_material_record_t *a = find_record(&reply, GUID_A);
     assert(a && a->version == 3 && !a->brand[0]);
     assert(find_record(&reply, GUID_B)->version == 2 && find_record(&reply, GUID_C)->version == 1);
@@ -1037,7 +1044,7 @@ static void check_material_import(void)
 
     /* Through a real child, then saved by the caller with the drive gone. */
     assert(!unlink("link.xml") && !unlink("folder.xml") && !unlink("fifo.xml") &&
-           !unlink("bad.xml") && !unlink("late.xml"));
+           !unlink("bad.xml") && !unlink("late.xml") && !unlink("sub/thin.xml"));
     assert(usb_import_materials(&reply) == USB_IMPORT_OK && reply.count == 3 && !reply.refused);
     assert(!material_pending && open_fds() == fds);
     for (unsigned i = 0; i < reply.count; ++i)
@@ -1049,6 +1056,7 @@ static void check_material_import(void)
     assert(!deneb_material_catalog_read(catalog, "506C9F0D-E3AA-4BD4-B2D2-23E2425B1AA9.json", &record) &&
            record.version == 3);
     assert(!deneb_material_catalog_read(catalog, GUID_B ".json", &record) && record.version == 2);
+    assert(!strcmp(record.type, "ABS") && record.print_temp_c == 240);
     assert(!deneb_material_catalog_read(catalog, GUID_C ".json", &record) && !close(catalog));
 
     /* The store checks each field again. */
@@ -1073,14 +1081,14 @@ static void check_material_import(void)
     /* The catalog limit, through one reply of the full size. */
     assert(!system("rm -rf -- a.xml.fdm_material sub d1 .hidden.xml notes.txt"));
     assert(!mkdir("many", 0700));
-    for (int i = 0; i <= DENEB_MATERIAL_CARD_LIMIT; ++i) {
+    for (int i = 0; i <= USB_IMPORT_MATERIAL_LIMIT; ++i) {
         char name[48], guid[40];
         snprintf(name, sizeof(name), "many/%03d.xml", i);
         snprintf(guid, sizeof(guid), "%08x-0000-4000-8000-000000000000", i + 1);
         put_profile(name, guid, 1, "");
     }
     assert(usb_import_materials(&reply) == USB_IMPORT_OK);
-    assert(reply.count == DENEB_MATERIAL_CARD_LIMIT && reply.refused == 1 && !material_pending);
+    assert(reply.count == USB_IMPORT_MATERIAL_LIMIT && reply.refused == 1 && !material_pending);
 
     /* The entry limit stops the walk and reports it. */
     assert(!mkdir("crowd", 0700));

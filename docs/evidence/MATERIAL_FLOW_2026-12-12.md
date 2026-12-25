@@ -135,7 +135,8 @@ job was stopped after its start.
 
 - The API kept reporting the selected material during all of this.
 - The imported silicone stayed recorded while PLA and then ABS were selected.
-  Its print temperature is not known, so it counts as the hottest one. The
+  Its print temperature was not known in this run, so it counted as the hottest
+  one. (A profile now [keeps its own temperature](BUILT_IN_MATERIALS_2026-12-24.md).) The
   Change Material page suggested 250 °C for ABS and asked for the temperature
   of the hotter of the two materials.
 - The page was open while the PLA file was continued and stopped again. It then

@@ -340,8 +340,11 @@ hostname and writes back the files that it already saved.
 `common/print/printer_name_watch.*` tells the Home screen and `deneb-mdns` when
 to read the name again.
 `common/print/material_catalog.*` owns Cura/touchscreen material XML
-GUID/version parsing, safe catalog record storage, and dynamic
-stock-plus-uploaded material response assembly.
+parsing (GUID, version, names, print temperature and filament diameter), safe
+catalog record storage, and dynamic built-in-plus-uploaded material response
+assembly. `common/print/builtin_materials.h` holds the built-in materials.
+`common/print/print_profile.*` answers the name and the print temperature of a
+material, built in or saved, for the service, the API and the touchscreen.
 
 Upload registration, conflict continue/cancel, and pending-job cancel now use
 native Deneb code paths. Pending-job file handling, command-frame formatting,

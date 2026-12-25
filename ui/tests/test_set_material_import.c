@@ -255,7 +255,7 @@ int main(void)
     next_reply = (usb_material_import_t){.status = USB_IMPORT_FAILED};
     import_material_cb(NULL);
     wait_reading();
-    lv_obj_send_event(lv_obj_get_child(material_list, -1), LV_EVENT_CLICKED, NULL); /* Sample */
+    lv_obj_send_event(lv_obj_get_child(material_list, 1), LV_EVENT_CLICKED, NULL); /* Sample, after Generic */
     lv_obj_send_event(lv_obj_get_child(material_list, 0), LV_EVENT_CLICKED, NULL);  /* PETG */
     assert(lv_obj_get_child_count(material_list) == 2);
     lv_obj_t *blue = lv_obj_get_child(material_list, 1);
@@ -310,7 +310,7 @@ int main(void)
     assert(!strcmp(current_guid, reply.records[1].guid));
 
     /* A profile can also disappear on disk without a picker refresh. */
-    lv_obj_send_event(lv_obj_get_child(material_list, -1), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(lv_obj_get_child(material_list, 1), LV_EVENT_CLICKED, NULL);
     lv_obj_send_event(lv_obj_get_child(material_list, 0), LV_EVENT_CLICKED, NULL);
     lv_obj_send_event(lv_obj_get_child(material_list, 1), LV_EVENT_CLICKED, NULL);
     assert(!unlink("profiles/10000000-0000-0000-0000-000000000003.json"));

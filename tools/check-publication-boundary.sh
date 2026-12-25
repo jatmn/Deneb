@@ -124,10 +124,10 @@ if ! grep -Eq 'Mozilla Public License Version 2\.0' LICENSE ||
     fail "Root LICENSE is not the complete canonical MPL-2.0 text"
 fi
 
-records=$(grep -o -E '\\"guid\\":\\"[0-9a-f-]+\\",\\"version\\":[0-9]+' \
-    web/src/api_cluster_materials.h | wc -l)
-if [ "$records" -ne 280 ]; then
-    fail "Expected 280 provenance-audited material records; found $records"
+records=$(grep -cE '^(ANY_)?COLOR\("(Generic|Ultimaker)", .*"[0-9a-f-]{36}", [0-9]+, [0-9]+\)$' \
+    common/print/builtin_materials.h || true)
+if [ "$records" != 83 ]; then
+    fail "Expected 83 provenance-audited material records; found $records"
 fi
 
 cura_workflow=.github/workflows/cura-plugin.yml

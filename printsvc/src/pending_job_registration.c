@@ -50,8 +50,10 @@ int deneb_pending_job_registration_from_metadata(
     char target_guid[64];
     char target_nozzle_raw[24];
     char target_nozzle[24];
-    char loaded_name[64];
-    char target_name[64];
+    char loaded_name[DENEB_PRINT_PROFILE_FULL_NAME];
+    char target_name[DENEB_PRINT_PROFILE_FULL_NAME];
+    char target_type[40];
+    deneb_material_record_t target;
     char bv_error[256];
     deneb_print_profile_materials_t materials;
 
@@ -87,10 +89,13 @@ int deneb_pending_job_registration_from_metadata(
                                             sizeof(loaded_nozzle));
     deneb_print_profile_normalize_nozzle_id(target_nozzle_raw, target_nozzle,
                                             sizeof(target_nozzle));
-    deneb_print_profile_material_name_from_guid(loaded_guid, loaded_name,
-                                                sizeof(loaded_name));
-    deneb_print_profile_material_name_from_guid(target_guid, target_name,
-                                                sizeof(target_name));
+    /* The type alone does not tell a black PLA from a white one. */
+    if (deneb_print_profile_material_full_name(loaded_guid, loaded_name, sizeof(loaded_name)))
+        snprintf(loaded_name, sizeof(loaded_name), "Unknown");
+    deneb_print_profile_material_name_from_guid(target_guid, target_type, sizeof(target_type));
+    if (deneb_print_profile_material_full_name(target_guid, target_name, sizeof(target_name)))
+        snprintf(target_name, sizeof(target_name), "Unknown");
+    deneb_print_profile_material_details(target_guid, &target);
 
     deneb_pending_job_init(&registration->job, path);
     registration->job.tracker = (int)(tracker_seed & 0x7fffffff);
@@ -112,8 +117,12 @@ int deneb_pending_job_registration_from_metadata(
     snprintf(registration->job.target_material_name,
              sizeof(registration->job.target_material_name), "%s",
              target_name);
+    snprintf(registration->job.material_brand,
+             sizeof(registration->job.material_brand), "%s", target.brand);
     snprintf(registration->job.material_type,
-             sizeof(registration->job.material_type), "%s", target_name);
+             sizeof(registration->job.material_type), "%s", target_type);
+    snprintf(registration->job.material_color,
+             sizeof(registration->job.material_color), "%s", target.color);
     snprintf(registration->job.nozzle_id,
              sizeof(registration->job.nozzle_id), "%s", target_nozzle);
     snprintf(registration->job.origin_nozzle_id,

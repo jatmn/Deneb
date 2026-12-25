@@ -4771,12 +4771,39 @@ static void test_print_profile_helpers(void)
     assert(strcmp(DENEB_PRINT_PROFILE_MACHINE_VARIANT,
                   "Ultimaker 2+ Connect") == 0);
 
-    assert(deneb_print_profile_material_choice_count() == 10);
+    /* Set Material and Cura get these. Every one can be shown and heated for. */
+    assert(deneb_print_profile_material_choice_count() == DENEB_PRINT_PROFILE_BUILTIN_COUNT);
+    for (size_t i = 0; (material = deneb_print_profile_material_choice(i)); ++i) {
+        assert(deneb_print_is_cluster_guid(material->guid));
+        assert(!material->guid[strcspn(material->guid, "ABCDEF")]);
+        assert(deneb_print_profile_builtin_from_guid(material->guid) == material);
+        assert(material->version > 0);
+        assert(material->print_temp_c >= DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C &&
+               material->print_temp_c <= DENEB_GCODE_MAX_NOZZLE_TEMP_C);
+        deneb_material_record_t details;
+        deneb_print_profile_material_details(material->guid, &details);
+        assert(*details.brand && !strcmp(details.brand, material->brand));
+        assert(*details.type && !strcmp(details.type, material->type));
+        assert(*details.color && !strcmp(details.color, material->color));
+    }
+    static const struct { const char *guid, *label; int version, temp; } known[] = {
+        {"3ee70a86-77d8-4b87-8005-e4a1bc57d2ce", "Ultimaker PLA Black", 50, 210},
+        {"5b890432-a9f1-45e4-aad7-a73995600276", "Ultimaker PLA", 18, 210},
+        {"E2409626-B5A0-4025-B73E-B58070219259", "Generic CPE+", 50, 260},
+    };
+    for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); ++i) {
+        assert(!deneb_print_profile_material_full_name(known[i].guid, value, sizeof(value)));
+        assert(!strcmp(value, known[i].label));
+        assert(deneb_print_profile_builtin_from_guid(known[i].guid)->version == known[i].version);
+        assert(deneb_print_profile_material_print_temp(known[i].guid) == known[i].temp);
+    }
+    assert(deneb_print_profile_material_full_name("unknown", value, sizeof(value)) < 0 && !*value);
+    assert(!deneb_print_profile_material_print_temp("unknown"));
     material = deneb_print_profile_material_choice(0);
     assert(material != NULL);
     assert(strcmp(material->label, "Generic PLA") == 0);
     assert(strcmp(material->guid, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID) == 0);
-    assert(deneb_print_profile_material_choice(10) == NULL);
+    assert(deneb_print_profile_material_choice(DENEB_PRINT_PROFILE_BUILTIN_COUNT) == NULL);
     assert(strcmp(deneb_print_profile_material_label_from_guid(material->guid),
                   "Generic PLA") == 0);
     assert(deneb_print_profile_material_label_from_guid("unknown") == NULL);
@@ -5365,7 +5392,8 @@ static void test_nondefault_nozzle_registration(void)
     snprintf(path, sizeof(path), "%s/test.gcode", dir);
     FILE *f = fopen(uci, "w");
     assert(f);
-    fputs("#!/bin/sh\n[ \"$3\" = " DENEB_PROFILE_SECTION "nozzle_size ] && echo 0.6\n", f);
+    fputs("#!/bin/sh\n[ \"$2\" = show ] && echo \"$3=section\"\n"
+          "[ \"$3\" != " DENEB_PROFILE_SECTION "nozzle_size ] || echo 0.6\n", f);
     assert(fclose(f) == 0 && chmod(uci, 0700) == 0);
     assert(setenv("PATH", dir, 1) == 0);
 
@@ -5387,6 +5415,23 @@ static void test_nondefault_nozzle_registration(void)
     assert(deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 124,
                                                   &registration) == 0);
     assert(!registration.change_count && registration.should_start_immediately);
+
+    /* Two materials of one type. The question before the print must tell
+     * them apart. */
+    f = fopen(path, "w");
+    assert(f);
+    fputs("; nozzle_size=0.6\n; material_guid=3ee70a86-77d8-4b87-8005-e4a1bc57d2ce\n", f);
+    assert(fclose(f) == 0);
+    assert(deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 125,
+                                                  &registration) == 0);
+    assert(registration.change_count == 1 && !registration.should_start_immediately);
+    assert(!strcmp(registration.job.origin_material_name, "Generic PLA"));
+    assert(!strcmp(registration.job.target_material_name, "Ultimaker PLA Black"));
+    /* Cura gets the parts of the name from the job record. */
+    deneb_pending_job_registration_t registered = registration;
+    char json[4096];
+    assert(deneb_pending_job_serialize(&registered.job, json, sizeof(json)) > 0);
+    assert(strstr(json, "\"brand\":\"Ultimaker\",\"material\":\"PLA\",\"color\":\"Black\""));
 
     /* The prime of an accepted job presses for this nozzle, not for 0.4 mm. */
     f = fopen(path, "w");
@@ -5494,7 +5539,7 @@ static void test_unconfirmed_material_registration(void)
             deneb_pending_job_file_t shown;
             assert(!deneb_pending_job_registration_write_default(&job, &lock) && lock == -1);
             assert(!deneb_pending_job_file_load_conflict_default(&shown));
-            assert(!strcmp(shown.material.loaded, jobs[i].asks == MISMATCH ? "PLA" : ""));
+            assert(!strcmp(shown.material.loaded, jobs[i].asks == MISMATCH ? "Generic PLA" : ""));
             assert(!strcmp(shown.material.target_id, jobs[i].file));
 
             fake = (pending_dispatch_fake_t){ .start_allowed = 1, .lost_reply = answers[answer].lost_reply };
@@ -6246,11 +6291,11 @@ static void test_material_catalog_helpers(void)
     assert(stat("/tmp/deneb-material-catalog/506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9.json",
                 &record) == 0);
     assert((record.st_mode & 0777) == 0644);
-    assert(deneb_material_catalog_build_response("[{\"guid\":\"stock\"}]",
-                                                 catalog_dir, &body,
+    const deneb_material_identity_t builtin = {"builtin", 3};
+    assert(deneb_material_catalog_build_response(&builtin, 1, catalog_dir, &body,
                                                  &body_len) == 0);
     assert(body_len == strlen(body));
-    assert(strstr(body, "\"guid\":\"stock\"") != NULL);
+    assert(strstr(body, "[{\"guid\":\"builtin\",\"version\":3},{") == body);
     assert(strstr(body, guid) != NULL);
     free(body);
 

@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 static lv_obj_t *material_screen = NULL;
 extern const screen_ops_t screen_set_material;
@@ -80,24 +81,41 @@ static uint32_t profile_started;
 static bool proposal_open; /* the target still follows the lookup */
 static bool print_seen;    /* can have settled what the nozzle holds */
 
+/* What a built-in or imported material asks for, or 0. The card can be in use
+ * for a moment, for example while Cura saves a profile. */
+static int profile_temperature(const char *guid, int *retries)
+{
+    int target = deneb_print_profile_material_print_temp(guid);
+    for (; target < 0 && *retries; --*retries) {
+        nanosleep(&(struct timespec){.tv_nsec = 200 * 1000 * 1000}, NULL);
+        target = deneb_print_profile_material_print_temp(guid);
+    }
+    if (target <= 0)
+        return 0;
+    /* A profile can ask for more or less than this printer can load with. */
+    return target > DENEB_GCODE_MAX_NOZZLE_TEMP_C ? (int)DENEB_GCODE_MAX_NOZZLE_TEMP_C :
+           target < DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C ? (int)DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C :
+           target;
+}
+
 static void *read_material_temperature(void *unused)
 {
     (void)unused;
     deneb_print_profile_materials_t materials;
     bool read = !deneb_print_profile_read_materials(&materials);
-    const deneb_print_profile_material_choice_t *choice =
-        deneb_print_profile_builtin_from_guid(materials.selected);
-    int result = choice ? choice->print_temp_c : DENEB_MATERIAL_WORKFLOW_DEFAULT_TEMP_C;
-    int flags = read && choice ? 0 : PROFILE_TEMP_UNKNOWN;
+    int retries = 4; /* shared, so that the answer comes before the page stops waiting */
+    int target = profile_temperature(materials.selected, &retries);
+    int result = target ? target : DENEB_MATERIAL_WORKFLOW_DEFAULT_TEMP_C;
+    int flags = read && target ? 0 : PROFILE_TEMP_UNKNOWN;
     if (materials.older[0] &&
         !deneb_print_profile_same_material(materials.older, materials.selected)) {
         /* What is left of it has to melt before the new material can push it out. */
         flags |= NOZZLE_HOLDS_OTHER;
-        choice = deneb_print_profile_builtin_from_guid(materials.older);
-        if (!choice)
+        target = profile_temperature(materials.older, &retries);
+        if (!target)
             flags |= PROFILE_TEMP_UNKNOWN;
-        else if (choice->print_temp_c > result) {
-            result = choice->print_temp_c;
+        else if (target > result) {
+            result = target;
             flags |= NOZZLE_NEEDS_MORE;
         }
     }

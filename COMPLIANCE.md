@@ -26,7 +26,7 @@ This is not legal advice. It is the working project boundary for Deneb.
   exact libzmq source used by the release build, and tell recipients where to
   obtain that source.
 - The Cura plugin is LGPL-3.0-or-later; preserve its SPDX notices and Cura-compatible terms.
-- The compact material identifier catalog is derived from the CC0-1.0 Ultimaker/fdm_materials dataset at the pinned revision in docs/SOURCE_PROVENANCE.md.
+- The table of built-in materials is derived from the CC0-1.0 Ultimaker/fdm_materials dataset at the pinned revision in docs/SOURCE_PROVENANCE.md.
 - Marlin firmware work: keep in a clearly separate GPL-compatible tree or fork and satisfy Marlin obligations.
 - Stock motion-controller firmware: GPL-3.0-or-later, with its license text in
   `LICENSES/GPL-3.0-or-later.txt`, a `REUSE.toml` override, and a

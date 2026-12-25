@@ -3,6 +3,7 @@
 #include "app_fonts.h"
 #include "backend_comm.h"
 #include "command_format.h"
+#include "gcode_command.h"
 #include "locale.h"
 #include "manual_operation.h"
 #include "pending_job_dispatch.h"
@@ -229,6 +230,33 @@ static void expect_move(const char *action, int target, int previous)
     expected_moves[expected_count].action = action;
     expected_moves[expected_count].target = target;
     expected_moves[expected_count++].previous = previous;
+}
+
+/* An imported material: its name and temperature are on the card, which holds
+ * no other. */
+static const char imported_guid[] = "22222222-0000-0000-0000-000000000001";
+static const char imported_name[] = "Imported brand with a long name, a type and at the end its color";
+int __real_deneb_print_profile_material_full_name(const char *guid, char *out, size_t size);
+int __wrap_deneb_print_profile_material_full_name(const char *guid, char *out, size_t size)
+{
+    if (strcmp(guid, imported_guid))
+        return __real_deneb_print_profile_material_full_name(guid, out, size);
+    assert((size_t)snprintf(out, size, "%s", imported_name) < size);
+    return 0;
+}
+
+static int imported_temp;
+static atomic_int card_busy; /* reads that will still find the card in use */
+static atomic_int card_reads;
+int __wrap_deneb_print_profile_material_print_temp(const char *guid)
+{
+    assert(!pthread_equal(display_thread, pthread_self()));
+    const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(guid);
+    if (choice || strcmp(guid, imported_guid))
+        return choice ? choice->print_temp_c : 0;
+    int result = atomic_load(&card_busy) && atomic_fetch_sub(&card_busy, 1) ? -1 : imported_temp;
+    atomic_fetch_add(&card_reads, 1);
+    return result;
 }
 
 static unsigned material_requests;
@@ -807,13 +835,21 @@ static void check_row(const char *type, const char *loaded, const char *target)
     assert(lv_obj_get_x(right) == lv_obj_get_x(find_label(lv_screen_active(), "File requires")));
 }
 
+static void settings_hold(const char *selected, const char *nozzle)
+{
+    /* A lookup of an earlier page can still read them. A held one has already. */
+    finish_lookups();
+    snprintf(selected_guid, sizeof(selected_guid), "%s", selected);
+    snprintf(nozzle_guid, sizeof(nozzle_guid), "%s", nozzle);
+}
+
 /* A network job for the selected material, which nobody has confirmed */
 static void check_unconfirmed_conflict(void)
 {
     static const char *const languages[] = {"de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337", "en"};
     static const char change[] =
         "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"\",\"origin_name\":\"Unknown\","
-        "\"target_id\":\"" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\",\"target_name\":\"PLA\"}";
+        "\"target_id\":\"" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\",\"target_name\":\"Generic PLA\"}";
     /* The question about it fits between the longest list and the buttons. */
     snprintf(nozzle_guid, sizeof(nozzle_guid), "%s", selected_guid);
     queue_fixture(5, nozzle, change);
@@ -856,10 +892,44 @@ static void check_unconfirmed_conflict(void)
         }
         screen_mgr_pop();
     }
+    /* The page shows the whole name of every built-in material at once. */
+    const deneb_print_profile_material_choice_t *material;
+    for (size_t i = 0; (material = deneb_print_profile_material_choice(i)); ++i) {
+        char named[256];
+        snprintf(named, sizeof(named), "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"%s\","
+                 "\"origin_name\":\"%s\",\"target_id\":\"x\",\"target_name\":\"Imported\"}",
+                 material->guid, material->label);
+        settings_hold(material->guid, "");
+        queue_fixture(5, nozzle, named);
+        screen_mgr_push(&screen_print_conflict);
+        check_row("Material", material->label, "Imported");
+        lv_obj_t *name = find_label(lv_screen_active(), material->label);
+        lv_obj_update_layout(name);
+        assert(lv_label_get_long_mode(name) == LV_LABEL_LONG_MODE_WRAP);
+        assert(lv_obj_get_height(name) <= lv_obj_get_height(lv_obj_get_parent(name)));
+        screen_mgr_pop();
+    }
+    /* A longer one moves, on one line, also if the settings answer later. */
+    static const char longest[] = "Another brand with a long name, a type and at the end its color";
+    char named[256];
+    snprintf(named, sizeof(named), "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"\","
+             "\"origin_name\":\"Unknown\",\"target_id\":\"x\",\"target_name\":\"%s\"}", longest);
+    settings_hold(imported_guid, "");
+    queue_fixture(5, nozzle, named);
+    screen_mgr_push(&screen_print_conflict);
+    assert(find_label(lv_screen_active(), "Unknown"));
+    check_row("Material", imported_name, longest);
+    for (int side = 0; side < 2; ++side) {
+        lv_obj_t *moving = find_label(lv_screen_active(), side ? longest : imported_name);
+        assert(lv_label_get_long_mode(moving) == LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+        assert(lv_obj_get_height(moving) == lv_font_get_line_height(&deneb_font_12));
+    }
+    screen_mgr_pop();
+    settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     queue_fixture(5, change, NULL);
     unsigned previous = starts;
     screen_mgr_push(&screen_print_conflict);
-    check_row("Material", "Unknown", "PLA");
+    check_row("Material", "Unknown", "Generic PLA");
     allow_start = false;
     click("Continue Anyway");
     assert(starts == previous && !*confirmed_guid);
@@ -868,14 +938,6 @@ static void check_unconfirmed_conflict(void)
     assert(starts == previous + 1 && !strcmp(confirmed_guid, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
     starts = previous;
     *confirmed_guid = '\0';
-}
-
-static void settings_hold(const char *selected, const char *nozzle)
-{
-    /* A lookup of an earlier page can still read them. A held one has already. */
-    finish_lookups();
-    snprintf(selected_guid, sizeof(selected_guid), "%s", selected);
-    snprintf(nozzle_guid, sizeof(nozzle_guid), "%s", nozzle);
 }
 
 static void queue_field(const char *field)
@@ -932,7 +994,7 @@ static void test_print_conflict(void)
     settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "");
     queue_fixture(1, material, NULL);
     screen_mgr_push(&screen_print_conflict);
-    check_row("Material", "PLA", "PETG");
+    check_row("Material", "Generic PLA", "PETG");
     assert(!find_label(lv_screen_active(), "Nozzle"));
     assert(!find_label(lv_screen_active(), locale_get("print_conflict.check_loaded")));
     queue_fixture(2, material, NULL);
@@ -942,7 +1004,7 @@ static void test_print_conflict(void)
 
     queue_fixture(2, nozzle, material);
     screen_mgr_push(&screen_print_conflict);
-    check_row("Material", "PLA", "PETG");
+    check_row("Material", "Generic PLA", "PETG");
     check_row("Nozzle", "0.4 mm", "0.6 mm");
     assert(find_label(lv_screen_active(), "Test.gcode"));
     lv_area_t bounds;
@@ -1014,7 +1076,7 @@ static void test_print_conflict(void)
     assert(!deneb_pending_job_file_load_conflict_default(&job));
     assert(!strcmp(job.material.loaded, "print_core_change") && !job.nozzle.required);
     screen_mgr_push(&screen_print_conflict);
-    check_row("Material", "PLA", "Unknown");
+    check_row("Material", "Generic PLA", "Unknown");
     assert(!find_label(lv_screen_active(), "Nozzle"));
     assert(unlink(DENEB_PENDING_JOB_PATH) == 0);
     click("Continue Anyway");
@@ -1255,6 +1317,36 @@ static void check_material_change(void)
     click(LV_SYMBOL_LEFT);
     assert(material_requests == 22 && nozzle_saves == 4 && *nozzle_guid);
 
+    /* The longest name of a built-in material fits above the question, too.
+     * A longer one moves there. */
+    const deneb_print_profile_material_choice_t *material, *longest = NULL;
+    int32_t width = 0;
+    for (size_t i = 0; (material = deneb_print_profile_material_choice(i)); ++i) {
+        lv_point_t size;
+        lv_text_get_size(&size, material->label, &deneb_font_12, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        if (size.x > width) {
+            width = size.x;
+            longest = material;
+        }
+    }
+    assert(!strcmp(longest->brand, "Ultimaker"));
+    imported_temp = 240;
+    for (int imported = 0; imported < 2; ++imported) {
+        const char *name = imported ? imported_name : longest->label;
+        settings_hold(imported ? imported_guid : longest->guid, "");
+        click(locale_get("material.load_change"));
+        start_load(imported ? imported_temp : longest->print_temp_c);
+        end_load();
+        look_up_again();
+        assert(asks_for(name));
+        lv_obj_t *label = find_label(lv_screen_active(), name);
+        assert(lv_label_get_long_mode(label) == LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+        assert(lv_obj_get_height(label) == lv_font_get_line_height(&deneb_font_12));
+        assert(imported || width <= lv_obj_get_content_width(label));
+        click(LV_SYMBOL_LEFT);
+    }
+    assert(material_requests == 26 && nozzle_saves == 4);
+
     /* The page could not read the settings when it opened. It asks them again
      * after the load, and Done ends what they hold, or says that it did not. */
     for (int another = 0; another < 2; ++another) {
@@ -1287,7 +1379,7 @@ static void check_material_change(void)
         click(LV_SYMBOL_LEFT);
     }
     click(LV_SYMBOL_LEFT);
-    assert(material_requests == 28 && screen_mgr_depth() == 1);
+    assert(material_requests == 32 && screen_mgr_depth() == 1);
 }
 
 /* Through the pages, from the brand to Confirm */
@@ -1436,7 +1528,7 @@ static void check_change_before_start(void)
     static const char abs_guid[] = "60636bb4-518f-42e7-8237-fe77b194ebe0";
     static const char change[] =
         "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"\",\"origin_name\":\"Unknown\","
-        "\"target_id\":\"" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\",\"target_name\":\"PLA\"}";
+        "\"target_id\":\"" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\",\"target_name\":\"Generic PLA\"}";
     unsigned started = starts, stopped = aborts;
     allow_start = true;
 
@@ -1444,7 +1536,7 @@ static void check_change_before_start(void)
     queue_fixture(6, change, NULL);
     assert(print_conflict_has_pending());
     screen_mgr_push(&screen_print_conflict);
-    check_row("Material", "Unknown", "PLA");
+    check_row("Material", "Unknown", "Generic PLA");
     click(locale_get("material.change"));
     assert(!strcmp(screen_mgr_current_name(), screen_material.name) && screen_mgr_depth() == 2);
     assert(!print_conflict_has_pending());
@@ -1453,7 +1545,7 @@ static void check_change_before_start(void)
     click(LV_SYMBOL_LEFT);
     assert(screen_mgr_depth() == 1 && starts == started && print_conflict_has_pending());
     screen_mgr_push(&screen_print_conflict);
-    check_row("Material", "PLA", "PLA");
+    check_row("Material", "Generic PLA", "Generic PLA");
     assert(!find_label(lv_screen_active(), locale_get("print_conflict.check_loaded")));
     click(locale_get("print_conflict.continue"));
     assert(starts == started + 1 && aborts == stopped && !print_conflict_has_pending());
@@ -1479,7 +1571,7 @@ static void check_change_before_start(void)
     assert(print_conflict_has_pending());
     /* Nothing was loaded, so the question is the same. */
     screen_mgr_push(&screen_print_conflict);
-    check_row("Material", "Unknown", "PLA");
+    check_row("Material", "Unknown", "Generic PLA");
     assert(find_label(lv_screen_active(), locale_get("print_conflict.check_loaded")));
     /* A job that ended meanwhile offers nothing but Close. */
     queue_fixture(8, change, NULL);
@@ -1498,7 +1590,7 @@ static void check_change_before_start(void)
     while (atomic_load(&selections) == reads)
         pump_timers();
     pump_timers();
-    check_row("Material", "Unknown", "PLA");
+    check_row("Material", "Unknown", "Generic PLA");
     assert(find_label(lv_screen_active(), locale_get("print_conflict.check_loaded")));
     click(locale_get("material.change"));
     assert(!strcmp(screen_mgr_current_name(), screen_material.name));
@@ -1508,9 +1600,9 @@ static void check_change_before_start(void)
     screen_mgr_push(&screen_print_conflict);
     for (int i = 0; i < 5; ++i)
         pump_timers();
-    check_row("Material", "Unknown", "PLA");
+    check_row("Material", "Unknown", "Generic PLA");
     atomic_store(&hold_selection, false);
-    check_row("Material", "ABS", "PLA");
+    check_row("Material", "Generic ABS", "Generic PLA");
     assert(!find_label(lv_screen_active(), locale_get("print_conflict.check_loaded")));
     assert(atomic_load(&selections) == reads + 2);
     screen_mgr_pop();
@@ -1800,6 +1892,35 @@ int main(int argc, char **argv)
     expect_proposal(210);
     assert(material_requests == 7);
     click(LV_SYMBOL_LEFT);
+
+    /* An imported material has its own temperature, within what this page can
+     * heat to. While Cura saves a profile, the card is only briefly in use. */
+    static const char pla[] = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
+    static const char abs_guid[] = "60636bb4-518f-42e7-8237-fe77b194ebe0";
+    static const struct {
+        const char *selected, *in_nozzle;
+        int temp, busy, reads, shown;
+    } imported[] = {
+        {imported_guid, "", 240, 0, 1, 240}, {imported_guid, "", 285, 0, 1, DENEB_GCODE_MAX_NOZZLE_TEMP_C},
+        {imported_guid, "", 150, 0, 1, DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C},
+        {imported_guid, "", 240, 2, 3, 240}, {imported_guid, "", 240, 9, 5, 210},
+        /* It can also be the one that is still in the nozzle. */
+        {pla, imported_guid, 240, 0, 1, 240}, {pla, imported_guid, 200, 0, 1, 210},
+        {pla, imported_guid, 240, 2, 3, 240}, {pla, imported_guid, 240, 9, 5, 210},
+        {imported_guid, abs_guid, 240, 0, 1, 250},
+    };
+    for (size_t i = 0; i < sizeof(imported) / sizeof(imported[0]); ++i) {
+        settings_hold(imported[i].selected, imported[i].in_nozzle);
+        imported_temp = imported[i].temp;
+        atomic_store(&card_busy, imported[i].busy);
+        atomic_store(&card_reads, 0);
+        click(locale_get("material.load_change"));
+        expect_proposal(imported[i].shown);
+        assert(atomic_load(&card_reads) == imported[i].reads && material_requests == 7);
+        assert(!find_label(lv_screen_active(), locale_get("material.old_hotter")) ==
+               (imported[i].in_nozzle == NULL || !*imported[i].in_nozzle || imported[i].shown == 210));
+        click(LV_SYMBOL_LEFT);
+    }
 
     /* Neither a missing selection, a free-form type nor an imported
      * identity with no stored temperature can pick a built-in preset. */

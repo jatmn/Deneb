@@ -770,12 +770,8 @@ static void close_review(void)
 
 static void material_text(const char *guid, char *out, size_t size)
 {
-    const char *label = deneb_print_profile_material_label_from_guid(guid);
-    deneb_material_record_t record;
-    if (!label && !deneb_material_catalog_lookup(guid, &record) && record.brand[0])
-        snprintf(out, size, "%s %s %s", record.brand, record.type, record.color);
-    else
-        snprintf(out, size, "%s", label ? label : locale_get("material.current_unknown"));
+    if (deneb_print_profile_material_full_name(guid, out, size))
+        snprintf(out, size, "%s", locale_get("material.current_unknown"));
 }
 
 #ifndef DENEB_RAM_PREVIEW

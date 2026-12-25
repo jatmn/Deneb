@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "material_catalog.h"
 #include "api_cluster.h"
-#include "api_cluster_materials.h"
 #include "print_history.h"
+#include "print_profile.h"
 #include "sd_card.h"
 
 #include <assert.h>
@@ -55,7 +55,7 @@ static void write_file(const char *path, const char *text)
 
 static void check_file(const char *path, const char *text)
 {
-    char buf[64];
+    char buf[256];
     FILE *file = fopen(path, "r");
     size_t len = strlen(text);
     assert(file && len <= sizeof(buf) && fread(buf, 1, len, file) == len);
@@ -378,6 +378,23 @@ static int save_profile(int version)
     return rc;
 }
 
+/* Cura leaves out what the printer names here, so it has to be exactly what
+ * the touchscreen can select. */
+static void check_builtin_list(const char *body)
+{
+    char record[128];
+    size_t length = 1;
+    assert(*body == '[');
+    for (size_t i = 0; i < DENEB_PRINT_PROFILE_BUILTIN_COUNT; ++i) {
+        const deneb_print_profile_material_choice_t *choice = deneb_print_profile_material_choice(i);
+        int n = snprintf(record, sizeof(record), "%s{\"guid\":\"%s\",\"version\":%d}",
+                         i ? "," : "", choice->guid, choice->version);
+        assert(!strncmp(body + length, record, n));
+        length += n;
+    }
+    assert(!strcmp(body + length, "]"));
+}
+
 static void catalog_response_tests(void)
 {
     const http_request_t req = { .method = "GET" };
@@ -391,7 +408,8 @@ static void catalog_response_tests(void)
         assert(!readers && api_http_serialize_headers(&resp, headers, sizeof(headers)) > 0);
         assert(resp.body && resp.body_len == strlen(resp.body));
         if (lease_error == DENEB_SD_LEASE_READ_ONLY) {
-            assert(resp.status_code == 200 && !strcmp(resp.body, DENEB_CLUSTER_MATERIALS_JSON));
+            assert(resp.status_code == 200);
+            check_builtin_list(resp.body);
             assert(strstr(headers, "\r\nX-Deneb-Material-Catalog: stock-only\r\n"));
         } else {
             assert(!strstr(headers, "X-Deneb-Material-Catalog:"));
@@ -426,12 +444,102 @@ static void profile_label_tests(void)
     }
 }
 
+static void save_settings(const char *properties, const char *settings, const char *expected)
+{
+    FILE *file = fopen("upload", "wx");
+    assert(file);
+    fprintf(file, "<?xml version='1.0'?><fdmmaterial><metadata><name><brand>Sample</brand>"
+            "<material>ABS</material><color>Blue</color></name><GUID>" GUID "</GUID>"
+            "<version>2</version></metadata><properties>%s</properties>"
+            "<settings>%s</settings></fdmmaterial>", properties, settings);
+    assert(!fclose(file));
+    char guid[64], record[256];
+    int version;
+    assert(!deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &version));
+    snprintf(record, sizeof(record), "{\"guid\":\"" GUID "\",\"version\":2%s}", expected);
+    check_file(RECORD, record);
+}
+
+#define TEMP(value) "<setting key=\"print temperature\">" value "</setting>"
+#define FOR_PRINTER(settings) "<machine>" \
+    "<machine_identifier manufacturer=\"Ultimaker B.V.\" product=\"Ultimaker 2\" />" \
+    "<machine_identifier manufacturer=\"Ultimaker B.V.\" product=\"Ultimaker 2+ Connect\"/>" \
+    settings "</machine>"
+#define NAMES ",\"brand\":\"Sample\",\"type\":\"ABS\",\"color\":\"Blue\""
+
+/* An imported profile keeps its temperature for this printer. */
+static void profile_settings_tests(void)
+{
+    const char *fits = "<density>1.1</density><diameter>2.85</diameter>";
+    const char *other = "<machine><machine_identifier product=\"Ultimaker S5\"/>" TEMP("230")
+                        "<hotend id=\"0.4 mm\">" TEMP("231") "</hotend></machine>";
+    char settings[1024];
+    save_settings(fits, "", NAMES);
+    save_settings(fits, TEMP(" 240.0 "), NAMES ",\"print_temp\":240");
+    save_settings("", TEMP("240"), NAMES ",\"print_temp\":240");
+    snprintf(settings, sizeof(settings), TEMP("240") "%s", other);
+    save_settings(fits, settings, NAMES ",\"print_temp\":240");
+    snprintf(settings, sizeof(settings), TEMP("240") "%s" FOR_PRINTER(TEMP("245")) "%s", other, other);
+    save_settings(fits, settings, NAMES ",\"print_temp\":245");
+    /* The 0.4 mm nozzle wins, wherever it stands. */
+    save_settings(fits, TEMP("240") FOR_PRINTER("<hotend id=\"0.25 mm\">" TEMP("238") "</hotend>"
+        "<hotend id='0.4 mm'><setting key=\"hardware compatible\">yes</setting>" TEMP("250")
+        "</hotend><hotend id=\"0.8 mm\">" TEMP("255") "</hotend>" TEMP("245")),
+        NAMES ",\"print_temp\":250");
+    save_settings(fits, TEMP("240") FOR_PRINTER("<hotend id=\"0.4 mm\"/>" TEMP("245")),
+                  NAMES ",\"print_temp\":245");
+    /* Comments and other settings do not count. */
+    save_settings(fits, "<!-- the user's <machine> --" ">" TEMP("240") "<!-- " TEMP("99") " --" ">"
+        "<setting key=\"build plate temperature\">80</setting>"
+        "<setting key=\"processing temperature graph\"><point flow=\"2\" temperature=\"200\"/></setting>",
+        NAMES ",\"print_temp\":240");
+    /* XML allows whitespace around the equals sign, and both kinds of quotes. */
+    const char *spaced[] = {
+        "key = \"print temperature\"", "key ='print temperature' ", "key\t=\r\n\t\"print temperature\"",
+        "xkey=\"other\"\nkey= 'print temperature'", "note=\"key='other'\" key=\"print temperature\" more = \"'\"",
+    };
+    for (size_t i = 0; i < sizeof(spaced) / sizeof(spaced[0]); ++i) {
+        snprintf(settings, sizeof(settings), "<setting\n %s>240</setting>", spaced[i]);
+        save_settings(fits, settings, NAMES ",\"print_temp\":240");
+    }
+    save_settings(fits, TEMP("240") "<machine><machine_identifier\tmanufacturer = 'Ultimaker B.V.' product\n=\n"
+        "'Ultimaker 2+ Connect' />" TEMP("245") "<hotend id\t= \"0.4 mm\" >" TEMP("250") "</hotend></machine>",
+        NAMES ",\"print_temp\":250");
+    /* Not the attribute, or not the value */
+    const char *near[] = {
+        "xkey=\"print temperature\"", "xkey = \"print temperature\"", "key2=\"print temperature\"",
+        "ke=\"print temperature\"", "note=' key=\"print temperature\"'", "note=\" key = 'print temperature' \"",
+        "key=\"print temperature 2\"", "key=\"print temp\"", "key=\"the print temperature\"",
+        "key \"print temperature\"", "key==\"print temperature\"", "key=print temperature", "key=", "key", "=",
+    };
+    for (size_t i = 0; i < sizeof(near) / sizeof(near[0]); ++i) {
+        snprintf(settings, sizeof(settings), TEMP("240") "<setting %s>99</setting>", near[i]);
+        save_settings(fits, settings, NAMES ",\"print_temp\":240");
+    }
+    save_settings(fits, TEMP("240") "<machine><machine_identifier note=\" product='Ultimaker 2+ Connect'\" "
+        "product=\"Ultimaker S5\"/>" TEMP("230") "</machine>", NAMES ",\"print_temp\":240");
+    const char *bad[] = {TEMP("hot"), TEMP(""), TEMP("-5"), TEMP("0"), TEMP("1000"), TEMP("nan"),
+                         TEMP("1111111111111111240"), "<setting key=\"print temperature\"/>240"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
+        save_settings(fits, bad[i], NAMES);
+
+    /* The same names exist for 1.75 mm. Known to Cura, but not offered. */
+    save_settings("<diameter>1.75</diameter>", TEMP("240"), "");
+    save_settings("<diameter>3.0</diameter>", TEMP("240"), NAMES ",\"print_temp\":240");
+    deneb_material_record_t saved;
+    assert(!deneb_material_catalog_lookup(GUID, &saved) && saved.print_temp_c == 240);
+    assert(deneb_print_profile_material_print_temp(GUID) == 240);
+    assert(!unlink(RECORD));
+    write_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":2" NAMES ",\"print_temp\":2400}");
+    assert(deneb_material_catalog_lookup(GUID, &saved));
+}
+
 static void profile_quota_tests(void)
 {
     char path[128], guid[64];
     int version;
     assert(!unlink(RECORD));
-    for (unsigned i = 0; i < 255; ++i) {
+    for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT - 1; ++i) {
         snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i);
         write_file(path, "{}");
     }
@@ -452,7 +560,7 @@ static void profile_quota_tests(void)
     assert(access("upload", F_OK) && errno == ENOENT && !readers);
     assert(!save_profile(2)); /* Existing entries still accept updates. */
     assert(save_profile(1) < 0);
-    for (unsigned i = 0; i < 255; ++i) {
+    for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT - 1; ++i) {
         snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i);
         assert(!unlink(path));
     }
@@ -565,6 +673,8 @@ int main(void)
     profile_version_tests();
     profile_quota_tests();
     profile_label_tests();
+    profile_settings_tests();
+    assert(!unlink(RECORD) && !save_profile(2));
     profile_publication_tests();
     swap_directory = true;
     assert(save_profile(7) < 0 && !swap_directory);

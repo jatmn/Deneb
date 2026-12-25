@@ -148,7 +148,7 @@ type `PLA`, `PETG`, `ABS`, `CPE`, `PA` or `NYLON`, `PC`, `PP` or `TPU`,
 and empty for any other type, which the review shows as **Unknown**. The
 match is by filament type alone: a `PLA` job names Generic PLA, so the
 review warns while the printer is set to any other material, Generic
-Tough PLA or an imported PLA included.
+Tough PLA, UltiMaker's own PLA or an imported PLA included.
 
 The review reader returned the expected values for files from both
 slicers in the [host runs](evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md),
