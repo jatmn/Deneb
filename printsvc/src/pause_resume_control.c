@@ -146,6 +146,28 @@ static bool resume_nozzle_cold(const deneb_print_service_t *svc)
         svc->status.head_t_cur < svc->paused_nozzle_setpoint - 1.0f : svc->resume_probe.cold;
 }
 
+/* Whether the reading can be true, and is one for the target of Resume. */
+static bool resume_reading_valid(const deneb_print_service_t *svc)
+{
+    const deneb_status_t *s = &svc->status;
+    const deneb_heater_wait_t *saved = &svc->paused_heater_wait;
+    if (saved->active && saved->wait_bed && svc->resume_probe.has_bed &&
+        (!isfinite(s->bed_t_cur) ||
+         s->bed_t_cur > DENEB_GCODE_MAX_BED_TEMP_C + DENEB_GCODE_HEATER_OVERSHOOT_C))
+        return false;
+    return isfinite(s->head_t_cur) &&
+           s->head_t_cur <= DENEB_GCODE_MAX_NOZZLE_TEMP_C + DENEB_GCODE_HEATER_OVERSHOOT_C &&
+           isfinite(s->head_report_target) &&
+           fabsf(s->head_report_target - svc->paused_nozzle_setpoint) <= 0.5f;
+}
+
+static int fail_resume_reading(deneb_print_service_t *svc)
+{
+    deneb_job_lifecycle_error(&svc->status,
+        deneb_error_make(DENEB_ERROR_SERIAL, "resume heat not confirmed"));
+    return -1;
+}
+
 static int poll_resume(deneb_print_service_t *svc)
 {
     if (!svc->resume_policy_pending || deneb_flow_inflight(&svc->flow) != 0)
@@ -189,17 +211,8 @@ static int poll_resume(deneb_print_service_t *svc)
     probe->confirmed = false;
     const deneb_heater_wait_t *saved = &svc->paused_heater_wait;
     bool need_bed = saved->active && saved->wait_bed;
-    if ((need_bed && probe->has_bed &&
-         (!isfinite(svc->status.bed_t_cur) ||
-          svc->status.bed_t_cur > DENEB_GCODE_MAX_BED_TEMP_C + DENEB_GCODE_HEATER_OVERSHOOT_C)) ||
-        !isfinite(svc->status.head_t_cur) ||
-        svc->status.head_t_cur > DENEB_GCODE_MAX_NOZZLE_TEMP_C + DENEB_GCODE_HEATER_OVERSHOOT_C ||
-        !isfinite(svc->status.head_report_target) ||
-        fabsf(svc->status.head_report_target - svc->paused_nozzle_setpoint) > 0.5f) {
-        deneb_job_lifecycle_error(&svc->status,
-            deneb_error_make(DENEB_ERROR_SERIAL, "resume heat not confirmed"));
-        return -1;
-    }
+    if (!resume_reading_valid(svc))
+        return fail_resume_reading(svc);
     if (probe->cold || (need_bed && !probe->has_bed) ||
         !deneb_heater_wait_ready(saved, &svc->status)) {
         probe->previous_hot = false;
@@ -357,6 +370,8 @@ int deneb_pause_resume_control_poll(deneb_print_service_t *svc)
     if (check_held_position(svc) < 0 || poll_resume_plate(svc) < 0)
         return -1;
     if (svc->resume_policy_pending && deadline_expired(svc->resume_deadline_ms)) {
+        if (svc->resume_probe.confirmed && !resume_reading_valid(svc))
+            return fail_resume_reading(svc);
         if (resume_nozzle_cold(svc))
             return stop_late(svc, deneb_heater_late_error(
                 false, svc->paused_nozzle_setpoint, RESUME_LIMIT_MINUTES));

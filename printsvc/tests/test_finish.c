@@ -111,6 +111,11 @@ static void check_next_job(void)
     fake_start(&f, &svc);
     check_job(&f, &svc, &(finish_case_t){.x = 223, .y = 105, .after = "G92 X0\n", .straight = true});
     check_job(&f, &svc, &(finish_case_t){.x = 223, .y = 105});
+    /* A stopped or failed job can leave its overrides in the controller. */
+    f.flow = -50;
+    f.speed = 100;
+    check_job(&f, &svc, &(finish_case_t){.x = 223, .y = 105});
+    assert(!f.speed);
     fake_stop(&f, &svc);
 }
 

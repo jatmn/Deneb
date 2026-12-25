@@ -41,7 +41,7 @@ typedef struct {
     double motor_e;   /* E as the motor has counted it */
     double last_e;    /* the last E move, and how much of it M401 drops */
     double cut;
-    double flow;      /* M221, as the difference from 100 % */
+    double speed, flow; /* M220 and M221, as the difference from 100 % */
     bool hide_position;
     unsigned next;    /* the packet number that it takes */
     const char *bad;  /* the only command that the next two are about, or NULL */
@@ -151,9 +151,9 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         /* There is one nozzle. */
         if (code == 140 || !fake_word(line, 'T', &value) || value < 1)
             (void)fake_word(line, 'S', &f->target[code == 140]);
-    } else if (letter == 'M' && code == 221) {
+    } else if (letter == 'M' && (code == 220 || code == 221)) {
         if (fake_word(line, 'S', &value))
-            f->flow = value - 100;
+            *(code == 220 ? &f->speed : &f->flow) = value - 100;
     } else if (letter == 'M' && code == 401) {
         /* Moves end where they are, and E is then what the motor has done. */
         double cut = copysign(fmin(f->cut, fabs(f->last_e)), f->last_e);
