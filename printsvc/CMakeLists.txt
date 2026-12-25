@@ -330,7 +330,8 @@ if(BUILD_HOST_STUB)
         target_link_options(deneb-manual-heat-tests PRIVATE -Wl,--wrap=deneb_sd_acquire_action)
     endif()
     add_test(NAME deneb-manual-heat-tests COMMAND deneb-manual-heat-tests)
-    set_tests_properties(deneb-manual-heat-tests PROPERTIES TIMEOUT 10)
+    # Hours of simulated time take 4 to 7 seconds of processor time.
+    set_tests_properties(deneb-manual-heat-tests PROPERTIES TIMEOUT 30)
 
     add_executable(deneb-connect-contract-tests tests/test_connect_contract.c)
     target_link_libraries(deneb-connect-contract-tests PRIVATE deneb-printsvc-core)
