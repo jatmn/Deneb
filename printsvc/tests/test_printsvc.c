@@ -494,6 +494,34 @@ static void test_frame_light_status(void)
     assert(svc.status.head_t_set == 0);
 }
 
+/* The heater limit and the range check both read a line through this. */
+static void test_line_reading(void)
+{
+    static const struct { const char *line; char letter; unsigned code; char word; int there; float value; } row[] = {
+        {"G1 X10", 'G', 1, 'X', 1, 10}, {"G01X10Y5", 'G', 1, 'Y', 1, 5}, {"N7 G1 X10*12", 'G', 1, 'X', 1, 10},
+        {"N12G0Z-3.5", 'G', 0, 'Z', 1, -3.5f}, {"X5 G1", 'G', 1, 'X', 1, 5}, {"M104 S200 G1", 'G', 1, 'S', 1, 200},
+        {"G1e1 X1", 'G', 1, 'X', 1, 1}, {"G1.9 X1", 'G', 1, 'X', 1, 1}, {"G+1 X1", 'G', 1, 'X', 1, 1},
+        {"G 28 X", 'G', 28, 'X', 1, 0}, {"G0x1C X", 'G', 0, 'X', 1, 0}, {"g1 X10", 0, 0, 'X', 1, 10},
+        {"G1 x10", 'G', 1, 'X', 0, 0}, {"G1 X1 X2", 'G', 1, 'X', 1, 1}, {"G1 X5 ;Y2", 'G', 1, 'Y', 1, 2},
+        {"M104 S200", 'M', 104, 'S', 1, 200}, {"M0104 S+2e2", 'M', 104, 'S', 1, 200}, {"M 104 S 200", 'M', 104, 'S', 1, 200},
+        {"M104.0S.5", 'M', 104, 'S', 1, .5f}, {"M104.9 S", 'M', 104, 'S', 1, 0}, {"M+104", 'M', 104, 'S', 0, 0},
+        {"M104e-1 S1", 'M', 10, 'S', 1, 1}, {"M1400E-1 S1", 'M', 140, 'S', 1, 1}, {"M6564E1 S1", 'M', 104, 'S', 1, 1},
+        {"M65640 S0x20", 'M', 104, 'S', 1, 0}, {"M0x68 S-0X2", 'M', 0, 'S', 1, 0}, {"M1e99", 'M', 0, 'S', 0, 0},
+        {"m104 S1", 0, 0, 'S', 1, 1}, {"T0 S1", 0, 0, 'S', 1, 1}, {"", 0, 0, 'S', 0, 0}
+    };
+    for (size_t i = 0; i < sizeof(row) / sizeof(row[0]); ++i) {
+        deneb_gcode_opcode_t op = deneb_gcode_opcode(row[i].line);
+        float value = 0;
+        bool there = deneb_gcode_word(row[i].line, row[i].word, &value);
+        if (op.letter != row[i].letter || op.code != row[i].code ||
+            there != row[i].there || value != row[i].value) {
+            fprintf(stderr, "%s: %d %u, %c %d %g\n", row[i].line, op.letter, op.code,
+                    row[i].word, there, value);
+            abort();
+        }
+    }
+}
+
 static void test_gcode_control_policy(void)
 {
     deneb_print_service_t svc;
@@ -502,6 +530,7 @@ static void test_gcode_control_policy(void)
     char payload[1536];
 
     deneb_print_service_init(&svc);
+    svc.manual_position.ready = true;
     assert(deneb_command_parse("GCODE<[\"M105\",\"G28 X Y\"]", &cmd) == 0);
     assert(deneb_gcode_control_run(&svc, &cmd, reply, sizeof(reply)) == 0);
     assert(deneb_gcode_control_poll(&svc) >= 0);
@@ -575,6 +604,7 @@ static void test_gcode_control_policy(void)
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
 
     deneb_print_service_init(&svc);
+    svc.manual_position.ready = true;
     assert(deneb_command_parse("GCODE<[\"M190 S55\",\"G1 X2\"]", &cmd) == 0);
     assert(deneb_gcode_control_run(&svc, &cmd, reply, sizeof(reply)) == 0);
     assert(deneb_gcode_control_poll(&svc) >= 0);
@@ -1372,8 +1402,10 @@ static void test_job_streamer_policy(void)
     assert(job_started_at == 0);
     assert(deneb_flow_inflight(&flow) == 1);
 
-    deneb_flow_clear_inflight(&flow);
-    assert(deneb_job_streamer_poll(&streamer) == 1);
+    for (int home_and_park = 0; home_and_park < 2; ++home_and_park) {
+        deneb_flow_clear_inflight(&flow);
+        assert(deneb_job_streamer_poll(&streamer) == 1);
+    }
     deneb_flow_clear_inflight(&flow);
     assert(deneb_job_streamer_poll(&streamer) == 0);
     status.bed_t_cur = 60.0f;
@@ -3621,6 +3653,8 @@ static void test_gcode_command_helpers(void)
     assert(!deneb_gcode_valid_position_value('E', 1.0f));
     assert(deneb_gcode_valid_move_speed(DENEB_GCODE_DEFAULT_MOVE_SPEED_MM_S));
     assert(!deneb_gcode_valid_move_speed(0.0f));
+    assert(!deneb_gcode_valid_move_speed(0.000001f)); /* F0 */
+    assert(deneb_gcode_valid_move_speed(0.0001f));
     assert(!deneb_gcode_valid_move_speed(DENEB_GCODE_MAX_MOVE_SPEED_MM_S + 1.0f));
     assert(DENEB_GCODE_MAX_NOZZLE_TEMP_C == 260.0f);
     assert(DENEB_GCODE_MAX_BED_TEMP_C == 110.0f);
@@ -3665,10 +3699,31 @@ static void test_gcode_command_helpers(void)
     assert(deneb_gcode_format_absolute_position(1, 12.0f, 1, 34.5f,
                                                 0, 0.0f, 150.0f,
                                                 value, sizeof(value)) == 0);
-    assert(strcmp(value, "G1 X12 Y34.5 F9e+03") == 0);
+    assert(strcmp(value, "G1 X12 Y34.5 F9000") == 0);
     assert(deneb_gcode_format_absolute_position(0, 0.0f, 0, 0.0f,
                                                 0, 0.0f, 150.0f,
                                                 value, sizeof(value)) != 0);
+    /* Steps of 0.001 mm, as short as they can be, and never an exponent. */
+    static const struct { float value; const char *text; } numbers[] = {
+        {105.25f, "105.25"}, {123.456f, "123.456"}, {200, "200"}, {-100.004f, "-100.004"},
+        {0.001f, "0.001"}, {0.00001f, "0"}, {-0.0001f, "0"}, {-0.0f, "0"}, {99.9999f, "100"},
+        {1e6f, "1000000"}
+    };
+    for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); ++i) {
+        char want[64];
+        float n = numbers[i].value;
+        snprintf(want, sizeof(want), "G1 X%s F3000", numbers[i].text);
+        assert(!deneb_gcode_format_jog('X', n, value, sizeof(value)) && !strcmp(value, want));
+        snprintf(want, sizeof(want), "G1 E%s F%s", numbers[i].text, numbers[i].text);
+        assert(!deneb_gcode_format_extrude(n, n, value, sizeof(value)) && !strcmp(value, want));
+        assert(deneb_gcode_format_extrude(n, n, value, strlen(want)) != 0);
+        snprintf(want, sizeof(want), "G1 X%s Y%s Z%s F750", numbers[i].text, numbers[i].text,
+                 numbers[i].text);
+        assert(!deneb_gcode_format_absolute_position(1, n, 1, n, 1, n, 12.5f, value,
+                                                     sizeof(value)) && !strcmp(value, want));
+    }
+    assert(deneb_gcode_format_jog('X', NAN, value, sizeof(value)) != 0);
+    assert(deneb_gcode_format_jog('X', INFINITY, value, sizeof(value)) != 0);
     {
         deneb_gcode_motion_plan_t plan;
 
@@ -3685,7 +3740,7 @@ static void test_gcode_command_helpers(void)
                DENEB_GCODE_MOTION_PLAN_OK);
         assert(plan.kind == DENEB_GCODE_MOTION_PLAN_ABSOLUTE_POSITION);
         assert(strcmp(plan.absolute_lines[0], DENEB_GCODE_ABSOLUTE_MODE) == 0);
-        assert(strcmp(plan.absolute_lines[1], "G1 X12 Y34.5 F9e+03") == 0);
+        assert(strcmp(plan.absolute_lines[1], "G1 X12 Y34.5 F9000") == 0);
 
         assert(deneb_gcode_plan_motion_from_json(
                    "{\"axis\":\"E\",\"distance\":5}", &plan) ==
@@ -6554,12 +6609,17 @@ static void test_job_poll_streams_after_preheat(void)
     assert(svc.status.state == DENEB_PRINT_STATE_PREPARING);
     assert(svc.status.time_left == 241 && !svc.job_progress_started);
     assert(deneb_flow_inflight(&svc.flow) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 0), "G28") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 0), "G90") == 0);
+
+    deneb_flow_clear_inflight(&svc.flow);
+    assert(deneb_print_service_poll_job(&svc) == 1);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 1), "M206 X0 Y0 Z0") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 2), "G28 X Y Z") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
     assert(deneb_flow_inflight(&svc.flow) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 1),
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 3),
                   "G0 X105 Y0 F9000") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
@@ -6570,19 +6630,19 @@ static void test_job_poll_streams_after_preheat(void)
     assert(deneb_print_service_poll_job(&svc) == 1);
     /* No implicit G10 or substitute extrusion before the mode commands. */
     assert(deneb_flow_inflight(&svc.flow) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 2), "G90") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 4), "G90") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 3), "M82") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 5), "M82") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 4), "G92 E0") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 6), "G92 E0") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 5), "G0 F9000") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 7), "G0 F9000") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 0);
@@ -6592,8 +6652,8 @@ static void test_job_poll_streams_after_preheat(void)
     assert(svc.status.state == DENEB_PRINT_STATE_PRINTING);
     assert(deneb_flow_inflight(&svc.flow) == 1);
     assert(svc.status.flow_inflight == 1);
-    assert(svc.status.flow_sent == 7);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 6), "G1 X1 Y1") == 0);
+    assert(svc.status.flow_sent == 9);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 8), "G1 X1 Y1") == 0);
     assert(svc.status.job_queue_depth == 1);
     assert(svc.status.job_line_number == 2);
     assert(svc.status.planner_starvation_count == 1);
@@ -8791,7 +8851,15 @@ static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
     test_monotonic_ms = 1000;
     assert(deneb_print_service_poll_motion(&svc) == 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    uint8_t home = expect_controller_command(wire[1], "G28");
+    uint8_t mode = expect_controller_command(wire[1], "G90");
+    assert(deneb_print_service_poll_job(&svc) == 0);
+    controller_acknowledge(wire[1], mode, NULL);
+    assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(deneb_print_service_poll_job(&svc) == 1);
+    uint8_t offset = expect_controller_command(wire[1], "M206 X0 Y0 Z0");
+    controller_acknowledge(wire[1], offset, NULL);
+    assert(deneb_print_service_poll_motion(&svc) > 0);
+    uint8_t home = expect_controller_command(wire[1], "G28 X Y Z");
     assert(deneb_print_service_poll_job(&svc) == 0);
 
     test_monotonic_ms = 1010;
@@ -9834,6 +9902,7 @@ static void test_manual_cancel_never_replays_motion(void)
     int sockets[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sockets) == 0);
     deneb_print_service_init(&svc);
+    svc.manual_position = (deneb_manual_position_t){.known = {true, true, true}, .ready = true};
     svc.serial.fd = sockets[0];
     svc.serial_ready = 1;
     assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"G1 X10\"]",
@@ -10207,6 +10276,7 @@ int main(int argc, char **argv)
     test_command_dispatch_policy();
     test_standalone_heat();
     test_frame_light_status();
+    test_line_reading();
     test_gcode_control_policy();
     test_pause_resume_control_policy();
     test_command_audit_policy();

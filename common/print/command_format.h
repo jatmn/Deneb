@@ -25,6 +25,9 @@
  * leaves the outcome unknown, so the client must not retry. */
 #define DENEB_COMMAND_STALE (-2)
 #define DENEB_COMMAND_UNCONFIRMED (-4)
+/* An accepted manual move can do more or less than asked. Both can apply. */
+#define DENEB_COMMAND_HOMES_FIRST 1
+#define DENEB_COMMAND_SHORTENED 2
 int deneb_command_reply_result(const void *data, size_t size);
 
 typedef struct {

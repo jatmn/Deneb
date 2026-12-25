@@ -620,6 +620,8 @@ Deneb.ui = {
                 'Motion unavailable while disconnected, printing, paused, or in error.');
         }
         this.readout('motion-note', note);
+        var moved = Deneb.motion && Deneb.motion.result;
+        this.readout('motion-result', moved ? moved.axis + ': ' + Deneb.i18n.t(moved.note) : '');
         document.getElementById('motion-note').classList.toggle('is-disabled', disabled);
 
         var stepInput = document.getElementById('motion-step-input');
@@ -972,6 +974,7 @@ Deneb.ui = {
                 '</div></div>' +
                 (Deneb.network ? Deneb.network.jogControls() : '') +
                 '<div class="motion-note" id="motion-note" role="status"></div>' +
+                '<div id="motion-result" role="status"></div>' +
                 '</div>';
         },
 

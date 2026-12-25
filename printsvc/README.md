@@ -95,7 +95,8 @@ identity.
   omit unsupported `G10` commands. Bare `G280` still generates motion
   and extrusion, at a speed that follows the set nozzle size. Deneb intentionally does not release Z
   during normal print prepare, so it does not perform the old second `G28 Z`
-  before startup.
+  before startup. The home offset (`M206`) of an earlier job is cleared before
+  the homing.
 - Abort stops host submission, retires pending replies without replaying
   cancelled work, and queues Connect's `M401`, heater/fan shutdown, a drain,
   default modes and motor release. It stays in `aborting` through the final

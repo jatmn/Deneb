@@ -5,6 +5,7 @@
 #include "manual_request.h"
 #include "service_context.h"
 
+#include "command_format.h"
 #include "command_reply.h"
 #include "gcode_rewrite.h"
 #include "motion_send_error.h"
@@ -35,23 +36,21 @@ int deneb_gcode_control_manual_expired(const deneb_print_service_t *svc)
            svc->manual_deadline_ms;
 }
 
-/* Whether Connect sets a heater for this admitted command. It finds the M
- * wherever it stands, reads capital letters only, takes 0 for a missing number,
- * and refuses a nozzle that is not there. */
+/* Whether Connect sets a heater for this command. It refuses a nozzle that is
+ * not there. */
 static int parse_heater_target(const char *line, int *is_bed, float *target)
 {
-    const char *m = strchr(line, 'M');
-    const char *s = strchr(line, 'S');
+    deneb_gcode_opcode_t op = deneb_gcode_opcode(line);
     const char *tool = strchr(line, 'T');
-    unsigned code = m ? deneb_gcode_integer(m + 1) : 0;
+    float value;
 
-    if (!s || (code != 104 && code != 140))
+    if (op.letter != 'M' || (op.code != 104 && op.code != 140) ||
+        !deneb_gcode_word(line, 'S', &value))
         return 0;
-    if (code == 104 && tool && (deneb_gcode_integer(tool + 1) & 255))
+    if (op.code == 104 && tool && (deneb_gcode_integer(tool + 1) & 255))
         return 0;
 
-    float value = deneb_gcode_number(s + 1);
-    *is_bed = code == 140;
+    *is_bed = op.code == 140;
     *target = value > 0 ? value : 0;
     return 1;
 }
@@ -202,11 +201,11 @@ static void heat_used(deneb_print_service_t *svc)
 /* Whether the controller sets a heater or moves filament for this command. */
 static bool needs_heat(const char *command)
 {
-    const char *g = strchr(command, 'G');
+    deneb_gcode_opcode_t op = deneb_gcode_opcode(command);
     int is_bed;
     float target;
-    if (g)
-        return strtol(g + 1, NULL, 10) <= 3 && strchr(command, 'E');
+    if (op.letter == 'G')
+        return op.code <= 3 && strchr(command, 'E');
     return parse_heater_target(command, &is_bed, &target);
 }
 
@@ -257,6 +256,12 @@ static void clear_queue(deneb_print_service_t *svc)
     svc->material_drain_ms = 0;
     svc->gcode_queue_index = 0;
     svc->gcode_queue_active = 0;
+}
+
+void deneb_gcode_control_position_lost(deneb_print_service_t *svc)
+{
+    svc->manual_position = (deneb_manual_position_t){0};
+    svc->next_level_step = 0;
 }
 
 static int enqueue_rewrite(deneb_print_service_t *svc,
@@ -346,6 +351,7 @@ int deneb_gcode_control_poll(deneb_print_service_t *svc)
                 deneb_error_make(deneb_motion_send_error_code(rc), "gcode failed"));
             return -1;
         }
+        deneb_manual_position_sent(&svc->manual_position, svc->gcode_queue[index]);
         deneb_gcode_note_sent(&svc->status, svc->gcode_queue[index]);
         if (needs_heat(svc->gcode_queue[index]))
             heat_used(svc);
@@ -402,6 +408,74 @@ static bool plate_allows_manual_line(const deneb_print_service_t *svc, const cha
     return !strncmp(line, "G1 E", 4) && !strpbrk(line + 4, "GgXxYyZz");
 }
 
+static int queue_insert(deneb_print_service_t *svc, size_t slot, const char *line)
+{
+    size_t tail = svc->gcode_queue_count - slot;
+    if (svc->gcode_queue_count >= DENEB_PRINTSVC_GCODE_QUEUE_COMMANDS)
+        return -1;
+    memmove(svc->gcode_queue[slot + 1], svc->gcode_queue[slot], tail * sizeof(svc->gcode_queue[0]));
+    memmove(&svc->gcode_queue_wait_bed[slot + 1], &svc->gcode_queue_wait_bed[slot],
+            tail * sizeof(svc->gcode_queue_wait_bed[0]));
+    memmove(&svc->gcode_queue_wait_nozzle[slot + 1], &svc->gcode_queue_wait_nozzle[slot],
+            tail * sizeof(svc->gcode_queue_wait_nozzle[0]));
+    memmove(&svc->gcode_queue_wait_target[slot + 1], &svc->gcode_queue_wait_target[slot],
+            tail * sizeof(svc->gcode_queue_wait_target[0]));
+    snprintf(svc->gcode_queue[slot], sizeof(svc->gcode_queue[slot]), "%s", line);
+    svc->gcode_queue_wait_bed[slot] = svc->gcode_queue_wait_nozzle[slot] = 0;
+    svc->gcode_queue_wait_target[slot] = 0.0f;
+    svc->gcode_queue_count++;
+    return 0;
+}
+
+/* Puts a command of the service's own into the queue. It counts in the plan
+ * like any other, so that the plan and the controller cannot drift apart. */
+static int plan_insert(deneb_print_service_t *svc, deneb_manual_position_t *p, size_t *slot,
+                       const char *line)
+{
+    if (queue_insert(svc, *slot, line))
+        return -1;
+    deneb_manual_position_sent(p, line);
+    ++*slot;
+    return 0;
+}
+
+/* Let every queued move start from a homed axis and end inside the machine.
+ * Returns what changed as DENEB_COMMAND_* notes, or -1. */
+static int queue_check_moves(deneb_print_service_t *svc)
+{
+    deneb_manual_position_t p = svc->manual_position;
+    bool relative = p.relative;
+    int notes = 0;
+    size_t i = 0;
+
+    /* These go in front of the whole batch. A mode that the batch or an
+     * earlier request sets itself stays in force. */
+    for (size_t line = 0; !p.ready && line < svc->gcode_queue_count; ++line)
+        if (deneb_manual_position_needed(svc->gcode_queue[line]) &&
+            (plan_insert(svc, &p, &i, DENEB_GCODE_ABSOLUTE_MODE) ||
+             plan_insert(svc, &p, &i, DENEB_GCODE_NO_HOME_OFFSET) ||
+             (relative && plan_insert(svc, &p, &i, DENEB_GCODE_RELATIVE_MODE))))
+            return -1;
+
+    for (; i < svc->gcode_queue_count; ++i) {
+        const char *home[DENEB_MANUAL_HOME_COMMANDS];
+        size_t count = deneb_manual_position_home_first(&p, svc->gcode_queue[i], home);
+        for (size_t j = 0; j < count; ++j) {
+            if (plan_insert(svc, &p, &i, home[j]))
+                return -1;
+            notes |= DENEB_COMMAND_HOMES_FIRST;
+        }
+        int limited = deneb_manual_position_limit(&p, svc->gcode_queue[i],
+                                                  sizeof(svc->gcode_queue[i]));
+        if (limited < 0)
+            return -1;
+        if (limited)
+            notes |= DENEB_COMMAND_SHORTENED;
+        deneb_manual_position_sent(&p, svc->gcode_queue[i]);
+    }
+    return notes;
+}
+
 static int manual_accept(deneb_print_service_t *svc, uint64_t request,
                          char *reply, size_t reply_sz)
 {
@@ -413,6 +487,12 @@ static int manual_accept(deneb_print_service_t *svc, uint64_t request,
             deneb_command_reply_error(reply, reply_sz, "build plate not confirmed clear");
             return -1;
         }
+    }
+    int notes = queue_check_moves(svc);
+    if (notes < 0) {
+        clear_queue(svc);
+        deneb_command_reply_error(reply, reply_sz, "unsupported manual move");
+        return -1;
     }
     if (svc->gcode_queue_count >= DENEB_PRINTSVC_GCODE_QUEUE_COMMANDS) {
         clear_queue(svc);
@@ -451,8 +531,10 @@ static int manual_accept(deneb_print_service_t *svc, uint64_t request,
     /* Reply is acceptance, never completion. Publish terminal state only after
      * poll has drained the barrier. No commands execute inside dispatch. */
     int n = snprintf(reply, reply_sz,
-                     "{\"status\":\"ok\",\"message\":\"gcode accepted\",\"operation\":\"%" PRIu64 "\"}",
-                     svc->status.manual_id);
+                     "{\"status\":\"ok\",\"message\":\"gcode accepted\",\"operation\":\"%" PRIu64 "\"%s%s}",
+                     svc->status.manual_id,
+                     notes & DENEB_COMMAND_HOMES_FIRST ? ",\"homesFirst\":\"yes\"" : "",
+                     notes & DENEB_COMMAND_SHORTENED ? ",\"shortened\":\"yes\"" : "");
     return n >= 0 && (size_t)n < reply_sz ? 0 : -1;
 }
 

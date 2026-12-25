@@ -28,6 +28,7 @@ typedef struct {
     deneb_flow_control_t *flow;
     deneb_serial_transport_t *serial;
     int *serial_ready;
+    int position_lost; /* set by a poll that saw the controller start again */
     int allow_sequence_resync;
     int hold_position;
 } deneb_motion_runtime_t;

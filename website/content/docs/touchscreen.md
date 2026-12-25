@@ -417,7 +417,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/manual-control.png" data-title="Manual Control" data-caption="Pick a step size, jog X/Y, home XY or Z, and move the build plate up or down.">
+  <a class="deneb-zoom" href="/images/screens/manual-control.png" data-title="Manual Control" data-caption="Pick a step size, jog X/Y, home XY or Z, and move the build plate up or down. After power-on, a print, leveling or an error, the first move homes its axis first, and X or Y also lowers the plate. No move goes past the end of its axis.">
     <div class="deneb-bezel">
       <img src="/images/screens/manual-control.png" width="320" height="240" alt="Manual Control screen">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -427,7 +427,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Manual Control</h3>
-    <p>Pick a step size, jog X/Y, home XY or Z, and move the build plate up or down.</p>
+    <p>Pick a step size, jog X/Y, home XY or Z, and move the build plate up or down. After power-on, a print, leveling or an error, the first move homes its axis first, and X or Y also lowers the plate. No move goes past the end of its axis.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">

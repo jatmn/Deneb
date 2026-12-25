@@ -6,6 +6,7 @@
 #include "service.h"
 #include "gcode_control.h"
 #include "job_control.h"
+#include "job_lifecycle.h"
 #include "motion_sender.h"
 #include "pause_resume_control.h"
 #include "plate.h"
@@ -51,6 +52,7 @@ int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc)
     svc->job_active = 0;
     svc->job_prepare_stage = 0;
     svc->gcode_queue_active = 0;
+    deneb_gcode_control_position_lost(svc);
     svc->gcode_queue_count = 0;
     svc->gcode_queue_index = 0;
     svc->pause_position_probe_pending = 0;
@@ -227,6 +229,7 @@ int deneb_print_service_open_motion(deneb_print_service_t *svc)
     if (deneb_motion_runtime_open(&runtime) != 0)
         return -1;
 
+    deneb_gcode_control_position_lost(svc);
     svc->status.firmware[0] = svc->status.machine_type[0] = '\0';
     svc->status.pcb_id = 0;
     svc->status.pcb_id_valid = false;
@@ -249,6 +252,13 @@ int deneb_print_service_poll_motion(deneb_print_service_t *svc)
 
     deneb_print_service_stop_faulted_work(svc);
     rc = deneb_motion_runtime_poll(&runtime);
+    if (runtime.position_lost) {
+        deneb_gcode_control_position_lost(svc);
+        /* The rest of a manual operation starts from the old place. */
+        if (svc->gcode_queue_active && svc->status.state != DENEB_PRINT_STATE_ERROR)
+            deneb_job_lifecycle_error(&svc->status, deneb_error_make(
+                DENEB_ERROR_SERIAL, "controller restarted during a manual operation"));
+    }
 
     if (deneb_print_service_stop_faulted_work(svc)) {
         poll_faulted_temperatures(svc);

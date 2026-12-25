@@ -4,6 +4,7 @@
 
 #include "config.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 
 typedef struct {
@@ -25,6 +26,18 @@ typedef enum {
 float deneb_gcode_number(const char *text);
 /* The same number as an M command or a tool, which Connect cuts to 16 bits. */
 unsigned deneb_gcode_integer(const char *text);
+
+/* The next two read a line as Connect does. It runs the first G in it, or else
+ * the first M, and looks for the first of every other letter. It reads capital
+ * letters only, knows no line numbers, and would also read a comment, so cut
+ * comments off before. A line without a command has the letter 0. */
+typedef struct {
+    char letter;
+    unsigned code;
+} deneb_gcode_opcode_t;
+deneb_gcode_opcode_t deneb_gcode_opcode(const char *line);
+/* Whether the letter is there, and its number, or 0 if that is missing. */
+bool deneb_gcode_word(const char *line, char letter, float *value);
 
 /* Check the complete command before any rewrite can consume its arguments. */
 int deneb_gcode_line_allowed(const char *line, deneb_gcode_source_t source);

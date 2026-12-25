@@ -60,7 +60,10 @@ static const struct {
     {"{\"status\":\"error\"", DENEB_COMMAND_UNCONFIRMED},
     {"", DENEB_COMMAND_UNCONFIRMED},
     {"garbage", DENEB_COMMAND_UNCONFIRMED},
-    {"{\"status\":\"ok\",\"operation\":\"18446744073709551615\"}", 0}
+    {"{\"status\":\"ok\",\"operation\":\"18446744073709551615\"}", 0},
+    {"{\"status\":\"ok\",\"homesFirst\":\"yes\"}", DENEB_COMMAND_HOMES_FIRST},
+    {"{\"shortened\":\"yes\",\"status\":\"ok\"}", DENEB_COMMAND_SHORTENED},
+    {"{\"status\":\"error\",\"shortened\":\"yes\"}", -1}
 };
 #ifdef TEST_WEB_BACKEND
 #include "../src/api_print_job.c"
@@ -1251,6 +1254,60 @@ static void *serve_cancel(void *peer)
     return NULL;
 }
 
+#ifdef TEST_WEB_BACKEND
+static const struct {
+    const char *request, *frame, *reply, *body;
+    int status;
+} moves[] = {
+    {"{\"axis\":\"X\",\"distance\":50}", "GCODE<[\"G91\",\"G1 X50 F3000\",\"G90\"]",
+     "{\"status\":\"ok\"}", "{\"message\":\"OK\",\"homes_first\":false,\"shortened\":false}", 200},
+    {"{\"z\":10}", "GCODE<[\"G90\",\"G1 Z10 F9000\"]", "{\"status\":\"ok\",\"homesFirst\":\"yes\"}",
+     "{\"message\":\"OK\",\"homes_first\":true,\"shortened\":false}", 200},
+    {"{\"action\":\"bed_down\"}", "MACRO<{\"macro\":\"move_buildplate_down.gcode\"}",
+     "{\"status\":\"ok\",\"homesFirst\":\"yes\",\"shortened\":\"yes\"}",
+     "{\"message\":\"OK\",\"homes_first\":true,\"shortened\":true}", 200},
+    {"{\"action\":\"home\"}", "MACRO<{\"macro\":\"home_and_center_head.gcode\"}",
+     "{\"status\":\"error\"}", "{\"message\":\"Failed to send motion command\"}", 503}
+};
+
+static void *serve_moves(void *peer)
+{
+    for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); ++i) {
+        expect_frame(peer, moves[i].frame);
+        assert(zmq_send(peer, moves[i].reply, strlen(moves[i].reply), 0) >= 0);
+    }
+    return NULL;
+}
+
+/* The API tells what the print service made of a move. */
+static void test_move_replies(void)
+{
+    pthread_t thread;
+    int timeout = 2000;
+    memset(&state, 0, sizeof(state));
+    state.connected = true;
+    backend_route.command_url = "inproc://deneb-moves";
+    void *peer = zmq_socket(zmq_ctx, ZMQ_REP);
+    assert(peer && zmq_bind(peer, backend_route.command_url) == 0);
+    assert(!zmq_setsockopt(peer, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
+    assert(create_rpc_socket() == 0);
+    assert(!pthread_create(&thread, NULL, serve_moves, peer));
+    for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); ++i) {
+        http_request_t request = {0};
+        http_response_t response = {.status_code = 200};
+        request.body_len = snprintf(request.body, sizeof(request.body), "%s", moves[i].request);
+        (strstr(request.body, "action") ? api_printer_position_post :
+                                          api_printer_position_put)(&request, &response);
+        assert(response.status_code == moves[i].status && !strcmp(response.body, moves[i].body));
+        free(response.body);
+    }
+    assert(!pthread_join(thread, NULL));
+    assert(rpc_sock && zmq_close(rpc_sock) == 0);
+    rpc_sock = NULL;
+    assert(zmq_close(peer) == 0);
+}
+#endif
+
 static void test_pending_recovery(void)
 {
     FILE *job = fopen(DENEB_PENDING_JOB_PATH, "wx");
@@ -1449,6 +1506,9 @@ int main(void)
     char request[512];
     assert(zmq_recv(server, request, sizeof(request), ZMQ_DONTWAIT) > 0);
     zmq_close(server);
+#ifdef TEST_WEB_BACKEND
+    test_move_replies();
+#endif
     test_pending_recovery();
     zmq_ctx_term(zmq_ctx);
 #ifndef TEST_WEB_BACKEND

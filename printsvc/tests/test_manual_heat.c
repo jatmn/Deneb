@@ -180,7 +180,7 @@ static void test_commands(void)
     static const struct { const char *line; int macro, manual; } command[] = {
         {"G1 E10 F1500", USE, REFUSED}, {"G0 E10", USE, REFUSED}, {"G1E5", USE, REFUSED},
         {"G01 E10 F1500", USE, REFUSED}, {"G001E-5", USE, REFUSED}, {"G1 X10E5", USE, REFUSED},
-        {"G2 X10 I5 E2", USE, REFUSED}, {"G03 X10 I5 E2", USE, REFUSED},
+        {"G2 X10 I5 E2", REFUSED, REFUSED}, {"G03 X10 I5 E2", REFUSED, REFUSED},
         {"N12 G1 E10", USE, REFUSED}, {"N12G01E10*7", USE, REFUSED}, {" \tG1 E10 ; push", USE, REFUSED},
         {"X5 G1 E10", USE, REFUSED}, {"G1 e10", OTHER, REFUSED}, {"g1 E10", OTHER, REFUSED},
         {"G1 F1500 ; FEEDRATE", OTHER, OTHER}, {"G1 X10 ;E5", OTHER, OTHER}, {"G1 X10", OTHER, OTHER},

@@ -165,6 +165,8 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
             break;
 
         handled++;
+        if (strstr(line, "Marlin started"))
+            runtime->position_lost = 1;
         unsigned int positions = status->position_report_count;
         unsigned int heads = status->head_report_count, beds = status->bed_report_count;
         unsigned int acks = runtime->flow->ack_count;
@@ -224,6 +226,7 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
                 return -1;
             }
         } else if (flow_rc == 3) {
+            runtime->position_lost = 1;
             /* Resync discards pending packets. That cannot be mistaken for
              * acknowledgment of a manual command or its drain barrier. */
             int would_drop_manual_work = manual_pending &&

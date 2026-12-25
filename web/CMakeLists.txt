@@ -580,7 +580,9 @@ if(ZMQ_TEST_INCLUDE_DIR AND ZMQ_TEST_LIBRARY)
             # The status projection regression drives the real subscription path.
             target_sources(deneb-${client}-rpc-tests PRIVATE
                 src/api_deneb.c src/api_printer.c src/json_writer.c
+                ../common/print/gcode_command.c
                 ../common/print/json_file.c
+                ../common/print/manual_motion.c
                 ../common/print/print_backend_route.c
                 ../common/print/print_history.c
                 ../common/print/print_job_summary.c

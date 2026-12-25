@@ -458,6 +458,34 @@ While Stop drains, `MANUAL_STOPPING` reports `aborting` with both active
 and stop flags false so no print is recorded.
 The normal job preparation state and active job flags are unchanged.
 
+The controller does not report whether it is homed. The service therefore
+follows the position through the manual commands that it sends. It knows no
+position after its own start, a controller restart, a fault, a job, Stop or a
+dropped packet, and `M18` or `M84` ends it for the axes that they release. The
+next queue that homes or moves then starts with `G90` and `M206 X0 Y0 Z0`,
+because a job can leave relative moves or a home offset in the controller. A
+`G91` that an earlier request set since then stays in force: the service
+repeats it right behind these two. The installed macros that move and the start
+of a job therefore set their own mode. A job also clears the home offset of the
+job before it, before it homes. Before a queued `G0` or `G1` moves an axis
+without a known position, the service adds `G28` for it. X and Y home only
+after `G28 Z` has lowered the plate, unless it is already down, and they do not
+move while the position of the plate is unknown. A queued `G28` that does not
+name Z gets the same `G28 Z` in front, also one without an axis, because the
+controller then starts all three axes together. If `G28` names Z, the
+controller itself homes Z first. The macros and the start of a job therefore
+send `G28 X Y Z`. A move that would leave X 0 to 223, Y 0 to 220 or Z 0 to 207
+mm ends at the end of that axis instead. These rules also hold for macros, but
+the leveling macros start with their own homing. A controller restart while a
+manual queue runs latches a `serial` error. The acceptance reply has
+`"homesFirst":"yes"` if the service added homing and `"shortened":"yes"` if it
+shortened a move. `PUT` and `POST /api/v1/printer/heads/0/position` pass them
+on as the booleans `homes_first` and `shortened`. The service refuses a manual
+queue or macro with a command that this cannot follow: arcs (`G2`, `G3`), `G92`
+with X, Y or Z, `G28` with a number other than 0, `M206`, `M12000`, `M12001`,
+`M12004`, and G codes that Connect does not have, except `G4` and `G21`, which
+do nothing.
+
 Manual motion and macros are rejected while a print or its lifecycle cleanup
 owns execution. Single heater, fan and light adjustments remain available
 outside manual queues and pause/resume/cleanup transitions. A heater held by a

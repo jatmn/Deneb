@@ -47,10 +47,19 @@ static bool position_allowed(http_response_t *resp)
     return true;
 }
 
-static void set_motion_failed(http_response_t *resp)
+static void set_motion_result(http_response_t *resp, int rc)
 {
-    resp->status_code = 503;
-    api_http_set_body_str(resp, "{\"message\":\"Failed to send motion command\"}");
+    char body[80];
+
+    if (rc < 0) {
+        resp->status_code = 503;
+        api_http_set_body_str(resp, "{\"message\":\"Failed to send motion command\"}");
+        return;
+    }
+    snprintf(body, sizeof(body), "{\"message\":\"OK\",\"homes_first\":%s,\"shortened\":%s}",
+             rc & DENEB_COMMAND_HOMES_FIRST ? "true" : "false",
+             rc & DENEB_COMMAND_SHORTENED ? "true" : "false");
+    api_http_set_body_str(resp, body);
 }
 
 static void set_heater_target(const http_request_t *req,
@@ -510,11 +519,7 @@ void api_printer_position_put(const http_request_t *req, http_response_t *resp)
         return;
     }
 
-    if (send_motion_plan(&plan) < 0) {
-        set_motion_failed(resp);
-        return;
-    }
-    api_http_set_body_str(resp, "{\"message\":\"OK\"}");
+    set_motion_result(resp, send_motion_plan(&plan));
 }
 
 void api_printer_position_post(const http_request_t *req, http_response_t *resp)
@@ -539,12 +544,7 @@ void api_printer_position_post(const http_request_t *req, http_response_t *resp)
     else
         rc = -1;
 
-    if (rc < 0) {
-        set_motion_failed(resp);
-        return;
-    }
-
-    api_http_set_body_str(resp, "{\"message\":\"OK\"}");
+    set_motion_result(resp, rc);
 }
 
 static const char *light_space(const char *s)
