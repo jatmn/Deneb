@@ -43,6 +43,11 @@ static lv_obj_t *reset_eth_btn = NULL;
 static atomic_bool job_running;
 static lv_timer_t *import_timer;
 static lv_timer_t *wifi_toggle_timer;
+/* The network applies a change after the command for it has returned. */
+#define FOLLOW_PERIOD_MS 2000
+#define FOLLOW_COUNT 10
+static lv_timer_t *follow_timer;
+static int follow_left;
 static enum { IMPORT_WIFI, IMPORT_ETH, FORGET_WIFI, SAVE_WIFI } network_action;
 #ifdef DENEB_IMAGE_ADMIN
 static lv_obj_t *setup_wifi_btn, *wifi_panel;
@@ -197,6 +202,34 @@ static void refresh_connections(lv_event_t *e)
     refresh_eth_status();
 }
 #else
+static void stop_following(void)
+{
+    if (follow_timer)
+        lv_timer_delete(follow_timer);
+    follow_timer = NULL;
+}
+
+static void follow_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    refresh_wifi_status();
+    refresh_eth_status();
+    if (--follow_left <= 0)
+        stop_following();
+}
+
+/* Show the connections now, and the new address once it is there. */
+static void follow_connections(void)
+{
+    refresh_wifi_status();
+    refresh_eth_status();
+    stop_following();
+    if (!network_screen)
+        return;
+    follow_left = FOLLOW_COUNT;
+    follow_timer = lv_timer_create(follow_timer_cb, FOLLOW_PERIOD_MS, NULL);
+}
+
 static void refresh_wifi_switch(void)
 {
     if (!wifi_switch)
@@ -303,8 +336,7 @@ static bool start_job(lv_timer_t **timer, lv_timer_cb_t poll, void *(*work)(void
 static void show_import_result(void)
 {
     refresh_hostname();
-    refresh_wifi_status();
-    refresh_eth_status();
+    follow_connections();
     refresh_buttons();
     if (import_result_argument[0]) {
         char message[128];
@@ -345,8 +377,7 @@ static void wifi_toggle_poll_timer_cb(lv_timer_t *timer)
     set_status_text(locale_get(key));
     lv_timer_delete(timer);
     wifi_toggle_timer = NULL;
-    refresh_wifi_status();
-    refresh_eth_status();
+    follow_connections();
     refresh_buttons();
 }
 
@@ -416,7 +447,7 @@ static void reset_eth_cb(lv_event_t *e)
     if (network_busy()) return;
     eth_setup_clear();
     set_status_text(locale_get("network.eth_reset"));
-    refresh_eth_status();
+    follow_connections();
     refresh_buttons();
 }
 
@@ -787,6 +818,7 @@ static void network_destroy(void)
              atomic_load_explicit(&job_running, memory_order_acquire); i++)
             usleep(100000);
     }
+    stop_following();
     status_label = NULL;
     wifi_switch = NULL;
     import_wifi_btn = NULL;

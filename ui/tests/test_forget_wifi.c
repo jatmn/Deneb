@@ -23,6 +23,7 @@ static pthread_t ui_thread;
 static const char *shown_ssid = "Test ' station";
 static unsigned uci_reads;
 static const char *radio_off = "1", *station_off = "1"; /* A powered-off station is still saved. */
+static const char *wire = "";
 
 int backend_manual_action_allowed(void) { return idle; }
 int backend_is_stop_print_inflight(void) { return stopping; }
@@ -44,6 +45,7 @@ void __wrap_net_read_command(char *buf, size_t size, const char *cmd)
     if (strstr(cmd, "sta.ssid") && access("committed-mode", F_OK)) value = shown_ssid;
     if (strstr(cmd, "radio0.disabled")) value = radio_off;
     if (strstr(cmd, "sta.disabled")) value = station_off;
+    if (strstr(cmd, "addr show eth0")) value = wire;
     snprintf(buf, size, "%s", value);
 }
 
@@ -88,6 +90,31 @@ static void await_result(const char *key)
         lv_timer_handler();
     }
     assert(label(lv_screen_active(), done));
+}
+
+static void wait_ms(int ms)
+{
+    for (; ms > 0; ms -= 100) {
+        lv_tick_inc(100);
+        lv_timer_handler();
+    }
+}
+
+/* The address comes a few seconds after the change, and a lost one goes. The
+ * page then stops asking, also when it closes earlier. */
+static void check_followed(void)
+{
+    wire = "192.0.2.9";
+    assert(label(lv_screen_active(), locale_get("network.not_connected")));
+    wait_ms(2500);
+    assert(label(lv_screen_active(), "192.0.2.9 (DHCP)"));
+    wire = "";
+    wait_ms(2500);
+    assert(label(lv_screen_active(), locale_get("network.not_connected")));
+    wait_ms(20000);
+    unsigned reads = uci_reads;
+    wait_ms(10000);
+    assert(uci_reads == reads);
 }
 
 /* The fixture UCI accepts only these two synthetic values. Drive the
@@ -240,6 +267,7 @@ static void test_setup_wifi(const char *locales)
     assert(lv_obj_is_disabled(lv_obj_get_parent(label(lv_screen_active(), "Set up Wi-Fi"))));
     assert(lv_obj_is_disabled(lv_obj_get_parent(label(lv_screen_active(), locale_get("network.import_wifi")))));
     await_result("network.wifi_configured");
+    check_followed();
     saved_mode("psk2");
     assert(!unlink("reloaded") && !rename("sbin/wifi", "sbin/off"));
     review_wifi();
@@ -249,6 +277,9 @@ static void test_setup_wifi(const char *locales)
     assert(access("reloaded", F_OK) && !rename("sbin/off", "sbin/wifi"));
     assert(!unlink("committed-mode"));
     screen_mgr_replace(&screen_network);
+    unsigned reads = uci_reads;
+    wait_ms(5000);
+    assert(uci_reads == reads);
 }
 
 static lv_obj_t *find_switch(lv_obj_t *obj)
