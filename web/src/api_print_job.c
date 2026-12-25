@@ -421,6 +421,10 @@ int api_print_job_dispatch_plan(const deneb_print_action_plan_t *plan,
             "{\"message\":\"Stop accepted. Queue not cleared. Check job status. Do not retry.\"}");
         return result;
     }
+    if (result == DENEB_COMMAND_PREPARING) {
+        set_message_response(resp, 409, DENEB_COMMAND_PREPARING_MESSAGE);
+        return -1;
+    }
     if (result < 0) {
         set_message_response(resp, 503, plan->failure_message);
         return -1;

@@ -58,6 +58,7 @@ typedef struct {
     float home_z;
     bool home_distance_valid;
     bool resume_needs_stop; /* Valid only during a settled Pause. */
+    bool pause_unavailable; /* As of the last published frame. */
     unsigned int flow_inflight;
     unsigned int flow_sent;
     unsigned int flow_ack;

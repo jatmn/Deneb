@@ -325,6 +325,40 @@ static int poll_resume(deneb_print_service_t *svc)
     return 0;
 }
 
+static float active_nozzle_target(const deneb_print_service_t *svc)
+{
+    return svc->heater_wait.active && svc->heater_wait.wait_head ?
+        svc->heater_wait.head_target : svc->status.head_t_set;
+}
+
+void deneb_pause_resume_control_note_target(deneb_print_service_t *svc)
+{
+    if (svc && svc->job_active &&
+        deneb_motion_policy_resume_target_valid(active_nozzle_target(svc)))
+        svc->job_had_nozzle_target = true;
+}
+
+/* A Pause before the first nozzle target of the job could not be resumed: a
+ * file can home, or wait for the plate, before it names one. Resume itself
+ * also counts as preparing until the print goes on. A print that has turned
+ * its own nozzle off can pause, also in a later wait for the plate. */
+bool deneb_pause_resume_control_unavailable(const deneb_print_service_t *svc)
+{
+    if (svc->status.state == DENEB_PRINT_STATE_PREPARING &&
+        (!svc->job_active || svc->resume_policy_pending))
+        return true;
+    return svc->job_active && !svc->job_had_nozzle_target &&
+        (svc->status.state == DENEB_PRINT_STATE_PREPARING ||
+         svc->status.state == DENEB_PRINT_STATE_PRINTING) &&
+        !deneb_motion_policy_resume_target_valid(active_nozzle_target(svc));
+}
+
+static int refuse_preparing(char *reply, size_t reply_sz)
+{
+    deneb_command_reply_json(reply, reply_sz, "preparing", "print is still preparing, no pause yet");
+    return -1;
+}
+
 int deneb_pause_resume_control_pause(deneb_print_service_t *svc,
                                      char *reply, size_t reply_sz)
 {
@@ -336,7 +370,9 @@ int deneb_pause_resume_control_pause(deneb_print_service_t *svc,
         return -1;
     }
 
-    if (svc->pause_position_probe_pending || svc->resume_policy_pending) {
+    if (svc->resume_policy_pending)
+        return refuse_preparing(reply, reply_sz);
+    if (svc->pause_position_probe_pending) {
         deneb_command_reply_error(reply, reply_sz,
                                   "pause/resume already pending");
         return -1;
@@ -352,12 +388,13 @@ int deneb_pause_resume_control_pause(deneb_print_service_t *svc,
         deneb_command_reply_error(reply, reply_sz, "no active print to pause");
         return -1;
     }
+    if (deneb_pause_resume_control_unavailable(svc))
+        return refuse_preparing(reply, reply_sz);
 
     svc->paused_position_valid = 0;
     /* Capture the active target before the drain. A zero target must not
      * resurrect an earlier job temperature on Resume. */
-    svc->paused_nozzle_setpoint = svc->heater_wait.active && svc->heater_wait.wait_head ?
-        svc->heater_wait.head_target : svc->status.head_t_set;
+    svc->paused_nozzle_setpoint = active_nozzle_target(svc);
     set_phase(&svc->status, DENEB_PRINT_PHASE_PAUSING);
     svc->park = (deneb_pause_park_t){0};
     bool park = can_park(svc);

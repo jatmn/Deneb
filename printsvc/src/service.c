@@ -330,6 +330,8 @@ int deneb_print_service_poll_motion(deneb_print_service_t *svc)
 void deneb_print_service_refresh_diagnostics(deneb_print_service_t *svc)
 {
     deneb_service_context_refresh_diagnostics(svc);
+    if (svc)
+        svc->status.pause_unavailable = deneb_pause_resume_control_unavailable(svc);
 }
 
 void deneb_print_service_poll_record(deneb_print_service_t *svc, long long now_ms,
@@ -388,6 +390,7 @@ static int poll_job(deneb_print_service_t *svc)
 int deneb_print_service_poll_job(deneb_print_service_t *svc)
 {
     int result = poll_job(svc);
+    deneb_pause_resume_control_note_target(svc);
     /* The last step before a status report, whichever step found the fault. */
     if (svc)
         expire_faulted_readings(&svc->status);

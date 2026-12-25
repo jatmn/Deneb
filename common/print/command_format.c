@@ -338,6 +338,8 @@ int deneb_command_reply_result(const void *data, size_t size)
                 result = -1;
             else if (value_len == 5 && memcmp(value, "stale", 5) == 0)
                 result = DENEB_COMMAND_STALE;
+            else if (value_len == 9 && memcmp(value, "preparing", 9) == 0)
+                result = DENEB_COMMAND_PREPARING;
         } else if (key_len == 10 && memcmp(key, "homesFirst", 10) == 0) {
             notes |= DENEB_COMMAND_HOMES_FIRST;
         } else if (key_len == 9 && memcmp(key, "shortened", 9) == 0) {

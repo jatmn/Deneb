@@ -707,6 +707,7 @@ static void test_pause_resume_control_policy(void)
     deneb_print_service_init(&svc);
     svc.job_active = 1;
     svc.status.state = DENEB_PRINT_STATE_PRINTING;
+    svc.job_had_nozzle_target = true;
     assert(deneb_pause_resume_control_pause(&svc, reply, sizeof(reply)) == 0);
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSING);
     assert(svc.pause_position_probe_pending);
@@ -6962,6 +6963,7 @@ static void start_active_controller_fixture(deneb_print_service_t *svc, int wire
     svc->serial.fd = wire[0];
     svc->serial_ready = 1;
     svc->job_active = 1;
+    svc->job_had_nozzle_target = true;
     svc->status.state = DENEB_PRINT_STATE_PRINTING;
 }
 
@@ -7716,6 +7718,130 @@ static void test_pause_after_nozzle_off(void)
     deneb_print_service_close(&svc);
 }
 
+/* The published state after another round of the service loop. */
+static deneb_backend_status_state_t published_state(deneb_print_service_t *svc)
+{
+    deneb_backend_status_state_t state;
+    char payload[1536], retained[128] = "";
+    deneb_print_service_refresh_diagnostics(svc);
+    assert(deneb_status_serialize_payload(&svc->status, payload, sizeof(payload)) > 0);
+    deneb_status_state_init(&state);
+    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained, sizeof(retained), NULL, 42));
+    assert(strstr(payload, "\"pauseUnavailable\":true") ? state.pause_unavailable :
+                                                         !state.pause_unavailable);
+    return state;
+}
+
+static void expect_pause_refused(deneb_print_service_t *svc)
+{
+    char reply[256];
+    deneb_heater_wait_t wait = svc->heater_wait;
+    unsigned long sent = svc->flow.sent_count;
+    deneb_print_state_t before = svc->status.state;
+    assert(published_state(svc).pause_unavailable);
+    assert(deneb_pause_resume_control_pause(svc, reply, sizeof(reply)) < 0);
+    assert(deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_PREPARING);
+    assert(svc->status.state == before && !svc->pause_position_probe_pending);
+    assert(!memcmp(&wait, &svc->heater_wait, sizeof(wait)) && svc->flow.sent_count == sent);
+}
+
+/* A file that moves, or waits for the plate, before it names a nozzle target
+ * could be paused there, but never resumed. Pause waits for the target. */
+static void test_pause_waits_for_nozzle_target(void)
+{
+    const char *path = "/tmp/deneb-printsvc-pause-before-target-test.gcode";
+    write_build_volume_fixture(path, "G90\nM190 S60\nM104 S210\nM109 S210\nG1 X20 Y20 F3000\nG1 X30\n");
+    bool moving = false;
+    deneb_print_service_t svc;
+    deneb_command_t cmd;
+    char frame[512], reply[256];
+
+    deneb_print_service_init(&svc);
+    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", path);
+    assert(deneb_command_parse(frame, &cmd) == 0);
+    assert(deneb_print_service_handle_command(&svc, &cmd, reply, sizeof(reply)) == 0);
+    expect_pause_refused(&svc);
+    svc.status.bed_t_cur = svc.status.head_t_cur = 20;
+    for (int i = 0; i < 128 && svc.status.bed_t_set != 60; ++i) {
+        deneb_flow_clear_inflight(&svc.flow);
+        assert(deneb_print_service_poll_job(&svc) >= 0);
+        expect_pause_refused(&svc);
+        moving |= svc.status.state == DENEB_PRINT_STATE_PRINTING;
+    }
+    assert(moving && svc.status.state == DENEB_PRINT_STATE_PREPARING);
+    assert(svc.heater_wait.active && svc.heater_wait.wait_bed && !svc.heater_wait.wait_head);
+    deneb_backend_status_state_t state = published_state(&svc);
+    assert(state.is_printing && !state.is_paused && state.native_stop_allowed);
+
+    /* The nozzle heats next. Pause works, and Resume has a target. */
+    svc.status.bed_t_cur = 60;
+    for (int i = 0; i < 16 && !svc.heater_wait.wait_head; ++i) {
+        deneb_flow_clear_inflight(&svc.flow);
+        assert(deneb_print_service_poll_job(&svc) >= 0);
+    }
+    assert(svc.heater_wait.active && svc.heater_wait.wait_head);
+    assert(svc.status.state == DENEB_PRINT_STATE_PREPARING);
+    assert(!published_state(&svc).pause_unavailable);
+    deneb_flow_clear_inflight(&svc.flow);
+    assert(deneb_pause_resume_control_pause(&svc, reply, sizeof(reply)) == 0);
+    acknowledge_pause_drain(&svc);
+    assert(deneb_pause_resume_control_poll(&svc) == 0 && svc.pause_position_probe_sent);
+    deneb_flow_clear_inflight(&svc.flow);
+    svc.status.position_report_count++;
+    assert(deneb_pause_resume_control_poll(&svc) == 1);
+    state = published_state(&svc);
+    assert(state.is_paused && !state.resume_needs_stop && !state.pause_unavailable);
+    assert(svc.paused_nozzle_setpoint == 210);
+
+    /* Resume heats first. It cannot be paused until it has finished. */
+    assert(deneb_pause_resume_control_resume(&svc, reply, sizeof(reply)) == 0);
+    assert(svc.status.state == DENEB_PRINT_STATE_PREPARING && svc.resume_policy_pending);
+    expect_pause_refused(&svc);
+    assert(deneb_job_control_abort(&svc, reply, sizeof(reply)) == 0);
+    assert(!published_state(&svc).pause_unavailable);
+    deneb_print_service_close(&svc);
+    remove(path);
+}
+
+/* Only the first preparation holds Pause back. A print that turns its nozzle
+ * off and waits for the plate again can pause there. The next job starts over. */
+static void test_pause_works_in_a_later_plate_wait(void)
+{
+    const char *path = "/tmp/deneb-printsvc-pause-later-plate-test.gcode";
+    write_build_volume_fixture(path, "M104 S210\nM109 S210\nG1 X20 Y20 F3000\nM104 S0\nM190 S90\nG1 X30\n");
+    deneb_print_service_t svc;
+    deneb_command_t cmd;
+    char frame[512], reply[256];
+
+    deneb_print_service_init(&svc);
+    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", path);
+    assert(deneb_command_parse(frame, &cmd) == 0);
+    assert(deneb_print_service_handle_command(&svc, &cmd, reply, sizeof(reply)) == 0);
+    svc.status.bed_t_cur = 20;
+    svc.status.head_t_cur = 210;
+    for (int i = 0; i < 256 && !(svc.heater_wait.active && svc.heater_wait.wait_bed); ++i) {
+        deneb_flow_clear_inflight(&svc.flow);
+        assert(deneb_print_service_poll_job(&svc) >= 0);
+    }
+    assert(svc.heater_wait.active && svc.heater_wait.wait_bed && !svc.heater_wait.wait_head);
+    assert(svc.status.state == DENEB_PRINT_STATE_PREPARING);
+    assert(svc.status.bed_t_set == 90 && svc.status.head_t_set == 0);
+    assert(!published_state(&svc).pause_unavailable);
+    deneb_flow_clear_inflight(&svc.flow);
+    assert(deneb_pause_resume_control_pause(&svc, reply, sizeof(reply)) == 0);
+    assert(svc.pause_position_probe_pending);
+
+    assert(deneb_job_control_abort(&svc, reply, sizeof(reply)) == 0);
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+    svc.job_had_nozzle_target = true;
+    write_build_volume_fixture(path, "M190 S60\nM104 S210\nM109 S210\nG1 X20 Y20 F3000\n");
+    assert(deneb_print_service_handle_command(&svc, &cmd, reply, sizeof(reply)) == 0);
+    expect_pause_refused(&svc);
+    deneb_print_service_close(&svc);
+    remove(path);
+}
+
 static void test_cancelled_print_never_replays(void)
 {
     enum { DRAIN, RESEND, TIMEOUT, DESYNC };
@@ -8082,6 +8208,7 @@ static void test_pause_during_preheat_resumes_to_preparing(void)
     }
     assert(svc.job_prepare_stage == 3); /* HEAT */
     svc.status.bed_t_cur = 20.0f;
+    assert(!published_state(&svc).pause_unavailable);
 
     assert(deneb_command_parse("PAUSE<{}", &cmd) == 0);
     assert(deneb_print_service_handle_command(&svc, &cmd, reply, sizeof(reply)) == 0);
@@ -10409,6 +10536,8 @@ int main(int argc, char **argv)
     test_pause_handshake_yields_to_abort_and_fault();
     test_pause_gates_active_job_streaming();
     test_pause_during_preheat_resumes_to_preparing();
+    test_pause_waits_for_nozzle_target();
+    test_pause_works_in_a_later_plate_wait();
     test_status_parser();
     test_home_distance_parser();
     test_flow_control();

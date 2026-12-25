@@ -648,6 +648,13 @@ async function checkRecovery(app) {
 
     const feedback = fields['print-command-result'] = {};
     ui.updateStatus(running);
+    const sent = commands.length;
+    ui.updateStatus({...running, pause_unavailable: true});
+    assert.ok(fields['pause-print-btn'].disabled && !fields['abort-print-btn'].disabled);
+    await app.cmd('pause');
+    assert.equal(commands.length, sent, 'a print that still prepares cannot be paused');
+    ui.updateStatus(running);
+    assert.ok(!fields['pause-print-btn'].disabled);
     const pausing = app.cmd('pause');
     assert.ok(fields['pause-print-btn'].disabled);
     app.cmd('pause');

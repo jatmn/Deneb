@@ -337,12 +337,12 @@ static int request(const char *verb, char *reply, size_t size)
     return deneb_printsvc_ipc_handle_frame(&svc, frame, reply, size);
 }
 
-static void send_job(const char *job)
+static void send_job(const char *targets, const char *job)
 {
     char frame[256], reply[256];
     int fd = mkstemps(path, 6);
     assert(fd >= 0 && write(fd, job, strlen(job)) == (ssize_t)strlen(job) && !close(fd));
-    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"}", path);
+    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"%s}", path, targets);
     assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
 }
 
@@ -359,10 +359,15 @@ static void start_service(void)
     svc.serial_ready = 1;
 }
 
-static void start(const char *job)
+static void start_with(const char *targets, const char *job)
 {
     start_service();
-    send_job(job);
+    send_job(targets, job);
+}
+
+static void start(const char *job)
+{
+    start_with("", job);
 }
 
 static void remove_job(void)
@@ -785,7 +790,8 @@ static void test_hold(void)
     for (size_t i = 0; i < sizeof(doubt) / sizeof(*doubt); i++)
         hold_after(doubt[i]);
     /* A heat wait or preparation in progress. */
-    start(HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 E1\nM109 S230\nG1 X120 E2\nG1 X130 E3\n");
+    start_with(",\"headTset\":210",
+               HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 E1\nM109 S230\nG1 X120 E2\nG1 X130 E3\n");
     RUN_UNTIL(svc.job_prepare_stage && c.job_lines == 1);
     pause_job();
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
@@ -864,7 +870,7 @@ static void test_home_offset(void)
             send_manual(jobs[i].manual);
         c.job_lines = 0;
         *c.log = 0;
-        send_job(job);
+        send_job("", job);
         c.lose_line = jobs[i].lost;
         svc.job_prepare_index = (size_t)jobs[i].without;
         print_lines(3);

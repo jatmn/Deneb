@@ -948,6 +948,17 @@ int main(void)
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
     assert(pauses == 3 && resumes == 2);
     tick(display);
+    /* Nothing to resume to yet. Pause waits, Stop does not. */
+    observed.pause_unavailable = true;
+    tick(display);
+    assert_label(pause_resume_label, "print.pause");
+    assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    assert(pauses == 3);
+    observed.pause_unavailable = false;
+    tick(display);
+    assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     check_stop_question(display);
     reply = DENEB_COMMAND_UNCONFIRMED;
     answer("print.stop");

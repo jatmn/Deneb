@@ -105,6 +105,7 @@ typedef struct {
     float paused_e;
     float paused_r0;
     float paused_nozzle_setpoint;
+    bool job_had_nozzle_target; /* at any time since the job started */
     deneb_pause_park_t park;
     unsigned int planner_starvation_count;
     long long last_status_probe_ms;

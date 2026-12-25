@@ -61,6 +61,7 @@ typedef struct {
     bool is_printing;
     bool is_paused;
     bool resume_needs_stop;
+    bool pause_unavailable;
     bool has_error;
     bool policy_refused;
     bool native_active;

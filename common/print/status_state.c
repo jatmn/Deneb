@@ -279,6 +279,7 @@ int deneb_status_state_apply_json_span(deneb_backend_status_state_t *state,
     state->is_printing = payload.is_printing != 0;
     state->is_paused = payload.is_paused != 0;
     state->resume_needs_stop = state->is_paused && payload.resume_needs_stop;
+    state->pause_unavailable = state->is_printing && payload.pause_unavailable;
     state->native_active = payload.native_active != 0;
     state->native_stop_allowed = payload.native_stop_allowed != 0;
     state->has_native_active = payload.has_native_active != 0;

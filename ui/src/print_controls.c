@@ -39,7 +39,8 @@ print_controls_t print_controls_read(const printer_state_t *s)
         false, s->time_total, s->current_req) == DENEB_PRINT_DISPLAY_STATE_PAUSING;
     bool stoppable = backend_has_stoppable_print_context();
     bool ready = !s->has_error && !stopping && !aborting && !pausing;
-    controls.enabled[PRINT_PAUSE] = ready && active && s->is_printing && !s->is_paused;
+    controls.enabled[PRINT_PAUSE] = ready && active && s->is_printing && !s->is_paused &&
+                                    !s->pause_unavailable;
     bool paused = ready && active && s->is_paused;
     controls.enabled[PRINT_RESUME] = paused && !s->resume_needs_stop;
     controls.enabled[PRINT_STOP] = stoppable && !stopping && !aborting;
