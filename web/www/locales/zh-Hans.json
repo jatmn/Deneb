@@ -341,5 +341,6 @@
   "web.jobs.result.error": "错误",
   "web.jobs.result.interrupted": "已中断",
   "web.jobs.result.bed_timeout": "已停止：热床温度不足",
-  "web.jobs.result.nozzle_timeout": "已停止：喷嘴温度不足"
+  "web.jobs.result.nozzle_timeout": "已停止：喷嘴温度不足",
+  "web.jobs.result.job_unreadable": "已停止：无法读取文件"
 }

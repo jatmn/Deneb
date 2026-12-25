@@ -56,8 +56,9 @@ fault.
 | --- | --- |
 | Thermal or firmware fault | Stop host submission; retain ERROR; operator/controller recovery required |
 | Endstop or homing fault | Stop host submission; retain ERROR; investigate before supervised recovery |
-| Storage or host workflow timeout | Stop host submission; retain ERROR; repair the cause before restarting work |
+| Host workflow timeout | Stop host submission; retain ERROR; repair the cause before restarting work |
 | Plate or nozzle misses the time limit of a job's heat wait | Normal Stop, then Idle with the reason `bed_timeout` or `nozzle_timeout` |
+| The job's file can no longer be read or protected from changes, for example because its USB drive was pulled out | Normal Stop, then Idle with the reason `job_unreadable` |
 | Lost or damaged packet | Send it and all later ones again, at most eight times, while no fault is latched |
 | Transport recovery failure, no answer for too long, or a controller restart during work | Latch ERROR and stop host submission |
 | Print service starts again, for example after a crash | Turn both heaters off and end leftover moves before accepting work. Try until the controller confirms that the heaters are off |
@@ -78,6 +79,16 @@ None of these limits is a controller fault. The job ends through the same cleanu
 an operator's Stop, and the reason stays in the status until the build plate is
 confirmed clear or another job starts. The print history saves `bed_timeout` or
 `nozzle_timeout` as the result.
+
+## A job file that is gone
+
+A print from USB reads its file until the end, 64 KiB at a time. When a read fails,
+the controller is fine, so the job ends in the same way as after a heating time
+limit, with the reason `job_unreadable`. This can be long after the drive was pulled
+out. The check before the start read the whole file, so Linux can still have all of
+it in memory, and then the print even runs to its end. The same reason ends a job
+that loses its protection against changes while it is prepared. A drive that hangs
+without an error is not covered.
 
 ## Best-effort shutdown
 

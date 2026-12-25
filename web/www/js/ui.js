@@ -99,7 +99,8 @@ Deneb.ui = {
      * unknown result is shown as saved rather than hidden. */
     historyResult: function(state) {
         var labels = {completed: 'Completed', stopped: 'Stopped', error: 'Error', interrupted: 'Interrupted',
-            bed_timeout: 'Stopped: plate too cold', nozzle_timeout: 'Stopped: nozzle too cold'};
+            bed_timeout: 'Stopped: plate too cold', nozzle_timeout: 'Stopped: nozzle too cold',
+            job_unreadable: 'Stopped: file not readable'};
         var token = String(state || '').toLowerCase();
         if (!Object.prototype.hasOwnProperty.call(labels, token)) return String(state || '');
         return Deneb.i18n.t('web.jobs.result.' + token, labels[token]);

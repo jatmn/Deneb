@@ -548,22 +548,23 @@ assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.j
         {...job, name: 'cut.gcode', state: 'interrupted', finished_at: '1970-01-01T00:00:10Z'},
         {...job, name: 'cold plate.gcode', state: 'bed_timeout', finished_at: ''},
         {...job, name: 'cold nozzle.gcode', state: 'nozzle_timeout', finished_at: ''},
+        {...job, name: 'pulled drive.gcode', state: 'job_unreadable', finished_at: ''},
         {...job, name: 'later.gcode', state: 'queued', finished_at: 'tomorrow'}
     ]});
     const rows = fields['jobs-history'].childNodes;
     const result = row => row.childNodes[1].textContent;
     const meta = row => row.firstChild.childNodes[1].textContent;
     assert.deepEqual(rows.map(row => row.firstChild.firstChild.textContent),
-        ['later.gcode', 'cold nozzle.gcode', 'cold plate.gcode', 'cut.gcode', 'error.gcode', 'stopped.gcode', 'done.gcode']);
-    assert.deepEqual(rows.map(result), ['queued', 'Gestoppt: D\u00fcse zu kalt',
+        ['later.gcode', 'pulled drive.gcode', 'cold nozzle.gcode', 'cold plate.gcode', 'cut.gcode', 'error.gcode', 'stopped.gcode', 'done.gcode']);
+    assert.deepEqual(rows.map(result), ['queued', 'Gestoppt: Datei nicht lesbar', 'Gestoppt: D\u00fcse zu kalt',
         'Gestoppt: Druckbett zu kalt', 'Unterbrochen', 'Fehler', 'Gestoppt', 'Abgeschlossen']);
     assert.deepEqual(rows.map(row => row.childNodes[1].className), ['jobs-item-status',
-        'jobs-item-status', 'jobs-item-status',
+        'jobs-item-status', 'jobs-item-status', 'jobs-item-status',
         'jobs-item-status interrupted', 'jobs-item-status error', 'jobs-item-status',
         'jobs-item-status completed']);
     const local = new Date(ended).toLocaleString('de', {dateStyle: 'short', timeStyle: 'short'});
-    assert.equal(meta(rows[6]), local + ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
-    for (const row of rows.slice(0, 5)) assert.equal(meta(row), '1m / 2m \u00b7 100% \u00b7 web');
+    assert.equal(meta(rows[7]), local + ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
+    for (const row of rows.slice(0, 6)) assert.equal(meta(row), '1m / 2m \u00b7 100% \u00b7 web');
     // A language tag the browser rejects still shows the time.
     context.Deneb.i18n.lang = 'not a tag';
     ui.updateJobsPage({history: [{...job, name: 'done.gcode', state: 'completed', finished_at: ended}]});

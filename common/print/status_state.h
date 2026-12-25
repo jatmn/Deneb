@@ -98,9 +98,9 @@ void deneb_status_state_init(deneb_backend_status_state_t *state);
 int deneb_status_state_manual_busy(const deneb_backend_status_state_t *state);
 int deneb_status_state_heater_allowed(const deneb_backend_status_state_t *state);
 int deneb_status_state_print_start_allowed(const deneb_backend_status_state_t *state);
-/* The service ended the last job because a heater was too slow. Returns the
- * history result, or NULL. */
-const char *deneb_status_state_heat_timeout(const deneb_backend_status_state_t *state);
+/* The service ended the last job as Stop does, for a reason of its own.
+ * Returns the history result, or NULL. */
+const char *deneb_status_state_stop_reason(const deneb_backend_status_state_t *state);
 void deneb_status_transition_init(deneb_status_transition_t *transition);
 deneb_status_filename_context_t deneb_status_state_filename_context(
     const deneb_backend_status_state_t *state);

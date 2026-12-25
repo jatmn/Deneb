@@ -341,5 +341,6 @@
   "web.jobs.result.error": "Erreur",
   "web.jobs.result.interrupted": "Interrompue",
   "web.jobs.result.bed_timeout": "Arrêtée : plateau trop froid",
-  "web.jobs.result.nozzle_timeout": "Arrêtée : buse trop froide"
+  "web.jobs.result.nozzle_timeout": "Arrêtée : buse trop froide",
+  "web.jobs.result.job_unreadable": "Arrêtée : fichier illisible"
 }
