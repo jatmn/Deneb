@@ -22,6 +22,7 @@
 #endif
 
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <ifaddrs.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -212,6 +213,17 @@ static void stop_following(void)
     follow_timer = NULL;
 }
 
+/* 192.0.2.1 is not shown by a line with 192.0.2.15. */
+static bool line_shows(const lv_obj_t *label, const char *address)
+{
+    const char *text = lv_label_get_text(label);
+    size_t length = strlen(address);
+    for (const char *at = text; (at = strstr(at, address)); at++)
+        if ((at == text || !isdigit((unsigned char)at[-1])) && !isdigit((unsigned char)at[length]))
+            return true;
+    return false;
+}
+
 /* One number for the printer's IPv4 addresses and where they are. Also say
  * whether the two status lines show an address of each interface. */
 static uint32_t address_mark(bool *shown)
@@ -236,8 +248,7 @@ static uint32_t address_mark(bool *shown)
             found = false;
             name = i->ifa_name;
         }
-        found = found || strstr(lv_label_get_text(wifi_status_label), text) ||
-            strstr(lv_label_get_text(eth_status_label), text);
+        found = found || line_shows(wifi_status_label, text) || line_shows(eth_status_label, text);
     }
     *shown = *shown && found;
     freeifaddrs(all);

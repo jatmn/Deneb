@@ -25,7 +25,7 @@ static pthread_t ui_thread;
 static const char *shown_ssid = "Test ' station";
 static unsigned uci_reads;
 static const char *radio_off = "1", *station_off = "1"; /* A powered-off station is still saved. */
-static const char *wire = "";
+static const char *wire = "", *unseen = "";
 static bool fail; /* The next answer about the address stays out. */
 
 int backend_manual_action_allowed(void) { return idle; }
@@ -55,12 +55,13 @@ void __wrap_net_read_command(char *buf, size_t size, const char *cmd)
     snprintf(buf, size, "%s", value);
 }
 
-/* Loopback, a port without an address, and the wire between two addresses that
- * the page does not show. */
+/* Loopback, a port with an address that the page does not know, if any, and the
+ * wire between two more addresses. */
 int __wrap_getifaddrs(struct ifaddrs **all)
 {
-    static struct sockaddr_in address[4] = {
-        { .sin_family = AF_INET }, { .sin_family = AF_INET }, { .sin_family = AF_INET }, { .sin_family = AF_INET }
+    static struct sockaddr_in address[5] = {
+        { .sin_family = AF_INET }, { .sin_family = AF_INET }, { .sin_family = AF_INET }, { .sin_family = AF_INET },
+        { .sin_family = AF_INET }
     };
     static struct ifaddrs list[5] = {
         { .ifa_next = &list[1], .ifa_name = "lo", .ifa_addr = (struct sockaddr *)&address[0] },
@@ -72,6 +73,8 @@ int __wrap_getifaddrs(struct ifaddrs **all)
     address[0].sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     address[1].sin_addr.s_addr = htonl(0xc6336407); /* 198.51.100.7 */
     address[3].sin_addr.s_addr = htonl(0xc6336408);
+    list[1].ifa_addr = *unseen ? (struct sockaddr *)&address[4] : NULL;
+    assert(!*unseen || inet_pton(AF_INET, unseen, &address[4].sin_addr) == 1);
     list[1].ifa_next = *wire ? &list[2] : NULL;
     assert(!*wire || inet_pton(AF_INET, wire, &address[2].sin_addr) == 1);
     *all = list;
@@ -131,8 +134,9 @@ static void wait_ms(int ms)
 }
 
 /* The address comes a few seconds after the change, and a lost one goes. When
- * one answer fails, the page asks again at the next look. Without a change it
- * asks nothing, and after 20 seconds it no longer looks. */
+ * an address is missing, also one that is a part of another, the page asks
+ * again at each look. Without a change it asks nothing, and after 20 seconds
+ * it no longer looks. */
 static void check_followed(void)
 {
     const char *none = locale_get("network.not_connected");
@@ -149,6 +153,15 @@ static void check_followed(void)
     assert(label(lv_screen_active(), none) && !fail);
     wait_ms(2000);
     assert(label(lv_screen_active(), "192.0.2.10 (DHCP)"));
+    static const char *const parts[] = { "192.0.2.1", "92.0.2.10" };
+    for (int i = 0; i < 2; i++) {
+        unseen = parts[i];
+        wait_ms(2000);
+        reads = uci_reads;
+        wait_ms(2000);
+        assert(uci_reads > reads);
+    }
+    unseen = "";
     wire = "";
     wait_ms(2000);
     assert(label(lv_screen_active(), none));
