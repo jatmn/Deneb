@@ -793,12 +793,14 @@ static void check_ended_start(void)
     assert(shown(locale_get("print.ready")));
 
     /* The service refuses the file at once. Its own page says why, so nothing
-     * about sending stays here. Without a new refusal the message stays. */
+     * about sending stays here. Without a new refusal the message stays. The
+     * error on record can be an older refusal, or a fault without one. */
     send_result = -1;
     const char *failed = locale_get("print.send_failed");
-    for (int refused = 0; refused < 2; ++refused) {
+    for (int i = 0; i < 4; ++i) {
+        int refused = i & 1;
         observed.has_error = true;
-        observed.file_refusal_id = 8;
+        observed.file_refusal_id = i & 2 ? 8 : 0;
         open_file("match.gcode");
         click(locale_get("print.start"));
         assert(shown(failed));

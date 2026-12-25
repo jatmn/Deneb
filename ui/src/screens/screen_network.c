@@ -21,6 +21,8 @@
 #include "backend_comm.h"
 #endif
 
+#include <arpa/inet.h>
+#include <ifaddrs.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +50,8 @@ static lv_timer_t *wifi_toggle_timer;
 #define FOLLOW_COUNT 10
 static lv_timer_t *follow_timer;
 static int follow_left;
+static bool follow_settled;
+static uint32_t follow_mark;
 static enum { IMPORT_WIFI, IMPORT_ETH, FORGET_WIFI, SAVE_WIFI } network_action;
 #ifdef DENEB_IMAGE_ADMIN
 static lv_obj_t *setup_wifi_btn, *wifi_panel;
@@ -209,11 +213,39 @@ static void stop_following(void)
     follow_timer = NULL;
 }
 
+/* One number for the printer's IPv4 addresses and where they are. */
+static uint32_t address_mark(void)
+{
+    struct ifaddrs *all;
+    uint32_t mark = 0;
+    if (getifaddrs(&all))
+        return 0;
+    for (const struct ifaddrs *i = all; i; i = i->ifa_next) {
+        struct sockaddr_in address;
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET)
+            continue;
+        memcpy(&address, i->ifa_addr, sizeof(address));
+        mark = mark * 31 + ntohl(address.sin_addr.s_addr) + (unsigned char)i->ifa_name[0];
+    }
+    freeifaddrs(all);
+    return mark;
+}
+
+static void show_connections(void)
+{
+    follow_mark = address_mark();
+    refresh_wifi_status();
+    refresh_eth_status();
+    follow_settled = follow_mark == address_mark();
+}
+
+/* The status lines run programs, which holds up the screen. So only a new
+ * address, or one that changed while they ran, makes them run again. */
 static void follow_timer_cb(lv_timer_t *timer)
 {
     (void)timer;
-    refresh_wifi_status();
-    refresh_eth_status();
+    if (!follow_settled || follow_mark != address_mark())
+        show_connections();
     if (--follow_left <= 0)
         stop_following();
 }
@@ -221,8 +253,7 @@ static void follow_timer_cb(lv_timer_t *timer)
 /* Show the connections now, and the new address once it is there. */
 static void follow_connections(void)
 {
-    refresh_wifi_status();
-    refresh_eth_status();
+    show_connections();
     stop_following();
     if (!network_screen)
         return;
