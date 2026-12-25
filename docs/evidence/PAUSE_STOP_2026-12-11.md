@@ -6,7 +6,7 @@ still applies to its named package. The earlier hands-on Pause failure and
 the out-of-envelope Z205 that prevented a retry remain part of that history.
 
 Since 2026-12-23 the service follows its own commands and
-[parks the nozzle away from the part](PAUSE_PARK_2026-12-23.md) when position,
+[lifts and parks the nozzle](PAUSE_PARK_2026-12-23.md) when position,
 homing and modes are known. The hold described here remains for every other
 case. Stop is unchanged.
 

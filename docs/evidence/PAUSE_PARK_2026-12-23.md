@@ -1,4 +1,4 @@
-# Pause parks the nozzle away from the part, 2026-12-23
+# Pause lifts and parks the nozzle, 2026-12-23
 
 **SOURCE + HOST + emulated printer. TARGET remains blocked.** No printer
 was connected, heated or moved. The emulated printer runs the image and the
@@ -22,7 +22,7 @@ includes arcs that end where they start, and new filament fed in one spot. It
 leaves out filament that only returns after a retract.
 
 Pause first drains the queued moves with `M400` and asks for a fresh `M114`
-report. The head leaves the part only if
+report. The head moves only if
 
 - X, Y and Z are homed and inside 0..223, 0..220 and 0..205 mm,
 - both modes and the feed rate are known,
@@ -181,7 +181,7 @@ retract.
 | Step | Pause | Resume |
 | --- | --- | --- |
 | 1 | `M400`, `M105`, `M114`: drained and confirmed | Heat and position confirmed twice, [as before](PAUSE_STOP_2026-12-11.md#resume-confirmation-and-its-limits) |
-| 2 | Retract 6.5 mm | Push the 10 mm back, beside the part |
+| 2 | Retract 6.5 mm | Push the 10 mm back, still at X5 Y10 |
 | 3 | Lift straight up to 10 mm above the highest printed point, never above Z205 | Travel at park height to above the saved point |
 | 4 | Travel to X5 Y10 | Go straight down to it |
 | 5 | Retract 10 mm more | Push the last 6.5 mm back |
@@ -189,6 +189,11 @@ retract.
 
 The plate stays warm. The moves are plain `G0` and `G1`. Firmware retraction
 (`G10`, `G11`) is not used.
+
+**Known limit:** X5 Y10 is where UltiMaker firmware parks too, but it lies inside the
+[printable area](SLICER_PROFILES_2026-12-14.md). A plate-filling part or a brim can be
+below the parked nozzle. The lift clears it, but a drop can fall on it. The corner
+outside that area holds a plate clip, and nothing shows yet that the nozzle clears it.
 
 Resume puts back exactly the filament that Pause pulled back, as [UltiMaker
 firmware does](https://github.com/jatmn/Deneb/issues/741). Any more would hang

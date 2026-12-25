@@ -26,7 +26,7 @@ void deneb_motion_policy_finish_moves(deneb_motion_policy_t *policy, float nozzl
 void deneb_motion_policy_pause(deneb_motion_policy_t *policy);
 bool deneb_motion_policy_resume_target_valid(float nozzle_setpoint);
 int deneb_motion_policy_resume(deneb_motion_policy_t *policy, float nozzle_setpoint);
-/* deneb_motion_policy_pause holds in place. These leave the part from a known
+/* deneb_motion_policy_pause holds in place. These move away from a known
  * position and come back to it. */
 void deneb_motion_policy_check(deneb_motion_policy_t *policy);
 /* Whether the volume leaves room to lift clear of everything printed. */

@@ -494,7 +494,7 @@ until that wait is satisfied. Pause also holds the nozzle off while paused.
 Pause and Resume require an active print. Pause has a 60-second deadline
 for pending work, `M400` and a fresh `M114` report and ACK. If that report
 matches the homed position the service has followed, the head
-[parks away from the part](evidence/PAUSE_PARK_2026-12-23.md) within another
+[lifts and parks](evidence/PAUSE_PARK_2026-12-23.md) within another
 60 seconds. Otherwise it stays where it is, and turning the nozzle off there
 has its own 60 seconds after a report that does not match. The nozzle is off
 in both cases before the state is Paused.

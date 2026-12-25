@@ -134,6 +134,9 @@ void deneb_motion_policy_check(deneb_motion_policy_t *policy)
 #define PARK_LIFT_MM 10.0f
 /* A finished print crosses the part with this clearance. */
 #define PARK_MIN_LIFT_MM 3.0f
+/* Where UltiMaker's firmware parks too. It is inside the printable area, so a
+ * part or its brim can lie below, and the lift clears it. The corner outside
+ * that area holds a plate clip, and nothing shows that the nozzle clears it. */
 #define PARK_X_MM 5
 #define PARK_Y_MM 10
 

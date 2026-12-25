@@ -68,7 +68,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 ## Printing and touchscreen
 
 - [Full-file job checks and admission failures](JOB_ADMISSION_2026-12-14.md)
-- [Pause parks the nozzle away from the part](PAUSE_PARK_2026-12-23.md)
+- [Pause lifts and parks the nozzle](PAUSE_PARK_2026-12-23.md)
 - [Pause in place, Resume and Stop host fixtures](PAUSE_STOP_2026-12-11.md)
 - [Position confirmation, stream errors and memory](IMAGE_WORKFLOWS_2026-12-12.md)
 - [10,000 synthetic job cycles](JOB_CLEANUP_2026-12-11.md)
