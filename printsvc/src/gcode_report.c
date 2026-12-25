@@ -44,7 +44,7 @@ static const deneb_gcode_rule_t rules[] = {
     {"G4", DENEB_GCODE_UNSUPPORTED, NULL, "removed dwell handler", 1},
     {"G20", DENEB_GCODE_UNSUPPORTED, NULL, "inch units", 1},
     {"M201", DENEB_GCODE_UNSUPPORTED, NULL, "machine limit kept after the job", 1},
-    {"M203", DENEB_GCODE_UNSUPPORTED, NULL, "machine limit kept after the job", 1},
+    {"M203", DENEB_GCODE_UNSUPPORTED, NULL, "machine limit kept after the job, except E", 1},
     {"M204", DENEB_GCODE_UNSUPPORTED, NULL, "acceleration kept after the job", 1},
     {"M205", DENEB_GCODE_UNSUPPORTED, NULL, "jerk kept after the job", 1},
     {"M142", DENEB_GCODE_PRIVATE, NULL, "frame light", 1},

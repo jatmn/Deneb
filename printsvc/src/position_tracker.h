@@ -36,6 +36,7 @@ typedef struct {
     float flow;                     /* M221, in percent, zero when unknown */
     float highest;                  /* highest Z at which this job fed filament */
     float pulled_back;              /* filament retracted and not yet returned */
+    float feeder_limit;             /* M203 E, in mm/s */
     bool unclear;                   /* an unreviewed or dropped command */
     /* M206 set an offset, or nothing tells. G28 then homes to a coordinate
      * that is not the place of the axis. */

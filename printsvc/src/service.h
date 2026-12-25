@@ -22,6 +22,9 @@ typedef enum {
     DENEB_PARK_CHECKING,  /* comparing the controller's position with ours */
     DENEB_PARK_LEAVING,
     DENEB_PARK_PARKED,
+    DENEB_PARK_OPENING,   /* parked, but on the way to a material change */
+    DENEB_PARK_CHANGING,  /* the nozzle can be hot and the filament can move */
+    DENEB_PARK_CLOSING,
     DENEB_PARK_RETURNING
 } deneb_park_stage_t;
 
@@ -29,6 +32,10 @@ typedef struct {
     deneb_park_stage_t stage;
     deneb_position_tracker_t saved; /* where and how the job continues */
     bool retracted;
+    bool changed; /* a change was opened, so the nozzle can hold anything */
+    deneb_position_tracker_t change; /* what its end has to restore */
+    deneb_manual_state_t change_result; /* to publish then, or NONE */
+    uint64_t change_heat_off_id;     /* also to publish then, or zero */
 } deneb_pause_park_t;
 
 typedef struct {

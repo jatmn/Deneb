@@ -10,6 +10,7 @@
 #include "gcode_rewrite.h"
 #include "motion_send_error.h"
 #include "motion_sender.h"
+#include "pause_resume_control.h"
 #include "print_profile.h"
 #include "settings_store.h"
 #include "print_state_rules.h"
@@ -108,6 +109,12 @@ static int heater_held_by_wait(const deneb_print_service_t *svc, int is_bed)
 {
     const deneb_heater_wait_t *wait = &svc->heater_wait;
     return wait->active && (is_bed ? wait->wait_bed : wait->wait_head);
+}
+
+/* During a pause: the head is in front, the nozzle can be hot. */
+static bool changing_material(const deneb_print_service_t *svc)
+{
+    return svc->park.stage == DENEB_PARK_CHANGING;
 }
 
 static int service_has_lifecycle_work(const deneb_print_service_t *svc)
@@ -225,11 +232,14 @@ static bool needs_heat(const char *command)
 void deneb_gcode_control_poll_idle_heat(deneb_print_service_t *svc)
 {
     long long now = deneb_service_context_monotonic_ms();
-    bool heating = deneb_gcode_control_heater_targets_active(svc);
+    /* The plate keeps the part warm during a pause. */
+    bool heating = svc->job_active ? svc->status.head_t_set > 0 :
+                                     deneb_gcode_control_heater_targets_active(svc);
     /* A job, a pause or a material move needs the heat. Other manual commands
-     * do not, but the heaters wait until those have ended. */
+     * do not, but the heaters wait until those have ended. A material change
+     * during a pause waits for a person. */
     bool used = svc->gcode_queue_active ? svc->material_move_target != 0 :
-                                          deneb_print_service_has_active_work(svc);
+                !changing_material(svc) && deneb_print_service_has_active_work(svc);
 
     if (heating)
         svc->status.heat_off_id = 0;
@@ -242,6 +252,11 @@ void deneb_gcode_control_poll_idle_heat(deneb_print_service_t *svc)
         svc->heat_used_ms = now;
     if (now - svc->heat_used_ms < DENEB_MANUAL_HEAT_MINUTES * 60000LL || svc->gcode_queue_active)
         return;
+    if (changing_material(svc)) {
+        deneb_pause_change_end(svc, DENEB_MANUAL_NONE, false);
+        svc->park.change_heat_off_id = (uint64_t)now;
+        return;
+    }
     int rc = deneb_gcode_control_heat_off(svc);
     if (rc > 0)
         svc->status.heat_off_id = (uint64_t)now;
@@ -276,6 +291,13 @@ static void clear_queue(deneb_print_service_t *svc)
     svc->gcode_queue_active = 0;
 }
 
+void deneb_gcode_control_end_change(deneb_print_service_t *svc, deneb_manual_state_t result,
+                                    bool loaded)
+{
+    deneb_pause_change_end(svc, result, loaded);
+    clear_queue(svc);
+}
+
 void deneb_gcode_control_position_lost(deneb_print_service_t *svc)
 {
     svc->manual_position = (deneb_manual_position_t){0};
@@ -287,6 +309,7 @@ static void update_material_phase(deneb_print_service_t *svc)
 {
     svc->status.material_phase =
         !svc->gcode_queue_active ? DENEB_MATERIAL_PHASE_NONE :
+        svc->park.stage == DENEB_PARK_OPENING ||
         svc->material_park_count && !svc->material_parked_ms ? DENEB_MATERIAL_PHASE_PARK :
         svc->material_drain_ms && svc->gcode_queue_index == svc->material_move_index + 1 ?
             DENEB_MATERIAL_PHASE_FEED : DENEB_MATERIAL_PHASE_NONE;
@@ -316,8 +339,9 @@ static int enqueue_rewrite(deneb_print_service_t *svc,
 static int material_ready(const deneb_print_service_t *svc, int target)
 {
     const deneb_status_t *s = &svc->status;
-    return svc->serial_ready && !s->fault && !service_has_lifecycle_work(svc) &&
-           s->head_t_set == target && !s->bed_t_set && deneb_status_material_sample_ready(s);
+    return svc->serial_ready && !s->fault &&
+           (changing_material(svc) || (!service_has_lifecycle_work(svc) && !s->bed_t_set)) &&
+           s->head_t_set == target && deneb_status_material_sample_ready(s);
 }
 
 /* The controller reports no temperature while it homes. Give it the time for
@@ -370,6 +394,10 @@ static int poll_queue(deneb_print_service_t *svc)
             !material_ready(svc, svc->material_move_target)) {
             if (material_sample_due(svc))
                 return 0;
+            if (changing_material(svc)) {
+                deneb_gcode_control_end_change(svc, DENEB_MANUAL_ERROR, false);
+                return -1;
+            }
             clear_queue(svc);
             svc->status.manual_state = DENEB_MANUAL_ERROR;
             return -1;
@@ -396,8 +424,10 @@ static int poll_queue(deneb_print_service_t *svc)
         deneb_gcode_note_sent(&svc->status, svc->gcode_queue[index]);
         if (needs_heat(svc->gcode_queue[index]))
             heat_used(svc);
-        if (svc->material_move_ms && index == svc->material_move_index)
+        if (svc->material_move_ms && index == svc->material_move_index) {
             svc->material_drain_ms = deneb_service_context_monotonic_ms() + svc->material_move_ms;
+            svc->status.needs_load = changing_material(svc);
+        }
         svc->gcode_queue_index++;
 
         if (svc->gcode_queue_wait_bed[index]) {
@@ -421,6 +451,10 @@ static int poll_queue(deneb_print_service_t *svc)
     /* A temperature report from before the last heater command can have put
      * the old target back. The controller has taken every command by now. */
     apply_queued_heater_targets(svc);
+    if (svc->material_loading && changing_material(svc)) {
+        deneb_gcode_control_end_change(svc, DENEB_MANUAL_COMPLETE, true);
+        return 0;
+    }
     clear_queue(svc);
     svc->status.manual_state = DENEB_MANUAL_COMPLETE;
     deneb_gcode_control_refresh_manual_status(svc);
@@ -443,6 +477,22 @@ static int manual_admit(deneb_print_service_t *svc, char *reply, size_t reply_sz
         svc->pause_position_probe_pending ||
         svc->resume_policy_pending) {
         deneb_command_reply_error(reply, reply_sz, "printer busy or faulted");
+        return -1;
+    }
+    clear_queue(svc);
+    return 0;
+}
+
+/* A paused job takes nothing but a material change. */
+static int change_admit(deneb_print_service_t *svc, const char *action, int target,
+                        char *reply, size_t reply_sz)
+{
+    const char *refusal = "printer busy or faulted";
+    if (!svc->status.fault && !svc->gcode_queue_active && !deneb_pause_resume_control_busy(svc))
+        refusal = strcmp(action, "feed") && strcmp(action, "retract") ?
+            deneb_pause_change_refusal(svc, target) : "material action unavailable";
+    if (refusal) {
+        deneb_command_reply_error(reply, reply_sz, refusal);
         return -1;
     }
     clear_queue(svc);
@@ -541,9 +591,10 @@ static int manual_accept(deneb_print_service_t *svc, uint64_t request, bool mate
                          char *reply, size_t reply_sz)
 {
     /* Check the entire expanded batch before publishing an operation or
-     * applying any heater targets. Job cleanup uses its own motion policy. */
+     * applying any heater targets. Job cleanup uses its own motion policy.
+     * A material action has made sure where the head is. */
     for (size_t i = 0; i < svc->gcode_queue_count; ++i) {
-        if (!plate_allows_manual_line(svc, svc->gcode_queue[i])) {
+        if (!material && !plate_allows_manual_line(svc, svc->gcode_queue[i])) {
             clear_queue(svc);
             deneb_command_reply_error(reply, reply_sz, "build plate not confirmed clear");
             return -1;
@@ -614,10 +665,12 @@ static void queue_line(deneb_print_service_t *svc, const char *line)
  * action starts in front of it. A plain G28 moves all axes at once. Lower the
  * plate first, so that the head never crosses it close by, as after a leveling
  * step. A person can have worked at a cold nozzle, so heating it starts with
- * the homing again. The caller has checked that the plate is clear. */
+ * the homing again. The caller has checked that the plate is clear. In a pause
+ * it is not, and the change has already moved the head without homing. */
 static void queue_park(deneb_print_service_t *svc)
 {
-    if (svc->status.head_t_set > 0 && deneb_manual_position_in_front(&svc->manual_position))
+    if (svc->job_active ||
+        (svc->status.head_t_set > 0 && deneb_manual_position_in_front(&svc->manual_position)))
         return;
     queue_line(svc, DENEB_GCODE_ABSOLUTE_MODE);
     queue_line(svc, DENEB_GCODE_HOME_Z);
@@ -659,24 +712,37 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
             goto refused;
         return deneb_command_reply_ok(reply, reply_sz, "material load ending");
     }
-    if (manual_admit(svc, reply, reply_sz))
+    bool paused = svc->status.state == DENEB_PRINT_STATE_PAUSED;
+    if (paused ? change_admit(svc, action, target, reply, reply_sz) :
+                 manual_admit(svc, reply, reply_sz))
         return -1;
-    if (target && plate_occupied(svc)) {
+    if (target && !paused && plate_occupied(svc)) {
         deneb_command_reply_error(reply, reply_sz, "build plate not confirmed clear");
         return -1;
     }
     if (!strcmp(action, "set")) {
         char line[32];
-        if ((svc->status.state != DENEB_PRINT_STATE_MANUAL_HEATING &&
+        if ((!paused && svc->status.state != DENEB_PRINT_STATE_MANUAL_HEATING &&
              svc->status.state != DENEB_PRINT_STATE_IDLE &&
              svc->status.state != DENEB_PRINT_STATE_COMPLETE) ||
-            (target && svc->status.bed_t_set != 0) ||
+            (target && !paused && svc->status.bed_t_set != 0) ||
             deneb_gcode_format_nozzle_target(target, line, sizeof(line)))
             goto refused;
         if (target) {
             queue_park(svc);
             queue_line(svc, line);
-            return manual_accept(svc, request, true, reply, reply_sz);
+            if (manual_accept(svc, request, true, reply, reply_sz))
+                return -1;
+            if (paused) {
+                deneb_pause_change_start(svc);
+                update_material_phase(svc);
+            }
+            return 0;
+        }
+        if (paused) {
+            if (changing_material(svc))
+                deneb_gcode_control_end_change(svc, DENEB_MANUAL_NONE, false);
+            return deneb_command_reply_ok(reply, reply_sz, "material target accepted");
         }
         /* Nothing to wait for: switch off at once, wherever the head is. */
         if (deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, svc->serial_ready, line))
@@ -722,7 +788,9 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
     queue_line(svc, seq.lines[0]);
     queue_line(svc, seq.lines[1]);
     svc->material_move_index = svc->gcode_queue_count - 1;
-    if (svc->material_loading) {
+    if (svc->material_loading && paused) {
+        queue_line(svc, DENEB_GCODE_WAIT_FOR_MOVES); /* or M401 from finish_load() */
+    } else if (svc->material_loading) {
         /* Nothing is left to do hot. Pull the filament out of the melt zone,
          * then cool: M104 does not wait for the moves before it. */
         queue_line(svc, DENEB_GCODE_WAIT_FOR_MOVES);

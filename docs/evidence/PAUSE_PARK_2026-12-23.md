@@ -240,7 +240,7 @@ as in a run without a pause.
   the four nozzle sizes. It parks after every line, also during the prime.
 - 20 jobs with home offsets, three of them after a start of the service with an
   offset on every axis. Pause parks after the normal preparation, also after a
-  manual Home or move. That preparation is `G90`, `M220 S100`, `M221 S100`,
+  manual Home or move. That preparation is `G90`, `M220 S100`, `M221 S100`, `M203 E45`,
   `M206 X0 Y0 Z0`, `G28 X Y Z` and `G0 X105 Y0 F9000`, and the test compares it line
   by line. Pause holds in a job whose preparation starts after `M206`, after an
   offset that the job sets, and when an `M206` gets lost. The simulated controller

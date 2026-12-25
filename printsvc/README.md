@@ -101,6 +101,10 @@ identity.
   plus all outstanding ACKs. A parked head then refills the nozzle, returns
   above the saved point, goes down to it, and restores the extruder
   position, modes and feed rate before streaming.
+  A parked job also takes a
+  [material change](../docs/BACKEND_IPC_PROTOCOL.md#material-change-during-a-pause).
+  Resume then waits until the change has ended and the settings confirm the
+  loaded material.
   [Parking](../docs/evidence/PAUSE_PARK_2026-12-23.md) and
   [holding in place](../docs/evidence/PAUSE_STOP_2026-12-11.md) have
   evidence records with the open target checks.

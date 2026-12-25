@@ -194,6 +194,30 @@ void deneb_motion_policy_return(deneb_motion_policy_t *policy,
     policy_addf(policy, "G0 F%.3f", to->feedrate);
 }
 
+void deneb_motion_policy_change(deneb_motion_policy_t *policy)
+{
+    policy_clear(policy);
+    policy_addf(policy, "G0 Z%.0f F%d", DENEB_GCODE_MAX_POSITION_Z_MM, PARK_Z_FEEDRATE);
+    policy_add(policy, DENEB_GCODE_FRONT_CENTER);
+    policy_add(policy, DENEB_GCODE_WAIT_FOR_MOVES);
+}
+
+void deneb_motion_policy_change_end(deneb_motion_policy_t *policy,
+                                    const deneb_position_tracker_t *start, bool moving, bool loaded)
+{
+    policy_clear(policy);
+    if (moving)
+        policy_add(policy, DENEB_GCODE_STOP_MATERIAL);
+    /* The way back feeds with the flow of the job, so this has to as well. */
+    policy_addf(policy, "M221 S%.3f", start->flow);
+    if (loaded && start->pulled_back > 0)
+        policy_addf(policy, "G1 E%.5f F%d", -start->pulled_back, PARK_E_FEEDRATE);
+    policy_add(policy, "M104 S0");
+    policy_addf(policy, "M203 E%.3f", start->feeder_limit);
+    policy_addf(policy, "G92 E%.5f", start->position[DENEB_AXIS_E]);
+    policy_add(policy, DENEB_GCODE_WAIT_FOR_MOVES);
+}
+
 bool deneb_motion_policy_resume_target_valid(float nozzle_setpoint)
 {
     return isfinite(nozzle_setpoint) && nozzle_setpoint >= 1.0f &&

@@ -262,6 +262,17 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-pause-park-tests COMMAND deneb-pause-park-tests)
     set_tests_properties(deneb-pause-park-tests PROPERTIES TIMEOUT 30)
 
+    add_executable(deneb-pause-material-tests tests/test_pause_material.c)
+    target_compile_options(deneb-pause-material-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-pause-material-tests PRIVATE deneb-printsvc-core m
+        "-Wl,--wrap=clock_gettime")
+    if(DENEB_IMAGE_STORAGE)
+        target_sources(deneb-pause-material-tests PRIVATE tests/job_storage_fixture.c)
+        target_link_options(deneb-pause-material-tests PRIVATE -Wl,--wrap=deneb_sd_acquire_action)
+    endif()
+    add_test(NAME deneb-pause-material-tests COMMAND deneb-pause-material-tests)
+    set_tests_properties(deneb-pause-material-tests PROPERTIES TIMEOUT 30)
+
     add_executable(deneb-position-tracker-tests tests/test_position_tracker.c)
     target_compile_options(deneb-position-tracker-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-position-tracker-tests PRIVATE deneb-printsvc-core m)

@@ -63,6 +63,7 @@ static const struct {
     {"{\"status\":\"error\",\"message\":\"busy\"}", -1},
     {"{\"status\":\"stale\",\"message\":\"Print job changed\"}", DENEB_COMMAND_STALE},
     {"{\"status\":\"preparing\",\"message\":\"no pause yet\"}", DENEB_COMMAND_PREPARING},
+    {"{\"status\":\"material\",\"message\":\"no material loaded\"}", DENEB_COMMAND_MATERIAL},
     {"{\"status\":\"prepared\"}", DENEB_COMMAND_UNCONFIRMED},
     {"{\"status\":\"ok\",\"message\":\"accepted\"}", 0},
     {"{\"status\":\"ok\"", DENEB_COMMAND_UNCONFIRMED},

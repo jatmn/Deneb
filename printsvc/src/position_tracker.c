@@ -321,6 +321,10 @@ static void track_m_code(deneb_position_tracker_t *t, unsigned code, const char 
 {
     words_t words;
     switch (code) {
+    case 203:
+        if (parse_words(args, &words) && has(&words, 'E') && words.value['E' - 'A'] > 0)
+            t->feeder_limit = words.value['E' - 'A'];
+        return;
     case 82:
         t->extruder = DENEB_POSITIONING_ABSOLUTE;
         return;
@@ -344,8 +348,8 @@ static void track_m_code(deneb_position_tracker_t *t, unsigned code, const char 
         return;
     /* Reviewed: no effect on position, origin, modes or feed rate. */
     case 73: case 104: case 105: case 106: case 107: case 109: case 114:
-    case 115: case 119: case 140: case 142: case 190: case 201: case 203:
-    case 204: case 205: case 220: case 290: case 291: case 292:
+    case 115: case 119: case 140: case 142: case 190: case 201: case 204:
+    case 205: case 220: case 290: case 291: case 292:
     case 301: case 304: case 400: case 486: case 12003: case 12005:
     case 12006: case 12030: case 12031: case 12032:
         return;

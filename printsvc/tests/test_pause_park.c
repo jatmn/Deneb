@@ -820,7 +820,7 @@ static void test_home_offset(void)
 {
 #define HOP "\nG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\nG1 Y110 E2\nG1 Y120 E3\n" \
     "G1 Y130 E4\n"
-    static const char prepare[] = "G90\nM220 S100\nM221 S100\nM206 X0 Y0 Z0\nG28 X Y Z\n"
+    static const char prepare[] = "G90\nM220 S100\nM221 S100\nM203 E45\nM206 X0 Y0 Z0\nG28 X Y Z\n"
         "G0 X105 Y0 F9000\n";
     static const struct {
         bool starts; /* the service, while all three axes have an offset */
@@ -831,12 +831,12 @@ static void test_home_offset(void)
         const char *manual; /* before the job */
     } jobs[] = {
         {true, "M83\nM82" HOP, true},
-        {true, "M83\nM82" HOP, false, .without = 4}, /* up to M206 */
+        {true, "M83\nM82" HOP, false, .without = 5}, /* up to M206 */
         {false, "M83\nM82" HOP, true},
         {false, "M206 X10" HOP, false},
         {false, "M83\nM82" HOP, true},
         {false, "M206 X10 Y-1 Z1\nG28" HOP, false},
-        {false, "M83\nM82" HOP, false, .without = 4},
+        {false, "M83\nM82" HOP, false, .without = 5},
         {false, "M206 X10\nG28\nM206 X0 Y0\nG28" HOP, false, "M206 X0 Y0"},
         {false, "M206 X0" HOP, true},
         {false, "M206 X10\nM206 X0" HOP, false},

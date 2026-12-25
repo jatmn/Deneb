@@ -32,8 +32,9 @@ Each heat wait of a job has its own limit: 30 minutes for the plate and
 3 minutes for the nozzle. That covers the wait during preparation and each
 `M190` or `M109` in the file. A wait for both counts the plate first, and the
 nozzle's time starts when the plate is ready. Pause stops the count, and Resume
-continues it for the plate. The nozzle is off during Pause, so Resume heats it
-again within its own 10-minute limit.
+continues it for the plate. The nozzle is off at the end of Pause and of a
+[material change](BACKEND_IPC_PROTOCOL.md#material-change-during-a-pause), so
+Resume heats it again within its own 10-minute limit.
 
 None of these limits is a controller fault. The job ends through the same cleanup as
 an operator's Stop, and the reason stays in the status until the build plate is

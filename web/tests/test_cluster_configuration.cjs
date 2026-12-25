@@ -238,7 +238,8 @@ async function checkPendingActions(socketPath, tmp) {
         assert.deepEqual(await action('resume'), {message: 'OK'});
 
         // A Pause that comes too early says so on both routes, and works later.
-        const state = (status) => requestJson(socketPath, '/api/v1/print_job/state', 2000, '"pause"', status);
+        const state = (status, verb = 'pause') =>
+            requestJson(socketPath, '/api/v1/print_job/state', 2000, JSON.stringify(verb), status);
         const preparing = path.join(tmp, 'still-preparing');
         const early = {message: 'Pause is not possible yet. The print has to heat the nozzle first.'};
         const sent = accepted();
@@ -249,6 +250,14 @@ async function checkPendingActions(socketPath, tmp) {
         fs.unlinkSync(preparing);
         assert.deepEqual(await action('pause'), {message: 'OK'});
         assert.deepEqual(await state(200), {message: 'OK'});
+        assert.deepEqual(accepted(), [...sent, 'PAUSE', 'PAUSE']);
+        // So does a Resume that waits for a material change.
+        const changing = path.join(tmp, 'material-open');
+        const open = {message: 'Resume is not possible yet. Finish the material change on the touchscreen first.'};
+        mark(changing);
+        assert.deepEqual(await action('resume', 409), open);
+        assert.deepEqual(await state(409, 'resume'), open);
+        fs.unlinkSync(changing);
         assert.deepEqual(accepted(), [...sent, 'PAUSE', 'PAUSE']);
         fs.writeFileSync(path.join(tmp, 'accepted-commands'), sent.join('\n') + '\n');
         assert.deepEqual(accepted(), [...beforeClear, 'RESUME', 'RESUME']);

@@ -32,6 +32,7 @@ typedef struct {
     int position_lost; /* set by a poll that saw the controller start again */
     int allow_sequence_resync;
     int hold_position;
+    bool filament_may_move; /* a held position leaves E free */
     int expect_position; /* a drained command list ends with M114 */
 } deneb_motion_runtime_t;
 

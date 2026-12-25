@@ -57,7 +57,10 @@ typedef struct {
     float home_y;
     float home_z;
     bool home_distance_valid;
-    bool resume_needs_stop; /* Valid only during a settled Pause. */
+    /* Valid only during a settled Pause. */
+    bool resume_needs_stop;
+    int change_target; /* least nozzle target for a material change, 0 if none is possible */
+    bool needs_load; /* a change has moved the filament, but not loaded any: no Resume */
     bool pause_unavailable; /* As of the last published frame. */
     unsigned int flow_inflight;
     unsigned int flow_sent;

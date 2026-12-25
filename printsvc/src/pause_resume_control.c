@@ -11,6 +11,7 @@
 #include "print_control.h"
 #include "print_state_rules.h"
 #include "service_context.h"
+#include "settings_store.h"
 #include "status_state.h"
 
 #include <math.h>
@@ -52,7 +53,7 @@ static int position_is_valid(const deneb_status_t *status)
 static bool position_matches(const deneb_status_t *status,
                              const deneb_position_tracker_t *expected)
 {
-    const float reported[] = {status->x, status->y, status->z, status->e};
+    const float reported[DENEB_AXES] = {status->x, status->y, status->z, status->e};
     for (int axis = 0; axis < DENEB_AXES; axis++) {
         if (!(fabsf(reported[axis] - expected->position[axis]) <=
               DENEB_PAUSE_POSITION_TOLERANCE_MM))
@@ -65,9 +66,11 @@ static int check_held_position(deneb_print_service_t *svc)
 {
     if (!svc->paused_position_valid)
         return 0;
+    /* Only the filament moves during a material change. */
     if (position_is_valid(&svc->status) &&
         svc->paused_x == svc->status.x && svc->paused_y == svc->status.y &&
-        svc->paused_z == svc->status.z && svc->paused_e == svc->status.e)
+        svc->paused_z == svc->status.z &&
+        (svc->paused_e == svc->status.e || svc->park.stage == DENEB_PARK_CHANGING))
         return 0;
 
     svc->paused_position_valid = 0;
@@ -97,6 +100,14 @@ static int fail_moves(deneb_print_service_t *svc, deneb_error_code_t code, const
     return -1;
 }
 
+/* Whether the controller would move filament now */
+static bool nozzle_melts(const deneb_print_service_t *svc)
+{
+    return svc->status.head_t_cur >= DENEB_PAUSE_MIN_EXTRUDE_C &&
+           deneb_service_context_monotonic_ms() - svc->status.head_report_ms <
+               DENEB_STATUS_STALE_MS;
+}
+
 static bool can_park(const deneb_print_service_t *svc)
 {
     return svc->serial_ready && !svc->job_prepare_stage && !svc->heater_wait.active &&
@@ -116,10 +127,62 @@ static void leave_part(deneb_print_service_t *svc)
     }
     svc->park.saved = svc->flow.position;
     svc->park.retracted = svc->paused_nozzle_setpoint >= DENEB_PAUSE_MIN_EXTRUDE_C &&
-        s->head_t_cur >= DENEB_PAUSE_MIN_EXTRUDE_C &&
-        deneb_service_context_monotonic_ms() - s->head_report_ms < DENEB_STATUS_STALE_MS;
+        nozzle_melts(svc);
     deneb_motion_policy_park(&svc->pause_policy, &svc->park.saved, svc->park.retracted);
     start_moves(svc, DENEB_PARK_LEAVING);
+}
+
+const char *deneb_pause_change_refusal(const deneb_print_service_t *svc, int target)
+{
+    deneb_park_stage_t stage = svc->park.stage;
+
+    if ((stage != DENEB_PARK_PARKED && stage != DENEB_PARK_CHANGING) ||
+        !svc->paused_position_valid ||
+        (stage == DENEB_PARK_PARKED && !deneb_position_tracker_trusted(&svc->flow.position)))
+        return "print head is not parked";
+    if (!deneb_motion_policy_resume_target_valid(svc->paused_nozzle_setpoint))
+        return "no valid saved nozzle target. Use Stop.";
+    /* The nozzle still holds what the job melted at its own target. */
+    if (target && target < svc->paused_nozzle_setpoint)
+        return "target below the one of the print";
+    return NULL;
+}
+
+void deneb_pause_change_start(deneb_print_service_t *svc)
+{
+    if (svc->park.stage != DENEB_PARK_PARKED)
+        return;
+    svc->park.changed = true;
+    svc->park.change = svc->flow.position;
+    svc->park.change_result = DENEB_MANUAL_NONE;
+    svc->park.change_heat_off_id = 0;
+    svc->paused_position_valid = 0;
+    deneb_motion_policy_change(&svc->pause_policy);
+    start_moves(svc, DENEB_PARK_OPENING);
+}
+
+void deneb_pause_change_end(deneb_print_service_t *svc, deneb_manual_state_t result, bool loaded)
+{
+    deneb_position_tracker_t *at = &svc->park.change, *now = &svc->flow.position;
+    bool moving = svc->material_move_target && !loaded;
+
+    /* The change moved the head only as far as these commands went out. The
+     * filament does not count for the print, nor does the height it was fed at. */
+    for (int axis = 0; axis < DENEB_AXIS_E; axis++)
+        at->position[axis] = at->start[axis] = now->position[axis];
+    at->feedrate = now->feedrate;
+    if (loaded && (now->unclear || !nozzle_melts(svc))) {
+        loaded = false;
+        result = DENEB_MANUAL_ERROR;
+    }
+    if (loaded)
+        svc->status.needs_load = false;
+    deneb_motion_policy_change_end(&svc->pause_policy, at, moving, loaded);
+    /* From here on, only a lost command of the end itself counts. */
+    *now = *at;
+    svc->park.change_result = result;
+    svc->paused_position_valid = 0;
+    start_moves(svc, DENEB_PARK_CLOSING);
 }
 
 static int finish_resume(deneb_print_service_t *svc)
@@ -167,7 +230,8 @@ static int poll_pause_position_probe(deneb_print_service_t *svc)
         }
         if (probe) {
             /* The list before this probe has turned the nozzle off. */
-            if (svc->park.stage == DENEB_PARK_NONE || svc->park.stage == DENEB_PARK_LEAVING)
+            if (svc->park.stage == DENEB_PARK_NONE || svc->park.stage == DENEB_PARK_LEAVING ||
+                svc->park.stage == DENEB_PARK_CLOSING)
                 svc->status.head_t_set = 0.0f;
             /* The prior position reply precedes its ACK. Snapshot the report
              * count now that only the Pause probe can supply a position. */
@@ -196,10 +260,17 @@ static int poll_pause_position_probe(deneb_print_service_t *svc)
             return fail_moves(svc, DENEB_ERROR_SERIAL, "print position not restored");
         return finish_resume(svc);
     }
-    if (svc->park.stage == DENEB_PARK_LEAVING) {
+    if (svc->park.stage == DENEB_PARK_CLOSING) {
+        if (svc->flow.position.unclear)
+            return fail_moves(svc, DENEB_ERROR_SERIAL, "material change not ended");
+        /* Checked right below. M401 had hidden from us that no axis moved. */
+        svc->flow.position = svc->park.change;
+    }
+    if (svc->park.stage != DENEB_PARK_NONE) {
         if (!position_matches(&svc->status, &svc->flow.position))
             return fail_moves(svc, DENEB_ERROR_SERIAL, "park position not reached");
-        svc->park.stage = DENEB_PARK_PARKED;
+        svc->park.stage = svc->park.stage == DENEB_PARK_OPENING ? DENEB_PARK_CHANGING :
+                                                                  DENEB_PARK_PARKED;
     }
     svc->paused_x = svc->status.x;
     svc->paused_y = svc->status.y;
@@ -211,6 +282,14 @@ static int poll_pause_position_probe(deneb_print_service_t *svc)
      * target can tell the operator that Resume would be refused. */
     svc->status.resume_needs_stop =
         !deneb_motion_policy_resume_target_valid(svc->paused_nozzle_setpoint);
+    svc->status.change_target = deneb_pause_change_refusal(svc, 0) ? 0 :
+        (int)ceilf(svc->paused_nozzle_setpoint);
+    if (svc->park.change_result != DENEB_MANUAL_NONE)
+        svc->status.manual_state = svc->park.change_result;
+    if (svc->park.change_heat_off_id)
+        svc->status.heat_off_id = svc->park.change_heat_off_id;
+    svc->park.change_result = DENEB_MANUAL_NONE;
+    svc->park.change_heat_off_id = 0;
     return deneb_pause_resume_pause(&svc->status);
 }
 
@@ -397,6 +476,7 @@ int deneb_pause_resume_control_pause(deneb_print_service_t *svc,
     svc->paused_nozzle_setpoint = active_nozzle_target(svc);
     set_phase(&svc->status, DENEB_PRINT_PHASE_PAUSING);
     svc->park = (deneb_pause_park_t){0};
+    svc->status.needs_load = false;
     bool park = can_park(svc);
     if (park)
         deneb_motion_policy_check(&svc->pause_policy);
@@ -439,16 +519,26 @@ static int poll_resume_plate(deneb_print_service_t *svc)
     return 0;
 }
 
+static int refuse_change(char *reply, size_t reply_sz, const char *reason)
+{
+    deneb_command_reply_json(reply, reply_sz, "material", reason);
+    return -1;
+}
+
 int deneb_pause_resume_control_resume(deneb_print_service_t *svc,
                                       char *reply, size_t reply_sz)
 {
     if (!svc || !reply || reply_sz == 0)
         return -1;
-    if (!svc->job_active || svc->gcode_queue_active || svc->abort_cleanup_pending ||
+    if (!svc->job_active || svc->abort_cleanup_pending ||
         svc->finish_cleanup_pending || svc->status.fault) {
         deneb_command_reply_error(reply, reply_sz, "no active print to resume");
         return -1;
     }
+    /* Someone can have a hand at the nozzle. */
+    if (svc->gcode_queue_active || svc->park.stage == DENEB_PARK_CHANGING ||
+        svc->park.stage == DENEB_PARK_CLOSING)
+        return refuse_change(reply, reply_sz, "material change in progress");
 
     if (svc->pause_position_probe_pending || svc->resume_policy_pending) {
         deneb_command_reply_error(reply, reply_sz,
@@ -468,6 +558,16 @@ int deneb_pause_resume_control_resume(deneb_print_service_t *svc,
     if (check_held_position(svc) < 0) {
         deneb_command_reply_error(reply, reply_sz, svc->status.error.detail);
         return -1;
+    }
+    if (svc->status.needs_load)
+        return refuse_change(reply, reply_sz, "no material loaded");
+    /* The print would go on with whatever is in the nozzle now. A person has to
+     * have said what that is, also after a change by hand alone. */
+    if (svc->park.changed) {
+        deneb_print_profile_materials_t settings;
+        (void)deneb_settings_read_materials(&settings); /* a failure confirms nothing */
+        if (!settings.confirmed[0])
+            return refuse_change(reply, reply_sz, "loaded material not confirmed");
     }
     if (deneb_motion_policy_resume(&svc->resume_policy, svc->paused_nozzle_setpoint) < 0) {
         deneb_command_reply_error(reply, reply_sz, "no valid saved nozzle target. Use Stop.");

@@ -72,7 +72,8 @@ Frame format: "10001<{json_payload}"
   even if the frame arrives later. Older or full frames may omit it.
 - The optional string `heatOffId` is present after the service turned off
   manual heaters that nobody had used for 30 minutes and the controller
-  reported both targets as 0. Its value is a nonzero
+  reported both targets as 0. After a material change during
+  a pause only the nozzle goes off. Its value is a nonzero
   unsigned 64-bit integer in decimal, with a new one for each time. It
   disappears when a heater is on again. The touchscreen shows it as a notice
   and remembers a dismissal itself.
@@ -418,7 +419,8 @@ the front center: `G28 Z`, which lowers the plate, `G28 X Y`, X105 Y0 and
 `M400`. The service skips this only while the nozzle has a target and the
 position that it follows, as described below for manual commands, is that place.
 While `plateId` is present, or the plate record cannot be read, it refuses all
-of these actions.
+of these actions. The only exception is a
+[change during a pause](#material-change-during-a-pause).
 
 Material `set` names the requested temperature and previous setpoint. A
 `set` above 0 is an operation with its own `manualId`: it completes when the
@@ -448,7 +450,7 @@ for `load` or `unload`. It is absent between the two and once the end of a load
 has begun. `finish` is accepted only during phase 2 of a load, so a client
 offers it only then.
 
-During standalone heating, `materialSampleMs` is the decimal string
+During standalone heating and a pause, `materialSampleMs` is the decimal string
 of the local monotonic time in milliseconds when the service requested
 a fresh, in-range T0 reading confirmed by the matching numbered M105 ACK.
 The touchscreen requires a probe newer than the last accepted Set and
@@ -483,7 +485,8 @@ A new `M104` or `M140`, also with the same target, and a material action that
 moves filament count as use. Such an action is never cut short: the time starts
 again at its end. Nothing else counts, so fan and light commands leave the time
 as it is, also in a manual queue. The heaters wait for the end of such a queue.
-The limit never applies during a job, a pause or their cleanup.
+The limit does not apply during a job, a pause or their cleanup, except to the
+nozzle in a [material change](#material-change-during-a-pause).
 The targets stay in the status until the controller reports both as 0. Only
 then `heatOffId` appears. The service repeats lost packets or both commands
 every 3 seconds. After eight tries without that report it latches a `serial`
@@ -550,7 +553,8 @@ Manual motion and macros are rejected while a print or its lifecycle cleanup
 owns execution. Single heater, fan and light adjustments remain available
 outside manual queues and pause/resume/cleanup transitions. A heater held by a
 print heat wait, including a wait saved across Pause, rejects target changes
-until that wait is satisfied. Pause also holds the nozzle off while paused.
+until that wait is satisfied. Pause also holds the nozzle off while paused,
+except for a [material change](#material-change-during-a-pause).
 Pause and Resume require an active print. Pause also needs a nozzle target that
 Resume can return to. A file that homes or waits for the plate first has none
 yet, and Resume counts as preparing until the print goes on. Pause then returns `"status":"preparing"` and changes nothing. The same
@@ -617,6 +621,68 @@ the controller requests a resend of commands submitted before the cancel, or the
 deadline expires, host work stops and the service reports an error.
 `M401` is an ordinary queued Connect command, so cancellation acceptance is not
 an immediate physical-stop guarantee.
+
+### Material change during a pause
+
+While a job is Paused, the service takes the material actions `set`, `load`,
+`unload` and `finish`. It refuses `feed`, `retract`, raw G-code and other
+macros as before. The optional status number `changeTarget` tells that a change
+is possible, and it is the lowest nozzle target for one: the saved target of the
+job, because its material is still in the nozzle. Without this field the service
+refuses the change:
+
+| Reply | Reason |
+| --- | --- |
+| `print head is not parked` | Pause held in place, so the nozzle can be over the part. |
+| `no valid saved nozzle target. Use Stop.` | Resume would be refused too. |
+| `target below the one of the print` | The `set` is lower than `changeTarget`. |
+
+The first `set` opens the change. The part is on the plate, so nothing homes.
+From the park position the plate goes straight down to Z205, then the head goes
+to the front center, X105 Y0. `M114` has to confirm that place before the nozzle
+heats. It stays there, and all filament moves happen there. The plate keeps its
+target. `load` and `unload` run as described above, but a load does not end with
+its own 2 mm retract.
+
+A finished or shortened load, `set` with target 0, `CANCEL_MANUAL`, a lost
+temperature and the heat limit all end the change with the same commands:
+
+1. `M401`, if a filament move could still run.
+2. `M221` with the flow of the job.
+3. After a load, `G1 E-…` with the distance that the filament was pulled back at
+   the end of Pause. That is 16.5 mm, plus what the job itself had retracted.
+4. `M104 S0`, `M203 E` with the feeder limit of the job, `G92 E` with the
+   extruder position at the end of Pause, and `M400`.
+
+`M114` then has to match. So the controller is in the state in which Pause left
+it, and the new filament is as far from the tip of the nozzle as the old one was.
+Resume is the same with and without a change: it heats to the target of the job
+and feeds back what Pause retracted.
+
+The print stays Paused all the time. `manualState` becomes complete, cancelled or
+failed when the end is confirmed. Resume waits for the person at the printer:
+
+| Reply | Reason |
+| --- | --- |
+| `material change in progress` | The change is still open, or its end is not confirmed yet. |
+| `no material loaded` | An unload, or a load that did not end. `needsLoad=true` reports it from the first move until a load is complete. |
+| `loaded material not confirmed` | A change was opened in this pause, and the settings do not count the selected material as loaded. |
+
+The last rule also applies if the feeder has not moved, because somebody can have
+changed the filament by hand at the hot nozzle. The service reads the settings again
+at each Resume, within 1.5 seconds, and a failed read confirms nothing. A client
+confirms the material as after any other load, with `deneb_settings_confirm_load`.
+All three replies have `"status":"material"`. Nothing has changed then, and both HTTP
+routes answer with 409 and a message.
+
+Stop ends the print at any time. If a command of the change is not
+confirmed within 60 seconds, or the head is not where it should be, the job ends
+with a `serial` fault, as in Pause. If the service restarts, the job is lost. The new
+one first turns the heaters off and ends a running move, as at every start. The plate
+is still occupied, so no material action moves or heats after that.
+
+Thirty minutes after the last filament move the change ends by itself, with a
+`heatOffId`. The print stays Paused.
 
 UI/Web readiness expires after five seconds without a status publication.
 Expiration retains the last observation for display but marks it disconnected;

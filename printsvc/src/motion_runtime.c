@@ -199,7 +199,8 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
         /* A second position report in this same read batch must not hide
          * a change seen while paused or waiting for a reheat. */
         if (runtime->hold_position &&
-            (x != status->x || y != status->y || z != status->z || e != status->e)) {
+            (x != status->x || y != status->y || z != status->z ||
+             (e != status->e && !runtime->filament_may_move))) {
             runtime->status->state = DENEB_PRINT_STATE_ERROR;
             runtime->status->error = deneb_error_make(
                 DENEB_ERROR_SERIAL, "position changed while paused");
