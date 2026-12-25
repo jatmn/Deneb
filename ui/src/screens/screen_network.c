@@ -50,7 +50,6 @@ static lv_timer_t *wifi_toggle_timer;
 #define FOLLOW_COUNT 10
 static lv_timer_t *follow_timer;
 static int follow_left;
-static bool follow_settled;
 static uint32_t follow_mark;
 static enum { IMPORT_WIFI, IMPORT_ETH, FORGET_WIFI, SAVE_WIFI } network_action;
 #ifdef DENEB_IMAGE_ADMIN
@@ -213,19 +212,26 @@ static void stop_following(void)
     follow_timer = NULL;
 }
 
-/* One number for the printer's IPv4 addresses and where they are. */
-static uint32_t address_mark(void)
+/* One number for the printer's IPv4 addresses and where they are. Also say
+ * whether one of the two status lines shows each of them. */
+static uint32_t address_mark(bool *shown)
 {
     struct ifaddrs *all;
     uint32_t mark = 0;
+    *shown = true;
     if (getifaddrs(&all))
         return 0;
     for (const struct ifaddrs *i = all; i; i = i->ifa_next) {
         struct sockaddr_in address;
-        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET)
+        char text[INET_ADDRSTRLEN] = "";
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !strcmp(i->ifa_name, "lo"))
             continue;
         memcpy(&address, i->ifa_addr, sizeof(address));
         mark = mark * 31 + ntohl(address.sin_addr.s_addr) + (unsigned char)i->ifa_name[0];
+        inet_ntop(AF_INET, &address.sin_addr, text, sizeof(text));
+        if (!strstr(lv_label_get_text(wifi_status_label), text) &&
+            !strstr(lv_label_get_text(eth_status_label), text))
+            *shown = false;
     }
     freeifaddrs(all);
     return mark;
@@ -233,18 +239,19 @@ static uint32_t address_mark(void)
 
 static void show_connections(void)
 {
-    follow_mark = address_mark();
+    bool shown;
+    follow_mark = address_mark(&shown);
     refresh_wifi_status();
     refresh_eth_status();
-    follow_settled = follow_mark == address_mark();
 }
 
-/* The status lines run programs, which holds up the screen. So only a new
- * address, or one that changed while they ran, makes them run again. */
+/* The status lines run programs, which holds up the screen. So they run again
+ * only for a changed address, or for one that they missed. */
 static void follow_timer_cb(lv_timer_t *timer)
 {
     (void)timer;
-    if (!follow_settled || follow_mark != address_mark())
+    bool shown;
+    if (follow_mark != address_mark(&shown) || !shown)
         show_connections();
     if (--follow_left <= 0)
         stop_following();
@@ -253,10 +260,10 @@ static void follow_timer_cb(lv_timer_t *timer)
 /* Show the connections now, and the new address once it is there. */
 static void follow_connections(void)
 {
-    show_connections();
     stop_following();
     if (!network_screen)
         return;
+    show_connections();
     follow_left = FOLLOW_COUNT;
     follow_timer = lv_timer_create(follow_timer_cb, FOLLOW_PERIOD_MS, NULL);
 }

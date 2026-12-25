@@ -26,7 +26,7 @@ static const char *shown_ssid = "Test ' station";
 static unsigned uci_reads;
 static const char *radio_off = "1", *station_off = "1"; /* A powered-off station is still saved. */
 static const char *wire = "";
-static bool drop, dropped; /* The address goes during the next answer, for a moment. */
+static bool fail; /* The next answer about the address stays out. */
 
 int backend_manual_action_allowed(void) { return idle; }
 int backend_is_stop_print_inflight(void) { return stopping; }
@@ -49,9 +49,8 @@ void __wrap_net_read_command(char *buf, size_t size, const char *cmd)
     if (strstr(cmd, "radio0.disabled")) value = radio_off;
     if (strstr(cmd, "sta.disabled")) value = station_off;
     if (strstr(cmd, "addr show eth0")) {
-        value = drop ? "" : wire;
-        dropped = drop;
-        drop = false;
+        value = fail ? "" : wire;
+        fail = false;
     }
     snprintf(buf, size, "%s", value);
 }
@@ -66,8 +65,7 @@ int __wrap_getifaddrs(struct ifaddrs **all)
         { .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[1] },
     };
     address[0].sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    list[1].ifa_next = *wire && !dropped ? &list[2] : NULL;
-    dropped = false;
+    list[1].ifa_next = *wire ? &list[2] : NULL;
     assert(!*wire || inet_pton(AF_INET, wire, &address[1].sin_addr) == 1);
     *all = list;
     return 0;
@@ -125,9 +123,9 @@ static void wait_ms(int ms)
     }
 }
 
-/* The address comes a few seconds after the change, and a lost one goes. One
- * that is away only while the page asks for it shows at the next look. Without
- * a change the page asks nothing, and after 20 seconds it no longer looks. */
+/* The address comes a few seconds after the change, and a lost one goes. When
+ * one answer fails, the page asks again at the next look. Without a change it
+ * asks nothing, and after 20 seconds it no longer looks. */
 static void check_followed(void)
 {
     const char *none = locale_get("network.not_connected");
@@ -139,15 +137,18 @@ static void check_followed(void)
     wait_ms(4000);
     assert(uci_reads == reads);
     wire = "192.0.2.10";
-    drop = true;
+    fail = true;
     wait_ms(2000);
-    assert(label(lv_screen_active(), none) && !drop);
+    assert(label(lv_screen_active(), none) && !fail);
     wait_ms(2000);
     assert(label(lv_screen_active(), "192.0.2.10 (DHCP)"));
-    wait_ms(12000);
     wire = "";
+    wait_ms(2000);
+    assert(label(lv_screen_active(), none));
     wait_ms(10000);
-    assert(label(lv_screen_active(), "192.0.2.10 (DHCP)"));
+    wire = "192.0.2.9";
+    wait_ms(10000);
+    assert(label(lv_screen_active(), none));
 }
 
 /* The fixture UCI accepts only these two synthetic values. Drive the
