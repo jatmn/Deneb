@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* A heater that stays short of its target ends the job, over the serial link. */
+/* A heater that stays short of its target ends the job, over the serial link.
+ * So does a file that can no longer be read. */
 #include "fake_connect.h"
 #include "plate.h"
 #include "status_state.h"
 
+#include <fcntl.h>
 #include <inttypes.h>
 #include <sys/stat.h>
 
@@ -84,7 +86,7 @@ static void hold(long long ms, int state)
 }
 
 /* The normal Stop, then Idle with the reason. */
-static void expect_stop(const char *key, const char *detail)
+static void expect_reason(const char *key, const char *category, const char *detail)
 {
     const char *result = "";
     for (int i = 0; i < 20 && svc.status.state != DENEB_PRINT_STATE_IDLE; ++i) {
@@ -97,7 +99,7 @@ static void expect_stop(const char *key, const char *detail)
     assert(sent("M401") && !strcmp(f.log[f.count - 1], "M84"));
     assert(!f.target[0] && !f.target[1] && !sent("G1 X10 Y10"));
     assert(seen.has_error && !strcmp(seen.error_key, key) && !strcmp(seen.error_detail, detail));
-    assert(!strcmp(seen.error_category, "heating") && !strcmp(result, key));
+    assert(!strcmp(seen.error_category, category) && !strcmp(result, key));
 
     /* The reason stays until the operator has looked at the plate. */
     char clear[64];
@@ -108,6 +110,11 @@ static void expect_stop(const char *key, const char *detail)
     assert(!seen.has_error && deneb_status_state_print_start_allowed(&seen) &&
            deneb_status_state_heater_allowed(&seen));
     stop();
+}
+
+static void expect_stop(const char *key, const char *detail)
+{
+    expect_reason(key, "heating", detail);
 }
 
 static void test_plate(void)
@@ -270,6 +277,35 @@ static void test_resume_last_reading(bool loses_target)
     assert(cold + unconfirmed + resumed == 8 * (LAST + 1));
 }
 
+/* A USB drive that is pulled out in the middle of a print. The service has read
+ * ahead, so the print goes on until the next block of the file. */
+static void test_lost_file(void)
+{
+    static char text[200000];
+    size_t used = (size_t)sprintf(text, "M140 S60\nM109 S210\n");
+    for (int x = 1; used < sizeof(text) - 1100; ++x)
+        used += (size_t)sprintf(text + used, "G1 X%d Y20\n;%01000d\n", x, 0);
+    strcpy(text + used, "G1 X10 Y10\n");
+    start(text, "");
+    /* The check of a longer file takes real time. */
+    for (int i = 0; i < 10000 && svc.job_check; ++i) {
+        usleep(1000);
+        fake_turn(&f, &svc, 0);
+    }
+    until_wait(FAKE_NOZZLE);
+    f.current[FAKE_NOZZLE] = 210;
+    until("G1 X5 Y20");
+    assert(svc.status.state == DENEB_PRINT_STATE_PRINTING && f.target[FAKE_NOZZLE] == 210);
+
+    int gone = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    assert(gone >= 0 && dup2(gone, svc.job_stream.fd) == svc.job_stream.fd && !close(gone));
+    for (int i = 0; i < 20000 && svc.status.state == DENEB_PRINT_STATE_PRINTING; ++i)
+        fake_turn(&f, &svc, 50);
+    assert(svc.status.state == DENEB_PRINT_STATE_ABORTING);
+    assert(sent("G1 X50 Y20") && !sent("G1 X100 Y20"));
+    expect_reason("job_unreadable", "storage", "job stream read failed");
+}
+
 int main(void)
 {
     char dir[] = "./heat-XXXXXX";
@@ -285,6 +321,7 @@ int main(void)
     test_resume_nozzle(208.5);
     test_resume_last_reading(false);
     test_resume_last_reading(true);
+    test_lost_file();
     assert(!chdir("..") && !rmdir(dir));
     return 0;
 }

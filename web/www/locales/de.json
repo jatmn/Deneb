@@ -341,5 +341,6 @@
   "web.jobs.result.error": "Fehler",
   "web.jobs.result.interrupted": "Unterbrochen",
   "web.jobs.result.bed_timeout": "Gestoppt: Druckbett zu kalt",
-  "web.jobs.result.nozzle_timeout": "Gestoppt: Düse zu kalt"
+  "web.jobs.result.nozzle_timeout": "Gestoppt: Düse zu kalt",
+  "web.jobs.result.job_unreadable": "Gestoppt: Datei nicht lesbar"
 }

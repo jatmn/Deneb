@@ -341,5 +341,6 @@
   "web.jobs.result.error": "Fout",
   "web.jobs.result.interrupted": "Onderbroken",
   "web.jobs.result.bed_timeout": "Gestopt: plaat te koud",
-  "web.jobs.result.nozzle_timeout": "Gestopt: spuitmond te koud"
+  "web.jobs.result.nozzle_timeout": "Gestopt: spuitmond te koud",
+  "web.jobs.result.job_unreadable": "Gestopt: bestand niet leesbaar"
 }

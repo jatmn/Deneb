@@ -67,11 +67,14 @@ If the screen is closed after **Start** but before the service has opened
 the file, the service reports that it failed to open the job file. That
 check comes before any heating or motion.
 
-**Unplug during a print.** Reads from the open descriptor fail. The
-streamer stops with `job stream read failed` and a storage fault. The
-fault shutdown retires queued motion and sends `M401`, `M104 S0` and
-`M140 S0`. A stick that stops answering without disconnecting is not
-covered: the service reads in its control loop.
+**Unplug during a print.** This is no longer the behavior: a failed read now
+ends the job as Stop does, see [the policy](../FAULT_POLICY.md#a-job-file-that-is-gone).
+Before, reads from the open descriptor failed, and the
+streamer stopped with `job stream read failed` and a storage fault. The
+fault shutdown retired queued motion and sent `M401`, `M104 S0` and
+`M140 S0`. The printer then stayed in the error state until a restart. A stick
+that stops answering without disconnecting is not covered: the service reads
+in its control loop.
 
 ## USB consumers
 

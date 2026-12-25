@@ -341,5 +341,6 @@
   "web.jobs.result.error": "Error",
   "web.jobs.result.interrupted": "Interrupted",
   "web.jobs.result.bed_timeout": "Stopped: plate too cold",
-  "web.jobs.result.nozzle_timeout": "Stopped: nozzle too cold"
+  "web.jobs.result.nozzle_timeout": "Stopped: nozzle too cold",
+  "web.jobs.result.job_unreadable": "Stopped: file not readable"
 }

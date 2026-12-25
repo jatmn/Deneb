@@ -1540,8 +1540,7 @@ static void test_job_streamer_policy(void)
     assert(status.time_left == 0);
 
     /* A USB job read from a removed drive fails on its open descriptor.
-     * The job stops with a storage fault and sends nothing further. The
-     * fault shutdown test below covers the heater-off commands. */
+     * That sends nothing further and asks for the normal Stop. */
     deneb_status_init(&status);
     deneb_flow_init(&flow);
     deneb_heater_wait_init(&wait);
@@ -1558,12 +1557,13 @@ static void test_job_streamer_policy(void)
     serial_ready = 1;
     unsigned int sent_before_unplug = flow.sent_count;
     assert(deneb_job_streamer_poll(&streamer) == -1);
-    assert(!job_active && !finish_cleanup_pending && !wait.active);
-    assert(stream.fd < 0 && deneb_flow_inflight(&flow) == 0);
+    assert(abort_requested && job_active && !finish_cleanup_pending);
     assert(flow.sent_count == sent_before_unplug);
-    assert(status.fault && status.state == DENEB_PRINT_STATE_ERROR);
-    assert(status.error.code == DENEB_ERROR_STORAGE);
-    assert(strstr(status.error.detail, "job stream read failed") != NULL);
+    assert(!status.fault && status.state != DENEB_PRINT_STATE_ERROR);
+    assert(status.error.code == DENEB_ERROR_JOB_UNREADABLE);
+    assert(!strcmp(status.error.detail, "job stream read failed"));
+    assert(deneb_job_streamer_poll(&streamer) == -2);
+    assert(!job_active && stream.fd < 0 && !wait.active);
 
     f = fopen(path, "wb");
     assert(f != NULL);
@@ -7779,7 +7779,12 @@ static void test_fault_after_silence_hides_old_readings(void)
             controller_send(wire[1], "Error:HEATER_ERROR:0\n", 21);
             poll_faulted(&svc);
         } else {
-            svc.job_active = 1; /* Its file cannot be read. */
+            /* It cannot send the next command. */
+            int input = open("/dev/null", O_RDONLY | O_CLOEXEC);
+            assert(input >= 0 && dup2(input, svc.serial.fd) == svc.serial.fd && !close(input));
+            strcpy(svc.gcode_queue[0], "G90");
+            svc.gcode_queue_count = 1;
+            svc.gcode_queue_active = 1;
             assert(deneb_print_service_poll_job(&svc) < 0);
             assert(svc.status.state == DENEB_PRINT_STATE_ERROR);
         }

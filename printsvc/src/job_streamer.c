@@ -265,9 +265,9 @@ static int send_job_startup(deneb_job_streamer_t *streamer)
                              streamer->job_startup_index);
 }
 
-static int stop_for_storage(deneb_job_streamer_t *streamer, const char *detail)
+static int stop_unreadable(deneb_job_streamer_t *streamer, const char *detail)
 {
-    return stop_with_reason(streamer, deneb_error_make(DENEB_ERROR_STORAGE, detail));
+    return stop_with_reason(streamer, deneb_error_make(DENEB_ERROR_JOB_UNREADABLE, detail));
 }
 
 /* G92 X or Y moves the origin that M114 counts from, and homing that axis
@@ -301,7 +301,7 @@ static int poll_job_prepare(deneb_job_streamer_t *streamer)
      * can still abandon the job without issuing any commands. */
     if ((*streamer->job_prepare_stage != DENEB_JOB_PREPARE_HOME ||
          *streamer->job_prepare_index) && !deneb_gcode_stream_protected(streamer->stream))
-        return stop_for_storage(streamer, "print job lost write protection");
+        return stop_unreadable(streamer, "print job lost write protection");
     switch (*streamer->job_prepare_stage) {
         case DENEB_JOB_PREPARE_HOME:
             if (!*streamer->job_prepare_index &&
@@ -360,7 +360,7 @@ static int poll_job_prepare(deneb_job_streamer_t *streamer)
             if (deneb_flow_inflight(streamer->flow) != 0)
                 return 0;
             if (!deneb_gcode_stream_end_prepare(streamer->stream))
-                return stop_for_storage(streamer, "cannot release print job read lease");
+                return stop_unreadable(streamer, "cannot release print job read lease");
             *streamer->job_prepare_stage = DENEB_JOB_PREPARE_DONE;
             return 0;
 
@@ -440,19 +440,8 @@ int deneb_job_streamer_poll(deneb_job_streamer_t *streamer)
         return 0;
 
     rc = deneb_gcode_stream_next(streamer->stream, line, sizeof(line));
-    if (rc < 0) {
-        deneb_gcode_stream_close(streamer->stream);
-        deneb_flow_clear_inflight(streamer->flow);
-        streamer->stream->line_number = 0;
-        *streamer->job_active = 0;
-        clear_job_timer(streamer);
-        *streamer->finish_cleanup_pending = 0;
-        streamer->heater_wait->active = 0;
-        deneb_job_lifecycle_error(streamer->status,
-                                  deneb_error_make(DENEB_ERROR_STORAGE,
-                                                   "job stream read failed"));
-        return -1;
-    }
+    if (rc < 0)
+        return stop_unreadable(streamer, "job stream read failed");
 
     if (rc == 0) {
         if (deneb_flow_inflight(streamer->flow) != 0) {

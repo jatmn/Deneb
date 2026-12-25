@@ -52,6 +52,8 @@ const char *deneb_error_code_key(deneb_error_code_t code)
             return DENEB_PRINT_BED_TIMEOUT;
         case DENEB_ERROR_NOZZLE_TIMEOUT:
             return DENEB_PRINT_NOZZLE_TIMEOUT;
+        case DENEB_ERROR_JOB_UNREADABLE:
+            return DENEB_PRINT_JOB_UNREADABLE;
         case DENEB_ERROR_UNKNOWN:
             return "unknown_fault";
         case DENEB_ERROR_NONE:
@@ -70,6 +72,7 @@ const char *deneb_error_code_category(deneb_error_code_t code)
         case DENEB_ERROR_SERIAL:
             return "serial";
         case DENEB_ERROR_STORAGE:
+        case DENEB_ERROR_JOB_UNREADABLE:
             return "storage";
         case DENEB_ERROR_COMMAND:
             return "command";

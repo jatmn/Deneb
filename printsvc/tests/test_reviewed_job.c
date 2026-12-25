@@ -1194,7 +1194,7 @@ static void check_admission(void)
     svc.serial_ready = 1;
     assert(open("sample.gcode", O_WRONLY | O_NONBLOCK) < 0 && errno == EAGAIN);
     assert(deneb_print_service_poll_job(&svc) < 0 && svc.abort_requested);
-    assert(svc.status.error.code == DENEB_ERROR_STORAGE && !svc.status.fault);
+    assert(svc.status.error.code == DENEB_ERROR_JOB_UNREADABLE && !svc.status.fault);
     assert(!deneb_print_service_poll_job(&svc));
     assert(!svc.job_active && svc.job_stream.fd < 0 && !svc.heater_wait.active);
     assert(svc.abort_cleanup_pending);
@@ -1205,11 +1205,13 @@ static void check_admission(void)
         assert(deneb_job_control_poll_abort_cleanup(&svc) >= 0);
     }
     assert(!svc.abort_cleanup_pending && svc.status.state == DENEB_PRINT_STATE_IDLE);
-    assert(!svc.status.fault && svc.status.error.code == DENEB_ERROR_STORAGE);
-    /* Commands were sent, so this is not a refusal before the start. */
+    assert(!svc.status.fault && svc.status.error.code == DENEB_ERROR_JOB_UNREADABLE);
+    /* Only the plate question is between this and another start. */
     deneb_status_t stopped = svc.status;
-    memset(&stopped.plate_id, 0, sizeof(stopped.plate_id));
+    stopped.plate_id = 1;
     assert(!published_start_allowed(&stopped));
+    stopped.plate_id = 0;
+    assert(published_start_allowed(&stopped));
     char payload[4096];
     assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
     assert(strstr(payload, "\"denebErrorDetail\":\"print job lost write protection\""));
@@ -1227,7 +1229,7 @@ static void check_admission(void)
     assert(deneb_print_service_poll_job(&svc) < 0 && svc.abort_requested);
     assert(!deneb_print_service_poll_job(&svc));
     assert(!svc.abort_cleanup_pending && svc.status.state == DENEB_PRINT_STATE_IDLE);
-    assert(svc.status.error.code == DENEB_ERROR_STORAGE);
+    assert(svc.status.error.code == DENEB_ERROR_JOB_UNREADABLE);
     assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
     assert(!finish_check() && svc.status.error.code == DENEB_ERROR_NONE);
     assert(svc.job_active && svc.status.state == DENEB_PRINT_STATE_PREPARING);

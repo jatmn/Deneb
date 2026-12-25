@@ -511,12 +511,12 @@ static void test_plate_removal(void *pub)
         publish_manual_until(pub, DENEB_MANUAL_NONE);
         assert(!backend_zmq_get_cleanup_job(&job));
     }
-    /* A slow heater ends a print like Stop does. The reason stays for our own
+    /* The service can end a print like Stop does. The reason stays for our own
      * pages, and stock clients still get the removal prompt. A controller
      * fault never looks like a print that waits for its removal. */
     const struct { const char *key, *category; bool prompt; } ends[] = {
         {"bed_timeout", "heating", true}, {"nozzle_timeout", "heating", true},
-        {"serial_fault", "transport", false},
+        {"job_unreadable", "storage", true}, {"serial_fault", "transport", false},
     };
     for (size_t i = 0; i < sizeof(ends) / sizeof(ends[0]); ++i) {
         char reason[128], frame[512];
@@ -1143,6 +1143,7 @@ static void test_fault_help(void *pub)
         {"command_fault", "command", "Error:BED_MAXTEMP_ERROR", NULL, "command"},
         {"bed_timeout", "heating", "build plate too slow", NULL, "slow_bed"},
         {"nozzle_timeout", "heating", "nozzle too slow", NULL, "slow_nozzle"},
+        {"job_unreadable", "storage", "job stream read failed", NULL, "storage"},
         {"marlin_fault", "firmware", "Error:unknown stop", NULL, "firmware"},
         {"new_fault", "new", "", NULL, "other"},
     };
