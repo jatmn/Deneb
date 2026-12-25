@@ -36,8 +36,9 @@ command:
 - Commands that Stop or a cancellation has retired are never sent again. If the
   controller still waits for one of them, that is a fault.
 
-After its own start the service does not know the number yet. It sends only
-`M105` until the controller has taken one.
+After its own start, or when the controller starts again, the service does not know
+the number yet. It sends only `M105` until the controller has taken one, for as long
+as that takes. Meanwhile it refuses to start a job or a manual action.
 
 Once a fault is latched, subsequent responses, including responses in the same
 receive batch, cannot replay queued movement or automatically resynchronize it. The

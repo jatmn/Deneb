@@ -119,6 +119,11 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
                 "switching off heaters after a restart, try again");
             return -1;
         }
+        /* The controller has started again and has not taken a packet yet. */
+        if (svc->flow.unsynced) {
+            deneb_command_reply_error(reply, reply_sz, "controller is starting, try again");
+            return -1;
+        }
 #ifdef DENEB_MAINTENANCE_LOCK
         /* Service dispatch is serialized. An owner taking exclusion after
          * this probe cannot obtain CHECK_COLD until this command has run.

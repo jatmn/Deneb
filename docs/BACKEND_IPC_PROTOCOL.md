@@ -517,6 +517,10 @@ prompt. `GET /api/v1/printer/status` returns `pre_print`, which the touchscreen
 and the Web show as Preparing. For Digital Factory and Cura the printer is then
 neither idle nor printing. `denebStopAllowed` stays true while a target is on.
 
+If the controller starts again later, the same four commands return `controller is
+starting, try again` until it has taken the first request. Usually that takes less
+than a second.
+
 While Stop drains, `MANUAL_STOPPING` reports `aborting` with both active
 and stop flags false so no print is recorded.
 The normal job preparation state and active job flags are unchanged.
