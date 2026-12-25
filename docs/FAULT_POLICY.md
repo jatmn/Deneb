@@ -34,10 +34,19 @@ command:
   it. The first place in them follows the commands, and the `count` behind it follows
   the motors. The service compares both in each report that it asked for while no move
   was waiting. If they differ by more than 0.5 mm in two of them in a row, it latches
-  `controller_stopped`. Homing makes both the same. So a print only counts as finished
-  after one more position report behind the last homing, and a plate that is then at 0
-  shows the stop as well. The service never clears the controller's stop itself, because
-  a person has to look at the reason first.
+  `controller_stopped`. The service never clears the controller's stop itself, because a
+  person has to look at the reason first.
+- The end of a print and each manual operation that homes or moves the head or the plate
+  only count as done after such a report that was asked for behind the last command. A
+  wrong one is asked for once more. Homing makes both places the same, so here Y or Z at 0
+  after homing shows the stop too. If a report is missing or damaged, the service asks
+  again, up to eight times in all, and then latches ERROR. Pause, the way back in Resume and
+  the way to a material change need the same proof within their own 60 seconds.
+- Some work counts as done although the controller has stopped, because its position
+  cannot show it: filament moves, homing X alone, moves of at most 0.5 mm until they add
+  up to more, and a move to X0 Y0 Z0 right after homing. The next longer move ends with
+  the fault. Nothing is compared after a command that can change the steps or the origin,
+  until the next job starts, or longer if the controller keeps the change, as with `M501`.
 - If no waiting command has the number, it is unknown which commands the
   controller took. That is a fault during a job, its pause or its cleanup and
   during manual actions. So is a restart of the controller, or an answer with a

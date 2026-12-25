@@ -470,8 +470,11 @@ the move is over: the controller takes no command during `M400`, so `M401` from
 Stop would wait until the move ends. Material moves first restore the feeder
 limit (`M203 E45`) and flow (`M221 S100`) that the controller starts with,
 because a print can leave others behind. Dispatch remains available while the poll loop executes
-commands. Completion requires the final barrier and all outstanding ACKs;
-it does not constitute independent sensor proof of physical stability.
+commands. Completion requires the final barrier and all outstanding ACKs. After homing
+or a move of the head or the plate it also requires an `M114` report, asked for after
+that, which shows that the motors have
+[made the moves](FAULT_POLICY.md#faults-and-transport-recovery). Until then the operation
+is running. It is not independent sensor proof of physical stability.
 Manual execution is bounded to ten minutes from admission. The touchscreen
 follows operation results for leveling and material movement instead of an RPC
 return or estimated movement duration.
