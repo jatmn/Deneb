@@ -110,11 +110,11 @@ absolute-extrusion Marlin (legacy) G-code with firmware retraction,
 
 A job then runs in this order:
 
-1. Deneb sends `G90` and `M206 X0 Y0 Z0`, homes with `G28 X Y Z`, which lowers
-   the plate first, moves to X105 Y0, heats to any targets the request named,
-   then sends `M220 S100`, `M221 S100`, `G90`, `M82`, `G92 E0` and `G0 F9000`.
-   So no job prints with the speed or flow override of the last one, even if
-   that was stopped.
+1. Deneb sends `G90`, then `M220 S100` and `M221 S100`, so that no job runs
+   with the speed or flow override of the last one, even if that was stopped.
+   It sends `M206 X0 Y0 Z0`, homes with `G28 X Y Z`, which lowers the plate
+   first, moves to X105 Y0, heats to any targets the request named, then sends
+   `G90`, `M82`, `G92 E0` and `G0 F9000`.
 2. The reviewed start G-code sets `G90`, `M82` and `G92 E0`, sets the bed
    and nozzle with `M140` and `M104`, and waits with `M190` and `M109`.
    Deneb turns both waits into targets plus host waits.
