@@ -74,7 +74,11 @@ typedef struct {
     unsigned next_level_step; /* zero means a fresh homing step is required */
     int serial_ready;
     int fault_shutdown_started;
-    int fault_request_sent; /* The open packet is our own M105, not the shutdown. */
+    int fault_shutdown_whole;  /* all three commands went out, not only the first */
+    int fault_shutdown_again;  /* how often it went out again under new numbers */
+    int fault_shutdown_silent; /* and how often as the same packets, without an answer */
+    int fault_shutdown_confirmed;
+    int fault_request_sent; /* The last packet is our own M105, not the shutdown. */
     int job_active;
     time_t job_started_at;
     int job_elapsed_seconds;

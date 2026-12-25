@@ -18,10 +18,11 @@
  * after 64 seconds. */
 #define SILENCE_LIMIT_MS 32000
 #define FIRST_SILENCE_LIMIT_MS 4000
-/* A hot controller that gets no command for five minutes switches the heaters
- * off and ignores all moves from then on, but it still acknowledges them. It says
- * so only once, and nobody hears that while the link is down. Only a command that
- * waits for up to 15 moves can keep it silent for that long. */
+/* A controller with a nozzle or plate above 50 degrees that gets no command for
+ * five minutes switches the heaters off and ignores all moves from then on, but it
+ * still acknowledges them. It says so only once, and nobody hears that while the
+ * link is down. Only a command that waits for up to 15 moves can keep it silent for
+ * that long. */
 #define CONTROLLER_STOPS_MS 290000
 #define LONG_COMMAND_LIMIT_MS 3600000
 #define NO_ANSWER "controller did not answer for too long"
@@ -111,7 +112,7 @@ static void observe_material_probe(deneb_status_t *s, const char *line,
                                    bool head, bool bed, bool acknowledged)
 {
     if (bed || head || strstr(line, " B") || strstr(line, "T0:"))
-        s->cold_report = false;
+        s->cold_report = s->heat_off_report = false;
     if (head || strstr(line, "T0:") || strstr(line, "T:")) {
         s->material_sample_ms = 0;
         int end = 0;
@@ -123,6 +124,7 @@ static void observe_material_probe(deneb_status_t *s, const char *line,
             current == s->head_t_cur && target == s->head_report_target) {
             s->material_probe_seen = true;
             s->cold_report = bed && cold_response(s, line, end);
+            s->heat_off_report = bed && target == 0 && s->bed_t_set == 0;
             return;
         }
     }
@@ -284,8 +286,11 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
         }
         /* Faults dominate all subsequent transport recovery, including lines
          * in this same read batch. ACKs/temperatures may still be observed. */
-        if (runtime->status->fault || runtime->status->state == DENEB_PRINT_STATE_ERROR)
+        if (runtime->status->fault || runtime->status->state == DENEB_PRINT_STATE_ERROR) {
+            if (*line == 'o') /* also the late answer to a retired command */
+                runtime->flow->quiet_since_ms = deneb_service_context_monotonic_ms();
             continue;
+        }
         if (strstr(line, "Marlin started")) {
             /* It counts from zero again and has forgotten all commands. A number
              * that one of them has by chance must not bring them back. */

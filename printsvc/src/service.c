@@ -23,6 +23,27 @@
 #define DENEB_PRINTSVC_FIRMWARE_PROBE_INTERVAL_TICKS 20
 #define DENEB_PRINTSVC_FIRMWARE_PROBE_MAX_ATTEMPTS 6
 
+/* By then the last answer to an older command has come. The link needs a few
+ * milliseconds. */
+#define FAULT_SHUTDOWN_QUIET_MS 500
+
+/* As long as it is not known which number the controller expects, only M401 goes
+ * out. Another command could have the right number by chance, and M401 would be
+ * skipped. */
+static void send_fault_shutdown(deneb_print_service_t *svc)
+{
+    static const char *const shutdown[] = {"M401", "M104 S0", "M140 S0"};
+
+    svc->fault_request_sent = 0;
+    svc->fault_shutdown_whole = !svc->flow.unsynced;
+    svc->flow.unsynced = 0;
+    for (size_t i = 0; i < (svc->fault_shutdown_whole ? 3 : 1); ++i) {
+        if (deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, svc->serial_ready,
+                                           shutdown[i]) != 0)
+            break;
+    }
+}
+
 int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc)
 {
     if (!svc)
@@ -41,16 +62,11 @@ int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc)
             deneb_flow_resync_to_expected(&svc->flow);
         else
             deneb_flow_clear_inflight(&svc->flow);
-        svc->flow.unsynced = 0; /* it does not wait for the first answer */
-        svc->fault_request_sent = 0;
-        if (svc->serial_ready) {
-            static const char *shutdown[] = {"M401", "M104 S0", "M140 S0"};
-            for (size_t i = 0; i < sizeof(shutdown) / sizeof(shutdown[0]); ++i) {
-                if (deneb_motion_sender_send_gcode(&svc->flow, &svc->serial,
-                                                   svc->serial_ready, shutdown[i]) != 0)
-                    break;
-            }
-        }
+        svc->fault_shutdown_confirmed = svc->fault_shutdown_whole = 0;
+        svc->fault_shutdown_again = svc->fault_shutdown_silent = 0;
+        svc->flow.quiet_since_ms = deneb_service_context_monotonic_ms();
+        if (svc->serial_ready)
+            send_fault_shutdown(svc);
     }
     deneb_job_check_cancel(svc);
     if (svc->job_stream.fd >= 0)
@@ -203,23 +219,82 @@ static void expire_faulted_readings(deneb_status_t *s)
     }
 }
 
-/* Keep the readings live while the fault stays latched. Send nothing until
- * the controller has acknowledged the whole shutdown: every command it takes
- * restarts its own five-minute silence timeout, the last way to switch off a
- * heater when M104 or M140 was lost. One open request at a time also keeps
- * the numbers from wrapping around to the one a lost command left open. */
+/* Returns whether a temperature request may go out. Before the controller has
+ * switched both heaters off, only a few may: every command it takes restarts its own
+ * five-minute silence timeout, the last way to switch off a heater when M104 or M140
+ * was lost. It works only while the nozzle or the plate is above 50 degrees.
+ *
+ * After a lost packet it expects an older number and refuses the shutdown, which then
+ * goes out again under that number. An older command can have had it too, and a late
+ * answer to that one looks like the answer to the shutdown. So the only proof is a
+ * temperature report with both targets at 0, in the answer to a request that went out
+ * when no other answer could come any more. */
+static int poll_fault_shutdown(deneb_print_service_t *svc)
+{
+    deneb_flow_control_t *flow = &svc->flow;
+    int waiting = deneb_flow_inflight(flow) != 0;
+    long long now = deneb_service_context_monotonic_ms();
+    long long quiet = now - flow->quiet_since_ms;
+
+    /* Nothing that goes out during a fault needs a place in the planner. */
+    flow->controller_free_space_known = 0;
+    if (svc->fault_shutdown_confirmed || !svc->serial_ready)
+        return svc->fault_shutdown_confirmed;
+    if (!waiting && !flow->handling_resend) {
+        if (!svc->fault_shutdown_whole) {
+            send_fault_shutdown(svc);
+            return 0;
+        }
+        if (!svc->fault_request_sent)
+            return quiet >= FAULT_SHUTDOWN_QUIET_MS;
+        if (svc->status.material_sample_ms > 0 && svc->status.heat_off_report) {
+            svc->fault_shutdown_confirmed = 1;
+            return 1;
+        }
+    }
+    if (waiting && !flow->handling_resend) {
+        /* Late answers do not make this wait short again. Each copy that is not
+         * needed brings one more late refusal. */
+        if (quiet < DENEB_FLOW_SILENCE_MS << svc->fault_shutdown_silent ||
+            svc->fault_shutdown_silent >= DENEB_FLOW_RESEND_ATTEMPT_LIMIT)
+            return 0;
+        svc->fault_shutdown_silent++;
+        (void)deneb_motion_sender_resend_pending(flow, &svc->serial, svc->serial_ready);
+    } else {
+        if (quiet < DENEB_FLOW_RESEND_QUIET_MS ||
+            svc->fault_shutdown_again >= DENEB_FLOW_RESEND_ATTEMPT_LIMIT)
+            return 0;
+        svc->fault_shutdown_again++;
+        if (flow->handling_resend)
+            deneb_flow_resync_to_expected(flow);
+        send_fault_shutdown(svc);
+    }
+    flow->quiet_since_ms = now;
+    return 0;
+}
+
+/* Keep the readings live while the fault stays latched. One open request at a
+ * time also keeps the numbers from wrapping around to the one a lost command
+ * left open. */
 static void poll_faulted_temperatures(deneb_print_service_t *svc)
 {
-    if (!svc->serial_ready || !status_probe_due(svc))
+    int allowed = poll_fault_shutdown(svc);
+
+    if (!svc->serial_ready || !status_probe_due(svc) || !allowed)
         return;
-    if (deneb_flow_inflight(&svc->flow) != 0) {
-        if (!svc->fault_request_sent)
-            return;
+    if (deneb_flow_inflight(&svc->flow) != 0 && !svc->fault_request_sent)
+        return;
+    if (deneb_flow_inflight(&svc->flow) != 0 || svc->flow.handling_resend) {
         /* Ask again under the same number, or under the one the controller
          * said it expects. Only this request is ever repeated. */
         deneb_flow_resync_to_expected(&svc->flow);
     }
     svc->flow.last_proto_expected_sequence = svc->flow.next_sequence;
+    svc->status.material_sample_ms = 0;
+    svc->status.material_probe_ms = deneb_service_context_monotonic_ms();
+    svc->status.material_probe_sequence = svc->flow.next_sequence;
+    svc->status.material_probe_seen = false;
+    svc->flow.quiet_since_ms = svc->status.material_probe_ms;
     /* A failed write leaves its packet open and ends the requests. */
     svc->fault_request_sent = deneb_motion_sender_send_gcode(
         &svc->flow, &svc->serial, svc->serial_ready, "M105") == 0;

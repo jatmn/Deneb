@@ -29,6 +29,9 @@ static struct {
 static unsigned first = 230; /* so the numbers begin again at zero in the work */
 static int step = 10, turns;
 static jmp_buf ended; /* where the work goes on after a fault */
+/* All three commands of the heater shutdown and the request for its proof, and all
+ * their repeats, under new numbers and as the same packets */
+#define SHUTDOWN_PACKETS (4 * (1 + 2 * DENEB_FLOW_RESEND_ATTEMPT_LIMIT))
 static long long full_until; /* the planner takes nothing before that, or 0 */
 static size_t most;          /* packets that waited for an answer at once */
 static unsigned unheard;     /* packets while the link was down */
@@ -290,19 +293,33 @@ static void test_long_commands(void)
     step = 10;
 }
 
-/* The controller has taken a part of the work, the shutdown, and no more. */
+/* The controller has taken a part of the work, the whole shutdown, and no more. If
+ * some of the shutdown went out again, it has taken parts of it before as well. */
+static bool shut_down(void)
+{
+    static const char *const shutdown[] = {"M401", "M104 S0", "M140 S0"};
+    char text[sizeof(expected)];
+    size_t rest = f.count, used = 0;
+    for (int i = 2; i >= 0; --i)
+        if (!rest || strcmp(f.log[--rest], shutdown[i]))
+            return false;
+    /* M401 goes out alone at first if the number is not known. */
+    for (int more = 3 * svc.fault_shutdown_again + 1; more && rest; --more, --rest)
+        if (strcmp(f.log[rest - 1], shutdown[0]) && (more == 1 ||
+            (strcmp(f.log[rest - 1], shutdown[1]) && strcmp(f.log[rest - 1], shutdown[2]))))
+            break;
+    write_log(text);
+    for (size_t i = 0; i < rest; ++i)
+        used += strlen(f.log[i]) + 1;
+    return !strncmp(text, expected, used) && !f.target[FAKE_NOZZLE] && !f.target[FAKE_BED];
+}
+
 static void check_ended(void)
 {
-    static const char shutdown[] = "M401\nM104 S0\nM140 S0\n";
-    char text[sizeof(expected)];
     CHECK(svc.status.state == DENEB_PRINT_STATE_ERROR);
-    for (int i = 0; i < 100; ++i)
+    for (int i = 0; i < 250; ++i)
         turn();
-    write_log(text);
-    size_t end = strlen(text), tail = sizeof(shutdown) - 1;
-    CHECK(end >= tail && !strcmp(text + end - tail, shutdown));
-    CHECK(!strncmp(text, expected, end - tail));
-    CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
+    CHECK(shut_down());
 }
 
 /* A packet that never gets through ends the print after eight resends. */
@@ -415,7 +432,7 @@ static void test_shutdown_after_loss(void)
  * receive buffer behind the requests, and it takes all of them when it is done. */
 static void test_fault_in_long_command(void)
 {
-    static const int seconds[] = {1, 3, 10, 30, 60, 90};
+    static const int seconds[] = {1, 3, 10, 30, 60, 90, 200};
     learn(0, NULL);
     for (size_t i = 0; i < sizeof(seconds) / sizeof(seconds[0]); ++i) {
         trouble.takes = seconds[i] * 1000;
@@ -553,7 +570,7 @@ static void test_silence(void)
                         turn();
                     CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
                 }
-                CHECK(unheard <= 20 + trouble.gap / 32000);
+                CHECK(unheard <= 20 + trouble.gap / 32000 + (end ? SHUTDOWN_PACKETS : 0));
                 CHECK(most <= DENEB_PRINTSVC_STREAM_WINDOW + 3 + DENEB_FLOW_REQUEST_LIMIT);
                 write_log(text);
                 size_t size = strlen(text);

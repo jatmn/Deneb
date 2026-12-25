@@ -7567,6 +7567,7 @@ static void test_shutdown_once_per_fault(void)
     deneb_print_service_t svc;
     int wire[2];
     char reply[256];
+    test_monotonic_ms = 1000;
     start_active_controller_fixture(&svc, wire);
     for (int episode = 0; episode < 2; ++episode) {
         if (episode) {
@@ -7586,7 +7587,23 @@ static void test_shutdown_once_per_fault(void)
         expect_controller_command(wire[1], "M140 S0");
         assert(deneb_print_service_poll_motion(&svc) < 0);
         expect_controller_quiet(wire[1]);
+        /* It has all its repeats again, and stays quiet after them. */
+        for (int tries = 0; tries <= DENEB_FLOW_RESEND_ATTEMPT_LIMIT; ++tries) {
+            char refusal[128];
+            format_refusal(9, 100, refusal, sizeof(refusal));
+            controller_send(wire[1], refusal, strlen(refusal));
+            assert(deneb_print_service_poll_motion(&svc) < 0);
+            test_monotonic_ms += 30;
+            assert(deneb_print_service_poll_motion(&svc) < 0);
+            if (tries < DENEB_FLOW_RESEND_ATTEMPT_LIMIT)
+                assert(expect_controller_command(wire[1], "M401") == 100 &&
+                       expect_controller_command(wire[1], "M104 S0") == 101 &&
+                       expect_controller_command(wire[1], "M140 S0") == 102);
+        }
+        expect_controller_quiet(wire[1]);
+        svc.fault_shutdown_confirmed = 1; /* as if the last one had arrived */
     }
+    test_monotonic_ms = -1;
     close(wire[1]);
     deneb_print_service_close(&svc);
 }
@@ -7661,6 +7678,7 @@ static void test_faulted_temperatures_stay_live(void)
     start_faulted_fixture(&svc, wire, shutdown);
     for (int i = 0; i < 3; ++i)
         controller_acknowledge(wire[1], shutdown[i], NULL);
+    poll_faulted(&svc);
 
     /* The panel follows the cooling printer. Only temperatures are asked. */
     uint8_t seq = faulted_request(&svc, wire[1]);
@@ -7798,41 +7816,133 @@ static void test_fault_after_silence_hides_old_readings(void)
     test_monotonic_ms = -1;
 }
 
+/* The whole shutdown, under the numbers from "number" on. */
+static void expect_shutdown(int peer, uint8_t number)
+{
+    static const char *const shutdown[] = {"M401", "M104 S0", "M140 S0"};
+    for (int i = 0; i < 3; ++i)
+        assert(expect_controller_command(peer, shutdown[i]) == number++);
+    expect_controller_quiet(peer);
+}
+
 /* Connect switches hot heaters off after five minutes without a command it
  * accepts. That is the last resort when the shutdown was lost, so nothing may
  * be sent that it could accept in place of an unanswered shutdown command. */
 static void test_unconfirmed_shutdown_stays_quiet(void)
 {
-    for (int answered = 0; answered < 3; ++answered) {
+    /* -1: the movement before the shutdown is missing as well. -2: silence. */
+    for (int answered = -2; answered < 3; ++answered) {
         deneb_print_service_t svc;
         int wire[2];
         uint8_t shutdown[3];
         start_faulted_fixture(&svc, wire, shutdown);
         for (int i = 0; i < answered; ++i)
             controller_acknowledge(wire[1], shutdown[i], NULL);
-        char lost[128], reject[8];
-        format_sync_packet('r', shutdown[answered], 5, reject);
-        snprintf(lost, sizeof(lost), "\nProtoError:Sequence number is unexpected (received, "
-                 "expected): %u,%u\n%s\n", shutdown[2], shutdown[answered], reject);
-        controller_send(wire[1], lost, strlen(lost));
+        uint8_t number = (uint8_t)(shutdown[0] + answered);
+        for (int tries = 0; tries <= DENEB_FLOW_RESEND_ATTEMPT_LIMIT; ++tries) {
+            int wait = 250 << tries;
+            char lost[128];
+            if (answered > -2) {
+                wait = 30;
+                format_refusal(shutdown[2], number, lost, sizeof(lost));
+                controller_send(wire[1], lost, strlen(lost));
+                poll_faulted(&svc);
+            }
+            if (tries == DENEB_FLOW_RESEND_ATTEMPT_LIMIT)
+                break; /* that was the last one */
+            test_monotonic_ms += wait - 1;
+            poll_faulted(&svc);
+            expect_controller_quiet(wire[1]);
+            test_monotonic_ms++;
+            poll_faulted(&svc);
+            if (answered == -2)
+                assert(read(wire[1], lost, 2) == 2 && !memcmp(lost, "\xff\xff", 2));
+            expect_shutdown(wire[1], answered == -2 ? shutdown[0] : number);
+        }
+        shutdown[2] = (uint8_t)(svc.flow.next_sequence - 1);
         for (int second = 0; second < 600; ++second) {
             test_monotonic_ms += 1000;
             poll_faulted(&svc);
             assert(deneb_print_service_idle_probe_wait_ms(&svc, test_monotonic_ms) > 0);
             expect_controller_quiet(wire[1]);
-            if (second == 3)
+            if (second == 3 && answered > -2)
                 expect_faulted_readings(&svc, false, 221, 260, 40, 40);
             if (second == 4)
                 expect_faulted_readings(&svc, true, 0, 0, 0, 0);
         }
         /* A late answer to the whole shutdown brings the readings back. */
-        if (answered == 0) {
-            controller_acknowledge(wire[1], shutdown[2], NULL);
+        controller_acknowledge(wire[1], shutdown[2], NULL);
+        poll_faulted(&svc);
+        controller_acknowledge(wire[1], faulted_request(&svc, wire[1]),
+                               "T0:60.0/0.0@0f0/0 B30.0/0.0@0t1/25\n");
+        poll_faulted(&svc);
+        expect_faulted_readings(&svc, false, 60, 0, 30, 0);
+        (void)faulted_request(&svc, wire[1]);
+        close(wire[1]);
+        deneb_print_service_close(&svc);
+    }
+    test_monotonic_ms = -1;
+}
+
+/* An answer to an older command can look like the one to the shutdown. Only a report
+ * with both targets at 0 shows that the controller has taken it. It must come with
+ * the answer to a request that went out after the last older answer. */
+static void test_shutdown_needs_a_report(void)
+{
+    enum { NOZZLE_ON, BED_ON, NO_REPORT, NO_BED, OWN_ANSWER_LOST, ENDS };
+    static const char *const reports[ENDS] = {
+        [NOZZLE_ON] = "T0:221.0/260.0@255f0/0 B40.0/0.0@0t1/25\n",
+        [BED_ON] = "T0:221.0/0.0@0f0/0 B40.0/40.0@9t1/25\n",
+        [NO_BED] = "T0:221.0/0.0@0f0/0\n",
+    };
+    for (int answer = NOZZLE_ON; answer < ENDS; ++answer) {
+        deneb_print_service_t svc;
+        int wire[2];
+        uint8_t shutdown[3];
+        char text[128];
+        start_faulted_fixture(&svc, wire, shutdown);
+        /* From before the heaters went on */
+        svc.status.material_sample_ms = 1;
+        svc.status.heat_off_report = true;
+        for (int i = 0; i < 3; ++i)
+            controller_acknowledge(wire[1], shutdown[i], NULL);
+        for (int i = 0; i < 300; ++i) {
+            if (i % 40 == 0)
+                controller_acknowledge(wire[1], (uint8_t)(shutdown[2] + 1 + i / 40), NULL);
             poll_faulted(&svc);
-            controller_acknowledge(wire[1], faulted_request(&svc, wire[1]),
-                                   "T0:60.0/0.0@0f0/0 B30.0/0.0@0t1/25\n");
+            expect_controller_quiet(wire[1]);
+            test_monotonic_ms += 10;
+        }
+        test_monotonic_ms += 1000;
+        poll_faulted(&svc);
+        uint8_t request = expect_controller_command(wire[1], "M105");
+        test_monotonic_ms += 249;
+        poll_faulted(&svc);
+        expect_controller_quiet(wire[1]);
+        if (answer == OWN_ANSWER_LOST) {
+            test_monotonic_ms++;
             poll_faulted(&svc);
-            expect_faulted_readings(&svc, false, 60, 0, 30, 0);
+            assert(read(wire[1], text, 2) == 2 && !memcmp(text, "\xff\xff", 2));
+            assert(expect_controller_command(wire[1], "M105") == request);
+            format_refusal(request, request + 1u, text, sizeof(text));
+            controller_send(wire[1], text, strlen(text));
+        } else {
+            controller_acknowledge(wire[1], request, reports[answer]);
+        }
+        poll_faulted(&svc);
+        test_monotonic_ms += 30;
+        poll_faulted(&svc);
+        expect_shutdown(wire[1], (uint8_t)(request + 1));
+        controller_acknowledge(wire[1], (uint8_t)(request + 3), NULL);
+        poll_faulted(&svc);
+        for (int i = 0; i < 2; ++i) {
+            test_monotonic_ms += 1000;
+            poll_faulted(&svc);
+            assert(expect_controller_command(wire[1], "M105") == (uint8_t)(request + 4 + i));
+            controller_acknowledge(wire[1], (uint8_t)(request + 4 + i),
+                                   "T0:210.0/0.0@0f0/0 B40.0/0.0@0t1/25\n");
+            poll_faulted(&svc);
+            expect_controller_quiet(wire[1]);
         }
         close(wire[1]);
         deneb_print_service_close(&svc);
@@ -10476,16 +10586,12 @@ static void test_fault_never_replays_motion(void)
     assert(unlink(path) == 0);
     assert(svc.status.head_t_set == 180); /* submission is not cooling evidence */
     /* The shutdown takes the number that the controller waits for. */
-    assert(svc.flow.sent_count == 4 && svc.flow.next_sequence == 3);
     assert(deneb_flow_inflight(&svc.flow) == 3);
-    static const char *const shutdown[] = {"M401", "M104 S0", "M140 S0"};
-    for (size_t i = 0; i < DENEB_FLOW_WINDOW; ++i) {
-        const deneb_flow_slot_t *slot = &svc.flow.slots[i];
-        if (slot->occupied) {
-            assert(slot->sequence <= 2);
-            assert(strcmp(slot->command, shutdown[slot->sequence]) == 0);
-        }
-    }
+    assert(expect_controller_command(sockets[1], "G1 X9") == 0);
+    assert(expect_controller_command(sockets[1], "M401") == 0);
+    assert(expect_controller_command(sockets[1], "M104 S0") == 1);
+    assert(expect_controller_command(sockets[1], "M140 S0") == 2);
+    expect_controller_quiet(sockets[1]);
     static const char temperatures[] = "T:175.0 /180.0 B:55.0 /60.0\n";
     assert(write(sockets[1], temperatures, sizeof(temperatures) - 1) ==
            (ssize_t)(sizeof(temperatures) - 1));
@@ -10760,6 +10866,7 @@ int main(int argc, char **argv)
     test_faulted_temperatures_stay_live();
     test_fault_after_silence_hides_old_readings();
     test_unconfirmed_shutdown_stays_quiet();
+    test_shutdown_needs_a_report();
     test_startup_fault_reports_temperatures();
     test_stationary_pause_wire_protocol();
     test_resume_requires_fresh_heat_confirmation();
