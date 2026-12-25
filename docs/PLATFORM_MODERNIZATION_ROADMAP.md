@@ -1108,9 +1108,11 @@ Three rules hold for the whole phase:
      ([**HOST**](evidence/PRINT_PREPARATION_2026-12-14.md)). Its proof on
      the installed image with real slicer files remains.
    - Materials: the stock brand, type, and color browser. Set Material
-     browses the Generic and imported profiles by brand, then type, then
+     browses the built-in and imported profiles by brand, then type, then
      color, in alphabetical order, and saves the choice
-     ([**HOST**](evidence/MATERIAL_BROWSER_2026-12-14.md)). Proof on the image
+     ([**HOST**](evidence/MATERIAL_BROWSER_2026-12-14.md)). The generic and
+     UltiMaker materials for this printer are
+     [built in](evidence/BUILT_IN_MATERIALS_2026-12-24.md). Proof on the image
      with a real card and panel remains.
    - Start-up and status: the stock welcome and update-success pages, the
      recovered-print page, and the stock fault and cloud-state pages.

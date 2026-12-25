@@ -40,12 +40,24 @@ static void *look_up_confirmed(void *unused)
     (void)unused;
     deneb_print_profile_materials_t now;
     deneb_print_profile_read_materials(&now);
-    confirmed_name[0] = '\0';
-    if (now.confirmed[0])
-        deneb_print_profile_material_name_from_guid(now.confirmed, confirmed_name,
-                                                    sizeof(confirmed_name));
+    (void)deneb_print_profile_material_full_name(now.confirmed, confirmed_name, sizeof(confirmed_name));
     atomic_store(&looking_up, false);
     return NULL;
+}
+
+/* Together as wide as the card. NAME_WIDTH takes the longest color names. */
+enum { KEY_WIDTH = 56, NAME_WIDTH = 113 };
+
+/* The name of a material can end in the only word that differs, its color.
+ * Show it whole on two lines, and move only a longer one. */
+static void show_name(lv_obj_t *label, const char *name)
+{
+    const char *text = *name ? name : locale_get("material.current_unknown");
+    lv_point_t size;
+    lv_text_get_size(&size, text, &deneb_font_12, 0, 0, NAME_WIDTH, LV_TEXT_FLAG_NONE);
+    lv_label_set_long_mode(label, size.y <= 2 * lv_font_get_line_height(&deneb_font_12) ?
+                                  LV_LABEL_LONG_MODE_WRAP : LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    lv_label_set_text(label, text);
 }
 
 /* The job only knows what was loaded when it arrived. Settings that take
@@ -71,7 +83,7 @@ static void poll_confirmed(lv_timer_t *timer)
     lv_timer_delete(timer);
     if (!confirmed_name[0])
         return;
-    lv_label_set_text(loaded_label, confirmed_name);
+    show_name(loaded_label, confirmed_name);
     if (!strcmp(lv_label_get_text(status_label), locale_get("print_conflict.check_loaded")))
         lv_label_set_text(status_label, "");
 }
@@ -144,7 +156,7 @@ static lv_obj_t *cell(lv_obj_t *parent, int width, const char *text, uint32_t co
 
 static lv_obj_t *row(lv_obj_t *card, int height)
 {
-    lv_obj_t *line = ui_create_transparent_box(card, 280, height);
+    lv_obj_t *line = ui_create_transparent_box(card, KEY_WIDTH + 2 * NAME_WIDTH, height);
     lv_obj_set_style_pad_gap(line, 0, 0);
     lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(line, LV_FLEX_ALIGN_SPACE_BETWEEN,
@@ -152,18 +164,19 @@ static lv_obj_t *row(lv_obj_t *card, int height)
     return line;
 }
 
-static lv_obj_t *show_change(lv_obj_t *card, const char *key, const deneb_pending_change_t *change)
+static lv_obj_t *show_change(lv_obj_t *card, const char *key, int height,
+                             const deneb_pending_change_t *change)
 {
     if (!change->required)
         return NULL;
 
-    const char *unknown = locale_get("material.current_unknown");
-    lv_obj_t *line = row(card, 24);
+    lv_obj_t *line = row(card, height);
     lv_obj_set_style_bg_color(line, lv_color_hex(UI_COLOR_CARD_ALT), 0);
     lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
-    cell(line, 68, locale_get(key), UI_COLOR_TEXT_DIM);
-    lv_obj_t *loaded = cell(line, 100, change->loaded[0] ? change->loaded : unknown, UI_COLOR_TEXT);
-    cell(line, 100, change->target[0] ? change->target : unknown, UI_COLOR_WARN);
+    cell(line, KEY_WIDTH, locale_get(key), UI_COLOR_TEXT_DIM);
+    lv_obj_t *loaded = cell(line, NAME_WIDTH, "", UI_COLOR_TEXT);
+    show_name(loaded, change->loaded);
+    show_name(cell(line, NAME_WIDTH, "", UI_COLOR_WARN), change->target);
     return loaded;
 }
 
@@ -185,13 +198,13 @@ lv_obj_t *print_conflict_card(lv_obj_t *screen, const char *name,
 
     cell(card, 280, name, UI_COLOR_TEXT);
     lv_obj_t *heading = row(card, 20);
-    cell(heading, 68, LV_SYMBOL_WARNING, UI_COLOR_WARN);
-    cell(heading, 100, locale_get("print_conflict.loaded"), UI_COLOR_TEXT_DIM);
-    cell(heading, 100, locale_get("print_conflict.required"), UI_COLOR_WARN);
-    lv_obj_t *installed = show_change(card, "menu.material", material);
+    cell(heading, KEY_WIDTH, LV_SYMBOL_WARNING, UI_COLOR_WARN);
+    cell(heading, NAME_WIDTH, locale_get("print_conflict.loaded"), UI_COLOR_TEXT_DIM);
+    cell(heading, NAME_WIDTH, locale_get("print_conflict.required"), UI_COLOR_WARN);
+    lv_obj_t *installed = show_change(card, "menu.material", 34, material);
     if (loaded)
         *loaded = installed;
-    show_change(card, "status.nozzle", nozzle);
+    show_change(card, "status.nozzle", 24, nozzle);
 
     *status = cell(card, 280, "", UI_COLOR_WARN);
     /* Continue also confirms a selected material that nobody has loaded yet
@@ -284,7 +297,7 @@ static lv_obj_t *example_create(void)
 {
     shown = (deneb_pending_job_file_t){
         .name = "Bracket.gcode",
-        .material = { .loaded = "PLA", .target = "PETG", .required = 1 },
+        .material = { .loaded = "Ultimaker PLA Black", .target = "Generic PETG", .required = 1 },
         .nozzle = { .loaded = "0.4 mm", .target = "0.6 mm", .required = 1 },
     };
     deneb_pending_job_conflict_prompt_t prompt;

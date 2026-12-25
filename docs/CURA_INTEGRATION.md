@@ -46,14 +46,20 @@ profile directly.
 Deneb implements the core cluster endpoints Cura 5.13 polls for monitor,
 upload, and basic print-job actions:
 
-- `GET /cluster-api/v1/materials` returns built-ins with
-  `X-Deneb-Material-Catalog: stock-only` on a write-protected card. A missing
+- `GET /cluster-api/v1/materials` returns the 83 built-in materials and the
+  profiles on the card, so only materials that the printer knows by name and
+  can offer in Set Material. A saved profile that is newer than a built-in one
+  reports its own version, and its print temperature counts. On a write-protected
+  card the answer is built-ins only, with `X-Deneb-Material-Catalog: stock-only`. A missing
   card leaves built-ins available. An unapproved, busy or unusable card
   or a failed catalog read returns HTTP 503.
 - `POST /cluster-api/v1/materials` accepts stock Cura uploads without a
   Web session, including over HTTP on a password-protected printer. The
   full image saves the validated profile to an already approved microSD
-  card. A missing, changed or read-only card returns HTTP 503. Providing
+  card. Cura 5.13 sends its other profiles once, about 200 at the first
+  connection. The printer keeps the print temperature of each. A profile for
+  1.75 mm filament is kept by its GUID only, so that Cura does not send it
+  again, and cannot be selected. A missing, changed or read-only card returns HTTP 503. Providing
   an invalid Bearer token still fails. The RAM preview stays read-only.
 - `GET /cluster-api/v1/printers`
 - `GET /cluster-api/v1/print_jobs`

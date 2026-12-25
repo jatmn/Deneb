@@ -2,6 +2,7 @@
 #ifndef DENEB_COMMON_PENDING_JOB_FILE_H
 #define DENEB_COMMON_PENDING_JOB_FILE_H
 
+#include "print_profile.h"
 #include "start_attempt.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -11,8 +12,8 @@
 #endif
 
 typedef struct {
-    char loaded[96]; /* empty if nobody has confirmed what is loaded */
-    char target[96];
+    char loaded[DENEB_PRINT_PROFILE_FULL_NAME]; /* empty if nobody has confirmed what is loaded */
+    char target[DENEB_PRINT_PROFILE_FULL_NAME];
     char target_id[64];
     int required;
 } deneb_pending_change_t;

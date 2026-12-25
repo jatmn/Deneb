@@ -410,7 +410,7 @@ static void check_material_pages(void)
     assert(lv_obj_has_state(back, LV_STATE_DISABLED) && lv_obj_has_state(forward, LV_STATE_DISABLED));
     assert(!mkdir("profiles", 0700));
     char path[80];
-    /* Seventeen brands plus Generic. Identical colors straddle a page break. */
+    /* Seventeen brands plus Generic and Ultimaker. Identical colors straddle a page break. */
     for (unsigned i = 0; i <= 32; ++i) {
         snprintf(path, sizeof(path), "profiles/%08x-0000-0000-0000-000000000001.json", i);
         FILE *file = fopen(path, "wx");
@@ -435,7 +435,7 @@ static void check_material_pages(void)
     lv_obj_send_event(forward, LV_EVENT_CLICKED, NULL);
     assert(has_text(controls, "2 / 2") && has_text(list, "Sample16"));
     assert(lv_obj_has_state(forward, LV_STATE_DISABLED));
-    lv_obj_send_event(lv_obj_get_child(list, -1), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(lv_obj_get_child(list, -2), LV_EVENT_CLICKED, NULL);
     assert(lv_obj_is_hidden(controls) && has_text(list, "PETG"));
     assert(!lv_obj_is_hidden(up) && has_text(heading, LV_SYMBOL_LEFT "  Sample16"));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
@@ -470,7 +470,7 @@ static void check_material_pages(void)
     catalog_present = false;
     lv_obj_send_event(reload, LV_EVENT_CLICKED, NULL);
     assert(material_saves == 1 && lv_obj_is_hidden(controls));
-    assert(lv_obj_get_child_count(list) == 1 && has_text(list, "Generic"));
+    assert(lv_obj_get_child_count(list) == 2 && has_text(list, "Generic") && has_text(list, "Ultimaker"));
     assert(!has_text(summary, selection));
     assert(has_text(root(), locale_get("material.current_unknown")));
     deneb_material_guid_t saved;

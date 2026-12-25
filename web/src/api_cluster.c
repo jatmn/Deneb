@@ -6,7 +6,6 @@
 
 #include "api_cluster.h"
 #include "api_auth.h"
-#include "api_cluster_materials.h"
 #include "api_multipart.h"
 #include "api_print_job.h"
 #include "backend_zmq.h"
@@ -487,7 +486,13 @@ static void write_cluster_materials_response(http_response_t *resp)
     char *body = NULL;
     size_t pos = 0;
 
-    int status = deneb_material_catalog_build_response(DENEB_CLUSTER_MATERIALS_JSON,
+    /* Only what the printer can select and name. Cura sends the rest. */
+    deneb_material_identity_t builtin[DENEB_PRINT_PROFILE_BUILTIN_COUNT];
+    for (size_t i = 0; i < DENEB_PRINT_PROFILE_BUILTIN_COUNT; i++) {
+        const deneb_print_profile_material_choice_t *choice = deneb_print_profile_material_choice(i);
+        builtin[i] = (deneb_material_identity_t){choice->guid, choice->version};
+    }
+    int status = deneb_material_catalog_build_response(builtin, DENEB_PRINT_PROFILE_BUILTIN_COUNT,
                                                        DENEB_MATERIAL_CATALOG_DIR,
                                                        &body, &pos);
     if (status < 0) {

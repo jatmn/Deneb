@@ -86,8 +86,8 @@ Looking to install the plugin and add your printer? Start with [Cura plugin setu
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/materials` | List built-in and saved profiles (`X-Deneb-Material-Catalog: stock-only` on a write-protected card; HTTP 503 if card is unapproved, busy, or unreadable) |
-| <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/materials` | Save a validated material profile (up to 128 KiB) to an approved writable microSD card |
+| <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/materials` | List the materials that the printer knows: 83 built in, plus the saved profiles (`X-Deneb-Material-Catalog: stock-only` on a write-protected card; HTTP 503 if card is unapproved, busy, or unreadable) |
+| <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/materials` | Save a validated material profile (up to 128 KiB) with its print temperature to an approved writable microSD card; Cura sends each profile that the list lacks, about 200 at its first connection |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/printers` | Single-printer status snapshot (includes recognized ER201–ER211 faults; clears if link drops) |
 | <span class="deneb-method deneb-method-get">GET</span> | `/cluster-api/v1/print_jobs` | Active and pending cluster print jobs |
 | <span class="deneb-method deneb-method-post">POST</span> | `/cluster-api/v1/print_jobs` | Stream `.ufp` upload and register print job (trailing-slash `/print_jobs/` alias also accepted; HTTP `400` unless the name ends in `.gcode` (≤ 127 bytes) or `.ufp` (≤ 125 bytes), does not start with a dot and is visible UTF-8 text) |

@@ -61,9 +61,10 @@ static void browser_load(material_browser_t *b)
         const deneb_print_profile_material_choice_t *choice = deneb_print_profile_material_choice(i);
         deneb_material_record_t *entry = &b->entries[b->count++];
         snprintf(entry->guid, sizeof(entry->guid), "%s", choice->guid);
-        snprintf(entry->brand, sizeof(entry->brand), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_BRAND);
+        snprintf(entry->brand, sizeof(entry->brand), "%s", choice->brand);
         snprintf(entry->type, sizeof(entry->type), "%s", choice->type);
         snprintf(entry->color, sizeof(entry->color), "%s", choice->color);
+        entry->print_temp_c = choice->print_temp_c;
     }
     unsigned builtins = b->count;
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
@@ -82,13 +83,12 @@ static void browser_load(material_browser_t *b)
             failed = errno != 0;
             break;
         }
-        if (++scanned > 512) { b->limited = true; break; }
+        if (++scanned > 2 * DENEB_MATERIAL_CARD_LIMIT) { b->limited = true; break; }
         deneb_material_record_t item;
         if (ent->d_name[0] == '.' || deneb_material_catalog_read(fd, ent->d_name, &item) ||
-            !deneb_print_is_cluster_guid(item.guid) ||
-            deneb_print_profile_material_label_from_guid(item.guid))
+            !deneb_print_is_cluster_guid(item.guid))
             continue;
-        unsigned i = 0;
+        unsigned i = builtins;
         while (i < b->count && strcasecmp(item.guid, b->entries[i].guid))
             ++i;
         if (i < b->count) {
@@ -127,11 +127,18 @@ static void browser_load(material_browser_t *b)
         b->limited = false;
         goto sort;
     }
-    /* A winning identity-only version must hide any older labels. */
-    unsigned visible = 0;
-    for (unsigned i = 0; i < b->count; i++)
-        if (b->entries[i].brand[0])
+    /* A winning identity-only version must hide any older labels. One of a
+     * built-in material can only change its temperature. */
+    unsigned visible = builtins;
+    for (unsigned i = builtins; i < b->count; i++) {
+        const deneb_print_profile_material_choice_t *choice =
+            deneb_print_profile_builtin_from_guid(b->entries[i].guid);
+        if (choice)
+            b->entries[choice - deneb_print_profile_material_choice(0)].print_temp_c =
+                deneb_print_profile_builtin_print_temp(choice, &b->entries[i]);
+        else if (b->entries[i].brand[0])
             b->entries[visible++] = b->entries[i];
+    }
     b->count = visible;
 
 sort:
@@ -199,15 +206,19 @@ static inline const char *browser_save_error_key(int result)
     return deneb_save_error_key(result);
 }
 
-/* An imported profile has no temperature here. It can be the hottest one, so
- * it counts as that and stays recorded. */
-static int browser_print_temp(const char *guid)
+/* From the list as loaded, so that saving reads no other file on the card. A
+ * material without a known temperature can be the hottest one, so it counts as
+ * that and stays recorded. */
+static int browser_print_temp(const material_browser_t *b, const char *guid)
 {
-    const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(guid);
-    return choice ? choice->print_temp_c : INT_MAX;
+    for (unsigned i = 0; i < b->count; ++i)
+        if (deneb_print_profile_same_material(guid, b->entries[i].guid) && b->entries[i].print_temp_c > 0)
+            return b->entries[i].print_temp_c;
+    return INT_MAX;
 }
 
 typedef struct {
+    const material_browser_t *browser;
     const char *guid, *current;
     bool in_nozzle;
     char assignment[sizeof(DENEB_PROFILE_MATERIAL_KEY "=") + 36];
@@ -225,7 +236,8 @@ static int browser_plan(const deneb_print_profile_materials_t *now, void *contex
     const char *older = next->in_nozzle ? "" :
         deneb_print_is_cluster_guid(now->selected) &&
         !deneb_print_profile_same_material(now->selected, next->guid) &&
-        (!now->older[0] || browser_print_temp(now->selected) > browser_print_temp(now->older)) ?
+        (!now->older[0] || browser_print_temp(next->browser, now->selected) >
+                           browser_print_temp(next->browser, now->older)) ?
         now->selected : now->older;
     if (strcmp(older, now->older)) {
         snprintf(next->before, sizeof(next->before), DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=%.36s", older);
@@ -236,10 +248,11 @@ static int browser_plan(const deneb_print_profile_materials_t *now, void *contex
 
 /* in_nozzle: the person says that clean filament of this material already came
  * out, so nothing older is left. */
-static int browser_save(const deneb_material_record_t *entry, deneb_material_guid_t current_guid,
-                        bool in_nozzle)
+static int browser_save(const material_browser_t *b, const deneb_material_record_t *entry,
+                        deneb_material_guid_t current_guid, bool in_nozzle)
 {
-    browser_selection_t next = {.guid = entry->guid, .current = current_guid, .in_nozzle = in_nozzle};
+    browser_selection_t next = {.browser = b, .guid = entry->guid, .current = current_guid,
+                                .in_nozzle = in_nozzle};
     next.changes[0] = next.assignment;
     if (deneb_print_profile_material_assignment(entry->guid, next.assignment, sizeof(next.assignment)))
         return -1;

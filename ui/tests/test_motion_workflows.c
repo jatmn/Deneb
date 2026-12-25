@@ -96,10 +96,9 @@ int deneb_print_profile_read_materials(deneb_print_profile_materials_t *out)
     snprintf(out->older, sizeof(out->older), "%s", old_guid);
     return 0;
 }
-const deneb_print_profile_material_choice_t *deneb_print_profile_builtin_from_guid(const char *guid)
+int deneb_print_profile_material_print_temp(const char *guid)
 {
-    static const deneb_print_profile_material_choice_t selected = {.print_temp_c = 205};
-    return strcmp(guid, loaded_guid) ? NULL : &selected;
+    return strcmp(guid, loaded_guid) ? 0 : 205;
 }
 
 int deneb_print_profile_material_full_name(const char *guid, char *out, size_t size)

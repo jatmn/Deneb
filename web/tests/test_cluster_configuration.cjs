@@ -339,7 +339,7 @@ async function checkUnconfirmedMaterial(socketPath, tmp, store) {
     const [change, ...others] = pending().configuration_changes_required;
     assert.deepEqual(others, []);
     assert.deepEqual(change, {type_of_change: 'material_change', index: 0, origin_id: '', origin_name: 'Unknown',
-        target_id: pla, target_name: 'PLA'});
+        target_id: pla, target_name: 'Generic PLA'});
     // Cura keeps matching jobs with the selected material. The printer asks.
     await checkMaterial(socketPath, pla, '0.4 mm');
     // The Override button of Cura. One answer is enough for later jobs too.

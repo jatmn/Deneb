@@ -22,10 +22,10 @@ The compiler distribution and corresponding source are pinned in
 in a temporary directory. See [Source Provenance](docs/SOURCE_PROVENANCE.md#modern-marlin-host-probe).
 The test does not distribute those components or replace the stock firmware.
 
-### Cura plugin and material identifiers
+### Cura plugin and material profiles
 
 - The optional Cura plugin is LGPL-3.0-or-later and integrates with Cura without copying Cura source.
-- web/src/api_cluster_materials.h contains 280 GUID/version records derived from Ultimaker/fdm_materials commit 886e7ad927463493cc9c64f427b1ae2cf4ce12c1 under CC0-1.0. One malformed upstream GUID is omitted.
+- common/print/builtin_materials.h contains 83 material records (brand, type, color, GUID, version and print temperature) derived from Ultimaker/fdm_materials commit 886e7ad927463493cc9c64f427b1ae2cf4ce12c1 under CC0-1.0.
 
 See docs/SOURCE_PROVENANCE.md for the audited source boundary.
 
@@ -163,7 +163,7 @@ components, LVGL and its selected bundled helpers, LodePNG 20261102, libzmq
 4.3.5, Mbed TLS 4.3.0 with TF-PSA-Crypto 1.3.0, and lighttpd 1.4.85. That list
 follows the current source pins. The last package payload audit, on 2026-07-22,
 predates the current Mbed TLS pin. The Cura
-plugin is distributed separately under LGPL-3.0-or-later; the material identifier dataset is retained
+plugin is distributed separately under LGPL-3.0-or-later; the material dataset is retained
 in source form under CC0-1.0. The stock legal screen was used only as a
 comparison point: this notice inventory is derived from the actual Deneb
 payload, not copied from stock notices.

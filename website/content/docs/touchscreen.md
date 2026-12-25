@@ -223,7 +223,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 <article class="deneb-screen" data-category="printing">
   <a class="deneb-zoom" href="/images/screens/print-conflict.png" data-title="Print conflict" data-caption="Compares the installed material and nozzle against the file. A job from Cura or the Web UI also offers Change Material and waits meanwhile.">
     <div class="deneb-bezel">
-      <img src="/images/screens/print-conflict.png" width="320" height="240" alt="Print conflict screen with Cancel, Change Material and Continue Anyway">
+      <img src="/images/screens/print-conflict.png" width="320" height="240" alt="Print mismatch showing Ultimaker PLA Black installed and Generic PETG required, with Cancel, Change Material and Continue Anyway">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -335,7 +335,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 <article class="deneb-screen" data-category="maintenance">
   <a class="deneb-zoom" href="/images/screens/set-material.png" data-title="Set Material" data-caption="Pick a brand, type, and color from built-in or imported microSD profiles, then confirm.">
     <div class="deneb-bezel">
-      <img src="/images/screens/set-material.png" width="320" height="240" alt="Set Material screen">
+      <img src="/images/screens/set-material.png" width="320" height="240" alt="Set Material with the brands Generic and Ultimaker">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -349,7 +349,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 <article class="deneb-screen" data-category="maintenance">
   <a class="deneb-zoom" href="/images/screens/material-confirm.png" data-title="Confirm material" data-caption="Review the selected brand, material, and color. Switch on Already in the nozzle only if you have just loaded this material. Tap Confirm to save or Cancel to keep the previous profile.">
     <div class="deneb-bezel">
-      <img src="/images/screens/material-confirm.png" width="320" height="240" alt="Material confirmation showing a sample brand, PETG and Green, with the Already in the nozzle switch off" loading="lazy">
+      <img src="/images/screens/material-confirm.png" width="320" height="240" alt="Material confirmation showing Ultimaker, PLA and Blue, with the Already in the nozzle switch off" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -984,8 +984,8 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 
 ### Materials and temperatures
 
-- **Set Material:** open **Material → Set Material** to browse built-in profiles and up to 256 microSD profiles alphabetically by brand, type, and color, then tap **Confirm**. Leave **Already in the nozzle** off, unless clean filament of this material already came out of it.
-- **Import from USB:** tap **Import Material** at the bottom of Set Material to import `.fdm_material`, `.xml`, or `.material` files from a FAT USB drive (close **Print from USB** first).
+- **Set Material:** open **Material → Set Material** to browse the generic and UltiMaker materials for this printer and up to 512 profiles from the microSD card alphabetically by brand, type, and color, then tap **Confirm**. When Cura first connects, it adds its other materials for 2.85 mm filament to a writable card. Leave **Already in the nozzle** off, unless clean filament of this material already came out of it.
+- **Import from USB:** tap **Import Material** at the bottom of Set Material to import `.fdm_material`, `.xml`, or `.material` files from a FAT USB drive (close **Print from USB** first). Profiles for 1.75 mm filament are skipped, because this printer uses 2.85 mm.
 - **Change the filament:** open **Material → Load / Change Material**.
   1. If the new filament is another material, select it under **Material → Set Material** first. The printer needs to know both materials to suggest the right temperature.
   2. Check the temperature and tap **Set**. The printer homes, moves the head to the front and then heats the nozzle, so keep your hands clear.
@@ -995,7 +995,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   6. If you did not select another material before, the page now names the selected one. Tap **Done** again if that is what came out. If not, see **Material selected after the load** below.
 - **Until you confirm the load:** from the first tap on **Unload** or **Load** on, a file that names its material asks before it starts, also if you then go **Back**. A file without a material does not, so check such a file yourself. If the page says **Save failed** or **Save unconfirmed**, the printer could not note the change and does not show the steps: tap the button again.
 - **Load without a tap on Done:** the load ends after three minutes in the same way. If clean filament came out, tap **Done** now. If not, heat and load again.
-- **Suggested temperature:** built-in profiles suggest their own nozzle temperature; imported and unknown profiles start at 210 °C, and the page says **Print temperature unknown** when the old or the new material is one of them. Then set the temperature of the hotter of the two yourself. After you select another material, the page suggests the higher value of the old and the new one, because the old filament in the nozzle has to melt too. If you select several materials in turn, the hottest one counts. This ends when you confirm a load with **Done**, never by itself after some time. You can change the value with the slider.
+- **Suggested temperature:** each built-in or imported material suggests its own nozzle temperature, within the 170 to 260 °C of this page. A profile without a temperature starts at 210 °C, and the page says **Print temperature unknown** when the old or the new material is one of those. Then set the temperature of the hotter of the two yourself. Profiles saved by an older Deneb have no temperature until you import them again. After you select another material, the page suggests the higher value of the old and the new one, because the old filament in the nozzle has to melt too. If you select several materials in turn, the hottest one counts. This ends when you confirm a load with **Done**, never by itself after some time. You can change the value with the slider.
 - **Material selected after the load:** if you loaded another material than the selected one, select it in **Set Material** and switch on [Already in the nozzle](/images/screens/material-confirm.png) before you tap **Confirm**. Without the switch the printer still counts the previous material as in the nozzle, and asks before the next print. The switch also helps after a selection by mistake: select the material that is loaded again, with the switch on.
 - **Plate first:** while a finished or stopped print waits for **Print removed**, these pages heat and move nothing and open that question instead.
 - **Move Material:** heats in the same way, then **Feed 1 mm** and **Retract 1 mm** make small adjustments.

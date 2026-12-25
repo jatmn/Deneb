@@ -26,14 +26,17 @@ bool deneb_material_catalog_finish(DIR *entries, deneb_sd_lease_t *lease);
 #endif
 #define DENEB_MATERIAL_IMPORT_USB_ROOT "/mnt/sda1"
 #define DENEB_MATERIAL_IMPORT_MAX_DEPTH 4
-#define DENEB_MATERIAL_CARD_LIMIT 256
+/* Cura uploads every profile of its own that the printer does not list, about
+ * 200 at its first connection. */
+#define DENEB_MATERIAL_CARD_LIMIT 512
 
 typedef char deneb_material_guid_t[64];
 
 typedef struct {
     deneb_material_guid_t guid;
-    char brand[40], type[40], color[40];
+    char brand[40], type[40], color[40]; /* empty: known by identity only */
     int version;
+    int print_temp_c; /* 0: not known */
 } deneb_material_record_t;
 
 int deneb_material_catalog_read(int directory, const char *name,
@@ -59,7 +62,10 @@ int deneb_material_catalog_parse_file(const char *path,
                                       int *version);
 /* Stores and tree imports return 0 on success and negative on refusal.
  * A positive result means rename succeeded but persistence or card approval
- * could not be confirmed. Do not replay the upload. */
+ * could not be confirmed. Do not replay the upload.
+ * A profile for filament that does not fit this printer is stored by its
+ * identity only: Cura does not send it again, and it cannot be selected.
+ * An import from removable media refuses it. */
 #define DENEB_MATERIAL_UNCONFIRMED 1
 int deneb_material_catalog_store_file(const char *path,
                                       const char *catalog_dir,
@@ -83,8 +89,14 @@ int deneb_material_catalog_import_tree(const char *root,
 int deneb_material_catalog_parse_record_fd(int fd, deneb_material_record_t *record);
 int deneb_material_catalog_store_record(const deneb_material_record_t *record,
                                         const char *catalog_dir);
-/* Both OK and READ_ONLY return an owned array. READ_ONLY includes only stock. */
-int deneb_material_catalog_build_response(const char *stock_json,
+typedef struct {
+    const char *guid;
+    int version;
+} deneb_material_identity_t;
+/* Both OK and READ_ONLY return an owned array. READ_ONLY includes only the
+ * built-in materials. */
+int deneb_material_catalog_build_response(const deneb_material_identity_t *builtin,
+                                          size_t builtin_count,
                                           const char *catalog_dir,
                                           char **out,
                                           size_t *out_len);

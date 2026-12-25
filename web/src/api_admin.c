@@ -820,21 +820,15 @@ static int span_um(float min_mm, float max_mm)
 
 static void describe_file(const deneb_print_job_file_metadata_t *meta, http_response_t *resp)
 {
-    deneb_material_record_t record;
-    char imported[sizeof(record.brand) + sizeof(record.type) + sizeof(record.color)];
+    char material[DENEB_PRINT_PROFILE_FULL_NAME];
     char nozzle[sizeof(meta->nozzle_size)], body[512];
     /* A missing or unsupported requirement must not become the factory nozzle. */
     if (!meta->nozzle_size[0] ||
         deneb_print_profile_normalize_nozzle_size(meta->nozzle_size, nozzle, sizeof(nozzle)))
         nozzle[0] = '\0';
-    const char *material = deneb_print_profile_material_label_from_guid(meta->material_guid);
-    if (!material && deneb_print_is_cluster_guid(meta->material_guid)) {
-        material = meta->material_guid;
-        if (!deneb_material_catalog_lookup(material, &record) && record.brand[0]) {
-            snprintf(imported, sizeof(imported), "%s %s %s", record.brand, record.type, record.color);
-            material = imported;
-        }
-    }
+    if (deneb_print_profile_material_full_name(meta->material_guid, material, sizeof(material)) &&
+        deneb_print_is_cluster_guid(meta->material_guid))
+        snprintf(material, sizeof(material), "%s", meta->material_guid);
     /* Report the native decision on declared bounds, without inferring a
      * fit from missing bounds or treating this as approval to print. */
     bool inside = meta->has_bounds && !deneb_print_job_file_check_build_volume(meta, NULL, 0);
@@ -842,7 +836,7 @@ static void describe_file(const deneb_print_job_file_metadata_t *meta, http_resp
     json_init(&w, body, sizeof(body));
     json_obj_open(&w);
     json_str(&w, "nozzle_mm", nozzle);
-    json_str(&w, "material", material ? material : "");
+    json_str(&w, "material", material);
     json_int(&w, "print_time_seconds", meta->print_time_seconds);
     json_str(&w, "bounds", !meta->has_bounds ? "unknown" : inside ? "inside" : "outside");
     if (inside && meta->bounds_field_mask) {

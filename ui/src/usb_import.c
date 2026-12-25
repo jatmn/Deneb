@@ -179,7 +179,7 @@ static void add_record(usb_material_import_t *out, const deneb_material_record_t
             out->records[i] = *record;
         return;
     }
-    if (out->count < DENEB_MATERIAL_CARD_LIMIT)
+    if (out->count < USB_IMPORT_MATERIAL_LIMIT)
         out->records[out->count++] = *record;
     else
         ++out->refused;
@@ -288,7 +288,7 @@ usb_import_result_t usb_import_materials(usb_material_import_t *result)
     close(fd);
     size_t header = offsetof(usb_material_import_t, records);
     if (n < (ssize_t)header || (size_t)n > sizeof(*result) || !valid_status(result->status) ||
-        result->count > DENEB_MATERIAL_CARD_LIMIT ||
+        result->count > USB_IMPORT_MATERIAL_LIMIT ||
         (size_t)n != header + result->count * sizeof(result->records[0]) ||
         (result->status != USB_IMPORT_OK && (result->count || result->refused))) {
         result->count = result->refused = 0;

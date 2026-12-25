@@ -181,6 +181,132 @@ static bool safe_labels(const deneb_material_record_t *record)
     return displayable(record->brand) && displayable(record->type) && displayable(record->color);
 }
 
+/* Print temperature and filament diameter. The temperature for the 0.4 mm
+ * nozzle of this printer wins over the one for the printer, and that one over
+ * the general one, as in Cura. */
+#define PROFILE_MACHINE "Ultimaker 2+ Connect"
+#define PROFILE_HOTEND "0.4 mm"
+typedef struct {
+    char tag[192], text[16];
+    size_t tag_length, text_length;
+    char quote;
+    bool in_tag, comment, machine, this_machine, hotend, this_hotend;
+    enum { TEXT_OTHER, TEXT_TEMPERATURE, TEXT_DIAMETER } wanted;
+    int general, for_machine, for_hotend; /* the last two of the open machine */
+    int temperature;
+    float diameter;
+} material_settings_t;
+
+static bool tag_is(const char *tag, const char *name)
+{
+    size_t length = strlen(name);
+    return !strncmp(tag, name, length) && (!tag[length] || isspace((unsigned char)tag[length]) ||
+                                           tag[length] == '/');
+}
+
+/* Walk the attributes: a value can contain the text of another one, and XML
+ * allows whitespace around the equals sign. The scanner made it all spaces. */
+static bool tag_has(const char *tag, const char *attribute, const char *value)
+{
+    const char *p = tag + strcspn(tag, " ");
+    for (;;) {
+        p += strspn(p, " ");
+        const char *name = p;
+        size_t length = strcspn(p, " =");
+        p += length;
+        p += strspn(p, " ");
+        if (*p++ != '=')
+            return false;
+        p += strspn(p, " ");
+        char quote = *p++;
+        const char *end = quote == '"' || quote == '\'' ? strchr(p, quote) : NULL;
+        if (!end)
+            return false;
+        if (length == strlen(attribute) && !strncmp(name, attribute, length))
+            return (size_t)(end - p) == strlen(value) && !strncmp(p, value, strlen(value));
+        p = end + 1;
+    }
+}
+
+static void end_material_tag(material_settings_t *s)
+{
+    s->text[s->text_length] = '\0';
+    float value = s->text_length < sizeof(s->text) - 1 ? strtof(s->text, NULL) : 0;
+    if (s->wanted == TEXT_DIAMETER && tag_is(s->tag, "/diameter") && value > 0 && value < 100) {
+        s->diameter = value;
+    } else if (s->wanted == TEXT_TEMPERATURE && tag_is(s->tag, "/setting") &&
+               value >= 1 && value < 1000) {
+        int *target = !s->machine ? &s->general : !s->hotend ? &s->for_machine :
+                      s->this_hotend ? &s->for_hotend : NULL;
+        if (target)
+            *target = (int)(value + 0.5f);
+    }
+    s->wanted = TEXT_OTHER;
+    s->text_length = 0;
+
+    size_t length = strlen(s->tag);
+    bool empty = length && s->tag[length - 1] == '/';
+    if (tag_is(s->tag, "machine")) {
+        s->machine = !empty;
+        s->this_machine = s->hotend = false;
+        s->for_machine = s->for_hotend = 0;
+    } else if (tag_is(s->tag, "machine_identifier")) {
+        s->this_machine |= s->machine && tag_has(s->tag, "product", PROFILE_MACHINE);
+    } else if (tag_is(s->tag, "hotend")) {
+        s->hotend = !empty;
+        s->this_hotend = tag_has(s->tag, "id", PROFILE_HOTEND);
+    } else if (tag_is(s->tag, "/hotend")) {
+        s->hotend = false;
+    } else if (tag_is(s->tag, "/machine")) {
+        if (s->this_machine && (s->for_hotend || s->for_machine))
+            s->temperature = s->for_hotend ? s->for_hotend : s->for_machine;
+        s->machine = s->hotend = false;
+    } else if (!empty && tag_is(s->tag, "diameter")) {
+        s->wanted = TEXT_DIAMETER;
+    } else if (!empty && tag_is(s->tag, "setting") && tag_has(s->tag, "key", "print temperature")) {
+        s->wanted = TEXT_TEMPERATURE;
+    }
+}
+
+static void scan_material_settings(material_settings_t *s, char ch)
+{
+    if (!s->in_tag) {
+        if (ch == '<') {
+            s->in_tag = true;
+            s->tag_length = 0;
+        } else if (s->wanted && s->text_length < sizeof(s->text) - 1) {
+            s->text[s->text_length++] = ch;
+        }
+        return;
+    }
+    if (s->comment) {
+        /* Keep the last two characters to find the end. */
+        if (ch == '>' && s->tag[0] == '-' && s->tag[1] == '-')
+            s->in_tag = s->comment = false;
+        s->tag[0] = s->tag[1];
+        s->tag[1] = ch;
+        return;
+    }
+    if (s->quote ? ch == s->quote : ch == '"' || ch == '\'') {
+        s->quote = s->quote ? '\0' : ch;
+    } else if (ch == '>' && !s->quote) {
+        s->tag[s->tag_length] = '\0';
+        s->in_tag = false;
+        end_material_tag(s);
+        return;
+    }
+    if (s->tag_length < sizeof(s->tag) - 1)
+        s->tag[s->tag_length++] = isspace((unsigned char)ch) ? ' ' : ch;
+    if (s->tag_length == 3 && !strncmp(s->tag, "!--", 3)) {
+        s->comment = true;
+        s->tag[0] = s->tag[1] = '\0';
+    }
+}
+
+/* 1.75 mm filament has the same brands, types and names. */
+#define MATERIAL_OTHER_DIAMETER 1
+
+/* With a record, the whole profile is read: the settings come last. */
 static int parse_material_fd(int fd, char *guid, size_t guid_sz,
                              int *version, deneb_material_record_t *record)
 {
@@ -201,6 +327,7 @@ static int parse_material_fd(int fd, char *guid, size_t guid_sz,
         .value = version_str, .capacity = sizeof(version_str)
     };
     int result = -1;
+    material_settings_t settings = {0};
     material_tag_t extra[] = {
         {.open_tag="<brand>", .close_tag="</brand>", .value=record->brand, .capacity=sizeof(record->brand)},
         {.open_tag="<material>", .close_tag="</material>", .value=record->type, .capacity=sizeof(record->type)},
@@ -215,6 +342,8 @@ static int parse_material_fd(int fd, char *guid, size_t guid_sz,
         ssize_t n = read(fd, chunk, request);
         if (n < 0 && errno == EINTR)
             continue;
+        if (n < 0)
+            result = -1;
         if (n <= 0)
             break;
         remaining -= (size_t)n;
@@ -224,6 +353,8 @@ static int parse_material_fd(int fd, char *guid, size_t guid_sz,
                 if (!extra[j].done && scan_material_tag(&extra[j], chunk[i]) < 0)
                     extra[j].done = -1;
             }
+            if (!identity_only)
+                scan_material_settings(&settings, (char)chunk[i]);
             if (chunk[i] == '\0' ||
                 scan_material_tag(&guid_tag, chunk[i]) < 0 ||
                 scan_material_tag(&version_tag, chunk[i]) < 0)
@@ -237,7 +368,7 @@ static int parse_material_fd(int fd, char *guid, size_t guid_sz,
                 if (result)
                     goto done;
             }
-            if (!result && (identity_only || (extra[0].done && extra[1].done && extra[2].done)))
+            if (!result && identity_only)
                 goto done;
         }
     }
@@ -245,6 +376,11 @@ static int parse_material_fd(int fd, char *guid, size_t guid_sz,
 done:
     if (extra[0].done != 1 || extra[1].done != 1 || extra[2].done != 1)
         record->brand[0] = '\0';
+    record->print_temp_c = settings.temperature ? settings.temperature : settings.general;
+    if (!result && settings.diameter > 0 && (settings.diameter < 2.5f || settings.diameter >= 3.5f)) {
+        record->brand[0] = '\0';
+        result = MATERIAL_OTHER_DIAMETER;
+    }
     return result;
 }
 
@@ -304,9 +440,16 @@ int deneb_material_catalog_read(int directory, const char *name, deneb_material_
     if (!strcmp(data + end, "}"))
         return 0;
     int n = 0;
-    if (sscanf(data + end, ",\"brand\":\"%39[^\"]\",\"type\":\"%39[^\"]\",\"color\":\"%39[^\"]\"}%n",
-               record->brand, record->type, record->color, &n) != 3 || !n || data[end+n] ||
-        !safe_labels(record))
+    if (sscanf(data + end, ",\"brand\":\"%39[^\"]\",\"type\":\"%39[^\"]\",\"color\":\"%39[^\"]\"%n",
+               record->brand, record->type, record->color, &n) != 3 || !n || !safe_labels(record))
+        return -1;
+    end += n;
+    if (!strcmp(data + end, "}"))
+        return 0;
+    /* Records from before the temperature was kept end here. */
+    n = 0;
+    if (sscanf(data + end, ",\"print_temp\":%3[0-9]}%n", number, &n) != 1 || !n || data[end+n] ||
+        parse_nonnegative_int(number, &record->print_temp_c))
         return -1;
     return 0;
 }
@@ -556,9 +699,12 @@ static int store_at(int root, const char *catalog_dir, const deneb_material_reco
         snprintf(name, sizeof(name), "%s.json", stored_guid);
     }
 #endif
+    char temperature[24] = "";
+    if (record->print_temp_c > 0 && record->print_temp_c < 1000)
+        snprintf(temperature, sizeof(temperature), ",\"print_temp\":%d", record->print_temp_c);
     int n = safe_labels(record) ?
-        snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d,\"brand\":\"%s\",\"type\":\"%s\",\"color\":\"%s\"}",
-                 stored_guid, record->version, record->brand, record->type, record->color) :
+        snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d,\"brand\":\"%s\",\"type\":\"%s\",\"color\":\"%s\"%s}",
+                 stored_guid, record->version, record->brand, record->type, record->color, temperature) :
         snprintf(data, sizeof(data), "{\"guid\":\"%s\",\"version\":%d}", stored_guid, record->version);
     char temp[40];
     int fd = -1;
@@ -626,7 +772,7 @@ int deneb_material_catalog_parse_record_fd(int fd, deneb_material_record_t *reco
     if (!record)
         return -1;
     memset(record, 0, sizeof(*record));
-    if (parse_material_fd(fd, record->guid, sizeof(record->guid), &record->version, record) < 0) {
+    if (parse_material_fd(fd, record->guid, sizeof(record->guid), &record->version, record)) {
         memset(record, 0, sizeof(*record));
         return -1;
     }
@@ -737,20 +883,6 @@ int deneb_material_catalog_import_tree(const char *root,
     return closedir(dir) ? -1 : result;
 }
 
-/* The generated built-in array has one compact object per GUID. Retain
- * its versions, just as the touchscreen retains its built-in labels. */
-static int builtin_guid(const char *json, const char *guid)
-{
-    const char key[] = "\"guid\":\"";
-    size_t length = strlen(guid);
-    while ((json = strstr(json, key))) {
-        json += sizeof(key) - 1;
-        if (!strncasecmp(json, guid, length) && json[length] == '"')
-            return 1;
-    }
-    return 0;
-}
-
 typedef struct {
     deneb_material_guid_t guid;
     int version;
@@ -767,18 +899,23 @@ static int compare_rows(const void *left, const void *right)
     return strcmp(a->guid, b->guid);
 }
 
-int deneb_material_catalog_build_response(const char *stock_json,
+int deneb_material_catalog_build_response(const deneb_material_identity_t *builtin,
+                                          size_t builtin_count,
                                           const char *catalog_dir,
                                           char **out,
                                           size_t *out_len)
 {
-    size_t stock_len = stock_json ? strlen(stock_json) : 0;
-    if (!out || !out_len || stock_len < 2 || stock_json[0] != '[' ||
-        stock_json[stock_len - 1] != ']')
+    if (!out || !out_len || (builtin_count && !builtin))
         return -1;
 
-    catalog_row_t *rows = NULL;
-    size_t count = 0, capacity = 0;
+    size_t count = builtin_count, capacity = builtin_count + 16;
+    catalog_row_t *rows = calloc(capacity, sizeof(*rows));
+    if (!rows)
+        return -1;
+    for (size_t i = 0; i < builtin_count; i++) {
+        snprintf(rows[i].guid, sizeof(rows[i].guid), "%s", builtin[i].guid);
+        rows[i].version = builtin[i].version;
+    }
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     deneb_catalog_status_t status;
     DIR *dir = deneb_material_catalog_open(catalog_dir, &lease, &status);
@@ -795,13 +932,22 @@ int deneb_material_catalog_build_response(const char *stock_json,
             }
             deneb_material_record_t saved;
             if (ent->d_name[0] == '.' || !strstr(ent->d_name, ".json") ||
-                deneb_material_catalog_read(dirfd(dir), ent->d_name, &saved) ||
-                builtin_guid(stock_json, saved.guid))
+                deneb_material_catalog_read(dirfd(dir), ent->d_name, &saved))
                 continue;
+            /* Cura has sent a newer version of a built-in material. Report
+             * that one, or Cura sends it again at every connection. */
+            size_t known = 0;
+            while (known < builtin_count && strcasecmp(rows[known].guid, saved.guid))
+                ++known;
+            if (known < builtin_count) {
+                if (saved.version > rows[known].version)
+                    rows[known].version = saved.version;
+                continue;
+            }
             if (count == capacity) {
                 if (capacity > SIZE_MAX / 2 / sizeof(*rows))
                     goto failed;
-                capacity = capacity ? 2 * capacity : 16;
+                capacity *= 2;
                 catalog_row_t *next = realloc(rows, capacity * sizeof(*rows));
                 if (!next)
                     goto failed;
@@ -815,17 +961,16 @@ int deneb_material_catalog_build_response(const char *stock_json,
         if (!current)
             goto failed;
     }
-    if (count > 1)
-        qsort(rows, count, sizeof(*rows), compare_rows);
+    qsort(rows + builtin_count, count - builtin_count, sizeof(*rows), compare_rows);
 
     /* Decimal int, 63-byte GUID, comma, keys and delimiters fit in 100. */
-    if (count > (SIZE_MAX - stock_len - 1) / 100)
+    if (count > (SIZE_MAX - 3) / 100)
         goto failed;
-    size_t size = stock_len + 1 + 100 * count, pos = stock_len - 1;
+    size_t size = 3 + 100 * count, pos = 1;
     char *body = malloc(size);
     if (!body)
         goto failed;
-    memcpy(body, stock_json, pos);
+    body[0] = '[';
     for (size_t i = 0; i < count; i++) {
         if (i && !strcasecmp(rows[i-1].guid, rows[i].guid))
             continue;

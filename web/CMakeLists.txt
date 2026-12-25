@@ -296,7 +296,8 @@ add_test(NAME deneb-history-queue-tests COMMAND deneb-history-queue-tests)
 set_tests_properties(deneb-history-queue-tests PROPERTIES TIMEOUT 10)
 add_executable(deneb-card-records-tests tests/test_card_records.c
     src/api_cluster.c src/api_http.c src/api_multipart.c
-    ../common/print/print_history.c ../common/print/material_catalog.c)
+    ../common/print/print_history.c ../common/print/material_catalog.c
+    ../common/print/print_profile.c ../common/print/print_state_rules.c)
 target_include_directories(deneb-card-records-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
 target_compile_definitions(deneb-card-records-tests PRIVATE DENEB_IMAGE_STORAGE
     DENEB_PRINT_HISTORY_PATH="flash/deneb-print-history.json"

@@ -89,14 +89,14 @@ int deneb_pending_job_serialize(const deneb_pending_job_t *job,
     char target_guid[128];
     char material_guid_binding[160];
     char origin_guid[128];
-    char origin_material_name[128];
-    char target_material_name[128];
+    char origin_material_name[2 * DENEB_PRINT_PROFILE_FULL_NAME];
+    char target_material_name[2 * DENEB_PRINT_PROFILE_FULL_NAME];
     char brand[80];
     char material[80];
-    char color[40];
+    char color[80];
     char nozzle[48];
     char origin_nozzle[48];
-    char changes[1024] = "";
+    char changes[1280] = "";
     char printer_binding[192];
     const char *status;
     const char *started;

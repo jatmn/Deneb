@@ -62,7 +62,7 @@ static void show_profile(unsigned i, bool card_lost)
     const deneb_material_record_t *entry = &browser.entries[i];
     char color[56], profile[144], message[224];
     const char *name = color_label(i, color, sizeof(color));
-    if (!strcmp(name, entry->brand))
+    if (!strcmp(name, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_COLOR))
         snprintf(profile, sizeof(profile), "%s %s", entry->brand, entry->type);
     else
         snprintf(profile, sizeof(profile), "%s %s / %s", entry->brand, entry->type, name);
@@ -92,7 +92,7 @@ static void apply_material(lv_event_t *event)
     if (browser.depth == 2 && browser_row(&browser, i) &&
         !compare_material(&browser.entries[i], &candidate) &&
         browser.entries[i].version == candidate.version)
-        result = browser_save(&candidate, current_guid, in_nozzle);
+        result = browser_save(&browser, &candidate, current_guid, in_nozzle);
     if (result < 0) {
         showing_notice = true;
         lv_obj_set_hidden(status_label, false);
@@ -481,9 +481,9 @@ const screen_ops_t screen_set_material = {
 /* Capture the actual picker without reading any host settings or card data. */
 static const deneb_material_record_t examples[] = {
     {DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "Generic", "PLA", "Generic", 1},
-    {"12340001-0000-0000-0000-000000000001", "Sample", "PETG", "Blue", 1},
-    {"12340002-0000-0000-0000-000000000001", "Sample", "PETG", "Green", 1},
-    {"12340003-0000-0000-0000-000000000001", "Sample", "PETG", "Red", 1},
+    {"3ee70a86-77d8-4b87-8005-e4a1bc57d2ce", "Ultimaker", "PLA", "Black", 1},
+    {"44a029e6-e31b-4c9e-a12f-9282e29a92ff", "Ultimaker", "PLA", "Blue", 1},
+    {"2433b8fb-dcd6-4e36-9cd5-9f4ee551c04c", "Ultimaker", "PLA", "Green", 1},
 };
 
 static lv_obj_t *material_example(bool colors)

@@ -1037,11 +1037,13 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         -Wl,--wrap=deneb_print_profile_read_loaded_material_guid
         -Wl,--wrap=deneb_print_profile_read_materials
         -Wl,--wrap=deneb_pending_job_file_finish_locked -Wl,--wrap=pthread_create
+        -Wl,--wrap=deneb_print_profile_material_print_temp -Wl,--wrap=deneb_print_profile_material_full_name
         -Wl,--wrap=usb_media_publish -Wl,--wrap=usb_media_unpublish)
     target_link_libraries(deneb-screen-presentation-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-screen-presentation-tests
         COMMAND deneb-screen-presentation-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
-    set_tests_properties(deneb-screen-presentation-tests PROPERTIES TIMEOUT 10)
+    # It waits a few seconds for lookups by real threads.
+    set_tests_properties(deneb-screen-presentation-tests PROPERTIES TIMEOUT 30)
 
     add_executable(deneb-print-review-tests tests/test_print_review.c ../common/print/settings_store.c
         src/print_import.c src/app_fonts.c
