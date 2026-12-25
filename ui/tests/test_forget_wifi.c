@@ -6,8 +6,10 @@
 #include "locale.h"
 #include "screen_mgr.h"
 #include "wifi_setup.h"
+#include <arpa/inet.h>
 #include <assert.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +25,8 @@ static pthread_t ui_thread;
 static const char *shown_ssid = "Test ' station";
 static unsigned uci_reads;
 static const char *radio_off = "1", *station_off = "1"; /* A powered-off station is still saved. */
+static const char *wire = "", *unseen = "";
+static bool fail; /* The next answer about the address stays out. */
 
 int backend_manual_action_allowed(void) { return idle; }
 int backend_is_stop_print_inflight(void) { return stopping; }
@@ -44,8 +48,39 @@ void __wrap_net_read_command(char *buf, size_t size, const char *cmd)
     if (strstr(cmd, "sta.ssid") && access("committed-mode", F_OK)) value = shown_ssid;
     if (strstr(cmd, "radio0.disabled")) value = radio_off;
     if (strstr(cmd, "sta.disabled")) value = station_off;
+    if (strstr(cmd, "addr show eth0")) {
+        value = fail ? "" : wire;
+        fail = false;
+    }
     snprintf(buf, size, "%s", value);
 }
+
+/* Loopback, a port with an address that the page does not know, if any, and the
+ * wire between two more addresses. */
+int __wrap_getifaddrs(struct ifaddrs **all)
+{
+    static struct sockaddr_in address[5] = {
+        { .sin_family = AF_INET }, { .sin_family = AF_INET }, { .sin_family = AF_INET }, { .sin_family = AF_INET },
+        { .sin_family = AF_INET }
+    };
+    static struct ifaddrs list[5] = {
+        { .ifa_next = &list[1], .ifa_name = "lo", .ifa_addr = (struct sockaddr *)&address[0] },
+        { .ifa_name = "wlan0" },
+        { .ifa_next = &list[3], .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[1] },
+        { .ifa_next = &list[4], .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[2] },
+        { .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[3] },
+    };
+    address[0].sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address[1].sin_addr.s_addr = htonl(0xc6336407); /* 198.51.100.7 */
+    address[3].sin_addr.s_addr = htonl(0xc6336408);
+    list[1].ifa_addr = *unseen ? (struct sockaddr *)&address[4] : NULL;
+    assert(!*unseen || inet_pton(AF_INET, unseen, &address[4].sin_addr) == 1);
+    list[1].ifa_next = *wire ? &list[2] : NULL;
+    assert(!*wire || inet_pton(AF_INET, wire, &address[2].sin_addr) == 1);
+    *all = list;
+    return 0;
+}
+void __wrap_freeifaddrs(struct ifaddrs *all) { assert(all); }
 
 static void write_file(const char *path, const char *text)
 {
@@ -88,6 +123,52 @@ static void await_result(const char *key)
         lv_timer_handler();
     }
     assert(label(lv_screen_active(), done));
+}
+
+static void wait_ms(int ms)
+{
+    for (; ms > 0; ms -= 100) {
+        lv_tick_inc(100);
+        lv_timer_handler();
+    }
+}
+
+/* The address comes a few seconds after the change, and a lost one goes. When
+ * an address is missing, also one that is a part of another, the page asks
+ * again at each look. Without a change it asks nothing, and after 20 seconds
+ * it no longer looks. */
+static void check_followed(void)
+{
+    const char *none = locale_get("network.not_connected");
+    wire = "192.0.2.9";
+    assert(label(lv_screen_active(), none));
+    wait_ms(2500);
+    assert(label(lv_screen_active(), "192.0.2.9 (DHCP)"));
+    unsigned reads = uci_reads;
+    wait_ms(4000);
+    assert(uci_reads == reads);
+    wire = "192.0.2.10";
+    fail = true;
+    wait_ms(2000);
+    assert(label(lv_screen_active(), none) && !fail);
+    wait_ms(2000);
+    assert(label(lv_screen_active(), "192.0.2.10 (DHCP)"));
+    static const char *const parts[] = { "192.0.2.1", "92.0.2.10" };
+    for (int i = 0; i < 2; i++) {
+        unseen = parts[i];
+        wait_ms(2000);
+        reads = uci_reads;
+        wait_ms(2000);
+        assert(uci_reads > reads);
+    }
+    unseen = "";
+    wire = "";
+    wait_ms(2000);
+    assert(label(lv_screen_active(), none));
+    wait_ms(10000);
+    wire = "192.0.2.9";
+    wait_ms(10000);
+    assert(label(lv_screen_active(), none));
 }
 
 /* The fixture UCI accepts only these two synthetic values. Drive the
@@ -240,6 +321,7 @@ static void test_setup_wifi(const char *locales)
     assert(lv_obj_is_disabled(lv_obj_get_parent(label(lv_screen_active(), "Set up Wi-Fi"))));
     assert(lv_obj_is_disabled(lv_obj_get_parent(label(lv_screen_active(), locale_get("network.import_wifi")))));
     await_result("network.wifi_configured");
+    check_followed();
     saved_mode("psk2");
     assert(!unlink("reloaded") && !rename("sbin/wifi", "sbin/off"));
     review_wifi();
@@ -249,6 +331,9 @@ static void test_setup_wifi(const char *locales)
     assert(access("reloaded", F_OK) && !rename("sbin/off", "sbin/wifi"));
     assert(!unlink("committed-mode"));
     screen_mgr_replace(&screen_network);
+    unsigned reads = uci_reads;
+    wait_ms(5000);
+    assert(uci_reads == reads);
 }
 
 static lv_obj_t *find_switch(lv_obj_t *obj)

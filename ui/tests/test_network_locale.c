@@ -179,6 +179,9 @@ void lv_label_set_text(lv_obj_t *obj, const char *text)
     snprintf(shown, sizeof(shown), "%s", text);
 }
 
+/* Only an open page reads its labels again. */
+char *lv_label_get_text(const lv_obj_t *obj) { (void)obj; abort(); }
+
 static void write_file(const char *path, const char *text)
 {
     FILE *file = fopen(path, "w");

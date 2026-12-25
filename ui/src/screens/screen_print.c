@@ -647,6 +647,7 @@ static struct {
     lv_timer_t *timer;
     uint32_t sent;
     uint64_t refusal;
+    bool failed;
 } started;
 
 static void stop_following(void)
@@ -662,16 +663,22 @@ static void follow_start(lv_timer_t *timer)
     const printer_state_t *s = backend_get_state();
     /* Any active job ends it, also one that replaced the job sent here. An
      * older refusal stays on record until the service takes the job. */
-    bool reported = s && s->connected && (s->is_printing || s->is_paused ||
-        (s->has_error && (!s->file_refusal_id || s->file_refusal_id != started.refusal)));
+    bool error = s && s->connected && s->has_error;
+    bool refused = error && s->file_refusal_id && s->file_refusal_id != started.refusal;
+    /* After a failed send, an error without a refusal is an older one. */
+    bool reported = refused || (error && !s->file_refusal_id && !started.failed) ||
+        (s && s->connected && (s->is_printing || s->is_paused));
     /* An idle report can predate the job, and a lost link brings none. */
     if (!reported && lv_tick_elaps(started.sent) < DENEB_STATUS_STALE_MS)
         return;
     stop_following();
-    /* Leave a later message alone. */
+    /* Leave a later message alone. A refused file has its own page, which
+     * says why. */
+    const char *text = lv_label_get_text(status_msg);
     const char *starting = locale_get("print.starting_fmt");
     size_t prefix = strcspn(starting, "%");
-    if (prefix && !strncmp(lv_label_get_text(status_msg), starting, prefix))
+    if ((prefix && !strncmp(text, starting, prefix)) ||
+        (refused && !strcmp(text, locale_get("print.send_failed"))))
         lv_label_set_text(status_msg, "");
 }
 
@@ -716,15 +723,16 @@ static void start_reviewed_job(void)
             deneb_settings_confirm_material(review.required.material_guid);
         const char *slash = strrchr(path, '/');
         lv_label_set_text_fmt(status_msg, locale_get("print.starting_fmt"), slash ? slash + 1 : path);
-        stop_following();
-        started.sent = lv_tick_get();
-        started.refusal = refusal;
-        started.timer = lv_timer_create(follow_start, 250, NULL);
         fprintf(stderr, "touch-ui: sent REVIEWED_JOB command for %s\n", path);
     } else {
         lv_label_set_text(status_msg, locale_get("print.send_failed"));
         fprintf(stderr, "touch-ui: failed to send REVIEWED_JOB command for %s\n", path);
     }
+    stop_following();
+    started.sent = lv_tick_get();
+    started.refusal = refusal;
+    started.failed = sent != 0;
+    started.timer = lv_timer_create(follow_start, 250, NULL);
 }
 #endif
 

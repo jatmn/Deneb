@@ -667,7 +667,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-forget-wifi-tests PRIVATE DENEB_IMAGE_BOOT DENEB_IMAGE_ADMIN
         DENEB_WIFI_PROFILE DENEB_ADMIN_ROOT="." DENEB_WEB_TLS_DIR="." LOCALE_DIR=".")
     target_link_options(deneb-forget-wifi-tests PRIVATE -Wl,--wrap=net_read_command -Wl,--wrap=system
-        -Wl,--wrap=deneb_wifi_client)
+        -Wl,--wrap=deneb_wifi_client -Wl,--wrap=getifaddrs -Wl,--wrap=freeifaddrs)
     target_link_libraries(deneb-forget-wifi-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-forget-wifi-tests
         COMMAND deneb-forget-wifi-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")

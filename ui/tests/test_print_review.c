@@ -161,6 +161,7 @@ int backend_send_pending_instruction(const deneb_pending_job_file_t *shown, cons
     forbidden++;
     return -1;
 }
+static int send_result;
 int backend_send_reviewed_job(const char *path, const char *token)
 {
     assert(!strcmp(path, review_path()));
@@ -170,7 +171,7 @@ int backend_send_reviewed_job(const char *path, const char *token)
     snprintf(sent_path, sizeof(sent_path), "%s", path);
     snprintf(sent_token, sizeof(sent_token), "%s", token);
     sent_jobs++;
-    return 0;
+    return send_result;
 }
 
 /* ---- Fixture builders ------------------------------------------------ */
@@ -790,6 +791,28 @@ static void check_ended_start(void)
     observed = idle;
     return_to_print(false);
     assert(shown(locale_get("print.ready")));
+
+    /* The service refuses the file at once. Its own page says why, so nothing
+     * about sending stays here. Without a new refusal the message stays. The
+     * error on record can be an older refusal, or a fault without one. */
+    send_result = -1;
+    const char *failed = locale_get("print.send_failed");
+    for (int i = 0; i < 4; ++i) {
+        int refused = i & 1;
+        observed.has_error = true;
+        observed.file_refusal_id = i & 2 ? 8 : 0;
+        open_file("match.gcode");
+        click(locale_get("print.start"));
+        assert(shown(failed));
+        refresh_page();
+        assert(shown(failed));
+        observed.file_refusal_id += refused;
+        for (int ms = 0; ms < DENEB_STATUS_STALE_MS; ms += 500)
+            refresh_page();
+        assert(shown(failed) == !refused && !started.timer);
+        observed = idle;
+    }
+    send_result = 0;
 
     /* The page closes before the job ends. */
     start_covered();

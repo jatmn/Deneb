@@ -21,6 +21,9 @@
 #include "backend_comm.h"
 #endif
 
+#include <arpa/inet.h>
+#include <ctype.h>
+#include <ifaddrs.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +46,12 @@ static lv_obj_t *reset_eth_btn = NULL;
 static atomic_bool job_running;
 static lv_timer_t *import_timer;
 static lv_timer_t *wifi_toggle_timer;
+/* The network applies a change after the command for it has returned. */
+#define FOLLOW_PERIOD_MS 2000
+#define FOLLOW_COUNT 10
+static lv_timer_t *follow_timer;
+static int follow_left;
+static uint32_t follow_mark;
 static enum { IMPORT_WIFI, IMPORT_ETH, FORGET_WIFI, SAVE_WIFI } network_action;
 #ifdef DENEB_IMAGE_ADMIN
 static lv_obj_t *setup_wifi_btn, *wifi_panel;
@@ -197,6 +206,86 @@ static void refresh_connections(lv_event_t *e)
     refresh_eth_status();
 }
 #else
+static void stop_following(void)
+{
+    if (follow_timer)
+        lv_timer_delete(follow_timer);
+    follow_timer = NULL;
+}
+
+/* 192.0.2.1 is not shown by a line with 192.0.2.15. */
+static bool line_shows(const lv_obj_t *label, const char *address)
+{
+    const char *text = lv_label_get_text(label);
+    size_t length = strlen(address);
+    for (const char *at = text; (at = strstr(at, address)); at++)
+        if ((at == text || !isdigit((unsigned char)at[-1])) && !isdigit((unsigned char)at[length]))
+            return true;
+    return false;
+}
+
+/* One number for the printer's IPv4 addresses and where they are. Also say
+ * whether the two status lines show an address of each interface. */
+static uint32_t address_mark(bool *shown)
+{
+    struct ifaddrs *all;
+    uint32_t mark = 0;
+    const char *name = "";
+    bool found = true;
+    *shown = true;
+    if (getifaddrs(&all))
+        return 0;
+    for (const struct ifaddrs *i = all; i; i = i->ifa_next) {
+        struct sockaddr_in address;
+        char text[INET_ADDRSTRLEN] = "";
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !strcmp(i->ifa_name, "lo"))
+            continue;
+        memcpy(&address, i->ifa_addr, sizeof(address));
+        mark = mark * 31 + ntohl(address.sin_addr.s_addr) + (unsigned char)i->ifa_name[0];
+        inet_ntop(AF_INET, &address.sin_addr, text, sizeof(text));
+        if (strcmp(name, i->ifa_name)) {
+            *shown = *shown && found;
+            found = false;
+            name = i->ifa_name;
+        }
+        found = found || line_shows(wifi_status_label, text) || line_shows(eth_status_label, text);
+    }
+    *shown = *shown && found;
+    freeifaddrs(all);
+    return mark;
+}
+
+static void show_connections(void)
+{
+    bool shown;
+    follow_mark = address_mark(&shown);
+    refresh_wifi_status();
+    refresh_eth_status();
+}
+
+/* The status lines run programs, which holds up the screen. So they run again
+ * only for a changed address, or for one that they missed. */
+static void follow_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    bool shown;
+    if (follow_mark != address_mark(&shown) || !shown)
+        show_connections();
+    if (--follow_left <= 0)
+        stop_following();
+}
+
+/* Show the connections now, and the new address once it is there. */
+static void follow_connections(void)
+{
+    stop_following();
+    if (!network_screen)
+        return;
+    show_connections();
+    follow_left = FOLLOW_COUNT;
+    follow_timer = lv_timer_create(follow_timer_cb, FOLLOW_PERIOD_MS, NULL);
+}
+
 static void refresh_wifi_switch(void)
 {
     if (!wifi_switch)
@@ -303,8 +392,7 @@ static bool start_job(lv_timer_t **timer, lv_timer_cb_t poll, void *(*work)(void
 static void show_import_result(void)
 {
     refresh_hostname();
-    refresh_wifi_status();
-    refresh_eth_status();
+    follow_connections();
     refresh_buttons();
     if (import_result_argument[0]) {
         char message[128];
@@ -345,8 +433,7 @@ static void wifi_toggle_poll_timer_cb(lv_timer_t *timer)
     set_status_text(locale_get(key));
     lv_timer_delete(timer);
     wifi_toggle_timer = NULL;
-    refresh_wifi_status();
-    refresh_eth_status();
+    follow_connections();
     refresh_buttons();
 }
 
@@ -416,7 +503,7 @@ static void reset_eth_cb(lv_event_t *e)
     if (network_busy()) return;
     eth_setup_clear();
     set_status_text(locale_get("network.eth_reset"));
-    refresh_eth_status();
+    follow_connections();
     refresh_buttons();
 }
 
@@ -787,6 +874,7 @@ static void network_destroy(void)
              atomic_load_explicit(&job_running, memory_order_acquire); i++)
             usleep(100000);
     }
+    stop_following();
     status_label = NULL;
     wifi_switch = NULL;
     import_wifi_btn = NULL;
