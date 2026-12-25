@@ -519,9 +519,9 @@ static int poll_resume_plate(deneb_print_service_t *svc)
     return 0;
 }
 
-static int refuse_change(char *reply, size_t reply_sz, const char *reason)
+static int refuse_change(char *reply, size_t reply_sz, const char *status, const char *reason)
 {
-    deneb_command_reply_json(reply, reply_sz, "material", reason);
+    deneb_command_reply_json(reply, reply_sz, status, reason);
     return -1;
 }
 
@@ -538,7 +538,7 @@ int deneb_pause_resume_control_resume(deneb_print_service_t *svc,
     /* Someone can have a hand at the nozzle. */
     if (svc->gcode_queue_active || svc->park.stage == DENEB_PARK_CHANGING ||
         svc->park.stage == DENEB_PARK_CLOSING)
-        return refuse_change(reply, reply_sz, "material change in progress");
+        return refuse_change(reply, reply_sz, "changing", "material change in progress");
 
     if (svc->pause_position_probe_pending || svc->resume_policy_pending) {
         deneb_command_reply_error(reply, reply_sz,
@@ -560,14 +560,14 @@ int deneb_pause_resume_control_resume(deneb_print_service_t *svc,
         return -1;
     }
     if (svc->status.needs_load)
-        return refuse_change(reply, reply_sz, "no material loaded");
+        return refuse_change(reply, reply_sz, "changing", "no material loaded");
     /* The print would go on with whatever is in the nozzle now. A person has to
      * have said what that is, also after a change by hand alone. */
     if (svc->park.changed) {
         deneb_print_profile_materials_t settings;
         (void)deneb_settings_read_materials(&settings); /* a failure confirms nothing */
         if (!settings.confirmed[0])
-            return refuse_change(reply, reply_sz, "loaded material not confirmed");
+            return refuse_change(reply, reply_sz, "material", "loaded material not confirmed");
     }
     if (deneb_motion_policy_resume(&svc->resume_policy, svc->paused_nozzle_setpoint) < 0) {
         deneb_command_reply_error(reply, reply_sz, "no valid saved nozzle target. Use Stop.");

@@ -120,6 +120,9 @@ static void assert_label(lv_obj_t *label, const char *text)
 }
 
 #ifndef DENEB_STATUS_ONLY
+static lv_obj_t *material_page(void) { return lv_obj_create(NULL); }
+const screen_ops_t screen_material = {.name = "menu.material", .create = material_page};
+const screen_ops_t screen_material_confirm = {.name = "material.change", .create = material_page};
 extern const screen_ops_t screen_stop;
 bool stop_screen_close_if_over(void);
 
@@ -152,6 +155,84 @@ static void answer(const char *text)
 
 /* Stop ends nothing before the answer. The question belongs to the job it
  * was asked for and closes with it. */
+/* A pause offers the material, and the three buttons share the row. */
+static void check_pause_buttons(lv_display_t *display)
+{
+    static const char *const languages[] = {"en", "de", "en-1337", "en-pirate", "fr", "nl", "zh-Hans"};
+    observed = (printer_state_t){.connected = true, .is_printing = true, .filename = "pause.gcode"};
+    tick(display);
+    lv_obj_update_layout(lv_screen_active());
+    assert(lv_obj_is_hidden(material_btn) && lv_obj_get_width(stop_btn) == 150);
+    observed.is_printing = false;
+    observed.is_paused = true;
+    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
+        assert(!locale_set(languages[i]));
+        screen_mgr_rebuild_stack();
+        tick(display);
+        lv_obj_update_layout(lv_screen_active());
+        lv_obj_t *const buttons[] = {pause_resume_btn, material_btn, stop_btn};
+        int32_t end = -1;
+        for (int b = 0; b < 3; ++b) {
+            lv_area_t button, text;
+            lv_obj_get_coords(buttons[b], &button);
+            lv_obj_get_coords(lv_obj_get_child(buttons[b], 0), &text);
+            assert(lv_obj_is_visible(buttons[b]) && button.x1 > end && button.x2 < 320);
+            assert(text.x1 >= button.x1 + 6 && text.x2 <= button.x2 - 6);
+            assert(!lv_obj_has_state(buttons[b], LV_STATE_DISABLED));
+            end = button.x2;
+        }
+    }
+    unsigned before = resumes;
+    lv_obj_send_event(material_btn, LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), screen_material.name));
+    screen_mgr_pop();
+
+    /* A hot nozzle: the change is still open. */
+    observed.nozzle_temp_set = 230;
+    tick(display);
+    assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    observed.nozzle_temp_set = 0;
+    observed.needs_load = true;
+    tick(display);
+    assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(material_btn, LV_STATE_DISABLED));
+    assert_label(file_label, locale_get("print.load_first"));
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    assert(resumes == before);
+    observed.needs_load = false;
+    tick(display);
+    /* The change is still ending: a refusal without a question, which is over
+     * with the next status. */
+    const char *page = screen_mgr_current_name();
+    reply = DENEB_COMMAND_CHANGING;
+    for (int tries = 1; tries <= 2; ++tries) {
+        lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+        assert(resumes == before + tries && screen_mgr_current_name() == page);
+        tick(display);
+        assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+        assert(!strncmp(lv_label_get_text(file_label), locale_get("print.resume"),
+                        strlen(locale_get("print.resume"))));
+        observed.last_update_ms += 250;
+        tick(display);
+        assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+        assert_label(file_label, observed.filename);
+    }
+    /* Now the service asks what was loaded. That is no failure, and Resume stays. */
+    reply = DENEB_COMMAND_MATERIAL;
+    lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
+    reply = 0;
+    assert(resumes == before + 3);
+    assert(!strcmp(screen_mgr_current_name(), screen_material_confirm.name));
+    screen_mgr_pop();
+    tick(display);
+    assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    assert_label(file_label, observed.filename);
+    resumes = before;
+    observed.connected = false;
+    tick(display);
+    assert(lv_obj_is_hidden(material_btn));
+}
+
 static void check_stop_question(lv_display_t *display)
 {
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
@@ -923,6 +1004,7 @@ int main(void)
     strcpy(observed.current_req, "Paused");
     observed.is_printing = false;
     observed.is_paused = true;
+    observed.nozzle_temp_set = 0;
     tick(display);
     assert_label(state_label, "status.paused");
     assert_label(pause_resume_label, "print.resume");
@@ -1048,6 +1130,7 @@ int main(void)
     }
     heating = false;
     reply = 0;
+    check_pause_buttons(display);
 #endif
     observed = (printer_state_t){0};
     stopping = false;

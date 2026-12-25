@@ -127,8 +127,10 @@ static int trace_command(const char *command)
 {
     if (!strcmp(command, DENEB_COMMAND_VERB_PAUSE) && access("still-preparing", F_OK) == 0)
         return DENEB_COMMAND_PREPARING;
-    if (!strcmp(command, DENEB_COMMAND_VERB_RESUME) && access("material-open", F_OK) == 0)
+    if (!strcmp(command, DENEB_COMMAND_VERB_RESUME) && access("material-asked", F_OK) == 0)
         return DENEB_COMMAND_MATERIAL;
+    if (!strcmp(command, DENEB_COMMAND_VERB_RESUME) && access("material-changing", F_OK) == 0)
+        return DENEB_COMMAND_CHANGING;
     FILE *trace = fopen("accepted-commands", "a");
     if (!trace || fprintf(trace, "%s\n", command) < 0 || fclose(trace) != 0)
         abort();

@@ -80,6 +80,8 @@ static enum { PROFILE_DONE, PROFILE_START, PROFILE_WAIT } profile_state;
 static uint32_t profile_started;
 static bool proposal_open; /* the target still follows the lookup */
 static bool print_seen;    /* can have settled what the nozzle holds */
+static bool set_in_pause;  /* the heat of a paused print is this page's, until it is off */
+static bool resume_waits;  /* for a person to confirm what a change has loaded */
 
 /* What a built-in or imported material asks for, or 0. The card can be in use
  * for a moment, for example while Cura saves a profile. */
@@ -164,6 +166,12 @@ static void poll_material_temperature(void)
         lv_slider_set_value(workflow_slider, target, LV_ANIM_OFF);
     }
     proposal_open = false;
+    /* Somebody has left without an answer after the load. */
+    if (resume_waits && !workflow_state.target_sent) {
+        last_move = DENEB_MATERIAL_WORKFLOW_OP_LOAD;
+        load_unconfirmed = true;
+    }
+    resume_waits = false;
 }
 
 static void propose_temperature(void)
@@ -179,20 +187,28 @@ static int material_backend_ready(void)
     return backend_is_ready();
 }
 
+/* The service has parked the head, so a paused print takes a change. The bed
+ * stays warm then, and the part is on the plate. */
+static bool pause_takes_change(const printer_state_t *s)
+{
+    return s->is_paused && s->change_target > 0 && !single_step;
+}
+
 /* Ordinary manual actions stay locked during standalone heating. Only the
  * material screen that set this target may request the next material step. */
 static int material_controls_allowed(const printer_state_t *s)
 {
     if ((workflow_screen && !workflow_timer) || !s || !material_backend_ready() ||
-        s->is_printing || s->is_paused ||
-        s->native_active || s->plate_id || s->bed_temp_set != 0 || s->nozzle_temp_missing ||
+        s->nozzle_temp_missing ||
+        (!pause_takes_change(s) && (s->is_printing || s->is_paused ||
+                                    s->native_active || s->plate_id || s->bed_temp_set != 0)) ||
         s->manual_state == DENEB_MANUAL_RUNNING ||
         s->manual_state == DENEB_MANUAL_CANCELLING ||
         workflow_state.moving || workflow_stop_unconfirmed || workflow_move_unconfirmed)
         return 0;
     if (!workflow_state.target_sent)
-        return !s->nozzle_temp_set && backend_manual_action_allowed();
-    return !strcmp(s->current_req, DENEB_PRINT_REQ_MANUAL_HEATING) &&
+        return !s->nozzle_temp_set && (s->is_paused || backend_manual_action_allowed());
+    return (s->is_paused || !strcmp(s->current_req, DENEB_PRINT_REQ_MANUAL_HEATING)) &&
            s->nozzle_temp_set == workflow_state.accepted_target_temp_c;
 }
 
@@ -307,7 +323,11 @@ static const char *workflow_message(const printer_state_t *s, int backend_ready,
     if (workflow_state.moving && workflow_state.operation == DENEB_MATERIAL_WORKFLOW_OP_HEAT)
         return s->nozzle_temp_set > 0 ? "material.heating" : "material.parking";
     if (load_feeding(s)) return "material.load_running";
-    if (!workflow_state.moving && backend_ready && s->plate_id) return "level.plate";
+    if (!workflow_state.moving && backend_ready && s->is_paused && !pause_takes_change(s))
+        return single_step ? "material.busy" :
+               s->resume_needs_stop ? "print.resume_blocked" : "material.not_parked";
+    if (!workflow_state.moving && backend_ready && s->plate_id && !s->is_paused)
+        return "level.plate";
     if (!workflow_state.moving && !allowed) return "material.busy";
     if (ready && nozzle_save_error)
         return deneb_save_error_key(nozzle_save_error);
@@ -366,6 +386,40 @@ static void show_hand_steps(deneb_material_workflow_op_t op)
     lv_obj_set_hidden(workflow_load_btn, unload);
     lv_obj_set_hidden(workflow_unload_btn, load);
     lv_obj_move_to_index(workflow_back_btn, unload ? 2 : 0);
+}
+
+/* Keep ownership even when the reply never arrives. Status and Stop
+ * use the request ID chosen here, never an unrelated publication. */
+static void workflow_begin(deneb_material_workflow_op_t op, uint64_t operation)
+{
+    deneb_material_workflow_begin_move(&workflow_state, op);
+    workflow_operation_id = operation;
+    workflow_operation_started = lv_tick_get();
+    workflow_cancelling = workflow_finishing = 0;
+    show_hand_steps(DENEB_MATERIAL_WORKFLOW_OP_NONE);
+}
+
+/* A restart of the touchscreen can leave a change open. Take over its move and
+ * its hot nozzle, or nothing here could end them. After Stop, the status can
+ * still show the heat that this page has just given up. */
+static void take_over_change(const printer_state_t *s)
+{
+    int target = (int)s->nozzle_temp_set;
+    if (!pause_takes_change(s) || set_in_pause || workflow_state.moving || workflow_state.target_sent ||
+        s->manual_state == DENEB_MANUAL_CANCELLING)
+        return;
+    if (target > 0) {
+        proposal_open = false;
+        deneb_material_workflow_set_target(&workflow_state, target, 1);
+        lv_slider_set_value(workflow_slider, target, LV_ANIM_OFF);
+        workflow_heat_set_ms = lv_tick_get();
+        set_in_pause = true;
+    }
+    /* Without a target, the head is still on its way to the front. With one, the
+     * status does not tell a load from an unload, so Done is not offered. */
+    if (s->manual_state == DENEB_MANUAL_RUNNING)
+        workflow_begin(target > 0 ? DENEB_MATERIAL_WORKFLOW_OP_CHANGE : DENEB_MATERIAL_WORKFLOW_OP_HEAT,
+                       s->manual_id);
 }
 
 static void workflow_update(void)
@@ -433,12 +487,28 @@ static void workflow_update(void)
         }
     }
 
-    /* The service turned the unused nozzle off. This page has no target to
-     * end any more, and Set can start again. */
-    if (s && s->heat_off_id && s->heat_off_id != workflow_heat_off_id &&
+    /* The service turned the unused nozzle off, or ended a change in a pause.
+     * This page has no target to end any more, and Set can start again. */
+    bool ended = set_in_pause && !workflow_state.moving && s && s->connected && !s->nozzle_temp_set;
+    if (s && (ended || (s->heat_off_id && s->heat_off_id != workflow_heat_off_id)) &&
         !workflow_state.moving && workflow_state.target_sent) {
         deneb_material_workflow_set_target(&workflow_state, workflow_state.target_temp_c, 0);
-        workflow_stop_unconfirmed = workflow_move_unconfirmed = workflow_heat_unconfirmed = 0;
+        /* A move that failed in a pause has lost its heat. */
+        workflow_heat_unconfirmed = ended && workflow_move_unconfirmed;
+        workflow_stop_unconfirmed = workflow_move_unconfirmed = 0;
+    }
+    if (ended)
+        set_in_pause = false;
+    if (s)
+        take_over_change(s);
+
+    /* The nozzle still holds what the print has melted at its own target. */
+    int least = s && pause_takes_change(s) ? s->change_target : 0;
+    if (!workflow_state.target_sent && !proposal_open && workflow_state.target_temp_c < least)
+        deneb_material_workflow_edit_target(&workflow_state, least);
+    if (workflow_slider && lv_slider_get_min_value(workflow_slider) != least) {
+        lv_slider_set_range(workflow_slider, least, (int)DENEB_GCODE_MAX_NOZZLE_TEMP_C);
+        lv_slider_set_value(workflow_slider, workflow_state.target_temp_c, LV_ANIM_OFF);
     }
 
     int allowed = material_controls_allowed(s);
@@ -506,17 +576,6 @@ static void workflow_slider_cb(lv_event_t *e)
     workflow_update();
 }
 
-/* Keep ownership even when the reply never arrives. Status and Stop
- * use the request ID chosen here, never an unrelated publication. */
-static void workflow_begin(deneb_material_workflow_op_t op, uint64_t operation)
-{
-    deneb_material_workflow_begin_move(&workflow_state, op);
-    workflow_operation_id = operation;
-    workflow_operation_started = lv_tick_get();
-    workflow_cancelling = workflow_finishing = 0;
-    show_hand_steps(DENEB_MATERIAL_WORKFLOW_OP_NONE);
-}
-
 static void workflow_set_temp_cb(lv_event_t *e)
 {
     (void)e;
@@ -534,6 +593,7 @@ static void workflow_set_temp_cb(lv_event_t *e)
             load_unconfirmed = false;
             nozzle_save_error = 0;
             deneb_material_workflow_set_target(&workflow_state, target, 1);
+            set_in_pause = backend_get_state()->is_paused;
             /* The service first brings the head to the front. */
             if (target > 0)
                 workflow_begin(DENEB_MATERIAL_WORKFLOW_OP_HEAT, operation);
@@ -724,7 +784,7 @@ static lv_obj_t *material_workflow_layout(bool step)
     workflow_cancelling = workflow_heat_unconfirmed = workflow_finishing = 0;
     last_move = hand_steps = DENEB_MATERIAL_WORKFLOW_OP_NONE;
     nozzle_holds_other = temp_unknown = load_unconfirmed = false;
-    proposal_open = print_seen = false;
+    proposal_open = print_seen = set_in_pause = resume_waits = false;
     selected_name[0] = '\0';
     hotter_target = nozzle_save_error = 0;
     workflow_screen = ui_create_screen(8, 8, false);
@@ -839,7 +899,9 @@ static lv_obj_t *material_workflow_layout(bool step)
 static lv_obj_t *material_workflow_build(bool step)
 {
     lv_obj_t *page = material_workflow_layout(step);
-    if (workflow_timer)
+    const printer_state_t *s = backend_get_state();
+    take_over_change(s);
+    if (workflow_timer && !workflow_state.target_sent)
         propose_temperature();
     workflow_update();
 
@@ -878,6 +940,12 @@ static void material_workflow_destroy(void)
 
 static lv_obj_t *material_move_create(void) { return material_workflow_build(true); }
 static lv_obj_t *material_workflow_create(void) { return material_workflow_build(false); }
+static lv_obj_t *material_confirm_create(void)
+{
+    lv_obj_t *page = material_workflow_build(false);
+    resume_waits = true;
+    return page;
+}
 
 static const screen_ops_t screen_material_move = {
     .name = "material.move",
@@ -889,6 +957,14 @@ static const screen_ops_t screen_material_move = {
 const screen_ops_t screen_material_workflow = {
     .name = "material.change",
     .create = material_workflow_create,
+    .destroy = material_workflow_destroy,
+    .show_back = true,
+};
+
+/* The same page, opened by a Resume that needs its question answered first. */
+const screen_ops_t screen_material_confirm = {
+    .name = "material.change",
+    .create = material_confirm_create,
     .destroy = material_workflow_destroy,
     .show_back = true,
 };

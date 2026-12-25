@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 const screen_ops_t screen_material = { .name = "menu.material" };
+const screen_ops_t screen_material_confirm = { .name = "material.change" };
 
 /* The review pages may only send the reviewed job. Any other command
  * would mean they heat, move or otherwise act on the printer. */

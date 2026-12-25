@@ -57,6 +57,8 @@ typedef struct {
     int is_printing;
     int is_paused;
     int resume_needs_stop;
+    int change_target;
+    int needs_load;
     int pause_unavailable;
     int material_phase;
     int has_error;

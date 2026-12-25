@@ -668,7 +668,7 @@ static int cluster_command_failed(int result, const char *failure, http_response
         set_json_message(resp, 409, "Print job changed");
     else if (result == DENEB_COMMAND_PREPARING)
         set_json_message(resp, 409, DENEB_COMMAND_PREPARING_MESSAGE);
-    else if (result == DENEB_COMMAND_MATERIAL)
+    else if (result == DENEB_COMMAND_MATERIAL || result == DENEB_COMMAND_CHANGING)
         set_json_message(resp, 409, DENEB_COMMAND_MATERIAL_MESSAGE);
     else if (result == DENEB_COMMAND_UNCONFIRMED)
         set_json_message(resp, 200, "Command unconfirmed. Check job status. Do not retry.");

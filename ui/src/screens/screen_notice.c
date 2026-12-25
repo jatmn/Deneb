@@ -196,7 +196,9 @@ static lv_obj_t *render(void)
     if (kind == NOTICE_INTERRUPTED)
         interrupted_body(body);
     else if (kind == NOTICE_HEAT_OFF)
-        text(body, locale_get("notice.heat_off_body"), UI_COLOR_TEXT, &deneb_font_14);
+        text(body, locale_get(backend_get_state()->is_paused ? "notice.heat_off_paused" :
+                                                               "notice.heat_off_body"),
+             UI_COLOR_TEXT, &deneb_font_14);
     else
         update_body(body);
 

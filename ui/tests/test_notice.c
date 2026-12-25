@@ -313,6 +313,15 @@ static void test_heat_off_screen(void)
     screen_notice.destroy();
     lv_obj_delete(page);
 
+    /* A material change in a pause: the plate stays warm. */
+    state.heat_off_id = 1500;
+    state.is_paused = true;
+    page = screen_notice.create();
+    assert(!strcmp(body_text(page, 0), locale_get("notice.heat_off_paused")));
+    screen_notice.destroy();
+    lv_obj_delete(page);
+    state.is_paused = false;
+
     /* The next time opens again. Heating again closes it without a tap. */
     state.heat_off_id = 0;
     assert(!notice_screen_pending());

@@ -366,11 +366,15 @@ int deneb_job_control_cancel_manual(deneb_print_service_t *svc, uint64_t operati
         svc->status.manual_state = DENEB_MANUAL_CANCELLED;
         return deneb_command_reply_ok(reply, reply_sz, "leveling cancelled");
     }
-    /* The print stays paused when a material change is cancelled. */
+    /* The print stays paused when a material change is cancelled. Heating or a
+     * move can end just before that. The change itself is open until here, with
+     * a hot nozzle that the client may not know of yet. */
     if (operation && operation == svc->status.manual_id && svc->job_active &&
-        (svc->gcode_queue_active || svc->park.stage == DENEB_PARK_CLOSING)) {
-        if (svc->gcode_queue_active) {
+        (svc->gcode_queue_active || svc->park.stage == DENEB_PARK_CHANGING ||
+         svc->park.stage == DENEB_PARK_CLOSING)) {
+        if (svc->gcode_queue_active)
             deneb_flow_cancel_inflight(&svc->flow); /* never replay its moves */
+        if (svc->park.stage != DENEB_PARK_CLOSING) {
             svc->status.manual_state = DENEB_MANUAL_CANCELLING;
             deneb_gcode_control_end_change(svc, DENEB_MANUAL_CANCELLED, false);
         }

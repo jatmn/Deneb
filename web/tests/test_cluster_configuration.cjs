@@ -251,13 +251,15 @@ async function checkPendingActions(socketPath, tmp) {
         assert.deepEqual(await action('pause'), {message: 'OK'});
         assert.deepEqual(await state(200), {message: 'OK'});
         assert.deepEqual(accepted(), [...sent, 'PAUSE', 'PAUSE']);
-        // So does a Resume that waits for a material change.
-        const changing = path.join(tmp, 'material-open');
+        // So does a Resume that waits for a material change, or for the answer after it.
         const open = {message: 'Resume is not possible yet. Finish the material change on the touchscreen first.'};
-        mark(changing);
-        assert.deepEqual(await action('resume', 409), open);
-        assert.deepEqual(await state(409, 'resume'), open);
-        fs.unlinkSync(changing);
+        for (const reason of ['material-changing', 'material-asked']) {
+            const waiting = path.join(tmp, reason);
+            mark(waiting);
+            assert.deepEqual(await action('resume', 409), open);
+            assert.deepEqual(await state(409, 'resume'), open);
+            fs.unlinkSync(waiting);
+        }
         assert.deepEqual(accepted(), [...sent, 'PAUSE', 'PAUSE']);
         fs.writeFileSync(path.join(tmp, 'accepted-commands'), sent.join('\n') + '\n');
         assert.deepEqual(accepted(), [...beforeClear, 'RESUME', 'RESUME']);

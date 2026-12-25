@@ -8,6 +8,7 @@
 #include "material_workflow.h"
 #include "plate.h"
 #include "print_profile.h"
+#include "status_state.h"
 
 #include <fcntl.h>
 #include <inttypes.h>
@@ -144,18 +145,19 @@ static void refused(int result, const char *reason)
     assert(svc.flow.sent_count == sent && f.count == count);
 }
 
-/* All clients can tell whether Resume waits for the person at the printer. */
-static void no_resume(const char *reason, bool material)
+/* All clients can tell whether Resume waits for the change to end, or for the
+ * person to say what is loaded. */
+static void no_resume(const char *reason, int result)
 {
     deneb_print_state_t state = svc.status.state;
     refused(submit("RESUME<{}"), reason);
-    assert((deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_MATERIAL) == material);
+    assert(deneb_command_reply_result(reply, strlen(reply)) == result);
     assert(svc.status.state == state);
 }
 
-static void held_back(const char *reason)
+static void held_back(const char *reason, int result)
 {
-    no_resume(reason, true);
+    no_resume(reason, result);
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.head_t_set);
 }
 
@@ -164,7 +166,7 @@ static void pause_after(const char *line)
 {
     RUN_UNTIL(fake_find(&f, first, line) < f.count, 20);
     assert(!submit("PAUSE<{}"));
-    no_resume("pause/resume already pending", false);
+    no_resume("pause/resume already pending", -1);
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED, 50);
     assert(!f.target[0] && f.target[1] == 60);
 }
@@ -215,14 +217,14 @@ static void check_ended(void)
 static void resume(void)
 {
     if (opened) {
-        held_back("loaded material not confirmed");
+        held_back("loaded material not confirmed", DENEB_COMMAND_MATERIAL);
         write_settings("");
     }
     if (submit("RESUME<{}")) {
         fprintf(stderr, "%s\n", reply);
         abort();
     }
-    no_resume("pause/resume already pending", false);
+    no_resume("pause/resume already pending", -1);
     record_change();
     opened = false;
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PRINTING, 50);
@@ -310,7 +312,7 @@ static void change(change_t kind)
         tip = f.fed;
         RUN_UNTIL(svc.park.stage == DENEB_PARK_CLOSING, 500);
         assert(!reported("needsLoad"));
-        no_resume("material change in progress", true);
+        no_resume("material change in progress", DENEB_COMMAND_CHANGING);
         RUN_UNTIL(idle_change(), 500);
         assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     }
@@ -374,6 +376,18 @@ static void test_same_print(void)
     }
 }
 
+/* What the touchscreen reads from the same report */
+static deneb_backend_status_state_t seen(void)
+{
+    char frame[2048];
+    deneb_backend_status_state_t state, before;
+    deneb_status_state_init(&before);
+    state = before;
+    assert(deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
+    assert(!deneb_status_state_apply_json(&state, &before, frame, NULL, 0, NULL, 1));
+    return state;
+}
+
 #define JOB HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\nG1 X110 E10\n" MORE("1")
 
 static void test_refused(void)
@@ -385,6 +399,7 @@ static void test_refused(void)
     refused(action("set", 215), "busy");
     pause_after("G1 X110 E10");
     assert(reported("\"changeTarget\":210") && !reported("needsLoad"));
+    assert(seen().is_paused && seen().change_target == 210 && !seen().needs_load);
     refused(action("set", 209), "target below the one of the print");
     refused(action("load", 0), "material action unavailable");
     refused(action("feed", 0), "material action unavailable");
@@ -399,10 +414,10 @@ static void test_refused(void)
     refused(action("feed", 210), "material action unavailable");
     refused(action("retract", 210), "material action unavailable");
     refused(action("set", 205), "target below the one of the print");
-    no_resume("material change in progress", true);
+    no_resume("material change in progress", DENEB_COMMAND_CHANGING);
     assert(!submit("PAUSE<{}") && svc.park.stage == DENEB_PARK_CHANGING);
     assert(!action("set", 0));
-    no_resume("material change in progress", true);
+    no_resume("material change in progress", DENEB_COMMAND_CHANGING);
     RUN_UNTIL(idle_change(), 50);
     check_ended();
     resume();
@@ -466,8 +481,8 @@ static void reach(moment_t moment)
 static void complete(void)
 {
     if (svc.status.needs_load) {
-        assert(reported("\"needsLoad\":true"));
-        held_back("no material loaded");
+        assert(reported("\"needsLoad\":true") && seen().needs_load);
+        held_back("no material loaded", DENEB_COMMAND_CHANGING);
         change(RUN_OUT);
     }
     assert(!reported("needsLoad"));
@@ -487,26 +502,30 @@ static void complete(void)
 static void test_cancelled(void)
 {
     run(JOB, "G1 X110 E10", NO_CHANGE, 0);
-    for (moment_t moment = OPENING; moment < MOMENTS; ++moment) {
+    /* The last time, the cancel for the heating comes just after its end. */
+    for (int i = OPENING; i <= MOMENTS; ++i) {
+        moment_t moment = i == MOMENTS ? WAITING : (moment_t)i;
         reach(moment);
         double fed = f.fed;
         f.cut = 100;
-        if (svc.gcode_queue_active || moment == CLOSING) {
+        if (moment != WAITING) {
             refused(action("set", 0), "busy");
-            no_resume("material change in progress", true);
+            no_resume("material change in progress", DENEB_COMMAND_CHANGING);
             (void)submit("PAUSE<{}");
             assert(!cancel());
+        } else if (i == MOMENTS) {
+            assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && f.target[0] == 230);
+            assert(!cancel() && svc.status.manual_state == DENEB_MANUAL_CANCELLING);
         } else {
-            refused(cancel(), "manual operation is not active");
             assert(!action("set", 0));
         }
         assert(svc.park.stage == DENEB_PARK_CLOSING);
-        no_resume("material change in progress", true);
+        no_resume("material change in progress", DENEB_COMMAND_CHANGING);
         assert(!reported("materialPhase"));
         RUN_UNTIL(idle_change(), 50);
-        assert(moment == WAITING ? svc.status.manual_state == DENEB_MANUAL_COMPLETE :
-               moment == CLOSING ? svc.status.manual_state == DENEB_MANUAL_COMPLETE :
-                                   svc.status.manual_state == DENEB_MANUAL_CANCELLED);
+        assert(svc.status.manual_state == (i == WAITING || i == CLOSING ?
+                                           DENEB_MANUAL_COMPLETE : DENEB_MANUAL_CANCELLED));
+        refused(cancel(), "manual operation is not active");
         f.cut = 0;
         check_ended();
         bool moved = moment == UNLOADING || moment == LOADING;
@@ -524,7 +543,7 @@ static void test_stopped(void)
         size_t from = f.count;
         assert(!submit("ABORT<{}"));
         assert(!reported("MANUAL_STOPPING")); /* it is the print that ends */
-        no_resume("no active print", false);
+        no_resume("no active print", -1);
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE, 50);
         for (int i = 0; i < 100; ++i)
             turn(100);
@@ -533,7 +552,7 @@ static void test_stopped(void)
                                                                DENEB_MANUAL_CANCELLED));
         assert(!f.target[0] && !f.target[1] && !reported("changeTarget"));
         assert(fake_find(&f, from, "M401") < f.count);
-        no_resume("no active print", false);
+        no_resume("no active print", -1);
         refused(action("set", 215), "build plate not confirmed clear");
         end();
     }
@@ -572,7 +591,7 @@ static void check_fault(const char *detail, bool gap)
     assert(!svc.job_active && !svc.gcode_queue_active);
     assert(svc.status.manual_state != DENEB_MANUAL_RUNNING &&
            svc.status.manual_state != DENEB_MANUAL_CANCELLING);
-    no_resume("no active print", false);
+    no_resume("no active print", -1);
     refused(action("set", 215), "busy or faulted");
     end();
 }
@@ -774,9 +793,9 @@ static void test_not_confirmed(void)
         park_after("G1 X110 E10");
         change(kinds[i % 2]);
         for (int again = 0; again < 2; ++again) {
-            held_back("loaded material not confirmed");
+            held_back("loaded material not confirmed", DENEB_COMMAND_MATERIAL);
             write_settings(UNREADABLE);
-            held_back("loaded material not confirmed");
+            held_back("loaded material not confirmed", DENEB_COMMAND_MATERIAL);
             record_change();
             wait_minutes(1);
             check_ended();

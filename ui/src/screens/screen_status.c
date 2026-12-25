@@ -62,6 +62,7 @@ static bool file_label_text_valid;
 static lv_obj_t *thumb = NULL;
 static lv_obj_t *pause_resume_btn = NULL;
 static lv_obj_t *pause_resume_label = NULL;
+static lv_obj_t *material_btn = NULL;
 static lv_obj_t *stop_btn = NULL;
 static int last_badge_state = -1;
 static int thumb_is_job = 0;
@@ -168,6 +169,7 @@ static void apply_badge_state(deneb_print_display_state_t state)
 
 #ifndef DENEB_STATUS_ONLY
 extern const screen_ops_t screen_error;
+extern const screen_ops_t screen_material;
 
 static bool saw_status, lost_status, last_active, show_recovery;
 static uint32_t restored_at;
@@ -439,6 +441,20 @@ static void control_cb(lv_event_t *e)
                            PRINT_STOP : displayed_button);
     update_status();
 }
+
+/* Only a pause needs it here. It takes a third of the row then. */
+static void show_material_btn(bool paused)
+{
+    lv_obj_set_hidden(material_btn, !paused);
+    lv_obj_set_width(pause_resume_btn, paused ? 98 : 150);
+    lv_obj_set_width(stop_btn, paused ? 98 : 150);
+}
+
+static void material_cb(lv_event_t *e)
+{
+    (void)e;
+    screen_mgr_push(&screen_material);
+}
 #endif
 
 static void set_temp_label(lv_obj_t *label, float cur, float target, bool missing)
@@ -605,6 +621,9 @@ static void update_status(void)
         if (pause_resume_label)
             set_label_text(pause_resume_label, locale_get("print.pause"));
         set_btn_enabled(stop_btn, 0);
+#ifndef DENEB_STATUS_ONLY
+        show_material_btn(false);
+#endif
         set_thumb_source(0);
         return;
     }
@@ -646,6 +665,7 @@ static void update_status(void)
     set_label_text(pause_resume_label, locale_get(s->is_paused ? "print.resume" : "print.pause"));
     set_btn_enabled(pause_resume_btn, controls.enabled[displayed_button]);
     set_btn_enabled(stop_btn, controls.enabled[PRINT_STOP]);
+    show_material_btn(s->is_paused && !s->has_error);
     lv_obj_set_hidden(cloud_badge, !job_active || !s->cloud_job_id[0]);
     lv_obj_set_hidden(warning_btn, !has_job_warning(s));
     set_label_text(state_label, locale_get(s->has_error ? "error.details" :
@@ -882,6 +902,10 @@ static lv_obj_t *status_create(void)
                                      &pause_resume_label);
     set_btn_enabled(pause_resume_btn, 0);
 
+    material_btn = ui_create_btn(ctrl_row, 98, 36, locale_get("menu.material"), &deneb_font_12,
+                                 UI_BTN_DEFAULT, material_cb, NULL, NULL);
+    lv_obj_set_hidden(material_btn, true);
+
     stop_btn = ui_create_btn(ctrl_row, 150, 36,
                              locale_get("print.stop"), &deneb_font_12,
                              UI_BTN_DANGER, control_cb, NULL, NULL);
@@ -918,6 +942,7 @@ static void status_destroy(void)
     thumb = NULL;
     pause_resume_btn = NULL;
     pause_resume_label = NULL;
+    material_btn = NULL;
     stop_btn = NULL;
     last_badge_state = -1;
     thumb_is_job = 0;

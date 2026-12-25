@@ -96,9 +96,10 @@ int deneb_print_profile_read_materials(deneb_print_profile_materials_t *out)
     snprintf(out->older, sizeof(out->older), "%s", old_guid);
     return 0;
 }
+static int old_temp; /* 0 if the settings do not know it */
 int deneb_print_profile_material_print_temp(const char *guid)
 {
-    return strcmp(guid, loaded_guid) ? 0 : 205;
+    return strcmp(guid, loaded_guid) ? old_temp : 205;
 }
 
 int deneb_print_profile_material_full_name(const char *guid, char *out, size_t size)
@@ -170,11 +171,20 @@ void lv_label_set_text_fmt(lv_obj_t *obj, const char *fmt, ...)
 void lv_obj_set_hidden(lv_obj_t *obj, bool hidden) { (void)obj; (void)hidden; }
 void lv_obj_set_height(lv_obj_t *obj, int32_t height) { (void)obj; (void)height; }
 void lv_obj_move_to_index(lv_obj_t *obj, int32_t index) { (void)obj; (void)index; }
+static int32_t slider_least, slider_shown;
+void lv_slider_set_range(lv_obj_t *obj, int32_t least, int32_t most)
+{
+    (void)obj;
+    assert(most == DENEB_GCODE_MAX_NOZZLE_TEMP_C);
+    slider_least = least;
+    slider_shown = LV_MAX(slider_shown, least);
+}
+int32_t lv_slider_get_min_value(const lv_obj_t *obj) { (void)obj; return slider_least; }
 void lv_slider_set_value(lv_obj_t *obj, int32_t value, lv_anim_enable_t anim)
 {
     (void)obj;
-    (void)value;
     (void)anim;
+    slider_shown = LV_CLAMP(slider_least, value, DENEB_GCODE_MAX_NOZZLE_TEMP_C);
 }
 lv_timer_t *lv_timer_create(lv_timer_cb_t cb, uint32_t period, void *data)
 {
@@ -637,6 +647,196 @@ static void test_material_load_end(bool early, bool stop_too_late)
     assert(material_actions == before);
 }
 
+/* The change of a paused print: the bed is warm and the part is on the plate. */
+static void pause_print(void)
+{
+    material_start();
+    observed.is_paused = observed.native_active = true;
+    observed.plate_id = 7;
+    observed.bed_temp_set = 60;
+    observed.nozzle_temp_set = 0;
+    observed.change_target = 190;
+    strcpy(observed.current_req, "Paused");
+    deneb_material_workflow_init(&workflow_state);
+    deneb_material_workflow_prepare(&workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE);
+    set_in_pause = false;
+    deneb_material_workflow_edit_target(&workflow_state, 180); /* for the selected material */
+    proposal_open = false;
+    workflow_slider = (lv_obj_t *)&timer_handle;
+    workflow_update();
+    material_actions = 0;
+    cancel_requested = 0;
+}
+
+static void end_pause(void)
+{
+    observed.is_paused = observed.native_active = false;
+    observed.plate_id = 0;
+    observed.bed_temp_set = 0;
+    observed.change_target = 0;
+    observed.manual_state = DENEB_MANUAL_NONE;
+    workflow_slider = NULL;
+}
+
+/* Set, until the service reports the end of the way to the front. */
+static void heat_in_pause(uint64_t operation)
+{
+    expected_material = "heat";
+    admitted_operation = operation;
+    workflow_set_temp_cb(NULL);
+    assert(workflow_state.moving);
+    observed.manual_id = operation;
+    observed.manual_state = DENEB_MANUAL_RUNNING;
+    observed.material_phase = DENEB_MATERIAL_PHASE_PARK;
+    workflow_update();
+    assert(!strcmp(shown_status, "material.parking"));
+    observed.material_phase = DENEB_MATERIAL_PHASE_NONE;
+    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    observed.nozzle_temp_set = observed.nozzle_temp_cur = 190;
+    tick += 1000;
+    observed.material_sample_ms = lv_tick_get();
+    workflow_update();
+    assert(!workflow_state.moving && workflow_state.target_sent);
+    assert(!strcmp(shown_status, "material.ready_to_move"));
+}
+
+static void test_material_paused(void)
+{
+    pause_print();
+    /* The material of the print has to melt too. */
+    assert(workflow_state.target_temp_c == 190 && slider_least == 190 && slider_shown == 190);
+    single_step = true; /* the service refuses 1 mm moves */
+    workflow_set_temp_cb(NULL);
+    assert(!strcmp(shown_status, "material.busy"));
+    single_step = false;
+    observed.change_target = 0;
+    workflow_set_temp_cb(NULL);
+    assert(!strcmp(shown_status, "material.not_parked") && !slider_least);
+    observed.resume_needs_stop = true;
+    workflow_set_temp_cb(NULL);
+    assert(!strcmp(shown_status, "print.resume_blocked"));
+    observed.resume_needs_stop = false;
+    observed.change_target = 190;
+    assert(!material_actions);
+
+    heat_in_pause(100);
+    expected_material = "unload";
+    admitted_operation = 101;
+    record_rc = -1; /* no record, no unload */
+    workflow_unload_cb(NULL);
+    workflow_unload_cb(NULL);
+    assert(material_actions == 1 && !hand_steps && !strcmp(shown_status, "settings.save_failed"));
+    record_rc = 0;
+    start_move(workflow_unload_cb, DENEB_MATERIAL_WORKFLOW_OP_UNLOAD); /* the person tries again */
+    assert(material_actions == 2);
+    observed.manual_id = 101;
+    workflow_update();
+    assert(!strcmp(shown_status, "material.replace"));
+    expected_material = "load";
+    admitted_operation = 102;
+    start_move(workflow_load_cb, DENEB_MATERIAL_WORKFLOW_OP_LOAD);
+    observed.manual_id = 102;
+    observed.nozzle_temp_set = 0;
+    material_loads = 0;
+    nozzle_holds_other = true;
+    workflow_update();
+    assert(!strcmp(shown_status, "material.loaded_check") && !workflow_state.target_sent);
+    workflow_load_cb(NULL); /* Done: only now the new material counts */
+    assert(material_loads == 1 && !nozzle_holds_other && !load_unconfirmed);
+    material_workflow_destroy();
+    assert(material_actions == 3 && !cancel_requested);
+    end_pause();
+}
+
+/* The new material, the one still in the nozzle and what the print has melted
+ * all have to melt. The suggestion is the highest of the three. */
+static void test_material_paused_suggestion(void)
+{
+    static const struct { int old, print, expected; } cases[] = {
+        {0, 190, 205}, {240, 190, 240}, {0, 230, 230}, {240, 230, 240}, {220, 250, 250},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        pause_print();
+        observed.change_target = cases[i].print;
+        old_temp = cases[i].old;
+        strcpy(old_guid, old_temp ? "old" : "");
+        propose_temperature();
+        poll_material_temperature();
+        workflow_update();
+        assert(!proposal_open && workflow_state.target_temp_c == cases[i].expected);
+        assert(slider_least == cases[i].print && slider_shown == cases[i].expected);
+        material_workflow_destroy();
+    }
+    old_temp = 0;
+    old_guid[0] = '\0';
+    end_pause();
+}
+
+/* Leaving always ends the change. The print stays paused. */
+static void test_material_leave_paused(void)
+{
+    pause_print();
+    expected_material = "heat";
+    admitted_operation = 110;
+    workflow_set_temp_cb(NULL);
+    material_workflow_destroy();
+    assert(cancel_requested == 110);
+
+    pause_print();
+    heat_in_pause(111);
+    expected_material = "cool";
+    material_workflow_destroy();
+    assert(material_actions == 2 && !cancel_requested && !workflow_state.target_sent);
+
+    pause_print();
+    heat_in_pause(112);
+    expected_material = "load";
+    admitted_operation = 113;
+    start_move(workflow_load_cb, DENEB_MATERIAL_WORKFLOW_OP_LOAD);
+    material_workflow_destroy();
+    assert(cancel_requested == 113);
+    end_pause();
+}
+
+/* The service has ended the change by itself: this page owns nothing any more. */
+static void test_material_pause_ended(void)
+{
+    pause_print();
+    heat_in_pause(120);
+    expected_material = "load";
+    admitted_operation = 121;
+    start_move(workflow_load_cb, DENEB_MATERIAL_WORKFLOW_OP_LOAD);
+    observed.manual_id = 121;
+    observed.manual_state = DENEB_MANUAL_ERROR; /* the nozzle got too cold */
+    observed.nozzle_temp_set = 0;
+    workflow_update();
+    assert(!workflow_state.target_sent && !strcmp(shown_status, "material.heat_unconfirmed"));
+    heat_in_pause(122); /* and Set starts again */
+
+    /* Stop from the Web ended the print, first with the nozzle on, then during a load. */
+    for (int loading = 0; loading < 2; ++loading) {
+        if (loading) {
+            pause_print();
+            heat_in_pause(123);
+            admitted_operation = 124;
+            expected_material = "load";
+            start_move(workflow_load_cb, DENEB_MATERIAL_WORKFLOW_OP_LOAD);
+            observed.manual_id = 124;
+            observed.manual_state = DENEB_MANUAL_CANCELLED;
+        }
+        observed.is_paused = observed.native_active = false;
+        observed.change_target = 0;
+        observed.nozzle_temp_set = 0;
+        workflow_update();
+        assert(!workflow_state.target_sent && !strcmp(shown_status, "level.plate"));
+        assert(!slider_least && slider_shown == workflow_state.target_temp_c);
+    }
+    unsigned before = material_actions;
+    material_workflow_destroy();
+    assert(material_actions == before && !cancel_requested);
+    end_pause();
+}
+
 static void test_material_ack_requires_token(void)
 {
     lv_event_cb_t callbacks[] = {workflow_load_cb, workflow_unload_cb,
@@ -871,6 +1071,10 @@ int main(void)
     test_material_load_end(false, false);
     test_material_load_end(true, false);
     test_material_load_end(false, true);
+    test_material_paused();
+    test_material_paused_suggestion();
+    test_material_leave_paused();
+    test_material_pause_ended();
     test_material_ack_requires_token();
     test_material_stop_race_keeps_cooldown(STOP_RETRY);
     test_material_stop_race_keeps_cooldown(LEAVE_AFTER_COMPLETE);
