@@ -107,6 +107,7 @@ set(DENEB_PRINTSVC_LIB_SOURCES
     src/pause_resume_control.c
     src/pending_job.c
     src/pending_job_registration.c
+    src/position_tracker.c
     src/print_control.c
     src/print_record_tracker.c
     src/runtime_diagnostics.c
@@ -128,7 +129,7 @@ set_source_files_properties(
 )
 
 add_library(deneb-printsvc-core STATIC ${DENEB_PRINTSVC_LIB_SOURCES})
-target_link_libraries(deneb-printsvc-core PUBLIC pthread)
+target_link_libraries(deneb-printsvc-core PUBLIC m pthread)
 
 option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
 option(DENEB_STORAGE_SESSION "Build a manual existing-card probe for supervised RAM use" OFF)
@@ -246,6 +247,21 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-level-control-tests COMMAND deneb-level-control-tests)
     set_tests_properties(deneb-level-control-tests PROPERTIES
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/macros" TIMEOUT 5)
+
+    add_executable(deneb-pause-park-tests tests/test_pause_park.c)
+    target_compile_options(deneb-pause-park-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-pause-park-tests PRIVATE deneb-printsvc-core
+        "-Wl,--wrap=deneb_service_context_monotonic_ms"
+        "-Wl,--wrap=deneb_print_profile_nozzle_ratio"
+        "-Wl,--wrap=deneb_print_job_file_clear_active_thumbnail")
+    add_test(NAME deneb-pause-park-tests COMMAND deneb-pause-park-tests)
+    set_tests_properties(deneb-pause-park-tests PROPERTIES TIMEOUT 30)
+
+    add_executable(deneb-position-tracker-tests tests/test_position_tracker.c)
+    target_compile_options(deneb-position-tracker-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-position-tracker-tests PRIVATE deneb-printsvc-core m)
+    add_test(NAME deneb-position-tracker-tests COMMAND deneb-position-tracker-tests)
+    set_tests_properties(deneb-position-tracker-tests PROPERTIES TIMEOUT 30)
 
     add_executable(deneb-reviewed-job-tests tests/test_reviewed_job.c
         src/pending_job.c ../common/print/pending_job_file.c ../common/print/admin_settings.c)
@@ -473,7 +489,8 @@ if(DENEB_IMAGE_STORAGE AND BUILD_HOST_STUB AND NOT CMAKE_CROSSCOMPILING)
     set(cli_test_binary deneb-cli-fixture)
     target_link_options(deneb-reviewed-job-tests PRIVATE
         -Wl,--wrap=deneb_sd_acquire_ready -Wl,--wrap=deneb_sd_lease_current)
-    foreach(fixture IN ITEMS deneb-printsvc-tests deneb-reviewed-job-tests deneb-cli-fixture)
+    foreach(fixture IN ITEMS deneb-printsvc-tests deneb-pause-park-tests
+            deneb-reviewed-job-tests deneb-cli-fixture)
         target_sources(${fixture} PRIVATE tests/job_storage_fixture.c)
         target_link_options(${fixture} PRIVATE -Wl,--wrap=deneb_sd_acquire_action)
     endforeach()

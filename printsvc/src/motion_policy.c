@@ -3,6 +3,7 @@
 #include "gcode_command.h"
 
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -18,6 +19,17 @@ static void policy_add(deneb_motion_policy_t *policy, const char *command)
     strncpy(policy->commands[policy->count], command,
             sizeof(policy->commands[policy->count]) - 1);
     policy->count++;
+}
+
+__attribute__((format(printf, 2, 3)))
+static void policy_addf(deneb_motion_policy_t *policy, const char *format, ...)
+{
+    char command[DENEB_MOTION_POLICY_CMD_MAX];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(command, sizeof(command), format, args);
+    va_end(args);
+    policy_add(policy, command);
 }
 
 void deneb_motion_policy_abort(deneb_motion_policy_t *policy, bool finishing)
@@ -97,11 +109,89 @@ void deneb_motion_policy_finish_moves(deneb_motion_policy_t *policy, float nozzl
 
 void deneb_motion_policy_pause(deneb_motion_policy_t *policy)
 {
-    /* The controller does not report homing, feed rate, or XYZ and E modes.
-     * Drain in place and turn the nozzle off before awaiting position data. */
+    /* Without a known position and known modes no move is safe. Drain in
+     * place and turn the nozzle off before awaiting position data. */
     policy_clear(policy);
     policy_add(policy, DENEB_GCODE_WAIT_FOR_MOVES);
     policy_add(policy, "M104 S0");
+}
+
+void deneb_motion_policy_check(deneb_motion_policy_t *policy)
+{
+    policy_clear(policy);
+    policy_add(policy, DENEB_GCODE_WAIT_FOR_MOVES);
+    policy_add(policy, "M105");
+}
+
+/* The moves put back exactly what they pull back: the short retract keeps
+ * the nozzle from leaking on the way, the longer one keeps softened filament
+ * from cooling in the hot zone. Neither changes the length on the part. */
+#define PARK_RETRACT_MM 6.5f
+#define PARK_COLD_RETRACT_MM 10.0f
+#define PARK_E_FEEDRATE 1500
+#define PARK_Z_FEEDRATE 1200
+#define PARK_XY_FEEDRATE 9000
+#define PARK_LIFT_MM 10.0f
+/* A finished print crosses the part with this clearance. */
+#define PARK_MIN_LIFT_MM 3.0f
+/* Where UltiMaker's firmware parks too. It is inside the printable area, so a
+ * part or its brim can lie below, and the lift clears it. The corner outside
+ * that area holds a plate clip, and nothing shows that the nozzle clears it. */
+#define PARK_X_MM 5
+#define PARK_Y_MM 10
+
+static float top_of_print(const deneb_position_tracker_t *from)
+{
+    return fmaxf(from->highest, from->position[DENEB_AXIS_Z]);
+}
+
+bool deneb_motion_policy_can_clear(const deneb_position_tracker_t *from)
+{
+    return DENEB_GCODE_MAX_POSITION_Z_MM - top_of_print(from) >= PARK_MIN_LIFT_MM;
+}
+
+void deneb_motion_policy_park(deneb_motion_policy_t *policy,
+                              const deneb_position_tracker_t *from, bool retract)
+{
+    float z = fminf(top_of_print(from) + PARK_LIFT_MM, DENEB_GCODE_MAX_POSITION_Z_MM);
+
+    policy_clear(policy);
+    policy_add(policy, DENEB_GCODE_ABSOLUTE_MODE);
+    policy_add(policy, "M83");
+    if (retract)
+        policy_addf(policy, "G1 E%.1f F%d", -PARK_RETRACT_MM, PARK_E_FEEDRATE);
+    /* Straight up first. The part may lie between here and the corner, or
+     * under the corner itself. */
+    policy_addf(policy, "G0 Z%.4f F%d", z, PARK_Z_FEEDRATE);
+    policy_addf(policy, "G0 X%d Y%d F%d", PARK_X_MM, PARK_Y_MM, PARK_XY_FEEDRATE);
+    if (retract)
+        policy_addf(policy, "G1 E%.1f F%d", -PARK_COLD_RETRACT_MM, PARK_E_FEEDRATE);
+    policy_add(policy, "M104 S0");
+    policy_add(policy, DENEB_GCODE_WAIT_FOR_MOVES);
+}
+
+void deneb_motion_policy_return(deneb_motion_policy_t *policy,
+                                const deneb_position_tracker_t *to, bool retracted)
+{
+    const float *at = to->position;
+
+    policy_clear(policy);
+    if (retracted)
+        policy_addf(policy, "G1 E%.1f F%d", PARK_COLD_RETRACT_MM, PARK_E_FEEDRATE);
+    policy_add(policy, "M82");
+    if (retracted)
+        policy_addf(policy, "G92 E%.5f", at[DENEB_AXIS_E] - PARK_RETRACT_MM);
+    policy_addf(policy, "G0 X%.4f Y%.4f F%d", at[DENEB_AXIS_X], at[DENEB_AXIS_Y],
+                PARK_XY_FEEDRATE);
+    policy_addf(policy, "G0 Z%.4f F%d", at[DENEB_AXIS_Z], PARK_Z_FEEDRATE);
+    if (retracted)
+        policy_addf(policy, "G1 E%.5f F%d", at[DENEB_AXIS_E], PARK_E_FEEDRATE);
+    policy_add(policy, DENEB_GCODE_WAIT_FOR_MOVES);
+    if (to->extruder == DENEB_POSITIONING_RELATIVE)
+        policy_add(policy, "M83");
+    if (to->axes == DENEB_POSITIONING_RELATIVE)
+        policy_add(policy, DENEB_GCODE_RELATIVE_MODE);
+    policy_addf(policy, "G0 F%.3f", to->feedrate);
 }
 
 bool deneb_motion_policy_resume_target_valid(float nozzle_setpoint)

@@ -266,6 +266,21 @@ static void check_host_commands(void)
         CHECK(!strcmp(r.commands[3], primes[row][1]));
         CHECK(!strcmp(r.commands[6], primes[row][2]));
     }
+    /* No generated number may have an exponent, however large or small. */
+    static const struct { const char *line, *rewritten; } waits[] = {
+        {"M109 S1200", "M104 S1200"}, {"M190 S99.96", "M140 S100"}, {"M109 S1e6", "M104 S1000000"},
+        {"M190 S0.00005", "M140 S0.0000500"}, {"M109 S210.4", "M104 S210"}
+    };
+    for (row = 0; row < sizeof(waits) / sizeof(*waits); row++) {
+        CHECK(deneb_gcode_rewrite_special(waits[row].line, 1, &r) == 1 && r.count == 1);
+        CHECK(!strcmp(r.commands[0], waits[row].rewritten));
+    }
+    for (row = 1; row <= 100; row++) {
+        CHECK(deneb_gcode_rewrite_special("G280", row * 0.1f, &r) == 1);
+        for (size_t i = 0; i < r.count; i++)
+            CHECK(!strchr(r.commands[i], 'e'));
+        CHECK(!strcmp(r.commands[9], "G0 Y10 F1200") && !strcmp(r.commands[11], "G0 Z2 F1200"));
+    }
     row = 0;
     CHECK(valid_prime_command("n3 g01 X1"));
     CHECK(!valid_prime_command("g10"));

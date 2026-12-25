@@ -491,8 +491,13 @@ owns execution. Single heater, fan and light adjustments remain available
 outside manual queues and pause/resume/cleanup transitions. A heater held by a
 print heat wait, including a wait saved across Pause, rejects target changes
 until that wait is satisfied. Pause also holds the nozzle off while paused.
-Pause and Resume require an active print. Pause has one 60-second deadline
-for pending work, `M400`, `M104 S0` and the fresh `M114` report and ACK.
+Pause and Resume require an active print. Pause has a 60-second deadline
+for pending work, `M400` and a fresh `M114` report and ACK. If that report
+matches the homed position the service has followed, the head
+[lifts and parks](evidence/PAUSE_PARK_2026-12-23.md) within another
+60 seconds. Otherwise it stays where it is, and turning the nozzle off there
+has its own 60 seconds after a report that does not match. The nozzle is off
+in both cases before the state is Paused.
 Resume requires a matching position and a valid positive saved nozzle target.
 A missing, zero or invalid target returns `no valid saved nozzle target. Use Stop.`
 and leaves the job paused with position monitoring active. Only Stop can end
@@ -501,11 +506,13 @@ reports this condition. The live nozzle target is zero in both kinds of
 pause. A missing flag gives no assurance that Resume will be accepted.
 A changed position faults the job, including when detected by
 Resume itself. An accepted Resume enters Preparing. Reheating must be
-confirmed within ten minutes before the job continues. If the nozzle is still
-too cold then, the job ends like a Stop with the error `nozzle_timeout`. If it
-is hot but the controller did not confirm it, the job ends with a fault.
-Preparation and in-file heater prerequisites survive Pause. Neither
-operation adds any travel or extrusion.
+confirmed within ten minutes. If the nozzle is still too cold then, the job
+ends like a Stop with the error `nozzle_timeout`. If it is hot but the
+controller did not confirm it, the job ends with a fault. After the reheat a
+parked head has 60 seconds to return and confirm the saved position before the
+job continues.
+Preparation and in-file heater prerequisites survive Pause, and a pause
+during either holds in place.
 
 If Pause interrupted a plate wait, Resume's ten minutes start when the plate is
 ready. Until then the plate has what is left of its

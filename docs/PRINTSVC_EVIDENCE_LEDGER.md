@@ -17,7 +17,7 @@ project-wide blockers live in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 | Observe-only firmware/temperature parity | Proven for paired stock/native capture | `/tmp/deneb-stock-d82245c.summary`; `/tmp/deneb-native-d82245c-observe.summary` | Ambient telemetry only. |
 | Heat/preheat Stop safety | Proven for bounded generated paths | Low-temperature heat and preheat-abort summaries recorded in the evidence history. | Not arbitrary heating parity. |
 | Active abort cleanup | Historical target runs passed. Revised Stop has **HOST** proof only. | Older generated jobs reached `printing` -> `aborting` -> `idle`. [Stationary Stop](evidence/PAUSE_STOP_2026-12-11.md) queues quick-stop and shutdown without travel. | Physical stop and cooling remain unverified. |
-| Pause/resume | **FAILED in newest hands-on matrix. Current fix unproven on target.** | Motion continued during Pause on 2026-06-28. The 2026-07-10 retry was blocked by Z205. [Stationary Pause and Resume](evidence/PAUSE_STOP_2026-12-11.md) remove that destination and have **HOST** proof only. | Open safety and promotion blocker. |
+| Pause/resume | **FAILED in newest hands-on matrix. Current fix unproven on target.** | Motion continued during Pause on 2026-06-28. The 2026-07-10 retry was blocked by Z205. [Pause](evidence/PAUSE_PARK_2026-12-23.md) now lifts at most 10 mm above the highest printed point, or holds in place without a known position. It has **HOST** and emulated proof only. | Open safety and promotion blocker. |
 | Cura local lifecycle | Partial target proof | Cura 5.13 discovery, upload, conflict handling, lifecycle, progress/time, and restart recovery passed on named packages. | Broader versions and failure modes remain open. |
 | Web workflow | Partial target proof | Live status, progress, time left, temperatures, and filename passed on a named package. | Controls and stale-state recovery remain open. |
 | Short repeated-job stability | Proven for five bounded Z-only completion jobs | `/tmp/deneb-84376b4-stability-complete5.summary`; related five-run summaries are indexed in evidence history. | Not a multi-hour active soak. |
@@ -40,7 +40,7 @@ installation lacks a controller receipt. The service reports
 [Host tests](../printsvc/tests/test_printsvc.c) check missing readings
 before the first report from each sensor, including a genuine zero.
 [Full-file admission](evidence/JOB_ADMISSION_2026-12-14.md) and the
-[revised Pause policy](evidence/PAUSE_STOP_2026-12-11.md) also have
+[revised Pause policy](evidence/PAUSE_PARK_2026-12-23.md) also have
 host coverage. The [RAM review](evidence/USB_REVIEW_2026-12-14.md)
 started no print. The installed application matrix remains open.
 

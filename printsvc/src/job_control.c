@@ -182,12 +182,14 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     svc->resume_policy_index = 0;
     svc->paused_position_valid = 0;
     svc->paused_nozzle_setpoint = 0.0f;
+    svc->park = (deneb_pause_park_t){0};
     svc->finish_cleanup_pending = 0;
     svc->finish_cleanup_index = 0;
     svc->finish_drain_ticks = 0;
     svc->finish_position_report_count = 0;
     svc->finish_head_report_count = 0;
     svc->finish_stable_reports = 0;
+    deneb_position_tracker_start_job(&svc->flow.position);
     svc->job_prepare_stage = 1;
     svc->job_prepare_index = 0;
     svc->job_startup_index = 0;
@@ -315,6 +317,7 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
     svc->resume_policy_index = 0;
     svc->paused_position_valid = 0;
     svc->paused_nozzle_setpoint = 0.0f;
+    svc->park = (deneb_pause_park_t){0};
     svc->gcode_queue_count = 0;
     svc->gcode_queue_index = 0;
     svc->gcode_queue_active = 0;
