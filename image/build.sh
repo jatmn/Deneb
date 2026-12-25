@@ -543,9 +543,13 @@ t0=$(date +%s)
 cat > "$work_dir/feeds.conf" <<EOF
 src-git packages ${OPENWRT_PACKAGES_FEED_REPO}^${OPENWRT_PACKAGES_FEED_COMMIT}
 EOF
-(cd "$work_dir" && ./scripts/feeds update packages)
+# OpenWrt keeps a feed that it has fetched from the same address. Make the next
+# build here fetch it again.
+refetch_feed_next_time() { printf 'changed by Deneb\n' > "$work_dir/feeds/packages.tmp/location"; }
+(cd "$work_dir" && ./scripts/feeds update packages) || { refetch_feed_next_time; exit 1; }
 actual_packages_commit=$(git -C "$work_dir/feeds/packages" rev-parse HEAD)
 if [ "$actual_packages_commit" != "$OPENWRT_PACKAGES_FEED_COMMIT" ]; then
+    refetch_feed_next_time
     printf 'FAIL: packages feed HEAD is %s, expected %s\n' \
         "$actual_packages_commit" "$OPENWRT_PACKAGES_FEED_COMMIT" >&2
     exit 1
@@ -559,9 +563,8 @@ sed -i -e 's/-Dwith_pcre2=[$](if .*false)/-Dwith_pcre2=false -Dwith_pcre=disable
 grep -qF -- '-Dwith_pcre=disabled' "$lighttpd_recipe"
 # Deneb's changes to lighttpd itself.
 install -m 644 -t "${lighttpd_recipe%/*}/patches" "$script_dir"/patches/lighttpd/*.patch
-# OpenWrt keeps a feed that it has fetched from the same address. Make the next
-# build here fetch it again, also one of a revision without these changes.
-printf 'changed by Deneb\n' > "$work_dir/feeds/packages.tmp/location"
+# The next build here can be one of a revision without these changes.
+refetch_feed_next_time
 bash "$script_dir/stage-packages.sh" "$work_dir" "${stage_args[@]}"
 staged_version=$(deneb_version_read "$work_dir/deneb-src/version") || staged_version=''
 if [[ $staged_version != "$deneb_version" ]]; then
