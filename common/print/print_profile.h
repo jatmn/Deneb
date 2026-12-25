@@ -5,6 +5,7 @@
 #include "material_catalog.h"
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <strings.h>
 
 #define DENEB_PRINT_PROFILE_MACHINE_FAMILY "ultimaker2_plus_connect"
@@ -74,6 +75,9 @@ typedef struct {
 } deneb_print_profile_materials_t;
 /* -1 if the settings cannot be read. Then nothing is confirmed. */
 int deneb_print_profile_read_materials(deneb_print_profile_materials_t *out);
+/* The same from an answer of "uci show DENEB_PROFILE_SHOW", or NULL if there
+ * is none. */
+int deneb_print_profile_parse_materials(FILE *shown, deneb_print_profile_materials_t *out);
 void deneb_print_profile_read_loaded_cluster_material_guid(char *out,
                                                            size_t out_sz);
 void deneb_print_profile_read_loaded_nozzle_size(char *out, size_t out_sz);

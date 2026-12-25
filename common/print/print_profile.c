@@ -175,14 +175,13 @@ static void copy_shown_value(const char *line, const char *key, char out[64])
         sscanf(line + length, "='%63[^'\n]", out);
 }
 
-int deneb_print_profile_read_materials(deneb_print_profile_materials_t *out)
+int deneb_print_profile_parse_materials(FILE *shown, deneb_print_profile_materials_t *out)
 {
     char line[256];
     bool whole_line = true, any = false;
 
     memset(out, 0, sizeof(*out));
-    FILE *f = popen("uci -q show " DENEB_PROFILE_SHOW " 2>/dev/null", "r");
-    while (f && fgets(line, sizeof(line), f)) {
+    while (shown && fgets(line, sizeof(line), shown)) {
         if (whole_line) {
             copy_shown_value(line, DENEB_PROFILE_MATERIAL_KEY, out->selected);
             copy_shown_value(line, DENEB_PROFILE_NOZZLE_MATERIAL_KEY, out->older);
@@ -190,11 +189,8 @@ int deneb_print_profile_read_materials(deneb_print_profile_materials_t *out)
         whole_line = strchr(line, '\n');
         any = true;
     }
-    bool read = f && !ferror(f);
-    if (f && pclose(f))
-        read = false;
     /* The section is always there. The options only follow a selection. */
-    read = read && any;
+    bool read = shown && !ferror(shown) && any;
     if (!read || !out->selected[0])
         snprintf(out->selected, sizeof(out->selected), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     if (!read)
@@ -202,6 +198,15 @@ int deneb_print_profile_read_materials(deneb_print_profile_materials_t *out)
     else if (!out->older[0])
         snprintf(out->confirmed, sizeof(out->confirmed), "%s", out->selected);
     return read ? 0 : -1;
+}
+
+int deneb_print_profile_read_materials(deneb_print_profile_materials_t *out)
+{
+    FILE *f = popen("uci -q show " DENEB_PROFILE_SHOW " 2>/dev/null", "r");
+    int rc = deneb_print_profile_parse_materials(f, out);
+    if (f && pclose(f))
+        rc = deneb_print_profile_parse_materials(NULL, out);
+    return rc;
 }
 
 void deneb_print_profile_read_loaded_cluster_material_guid(char *out,

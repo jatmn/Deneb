@@ -215,22 +215,19 @@ typedef struct {
     char *changes[3];
 } browser_selection_t;
 
-static int browser_plan(void *context)
+static int browser_plan(const deneb_print_profile_materials_t *now, void *context)
 {
     browser_selection_t *next = context;
-    deneb_print_profile_materials_t now;
-    if (deneb_print_profile_read_materials(&now))
-        return -1;
-    if (!deneb_print_profile_same_material(now.selected, next->current))
+    if (!deneb_print_profile_same_material(now->selected, next->current))
         return MATERIAL_STALE;
     /* The material selected so far can still be in the nozzle, like one that
      * is already recorded. Keep the hotter one: both have to melt. */
     const char *older = next->in_nozzle ? "" :
-        deneb_print_is_cluster_guid(now.selected) &&
-        !deneb_print_profile_same_material(now.selected, next->guid) &&
-        (!now.older[0] || browser_print_temp(now.selected) > browser_print_temp(now.older)) ?
-        now.selected : now.older;
-    if (strcmp(older, now.older)) {
+        deneb_print_is_cluster_guid(now->selected) &&
+        !deneb_print_profile_same_material(now->selected, next->guid) &&
+        (!now->older[0] || browser_print_temp(now->selected) > browser_print_temp(now->older)) ?
+        now->selected : now->older;
+    if (strcmp(older, now->older)) {
         snprintf(next->before, sizeof(next->before), DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=%.36s", older);
         next->changes[1] = next->before;
     }

@@ -171,6 +171,7 @@ static void create_uci(void)
           "  set:deneb.system.material_guid=*|set:deneb.system.nozzle_material_guid=*)\n"
           "    echo \"$2\" >> \"$delta\" ;;\n"
           "  show:deneb.system)\n"
+          "    if [ -e stall-show ]; then exec /bin/sleep 20; fi\n"
           "    echo \"$2=system\"\n"
           "    for key in deneb.system.*_guid; do\n"
           "        read -r value < \"$key\" || value=\n"
@@ -251,6 +252,14 @@ static void test_confirmation_race(void)
     deneb_print_profile_materials_t now;
     assert(!deneb_settings_save_group(pla_after_petg) && !deneb_print_profile_read_materials(&now));
     assert(!strcmp(now.older, PETG_GUID) && !*now.confirmed);
+    /* The read of a save has its time limit too: it holds the locks. */
+    FILE *stall = fopen("stall-show", "wx");
+    assert(stall && !fclose(stall));
+    alarm(5);
+    deneb_settings_confirm_material(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    alarm(0);
+    assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD && !unlink("stall-show"));
+    assert(!deneb_print_profile_read_materials(&now) && !strcmp(now.older, PETG_GUID));
     assert(!symlink(self, "select"));
     deneb_settings_confirm_material(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     assert(!unlink("select") && !deneb_print_profile_read_materials(&now));

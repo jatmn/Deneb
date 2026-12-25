@@ -272,7 +272,10 @@ static void test_material_save(const deneb_material_record_t *entry)
     FILE *file = fopen("uci", "wx");
     assert(file);
     fputs("#!/bin/sh\nset -eu\n"
-          "if [ \"$2\" = show ]; then test ! -e unreadable; echo \"$3=system\"; exit; fi\n"
+          "if [ \"$2\" = show ]; then\n"
+          "    if [ -e stall-show ]; then exec /bin/sleep 20; fi\n"
+          "    test ! -e unreadable; echo \"$3=system\"; exit\n"
+          "fi\n"
           "[ \"$#\" = 5 ] && [ \"$1\" = -q ] && [ -d \"$3\" ] || exit 2\n"
           "printf '%s %s %s\\n' \"$2\" \"$4\" \"$5\" >> uci.log\n"
           "case \"$2:$4\" in\n"
@@ -312,6 +315,10 @@ static void test_material_save(const deneb_material_record_t *entry)
     /* What the nozzle holds is not known without the settings. */
     hold("unreadable", "");
     assert(browser_save(entry, selected, false) == -1 && !leases && !unlink("unreadable"));
+    hold("stall-show", "");
+    alarm(5);
+    assert(browser_save(entry, selected, false) == -1 && !leases && !unlink("stall-show"));
+    alarm(0);
     /* The page still shows another selection than the stored one. */
     snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(3)->guid);
     assert(browser_save(entry, selected, false) == MATERIAL_STALE && !leases);

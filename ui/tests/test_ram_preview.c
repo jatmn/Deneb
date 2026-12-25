@@ -367,7 +367,8 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context, char *const assignments[])
 {
     char *assignment = assignments[0];
-    assert(plan(context) == 1);
+    deneb_print_profile_materials_t now;
+    assert(!deneb_print_profile_read_materials(&now) && plan(&now, context) == 1);
     assert(!strcmp(assignment, DENEB_PROFILE_MATERIAL_KEY "=00000020-0000-0000-0000-000000000001"));
     /* The material selected before is still in the nozzle. */
     assert(!strcmp(assignments[1], DENEB_PROFILE_NOZZLE_MATERIAL_KEY

@@ -153,7 +153,8 @@ int deneb_settings_save(char *option, char *assignment)
 
 int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context, char *const assignments[])
 {
-    assert(plan(context) == 1);
+    deneb_print_profile_materials_t now;
+    assert(!deneb_print_profile_read_materials(&now) && plan(&now, context) == 1);
     for (; *assignments; ++assignments) {
         const char *guid = strchr(*assignments, '=') + 1;
         bool nozzle = !strncmp(*assignments, DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=",

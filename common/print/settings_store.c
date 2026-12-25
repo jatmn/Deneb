@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#define _GNU_SOURCE
 #include "settings_store.h"
-#include "print_profile.h"
 #include "print_state_rules.h"
 
 #include <errno.h>
@@ -55,8 +55,9 @@ struct commit_locks {
     int writer, maintenance, shared_delta;
 };
 
+/* A read has no delta directory, but an `output` to answer to. */
 static int run_uci(char *delta, char *operation, char *argument, int64_t deadline,
-                   const struct commit_locks *locks)
+                   const struct commit_locks *locks, int output)
 {
     if (outstanding) {
         pid_t reaped = waitpid(outstanding, NULL, WNOHANG);
@@ -74,7 +75,8 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
      * commit, so import those deltas with -p on the commit invocation. */
     char *mode = !strcmp(operation, "set") ? "-P" : "-p";
 #endif
-    char *const args[] = {DENEB_SETTINGS_UCI, "-q", mode, delta, operation, argument, NULL};
+    char *const save[] = {DENEB_SETTINGS_UCI, "-q", mode, delta, operation, argument, NULL};
+    char *const query[] = {DENEB_SETTINGS_UCI, "-q", operation, argument, NULL};
     char *const env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", NULL};
     pid_t child = fork();
     if (!child) {
@@ -84,8 +86,10 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
                       fcntl(locks->maintenance, F_SETFD, 0) ||
                       fcntl(locks->shared_delta, F_SETFD, 0)))
             _exit(127);
+        if (output >= 0 && (dup2(output, STDOUT_FILENO) < 0 || fcntl(STDOUT_FILENO, F_SETFD, 0)))
+            _exit(127);
         if (setsid() >= 0)
-            execve(DENEB_SETTINGS_UCI, args, env);
+            execve(DENEB_SETTINGS_UCI, delta ? save : query, env);
         _exit(127);
     }
     if (child < 0)
@@ -119,6 +123,24 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
     }
     outstanding = child;
     return uncertain;
+}
+
+/* The answer fits in the pipe. Its reader starts after UCI has finished. */
+static int read_materials(int64_t deadline, deneb_print_profile_materials_t *out)
+{
+    int channel[2];
+    if (pipe2(channel, O_CLOEXEC | O_NONBLOCK))
+        return -1;
+    int rc = run_uci(NULL, "show", DENEB_PROFILE_SHOW, deadline, NULL, channel[1]);
+    close(channel[1]);
+    FILE *shown = fdopen(channel[0], "r");
+    if (rc || deneb_print_profile_parse_materials(shown, out))
+        rc = -1;
+    if (shown)
+        fclose(shown);
+    else
+        close(channel[0]);
+    return rc;
 }
 
 #ifdef SETTINGS_IMAGE
@@ -171,19 +193,24 @@ int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context,
     locks = &held;
 #endif
     char delta[] = DENEB_SETTINGS_TMPDIR "/deneb-settings-XXXXXX";
-    int result = plan ? plan(context) : 1;
-    if (result <= 0)
+    int result = -1;
+    int64_t start = now_ms(), deadline = start + DENEB_SETTINGS_TIMEOUT_MS;
+    if (start < 0)
         goto done;
-    result = -1;
-    int64_t start = now_ms();
-    if (start < 0 || !assignments || !assignments[0] || !mkdtemp(delta))
+    if (plan) {
+        deneb_print_profile_materials_t now;
+        result = read_materials(deadline, &now) ? -1 : plan(&now, context);
+        if (result <= 0)
+            goto done;
+        result = -1;
+    }
+    if (!assignments || !assignments[0] || !mkdtemp(delta))
         goto done;
 
-    int64_t deadline = start + DENEB_SETTINGS_TIMEOUT_MS;
     for (size_t i = 0; assignments[i]; ++i)
-        if (run_uci(delta, "set", assignments[i], deadline, NULL))
+        if (run_uci(delta, "set", assignments[i], deadline, NULL, -1))
             goto cleanup;
-    result = run_uci(delta, "commit", DENEB_SETTINGS_PACKAGE, deadline, locks);
+    result = run_uci(delta, "commit", DENEB_SETTINGS_PACKAGE, deadline, locks, -1);
 
 cleanup:
     /* Even a partial set, failed commit or interrupted cleanup cannot feed
@@ -217,12 +244,9 @@ int deneb_settings_save(char *option, char *assignment)
     return deneb_settings_save_group(changes);
 }
 
-static int plan_confirmation(void *guid)
+static int plan_confirmation(const deneb_print_profile_materials_t *now, void *guid)
 {
-    deneb_print_profile_materials_t now;
-    if (deneb_print_profile_read_materials(&now))
-        return -1;
-    return now.older[0] && deneb_print_profile_same_material(now.selected, guid);
+    return now->older[0] && deneb_print_profile_same_material(now->selected, guid);
 }
 
 void deneb_settings_confirm_material(const char *guid)

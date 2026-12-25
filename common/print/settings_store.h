@@ -2,6 +2,8 @@
 #ifndef DENEB_SETTINGS_STORE_H
 #define DENEB_SETTINGS_STORE_H
 
+#include "print_profile.h"
+
 #define DENEB_SAVE_UNCONFIRMED (-2)
 static inline const char *deneb_save_error_key(int result)
 {
@@ -15,10 +17,11 @@ int deneb_settings_save(char *option, char *assignment);
 /* Null-terminated list of validated assignments for one commit. */
 int deneb_settings_save_group(char *const assignments[]);
 
-/* For a save that depends on what is stored. `plan` reads that and completes
- * the assignments while no other client can save. It returns 1 to save them,
- * 0 if nothing has to change, or a negative result to refuse. */
-typedef int (*deneb_settings_plan_t)(void *context);
+/* For a save that depends on the stored materials. `plan` gets them and
+ * completes the assignments while no other client can save. It returns 1 to
+ * save them, 0 if nothing has to change, or a negative result to refuse. The
+ * read shares the time limit of the save, and a failed one refuses. */
+typedef int (*deneb_settings_plan_t)(const deneb_print_profile_materials_t *now, void *context);
 int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context,
                                 char *const assignments[]);
 
