@@ -391,31 +391,35 @@ static void test_jobs_after_error(void *pub)
  * and nothing later inherits it. */
 static void test_stopped_job_name(void *pub)
 {
-    static const char *const jobs[] = {"bench.gcode", "Macro Lens.gcode", "bench.gcode"};
-    static const char *const files[] = {"bench.gcode", "Macro Lens.gcode", "none"};
-    static const char *const names[] = {"bench.gcode", "Macro Lens.gcode", ""};
-    /* An upload names its owner as the source. */
-    static const char *const sources[] = {"Cura", "operator@workstation", "Cura"};
-    for (size_t i = 0; i < 3; ++i) {
+    /* The job, the file that is reported during Stop, and the name after it.
+     * An upload names its owner as the source. */
+    static const struct { const char *job, *file, *name, *source; } cases[] = {
+        {"bench.gcode", "bench.gcode", "bench.gcode", "Cura"},
+        {"Macro Lens.gcode", "Macro Lens.gcode", "Macro Lens.gcode", "operator@workstation"},
+        {"sample-home_and_center_head.gcode", "sample-home_and_center_head.gcode",
+         "sample-home_and_center_head.gcode", "Cura"},
+        {"bench.gcode", "none", "", "Cura"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         char frame[320];
         snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"PREPARE\","
                  "\"denebActive\":true,\"file\":\"%s\",\"source\":\"%s\","
-                 "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", jobs[i], sources[i]);
+                 "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", cases[i].job, cases[i].source);
         publish_until(pub, frame, DENEB_MANUAL_NONE);
-        assert(!strcmp(state.filename, jobs[i]));
+        assert(!strcmp(state.filename, cases[i].job));
         for (int repeat = 0; repeat < 2; ++repeat) {
             snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"ABORT\","
                      "\"denebActive\":true,\"file\":\"%s\",\"source\":\"%s\","
-                     "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", files[i], sources[i]);
+                     "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", cases[i].file, cases[i].source);
             publish_until(pub, frame, DENEB_MANUAL_NONE);
-            assert(!strcmp(state.filename, names[i]));
+            assert(!strcmp(state.filename, cases[i].name));
         }
         publish_until(pub, "10001<{\"manualId\":\"9\",\"req\":\"Idle\",\"denebActive\":false,"
                       "\"denebStopAllowed\":false,\"file\":\"none\",\"denebState\":\"idle\"}",
                       DENEB_MANUAL_NONE);
         assert(!state.filename[0]);
         char *body = get_jobs_body(), expected[64];
-        snprintf(expected, sizeof(expected), "\"history\":[{\"name\":\"%s\"", names[i]);
+        snprintf(expected, sizeof(expected), "\"history\":[{\"name\":\"%s\"", cases[i].name);
         assert(strstr(body, "\"current\":null") && strstr(body, expected));
         assert(strstr(body, "\"state\":\"stopped\""));
         free(body);

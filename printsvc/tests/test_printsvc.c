@@ -3531,9 +3531,9 @@ static void test_media_filename(void)
     deneb_backend_status_state_t prev = state;
     state.filename[0] = '\0';
     assert(deneb_status_state_has_print_name(&state, prev.filename));
-    assert(!deneb_status_state_has_print_name(&state, DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD));
     assert(!deneb_status_state_has_print_name(&state, "/internal/unknown_macro.gcode"));
     state.has_native_active = false;
+    assert(!deneb_status_state_has_print_name(&state, DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD));
     assert(!deneb_status_state_has_print_name(&state, prev.filename));
 
     /* The panel can recover the previous name without a retained buffer. */
@@ -3546,7 +3546,7 @@ static void test_media_filename(void)
 
     const char *reports[] = {
         "{\"file\":\"unknown_macro.gcode\",\"source\":\"USB\",\"req\":\"PREHEATING\"}",
-        "{\"file\":\"" DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD "\",\"source\":\"USB\",\"denebActive\":true}",
+        "{\"file\":\"" DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD "\",\"source\":\"USB\",\"req\":\"PREHEATING\"}",
         "{\"file\":\"/home/cygnus/marlindriver/gcode/internal_macro.gcode\","
         "\"source\":\"USB\",\"denebActive\":true}"
     };

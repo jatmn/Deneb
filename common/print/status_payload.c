@@ -418,11 +418,10 @@ int deneb_status_filename_is_print(const deneb_status_filename_context_t *ctx,
     if (deneb_print_file_is_candidate(file))
         return 1;
 
-    /* Only an active job of the print service can disambiguate names like
-     * Macro Lens.gcode. Its source is any name that the sender chose.
-     * Accept a USB path or a resolved leaf, never a controller motion macro. */
-    return ctx && ctx->native_active && file &&
-           !deneb_print_file_is_motion_macro(file) && !strchr(file, '\\') &&
+    /* An active job of the print service reports its own file and never a
+     * controller macro, whatever the file is called and whoever sent it.
+     * Accept a USB path or a resolved leaf. */
+    return ctx && ctx->native_active && file && !strchr(file, '\\') &&
            (!strchr(file, '/') ||
             !strncmp(file, DENEB_PRINT_JOB_USB_SCAN_DIR "/", sizeof(DENEB_PRINT_JOB_USB_SCAN_DIR))) &&
            string_equals_ci(strrchr(file, '.'), ".gcode");
