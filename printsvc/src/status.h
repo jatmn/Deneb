@@ -42,6 +42,7 @@ typedef struct {
     uint8_t material_probe_sequence;
     bool material_probe_seen;
     bool cold_report; /* Both heaters off in this numbered temperature sample. */
+    bool heat_off_report; /* Both targets are 0 in it, but the heaters may still be hot. */
     float bed_t_set;
     float bed_t_cur;
     float topcap_t_cur;
@@ -98,7 +99,7 @@ typedef struct {
  * can establish cold idle across a link error. */
 static inline void deneb_status_invalidate_probe(deneb_status_t *s)
 {
-    s->cold_report = false;
+    s->cold_report = s->heat_off_report = false;
     s->material_sample_ms = 0;
     s->material_probe_ms = 0;
 }

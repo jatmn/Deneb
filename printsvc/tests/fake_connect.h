@@ -70,6 +70,9 @@ typedef struct {
     enum { FAKE_ALL, FAKE_REPORT, FAKE_ACK } mute_part; /* or only a part of it */
     long long down_until; /* until then nothing arrives on either side */
     long long quiet_until; /* and until then none of its answers */
+    long long late;        /* so long do its answers take */
+    struct { long long due; char text[160]; } way[128]; /* those that are on their way */
+    size_t on_way;
     long long heard_ms;   /* when it had the last command */
     bool stopped;         /* it had none for too long while it was hot */
 } fake_connect_t;
@@ -213,6 +216,12 @@ static void fake_write(fake_connect_t *f, const char *text)
 {
     if (fake_now_ms < f->down_until || fake_now_ms < f->quiet_until)
         return;
+    if (f->late) {
+        assert(f->on_way < sizeof(f->way) / sizeof(f->way[0]));
+        f->way[f->on_way].due = fake_now_ms + f->late;
+        snprintf(f->way[f->on_way++].text, sizeof(f->way[0].text), "%s", text);
+        return;
+    }
     assert(write(f->fd, text, strlen(text)) == (ssize_t)strlen(text));
 }
 
@@ -376,6 +385,10 @@ static void fake_watch(fake_connect_t *f)
  * busy, its receive buffer takes 127 bytes and drops the rest. */
 static void fake_serve(fake_connect_t *f)
 {
+    while (f->on_way && fake_now_ms >= f->way[0].due) {
+        assert(write(f->fd, f->way[0].text, strlen(f->way[0].text)) > 0);
+        memmove(f->way, f->way + 1, --f->on_way * sizeof(f->way[0]));
+    }
     fake_carry(f);
     for (;;) {
         if (f->busy_until && fake_now_ms < f->busy_until)

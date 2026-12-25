@@ -93,7 +93,9 @@ commands in the same order as without trouble:
 - Stop while a print line is lost or refused never sends that line again. Because the
   controller still waits for it, the job ends with a fault. The heater shutdown then
   takes the number of the lost line, also after a fault of the controller and after a
-  damaged refusal. The same for a line with a damaged size or character.
+  damaged refusal. The same for a line with a damaged size or character. If the
+  character is not allowed, the reason names no number, and the shutdown starts with a
+  wrong one. Its own refusal brings the right one, and both targets reach 0.
 - At every step of the work the controller expects a number that no command has, or
   starts again. The work ends with a fault, and no other command of it follows.
 
@@ -103,6 +105,40 @@ answered, and when the `q` line got lost.
 [test_pause_park.c](../../printsvc/tests/test_pause_park.c),
 [test_startup_heat.c](../../printsvc/tests/test_startup_heat.c) and
 [test_manual_range.c](../../printsvc/tests/test_manual_range.c) have their own losses.
+
+### Heater shutdown after a fault
+
+The controller reports a fault, and the service sends `M401`, `M104 S0` and
+`M140 S0`. A packet that was lost before them made the controller refuse all three,
+and the heaters stayed on until its own timeout, which needs a nozzle or plate above
+50 °C. The [fault policy](../FAULT_POLICY.md#best-effort-shutdown) describes the
+repeats.
+
+- The fault comes while everything has arrived, while a print line is lost, and while
+  one is refused. Each command of the shutdown and the first `M105` after it is lost,
+  or damaged in each of its bytes, one to three times in a row.
+- The same after 0 to 3 turns of the main loop from the start of the service, for five
+  packet numbers.
+- The controller is busy for up to ten minutes when the fault comes. It gets at most
+  eight repeats within about a minute, then nothing.
+- Every answer takes 30 to 400 ms or one second, and the work ends at any moment while
+  the lost print line is repeated. Late answers to print commands then have the numbers
+  of the shutdown. The same with a full planner and a fan command behind the line. The
+  last late answer can then say that there is no room. A service that waited for room
+  before the `M105` stayed silent, and both heaters stayed on. When each late answer
+  made the next wait short again, needless copies and their refusals used up all
+  repeats, and the temperatures did not come back.
+
+Each time the simulated controller must have taken the three commands in this order
+after the last print command, both of its targets must be 0, and the temperatures must
+come back. With answers that take a second `M401` can be missing: the controller then
+finishes the up to 15 moves in its planner, with both heaters off. These tests fail
+without the repeats, and the one with late answers also fails if acknowledgements
+alone confirm the shutdown.
+
+- One of the three commands or the `M105` after them never arrives, or the nozzle
+  target always comes back. The service sends nothing more after at most two and a
+  half minutes. The controller, whose nozzle is hot in this test, then stops itself.
 
 ## Emulated printer
 
@@ -120,6 +156,31 @@ the issue, which also repeats the heater shutdown after a fault.
 | A character of `G28` | Fault. The controller also refused `M401`, `M104 S0` and `M140 S0`. | `G28` went out again 36 ms after the refusal. Same 79 commands. |
 | A character of a print line, twice in a row | Not tried | The third copy went out 79 ms after the first, and the controller took it. Same 79 commands. |
 | Start of a print line | Not tried | The line went out again after 291 ms. Same 79 commands. |
+
+In two more prints, at 210 °C and 40 °C, a print line was damaged nine times.
+The print ended with a fault as intended, and the `M401` after it was lost as well:
+
+| Service | After the fault |
+| --- | --- |
+| Without the repeated shutdown | The controller refused `M104 S0` and `M140 S0`. Both heaters still held their temperatures 15 seconds later, when the run ended. |
+| With it | 253 ms after the refusal all three commands went out again under the number of the lost one, and the controller took them. Half a second later the answer to `M105` showed both targets as 0. After 15 seconds the nozzle was at 198 °C. |
+
+In two prints a line was lost, every answer after it came 600 ms late, and the fault
+came 1.4 seconds after the loss. The controller refused the shutdown, because it still
+waited for older packets. The late answers to the print lines had the same numbers as
+the shutdown:
+
+| Service | After the fault |
+| --- | --- |
+| Taking acknowledgements as the confirmation | It counted the shutdown as done and went on with `M105`. Both heaters still held 212 °C and 40 °C when the run ended, 20 seconds later. |
+| Waiting for a report with both targets at 0 | It sent all three commands again after 0.7 seconds, and the controller took them. After 20 seconds the nozzle was at 195 °C and the plate at 38 °C. |
+
+With answers that came 300 ms late, both services switched the heaters off.
+
+In one more print every answer came a second late, and the fault came 2.8 seconds after
+the loss. The controller refused the first shutdown. It took `M104 S0` and `M140 S0`
+half a second after the fault and all three commands after 2.3 seconds. The report with
+both targets at 0 came after 4 seconds, and the temperatures stayed live.
 
 An `M400` in the finish took 17 seconds. The controller got six temperature requests
 meanwhile and answered them at the end.

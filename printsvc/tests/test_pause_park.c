@@ -213,7 +213,7 @@ static void execute(const char *line, char *reply, size_t size)
     } else if (!strncmp(line, "M140", 4)) {
         assert(word(line, 'S', &c.bed_target));
     } else if (!strcmp(line, "M105")) {
-        snprintf(reply, size, "T0:%.1f /%.1f @0 B%.1f /%.1f @0\n", c.nozzle, c.nozzle_target,
+        snprintf(reply, size, "T0:%.1f/%.1f@0 B%.1f/%.1f@0\n", c.nozzle, c.nozzle_target,
                  c.bed, c.bed_target);
     } else if (!strcmp(line, "M114")) {
         bool shift = c.shift_position < 0 || (c.shift_position && c.received == c.shift_position);

@@ -206,8 +206,10 @@ static int handle_refusal(deneb_flow_control_t *flow, uint8_t expected,
     if (slot && flow->handling_resend && expected == flow->last_proto_expected_sequence)
         return 0;
     flow->last_proto_expected_sequence = expected;
-    if (!slot && expected != flow->next_sequence)
+    if (!slot && expected != flow->next_sequence) {
+        flow->handling_resend = 1;
         return 3;
+    }
     unsigned int taken = flow->ack_count;
     acknowledge_through(flow, expected, 0);
     flow->handling_resend = slot != NULL;

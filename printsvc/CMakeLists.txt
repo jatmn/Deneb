@@ -364,7 +364,7 @@ if(BUILD_HOST_STUB)
         target_link_options(deneb-lost-packet-tests PRIVATE -Wl,--wrap=deneb_sd_acquire_action)
     endif()
     add_test(NAME deneb-lost-packet-tests COMMAND deneb-lost-packet-tests)
-    set_tests_properties(deneb-lost-packet-tests PROPERTIES TIMEOUT 60)
+    set_tests_properties(deneb-lost-packet-tests PROPERTIES TIMEOUT 120)
 
     add_executable(deneb-restart-guard-tests tests/test_restart_guard.c src/command_dispatch.c)
     target_compile_definitions(deneb-restart-guard-tests PRIVATE DENEB_MAINTENANCE_LOCK="maintenance.lock")

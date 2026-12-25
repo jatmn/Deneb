@@ -38,7 +38,7 @@ typedef struct {
     int named_sequence; /* one more than in the reason for it, which comes first, or 0 */
     uint8_t controller_free_space;
     int controller_free_space_known;
-    int handling_resend; /* a refused packet goes out again before any new one */
+    int handling_resend; /* since a refusal, until the packets go out again */
     int unsynced; /* it is not known yet which number the controller expects */
     long long quiet_since_ms; /* the last answer, or when nothing waited for one */
     long long silence_ms;     /* since then, until the next request goes out */
