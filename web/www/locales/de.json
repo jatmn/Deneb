@@ -160,7 +160,7 @@
   "web.fault.thermal": "Temperaturfehler. Heiße Teile nicht berühren. Vor dem nächsten Einsatz Heizung und Sensor prüfen lassen.",
   "web.fault.motion": "Die Position ist möglicherweise unbekannt. Abstand zu den Achsen halten und die Mechanik vor dem nächsten Einsatz prüfen.",
   "web.fault.serial": "Verbindung zum Controller gestört. Der Druckerzustand ist ungewiss. Vor weiteren Befehlen die Verbindung prüfen.",
-  "web.fault.storage": "Speicherfehler. Karte und Druckdatei prüfen, sobald der Drucker im Leerlauf ist.",
+  "web.fault.storage": "Speicherfehler. Karte oder USB-Stick und Druckdatei prüfen, sobald der Drucker im Leerlauf ist.",
   "web.fault.slow_bed": "Das Druckbett wurde nicht rechtzeitig heiß. Der Druck wurde gestoppt. Zugluft vermeiden, dann neu starten.",
   "web.fault.slow_nozzle": "Die Düse wurde nicht rechtzeitig heiß. Der Druck wurde gestoppt. Bei Wiederholung Heizung prüfen lassen.",
   "web.fault.other": "Fehler notieren und den Drucker vor dem nächsten Einsatz prüfen.",

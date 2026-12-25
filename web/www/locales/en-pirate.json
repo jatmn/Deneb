@@ -160,7 +160,7 @@
   "web.fault.thermal": "Temperature fault. Keep clear of hot parts. Have the heater and sensor checked before use.",
   "web.fault.motion": "Position may be unknown. Keep clear of the axes and check the motion system before use.",
   "web.fault.serial": "Controller link fault. Printer state is uncertain. Check communication before sending another command.",
-  "web.fault.storage": "Storage fault. Check the card and job file when the printer is idle.",
+  "web.fault.storage": "Storage fault. Check the card or USB drive and the job file when the printer is idle.",
   "web.fault.slow_bed": "The deck did not get hot enough in time. The print has stopped. Keep cold drafts away, then try again.",
   "web.fault.slow_nozzle": "The nozzle did not get hot enough in time. The print has stopped. If it happens again, have the heater checked.",
   "web.fault.other": "Record the fault and check the printer before reuse.",
