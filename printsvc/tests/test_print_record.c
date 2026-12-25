@@ -453,6 +453,27 @@ static void test_older_notice_logged_first(void)
     assert(count(DENEB_HISTORY_NAME, "next.gcode") == 1);
 }
 
+/* The service knows a job by its path. The notice and the history show the
+ * file name, also for a record that an older version left on the card. */
+static void test_interrupted_name(void)
+{
+    reset_dir();
+    deneb_print_record_tracker_t t;
+    deneb_status_t status;
+    tracker(&t);
+    printing(&status, "/home/3D/deneb-uploads/part.gcode",
+             "11111111-2222-4333-8aaa-bbbbbbbbbbbb", 1000, 400);
+    deneb_print_record_tracker_poll(&t, &status, 1000, 1700000000);
+    assert(count(DENEB_PRINT_RECORD_ACTIVE, "/home/3D/deneb-uploads/part.gcode") == 1);
+
+    deneb_status_init(&status);
+    tracker(&t);
+    deneb_print_record_tracker_poll(&t, &status, 1000, 1700001000);
+    assert(t.notice && !strcmp(t.interrupted.file, "part.gcode"));
+    assert(count(DENEB_HISTORY_NAME, "\"name\":\"part.gcode\"") == 1);
+    assert(!count(DENEB_HISTORY_NAME, "deneb-uploads"));
+}
+
 /* Manual heating has no file and is not a print. */
 static void test_manual_heat_not_recorded(void)
 {
@@ -551,6 +572,7 @@ int main(void)
     assert(mkdtemp(dir) && chdir(dir) == 0);
     test_lifecycle();
     test_interrupted_notice();
+    test_interrupted_name();
     test_partial_and_corrupt_records();
     test_stale_notice();
     test_history_failure();

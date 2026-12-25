@@ -387,6 +387,37 @@ static void test_jobs_after_error(void *pub)
     assert(!unlink(DENEB_PRINT_HISTORY_PATH));
 }
 
+/* Stop can wait for the controller. The job keeps its name until it ends,
+ * and nothing later inherits it. */
+static void test_stopped_job_name(void *pub)
+{
+    static const char *const files[] = {"/home/3D/deneb-uploads/bench.gcode", "none"};
+    static const char *const names[] = {"bench.gcode", ""};
+    for (size_t i = 0; i < 2; ++i) {
+        char frame[320];
+        publish_until(pub, "10001<{\"manualId\":\"9\",\"req\":\"PREPARE\",\"denebActive\":true,"
+                      "\"file\":\"/home/3D/deneb-uploads/bench.gcode\",\"source\":\"Cura\","
+                      "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", DENEB_MANUAL_NONE);
+        for (int repeat = 0; repeat < 2; ++repeat) {
+            snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"ABORT\","
+                     "\"denebActive\":true,\"file\":\"%s\",\"source\":\"Cura\","
+                     "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", files[i]);
+            publish_until(pub, frame, DENEB_MANUAL_NONE);
+            assert(!strcmp(state.filename, names[i]));
+        }
+        publish_until(pub, "10001<{\"manualId\":\"9\",\"req\":\"Idle\",\"denebActive\":false,"
+                      "\"denebStopAllowed\":false,\"file\":\"none\",\"denebState\":\"idle\"}",
+                      DENEB_MANUAL_NONE);
+        assert(!state.filename[0]);
+        char *body = get_jobs_body(), expected[64];
+        snprintf(expected, sizeof(expected), "\"history\":[{\"name\":\"%s\"", names[i]);
+        assert(strstr(body, "\"current\":null") && strstr(body, expected));
+        assert(strstr(body, "\"state\":\"stopped\""));
+        free(body);
+        assert(!unlink(DENEB_PRINT_HISTORY_PATH));
+    }
+}
+
 static void test_plate_removal(void *pub)
 {
     const char active[] = "10001<{\"manualId\":\"9\",\"req\":\"Printing\",\"denebActive\":true,"
@@ -1169,6 +1200,7 @@ static void test_status_projects_manual_ownership(void)
     revision = test_controller_identity(pub, revision);
     test_plate_removal(pub);
     test_jobs_after_error(pub);
+    test_stopped_job_name(pub);
     zmq_close(status_sock);
     status_sock = NULL;
     zmq_close(pub);
