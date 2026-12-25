@@ -286,6 +286,8 @@ if(BUILD_HOST_STUB)
     add_executable(deneb-print-record-tests tests/test_print_record.c)
     target_compile_options(deneb-print-record-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-print-record-tests PRIVATE deneb-printsvc-core)
+    target_link_options(deneb-print-record-tests PRIVATE
+        -Wl,--wrap=fsync -Wl,--wrap=pthread_create -Wl,--wrap=nanosleep)
     if(DENEB_IMAGE_STORAGE)
         target_link_options(deneb-print-record-tests PRIVATE
             -Wl,--wrap=deneb_sd_acquire_ready -Wl,--wrap=deneb_sd_lease_current)

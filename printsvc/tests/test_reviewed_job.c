@@ -242,6 +242,15 @@ static void acknowledge(uint64_t id, int expected)
     assert(!svc.flow.sent_count && !svc.job_active && !svc.job_prepare_stage);
 }
 
+/* The record is written on its own thread. */
+static void settle_record(long long now_ms, long long wall_s)
+{
+    do {
+        deneb_print_service_poll_record(&svc, now_ms, wall_s);
+        usleep(200);
+    } while (svc.record.pass);
+}
+
 static deneb_backend_status_state_t observe(void)
 {
     char frame[1536], retained[128] = "";
@@ -427,7 +436,7 @@ static void check_queued_upload(void)
         assert(checking.is_printing && !checking.file_refusal_id);
 #ifndef DENEB_IMAGE_STORAGE
         svc.record.dir = ".";
-        deneb_print_service_poll_record(&svc, 1000, 1700000000);
+        settle_record(1000, 1700000000);
         assert(svc.record.tracking && !access(DENEB_PRINT_RECORD_ACTIVE, F_OK));
 #endif
         if (!busy)
@@ -449,7 +458,7 @@ static void check_queued_upload(void)
         assert(state.file_refusal_id && state.has_error && !state.is_printing);
 #ifndef DENEB_IMAGE_STORAGE
         acknowledge(state.file_refusal_id, DENEB_COMMAND_STALE);
-        deneb_print_service_poll_record(&svc, 2000, 1700000001);
+        settle_record(2000, 1700000001);
         assert(!svc.record.tracking && access(DENEB_PRINT_RECORD_ACTIVE, F_OK));
 #endif
         acknowledge(state.file_refusal_id, 0);
@@ -624,7 +633,7 @@ static void start_recorded(deneb_pending_job_t *upload)
     assert(!deneb_pending_job_publish_start(upload, &fd, &attempt));
     assert(!submit_upload(upload, attempt) && !close(fd));
     assert(!finish_check() && svc.job_active);
-    deneb_print_service_poll_record(&svc, 1000, 1700000000);
+    settle_record(1000, 1700000000);
     assert(svc.record.tracking && !access(DENEB_PRINT_RECORD_ACTIVE, F_OK));
 }
 
@@ -661,7 +670,7 @@ static void check_interrupted_upload(void)
             assert(!finish_check() && svc.job_active);
         }
         for (int poll = 0; poll < 3; ++poll) {
-            deneb_print_service_poll_record(&svc, 2000 + poll, 1700000060);
+            settle_record(2000 + poll, 1700000060);
             assert(access(DENEB_PRINT_RECORD_INTERRUPTED, F_OK) == (kind == RUNNING ? -1 : 0));
             assert(svc.status.print_interrupted == (kind != RUNNING));
             if (kind == BUSY && poll == 1) {
@@ -675,7 +684,7 @@ static void check_interrupted_upload(void)
         if (kind == RELEASED || kind == BUSY) {
             /* Only once: a later entry with the same UUID is a new job. */
             assert(!deneb_pending_job_publish_start(&other, &fd, &attempt) && !close(fd));
-            deneb_print_service_poll_record(&svc, 3000, 1700000120);
+            settle_record(3000, 1700000120);
             assert(deneb_pending_job_file_has_pending_default());
         }
         upload.tracker = other.tracker;

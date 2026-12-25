@@ -141,6 +141,20 @@ identity.
 - Deneb-owned macros are resolved from `/etc/deneb/marlindriver/gcode/` and
   fail closed if missing instead of falling back to stock macro files.
 
+## Print Record
+
+`deneb-print-active` on the microSD card names the running print, for the notice
+and the history entry after a crash or power loss. The service saves it when a
+print starts, at each 5 % of progress and at least every 5 minutes, and removes it
+at the end. [print_record_tracker.c](src/print_record_tracker.c) does this on a
+thread of its own, one pass at a time, because a card can take seconds to confirm
+a write, above all while an upload is written. A slow card delays the record, never
+the print, its status, Pause or Stop. After a crash the notice shows the last save
+that the card had finished, which can be older than those steps. A result that comes back after the job has
+ended or changed does not count for the new state. On shutdown the service waits up
+to 4 seconds in total for a running pass and, if a print has just ended, for the
+removal of its record.
+
 ## Diagnostics Log
 
 The packaged image runs the status-only monitor and keeps volatile logs.

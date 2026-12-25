@@ -15,6 +15,7 @@
 #include "status_state.h"
 
 #include <stdio.h>
+#include <time.h>
 
 /* Match the nominal cadence of four IPC waits at 250 ms idle or 10 ms active. */
 #define DENEB_PRINTSVC_IDLE_STATUS_PROBE_MS 1000
@@ -443,4 +444,8 @@ int deneb_print_service_poll_job(deneb_print_service_t *svc)
 void deneb_print_service_close(deneb_print_service_t *svc)
 {
     deneb_service_context_close(svc);
+    if (svc)
+        deneb_print_record_tracker_close(&svc->record, &svc->status,
+                                         deneb_service_context_monotonic_ms(),
+                                         (long long)time(NULL));
 }
