@@ -1687,7 +1687,8 @@ static void refresh_usb(void)
     if (!file_list)
         return;
     usb_child_finished(&retired_reader);
-    unsigned long long drive = listed_drive;
+    /* A canceled scan has no rows to keep, so look for any drive. */
+    unsigned long long drive = scanning && discard_scan ? 0 : listed_drive;
     bool queued = retry_review, failed = lookup_failed;
     usb_lookup_t check = listing_identity(&drive, false);
     if (check != USB_LOOKUP_READY) {
@@ -1765,9 +1766,10 @@ static void load_file_page(unsigned offset, bool refresh)
     if (refresh)
         folder[0] = '\0';
     /* Keep the tap while the lookup is late or has to start again. The
-     * refresh loads the page once it has confirmed the drive. */
+     * next lookups load the page once they have confirmed the drive, which
+     * can be any drive after Refresh. */
     if (check != USB_LOOKUP_READY)
-        load_usb_page(listed_drive, offset, true);
+        load_usb_page(refresh ? 0 : listed_drive, offset, true);
     else
         load_usb_page(drive, drive == listed_drive ? offset : 0, false);
 }

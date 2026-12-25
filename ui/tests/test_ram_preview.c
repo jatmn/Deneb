@@ -1011,7 +1011,7 @@ static void check_usb_review(void)
         assert(has_text(root(), locale_get("update.scanning")));
         assert(!has_text(root(), locale_get("update.incomplete")));
         screen_print.refresh();
-        assert(!fresh_lookup && retry_listing && !scanning);
+        assert(!fresh_lookup && !kept_drive && retry_listing && !scanning);
     }
     /* When that lookup fails instead, the page must not go on saying that
      * it is scanning. It says that the scan is incomplete and keeps the
@@ -1044,6 +1044,20 @@ static void check_usb_review(void)
     identity = USB_LOOKUP_READY;
     screen_print.refresh();
     assert(scanning);
+    finish_scan();
+    assert(has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
+    /* The refreshes during a scan keep its drive. Once another Refresh has
+     * stopped that scan, they look for any drive too. */
+    assert(!close(open("hold-scan", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    wait_for_marker("reading");
+    screen_print.refresh();
+    assert(scanning && !discard_scan && kept_drive == mount_id);
+    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+    assert(scanning && discard_scan && !kept_drive);
+    assert(!unlink("hold-scan") && !unlink("reading"));
+    screen_print.refresh();
+    assert(!kept_drive);
     finish_scan();
     assert(has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
     /* A lookup that fails during a scan stops it. The page says that the
