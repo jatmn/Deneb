@@ -94,7 +94,7 @@ lib="$PWD/tools/usr/lib/x86_64-linux-gnu"
 cc -O2 -Wall -Wextra -DDENEB_PRINTSVC_STATUS_ONLY -I"$svc" -Itools/usr/include/simavr \
     "$here/probe.c" "$svc/marlin_packet.c" "$svc/crc.c" -L"$lib" -lsimavr -o probe
 cc -O2 -Wall -Wextra -DDENEB_TEST_PLANNER -I"$svc" -I"$here/../../common/print" \
-    -Itools/usr/include/simavr "$here/probe.c" "$svc"/{marlin_packet,crc,flow_control,motion_policy}.c \
+    -Itools/usr/include/simavr "$here/probe.c" "$svc"/{marlin_packet,crc,flow_control,motion_policy,position_tracker}.c \
     -L"$lib" -lsimavr -lm -o planner
 for program in stock reference; do
     echo "Testing $program"
