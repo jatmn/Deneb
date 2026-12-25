@@ -12,19 +12,26 @@
 
 enum { X, Y, Z, E };
 #define TOP 205.0 /* of the build volume */
-#define HARDLY 0.001 /* mm of filament, less than the extruder can feed */
+/* The tracker may take 0.001 mm of new filament for rounding. That is 0.0005 to
+ * 0.0012 mm at a flow of 50 to 120 %. Less must not count, and more must. */
+#define ROUNDING 0.0004
+#define HARDLY 0.0015
 
 typedef struct {
     float at[4];      /* current_position: what the controller reports */
     float planned[4]; /* the planner's own: where the next move starts */
     double real[3];   /* where the head is */
     float offset[3];  /* add_homing: M206 */
-    double fed, most_fed;
+    int flow;         /* extrudemultiply: M221 */
+    double fed;
+    /* The most filament so far. In between, new filament may have counted or not. */
+    double most_fed, may_fed;
     double printed;   /* the highest place with new filament */
     bool relative, relative_e, modes[2], has_feedrate;
     bool loose[3];    /* released since it was homed */
     /* The rest is what the tracker is careful about on purpose. */
     bool told[3];     /* the job has named this axis in an M206 */
+    bool told_flow;   /* the job has set it */
     bool sound[3];    /* homed without an offset, and the same origin since */
     bool given[4];    /* a job line named its place since then */
     bool near[4];     /* the next move may start elsewhere, for all that it knows */
@@ -35,7 +42,7 @@ typedef struct {
 static model_t m;
 static deneb_position_tracker_t t;
 static struct {
-    long commands, trusted, skipped, doubtful, hidden, back, clear, primes, cleared;
+    long commands, trusted, skipped, doubtful, hidden, back, clear, primes, cleared, close;
 } seen;
 
 static double chance(void)
@@ -50,7 +57,7 @@ static int pick(int n) { return (int)(chance() * n); }
 /* plan_buffer_line(): makes up for whatever a skipped arc left out. */
 static void model_line(const float to[], bool arc)
 {
-    double from = m.real[Z], fed = (double)to[E] - m.planned[E];
+    double from = m.real[Z], fed = ((double)to[E] - m.planned[E]) * m.flow / 100;
     bool path = arc;
     for (int i = X; i <= Z; i++) {
         path |= to[i] != m.planned[i] || m.near[i];
@@ -58,11 +65,16 @@ static void model_line(const float to[], bool arc)
     }
     double top = fmin(fmax(from, m.real[Z]), TOP);
     m.fed += fed;
-    bool fresh = m.fed > m.most_fed + HARDLY;
+    bool fresh = m.fed > m.may_fed + HARDLY;
+    bool some = m.fed > m.most_fed + ROUNDING;
     /* Filament that returns during a move counts too, and in one spot if
      * nothing tells how much was pulled back. */
-    if (fresh || (fed > 0 && (path || m.vague || m.fed > m.most_fed - HARDLY)) || m.near[E])
+    if (fresh || (fed > 0 && (path || m.vague || some)) || m.near[E])
         m.counted = fmax(m.counted, m.sound[Z] && m.given[Z] && !m.near[Z] ? top : TOP);
+    seen.close += !path && !m.vague && fed > 0 && m.may_fed == m.most_fed &&
+                  fabs(m.fed - m.most_fed - 0.001 * m.flow / 100) < 0.0002;
+    if (fresh || some || m.vague || m.near[E])
+        m.may_fed = fmax(m.may_fed, m.fed);
     if (fresh) {
         m.most_fed = m.fed;
         m.printed = fmax(m.printed, top);
@@ -132,8 +144,9 @@ static void model_move(const char *line)
     }
     m.near[E] |= left_out && (near || close_lines);
     bool unsure = arc && m.near[E];
-    if (unsure) {
-        /* It may have printed, and may not have. */
+    if (unsure || (count > 1 && !left_out && to[E] > m.planned[E])) {
+        /* It may have printed, and may not have. Or it feeds so little that
+         * rounding leaves nothing for its last lines. */
         double top = fmin(fmax(m.real[Z], m.real[Z] + to[Z] - m.planned[Z]), TOP);
         m.counted = fmax(m.counted, m.sound[Z] && m.given[Z] && !m.near[Z] ? top : TOP);
     }
@@ -214,7 +227,7 @@ static void model_release(const char *line)
         m.sound[i] = false; /* the tracker takes any of them for all */
     }
     memset(m.given, 0, sizeof(m.given));
-    m.most_fed = m.fed; /* somebody may have pushed filament in by hand */
+    m.most_fed = m.may_fed = m.fed; /* somebody may have pushed filament in by hand */
 }
 
 /* Nothing moves, and no position changes before the next G28. */
@@ -229,6 +242,19 @@ static void model_home_offset(const char *line)
             m.sound[i] = false; /* the tracker does not wait for the G28 */
         seen.cleared += before != 0 && m.offset[i] == 0;
     }
+}
+
+/* The filament returns with another length after a real change. */
+static void model_flow(const char *line)
+{
+    float value = (float)m.flow;
+    (void)word(line, 'S', &value);
+    if (!m.told_flow || (int)value != m.flow) {
+        m.vague = true;
+        m.may_fed = fmax(m.may_fed, m.fed);
+    }
+    m.told_flow |= strchr(line, 'S') != NULL;
+    m.flow = (int)value;
 }
 
 static void model_run(const char *line)
@@ -248,6 +274,8 @@ static void model_run(const char *line)
         model_release(line);
     else if (*line == 'M' && code == 206)
         model_home_offset(line);
+    else if (*line == 'M' && code == 221)
+        model_flow(line);
 }
 
 static char program[640][96];
@@ -312,7 +340,8 @@ static void begin(bool offset)
     /* Left by the job before. The tracker knows none of it. */
     float left = pick(2) ? 70 : -20;
     m = (model_t){.at = {40, 50, 60, left}, .planned = {40, 50, 60, left},
-                  .real = {40, 50, 60}, .loose = {true, true, true}};
+                  .real = {40, 50, 60}, .loose = {true, true, true},
+                  .flow = pick(2) ? 50 : 120};
     if (offset)
         memcpy(m.offset, (const float[]){10, -5, 0.2f}, sizeof(m.offset));
     t = (deneb_position_tracker_t){0};
@@ -354,9 +383,10 @@ static void random_line(char *line, size_t size)
                                         "G28 X Y", "G28 X0 Z", "G28 X10", "G28 Z20"};
     static const char *const others[] = {
         "M82", "M82", "M83", "G90", "G90", "G91", "M84", "M84", "M84 E", "M84 X", "M400",
-        "G4 P5", "M104 S200", "G0 F1200", "G92"
+        "G4 P5", "M104 S200", "G0 F1200", "G92", "M221 S100", "M221 S100", "M221 S100.9",
+        "M221", "M221 S50", "M221 S120"
     };
-    int kind = pick(21);
+    int kind = pick(23);
     *line = '\0';
     if (kind < 9) {
         snprintf(line, size, "G%d", pick(2));
@@ -376,8 +406,12 @@ static void random_line(char *line, size_t size)
             snprintf(line, size, "G92 X%.4f Z%.4f E0", m.at[X], m.at[Z]);
     } else if (kind < 19) {
         snprintf(line, size, "%s", offsets[pick(7)]);
+    } else if (kind < 21) {
+        /* What a retract pulled back, and up to 0.002 mm more or less. */
+        double value = (m.may_fed - m.fed) * 100 / m.flow + (pick(401) - 200) / 100000.0;
+        snprintf(line, size, "G1 E%.6f", value + (moves_relative(E) ? 0 : m.at[E]));
     } else {
-        snprintf(line, size, "%s", others[pick(15)]);
+        snprintf(line, size, "%s", others[pick(21)]);
     }
 }
 
@@ -417,6 +451,31 @@ static void test_feed_and_retract(void)
             run(jobs[i].lines[n]);
         assert(fabs(m.printed - jobs[i].printed) < 0.001 || complain("prints elsewhere"));
         assert(i != 5 || t.highest == 1);
+    }
+}
+
+/* Filament that returns with a difference, in one spot at Z1. */
+static void test_tiny_amounts(void)
+{
+    static const struct { const char *lines[10]; double highest; } jobs[] = {
+        /* The last micrometer can count, but not the travel after it. */
+        {{"G1 X110 E1", "G1 E0", "G92 E0", "G1 E1.001", "G0 Z203"}, 1},
+        {{"G1 X110 E1", "G1 E0", "G1 E1.0009", "G0 Z203"}, 1},
+        {{"G1 X110 E1", "G1 E0", "G0 Z203", "G1 E1.0009"}, 1},
+        {{"G1 X110 E1", "G1 E0", "G0 Z203", "G1 E1.0011"}, 203},
+        /* Amounts of less than that add up, also in between other retracts. */
+        {{"G1 X110 E1", "M83", "G0 Z203", "G1 E0.0004", "G1 E0.0004"}, 1},
+        {{"G1 X110 E1", "M83", "G0 Z203", "G1 E0.0004", "G1 E0.0004", "G1 E0.0004"}, 203},
+        {{"G1 X110 E1", "M83", "G0 Z203", "G1 E0.0008", "G1 E-2", "G1 E2.0008"}, 203},
+        {{"G1 X110 E1", "M83", "G0 Z203", "G1 X111 E0.0004"}, 203}, /* a thin line */
+    };
+    for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
+        begin(false);
+        for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
+            run(prepare[p]);
+        for (size_t n = 0; jobs[i].lines[n]; n++)
+            run(jobs[i].lines[n]);
+        assert(fabs(t.highest - jobs[i].highest) < 0.001 || complain("counts otherwise"));
     }
 }
 
@@ -480,12 +539,13 @@ static void test_random_programs(void)
     }
     printf("%ld commands, %ld trusted, %ld of them clear, %ld arcs skipped, %ld doubtful, "
            "%ld feed and retract, %ld primes, %ld home offsets cleared, "
-           "trust came back %ld times\n",
+           "trust came back %ld times, %ld refills around the tolerance\n",
            seen.commands, seen.trusted, seen.clear, seen.skipped, seen.doubtful, seen.hidden,
-           seen.primes, seen.cleared, seen.back);
+           seen.primes, seen.cleared, seen.back, seen.close);
     assert(seen.trusted > seen.commands / 20 && seen.clear > seen.trusted / 10);
     assert(seen.skipped > 10000 && seen.doubtful > 10000 && seen.back > 10000);
     assert(seen.hidden > 700 && seen.primes > 10000 && seen.cleared > 10000);
+    assert(seen.close > 500);
 }
 
 /* Whether Pause trusts the position after an arc from X105 Y100 Z1, and after
@@ -605,6 +665,8 @@ static void test_tracker(void)
         {"M206 X", true, true}, {"M206 X1E1", false, true}, {"M502", false, false},
         {"M12001 X1", false, false}, {"M84 E", true, true}, {"M84", false, true},
         {"M401", false, true}, {"M220 S50", true, true}, {"G4 P10", true, true},
+        {"M221 S50", true, true}, {"M221", true, true}, {"M221 S40000", false, true},
+        {"M221 S49.9", false, true}, {"M221 S1E1", false, true},
         {"G92 X105", true, true}, {"G92 Y1", false, true}, {"G0 Z206", false, true},
         {"G0 X-1", false, true}, {"M104 S200", true, true}, {"G1 X1 Y", false, true},
         {"G2 X115 Y10 I0 J10", true, true}, {"G3 X105 Y0 I5 E1", false, true},
@@ -658,6 +720,7 @@ int main(void)
     test_tracker();
     test_leftover_filament();
     test_feed_and_retract();
+    test_tiny_amounts();
     test_prime();
     test_random_programs();
     return 0;

@@ -84,7 +84,8 @@ identity.
   and parks at X5 Y10. Otherwise, with less than 3 mm of lift left, and during
   preparation or a heat wait, the head stays in place.
   [position_tracker.c](src/position_tracker.c) follows the sent commands for
-  this. A command it does not know ends parking for that job.
+  this. A command it does not know, or a flow below 50 % (`M221`), ends parking for
+  that job.
 - Resume requires matching position telemetry and a valid positive saved
   nozzle target. If the job has already switched off the nozzle with
   `M104 S0`, or the saved target is missing or invalid, Stop is the only

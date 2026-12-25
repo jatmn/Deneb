@@ -11,6 +11,9 @@
 
 /* The controller skips an arc shorter than this. */
 #define ARC_SHORTEST_MM 0.001f
+/* Less than half a step of the extruder. Rounding makes such a difference if
+ * G92 E or M83 stands between a retract and its return. */
+#define ROUNDING_E_MM 0.001f
 
 typedef struct {
     float value[26];
@@ -157,10 +160,12 @@ static void raise_highest(deneb_position_tracker_t *t)
 static void track_filament(deneb_position_tracker_t *t, bool path)
 {
     float fed = t->position[DENEB_AXIS_E] - t->start[DENEB_AXIS_E];
-    bool fresh = t->doubt[DENEB_AXIS_E] || fed > t->pulled_back ||
+    /* Below zero this is new filament, so that many tiny amounts add up. */
+    float left = t->pulled_back - fed;
+    bool fresh = t->doubt[DENEB_AXIS_E] || left < -ROUNDING_E_MM ||
                  t->known[DENEB_AXIS_E] != t->start_known[DENEB_AXIS_E];
 
-    t->pulled_back = fresh ? 0 : t->pulled_back - fed;
+    t->pulled_back = fresh ? 0 : left;
     if (fresh || (path && fed > 0))
         raise_highest(t);
 }
@@ -292,6 +297,26 @@ static void track_home_offset(deneb_position_tracker_t *t, const char *args)
     }
 }
 
+/* The controller skips a move of the extruder alone if the flow leaves at most
+ * five steps of it: at zero any move, from 50 % on less than 0.03 mm. A later
+ * line makes up for it, also once the flow is back. */
+static void track_flow(deneb_position_tracker_t *t, const char *args)
+{
+    words_t words;
+    if (!parse_words(args, &words)) {
+        t->unclear = true;
+        return;
+    }
+    if (!has(&words, 'S'))
+        return;
+    float flow = truncf(words.value['S' - 'A']); /* it keeps an int of 16 bits */
+    if (flow < 50 || flow > INT16_MAX)
+        t->unclear = true;
+    if (flow != t->flow)
+        t->pulled_back = 0; /* it returns with another length */
+    t->flow = flow;
+}
+
 static void track_m_code(deneb_position_tracker_t *t, unsigned code, const char *args)
 {
     words_t words;
@@ -314,10 +339,13 @@ static void track_m_code(deneb_position_tracker_t *t, unsigned code, const char 
     case 206:
         track_home_offset(t, args);
         return;
+    case 221:
+        track_flow(t, args);
+        return;
     /* Reviewed: no effect on position, origin, modes or feed rate. */
     case 73: case 104: case 105: case 106: case 107: case 109: case 114:
     case 115: case 119: case 140: case 142: case 190: case 201: case 203:
-    case 204: case 205: case 220: case 221: case 290: case 291: case 292:
+    case 204: case 205: case 220: case 290: case 291: case 292:
     case 301: case 304: case 400: case 486: case 12003: case 12005:
     case 12006: case 12030: case 12031: case 12032:
         return;

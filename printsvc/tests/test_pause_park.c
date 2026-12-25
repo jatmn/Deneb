@@ -82,6 +82,11 @@ static void machine(float out[4])
 static void plan_line(const float end[4])
 {
     float z = fmaxf(c.planned[Z], end[Z]) + c.origin[Z];
+    /* The controller skips a move of at most five steps and stays behind. Then
+     * the next line also moves the filament that this one left out. */
+    if (!memcmp(c.planned, end, 3 * sizeof(*end)) &&
+        fabsf(end[E] - c.planned[E]) * 369 * c.flow < 6)
+        return;
     if (c.nozzle >= 170) /* the controller drops cold extrusion but counts it */
         c.filament += (end[E] - c.planned[E]) * c.flow;
     memcpy(c.planned, end, sizeof(c.planned));
@@ -201,8 +206,8 @@ static void execute(const char *line, char *reply, size_t size)
         for (int i = X; i <= Z; i++)
             (void)word(line, "XYZ"[i], &c.home_offset[i]);
     } else if (!strncmp(line, "M221", 4)) {
-        assert(word(line, 'S', &c.flow));
-        c.flow /= 100;
+        if (word(line, 'S', &value))
+            c.flow = (float)(int)value / 100;
     } else if (!strcmp(line, "M82") || !strcmp(line, "M83")) {
         c.e_relative = line[2] == '3';
     } else if (!strncmp(line, "M104", 4)) {
@@ -556,6 +561,9 @@ static void test_prime(void)
 #define AFTER(first) HEAT "G0 X50 Y50 Z30 F9000\n" first "G0 Z60\nG0 X100 Y100\nG0 Z0.2\n" \
     "G1 X120 Y100 E12\nG1 X120 Y120 E13\nG1 X100 Y120 E14\nG1 X100 Y100 E15\n"
 
+/* A retract that returns high above the print. */
+#define RETURN_HIGH(between) "G1 E-6 F1500\nG0 Z203\n" between "G1 E0 F1500\nG0 Z5\n"
+
 /* Only the height above everything printed matters, capped by the volume.
  * Zero: too little room to clear the part, so the head must not leave it. */
 static void test_lift(void)
@@ -576,9 +584,19 @@ static void test_lift(void)
         {AFTER("G1 Z20 E1 F1500\n"), 40},
         {AFTER("G1 E1 F1500\n"), 40}, /* a dot in one spot */
         {AFTER("G1 E-6 F1500\nG0 X60\nG1 E0.1 F1500\n"), 40},
+        /* Half of what comes back is new. */
+        {AFTER("M221 S50\nG1 E-6 F1500\nG0 X60\nM221 S100\nG1 E0 F1500\n"), 40},
+        {AFTER(RETURN_HIGH("M221 S101\n")), 0},
         /* Nothing new was fed up there. */
         {AFTER("G2 X50 Y50 I10 J0 F1500\nG1 E-6 F1500\nG0 X60\nG1 E0 F1500\n"), 10.2f},
         {AFTER("G2 X50 Y50 I10 J0 E-6 F1500\n"), 10.2f},
+        {AFTER(RETURN_HIGH("M221 S100\n")), 10.2f}, /* the same flow as before */
+        {AFTER(RETURN_HIGH("M221\nM221 S100.9\nM220 S90\n")), 10.2f},
+        /* As floats, the way back is longer than the retract. */
+        {AFTER("G0 Z0.2\nG1 X60 E8.15 F1500\nG1 E2.15\nG0 Z203\nG92 E0\nG1 E6\n"), 10.2f},
+        {AFTER("G0 Z0.2\nG1 X60 E8.00217 F1500\nG1 E2.00217\nG0 Z203\nM83\nG1 E6\nM82\n"), 10.2f},
+        /* The last micrometer is new or not, but the travel after it feeds nothing. */
+        {AFTER("G0 Z0.2\nG1 X60 E8 F1500\nG1 E7\nG92 E0\nG1 E1.001\nG0 Z203\nG0 Z5\n"), 10.2f},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
         print_reference(cases[i].job);
@@ -622,26 +640,41 @@ static void test_cold_nozzle(void)
 }
 
 /* A flow percentage scales the way back as much as the way out, and like the
- * retracts of the job. Nothing can change it during a pause. */
+ * retracts of the job. Nothing can change it during a pause. At a low flow the
+ * controller skips short moves of the extruder alone, at zero all of them, and
+ * a later line makes up for them. So Pause then holds until the job ends. */
 static void test_flow(void)
 {
-    static const char *const percent[] = {"0", "50", "120"};
+    static const struct { const char *lines; float scale; } jobs[] = {
+        {"M221 S0\nG1 Y110 E2\n", 0}, {"M221 S0\nG1 Y110 E2\nM221 S100\n", 0},
+        {"M221 S0\nG1 Y110 E2\nG1 E1\nM221 S100\n", 0},
+        {"M221 S0\nG1 Y110 E2\nG1 E1\nM221 S100\nG92 E0\n", 0},
+        {"M221 S0.9\nG1 Y110 E2\nG1 E1\nM221 S100\n", 0},
+        {"M221 S1\nG1 Y110 E2\nG1 E1\nM221 S100\n", 0},
+        {"M221 S50\nG1 Y110 E2\n", 0.5f}, {"M221 S120\nG1 Y110 E2\nG1 E1\n", 1.2f},
+    };
     char job[512], reply[256];
-    for (size_t i = 0; i < sizeof(percent) / sizeof(*percent); i++) {
-        snprintf(job, sizeof(job), HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n"
-                 "M221 S%s\nG1 Y110 E2\nG1 Y120 E3\nG1 Y130 E4\n", percent[i]);
+    for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
+        snprintf(job, sizeof(job), HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s"
+                 "G0 Y120\nG1 Y130 E3\nG1 Y140 E4\nG1 Y150 E5\n", jobs[i].lines);
         print_reference(job);
         start(job);
-        print_lines(3);
-        pause_job();
-        assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M221 S80\"]", reply,
-                                               sizeof(reply)) < 0);
-        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-        check_parked(15, 16.5f * strtof(percent[i], NULL) / 100);
-        resume_job();
-        assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M221 S80\"]", reply,
-                                               sizeof(reply)) < 0);
-        wait_resumed();
+        for (int again = 0; again < 2; again++) {
+            RUN_UNTIL(strstr(c.log, again ? "G0 Y120\n" : jobs[i].lines));
+            assert(!strstr(c.log, again ? "G1 Y130" : "G0 Y120"));
+            pause_job();
+            assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M221 S80\"]", reply,
+                                                   sizeof(reply)) < 0);
+            RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+            if (jobs[i].scale > 0)
+                check_parked(15, 16.5f * jobs[i].scale);
+            else
+                check_held(60);
+            resume_job();
+            assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M221 S80\"]", reply,
+                                                   sizeof(reply)) < 0);
+            wait_resumed();
+        }
         print_rest();
         check_print();
         end();
@@ -781,6 +814,8 @@ static void test_home_offset(void)
 {
 #define HOP "\nG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\nG1 Y110 E2\nG1 Y120 E3\n" \
     "G1 Y130 E4\n"
+    static const char prepare[] = "G90\nM220 S100\nM221 S100\nM206 X0 Y0 Z0\nG28 X Y Z\n"
+        "G0 X105 Y0 F9000\n";
     static const struct {
         bool starts; /* the service, while all three axes have an offset */
         const char *job;
@@ -790,12 +825,12 @@ static void test_home_offset(void)
         const char *manual; /* before the job */
     } jobs[] = {
         {true, "M83\nM82" HOP, true},
-        {true, "M83\nM82" HOP, false, .without = 2}, /* G90 and M206 */
+        {true, "M83\nM82" HOP, false, .without = 4}, /* up to M206 */
         {false, "M83\nM82" HOP, true},
         {false, "M206 X10" HOP, false},
         {false, "M83\nM82" HOP, true},
         {false, "M206 X10 Y-1 Z1\nG28" HOP, false},
-        {false, "M83\nM82" HOP, false, .without = 2},
+        {false, "M83\nM82" HOP, false, .without = 4},
         {false, "M206 X10\nG28\nM206 X0 Y0\nG28" HOP, false, "M206 X0 Y0"},
         {false, "M206 X0" HOP, true},
         {false, "M206 X10\nM206 X0" HOP, false},
@@ -807,6 +842,8 @@ static void test_home_offset(void)
         {false, "M83\nM82" HOP, true, .manual = "G28"},
         {true, "M83\nM82" HOP, true, .manual = "G28"},
         {false, "M83\nM82" HOP, true, .manual = "G1 X50 Y50"},
+        {false, "M221 S0\nG1 E-5 F1500" HOP, false}, /* for the rest of this job */
+        {false, "M83\nM82" HOP, true},
     };
     for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
         char job[512];
@@ -832,6 +869,7 @@ static void test_home_offset(void)
         svc.job_prepare_index = (size_t)jobs[i].without;
         print_lines(3);
         assert(!c.lose_line);
+        assert(jobs[i].without || !strncmp(c.log, prepare, strlen(prepare)));
         pause_job();
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
         if (jobs[i].parks)

@@ -33,6 +33,7 @@ typedef struct {
     deneb_positioning_t axes;       /* G90/G91. G91 includes the extruder. */
     deneb_positioning_t extruder;   /* M82/M83 */
     float feedrate;                 /* mm/min, zero when unknown */
+    float flow;                     /* M221, in percent, zero when unknown */
     float highest;                  /* highest Z at which this job fed filament */
     float pulled_back;              /* filament retracted and not yet returned */
     bool unclear;                   /* an unreviewed or dropped command */

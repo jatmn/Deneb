@@ -26,6 +26,7 @@ report. The head leaves the part only if
 
 - X, Y and Z are homed and inside 0..223, 0..220 and 0..205 mm,
 - both modes and the feed rate are known,
+- the job has not set a flow (`M221`) below 50 %,
 - at least 3 mm of lift are left above the head and the highest printed point,
   the clearance with which the head already crosses a finished print, and
 - the report matches the followed position within 0.02 mm on all four axes.
@@ -56,6 +57,28 @@ of 1200 went out as `F1.2e+03`. The controller reads that, but the tracker refus
 number with an exponent, so at first Pause held in place in every job with a prime.
 The generated commands now have the same values without an exponent. The tracker is
 as strict as before.
+
+At a flow of zero (`M221 S0`) the controller
+[skips a move of the extruder alone](https://github.com/Ultimaker/UltimakerMarlin/blob/acb22046c69a50b8266d9cb047b0bdde217ec7a2/Marlin/planner.cpp#L484-L493)
+but still reports the filament as moved. Once the flow is back, the next travel
+makes up for the skipped move. After a parked pause at zero flow that travel would
+feed 6.5 mm too much. If the job itself retracted at zero flow, the travel must still
+pull that filament back, and the park moves would prevent it, even after the job has
+set the flow back. So after such a flow Pause holds in place for the rest of the job.
+A low flow has the same effect on short moves, because the controller skips up to
+five steps: 1.5 mm in the file at 1 %, but less than 0.03 mm from 50 % on. So the
+limit is 50 %. An earlier job has no effect: the preparation of each job sends
+`M221 S100`, and its `G28` drops what is left of a skipped move.
+
+A retract that returns at another flow returns with another length. So filament that
+returns after the flow has changed counts as printed, up to the next retract. An
+`M221` that repeats the flow changes nothing. The first one of a job counts as a
+change, because the flow is unknown before it. The controller cuts the percentage to a
+whole number of 16 bits, and the tracker does the same; above 32767 Pause holds too.
+A difference of up to 0.001 mm is not new filament either. That is less than half a
+step of the extruder, and rounding can cause it if `G92 E` or `M83` stands between a
+retract and its return. The tracker keeps such an amount in its balance, so many of
+them add up to new filament.
 
 Arcs need more care. The controller turns from the start to the direction of
 the end, backwards for G2, and moves to the end itself last. If turn and height
@@ -210,11 +233,14 @@ as in a run without a pause.
   three pauses in the same place. The lift does not add up.
 - A pause after every line of a job that starts with a plain `G280`, for each of
   the four nozzle sizes. It parks after every line, also during the prime.
-- 18 jobs with home offsets, three of them after a start of the service with an
+- 20 jobs with home offsets, three of them after a start of the service with an
   offset on every axis. Pause parks after the normal preparation, also after a
-  manual Home or move. It holds in a job whose preparation lacks `G90` and `M206`,
-  after an offset that the job sets, and when an `M206` gets lost. The simulated
-  controller applies the offset, so parking with one would leave its build volume.
+  manual Home or move. That preparation is `G90`, `M220 S100`, `M221 S100`,
+  `M206 X0 Y0 Z0`, `G28 X Y Z` and `G0 X105 Y0 F9000`, and the test compares it line
+  by line. Pause holds in a job whose preparation starts after `M206`, after an
+  offset that the job sets, and when an `M206` gets lost. The simulated controller
+  applies the offset, so parking with one would leave its build volume. One job
+  retracts at zero flow and Pause holds, and in the job after it Pause parks.
 - Outside a pause every command must arrive as in the run without one, not only the
   moves. During a pause only the commands of Pause, Resume and Stop may arrive.
 - After every fault with a working serial link, `M401`, `M104 S0` and `M140 S0`
@@ -222,10 +248,19 @@ as in a run without a pause.
   stop and turn both heaters off, unless a lost or damaged packet left a gap in the
   sequence. It then refuses the stop, as the
   [fault policy](../FAULT_POLICY.md#best-effort-shutdown) describes.
-- A flow percentage (`M221`) of 0, 50 and 120. It scales the way back as much as the
+- A flow percentage (`M221`) of 50 and 120. It scales the way back as much as the
   way out, so the filament ends where it was, like after the retracts of the job.
   Nothing can change it during a pause: job lines wait, and a manual `M221` is
   refused.
+- A flow of 0, 0.9 (which the controller cuts to 0) and 1 %, with and without a
+  retract of the job, and with and without `G92 E0` after it. Pause comes while the
+  flow is low, or directly after `M221 S100`, and again one travel later. It holds
+  each time, and the filament is the same as without a pause. If Pause parks instead,
+  the filament differs after the travel. The simulated controller skips a move of the
+  extruder alone with at most five steps, like the published source.
+- A retract that returns high above the print. After a change of the flow the next
+  pause lifts from there, or holds without room for that. After an `M221` with the same
+  flow, after `G92 E0` and after `M83` it lifts from the print.
 - No command that reaches the simulated controller may have an exponent.
 - A cold nozzle, a zero nozzle target, and 14 commands after which Pause must
   hold in place.
@@ -253,15 +288,20 @@ as the source does.
 
 - 50,000 random jobs of about 50 commands each: straight moves and arcs, with
   and without E, `G28` for all and for single axes, `G92` on each axis, M82/M83,
-  G90/G91, M84, home offsets, and about 25,000 primes as the service writes them.
-  Many of the arcs are skipped or within the margin, and about 1,000 feed filament
-  and take it back. After every command the tracker must not
+  G90/G91, M84, M221, home offsets, and about 25,000 primes as the service writes
+  them.
+  Many of the arcs are skipped or within the margin, and about 850 feed filament
+  and take it back. More than 10,000 refills in one spot differ from their retract by
+  about as much as the tracker allows for rounding, some by less and some by more.
+  After every command the tracker must not
   trust a wrong position or miss a printed height. It must also trust a right
   position and count no height without filament, except in the cases listed above.
 - The exact state after a prime: place, modes, speed, 6.5 mm pulled back and Z6 as
   the highest printed point.
 - Six jobs about filament that an arc feeds and takes back, with the exact number
   of lines.
+- Eight jobs with refills that are up to 0.0011 mm longer than the retract, and with
+  tiny amounts that add up or belong to a thin line.
 - 37 arcs for every way to a zero length, 12 commands after a skipped arc, and
   20,000 random arcs, most of them around the zero point.
 
@@ -285,11 +325,13 @@ so the earlier runs did not show the exponent. The bench reads the machine once
 a second. Filament is the length the extruder has moved forward since the bench
 started, so 27.00 → 20.50 is a 6.5 mm retract.
 
-The last two rows used the final build. The others used earlier builds of this
-change. The two single runs with a skipped arc below had the arc table above,
-but not yet the two positions. The tower of circles ran before the rule for
-arcs that end in line with start and center, and the runs without arcs before
-the 3 mm margin, all arc rules and the deadline per stage.
+The last two rows used the build before the rule for a low flow, and the others
+earlier builds of this change. The two single runs with a skipped arc below had
+the arc table above, but not yet the two positions. The tower of circles ran before
+the rule for arcs that end in line with start and center, and the runs without arcs
+before the 3 mm margin, all arc rules and the deadline per stage. A later build ran
+the job with the prime again after a manual Home. Pause parked in the prime at Z16.10
+and in the print at Z16.00, and the job ended with 75.99 mm.
 
 | Run | Point of the pause | Parked | After Resume |
 | --- | --- | --- | --- |
@@ -327,6 +369,11 @@ the 3 mm margin, all arc rules and the deadline per stage.
   arc without a center. A pause a few moves later parked at X5 Y10 Z10.40,
   returned to Z0.40, and both jobs finished with the filament in their files,
   50.40 and 33.55 mm.
+- **Zero flow:** a job with the prime set `M221 S0`, and Pause came just before its
+  `M221 S100` and a travel. Pause held at X120 Y98 Z0.20, and the job ended with
+  10.50 mm, which is right. The build before this rule parked and ended with 17.00 mm.
+  In that run Pause still parked again after the job had set the flow back. That it
+  now holds until the job ends was tested on the host only.
 - **Stop while parked:** both heaters went off, the head stayed at X5 Y10
   Z10.60, and no job line followed.
 - **Nozzle heater without power, found at Resume:** the controller reported the
