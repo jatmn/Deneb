@@ -133,6 +133,8 @@ static int mock_stat(const char *path, struct stat *st)
 {
     char letter, end;
     assert(sscanf(path, "/dev/sd%c1%c", &letter, &end) == 1 && letter >= 'a' && letter <= 'p');
+    if (identity_fixture)
+        second_disk = access("earlier", F_OK) ? 0 : 'a';
     if (no_partition || (letter != disk && letter != second_disk)) {
         errno = ENOENT;
         return -1;
@@ -578,6 +580,20 @@ static void check_identity_timeout(void)
     assert(!close(open("absent", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     expect_identity(0);
     assert(!retired_identity && !unlink("absent"));
+
+    /* A second drive under an earlier letter is no change of drive, not for
+     * a new helper either. It is found once the drive in use has gone. */
+    expect_identity(100);
+    assert(!close(open("earlier", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    expect_identity(100);
+    stop_identity();
+    expect_identity(100);
+    assert(!close(open("absent", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    expect_identity(7);
+    assert(!unlink("absent"));
+    expect_identity(7);
+    assert(!unlink("earlier"));
+    expect_identity(100);
     assert(!close(identity_fd));
     int status;
     assert(waitpid(identity_pid, &status, 0) == identity_pid);
@@ -1159,6 +1175,7 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--usb-identity")) {
         identity_fixture = true;
+        disk = 'b';
         /* A cold start: the program is not ready to answer yet. */
         while (!access("cold-start", F_OK))
             usleep(1000);

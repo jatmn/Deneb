@@ -143,13 +143,15 @@ static char find_disk(unsigned long long sequence)
 }
 
 /* Reuse one helper across refresh ticks. It never opens the block device
- * or mounts a volume. Closing the UI's socket ends its request loop. */
+ * or mounts a volume. Each request names the drive in use, which stays the
+ * answer while it is there. Closing the UI's socket ends the request loop. */
 int usb_identity_child(void)
 {
-    char request;
-    while (recv(STDIN_FILENO, &request, 1, 0) == 1) {
+    unsigned long long sequence;
+    while (recv(STDIN_FILENO, &sequence, sizeof(sequence), 0) == sizeof(sequence)) {
         alarm(2);
-        unsigned long long sequence = disk_sequence();
+        if (!find_disk(sequence))
+            sequence = disk_sequence();
         alarm(0);
         if (send(STDIN_FILENO, &sequence, sizeof(sequence), MSG_NOSIGNAL) != sizeof(sequence))
             return 1;
@@ -164,6 +166,8 @@ static bool late_reply;
 static long long late_since = -1, last_lookup;
 /* When the newest request was sent, or -1 once its answer is unwanted. */
 static long long asked_at = -1;
+/* The drive in the last answer that was used. */
+static unsigned long long known_drive;
 
 static bool start_identity(void)
 {
@@ -203,7 +207,8 @@ static usb_lookup_t stop_identity(void)
 static bool ask_identity(long long now)
 {
     asked_at = now;
-    return send(identity_fd, "?", 1, MSG_DONTWAIT | MSG_NOSIGNAL) == 1;
+    return send(identity_fd, &known_drive, sizeof(known_drive), MSG_DONTWAIT | MSG_NOSIGNAL) ==
+           sizeof(known_drive);
 }
 
 void usb_media_lookup_fresh(void)
@@ -241,7 +246,7 @@ static usb_lookup_t wait_identity(long long now)
 static usb_lookup_t found_identity(unsigned long long *drive, unsigned long long sequence)
 {
     late_since = -1;
-    *drive = sequence;
+    *drive = known_drive = sequence;
     return USB_LOOKUP_READY;
 }
 

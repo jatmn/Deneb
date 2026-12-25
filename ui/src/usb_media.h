@@ -14,7 +14,8 @@
  * drive, zero when none is present. PENDING means the helper has not
  * answered yet: ask again on a later tick. FAILED means it has been late
  * for DENEB_USB_TIMEOUT_MS, has exited or cannot start, and the next lookup
- * starts another one. PENDING and FAILED clear the output.
+ * starts another one. PENDING and FAILED clear the output. With more than
+ * one drive, the one that was reported stays the answer until it is gone.
  *
  * Freshness: the helper reads the drive only after it receives a request.
  * READY reports a reading whose request a lookup sent no more than
