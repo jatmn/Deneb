@@ -17,8 +17,18 @@ command:
   fault.
 - A packet can also vanish without an answer. After 250 ms without one the service
   sends `M105`, then again after waits that double up to 32 seconds. A controller
-  that misses a packet refuses this and names the packet. During homing, `M400` or
-  another long command it answers later, and nothing goes out twice.
+  that misses a packet refuses this and names the packet. During homing or `M400` it
+  answers later, and no command goes out twice. After eight requests, which is more
+  than a minute, the last one goes out again as the same packet, so they never fill
+  the list of waiting packets. The service also asks if the controller does not say
+  that its full planner has room again.
+- A controller with a hot nozzle or plate stops after five minutes without a command:
+  it turns the heaters off and ignores all moves, but still acknowledges them. It
+  reports that only once, so a broken link can hide it. Work therefore ends with a
+  fault after 290 seconds without an answer. `G28`, `G92`, `M400` and `M84` wait
+  until all queued moves are done. If one of them is the first command without an
+  answer, that can be the reason for the silence, so the limit is one hour. The work
+  then only goes on if the first answer confirms that command.
 - If no waiting command has the number, it is unknown which commands the
   controller took. That is a fault during a job, its pause or its cleanup and
   during manual actions. So is a restart of the controller, or an answer with a
@@ -42,7 +52,7 @@ fault.
 | Storage or host workflow timeout | Stop host submission; retain ERROR; repair the cause before restarting work |
 | Plate or nozzle misses the time limit of a job's heat wait | Normal Stop, then Idle with the reason `bed_timeout` or `nozzle_timeout` |
 | Lost or damaged packet | Send it and all later ones again, at most eight times, while no fault is latched |
-| Transport recovery failure, or a controller restart during work | Latch ERROR and stop host submission |
+| Transport recovery failure, no answer for too long, or a controller restart during work | Latch ERROR and stop host submission |
 | Print service starts again, for example after a crash | Turn both heaters off and end leftover moves before accepting work. Try until the controller confirms that the heaters are off |
 | Controller does not confirm that unused manual heaters are off | Eight tries, 3 seconds apart, then latch ERROR |
 | Invalid RPC or rejected command | Return an error; do not advance client state as successful work |

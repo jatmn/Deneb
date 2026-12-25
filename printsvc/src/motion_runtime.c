@@ -14,11 +14,17 @@
 #include <string.h>
 
 /* The time doubles with each request that gets no answer, so they do not fill
- * the controller's receive buffer of 128 bytes. The first request after a start
- * is repeated under the same number, and a controller that has taken or refused
- * it drops the others. */
+ * the controller's receive buffer of 128 bytes: eight take 80 bytes, and that is
+ * after 64 seconds. */
 #define SILENCE_LIMIT_MS 32000
 #define FIRST_SILENCE_LIMIT_MS 4000
+/* A hot controller that gets no command for five minutes switches the heaters
+ * off and ignores all moves from then on, but it still acknowledges them. It says
+ * so only once, and nobody hears that while the link is down. Only a command that
+ * waits for up to 15 moves can keep it silent for that long. */
+#define CONTROLLER_STOPS_MS 290000
+#define LONG_COMMAND_LIMIT_MS 3600000
+#define NO_ANSWER "controller did not answer for too long"
 
 static int runtime_valid(const deneb_motion_runtime_t *runtime)
 {
@@ -153,7 +159,7 @@ static int send_check(deneb_motion_runtime_t *runtime, long long now)
     uint8_t sequence = runtime->flow->next_sequence;
     int rc = deneb_motion_sender_send_check(runtime->flow, runtime->serial, 1);
 
-    if (runtime->flow->next_sequence != sequence) {
+    if (runtime->flow->next_sequence != sequence) { /* no repeated one */
         status->material_probe_ms = now;
         status->material_probe_sequence = sequence;
         status->material_probe_seen = false;
@@ -166,7 +172,9 @@ static int poll_unanswered(deneb_motion_runtime_t *runtime, int fatal)
 {
     deneb_flow_control_t *flow = runtime->flow;
     long long now = deneb_service_context_monotonic_ms();
-    int waiting = deneb_flow_inflight(flow) != 0;
+    const deneb_flow_slot_t *oldest = deneb_flow_oldest(flow);
+    /* When the planner is no longer full, the controller says so only once. */
+    int waiting = oldest || (flow->controller_free_space_known && !flow->controller_free_space);
     int rc = 0;
 
     if (now < 0)
@@ -175,8 +183,9 @@ static int poll_unanswered(deneb_motion_runtime_t *runtime, int fatal)
         flow->quiet_since_ms = now;
         flow->silence_ms = DENEB_FLOW_SILENCE_MS;
     }
+    long long silent = now - flow->quiet_since_ms;
     if (flow->handling_resend) {
-        if (now - flow->quiet_since_ms < DENEB_FLOW_RESEND_QUIET_MS)
+        if (silent < DENEB_FLOW_RESEND_QUIET_MS)
             return 0;
         /* A resend repeats every waiting packet. Cancelled print or manual
          * motion cannot be replayed, so the cancellation is unconfirmed. */
@@ -187,12 +196,16 @@ static int poll_unanswered(deneb_motion_runtime_t *runtime, int fatal)
         rc = deneb_motion_sender_resend_pending(flow, runtime->serial, 1);
     } else if (flow->unsynced && !waiting) {
         rc = send_check(runtime, now);
-    } else if (now - flow->quiet_since_ms >= flow->silence_ms) {
-        flow->quiet_since_ms = now;
-        if (flow->silence_ms < (flow->unsynced ? FIRST_SILENCE_LIMIT_MS : SILENCE_LIMIT_MS))
-            flow->silence_ms *= 2;
-        rc = flow->unsynced ? deneb_motion_sender_resend_pending(flow, runtime->serial, 1) :
-                              send_check(runtime, now);
+    } else if (fatal && silent >= (oldest && deneb_flow_waits_for_moves(oldest->command) ?
+                                   LONG_COMMAND_LIMIT_MS : CONTROLLER_STOPS_MS)) {
+        return transfer_failed(runtime->status, NO_ANSWER);
+    } else if (silent >= flow->silence_ms) {
+        long long limit = flow->unsynced ? FIRST_SILENCE_LIMIT_MS : SILENCE_LIMIT_MS;
+        do {
+            long long wait = flow->silence_ms + DENEB_FLOW_SILENCE_MS;
+            flow->silence_ms += wait < limit ? wait : limit;
+        } while (flow->silence_ms <= silent); /* one request after a pause of ours */
+        rc = send_check(runtime, now);
     }
     return rc && fatal ? transfer_failed(runtime->status, "resend failed") : 0;
 }
@@ -242,6 +255,10 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
         unsigned int positions = status->position_report_count;
         unsigned int heads = status->head_report_count, beds = status->bed_report_count;
         unsigned int acks = runtime->flow->ack_count;
+        const deneb_flow_slot_t *oldest = deneb_flow_oldest(runtime->flow);
+        bool long_command = oldest && deneb_flow_waits_for_moves(oldest->command) &&
+                            deneb_flow_matches_ack(line, oldest->sequence);
+        bool too_late = false;
         int flow_rc = deneb_motion_observer_handle_line(
             runtime->status, runtime->heater_wait, runtime->flow, line,
             &resend_sequence);
@@ -253,7 +270,10 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
                                status->bed_report_count != beds,
                                runtime->flow->ack_count != acks);
         if (runtime->flow->ack_count != acks || runtime->flow->reject_count != rejects) {
-            runtime->flow->quiet_since_ms = deneb_service_context_monotonic_ms();
+            long long now = deneb_service_context_monotonic_ms();
+            too_late = !long_command && runtime->flow->quiet_since_ms &&
+                       now - runtime->flow->quiet_since_ms >= CONTROLLER_STOPS_MS;
+            runtime->flow->quiet_since_ms = now;
             runtime->flow->silence_ms = DENEB_FLOW_SILENCE_MS;
         }
         if (runtime->flow->unsynced && runtime->flow->ack_count != acks) {
@@ -310,6 +330,8 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
                 return transfer_failed(runtime->status, "flow control sequence desync");
         } else if (flow_rc < 0 && fatal) {
             return transfer_failed(runtime->status, "flow control rejected response");
+        } else if (too_late && fatal) {
+            return transfer_failed(runtime->status, NO_ANSWER);
         }
     }
 

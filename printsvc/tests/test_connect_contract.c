@@ -217,6 +217,27 @@ static void check_flow(void)
     CHECK(deneb_flow_prepare_packet(&flow, "M114", a, sizeof(a), &n, &seq) == 0 && seq == 0);
     CHECK(deneb_flow_handle_response(&flow, "o000FF8", NULL) == 1);
     CHECK(flow.ack_count == 2 && !deneb_flow_inflight(&flow));
+
+    /* After eight requests without an answer the last one is repeated as the same
+     * packet, also with the last number before zero. One that Stop has retired
+     * never goes out again. */
+    deneb_flow_init(&flow);
+    flow.next_sequence = 247;
+    for (int i = 247; i <= 254; ++i)
+        CHECK(deneb_flow_prepare_check(&flow, a, sizeof(a), &n) == 0 && a[2] == i);
+    CHECK(deneb_flow_prepare_check(&flow, b, sizeof(b), &m) == 0);
+    CHECK(n == m && !memcmp(a, b, n) && deneb_flow_inflight(&flow) == 8);
+    deneb_flow_cancel_inflight(&flow);
+    CHECK(deneb_flow_prepare_check(&flow, b, sizeof(b), &m) == 0 && b[2] == 0);
+    CHECK(deneb_flow_inflight(&flow) == 9);
+    /* Before the first answer it is always the same one. */
+    deneb_flow_init(&flow);
+    flow.unsynced = 1;
+    CHECK(deneb_flow_prepare_check(&flow, a, sizeof(a), &n) == 0);
+    CHECK(deneb_flow_prepare_check(&flow, b, sizeof(b), &m) == 0);
+    CHECK(n == m && !memcmp(a, b, n) && deneb_flow_inflight(&flow) == 1);
+    deneb_flow_cancel_inflight(&flow);
+    CHECK(deneb_flow_prepare_check(&flow, b, sizeof(b), &m) == 0 && memcmp(a, b, n));
 }
 
 static int valid_prime_command(const char *line)

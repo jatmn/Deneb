@@ -33,6 +33,15 @@ static int command_is_barrier(const char *command)
            command_starts_with(command, "M190");
 }
 
+int deneb_flow_waits_for_moves(const char *command)
+{
+    return command_starts_with(command, "G28") ||
+           command_starts_with(command, "G92") ||
+           command_starts_with(command, "M400") ||
+           command_starts_with(command, "M18") ||
+           command_starts_with(command, "M84");
+}
+
 void deneb_flow_init(deneb_flow_control_t *flow)
 {
     memset(flow, 0, sizeof(*flow));
@@ -222,6 +231,19 @@ size_t deneb_flow_inflight(const deneb_flow_control_t *flow)
     return count;
 }
 
+const deneb_flow_slot_t *deneb_flow_oldest(const deneb_flow_control_t *flow)
+{
+    const deneb_flow_slot_t *oldest = NULL;
+
+    for (size_t i = 0; i < DENEB_FLOW_WINDOW; i++) {
+        const deneb_flow_slot_t *slot = &flow->slots[i];
+        if (slot->occupied && !slot->acknowledged &&
+            (!oldest || slot->send_order < oldest->send_order))
+            oldest = slot;
+    }
+    return oldest;
+}
+
 int deneb_flow_can_send(deneb_flow_control_t *flow)
 {
     if (!flow || flow->handling_resend || flow->unsynced ||
@@ -316,7 +338,19 @@ int deneb_flow_prepare_packet(deneb_flow_control_t *flow, const char *command,
 int deneb_flow_prepare_check(deneb_flow_control_t *flow, uint8_t *out, size_t out_sz,
                              size_t *written)
 {
-    uint8_t sequence;
+    uint8_t sequence = (flow->next_sequence ? flow->next_sequence : DENEB_FLOW_SEQUENCE_MODULO) - 1;
+    const deneb_flow_slot_t *last = pending_slot_for_sequence(flow, sequence);
+    int requests = 0;
+
+    for (size_t i = 0; i < DENEB_FLOW_WINDOW; i++) {
+        const deneb_flow_slot_t *slot = &flow->slots[i];
+        requests += slot->occupied && !slot->acknowledged && !slot->cancelled &&
+                    !strcmp(slot->command, "M105");
+    }
+    /* While the number is not known, another one could be right by chance. */
+    if (last && !last->cancelled && !strcmp(last->command, "M105") &&
+        (flow->unsynced || requests >= DENEB_FLOW_REQUEST_LIMIT))
+        return deneb_flow_get_resend_packet(flow, sequence, out, out_sz, written);
     return prepare_packet(flow, "M105", out, out_sz, written, &sequence);
 }
 

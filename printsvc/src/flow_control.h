@@ -40,8 +40,8 @@ typedef struct {
     int controller_free_space_known;
     int handling_resend; /* a refused packet goes out again before any new one */
     int unsynced; /* it is not known yet which number the controller expects */
-    long long quiet_since_ms; /* the last answer, or when no packet waited for one */
-    long long silence_ms;     /* how long to wait for the next answer */
+    long long quiet_since_ms; /* the last answer, or when nothing waited for one */
+    long long silence_ms;     /* since then, until the next request goes out */
     deneb_flow_slot_t slots[DENEB_FLOW_WINDOW];
     unsigned int sent_count;
     unsigned int ack_count;
@@ -55,9 +55,15 @@ void deneb_flow_clear_inflight(deneb_flow_control_t *flow);
 int deneb_flow_prepare_packet(deneb_flow_control_t *flow, const char *command,
                               uint8_t *out, size_t out_sz, size_t *written,
                               uint8_t *sequence);
-/* A temperature request, for when no other packet may go out. */
+/* A temperature request, for when no other packet may go out. After eight without
+ * an answer the last one goes out again, so they never fill the window. Not
+ * earlier: a controller that was only busy refuses the copy afterwards, and throws
+ * away what waits behind it, perhaps the heater shutdown. */
+#define DENEB_FLOW_REQUEST_LIMIT 8
 int deneb_flow_prepare_check(deneb_flow_control_t *flow, uint8_t *out, size_t out_sz,
                              size_t *written);
+/* Whether the controller answers this command only after all moves before it. */
+int deneb_flow_waits_for_moves(const char *command);
 int deneb_flow_matches_ack(const char *line, uint8_t sequence);
 /* 1: a packet was taken. 2: a waiting packet was refused, so it and all later
  * ones have to go out again. 3: the controller expects a number that no waiting
@@ -69,6 +75,8 @@ void deneb_flow_resync_to_expected(deneb_flow_control_t *flow);
 int deneb_flow_get_resend_packet(deneb_flow_control_t *flow, uint8_t sequence,
                                  uint8_t *out, size_t out_sz, size_t *written);
 size_t deneb_flow_inflight(const deneb_flow_control_t *flow);
+/* The first packet that still waits for its answer, or NULL. */
+const deneb_flow_slot_t *deneb_flow_oldest(const deneb_flow_control_t *flow);
 int deneb_flow_can_send(deneb_flow_control_t *flow);
 int deneb_flow_has_pending_barrier(const deneb_flow_control_t *flow);
 void deneb_flow_cancel_inflight(deneb_flow_control_t *flow);
