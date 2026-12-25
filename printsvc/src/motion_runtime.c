@@ -236,7 +236,7 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
                 for (size_t i = 0; i < DENEB_FLOW_WINDOW; i++) {
                     const deneb_flow_slot_t *slot = &runtime->flow->slots[i];
                     if (slot->occupied && !slot->acknowledged)
-                        deneb_position_tracker_dropped(&runtime->flow->position, slot->command);
+                        deneb_position_tracker_dropped(&runtime->flow->position);
                 }
                 deneb_flow_resync_to_expected(runtime->flow);
             }

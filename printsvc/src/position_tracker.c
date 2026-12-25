@@ -278,14 +278,15 @@ static void release_axes(deneb_position_tracker_t *t)
 static void track_home_offset(deneb_position_tracker_t *t, const char *args)
 {
     words_t words;
-    bool clear = parse_words(args, &words);
-    if (!clear)
+    if (!parse_words(args, &words)) {
         t->unclear = true;
+        return;
+    }
     for (int axis = 0; axis < DENEB_AXIS_E; axis++) {
         char letter = "XYZ"[axis];
-        if (clear && !has(&words, letter))
+        if (!has(&words, letter))
             continue;
-        t->home_offset[axis] = !clear || words.value[letter - 'A'] != 0;
+        t->home_offset[axis] = words.value[letter - 'A'] != 0;
         if (t->home_offset[axis])
             t->homed[axis] = false;
     }
@@ -331,9 +332,8 @@ static void track_m_code(deneb_position_tracker_t *t, unsigned code, const char 
 
 void deneb_position_tracker_start_job(deneb_position_tracker_t *t)
 {
-    deneb_position_tracker_t before = *t;
-    *t = (deneb_position_tracker_t){.origin_changed = before.origin_changed};
-    memcpy(t->home_offset, before.home_offset, sizeof(t->home_offset));
+    *t = (deneb_position_tracker_t){.home_offset = {true, true, true},
+                                    .origin_changed = t->origin_changed};
 }
 
 void deneb_position_tracker_sent(deneb_position_tracker_t *t, const char *line)
@@ -388,12 +388,9 @@ void deneb_position_tracker_sent(deneb_position_tracker_t *t, const char *line)
     }
 }
 
-void deneb_position_tracker_dropped(deneb_position_tracker_t *t, const char *line)
+void deneb_position_tracker_dropped(deneb_position_tracker_t *t)
 {
     t->unclear = true;
-    /* The offset that this one should have cleared may still be there. */
-    if (*line == 'M' && strtoul(line + 1, NULL, 10) == 206)
-        memset(t->home_offset, true, sizeof(t->home_offset));
 }
 
 bool deneb_position_tracker_trusted(const deneb_position_tracker_t *t)

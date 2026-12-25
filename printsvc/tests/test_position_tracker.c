@@ -24,7 +24,8 @@ typedef struct {
     bool relative, relative_e, modes[2], has_feedrate;
     bool loose[3];    /* released since it was homed */
     /* The rest is what the tracker is careful about on purpose. */
-    bool sound[3];    /* homed, with the same origin ever since */
+    bool told[3];     /* the job has named this axis in an M206 */
+    bool sound[3];    /* homed without an offset, and the same origin since */
     bool given[4];    /* a job line named its place since then */
     bool near[4];     /* the next move may start elsewhere, for all that it knows */
     bool vague;       /* how much filament is pulled back */
@@ -175,7 +176,7 @@ static void model_home(const char *line)
         m.at[i] = m.planned[i] = home[i] + m.offset[i];
         m.real[i] = home[i];
         m.near[i] = m.loose[i] = m.given[i] = false;
-        m.sound[i] = m.offset[i] == 0;
+        m.sound[i] = m.told[i] && m.offset[i] == 0;
         if (word(line, "XYZ"[i], &value) && (long)value) {
             m.at[i] = m.planned[i] = value + m.offset[i];
             m.sound[i] = false;
@@ -221,7 +222,10 @@ static void model_home_offset(const char *line)
 {
     for (int i = X; i <= Z; i++) {
         float before = m.offset[i];
-        if (word(line, "XYZ"[i], &m.offset[i]) && m.offset[i] != 0)
+        if (!word(line, "XYZ"[i], &m.offset[i]))
+            continue;
+        m.told[i] = true;
+        if (m.offset[i] != 0)
             m.sound[i] = false; /* the tracker does not wait for the G28 */
         seen.cleared += before != 0 && m.offset[i] == 0;
     }
@@ -309,16 +313,16 @@ static void begin(bool offset)
     float left = pick(2) ? 70 : -20;
     m = (model_t){.at = {40, 50, 60, left}, .planned = {40, 50, 60, left},
                   .real = {40, 50, 60}, .loose = {true, true, true}};
+    if (offset)
+        memcpy(m.offset, (const float[]){10, -5, 0.2f}, sizeof(m.offset));
     t = (deneb_position_tracker_t){0};
     lines = 0;
-    /* Of the job before, the tracker keeps only the home offset. */
-    if (offset)
-        run(offsets[pick(7)]);
     deneb_position_tracker_start_job(&t);
 }
 
 static const char *const prepare[] = {
-    "G28", "G0 X105 Y0 F9000", "G90", "M82", "G92 E0", "G0 F9000", "G0 X105 Y0 Z1"
+    "G90", "M206 X0 Y0 Z0", "G28 X Y Z", "G0 X105 Y0 F9000", "G90", "M82", "G92 E0",
+    "G0 F9000", "G0 X105 Y0 Z1"
 };
 
 /* A place on the bed, or how far it is from here. */
@@ -460,7 +464,7 @@ static void test_random_programs(void)
     char line[96];
     memset(&seen, 0, sizeof(seen));
     for (int n = 0; n < 50000; n++) {
-        begin(n % 3 == 0);
+        begin(pick(2));
         for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
             if (n % 4 || pick(4))
                 run(prepare[p]);
@@ -597,8 +601,8 @@ static void test_arcs(void)
 static void test_tracker(void)
 {
     static const struct { const char *line; bool same_job, next_job; } cases[] = {
-        {"M900 K1", false, true}, {"M206 X1", false, false}, {"M206 X0 Y0 Z0", true, true},
-        {"M206 X", true, true}, {"M206 X1E1", false, false}, {"M502", false, false},
+        {"M900 K1", false, true}, {"M206 X1", false, true}, {"M206 X0 Y0 Z0", true, true},
+        {"M206 X", true, true}, {"M206 X1E1", false, true}, {"M502", false, false},
         {"M12001 X1", false, false}, {"M84 E", true, true}, {"M84", false, true},
         {"M401", false, true}, {"M220 S50", true, true}, {"G4 P10", true, true},
         {"G92 X105", true, true}, {"G92 Y1", false, true}, {"G0 Z206", false, true},
@@ -623,20 +627,28 @@ static void test_tracker(void)
         }
     }
 
-    /* An offset is gone after the next G28, unless its line was not readable. */
-    static const char *const set[] = {"M206 X1 Y-1 Z0.1", "M206 X1E1"};
+    /* An offset is gone after the next G28, unless its line was not readable.
+     * One from before the job counts too, as long as the job does not clear it. */
+    static const struct { const char *prepared, *set; bool ends; } cleared[] = {
+        {"M206 X0 Y0 Z0", "M206 X1 Y-1 Z0.1", true}, {"M206 X0 Y0 Z0", "M206 X1E1", false},
+        {NULL, "G28", true}, {"M206 X0 Z0", "G28", true}, {"M206", "G28", true},
+    };
     static const char *const undo[] = {"M206 X0 Y0 Z0", "G28", "G0 X105 Y0 Z1"};
-    for (int i = 0; i < 2; i++) {
+    for (size_t i = 0; i < sizeof(cleared) / sizeof(*cleared); i++) {
         t = (deneb_position_tracker_t){0};
         deneb_position_tracker_start_job(&t);
-        for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-            deneb_position_tracker_sent(&t, prepare[p]);
-        deneb_position_tracker_sent(&t, set[i]);
+        for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++) {
+            const char *line = p == 1 ? cleared[i].prepared : prepare[p];
+            if (line)
+                deneb_position_tracker_sent(&t, line);
+        }
+        deneb_position_tracker_sent(&t, cleared[i].set);
+        deneb_position_tracker_sent(&t, "G0 X105 Y0 Z1");
         for (size_t p = 0; p < sizeof(undo) / sizeof(*undo); p++) {
             assert(!deneb_position_tracker_trusted(&t));
             deneb_position_tracker_sent(&t, undo[p]);
         }
-        assert(deneb_position_tracker_trusted(&t) == !i);
+        assert(deneb_position_tracker_trusted(&t) == cleared[i].ends);
     }
 }
 
