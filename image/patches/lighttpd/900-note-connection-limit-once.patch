@@ -1,0 +1,42 @@
+From: Deneb contributors
+Subject: Note the connection limit once
+
+Deneb allows eight connections. A dashboard, a Cura poll and a page load reach
+that all the time. The two notes each time then push useful lines out of the
+log, which is 128 KiB in memory.
+
+The limit does not change. Running out of file descriptors is still noted every
+time.
+
+--- a/src/server.c
++++ b/src/server.c
+@@ -1288,19 +1288,29 @@
+     }
+ }
+ 
++/* A small connection limit is reached all the time, so note that only once.
++ * Running out of file descriptors is noted every time. */
++static int server_sockets_quiet;
++
+ __attribute_cold__
+ __attribute_noinline__
+ static void server_sockets_enable (server *srv) {
+     server_sockets_set_event(srv, FDEVENT_IN);
+     srv->sockets_disabled = 0;
++    if (server_sockets_quiet) return;
+     log_notice(srv->errh, __FILE__, __LINE__, "[note] sockets enabled again");
+ }
+ 
+ __attribute_cold__
+ __attribute_noinline__
+ static void server_sockets_disable (server *srv) {
++    static int noted;
++    const int full = (0 == srv->lim_conns);
+     server_sockets_set_event(srv, 0);
+     srv->sockets_disabled = 1;
++    server_sockets_quiet = full && noted;
++    if (server_sockets_quiet) return;
++    noted |= full;
+     log_notice(srv->errh, __FILE__, __LINE__,
+       (0 == srv->lim_conns)
+         ? "[note] sockets disabled, connection limit reached"

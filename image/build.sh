@@ -557,6 +557,10 @@ lighttpd_recipe="$work_dir/feeds/packages/net/lighttpd/Makefile"
 sed -i -e 's/-Dwith_pcre2=[$](if .*false)/-Dwith_pcre2=false -Dwith_pcre=disabled/' \
        -e 's/^BASE_MODULES:=dirlisting h2$/BASE_MODULES:=/' "$lighttpd_recipe"
 grep -qF -- '-Dwith_pcre=disabled' "$lighttpd_recipe"
+# Apply Deneb's changes to lighttpd itself. A work directory that was used
+# before must not keep a patch that is gone.
+git -C "$work_dir/feeds/packages" clean -fdq net/lighttpd
+install -m 644 -t "${lighttpd_recipe%/*}/patches" "$script_dir"/patches/lighttpd/*.patch
 bash "$script_dir/stage-packages.sh" "$work_dir" "${stage_args[@]}"
 staged_version=$(deneb_version_read "$work_dir/deneb-src/version") || staged_version=''
 if [[ $staged_version != "$deneb_version" ]]; then
