@@ -27,8 +27,9 @@
 #endif
 #define DENEB_PROFILE_SECTION DENEB_PROFILE_SHOW "."
 #define DENEB_PROFILE_MATERIAL_KEY DENEB_PROFILE_SECTION "material_guid"
-/* Set from the time that another material is selected until a person confirms
- * that it is loaded */
+/* What can still be in the nozzle. Set from the time that another material is
+ * selected, or that the selected one is unloaded, until a person confirms that
+ * the selected one is loaded */
 #define DENEB_PROFILE_NOZZLE_MATERIAL_KEY DENEB_PROFILE_SECTION "nozzle_material_guid"
 
 typedef struct {
@@ -68,7 +69,8 @@ void deneb_print_profile_read_loaded_material_guid(char *out, size_t out_sz);
 /* All from one read, so a selection that is saved meanwhile cannot mix */
 typedef struct {
     char selected[64];  /* the default one before the first selection */
-    char older[64];     /* can still be in the nozzle, empty if there is none */
+    char older[64];     /* can still be in the nozzle, empty if there is none.
+                         * The selected one after it was unloaded */
     /* What a print may count on: the selected material once it is confirmed as
      * loaded. Empty until then, so that it matches no job. */
     char confirmed[64];

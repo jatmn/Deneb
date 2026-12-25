@@ -5555,10 +5555,26 @@ static void test_unconfirmed_material_registration(void)
     f = fopen(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, "w");
     assert(f && fputs(abs, f) >= 0 && !fclose(f));
     deneb_settings_confirm_material(pla);
-    assert(!unlink("unreadable") && !strcmp(older_material(), abs));
+    assert(deneb_settings_unload_material() && !unlink("unreadable"));
+    assert(!strcmp(older_material(), abs));
 
-    assert(!unlink("uci") && !unlink("test.gcode") && !unlink(DENEB_PROFILE_MATERIAL_KEY) &&
-           !unlink(DENEB_PROFILE_NOZZLE_MATERIAL_KEY));
+    /* After an unload the selected material is not loaded any more. The
+     * record of an older one stays, because its rest is still in the nozzle. */
+    assert(!deneb_settings_unload_material() && !strcmp(older_material(), abs));
+    assert(!unlink(DENEB_PROFILE_NOZZLE_MATERIAL_KEY));
+    f = fopen(DENEB_PROFILE_MATERIAL_KEY, "w");
+    assert(f && fputs(pla, f) >= 0 && !fclose(f));
+    assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 327, &job));
+    assert(job.should_start_immediately);
+    assert(!deneb_settings_unload_material() && !strcmp(older_material(), pla));
+    assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 328, &job));
+    assert(!job.should_start_immediately && job.job.material_change_required);
+    assert(!*job.job.origin_material_guid);
+    deneb_settings_confirm_material(pla);
+    assert(!strcmp(older_material(), ""));
+
+    assert(!unlink("uci") && !unlink("test.gcode") && !unlink(DENEB_PROFILE_MATERIAL_KEY));
+    assert(access(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, F_OK));
     assert(!chdir(cwd) && !rmdir(dir) && !setenv("PATH", old_path, 1));
     free(old_path);
 }

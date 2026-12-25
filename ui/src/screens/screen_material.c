@@ -46,7 +46,7 @@ static int workflow_finishing;
 /* A load has ended, but nobody has said that the new material came out. */
 static bool load_unconfirmed;
 static bool load_unnamed; /* confirmed without another material selected before it */
-static int load_save_error;
+static int nozzle_save_error;
 static int workflow_heat_unconfirmed;
 static uint32_t workflow_heat_set_ms;
 static uint64_t workflow_heat_off_id; /* already reported at the last Set */
@@ -65,9 +65,10 @@ extern const screen_ops_t screen_material_workflow;
  * publishes a number, never a widget or a command. */
 enum {
     NOZZLE_HOLDS_OTHER = 1 << 10, NOZZLE_NEEDS_MORE = 1 << 11, PROFILE_TEMP_UNKNOWN = 1 << 12,
-    PROFILE_TEMP_MASK = NOZZLE_HOLDS_OTHER - 1
+    NOZZLE_UNCONFIRMED = 1 << 13, PROFILE_TEMP_MASK = NOZZLE_HOLDS_OTHER - 1
 };
 static atomic_int profile_result;
+static bool nozzle_unconfirmed; /* a selection or an unload waits for Done */
 static bool nozzle_holds_other; /* material from before the last selection */
 static int hotter_target;       /* chosen for that material, or zero */
 static bool temp_unknown;       /* of the selected material or of that one */
@@ -85,7 +86,10 @@ static void *read_material_temperature(void *unused)
         deneb_print_profile_builtin_from_guid(materials.selected);
     int result = choice ? choice->print_temp_c : DENEB_MATERIAL_WORKFLOW_DEFAULT_TEMP_C;
     int flags = read && choice ? 0 : PROFILE_TEMP_UNKNOWN;
-    if (materials.older[0]) {
+    if (materials.older[0])
+        flags |= NOZZLE_UNCONFIRMED;
+    if (materials.older[0] &&
+        !deneb_print_profile_same_material(materials.older, materials.selected)) {
         /* What is left of it has to melt before the new material can push it out. */
         flags |= NOZZLE_HOLDS_OTHER;
         choice = deneb_print_profile_builtin_from_guid(materials.older);
@@ -128,6 +132,8 @@ static void poll_material_temperature(void)
     }
 
     profile_state = PROFILE_DONE;
+    /* An unload can start after this read. */
+    nozzle_unconfirmed |= (target & NOZZLE_UNCONFIRMED) != 0;
     nozzle_holds_other = target & NOZZLE_HOLDS_OTHER;
     hotter_target = target & NOZZLE_NEEDS_MORE ? target & PROFILE_TEMP_MASK : 0;
     temp_unknown = target & PROFILE_TEMP_UNKNOWN;
@@ -258,13 +264,13 @@ static bool load_feeding(const printer_state_t *s)
 static void confirm_load(void)
 {
     char empty[] = DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=";
-    load_save_error = nozzle_holds_other ?
+    nozzle_save_error = nozzle_unconfirmed ?
         deneb_settings_save(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, empty) : 0;
-    if (load_save_error)
+    if (nozzle_save_error)
         return;
     load_unconfirmed = false;
     load_unnamed = !nozzle_holds_other;
-    nozzle_holds_other = false;
+    nozzle_unconfirmed = nozzle_holds_other = false;
     hotter_target = 0;
     if (!workflow_state.target_sent)
         propose_temperature();
@@ -288,10 +294,10 @@ static const char *workflow_message(const printer_state_t *s, int backend_ready,
     if (!workflow_state.moving && backend_ready && s->plate_id) return "level.plate";
     if (!workflow_state.moving && !allowed) return "material.busy";
     if (ready && !hand_steps && last_move == DENEB_MATERIAL_WORKFLOW_OP_UNLOAD)
-        return "material.replace";
+        return nozzle_save_error ? deneb_save_error_key(nozzle_save_error) : "material.replace";
     if (!workflow_state.target_sent) {
         if (last_move == DENEB_MATERIAL_WORKFLOW_OP_LOAD)
-            return load_save_error ? deneb_save_error_key(load_save_error) :
+            return nozzle_save_error ? deneb_save_error_key(nozzle_save_error) :
                    load_unconfirmed ? "material.loaded_check" :
                    load_unnamed ? "material.loaded_name" : "material.loaded";
         if (temp_unknown)
@@ -370,7 +376,7 @@ static void workflow_update(void)
                                                        workflow_state.target_temp_c, 0);
                 }
                 load_unconfirmed = true;
-                load_save_error = 0;
+                nozzle_save_error = 0;
                 if (workflow_finishing)
                     confirm_load();
             }
@@ -520,6 +526,12 @@ static void workflow_send_move(deneb_material_workflow_op_t op)
         action = op == DENEB_MATERIAL_WORKFLOW_OP_LOAD ? "feed" : "retract";
         /* A short move never completes a full load or unload. */
         op = DENEB_MATERIAL_WORKFLOW_OP_CHANGE;
+    }
+    if (op == DENEB_MATERIAL_WORKFLOW_OP_UNLOAD) {
+        /* Before anything moves, so that no stop or power cut in between lets
+         * a print start with an empty nozzle. */
+        nozzle_save_error = deneb_settings_unload_material();
+        nozzle_unconfirmed = true;
     }
     int rc = material_request(action, workflow_state.accepted_target_temp_c, operation);
     workflow_move_unconfirmed = rc != 0 && rc != DENEB_COMMAND_UNCONFIRMED;
@@ -681,8 +693,9 @@ static lv_obj_t *material_workflow_layout(bool step)
 
     workflow_cancelling = workflow_heat_unconfirmed = workflow_finishing = 0;
     last_move = hand_steps = DENEB_MATERIAL_WORKFLOW_OP_NONE;
-    nozzle_holds_other = temp_unknown = load_unconfirmed = proposal_open = print_seen = false;
-    hotter_target = load_save_error = 0;
+    nozzle_unconfirmed = nozzle_holds_other = temp_unknown = load_unconfirmed = false;
+    proposal_open = print_seen = false;
+    hotter_target = nozzle_save_error = 0;
     workflow_screen = ui_create_screen(8, 8, false);
     lv_obj_set_flex_flow(workflow_screen, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(workflow_screen, LV_FLEX_ALIGN_SPACE_BETWEEN,

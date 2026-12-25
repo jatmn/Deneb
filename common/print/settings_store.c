@@ -250,6 +250,24 @@ static int plan_confirmation(const deneb_print_profile_materials_t *now, void *g
     return now->older[0] && deneb_print_profile_same_material(now->selected, guid);
 }
 
+typedef char material_record_t[sizeof(DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=") + 36];
+
+static int plan_unload(const deneb_print_profile_materials_t *now, void *record)
+{
+    if (now->older[0] || !deneb_print_is_cluster_guid(now->selected))
+        return 0;
+    snprintf(record, sizeof(material_record_t), DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=%.36s",
+             now->selected);
+    return 1;
+}
+
+int deneb_settings_unload_material(void)
+{
+    material_record_t record = "";
+    char *const changes[] = {record, NULL};
+    return deneb_settings_save_planned(plan_unload, record, changes);
+}
+
 void deneb_settings_confirm_material(const char *guid)
 {
     char loaded[64], empty[] = DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=";

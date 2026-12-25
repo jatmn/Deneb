@@ -36,6 +36,13 @@ static const char *shown_status;
 static char sent_gcode[32];
 static unsigned material_actions;
 static int material_rc;
+static bool unload_recorded;
+static int unload_save_rc;
+int deneb_settings_unload_material(void)
+{
+    unload_recorded = true;
+    return unload_save_rc;
+}
 static const char *expected_material = "load";
 static uint64_t current_request;
 uint64_t backend_new_manual_request(void)
@@ -64,6 +71,9 @@ int backend_send_command(const char *verb, const char *payload)
         return macro_rc;
     }
     ++material_actions;
+    /* A print has to ask what is loaded before the filament moves back. */
+    assert(unload_recorded == !strcmp(expected_material, "unload"));
+    unload_recorded = false;
     int heat = !strcmp(expected_material, "heat");
     int cool = !strcmp(expected_material, "cool");
     snprintf(expected, sizeof(expected),
@@ -461,6 +471,7 @@ static void test_material_heat(void)
     assert(material_actions == 4);
     expected_material = "unload";
     admitted_operation = 91;
+    unload_save_rc = -1; /* does not keep the filament in the printer */
     start_move(workflow_unload_cb, DENEB_MATERIAL_WORKFLOW_OP_UNLOAD);
     workflow_set_temp_cb(NULL);
     workflow_load_cb(NULL);
@@ -468,7 +479,8 @@ static void test_material_heat(void)
     observed.manual_id = 91;
     observed.manual_state = DENEB_MANUAL_COMPLETE;
     workflow_update();
-    assert(!strcmp(shown_status, "material.replace"));
+    assert(!strcmp(shown_status, "settings.save_failed"));
+    unload_save_rc = 0;
     expected_material = "cool";
     material_rc = -1;
     workflow_stop_cb(NULL);
@@ -546,7 +558,7 @@ static void test_material_load_end(bool early, bool stop_too_late)
     deneb_material_workflow_init(&workflow_state);
     deneb_material_workflow_prepare(&workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE);
     deneb_material_workflow_set_target(&workflow_state, 190, 1);
-    nozzle_holds_other = true;
+    nozzle_unconfirmed = nozzle_holds_other = true;
     hotter_target = 190;
     material_loads = 0;
     uint64_t operation = 60 + early + 2 * stop_too_late;

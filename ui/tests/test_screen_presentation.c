@@ -151,6 +151,14 @@ int deneb_settings_save(char *option, char *assignment)
     return nozzle_save_result;
 }
 
+int deneb_settings_unload_material(void)
+{
+    assert(!strcmp(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING));
+    if (!nozzle_save_result && !*nozzle_guid)
+        snprintf(nozzle_guid, sizeof(nozzle_guid), "%s", selected_guid);
+    return nozzle_save_result;
+}
+
 int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context, char *const assignments[])
 {
     deneb_print_profile_materials_t now;
@@ -1152,8 +1160,11 @@ static void change_material(char action, int target)
         show_steps(false);
         expect_move("unload", target, target);
         click(locale_get("material.unload_short"));
+        /* From the first moment, a print has to ask what is loaded. */
+        assert(*nozzle_guid);
         observed.manual_state = DENEB_MANUAL_COMPLETE;
         tick_count(1);
+        assert(find_label(lv_screen_active(), locale_get("material.replace")));
         expect_move("set", 0, target);
         click(locale_get("material.stop"));
         observed.nozzle_temp_set = 0;
@@ -1213,6 +1224,9 @@ static void check_material_orders(void)
         {"Stop, then try again", "alXD", {250, 250, 250, 210}},
         {"Stop, then another one", "laXgD", {210, 250, 250, 250, 245}},
         {"only unload", "aUlUD", {250, 250, 250, 250, 210}},
+        {"unload, then load the same", "aUDl", {250, 250, 250, 250}},
+        {"unload, then a cooler one", "aUlD", {250, 250, 250, 210}},
+        {"unload, then a hotter one", "lUaD", {210, 210, 250, 250}},
         {"select twice without a load", "algD", {250, 250, 250, 245}},
         {"take a mistaken selection back", "lalL", {210, 250, 250, 210}},
         {"take it back, then load again", "alaD", {250, 250, 250, 250}},

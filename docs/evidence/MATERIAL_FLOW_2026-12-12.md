@@ -110,11 +110,12 @@ plate, both ends of a load and a feed from the Web UI after its own heating. It
 also runs every macro file that the image installs.
 [deneb-screen-presentation-tests](../../ui/tests/test_screen_presentation.c)
 covers a change to a hotter and to a cooler material and a load that ran its
-time. It also walks 16 orders of selecting, loading, stopping and unloading ABS,
+time. It also walks 19 orders of selecting, loading, stopping and unloading ABS,
 PETG and PLA through the pages, at once and with 15 minutes and closed pages in
 between. The suggestion always has to cover each material that nobody has
 confirmed to be gone. The confirmation is **Done**, **Already in the nozzle**
-in Set Material, or continuing a print that needs the selected material.
+in Set Material, or continuing a print that needs the selected material. An
+unload ends it before the filament moves, also when it is stopped halfway.
 
 ## A selected material before a print
 
