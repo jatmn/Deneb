@@ -30,6 +30,24 @@ int deneb_motion_sender_send_gcode(deneb_flow_control_t *flow,
                DENEB_MOTION_SEND_SERIAL;
 }
 
+int deneb_motion_sender_send_check(deneb_flow_control_t *flow,
+                                   deneb_serial_transport_t *serial,
+                                   int serial_ready)
+{
+    uint8_t packet[32];
+    size_t written = 0;
+
+    if (!serial_ready)
+        return 0;
+    if (!flow || !serial)
+        return DENEB_MOTION_SEND_INVALID;
+    if (deneb_flow_prepare_check(flow, packet, sizeof(packet), &written) != 0)
+        return 0; /* enough of them wait for an answer already */
+    return deneb_serial_write_all(serial, packet, written) == 0 ?
+               0 :
+               DENEB_MOTION_SEND_SERIAL;
+}
+
 int deneb_motion_sender_resend_sequence(deneb_flow_control_t *flow,
                                         deneb_serial_transport_t *serial,
                                         int serial_ready,

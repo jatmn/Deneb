@@ -14,6 +14,10 @@ int deneb_motion_sender_send_gcode(deneb_flow_control_t *flow,
                                    deneb_serial_transport_t *serial,
                                    int serial_ready,
                                    const char *line);
+/* Ask for a sign of life: a temperature request takes no place in the planner. */
+int deneb_motion_sender_send_check(deneb_flow_control_t *flow,
+                                   deneb_serial_transport_t *serial,
+                                   int serial_ready);
 int deneb_motion_sender_resend_sequence(deneb_flow_control_t *flow,
                                         deneb_serial_transport_t *serial,
                                         int serial_ready,

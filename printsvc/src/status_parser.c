@@ -322,11 +322,6 @@ deneb_status_parse_result_t deneb_status_parse_marlin_line(deneb_status_t *statu
 
     if ((strstr(line, "Error:") || strstr(line, "!!") || strstr(line, "Fault")) &&
         !deneb_error_line_is_recoverable_serial(line)) {
-        /* A complaint about one packet, even our own temperature request,
-         * never replaces the fault that already stopped the printer. */
-        if ((status->fault || status->state == DENEB_PRINT_STATE_ERROR) &&
-            strstr(line, "ProtoError:"))
-            return DENEB_PARSE_FAULT;
         status->fault = true;
         status->error = deneb_error_from_marlin_line(line);
         status->state = DENEB_PRINT_STATE_ERROR;

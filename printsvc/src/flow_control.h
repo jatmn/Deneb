@@ -11,6 +11,15 @@
 #define DENEB_FLOW_WINDOW 32
 #define DENEB_FLOW_INITIAL_SEQUENCE 0
 #define DENEB_FLOW_RESEND_ATTEMPT_LIMIT 8
+/* At 250000 baud the controller refuses a packet and says so in less than 10 ms,
+ * and it throws away what else has arrived by then. So the resend waits until
+ * all packets of the window are through, and one is enough for all of them. */
+#define DENEB_FLOW_RESEND_QUIET_MS 30
+/* A packet with a damaged start gets no answer, and no other may follow it when
+ * the window is full. After this time a temperature request brings an answer: a
+ * controller that a long command keeps busy takes it afterwards, and one that
+ * misses a packet refuses it and names that packet. */
+#define DENEB_FLOW_SILENCE_MS 250
 
 typedef struct {
     uint8_t sequence;
@@ -25,10 +34,13 @@ typedef struct {
 
 typedef struct {
     uint8_t next_sequence;
-    uint8_t last_proto_expected_sequence;
+    uint8_t last_proto_expected_sequence; /* in the last refusal */
     uint8_t controller_free_space;
     int controller_free_space_known;
-    int handling_resend;
+    int handling_resend; /* a refused packet goes out again before any new one */
+    int unsynced; /* it is not known yet which number the controller expects */
+    long long quiet_since_ms; /* the last answer, or when no packet waited for one */
+    long long silence_ms;     /* how long to wait for the next answer */
     deneb_flow_slot_t slots[DENEB_FLOW_WINDOW];
     unsigned int sent_count;
     unsigned int ack_count;
@@ -42,7 +54,14 @@ void deneb_flow_clear_inflight(deneb_flow_control_t *flow);
 int deneb_flow_prepare_packet(deneb_flow_control_t *flow, const char *command,
                               uint8_t *out, size_t out_sz, size_t *written,
                               uint8_t *sequence);
+/* A temperature request, for when no other packet may go out. */
+int deneb_flow_prepare_check(deneb_flow_control_t *flow, uint8_t *out, size_t out_sz,
+                             size_t *written);
 int deneb_flow_matches_ack(const char *line, uint8_t sequence);
+/* 1: a packet was taken. 2: a waiting packet was refused, so it and all later
+ * ones have to go out again. 3: the controller expects a number that no waiting
+ * packet has, or has refused one too often. Below 0: an unreadable answer or
+ * an error. 0: anything else. */
 int deneb_flow_handle_response(deneb_flow_control_t *flow, const char *line,
                                uint8_t *resend_sequence);
 void deneb_flow_resync_to_expected(deneb_flow_control_t *flow);

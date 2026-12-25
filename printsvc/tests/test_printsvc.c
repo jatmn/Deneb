@@ -1873,6 +1873,17 @@ static void format_sync_packet(char code, uint8_t sequence, uint8_t free_space,
     snprintf(out + 5, 3, "%02X", crc);
 }
 
+/* What the controller sends for a packet with a number it does not expect. */
+static int format_refusal(unsigned received, unsigned expected, char *out, size_t size)
+{
+    char reject[8];
+    format_sync_packet('r', (uint8_t)expected, 5, reject);
+    int length = snprintf(out, size, "\nProtoError:Sequence number is unexpected "
+                          "(received, expected): %u,%u\n%s\n", received, expected, reject);
+    assert(length > 0 && (size_t)length < size);
+    return length;
+}
+
 static void test_motion_sender_policy(void)
 {
     deneb_flow_control_t flow;
@@ -2061,12 +2072,23 @@ static void test_motion_observer_policy(void)
     assert(resend == 0);
     assert(strcmp(status.flow_last_response, "Resend: 0") == 0);
 
-    assert(deneb_motion_observer_handle_line(
-               &status, &wait, &flow,
-               "Error:ProtoError:Sequence number is unexpected (received, expected): 0,7",
-               &resend) == 3);
-    assert(strcmp(status.flow_last_response,
-                  "Error:ProtoError:Sequence number is unexpected (received, expected): 0,7") == 0);
+    /* Only the request to resend counts. What comes before it has no checksum. */
+    static const char *const reasons[] = {
+        "Error:ProtoError:Sequence number is unexpected (received, expected): 0,7",
+        "ProtoError:Payload size is too big for packet with sequence number: 0",
+        "ProtoError:Payload byte not in acceptable (ASCII) range at position #3",
+        "ProtoError:Checksum mismatch for packet with sequence number: 0",
+        "ProtoError:Received packet could not be handled (buffer full), "
+        "packet with sequence number: 0",
+    };
+    for (size_t i = 0; i < sizeof(reasons) / sizeof(reasons[0]); ++i) {
+        assert(deneb_motion_observer_handle_line(&status, &wait, &flow, reasons[i], &resend) == 0);
+        assert(!status.fault && deneb_flow_inflight(&flow) == 1);
+    }
+    char refused[8];
+    format_sync_packet('r', 7, 5, refused);
+    assert(deneb_motion_observer_handle_line(&status, &wait, &flow, refused, &resend) == 3);
+    assert(strcmp(status.flow_last_response, refused) == 0);
 
     /* A subordinate heat wait must never hide a controller fault. */
     deneb_heater_wait_start_head(&wait, 200.0f, 1.0f);
@@ -2209,7 +2231,6 @@ static void test_motion_runtime_policy(void)
     runtime.flow = &flow;
     runtime.serial = &serial;
     runtime.serial_ready = &serial_ready;
-    runtime.allow_sequence_resync = 0;
     runtime.hold_position = 0;
     runtime.resume_probe = NULL;
 
@@ -2226,9 +2247,14 @@ static void test_motion_runtime_policy(void)
     assert(pipe(pipefd) == 0);
     assert(write(pipefd[1], "Resend: 0\n", 10) == 10);
     close(pipefd[1]);
-    serial.fd = pipefd[0];
+    serial.fd = pipefd[0]; /* which cannot be written to */
     serial_ready = 1;
+    test_monotonic_ms = 1000;
+    assert(deneb_motion_runtime_poll(&runtime) == 1);
+    assert(status.state == DENEB_PRINT_STATE_PRINTING);
+    test_monotonic_ms += 30;
     assert(deneb_motion_runtime_poll(&runtime) < 0);
+    test_monotonic_ms = -1;
     assert(status.state == DENEB_PRINT_STATE_ERROR);
     assert(status.error.code == DENEB_ERROR_SERIAL);
     close(pipefd[0]);
@@ -2249,110 +2275,42 @@ static void test_motion_runtime_policy(void)
     serial.fd = -1;
     serial_ready = 0;
 
-    deneb_status_init(&status);
-    status.state = DENEB_PRINT_STATE_COMPLETE;
-    snprintf(status.req, sizeof(status.req), "%s", DENEB_PRINT_REQ_COMPLETE);
-    deneb_flow_init(&flow);
-    assert(deneb_motion_sender_send_gcode(&flow, &serial, 0, "M105") == 0);
-    assert(deneb_flow_inflight(&flow) == 1);
-    {
-        const char *proto_error =
-            "Error:ProtoError:Sequence number is unexpected (received, expected): 0,7\n";
+    /* No waiting packet has the number that the controller expects. Without any
+     * work the service just goes on from there, but no job may skip a command. */
+    static const deneb_print_state_t states[] = {
+        DENEB_PRINT_STATE_COMPLETE, DENEB_PRINT_STATE_IDLE,
+        DENEB_PRINT_STATE_PRINTING, DENEB_PRINT_STATE_ABORTING,
+    };
+    for (size_t i = 0; i < sizeof(states) / sizeof(states[0]); ++i) {
+        char refusal[128];
+        int length = format_refusal(0, 7, refusal, sizeof(refusal));
+        deneb_status_init(&status);
+        status.state = states[i];
+        if (i == 0)
+            snprintf(status.req, sizeof(status.req), "%s", DENEB_PRINT_REQ_COMPLETE);
+        deneb_flow_init(&flow);
+        assert(deneb_motion_sender_send_gcode(&flow, &serial, 0, "M105") == 0);
+        assert(deneb_flow_inflight(&flow) == 1);
         assert(pipe(pipefd) == 0);
-        assert(write(pipefd[1], proto_error, strlen(proto_error)) ==
-               (ssize_t)strlen(proto_error));
+        assert(write(pipefd[1], refusal, (size_t)length) == length);
         close(pipefd[1]);
         serial.fd = pipefd[0];
         serial_ready = 1;
-        runtime.allow_sequence_resync = 0;
-        assert(deneb_motion_runtime_poll(&runtime) == 1);
-        assert(status.state == DENEB_PRINT_STATE_COMPLETE);
-        assert(status.error.code == DENEB_ERROR_NONE);
-        assert(flow.next_sequence == 7);
+        runtime.position_lost = 0;
+        assert((deneb_motion_runtime_poll(&runtime) < 0) == (i >= 2));
+        assert(status.state == (i < 2 ? states[i] : DENEB_PRINT_STATE_ERROR));
+        assert(status.error.code == (i < 2 ? DENEB_ERROR_NONE : DENEB_ERROR_SERIAL));
+        assert(runtime.position_lost && flow.next_sequence == 7);
         assert(deneb_flow_inflight(&flow) == 0);
         close(pipefd[0]);
         serial.fd = -1;
         serial_ready = 0;
-    }
-
-    deneb_status_init(&status);
-    deneb_flow_init(&flow);
-    assert(deneb_motion_sender_send_gcode(&flow, &serial, 0, "M105") == 0);
-    assert(deneb_flow_inflight(&flow) == 1);
-    {
-        const char *proto_error =
-            "Error:ProtoError:Sequence number is unexpected (received, expected): 0,7\n";
-        assert(pipe(pipefd) == 0);
-        assert(write(pipefd[1], proto_error, strlen(proto_error)) ==
-               (ssize_t)strlen(proto_error));
-        close(pipefd[1]);
-        serial.fd = pipefd[0];
-        serial_ready = 1;
-        runtime.allow_sequence_resync = 0;
-        assert(deneb_motion_runtime_poll(&runtime) == 1);
-        assert(status.state == DENEB_PRINT_STATE_IDLE);
-        assert(flow.next_sequence == 7);
-        assert(deneb_flow_inflight(&flow) == 0);
-        close(pipefd[0]);
-        serial.fd = -1;
-        serial_ready = 0;
-    }
-
-    deneb_status_init(&status);
-    status.state = DENEB_PRINT_STATE_PRINTING;
-    deneb_flow_init(&flow);
-    assert(deneb_motion_sender_send_gcode(&flow, &serial, 0, "M105") == 0);
-    assert(deneb_flow_inflight(&flow) == 1);
-    {
-        const char *proto_error =
-            "Error:ProtoError:Sequence number is unexpected (received, expected): 0,7\n";
-        assert(pipe(pipefd) == 0);
-        assert(write(pipefd[1], proto_error, strlen(proto_error)) ==
-               (ssize_t)strlen(proto_error));
-        close(pipefd[1]);
-        serial.fd = pipefd[0];
-        serial_ready = 1;
-        runtime.allow_sequence_resync = 0;
-        assert(deneb_motion_runtime_poll(&runtime) < 0);
-        assert(status.state == DENEB_PRINT_STATE_ERROR);
-        assert(status.error.code == DENEB_ERROR_SERIAL);
-        assert(flow.next_sequence == 7);
-        assert(deneb_flow_inflight(&flow) == 0);
-        close(pipefd[0]);
-        serial.fd = -1;
-        serial_ready = 0;
-    }
-
-    deneb_status_init(&status);
-    status.state = DENEB_PRINT_STATE_ABORTING;
-    deneb_flow_init(&flow);
-    assert(deneb_motion_sender_send_gcode(&flow, &serial, 0, "M105") == 0);
-    assert(deneb_flow_inflight(&flow) == 1);
-    {
-        const char *proto_error =
-            "Error:ProtoError:Sequence number is unexpected (received, expected): 0,7\n";
-        assert(pipe(pipefd) == 0);
-        assert(write(pipefd[1], proto_error, strlen(proto_error)) ==
-               (ssize_t)strlen(proto_error));
-        close(pipefd[1]);
-        serial.fd = pipefd[0];
-        serial_ready = 1;
-        runtime.allow_sequence_resync = 1;
-        assert(deneb_motion_runtime_poll(&runtime) == 1);
-        assert(status.state == DENEB_PRINT_STATE_ABORTING);
-        assert(flow.next_sequence == 7);
-        assert(deneb_flow_inflight(&flow) == 0);
-        close(pipefd[0]);
-        serial.fd = -1;
-        serial_ready = 0;
-        runtime.allow_sequence_resync = 0;
     }
 }
 
-static void test_service_proto_desync_resyncs_active_job(void)
+static void test_service_desync_ends_active_job(void)
 {
-    const char *proto_error =
-        "Error:ProtoError:Sequence number is unexpected (received, expected): 0,7\n";
+    char refusal[128];
     const char *job_path = "/tmp/deneb-printsvc-desync-abort-test.gcode";
     deneb_print_service_t svc;
     FILE *serial_file;
@@ -2369,19 +2327,19 @@ static void test_service_proto_desync_resyncs_active_job(void)
 
     serial_file = tmpfile();
     assert(serial_file != NULL);
-    assert(fputs(proto_error, serial_file) >= 0);
+    format_refusal(0, 7, refusal, sizeof(refusal));
+    assert(fputs(refusal, serial_file) >= 0);
     assert(fflush(serial_file) == 0);
     assert(lseek(fileno(serial_file), 0, SEEK_SET) == 0);
     serial_fd = dup(fileno(serial_file));
     assert(serial_fd >= 0);
     svc.serial.fd = serial_fd;
 
-    assert(deneb_print_service_poll_motion(&svc) == 1);
-    assert(svc.job_active);
-    assert(!svc.abort_cleanup_pending);
-    assert(svc.status.state == DENEB_PRINT_STATE_PRINTING);
-    assert(svc.flow.next_sequence == 7);
-    assert(deneb_flow_inflight(&svc.flow) == 0);
+    /* G1 X1 is neither waiting under that number nor may it be left out. */
+    assert(deneb_print_service_poll_motion(&svc) < 0);
+    assert(!svc.job_active && !svc.abort_cleanup_pending);
+    assert(svc.status.state == DENEB_PRINT_STATE_ERROR);
+    assert(!strcmp(svc.status.error.detail, "flow control sequence desync"));
 
     deneb_print_service_close(&svc);
     fclose(serial_file);
@@ -6769,22 +6727,6 @@ static void test_service_context_policy(void)
     assert(runtime.flow == &svc.flow);
     assert(runtime.serial == &svc.serial);
     assert(runtime.serial_ready == &svc.serial_ready);
-    assert(!runtime.allow_sequence_resync);
-
-    svc.job_active = 1;
-    assert(deneb_service_context_motion_runtime(&svc, &runtime) == 0);
-    assert(runtime.allow_sequence_resync);
-    svc.job_active = 0;
-
-    svc.gcode_queue_active = 1;
-    assert(deneb_service_context_motion_runtime(&svc, &runtime) == 0);
-    assert(runtime.allow_sequence_resync);
-    svc.gcode_queue_active = 0;
-
-    svc.abort_cleanup_pending = 1;
-    assert(deneb_service_context_motion_runtime(&svc, &runtime) == 0);
-    assert(!runtime.allow_sequence_resync);
-    svc.abort_cleanup_pending = 0;
 
     assert(deneb_service_context_job_streamer(NULL, &streamer) < 0);
     assert(deneb_service_context_job_streamer(&svc, NULL) < 0);
@@ -8120,10 +8062,13 @@ static void test_cancelled_print_never_replays(void)
         assert(deneb_print_service_poll_motion(&svc) == 0);
         assert(deneb_flow_has_pending_cancelled(&svc.flow));
         expect_controller_quiet(wire[1]);
+        char refusal[128];
         if (mode == RESEND) {
-            char resend[32];
-            int n = snprintf(resend, sizeof(resend), "Resend: %u\n", seq);
-            controller_send(wire[1], resend, (size_t)n);
+            int n = format_refusal(seq + 1, seq, refusal, sizeof(refusal));
+            controller_send(wire[1], refusal, (size_t)n);
+            assert(deneb_print_service_poll_motion(&svc) > 0);
+            expect_controller_quiet(wire[1]);
+            test_monotonic_ms += 30;
         } else {
             controller_acknowledge(wire[1], seq, NULL);
             assert(deneb_print_service_poll_motion(&svc) > 0);
@@ -8148,14 +8093,15 @@ static void test_cancelled_print_never_replays(void)
             assert(deneb_flow_inflight(&svc.flow) == 0);
         } else {
             if (mode == TIMEOUT) {
+                /* It may just be busy, so it is only asked for an answer. */
                 test_monotonic_ms = 60999;
                 assert(deneb_print_service_poll_motion(&svc) == 0);
+                expect_controller_command(wire[1], "M105");
                 assert(deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)) == 0);
                 test_monotonic_ms++;
             } else if (mode == DESYNC) {
-                const char *error =
-                    "Error:ProtoError:Sequence number is unexpected (received, expected): 1,7\n";
-                controller_send(wire[1], error, strlen(error));
+                int n = format_refusal(1, 7, refusal, sizeof(refusal));
+                controller_send(wire[1], refusal, (size_t)n);
             }
             assert(deneb_print_service_poll_motion(&svc) < 0);
             assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.abort_cleanup_pending);
@@ -8290,9 +8236,9 @@ static void test_abort_during_unacknowledged_pause_drain(void)
                                                reply, sizeof(reply)) == 0);
         assert(svc.status.state == DENEB_PRINT_STATE_ABORTING);
         if (desync) {
-            const char *error =
-                "Error:ProtoError:Sequence number is unexpected (received, expected): 1,7\n";
-            controller_send(wire[1], error, strlen(error));
+            char refusal[128];
+            int n = format_refusal(1, 7, refusal, sizeof(refusal));
+            controller_send(wire[1], refusal, (size_t)n);
         }
         deneb_print_service_poll_motion(&svc);
         assert(svc.status.state == DENEB_PRINT_STATE_ERROR);
@@ -8344,8 +8290,9 @@ static void test_pause_handshake_yields_to_abort_and_fault(void)
                 assert(svc.abort_cleanup_pending && svc.abort_cleanup_index == 1);
                 expect_controller_command(wire[1], "M401");
             } else {
-                const char *error = interrupt == FAULT ? "Error:Thermal runaway\n" :
-                    "Error:ProtoError:Sequence number is unexpected (received, expected): 1,7\n";
+                char error[128] = "Error:Thermal runaway\n";
+                if (interrupt == DESYNC)
+                    format_refusal(1, 7, error, sizeof(error));
                 controller_send(wire[1], error, strlen(error));
                 assert(deneb_print_service_poll_motion(&svc) < 0);
                 assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
@@ -8721,24 +8668,38 @@ static void test_flow_control(void)
     assert(deneb_flow_handle_response(
                &flow,
                "Error:ProtoError:Sequence number is unexpected (received, expected): 0,1",
-               &resend) == 3);
-    assert(resend == 0);
-    assert(flow.next_sequence == 2);
-    assert(flow.last_proto_expected_sequence == 1);
-    assert(deneb_flow_handle_response(
-               &flow,
-               "Error:ProtoError:Sequence number is unexpected (received, expected): 0,1",
-               &resend) == 3);
-    assert(deneb_flow_inflight(&flow) == 2);
-    assert(flow.reject_count == 2);
+               &resend) == 0);
+    assert(deneb_flow_inflight(&flow) == 2 && deneb_flow_can_send(&flow));
+    /* The first was taken. The second goes out again, once for both refusals,
+     * and before any other. */
+    format_sync_packet('r', 1, 5, sync);
+    assert(deneb_flow_handle_response(&flow, sync, &resend) == 2);
+    assert(resend == 1 && flow.next_sequence == 2);
+    assert(deneb_flow_handle_response(&flow, sync, &resend) == 0);
+    assert(deneb_flow_inflight(&flow) == 1 && !deneb_flow_can_send(&flow));
+    assert(flow.reject_count == 2 && flow.resend_count == 1);
+    /* Both were taken after all, and only the answers were lost. */
+    format_sync_packet('r', 2, 5, sync);
+    assert(deneb_flow_handle_response(&flow, sync, &resend) == 1);
+    assert(deneb_flow_inflight(&flow) == 0 && deneb_flow_can_send(&flow));
+    assert(deneb_flow_handle_response(&flow, sync, &resend) == 0);
+
+    /* The same packet is not sent again without end. */
+    deneb_flow_init(&flow);
+    assert(deneb_flow_prepare_packet(&flow, "M105", packet, sizeof(packet),
+                                     &written, &seq) == 0);
+    format_sync_packet('r', 0, 5, sync);
+    for (int i = 0; i < DENEB_FLOW_RESEND_ATTEMPT_LIMIT; ++i) {
+        assert(deneb_flow_handle_response(&flow, sync, &resend) == 2);
+        flow.handling_resend = 0;
+    }
+    assert(deneb_flow_handle_response(&flow, sync, &resend) == 3);
 
     deneb_flow_init(&flow);
     assert(deneb_flow_prepare_packet(&flow, "M105", packet, sizeof(packet),
                                      &written, &seq) == 0);
-    assert(deneb_flow_handle_response(
-               &flow,
-               "Error:ProtoError:Sequence number is unexpected (received, expected): 0,7",
-               &resend) == 3);
+    format_sync_packet('r', 7, 5, sync);
+    assert(deneb_flow_handle_response(&flow, sync, &resend) == 3);
     assert(flow.next_sequence == 1);
     assert(flow.last_proto_expected_sequence == 7);
     deneb_flow_resync_to_expected(&flow);
@@ -8753,10 +8714,10 @@ static void test_flow_control(void)
         assert(deneb_flow_handle_response(&flow, sync, &resend) == 1);
     }
     assert(deneb_flow_inflight(&flow) == 0);
-    assert(deneb_flow_handle_response(&flow, "Resend: 4", &resend) == 0);
+    assert(deneb_flow_handle_response(&flow, "Resend: 4", &resend) == 3);
     assert(resend == 0);
 
-    assert(deneb_flow_handle_response(&flow, "Resend: 220", &resend) == 0);
+    assert(deneb_flow_handle_response(&flow, "Resend: 220", &resend) == 3);
     assert(flow.next_sequence == 10);
     assert(deneb_flow_inflight(&flow) == 0);
 
@@ -8768,11 +8729,11 @@ static void test_flow_control(void)
         assert(deneb_flow_handle_response(&flow, sync, &resend) == 1);
     }
     format_sync_packet('r', 4, 5, sync);
-    assert(deneb_flow_handle_response(&flow, sync, &resend) == 0);
+    assert(deneb_flow_handle_response(&flow, sync, &resend) == 3);
     assert(resend == 0);
 
     format_sync_packet('r', 220, 5, sync);
-    assert(deneb_flow_handle_response(&flow, sync, &resend) == 0);
+    assert(deneb_flow_handle_response(&flow, sync, &resend) == 3);
     assert(flow.next_sequence == 10);
     assert(deneb_flow_inflight(&flow) == 0);
 
@@ -10308,9 +10269,9 @@ static void test_manual_controller_failure(void)
             svc.manual_deadline_ms = 1;
         } else {
             assert(deneb_print_service_poll_job(&svc) == 0);
-            const char *rejected =
-                "Error:ProtoError:Sequence number is unexpected (received, expected): 1,7\n";
-            assert(write(wire[1], rejected, strlen(rejected)) == (ssize_t)strlen(rejected));
+            char refusal[128];
+            int n = format_refusal(1, 7, refusal, sizeof(refusal));
+            assert(write(wire[1], refusal, (size_t)n) == n);
         }
         assert(deneb_flow_inflight(&svc.flow) > 0 && svc.flow.ack_count == 0);
         deneb_print_service_poll_motion(&svc);
@@ -10358,7 +10319,12 @@ static void test_manual_cancel_never_replays_motion(void)
 
     snprintf(resend, sizeof(resend), "Resend: %u\n", (unsigned)moved_sequence);
     assert(write(sockets[1], resend, strlen(resend)) == (ssize_t)strlen(resend));
+    test_monotonic_ms = 1000;
+    assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(read(sockets[1], wire, sizeof(wire)) < 0);
+    test_monotonic_ms += 30;
     assert(deneb_print_service_poll_motion(&svc) < 0);
+    test_monotonic_ms = -1;
     assert(svc.status.manual_state == DENEB_MANUAL_ERROR);
     assert(svc.status.state == DENEB_PRINT_STATE_ERROR);
     assert(!svc.gcode_queue_active && !svc.abort_cleanup_pending);
@@ -10504,14 +10470,15 @@ static void test_fault_never_replays_motion(void)
     assert(svc.job_stream.fd == -1);
     assert(unlink(path) == 0);
     assert(svc.status.head_t_set == 180); /* submission is not cooling evidence */
-    assert(svc.flow.sent_count == 4 && svc.flow.next_sequence == 4);
+    /* The shutdown takes the number that the controller waits for. */
+    assert(svc.flow.sent_count == 4 && svc.flow.next_sequence == 3);
     assert(deneb_flow_inflight(&svc.flow) == 3);
     static const char *const shutdown[] = {"M401", "M104 S0", "M140 S0"};
     for (size_t i = 0; i < DENEB_FLOW_WINDOW; ++i) {
         const deneb_flow_slot_t *slot = &svc.flow.slots[i];
         if (slot->occupied) {
-            assert(slot->sequence >= 1 && slot->sequence <= 3);
-            assert(strcmp(slot->command, shutdown[slot->sequence - 1]) == 0);
+            assert(slot->sequence <= 2);
+            assert(strcmp(slot->command, shutdown[slot->sequence]) == 0);
         }
     }
     static const char temperatures[] = "T:175.0 /180.0 B:55.0 /60.0\n";
@@ -10816,7 +10783,7 @@ int main(int argc, char **argv)
     test_service_status_probe_waits_for_busy_flow();
     test_service_slow_status_probes_allow_job_progress();
     test_service_slow_status_probes_allow_cold_job_homing_drain();
-    test_service_proto_desync_resyncs_active_job();
+    test_service_desync_ends_active_job();
     test_heater_wait();
     test_sha256();
     test_motion_policy();

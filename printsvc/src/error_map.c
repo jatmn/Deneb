@@ -119,7 +119,7 @@ int deneb_error_line_is_recoverable_serial(const char *line)
     return contains_ci(line, "line number") ||
            contains_ci(line, "checksum") ||
            contains_ci(line, "resend") ||
-           contains_ci(line, "protoerror:sequence number is unexpected") ||
+           contains_ci(line, "protoerror:") || /* a refused packet goes out again */
            contains_ci(line, "expected line") ||
            contains_ci(line, "last line number");
 }

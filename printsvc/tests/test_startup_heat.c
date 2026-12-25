@@ -25,6 +25,7 @@ static void start(unsigned next, double nozzle, double bed)
     f.target[FAKE_BED] = bed;
     fake_heat(&f); /* a cold one stays at room temperature */
     svc.startup_heat_off = true;
+    svc.flow.unsynced = 1;
     svc.plate_directory = "."; /* an interrupted print is still on the plate */
     svc.status.plate_id = 7;
     svc.startup_status_probe_pending = svc.firmware_probe_pending = 1;
@@ -161,35 +162,23 @@ static void test_start(void)
     }
 }
 
-/* A print was cut short, and its last moves still run. */
-static void start_full(unsigned next, unsigned places)
-{
-    start(next, 210, 60);
-    f.moves = 15;
-    for (int turn = 0; turn < 1000; ++turn)
-        fake_turn(&f, &svc, 10);
-    if (f.moves) {
-        f.moves = 15 - (places ? places : 15);
-        fake_answer(&f, "", 'q', 0); /* it reports the first free places */
-    }
-}
-
+/* A print was cut short, and its last moves still run. The commands need no
+ * place in the full planner, and each of them goes out once. */
 static void test_full_planner(void)
 {
-    /* From 3 on it takes none of the first commands. Below, M401 can be right by
-     * chance and drops the moves at once. */
     static const unsigned next[] = {0, 1, 2, 3, 37, 254};
-    for (size_t i = 0; i < 4 * sizeof(next) / sizeof(next[0]); ++i) {
-        start_full(next[i / 4], i % 4);
-        assert(!f.count == (next[i / 4] > 2));
-        wait_off(10000);
+    for (size_t i = 0; i < sizeof(next) / sizeof(next[0]); ++i) {
+        start(next[i], 210, 60);
+        f.moves = 15;
+        wait_off(2000);
+        assert(f.count == 3 && !f.moves);
         check_ready();
         fake_stop(&f, &svc);
     }
 }
 
-/* The report that names the expected number is unreadable at first. Then only
- * the request to resend arrives, which also confirms what came before. */
+/* The reason for a refusal is unreadable at first. Only the request to resend
+ * that follows it counts. */
 static void test_garbled_number(void)
 {
     for (unsigned i = 0; i < 6 * 8; ++i) {
@@ -201,19 +190,18 @@ static void test_garbled_number(void)
     }
 }
 
-/* The commands go out one or two at a time, and one of them or its answer gets
- * lost. None is left out then, and no other goes again without a need. */
+/* One of the commands or its answer gets lost. It takes none of them twice. */
 static void test_full_planner_and_loss(void)
 {
     static const char *const bad[] = {"M104 S0", "M140 S0", "M401", "M105"};
-    for (unsigned i = 0; i < 4 * 2 * 2; ++i) {
-        start_full(37, 1 + i / 8);
-        assert(f.moves && !f.count); /* so far it has taken none of them */
+    for (unsigned i = 0; i < 4 * 2; ++i) {
+        start(37, 210, 60);
+        f.moves = 15;
         f.bad = bad[i % 4];
         *(i / 4 % 2 ? &f.unheard : &f.lost) = 1;
-        wait_off(15000);
-        size_t stop = fake_find(&f, 0, "M401");
-        assert(fake_find(&f, 0, "M104 S0") < stop && fake_find(&f, 0, "M140 S0") < stop);
+        wait_off(3000);
+        assert(f.count == 3 && !strcmp(f.log[0], "M104 S0") &&
+               !strcmp(f.log[1], "M140 S0") && !strcmp(f.log[2], "M401"));
         check_ready();
         fake_stop(&f, &svc);
     }

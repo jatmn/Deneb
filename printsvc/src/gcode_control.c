@@ -166,14 +166,12 @@ int deneb_gcode_control_heat_off(deneb_print_service_t *svc)
 {
     /* A load can go on for minutes after the service that sent it is gone.
      * With the heaters off it would push filament into a cold nozzle. No report
-     * shows that M401 arrived, so it goes last: a request to resend a packet
-     * also confirms those before it, but never the last one. */
+     * shows that M401 arrived, so it goes last. */
     static const char *const commands[] = {"M104 S0", "M140 S0", "M401"};
     const size_t count = svc->startup_heat_off ? 3 : 2;
     deneb_heat_off_t *off = &svc->heat_off;
     const deneb_status_t *s = &svc->status;
     long long now = deneb_service_context_monotonic_ms();
-    bool unanswered = deneb_flow_inflight(&svc->flow) != 0;
     /* This also counts packets that a new packet number dropped. */
     unsigned open = svc->flow.sent_count - svc->flow.ack_count;
 
@@ -182,29 +180,26 @@ int deneb_gcode_control_heat_off(deneb_print_service_t *svc)
         *off = (deneb_heat_off_t){0};
         return 1;
     }
-    if (off->tries && now - off->tried_ms < HEAT_OFF_RETRY_MS)
-        return 0;
-    if (off->tries >= DENEB_FLOW_RESEND_ATTEMPT_LIMIT) {
-        off->tries = 0; /* a start goes on from here */
-        return -1;
+    if (!off->tries || now - off->tried_ms >= HEAT_OFF_RETRY_MS) {
+        if (off->tries >= DENEB_FLOW_RESEND_ATTEMPT_LIMIT) {
+            off->tries = 0; /* a start goes on from here */
+            return -1;
+        }
+        off->tries++;
+        off->tried_ms = now;
+        /* Lost packets go out again without this. Start over if none is open
+         * and a heater is still on, or if a controller restart dropped some. */
+        if (!deneb_flow_inflight(&svc->flow) && (off->sent == count || open != off->open))
+            off->sent = 0;
     }
-    off->tries++;
-    off->tried_ms = now;
-    if (unanswered) {
-        /* The controller may have missed these. Then it takes no others. */
-        (void)deneb_motion_sender_resend_pending(&svc->flow, &svc->serial, svc->serial_ready);
-        return 0;
+    if (!off->sent) {
+        if (deneb_flow_inflight(&svc->flow) || !deneb_flow_can_send(&svc->flow))
+            return 0;
+        off->open = open;
+        off->heads = s->head_report_count;
+        off->beds = s->bed_report_count;
+        svc->status.material_sample_ms = svc->status.material_probe_ms = 0;
     }
-    /* A busy controller may take them one at a time. Go on with the first one
-     * that may be among the packets dropped since the last try. */
-    if (off->sent == count || open - off->open > off->sent)
-        off->sent = 0;
-    else
-        off->sent -= open - off->open;
-    off->open = open;
-    off->heads = s->head_report_count;
-    off->beds = s->bed_report_count;
-    svc->status.material_sample_ms = svc->status.material_probe_ms = 0;
     /* The targets in the status stay as they are until the next report. */
     while (off->sent < count &&
            !deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, svc->serial_ready,
@@ -345,12 +340,17 @@ static int material_ready(const deneb_print_service_t *svc, int target)
 }
 
 /* The controller reports no temperature while it homes. Give it the time for
- * one report before the filament moves. */
+ * one report before the filament moves. None gets through while the link is
+ * down either. If the last one is old, wait for the answer to the request. */
 static bool material_sample_due(const deneb_print_service_t *svc)
 {
-    return svc->material_park_count &&
-           svc->status.material_sample_ms < svc->material_parked_ms &&
-           deneb_service_context_monotonic_ms() - svc->material_parked_ms < DENEB_STATUS_STALE_MS;
+    const deneb_status_t *s = &svc->status;
+    long long now = deneb_service_context_monotonic_ms();
+
+    if (s->material_probe_ms > 0 && now - s->material_sample_ms >= DENEB_STATUS_STALE_MS)
+        return true;
+    return svc->material_park_count && s->material_sample_ms < svc->material_parked_ms &&
+           now - svc->material_parked_ms < DENEB_STATUS_STALE_MS;
 }
 
 static int poll_queue(deneb_print_service_t *svc)

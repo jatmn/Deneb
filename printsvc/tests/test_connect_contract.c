@@ -201,14 +201,17 @@ static void check_flow(void)
     CHECK(deneb_motion_observer_handle_line(&status, &wait, &flow, "o010F93", NULL) == 1);
     CHECK(status.fault && status.state == DENEB_PRINT_STATE_ERROR && !deneb_flow_inflight(&flow));
     CHECK(!flow.handling_resend && flow.ack_count == 2);
-    /* After the ACK, even a valid resend frame for sequence 1 is stale. */
+    /* After its ACK a controller cannot miss sequence 1 any more, unless it
+     * has lost count. The service must not go on as if nothing happened. */
     CHECK(deneb_flow_handle_response(&flow, "q0003D4", NULL) == 0);
-    CHECK(deneb_flow_handle_response(&flow, "r01050B", &seq) == 0);
+    CHECK(deneb_flow_handle_response(&flow, "r01050B", &seq) == 3);
     CHECK(flow.controller_free_space == 3 && flow.resend_count == 1);
 
     deneb_flow_init(&flow);
     CHECK(deneb_flow_handle_response(&flow,
-        "ProtoError:Sequence number is unexpected (received, expected): 4,254", NULL) == 3);
+        "ProtoError:Sequence number is unexpected (received, expected): 4,254", NULL) == 0);
+    CHECK(flow.last_proto_expected_sequence == 0);
+    CHECK(deneb_flow_handle_response(&flow, "rFE0581", NULL) == 3);
     deneb_flow_resync_to_expected(&flow);
     CHECK(deneb_flow_prepare_packet(&flow, "M105", a, sizeof(a), &n, &seq) == 0 && seq == 254);
     CHECK(deneb_flow_prepare_packet(&flow, "M114", a, sizeof(a), &n, &seq) == 0 && seq == 0);

@@ -13,6 +13,13 @@
 #include <stdio.h>
 #include <string.h>
 
+/* The time doubles with each request that gets no answer, so they do not fill
+ * the controller's receive buffer of 128 bytes. The first request after a start
+ * is repeated under the same number, and a controller that has taken or refused
+ * it drops the others. */
+#define SILENCE_LIMIT_MS 32000
+#define FIRST_SILENCE_LIMIT_MS 4000
+
 static int runtime_valid(const deneb_motion_runtime_t *runtime)
 {
     return runtime && runtime->status && runtime->heater_wait &&
@@ -113,11 +120,14 @@ static void observe_material_probe(deneb_status_t *s, const char *line,
             return;
         }
     }
-    if (s->material_probe_ms > 0) {
-        s->material_sample_ms = s->material_probe_seen && acknowledged &&
-            deneb_flow_matches_ack(line, s->material_probe_sequence) ? s->material_probe_ms : 0;
+    if (s->material_probe_ms > 0 &&
+        deneb_flow_matches_ack(line, s->material_probe_sequence)) {
+        s->material_sample_ms = s->material_probe_seen && acknowledged ?
+                                s->material_probe_ms : 0;
         s->material_probe_ms = 0;
     }
+    /* Answers to earlier packets can come first, also to an earlier M105. */
+    s->material_probe_seen = false;
 }
 
 static int looks_like_position(const char *line)
@@ -126,6 +136,65 @@ static int looks_like_position(const char *line)
         line++;
     return *line && strchr("XYZE", *line) &&
            (line[1] == ':' || line[1] == '=' || isspace((unsigned char)line[1]));
+}
+
+static int transfer_failed(deneb_status_t *status, const char *detail)
+{
+    status->state = DENEB_PRINT_STATE_ERROR;
+    status->error = deneb_error_make(DENEB_ERROR_SERIAL, detail);
+    return -1;
+}
+
+/* Ask for an answer. Its temperature counts like that of a status request, so a
+ * short gap does not end a material load. */
+static int send_check(deneb_motion_runtime_t *runtime, long long now)
+{
+    deneb_status_t *status = runtime->status;
+    uint8_t sequence = runtime->flow->next_sequence;
+    int rc = deneb_motion_sender_send_check(runtime->flow, runtime->serial, 1);
+
+    if (runtime->flow->next_sequence != sequence) {
+        status->material_probe_ms = now;
+        status->material_probe_sequence = sequence;
+        status->material_probe_seen = false;
+    }
+    return rc;
+}
+
+/* Send refused packets again, and look for lost ones. */
+static int poll_unanswered(deneb_motion_runtime_t *runtime, int fatal)
+{
+    deneb_flow_control_t *flow = runtime->flow;
+    long long now = deneb_service_context_monotonic_ms();
+    int waiting = deneb_flow_inflight(flow) != 0;
+    int rc = 0;
+
+    if (now < 0)
+        return 0;
+    if (!waiting || !flow->quiet_since_ms) {
+        flow->quiet_since_ms = now;
+        flow->silence_ms = DENEB_FLOW_SILENCE_MS;
+    }
+    if (flow->handling_resend) {
+        if (now - flow->quiet_since_ms < DENEB_FLOW_RESEND_QUIET_MS)
+            return 0;
+        /* A resend repeats every waiting packet. Cancelled print or manual
+         * motion cannot be replayed, so the cancellation is unconfirmed. */
+        if (deneb_flow_has_pending_cancelled(flow))
+            return transfer_failed(runtime->status, "cancelled motion resend refused");
+        flow->handling_resend = 0;
+        flow->quiet_since_ms = now;
+        rc = deneb_motion_sender_resend_pending(flow, runtime->serial, 1);
+    } else if (flow->unsynced && !waiting) {
+        rc = send_check(runtime, now);
+    } else if (now - flow->quiet_since_ms >= flow->silence_ms) {
+        flow->quiet_since_ms = now;
+        if (flow->silence_ms < (flow->unsynced ? FIRST_SILENCE_LIMIT_MS : SILENCE_LIMIT_MS))
+            flow->silence_ms *= 2;
+        rc = flow->unsynced ? deneb_motion_sender_resend_pending(flow, runtime->serial, 1) :
+                              send_check(runtime, now);
+    }
+    return rc && fatal ? transfer_failed(runtime->status, "resend failed") : 0;
 }
 
 int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
@@ -161,12 +230,15 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
             }
             return -1;
         }
-        if (n == 0)
+        if (n == 0) {
+            /* An empty line comes before every answer of the controller. */
+            if (runtime->serial->rx_pending_pos < runtime->serial->rx_pending_len)
+                continue;
             break;
+        }
 
         handled++;
-        if (strstr(line, "Marlin started"))
-            runtime->position_lost = 1;
+        unsigned int rejects = runtime->flow->reject_count;
         unsigned int positions = status->position_report_count;
         unsigned int heads = status->head_report_count, beds = status->bed_report_count;
         unsigned int acks = runtime->flow->ack_count;
@@ -180,10 +252,29 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
         observe_material_probe(runtime->status, line, status->head_report_count != heads,
                                status->bed_report_count != beds,
                                runtime->flow->ack_count != acks);
+        if (runtime->flow->ack_count != acks || runtime->flow->reject_count != rejects) {
+            runtime->flow->quiet_since_ms = deneb_service_context_monotonic_ms();
+            runtime->flow->silence_ms = DENEB_FLOW_SILENCE_MS;
+        }
+        if (runtime->flow->unsynced && runtime->flow->ack_count != acks) {
+            /* The heater shutdown after a start does not wait for a free place
+             * in the planner. */
+            runtime->flow->unsynced = 0;
+            runtime->flow->controller_free_space_known = 0;
+        }
         /* Faults dominate all subsequent transport recovery, including lines
          * in this same read batch. ACKs/temperatures may still be observed. */
         if (runtime->status->fault || runtime->status->state == DENEB_PRINT_STATE_ERROR)
             continue;
+        if (strstr(line, "Marlin started")) {
+            /* It counts from zero again and has forgotten all commands. A number
+             * that one of them has by chance must not bring them back. */
+            runtime->position_lost = 1;
+            deneb_flow_clear_inflight(runtime->flow);
+            runtime->flow->next_sequence = DENEB_FLOW_INITIAL_SEQUENCE;
+            runtime->flow->unsynced = 1;
+            continue;
+        }
         if ((runtime->hold_position || runtime->expect_position ||
              status->state == DENEB_PRINT_STATE_PAUSING) &&
             looks_like_position(line) && status->position_report_count == positions) {
@@ -207,55 +298,25 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
             return -1;
         }
         int fatal = manual_pending || deneb_status_has_active_print(runtime->status);
-        if (flow_rc == 2) {
-            (void)resend_sequence;
-            /* A resend rewrites every unacknowledged packet. Cancelled print or manual
-             * motion cannot be replayed, so the cancellation is unconfirmed. */
-            if (deneb_flow_has_pending_cancelled(runtime->flow)) {
-                runtime->status->state = DENEB_PRINT_STATE_ERROR;
-                runtime->status->error = deneb_error_make(
-                    DENEB_ERROR_SERIAL, "cancelled motion resend refused");
-                return -1;
-            }
-            if (deneb_motion_sender_resend_pending(runtime->flow,
-                                                   runtime->serial,
-                                                   *runtime->serial_ready) != 0) {
-                if (!fatal)
-                    continue;
-                runtime->status->state = DENEB_PRINT_STATE_ERROR;
-                runtime->status->error = deneb_error_make(DENEB_ERROR_SERIAL,
-                                                          "resend failed");
-                return -1;
-            }
+        if (flow_rc == 3 && runtime->flow->unsynced) {
+            /* So far only the first request went out, and it was not taken. */
+            deneb_flow_resync_to_expected(runtime->flow);
         } else if (flow_rc == 3) {
+            /* What the controller has done with the waiting packets is unknown.
+             * Without any work these are only status requests. */
             runtime->position_lost = 1;
-            /* Resync discards pending packets. That cannot be mistaken for
-             * acknowledgment of a manual command or its drain barrier. */
-            int would_drop_manual_work = manual_pending &&
-                                         deneb_flow_inflight(runtime->flow) != 0;
-            if (!would_drop_manual_work) {
-                for (size_t i = 0; i < DENEB_FLOW_WINDOW; i++) {
-                    const deneb_flow_slot_t *slot = &runtime->flow->slots[i];
-                    if (slot->occupied && !slot->acknowledged)
-                        deneb_position_tracker_dropped(&runtime->flow->position);
-                }
-                deneb_flow_resync_to_expected(runtime->flow);
-            }
-            if (would_drop_manual_work || (fatal && !runtime->allow_sequence_resync)) {
-                runtime->status->state = DENEB_PRINT_STATE_ERROR;
-                runtime->status->error = deneb_error_make(
-                    DENEB_ERROR_SERIAL, "flow control sequence desync");
-                return -1;
-            }
+            deneb_flow_resync_to_expected(runtime->flow);
+            if (fatal)
+                return transfer_failed(runtime->status, "flow control sequence desync");
         } else if (flow_rc < 0 && fatal) {
-            runtime->status->state = DENEB_PRINT_STATE_ERROR;
-            runtime->status->error = deneb_error_make(
-                DENEB_ERROR_SERIAL, "flow control rejected response");
-            return -1;
+            return transfer_failed(runtime->status, "flow control rejected response");
         }
     }
 
-    return handled;
+    if (runtime->status->fault || runtime->status->state == DENEB_PRINT_STATE_ERROR)
+        return handled;
+    int fatal = manual_pending || deneb_status_has_active_print(runtime->status);
+    return poll_unanswered(runtime, fatal) != 0 ? -1 : handled;
 }
 
 void deneb_motion_runtime_close(deneb_motion_runtime_t *runtime)

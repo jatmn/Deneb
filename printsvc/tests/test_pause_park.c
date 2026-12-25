@@ -56,13 +56,11 @@ static struct {
     int move_count, stop_count;
     char log[8192]; /* all commands outside a pause, but not the status polls */
     int shutdown; /* how much of the shutdown after a fault has arrived */
-    bool refused; /* some of that, because of a gap in the sequence */
-    bool gap; /* a packet got lost or damaged */
     /* Trouble, counted in commands since the pause began, from 1 */
-    int lose_reply, lose_command, corrupt, garble_position, shift_position;
+    int lose_reply, lose_command, corrupt, garble_position;
+    int shift_position; /* or -1 for the next M114 */
     const char *lose_line;
     float flow; /* M221 */
-    bool status_poll; /* the lost reply or corrupt command was only M105 */
     float lowest_travel, most_filament;
     float fed, printed; /* the most filament so far, and the highest place with new one */
 } c;
@@ -218,7 +216,9 @@ static void execute(const char *line, char *reply, size_t size)
         snprintf(reply, size, "T0:%.1f /%.1f @0 B%.1f /%.1f @0\n", c.nozzle, c.nozzle_target,
                  c.bed, c.bed_target);
     } else if (!strcmp(line, "M114")) {
-        bool shift = c.shift_position && c.received == c.shift_position;
+        bool shift = c.shift_position < 0 || (c.shift_position && c.received == c.shift_position);
+        if (c.shift_position < 0)
+            c.shift_position = 0;
         if (c.garble_position && c.received == c.garble_position)
             snprintf(reply, size, "X:%.2f Y:abc\n", c.logical[X]);
         else
@@ -249,16 +249,13 @@ static void sequence_error(unsigned received)
 }
 
 /* After a fault: the stop, both heaters off, and then only temperatures. */
-static void check_shutdown(const char *line, bool refused)
+static void check_shutdown(const char *line)
 {
     static const char *const lines[] = {"M401", "M104 S0", "M140 S0"};
     if (svc.status.state != DENEB_PRINT_STATE_ERROR || (!c.shutdown && strcmp(line, lines[0])))
         return;
     assert(!strcmp(line, c.shutdown < 3 ? lines[c.shutdown] : "M105"));
-    if (c.shutdown < 3) {
-        c.shutdown++;
-        c.refused |= refused;
-    }
+    c.shutdown += c.shutdown < 3;
 }
 
 static void controller_run(void)
@@ -287,15 +284,12 @@ static void controller_run(void)
         }
         c.rx_len -= len + 6;
         memmove(c.rx, c.rx + len + 6, c.rx_len);
-        check_shutdown(line, sequence != c.expected);
         if (sequence != c.expected) {
             sequence_error(sequence);
             continue;
         }
+        check_shutdown(line);
         c.received++;
-        if (c.received == c.lose_reply || c.received == c.corrupt)
-            c.status_poll = !strcmp(line, "M105");
-        c.gap |= c.received == c.lose_command || c.received == c.corrupt;
         if (c.received == c.lose_command)
             continue;
         if (c.lose_line && !strcmp(line, c.lose_line)) {
@@ -826,7 +820,7 @@ static void test_home_offset(void)
         bool starts; /* the service, while all three axes have an offset */
         const char *job;
         bool parks;
-        const char *lost; /* a line that never arrives */
+        const char *lost; /* a line that arrives only when it is sent again */
         int without;      /* the first lines of the preparation */
         const char *manual; /* before the job */
     } jobs[] = {
@@ -837,13 +831,12 @@ static void test_home_offset(void)
         {false, "M83\nM82" HOP, true},
         {false, "M206 X10 Y-1 Z1\nG28" HOP, false},
         {false, "M83\nM82" HOP, false, .without = 5},
-        {false, "M206 X10\nG28\nM206 X0 Y0\nG28" HOP, false, "M206 X0 Y0"},
+        {false, "M206 X10\nG28\nM206 X0 Y0\nG28" HOP, true, "M206 X0 Y0"},
         {false, "M206 X0" HOP, true},
         {false, "M206 X10\nM206 X0" HOP, false},
         {false, "M206 X10\nG28\nM206 X0\nG28 X" HOP, true},
         {false, "M206 X10 Y-1 Z1\nG28\nM206 X0 Z0\nG28" HOP, false},
-        {false, "M83\nM82" HOP, false, "M83"},
-        {false, "M83\nM82" HOP, true}, /* only the job with the lost line holds */
+        {false, "M83\nM82" HOP, true, "M83"},
         {false, "M206 X10\nG28" HOP, false},
         {false, "M83\nM82" HOP, true, .manual = "G28"},
         {true, "M83\nM82" HOP, true, .manual = "G28"},
@@ -904,11 +897,7 @@ static void check_fault(int job_lines)
         for (int i = 0; i < 20; i++)
             step();
         assert(c.shutdown == 3 && c.move_count == moves);
-        /* A controller that still waits for a lost packet refuses the stop.
-         * Then only its own timeout is left: docs/FAULT_POLICY.md. */
-        assert(!c.refused || c.gap);
-        if (!c.refused)
-            assert(c.stop_count == 1 && c.nozzle_target == 0 && c.bed_target == 0);
+        assert(c.stop_count == 1 && c.nozzle_target == 0 && c.bed_target == 0);
     }
     assert(c.job_lines == job_lines);
 }
@@ -964,8 +953,7 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
         }
     }
     if (svc.status.state == DENEB_PRINT_STATE_ERROR) {
-        /* A status poll has M114 behind it. That arrives out of order. */
-        assert(what != STOP && (what != CORRUPT || c.status_poll));
+        assert(what > CORRUPT && what != STOP);
         check_fault(lines);
     } else if (c.fd < 0) {
         /* Closed right after the last reply: the step itself is complete,
@@ -976,14 +964,13 @@ static bool trouble_at(trouble_t what, bool resuming, int n)
         check_fault(lines);
     } else if (hit) {
         /* What the transport can repair, or another position before the
-         * first move, leaves a working pause. The reply to a status poll may
-         * also get lost: the next reply covers it. */
-        assert(what == CORRUPT || what == GARBLE || what == SHIFT ||
-               (what == LOSE_REPLY && c.status_poll));
+         * first move, leaves a working pause. */
+        assert(what <= SHIFT);
         if (!resuming) {
             assert(c.move_count == 0 || what != SHIFT || c.received > n);
             resume_job();
-            c.corrupt = c.garble_position = c.shift_position = 0;
+            c.lose_reply = c.lose_command = c.corrupt = 0;
+            c.garble_position = c.shift_position = 0;
             wait_resumed();
         }
         print_rest();
@@ -1016,7 +1003,7 @@ static void test_deadlines(void)
             print_lines(3);
             pause_job();
             c.drain_ms = late ? 60500 : 59000;
-            c.shift_position = hold ? 3 : 0; /* the first M114 */
+            c.shift_position = hold ? -1 : 0;
             long long began = now_ms;
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED ||
                       svc.status.state == DENEB_PRINT_STATE_ERROR);
@@ -1084,17 +1071,21 @@ static void test_parked(void)
     }
 }
 
-/* The print goes on after a line lost to a sequence reset, as before, but
- * nothing says any more which place or mode it left. */
+/* A lost line goes out again before the next one, so Pause still knows the place. */
 static void test_lost_line(void)
 {
+    print_reference(FAULT_JOB);
     start(FAULT_JOB);
     c.lose_line = "G1 X110 Y100 E1 F1500";
     print_lines(2);
     assert(!c.lose_line);
     pause_job();
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-    check_held(60);
+    check_parked(15, 16.5f);
+    resume_job();
+    wait_resumed();
+    print_rest();
+    check_print();
     end();
 }
 

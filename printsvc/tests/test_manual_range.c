@@ -367,12 +367,9 @@ static void test_position_lost(void)
 
     /* A controller that started again refuses the next number. */
     from = f.count;
-    char refusal[128];
     assert(jog('Z', -1) == 0);
-    snprintf(refusal, sizeof(refusal), "Error:ProtoError:Sequence number is unexpected "
-             "(received, expected): 9,%u\n", svc.flow.next_sequence);
-    assert(write(f.fd, refusal, strlen(refusal)) == (ssize_t)strlen(refusal));
-    run(5);
+    f.next = 99;
+    run(500);
     NOT_HOMED(from);
     assert(jog('Z', -1) == HOMES);
     assert(jog('Z', -1) == 0);
