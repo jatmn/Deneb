@@ -79,7 +79,7 @@ typedef struct {
     float nozzle_target;
     int is_printing;
     int is_paused;
-    int native_media;
+    int native_active;
 } deneb_status_filename_context_t;
 
 void deneb_status_payload_init(deneb_status_payload_t *payload);

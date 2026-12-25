@@ -394,17 +394,19 @@ static void test_stopped_job_name(void *pub)
     static const char *const jobs[] = {"bench.gcode", "Macro Lens.gcode", "bench.gcode"};
     static const char *const files[] = {"bench.gcode", "Macro Lens.gcode", "none"};
     static const char *const names[] = {"bench.gcode", "Macro Lens.gcode", ""};
+    /* An upload names its owner as the source. */
+    static const char *const sources[] = {"Cura", "operator@workstation", "Cura"};
     for (size_t i = 0; i < 3; ++i) {
         char frame[320];
         snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"PREPARE\","
-                 "\"denebActive\":true,\"file\":\"%s\",\"source\":\"Cura\","
-                 "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", jobs[i]);
+                 "\"denebActive\":true,\"file\":\"%s\",\"source\":\"%s\","
+                 "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", jobs[i], sources[i]);
         publish_until(pub, frame, DENEB_MANUAL_NONE);
         assert(!strcmp(state.filename, jobs[i]));
         for (int repeat = 0; repeat < 2; ++repeat) {
             snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"ABORT\","
-                     "\"denebActive\":true,\"file\":\"%s\",\"source\":\"Cura\","
-                     "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", files[i]);
+                     "\"denebActive\":true,\"file\":\"%s\",\"source\":\"%s\","
+                     "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", files[i], sources[i]);
             publish_until(pub, frame, DENEB_MANUAL_NONE);
             assert(!strcmp(state.filename, names[i]));
         }

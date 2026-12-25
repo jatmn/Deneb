@@ -3546,7 +3546,6 @@ static void test_media_filename(void)
 
     const char *reports[] = {
         "{\"file\":\"unknown_macro.gcode\",\"source\":\"USB\",\"req\":\"PREHEATING\"}",
-        "{\"file\":\"another_macro.gcode\",\"source\":\"local\",\"denebActive\":true}",
         "{\"file\":\"" DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD "\",\"source\":\"USB\",\"denebActive\":true}",
         "{\"file\":\"/home/cygnus/marlindriver/gcode/internal_macro.gcode\","
         "\"source\":\"USB\",\"denebActive\":true}"
@@ -3556,6 +3555,12 @@ static void test_media_filename(void)
             retained, sizeof(retained), NULL, 1));
         assert(!strcmp(state.filename, "Macro Lens.GCODE"));
     }
+
+    /* An upload names its owner as the source. */
+    assert(!deneb_status_state_apply_json(&state, NULL,
+        "{\"file\":\"another_macro.gcode\",\"source\":\"operator@workstation\",\"denebActive\":true}",
+        retained, sizeof(retained), NULL, 1));
+    assert(!strcmp(state.filename, "another_macro.gcode"));
 }
 
 static void test_status_payload_pending_file_opens(void)
