@@ -7,6 +7,7 @@
 #include <string.h>
 
 #define DENEB_FLOW_SEQUENCE_MODULO 255
+#define PLANNER_PLACES 15 /* free ones when no move waits */
 
 static int command_starts_with(const char *command, const char *prefix)
 {
@@ -318,6 +319,7 @@ static int prepare_packet(deneb_flow_control_t *flow, const char *command,
     snprintf(slot->command, sizeof(slot->command), "%s", command);
     slot->barrier = command_is_barrier(command);
     slot->send_order = flow->sent_count;
+    slot->exact = deneb_position_tracker_exact(&flow->position);
     flow->sent_count++;
     *sequence = seq;
     return 0;
@@ -433,6 +435,7 @@ int deneb_flow_handle_response(deneb_flow_control_t *flow, const char *line,
         if (code == 'q' || !slot)
             return 0;
         acknowledge_through(flow, seq, 1);
+        flow->rest_sequence = free_space == PLANNER_PLACES ? next_sequence(seq) + 1 : 0;
         if (!pending_slot_for_sequence(flow, flow->last_proto_expected_sequence))
             flow->handling_resend = 0;
         return 1;

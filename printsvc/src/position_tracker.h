@@ -50,5 +50,9 @@ void deneb_position_tracker_start_job(deneb_position_tracker_t *t);
 /* Call once for each command written to the controller, not for a resend. */
 void deneb_position_tracker_sent(deneb_position_tracker_t *t, const char *line);
 bool deneb_position_tracker_trusted(const deneb_position_tracker_t *t);
+/* Whether the head stands where the controller says, once all moves have ended. The
+ * controller skips some arcs in X and Y, and a command that is not known here can
+ * change anything. */
+bool deneb_position_tracker_exact(const deneb_position_tracker_t *t);
 
 #endif

@@ -50,6 +50,8 @@ int deneb_service_context_motion_runtime(deneb_print_service_t *svc,
     runtime->hold_position = svc->paused_position_valid;
     runtime->filament_may_move = svc->park.stage == DENEB_PARK_CHANGING;
     runtime->expect_position = svc->pause_position_probe_pending;
+    runtime->plate_down = svc->finish_cleanup_pending == DENEB_FINISH_MOVE &&
+                          svc->finish_cleanup_index == svc->finish_cleanup_policy.count;
     runtime->resume_probe = svc->resume_policy_pending ? &svc->resume_probe : NULL;
     runtime->turning_heat_off = svc->startup_heat_off ||
                                 (svc->heat_off.tries && !svc->gcode_queue_active);

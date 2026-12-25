@@ -10,6 +10,7 @@
 #include "service_context.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -136,6 +137,30 @@ static void observe_material_probe(deneb_status_t *s, const char *line,
     }
     /* Answers to earlier packets can come first, also to an earlier M105. */
     s->material_probe_seen = false;
+}
+
+/* A controller that has stopped itself still acknowledges every command. The place that
+ * it reports first follows the commands, and the count behind it follows the motors. Both
+ * are the same when no move waits, except for up to 0.07 mm from rounding and from moves
+ * that are too short. G28 makes them the same as well, but then the plate stands at 0 or
+ * below. */
+static bool moves_ignored(const deneb_motion_runtime_t *runtime, const char *line,
+                          const deneb_flow_slot_t *request)
+{
+    const deneb_status_t *s = runtime->status;
+    const char *count = strstr(line, " count ");
+    float x, y, z;
+    int end = 0;
+
+    if (!request || !request->exact || !count ||
+        request->sequence + 1 != runtime->flow->rest_sequence)
+        return false;
+    if (sscanf(count, " count X:%f Y:%f Z:%f%n", &x, &y, &z, &end) != 3)
+        return false;
+    if (count[end - 3] != '.') /* cut off: it has two decimals */
+        return false;
+    return fabsf(s->x - x) > 0.5f || fabsf(s->y - y) > 0.5f || fabsf(s->z - z) > 0.5f ||
+           (runtime->plate_down && s->z < 1 && !runtime->flow->position.home_offset[DENEB_AXIS_Z]);
 }
 
 static int looks_like_position(const char *line)
@@ -299,6 +324,16 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
             runtime->flow->next_sequence = DENEB_FLOW_INITIAL_SEQUENCE;
             runtime->flow->unsynced = 1;
             continue;
+        }
+        if (status->position_report_count != positions) {
+            int *ignored = &runtime->flow->ignored_moves;
+            *ignored = moves_ignored(runtime, line, oldest) ? *ignored + 1 : 0;
+            if (*ignored > 1) { /* one can be damaged, it has no checksum */
+                deneb_job_lifecycle_error(runtime->status,
+                    deneb_error_make(DENEB_ERROR_CONTROLLER_STOPPED,
+                                     "controller has stopped itself and ignores moves"));
+                return -1;
+            }
         }
         if ((runtime->hold_position || runtime->expect_position ||
              status->state == DENEB_PRINT_STATE_PAUSING) &&

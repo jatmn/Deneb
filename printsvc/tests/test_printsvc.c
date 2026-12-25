@@ -9477,7 +9477,7 @@ static void test_motion_policy(void)
     static const char *const moves[] = {
         "G92 E0", "M221 S100", DENEB_GCODE_RELATIVE_MODE, "G1 X10 Y-10 E-6.5 F9000", "G1 Z3 F2400",
         "G28 X Y", "G1 E6.5 F900", DENEB_GCODE_ABSOLUTE_MODE, DENEB_GCODE_HOME_Z,
-        DENEB_GCODE_FAN_OFF, DENEB_GCODE_WAIT_FOR_MOVES, DENEB_GCODE_DISABLE_ALL_STEPPERS};
+        DENEB_GCODE_FAN_OFF, DENEB_GCODE_WAIT_FOR_MOVES, DENEB_GCODE_DISABLE_ALL_STEPPERS, "M114"};
     deneb_motion_policy_finish_moves(&policy, 210, true, 40, 200);
     assert(policy.count == sizeof(moves) / sizeof(moves[0]));
     for (size_t i = 0; i < policy.count; ++i)

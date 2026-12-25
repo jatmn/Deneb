@@ -105,6 +105,8 @@ void deneb_motion_policy_finish_moves(deneb_motion_policy_t *policy, float nozzl
     policy_add(policy, DENEB_GCODE_FAN_OFF);
     policy_add(policy, DENEB_GCODE_WAIT_FOR_MOVES);
     policy_add(policy, DENEB_GCODE_DISABLE_ALL_STEPPERS);
+    /* It only counts as finished when the controller has made these moves. */
+    policy_add(policy, "M114");
 }
 
 void deneb_motion_policy_pause(deneb_motion_policy_t *policy)

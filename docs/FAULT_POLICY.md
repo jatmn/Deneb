@@ -29,6 +29,15 @@ command:
   until all queued moves are done. If one of them is the first command without an
   answer, that can be the reason for the silence, so the limit is one hour. The work
   then only goes on if the first answer confirms that command.
+- A controller that has stopped itself keeps answering as if it moved. If its message
+  got lost, or only the print service has started again, its position reports still show
+  it. The first place in them follows the commands, and the `count` behind it follows
+  the motors. The service compares both in each report that it asked for while no move
+  was waiting. If they differ by more than 0.5 mm in two of them in a row, it latches
+  `controller_stopped`. Homing makes both the same. So a print only counts as finished
+  after one more position report behind the last homing, and a plate that is then at 0
+  shows the stop as well. The service never clears the controller's stop itself, because
+  a person has to look at the reason first.
 - If no waiting command has the number, it is unknown which commands the
   controller took. That is a fault during a job, its pause or its cleanup and
   during manual actions. So is a restart of the controller, or an answer with a
@@ -60,6 +69,7 @@ heater shutdown and its own temperature request, both described below. A
 | The job's file can no longer be read or protected from changes, for example because its USB drive was pulled out | Normal Stop, then Idle with the reason `job_unreadable` |
 | Lost or damaged packet | Send it and all later ones again, at most eight times, while no fault is latched |
 | Transport recovery failure, no answer for too long, or a controller restart during work | Latch ERROR and stop host submission |
+| Controller has stopped itself and makes no moves | Latch ERROR and turn both heaters off; switch the printer off and on |
 | Print service starts again, for example after a crash | Turn both heaters off and end leftover moves before accepting work. Try until the controller confirms that the heaters are off |
 | Controller does not confirm that unused manual heaters are off | Eight tries, 3 seconds apart, then latch ERROR |
 | Invalid RPC or rejected command | Return an error; do not advance client state as successful work |

@@ -366,6 +366,17 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-lost-packet-tests COMMAND deneb-lost-packet-tests)
     set_tests_properties(deneb-lost-packet-tests PROPERTIES TIMEOUT 120)
 
+    add_executable(deneb-controller-stopped-tests tests/test_controller_stopped.c)
+    target_compile_options(deneb-controller-stopped-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-controller-stopped-tests PRIVATE deneb-printsvc-core m
+        "-Wl,--wrap=clock_gettime" "-Wl,--wrap=deneb_pending_job_file_state_default")
+    if(DENEB_IMAGE_STORAGE)
+        target_sources(deneb-controller-stopped-tests PRIVATE tests/job_storage_fixture.c)
+        target_link_options(deneb-controller-stopped-tests PRIVATE -Wl,--wrap=deneb_sd_acquire_action)
+    endif()
+    add_test(NAME deneb-controller-stopped-tests COMMAND deneb-controller-stopped-tests)
+    set_tests_properties(deneb-controller-stopped-tests PROPERTIES TIMEOUT 120)
+
     add_executable(deneb-restart-guard-tests tests/test_restart_guard.c src/command_dispatch.c)
     target_compile_definitions(deneb-restart-guard-tests PRIVATE DENEB_MAINTENANCE_LOCK="maintenance.lock")
     target_compile_options(deneb-restart-guard-tests PRIVATE -UNDEBUG)

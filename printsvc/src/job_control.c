@@ -504,6 +504,10 @@ int deneb_job_control_poll_finish_cleanup(deneb_print_service_t *svc)
         svc->finish_cleanup_pending = DENEB_FINISH_MOVE;
         return 0;
     }
+    if (svc->flow.ignored_moves) {
+        svc->finish_cleanup_index--; /* ask once more */
+        return 0;
+    }
 
     if (!svc->serial_ready) {
         svc->finish_cleanup_pending = 0;
