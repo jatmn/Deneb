@@ -64,7 +64,6 @@ int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc)
     svc->heater_wait.active = 0;
     svc->paused_position_valid = 0;
     svc->park = (deneb_pause_park_t){0};
-    svc->status.head_parked = false;
     svc->abort_requested = 0;
     if (svc->status.manual_state == DENEB_MANUAL_RUNNING ||
         svc->status.manual_state == DENEB_MANUAL_CANCELLING)
@@ -238,7 +237,6 @@ int deneb_print_service_open_motion(deneb_print_service_t *svc)
     svc->status.firmware[0] = svc->status.machine_type[0] = '\0';
     svc->status.pcb_id = 0;
     svc->status.pcb_id_valid = false;
-    svc->status.head_parked = false;
     svc->startup_status_probe_pending = 1;
     svc->firmware_probe_pending = 1;
     svc->firmware_probe_ticks = 0;

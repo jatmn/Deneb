@@ -70,8 +70,6 @@ static void apply_heater_target(deneb_status_t *status, const char *line)
         status->material_sample_ms = 0;
         status->material_probe_ms = 0;
         status->head_t_set = target;
-        if (target <= 0.0f)
-            status->head_parked = false;
     }
 }
 
@@ -199,7 +197,6 @@ int deneb_gcode_control_heat_off(deneb_print_service_t *svc)
     off->heads = s->head_report_count;
     off->beds = s->bed_report_count;
     svc->status.material_sample_ms = svc->status.material_probe_ms = 0;
-    svc->status.head_parked = false;
     /* The targets in the status stay as they are until the next report. */
     while (off->sent < count &&
            !deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, svc->serial_ready,
@@ -268,6 +265,7 @@ static void clear_queue(deneb_print_service_t *svc)
         return;
     svc->gcode_queue_count = 0;
     svc->material_park_count = 0;
+    svc->material_parked_ms = 0;
     svc->material_move_target = 0;
     svc->material_move_index = 0;
     svc->material_move_ms = 0;
@@ -288,7 +286,7 @@ static void update_material_phase(deneb_print_service_t *svc)
 {
     svc->status.material_phase =
         !svc->gcode_queue_active ? DENEB_MATERIAL_PHASE_NONE :
-        svc->material_park_count && !svc->status.head_parked ? DENEB_MATERIAL_PHASE_PARK :
+        svc->material_park_count && !svc->material_parked_ms ? DENEB_MATERIAL_PHASE_PARK :
         svc->material_drain_ms && svc->gcode_queue_index == svc->material_move_index + 1 ?
             DENEB_MATERIAL_PHASE_FEED : DENEB_MATERIAL_PHASE_NONE;
 }
@@ -362,10 +360,8 @@ static int poll_queue(deneb_print_service_t *svc)
 
         /* The barrier behind the homing and the way to the front has drained. */
         if (svc->material_park_count && index == svc->material_park_count &&
-            !svc->status.head_parked) {
-            svc->status.head_parked = true;
+            !svc->material_parked_ms)
             svc->material_parked_ms = deneb_service_context_monotonic_ms();
-        }
         /* A full send window can delay the move and what goes before it.
          * Keep the lines after it even if telemetry later ages out. */
         if (svc->material_move_target && index >= svc->material_park_count &&
@@ -591,11 +587,9 @@ static int manual_accept(deneb_print_service_t *svc, uint64_t request, bool mate
     svc->manual_deadline_ms = (long long)(id / UINT64_C(1000000)) +
                               DENEB_MANUAL_TIMEOUT_MS;
     /* A material action heats only after its homing, and its last line can
-     * switch off again. Anything else may leave the head anywhere. */
-    if (!material) {
-        svc->status.head_parked = false;
+     * switch off again. */
+    if (!material)
         apply_queued_heater_targets(svc);
-    }
     svc->gcode_queue_active = 1;
     update_material_phase(svc);
     /* Reply is acceptance, never completion. Publish terminal state only after
@@ -618,10 +612,11 @@ static void queue_line(deneb_print_service_t *svc, const char *line)
 /* Melted filament must not land on a part or on the plate, so a material
  * action starts in front of it. A plain G28 moves all axes at once. Lower the
  * plate first, so that the head never crosses it close by, as after a leveling
- * step. The caller has checked that the plate is clear. */
+ * step. A person can have worked at a cold nozzle, so heating it starts with
+ * the homing again. The caller has checked that the plate is clear. */
 static void queue_park(deneb_print_service_t *svc)
 {
-    if (svc->status.head_parked)
+    if (svc->status.head_t_set > 0 && deneb_manual_position_in_front(&svc->manual_position))
         return;
     queue_line(svc, DENEB_GCODE_ABSOLUTE_MODE);
     queue_line(svc, DENEB_GCODE_HOME_Z);
@@ -850,7 +845,8 @@ int deneb_gcode_control_run_file_scoped(deneb_print_service_t *svc, const char *
          * because only it checks the temperature and parks the head first.
          * The reset of the coordinate moves nothing. */
         if (index >= DENEB_PRINTSVC_GCODE_QUEUE_COMMANDS - 1 ||
-            (!manual_line_allowed(line) && strcmp(line, DENEB_GCODE_RESET_EXTRUDER))) {
+            (deneb_gcode_opcode(line).letter == 'G' && strchr(line, 'E') &&
+             strcmp(line, DENEB_GCODE_RESET_EXTRUDER))) {
             rc = -1;
             break;
         }

@@ -203,7 +203,7 @@ static void check_park(const char *dir)
     sent_lines();
     assert(!action("set", 210, 0));
     assert(panel_phase() == DENEB_MATERIAL_PHASE_PARK);
-    assert(!svc.status.head_t_set && !svc.status.head_parked);
+    assert(!svc.status.head_t_set);
     assert(!deneb_gcode_control_poll(&svc));
     ack(); /* G90 */
     for (int i = 0; i < 4; ++i)
@@ -215,7 +215,7 @@ static void check_park(const char *dir)
     assert(!panel_phase());
     sent = sent_lines();
     assert(strstr(sent, "M401") && strstr(sent, "M104 S0") && !strstr(sent, "M104 S210"));
-    assert(!strstr(sent, "G28 X") && !svc.status.head_parked);
+    assert(!strstr(sent, "G28 X"));
 
     assert(!action("set", 210, 0));
     drain();
@@ -250,18 +250,18 @@ static void check_park(const char *dir)
     for (int late = 0; late < 3; ++late) {
         measured("T0:210/210\n");
         sent_lines();
-        svc.status.head_parked = false;
+        deneb_gcode_control_position_lost(&svc);
         assert(!action(late ? "load" : "feed", 210, 210));
         for (int i = 0; i < 5; ++i) {
             /* The controller reports nothing while it homes. */
             svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
             assert(!deneb_gcode_control_poll(&svc));
-            assert(panel_phase() == (svc.status.head_parked ? DENEB_MATERIAL_PHASE_NONE :
+            assert(panel_phase() == (svc.material_parked_ms ? DENEB_MATERIAL_PHASE_NONE :
                                                               DENEB_MATERIAL_PHASE_PARK));
             assert(action("finish", 210, 210) < 0);
             ack();
         }
-        assert(!deneb_gcode_control_poll(&svc) && svc.status.head_parked);
+        assert(!deneb_gcode_control_poll(&svc) && svc.material_parked_ms);
         assert(!panel_phase() && action("finish", 210, 210) < 0);
         in_order(sent_lines(), park);
         if (late < 2) {
@@ -344,8 +344,9 @@ static void check_occupied_plate(void)
     for (int failed = 0; failed < 2; failed++) {
         svc.status.plate_id = failed ? 0 : 27;
         svc.plate_restore_failed = failed;
-        for (int parked = 0; parked < 2; parked++) {
-            svc.status.head_parked = parked;
+        for (int parked = 1; parked >= 0; parked--) {
+            if (!parked)
+                deneb_gcode_control_position_lost(&svc);
             assert(action("set", 200, 210) < 0);
             for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); i++)
                 assert(action(moves[i], 210, 210) < 0);
@@ -354,7 +355,7 @@ static void check_occupied_plate(void)
     }
     assert(!action("set", 0, 210));
     ack();
-    assert(strstr(sent_lines(), "M104 S0") && !svc.status.head_t_set && !svc.status.head_parked);
+    assert(strstr(sent_lines(), "M104 S0") && !svc.status.head_t_set);
     assert(action("set", 210, 0) < 0 && !*sent_lines());
     svc.plate_restore_failed = false;
 }
@@ -367,10 +368,18 @@ static void check_load_end(void)
                                           "M104 S0", "M400", NULL};
     static const char *const early[] = {"M401", "G92 E0", "G1 E-2 F1500", "M400",
                                         "M104 S0", "M400", NULL};
-    for (int done = 0; done < 2; done++) {
+    for (int run = 0; run < 4; run++) {
+        bool done = run & 1, lost = run & 2;
         heat();
+        if (lost) /* as after a controller restart: more lines go in front */
+            deneb_gcode_control_position_lost(&svc);
         assert(!action("load", 210, 210));
-        assert(!panel_phase() && action("finish", 210, 210) < 0); /* nothing has moved yet */
+        assert(panel_phase() == (lost ? DENEB_MATERIAL_PHASE_PARK : DENEB_MATERIAL_PHASE_NONE));
+        assert(action("finish", 210, 210) < 0); /* nothing has moved yet */
+        while (svc.gcode_queue_index < svc.material_park_count) {
+            assert(!deneb_gcode_control_poll(&svc));
+            ack();
+        }
         hold();
         /* The panel offers Done now, and only now. */
         assert(panel_phase() == DENEB_MATERIAL_PHASE_FEED);
@@ -399,7 +408,7 @@ static void check_load_end(void)
         in_order(sent, done ? early : planned);
         assert(done || !strstr(sent, "M401"));
         assert(!svc.status.head_t_set && svc.status.state == DENEB_PRINT_STATE_IDLE);
-        assert(!svc.status.head_parked && action("finish", 0, 0) < 0);
+        assert(action("finish", 0, 0) < 0);
     }
     heat();
     assert(!action("unload", 210, 210));

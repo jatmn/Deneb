@@ -28,6 +28,8 @@ size_t deneb_manual_position_home_first(const deneb_manual_position_t *p, const 
  * changed the line. Returns -1 for a line that this cannot follow: an arc, or
  * a command that moves the zero or the ends of an axis. */
 int deneb_manual_position_limit(const deneb_manual_position_t *p, char *line, size_t size);
+/* Whether the plate is down and the head where DENEB_GCODE_FRONT_CENTER goes. */
+bool deneb_manual_position_in_front(const deneb_manual_position_t *p);
 /* Call once for each manual command sent to the controller. */
 void deneb_manual_position_sent(deneb_manual_position_t *p, const char *line);
 

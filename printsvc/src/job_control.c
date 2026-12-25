@@ -195,7 +195,6 @@ int deneb_job_control_accept(deneb_print_service_t *svc,
     svc->job_startup_index = 0;
     svc->job_active = 1;
     deneb_gcode_control_position_lost(svc);
-    svc->status.head_parked = false;
     svc->job_started_at = 0;
     svc->job_elapsed_seconds = 0;
     svc->job_progress_started = 0;
@@ -327,7 +326,6 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
     svc->finish_position_report_count = 0;
     svc->finish_head_report_count = 0;
     svc->finish_stable_reports = 0;
-    svc->status.head_parked = false;
     svc->abort_cleanup_policy = abort_policy;
     svc->abort_cleanup_index = 0;
     svc->abort_cleanup_pending = 1;

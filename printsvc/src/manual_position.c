@@ -14,6 +14,7 @@ static const float axis_end[AXES] = {
     DENEB_GCODE_MAX_POSITION_X_MM, DENEB_GCODE_MAX_POSITION_Y_MM, DENEB_GCODE_AXIS_END_Z_MM
 };
 static const float axis_home[AXES] = {0, DENEB_GCODE_MAX_POSITION_Y_MM, DENEB_GCODE_AXIS_END_Z_MM};
+static const float front[AXES] = {105, 0, DENEB_GCODE_AXIS_END_Z_MM};
 
 static bool is_move(const char *line)
 {
@@ -113,6 +114,14 @@ int deneb_manual_position_limit(const deneb_manual_position_t *p, char *line, si
         memcpy(line, out, len + 1);
     }
     return shortened;
+}
+
+bool deneb_manual_position_in_front(const deneb_manual_position_t *p)
+{
+    for (int axis = X; axis < AXES; ++axis)
+        if (!p->known[axis] || p->at[axis] != front[axis])
+            return false;
+    return true;
 }
 
 void deneb_manual_position_sent(deneb_manual_position_t *p, const char *line)

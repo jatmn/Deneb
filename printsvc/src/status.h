@@ -42,9 +42,6 @@ typedef struct {
     uint8_t material_probe_sequence;
     bool material_probe_seen;
     bool cold_report; /* Both heaters off in this numbered temperature sample. */
-    /* Homed for a material action and still in front of the plate. Lasts
-     * until the nozzle goes off or anything else may move. Not published. */
-    bool head_parked;
     float bed_t_set;
     float bed_t_cur;
     float topcap_t_cur;

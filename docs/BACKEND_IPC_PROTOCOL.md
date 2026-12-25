@@ -412,10 +412,10 @@ restart.
 
 Every material action that heats or moves filament first brings the head to
 the front center: `G28 Z`, which lowers the plate, `G28 X Y`, X105 Y0 and
-`M400`. The service skips this when the head already stands there, and forgets
-that place on any other manual command, a job, a fault, a cancellation or when
-the nozzle is switched off. While `plateId` is present, or the plate record
-cannot be read, it refuses all of these actions.
+`M400`. The service skips this only while the nozzle has a target and the
+position that it follows, as described below for manual commands, is that place.
+While `plateId` is present, or the plate record cannot be read, it refuses all
+of these actions.
 
 Material `set` names the requested temperature and previous setpoint. A
 `set` above 0 is an operation with its own `manualId`: it completes when the
@@ -424,8 +424,8 @@ only then, so a cancellation during the homing leaves the nozzle cold. `set`
 with target 0 is acknowledged at once and moves nothing. For `load` or
 `unload` both temperatures must equal the current setpoint and the service
 requires fresh controller feedback. Raw manual extrusion is refused, also in
-a macro file. The exact line `G92 E0` is accepted there because it only resets
-the coordinate; `init.gcode` uses it. The service removes comments from manual
+a macro file: a `G` command with an `E`. The exact line `G92 E0` is accepted
+there because it only resets the coordinate; `init.gcode` uses it. The service removes comments from manual
 G-code, because the controller would act on their letters.
 
 After the planned time a load ends with `G92 E0`, `G1 E-2`, `M400` and
