@@ -40,6 +40,12 @@ After its own start, or when the controller starts again, the service does not k
 the number yet. It sends only `M105` until the controller has taken one, for as long
 as that takes. Meanwhile it refuses to start a job or a manual action.
 
+A lost report is not asked for again. Pause needs the position before and after it
+moves the head, and Resume before it moves back. If one of these three is lost, the
+job ends with a fault when the time for that step is over. If the last temperature
+of a print is lost, the finish does not retract. If the last position is lost, it
+retracts without moving to the side.
+
 Once a fault is latched, subsequent responses, including responses in the same
 receive batch, cannot replay queued movement or automatically resynchronize it. The
 only packet the service repeats during a fault is its own temperature request,

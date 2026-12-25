@@ -692,6 +692,48 @@ static void test_lost_command(void)
     }
 }
 
+/* The link is down when a load begins. The filament waits for a new temperature. The
+ * load ends without moving it if the nozzle has cooled down, or if even the last
+ * request for a temperature is old. The print is still paused then, and the next
+ * change works. */
+static void test_gap(void)
+{
+    static const struct { int seconds; bool cold, ends; } gaps[] = {
+        {1, false, false}, {4, false, false}, {8, false, false}, {30, false, false},
+        {1, true, true}, {30, true, true}, {100, false, true},
+    };
+    for (size_t i = 0; i < sizeof(gaps) / sizeof(*gaps); ++i) {
+        start(JOB);
+        park_after("G1 X110 E10");
+        heat(230);
+        f.each = 40; /* the answers come one after the other */
+        double fed = f.fed;
+        assert(!action("load", 230));
+        f.down_until = fake_now_ms + gaps[i].seconds * 1000;
+        broken = gaps[i].cold;
+        while (fake_now_ms < f.down_until)
+            turn(50);
+        if (broken)
+            f.current[0] = 200;
+        assert(f.fed == fed && svc.status.manual_state == DENEB_MANUAL_RUNNING);
+        if (gaps[i].ends) {
+            RUN_UNTIL(idle_change(), 50);
+            assert(svc.status.manual_state == DENEB_MANUAL_ERROR && f.fed == fed);
+            broken = false;
+            check_ended();
+            change(RUN_OUT);
+        } else {
+            RUN_UNTIL(f.fed == fed + 180, 50);
+            tip = f.fed;
+            RUN_UNTIL(idle_change(), 500);
+            assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
+            check_ended();
+        }
+        f.each = 0;
+        complete();
+    }
+}
+
 /* A person can take long. The nozzle goes off, and the print stays paused. */
 static void test_heat_limit(void)
 {
@@ -899,6 +941,7 @@ int main(void)
     test_no_replay();
     test_not_in_front();
     test_lost_command();
+    test_gap();
     test_heat_limit();
     test_cold();
     test_not_recorded();

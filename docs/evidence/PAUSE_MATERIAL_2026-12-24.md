@@ -98,6 +98,10 @@ same, also for a second pause.
 - Each of the 13 commands of a change lost, and each of their answers lost. The print
   service [repeats what is missing](LOST_PACKETS_2026-12-25.md), and the change and
   the print go on as without the loss.
+- The link down when a load begins. After up to 30 seconds the load waits for a new
+  temperature and goes on. If the nozzle has cooled down meanwhile, or after 100
+  seconds, it ends before filament moves, and the next change works. A run over all
+  lengths up to 130 seconds put the limit at 31.5 seconds.
 - The heat limit with the plate on, a nozzle that cools before or during a load, a
   damaged move that the controller asks for again after leaving, and a head that does
   not arrive in front.

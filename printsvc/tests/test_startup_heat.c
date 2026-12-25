@@ -246,18 +246,17 @@ static void test_loss_at_the_limit(void)
     }
 }
 
-/* The controller is silent for longer than unused heaters may stay on. That is
- * no error, and the heaters go off as soon as it listens again. */
+/* The link is down for longer than unused heaters may stay on. That is no error,
+ * and the service can confirm that they are off as soon as the link is back. */
 static void test_silent_controller(void)
 {
     start(37, 210, 60);
-    f.lost = 100000;
+    f.down_until = fake_now_ms + 2400 * 1000;
     for (int i = 0; i < 2400; ++i) {
         fake_turn(&f, &svc, 1000);
         assert(svc.startup_heat_off && svc.status.state == DENEB_PRINT_STATE_IDLE);
         check_refused();
     }
-    f.lost = 0;
     wait_off(10000);
     check_ready();
     fake_stop(&f, &svc);

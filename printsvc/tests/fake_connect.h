@@ -50,7 +50,8 @@ typedef struct {
     bool hide_position;
     unsigned next;    /* the packet number that it takes */
     size_t flushed;   /* so many bytes behind each refused one are gone */
-    long long takes, busy_until; /* how long each G28 and M400 lasts */
+    long long takes, busy_until; /* how long each command waits for the moves */
+    long long each; /* and how long every other one takes */
     char held[160];   /* the answer that waits for that */
     const char *bad;  /* the only command that the trouble is about, or NULL */
     unsigned lost;    /* so many packets never arrive */
@@ -63,6 +64,14 @@ typedef struct {
     unsigned unheard; /* so many answers never arrive */
     unsigned moves;   /* so many of the 15 places in the planner are taken */
     unsigned garbled; /* so many reasons for a refusal are unreadable */
+    unsigned bent;    /* and so many refusals themselves */
+    unsigned taken;   /* so many commands, the periodic probes included */
+    unsigned mute;    /* the answer to this one gets lost, by that count */
+    enum { FAKE_ALL, FAKE_REPORT, FAKE_ACK } mute_part; /* or only a part of it */
+    long long down_until; /* until then nothing arrives on either side */
+    long long quiet_until; /* and until then none of its answers */
+    long long heard_ms;   /* when it had the last command */
+    bool stopped;         /* it had none for too long while it was hot */
 } fake_connect_t;
 
 static long long fake_now_ms = 100000;
@@ -110,6 +119,8 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
     if ((!strncmp(line, "G28", 3) || !strcmp(line, "M400")) && !f->target[FAKE_NOZZLE] &&
         f->current[FAKE_NOZZLE] > 100)
         f->current[FAKE_NOZZLE] -= f->idle_loss;
+    if (f->stopped && letter == 'G' && (code <= 1 || code == 28))
+        return; /* it does not say so */
     if ((letter == 'M' && code == 400) || (letter == 'G' && (code == 28 || code == 92)))
         f->last_e = 0; /* they wait until the moves have ended */
     if (letter == 'G' && code <= 1) {
@@ -200,6 +211,8 @@ static bool fake_loses(const fake_connect_t *f, unsigned *count, const char *lin
 
 static void fake_write(fake_connect_t *f, const char *text)
 {
+    if (fake_now_ms < f->down_until || fake_now_ms < f->quiet_until)
+        return;
     assert(write(f->fd, text, strlen(text)) == (ssize_t)strlen(text));
 }
 
@@ -207,8 +220,19 @@ static void fake_answer(fake_connect_t *f, const char *report, char code, unsign
 {
     char reply[8], line[160];
     snprintf(reply, sizeof(reply), "%c%02X%02X", code, number, 15 - f->moves);
-    snprintf(line, sizeof(line), "%s\n%s%02X\n", report, reply,
-             deneb_crc8((const unsigned char *)reply, 5));
+    unsigned check = deneb_crc8((const unsigned char *)reply, 5);
+    if (code == 'r' && f->bent) {
+        f->bent--;
+        check ^= 1;
+    }
+    snprintf(line, sizeof(line), "%s\n%s%02X\n", report, reply, check);
+    if (code == 'o' && f->mute && f->taken == f->mute) {
+        char *ack = line + strlen(report);
+        if (f->mute_part == FAKE_REPORT)
+            memmove(line, ack, strlen(ack) + 1);
+        else
+            *(f->mute_part == FAKE_ACK ? ack : line) = '\0';
+    }
     if (f->busy_until)
         memcpy(f->held, line, sizeof(line));
     else
@@ -229,18 +253,28 @@ static void fake_refuse(fake_connect_t *f, const char *reason, unsigned a, unsig
     fake_answer(f, report, 'r', f->next);
 }
 
+/* These are only done when all moves before them are. */
+static bool fake_waits(const char *line)
+{
+    return !strncmp(line, "G28", 3) || !strncmp(line, "G92", 3) || !strcmp(line, "M400") ||
+           !strcmp(line, "M84");
+}
+
 static void fake_take(fake_connect_t *f, const char *line)
 {
     char report[128];
     unsigned number = f->next;
     f->next = (f->next + 1) % 255;
+    f->taken++;
+    f->heard_ms = fake_now_ms;
     if (strcmp(line, "M105") && strcmp(line, "M114") && strcmp(line, "M115")) {
         assert(f->count < sizeof(f->log) / sizeof(f->log[0]));
         snprintf(f->log[f->count++], sizeof(f->log[0]), "%.63s", line);
     }
     fake_run(f, line, report, sizeof(report));
-    if (f->takes && (!strncmp(line, "G28", 3) || !strcmp(line, "M400")))
-        f->busy_until = fake_now_ms + f->takes;
+    bool slow = fake_waits(line);
+    if (slow ? f->takes : f->each)
+        f->busy_until = fake_now_ms + (slow ? f->takes : f->each);
     *f->held = '\0';
     if (!fake_loses(f, &f->unheard, line))
         fake_answer(f, report, 'o', number);
@@ -314,7 +348,7 @@ static void fake_carry(fake_connect_t *f)
                 lost |= !f->hit_bits;
                 packet[f->hit_byte % (size + 6)] ^= f->hit_bits;
             }
-            size_t kept = lost ? start - 2 : all;
+            size_t kept = fake_now_ms < f->down_until ? 0 : lost ? start - 2 : all;
             assert(f->len + kept <= sizeof(f->in));
             memcpy(f->in + f->len, f->wire, kept);
             f->len += kept;
@@ -323,6 +357,19 @@ static void fake_carry(fake_connect_t *f)
         }
     }
     assert(n < 0 && errno == EAGAIN);
+}
+
+/* Like the published firmware: with a hot nozzle or plate and no command for five
+ * minutes it switches both heaters off and moves nothing any more. It reports that
+ * only once, and still acknowledges every command. */
+static void fake_watch(fake_connect_t *f)
+{
+    if (f->stopped || fake_now_ms - f->heard_ms < 300000 ||
+        (f->current[FAKE_NOZZLE] <= 50 && f->current[FAKE_BED] <= 50))
+        return;
+    f->stopped = true;
+    f->target[FAKE_NOZZLE] = f->target[FAKE_BED] = 0;
+    fake_write(f, "\nError:SERIAL_INPUT_TIMEOUT: No commands received over time. Safety shutdown\n");
 }
 
 /* It reads and acts on one packet after the other. While a command keeps it
@@ -335,6 +382,7 @@ static void fake_serve(fake_connect_t *f)
             break;
         if (f->busy_until) {
             f->busy_until = 0;
+            f->heard_ms = fake_now_ms;
             fake_write(f, f->held);
         }
         if (f->read == f->len)
@@ -346,12 +394,15 @@ static void fake_serve(fake_connect_t *f)
     f->read = 0;
     if (f->busy_until && f->len > 127)
         f->len = 127;
+    if (!f->busy_until)
+        fake_watch(f);
 }
 
 static void fake_start(fake_connect_t *f, deneb_print_service_t *svc)
 {
     int wire[2];
-    *f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .flushed = 127};
+    *f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .flushed = 127,
+                          .heard_ms = fake_now_ms};
     deneb_print_service_init(svc);
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
     svc->serial.fd = wire[0];
@@ -376,7 +427,8 @@ static void fake_restart(fake_connect_t *f)
     memset(f->pos, 0, sizeof(f->pos));
     memset(f->offset, 0, sizeof(f->offset));
     memset(f->homed, 0, sizeof(f->homed));
-    f->relative = f->relative_e = false;
+    f->relative = f->relative_e = f->stopped = false;
+    f->heard_ms = fake_now_ms;
     f->len = f->got = f->next = f->moves = 0;
     f->busy_until = 0;
     f->target[FAKE_NOZZLE] = f->target[FAKE_BED] = 0;
@@ -396,7 +448,7 @@ static void fake_turn(fake_connect_t *f, deneb_print_service_t *svc, long long m
 static void fake_heat(fake_connect_t *f)
 {
     for (int i = 0; i < 2; ++i)
-        if (f->target[i] > 0)
+        if (f->target[i] > 0 && !f->stopped)
             f->current[i] = f->target[i];
 }
 
