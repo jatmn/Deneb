@@ -57,10 +57,10 @@ static pid_t mock_waitpid(pid_t pid, int *status, int options)
 #define ROOT "1 0 0:1 / / rw - rootfs rootfs rw\n"
 #define MOUNTED ROOT "2 1 8:1 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /proc/self/fd/7 ro\n"
 
-/* The disk that is plugged in, and where sysfs shows its first partition. */
-static char disk = 'a';
+/* The disk that is plugged in, one more or 0, and where sysfs shows them. */
+static char disk = 'a', second_disk;
 static const char *sys_path = "/sys/devices/platform/usb1/1-1/host0/target0";
-static int disk_minor(void) { return (disk - 'a') * 16 + 1; }
+static int first_partition(char letter) { return (letter - 'a') * 16 + 1; }
 static const char *mount_table = ROOT;
 static const char *sequence_text = "100\n";
 static bool identity_fixture;
@@ -94,9 +94,12 @@ static FILE *mock_info(const char *path, const char *mode)
     if (!strcmp(path, "/proc/self/mountinfo"))
         data = mount_table;
     else {
-        char expected[32];
-        snprintf(expected, sizeof(expected), "/sys/block/sd%c/diskseq", disk);
-        assert(!strcmp(path, expected));
+        char letter;
+        assert(sscanf(path, "/sys/block/sd%c/diskseq", &letter) == 1 && strstr(path, "/diskseq"));
+        if (letter != disk) {
+            assert(letter == second_disk);
+            return fmemopen("7\n", 2, "r");
+        }
         ++sequence_reads;
         if (identity_fixture) {
             if (!access("absent", F_OK))
@@ -118,10 +121,11 @@ static FILE *mock_info(const char *path, const char *mode)
 }
 static char *mock_path(const char *path, char *out)
 {
-    char expected[32];
-    snprintf(expected, sizeof(expected), "/sys/dev/block/8:%d", disk_minor());
-    assert(!strcmp(path, expected));
-    assert(snprintf(out, PATH_MAX, "%s/block/sd%c/sd%c1", sys_path, disk, disk) < PATH_MAX);
+    int number;
+    assert(sscanf(path, "/sys/dev/block/8:%d", &number) == 1 && number % 16 == 1);
+    char letter = 'a' + number / 16;
+    assert(letter == disk || letter == second_disk);
+    assert(snprintf(out, PATH_MAX, "%s/block/sd%c/sd%c1", sys_path, letter, letter) < PATH_MAX);
     return out;
 }
 static bool no_partition;
@@ -129,11 +133,11 @@ static int mock_stat(const char *path, struct stat *st)
 {
     char letter, end;
     assert(sscanf(path, "/dev/sd%c1%c", &letter, &end) == 1 && letter >= 'a' && letter <= 'p');
-    if (no_partition || letter != disk) {
+    if (no_partition || (letter != disk && letter != second_disk)) {
         errno = ENOENT;
         return -1;
     }
-    *st = (struct stat){.st_mode=S_IFBLK, .st_rdev=makedev(8, disk_minor())};
+    *st = (struct stat){.st_mode=S_IFBLK, .st_rdev=makedev(8, first_partition(letter))};
     return 0;
 }
 static int source_set, readonly;
@@ -774,7 +778,20 @@ static void check_publish(void)
         fresh_child(ROOT);
         assert(publish_mount() && !moves);
         sys_path = path;
+        /* A second drive under an earlier letter changes nothing for the first. */
+        fresh_child(ROOT);
+        assert(!publish_mount());
+        usb_print_mount_t listed = {scan_disk, scan_mount};
+        second_disk = 'a';
+        assert(disk_sequence() == 7 && usb_media_id(usb_file) == 100);
+        assert(usb_media_print_current(&listed, usb_file));
+        scan_mount = scan_disk = 0;
+        assert(attach(100, false) >= 0 && scan_disk == 100 && !close(volume_fd));
+        sequence_text = "101\n";
+        assert(!usb_media_id(usb_file) && !usb_media_print_current(&listed, usb_file));
+        second_disk = 0;
     }
+    fresh_child(ROOT);
     disk = 'a';
     publishing = false;
 

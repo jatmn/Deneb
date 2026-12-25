@@ -93,16 +93,6 @@ static bool usb_partition(char letter)
     }
     return false;
 }
-
-/* A drive that is pulled out keeps its letter while a list or a print still
- * holds it, so the next one can be sdb or later. 0 when there is none. */
-static char usb_disk(void)
-{
-    for (char letter = 'a'; letter <= LAST_DISK; ++letter)
-        if (usb_partition(letter))
-            return letter;
-    return 0;
-}
 #ifndef STATX_MNT_ID_UNIQUE
 #define STATX_MNT_ID_UNIQUE 0x00004000U
 #endif
@@ -111,10 +101,10 @@ static char usb_disk(void)
 #endif
 
 /* Only workers and helper children may walk sysfs. */
-static unsigned long long disk_sequence(void)
+static unsigned long long read_sequence(char letter)
 {
-    char path[32], letter = usb_disk();
-    if (!letter)
+    char path[32];
+    if (!usb_partition(letter))
         return 0;
     snprintf(path, sizeof(path), "/sys/block/sd%c/diskseq", letter);
     FILE *file = fopen(path, "re");
@@ -130,6 +120,26 @@ static unsigned long long disk_sequence(void)
     }
     fclose(file);
     return sequence;
+}
+
+/* A drive that is pulled out keeps its letter while a list or a print still
+ * holds it, so the next one can be sdb or later. Take the first one. */
+static unsigned long long disk_sequence(void)
+{
+    unsigned long long sequence = 0;
+    for (char letter = 'a'; letter <= LAST_DISK && !sequence; ++letter)
+        sequence = read_sequence(letter);
+    return sequence;
+}
+
+/* The letter of this very disk, or 0 when it is gone. Another drive that is
+ * plugged in next to it can get an earlier letter and changes nothing. */
+static char find_disk(unsigned long long sequence)
+{
+    for (char letter = 'a'; sequence && letter <= LAST_DISK; ++letter)
+        if (read_sequence(letter) == sequence)
+            return letter;
+    return 0;
 }
 
 /* Reuse one helper across refresh ticks. It never opens the block device
@@ -305,7 +315,7 @@ bool usb_media_on_mount(int fd)
 
 unsigned long long usb_media_id(int fd)
 {
-    return usb_media_on_mount(fd) && disk_sequence() == scan_disk ? scan_disk : 0;
+    return usb_media_on_mount(fd) && find_disk(scan_disk) ? scan_disk : 0;
 }
 
 int usb_media_hidden(int fd)
@@ -360,9 +370,10 @@ static bool create_filesystem(int fs, int block, bool writable)
 
 /* Reopening the device node must give the same Linux disk sequence.
  * A hot swap can recycle the major/minor and the exact sysfs path. */
-static int pin_partition(unsigned long long *sequence)
+static int pin_partition(unsigned long long expected)
 {
-    char device[16], letter = usb_disk();
+    unsigned long long sequence;
+    char device[16], letter = find_disk(expected);
     if (!letter)
         return -1;
     snprintf(device, sizeof(device), "/dev/sd%c1", letter);
@@ -371,7 +382,7 @@ static int pin_partition(unsigned long long *sequence)
         return -1;
     struct stat st;
     if (fstat(fd, &st) || !S_ISBLK(st.st_mode) || st.st_rdev != makedev(8, FIRST_PARTITION(letter)) ||
-        ioctl(fd, BLKGETDISKSEQ, sequence) || !usb_partition(letter)) {
+        ioctl(fd, BLKGETDISKSEQ, &sequence) || sequence != expected || !usb_partition(letter)) {
         close(fd);
         return -1;
     }
@@ -382,31 +393,28 @@ static int pin_partition(unsigned long long *sequence)
  * Only a writable export omits the read-only flags. */
 static int attach(unsigned long long expected, bool writable)
 {
-    if (!expected || scan_mount || disk_sequence() != expected || !partition_free())
+    if (scan_mount || !partition_free())
         return -1;
-    unsigned long long sequence;
-    int block = pin_partition(&sequence);
+    int block = pin_partition(expected);
     if (block < 0)
         return -1;
     int volume = -1;
-    if (sequence == expected) {
-        int fs = syscall(SYS_fsopen, "vfat", FSOPEN_CLOEXEC);
-        if (fs >= 0) {
-            if (create_filesystem(fs, block, writable))
-                volume = syscall(SYS_fsmount, fs, FSMOUNT_CLOEXEC, (writable ? 0 : MOUNT_ATTR_RDONLY) |
-                                 MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC | MOUNT_ATTR_NOSUID);
-            close(fs);
-        }
+    int fs = syscall(SYS_fsopen, "vfat", FSOPEN_CLOEXEC);
+    if (fs >= 0) {
+        if (create_filesystem(fs, block, writable))
+            volume = syscall(SYS_fsmount, fs, FSMOUNT_CLOEXEC, (writable ? 0 : MOUNT_ATTR_RDONLY) |
+                             MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC | MOUNT_ATTR_NOSUID);
+        close(fs);
     }
     close(block);
     if (volume < 0)
         return -1;
     unsigned long long mount = mount_number(volume);
-    if (!mount || disk_sequence() != expected || !partition_free()) {
+    if (!mount || !find_disk(expected) || !partition_free()) {
         close(volume);
         return -1;
     }
-    scan_disk = sequence;
+    scan_disk = expected;
     scan_mount = mount;
     return volume;
 }
@@ -554,7 +562,7 @@ int usb_publish_child(void)
 bool usb_media_print_current(const usb_print_mount_t *receipt, int fd)
 {
     return receipt->disk && receipt->mount && fd >= 0 &&
-           mount_number(fd) == receipt->mount && disk_sequence() == receipt->disk;
+           mount_number(fd) == receipt->mount && find_disk(receipt->disk);
 }
 
 void usb_media_unpublish(void)

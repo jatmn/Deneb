@@ -1081,7 +1081,7 @@ edits, SSH, imports, factory reset and update installation remain disabled.
 
 After the RAM screen appears, insert one trusted FAT drive and choose
 **Print from USB**. Each scan or file review uses a private read-only
-mount of the first partition (`/dev/sda1`) with `nosuid,nodev,noexec`.
+mount of the drive's first partition with `nosuid,nodev,noexec`.
 The mount lasts only for that operation. Unplug the stick directly when
 done. The browser detects a replacement drive and clears the old selection.
 
