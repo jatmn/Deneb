@@ -237,6 +237,14 @@ int screen_mgr_depth(void)
     return stack_top + 1;
 }
 
+bool screen_mgr_contains(const screen_ops_t *ops)
+{
+    for (int i = 0; i <= stack_top; i++)
+        if (stack[i] == ops)
+            return true;
+    return false;
+}
+
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
 static void show_transfer(deneb_df_transfer_t next)
 {

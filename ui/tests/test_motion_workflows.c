@@ -100,11 +100,8 @@ const deneb_print_profile_material_choice_t *deneb_print_profile_builtin_from_gu
 }
 
 static unsigned material_loads;
-int deneb_settings_save(char *option, char *assignment)
+int deneb_settings_confirm_load(void)
 {
-    /* The nozzle no longer holds the material from before the selection. */
-    assert(!strcmp(option, DENEB_PROFILE_NOZZLE_MATERIAL_KEY));
-    assert(!strcmp(assignment, DENEB_PROFILE_NOZZLE_MATERIAL_KEY "="));
     ++material_loads;
     return 0;
 }
@@ -471,7 +468,14 @@ static void test_material_heat(void)
     assert(material_actions == 4);
     expected_material = "unload";
     admitted_operation = 91;
-    unload_save_rc = -1; /* does not keep the filament in the printer */
+    /* A print must not count on filament that leaves: no record, no unload. */
+    unload_save_rc = -1;
+    workflow_unload_cb(NULL);
+    workflow_unload_cb(NULL);
+    assert(material_actions == 4 && !workflow_state.moving && !workflow_move_unconfirmed);
+    assert(!strcmp(shown_status, "settings.save_failed"));
+    unload_save_rc = 0;
+    workflow_back_cb(NULL);
     start_move(workflow_unload_cb, DENEB_MATERIAL_WORKFLOW_OP_UNLOAD);
     workflow_set_temp_cb(NULL);
     workflow_load_cb(NULL);
@@ -479,8 +483,7 @@ static void test_material_heat(void)
     observed.manual_id = 91;
     observed.manual_state = DENEB_MANUAL_COMPLETE;
     workflow_update();
-    assert(!strcmp(shown_status, "settings.save_failed"));
-    unload_save_rc = 0;
+    assert(!strcmp(shown_status, "material.replace"));
     expected_material = "cool";
     material_rc = -1;
     workflow_stop_cb(NULL);
@@ -558,7 +561,7 @@ static void test_material_load_end(bool early, bool stop_too_late)
     deneb_material_workflow_init(&workflow_state);
     deneb_material_workflow_prepare(&workflow_state, DENEB_MATERIAL_WORKFLOW_OP_CHANGE);
     deneb_material_workflow_set_target(&workflow_state, 190, 1);
-    nozzle_unconfirmed = nozzle_holds_other = true;
+    nozzle_holds_other = true;
     hotter_target = 190;
     material_loads = 0;
     uint64_t operation = 60 + early + 2 * stop_too_late;

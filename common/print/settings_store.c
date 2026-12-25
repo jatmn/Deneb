@@ -247,17 +247,30 @@ int deneb_settings_save(char *option, char *assignment)
 
 static int plan_confirmation(const deneb_print_profile_materials_t *now, void *guid)
 {
-    return now->older[0] && deneb_print_profile_same_material(now->selected, guid);
+    return now->older[0] && (!guid || deneb_print_profile_same_material(now->selected, guid));
+}
+
+static int clear_material_record(char *guid)
+{
+    char empty[] = DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=";
+    char *const changes[] = {empty, NULL};
+    return deneb_settings_save_planned(plan_confirmation, guid, changes);
+}
+
+int deneb_settings_confirm_load(void)
+{
+    return clear_material_record(NULL);
 }
 
 typedef char material_record_t[sizeof(DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=") + 36];
 
 static int plan_unload(const deneb_print_profile_materials_t *now, void *record)
 {
-    if (now->older[0] || !deneb_print_is_cluster_guid(now->selected))
+    if (now->older[0])
         return 0;
     snprintf(record, sizeof(material_record_t), DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=%.36s",
-             now->selected);
+             deneb_print_is_cluster_guid(now->selected) ? now->selected :
+             DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     return 1;
 }
 
@@ -270,12 +283,11 @@ int deneb_settings_unload_material(void)
 
 void deneb_settings_confirm_material(const char *guid)
 {
-    char loaded[64], empty[] = DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=";
-    char *const changes[] = {empty, NULL};
+    char loaded[64];
     if (!deneb_print_is_cluster_guid(guid))
         return;
     snprintf(loaded, sizeof(loaded), "%s", guid);
     /* Without this save the next print only asks again. */
-    if (deneb_settings_save_planned(plan_confirmation, loaded, changes))
+    if (clear_material_record(loaded))
         fprintf(stderr, "settings: the loaded material was not saved\n");
 }

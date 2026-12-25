@@ -820,7 +820,7 @@ static lv_obj_t *open_mismatch(void)
         snprintf(nozzle.loaded, sizeof(nozzle.loaded), "%s mm", review.nozzle);
     snprintf(nozzle.target, sizeof(nozzle.target), "%s mm", review.required.nozzle_size);
     lv_obj_t *page = ui_create_screen(8, 0, false), *status;
-    lv_obj_t *actions = print_conflict_card(page, review_name(), &material, &nozzle, &status);
+    lv_obj_t *actions = print_conflict_card(page, review_name(), &material, &nozzle, &status, NULL);
     ui_create_btn(actions, 132, 38, locale_get("print_conflict.cancel"), &deneb_font_12,
                   UI_BTN_DEFAULT, mismatch_cancel, NULL, NULL);
     lv_obj_t *proceed = ui_create_btn(actions, 140, 38, locale_get("print_conflict.continue"),

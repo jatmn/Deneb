@@ -150,14 +150,21 @@ static void drain(void)
 }
 
 /* The nozzle size that the owner has set, as uci returns it */
-static void set_nozzle(const char *dir, const char *size)
+/* The settings with this nozzle, and with a material that may still be in it */
+static void write_settings(const char *dir, const char *size, const char *older)
 {
     char path[128];
     snprintf(path, sizeof(path), "%s/uci", dir);
     FILE *f = fopen(path, "w");
     assert(f);
-    fprintf(f, "#!/bin/sh\n[ \"$3\" = " DENEB_PROFILE_SECTION "nozzle_size ] && echo %s\n", size);
+    fprintf(f, "#!/bin/sh\n[ \"$2\" = show ] && echo \"" DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='%s'\"\n"
+            "[ \"$2 $3\" = \"get " DENEB_PROFILE_SECTION "nozzle_size\" ] && echo %s\nexit 0\n", older, size);
     assert(!fclose(f) && !chmod(path, 0700));
+}
+
+static void set_nozzle(const char *dir, const char *size)
+{
+    write_settings(dir, size, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
 }
 
 /* All lines reached the controller, in this order. */
@@ -422,6 +429,7 @@ int main(int argc, char **argv)
     assert(argc == 2);
     char tools[] = "/tmp/deneb-material-nozzle-XXXXXX";
     assert(mkdtemp(tools) && !setenv("PATH", tools, 1));
+    set_nozzle(tools, "0.4");
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
     deneb_print_service_init(&svc);
     svc.serial.fd = wire[0];
@@ -513,6 +521,21 @@ int main(int argc, char **argv)
         drain();
         assert(submit(last_frame) < 0 && !svc.gcode_queue_active);
     }
+    /* Without the record, a print could start with an empty nozzle. The
+     * settings may also be unreadable. Load is not concerned. */
+    for (int readable = 0; readable < 2; ++readable) {
+        if (readable) {
+            write_settings(tools, "0.4", "");
+        } else {
+            char uci[128];
+            snprintf(uci, sizeof(uci), "%s/uci", tools);
+            assert(!unlink(uci));
+        }
+        uint64_t before = svc.status.manual_id;
+        assert(action("unload", 210, 210) < 0 && !svc.gcode_queue_active);
+        assert(svc.status.manual_id == before && svc.status.head_t_set == 210);
+    }
+    set_nozzle(tools, "0.4");
     assert(!action("unload", 210, 210));
     char retry[sizeof(last_frame)];
     strcpy(retry, last_frame);

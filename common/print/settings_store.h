@@ -29,8 +29,13 @@ int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context,
  * loaded. If it is the selected one, nothing older is left in the nozzle. */
 void deneb_settings_confirm_material(const char *guid);
 
+/* A person has seen the new material come out, so nothing older is left in
+ * the nozzle. Returns zero if that is saved, or was already. */
+int deneb_settings_confirm_load(void);
+
 /* The filament leaves the nozzle. No print may count on the selected material
- * until a person confirms that it is loaded again. */
+ * until a person confirms that it is loaded again. The print service refuses
+ * an unload without this record. */
 int deneb_settings_unload_material(void);
 
 #endif

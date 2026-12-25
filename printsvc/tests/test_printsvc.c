@@ -5555,8 +5555,14 @@ static void test_unconfirmed_material_registration(void)
     f = fopen(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, "w");
     assert(f && fputs(abs, f) >= 0 && !fclose(f));
     deneb_settings_confirm_material(pla);
-    assert(deneb_settings_unload_material() && !unlink("unreadable"));
-    assert(!strcmp(older_material(), abs));
+    assert(deneb_settings_unload_material() && deneb_settings_confirm_load());
+    assert(!unlink("unreadable") && !strcmp(older_material(), abs));
+
+    /* A confirmed load leaves nothing of the older material. */
+    assert(!deneb_settings_confirm_load() && !strcmp(older_material(), ""));
+    assert(!deneb_settings_confirm_load() && !strcmp(older_material(), ""));
+    f = fopen(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, "w");
+    assert(f && fputs(abs, f) >= 0 && !fclose(f));
 
     /* After an unload the selected material is not loaded any more. The
      * record of an older one stays, because its rest is still in the nozzle. */
@@ -5572,6 +5578,14 @@ static void test_unconfirmed_material_registration(void)
     assert(!*job.job.origin_material_guid);
     deneb_settings_confirm_material(pla);
     assert(!strcmp(older_material(), ""));
+
+    /* A selection that is no GUID counts as the default material, and so does
+     * its record: a record that names nothing would not be one. */
+    f = fopen(DENEB_PROFILE_MATERIAL_KEY, "w");
+    assert(f && fputs("PLA", f) >= 0 && !fclose(f));
+    assert(!deneb_settings_unload_material());
+    assert(!strcmp(older_material(), DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
+    assert(!unlink(DENEB_PROFILE_NOZZLE_MATERIAL_KEY));
 
     assert(!unlink("uci") && !unlink("test.gcode") && !unlink(DENEB_PROFILE_MATERIAL_KEY));
     assert(access(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, F_OK));

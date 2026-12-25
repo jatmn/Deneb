@@ -151,5 +151,22 @@ USB and from the card.
 [deneb-setup-tests](../../ui/tests/test_setup.c) lets the panel select another
 material while the answer for the earlier one is saved.
 
+### A change while the job waits
+
+2026-12-24 · **HOST · EMULATED**. The same day on a new emulated printer that was
+set up on its panel. Its image was a test merge of `main` with #758, #766, #771
+and #776, and the panel program, the print service and the API came from this
+change before its rebase on #758. PLA was selected.
+
+| Step on the panel | Result |
+| --- | --- |
+| **Unload** while another program held the settings lock | **Save failed**, no filament move, no record |
+| **Unload** after the lock was free | Record saved, the feeder pulled back until **Stop** |
+| PLA file from the upload route | Waits, installed material **Unknown**, three buttons |
+| **Change Material**, then back | The same question again, the job still waits |
+| **Change Material**, **Set**, **Load**, **Done** | Heated and fed at the front, 2 mm back, nozzle off, record gone |
+| Back to the question | Installed **PLA**, required **PLA**, no warning text |
+| **Continue Anyway** | The print started |
+
 The emulator has no filament. Whether 2 mm stop the oozing, and how far a
 person has to push the filament by hand, is not tested.

@@ -106,6 +106,7 @@ as a safety or release blocker does.
    material/nozzle conflict pages. Deneb requires selecting a USB file before
    starting it. For queued network jobs the full touchscreen compares installed
    and requested material and nozzle values before Continue Anyway or Cancel.
+   Its Change Material opens the Material pages while the job waits.
    The USB review shows the preview from a G-code header or a UFP archive,
    or a No preview frame. For a G-code file whose material or nozzle differs,
    Start opens the same comparison page with Cancel and Continue Anyway

@@ -138,7 +138,8 @@ can match a job with the printer before the filament is changed. It does not
 count for the start of a print until a person confirms that it is loaded:
 with **Done** after a load, with **Already in the nozzle**, or by continuing a
 job that needs it. **Unload** on the touchscreen ends that confirmation before
-the filament moves. Without a confirmation the job waits and names the loaded material as
+the filament moves, and the print service refuses an unload without that
+record. A job that names no material starts as before. Without a confirmation the job waits and names the loaded material as
 unknown, with an empty `origin_id` in the material change. Nothing counts as
 loaded while the settings cannot be read.
 `deneb_print_profile_read_materials` owns this rule for uploads, saved jobs, USB

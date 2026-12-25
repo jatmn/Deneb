@@ -221,9 +221,9 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
-  <a class="deneb-zoom" href="/images/screens/print-conflict.png" data-title="Print conflict" data-caption="Compares the installed material and nozzle against the file. Choose Continue Anyway or Cancel.">
+  <a class="deneb-zoom" href="/images/screens/print-conflict.png" data-title="Print conflict" data-caption="Compares the installed material and nozzle against the file. A job from Cura or the Web UI also offers Change Material and waits meanwhile.">
     <div class="deneb-bezel">
-      <img src="/images/screens/print-conflict.png" width="320" height="240" alt="Print conflict screen">
+      <img src="/images/screens/print-conflict.png" width="320" height="240" alt="Print conflict screen with Cancel, Change Material and Continue Anyway">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -231,7 +231,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Print conflict</h3>
-    <p>Compares the installed material and nozzle against the file. Choose Continue Anyway or Cancel.</p>
+    <p>Compares the installed material and nozzle against the file. A job from Cura or the Web UI also offers Change Material and waits meanwhile.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
@@ -972,6 +972,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 
 - **Browse USB folders:** insert a FAT32 drive and open **Print from USB**. Deneb mounts the first partition read-only and shows 32 entries per page; tap the up-arrow row to go up one folder. Files and folders that the drive marks hidden, such as the `System Volume Information` folder from Windows, are not listed. If a scan times out or shows **USB scan incomplete**, tap Refresh or replug the drive.
 - **Review before starting:** tap **Review print** to check the embedded PNG thumbnail (if present), estimated duration, and required material and nozzle (`?` means the file omitted that field). If material or nozzle differs from what is configured, **Start Print** opens **Print conflict** so you can confirm or cancel. The loaded material is **Unknown** after **Unload**, and while nobody has confirmed the selected one: load it and tap **Done**, or switch on [Already in the nozzle](/images/screens/material-confirm.png) in **Set Material**. **Continue Anyway** also settles this when the file needs the selected material, so choose it only if that material is loaded.
+- **Change the material while a job waits:** when a job from Cura, the Web UI or Digital Factory waits because of the material, tap **Change Material** on [Print conflict](/images/screens/print-conflict.png). The job stays in the queue while you [select and load the material](#materials-and-temperatures). When you leave the Material pages, the question comes back and shows what is loaded now. The job starts only when you tap **Continue Anyway** there, or continue it in the Web UI.
 - **Save to microSD (or extract UFP):** plain G-code can print directly from USB. The printer reads the file until the print ends, so leave the drive in: pulling it out ends the print. Tap **Save G-code** to copy G-code or extract a `.ufp` archive into **Saved jobs** on the microSD card without overwriting existing files—once the review shows `deneb-uploads/`, you can remove the USB drive. Deneb refuses a file when the size in its header is incomplete, unreadable, or outside 223 × 220 × 205 mm. [Travel moves count toward that size](/docs/cura/#4-verify-the-connection).
 - **Delete a saved job:** in **Saved jobs**, select the job and tap **Review print**, then [Delete](/images/screens/saved-job-review.png). [The next page names the job](/images/screens/saved-job-delete.png); tap **Delete** there to remove it from the microSD card for good. Deneb keeps the job and says why if the printer is busy, a file is being uploaded, or the file or card changed after the list was loaded. If the result is [unconfirmed](/images/screens/saved-job-unconfirmed.png), the job may be back after a restart, so check **Saved jobs** again. Files on a USB drive are never deleted.
 - **Pause, Resume, and Stop:** **Status** and **Print from USB** show whether each command was accepted, **Failed**, or **Unconfirmed** (check the printer before retrying; Deneb never retries automatically). Remaining time stays visible even [while paused](/images/screens/print-usb-paused.png). **Pause** is grey while **Resume** heats the nozzle, and until the file has set a nozzle temperature. If the nozzle target was off when paused, **Resume** stays disabled—use **Stop**. **Stop** [asks first](/images/screens/stop-print.png), because a stopped print cannot be continued: tap **Stop** again to end it or **No, go back** to leave it as it is. It does not ask during a controller fault, when only a heater is on, or when you repeat a Stop that was not carried out.
@@ -988,7 +989,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 - **Change the filament:** open **Material → Load / Change Material**.
   1. If the new filament is another material, select it under **Material → Set Material** first. The printer needs to know both materials to suggest the right temperature.
   2. Check the temperature and tap **Set**. The printer homes, moves the head to the front and then heats the nozzle, so keep your hands clear.
-  3. Tap **Unload** and read the steps, then tap **Unload** again. When the feeder stops, open its lever and pull the rest of the filament out by hand. Until you confirm the next load with **Done**, a print asks what is loaded before it starts. Skip this step if the feeder is empty.
+  3. Tap **Unload** and read the steps, then tap **Unload** again. When the feeder stops, open its lever and pull the rest of the filament out by hand. Until you confirm the next load with **Done**, a file that names its material asks before it starts. A file without a material does not, so check such a file yourself. If the page says **Save failed** or **Save unconfirmed**, the printer could not note the unload and the feeder did not move: tap **Unload** again. Skip this step if the feeder is empty.
   4. Tap **Load** and [follow the steps](/images/screens/load-steps.png): open the feeder lever, push the new filament in until it reaches the nozzle, close the lever. Then tap **Load** again. **Done** stays grey until the feeder moves.
   5. Tap **Done** when clean filament comes out of the nozzle. The feeder pulls the filament back 2 mm and the nozzle switches off.
 - **Load without a tap on Done:** the load ends after three minutes in the same way. If clean filament came out, tap **Done** now. If not, heat and load again.

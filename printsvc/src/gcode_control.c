@@ -688,6 +688,15 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
     deneb_gcode_material_move_sequence_t seq = {0};
     if (target != previous || !material_ready(svc, target))
         goto refused;
+    /* A print starts without a question if its material counts as loaded. End
+     * that before the filament leaves, whoever asks for the unload. */
+    if (!strcmp(action, "unload")) {
+        deneb_print_profile_materials_t materials;
+        if (deneb_print_profile_read_materials(&materials) || materials.confirmed[0]) {
+            deneb_command_reply_error(reply, reply_sz, "unload not recorded in the settings");
+            return -1;
+        }
+    }
     float nozzle = deneb_print_profile_nozzle_ratio();
     if (!strcmp(action, "feed") || !strcmp(action, "retract")) {
         if (deneb_gcode_format_extrude(!strcmp(action, "feed") ? 1 : -1,

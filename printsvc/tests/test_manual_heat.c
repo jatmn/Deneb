@@ -4,9 +4,11 @@
 #include "gcode_control.h"
 #include "manual_request.h"
 #include "material_workflow.h"
+#include "print_profile.h"
 #include "status_state.h"
 
 #include <inttypes.h>
+#include <sys/stat.h>
 
 enum { MINUTE = 60000, STEP = 1000 };
 
@@ -336,13 +338,18 @@ static void test_job(void)
 int main(void)
 {
     char dir[] = "./manual-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
+    assert(mkdtemp(dir) && !chdir(dir) && !setenv("PATH", ".", 1));
+    /* The touchscreen has recorded the unload in the settings. */
+    FILE *uci = fopen("uci", "w");
+    assert(uci && fputs("#!/bin/sh\n[ \"$2\" != show ] || echo \"" DENEB_PROFILE_NOZZLE_MATERIAL_KEY
+                        "='" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "'\"\n", uci) >= 0);
+    assert(!fclose(uci) && !chmod("uci", 0700));
     test_targets();
     test_confirmation();
     test_commands();
     test_material();
     test_restart();
     test_job();
-    assert(!chdir("..") && !rmdir(dir));
+    assert(!unlink("uci") && !chdir("..") && !rmdir(dir));
     return 0;
 }
