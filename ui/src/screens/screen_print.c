@@ -18,6 +18,9 @@
 #include "usb_child.h"
 #include <sys/socket.h>
 static unsigned long long listed_drive;
+/* The drive that lookups keep while it is there. Each answer sets it, and
+ * Refresh and closing clear it. A late or failed lookup changes nothing. */
+static unsigned long long chosen_drive;
 static bool scanning, discard_scan, retry_listing, retry_review;
 /* The last lookup failed. A list load that waits for the next one says so. */
 static bool lookup_failed;
@@ -1340,7 +1343,7 @@ static lv_obj_t *open_review(void)
  * it loads without another tap once the identity is confirmed. */
 static void refresh_review(void)
 {
-    unsigned long long drive;
+    unsigned long long drive = chosen_drive;
     usb_lookup_t check = usb_media_lookup(&drive);
     if (check != USB_LOOKUP_FAILED && (check != USB_LOOKUP_READY || drive == listed_drive))
         return;
@@ -1357,6 +1360,8 @@ static usb_lookup_t listing_identity(unsigned long long *drive, bool page_change
     usb_lookup_t check = usb_media_lookup(drive);
     bool repeated = lookup_failed;
     lookup_failed = check == USB_LOOKUP_FAILED;
+    if (check == USB_LOOKUP_READY)
+        chosen_drive = *drive;
     if (!lookup_failed || page_change)
         return check;
     if (!retry_listing)
@@ -1486,7 +1491,7 @@ static void review_cb(lv_event_t *e)
 #ifdef DENEB_RAM_PREVIEW
     if (scanning)
         return;
-    unsigned long long drive;
+    unsigned long long drive = chosen_drive;
     /* As for a list tap, never review on a reading from before this tap. */
     usb_media_lookup_fresh();
     usb_lookup_t check = listing_identity(&drive, false);
@@ -1687,7 +1692,7 @@ static void refresh_usb(void)
     if (!file_list)
         return;
     usb_child_finished(&retired_reader);
-    unsigned long long drive;
+    unsigned long long drive = chosen_drive;
     bool queued = retry_review, failed = lookup_failed;
     usb_lookup_t check = listing_identity(&drive, false);
     if (check != USB_LOOKUP_READY) {
@@ -1756,7 +1761,10 @@ static void refresh_usb(void)
 
 static void load_file_page(unsigned offset, bool refresh)
 {
-    unsigned long long drive;
+    /* Refresh looks for any drive. Another page belongs to this one. */
+    if (refresh)
+        chosen_drive = 0;
+    unsigned long long drive = chosen_drive;
     /* A refresh may have left a request open from before this tap. The
      * stick may have changed since, so never load a page on its answer. */
     usb_media_lookup_fresh();
@@ -2085,7 +2093,7 @@ static void print_destroy(void)
     usb_media_unpublish();
 #endif
 #ifdef DENEB_RAM_PREVIEW
-    listed_drive = 0;
+    listed_drive = chosen_drive = 0;
     retry_listing = false;
     retry_review = false;
     lookup_failed = false;

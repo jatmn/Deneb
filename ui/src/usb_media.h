@@ -16,6 +16,9 @@
  * for DENEB_USB_TIMEOUT_MS, has exited or cannot start, and the next lookup
  * starts another one. PENDING and FAILED clear the output.
  *
+ * Pass the drive that the screen shows, so that it stays the answer while
+ * it is there, whatever else is plugged in. Pass zero to find any drive.
+ *
  * Freshness: the helper reads the drive only after it receives a request.
  * READY reports a reading whose request a lookup sent no more than
  * USB_LOOKUP_FRESH_MS before this call and after the last

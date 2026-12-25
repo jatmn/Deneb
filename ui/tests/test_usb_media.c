@@ -57,7 +57,10 @@ static pid_t mock_waitpid(pid_t pid, int *status, int options)
 #define ROOT "1 0 0:1 / / rw - rootfs rootfs rw\n"
 #define MOUNTED ROOT "2 1 8:1 / /mnt/sda1 ro,nodev,noexec,nosuid - vfat /proc/self/fd/7 ro\n"
 
-static const char *sys_path = "/sys/devices/platform/usb1/1-1/host0/target0/block/sda/sda1";
+/* The disk that is plugged in, one more or 0, and where sysfs shows them. */
+static char disk = 'a', second_disk;
+static const char *sys_path = "/sys/devices/platform/usb1/1-1/host0/target0";
+static int first_partition(char letter) { return (letter - 'a') * 16 + 1; }
 static const char *mount_table = ROOT;
 static const char *sequence_text = "100\n";
 static bool identity_fixture;
@@ -91,7 +94,12 @@ static FILE *mock_info(const char *path, const char *mode)
     if (!strcmp(path, "/proc/self/mountinfo"))
         data = mount_table;
     else {
-        assert(!strcmp(path, "/sys/block/sda/diskseq"));
+        char letter;
+        assert(sscanf(path, "/sys/block/sd%c/diskseq", &letter) == 1 && strstr(path, "/diskseq"));
+        if (letter != disk) {
+            assert(letter == second_disk);
+            return fmemopen("7\n", 2, "r");
+        }
         ++sequence_reads;
         if (identity_fixture) {
             if (!access("absent", F_OK))
@@ -113,19 +121,25 @@ static FILE *mock_info(const char *path, const char *mode)
 }
 static char *mock_path(const char *path, char *out)
 {
-    assert(!strcmp(path, "/sys/dev/block/8:1"));
-    assert(snprintf(out, PATH_MAX, "%s", sys_path) < PATH_MAX);
+    int number;
+    assert(sscanf(path, "/sys/dev/block/8:%d", &number) == 1 && number % 16 == 1);
+    char letter = 'a' + number / 16;
+    assert(letter == disk || letter == second_disk);
+    assert(snprintf(out, PATH_MAX, "%s/block/sd%c/sd%c1", sys_path, letter, letter) < PATH_MAX);
     return out;
 }
 static bool no_partition;
 static int mock_stat(const char *path, struct stat *st)
 {
-    assert(!strcmp(path, "/dev/sda1"));
-    if (no_partition) {
+    char letter, end;
+    assert(sscanf(path, "/dev/sd%c1%c", &letter, &end) == 1 && letter >= 'a' && letter <= 'p');
+    if (identity_fixture)
+        second_disk = access("earlier", F_OK) ? 0 : 'a';
+    if (no_partition || (letter != disk && letter != second_disk)) {
         errno = ENOENT;
         return -1;
     }
-    *st = (struct stat){.st_mode=S_IFBLK, .st_rdev=makedev(8, 1)};
+    *st = (struct stat){.st_mode=S_IFBLK, .st_rdev=makedev(8, first_partition(letter))};
     return 0;
 }
 static int source_set, readonly;
@@ -142,7 +156,9 @@ static int mock_umount2(const char *target, int flags)
 }
 static int mock_open(const char *path, int flags)
 {
-    assert(!strcmp(path, "/dev/sda1"));
+    char expected[] = "/dev/sda1";
+    expected[strlen("/dev/sd")] = disk;
+    assert(!strcmp(path, expected));
     assert(flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
     return partition_fd = fcntl(partition_file, F_DUPFD_CLOEXEC, 0);
 }
@@ -152,7 +168,9 @@ static int mock_fstat(int fd, struct stat *st)
     assert(fd >= 0);
     if (!same_object(fd, partition_file))
         return fstat(fd, st);
-    int rc = mock_stat("/dev/sda1", st);
+    char path[] = "/dev/sda1";
+    path[strlen("/dev/sd")] = disk;
+    int rc = mock_stat(path, st);
     /* Reuse the validated descriptor number before BLKGETDISKSEQ. */
     if (substitute_fd >= 0) {
         assert(dup2(substitute_fd, fd) == fd);
@@ -310,17 +328,19 @@ static int mock_openat(int dir, const char *name, int flags)
 #undef lstat
 
 /* A helper that is still starting or reading is late, never failed. */
-static void expect_identity(unsigned long long expected)
+static void expect_identity_with(unsigned long long in_use, unsigned long long expected)
 {
-    unsigned long long current;
+    unsigned long long current = in_use;
     long long until = usb_milliseconds() + 5000;
     usb_lookup_t lookup;
     while ((lookup = usb_media_lookup(&current)) != USB_LOOKUP_READY) {
         assert(lookup == USB_LOOKUP_PENDING && !current && usb_milliseconds() < until);
         usleep(10000);
+        current = in_use;
     }
     assert(current == expected);
 }
+static void expect_identity(unsigned long long expected) { expect_identity_with(0, expected); }
 
 static pid_t pause_lookup(void)
 {
@@ -562,6 +582,23 @@ static void check_identity_timeout(void)
     assert(!close(open("absent", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     expect_identity(0);
     assert(!retired_identity && !unlink("absent"));
+
+    /* A second drive under an earlier letter is no change for a screen that
+     * uses the first one, not with a new helper either. A new search finds
+     * it, and so does that screen once its own drive has gone. */
+    expect_identity(100);
+    assert(!close(open("earlier", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    expect_identity_with(100, 100);
+    stop_identity();
+    expect_identity_with(100, 100);
+    expect_identity(7);
+    expect_identity_with(100, 100);
+    assert(!close(open("absent", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+    expect_identity_with(100, 7);
+    assert(!unlink("absent"));
+    expect_identity_with(7, 7);
+    assert(!unlink("earlier"));
+    expect_identity_with(7, 100);
     assert(!close(identity_fd));
     int status;
     assert(waitpid(identity_pid, &status, 0) == identity_pid);
@@ -746,6 +783,38 @@ static void check_publish(void)
     fresh_child(MOUNTED);
     assert(publish_mount() && !moves);
     no_partition = false;
+
+    /* A drive that was pulled out while it was listed kept its letter. The next
+     * one is found under any other, but not while the old one has the name. */
+    publishing = true;
+    const char *path = sys_path;
+    for (disk = 'b'; disk <= 'p'; ++disk) {
+        fresh_child(MOUNTED);
+        assert(publish_mount() && !moves);
+        fresh_child(ROOT);
+        assert(!publish_mount() && moves == 1 && scan_disk == 100);
+        expect_released();
+        /* This one is not on the USB bus, so it is no empty list either. */
+        sys_path = "/sys/devices/platform/host0/target0";
+        fresh_child(ROOT);
+        assert(publish_mount() && !moves);
+        sys_path = path;
+        /* A second drive under an earlier letter changes nothing for the first. */
+        fresh_child(ROOT);
+        assert(!publish_mount());
+        usb_print_mount_t listed = {scan_disk, scan_mount};
+        second_disk = 'a';
+        assert(disk_sequence() == 7 && usb_media_id(usb_file) == 100);
+        assert(usb_media_print_current(&listed, usb_file));
+        scan_mount = scan_disk = 0;
+        assert(attach(100, false) >= 0 && scan_disk == 100 && !close(volume_fd));
+        sequence_text = "101\n";
+        assert(!usb_media_id(usb_file) && !usb_media_print_current(&listed, usb_file));
+        second_disk = 0;
+    }
+    fresh_child(ROOT);
+    disk = 'a';
+    publishing = false;
 
     /* Detaching never waits for the drive and always replaces the old name. */
     detaches = 0;
@@ -1111,6 +1180,7 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--usb-identity")) {
         identity_fixture = true;
+        disk = 'b';
         /* A cold start: the program is not ready to answer yet. */
         while (!access("cold-start", F_OK))
             usleep(1000);
@@ -1149,7 +1219,7 @@ int main(int argc, char **argv)
     check_hidden(fileno(other));
     assert(partition_fd == -1);
     const char *good = sys_path;
-    sys_path = "/sys/devices/platform/host0/target0/block/sda/sda1";
+    sys_path = "/sys/devices/platform/host0/target0";
     assert(!disk_sequence() && !usb_media_root("100", path, sizeof(path)));
     sys_path = good;
     const char *bad[] = {NULL, "0\n", "-1\n", "1\n2\n", "1x\n", "18446744073709551616\n"};
@@ -1167,6 +1237,8 @@ int main(int argc, char **argv)
     mount_table = MOUNTED;
     assert(!usb_media_root("100", path, sizeof(path)));
     mount_table = ROOT "3 1 8:1 / /other ro - vfat /dev/sda1 ro\n";
+    assert(!usb_media_root("100", path, sizeof(path)));
+    mount_table = ROOT "3 1 8:17 / /other ro - vfat /dev/sdb1 ro\n";
     assert(!usb_media_root("100", path, sizeof(path)));
     mount_table = ROOT;
     assert(!usb_media_root("101", path, sizeof(path)));

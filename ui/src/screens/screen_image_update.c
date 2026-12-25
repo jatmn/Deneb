@@ -419,6 +419,7 @@ static void start_reader(void)
 #ifdef DENEB_USB_MEDIA
     /* A cold identity helper may need many UI ticks. Keep checking, before
      * opening any volume, until it answers or the lookup gives up. */
+    update_drive = 0;
     usb_lookup_t lookup = usb_media_lookup(&update_drive);
     if (lookup == USB_LOOKUP_PENDING)
         return;
@@ -447,7 +448,7 @@ static void refresh_scan(void)
     if (count != SCANNING)
         usb_child_finished(&update_pending);
     if (requested && count >= 0) {
-        unsigned long long drive;
+        unsigned long long drive = update_drive;
         usb_lookup_t lookup = usb_media_lookup(&drive);
         /* Wait for a late identity reply, but never publish a new
          * count before the disk is confirmed again. */

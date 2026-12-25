@@ -178,7 +178,7 @@ and switches setup to USB import. It reboots after a successful audit.
 **Keep USB storage disconnected until the bootloader command prompt is
 confirmed.** The bootloader can enter USB firmware recovery on timeout, even with a read-only stick.
 In the [RAM preview](../image/README.md#menus-and-storage-in-one-ram-session),
-**Print from USB** temporarily mounts the first partition (`/dev/sda1`) of
+**Print from USB** temporarily mounts the first partition of
 one trusted FAT drive read-only for each scan or review. Remove the stick
 directly when done.
 Removing or replacing it clears the selection. Printing, heating and motion
