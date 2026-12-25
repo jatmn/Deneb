@@ -1875,7 +1875,7 @@ static void test_motion_sender_policy(void)
            DENEB_ERROR_COMMAND);
 
     deneb_flow_init(&flow);
-    deneb_motion_policy_abort(&policy);
+    deneb_motion_policy_abort(&policy, false);
     assert(deneb_motion_sender_apply_policy(&flow, &serial, 0, &policy) == 0);
     assert(flow.sent_count == policy.count);
     assert(deneb_flow_inflight(&flow) == policy.count);
@@ -6613,13 +6613,15 @@ static void test_job_poll_streams_after_preheat(void)
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 1), "M206 X0 Y0 Z0") == 0);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 2), "G28 X Y Z") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 1), "M220 S100") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 2), "M221 S100") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 3), "M206 X0 Y0 Z0") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 4), "G28 X Y Z") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
     assert(deneb_flow_inflight(&svc.flow) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 3),
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 5),
                   "G0 X105 Y0 F9000") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
@@ -6630,19 +6632,19 @@ static void test_job_poll_streams_after_preheat(void)
     assert(deneb_print_service_poll_job(&svc) == 1);
     /* No implicit G10 or substitute extrusion before the mode commands. */
     assert(deneb_flow_inflight(&svc.flow) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 4), "G90") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 6), "G90") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 5), "M82") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 7), "M82") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 6), "G92 E0") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 8), "G92 E0") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 7), "G0 F9000") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 9), "G0 F9000") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 0);
@@ -6652,8 +6654,8 @@ static void test_job_poll_streams_after_preheat(void)
     assert(svc.status.state == DENEB_PRINT_STATE_PRINTING);
     assert(deneb_flow_inflight(&svc.flow) == 1);
     assert(svc.status.flow_inflight == 1);
-    assert(svc.status.flow_sent == 9);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 8), "G1 X1 Y1") == 0);
+    assert(svc.status.flow_sent == 11);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 10), "G1 X1 Y1") == 0);
     assert(svc.status.job_queue_depth == 1);
     assert(svc.status.job_line_number == 2);
     assert(svc.status.planner_starvation_count == 1);
@@ -8856,9 +8858,11 @@ static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
     controller_acknowledge(wire[1], mode, NULL);
     assert(deneb_print_service_poll_motion(&svc) > 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    uint8_t offset = expect_controller_command(wire[1], "M206 X0 Y0 Z0");
-    controller_acknowledge(wire[1], offset, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
+    static const char *const reset[] = {"M220 S100", "M221 S100", "M206 X0 Y0 Z0"};
+    for (size_t i = 0; i < sizeof(reset) / sizeof(reset[0]); ++i) {
+        controller_acknowledge(wire[1], expect_controller_command(wire[1], reset[i]), NULL);
+        assert(deneb_print_service_poll_motion(&svc) > 0);
+    }
     uint8_t home = expect_controller_command(wire[1], "G28 X Y Z");
     assert(deneb_print_service_poll_job(&svc) == 0);
 
@@ -8945,7 +8949,7 @@ static void test_motion_policy(void)
 {
     deneb_motion_policy_t policy;
 
-    deneb_motion_policy_abort(&policy);
+    deneb_motion_policy_abort(&policy, false);
     assert(policy.count == 8);
     assert(strcmp(policy.commands[0], "M401") == 0);
     assert(strcmp(policy.commands[1], "M104 S0") == 0);
@@ -8967,8 +8971,8 @@ static void test_motion_policy(void)
     assert(strcmp(policy.commands[3], "M105") == 0);
     assert(strcmp(policy.commands[4], "M114") == 0);
     static const char *const moves[] = {
-        DENEB_GCODE_RELATIVE_MODE, "G1 X10 Y-10 E-6.5 F9000", "G1 Z3 F2400", "G28 X Y",
-        "G1 E6.5 F900", DENEB_GCODE_ABSOLUTE_MODE, DENEB_GCODE_HOME_Z,
+        "G92 E0", "M221 S100", DENEB_GCODE_RELATIVE_MODE, "G1 X10 Y-10 E-6.5 F9000", "G1 Z3 F2400",
+        "G28 X Y", "G1 E6.5 F900", DENEB_GCODE_ABSOLUTE_MODE, DENEB_GCODE_HOME_Z,
         DENEB_GCODE_FAN_OFF, DENEB_GCODE_WAIT_FOR_MOVES, DENEB_GCODE_DISABLE_ALL_STEPPERS};
     deneb_motion_policy_finish_moves(&policy, 210, true, 40, 200);
     assert(policy.count == sizeof(moves) / sizeof(moves[0]));
@@ -8976,12 +8980,12 @@ static void test_motion_policy(void)
         assert(strcmp(policy.commands[i], moves[i]) == 0);
     assert(deneb_motion_policy_contains_xy_home(&policy));
     deneb_motion_policy_finish_moves(&policy, 210, false, 40, 200);
-    assert(strcmp(policy.commands[1], "G1 E-6.5 F2700") == 0);
+    assert(strcmp(policy.commands[3], "G1 E-6.5 F2700") == 0);
     /* Too cold to give the filament back in time: no retract either. */
     deneb_motion_policy_finish_moves(&policy, 189, true, 40, 200);
     assert(policy.count == sizeof(moves) / sizeof(moves[0]) - 2);
-    assert(strcmp(policy.commands[1], "G1 Z3 F2400") == 0);
-    assert(strcmp(policy.commands[3], DENEB_GCODE_ABSOLUTE_MODE) == 0);
+    assert(strcmp(policy.commands[3], "G1 Z3 F2400") == 0);
+    assert(strcmp(policy.commands[5], DENEB_GCODE_ABSOLUTE_MODE) == 0);
 
     deneb_motion_policy_pause(&policy);
     assert(policy.count == 2);

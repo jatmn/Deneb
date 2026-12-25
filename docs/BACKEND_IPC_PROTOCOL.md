@@ -501,7 +501,9 @@ reports this condition. The live nozzle target is zero in both kinds of
 pause. A missing flag gives no assurance that Resume will be accepted.
 A changed position faults the job, including when detected by
 Resume itself. An accepted Resume enters Preparing. Reheating must be
-confirmed within ten minutes before the job continues.
+confirmed within ten minutes before the job continues. If the nozzle is still
+too cold then, the job ends like a Stop with the error `nozzle_timeout`. If it
+is hot but the controller did not confirm it, the job ends with a fault.
 Preparation and in-file heater prerequisites survive Pause. Neither
 operation adds any travel or extrusion.
 
@@ -517,7 +519,9 @@ printsvc acknowledges the repeat without restarting cleanup or its deadline.
 
 Print ABORT stops host submission, retires outstanding packets without
 replay, then queues Connect's `M401`, heater/fan shutdown, drain, default
-modes and motor release. Each command waits for the previous ACK. The
+modes and motor release. During the moves at the end of a job, `G1 E0` before
+the motor release feeds back what those moves have retracted and not yet
+returned. Each command waits for the previous ACK. The
 60-second deadline respects an earlier pending Pause deadline. Timeout
 or loss of sequence during cleanup leaves the service in error. Physical
 stop and cooling require separate observation.

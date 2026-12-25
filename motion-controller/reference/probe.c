@@ -238,7 +238,7 @@ static void check_move(int stop)
 {
     deneb_motion_policy_t policy;
     if (stop)
-        deneb_motion_policy_abort(&policy);
+        deneb_motion_policy_abort(&policy, false);
     else
         deneb_motion_policy_pause(&policy);
     if (!policy.count || strcmp(policy.commands[0], stop ? "M401" : "M400"))

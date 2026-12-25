@@ -34,7 +34,7 @@ nozzle's time starts when the plate is ready. Pause stops the count, and Resume
 continues it for the plate. The nozzle is off during Pause, so Resume heats it
 again within its own 10-minute limit.
 
-The limit is not a controller fault. The job ends through the same cleanup as
+None of these limits is a controller fault. The job ends through the same cleanup as
 an operator's Stop, and the reason stays in the status until the build plate is
 confirmed clear or another job starts. The print history saves `bed_timeout` or
 `nozzle_timeout` as the result.

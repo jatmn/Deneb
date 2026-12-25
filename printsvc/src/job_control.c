@@ -269,7 +269,8 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
 
     svc->abort_keeps_reason = svc->job_active && svc->abort_requested;
     if (svc->job_active) {
-        deneb_motion_policy_abort(&abort_policy);
+        deneb_motion_policy_abort(&abort_policy,
+            svc->finish_cleanup_pending == DENEB_FINISH_MOVE && svc->finish_cleanup_index > 0);
     } else {
         /* Manual cancellation restores modes without releasing the steppers. */
         static const char *commands[] = {

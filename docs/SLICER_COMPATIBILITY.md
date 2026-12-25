@@ -110,9 +110,11 @@ absolute-extrusion Marlin (legacy) G-code with firmware retraction,
 
 A job then runs in this order:
 
-1. Deneb sends `G90` and `M206 X0 Y0 Z0`, homes with `G28 X Y Z`, which lowers
-   the plate first, moves to X105 Y0, heats to any targets the request named,
-   then sends `G90`, `M82`, `G92 E0` and `G0 F9000`.
+1. Deneb sends `G90`, then `M220 S100` and `M221 S100`, so that no job runs
+   with the speed or flow override of the last one, even if that was stopped.
+   It sends `M206 X0 Y0 Z0`, homes with `G28 X Y Z`, which lowers the plate
+   first, moves to X105 Y0, heats to any targets the request named, then sends
+   `G90`, `M82`, `G92 E0` and `G0 F9000`.
 2. The reviewed start G-code sets `G90`, `M82` and `G92 E0`, sets the bed
    and nozzle with `M140` and `M104`, and waits with `M190` and `M109`.
    Deneb turns both waits into targets plus host waits.
@@ -123,7 +125,8 @@ A job then runs in this order:
    filament back 6.5 mm while the head moves 10 mm in X and in Y toward the
    middle, and lowers the plate 3 mm. It homes X and Y, pushes the 6.5 mm
    forward again, homes Z and switches the fan and the motors off. The next job
-   finds the filament where the end G-code left it. A nozzle
+   finds the filament where the end G-code left it. Before these moves, Deneb
+   sets the flow to 100 % with `M221 S100`. A nozzle
    below 190 °C keeps its filament and does not move aside. Above that, the
    sideways move also needs a position report and an X and Y origin that the
    file has not shifted: `G92 X` or `G92 Y` leaves it out until that axis is
