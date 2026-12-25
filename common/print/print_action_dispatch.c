@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "print_action_dispatch.h"
+#include "command_format.h"
 
 int deneb_print_action_dispatch(
     const deneb_print_action_plan_t *plan,
@@ -34,6 +35,8 @@ int deneb_print_action_dispatch(
             return -1;
     }
 
+    if (rc == DENEB_COMMAND_NOTHING_STOPPED)
+        return 0;
     if (rc == 0 && plan->clear_pending_after_success &&
         ops->clear_pending && ops->clear_pending(ops->ctx) != 0)
         return plan->kind == DENEB_PRINT_ACTION_PLAN_CLEAR_PENDING ?

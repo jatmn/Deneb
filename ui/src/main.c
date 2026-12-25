@@ -298,8 +298,10 @@ static void run_main_loop(void)
         bool check_prompts = now - last_conflict_poll >= CONFLICT_POLL_MS;
 #ifdef DENEB_TOUCH_SOUND
         /* The first report can arrive between prompt checks. Consume the
-         * startup sound now so opening a prompt skips it permanently. */
-        bool first_report = startup_sound && backend_get_state()->connected;
+         * startup sound now so opening a prompt skips it permanently. A print
+         * service that has just started is not ready yet, so wait for it. */
+        bool first_report = startup_sound && backend_get_state()->connected &&
+                            strcmp(backend_get_state()->current_req, DENEB_PRINT_REQ_STARTING);
         if (first_report) {
             startup_sound = false;
             check_prompts = true;

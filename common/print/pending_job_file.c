@@ -926,6 +926,23 @@ int deneb_pending_job_file_clear_key(const deneb_pending_job_key_t *key)
     return clear_matching(DENEB_PENDING_JOB_PATH, key->uuid, NULL, key);
 }
 
+int deneb_pending_job_file_clear_started(const char *uuid)
+{
+    if (!deneb_print_is_job_uuid(uuid))
+        return -1;
+    int fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+    if (fd < 0)
+        return errno == EWOULDBLOCK || errno == EINTR ? 1 : -1;
+    deneb_pending_job_file_t job;
+    int claimed = 1;
+    if (deneb_pending_job_file_load(DENEB_PENDING_JOB_PATH, &job) == 0 && !strcmp(job.uuid, uuid))
+        claimed = check_claim(fd, job.tracker, 1);
+    int result = claimed > 0 ? clear_matching_locked(fd, DENEB_PENDING_JOB_PATH, uuid, NULL, NULL) :
+                 claimed ? -1 : DENEB_COMMAND_STALE;
+    close(fd);
+    return result;
+}
+
 int deneb_pending_job_file_clear_after_stop_uuid(const char *uuid)
 {
     int rc = clear_matching(DENEB_PENDING_JOB_PATH, uuid, NULL, NULL);

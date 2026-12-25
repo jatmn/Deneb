@@ -530,6 +530,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         src/screens/screen_plate.c
         ../common/print/print_record.c ../common/print/record_file.c
         ../common/print/update_notice.c ../common/print/status_state.c
+        ../common/print/print_state_rules.c ../common/print/print_string.c
         src/app_fonts.c src/locale.c
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c
         src/fonts/deneb_font_i18n_16.c)

@@ -66,6 +66,12 @@ identity.
   [first-boot controller check](../image/README.md#first-boot-controller-check)
   has read the controller back. The service's own check cannot verify
   the physical controller.
+- A new process owns no work. It first turns both heaters off, ends the moves
+  that the controller still runs, and refuses jobs, manual commands and Resume
+  until the controller reports both targets as 0. Until then it does not answer
+  as idle or cold either. It moves nothing itself. It
+  also releases the queued upload of the print that its record names as
+  interrupted.
 - The service tries `M115` up to six times per connection. A firmware name
   alone leaves the machine and board unknown. The carried 1.5.3 controller
   reports only `PCB_ID:` and `BUILD:` under emulation. Both are published

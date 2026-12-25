@@ -270,7 +270,7 @@ static void test_material(void)
     assert(!unlink(path));
 }
 
-/* A restarted service finds the heaters on and does not know since when. */
+/* Heaters that are on without a command that this service knows of. */
 static void test_restart(void)
 {
     fake_start(&f, &svc);

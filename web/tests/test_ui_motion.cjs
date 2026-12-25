@@ -99,6 +99,13 @@ const heating = Object.assign({}, idle, {status: 'heating', native_stop_allowed:
 assert.equal(ui.motionAllowed(heating), false, 'standalone heat must not allow travel');
 ui.updateStatus(heating);
 assert.equal(fields['abort-print-btn'].disabled, false, 'standalone heat remains stoppable');
+// The print service has just started. Stop stays while it still reports a target.
+const starting = {...idle, status: 'pre_print', native_active: false};
+assert.equal(ui.motionAllowed(starting), false);
+ui.updateStatus({...starting, native_stop_allowed: true});
+assert.equal(fields['abort-print-btn'].disabled, false);
+ui.updateStatus(starting);
+assert.equal(fields['abort-print-btn'].disabled, true);
 ui.updateStatus(idle);
 assert.equal(fields['abort-print-btn'].disabled, true);
 assert.match(ui.pages.jobs(), /id="plate-waiting"/);
@@ -300,6 +307,9 @@ for (const name of catalogs) {
     ui.currentPage = 'status';
     ui.updateStatus(heating);
     assert.equal(fields['status-text'].textContent, strings['status.heating'], name);
+    ui.updateStatus(starting);
+    assert.ok(strings['status.preparing'], name);
+    assert.equal(fields['status-text'].textContent, strings['status.preparing'], name);
 
     ui.currentPage = 'about';
     for (const [, key] of ui.pages.about().matchAll(/data-i18n="([^"]+)"/g)) assert.ok(strings[key], key);
@@ -649,10 +659,13 @@ async function checkRecovery(app) {
     const feedback = fields['print-command-result'] = {};
     ui.updateStatus(running);
     const sent = commands.length;
-    ui.updateStatus({...running, pause_unavailable: true});
-    assert.ok(fields['pause-print-btn'].disabled && !fields['abort-print-btn'].disabled);
-    await app.cmd('pause');
-    assert.equal(commands.length, sent, 'a print that still prepares cannot be paused');
+    // A print that still prepares, and a print service that has just started.
+    for (const frame of [{...running, pause_unavailable: true}, {...starting, native_stop_allowed: true}]) {
+        ui.updateStatus(frame);
+        assert.ok(fields['pause-print-btn'].disabled && !fields['abort-print-btn'].disabled);
+        await app.cmd('pause');
+        assert.equal(commands.length, sent, 'neither can be paused');
+    }
     ui.updateStatus(running);
     assert.ok(!fields['pause-print-btn'].disabled);
     const pausing = app.cmd('pause');
@@ -816,6 +829,14 @@ async function checkRecovery(app) {
         await app.cmdAbort();
         assert.equal(cancelledResult.textContent, app.i18n.t('web.control.' + key));
     }
+    // A print service that has just started accepts Cancel and goes on cooling.
+    // Neither its status nor the deadline of the request may cast doubt on that.
+    app.api.request = async () => ({message: 'OK'});
+    await app.cmdAbort();
+    expire();
+    ui.updateStatus({...starting, native_stop_allowed: true});
+    assert.equal(cancelledResult.textContent, app.i18n.t('web.control.cancel_accepted'));
+    assert.equal(fields['abort-print-btn'].disabled, false);
     ui.currentPage = 'control';
     context.setTimeout = setTimeout;
     context.clearTimeout = clearTimeout;

@@ -127,6 +127,7 @@
   "web.sd.preview": "Preview (data / logs)",
   "web.sd.unavailable": "Card preview unavailable",
   "status.heating": "H34t1ng",
+  "status.preparing": "Pr3p4r1ng",
   "web.nav.skip": "Skip to content",
   "web.nav.status": "Status",
   "web.nav.control": "Control",

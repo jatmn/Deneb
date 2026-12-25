@@ -14,6 +14,7 @@
 #include "status_state.h"
 
 #include <poll.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -50,7 +51,7 @@ static bool cold_idle(deneb_print_service_t *svc)
 {
     const deneb_status_t *s = &svc->status;
     long long now = deneb_service_context_monotonic_ms();
-    return svc->serial_ready && !svc->startup_status_probe_pending &&
+    return svc->serial_ready && !svc->startup_heat_off && !svc->startup_status_probe_pending &&
            !svc->job_check && !svc->upload.attempt.high && !svc->abort_requested &&
            !svc->next_level_step &&
            !deneb_print_service_has_active_work(svc) && !svc->gcode_queue_count &&
@@ -74,6 +75,14 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
     if (!svc || !cmd || !reply || reply_sz == 0)
         return -1;
 
+    /* A service that has just started has no job, whatever the caller still
+     * shows, and the shutdown that runs is all that Stop could add. */
+    if (cmd->type == DENEB_COMMAND_ABORT && svc->startup_heat_off && !svc->status.fault &&
+        svc->status.state != DENEB_PRINT_STATE_ERROR) {
+        int n = snprintf(reply, reply_sz, "{\"status\":\"ok\",\"message\":\"switching off heaters\","
+                         "\"nothingStopped\":\"yes\"}");
+        return n >= 0 && (size_t)n < reply_sz ? 0 : -1;
+    }
     /* The status seen by the caller can predate a job change. Recheck
      * here in the same service iteration that applies the action. */
     if ((cmd->type == DENEB_COMMAND_PAUSE || cmd->type == DENEB_COMMAND_RESUME ||
@@ -104,6 +113,12 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
     }
     if (cmd->type == DENEB_COMMAND_GCODE || cmd->type == DENEB_COMMAND_MACRO ||
         cmd->type == DENEB_COMMAND_JOB || cmd->type == DENEB_COMMAND_RESUME) {
+        /* The shutdown must not undo a target that was set after it began. */
+        if (svc->startup_heat_off) {
+            deneb_command_reply_error(reply, reply_sz,
+                "switching off heaters after a restart, try again");
+            return -1;
+        }
 #ifdef DENEB_MAINTENANCE_LOCK
         /* Service dispatch is serialized. An owner taking exclusion after
          * this probe cannot obtain CHECK_COLD until this command has run.
@@ -126,7 +141,8 @@ int deneb_command_dispatch_handle(deneb_print_service_t *svc,
             return deneb_command_reply_ok(reply, reply_sz, "cold idle");
 
         case DENEB_COMMAND_CHECK_IDLE:
-            if (svc->status.fault || deneb_print_service_has_active_work(svc) ||
+            if (svc->status.fault || svc->startup_heat_off ||
+                deneb_print_service_has_active_work(svc) ||
                 (!strcmp(cmd->payload, DENEB_COMMAND_CHECK_IDLE_FORMAT) &&
                  controller_work_pending(&svc->flow)) ||
                 (svc->status.state != DENEB_PRINT_STATE_IDLE &&

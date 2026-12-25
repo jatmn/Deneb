@@ -284,7 +284,11 @@ errors until cleanup succeeds or the record is absent or replaced.
 The API status subscriber records history and never removes queue entries.
 Restarting the subscriber or missing an idle interval does not affect
 cleanup. If the print service itself restarts, its in-memory cleanup key
-is lost. The surviving claim blocks automatic retries. Use the
+is lost. The new service goes by the print record instead. If that says that
+a print was interrupted, it removes the queue entry with the same UUID, but
+only one whose start was claimed. A job that waits for the operator stays, and
+so does a newer entry. A service that stopped before the job had a record
+leaves the entry, and the surviving claim blocks automatic retries. Use the
 [operator recovery procedure](../website/content/docs/cura-technical.md#when-a-job-still-appears-pending-after-continue-or-cancel)
 after verifying the outcome and confirming idle.
 
@@ -448,12 +452,38 @@ Thirty minutes after the last use the service sends `M104 S0` and `M140 S0`.
 A new `M104` or `M140`, also with the same target, and a command or material
 action that moves filament count as use. Nothing else does, so fan and light
 commands leave the time as it is, also in a manual queue. The heaters wait for
-the end of such a queue. A restarted service counts from its own start. The
-limit never applies during a job, a pause or their cleanup.
+the end of such a queue. The limit never applies during a job, a pause or their
+cleanup.
 The targets stay in the status until the controller reports both as 0. Only
 then `heatOffId` appears. The service repeats lost packets or both commands
 every 3 seconds. After eight tries without that report it latches a `serial`
 error instead.
+
+A full print service that starts owns no work, so heaters that are on were left
+on by the process before it. It sends the same two commands first, and `M401`:
+the controller finishes the moves that it has, and a load would push filament
+into the cooling nozzle for minutes. No other motion command follows. The service
+keeps trying until the controller reports both targets as 0. Silence is no error
+here, because the controller can still be starting. Until then
+`JOB`, `GCODE`, `MACRO` and `RESUME` return `switching off heaters after a
+restart, try again`, so the shutdown cannot undo a newer target. `ABORT`, with or
+without a UUID, adds nothing and returns `ok` with `"nothingStopped":"yes"`. Clients
+take that as success, leave a waiting job in the queue and do not wait for the
+status to confirm a Stop. `PAUSE` returns `no active print to pause` and not
+`preparing`, because there is no print, and `pauseUnavailable` is absent.
+`CHECK_IDLE`,
+`CHECK_COLD` and `PLATE_CLEAR` are refused as during active work, because cold
+heaters do not show that the old moves have ended. No `heatOffId` appears. The
+status-only build keeps to its queries.
+
+The status says so too: `req` is `STARTING` until then, also while the controller
+still reports a target, and `Idle` right after it. `denebActive` is false, so
+nothing shows or records a print. The shared client rules take `STARTING` as busy
+for a print, a manual action, a new target, formatting the card and the removal
+prompt. `GET /api/v1/printer/status` returns `pre_print`, which the touchscreen
+and the Web show as Preparing. For Digital Factory and Cura the printer is then
+neither idle nor printing. `denebStopAllowed` stays true while a target is on.
+
 While Stop drains, `MANUAL_STOPPING` reports `aborting` with both active
 and stop flags false so no print is recorded.
 The normal job preparation state and active job flags are unchanged.

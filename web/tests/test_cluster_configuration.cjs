@@ -285,6 +285,34 @@ async function checkPendingActions(socketPath, tmp) {
     } finally {
         fs.unlinkSync(paused);
     }
+
+    // A print service that has just started has nothing to stop. The job that waits
+    // stays, also if the client still shows the last print. Nobody sees a failure.
+    const starting = path.join(tmp, 'service-starting');
+    const state = verb => requestJson(socketPath, '/api/v1/print_job/state', 2000, JSON.stringify(verb), 200);
+    const sent = accepted();
+    queue(12, material);
+    const waiting = fs.readFileSync(file, 'utf8');
+    const stops = [() => state('abort'), () => state('stop'), () => state('stop')];
+    for (const active of [false, true]) {
+        if (active) {
+            fs.writeFileSync(paused, '');
+            stops.push(() => action('abort'), () => action('stop'), () => remove(guid, 204));
+        }
+        for (const stop of stops) {
+            mark(starting);
+            const reply = await stop();
+            assert.ok(reply === '' || reply.message === 'OK');
+            assertAbsent(starting); // each one asked the service
+            assert.equal(fs.readFileSync(file, 'utf8'), waiting);
+        }
+    }
+    fs.unlinkSync(paused);
+    assert.deepEqual(accepted(), sent);
+    // After the start Stop also removes the job that waits, as before.
+    assert.deepEqual(await state('stop'), {message: 'OK'});
+    assertAbsent(file);
+    assert.deepEqual(accepted(), [...sent, 'ABORT']);
 }
 
 async function checkHeader(socketPath, store) {

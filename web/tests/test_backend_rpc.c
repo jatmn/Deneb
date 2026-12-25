@@ -65,7 +65,8 @@ static const struct {
     {"{\"status\":\"ok\",\"operation\":\"18446744073709551615\"}", 0},
     {"{\"status\":\"ok\",\"homesFirst\":\"yes\"}", DENEB_COMMAND_HOMES_FIRST},
     {"{\"shortened\":\"yes\",\"status\":\"ok\"}", DENEB_COMMAND_SHORTENED},
-    {"{\"status\":\"error\",\"shortened\":\"yes\"}", -1}
+    {"{\"status\":\"error\",\"shortened\":\"yes\"}", -1},
+    {"{\"status\":\"ok\",\"nothingStopped\":\"yes\"}", DENEB_COMMAND_NOTHING_STOPPED}
 };
 #ifdef TEST_WEB_BACKEND
 #include "../src/api_print_job.c"
@@ -468,6 +469,14 @@ static void test_plate_removal(void *pub)
     publish_until(pub, restored, DENEB_MANUAL_NONE);
     assert(!backend_zmq_get_cleanup_job(&job));
     assert(!strcmp(backend_zmq_get_client_status_label(), "printing"));
+    /* The print service has started again and still ends the last moves. */
+    publish_until(pub, "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"STARTING\","
+        "\"denebActive\":false,\"plateId\":\"123456789\"}", DENEB_MANUAL_COMPLETE);
+    assert(!strcmp(backend_zmq_get_status_label(), "pre_print"));
+    assert(!strcmp(backend_zmq_get_client_status_label(), "pre_print"));
+    assert(!backend_zmq_has_active_job() && !backend_zmq_get_cleanup_job(&job));
+    assert(!backend_zmq_print_start_allowed() && !backend_zmq_manual_action_allowed());
+    publish_until(pub, restored, DENEB_MANUAL_NONE);
     publish_manual_until(pub, DENEB_MANUAL_COMPLETE);
     assert(!strcmp(backend_zmq_get_client_status_label(), "idle"));
     assert(!backend_zmq_get_cleanup_job(&job));
@@ -1270,8 +1279,9 @@ static void *serve(void *socket)
         assert(zmq_send(socket, cases[i].reply, strlen(cases[i].reply), 0) >= 0);
     }
 #ifdef TEST_WEB_BACKEND
-    const char *replies[] = {"{\"status\":\"ok\"}", "{\"status\":\"stale\"}"};
-    for (size_t i = 0; i < 2; ++i) {
+    const char *replies[] = {"{\"status\":\"ok\"}", "{\"status\":\"stale\"}",
+        "{\"status\":\"ok\",\"nothingStopped\":\"yes\"}", "{\"status\":\"ok\"}"};
+    for (size_t i = 0; i < 4; ++i) {
         char request[128];
         const char frame[] = "ABORT<{\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
         int size = zmq_recv(socket, request, sizeof(request), 0);
@@ -1314,11 +1324,13 @@ static void *serve_cancel(void *peer)
     /* Explicit Stop on the touchscreen names the print that it shows. */
     static const char *const stops[] = {
         "ABORT<{\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}",
-        "ABORT<{\"uuid\":\"" DENEB_PRINT_DEFAULT_JOB_UUID "\"}", "ABORT<{}", "ABORT<{}"};
-    const char ok[] = "{\"status\":\"ok\"}";
-    for (size_t i = 0; i < 4; ++i) {
+        "ABORT<{\"uuid\":\"" DENEB_PRINT_DEFAULT_JOB_UUID "\"}", "ABORT<{}", "ABORT<{}",
+        "ABORT<{}", "ABORT<{}"};
+    for (size_t i = 0; i < sizeof(stops) / sizeof(stops[0]); ++i) {
+        const char *reply = i == 4 ? "{\"status\":\"ok\",\"nothingStopped\":\"yes\"}" :
+                                     "{\"status\":\"ok\"}";
         expect_frame(peer, stops[i]);
-        assert(zmq_send(peer, ok, sizeof(ok) - 1, 0) >= 0);
+        assert(zmq_send(peer, reply, strlen(reply), 0) >= 0);
     }
 #endif
     return NULL;
@@ -1378,7 +1390,7 @@ static void test_move_replies(void)
 }
 #endif
 
-static void test_pending_recovery(void)
+static void queue_job(void)
 {
     FILE *job = fopen(DENEB_PENDING_JOB_PATH, "wx");
     assert(job);
@@ -1388,6 +1400,11 @@ static void test_pending_recovery(void)
           "{\"type_of_change\":\"material_change\",\"origin_name\":\"PLA\","
           "\"target_name\":\"PETG\"}]}]", job);
     assert(fclose(job) == 0);
+}
+
+static void test_pending_recovery(void)
+{
+    queue_job();
     memset(&state, 0, sizeof(state));
     state.connected = true;
 #ifndef TEST_WEB_BACKEND
@@ -1463,6 +1480,15 @@ static void test_pending_recovery(void)
         deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
         assert(backend_stop_print() == 0);
     }
+    /* A print service that has just started has nothing to stop. The job that
+     * waits stays, and the next Stop asks again at once and removes it. */
+    state.has_native_active = true;
+    queue_job();
+    deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
+    assert(backend_stop_print() == DENEB_COMMAND_NOTHING_STOPPED);
+    assert(!backend_is_stop_print_inflight() && !access(DENEB_PENDING_JOB_PATH, F_OK));
+    assert(backend_stop_print() == 0 && backend_is_stop_print_inflight());
+    assert(access(DENEB_PENDING_JOB_PATH, F_OK) < 0 && errno == ENOENT);
 #endif
     assert(!pthread_join(thread, NULL));
 #ifdef TEST_WEB_BACKEND
@@ -1544,6 +1570,9 @@ int main(void)
     stop_guard.last_stop_ms -= STOP_INFLIGHT_MS;
     assert(backend_zmq_stop_print(state.uuid) == DENEB_COMMAND_STALE);
     assert(!stop_guard.in_flight);
+    /* If nothing was stopped, the next Stop asks the service again. */
+    assert(backend_zmq_stop_print(state.uuid) == DENEB_COMMAND_NOTHING_STOPPED);
+    assert(backend_zmq_stop_print(state.uuid) == 0);
     memset(&state, 0, sizeof(state));
     zmq_close(rpc_sock);
     rpc_sock = NULL;

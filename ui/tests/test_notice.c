@@ -405,6 +405,20 @@ static void test_plate(void)
     screen_plate.refresh();
     assert(!lv_obj_has_state(btn, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(msg), locale_get("plate.inspect")));
+    /* A service that has just started still ends the moves of the last job.
+     * It would refuse, also on a tap before the next refresh. */
+    strcpy(state.current_req, DENEB_PRINT_REQ_STARTING);
+    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
+    assert(!sends && lv_obj_has_state(btn, LV_STATE_DISABLED));
+    assert(!strcmp(lv_label_get_text(msg), locale_get("status.wait")));
+    state.nozzle_temp_cur = 180;
+    screen_plate.refresh();
+    assert(!strcmp(lv_label_get_text(msg), locale_get("plate.cool")));
+    state.nozzle_temp_cur = 37;
+    strcpy(state.current_req, DENEB_PRINT_REQ_IDLE);
+    screen_plate.refresh();
+    assert(!lv_obj_has_state(btn, LV_STATE_DISABLED));
+    assert(!strcmp(lv_label_get_text(msg), locale_get("plate.inspect")));
     /* A new service, heater target or loss of status between refresh and tap. */
     state.connected = false;
     lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);

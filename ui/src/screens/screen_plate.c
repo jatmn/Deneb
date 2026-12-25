@@ -28,11 +28,16 @@ static bool readings(const printer_state_t *s)
            reported(s->nozzle_temp_cur) && reported(s->bed_temp_cur);
 }
 
-static bool ready(const printer_state_t *s)
+static bool cool(const printer_state_t *s)
 {
     return readings(s) && s->nozzle_temp_set == 0 && s->bed_temp_set == 0 &&
-           s->nozzle_temp_cur < 60 && s->bed_temp_cur < 60 &&
-           !s->is_printing && !s->is_paused && !s->native_active;
+           s->nozzle_temp_cur < 60 && s->bed_temp_cur < 60;
+}
+
+static bool ready(const printer_state_t *s)
+{
+    return cool(s) && !s->is_printing && !s->is_paused && !s->native_active &&
+           !deneb_status_state_manual_busy(s);
 }
 
 static void show_readings(const printer_state_t *s)
@@ -43,7 +48,8 @@ static void show_readings(const printer_state_t *s)
         snprintf(values, sizeof(values), "%s %.1f °C     %s %.1f °C",
                  locale_get("status.nozzle"), (double)s->nozzle_temp_cur,
                  locale_get("status.bed"), (double)s->bed_temp_cur);
-    const char *key = !known ? "status.wait" : !ready(s) ? "plate.cool" :
+    const char *key = !known ? "status.wait" : !cool(s) ? "plate.cool" :
+                      !ready(s) ? "status.wait" :
                       unconfirmed ? "plate.retry" : "plate.inspect";
     if (strcmp(lv_label_get_text(message), locale_get(key)))
         lv_label_set_text(message, locale_get(key));

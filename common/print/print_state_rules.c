@@ -16,6 +16,11 @@ int deneb_print_req_is_manual_stopping(const char *req)
     return deneb_str_eq_ci(req, DENEB_PRINT_REQ_MANUAL_STOPPING);
 }
 
+int deneb_print_req_is_starting(const char *req)
+{
+    return deneb_str_eq_ci(req, DENEB_PRINT_REQ_STARTING);
+}
+
 int deneb_print_req_is_print(const char *req)
 {
     static const char *const print_reqs[] = {
@@ -322,7 +327,8 @@ const char *deneb_print_status_label_with_req(int connected, int has_error,
         return "aborting";
     if (is_active)
         return "printing";
-    if (native_active && deneb_print_req_is_lifecycle(req))
+    if (deneb_print_req_is_starting(req) ||
+        (native_active && deneb_print_req_is_lifecycle(req)))
         return DENEB_PRINT_PHASE_NAME_PRE_PRINT;
     return "idle";
 }
@@ -494,7 +500,8 @@ deneb_print_display_state_t deneb_print_display_state_with_req(
         return DENEB_PRINT_DISPLAY_STATE_HEATING;
     if (deneb_str_eq_ci(req, DENEB_PRINT_REQ_PAUSING))
         return DENEB_PRINT_DISPLAY_STATE_PAUSING;
-    if (has_preparing_context && time_total <= 0)
+    if (deneb_print_req_is_starting(req) ||
+        (has_preparing_context && time_total <= 0))
         return DENEB_PRINT_DISPLAY_STATE_PREPARING;
     if (is_printing)
         return DENEB_PRINT_DISPLAY_STATE_PRINTING;

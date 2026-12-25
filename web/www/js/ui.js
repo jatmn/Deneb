@@ -187,7 +187,8 @@ Deneb.ui = {
         var dot = document.getElementById('status-dot');
         var cls = 'status-dot ' + status;
         if (dot.className !== cls) dot.className = cls;
-        var key = status === 'heating' ? 'status.heating' : 'web.status.' + status;
+        var key = status === 'heating' ? 'status.heating' :
+            status === 'pre_print' ? 'status.preparing' : 'web.status.' + status;
         this.readout('status-text', Deneb.i18n.t(key, status));
 
         if (this.currentPage === 'status') {
@@ -300,7 +301,8 @@ Deneb.ui = {
         this.updatePrintDetails(data);
         var abort = document.getElementById('abort-print-btn');
         var disabled = !(data.is_printing || data.is_paused ||
-            ((!live || data.status === 'heating') && data.native_stop_allowed));
+            ((!live || data.status === 'heating' || data.status === 'pre_print') &&
+                data.native_stop_allowed));
         this.setDisabled(abort, disabled || !!Deneb.cancelling);
     },
 

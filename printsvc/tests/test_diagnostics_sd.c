@@ -478,6 +478,7 @@ int __wrap_socketpair(int domain, int type, int protocol, int *fds)
 static unsigned receipt_checks, motion_opens, status_runs;
 static const char *blocked_reason;
 static const char *startup_hex = "controller.hex";
+static bool dry_run;
 bool __real_deneb_plate_restore(deneb_print_service_t *, const char *);
 bool __wrap_deneb_plate_restore(deneb_print_service_t *svc, const char *directory)
 {
@@ -512,6 +513,7 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
     if (blocked_reason) {
         char frame[1536], reply[256];
         assert(svc->status.fault && svc->status.state == DENEB_PRINT_STATE_ERROR);
+        assert(!svc->startup_heat_off);
         assert(deneb_status_serialize_frame(&svc->status, frame, sizeof(frame)) > 0);
         assert(strstr(frame, "\"denebErrorKey\":\"controller_unverified\"") &&
                strstr(frame, blocked_reason) && strstr(frame, "\"headMissing\":true") &&
@@ -522,6 +524,8 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
         assert(strstr(reply, blocked_reason) && !svc->job_active);
     } else {
         assert(!svc->status.fault && svc->status.state == DENEB_PRINT_STATE_IDLE);
+        /* Every start with a controller first switches the heaters off. */
+        assert(svc->startup_heat_off == !dry_run);
     }
     if (fail_queue)
         return -1;
@@ -608,6 +612,7 @@ static void service_shutdown(void)
     assert(!fflush(stderr) && contains("startup", "cannot save diagnostics") && access(CURRENT, F_OK));
     assert(!contains("startup", "microSD diagnostics writable"));
     ready = true;
+    dry_run = true;
     assert(!service_main(2, argv) && !deneb_sd_log_running());
     assert(motion_opens == 1 && !unlink("receipt"));
     wait_for(&writer_done);
