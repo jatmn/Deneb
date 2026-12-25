@@ -82,13 +82,13 @@ require_pattern \
     'phase=local-job-aborted-state .*deneb_state=idle .*native_active=false .*native_stop_allowed=false .*source=none .*rc=0' \
     "local-job aborted state is idle and not stoppable"
 
-# A 128-byte path cannot fit the status name, so the check must say why.
+# A 128-byte name cannot fit the status name, so the check must say why.
 if "$PRINTSVC" --local-job-smoke "$(printf '%0122d' 0).gcode" >"$OUT" 2>&1; then
-    echo "FAIL: accepted a job path longer than the status file name" >&2
+    echo "FAIL: accepted a job name longer than the status file name" >&2
     exit 1
 fi
-require_pattern '^local job path is longer than the 127-byte status file name$' \
-    "overlong job path is reported"
+require_pattern '^local job name is longer than the 127-byte status file name$' \
+    "overlong job name is reported"
 
 # Large jobs reserve a slot before the parser reaches the last command.
 printf ';%32768s\nM105\n' '' >"$JOB_PATH"

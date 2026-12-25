@@ -390,6 +390,46 @@ static void test_jobs_after_error(void *pub)
     assert(!unlink(DENEB_PRINT_HISTORY_PATH));
 }
 
+/* Stop can wait for the controller. The job keeps its name until it ends,
+ * and nothing later inherits it. */
+static void test_stopped_job_name(void *pub)
+{
+    /* The job, the file that is reported during Stop, and the name after it.
+     * An upload names its owner as the source. */
+    static const struct { const char *job, *file, *name, *source; } cases[] = {
+        {"bench.gcode", "bench.gcode", "bench.gcode", "Cura"},
+        {"Macro Lens.gcode", "Macro Lens.gcode", "Macro Lens.gcode", "operator@workstation"},
+        {"sample-home_and_center_head.gcode", "sample-home_and_center_head.gcode",
+         "sample-home_and_center_head.gcode", "Cura"},
+        {"bench.gcode", "none", "", "Cura"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char frame[320];
+        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"PREPARE\","
+                 "\"denebActive\":true,\"file\":\"%s\",\"source\":\"%s\","
+                 "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", cases[i].job, cases[i].source);
+        publish_until(pub, frame, DENEB_MANUAL_NONE);
+        assert(!strcmp(state.filename, cases[i].job));
+        for (int repeat = 0; repeat < 2; ++repeat) {
+            snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"ABORT\","
+                     "\"denebActive\":true,\"file\":\"%s\",\"source\":\"%s\","
+                     "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", cases[i].file, cases[i].source);
+            publish_until(pub, frame, DENEB_MANUAL_NONE);
+            assert(!strcmp(state.filename, cases[i].name));
+        }
+        publish_until(pub, "10001<{\"manualId\":\"9\",\"req\":\"Idle\",\"denebActive\":false,"
+                      "\"denebStopAllowed\":false,\"file\":\"none\",\"denebState\":\"idle\"}",
+                      DENEB_MANUAL_NONE);
+        assert(!state.filename[0]);
+        char *body = get_jobs_body(), expected[64];
+        snprintf(expected, sizeof(expected), "\"history\":[{\"name\":\"%s\"", cases[i].name);
+        assert(strstr(body, "\"current\":null") && strstr(body, expected));
+        assert(strstr(body, "\"state\":\"stopped\""));
+        free(body);
+        assert(!unlink(DENEB_PRINT_HISTORY_PATH));
+    }
+}
+
 static void test_plate_removal(void *pub)
 {
     const char active[] = "10001<{\"manualId\":\"9\",\"req\":\"Printing\",\"denebActive\":true,"
@@ -1172,6 +1212,7 @@ static void test_status_projects_manual_ownership(void)
     revision = test_controller_identity(pub, revision);
     test_plate_removal(pub);
     test_jobs_after_error(pub);
+    test_stopped_job_name(pub);
     zmq_close(status_sock);
     status_sock = NULL;
     zmq_close(pub);

@@ -1106,8 +1106,33 @@ static void drive_service_job_prepare(deneb_print_service_t *svc)
     deneb_flow_clear_inflight(&svc->flow);
 }
 
+/* An upload name can have all 127 bytes. Its folder must not cut it. */
+static void test_job_name(void)
+{
+    char folder[] = "/tmp/deneb-job-name-XXXXXX";
+    char name[128], path[192], frame[512], reply[256], status[4096], retained[128] = "";
+    deneb_print_service_t svc;
+    deneb_backend_status_state_t shown = {0};
+
+    assert(mkdtemp(folder));
+    assert(snprintf(name, sizeof(name), "Macro Lens %0110d.gcode", 1) == 127);
+    snprintf(path, sizeof(path), "%s/%s", folder, name);
+    write_build_volume_fixture(path, "G1 X1\n");
+    deneb_print_service_init(&svc);
+    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"source\":\"Cura\"}", path);
+    assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) == 0);
+    assert(!strcmp(svc.status.file, name) && !strcmp(svc.job_stream.path, path));
+    assert(deneb_status_serialize_payload(&svc.status, status, sizeof(status)) > 0);
+    assert(!deneb_status_state_apply_json(&shown, NULL, status, retained,
+                                          sizeof(retained), NULL, 1));
+    assert(!strcmp(shown.filename, name));
+    assert(deneb_job_control_abort(&svc, reply, sizeof(reply)) == 0);
+    assert(!unlink(path) && !rmdir(folder));
+}
+
 static void test_job_control_policy(void)
 {
+
     const char *path = "/tmp/deneb-printsvc-job-control-test.gcode";
     deneb_print_service_t svc;
     deneb_command_t cmd;
@@ -1190,7 +1215,7 @@ static void test_job_control_policy(void)
     assert(!svc.status.fault);
     assert(svc.status.bed_t_cur == 29.0f);
     assert(svc.status.head_t_cur == 31.7f);
-    assert(strcmp(svc.status.file, path) == 0);
+    assert(strcmp(svc.status.file, strrchr(path, '/') + 1) == 0);
     assert(strcmp(svc.status.source, "Cura") == 0);
     assert(strcmp(svc.status.uuid, "job-1") == 0);
 
@@ -3508,6 +3533,13 @@ static void test_status_payload_filename_resolution(void)
                                           out, sizeof(out));
     assert(out[0] == '\0');
     assert(retained[0] == '\0');
+
+    /* A report after the end cannot bring the name back. */
+    prev = curr;
+    deneb_status_payload_resolve_filename(&payload, &curr, &prev,
+                                          retained, sizeof(retained),
+                                          out, sizeof(out));
+    assert(out[0] == '\0');
 }
 
 static void test_media_filename(void)
@@ -3531,9 +3563,9 @@ static void test_media_filename(void)
     deneb_backend_status_state_t prev = state;
     state.filename[0] = '\0';
     assert(deneb_status_state_has_print_name(&state, prev.filename));
-    assert(!deneb_status_state_has_print_name(&state, DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD));
     assert(!deneb_status_state_has_print_name(&state, "/internal/unknown_macro.gcode"));
     state.has_native_active = false;
+    assert(!deneb_status_state_has_print_name(&state, DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD));
     assert(!deneb_status_state_has_print_name(&state, prev.filename));
 
     /* The panel can recover the previous name without a retained buffer. */
@@ -3546,8 +3578,7 @@ static void test_media_filename(void)
 
     const char *reports[] = {
         "{\"file\":\"unknown_macro.gcode\",\"source\":\"USB\",\"req\":\"PREHEATING\"}",
-        "{\"file\":\"another_macro.gcode\",\"source\":\"local\",\"denebActive\":true}",
-        "{\"file\":\"" DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD "\",\"source\":\"USB\",\"denebActive\":true}",
+        "{\"file\":\"" DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD "\",\"source\":\"USB\",\"req\":\"PREHEATING\"}",
         "{\"file\":\"/home/cygnus/marlindriver/gcode/internal_macro.gcode\","
         "\"source\":\"USB\",\"denebActive\":true}"
     };
@@ -3556,6 +3587,12 @@ static void test_media_filename(void)
             retained, sizeof(retained), NULL, 1));
         assert(!strcmp(state.filename, "Macro Lens.GCODE"));
     }
+
+    /* An upload names its owner as the source. */
+    assert(!deneb_status_state_apply_json(&state, NULL,
+        "{\"file\":\"another_macro.gcode\",\"source\":\"operator@workstation\",\"denebActive\":true}",
+        retained, sizeof(retained), NULL, 1));
+    assert(!strcmp(state.filename, "another_macro.gcode"));
 }
 
 static void test_status_payload_pending_file_opens(void)
@@ -10288,6 +10325,7 @@ int main(int argc, char **argv)
     test_print_control_contract();
     test_pause_resume_policy();
     test_job_lifecycle_policy();
+    test_job_name();
     test_job_control_policy();
     test_job_streamer_policy();
     test_gcode_stream_rewrite_policy();

@@ -63,9 +63,11 @@ static int local_job_smoke(const char *path)
         return 1;
     if (strchr(path, '"') || strchr(path, '\\'))
         return 1;
-    /* The status name check below needs the whole path in the field. */
-    if (strlen(path) >= sizeof(svc.status.file)) {
-        fprintf(stderr, "local job path is longer than the %zu-byte status file name\n",
+    const char *name = strrchr(path, '/');
+    name = name ? name + 1 : path;
+    /* The status name check below needs the whole name in the field. */
+    if (strlen(name) >= sizeof(svc.status.file)) {
+        fprintf(stderr, "local job name is longer than the %zu-byte status file name\n",
                 sizeof(svc.status.file) - 1);
         return 1;
     }
@@ -92,7 +94,7 @@ static int local_job_smoke(const char *path)
     }
     if (svc.job_check || !svc.job_active || !deneb_gcode_stream_protected(&svc.job_stream))
         goto out;
-    if (strcmp(svc.status.file, path) != 0)
+    if (strcmp(svc.status.file, name) != 0)
         goto out;
     if (strcmp(svc.status.source, "USB") != 0)
         goto out;

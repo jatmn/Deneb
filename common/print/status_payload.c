@@ -418,10 +418,10 @@ int deneb_status_filename_is_print(const deneb_status_filename_context_t *ctx,
     if (deneb_print_file_is_candidate(file))
         return 1;
 
-    /* Only active native media can disambiguate names like Macro Lens.gcode.
-     * Accept a USB path or a resolved leaf, never a controller motion macro. */
-    return ctx && ctx->native_media && file &&
-           !deneb_print_file_is_motion_macro(file) && !strchr(file, '\\') &&
+    /* An active job of the print service reports its own file and never a
+     * controller macro, whatever the file is called and whoever sent it.
+     * Accept a USB path or a resolved leaf. */
+    return ctx && ctx->native_active && file && !strchr(file, '\\') &&
            (!strchr(file, '/') ||
             !strncmp(file, DENEB_PRINT_JOB_USB_SCAN_DIR "/", sizeof(DENEB_PRINT_JOB_USB_SCAN_DIR))) &&
            string_equals_ci(strrchr(file, '.'), ".gcode");
@@ -476,6 +476,7 @@ void deneb_status_payload_resolve_filename_value(
 {
     int transient;
     int hold;
+    int ended;
 
     if (!curr || !prev || !out || out_sz == 0)
         return;
@@ -504,11 +505,14 @@ void deneb_status_payload_resolve_filename_value(
     if (!out[0] && hold && deneb_status_filename_is_print(prev, prev->filename))
         set_display_or_empty(out, out_sz, prev->filename);
 
-    if ((deneb_print_req_is_abort(curr->req) ||
-         ((prev->is_printing || prev->is_paused) &&
-          !curr->is_printing && !curr->is_paused)) &&
+    ended = (prev->is_printing || prev->is_paused) &&
+            !curr->is_printing && !curr->is_paused;
+    if ((ended || deneb_print_req_is_abort(curr->req)) &&
         retained && retained_sz > 0) {
-        out[0] = '\0';
+        /* A Stop can take seconds. While the job is still active, the file
+         * the service reports names it, and nothing else does. */
+        if (!curr->is_printing || !has_file || !deneb_status_filename_is_print(curr, file))
+            out[0] = '\0';
         retained[0] = '\0';
     }
 
