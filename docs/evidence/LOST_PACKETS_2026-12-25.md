@@ -192,19 +192,16 @@ In two more prints the relay let nothing through from the first layer on:
 | 20 seconds | The last command had arrived. The first request after the gap was refused, because the ones before it were missing. The print went on 32 seconds after the cut, with the same 79 commands. |
 | 330 seconds | Eight requests went out within 64 seconds, then the last one again every 32 seconds. Both heaters held 212 °C and 40 °C. After 290 seconds the print ended with a fault, and 10 seconds later the controller stopped itself. When the link was back, it took the next repeat of the heater shutdown, and the temperatures came back. |
 
-## Known limit
+## After the controller has stopped itself
 
-After its own stop the controller still takes every command, also heater targets, but
-it moves nothing until it is restarted. It reports the stop only once. If that message
-gets lost while no work runs, or if only the print service starts again, the service
-cannot see the stop. On the emulated printer the next prints were then acknowledged and
-ended as finished without any movement. The service had no check for this before this
-change either. [Issue #788](https://github.com/jatmn/Deneb/issues/788) is about that.
+It still takes every command, also heater targets, but it moves nothing until it is
+restarted. It reports the stop only once. If that message gets lost while no work runs,
+or if only the print service starts again, its position reports still show the stop.
+[A controller that has stopped itself](CONTROLLER_STOPPED_2026-12-25.md) covers this.
 
 The stop also switches off the 24 V supply of the motors and the nozzle. The emulated
-heaters do not follow this switch, so the nozzle heated in those prints as well. On a
-printer it should stay cold, unless the switch
-[does not work](CONTROLLER_POWER_SWITCH_CHECK_2026-12-22.md).
+heaters do not follow this switch. On a printer the nozzle should stay cold then, unless
+the switch [does not work](CONTROLLER_POWER_SWITCH_CHECK_2026-12-22.md).
 
 ## Open target work
 
