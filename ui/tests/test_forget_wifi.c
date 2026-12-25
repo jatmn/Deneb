@@ -55,18 +55,25 @@ void __wrap_net_read_command(char *buf, size_t size, const char *cmd)
     snprintf(buf, size, "%s", value);
 }
 
-/* Loopback, a port without an address, and the wire. */
+/* Loopback, a port without an address, and the wire between two addresses that
+ * the page does not show. */
 int __wrap_getifaddrs(struct ifaddrs **all)
 {
-    static struct sockaddr_in address[2] = { { .sin_family = AF_INET }, { .sin_family = AF_INET } };
-    static struct ifaddrs list[3] = {
+    static struct sockaddr_in address[4] = {
+        { .sin_family = AF_INET }, { .sin_family = AF_INET }, { .sin_family = AF_INET }, { .sin_family = AF_INET }
+    };
+    static struct ifaddrs list[5] = {
         { .ifa_next = &list[1], .ifa_name = "lo", .ifa_addr = (struct sockaddr *)&address[0] },
         { .ifa_name = "wlan0" },
-        { .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[1] },
+        { .ifa_next = &list[3], .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[1] },
+        { .ifa_next = &list[4], .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[2] },
+        { .ifa_name = "eth0", .ifa_addr = (struct sockaddr *)&address[3] },
     };
     address[0].sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address[1].sin_addr.s_addr = htonl(0xc6336407); /* 198.51.100.7 */
+    address[3].sin_addr.s_addr = htonl(0xc6336408);
     list[1].ifa_next = *wire ? &list[2] : NULL;
-    assert(!*wire || inet_pton(AF_INET, wire, &address[1].sin_addr) == 1);
+    assert(!*wire || inet_pton(AF_INET, wire, &address[2].sin_addr) == 1);
     *all = list;
     return 0;
 }

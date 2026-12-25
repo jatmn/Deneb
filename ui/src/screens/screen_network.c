@@ -213,11 +213,13 @@ static void stop_following(void)
 }
 
 /* One number for the printer's IPv4 addresses and where they are. Also say
- * whether one of the two status lines shows each of them. */
+ * whether the two status lines show an address of each interface. */
 static uint32_t address_mark(bool *shown)
 {
     struct ifaddrs *all;
     uint32_t mark = 0;
+    const char *name = "";
+    bool found = true;
     *shown = true;
     if (getifaddrs(&all))
         return 0;
@@ -229,10 +231,15 @@ static uint32_t address_mark(bool *shown)
         memcpy(&address, i->ifa_addr, sizeof(address));
         mark = mark * 31 + ntohl(address.sin_addr.s_addr) + (unsigned char)i->ifa_name[0];
         inet_ntop(AF_INET, &address.sin_addr, text, sizeof(text));
-        if (!strstr(lv_label_get_text(wifi_status_label), text) &&
-            !strstr(lv_label_get_text(eth_status_label), text))
-            *shown = false;
+        if (strcmp(name, i->ifa_name)) {
+            *shown = *shown && found;
+            found = false;
+            name = i->ifa_name;
+        }
+        found = found || strstr(lv_label_get_text(wifi_status_label), text) ||
+            strstr(lv_label_get_text(eth_status_label), text);
     }
+    *shown = *shown && found;
     freeifaddrs(all);
     return mark;
 }
