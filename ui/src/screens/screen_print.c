@@ -18,7 +18,7 @@
 #include "usb_child.h"
 #include <sys/socket.h>
 static unsigned long long listed_drive;
-/* The drive that lookups keep while it is there. A loaded page sets it, and
+/* The drive that lookups keep while it is there. Each answer sets it, and
  * Refresh and closing clear it. A late or failed lookup changes nothing. */
 static unsigned long long chosen_drive;
 static bool scanning, discard_scan, retry_listing, retry_review;
@@ -1360,6 +1360,8 @@ static usb_lookup_t listing_identity(unsigned long long *drive, bool page_change
     usb_lookup_t check = usb_media_lookup(drive);
     bool repeated = lookup_failed;
     lookup_failed = check == USB_LOOKUP_FAILED;
+    if (check == USB_LOOKUP_READY)
+        chosen_drive = *drive;
     if (!lookup_failed || page_change)
         return check;
     if (!retry_listing)
@@ -1810,8 +1812,6 @@ static void load_file_page(unsigned offset, bool refresh)
     /* A load that waits for a lookup must not say that it is scanning
      * after that lookup has failed. It stays queued either way. */
     const char *waiting = deferred && lookup_failed ? "update.incomplete" : "update.scanning";
-    if (!deferred)
-        chosen_drive = drive;
     if (scanning) {
         cancel_scan();
         draw_file_list(waiting);

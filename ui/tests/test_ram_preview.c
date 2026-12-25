@@ -1027,10 +1027,15 @@ static void check_usb_review(void)
         assert(!has_text(root(), locale_get("update.scanning")));
         screen_print.refresh();
     }
-    /* Then the list is read without another tap, and the report goes. */
+    /* Then the list is read without another tap, and the report goes. The
+     * drive that answered is the chosen one again, although it is the same. */
     identity = USB_LOOKUP_READY;
     screen_print.refresh();
     assert(scanning && !retry_listing && !has_text(root(), locale_get("update.incomplete")));
+    second_drive = 999;
+    screen_print.refresh();
+    assert(kept_drive == mount_id && listed_drive == mount_id);
+    second_drive = 0;
     finish_scan();
     assert(has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
     /* The same for a Refresh whose own lookup fails. A second Refresh
