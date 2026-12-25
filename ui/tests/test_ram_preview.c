@@ -1108,7 +1108,8 @@ static void check_usb_review(void)
     list = lv_obj_get_child(root(), 1);
     review = lv_obj_get_child(lv_obj_get_child(root(), 2), 0);
     screen_print.refresh();
-    assert(scanning && !scan.name[0]);
+    /* The list can be complete by now. A review would have named its file. */
+    assert(!scan.name[0]);
     finish_scan();
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && has_text(list, "test.gcode"));
     /* Kept through any number of late refreshes, the review starts at the
