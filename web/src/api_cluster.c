@@ -647,6 +647,8 @@ static int cluster_active_command(const deneb_print_job_summary_t *job,
         return DENEB_COMMAND_STALE;
     int rc = plan->kind == DENEB_PRINT_ACTION_PLAN_STOP ?
         backend_zmq_stop_print(uuid) : backend_zmq_send_job_action(uuid, plan->command);
+    if (rc == DENEB_COMMAND_NOTHING_STOPPED)
+        return 0;
     if (rc == 0 && plan->clear_pending_after_success &&
         deneb_pending_job_file_clear_after_stop_uuid(uuid) != 0)
         return DENEB_PENDING_CONFLICT_CLEANUP_FAILED;

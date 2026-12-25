@@ -16,6 +16,8 @@
 #define DENEB_PRINT_PHASE_NAME_HEATING "heating"
 #define DENEB_PRINT_REQ_MANUAL_HEATING "MANUAL_HEATING"
 #define DENEB_PRINT_REQ_MANUAL_STOPPING "MANUAL_STOPPING"
+/* A print service that has just started still ends what the one before left. */
+#define DENEB_PRINT_REQ_STARTING "STARTING"
 #define DENEB_PRINT_REQ_IDLE "Idle"
 #define DENEB_PRINT_REQ_PREPARE "PREPARE"
 #define DENEB_PRINT_REQ_PREHEAT "PREHEAT"
@@ -111,6 +113,7 @@ typedef struct {
 
 int deneb_print_req_is_manual_heating(const char *req);
 int deneb_print_req_is_manual_stopping(const char *req);
+int deneb_print_req_is_starting(const char *req);
 int deneb_print_req_is_print(const char *req);
 int deneb_print_req_is_paused(const char *req);
 int deneb_print_req_is_lifecycle(const char *req);

@@ -344,6 +344,8 @@ int deneb_command_reply_result(const void *data, size_t size)
             notes |= DENEB_COMMAND_HOMES_FIRST;
         } else if (key_len == 9 && memcmp(key, "shortened", 9) == 0) {
             notes |= DENEB_COMMAND_SHORTENED;
+        } else if (key_len == 14 && memcmp(key, "nothingStopped", 14) == 0) {
+            notes |= DENEB_COMMAND_NOTHING_STOPPED;
         }
         reply_space(&p, end);
         if (p == end)

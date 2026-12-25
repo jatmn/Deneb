@@ -205,6 +205,7 @@ int main(int argc, char **argv)
         rc = 1;
         goto out;
     }
+    svc.startup_heat_off = !dry_run;
     if (dry_run) {
         fprintf(stderr, "deneb-printsvc: dry-run mode; motion serial disabled\n");
     }

@@ -96,7 +96,12 @@ static void send_request(print_button_t button, const printer_state_t *s)
     last.frame = s->last_update_ms;
     last.result = button == PRINT_STOP ? backend_stop_print() :
                   button == PRINT_RESUME ? backend_resume_print() : backend_pause_print();
-    last.queue_uncleared = last.result == BACKEND_STOP_QUEUE_UNCLEARED;
+    /* The print service has just started and had nothing to stop. No later
+     * status can confirm that, so wait for none and keep the queue warning. */
+    if (last.result == DENEB_COMMAND_NOTHING_STOPPED)
+        last.valid = false;
+    else
+        last.queue_uncleared = last.result == BACKEND_STOP_QUEUE_UNCLEARED;
 }
 
 void print_controls_request(print_button_t button)

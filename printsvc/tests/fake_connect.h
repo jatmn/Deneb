@@ -47,6 +47,8 @@ typedef struct {
     const char *bad;  /* the only command that the next two are about, or NULL */
     unsigned lost;    /* so many packets never arrive */
     unsigned unheard; /* so many answers never arrive */
+    unsigned moves;   /* so many of the 15 places in the planner are taken */
+    unsigned garbled; /* so many reports of an unexpected number are unreadable */
 } fake_connect_t;
 
 static long long fake_now_ms = 100000;
@@ -159,6 +161,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         double cut = copysign(fmin(f->cut, fabs(f->last_e)), f->last_e);
         f->fed -= cut;
         f->pos[FAKE_E] = f->motor_e -= cut;
+        f->moves = 0;
     } else if (letter == 'M' && (code == 18 || code == 84)) {
         for (int i = FAKE_X; i <= FAKE_Z; ++i)
             if (!strpbrk(line + 1, "XYZE") || strchr(line + 1, "XYZ"[i]))
@@ -184,7 +187,7 @@ static bool fake_loses(const fake_connect_t *f, unsigned *count, const char *lin
 static void fake_answer(fake_connect_t *f, const char *report, char code, unsigned number)
 {
     char reply[8], line[176];
-    snprintf(reply, sizeof(reply), "%c%02X0F", code, number);
+    snprintf(reply, sizeof(reply), "%c%02X%02X", code, number, 15 - f->moves);
     snprintf(line, sizeof(line), "%s%s%02X\n", report, reply,
              deneb_crc8((const unsigned char *)reply, 5));
     assert(write(f->fd, line, strlen(line)) == (ssize_t)strlen(line));
@@ -198,6 +201,10 @@ static void fake_packet(fake_connect_t *f, unsigned number, const char *line)
     if (number != f->next) {
         snprintf(report, sizeof(report), "ProtoError:Sequence number is unexpected "
                  "(received, expected): %u,%u\n", number, f->next);
+        if (f->garbled) {
+            f->garbled--;
+            *strchr(report, ':') = '?';
+        }
         fake_answer(f, report, 'r', f->next);
         return;
     }

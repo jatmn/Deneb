@@ -594,7 +594,8 @@ static void check_queued_upload(void)
     }
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
-    /* A restarted service cannot infer the outcome of an earlier dispatch. */
+    /* A restarted service cannot infer the outcome of an earlier dispatch
+     * that left no print record. */
     assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt));
     assert(!submit_upload(&upload, attempt) && !close(fd));
     assert(!finish_check() && svc.job_active);
@@ -606,6 +607,85 @@ static void check_queued_upload(void)
     dispatch_upload(&upload, attempt, "invalid or expired queue start");
     assert(!deneb_pending_job_file_clear_if_idle(upload.uuid, confirm_idle));
     assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
+}
+
+static void restart_service(void)
+{
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+    svc.record.dir = "."; /* image storage uses the leased directory */
+}
+
+static void start_recorded(deneb_pending_job_t *upload)
+{
+    int fd;
+    deneb_start_attempt_t attempt;
+    ++upload->tracker;
+    assert(!deneb_pending_job_publish_start(upload, &fd, &attempt));
+    assert(!submit_upload(upload, attempt) && !close(fd));
+    assert(!finish_check() && svc.job_active);
+    deneb_print_service_poll_record(&svc, 1000, 1700000000);
+    assert(svc.record.tracking && !access(DENEB_PRINT_RECORD_ACTIVE, F_OK));
+}
+
+/* The record of an interrupted print releases its queue entry and no other. */
+static void check_interrupted_upload(void)
+{
+    enum { RELEASED, BUSY, REPLACED, WAITING, RUNNING, CASES };
+    deneb_pending_job_t upload, other;
+    deneb_pending_job_file_t current;
+    deneb_start_attempt_t attempt;
+    int fd;
+    deneb_pending_job_init(&upload, "sample.gcode");
+    strcpy(upload.uuid, "5b0c2f5e-7c1d-4c64-9d7a-0a8c1e6f2b31");
+    upload.tracker = 100;
+    long_fixture("G1 X3\n");
+    restart_service();
+    for (int kind = 0; kind < CASES; ++kind) {
+        start_recorded(&upload);
+        restart_service();
+        assert(deneb_pending_job_file_has_pending_default());
+        other = upload;
+        ++other.tracker;
+        if (kind == BUSY) {
+            fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
+            assert(fd >= 0);
+        } else if (kind == REPLACED) {
+            other.uuid[0] = '6';
+            assert(!deneb_pending_job_publish_start(&other, &fd, &attempt) && !close(fd));
+        } else if (kind == WAITING) {
+            assert(!deneb_pending_job_write_default(&other));
+        } else if (kind == RUNNING) {
+            assert(!deneb_pending_job_publish_start(&other, &fd, &attempt));
+            assert(!submit_upload(&other, attempt) && !close(fd));
+            assert(!finish_check() && svc.job_active);
+        }
+        for (int poll = 0; poll < 3; ++poll) {
+            deneb_print_service_poll_record(&svc, 2000 + poll, 1700000060);
+            assert(access(DENEB_PRINT_RECORD_INTERRUPTED, F_OK) == (kind == RUNNING ? -1 : 0));
+            assert(svc.status.print_interrupted == (kind != RUNNING));
+            if (kind == BUSY && poll == 1) {
+                assert(deneb_pending_job_file_has_pending_default() && !close(fd));
+            } else if (kind == RELEASED || (kind == BUSY && poll == 2)) {
+                assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
+            } else {
+                assert(!deneb_pending_job_file_load_pending_default(&current));
+            }
+        }
+        if (kind == RELEASED || kind == BUSY) {
+            /* Only once: a later entry with the same UUID is a new job. */
+            assert(!deneb_pending_job_publish_start(&other, &fd, &attempt) && !close(fd));
+            deneb_print_service_poll_record(&svc, 3000, 1700000120);
+            assert(deneb_pending_job_file_has_pending_default());
+        }
+        upload.tracker = other.tracker;
+        assert(!deneb_pending_job_file_clear_default());
+        restart_service();
+    }
+    assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
+    unlink(DENEB_PRINT_RECORD_INTERRUPTED);
+    unlink(DENEB_PRINT_RECORD_ACTIVE);
+    unlink("deneb-print-history.json");
 }
 
 static void restart(const char *job)
@@ -1271,6 +1351,7 @@ int main(void)
     deneb_print_service_init(&svc);
     check_plate();
     check_queued_upload();
+    check_interrupted_upload();
     check_thumbnails();
     check_policy_retry(0);
     check_policy_retry(1);

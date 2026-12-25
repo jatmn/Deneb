@@ -2509,6 +2509,7 @@ typedef struct {
     int stop_count;
     int clear_count;
     int fail_kind;
+    int stop_result;
 } fake_print_action_dispatch_t;
 
 static int fake_dispatch_pause(void *ctx)
@@ -2536,7 +2537,7 @@ static int fake_dispatch_stop(void *ctx)
 {
     fake_print_action_dispatch_t *fake = ctx;
     fake->stop_count++;
-    return fake->fail_kind == DENEB_PRINT_ACTION_PLAN_STOP ? -1 : 0;
+    return fake->fail_kind == DENEB_PRINT_ACTION_PLAN_STOP ? -1 : fake->stop_result;
 }
 
 static int fake_dispatch_clear_pending(void *ctx)
@@ -2937,6 +2938,11 @@ static void test_print_state_rules(void)
             fake.fail_kind = DENEB_PRINT_ACTION_PLAN_STOP;
             assert(deneb_print_action_dispatch(&action_plan, &ops) != 0);
             assert(fake.clear_count == 2);
+            /* Success, but nothing was stopped: a waiting job stays. */
+            fake.fail_kind = DENEB_PRINT_ACTION_PLAN_NONE;
+            fake.stop_result = DENEB_COMMAND_NOTHING_STOPPED;
+            assert(deneb_print_action_dispatch(&action_plan, &ops) == 0);
+            assert(fake.stop_count == 4 && fake.clear_count == 2);
         }
         assert(deneb_print_action_plan("bogus", &action_plan) != 0);
         assert(deneb_print_action_dispatch(NULL, NULL) != 0);

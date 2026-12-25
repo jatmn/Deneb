@@ -149,7 +149,8 @@ static int chimes;
 const printer_state_t *backend_get_state(void) { return &panel; }
 int backend_print_start_allowed(void)
 {
-    return panel.connected && !panel.has_error && !panel.is_printing;
+    return panel.connected && !panel.has_error && !panel.is_printing &&
+           !panel.current_req[0];
 }
 void touch_sound_submit(touch_sound_t sound)
 {
@@ -326,6 +327,7 @@ void backend_poll(void)
         now_ms += 50;
         panel.connected = true;
         panel.is_printing = b == 'b';
+        strcpy(panel.current_req, b == 's' ? DENEB_PRINT_REQ_STARTING : "");
         panel.print_interrupted = b == 'i';
         notice_waiting = panel.print_interrupted;
         conflict_waiting = b == 'c';
@@ -522,10 +524,11 @@ int main(void)
     /* First connected report 50 ms after the initial prompt check.
      * Interrupted print, pending conflict, a busy report followed by an
      * idle one 50 ms later, then a normal report. Each byte is its own
-     * poll, so the startup check sees busy before idle and stays silent. */
+     * poll, so the startup check sees busy before idle and stays silent.
+     * It waits for a print service that has just started as well. */
     test_touch_fd = pfd[1]; /* Idle while the status pipe is readable. */
-    const char *reports[] = {"iz", "cz", "brz", "rz"};
-    for (int i = 0; i < 4; ++i) {
+    const char *reports[] = {"iz", "cz", "brz", "rz", "ssrz", "siz"};
+    for (int i = 0; i < 6; ++i) {
         reset_fixture(6000, 1000, LV_NO_TIMER_READY, 0);
         panel.connected = false;
         startup_sound = true;
@@ -533,9 +536,9 @@ int main(void)
         size_t size = strlen(reports[i]);
         assert(write(pfd[1], reports[i], size) == (ssize_t)size);
         run_main_loop();
-        assert(!startup_sound && chimes == (i == 3) && status_polls == size + 1);
+        assert(!startup_sound && chimes == (i == 3 || i == 4) && status_polls == size + 1);
         assert(!panel.is_printing && backend_print_start_allowed());
-        assert(notice_prompts == (i == 0) && conflict_prompts == (i == 1));
+        assert(notice_prompts == (i == 0 || i == 5) && conflict_prompts == (i == 1));
     }
     test_zmq_fd = -1;
     test_touch_fd = -1; /* Its number may be reused for the log. */

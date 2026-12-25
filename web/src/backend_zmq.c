@@ -340,6 +340,8 @@ int backend_zmq_abort(void)
 #ifdef DENEB_TEST_TRACE_PENDING
     if (unlink("refuse-idle-abort") == 0)
         return -1;
+    if (unlink("service-starting") == 0)
+        return DENEB_COMMAND_NOTHING_STOPPED;
     return trace_command("ABORT");
 #else
     return 0;
@@ -1237,8 +1239,10 @@ int backend_zmq_stop_print(const char *uuid)
     if (rc == 0) {
         fprintf(stderr, "deneb-api: stop print command accepted\n");
     } else {
+        /* The next Stop asks the service again. */
         deneb_print_stop_guard_clear(&stop_guard);
-        const char *result = rc == DENEB_COMMAND_UNCONFIRMED ? "unconfirmed" :
+        const char *result = rc == DENEB_COMMAND_NOTHING_STOPPED ? "found nothing to stop" :
+                             rc == DENEB_COMMAND_UNCONFIRMED ? "unconfirmed" :
                              rc == DENEB_COMMAND_STALE ? "refused for stale job" : "failed";
         fprintf(stderr, "deneb-api: stop print command %s\n", result);
     }

@@ -20,12 +20,14 @@ void deneb_status_state_init(deneb_backend_status_state_t *state)
     }
 }
 
-/* A manual action moves the printer or is being stopped. */
+/* A manual action moves the printer or is being stopped, or the print service
+ * has just started and still ends the moves of the last one. */
 static int manual_action_runs(const deneb_backend_status_state_t *state)
 {
     return state->manual_state == DENEB_MANUAL_RUNNING ||
            state->manual_state == DENEB_MANUAL_CANCELLING ||
-           deneb_print_req_is_manual_stopping(state->current_req);
+           deneb_print_req_is_manual_stopping(state->current_req) ||
+           deneb_print_req_is_starting(state->current_req);
 }
 
 int deneb_status_state_manual_busy(const deneb_backend_status_state_t *state)

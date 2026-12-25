@@ -10,6 +10,7 @@
 #include "motion_sender.h"
 #include "pause_resume_control.h"
 #include "plate.h"
+#include "print_state_rules.h"
 #include "printer_status_response.h"
 #include "status_state.h"
 
@@ -272,7 +273,12 @@ int deneb_print_service_poll_motion(deneb_print_service_t *svc)
     if (deneb_print_service_stop_faulted_work(svc))
         return -1;
     deneb_job_control_poll_finish_cleanup(svc);
-    deneb_gcode_control_poll_idle_heat(svc);
+    if (!svc->startup_heat_off) {
+        deneb_gcode_control_poll_idle_heat(svc);
+    } else if (svc->serial_ready && deneb_gcode_control_heat_off(svc) > 0) {
+        svc->startup_heat_off = false;
+        fprintf(stderr, "deneb-printsvc: startup: both heaters are off\n");
+    }
     deneb_gcode_control_refresh_manual_status(svc);
     if (status_has_identity(svc))
         svc->firmware_probe_pending = 0;
@@ -334,12 +340,33 @@ void deneb_print_service_refresh_diagnostics(deneb_print_service_t *svc)
         svc->status.pause_unavailable = deneb_pause_resume_control_unavailable(svc);
 }
 
+/* The queue record outlives this process, its cleanup key does not. A job
+ * that was interrupted is over, so its queue entry is over too. */
+static void retire_interrupted_job(deneb_print_service_t *svc, bool recovered)
+{
+    const char *uuid = svc->record.interrupted.uuid;
+    if (recovered)
+        svc->retire_interrupted = deneb_print_is_job_uuid(uuid);
+    /* A start accepted since then can only be of a newer entry. */
+    if (svc->upload.attempt.high)
+        svc->retire_interrupted = false;
+    if (!svc->retire_interrupted)
+        return;
+    int rc = deneb_pending_job_file_clear_started(uuid);
+    if (rc == 0)
+        fprintf(stderr, "deneb-printsvc: released the queued upload of the interrupted print\n");
+    if (rc == 0 || rc == DENEB_COMMAND_STALE)
+        svc->retire_interrupted = false;
+}
+
 void deneb_print_service_poll_record(deneb_print_service_t *svc, long long now_ms,
                                      long long wall_s)
 {
     if (!svc)
         return;
+    bool moved = svc->record.moved;
     deneb_print_record_tracker_poll(&svc->record, &svc->status, now_ms, wall_s);
+    retire_interrupted_job(svc, !moved && svc->record.moved);
     svc->status.print_interrupted = svc->record.notice;
     svc->status.print_interrupted_known = svc->record.moved;
     svc->status.notice_sample_ms = svc->record.notice ? now_ms : 0;

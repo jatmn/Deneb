@@ -49,7 +49,12 @@ int backend_has_abort_print_context(void) { return stopping || deneb_print_req_i
 int backend_is_stop_print_inflight(void) { return stopping; }
 int backend_pause_print(void) { pauses++; return reply; }
 int backend_resume_print(void) { resumes++; return reply; }
-int backend_stop_print(void) { stops++; stopping = reply >= 0; return reply; }
+int backend_stop_print(void)
+{
+    stops++;
+    stopping = reply >= 0 && reply != DENEB_COMMAND_NOTHING_STOPPED;
+    return reply;
+}
 
 static void assert_no_job_details(void)
 {
@@ -1000,6 +1005,13 @@ int main(void)
     stopping = false;
     tick(display);
     assert_label(file_label, "print.queue_uncleared");
+    heating = true;
+    reply = DENEB_COMMAND_NOTHING_STOPPED;
+    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+    heating = false;
+    tick(display);
+    assert(stops == 3);
+    assert_label(file_label, "print.queue_uncleared");
     observed.is_printing = true;
     strcpy(observed.filename, "new.gcode");
     tick(display);
@@ -1010,12 +1022,30 @@ int main(void)
     reply = -1;
     tick(display);
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
-    assert(!asking() && stops == 3);
+    assert(!asking() && stops == 4);
     observed = (printer_state_t){.connected = true};
     heating = true;
     tick(display);
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
-    assert(!asking() && stops == 4);
+    assert(!asking() && stops == 5);
+    /* The print service has just started and still reports a target. It has
+     * nothing to stop, so no status confirms this Stop. That is no failure,
+     * and each tap asks the service again. */
+    strcpy(observed.current_req, DENEB_PRINT_REQ_STARTING);
+    observed.last_update_ms++;
+    reply = DENEB_COMMAND_NOTHING_STOPPED;
+    for (unsigned sent = 6; sent <= 7; ++sent) {
+        lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+        assert(!asking() && stops == sent);
+        for (unsigned ms = 0; ms <= 2 * DENEB_STATUS_STALE_MS; ms += 500) {
+            tick(display);
+            assert_label(state_label, "status.preparing");
+            assert_label(file_label, "status.no_file");
+            assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+            assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+            observed.last_update_ms += 500;
+        }
+    }
     heating = false;
     reply = 0;
 #endif

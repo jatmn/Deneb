@@ -32,6 +32,9 @@
 /* An accepted manual move can do more or less than asked. Both can apply. */
 #define DENEB_COMMAND_HOMES_FIRST 1
 #define DENEB_COMMAND_SHORTENED 2
+/* An accepted ABORT found nothing to stop, because the print service has just
+ * started. A client reports success and leaves a waiting job in the queue. */
+#define DENEB_COMMAND_NOTHING_STOPPED 4
 int deneb_command_reply_result(const void *data, size_t size);
 
 typedef struct {

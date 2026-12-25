@@ -166,6 +166,9 @@ int deneb_pending_job_file_consume_start(const deneb_pending_job_key_t *key);
 /* Returns 1 for a busy lock, 0 if cleared, DENEB_COMMAND_STALE for a
  * missing or replaced job and -1 on error. */
 int deneb_pending_job_file_clear_key(const deneb_pending_job_key_t *key);
+/* For a started job whose key was lost with the service that ran it. A job
+ * that still waits for the operator is stale too. Same results. */
+int deneb_pending_job_file_clear_started(const char *uuid);
 /* Run the service check after validating the UUID, under the queue lock.
  * Only an explicit idle confirmation permits removal. */
 int deneb_pending_job_file_clear_if_idle(const char *uuid, int (*confirm_idle)(void));

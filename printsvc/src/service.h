@@ -111,6 +111,11 @@ typedef struct {
     long long last_status_probe_ms;
     int periodic_status_probe_inflight;
     int startup_status_probe_pending;
+    /* A new process owns no work, so a heater that is still on and a move that
+     * still runs are left over from the one before it. Nothing new starts until
+     * both heaters are off, and the printer does not count as idle. */
+    bool startup_heat_off;
+    bool retire_interrupted; /* the interrupted job may still be in the queue */
     int firmware_probe_pending;
     unsigned int firmware_probe_ticks;
     unsigned int firmware_probe_attempts;

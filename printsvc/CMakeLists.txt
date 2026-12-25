@@ -329,6 +329,13 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-heat-limit-tests COMMAND deneb-heat-limit-tests)
     set_tests_properties(deneb-heat-limit-tests PROPERTIES TIMEOUT 10)
 
+    add_executable(deneb-startup-heat-tests tests/test_startup_heat.c)
+    target_compile_options(deneb-startup-heat-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-startup-heat-tests PRIVATE deneb-printsvc-core m
+        "-Wl,--wrap=clock_gettime" "-Wl,--wrap=deneb_pending_job_file_state_default")
+    add_test(NAME deneb-startup-heat-tests COMMAND deneb-startup-heat-tests)
+    set_tests_properties(deneb-startup-heat-tests PROPERTIES TIMEOUT 10)
+
     add_executable(deneb-restart-guard-tests tests/test_restart_guard.c src/command_dispatch.c)
     target_compile_definitions(deneb-restart-guard-tests PRIVATE DENEB_MAINTENANCE_LOCK="maintenance.lock")
     target_compile_options(deneb-restart-guard-tests PRIVATE -UNDEBUG)

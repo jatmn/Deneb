@@ -113,7 +113,8 @@ int backend_ack_file_refusal(uint64_t shown);
 /**
  * Force-stop the current print, cool down nozzle/bed, and home axes.
  */
-/* Positive means Stop was accepted but the queue could not be cleared. */
+/* Positive: Stop was accepted but the queue could not be cleared, or nothing
+ * was stopped (DENEB_COMMAND_NOTHING_STOPPED) and a waiting job stays. */
 #define BACKEND_STOP_QUEUE_UNCLEARED 1
 int backend_stop_print(void);
 

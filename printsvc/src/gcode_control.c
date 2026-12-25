@@ -142,7 +142,7 @@ void deneb_gcode_control_refresh_manual_status(deneb_print_service_t *svc)
         svc->status.time_left = 0;
         svc->status.state = DENEB_PRINT_STATE_MANUAL_HEATING;
         snprintf(svc->status.req, sizeof(svc->status.req), "%s",
-                 DENEB_PRINT_REQ_MANUAL_HEATING);
+                 svc->startup_heat_off ? DENEB_PRINT_REQ_STARTING : DENEB_PRINT_REQ_MANUAL_HEATING);
         return;
     }
 
@@ -150,18 +150,25 @@ void deneb_gcode_control_refresh_manual_status(deneb_print_service_t *svc)
         return;
     svc->status.state = DENEB_PRINT_STATE_IDLE;
     snprintf(svc->status.req, sizeof(svc->status.req), "%s",
-             DENEB_PRINT_REQ_IDLE);
+             svc->startup_heat_off ? DENEB_PRINT_REQ_STARTING : DENEB_PRINT_REQ_IDLE);
 }
 
 int deneb_gcode_control_heat_off(deneb_print_service_t *svc)
 {
-    static const char *const commands[] = {"M104 S0", "M140 S0"};
+    /* A load can go on for minutes after the service that sent it is gone.
+     * With the heaters off it would push filament into a cold nozzle. No report
+     * shows that M401 arrived, so it goes last: a request to resend a packet
+     * also confirms those before it, but never the last one. */
+    static const char *const commands[] = {"M104 S0", "M140 S0", "M401"};
+    const size_t count = svc->startup_heat_off ? 3 : 2;
     deneb_heat_off_t *off = &svc->heat_off;
     const deneb_status_t *s = &svc->status;
     long long now = deneb_service_context_monotonic_ms();
     bool unanswered = deneb_flow_inflight(&svc->flow) != 0;
+    /* This also counts packets that a new packet number dropped. */
+    unsigned open = svc->flow.sent_count - svc->flow.ack_count;
 
-    if (off->sent && !unanswered && s->head_report_count != off->heads &&
+    if (off->sent == count && open == off->open && s->head_report_count != off->heads &&
         s->bed_report_count != off->beds && !deneb_gcode_control_heater_targets_active(svc)) {
         *off = (deneb_heat_off_t){0};
         return 1;
@@ -169,7 +176,7 @@ int deneb_gcode_control_heat_off(deneb_print_service_t *svc)
     if (off->tries && now - off->tried_ms < HEAT_OFF_RETRY_MS)
         return 0;
     if (off->tries >= DENEB_FLOW_RESEND_ATTEMPT_LIMIT) {
-        *off = (deneb_heat_off_t){0};
+        off->tries = 0; /* a start goes on from here */
         return -1;
     }
     off->tries++;
@@ -179,15 +186,21 @@ int deneb_gcode_control_heat_off(deneb_print_service_t *svc)
         (void)deneb_motion_sender_resend_pending(&svc->flow, &svc->serial, svc->serial_ready);
         return 0;
     }
-    off->sent = true;
+    /* A busy controller may take them one at a time. Go on with the first one
+     * that may be among the packets dropped since the last try. */
+    if (off->sent == count || open - off->open > off->sent)
+        off->sent = 0;
+    else
+        off->sent -= open - off->open;
+    off->open = open;
     off->heads = s->head_report_count;
     off->beds = s->bed_report_count;
     svc->status.material_sample_ms = svc->status.material_probe_ms = 0;
     /* The targets in the status stay as they are until the next report. */
-    for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i)
-        if (deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, svc->serial_ready,
-                                           commands[i]))
-            break;
+    while (off->sent < count &&
+           !deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, svc->serial_ready,
+                                           commands[off->sent]))
+        off->sent++;
     return 0;
 }
 

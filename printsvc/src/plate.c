@@ -74,7 +74,7 @@ bool deneb_plate_claim(deneb_print_service_t *svc)
 bool deneb_plate_clear(deneb_print_service_t *svc, uint64_t token)
 {
     if (!token || !svc->plate_directory || token != svc->status.plate_id ||
-        svc->status.fault || deneb_print_service_has_active_work(svc) ||
+        svc->status.fault || svc->startup_heat_off || deneb_print_service_has_active_work(svc) ||
         deneb_gcode_control_heater_targets_active(svc) ||
         (svc->status.state != DENEB_PRINT_STATE_IDLE &&
          svc->status.state != DENEB_PRINT_STATE_COMPLETE))

@@ -22,6 +22,7 @@ reply about one packet does not replace the latched fault.
 | Plate or nozzle misses the time limit of a job's heat wait | Normal Stop, then Idle with the reason `bed_timeout` or `nozzle_timeout` |
 | Recoverable serial resend/sequence response | Existing bounded flow recovery while no fault is latched |
 | Transport recovery failure | Latch ERROR and stop host submission |
+| Print service starts again, for example after a crash | Turn both heaters off and end leftover moves before accepting work. Try until the controller confirms that the heaters are off |
 | Controller does not confirm that unused manual heaters are off | Eight tries, 3 seconds apart, then latch ERROR |
 | Invalid RPC or rejected command | Return an error; do not advance client state as successful work |
 

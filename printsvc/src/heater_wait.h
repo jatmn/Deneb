@@ -30,8 +30,9 @@ typedef struct {
 typedef struct {
     unsigned tries;
     long long tried_ms;
-    bool sent;            /* the commands went out after this many reports */
-    unsigned heads, beds;
+    size_t sent;          /* so many of the commands went out, */
+    unsigned heads, beds; /* the last after this many reports, */
+    unsigned open;        /* and so many earlier packets never got an answer */
 } deneb_heat_off_t;
 
 void deneb_heater_wait_init(deneb_heater_wait_t *wait);
