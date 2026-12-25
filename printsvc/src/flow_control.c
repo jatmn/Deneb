@@ -361,10 +361,13 @@ static int number_in_reason(const char *reason)
     const char *packet = strstr(reason, "packet with sequence number:");
     unsigned number;
 
-    if (packet ? sscanf(packet, "packet with sequence number: %u", &number) != 1 :
-                 sscanf(reason, "ProtoError:Sequence number is unexpected (received, expected): "
-                                "%*u,%u", &number) != 1)
+    if (packet) {
+        if (sscanf(packet, "packet with sequence number: %u", &number) != 1)
+            return -1;
+    } else if (sscanf(reason, "ProtoError:Sequence number is unexpected (received, expected): "
+                              "%*u,%u", &number) != 1) {
         return -1;
+    }
     return number < DENEB_FLOW_SEQUENCE_MODULO ? (int)number : -1;
 }
 
