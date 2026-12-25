@@ -388,8 +388,10 @@ static void test_shutdown_after_loss(void)
 {
     static const char line[] = "G1 X40 Y40 E2";
     /* The line is lost, and the refusal is damaged as well. Or its size or a character
-     * is damaged, and the refusal of it. */
-    enum { STOP, FAULT, UNREADABLE, SIZE, CHARACTER, ENDS };
+     * is damaged, and the refusal of it. If that character is not allowed, the reason
+     * does not name the number either. The shutdown then has the next one, which is
+     * wrong, and only its own refusal tells the right one. */
+    enum { STOP, FAULT, UNREADABLE, SIZE, CHARACTER, NOT_ALLOWED, ENDS };
     learn(0, NULL);
     for (int how = STOP; how < ENDS; ++how) {
         start();
@@ -397,15 +399,15 @@ static void test_shutdown_after_loss(void)
         f.bad = line;
         f.copies = 1;
         f.hit_byte = how == SIZE ? 3 : 6;
-        f.hit_bits = how == SIZE ? 0x80 : how == CHARACTER ? 0x04 : 0;
+        f.hit_bits = how == SIZE || how == NOT_ALLOWED ? 0x80 : how == CHARACTER ? 0x04 : 0;
         f.bent = how >= SIZE;
         UNTIL(!f.copies);
         if (how >= SIZE) {
-            CHECK(!f.bent);
+            CHECK(!f.bent && f.target[FAKE_NOZZLE] == 210 && f.target[FAKE_BED] == 60);
             turn();
             CHECK(!strcmp(svc.status.error.detail, "flow control rejected response"));
             check_ended();
-            CHECK(!taken(line));
+            CHECK(!taken(line) && svc.fault_shutdown_again == (how == NOT_ALLOWED));
             fake_stop(&f, &svc);
             continue;
         }
@@ -448,6 +450,179 @@ static void test_fault_in_long_command(void)
         fake_stop(&f, &svc);
     }
     trouble.takes = 0;
+}
+
+/* The controller reports a fault. One command after the other from then on is
+ * lost, or damaged in each of its bytes, and so may be the next copies of it. */
+static void check_fault(void (*reach)(void))
+{
+    static const size_t flushed[] = {127, 0, 9};
+    static const char *const commands[] = {"M401", "M104 S0", "M140 S0", "M105"};
+    for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i) {
+        size_t size = 1;
+        for (size_t hit = 0; hit <= size; ++hit) {
+            size_t mix = i + hit;
+            trouble.copies = 0;
+            reach();
+            trouble.work = f.bad = commands[i];
+            f.copies = trouble.copies = 1 + (unsigned)(mix % 3);
+            f.hit_byte = trouble.byte = hit ? hit - 1 : 0;
+            f.hit_bits = trouble.bits = !hit ? 0 : mix % 2 ? 0x01 : 0x80;
+            f.flushed = trouble.flushed = flushed[mix / 2 % 3];
+            fake_write(&f, "Error:HEATER_ERROR:0\n");
+            turn();
+            check_ended();
+            CHECK(!f.copies && !strcmp(svc.status.error.detail, "Error:HEATER_ERROR:0"));
+            CHECK(svc.status.head_report_count && svc.status.bed_report_count);
+            size = f.hit_size;
+            fake_stop(&f, &svc);
+        }
+    }
+    trouble.byte = trouble.bits = trouble.copies = 0;
+    trouble.flushed = 127;
+}
+
+/* What the print has sent before the fault: all of it has arrived, or the last
+ * line is lost or damaged. */
+static const char last[] = "G1 X40 Y40 E2";
+static int missing;
+static void reach_line(void)
+{
+    start();
+    start_print();
+    f.bad = last;
+    f.copies = missing != 0;
+    f.hit_byte = 6;
+    f.hit_bits = missing == 2 ? 0x04 : 0;
+    UNTIL(missing ? !f.copies : taken(last));
+}
+
+/* The service has just started. It may not know the controller's number yet. */
+static int early;
+static void reach_start(void)
+{
+    begin();
+    for (int i = 0; i < early; ++i)
+        turn();
+}
+
+static void test_fault(void)
+{
+    learn(0, NULL);
+    step = 50;
+    for (missing = 0; missing < 3; ++missing)
+        check_fault(reach_line);
+    static const unsigned numbers[] = {0, 1, 2, 3, 230};
+    for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); ++i) {
+        first = numbers[i];
+        for (early = 0; early < 4; ++early)
+            check_fault(reach_start);
+    }
+    first = 230;
+    step = 10;
+}
+
+/* The controller is busy when the fault comes. It gets the shutdown a few times,
+ * and then nothing that could restart its own timeout. */
+static void test_fault_while_busy(void)
+{
+    learn(0, NULL);
+    for (missing = 0; missing < 3; ++missing) {
+        for (int minutes = 0; minutes <= 10; ++minutes) {
+            step = 10;
+            reach_line();
+            fake_write(&f, "Error:HEATER_ERROR:0\n");
+            f.busy_until = fake_now_ms + 100 + minutes * 60000;
+            unsigned before = f.packets, sent = 0;
+            turn();
+            step = 50;
+            for (int i = 0; i < minutes * 1200; ++i) {
+                turn();
+                if (i == 1300)
+                    sent = f.packets;
+            }
+            CHECK(f.packets <= before + SHUTDOWN_PACKETS);
+            CHECK(!sent || f.packets == sent);
+            check_ended();
+            CHECK(svc.status.head_report_count && svc.status.bed_report_count);
+            fake_stop(&f, &svc);
+        }
+    }
+    step = 10;
+}
+
+/* The answers take a while, and a line of the print is lost. At any moment of its
+ * repeat the service ends the work. Late answers to older commands then have the
+ * numbers of the shutdown. Only what the controller has taken counts. If the planner
+ * is full and another command waits behind the line, the last answer can say that
+ * there is no room, and no other one takes that back. */
+static void test_shutdown_with_late_answers(void)
+{
+    static const int late[] = {30, 90, 200, 400, 1000};
+    learn(0, NULL);
+    for (int kind = 0; kind < 4; ++kind) {
+        missing = 1 + kind % 2;
+        for (size_t i = 0; i < sizeof(late) / sizeof(late[0]); ++i) {
+            /* One moment in each wait before a repeat is enough. */
+            for (int when = 0; when < 3 * late[i] + 700; when += DENEB_FLOW_RESEND_QUIET_MS) {
+                trouble.when = 0;
+                reach_line();
+                f.late = late[i];
+                if (kind >= 2) {
+                    f.moves = 15;
+                    f.flushed = 0;
+                    request("GCODE<[\"M106 S128\"]");
+                }
+                for (int ms = 0; ms < when; ms += step)
+                    turn();
+                CHECK(svc.status.state != DENEB_PRINT_STATE_COMPLETE);
+                svc.status.state = DENEB_PRINT_STATE_ERROR;
+                for (int ms = 0; ms < 4000 + 8 * late[i]; ms += step)
+                    turn();
+                /* After a second M401 can be skipped, but not the other two. */
+                CHECK(late[i] == 1000 || (kind < 2 ? shut_down() : !f.moves));
+                CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED] && !f.stopped);
+                CHECK(fake_now_ms - svc.status.head_report_ms < 2000);
+                fake_stop(&f, &svc);
+            }
+        }
+    }
+}
+
+/* The shutdown never arrives, or its proof, or the heater goes on again. After a few
+ * repeats the service sends nothing more. The controller then stops itself. */
+static void test_shutdown_gives_up(void)
+{
+    static const char *const never[] = {"M401", "M104 S0", "M140 S0", "M105", NULL};
+    learn(0, NULL);
+    for (size_t i = 0; i < 2 * sizeof(never) / sizeof(never[0]); ++i) {
+        missing = 0;
+        step = 50;
+        reach_line();
+        unsigned before = f.packets;
+        f.bad = never[i / 2];
+        f.copies = f.bad ? 1000000 : 0;
+        f.hit_byte = i % 2 ? 5 : 0;
+        f.hit_bits = i % 2 ? 0x04 : 0;
+        svc.status.state = DENEB_PRINT_STATE_ERROR;
+        long long began = fake_now_ms, last_one = 0;
+        while (!f.stopped) {
+            unsigned packets = f.packets;
+            turn();
+            if (f.packets != packets)
+                last_one = fake_now_ms;
+            if (!f.bad && !f.stopped)
+                f.target[FAKE_NOZZLE] = 210;
+            CHECK(fake_now_ms < began + 480000);
+        }
+        CHECK(last_one < began + 150000 && f.packets <= before + SHUTDOWN_PACKETS);
+        CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
+        for (int k = 0; k < 2000; ++k)
+            turn();
+        CHECK(f.packets <= before + SHUTDOWN_PACKETS);
+        fake_stop(&f, &svc);
+    }
+    step = 10;
 }
 
 static void lose_count(void)
@@ -803,6 +978,10 @@ int main(void)
     test_damaged_refusal_of_copy();
     test_full_planner();
     test_unknown_number();
+    test_fault();
+    test_fault_while_busy();
+    test_shutdown_with_late_answers();
+    test_shutdown_gives_up();
     test_lost_count();
     (void)remove(path);
     return 0;
