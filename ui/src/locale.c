@@ -320,6 +320,7 @@ static const struct { const char *key; const char *val; } en_defaults[] = {
     {"error.power", "24 V power check failed. Do not use the printer. Have the power supply checked."},
     {"error.sensor_link", "Temperature sensor link lost. Keep clear of hot parts. Have the sensor connections checked."},
     {"error.unverified", "Controller firmware unverified. Motion is disabled. Have the installed firmware and verification record checked."},
+    {"error.stopped", "The controller has stopped itself and ignores all moves. Switch the printer off and on again."},
     {"error.command", "Command failed. Check the printer state and the requested operation or G-code before retrying."},
     {"error.firmware", "Controller fault. Record the message and have the controller checked before use."},
     {"error.lost", "Printer state unknown. Check the printer before sending any commands."},

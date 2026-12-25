@@ -76,6 +76,8 @@ static inline const char *deneb_fault_advice(const char *key, const char *catego
         return ref->advice;
     if (!strcmp(key, "controller_unverified"))
         return "error.unverified";
+    if (!strcmp(key, "controller_stopped"))
+        return "error.stopped";
     if (!strcmp(key, DENEB_PRINT_BED_TIMEOUT))
         return "error.slow_bed";
     if (!strcmp(key, DENEB_PRINT_NOZZLE_TIMEOUT))

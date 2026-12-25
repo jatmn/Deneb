@@ -367,6 +367,7 @@
   "error.power": "24V-controle mislukt. Gebruik de printer niet. Laat de voeding controleren.",
   "error.sensor_link": "Geen contact met temperatuursensoren. Blijf weg van hete delen. Laat de aansluitingen nakijken.",
   "error.unverified": "Controllerfirmware niet geverifieerd. Beweging geblokkeerd. Laat de firmware en de verificatie controleren.",
+  "error.stopped": "De controller is zelf gestopt en voert geen bewegingen meer uit. Zet de printer uit en weer aan.",
   "error.command": "Opdracht mislukt. Controleer de printerstatus en de opdracht of G-code voordat u het opnieuw probeert.",
   "error.firmware": "Controllerfout. Noteer de melding en laat de controller controleren voor gebruik.",
   "error.lost": "Printerstatus onbekend. Controleer de printer voordat u opdrachten geeft.",

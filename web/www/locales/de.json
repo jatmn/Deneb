@@ -176,6 +176,7 @@
   "web.fault.command": "Befehl fehlgeschlagen. Vor einem neuen Versuch den Druckerzustand und den angeforderten Vorgang oder G-Code prüfen.",
   "web.fault.firmware": "Controllerfehler. Meldung notieren und den Controller vor dem nächsten Einsatz prüfen lassen.",
   "web.fault.unverified": "Controller-Firmware nicht bestätigt. Bewegungen sind gesperrt. Installierte Firmware und Prüfnachweis prüfen lassen.",
+  "web.fault.stopped": "Der Controller hat sich selbst gestoppt und führt keine Bewegungen mehr aus. Den Drucker aus- und wieder einschalten.",
   "web.status.offline": "Offline",
   "web.control.print": "Drucksteuerung",
   "web.control.pause": "Pause",

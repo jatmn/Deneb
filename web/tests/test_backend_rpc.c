@@ -1137,6 +1137,7 @@ static void test_fault_help(void *pub)
         {"serial_fault", "serial", "Error:SERIAL_INPUT_TIMEOUT", "ER207", "serial"},
         {"thermal_fault", "thermal", "Error:EXTRUDER_MAXTEMP_ERROR:1", NULL, "thermal"},
         {"controller_unverified", "firmware", "No matching controller firmware receipt", NULL, "unverified"},
+        {"controller_stopped", "firmware", "controller has stopped itself and ignores moves", NULL, "stopped"},
         {"endstop_fault", "motion", "stuck", NULL, "motion"},
         {"serial_fault", "serial", "flow desync", NULL, "serial"},
         {"storage_fault", "storage", "failed to open job file", NULL, "storage"},

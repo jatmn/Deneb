@@ -176,6 +176,7 @@
   "web.fault.command": "Opdracht mislukt. Controleer de printerstatus en de gevraagde handeling of G-code voordat u het opnieuw probeert.",
   "web.fault.firmware": "Controllerstoring. Noteer de melding en laat de controller controleren voor gebruik.",
   "web.fault.unverified": "Controllerfirmware niet geverifieerd. Bewegen is geblokkeerd. Laat de geïnstalleerde firmware en het verificatiebewijs controleren.",
+  "web.fault.stopped": "De controller is zelf gestopt en voert geen bewegingen meer uit. Zet de printer uit en weer aan.",
   "web.status.offline": "Offline",
   "web.control.print": "Afdruk bedienen",
   "web.control.pause": "Pauzeren",
