@@ -1430,7 +1430,7 @@ static void test_job_streamer_policy(void)
     assert(job_started_at == 0);
     assert(deneb_flow_inflight(&flow) == 1);
 
-    for (int home_and_park = 0; home_and_park < 2; ++home_and_park) {
+    for (int reset_home_and_park = 0; reset_home_and_park < 3; ++reset_home_and_park) {
         deneb_flow_clear_inflight(&flow);
         assert(deneb_job_streamer_poll(&streamer) == 1);
     }
@@ -6912,13 +6912,17 @@ static void test_job_poll_streams_after_preheat(void)
     assert(deneb_print_service_poll_job(&svc) == 1);
     assert(strcmp(flow_command_by_send_order(&svc.flow, 1), "M220 S100") == 0);
     assert(strcmp(flow_command_by_send_order(&svc.flow, 2), "M221 S100") == 0);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 3), "M206 X0 Y0 Z0") == 0);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 4), "G28 X Y Z") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 3), "M203 E45") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 4), "M206 X0 Y0 Z0") == 0);
+
+    deneb_flow_clear_inflight(&svc.flow);
+    assert(deneb_print_service_poll_job(&svc) == 1);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 5), "G28 X Y Z") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
     assert(deneb_flow_inflight(&svc.flow) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 5),
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 6),
                   "G0 X105 Y0 F9000") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
@@ -6929,19 +6933,19 @@ static void test_job_poll_streams_after_preheat(void)
     assert(deneb_print_service_poll_job(&svc) == 1);
     /* No implicit G10 or substitute extrusion before the mode commands. */
     assert(deneb_flow_inflight(&svc.flow) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 6), "G90") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 7), "G90") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 7), "M82") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 8), "M82") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 8), "G92 E0") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 9), "G92 E0") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 9), "G0 F9000") == 0);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 10), "G0 F9000") == 0);
 
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 0);
@@ -6951,8 +6955,8 @@ static void test_job_poll_streams_after_preheat(void)
     assert(svc.status.state == DENEB_PRINT_STATE_PRINTING);
     assert(deneb_flow_inflight(&svc.flow) == 1);
     assert(svc.status.flow_inflight == 1);
-    assert(svc.status.flow_sent == 11);
-    assert(strcmp(flow_command_by_send_order(&svc.flow, 10), "G1 X1 Y1") == 0);
+    assert(svc.status.flow_sent == 12);
+    assert(strcmp(flow_command_by_send_order(&svc.flow, 11), "G1 X1 Y1") == 0);
     assert(svc.status.job_queue_depth == 1);
     assert(svc.status.job_line_number == 2);
     assert(svc.status.planner_starvation_count == 1);
@@ -9281,11 +9285,12 @@ static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
     controller_acknowledge(wire[1], mode, NULL);
     assert(deneb_print_service_poll_motion(&svc) > 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    static const char *const reset[] = {"M220 S100", "M221 S100", "M206 X0 Y0 Z0"};
+    static const char *const reset[] = {"M220 S100", "M221 S100", "M203 E45", "M206 X0 Y0 Z0"};
     for (size_t i = 0; i < sizeof(reset) / sizeof(reset[0]); ++i) {
         controller_acknowledge(wire[1], expect_controller_command(wire[1], reset[i]), NULL);
         assert(deneb_print_service_poll_motion(&svc) > 0);
     }
+    assert(deneb_print_service_poll_job(&svc) == 1);
     uint8_t home = expect_controller_command(wire[1], "G28 X Y Z");
     assert(deneb_print_service_poll_job(&svc) == 0);
 

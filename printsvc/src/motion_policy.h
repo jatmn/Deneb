@@ -35,6 +35,14 @@ void deneb_motion_policy_park(deneb_motion_policy_t *policy,
                               const deneb_position_tracker_t *from, bool retract);
 void deneb_motion_policy_return(deneb_motion_policy_t *policy,
                                 const deneb_position_tracker_t *to, bool retracted);
+/* A material change starts at the park position. In front of the lowered plate
+ * nothing falls on the part, and a person can reach the nozzle. */
+void deneb_motion_policy_change(deneb_motion_policy_t *policy);
+/* Its end, from wherever it stopped, with the nozzle off. Flow, feeder limit
+ * and extruder position are then the ones at the start. A load has filled the
+ * nozzle, so it also pulls back what the start had pulled back. */
+void deneb_motion_policy_change_end(deneb_motion_policy_t *policy,
+                                    const deneb_position_tracker_t *start, bool moving, bool loaded);
 int deneb_motion_policy_contains_xy_home(const deneb_motion_policy_t *policy);
 
 #endif

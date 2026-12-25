@@ -270,7 +270,8 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
         return -1;
     }
 
-    svc->abort_keeps_reason = svc->job_active && svc->abort_requested;
+    bool job = svc->job_active;
+    svc->abort_keeps_reason = job && svc->abort_requested;
     if (svc->job_active) {
         deneb_motion_policy_abort(&abort_policy,
             svc->finish_cleanup_pending == DENEB_FINISH_MOVE && svc->finish_cleanup_index > 0);
@@ -284,7 +285,8 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
             snprintf(abort_policy.commands[abort_policy.count++],
                      DENEB_PRINTSVC_MAX_GCODE_LINE, "%s", commands[i]);
     }
-    if (svc->gcode_queue_active && svc->status.manual_state == DENEB_MANUAL_RUNNING)
+    /* Also at the end of a material change, when its queue has run out. */
+    if (svc->status.manual_state == DENEB_MANUAL_RUNNING)
         svc->status.manual_state = DENEB_MANUAL_CANCELLING;
     /* Retain outstanding sequence numbers until ACK, but never replay a
      * move or a heater request after Stop has taken ownership. */
@@ -331,8 +333,8 @@ int deneb_job_control_abort(deneb_print_service_t *svc,
     svc->abort_cleanup_pending = 1;
     svc->heater_wait.active = 0;
     /* Preserve observed heater targets until cleanup has drained. */
-    int stopping_manual = svc->status.state == DENEB_PRINT_STATE_MANUAL_HEATING ||
-                          svc->status.manual_state == DENEB_MANUAL_CANCELLING;
+    int stopping_manual = !job && (svc->status.state == DENEB_PRINT_STATE_MANUAL_HEATING ||
+                                   svc->status.manual_state == DENEB_MANUAL_CANCELLING);
     deneb_job_lifecycle_aborting(&svc->status);
     if (stopping_manual)
         snprintf(svc->status.req, sizeof(svc->status.req), "%s",
@@ -363,6 +365,16 @@ int deneb_job_control_cancel_manual(deneb_print_service_t *svc, uint64_t operati
         svc->next_level_step = 0;
         svc->status.manual_state = DENEB_MANUAL_CANCELLED;
         return deneb_command_reply_ok(reply, reply_sz, "leveling cancelled");
+    }
+    /* The print stays paused when a material change is cancelled. */
+    if (operation && operation == svc->status.manual_id && svc->job_active &&
+        (svc->gcode_queue_active || svc->park.stage == DENEB_PARK_CLOSING)) {
+        if (svc->gcode_queue_active) {
+            deneb_flow_cancel_inflight(&svc->flow); /* never replay its moves */
+            svc->status.manual_state = DENEB_MANUAL_CANCELLING;
+            deneb_gcode_control_end_change(svc, DENEB_MANUAL_CANCELLED, false);
+        }
+        return deneb_command_reply_ok(reply, reply_sz, "material change ending");
     }
     if (!operation || operation != svc->status.manual_id || svc->job_active ||
         !((svc->gcode_queue_active && svc->status.manual_state == DENEB_MANUAL_RUNNING) ||

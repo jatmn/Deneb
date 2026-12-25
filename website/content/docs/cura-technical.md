@@ -127,6 +127,10 @@ A print cannot pause until its file has set a nozzle temperature, for example wh
 
 HTTP `503` from `/api/v1/print_job/state` means that the command failed or that its reply was lost. The print can have paused all the same, so check the job status before you send it again. The cluster endpoint returns `200` with `Command unconfirmed. Check job status. Do not retry.` for a lost reply.
 
+### When Resume is refused
+
+After a [material change during a pause](/docs/touchscreen/#printing-from-usb-and-saved-jobs), the person at the printer first has to finish it and confirm which material is loaded. Until then both Resume endpoints return HTTP `409` with `Resume is not possible yet. Finish the material change on the touchscreen first.` The print stays paused, and the same request works after that.
+
 ### When a job still appears pending after Continue or Cancel
 
 - **Accepted or unconfirmed actions:** if `deneb-printsvc` accepts **Continue** or **Cancel** (or a reply is lost) while the queue file cannot be updated, the API returns HTTP `200` with `Command accepted. Check job status. Do not retry.` or `Command unconfirmed. Check job status. Do not retry.` Check the printer's live state before taking further action—Deneb blocks a second **Continue** for the same job to prevent double starts.

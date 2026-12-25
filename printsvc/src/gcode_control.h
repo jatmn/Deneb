@@ -19,6 +19,9 @@ int deneb_gcode_control_run_file_scoped(deneb_print_service_t *svc, const char *
 int deneb_gcode_control_run_file(deneb_print_service_t *svc, const char *path,
                                   char *reply, size_t reply_sz);
 int deneb_gcode_control_poll(deneb_print_service_t *svc);
+/* Drops the rest of the queue and ends a material change during a pause. */
+void deneb_gcode_control_end_change(deneb_print_service_t *svc, deneb_manual_state_t result,
+                                    bool loaded);
 /* Call when the head or the plate can have moved without a manual command.
  * The next manual move then homes first. */
 void deneb_gcode_control_position_lost(deneb_print_service_t *svc);

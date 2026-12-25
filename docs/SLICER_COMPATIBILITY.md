@@ -110,8 +110,10 @@ absolute-extrusion Marlin (legacy) G-code with firmware retraction,
 
 A job then runs in this order:
 
-1. Deneb sends `G90`, then `M220 S100` and `M221 S100`, so that no job runs
-   with the speed or flow override of the last one, even if that was stopped.
+1. Deneb sends `G90`, then `M220 S100`, `M221 S100` and `M203 E45`, so that no
+   job runs with the speed or flow override or the feeder limit of the last one,
+   even if that was stopped. `M203 E45` is the limit that the controller starts
+   with, and one in the file comes later.
    It sends `M206 X0 Y0 Z0`, homes with `G28 X Y Z`, which lowers the plate
    first, moves to X105 Y0, heats to any targets the request named, then sends
    `G90`, `M82`, `G92 E0` and `G0 F9000`.

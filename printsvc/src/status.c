@@ -66,7 +66,8 @@ static const char *safe_file(const char *file)
 /* Check the original controller values before rounding them for display. */
 bool deneb_status_material_sample_ready(const deneb_status_t *s)
 {
-    if (!s || s->state != DENEB_PRINT_STATE_MANUAL_HEATING ||
+    if (!s || (s->state != DENEB_PRINT_STATE_MANUAL_HEATING &&
+               s->state != DENEB_PRINT_STATE_PAUSED) ||
         s->material_sample_ms <= 0 || s->head_report_target != s->head_t_set ||
         !deneb_material_temperature_ready(s->head_t_cur, s->head_t_set) ||
         s->head_t_set != (int)s->head_t_set)
@@ -219,6 +220,14 @@ int deneb_status_serialize_payload(const deneb_status_t *status, char *out, size
         out_sz - (size_t)n >= sizeof(stopped) - 1) {
         memcpy(out + n - 1, stopped, sizeof(stopped));
         n += (int)sizeof(stopped) - 2;
+    }
+    if (status->state == DENEB_PRINT_STATE_PAUSED && status->change_target &&
+        out_sz - (size_t)n >= sizeof(",\"changeTarget\":260,\"needsLoad\":true")) {
+        int added = snprintf(out + n - 1, out_sz - (size_t)n + 1, ",\"changeTarget\":%d%s}",
+                             status->change_target, status->needs_load ? ",\"needsLoad\":true" : "");
+        if (added < 0)
+            return -1;
+        n += added - 1;
     }
     if (status->frame_light_pct >= 0 && status->frame_light_pct <= 100 &&
         out_sz - (size_t)n >= sizeof(",\"frameLightPct\":100")) {
