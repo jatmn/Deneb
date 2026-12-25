@@ -131,6 +131,8 @@ static usb_lookup_t identity = USB_LOOKUP_READY;
 static bool fresh_wanted, fresh_lookup;
 /* The drive that the last lookup had to keep, or 0 for any drive. */
 static unsigned long long kept_drive;
+/* A second drive with an earlier letter, or 0. A search for any drive finds it. */
+static unsigned second_drive;
 /* Fail the next lookup only. */
 static bool lose_once;
 void usb_media_lookup_fresh(void) { fresh_wanted = true; }
@@ -146,7 +148,8 @@ usb_lookup_t usb_media_lookup(unsigned long long *drive)
     }
     /* A late or failed lookup must never be used as evidence that a disk
      * is still present, even if the output holds the last valid sequence. */
-    *drive = usb_present ? atomic_load(&mount_id) : 0;
+    *drive = !usb_present ? 0 : second_drive && *drive != atomic_load(&mount_id) ? second_drive :
+             atomic_load(&mount_id);
     return identity;
 }
 /* Each screen that polls reports its close exactly once. */
@@ -1046,20 +1049,28 @@ static void check_usb_review(void)
     assert(scanning);
     finish_scan();
     assert(has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
-    /* The refreshes during a scan keep its drive. Once another Refresh has
-     * stopped that scan, they look for any drive too. */
-    assert(!close(open("hold-scan", O_CREAT | O_EXCL | O_WRONLY, 0600)));
-    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
-    wait_for_marker("reading");
-    screen_print.refresh();
-    assert(scanning && !discard_scan && kept_drive == mount_id);
-    lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
-    assert(scanning && discard_scan && !kept_drive);
-    assert(!unlink("hold-scan") && !unlink("reading"));
-    screen_print.refresh();
-    assert(!kept_drive);
-    finish_scan();
-    assert(has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
+    /* A second drive does not disturb a scan. Another Refresh that stops the
+     * scan finds it, whether the lookup answers at once or late. */
+    for (int late = 0; late < 2; ++late) {
+        assert(!close(open("hold-scan", O_CREAT | O_EXCL | O_WRONLY, 0600)));
+        lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+        wait_for_marker("reading");
+        second_drive = 999;
+        screen_print.refresh();
+        assert(scanning && !discard_scan && kept_drive == mount_id);
+        identity = late ? LATE : USB_LOOKUP_READY;
+        lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
+        assert(scanning && discard_scan && !kept_drive);
+        assert(!unlink("hold-scan") && !unlink("reading"));
+        identity = USB_LOOKUP_READY;
+        finish_scan();
+        assert(listed_drive == second_drive && has_text(list, "test.gcode"));
+        /* The first drive appears again once this one has gone. */
+        second_drive = 0;
+        screen_print.refresh();
+        finish_scan();
+        assert(listed_drive == mount_id && has_text(list, "test.gcode"));
+    }
     /* A lookup that fails during a scan stops it. The page says that the
      * scan is incomplete, not that it is scanning. As soon as a lookup
      * answers it is scanning again, and reads the list. */
@@ -1071,8 +1082,11 @@ static void check_usb_review(void)
     assert(scanning && discard_scan && has_text(root(), locale_get("update.incomplete")));
     assert(!has_text(root(), locale_get("update.scanning")));
     assert(!unlink("hold-scan") && !unlink("reading"));
+    /* The operator asked for no other drive, so a second one is no answer. */
+    second_drive = 999;
     identity = USB_LOOKUP_READY;
     screen_print.refresh();
+    assert(kept_drive == mount_id);
     assert(has_text(root(), locale_get("update.scanning")));
     assert(!has_text(root(), locale_get("update.incomplete")));
     finish_scan();
@@ -1093,6 +1107,8 @@ static void check_usb_review(void)
     screen_print.refresh();
     finish_scan();
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && has_text(list, "test.gcode"));
+    assert(listed_drive == mount_id);
+    second_drive = 0;
     /* A replacement drive drops it as well: its list appears instead. */
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
     identity = LATE;

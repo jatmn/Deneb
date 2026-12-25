@@ -18,6 +18,9 @@
 #include "usb_child.h"
 #include <sys/socket.h>
 static unsigned long long listed_drive;
+/* The drive that lookups keep while it is there. A loaded page sets it, and
+ * Refresh and closing clear it. A late or failed lookup changes nothing. */
+static unsigned long long chosen_drive;
 static bool scanning, discard_scan, retry_listing, retry_review;
 /* The last lookup failed. A list load that waits for the next one says so. */
 static bool lookup_failed;
@@ -1340,7 +1343,7 @@ static lv_obj_t *open_review(void)
  * it loads without another tap once the identity is confirmed. */
 static void refresh_review(void)
 {
-    unsigned long long drive = listed_drive;
+    unsigned long long drive = chosen_drive;
     usb_lookup_t check = usb_media_lookup(&drive);
     if (check != USB_LOOKUP_FAILED && (check != USB_LOOKUP_READY || drive == listed_drive))
         return;
@@ -1486,7 +1489,7 @@ static void review_cb(lv_event_t *e)
 #ifdef DENEB_RAM_PREVIEW
     if (scanning)
         return;
-    unsigned long long drive = listed_drive;
+    unsigned long long drive = chosen_drive;
     /* As for a list tap, never review on a reading from before this tap. */
     usb_media_lookup_fresh();
     usb_lookup_t check = listing_identity(&drive, false);
@@ -1687,8 +1690,7 @@ static void refresh_usb(void)
     if (!file_list)
         return;
     usb_child_finished(&retired_reader);
-    /* A canceled scan has no rows to keep, so look for any drive. */
-    unsigned long long drive = scanning && discard_scan ? 0 : listed_drive;
+    unsigned long long drive = chosen_drive;
     bool queued = retry_review, failed = lookup_failed;
     usb_lookup_t check = listing_identity(&drive, false);
     if (check != USB_LOOKUP_READY) {
@@ -1758,7 +1760,9 @@ static void refresh_usb(void)
 static void load_file_page(unsigned offset, bool refresh)
 {
     /* Refresh looks for any drive. Another page belongs to this one. */
-    unsigned long long drive = refresh ? 0 : listed_drive;
+    if (refresh)
+        chosen_drive = 0;
+    unsigned long long drive = chosen_drive;
     /* A refresh may have left a request open from before this tap. The
      * stick may have changed since, so never load a page on its answer. */
     usb_media_lookup_fresh();
@@ -1766,10 +1770,9 @@ static void load_file_page(unsigned offset, bool refresh)
     if (refresh)
         folder[0] = '\0';
     /* Keep the tap while the lookup is late or has to start again. The
-     * next lookups load the page once they have confirmed the drive, which
-     * can be any drive after Refresh. */
+     * refresh loads the page once it has confirmed the drive. */
     if (check != USB_LOOKUP_READY)
-        load_usb_page(refresh ? 0 : listed_drive, offset, true);
+        load_usb_page(listed_drive, offset, true);
     else
         load_usb_page(drive, drive == listed_drive ? offset : 0, false);
 }
@@ -1807,6 +1810,8 @@ static void load_file_page(unsigned offset, bool refresh)
     /* A load that waits for a lookup must not say that it is scanning
      * after that lookup has failed. It stays queued either way. */
     const char *waiting = deferred && lookup_failed ? "update.incomplete" : "update.scanning";
+    if (!deferred)
+        chosen_drive = drive;
     if (scanning) {
         cancel_scan();
         draw_file_list(waiting);
@@ -2088,7 +2093,7 @@ static void print_destroy(void)
     usb_media_unpublish();
 #endif
 #ifdef DENEB_RAM_PREVIEW
-    listed_drive = 0;
+    listed_drive = chosen_drive = 0;
     retry_listing = false;
     retry_review = false;
     lookup_failed = false;
