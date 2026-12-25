@@ -63,18 +63,28 @@ void usb_media_unpublish(void) {}
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
-#define DEVICE "/dev/sda1"
-/* Only the fixed first partition on a USB disk. Never probe the internal
+#define LAST_DISK 'p' /* major number 8 has 16 disks with 16 numbers each */
+#define FIRST_PARTITION(letter) (((letter) - 'a') * 16 + 1)
+static bool device_stat(char letter, struct stat *st)
+{
+    char device[16];
+    snprintf(device, sizeof(device), "/dev/sd%c1", letter);
+    return !lstat(device, st);
+}
+
+/* Only the first partition on a USB disk. Never probe the internal
  * flash, the card, or a filesystem selected by a filename on the medium. */
-static bool usb_partition(void)
+static bool usb_partition(char letter)
 {
     struct stat st;
-    char path[PATH_MAX];
-    if (lstat(DEVICE, &st) || !S_ISBLK(st.st_mode) || st.st_rdev != makedev(8, 1) ||
-        !realpath("/sys/dev/block/8:1", path))
+    char number[32], name[32], path[PATH_MAX];
+    snprintf(number, sizeof(number), "/sys/dev/block/8:%d", FIRST_PARTITION(letter));
+    snprintf(name, sizeof(name), "/block/sd%c/sd%c1", letter, letter);
+    if (!device_stat(letter, &st) || !S_ISBLK(st.st_mode) ||
+        st.st_rdev != makedev(8, FIRST_PARTITION(letter)) || !realpath(number, path))
         return false;
-    const char *disk = strstr(path, "/block/sda/sda1");
-    if (!disk || strcmp(disk, "/block/sda/sda1"))
+    const char *disk = strstr(path, name);
+    if (!disk || strcmp(disk, name))
         return false;
     for (const char *bus = path; (bus = strstr(bus, "/usb")); ) {
         bus += 4;
@@ -82,6 +92,16 @@ static bool usb_partition(void)
             return true;
     }
     return false;
+}
+
+/* A drive that is pulled out keeps its letter while a list or a print still
+ * holds it, so the next one can be sdb or later. 0 when there is none. */
+static char usb_disk(void)
+{
+    for (char letter = 'a'; letter <= LAST_DISK; ++letter)
+        if (usb_partition(letter))
+            return letter;
+    return 0;
 }
 #ifndef STATX_MNT_ID_UNIQUE
 #define STATX_MNT_ID_UNIQUE 0x00004000U
@@ -93,9 +113,11 @@ static bool usb_partition(void)
 /* Only workers and helper children may walk sysfs. */
 static unsigned long long disk_sequence(void)
 {
-    if (!usb_partition())
+    char path[32], letter = usb_disk();
+    if (!letter)
         return 0;
-    FILE *file = fopen("/sys/block/sda/diskseq", "re");
+    snprintf(path, sizeof(path), "/sys/block/sd%c/diskseq", letter);
+    FILE *file = fopen(path, "re");
     if (!file)
         return 0;
     char line[32], *end;
@@ -312,7 +334,7 @@ static bool partition_free(void)
             if (!fields[i])
                 goto done;
         }
-        if (!strcmp(fields[2], "8:1") || !strcmp(fields[4], DENEB_PRINT_JOB_USB_SCAN_DIR))
+        if (!strncmp(fields[2], "8:", 2) || !strcmp(fields[4], DENEB_PRINT_JOB_USB_SCAN_DIR))
             break;
         if (!strcmp(fields[4], "/"))
             root = true;
@@ -340,12 +362,16 @@ static bool create_filesystem(int fs, int block, bool writable)
  * A hot swap can recycle the major/minor and the exact sysfs path. */
 static int pin_partition(unsigned long long *sequence)
 {
-    int fd = open(DEVICE, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    char device[16], letter = usb_disk();
+    if (!letter)
+        return -1;
+    snprintf(device, sizeof(device), "/dev/sd%c1", letter);
+    int fd = open(device, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0)
         return -1;
     struct stat st;
-    if (fstat(fd, &st) || !S_ISBLK(st.st_mode) || st.st_rdev != makedev(8, 1) ||
-        ioctl(fd, BLKGETDISKSEQ, sequence) || !usb_partition()) {
+    if (fstat(fd, &st) || !S_ISBLK(st.st_mode) || st.st_rdev != makedev(8, FIRST_PARTITION(letter)) ||
+        ioctl(fd, BLKGETDISKSEQ, sequence) || !usb_partition(letter)) {
         close(fd);
         return -1;
     }
@@ -502,9 +528,12 @@ static int publish_mount(void)
 {
     /* No partition is an empty listing only when the previous mount is
      * gone. A disk that is present but cannot be verified is a failure. */
+    bool present = false;
     struct stat st;
-    if (lstat(DEVICE, &st))
-        return errno == ENOENT && partition_free() ? 0 : 1;
+    for (char letter = 'a'; letter <= LAST_DISK; ++letter)
+        present |= device_stat(letter, &st) || errno != ENOENT;
+    if (!present)
+        return partition_free() ? 0 : 1;
     int volume = attach(disk_sequence(), false);
     if (volume < 0)
         return 1;

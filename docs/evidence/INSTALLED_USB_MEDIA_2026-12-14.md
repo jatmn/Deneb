@@ -26,10 +26,14 @@ mounts one.
 
 ## Mounts
 
-Every mount uses only `/dev/sda1` and only when sysfs places it under a
-USB bus. The Linux disk sequence must match before and after mounting.
+Every mount uses only the first partition of a disk from `/dev/sda` to
+`/dev/sdp`, and only when sysfs places it under a USB bus. (Added on
+2026-12-25; it was only `/dev/sda1` before. A drive keeps its letter while its
+volume is still in use. So when it was pulled out with **Print from USB** open
+and plugged in again, it came back as `/dev/sdb` and was not found.)
+The Linux disk sequence must match before and after mounting.
 The filesystem is VFAT with `utf8` and `umask=077`. A mount is refused when
-the partition or `/mnt/sda1` is already mounted. Each mount runs in a
+a partition of any such disk or `/mnt/sda1` is already mounted. Each mount runs in a
 short child process that the touchscreen stops after 4 seconds.
 
 | Operation | Mount | Flags | Lifetime |
