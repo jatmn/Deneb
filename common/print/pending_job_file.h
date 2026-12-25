@@ -11,8 +11,9 @@
 #endif
 
 typedef struct {
-    char loaded[96];
+    char loaded[96]; /* empty if nobody has confirmed what is loaded */
     char target[96];
+    char target_id[64];
     int required;
 } deneb_pending_change_t;
 

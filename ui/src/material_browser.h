@@ -9,6 +9,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -198,10 +199,12 @@ static inline const char *browser_save_error_key(int result)
     return deneb_save_error_key(result);
 }
 
+/* An imported profile has no temperature here. It can be the hottest one, so
+ * it counts as that and stays recorded. */
 static int browser_print_temp(const char *guid)
 {
     const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(guid);
-    return choice ? choice->print_temp_c : 0;
+    return choice ? choice->print_temp_c : INT_MAX;
 }
 
 /* in_nozzle: the person says that clean filament of this material already came

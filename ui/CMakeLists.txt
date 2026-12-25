@@ -262,7 +262,7 @@ set(DENEB_SOURCES
     src/screens/screen_set_material.c
     src/screens/screen_settings.c
     src/screens/screen_language.c
-    src/settings_store.c
+    ../common/print/settings_store.c
     src/screens/screen_network.c
     src/screens/screen_diagnostics.c
     src/screens/screen_level.c
@@ -469,7 +469,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         set_tests_properties(deneb-touch-dispatch-tests PROPERTIES TIMEOUT 5)
     endif()
     add_executable(deneb-material-browser-tests
-        src/settings_store.c
+        ../common/print/settings_store.c
         ../common/print/print_job_review.c ../common/print/sha256.c
         tests/test_material_browser.c ../common/print/material_catalog.c ../common/print/print_job_file.c
         ../common/print/print_profile.c ../common/print/print_state_rules.c)
@@ -760,7 +760,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/install_file_verify.c
         ../common/print/install_file_usign.c
         ../common/print/sha256.c
-        src/settings_store.c
+        ../common/print/settings_store.c
         ../common/print/release_check.c
         src/screens/screen_language.c
         src/screens/screen_nozzle_size.c
@@ -981,7 +981,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
 
     # The installed Set Material import, with the USB child replaced.
     add_executable(deneb-set-material-import-tests tests/test_set_material_import.c
-        src/locale.c src/settings_store.c src/screen_mgr.c ../common/print/background_action.c
+        src/locale.c ../common/print/settings_store.c src/screen_mgr.c ../common/print/background_action.c
         ../common/print/material_catalog.c ../common/print/print_profile.c
         ../common/print/print_job_file.c ../common/print/print_job_review.c
         ../common/print/print_state_rules.c ../common/print/sha256.c)
@@ -1042,7 +1042,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         COMMAND deneb-screen-presentation-tests "${CMAKE_CURRENT_SOURCE_DIR}/locales")
     set_tests_properties(deneb-screen-presentation-tests PROPERTIES TIMEOUT 10)
 
-    add_executable(deneb-print-review-tests tests/test_print_review.c
+    add_executable(deneb-print-review-tests tests/test_print_review.c ../common/print/settings_store.c
         src/print_import.c src/app_fonts.c
         src/fonts/deneb_font_i18n_12.c src/fonts/deneb_font_i18n_14.c src/fonts/deneb_font_i18n_16.c
         src/locale.c src/screen_mgr.c src/screens/screen_print_conflict.c
@@ -1058,6 +1058,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         DENEB_TEST_CMAKE="${CMAKE_COMMAND}"
         DENEB_PRINT_JOB_USB_SCAN_DIR="usb" DENEB_PRINT_JOB_LOCAL_SCAN_DIR="local"
         DENEB_MATERIAL_CATALOG_DIR="profiles" DENEB_MATERIAL_CATALOG_NAME="profiles"
+        DENEB_SETTINGS_UCI="./uci" DENEB_SETTINGS_TMPDIR="."
         DENEB_PENDING_JOB_PATH="${CMAKE_CURRENT_BINARY_DIR}/print-review-pending.json")
     target_compile_options(deneb-print-review-tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(deneb-print-review-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=fstatvfs

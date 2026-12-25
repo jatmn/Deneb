@@ -22,7 +22,6 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 
 static lv_obj_t *material_screen = NULL;
 extern const screen_ops_t screen_set_material;
@@ -64,13 +63,18 @@ extern const screen_ops_t screen_material_workflow;
 
 /* Only the display thread owns the page. A single detached UCI reader
  * publishes a number, never a widget or a command. */
-enum { NOZZLE_HOLDS_OTHER = 1 << 10, NOZZLE_NEEDS_MORE = 1 << 11, PROFILE_TEMP_MASK = NOZZLE_HOLDS_OTHER - 1 };
+enum {
+    NOZZLE_HOLDS_OTHER = 1 << 10, NOZZLE_NEEDS_MORE = 1 << 11, PROFILE_TEMP_UNKNOWN = 1 << 12,
+    PROFILE_TEMP_MASK = NOZZLE_HOLDS_OTHER - 1
+};
 static atomic_int profile_result;
 static bool nozzle_holds_other; /* material from before the last selection */
 static int hotter_target;       /* chosen for that material, or zero */
+static bool temp_unknown;       /* of the selected material or of that one */
 static enum { PROFILE_DONE, PROFILE_START, PROFILE_WAIT } profile_state;
 static uint32_t profile_started;
 static bool proposal_open; /* the target still follows the lookup */
+static bool print_seen;    /* can have settled what the nozzle holds */
 
 static void *read_material_temperature(void *unused)
 {
@@ -80,14 +84,19 @@ static void *read_material_temperature(void *unused)
     deneb_print_profile_read_nozzle_material_guid(old, sizeof(old));
     const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(guid);
     int result = choice ? choice->print_temp_c : DENEB_MATERIAL_WORKFLOW_DEFAULT_TEMP_C;
-    if (old[0] && strcasecmp(old, guid)) {
+    int flags = choice ? 0 : PROFILE_TEMP_UNKNOWN;
+    if (old[0]) {
         /* What is left of it has to melt before the new material can push it out. */
+        flags |= NOZZLE_HOLDS_OTHER;
         choice = deneb_print_profile_builtin_from_guid(old);
-        if (choice && choice->print_temp_c > result)
-            result = choice->print_temp_c | NOZZLE_NEEDS_MORE;
-        result |= NOZZLE_HOLDS_OTHER;
+        if (!choice)
+            flags |= PROFILE_TEMP_UNKNOWN;
+        else if (choice->print_temp_c > result) {
+            result = choice->print_temp_c;
+            flags |= NOZZLE_NEEDS_MORE;
+        }
     }
-    atomic_store(&profile_result, result);
+    atomic_store(&profile_result, result | flags);
     return NULL;
 }
 
@@ -121,6 +130,7 @@ static void poll_material_temperature(void)
     profile_state = PROFILE_DONE;
     nozzle_holds_other = target & NOZZLE_HOLDS_OTHER;
     hotter_target = target & NOZZLE_NEEDS_MORE ? target & PROFILE_TEMP_MASK : 0;
+    temp_unknown = target & PROFILE_TEMP_UNKNOWN;
     target &= PROFILE_TEMP_MASK;
     if (proposal_open &&
         target >= DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C && target <= DENEB_GCODE_MAX_NOZZLE_TEMP_C) {
@@ -281,6 +291,8 @@ static const char *workflow_message(const printer_state_t *s, int backend_ready,
             return load_save_error ? deneb_save_error_key(load_save_error) :
                    load_unconfirmed ? "material.loaded_check" :
                    load_unnamed ? "material.loaded_name" : "material.loaded";
+        if (temp_unknown)
+            return "material.temp_unknown";
         if (hotter_target && workflow_state.target_temp_c == hotter_target)
             return "material.old_hotter";
         /* The suggestion fits only when the new material is known. */
@@ -439,6 +451,10 @@ static void workflow_update(void)
 static void workflow_timer_cb(lv_timer_t *timer)
 {
     (void)timer;
+    bool printing = backend_get_state()->is_printing;
+    if (print_seen && !printing && !workflow_state.target_sent)
+        propose_temperature();
+    print_seen = printing;
     poll_material_temperature();
     workflow_update();
 }
@@ -662,7 +678,7 @@ static lv_obj_t *material_workflow_layout(bool step)
 
     workflow_cancelling = workflow_heat_unconfirmed = workflow_finishing = 0;
     last_move = hand_steps = DENEB_MATERIAL_WORKFLOW_OP_NONE;
-    nozzle_holds_other = load_unconfirmed = proposal_open = false;
+    nozzle_holds_other = temp_unknown = load_unconfirmed = proposal_open = print_seen = false;
     hotter_target = load_save_error = 0;
     workflow_screen = ui_create_screen(8, 8, false);
     lv_obj_set_flex_flow(workflow_screen, LV_FLEX_FLOW_COLUMN);

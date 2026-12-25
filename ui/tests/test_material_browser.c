@@ -512,8 +512,8 @@ static void test_grouping_and_order(void)
                            DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n"
                            "-p commit deneb\n"));
     assert(!unlink("uci.log"));
-    /* Nothing was loaded since, so the first material is still in the nozzle.
-     * The second one can be in there too, but is not known to need more. */
+    /* Nothing was loaded since, so each of the two can be in the nozzle. The
+     * second one is imported. Its temperature is not known, so it stays. */
     char directory[512], *path = strdup(getenv("PATH"));
     assert(path && getcwd(directory, sizeof(directory)) && !setenv("PATH", directory, 1));
     file = fopen("held", "wx");
@@ -528,8 +528,26 @@ static void test_grouping_and_order(void)
     file = fopen("uci.log", "r");
     memset(actual, 0, sizeof(actual));
     assert(file && fread(actual, 1, sizeof(actual) - 1, file) && !fclose(file));
-    assert(!strstr(actual, "nozzle_material_guid"));
+    char record[96];
+    snprintf(record, sizeof(record), "-P set deneb.system.nozzle_material_guid=%s\n",
+             b.entries[second].guid);
+    assert(strstr(actual, record));
+    /* Whatever is selected after that, it stays recorded. */
+    file = fopen("held", "w");
+    assert(file && fprintf(file, "%s\n", b.entries[second].guid) > 0 && !fclose(file));
+    for (int i = 0; i < 2; ++i) {
+        const deneb_material_record_t *next = &b.entries[i ? first : builtin];
+        snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(i ? 3 : 0)->guid);
+        assert(!unlink("uci.log") && !browser_save(next, selected, false) && !leases);
+        file = fopen("uci.log", "r");
+        memset(actual, 0, sizeof(actual));
+        assert(file && fread(actual, 1, sizeof(actual) - 1, file) && !fclose(file));
+        assert(strstr(actual, next->guid) && !strstr(actual, "nozzle_material_guid"));
+    }
     /* The built-in one is hotter than the one recorded. */
+    snprintf(selected, sizeof(selected), "%s", b.entries[builtin].guid);
+    file = fopen("held", "w");
+    assert(file && fputs(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n", file) >= 0 && !fclose(file));
     assert(!unlink("uci.log") && !browser_save(&b.entries[second], selected, false) && !leases);
     file = fopen("uci.log", "r");
     memset(actual, 0, sizeof(actual));

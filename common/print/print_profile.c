@@ -172,6 +172,17 @@ void deneb_print_profile_read_nozzle_material_guid(char *out, size_t out_sz)
                       out, out_sz, "");
 }
 
+void deneb_print_profile_read_confirmed_material_guid(char *out, size_t out_sz)
+{
+    char older[64];
+
+    deneb_print_profile_read_loaded_material_guid(out, out_sz);
+    /* Read last: a new selection saves both, and must not pass in between. */
+    deneb_print_profile_read_nozzle_material_guid(older, sizeof(older));
+    if (older[0] && out && out_sz > 0)
+        out[0] = '\0';
+}
+
 void deneb_print_profile_read_loaded_cluster_material_guid(char *out,
                                                            size_t out_sz)
 {

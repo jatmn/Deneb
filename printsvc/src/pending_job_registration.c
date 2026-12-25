@@ -59,13 +59,16 @@ int deneb_pending_job_registration_from_metadata(
 
     deneb_pending_job_registration_init(registration);
 
-    deneb_print_profile_read_loaded_material_guid(loaded_guid,
-                                                  sizeof(loaded_guid));
+    deneb_print_profile_read_confirmed_material_guid(loaded_guid,
+                                                     sizeof(loaded_guid));
     deneb_print_profile_read_loaded_nozzle_size(loaded_nozzle,
                                                 sizeof(loaded_nozzle));
 
-    snprintf(target_guid, sizeof(target_guid), "%s",
-             meta->material_guid[0] ? meta->material_guid : loaded_guid);
+    /* A file that names no material prints with the selected one. */
+    if (meta->material_guid[0])
+        snprintf(target_guid, sizeof(target_guid), "%s", meta->material_guid);
+    else
+        deneb_print_profile_read_loaded_material_guid(target_guid, sizeof(target_guid));
     snprintf(target_nozzle_raw, sizeof(target_nozzle_raw), "%s",
              meta->nozzle_size[0] ? meta->nozzle_size : loaded_nozzle);
     bv_error[0] = '\0';
@@ -117,8 +120,7 @@ int deneb_pending_job_registration_from_metadata(
              loaded_nozzle);
 
     registration->job.material_change_required =
-        loaded_guid[0] && target_guid[0] &&
-        strcmp(loaded_guid, target_guid) != 0;
+        meta->material_guid[0] && strcmp(loaded_guid, target_guid) != 0;
     registration->job.print_core_change_required =
         loaded_nozzle[0] && target_nozzle[0] &&
         strcmp(loaded_nozzle, target_nozzle) != 0;

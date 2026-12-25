@@ -178,8 +178,8 @@ static int validate(char *text, json_writer_t *w)
     if (value[MATERIAL]) {
         if (!deneb_print_is_cluster_guid(value[MATERIAL])) return MATERIAL;
         char loaded[64];
-        deneb_print_profile_read_loaded_cluster_material_guid(loaded, sizeof(loaded));
-        if (!*loaded)
+        deneb_print_profile_read_confirmed_material_guid(loaded, sizeof(loaded));
+        if (!deneb_print_is_cluster_guid(loaded))
             fault(w, "MATERIAL_NOT_LOADED", "WARNING", "Check the loaded material");
         else if (strcasecmp(loaded, value[MATERIAL]))
             fault(w, "GUID_MISMATCH", "WARNING", "Load the material specified in the header");

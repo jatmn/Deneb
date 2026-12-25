@@ -31,6 +31,7 @@ static void load_usb_page(unsigned long long drive, unsigned offset, bool deferr
 #include "misc/cache/instance/lv_image_cache.h"
 #include "print_state_rules.h"
 #include "print_utf8.h"
+#include "settings_store.h"
 #ifdef DENEB_IMAGE_STORAGE
 #include "storage_prompt.h"
 #if !defined(DENEB_STATUS_ONLY) && !defined(DENEB_RAM_PREVIEW)
@@ -710,6 +711,9 @@ static void start_reviewed_job(void)
     uint64_t refusal = s && s->has_error ? s->file_refusal_id : 0;
     int sent = backend_send_reviewed_job(path, review.token);
     if (sent == 0) {
+        /* Continue Anyway answered that the required material is loaded. */
+        if (review.material_mismatch)
+            deneb_settings_confirm_material(review.required.material_guid);
         const char *slash = strrchr(path, '/');
         lv_label_set_text_fmt(status_msg, locale_get("print.starting_fmt"), slash ? slash + 1 : path);
         stop_following();
@@ -809,7 +813,8 @@ static lv_obj_t *open_mismatch(void)
 {
     deneb_pending_change_t material = { .required = review.material_mismatch };
     deneb_pending_change_t nozzle = { .required = review.nozzle_mismatch };
-    material_text(review.loaded, material.loaded, sizeof(material.loaded));
+    if (*review.loaded)
+        material_text(review.loaded, material.loaded, sizeof(material.loaded));
     material_text(review.required.material_guid, material.target, sizeof(material.target));
     if (*review.nozzle)
         snprintf(nozzle.loaded, sizeof(nozzle.loaded), "%s mm", review.nozzle);

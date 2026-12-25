@@ -268,6 +268,7 @@
   "web.jobs.comparison": "Ingesteld → Vereist door bestand",
   "web.jobs.material": "Materiaal",
   "web.jobs.continue": "Toch doorgaan",
+  "web.jobs.check_loaded": "Ga alleen door als het vereiste materiaal is geladen.",
   "web.jobs.decided": "Keuze geaccepteerd.",
   "web.jobs.refresh_needed": "Controleer de printer en vernieuw de taken.",
   "web.jobs.ack_file": "Afwijzing van bestand bevestigen",

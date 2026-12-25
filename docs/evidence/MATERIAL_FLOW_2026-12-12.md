@@ -110,11 +110,43 @@ plate, both ends of a load and a feed from the Web UI after its own heating. It
 also runs every macro file that the image installs.
 [deneb-screen-presentation-tests](../../ui/tests/test_screen_presentation.c)
 covers a change to a hotter and to a cooler material and a load that ran its
-time. It also walks 15 orders of selecting, loading, stopping and unloading ABS,
+time. It also walks 16 orders of selecting, loading, stopping and unloading ABS,
 PETG and PLA through the pages, at once and with 15 minutes and closed pages in
 between. The suggestion always has to cover each material that nobody has
-confirmed to be gone. The confirmation is **Done**, or **Already in the nozzle**
-in Set Material.
+confirmed to be gone. The confirmation is **Done**, **Already in the nozzle**
+in Set Material, or continuing a print that needs the selected material.
+
+## A selected material before a print
+
+2026-12-24 · **HOST · EMULATED**. A selection used to count as the loaded
+material at once, so a PLA file started with ABS still in the printer as soon as
+PLA was selected. Now the printer asks once before such a print. The same machine
+ran with the panel program, the print service and the API of this change. Each
+job was stopped after its start.
+
+| Selected, older material not confirmed as gone | File | Result |
+| --- | --- | --- |
+| PLA after ABS | PLA from Cura's upload route | Waits, loaded material **Unknown** |
+| The same, continued by the API's `force` | PLA | Started, the older material was forgotten |
+| ABS after PLA after an imported silicone | ABS, continued on the panel | Started, forgotten in the same way |
+| The same, next file | ABS | Started without a question |
+| PLA after ABS | ABS from Saved jobs, continued | Started, still asks before a PLA file |
+
+- The API kept reporting the selected material during all of this.
+- The imported silicone stayed recorded while PLA and then ABS were selected.
+  Its print temperature is not known, so it counts as the hottest one. The
+  Change Material page suggested 250 °C for ABS and asked for the temperature
+  of the hotter of the two materials.
+- The page was open while the PLA file was continued and stopped again. It then
+  changed its suggestion from 250 °C to 210 °C.
+
+[deneb-printsvc-tests](../../printsvc/tests/test_printsvc.c) checks the upload,
+the refused, lost and accepted answer and a selection that changes while the
+question is open.
+[deneb-cluster-configuration-tests](../../web/tests/test_cluster_configuration.cjs)
+does the same with the API and the print service, and
+[deneb-print-review-tests](../../ui/tests/test_print_review.c) with a file from
+USB and from the card.
 
 The emulator has no filament. Whether 2 mm stop the oozing, and how far a
 person has to push the filament by hand, is not tested.

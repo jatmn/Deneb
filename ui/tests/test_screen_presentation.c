@@ -162,6 +162,12 @@ int deneb_settings_save_group(char *const assignments[])
     return 0;
 }
 
+static char confirmed_guid[40];
+void deneb_settings_confirm_material(const char *guid)
+{
+    snprintf(confirmed_guid, sizeof(confirmed_guid), "%s", guid);
+}
+
 /* Nothing here taps Import. */
 usb_import_result_t usb_import_materials(usb_material_import_t *result) { (void)result; abort(); }
 int deneb_sd_acquire(deneb_sd_lease_t *lease) { (void)lease; abort(); }
@@ -727,6 +733,45 @@ static void check_row(const char *type, const char *loaded, const char *target)
     assert(lv_obj_get_x(right) == lv_obj_get_x(find_label(lv_screen_active(), "File requires")));
 }
 
+/* A network job for the selected material, which nobody has confirmed */
+static void check_unconfirmed_conflict(void)
+{
+    static const char *const languages[] = {"de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337", "en"};
+    static const char change[] =
+        "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"\",\"origin_name\":\"Unknown\","
+        "\"target_id\":\"" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\",\"target_name\":\"PLA\"}";
+    /* The question about it fits between the longest list and the buttons. */
+    queue_fixture(5, nozzle, change);
+    for (unsigned i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
+        assert(!locale_set(languages[i]));
+        screen_mgr_push(&screen_print_conflict);
+        lv_obj_t *hint = find_label(lv_screen_active(), locale_get("print_conflict.check_loaded"));
+        lv_obj_t *button = visible_button(locale_get("print_conflict.continue"));
+        lv_obj_t *last = lv_obj_get_parent(find_label(lv_screen_active(), locale_get("status.nozzle")));
+        assert(hint && button && find_label(lv_screen_active(), locale_get("material.current_unknown")));
+        lv_obj_update_layout(hint);
+        lv_area_t text, above, below;
+        lv_obj_get_coords(hint, &text);
+        lv_obj_get_coords(last, &above);
+        lv_obj_get_coords(button, &below);
+        assert(text.y1 > above.y2 && text.y2 < below.y1 && below.y2 < 240);
+        assert(text.x1 >= 0 && text.x2 < 320);
+        screen_mgr_pop();
+    }
+    queue_fixture(5, change, NULL);
+    unsigned previous = starts;
+    screen_mgr_push(&screen_print_conflict);
+    check_row("Material", "Unknown", "PLA");
+    allow_start = false;
+    click("Continue Anyway");
+    assert(starts == previous && !*confirmed_guid);
+    allow_start = true;
+    click("Continue Anyway");
+    assert(starts == previous + 1 && !strcmp(confirmed_guid, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
+    starts = previous;
+    *confirmed_guid = '\0';
+}
+
 static void queue_field(const char *field)
 {
     FILE *f = fopen(DENEB_PENDING_JOB_PATH, "w");
@@ -774,11 +819,14 @@ static void test_print_conflict(void)
     allow_start = true;
     click("Continue Anyway");
     assert(starts == 1 && !deneb_pending_job_file_has_conflict_default());
+    assert(!*confirmed_guid); /* only the nozzle was in question */
+    check_unconfirmed_conflict();
 
     queue_fixture(1, material, NULL);
     screen_mgr_push(&screen_print_conflict);
     check_row("Material", "PLA", "PETG");
     assert(!find_label(lv_screen_active(), "Nozzle"));
+    assert(!find_label(lv_screen_active(), locale_get("print_conflict.check_loaded")));
     queue_fixture(2, material, NULL);
     click("Cancel");
     assert(!aborts && lv_obj_has_state(visible_button("Continue Anyway"), LV_STATE_DISABLED));
@@ -951,11 +999,26 @@ static void check_material_change(void)
     assert(lv_obj_get_y(set_row) < lv_obj_get_y(visible_button(locale_get("material.load_change"))));
 
     /* So does the page while nothing else has been selected. */
-    for (int same = 0; same < 2; ++same) {
-        settings_hold(pla_guid, same ? "506C9F0D-E3AA-4BD4-B2D2-23E2425B1AA9" : "");
+    settings_hold(pla_guid, "");
+    click(locale_get("material.load_change"));
+    expect_proposal(210);
+    assert(find_label(lv_screen_active(), locale_get("material.choose_first")));
+    click(LV_SYMBOL_LEFT);
+    /* The temperature of an imported profile is not known. The page starts
+     * from what it knows, and says that this can be too low. */
+    static const char imported[] = "00000007-0000-0000-0000-00000000000b";
+    static const struct { const char *selected, *older; int target; } unknown[] = {
+        {pla_guid, imported, 210}, {abs_guid, imported, 250}, {imported, imported, 210},
+        {imported, pla_guid, 210}, {imported, abs_guid, 250}, {imported, "", 210},
+    };
+    for (unsigned i = 0; i < sizeof(unknown) / sizeof(*unknown); ++i) {
+        settings_hold(unknown[i].selected, unknown[i].older);
         click(locale_get("material.load_change"));
-        expect_proposal(210);
-        assert(find_label(lv_screen_active(), locale_get("material.choose_first")));
+        expect_proposal(unknown[i].target);
+        assert(find_label(lv_screen_active(), locale_get("material.temp_unknown")));
+        lv_slider_set_value(material_slider(), 260, LV_ANIM_OFF);
+        lv_obj_send_event(material_slider(), LV_EVENT_VALUE_CHANGED, NULL);
+        assert(find_label(lv_screen_active(), locale_get("material.temp_unknown")));
         click(LV_SYMBOL_LEFT);
     }
     /* From a cooler to a hotter material, and the other way round */
@@ -974,12 +1037,22 @@ static void check_material_change(void)
     lv_slider_set_value(material_slider(), 250, LV_ANIM_OFF);
     lv_obj_send_event(material_slider(), LV_EVENT_VALUE_CHANGED, NULL);
 
+    /* A print that somebody continued meanwhile has settled the material. */
+    *nozzle_guid = '\0';
+    observed.is_printing = true;
+    tick_count(1);
+    assert(find_label(lv_screen_active(), locale_get("material.busy")));
+    observed.is_printing = false;
     observed.plate_id = 7;
     tick_count(1);
     assert(find_label(lv_screen_active(), locale_get("level.plate")));
     assert(lv_obj_has_state(visible_button(locale_get("temp.set")), LV_STATE_DISABLED));
     observed.plate_id = 0;
-    tick_count(1);
+    expect_proposal(210);
+    assert(find_label(lv_screen_active(), locale_get("material.choose_first")));
+    click(LV_SYMBOL_LEFT);
+    settings_hold(pla_guid, abs_guid);
+    click(locale_get("material.load_change"));
 
     /* Done says that the new material has come out. */
     start_load(250);
@@ -1078,6 +1151,8 @@ static void change_material(char action, int target)
             end_load();
             if (action == 't')
                 click(locale_get("material.done"));
+            /* Done leaves nothing that a later print has to ask about. */
+            assert(action == 'T' || !*nozzle_guid);
         }
     }
     click(LV_SYMBOL_LEFT);
@@ -1115,6 +1190,7 @@ static void check_material_orders(void)
         {"only unload", "aUlUD", {250, 250, 250, 250, 210}},
         {"select twice without a load", "algD", {250, 250, 250, 245}},
         {"take a mistaken selection back", "lalL", {210, 250, 250, 210}},
+        {"take it back, then load again", "alaD", {250, 250, 250, 250}},
     };
     static const char *const types[] = {['a'] = "ABS", ['g'] = "PETG", ['l'] = "PLA"};
     /* First without leaving the Material menu. Then with a quarter of an hour

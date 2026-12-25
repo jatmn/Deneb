@@ -160,7 +160,7 @@ static const char *read_change(const char *p, deneb_pending_job_file_t *job)
 {
     char type[32] = "";
     deneb_pending_change_t change = {0};
-    int typed = 0, loaded = 0, target = 0, indexed = 0;
+    int typed = 0, loaded = 0, target = 0, indexed = 0, unconfirmed = 0;
 
     if (*p != '{')
         return NULL;
@@ -188,10 +188,16 @@ static const char *read_change(const char *p, deneb_pending_job_file_t *job)
             p = read_string(p, change.target, sizeof(change.target));
         } else {
             p = read_string(p, value, sizeof(value));
+            if (p && !strcmp(key, "origin_id"))
+                unconfirmed = !value[0];
+            else if (p && !strcmp(key, "target_id"))
+                snprintf(change.target_id, sizeof(change.target_id), "%.63s", value);
         }
     } while (p && *p == ',');
     if (!p || *p != '}' || !loaded || !target)
         return NULL;
+    if (unconfirmed)
+        change.loaded[0] = '\0';
 
     change.required = 1;
     if (strcmp(type, "material_change") == 0 && !job->material.required)
@@ -452,7 +458,7 @@ int deneb_pending_job_file_plan_action(const deneb_pending_job_file_t *job,
 static int same_change(const deneb_pending_change_t *a, const deneb_pending_change_t *b)
 {
     return a->required == b->required && !strcmp(a->loaded, b->loaded) &&
-           !strcmp(a->target, b->target);
+           !strcmp(a->target, b->target) && !strcmp(a->target_id, b->target_id);
 }
 
 int deneb_pending_job_file_matches(const deneb_pending_job_file_t *a,

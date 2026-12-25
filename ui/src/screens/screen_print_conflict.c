@@ -119,6 +119,12 @@ lv_obj_t *print_conflict_card(lv_obj_t *screen, const char *name,
     show_change(card, "status.nozzle", nozzle);
 
     *status = cell(card, 280, "", UI_COLOR_WARN);
+    /* Continue also confirms a selected material that nobody has loaded yet
+     * as far as the printer knows. */
+    if (material->required && !material->loaded[0]) {
+        lv_label_set_long_mode(*status, LV_LABEL_LONG_MODE_WRAP);
+        lv_label_set_text(*status, locale_get("print_conflict.check_loaded"));
+    }
     return row(card, 38);
 }
 

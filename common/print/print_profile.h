@@ -23,7 +23,8 @@
 #define DENEB_PROFILE_SECTION "ultimaker.option."
 #endif
 #define DENEB_PROFILE_MATERIAL_KEY DENEB_PROFILE_SECTION "material_guid"
-/* Set from the time that another material is selected until it is loaded */
+/* Set from the time that another material is selected until a person confirms
+ * that it is loaded */
 #define DENEB_PROFILE_NOZZLE_MATERIAL_KEY DENEB_PROFILE_SECTION "nozzle_material_guid"
 
 typedef struct {
@@ -54,8 +55,11 @@ int deneb_print_profile_format_set_nozzle_command(const char *size,
                                                   char *out,
                                                   size_t out_sz);
 void deneb_print_profile_read_loaded_material_guid(char *out, size_t out_sz);
-/* The material that the nozzle still holds, empty if it is the selected one */
+/* An older material that the nozzle can still hold, empty if there is none */
 void deneb_print_profile_read_nozzle_material_guid(char *out, size_t out_sz);
+/* What a print may count on: the selected material once it is confirmed as
+ * loaded. Empty until then, so that it matches no job. */
+void deneb_print_profile_read_confirmed_material_guid(char *out, size_t out_sz);
 void deneb_print_profile_read_loaded_cluster_material_guid(char *out,
                                                            size_t out_sz);
 void deneb_print_profile_read_loaded_nozzle_size(char *out, size_t out_sz);

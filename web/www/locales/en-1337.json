@@ -268,6 +268,7 @@
   "web.jobs.comparison": "Configured → Required by file",
   "web.jobs.material": "Material",
   "web.jobs.continue": "Continue anyway",
+  "web.jobs.check_loaded": "C0nt1nu3 only if the required material is loaded.",
   "web.jobs.decided": "Choice accepted.",
   "web.jobs.refresh_needed": "Check the printer and refresh Jobs.",
   "web.jobs.ack_file": "Acknowledge f1le refusal",

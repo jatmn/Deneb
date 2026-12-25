@@ -86,7 +86,7 @@ static int preview_open_on_drive(const char *root, const char *path, print_previ
     if (deneb_print_job_review(fd, &p->required, p->token) < 0)
 #endif
         goto fail;
-    deneb_print_profile_read_loaded_material_guid(p->loaded, sizeof(p->loaded));
+    deneb_print_profile_read_confirmed_material_guid(p->loaded, sizeof(p->loaded));
     deneb_print_profile_read_loaded_nozzle_size(p->nozzle, sizeof(p->nozzle));
     char size[24];
     p->material_mismatch = *p->required.material_guid && strcmp(p->loaded, p->required.material_guid);

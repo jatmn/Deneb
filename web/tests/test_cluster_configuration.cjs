@@ -14,6 +14,7 @@ const fallbackGuid = '22222222-2222-4333-8aaa-bbbbbbbbbbbb';
 const defaultGuid = '00000000-0000-0000-0000-000000000000';
 const pla = '506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9';
 const petg = '1cbfaeb3-1906-4b26-b2e7-6f777a8c197a';
+const abs = '60636bb4-518f-42e7-8237-fe77b194ebe0';
 
 function requestJson(socketPath, reqPath, timeout, body, expectedStatus, method = body ? 'PUT' : 'GET',
                      contentType = 'application/json') {
@@ -315,6 +316,44 @@ async function checkPendingActions(socketPath, tmp) {
     assert.deepEqual(accepted(), [...sent, 'ABORT']);
 }
 
+// PLA is selected for the next load, but nothing was loaded since the ABS.
+async function checkUnconfirmedMaterial(socketPath, tmp, store) {
+    const file = path.join(tmp, 'tmp', 'deneb-cluster-print-job.json');
+    const settings = path.join(tmp, 'config/ultimaker');
+    const accepted = () => fs.readFileSync(path.join(tmp, 'accepted-commands'), 'utf8').trim().split('\n').length;
+    const pending = () => JSON.parse(fs.readFileSync(file))[0];
+    const clear = () => { for (const name of [file, file + '.lock']) fs.rmSync(name, {force: true}); };
+    const upload = () => requestJson(socketPath, '/cluster-api/v1/print_jobs', 2000,
+        '--test\r\nContent-Disposition: form-data; name="file"; filename="part.gcode"\r\n\r\n' +
+        '; material_guid: ' + pla + '\n; nozzle_size: 0.4\nG28\n\r\n--test--\r\n', 201, 'POST',
+        'multipart/form-data; boundary=test');
+    const older = 'ultimaker.option.nozzle_material_guid=' + abs + '\n';
+    const selected = fs.readFileSync(settings, 'utf8');
+    fs.mkdirSync(path.join(tmp, 'spool'), {recursive: true});
+    clear();
+    store('config/ultimaker', selected + older);
+    const before = accepted();
+    await upload();
+    assert.equal(accepted(), before, 'a selection must not start a print');
+    assert.equal(pending().status, 'wait_user_action');
+    const [change, ...others] = pending().configuration_changes_required;
+    assert.deepEqual(others, []);
+    assert.deepEqual(change, {type_of_change: 'material_change', index: 0, origin_id: '', origin_name: 'Unknown',
+        target_id: pla, target_name: 'PLA'});
+    // Cura keeps matching jobs with the selected material. The printer asks.
+    await checkMaterial(socketPath, pla, '0.4 mm');
+    // The Override button of Cura. One answer is enough for later jobs too.
+    await requestJson(socketPath, '/cluster-api/v1/print_jobs/' + pending().uuid + '/action', 2000,
+        JSON.stringify({action: 'force'}), 200);
+    assert.equal(accepted(), before + 1);
+    assert.equal(fs.readFileSync(settings, 'utf8'), selected);
+    clear();
+    await upload();
+    assert.equal(accepted(), before + 2);
+    assert.equal(pending().configuration_changes_required, undefined);
+    clear();
+}
+
 async function checkHeader(socketPath, store) {
     const header = [
         ';START_OF_HEADER', ';FLAVOR:Griffin', ';HEADER_VERSION:0.1', ';TARGET_MACHINE.NAME:Deneb',
@@ -354,6 +393,10 @@ async function checkHeader(socketPath, store) {
     assert.deepEqual(await validate(header), [['GUID_MISMATCH', 'WARNING'], ['NOZZLE_MISMATCH', 'WARNING']]);
     assert.deepEqual(await validate(header.replace(pla, petg).replace('0.40', '0.6')), []);
     store('config/ultimaker', 'ultimaker.option.material_guid=unknown\n');
+    assert.deepEqual(await validate(header), [['MATERIAL_NOT_LOADED', 'WARNING']]);
+    // Selected for the next load, but ABS can still be in the nozzle.
+    store('config/ultimaker', 'ultimaker.option.material_guid=' + pla +
+        '\nultimaker.option.nozzle_material_guid=' + abs + '\n');
     assert.deepEqual(await validate(header), [['MATERIAL_NOT_LOADED', 'WARNING']]);
 }
 
@@ -462,6 +505,17 @@ async function main() {
     for (const name of ['bin', 'config', 'delta', 'override'])
         fs.mkdirSync(path.join(tmp, name));
     store('bin/uci', `#!/bin/sh
+# uci -q -P DELTA set OPTION=VALUE, then uci -q -p DELTA commit PACKAGE
+case "$4" in
+set) echo "$5" >> "$3/\${5%%.*}"; exit ;;
+commit)
+    while IFS='=' read -r key value; do
+        grep -v "^$key=" "config/$5" > config/next
+        [ -z "$value" ] || echo "$key=$value" >> config/next
+        mv config/next "config/$5"
+    done < "$3/$5"
+    exit ;;
+esac
 option=\${3:-$2}
 printf '%s\\n' "$option" >> uci-calls
 if [ -f fail-always ] && IFS= read -r failing < fail-always && [ "$option" = "$failing" ]; then
@@ -703,6 +757,8 @@ exit 1
         assert.equal(calls().length, afterMissingLang, 'confirmed missing language reran UCI');
         await checkNetwork(socketPath, tmp, store);
         await checkPendingActions(socketPath, tmp);
+        store('config/ultimaker', config);
+        await checkUnconfirmedMaterial(socketPath, tmp, store);
     } finally {
         if (api.exitCode === null && api.signalCode === null) api.kill('SIGTERM');
         const force = setTimeout(() => api.kill('SIGKILL'), 1000);

@@ -213,7 +213,9 @@ endif()
 
 add_executable(deneb-printsvc-tests
     tests/test_printsvc.c
+    ../common/print/settings_store.c
 )
+target_compile_definitions(deneb-printsvc-tests PRIVATE DENEB_SETTINGS_UCI="./uci")
 # Test setup as well as checks use assert(), even in a Release host build.
 target_compile_options(deneb-printsvc-tests PRIVATE -UNDEBUG)
 target_link_libraries(deneb-printsvc-tests PRIVATE

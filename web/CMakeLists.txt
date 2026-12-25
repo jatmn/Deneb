@@ -92,6 +92,7 @@ set(DENEB_API_SOURCES
     ../common/print/print_string.c
     ../common/print/print_timing_rules.c
     ../common/print/printer_status_response.c
+    ../common/print/settings_store.c
     ../common/print/status_payload.c
     ../common/print/status_state.c
     ../common/print/system_language.c
@@ -458,6 +459,7 @@ if(NODE_EXECUTABLE)
             DENEB_API_LOCALE_DIR="locales"
             DENEB_NET_CLASS_DIR="net"
             DENEB_CLUSTER_UCI_CONFIG_DIR="config"
+            DENEB_SETTINGS_UCI="bin/uci"
             DENEB_CLUSTER_UCI_DELTA_DIR="delta"
             DENEB_CLUSTER_UCI_OVERRIDE_DIR="override"
             DENEB_UPLOAD_TEMP_DIR="tmp"

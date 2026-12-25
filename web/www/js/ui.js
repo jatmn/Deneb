@@ -318,6 +318,8 @@ Deneb.ui = {
             var label = change.type_of_change === 'material_change' ?
                 t('material') : Deneb.i18n.t('web.status.nozzle');
             summary.push(label + '   ' + (change.origin_name || '—') + ' → ' + (change.target_name || '—'));
+            /* Selected, but nobody has confirmed that it is loaded */
+            if (change.origin_id === '') summary.push(t('check_loaded'));
         });
         var detail = document.createElement('p');
         detail.className = 'job-changes';

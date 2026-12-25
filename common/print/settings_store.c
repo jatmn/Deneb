@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "settings_store.h"
 #include "print_profile.h"
+#include "print_state_rules.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -9,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -21,7 +23,11 @@
 #ifndef DENEB_SETTINGS_TIMEOUT_MS
 #define DENEB_SETTINGS_TIMEOUT_MS 1500
 #endif
-#ifdef DENEB_IMAGE_BOOT
+/* The installed image, from its touchscreen or from its Web service */
+#if defined(DENEB_IMAGE_BOOT) || (defined(DENEB_IMAGE_STORAGE) && defined(DENEB_IMAGE_ADMIN))
+#define SETTINGS_IMAGE
+#endif
+#ifdef SETTINGS_IMAGE
 #include "background_action.h"
 #define DENEB_SETTINGS_PACKAGE "deneb"
 #ifndef DENEB_SETUP_LOCK
@@ -42,7 +48,7 @@ static int64_t now_ms(void)
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-/* Only the UI thread saves settings. Reap a child stuck in kernel I/O on
+/* Only one thread of each client saves settings. Reap a child stuck in kernel I/O on
  * the next save, and never pile more writers behind it. */
 static pid_t outstanding;
 
@@ -62,7 +68,7 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
     int64_t now = now_ms();
     if (now < 0 || now >= deadline)
         return -1;
-#ifdef DENEB_IMAGE_BOOT
+#ifdef SETTINGS_IMAGE
     char *mode = "-t";
 #else
     /* OpenWrt 18.06 has no -t. -P writes private deltas but disables
@@ -116,7 +122,7 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
     return uncertain;
 }
 
-#ifdef DENEB_IMAGE_BOOT
+#ifdef SETTINGS_IMAGE
 /* UCI -t redirects writes but still reads the default delta. Hold libuci's
  * shared read lock until the commit exits. The private delta is the only
  * one that the commit needs to lock exclusively. */
@@ -147,9 +153,9 @@ static int guard_shared_delta(void)
 int deneb_settings_save_group(char *const assignments[])
 {
     const struct commit_locks *locks = NULL;
-#ifdef DENEB_IMAGE_BOOT
+#ifdef SETTINGS_IMAGE
     /* An imported material already owns a shared maintenance lease. Use
-     * a separate exclusive lock to serialize settings across UI processes. */
+     * a separate exclusive lock to serialize settings across the clients. */
     int lock = deneb_background_action_share(DENEB_SETUP_LOCK);
     if (lock < 0)
         return -1;
@@ -186,7 +192,7 @@ cleanup:
         rmdir(delta);
     }
 done:
-#ifdef DENEB_IMAGE_BOOT
+#ifdef SETTINGS_IMAGE
     close(shared);
     close(writer);
     close(lock);
@@ -201,4 +207,18 @@ int deneb_settings_save(char *option, char *assignment)
         return -1;
     char *const changes[] = {assignment, NULL};
     return deneb_settings_save_group(changes);
+}
+
+void deneb_settings_confirm_material(const char *guid)
+{
+    char selected[64], older[64], empty[] = DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=";
+    if (!deneb_print_is_cluster_guid(guid))
+        return;
+    deneb_print_profile_read_loaded_material_guid(selected, sizeof(selected));
+    if (strcasecmp(selected, guid))
+        return;
+    deneb_print_profile_read_nozzle_material_guid(older, sizeof(older));
+    /* Without this save the next print only asks again. */
+    if (older[0] && deneb_settings_save(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, empty))
+        fprintf(stderr, "settings: the loaded material was not saved\n");
 }

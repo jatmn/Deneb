@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "pending_job_dispatch.h"
 #include "print_state_rules.h"
+#include "settings_store.h"
 
 #include <string.h>
 #include <unistd.h>
@@ -57,6 +58,10 @@ static int dispatch_locked(
         deneb_pending_job_file_release_claim(fd, &plan);
         return rc == DENEB_COMMAND_STALE ? rc : -1;
     }
+
+    /* Every client comes here to continue, so one answer is enough. */
+    if (plan.kind == DENEB_PENDING_JOB_ACTION_START && job.material.required)
+        deneb_settings_confirm_material(job.material.target_id);
 
     /* A committed claim survives both a failed cleanup and a client restart. */
     if (deneb_pending_job_file_finish_locked(path, &job, &plan) != 0)

@@ -15,4 +15,8 @@ int deneb_settings_save(char *option, char *assignment);
 /* Null-terminated list of validated assignments for one commit. */
 int deneb_settings_save_group(char *const assignments[]);
 
+/* A person answered the question about the material of a print: this one is
+ * loaded. If it is the selected one, nothing older is left in the nozzle. */
+void deneb_settings_confirm_material(const char *guid);
+
 #endif
