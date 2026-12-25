@@ -1340,7 +1340,7 @@ static lv_obj_t *open_review(void)
  * it loads without another tap once the identity is confirmed. */
 static void refresh_review(void)
 {
-    unsigned long long drive;
+    unsigned long long drive = listed_drive;
     usb_lookup_t check = usb_media_lookup(&drive);
     if (check != USB_LOOKUP_FAILED && (check != USB_LOOKUP_READY || drive == listed_drive))
         return;
@@ -1486,7 +1486,7 @@ static void review_cb(lv_event_t *e)
 #ifdef DENEB_RAM_PREVIEW
     if (scanning)
         return;
-    unsigned long long drive;
+    unsigned long long drive = listed_drive;
     /* As for a list tap, never review on a reading from before this tap. */
     usb_media_lookup_fresh();
     usb_lookup_t check = listing_identity(&drive, false);
@@ -1687,7 +1687,7 @@ static void refresh_usb(void)
     if (!file_list)
         return;
     usb_child_finished(&retired_reader);
-    unsigned long long drive;
+    unsigned long long drive = listed_drive;
     bool queued = retry_review, failed = lookup_failed;
     usb_lookup_t check = listing_identity(&drive, false);
     if (check != USB_LOOKUP_READY) {
@@ -1756,7 +1756,8 @@ static void refresh_usb(void)
 
 static void load_file_page(unsigned offset, bool refresh)
 {
-    unsigned long long drive;
+    /* Refresh looks for any drive. Another page belongs to this one. */
+    unsigned long long drive = refresh ? 0 : listed_drive;
     /* A refresh may have left a request open from before this tap. The
      * stick may have changed since, so never load a page on its answer. */
     usb_media_lookup_fresh();

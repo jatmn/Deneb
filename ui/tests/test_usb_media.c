@@ -328,17 +328,19 @@ static int mock_openat(int dir, const char *name, int flags)
 #undef lstat
 
 /* A helper that is still starting or reading is late, never failed. */
-static void expect_identity(unsigned long long expected)
+static void expect_identity_with(unsigned long long in_use, unsigned long long expected)
 {
-    unsigned long long current;
+    unsigned long long current = in_use;
     long long until = usb_milliseconds() + 5000;
     usb_lookup_t lookup;
     while ((lookup = usb_media_lookup(&current)) != USB_LOOKUP_READY) {
         assert(lookup == USB_LOOKUP_PENDING && !current && usb_milliseconds() < until);
         usleep(10000);
+        current = in_use;
     }
     assert(current == expected);
 }
+static void expect_identity(unsigned long long expected) { expect_identity_with(0, expected); }
 
 static pid_t pause_lookup(void)
 {
@@ -581,19 +583,22 @@ static void check_identity_timeout(void)
     expect_identity(0);
     assert(!retired_identity && !unlink("absent"));
 
-    /* A second drive under an earlier letter is no change of drive, not for
-     * a new helper either. It is found once the drive in use has gone. */
+    /* A second drive under an earlier letter is no change for a screen that
+     * uses the first one, not with a new helper either. A new search finds
+     * it, and so does that screen once its own drive has gone. */
     expect_identity(100);
     assert(!close(open("earlier", O_CREAT | O_EXCL | O_WRONLY, 0600)));
-    expect_identity(100);
+    expect_identity_with(100, 100);
     stop_identity();
-    expect_identity(100);
+    expect_identity_with(100, 100);
+    expect_identity(7);
+    expect_identity_with(100, 100);
     assert(!close(open("absent", O_CREAT | O_EXCL | O_WRONLY, 0600)));
-    expect_identity(7);
+    expect_identity_with(100, 7);
     assert(!unlink("absent"));
-    expect_identity(7);
+    expect_identity_with(7, 7);
     assert(!unlink("earlier"));
-    expect_identity(100);
+    expect_identity_with(7, 100);
     assert(!close(identity_fd));
     int status;
     assert(waitpid(identity_pid, &status, 0) == identity_pid);

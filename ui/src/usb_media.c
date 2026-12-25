@@ -166,8 +166,6 @@ static bool late_reply;
 static long long late_since = -1, last_lookup;
 /* When the newest request was sent, or -1 once its answer is unwanted. */
 static long long asked_at = -1;
-/* The drive in the last answer that was used. */
-static unsigned long long known_drive;
 
 static bool start_identity(void)
 {
@@ -204,11 +202,10 @@ static usb_lookup_t stop_identity(void)
     return USB_LOOKUP_FAILED;
 }
 
-static bool ask_identity(long long now)
+static bool ask_identity(long long now, unsigned long long in_use)
 {
     asked_at = now;
-    return send(identity_fd, &known_drive, sizeof(known_drive), MSG_DONTWAIT | MSG_NOSIGNAL) ==
-           sizeof(known_drive);
+    return send(identity_fd, &in_use, sizeof(in_use), MSG_DONTWAIT | MSG_NOSIGNAL) == sizeof(in_use);
 }
 
 void usb_media_lookup_fresh(void)
@@ -246,12 +243,13 @@ static usb_lookup_t wait_identity(long long now)
 static usb_lookup_t found_identity(unsigned long long *drive, unsigned long long sequence)
 {
     late_since = -1;
-    *drive = known_drive = sequence;
+    *drive = sequence;
     return USB_LOOKUP_READY;
 }
 
 usb_lookup_t usb_media_lookup(unsigned long long *drive)
 {
+    unsigned long long in_use = *drive;
     *drive = 0;
     usb_child_finished(&retired_identity);
     long long now = usb_milliseconds();
@@ -275,7 +273,7 @@ usb_lookup_t usb_media_lookup(unsigned long long *drive)
         if (asked_at >= 0 && now >= asked_at && now - asked_at <= USB_LOOKUP_FRESH_MS)
             return found_identity(drive, sequence);
     }
-    if (identity_fd < 0 || !ask_identity(now)) {
+    if (identity_fd < 0 || !ask_identity(now, in_use)) {
         /* No helper yet, or an idle one has gone: start another now. */
         if (identity_fd >= 0)
             stop_identity();
@@ -289,7 +287,7 @@ usb_lookup_t usb_media_lookup(unsigned long long *drive)
         }
         if (!start_identity())
             return USB_LOOKUP_FAILED;
-        if (!ask_identity(now))
+        if (!ask_identity(now, in_use))
             return stop_identity();
     }
     struct pollfd reply = {.fd = identity_fd, .events = POLLIN};

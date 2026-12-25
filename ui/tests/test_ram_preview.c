@@ -129,12 +129,15 @@ static usb_lookup_t identity = USB_LOOKUP_READY;
 /* Whether the last lookup came after a request for a fresh reading, with
  * no other lookup between them. Only a tap may ask for one. */
 static bool fresh_wanted, fresh_lookup;
+/* The drive that the last lookup had to keep, or 0 for any drive. */
+static unsigned long long kept_drive;
 /* Fail the next lookup only. */
 static bool lose_once;
 void usb_media_lookup_fresh(void) { fresh_wanted = true; }
 usb_lookup_t usb_media_lookup(unsigned long long *drive)
 {
     fresh_lookup = fresh_wanted;
+    kept_drive = *drive;
     fresh_wanted = false;
     if (lose_once) {
         lose_once = false;
@@ -1093,7 +1096,7 @@ static void check_usb_review(void)
     identity = LATE;
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
     lv_obj_send_event(refresh, LV_EVENT_CLICKED, NULL);
-    assert(!retry_review && retry_listing && !scanning);
+    assert(!retry_review && retry_listing && !scanning && !kept_drive);
     identity = USB_LOOKUP_READY;
     screen_print.refresh();
     assert(scanning && !scan.name[0]);
@@ -1125,12 +1128,12 @@ static void check_usb_review(void)
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
     identity = LATE;
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
-    assert(fresh_lookup);
+    assert(fresh_lookup && kept_drive == mount_id);
     for (int i = 0; i < 6; ++i) {
         assert(retry_review && !scanning && selected_idx == 0);
         assert(!has_text(root(), locale_get("update.incomplete")));
         screen_print.refresh();
-        assert(!fresh_lookup);
+        assert(!fresh_lookup && kept_drive == mount_id);
     }
     identity = USB_LOOKUP_READY;
     screen_print.refresh();
@@ -1158,7 +1161,7 @@ static void check_usb_review(void)
     identity = LATE;
     for (int i = 0; i < 8; ++i) {
         screen_review.refresh();
-        assert(!strcmp(screen_mgr_current_name(), "print.review"));
+        assert(kept_drive == mount_id && !strcmp(screen_mgr_current_name(), "print.review"));
     }
     identity = USB_LOOKUP_READY;
     screen_review.refresh();
@@ -1426,7 +1429,7 @@ static void check_update_info(void)
      * that reading must not ask again, or none would finish. */
     identity = LATE;
     lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
-    assert(fresh_lookup);
+    assert(fresh_lookup && !kept_drive);
     for (int i = 0; i < 20; ++i) {
         assert(lv_obj_has_state(scan, LV_STATE_DISABLED) && atomic_load(&result) == CHECKING);
         assert(has_text(root(), locale_get("update.scanning")));
@@ -1443,7 +1446,7 @@ static void check_update_info(void)
     identity = LATE;
     for (int i = 0; i < 20; ++i) {
         screen_update.refresh();
-        assert(!fresh_lookup && has_text(root(), deneb_found(1)));
+        assert(!fresh_lookup && kept_drive == mount_id && has_text(root(), deneb_found(1)));
     }
     identity = USB_LOOKUP_READY;
     ++mount_id;
@@ -1461,9 +1464,11 @@ static void check_update_info(void)
     screen_update.refresh();
     assert(has_text(root(), locale_get("update.incomplete")));
     assert(!lv_obj_has_state(scan, LV_STATE_DISABLED));
-    /* The lookup may be late first and fail afterwards. */
+    /* The lookup may be late first and fail afterwards. Another scan looks
+     * for any drive again. */
     identity = LATE;
     lv_obj_send_event(scan, LV_EVENT_CLICKED, NULL);
+    assert(!kept_drive);
     screen_update.refresh();
     assert(lv_obj_has_state(scan, LV_STATE_DISABLED) && has_text(root(), locale_get("update.scanning")));
     identity = LOST;
