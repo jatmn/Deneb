@@ -488,9 +488,9 @@ as it is, also in a manual queue. The heaters wait for the end of such a queue.
 The limit does not apply during a job, a pause or their cleanup, except to the
 nozzle in a [material change](#material-change-during-a-pause).
 The targets stay in the status until the controller reports both as 0. Only
-then `heatOffId` appears. The service repeats lost packets or both commands
-every 3 seconds. After eight tries without that report it latches a `serial`
-error instead.
+then `heatOffId` appears. If a heater is still on after 3 seconds, the service
+sends both commands again. After eight tries without that report it latches a
+`serial` error instead.
 
 A full print service that starts owns no work, so heaters that are on were left
 on by the process before it. It sends the same two commands first, and `M401`:
@@ -523,8 +523,8 @@ The normal job preparation state and active job flags are unchanged.
 
 The controller does not report whether it is homed. The service therefore
 follows the position through the manual commands that it sends. It knows no
-position after its own start, a controller restart, a fault, a job, Stop or a
-dropped packet, and `M18` or `M84` ends it for the axes that they release. The
+position after its own start, a controller restart, a fault, a job, Stop or an
+unknown packet number, and `M18` or `M84` ends it for the axes that they release. The
 next queue that homes or moves then starts with `G90` and `M206 X0 Y0 Z0`,
 because a job can leave relative moves or a home offset in the controller. A
 `G91` that an earlier request set since then stays in force: the service
@@ -540,7 +540,7 @@ controller itself homes Z first. The macros and the start of a job therefore
 send `G28 X Y Z`. A move that would leave X 0 to 223, Y 0 to 220 or Z 0 to 207
 mm ends at the end of that axis instead. These rules also hold for macros, but
 the leveling macros start with their own homing. A controller restart while a
-manual queue runs latches a `serial` error. The acceptance reply has
+manual queue or a print runs latches a `serial` error. The acceptance reply has
 `"homesFirst":"yes"` if the service added homing and `"shortened":"yes"` if it
 shortened a move. `PUT` and `POST /api/v1/printer/heads/0/position` pass them
 on as the booleans `homes_first` and `shortened`. The service refuses a manual
@@ -679,7 +679,8 @@ Only `material` asks for that. The touchscreen then opens its question about the
 material. In all three cases nothing has changed, and both HTTP routes answer with 409
 and a message.
 
-Stop ends the print at any time. If a command of the change is not
+Stop ends the print at any time. A command that gets lost goes out again, and the
+change goes on. If a command of the change is not
 confirmed within 60 seconds, or the head is not where it should be, the job ends
 with a `serial` fault, as in Pause. If the service restarts, the job is lost. The new
 one first turns the heaters off and ends a running move, as at every start. The plate

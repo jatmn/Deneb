@@ -7,12 +7,33 @@ cancels pending preparation, pause, resume and cleanup policies. The service
 preserves the fault and job context for diagnosis. A new `JOB` does not clear
 it. Normal print parking/homing is never launched as fault cleanup.
 
-Recoverable controller resend/sequence responses remain part of transport flow
-control while the service is healthy. Once a fault is latched, subsequent
-responses, including responses in the same receive batch, cannot replay queued
-movement or automatically resynchronize it. The only packet the service repeats
-during a fault is its own temperature request, described below. A `ProtoError`
-reply about one packet does not replace the latched fault.
+While no fault is latched, a lost or damaged packet never makes the service skip a
+command:
+
+- With each refusal the controller names the packet number that it expects. If a
+  waiting command has it, all commands before that one count as taken. That command
+  and all later ones go out again, in order, once no refusal has come for 30 ms.
+  The service resends the same command at most eight times and then latches a
+  fault.
+- A packet can also vanish without an answer. After 250 ms without one the service
+  sends `M105`, then again after waits that double up to 32 seconds. A controller
+  that misses a packet refuses this and names the packet. During homing, `M400` or
+  another long command it answers later, and nothing goes out twice.
+- If no waiting command has the number, it is unknown which commands the
+  controller took. That is a fault during a job, its pause or its cleanup and
+  during manual actions. So is a restart of the controller, or an answer with a
+  wrong checksum. Otherwise the service goes on with the number.
+- Commands that Stop or a cancellation has retired are never sent again. If the
+  controller still waits for one of them, that is a fault.
+
+After its own start the service does not know the number yet. It sends only
+`M105` until the controller has taken one.
+
+Once a fault is latched, subsequent responses, including responses in the same
+receive batch, cannot replay queued movement or automatically resynchronize it. The
+only packet the service repeats during a fault is its own temperature request,
+described below. A `ProtoError` reply about one packet does not replace the latched
+fault.
 
 | Fault | Response |
 | --- | --- |
@@ -20,8 +41,8 @@ reply about one packet does not replace the latched fault.
 | Endstop or homing fault | Stop host submission; retain ERROR; investigate before supervised recovery |
 | Storage or host workflow timeout | Stop host submission; retain ERROR; repair the cause before restarting work |
 | Plate or nozzle misses the time limit of a job's heat wait | Normal Stop, then Idle with the reason `bed_timeout` or `nozzle_timeout` |
-| Recoverable serial resend/sequence response | Existing bounded flow recovery while no fault is latched |
-| Transport recovery failure | Latch ERROR and stop host submission |
+| Lost or damaged packet | Send it and all later ones again, at most eight times, while no fault is latched |
+| Transport recovery failure, or a controller restart during work | Latch ERROR and stop host submission |
 | Print service starts again, for example after a crash | Turn both heaters off and end leftover moves before accepting work. Try until the controller confirms that the heaters are off |
 | Controller does not confirm that unused manual heaters are off | Eight tries, 3 seconds apart, then latch ERROR |
 | Invalid RPC or rejected command | Return an error; do not advance client state as successful work |
@@ -43,8 +64,9 @@ confirmed clear or another job starts. The print history saves `bed_timeout` or
 
 ## Best-effort shutdown
 
-On the first fault poll, obsolete resend slots are retired while preserving the
-transport sequence counter. If the serial link is open, the service attempts
+On the first fault poll, obsolete resend slots are retired. The shutdown starts with
+the packet number that the controller named if it has just refused a packet, or else
+with the next one. If the serial link is open, the service attempts
 `M401`, `M104 S0` and `M140 S0` once. Repeated polls and ABORT do not repeat this
 sequence or erase ERROR. Status retains observed heater targets until telemetry
 reports otherwise; submitting a shutdown command is not cooling evidence.

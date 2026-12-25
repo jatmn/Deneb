@@ -70,6 +70,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [Full-file job checks and admission failures](JOB_ADMISSION_2026-12-14.md)
 - [Pause lifts and parks the nozzle](PAUSE_PARK_2026-12-23.md)
 - [Pause in place, Resume and Stop host fixtures](PAUSE_STOP_2026-12-11.md)
+- [Lost and damaged packets to the controller](LOST_PACKETS_2026-12-25.md)
 - [Position confirmation, stream errors and memory](IMAGE_WORKFLOWS_2026-12-12.md)
 - [10,000 synthetic job cycles](JOB_CLEANUP_2026-12-11.md)
 - [Manual heat and Stop](MANUAL_HEAT_2026-12-11.md)
