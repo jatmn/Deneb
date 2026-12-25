@@ -509,9 +509,9 @@ void deneb_status_payload_resolve_filename_value(
             !curr->is_printing && !curr->is_paused;
     if ((ended || deneb_print_req_is_abort(curr->req)) &&
         retained && retained_sz > 0) {
-        /* A Stop can take seconds. Until the service lets go of the job, the
-         * file it still reports names it, and nothing else does. */
-        if (ended || !has_file || !deneb_status_filename_is_print(curr, file))
+        /* A Stop can take seconds. While the job is still active, the file
+         * the service reports names it, and nothing else does. */
+        if (!curr->is_printing || !has_file || !deneb_status_filename_is_print(curr, file))
             out[0] = '\0';
         retained[0] = '\0';
     }

@@ -391,13 +391,16 @@ static void test_jobs_after_error(void *pub)
  * and nothing later inherits it. */
 static void test_stopped_job_name(void *pub)
 {
-    static const char *const files[] = {"/home/3D/deneb-uploads/bench.gcode", "none"};
-    static const char *const names[] = {"bench.gcode", ""};
-    for (size_t i = 0; i < 2; ++i) {
+    static const char *const jobs[] = {"bench.gcode", "Macro Lens.gcode", "bench.gcode"};
+    static const char *const files[] = {"bench.gcode", "Macro Lens.gcode", "none"};
+    static const char *const names[] = {"bench.gcode", "Macro Lens.gcode", ""};
+    for (size_t i = 0; i < 3; ++i) {
         char frame[320];
-        publish_until(pub, "10001<{\"manualId\":\"9\",\"req\":\"PREPARE\",\"denebActive\":true,"
-                      "\"file\":\"/home/3D/deneb-uploads/bench.gcode\",\"source\":\"Cura\","
-                      "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", DENEB_MANUAL_NONE);
+        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"PREPARE\","
+                 "\"denebActive\":true,\"file\":\"%s\",\"source\":\"Cura\","
+                 "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}", jobs[i]);
+        publish_until(pub, frame, DENEB_MANUAL_NONE);
+        assert(!strcmp(state.filename, jobs[i]));
         for (int repeat = 0; repeat < 2; ++repeat) {
             snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"ABORT\","
                      "\"denebActive\":true,\"file\":\"%s\",\"source\":\"Cura\","

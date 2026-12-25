@@ -96,7 +96,7 @@ int deneb_print_record_load(int dir, const char *name, deneb_print_record_t *r)
         (strcmp(value, "saved") && strcmp(value, "pending")))
         return DENEB_PRINT_RECORD_INVALID;
     record.history_saved = !strcmp(value, "saved");
-    /* The service follows a job by its path. A person knows the file name. */
+    /* Older versions saved the path. A person knows the file name. */
     const char *slash = strrchr(record.file, '/');
     if (slash && slash[1])
         memmove(record.file, slash + 1, strlen(slash + 1) + 1);

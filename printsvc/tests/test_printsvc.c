@@ -1076,8 +1076,33 @@ static void drive_service_job_prepare(deneb_print_service_t *svc)
     deneb_flow_clear_inflight(&svc->flow);
 }
 
+/* An upload name can have all 127 bytes. Its folder must not cut it. */
+static void test_job_name(void)
+{
+    char folder[] = "/tmp/deneb-job-name-XXXXXX";
+    char name[128], path[192], frame[512], reply[256], status[4096], retained[128] = "";
+    deneb_print_service_t svc;
+    deneb_backend_status_state_t shown = {0};
+
+    assert(mkdtemp(folder));
+    assert(snprintf(name, sizeof(name), "Macro Lens %0110d.gcode", 1) == 127);
+    snprintf(path, sizeof(path), "%s/%s", folder, name);
+    write_build_volume_fixture(path, "G1 X1\n");
+    deneb_print_service_init(&svc);
+    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"source\":\"Cura\"}", path);
+    assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) == 0);
+    assert(!strcmp(svc.status.file, name) && !strcmp(svc.job_stream.path, path));
+    assert(deneb_status_serialize_payload(&svc.status, status, sizeof(status)) > 0);
+    assert(!deneb_status_state_apply_json(&shown, NULL, status, retained,
+                                          sizeof(retained), NULL, 1));
+    assert(!strcmp(shown.filename, name));
+    assert(deneb_job_control_abort(&svc, reply, sizeof(reply)) == 0);
+    assert(!unlink(path) && !rmdir(folder));
+}
+
 static void test_job_control_policy(void)
 {
+
     const char *path = "/tmp/deneb-printsvc-job-control-test.gcode";
     deneb_print_service_t svc;
     deneb_command_t cmd;
@@ -1160,7 +1185,7 @@ static void test_job_control_policy(void)
     assert(!svc.status.fault);
     assert(svc.status.bed_t_cur == 29.0f);
     assert(svc.status.head_t_cur == 31.7f);
-    assert(strcmp(svc.status.file, path) == 0);
+    assert(strcmp(svc.status.file, strrchr(path, '/') + 1) == 0);
     assert(strcmp(svc.status.source, "Cura") == 0);
     assert(strcmp(svc.status.uuid, "job-1") == 0);
 
@@ -3476,6 +3501,13 @@ static void test_status_payload_filename_resolution(void)
                                           out, sizeof(out));
     assert(out[0] == '\0');
     assert(retained[0] == '\0');
+
+    /* A report after the end cannot bring the name back. */
+    prev = curr;
+    deneb_status_payload_resolve_filename(&payload, &curr, &prev,
+                                          retained, sizeof(retained),
+                                          out, sizeof(out));
+    assert(out[0] == '\0');
 }
 
 static void test_media_filename(void)
@@ -10214,6 +10246,7 @@ int main(int argc, char **argv)
     test_print_control_contract();
     test_pause_resume_policy();
     test_job_lifecycle_policy();
+    test_job_name();
     test_job_control_policy();
     test_job_streamer_policy();
     test_gcode_stream_rewrite_policy();

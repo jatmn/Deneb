@@ -98,7 +98,8 @@ deneb_status_filename_context_t deneb_status_state_filename_context(
         state ? state->is_printing : 0,
         state ? state->is_paused : 0);
     ctx.native_media = state && state->has_native_active && state->native_active &&
-        (!strcmp(state->source, DENEB_PRINT_USB_JOB_SOURCE) || !strcmp(state->source, "SD"));
+        (!strcmp(state->source, DENEB_PRINT_DEFAULT_JOB_SOURCE) ||
+         !strcmp(state->source, DENEB_PRINT_USB_JOB_SOURCE) || !strcmp(state->source, "SD"));
     return ctx;
 }
 
