@@ -125,11 +125,12 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
     return uncertain;
 }
 
-/* The answer fits in the pipe. Its reader starts after UCI has finished. */
+/* The reader starts after UCI has finished. An answer that does not fit in the
+ * pipe keeps UCI waiting until the time limit, so it is never read in part. */
 static int read_materials(int64_t deadline, deneb_print_profile_materials_t *out)
 {
     int channel[2];
-    if (pipe2(channel, O_CLOEXEC | O_NONBLOCK))
+    if (pipe2(channel, O_CLOEXEC))
         return -1;
     int rc = run_uci(NULL, "show", DENEB_PROFILE_SHOW, deadline, NULL, channel[1]);
     close(channel[1]);

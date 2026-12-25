@@ -274,7 +274,9 @@ static void test_material_save(const deneb_material_record_t *entry)
     fputs("#!/bin/sh\nset -eu\n"
           "if [ \"$2\" = show ]; then\n"
           "    if [ -e stall-show ]; then exec /bin/sleep 20; fi\n"
-          "    test ! -e unreadable; echo \"$3=system\"; exit\n"
+          "    test ! -e unreadable; echo \"$3=system\"\n"
+          "    if [ -e long-show ]; then head -c 100000 /dev/zero || :; fi\n"
+          "    exit 0\n"
           "fi\n"
           "[ \"$#\" = 5 ] && [ \"$1\" = -q ] && [ -d \"$3\" ] || exit 2\n"
           "printf '%s %s %s\\n' \"$2\" \"$4\" \"$5\" >> uci.log\n"
@@ -318,6 +320,9 @@ static void test_material_save(const deneb_material_record_t *entry)
     hold("stall-show", "");
     alarm(5);
     assert(browser_save(entry, selected, false) == -1 && !leases && !unlink("stall-show"));
+    /* More than a pipe holds must not count as a complete answer. */
+    hold("long-show", "");
+    assert(browser_save(entry, selected, false) == -1 && !leases && !unlink("long-show"));
     alarm(0);
     /* The page still shows another selection than the stored one. */
     snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(3)->guid);
