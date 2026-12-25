@@ -542,7 +542,7 @@ Deneb.ui = {
         thermal: 'Temperature fault. Keep clear of hot parts. Have the heater and sensor checked before use.',
         motion: 'Position may be unknown. Keep clear of the axes and check the motion system before use.',
         serial: 'Controller link fault. Printer state is uncertain. Check communication before sending another command.',
-        storage: 'Storage fault. Check the card and job file when the printer is idle.',
+        storage: 'Storage fault. Check the card or USB drive and the job file when the printer is idle.',
         other: 'Record the fault and check the printer before reuse.'
     },
 

@@ -353,7 +353,7 @@
   "error.thermal": "Temperaturfehler. Heiße Teile meiden. Heizung und Sensor vor Gebrauch prüfen lassen.",
   "error.motion": "Position ungewiss. Abstand zu den Achsen halten. Antrieb vor Gebrauch prüfen lassen.",
   "error.serial": "Verbindung zur Steuerung gestört. Druckerstatus unklar. Vor neuen Befehlen die Verbindung prüfen.",
-  "error.storage": "Speicherfehler. Karte und Druckdatei erst im Leerlauf prüfen.",
+  "error.storage": "Speicherfehler. Karte oder USB-Stick und Druckdatei erst im Leerlauf prüfen.",
   "error.slow_bed": "Das Druckbett wurde nicht rechtzeitig heiß. Der Druck wurde gestoppt. Zugluft vermeiden, dann neu starten.",
   "error.slow_nozzle": "Die Düse wurde nicht rechtzeitig heiß. Der Druck wurde gestoppt. Bei Wiederholung Heizung prüfen lassen.",
   "error.other": "Fehler notieren und Drucker vor Gebrauch prüfen. Schließen behebt den Fehler nicht.",
