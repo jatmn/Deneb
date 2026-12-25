@@ -168,6 +168,16 @@ static void create_uci(void)
           "    if [ -e stall-set ]; then exec /bin/sleep 20; fi\n"
           "    test ! -e fail-set\n"
           "    case $2 in deneb.frame_light.brightness=*) test ! -e fail-light ;; esac ;;\n"
+          "  set:deneb.system.material_guid=*|set:deneb.system.nozzle_material_guid=*)\n"
+          "    echo \"$2\" >> \"$delta\" ;;\n"
+          "  show:deneb.system)\n"
+          "    echo \"$2=system\"\n"
+          "    for key in deneb.system.*_guid; do\n"
+          "        read -r value < \"$key\" || value=\n"
+          "        test -z \"$value\" || echo \"$key='$value'\"\n"
+          "    done\n"
+          /* The panel selects a material before the reader can act. */
+          "    if [ -e select ]; then ./select --select; fi ;;\n"
           "  commit:deneb)\n"
           "    if [ -e stall-commit ]; then exec /bin/sleep 20; fi\n"
           "    test ! -e fail-commit\n"
@@ -222,6 +232,37 @@ static void test_delayed_commit(void)
     assert(idle >= 0 && !close(idle));
     fresh_process("--available");
     assert(!unlink("deneb.system.nozzle_size"));
+}
+
+#define PETG_GUID "1cbfaeb3-1906-4b26-b2e7-6f777a8c197a"
+
+/* The Web answers for PLA while the panel selects PETG. Only one of them can
+ * save, and the answer never confirms PETG. */
+static void test_confirmation_race(void)
+{
+    static char *const pla_after_petg[] = {
+        DENEB_PROFILE_MATERIAL_KEY "=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID,
+        DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=" PETG_GUID, NULL
+    };
+    char self[PATH_MAX];
+    ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    assert(length > 0);
+    self[length] = '\0';
+    deneb_print_profile_materials_t now;
+    assert(!deneb_settings_save_group(pla_after_petg) && !deneb_print_profile_read_materials(&now));
+    assert(!strcmp(now.older, PETG_GUID) && !*now.confirmed);
+    assert(!symlink(self, "select"));
+    deneb_settings_confirm_material(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    assert(!unlink("select") && !deneb_print_profile_read_materials(&now));
+    assert(!strcmp(now.confirmed, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
+    /* The panel can save again at once. */
+    fresh_process("--select-later");
+    assert(!deneb_print_profile_read_materials(&now) && !strcmp(now.selected, PETG_GUID));
+    assert(!strcmp(now.older, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID) && !*now.confirmed);
+    /* An answer for the material before that selection comes too late. */
+    deneb_settings_confirm_material(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    assert(!deneb_print_profile_read_materials(&now) && !*now.confirmed);
+    assert(!unlink(DENEB_PROFILE_MATERIAL_KEY) && !unlink(DENEB_PROFILE_NOZZLE_MATERIAL_KEY));
 }
 
 static lv_obj_t *blank(void)
@@ -792,6 +833,14 @@ int main(int argc, char **argv)
         assert(rc == (!strcmp(argv[1], "--busy") ? -1 : 0));
         return 0;
     }
+    if (argc == 2 && !strncmp(argv[1], "--select", 8)) {
+        static char *const petg[] = {
+            DENEB_PROFILE_MATERIAL_KEY "=" PETG_GUID,
+            DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, NULL
+        };
+        assert(deneb_settings_save_group(petg) == (argv[1][8] ? 0 : -1));
+        return 0;
+    }
     if (argc > 1) {
         assert(argc == 2);
         restart_mode = argv[1];
@@ -809,6 +858,7 @@ int main(int argc, char **argv)
            DENEB_SAVE_UNCONFIRMED);
     assert(!lose_status && !unlink("deneb.system.language"));
     test_delayed_commit();
+    test_confirmation_race();
     lv_init();
     deneb_fonts_init();
     assert(!locale_init("en"));

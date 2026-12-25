@@ -254,12 +254,25 @@ static void test_catalog_guid_limit(void)
     assert(!rmdir("profiles"));
 }
 
+static void use_path(bool here)
+{
+    char directory[512];
+    assert(getcwd(directory, sizeof(directory)) && !setenv("PATH", here ? directory : "/dev/null", 1));
+}
+
+static void hold(const char *name, const char *guid)
+{
+    FILE *file = fopen(name, "w");
+    assert(file && fputs(guid, file) >= 0 && !fclose(file));
+}
+
 static void test_material_save(const deneb_material_record_t *entry)
 {
     deneb_material_guid_t selected = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     FILE *file = fopen("uci", "wx");
     assert(file);
     fputs("#!/bin/sh\nset -eu\n"
+          "if [ \"$2\" = show ]; then test ! -e unreadable; echo \"$3=system\"; exit; fi\n"
           "[ \"$#\" = 5 ] && [ \"$1\" = -q ] && [ -d \"$3\" ] || exit 2\n"
           "printf '%s %s %s\\n' \"$2\" \"$4\" \"$5\" >> uci.log\n"
           "case \"$2:$4\" in\n"
@@ -275,6 +288,7 @@ static void test_material_save(const deneb_material_record_t *entry)
           "esac\n"
           "test ! -f \"fail-$4\"\n", file);
     assert(!fclose(file) && !chmod("uci", 0700));
+    use_path(true);
     assert(!strcmp(browser_save_error_key(MATERIAL_UNAVAILABLE), "storage.unavailable"));
     assert(!strcmp(browser_save_error_key(MATERIAL_STALE), "material.changed"));
     assert(!strcmp(browser_save_error_key(-1), "settings.save_failed"));
@@ -295,6 +309,14 @@ static void test_material_save(const deneb_material_record_t *entry)
     change_on_close = false;
     card_current = true;
     assert(!strcmp(selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
+    /* What the nozzle holds is not known without the settings. */
+    hold("unreadable", "");
+    assert(browser_save(entry, selected, false) == -1 && !leases && !unlink("unreadable"));
+    /* The page still shows another selection than the stored one. */
+    snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(3)->guid);
+    assert(browser_save(entry, selected, false) == MATERIAL_STALE && !leases);
+    assert(access("uci.log", F_OK) < 0 && errno == ENOENT);
+    snprintf(selected, sizeof(selected), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     file = fopen("lose-card", "wx");
     assert(file && !fclose(file));
     assert(browser_save(entry, selected, false) == MATERIAL_SAVED_CARD_LOST && !leases);
@@ -349,6 +371,7 @@ static void test_material_save(const deneb_material_record_t *entry)
     assert(browser_save(entry, selected, false) == MATERIAL_STALE && !leases);
     assert(access("uci.log", F_OK) < 0 && errno == ENOENT);
     assert(!unlink("uci"));
+    use_path(false);
 }
 
 /* Browser fixtures: GUID n carries the given names, or identity only. */
@@ -492,8 +515,11 @@ static void test_grouping_and_order(void)
     FILE *file = fopen("uci", "wx");
     assert(file);
     fputs("#!/bin/sh\nset -eu\n"
-          "if [ \"$2\" = get ]; then\n"
-          "  [ \"$3\" = deneb.system.nozzle_material_guid ] && exec /bin/cat held\nfi\n"
+          "if [ \"$2\" = show ]; then\n"
+          "  echo \"$3=system\"\n"
+          "  echo \"$3.material_guid='$(/bin/cat selected)'\"\n"
+          "  [ ! -s held ] || echo \"$3.nozzle_material_guid='$(/bin/cat held)'\"\n"
+          "  exit\nfi\n"
           "printf '%s %s %s\\n' \"$2\" \"$4\" \"$5\" >> uci.log\n"
           "case \"$2:$4\" in\n"
           "  -P:set) echo \"$5\" >> \"$3/deneb\" ;;\n"
@@ -502,8 +528,11 @@ static void test_grouping_and_order(void)
           "esac\n", file);
     assert(!fclose(file) && !chmod("uci", 0700));
     deneb_material_guid_t selected = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
+    use_path(true);
+    hold("selected", selected);
     assert(!browser_save(&b.entries[second], selected, false) && !leases);
     assert(!strcmp(selected, b.entries[second].guid));
+    hold("selected", selected);
     file = fopen("uci.log", "r");
     char actual[256] = {0};
     assert(file && fread(actual, 1, sizeof(actual) - 1, file) && !fclose(file));
@@ -514,10 +543,7 @@ static void test_grouping_and_order(void)
     assert(!unlink("uci.log"));
     /* Nothing was loaded since, so each of the two can be in the nozzle. The
      * second one is imported. Its temperature is not known, so it stays. */
-    char directory[512], *path = strdup(getenv("PATH"));
-    assert(path && getcwd(directory, sizeof(directory)) && !setenv("PATH", directory, 1));
-    file = fopen("held", "wx");
-    assert(file && fputs(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n", file) >= 0 && !fclose(file));
+    hold("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     /* A built-in needs no card and is saved the same way. */
     up_to_brands(&b);
     open_row(&b, "Generic", 0);
@@ -533,11 +559,11 @@ static void test_grouping_and_order(void)
              b.entries[second].guid);
     assert(strstr(actual, record));
     /* Whatever is selected after that, it stays recorded. */
-    file = fopen("held", "w");
-    assert(file && fprintf(file, "%s\n", b.entries[second].guid) > 0 && !fclose(file));
+    hold("held", b.entries[second].guid);
     for (int i = 0; i < 2; ++i) {
         const deneb_material_record_t *next = &b.entries[i ? first : builtin];
         snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(i ? 3 : 0)->guid);
+        hold("selected", selected);
         assert(!unlink("uci.log") && !browser_save(next, selected, false) && !leases);
         file = fopen("uci.log", "r");
         memset(actual, 0, sizeof(actual));
@@ -546,8 +572,8 @@ static void test_grouping_and_order(void)
     }
     /* The built-in one is hotter than the one recorded. */
     snprintf(selected, sizeof(selected), "%s", b.entries[builtin].guid);
-    file = fopen("held", "w");
-    assert(file && fputs(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n", file) >= 0 && !fclose(file));
+    hold("selected", selected);
+    hold("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     assert(!unlink("uci.log") && !browser_save(&b.entries[second], selected, false) && !leases);
     file = fopen("uci.log", "r");
     memset(actual, 0, sizeof(actual));
@@ -558,6 +584,7 @@ static void test_grouping_and_order(void)
     assert(strstr(actual, hotter));
     /* The person says that this one is in the nozzle. Nothing older may stay
      * recorded. */
+    hold("selected", selected);
     assert(!unlink("uci.log") && !browser_save(&b.entries[second], selected, true) && !leases);
     file = fopen("uci.log", "r");
     memset(actual, 0, sizeof(actual));
@@ -566,13 +593,14 @@ static void test_grouping_and_order(void)
                            "-P set deneb.system.nozzle_material_guid=\n"
                            "-p commit deneb\n"));
     assert(!unlink("uci.log") && !truncate("held", 0));
+    hold("selected", selected);
     assert(!browser_save(&b.entries[builtin], selected, true) && !leases);
     file = fopen("uci.log", "r");
     memset(actual, 0, sizeof(actual));
     assert(file && fread(actual, 1, sizeof(actual) - 1, file) && !fclose(file));
     assert(strstr(actual, "deneb.system.material_guid=") && !strstr(actual, "nozzle_material_guid"));
-    assert(!setenv("PATH", path, 1) && !unlink("held"));
-    free(path);
+    use_path(false);
+    assert(!unlink("held") && !unlink("selected"));
     assert(!unlink("uci.log") && !unlink("uci"));
     browser_clear(&b);
     clear_profiles();

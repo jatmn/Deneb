@@ -239,6 +239,10 @@ int main(void)
     FILE *uci = fopen("uci", "wx");
     assert(uci && fprintf(uci, "#!/bin/sh\n"
                           "if [ \"$2 $3\" = 'get %s' ]; then exec /bin/cat selected; fi\n"
+                          "if [ \"$2\" = show ]; then\n"
+                          "  echo \"$3=section\"\n"
+                          "  [ ! -f selected ] || echo \"$3.material_guid='$(/bin/cat selected)'\"\n"
+                          "  exit\nfi\n"
                           "case $4 in\n"
                           "set) echo \"$5\" >> attempted; test \"$5\" = '%s=%s' ||\n"
                           "  test \"${5%%%%=*}\" = " DENEB_PROFILE_NOZZLE_MATERIAL_KEY " ;;\n"

@@ -769,6 +769,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         ../common/print/gcode_command.c
         ../common/print/print_string.c
         ../common/print/print_profile.c
+        ../common/print/print_state_rules.c
         ../common/print/system_language.c
         src/app_fonts.c
         src/screen_mgr.c
@@ -1034,7 +1035,7 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_options(deneb-screen-presentation-tests PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(deneb-screen-presentation-tests PRIVATE -Wl,--gc-sections -Wl,--wrap=system
         -Wl,--wrap=deneb_print_profile_read_loaded_material_guid
-        -Wl,--wrap=deneb_print_profile_read_nozzle_material_guid
+        -Wl,--wrap=deneb_print_profile_read_materials
         -Wl,--wrap=deneb_pending_job_file_finish_locked
         -Wl,--wrap=usb_media_publish -Wl,--wrap=usb_media_unpublish)
     target_link_libraries(deneb-screen-presentation-tests PRIVATE deneb-lvgl m pthread)

@@ -177,11 +177,11 @@ static int validate(char *text, json_writer_t *w)
 
     if (value[MATERIAL]) {
         if (!deneb_print_is_cluster_guid(value[MATERIAL])) return MATERIAL;
-        char loaded[64];
-        deneb_print_profile_read_confirmed_material_guid(loaded, sizeof(loaded));
-        if (!deneb_print_is_cluster_guid(loaded))
+        deneb_print_profile_materials_t materials;
+        deneb_print_profile_read_materials(&materials);
+        if (!deneb_print_is_cluster_guid(materials.confirmed))
             fault(w, "MATERIAL_NOT_LOADED", "WARNING", "Check the loaded material");
-        else if (strcasecmp(loaded, value[MATERIAL]))
+        else if (!deneb_print_profile_same_material(materials.confirmed, value[MATERIAL]))
             fault(w, "GUID_MISMATCH", "WARNING", "Load the material specified in the header");
     }
     if (value[NOZZLE]) {

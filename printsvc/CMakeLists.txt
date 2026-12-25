@@ -56,7 +56,6 @@ set(DENEB_PRINTSVC_LIB_SOURCES
     ../common/print/material_workflow.c
     ../common/print/printer_identity.c
     ../common/print/print_backend_route.c
-    ../common/print/pending_job_dispatch.c
     ../common/print/pending_job_file.c
     ../common/print/print_action_rules.c
     ../common/print/print_history.c
@@ -213,6 +212,7 @@ endif()
 
 add_executable(deneb-printsvc-tests
     tests/test_printsvc.c
+    ../common/print/pending_job_dispatch.c
     ../common/print/settings_store.c
 )
 target_compile_definitions(deneb-printsvc-tests PRIVATE DENEB_SETTINGS_UCI="./uci")

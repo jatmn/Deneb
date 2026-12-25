@@ -166,21 +166,42 @@ void deneb_print_profile_read_loaded_material_guid(char *out, size_t out_sz)
                       DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
 }
 
-void deneb_print_profile_read_nozzle_material_guid(char *out, size_t out_sz)
+/* One line of "uci show": KEY='VALUE' */
+static void copy_shown_value(const char *line, const char *key, char out[64])
 {
-    read_line_command("uci -q get " DENEB_PROFILE_NOZZLE_MATERIAL_KEY " 2>/dev/null",
-                      out, out_sz, "");
+    size_t length = strlen(key);
+
+    if (!strncmp(line, key, length))
+        sscanf(line + length, "='%63[^'\n]", out);
 }
 
-void deneb_print_profile_read_confirmed_material_guid(char *out, size_t out_sz)
+int deneb_print_profile_read_materials(deneb_print_profile_materials_t *out)
 {
-    char older[64];
+    char line[256];
+    bool whole_line = true, any = false;
 
-    deneb_print_profile_read_loaded_material_guid(out, out_sz);
-    /* Read last: a new selection saves both, and must not pass in between. */
-    deneb_print_profile_read_nozzle_material_guid(older, sizeof(older));
-    if (older[0] && out && out_sz > 0)
-        out[0] = '\0';
+    memset(out, 0, sizeof(*out));
+    FILE *f = popen("uci -q show " DENEB_PROFILE_SHOW " 2>/dev/null", "r");
+    while (f && fgets(line, sizeof(line), f)) {
+        if (whole_line) {
+            copy_shown_value(line, DENEB_PROFILE_MATERIAL_KEY, out->selected);
+            copy_shown_value(line, DENEB_PROFILE_NOZZLE_MATERIAL_KEY, out->older);
+        }
+        whole_line = strchr(line, '\n');
+        any = true;
+    }
+    bool read = f && !ferror(f);
+    if (f && pclose(f))
+        read = false;
+    /* The section is always there. The options only follow a selection. */
+    read = read && any;
+    if (!read || !out->selected[0])
+        snprintf(out->selected, sizeof(out->selected), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    if (!read)
+        out->older[0] = '\0';
+    else if (!out->older[0])
+        snprintf(out->confirmed, sizeof(out->confirmed), "%s", out->selected);
+    return read ? 0 : -1;
 }
 
 void deneb_print_profile_read_loaded_cluster_material_guid(char *out,

@@ -138,9 +138,12 @@ can match a job with the printer before the filament is changed. It does not
 count for the start of a print until a person confirms that it is loaded:
 with **Done** after a load, with **Already in the nozzle**, or by continuing a
 job that needs it. Until then the job waits and names the loaded material as
-unknown, with an empty `origin_id` in the material change.
-`deneb_print_profile_read_confirmed_material_guid` owns this rule for uploads,
-saved jobs, USB files and `validate_header`.
+unknown, with an empty `origin_id` in the material change. Nothing counts as
+loaded while the settings cannot be read.
+`deneb_print_profile_read_materials` owns this rule for uploads, saved jobs, USB
+files and `validate_header`. It takes the selection and its confirmation from
+one read, and a save that depends on them reads them under the lock of all
+writers. A GUID matches in upper or lower case.
 
 When the backend accepts Continue or confirms idle for Cancel but the queue file
 cannot be updated, the action endpoint returns HTTP 200 with the message

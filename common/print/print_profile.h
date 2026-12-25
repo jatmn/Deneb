@@ -3,7 +3,9 @@
 #define DENEB_COMMON_PRINT_PROFILE_H
 
 #include "material_catalog.h"
+#include <stdbool.h>
 #include <stddef.h>
+#include <strings.h>
 
 #define DENEB_PRINT_PROFILE_MACHINE_FAMILY "ultimaker2_plus_connect"
 #define DENEB_PRINT_PROFILE_MACHINE_VARIANT "Ultimaker 2+ Connect"
@@ -17,11 +19,12 @@
 
 #ifdef DENEB_IMAGE_STORAGE
 #define DENEB_PROFILE_CONFIG "deneb"
-#define DENEB_PROFILE_SECTION "deneb.system."
+#define DENEB_PROFILE_SHOW "deneb.system"
 #else
 #define DENEB_PROFILE_CONFIG "ultimaker"
-#define DENEB_PROFILE_SECTION "ultimaker.option."
+#define DENEB_PROFILE_SHOW "ultimaker.option"
 #endif
+#define DENEB_PROFILE_SECTION DENEB_PROFILE_SHOW "."
 #define DENEB_PROFILE_MATERIAL_KEY DENEB_PROFILE_SECTION "material_guid"
 /* Set from the time that another material is selected until a person confirms
  * that it is loaded */
@@ -54,12 +57,23 @@ const char *deneb_print_profile_nozzle_label_from_size(const char *size);
 int deneb_print_profile_format_set_nozzle_command(const char *size,
                                                   char *out,
                                                   size_t out_sz);
+/* Files, profiles and settings can write one GUID in different cases. */
+static inline bool deneb_print_profile_same_material(const char *a, const char *b)
+{
+    return !strcasecmp(a, b);
+}
+
 void deneb_print_profile_read_loaded_material_guid(char *out, size_t out_sz);
-/* An older material that the nozzle can still hold, empty if there is none */
-void deneb_print_profile_read_nozzle_material_guid(char *out, size_t out_sz);
-/* What a print may count on: the selected material once it is confirmed as
- * loaded. Empty until then, so that it matches no job. */
-void deneb_print_profile_read_confirmed_material_guid(char *out, size_t out_sz);
+/* All from one read, so a selection that is saved meanwhile cannot mix */
+typedef struct {
+    char selected[64];  /* the default one before the first selection */
+    char older[64];     /* can still be in the nozzle, empty if there is none */
+    /* What a print may count on: the selected material once it is confirmed as
+     * loaded. Empty until then, so that it matches no job. */
+    char confirmed[64];
+} deneb_print_profile_materials_t;
+/* -1 if the settings cannot be read. Then nothing is confirmed. */
+int deneb_print_profile_read_materials(deneb_print_profile_materials_t *out);
 void deneb_print_profile_read_loaded_cluster_material_guid(char *out,
                                                            size_t out_sz);
 void deneb_print_profile_read_loaded_nozzle_size(char *out, size_t out_sz);

@@ -79,16 +79,16 @@ static bool print_seen;    /* can have settled what the nozzle holds */
 static void *read_material_temperature(void *unused)
 {
     (void)unused;
-    deneb_material_guid_t guid, old;
-    deneb_print_profile_read_loaded_material_guid(guid, sizeof(guid));
-    deneb_print_profile_read_nozzle_material_guid(old, sizeof(old));
-    const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(guid);
+    deneb_print_profile_materials_t materials;
+    bool read = !deneb_print_profile_read_materials(&materials);
+    const deneb_print_profile_material_choice_t *choice =
+        deneb_print_profile_builtin_from_guid(materials.selected);
     int result = choice ? choice->print_temp_c : DENEB_MATERIAL_WORKFLOW_DEFAULT_TEMP_C;
-    int flags = choice ? 0 : PROFILE_TEMP_UNKNOWN;
-    if (old[0]) {
+    int flags = read && choice ? 0 : PROFILE_TEMP_UNKNOWN;
+    if (materials.older[0]) {
         /* What is left of it has to melt before the new material can push it out. */
         flags |= NOZZLE_HOLDS_OTHER;
-        choice = deneb_print_profile_builtin_from_guid(old);
+        choice = deneb_print_profile_builtin_from_guid(materials.older);
         if (!choice)
             flags |= PROFILE_TEMP_UNKNOWN;
         else if (choice->print_temp_c > result) {
@@ -276,11 +276,14 @@ static const char *workflow_message(const printer_state_t *s, int backend_ready,
     if (workflow_move_unconfirmed) return "material.move_unconfirmed";
     if (workflow_heat_unconfirmed) return "material.heat_unconfirmed";
     if (workflow_cancelling) return "material.cancelling";
+    /* The head moves before the nozzle gets this target. An earlier target can
+     * still be on then, and until the service reports this request. */
+    if (workflow_state.moving && (s->manual_id == workflow_operation_id ?
+        s->material_phase == DENEB_MATERIAL_PHASE_PARK :
+        workflow_state.operation == DENEB_MATERIAL_WORKFLOW_OP_HEAT))
+        return "material.parking";
     if (workflow_state.moving && workflow_state.operation == DENEB_MATERIAL_WORKFLOW_OP_HEAT)
         return s->nozzle_temp_set > 0 ? "material.heating" : "material.parking";
-    if (workflow_state.moving && s->manual_id == workflow_operation_id &&
-        s->material_phase == DENEB_MATERIAL_PHASE_PARK)
-        return "material.parking";
     if (load_feeding(s)) return "material.load_running";
     if (!workflow_state.moving && backend_ready && s->plate_id) return "level.plate";
     if (!workflow_state.moving && !allowed) return "material.busy";

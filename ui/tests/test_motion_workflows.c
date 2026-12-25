@@ -77,13 +77,11 @@ int backend_send_command(const char *verb, const char *payload)
     return material_rc;
 }
 static char loaded_guid[] = "selected", old_guid[8];
-void deneb_print_profile_read_loaded_material_guid(char *out, size_t size)
+int deneb_print_profile_read_materials(deneb_print_profile_materials_t *out)
 {
-    snprintf(out, size, "%s", loaded_guid);
-}
-void deneb_print_profile_read_nozzle_material_guid(char *out, size_t size)
-{
-    snprintf(out, size, "%s", old_guid);
+    snprintf(out->selected, sizeof(out->selected), "%s", loaded_guid);
+    snprintf(out->older, sizeof(out->older), "%s", old_guid);
+    return 0;
 }
 const deneb_print_profile_material_choice_t *deneb_print_profile_builtin_from_guid(const char *guid)
 {
@@ -413,6 +411,15 @@ static void test_material_heat(void)
     observed.nozzle_temp_set = 190;
     workflow_load_cb(NULL);
     assert(!strcmp(shown_status, "material.heating") && workflow_state.moving);
+    /* With an earlier target still on, the head moves first all the same. */
+    observed.material_phase = DENEB_MATERIAL_PHASE_PARK;
+    workflow_load_cb(NULL);
+    assert(!strcmp(shown_status, "material.parking"));
+    observed.material_phase = DENEB_MATERIAL_PHASE_NONE;
+    observed.manual_id = 89; /* the service has not reported this one yet */
+    workflow_load_cb(NULL);
+    assert(!strcmp(shown_status, "material.parking"));
+    observed.manual_id = 90;
     observed.manual_state = DENEB_MANUAL_COMPLETE;
     workflow_update();
     assert(!workflow_state.moving && workflow_state.target_sent);

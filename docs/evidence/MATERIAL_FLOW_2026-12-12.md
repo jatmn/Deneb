@@ -147,6 +147,8 @@ question is open.
 does the same with the API and the print service, and
 [deneb-print-review-tests](../../ui/tests/test_print_review.c) with a file from
 USB and from the card.
+[deneb-setup-tests](../../ui/tests/test_setup.c) lets the panel select another
+material while the answer for the earlier one is saved.
 
 The emulator has no filament. Whether 2 mm stop the oozing, and how far a
 person has to push the filament by hand, is not tested.

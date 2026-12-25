@@ -10,7 +10,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -150,7 +149,8 @@ static int guard_shared_delta(void)
 }
 #endif
 
-int deneb_settings_save_group(char *const assignments[])
+int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context,
+                                char *const assignments[])
 {
     const struct commit_locks *locks = NULL;
 #ifdef SETTINGS_IMAGE
@@ -170,9 +170,12 @@ int deneb_settings_save_group(char *const assignments[])
     const struct commit_locks held = {writer, lock, shared};
     locks = &held;
 #endif
-    int result = -1;
-    int64_t start = now_ms();
     char delta[] = DENEB_SETTINGS_TMPDIR "/deneb-settings-XXXXXX";
+    int result = plan ? plan(context) : 1;
+    if (result <= 0)
+        goto done;
+    result = -1;
+    int64_t start = now_ms();
     if (start < 0 || !assignments || !assignments[0] || !mkdtemp(delta))
         goto done;
 
@@ -200,6 +203,11 @@ done:
     return result;
 }
 
+int deneb_settings_save_group(char *const assignments[])
+{
+    return deneb_settings_save_planned(NULL, NULL, assignments);
+}
+
 int deneb_settings_save(char *option, char *assignment)
 {
     if (!option || !assignment || strncmp(assignment, option, strlen(option)) ||
@@ -209,16 +217,22 @@ int deneb_settings_save(char *option, char *assignment)
     return deneb_settings_save_group(changes);
 }
 
+static int plan_confirmation(void *guid)
+{
+    deneb_print_profile_materials_t now;
+    if (deneb_print_profile_read_materials(&now))
+        return -1;
+    return now.older[0] && deneb_print_profile_same_material(now.selected, guid);
+}
+
 void deneb_settings_confirm_material(const char *guid)
 {
-    char selected[64], older[64], empty[] = DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=";
+    char loaded[64], empty[] = DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=";
+    char *const changes[] = {empty, NULL};
     if (!deneb_print_is_cluster_guid(guid))
         return;
-    deneb_print_profile_read_loaded_material_guid(selected, sizeof(selected));
-    if (strcasecmp(selected, guid))
-        return;
-    deneb_print_profile_read_nozzle_material_guid(older, sizeof(older));
+    snprintf(loaded, sizeof(loaded), "%s", guid);
     /* Without this save the next print only asks again. */
-    if (older[0] && deneb_settings_save(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, empty))
+    if (deneb_settings_save_planned(plan_confirmation, loaded, changes))
         fprintf(stderr, "settings: the loaded material was not saved\n");
 }

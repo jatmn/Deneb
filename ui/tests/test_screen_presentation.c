@@ -126,15 +126,17 @@ void __wrap_deneb_print_profile_read_loaded_material_guid(char *out, size_t size
 {
     check_reader();
     snprintf(out, size, "%s", selected_guid);
+}
+
+int __wrap_deneb_print_profile_read_materials(deneb_print_profile_materials_t *out)
+{
+    check_reader();
+    snprintf(out->selected, sizeof(out->selected), "%s", selected_guid);
+    snprintf(out->older, sizeof(out->older), "%s", nozzle_guid);
     atomic_fetch_add(&selections, 1);
     while (atomic_load(&hold_selection))
         usleep(1000);
-}
-
-void __wrap_deneb_print_profile_read_nozzle_material_guid(char *out, size_t size)
-{
-    check_reader();
-    snprintf(out, size, "%s", nozzle_guid);
+    return 0;
 }
 
 static int nozzle_save_result;
@@ -149,8 +151,9 @@ int deneb_settings_save(char *option, char *assignment)
     return nozzle_save_result;
 }
 
-int deneb_settings_save_group(char *const assignments[])
+int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context, char *const assignments[])
 {
+    assert(plan(context) == 1);
     for (; *assignments; ++assignments) {
         const char *guid = strchr(*assignments, '=') + 1;
         bool nozzle = !strncmp(*assignments, DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=",
@@ -172,6 +175,17 @@ void deneb_settings_confirm_material(const char *guid)
 usb_import_result_t usb_import_materials(usb_material_import_t *result) { (void)result; abort(); }
 int deneb_sd_acquire(deneb_sd_lease_t *lease) { (void)lease; abort(); }
 
+/* What the next steps have to send, in that order */
+static struct { const char *action; int target, previous; } expected_moves[4];
+static unsigned expected_count;
+static void expect_move(const char *action, int target, int previous)
+{
+    assert(expected_count < 4);
+    expected_moves[expected_count].action = action;
+    expected_moves[expected_count].target = target;
+    expected_moves[expected_count++].previous = previous;
+}
+
 static unsigned material_requests;
 uint64_t backend_new_manual_request(void)
 {
@@ -190,21 +204,24 @@ int backend_send_command(const char *verb, const char *payload)
     unsigned i = material_requests - 1;
     uint64_t request = (UINT64_C(1) << 63) + material_requests;
     assert(!strcmp(verb, "MACRO"));
-    if (i >= sizeof(moves) / sizeof(moves[0])) {
-        /* The changes in every order check what the page shows instead. */
-        if (!strstr(payload, "\"finish\"") && !strstr(payload, "\"target\":0,")) {
-            observed.manual_id = request;
-            observed.manual_state = DENEB_MANUAL_RUNNING;
-        }
-        return 0;
+    const char *action = i < sizeof(moves) / sizeof(moves[0]) ? moves[i].action : NULL;
+    int target = action ? moves[i].target : 0, previous = action ? moves[i].previous : 0;
+    if (!action || expected_count) {
+        assert(expected_count);
+        assert(!action || (!strcmp(action, expected_moves[0].action) &&
+                           target == expected_moves[0].target && previous == expected_moves[0].previous));
+        action = expected_moves[0].action;
+        target = expected_moves[0].target;
+        previous = expected_moves[0].previous;
+        memmove(expected_moves, expected_moves + 1, --expected_count * sizeof(expected_moves[0]));
     }
     char expected[144];
     snprintf(expected, sizeof(expected),
              "{\"macro\":\"deneb_material\",\"action\":\"%s\",\"target\":%d,"
              "\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
-             moves[i].action, moves[i].target, moves[i].previous, request);
+             action, target, previous, request);
     assert(!strcmp(payload, expected));
-    if (moves[i].target && strcmp(moves[i].action, "finish")) {
+    if (target && strcmp(action, "finish")) {
         observed.manual_id = request;
         observed.manual_state = DENEB_MANUAL_RUNNING;
     }
@@ -285,7 +302,7 @@ static int proposal(void)
 {
     lv_obj_t *set = visible_button(locale_get("temp.set"));
     for (int i = 0; i < 300 && lv_obj_has_state(set, LV_STATE_DISABLED); ++i) {
-        usleep(1000);
+        usleep(i < 100 ? 1000 : 10000);
         /* Quickly to the next look at the result, then leave the reader time. */
         lv_tick_inc(i < 5 ? 100 : 3);
         lv_timer_handler();
@@ -939,6 +956,7 @@ static void heat_nozzle(int target)
     observed.manual_state = DENEB_MANUAL_NONE;
     observed.current_req[0] = 0;
     expect_proposal(target);
+    expect_move("set", target, 0);
     click(locale_get("temp.set"));
     head_in_front(target);
     observed.nozzle_temp_cur = (float)target;
@@ -952,6 +970,7 @@ static void start_load(int target)
 {
     heat_nozzle(target);
     show_steps(true);
+    expect_move("load", target, target);
     click(locale_get("material.load_short"));
     /* The service can still be on its way to the front: nothing to end yet. */
     lv_obj_t *done = visible_button(locale_get("material.done"));
@@ -1130,9 +1149,11 @@ static void change_material(char action, int target)
     if (action == 'U') {
         heat_nozzle(target);
         show_steps(false);
+        expect_move("unload", target, target);
         click(locale_get("material.unload_short"));
         observed.manual_state = DENEB_MANUAL_COMPLETE;
         tick_count(1);
+        expect_move("set", 0, target);
         click(locale_get("material.stop"));
         observed.nozzle_temp_set = 0;
         observed.current_req[0] = 0;
@@ -1146,8 +1167,10 @@ static void change_material(char action, int target)
             observed.current_req[0] = 0;
             tick_count(1);
         } else {
-            if (action == 'D')
+            if (action == 'D') {
+                expect_move("finish", target, target);
                 click(locale_get("material.done"));
+            }
             end_load();
             if (action == 't')
                 click(locale_get("material.done"));
@@ -1156,6 +1179,7 @@ static void change_material(char action, int target)
         }
     }
     click(LV_SYMBOL_LEFT);
+    assert(!expected_count);
 }
 
 /* What the nozzle holds follows only from what a person has said: a selection

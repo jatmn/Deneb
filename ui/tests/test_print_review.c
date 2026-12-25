@@ -819,25 +819,29 @@ static void check_row(const char *type, const char *loaded, const char *target)
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(line, 2)), target));
 }
 
+static const char *older_material(void)
+{
+    static deneb_print_profile_materials_t materials;
+    assert(!deneb_print_profile_read_materials(&materials));
+    return materials.older;
+}
+
 /* PLA is selected for the next load, but nothing was loaded since the ABS.
  * The review of a PLA job is open. One answer settles it, for later jobs too. */
 static void check_unconfirmed_material(void)
 {
     const char *label = deneb_print_profile_material_choice(0)->label;
     unsigned before = sent_jobs;
-    char older[64];
     assert(shown(locale_get("print_conflict.title")) && shown("Unknown   /   0.4"));
     click(locale_get("print.start"));
     assert(sent_jobs == before && !strcmp(screen_mgr_current_name(), "print_conflict.title"));
     check_row(locale_get("menu.material"), "Unknown", label);
     assert(shown(locale_get("print_conflict.check_loaded")) && !shown(locale_get("status.nozzle")));
     click(locale_get("print_conflict.cancel"));
-    deneb_print_profile_read_nozzle_material_guid(older, sizeof(older));
-    assert(sent_jobs == before && !strcmp(older, deneb_print_profile_material_choice(3)->guid));
+    assert(sent_jobs == before && !strcmp(older_material(), deneb_print_profile_material_choice(3)->guid));
     click(locale_get("print.start"));
     click(locale_get("print_conflict.continue"));
-    deneb_print_profile_read_nozzle_material_guid(older, sizeof(older));
-    assert(sent_jobs == before + 1 && !*older);
+    assert(sent_jobs == before + 1 && !*older_material());
     click(locale_get("print.review"));
     assert(!shown(locale_get("print_conflict.title")) && !shown("Unknown   /   0.4"));
     click(locale_get("print.start"));
@@ -1638,9 +1642,10 @@ static void check_pages(const char *dir)
     assert(snprintf(path, sizeof(path), "%s:/usr/bin:/bin", dir) < (int)sizeof(path));
     assert(!setenv("PATH", path, 1));
     write_text("uci", "#!/bin/sh\ncase \"$*\" in\n"
-               "'-q get " DENEB_PROFILE_MATERIAL_KEY "') cat material ;;\n"
+               "'-q show " DENEB_PROFILE_SHOW "')\n"
+               "    echo \"" DENEB_PROFILE_MATERIAL_KEY "='$(cat material)'\"\n"
+               "    [ ! -s older ] || echo \"" DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='$(cat older)'\" ;;\n"
                "'-q get " DENEB_PROFILE_SECTION "nozzle_size') cat nozzle ;;\n"
-               "'-q get " DENEB_PROFILE_NOZZLE_MATERIAL_KEY "') cat older ;;\n"
                "'-q -P '*' set " DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=') : > staged ;;\n"
                "'-q -p '*' commit " DENEB_PROFILE_CONFIG "') mv staged older ;;\n"
                "*) exit 1 ;;\nesac\n");
@@ -1763,9 +1768,12 @@ static void check_pages(const char *dir)
     assert(sent_jobs == 3 && !strcmp(screen_mgr_current_name(), "menu.print"));
     assert(!picture.data && preview_fd < 0);
 
+    /* A slicer can write the GUID in capitals. It is the same material. */
+    write_job("match.gcode", "506C9F0D-E3AA-4BD4-B2D2-23E2425B1AA9", "0.4", &red);
     write_text("older", deneb_print_profile_material_choice(3)->guid);
     open_file("match.gcode");
     check_unconfirmed_material();
+    write_job("match.gcode", pla, "0.4", &red);
     sent_jobs -= 2;
 
     /* Continue with another material than the selected one settles nothing. */
@@ -1773,9 +1781,7 @@ static void check_pages(const char *dir)
     open_file("mismatch.gcode");
     click(locale_get("print.start"));
     click(locale_get("print_conflict.continue"));
-    char older[64];
-    deneb_print_profile_read_nozzle_material_guid(older, sizeof(older));
-    assert(sent_jobs-- == 4 && !strcmp(older, petg));
+    assert(sent_jobs-- == 4 && !strcmp(older_material(), petg));
     write_text("older", "");
 
     /* Only the nozzle differs, so only its row appears. */

@@ -354,7 +354,7 @@ async function checkUnconfirmedMaterial(socketPath, tmp, store) {
     clear();
 }
 
-async function checkHeader(socketPath, store) {
+async function checkHeader(socketPath, tmp, store) {
     const header = [
         ';START_OF_HEADER', ';FLAVOR:Griffin', ';HEADER_VERSION:0.1', ';TARGET_MACHINE.NAME:Deneb',
         ';GENERATOR.NAME:Cura + A&B', ';GENERATOR.VERSION:5.13', ';GENERATOR.BUILD_DATE:2025-12-01',
@@ -398,6 +398,12 @@ async function checkHeader(socketPath, store) {
     store('config/ultimaker', 'ultimaker.option.material_guid=' + pla +
         '\nultimaker.option.nozzle_material_guid=' + abs + '\n');
     assert.deepEqual(await validate(header), [['MATERIAL_NOT_LOADED', 'WARNING']]);
+    // No selection yet means Generic PLA. Settings that cannot be read do not.
+    store('config/ultimaker', '');
+    assert.deepEqual(await validate(header), []);
+    store('fail-show', '');
+    assert.deepEqual(await validate(header), [['MATERIAL_NOT_LOADED', 'WARNING']]);
+    fs.unlinkSync(path.join(tmp, 'fail-show'));
 }
 
 function getPrinter(socketPath, timeout = 2000) {
@@ -516,6 +522,11 @@ commit)
     done < "$3/$5"
     exit ;;
 esac
+if [ "$2" = show ]; then
+    [ ! -f fail-show ] || exit 1
+    echo "$3=section"
+    exec sed -n "s/^\\($3\\.[a-z_]*\\)=\\(.*\\)/\\1='\\2'/p" "config/\${3%%.*}"
+fi
 option=\${3:-$2}
 printf '%s\\n' "$option" >> uci-calls
 if [ -f fail-always ] && IFS= read -r failing < fail-always && [ "$option" = "$failing" ]; then
@@ -586,7 +597,7 @@ exit 1
         for (let i = 0; i < 80 && api.exitCode === null && !fs.existsSync(socketPath); i++)
             await delay(25);
         assert.ok(fs.existsSync(socketPath), stderr);
-        await checkHeader(socketPath, store);
+        await checkHeader(socketPath, tmp, store);
         store('config/ultimaker', config);
         store('fail-once', 'ultimaker.option.host_guid io\n');
         const cold = await getPrinter(socketPath);
