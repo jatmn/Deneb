@@ -487,6 +487,8 @@ int deneb_job_control_poll_finish_cleanup(deneb_print_service_t *svc)
                                  "finish cleanup failed"));
             return -1;
         }
+        deneb_manual_position_sent(&svc->manual_position,
+                                   svc->finish_cleanup_policy.commands[svc->finish_cleanup_index]);
         svc->finish_cleanup_index++;
     }
 
@@ -504,10 +506,9 @@ int deneb_job_control_poll_finish_cleanup(deneb_print_service_t *svc)
         svc->finish_cleanup_pending = DENEB_FINISH_MOVE;
         return 0;
     }
-    if (svc->flow.ignored_moves) {
-        svc->finish_cleanup_index--; /* ask once more */
-        return 0;
-    }
+    int made = deneb_gcode_control_check_moves(svc);
+    if (made <= 0)
+        return made;
 
     if (!svc->serial_ready) {
         svc->finish_cleanup_pending = 0;

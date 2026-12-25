@@ -51,6 +51,7 @@ typedef struct {
     unsigned int reject_count;
     deneb_position_tracker_t position; /* follows the commands sent here */
     int ignored_moves; /* so many position reports in a row show that it made none */
+    bool moves_made;   /* the last one shows no such thing, or none can tell */
 } deneb_flow_control_t;
 
 void deneb_flow_init(deneb_flow_control_t *flow);

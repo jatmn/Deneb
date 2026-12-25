@@ -23,7 +23,8 @@ static inline uint64_t deneb_manual_id_parse(const char *text)
 }
 
 /* Token identifies the accepted operation; its terminal state is retained until
- * another operation is accepted. COMPLETE requires the final M400 ACK. */
+ * another operation is accepted. COMPLETE requires the final M400 ACK, and after a move
+ * of the head or the plate also a position report that shows it. */
 typedef enum {
     DENEB_MANUAL_NONE = 0,
     DENEB_MANUAL_RUNNING,

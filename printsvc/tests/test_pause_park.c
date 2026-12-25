@@ -222,8 +222,9 @@ static void execute(const char *line, char *reply, size_t size)
         if (c.garble_position && c.received == c.garble_position)
             snprintf(reply, size, "X:%.2f Y:abc\n", c.logical[X]);
         else
-            snprintf(reply, size, "X:%.2f Y:%.2f Z:%.2f E:%.2f R0:0.000 count \n",
-                     c.logical[X], c.logical[Y], c.logical[Z] + (shift ? 0.1f : 0), c.logical[E]);
+            snprintf(reply, size, "X:%.2f Y:%.2f Z:%.2f E:%.2f R0:0.000 count X:%.2fY:%.2fZ:%.2f\n",
+                     c.logical[X], c.logical[Y], c.logical[Z] + (shift ? 0.1f : 0), c.logical[E],
+                     c.planned[X], c.planned[Y], c.planned[Z]);
     } else if (!strcmp(line, "M84")) {
         c.released = true;
     } else if (!strcmp(line, "M401")) {
@@ -234,7 +235,7 @@ static void execute(const char *line, char *reply, size_t size)
 static void answer(char code, uint8_t sequence)
 {
     char packet[16];
-    snprintf(packet, sizeof(packet), "%c%02X%02X", code, sequence, 16);
+    snprintf(packet, sizeof(packet), "%c%02X%02X", code, sequence, 15);
     snprintf(packet + 5, sizeof(packet) - 5, "%02X\n", deneb_crc8((const uint8_t *)packet, 5));
     assert(write(c.fd, packet, 8) == 8);
 }

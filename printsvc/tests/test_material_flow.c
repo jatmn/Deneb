@@ -57,6 +57,7 @@ static void ack(void)
 {
     while (deneb_flow_inflight(&svc.flow))
         assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
+    svc.flow.moves_made = svc.move_check.waiting; /* so its report says */
 }
 
 static void measured(const char *line)

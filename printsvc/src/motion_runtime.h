@@ -4,6 +4,7 @@
 
 #include "flow_control.h"
 #include "heater_wait.h"
+#include "manual_position.h"
 #include "serial_transport.h"
 #include "status.h"
 
@@ -33,7 +34,8 @@ typedef struct {
     int hold_position;
     bool filament_may_move; /* a held position leaves E free */
     int expect_position; /* a drained command list ends with M114 */
-    bool plate_down; /* G28 Z at the end of a print is done */
+    /* Where the head and the plate stand once all commands are done, or NULL before */
+    const deneb_manual_position_t *end;
 } deneb_motion_runtime_t;
 
 int deneb_motion_runtime_open(deneb_motion_runtime_t *runtime);

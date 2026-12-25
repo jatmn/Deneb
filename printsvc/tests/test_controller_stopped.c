@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* A controller that has stopped itself acknowledges every command but makes no move,
  * and its only message about that can get lost. The service has to notice it, must not
- * count a print as finished then, and must never fault a controller that works. */
+ * count a print or a move by hand as done then, and must never fault a controller that
+ * works. */
 #include "fake_connect.h"
 #include "command_format.h"
 #include "manual_request.h"
@@ -22,9 +23,10 @@ static deneb_print_service_t svc;
 static const char *work_name;
 static const char *job = usual_job;
 static int turns, stop_turn;  /* the controller stops itself in this one, or never if 0 */
-static size_t stop_count;     /* and had so many commands by then */
 static int hot_turns;         /* so many with a heater on and with a move left out */
 static int idle;              /* so many turns before the work, for the regular requests */
+static int turn_ms = 20;
+static bool said_done;        /* a manual operation of this work was reported as complete */
 static const char *alone;     /* after this command no regular request comes, or NULL */
 static const char *changes;   /* after this one a millimeter has another count of steps */
 static jmp_buf ended;         /* where the work goes on after a fault */
@@ -48,7 +50,6 @@ static void fail(int line, const char *what)
 static void stop_controller(void)
 {
     fake_halt(&f);
-    stop_count = f.count;
 }
 
 /* Its position differs from what the motors have counted. */
@@ -56,6 +57,13 @@ static bool differs(void)
 {
     return fabs(f.pos[0] - f.steps[0]) > 0.5 || fabs(f.pos[1] - f.steps[1]) > 0.5 ||
            fabs(f.pos[2] - f.steps[2]) > 0.5;
+}
+
+/* The motors are where the work ends. */
+static bool arrived(const double end[3])
+{
+    return fabs(f.steps[0] - end[0]) < 0.6 && fabs(f.steps[1] - end[1]) < 0.6 &&
+           fabs(f.steps[2] - end[2]) < 0.6;
 }
 
 static bool taken(const char *command)
@@ -75,7 +83,8 @@ static void turn(void)
         svc.last_status_probe_ms = fake_now_ms;
     if (taken(changes))
         f.slack = 5;
-    fake_turn(&f, &svc, svc.material_drain_ms ? 1000 : 20); /* a load takes minutes */
+    fake_turn(&f, &svc, svc.material_drain_ms ? 1000 : turn_ms); /* a load takes minutes */
+    said_done |= svc.status.manual_state == DENEB_MANUAL_COMPLETE;
     hot_turns += differs() && (f.target[FAKE_NOZZLE] > 0 || f.target[FAKE_BED] > 0);
 }
 
@@ -172,8 +181,17 @@ static void change_in_pause(void)
 static void by_hand(const char *frame)
 {
     request(frame);
-    UNTIL(!svc.gcode_queue_active);
-    CHECK(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
+    uint64_t id = svc.status.manual_id;
+    CHECK(svc.status.manual_state == DENEB_MANUAL_RUNNING);
+    for (int i = 0; svc.status.manual_state == DENEB_MANUAL_RUNNING; ++i) {
+        CHECK(i < 5000);
+        turn();
+    }
+    CHECK(svc.status.manual_id == id);
+    CHECK(svc.status.manual_state == (svc.status.state == DENEB_PRINT_STATE_ERROR ?
+                                          DENEB_MANUAL_ERROR : DENEB_MANUAL_COMPLETE));
+    stop_at_fault();
+    CHECK(changes || !differs()); /* it is done */
 }
 
 static void move_by_hand(void)
@@ -185,6 +203,15 @@ static void move_by_hand(void)
 static void move_y(void) { by_hand("GCODE<[\"G90\",\"G0 Y50 F6000\"]"); }
 static void move_z(void) { by_hand("GCODE<[\"G90\",\"G0 Z90 F600\"]"); }
 static void home(void) { by_hand("GCODE<[\"G28\"]"); }
+static void home_y(void) { by_hand("GCODE<[\"G28 Y\"]"); }
+/* As in the macros: motors off, and a leveling step */
+static void home_release(void) { by_hand("GCODE<[\"G90\",\"G28 X Y Z\",\"M18\"]"); }
+static void lower(void) { by_hand("GCODE<[\"G91\",\"G1 Z-1 F300\",\"G90\"]"); }
+static void level(void)
+{
+    by_hand("GCODE<[\"G90\",\"G28 Z\",\"G28 X Y\",\"G1 X122 Y216 F6000\",\"G1 Z5 F6000\","
+            "\"G1 Z0.1 F300\",\"M400\"]");
+}
 
 static void load(void)
 {
@@ -204,9 +231,13 @@ static const struct {
     {"move Y", move_y},
     {"move Z", move_z},
     {"material", load},
-    {"home", home}, /* this alone does not show a stop */
+    {"home", home},
+    {"home Y", home_y},
+    {"home and release", home_release},
+    {"lower", lower},
+    {"level", level},
 };
-enum { PRINTS = 3, MOVE = 3, HOME = 7, WORKS, TURNS_AFTER = 150 };
+enum { PRINTS = 3, MOVE = 3, MATERIAL = 6, HOME, WORKS = 12, TURNS_AFTER = 150 };
 
 static void start(size_t work)
 {
@@ -221,7 +252,7 @@ static void start(size_t work)
     for (int i = 0; i < 3 + idle; ++i)
         turn();
     turns = hot_turns = 0;
-    stop_count = 0;
+    said_done = false;
 }
 
 /* Whether it ended without a fault, also in the three seconds after it. */
@@ -260,11 +291,9 @@ static void test_stopped_before(void)
                 stop_controller();
                 f.late = late;
                 bool finished = run_to_end(work);
-                CHECK(finished == (work == HOME));
-                if (!finished) {
-                    check_noticed();
-                    CHECK(!taken("G0 X20 Y20 Z0.3 F9000")); /* the first move of the job */
-                }
+                CHECK(!finished && !said_done);
+                check_noticed();
+                CHECK(!taken("G0 X20 Y20 Z0.3 F9000")); /* the first move of the job */
                 /* A print does not heat. Material heats until the second of two regular
                  * requests, and one comes each second. */
                 CHECK(hot_turns <= (work < PRINTS ? 0 : 75));
@@ -283,6 +312,8 @@ static void test_stops_meanwhile(void)
         CHECK(run_to_end(work));
         int all = turns - TURNS_AFTER;
         unsigned found = 0;
+        double end[3];
+        memcpy(end, f.steps, sizeof(end));
         fake_stop(&f, &svc);
         for (int when = 1; when <= all; when += 1 + all / 150) {
             idle = when % 17;
@@ -294,29 +325,140 @@ static void test_stops_meanwhile(void)
                 /* Another fault can come first, for example because the nozzle is off. */
                 found += noticed();
             } else {
-                CHECK(!differs());
-                /* Finished, so the plate was already on its way to the end. */
-                size_t down = f.count;
-                while (work < PRINTS && f.stopped && down && strcmp(f.log[down - 1], "G28 Z"))
-                    --down;
-                CHECK(work >= PRINTS || !f.stopped || (down && down <= stop_count));
+                CHECK(!differs() && arrived(end));
             }
             fake_stop(&f, &svc);
         }
         idle = 0;
-        CHECK((found > 0) == (work != HOME));
+        CHECK(found > 0);
     }
 }
 
-/* It stops while a print is paused, and Resume moves the head back. */
+/* It stops before a pause parks the head, or before what follows moves it again. */
 static void test_stops_in_a_pause(void)
 {
-    start(1);
-    if (!setjmp(ended)) {
-        pause_print();
-        stop_controller();
-        resume_print();
+    enum { PAUSE, RESUME, CHANGE, KINDS };
+    for (int kind = 0; kind < KINDS * 8; ++kind) {
+        static volatile bool went_on; /* the service said that it had done it */
+        went_on = false;
+        turn_ms = 5 + kind / KINDS * 10;
+        start(1);
+        if (!setjmp(ended)) {
+            if (kind % KINDS == PAUSE) {
+                start_print();
+                UNTIL(taken("G1 X40 Y40 E2"));
+                stop_controller();
+                request("PAUSE<{}");
+                UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+            } else {
+                pause_print();
+                stop_controller();
+                if (kind % KINDS == RESUME) {
+                    request("RESUME<{}");
+                    UNTIL(svc.status.state == DENEB_PRINT_STATE_PRINTING);
+                } else {
+                    material("set", 215);
+                }
+            }
+            went_on = true;
+        }
+        CHECK(!went_on && !said_done);
+        check_noticed();
+        fake_stop(&f, &svc);
     }
+    turn_ms = 20;
+}
+
+/* It stops between the homings at the end of a print, so the plate stays up. A regular
+ * request can come at any time, and any report can get lost. The first two reports after
+ * the last command have to show it, whoever has asked for them. */
+static void test_stops_in_the_finish(void)
+{
+    for (int lost = 0; lost < 20; ++lost) {
+        for (turn_ms = 5; turn_ms <= 80; turn_ms += 5) {
+            static unsigned before;
+            start(0);
+            if (!setjmp(ended)) {
+                if (lost % 7 == 3) {
+                    print(); /* the end of another one tells nothing about this one */
+                    f.count = 0;
+                }
+                start_print();
+                UNTIL(taken("G28 X Y"));
+                stop_controller();
+                f.lose_report = f.reports + (unsigned)lost;
+                f.lose_reports = lost > 0;
+                UNTIL(taken("M84"));
+                before = f.reports;
+                UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
+            }
+            CHECK(f.reports - before <= 2 + f.lose_reports);
+            check_noticed();
+            fake_stop(&f, &svc);
+        }
+    }
+    turn_ms = 20;
+}
+
+/* The controller answers a request for the position with "ok" alone. It is asked again,
+ * and without any report nothing is done. */
+static void test_lost_reports(void)
+{
+    for (size_t work = 0; work < WORKS; ++work) {
+        start(work);
+        CHECK(run_to_end(work));
+        size_t count = f.count;
+        unsigned reports = f.reports;
+        double end[3];
+        memcpy(end, f.steps, sizeof(end));
+        fake_stop(&f, &svc);
+        for (unsigned first = 1; first <= reports; first += 1 + reports / 60) {
+            /* A pause waits a minute for a lost one, and then ends the print. */
+            for (unsigned some = 1; some <= 4 && work != 1 && work != 2; some += 3) {
+                start(work);
+                f.lose_report = first;
+                f.lose_reports = some;
+                CHECK(run_to_end(work) && f.count == count && arrived(end));
+                fake_stop(&f, &svc);
+            }
+        }
+        for (int stopped = 0; stopped < 2; ++stopped) {
+            start(work);
+            if (stopped)
+                stop_controller();
+            f.lose_report = 1;
+            f.lose_reports = -1U;
+            CHECK(!run_to_end(work) && !noticed() && !said_done);
+            CHECK(svc.status.fault && svc.status.error.code == DENEB_ERROR_SERIAL);
+            CHECK(turns < 4000);
+            fake_stop(&f, &svc);
+        }
+    }
+    /* A command that moves no axis does not wait for one. */
+    start(MOVE);
+    f.lose_report = 1;
+    f.lose_reports = -1U;
+    CHECK(!setjmp(ended));
+    by_hand("GCODE<[\"G90\"]");
+    fake_stop(&f, &svc);
+}
+
+/* What a position cannot show: too short a move, and X that homes at 0. It counts as
+ * done, and the next longer move ends with the fault. */
+static void test_short_moves(void)
+{
+    start(HOME);
+    if (!setjmp(ended)) {
+        home();
+        stop_controller();
+        said_done = false; /* that one was */
+        by_hand("GCODE<[\"G28 X\"]");
+        by_hand("GCODE<[\"G91\",\"G1 X0.3\",\"G90\"]");
+        CHECK(said_done);
+        said_done = false;
+        by_hand("GCODE<[\"G91\",\"G1 X0.3\",\"G90\"]");
+    }
+    CHECK(!said_done);
     check_noticed();
     fake_stop(&f, &svc);
 }
@@ -375,6 +517,7 @@ static void test_no_false_alarm(void)
             f.slack = (n / 3 - 1) * 0.0625;
             f.travel = travel[n % 3];
             CHECK(run_to_end(0));
+            CHECK(!changes || run_to_end(MOVE)); /* nothing can be told, so as usual */
             /* The next job does not take M501 back. */
             job = usual_job;
             CHECK(!changes || strcmp(changes, "M501") || run_to_end(0));
@@ -387,20 +530,27 @@ static void test_no_false_alarm(void)
             start(work);
             f.no_count = n == 3;
             f.travel = travel[n % 3];
-            CHECK(run_to_end(work));
+            f.late = n == 1 ? 200 : 0;
+            CHECK(run_to_end(work) == (n < 3) && !noticed());
             fake_stop(&f, &svc);
         }
     }
-    /* All reports end too early. Pause needs a whole position. */
+    /* All reports end too early, and none shows then that the moves were made. */
     for (size_t cut = 1; cut < 70; ++cut) {
         for (size_t work = 0; work < WORKS; ++work) {
-            if (work == 1 || work == 2 || (work == HOME - 1 && cut % 10))
+            if (work == 1 || work == 2 || (work == MATERIAL && cut % 10))
                 continue;
             start(work);
             f.cut_report = cut;
-            CHECK(run_to_end(work));
+            bool finished = run_to_end(work);
+            CHECK(!noticed() && (finished ? cut > 50 : cut < 62 && !said_done));
             fake_stop(&f, &svc);
         }
+        start(HOME);
+        stop_controller();
+        f.cut_report = cut;
+        CHECK(!run_to_end(HOME) && !said_done);
+        fake_stop(&f, &svc);
     }
 }
 
@@ -430,6 +580,9 @@ int main(void)
     test_stopped_before();
     test_stops_meanwhile();
     test_stops_in_a_pause();
+    test_stops_in_the_finish();
+    test_lost_reports();
+    test_short_moves();
     test_wrong_reports();
     test_no_false_alarm();
     test_works_again();

@@ -656,7 +656,7 @@ static void test_not_in_front(void)
     size_t from = f.count;
     assert(!action("set", 230));
     RUN_UNTIL(fake_find(&f, from, "G0 X105 Y0 F9000") < f.count, 20);
-    f.pos[FAKE_X] -= 1;
+    f.pos[FAKE_X] = f.goal[FAKE_X] -= 1;
     size_t to = f.count;
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR, 20);
     assert(fake_find(&f, to, "M104 S230") == f.count);

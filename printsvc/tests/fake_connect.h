@@ -41,6 +41,7 @@ typedef struct {
     bool moving;
     bool no_count;    /* M114 does not report the steps */
     unsigned reports, bad_report; /* this one and the next but one have wrong steps, or 0 */
+    unsigned lose_report, lose_reports; /* so many get lost from this one on, but not their "ok" */
     size_t cut_report; /* only so many characters of each, or 0 */
     double offset[3];                 /* M206, added at each homing */
     unsigned swept; /* homings that moved the head before the plate was down */
@@ -253,6 +254,8 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
                  f->target[1] > 0);
     } else if (letter == 'M' && code == 114 && !f->hide_position) {
         unsigned this = ++f->reports;
+        if (this >= f->lose_report && this - f->lose_report < f->lose_reports)
+            return;
         bool wrong = f->bad_report && (this == f->bad_report || this == f->bad_report + 2);
         int n = snprintf(report, size, "X:%.2fY:%.2fZ:%.2fE:%.2f", f->pos[0], f->pos[1],
                          f->pos[2], f->pos[3]);

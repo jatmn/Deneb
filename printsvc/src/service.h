@@ -38,6 +38,13 @@ typedef struct {
     uint64_t change_heat_off_id;     /* also to publish then, or zero */
 } deneb_pause_park_t;
 
+/* All commands are done. A position report still has to show that the controller has
+ * made the moves. */
+typedef struct {
+    bool waiting;
+    unsigned int asked;
+} deneb_move_check_t;
+
 typedef struct {
     deneb_status_t status;
     const char *plate_directory;
@@ -58,7 +65,8 @@ typedef struct {
     size_t gcode_queue_count;
     size_t gcode_queue_index;
     int gcode_queue_active;
-    deneb_manual_position_t manual_position;
+    deneb_manual_position_t manual_position; /* also follows the end of a print */
+    deneb_move_check_t move_check;
     long long manual_deadline_ms;
     size_t material_park_count;    /* queued lines that bring the head to the front */
     long long material_parked_ms;

@@ -245,6 +245,10 @@ static int poll_pause_position_probe(deneb_print_service_t *svc)
 
     if (svc->status.position_report_count == svc->pause_position_report_start)
         return 0;
+    if (!svc->flow.moves_made) {
+        svc->pause_position_probe_sent = 0; /* ask again until the time is up */
+        return 0;
+    }
 
     svc->pause_position_probe_pending = 0;
     svc->pause_position_probe_sent = 0;
