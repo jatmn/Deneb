@@ -53,19 +53,23 @@ int deneb_pending_job_registration_from_metadata(
     char loaded_name[64];
     char target_name[64];
     char bv_error[256];
+    deneb_print_profile_materials_t materials;
 
     if (!path || !*path || !meta || !registration)
         return -1;
 
     deneb_pending_job_registration_init(registration);
 
-    deneb_print_profile_read_loaded_material_guid(loaded_guid,
-                                                  sizeof(loaded_guid));
+    deneb_print_profile_read_materials(&materials);
+    snprintf(loaded_guid, sizeof(loaded_guid), "%s", materials.confirmed);
     deneb_print_profile_read_loaded_nozzle_size(loaded_nozzle,
                                                 sizeof(loaded_nozzle));
 
-    snprintf(target_guid, sizeof(target_guid), "%s",
-             meta->material_guid[0] ? meta->material_guid : loaded_guid);
+    /* A file that names no material prints with the selected one. */
+    if (meta->material_guid[0])
+        snprintf(target_guid, sizeof(target_guid), "%s", meta->material_guid);
+    else
+        snprintf(target_guid, sizeof(target_guid), "%s", materials.selected);
     snprintf(target_nozzle_raw, sizeof(target_nozzle_raw), "%s",
              meta->nozzle_size[0] ? meta->nozzle_size : loaded_nozzle);
     bv_error[0] = '\0';
@@ -117,8 +121,7 @@ int deneb_pending_job_registration_from_metadata(
              loaded_nozzle);
 
     registration->job.material_change_required =
-        loaded_guid[0] && target_guid[0] &&
-        strcmp(loaded_guid, target_guid) != 0;
+        meta->material_guid[0] && !deneb_print_profile_same_material(loaded_guid, target_guid);
     registration->job.print_core_change_required =
         loaded_nozzle[0] && target_nozzle[0] &&
         strcmp(loaded_nozzle, target_nozzle) != 0;

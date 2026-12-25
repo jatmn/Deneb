@@ -1271,7 +1271,7 @@ static struct {
 static int jog_target(void)
 {
     const printer_state_t *s = backend_zmq_get_state();
-    if (!s || !s->connected || s->is_printing || s->is_paused || s->has_error ||
+    if (!s || !s->connected || s->is_printing || s->is_paused || s->has_error || s->plate_id ||
         s->nozzle_temp_missing || s->bed_temp_missing || s->bed_temp_set ||
         s->manual_state == DENEB_MANUAL_RUNNING || s->manual_state == DENEB_MANUAL_CANCELLING ||
         !deneb_material_temperature_ready(s->nozzle_temp_cur, s->nozzle_temp_set))

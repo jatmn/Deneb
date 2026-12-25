@@ -9,6 +9,8 @@
 #define DENEB_GCODE_RELATIVE_MODE "G91"
 #define DENEB_GCODE_HOME_Z "G28 Z"
 #define DENEB_GCODE_NO_HOME_OFFSET "M206 X0 Y0 Z0"
+#define DENEB_GCODE_HOME_XY "G28 X Y"
+#define DENEB_GCODE_FRONT_CENTER "G0 X105 Y0 F9000"
 #define DENEB_GCODE_CONNECT_MAX_COMMAND_BYTES 96
 #define DENEB_GCODE_FAN_MAX_PWM 255
 #define DENEB_GCODE_FAN_OFF "M106 S0"
@@ -37,6 +39,9 @@
 #define DENEB_GCODE_MATERIAL_LOAD_MINUTES 3.0f
 #define DENEB_GCODE_MATERIAL_LOAD_FEEDRATE_MM_MIN 60.0f /* 0.4 mm nozzle */
 #define DENEB_GCODE_MATERIAL_UNLOAD_FEEDRATE_MM_MIN 300.0f
+/* No further than the end G-code in slicer-profiles/ pulls it back: a print
+ * without its own prime starts from there. */
+#define DENEB_GCODE_MATERIAL_LOADED_RETRACT "G1 E-2 F1500"
 #define DENEB_GCODE_MATERIAL_MOVE_MARGIN_MS 2000U
 
 typedef struct {

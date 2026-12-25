@@ -438,6 +438,14 @@ assert.ok(choices.childNodes.every(button => button.disabled));
 ui.updateStatus(idle);
 ui.updateJobsPage({pending: []});
 for (const button of choices.childNodes) button.onclick();
+// Continue answers for a selected material that nobody has confirmed as loaded.
+const loadedHint = context.Deneb.i18n.t('web.jobs.check_loaded');
+assert.ok(loadedHint !== 'web.jobs.check_loaded' && !description.textContent.includes(loadedHint));
+ui.updateJobsPage({pending: [{...conflict, configuration_changes_required: [
+    {type_of_change: 'material_change', origin_id: '', origin_name: 'Unknown', target_name: 'PLA'}
+]}], conflict_id: 'b'.repeat(64)});
+assert.ok(fields['jobs-pending'].childNodes[1].textContent.endsWith('Unknown → PLA\n' + loadedHint));
+ui.updateJobsPage({pending: []});
 context.Deneb.network = priorNetwork;
 delete fields['jobs-pending'];
 

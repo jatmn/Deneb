@@ -148,6 +148,8 @@ static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
     lv_display_flush_ready(display);
 }
 
+/* The answer is off on every new page: a selection names the next material. */
+static bool in_nozzle;
 static void review_action(bool confirm)
 {
     assert(!strcmp(screen_mgr_current_name(), "confirm.title"));
@@ -156,10 +158,24 @@ static void review_action(bool confirm)
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(card, 0)), "Sample\nPETG\n2. Blue"));
     lv_obj_t *cancel = lv_obj_get_child(page, -2);
     lv_obj_t *save = lv_obj_get_child(page, -1);
-    assert(lv_obj_get_y2(card) < lv_obj_get_y(cancel) && lv_obj_get_x2(cancel) < lv_obj_get_x(save));
+    lv_obj_t *row = lv_obj_get_parent(in_nozzle_switch);
+    assert(lv_obj_get_y2(card) < lv_obj_get_y(row) && lv_obj_get_y2(row) < lv_obj_get_y(cancel));
+    assert(lv_obj_get_x2(cancel) < lv_obj_get_x(save));
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(row, 0)), locale_get("material.in_nozzle")));
+    assert(!lv_obj_has_state(in_nozzle_switch, LV_STATE_CHECKED));
+    if (in_nozzle)
+        lv_obj_add_state(in_nozzle_switch, LV_STATE_CHECKED);
     assert(lv_obj_is_visible(save) && lv_obj_is_visible(cancel));
     lv_obj_send_event(confirm ? save : cancel, LV_EVENT_CLICKED, NULL);
     assert(!strcmp(screen_mgr_current_name(), "material.set") && !leases);
+}
+
+static bool recorded_old_material(void)
+{
+    char lines[256] = "";
+    FILE *file = fopen("attempted", "r");
+    assert(file && fread(lines, 1, sizeof(lines) - 1, file) && !fclose(file));
+    return strstr(lines, DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
 }
 
 int main(void)
@@ -222,11 +238,17 @@ int main(void)
      * mark hides the current-material summary, never the import error. */
     FILE *uci = fopen("uci", "wx");
     assert(uci && fprintf(uci, "#!/bin/sh\n"
-                          "if [ \"$2\" = get ]; then exec /bin/cat selected; fi\n"
+                          "if [ \"$2 $3\" = 'get %s' ]; then exec /bin/cat selected; fi\n"
+                          "if [ \"$2\" = show ]; then\n"
+                          "  echo \"$3=section\"\n"
+                          "  [ ! -f selected ] || echo \"$3.material_guid='$(/bin/cat selected)'\"\n"
+                          "  exit\nfi\n"
                           "case $4 in\n"
-                          "set) echo called > attempted; test \"$5\" = '%s=%s' ;;\n"
+                          "set) echo \"$5\" >> attempted; test \"$5\" = '%s=%s' ||\n"
+                          "  test \"${5%%%%=*}\" = " DENEB_PROFILE_NOZZLE_MATERIAL_KEY " ;;\n"
                           "commit) test \"$5\" = '%s' && test ! -f fail && echo '%s' > selected ;;\n"
                           "*) exit 1 ;;\nesac\n",
+                          DENEB_PROFILE_MATERIAL_KEY,
                           DENEB_PROFILE_MATERIAL_KEY, reply.records[1].guid,
                           DENEB_PROFILE_CONFIG, reply.records[1].guid) > 0);
     assert(!fclose(uci) && !chmod("uci", 0700));
@@ -248,12 +270,19 @@ int main(void)
     lease_fails = false;
     FILE *fail = fopen("fail", "wx");
     assert(fail && !fclose(fail));
+    /* With the switch on, this names what the nozzle holds. The material
+     * before it is gone. */
+    in_nozzle = true;
     lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
     review_action(true);
     assert(!strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
+    assert(!recorded_old_material());
     assert(!unlink("attempted") && access("selected", F_OK));
+    /* Without it this is the next material, and the old one is still in there. */
+    in_nozzle = false;
     lv_obj_send_event(blue, LV_EVENT_CLICKED, NULL);
     review_action(true);
+    assert(recorded_old_material());
     assert(!unlink("attempted") && !access("selected", F_OK));
     assert(!strcmp(current_guid, reply.records[1].guid) && lv_obj_is_hidden(status_label));
     release_reply();

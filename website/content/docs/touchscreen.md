@@ -42,13 +42,13 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 
 <div class="deneb-filter-bar" data-screen-filters role="region" aria-label="Filter touchscreen screens">
   <div class="deneb-filter-pills">
-    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (64)</button>
+    <button type="button" class="deneb-filter-btn is-active" data-filter="all" aria-pressed="true">All (65)</button>
     <button type="button" class="deneb-filter-btn" data-filter="printing" aria-pressed="false">Printing (16)</button>
-    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (17)</button>
+    <button type="button" class="deneb-filter-btn" data-filter="maintenance" aria-pressed="false">Maintenance (18)</button>
     <button type="button" class="deneb-filter-btn" data-filter="settings" aria-pressed="false">Settings (31)</button>
   </div>
   <input type="search" class="deneb-filter-search" data-screen-search placeholder="Filter screens…" aria-label="Search touchscreen screens">
-  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 64 of 64</span>
+  <span class="deneb-filter-count" data-screen-count aria-live="polite">Showing 65 of 65</span>
 </div>
 
 <div class="deneb-catalog">
@@ -221,9 +221,9 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
-  <a class="deneb-zoom" href="/images/screens/print-conflict.png" data-title="Print conflict" data-caption="Compares the installed material and nozzle against the file. Choose Continue Anyway or Cancel.">
+  <a class="deneb-zoom" href="/images/screens/print-conflict.png" data-title="Print conflict" data-caption="Compares the installed material and nozzle against the file. A job from Cura or the Web UI also offers Change Material and waits meanwhile.">
     <div class="deneb-bezel">
-      <img src="/images/screens/print-conflict.png" width="320" height="240" alt="Print conflict screen">
+      <img src="/images/screens/print-conflict.png" width="320" height="240" alt="Print conflict screen with Cancel, Change Material and Continue Anyway">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -231,7 +231,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Printing &amp; Status</span>
     <h3>Print conflict</h3>
-    <p>Compares the installed material and nozzle against the file. Choose Continue Anyway or Cancel.</p>
+    <p>Compares the installed material and nozzle against the file. A job from Cura or the Web UI also offers Change Material and waits meanwhile.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="printing">
@@ -277,9 +277,9 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/material.png" data-title="Material" data-caption="Load or change filament, nudge material 1 mm, select the active profile, or import profiles from USB.">
+  <a class="deneb-zoom" href="/images/screens/material.png" data-title="Material" data-caption="Select the material, load or change the filament, or move it by 1 mm. For another material, start with Set Material.">
     <div class="deneb-bezel">
-      <img src="/images/screens/material.png" width="320" height="240" alt="Material screen">
+      <img src="/images/screens/material.png" width="320" height="240" alt="Material screen with Set Material, Load / Change Material and Move Material">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -287,11 +287,11 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Material</h3>
-    <p>Load or change filament, nudge material 1 mm, select the active profile, or import profiles from USB.</p>
+    <p>Select the material, load or change the filament, or move it by 1 mm. For another material, start with Set Material.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/change-material.png" data-title="Change Material" data-caption="Suggests the nozzle temperature for the selected built-in profile (210 °C for imported profiles). Check the value before tapping Set.">
+  <a class="deneb-zoom" href="/images/screens/change-material.png" data-title="Change Material" data-caption="Suggests the nozzle temperature for the selected material. Tapping Set brings the head to the front, then heats.">
     <div class="deneb-bezel">
       <img src="/images/screens/change-material.png" width="320" height="240" alt="Change Material showing the 245 °C suggestion for Generic PETG and the Set button" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
@@ -301,7 +301,21 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Change Material</h3>
-    <p>Suggests the nozzle temperature for the selected built-in profile (210 °C for imported profiles). Check the value before tapping Set.</p>
+    <p>Suggests the nozzle temperature for the selected material. Tapping <strong>Set</strong> brings the head to the front, then heats.</p>
+  </div>
+</article>
+<article class="deneb-screen" data-category="maintenance">
+  <a class="deneb-zoom" href="/images/screens/load-steps.png" data-title="Load steps" data-caption="Names what to do by hand before the feeder moves: open the lever, push the filament to the nozzle, close the lever.">
+    <div class="deneb-bezel">
+      <img src="/images/screens/load-steps.png" width="320" height="240" alt="Three numbered steps for loading filament above Back, Load and Stop" loading="lazy">
+      <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
+    </div>
+    <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
+  </a>
+  <div class="deneb-screen-body">
+    <span class="deneb-screen-cat">Material &amp; Maintenance</span>
+    <h3>Load steps</h3>
+    <p>Names what to do by hand before the feeder moves: open the lever, push the filament to the nozzle, close the lever.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -333,9 +347,9 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
-  <a class="deneb-zoom" href="/images/screens/material-confirm.png" data-title="Confirm material" data-caption="Review the selected brand, material, and color. Tap Confirm to save or Cancel to keep the previous profile.">
+  <a class="deneb-zoom" href="/images/screens/material-confirm.png" data-title="Confirm material" data-caption="Review the selected brand, material, and color. Switch on Already in the nozzle only if you have just loaded this material. Tap Confirm to save or Cancel to keep the previous profile.">
     <div class="deneb-bezel">
-      <img src="/images/screens/material-confirm.png" width="320" height="240" alt="Material confirmation showing a sample brand, PETG and Green" loading="lazy">
+      <img src="/images/screens/material-confirm.png" width="320" height="240" alt="Material confirmation showing a sample brand, PETG and Green, with the Already in the nozzle switch off" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>
@@ -343,7 +357,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
   <div class="deneb-screen-body">
     <span class="deneb-screen-cat">Material &amp; Maintenance</span>
     <h3>Confirm material</h3>
-    <p>Review the selected brand, material, and color. Tap Confirm to save or Cancel to keep the previous profile.</p>
+    <p>Review the selected brand, material, and color. Switch on Already in the nozzle only if you have just loaded this material. Tap Confirm to save or Cancel to keep the previous profile.</p>
   </div>
 </article>
 <article class="deneb-screen" data-category="maintenance">
@@ -957,7 +971,8 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 ### Printing from USB and saved jobs
 
 - **Browse USB folders:** insert a FAT32 drive and open **Print from USB**. Deneb mounts the first partition read-only and shows 32 entries per page; tap the up-arrow row to go up one folder. Files and folders that the drive marks hidden, such as the `System Volume Information` folder from Windows, are not listed. If a scan times out or shows **USB scan incomplete**, tap Refresh or replug the drive.
-- **Review before starting:** tap **Review print** to check the embedded PNG thumbnail (if present), estimated duration, and required material and nozzle (`?` means the file omitted that field). If material or nozzle differs from what is configured, **Start Print** opens **Print conflict** so you can confirm or cancel.
+- **Review before starting:** tap **Review print** to check the embedded PNG thumbnail (if present), estimated duration, and required material and nozzle (`?` means the file omitted that field). If material or nozzle differs from what is configured, **Start Print** opens **Print conflict** so you can confirm or cancel. The loaded material is **Unknown** after **Unload**, and while nobody has confirmed the selected one: load it and tap **Done**, or switch on [Already in the nozzle](/images/screens/material-confirm.png) in **Set Material**. **Continue Anyway** also settles this when the file needs the selected material, so choose it only if that material is loaded.
+- **Change the material while a job waits:** when a job from Cura, the Web UI or Digital Factory waits because of the material, tap **Change Material** on [Print conflict](/images/screens/print-conflict.png). The job stays in the queue while you [select and load the material](#materials-and-temperatures). When you leave the Material pages, the question comes back and shows what is loaded now. The job starts only when you tap **Continue Anyway** there, or continue it in the Web UI.
 - **Save to microSD (or extract UFP):** plain G-code can print directly from USB. The printer reads the file until the print ends, so leave the drive in: pulling it out ends the print. Tap **Save G-code** to copy G-code or extract a `.ufp` archive into **Saved jobs** on the microSD card without overwriting existing files—once the review shows `deneb-uploads/`, you can remove the USB drive. Deneb refuses a file when the size in its header is incomplete, unreadable, or outside 223 × 220 × 205 mm. [Travel moves count toward that size](/docs/cura/#4-verify-the-connection).
 - **Delete a saved job:** in **Saved jobs**, select the job and tap **Review print**, then [Delete](/images/screens/saved-job-review.png). [The next page names the job](/images/screens/saved-job-delete.png); tap **Delete** there to remove it from the microSD card for good. Deneb keeps the job and says why if the printer is busy, a file is being uploaded, or the file or card changed after the list was loaded. If the result is [unconfirmed](/images/screens/saved-job-unconfirmed.png), the job may be back after a restart, so check **Saved jobs** again. Files on a USB drive are never deleted.
 - **Pause, Resume, and Stop:** **Status** and **Print from USB** show whether each command was accepted, **Failed**, or **Unconfirmed** (check the printer before retrying; Deneb never retries automatically). Remaining time stays visible even [while paused](/images/screens/print-usb-paused.png). **Pause** is grey while **Resume** heats the nozzle, and until the file has set a nozzle temperature. If the nozzle target was off when paused, **Resume** stays disabled—use **Stop**. **Stop** [asks first](/images/screens/stop-print.png), because a stopped print cannot be continued: tap **Stop** again to end it or **No, go back** to leave it as it is. It does not ask during a controller fault, when only a heater is on, or when you repeat a Stop that was not carried out.
@@ -969,11 +984,24 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 
 ### Materials and temperatures
 
-- **Set Material:** open **Material → Set Material** to browse built-in profiles and up to 256 microSD profiles alphabetically by brand, type, and color, then tap **Confirm**.
+- **Set Material:** open **Material → Set Material** to browse built-in profiles and up to 256 microSD profiles alphabetically by brand, type, and color, then tap **Confirm**. Leave **Already in the nozzle** off, unless clean filament of this material already came out of it.
 - **Import from USB:** tap **Import Material** at the bottom of Set Material to import `.fdm_material`, `.xml`, or `.material` files from a FAT USB drive (close **Print from USB** first).
-- **Load, Change, or Move Material:** built-in profiles suggest their nozzle temperature (imported/unknown profiles start at 210 °C). Adjust the slider if needed, tap **Set** to heat, wait for confirmed status, then tap **Unload** / **Load** or **Feed 1 mm** / **Retract 1 mm**. They need a target and a nozzle temperature of at least 170 °C, and work from 2 °C below to 25 °C above the target; while the nozzle is hotter than that, the page says **Cooling**. **Load** pushes filament slowly for up to three minutes, at a speed that fits the set **Nozzle Size**: tap **Stop** when the new material comes out of the nozzle. Stop ends the move at once and cools the nozzle down.
+- **Change the filament:** open **Material → Load / Change Material**.
+  1. If the new filament is another material, select it under **Material → Set Material** first. The printer needs to know both materials to suggest the right temperature.
+  2. Check the temperature and tap **Set**. The printer homes, moves the head to the front and then heats the nozzle, so keep your hands clear.
+  3. Tap **Unload** and read the steps, then tap **Unload** again. When the feeder stops, open its lever and pull the rest of the filament out by hand. Skip this step if the feeder is empty.
+  4. Tap **Load** and [follow the steps](/images/screens/load-steps.png): open the feeder lever, push the new filament in until it reaches the nozzle, close the lever. Then tap **Load** again. **Done** stays grey until the feeder moves.
+  5. Tap **Done** when clean filament comes out of the nozzle. The feeder pulls the filament back 2 mm and the nozzle switches off.
+  6. If you did not select another material before, the page now names the selected one. Tap **Done** again if that is what came out. If not, see **Material selected after the load** below.
+- **Until you confirm the load:** from the first tap on **Unload** or **Load** on, a file that names its material asks before it starts, also if you then go **Back**. A file without a material does not, so check such a file yourself. If the page says **Save failed** or **Save unconfirmed**, the printer could not note the change and does not show the steps: tap the button again.
+- **Load without a tap on Done:** the load ends after three minutes in the same way. If clean filament came out, tap **Done** now. If not, heat and load again.
+- **Suggested temperature:** built-in profiles suggest their own nozzle temperature; imported and unknown profiles start at 210 °C, and the page says **Print temperature unknown** when the old or the new material is one of them. Then set the temperature of the hotter of the two yourself. After you select another material, the page suggests the higher value of the old and the new one, because the old filament in the nozzle has to melt too. If you select several materials in turn, the hottest one counts. This ends when you confirm a load with **Done**, never by itself after some time. You can change the value with the slider.
+- **Material selected after the load:** if you loaded another material than the selected one, select it in **Set Material** and switch on [Already in the nozzle](/images/screens/material-confirm.png) before you tap **Confirm**. Without the switch the printer still counts the previous material as in the nozzle, and asks before the next print. The switch also helps after a selection by mistake: select the material that is loaded again, with the switch on.
+- **Plate first:** while a finished or stopped print waits for **Print removed**, these pages heat and move nothing and open that question instead.
+- **Move Material:** heats in the same way, then **Feed 1 mm** and **Retract 1 mm** make small adjustments.
+- **When the buttons work:** they need a target and a nozzle temperature of at least 170 °C, and work from 2 °C below to 25 °C above the target; while the nozzle is hotter than that, the page says **Cooling**. The load speed fits the set **Nozzle Size**. **Stop** drops the moves that wait and switches the heater off. The movement that already runs can still finish, so keep your hands clear until everything has stopped.
 - **Temperature:** the page opens with the targets that are set now. **Set** and **Cooldown** also work while a heater is on. They are grey during a print or pause, during an **Error**, and while the printer moves an axis or material.
-- **Heaters turn off by themselves:** a nozzle or bed that you heated by hand goes off after 30 minutes without use, and a notice says so. If the printer does not confirm that they are off, you get an error instead: switch it off. Each **Set** starts the 30 minutes again, also with the same value. So does feeding, loading or unloading material. The same limit covers heat that was set in the Web UI or over the API. A print, also a paused one, keeps its heat.
+- **Heaters turn off by themselves:** a nozzle or bed that you heated by hand goes off after 30 minutes without use, and a notice says so. If the printer does not confirm that they are off, you get an error instead: switch it off. Each **Set** starts the 30 minutes again, also with the same value. So does feeding, loading or unloading material. If the nozzle goes off while you change the filament, tap **Set** on that page again: the old filament still counts as in the nozzle. The same limit covers heat that was set in the Web UI or over the API. A print, also a paused one, keeps its heat.
 - **Temperature readings:** `--` means a sensor has not reported; **Offline** hides readings if updates stop for 5 seconds. During an **Error** the readings stay live, so you can watch the nozzle and bed cool down. They change to `--` if the controller does not answer for 5 seconds. The default RAM test stops reading instead and shows **Last reported temperatures**.
 
 ### Leveling the build plate

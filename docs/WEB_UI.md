@@ -107,8 +107,10 @@ when it stages the file
 See the [host evidence and remaining target checks](evidence/WEB_WIFI_2026-12-12.md).
 
 **Control** can request one 1 mm feed or retraction. With the bed target
-off and nozzle already at temperature, POST `feed` or `retract` as
-plain text to `/api/v1/deneb/admin/jog`. Confirm by sending the returned
+off, the plate confirmed clear and the nozzle already at temperature, POST
+`feed` or `retract` as plain text to `/api/v1/deneb/admin/jog`. Unless the
+head already stands at the front center, the printer homes and goes there
+before it moves the filament. Confirm by sending the returned
 decimal string as a plain-text PUT to the same path within five seconds.
 The one outstanding confirmation is replaced by the next preparation.
 Inspect the printer after an uncertain response. Never replay a move.

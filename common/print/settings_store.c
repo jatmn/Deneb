@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#define _GNU_SOURCE
 #include "settings_store.h"
-#include "print_profile.h"
+#include "print_state_rules.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -21,7 +22,11 @@
 #ifndef DENEB_SETTINGS_TIMEOUT_MS
 #define DENEB_SETTINGS_TIMEOUT_MS 1500
 #endif
-#ifdef DENEB_IMAGE_BOOT
+/* The installed image, from its touchscreen or from its Web service */
+#if defined(DENEB_IMAGE_BOOT) || (defined(DENEB_IMAGE_STORAGE) && defined(DENEB_IMAGE_ADMIN))
+#define SETTINGS_IMAGE
+#endif
+#ifdef SETTINGS_IMAGE
 #include "background_action.h"
 #define DENEB_SETTINGS_PACKAGE "deneb"
 #ifndef DENEB_SETUP_LOCK
@@ -42,7 +47,7 @@ static int64_t now_ms(void)
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-/* Only the UI thread saves settings. Reap a child stuck in kernel I/O on
+/* Only one thread of each client saves settings. Reap a child stuck in kernel I/O on
  * the next save, and never pile more writers behind it. */
 static pid_t outstanding;
 
@@ -50,8 +55,9 @@ struct commit_locks {
     int writer, maintenance, shared_delta;
 };
 
+/* A read has no delta directory, but an `output` to answer to. */
 static int run_uci(char *delta, char *operation, char *argument, int64_t deadline,
-                   const struct commit_locks *locks)
+                   const struct commit_locks *locks, int output)
 {
     if (outstanding) {
         pid_t reaped = waitpid(outstanding, NULL, WNOHANG);
@@ -62,14 +68,15 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
     int64_t now = now_ms();
     if (now < 0 || now >= deadline)
         return -1;
-#ifdef DENEB_IMAGE_BOOT
+#ifdef SETTINGS_IMAGE
     char *mode = "-t";
 #else
     /* OpenWrt 18.06 has no -t. -P writes private deltas but disables
      * commit, so import those deltas with -p on the commit invocation. */
     char *mode = !strcmp(operation, "set") ? "-P" : "-p";
 #endif
-    char *const args[] = {DENEB_SETTINGS_UCI, "-q", mode, delta, operation, argument, NULL};
+    char *const save[] = {DENEB_SETTINGS_UCI, "-q", mode, delta, operation, argument, NULL};
+    char *const query[] = {DENEB_SETTINGS_UCI, "-q", operation, argument, NULL};
     char *const env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", NULL};
     pid_t child = fork();
     if (!child) {
@@ -79,8 +86,10 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
                       fcntl(locks->maintenance, F_SETFD, 0) ||
                       fcntl(locks->shared_delta, F_SETFD, 0)))
             _exit(127);
+        if (output >= 0 && (dup2(output, STDOUT_FILENO) < 0 || fcntl(STDOUT_FILENO, F_SETFD, 0)))
+            _exit(127);
         if (setsid() >= 0)
-            execve(DENEB_SETTINGS_UCI, args, env);
+            execvpe(DENEB_SETTINGS_UCI, delta ? save : query, env);
         _exit(127);
     }
     if (child < 0)
@@ -116,7 +125,31 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
     return uncertain;
 }
 
-#ifdef DENEB_IMAGE_BOOT
+/* The reader starts after UCI has finished. An answer that does not fit in the
+ * pipe keeps UCI waiting until the time limit, so it is never read in part. */
+static int read_materials(int64_t deadline, deneb_print_profile_materials_t *out)
+{
+    int channel[2];
+    if (pipe2(channel, O_CLOEXEC))
+        return deneb_print_profile_parse_materials(NULL, out);
+    int rc = run_uci(NULL, "show", DENEB_PROFILE_SHOW, deadline, NULL, channel[1]);
+    close(channel[1]);
+    FILE *shown = fdopen(channel[0], "r");
+    if (deneb_print_profile_parse_materials(rc ? NULL : shown, out))
+        rc = -1;
+    if (shown)
+        fclose(shown);
+    else
+        close(channel[0]);
+    return rc;
+}
+
+int deneb_settings_read_materials(deneb_print_profile_materials_t *out)
+{
+    return read_materials(now_ms() + DENEB_SETTINGS_TIMEOUT_MS, out);
+}
+
+#ifdef SETTINGS_IMAGE
 /* UCI -t redirects writes but still reads the default delta. Hold libuci's
  * shared read lock until the commit exits. The private delta is the only
  * one that the commit needs to lock exclusively. */
@@ -144,12 +177,13 @@ static int guard_shared_delta(void)
 }
 #endif
 
-static int save_group(char *const assignments[])
+int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context,
+                                char *const assignments[])
 {
     const struct commit_locks *locks = NULL;
-#ifdef DENEB_IMAGE_BOOT
+#ifdef SETTINGS_IMAGE
     /* An imported material already owns a shared maintenance lease. Use
-     * a separate exclusive lock to serialize settings across UI processes. */
+     * a separate exclusive lock to serialize settings across the clients. */
     int lock = deneb_background_action_share(DENEB_SETUP_LOCK);
     if (lock < 0)
         return -1;
@@ -164,17 +198,25 @@ static int save_group(char *const assignments[])
     const struct commit_locks held = {writer, lock, shared};
     locks = &held;
 #endif
-    int result = -1;
-    int64_t start = now_ms();
     char delta[] = DENEB_SETTINGS_TMPDIR "/deneb-settings-XXXXXX";
-    if (start < 0 || !assignments || !assignments[0] || !mkdtemp(delta))
+    int result = -1;
+    int64_t start = now_ms(), deadline = start + DENEB_SETTINGS_TIMEOUT_MS;
+    if (start < 0)
+        goto done;
+    if (plan) {
+        deneb_print_profile_materials_t now;
+        result = read_materials(deadline, &now) ? -1 : plan(&now, context);
+        if (result <= 0)
+            goto done;
+        result = -1;
+    }
+    if (!assignments || !assignments[0] || !mkdtemp(delta))
         goto done;
 
-    int64_t deadline = start + DENEB_SETTINGS_TIMEOUT_MS;
     for (size_t i = 0; assignments[i]; ++i)
-        if (run_uci(delta, "set", assignments[i], deadline, NULL))
+        if (run_uci(delta, "set", assignments[i], deadline, NULL, -1))
             goto cleanup;
-    result = run_uci(delta, "commit", DENEB_SETTINGS_PACKAGE, deadline, locks);
+    result = run_uci(delta, "commit", DENEB_SETTINGS_PACKAGE, deadline, locks, -1);
 
 cleanup:
     /* Even a partial set, failed commit or interrupted cleanup cannot feed
@@ -186,7 +228,7 @@ cleanup:
         rmdir(delta);
     }
 done:
-#ifdef DENEB_IMAGE_BOOT
+#ifdef SETTINGS_IMAGE
     close(shared);
     close(writer);
     close(lock);
@@ -194,12 +236,10 @@ done:
     return result;
 }
 
-#ifdef DENEB_IMAGE_BOOT
 int deneb_settings_save_group(char *const assignments[])
 {
-    return save_group(assignments);
+    return deneb_settings_save_planned(NULL, NULL, assignments);
 }
-#endif
 
 int deneb_settings_save(char *option, char *assignment)
 {
@@ -207,5 +247,52 @@ int deneb_settings_save(char *option, char *assignment)
         assignment[strlen(option)] != '=')
         return -1;
     char *const changes[] = {assignment, NULL};
-    return save_group(changes);
+    return deneb_settings_save_group(changes);
+}
+
+static int plan_confirmation(const deneb_print_profile_materials_t *now, void *guid)
+{
+    return now->older[0] && (!guid || deneb_print_profile_same_material(now->selected, guid));
+}
+
+static int clear_material_record(char *guid)
+{
+    char empty[] = DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=";
+    char *const changes[] = {empty, NULL};
+    return deneb_settings_save_planned(plan_confirmation, guid, changes);
+}
+
+int deneb_settings_confirm_load(void)
+{
+    return clear_material_record(NULL);
+}
+
+typedef char material_record_t[sizeof(DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=") + 36];
+
+static int plan_record(const deneb_print_profile_materials_t *now, void *record)
+{
+    if (now->older[0])
+        return 0;
+    snprintf(record, sizeof(material_record_t), DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=%.36s",
+             deneb_print_is_cluster_guid(now->selected) ? now->selected :
+             DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    return 1;
+}
+
+int deneb_settings_unconfirm_material(void)
+{
+    material_record_t record = "";
+    char *const changes[] = {record, NULL};
+    return deneb_settings_save_planned(plan_record, record, changes);
+}
+
+void deneb_settings_confirm_material(const char *guid)
+{
+    char loaded[64];
+    if (!deneb_print_is_cluster_guid(guid))
+        return;
+    snprintf(loaded, sizeof(loaded), "%s", guid);
+    /* Without this save the next print only asks again. */
+    if (clear_material_record(loaded))
+        fprintf(stderr, "settings: the loaded material was not saved\n");
 }

@@ -504,7 +504,8 @@ static void random_line(char *line, size_t size)
         return;
     }
     size_t len = (size_t)snprintf(line, size, random_number() < 0.5 ? "G0" : "G1");
-    for (const char *axis = "XYZE"; *axis; ++axis)
+    /* No E: a macro that moves filament is refused. */
+    for (const char *axis = "XYZ"; *axis; ++axis)
         if (random_number() < 0.4)
             len += (size_t)snprintf(line + len, size - len, " %c%.2f", *axis,
                                     random_number() * 340 - 60);

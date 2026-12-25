@@ -819,6 +819,35 @@ static void check_row(const char *type, const char *loaded, const char *target)
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(line, 2)), target));
 }
 
+static const char *older_material(void)
+{
+    static deneb_print_profile_materials_t materials;
+    assert(!deneb_print_profile_read_materials(&materials));
+    return materials.older;
+}
+
+/* PLA is selected for the next load, but nothing was loaded since the ABS.
+ * The review of a PLA job is open. One answer settles it, for later jobs too. */
+static void check_unconfirmed_material(void)
+{
+    const char *label = deneb_print_profile_material_choice(0)->label;
+    unsigned before = sent_jobs;
+    assert(shown(locale_get("print_conflict.title")) && shown("Unknown   /   0.4"));
+    click(locale_get("print.start"));
+    assert(sent_jobs == before && !strcmp(screen_mgr_current_name(), "print_conflict.title"));
+    check_row(locale_get("menu.material"), "Unknown", label);
+    assert(shown(locale_get("print_conflict.check_loaded")) && !shown(locale_get("status.nozzle")));
+    click(locale_get("print_conflict.cancel"));
+    assert(sent_jobs == before && !strcmp(older_material(), deneb_print_profile_material_choice(3)->guid));
+    click(locale_get("print.start"));
+    click(locale_get("print_conflict.continue"));
+    assert(sent_jobs == before + 1 && !*older_material());
+    click(locale_get("print.review"));
+    assert(!shown(locale_get("print_conflict.title")) && !shown("Unknown   /   0.4"));
+    click(locale_get("print.start"));
+    assert(sent_jobs == before + 2 && !strcmp(screen_mgr_current_name(), "menu.print"));
+}
+
 static lv_obj_t *root_create(void) { return lv_obj_create(lv_screen_active()); }
 static const screen_ops_t root = { .name = "root", .create = root_create };
 
@@ -1292,6 +1321,19 @@ static void check_saved_jobs(void)
         ready = true;
     }
     assert(!strcmp(selected_path, path));
+
+    /* A saved job asks about the same selection as one on a USB drive. */
+    char job[96];
+    snprintf(job, sizeof(job), "; material_guid: %s\n; nozzle_size: 0.4\nG1 X1\n",
+             deneb_print_profile_material_choice(0)->guid);
+    write_text(path, job);
+    write_text("older", deneb_print_profile_material_choice(3)->guid);
+    click(LV_SYMBOL_REFRESH);
+    wait_for_files();
+    click("Macro Lens Cap.gcode");
+    click(locale_get("print.review"));
+    check_unconfirmed_material();
+    before += 2;
     click(LV_SYMBOL_USB);
     wait_for_files();
     assert(!*selected_path && shown("nozzle.gcode"));
@@ -1600,12 +1642,17 @@ static void check_pages(const char *dir)
     assert(snprintf(path, sizeof(path), "%s:/usr/bin:/bin", dir) < (int)sizeof(path));
     assert(!setenv("PATH", path, 1));
     write_text("uci", "#!/bin/sh\ncase \"$*\" in\n"
-               "'-q get " DENEB_PROFILE_MATERIAL_KEY "') cat material ;;\n"
+               "'-q show " DENEB_PROFILE_SHOW "')\n"
+               "    echo \"" DENEB_PROFILE_MATERIAL_KEY "='$(cat material)'\"\n"
+               "    [ ! -s older ] || echo \"" DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='$(cat older)'\" ;;\n"
                "'-q get " DENEB_PROFILE_SECTION "nozzle_size') cat nozzle ;;\n"
+               "'-q -P '*' set " DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=') : > staged ;;\n"
+               "'-q -p '*' commit " DENEB_PROFILE_CONFIG "') mv staged older ;;\n"
                "*) exit 1 ;;\nesac\n");
     assert(!chmod("uci", 0700));
     write_text("material", pla);
     write_text("nozzle", "0.4\n");
+    write_text("older", "");
     assert(!mkdir("usb", 0700));
 
     buf_t red = make_png(116, 116, 255, 0, 0);
@@ -1721,6 +1768,22 @@ static void check_pages(const char *dir)
     assert(sent_jobs == 3 && !strcmp(screen_mgr_current_name(), "menu.print"));
     assert(!picture.data && preview_fd < 0);
 
+    /* A slicer can write the GUID in capitals. It is the same material. */
+    write_job("match.gcode", "506C9F0D-E3AA-4BD4-B2D2-23E2425B1AA9", "0.4", &red);
+    write_text("older", deneb_print_profile_material_choice(3)->guid);
+    open_file("match.gcode");
+    check_unconfirmed_material();
+    write_job("match.gcode", pla, "0.4", &red);
+    sent_jobs -= 2;
+
+    /* Continue with another material than the selected one settles nothing. */
+    write_text("older", petg);
+    open_file("mismatch.gcode");
+    click(locale_get("print.start"));
+    click(locale_get("print_conflict.continue"));
+    assert(sent_jobs-- == 4 && !strcmp(older_material(), petg));
+    write_text("older", "");
+
     /* Only the nozzle differs, so only its row appears. */
     open_file("nozzle.gcode");
     assert(picture.data);
@@ -1768,7 +1831,7 @@ static void check_pages(const char *dir)
     assert(forbidden == 0);
     free(red.data);
     const char *names[] = { "usb/match.gcode", "usb/mismatch.gcode", "usb/nozzle.gcode",
-                            "usb/broken.gcode", "uci", "material", "nozzle", "maintenance.lock" };
+                            "usb/broken.gcode", "uci", "material", "nozzle", "older", "maintenance.lock" };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         assert(!unlink(names[i]));
     assert(!rmdir("usb"));

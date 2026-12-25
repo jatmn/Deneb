@@ -220,10 +220,6 @@ macro is missing and does not fall back to stock
 - home_and_center_head.gcode    - Home all axes and center head
 - home_release.gcode            - Home and release motors
 - print_finish.gcode            - Post-print finalization
-- material_down.gcode           - Unload material
-- move_material_up.gcode        - Load material
-- move_material_finish.gcode    - Finish material operation
-- retract.gcode                 - Retract filament
 - move_buildplate_up.gcode      - Move buildplate up
 - move_buildplate_down.gcode    - Move buildplate down
 - buildplate_level_step1-4.gcode - Bed leveling steps
@@ -412,11 +408,42 @@ Cancellation remains available with a pending removal. During manual cleanup
 `MANUAL_STOPPING` keeps the printer busy without reporting a print job.
 The final cleanup acknowledgment retires the saved leveling step.
 Restart at Step 1 after cancellation, expiry, interruption or service
-restart. Material `set` names the requested temperature and previous
-setpoint and only acknowledges the command. For `load` or `unload` both
-temperatures must equal the current setpoint and the service requires fresh
-controller feedback. Raw manual extrusion is refused. The service removes
-comments from manual G-code, because the controller would act on their letters.
+restart.
+
+Every material action that heats or moves filament first brings the head to
+the front center: `G28 Z`, which lowers the plate, `G28 X Y`, X105 Y0 and
+`M400`. The service skips this only while the nozzle has a target and the
+position that it follows, as described below for manual commands, is that place.
+While `plateId` is present, or the plate record cannot be read, it refuses all
+of these actions.
+
+Material `set` names the requested temperature and previous setpoint. A
+`set` above 0 is an operation with its own `manualId`: it completes when the
+head is at the front and the controller has taken the target. Heating starts
+only then, so a cancellation during the homing leaves the nozzle cold. `set`
+with target 0 is acknowledged at once and moves nothing. For `load` or
+`unload` both temperatures must equal the current setpoint and the service
+requires fresh controller feedback. Both also need settings that no longer
+count the selected material as loaded: a client first records it as
+`nozzle_material_guid`, as `deneb_settings_unconfirm_material` does. The service
+refuses the action if that record is missing or the settings cannot be read
+within 1.5 seconds.
+Raw manual extrusion is refused, also in
+a macro file: a `G` command with an `E`. The exact line `G92 E0` is accepted
+there because it only resets the coordinate; `init.gcode` uses it. The service removes comments from manual
+G-code, because the controller would act on their letters.
+
+After the planned time a load ends with `G92 E0`, `G1 E-2`, `M400` and
+`M104 S0`, so its completion also means that the nozzle is off. `finish` ends
+a running load early in the same way, with `M401` in place of the first
+`M400`. It keeps the `manualId` of the load. It is refused before the feeder
+moves, after the planned time and for other actions.
+
+While a material action runs, the optional status number `materialPhase` is 1
+as long as the head homes and moves to the front, and 2 while the feeder moves
+for `load` or `unload`. It is absent between the two and once the end of a load
+has begun. `finish` is accepted only during phase 2 of a load, so a client
+offers it only then.
 
 During standalone heating, `materialSampleMs` is the decimal string
 of the local monotonic time in milliseconds when the service requested
@@ -428,9 +455,9 @@ service independently rechecks admission and movement at dispatch.
 
 The interactive Web API may request `feed` or `retract` with the same
 material fields, using the service host clock. Each moves only 1 mm
-at the existing material load rate. The Web server retains the request
-ID across its confirmation step. Both actions require the same live
-temperature and admission checks as Load and Unload.
+at the existing material load rate, at the front center like the others. The
+Web server retains the request ID across its confirmation step. Both actions
+require the same live temperature and admission checks as Load and Unload.
 
 Macros use the same bounded 64-command manual queue as G-code, reserving a slot
 for a final `M400`. Load and Unload send theirs only when the planned time of
@@ -449,11 +476,11 @@ Standalone heater activity publishes `req=MANUAL_HEATING`,
 Temperature targets remain visible. Job start and manual motion controls
 stay unavailable in the Web and LCD clients, and Stop remains available.
 Thirty minutes after the last use the service sends `M104 S0` and `M140 S0`.
-A new `M104` or `M140`, also with the same target, and a command or material
-action that moves filament count as use. Nothing else does, so fan and light
-commands leave the time as it is, also in a manual queue. The heaters wait for
-the end of such a queue. The limit never applies during a job, a pause or their
-cleanup.
+A new `M104` or `M140`, also with the same target, and a material action that
+moves filament count as use. Such an action is never cut short: the time starts
+again at its end. Nothing else counts, so fan and light commands leave the time
+as it is, also in a manual queue. The heaters wait for the end of such a queue.
+The limit never applies during a job, a pause or their cleanup.
 The targets stay in the status until the controller reports both as 0. Only
 then `heatOffId` appears. The service repeats lost packets or both commands
 every 3 seconds. After eight tries without that report it latches a `serial`

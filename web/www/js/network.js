@@ -26,7 +26,7 @@ Deneb.network = {
     jogAllowed: function() {
         var data = Deneb.ui.lastStatus;
         return Deneb.ui.controlsAvailable(data) && !data.is_printing && !data.is_paused &&
-            !data.nozzle_temp_missing && !data.bed_temp_missing;
+            !data.plate_waiting && !data.nozzle_temp_missing && !data.bed_temp_missing;
     },
 
     updateJogControls: function() {
@@ -52,7 +52,8 @@ Deneb.network = {
                     !Deneb.network.jogAllowed() ||
                     typeof data.request !== 'string' || !/^[0-9]{19,20}$/.test(data.request) ||
                     !Number.isInteger(data.target)) return;
-            if (!confirm(Deneb.i18n.t('web.jog.' + action) + ' (' + data.target + ' °C)?')) return;
+            if (!confirm(Deneb.i18n.t('web.jog.' + action) + ' (' + data.target + ' °C)?\n' +
+                    Deneb.i18n.t('web.jog.motion'))) return;
             sent = true;
             return Deneb.api.put(route, data.request).then(function(reply) {
                 if (!reply || reply.accepted !== true) throw Error();

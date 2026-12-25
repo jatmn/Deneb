@@ -92,6 +92,7 @@ set(DENEB_API_SOURCES
     ../common/print/print_string.c
     ../common/print/print_timing_rules.c
     ../common/print/printer_status_response.c
+    ../common/print/settings_store.c
     ../common/print/status_payload.c
     ../common/print/status_state.c
     ../common/print/system_language.c
@@ -368,7 +369,8 @@ add_executable(deneb-upload-marker-tests tests/test_upload_marker.c src/api_http
     ../common/print/print_job_file.c ../common/print/print_job_review.c ../common/print/print_job_summary.c
     ../common/print/print_profile.c ../common/print/print_record.c ../common/print/print_state_rules.c
     ../common/print/print_string.c ../common/print/print_timing_rules.c ../common/print/printer_identity.c
-    ../common/print/record_file.c ../common/print/sha256.c ../common/print/status_payload.c
+    ../common/print/record_file.c ../common/print/settings_store.c
+    ../common/print/sha256.c ../common/print/status_payload.c
     ../common/print/status_state.c)
 target_include_directories(deneb-upload-marker-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
 target_compile_definitions(deneb-upload-marker-tests PRIVATE
@@ -458,6 +460,7 @@ if(NODE_EXECUTABLE)
             DENEB_API_LOCALE_DIR="locales"
             DENEB_NET_CLASS_DIR="net"
             DENEB_CLUSTER_UCI_CONFIG_DIR="config"
+            DENEB_SETTINGS_UCI="bin/uci"
             DENEB_CLUSTER_UCI_DELTA_DIR="delta"
             DENEB_CLUSTER_UCI_OVERRIDE_DIR="override"
             DENEB_UPLOAD_TEMP_DIR="tmp"

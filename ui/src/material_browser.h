@@ -9,6 +9,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -198,10 +199,49 @@ static inline const char *browser_save_error_key(int result)
     return deneb_save_error_key(result);
 }
 
-static int browser_save(const deneb_material_record_t *entry, deneb_material_guid_t current_guid)
+/* An imported profile has no temperature here. It can be the hottest one, so
+ * it counts as that and stays recorded. */
+static int browser_print_temp(const char *guid)
 {
+    const deneb_print_profile_material_choice_t *choice = deneb_print_profile_builtin_from_guid(guid);
+    return choice ? choice->print_temp_c : INT_MAX;
+}
+
+typedef struct {
+    const char *guid, *current;
+    bool in_nozzle;
     char assignment[sizeof(DENEB_PROFILE_MATERIAL_KEY "=") + 36];
-    if (deneb_print_profile_material_assignment(entry->guid, assignment, sizeof(assignment)))
+    char before[sizeof(DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=") + 36];
+    char *changes[3];
+} browser_selection_t;
+
+static int browser_plan(const deneb_print_profile_materials_t *now, void *context)
+{
+    browser_selection_t *next = context;
+    if (!deneb_print_profile_same_material(now->selected, next->current))
+        return MATERIAL_STALE;
+    /* The material selected so far can still be in the nozzle, like one that
+     * is already recorded. Keep the hotter one: both have to melt. */
+    const char *older = next->in_nozzle ? "" :
+        deneb_print_is_cluster_guid(now->selected) &&
+        !deneb_print_profile_same_material(now->selected, next->guid) &&
+        (!now->older[0] || browser_print_temp(now->selected) > browser_print_temp(now->older)) ?
+        now->selected : now->older;
+    if (strcmp(older, now->older)) {
+        snprintf(next->before, sizeof(next->before), DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=%.36s", older);
+        next->changes[1] = next->before;
+    }
+    return 1;
+}
+
+/* in_nozzle: the person says that clean filament of this material already came
+ * out, so nothing older is left. */
+static int browser_save(const deneb_material_record_t *entry, deneb_material_guid_t current_guid,
+                        bool in_nozzle)
+{
+    browser_selection_t next = {.guid = entry->guid, .current = current_guid, .in_nozzle = in_nozzle};
+    next.changes[0] = next.assignment;
+    if (deneb_print_profile_material_assignment(entry->guid, next.assignment, sizeof(next.assignment)))
         return -1;
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     DIR *dir = NULL;
@@ -211,7 +251,7 @@ static int browser_save(const deneb_material_record_t *entry, deneb_material_gui
         if (!dir)
             return stale ? MATERIAL_STALE : MATERIAL_UNAVAILABLE;
     }
-    int rc = deneb_settings_save(DENEB_PROFILE_MATERIAL_KEY, assignment);
+    int rc = deneb_settings_save_planned(browser_plan, &next, next.changes);
     bool current = !dir || deneb_material_catalog_finish(dir, &lease);
     if (rc)
         return rc;

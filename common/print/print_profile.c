@@ -166,6 +166,50 @@ void deneb_print_profile_read_loaded_material_guid(char *out, size_t out_sz)
                       DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
 }
 
+/* One line of "uci show": KEY='VALUE' */
+static void copy_shown_value(const char *line, const char *key, char out[64])
+{
+    size_t length = strlen(key);
+
+    if (!strncmp(line, key, length))
+        sscanf(line + length, "='%63[^'\n]", out);
+}
+
+int deneb_print_profile_parse_materials(FILE *shown, deneb_print_profile_materials_t *out)
+{
+    char line[256];
+    bool whole_line = true, any = false;
+
+    memset(out, 0, sizeof(*out));
+    while (shown && fgets(line, sizeof(line), shown)) {
+        if (whole_line) {
+            copy_shown_value(line, DENEB_PROFILE_MATERIAL_KEY, out->selected);
+            copy_shown_value(line, DENEB_PROFILE_NOZZLE_MATERIAL_KEY, out->older);
+            copy_shown_value(line, DENEB_PROFILE_SECTION "nozzle_size", out->nozzle);
+        }
+        whole_line = strchr(line, '\n');
+        any = true;
+    }
+    /* The section is always there. The options only follow a selection. */
+    bool read = shown && !ferror(shown) && any;
+    if (!read || !out->selected[0])
+        snprintf(out->selected, sizeof(out->selected), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    if (!read)
+        out->older[0] = '\0';
+    else if (!out->older[0])
+        snprintf(out->confirmed, sizeof(out->confirmed), "%s", out->selected);
+    return read ? 0 : -1;
+}
+
+int deneb_print_profile_read_materials(deneb_print_profile_materials_t *out)
+{
+    FILE *f = popen("uci -q show " DENEB_PROFILE_SHOW " 2>/dev/null", "r");
+    int rc = deneb_print_profile_parse_materials(f, out);
+    if (f && pclose(f))
+        rc = deneb_print_profile_parse_materials(NULL, out);
+    return rc;
+}
+
 void deneb_print_profile_read_loaded_cluster_material_guid(char *out,
                                                            size_t out_sz)
 {
@@ -218,12 +262,18 @@ int deneb_print_profile_normalize_nozzle_size(const char *value,
     return 0;
 }
 
+float deneb_print_profile_nozzle_size_ratio(const char *size)
+{
+    char normalized[24];
+    (void)deneb_print_profile_normalize_nozzle_size(size, normalized, sizeof(normalized));
+    return strtof(normalized, NULL) / 0.4f;
+}
+
 float deneb_print_profile_nozzle_ratio(void)
 {
     char size[24];
     deneb_print_profile_read_loaded_nozzle_size(size, sizeof(size));
-    (void)deneb_print_profile_normalize_nozzle_size(size, size, sizeof(size));
-    return strtof(size, NULL) / 0.4f;
+    return deneb_print_profile_nozzle_size_ratio(size);
 }
 
 void deneb_print_profile_normalize_nozzle_id(const char *value,
@@ -276,6 +326,21 @@ void deneb_print_profile_material_details(const char *guid, deneb_material_recor
     snprintf(out->brand, sizeof(out->brand), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_BRAND);
     deneb_print_profile_material_type_from_guid(guid, out->type, sizeof(out->type));
     deneb_print_profile_material_color_from_guid(guid, out->color, sizeof(out->color));
+}
+
+int deneb_print_profile_material_full_name(const char *guid, char *out, size_t out_sz)
+{
+    if (!out || out_sz == 0)
+        return -1;
+    const char *label = deneb_print_profile_material_label_from_guid(guid);
+    deneb_material_record_t record;
+    if (label)
+        snprintf(out, out_sz, "%s", label);
+    else if (imported_material(guid, &record))
+        snprintf(out, out_sz, "%s %s %s", record.brand, record.type, record.color);
+    else
+        out[0] = '\0';
+    return out[0] ? 0 : -1;
 }
 
 void deneb_print_profile_material_name_from_guid(const char *guid,

@@ -78,25 +78,27 @@ static void show_profile(unsigned i, bool card_lost)
 static deneb_material_record_t candidate;
 static unsigned candidate_index;
 static char candidate_color[56];
+/* Only the person knows whether the selection is what has just been loaded or
+ * what comes next. Off means next. */
+static lv_obj_t *in_nozzle_switch;
 
 static void apply_material(lv_event_t *event)
 {
     (void)event;
+    bool in_nozzle = lv_obj_has_state(in_nozzle_switch, LV_STATE_CHECKED);
     screen_mgr_pop();
     unsigned i = candidate_index;
-    deneb_material_guid_t loaded;
-    deneb_print_profile_read_loaded_material_guid(loaded, sizeof(loaded));
     int result = MATERIAL_STALE;
     if (browser.depth == 2 && browser_row(&browser, i) &&
         !compare_material(&browser.entries[i], &candidate) &&
-        browser.entries[i].version == candidate.version && !strcasecmp(current_guid, loaded))
-        result = browser_save(&candidate, current_guid);
+        browser.entries[i].version == candidate.version)
+        result = browser_save(&candidate, current_guid, in_nozzle);
     if (result < 0) {
         showing_notice = true;
         lv_obj_set_hidden(status_label, false);
         lv_label_set_text(status_label, locale_get(browser_save_error_key(result)));
         if (result == MATERIAL_STALE) {
-            snprintf(current_guid, sizeof(current_guid), "%s", loaded);
+            deneb_print_profile_read_loaded_material_guid(current_guid, sizeof(current_guid));
             browser_load(&browser);
             show_choices();
         } else {
@@ -114,7 +116,13 @@ static lv_obj_t *material_review(const deneb_material_record_t *record, const ch
     char description[144];
     snprintf(description, sizeof(description), "%s\n%s\n%s",
              record->brand, record->type, color);
-    return profile_review("material.set", description, confirm);
+    lv_obj_t *page = profile_review("material.set", description, confirm);
+    lv_obj_set_height(lv_obj_get_child(page, 1), 74);
+    in_nozzle_switch = ui_create_switch_row(page, locale_get("material.in_nozzle"));
+    lv_obj_t *row = lv_obj_get_parent(in_nozzle_switch);
+    lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 104);
+    lv_obj_move_to_index(row, 2);
+    return page;
 }
 
 static lv_obj_t *material_review_create(void)
@@ -199,7 +207,7 @@ static void show_choices(void)
         char color[56];
         if (depth == 2)
             text = color_label(i, color, sizeof(color));
-        bool selected = depth == 2 && !strcasecmp(browser.entries[i].guid, current_guid);
+        bool selected = depth == 2 && deneb_print_profile_same_material(browser.entries[i].guid, current_guid);
         selected_visible |= selected;
         ui_create_list_row(material_list, 300, 39, selected ? LV_SYMBOL_OK : NULL, UI_COLOR_CYAN,
                            text, &deneb_font_14, depth < 2, selected, choose, (void *)(uintptr_t)i);
@@ -214,7 +222,7 @@ static void show_current(void)
     lv_label_set_text(status_label, locale_get("material.current_unknown"));
     for (unsigned i = 0; i < browser.count; ++i) {
         const deneb_material_record_t *entry = &browser.entries[i];
-        if (!strcasecmp(current_guid, entry->guid)) {
+        if (deneb_print_profile_same_material(current_guid, entry->guid)) {
             show_profile(i, false);
             break;
         }

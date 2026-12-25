@@ -65,6 +65,11 @@ const char *screen_mgr_current_name(void);
  */
 int screen_mgr_depth(void);
 
+/**
+ * Check if a screen is open, visible or below another one.
+ */
+bool screen_mgr_contains(const screen_ops_t *ops);
+
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_RAM_PREVIEW)
 /* Refresh only the title bar. An active or interrupted job takes priority. */
 void screen_mgr_update_transfer(bool idle);

@@ -94,6 +94,12 @@ int main(void)
     state.is_printing = true;
     assert(send_action(1, "feed") == 409);
     state.is_printing = false;
+    /* The head moves first, so a part on the plate blocks both steps. */
+    assert(send_action(1, "feed") == 200);
+    assert(sscanf(data, "{\"request\":\"%20[0-9]", id) == 1);
+    state.plate_id = 7;
+    assert(send_action(0, id) == 409 && send_action(1, "feed") == 409 && !calls);
+    state.plate_id = 0;
     for (int i = 0; i < 2; ++i) {
         const char *action = i ? "feed" : "retract";
         assert(send_action(1, action) == 200);

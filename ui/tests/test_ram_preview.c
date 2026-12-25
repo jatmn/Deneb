@@ -364,10 +364,15 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
     lease->volume = -1;
 }
 
-int deneb_settings_save(char *key, char *assignment)
+int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context, char *const assignments[])
 {
-    assert(!strcmp(key, DENEB_PROFILE_MATERIAL_KEY));
+    char *assignment = assignments[0];
+    deneb_print_profile_materials_t now;
+    assert(!deneb_print_profile_read_materials(&now) && plan(&now, context) == 1);
     assert(!strcmp(assignment, DENEB_PROFILE_MATERIAL_KEY "=00000020-0000-0000-0000-000000000001"));
+    /* The material selected before is still in the nozzle. */
+    assert(!strcmp(assignments[1], DENEB_PROFILE_NOZZLE_MATERIAL_KEY
+                                   "=0000001f-0000-0000-0000-000000000001") && !assignments[2]);
     FILE *file = fopen("selected-guid", "w");
     assert(file && fprintf(file, "%s\n", strchr(assignment, '=') + 1) > 0 && !fclose(file));
     ++material_saves;
@@ -380,9 +385,11 @@ static void check_material_pages(void)
     char *old_path = strdup(path_env ? path_env : "/nonexistent");
     FILE *uci = fopen("uci", "wx");
     assert(old_path && uci);
-    fputs("#!/bin/sh\n[ \"$*\" = '-q get " DENEB_PROFILE_MATERIAL_KEY "' ] || exit 2\n"
-          "[ -f selected-guid ] || exit 1\n"
-          "IFS= read -r guid < selected-guid && printf '%s\\n' \"$guid\"\n", uci);
+    fputs("#!/bin/sh\n[ ! -f selected-guid ] || IFS= read -r guid < selected-guid\n"
+          "case \"$*\" in\n"
+          "'-q get " DENEB_PROFILE_MATERIAL_KEY "') [ \"$guid\" ] && printf '%s\\n' \"$guid\" ;;\n"
+          "'-q show " DENEB_PROFILE_SHOW "') echo \"" DENEB_PROFILE_MATERIAL_KEY "='$guid'\" ;;\n"
+          "*) exit 2 ;;\nesac\n", uci);
     assert(!fclose(uci) && !chmod("uci", 0700) && !setenv("PATH", ".", 1));
     select_row(3, 2, "material.set");
     lv_obj_t *summary = lv_obj_get_child(root(), 0);
@@ -610,7 +617,7 @@ static void check_usb_review(void)
     FILE *uci = fopen("uci", "wx");
     assert(uci);
     assert(fprintf(uci, "#!/bin/sh\ncase \"$*\" in\n"
-                   "'-q get " DENEB_PROFILE_MATERIAL_KEY "') echo '%s' ;;\n"
+                   "'-q show " DENEB_PROFILE_SHOW "') echo \"" DENEB_PROFILE_MATERIAL_KEY "='%s'\" ;;\n"
                    "'-q get " DENEB_PROFILE_SECTION "nozzle_size') echo 0.6 ;;\n"
                    "*) exit 1 ;;\nesac\n", deneb_print_profile_material_choice(2)->guid) > 0);
     assert(!fclose(uci) && !chmod("uci", 0700));

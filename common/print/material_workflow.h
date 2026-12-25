@@ -17,7 +17,8 @@ typedef enum {
     DENEB_MATERIAL_WORKFLOW_OP_NONE = 0,
     DENEB_MATERIAL_WORKFLOW_OP_UNLOAD,
     DENEB_MATERIAL_WORKFLOW_OP_LOAD,
-    DENEB_MATERIAL_WORKFLOW_OP_CHANGE
+    DENEB_MATERIAL_WORKFLOW_OP_CHANGE,
+    DENEB_MATERIAL_WORKFLOW_OP_HEAT /* moves the head to the front first */
 } deneb_material_workflow_op_t;
 
 typedef enum {

@@ -33,4 +33,12 @@ typedef enum {
     DENEB_MANUAL_ERROR
 } deneb_manual_state_t;
 
+/* What a running material operation is doing. NONE is anything short, such as
+ * the lines between the two, or the end of a load. */
+typedef enum {
+    DENEB_MATERIAL_PHASE_NONE = 0,
+    DENEB_MATERIAL_PHASE_PARK, /* the head homes and moves to the front */
+    DENEB_MATERIAL_PHASE_FEED  /* a load or unload moves the filament */
+} deneb_material_phase_t;
+
 #endif

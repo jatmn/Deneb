@@ -35,7 +35,7 @@ static const char *const DENEB_JOB_PREPARE_HOME_COMMANDS[] = {
     DENEB_GCODE_DEFAULT_FLOW,
     DENEB_GCODE_NO_HOME_OFFSET,
     "G28 X Y Z", /* the plate first, "G28" alone would move all at once */
-    "G0 X105 Y0 F9000",
+    DENEB_GCODE_FRONT_CENTER,
 };
 
 static const char *const DENEB_JOB_STARTUP_COMMANDS[] = {

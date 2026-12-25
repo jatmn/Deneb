@@ -86,10 +86,13 @@ static int preview_open_on_drive(const char *root, const char *path, print_previ
     if (deneb_print_job_review(fd, &p->required, p->token) < 0)
 #endif
         goto fail;
-    deneb_print_profile_read_loaded_material_guid(p->loaded, sizeof(p->loaded));
+    deneb_print_profile_materials_t materials;
+    deneb_print_profile_read_materials(&materials);
+    snprintf(p->loaded, sizeof(p->loaded), "%s", materials.confirmed);
     deneb_print_profile_read_loaded_nozzle_size(p->nozzle, sizeof(p->nozzle));
     char size[24];
-    p->material_mismatch = *p->required.material_guid && strcmp(p->loaded, p->required.material_guid);
+    p->material_mismatch = *p->required.material_guid &&
+        !deneb_print_profile_same_material(p->loaded, p->required.material_guid);
     p->nozzle_mismatch = *p->required.nozzle_size &&
         (deneb_print_profile_normalize_nozzle_size(p->required.nozzle_size, size, sizeof(size)) ||
          strcmp(p->nozzle, size));
@@ -124,8 +127,8 @@ static inline bool preview_current(const char *path, const print_preview_t *p)
         return false;
     close(fd);
     return !strcmp(now.token, p->token) &&
-        !strcmp(now.loaded, p->loaded) && !strcmp(now.nozzle, p->nozzle) &&
-        !strcmp(now.required.material_guid, p->required.material_guid) &&
+        deneb_print_profile_same_material(now.loaded, p->loaded) && !strcmp(now.nozzle, p->nozzle) &&
+        deneb_print_profile_same_material(now.required.material_guid, p->required.material_guid) &&
         !strcmp(now.required.nozzle_size, p->required.nozzle_size);
 }
 

@@ -185,6 +185,7 @@ static const status_field_t status_fields[] = {
     SPECIAL("fileRefusalId", FILE_REFUSAL_ID),
     SPECIAL("frameLightPct", FRAME_LIGHT),
     FIELD("jobLineNumber", INT, job_line_number),
+    FIELD("materialPhase", INT, material_phase),
     FIELD("policyRefused", TRUTH, policy_refused),
     SPECIAL("noticeSampleMs", NOTICE_SAMPLE),
     SPECIAL("received_faults", FAULTS),

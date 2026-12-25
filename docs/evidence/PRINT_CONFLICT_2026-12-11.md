@@ -25,6 +25,14 @@ warns that the details are invalid and offers Cancel only. The shared
 action planner also rejects a start. Destroying the page clears its job
 snapshot and LVGL object pointers.
 
+Since 2026-12-24 a page with a material row also offers Change Material. It
+opens the Material pages and leaves the queue as it is. If one of them is still
+open below, because the job arrived during a filament change, it returns to that
+page instead. The question comes back when the person leaves these pages. Its
+Installed column then shows the confirmed material of that moment, not the one
+at the time of the upload
+([record](MATERIAL_FLOW_2026-12-12.md#a-selected-material-before-a-print)).
+
 Before sending Continue Anyway or Cancel, the touchscreen rechecks the
 queued job identity, path and displayed changes. Close dismisses an expired
 prompt. Both clients hold the same nonblocking advisory lock from validation

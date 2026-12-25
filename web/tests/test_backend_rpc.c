@@ -49,6 +49,13 @@ ssize_t __wrap_sendto(int fd, const void *buf, size_t len, int flags,
 }
 #endif
 
+/* Only an accepted start confirms a material. No start here has a reply. */
+void deneb_settings_confirm_material(const char *guid)
+{
+    fprintf(stderr, "unexpected confirmation of %s\n", guid);
+    abort();
+}
+
 static const struct {
     const char *reply;
     int expected;

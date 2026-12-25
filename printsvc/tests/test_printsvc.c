@@ -27,6 +27,7 @@
 #include <dirent.h>
 #include <sys/ioctl.h>
 #include <sys/inotify.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include "macro_control.h"
 #include "macro_registry.h"
@@ -60,6 +61,7 @@
 #include "print_state_rules.h"
 #include "print_string.h"
 #include "runtime_diagnostics.h"
+#include "settings_store.h"
 #include "sha256.h"
 #include "service.h"
 #include "service_command.h"
@@ -4972,6 +4974,7 @@ static void test_pending_job_metadata_write_file(void)
     assert(!prompt.has_conflict);
     job.material_change_required = 1;
     job.print_core_change_required = 1;
+    snprintf(job.origin_material_guid, sizeof(job.origin_material_guid), "loaded-guid");
     snprintf(job.origin_material_name, sizeof(job.origin_material_name), "%s",
              "PLA \"White\" } ]");
     snprintf(job.target_material_name, sizeof(job.target_material_name), "%s",
@@ -5414,6 +5417,198 @@ static void test_nondefault_nozzle_registration(void)
     assert(unlink(path) == 0 && unlink(uci) == 0 && rmdir(dir) == 0);
 }
 
+static const char *older_material(void)
+{
+    static deneb_print_profile_materials_t materials;
+    assert(!deneb_print_profile_read_materials(&materials));
+    return materials.older;
+}
+
+static void test_unconfirmed_material_registration(void)
+{
+    static const char abs[] = "60636bb4-518f-42e7-8237-fe77b194ebe0";
+    static const char petg[] = "1cbfaeb3-1906-4b26-b2e7-6f777a8c197a";
+    static const char pla[] = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
+    static const char upper[] = "506C9F0D-E3AA-4BD4-B2D2-23E2425B1AA9"; /* also PLA */
+    enum { STARTS, MISMATCH, UNCONFIRMED };
+    static const struct { const char *selected, *older, *file; int asks; } jobs[] = {
+        {pla, "", pla, STARTS}, {pla, "", abs, MISMATCH},
+        {pla, abs, pla, UNCONFIRMED}, /* selected ahead of its load */
+        {pla, abs, abs, UNCONFIRMED}, /* abs may be gone after more than one selection */
+        {abs, abs, abs, UNCONFIRMED}, {pla, "imported", pla, UNCONFIRMED},
+        {pla, abs, "", STARTS}, /* asks for no material */
+        {pla, "", upper, STARTS}, {upper, "", pla, STARTS}, {pla, abs, upper, UNCONFIRMED},
+        {"", "", pla, STARTS}, {"", "", abs, MISMATCH}, /* no selection yet */
+    };
+    static const struct { const char *instruction; int lost_reply, saved; } answers[] = {
+        {DENEB_COMMAND_VERB_ABORT, 0, 0}, {DENEB_PRINT_REQ_PREPARE, 1, 0}, {DENEB_PRINT_REQ_PREPARE, 0, 1},
+    };
+    char dir[] = "/tmp/deneb-registration-material-XXXXXX", cwd[PATH_MAX], path[PATH_MAX + 40];
+    char *old_path = strdup(getenv("PATH"));
+    assert(old_path && getcwd(cwd, sizeof(cwd)) && mkdtemp(dir) && !chdir(dir));
+    snprintf(path, sizeof(path), "%s:%s", dir, old_path);
+    assert(!setenv("PATH", path, 1));
+    /* One file for each option. A save takes effect with its commit. */
+    FILE *f = fopen("uci", "w");
+    assert(f);
+    fputs("#!/bin/sh\ncase $2 in\n"
+          "show)\n"
+          "    [ ! -e unreadable ] || exit 1\n"
+          "    echo \"$3=section\"\n"
+          "    for option in \"$3\".*; do\n"
+          "        [ ! -s \"$option\" ] || echo \"$option='$(cat \"$option\")'\"\n"
+          "    done\n"
+          "    [ ! -e change ] || { rm change; echo " DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID
+          " > " DENEB_PROFILE_MATERIAL_KEY "; : > " DENEB_PROFILE_NOZZLE_MATERIAL_KEY "; }\n"
+          "    exit ;;\n"
+          "get) exit 1 ;;\nesac\n"
+          "[ \"$4\" != set ] || { echo \"$5\" >> \"$3/" DENEB_PROFILE_CONFIG "\"; exit; }\n"
+          "while IFS='=' read -r option value; do\n"
+          "    if [ \"$value\" ]; then echo \"$value\" > \"$option\"; else rm -f \"$option\"; fi\n"
+          "done < \"$3/$5\"\n", f);
+    assert(!fclose(f) && !chmod("uci", 0700));
+
+    pending_dispatch_fake_t fake;
+    const deneb_pending_job_dispatch_ops_t ops = {
+        &fake, pending_dispatch_fake_start_allowed, pending_dispatch_fake_abort, pending_dispatch_fake_job
+    };
+    for (size_t i = 0; i < sizeof(jobs) / sizeof(jobs[0]); ++i) {
+        for (size_t answer = 0; answer < sizeof(answers) / sizeof(answers[0]); ++answer) {
+            f = fopen(DENEB_PROFILE_MATERIAL_KEY, "w");
+            assert(f && fputs(jobs[i].selected, f) >= 0 && !fclose(f));
+            f = fopen(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, "w");
+            assert(f && fputs(jobs[i].older, f) >= 0 && !fclose(f));
+            f = fopen("test.gcode", "w");
+            assert(f && fprintf(f, *jobs[i].file ? "; material_guid=%s\nG28\n" : "G28\n", jobs[i].file) > 0 &&
+                   !fclose(f));
+            deneb_pending_job_registration_t job;
+            assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 321, &job));
+            assert(job.should_start_immediately == (jobs[i].asks == STARTS));
+            assert(job.job.material_change_required == (jobs[i].asks != STARTS));
+            assert(!strcmp(job.job.material_guid, *jobs[i].file ? jobs[i].file : jobs[i].selected));
+            if (jobs[i].asks == STARTS)
+                break;
+
+            /* The question names what is loaded only if that is certain. */
+            int lock = -1;
+            deneb_pending_job_file_t shown;
+            assert(!deneb_pending_job_registration_write_default(&job, &lock) && lock == -1);
+            assert(!deneb_pending_job_file_load_conflict_default(&shown));
+            assert(!strcmp(shown.material.loaded, jobs[i].asks == MISMATCH ? "PLA" : ""));
+            assert(!strcmp(shown.material.target_id, jobs[i].file));
+
+            fake = (pending_dispatch_fake_t){ .start_allowed = 1, .lost_reply = answers[answer].lost_reply };
+            assert(deneb_pending_job_dispatch_conflict(&shown, answers[answer].instruction, &ops) ==
+                   (answers[answer].lost_reply ? DENEB_COMMAND_UNCONFIRMED : 0));
+            assert(!deneb_pending_job_file_clear_default());
+            /* One accepted Continue says that the material of the file is
+             * loaded. That settles only a selection of the same material. */
+            bool settled = answers[answer].saved && !strcasecmp(jobs[i].selected, jobs[i].file);
+            assert(!strcmp(older_material(), settled ? "" : jobs[i].older));
+            assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 322, &job));
+            assert(job.should_start_immediately == settled);
+        }
+    }
+
+    /* Another selection while the question is open: Continue is about the
+     * material of the file, so the new selection stays unconfirmed. */
+    deneb_pending_job_registration_t job;
+    int lock = -1;
+    f = fopen("test.gcode", "w");
+    assert(f && fprintf(f, "; material_guid=%s\nG28\n", pla) > 0 && !fclose(f));
+    f = fopen(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, "w");
+    assert(f && fprintf(f, "%s\n", abs) > 0 && !fclose(f));
+    assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 323, &job));
+    assert(!deneb_pending_job_registration_write_default(&job, &lock));
+    f = fopen(DENEB_PROFILE_MATERIAL_KEY, "w");
+    assert(f && fprintf(f, "%s\n", petg) > 0 && !fclose(f));
+    fake = (pending_dispatch_fake_t){ .start_allowed = 1 };
+    assert(!deneb_pending_job_dispatch_default(DENEB_PRINT_REQ_PREPARE, &ops) && fake.job_calls == 1);
+    assert(!access(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, F_OK));
+    assert(!deneb_pending_job_file_clear_default());
+
+    /* The person selects PLA, already in the nozzle, while a PETG job is
+     * registered. PETG was never confirmed, before or after that. */
+    f = fopen("change", "w");
+    assert(f && !fclose(f) && !strcmp(older_material(), abs));
+    assert(!strcmp(older_material(), "")); /* the change above came after one read */
+    f = fopen(DENEB_PROFILE_MATERIAL_KEY, "w");
+    assert(f && fputs(petg, f) >= 0 && !fclose(f));
+    f = fopen(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, "w");
+    assert(f && fputs(abs, f) >= 0 && !fclose(f));
+    f = fopen("test.gcode", "w");
+    assert(f && fprintf(f, "; material_guid=%s\nG28\n", petg) > 0 && !fclose(f));
+    f = fopen("change", "w");
+    assert(f && !fclose(f));
+    assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 324, &job));
+    assert(access("change", F_OK) && job.job.material_change_required);
+    assert(!*job.job.origin_material_guid);
+
+    /* Settings that cannot be read confirm nothing, not even the default. */
+    f = fopen("test.gcode", "w");
+    assert(f && fprintf(f, "; material_guid=%s\nG28\n", pla) > 0 && !fclose(f));
+    assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 325, &job));
+    assert(job.should_start_immediately);
+    f = fopen("unreadable", "w");
+    assert(f && !fclose(f));
+    assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 326, &job));
+    assert(job.job.material_change_required && !*job.job.origin_material_guid);
+    f = fopen(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, "w");
+    assert(f && fputs(abs, f) >= 0 && !fclose(f));
+    deneb_settings_confirm_material(pla);
+    assert(deneb_settings_unconfirm_material() && deneb_settings_confirm_load());
+    assert(!unlink("unreadable") && !strcmp(older_material(), abs));
+
+    /* The same without a free file handle for the answer. The caller uses the
+     * nozzle size for a jog even then. */
+    deneb_print_profile_materials_t kept;
+    struct rlimit files, none;
+    assert(!getrlimit(RLIMIT_NOFILE, &files));
+    none = files;
+    none.rlim_cur = 3;
+    memset(&kept, 'x', sizeof(kept));
+    assert(!setrlimit(RLIMIT_NOFILE, &none));
+    int unread = deneb_settings_read_materials(&kept);
+    assert(!setrlimit(RLIMIT_NOFILE, &files));
+    assert(unread && !*kept.nozzle && !*kept.confirmed && !*kept.older);
+    assert(!strcmp(kept.selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
+    assert(deneb_print_profile_nozzle_size_ratio(kept.nozzle) == 1.0f);
+
+    /* A confirmed load leaves nothing of the older material. */
+    assert(!deneb_settings_confirm_load() && !strcmp(older_material(), ""));
+    assert(!deneb_settings_confirm_load() && !strcmp(older_material(), ""));
+    f = fopen(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, "w");
+    assert(f && fputs(abs, f) >= 0 && !fclose(f));
+
+    /* After an unload the selected material is not loaded any more. The
+     * record of an older one stays, because its rest is still in the nozzle. */
+    assert(!deneb_settings_unconfirm_material() && !strcmp(older_material(), abs));
+    assert(!unlink(DENEB_PROFILE_NOZZLE_MATERIAL_KEY));
+    f = fopen(DENEB_PROFILE_MATERIAL_KEY, "w");
+    assert(f && fputs(pla, f) >= 0 && !fclose(f));
+    assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 327, &job));
+    assert(job.should_start_immediately);
+    assert(!deneb_settings_unconfirm_material() && !strcmp(older_material(), pla));
+    assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 328, &job));
+    assert(!job.should_start_immediately && job.job.material_change_required);
+    assert(!*job.job.origin_material_guid);
+    deneb_settings_confirm_material(pla);
+    assert(!strcmp(older_material(), ""));
+
+    /* A selection that is no GUID counts as the default material, and so does
+     * its record: a record that names nothing would not be one. */
+    f = fopen(DENEB_PROFILE_MATERIAL_KEY, "w");
+    assert(f && fputs("PLA", f) >= 0 && !fclose(f));
+    assert(!deneb_settings_unconfirm_material());
+    assert(!strcmp(older_material(), DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
+    assert(!unlink(DENEB_PROFILE_NOZZLE_MATERIAL_KEY));
+
+    assert(!unlink("uci") && !unlink("test.gcode") && !unlink(DENEB_PROFILE_MATERIAL_KEY));
+    assert(access(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, F_OK));
+    assert(!chdir(cwd) && !rmdir(dir) && !setenv("PATH", old_path, 1));
+    free(old_path);
+}
+
 static void test_pending_job_registration_policy(void)
 {
     const char *plain_path = "/tmp/deneb-registration-plain.gcode";
@@ -5425,6 +5620,17 @@ static void test_pending_job_registration_policy(void)
     deneb_pending_job_registration_dispatch_ops_t ops;
     pending_dispatch_fake_t fake;
     FILE *f;
+
+    /* A printer on which nobody has selected a material yet */
+    char dir[] = "/tmp/deneb-registration-policy-XXXXXX", uci[64], path[PATH_MAX];
+    char *old_path = strdup(getenv("PATH"));
+    assert(old_path && mkdtemp(dir));
+    snprintf(uci, sizeof(uci), "%s/uci", dir);
+    f = fopen(uci, "w");
+    assert(f && fputs("#!/bin/sh\n[ \"$2\" = show ] && echo \"$3=section\"\n", f) >= 0);
+    assert(!fclose(f) && !chmod(uci, 0700));
+    snprintf(path, sizeof(path), "%s:%s", dir, old_path);
+    assert(!setenv("PATH", path, 1));
 
     f = fopen(plain_path, "wb");
     assert(f != NULL);
@@ -5567,6 +5773,8 @@ static void test_pending_job_registration_policy(void)
     remove(bounds_ok_path);
     remove(bounds_bad_path);
     remove(bounds_partial_path);
+    assert(!unlink(uci) && !rmdir(dir) && !setenv("PATH", old_path, 1));
+    free(old_path);
 }
 
 static void test_slicer_estimate(void)
@@ -10499,6 +10707,7 @@ int main(int argc, char **argv)
     test_pending_job_dispatch_helpers();
     test_pending_job_upload_default_check();
     test_nondefault_nozzle_registration();
+    test_unconfirmed_material_registration();
     test_pending_job_registration_policy();
     test_print_job_file_metadata();
     test_slicer_estimate();

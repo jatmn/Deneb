@@ -81,6 +81,7 @@ typedef struct {
     uint64_t plate_id; /* nonzero identifies the removal confirmation */
     char plate_job_uuid[37]; /* volatile, never an active command target */
     deneb_manual_state_t manual_state;
+    deneb_material_phase_t material_phase; /* valid while it is running */
     int time_total;
     int time_left;
     bool fault;

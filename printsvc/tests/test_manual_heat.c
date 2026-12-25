@@ -4,9 +4,11 @@
 #include "gcode_control.h"
 #include "manual_request.h"
 #include "material_workflow.h"
+#include "print_profile.h"
 #include "status_state.h"
 
 #include <inttypes.h>
+#include <sys/stat.h>
 
 enum { MINUTE = 60000, STEP = 1000 };
 
@@ -170,19 +172,20 @@ static void test_confirmation(void)
     fake_stop(&f, &svc);
 }
 
-/* A command starts the time again if the controller will heat or move filament
- * for it. The controller reads capital letters only, and no comments. The
- * number after M may have an exponent and is cut to 16 bits, the one after G
- * ends at the first character that is no digit. */
+/* A command starts the time again if the controller will heat for it. Only a
+ * material action moves filament, so a line that would is refused. The
+ * controller reads capital letters only, and no comments. The number after M
+ * may have an exponent and is cut to 16 bits, the one after G ends at the first
+ * character that is no digit. */
 static void test_commands(void)
 {
     enum { USE, OTHER, REFUSED };
     static const struct { const char *line; int macro, manual; } command[] = {
-        {"G1 E10 F1500", USE, REFUSED}, {"G0 E10", USE, REFUSED}, {"G1E5", USE, REFUSED},
-        {"G01 E10 F1500", USE, REFUSED}, {"G001E-5", USE, REFUSED}, {"G1 X10E5", USE, REFUSED},
+        {"G1 E10 F1500", REFUSED, REFUSED}, {"G0 E10", REFUSED, REFUSED}, {"G1E5", REFUSED, REFUSED},
+        {"G01 E10 F1500", REFUSED, REFUSED}, {"G001E-5", REFUSED, REFUSED}, {"G1 X10E5", REFUSED, REFUSED},
         {"G2 X10 I5 E2", REFUSED, REFUSED}, {"G03 X10 I5 E2", REFUSED, REFUSED},
-        {"N12 G1 E10", USE, REFUSED}, {"N12G01E10*7", USE, REFUSED}, {" \tG1 E10 ; push", USE, REFUSED},
-        {"X5 G1 E10", USE, REFUSED}, {"G1 e10", OTHER, REFUSED}, {"g1 E10", OTHER, REFUSED},
+        {"N12 G1 E10", REFUSED, REFUSED}, {"N12G01E10*7", REFUSED, REFUSED}, {" \tG1 E10 ; push", REFUSED, REFUSED},
+        {"X5 G1 E10", REFUSED, REFUSED}, {"G1 e10", OTHER, REFUSED}, {"g1 E10", OTHER, REFUSED},
         {"G1 F1500 ; FEEDRATE", OTHER, OTHER}, {"G1 X10 ;E5", OTHER, OTHER}, {"G1 X10", OTHER, OTHER},
         {"G1 X10 (E5)", REFUSED, REFUSED}, {"G92 E0", OTHER, REFUSED}, {"G28 ; HOME", OTHER, OTHER},
         {"G4 P1", OTHER, OTHER}, {"G10 E5", REFUSED, REFUSED}, {"; EXTRUDE G1 E5", OTHER, OTHER},
@@ -204,9 +207,9 @@ static void test_commands(void)
         {"M104 S2e2", USE, REFUSED}, {"M104 S", USE, USE}, {"M104 s200", OTHER, OTHER},
         {"M104 T0 S200", USE, USE}, {"M104 T1 S200", OTHER, OTHER}, {"M104 T0.5 S200", USE, USE},
         {"M104 T10e-1 S200", OTHER, REFUSED}, {"M140 T1 S60", USE, USE},
-        {"G1e1 E5", USE, REFUSED}, {"G10e-1 E5", REFUSED, REFUSED}, {"G92e-1 E5", OTHER, REFUSED},
+        {"G1e1 E5", REFUSED, REFUSED}, {"G10e-1 E5", REFUSED, REFUSED}, {"G92e-1 E5", REFUSED, REFUSED},
         {"G01.0 E5", REFUSED, REFUSED}, {"G+1 E5", REFUSED, REFUSED}, {"G 1 E5", REFUSED, REFUSED},
-        {"G0x1 E5", USE, REFUSED}, {"G00001 E5", USE, REFUSED}
+        {"G0x1 E5", REFUSED, REFUSED}, {"G00001 E5", REFUSED, REFUSED}
     };
     for (size_t i = 0; i < 2 * sizeof(command) / sizeof(command[0]); ++i) {
         const char *line = command[i / 2].line;
@@ -255,19 +258,47 @@ static void test_material(void)
     assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     expect_off(0, 210, 0);
 
-    /* So is a macro that moves filament, and a target in a queue. */
-    FILE *file = fopen(path, "w");
-    char reply[256];
-    assert(file && fputs("M83\nG1 E10 F1500\nM82\n", file) >= 0 && !fclose(file));
+    /* The head may have been moved since, so it comes back to the front
+     * before the nozzle heats again. */
+    size_t from = f.count;
+    material("set", 210, 0);
+    run(5 * STEP);
+    assert(fake_find(&f, from, "G28 Z") < fake_find(&f, from, "M104 S210") && f.target[0] == 210);
+
+    /* A load that starts in the last seconds runs its whole time. It ends
+     * with the nozzle off, so there is nothing to tell later. */
+    run(30 * MINUTE - 15 * STEP);
+    from = f.count;
+    double fed = f.fed;
+    material("load", 210, 210);
+    run(MINUTE);
+    assert(svc.gcode_queue_active && f.target[0] == 210);
+    while (svc.gcode_queue_active)
+        run(STEP);
+    assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && !f.target[0]);
+    assert(f.fed > fed + 100 && fake_find(&f, from, "M140 S0") == f.count);
+    run(60 * MINUTE);
+    assert(!report().heat_off_id && svc.status.state == DENEB_PRINT_STATE_IDLE);
+
+    /* The way to the front before a new target may go past the limit. */
+    set("M84\",\"M104 S200");
+    run(30 * MINUTE - 10 * STEP);
+    from = f.count;
+    material("set", 210, 200);
+    for (int i = 0; i < 10; ++i) {
+        fake_now_ms += STEP;
+        (void)deneb_print_service_poll_motion(&svc); /* the controller is busy */
+    }
+    run(5 * STEP);
+    assert(fake_find(&f, from, "G28 Z") < f.count && fake_find(&f, from, "M104 S0") == f.count);
+    expect_off(5 * STEP, 210, 0);
+
+    /* A target in a queue is use as well. */
     set("M104 S200");
     run(29 * MINUTE);
-    assert(!deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)));
-    run(29 * MINUTE);
-    assert(f.target[0] == 200);
     set("M106 S0\",\"M104 S210");
     expect_off(5 * STEP, 210, 0);
     fake_stop(&f, &svc);
-    assert(!unlink(path));
 }
 
 /* Heaters that are on without a command that this service knows of. */
@@ -307,13 +338,18 @@ static void test_job(void)
 int main(void)
 {
     char dir[] = "./manual-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
+    assert(mkdtemp(dir) && !chdir(dir) && !setenv("PATH", ".", 1));
+    /* The touchscreen has recorded the unload in the settings. */
+    FILE *uci = fopen("uci", "w");
+    assert(uci && fputs("#!/bin/sh\n[ \"$2\" != show ] || echo \"" DENEB_PROFILE_NOZZLE_MATERIAL_KEY
+                        "='" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "'\"\n", uci) >= 0);
+    assert(!fclose(uci) && !chmod("uci", 0700));
     test_targets();
     test_confirmation();
     test_commands();
     test_material();
     test_restart();
     test_job();
-    assert(!chdir("..") && !rmdir(dir));
+    assert(!unlink("uci") && !chdir("..") && !rmdir(dir));
     return 0;
 }
