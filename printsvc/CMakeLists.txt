@@ -355,6 +355,17 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-startup-heat-tests COMMAND deneb-startup-heat-tests)
     set_tests_properties(deneb-startup-heat-tests PROPERTIES TIMEOUT 10)
 
+    add_executable(deneb-lost-packet-tests tests/test_lost_packets.c)
+    target_compile_options(deneb-lost-packet-tests PRIVATE -UNDEBUG)
+    target_link_libraries(deneb-lost-packet-tests PRIVATE deneb-printsvc-core m
+        "-Wl,--wrap=clock_gettime" "-Wl,--wrap=deneb_pending_job_file_state_default")
+    if(DENEB_IMAGE_STORAGE)
+        target_sources(deneb-lost-packet-tests PRIVATE tests/job_storage_fixture.c)
+        target_link_options(deneb-lost-packet-tests PRIVATE -Wl,--wrap=deneb_sd_acquire_action)
+    endif()
+    add_test(NAME deneb-lost-packet-tests COMMAND deneb-lost-packet-tests)
+    set_tests_properties(deneb-lost-packet-tests PROPERTIES TIMEOUT 60)
+
     add_executable(deneb-restart-guard-tests tests/test_restart_guard.c src/command_dispatch.c)
     target_compile_definitions(deneb-restart-guard-tests PRIVATE DENEB_MAINTENANCE_LOCK="maintenance.lock")
     target_compile_options(deneb-restart-guard-tests PRIVATE -UNDEBUG)
