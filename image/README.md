@@ -1512,6 +1512,8 @@ the OpenWrt checkout back to the pinned commit. It also removes the files
 that the earlier build's patches created and the Deneb files it staged,
 then applies the patches and stages the files again. It fetches the
 packages feed again, because each build changes the lighttpd recipe in it.
+`packages-feed.sh` does that, also after a fetch that failed;
+`packages-feed-selftest.sh` checks both with the feed scripts of the CI build.
 The downloads, the build trees and the build's own marker files stay. A
 `--dl-dir` must be outside the work directory; the build refuses one
 inside it.

@@ -475,6 +475,9 @@ jobs:
       - name: Check that the patched uci keeps a settings file when a save fails
         run: bash image/uci-commit-selftest.sh "$RUNNER_TEMP/openwrt-build"
 
+      - name: Check that a build recovers from an incomplete packages feed
+        run: bash image/packages-feed-selftest.sh "$RUNNER_TEMP/openwrt-build"
+
       - name: Check what the patched lighttpd notes when it takes no more connections
         run: bash image/lighttpd-notes-selftest.sh "$RUNNER_TEMP/openwrt-build"
 
