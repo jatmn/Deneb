@@ -1733,8 +1733,8 @@ static void test_gcode_stream_rewrite_policy(void)
     static const char *const prime[] = {
         "G0 Z2 F9000", "G92 E0",
         "G1 E7.65 F75", "G1 E8.5 Z6 F150", "G0 Z6.1 F1.2", "G92 E0",
-        "G1 E-6.5 F600", "G0 Z6.2 F2.4", "G91", "G0 Y10 F1.2e+03",
-        "G90", "G0 Z2 F1.2e+03", "G0 F9000"
+        "G1 E-6.5 F600", "G0 Z6.2 F2.4", "G91", "G0 Y10 F1200",
+        "G90", "G0 Z2 F1200", "G0 F9000"
     };
     for (size_t i = 0; i < sizeof(prime) / sizeof(prime[0]); i++) {
         assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1);
@@ -5392,8 +5392,8 @@ static void test_nondefault_nozzle_registration(void)
     assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) == 0);
     static const char *const prime[] = {
         "G0 Z2 F9000", "G92 E0", "G1 E7.65 F112.5", "G1 E8.5 Z6 F225", "G0 Z6.1 F1.2",
-        "G92 E0", "G1 E-6.5 F900", "G0 Z6.2 F2.4", "G91", "G0 Y10 F1.2e+03",
-        "G90", "G0 Z2 F1.2e+03", "G0 F9000"
+        "G92 E0", "G1 E-6.5 F900", "G0 Z6.2 F2.4", "G91", "G0 Y10 F1200",
+        "G90", "G0 Z2 F1200", "G0 F9000"
     };
     for (size_t i = 0; i < sizeof(prime) / sizeof(prime[0]); i++) {
         assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);

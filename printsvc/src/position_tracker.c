@@ -236,7 +236,7 @@ static void track_home(deneb_position_tracker_t *t, const words_t *words)
         if (!all && !has(words, letter))
             continue;
         /* "G28 X10" homes and then calls that place 10. */
-        t->homed[axis] = words->value[letter - 'A'] == 0;
+        t->homed[axis] = words->value[letter - 'A'] == 0 && !t->home_offset[axis];
         /* The home coordinate is not in the reply. The next absolute move
          * gives the axis a known one. */
         t->known[axis] = t->start_known[axis] = false;
@@ -273,6 +273,24 @@ static void release_axes(deneb_position_tracker_t *t)
     t->pulled_back = 0;
 }
 
+/* The controller adds the offset at the next G28 of the axis. So one that is
+ * back at zero can still be in the position until then. */
+static void track_home_offset(deneb_position_tracker_t *t, const char *args)
+{
+    words_t words;
+    bool clear = parse_words(args, &words);
+    if (!clear)
+        t->unclear = true;
+    for (int axis = 0; axis < DENEB_AXIS_E; axis++) {
+        char letter = "XYZ"[axis];
+        if (clear && !has(&words, letter))
+            continue;
+        t->home_offset[axis] = !clear || words.value[letter - 'A'] != 0;
+        if (t->home_offset[axis])
+            t->homed[axis] = false;
+    }
+}
+
 static void track_m_code(deneb_position_tracker_t *t, unsigned code, const char *args)
 {
     words_t words;
@@ -292,6 +310,9 @@ static void track_m_code(deneb_position_tracker_t *t, unsigned code, const char 
     case 401:
         release_axes(t);
         return;
+    case 206:
+        track_home_offset(t, args);
+        return;
     /* Reviewed: no effect on position, origin, modes or feed rate. */
     case 73: case 104: case 105: case 106: case 107: case 109: case 114:
     case 115: case 119: case 140: case 142: case 190: case 201: case 203:
@@ -301,16 +322,18 @@ static void track_m_code(deneb_position_tracker_t *t, unsigned code, const char 
         return;
     default:
         t->unclear = true;
-        /* Home offsets, stored settings, build volume and axis directions
-         * stay in the controller when the job ends. */
-        if (code == 206 || (code >= 500 && code <= 502) || code >= 12000)
+        /* Stored settings, build volume and axis directions stay in the
+         * controller when the job ends. */
+        if ((code >= 500 && code <= 502) || code >= 12000)
             t->origin_changed = true;
     }
 }
 
 void deneb_position_tracker_start_job(deneb_position_tracker_t *t)
 {
-    *t = (deneb_position_tracker_t){.origin_changed = t->origin_changed};
+    deneb_position_tracker_t before = *t;
+    *t = (deneb_position_tracker_t){.origin_changed = before.origin_changed};
+    memcpy(t->home_offset, before.home_offset, sizeof(t->home_offset));
 }
 
 void deneb_position_tracker_sent(deneb_position_tracker_t *t, const char *line)
@@ -363,6 +386,14 @@ void deneb_position_tracker_sent(deneb_position_tracker_t *t, const char *line)
     default:
         t->unclear = true;
     }
+}
+
+void deneb_position_tracker_dropped(deneb_position_tracker_t *t, const char *line)
+{
+    t->unclear = true;
+    /* The offset that this one should have cleared may still be there. */
+    if (*line == 'M' && strtoul(line + 1, NULL, 10) == 206)
+        memset(t->home_offset, true, sizeof(t->home_offset));
 }
 
 bool deneb_position_tracker_trusted(const deneb_position_tracker_t *t)

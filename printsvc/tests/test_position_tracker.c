@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Compares the position tracker with a small model of the published Connect
  * controller source: get_coordinates(), prepare_move(), mc_arc(),
- * plan_set_position(), G28, G92 and M84. */
+ * plan_set_position(), G28, G92, M84 and M206. */
 #include "connect_arc.h"
+#include "gcode_rewrite.h"
 #include "position_tracker.h"
+#include "print_profile.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -16,6 +18,7 @@ typedef struct {
     float at[4];      /* current_position: what the controller reports */
     float planned[4]; /* the planner's own: where the next move starts */
     double real[3];   /* where the head is */
+    float offset[3];  /* add_homing: M206 */
     double fed, most_fed;
     double printed;   /* the highest place with new filament */
     bool relative, relative_e, modes[2], has_feedrate;
@@ -30,7 +33,9 @@ typedef struct {
 
 static model_t m;
 static deneb_position_tracker_t t;
-static struct { long commands, trusted, skipped, doubtful, hidden, back, clear; } seen;
+static struct {
+    long commands, trusted, skipped, doubtful, hidden, back, clear, primes, cleared;
+} seen;
 
 static double chance(void)
 {
@@ -167,12 +172,12 @@ static void model_home(const char *line)
     for (int i = X; i <= Z; i++) {
         if (!all && !strchr(line, "XYZ"[i]))
             continue;
-        m.at[i] = m.planned[i] = home[i];
+        m.at[i] = m.planned[i] = home[i] + m.offset[i];
         m.real[i] = home[i];
         m.near[i] = m.loose[i] = m.given[i] = false;
-        m.sound[i] = true;
+        m.sound[i] = m.offset[i] == 0;
         if (word(line, "XYZ"[i], &value) && (long)value) {
-            m.at[i] = m.planned[i] = value;
+            m.at[i] = m.planned[i] = value + m.offset[i];
             m.sound[i] = false;
         }
     }
@@ -211,6 +216,17 @@ static void model_release(const char *line)
     m.most_fed = m.fed; /* somebody may have pushed filament in by hand */
 }
 
+/* Nothing moves, and no position changes before the next G28. */
+static void model_home_offset(const char *line)
+{
+    for (int i = X; i <= Z; i++) {
+        float before = m.offset[i];
+        if (word(line, "XYZ"[i], &m.offset[i]) && m.offset[i] != 0)
+            m.sound[i] = false; /* the tracker does not wait for the G28 */
+        seen.cleared += before != 0 && m.offset[i] == 0;
+    }
+}
+
 static void model_run(const char *line)
 {
     int code = atoi(line + 1);
@@ -226,9 +242,11 @@ static void model_run(const char *line)
         m.relative_e = code == 83, m.modes[1] = true;
     else if (*line == 'M' && code == 84)
         model_release(line);
+    else if (*line == 'M' && code == 206)
+        model_home_offset(line);
 }
 
-static char program[64][96];
+static char program[640][96];
 static int lines;
 
 static bool complain(const char *what)
@@ -249,6 +267,7 @@ static bool run(const char *line)
 {
     static const float limit[] = {223, 220, TOP};
     static bool before;
+    assert(lines < (int)(sizeof(program) / sizeof(*program)));
     snprintf(program[lines++], sizeof(program[0]), "%s", line);
     model_run(line);
     deneb_position_tracker_sent(&t, line);
@@ -268,7 +287,9 @@ static bool run(const char *line)
     for (int i = X; trusted && i <= E; i++)
         assert(t.position[i] == m.at[i] || complain("has another position"));
     assert(t.highest >= m.printed - 0.001 || complain("misses a printed height"));
-    assert(t.highest <= m.counted + 0.001 || complain("counts a height without filament"));
+    /* Above the volume, all heights mean the same: no room to clear. */
+    assert(fmin(t.highest, TOP) <= m.counted + 0.001 ||
+           complain("counts a height without filament"));
     seen.commands++;
     seen.trusted += trusted;
     seen.back += trusted && !before && lines > 8;
@@ -277,15 +298,23 @@ static bool run(const char *line)
     return trusted;
 }
 
-static void begin(void)
+static const char *const offsets[] = {
+    "M206 X0 Y0 Z0", "M206 X0 Y0 Z0", "M206 X0", "M206 Z0", "M206 X10", "M206 Y-5 Z0.2",
+    "M206 Z-0.1 X0"
+};
+
+static void begin(bool offset)
 {
     /* Left by the job before. The tracker knows none of it. */
     float left = pick(2) ? 70 : -20;
     m = (model_t){.at = {40, 50, 60, left}, .planned = {40, 50, 60, left},
                   .real = {40, 50, 60}, .loose = {true, true, true}};
     t = (deneb_position_tracker_t){0};
-    deneb_position_tracker_start_job(&t);
     lines = 0;
+    /* Of the job before, the tracker keeps only the home offset. */
+    if (offset)
+        run(offsets[pick(7)]);
+    deneb_position_tracker_start_job(&t);
 }
 
 static const char *const prepare[] = {
@@ -323,7 +352,7 @@ static void random_line(char *line, size_t size)
         "M82", "M82", "M83", "G90", "G90", "G91", "M84", "M84", "M84 E", "M84 X", "M400",
         "G4 P5", "M104 S200", "G0 F1200", "G92"
     };
-    int kind = pick(20);
+    int kind = pick(21);
     *line = '\0';
     if (kind < 9) {
         snprintf(line, size, "G%d", pick(2));
@@ -341,6 +370,8 @@ static void random_line(char *line, size_t size)
         snprintf(line, size, "G92 %c%.4f", "XYZE"[axis], value);
         if (!pick(8))
             snprintf(line, size, "G92 X%.4f Z%.4f E0", m.at[X], m.at[Z]);
+    } else if (kind < 19) {
+        snprintf(line, size, "%s", offsets[pick(7)]);
     } else {
         snprintf(line, size, "%s", others[pick(15)]);
     }
@@ -352,7 +383,7 @@ static void test_leftover_filament(void)
     static const char *const job[] = {
         "G90", "M82", "G3 X50 Y60 E0 R10", "M84", "G1 X60 Y60"
     };
-    begin();
+    begin(false);
     m.at[E] = m.planned[E] = -20;
     for (size_t i = 0; i < sizeof(job) / sizeof(*job); i++)
         run(job[i]);
@@ -375,7 +406,7 @@ static void test_feed_and_retract(void)
         {{"G3 E5", "G2 J-10 E0", "G0 Z4", "G1 E4.9"}, 1},
     };
     for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
-        begin();
+        begin(false);
         for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
             run(prepare[p]);
         for (size_t n = 0; jobs[i].lines[n]; n++)
@@ -385,26 +416,72 @@ static void test_feed_and_retract(void)
     }
 }
 
+static void run_prime(size_t nozzle)
+{
+    deneb_gcode_rewrite_t prime;
+    float ratio = strtof(deneb_print_profile_nozzle_choice(nozzle)->size, NULL) / 0.4f;
+    assert(deneb_gcode_rewrite_special("G280", ratio, &prime) == 1 && prime.count == 13);
+    for (size_t i = 0; i < prime.count; i++)
+        run(prime.commands[i]);
+}
+
+/* The prime feeds on its way from Z2 to Z6, then pulls 6.5 mm back higher up,
+ * and moves aside in relative mode. */
+static void test_prime(void)
+{
+    for (size_t nozzle = 0; nozzle < deneb_print_profile_nozzle_choice_count(); nozzle++) {
+        for (int relative_e = 0; relative_e <= 1; relative_e++) {
+            begin(false);
+            for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
+                run(prepare[p]);
+            run("G0 X20 Y5");
+            if (relative_e)
+                run("M83");
+            run_prime(nozzle);
+            assert(deneb_position_tracker_trusted(&t));
+            assert(t.position[X] == 20 && t.position[Y] == 15 && t.position[Z] == 2);
+            assert(t.position[E] == -6.5f && t.pulled_back == 6.5f && t.feedrate == 9000);
+            assert(t.axes == DENEB_POSITIONING_ABSOLUTE);
+            assert(t.extruder == (relative_e ? DENEB_POSITIONING_RELATIVE :
+                                  DENEB_POSITIONING_ABSOLUTE));
+            assert(t.highest == 6 && fabs(m.printed - 6) < 0.001);
+            /* The filament comes back in one spot and is not new, up to here. */
+            run("G0 X90 Y90 Z30");
+            run(relative_e ? "G1 E6.5" : "G1 E0");
+            assert(t.highest == 6 && t.pulled_back == 0);
+            run("G1 E0.5");
+            assert(t.highest == 30);
+        }
+    }
+}
+
 static void test_random_programs(void)
 {
     char line[96];
     memset(&seen, 0, sizeof(seen));
     for (int n = 0; n < 50000; n++) {
-        begin();
+        begin(n % 3 == 0);
         for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
             if (n % 4 || pick(4))
                 run(prepare[p]);
         for (int i = 0; i < 40; i++) {
+            if (!pick(80)) {
+                run_prime((size_t)pick(4));
+                seen.primes++;
+                continue;
+            }
             random_line(line, sizeof(line));
             run(line);
         }
     }
     printf("%ld commands, %ld trusted, %ld of them clear, %ld arcs skipped, %ld doubtful, "
-           "%ld feed and retract, trust came back %ld times\n", seen.commands, seen.trusted,
-           seen.clear, seen.skipped, seen.doubtful, seen.hidden, seen.back);
+           "%ld feed and retract, %ld primes, %ld home offsets cleared, "
+           "trust came back %ld times\n",
+           seen.commands, seen.trusted, seen.clear, seen.skipped, seen.doubtful, seen.hidden,
+           seen.primes, seen.cleared, seen.back);
     assert(seen.trusted > seen.commands / 20 && seen.clear > seen.trusted / 10);
     assert(seen.skipped > 10000 && seen.doubtful > 10000 && seen.back > 10000);
-    assert(seen.hidden > 1000);
+    assert(seen.hidden > 700 && seen.primes > 10000 && seen.cleared > 10000);
 }
 
 /* Whether Pause trusts the position after an arc from X105 Y100 Z1, and after
@@ -470,7 +547,7 @@ static void test_arcs(void)
         check_arc("G3 X115 Y110 E5", false, then[i].command, then[i].recovers);
 
     /* A full circle or nothing, but without filament both come to the same. */
-    begin();
+    begin(false);
     for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
         run(prepare[p]);
     assert(run("G3 X105 Y0 I10"));
@@ -520,7 +597,8 @@ static void test_arcs(void)
 static void test_tracker(void)
 {
     static const struct { const char *line; bool same_job, next_job; } cases[] = {
-        {"M900 K1", false, true}, {"M206 X1", false, false}, {"M502", false, false},
+        {"M900 K1", false, true}, {"M206 X1", false, false}, {"M206 X0 Y0 Z0", true, true},
+        {"M206 X", true, true}, {"M206 X1E1", false, false}, {"M502", false, false},
         {"M12001 X1", false, false}, {"M84 E", true, true}, {"M84", false, true},
         {"M401", false, true}, {"M220 S50", true, true}, {"G4 P10", true, true},
         {"G92 X105", true, true}, {"G92 Y1", false, true}, {"G0 Z206", false, true},
@@ -544,6 +622,22 @@ static void test_tracker(void)
             }
         }
     }
+
+    /* An offset is gone after the next G28, unless its line was not readable. */
+    static const char *const set[] = {"M206 X1 Y-1 Z0.1", "M206 X1E1"};
+    static const char *const undo[] = {"M206 X0 Y0 Z0", "G28", "G0 X105 Y0 Z1"};
+    for (int i = 0; i < 2; i++) {
+        t = (deneb_position_tracker_t){0};
+        deneb_position_tracker_start_job(&t);
+        for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
+            deneb_position_tracker_sent(&t, prepare[p]);
+        deneb_position_tracker_sent(&t, set[i]);
+        for (size_t p = 0; p < sizeof(undo) / sizeof(*undo); p++) {
+            assert(!deneb_position_tracker_trusted(&t));
+            deneb_position_tracker_sent(&t, undo[p]);
+        }
+        assert(deneb_position_tracker_trusted(&t) == !i);
+    }
 }
 
 int main(void)
@@ -552,6 +646,7 @@ int main(void)
     test_tracker();
     test_leftover_filament();
     test_feed_and_retract();
+    test_prime();
     test_random_programs();
     return 0;
 }

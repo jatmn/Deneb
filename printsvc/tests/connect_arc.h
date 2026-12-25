@@ -4,7 +4,6 @@
 
 #include <math.h>
 #include <stdbool.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -33,7 +32,9 @@ static unsigned arc_lines(const char *line, const float from[], const float to[]
     float length = hypotf(angle * hypotf(i, j), to[2] - from[2]);
     if (length < 0.001f)
         return 0;
-    return (uint16_t)length ? (uint16_t)length : 1;
+    /* The controller counts in 16 bits and starts over at 65536. */
+    unsigned lines = (unsigned)fmodf(length, 65536);
+    return lines ? lines : 1;
 }
 
 /* The end of the next of these lines. The first one starts where the planner

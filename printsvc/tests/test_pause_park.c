@@ -8,6 +8,7 @@
 #include "ipc_zmq.h"
 #include "motion_policy.h"
 #include "position_tracker.h"
+#include "print_profile.h"
 #include "service.h"
 
 #include <assert.h>
@@ -27,6 +28,8 @@ enum { X, Y, Z, E };
 static long long now_ms;
 long long __wrap_deneb_service_context_monotonic_ms(void) { return now_ms; }
 void __wrap_deneb_print_job_file_clear_active_thumbnail(void) {}
+static float nozzle_ratio = 1; /* of the set nozzle size to 0.4 mm */
+float __wrap_deneb_print_profile_nozzle_ratio(void) { return nozzle_ratio; }
 
 typedef struct {
     char command[96];
@@ -41,6 +44,7 @@ static struct {
     size_t rx_len;
     float logical[4], origin[3], filament, feedrate;
     float planned[4]; /* stays behind the reported position after a skipped arc */
+    float home_offset[3]; /* M206 */
     bool relative, e_relative, released;
     long long drain_ms, busy_until; /* how long each M400 takes */
     float nozzle, nozzle_target, bed, bed_target;
@@ -140,6 +144,7 @@ static void execute(const char *line, char *reply, size_t size)
     float value = 0;
     int code = atoi(line + 1);
     *reply = 0;
+    assert(!strchr(line, 'e')); /* only "%g" writes one, for an exponent */
     if (*line == 'G' && code <= 3) {
         move(line);
     } else if (!strncmp(line, "G28", 3)) {
@@ -147,8 +152,8 @@ static void execute(const char *line, char *reply, size_t size)
         accept_position();
         for (int i = X; i <= Z; i++) {
             if (all || strchr(line + 3, "XYZ"[i])) {
-                c.origin[i] = 0;
-                c.logical[i] = c.planned[i] = (const float[]){0, 220, 205}[i];
+                c.origin[i] = -c.home_offset[i];
+                c.logical[i] = c.planned[i] = (const float[]){0, 220, 205}[i] + c.home_offset[i];
             }
         }
         c.released = false;
@@ -165,6 +170,9 @@ static void execute(const char *line, char *reply, size_t size)
             else
                 c.planned[E] = value;
         }
+    } else if (!strncmp(line, "M206", 4)) {
+        for (int i = X; i <= Z; i++)
+            (void)word(line, "XYZ"[i], &c.home_offset[i]);
     } else if (!strcmp(line, "M82") || !strcmp(line, "M83")) {
         c.e_relative = line[2] == '3';
     } else if (!strncmp(line, "M104", 4)) {
@@ -279,11 +287,17 @@ static int request(const char *verb, char *reply, size_t size)
     return deneb_printsvc_ipc_handle_frame(&svc, frame, reply, size);
 }
 
-static void start(const char *job)
+static void send_job(const char *job)
 {
     char frame[256], reply[256];
     int fd = mkstemps(path, 6);
     assert(fd >= 0 && write(fd, job, strlen(job)) == (ssize_t)strlen(job) && !close(fd));
+    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"}", path);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+}
+
+static void start(const char *job)
+{
     memset(&c, 0, sizeof(c));
     c.nozzle = c.bed = 20;
     c.released = true;
@@ -292,8 +306,13 @@ static void start(const char *job)
     deneb_print_service_init(&svc);
     svc.serial.fd = wire[0];
     svc.serial_ready = 1;
-    snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"uuid\":\"" UUID "\"}", path);
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    send_job(job);
+}
+
+static void remove_job(void)
+{
+    unlink(path);
+    memcpy(strrchr(path, '.') - 6, "XXXXXX", 6);
 }
 
 static void end(void)
@@ -301,8 +320,7 @@ static void end(void)
     deneb_print_service_close(&svc);
     if (c.fd >= 0)
         close(c.fd);
-    unlink(path);
-    memcpy(strrchr(path, '.') - 6, "XXXXXX", 6);
+    remove_job();
 }
 
 static void stuck(int line)
@@ -424,11 +442,17 @@ static const char relative_all[] = HEAT "G0 F9000 X90 Y90 Z0.2\nG91\nG1 F2400 X1
     "G1 Y10 E0.5\nG0 Z0.2 F1200\nG1 X-10 E0.5 F2400\nM83\nG1 Y-10 E0.5\nG90\nM82\n"
     "G1 X95 Y95 E3\n";
 
-static void test_every_line(const char *job)
+/* The prime of a Cura job, then a skirt and a wall like it writes them. The
+ * prime feeds up to Z6 and leaves the filament 6.5 mm back. */
+#define PRIMED(first) HEAT "M82\n" first "G280\nG0 F9000 X90 Y90 Z0.2\nG1 F2400 E0\n" \
+    "G1 F1500 X130 E2\nG1 Y130 E4\nG1 F2400 E-2.5\nG0 F9000 X100 Y100\nG1 F2400 E4\n" \
+    "G1 F1500 X120 E5\n"
+
+/* Pause parks after every line from the given one on, and holds before it. */
+static void test_every_line(const char *job, int first)
 {
     print_reference(job);
     float top = 0;
-    /* From the first travel on, height, modes and extruder are all known. */
     for (int line = 1; line + 2 <= reference_lines; line++) {
         const trace_t *at = &reference[line + 1];
         if (at->to[Z] > top && at->to[E] > at->from[E])
@@ -438,7 +462,10 @@ static void test_every_line(const char *job)
         pause_job();
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
         float z = c.job[c.job_lines - 1].to[Z];
-        check_parked(fmaxf(z, top) + 10, 16.5f);
+        if (line < first)
+            check_held(60);
+        else
+            check_parked(fmaxf(z, top) + 10, 16.5f);
         /* Cool down completely. The head does not move while it stands. */
         int moves = c.move_count;
         for (int i = 0; i < 200; i++)
@@ -452,6 +479,22 @@ static void test_every_line(const char *job)
         check_print();
         end();
     }
+}
+
+/* Pause during and after a prime, for each nozzle that can be set. */
+static void test_prime(void)
+{
+    for (size_t i = 0; i < deneb_print_profile_nozzle_choice_count(); i++) {
+        nozzle_ratio = strtof(deneb_print_profile_nozzle_choice(i)->size, NULL) / 0.4f;
+        /* X and Y are not known before the first travel of the job. */
+        test_every_line(PRIMED(""), 10);
+        assert(!strcmp(reference[11].command, "G0 F9000 X90 Y90 Z0.2"));
+        assert(reference[3].to[E] == 7.65f && reference[4].to[E] == 8.5f);
+        assert(reference[4].to[Z] == 6 && reference[8].to[Y] == 10);
+        assert(reference[8].feedrate == 1200 && reference[9].feedrate == 1200);
+        test_every_line(PRIMED("G0 X20 Y5 F9000\n"), 2);
+    }
+    nozzle_ratio = 1;
 }
 
 #define AT_HEIGHT(z) HEAT "G0 X100 Y100 Z" z " F9000\nG1 X110 Y100 E1 F1500\n" \
@@ -640,6 +683,75 @@ static void test_hold(void)
     pause_job();
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
     check_held(60);
+    end();
+}
+
+static void send_manual(const char *command)
+{
+    char frame[96], reply[256];
+    snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", command);
+    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    RUN_UNTIL(!svc.gcode_queue_active && !deneb_flow_inflight(&svc.flow));
+}
+
+/* A home offset stays in the controller when the job ends, and moves every
+ * place from the next G28 on. With 10 mm in X, the park position would lie
+ * outside the machine. */
+static void test_home_offset(void)
+{
+#define HOP "\nG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\nG1 Y110 E2\nG1 Y120 E3\n" \
+    "G1 Y130 E4\n"
+    static const struct {
+        const char *manual[3]; /* after the job before */
+        const char *job;
+        bool parks;
+        const char *lost; /* a line of the job that never arrives */
+    } jobs[] = {
+        {{NULL}, "M83\nM82" HOP, true},
+        {{"G28"}, "M83\nM82" HOP, true},
+        {{NULL}, "M206 X10" HOP, false},
+        {{NULL}, "M83\nM82" HOP, false},
+        {{"G28"}, "M83\nM82" HOP, false},
+        /* The next preparation homes again. */
+        {{"M206 X0"}, "M83\nM82" HOP, true},
+        {{NULL}, "M206 X10\nG28" HOP, false},
+        {{NULL}, "M206 X0" HOP, false},
+        {{"M206 X10"}, "M206 X0\nG28 X" HOP, true},
+        {{"M206 X10 Y-1 Z1"}, "M206 X0 Z0\nG28" HOP, false},
+        {{"M206 X0 Y0 Z0", "G28"}, "M83\nM82" HOP, true},
+        {{"M206 X10"}, "M206 X0 Y0 Z0\nG28" HOP, false, "M206 X0 Y0 Z0"},
+        {{NULL}, "M83\nM82" HOP, false},
+        {{NULL}, "M206 X0 Y0 Z0\nG28" HOP, true},
+        {{NULL}, "M206 X0 Y0 Z0\nM83\nM82" HOP, false, "M83"},
+        {{NULL}, "M83\nM82" HOP, true}, /* only the job with the lost line holds */
+    };
+    for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
+        char job[512];
+        snprintf(job, sizeof(job), HEAT "%s", jobs[i].job);
+        if (!i) {
+            start(job);
+        } else {
+            RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE && !svc.job_active &&
+                      !svc.finish_cleanup_pending && !deneb_flow_inflight(&svc.flow));
+            remove_job();
+            for (size_t n = 0; n < 3 && jobs[i].manual[n]; n++)
+                send_manual(jobs[i].manual[n]);
+            c.job_lines = 0;
+            send_job(job);
+        }
+        c.lose_line = jobs[i].lost;
+        print_lines(3);
+        assert(!c.lose_line);
+        pause_job();
+        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+        if (jobs[i].parks)
+            check_parked(15, 16.5f);
+        else
+            check_held(60);
+        resume_job();
+        wait_resumed();
+        print_rest();
+    }
     end();
 }
 
@@ -850,13 +962,16 @@ static void test_lost_line(void)
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
-    test_every_line(absolute);
-    test_every_line(relative_e);
-    test_every_line(relative_all);
+    /* The first line is a travel. From then on, everything is known. */
+    test_every_line(absolute, 1);
+    test_every_line(relative_e, 1);
+    test_every_line(relative_all, 1);
+    test_prime();
     test_lift();
     test_cold_nozzle();
     test_no_target();
     test_hold();
+    test_home_offset();
     test_skipped_arc();
     test_trouble();
     test_deadlines();

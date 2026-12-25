@@ -172,6 +172,23 @@ static void rewrite_addf(deneb_gcode_rewrite_t *rewrite, const char *fmt, ...)
     rewrite->count++;
 }
 
+typedef struct { char text[64]; } number_t;
+
+/* The digits of "%g", but never an exponent. It writes 1200 as 1.2e+03, and
+ * the position tracker gives up on a line with such a number. */
+static number_t number(float value, int digits)
+{
+    number_t out;
+    snprintf(out.text, sizeof(out.text), "%.*g", digits, value);
+    const char *exponent = strchr(out.text, 'e');
+    if (exponent) {
+        int decimals = digits - 1 - atoi(exponent + 1);
+        snprintf(out.text, sizeof(out.text), "%.*f", decimals > 0 ? decimals : 0,
+                 strtod(out.text, NULL));
+    }
+    return out;
+}
+
 static int rewrite_wait_command(const char *line, deneb_gcode_rewrite_t *rewrite)
 {
     float target = 0.0f;
@@ -181,7 +198,7 @@ static int rewrite_wait_command(const char *line, deneb_gcode_rewrite_t *rewrite
             target = 0.0f;
         if (target < 0.0f)
             target = 0.0f;
-        rewrite_addf(rewrite, "M140 S%.3g", target);
+        rewrite_addf(rewrite, "M140 S%s", number(target, 3).text);
         rewrite->wait_for_bed = 1;
         rewrite->wait_target = target;
         return 1;
@@ -192,7 +209,7 @@ static int rewrite_wait_command(const char *line, deneb_gcode_rewrite_t *rewrite
             target = 0.0f;
         if (target < 0.0f)
             target = 0.0f;
-        rewrite_addf(rewrite, "M104 S%.3g", target);
+        rewrite_addf(rewrite, "M104 S%s", number(target, 3).text);
         rewrite->wait_for_nozzle = 1;
         rewrite->wait_target = target;
         return 1;
@@ -213,27 +230,27 @@ static int rewrite_prime_command(const char *line, float nozzle, deneb_gcode_rew
 
     (void)scan_float_param(line, 'S', &strategy);
     if ((int)strategy != 0) {
-        rewrite_addf(rewrite, "G92 E%.3g", -DENEB_REWRITE_COLD_ZONE_DISTANCE);
+        rewrite_addf(rewrite, "G92 E%s", number(-DENEB_REWRITE_COLD_ZONE_DISTANCE, 3).text);
         return 1;
     }
 
     rewrite_add(rewrite, "G0 Z2 F9000");
     rewrite_add(rewrite, "G92 E0");
     e = DENEB_REWRITE_PRIME_DISTANCE * 0.9f;
-    rewrite_addf(rewrite, "G1 E%.3g F%.4g", e, speed / 4);
+    rewrite_addf(rewrite, "G1 E%s F%s", number(e, 3).text, number(speed / 4, 4).text);
     e += DENEB_REWRITE_PRIME_DISTANCE * 0.1f;
-    rewrite_addf(rewrite, "G1 E%.3g Z6 F%.4g", e, speed / 2);
+    rewrite_addf(rewrite, "G1 E%s Z6 F%s", number(e, 3).text, number(speed / 2, 4).text);
     wait_speed = 0.2f * 0.1f * 60.0f;
-    rewrite_addf(rewrite, "G0 Z6.1 F%.3g", wait_speed);
+    rewrite_addf(rewrite, "G0 Z6.1 F%s", number(wait_speed, 3).text);
     rewrite_add(rewrite, "G92 E0");
-    rewrite_addf(rewrite, "G1 E%.3g F%.4g",
-                 -DENEB_REWRITE_RETRACT_DISTANCE, speed * 2);
+    rewrite_addf(rewrite, "G1 E%s F%s",
+                 number(-DENEB_REWRITE_RETRACT_DISTANCE, 3).text, number(speed * 2, 4).text);
     wait_speed = 0.4f * 0.1f * 60.0f;
-    rewrite_addf(rewrite, "G0 Z6.2 F%.3g", wait_speed);
+    rewrite_addf(rewrite, "G0 Z6.2 F%s", number(wait_speed, 3).text);
     rewrite_add(rewrite, "G91");
-    rewrite_addf(rewrite, "G0 Y10 F%.3g", DENEB_REWRITE_SLOW_WIPE_SPEED);
+    rewrite_addf(rewrite, "G0 Y10 F%s", number(DENEB_REWRITE_SLOW_WIPE_SPEED, 3).text);
     rewrite_add(rewrite, "G90");
-    rewrite_addf(rewrite, "G0 Z2 F%.3g", DENEB_REWRITE_SLOW_WIPE_SPEED);
+    rewrite_addf(rewrite, "G0 Z2 F%s", number(DENEB_REWRITE_SLOW_WIPE_SPEED, 3).text);
     rewrite_add(rewrite, "G0 F9000");
     return 1;
 }

@@ -233,8 +233,11 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
             int would_drop_manual_work = manual_pending &&
                                          deneb_flow_inflight(runtime->flow) != 0;
             if (!would_drop_manual_work) {
-                if (deneb_flow_inflight(runtime->flow) != 0)
-                    runtime->flow->position.unclear = true;
+                for (size_t i = 0; i < DENEB_FLOW_WINDOW; i++) {
+                    const deneb_flow_slot_t *slot = &runtime->flow->slots[i];
+                    if (slot->occupied && !slot->acknowledged)
+                        deneb_position_tracker_dropped(&runtime->flow->position, slot->command);
+                }
                 deneb_flow_resync_to_expected(runtime->flow);
             }
             if (would_drop_manual_work || (fatal && !runtime->allow_sequence_resync)) {

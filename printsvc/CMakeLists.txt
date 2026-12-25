@@ -252,6 +252,7 @@ if(BUILD_HOST_STUB)
     target_compile_options(deneb-pause-park-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-pause-park-tests PRIVATE deneb-printsvc-core
         "-Wl,--wrap=deneb_service_context_monotonic_ms"
+        "-Wl,--wrap=deneb_print_profile_nozzle_ratio"
         "-Wl,--wrap=deneb_print_job_file_clear_active_thumbnail")
     add_test(NAME deneb-pause-park-tests COMMAND deneb-pause-park-tests)
     set_tests_properties(deneb-pause-park-tests PROPERTIES TIMEOUT 30)

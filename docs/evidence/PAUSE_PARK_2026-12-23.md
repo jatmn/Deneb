@@ -31,12 +31,27 @@ report. The head leaves the part only if
 - the report matches the followed position within 0.02 mm on all four axes.
 
 In every other case Pause holds in place as before. That includes a pause
-during preparation or a heat wait, a moved origin (`G92` on X, Y or Z, or
-`G28` with a number) and released motors. Homing the axis ends the last two.
-A command that the tracker does not know or cannot read without doubt, and a
-sequence reset that may have dropped a command, end parking for the rest of
-that job. Commands that change stored offsets or axis settings, such as `M206`,
-end it until the service restarts.
+during preparation, a heat wait or a prime before the first travel of the job, a
+moved origin (`G92` on X, Y or Z, or `G28` with a number) and released motors.
+Homing the axis ends the last two. A command that the tracker does not know or
+cannot read without doubt, and a sequence reset that may have dropped a command,
+end parking for the rest of that job. Commands that change the build volume or
+the axis directions, such as `M12000`, end it until the service restarts.
+
+`M206` sets a home offset for each axis that it names. The controller adds it at
+the next `G28` of that axis, and keeps it when the job ends. An offset other than
+zero therefore ends parking. Zero and then a `G28` of that axis allow it again,
+in the same job or a later one. If a sequence reset may have dropped an `M206`,
+all three axes count as moved until then. The service does not know an offset
+that was set before it started.
+
+The service writes a plain `G280` out as its own prime. That feeds filament up to
+Z6 and pulls it back 6.5 mm, so a pause in the first layers of such a job parks at
+Z16. The prime also taught a lesson: its speed of 1200 went out as `F1.2e+03`.
+The controller reads that, but the tracker refuses a number with an exponent, so
+until the last change here Pause held in place in every job with a prime. The
+generated commands now have the same values without an exponent. The tracker is
+as strict as before.
 
 Arcs need more care. The controller turns from the start to the direction of
 the end, backwards for G2, and moves to the end itself last. If turn and height
@@ -189,6 +204,14 @@ as in a run without a pause.
 - The lift beside a taller finished object that was printed with lines, full
   circles, arcs that rise or fall, a vertical move or a dot in one spot, and over
   three pauses in the same place. The lift does not add up.
+- A pause after every line of a job that starts with a plain `G280`, for each of
+  the four nozzle sizes. Before the first travel it holds, and from there on it
+  parks. If the job travels before the prime, it also parks after every line of the
+  prime.
+- 16 jobs in a row with a home offset that a job or a manual command sets or
+  clears, with and without a `G28`, and with an `M206` that gets lost. The simulated
+  controller applies the offset, so parking with one would leave its build volume.
+- No command that reaches the simulated controller may have an exponent.
 - A cold nozzle, a zero nozzle target, and 14 commands after which Pause must
   hold in place.
 - Six skipped arcs: Pause holds in place directly after the arc and parks after
@@ -213,12 +236,15 @@ keeps the reported position, the place where the next move starts, the place of
 the head, and the highest point with new filament. It runs an arc line by line,
 as the source does.
 
-- 50,000 random jobs of about 45 commands each: straight moves and arcs, with
+- 50,000 random jobs of about 50 commands each: straight moves and arcs, with
   and without E, `G28` for all and for single axes, `G92` on each axis, M82/M83,
-  G90/G91 and M84. Many of the arcs are skipped or within the margin, and about
-  1,100 feed filament and take it back. After every command the tracker must not
+  G90/G91, M84, home offsets, and about 25,000 primes as the service writes them.
+  Many of the arcs are skipped or within the margin, and about 1,000 feed filament
+  and take it back. After every command the tracker must not
   trust a wrong position or miss a printed height. It must also trust a right
   position and count no height without filament, except in the cases listed above.
+- The exact state after a prime: place, modes, speed, 6.5 mm pulled back and Z6 as
+  the highest printed point.
 - Six jobs about filament that an arc feeds and takes back, with the exact number
   of lines.
 - 37 arcs for every way to a zero length, 12 commands after a skipped arc, and
@@ -226,8 +252,8 @@ as the source does.
 
 With the print service from before this change the first pause fails at the
 check for the parked position. All print service tests pass in the development
-and in the image configuration. Both tests also pass with the address and
-undefined behavior sanitizers.
+and in the image configuration. Both tests also pass with the address, undefined
+behavior and float conversion sanitizers of Clang.
 
 ```sh
 cmake -S printsvc -B build/ci-printsvc -DBUILD_HOST_STUB=ON -DCMAKE_BUILD_TYPE=Debug
@@ -237,17 +263,18 @@ ctest --test-dir build/ci-printsvc --output-on-failure
 
 ## Emulated printer
 
-The service with this change ran in the image on the emulated printer, with
-the stock controller firmware. The jobs are Cura-like: a 20 mm square in
-four layers, nozzle 210 °C, plate 40 °C. The bench reads the machine once a
-second. Filament is the length the extruder has moved forward since the bench
+The service with this change ran in the image on the emulated printer, with the
+stock controller firmware. The jobs are Cura-like: a 20 mm square in four
+layers, nozzle 210 °C, plate 40 °C. Only the job in the last row has a prime,
+so the earlier runs did not show the exponent. The bench reads the machine once
+a second. Filament is the length the extruder has moved forward since the bench
 started, so 27.00 → 20.50 is a 6.5 mm retract.
 
-The last two rows used the final build. The others used earlier builds of this
-change. The two single runs with a skipped arc below had the arc table above, but
-not yet the two positions. The tower of circles ran before the rule for arcs that
-end in line with start and center, and the runs without arcs before the 3 mm
-margin, all arc rules and the deadline per stage.
+The last row used the final build. The others used earlier builds of this
+change. The two single runs with a skipped arc below had the arc table above,
+but not yet the two positions. The tower of circles ran before the rule for
+arcs that end in line with start and center, and the runs without arcs before
+the 3 mm margin, all arc rules and the deadline per stage.
 
 | Run | Point of the pause | Parked | After Resume |
 | --- | --- | --- | --- |
@@ -257,11 +284,15 @@ margin, all arc rules and the deadline per stage.
 | Arcs, M82: a tower of circles, two arcs each, to Z3.00, then a low part | X109 Y100 Z0.40, filament 40.58 | X5 Y10 Z13.00 with 24.08 | 34.08 on the way back at Z13.00, then down at X109 Y100 to Z0.40, prints on |
 | Skipped arcs, M82: one with filament, `G92 E2` and a travel at Z203, then another one and `G28` | X110 Y110 Z0.60, filament 29.00 | X5 Y10 Z10.60 with 12.50 | 22.50 on the way back at Z10.60, then down at X110 Y110 to Z0.60, prints on |
 | Skipped arc at Z50, M82: the next arc feeds 4 mm there and takes it back, then on at Z0.20 | X93 Y107 Z0.40, filament 27.00 | X5 Y10 Z60.00 with 10.50 | 20.50 on the way back at Z60.00, then down at X93 Y107 to Z0.40, prints on |
+| Prime, M82: a plain `G280`, then a 30 mm square in six layers | X90 Y90 Z0.60, filament 32.50 | X5 Y10 Z16.00 with 16.00 | 26.00 above X90 Y90, then down to Z0.60, prints on |
 
-- All five jobs finished. The filament total is 50.40 mm for the squares and
+- All six jobs finished. The filament total is 50.40 mm for the squares and
   57.76 mm for the tower of circles, which is what the files contain. It is
-  50.40 mm in the last row too, and 49.70 mm in the row before it: there the
-  controller never feeds the 0.70 mm of the two skipped arcs.
+  50.40 mm for the skipped arc at Z50 too, and 49.70 mm for the two skipped arcs
+  before it, because the controller never feeds their 0.70 mm. The job with the prime
+  ended at 76.00 mm: 8.50 for the prime and 72 in the file, less its last retract.
+- The prime fed 8.50 mm on the way up to Z6, pulled 6.50 mm back and moved from Y0 to
+  Y10. The pause at Z0.60 therefore lifted to Z16.
 - The lift in the arc job starts from the circles at Z3.00, not from the layer
   at Z0.40 that was being printed.
 - The head reached full height before it moved sideways, and the second lift

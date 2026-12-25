@@ -36,12 +36,16 @@ typedef struct {
     float highest;                  /* highest Z at which this job fed filament */
     float pulled_back;              /* filament retracted and not yet returned */
     bool unclear;                   /* an unreviewed or dropped command */
-    bool origin_changed;            /* outlives the job: M206 and similar */
+    /* These two stay in the controller when the job ends. */
+    bool home_offset[DENEB_AXIS_E]; /* M206: G28 homes to another coordinate */
+    bool origin_changed;            /* M12000 and similar */
 } deneb_position_tracker_t;
 
 void deneb_position_tracker_start_job(deneb_position_tracker_t *t);
 /* Call once for each command written to the controller, not for a resend. */
 void deneb_position_tracker_sent(deneb_position_tracker_t *t, const char *line);
+/* Call for each command that the controller may never have received. */
+void deneb_position_tracker_dropped(deneb_position_tracker_t *t, const char *line);
 bool deneb_position_tracker_trusted(const deneb_position_tracker_t *t);
 
 #endif
