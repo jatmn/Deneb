@@ -33,6 +33,15 @@ static int command_is_barrier(const char *command)
            command_starts_with(command, "M190");
 }
 
+int deneb_flow_waits_for_moves(const char *command)
+{
+    return command_starts_with(command, "G28") ||
+           command_starts_with(command, "G92") ||
+           command_starts_with(command, "M400") ||
+           command_starts_with(command, "M18") ||
+           command_starts_with(command, "M84");
+}
+
 void deneb_flow_init(deneb_flow_control_t *flow)
 {
     memset(flow, 0, sizeof(*flow));
@@ -47,6 +56,7 @@ void deneb_flow_clear_inflight(deneb_flow_control_t *flow)
     memset(flow->slots, 0, sizeof(flow->slots));
     flow->controller_free_space = 0;
     flow->controller_free_space_known = 0;
+    flow->handling_resend = 0;
 }
 
 void deneb_flow_resync_to_expected(deneb_flow_control_t *flow)
@@ -56,7 +66,6 @@ void deneb_flow_resync_to_expected(deneb_flow_control_t *flow)
 
     deneb_flow_clear_inflight(flow);
     flow->next_sequence = flow->last_proto_expected_sequence;
-    flow->handling_resend = 0;
 }
 
 static deneb_flow_slot_t *slot_for_sequence(deneb_flow_control_t *flow, uint8_t sequence)
@@ -79,9 +88,6 @@ static deneb_flow_slot_t *pending_slot_for_sequence(deneb_flow_control_t *flow,
 
 static deneb_flow_slot_t *first_free_slot(deneb_flow_control_t *flow)
 {
-    if (flow->controller_free_space_known && flow->controller_free_space == 0)
-        return NULL;
-
     for (size_t i = 0; i < DENEB_FLOW_WINDOW; i++) {
         if (!flow->slots[i].occupied)
             return &flow->slots[i];
@@ -188,16 +194,29 @@ static void acknowledge_through(deneb_flow_control_t *flow, uint8_t sequence,
     }
 }
 
-static int request_resend(deneb_flow_control_t *flow, deneb_flow_slot_t *slot,
-                          uint8_t sequence, uint8_t *resend_sequence)
+/* The controller refused a packet and named the number that it expects. It has
+ * taken all before that one. Until the resend it refuses all others that were on
+ * the wire as well, with the same number. */
+static int handle_refusal(deneb_flow_control_t *flow, uint8_t expected,
+                          uint8_t *resend_sequence)
 {
-    flow->resend_count++;
+    deneb_flow_slot_t *slot = pending_slot_for_sequence(flow, expected);
+
     flow->reject_count++;
-    flow->handling_resend = 1;
-    slot->resend_attempts++;
+    if (slot && flow->handling_resend && expected == flow->last_proto_expected_sequence)
+        return 0;
+    flow->last_proto_expected_sequence = expected;
+    if (!slot && expected != flow->next_sequence)
+        return 3;
+    unsigned int taken = flow->ack_count;
+    acknowledge_through(flow, expected, 0);
+    flow->handling_resend = slot != NULL;
+    if (!slot)
+        return flow->ack_count != taken;
+    flow->resend_count++;
     if (resend_sequence)
-        *resend_sequence = sequence;
-    return slot->resend_attempts > DENEB_FLOW_RESEND_ATTEMPT_LIMIT ? -1 : 2;
+        *resend_sequence = expected;
+    return ++slot->resend_attempts > DENEB_FLOW_RESEND_ATTEMPT_LIMIT ? 3 : 2;
 }
 
 size_t deneb_flow_inflight(const deneb_flow_control_t *flow)
@@ -212,9 +231,23 @@ size_t deneb_flow_inflight(const deneb_flow_control_t *flow)
     return count;
 }
 
+const deneb_flow_slot_t *deneb_flow_oldest(const deneb_flow_control_t *flow)
+{
+    const deneb_flow_slot_t *oldest = NULL;
+
+    for (size_t i = 0; i < DENEB_FLOW_WINDOW; i++) {
+        const deneb_flow_slot_t *slot = &flow->slots[i];
+        if (slot->occupied && !slot->acknowledged &&
+            (!oldest || slot->send_order < oldest->send_order))
+            oldest = slot;
+    }
+    return oldest;
+}
+
 int deneb_flow_can_send(deneb_flow_control_t *flow)
 {
-    if (!flow)
+    if (!flow || flow->handling_resend || flow->unsynced ||
+        (flow->controller_free_space_known && flow->controller_free_space == 0))
         return 0;
     return first_free_slot(flow) != NULL;
 }
@@ -261,15 +294,12 @@ int deneb_flow_has_pending_cancelled(const deneb_flow_control_t *flow)
     return 0;
 }
 
-int deneb_flow_prepare_packet(deneb_flow_control_t *flow, const char *command,
-                              uint8_t *out, size_t out_sz, size_t *written,
-                              uint8_t *sequence)
+static int prepare_packet(deneb_flow_control_t *flow, const char *command,
+                          uint8_t *out, size_t out_sz, size_t *written,
+                          uint8_t *sequence)
 {
     deneb_flow_slot_t *slot;
     uint8_t seq;
-
-    if (!flow || !command || !out || !written || !sequence)
-        return -1;
 
     slot = first_free_slot(flow);
     if (!slot)
@@ -286,11 +316,59 @@ int deneb_flow_prepare_packet(deneb_flow_control_t *flow, const char *command,
     snprintf(slot->command, sizeof(slot->command), "%s", command);
     slot->barrier = command_is_barrier(command);
     slot->send_order = flow->sent_count;
-    if (flow->controller_free_space_known && flow->controller_free_space > 0)
-        flow->controller_free_space--;
     flow->sent_count++;
     *sequence = seq;
     return 0;
+}
+
+int deneb_flow_prepare_packet(deneb_flow_control_t *flow, const char *command,
+                              uint8_t *out, size_t out_sz, size_t *written,
+                              uint8_t *sequence)
+{
+    if (!flow || !command || !out || !written || !sequence)
+        return -1;
+    if (!deneb_flow_can_send(flow))
+        return -2;
+    int rc = prepare_packet(flow, command, out, out_sz, written, sequence);
+    if (rc == 0 && flow->controller_free_space_known)
+        flow->controller_free_space--;
+    return rc;
+}
+
+int deneb_flow_prepare_check(deneb_flow_control_t *flow, uint8_t *out, size_t out_sz,
+                             size_t *written)
+{
+    uint8_t sequence = (flow->next_sequence ? flow->next_sequence : DENEB_FLOW_SEQUENCE_MODULO) - 1;
+    const deneb_flow_slot_t *last = pending_slot_for_sequence(flow, sequence);
+    int requests = 0;
+
+    for (size_t i = 0; i < DENEB_FLOW_WINDOW; i++) {
+        const deneb_flow_slot_t *slot = &flow->slots[i];
+        requests += slot->occupied && !slot->acknowledged && !slot->cancelled &&
+                    !strcmp(slot->command, "M105");
+    }
+    /* While the number is not known, another one could be right by chance. */
+    if (last && !last->cancelled && !strcmp(last->command, "M105") &&
+        (flow->unsynced || requests >= DENEB_FLOW_REQUEST_LIMIT))
+        return deneb_flow_get_resend_packet(flow, sequence, out, out_sz, written);
+    return prepare_packet(flow, "M105", out, out_sz, written, &sequence);
+}
+
+/* The number that the controller expects, as the reason for a refusal names it, or
+ * -1. After a character that is not allowed it only names the place in the packet. */
+static int number_in_reason(const char *reason)
+{
+    const char *packet = strstr(reason, "packet with sequence number:");
+    unsigned number;
+
+    if (packet) {
+        if (sscanf(packet, "packet with sequence number: %u", &number) != 1)
+            return -1;
+    } else if (sscanf(reason, "ProtoError:Sequence number is unexpected (received, expected): "
+                              "%*u,%u", &number) != 1) {
+        return -1;
+    }
+    return number < DENEB_FLOW_SEQUENCE_MODULO ? (int)number : -1;
 }
 
 static int parse_response_sequence(const char *line, uint8_t *sequence)
@@ -313,28 +391,6 @@ static int parse_response_sequence(const char *line, uint8_t *sequence)
     return 0;
 }
 
-static int parse_proto_expected_sequence(const char *line, uint8_t *sequence)
-{
-    unsigned int received;
-    unsigned int expected;
-
-    if (!line || !sequence)
-        return 0;
-
-    if (sscanf(line,
-               "Error:ProtoError:Sequence number is unexpected (received, expected): %u,%u",
-               &received, &expected) == 2 ||
-        sscanf(line,
-               "ProtoError:Sequence number is unexpected (received, expected): %u,%u",
-               &received, &expected) == 2) {
-        (void)received;
-        *sequence = (uint8_t)expected;
-        return 1;
-    }
-
-    return 0;
-}
-
 int deneb_flow_handle_response(deneb_flow_control_t *flow, const char *line,
                                uint8_t *resend_sequence)
 {
@@ -350,53 +406,48 @@ int deneb_flow_handle_response(deneb_flow_control_t *flow, const char *line,
         *resend_sequence = 0;
 
     sync_rc = parse_sync_packet(line, &code, &seq, &free_space);
+    int named = flow->named_sequence;
+    if (sync_rc != 0)
+        flow->named_sequence = 0;
     if (sync_rc < 0) {
         flow->reject_count++;
+        /* If no packet waits, it was about a copy, and the controller has all. */
+        if (line[0] == 'r' && named && deneb_flow_inflight(flow)) {
+            flow->last_proto_expected_sequence = (uint8_t)(named - 1);
+            flow->handling_resend = 1;
+        }
         return -1;
     }
     if (sync_rc > 0) {
         /* Only a new ACK or resend for an outstanding command can update
          * capacity. A standalone queue report has no associated slot. */
-        if (code != 'q') {
-            slot = pending_slot_for_sequence(flow, seq);
-            if (!slot) {
-                if (code == 'r')
-                    flow->reject_count++;
-                return 0;
-            }
-            if (code == 'r' && flow->handling_resend)
-                return 0;
+        slot = pending_slot_for_sequence(flow, seq);
+        if (code == 'q' || (slot && !(code == 'r' && flow->handling_resend))) {
+            flow->controller_free_space = free_space;
+            flow->controller_free_space_known = 1;
         }
-        flow->controller_free_space = free_space;
-        flow->controller_free_space_known = 1;
-        if (code == 'q')
+        if (code == 'r')
+            return handle_refusal(flow, seq, resend_sequence);
+        if (code == 'q' || !slot)
             return 0;
-        if (code == 'o') {
+        acknowledge_through(flow, seq, 1);
+        if (!pending_slot_for_sequence(flow, flow->last_proto_expected_sequence))
             flow->handling_resend = 0;
-            acknowledge_through(flow, seq, 1);
-            return 1;
-        }
-        acknowledge_through(flow, seq, 0);
-        return request_resend(flow, slot, seq, resend_sequence);
+        return 1;
     }
 
-    if (parse_proto_expected_sequence(line, &seq)) {
-        flow->last_proto_expected_sequence = seq;
-        flow->reject_count++;
-        return 3;
+    /* This only says why a packet was refused. The request to resend follows,
+     * and that one has a checksum. If it is damaged, the work ends, and the
+     * number here is the best guess for the heater shutdown. */
+    const char *reason = strstr(line, "ProtoError:");
+    if (reason) {
+        flow->named_sequence = number_in_reason(reason) + 1;
+        return 0;
     }
 
     if (strstr(line, "Resend") || strstr(line, "rs ") || strstr(line, "rs N")) {
-        if (flow->handling_resend)
-            return 0;
-        if (parse_response_sequence(line, &seq)) {
-            if (!pending_slot_for_sequence(flow, seq)) {
-                flow->reject_count++;
-                return 0;
-            }
-            return request_resend(flow, pending_slot_for_sequence(flow, seq), seq,
-                                  resend_sequence);
-        }
+        if (parse_response_sequence(line, &seq))
+            return handle_refusal(flow, seq, resend_sequence);
         flow->reject_count++;
         return 1;
     }

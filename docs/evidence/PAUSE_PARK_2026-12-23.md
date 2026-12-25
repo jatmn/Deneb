@@ -37,9 +37,8 @@ X, Y or Z, or `G28` with a number) and released motors. Homing the axis ends the
 last two. A nozzle or plate that still heats while the job goes on, as after
 `M104`, does not count as a wait.
 
-A command that the tracker does not know or cannot read without doubt, and a
-sequence reset that may have dropped a command, end parking for the rest of that
-job. Commands that change the build volume or the axis directions, such as
+A command that the tracker does not know or cannot read without doubt ends parking
+for the rest of that job. Commands that change the build volume or the axis directions, such as
 `M12000`, end it until the service restarts. A new service does not know about
 them.
 
@@ -211,7 +210,9 @@ below 175 °C. The head still parks.
 - Draining, leaving the part or holding in place, and returning have 60 seconds
   each, however long the stage before took. Reheating keeps its ten minutes. A
   missed deadline is a fault.
-- A lost or garbled reply, a request to resend, a closed port, or a park or
+- A lost or damaged packet goes out again, as the
+  [fault policy](../FAULT_POLICY.md#faults-and-transport-recovery) describes.
+- A garbled reply, an unknown packet number, a closed port, or a park or
   return position that does not match is a fault. The service then tries to
   stop the motors and turn off both heaters, and the job does not continue.
 - Stop works in every phase. It sends no move and leaves the head where it is.
@@ -242,17 +243,15 @@ as in a run without a pause.
   offset on every axis. Pause parks after the normal preparation, also after a
   manual Home or move. That preparation is `G90`, `M220 S100`, `M221 S100`, `M203 E45`,
   `M206 X0 Y0 Z0`, `G28 X Y Z` and `G0 X105 Y0 F9000`, and the test compares it line
-  by line. Pause holds in a job whose preparation starts after `M206`, after an
-  offset that the job sets, and when an `M206` gets lost. The simulated controller
-  applies the offset, so parking with one would leave its build volume. One job
+  by line. Pause holds in a job whose preparation starts after `M206` and after an
+  offset that the job sets. An `M206` that gets lost goes out again, and Pause
+  parks. The simulated controller applies the offset, so parking with one would leave its build volume. One job
   retracts at zero flow and Pause holds, and in the job after it Pause parks.
 - Outside a pause every command must arrive as in the run without one, not only the
   moves. During a pause only the commands of Pause, Resume and Stop may arrive.
 - After every fault with a working serial link, `M401`, `M104 S0` and `M140 S0`
   must arrive once and in this order, then nothing but `M105`. The controller must
-  stop and turn both heaters off, unless a lost or damaged packet left a gap in the
-  sequence. It then refuses the stop, as the
-  [fault policy](../FAULT_POLICY.md#best-effort-shutdown) describes.
+  stop and turn both heaters off.
 - A flow percentage (`M221`) of 50 and 120. It scales the way back as much as the
   way out, so the filament ends where it was, like after the retracts of the job.
   Nothing can change it during a pause: job lines wait, and a manual `M221` is
@@ -281,7 +280,7 @@ as in a run without a pause.
   drain that takes longer than its 60 seconds.
 - A lost reply, a lost command, a damaged packet, a garbled or shifted
   position report, a closed port and Stop, each at every command of Pause and
-  of Resume.
+  of Resume. After the first three the print must come out as without a pause.
 - While parked: a second Pause, refused heater and motion commands, a head
   that was moved, and a closed port.
 

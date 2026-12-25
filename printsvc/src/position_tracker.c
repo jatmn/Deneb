@@ -420,11 +420,6 @@ void deneb_position_tracker_sent(deneb_position_tracker_t *t, const char *line)
     }
 }
 
-void deneb_position_tracker_dropped(deneb_position_tracker_t *t)
-{
-    t->unclear = true;
-}
-
 bool deneb_position_tracker_trusted(const deneb_position_tracker_t *t)
 {
     static const float limit[] = {DENEB_GCODE_MAX_POSITION_X_MM, DENEB_GCODE_MAX_POSITION_Y_MM,

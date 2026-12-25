@@ -99,10 +99,9 @@ the pending resend while the controller fault stays latched. Neither a
 duplicate resend request nor a request for a retired packet overwrote
 the newer capacity reported by a standalone queue frame.
 
-If the resent packet is lost, repeated requests alone cannot recover it.
-Without an ACK for a pending packet or a protocol resynchronization,
-the host can stall. Test this loss case before relying on resend recovery
-on hardware. The fixture makes no claim of automatic recovery.
+If the resent packet is lost as well, repeated requests alone cannot recover it.
+The service then asks for temperatures, and the controller's refusal brings the
+next resend. [Lost packets](LOST_PACKETS_2026-12-25.md) covers this case.
 
 The host test also checks the exact
 `G92 E-16.5` origin and excludes lowercase and line-numbered retracts.

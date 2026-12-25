@@ -95,9 +95,11 @@ static void test_reconnect(void)
 
     int peer = prepare_link();
     assert(!deneb_status_monitor_poll(&monitor, &svc, 23000, false));
-    assert(svc.serial_ready && deneb_flow_inflight(&svc.flow) == 3);
+    /* Only one request until the first answer: the number may be wrong. */
+    assert(svc.serial_ready && deneb_flow_inflight(&svc.flow) == 1);
     report(peer, "ok\nT0:23.5\n");
     assert(!deneb_status_monitor_poll(&monitor, &svc, 23100, false));
+    assert(deneb_flow_inflight(&svc.flow) == 3);
     assert(svc.status.head_report_count == 1 && isnan(svc.status.head_report_target));
     expect_offline(&svc);
     report(peer, "B21.0/0.0@0\n");
@@ -160,6 +162,10 @@ static void test_controller_identity(void)
     assert(deneb_print_service_open_motion(&svc) == 0);
     assert(deneb_print_service_poll_motion(&svc) == 0);
     unsigned char startup[30];
+    assert(recv(peer, startup, 10, MSG_WAITALL) == 10 && !memcmp(startup + 4, "M105", 4));
+    expect_quiet(peer);
+    report(peer, "ok\n");
+    assert(deneb_print_service_poll_motion(&svc) > 0);
     assert(recv(peer, startup, sizeof(startup), MSG_WAITALL) == sizeof(startup));
     report(peer, "FIRMWARE_NAME:Marlin\nok\nok\nok\n");
     assert(deneb_print_service_poll_motion(&svc) > 0);

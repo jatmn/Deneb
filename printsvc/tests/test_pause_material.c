@@ -405,8 +405,9 @@ static void test_refused(void)
     refused(action("feed", 0), "material action unavailable");
     for (int hot = 0; hot < 2; ++hot) {
         for (size_t i = 0; i < sizeof(raw) / sizeof(*raw); ++i) {
-            snprintf(frame, sizeof(frame), "GCODE<%s>", raw[i]);
+            snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", raw[i]);
             refused(submit(frame), "");
+            assert(!strstr(reply, "bad command"));
         }
         if (!hot)
             heat(210);
@@ -574,10 +575,8 @@ static void test_next_job(void)
     end();
 }
 
-/* The job is lost, the nozzle is told to cool, and nothing feeds any more.
- * A controller that still waits for a lost packet refuses even that, and only
- * its own timeout is left then: docs/FAULT_POLICY.md. */
-static void check_fault(const char *detail, bool gap)
+/* The job is lost, the nozzle is told to cool, and nothing feeds any more. */
+static void check_fault(const char *detail)
 {
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR, 50);
     if (detail && strcmp(svc.status.error.detail, detail)) {
@@ -587,7 +586,7 @@ static void check_fault(const char *detail, bool gap)
     double fed = f.fed;
     for (int i = 0; i < 20; ++i)
         turn(100);
-    assert(f.fed == fed && (gap || !f.target[0]));
+    assert(f.fed == fed && !f.target[0]);
     assert(!svc.job_active && !svc.gcode_queue_active);
     assert(svc.status.manual_state != DENEB_MANUAL_RUNNING &&
            svc.status.manual_state != DENEB_MANUAL_CANCELLING);
@@ -602,7 +601,7 @@ static void test_controller_restart(void)
     for (moment_t moment = OPENING; moment < MOMENTS; ++moment) {
         reach(moment);
         fake_restart(&f);
-        check_fault(NULL, false);
+        check_fault(NULL);
     }
 }
 
@@ -645,9 +644,8 @@ static void test_no_replay(void)
     double fed = f.fed;
     assert(!cancel());
     fake_answer(&f, "", 'r', f.next);
-    turn(50);
-    assert(f.fed == fed && !strcmp(svc.status.error.detail, "cancelled motion resend refused"));
-    end();
+    check_fault("cancelled motion resend refused");
+    assert(f.fed == fed);
 }
 
 /* The head did not arrive in front: the nozzle stays cold. */
@@ -662,11 +660,11 @@ static void test_not_in_front(void)
     size_t to = f.count;
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR, 20);
     assert(fake_find(&f, to, "M104 S230") == f.count);
-    check_fault("park position not reached", false);
+    check_fault("park position not reached");
 }
 
-/* One command of a change or its answer gets lost. Either the link repairs
- * that and the print goes on as without it, or the job ends with a fault. */
+/* One command of a change or its answer gets lost. The service repairs that, and
+ * the print goes on as without it. */
 static void test_lost_command(void)
 {
     static const char *const commands[] = {
@@ -674,7 +672,6 @@ static void test_lost_command(void)
         "G1 E180 F60", "M401", "M221 S100.000", "G1 E-16.50000 F1500", "M104 S0",
         "G92 E-6.50000", "M400",
     };
-    unsigned repaired = 0;
     for (size_t i = 0; i < 2 * sizeof(commands) / sizeof(*commands); ++i) {
         start(JOB);
         park_after("G1 X110 E10");
@@ -682,29 +679,59 @@ static void test_lost_command(void)
         f.bad = commands[i / 2];
         *(i % 2 ? &f.unheard : &f.lost) = 1;
         open_change(230);
-        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR ||
-                  (idle_change() && deneb_status_material_sample_ready(&svc.status)), 100);
-        if (svc.status.state == DENEB_PRINT_STATE_PAUSED) {
-            assert(!action("load", 230));
-            RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR ||
-                      svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 100);
-            if (svc.status.state == DENEB_PRINT_STATE_PAUSED && !action("finish", 230))
-                RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR ||
-                          fake_find(&f, from, "M401") < f.count, 20);
-            tip = f.fed;
-            RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR || idle_change(), 100);
-        }
-        assert(!f.lost && !f.unheard);
-        if (svc.status.state == DENEB_PRINT_STATE_ERROR) {
-            check_fault(NULL, i % 2 == 0);
-            continue;
-        }
-        ++repaired;
+        RUN_UNTIL(idle_change() && deneb_status_material_sample_ready(&svc.status), 100);
+        assert(!action("load", 230));
+        RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 100);
+        assert(!action("finish", 230));
+        RUN_UNTIL(fake_find(&f, from, "M401") < f.count, 20);
+        tip = f.fed;
+        RUN_UNTIL(idle_change(), 100);
+        assert(!f.lost && !f.unheard && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
         check_ended();
         complete();
     }
-    /* While the queue runs, the answer to the next command covers a lost one. */
-    assert(repaired == 5);
+}
+
+/* The link is down when a load begins. The filament waits for a new temperature. The
+ * load ends without moving it if the nozzle has cooled down, or if even the last
+ * request for a temperature is old. The print is still paused then, and the next
+ * change works. */
+static void test_gap(void)
+{
+    static const struct { int seconds; bool cold, ends; } gaps[] = {
+        {1, false, false}, {4, false, false}, {8, false, false}, {30, false, false},
+        {1, true, true}, {30, true, true}, {100, false, true},
+    };
+    for (size_t i = 0; i < sizeof(gaps) / sizeof(*gaps); ++i) {
+        start(JOB);
+        park_after("G1 X110 E10");
+        heat(230);
+        f.each = 40; /* the answers come one after the other */
+        double fed = f.fed;
+        assert(!action("load", 230));
+        f.down_until = fake_now_ms + gaps[i].seconds * 1000;
+        broken = gaps[i].cold;
+        while (fake_now_ms < f.down_until)
+            turn(50);
+        if (broken)
+            f.current[0] = 200;
+        assert(f.fed == fed && svc.status.manual_state == DENEB_MANUAL_RUNNING);
+        if (gaps[i].ends) {
+            RUN_UNTIL(idle_change(), 50);
+            assert(svc.status.manual_state == DENEB_MANUAL_ERROR && f.fed == fed);
+            broken = false;
+            check_ended();
+            change(RUN_OUT);
+        } else {
+            RUN_UNTIL(f.fed == fed + 180, 50);
+            tip = f.fed;
+            RUN_UNTIL(idle_change(), 500);
+            assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
+            check_ended();
+        }
+        f.each = 0;
+        complete();
+    }
 }
 
 /* A person can take long. The nozzle goes off, and the print stays paused. */
@@ -914,6 +941,7 @@ int main(void)
     test_no_replay();
     test_not_in_front();
     test_lost_command();
+    test_gap();
     test_heat_limit();
     test_cold();
     test_not_recorded();

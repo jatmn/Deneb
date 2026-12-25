@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* A stand-in for the Connect controller at the other end of the service's
  * serial link. It follows the modes, the position, the fed filament and the
- * heater targets that its commands set, and answers every packet.
+ * heater targets that its commands set. It reads the wire byte by byte, and
+ * answers and refuses packets like the published firmware.
  * The test owns the clock: link with -Wl,--wrap=clock_gettime. */
 #ifndef DENEB_TESTS_FAKE_CONNECT_H
 #define DENEB_TESTS_FAKE_CONNECT_H
@@ -25,8 +26,12 @@ enum { FAKE_X, FAKE_Y, FAKE_Z, FAKE_E, FAKE_NOZZLE = 0, FAKE_BED };
 
 typedef struct {
     int fd;
-    unsigned char in[2048];
-    size_t len;
+    unsigned char wire[2048]; /* from the service, until a packet is complete */
+    size_t wired;
+    unsigned char in[2048]; /* what has arrived and is not read yet */
+    size_t len, read;
+    unsigned char packet[128];
+    size_t got;
     char log[1024][64]; /* every command except the periodic probes */
     size_t count;
     double pos[4];                    /* logical, as M114 reports it */
@@ -44,11 +49,29 @@ typedef struct {
     double speed, flow; /* M220 and M221, as the difference from 100 % */
     bool hide_position;
     unsigned next;    /* the packet number that it takes */
-    const char *bad;  /* the only command that the next two are about, or NULL */
+    size_t flushed;   /* so many bytes behind each refused one are gone */
+    long long takes, busy_until; /* how long each command waits for the moves */
+    long long each; /* and how long every other one takes */
+    char held[160];   /* the answer that waits for that */
+    const char *bad;  /* the only command that the trouble is about, or NULL */
     unsigned lost;    /* so many packets never arrive */
+    unsigned packets; /* so many were on the wire, each resend included */
+    unsigned hit;     /* the one that gets damaged, by that count, or 0 for "bad" */
+    unsigned copies;  /* so many of it, the resends included */
+    unsigned hit_number;
+    size_t hit_byte, hit_size;
+    unsigned char hit_bits; /* these change, or without any the packet is lost */
     unsigned unheard; /* so many answers never arrive */
     unsigned moves;   /* so many of the 15 places in the planner are taken */
-    unsigned garbled; /* so many reports of an unexpected number are unreadable */
+    unsigned garbled; /* so many reasons for a refusal are unreadable */
+    unsigned bent;    /* and so many refusals themselves */
+    unsigned taken;   /* so many commands, the periodic probes included */
+    unsigned mute;    /* the answer to this one gets lost, by that count */
+    enum { FAKE_ALL, FAKE_REPORT, FAKE_ACK } mute_part; /* or only a part of it */
+    long long down_until; /* until then nothing arrives on either side */
+    long long quiet_until; /* and until then none of its answers */
+    long long heard_ms;   /* when it had the last command */
+    bool stopped;         /* it had none for too long while it was hot */
 } fake_connect_t;
 
 static long long fake_now_ms = 100000;
@@ -96,6 +119,8 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
     if ((!strncmp(line, "G28", 3) || !strcmp(line, "M400")) && !f->target[FAKE_NOZZLE] &&
         f->current[FAKE_NOZZLE] > 100)
         f->current[FAKE_NOZZLE] -= f->idle_loss;
+    if (f->stopped && letter == 'G' && (code <= 1 || code == 28))
+        return; /* it does not say so */
     if ((letter == 'M' && code == 400) || (letter == 'G' && (code == 28 || code == 92)))
         f->last_e = 0; /* they wait until the moves have ended */
     if (letter == 'G' && code <= 1) {
@@ -184,72 +209,200 @@ static bool fake_loses(const fake_connect_t *f, unsigned *count, const char *lin
     return true;
 }
 
-static void fake_answer(fake_connect_t *f, const char *report, char code, unsigned number)
+static void fake_write(fake_connect_t *f, const char *text)
 {
-    char reply[8], line[176];
-    snprintf(reply, sizeof(reply), "%c%02X%02X", code, number, 15 - f->moves);
-    snprintf(line, sizeof(line), "%s%s%02X\n", report, reply,
-             deneb_crc8((const unsigned char *)reply, 5));
-    assert(write(f->fd, line, strlen(line)) == (ssize_t)strlen(line));
+    if (fake_now_ms < f->down_until || fake_now_ms < f->quiet_until)
+        return;
+    assert(write(f->fd, text, strlen(text)) == (ssize_t)strlen(text));
 }
 
-static void fake_packet(fake_connect_t *f, unsigned number, const char *line)
+static void fake_answer(fake_connect_t *f, const char *report, char code, unsigned number)
+{
+    char reply[8], line[160];
+    snprintf(reply, sizeof(reply), "%c%02X%02X", code, number, 15 - f->moves);
+    unsigned check = deneb_crc8((const unsigned char *)reply, 5);
+    if (code == 'r' && f->bent) {
+        f->bent--;
+        check ^= 1;
+    }
+    snprintf(line, sizeof(line), "%s\n%s%02X\n", report, reply, check);
+    if (code == 'o' && f->mute && f->taken == f->mute) {
+        char *ack = line + strlen(report);
+        if (f->mute_part == FAKE_REPORT)
+            memmove(line, ack, strlen(ack) + 1);
+        else
+            *(f->mute_part == FAKE_ACK ? ack : line) = '\0';
+    }
+    if (f->busy_until)
+        memcpy(f->held, line, sizeof(line));
+    else
+        fake_write(f, line);
+}
+
+/* It refuses a packet as soon as it can, and with it all that has arrived. */
+static void fake_refuse(fake_connect_t *f, const char *reason, unsigned a, unsigned b)
+{
+    char report[128], *end = report + snprintf(report, sizeof(report), "\nProtoError:%s%u", reason, a);
+    snprintf(end, sizeof(report) - (size_t)(end - report), b < 256 ? ",%u\n" : "\n", b);
+    if (f->garbled) {
+        f->garbled--;
+        *strchr(report, ':') = '?';
+    }
+    f->got = 0;
+    f->read += f->flushed < f->len - f->read ? f->flushed : f->len - f->read;
+    fake_answer(f, report, 'r', f->next);
+}
+
+/* These are only done when all moves before them are. */
+static bool fake_waits(const char *line)
+{
+    return !strncmp(line, "G28", 3) || !strncmp(line, "G92", 3) || !strcmp(line, "M400") ||
+           !strcmp(line, "M84");
+}
+
+static void fake_take(fake_connect_t *f, const char *line)
 {
     char report[128];
-    if (fake_loses(f, &f->lost, line))
-        return;
-    if (number != f->next) {
-        snprintf(report, sizeof(report), "ProtoError:Sequence number is unexpected "
-                 "(received, expected): %u,%u\n", number, f->next);
-        if (f->garbled) {
-            f->garbled--;
-            *strchr(report, ':') = '?';
-        }
-        fake_answer(f, report, 'r', f->next);
-        return;
-    }
+    unsigned number = f->next;
     f->next = (f->next + 1) % 255;
+    f->taken++;
+    f->heard_ms = fake_now_ms;
     if (strcmp(line, "M105") && strcmp(line, "M114") && strcmp(line, "M115")) {
         assert(f->count < sizeof(f->log) / sizeof(f->log[0]));
         snprintf(f->log[f->count++], sizeof(f->log[0]), "%.63s", line);
     }
     fake_run(f, line, report, sizeof(report));
+    bool slow = fake_waits(line);
+    if (slow ? f->takes : f->each)
+        f->busy_until = fake_now_ms + (slow ? f->takes : f->each);
+    *f->held = '\0';
     if (!fake_loses(f, &f->unheard, line))
         fake_answer(f, report, 'o', number);
 }
 
-/* Take whole packets from the wire, act on them and answer each one. */
-static void fake_serve(fake_connect_t *f)
+static void fake_byte(fake_connect_t *f, unsigned char byte)
+{
+    size_t size = f->got > 3 ? f->packet[3] : 0;
+    if (f->got < 2) {
+        f->got = byte == 0xff ? f->got + 1 : 0;
+        return;
+    }
+    if (f->got == 2) {
+        if (byte == 0xff)
+            return; /* a resend starts with more of them */
+        if (byte != f->next) {
+            fake_refuse(f, "Sequence number is unexpected (received, expected): ", byte, f->next);
+            return;
+        }
+    } else if (f->got < 4 + size && byte == 0xff) {
+        f->got = 1; /* the next packet starts here */
+        return;
+    } else if (f->got == 3 && (!byte || byte > 96)) {
+        fake_refuse(f, "Payload size is too big for packet with sequence number: ", f->next, 256);
+        return;
+    } else if (f->got > 3 && f->got < 4 + size && (byte < 32 || byte > 126)) {
+        fake_refuse(f, "Payload byte not in acceptable (ASCII) range at position #",
+                    (unsigned)f->got - 4, 256);
+        return;
+    }
+    f->packet[f->got++] = byte;
+    if (f->got < 5 || f->got < f->packet[3] + 6u)
+        return;
+    size = f->packet[3];
+    unsigned check = f->packet[size + 4] << 8 | f->packet[size + 5];
+    if (deneb_crc16_ccitt(f->packet + 2, size + 2) != check) {
+        fake_refuse(f, "Checksum mismatch for packet with sequence number: ", f->next, 256);
+        return;
+    }
+    f->packet[size + 4] = '\0';
+    f->got = 0;
+    fake_take(f, (const char *)f->packet + 4);
+}
+
+/* Carry the packets of the service to it, except for what gets lost. */
+static void fake_carry(fake_connect_t *f)
 {
     ssize_t n;
-    while ((n = read(f->fd, f->in + f->len, sizeof(f->in) - f->len)) > 0) {
-        f->len += (size_t)n;
+    while ((n = read(f->fd, f->wire + f->wired, sizeof(f->wire) - f->wired)) > 0) {
+        f->wired += (size_t)n;
         for (;;) {
-            /* A resend starts with two more start bytes. */
-            size_t extra = 0;
-            while (f->len > extra + 2 && f->in[extra + 2] == 0xff)
-                extra++;
-            f->len -= extra;
-            memmove(f->in, f->in + extra, f->len);
-            if (f->len < 6 || f->len < (size_t)f->in[3] + 6)
+            size_t start = 0;
+            while (start < f->wired && f->wire[start] == 0xff)
+                start++;
+            if (f->wired < start + 2 || f->wired < start + f->wire[start + 1] + 4u)
                 break;
-            size_t size = f->in[3];
+            size_t size = f->wire[start + 1], all = start + size + 4;
+            unsigned char *packet = f->wire + start - 2;
             char line[256];
-            assert(f->in[0] == 0xff && f->in[1] == 0xff);
-            memcpy(line, f->in + 4, size);
+            assert(start >= 2);
+            memcpy(line, packet + 4, size);
             line[size] = '\0';
-            fake_packet(f, f->in[2], line);
-            f->len -= size + 6;
-            memmove(f->in, f->in + size + 6, f->len);
+            bool lost = fake_loses(f, &f->lost, line);
+            f->packets++;
+            bool hit = !f->hit ? f->bad && !strcmp(line, f->bad) :
+                f->packets == f->hit || (f->packets > f->hit && packet[2] == f->hit_number);
+            if (hit && f->copies) {
+                f->copies--;
+                f->hit_number = packet[2];
+                f->hit_size = size + 6;
+                lost |= !f->hit_bits;
+                packet[f->hit_byte % (size + 6)] ^= f->hit_bits;
+            }
+            size_t kept = fake_now_ms < f->down_until ? 0 : lost ? start - 2 : all;
+            assert(f->len + kept <= sizeof(f->in));
+            memcpy(f->in + f->len, f->wire, kept);
+            f->len += kept;
+            f->wired -= all;
+            memmove(f->wire, f->wire + all, f->wired);
         }
     }
     assert(n < 0 && errno == EAGAIN);
 }
 
+/* Like the published firmware: with a hot nozzle or plate and no command for five
+ * minutes it switches both heaters off and moves nothing any more. It reports that
+ * only once, and still acknowledges every command. */
+static void fake_watch(fake_connect_t *f)
+{
+    if (f->stopped || fake_now_ms - f->heard_ms < 300000 ||
+        (f->current[FAKE_NOZZLE] <= 50 && f->current[FAKE_BED] <= 50))
+        return;
+    f->stopped = true;
+    f->target[FAKE_NOZZLE] = f->target[FAKE_BED] = 0;
+    fake_write(f, "\nError:SERIAL_INPUT_TIMEOUT: No commands received over time. Safety shutdown\n");
+}
+
+/* It reads and acts on one packet after the other. While a command keeps it
+ * busy, its receive buffer takes 127 bytes and drops the rest. */
+static void fake_serve(fake_connect_t *f)
+{
+    fake_carry(f);
+    for (;;) {
+        if (f->busy_until && fake_now_ms < f->busy_until)
+            break;
+        if (f->busy_until) {
+            f->busy_until = 0;
+            f->heard_ms = fake_now_ms;
+            fake_write(f, f->held);
+        }
+        if (f->read == f->len)
+            break;
+        fake_byte(f, f->in[f->read++]);
+    }
+    f->len -= f->read;
+    memmove(f->in, f->in + f->read, f->len);
+    f->read = 0;
+    if (f->busy_until && f->len > 127)
+        f->len = 127;
+    if (!f->busy_until)
+        fake_watch(f);
+}
+
 static void fake_start(fake_connect_t *f, deneb_print_service_t *svc)
 {
     int wire[2];
-    *f = (fake_connect_t){.current = {24, 24}, .feed = 1500};
+    *f = (fake_connect_t){.current = {24, 24}, .feed = 1500, .flushed = 127,
+                          .heard_ms = fake_now_ms};
     deneb_print_service_init(svc);
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
     svc->serial.fd = wire[0];
@@ -263,15 +416,23 @@ static void fake_stop(fake_connect_t *f, deneb_print_service_t *svc)
     close(f->fd);
 }
 
-/* It starts again, which it reports, and calls the place where it stands 0. */
+/* It starts again, which it reports, and calls the place where it stands 0. What
+ * was on its way is gone, and the numbers begin again. */
 static void fake_restart(fake_connect_t *f)
 {
     static const char started[] = "echo:Marlin started\n";
+    while (read(f->fd, f->wire, sizeof(f->wire)) > 0) {
+    }
+    f->wired = 0;
     memset(f->pos, 0, sizeof(f->pos));
     memset(f->offset, 0, sizeof(f->offset));
     memset(f->homed, 0, sizeof(f->homed));
-    f->relative = f->relative_e = false;
-    assert(write(f->fd, started, sizeof(started) - 1) == sizeof(started) - 1);
+    f->relative = f->relative_e = f->stopped = false;
+    f->heard_ms = fake_now_ms;
+    f->len = f->got = f->next = f->moves = 0;
+    f->busy_until = 0;
+    f->target[FAKE_NOZZLE] = f->target[FAKE_BED] = 0;
+    fake_write(f, started);
 }
 
 /* One turn of the main loop, then the controller's answers. */
@@ -287,7 +448,7 @@ static void fake_turn(fake_connect_t *f, deneb_print_service_t *svc, long long m
 static void fake_heat(fake_connect_t *f)
 {
     for (int i = 0; i < 2; ++i)
-        if (f->target[i] > 0)
+        if (f->target[i] > 0 && !f->stopped)
             f->current[i] = f->target[i];
 }
 

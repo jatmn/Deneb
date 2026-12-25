@@ -34,9 +34,14 @@ int deneb_print_service_stop_faulted_work(deneb_print_service_t *svc)
     }
     if (!svc->fault_shutdown_started) {
         svc->fault_shutdown_started = 1;
-        /* Retire pre-fault movement so it cannot be retransmitted. Preserve
-         * sequence numbering. Shutdown is best effort, not proof of cooling. */
-        deneb_flow_clear_inflight(&svc->flow);
+        /* Retire pre-fault movement so it cannot be retransmitted. The shutdown
+         * takes the number of a refused packet, or the next one. It is best
+         * effort, not proof of cooling. */
+        if (svc->flow.handling_resend)
+            deneb_flow_resync_to_expected(&svc->flow);
+        else
+            deneb_flow_clear_inflight(&svc->flow);
+        svc->flow.unsynced = 0; /* it does not wait for the first answer */
         svc->fault_request_sent = 0;
         if (svc->serial_ready) {
             static const char *shutdown[] = {"M401", "M104 S0", "M140 S0"};
@@ -236,6 +241,7 @@ int deneb_print_service_open_motion(deneb_print_service_t *svc)
         return -1;
 
     deneb_gcode_control_position_lost(svc);
+    svc->flow.unsynced = 1;
     svc->status.firmware[0] = svc->status.machine_type[0] = '\0';
     svc->status.pcb_id = 0;
     svc->status.pcb_id_valid = false;
@@ -260,10 +266,13 @@ int deneb_print_service_poll_motion(deneb_print_service_t *svc)
     rc = deneb_motion_runtime_poll(&runtime);
     if (runtime.position_lost) {
         deneb_gcode_control_position_lost(svc);
-        /* The rest of a manual operation starts from the old place. */
-        if (svc->gcode_queue_active && svc->status.state != DENEB_PRINT_STATE_ERROR)
+        /* The rest of the work counts on the old place and on hot heaters. */
+        if (deneb_print_service_has_active_work(svc) &&
+            svc->status.state != DENEB_PRINT_STATE_ERROR)
             deneb_job_lifecycle_error(&svc->status, deneb_error_make(
-                DENEB_ERROR_SERIAL, "controller restarted during a manual operation"));
+                DENEB_ERROR_SERIAL, svc->gcode_queue_active ?
+                    "controller restarted during a manual operation" :
+                    "controller restarted during a print"));
     }
 
     if (deneb_print_service_stop_faulted_work(svc)) {

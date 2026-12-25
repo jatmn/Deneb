@@ -11,10 +11,9 @@ interrupted job stayed as well, and other uploads were refused.
 
 ## What a start does now
 
-1. The full service sends `M104 S0`, `M140 S0` and `M401`. The controller does not
-   know the packet numbers of the new process and refuses the first ones with the
-   number that it expects. The service takes that number and repeats all three
-   after 3 seconds.
+1. The full service asks for temperatures. The controller refuses this first packet
+   if it expects another number, and names that. The service goes on with it and
+   sends `M104 S0`, `M140 S0` and `M401`.
 2. It repeats them until the controller has confirmed each command and reports both
    targets as 0, without a time limit. Until then it accepts no job, no manual
    command and no Resume, and it does not count as idle: a restart from the Web UI,
@@ -22,8 +21,7 @@ interrupted job stayed as well, and other uploads were refused.
    published status says the same, so the touchscreen shows **Preparing** and keeps
    **Print removed** disabled, and Digital Factory does not take the printer as idle.
    The targets alone are not enough: they can be 0 from the start while a move still
-   runs. If the controller has room for one command at a time, the service goes on
-   with the next one, or after a loss with the first one that may be missing.
+   runs. A lost command [goes out again](LOST_PACKETS_2026-12-25.md).
 3. When its [print record](../BACKEND_IPC_PROTOCOL.md) names an interrupted print, it
    removes the queue entry of that job. The notice and the request to confirm the
    clear build plate stay.
@@ -45,9 +43,8 @@ The status-only build and `--dry-run` send none of this.
 ## Host tests
 
 - [test_startup_heat.c](../../printsvc/tests/test_startup_heat.c): six packet numbers
-  after a print, a preheat and a cold start, a planner that is full or has one or
-  two free places, an unreadable report of the expected number, each of the commands
-  or its reply lost, also while they go out one or two at a time, a status request
+  after a print, a preheat and a cold start, a full planner, an unreadable report of
+  the expected number, each of the commands or its reply lost, a status request
   lost while the tries begin again, 40 minutes of silence, no serial link, and a
   controller fault.
   `M401` must arrive every time, also with cold heaters.

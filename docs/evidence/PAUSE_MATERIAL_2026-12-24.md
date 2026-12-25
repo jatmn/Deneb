@@ -95,9 +95,13 @@ same, also for a second pause.
   longer answers, each while the head moves to the front, the nozzle heats, the page
   waits, the filament goes out or in, and the change ends. After leaving, the print
   goes on with the same commands. After Stop and after a fault nothing feeds any more.
-- Each of the 13 commands of a change lost, and each of their answers lost. In five
-  cases the link repairs that. In all others the job ends with a fault, as it does in
-  Pause.
+- Each of the 13 commands of a change lost, and each of their answers lost. The print
+  service [repeats what is missing](LOST_PACKETS_2026-12-25.md), and the change and
+  the print go on as without the loss.
+- The link down when a load begins. After up to 30 seconds the load waits for a new
+  temperature and goes on. If the nozzle has cooled down meanwhile, or after 100
+  seconds, it ends before filament moves, and the next change works. A run over all
+  lengths up to 130 seconds put the limit at 31.5 seconds.
 - The heat limit with the plate on, a nozzle that cools before or during a load, a
   damaged move that the controller asks for again after leaving, and a head that does
   not arrive in front.
