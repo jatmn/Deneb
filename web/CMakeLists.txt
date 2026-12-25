@@ -366,7 +366,8 @@ add_executable(deneb-upload-marker-tests tests/test_upload_marker.c src/api_http
     ../common/print/background_action.c ../common/print/buildplate_level.c ../common/print/command_format.c
     ../common/print/gcode_command.c ../common/print/json_field.c ../common/print/json_string.c
     ../common/print/material_catalog.c ../common/print/material_workflow.c ../common/print/pending_job_file.c
-    ../common/print/print_job_file.c ../common/print/print_job_review.c ../common/print/print_job_summary.c
+    ../common/print/print_history.c ../common/print/print_job_file.c ../common/print/print_job_review.c
+    ../common/print/print_job_summary.c
     ../common/print/print_profile.c ../common/print/print_record.c ../common/print/print_state_rules.c
     ../common/print/print_string.c ../common/print/print_timing_rules.c ../common/print/printer_identity.c
     ../common/print/record_file.c ../common/print/settings_store.c

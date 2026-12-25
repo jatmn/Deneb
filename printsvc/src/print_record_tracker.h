@@ -19,6 +19,8 @@ typedef struct {
     bool dirty;
     bool clear_pending;
     bool dismiss_pending;
+    unsigned changes;         /* a job began or ended */
+    struct deneb_print_record_pass *pass; /* card work that still runs */
     int saved_tenths;
     long long last_save_ms;
     long long next_try_ms;
@@ -34,10 +36,20 @@ typedef struct {
 #define DENEB_PRINT_RECORD_SAVE_TENTHS 50
 
 void deneb_print_record_tracker_init(deneb_print_record_tracker_t *t);
+/* Never waits for the card. Its work runs on a thread of its own, one pass at
+ * a time, and a later poll takes the result. */
 void deneb_print_record_tracker_poll(deneb_print_record_tracker_t *t,
                                      const deneb_status_t *status,
                                      long long now_ms, long long wall_s);
 /* 0 when a notice was present. The file is removed on the next poll. */
 int deneb_print_record_tracker_dismiss(deneb_print_record_tracker_t *t);
+/* The service ends with this status. Finish the work of a job that has ended,
+ * or the next start would bring up an interrupted print.
+ * Gives up after DENEB_PRINT_RECORD_CLOSE_MS: a save asks the card twice, and
+ * procd ends the service by force after five seconds. */
+#define DENEB_PRINT_RECORD_CLOSE_MS 4000
+void deneb_print_record_tracker_close(deneb_print_record_tracker_t *t,
+                                      const deneb_status_t *status,
+                                      long long now_ms, long long wall_s);
 
 #endif
