@@ -187,7 +187,7 @@ int deneb_settings_confirm_load(void)
     return nozzle_save_result;
 }
 
-int deneb_settings_unload_material(void)
+int deneb_settings_unconfirm_material(void)
 {
     assert(!strcmp(observed.current_req, DENEB_PRINT_REQ_MANUAL_HEATING));
     if (!nozzle_save_result && !*nozzle_guid)
@@ -395,6 +395,8 @@ static void show_steps(bool load)
     for (int round = 0; round < 2; ++round) {
         assert(!find_label(lv_screen_active(), steps));
         click(name);
+        /* A person can change the filament now, and then leave. */
+        assert(*nozzle_guid);
         lv_obj_t *text = find_label(lv_screen_active(), steps);
         assert(text && !find_label(lv_screen_active(), locale_get("temp.set")));
         lv_obj_t *back = visible_button(locale_get("setup.back"));
@@ -1058,6 +1060,8 @@ static void start_load(int target)
     show_steps(true);
     expect_move("load", target, target);
     click(locale_get("material.load_short"));
+    /* From the first moment, a print has to ask what is loaded. */
+    assert(*nozzle_guid);
     /* The service can still be on its way to the front: nothing to end yet. */
     lv_obj_t *done = visible_button(locale_get("material.done"));
     assert(lv_obj_has_state(done, LV_STATE_DISABLED));
@@ -1084,6 +1088,36 @@ static void end_load(void)
     observed.current_req[0] = 0;
     tick_count(1);
     assert(lv_obj_has_state(visible_button(locale_get("material.stop")), LV_STATE_DISABLED));
+}
+
+static void look_up_again(void)
+{
+    tick_count(1);
+    finish_lookups();
+    tick_count(1);
+}
+
+static bool question_names(const char *name)
+{
+    lv_obj_t *question = find_label(lv_screen_active(), locale_get("material.loaded_name"));
+    lv_obj_t *label = question ? find_label(lv_obj_get_parent(question), name) : NULL;
+    if (label) {
+        /* The name above the question, and both inside the border of the card */
+        lv_area_t outer, first, second;
+        lv_obj_update_layout(lv_screen_active());
+        lv_obj_get_coords(lv_obj_get_parent(question), &outer);
+        lv_obj_get_coords(label, &first);
+        lv_obj_get_coords(question, &second);
+        assert(outer.y1 < first.y1 && first.y2 < second.y1 && second.y2 < outer.y2);
+    }
+    return label != NULL;
+}
+
+/* The page does not know what went in, and asks for the selected material. */
+static bool asks_for(const char *name)
+{
+    return question_names(name) &&
+           !lv_obj_has_state(visible_button(locale_get("material.done")), LV_STATE_DISABLED);
 }
 
 /* A new material after another one: hot enough for both until the person has
@@ -1197,38 +1231,63 @@ static void check_material_change(void)
     expect_proposal(210);
     assert(material_requests == 17);
 
-    /* Nothing else was selected before this load, so the page asks for it. */
+    /* Nothing else was selected before this load. Done during it only says
+     * that something came out: no print starts until a second one, which names
+     * the material. */
     start_load(210);
     click(locale_get("material.done"));
     end_load();
-    assert(nozzle_saves == 3);
-    assert(find_label(lv_screen_active(), locale_get("material.loaded_name")));
+    static const char *const languages[] = {"en", "de", "fr", "zh-Hans", "en-pirate", "en-1337", "nl"};
+    for (unsigned i = 0; i < sizeof(languages) / sizeof(languages[0]); ++i) {
+        assert(!locale_set(languages[i]));
+        tick_count(1);
+        assert(question_names("Generic PLA"));
+    }
+    assert(nozzle_saves == 3 && *nozzle_guid && asks_for("Generic PLA"));
+    click(locale_get("material.done"));
+    assert(nozzle_saves == 4 && !*nozzle_guid);
+    assert(find_label(lv_screen_active(), locale_get("material.loaded")));
     expect_proposal(210);
-    click(LV_SYMBOL_LEFT);
-    assert(material_requests == 20);
-
-    /* The page could not read the settings when it opened. Done still ends
-     * what they hold, or says that it did not. */
-    settings_hold(pla_guid, abs_guid);
-    atomic_store(&settings_unreadable, true);
-    click(locale_get("material.load_change"));
-    expect_proposal(210);
-    assert(find_label(lv_screen_active(), locale_get("material.temp_unknown")));
-    atomic_store(&settings_unreadable, false);
-    lv_slider_set_value(material_slider(), 250, LV_ANIM_OFF);
-    lv_obj_send_event(material_slider(), LV_EVENT_VALUE_CHANGED, NULL);
-    start_load(250);
+    /* The person leaves to select what it was. */
+    start_load(210);
     end_load();
-    nozzle_save_result = -1;
-    click(locale_get("material.done"));
-    assert(nozzle_saves == 4 && find_label(lv_screen_active(), locale_get("settings.save_failed")));
-    nozzle_save_result = 0;
-    click(locale_get("material.done"));
-    assert(nozzle_saves == 5 && !*nozzle_guid);
-    expect_proposal(210);
+    assert(asks_for("Generic PLA"));
     click(LV_SYMBOL_LEFT);
+    assert(material_requests == 22 && nozzle_saves == 4 && *nozzle_guid);
+
+    /* The page could not read the settings when it opened. It asks them again
+     * after the load, and Done ends what they hold, or says that it did not. */
+    for (int another = 0; another < 2; ++another) {
+        settings_hold(pla_guid, another ? abs_guid : "");
+        atomic_store(&settings_unreadable, true);
+        click(locale_get("material.load_change"));
+        expect_proposal(210);
+        assert(find_label(lv_screen_active(), locale_get("material.temp_unknown")));
+        lv_slider_set_value(material_slider(), 250, LV_ANIM_OFF);
+        lv_obj_send_event(material_slider(), LV_EVENT_VALUE_CHANGED, NULL);
+        start_load(250);
+        end_load();
+        look_up_again();
+        assert(asks_for(locale_get("material.current_unknown")));
+        atomic_store(&settings_unreadable, false);
+        if (another) {
+            /* The heat that the person chose stays for another try. */
+            start_load(250);
+            end_load();
+            look_up_again();
+            assert(find_label(lv_screen_active(), locale_get("material.loaded_check")));
+        }
+        nozzle_save_result = -1;
+        click(locale_get("material.done"));
+        assert(find_label(lv_screen_active(), locale_get("settings.save_failed")));
+        nozzle_save_result = 0;
+        click(locale_get("material.done"));
+        assert(nozzle_saves == 6U + 2 * another && !*nozzle_guid);
+        expect_proposal(210);
+        click(LV_SYMBOL_LEFT);
+    }
     click(LV_SYMBOL_LEFT);
-    assert(material_requests == 22 && screen_mgr_depth() == 1);
+    assert(material_requests == 28 && screen_mgr_depth() == 1);
 }
 
 /* Through the pages, from the brand to Confirm */
@@ -1269,6 +1328,7 @@ static void change_material(char action, int target)
         observed.nozzle_temp_set = 0;
         observed.current_req[0] = 0;
     } else {
+        bool chosen = *nozzle_guid && strcmp(nozzle_guid, selected_guid);
         start_load(target);
         if (action == 'X') {
             click(locale_get("material.stop"));
@@ -1283,7 +1343,7 @@ static void change_material(char action, int target)
                 click(locale_get("material.done"));
             }
             end_load();
-            if (action == 't')
+            if (action == 't' || (action == 'D' && !chosen))
                 click(locale_get("material.done"));
             /* Done leaves nothing that a later print has to ask about. */
             assert(action == 'T' || !*nozzle_guid);
@@ -1299,7 +1359,8 @@ static void change_material(char action, int target)
  * material that can still be in there.
  *   a g l  select ABS (250), PETG (245) or PLA (210) for the next load
  *   A G L  the same with "Already in the nozzle"
- *   D      load, with Done while the feeder moves
+ *   D      load, with Done while the feeder moves, and once more if nothing
+ *          else was selected before
  *   t T    load for the full time, with Done after it or without
  *   X      Stop during the load
  *   U      only unload
@@ -1468,30 +1529,30 @@ static void check_change_before_start(void)
 }
 
 /* While the settings cannot be saved, the material would still count as
- * loaded. So nothing moves, and the person can try again. */
+ * loaded. So the steps do not open, and the person can try again. */
 static void check_unload_without_save(void)
 {
     settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "");
     screen_mgr_push(&screen_material);
     click(locale_get("material.load_change"));
     heat_nozzle(210);
-    show_steps(false);
     unsigned sent = material_requests;
     static const struct { int result; const char *text; } failures[] = {
         {-1, "settings.save_failed"}, {DENEB_SAVE_UNCONFIRMED, "settings.save_unconfirmed"}
     };
     for (unsigned i = 0; i < 2; ++i) {
         nozzle_save_result = failures[i].result;
-        click(locale_get("material.unload_short"));
-        assert(material_requests == sent && !*nozzle_guid);
-        assert(find_label(lv_screen_active(), locale_get(failures[i].text)));
-        tick_count(1);
-        assert(find_label(lv_screen_active(), locale_get(failures[i].text)));
+        for (int load = 0; load < 2; ++load) {
+            click(locale_get(load ? "material.load_short" : "material.unload_short"));
+            assert(material_requests == sent && !*nozzle_guid);
+            assert(find_label(lv_screen_active(), locale_get(failures[i].text)));
+            tick_count(1);
+            assert(find_label(lv_screen_active(), locale_get(failures[i].text)));
+            assert(lv_obj_is_visible(material_slider()));
+        }
     }
-    click(locale_get("setup.back"));
-    assert(!find_label(lv_screen_active(), locale_get("settings.save_unconfirmed")));
     nozzle_save_result = 0;
-    click(locale_get("material.unload_short"));
+    show_steps(false);
     assert(find_label(lv_screen_active(), locale_get("material.ready_to_move")));
     expect_move("unload", 210, 210);
     click(locale_get("material.unload_short"));

@@ -251,7 +251,7 @@
   "material.choose_first": "新材料？请先在设置材料中选择。使用当前材料时，点设置开始加热。",
   "material.loaded": "加载完成，喷嘴已关闭。",
   "material.loaded_check": "加载结束，喷嘴已关闭。已送出新材料时，点完成。未出料时，请再次加热并加载。",
-  "material.loaded_name": "加载完成，喷嘴已关闭。使用其他材料时，请在设置材料中选择。",
+  "material.loaded_name": "喷嘴已关闭。已送出此材料时，点完成。使用其他材料时，请在设置材料中选择。",
   "material.in_nozzle": "已在喷嘴中",
   "material.cancelling": "正在停止移动材料并冷却...",
   "material.heat_unconfirmed": "温度更改未确认。请先检查目标温度再继续。",

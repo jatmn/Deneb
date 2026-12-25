@@ -208,7 +208,7 @@
   "material.choose_first": "N3w m4t3r14l? Choose it under 537 M473r14l first. Otherwise tap S3t to heat.",
   "material.loaded": "L04d finished, nozzle 0ff.",
   "material.loaded_check": "L04d ended, nozzle 0ff. Tap D0n3 if clean filament came out. If not, h34t and l04d again.",
-  "material.loaded_name": "L04d finished, nozzle 0ff. If it is another m4t3r14l, choose it under 537 M473r14l now.",
+  "material.loaded_name": "Nozzle 0ff. Tap D0n3 if this came out clean. Other m4t3r14l? Choose it under 537 M473r14l.",
   "material.in_nozzle": "4lr34dy in the nozzle",
   "material.cancelling": "Stopping material movement and cooling down...",
   "material.heat_unconfirmed": "Heat change unconfirmed. Check target before continuing.",

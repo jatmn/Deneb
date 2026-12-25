@@ -209,7 +209,7 @@
   "material.choose_first": "Nieuw materiaal? Kies het eerst bij Materiaal instellen. Tik anders op Instellen.",
   "material.loaded": "Laden klaar, tuit uit.",
   "material.loaded_check": "Laden gestopt, tuit uit. Tik op Klaar als er schoon filament uitkwam. Verwarm en laad anders opnieuw.",
-  "material.loaded_name": "Laden klaar, tuit uit. Ander materiaal? Kies het nu bij Materiaal instellen.",
+  "material.loaded_name": "Tuit uit. Kwam dit er schoon uit, tik op Klaar. Ander? Kies het bij Materiaal instellen.",
   "material.in_nozzle": "Zit al in de tuit",
   "material.cancelling": "Materiaalbeweging stopt en de tuit koelt af...",
   "material.heat_unconfirmed": "Temperatuurwijziging onbevestigd. Controleer het doel voor u doorgaat.",

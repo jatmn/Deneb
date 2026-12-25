@@ -423,10 +423,11 @@ head is at the front and the controller has taken the target. Heating starts
 only then, so a cancellation during the homing leaves the nozzle cold. `set`
 with target 0 is acknowledged at once and moves nothing. For `load` or
 `unload` both temperatures must equal the current setpoint and the service
-requires fresh controller feedback. `unload` also needs settings that no longer
+requires fresh controller feedback. Both also need settings that no longer
 count the selected material as loaded: a client first records it as
-`nozzle_material_guid`, as `deneb_settings_unload_material` does. The service
-refuses the action if that record is missing or the settings cannot be read.
+`nozzle_material_guid`, as `deneb_settings_unconfirm_material` does. The service
+refuses the action if that record is missing or the settings cannot be read
+within 1.5 seconds.
 Raw manual extrusion is refused, also in
 a macro file: a `G` command with an `E`. The exact line `G92 E0` is accepted
 there because it only resets the coordinate; `init.gcode` uses it. The service removes comments from manual

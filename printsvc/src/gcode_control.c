@@ -11,6 +11,7 @@
 #include "motion_send_error.h"
 #include "motion_sender.h"
 #include "print_profile.h"
+#include "settings_store.h"
 #include "print_state_rules.h"
 #include "status_state.h"
 #include "job_lifecycle.h"
@@ -688,17 +689,18 @@ int deneb_gcode_control_material(deneb_print_service_t *svc, const deneb_command
     deneb_gcode_material_move_sequence_t seq = {0};
     if (target != previous || !material_ready(svc, target))
         goto refused;
+    /* Settings that hang must not hold up the status and the heater checks. */
+    deneb_print_profile_materials_t settings;
+    int unread = deneb_settings_read_materials(&settings);
+    float nozzle = deneb_print_profile_nozzle_size_ratio(settings.nozzle);
+    bool step = !strcmp(action, "feed") || !strcmp(action, "retract");
     /* A print starts without a question if its material counts as loaded. End
-     * that before the filament leaves, whoever asks for the unload. */
-    if (!strcmp(action, "unload")) {
-        deneb_print_profile_materials_t materials;
-        if (deneb_print_profile_read_materials(&materials) || materials.confirmed[0]) {
-            deneb_command_reply_error(reply, reply_sz, "unload not recorded in the settings");
-            return -1;
-        }
+     * that before the filament changes, whoever asks for it. */
+    if (!step && (unread || settings.confirmed[0])) {
+        deneb_command_reply_error(reply, reply_sz, "material change not recorded in the settings");
+        return -1;
     }
-    float nozzle = deneb_print_profile_nozzle_ratio();
-    if (!strcmp(action, "feed") || !strcmp(action, "retract")) {
+    if (step) {
         if (deneb_gcode_format_extrude(!strcmp(action, "feed") ? 1 : -1,
                                        DENEB_GCODE_MATERIAL_LOAD_FEEDRATE_MM_MIN * nozzle,
                                        seq.move, sizeof(seq.move)))

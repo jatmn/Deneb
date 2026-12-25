@@ -270,7 +270,7 @@
   "material.choose_first": "New booty? Pick it under Set the Booty first. Otherwise tap Set to heat.",
   "material.loaded": "Load finished, nozzle off.",
   "material.loaded_check": "Load ended, nozzle off. Tap Done if clean filament came out. If not, heat and load again, matey.",
-  "material.loaded_name": "Load finished, nozzle off. If it be another booty, pick it under Set the Booty now.",
+  "material.loaded_name": "Nozzle off. Tap Done if this came out clean. Other booty? Pick it under Set the Booty.",
   "material.in_nozzle": "Already in yer nozzle",
   "material.cancelling": "Stopping yer filament and cooling...",
   "material.heat_unconfirmed": "Heat change unconfirmed. Check yer target before continuing.",

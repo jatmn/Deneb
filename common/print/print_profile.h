@@ -74,6 +74,7 @@ typedef struct {
     /* What a print may count on: the selected material once it is confirmed as
      * loaded. Empty until then, so that it matches no job. */
     char confirmed[64];
+    char nozzle[64];    /* its size, empty if none is set */
 } deneb_print_profile_materials_t;
 /* -1 if the settings cannot be read. Then nothing is confirmed. */
 int deneb_print_profile_read_materials(deneb_print_profile_materials_t *out);
@@ -86,6 +87,8 @@ void deneb_print_profile_read_loaded_nozzle_size(char *out, size_t out_sz);
 /* Width of the set nozzle relative to 0.4 mm. UltiMaker scales the speed of
  * loading and priming with it, not with the area of the opening. */
 float deneb_print_profile_nozzle_ratio(void);
+/* The same for a size that was read before. The default if it is not valid. */
+float deneb_print_profile_nozzle_size_ratio(const char *size);
 int deneb_print_profile_normalize_nozzle_size(const char *value,
                                               char *out,
                                               size_t out_sz);
@@ -94,6 +97,10 @@ void deneb_print_profile_normalize_nozzle_id(const char *value,
                                              char *out,
                                              size_t out_sz);
 void deneb_print_profile_material_details(const char *guid, deneb_material_record_t *out);
+/* Brand, type and color, for a person who has to tell two profiles apart. -1 and
+ * an empty text without a profile. DENEB_PRINT_PROFILE_FULL_NAME holds them all. */
+#define DENEB_PRINT_PROFILE_FULL_NAME 128
+int deneb_print_profile_material_full_name(const char *guid, char *out, size_t out_sz);
 void deneb_print_profile_material_name_from_guid(const char *guid,
                                                  char *out,
                                                  size_t out_sz);

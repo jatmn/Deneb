@@ -10,6 +10,10 @@ static inline const char *deneb_save_error_key(int result)
     return result == DENEB_SAVE_UNCONFIRMED ? "settings.save_unconfirmed" : "settings.save_failed";
 }
 
+/* deneb_print_profile_read_materials with the time limit of a save, for a
+ * caller that has other work to do. */
+int deneb_settings_read_materials(deneb_print_profile_materials_t *out);
+
 /* Supply the expected key and a validated assignment. Every save uses
  * its own delta directory, including on the legacy overlay. */
 int deneb_settings_save(char *option, char *assignment);
@@ -33,9 +37,9 @@ void deneb_settings_confirm_material(const char *guid);
  * the nozzle. Returns zero if that is saved, or was already. */
 int deneb_settings_confirm_load(void);
 
-/* The filament leaves the nozzle. No print may count on the selected material
- * until a person confirms that it is loaded again. The print service refuses
- * an unload without this record. */
-int deneb_settings_unload_material(void);
+/* The filament is about to leave the nozzle, or another one to go in. No print
+ * may count on the selected material until a person confirms that it is
+ * loaded. The print service refuses a load or an unload without this record. */
+int deneb_settings_unconfirm_material(void);
 
 #endif

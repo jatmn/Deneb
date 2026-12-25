@@ -89,7 +89,7 @@ static int run_uci(char *delta, char *operation, char *argument, int64_t deadlin
         if (output >= 0 && (dup2(output, STDOUT_FILENO) < 0 || fcntl(STDOUT_FILENO, F_SETFD, 0)))
             _exit(127);
         if (setsid() >= 0)
-            execve(DENEB_SETTINGS_UCI, delta ? save : query, env);
+            execvpe(DENEB_SETTINGS_UCI, delta ? save : query, env);
         _exit(127);
     }
     if (child < 0)
@@ -131,17 +131,22 @@ static int read_materials(int64_t deadline, deneb_print_profile_materials_t *out
 {
     int channel[2];
     if (pipe2(channel, O_CLOEXEC))
-        return -1;
+        return deneb_print_profile_parse_materials(NULL, out);
     int rc = run_uci(NULL, "show", DENEB_PROFILE_SHOW, deadline, NULL, channel[1]);
     close(channel[1]);
     FILE *shown = fdopen(channel[0], "r");
-    if (rc || deneb_print_profile_parse_materials(shown, out))
+    if (deneb_print_profile_parse_materials(rc ? NULL : shown, out))
         rc = -1;
     if (shown)
         fclose(shown);
     else
         close(channel[0]);
     return rc;
+}
+
+int deneb_settings_read_materials(deneb_print_profile_materials_t *out)
+{
+    return read_materials(now_ms() + DENEB_SETTINGS_TIMEOUT_MS, out);
 }
 
 #ifdef SETTINGS_IMAGE
@@ -264,7 +269,7 @@ int deneb_settings_confirm_load(void)
 
 typedef char material_record_t[sizeof(DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=") + 36];
 
-static int plan_unload(const deneb_print_profile_materials_t *now, void *record)
+static int plan_record(const deneb_print_profile_materials_t *now, void *record)
 {
     if (now->older[0])
         return 0;
@@ -274,11 +279,11 @@ static int plan_unload(const deneb_print_profile_materials_t *now, void *record)
     return 1;
 }
 
-int deneb_settings_unload_material(void)
+int deneb_settings_unconfirm_material(void)
 {
     material_record_t record = "";
     char *const changes[] = {record, NULL};
-    return deneb_settings_save_planned(plan_unload, record, changes);
+    return deneb_settings_save_planned(plan_record, record, changes);
 }
 
 void deneb_settings_confirm_material(const char *guid)

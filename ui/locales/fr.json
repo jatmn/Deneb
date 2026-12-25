@@ -209,7 +209,7 @@
   "material.choose_first": "Nouveau matériau ? Choisissez-le d'abord dans Définir le matériau. Sinon, touchez Définir.",
   "material.loaded": "Chargement terminé, buse éteinte.",
   "material.loaded_check": "Buse éteinte. Touchez Terminé si du filament propre est sorti. Sinon, chauffez et rechargez.",
-  "material.loaded_name": "Buse éteinte. Autre matériau ? Choisissez-le maintenant dans Définir le matériau.",
+  "material.loaded_name": "Buse éteinte. S'il est sorti propre, touchez Terminé. Autre ? Voir Définir le matériau.",
   "material.in_nozzle": "Déjà dans la buse",
   "material.cancelling": "Arrêt du mouvement et refroidissement...",
   "material.heat_unconfirmed": "Changement non confirmé. Vérifiez la température cible avant de continuer.",

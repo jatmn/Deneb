@@ -185,6 +185,7 @@ int deneb_print_profile_parse_materials(FILE *shown, deneb_print_profile_materia
         if (whole_line) {
             copy_shown_value(line, DENEB_PROFILE_MATERIAL_KEY, out->selected);
             copy_shown_value(line, DENEB_PROFILE_NOZZLE_MATERIAL_KEY, out->older);
+            copy_shown_value(line, DENEB_PROFILE_SECTION "nozzle_size", out->nozzle);
         }
         whole_line = strchr(line, '\n');
         any = true;
@@ -261,12 +262,18 @@ int deneb_print_profile_normalize_nozzle_size(const char *value,
     return 0;
 }
 
+float deneb_print_profile_nozzle_size_ratio(const char *size)
+{
+    char normalized[24];
+    (void)deneb_print_profile_normalize_nozzle_size(size, normalized, sizeof(normalized));
+    return strtof(normalized, NULL) / 0.4f;
+}
+
 float deneb_print_profile_nozzle_ratio(void)
 {
     char size[24];
     deneb_print_profile_read_loaded_nozzle_size(size, sizeof(size));
-    (void)deneb_print_profile_normalize_nozzle_size(size, size, sizeof(size));
-    return strtof(size, NULL) / 0.4f;
+    return deneb_print_profile_nozzle_size_ratio(size);
 }
 
 void deneb_print_profile_normalize_nozzle_id(const char *value,
@@ -319,6 +326,21 @@ void deneb_print_profile_material_details(const char *guid, deneb_material_recor
     snprintf(out->brand, sizeof(out->brand), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_BRAND);
     deneb_print_profile_material_type_from_guid(guid, out->type, sizeof(out->type));
     deneb_print_profile_material_color_from_guid(guid, out->color, sizeof(out->color));
+}
+
+int deneb_print_profile_material_full_name(const char *guid, char *out, size_t out_sz)
+{
+    if (!out || out_sz == 0)
+        return -1;
+    const char *label = deneb_print_profile_material_label_from_guid(guid);
+    deneb_material_record_t record;
+    if (label)
+        snprintf(out, out_sz, "%s", label);
+    else if (imported_material(guid, &record))
+        snprintf(out, out_sz, "%s %s %s", record.brand, record.type, record.color);
+    else
+        out[0] = '\0';
+    return out[0] ? 0 : -1;
 }
 
 void deneb_print_profile_material_name_from_guid(const char *guid,

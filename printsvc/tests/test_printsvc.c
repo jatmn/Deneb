@@ -27,6 +27,7 @@
 #include <dirent.h>
 #include <sys/ioctl.h>
 #include <sys/inotify.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include "macro_control.h"
 #include "macro_registry.h"
@@ -5555,8 +5556,23 @@ static void test_unconfirmed_material_registration(void)
     f = fopen(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, "w");
     assert(f && fputs(abs, f) >= 0 && !fclose(f));
     deneb_settings_confirm_material(pla);
-    assert(deneb_settings_unload_material() && deneb_settings_confirm_load());
+    assert(deneb_settings_unconfirm_material() && deneb_settings_confirm_load());
     assert(!unlink("unreadable") && !strcmp(older_material(), abs));
+
+    /* The same without a free file handle for the answer. The caller uses the
+     * nozzle size for a jog even then. */
+    deneb_print_profile_materials_t kept;
+    struct rlimit files, none;
+    assert(!getrlimit(RLIMIT_NOFILE, &files));
+    none = files;
+    none.rlim_cur = 3;
+    memset(&kept, 'x', sizeof(kept));
+    assert(!setrlimit(RLIMIT_NOFILE, &none));
+    int unread = deneb_settings_read_materials(&kept);
+    assert(!setrlimit(RLIMIT_NOFILE, &files));
+    assert(unread && !*kept.nozzle && !*kept.confirmed && !*kept.older);
+    assert(!strcmp(kept.selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
+    assert(deneb_print_profile_nozzle_size_ratio(kept.nozzle) == 1.0f);
 
     /* A confirmed load leaves nothing of the older material. */
     assert(!deneb_settings_confirm_load() && !strcmp(older_material(), ""));
@@ -5566,13 +5582,13 @@ static void test_unconfirmed_material_registration(void)
 
     /* After an unload the selected material is not loaded any more. The
      * record of an older one stays, because its rest is still in the nozzle. */
-    assert(!deneb_settings_unload_material() && !strcmp(older_material(), abs));
+    assert(!deneb_settings_unconfirm_material() && !strcmp(older_material(), abs));
     assert(!unlink(DENEB_PROFILE_NOZZLE_MATERIAL_KEY));
     f = fopen(DENEB_PROFILE_MATERIAL_KEY, "w");
     assert(f && fputs(pla, f) >= 0 && !fclose(f));
     assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 327, &job));
     assert(job.should_start_immediately);
-    assert(!deneb_settings_unload_material() && !strcmp(older_material(), pla));
+    assert(!deneb_settings_unconfirm_material() && !strcmp(older_material(), pla));
     assert(!deneb_pending_job_registration_prepare("test.gcode", NULL, NULL, NULL, 328, &job));
     assert(!job.should_start_immediately && job.job.material_change_required);
     assert(!*job.job.origin_material_guid);
@@ -5583,7 +5599,7 @@ static void test_unconfirmed_material_registration(void)
      * its record: a record that names nothing would not be one. */
     f = fopen(DENEB_PROFILE_MATERIAL_KEY, "w");
     assert(f && fputs("PLA", f) >= 0 && !fclose(f));
-    assert(!deneb_settings_unload_material());
+    assert(!deneb_settings_unconfirm_material());
     assert(!strcmp(older_material(), DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
     assert(!unlink(DENEB_PROFILE_NOZZLE_MATERIAL_KEY));
 

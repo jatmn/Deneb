@@ -61,6 +61,7 @@ set(DENEB_PRINTSVC_LIB_SOURCES
     ../common/print/print_history.c
     ../common/print/print_record.c
     ../common/print/record_file.c
+    ../common/print/settings_store.c
     ../common/print/print_action_dispatch.c
     ../common/print/print_job_file.c
     ../common/print/print_job_summary.c
@@ -129,6 +130,10 @@ set_source_files_properties(
 
 add_library(deneb-printsvc-core STATIC ${DENEB_PRINTSVC_LIB_SOURCES})
 target_link_libraries(deneb-printsvc-core PUBLIC m pthread)
+if(BUILD_HOST_STUB)
+    # Host tests put their own uci in PATH.
+    target_compile_definitions(deneb-printsvc-core PRIVATE DENEB_SETTINGS_UCI="uci")
+endif()
 
 option(DENEB_IMAGE_STORAGE "Require accepted microSD storage in the Deneb image" OFF)
 option(DENEB_STORAGE_SESSION "Build a manual existing-card probe for supervised RAM use" OFF)
@@ -213,9 +218,7 @@ endif()
 add_executable(deneb-printsvc-tests
     tests/test_printsvc.c
     ../common/print/pending_job_dispatch.c
-    ../common/print/settings_store.c
 )
-target_compile_definitions(deneb-printsvc-tests PRIVATE DENEB_SETTINGS_UCI="./uci")
 # Test setup as well as checks use assert(), even in a Release host build.
 target_compile_options(deneb-printsvc-tests PRIVATE -UNDEBUG)
 target_link_libraries(deneb-printsvc-tests PRIVATE

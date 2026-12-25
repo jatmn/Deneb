@@ -143,8 +143,14 @@ static void test_material_identity(void)
     assert(!strcmp(details.brand, "Sample") && !strcmp(details.type, "PETG"));
     deneb_print_profile_material_details(builtin, &details);
     assert(!strcmp(details.brand, "Generic") && !strcmp(details.type, "PLA"));
+    /* The question after a load has to tell two profiles of one type apart. */
+    char name[DENEB_PRINT_PROFILE_FULL_NAME];
+    assert(!deneb_print_profile_material_full_name(upper, name, sizeof(name)));
+    assert(!strcmp(name, "Sample PETG Blue"));
+    assert(!deneb_print_profile_material_full_name(builtin, name, sizeof(name)));
+    assert(!strcmp(name, "Generic PLA"));
+    assert(deneb_print_profile_material_full_name(id, name, sizeof(name)) < 0 && !*name);
     /* Pending jobs name a material by type, never by its internal ID. */
-    char name[64];
     deneb_print_profile_material_name_from_guid(upper, name, sizeof(name));
     assert(!strcmp(name, "PETG") && !leases);
     deneb_print_profile_material_name_from_guid(builtin, name, sizeof(name));

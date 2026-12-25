@@ -369,7 +369,8 @@ add_executable(deneb-upload-marker-tests tests/test_upload_marker.c src/api_http
     ../common/print/print_job_file.c ../common/print/print_job_review.c ../common/print/print_job_summary.c
     ../common/print/print_profile.c ../common/print/print_record.c ../common/print/print_state_rules.c
     ../common/print/print_string.c ../common/print/print_timing_rules.c ../common/print/printer_identity.c
-    ../common/print/record_file.c ../common/print/sha256.c ../common/print/status_payload.c
+    ../common/print/record_file.c ../common/print/settings_store.c
+    ../common/print/sha256.c ../common/print/status_payload.c
     ../common/print/status_state.c)
 target_include_directories(deneb-upload-marker-tests PRIVATE ${DENEB_API_INCLUDE_DIRS})
 target_compile_definitions(deneb-upload-marker-tests PRIVATE

@@ -149,22 +149,23 @@ static void drain(void)
     assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
 }
 
-/* The nozzle size that the owner has set, as uci returns it */
-/* The settings with this nozzle, and with a material that may still be in it */
-static void write_settings(const char *dir, const char *size, const char *older)
+/* The settings with this nozzle, and with a material that may still be in it.
+ * They answer only a read with a time limit. */
+static void write_settings(const char *dir, const char *size, const char *older, const char *first)
 {
     char path[128];
     snprintf(path, sizeof(path), "%s/uci", dir);
     FILE *f = fopen(path, "w");
     assert(f);
-    fprintf(f, "#!/bin/sh\n[ \"$2\" = show ] && echo \"" DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='%s'\"\n"
-            "[ \"$2 $3\" = \"get " DENEB_PROFILE_SECTION "nozzle_size\" ] && echo %s\nexit 0\n", older, size);
+    fprintf(f, "#!/bin/sh\n%s\n[ \"$2\" = show ] || exit 1\n"
+            "echo \"" DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='%s'\"\n"
+            "echo \"" DENEB_PROFILE_SECTION "nozzle_size='%s'\"\n", first, older, size);
     assert(!fclose(f) && !chmod(path, 0700));
 }
 
 static void set_nozzle(const char *dir, const char *size)
 {
-    write_settings(dir, size, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    write_settings(dir, size, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "");
 }
 
 /* All lines reached the controller, in this order. */
@@ -521,19 +522,20 @@ int main(int argc, char **argv)
         drain();
         assert(submit(last_frame) < 0 && !svc.gcode_queue_active);
     }
-    /* Without the record, a print could start with an empty nozzle. The
-     * settings may also be unreadable. Load is not concerned. */
-    for (int readable = 0; readable < 2; ++readable) {
-        if (readable) {
-            write_settings(tools, "0.4", "");
-        } else {
-            char uci[128];
-            snprintf(uci, sizeof(uci), "%s/uci", tools);
-            assert(!unlink(uci));
-        }
+    /* Without the record, a print could start with an empty nozzle or with
+     * another material. Settings that fail or hang do not show it. */
+    enum { NOT_RECORDED, FAILS, HANGS };
+    for (int settings = NOT_RECORDED; settings <= HANGS; ++settings) {
+        write_settings(tools, "0.4", settings ? DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID : "",
+                       settings == HANGS ? "sleep 10" : settings ? "exit 1" : "");
         uint64_t before = svc.status.manual_id;
-        assert(action("unload", 210, 210) < 0 && !svc.gcode_queue_active);
-        assert(svc.status.manual_id == before && svc.status.head_t_set == 210);
+        for (int load = 0; load < 2; ++load) {
+            long long asked = deneb_service_context_monotonic_ms();
+            assert(action(load ? "load" : "unload", 210, 210) < 0 && !svc.gcode_queue_active);
+            assert(deneb_service_context_monotonic_ms() - asked < 4000);
+            assert(svc.status.manual_id == before && svc.status.head_t_set == 210);
+            measured("T0:210/210\n");
+        }
     }
     set_nozzle(tools, "0.4");
     assert(!action("unload", 210, 210));
