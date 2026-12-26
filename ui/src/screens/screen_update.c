@@ -164,7 +164,8 @@ static void refresh_list(void)
 
     scan_updates();
 
-    list = ui_create_card(update_screen, 304, 108, 6);
+    list = ui_create_card(update_screen, 304, 0, 6);
+    lv_obj_set_flex_grow(list, 1);
     lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_gap(list, 4, 0);
     lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE);

@@ -880,6 +880,8 @@ jobs:
           cmake "${gen[@]}" -S ui -B build/interactive -DDENEB_RAM_PREVIEW=ON -DDENEB_STATUS_ONLY=ON \
             -DDENEB_RELEASE_CHECK=OFF
           cmake --build build/interactive --target deneb-ui --parallel "$half"
+          ctest --test-dir build/interactive --output-on-failure --no-tests=error \
+            -R '^deneb-catalog-' < /dev/null
 
           status=0
           wait "$pid_test" || status=$?

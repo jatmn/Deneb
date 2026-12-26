@@ -23,7 +23,9 @@ The panel is small and used with a finger, so these rules hold for every page:
 The renderer checks the first rule. It stops with
 `<page> leaves <n> rows empty at the bottom` when more than 10 rows have a
 single color there. CI runs it for the whole catalog as the test
-`deneb-catalog-height`, so add an example for each new page.
+`deneb-catalog-height`, in the installed, RAM preview and plain host builds.
+Add an example for each new page. The length of a list varies, so put the
+rows in a card that fills the page.
 
 ## Regenerate the installed examples
 
