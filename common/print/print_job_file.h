@@ -112,6 +112,14 @@ int deneb_print_job_file_extract_ufp_thumbnail(const char *ufp_path,
 /* Borrow both descriptors. The output is an empty private stage. */
 int deneb_print_job_file_extract_ufp_thumbnail_fd(int source, int output);
 void deneb_print_job_file_clear_active_thumbnail(void);
+/* Unpack each member of a ZIP archive whose name ends in extension, one at a
+ * time. data is NULL for a member that is damaged, larger than max_size or
+ * packed with another method than DEFLATE. Every directory entry takes one from
+ * entries. Returns -1 if this is no complete ZIP archive or entries ran out. */
+typedef void (*deneb_archive_member_cb)(void *context, const unsigned char *data, size_t size);
+int deneb_print_job_file_read_archive(int fd, const char *extension, size_t max_size,
+                                      unsigned *entries, deneb_archive_member_cb take,
+                                      void *context);
 int deneb_print_job_file_sanitize_name(const char *name, char *out,
                                        size_t out_sz);
 int deneb_print_job_file_spool_path(const char *name, char *out,

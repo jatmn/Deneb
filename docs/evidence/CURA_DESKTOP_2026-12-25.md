@@ -39,6 +39,22 @@ of the image, the last one with the program of
 | **Refresh** in that window before **Add**, restart of Cura | The printer is found again |
 | The DHCP server gives the printer another address | Cura drops the old connection and connects to the new address within 45 seconds, without any action. The next print starts there |
 
+## Materials from a USB drive
+
+Files that Cura wrote, on a FAT32 drive in the emulated printer, read with
+**Set Material → Import Material**. The archives came from Cura's own export
+functions, called by a script. The material catalog on the card was empty before
+each run.
+
+| File | Result |
+| --- | --- |
+| `.ufp` print job in a folder, sliced with a material duplicated and unlinked in Cura | One material saved, with its brand, type, color and temperature. It can be selected |
+| `.ufp` print job with Generic PLA, and a `.umm` archive with all 281 profiles of Cura | 21 saved. 83 are built in at this version or a newer one, and 177 are for other filament. One of these is `xyzprinting_petg` with its invalid GUID. Reading takes 0.3 seconds in emulation |
+
+Before this change the page showed **Import Material: 0** for the second drive.
+Cura shows **Sync with Printers**, which saves the `.umm` archive, for the S series
+and Factor printers only, not for a 2+ Connect.
+
 ## Found and corrected
 
 - **Add printer by IP** ended Cura. It expects `firmware` as text and got an
@@ -54,6 +70,7 @@ of the image, the last one with the program of
   ([#803](https://github.com/jatmn/Deneb/pull/803)).
 - A card that was taken out and put back was called unusable until a
   restart ([#804](https://github.com/jatmn/Deneb/pull/804)).
+- The touchscreen did not import the `.ufp` and `.umm` files of Cura.
 - After the printer got another address, Cura kept the old one and showed the
   printer as offline ([#808](https://github.com/jatmn/Deneb/pull/808)).
 

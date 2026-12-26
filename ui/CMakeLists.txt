@@ -873,9 +873,14 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(deneb-image-install-disabled-tests PRIVATE DENEB_USB_MEDIA DENEB_IMAGE_ADMIN)
 
     add_executable(deneb-usb-tests tests/test_usb_media.c ../common/print/diagnostics_export.c
-        ../common/print/diagnostics_log_extract.c ../common/print/material_catalog.c)
+        ../common/print/diagnostics_log_extract.c ../common/print/material_catalog.c
+        ../common/print/print_job_file.c ../common/print/print_profile.c
+        ../common/print/print_state_rules.c)
     target_include_directories(deneb-usb-tests PRIVATE ${DENEB_UI_INCLUDE_DIRS})
-    target_link_libraries(deneb-usb-tests PRIVATE m pthread)
+    target_compile_definitions(deneb-usb-tests PRIVATE DENEB_TEST_CMAKE="${CMAKE_COMMAND}")
+    target_compile_options(deneb-usb-tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(deneb-usb-tests PRIVATE -Wl,--gc-sections)
+    target_link_libraries(deneb-usb-tests PRIVATE deneb-lvgl m pthread)
     add_test(NAME deneb-usb-tests COMMAND deneb-usb-tests)
 
     add_executable(deneb-usb-jobs-tests tests/test_usb_jobs.c src/usb_jobs.c src/print_import.c

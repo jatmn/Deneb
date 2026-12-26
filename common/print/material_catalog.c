@@ -303,11 +303,31 @@ static void scan_material_settings(material_settings_t *s, char ch)
     }
 }
 
-/* 1.75 mm filament has the same brands, types and names. */
-#define MATERIAL_OTHER_DIAMETER 1
+/* A profile in an open file or, with data, in memory. */
+typedef struct {
+    int fd;
+    const unsigned char *data;
+    size_t size;
+} profile_source_t;
 
-/* With a record, the whole profile is read: the settings come last. */
-static int parse_material_fd(int fd, char *guid, size_t guid_sz,
+static ssize_t read_source(profile_source_t *source, void *buf, size_t size)
+{
+    if (!source->data)
+        return read(source->fd, buf, size);
+    if (size > source->size)
+        size = source->size;
+    memcpy(buf, source->data, size);
+    source->data += size;
+    source->size -= size;
+    return (ssize_t)size;
+}
+
+/* For filament that does not fit this printer, and refused in any case. */
+#define INVALID_OTHER_DIAMETER (-2)
+
+/* With a record, the whole profile is read: the settings come last. 1.75 mm
+ * filament has the same brands, types and names. */
+static int parse_source(profile_source_t source, char *guid, size_t guid_sz,
                              int *version, deneb_material_record_t *record)
 {
     deneb_material_record_t scratch = {0};
@@ -315,7 +335,7 @@ static int parse_material_fd(int fd, char *guid, size_t guid_sz,
     if (!record)
         record = &scratch;
     unsigned char chunk[512];
-    size_t remaining = 128 * 1024;
+    size_t remaining = DENEB_MATERIAL_PROFILE_MAX;
     char guid_value[64];
     char version_str[32];
     material_tag_t guid_tag = {
@@ -327,6 +347,7 @@ static int parse_material_fd(int fd, char *guid, size_t guid_sz,
         .value = version_str, .capacity = sizeof(version_str)
     };
     int result = -1;
+    bool identified = false;
     material_settings_t settings = {0};
     material_tag_t extra[] = {
         {.open_tag="<brand>", .close_tag="</brand>", .value=record->brand, .capacity=sizeof(record->brand)},
@@ -334,12 +355,12 @@ static int parse_material_fd(int fd, char *guid, size_t guid_sz,
         {.open_tag="<color>", .close_tag="</color>", .value=record->color, .capacity=sizeof(record->color)}
     };
 
-    if (fd < 0 || !guid || !guid_sz || !version)
+    if ((source.fd < 0 && !source.data) || !guid || !guid_sz || !version)
         return -1;
 
     while (remaining > 0) {
         size_t request = remaining < sizeof(chunk) ? remaining : sizeof(chunk);
-        ssize_t n = read(fd, chunk, request);
+        ssize_t n = read_source(&source, chunk, request);
         if (n < 0 && errno == EINTR)
             continue;
         if (n < 0)
@@ -359,17 +380,16 @@ static int parse_material_fd(int fd, char *guid, size_t guid_sz,
                 scan_material_tag(&guid_tag, chunk[i]) < 0 ||
                 scan_material_tag(&version_tag, chunk[i]) < 0)
                 goto done;
-            if (result && guid_tag.done && version_tag.done) {
+            if (!identified && guid_tag.done && version_tag.done) {
+                identified = true;
                 if (deneb_material_catalog_guid_is_safe(guid_value) &&
                     parse_nonnegative_int(version_str, version) == 0) {
                     memcpy(guid, guid_value, guid_tag.trimmed + 1);
                     result = 0;
                 }
-                if (result)
+                if (identity_only)
                     goto done;
             }
-            if (!result && identity_only)
-                goto done;
         }
     }
 
@@ -377,11 +397,17 @@ done:
     if (extra[0].done != 1 || extra[1].done != 1 || extra[2].done != 1)
         record->brand[0] = '\0';
     record->print_temp_c = settings.temperature ? settings.temperature : settings.general;
-    if (!result && settings.diameter > 0 && (settings.diameter < 2.5f || settings.diameter >= 3.5f)) {
+    if (settings.diameter > 0 && (settings.diameter < 2.5f || settings.diameter >= 3.5f)) {
         record->brand[0] = '\0';
-        result = MATERIAL_OTHER_DIAMETER;
+        result = result ? INVALID_OTHER_DIAMETER : DENEB_MATERIAL_OTHER_DIAMETER;
     }
     return result;
+}
+
+static int parse_material_fd(int fd, char *guid, size_t guid_sz,
+                             int *version, deneb_material_record_t *record)
+{
+    return parse_source((profile_source_t){.fd = fd}, guid, guid_sz, version, record);
 }
 
 int deneb_material_catalog_parse_fd(int fd, char *guid, size_t guid_sz, int *version)
@@ -767,19 +793,32 @@ int deneb_material_catalog_store_file(const char *path, const char *catalog_dir,
     return store_record(catalog_dir, &record);
 }
 
-int deneb_material_catalog_parse_record_fd(int fd, deneb_material_record_t *record)
+static int parse_record(profile_source_t source, deneb_material_record_t *record)
 {
     if (!record)
         return -1;
     memset(record, 0, sizeof(*record));
-    if (parse_material_fd(fd, record->guid, sizeof(record->guid), &record->version, record)) {
+    int rc = parse_source(source, record->guid, sizeof(record->guid), &record->version, record);
+    if (rc) {
         memset(record, 0, sizeof(*record));
-        return -1;
+        return rc;
     }
     /* Keep only complete labels. A partial record is identity only. */
     if (!safe_labels(record))
         record->brand[0] = record->type[0] = record->color[0] = '\0';
     return 0;
+}
+
+int deneb_material_catalog_parse_record_fd(int fd, deneb_material_record_t *record)
+{
+    return parse_record((profile_source_t){.fd = fd}, record) ? -1 : 0;
+}
+
+int deneb_material_catalog_parse_record(const void *data, size_t size,
+                                        deneb_material_record_t *record)
+{
+    int rc = data ? parse_record((profile_source_t){-1, data, size}, record) : -1;
+    return rc == INVALID_OTHER_DIAMETER ? DENEB_MATERIAL_OTHER_DIAMETER : rc;
 }
 
 /* Every field must end inside its array. Unsafe labels are dropped,
