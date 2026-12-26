@@ -45,6 +45,8 @@ bool backend_zmq_awaiting_removal(void);
 const char *backend_zmq_get_client_status_label(void);
 bool backend_zmq_get_cleanup_job(deneb_print_job_summary_t *summary);
 void backend_zmq_get_job_summary(deneb_print_job_summary_t *summary);
+/* The same for the cluster job list, which has states for preparing and pausing. */
+void backend_zmq_get_cluster_job_summary(deneb_print_job_summary_t *summary);
 /* Observe each accepted status, including transitions within a single poll. */
 void backend_zmq_set_job_observer(void (*observer)(const printer_state_t *));
 void backend_zmq_get_printer_status_response(

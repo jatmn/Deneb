@@ -577,7 +577,7 @@ void api_cluster_print_jobs_get(const http_request_t *req, http_response_t *resp
             return;
         }
     } else {
-        backend_zmq_get_job_summary(&summary);
+        backend_zmq_get_cluster_job_summary(&summary);
     }
     if (!summary.active) {
         if (serve_pending_cluster_job(resp))
