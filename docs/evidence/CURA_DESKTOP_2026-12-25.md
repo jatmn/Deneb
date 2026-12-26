@@ -7,7 +7,9 @@ published Deneb plugin 0.1.4. The other end was the
 [installed image on an emulated printer](INSTALLED_IMAGE_EMULATION_2026-12-24.md)
 (`main` at `ad4363a0`), with the touchscreen, Web and print service programs
 of the pull requests below. The two shared a private network without any
-other device. No printer, UltiMaker account or cloud service was used.
+other device. It carried multicast only in the
+[second part](#discovery-over-mdns) of the run. No printer, UltiMaker account
+or cloud service was used.
 
 | Check | Result |
 | --- | --- |
@@ -24,10 +26,22 @@ other device. No printer, UltiMaker account or cloud service was used.
 | The same card put back | **Print from USB** on the touchscreen finds the card and its files again. The next upload from Cura prints |
 | **Manage in browser**, **Manage printer** | Open **Jobs** and **Status** |
 
+## Discovery over mDNS
+
+For this part the emulated printer sat on a network with multicast and got its
+address from a DHCP server.
+
+| Check | Result |
+| --- | --- |
+| **UltiMaker printer → Add local printer** | Cura lists the printer by itself as `<name> (Deneb UM2C)`, type Ultimaker 2+ Connect. It is online after **Add** |
+| **Refresh** in that window before **Add**, restart of Cura | The printer is found again |
+| The DHCP server gives the printer another address | Cura drops the old connection and connects to the new address within 45 seconds, without any action. The next print starts there |
+
 ## Found and corrected
 
-- **Add printer by IP** ended Cura, because it takes the stated machine type
-  for a number ([#798](https://github.com/jatmn/Deneb/pull/798)).
+- **Add printer by IP** ended Cura. It expects `firmware` as text and got an
+  object. Deneb also stated a machine type and a version that Cura does not
+  accept ([#798](https://github.com/jatmn/Deneb/pull/798)).
 - Both browser links gave a 404 page ([#799](https://github.com/jatmn/Deneb/pull/799)).
 - **Override** was answered with OK and did nothing ([#800](https://github.com/jatmn/Deneb/pull/800)).
 - Cura offered Pause while the printer refused it, and did not show the
@@ -38,11 +52,15 @@ other device. No printer, UltiMaker account or cloud service was used.
   ([#803](https://github.com/jatmn/Deneb/pull/803)).
 - A card that was taken out and put back was called unusable until a
   restart ([#804](https://github.com/jatmn/Deneb/pull/804)).
+- After the printer got another address, Cura kept the old one and showed the
+  printer as offline ([#808](https://github.com/jatmn/Deneb/pull/808)).
 
 ## Limits
 
-- Discovery over mDNS was not part of this run. The private network carried
-  no multicast.
+- **Refresh** while the printer is connected stops the updates in **Monitor**
+  until Cura restarts. This is Cura's own handling: it closes the connection
+  and does not replace it.
 - Cura for Windows and macOS was not used.
+- Access points that filter multicast were not part of this run.
 - Real Wi-Fi, a real microSD card, heat and motion need a printer
   ([issue 366](https://github.com/jatmn/Deneb/issues/366)).
