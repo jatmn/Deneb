@@ -112,8 +112,9 @@ conf_sockets() {
     sed -n 's/^\$SERVER\["socket"\] == "\([^"]*\)" {$/\1/p' "$1"
 }
 
-# proxied FILE SCHEME: URL prefixes that lighttpd proxies for SCHEME.
-# A small condition stack follows the nesting of lighttpd blocks.
+# proxied FILE SCHEME: URL prefixes that lighttpd proxies for SCHEME, and
+# single paths with "=" in front. A small condition stack follows the nesting
+# of lighttpd blocks.
 proxied() {
     awk -v scheme="$2" '
         function trim(s) { gsub(/^[ \t}]+|[ \t{]+$/, "", s); sub(/^else[ \t]+/, "", s); return s }
@@ -124,7 +125,10 @@ proxied() {
             in_scheme = 0; url = ""
             for (i = 0; i < depth; i++) {
                 if (cond[i] == "$HTTP[\"scheme\"] == \"" scheme "\"") in_scheme = 1
-                if (cond[i] ~ /^\$HTTP\["url"\] =\^ "/) { url = cond[i]; sub(/^[^"]*"[^"]*"[^"]*"/, "", url); sub(/".*/, "", url) }
+                if (cond[i] ~ /^\$HTTP\["url"\] =[\^=] "/) {
+                    url = cond[i]; sub(/^[^"]*"[^"]*"[^"]*"/, "", url); sub(/".*/, "", url)
+                    if (cond[i] ~ /\] == "/) url = "=" url
+                }
             }
             if (in_scheme) print url
         }
@@ -563,7 +567,11 @@ selftest() {
     seed http-api
     sed -i 's|^    } else \$HTTP\["url"\] =^ "/api/" {$|    } else $HTTP["url"] =^ "/api/" {\n        proxy.server = ( "" => ( "host" => ( "socket" => "/var/run/deneb-api.sock" ) ) )|' \
         "$fixture/image/packages/deneb-web/files/lighttpd.conf"
-    expect_failure 'the Web API over plain HTTP' "facts: the sources have 'http-proxy /api/ /cluster-api/v1/'"
+    expect_failure 'the Web API over plain HTTP' "facts: the sources have 'http-proxy /api/ /cluster-api/v1/ =/api/v1/system'"
+
+    seed http-system-prefix
+    sed -i 's|\["url"\] == "/api/v1/system"|["url"] =^ "/api/v1/system"|' "$fixture/image/packages/deneb-web/files/lighttpd.conf"
+    expect_failure 'more than one Web API path over plain HTTP' "facts: the sources have 'http-proxy /api/v1/system /cluster-api/v1/'"
 
     seed material-limit
     sed -i 's/server.max-request-size = 128$/server.max-request-size = 256/' "$fixture/image/packages/deneb-web/files/lighttpd.conf"

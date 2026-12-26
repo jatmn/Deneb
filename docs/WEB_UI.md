@@ -38,7 +38,8 @@ the service and the touchscreen says that the clock is not set.
 
 - Use [HTTPS on port 443](evidence/WEB_HTTPS_2026-12-11.md) for pages and
   Web actions. The full proxy redirects plain HTTP page GET and HEAD requests
-  and denies plain Web API requests. The bundled client sends the required
+  and denies plain Web API requests, except `GET /api/v1/system` for Cura.
+  The bundled client sends the required
   `X-Deneb-Request: 1` on writes to `/api/`. Cross-origin access is disabled.
 - Native Cura clients can upload and control jobs without Web credentials
   over `/cluster-api/v1/`, including on HTTP port 80. Hiding Web pages leaves
@@ -290,7 +291,11 @@ main status and job routes.
   the reply is HTTP 503 with a `message`, never "not connected". Only the
   installed image can read the switch, so other builds always answer 503
 - `GET /api/v1/print_job` — current print job
-- `GET /api/v1/system` — system information
+- `GET /api/v1/system` — system information, also over plain HTTP. Cura reads it
+  when a person [adds the printer by address](CURA_INTEGRATION.md#discovery-model),
+  so `firmware` is the version for Cura and `hardware.typeid` the machine that
+  mDNS announces by default. `/api/v1/system/firmware` returns the version of
+  Deneb and `/api/v1/system/hardware` UltiMaker's machine number, `9065`
 - `POST /api/v1/deneb/admin/upload` — interactive HTTPS clients send
   `reserve` as plain text to obtain a key for one submission.
 - `GET /api/v1/deneb/admin/activity` — installed HTTPS administration after
@@ -466,7 +471,8 @@ The [mDNS service](../web/init/deneb-mdns.init) reads these UCI options
 at startup. The [image defaults](../image/packages/deneb-ui/files/deneb.config)
 omit the `mdns` section, so the service uses the values below. To override
 them, create the section with `uci set deneb.mdns=mdns` if absent, set the
-desired options and run `uci commit deneb`.
+desired options, run `uci commit deneb` and restart `deneb-mdns`. They change the
+announcement only: `GET /api/v1/system` always returns the defaults.
 
 | UCI option | Default |
 | --- | --- |

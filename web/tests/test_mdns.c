@@ -222,6 +222,8 @@ ssize_t __wrap_sendto(int fd, const void *data, size_t size, int flags,
     assert(memcmp(bytes + size - 4, &outgoing.s_addr, 4) == 0);
     const char *name = now < 53000 ? "\x19name=Fixture (Deneb UM2C)" : "\x19name=Renamed (Deneb UM2C)";
     assert(memmem(bytes, size, name, strlen(name)));
+    assert(memmem(bytes, size, "\x12machine=deneb_um2c", 19));
+    assert(memmem(bytes, size, "\x16" "firmware_version=4.0.0", 23));
     if (now % 1000 == 0) {
         memcpy(announced.data, data, size);
         announced.len = size;
@@ -234,6 +236,9 @@ ssize_t __wrap_sendto(int fd, const void *data, size_t size, int flags,
 
 int main(void)
 {
+    /* What deneb-mdns.init passes while neither setting is saved. */
+    assert(setenv("DENEB_MDNS_MACHINE", "", 1) == 0);
+    assert(setenv("DENEB_MDNS_FIRMWARE", "", 1) == 0);
     assert(deneb_mdns_main() == 0);
     assert(sent == sizeof(expected_sends) / sizeof(expected_sends[0]));
     assert(route_reads == 14 && address_reads == route_reads);

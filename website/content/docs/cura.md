@@ -50,7 +50,7 @@ Install the Deneb plugin in UltiMaker Cura on your computer so Cura can discover
 
 ## Requirements
 
-- **UltiMaker Cura 5.13** on your computer (other versions may work but are untested).
+- **UltiMaker Cura 5.13** on your computer. **Cura 5.14.1** was tested with an emulated printer only. Other versions may work but are untested.
 - A printer running **Deneb** on the **same trusted local network** ([Wi-Fi](/docs/wifi-setup/) or [Ethernet](/docs/ethernet-setup/)). Keep the printer off guest networks and the public internet.
 
 ## 1. Download the plugin
@@ -88,7 +88,7 @@ Select the new network printer in Cura, confirm the printer type is **UltiMaker 
 <div class="deneb-mini-grid">
   <div class="deneb-mini-card">
     <h3>Cura rejects the file</h3>
-    <p>Make sure the file ends in <code>.curapackage</code> (not <code>.zip</code>), was dropped onto Cura's main window, and that you are running Cura 5.13.</p>
+    <p>Make sure the file ends in <code>.curapackage</code> (not <code>.zip</code>), was dropped onto Cura's main window, and that you are running Cura 5.13 or 5.14.1.</p>
   </div>
   <div class="deneb-mini-card">
     <h3>Printer is missing</h3>

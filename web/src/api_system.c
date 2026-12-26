@@ -5,6 +5,7 @@
  */
 
 #include "api_system.h"
+#include "cura_identity.h"
 #include "json_writer.h"
 #include "printer_identity.h"
 #include "system_language.h"
@@ -29,13 +30,11 @@ void api_system_get(const http_request_t *req, http_response_t *resp)
     json_obj_open(&w);
     json_str(&w, "name", hostname);
     json_str(&w, "hostname", hostname);
-    json_key(&w, "firmware");
-    json_obj_open(&w);
-    json_str(&w, "version", DENEB_VERSION);
-    json_obj_close(&w);
+    /* Cura needs text here. An object stops it with a crash report. */
+    json_str(&w, "firmware", DENEB_CURA_CONNECT_VERSION);
     json_key(&w, "hardware");
     json_obj_open(&w);
-    json_int(&w, "typeid", 9065);  /* UM2+ Connect */
+    json_str(&w, "typeid", DENEB_CURA_MACHINE);
     json_int(&w, "revision", 0);
     json_obj_close(&w);
     json_str(&w, "guid", guid);
