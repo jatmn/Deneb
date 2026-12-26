@@ -215,11 +215,12 @@ static void show_choices(void)
             lv_obj_set_style_bg_color(button, lv_color_hex(UI_COLOR_CARD_ALT), 0);
     }
     lv_obj_set_hidden(status_label, selected_visible && !showing_notice);
-    /* A short list fills the page. A longer one scrolls with it. */
+    /* A short list fills the page. A longer one scrolls with it. Measure from
+     * the top: the list before this one may have been scrolled down. */
     lv_obj_set_flex_grow(material_list, 0);
     lv_obj_update_layout(screen);
-    lv_obj_set_flex_grow(material_list, lv_obj_get_scroll_bottom(screen) <= 0);
     lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
+    lv_obj_set_flex_grow(material_list, lv_obj_get_scroll_bottom(screen) <= 0);
 }
 
 static void show_current(void)
