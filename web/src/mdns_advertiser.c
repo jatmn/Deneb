@@ -42,6 +42,12 @@
 #define ANNOUNCE_INTERVAL_MS 30000
 #define INTERFACE_RECHECK_MS 5000
 #define INTERFACE_RETRY_MS 1000
+/* Cura ignores a new address for a printer that it already lists. It has to
+ * see the printer leave first. It drops a dead connection 30 seconds after the
+ * last answer. A goodbye before that leaves the dead connection in place for
+ * good. Add the recheck interval and Cura's own two-second timer. */
+#define MOVED_QUIET_MS 40000
+#define GOODBYE_GAP_MS 2000
 #define MAX_QUERIES_PER_WAKE 32
 
 static volatile sig_atomic_t running = 1;
@@ -160,19 +166,37 @@ static int get_default_interface(char *buf, size_t size)
     return rc;
 }
 
-static int get_primary_ipv4(interface_t *interface)
+static bool usable_ipv4(const struct ifaddrs *ifa)
+{
+    return ifa->ifa_addr && ifa->ifa_addr->sa_family == AF_INET &&
+        (ifa->ifa_flags & IFF_UP) && !(ifa->ifa_flags & IFF_LOOPBACK);
+}
+
+static bool has_ipv4(const struct ifaddrs *ifa, const struct in_addr *addr)
+{
+    for (; ifa; ifa = ifa->ifa_next) {
+        if (usable_ipv4(ifa) &&
+            ((const struct sockaddr_in *)ifa->ifa_addr)->sin_addr.s_addr == addr->s_addr)
+            return true;
+    }
+    return false;
+}
+
+/* *still_there says whether the printer also has the address known. */
+static int get_primary_ipv4(interface_t *interface, const struct in_addr *known,
+                            bool *still_there)
 {
     char preferred[IFNAMSIZ] = "";
     bool have_preferred = get_default_interface(preferred, sizeof(preferred)) == 0;
     struct ifaddrs *ifaddr = NULL;
+    *still_there = false;
     if (getifaddrs(&ifaddr) < 0)
         return -1;
+    *still_there = has_ipv4(ifaddr, known);
 
     const struct ifaddrs *selected = NULL;
     for (const struct ifaddrs *ifa = ifaddr; ifa; ifa = ifa->ifa_next) {
-        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET)
-            continue;
-        if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK))
+        if (!usable_ipv4(ifa))
             continue;
         if (!selected)
             selected = ifa;
@@ -274,7 +298,7 @@ static int put_txt_item(packet_t *p, const char *key, const char *value)
 
 static int build_response(packet_t *p, const struct in_addr *addr,
                           const char *instance_id, const char *printer_name,
-                          const char *machine, const char *firmware)
+                          const char *machine, const char *firmware, uint32_t ttl)
 {
     char service[] = "_ultimaker._tcp.local";
     char host[128];
@@ -293,20 +317,20 @@ static int build_response(packet_t *p, const struct in_addr *addr,
 
     size_t rdlen_pos, start;
 
-    if (put_record_header(p, service, DNS_TYPE_PTR, DNS_CLASS_IN, TTL_SECONDS, &rdlen_pos) < 0)
+    if (put_record_header(p, service, DNS_TYPE_PTR, DNS_CLASS_IN, ttl, &rdlen_pos) < 0)
         return -1;
     start = p->len;
     if (put_name(p, instance) < 0 || finish_record(p, rdlen_pos, start) < 0)
         return -1;
 
-    if (put_record_header(p, instance, DNS_TYPE_SRV, DNS_CLASS_FLUSH, TTL_SECONDS, &rdlen_pos) < 0)
+    if (put_record_header(p, instance, DNS_TYPE_SRV, DNS_CLASS_FLUSH, ttl, &rdlen_pos) < 0)
         return -1;
     start = p->len;
     if (put_u16(p, 0) < 0 || put_u16(p, 0) < 0 || put_u16(p, DENEB_HTTP_PORT) < 0 ||
         put_name(p, host) < 0 || finish_record(p, rdlen_pos, start) < 0)
         return -1;
 
-    if (put_record_header(p, instance, DNS_TYPE_TXT, DNS_CLASS_FLUSH, TTL_SECONDS, &rdlen_pos) < 0)
+    if (put_record_header(p, instance, DNS_TYPE_TXT, DNS_CLASS_FLUSH, ttl, &rdlen_pos) < 0)
         return -1;
     start = p->len;
     if (put_txt_item(p, "type", "printer") < 0 ||
@@ -318,7 +342,7 @@ static int build_response(packet_t *p, const struct in_addr *addr,
         finish_record(p, rdlen_pos, start) < 0)
         return -1;
 
-    if (put_record_header(p, host, DNS_TYPE_A, DNS_CLASS_FLUSH, TTL_SECONDS, &rdlen_pos) < 0)
+    if (put_record_header(p, host, DNS_TYPE_A, DNS_CLASS_FLUSH, ttl, &rdlen_pos) < 0)
         return -1;
     start = p->len;
     if (put_bytes(p, &addr->s_addr, 4) < 0 || finish_record(p, rdlen_pos, start) < 0)
@@ -435,34 +459,56 @@ int main(void)
     }
 
     interface_t active = {0};
+    struct in_addr announced = {0}; /* What Cura knows; zero after a goodbye. */
+    uint64_t announced_seen = 0;    /* When the printer last had that address. */
     int joined_ifindex = 0;
     packet_t response;
     bool ready = false;
+    bool goodbye_due = false;
+    uint64_t gap_end = 0;
     uint64_t next_recheck = 0;
     uint64_t next_announce = 0;
     while (running) {
         uint64_t now = monotonic_ms();
         if (now >= next_recheck) {
             interface_t current;
+            bool still_there;
             bool renamed = refresh_printer_name(printer_name, sizeof(printer_name));
-            if (get_primary_ipv4(&current) < 0) {
+            int found = get_primary_ipv4(&current, &announced, &still_there);
+            if (still_there)
+                announced_seen = now;
+            if (found < 0) {
                 ready = false;
                 (void)set_multicast_membership(fd, &joined_ifindex, 0);
             } else if (!ready || renamed || current.ifindex != active.ifindex ||
                        current.addr.s_addr != active.addr.s_addr) {
                 ready = build_response(&response, &current.addr, instance_id,
-                                       printer_name, machine, firmware) == 0 &&
+                                       printer_name, machine, firmware, TTL_SECONDS) == 0 &&
                     set_multicast_membership(fd, &joined_ifindex, current.ifindex) == 0 &&
                     set_multicast_interface(fd, &current) == 0;
                 if (ready) {
                     active = current;
-                    next_announce = now;
+                    /* An address that the printer still has keeps working. */
+                    goodbye_due = announced.s_addr && !still_there;
+                    next_announce = goodbye_due ? announced_seen + MOVED_QUIET_MS : gap_end;
+                    if (next_announce < now)
+                        next_announce = now;
                 }
             }
             next_recheck = now + (ready ? INTERFACE_RECHECK_MS : INTERFACE_RETRY_MS);
         }
-        if (ready && now >= next_announce) {
+        if (ready && now >= next_announce && goodbye_due) {
+            packet_t goodbye;
+            if (build_response(&goodbye, &announced, instance_id, printer_name,
+                               machine, firmware, 0) == 0)
+                send_multicast_packet(fd, &goodbye);
+            goodbye_due = false;
+            announced.s_addr = 0;
+            next_announce = gap_end = now + GOODBYE_GAP_MS;
+        } else if (ready && now >= next_announce) {
             send_multicast_packet(fd, &response);
+            announced = active.addr;
+            announced_seen = now;
             next_announce = now + ANNOUNCE_INTERVAL_MS;
         }
 
@@ -485,7 +531,9 @@ int main(void)
             ssize_t got = recvfrom(fd, buf, sizeof(buf), 0, (struct sockaddr *)&src, &src_len);
             if (got <= 0)
                 break;
-            if (got >= 4 && !(buf[2] & 0x80)) {
+            /* An answer before the goodbye would tell a new Cura an address
+             * that the goodbye then takes away again. */
+            if (got >= 4 && !(buf[2] & 0x80) && announced.s_addr == active.addr.s_addr) {
                 if (ntohs(src.sin_port) == MDNS_PORT)
                     send_multicast_packet(fd, &response);
                 else

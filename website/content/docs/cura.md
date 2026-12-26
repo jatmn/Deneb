@@ -106,7 +106,7 @@ Select the new network printer in Cura, confirm the printer type is **UltiMaker 
   </div>
   <div class="deneb-mini-card">
     <h3>Printer shows offline</h3>
-    <p>Confirm you selected the network printer entry (not an older non-networked entry) and that the printer is running the Deneb touchscreen.</p>
+    <p>Confirm you selected the network printer entry (not an older non-networked entry) and that the printer is running the Deneb touchscreen. After the printer gets another IP address, Cura finds it again by itself in about a minute. A printer that you added by IP keeps its old address: add it again with the new one.</p>
   </div>
 </div>
 

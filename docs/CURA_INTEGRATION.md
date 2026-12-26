@@ -36,6 +36,15 @@ unless [`deneb.mdns` settings](WEB_UI.md#configuration) replace them. Cura expec
 `firmware` as text there and stops with a crash report if it is an object. The
 Deneb plugin is needed for both ways.
 
+Cura keeps the first address it finds for a printer until the printer leaves its
+list. After the printer loses an announced address, `deneb-mdns` stays silent for
+40 seconds. By then Cura has dropped the dead connection. The service then sends
+an mDNS goodbye for the old address, announces the new one two seconds later, and
+Cura connects again by itself. An earlier goodbye would leave the dead connection
+in place. While the printer still has the old address, for example when Ethernet
+joins Wi-Fi, the new one is announced at once and no goodbye follows. A printer
+that was added by IP keeps its old address in Cura.
+
 The real Deneb build version remains available from:
 
 - `GET /api/v1/deneb/version`
