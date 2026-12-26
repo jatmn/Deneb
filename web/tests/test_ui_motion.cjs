@@ -1022,9 +1022,7 @@ async function checkRecovery(app) {
             assert.ok(slider.disabled);
             assert.equal(result.textContent, pending);
         }
-        ui.jobsData = {pending: [{name: 'left behind'}]};
         ui.showPage('about');
-        assert.equal(ui.jobsData, null, 'a page opened later must not draw an old list');
         ui.showPage('control');
         assert.equal(fields['light-result'].textContent, pending);
         for (const id of ['light-slider', 'light-set', 'light-off']) assert.equal(fields[id].disabled, true);
@@ -1870,40 +1868,55 @@ async function language() {
     i18n.apply();
     assert.equal(select.value, 'fr');
 
-    // Jobs can arrive before the catalog. They are drawn again in its language,
-    // without another read that could fail, also while a read is under way.
+    // Jobs can arrive before the catalog. The same rows then change language.
+    // A decision that was already sent stays sent.
     const german = require('../www/locales/de.json');
-    const app = context.Deneb, {readJobs, readingJobs} = app;
-    app.readJobs = () => assert.fail('read the list again');
-    const result = () => fields['jobs-history'].firstChild.firstChild.childNodes[1].textContent;
+    const app = context.Deneb, {api, loadJobs, network} = app;
+    const marked = node => [...(node['data-i18n'] ? [node] : []), ...node.childNodes.flatMap(marked)];
+    context.document.querySelectorAll = selector => selector === '[data-i18n]' ?
+        ['jobs-current', 'jobs-pending', 'jobs-history'].flatMap(id => marked(fields[id])) : [];
+    const pending = fields['jobs-pending'] = element();
+    app.network = {canPrint: () => true};
+    app.api = {put: async () => ({accepted: true})};
+    app.loadJobs = () => { ui.conflictChoices = {}; };
+    context.confirm = () => true;
     ui.currentPage = 'jobs';
-    for (const [reading, page, shown] of [[false, 'jobs', german['web.jobs.result.error']],
-        [true, 'jobs', german['web.jobs.result.error']], [false, 'status', 'Error']]) {
-        i18n.strings = {};
-        ui.updateJobsPage({history: [{name: 'part.gcode', state: 'error'}]});
-        assert.equal(result(), 'Error');
-        app.readingJobs = reading;
-        ui.currentPage = page;
-        await i18n.load('de');
-        assert.equal(result(), shown);
-    }
-    // A job that is still preparing stays, whether the list or only the live
-    // status knows it.
-    ui.currentPage = 'jobs';
-    i18n.strings = {};
-    const preparing = {...idle, status: 'pre_print', name: 'part'};
-    ui.updateStatus(preparing);
-    ui.updateJobsPage({current: {name: 'part', state: 'pre_print'}});
-    const badge = () => fields['jobs-current'].firstChild.childNodes[1].textContent;
-    assert.equal(badge(), 'pre_print');
-    await i18n.load('de');
-    assert.equal(badge(), german['status.preparing']);
-    ui.updateStatus({...preparing, bed_temp_cur: 31});
-    assert.equal(badge(), german['status.preparing']);
     ui.updateStatus(idle);
-    assert.equal(fields['jobs-current'].firstChild.getAttribute('data-i18n'), 'web.jobs.no_current');
+    i18n.strings = {};
+    ui.updateJobsPage({pending: [conflict], conflict_id: 'c'.repeat(64),
+        history: [{state: 'error'}, {name: 'part.gcode', state: 'queued'}]});
+    const [saved, failed] = fields['jobs-history'].firstChild.childNodes;
+    const [, comparison, decision] = pending.childNodes;
+    assert.equal(failed.firstChild.firstChild.textContent, 'Unknown');
+    assert.equal(failed.childNodes[1].textContent, 'Error');
+    await decision.childNodes[1].onclick();
+    await i18n.load('de');
+    assert.equal(failed.firstChild.firstChild.textContent, german['web.about.unknown']);
+    assert.equal(failed.childNodes[1].textContent, german['web.jobs.result.error']);
+    assert.equal(saved.firstChild.firstChild.textContent, 'part.gcode');
+    assert.equal(saved.childNodes[1].textContent, 'queued');
+    assert.equal(comparison.textContent, german['web.jobs.comparison'] + '\n' +
+        german['web.jobs.material'] + '   <PLA> → PETG\n' + german['web.status.nozzle'] + '   0.4 mm → 0.8 mm');
+    assert.deepEqual(decision.childNodes.map(button => [button.textContent, button.disabled]),
+        [[german['web.control.cancel'], true], [german['web.jobs.continue'], true]]);
+    delete context.confirm;
+    Object.assign(app, {api, loadJobs, network});
+
+    // The service also prepares when it starts, without a job. Only a job
+    // that is active stays on the page.
+    const preparing = {...idle, status: 'pre_print', name: 'part'};
+    const current = () => fields['jobs-current'].firstChild;
+    ui.updateStatus(preparing);
+    assert.equal(current().getAttribute('data-i18n'), 'web.jobs.no_current');
+    i18n.strings = {};
+    ui.updateStatus({...preparing, native_active: true});
+    assert.equal(current().childNodes[1].textContent, 'pre_print');
+    await i18n.load('de');
+    assert.equal(current().childNodes[1].textContent, german['status.preparing']);
+    ui.updateStatus(idle);
+    assert.equal(current().getAttribute('data-i18n'), 'web.jobs.no_current');
+    delete fields['jobs-pending'];
     ui.currentPage = 'status';
-    Object.assign(app, {readJobs, readingJobs});
 }
 settings().then(language).then(() => console.log('Dashboard checks passed'))
     .catch(error => { console.error(error); process.exitCode = 1; });

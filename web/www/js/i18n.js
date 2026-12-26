@@ -27,8 +27,6 @@ Deneb.i18n = {
                 document.documentElement.lang = lang;
                 self.apply();
                 if (Deneb.ui.lastStatus) Deneb.ui.updateStatus(Deneb.ui.lastStatus);
-                // Draw lists that came before the catalog again.
-                if (Deneb.ui.currentPage === 'jobs') Deneb.ui.updateJobsPage(Deneb.ui.jobsData);
             })
             .catch(function() {
                 /* Fallback to English */
