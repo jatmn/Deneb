@@ -81,6 +81,7 @@ Select the new network printer in Cura, confirm the printer type is **UltiMaker 
 - Cura **Monitor** displays a thumbnail for the current local Cura upload when the `.ufp` includes one (visible to anyone on the LAN; cleared on API restart; a missing preview does not mean the upload failed).
 - **Manage in browser** opens **Jobs** and **Manage printer** opens **Status** in the [Web UI](/docs/web-ui/). Both open **Jobs** if you set `deneb.mdns.firmware` to `7.0.2` or later. Your browser warns about the certificate the first time.
 - If Cura reports an upload error, check **Monitor** and the printer before re-sending—a lost reply can mean the job was already accepted.
+- **Abort** in Cura's upload message only stops what has not left your computer yet. The printer can already have a small file and still start it. Check **Monitor**, and abort the print there.
 - If Cura sent the file but the printer shows **Storage fault** and does not start, do not send it again. Check the microSD card, then start the file from **Print from USB → Saved jobs** on the touchscreen.
 - Deneb refuses a print when the size in the file header is incomplete, unreadable, or outside 223 × 220 × 205 mm. Cura counts travel moves in that size, so a part of almost full height can go over the limit. If **Z Hop When Retracted** is on, turn it off or leave room for the hop. A **One at a Time** print always ends with a lift of 5 mm, whatever that setting is: leave 5 mm free above the tallest part.
 
@@ -98,6 +99,10 @@ Select the new network printer in Cura, confirm the printer type is **UltiMaker 
   <div class="deneb-mini-card">
     <h3>Discovery still fails</h3>
     <p>Use <strong>Add printer by IP</strong> in Cura and enter the IP address shown under <strong>Settings → Network</strong> on the printer.</p>
+  </div>
+  <div class="deneb-mini-card">
+    <h3>Could not upload the data</h3>
+    <p>Cura shows this for every refusal. The printer takes no new job while it prints, while another job waits for an answer, until you confirm <strong>Print removed</strong> on the touchscreen, or when the microSD card is full. It also refuses a file <a href="#4-verify-the-connection">over the size limits</a>.</p>
   </div>
   <div class="deneb-mini-card">
     <h3>Printer shows offline</h3>
