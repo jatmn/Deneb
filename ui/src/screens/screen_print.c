@@ -573,6 +573,15 @@ static bool saved_selection_current(void)
 static bool preview_ready;
 #endif
 static print_preview_t review;
+#ifndef DENEB_RAM_PREVIEW
+static const screen_ops_t screen_review;
+static bool reread;
+static uint32_t page_opened;
+
+/* Start Print can appear under the finger that opened its page. A second
+ * tap must not start a print. */
+static bool just_opened(void) { return lv_tick_elaps(page_opened) < 1000; }
+#endif
 
 /* The USB selection stays intact behind the saved copy's separate review. */
 static const char *review_path(void)
@@ -762,16 +771,20 @@ static void mismatch_cancel(lv_event_t *e)
 static void mismatch_continue(lv_event_t *e)
 {
     (void)e;
+    if (just_opened())
+        return;
     send_if_current();
     screen_mgr_pop();
     screen_mgr_pop();
 }
 
-/* The file stays selected. Its review reads the new material. */
+/* Back from Material, the review reads the file and the settings again. It
+ * holds neither the file nor the card meanwhile. */
 static void mismatch_material(lv_event_t *e)
 {
     (void)e;
-    screen_mgr_pop();
+    close_review();
+    reread = true;
     screen_mgr_replace(&screen_material);
 }
 
@@ -785,6 +798,7 @@ static lv_obj_t *open_mismatch(void)
     if (*review.nozzle)
         snprintf(nozzle.loaded, sizeof(nozzle.loaded), "%s mm", review.nozzle);
     snprintf(nozzle.target, sizeof(nozzle.target), "%s mm", review.required.nozzle_size);
+    page_opened = lv_tick_get();
     lv_obj_t *page = ui_create_screen(8, 0, false), *status;
     lv_obj_t *actions = print_conflict_card(page, review_name(), &material, &nozzle, &status, NULL);
     print_conflict_button(actions, "print_conflict.cancel", UI_BTN_DEFAULT, mismatch_cancel, NULL, NULL);
@@ -808,7 +822,7 @@ static const screen_ops_t screen_print_mismatch = {
 
 static void confirm_job(lv_event_t *e)
 {
-    if (lv_obj_has_state(lv_event_get_target(e), LV_STATE_DISABLED))
+    if (lv_obj_has_state(lv_event_get_target(e), LV_STATE_DISABLED) || just_opened())
         return;
     if (review.mismatch && preview_fd >= 0) {
         if (ready_to_start())
@@ -928,10 +942,10 @@ static void review_picture(lv_obj_t *row)
 }
 
 #if defined(PRINT_SAVED_JOBS) && defined(PRINT_USB_MOUNT)
-static const screen_ops_t screen_review;
-
 static void save_gcode(lv_event_t *event)
 {
+    if (just_opened())
+        return;
     lv_obj_set_hidden(copy_notice, false);
     if (copying || !backend_print_start_allowed()) {
         lv_label_set_text(copy_notice, locale_get("material.busy"));
@@ -1168,6 +1182,9 @@ static void saved_actions(lv_obj_t *page, bool ready)
  * frame beside the requirements, then Start or the preview notice. */
 static lv_obj_t *render_review(bool ready, bool ufp)
 {
+#ifndef DENEB_RAM_PREVIEW
+    page_opened = lv_tick_get();
+#endif
     lv_obj_t *page = ui_create_screen(6, 2, true);
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(page, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1264,16 +1281,19 @@ static lv_obj_t *open_review(void)
     return render_review(preview_ready, ufp);
 #else
     char proc[48];
+    reread = false;
 #ifdef PRINT_SAVED_JOBS
-    if (imported) {
+    if (imported && copy.reader >= 0) {
         preview_fd = copy.reader;
+        copy.reader = -1;
         review_card = copy.card;
         review = copy.review;
         picture.data = copy.pixels;
         deletable = true;
         return render_review(true, false);
     }
-    if (saved_jobs && (deneb_sd_acquire_ready(&review_card) ||
+    bool saved = saved_jobs || imported;
+    if (saved && (deneb_sd_acquire_ready(&review_card) ||
         !print_card_current(&review_card, &device_page.approval))) {
         deneb_sd_release(&review_card);
         return render_review(false, false);
@@ -1281,7 +1301,7 @@ static lv_obj_t *open_review(void)
 #endif
     preview_fd = preview_open(review_path(), &review, proc);
 #ifdef PRINT_SAVED_JOBS
-    if (saved_jobs) {
+    if (saved) {
         bool unreadable = preview_fd < 0 && selected_idx >= 0 && selected_idx < file_count;
         bool current = preview_fd >= 0 && saved_selection_current();
         if (!current)
@@ -1340,12 +1360,25 @@ static void request_review(void)
 }
 #endif
 
+#ifndef DENEB_RAM_PREVIEW
+static void refresh_review(void)
+{
+    if (reread)
+        screen_mgr_replace(&screen_review);
+#if defined(PRINT_SAVED_JOBS) && defined(PRINT_USB_MOUNT)
+    else
+        refresh_copy();
+#endif
+}
+#endif
+
 static const screen_ops_t screen_review = {
 #ifdef DENEB_RAM_PREVIEW
-    .refresh = refresh_review, .refresh_period_ms = 500,
-#elif defined(PRINT_SAVED_JOBS) && defined(PRINT_USB_MOUNT)
-    .refresh = refresh_copy, .refresh_period_ms = 100,
+    .refresh_period_ms = 500,
+#else
+    .refresh_period_ms = 100,
 #endif
+    .refresh = refresh_review,
     .name = "print.review", .create = open_review, .destroy = close_review, .show_back = true
 };
 

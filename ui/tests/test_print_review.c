@@ -589,8 +589,17 @@ static bool shown(const char *text)
     return find_label(lv_screen_active(), text) != NULL;
 }
 
+/* Buttons that lead to a print ignore the first second of their page. */
+static void wait_for_page(const char *text)
+{
+    if (!strcmp(text, locale_get("print.start")) || !strcmp(text, locale_get("print.import")) ||
+        !strcmp(text, locale_get("print_conflict.continue")))
+        lv_tick_inc(1000);
+}
+
 static void click(const char *text)
 {
+    wait_for_page(text);
     lv_obj_t *label = find_label(lv_screen_active(), text);
     assert(label);
     lv_obj_t *button = lv_obj_get_parent(label);
@@ -620,9 +629,23 @@ static lv_obj_t *button(const char *key)
 
 static void press(const char *key)
 {
+    wait_for_page(locale_get(key));
     lv_obj_t *target = button(key);
     assert(target && !lv_obj_has_state(target, LV_STATE_DISABLED));
     lv_obj_send_event(target, LV_EVENT_CLICKED, NULL);
+}
+
+/* The rest of a double tap that opened this page. */
+static void second_tap(const char *key)
+{
+    const char *page = screen_mgr_current_name();
+    unsigned sent = sent_jobs;
+    lv_obj_t *target = button(key);
+    assert(target && !lv_obj_has_state(target, LV_STATE_DISABLED));
+    lv_tick_inc(900);
+    lv_obj_send_event(target, LV_EVENT_CLICKED, NULL);
+    assert(sent_jobs == sent && screen_mgr_current_name() == page && button(key) == target);
+    assert(!lv_obj_has_state(target, LV_STATE_DISABLED));
 }
 
 static void run_timers(void)
@@ -855,11 +878,10 @@ static void change_material_first(const char *file, const char *before, const ch
     click(locale_get("print.start"));
     click(locale_get("material.change"));
     assert(!strcmp(screen_mgr_current_name(), "menu.material"));
-    assert(screen_mgr_depth() == depth && preview_fd < 0);
+    assert(screen_mgr_depth() == depth + 1 && preview_fd < 0);
     write_text("material", after);
     click(LV_SYMBOL_LEFT);
-    assert(!strcmp(screen_mgr_current_name(), "menu.print") && !strcmp(selected_path, file));
-    click(locale_get("print.review"));
+    assert(!strcmp(screen_mgr_current_name(), "print.review") && !strcmp(selected_path, file));
     click(locale_get("print.start"));
     assert(!shown(locale_get("menu.material")) && !shown(locale_get("material.change")));
     assert(shown(locale_get("status.nozzle")));
@@ -1129,7 +1151,8 @@ static void check_import(void)
 {
     unsigned before = sent_jobs;
     const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/gear.gcode";
-    const char *model = ";FLAVOR:Griffin\n; nozzle_size: 0.6\nG1 X1\n";
+    const char *model = ";FLAVOR:Griffin\n; material_guid: 60636bb4-518f-42e7-8237-fe77b194ebe0\n"
+                        "; nozzle_size: 0.6\nG1 X1\n";
     assert(!mkdir("3D", 0700) && !mkdir("usb/Parts", 0700) && !mkdir("local", 0700));
     write_text("receipt", "approved");
     /* A Cura print for a larger printer. */
@@ -1232,6 +1255,19 @@ static void check_import(void)
     begin_copy(false);
     finish_copy("print.start");
     assert(imported && shown("deneb-uploads/gear.gcode") && sent_jobs == before);
+    /* The review of the copy takes the place of Save G-code. */
+    second_tap("print.start");
+    /* Material leads back to the copy, not to the archive on the drive. */
+    int kept = preview_fd;
+    click(locale_get("print.start"));
+    second_tap("print_conflict.continue");
+    click(locale_get("material.change"));
+    assert(!strcmp(screen_mgr_current_name(), "menu.material") && preview_fd < 0);
+    assert(fcntl(kept, F_GETFD) < 0 && errno == EBADF && review_card.lock < 0);
+    click(LV_SYMBOL_LEFT);
+    assert(imported && shown("deneb-uploads/gear.gcode") && button("print.delete"));
+    assert(!shown(locale_get("print.import")) && review_card.lock >= 0);
+    second_tap("print.start");
     saved = fopen(path, "r");
     assert(saved && fread(data, 1, sizeof(data), saved) == strlen(model) &&
            !memcmp(data, model, strlen(model)) && !fclose(saved));
@@ -1268,6 +1304,11 @@ static void check_plain_copy(void)
     /* A stale review token must fail even if the FAT timestamps match. */
     click(locale_get("print.review"));
     assert(shown(locale_get("print.keep_usb")));
+    second_tap("print.start");
+    click(LV_SYMBOL_LEFT);
+    click(locale_get("print.review"));
+    second_tap("print.import");
+    assert(!copying);
     review.token[0] ^= 1;
     click(locale_get("print.import"));
     finish_copy("print.changed");
@@ -1806,6 +1847,7 @@ static void check_pages(const char *dir)
 
     /* Material and nozzle differ: Start opens the mismatch page first. */
     open_file("mismatch.gcode");
+    second_tap("print.start");
     assert(shown(locale_get("print.no_preview")) && shown(locale_get("print_conflict.title")));
     click(locale_get("print.start"));
     assert(!strcmp(screen_mgr_current_name(), "print_conflict.title") && sent_jobs == 2);
