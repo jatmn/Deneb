@@ -162,7 +162,8 @@ static moves_t judge_moves(const deneb_motion_runtime_t *runtime, const char *li
     if (!count ||
         sscanf(count, " count X:%f Y:%f Z:%f%n", &steps[0], &steps[1], &steps[2], &end) != 3)
         return MOVES_UNKNOWN;
-    if (count[end - 3] != '.') /* cut off: it has two decimals */
+    /* Damaged, or cut off: it has two decimals */
+    if (!isfinite(steps[0]) || !isfinite(steps[1]) || count[end - 3] != '.')
         return MOVES_UNKNOWN;
     for (int axis = 0; axis < 3; axis++) {
         if (fabsf(at[axis] - steps[axis]) > 0.5f)

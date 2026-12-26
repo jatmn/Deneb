@@ -200,6 +200,7 @@ static void move_by_hand(void)
     by_hand("GCODE<[\"G90\",\"G0 X60 Y50 Z100 F6000\"]");
 }
 
+static void move_x(void) { by_hand("GCODE<[\"G90\",\"G0 X50 F6000\"]"); }
 static void move_y(void) { by_hand("GCODE<[\"G90\",\"G0 Y50 F6000\"]"); }
 static void move_z(void) { by_hand("GCODE<[\"G90\",\"G0 Z90 F600\"]"); }
 static void home(void) { by_hand("GCODE<[\"G28\"]"); }
@@ -434,6 +435,19 @@ static void test_lost_reports(void)
             CHECK(turns < 4000);
             fake_stop(&f, &svc);
         }
+    }
+    /* A damaged one shows neither a move nor a stop. */
+    for (const char *axis = "XYZ"; *axis; ++axis) {
+        start(HOME);
+        if (!setjmp(ended)) {
+            home();
+            stop_controller();
+            said_done = false; /* that one was */
+            f.damaged = *axis;
+            *axis == 'X' ? move_x() : *axis == 'Y' ? move_y() : move_z();
+        }
+        CHECK(svc.status.fault && !noticed() && !said_done);
+        fake_stop(&f, &svc);
     }
     /* A command that moves no axis does not wait for one. */
     start(MOVE);

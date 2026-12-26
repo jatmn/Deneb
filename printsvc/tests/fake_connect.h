@@ -43,6 +43,7 @@ typedef struct {
     unsigned reports, bad_report; /* this one and the next but one have wrong steps, or 0 */
     unsigned lose_report, lose_reports; /* so many get lost from this one on, but not their "ok" */
     size_t cut_report; /* only so many characters of each, or 0 */
+    char damaged;      /* the steps of this axis are not a number in any of them, or 0 */
     double offset[3];                 /* M206, added at each homing */
     unsigned swept; /* homings that moved the head before the plate was down */
     double at[3], least[3], most[3];  /* where the head and the plate are */
@@ -261,7 +262,9 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
                          f->pos[2], f->pos[3]);
         if (!f->no_count)
             n += snprintf(report + n, size - (size_t)n, " count X:%.2fY:%.2fZ:%.2f",
-                          f->steps[0] + (wrong ? 10 : 0), f->steps[1], f->steps[2]);
+                          f->damaged == 'X' ? NAN : f->steps[0] + (wrong ? 10 : 0),
+                          f->damaged == 'Y' ? NAN : f->steps[1],
+                          f->damaged == 'Z' ? NAN : f->steps[2]);
         if (f->cut_report && f->cut_report < (size_t)n)
             n = (int)f->cut_report;
         snprintf(report + n, size - (size_t)n, "\n");
