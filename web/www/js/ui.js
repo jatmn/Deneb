@@ -16,6 +16,7 @@ Deneb.ui = {
 
     showPage: function(name) {
         this.cancelProfile();
+        this.jobsData = null;
         if (Deneb.network && this.currentPage === 'settings') Deneb.network.show(false);
         var content = document.getElementById('content');
         var navigating = !!this.currentPage;
@@ -447,7 +448,7 @@ Deneb.ui = {
             data.current = null;
             this.jobsData = data;
         }
-        if (live && !current && (status.is_printing || status.is_paused)) {
+        if (live && !current && (status.is_printing || status.is_paused || status.status === 'pre_print')) {
             current = {
                 name: status.name || status.filename,
                 progress: this.printProgress(status),

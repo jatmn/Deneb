@@ -1022,7 +1022,9 @@ async function checkRecovery(app) {
             assert.ok(slider.disabled);
             assert.equal(result.textContent, pending);
         }
+        ui.jobsData = {pending: [{name: 'left behind'}]};
         ui.showPage('about');
+        assert.equal(ui.jobsData, null, 'a page opened later must not draw an old list');
         ui.showPage('control');
         assert.equal(fields['light-result'].textContent, pending);
         for (const id of ['light-slider', 'light-set', 'light-off']) assert.equal(fields[id].disabled, true);
@@ -1869,14 +1871,14 @@ async function language() {
     assert.equal(select.value, 'fr');
 
     // Jobs can arrive before the catalog. They are drawn again in its language,
-    // without another read that could fail. A read under way does that itself.
+    // without another read that could fail, also while a read is under way.
     const german = require('../www/locales/de.json');
     const app = context.Deneb, {readJobs, readingJobs} = app;
     app.readJobs = () => assert.fail('read the list again');
     const result = () => fields['jobs-history'].firstChild.firstChild.childNodes[1].textContent;
     ui.currentPage = 'jobs';
     for (const [reading, page, shown] of [[false, 'jobs', german['web.jobs.result.error']],
-        [true, 'jobs', 'Error'], [false, 'status', 'Error']]) {
+        [true, 'jobs', german['web.jobs.result.error']], [false, 'status', 'Error']]) {
         i18n.strings = {};
         ui.updateJobsPage({history: [{name: 'part.gcode', state: 'error'}]});
         assert.equal(result(), 'Error');
@@ -1884,9 +1886,22 @@ async function language() {
         ui.currentPage = page;
         await i18n.load('de');
         assert.equal(result(), shown);
-        if (page === 'jobs') ui.updateJobsPage({history: [{name: 'part.gcode', state: 'error'}]});
-        if (page === 'jobs') assert.equal(result(), german['web.jobs.result.error']);
     }
+    // A job that is still preparing stays, whether the list or only the live
+    // status knows it.
+    ui.currentPage = 'jobs';
+    i18n.strings = {};
+    const preparing = {...idle, status: 'pre_print', name: 'part'};
+    ui.updateStatus(preparing);
+    ui.updateJobsPage({current: {name: 'part', state: 'pre_print'}});
+    const badge = () => fields['jobs-current'].firstChild.childNodes[1].textContent;
+    assert.equal(badge(), 'pre_print');
+    await i18n.load('de');
+    assert.equal(badge(), german['status.preparing']);
+    ui.updateStatus({...preparing, bed_temp_cur: 31});
+    assert.equal(badge(), german['status.preparing']);
+    ui.updateStatus(idle);
+    assert.equal(fields['jobs-current'].firstChild.getAttribute('data-i18n'), 'web.jobs.no_current');
     ui.currentPage = 'status';
     Object.assign(app, {readJobs, readingJobs});
 }
