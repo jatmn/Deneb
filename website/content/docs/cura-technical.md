@@ -126,7 +126,7 @@ Looking to install the plugin and add your printer? Start with [Cura plugin setu
 
 ### When an upload is refused
 
-Cura shows **Could not upload the data to the printer.** for every refusal and hides the reason. The API names it in the `message` of its answer, and `logread -e deneb-api` on the printer shows the same, for example `upload answered with HTTP 507: {"message":"Insufficient print storage"}`. If the log has no entry for the upload, the file did not reach the API: the Web server refuses an upload of more than 50 MiB with HTTP `413`.
+Cura shows **Could not upload the data to the printer.** for every refusal and hides the reason. The API names it in the `message` of its answer, and `logread -e deneb-api` on the printer shows the same, for example `upload answered with HTTP 507: {"message":"Insufficient print storage"}`. A job that the printer accepted has no such entry, even if the reply to Cura was lost, so check **Monitor** or the printer before you send it again. An upload of more than 50 MiB has none either, because the Web server refuses it with HTTP `413` before it reaches the API.
 
 ### When Pause is refused
 
