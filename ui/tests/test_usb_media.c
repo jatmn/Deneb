@@ -1183,7 +1183,7 @@ static void check_material_import(void)
 /* The parts are in a hidden folder, which the import skips. */
 static void zip(const char *archive, const char *members)
 {
-    char command[256];
+    char command[1024];
     int n = snprintf(command, sizeof(command), "cd .parts && \"" DENEB_TEST_CMAKE
                      "\" -E tar cf ../%s --format=zip %s", archive, members);
     assert(n > 0 && (size_t)n < sizeof(command) && !system(command));
@@ -1234,17 +1234,23 @@ static void check_material_archives(void)
     assert(find_record(&reply, GUID_B)->version == b->version + 1);
     expect_unmounted(fds, true);
 
-    /* A print job has its materials in a folder. Its other parts are no
-     * profiles, and FAT names can be in capitals. */
-    put_profile(".parts/Materials/job.xml.fdm_material", GUID_JOB, 3, "");
+    /* A print job has its materials in a folder, where the path can be longer
+     * than the reader keeps. Its other parts are no profiles, and FAT names can
+     * be in capitals. */
+    char path[300], members_of_job[400];
+    int length = snprintf(path, sizeof(path), ".parts/Materials/%0238d.fdm_material", 0);
+    assert(length > 0 && (size_t)length < sizeof(path));
+    put_profile(path, GUID_JOB, 3, "");
     put_text(".parts/3D/model.gcode", "G28\n");
     put_text(".parts/Materials/list.xml", "<list/>");
-    zip("JOB.UFP", "3D/model.gcode Materials/list.xml Materials/job.xml.fdm_material");
+    snprintf(members_of_job, sizeof(members_of_job), "3D/model.gcode Materials/list.xml %s",
+             path + sizeof(".parts/") - 1);
+    zip("JOB.UFP", members_of_job);
     assert(usb_import_materials(&reply) == USB_IMPORT_OK && reply.count == 3 && !reply.refused);
     assert(find_record(&reply, GUID_JOB)->version == 3 && !material_pending && open_fds() == fds);
 
-    /* Four failures: a member that is no profile, one that is too large, a link
-     * and a file that is no archive. */
+    /* Five failures: a member that is no profile, one that is too large, one that
+     * does not match its checksum, a link and a file that is no archive. */
     static char large[DENEB_MATERIAL_PROFILE_MAX + 1];
     memset(large, ' ', sizeof(large));
     memcpy(large, "<GUID>" GUID_C "</GUID><version>9</version>", 69);
@@ -1253,26 +1259,34 @@ static void check_material_archives(void)
     zip("bad.umm", "bad.fdm_material large.fdm_material new.xml.fdm_material");
     put_text("text.umm", "This is not an archive, but it is long enough for one.");
     assert(!symlink("materials.umm", "link.umm"));
+    static unsigned char bytes[8192];
+    zip("damaged.umm", "same.xml.fdm_material");
+    int fd = open("damaged.umm", O_RDWR | O_CLOEXEC);
+    ssize_t held = read(fd, bytes, sizeof(bytes));
+    ssize_t entry = 0;
+    while (entry < held - 46 && memcmp(bytes + entry, "PK\1\2", 4))
+        ++entry;
+    bytes[entry + 16] ^= 1;
+    assert(entry < held - 46 && pwrite(fd, bytes + entry + 16, 1, entry + 16) == 1 && !close(fd));
     fresh_child(ROOT);
     read_materials(&reply);
-    assert(reply.status == USB_IMPORT_OK && reply.count == 3 && reply.refused == 4);
+    assert(reply.status == USB_IMPORT_OK && reply.count == 3 && reply.refused == 5);
     expect_unmounted(fds, true);
 
     /* A directory that is cut off keeps what came before it. The limit counts
      * every entry, also those that are no profile. */
-    int fd = open("materials.umm", O_RDWR | O_CLOEXEC);
+    fd = open("materials.umm", O_RDWR | O_CLOEXEC);
     struct stat st;
     assert(fd >= 0 && !fstat(fd, &st));
-    unsigned entries = 6, members = 0;
+    unsigned entries = 5, members = 0;
     assert(deneb_print_job_file_read_archive(fd, ".fdm_material", DENEB_MATERIAL_PROFILE_MAX,
                                              &entries, count_member, &members) == -1);
     assert(!entries && members == 5);
-    entries = 7;
+    entries = 6;
     members = 0;
     assert(!deneb_print_job_file_read_archive(fd, ".fdm_material", DENEB_MATERIAL_PROFILE_MAX,
                                               &entries, count_member, &members));
-    assert(entries == 1 && members == 5);
-    static unsigned char bytes[8192];
+    assert(!entries && members == 5);
     assert(st.st_size < (off_t)sizeof(bytes) && pread(fd, bytes, sizeof(bytes), 0) == st.st_size);
     off_t last = st.st_size;
     while (last-- && memcmp(bytes + last, "PK\1\2", 4))

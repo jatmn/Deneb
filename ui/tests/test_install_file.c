@@ -253,7 +253,7 @@ static void tar_end(void)
 
 static void check_crc(void)
 {
-    assert((install_crc_update(0xffffffffU, (const unsigned char *)"123456789", 9) ^ 0xffffffffU) == 0xcbf43926U);
+    assert(deneb_crc32((const unsigned char *)"123456789", 9) == 0xcbf43926U);
 }
 
 static void check_deneb(void)
