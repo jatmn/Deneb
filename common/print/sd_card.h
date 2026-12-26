@@ -62,7 +62,8 @@ int deneb_sd_format_lock(void);
  * DENEB_SD_READY only when the card is accepted and ready for work. */
 deneb_sd_state_t deneb_sd_format(uint64_t token, int lock);
 
-/* Interactive startup may mount an existing volume. Only the opt-in
+/* Interactive startup may mount an existing volume. With a card in the slot
+ * it first drops the volume of one that was taken out. Only the opt-in
  * installed UI may also start first-use setup of a wholly zero card.
  * PREPARING is asynchronous. Never replaces a saved identity. UNKNOWN can
  * be a busy printer: another task held the card, or its marker was not

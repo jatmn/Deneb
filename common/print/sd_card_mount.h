@@ -148,6 +148,42 @@ static bool select_split(int target, const char *cid, const char *previous, int 
 }
 
 #ifdef SD_INTERACTIVE
+/* A card taken out while the printer is on leaves its volume over SD_DATA.
+ * Every access there fails, and it hides the card put in after it. The
+ * partition has left sysfs. Its number is not given out again while the
+ * volume is mounted. Returns the volume, or -1 if nothing was left behind. */
+static int removed_volume(void)
+{
+    int volume = open(SD_DATA, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat here, parent;
+    char path[sizeof(SD_NUMBERS) + 24];
+    if (volume < 0)
+        return -1;
+    if (!fstat(volume, &here) && !fstatat(volume, "..", &parent, AT_SYMLINK_NOFOLLOW) &&
+        here.st_dev != parent.st_dev && major(here.st_dev) && !access(SD_NUMBERS, X_OK)) {
+        snprintf(path, sizeof(path), SD_NUMBERS "/%u:%u", major(here.st_dev), minor(here.st_dev));
+        if (access(path, F_OK) && errno == ENOENT)
+            return volume;
+    }
+    close(volume);
+    return -1;
+}
+
+static bool volume_removed(void)
+{
+    int volume = removed_volume();
+    if (volume >= 0)
+        close(volume);
+    return volume >= 0;
+}
+
+/* Uncover the folder, so that the card in the slot can be mounted. The
+ * caller holds the exclusive maintenance lock: nothing uses the volume. */
+static void detach_removed(void)
+{
+    finish_mount(removed_volume(), DENEB_SD_UNKNOWN);
+}
+
 static int split_layout(void)
 {
     int dir = open(SD_SYS, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
