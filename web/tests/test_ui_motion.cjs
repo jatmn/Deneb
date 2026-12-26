@@ -1884,13 +1884,22 @@ async function language() {
     ui.updateStatus(idle);
     i18n.strings = {};
     ui.updateJobsPage({pending: [conflict], conflict_id: 'c'.repeat(64),
-        history: [{state: 'error'}, {name: 'part.gcode', state: 'queued'}]});
+        history: [{state: 'error'}, {name: 'part.gcode', state: 'queued', finished_at: '2026-12-14T10:05:00Z'}]});
     const [saved, failed] = fields['jobs-history'].firstChild.childNodes;
-    const [, comparison, decision] = pending.childNodes;
+    const [, comparison, decision, notice] = pending.childNodes;
+    const date = lang => new Date('2026-12-14T10:05:00Z').toLocaleString(lang, {dateStyle: 'short', timeStyle: 'short'});
+    const details = () => saved.firstChild.childNodes[1].textContent;
     assert.equal(failed.firstChild.firstChild.textContent, 'Unknown');
     assert.equal(failed.childNodes[1].textContent, 'Error');
+    assert.ok(details().startsWith(date('fr') + ' '));
     await decision.childNodes[1].onclick();
+    assert.equal(notice.textContent, 'web.jobs.decided');
     await i18n.load('de');
+    assert.equal(notice.textContent, german['web.jobs.decided']);
+    assert.ok(date('de') !== date('fr') && details().startsWith(date('de') + ' '));
+    writes = 0;
+    ui.updateStatus({...idle});
+    assert.equal(writes, 0);
     assert.equal(failed.firstChild.firstChild.textContent, german['web.about.unknown']);
     assert.equal(failed.childNodes[1].textContent, german['web.jobs.result.error']);
     assert.equal(saved.firstChild.firstChild.textContent, 'part.gcode');

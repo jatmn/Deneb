@@ -137,6 +137,16 @@ Deneb.ui = {
         }
     },
 
+    /* The details of a finished job, with the date as the page language has it */
+    historyDetails: function(job) {
+        var elapsed = this.formatTime(job.time_elapsed || 0);
+        var total = job.time_total > 0 ? this.formatTime(job.time_total) : '--:--';
+        var progress = this.asNumber(job.progress, 0).toFixed(0) + '%';
+        var finished = this.historyTime(job.finished_at);
+        return (finished ? finished + ' \u00b7 ' : '') +
+            elapsed + ' / ' + total + ' \u00b7 ' + progress + ' \u00b7 ' + this.jobSource(job.source);
+    },
+
     /* A list for rows that share a container with messages */
     createJobsList: function(container) {
         var list = document.createElement('div');
@@ -359,8 +369,8 @@ Deneb.ui = {
         message.setAttribute('role', 'status');
         var choices = this.conflictChoices;
         var choice = choices[id];
-        function finish(text) {
-            choice.text = text;
+        function finish(key) {
+            choice.key = key;
             choice.done = true;
             var current = document.getElementById('jobs-pending');
             if (current && current.updateChoice) current.updateChoice();
@@ -374,15 +384,15 @@ Deneb.ui = {
                 var question = start ? t('continue') + '? ' + Deneb.i18n.t('web.upload.confirm') :
                     Deneb.i18n.t('web.control.confirm_abort');
                 if (!confirm(job.name + '\n' + summary() + '\n\n' + question)) return;
-                choice = choices[id] = {text: Deneb.i18n.t('web.files.busy')};
+                choice = choices[id] = {key: 'web.files.busy'};
                 update();
                 return Deneb.api.put('/deneb/admin/conflict', id + (start ? '\ncontinue' : '\ncancel'))
                     .then(function(reply) {
                         if (!reply || reply.accepted !== true) throw new Error();
-                        finish(t('decided'));
+                        finish('web.jobs.decided');
                         if (pending === document.getElementById('jobs-pending')) Deneb.loadJobs();
                     }).catch(function(error) {
-                        finish(error.rejected ? t('refresh_needed') : Deneb.i18n.t('web.files.check'));
+                        finish(error.rejected ? 'web.jobs.refresh_needed' : 'web.files.check');
                     });
             };
             actions.appendChild(control);
@@ -399,7 +409,7 @@ Deneb.ui = {
             write(cancel, Deneb.i18n.t('web.control.cancel'));
             write(proceed, t('continue'));
             cancel.disabled = proceed.disabled = !!choice || !Deneb.network.canPrint();
-            if (choice) write(message, choice.text);
+            if (choice) write(message, Deneb.i18n.t(choice.key));
         }
         pending.updateChoice = update;
         pending.appendChild(actions);
@@ -526,6 +536,8 @@ Deneb.ui = {
         if (history && hasJobsData) {
             var hist = data.history || [];
             history.textContent = '';
+            history.datedIn = Deneb.i18n.lang;
+            history.dated = [];
             if (data.history_blocked) {
                 history.appendChild(this.createJobsEmpty('web.jobs.history_blocked',
                     'History could not be saved. Check the microSD card for leftover history files.'));
@@ -554,23 +566,19 @@ Deneb.ui = {
                 var finishedJobs = this.createJobsList(history);
                 for (var i = hist.length - 1; i >= 0; i--) {
                     var job = hist[i];
-                    var elapsed = this.formatTime(job.time_elapsed || 0);
-                    var total = job.time_total > 0 ? this.formatTime(job.time_total) : '--:--';
-                    var progress = this.asNumber(job.progress, 0).toFixed(0) + '%';
-                    var finished = this.historyTime(job.finished_at);
-                    var row = this.createJobsItem(
-                        job.name,
-                        (finished ? finished + ' \u00b7 ' : '') +
-                            elapsed + ' / ' + total + ' \u00b7 ' + progress + ' \u00b7 ' + this.jobSource(job.source),
-                        '',
-                        job.state || ''
-                    );
+                    var row = this.createJobsItem(job.name, this.historyDetails(job), '', job.state || '');
                     this.showResult(row.childNodes[1], job.state);
+                    history.dated.push({job: job, el: row.firstChild.childNodes[1]});
                     finishedJobs.appendChild(row);
                 }
             } else if (!history.firstChild) {
                 history.appendChild(this.createJobsEmpty('web.jobs.no_history', 'No print history yet'));
             }
+        }
+        // The catalog can arrive after the list. Its dates have no key.
+        if (history && history.dated && history.datedIn !== Deneb.i18n.lang) {
+            history.datedIn = Deneb.i18n.lang;
+            history.dated.forEach(function(row) { row.el.textContent = this.historyDetails(row.job); }, this);
         }
     },
 
