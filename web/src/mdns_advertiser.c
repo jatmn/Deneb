@@ -7,6 +7,7 @@
  * Deneb's existing HTTP endpoint on port 80 and avoid a general mDNS daemon.
  */
 
+#include "cura_identity.h"
 #include "printer_name_watch.h"
 
 #include <arpa/inet.h>
@@ -42,8 +43,6 @@
 #define INTERFACE_RECHECK_MS 5000
 #define INTERFACE_RETRY_MS 1000
 #define MAX_QUERIES_PER_WAKE 32
-#define DENEB_DEFAULT_CURA_MACHINE "deneb_um2c"
-#define DENEB_DEFAULT_CURA_CONNECT_VERSION "4.0.0"
 
 static volatile sig_atomic_t running = 1;
 
@@ -426,8 +425,8 @@ int main(void)
     char instance_id[96];
     get_instance_id(instance_id, sizeof(instance_id));
 
-    const char *machine = env_or_default("DENEB_MDNS_MACHINE", DENEB_DEFAULT_CURA_MACHINE);
-    const char *firmware = env_or_default("DENEB_MDNS_FIRMWARE", DENEB_DEFAULT_CURA_CONNECT_VERSION);
+    const char *machine = env_or_default("DENEB_MDNS_MACHINE", DENEB_CURA_MACHINE);
+    const char *firmware = env_or_default("DENEB_MDNS_FIRMWARE", DENEB_CURA_CONNECT_VERSION);
 
     int fd = open_mdns_socket();
     if (fd < 0) {

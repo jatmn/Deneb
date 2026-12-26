@@ -32,6 +32,20 @@ const MATERIAL_LIMIT = 128 * 1024;
 const FORMAT = '/api/v1/deneb/admin/format';
 const CONFIRMATION = '0123456789abcdef0123456789abcdef';
 
+// Cura 5.14 encodes `firmware` as text, refuses a version below 4.0.0 and
+// looks up `typeid` among the machines that the Deneb plugin adds. mDNS
+// announces the same two values.
+function checkCuraIdentity(system) {
+    const plugin = fs.readFileSync(path.resolve(__dirname,
+        '../../cura/plugins/DenebUM2CNetworkPrinting/__init__.py'), 'utf8');
+    const machine = plugin.match(/^DENEB_BOM_NUMBER = "([^"]+)"$/m)[1];
+    assert.equal(system.hardware.typeid, machine);
+    assert.equal(typeof system.firmware, 'string');
+    assert.match(system.firmware, /^[4-9]\.\d+\.\d+$/);
+    for (const name of ['guid', 'hostname', 'name', 'platform', 'variant'])
+        assert.equal(typeof system[name], 'string', name);
+}
+
 function routes() {
     const materials = fs.readFileSync(path.resolve(__dirname, '../src/api_cluster.h'), 'utf8')
         .match(/#define CLUSTER_MATERIALS_PATH "([^"]+)"/)[1];
@@ -288,17 +302,32 @@ async function run() {
         assert.doesNotMatch(text, /(?:src|href|action)\s*=\s*["']?\/\//i, file);
     }
 
-    // Web API: every /api/ route and method is refused over HTTP before the
-    // API sees it, with full browser headers and a forged HTTPS marker.
+    // Web API: every /api/ route and method but one is refused over HTTP before
+    // the API sees it, with full browser headers and a forged HTTPS marker.
     const forged = { ...browser, 'X-Deneb-HTTPS': '1', 'Content-Type': 'text/plain' };
     const table = routes();
     const password = JSON.stringify({ password: randomBytes(12).toString('hex') });
+    // Cura reads this one when a person adds the printer by address.
+    const byAddress = '/api/v1/system';
+    assert.ok(table.some(r => r.method === 'GET' && r.path === byAddress), byAddress);
     for (const { method, path: route } of table.filter(r => r.path.startsWith('/api/'))) {
         const target = route.endsWith('/') ? route + 'en' : route;
+        if (method === 'GET' && target === byAddress) continue;
         refusedByProxy(await request(false, target, method, method === 'GET' ? '' : password, forged),
             'HTTP ' + method + ' ' + target);
         refusedByProxy(await request(false, target + '?token=x', method), 'HTTP ' + method + ' ' + target);
     }
+    const system = await request(false, byAddress);
+    assert.equal(system.status, 200, shown(system, byAddress));
+    reachedApi(system, byAddress);
+    checkCuraIdentity(JSON.parse(system.body));
+    for (const method of ['HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS'])
+        refusedByProxy(await request(false, byAddress, method, '', forged), 'HTTP ' + method + ' ' + byAddress);
+    for (const headers of [{ Authorization: 'Bearer x' }, { Origin: 'null' }, { 'Sec-Fetch-Site': 'cross-site' }])
+        refusedByProxy(await request(false, byAddress, 'GET', '', headers), JSON.stringify(headers));
+    for (const target of [byAddress + '/', byAddress + 's', byAddress + '/../deneb/admin',
+        byAddress + '%2f..%2fdeneb/admin'])
+        refusedByProxy(await request(false, target), target);
     // Encoded and dot segments cannot reach /api/ through the Cura prefix.
     for (const target of ['/cluster-api/v1/../../api/v1/deneb/setup',
         '/cluster-api/v1/%2e%2e/%2e%2e/api/v1/deneb/setup', '//api/v1/deneb/setup',

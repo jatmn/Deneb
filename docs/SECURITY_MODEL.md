@@ -71,7 +71,7 @@ IPv6 included.
 <!-- check-security-model:listeners -->
 | Listener | Program | Address | Installed image | RAM preview | What it serves |
 | --- | --- | --- | --- | --- | --- |
-| `tcp/80` | `lighttpd` | `0.0.0.0` | `on` | `off` | Plain HTTP. Proxies the Cura routes, sends page requests to HTTPS and refuses the Web API |
+| `tcp/80` | `lighttpd` | `0.0.0.0` | `on` | `off` | Plain HTTP. Proxies the Cura routes, sends page requests to HTTPS and refuses the rest of the Web API |
 | `tcp/443` | `lighttpd` | `0.0.0.0` | `on` | `switch` | HTTPS pages, Web API and Cura routes. The RAM preview serves a read-only dashboard: GET only, four API routes |
 | `udp/5353` | `deneb-mdns` | `0.0.0.0` | `on` | `off` | Cura discovery |
 | `tcp/22` | `dropbear` | `any` | `off` | `off` | SSH. The touchscreen and Web switches start it and keep it on across a reboot |
@@ -121,7 +121,8 @@ The check below confirms it still reads that table.
 | --- | --- | --- |
 | Pages and assets | GET and HEAD redirect to HTTPS. Other methods: refused | Served to anyone |
 | `/legal/`, the license notices in `/usr/share/doc/deneb/` | Same as pages | Served to anyone, read-only, while the Web pages are on |
-| `/api/` | Refused | Passed to the API |
+| `GET /api/v1/system`, which Cura reads when a person adds the printer by address | Passed to the API | Passed to the API |
+| `/api/`, everything else | Refused | Passed to the API |
 | `/cluster-api/v1/` | Passed to the API | Passed to the API |
 | Any request with an `Authorization` header | Refused | Allowed |
 | `/api/` writes without `X-Deneb-Request: 1`, or with `Origin: null` | Refused | Refused |
@@ -319,7 +320,7 @@ with no route authentication.
 <!-- check-security-model:facts -->
 | Fact | Value | Meaning |
 | --- | --- | --- |
-| `http-proxy` | `/cluster-api/v1/` | The only prefix lighttpd passes to the API over HTTP |
+| `http-proxy` | `/cluster-api/v1/ =/api/v1/system` | What lighttpd passes to the API over HTTP: one prefix, and one path (`=`) that is not a prefix |
 | `https-proxy` | `/api/ /cluster-api/v1/` | Prefixes passed to the API over HTTPS |
 | `write-header` | `X-Deneb-Request: 1` | Header every `/api/` write needs |
 | `max-connections` | `8` | lighttpd connection limit |

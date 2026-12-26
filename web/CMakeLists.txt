@@ -329,6 +329,9 @@ foreach(function popen fopen getifaddrs freeifaddrs if_nametoindex inet_ntop
 endforeach()
 add_test(NAME deneb-mdns-tests COMMAND deneb-mdns-tests)
 set_tests_properties(deneb-mdns-tests PROPERTIES TIMEOUT 5)
+add_test(NAME deneb-mdns-init-tests COMMAND sh "${CMAKE_SOURCE_DIR}/tests/test_mdns_init.sh"
+    "${CMAKE_SOURCE_DIR}/init/deneb-mdns.init")
+set_tests_properties(deneb-mdns-init-tests PROPERTIES TIMEOUT 5)
 add_executable(deneb-sse-tests tests/test_sse.c)
 target_include_directories(deneb-sse-tests PRIVATE src ../common/print)
 target_compile_options(deneb-sse-tests PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)

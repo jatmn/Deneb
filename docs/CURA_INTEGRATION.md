@@ -28,9 +28,17 @@ Cura-compatible `firmware_version`. Cura rejects local-network devices whose
 advertised firmware version is older than `4.0.0`, so Deneb defaults the mDNS
 firmware TXT value to `4.0.0`.
 
+Discovery needs multicast, which guest networks, VPNs and some access points
+block. **Add printer by IP** in Cura then reads `GET /api/v1/system` over plain
+HTTP. That answer carries the same machine and version, from
+[`cura_identity.h`](../web/src/cura_identity.h). Cura expects `firmware` as text
+there and stops with a crash report if it is an object. The Deneb plugin is needed
+for both ways.
+
 The real Deneb build version remains available from:
 
 - `GET /api/v1/deneb/version`
+- `GET /api/v1/system/firmware`
 
 Cura maps local-network machines by advertised machine/BOM metadata. The stock
 UM2+ Connect Cura definition is network-capable but does not currently expose a
