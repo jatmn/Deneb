@@ -158,11 +158,13 @@ Documentation navigation and historical evidence are indexed in
 - [x] Cura/cluster upload-start path, pending-job metadata, conflict
   continue/cancel, and cluster action routing are implemented through shared
   native helpers where current audits require it.
-- [ ] Validate remaining real desktop Cura gaps against current Cura builds:
-  failed-upload cleanup and delete behavior if current Cura still exposes that
-  path. Discovery, upload/start, material-mismatch Continue/Cancel, monitor
-  polling, pause/resume, cancel/abort, pending-job visibility, pending recovery
-  after restarts, and package `9cdb5d6f` S5-style progress/time reporting are
+- [x] HOST: desktop Cura 5.14.1 works with the installed image on the emulated
+  printer, [failed and aborted uploads included](docs/evidence/CURA_DESKTOP_2026-12-25.md).
+  Cura offers no Delete for a job that waits for an answer.
+- [ ] Repeat failed and aborted uploads from desktop Cura on a printer.
+  Discovery, upload/start, material-mismatch Continue/Cancel, monitor polling,
+  pause/resume, cancel/abort, pending-job visibility, pending recovery after
+  restarts, and package `9cdb5d6f` S5-style progress/time reporting are
   already proven for the 2026-06-14 Cura 5.13 runs.
 - [ ] Hardware-test Web UI user workflows separately from API smoke evidence.
   Live Web UI status/progress/time-left display was proven during the
@@ -216,14 +218,15 @@ long-soak proof.
 - [ ] Prove Web UI hands-on workflow against native service. Live status,
   progress, and time-left display are proven on package `9cdb5d6f`; controls
   and stale-state recovery remain open.
-- [ ] Close remaining desktop Cura client gaps after the proven Cura 5.13
-  local-network workflow: broader failure modes.
+- [ ] Repeat the [failure cases with desktop Cura](docs/evidence/CURA_DESKTOP_2026-12-25.md)
+  on a printer. The Cura 5.13 local-network workflow is proven there.
 - [x] Prove the scoped Digital Factory lifecycle and representative remote-print
   behavior with native `deneb-dfsvc` for pairing, reconnect, disconnect,
   rename, conflict Continue/Cancel, completion, and abort without stock
   `connector.py`. Broader client and soak proof remains open; this is not a
   full release-readiness claim.
-- [ ] Prove broader real slicer output for completion, pause/resume, and abort.
+- [ ] Prove broader real slicer output for completion, pause/resume, and abort
+  on a printer.
 - [ ] Complete multi-hour active heat/motion/job soak with acceptable memory and
   log behavior.
 - [ ] Remove or narrow remaining compatibility shims once hardware client proof
@@ -235,6 +238,9 @@ long-soak proof.
 - [x] Upload destination, filename sanitizing, pending-job metadata, material
   upload parsing, and job-summary formatting have shared native helpers.
 - [ ] Validate USB/local print workflows on populated media with real files.
+- [x] HOST: one small PrusaSlicer and OrcaSlicer job each
+  [printed on the emulated printer](docs/evidence/SLICER_PRINT_EMULATED_2026-12-25.md),
+  with a pause, a resume and a separate stop. The head followed the file.
 - [ ] Prove generic slicer output across realistic geometry, duration, heating,
   cooling, pause/resume, abort, and completion paths.
 - [x] HOST: a job with a command from the fixed refusal list is
@@ -309,7 +315,7 @@ long-soak proof.
 | SSH bootstrap | Complete for development use |
 | Native touchscreen UI | Implemented; broader real-state hardware proof remains |
 | Web/API runtime | Implemented; hands-on and resource validation remain |
-| Cura compatibility | Cura 5.13 local-network happy path and S5-style progress/time proven; failure modes remain |
+| Cura compatibility | Cura 5.13 local-network happy path and S5-style progress/time proven. Cura 5.14.1 and failure modes proven on an emulated printer only |
 | `.deneb` installer | Retired with old Deneb; kept only to load test code onto a printer; deleted in planned sequence step 5, after the one-file install works |
 | Deneb-built image | Built in CI. Boots from RAM on one printer and runs installed on an emulated printer. Not installed on a printer |
 | Native print-service replacement | Experimental with strong bounded evidence; client workflows and long soak remain |

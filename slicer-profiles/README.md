@@ -1,8 +1,10 @@
 # Deneb slicer profiles
 
 Version 2. Printer profiles for an UltiMaker 2+ Connect running Deneb.
-They are **HOST**-tested only. No print has been made with them, so they
-are development profiles, not a released or supported slicer path. See
+They are **HOST**-tested only. One job from each slicer printed to the end
+[on an emulated printer](../docs/evidence/SLICER_PRINT_EMULATED_2026-12-25.md).
+No real printer has used them, so they are development profiles, not a
+released or supported slicer path. See
 [slicer compatibility](../docs/SLICER_COMPATIBILITY.md#third-party-printer-profiles)
 for the rules and the [evidence](../docs/evidence/SLICER_PROFILES_2026-12-14.md)
 for the test runs.
@@ -77,7 +79,7 @@ them. [Host runs](../docs/evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md)
 read the values from files of both slicers, and one printer showed them
 on the job review for comment-only copies of four files in a
 [RAM boot](../docs/evidence/RAM_PREVIEW_ROUND1_2026-12-22.md#target--usb-folders-and-job-review).
-No such job has been printed.
+No printer has printed such a job.
 
 Check every exported file before you upload it:
 

@@ -2,7 +2,7 @@
 title: Slicer compatibility
 kicker: "05 // Technical Reference"
 subtitle: "Supported slicers, PrusaSlicer/OrcaSlicer development profiles, and UltiMaker 2+ Connect G-code safety boundaries."
-badge: "Reconciled: 2026-12-14"
+badge: "Reconciled: 2026-12-25"
 badgeType: info
 audience: "Slicer & profile authors"
 artifact: "ultimaker2_plus_connect"
@@ -16,13 +16,13 @@ This page is the user-facing slicer contract for Deneb. For controller-source ev
 <div class="deneb-compare deneb-compare-3" aria-label="Slicer support matrix">
   <div class="deneb-compare-card is-ok">
     <span class="deneb-compare-kicker">Reference happy path</span>
-    <h3>Cura 5.13 + Deneb plugin</h3>
-    <p>Maps Deneb to Cura's maintained <code>ultimaker2_plus_connect</code> definition. Broader failure modes still need proof on the installed image.</p>
+    <h3>Cura + Deneb plugin</h3>
+    <p>Maps Deneb to Cura's maintained <code>ultimaker2_plus_connect</code> definition. Tested with Cura 5.13 on a printer. Cura 5.14.1 and failed uploads were tested with an emulated printer only.</p>
   </div>
   <div class="deneb-compare-card is-warn">
     <span class="deneb-compare-kicker">Development profiles</span>
     <h3>PrusaSlicer / OrcaSlicer</h3>
-    <p>Deneb profiles pass host checks, but no physical print has been made yet. Not approved for release. SuperSlicer and generic profiles are unsupported.</p>
+    <p>One job from each printed to the end with an emulated printer. No real printer has used the profiles yet. Not approved for release. SuperSlicer and generic profiles are unsupported.</p>
   </div>
   <div class="deneb-compare-card is-danger">
     <span class="deneb-compare-kicker">Unsupported &amp; unsafe</span>
@@ -37,7 +37,7 @@ Developers can pre-check plain-text G-code offline with `deneb-slicer-preflight`
 
 <div class="deneb-callout deneb-callout-warn">
   <p class="deneb-callout-title">Untested on physical hardware</p>
-  <p>These profiles pass computer checks only. No one has printed with them yet—use them only if you can supervise the first layer and stop the print immediately.</p>
+  <p>Jobs made with these profiles printed only on an emulated printer, which shows the movements and temperatures but not the plastic. Use them only if you can supervise the first layer and stop the print immediately.</p>
 </div>
 
 ### Importing the profiles

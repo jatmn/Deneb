@@ -1,6 +1,6 @@
 # Third-Party Slicer Compatibility
 
-Last reconciled: 2026-12-14
+Last reconciled: 2026-12-25
 
 Operator summary: https://deneb3d.dev/docs/slicer-compatibility/
 
@@ -13,7 +13,8 @@ evidence is in
 | Slicer path | Status |
 | --- | --- |
 | Cura 5.13 with the Deneb plugin and stock UltiMaker 2+ Connect definition | **Target-proven happy path; broader failures remain** |
-| PrusaSlicer 2.9 and OrcaSlicer 2.5 with the [Deneb printer profiles](#third-party-printer-profiles) | **HOST-tested development profiles; no print made, not released** |
+| Cura 5.14.1 with the same plugin and definition | **HOST-tested [with an emulated printer](evidence/CURA_DESKTOP_2026-12-25.md), failed uploads included** |
+| PrusaSlicer 2.9 and OrcaSlicer 2.5 with the [Deneb printer profiles](#third-party-printer-profiles) | **HOST-tested development profiles, printed [on an emulated printer](evidence/SLICER_PRINT_EMULATED_2026-12-25.md) only; not released** |
 | SuperSlicer and generic custom profiles | **Not yet released or target-proven** |
 | Direct USB/UART streaming to the motion controller | **Unsupported and unsafe** |
 
@@ -98,8 +99,9 @@ geometry guarantee. See [the synthetic tests](evidence/PRODUCT_PARITY_2026-12-12
 Deneb printer profiles: one PrusaSlicer config bundle and four OrcaSlicer
 machine presets, for the 0.25, 0.4, 0.6 and 0.8 mm nozzles, plus an
 OrcaSlicer base process with every acceleration at 0. They are
-development profiles with **HOST** evidence only. No print has been made
-with them.
+development profiles with **HOST** evidence only. One job from each slicer
+printed to the end [on an emulated printer](evidence/SLICER_PRINT_EMULATED_2026-12-25.md),
+with a pause and a separate stop. No real printer has used them.
 
 The build volume, 223 x 220 x 205 mm, and the nozzle sizes come from
 `common/print/print_job_file.h` and `common/print/print_profile.c`. The
@@ -157,7 +159,7 @@ slicers in the [host runs](evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md),
 and the profile test reads them for every preset. One printer showed
 them for comment-only copies of four such files in a
 [RAM boot](evidence/RAM_PREVIEW_ROUND1_2026-12-22.md#target--usb-folders-and-job-review).
-None of those jobs was printed.
+No printer has printed such a job.
 
 Settings outside the printer preset can still add commands. A PrusaSlicer
 or OrcaSlicer print preset with nonzero accelerations writes `M204`, a

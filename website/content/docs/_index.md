@@ -95,7 +95,7 @@ cascade:
   </a>
   <a class="deneb-hub-card" href="/docs/cura/">
     <div class="deneb-hub-top">
-      <span class="deneb-hub-tag">Cura 5.13</span>
+      <span class="deneb-hub-tag">Cura 5.13 and 5.14.1</span>
       <span class="deneb-hub-arrow" aria-hidden="true">→</span>
     </div>
     <span class="deneb-hub-title">Cura plugin setup</span>

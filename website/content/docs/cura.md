@@ -1,8 +1,8 @@
 ---
 title: Cura plugin setup
 kicker: "02 // Using Deneb"
-subtitle: "Drop the prebuilt Deneb plugin into UltiMaker Cura 5.13 to discover your printer over LAN using the stock UM2+ Connect profile."
-badge: "Tested: Cura 5.13"
+subtitle: "Drop the prebuilt Deneb plugin into UltiMaker Cura to discover your printer over LAN using the stock UM2+ Connect profile."
+badge: "Tested: Cura 5.13 and 5.14.1"
 badgeType: ok
 audience: "Desktop slicer users"
 artifact: "DenebUM2CNetworkPrinting.curapackage"
@@ -50,7 +50,7 @@ Install the Deneb plugin in UltiMaker Cura on your computer so Cura can discover
 
 ## Requirements
 
-- **UltiMaker Cura 5.13** on your computer. **Cura 5.14.1** was tested with an emulated printer only. Other versions may work but are untested.
+- **UltiMaker Cura 5.13 or 5.14.1** on your computer. Cura 5.14.1 was tested with an emulated printer only. Other versions may work but are untested.
 - A printer running **Deneb** on the **same trusted local network** ([Wi-Fi](/docs/wifi-setup/) or [Ethernet](/docs/ethernet-setup/)). Keep the printer off guest networks and the public internet.
 
 ## 1. Download the plugin

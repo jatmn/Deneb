@@ -22,7 +22,7 @@ sidebar:
   </div>
   <div class="deneb-arch-node">
     <span class="deneb-arch-node-step">Desktop slicer</span>
-    <span class="deneb-arch-node-title">Cura 5.13 Plugin</span>
+    <span class="deneb-arch-node-title">Cura Plugin</span>
     <span class="deneb-arch-node-desc">Local mDNS discovery and cluster upload using Cura's stock UM2+ Connect profile.</span>
   </div>
 </div>

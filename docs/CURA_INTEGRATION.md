@@ -52,8 +52,9 @@ profile directly.
 
 ## Printer API Surface
 
-Deneb implements the core cluster endpoints Cura 5.13 polls for monitor,
-upload, and basic print-job actions:
+Deneb implements the cluster endpoints that Cura uses for monitor, upload and
+print-job actions. [Desktop Cura 5.14.1](evidence/CURA_DESKTOP_2026-12-25.md) was tested with an
+emulated printer, and 5.13 with a printer:
 
 - `GET /cluster-api/v1/materials` returns the 83 built-in materials and the
   profiles on the card, so only materials that the printer knows by name and
@@ -65,7 +66,7 @@ upload, and basic print-job actions:
 - `POST /cluster-api/v1/materials` accepts stock Cura uploads without a
   Web session, including over HTTP on a password-protected printer. The
   full image saves the validated profile to an already approved microSD
-  card. Cura 5.13 sends its other profiles once, about 200 at the first
+  card. Cura sends its other profiles once, about 200 at the first
   connection. The printer keeps the print temperature of each. A profile for
   1.75 mm filament is kept by its GUID only, so that Cura does not send it
   again, and cannot be selected. A missing, changed or read-only card returns HTTP 503. Providing
@@ -268,8 +269,11 @@ is open work on printing from Cura. The roadmap places it in
 [Phase 6, Part B](PLATFORM_MODERNIZATION_ROADMAP.md#part-b---denebs-own-features),
 after the image rollout.
 
-- Validate broader failure modes against current Cura builds on real hardware.
-  Discovery, upload, material-mismatch prompt, Cancel, Continue/start,
+- Repeat the failure cases with desktop Cura on a printer: a refused upload, a
+  full card and an upload aborted half way. [Cura 5.14.1 with an emulated
+  printer](evidence/CURA_DESKTOP_2026-12-25.md) covers them (**HOST**), and
+  [upload tests](../web/tests/test_storage_upload.c) cover free space and storage
+  faults. Discovery, upload, material-mismatch prompt, Cancel, Continue/start,
   completion, pause/resume, cancel/abort back to idle, pending mismatch recovery
   after UI/API/print-service restarts, and package `9cdb5d6f` progress/time
   reporting are covered by the 2026-06-14 Cura 5.13 local-network runs.
@@ -280,8 +284,10 @@ after the image rollout.
   total time from `TIME_ELAPSED`, and publishes `Tleft` for UI/API progress.
   User-supervised target proof observed print start at 0% with reasonable
   progress and timer behavior.
-- Confirm local-storage and USB-removal-safe behavior for uploaded jobs.
-- Add free-space and failure-mode validation around uploads.
+- Pull out the USB drive during a print from it, and take out the microSD card
+  during a print of an uploaded job, on a printer. Emulated runs cover the
+  [USB drive](evidence/INSTALLED_IMAGE_EMULATION_2026-12-24.md) and the
+  [card](evidence/CURA_DESKTOP_2026-12-25.md) (**HOST**).
 - Keep client adapters (`ui/`, `web/`) aligned with the shared `common/print/`
   and `deneb-printsvc` ownership boundaries enforced in
   [PRINTSVC_INTEGRATION_AUDIT.md](PRINTSVC_INTEGRATION_AUDIT.md) and retire
