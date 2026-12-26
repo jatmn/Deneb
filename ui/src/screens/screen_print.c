@@ -576,11 +576,26 @@ static print_preview_t review;
 #ifndef DENEB_RAM_PREVIEW
 static const screen_ops_t screen_review;
 static bool reread;
-static uint32_t page_opened;
 
-/* Start Print can appear under the finger that opened its page. A second
- * tap must not start a print. */
-static bool just_opened(void) { return lv_tick_elaps(page_opened) < 1000; }
+static void release_button(lv_anim_t *hold)
+{
+    lv_obj_remove_state(hold->var, LV_STATE_DISABLED);
+}
+
+/* Start Print can appear under the finger that opened its page. The button
+ * stays grey for a second, so that a second tap cannot start a print. */
+static void hold_button(lv_obj_t *button)
+{
+    if (preview_fd < 0)
+        return; /* The example pages have no file. */
+    lv_obj_add_state(button, LV_STATE_DISABLED);
+    lv_anim_t hold; /* Deleting the button ends it. */
+    lv_anim_init(&hold);
+    lv_anim_set_var(&hold, button);
+    lv_anim_set_duration(&hold, 1000);
+    lv_anim_set_completed_cb(&hold, release_button);
+    lv_anim_start(&hold);
+}
 #endif
 
 /* The USB selection stays intact behind the saved copy's separate review. */
@@ -603,6 +618,8 @@ static const char *review_name(void)
 }
 
 #ifndef DENEB_RAM_PREVIEW
+extern const screen_ops_t screen_print, screen_status;
+
 /* "Starting" says only that a job was sent. A timer ends it, because the
  * page's own refresh pauses while another page covers it. */
 static struct {
@@ -628,12 +645,18 @@ static void follow_start(lv_timer_t *timer)
     bool error = s && s->connected && s->has_error;
     bool refused = error && s->file_refusal_id && s->file_refusal_id != started.refusal;
     /* After a failed send, an error without a refusal is an older one. */
-    bool reported = refused || (error && !s->file_refusal_id && !started.failed) ||
-        (s && s->connected && (s->is_printing || s->is_paused));
+    bool active = s && s->connected && (s->is_printing || s->is_paused);
+    bool reported = refused || (error && !s->file_refusal_id && !started.failed) || active;
     /* An idle report can predate the job, and a lost link brings none. */
     if (!reported && lv_tick_elaps(started.sent) < DENEB_STATUS_STALE_MS)
         return;
     stop_following();
+    /* The controls of the print are on Status. Do not take the user away from
+     * a page opened since the start. */
+    if (active && !strcmp(screen_mgr_current_name(), screen_print.name)) {
+        screen_mgr_replace(&screen_status);
+        return;
+    }
     /* Leave a later message alone. A refused file has its own page, which
      * says why. */
     const char *text = lv_label_get_text(status_msg);
@@ -771,8 +794,6 @@ static void mismatch_cancel(lv_event_t *e)
 static void mismatch_continue(lv_event_t *e)
 {
     (void)e;
-    if (just_opened())
-        return;
     send_if_current();
     screen_mgr_pop();
     screen_mgr_pop();
@@ -798,7 +819,6 @@ static lv_obj_t *open_mismatch(void)
     if (*review.nozzle)
         snprintf(nozzle.loaded, sizeof(nozzle.loaded), "%s mm", review.nozzle);
     snprintf(nozzle.target, sizeof(nozzle.target), "%s mm", review.required.nozzle_size);
-    page_opened = lv_tick_get();
     lv_obj_t *page = ui_create_screen(8, 0, false), *status;
     lv_obj_t *actions = print_conflict_card(page, review_name(), &material, &nozzle, &status, NULL);
     print_conflict_button(actions, "print_conflict.cancel", UI_BTN_DEFAULT, mismatch_cancel, NULL, NULL);
@@ -806,6 +826,7 @@ static lv_obj_t *open_mismatch(void)
         print_conflict_button(actions, "material.change", UI_BTN_DEFAULT, mismatch_material, NULL, NULL);
     lv_obj_t *proceed = print_conflict_button(actions, "print_conflict.continue", UI_BTN_PRIMARY,
                                               mismatch_continue, NULL, NULL);
+    hold_button(proceed);
     /* A rebuilt stack reopens the review first. If that lost the file,
      * offer Cancel only. */
     if (preview_fd < 0) {
@@ -822,7 +843,7 @@ static const screen_ops_t screen_print_mismatch = {
 
 static void confirm_job(lv_event_t *e)
 {
-    if (lv_obj_has_state(lv_event_get_target(e), LV_STATE_DISABLED) || just_opened())
+    if (lv_obj_has_state(lv_event_get_target(e), LV_STATE_DISABLED))
         return;
     if (review.mismatch && preview_fd >= 0) {
         if (ready_to_start())
@@ -944,8 +965,6 @@ static void review_picture(lv_obj_t *row)
 #if defined(PRINT_SAVED_JOBS) && defined(PRINT_USB_MOUNT)
 static void save_gcode(lv_event_t *event)
 {
-    if (just_opened())
-        return;
     lv_obj_set_hidden(copy_notice, false);
     if (copying || !backend_print_start_allowed()) {
         lv_label_set_text(copy_notice, locale_get("material.busy"));
@@ -1171,8 +1190,8 @@ static void saved_actions(lv_obj_t *page, bool ready)
     lv_obj_set_flex_align(actions, ready ? LV_FLEX_ALIGN_SPACE_BETWEEN : LV_FLEX_ALIGN_END,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     if (ready)
-        ui_create_btn(actions, 172, 46, locale_get("print.start"),
-                      &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL);
+        hold_button(ui_create_btn(actions, 172, 46, locale_get("print.start"),
+                                  &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL));
     ui_create_btn(actions, 100, 46, locale_get("print.delete"),
                   &deneb_font_12, UI_BTN_DEFAULT, ask_delete, NULL, NULL);
 }
@@ -1182,9 +1201,6 @@ static void saved_actions(lv_obj_t *page, bool ready)
  * frame beside the requirements, then Start or the preview notice. */
 static lv_obj_t *render_review(bool ready, bool ufp)
 {
-#ifndef DENEB_RAM_PREVIEW
-    page_opened = lv_tick_get();
-#endif
     lv_obj_t *page = ui_create_screen(6, 2, true);
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(page, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1219,8 +1235,8 @@ static lv_obj_t *render_review(bool ready, bool ufp)
         if (!local_files) {
             copy_notice = review_label(info, 168, locale_get("print.import_hint"), UI_COLOR_TEXT);
             lv_label_set_long_mode(copy_notice, LV_LABEL_LONG_MODE_WRAP);
-            ui_create_btn(page, 304, 46, locale_get("print.import"), &deneb_font_12,
-                          UI_BTN_PRIMARY, save_gcode, NULL, NULL);
+            hold_button(ui_create_btn(page, 304, 46, locale_get("print.import"), &deneb_font_12,
+                                      UI_BTN_PRIMARY, save_gcode, NULL, NULL));
             return page;
         }
 #endif
@@ -1257,8 +1273,9 @@ static lv_obj_t *render_review(bool ready, bool ufp)
         lv_obj_set_flex_align(actions, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         usb_start = ui_create_btn(actions, 148, 36, locale_get("print.start"),
                                   &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL);
-        ui_create_btn(actions, 148, 36, locale_get("print.import"),
-                      &deneb_font_12, UI_BTN_DEFAULT, save_gcode, NULL, NULL);
+        hold_button(usb_start);
+        hold_button(ui_create_btn(actions, 148, 36, locale_get("print.import"),
+                                  &deneb_font_12, UI_BTN_DEFAULT, save_gcode, NULL, NULL));
         return page;
     }
 #endif
@@ -1268,8 +1285,8 @@ static lv_obj_t *render_review(bool ready, bool ufp)
         return page;
     }
 #endif
-    ui_create_btn(page, 304, 46, locale_get("print.start"),
-                  &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL);
+    hold_button(ui_create_btn(page, 304, 46, locale_get("print.start"),
+                              &deneb_font_12, UI_BTN_PRIMARY, confirm_job, NULL, NULL));
 #endif
     return page;
 }

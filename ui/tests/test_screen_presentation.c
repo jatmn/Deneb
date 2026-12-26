@@ -36,6 +36,8 @@ extern const screen_ops_t screen_material_workflow;
 extern const screen_ops_t screen_language;
 extern const screen_ops_t screen_temp;
 extern const screen_ops_t screen_diagnostics;
+/* A started print opens it. No print starts here. */
+const screen_ops_t screen_status;
 
 static printer_state_t observed;
 static unsigned state_reads, saved_languages, cancel_requests;

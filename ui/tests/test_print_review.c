@@ -20,6 +20,7 @@
 
 static lv_obj_t *covering_page(void) { return lv_obj_create(lv_screen_active()); }
 const screen_ops_t screen_material = { .name = "menu.material", .create = covering_page, .show_back = true };
+const screen_ops_t screen_status = { .name = "menu.status", .create = covering_page, .show_back = true };
 const screen_ops_t screen_material_confirm = { .name = "material.change" };
 
 /* The review pages may only send the reviewed job. Any other command
@@ -589,12 +590,18 @@ static bool shown(const char *text)
     return find_label(lv_screen_active(), text) != NULL;
 }
 
-/* Buttons that lead to a print ignore the first second of their page. */
+static void pass(uint32_t ms)
+{
+    lv_tick_inc(ms);
+    lv_anim_refr_now();
+}
+
+/* Buttons that lead to a print are grey for the first second of their page. */
 static void wait_for_page(const char *text)
 {
     if (!strcmp(text, locale_get("print.start")) || !strcmp(text, locale_get("print.import")) ||
         !strcmp(text, locale_get("print_conflict.continue")))
-        lv_tick_inc(1000);
+        pass(1000);
 }
 
 static void click(const char *text)
@@ -635,16 +642,13 @@ static void press(const char *key)
     lv_obj_send_event(target, LV_EVENT_CLICKED, NULL);
 }
 
-/* The rest of a double tap that opened this page. */
+/* The button is grey for the rest of a double tap that opened its page. */
 static void second_tap(const char *key)
 {
-    const char *page = screen_mgr_current_name();
-    unsigned sent = sent_jobs;
     lv_obj_t *target = button(key);
-    assert(target && !lv_obj_has_state(target, LV_STATE_DISABLED));
-    lv_tick_inc(900);
-    lv_obj_send_event(target, LV_EVENT_CLICKED, NULL);
-    assert(sent_jobs == sent && screen_mgr_current_name() == page && button(key) == target);
+    pass(900);
+    assert(target && lv_obj_has_state(target, LV_STATE_DISABLED));
+    pass(100);
     assert(!lv_obj_has_state(target, LV_STATE_DISABLED));
 }
 
@@ -845,6 +849,25 @@ static void check_ended_start(void)
     return_to_print(true);
     screen_mgr_replace(&screen_print);
     assert(!started.timer);
+
+    /* Nothing covers the page, so the controls of the job take its place. A
+     * running job behind a lost link is an old report. */
+    int depth = screen_mgr_depth();
+    for (int paused = 0; paused < 2; ++paused) {
+        open_file("match.gcode");
+        click(locale_get("print.start"));
+        observed.is_printing = !paused;
+        observed.is_paused = paused;
+        observed.connected = false;
+        refresh_page();
+        assert(names_start());
+        observed.connected = true;
+        refresh_page();
+        assert(!strcmp(screen_mgr_current_name(), "menu.status") && screen_mgr_depth() == depth);
+        assert(!started.timer);
+        observed = idle;
+        screen_mgr_replace(&screen_print);
+    }
     sent_jobs = sent;
 }
 
@@ -886,6 +909,7 @@ static void change_material_first(const char *file, const char *before, const ch
     assert(!shown(locale_get("menu.material")) && !shown(locale_get("material.change")));
     assert(shown(locale_get("status.nozzle")));
     click(locale_get("print_conflict.cancel"));
+    assert(!lv_obj_has_state(button("print.start"), LV_STATE_DISABLED));
     click(LV_SYMBOL_LEFT);
     write_text("material", before);
     click(locale_get("print.review"));
@@ -1119,6 +1143,7 @@ static void begin_copy(bool pause)
     click(locale_get("print.review"));
     bool archive = shown("Parts/gear.ufp");
     assert(archive != shown(locale_get("print.start")));
+    second_tap("print.import");
     click(locale_get("print.import"));
     assert(copying && shown(locale_get("print.importing")));
     if (!archive)
