@@ -90,7 +90,7 @@ Deneb.network = {
             '<button id="stored-read" onclick="Deneb.network.files(0)" data-i18n="web.files.read">Show files</button>' +
             '<button id="stored-prev" hidden data-i18n="web.files.prev">Previous</button>' +
             '<button id="stored-next" hidden data-i18n="web.files.next">Next</button></div>' +
-            '<p role="status" id="stored-result"></p><div id="stored-list"></div></section>' +
+            '<p role="status" id="stored-result"></p><div id="stored-list" role="list"></div></section>' +
             '<section id="usb-card" class="card" hidden>' +
             '<h2 class="card-title" data-i18n="web.usb.title">USB drive</h2>' +
             '<div id="usb-path" dir="auto"></div><div class="control-group">' +
@@ -99,7 +99,7 @@ Deneb.network = {
             '<button id="usb-reload" hidden data-i18n="web.usb.reload">Refresh this folder page</button>' +
             '<button id="usb-prev" hidden data-i18n="web.files.prev">Previous</button>' +
             '<button id="usb-next" hidden data-i18n="web.files.next">Next</button></div>' +
-            '<p role="status" id="usb-result"></p><div id="usb-list"></div></section>';
+            '<p role="status" id="usb-result"></p><div id="usb-list" role="list"></div></section>';
     },
 
     loadUpload: function() {

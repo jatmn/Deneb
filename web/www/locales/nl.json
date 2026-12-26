@@ -156,6 +156,8 @@
   "web.status.idle": "Inactief",
   "web.status.printing": "Bezig met afdrukken",
   "web.status.paused": "Gepauzeerd",
+  "web.status.pausing": "Pauzeren",
+  "web.status.aborting": "Stoppen",
   "web.status.error": "Fout",
   "web.fault.thermal": "Temperatuurfout. Blijf uit de buurt van hete onderdelen. Laat de verwarming en sensor controleren voor gebruik.",
   "web.fault.motion": "De positie is mogelijk onbekend. Blijf uit de buurt van de assen en controleer het bewegingssysteem voor gebruik.",

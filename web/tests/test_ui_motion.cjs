@@ -286,6 +286,10 @@ for (const change of [{job_warning: undefined}, {connected: false}, {status: 'er
 const locales = path.join(__dirname, '../www/locales');
 const catalogs = fs.readdirSync(locales).filter(name => name.endsWith('.json'));
 assert.ok(catalogs.includes('en.json'));
+const rules = fs.readFileSync(path.join(__dirname, '../../common/print/print_state_rules.c'), 'utf8')
+    .split('*deneb_print_status_label_with_req(')[1].split('\n}\n')[0];
+const states = new Set(Array.from(rules.matchAll(/return "(\w+)"/g), match => match[1]).concat('heating', 'pre_print'));
+assert.ok(states.size === 9 && states.has('pausing') && states.has('aborting'));
 for (const name of catalogs) {
     const strings = JSON.parse(fs.readFileSync(path.join(locales, name), 'utf8'));
     assert.ok(strings['status.heating'] && strings['web.setup.pair'] && strings['web.settings.retry'], name);
@@ -296,6 +300,14 @@ for (const name of catalogs) {
     }
     context.Deneb.i18n.strings = strings;
     ui.currentPage = 'control';
+    // Every state the printer can report has a text of its own.
+    const named = new Set();
+    for (const status of states) {
+        ui.updateStatus({...idle, status});
+        assert.ok(Object.values(strings).includes(fields['status-text'].textContent), name + ' ' + status);
+        named.add(fields['status-text'].textContent);
+    }
+    assert.equal(named.size, states.size, name);
     ui.updateStatus({...idle, plate_waiting: true, manual_action_allowed: true});
     assert.ok(jog.disabled && !heat.disabled, name);
     assert.equal(fields['motion-note'].textContent, strings['web.control.motion_plate'], name);
@@ -401,10 +413,22 @@ const row = fields['jobs-current'].firstChild;
 writes = 0;
 ui.updateStatus({...print, time_left: 199});
 assert.equal(writes, 0);
-ui.updateStatus({...print, progress: 45, is_paused: true});
+ui.updateStatus({...print, progress: 45.9, is_paused: true, status: 'paused'});
 assert.equal(fields['jobs-current'].firstChild, row);
-assert.equal(row.childNodes[1].textContent, 'paused');
-assert.equal(row.firstChild.childNodes[2].firstChild.style.width, '45%');
+assert.equal(row.childNodes[1].textContent, context.Deneb.i18n.strings['web.status.paused']);
+assert.equal(row.childNodes[1].className, 'jobs-item-status paused');
+assert.match(row.firstChild.childNodes[1].textContent, /^3m \/ 6m · 45% · /);
+assert.equal(row.firstChild.childNodes[2].firstChild.style.width, '45.9%');
+assert.equal(row.role, undefined);
+// Pausing and stopping only show in the live status. The badge follows it,
+// for a live update as well as for a list that still says "printing".
+for (const status of ['pausing', 'aborting', 'printing']) {
+    const words = context.Deneb.i18n.strings['web.status.' + status];
+    ui.updateStatus({...print, status});
+    assert.equal(row.childNodes[1].textContent, words);
+    ui.updateJobsPage({current: {name: 'part', state: 'printing', progress: 40, time_total: 400}});
+    assert.equal(fields['jobs-current'].firstChild.childNodes[1].textContent, words);
+}
 ui.updateStatus({...print, progress: 0.4});
 assert.equal(row.firstChild.childNodes[2].firstChild.style.width, '0.4%');
 ui.updateStatus({...print, progress: 1});
@@ -430,7 +454,10 @@ const conflict = {name: 'review.gcode', status: 'wait_user_action',
         {type_of_change: 'print_core_change', origin_name: '0.4 mm', target_name: '0.8 mm'}
     ]};
 ui.updateJobsPage({pending: [conflict], conflict_id: 'a'.repeat(64)});
-const [, description, choices] = fields['jobs-pending'].childNodes;
+const [waitingList, description, choices] = fields['jobs-pending'].childNodes;
+// The heading says that the job waits, so its row repeats no state.
+assert.equal(waitingList.role, 'list');
+assert.deepEqual(waitingList.childNodes.map(item => [item.role, item.childNodes[1].textContent]), [['listitem', '']]);
 assert.match(description.textContent, /<PLA> → PETG\n.*0.4 mm → 0.8 mm/);
 assert.ok(choices.childNodes.every(button => !button.disabled));
 ui.updateStatus({connected: false, status: 'offline'});
@@ -551,7 +578,9 @@ assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.j
         {...job, name: 'pulled drive.gcode', state: 'job_unreadable', finished_at: ''},
         {...job, name: 'later.gcode', state: 'queued', finished_at: 'tomorrow'}
     ]});
-    const rows = fields['jobs-history'].childNodes;
+    const list = fields['jobs-history'].firstChild;
+    const rows = list.childNodes;
+    assert.ok(list.role === 'list' && rows.every(row => row.role === 'listitem'));
     const result = row => row.childNodes[1].textContent;
     const meta = row => row.firstChild.childNodes[1].textContent;
     assert.deepEqual(rows.map(row => row.firstChild.firstChild.textContent),
@@ -568,9 +597,16 @@ assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.j
     // A language tag the browser rejects still shows the time.
     context.Deneb.i18n.lang = 'not a tag';
     ui.updateJobsPage({history: [{...job, name: 'done.gcode', state: 'completed', finished_at: ended}]});
-    assert.equal(meta(fields['jobs-history'].firstChild),
+    assert.equal(meta(fields['jobs-history'].firstChild.firstChild),
         new Date(ended).toLocaleString(undefined, {dateStyle: 'short', timeStyle: 'short'}) +
         ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
+    // The source as a reader knows it, never the internal name.
+    for (const [source, shown] of [['WEB_API', 'LAN'], ['SD', 'microSD'], ['USB', 'USB'], ['Cura', 'Cura'], [undefined, '']]) {
+        ui.updateJobsPage({history: [{...job, source}]});
+        const [text] = fields['jobs-history'].firstChild.childNodes;
+        assert.equal(meta(text), '1m / 2m \u00b7 100% \u00b7 ' + shown);
+        assert.equal(text.firstChild.firstChild.textContent, 'Unbekannt');
+    }
     Object.assign(context.Deneb.i18n, {strings, lang});
 }
 
@@ -1083,7 +1119,7 @@ async function checkRecovery(app) {
     finish({current: print, history: [{name: 'saved.gcode'}]});
     await Promise.resolve();
     assert.equal(fields['jobs-current'].firstChild.readouts.name.textContent, 'new.gcode');
-    assert.equal(fields['jobs-history'].firstChild.firstChild.firstChild.textContent, 'saved.gcode');
+    assert.equal(fields['jobs-history'].firstChild.firstChild.firstChild.firstChild.textContent, 'saved.gcode');
 }
 
 async function settings() {
@@ -1491,7 +1527,7 @@ async function liveJobs(app) {
     assert.equal(replies.length, 1, 'one refresh when the writer finishes');
     replies.shift()({history: [{name: 'failed.gcode', state: 'error'}]});
     await finish();
-    assert.equal(fields['jobs-history'].firstChild.firstChild.firstChild.textContent, 'failed.gcode');
+    assert.equal(fields['jobs-history'].firstChild.firstChild.firstChild.firstChild.textContent, 'failed.gcode');
     assert.equal(queue.firstChild.getAttribute('data-i18n'), 'web.jobs.no_pending');
     app.liveStatus({connected: false, status: 'offline'});
     assert.ok(banner.hidden && !detail.textContent);
@@ -1899,6 +1935,65 @@ async function language() {
     select.value = '';
     i18n.apply();
     assert.equal(select.value, 'fr');
+
+    // Jobs can arrive before the catalog. The same rows then change language.
+    // A decision that was already sent stays sent.
+    const german = require('../www/locales/de.json');
+    const app = context.Deneb, {api, loadJobs, network} = app;
+    const marked = node => [...(node['data-i18n'] ? [node] : []), ...node.childNodes.flatMap(marked)];
+    context.document.querySelectorAll = selector => selector === '[data-i18n]' ?
+        ['jobs-current', 'jobs-pending', 'jobs-history'].flatMap(id => marked(fields[id])) : [];
+    const pending = fields['jobs-pending'] = element();
+    app.network = {canPrint: () => true};
+    app.api = {put: async () => ({accepted: true})};
+    app.loadJobs = () => { ui.conflictChoices = {}; };
+    context.confirm = () => true;
+    ui.currentPage = 'jobs';
+    ui.updateStatus(idle);
+    i18n.strings = {};
+    ui.updateJobsPage({pending: [conflict], conflict_id: 'c'.repeat(64),
+        history: [{state: 'error'}, {name: 'part.gcode', state: 'queued', finished_at: '2026-12-14T10:05:00Z'}]});
+    const [saved, failed] = fields['jobs-history'].firstChild.childNodes;
+    const [, comparison, decision, notice] = pending.childNodes;
+    const date = lang => new Date('2026-12-14T10:05:00Z').toLocaleString(lang, {dateStyle: 'short', timeStyle: 'short'});
+    const details = () => saved.firstChild.childNodes[1].textContent;
+    assert.equal(failed.firstChild.firstChild.textContent, 'Unknown');
+    assert.equal(failed.childNodes[1].textContent, 'Error');
+    assert.ok(details().startsWith(date('fr') + ' '));
+    await decision.childNodes[1].onclick();
+    assert.equal(notice.textContent, 'web.jobs.decided');
+    await i18n.load('de');
+    assert.equal(notice.textContent, german['web.jobs.decided']);
+    assert.ok(date('de') !== date('fr') && details().startsWith(date('de') + ' '));
+    writes = 0;
+    ui.updateStatus({...idle});
+    assert.equal(writes, 0);
+    assert.equal(failed.firstChild.firstChild.textContent, german['web.about.unknown']);
+    assert.equal(failed.childNodes[1].textContent, german['web.jobs.result.error']);
+    assert.equal(saved.firstChild.firstChild.textContent, 'part.gcode');
+    assert.equal(saved.childNodes[1].textContent, 'queued');
+    assert.equal(comparison.textContent, german['web.jobs.comparison'] + '\n' +
+        german['web.jobs.material'] + '   <PLA> → PETG\n' + german['web.status.nozzle'] + '   0.4 mm → 0.8 mm');
+    assert.deepEqual(decision.childNodes.map(button => [button.textContent, button.disabled]),
+        [[german['web.control.cancel'], true], [german['web.jobs.continue'], true]]);
+    delete context.confirm;
+    Object.assign(app, {api, loadJobs, network});
+
+    // The service also prepares when it starts, without a job. Only a job
+    // that is active stays on the page.
+    const preparing = {...idle, status: 'pre_print', name: 'part'};
+    const current = () => fields['jobs-current'].firstChild;
+    ui.updateStatus(preparing);
+    assert.equal(current().getAttribute('data-i18n'), 'web.jobs.no_current');
+    i18n.strings = {};
+    ui.updateStatus({...preparing, native_active: true});
+    assert.equal(current().childNodes[1].textContent, 'pre_print');
+    await i18n.load('de');
+    assert.equal(current().childNodes[1].textContent, german['status.preparing']);
+    ui.updateStatus(idle);
+    assert.equal(current().getAttribute('data-i18n'), 'web.jobs.no_current');
+    delete fields['jobs-pending'];
+    ui.currentPage = 'status';
 }
 settings().then(language).then(() => console.log('Dashboard checks passed'))
     .catch(error => { console.error(error); process.exitCode = 1; });

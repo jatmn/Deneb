@@ -156,6 +156,8 @@
   "web.status.idle": "空闲",
   "web.status.printing": "打印中",
   "web.status.paused": "已暂停",
+  "web.status.pausing": "正在暂停",
+  "web.status.aborting": "正在停止",
   "web.status.error": "错误",
   "web.fault.thermal": "温度故障。请远离高温部件，使用前请专业人员检查加热器和传感器。",
   "web.fault.motion": "位置可能未知。请远离运动轴，并在使用前检查运动系统。",

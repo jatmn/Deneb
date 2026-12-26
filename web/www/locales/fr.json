@@ -156,6 +156,8 @@
   "web.status.idle": "Au repos",
   "web.status.printing": "Impression",
   "web.status.paused": "En pause",
+  "web.status.pausing": "Mise en pause",
+  "web.status.aborting": "Arrêt en cours",
   "web.status.error": "Erreur",
   "web.fault.thermal": "Défaut de température. Restez à distance des pièces chaudes. Faites vérifier le chauffage et le capteur avant utilisation.",
   "web.fault.motion": "La position peut être inconnue. Restez à distance des axes et vérifiez le système de déplacement avant utilisation.",

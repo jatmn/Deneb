@@ -156,6 +156,8 @@
   "web.status.idle": "Leerlauf",
   "web.status.printing": "Druck läuft",
   "web.status.paused": "Pausiert",
+  "web.status.pausing": "Wird pausiert",
+  "web.status.aborting": "Wird gestoppt",
   "web.status.error": "Fehler",
   "web.fault.thermal": "Temperaturfehler. Heiße Teile nicht berühren. Vor dem nächsten Einsatz Heizung und Sensor prüfen lassen.",
   "web.fault.motion": "Die Position ist möglicherweise unbekannt. Abstand zu den Achsen halten und die Mechanik vor dem nächsten Einsatz prüfen.",

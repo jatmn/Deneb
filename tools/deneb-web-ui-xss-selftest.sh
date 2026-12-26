@@ -152,11 +152,11 @@ var context = {
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(uiPath, 'utf8'), context);
 var ui = context.Deneb.ui;
-ui.lastStatus = {connected: true, status: 'printing', is_printing: true};
-
 var xssName = '<img src=x onerror=alert(1)>';
 var xssState = 'printing"><img src=x onerror=alert(1)>';
 var xssSource = '<svg onload=alert(1)>';
+// The badge of the current job shows the live status, not the listed state.
+ui.lastStatus = {connected: true, status: xssState, is_printing: true};
 
 ui.updateJobsPage({
     current: {
@@ -212,6 +212,7 @@ else {
     }
 }
 
+ui.lastStatus = {connected: true, status: 'printing', is_printing: true};
 ui.updateJobsPage({
     current: {
         name: 'benchy.gcode',

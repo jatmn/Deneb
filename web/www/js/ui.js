@@ -95,15 +95,31 @@ Deneb.ui = {
         return '';
     },
 
+    /* A printer or running job state in the browser language */
+    stateLabel: function(state) {
+        var key = state === 'heating' ? 'status.heating' :
+            state === 'pre_print' ? 'status.preparing' : 'web.status.' + state;
+        return Deneb.i18n.t(key, state);
+    },
+
+    /* Where a job came from. Names such as Cura and USB are shown as saved. */
+    jobSource: function(source) {
+        return source === 'WEB_API' ? 'LAN' : source === 'SD' ? 'microSD' : source || '';
+    },
+
     /* The saved result of a finished job, in the browser language. An
      * unknown result is shown as saved rather than hidden. */
-    historyResult: function(state) {
+    showResult: function(badge, state) {
         var labels = {completed: 'Completed', stopped: 'Stopped', error: 'Error', interrupted: 'Interrupted',
             bed_timeout: 'Stopped: plate too cold', nozzle_timeout: 'Stopped: nozzle too cold',
             job_unreadable: 'Stopped: file not readable'};
         var token = String(state || '').toLowerCase();
-        if (!Object.prototype.hasOwnProperty.call(labels, token)) return String(state || '');
-        return Deneb.i18n.t('web.jobs.result.' + token, labels[token]);
+        if (!Object.prototype.hasOwnProperty.call(labels, token)) {
+            badge.textContent = String(state || '');
+            return;
+        }
+        badge.setAttribute('data-i18n', 'web.jobs.result.' + token);
+        badge.textContent = Deneb.i18n.t('web.jobs.result.' + token, labels[token]);
     },
 
     /* Local date and time of a saved UTC "finished_at", or '' when absent.
@@ -121,16 +137,37 @@ Deneb.ui = {
         }
     },
 
+    /* The details of a finished job, with the date as the page language has it */
+    historyDetails: function(job) {
+        var elapsed = this.formatTime(job.time_elapsed || 0);
+        var total = job.time_total > 0 ? this.formatTime(job.time_total) : '--:--';
+        var progress = this.asNumber(job.progress, 0).toFixed(0) + '%';
+        var finished = this.historyTime(job.finished_at);
+        return (finished ? finished + ' \u00b7 ' : '') +
+            elapsed + ' / ' + total + ' \u00b7 ' + progress + ' \u00b7 ' + this.jobSource(job.source);
+    },
+
+    /* A list for rows that share a container with messages */
+    createJobsList: function(container) {
+        var list = document.createElement('div');
+        list.setAttribute('role', 'list');
+        container.appendChild(list);
+        return list;
+    },
+
+    /* A row of a list, or with a width the running job on its own */
     createJobsItem: function(name, metaText, statusText, statusClass, width) {
         var item = document.createElement('div');
         item.className = 'jobs-item';
+        if (width === undefined) item.setAttribute('role', 'listitem');
 
         var main = document.createElement('div');
         main.className = 'jobs-item-main';
 
         var nameEl = document.createElement('div');
         nameEl.className = 'jobs-item-name';
-        nameEl.textContent = name || 'Unknown';
+        if (!name) nameEl.setAttribute('data-i18n', 'web.about.unknown');
+        nameEl.textContent = name || Deneb.i18n.t('web.about.unknown', 'Unknown');
 
         var meta = document.createElement('div');
         meta.className = 'jobs-item-meta';
@@ -188,9 +225,7 @@ Deneb.ui = {
         var dot = document.getElementById('status-dot');
         var cls = 'status-dot ' + status;
         if (dot.className !== cls) dot.className = cls;
-        var key = status === 'heating' ? 'status.heating' :
-            status === 'pre_print' ? 'status.preparing' : 'web.status.' + status;
-        this.readout('status-text', Deneb.i18n.t(key, status));
+        this.readout('status-text', this.stateLabel(status));
 
         if (this.currentPage === 'status') {
             this.updateStatusPage(this.lastStatus);
@@ -314,17 +349,19 @@ Deneb.ui = {
         if (!Array.isArray(changes) || !changes.length || job.status !== 'wait_user_action' ||
                 !/^[0-9a-f]{64}$/.test(id) || window.location.protocol !== 'https:') return;
         var t = function(key) { return Deneb.i18n.t('web.jobs.' + key); };
-        var summary = [job.name, t('comparison')];
-        changes.forEach(function(change) {
-            var label = change.type_of_change === 'material_change' ?
-                t('material') : Deneb.i18n.t('web.status.nozzle');
-            summary.push(label + '   ' + (change.origin_name || '—') + ' → ' + (change.target_name || '—'));
-            /* Selected, but nobody has confirmed that it is loaded */
-            if (change.origin_id === '') summary.push(t('check_loaded'));
-        });
+        function summary() {
+            var lines = [t('comparison')];
+            changes.forEach(function(change) {
+                var label = change.type_of_change === 'material_change' ?
+                    t('material') : Deneb.i18n.t('web.status.nozzle');
+                lines.push(label + '   ' + (change.origin_name || '—') + ' → ' + (change.target_name || '—'));
+                /* Selected, but nobody has confirmed that it is loaded */
+                if (change.origin_id === '') lines.push(t('check_loaded'));
+            });
+            return lines.join('\n');
+        }
         var detail = document.createElement('p');
         detail.className = 'job-changes';
-        detail.textContent = summary.slice(1).join('\n');
         pending.appendChild(detail);
         var actions = document.createElement('div');
         actions.className = 'control-group';
@@ -332,31 +369,30 @@ Deneb.ui = {
         message.setAttribute('role', 'status');
         var choices = this.conflictChoices;
         var choice = choices[id];
-        function finish(text) {
-            choice.text = text;
+        function finish(key) {
+            choice.key = key;
             choice.done = true;
             var current = document.getElementById('jobs-pending');
             if (current && current.updateChoice) current.updateChoice();
         }
         function button(start) {
             var control = document.createElement('button');
-            control.textContent = start ? t('continue') : Deneb.i18n.t('web.control.cancel');
             if (start) control.className = 'btn-warn';
             control.onclick = function() {
                 if (choice || !Deneb.network.canPrint() || pending !== document.getElementById('jobs-pending') ||
                         pending.updateChoice !== update) return;
                 var question = start ? t('continue') + '? ' + Deneb.i18n.t('web.upload.confirm') :
                     Deneb.i18n.t('web.control.confirm_abort');
-                if (!confirm(summary.join('\n') + '\n\n' + question)) return;
-                choice = choices[id] = {text: Deneb.i18n.t('web.files.busy')};
+                if (!confirm(job.name + '\n' + summary() + '\n\n' + question)) return;
+                choice = choices[id] = {key: 'web.files.busy'};
                 update();
                 return Deneb.api.put('/deneb/admin/conflict', id + (start ? '\ncontinue' : '\ncancel'))
                     .then(function(reply) {
                         if (!reply || reply.accepted !== true) throw new Error();
-                        finish(t('decided'));
+                        finish('web.jobs.decided');
                         if (pending === document.getElementById('jobs-pending')) Deneb.loadJobs();
                     }).catch(function(error) {
-                        finish(error.rejected ? t('refresh_needed') : Deneb.i18n.t('web.files.check'));
+                        finish(error.rejected ? 'web.jobs.refresh_needed' : 'web.files.check');
                     });
             };
             actions.appendChild(control);
@@ -364,9 +400,16 @@ Deneb.ui = {
         }
         var cancel = button(false);
         var proceed = button(true);
+        function write(el, text) {
+            if (el.textContent !== text) el.textContent = text;
+        }
         function update() {
+            // The catalog can arrive after the list.
+            write(detail, summary());
+            write(cancel, Deneb.i18n.t('web.control.cancel'));
+            write(proceed, t('continue'));
             cancel.disabled = proceed.disabled = !!choice || !Deneb.network.canPrint();
-            if (choice && message.textContent !== choice.text) message.textContent = choice.text;
+            if (choice) write(message, Deneb.i18n.t(choice.key));
         }
         pending.updateChoice = update;
         pending.appendChild(actions);
@@ -422,10 +465,9 @@ Deneb.ui = {
         // Even a fresh history response can retain a disconnected job.
         var live = this.hasTelemetry(status);
         var current = live && status.status !== 'idle' && data.current;
-        if (live && !current && (status.is_printing || status.is_paused)) {
+        if (live && !current && (status.is_printing || status.is_paused || status.native_active)) {
             current = {
                 name: status.name || status.filename,
-                state: status.has_error ? 'error' : (status.is_paused ? 'paused' : 'printing'),
                 progress: this.printProgress(status),
                 time_total: status.time_total || 0,
                 time_elapsed: status.time_total > 0 ? status.time_total - (status.time_left || 0) : 0,
@@ -438,19 +480,23 @@ Deneb.ui = {
             var elapsed = this.formatTime(current.time_elapsed || 0);
             var total = current.time_total > 0 ? this.formatTime(current.time_total) : '--:--';
             var left = current.time_left > 0 ? this.formatTime(current.time_left) : '--:--';
-            var meta = elapsed + ' / ' + total + ' · ' + Deneb.i18n.t('web.jobs.left', 'left') + ': ' + left;
-            var name = current.name || 'Unknown';
-            var state = current.state || '';
-            var width = this.printProgress(current) + '%';
+            var progress = this.printProgress(current);
+            var width = progress + '%';
+            var meta = elapsed + ' / ' + total + ' · ' + Math.floor(progress) + '% · ' +
+                Deneb.i18n.t('web.jobs.left', 'left') + ': ' + left;
+            var name = current.name || Deneb.i18n.t('web.about.unknown', 'Unknown');
+            // The list knows no pausing or stopping. Say what the header says.
+            var state = status.status;
+            var label = this.stateLabel(state);
             var fields = container.firstChild && container.firstChild.readouts;
             if (!fields) {
                 container.textContent = '';
-                container.appendChild(this.createJobsItem(name, meta, state, state, width));
+                container.appendChild(this.createJobsItem(name, meta, label, state, width));
             } else {
                 if (fields.name.textContent !== name) fields.name.textContent = name;
                 if (fields.meta.textContent !== meta) fields.meta.textContent = meta;
-                if (fields.badge.textContent !== state) {
-                    fields.badge.textContent = state;
+                if (fields.badge.textContent !== label) {
+                    fields.badge.textContent = label;
                     var extra = this.jobStatusClass(state);
                     fields.badge.className = extra ? 'jobs-item-status ' + extra : 'jobs-item-status';
                 }
@@ -472,14 +518,11 @@ Deneb.ui = {
             if (data.readFailed) {
                 pending.appendChild(this.createJobsEmpty('web.jobs.refresh_needed', 'Refresh Jobs'));
             } else if (jobs.length > 0) {
+                var waiting = this.createJobsList(pending);
                 for (var i = 0; i < jobs.length; i++) {
                     var job = jobs[i];
-                    pending.appendChild(this.createJobsItem(
-                        job.name || 'Unknown',
-                        job.source || '',
-                        'pending',
-                        ''
-                    ));
+                    // The heading already says that these jobs wait.
+                    waiting.appendChild(this.createJobsItem(job.name, this.jobSource(job.source), ''));
                 }
                 if (jobs.length === 1 && data.conflict_id)
                     this.showConflict(pending, jobs[0], data.conflict_id);
@@ -493,6 +536,8 @@ Deneb.ui = {
         if (history && hasJobsData) {
             var hist = data.history || [];
             history.textContent = '';
+            history.datedIn = Deneb.i18n.lang;
+            history.dated = [];
             if (data.history_blocked) {
                 history.appendChild(this.createJobsEmpty('web.jobs.history_blocked',
                     'History could not be saved. Check the microSD card for leftover history files.'));
@@ -518,23 +563,22 @@ Deneb.ui = {
                     'Some jobs were omitted from history because Deneb could not verify the original microSD card.'));
             }
             if (hist.length > 0) {
+                var finishedJobs = this.createJobsList(history);
                 for (var i = hist.length - 1; i >= 0; i--) {
                     var job = hist[i];
-                    var elapsed = this.formatTime(job.time_elapsed || 0);
-                    var total = job.time_total > 0 ? this.formatTime(job.time_total) : '--:--';
-                    var progress = this.asNumber(job.progress, 0).toFixed(0) + '%';
-                    var finished = this.historyTime(job.finished_at);
-                    history.appendChild(this.createJobsItem(
-                        job.name || 'Unknown',
-                        (finished ? finished + ' \u00b7 ' : '') +
-                            elapsed + ' / ' + total + ' \u00b7 ' + progress + ' \u00b7 ' + (job.source || ''),
-                        this.historyResult(job.state),
-                        job.state || ''
-                    ));
+                    var row = this.createJobsItem(job.name, this.historyDetails(job), '', job.state || '');
+                    this.showResult(row.childNodes[1], job.state);
+                    history.dated.push({job: job, el: row.firstChild.childNodes[1]});
+                    finishedJobs.appendChild(row);
                 }
             } else if (!history.firstChild) {
                 history.appendChild(this.createJobsEmpty('web.jobs.no_history', 'No print history yet'));
             }
+        }
+        // The catalog can arrive after the list. Its dates have no key.
+        if (history && history.dated && history.datedIn !== Deneb.i18n.lang) {
+            history.datedIn = Deneb.i18n.lang;
+            history.dated.forEach(function(row) { row.el.textContent = this.historyDetails(row.job); }, this);
         }
     },
 

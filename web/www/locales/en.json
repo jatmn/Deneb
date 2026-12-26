@@ -156,6 +156,8 @@
   "web.status.idle": "Idle",
   "web.status.printing": "Printing",
   "web.status.paused": "Paused",
+  "web.status.pausing": "Pausing",
+  "web.status.aborting": "Stopping",
   "web.status.error": "Error",
   "web.fault.thermal": "Temperature fault. Keep clear of hot parts. Have the heater and sensor checked before use.",
   "web.fault.motion": "Position may be unknown. Keep clear of the axes and check the motion system before use.",
