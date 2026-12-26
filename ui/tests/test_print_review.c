@@ -31,8 +31,12 @@ static char sent_token[65];
 static char sent_path[ENTRY_PATH];
 
 static atomic_bool removed;
+static atomic_uint detached;
+void usb_media_unpublish(void) { atomic_fetch_add(&detached, 1); }
+/* Like the real one, it detaches the mount before it attaches another. */
 bool usb_media_publish(const atomic_bool *cancel, usb_print_mount_t *receipt)
 {
+    usb_media_unpublish();
     *receipt = (usb_print_mount_t){123, 456};
     return !atomic_load(cancel);
 }
@@ -40,8 +44,6 @@ bool usb_media_print_current(const usb_print_mount_t *receipt, int fd)
 {
     return !atomic_load(&removed) && receipt->disk == 123 && receipt->mount == 456 && fd >= 0;
 }
-static unsigned detached;
-void usb_media_unpublish(void) { ++detached; }
 unsigned long long usb_media_id(int fd) { (void)fd; abort(); } /* Never use a private mount here. */
 
 /* The FAT attributes of the simulated stick, by inode. */
@@ -949,16 +951,26 @@ static const char *older_material(void)
     return materials.older;
 }
 
+static void wait_for_files(void)
+{
+    for (int i = 0; i < 5000 && (device_running || device_queued); ++i) {
+        usleep(1000);
+        screen_print.refresh();
+    }
+    assert(!device_running && !device_queued);
+}
+
 static void start_from_usb(void)
 {
     screen_mgr_replace(&screen_print);
+    wait_for_files();
     open_file("match.gcode");
     click(locale_get("print.start"));
     assert(names_start());
 }
 
-/* Leaving the page detaches the drive, but not before the service has opened
- * the file of a direct start. */
+/* Leaving the page or a new listing detaches the drive, but not before the
+ * service has opened the file of a direct start. */
 static void check_drive_of_start(void)
 {
     printer_state_t idle = observed;
@@ -975,7 +987,7 @@ static void check_drive_of_start(void)
     assert(detached == before);
     strcpy(observed.current_req, DENEB_PRINT_REQ_PRINTING);
     refresh_page();
-    assert(detached == before + 1 && !detach_timer);
+    assert(detached == before + 1 && !hold_timer);
     observed = idle;
 
     /* The user leaves first, and no report of the job arrives. */
@@ -986,16 +998,34 @@ static void check_drive_of_start(void)
         refresh_page();
     assert(detached == before);
     refresh_page();
-    assert(detached == before + 1 && !detach_timer);
+    assert(detached == before + 1 && !hold_timer);
 
-    /* An opened page keeps its own drive, and one without a start lets go. */
+    /* The page opens again, and Refresh reads the same drive again. */
     start_from_usb();
     before = detached;
-    screen_mgr_replace(&screen_print);
-    assert(!detach_timer);
     screen_mgr_replace(&screen_status);
-    assert(detached == before + 1 && !detach_timer);
     screen_mgr_replace(&screen_print);
+    wait_for_files();
+    assert(!local_files && file_count && !shown(locale_get("update.incomplete")));
+    atomic_store(&removed, true);
+    click(LV_SYMBOL_REFRESH);
+    wait_for_files();
+    assert(!file_count && shown(locale_get("update.incomplete")));
+    atomic_store(&removed, false);
+    assert(detached == before && hold_timer);
+    /* The hold ends while the page is open: the page keeps its drive. */
+    for (int ms = 0; ms < DENEB_STATUS_STALE_MS; ms += 500)
+        refresh_page();
+    assert(detached == before && !hold_timer);
+    click(LV_SYMBOL_REFRESH);
+    wait_for_files();
+    assert(detached == before + 1 && file_count);
+
+    /* Without a start, the drive goes when the page closes. */
+    screen_mgr_replace(&screen_status);
+    assert(detached == before + 2);
+    screen_mgr_replace(&screen_print);
+    wait_for_files();
     sent_jobs = sent;
 }
 
@@ -1023,15 +1053,6 @@ static void check_unconfirmed_material(void)
 
 static lv_obj_t *root_create(void) { return lv_obj_create(lv_screen_active()); }
 static const screen_ops_t root = { .name = "root", .create = root_create };
-
-static void wait_for_files(void)
-{
-    for (int i = 0; i < 5000 && (device_running || device_queued); ++i) {
-        usleep(1000);
-        screen_print.refresh();
-    }
-    assert(!device_running && !device_queued);
-}
 
 static void check_folders(const char *pla)
 {

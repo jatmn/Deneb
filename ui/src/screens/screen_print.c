@@ -321,8 +321,29 @@ static struct {
 
 static bool local_files, device_running, device_queued, queued_refresh;
 #ifdef PRINT_USB_MOUNT
-/* Only this screen names the drive, while it is open. */
-static atomic_bool print_closed;
+/* Only this screen names the drive, while it is open. The service reports a
+ * job before it has opened the file: on a slow card, the check of the card
+ * comes first. A direct start therefore holds the drive as it is until the
+ * preparation is over, whatever this page does meanwhile. */
+static atomic_bool print_closed, drive_held;
+
+static void release_drive(void)
+{
+    if (atomic_load(&print_closed) && !atomic_load(&drive_held))
+        usb_media_unpublish();
+}
+
+/* A held drive is listed from the mount that it has. */
+static bool attach_drive(void)
+{
+    if (!atomic_load(&drive_held))
+        return usb_media_publish(&print_closed, &device_page.mount);
+    int fd = open(DENEB_PRINT_JOB_USB_SCAN_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    bool attached = usb_media_print_current(&device_page.mount, fd);
+    if (fd >= 0)
+        close(fd);
+    return attached;
+}
 #endif
 
 #ifdef PRINT_SAVED_JOBS
@@ -358,7 +379,7 @@ static void *scan_device_page(void *unused)
     bool ready = true;
 #ifdef PRINT_USB_MOUNT
     if (device_page.refresh) {
-        ready = usb_media_publish(&print_closed, &device_page.mount);
+        ready = attach_drive();
 #ifdef PRINT_SAVED_JOBS
         /* Bind a USB copy to the card accepted at listing. */
         int pin = deneb_sd_pin_approval();
@@ -389,8 +410,7 @@ static void *scan_device_page(void *unused)
     }
 #ifdef PRINT_USB_MOUNT
     /* A closed screen keeps no name for the drive. */
-    if (atomic_load(&print_closed))
-        usb_media_unpublish();
+    release_drive();
 #endif
     device_page.count = count;
     atomic_store(&device_page.done, true);
@@ -630,13 +650,9 @@ static struct {
 } started;
 
 #ifdef PRINT_USB_MOUNT
-/* The service reports a job before it has opened the file: on a slow card,
- * the check of the card comes first. The drive of a direct start therefore
- * stays attached until the preparation is over, also when this page closes. */
-static lv_timer_t *detach_timer;
-static bool direct_start;
+static lv_timer_t *hold_timer;
 
-static void detach_drive(lv_timer_t *timer)
+static void end_hold(lv_timer_t *timer)
 {
     const printer_state_t *s = backend_get_state();
     bool active = s && s->connected && (s->is_printing || s->is_paused);
@@ -644,17 +660,9 @@ static void detach_drive(lv_timer_t *timer)
                  lv_tick_elaps(started.sent) < DENEB_STATUS_STALE_MS)
         return;
     lv_timer_delete(timer);
-    detach_timer = NULL;
-    usb_media_unpublish();
-}
-
-static void close_drive(void)
-{
-    if (direct_start)
-        detach_timer = lv_timer_create(detach_drive, 250, NULL);
-    else
-        usb_media_unpublish();
-    direct_start = false;
+    hold_timer = NULL;
+    atomic_store(&drive_held, false);
+    release_drive();
 }
 #endif
 
@@ -749,7 +757,11 @@ static void start_reviewed_job(void)
     }
     stop_following();
 #ifdef PRINT_USB_MOUNT
-    direct_start = !strncmp(path, USB_PRINT_PREFIX, strlen(USB_PRINT_PREFIX));
+    if (!strncmp(path, USB_PRINT_PREFIX, strlen(USB_PRINT_PREFIX))) {
+        atomic_store(&drive_held, true);
+        if (!hold_timer)
+            hold_timer = lv_timer_create(end_hold, 250, NULL);
+    }
 #endif
     started.sent = lv_tick_get();
     started.refusal = refusal;
@@ -2072,10 +2084,6 @@ static lv_obj_t *print_create(void)
 {
 #ifdef PRINT_USB_MOUNT
     atomic_store(&print_closed, false);
-    /* The new listing attaches the drive again. */
-    if (detach_timer)
-        lv_timer_delete(detach_timer);
-    detach_timer = NULL;
 #endif
     print_layout();
 #ifdef DENEB_RAM_PREVIEW
@@ -2096,7 +2104,7 @@ static void print_destroy(void)
 #ifdef PRINT_USB_MOUNT
     /* A print that holds its file goes on without the attached drive. */
     atomic_store(&print_closed, true);
-    close_drive();
+    release_drive();
 #endif
 #ifdef DENEB_RAM_PREVIEW
     listed_drive = chosen_drive = 0;
