@@ -343,6 +343,9 @@ async function checkPage(page, origin, wide) {
         errors.push(request.method() + ' ' + request.url());
         return route.abort();
     });
+    // "Manage in browser" in Cura opens this address.
+    await page.goto(origin + '/print_jobs');
+    await page.locator('nav [data-page=jobs][aria-current=page]').waitFor();
     await page.goto(origin);
     await page.locator('header [role=status]').getByText('Idle', { exact: true }).waitFor();
     await checkLayout(page, wide);
