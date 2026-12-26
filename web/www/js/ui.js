@@ -795,8 +795,9 @@ Deneb.ui = {
         return m + 'm';
     },
 
-    /* An error at the bottom of the window. It stays until the next button or
-     * link is used. With its catalog key it follows a language switch. */
+    /* An error at the bottom of the window, or below a short page. It stays
+     * until the next button or link is used. With its catalog key it follows
+     * a language switch. */
     showError: function(msg, key) {
         var text = document.getElementById('error-text');
         this.newError = true;

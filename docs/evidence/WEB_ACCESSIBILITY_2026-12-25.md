@@ -23,7 +23,7 @@ in a contrast theme of the operating system, with wide text spacing at
 | --- | --- |
 | Fields and switches had an outline of 1.4:1 against the page. WCAG asks for 3:1 | At least 3:1 on every background in both themes. A [test](../../web/tests/test_ui_motion.cjs) calculates it from the style sheet |
 | In a contrast theme, all pages in the navigation looked selected, a switch did not show whether it was on, and progress bars were empty | The current page, the switches and the progress show |
-| An error covered the navigation and disappeared after 3 seconds | It stays at the bottom of the window until **Dismiss** or the next button or link. It moves nothing on the page, and everything can be scrolled clear of it. **Dismiss** has a focus outline of at least 6:1 and returns the keyboard focus to the button that was used |
+| An error covered the navigation and disappeared after 3 seconds | It stays at the bottom of the window, or right below the content of a short page, until **Dismiss** or the next button or link. It moves nothing on the page, and everything can be scrolled clear of it. **Dismiss** has a focus outline of at least 6:1 and returns the keyboard focus to the button that was used |
 | Password managers could not tell a new password from the current one | The fields for a new password say so |
 | The message about a lost connection had a role that its element may not have | A plain element with that role |
 

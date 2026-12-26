@@ -236,8 +236,9 @@ label:not([hidden]) { display: block; margin-top: 8px; }
 #firmware-card a, #about-legal { color: var(--accent); }
 #firmware-result p { padding: 6px 0; border-bottom: 1px solid var(--line); }
 
-/* The last part of the page, held at the bottom of the window. Nothing above
- * it moves, and everything can be scrolled clear of it. */
+/* The last part of the page. On a page longer than the window it is held at
+ * the bottom edge. Nothing above it moves, and everything can be scrolled
+ * clear of it. */
 #error-notice:not([hidden]) {
     position: sticky;
     bottom: 0;

@@ -276,6 +276,8 @@ async function checkErrorSpace(page) {
     }, y);
 
     await scroll(0);
+    assert.ok(await notice.evaluate(el => el.getBoundingClientRect().bottom <=
+        el.ownerDocument.documentElement.clientHeight + 1), 'an error starts out of sight');
     await free(page.locator('main [data-i18n="web.control.cancel"]'), 'Cancel Print');
     for (const link of await page.locator('nav a').all()) await free(link, 'the navigation');
     const end = await scroll(1e6);
