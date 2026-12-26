@@ -77,7 +77,7 @@ Looking to install the plugin and add your printer? Start with [Cura plugin setu
 </div>
 
 - Deneb advertises `type=printer`, `machine=deneb_um2c`, `name=<printer name> (Deneb UM2C)`, and `firmware_version=4.0.0` (Cura rejects local printers reporting firmware older than `4.0.0`).
-- **Add printer by IP** reads `GET /api/v1/system` instead, over plain HTTP. It returns the same machine ID (`hardware.typeid`) and version (`firmware`).
+- **Add printer by IP** reads `GET /api/v1/system` instead, over plain HTTP. It returns the same machine ID (`hardware.typeid`) and version (`firmware`), unless you changed the announced values in the `deneb.mdns` settings.
 - The Deneb plugin maps `deneb_um2c` to Cura's built-in `ultimaker2_plus_connect` definition—do not patch Cura's bundled files directly.
 - The real Deneb version is returned by `GET /api/v1/deneb/version`, `GET /api/v1/system/firmware`, `/etc/deneb/version`, and **About Deneb** (`0.0.0-test+<12-char-commit>` on test builds; `MAJOR.MINOR.PATCH` on releases).
 

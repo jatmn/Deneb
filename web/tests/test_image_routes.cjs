@@ -321,6 +321,9 @@ async function run() {
     assert.equal(system.status, 200, shown(system, byAddress));
     reachedApi(system, byAddress);
     checkCuraIdentity(JSON.parse(system.body));
+    // Cura does not read this route. It keeps UltiMaker's number.
+    const hardware = await request(true, byAddress + '/hardware');
+    assert.deepEqual(JSON.parse(hardware.body), { typeid: 9065, revision: 0 });
     for (const method of ['HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS'])
         refusedByProxy(await request(false, byAddress, method, '', forged), 'HTTP ' + method + ' ' + byAddress);
     for (const headers of [{ Authorization: 'Bearer x' }, { Origin: 'null' }, { 'Sec-Fetch-Site': 'cross-site' }])

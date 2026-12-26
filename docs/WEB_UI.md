@@ -294,7 +294,8 @@ main status and job routes.
 - `GET /api/v1/system` — system information, also over plain HTTP. Cura reads it
   when a person [adds the printer by address](CURA_INTEGRATION.md#discovery-model),
   so `firmware` is the version for Cura and `hardware.typeid` the machine that
-  mDNS announces. `/api/v1/system/firmware` returns the version of Deneb
+  mDNS announces by default. `/api/v1/system/firmware` returns the version of
+  Deneb and `/api/v1/system/hardware` UltiMaker's machine number, `9065`
 - `POST /api/v1/deneb/admin/upload` — interactive HTTPS clients send
   `reserve` as plain text to obtain a key for one submission.
 - `GET /api/v1/deneb/admin/activity` — installed HTTPS administration after

@@ -116,7 +116,7 @@ void api_system_firmware_get(const http_request_t *req, http_response_t *resp)
 void api_system_hardware_get(const http_request_t *req, http_response_t *resp)
 {
     (void)req;
-    api_http_set_body_str(resp, "{\"typeid\":\"" DENEB_CURA_MACHINE "\",\"revision\":0}");
+    api_http_set_body_str(resp, "{\"typeid\":9065,\"revision\":0}");
 }
 
 void api_system_type_get(const http_request_t *req, http_response_t *resp)

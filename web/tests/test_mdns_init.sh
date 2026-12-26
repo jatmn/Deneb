@@ -25,6 +25,7 @@ expect() {
     start_service
     [ "$env" = "$3" ] || { echo "FAIL: '$env', not '$3'" >&2; exit 1; }
 }
-expect '' '' 'DENEB_MDNS_MACHINE=deneb_um2c DENEB_MDNS_FIRMWARE=4.0.0'
+# test_mdns.c covers that the program replaces an empty value.
+expect '' '' 'DENEB_MDNS_MACHINE= DENEB_MDNS_FIRMWARE='
 expect 9066 5.1.0 'DENEB_MDNS_MACHINE=9066 DENEB_MDNS_FIRMWARE=5.1.0'
 echo 'deneb-mdns.init passes both settings.'

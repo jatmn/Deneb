@@ -30,10 +30,11 @@ firmware TXT value to `4.0.0`.
 
 Discovery needs multicast, which guest networks, VPNs and some access points
 block. **Add printer by IP** in Cura then reads `GET /api/v1/system` over plain
-HTTP. That answer carries the same machine and version, from
-[`cura_identity.h`](../web/src/cura_identity.h). Cura expects `firmware` as text
-there and stops with a crash report if it is an object. The Deneb plugin is needed
-for both ways.
+HTTP. That answer carries the default machine and version, from
+[`cura_identity.h`](../web/src/cura_identity.h). Discovery announces the same two
+unless [`deneb.mdns` settings](WEB_UI.md#configuration) replace them. Cura expects
+`firmware` as text there and stops with a crash report if it is an object. The
+Deneb plugin is needed for both ways.
 
 The real Deneb build version remains available from:
 

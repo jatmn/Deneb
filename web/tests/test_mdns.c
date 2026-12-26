@@ -236,6 +236,9 @@ ssize_t __wrap_sendto(int fd, const void *data, size_t size, int flags,
 
 int main(void)
 {
+    /* What deneb-mdns.init passes while neither setting is saved. */
+    assert(setenv("DENEB_MDNS_MACHINE", "", 1) == 0);
+    assert(setenv("DENEB_MDNS_FIRMWARE", "", 1) == 0);
     assert(deneb_mdns_main() == 0);
     assert(sent == sizeof(expected_sends) / sizeof(expected_sends[0]));
     assert(route_reads == 14 && address_reads == route_reads);
