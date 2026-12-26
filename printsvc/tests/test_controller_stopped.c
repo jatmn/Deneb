@@ -265,6 +265,7 @@ static bool run_to_end(size_t work)
         stop_at_fault();
         turn();
     }
+    CHECK(!svc.move_check.waiting); /* only its own report ends this work */
     return true;
 }
 

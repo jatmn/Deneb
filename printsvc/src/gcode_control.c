@@ -313,8 +313,10 @@ int deneb_gcode_control_check_moves(deneb_print_service_t *svc)
         *check = (deneb_move_check_t){.waiting = true};
         svc->flow.moves_made = false;
     }
-    if (svc->flow.moves_made)
+    if (svc->flow.moves_made) {
+        *check = (deneb_move_check_t){0};
         return 1;
+    }
     if (!deneb_flow_can_send(&svc->flow))
         return 0;
     int rc = check->asked < MOVE_CHECK_LIMIT ?
