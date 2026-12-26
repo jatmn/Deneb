@@ -240,19 +240,20 @@ lv_obj_t *print_conflict_card(lv_obj_t *screen, const char *name,
         lv_label_set_long_mode(*status, LV_LABEL_LONG_MODE_WRAP);
         lv_label_set_text(*status, locale_get("print_conflict.check_loaded"));
     }
-    return row(card, 38);
+    lv_obj_t *actions = row(card, 38);
+    lv_obj_set_style_pad_column(actions, 6, 0);
+    return actions;
 }
 
-/* Three buttons share the row when the material can be changed first. */
-static lv_obj_t *action_button(lv_obj_t *actions, int width, const char *key,
-                               ui_btn_variant_t variant, lv_event_cb_t cb, void *data,
-                               lv_obj_t **label_out)
+lv_obj_t *print_conflict_button(lv_obj_t *actions, const char *key, ui_btn_variant_t variant,
+                                lv_event_cb_t cb, void *data, lv_obj_t **label_out)
 {
     lv_obj_t *label;
-    lv_obj_t *button = ui_create_btn(actions, width, 38, locale_get(key), &deneb_font_12,
+    lv_obj_t *button = ui_create_btn(actions, 0, 38, locale_get(key), &deneb_font_12,
                                      variant, cb, data, &label);
+    lv_obj_set_flex_grow(button, 1);
     lv_obj_set_style_pad_hor(button, 2, 0);
-    lv_obj_set_width(label, width - 6);
+    lv_obj_set_width(label, lv_pct(100));
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     if (label_out)
@@ -268,12 +269,12 @@ static lv_obj_t *render_prompt(const deneb_pending_job_conflict_prompt_t *prompt
     lv_obj_t *screen = ui_create_screen(8, 0, false);
     lv_obj_t *actions = print_conflict_card(screen, prompt->job_name, &prompt->material,
                                             &prompt->nozzle, &status_label, &loaded_label);
-    action_button(actions, change ? 84 : 132, "print_conflict.cancel", UI_BTN_DEFAULT,
-                  decision_cb, DENEB_COMMAND_VERB_ABORT, &cancel_label);
+    print_conflict_button(actions, "print_conflict.cancel", UI_BTN_DEFAULT,
+                          decision_cb, DENEB_COMMAND_VERB_ABORT, &cancel_label);
     material_button = !change ? NULL :
-        action_button(actions, 94, "material.change", UI_BTN_DEFAULT, material_cb, NULL, NULL);
-    continue_button = action_button(actions, change ? 94 : 140, "print_conflict.continue",
-                                    UI_BTN_PRIMARY, decision_cb, DENEB_PRINT_REQ_PREPARE, NULL);
+        print_conflict_button(actions, "material.change", UI_BTN_DEFAULT, material_cb, NULL, NULL);
+    continue_button = print_conflict_button(actions, "print_conflict.continue", UI_BTN_PRIMARY,
+                                            decision_cb, DENEB_PRINT_REQ_PREPARE, NULL);
     if (!prompt->has_conflict)
         expire_prompt();
     else if (prompt->invalid_changes) {

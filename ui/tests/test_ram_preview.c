@@ -833,7 +833,7 @@ static void check_usb_review(void)
     /* Review has no rows to act on and reports its own failed lookup on
      * the status line. That report goes too when the page loads. */
     identity = LOST;
-    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(root(), 2), 0), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(lv_obj_get_child(root(), 3), LV_EVENT_CLICKED, NULL);
     assert(has_text(status_msg, locale_get("update.incomplete")));
     assert(retry_listing && !retry_review && file_offset == MAX_FILES);
     identity = USB_LOOKUP_READY;
@@ -847,7 +847,7 @@ static void check_usb_review(void)
     /* Review during a late lookup is kept, not reported as a failure.
      * Choosing a file again withdraws it: no review starts afterwards. */
     identity = LATE;
-    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(root(), 2), 0), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(lv_obj_get_child(root(), 3), LV_EVENT_CLICKED, NULL);
     assert(retry_review && !scanning && selected_idx == 0 && file_offset == MAX_FILES);
     assert(!has_text(root(), locale_get("update.incomplete")));
     lv_obj_send_event(file_buttons[0], LV_EVENT_CLICKED, NULL);
@@ -869,7 +869,7 @@ static void check_usb_review(void)
      * Reaping it preserves the offset even if the last job disappears. */
     lv_obj_send_event(file_buttons[0], LV_EVENT_CLICKED, NULL);
     atomic_store(&delay_reap, true);
-    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(root(), 2), 0), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(lv_obj_get_child(root(), 3), LV_EVENT_CLICKED, NULL);
     finish_scan();
     assert(scan.pending && has_text(status_msg, locale_get("usb.review_timeout")));
     identity = LATE;
@@ -948,7 +948,7 @@ static void check_usb_review(void)
     lv_obj_t *list = lv_obj_get_child(root(), 1);
     assert(lv_obj_get_child_count(list) == 1 && has_text(list, "test.gcode"));
     lv_obj_send_event(lv_obj_get_child(list, 0), LV_EVENT_CLICKED, NULL);
-    lv_obj_t *review = lv_obj_get_child(lv_obj_get_child(root(), 2), 0);
+    lv_obj_t *review = lv_obj_get_child(root(), 3);
     /* A replacement drive with the same filename needs a fresh selection. */
     ++mount_id;
     lv_obj_send_event(review, LV_EVENT_CLICKED, NULL);
@@ -1151,7 +1151,7 @@ static void check_usb_review(void)
     select_row(7, 1, "menu.print");
     refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
     list = lv_obj_get_child(root(), 1);
-    review = lv_obj_get_child(lv_obj_get_child(root(), 2), 0);
+    review = lv_obj_get_child(root(), 3);
     screen_print.refresh();
     /* The list can be complete by now. A review would have named its file. */
     assert(!scan.name[0]);
@@ -1273,7 +1273,7 @@ static void check_usb_review(void)
     assert(!has_text(root(), locale_get("update.incomplete")));
     refresh = lv_obj_get_child(lv_obj_get_child(root(), 0), -1);
     list = lv_obj_get_child(root(), 1);
-    review = lv_obj_get_child(lv_obj_get_child(root(), 2), 0);
+    review = lv_obj_get_child(root(), 3);
     assert(has_text(list, "Parts") && !has_text(list, "Macro Lens.gcode"));
     /* Windows marks System Volume Information hidden, and a job can be
      * hidden too. Neither is listed. The attribute decides, not the name:

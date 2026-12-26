@@ -95,7 +95,7 @@
   "print.deleting": "正在清除...",
   "print.deleted_fmt": "已清除：%s",
   "print.delete_busy": "未清除。打印机忙或正在上传文件。请完成后重试。",
-  "print.delete_unknown": "清除未确认。重启后此文件可能恢复。请检查存储卡。",
+  "print.delete_unknown": "清除未确认。重启后文件可能恢复。请检查存储卡。",
   "print.delete_failed": "未清除。请检查存储卡。",
   "print.unreadable": "无法读取此文件。",
   "storage.install": "请关机并插入 microSD 卡。\n要求 4 GB 以上，8 GB 较好。",

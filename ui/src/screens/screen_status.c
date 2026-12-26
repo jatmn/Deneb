@@ -196,14 +196,11 @@ static void refresh_warning(void)
 
 static lv_obj_t *create_warning(void)
 {
-    lv_obj_t *page = ui_create_screen(10, 12, true);
+    lv_obj_t *page = ui_create_screen(8, 0, false);
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
-    warning_text = lv_label_create(page);
-    lv_obj_set_width(warning_text, lv_pct(100));
-    lv_obj_set_style_text_color(warning_text, lv_color_hex(UI_COLOR_WARN), 0);
-    lv_obj_t *advice = lv_label_create(page);
-    lv_obj_set_width(advice, lv_pct(100));
-    lv_label_set_text(advice, locale_get("status.job_advice"));
+    lv_obj_t *box = ui_create_text_card(page);
+    warning_text = ui_create_card_text(box, "", UI_COLOR_WARN);
+    ui_create_card_text(box, locale_get("status.job_advice"), UI_COLOR_TEXT);
     return page;
 }
 
@@ -305,16 +302,12 @@ static lv_obj_t *create_refusal(void)
     if (ack_request.result != 0 && ack_request.frame != s->last_update_ms)
         ack_request.id = 0;
 
-    lv_obj_t *page = ui_create_screen(10, 8, true);
+    lv_obj_t *page = ui_create_screen(8, 8, false);
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
-    refusal_detail = lv_label_create(page);
-    lv_obj_set_width(refusal_detail, lv_pct(100));
-    lv_obj_set_style_text_color(refusal_detail, lv_color_hex(UI_COLOR_WARN), 0);
-    lv_label_set_text(refusal_detail, s->error_detail);
-    refusal_hint = lv_label_create(page);
-    lv_obj_set_width(refusal_hint, lv_pct(100));
-    lv_label_set_text(refusal_hint, locale_get("refusal.hint"));
-    refusal_ack = ui_create_btn(page, lv_pct(100), 40, locale_get("refusal.ack"),
+    lv_obj_t *box = ui_create_text_card(page);
+    refusal_detail = ui_create_card_text(box, s->error_detail, UI_COLOR_WARN);
+    refusal_hint = ui_create_card_text(box, locale_get("refusal.hint"), UI_COLOR_TEXT);
+    refusal_ack = ui_create_btn(page, lv_pct(100), 46, locale_get("refusal.ack"),
                                 &deneb_font_14, UI_BTN_PRIMARY, acknowledge_cb, NULL, NULL);
     return page;
 }

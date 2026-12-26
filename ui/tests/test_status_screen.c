@@ -292,13 +292,20 @@ int backend_ack_file_refusal(uint64_t id)
     return ack_result;
 }
 
+/* The text card of the refusal page: the reason, then the hint. */
+static lv_obj_t *refusal_line(lv_obj_t *ack, int line)
+{
+    lv_obj_t *card = lv_obj_get_child(lv_obj_get_parent(ack), 0);
+    return lv_obj_get_child(lv_obj_get_child(card, 0), line);
+}
+
 static lv_obj_t *open_refusal(void)
 {
     lv_obj_send_event(state_badge, LV_EVENT_CLICKED, NULL);
     assert(!strcmp(screen_mgr_current_name(), "refusal.title"));
     lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
-    assert_label(lv_obj_get_child(page, 0), observed.error_detail);
     lv_obj_t *ack = lv_obj_get_child(page, -1);
+    assert_label(refusal_line(ack, 0), observed.error_detail);
     assert_label(lv_obj_get_child(ack, 0), "refusal.ack");
     assert(lv_obj_get_y(ack) + lv_obj_get_height(ack) <= lv_obj_get_content_height(page));
     return ack;
@@ -337,7 +344,7 @@ static void check_refusal(lv_display_t *display)
     ack_result = DENEB_COMMAND_UNCONFIRMED;
     lv_obj_send_event(ack, LV_EVENT_CLICKED, NULL);
     tick(display);
-    assert_label(lv_obj_get_child(lv_obj_get_parent(ack), 1), "refusal.unconfirmed");
+    assert_label(refusal_line(ack, 1), "refusal.unconfirmed");
     lv_obj_send_event(ack, LV_EVENT_CLICKED, NULL);
     screen_mgr_pop();
     ack = open_refusal();
@@ -349,14 +356,14 @@ static void check_refusal(lv_display_t *display)
     ack = open_refusal();
     ack_result = DENEB_COMMAND_STALE;
     lv_obj_send_event(ack, LV_EVENT_CLICKED, NULL);
-    assert_label(lv_obj_get_child(lv_obj_get_parent(ack), 1), "refusal.failed");
+    assert_label(refusal_line(ack, 1), "refusal.failed");
     observed.last_update_ms++;
     screen_mgr_pop();
     ack = open_refusal();
     ack_result = 0;
     lv_obj_send_event(ack, LV_EVENT_CLICKED, NULL);
     tick(display);
-    assert_label(lv_obj_get_child(lv_obj_get_parent(ack), 1), "refusal.wait");
+    assert_label(refusal_line(ack, 1), "refusal.wait");
     assert(observed.has_error && acknowledgements == 3);
     observed.file_refusal_id = 0;
     strcpy(observed.error_key, "thermal_fault");
