@@ -413,13 +413,22 @@ const row = fields['jobs-current'].firstChild;
 writes = 0;
 ui.updateStatus({...print, time_left: 199});
 assert.equal(writes, 0);
-ui.updateStatus({...print, progress: 45, is_paused: true});
+ui.updateStatus({...print, progress: 45.9, is_paused: true, status: 'paused'});
 assert.equal(fields['jobs-current'].firstChild, row);
 assert.equal(row.childNodes[1].textContent, context.Deneb.i18n.strings['web.status.paused']);
 assert.equal(row.childNodes[1].className, 'jobs-item-status paused');
 assert.match(row.firstChild.childNodes[1].textContent, /^3m \/ 6m · 45% · /);
-assert.equal(row.firstChild.childNodes[2].firstChild.style.width, '45%');
+assert.equal(row.firstChild.childNodes[2].firstChild.style.width, '45.9%');
 assert.equal(row.role, undefined);
+// Pausing and stopping only show in the live status. The badge follows it,
+// for a live update as well as for a list that still says "printing".
+for (const status of ['pausing', 'aborting', 'printing']) {
+    const words = context.Deneb.i18n.strings['web.status.' + status];
+    ui.updateStatus({...print, status});
+    assert.equal(row.childNodes[1].textContent, words);
+    ui.updateJobsPage({current: {name: 'part', state: 'printing', progress: 40, time_total: 400}});
+    assert.equal(fields['jobs-current'].firstChild.childNodes[1].textContent, words);
+}
 ui.updateStatus({...print, progress: 0.4});
 assert.equal(row.firstChild.childNodes[2].firstChild.style.width, '0.4%');
 ui.updateStatus({...print, progress: 1});
@@ -1858,6 +1867,16 @@ async function language() {
     select.value = '';
     i18n.apply();
     assert.equal(select.value, 'fr');
+
+    // Jobs can arrive before the catalog. Read them again in its language.
+    const readJobs = context.Deneb.readJobs, reads = [];
+    context.Deneb.readJobs = snapshot => reads.push(snapshot);
+    for (const [page, count] of [['jobs', 1], ['status', 0]]) {
+        ui.currentPage = page;
+        await i18n.load('de');
+        assert.deepEqual(reads.splice(0), Array(count).fill(ui.lastStatus));
+    }
+    context.Deneb.readJobs = readJobs;
 }
 settings().then(language).then(() => console.log('Dashboard checks passed'))
     .catch(error => { console.error(error); process.exitCode = 1; });

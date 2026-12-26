@@ -445,7 +445,6 @@ Deneb.ui = {
         if (live && !current && (status.is_printing || status.is_paused)) {
             current = {
                 name: status.name || status.filename,
-                state: status.has_error ? 'error' : (status.is_paused ? 'paused' : 'printing'),
                 progress: this.printProgress(status),
                 time_total: status.time_total || 0,
                 time_elapsed: status.time_total > 0 ? status.time_total - (status.time_left || 0) : 0,
@@ -458,11 +457,13 @@ Deneb.ui = {
             var elapsed = this.formatTime(current.time_elapsed || 0);
             var total = current.time_total > 0 ? this.formatTime(current.time_total) : '--:--';
             var left = current.time_left > 0 ? this.formatTime(current.time_left) : '--:--';
-            var width = this.printProgress(current) + '%';
-            var meta = elapsed + ' / ' + total + ' · ' + width + ' · ' +
+            var progress = this.printProgress(current);
+            var width = progress + '%';
+            var meta = elapsed + ' / ' + total + ' · ' + Math.floor(progress) + '% · ' +
                 Deneb.i18n.t('web.jobs.left', 'left') + ': ' + left;
             var name = current.name || Deneb.i18n.t('web.about.unknown', 'Unknown');
-            var state = current.state || '';
+            // The list knows no pausing or stopping. Say what the header says.
+            var state = status.status;
             var label = this.stateLabel(state);
             var fields = container.firstChild && container.firstChild.readouts;
             if (!fields) {

@@ -27,6 +27,8 @@ Deneb.i18n = {
                 document.documentElement.lang = lang;
                 self.apply();
                 if (Deneb.ui.lastStatus) Deneb.ui.updateStatus(Deneb.ui.lastStatus);
+                // Rows shown before the catalog arrived are in English.
+                if (Deneb.ui.currentPage === 'jobs') Deneb.readJobs(Deneb.ui.lastStatus);
             })
             .catch(function() {
                 /* Fallback to English */
