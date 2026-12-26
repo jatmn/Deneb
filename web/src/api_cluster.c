@@ -681,8 +681,9 @@ static int cluster_command_failed(int result, const char *failure, http_response
 
 /* Cura always sends exactly {"force": true}. It starts the heaters, so no
  * other body will do. */
-static bool asks_override(const char *body)
+static bool asks_override(const http_request_t *req)
 {
+    const char *body = req->body;
     static const char blank[] = " \t\r\n";
     static const char *const tokens[] = {"{", "\"force\"", ":", "true", "}"};
     for (size_t i = 0; i < sizeof(tokens) / sizeof(tokens[0]); ++i) {
@@ -692,7 +693,7 @@ static bool asks_override(const char *body)
             return false;
         body += len;
     }
-    return !body[strspn(body, blank)];
+    return body + strspn(body, blank) == req->body + req->body_len;
 }
 
 void api_cluster_print_job_action_put(const http_request_t *req, http_response_t *resp)
@@ -710,7 +711,7 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
         set_json_message(resp, 409, "Invalid print job UUID");
         return;
     }
-    if (override && !asks_override(req->body)) {
+    if (override && !asks_override(req)) {
         set_json_message(resp, 400, "Expected force: true");
         return;
     }
