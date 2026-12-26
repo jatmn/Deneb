@@ -13,7 +13,7 @@ typedef struct {
     bool queue_uncleared;
 } print_controls_t;
 
-/* Status and the file browser share the last request, even across navigation. */
+/* The last request and what became of it, even across navigation. */
 print_controls_t print_controls_read(const printer_state_t *s);
 /* Stop asks first while a job runs. During a fault, for manual heating and
  * after a Stop that was not carried out it goes out at once. */

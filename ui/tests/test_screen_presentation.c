@@ -38,7 +38,6 @@ extern const screen_ops_t screen_temp;
 extern const screen_ops_t screen_diagnostics;
 
 static printer_state_t observed;
-static bool aborting;
 static unsigned state_reads, saved_languages, cancel_requests;
 static unsigned root_refreshes;
 static deneb_sd_state_t card = DENEB_SD_READY;
@@ -79,18 +78,17 @@ deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token)
 
 const printer_state_t *backend_get_state(void) { state_reads++; return &observed; }
 int backend_has_active_print_context(void) { return observed.is_printing || observed.is_paused; }
-int backend_has_abort_print_context(void) { return aborting; }
+int backend_has_abort_print_context(void) { return 0; }
 int backend_is_ready(void) { return 1; }
 int backend_manual_action_allowed(void) { return !observed.is_printing; }
 int backend_print_start_allowed(void) { return 0; }
 void backend_poll(void) {}
 int backend_has_stoppable_print_context(void) { return observed.is_printing; }
 int backend_is_stop_print_inflight(void) { return 0; }
-static unsigned pauses, stops;
-int backend_pause_print(void) { pauses++; return DENEB_COMMAND_UNCONFIRMED; }
+int backend_pause_print(void) { return -1; }
 static int resume_result = -1;
 int backend_resume_print(void) { return resume_result; }
-int backend_stop_print(void) { stops++; return -1; }
+int backend_stop_print(void) { return -1; }
 int backend_send_reviewed_job(const char *path, const char *review)
 {
     (void)path;
@@ -328,6 +326,26 @@ static const screen_ops_t root_screen = {
     .refresh_period_ms = 250,
 };
 
+/* A page with a reading that only its own refresh updates. */
+static lv_obj_t *reading;
+static lv_obj_t *reading_create(void)
+{
+    lv_obj_t *page = lv_obj_create(lv_screen_active());
+    reading = lv_label_create(page);
+    return page;
+}
+static void reading_refresh(void)
+{
+    lv_label_set_text_fmt(reading, "%d seconds", backend_get_state()->time_left);
+}
+static const screen_ops_t reading_screen = {
+    .name = "menu.temp",
+    .create = reading_create,
+    .refresh = reading_refresh,
+    .refresh_period_ms = 500,
+    .show_back = true,
+};
+
 static void flush_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
     (void)area;
@@ -452,75 +470,6 @@ static unsigned tick_count(unsigned steps)
         lv_timer_handler();
     }
     return state_reads - initial;
-}
-
-static void check_timer(const char *caption, const char *value)
-{
-    lv_obj_t *refresh = visible_button(LV_SYMBOL_REFRESH);
-    lv_obj_t *row = lv_obj_get_parent(refresh);
-    lv_obj_t *file = lv_obj_get_child(row, 0);
-    lv_obj_t *timer = lv_obj_get_child(row, 1);
-    lv_obj_update_layout(row);
-    char expected[48];
-    snprintf(expected, sizeof(expected), "%s%s%s", caption, *caption ? " " : "", value);
-    assert(!strcmp(lv_label_get_text(timer), expected));
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(file, 0)), locale_get("print.select_usb_file")));
-    lv_point_t size;
-    lv_text_get_size(&size, expected, lv_obj_get_style_text_font(timer, 0),
-                     lv_obj_get_style_text_letter_space(timer, 0), 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    assert(size.x <= lv_obj_get_content_width(timer) && size.y <= lv_obj_get_content_height(timer));
-    lv_area_t left, middle, right;
-    lv_obj_get_coords(file, &left);
-    lv_obj_get_coords(timer, &middle);
-    lv_obj_get_coords(refresh, &right);
-    assert(lv_obj_is_visible(timer) && left.x1 >= 0 && left.x2 < middle.x1);
-    assert(middle.x2 < right.x1 && right.x2 < 320 && middle.y1 >= 32 && middle.y2 < 240);
-}
-
-static void check_print_times(void)
-{
-    static const struct { const char *code, *left; } languages[] = {
-        {"en", "Left"}, {"de", "Rest"}, {"en-1337", "L3ft"}, {"en-pirate", "To go"},
-        {"fr", "Reste"}, {"nl", "Nog"}, {"zh-Hans", "待完成"},
-    };
-    for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); ++i) {
-        const char *left = languages[i].left;
-        assert(!locale_set(languages[i].code));
-        observed = (printer_state_t){ .connected = true, .is_printing = true, .time_left = 59 };
-        screen_mgr_push(&screen_print);
-        check_timer(left, "0:00:59");
-        observed.time_left = 0;
-        tick_count(1);
-        check_timer(left, "--:--");
-        observed.time_left = INT_MAX;
-        tick_count(1);
-        check_timer("", "596523:14:07");
-        /* Zeros take more room than the digits of the largest possible estimate. */
-        observed.time_left = 500000 * 3600;
-        tick_count(1);
-        check_timer("", "500000:00:00");
-        observed.is_printing = false;
-        observed.is_paused = true;
-        observed.time_left = 100 * 3600 - 1;
-        tick_count(1);
-        check_timer(left, "99:59:59");
-        observed.connected = false;
-        tick_count(1);
-        check_timer(left, "--:--");
-        observed.connected = true;
-        observed.is_paused = false;
-        tick_count(1);
-        check_timer(left, "--:--");
-        observed.is_printing = true;
-        aborting = true;
-        tick_count(1);
-        check_timer(left, "--:--");
-        aborting = false;
-        observed.has_error = true;
-        tick_count(1);
-        check_timer(left, "--:--");
-        screen_mgr_pop();
-    }
 }
 
 /* The installed image mounts USB for the export itself. The host stub
@@ -1914,9 +1863,8 @@ int main(int argc, char **argv)
     assert(root_refreshes == 2);
 
     observed.connected = true;
-    observed.is_printing = true;
-    observed.time_left = 120;
-    screen_mgr_push(&screen_print);
+    observed.time_left = 23;
+    screen_mgr_push(&reading_screen);
     unsigned reads_on_reveal = state_reads;
     lv_tick_inc(250);
     lv_timer_handler();
@@ -1925,34 +1873,14 @@ int main(int argc, char **argv)
     lv_timer_handler();
     assert(state_reads == reads_on_reveal + 1 && root_refreshes == 2);
     unsigned visible = tick_count(8);
-    assert(find_label(lv_screen_active(), "Left 0:02:00"));
+    assert(find_label(lv_screen_active(), "23 seconds"));
 
-    click(locale_get("print.pause"));
-    tick_count(2);
-    assert(find_label(lv_screen_active(), "Pause - unconfirmed"));
-    assert(lv_obj_has_state(visible_button(locale_get("print.pause")), LV_STATE_DISABLED));
-    click(locale_get("print.stop"));
-    assert(!stops && !strcmp(screen_mgr_current_name(), "stop.title"));
-    click(locale_get("print.stop"));
-    tick_count(2);
-    assert(pauses == 1 && stops == 1 && find_label(lv_screen_active(), "Stop - failed"));
-    observed.connected = false;
-    tick_count(1);
-    assert(find_label(lv_screen_active(), "Left --:--"));
-    assert(lv_obj_has_state(visible_button(locale_get("print.stop")), LV_STATE_DISABLED));
-    observed.connected = true;
-    observed.is_printing = false;
-    tick_count(1);
-    assert(!find_label(lv_screen_active(), "Stop - failed"));
-    assert(lv_obj_has_state(visible_button(locale_get("print.stop")), LV_STATE_DISABLED));
-    observed.is_printing = true;
-    click(locale_get("menu.material"));
-    assert(strcmp(screen_mgr_current_name(), screen_material.name) == 0);
-    observed.time_left = 240;
+    screen_mgr_push(&screen_material);
+    observed.time_left = 24;
     unsigned covered = tick_count(8);
-    observed.time_left = 300;
+    observed.time_left = 25;
     click(LV_SYMBOL_LEFT);
-    bool immediate = find_label(lv_screen_active(), "Left 0:05:00") != NULL;
+    bool immediate = find_label(lv_screen_active(), "25 seconds") != NULL;
     if (!measure_only) {
         assert(visible == 8 && covered == 0 && immediate);
         assert(tick_count(1) == 1);
@@ -1963,25 +1891,25 @@ int main(int argc, char **argv)
     click(locale_get("language.nl"));
     unsigned rebuild = state_reads - before;
     assert(saved_languages == 1 && strcmp(locale_current(), "nl") == 0);
-    observed.time_left = 360;
+    observed.time_left = 26;
     unsigned rebuilt_covered = tick_count(8);
-    observed.time_left = 420;
+    observed.time_left = 27;
     click(LV_SYMBOL_LEFT);
-    bool rebuilt_immediate = find_label(lv_screen_active(), "Nog 0:07:00") != NULL;
+    bool rebuilt_immediate = find_label(lv_screen_active(), "27 seconds") != NULL;
     if (!measure_only) {
         assert(rebuild == 0 && rebuilt_covered == 0 && rebuilt_immediate);
-        assert(find_label(lv_screen_active(), locale_get(screen_print.name)));
+        assert(find_label(lv_screen_active(), locale_get(reading_screen.name)));
         assert(tick_count(1) == 1);
     }
-    printf("Print backend reads in 4 simulated seconds: visible=%u covered=%u rebuilt_covered=%u; "
+    printf("State reads in 4 simulated seconds: visible=%u covered=%u rebuilt_covered=%u; "
            "rebuild_reads=%u immediate=%d rebuilt_immediate=%d\n",
            visible, covered, rebuilt_covered, rebuild, immediate, rebuilt_immediate);
 
-    observed.is_printing = false;
+    screen_mgr_pop();
     card = DENEB_SD_CHANGED;
     card_token = 123;
     compatible = false;
-    click(LV_SYMBOL_REFRESH);
+    screen_mgr_push(&screen_print);
     assert(!find_label(lv_screen_active(), locale_get("storage.use")));
     assert(find_label(lv_screen_active(), locale_get("storage.reformat")));
     compatible = true;
@@ -2012,7 +1940,7 @@ int main(int argc, char **argv)
 
     display_thread = pthread_self();
     observed.nozzle_temp_cur = 100.0f;
-    click(locale_get("menu.material"));
+    screen_mgr_push(&screen_material);
 
     /* A read may outlive its page. Pending Set cannot heat, even if a
      * click is delivered directly. An operator edit beats a late result. */
@@ -2206,7 +2134,6 @@ int main(int argc, char **argv)
     check_diagnostics_usb_export();
     check_stale_mount();
     check_print_mount_on_close();
-    check_print_times();
     lv_display_delete(display);
     locale_deinit();
     lv_deinit();

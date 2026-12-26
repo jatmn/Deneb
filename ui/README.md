@@ -236,8 +236,8 @@ unavailable actions. The image's reset screen cannot erase data.
 
 ```
 Home (Deneb)
-  +-- Status        (live temps, progress, position)
-  +-- Print from USB (file browser, select/review/start, pause/resume/cancel)
+  +-- Status        (live temps, progress, pause/resume/stop)
+  +-- Print from USB (file browser, select/review/start)
   +-- Material      (change/load/unload/set/move/import entry points)
   +-- Temperature   (nozzle/bed set, cooldown)
   +-- Manual Control (X/Y/Z jog, bed up/down, home)

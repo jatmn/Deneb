@@ -18,7 +18,8 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
-const screen_ops_t screen_material = { .name = "menu.material" };
+static lv_obj_t *covering_page(void) { return lv_obj_create(lv_screen_active()); }
+const screen_ops_t screen_material = { .name = "menu.material", .create = covering_page, .show_back = true };
 const screen_ops_t screen_material_confirm = { .name = "material.change" };
 
 /* The review pages may only send the reviewed job. Any other command
@@ -661,14 +662,17 @@ static void select_during_pause(void)
         usleep(1000);
         screen_print.refresh();
     }
+    /* The page only picks a file. Status has the controls of the print. */
     observed.is_paused = true;
-    observed.time_left = 3666;
     click("match.gcode");
     screen_print.refresh();
-    assert(shown("Left 1:01:06") && !strcmp(lv_label_get_text(preview_label), "match.gcode"));
+    assert(!strcmp(lv_label_get_text(preview_label), "match.gcode"));
+    const char *const others[] = {"print.pause", "print.resume", "print.stop", "menu.material"};
+    for (size_t i = 0; i < sizeof(others) / sizeof(*others); ++i)
+        assert(!shown(locale_get(others[i])));
     observed.is_paused = false;
     screen_print.refresh();
-    assert(shown("Left --:--") && !strcmp(selected_path, "usb/match.gcode"));
+    assert(!strcmp(selected_path, "usb/match.gcode"));
 }
 
 static void open_file(const char *name)
@@ -686,7 +690,6 @@ static void refresh_page(void)
 }
 
 static char starting[64];
-static lv_obj_t *covering_page(void) { return lv_obj_create(lv_screen_active()); }
 
 /* Send the job, then cover the Print page before its next refresh. */
 static void start_covered(void)
@@ -841,6 +844,30 @@ static void check_row(const char *type, const char *loaded, const char *target)
     lv_obj_t *line = lv_obj_get_parent(label);
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(line, 1)), loaded));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(line, 2)), target));
+}
+
+/* The mismatch page leads to Material. The file stays selected, and its next
+ * review reads the material that was set there. */
+static void change_material_first(const char *file, const char *before, const char *after)
+{
+    int depth = screen_mgr_depth();
+    unsigned sent = sent_jobs;
+    click(locale_get("print.start"));
+    click(locale_get("material.change"));
+    assert(!strcmp(screen_mgr_current_name(), "menu.material"));
+    assert(screen_mgr_depth() == depth && preview_fd < 0);
+    write_text("material", after);
+    click(LV_SYMBOL_LEFT);
+    assert(!strcmp(screen_mgr_current_name(), "menu.print") && !strcmp(selected_path, file));
+    click(locale_get("print.review"));
+    click(locale_get("print.start"));
+    assert(!shown(locale_get("menu.material")) && !shown(locale_get("material.change")));
+    assert(shown(locale_get("status.nozzle")));
+    click(locale_get("print_conflict.cancel"));
+    click(LV_SYMBOL_LEFT);
+    write_text("material", before);
+    click(locale_get("print.review"));
+    assert(sent_jobs == sent);
 }
 
 static const char *older_material(void)
@@ -1330,7 +1357,7 @@ static void check_saved_jobs(void)
         else if (step == 3) {
             write_text(DENEB_PENDING_JOB_PATH, "incomplete");
             observed.connected = false;
-            update_print_runtime();
+            refresh_files();
             assert(!strcmp(lv_label_get_text(status_msg), locale_get("material.busy")));
             observed.connected = true;
         }
@@ -1338,7 +1365,7 @@ static void check_saved_jobs(void)
         assert(sent_jobs == before + (step == 4));
         if (step == 3) {
             /* The queue is busy, not the printer. The warning stays. */
-            update_print_runtime();
+            refresh_files();
             assert(shown(locale_get("material.busy")) && !shown(locale_get("print.ready")));
             assert(!unlink(DENEB_PENDING_JOB_PATH));
         }
@@ -1706,15 +1733,15 @@ static void check_pages(const char *dir)
     assert(shown(locale_get("material.busy")) && !sent_jobs);
     observed.connected = true;
     /* The hint goes with its reason, without another tap. */
-    update_print_runtime();
+    refresh_files();
     assert(shown(locale_get("plate.title")) && !shown(locale_get("material.busy")));
     observed.plate_id = 0;
-    update_print_runtime();
+    refresh_files();
     assert(shown(locale_get("print.ready")) && !shown(locale_get("plate.title")));
     /* Anything else on the line stays. */
     lv_label_set_text(status_msg, locale_get("material.busy"));
-    update_print_runtime();
-    update_print_runtime();
+    refresh_files();
+    refresh_files();
     assert(shown(locale_get("material.busy")) && !shown(locale_get("print.ready")));
     open_file("match.gcode");
     observed.plate_id = 43;
@@ -1728,12 +1755,12 @@ static void check_pages(const char *dir)
     observed.plate_id = 0;
 
     /* A hint left behind an open review still follows the printer. */
-    update_print_runtime();
+    refresh_files();
     assert(shown(locale_get("print.ready")));
     open_file("match.gcode");
     observed.plate_id = 45;
     click(LV_SYMBOL_LEFT);
-    update_print_runtime();
+    refresh_files();
     assert(shown(locale_get("plate.title")) && !shown(locale_get("print.ready")));
     observed.plate_id = 0;
 
@@ -1787,6 +1814,7 @@ static void check_pages(const char *dir)
     check_row(locale_get("status.nozzle"), "0.4 mm", "0.6 mm");
     click(locale_get("print_conflict.cancel"));
     assert(!strcmp(screen_mgr_current_name(), "print.review") && sent_jobs == 2);
+    change_material_first("usb/mismatch.gcode", pla, petg);
     click(locale_get("print.start"));
     click(locale_get("print_conflict.continue"));
     assert(sent_jobs == 3 && !strcmp(screen_mgr_current_name(), "menu.print"));
@@ -1813,6 +1841,7 @@ static void check_pages(const char *dir)
     assert(picture.data);
     click(locale_get("print.start"));
     assert(!shown(locale_get("menu.material")) && shown(locale_get("status.nozzle")));
+    assert(!shown(locale_get("material.change")));
 
     /* Settings changed while the page was open: nothing is sent. */
     write_text("nozzle", "0.6\n");
@@ -1874,8 +1903,8 @@ static lv_area_t fitted_button(lv_obj_t *page, const char *key)
     return area;
 }
 
-/* Delete stands apart from Start. Its confirmation is above both, so a
- * second tap in the same place cannot confirm. */
+/* Delete stands apart from Start. Cancel takes its place on the next page,
+ * so a second tap there cannot confirm. */
 static void check_delete_layout(void)
 {
     saved_jobs = local_files = true;
@@ -1908,14 +1937,17 @@ static void check_delete_layout(void)
     lv_area_t cancel = fitted_button(page, "print.cancel"), confirm = fitted_button(page, "print.delete"), area;
     lv_obj_get_coords(question, &area);
     assert(area.x1 >= 0 && area.x2 < 320 && area.y2 < cancel.y1);
-    assert(cancel.x2 < confirm.x1 && confirm.y2 < ask.y1);
+    assert(confirm.x2 < cancel.x1 && confirm.x2 < ask.x1 && cancel.y2 == 240 - 9);
+    assert(cancel.x1 <= ask.x1 && cancel.x2 >= ask.x2 && cancel.y1 <= ask.y1 + 8);
+    lv_obj_t *text_card = lv_obj_get_parent(lv_obj_get_parent(status));
     const char *reasons[] = {"print.changed", "print.deleting", "print.delete_busy",
                              "print.delete_unknown", "print.delete_failed", "storage.changed"};
     for (size_t i = 0; i < sizeof(reasons) / sizeof(reasons[0]); i++) {
         lv_label_set_text(status, locale_get(reasons[i]));
         lv_obj_update_layout(page);
         lv_obj_get_coords(status, &area);
-        assert(area.x1 >= 0 && area.x2 < 320 && area.y1 > confirm.y2 && area.y2 < 240);
+        assert(area.x1 >= 0 && area.x2 < 320 && area.y2 < confirm.y1);
+        assert(lv_obj_get_scroll_bottom(text_card) <= 0);
     }
     lv_label_set_text(find_label(button("print.cancel"), locale_get("print.cancel")),
                       locale_get("print_conflict.close"));
@@ -1954,6 +1986,12 @@ static void check_action_layout(const char *locales)
         lv_text_get_size(&size, lv_label_get_text(hint), &deneb_font_12, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
         lv_obj_get_coords(hint, &line);
         assert(size.x <= lv_obj_get_width(hint) && line.y2 < buttons[0].y1);
+        /* The last line of the comparison is not cut off. */
+        lv_area_t column;
+        lv_obj_t *last = find_label(page, locale_get("print_conflict.title"));
+        lv_obj_get_coords(last, &line);
+        lv_obj_get_coords(lv_obj_get_parent(last), &column);
+        assert(line.y1 >= column.y1 && line.y2 <= column.y2);
         assert(lv_obj_get_scroll_bottom(page) <= 0);
         /* It stays when a save reports something, and all of it fits. */
         static const char *const reports[] = {"print.importing", "print.import_failed", "print.space", "print.bad_size",

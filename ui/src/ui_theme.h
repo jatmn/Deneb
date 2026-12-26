@@ -149,6 +149,39 @@ static inline lv_obj_t *ui_create_transparent_box(lv_obj_t *parent, int32_t w, i
     return box;
 }
 
+/* A card for the text of a page. In a column it takes the height that the
+ * page's buttons leave. Labels go into the returned box. They stay in the
+ * middle, and longer text scrolls. */
+static inline lv_obj_t *ui_create_text_card(lv_obj_t *page)
+{
+    lv_obj_t *card = ui_create_card(page, lv_pct(100), 0, 8);
+    lv_obj_set_flex_grow(card, 1);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(card, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(card, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLL_MOMENTUM);
+    ui_style_scrollbar(card);
+    lv_obj_t *box = ui_create_transparent_box(card, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_min_height(box, lv_pct(100), 0);
+    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_gap(box, 10, 0);
+    return box;
+}
+
+/* One centered paragraph of a text card. */
+static inline lv_obj_t *ui_create_card_text(lv_obj_t *box, const char *text, uint32_t color)
+{
+    lv_obj_t *label = lv_label_create(box);
+    lv_obj_set_width(label, lv_pct(100));
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+    lv_obj_set_style_text_font(label, &deneb_font_14, 0);
+    lv_label_set_text(label, text);
+    return label;
+}
+
 static inline lv_obj_t *ui_create_divider(lv_obj_t *parent, int32_t w)
 {
     lv_obj_t *line = lv_obj_create(parent);
