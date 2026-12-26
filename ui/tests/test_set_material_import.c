@@ -178,6 +178,37 @@ static bool recorded_old_material(void)
     return strstr(lines, DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
 }
 
+/* Open a list from the bottom of the one before it. Its choices must all be
+ * within the card, which cannot scroll by itself. */
+static void open_from_bottom(lv_obj_t *row)
+{
+    lv_obj_scroll_to_y(screen, LV_COORD_MAX, LV_ANIM_OFF);
+    if (row)
+        lv_obj_send_event(row, LV_EVENT_CLICKED, NULL);
+    else
+        go_up(NULL);
+    lv_obj_update_layout(screen);
+    assert(!lv_obj_get_scroll_y(screen) && lv_obj_get_scroll_bottom(material_list) <= 0);
+}
+
+static void check_built_in_choices(void)
+{
+    bool scrolled = false;
+    unsigned brands = lv_obj_get_child_count(material_list);
+    for (unsigned brand = 0; brand < brands; ++brand) {
+        open_from_bottom(lv_obj_get_child(material_list, (int32_t)brand));
+        unsigned types = lv_obj_get_child_count(material_list);
+        for (unsigned type = 0; type < types; ++type) {
+            scrolled |= lv_obj_get_scroll_bottom(screen) > 0;
+            open_from_bottom(lv_obj_get_child(material_list, (int32_t)type));
+            assert(browser.depth == 2 && lv_obj_get_child_count(material_list));
+            open_from_bottom(NULL);
+        }
+        open_from_bottom(NULL);
+    }
+    assert(scrolled && !browser.depth);
+}
+
 int main(void)
 {
     ui_thread = pthread_self();
@@ -197,6 +228,7 @@ int main(void)
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
     screen_mgr_init();
     screen_mgr_push(&screen_set_material);
+    check_built_in_choices();
 
     /* Each failed read shows its own message and saves nothing. */
     static const struct { int status; const char *key; } failures[] = {

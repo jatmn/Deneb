@@ -584,29 +584,22 @@ static void show_wifi_choices(void)
     lv_obj_set_clickable(wifi_panel, true);
     lv_obj_set_style_bg_color(wifi_panel, lv_color_hex(UI_COLOR_BG), 0);
     lv_obj_set_style_bg_opa(wifi_panel, LV_OPA_COVER, 0);
-    lv_obj_t *name = lv_label_create(wifi_panel);
-    lv_obj_set_width(name, 296);
-    lv_obj_set_pos(name, 12, 10);
-    lv_obj_set_style_text_font(name, &deneb_font_14, 0);
-    lv_obj_set_style_text_color(name, lv_color_hex(UI_COLOR_CYAN), 0);
-    lv_label_set_text(name, station.ssid);
-    lv_obj_t *note = lv_label_create(wifi_panel);
-    lv_obj_set_width(note, 296);
-    lv_obj_set_pos(note, 12, 55);
-    lv_obj_set_style_text_font(note, &deneb_font_14, 0);
-    lv_obj_set_style_text_color(note, lv_color_hex(UI_COLOR_TEXT), 0);
-    lv_label_set_text(note, locale_get("network.replace_wifi"));
-    lv_obj_t *cancel = ui_create_btn(wifi_panel, 296, 40, locale_get("print.cancel"),
-                                    &deneb_font_14, UI_BTN_DEFAULT, cancel_wifi, NULL, NULL);
-    lv_obj_set_pos(cancel, 12, 138);
+    lv_obj_set_style_pad_all(wifi_panel, 8, 0);
+    lv_obj_set_style_pad_gap(wifi_panel, 8, 0);
+    lv_obj_set_flex_flow(wifi_panel, LV_FLEX_FLOW_COLUMN);
+    lv_obj_t *text = ui_create_text_card(wifi_panel);
+    ui_create_card_text(text, station.ssid, UI_COLOR_CYAN);
+    ui_create_card_text(text, locale_get("network.replace_wifi"), UI_COLOR_TEXT);
+    ui_create_btn(wifi_panel, 304, 42, locale_get("print.cancel"), &deneb_font_14,
+                  UI_BTN_DEFAULT, cancel_wifi, NULL, NULL);
+    lv_obj_t *actions = ui_create_button_row(wifi_panel, 42);
     for (int sae = 0; sae <= 1; sae++) {
         char text[128];
         const char *mode = sae ? "WPA3" : "WPA2";
         if (locale_format_s(text, sizeof(text), "network.save_wifi_fmt", mode))
             snprintf(text, sizeof(text), "Save %s", mode);
-        lv_obj_t *save = ui_create_btn(wifi_panel, 144, 40, text, &deneb_font_14,
-                                      UI_BTN_PRIMARY, save_wifi, (void *)(uintptr_t)sae, NULL);
-        lv_obj_set_pos(save, 12 + 152 * sae, 188);
+        ui_create_btn(actions, 148, 42, text, &deneb_font_14, UI_BTN_PRIMARY, save_wifi,
+                      (void *)(uintptr_t)sae, NULL);
     }
 }
 
@@ -675,20 +668,14 @@ static void cancel_forget(lv_event_t *e)
 
 static lv_obj_t *forget_create(void)
 {
-    lv_obj_t *page = ui_create_screen(8, 8, true);
-    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(page, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_t *name = lv_label_create(page);
-    lv_obj_set_width(name, 296);
-    lv_obj_set_style_text_color(name, lv_color_hex(UI_COLOR_CYAN), 0);
-    lv_label_set_text(name, selected_ssid);
-    lv_obj_t *note = lv_label_create(page);
-    lv_obj_set_width(note, 296);
-    lv_obj_set_style_text_font(note, &deneb_font_12, 0);
-    lv_label_set_text(note, locale_get("network.forget_note"));
-    ui_create_btn(page, 296, 38, locale_get("print.cancel"), &deneb_font_14,
+    lv_obj_t *page = ui_create_column_page();
+    lv_obj_t *text = ui_create_text_card(page);
+    ui_create_card_text(text, selected_ssid, UI_COLOR_CYAN);
+    ui_create_card_text(text, locale_get("network.forget_note"), UI_COLOR_TEXT);
+    lv_obj_t *actions = ui_create_button_row(page, 44);
+    ui_create_btn(actions, 148, 44, locale_get("print.cancel"), &deneb_font_14,
                   UI_BTN_DEFAULT, cancel_forget, NULL, NULL);
-    ui_create_btn(page, 296, 38, locale_get("network.disconnect_wifi"), &deneb_font_14,
+    ui_create_btn(actions, 148, 44, locale_get("network.disconnect_wifi"), &deneb_font_14,
                   UI_BTN_DANGER, confirm_forget, NULL, NULL);
     return page;
 }

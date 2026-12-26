@@ -330,30 +330,40 @@ int fb_driver_init(void)
     return 0;
 }
 
+/* The page is a column: title, text, storage choices if any, buttons. */
 static lv_obj_t *setup_page(void)
 {
     assert(!strcmp(screen_mgr_current_name(), "setup.title"));
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_update_layout(root);
-    bool offered = lv_obj_get_child_count(root) == 6;
-    lv_obj_t *body = lv_obj_get_child(root, offered ? -4 : -3);
-    if (offered) {
-        lv_obj_t *use = lv_obj_get_child(root, -3);
-        assert(lv_obj_get_y2(body) < lv_obj_get_y(use));
-        assert(lv_obj_get_y2(use) < lv_obj_get_y(lv_obj_get_child(root, -2)));
+    int parts = lv_obj_get_child_count(root);
+    assert(parts == 3 || parts == 4);
+    int above = -1;
+    for (int i = 0; i < parts; ++i) {
+        lv_obj_t *part = lv_obj_get_child(root, i);
+        if (lv_obj_has_flag(part, LV_OBJ_FLAG_HIDDEN))
+            continue; /* A used storage choice */
+        assert(above < lv_obj_get_y(part));
+        above = lv_obj_get_y2(part);
     }
-    lv_obj_t *left = lv_obj_get_child(root, -2);
-    lv_obj_t *right = lv_obj_get_child(root, -1);
-    assert(lv_obj_get_y2(body) < lv_obj_get_y(left));
+    lv_obj_t *buttons = lv_obj_get_child(root, -1), *text = lv_obj_get_child(root, 1);
+    /* Without the 8 px at the edges, the parts fill the page. */
+    assert(!lv_obj_get_y(lv_obj_get_child(root, 0)) && lv_obj_get_y2(buttons) == UI_SCREEN_H - 16);
+    assert(!lv_obj_get_scroll_bottom(text));
+    lv_obj_t *left = lv_obj_get_child(buttons, 0);
+    lv_obj_t *right = lv_obj_get_child(buttons, 1);
     assert(lv_obj_get_x2(left) < lv_obj_get_x(right));
     assert(lv_obj_get_width(lv_obj_get_child(left, 0)) <= lv_obj_get_width(left));
     assert(lv_obj_get_width(lv_obj_get_child(right, 0)) <= lv_obj_get_width(right));
     return root;
 }
 
+/* -2 and -1 are the lower buttons, -3 is the storage choice. */
 static void click(int index, const char *text)
 {
-    lv_obj_t *button = lv_obj_get_child(setup_page(), index);
+    lv_obj_t *root = setup_page();
+    lv_obj_t *button = index == -3 ? lv_obj_get_child(root, 2) :
+                                     lv_obj_get_child(lv_obj_get_child(root, -1), index);
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(button, 0)), text));
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
 }
@@ -361,8 +371,8 @@ static void click(int index, const char *text)
 static void check_message(const char *text)
 {
     lv_obj_t *root = setup_page();
-    int body = lv_obj_get_child_count(root) == 6 ? -4 : -3;
-    assert(strstr(lv_label_get_text(lv_obj_get_child(root, body)), text));
+    lv_obj_t *body = lv_obj_get_child(lv_obj_get_child(lv_obj_get_child(root, 1), 0), 0);
+    assert(strstr(lv_label_get_text(body), text));
 }
 
 static void test_boot(void)
@@ -375,7 +385,7 @@ static void test_boot(void)
 
 static void check_setup_reformat(bool swap)
 {
-    lv_obj_t *row = lv_obj_get_child(setup_page(), -3);
+    lv_obj_t *row = lv_obj_get_child(setup_page(), 2);
     lv_obj_t *format = lv_obj_get_child(row, 0);
     lv_obj_t *use = lv_obj_get_child(row, 1);
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(format, 0)), locale_get("admin.format")));

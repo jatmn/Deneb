@@ -753,6 +753,9 @@ static lv_obj_t *material_create(void)
     ui_create_list_row(material_screen, 300, 42, LV_SYMBOL_UP, UI_COLOR_CYAN,
                        locale_get("material.move"), &deneb_font_14,
                        true, false, move_btn_cb, NULL);
+#else
+    for (int i = 0; i < 3; ++i)
+        lv_obj_set_flex_grow(lv_obj_get_child(material_screen, i), 1);
 #endif
 
     return material_screen;

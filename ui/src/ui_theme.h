@@ -182,6 +182,25 @@ static inline lv_obj_t *ui_create_card_text(lv_obj_t *box, const char *text, uin
     return label;
 }
 
+/* A page that is a column of parts. Give one part flex_grow, so that the
+ * page always uses the full height. */
+static inline lv_obj_t *ui_create_column_page(void)
+{
+    lv_obj_t *page = ui_create_screen(8, 8, false);
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(page, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    return page;
+}
+
+/* A row for two buttons of 148 px side by side. */
+static inline lv_obj_t *ui_create_button_row(lv_obj_t *page, int32_t h)
+{
+    lv_obj_t *row = ui_create_transparent_box(page, 304, h);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    return row;
+}
+
 static inline lv_obj_t *ui_create_divider(lv_obj_t *parent, int32_t w)
 {
     lv_obj_t *line = lv_obj_create(parent);

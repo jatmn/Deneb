@@ -444,12 +444,22 @@ static void render_for_screenshot(void)
     lv_refr_now(NULL);
 }
 
+/* The panel is small, so each page uses its full height: at most the 8 px
+ * margin stays empty at the bottom, and the 2 px below round corners or text. */
+#define CATALOG_EMPTY_ROWS 10
+
 static int save_current_screenshot(const char *dir, const char *slug)
 {
     char path[512];
     snprintf(path, sizeof(path), "%s/%s.ppm", dir, slug);
     render_for_screenshot();
-    return fb_driver_save_ppm(path);
+    if (fb_driver_save_ppm(path) < 0)
+        return -1;
+    int empty = fb_driver_empty_rows();
+    if (empty <= CATALOG_EMPTY_ROWS)
+        return 0;
+    fprintf(stderr, "deneb-ui: %s leaves %d rows empty at the bottom\n", slug, empty);
+    return -1;
 }
 
 static int render_screenshot_entry(const char *dir,

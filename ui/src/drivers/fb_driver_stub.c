@@ -64,6 +64,15 @@ void fb_driver_deinit(void)
     }
 }
 
+int fb_driver_empty_rows(void)
+{
+    size_t i = FB_WIDTH * FB_HEIGHT - 1;
+    uint16_t color = frame[i];
+    while (i && frame[i - 1] == color)
+        i--;
+    return FB_HEIGHT - 1 - (int)((i ? i - 1 : 0) / FB_WIDTH);
+}
+
 int fb_driver_save_ppm(const char *path)
 {
     FILE *f = fopen(path, "wb");

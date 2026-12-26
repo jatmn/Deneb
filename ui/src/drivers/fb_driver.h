@@ -28,4 +28,7 @@ void fb_driver_deinit(void);
  */
 int fb_driver_save_ppm(const char *path);
 
+/* Rows of one color at the bottom of the frame. Host builds only. */
+int fb_driver_empty_rows(void);
+
 #endif /* FB_DRIVER_H */

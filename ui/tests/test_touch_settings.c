@@ -78,18 +78,16 @@ static void visible(lv_obj_t *obj)
 
 static void wait_readback(int expected, bool warning)
 {
-    lv_obj_t *refresh = button("admin.refresh");
-    for (int i = 0; i < 1000 && lv_obj_is_disabled(refresh); ++i) {
+    bool jobs = !strcmp(screen_mgr_current_name(), "settings.job_warnings");
+    lv_obj_t *off = button(jobs ? "job_warnings.warn" : "diagnostics.off");
+    lv_obj_t *on = button(jobs ? "job_warnings.reject" : "diagnostics.on");
+    for (int i = 0; i < 1000 && lv_obj_is_disabled(on); ++i) {
         usleep(1000);
         lv_tick_inc(101);
         lv_timer_handler();
     }
-    assert(!lv_obj_is_disabled(refresh));
-    lv_obj_update_layout(refresh);
-    visible(refresh);
-    bool jobs = !strcmp(screen_mgr_current_name(), "settings.job_warnings");
-    lv_obj_t *off = button(jobs ? "job_warnings.warn" : "diagnostics.off");
-    lv_obj_t *on = button(jobs ? "job_warnings.reject" : "diagnostics.on");
+    assert(!lv_obj_is_disabled(on) && !lv_obj_is_disabled(off));
+    lv_obj_update_layout(on);
     visible(off);
     visible(on);
     assert(lv_obj_is_checked(off) == (expected == 0));
@@ -110,7 +108,10 @@ static void wait_readback(int expected, bool warning)
         visible(message);
     if (expected == -1 && !warning)
         assert(find(lv_screen_active(), locale_get("diagnostics.unknown")));
-    assert(lv_obj_get_scroll_bottom(lv_obj_get_parent(refresh)) <= 0);
+    /* The page reads the setting by itself, and its text needs no scrolling. */
+    assert(!find(lv_screen_active(), locale_get("admin.refresh")));
+    lv_obj_t *page = lv_obj_get_parent(lv_obj_get_parent(on));
+    assert(!lv_obj_get_scroll_bottom(lv_obj_get_child(page, 0)));
     bool melody = !strcmp(screen_mgr_current_name(), "settings.startup_sound");
     assert((jobs ? deneb_reject_job_warnings() :
             melody ? deneb_startup_sound_enabled() : deneb_touch_sound_enabled()) == expected);
@@ -129,6 +130,13 @@ static void open_page(const char *key)
                      !strcmp(key, "settings.startup_sound") ? LV_SYMBOL_AUDIO : LV_SYMBOL_WARNING));
     click(row);
     assert(!strcmp(screen_mgr_current_name(), key));
+}
+
+static void reopen_page(void)
+{
+    const char *key = screen_mgr_current_name();
+    screen_mgr_pop();
+    open_page(key);
 }
 
 static void check_record(int expected)
@@ -194,11 +202,11 @@ int main(int argc, char **argv)
     click(button("diagnostics.off"));
     wait_readback(1, true);
     assert(__real_deneb_touch_sound_set(false));
-    click(button("admin.refresh"));
+    reopen_page();
     wait_readback(0, false);
     FILE *file = fopen(RECORD, "w");
     assert(file && fputs("invalid", file) >= 0 && !fclose(file));
-    click(button("admin.refresh"));
+    reopen_page();
     wait_readback(-1, false);
     click(button("diagnostics.off"));
     wait_readback(0, false);
@@ -226,14 +234,14 @@ int main(int argc, char **argv)
     wait_readback(1, true);
     assert(!close(lock));
     assert(deneb_set_reject_job_warnings(false));
-    click(button("admin.refresh"));
+    reopen_page();
     wait_readback(0, false);
     check_record(0);
     const char *invalid[] = {"", "1", "0\nx", "2\n", "invalid"};
     for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
         file = fopen(WARNINGS, "w");
         assert(file && fputs(invalid[i], file) >= 0 && !fclose(file));
-        click(button("admin.refresh"));
+        reopen_page();
         wait_readback(-1, false);
     }
     click(button("job_warnings.reject"));

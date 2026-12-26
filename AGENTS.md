@@ -168,6 +168,9 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
    `docs/PROJECT_STATUS.md` is right and the site is corrected. A row whose
    result a user can see is not closed until the site states it.
    `website/README.md` lists which page states what.
+9. Every touchscreen page uses the full screen height and shows only the
+   controls of its own task. See the
+   [rules for a page](docs/TOUCHSCREEN_SCREEN_CATALOG.md#rules-for-a-page).
 
 ## Physical Printer Safety
 

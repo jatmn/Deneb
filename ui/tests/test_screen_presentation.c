@@ -474,6 +474,27 @@ static unsigned tick_count(unsigned steps)
     return state_reads - initial;
 }
 
+/* The list reaches the bottom margin with any number of requests, and its
+ * rows keep a readable height. */
+static void check_lan_heights(void)
+{
+    for (unsigned n = 0; n <= 5; ++n) {
+        if (n)
+            deneb_remote_attempt("/api/v1/print_job", "POST", true);
+        tick_count(3);
+        lv_obj_t *item = find_label(lv_screen_active(), n ? "Job POST" : locale_get("lan.empty"));
+        assert(item);
+        lv_obj_t *list = lv_obj_get_parent(n ? lv_obj_get_parent(item) : item);
+        lv_obj_update_layout(list);
+        lv_area_t area;
+        lv_obj_get_coords(list, &area);
+        assert(area.y2 == 231 && lv_obj_get_scroll_bottom(list) <= 0);
+        int row = n ? lv_obj_get_height(lv_obj_get_parent(item)) : 25;
+        assert(row >= 25 && row <= 34);
+    }
+    assert(!unlink(DENEB_ACTIVITY_PATH));
+}
+
 /* The installed image mounts USB for the export itself. The host stub
  * reports no drive, so a click must start one export and then name it. */
 static void check_diagnostics_usb_export(void)
@@ -492,7 +513,7 @@ static void check_diagnostics_usb_export(void)
     assert(!unlink(DENEB_ACTIVITY_PATH));
     tick_count(3);
     assert(!find_label(lv_screen_active(), "Job POST"));
-    assert(find_label(lv_screen_active(), locale_get("lan.empty")));
+    check_lan_heights();
     screen_mgr_pop();
     assert(find_label(lv_screen_active(), locale_get("diagnostics.message")));
     assert(!find_label(lv_screen_active(), locale_get("diagnostics.web_only")));
@@ -674,7 +695,7 @@ static void check_temperature_actions(void)
         find_label(lv_screen_active(), "0\u00b0C"))));
     lv_obj_t *nozzle = lv_obj_get_child(lv_obj_get_child(cards, 0), -1);
     lv_obj_t *bed = lv_obj_get_child(lv_obj_get_child(cards, 1), -1);
-    lv_obj_t *cooldown = lv_obj_get_child(cards, 2);
+    lv_obj_t *cooldown = lv_obj_get_child(cards, 3);
     const char *off = "M104 S0|M140 S0|M106 S0";
 
     /* Opened offline: Set must not send the 0 of a slider that was never moved. */
@@ -692,7 +713,7 @@ static void check_temperature_actions(void)
         find_label(lv_screen_active(), "160\u00b0C"))));
     nozzle = lv_obj_get_child(lv_obj_get_child(cards, 0), -1);
     bed = lv_obj_get_child(lv_obj_get_child(cards, 1), -1);
-    cooldown = lv_obj_get_child(cards, 2);
+    cooldown = lv_obj_get_child(cards, 3);
     assert(heater_tap(nozzle, "M104 S160") && heater_tap(bed, "M140 S40"));
     heater_result = -1;
     assert(heater_tap(cooldown, off) && find_label(lv_screen_active(), "160\u00b0C"));

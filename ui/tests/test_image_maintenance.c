@@ -135,6 +135,20 @@ static void scan_and_wait(lv_obj_t *scan)
     screen_update.refresh();
 }
 
+/* The version, the result and the notice share one card, above the buttons.
+ * They need no scrolling. */
+static void check_update_text(void)
+{
+    lv_obj_t *page = visible(), *text = lv_obj_get_child(page, 0);
+    lv_obj_update_layout(page);
+    assert(lv_obj_get_child_count(page) == 2 && !lv_obj_get_scroll_bottom(text));
+    assert(lv_obj_get_y2(text) < lv_obj_get_y(lv_obj_get_child(page, 1)));
+    text = lv_obj_get_child(text, 0);
+    assert(strstr(lv_label_get_text(lv_obj_get_child(text, 0)), "Version"));
+    assert(lv_obj_get_child(text, 1) == label && lv_obj_get_child(text, 2) == notice);
+    assert(lv_obj_get_y2(label) < lv_obj_get_y(notice));
+}
+
 static void check_usb(void)
 {
     assert(count_candidates() == 0);
@@ -179,15 +193,11 @@ static void check_usb(void)
     atomic_store(&result, 47);
     screen_update.refresh();
     assert(!lv_obj_has_state(scan_button, LV_STATE_DISABLED));
-    lv_obj_t *screen = visible();
-    assert(strstr(lv_label_get_text(lv_obj_get_child(screen, 0)), "Version"));
-    lv_obj_t *count = lv_obj_get_child(screen, 1);
+    lv_obj_t *count = label, *scan = scan_button;
     assert(strstr(lv_label_get_text(count), "Insert a USB"));
-    scan_and_wait(lv_obj_get_child(screen, 3));
+    scan_and_wait(scan);
     assert(strstr(lv_label_get_text(count), "USB install files  1"));
-    lv_obj_t *notice = lv_obj_get_child(screen, 2);
-    lv_obj_t *scan = lv_obj_get_child(screen, 3);
-    assert(lv_obj_get_y2(notice) < lv_obj_get_y(scan));
+    check_update_text();
     assert(!mkdir("other", 0700));
     write_fixture("other/unrelated", "", 0);
     /* Replace the populated root with an empty one, remove it, then
@@ -295,11 +305,8 @@ static void check_usb_kinds(void)
     write_fixture("usb/notes.txt", notes, sizeof(notes));
 
     screen_mgr_push(&screen_update);
-    lv_obj_t *screen = visible();
-    lv_obj_t *found = lv_obj_get_child(screen, 1), *notice = lv_obj_get_child(screen, 2);
-    lv_obj_t *scan = lv_obj_get_child(screen, 3);
+    lv_obj_t *found = label, *scan = scan_button;
     scan_and_wait(scan);
-    lv_obj_update_layout(screen);
     const char *text = lv_label_get_text(found);
     assert(strstr(text, "USB install files  5"));
     assert(strstr(text, locale_get("update.refused")));
@@ -308,8 +315,7 @@ static void check_usb_kinds(void)
         assert(strstr(text, locale_get(keys[i])));
     assert(!strcmp(lv_label_get_text(notice), locale_get("update.stock_warning")));
     assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_DANGER)));
-    assert(lv_obj_get_y2(found) < lv_obj_get_y(notice));
-    assert(lv_obj_get_y2(notice) < lv_obj_get_y(scan));
+    check_update_text();
     assert(!strstr(text, locale_get("update.signed")));
     /* A valid signature is named on its own line, above every refused
      * kind, and the text still fits above the button. */
@@ -323,7 +329,6 @@ static void check_usb_kinds(void)
     assert(scan_result_valid(every));
     atomic_store(&result, every);
     screen_update.refresh();
-    lv_obj_update_layout(screen);
     text = lv_label_get_text(found);
     char line[96];
     snprintf(line, sizeof(line), "USB install files  6\n%s\n%s", locale_get("update.signed"),
@@ -331,8 +336,7 @@ static void check_usb_kinds(void)
     assert(strstr(text, line));
     for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i)
         assert(strstr(text, locale_get(keys[i])));
-    assert(lv_obj_get_y2(found) < lv_obj_get_y(notice));
-    assert(lv_obj_get_y2(notice) < lv_obj_get_y(scan));
+    check_update_text();
 
     /* A read error while the UltiMaker file is hashed makes the whole scan
      * incomplete. It must not drop the warning and report the rest. */
@@ -460,14 +464,16 @@ static void check_button(void)
 static void check_refusals(void)
 {
     screen_mgr_push(&screen_factory_reset);
-    lv_obj_t *warning = lv_obj_get_child(visible(), 0);
+    lv_obj_t *card = lv_obj_get_child(visible(), 0);
+    lv_obj_t *warning = lv_obj_get_child(lv_obj_get_child(card, 0), 0);
     const char *scope = lv_label_get_text(warning);
     assert(strstr(scope, "settings") && strstr(scope, "passwords") && strstr(scope, "SD card"));
     assert(strstr(scope, "print files") && strstr(scope, "print history") &&
            strstr(scope, "material catalog") && strstr(scope, "logs"));
     assert(lv_color_eq(lv_obj_get_style_text_color(warning, 0), lv_color_hex(UI_COLOR_DANGER)));
-    assert(lv_obj_get_y2(warning) < lv_obj_get_y(dialog.status));
-    assert(lv_obj_get_y2(dialog.status) < lv_obj_get_y(dialog.confirm));
+    lv_obj_update_layout(card);
+    assert(!lv_obj_get_scroll_bottom(card) && lv_obj_get_y2(card) < lv_obj_get_y(dialog.status));
+    assert(lv_obj_get_y2(dialog.status) < lv_obj_get_y(lv_obj_get_parent(dialog.confirm)));
     assert(lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
     attempt_refused();
 

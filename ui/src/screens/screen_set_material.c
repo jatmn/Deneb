@@ -189,7 +189,7 @@ static void show_choices(void)
     }
     if (browser.unavailable || browser.low_memory) {
         lv_obj_t *warning = lv_label_create(material_list);
-        lv_obj_set_width(warning, 300);
+        lv_obj_set_width(warning, 296);
         lv_obj_set_style_text_font(warning, &deneb_font_12, 0);
         lv_obj_set_style_text_color(warning, lv_color_hex(UI_COLOR_WARN), 0);
         lv_label_set_text(warning, locale_get(browser.unavailable ? "storage.unavailable" : "material.memory"));
@@ -209,11 +209,18 @@ static void show_choices(void)
             text = color_label(i, color, sizeof(color));
         bool selected = depth == 2 && deneb_print_profile_same_material(browser.entries[i].guid, current_guid);
         selected_visible |= selected;
-        ui_create_list_row(material_list, 300, 39, selected ? LV_SYMBOL_OK : NULL, UI_COLOR_CYAN,
+        lv_obj_t *button = ui_create_list_row(material_list, 296, 37, selected ? LV_SYMBOL_OK : NULL, UI_COLOR_CYAN,
                            text, &deneb_font_14, depth < 2, selected, choose, (void *)(uintptr_t)i);
+        if (!selected)
+            lv_obj_set_style_bg_color(button, lv_color_hex(UI_COLOR_CARD_ALT), 0);
     }
     lv_obj_set_hidden(status_label, selected_visible && !showing_notice);
+    /* A short list fills the page. A longer one scrolls with it. Measure from
+     * the top: the list before this one may have been scrolled down. */
+    lv_obj_set_flex_grow(material_list, 0);
+    lv_obj_update_layout(screen);
     lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
+    lv_obj_set_flex_grow(material_list, lv_obj_get_scroll_bottom(screen) <= 0);
 }
 
 static void show_current(void)
@@ -439,12 +446,12 @@ static void create_layout(void)
     lv_obj_set_style_text_color(page_number, lv_color_hex(UI_COLOR_TEXT), 0);
     next = ui_create_btn(controls, 48, 34, LV_SYMBOL_RIGHT, &deneb_font_14,
                          UI_BTN_DEFAULT, turn_page, NULL, NULL);
-    material_list = ui_create_transparent_box(screen, 300, LV_SIZE_CONTENT);
+    material_list = ui_create_card(screen, 304, LV_SIZE_CONTENT, 3);
     lv_obj_set_flex_flow(material_list, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_gap(material_list, 5, 0);
+    lv_obj_set_style_pad_gap(material_list, 4, 0);
 
 #ifndef DENEB_RAM_PREVIEW
-    ui_create_list_row(screen, 300, 36, LV_SYMBOL_DOWNLOAD, UI_COLOR_CYAN,
+    ui_create_list_row(screen, 304, 36, LV_SYMBOL_DOWNLOAD, UI_COLOR_CYAN,
                        locale_get("material.import"), &deneb_font_12,
                        false, false, import_material_cb, NULL);
 #endif

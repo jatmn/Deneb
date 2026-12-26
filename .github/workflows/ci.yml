@@ -869,16 +869,19 @@ jobs:
           cmake "${gen[@]}" -S ui -B build/interactive -DBACKEND_COMM_STUB=ON -DDENEB_IMAGE_BOOT=ON \
             -DDENEB_IMAGE_STORAGE=ON -DDENEB_IMAGE_ADMIN=ON -DCMAKE_BUILD_TYPE=Debug
           cmake --build build/interactive --target deneb-ui --parallel "$half"
-          # Setup captures from startup on, without media, wizard or marker calls.
+          # Setup captures from startup on, without media, wizard or marker calls,
+          # then every page of the catalog, which must use its full height.
           cmake --build build/interactive --target deneb-setup-capture-tests --parallel "$half"
           ctest --test-dir build/interactive --output-on-failure --no-tests=error \
-            -R '^deneb-setup-capture-' < /dev/null
+            -R '^deneb-(setup-capture|catalog)-' < /dev/null
           # No image sets the release check switch; keep its code compiling.
           cmake "${gen[@]}" -S ui -B build/interactive -DDENEB_RELEASE_CHECK=ON
           cmake --build build/interactive --target deneb-ui --parallel "$half"
           cmake "${gen[@]}" -S ui -B build/interactive -DDENEB_RAM_PREVIEW=ON -DDENEB_STATUS_ONLY=ON \
             -DDENEB_RELEASE_CHECK=OFF
           cmake --build build/interactive --target deneb-ui --parallel "$half"
+          ctest --test-dir build/interactive --output-on-failure --no-tests=error \
+            -R '^deneb-catalog-' < /dev/null
 
           status=0
           wait "$pid_test" || status=$?

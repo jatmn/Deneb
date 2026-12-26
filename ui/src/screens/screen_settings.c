@@ -61,7 +61,7 @@ static struct preference warnings = {
 
 /* Only the panel thread touches the current page and LVGL. */
 static struct preference *selected;
-static lv_obj_t *choice[2], *check[2], *refresh, *status;
+static lv_obj_t *choice[2], *check[2], *status;
 static bool displayed;
 
 static void *preference_work(void *arg)
@@ -84,7 +84,6 @@ static void show_preference(void)
         lv_obj_set_hidden(check[i], selected->value != i);
         lv_obj_set_disabled(choice[i], false);
     }
-    lv_obj_set_disabled(refresh, false);
     lv_label_set_text(status, selected->uncertain ? locale_get("settings.save_unconfirmed") :
                       selected->value < 0 ? locale_get("diagnostics.unknown") : "");
 }
@@ -96,7 +95,6 @@ static void request_preference(lv_event_t *event)
     displayed = false;
     lv_obj_set_disabled(choice[0], true);
     lv_obj_set_disabled(choice[1], true);
-    lv_obj_set_disabled(refresh, true);
     lv_label_set_text_static(status, "...");
     if (atomic_exchange(&selected->busy, true))
         return;
@@ -114,20 +112,14 @@ static void request_preference(lv_event_t *event)
 static lv_obj_t *preference_layout(struct preference *setting)
 {
     selected = setting;
-    lv_obj_t *page = ui_create_screen(10, 5, true);
-    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(page, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_t *hint = lv_label_create(page);
-    lv_obj_set_width(hint, 288);
-    lv_obj_set_style_text_font(hint, &deneb_font_12, 0);
-    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_text(hint, locale_get(setting->hint));
-    lv_obj_t *row = ui_create_transparent_box(page, 288, 42);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t *page = ui_create_column_page();
+    lv_obj_t *text = ui_create_text_card(page);
+    ui_create_card_text(text, locale_get(setting->hint), UI_COLOR_TEXT);
+    status = ui_create_card_text(text, "", UI_COLOR_WARN);
+    lv_obj_t *row = ui_create_button_row(page, 56);
     for (int i = 0; i < 2; i++) {
         lv_obj_t *label;
-        choice[i] = ui_create_btn(row, 138, 42, locale_get(setting->choices[i]), &deneb_font_14,
+        choice[i] = ui_create_btn(row, 148, 56, locale_get(setting->choices[i]), &deneb_font_14,
                                   UI_BTN_DEFAULT, request_preference, (void *)(intptr_t)i, &label);
         lv_obj_align(label, LV_ALIGN_CENTER, 8, 0);
         lv_obj_set_style_bg_color(choice[i], lv_color_hex(UI_COLOR_SELECT_BG), LV_STATE_CHECKED);
@@ -137,11 +129,6 @@ static lv_obj_t *preference_layout(struct preference *setting)
         lv_obj_align(check[i], LV_ALIGN_LEFT_MID, 6, 0);
         lv_obj_set_hidden(check[i], true);
     }
-    status = lv_label_create(page);
-    lv_obj_set_style_text_font(status, &deneb_font_12, 0);
-    lv_obj_set_style_text_color(status, lv_color_hex(UI_COLOR_WARN), 0);
-    refresh = ui_create_btn(page, 288, 36, locale_get("admin.refresh"), &deneb_font_12,
-                            UI_BTN_DEFAULT, request_preference, (void *)(intptr_t)-1, NULL);
     return page;
 }
 

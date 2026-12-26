@@ -264,15 +264,22 @@ static lv_obj_t *root(void)
     return page_root;
 }
 
+/* A setup page has a title, a card with the text, and a row of buttons. The
+ * text needs no scrolling. */
+static const char *setup_text(void)
+{
+    lv_obj_t *content = root();
+    assert(lv_obj_get_child_count(content) == 3);
+    lv_obj_t *card = lv_obj_get_child(content, 1);
+    assert(!lv_obj_get_scroll_bottom(card));
+    return lv_label_get_text(lv_obj_get_child(lv_obj_get_child(card, 0), 0));
+}
+
 static void step(const char *message, int button)
 {
     assert(deneb_setup_active());
-    lv_obj_t *content = root();
-    assert(lv_obj_get_child_count(content) == 5);
-    lv_obj_t *body = lv_obj_get_child(content, -3);
-    assert(strstr(lv_label_get_text(body), message));
-    assert(lv_obj_get_y2(body) < lv_obj_get_y(lv_obj_get_child(content, -1)));
-    lv_obj_send_event(lv_obj_get_child(content, button), LV_EVENT_CLICKED, NULL);
+    assert(strstr(setup_text(), message));
+    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(root(), -1), button), LV_EVENT_CLICKED, NULL);
 }
 
 static int locale_dir = -1, work_dir = -1;
@@ -286,17 +293,14 @@ static void language(const char *code)
     assert(!strcmp(code, "en") || strcmp(locale_get("menu.status"), "Home"));
 }
 
-/* The preview's own setup text follows the language and ends above the buttons. */
+/* The preview's own setup text follows the language and fits. */
 static void check_setup_text(const char *key)
 {
     for (size_t i = 0; i < sizeof(translations) / sizeof(*translations); ++i) {
         language(translations[i]);
         screen_mgr_rebuild_stack();
-        lv_obj_t *content = root();
-        lv_obj_t *body = lv_obj_get_child(content, -3);
-        assert(!strcmp(lv_label_get_text(body), locale_get(key)));
-        assert(strcmp(lv_label_get_text(body), locale_english(key)));
-        assert(lv_obj_get_y2(body) < lv_obj_get_y(lv_obj_get_child(content, -1)));
+        assert(!strcmp(setup_text(), locale_get(key)));
+        assert(strcmp(setup_text(), locale_english(key)));
     }
     language("en");
     screen_mgr_rebuild_stack();
@@ -1449,7 +1453,7 @@ static void check_update_info(void)
     assert(fd >= 0 && write(fd, image, sizeof(image)) == sizeof(image) && !close(fd));
     select_row(5, 1, "maintenance.update_firmware");
     assert(has_text(root(), locale_get("update.disabled")));
-    assert(lv_obj_get_child_count(root()) == 4);
+    assert(lv_obj_get_child_count(root()) == 2); /* The text and one button. */
     lv_obj_t *scan = lv_obj_get_child(root(), -1);
     assert(has_text(scan, locale_get("update.rescan")));
     /* A directory at the old path does not establish a mounted stick. */
@@ -1532,7 +1536,7 @@ static void check_update_info(void)
     usb_present = false;
     screen_update.refresh();
     assert(has_text(root(), locale_get("preview.no_usb")));
-    assert(lv_obj_get_child_count(root()) == 4 && has_text(scan, locale_get("update.rescan")));
+    assert(lv_obj_get_child_count(root()) == 2 && has_text(scan, locale_get("update.rescan")));
 
     /* Back must cancel the update reader even if readdir is blocked. */
     usb_present = true;
@@ -1724,8 +1728,10 @@ int main(int argc, char **argv)
     locked(8, "release.check");
     select_row(9, 6, "settings.factory_reset");
     assert(has_text(root(), locale_get("reset.disabled")));
-    assert(lv_obj_has_state(lv_obj_get_child(root(), -1), LV_STATE_DISABLED));
-    select_row(4, -2, "menu.settings");
+    lv_obj_t *buttons = lv_obj_get_child(root(), -1);
+    assert(lv_obj_has_state(lv_obj_get_child(buttons, 1), LV_STATE_DISABLED));
+    lv_obj_send_event(lv_obj_get_child(buttons, 0), LV_EVENT_CLICKED, NULL);
+    assert(!strcmp(screen_mgr_current_name(), "menu.settings"));
     media = DENEB_SD_FIRST_USE;
     select_row(9, 3, "settings.admin");
     lv_obj_t *ssh = lv_obj_get_child(root(), 1);

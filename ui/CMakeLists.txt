@@ -1127,6 +1127,13 @@ if(BACKEND_COMM_STUB AND DENEB_IMAGE_ADMIN AND NOT DENEB_STATUS_ONLY
     endforeach()
 endif()
 
+# The whole catalog of this build. A page that leaves height unused fails.
+if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME deneb-catalog-height
+        COMMAND deneb-ui --lang en --screenshot-dir "${CMAKE_CURRENT_BINARY_DIR}/catalog-captures")
+    set_tests_properties(deneb-catalog-height PROPERTIES TIMEOUT 60)
+endif()
+
 install(TARGETS deneb-ui DESTINATION /usr/bin)
 
 message(STATUS "Deneb UI build configuration:")

@@ -245,39 +245,33 @@ static lv_obj_t *setup_create(void)
         warn = true;
     }
 
-    lv_obj_t *root = ui_create_screen(12, 0, false);
-    lv_obj_t *title = lv_label_create(root);
+    lv_obj_t *root = ui_create_column_page();
+    lv_obj_t *heading = ui_create_transparent_box(root, 300, lv_font_get_line_height(&deneb_font_16));
+    lv_obj_t *title = lv_label_create(heading);
     lv_label_set_text(title, locale_get(title_key));
     lv_obj_set_style_text_font(title, &deneb_font_16, 0);
     lv_obj_set_style_text_color(title, lv_color_hex(UI_COLOR_CYAN), 0);
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 2, 5);
+    lv_obj_align(title, LV_ALIGN_LEFT_MID, 0, 0);
     if (page != UNSAVED) {
-        lv_obj_t *step = lv_label_create(root);
+        lv_obj_t *step = lv_label_create(heading);
         lv_label_set_text_fmt(step, "%d / 3", (int)page + 1);
         lv_obj_set_style_text_font(step, &deneb_font_12, 0);
         lv_obj_set_style_text_color(step, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
-        lv_obj_align(step, LV_ALIGN_TOP_RIGHT, -2, 7);
+        lv_obj_align(step, LV_ALIGN_RIGHT_MID, 0, 0);
     }
-    lv_obj_t *body = lv_label_create(root);
-    lv_obj_set_width(body, 288);
-    lv_label_set_long_mode(body, LV_LABEL_LONG_MODE_WRAP);
-    lv_label_set_text(body, message);
-    lv_obj_set_style_text_font(body, &deneb_font_14, 0);
-    lv_obj_set_style_text_color(body, lv_color_hex(warn ? UI_COLOR_WARN : UI_COLOR_TEXT), 0);
-    lv_obj_align(body, LV_ALIGN_TOP_LEFT, 2, 42);
+    lv_obj_t *body = ui_create_card_text(ui_create_text_card(root), message,
+                                         warn ? UI_COLOR_WARN : UI_COLOR_TEXT);
 
-#ifndef DENEB_RAM_PREVIEW
-    lv_obj_t *choices = storage_choices(&card_offer, &setup_screen, root, body,
-                                       288, 36, &deneb_font_14, use_card);
-    if (choices)
-        lv_obj_align(choices, LV_ALIGN_BOTTOM_MID, 0, -48);
+#ifdef DENEB_RAM_PREVIEW
+    (void)body;
+#else
+    storage_choices(&card_offer, &setup_screen, root, body, 304, 36, &deneb_font_14, use_card);
 #endif
-    lv_obj_t *left = ui_create_btn(root, 142, 40, locale_get(left_key),
-                                   &deneb_font_14, UI_BTN_DEFAULT, left_click, NULL, NULL);
-    lv_obj_align(left, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-    lv_obj_t *right = ui_create_btn(root, 142, 40, locale_get(right_key),
-                                    &deneb_font_14, UI_BTN_PRIMARY, right_click, NULL, NULL);
-    lv_obj_align(right, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+    lv_obj_t *actions = ui_create_button_row(root, 44);
+    ui_create_btn(actions, 148, 44, locale_get(left_key), &deneb_font_14, UI_BTN_DEFAULT,
+                  left_click, NULL, NULL);
+    ui_create_btn(actions, 148, 44, locale_get(right_key), &deneb_font_14, UI_BTN_PRIMARY,
+                  right_click, NULL, NULL);
     return root;
 }
 

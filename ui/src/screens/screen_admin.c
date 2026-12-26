@@ -72,6 +72,13 @@ static void *work(void *arg)
     return NULL;
 }
 
+/* An empty line would only cost height. */
+static void warn(const char *text)
+{
+    lv_label_set_text(warning, text);
+    lv_obj_set_hidden(warning, !*text);
+}
+
 static void start(enum action action)
 {
     bool had_ssh = !lv_obj_has_state(ssh, LV_STATE_DISABLED);
@@ -95,7 +102,7 @@ static void start(enum action action)
 #ifndef DENEB_RAM_PREVIEW
             lv_obj_set_state(pair, LV_STATE_DISABLED, pages_active <= 0);
 #endif
-            lv_label_set_text(warning, locale_get("settings.save_failed"));
+            warn(locale_get("settings.save_failed"));
         }
     }
     pthread_mutex_unlock(&mutex);
@@ -133,9 +140,8 @@ static void refresh(void)
     /* The code is entered on the Web pages. */
     lv_obj_set_state(pair, LV_STATE_DISABLED, pages_active <= 0);
 #endif
-    lv_label_set_text(warning, state.no_clock ? locale_get("admin.clock_unset") :
-                      state.failed || ssh_active < 0 || pages_active < 0 ?
-                      locale_get("admin.unknown") : "");
+    warn(state.no_clock ? locale_get("admin.clock_unset") :
+         state.failed || ssh_active < 0 || pages_active < 0 ? locale_get("admin.unknown") : "");
     if (state.card == DENEB_SD_READY && state.partition)
         lv_label_set_text_fmt(storage, "%s %u", locale_get("admin.card_ready"), state.partition);
     else if (state.card == DENEB_SD_CHANGED)
@@ -210,6 +216,7 @@ static lv_obj_t *layout(void)
     lv_obj_add_state(pair, LV_STATE_DISABLED);
 #endif
     warning = note(page, "", UI_COLOR_DANGER);
+    lv_obj_set_hidden(warning, true);
     storage = note(page, "", UI_COLOR_TEXT);
     ui_create_btn(page, 296, 34, locale_get("admin.refresh"), &deneb_font_12, UI_BTN_DEFAULT, reload, NULL, NULL);
 #ifndef DENEB_RAM_PREVIEW
