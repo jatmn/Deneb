@@ -283,6 +283,7 @@ const screen_ops_t screen_home = {.name = "home", .create = blank};
 const screen_ops_t screen_status = {.name = "status", .create = blank, .show_back = true};
 const screen_ops_t screen_print_conflict = {0};
 int print_conflict_has_pending(void) { return 0; }
+bool print_conflict_close_if_answered(void) { return false; }
 const screen_ops_t screen_notice = {0};
 bool notice_screen_pending(void) { return false; }
 bool fault_screen_poll(const char *current) { (void)current; return false; }

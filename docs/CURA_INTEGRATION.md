@@ -207,6 +207,10 @@ HTTP 409 and a lost confirmation returns HTTP 503. Either leaves the
 record and any previous start claim intact. Check the printer and refresh
 the job list before trying Cancel again.
 
+An answer from one client counts for all of them. The touchscreen closes its
+**Print mismatch** page within about a second when Cura, the Web UI or Digital
+Factory has answered, or when another job has taken the place of this one.
+
 `DELETE /cluster-api/v1/print_jobs/{uuid}` also checks idle for queued
 jobs and returns an empty HTTP 204 on success. **Both cluster Cancel
 and DELETE abort a matching active print.** Never automate a retry or

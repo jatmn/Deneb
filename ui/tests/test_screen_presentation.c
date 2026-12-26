@@ -29,6 +29,7 @@
 
 extern const screen_ops_t screen_print;
 extern const screen_ops_t screen_print_conflict;
+bool print_conflict_close_if_answered(void);
 int print_conflict_has_pending(void);
 extern const screen_ops_t screen_material;
 extern const screen_ops_t screen_material_workflow;
@@ -970,10 +971,75 @@ static void check_invalid_conflict(void)
     assert(lv_obj_has_state(button, LV_STATE_DISABLED));
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
     assert(find_label(lv_screen_active(), "Invalid job details. Cancel only."));
+    assert(!print_conflict_close_if_answered());
     assert(starts == previous_starts && aborts == previous_aborts);
     click("Cancel");
     assert(aborts == previous_aborts + 1 && !deneb_pending_job_file_has_pending_default());
     assert(screen_mgr_depth() == 1);
+}
+
+/* Cura, the Web and Digital Factory can answer while the page is open. */
+static void check_answered_elsewhere(void)
+{
+    static const char uuid[] = "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
+    char other[256];
+    unsigned previous_starts = starts, previous_aborts = aborts;
+    assert(!print_conflict_close_if_answered());
+    for (int i = 0; i < 4; ++i) {
+        snprintf(other, sizeof(other), "\"status\":\"wait_user_action\",\"uuid\":\"%s\",\"name\":\"Test.gcode\","
+                 "\"configuration_changes_required\":[%s]", uuid, nozzle);
+        queue_field(other);
+        screen_mgr_push(&screen_print_conflict);
+        assert(!print_conflict_close_if_answered() && screen_mgr_depth() == 2);
+        deneb_pending_job_dispatch_ops_t ops = { NULL, permit_start, record_abort, record_start };
+        if (i < 2)
+            assert(!deneb_pending_job_dispatch_uuid(uuid, i ? DENEB_COMMAND_VERB_ABORT : DENEB_PRINT_REQ_PREPARE, &ops));
+        else if (i == 2)
+            assert(!deneb_pending_job_file_clear_default());
+        else
+            queue_fixture(7, material, NULL);
+        assert(print_conflict_close_if_answered() && screen_mgr_depth() == 1);
+        assert(!print_conflict_close_if_answered());
+        /* A new job gets its own page. */
+        assert(print_conflict_has_pending() == (i == 3));
+    }
+    assert(starts == previous_starts + 1 && aborts == previous_aborts + 1);
+    starts = previous_starts;
+    aborts = previous_aborts;
+    /* The answer came just before the page opened, or before a tap on it. */
+    for (int i = 0; i < 2; ++i) {
+        queue_fixture(7, nozzle, NULL);
+        if (!i)
+            assert(!deneb_pending_job_file_clear_default());
+        screen_mgr_push(&screen_print_conflict);
+        if (i) {
+            assert(!deneb_pending_job_file_clear_default());
+            click("Continue Anyway");
+        }
+        assert(find_label(lv_screen_active(), "Job changed. Close to refresh."));
+        assert(print_conflict_close_if_answered() && screen_mgr_depth() == 1);
+    }
+    /* The record of the job that prints could not be cleared. */
+    queue_field(other);
+    screen_mgr_push(&screen_print_conflict);
+    printer_state_t idle = observed;
+    snprintf(observed.uuid, sizeof(observed.uuid), "%s", "22222222-2222-4333-8aaa-bbbbbbbbbbbb");
+    observed.is_printing = true;
+    assert(!print_conflict_close_if_answered() && print_conflict_has_pending());
+    snprintf(observed.uuid, sizeof(observed.uuid), "%s", uuid);
+    assert(print_conflict_close_if_answered() && screen_mgr_depth() == 1 && !print_conflict_has_pending());
+    observed = idle;
+    assert(print_conflict_has_pending());
+    /* What became of the person's own answer stays. */
+    screen_mgr_push(&screen_print_conflict);
+    fail_cleanup = true;
+    click("Cancel");
+    fail_cleanup = false;
+    assert(!deneb_pending_job_file_clear_default());
+    assert(!print_conflict_close_if_answered());
+    assert(find_label(lv_screen_active(), "Sent. Check job status."));
+    click("Close");
+    aborts = previous_aborts;
 }
 
 static void test_print_conflict(void)
@@ -992,6 +1058,7 @@ static void test_print_conflict(void)
     assert(starts == 1 && !deneb_pending_job_file_has_conflict_default());
     assert(!*confirmed_guid); /* only the nozzle was in question */
     check_unconfirmed_conflict();
+    check_answered_elsewhere();
 
     settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "");
     queue_fixture(1, material, NULL);

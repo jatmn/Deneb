@@ -74,6 +74,7 @@ void frame_lighting_schedule_saved_apply(void);
 void error_screen_show(const char *er_code, const char *description,
                        const char *action);
 int print_conflict_has_pending(void);
+bool print_conflict_close_if_answered(void);
 #ifdef BACKEND_COMM_STUB
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
 #include "digital_factory_transfer.h"
@@ -315,8 +316,10 @@ static void run_main_loop(void)
                 start_card_retry();
 #endif
             const char *current = screen_mgr_current_name();
-            /* Close it before a fault page can cover it, then look again. */
-            if (!strcmp(current, "stop.title") && stop_screen_close_if_over()) {
+            /* Close a question that is over before a fault page can cover it,
+             * then look again. */
+            if ((!strcmp(current, "stop.title") && stop_screen_close_if_over()) ||
+                (!strcmp(current, "print_conflict.title") && print_conflict_close_if_answered())) {
                 last_conflict_poll = now - CONFLICT_POLL_MS;
                 continue;
             }
