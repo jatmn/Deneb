@@ -634,7 +634,9 @@ Deneb.ui = {
         // Describe the accepted distance, even while editing a new step.
         var step = String(Deneb.motion.currentStep());
         this.readout('motion-distance', step);
-        if (document.activeElement !== stepInput && stepInput.value !== step) stepInput.value = step;
+        // A refused step stays in the field, so that a jog is refused as well.
+        if (document.activeElement !== stepInput && stepInput.value !== step &&
+            Deneb.motion.normalizeStep(stepInput.value) !== null) stepInput.value = step;
 
         var presetButtons = document.querySelectorAll('[data-motion-step]');
         for (var j = 0; j < presetButtons.length; j++) {

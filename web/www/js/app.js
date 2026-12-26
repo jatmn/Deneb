@@ -836,6 +836,8 @@ Deneb.jog = function(axis, direction) {
 };
 
 Deneb.setMotionStep = function(value) {
+    var input = document.getElementById('motion-step-input');
+    if (input) input.value = value;
     Deneb.motion.setStep(value, false);
 };
 

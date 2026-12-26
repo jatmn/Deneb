@@ -862,6 +862,35 @@ async function checkRecovery(app) {
         assert.equal(commands.length, 8);
     }
 
+    // Pressing a jog button leaves the step field first. A refused step must
+    // refuse the jog too, not move by the step from before.
+    const stepField = fields['motion-step-input'] = {value: '10'};
+    const refusals = [], showError = ui.showError;
+    ui.showError = message => refusals.push(message);
+    for (const bad of ['', '0', '51', '2.5', 'abc']) {
+        stepField.value = bad;
+        app.motion.setStepFromInput();
+        ui.updateStatus(idle);
+        app.jog('X', 1);
+        assert.equal(commands.length, 8, 'moved with the step ' + JSON.stringify(bad));
+        assert.equal(stepField.value, bad);
+        assert.equal(refusals.splice(0).length, 2);
+    }
+    // A preset or a valid entry replaces it.
+    app.setMotionStep(1);
+    assert.equal(stepField.value, '1');
+    app.jog('X', 1);
+    stepField.value = '07';
+    app.motion.setStepFromInput();
+    assert.equal(stepField.value, '7');
+    app.jog('X', -1);
+    assert.deepEqual(commands.splice(8), [['X', 1], ['X', -7]]);
+    assert.deepEqual(refusals, []);
+    await new Promise(setImmediate);
+    app.setMotionStep(10);
+    ui.showError = showError;
+    delete fields['motion-step-input'];
+
     // Say what the print service made of a move, until the next one.
     assert.match(ui.pages.control(), /<div id="motion-result" role="status"><\/div>/);
     const moved = fields['motion-result'] = element();
