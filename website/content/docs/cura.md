@@ -102,7 +102,7 @@ Select the new network printer in Cura, confirm the printer type is **UltiMaker 
   </div>
   <div class="deneb-mini-card">
     <h3>Could not upload the data</h3>
-    <p>Cura shows this for every refusal. The printer takes no new job while it prints, while another job waits for an answer, until you confirm <strong>Print removed</strong> on the touchscreen, or when the microSD card is full. It also refuses a file <a href="#4-verify-the-connection">over the size limits</a>.</p>
+    <p>Cura shows this for every refusal. The printer takes no new job while it prints, while another job waits for an answer, until you confirm <strong>Print removed</strong> on the touchscreen, or when the microSD card is full. It also refuses an upload of more than 50 MiB and a print <a href="#4-verify-the-connection">larger than the build volume</a>.</p>
   </div>
   <div class="deneb-mini-card">
     <h3>Printer shows offline</h3>
