@@ -22,7 +22,6 @@ void api_cluster_print_jobs_get(const http_request_t *req, http_response_t *resp
 void api_cluster_print_jobs_post(const http_request_t *req, http_response_t *resp);
 void api_cluster_print_job_action_put(const http_request_t *req, http_response_t *resp);
 void api_cluster_print_job_move_post(const http_request_t *req, http_response_t *resp);
-void api_cluster_print_job_put(const http_request_t *req, http_response_t *resp);
 void api_cluster_print_job_delete(const http_request_t *req, http_response_t *resp);
 void api_cluster_print_job_preview_get(const http_request_t *req, http_response_t *resp);
 

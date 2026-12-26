@@ -66,6 +66,7 @@ upload, and basic print-job actions:
 - `POST /cluster-api/v1/print_jobs`
 - `POST /cluster-api/v1/print_jobs/`
 - `PUT /cluster-api/v1/print_jobs/{uuid}/action`
+- `PUT /cluster-api/v1/print_jobs/{uuid}` with `{"force": true}`, Cura's **Override**
 - `DELETE /cluster-api/v1/print_jobs/{uuid}`
 - `GET /cluster-api/v1/print_jobs/{uuid}/preview_image` (also `/preview`)
   returns the current local Cura UFP thumbnail as a 116×116 RGB565 bitmap.
@@ -154,6 +155,11 @@ loaded while the settings cannot be read.
 files and `validate_header`. It takes the selection and its confirmation from
 one read, and a save that depends on them reads them under the lock of all
 writers. A GUID matches in upper or lower case.
+
+**Override** in Cura's **Configuration Changes** dialog is the same choice as
+Continue. On the local network Cura puts `{"force": true}` on the job, the cloud
+sends the action `force`. The local form starts a job that waits for this choice
+and nothing else: it never resumes a paused print. Cura does not show a refusal.
 
 When the backend accepts Continue or confirms idle for Cancel but the queue file
 cannot be updated, the action endpoint returns HTTP 200 with the message
