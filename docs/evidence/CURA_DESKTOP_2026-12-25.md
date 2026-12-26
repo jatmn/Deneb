@@ -29,7 +29,9 @@ or cloud service was used.
 ## Discovery over mDNS
 
 For this part the emulated printer sat on a network with multicast and got its
-address from a DHCP server.
+address from a DHCP server. The first two rows ran with the `deneb-mdns` program
+of the image, the last one with the program of
+[#808](https://github.com/jatmn/Deneb/pull/808) (`82ef0c65`).
 
 | Check | Result |
 | --- | --- |
