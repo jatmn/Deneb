@@ -70,7 +70,7 @@ static void refresh_lan(void)
 
 static lv_obj_t *lan_create(void)
 {
-    lv_obj_t *page = ui_create_screen(7, 5, true);
+    lv_obj_t *page = ui_create_screen(8, 5, true);
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(page, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_t *tip = lv_label_create(page);
@@ -81,7 +81,11 @@ static lv_obj_t *lan_create(void)
     lv_obj_set_width(lan_empty, 300);
     lv_label_set_text(lan_empty, locale_get("lan.empty"));
     for (unsigned i = 0; i < DENEB_ACTIVITY_ROWS; i++) {
-        lv_obj_t *row = lan_rows[i].card = ui_create_card(page, 300, 25, 4);
+        lv_obj_t *row = lan_rows[i].card = ui_create_card(page, 304, 25, 4);
+        /* The list fills the page. A few requests keep rows of a normal height. */
+        lv_obj_set_flex_grow(row, 1);
+        lv_obj_set_style_min_height(row, 25, 0);
+        lv_obj_set_style_max_height(row, 34, 0);
         lv_obj_set_style_text_font(row, &deneb_font_12, 0);
         lan_rows[i].age = lv_label_create(row);
         lv_obj_align(lan_rows[i].age, LV_ALIGN_LEFT_MID, 0, 0);

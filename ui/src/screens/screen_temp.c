@@ -187,6 +187,7 @@ static lv_obj_t *create_temp_control(lv_obj_t *parent, const char *title,
                                      lv_obj_t **out_target)
 {
     lv_obj_t *panel = ui_create_card(parent, 304, 62, 7);
+    lv_obj_set_flex_grow(panel, 1);
     lv_obj_set_style_pad_hor(panel, 9, 0);
 
     lv_obj_t *icon_img = lv_image_create(panel);
@@ -283,6 +284,12 @@ static lv_obj_t *temp_create(void)
                         set_bed_btn_cb, &bed_slider, &bed_cur_label,
                         &bed_target_label);
 
+    /* The print service keeps the time, also for the Web UI. */
+    lv_obj_t *limit = lv_label_create(temp_screen);
+    lv_label_set_text(limit, locale_get("temp.auto_off"));
+    lv_obj_set_style_text_color(limit, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
+    lv_obj_set_style_text_font(limit, &deneb_font_12, 0);
+
     /* Cooldown button */
     lv_obj_t *cd_lbl = NULL;
     action_btns[action_btn_count++] =
@@ -290,12 +297,6 @@ static lv_obj_t *temp_create(void)
                       UI_BTN_COOL, cooldown_btn_cb, NULL, &cd_lbl);
     lv_label_set_text_fmt(cd_lbl, "%s  %s", LV_SYMBOL_POWER,
                           locale_get("temp.cooldown"));
-
-    /* The print service keeps the time, also for the Web UI. */
-    lv_obj_t *limit = lv_label_create(temp_screen);
-    lv_label_set_text(limit, locale_get("temp.auto_off"));
-    lv_obj_set_style_text_color(limit, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
-    lv_obj_set_style_text_font(limit, &deneb_font_12, 0);
 
     nozzle_chosen = bed_chosen = false;
     update_temperatures();

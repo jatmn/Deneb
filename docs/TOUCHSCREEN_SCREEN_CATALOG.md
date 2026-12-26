@@ -6,6 +6,25 @@ is `home`. The print status page titled Home is `status`. See the
 [original capture record](evidence/TOUCHSCREEN_CAPTURES_2026-12-13.md)
 for earlier versions.
 
+## Rules for a page
+
+The panel is small and used with a finger, so these rules hold for every page:
+
+- **Use the full height.** A page fills all 240 px, the title bar included.
+  Only its 8 px margin stays empty at the bottom. Give one part of the page
+  the remaining height: a list, a card with the text, or the buttons.
+  `ui_create_column_page()`, `ui_create_text_card()` and
+  `ui_create_button_row()` in `ui/src/ui_theme.h` do that. Long text scrolls
+  inside its card, so the buttons stay visible.
+- **Show only the controls that belong to the page's own task.** Pause, Resume
+  and Stop are on `status`, not on the page that picks a file. A page that
+  reads its values by itself has no Refresh button.
+
+The renderer checks the first rule. It stops with
+`<page> leaves <n> rows empty at the bottom` when more than 10 rows have a
+single color there. CI runs it for the whole catalog as the test
+`deneb-catalog-height`, so add an example for each new page.
+
 ## Regenerate the installed examples
 
 From the repository root on a Debian/Linux host with the pinned LVGL checkout,

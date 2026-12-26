@@ -402,11 +402,6 @@ static void show_found(int found)
     }
 }
 
-static void place_notice(void)
-{
-    lv_obj_align_to(notice, label, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 12);
-}
-
 static void *read_usb(void *unused)
 {
     (void)unused;
@@ -471,7 +466,6 @@ static void refresh_scan(void)
     if (count == SCANNING || count == CHECKING) {
         lv_obj_add_state(scan_button, LV_STATE_DISABLED);
         lv_label_set_text(label, locale_get("update.scanning"));
-        place_notice();
         return;
     }
     lv_obj_remove_state(scan_button, LV_STATE_DISABLED);
@@ -485,7 +479,6 @@ static void refresh_scan(void)
         lv_label_set_text(label, locale_get("update.incomplete"));
     else
         show_found(count);
-    place_notice();
 }
 
 static void scan_usb(lv_event_t *event)
@@ -511,38 +504,30 @@ static void scan_usb(lv_event_t *event)
 
 static lv_obj_t *update_create(void)
 {
-    lv_obj_t *screen = ui_create_screen(10, 0, false);
-    lv_obj_t *version = lv_label_create(screen);
-    lv_label_set_text_fmt(version, "%s  %s", locale_get("about.version"), DENEB_VERSION);
-    lv_obj_set_width(version, 292);
+    lv_obj_t *screen = ui_create_column_page();
+    lv_obj_t *text = ui_create_text_card(screen);
+    /* The result for a drive with every kind of file must fit. */
+    lv_obj_set_style_pad_all(lv_obj_get_parent(text), 5, 0);
+    lv_obj_set_style_pad_gap(text, 4, 0);
+    lv_obj_t *version = ui_create_card_text(text, "", UI_COLOR_CYAN);
     lv_label_set_long_mode(version, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_color(version, lv_color_hex(UI_COLOR_CYAN), 0);
-    lv_obj_align(version, LV_ALIGN_TOP_LEFT, 2, 4);
+    lv_label_set_text_fmt(version, "%s  %s", locale_get("about.version"), DENEB_VERSION);
     requested = false;
     displayed = UNDISPLAYED;
-    label = lv_label_create(screen);
-    lv_obj_set_width(label, 292);
+    label = ui_create_card_text(text, "", UI_COLOR_TEXT);
     lv_obj_set_style_text_font(label, &deneb_font_12, 0);
-    lv_obj_set_style_text_color(label, lv_color_hex(UI_COLOR_TEXT), 0);
-    lv_obj_align(label, LV_ALIGN_TOP_LEFT, 2, 30);
-    notice = lv_label_create(screen);
-    lv_label_set_text(notice, locale_get("update.disabled"));
-    lv_obj_set_width(notice, 292);
+    notice = ui_create_card_text(text, locale_get("update.disabled"), UI_COLOR_WARN);
     lv_obj_set_style_text_font(notice, &deneb_font_12, 0);
-    lv_obj_set_style_text_color(notice, lv_color_hex(UI_COLOR_WARN), 0);
-    lv_obj_align(notice, LV_ALIGN_TOP_LEFT, 2, 70);
 #ifdef OFFER_INSTALL
-    scan_button = ui_create_btn(screen, 142, 40, locale_get("update.rescan"),
+    lv_obj_t *actions = ui_create_button_row(screen, 42);
+    scan_button = ui_create_btn(actions, 148, 42, locale_get("update.rescan"),
                                 &deneb_font_14, UI_BTN_DEFAULT, scan_usb, NULL, NULL);
-    lv_obj_align(scan_button, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-    install_button = ui_create_btn(screen, 142, 40, locale_get("install.open"),
+    install_button = ui_create_btn(actions, 148, 42, locale_get("install.open"),
                                    &deneb_font_14, UI_BTN_PRIMARY, open_installer, NULL, NULL);
-    lv_obj_align(install_button, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
     offer(-1);
 #else
-    scan_button = ui_create_btn(screen, 292, 40, locale_get("update.rescan"),
+    scan_button = ui_create_btn(screen, 304, 42, locale_get("update.rescan"),
                                 &deneb_font_14, UI_BTN_DEFAULT, scan_usb, NULL, NULL);
-    lv_obj_align(scan_button, LV_ALIGN_BOTTOM_MID, 0, 0);
 #endif
     return screen;
 }
@@ -554,7 +539,6 @@ static lv_obj_t *scan_example(void)
     lv_obj_t *screen = update_create();
     show_found(2 | ((1 << INSTALL_FILE_STOCK_ULTIMAKER |
                      1 << INSTALL_FILE_LEGACY_DENEB_PACKAGE) << KIND_SHIFT));
-    place_notice();
     return screen;
 }
 

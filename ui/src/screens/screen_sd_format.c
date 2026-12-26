@@ -202,30 +202,21 @@ static void confirm_format(lv_event_t *event)
 
 static lv_obj_t *format_layout(void)
 {
-    lv_obj_t *root = ui_create_screen(10, 0, false);
-    dialog.warning = lv_label_create(root);
-    lv_obj_set_width(dialog.warning, 292);
-    lv_label_set_text(dialog.warning, locale_get("format.scope"));
-    lv_obj_set_style_text_font(dialog.warning, &deneb_font_14, 0);
-    lv_obj_set_style_text_color(dialog.warning, lv_color_hex(UI_COLOR_DANGER), 0);
-    lv_obj_align(dialog.warning, LV_ALIGN_TOP_MID, 0, 0);
-    dialog.plan = lv_label_create(root);
-    lv_obj_set_width(dialog.plan, 292);
-    lv_label_set_text(dialog.plan, "");
+    lv_obj_t *root = ui_create_column_page();
+    lv_obj_t *text = ui_create_text_card(root);
+    /* The longest translation fits without scrolling. */
+    lv_obj_set_style_pad_all(lv_obj_get_parent(text), 4, 0);
+    lv_obj_set_style_pad_gap(text, 2, 0);
+    dialog.warning = ui_create_card_text(text, locale_get("format.scope"), UI_COLOR_DANGER);
+    dialog.plan = ui_create_card_text(text, "", UI_COLOR_TEXT);
     lv_obj_set_style_text_font(dialog.plan, &deneb_font_12, 0);
-    lv_obj_set_style_text_color(dialog.plan, lv_color_hex(UI_COLOR_TEXT), 0);
-    lv_obj_align(dialog.plan, LV_ALIGN_BOTTOM_MID, 0, -92);
-    dialog.status = lv_label_create(root);
-    lv_obj_set_width(dialog.status, 292);
+    dialog.status = ui_create_card_text(root, "", UI_COLOR_WARN);
     lv_obj_set_style_text_font(dialog.status, &deneb_font_12, 0);
-    lv_obj_set_style_text_color(dialog.status, lv_color_hex(UI_COLOR_WARN), 0);
-    lv_obj_align(dialog.status, LV_ALIGN_BOTTOM_MID, 0, -48);
-    dialog.cancel = ui_create_btn(root, 142, 40, locale_get("print.cancel"),
+    lv_obj_t *actions = ui_create_button_row(root, 40);
+    dialog.cancel = ui_create_btn(actions, 148, 40, locale_get("print.cancel"),
                                   &deneb_font_14, UI_BTN_DEFAULT, cancel_format, NULL, NULL);
-    lv_obj_align(dialog.cancel, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-    dialog.confirm = ui_create_btn(root, 142, 40, locale_get("format.confirm"),
+    dialog.confirm = ui_create_btn(actions, 148, 40, locale_get("format.confirm"),
                                    &deneb_font_14, UI_BTN_DANGER, confirm_format, NULL, NULL);
-    lv_obj_align(dialog.confirm, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
 
     dialog.token = 0;
     dialog.formatting = false;

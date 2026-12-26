@@ -674,7 +674,7 @@ static void check_temperature_actions(void)
         find_label(lv_screen_active(), "0\u00b0C"))));
     lv_obj_t *nozzle = lv_obj_get_child(lv_obj_get_child(cards, 0), -1);
     lv_obj_t *bed = lv_obj_get_child(lv_obj_get_child(cards, 1), -1);
-    lv_obj_t *cooldown = lv_obj_get_child(cards, 2);
+    lv_obj_t *cooldown = lv_obj_get_child(cards, 3);
     const char *off = "M104 S0|M140 S0|M106 S0";
 
     /* Opened offline: Set must not send the 0 of a slider that was never moved. */
@@ -692,7 +692,7 @@ static void check_temperature_actions(void)
         find_label(lv_screen_active(), "160\u00b0C"))));
     nozzle = lv_obj_get_child(lv_obj_get_child(cards, 0), -1);
     bed = lv_obj_get_child(lv_obj_get_child(cards, 1), -1);
-    cooldown = lv_obj_get_child(cards, 2);
+    cooldown = lv_obj_get_child(cards, 3);
     assert(heater_tap(nozzle, "M104 S160") && heater_tap(bed, "M140 S40"));
     heater_result = -1;
     assert(heater_tap(cooldown, off) && find_label(lv_screen_active(), "160\u00b0C"));

@@ -755,8 +755,7 @@ static void check_offer(void)
     assert(offered_count == 2);
     for (int i = 0; i < offered_count; ++i)
         assert(!strcmp(offered[i].name, "update.deneb") || !strcmp(offered[i].name, "omega2.bin"));
-    lv_obj_t *screen = visible();
-    assert(lv_obj_get_y2(lv_obj_get_child(screen, 2)) < lv_obj_get_y(install_button));
+    assert(!lv_obj_get_scroll_bottom(lv_obj_get_child(visible(), 0)));
     /* A refused signature offers nothing. */
     usign_exits(1);
     assert(!unlink("usb/omega2.bin"));
@@ -1276,13 +1275,12 @@ static void check_install_locales(void)
         for (int stock = 0; stock <= 1; stock++) {
             kinds |= stock << INSTALL_FILE_STOCK_ULTIMAKER;
             show_found(UPDATE_LIMIT | (kinds << KIND_SHIFT));
-            place_notice();
             lv_refr_now(NULL);
             check_caption(scan_button);
             check_caption(install_button);
             assert(strstr(lv_label_get_text(label), locale_get("update.legacy")));
             assert(lv_obj_get_y2(label) < lv_obj_get_y(notice));
-            assert(lv_obj_get_y2(notice) < lv_obj_get_y(scan_button));
+            assert(!lv_obj_get_scroll_bottom(lv_obj_get_parent(lv_obj_get_parent(notice))));
         }
         screen_mgr_pop();
 

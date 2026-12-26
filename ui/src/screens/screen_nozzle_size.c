@@ -117,7 +117,7 @@ static void make_btn(lv_obj_t *parent, size_t index)
     if (!choice)
         return;
 
-    lv_obj_t *btn = ui_create_btn(parent, 146, 46, choice->label,
+    lv_obj_t *btn = ui_create_btn(parent, 148, lv_pct(47), choice->label,
                                   &deneb_font_14, UI_BTN_DEFAULT, size_cb,
                                   (void *)choice->size, NULL);
     size_buttons[index] = btn;
@@ -126,20 +126,18 @@ static void make_btn(lv_obj_t *parent, size_t index)
 
 static lv_obj_t *nozzle_layout(void)
 {
-    nozzle_screen = ui_create_screen(10, 10, false);
-    lv_obj_set_flex_flow(nozzle_screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(nozzle_screen, LV_FLEX_ALIGN_CENTER,
-                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    nozzle_screen = ui_create_column_page();
 
     lv_obj_t *hint = lv_label_create(nozzle_screen);
     lv_label_set_text(hint, locale_get("settings.nozzle_size_hint"));
-    lv_obj_set_width(hint, 300);
+    lv_obj_set_width(hint, 304);
     lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(hint, lv_color_hex(UI_COLOR_TEXT_DIM), 0);
     lv_obj_set_style_text_font(hint, &deneb_font_12, 0);
 
-    lv_obj_t *grid = ui_create_transparent_box(nozzle_screen, 300, 102);
+    lv_obj_t *grid = ui_create_transparent_box(nozzle_screen, 304, 0);
+    lv_obj_set_flex_grow(grid, 1);
     lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_flex_align(grid, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_SPACE_BETWEEN);
@@ -148,7 +146,7 @@ static lv_obj_t *nozzle_layout(void)
     for (size_t i = 0; i < deneb_print_profile_nozzle_choice_count(); i++)
         make_btn(grid, i);
 
-    lv_obj_t *status_card = ui_create_card(nozzle_screen, 300, 32, 6);
+    lv_obj_t *status_card = ui_create_card(nozzle_screen, 304, 32, 6);
     status_label = lv_label_create(status_card);
     lv_obj_set_width(status_label, 280);
     lv_label_set_text(status_label,

@@ -444,6 +444,8 @@ static void create_layout(void)
     lv_obj_set_style_pad_gap(material_list, 5, 0);
 
 #ifndef DENEB_RAM_PREVIEW
+    /* Below a short list, the import stays at the bottom of the page. */
+    lv_obj_set_flex_grow(ui_create_transparent_box(screen, 300, 0), 1);
     ui_create_list_row(screen, 300, 36, LV_SYMBOL_DOWNLOAD, UI_COLOR_CYAN,
                        locale_get("material.import"), &deneb_font_12,
                        false, false, import_material_cb, NULL);

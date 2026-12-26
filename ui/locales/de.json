@@ -477,7 +477,7 @@
   "frame_lighting.brightness_fmt": "Helligkeit: %d%%",
   "frame_lighting.status_fmt": "Gespeichert: %s bei %d%%",
   "factory_reset.warning": "Werkseinstellungen löschen lokale Druckereinstellungen und starten neu.",
-  "admin.format": "microSD neu formatieren",
+  "admin.format": "microSD formatieren",
   "admin.format_note": "Formatieren löscht die ganze Karte, auch Druckdateien, Protokolle und eigene Dateien.",
   "format.scope": "microSD löschen? Druckdateien, Druckverlauf, Materialkatalog, Protokolle und alle anderen Dateien gehen verloren.",
   "format.confirm": "Alles formatieren",

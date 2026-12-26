@@ -559,7 +559,7 @@ These 320×240 captures are rendered on a computer with sample data. Click any s
 <article class="deneb-screen" data-category="settings">
   <a class="deneb-zoom" href="/images/screens/touch-sounds.png" data-title="Touch sounds" data-caption="Enable or disable brief feedback tones for taps, swipes, and sliders. The check mark shows the saved state.">
     <div class="deneb-bezel">
-      <img src="/images/screens/touch-sounds.png" width="320" height="240" alt="Touch sounds set to off with a check mark and Refresh button" loading="lazy">
+      <img src="/images/screens/touch-sounds.png" width="320" height="240" alt="Touch sounds set to off with a check mark" loading="lazy">
       <div class="deneb-bezel-bar"><span>UM2C · 320×240</span><span class="deneb-bezel-led" aria-hidden="true"></span></div>
     </div>
     <span class="deneb-zoom-hint" aria-hidden="true">Zoom 2×</span>

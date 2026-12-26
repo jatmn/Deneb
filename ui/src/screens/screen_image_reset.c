@@ -141,24 +141,15 @@ static void confirm_reset(lv_event_t *event)
 
 static lv_obj_t *reset_create(void)
 {
-    lv_obj_t *root = ui_create_screen(10, 0, false);
-    lv_obj_t *warning = lv_label_create(root);
-    lv_obj_set_width(warning, 292);
-    lv_label_set_text(warning, locale_get("reset.scope"));
-    lv_obj_set_style_text_font(warning, &deneb_font_14, 0);
-    lv_obj_set_style_text_color(warning, lv_color_hex(UI_COLOR_DANGER), 0);
-    lv_obj_align(warning, LV_ALIGN_TOP_MID, 0, 0);
-    dialog.status = lv_label_create(root);
-    lv_obj_set_width(dialog.status, 292);
+    lv_obj_t *root = ui_create_column_page();
+    ui_create_card_text(ui_create_text_card(root), locale_get("reset.scope"), UI_COLOR_DANGER);
+    dialog.status = ui_create_card_text(root, "", UI_COLOR_WARN);
     lv_obj_set_style_text_font(dialog.status, &deneb_font_12, 0);
-    lv_obj_set_style_text_color(dialog.status, lv_color_hex(UI_COLOR_WARN), 0);
-    lv_obj_align(dialog.status, LV_ALIGN_BOTTOM_MID, 0, -48);
-    dialog.cancel = ui_create_btn(root, 142, 40, locale_get("print.cancel"),
+    lv_obj_t *actions = ui_create_button_row(root, 44);
+    dialog.cancel = ui_create_btn(actions, 148, 44, locale_get("print.cancel"),
                                   &deneb_font_14, UI_BTN_DEFAULT, cancel_reset, NULL, NULL);
-    lv_obj_align(dialog.cancel, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-    dialog.confirm = ui_create_btn(root, 142, 40, locale_get("reset.confirm"),
+    dialog.confirm = ui_create_btn(actions, 148, 44, locale_get("reset.confirm"),
                                    &deneb_font_14, UI_BTN_DANGER, confirm_reset, NULL, NULL);
-    lv_obj_align(dialog.confirm, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
 
     dialog.opened = lv_tick_get();
     if (dialog.lock >= 0) {
