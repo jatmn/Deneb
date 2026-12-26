@@ -35,11 +35,12 @@ Deneb.motion = {
     },
 
     /* Pressing a jog button leaves the field first, so both refuse the same
-     * step. The alert of the first is enough while it shows. */
+     * step. The error of the first is enough while it is the latest one. */
     setStepFromInput: function(pressed) {
         var input = document.getElementById('motion-step-input');
         if (!input) return true;
-        var accepted = this.setStep(input.value, !!pressed && !!this.alert && this.alert.isConnected);
+        var shown = !!pressed && !!this.alert && this.alert === Deneb.ui.error;
+        var accepted = this.setStep(input.value, shown);
         if (pressed) this.alert = null;
         return accepted;
     }

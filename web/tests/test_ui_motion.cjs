@@ -867,12 +867,11 @@ async function checkRecovery(app) {
     const stepField = Object.assign(fields['motion-step-input'] = element(), {value: '10'});
     const described = fields['motion-distance'] = element();
     const alerts = context.document.body = element();
-    alerts.appendChild = toast => alerts.childNodes.push(Object.assign(toast, {isConnected: true}));
     const expiry = [], timeout = context.setTimeout;
     context.setTimeout = (fn, ms) => { assert.equal(ms, 3000); expiry.push(fn); };
     const limits = app.i18n.t('web.control.step_invalid');
     const fade = () => {
-        alerts.childNodes.forEach(toast => { toast.remove = () => { toast.isConnected = false; }; });
+        alerts.childNodes.forEach(toast => { toast.remove = () => {}; });
         expiry.splice(0).forEach(fn => fn());
     };
     for (const bad of ['', '0', '51', '2.5', 'abc']) {
@@ -893,6 +892,11 @@ async function checkRecovery(app) {
         fade();
         app.jog('X', 1);
         assert.equal(alerts.childNodes.length, 4);
+        // An error in between covers the reason, so the press gives it again.
+        app.motion.setStepFromInput();
+        ui.showError('Fixture');
+        app.jog('X', 1);
+        assert.deepEqual(alerts.childNodes.slice(4).map(toast => toast.textContent), [limits, 'Fixture', limits]);
         fade();
         // Going back to the field keeps the reason.
         alerts.childNodes.length = 0;

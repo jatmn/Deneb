@@ -757,8 +757,11 @@ Deneb.ui = {
         if (key) toast.setAttribute('data-i18n', key);
         toast.textContent = msg;
         document.body.appendChild(toast);
-        setTimeout(function() { toast.remove(); }, 3000);
-        return toast;
+        setTimeout(function() {
+            toast.remove();
+            if (Deneb.ui.error === toast) Deneb.ui.error = null;
+        }, 3000);
+        return (this.error = toast);
     },
 
     cancelProfile: function() {
