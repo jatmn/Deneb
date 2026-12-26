@@ -64,7 +64,7 @@ image. The [guide](https://deneb3d.dev/docs/touchscreen/) shows the screens.
 | Load, unload and change steps | Tells the owner to open the feeder and push the filament by hand | Same steps before the feeder moves. **Done** ends a load, and a print [asks](evidence/MATERIAL_FLOW_2026-12-12.md#a-selected-material-before-a-print) until someone has confirmed what is loaded | Extended, emulated |
 | Move material | Forward and back at temperature | 1 mm steps once the temperature is confirmed, also in the Web UI | Present, emulated |
 | Material list | 10 Generic and 64 UltiMaker materials with their temperatures | [10 Generic and 73 UltiMaker materials](evidence/BUILT_IN_MATERIALS_2026-12-24.md) and imported profiles with their temperatures, by [brand, type and color](evidence/MATERIAL_BROWSER_2026-12-14.md) | Extended, emulated |
-| Import | `.ufp` materials from USB | `.xml`, `.fdm_material` and `.material` from USB, and materials from Cura | Replaced, emulated |
+| Import | `.ufp` materials from USB | `.ufp`, `.umm`, `.xml`, `.fdm_material` and `.material` from USB, and materials from Cura | Replaced, emulated |
 
 ## Maintenance
 

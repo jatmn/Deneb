@@ -23,6 +23,8 @@ usb_import_result_t usb_import_materials(usb_material_import_t *result)
 }
 int usb_materials_child(void) { return 1; }
 #else
+#include "print_job_file.h"
+#include "print_profile.h"
 #include "usb_child.h"
 #include "usb_media.h"
 #include <dirent.h>
@@ -198,6 +200,41 @@ static void read_profile(int dir, const char *name, const struct stat *named,
         close(fd);
 }
 
+/* Cura puts the materials of a print job in its .ufp file, and can save all it
+ * has as one .umm archive. Both hold profiles that this printer has built in, the
+ * second one also those for thinner filament. Neither is a failure. */
+static bool is_archive(const char *name)
+{
+    return deneb_print_job_file_has_extension(name, ".umm") ||
+           deneb_print_job_file_has_extension(name, ".ufp");
+}
+
+static void take_profile(void *context, const unsigned char *data, size_t size)
+{
+    usb_material_import_t *out = context;
+    deneb_material_record_t record;
+    int rc = deneb_material_catalog_parse_record(data, size, &record);
+    if (rc < 0)
+        ++out->refused;
+    if (rc)
+        return;
+    const deneb_print_profile_material_choice_t *builtin =
+        deneb_print_profile_builtin_from_guid(record.guid);
+    if (!builtin || record.version > builtin->version)
+        add_record(out, &record);
+}
+
+static void read_archive(int dir, const char *name, const struct stat *named,
+                         unsigned *budget, usb_material_import_t *out)
+{
+    int fd = open_regular(dir, name, named);
+    if (fd < 0 || deneb_print_job_file_read_archive(fd, ".fdm_material", DENEB_MATERIAL_PROFILE_MAX,
+                                                    budget, take_profile, out))
+        ++out->refused;
+    if (fd >= 0)
+        close(fd);
+}
+
 /* Walk at most the catalog's depth below the root, without following any
  * link. Every directory must belong to this child's mount. */
 static void walk(int dir, int depth, unsigned *budget, usb_material_import_t *out)
@@ -243,6 +280,8 @@ static void walk(int dir, int depth, unsigned *budget, usb_material_import_t *ou
                 close(child);
         } else if (deneb_material_catalog_file_is_candidate(name)) {
             read_profile(dir, name, &st, out);
+        } else if (is_archive(name)) {
+            read_archive(dir, name, &st, budget, out);
         }
     }
     closedir(entries);

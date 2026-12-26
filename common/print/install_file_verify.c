@@ -36,7 +36,7 @@ static bool crc_range(int fd, uint64_t offset, uint64_t length, uint32_t *regist
         size_t n = length < sizeof(buffer) ? (size_t)length : sizeof(buffer);
         if (!install_read_at(fd, buffer, n, offset))
             return false;
-        crc = install_crc_update(crc, buffer, n);
+        crc = deneb_crc32_update(crc, buffer, n);
         offset += n;
         length -= n;
     }

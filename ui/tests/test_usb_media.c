@@ -1176,6 +1176,135 @@ static void check_material_import(void)
     snprintf(command, sizeof(command), "rm -rf -- '%s' catalog", dir + 2);
     assert(!system(command));
 }
+
+#define GUID_NEW "50361850-7d30-404d-943e-a3166dc11be2"
+#define GUID_JOB "9d9527bf-7087-4f67-9fac-c79bb5816795"
+
+/* The parts are in a hidden folder, which the import skips. */
+static void zip(const char *archive, const char *members)
+{
+    char command[1024];
+    int n = snprintf(command, sizeof(command), "cd .parts && \"" DENEB_TEST_CMAKE
+                     "\" -E tar cf ../%s --format=zip %s", archive, members);
+    assert(n > 0 && (size_t)n < sizeof(command) && !system(command));
+}
+
+static void count_member(void *context, const unsigned char *data, size_t size)
+{
+    assert(data && size);
+    ++*(unsigned *)context;
+}
+
+static void check_material_archives(void)
+{
+    char dir[] = "./archives-XXXXXX";
+    assert(mkdtemp(dir) && !chdir(dir));
+    usb_file = open(".", O_RDONLY | O_DIRECTORY);
+    assert(usb_file >= 0 && !mkdir(".parts", 0700) && !mkdir(".parts/Materials", 0700) &&
+           !mkdir(".parts/3D", 0700));
+    import_tree = true;
+    unsigned fds = open_fds();
+    static usb_material_import_t reply;
+
+    /* All materials of Cura: a new one, two for thinner filament, one of them
+     * with a GUID that is not valid, and two that are built in, one of them in a
+     * newer version. */
+    const deneb_print_profile_material_choice_t *a = deneb_print_profile_builtin_from_guid(GUID_A);
+    const deneb_print_profile_material_choice_t *b = deneb_print_profile_builtin_from_guid(GUID_B);
+    assert(a && b && !deneb_print_profile_builtin_from_guid(GUID_NEW) &&
+           !deneb_print_profile_builtin_from_guid(GUID_JOB));
+    put_profile(".parts/new.xml.fdm_material", GUID_NEW, 2,
+                "<name><brand>Generic</brand><material>ASA</material><color>Generic</color></name>"
+                "<properties><diameter>2.85</diameter></properties>");
+    put_profile(".parts/thin.xml.fdm_material", GUID_C, 999,
+                "<name><brand>Acme</brand><material>ABS</material><color>Red</color></name>"
+                "<properties><diameter>1.75</diameter></properties>");
+    put_profile(".parts/typo.xml.fdm_material", "17668dfb-eb1c-46a5-a513-bdb7c06959p3", 5,
+                "<properties><diameter>1.75</diameter></properties>");
+    put_profile(".parts/same.xml.fdm_material", GUID_A, a->version, "");
+    put_profile(".parts/newer.xml.fdm_material", GUID_B, b->version + 1, "");
+    put_text(".parts/readme.txt", "not a profile");
+    zip("materials.umm", "new.xml.fdm_material thin.xml.fdm_material typo.xml.fdm_material "
+        "same.xml.fdm_material newer.xml.fdm_material readme.txt");
+    fresh_child(ROOT);
+    read_materials(&reply);
+    assert(reply.status == USB_IMPORT_OK && reply.count == 2 && !reply.refused);
+    const deneb_material_record_t *found = find_record(&reply, GUID_NEW);
+    assert(found && found->version == 2 && !strcmp(found->type, "ASA"));
+    assert(find_record(&reply, GUID_B)->version == b->version + 1);
+    expect_unmounted(fds, true);
+
+    /* A print job has its materials in a folder, where the path can be longer
+     * than the reader keeps. Its other parts are no profiles, and FAT names can
+     * be in capitals. */
+    char path[300], members_of_job[400];
+    int length = snprintf(path, sizeof(path), ".parts/Materials/%0238d.fdm_material", 0);
+    assert(length > 0 && (size_t)length < sizeof(path));
+    put_profile(path, GUID_JOB, 3, "");
+    put_text(".parts/3D/model.gcode", "G28\n");
+    put_text(".parts/Materials/list.xml", "<list/>");
+    snprintf(members_of_job, sizeof(members_of_job), "3D/model.gcode Materials/list.xml %s",
+             path + sizeof(".parts/") - 1);
+    zip("JOB.UFP", members_of_job);
+    assert(usb_import_materials(&reply) == USB_IMPORT_OK && reply.count == 3 && !reply.refused);
+    assert(find_record(&reply, GUID_JOB)->version == 3 && !material_pending && open_fds() == fds);
+
+    /* Five failures: a member that is no profile, one that is too large, one that
+     * does not match its checksum, a link and a file that is no archive. */
+    static char large[DENEB_MATERIAL_PROFILE_MAX + 1];
+    memset(large, ' ', sizeof(large));
+    memcpy(large, "<GUID>" GUID_C "</GUID><version>9</version>", 69);
+    put(".parts/large.fdm_material", large, sizeof(large));
+    put_text(".parts/bad.fdm_material", "<GUID>../bad</GUID><version>1</version>");
+    zip("bad.umm", "bad.fdm_material large.fdm_material new.xml.fdm_material");
+    put_text("text.umm", "This is not an archive, but it is long enough for one.");
+    assert(!symlink("materials.umm", "link.umm"));
+    static unsigned char bytes[8192];
+    zip("damaged.umm", "same.xml.fdm_material");
+    int fd = open("damaged.umm", O_RDWR | O_CLOEXEC);
+    ssize_t held = read(fd, bytes, sizeof(bytes));
+    ssize_t entry = 0;
+    while (entry < held - 46 && memcmp(bytes + entry, "PK\1\2", 4))
+        ++entry;
+    bytes[entry + 16] ^= 1;
+    assert(entry < held - 46 && pwrite(fd, bytes + entry + 16, 1, entry + 16) == 1 && !close(fd));
+    fresh_child(ROOT);
+    read_materials(&reply);
+    assert(reply.status == USB_IMPORT_OK && reply.count == 3 && reply.refused == 5);
+    expect_unmounted(fds, true);
+
+    /* A directory that is cut off keeps what came before it. The limit counts
+     * every entry, also those that are no profile. */
+    fd = open("materials.umm", O_RDWR | O_CLOEXEC);
+    struct stat st;
+    assert(fd >= 0 && !fstat(fd, &st));
+    unsigned entries = 5, members = 0;
+    assert(deneb_print_job_file_read_archive(fd, ".fdm_material", DENEB_MATERIAL_PROFILE_MAX,
+                                             &entries, count_member, &members) == -1);
+    assert(!entries && members == 5);
+    entries = 6;
+    members = 0;
+    assert(!deneb_print_job_file_read_archive(fd, ".fdm_material", DENEB_MATERIAL_PROFILE_MAX,
+                                              &entries, count_member, &members));
+    assert(!entries && members == 5);
+    assert(st.st_size < (off_t)sizeof(bytes) && pread(fd, bytes, sizeof(bytes), 0) == st.st_size);
+    off_t last = st.st_size;
+    while (last-- && memcmp(bytes + last, "PK\1\2", 4))
+        ;
+    assert(last > 0 && pwrite(fd, "XX", 2, last) == 2);
+    entries = 7;
+    members = 0;
+    assert(deneb_print_job_file_read_archive(fd, ".fdm_material", DENEB_MATERIAL_PROFILE_MAX,
+                                             &entries, count_member, &members) == -1);
+    assert(members == 5 && !close(fd));
+
+    import_tree = false;
+    assert(!close(usb_file) && !chdir(".."));
+    char command[160];
+    snprintf(command, sizeof(command), "rm -rf -- '%s'", dir + 2);
+    assert(!system(command));
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--usb-identity")) {
@@ -1278,5 +1407,6 @@ int main(int argc, char **argv)
     check_publish();
     check_text_import();
     check_material_import();
+    check_material_archives();
     assert(!fclose(device));
 }

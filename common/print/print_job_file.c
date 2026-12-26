@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "print_job_file.h"
+#include "crc32.h"
 #include "file_write.h"
 
 #include "lodepng.h"
@@ -48,8 +49,10 @@
 #define DENEB_THUMB_MAX_SCANLINE_BYTES ((1024U * 4U + 1U) * 1024U)
 
 typedef struct {
-    char name[DENEB_UFP_MEMBER_MAX];
+    char name[DENEB_UFP_MEMBER_MAX]; /* The end of a longer one, if cut */
+    bool cut;
     uint16_t method;
+    uint32_t crc;
     uint32_t compressed_size;
     uint32_t uncompressed_size;
     uint32_t local_header_offset;
@@ -1005,6 +1008,41 @@ static bool ufp_thumbnail_sizes_valid(uint16_t method, uint32_t compressed_size,
            (method != 0 || compressed_size == uncompressed_size);
 }
 
+static bool zip_member_readable(const deneb_ufp_thumb_candidate_t *member)
+{
+    return (member->method == 0 || member->method == 8) &&
+           ufp_thumbnail_sizes_valid(member->method, member->compressed_size,
+                                     member->uncompressed_size);
+}
+
+/* Read the directory entry at *offset and step past it. Returns 1 for an entry,
+ * 0 at the end of the directory and -1 for a damaged one. */
+static int next_zip_member(int fd, uint32_t *offset, deneb_ufp_thumb_candidate_t *member)
+{
+    unsigned char hdr[46];
+    ssize_t n = read_at(fd, *offset, hdr, sizeof(hdr));
+    if (n >= 4 && read_le32(hdr) == 0x06054b50U)
+        return 0;
+    if (n != (ssize_t)sizeof(hdr) || read_le32(hdr) != 0x02014b50U)
+        return -1;
+    member->method = read_le16(hdr + 10);
+    member->crc = read_le32(hdr + 16);
+    member->compressed_size = read_le32(hdr + 20);
+    member->uncompressed_size = read_le32(hdr + 24);
+    member->local_header_offset = read_le32(hdr + 42);
+    uint16_t name_len = read_le16(hdr + 28);
+    uint32_t size = 46U + name_len + read_le16(hdr + 30) + read_le16(hdr + 32);
+    if (size > UINT32_MAX - *offset)
+        return -1;
+    size_t kept = name_len < sizeof(member->name) ? name_len : sizeof(member->name) - 1;
+    if (read_file_at(fd, (off_t)*offset + 46 + (off_t)(name_len - kept), member->name, kept) < 0)
+        return -1;
+    member->name[kept] = '\0';
+    member->cut = kept < name_len;
+    *offset += size;
+    return 1;
+}
+
 static size_t list_ufp_thumbnail_members_file(
     int fd,
     deneb_ufp_thumb_candidate_t candidates[],
@@ -1022,52 +1060,13 @@ static size_t list_ufp_thumbnail_members_file(
     for (size_t scanned = 0;
          scanned < DENEB_UFP_THUMB_MAX_RECORDS && count < max_candidates;
          scanned++) {
-        unsigned char hdr[46];
-        uint16_t name_len;
-        uint16_t extra_len;
-        uint16_t comment_len;
-        char name[DENEB_UFP_MEMBER_MAX];
-        uint16_t method;
-        uint32_t compressed_size;
-        uint32_t uncompressed_size;
-        uint32_t local_header_offset;
-        long next_offset;
-
-        if (read_file_at(fd, offset, hdr, sizeof(hdr)) < 0 ||
-            read_le32(hdr) != 0x02014b50U)
+        deneb_ufp_thumb_candidate_t *member = &candidates[count];
+        if (next_zip_member(fd, &offset, member) != 1)
             break;
-
-        method = read_le16(hdr + 10);
-        compressed_size = read_le32(hdr + 20);
-        uncompressed_size = read_le32(hdr + 24);
-        name_len = read_le16(hdr + 28);
-        extra_len = read_le16(hdr + 30);
-        comment_len = read_le16(hdr + 32);
-        local_header_offset = read_le32(hdr + 42);
-        next_offset = (long)offset + 46L + name_len + extra_len +
-                      comment_len;
-
-        if (name_len > 0 && name_len < sizeof(name) &&
-            read_file_at(fd, offset + 46U, name, name_len) == 0) {
-            name[name_len] = '\0';
-
-            if ((method == 0 || method == 8) &&
-                ufp_thumbnail_sizes_valid(method, compressed_size, uncompressed_size) &&
-                deneb_print_job_file_has_extension(name, ".png") &&
-                contains_ci(name, "thumbnail")) {
-                snprintf(candidates[count].name,
-                         sizeof(candidates[count].name), "%s", name);
-                candidates[count].method = method;
-                candidates[count].compressed_size = compressed_size;
-                candidates[count].uncompressed_size = uncompressed_size;
-                candidates[count].local_header_offset = local_header_offset;
-                count++;
-            }
-        }
-
-        if (next_offset <= (long)offset)
-            break;
-        offset = (uint32_t)next_offset;
+        if (zip_member_readable(member) && !member->cut &&
+            deneb_print_job_file_has_extension(member->name, ".png") &&
+            contains_ci(member->name, "thumbnail"))
+            count++;
     }
 
     return count;
@@ -1136,6 +1135,33 @@ static int extract_zip_candidate_file(int fd,
 done:
     free(inflated);
     return rc;
+}
+
+int deneb_print_job_file_read_archive(int fd, const char *extension, size_t max_size,
+                                      unsigned *entries, deneb_archive_member_cb take,
+                                      void *context)
+{
+    uint32_t offset;
+    if (find_zip_central_directory(fd, &offset) < 0)
+        return -1;
+    for (;;) {
+        deneb_ufp_thumb_candidate_t member;
+        int next = next_zip_member(fd, &offset, &member);
+        if (next != 1)
+            return next;
+        if (!*entries)
+            return -1;
+        --*entries;
+        if (!deneb_print_job_file_has_extension(member.name, extension))
+            continue;
+        unsigned char *data = NULL;
+        size_t size = 0;
+        if (zip_member_readable(&member) && member.uncompressed_size <= max_size)
+            extract_zip_candidate_file(fd, &member, &data, &size);
+        bool intact = data && deneb_crc32(data, size) == member.crc;
+        take(context, intact ? data : NULL, intact ? size : 0);
+        free(data);
+    }
 }
 
 static int write_all_bytes(const char *path, const unsigned char *data,

@@ -26,6 +26,8 @@ bool deneb_material_catalog_finish(DIR *entries, deneb_sd_lease_t *lease);
 #endif
 #define DENEB_MATERIAL_IMPORT_USB_ROOT "/mnt/sda1"
 #define DENEB_MATERIAL_IMPORT_MAX_DEPTH 4
+/* Nothing after this is read from a profile. */
+#define DENEB_MATERIAL_PROFILE_MAX (128 * 1024)
 /* Cura uploads every profile of its own that the printer does not list, about
  * 200 at its first connection. */
 #define DENEB_MATERIAL_CARD_LIMIT 512
@@ -65,7 +67,7 @@ int deneb_material_catalog_parse_file(const char *path,
  * could not be confirmed. Do not replay the upload.
  * A profile for filament that does not fit this printer is stored by its
  * identity only: Cura does not send it again, and it cannot be selected.
- * An import from removable media refuses it. */
+ * An import from removable media refuses such a file, and skips it in an archive. */
 #define DENEB_MATERIAL_UNCONFIRMED 1
 int deneb_material_catalog_store_file(const char *path,
                                       const char *catalog_dir,
@@ -87,6 +89,12 @@ int deneb_material_catalog_import_tree(const char *root,
  * and passes back only the record. The caller stores it after the child,
  * and its mount, are gone. The store checks every field again. */
 int deneb_material_catalog_parse_record_fd(int fd, deneb_material_record_t *record);
+/* The same for a profile in memory. One for filament that does not fit this
+ * printer returns DENEB_MATERIAL_OTHER_DIAMETER here, without a record. Its GUID
+ * may be invalid: Cura 5.14.1 comes with such a profile. */
+#define DENEB_MATERIAL_OTHER_DIAMETER 1
+int deneb_material_catalog_parse_record(const void *data, size_t size,
+                                        deneb_material_record_t *record);
 int deneb_material_catalog_store_record(const deneb_material_record_t *record,
                                         const char *catalog_dir);
 typedef struct {
