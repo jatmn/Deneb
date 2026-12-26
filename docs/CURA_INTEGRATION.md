@@ -112,10 +112,12 @@ instead of buffering whole jobs in RAM. A pending-job metadata file at
 metadata, waits for conflict confirmation, prepares, and preheats.
 
 An active job is `pre_print` in the cluster job list for as long as Pause is not
-possible, usually until the bed is warm and the nozzle starts to heat, and
-`pausing` while the head parks. Cura then shows **Preparing...** or
-**Pausing...** and offers no Pause. It would offer it for `printing` and not show
-the refusal. The `/api/v1/` job routes answer `printing` during both.
+possible. That is so at the start, until the file has set a nozzle temperature,
+and after Resume, until the print goes on. A later wait for the bed can be
+paused, so it stays `printing`. While the head parks, the job is `pausing`. Cura
+then shows **Preparing...** or **Pausing...** and offers no Pause. It would offer
+it for `printing` and not show the refusal. The `/api/v1/` job routes answer
+`printing` during both.
 
 Current Cura sends UM2+ Connect jobs as `.ufp` archives. Deneb extracts
 `3D/model.gcode` before native registration so material/nozzle headers and
