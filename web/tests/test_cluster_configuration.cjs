@@ -347,9 +347,9 @@ async function checkUnconfirmedMaterial(socketPath, tmp, store) {
     const accepted = () => fs.readFileSync(path.join(tmp, 'accepted-commands'), 'utf8').trim().split('\n').length;
     const pending = () => JSON.parse(fs.readFileSync(file))[0];
     const clear = () => { for (const name of [file, file + '.lock']) fs.rmSync(name, {force: true}); };
-    const upload = () => requestJson(socketPath, '/cluster-api/v1/print_jobs', 2000,
-        '--test\r\nContent-Disposition: form-data; name="file"; filename="part.gcode"\r\n\r\n' +
-        '; material_guid: ' + pla + '\n; nozzle_size: 0.4\nG28\n\r\n--test--\r\n', 201, 'POST',
+    const upload = (name = 'part', status = 201) => requestJson(socketPath, '/cluster-api/v1/print_jobs', 2000,
+        '--test\r\nContent-Disposition: form-data; name="file"; filename="' + name + '.gcode"\r\n\r\n' +
+        '; material_guid: ' + pla + '\n; nozzle_size: 0.4\nG28\n\r\n--test--\r\n', status, 'POST',
         'multipart/form-data; boundary=test');
     const older = 'ultimaker.option.nozzle_material_guid=' + abs + '\n';
     const selected = fs.readFileSync(settings, 'utf8');
@@ -364,6 +364,7 @@ async function checkUnconfirmedMaterial(socketPath, tmp, store) {
     assert.deepEqual(others, []);
     assert.deepEqual(change, {type_of_change: 'material_change', index: 0, origin_id: '', origin_name: 'Unknown',
         target_id: pla, target_name: 'Generic PLA'});
+    assert.equal((await upload('other', 409)).message, 'Another print job is already pending');
     // Cura keeps matching jobs with the selected material. The printer asks.
     await checkMaterial(socketPath, pla, '0.4 mm');
     // Override through the cloud. One answer is enough for later jobs too.
@@ -803,6 +804,8 @@ exit 1
     }
     assert.match(stderr, /deneb-api: stop print command failed/);
     assert.match(stderr, /deneb-api: stop print command unconfirmed/);
+    // Cura does not show why the printer refused an upload.
+    assert.match(stderr, /deneb-api: upload answered with HTTP 409: .*Another print job is already pending/);
 }
 
 main().catch((error) => {

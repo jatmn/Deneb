@@ -124,6 +124,10 @@ Looking to install the plugin and add your printer? Start with [Cura plugin setu
 
 `deneb-api` streams multipart `.ufp` uploads directly to storage instead of buffering in RAM, uses BusyBox `unzip` to inspect `3D/model.gcode` headers and build-volume bounds before spooling, and tracks pending jobs in `/tmp/deneb-cluster-print-job.json`. Jobs without conflicts start via `deneb-printsvc`; material/nozzle mismatches wait for confirmation. If whole-file validation fails after upload completes, the printer returns to idle and clears the queue entry.
 
+### When an upload is refused
+
+Cura shows **Could not upload the data to the printer.** for every refusal and hides the reason. The API names it in the `message` of its answer, and `logread -e deneb-api` on the printer shows the same, for example `upload answered with HTTP 507: {"message":"Insufficient print storage"}`. A job that the printer accepted has no such entry, even if the reply to Cura was lost, so check **Monitor** or the printer before you send it again. An upload of more than 50 MiB has none either, because the Web server refuses it with HTTP `413` before it reaches the API.
+
 ### When Pause is refused
 
 A print cannot pause until its file has set a nozzle temperature, for example while it still waits for the plate, or while it resumes. Both Pause endpoints then return HTTP `409` with `Pause is not possible yet. The print has to heat the nozzle first.` Nothing has changed, and the same request works once the nozzle heats or the print goes on. A file that never heats the nozzle can only be stopped.

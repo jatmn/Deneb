@@ -595,6 +595,15 @@ static void send_response(int fd, http_response_t *resp)
     finish_response(fd, resp->sse_revision, resp->keep_alive, result);
 }
 
+/* Cura shows the same text for every refusal, so the log has the reason. */
+static void send_upload_response(int fd, http_response_t *resp)
+{
+    if (resp->status_code >= 400 && resp->body)
+        fprintf(stderr, "deneb-api: upload answered with HTTP %d: %.*s\n", resp->status_code,
+                resp->body_len > 300 ? 300 : (int)resp->body_len, resp->body);
+    send_response(fd, resp);
+}
+
 static void set_upload_failed(http_response_t *resp)
 {
     resp->status_code = 500;
@@ -786,7 +795,7 @@ static bool collect_print_upload(bool status_pending)
     release_upload(upload);
     preparation.upload = NULL;
     if (respond) {
-        send_response(fd, &preparation.response);
+        send_upload_response(fd, &preparation.response);
     } else {
         free(preparation.response.body);
         if (fd >= 0)
@@ -892,7 +901,7 @@ static void finish_upload(upload_t *upload, int complete)
         set_upload_failed(&resp);
     }
     release_upload(upload);
-    send_response(fd, &resp);
+    send_upload_response(fd, &resp);
 }
 
 static size_t upload_remaining(const upload_t *upload)
@@ -1106,6 +1115,9 @@ static void handle_client(int fd)
 #endif
         else
             set_upload_failed(&resp);
+        free(fragment);
+        send_upload_response(fd, &resp);
+        return;
     } else {
         backend_zmq_poll();
 #ifdef DENEB_IMAGE_ADMIN
