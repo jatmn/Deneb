@@ -258,6 +258,7 @@ label:not([hidden]) { display: block; margin-top: 8px; }
 .jobs-item-name { font-weight: 600; }
 .job-changes { white-space: pre-line; overflow-wrap: anywhere; }
 .jobs-item-status { max-width: 40%; }
+.jobs-item-status:empty { display: none; }
 .jobs-progress-bar { margin-top: 6px; }
 
 @media (min-width: 741px) {
