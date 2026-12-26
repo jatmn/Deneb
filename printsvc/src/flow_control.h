@@ -30,6 +30,7 @@ typedef struct {
     int cancelled;
     unsigned int send_order;
     unsigned int resend_attempts;
+    bool exact; /* deneb_position_tracker_exact() when it went out */
 } deneb_flow_slot_t;
 
 typedef struct {
@@ -38,6 +39,7 @@ typedef struct {
     int named_sequence; /* one more than in the reason for it, which comes first, or 0 */
     uint8_t controller_free_space;
     int controller_free_space_known;
+    int rest_sequence; /* one more than the number that starts with no move waiting, or 0 */
     int handling_resend; /* since a refusal, until the packets go out again */
     int unsynced; /* it is not known yet which number the controller expects */
     long long quiet_since_ms; /* the last answer, or when nothing waited for one */
@@ -48,6 +50,8 @@ typedef struct {
     unsigned int resend_count;
     unsigned int reject_count;
     deneb_position_tracker_t position; /* follows the commands sent here */
+    int ignored_moves; /* so many position reports in a row show that it made none */
+    bool moves_made;   /* the last one shows no such thing, or none can tell */
 } deneb_flow_control_t;
 
 void deneb_flow_init(deneb_flow_control_t *flow);

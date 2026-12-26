@@ -23,6 +23,8 @@ static size_t print_job(fake_connect_t *f, deneb_print_service_t *svc, const cha
     for (int i = 0; i < 400 && svc->status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(f, svc, 50);
         fake_heat(f);
+        if (fake_find(f, from, "M84") < f->count)
+            f->hide_position = false; /* Complete needs it */
         assert(svc->status.state != DENEB_PRINT_STATE_ERROR);
     }
     assert(svc->status.state == DENEB_PRINT_STATE_COMPLETE);

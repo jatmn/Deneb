@@ -176,6 +176,7 @@
   "web.fault.command": "命令失败。重试前，请检查打印机状态以及所请求的操作或 G-code。",
   "web.fault.firmware": "控制器故障。请记录消息，并在使用前请专业人员检查控制器。",
   "web.fault.unverified": "控制器固件未验证，运动已禁用。请专业人员检查已安装的固件和验证记录。",
+  "web.fault.stopped": "控制器已自行停止，不再执行任何移动。请关闭打印机电源，然后重新打开。",
   "web.status.offline": "离线",
   "web.control.print": "打印控制",
   "web.control.pause": "暂停",

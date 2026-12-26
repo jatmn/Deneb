@@ -25,6 +25,11 @@ void deneb_gcode_control_end_change(deneb_print_service_t *svc, deneb_manual_sta
 /* Call when the head or the plate can have moved without a manual command.
  * The next manual move then homes first. */
 void deneb_gcode_control_position_lost(deneb_print_service_t *svc);
+/* Call it when no command is open, on every turn until it returns 1: a position report
+ * that was asked for after that shows that the controller has made the moves, or it cannot
+ * tell. Until then it returns 0 and repeats a request without a usable answer. -1: there
+ * was none, which is a fault now. */
+int deneb_gcode_control_check_moves(deneb_print_service_t *svc);
 void deneb_gcode_control_refresh_manual_status(deneb_print_service_t *svc);
 /* Turns both heaters off. Call it on every turn, without a job or a manual
  * queue, until it returns 1: the controller reports that both targets are 0.

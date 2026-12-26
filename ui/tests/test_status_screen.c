@@ -685,6 +685,7 @@ static void check_fault_updates(lv_display_t *display)
         {"thermal_fault", "thermal", "Error:EXTRUDER_MAXTEMP_ERROR:1", "thermal_fault", "error.thermal"},
         {"thermal_fault", "thermal", "Error:BED_MAXTEMP_ERROR_EXTRA", "thermal_fault", "error.thermal"},
         {"controller_unverified", "firmware", "No matching controller firmware receipt", "controller_unverified", "error.unverified"},
+        {"controller_stopped", "firmware", "controller has stopped itself and ignores moves", "controller_stopped", "error.stopped"},
         {"command_fault", "command", "Error:BED_MAXTEMP_ERROR", "command_fault", "error.command"},
         {"storage_fault", "storage", "failed to open job file", "storage_fault", "error.storage"},
         {"bed_timeout", "heating", "build plate did not reach 110 C within 30 minutes", "bed_timeout", "error.slow_bed"},

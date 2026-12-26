@@ -176,6 +176,7 @@
   "web.fault.command": "Échec de la commande. Vérifiez l’état de l’imprimante et l’opération demandée ou le G-code avant de réessayer.",
   "web.fault.firmware": "Défaut du contrôleur. Notez le message et faites vérifier le contrôleur avant utilisation.",
   "web.fault.unverified": "Micrologiciel du contrôleur non vérifié. Les déplacements sont bloqués. Faites vérifier le micrologiciel installé et sa preuve de vérification.",
+  "web.fault.stopped": "Le contrôleur s’est arrêté et ignore tous les mouvements. Éteignez puis rallumez l’imprimante.",
   "web.status.offline": "Hors ligne",
   "web.control.print": "Contrôle de l’impression",
   "web.control.pause": "Pause",

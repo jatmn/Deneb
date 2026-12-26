@@ -176,6 +176,7 @@
   "web.fault.command": "Command failed. Check the printer state and the requested operation or G-code before retrying.",
   "web.fault.firmware": "Controller fault. Record the message and have the controller checked before use.",
   "web.fault.unverified": "Controller firmware unverified. Motion is disabled. Have the installed firmware and verification record checked.",
+  "web.fault.stopped": "The controller has stopped itself and ignores all moves. Switch the printer off and on again.",
   "web.status.offline": "Offline",
   "web.control.print": "Print Control",
   "web.control.pause": "Pause",

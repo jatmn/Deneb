@@ -367,6 +367,7 @@
   "error.power": "24-V-Prüfung fehlgeschlagen. Drucker nicht benutzen. Netzteil prüfen lassen.",
   "error.sensor_link": "Temperatursensoren nicht erreichbar. Heiße Teile meiden. Sensoranschlüsse prüfen lassen.",
   "error.unverified": "Steuerungsfirmware ungeprüft. Bewegung gesperrt. Firmware und Prüfnachweis prüfen lassen.",
+  "error.stopped": "Die Steuerung hat sich selbst gestoppt und führt keine Bewegung mehr aus. Drucker aus- und wieder einschalten.",
   "error.command": "Befehl fehlgeschlagen. Druckerstatus und angeforderten Vorgang oder G-Code vor erneutem Versuch prüfen.",
   "error.firmware": "Fehler der Steuerung. Meldung notieren und Steuerung vor Gebrauch prüfen lassen.",
   "error.lost": "Druckerstatus unbekannt. Drucker vor weiteren Befehlen prüfen.",

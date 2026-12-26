@@ -126,7 +126,9 @@ identity.
   off, asks for the nozzle temperature and the position, retracts 6.5 mm while
   moving 10 mm in X and in Y toward the middle of the plate, lowers the bed 3 mm
   and homes XY. It feeds the 6.5 mm forward again, homes Z, stops the fan, waits,
-  releases the motors and clears the active file/source/UUID/heater state. Each
+  releases the motors, requires a position report that
+  [shows these moves](../docs/FAULT_POLICY.md#faults-and-transport-recovery), and
+  clears the active file/source/UUID/heater state. Each
   move names its own speed, so the last one of the file has no effect.
   - These moves start with `G92 E0` and `M221 S100`. After `M401`, E is what the
     motor has really done, so on Abort `G1 E0` returns the part of the retract

@@ -35,6 +35,15 @@ typedef struct {
     char log[1024][64]; /* every command except the periodic probes */
     size_t count;
     double pos[4];                    /* logical, as M114 reports it */
+    double goal[3], steps[3];         /* where the motors go, and what they have counted */
+    double slack;     /* so much of X and Y is left out as too short a move */
+    long long travel, arrives; /* how long each move takes, and when the last one ends */
+    bool moving;
+    bool no_count;    /* M114 does not report the steps */
+    unsigned reports, bad_report; /* this one and the next but one have wrong steps, or 0 */
+    unsigned lose_report, lose_reports; /* so many get lost from this one on, but not their "ok" */
+    size_t cut_report; /* only so many characters of each, or 0 */
+    char damaged;      /* the steps of this axis are not a number in any of them, or 0 */
     double offset[3];                 /* M206, added at each homing */
     unsigned swept; /* homings that moved the head before the plate was down */
     double at[3], least[3], most[3];  /* where the head and the plate are */
@@ -74,7 +83,7 @@ typedef struct {
     struct { long long due; char text[160]; } way[128]; /* those that are on their way */
     size_t on_way;
     long long heard_ms;   /* when it had the last command */
-    bool stopped;         /* it had none for too long while it was hot */
+    bool stopped;         /* itself, as when it had none for too long while it was hot */
 } fake_connect_t;
 
 static long long fake_now_ms = 100000;
@@ -106,6 +115,35 @@ static bool fake_word(const char *line, char letter, double *value)
     return true;
 }
 
+static void fake_arrive(fake_connect_t *f)
+{
+    f->moving = false;
+    for (int i = FAKE_X; i <= FAKE_Z; ++i)
+        f->steps[i] = f->goal[i] + (i == FAKE_X ? f->slack : i == FAKE_Y ? -f->slack : 0);
+}
+
+/* It stops itself. The moves in the planner still end. */
+static void fake_halt(fake_connect_t *f)
+{
+    if (f->moving)
+        fake_arrive(f);
+    f->stopped = true;
+    f->target[FAKE_NOZZLE] = f->target[FAKE_BED] = 0;
+}
+
+/* From then on it moves nothing and does not say so. Only the position follows the
+ * commands. G28 does not find the end of an axis, and leaves it at 0. */
+static void fake_ignore(fake_connect_t *f, const char *line, long code)
+{
+    double value;
+    for (int i = FAKE_X; i <= FAKE_E; ++i) {
+        if (code == 28 && i < FAKE_E && (!strpbrk(line, "XYZ") || strchr(line, "XYZ"[i])))
+            f->pos[i] = f->steps[i] = 0;
+        else if (code <= 1 && fake_word(line, "XYZE"[i], &value))
+            f->pos[i] = value + (f->relative || (i == FAKE_E && f->relative_e) ? f->pos[i] : 0);
+    }
+}
+
 static void fake_run(fake_connect_t *f, const char *line, char *report, size_t size)
 {
     static const double home[] = {0, 220, 207};
@@ -122,8 +160,10 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
     if ((!strncmp(line, "G28", 3) || !strcmp(line, "M400")) && !f->target[FAKE_NOZZLE] &&
         f->current[FAKE_NOZZLE] > 100)
         f->current[FAKE_NOZZLE] -= f->idle_loss;
-    if (f->stopped && letter == 'G' && (code <= 1 || code == 28))
-        return; /* it does not say so */
+    if (f->stopped && letter == 'G' && (code <= 1 || code == 28)) {
+        fake_ignore(f, line, code);
+        return;
+    }
     if ((letter == 'M' && code == 400) || (letter == 'G' && (code == 28 || code == 92)))
         f->last_e = 0; /* they wait until the moves have ended */
     if (letter == 'G' && code <= 1) {
@@ -151,6 +191,14 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         /* The feed rate counts along the axes, or for the filament alone. */
         double way = hypot(hypot(f->pos[0] - from[0], f->pos[1] - from[1]), f->pos[2] - from[2]);
         f->seconds += (way > 0 ? way : fabs(f->pos[3] - from[3])) * 60 / f->feed;
+        if (way > 0) {
+            f->arrives = (f->moving ? f->arrives : fake_now_ms) + f->travel;
+            f->moving = true;
+            memcpy(f->goal, f->pos, sizeof(f->goal));
+        }
+    } else if (letter == 'G' && (code == 2 || code == 3) && !strpbrk(line, "IJ")) {
+        for (int i = FAKE_X; i <= FAKE_Y; ++i) /* it skips this arc, but reports its end */
+            (void)fake_word(line, "XY"[i], &f->pos[i]);
     } else if (letter == 'G' && code == 28) {
         /* Z goes first if it is named. Without a letter all three start together. */
         bool all = !strpbrk(line, "XYZ");
@@ -164,12 +212,15 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
                 f->homed[i] = true;
             }
         f->motor_e = f->pos[FAKE_E]; /* and it counts from the planned E */
+        memcpy(f->goal, f->pos, sizeof(f->goal));
     } else if (letter == 'G' && code == 92) {
         for (int i = FAKE_X; i <= FAKE_E; ++i)
             if (fake_word(line, "XYZE"[i], &value))
                 f->pos[i] = value;
         if (fake_word(line, 'E', &value))
             f->motor_e = value;
+        if (strpbrk(line, "XYZ"))
+            memcpy(f->goal, f->pos, sizeof(f->goal));
     } else if (letter == 'G' && (code == 90 || code == 91)) {
         f->relative = code == 91;
     } else if (letter == 'M' && (code == 82 || code == 83)) {
@@ -190,6 +241,10 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         f->fed -= cut;
         f->pos[FAKE_E] = f->motor_e -= cut;
         f->moves = 0;
+        if (f->stopped)
+            memcpy(f->pos, f->steps, sizeof(f->steps));
+        memcpy(f->goal, f->pos, sizeof(f->goal));
+        fake_arrive(f);
     } else if (letter == 'M' && (code == 18 || code == 84)) {
         for (int i = FAKE_X; i <= FAKE_Z; ++i)
             if (!strpbrk(line + 1, "XYZE") || strchr(line + 1, "XYZ"[i]))
@@ -199,8 +254,20 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
                  f->target[0], f->target[0] > 0, f->current[1], f->target[1],
                  f->target[1] > 0);
     } else if (letter == 'M' && code == 114 && !f->hide_position) {
-        snprintf(report, size, "X:%.2fY:%.2fZ:%.2fE:%.2f\n", f->pos[0], f->pos[1],
-                 f->pos[2], f->pos[3]);
+        unsigned this = ++f->reports;
+        if (this >= f->lose_report && this - f->lose_report < f->lose_reports)
+            return;
+        bool wrong = f->bad_report && (this == f->bad_report || this == f->bad_report + 2);
+        int n = snprintf(report, size, "X:%.2fY:%.2fZ:%.2fE:%.2f", f->pos[0], f->pos[1],
+                         f->pos[2], f->pos[3]);
+        if (!f->no_count)
+            n += snprintf(report + n, size - (size_t)n, " count X:%.2fY:%.2fZ:%.2f",
+                          f->damaged == 'X' ? NAN : f->steps[0] + (wrong ? 10 : 0),
+                          f->damaged == 'Y' ? NAN : f->steps[1],
+                          f->damaged == 'Z' ? NAN : f->steps[2]);
+        if (f->cut_report && f->cut_report < (size_t)n)
+            n = (int)f->cut_report;
+        snprintf(report + n, size - (size_t)n, "\n");
     }
 }
 
@@ -228,7 +295,8 @@ static void fake_write(fake_connect_t *f, const char *text)
 static void fake_answer(fake_connect_t *f, const char *report, char code, unsigned number)
 {
     char reply[8], line[160];
-    snprintf(reply, sizeof(reply), "%c%02X%02X", code, number, 15 - f->moves);
+    snprintf(reply, sizeof(reply), "%c%02X%02X", code, number,
+             15 - (f->moves ? f->moves : f->moving));
     unsigned check = deneb_crc8((const unsigned char *)reply, 5);
     if (code == 'r' && f->bent) {
         f->bent--;
@@ -280,8 +348,12 @@ static void fake_take(fake_connect_t *f, const char *line)
         assert(f->count < sizeof(f->log) / sizeof(f->log[0]));
         snprintf(f->log[f->count++], sizeof(f->log[0]), "%.63s", line);
     }
-    fake_run(f, line, report, sizeof(report));
     bool slow = fake_waits(line);
+    if (slow && f->moving)
+        fake_arrive(f);
+    fake_run(f, line, report, sizeof(report));
+    if (slow && !f->stopped)
+        fake_arrive(f);
     if (slow ? f->takes : f->each)
         f->busy_until = fake_now_ms + (slow ? f->takes : f->each);
     *f->held = '\0';
@@ -376,8 +448,7 @@ static void fake_watch(fake_connect_t *f)
     if (f->stopped || fake_now_ms - f->heard_ms < 300000 ||
         (f->current[FAKE_NOZZLE] <= 50 && f->current[FAKE_BED] <= 50))
         return;
-    f->stopped = true;
-    f->target[FAKE_NOZZLE] = f->target[FAKE_BED] = 0;
+    fake_halt(f);
     fake_write(f, "\nError:SERIAL_INPUT_TIMEOUT: No commands received over time. Safety shutdown\n");
 }
 
@@ -385,6 +456,8 @@ static void fake_watch(fake_connect_t *f)
  * busy, its receive buffer takes 127 bytes and drops the rest. */
 static void fake_serve(fake_connect_t *f)
 {
+    if (f->moving && fake_now_ms >= f->arrives)
+        fake_arrive(f);
     while (f->on_way && fake_now_ms >= f->way[0].due) {
         assert(write(f->fd, f->way[0].text, strlen(f->way[0].text)) > 0);
         memmove(f->way, f->way + 1, --f->on_way * sizeof(f->way[0]));
@@ -438,9 +511,11 @@ static void fake_restart(fake_connect_t *f)
     }
     f->wired = 0;
     memset(f->pos, 0, sizeof(f->pos));
+    memset(f->goal, 0, sizeof(f->goal));
+    memset(f->steps, 0, sizeof(f->steps));
     memset(f->offset, 0, sizeof(f->offset));
     memset(f->homed, 0, sizeof(f->homed));
-    f->relative = f->relative_e = f->stopped = false;
+    f->relative = f->relative_e = f->stopped = f->moving = false;
     f->heard_ms = fake_now_ms;
     f->len = f->got = f->next = f->moves = 0;
     f->busy_until = 0;

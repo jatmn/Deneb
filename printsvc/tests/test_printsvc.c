@@ -745,6 +745,7 @@ static void test_pause_resume_control_policy(void)
     assert(strstr(reply, "pause/resume already pending") != NULL);
     svc.status.head_t_set = 0.0f;
     svc.status.position_report_count = 2;
+    svc.flow.moves_made = true;
     svc.status.x = 121.0f;
     svc.status.y = 81.0f;
     assert(deneb_pause_resume_control_poll(&svc) == 1);
@@ -6980,7 +6981,15 @@ static void test_job_completion_waits_for_finish_cleanup(void)
         assert(svc.status.state == DENEB_PRINT_STATE_PRINTING);
     }
 
+    /* It has not made the moves before a report says so. */
+    for (int i = 0; i < 3; ++i) {
+        deneb_flow_clear_inflight(&svc.flow);
+        assert(deneb_job_control_poll_finish_cleanup(&svc) == 0);
+        assert(deneb_flow_inflight(&svc.flow) == 1 && svc.job_active);
+        assert(svc.status.state == DENEB_PRINT_STATE_PRINTING);
+    }
     deneb_flow_clear_inflight(&svc.flow);
+    svc.flow.moves_made = true;
     assert(deneb_job_control_poll_finish_cleanup(&svc) == 1);
     assert(!svc.finish_cleanup_pending);
     assert(!svc.job_active);
@@ -7086,6 +7095,7 @@ static void test_repeated_jobs_release_terminal_state(int sample, int mixed)
             assert(deneb_print_service_poll_job(&svc) >= 0);
             deneb_flow_clear_inflight(&svc.flow);
             assert(deneb_job_control_poll_finish_cleanup(&svc) >= 0);
+            svc.flow.moves_made = svc.move_check.waiting; /* so its report says */
         }
 
         assert(guard < 256);
@@ -7155,7 +7165,7 @@ static void controller_send(int fd, const char *data, size_t len)
 static void controller_acknowledge(int fd, uint8_t sequence, const char *report)
 {
     char frame[128], ack[8];
-    format_sync_packet('o', sequence, 5, ack);
+    format_sync_packet('o', sequence, 15, ack);
     int len = snprintf(frame, sizeof(frame), "%s%s\n", report ? report : "", ack);
     assert(len > 0 && (size_t)len < sizeof(frame));
     controller_send(fd, frame, (size_t)len);
@@ -7310,10 +7320,11 @@ static void confirm_resume(deneb_print_service_t *svc, const char *heat,
 static void test_stationary_pause_wire_protocol(void)
 {
     static const char *const reports[] = {
-        "X:0 Y:0 Z:0 E:0\n",
-        "X:190Y:190Z:190E:-0.5 count X:190Y:190Z:190\n",
-        "X:220 Y:200 Z:205 E:1000\n",
-        "X:105 Y:0 Z:207 E:0\n", /* reported after homing during preparation */
+        "X:0 Y:0 Z:0 E:0 count X:0.00Y:0.00Z:0.00\n",
+        "X:190Y:190Z:190E:-0.5 count X:190.00Y:190.00Z:190.00\n",
+        "X:220 Y:200 Z:205 E:1000 count X:220.00Y:200.00Z:205.00\n",
+        /* reported after homing during preparation */
+        "X:105 Y:0 Z:207 E:0 count X:105.00Y:0.00Z:207.00\n",
         "X:nan Y:0 Z:5 E:1\n"
     };
     test_monotonic_ms = 1000;
@@ -8007,6 +8018,7 @@ static void test_pause_after_nozzle_off(void)
     assert(deneb_pause_resume_control_poll(&svc) == 0 && svc.pause_position_probe_sent);
     deneb_flow_clear_inflight(&svc.flow);
     svc.status.position_report_count++;
+    svc.flow.moves_made = true;
     assert(deneb_pause_resume_control_poll(&svc) == 1);
     assert(svc.status.resume_needs_stop);
     int len = deneb_status_serialize_payload(&svc.status, payload, sizeof(payload));
@@ -8108,6 +8120,7 @@ static void test_pause_waits_for_nozzle_target(void)
     assert(deneb_pause_resume_control_poll(&svc) == 0 && svc.pause_position_probe_sent);
     deneb_flow_clear_inflight(&svc.flow);
     svc.status.position_report_count++;
+    svc.flow.moves_made = true;
     assert(deneb_pause_resume_control_poll(&svc) == 1);
     state = published_state(&svc);
     assert(state.is_paused && !state.resume_needs_stop && !state.pause_unavailable);
@@ -8316,7 +8329,7 @@ static void test_pause_drains_before_capturing_position(void)
     uint8_t probe = expect_controller_command(wire[1], "M114");
     assert(!svc.paused_position_valid);
 
-    const char *position = "X:32.00 Y:24.00 Z:16.00 E:8.00\n";
+    const char *position = "X:32.00 Y:24.00 Z:16.00 E:8.00 count X:32.00Y:24.00Z:16.00\n";
     controller_send(wire[1], position, strlen(position));
     assert(deneb_print_service_poll_motion(&svc) > 0);
     expect_controller_quiet(wire[1]);
@@ -8476,6 +8489,7 @@ static void test_pause_gates_active_job_streaming(void)
     assert(deneb_print_service_poll_job(&svc) == 0);
     assert(svc.job_stream.line_number == 1);
     svc.status.position_report_count = 2;
+    svc.flow.moves_made = true;
     svc.status.x = 121.0f;
     assert(deneb_pause_resume_control_poll(&svc) == 1);
     assert(!svc.pause_position_probe_pending);
@@ -8548,6 +8562,7 @@ static void test_pause_during_preheat_resumes_to_preparing(void)
     assert(svc.pause_position_probe_sent);
     deneb_flow_clear_inflight(&svc.flow);
     svc.status.position_report_count = 1;
+    svc.flow.moves_made = true;
     svc.status.x = 105.0f;
     svc.status.y = 0.0f;
     svc.status.z = 207.0f;
@@ -10318,6 +10333,7 @@ static void test_manual_operation_boundaries(void)
             uint8_t resend = 0;
             while (deneb_flow_inflight(&svc.flow))
                 assert(deneb_flow_handle_response(&svc.flow, "ok", &resend) == 1);
+            svc.flow.moves_made = svc.move_check.waiting; /* so its report says */
         }
     }
     assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_COMPLETE);

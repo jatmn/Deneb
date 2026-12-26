@@ -10,6 +10,7 @@
 #include "service_context.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -136,6 +137,42 @@ static void observe_material_probe(deneb_status_t *s, const char *line,
     }
     /* Answers to earlier packets can come first, also to an earlier M105. */
     s->material_probe_seen = false;
+}
+
+typedef enum { MOVES_UNKNOWN, MOVES_MADE, MOVES_IGNORED } moves_t;
+
+/* A controller that has stopped itself still acknowledges every command. The place that
+ * it reports first follows the commands, and the count behind it follows the motors. Both
+ * are the same when no move waits, except for up to 0.07 mm from rounding and from moves
+ * that are too short. G28 makes them the same as well, but leaves Y and Z at 0 or below
+ * instead of at 220 and 207. After a command that is not known here nothing can be told,
+ * and the moves count as made. */
+static moves_t judge_moves(const deneb_motion_runtime_t *runtime, const char *line,
+                           const deneb_flow_slot_t *request)
+{
+    const float at[] = {runtime->status->x, runtime->status->y, runtime->status->z};
+    const char *count = strstr(line, " count ");
+    float steps[3];
+    int end = 0;
+
+    if (!request || request->sequence + 1 != runtime->flow->rest_sequence)
+        return MOVES_UNKNOWN;
+    if (!request->exact)
+        return MOVES_MADE;
+    if (!count ||
+        sscanf(count, " count X:%f Y:%f Z:%f%n", &steps[0], &steps[1], &steps[2], &end) != 3)
+        return MOVES_UNKNOWN;
+    /* Damaged, or cut off: it has two decimals */
+    if (!isfinite(steps[0]) || !isfinite(steps[1]) || count[end - 3] != '.')
+        return MOVES_UNKNOWN;
+    for (int axis = 0; axis < 3; axis++) {
+        if (fabsf(at[axis] - steps[axis]) > 0.5f)
+            return MOVES_IGNORED;
+        if (runtime->end && !runtime->flow->position.home_offset[axis] &&
+            runtime->end->at[axis] - at[axis] > 100)
+            return MOVES_IGNORED;
+    }
+    return MOVES_MADE;
 }
 
 static int looks_like_position(const char *line)
@@ -299,6 +336,18 @@ int deneb_motion_runtime_poll(deneb_motion_runtime_t *runtime)
             runtime->flow->next_sequence = DENEB_FLOW_INITIAL_SEQUENCE;
             runtime->flow->unsynced = 1;
             continue;
+        }
+        if (status->position_report_count != positions) {
+            moves_t moves = judge_moves(runtime, line, oldest);
+            int *ignored = &runtime->flow->ignored_moves;
+            *ignored = moves == MOVES_IGNORED ? *ignored + 1 : 0;
+            runtime->flow->moves_made = moves == MOVES_MADE;
+            if (*ignored > 1) { /* one can be damaged, it has no checksum */
+                deneb_job_lifecycle_error(runtime->status,
+                    deneb_error_make(DENEB_ERROR_CONTROLLER_STOPPED,
+                                     "controller has stopped itself and ignores moves"));
+                return -1;
+            }
         }
         if ((runtime->hold_position || runtime->expect_position ||
              status->state == DENEB_PRINT_STATE_PAUSING) &&

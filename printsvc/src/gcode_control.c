@@ -29,6 +29,8 @@
 #define DENEB_MANUAL_HEAT_MINUTES 30
 #endif
 #define HEAT_OFF_RETRY_MS 3000
+/* So often the position is asked for after the moves, because a report can get lost. */
+#define MOVE_CHECK_LIMIT 8
 
 int deneb_gcode_control_manual_expired(const deneb_print_service_t *svc)
 {
@@ -284,6 +286,7 @@ static void clear_queue(deneb_print_service_t *svc)
     svc->material_loading = false;
     svc->gcode_queue_index = 0;
     svc->gcode_queue_active = 0;
+    svc->move_check = (deneb_move_check_t){0};
 }
 
 void deneb_gcode_control_end_change(deneb_print_service_t *svc, deneb_manual_state_t result,
@@ -296,7 +299,44 @@ void deneb_gcode_control_end_change(deneb_print_service_t *svc, deneb_manual_sta
 void deneb_gcode_control_position_lost(deneb_print_service_t *svc)
 {
     svc->manual_position = (deneb_manual_position_t){0};
+    svc->move_check = (deneb_move_check_t){0};
     svc->next_level_step = 0;
+}
+
+int deneb_gcode_control_check_moves(deneb_print_service_t *svc)
+{
+    deneb_move_check_t *check = &svc->move_check;
+
+    if (!svc->serial_ready)
+        return 1;
+    if (!check->waiting) {
+        *check = (deneb_move_check_t){.waiting = true};
+        svc->flow.moves_made = false;
+    }
+    if (svc->flow.moves_made) {
+        *check = (deneb_move_check_t){0};
+        return 1;
+    }
+    if (!deneb_flow_can_send(&svc->flow))
+        return 0;
+    int rc = check->asked < MOVE_CHECK_LIMIT ?
+        deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, svc->serial_ready, "M114") :
+        DENEB_MOTION_SEND_SERIAL;
+    if (rc) {
+        deneb_job_lifecycle_error(&svc->status,
+            deneb_error_make(deneb_motion_send_error_code(rc), "position after the moves not reported"));
+        return -1;
+    }
+    check->asked++;
+    return 0;
+}
+
+static bool queue_moves_axes(const deneb_print_service_t *svc)
+{
+    for (size_t i = 0; i < svc->gcode_queue_count; i++)
+        if (deneb_manual_position_needed(svc->gcode_queue[i]))
+            return true;
+    return false;
 }
 
 /* The panel offers to end a load only while finish_load() can take it. */
@@ -448,6 +488,11 @@ static int poll_queue(deneb_print_service_t *svc)
 
     if (deneb_flow_inflight(&svc->flow) != 0)
         return 0;
+    if (queue_moves_axes(svc)) {
+        int made = deneb_gcode_control_check_moves(svc);
+        if (made <= 0)
+            return made;
+    }
     /* A temperature report from before the last heater command can have put
      * the old target back. The controller has taken every command by now. */
     apply_queued_heater_targets(svc);

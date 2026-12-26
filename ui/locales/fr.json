@@ -367,6 +367,7 @@
   "error.power": "Échec du test 24 V. N'utilisez pas l'imprimante. Faites vérifier l'alimentation.",
   "error.sensor_link": "Liaison des sondes perdue. Évitez les parties chaudes. Faites vérifier les connexions.",
   "error.unverified": "Micrologiciel du contrôleur non vérifié. Mouvements bloqués. Faites vérifier la version et sa validation.",
+  "error.stopped": "Le contrôleur s'est arrêté et ignore tous les mouvements. Éteignez puis rallumez l'imprimante.",
   "error.command": "Échec de la commande. Vérifiez l'état de l'imprimante et la demande ou le G-code avant de réessayer.",
   "error.firmware": "Défaut du contrôleur. Notez le message et faites vérifier le contrôleur avant utilisation.",
   "error.lost": "État inconnu. Vérifiez l'imprimante avant toute commande.",
