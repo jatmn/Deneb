@@ -1868,15 +1868,27 @@ async function language() {
     i18n.apply();
     assert.equal(select.value, 'fr');
 
-    // Jobs can arrive before the catalog. Read them again in its language.
-    const readJobs = context.Deneb.readJobs, reads = [];
-    context.Deneb.readJobs = snapshot => reads.push(snapshot);
-    for (const [page, count] of [['jobs', 1], ['status', 0]]) {
+    // Jobs can arrive before the catalog. They are drawn again in its language,
+    // without another read that could fail. A read under way does that itself.
+    const german = require('../www/locales/de.json');
+    const app = context.Deneb, {readJobs, readingJobs} = app;
+    app.readJobs = () => assert.fail('read the list again');
+    const result = () => fields['jobs-history'].firstChild.firstChild.childNodes[1].textContent;
+    ui.currentPage = 'jobs';
+    for (const [reading, page, shown] of [[false, 'jobs', german['web.jobs.result.error']],
+        [true, 'jobs', 'Error'], [false, 'status', 'Error']]) {
+        i18n.strings = {};
+        ui.updateJobsPage({history: [{name: 'part.gcode', state: 'error'}]});
+        assert.equal(result(), 'Error');
+        app.readingJobs = reading;
         ui.currentPage = page;
         await i18n.load('de');
-        assert.deepEqual(reads.splice(0), Array(count).fill(ui.lastStatus));
+        assert.equal(result(), shown);
+        if (page === 'jobs') ui.updateJobsPage({history: [{name: 'part.gcode', state: 'error'}]});
+        if (page === 'jobs') assert.equal(result(), german['web.jobs.result.error']);
     }
-    context.Deneb.readJobs = readJobs;
+    ui.currentPage = 'status';
+    Object.assign(app, {readJobs, readingJobs});
 }
 settings().then(language).then(() => console.log('Dashboard checks passed'))
     .catch(error => { console.error(error); process.exitCode = 1; });

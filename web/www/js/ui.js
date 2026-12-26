@@ -442,6 +442,11 @@ Deneb.ui = {
         // Even a fresh history response can retain a disconnected job.
         var live = this.hasTelemetry(status);
         var current = live && status.status !== 'idle' && data.current;
+        if (hasJobsData) {
+            // Kept for a change of language. By then the live status is newer.
+            data.current = null;
+            this.jobsData = data;
+        }
         if (live && !current && (status.is_printing || status.is_paused)) {
             current = {
                 name: status.name || status.filename,

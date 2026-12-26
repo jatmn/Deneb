@@ -27,8 +27,10 @@ Deneb.i18n = {
                 document.documentElement.lang = lang;
                 self.apply();
                 if (Deneb.ui.lastStatus) Deneb.ui.updateStatus(Deneb.ui.lastStatus);
-                // Rows shown before the catalog arrived are in English.
-                if (Deneb.ui.currentPage === 'jobs') Deneb.readJobs(Deneb.ui.lastStatus);
+                // Draw lists that came before the catalog again. A list that
+                // is still on its way uses it anyway.
+                if (Deneb.ui.currentPage === 'jobs' && !Deneb.readingJobs)
+                    Deneb.ui.updateJobsPage(Deneb.ui.jobsData);
             })
             .catch(function() {
                 /* Fallback to English */
