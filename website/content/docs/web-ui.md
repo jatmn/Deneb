@@ -139,7 +139,8 @@ Cura communicates over plain HTTP on port 80 without a password, even when the W
 - **Build-plate confirmation:** when Status or Jobs asks you to check the build plate, you must confirm removal on the touchscreen—the browser cannot dismiss it.
 - **Unconfirmed uploads and retries:** if a connection drops mid-upload or reply, check **Jobs** before retrying. Retry the same file from the **same browser and printer address** without clearing site data—the request key is stored per origin, so switching addresses or clearing site data can start a second print. If **Resolve previous request** appears, verify the printer and plate first, then clear the reminder before starting a new print.
 - **History storage warnings:** if Jobs reports history **unavailable**, **blocked** (for example leftover `deneb-print-history.json.corrupt-*` or `.deneb-print-history.json.*.tmp` files after an interrupted repair), **Unconfirmed**, **Pending**, or **dropped**, check and back up the microSD card.
-- **Keyboard & screen readers:** press **Tab** on load to reach **Skip to content**, use heading navigation (`H1` page title, `H2` sections), and use **Tab** / **Shift+Tab** across controls.
+- **Keyboard & screen readers:** press **Tab** on load to reach **Skip to content**, use heading navigation (`H1` page title, `H2` sections), and use **Tab** / **Shift+Tab** across controls. The pages also follow the light, dark and contrast themes of your system.
+- **Error messages:** an error stays at the bottom of the window, or right below the content of a short page, until you choose **Dismiss** or use another button or link. Scroll down to reach what is behind it.
 
 ## Developer API notes
 

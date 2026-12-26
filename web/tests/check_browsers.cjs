@@ -234,6 +234,104 @@ async function checkPreferences(page, strings, settings) {
     await page.locator('nav [data-page=status][aria-current=page]').waitFor();
 }
 
+// An error moves nothing on the page, and Dismiss returns to the switch that
+// caused it. No request is sent without a password.
+async function checkError(page, strings, settings) {
+    await settings.click();
+    const toggle = page.locator('#auth-toggle:enabled');
+    const place = () => toggle.evaluate(el => el.getBoundingClientRect().top);
+    const before = await place();
+    await toggle.press('Enter');
+    const error = page.getByRole('alert').getByText(strings['web.settings.password_required'], { exact: true });
+    await error.waitFor();
+    assert.equal(await place(), before, 'an error moved the page');
+    await page.locator('#error-dismiss').press('Enter');
+    await error.waitFor({ state: 'hidden' });
+    assert.ok(await toggle.evaluate(el => el.ownerDocument.activeElement === el));
+}
+
+// Nothing may stay under an error: not Cancel Print at the top of a page, not
+// its last button, and not the help link when the printer does not answer.
+// Runs without live events. A refused step causes the error and sends nothing.
+async function checkErrorSpace(page) {
+    await page.locator('nav [data-page=control]').click();
+    const input = page.locator('#motion-step-input');
+    const notice = page.locator('#error-notice');
+    const fail = async () => {
+        await input.fill('0');
+        await input.press('Tab');
+        await notice.waitFor();
+        // The browser first brings the focused control clear of the error.
+        await page.evaluate(() => new Promise(resolve =>
+            globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))));
+    };
+    await fail();
+    const free = async (locator, name) => assert.ok(await locator.evaluate(el => {
+        const [{ left, top, width, height }] = el.getClientRects();
+        return el.ownerDocument.elementFromPoint(left + width / 2, top + height / 2) === el;
+    }), 'an error covers ' + name);
+    const scroll = y => page.evaluate(to => {
+        globalThis.scrollTo(0, to);
+        return globalThis.scrollY;
+    }, y);
+
+    await scroll(0);
+    assert.ok(await notice.evaluate(el => el.getBoundingClientRect().bottom <=
+        el.ownerDocument.documentElement.clientHeight + 1), 'an error starts out of sight');
+    await free(page.locator('main [data-i18n="web.control.cancel"]'), 'Cancel Print');
+    for (const link of await page.locator('nav a').all()) await free(link, 'the navigation');
+    const end = await scroll(1e6);
+    await free(page.locator('main button:visible').last(), 'the last button');
+
+    // A second press must meet the same button.
+    await page.locator('#error-dismiss').click();
+    await notice.waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => globalThis.scrollY), end, 'Dismiss moved the page');
+
+    // The outage hides the button that was used last. The link takes the focus.
+    await page.locator('#step-10').click();
+    await fail();
+    await page.evaluate(() => globalThis.Deneb.liveStatus(
+        { connected: false, status: 'offline', serviceUnavailable: true }));
+    await free(page.locator('#connection-link'), 'the help link');
+    await page.locator('#error-dismiss').press('Enter');
+    assert.ok(await page.locator('#connection-link').evaluate(el => el.matches(':focus-visible')));
+}
+
+// Contrast themes draw their own backgrounds. The current page, the position
+// of a switch and the progress must still show.
+async function checkContrastTheme(page, settings) {
+    await page.emulateMedia({ forcedColors: 'active' });
+    await settings.click();
+    const colors = await page.evaluate(() => {
+        const { document, getComputedStyle } = globalThis;
+        const color = (selector, property, part) =>
+            getComputedStyle(document.querySelector(selector), part)[property];
+        const text = document.body.appendChild(document.createElement('i'));
+        text.style.color = 'ButtonText';
+        const toggle = document.querySelector('#auth-toggle');
+        const pressed = toggle.getAttribute('aria-pressed');
+        const knobs = ['false', 'true'].map(state => {
+            toggle.setAttribute('aria-pressed', state);
+            return color('#auth-toggle', 'backgroundColor', '::after');
+        });
+        toggle.setAttribute('aria-pressed', pressed);
+        const result = {
+            page: color('body', 'backgroundColor'),
+            current: color('nav [aria-current]', 'borderBottomColor'),
+            other: color('nav a:not([aria-current])', 'borderBottomColor'),
+            text: getComputedStyle(text).color,
+            knobs
+        };
+        text.remove();
+        return result;
+    });
+    assert.equal(colors.other, colors.page);
+    assert.notEqual(colors.current, colors.page);
+    assert.deepEqual(colors.knobs, [colors.text, colors.text]);
+    await page.emulateMedia({ forcedColors: null });
+}
+
 async function checkPage(page, origin, wide) {
     const errors = [];
     page.setDefaultTimeout(5000);
@@ -294,8 +392,12 @@ async function checkPage(page, origin, wide) {
         ]);
         assert.deepEqual(errors, []);
     }
+    await checkError(page, require('../www/locales/en.json'), settings);
+    // Playwright cannot emulate contrast themes in WebKit.
+    if (page.context().browser().browserType().name() !== 'webkit') await checkContrastTheme(page, settings);
     await checkPreferences(page, require('../www/locales/en.json'), settings);
     await checkConnectionFocus(page, settings);
+    await checkErrorSpace(page);
     assert.deepEqual(errors, []);
 }
 
