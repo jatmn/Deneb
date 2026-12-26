@@ -52,6 +52,9 @@ function getJson(socketPath, reqPath, timeout = 2000) {
 async function checkPendingActions(socketPath, tmp) {
     const action = (name, status = 200, id = guid) => requestJson(socketPath,
         '/cluster-api/v1/print_jobs/' + id + '/action', 2000, JSON.stringify({action: name}), status);
+    // What Cura's Override button sends on the local network. The cloud sends an action.
+    const override = (status = 200, id = guid, body = '{"force": true}') => requestJson(socketPath,
+        '/cluster-api/v1/print_jobs/' + id, 2000, body, status);
     const remove = (id, status) => requestJson(socketPath,
         '/cluster-api/v1/print_jobs/' + id, 2000, null, status, 'DELETE');
     const accepted = () => fs.readFileSync(path.join(tmp, 'accepted-commands'), 'utf8').trim().split('\n');
@@ -74,6 +77,7 @@ async function checkPendingActions(socketPath, tmp) {
     queue(undefined, material);
     assert.equal((await action('continue', 503)).message, 'Missing queue tracker');
     assert.equal((await action('cancel', 503)).message, 'Missing queue tracker');
+    assert.equal((await override(503)).message, 'Missing queue tracker');
     replaceQueue('[{"deneb_tracker":');
     assert.equal((await action('cancel', 503)).message, 'Missing queue tracker');
     assert.ok(!fs.existsSync(path.join(tmp, 'accepted-commands')));
@@ -92,6 +96,7 @@ async function checkPendingActions(socketPath, tmp) {
     await requestJson(socketPath, '/cluster-api/v1/print_jobs', 2000, '{}', 409, 'POST');
     for (const verb of ['continue', 'cancel', 'resume', 'stop'])
         assert.match((await action(verb, 409)).message, /touchscreen/);
+    assert.match((await override(409)).message, /touchscreen/);
     await remove(guid, 409);
     assert.equal(fs.readFileSync(file, 'utf8'), original);
     assertAbsent(path.join(tmp, 'accepted-commands'));
@@ -102,8 +107,13 @@ async function checkPendingActions(socketPath, tmp) {
     for (const id of [fallbackGuid, '0', defaultGuid, guid + '/extra']) {
         await action('continue', 409, id);
         await action('cancel', 409, id);
+        await override(409, id);
         await remove(id, 409);
     }
+    for (const body of ['{"force": false}', '{"force": "true"}', '{"force": 1}', '{"job": {"force": true}}',
+        '{"force": true', '{"force": trueish}', '{"force": true} {}', '{"force": true}\0', '{}',
+        'force', '{"action": "force"}'])
+        assert.match((await override(400, guid, body)).message, /force/, body);
     await action('continue', 409, guid + '/preview_image');
     await action('cancel', 409, guid + '/preview_image');
     await remove(guid + '/preview_image', 409);
@@ -121,7 +131,7 @@ async function checkPendingActions(socketPath, tmp) {
 
     assert.deepEqual(accepted(), ['JOB']);
     queue(2, material);
-    assert.deepEqual(await action('continue'), {message: 'OK'});
+    assert.deepEqual(await override(), {message: 'OK'});
     assert.ok(JSON.parse(fs.readFileSync(file))[0].configuration_changes_handled);
     // Cancel an independent job that has never received Continue.
     queue(3, material);
@@ -217,6 +227,9 @@ async function checkPendingActions(socketPath, tmp) {
         for (const verb of ['pause', 'resume', 'continue', 'abort', 'cancel', 'stop'])
             await action(verb, 409, fallbackGuid);
         await remove(fallbackGuid, 409);
+        // Nor may Override resume the paused print.
+        for (const id of [guid, fallbackGuid])
+            assert.deepEqual(await override(409, id), {message: 'Print job changed'});
         assert.equal(fs.readFileSync(file, 'utf8'), other);
         assert.deepEqual(accepted(), beforeClear);
         queue(undefined, material);
@@ -353,7 +366,7 @@ async function checkUnconfirmedMaterial(socketPath, tmp, store) {
         target_id: pla, target_name: 'Generic PLA'});
     // Cura keeps matching jobs with the selected material. The printer asks.
     await checkMaterial(socketPath, pla, '0.4 mm');
-    // The Override button of Cura. One answer is enough for later jobs too.
+    // Override through the cloud. One answer is enough for later jobs too.
     await requestJson(socketPath, '/cluster-api/v1/print_jobs/' + pending().uuid + '/action', 2000,
         JSON.stringify({action: 'force'}), 200);
     assert.equal(accepted(), before + 1);

@@ -679,6 +679,23 @@ static int cluster_command_failed(int result, const char *failure, http_response
     return 1;
 }
 
+/* Cura always sends exactly {"force": true}. It starts the heaters, so no
+ * other body will do. */
+static bool asks_override(const http_request_t *req)
+{
+    const char *body = req->body;
+    static const char blank[] = " \t\r\n";
+    static const char *const tokens[] = {"{", "\"force\"", ":", "true", "}"};
+    for (size_t i = 0; i < sizeof(tokens) / sizeof(tokens[0]); ++i) {
+        size_t len = strlen(tokens[i]);
+        body += strspn(body, blank);
+        if (strncmp(body, tokens[i], len))
+            return false;
+        body += len;
+    }
+    return body + strspn(body, blank) == req->body + req->body_len;
+}
+
 void api_cluster_print_job_action_put(const http_request_t *req, http_response_t *resp)
 {
     char uuid[37];
@@ -687,12 +704,15 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
     deneb_print_action_route_t action_route;
     if (awaiting_removal(resp))
         return;
-    if (!strstr(req->path, "/action")) {
-        api_cluster_print_job_put(req, resp);
+    /* Cura's Override button puts {"force": true} on the job itself. The
+     * cloud sends the action "force" instead. */
+    const bool override = !strstr(req->path, "/action");
+    if (!cluster_job_uuid(req->path, override ? "" : "/action", uuid)) {
+        set_json_message(resp, 409, "Invalid print job UUID");
         return;
     }
-    if (!cluster_job_uuid(req->path, "/action", uuid)) {
-        set_json_message(resp, 409, "Invalid print job UUID");
+    if (override && !asks_override(req)) {
+        set_json_message(resp, 400, "Expected force: true");
         return;
     }
 
@@ -703,7 +723,9 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
     deneb_pending_job_file_state_t queue = deneb_pending_job_file_state_default();
     int pending_job = !current.active && queue == DENEB_PENDING_JOB_TRACKED;
 
-    if (deneb_print_action_parse_or_pending_default(
+    if (override) {
+        snprintf(action, sizeof(action), "%s", DENEB_PRINT_ACTION_FORCE_TEXT);
+    } else if (deneb_print_action_parse_or_pending_default(
             req->body, pending_job, action, sizeof(action)) < 0) {
         resp->status_code = 400;
         api_http_set_body_str(resp,
@@ -717,6 +739,11 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
         (deneb_print_action_is_resume_or_start(action) ||
          (deneb_print_action_is_abort(action) && !current.active))) {
         set_json_message(resp, 503, "Missing queue tracker");
+        return;
+    }
+    /* Without a job that waits, "force" would resume a paused print. */
+    if (override && !pending_job) {
+        set_json_message(resp, 409, "Print job changed");
         return;
     }
     log_cluster_action(action, pending_job, req->path);
@@ -741,12 +768,6 @@ void api_cluster_print_job_move_post(const http_request_t *req, http_response_t 
 {
     (void)req;
     resp->status_code = 204;
-}
-
-void api_cluster_print_job_put(const http_request_t *req, http_response_t *resp)
-{
-    (void)req;
-    api_http_set_body_str(resp, "{\"message\":\"OK\"}");
 }
 
 static int confirm_idle(void)
