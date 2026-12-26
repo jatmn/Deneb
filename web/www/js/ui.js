@@ -631,10 +631,18 @@ Deneb.ui = {
 
         var stepInput = document.getElementById('motion-step-input');
         if (!stepInput) return;
-        // Describe the accepted distance, even while editing a new step.
+        // Describe the accepted distance, even while editing a new step. A
+        // refused step stays in the field, so that a jog is refused as well.
         var step = String(Deneb.motion.currentStep());
-        this.readout('motion-distance', step);
-        if (document.activeElement !== stepInput && stepInput.value !== step) stepInput.value = step;
+        var refused = stepInput.getAttribute('aria-invalid') === 'true';
+        if (document.activeElement !== stepInput) {
+            var invalid = Deneb.motion.normalizeStep(stepInput.value) === null;
+            if (invalid !== refused) stepInput.setAttribute('aria-invalid', String(invalid));
+            refused = invalid;
+            if (!refused && stepInput.value !== step) stepInput.value = step;
+        }
+        this.readout('motion-distance', refused ?
+            Deneb.i18n.t('web.control.step_invalid', 'Enter a whole number from 1 to 50 mm.') : step);
 
         var presetButtons = document.querySelectorAll('[data-motion-step]');
         for (var j = 0; j < presetButtons.length; j++) {
@@ -749,7 +757,11 @@ Deneb.ui = {
         if (key) toast.setAttribute('data-i18n', key);
         toast.textContent = msg;
         document.body.appendChild(toast);
-        setTimeout(function() { toast.remove(); }, 3000);
+        setTimeout(function() {
+            toast.remove();
+            if (Deneb.ui.error === toast) Deneb.ui.error = null;
+        }, 3000);
+        return (this.error = toast);
     },
 
     cancelProfile: function() {
@@ -966,7 +978,7 @@ Deneb.ui = {
                 '<div class="motion-step-row">' +
                 '<label id="step-label" for="motion-step-input" data-i18n="web.control.step_input">Step (mm)</label>' +
                 '<span id="motion-distance" hidden></span>' +
-                '<input class="input motion-step-input" id="motion-step-input" type="text" inputmode="numeric" value="10" onblur="Deneb.motion.setStepFromInput()">' +
+                '<input class="input motion-step-input" id="motion-step-input" type="text" inputmode="numeric" value="10" aria-describedby="motion-distance" onblur="Deneb.motion.setStepFromInput()">' +
                 '</div>' +
                 '<div class="motion-presets">' +
                 '<button type="button" data-motion-step="1" id="step-1" aria-labelledby="step-label step-1" onclick="Deneb.setMotionStep(1)">1</button>' +

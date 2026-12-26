@@ -24,7 +24,7 @@ Deneb.motion = {
         var normalized = this.normalizeStep(value);
         if (normalized === null) {
             if (!silent) {
-                Deneb.ui.showError(Deneb.i18n.t('web.control.step_invalid') || 'Enter a whole number from 1 to 50 mm.');
+                this.alert = Deneb.ui.showError(Deneb.i18n.t('web.control.step_invalid') || 'Enter a whole number from 1 to 50 mm.');
             }
             Deneb.ui.updateMotionState();
             return false;
@@ -34,10 +34,15 @@ Deneb.motion = {
         return true;
     },
 
-    setStepFromInput: function() {
+    /* Pressing a jog button leaves the field first, so both refuse the same
+     * step. The error of the first is enough while it is the latest one. */
+    setStepFromInput: function(pressed) {
         var input = document.getElementById('motion-step-input');
         if (!input) return true;
-        return this.setStep(input.value, false);
+        var shown = !!pressed && !!this.alert && this.alert === Deneb.ui.error;
+        var accepted = this.setStep(input.value, shown);
+        if (pressed) this.alert = null;
+        return accepted;
     }
 };
 
@@ -828,7 +833,7 @@ Deneb.runMotion = function(axis, fn) {
 };
 
 Deneb.jog = function(axis, direction) {
-    if (!Deneb.motion.setStepFromInput()) return;
+    if (!Deneb.motion.setStepFromInput(true)) return;
     var step = Deneb.motion.currentStep() * direction;
     Deneb.runMotion(axis, function() {
         return Deneb.api.jog(axis, step);
@@ -836,6 +841,8 @@ Deneb.jog = function(axis, direction) {
 };
 
 Deneb.setMotionStep = function(value) {
+    var input = document.getElementById('motion-step-input');
+    if (input) input.value = value;
     Deneb.motion.setStep(value, false);
 };
 

@@ -184,6 +184,7 @@ button:enabled:hover { border-color: currentColor; }
 .btn-warn { background: var(--card); border-color: currentColor; }
 .input, .btn-block { width: 100%; margin-top: 6px; }
 .input { background: var(--bg); }
+.input[aria-invalid=true] { border-color: var(--error); }
 .heat { display: grid; grid-template-columns: minmax(0, 1fr) 4.8em auto; gap: 6px; align-items: center; }
 .heat label, .heat [role=status] { grid-column: 1 / -1; }
 .heat label strong { float: right; color: var(--text); }
