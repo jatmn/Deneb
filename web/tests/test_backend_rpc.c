@@ -815,6 +815,46 @@ static uint64_t test_pause_notice(void *pub, uint64_t previous)
     return previous;
 }
 
+/* Cura takes Pause away for "pre_print" and "pausing". The other job routes
+ * keep "printing". */
+static void check_cluster_job(const char *expected)
+{
+    deneb_print_job_summary_t job, plain;
+    char json[1024], field[32];
+    backend_zmq_get_job_summary(&plain);
+    backend_zmq_get_cluster_job_summary(&job);
+    assert(job.active == plain.active && job.active == (expected != NULL));
+    if (!expected)
+        return;
+    assert(!strcmp(plain.state, strcmp(expected, "paused") ? "printing" : "paused"));
+    assert(deneb_print_job_summary_format_cluster_active_response(&job, "11111111-2222-4333-8aaa-bbbbbbbbbbbb",
+                                                                  "2026-01-01T00:00:00.000Z", json, sizeof(json)) > 0);
+    snprintf(field, sizeof(field), "\"status\":\"%s\"", expected);
+    assert(strstr(json, field));
+}
+
+static void test_cluster_job_states(void *pub)
+{
+    const struct {
+        const char *req, *extra, *expected;
+    } cases[] = {
+        {DENEB_PRINT_REQ_PREPARE, ",\"pauseUnavailable\":true", "pre_print"},
+        {DENEB_PRINT_REQ_PREPARE, "", "printing"},
+        {DENEB_PRINT_REQ_PAUSING, "", "pausing"},
+        {DENEB_PRINT_REQ_PAUSED, "", "paused"},
+        {DENEB_PRINT_REQ_ABORTING, ",\"pauseUnavailable\":true", "printing"},
+        {DENEB_PRINT_REQ_IDLE, "", NULL},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char frame[256];
+        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":%d,\"req\":\"%s\","
+                 "\"denebActive\":%s,\"file\":\"same.gcode\"%s}", (int)DENEB_MANUAL_COMPLETE,
+                 cases[i].req, cases[i].expected ? "true" : "false", cases[i].extra);
+        publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+        check_cluster_job(cases[i].expected);
+    }
+}
+
 static uint64_t test_job_run(void *pub, uint64_t previous)
 {
     /* A reprint of the same paused file differs only by its run ID. Both
@@ -1257,6 +1297,7 @@ static void test_status_projects_manual_ownership(void)
     test_worst_case_status_event();
     revision = test_resume_notice(pub, revision);
     revision = test_pause_notice(pub, revision);
+    test_cluster_job_states(pub);
     revision = test_job_run(pub, revision);
     revision = test_controller_identity(pub, revision);
     test_plate_removal(pub);

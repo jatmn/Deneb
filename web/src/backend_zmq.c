@@ -56,6 +56,20 @@ size_t backend_zmq_add_job_material(char *json, size_t cap, size_t len)
     return len + (size_t)n - 1;
 }
 
+/* Cura offers Pause for every job that is "printing" and does not show a
+ * refusal. It knows both states below, says so and takes the button away. */
+void backend_zmq_get_cluster_job_summary(deneb_print_job_summary_t *summary)
+{
+    backend_zmq_get_job_summary(summary);
+    if (!summary->active)
+        return;
+    const char *label = backend_zmq_get_status_label();
+    if (!strcmp(label, "pausing"))
+        summary->state = label;
+    else if (!strcmp(label, "printing") && backend_zmq_get_state()->pause_unavailable)
+        summary->state = DENEB_PRINT_PHASE_NAME_PRE_PRINT;
+}
+
 static int pending_dispatch_start_allowed(void *ctx)
 {
     (void)ctx;
