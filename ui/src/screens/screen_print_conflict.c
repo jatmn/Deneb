@@ -28,6 +28,7 @@ static lv_obj_t *cancel_label;
 static lv_obj_t *material_button;
 static lv_obj_t *continue_button;
 static bool expired;
+static bool unsettled; /* the page tells what became of the person's own answer */
 static bool changing_material; /* the person left this page for that */
 static lv_timer_t *lookup_timer;
 static bool lookup_due;
@@ -88,24 +89,35 @@ static void poll_confirmed(lv_timer_t *timer)
         lv_label_set_text(status_label, "");
 }
 
+/* The record of a started job can outlive the start when it could not be
+ * cleared. The print service names the job that it prints. */
+static bool load_waiting(deneb_pending_job_file_t *job)
+{
+    const printer_state_t *s = backend_get_state();
+    return deneb_pending_job_file_load_conflict_default(job) == 0 &&
+           !(s && backend_has_active_print_context() &&
+             deneb_print_is_job_uuid(job->uuid) && !strcmp(s->uuid, job->uuid));
+}
+
 int print_conflict_has_pending(void)
 {
+    deneb_pending_job_file_t job;
+
     /* The job waits until the person leaves the Material pages. */
     if (changing_material && screen_mgr_contains(&screen_material))
         return 0;
     changing_material = false;
-    return deneb_pending_job_file_has_conflict_default();
+    return deneb_pending_job_file_has_conflict_default() && load_waiting(&job);
 }
 
 /* Cura, the Web or Digital Factory can answer first, and a new upload can take
- * the place of this job. The page must not stay above the print then. A result
- * that the person has to read does. */
+ * the place of this job. The page must not cover the print then. It stays
+ * only to tell that the person's own answer is not settled. */
 bool print_conflict_close_if_answered(void)
 {
     deneb_pending_job_file_t job;
-    if (!continue_button || expired ||
-        (deneb_pending_job_file_load_conflict_default(&job) == 0 &&
-         deneb_pending_job_file_matches(&job, &shown)))
+    if (!continue_button || unsettled ||
+        (load_waiting(&job) && deneb_pending_job_file_matches(&job, &shown)))
         return false;
     screen_mgr_pop();
     return true;
@@ -148,6 +160,7 @@ static void decision_cb(lv_event_t *e)
         screen_mgr_pop();
     else if (rc == DENEB_PENDING_CONFLICT_CLEANUP_FAILED || rc == DENEB_COMMAND_UNCONFIRMED) {
         expire_prompt();
+        unsettled = true;
         lv_label_set_text(status_label, locale_get(rc == DENEB_COMMAND_UNCONFIRMED ?
             "print_conflict.unconfirmed" : "print_conflict.cleanup_failed"));
     } else if (rc == DENEB_PENDING_CONFLICT_STALE)
@@ -250,7 +263,7 @@ static lv_obj_t *action_button(lv_obj_t *actions, int width, const char *key,
 static lv_obj_t *render_prompt(const deneb_pending_job_conflict_prompt_t *prompt)
 {
     bool change = prompt->material.required && !prompt->invalid_changes;
-    expired = false;
+    expired = unsettled = false;
 
     lv_obj_t *screen = ui_create_screen(8, 0, false);
     lv_obj_t *actions = print_conflict_card(screen, prompt->job_name, &prompt->material,
@@ -294,7 +307,7 @@ static void conflict_destroy(void)
     cancel_label = NULL;
     material_button = NULL;
     continue_button = NULL;
-    expired = false;
+    expired = unsettled = false;
     deneb_pending_job_file_init(&shown);
 }
 

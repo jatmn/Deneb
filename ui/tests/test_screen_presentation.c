@@ -971,6 +971,7 @@ static void check_invalid_conflict(void)
     assert(lv_obj_has_state(button, LV_STATE_DISABLED));
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
     assert(find_label(lv_screen_active(), "Invalid job details. Cancel only."));
+    assert(!print_conflict_close_if_answered());
     assert(starts == previous_starts && aborts == previous_aborts);
     click("Cancel");
     assert(aborts == previous_aborts + 1 && !deneb_pending_job_file_has_pending_default());
@@ -1000,12 +1001,36 @@ static void check_answered_elsewhere(void)
         assert(print_conflict_close_if_answered() && screen_mgr_depth() == 1);
         assert(!print_conflict_close_if_answered());
         /* A new job gets its own page. */
-        assert(deneb_pending_job_file_has_conflict_default() == (i == 3));
+        assert(print_conflict_has_pending() == (i == 3));
     }
     assert(starts == previous_starts + 1 && aborts == previous_aborts + 1);
     starts = previous_starts;
     aborts = previous_aborts;
-    /* A result that the person has to read stays. */
+    /* The answer came just before the page opened, or before a tap on it. */
+    for (int i = 0; i < 2; ++i) {
+        queue_fixture(7, nozzle, NULL);
+        if (!i)
+            assert(!deneb_pending_job_file_clear_default());
+        screen_mgr_push(&screen_print_conflict);
+        if (i) {
+            assert(!deneb_pending_job_file_clear_default());
+            click("Continue Anyway");
+        }
+        assert(find_label(lv_screen_active(), "Job changed. Close to refresh."));
+        assert(print_conflict_close_if_answered() && screen_mgr_depth() == 1);
+    }
+    /* The record of the job that prints could not be cleared. */
+    queue_field(other);
+    screen_mgr_push(&screen_print_conflict);
+    printer_state_t idle = observed;
+    snprintf(observed.uuid, sizeof(observed.uuid), "%s", "22222222-2222-4333-8aaa-bbbbbbbbbbbb");
+    observed.is_printing = true;
+    assert(!print_conflict_close_if_answered() && print_conflict_has_pending());
+    snprintf(observed.uuid, sizeof(observed.uuid), "%s", uuid);
+    assert(print_conflict_close_if_answered() && screen_mgr_depth() == 1 && !print_conflict_has_pending());
+    observed = idle;
+    assert(print_conflict_has_pending());
+    /* What became of the person's own answer stays. */
     screen_mgr_push(&screen_print_conflict);
     fail_cleanup = true;
     click("Cancel");
