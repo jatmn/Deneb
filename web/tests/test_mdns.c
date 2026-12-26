@@ -14,7 +14,8 @@ static const uint8_t cura_query[] = {
     4, '_', 't', 'c', 'p', 5, 'l', 'o', 'c', 'a', 'l', 0, 0, 12, 0, 1,
 };
 static const uint64_t query_times[] = {
-    1250, 1300, 11250, 21250, 27250, 57500, 58250, 67250, 77250, 146000, 147250,
+    1250, 1300, 11250, 21250, 27250, 57500, 58250, 67250, 77250, 87250, 146000,
+    147250,
 };
 static uint64_t now;
 static size_t query_index;
@@ -44,8 +45,12 @@ static const struct {
     /* 192.0.2.10 at 67000, but the known address is back at 77000. */
     {77000, "192.0.2.9", 5353, NULL},
     {77250, "192.0.2.9", 50321, NULL},
-    /* No network from 82000 to 145000: Cura dropped the connection long ago. */
-    {145000, "192.0.2.20", 5353, "192.0.2.9"},
+    /* 192.0.2.10 again at 82000. The known address comes back at 87000, but on
+     * the second interface. */
+    {87000, "192.0.2.10", 5353, NULL},
+    {87250, "192.0.2.10", 50321, NULL},
+    /* No network from 92000 to 145000: Cura dropped the connection long ago. */
+    {145000, "192.0.2.20", 5353, "192.0.2.10"},
     {147000, "192.0.2.20", 5353, NULL},
     {147250, "192.0.2.20", 50321, NULL},
 };
@@ -85,18 +90,20 @@ int __wrap_getifaddrs(struct ifaddrs **result)
     static struct ifaddrs interfaces[2];
     address_reads++;
     *result = NULL;
-    if (now < 1000 || (now >= 26000 && now < 27000) || (now >= 82000 && now < 145000))
+    if (now < 1000 || (now >= 26000 && now < 27000) || (now >= 92000 && now < 145000))
         return 0;
     eth.sin_family = wifi.sin_family = AF_INET;
     eth.sin_addr.s_addr = inet_addr(now < 27000 ? "192.0.2.1" :
                                     now >= 67000 && now < 77000 ? "192.0.2.10" :
+                                    now >= 82000 && now < 145000 ? "192.0.2.10" :
                                     now < 145000 ? "192.0.2.9" : "192.0.2.20");
-    wifi.sin_addr.s_addr = inet_addr(now < 21000 ? "198.51.100.1" : "198.51.100.8");
+    wifi.sin_addr.s_addr = inet_addr(now < 21000 ? "198.51.100.1" :
+                                     now < 87000 ? "198.51.100.8" : "192.0.2.9");
     interfaces[1] = (struct ifaddrs){
         .ifa_name = "wlan0", .ifa_flags = IFF_UP, .ifa_addr = (struct sockaddr *)&wifi,
     };
     interfaces[0] = (struct ifaddrs){
-        .ifa_next = now >= 11000 && now < 26000 ? &interfaces[1] : NULL,
+        .ifa_next = (now >= 11000 && now < 26000) || now >= 87000 ? &interfaces[1] : NULL,
         .ifa_name = "eth0", .ifa_flags = IFF_UP, .ifa_addr = (struct sockaddr *)&eth,
     };
     *result = &interfaces[0];
@@ -275,8 +282,8 @@ int main(void)
     assert(deneb_mdns_main() == 0);
     assert(sent == sizeof(expected_sends) / sizeof(expected_sends[0]));
     assert(address_reads == route_reads);
-    assert(route_reads == 82 && joins == 4 && drops == 3);
-    assert(interface_sets == 9 && builds == interface_sets + 2); /* Two goodbyes. */
+    assert(route_reads == 74 && joins == 4 && drops == 3);
+    assert(interface_sets == 10 && builds == interface_sets + 2); /* Two goodbyes. */
     /* Polling for a new name starts no process. */
     assert(name_reads == 3);
     return 0;

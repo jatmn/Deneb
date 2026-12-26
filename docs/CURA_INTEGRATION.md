@@ -42,8 +42,13 @@ list. After the printer loses an announced address, `deneb-mdns` stays silent fo
 an mDNS goodbye for the old address, announces the new one two seconds later, and
 Cura connects again by itself. An earlier goodbye would leave the dead connection
 in place. While the printer still has the old address, for example when Ethernet
-joins Wi-Fi, the new one is announced at once and no goodbye follows. A printer
-that was added by IP keeps its old address in Cura.
+joins Wi-Fi, the new one is announced at once and no goodbye follows.
+
+Cura has to be restarted in two cases. The printer restarted with another
+address, so the service no longer knows the old one. Or Cura used an address that
+went away after a second one was announced: a goodbye would then close the
+connection of every Cura that uses the second one. A printer that was added by IP
+keeps its old address in Cura.
 
 The real Deneb build version remains available from:
 

@@ -475,8 +475,13 @@ int main(void)
             bool still_there;
             bool renamed = refresh_printer_name(printer_name, sizeof(printer_name));
             int found = get_primary_ipv4(&current, &announced, &still_there);
-            if (still_there)
+            if (still_there) {
                 announced_seen = now;
+                if (goodbye_due) { /* It came back, maybe on another interface. */
+                    goodbye_due = false;
+                    next_announce = now;
+                }
+            }
             if (found < 0) {
                 ready = false;
                 (void)set_multicast_membership(fd, &joined_ifindex, 0);
