@@ -49,7 +49,8 @@
 #define DENEB_THUMB_MAX_SCANLINE_BYTES ((1024U * 4U + 1U) * 1024U)
 
 typedef struct {
-    char name[DENEB_UFP_MEMBER_MAX]; /* The end of a longer one */
+    char name[DENEB_UFP_MEMBER_MAX]; /* The end of a longer one, if cut */
+    bool cut;
     uint16_t method;
     uint32_t crc;
     uint32_t compressed_size;
@@ -1037,6 +1038,7 @@ static int next_zip_member(int fd, uint32_t *offset, deneb_ufp_thumb_candidate_t
     if (read_file_at(fd, (off_t)*offset + 46 + (off_t)(name_len - kept), member->name, kept) < 0)
         return -1;
     member->name[kept] = '\0';
+    member->cut = kept < name_len;
     *offset += size;
     return 1;
 }
@@ -1061,7 +1063,7 @@ static size_t list_ufp_thumbnail_members_file(
         deneb_ufp_thumb_candidate_t *member = &candidates[count];
         if (next_zip_member(fd, &offset, member) != 1)
             break;
-        if (zip_member_readable(member) &&
+        if (zip_member_readable(member) && !member->cut &&
             deneb_print_job_file_has_extension(member->name, ".png") &&
             contains_ci(member->name, "thumbnail"))
             count++;
