@@ -99,6 +99,11 @@ compatibility because current Cura does not send Deneb web-session credentials
 on these cluster write requests. The Deneb web UI and UM API v1 write endpoints
 remain protected by Open Access or Deneb auth.
 
+**Manage in browser** and **Manage printer** on Cura's Monitor page open
+`/print_jobs` and `/printers` on the printer. The installed image leads them to
+**Jobs** and **Status** in the Web UI. Both buttons open `/print_jobs` if the
+[`deneb.mdns.firmware` setting](WEB_UI.md#configuration) announces `7.0.2` or later.
+
 ## Upload And Start Flow
 
 For Cura cluster uploads, Deneb streams the multipart upload through `deneb-api`

@@ -275,6 +275,18 @@ async function run() {
         assert.equal(secure.status, status, page);
         transportHeaders(secure, page);
     }
+    // Monitor in Cura opens these two addresses in the browser.
+    for (const [page, target] of [['/print_jobs', '/#/jobs'], ['/printers', '/#/status']]) {
+        const first = await request(false, page);
+        assert.equal(first.status, 301, shown(first, page));
+        assert.equal(first.headers.location, 'https://deneb.local' + page);
+        const second = await request(true, page);
+        assert.equal(second.status, 301, shown(second, page));
+        assert.equal(second.headers.location, target);
+        assert.equal((await request(true, page + '/x')).status, 404, page);
+        for (const secure of [false, true])
+            assert.notEqual((await request(secure, page, 'POST', 'x')).status, 200, page);
+    }
     // The notices are plain text files, sent as they are, to same-origin
     // and direct requests only, and lead nowhere outside their folder.
     for (const name of ['README.txt', 'SOURCE-OFFER.txt', 'licenses/GPL-2.0.txt', 'notices/tool-1.0~a1b2.txt']) {
