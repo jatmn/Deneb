@@ -97,6 +97,20 @@ int print_conflict_has_pending(void)
     return deneb_pending_job_file_has_conflict_default();
 }
 
+/* Cura, the Web or Digital Factory can answer first, and a new upload can take
+ * the place of this job. The page must not stay above the print then. A result
+ * that the person has to read does. */
+bool print_conflict_close_if_answered(void)
+{
+    deneb_pending_job_file_t job;
+    if (!continue_button || expired ||
+        (deneb_pending_job_file_load_conflict_default(&job) == 0 &&
+         deneb_pending_job_file_matches(&job, &shown)))
+        return false;
+    screen_mgr_pop();
+    return true;
+}
+
 static void material_cb(lv_event_t *e)
 {
     (void)e;

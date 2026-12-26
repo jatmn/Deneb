@@ -232,6 +232,18 @@ bool stop_screen_close_if_over(void)
     return true;
 }
 
+static unsigned answered_checks;
+bool print_conflict_close_if_answered(void)
+{
+    assert(!strcmp(screen_mgr_current_name(), "print_conflict.title"));
+    answered_checks++;
+    if (!page)
+        return false;
+    assert(!fault_checks);
+    page = NULL;
+    return true;
+}
+
 static bool notice_waiting;
 static unsigned notice_checks;
 static unsigned notice_prompts;
@@ -480,6 +492,12 @@ int main(void)
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
     run_main_loop();
     assert(stop_checks == 1 && !page && fault_checks == 1 && !notice_checks);
+    /* So does the mismatch page after an answer from another client. */
+    page = "print_conflict.title";
+    answered_checks = 0;
+    reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
+    run_main_loop();
+    assert(answered_checks == 1 && !page && fault_checks == 1 && !notice_checks);
     fault_open = false;
 
     /* Event-driven mode wakes immediately from poll() on readable touch input. */
