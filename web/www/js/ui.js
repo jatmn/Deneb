@@ -793,19 +793,33 @@ Deneb.ui = {
         return m + 'm';
     },
 
-    /* Simple toast. With its catalog key it follows a language switch. */
+    /* An error below the navigation. It stays until the next button or link
+     * is used. With its catalog key it follows a language switch. */
     showError: function(msg, key) {
-        var toast = document.createElement('div');
-        toast.className = 'toast';
-        toast.setAttribute('role', 'alert');
-        if (key) toast.setAttribute('data-i18n', key);
-        toast.textContent = msg;
-        document.body.appendChild(toast);
-        setTimeout(function() {
-            toast.remove();
-            if (Deneb.ui.error === toast) Deneb.ui.error = null;
-        }, 3000);
-        return (this.error = toast);
+        var text = document.getElementById('error-text');
+        this.newError = true;
+        if (key) text.setAttribute('data-i18n', key);
+        else text.removeAttribute('data-i18n');
+        document.getElementById('error-notice').hidden = false;
+        text.textContent = msg;
+        return (this.error = {});
+    },
+
+    /* Runs after every button and link. Using one removes the error that was
+     * there before, but not an error of its own. */
+    clearError: function(control) {
+        var dismiss = control.id === 'error-dismiss';
+        if (!dismiss) this.lastControl = control;
+        if (this.newError) return;
+        this.error = null;
+        document.getElementById('error-notice').hidden = true;
+        document.getElementById('error-text').textContent = '';
+        if (!dismiss) return;
+        // Dismiss is gone now. Return to what was used before it.
+        var last = this.lastControl;
+        if (last) last.focus({preventScroll: true});
+        if (!last || document.activeElement !== last)
+            document.getElementById('content').focus({preventScroll: true});
     },
 
     cancelProfile: function() {
@@ -1052,7 +1066,7 @@ Deneb.ui = {
                 '<label id="pair-label" hidden><span data-i18n="web.setup.pair">Pairing code (on the printer: Settings \u2192 Access and storage \u2192 Web UI pairing code)</span>' +
                 '<input type="password" class="input" id="pair-code" autocomplete="off" maxlength="24"></label>' +
                 '<label for="new-password" data-i18n="web.settings.new_password">New Password</label>' +
-                '<input type="password" class="input" id="new-password" placeholder="">' +
+                '<input type="password" class="input" id="new-password" autocomplete="new-password">' +
                 '<button class="btn-primary btn-block" onclick="Deneb.changePassword()" data-i18n="web.settings.change_password">Change Password</button>' +
                 '<p id="auth-result" role="status"></p>' +
                 '</div>' +
@@ -1151,9 +1165,9 @@ Deneb.ui = {
                 '<label id="pair-label" hidden><span data-i18n="web.setup.pair">Pairing code (on the printer: Settings \u2192 Access and storage \u2192 Web UI pairing code)</span>' +
                 '<input type="password" class="input" id="pair-code" autocomplete="off" maxlength="24"></label>' +
                 '<label for="setup-password" data-i18n="web.setup.password">Choose a password</label>' +
-                '<input type="password" class="input" id="setup-password" placeholder="">' +
+                '<input type="password" class="input" id="setup-password" autocomplete="new-password">' +
                 '<label for="setup-confirm" data-i18n="web.setup.confirm">Confirm password</label>' +
-                '<input type="password" class="input" id="setup-confirm" placeholder="">' +
+                '<input type="password" class="input" id="setup-confirm" autocomplete="new-password">' +
                 '<button class="btn-primary btn-block" onclick="Deneb.setup(true)" data-i18n="web.setup.save">Save &amp; Continue</button>' +
                 '<button class="btn-block" onclick="Deneb.setup(false)" data-i18n="web.setup.skip">Skip (Open Access)</button>' +
                 '</div>';

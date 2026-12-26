@@ -108,6 +108,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [Lost replies and upload retries](UPLOAD_RECEIPTS_2026-12-12.md)
 - [Free print storage before a browser upload](WEB_UPLOAD_SPACE_2026-12-14.md)
 - [Browser upload phases, cancel and job history results](WEB_UPLOAD_PROGRESS_HISTORY_2026-12-15.md)
+- [Accessibility scan of the Web pages](WEB_ACCESSIBILITY_2026-12-25.md)
 - [Manual release lookup](RELEASE_CHECK_2026-12-12.md)
 - [Release lookup off switch and offline parser tests](RELEASE_CHECK_SWITCH_2026-12-14.md)
 - [Local reconnect and TLS cycles](DF_CLIENT_SOAK_2026-12-12.md)

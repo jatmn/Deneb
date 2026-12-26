@@ -349,7 +349,7 @@ proof yet.
 | Trusted-LAN security model with session, origin, rate and audit behavior | **SOURCE + HOST, partial.** The [written model](SECURITY_MODEL.md) has a host check against the sources. Expiring bearer sessions, [sign-in cooldown and revocation on an access change](../web/tests/test_image_https.cjs), the [browser countdown](../web/tests/test_ui_motion.cjs), the `X-Deneb-Request` header, cross-origin refusal and the anonymous [activity record](evidence/PRODUCT_PARITY_2026-12-12.md) have host tests. The activity record names no user. |
 | Redacted diagnostics, update, reboot, rollback and degraded-state UX | **SOURCE + HOST, partial.** Diagnostics download and [confirmed restart](../web/tests/check_restart.cjs) exist. The host test substitutes a recorder for reboot. Installed developer builds can opt in with `--release-check`. The manual button requests `https://deneb3d.dev/firmware/stable.txt` only when pressed, verifies the TLS certificate and hostname and displays the result. It defaults off and never downloads firmware. The Web UI has no update install or rollback. |
 | Authoritative printer identity and safe motion controls | **SOURCE + HOST, partial.** Identity comes only from `M115`. Motion follows `manual_action_allowed`, and the [jog guard](evidence/PRODUCT_PARITY_2026-12-12.md) checks temperature. The print service homes an axis without a known position before it moves and [ends each move inside the machine](../printsvc/tests/test_manual_range.c). |
-| Responsive, keyboard-usable, accessible presentation with readable errors across the supported browser matrix | **SOURCE + HOST, partial.** The [browser smoke test](#optional-browser-smoke-test) checks keyboard navigation, focus, layout and translated error history in Chromium, Firefox and WebKit. Full accessibility and installed-image verification remain open. |
+| Responsive, keyboard-usable, accessible presentation with readable errors across the supported browser matrix | **SOURCE + HOST, partial.** The [browser smoke test](#optional-browser-smoke-test) checks keyboard navigation, focus, layout, error messages and translated error history in Chromium, Firefox and WebKit. A [scan of every page and state](evidence/WEB_ACCESSIBILITY_2026-12-25.md) finds no WCAG 2.2 A or AA failure. Use with a real screen reader and verification on a printer remain open. |
 
 ### Optional browser smoke test
 
@@ -393,7 +393,11 @@ on **Touch sounds** and **Reject jobs with G-code warnings** three
 times each. It checks that the status stays busy until the read-back,
 then shows “Saved” for a matching value, the changed message and the
 current value for a different one, and no result after Retry follows a
-failed read-back. A failed check exits nonzero.
+failed read-back. It causes one error without sending a request and checks
+that the message leaves the navigation free and moves nothing, and that
+**Dismiss** returns the focus. In Chromium and Firefox it also checks the
+navigation and the switches in a contrast theme. A failed check exits
+nonzero.
 
 ## Browser languages and locale compatibility
 

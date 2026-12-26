@@ -35,12 +35,13 @@ Deneb.motion = {
     },
 
     /* Pressing a jog button leaves the field first, so both refuse the same
-     * step. The error of the first is enough while it is the latest one. */
+     * step. The error of the first is enough and stays for the press. */
     setStepFromInput: function(pressed) {
         var input = document.getElementById('motion-step-input');
         if (!input) return true;
         var shown = !!pressed && !!this.alert && this.alert === Deneb.ui.error;
         var accepted = this.setStep(input.value, shown);
+        if (shown && !accepted) Deneb.ui.newError = true;
         if (pressed) this.alert = null;
         return accepted;
     }
@@ -76,19 +77,29 @@ Deneb.init = function() {
     /* Load locale */
     Deneb.i18n.load();
 
+    document.addEventListener('click', function() { Deneb.ui.newError = false; }, true);
+    document.addEventListener('click', function(event) {
+        var control = event.target.closest('a, button');
+        if (control) Deneb.ui.clearError(control);
+    });
+
     // Translated links and live status can wrap the sticky header. Leave
     // room for the focus outline even when rotating with a control focused.
     if (window.ResizeObserver && CSS.supports('selector(:focus-visible)')) {
         var header = document.querySelector('header');
+        var notice = document.getElementById('error-notice');
         var revealControl = function() {
             var el = document.activeElement;
-            if (el && el.matches('main :focus-visible, aside :focus-visible'))
+            if (el && el.matches('main :focus-visible, #connection-help :focus-visible'))
                 el.scrollIntoView({block: 'nearest', inline: 'nearest'});
         };
-        new ResizeObserver(function() {
-            document.documentElement.style.scrollPaddingTop = (header.offsetHeight + 5) + 'px';
+        var resized = new ResizeObserver(function() {
+            document.documentElement.style.scrollPaddingTop =
+                (header.offsetHeight + notice.offsetHeight + 5) + 'px';
             revealControl();
-        }).observe(header);
+        });
+        resized.observe(header);
+        resized.observe(notice);
         document.addEventListener('focusin', revealControl);
     }
 

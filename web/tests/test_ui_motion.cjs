@@ -612,6 +612,7 @@ assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.j
 
 function checkCancelFocus() {
     const header = {offsetHeight: 138};
+    const notice = {offsetHeight: 0};
     const style = {};
     const listeners = {};
     let resize;
@@ -619,14 +620,15 @@ function checkCancelFocus() {
         body: {hasAttribute: () => false},
         documentElement: {style},
         querySelector: selector => selector === 'header' ? header : null,
-        addEventListener(type, listener) { listeners[type] = listener; }
+        getElementById: id => id === 'error-notice' ? notice : null,
+        addEventListener(type, listener, first) { listeners[(first ? 'first ' : '') + type] = listener; }
     };
     const dashboard = {
         document, location: {hash: '#/control'}, addEventListener() {},
         CSS: {supports: selector => selector === 'selector(:focus-visible)'},
         ResizeObserver: class {
             constructor(callback) { this.callback = callback; }
-            observe(target) { assert.equal(target, header); resize = this.callback; }
+            observe(target) { assert.ok(target === header || target === notice); resize = this.callback; }
         },
         Deneb: {
             api: {get: async () => ({setup_complete: true}), connectSSE() {}, onStatus() {}, pollStatus() {}},
@@ -654,6 +656,46 @@ function checkCancelFocus() {
     header.offsetHeight = 118; // Rotate while Pause still has focus.
     resize();
     assert.deepEqual(scrolls[1], ['123px', 'nearest', 'nearest']);
+    notice.offsetHeight = 40; // An error covers the top of the page.
+    resize();
+    assert.deepEqual(scrolls[2], ['163px', 'nearest', 'nearest']);
+
+    // Using a button or link removes the error before it, but not its own.
+    const message = fields['error-text'] = element();
+    const panel = fields['error-notice'] = {hidden: true};
+    message.removeAttribute = () => {};
+    const press = (selector, action) => {
+        const target = {closest: wanted => wanted.split(', ').includes(selector) ? {id: 'fixture'} : null};
+        listeners['first click']({target});
+        if (action) action();
+        listeners.click({target});
+        return panel.hidden ? null : message.textContent;
+    };
+    ui.showError('A');
+    assert.equal(press('input'), 'A');
+    assert.equal(press('button', () => ui.showError('B')), 'B');
+    assert.equal(press('a'), null);
+    delete fields['error-text'];
+    delete fields['error-notice'];
+}
+
+// An outline of 3:1 shows where a field or switch is (WCAG 1.4.11).
+{
+    const css = fs.readFileSync(path.join(__dirname, '../www/css/style.css'), 'utf8');
+    const light = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
+        .map(part => part <= .04045 ? part / 12.92 : ((part + .055) / 1.055) ** 2.4)
+        .reduce((sum, part, at) => sum + part * [.2126, .7152, .0722][at], 0);
+    const themes = [...css.matchAll(/:root \{([^}]*--bg[^}]*)\}/g)].map(([, body]) =>
+        Object.fromEntries([...body.matchAll(/--(\w+): (#\w+)/g)].map(([, name, color]) =>
+            [name, color.length === 4 ? color.replace(/\w/g, '$&$&') : color])));
+    assert.equal(themes.length, 2);
+    for (const theme of themes) {
+        for (const around of ['card', 'bg', 'well']) {
+            const [dark, bright] = [light(theme.field), light(theme[around])].sort((a, b) => a - b);
+            assert.ok((bright + .05) / (dark + .05) >= 3, theme.field + ' on ' + theme[around]);
+        }
+    }
+    assert.match(css, /\.input, \.toggle button \{ border-color: var\(--field\); \}/);
 }
 
 async function checkRecovery(app) {
@@ -902,51 +944,56 @@ async function checkRecovery(app) {
     // refuse the jog too, not move by the step from before.
     const stepField = Object.assign(fields['motion-step-input'] = element(), {value: '10'});
     const described = fields['motion-distance'] = element();
-    const alerts = context.document.body = element();
-    const expiry = [], timeout = context.setTimeout;
-    context.setTimeout = (fn, ms) => { assert.equal(ms, 3000); expiry.push(fn); };
-    const limits = app.i18n.t('web.control.step_invalid');
-    const fade = () => {
-        alerts.childNodes.forEach(toast => { toast.remove = () => {}; });
-        expiry.splice(0).forEach(fn => fn());
+    const alerts = fields['error-text'] = {
+        said: [],
+        get textContent() { return this.said.at(-1) ?? ''; },
+        set textContent(text) { this.said.push(text); },
+        removeAttribute() {}
     };
+    const shown = fields['error-notice'] = {hidden: true};
+    const limits = app.i18n.t('web.control.step_invalid');
+    const press = () => { ui.newError = false; app.jog('X', 1); };
     for (const bad of ['', '0', '51', '2.5', 'abc']) {
         stepField.value = bad;
+        shown.hidden = true;
+        alerts.said = [];
         app.motion.setStepFromInput();
         ui.updateStatus(idle);
-        app.jog('X', 1);
+        assert.equal(shown.hidden, false);
+        press();
         assert.equal(commands.length, 8, 'moved with the step ' + JSON.stringify(bad));
         assert.equal(stepField.value, bad);
-        // The field and the buttons say why, and one press alerts once.
+        // The field and the buttons say why, and one press says it once.
         assert.equal(stepField['aria-invalid'], 'true');
         assert.equal(described.textContent, limits);
-        assert.deepEqual(alerts.childNodes.map(toast => toast.textContent), [limits]);
-        // The next press says it again, and so does one after the alert faded.
-        app.jog('X', 1);
-        assert.equal(alerts.childNodes.length, 2);
+        assert.deepEqual(alerts.said, [limits]);
+        assert.equal(ui.newError, true, 'the press keeps the message');
+        // The next press says it again, and so does one after Dismiss.
+        press();
+        assert.deepEqual(alerts.said, [limits, limits]);
         app.motion.setStepFromInput();
-        fade();
-        app.jog('X', 1);
-        assert.equal(alerts.childNodes.length, 4);
-        // An error in between covers the reason, so the press gives it again.
+        ui.newError = false;
+        ui.clearError({id: 'fixture'});
+        assert.equal(shown.hidden, true);
+        alerts.said = [];
+        press();
+        assert.deepEqual(alerts.said, [limits]);
+        // An error in between replaces the reason, so the press gives it again.
         app.motion.setStepFromInput();
         ui.showError('Fixture');
-        app.jog('X', 1);
-        assert.deepEqual(alerts.childNodes.slice(4).map(toast => toast.textContent), [limits, 'Fixture', limits]);
-        fade();
+        press();
+        assert.deepEqual(alerts.said, [limits, limits, 'Fixture', limits]);
         // Going back to the field keeps the reason.
-        alerts.childNodes.length = 0;
         context.document.activeElement = stepField;
         ui.updateStatus(idle);
         assert.equal(described.textContent, limits);
         delete context.document.activeElement;
     }
-    // Two failures of anything else are two alerts, also with the same words.
+    // Two failures of anything else are said twice, also with the same words.
+    alerts.said = [];
     ui.showError('Fixture');
     ui.showError('Fixture');
-    assert.equal(alerts.childNodes.length, 2);
-    fade();
-    alerts.childNodes.length = 0;
+    assert.deepEqual(alerts.said, ['Fixture', 'Fixture']);
     // A preset or a valid entry replaces it.
     app.setMotionStep(1);
     assert.equal(stepField.value, '1');
@@ -958,11 +1005,10 @@ async function checkRecovery(app) {
     assert.equal(stepField.value, '7');
     app.jog('X', -1);
     assert.deepEqual(commands.splice(8), [['X', 1], ['X', -7]]);
-    assert.equal(alerts.childNodes.length, 0);
     await new Promise(setImmediate);
     app.setMotionStep(10);
-    context.setTimeout = timeout;
-    delete context.document.body;
+    delete fields['error-text'];
+    delete fields['error-notice'];
     delete fields['motion-distance'];
     delete fields['motion-step-input'];
 
@@ -2368,32 +2414,33 @@ jobsLogin().catch(error => { console.error(error); process.exitCode = 1; });
 // Drive the real Settings and setup handlers. Each password message uses the
 // page language and follows a switch while it shows.
 async function passwordMessages() {
-    const toasts = [], timers = [];
     const node = () => {
         const attributes = {};
         return {
             textContent: '', value: '',
             setAttribute(name, value) { attributes[name] = String(value); },
             getAttribute(name) { return attributes[name] ?? null; },
-            removeAttribute(name) { delete attributes[name]; },
-            remove() { toasts.splice(toasts.indexOf(this), 1); }
+            removeAttribute(name) { delete attributes[name]; }
         };
     };
+    // The header keeps the error on every page.
+    const notice = {hidden: true}, error = node();
+    const shown = () => notice.hidden ? [] : [error.textContent];
     const elements = {};
     let reply;
     const answer = (status, data) => ({status, ok: status === 200, json: async () => data});
     const client = {
         window: {location: {protocol: 'https:', hash: '#/settings'}},
         document: {
-            addEventListener() {}, createElement: node, documentElement: {},
-            body: {appendChild: toast => toasts.push(toast)},
-            getElementById: id => elements[id] || null,
+            addEventListener() {}, documentElement: {},
+            getElementById: id => id === 'error-notice' ? notice :
+                id === 'error-text' ? error : elements[id] || null,
             querySelectorAll: selector => selector !== '[data-i18n]' ? [] :
-                [...toasts, ...Object.values(elements)].filter(el => el.getAttribute('data-i18n'))
+                [error, ...Object.values(elements)].filter(el => el.getAttribute('data-i18n'))
         },
         localStorage: {getItem: () => null, setItem() {}, removeItem() {}},
         EventSource: function() { this.addEventListener = this.close = () => {}; },
-        setTimeout: (fn, ms) => { if (ms === 3000) timers.push(fn); }, clearTimeout() {},
+        setTimeout() {}, clearTimeout() {},
         fetch: async url => {
             if (url.endsWith('/deneb/setup')) return reply();
             if (url.endsWith('/deneb/config')) return answer(200, {auth_enabled: true});
@@ -2404,6 +2451,9 @@ async function passwordMessages() {
     for (const file of ['i18n', 'api', 'ui', 'app'])
         vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
     const {Deneb: app} = client;
+    const next = {id: 'next', focus() { client.document.activeElement = next; }};
+    const press = control => { app.ui.newError = false; app.ui.clearError(control); };
+    const clear = () => { press(next); assert.deepEqual(shown(), []); };
     const accepted = () => answer(200, {token: 'fixture', expires: Date.now() / 1000 + 600});
     const text = (lang, key) => require('../www/locales/' + lang + '.json')[key];
     // The page templates own the elements and their live regions.
@@ -2417,7 +2467,7 @@ async function passwordMessages() {
     }
     const languages = ['nl', 'de', 'fr', 'zh-Hans', 'en'];
     for (const [at, lang] of languages.entries()) {
-        const next = languages[(at + 1) % languages.length];
+        const other = languages[(at + 1) % languages.length];
         for (const [page, key, act] of [
             ['settings', 'web.settings.password_required', () => app.toggleAuth()],
             ['setup', 'web.setup.mismatch', () => {
@@ -2430,13 +2480,10 @@ async function passwordMessages() {
             open(page);
             reply = () => assert.fail('no request without a usable password');
             act();
-            assert.equal(toasts.length, 1);
-            assert.equal(toasts[0].getAttribute('role'), 'alert');
-            assert.equal(toasts[0].textContent, text(lang, key));
-            await app.i18n.load(next);
-            assert.equal(toasts[0].textContent, text(next, key), key + ' keeps ' + lang);
-            timers.splice(0).forEach(expire => expire());
-            assert.equal(toasts.length, 0);
+            assert.deepEqual(shown(), [text(lang, key)]);
+            await app.i18n.load(other);
+            assert.deepEqual(shown(), [text(other, key)], key + ' keeps ' + lang);
+            clear();
         }
 
         // A change that worked is a status next to the button, never an alert.
@@ -2445,12 +2492,12 @@ async function passwordMessages() {
         elements['new-password'].value = 'example';
         reply = accepted;
         await app.changePassword();
-        assert.deepEqual(toasts.map(toast => toast.textContent), []);
+        assert.deepEqual(shown(), []);
         const result = elements['auth-result'];
         assert.equal(result.getAttribute('role'), 'status');
         assert.equal(result.textContent, text(lang, 'web.settings.password_changed'));
-        await app.i18n.load(next);
-        assert.equal(result.textContent, text(next, 'web.settings.password_changed'));
+        await app.i18n.load(other);
+        assert.equal(result.textContent, text(other, 'web.settings.password_changed'));
 
         // The next attempt drops it for good, whatever its outcome.
         reply = () => {
@@ -2460,8 +2507,8 @@ async function passwordMessages() {
         await app.changePassword();
         await app.i18n.load(lang);
         assert.equal(result.textContent, '');
-        assert.deepEqual(toasts.map(toast => toast.textContent), ['Access unchanged']);
-        timers.splice(0).forEach(expire => expire());
+        assert.deepEqual(shown(), ['Access unchanged']);
+        clear();
     }
     // Settings can close, and open again, before the reply arrives. The new
     // page shows no result of the earlier change, also after a switch. A
@@ -2485,8 +2532,8 @@ async function passwordMessages() {
             await app.changePassword();
         }
         await app.i18n.load('fr');
-        assert.deepEqual(toasts.map(toast => toast.textContent), alerts);
-        timers.splice(0).forEach(expire => expire());
+        assert.deepEqual(shown(), alerts);
+        clear();
         if (pages.at(-1) !== 'settings') continue;
         const line = elements['auth-result'];
         assert.equal(line.textContent, '', from + ' confirms on a new Settings page');
@@ -2496,6 +2543,23 @@ async function passwordMessages() {
         reply = accepted;
         await app.changePassword();
         assert.equal(line.textContent, text('fr', 'web.settings.password_changed'));
+    }
+
+    // Dismiss returns to what was used before, or to the page if that is gone.
+    let inPage = 0;
+    elements.content = {focus() { inPage++; }};
+    const dismiss = {id: 'error-dismiss'};
+    for (const [last, focused, page] of [[next, next, 0],
+        [{id: 'gone', focus() {}}, dismiss, 1]]) {
+        app.ui.newError = false;
+        app.ui.showError('Fixture');
+        app.ui.clearError(last);
+        assert.deepEqual(shown(), ['Fixture']);
+        client.document.activeElement = dismiss;
+        press(dismiss);
+        assert.deepEqual(shown(), []);
+        assert.equal(client.document.activeElement, focused);
+        assert.equal(inPage, page);
     }
 }
 passwordMessages().catch(error => { console.error(error); process.exitCode = 1; });
