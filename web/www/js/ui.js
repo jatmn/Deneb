@@ -8,9 +8,9 @@ var Deneb = Deneb || {};
 Deneb.ui = {
     lastStatus: null,
 
-    focusPage: function() {
+    focusPage: function(stay) {
         var content = document.getElementById('content');
-        window.scrollTo(0, 0);
+        if (!stay) window.scrollTo(0, 0);
         (content.hidden ? document.getElementById('connection-link') : content).focus({preventScroll: true});
     },
 
@@ -55,6 +55,8 @@ Deneb.ui = {
             return;
         }
         this.setTrustedStaticHtml(content, html);
+        var notice = document.getElementById('error-notice');
+        if (notice && !this.error) notice.hidden = true;
         content.querySelector('h1').id = 'page-heading';
         this.currentPage = name;
         Deneb.i18n.apply();
@@ -793,14 +795,16 @@ Deneb.ui = {
         return m + 'm';
     },
 
-    /* An error below the navigation. It stays until the next button or link
-     * is used. With its catalog key it follows a language switch. */
+    /* An error at the bottom of the window. It stays until the next button or
+     * link is used. With its catalog key it follows a language switch. */
     showError: function(msg, key) {
         var text = document.getElementById('error-text');
         this.newError = true;
         if (key) text.setAttribute('data-i18n', key);
         else text.removeAttribute('data-i18n');
-        document.getElementById('error-notice').hidden = false;
+        var notice = document.getElementById('error-notice');
+        notice.hidden = false;
+        notice.style.visibility = '';
         text.textContent = msg;
         return (this.error = {});
     },
@@ -812,14 +816,14 @@ Deneb.ui = {
         if (!dismiss) this.lastControl = control;
         if (this.newError) return;
         this.error = null;
-        document.getElementById('error-notice').hidden = true;
-        document.getElementById('error-text').textContent = '';
+        // Keep its space until the page changes. At the end of the page,
+        // everything would move down while someone presses a button again.
+        document.getElementById('error-notice').style.visibility = 'hidden';
         if (!dismiss) return;
         // Dismiss is gone now. Return to what was used before it.
         var last = this.lastControl;
         if (last) last.focus({preventScroll: true});
-        if (!last || document.activeElement !== last)
-            document.getElementById('content').focus({preventScroll: true});
+        if (!last || document.activeElement !== last) this.focusPage(true);
     },
 
     cancelProfile: function() {

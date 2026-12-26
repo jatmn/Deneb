@@ -94,8 +94,9 @@ Deneb.init = function() {
                 el.scrollIntoView({block: 'nearest', inline: 'nearest'});
         };
         var resized = new ResizeObserver(function() {
-            document.documentElement.style.scrollPaddingTop =
-                (header.offsetHeight + notice.offsetHeight + 5) + 'px';
+            var style = document.documentElement.style;
+            style.scrollPaddingTop = (header.offsetHeight + 5) + 'px';
+            style.scrollPaddingBottom = (notice.offsetHeight + 5) + 'px';
             revealControl();
         });
         resized.observe(header);

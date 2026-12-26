@@ -393,11 +393,12 @@ on **Touch sounds** and **Reject jobs with G-code warnings** three
 times each. It checks that the status stays busy until the read-back,
 then shows “Saved” for a matching value, the changed message and the
 current value for a different one, and no result after Retry follows a
-failed read-back. It causes one error without sending a request and checks
-that the message leaves the navigation free and moves nothing, and that
-**Dismiss** returns the focus. In Chromium and Firefox it also checks the
-navigation and the switches in a contrast theme. A failed check exits
-nonzero.
+failed read-back. It causes errors without sending a request and checks
+that the message moves nothing, that it covers neither the navigation,
+**Cancel Print**, the last button of the page nor the help link during an
+outage, and that **Dismiss** returns the focus. In Chromium and Firefox it
+also checks the navigation and the switches in a contrast theme. A failed
+check exits nonzero.
 
 ## Browser languages and locale compatibility
 

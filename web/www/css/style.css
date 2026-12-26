@@ -236,10 +236,11 @@ label:not([hidden]) { display: block; margin-top: 8px; }
 #firmware-card a, #about-legal { color: var(--accent); }
 #firmware-result p { padding: 6px 0; border-bottom: 1px solid var(--line); }
 
-/* Over the page, so that no button moves while someone is pressing it. */
+/* The last part of the page, held at the bottom of the window. Nothing above
+ * it moves, and everything can be scrolled clear of it. */
 #error-notice:not([hidden]) {
-    position: absolute;
-    inset: 100% 0 auto;
+    position: sticky;
+    bottom: 0;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -249,6 +250,7 @@ label:not([hidden]) { display: block; margin-top: 8px; }
     color: var(--card);
     overflow-wrap: anywhere;
 }
+#error-dismiss { flex-shrink: 0; outline-color: var(--card); }
 
 /* Jobs */
 #jobs-notices { grid-column: 1 / -1; border-top: 3px solid var(--accent); }

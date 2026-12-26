@@ -649,37 +649,48 @@ function checkCancelFocus() {
     document.activeElement = {
         ...fields['pause-print-btn'],
         matches: selector => selector.includes('main :focus-visible'),
-        scrollIntoView({block, inline}) { scrolls.push([style.scrollPaddingTop, block, inline]); }
+        scrollIntoView({block, inline}) {
+            scrolls.push([style.scrollPaddingTop, style.scrollPaddingBottom, block, inline]);
+        }
     };
     listeners.focusin();
-    assert.deepEqual(scrolls, [['143px', 'nearest', 'nearest']]);
+    assert.deepEqual(scrolls, [['143px', '5px', 'nearest', 'nearest']]);
     header.offsetHeight = 118; // Rotate while Pause still has focus.
     resize();
-    assert.deepEqual(scrolls[1], ['123px', 'nearest', 'nearest']);
-    notice.offsetHeight = 40; // An error covers the top of the page.
+    assert.deepEqual(scrolls[1], ['123px', '5px', 'nearest', 'nearest']);
+    notice.offsetHeight = 40; // An error at the bottom of the window.
     resize();
-    assert.deepEqual(scrolls[2], ['163px', 'nearest', 'nearest']);
+    assert.deepEqual(scrolls[2], ['123px', '45px', 'nearest', 'nearest']);
 
     // Using a button or link removes the error before it, but not its own.
     const message = fields['error-text'] = element();
-    const panel = fields['error-notice'] = {hidden: true};
+    const panel = fields['error-notice'] = {hidden: true, style: {}};
     message.removeAttribute = () => {};
     const press = (selector, action) => {
         const target = {closest: wanted => wanted.split(', ').includes(selector) ? {id: 'fixture'} : null};
         listeners['first click']({target});
         if (action) action();
         listeners.click({target});
-        return panel.hidden ? null : message.textContent;
+        return panel.style.visibility ? null : message.textContent;
     };
     ui.showError('A');
     assert.equal(press('input'), 'A');
     assert.equal(press('button', () => ui.showError('B')), 'B');
+    // Its space stays until the page changes. An error of that moment stays too.
     assert.equal(press('a'), null);
+    assert.equal(panel.hidden, false);
+    ui.showPage('control');
+    assert.equal(panel.hidden, true);
+    ui.showError('C');
+    ui.showPage('control');
+    assert.ok(!panel.hidden && !panel.style.visibility);
+    ui.error = null;
     delete fields['error-text'];
     delete fields['error-notice'];
 }
 
-// An outline of 3:1 shows where a field or switch is (WCAG 1.4.11).
+// An outline of 3:1 shows where a field or switch is, and that Dismiss has
+// the focus (WCAG 1.4.11).
 {
     const css = fs.readFileSync(path.join(__dirname, '../www/css/style.css'), 'utf8');
     const light = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
@@ -690,12 +701,13 @@ function checkCancelFocus() {
             [name, color.length === 4 ? color.replace(/\w/g, '$&$&') : color])));
     assert.equal(themes.length, 2);
     for (const theme of themes) {
-        for (const around of ['card', 'bg', 'well']) {
-            const [dark, bright] = [light(theme.field), light(theme[around])].sort((a, b) => a - b);
-            assert.ok((bright + .05) / (dark + .05) >= 3, theme.field + ' on ' + theme[around]);
+        for (const [line, around] of [['field', 'card'], ['field', 'bg'], ['field', 'well'], ['card', 'error']]) {
+            const [dark, bright] = [light(theme[line]), light(theme[around])].sort((a, b) => a - b);
+            assert.ok((bright + .05) / (dark + .05) >= 3, theme[line] + ' on ' + theme[around]);
         }
     }
     assert.match(css, /\.input, \.toggle button \{ border-color: var\(--field\); \}/);
+    assert.match(css, /#error-dismiss \{[^}]* outline-color: var\(--card\); \}/);
 }
 
 async function checkRecovery(app) {
@@ -950,7 +962,7 @@ async function checkRecovery(app) {
         set textContent(text) { this.said.push(text); },
         removeAttribute() {}
     };
-    const shown = fields['error-notice'] = {hidden: true};
+    const shown = fields['error-notice'] = {hidden: true, style: {}};
     const limits = app.i18n.t('web.control.step_invalid');
     const press = () => { ui.newError = false; app.jog('X', 1); };
     for (const bad of ['', '0', '51', '2.5', 'abc']) {
@@ -959,7 +971,7 @@ async function checkRecovery(app) {
         alerts.said = [];
         app.motion.setStepFromInput();
         ui.updateStatus(idle);
-        assert.equal(shown.hidden, false);
+        assert.ok(!shown.hidden && !shown.style.visibility);
         press();
         assert.equal(commands.length, 8, 'moved with the step ' + JSON.stringify(bad));
         assert.equal(stepField.value, bad);
@@ -974,7 +986,7 @@ async function checkRecovery(app) {
         app.motion.setStepFromInput();
         ui.newError = false;
         ui.clearError({id: 'fixture'});
-        assert.equal(shown.hidden, true);
+        assert.equal(shown.style.visibility, 'hidden');
         alerts.said = [];
         press();
         assert.deepEqual(alerts.said, [limits]);
@@ -2423,9 +2435,9 @@ async function passwordMessages() {
             removeAttribute(name) { delete attributes[name]; }
         };
     };
-    // The header keeps the error on every page.
-    const notice = {hidden: true}, error = node();
-    const shown = () => notice.hidden ? [] : [error.textContent];
+    // The error is outside the pages and stays on every one.
+    const notice = {hidden: true, style: {}}, error = node();
+    const shown = () => notice.hidden || notice.style.visibility ? [] : [error.textContent];
     const elements = {};
     let reply;
     const answer = (status, data) => ({status, ok: status === 200, json: async () => data});
@@ -2548,9 +2560,12 @@ async function passwordMessages() {
     // Dismiss returns to what was used before, or to the page if that is gone.
     let inPage = 0;
     elements.content = {focus() { inPage++; }};
+    elements['connection-link'] = {focus() { inPage += 10; }};
     const dismiss = {id: 'error-dismiss'};
     for (const [last, focused, page] of [[next, next, 0],
-        [{id: 'gone', focus() {}}, dismiss, 1]]) {
+        [{id: 'gone', focus() {}}, dismiss, 1],
+        [{id: 'hidden by an outage', focus() {}}, dismiss, 11]]) {
+        elements.content.hidden = page === 11;
         app.ui.newError = false;
         app.ui.showError('Fixture');
         app.ui.clearError(last);

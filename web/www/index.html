@@ -34,16 +34,16 @@
             <button id="cancel-dismiss" type="button" data-i18n="web.control.cancel_dismiss"
                     onclick="document.getElementById('cancel-notice').hidden = true">Dismiss</button>
         </div>
-        <!-- Using any button or link removes it, see clearError in ui.js. -->
-        <div id="error-notice" hidden>
-            <span id="error-text" role="alert"></span>
-            <button id="error-dismiss" type="button" data-i18n="web.control.cancel_dismiss">Dismiss</button>
-        </div>
     </header>
     <div id="connection-help" role="status" hidden>
         <a id="connection-link" href="maintenance.html" data-i18n="web.error.connection">Live status unavailable. Check the printer before retrying.</a>
     </div>
     <main id="content" tabindex="-1" aria-labelledby="page-heading"></main>
+    <!-- Using any button or link removes it, see clearError in ui.js. -->
+    <aside id="error-notice" hidden>
+        <span id="error-text" role="alert"></span>
+        <button id="error-dismiss" type="button" data-i18n="web.control.cancel_dismiss">Dismiss</button>
+    </aside>
 
     <script src="js/i18n.js"></script>
     <script src="js/api.js"></script>
