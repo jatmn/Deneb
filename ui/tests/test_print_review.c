@@ -40,7 +40,8 @@ bool usb_media_print_current(const usb_print_mount_t *receipt, int fd)
 {
     return !atomic_load(&removed) && receipt->disk == 123 && receipt->mount == 456 && fd >= 0;
 }
-void usb_media_unpublish(void) {}
+static unsigned detached;
+void usb_media_unpublish(void) { ++detached; }
 unsigned long long usb_media_id(int fd) { (void)fd; abort(); } /* Never use a private mount here. */
 
 /* The FAT attributes of the simulated stick, by inode. */
@@ -946,6 +947,56 @@ static const char *older_material(void)
     static deneb_print_profile_materials_t materials;
     assert(!deneb_print_profile_read_materials(&materials));
     return materials.older;
+}
+
+static void start_from_usb(void)
+{
+    screen_mgr_replace(&screen_print);
+    open_file("match.gcode");
+    click(locale_get("print.start"));
+    assert(names_start());
+}
+
+/* Leaving the page detaches the drive, but not before the service has opened
+ * the file of a direct start. */
+static void check_drive_of_start(void)
+{
+    printer_state_t idle = observed;
+    int sent = sent_jobs;
+
+    start_from_usb();
+    unsigned before = detached;
+    observed.is_printing = true;
+    strcpy(observed.current_req, DENEB_PRINT_REQ_PREPARE);
+    refresh_page();
+    assert(!strcmp(screen_mgr_current_name(), "menu.status"));
+    for (int i = 0; i < 40; ++i)
+        refresh_page();
+    assert(detached == before);
+    strcpy(observed.current_req, DENEB_PRINT_REQ_PRINTING);
+    refresh_page();
+    assert(detached == before + 1 && !detach_timer);
+    observed = idle;
+
+    /* The user leaves first, and no report of the job arrives. */
+    start_from_usb();
+    before = detached;
+    screen_mgr_replace(&screen_status);
+    for (int ms = 500; ms < DENEB_STATUS_STALE_MS; ms += 500)
+        refresh_page();
+    assert(detached == before);
+    refresh_page();
+    assert(detached == before + 1 && !detach_timer);
+
+    /* An opened page keeps its own drive, and one without a start lets go. */
+    start_from_usb();
+    before = detached;
+    screen_mgr_replace(&screen_print);
+    assert(!detach_timer);
+    screen_mgr_replace(&screen_status);
+    assert(detached == before + 1 && !detach_timer);
+    screen_mgr_replace(&screen_print);
+    sent_jobs = sent;
 }
 
 /* PLA is selected for the next load, but nothing was loaded since the ABS.
@@ -1866,6 +1917,7 @@ static void check_pages(const char *dir)
     assert(sent_jobs == 1 && !strcmp(screen_mgr_current_name(), "menu.print"));
     assert(!picture.data && preview_fd < 0);
     check_ended_start();
+    check_drive_of_start();
 
     /* Leave a pending read, then review a file changed before its read.
      * Neither result may appear on the new page. */

@@ -629,6 +629,35 @@ static struct {
     bool failed, old_error;
 } started;
 
+#ifdef PRINT_USB_MOUNT
+/* The service reports a job before it has opened the file: on a slow card,
+ * the check of the card comes first. The drive of a direct start therefore
+ * stays attached until the preparation is over, also when this page closes. */
+static lv_timer_t *detach_timer;
+static bool direct_start;
+
+static void detach_drive(lv_timer_t *timer)
+{
+    const printer_state_t *s = backend_get_state();
+    bool active = s && s->connected && (s->is_printing || s->is_paused);
+    if (active ? !strcmp(s->current_req, DENEB_PRINT_REQ_PREPARE) :
+                 lv_tick_elaps(started.sent) < DENEB_STATUS_STALE_MS)
+        return;
+    lv_timer_delete(timer);
+    detach_timer = NULL;
+    usb_media_unpublish();
+}
+
+static void close_drive(void)
+{
+    if (direct_start)
+        detach_timer = lv_timer_create(detach_drive, 250, NULL);
+    else
+        usb_media_unpublish();
+    direct_start = false;
+}
+#endif
+
 static void stop_following(void)
 {
     if (started.timer)
@@ -719,6 +748,9 @@ static void start_reviewed_job(void)
         fprintf(stderr, "touch-ui: failed to send REVIEWED_JOB command for %s\n", path);
     }
     stop_following();
+#ifdef PRINT_USB_MOUNT
+    direct_start = !strncmp(path, USB_PRINT_PREFIX, strlen(USB_PRINT_PREFIX));
+#endif
     started.sent = lv_tick_get();
     started.refusal = refusal;
     started.failed = sent != 0;
@@ -2040,6 +2072,10 @@ static lv_obj_t *print_create(void)
 {
 #ifdef PRINT_USB_MOUNT
     atomic_store(&print_closed, false);
+    /* The new listing attaches the drive again. */
+    if (detach_timer)
+        lv_timer_delete(detach_timer);
+    detach_timer = NULL;
 #endif
     print_layout();
 #ifdef DENEB_RAM_PREVIEW
@@ -2058,9 +2094,9 @@ static lv_obj_t *print_create(void)
 static void print_destroy(void)
 {
 #ifdef PRINT_USB_MOUNT
-    /* A started print already holds its file. Detaching never stops it. */
+    /* A print that holds its file goes on without the attached drive. */
     atomic_store(&print_closed, true);
-    usb_media_unpublish();
+    close_drive();
 #endif
 #ifdef DENEB_RAM_PREVIEW
     listed_drive = chosen_drive = 0;
