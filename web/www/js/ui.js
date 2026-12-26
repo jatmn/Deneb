@@ -751,19 +751,14 @@ Deneb.ui = {
 
     /* Simple toast. With its catalog key it follows a language switch. */
     showError: function(msg, key) {
-        // Leaving a field and pressing a button can refuse the same entry.
-        var shown = this.toast;
-        if (shown && shown.textContent === msg) return;
-        var toast = this.toast = document.createElement('div');
+        var toast = document.createElement('div');
         toast.className = 'toast';
         toast.setAttribute('role', 'alert');
         if (key) toast.setAttribute('data-i18n', key);
         toast.textContent = msg;
         document.body.appendChild(toast);
-        setTimeout(function() {
-            toast.remove();
-            if (Deneb.ui.toast === toast) Deneb.ui.toast = null;
-        }, 3000);
+        setTimeout(function() { toast.remove(); }, 3000);
+        return toast;
     },
 
     cancelProfile: function() {

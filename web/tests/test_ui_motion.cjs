@@ -867,11 +867,12 @@ async function checkRecovery(app) {
     const stepField = Object.assign(fields['motion-step-input'] = element(), {value: '10'});
     const described = fields['motion-distance'] = element();
     const alerts = context.document.body = element();
+    alerts.appendChild = toast => alerts.childNodes.push(Object.assign(toast, {isConnected: true}));
     const expiry = [], timeout = context.setTimeout;
     context.setTimeout = (fn, ms) => { assert.equal(ms, 3000); expiry.push(fn); };
     const limits = app.i18n.t('web.control.step_invalid');
     const fade = () => {
-        alerts.childNodes.forEach(toast => { toast.remove = () => {}; });
+        alerts.childNodes.forEach(toast => { toast.remove = () => { toast.isConnected = false; }; });
         expiry.splice(0).forEach(fn => fn());
     };
     for (const bad of ['', '0', '51', '2.5', 'abc']) {
@@ -885,17 +886,27 @@ async function checkRecovery(app) {
         assert.equal(stepField['aria-invalid'], 'true');
         assert.equal(described.textContent, limits);
         assert.deepEqual(alerts.childNodes.map(toast => toast.textContent), [limits]);
-        fade();
-        // A later press says it again. Going back to the field keeps the reason.
+        // The next press says it again, and so does one after the alert faded.
         app.jog('X', 1);
         assert.equal(alerts.childNodes.length, 2);
+        app.motion.setStepFromInput();
         fade();
+        app.jog('X', 1);
+        assert.equal(alerts.childNodes.length, 4);
+        fade();
+        // Going back to the field keeps the reason.
         alerts.childNodes.length = 0;
         context.document.activeElement = stepField;
         ui.updateStatus(idle);
         assert.equal(described.textContent, limits);
         delete context.document.activeElement;
     }
+    // Two failures of anything else are two alerts, also with the same words.
+    ui.showError('Fixture');
+    ui.showError('Fixture');
+    assert.equal(alerts.childNodes.length, 2);
+    fade();
+    alerts.childNodes.length = 0;
     // A preset or a valid entry replaces it.
     app.setMotionStep(1);
     assert.equal(stepField.value, '1');
