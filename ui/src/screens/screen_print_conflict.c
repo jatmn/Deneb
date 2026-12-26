@@ -107,7 +107,7 @@ int print_conflict_has_pending(void)
     if (changing_material && screen_mgr_contains(&screen_material))
         return 0;
     changing_material = false;
-    return deneb_pending_job_file_has_conflict_default() && load_waiting(&job);
+    return load_waiting(&job);
 }
 
 /* Cura, the Web or Digital Factory can answer first, and a new upload can take
