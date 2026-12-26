@@ -353,7 +353,7 @@ for (const name of catalogs) {
     };
     context.document.querySelectorAll = selector => selector === '[data-motion-step]' ? [button] : query(selector);
     const distance = fields['motion-distance'] = {};
-    const draft = fields['motion-step-input'] = {value: '51'};
+    const draft = fields['motion-step-input'] = {value: '51', getAttribute: () => null};
     context.document.activeElement = draft;
     context.Deneb.motion = {currentStep: () => 10};
     ui.currentPage = 'control';
@@ -864,9 +864,16 @@ async function checkRecovery(app) {
 
     // Pressing a jog button leaves the step field first. A refused step must
     // refuse the jog too, not move by the step from before.
-    const stepField = fields['motion-step-input'] = {value: '10'};
-    const refusals = [], showError = ui.showError;
-    ui.showError = message => refusals.push(message);
+    const stepField = Object.assign(fields['motion-step-input'] = element(), {value: '10'});
+    const described = fields['motion-distance'] = element();
+    const alerts = context.document.body = element();
+    const expiry = [], timeout = context.setTimeout;
+    context.setTimeout = (fn, ms) => { assert.equal(ms, 3000); expiry.push(fn); };
+    const limits = app.i18n.t('web.control.step_invalid');
+    const fade = () => {
+        alerts.childNodes.forEach(toast => { toast.remove = () => {}; });
+        expiry.splice(0).forEach(fn => fn());
+    };
     for (const bad of ['', '0', '51', '2.5', 'abc']) {
         stepField.value = bad;
         app.motion.setStepFromInput();
@@ -874,21 +881,38 @@ async function checkRecovery(app) {
         app.jog('X', 1);
         assert.equal(commands.length, 8, 'moved with the step ' + JSON.stringify(bad));
         assert.equal(stepField.value, bad);
-        assert.equal(refusals.splice(0).length, 2);
+        // The field and the buttons say why, and one press alerts once.
+        assert.equal(stepField['aria-invalid'], 'true');
+        assert.equal(described.textContent, limits);
+        assert.deepEqual(alerts.childNodes.map(toast => toast.textContent), [limits]);
+        fade();
+        // A later press says it again. Going back to the field keeps the reason.
+        app.jog('X', 1);
+        assert.equal(alerts.childNodes.length, 2);
+        fade();
+        alerts.childNodes.length = 0;
+        context.document.activeElement = stepField;
+        ui.updateStatus(idle);
+        assert.equal(described.textContent, limits);
+        delete context.document.activeElement;
     }
     // A preset or a valid entry replaces it.
     app.setMotionStep(1);
     assert.equal(stepField.value, '1');
+    assert.equal(stepField['aria-invalid'], 'false');
+    assert.equal(described.textContent, '1');
     app.jog('X', 1);
     stepField.value = '07';
     app.motion.setStepFromInput();
     assert.equal(stepField.value, '7');
     app.jog('X', -1);
     assert.deepEqual(commands.splice(8), [['X', 1], ['X', -7]]);
-    assert.deepEqual(refusals, []);
+    assert.equal(alerts.childNodes.length, 0);
     await new Promise(setImmediate);
     app.setMotionStep(10);
-    ui.showError = showError;
+    context.setTimeout = timeout;
+    delete context.document.body;
+    delete fields['motion-distance'];
     delete fields['motion-step-input'];
 
     // Say what the print service made of a move, until the next one.
