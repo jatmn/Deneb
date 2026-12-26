@@ -1,226 +1,110 @@
-# Stock UI Coverage
+# UltiMaker firmware compared with Deneb
 
-Operator screen catalog: https://deneb3d.dev/docs/touchscreen/
+This lists every function an owner can reach in UltiMaker 2+ Connect
+firmware 1.5.3 and what the Deneb image does instead. It is
+[roadmap Phase 6, Part A, item 1](PLATFORM_MODERNIZATION_ROADMAP.md#part-a---parity-with-ultimaker-firmware).
 
-This compares the stock Cygnus touchscreen menus on an UltiMaker 2+ Connect
-against the current native Deneb LVGL UI. The stock reference was checked
-against the extracted recovery image at `rootfs/home/cygnus/menu`.
+The first comparison was made on 2026-12-23, by reading both sources
+(**SOURCE**). Gaps found then are closed or linked below. The rows marked
+**emulated** also ran in the installed image on an
+[emulated printer](evidence/INSTALLED_IMAGE_EMULATION_2026-12-24.md)
+(**HOST**). No row has been repeated on a printer that runs the installed
+image. The [guide](https://deneb3d.dev/docs/touchscreen/) shows the screens.
 
-> **Scope and plan.** This comparison was made for old Deneb, the stock image
-> with a `.deneb` update package on top, and it covers the touchscreen menus
-> only. Functional parity with UltiMaker firmware is a project goal. The gaps
-> below are closed after the image rollout, in
-> [roadmap Phase 6, Part A](PLATFORM_MODERNIZATION_ROADMAP.md#part-a---parity-with-ultimaker-firmware),
-> which starts by repeating this comparison against the image for every stock
-> function an owner can reach. The update screen described here installs
-> `.deneb` packages and is replaced by the image installer
-> ([roadmap Phase 4](PLATFORM_MODERNIZATION_ROADMAP.md#phase-4---independent-firmware-product)).
+| Word | Meaning |
+| --- | --- |
+| Present | Same function, same use |
+| Replaced | Another design for the same use |
+| Extended | Present, and does more than UltiMaker firmware |
+| Missing | Deneb does not have it. No row has this state now |
+| Dropped | Not wanted, by owner decision |
+| Owner | Built or planned, waiting for an owner decision or a hardware proof |
 
-## Interactive image comparison
+## Start-up, status and idle
 
-The [host comparison](evidence/PRODUCT_PARITY_2026-12-12.md) covers
-development builds. The [single-file RAM check](evidence/USB_REVIEW_2026-12-14.md)
-covered setup, live readings and USB removal during review on one printer.
-Repeat the full comparison on the installed image. The detailed catalog
-below the table describes earlier packages.
+| Function | UltiMaker firmware | Deneb | State |
+| --- | --- | --- | --- |
+| First start | Two welcome pages | Setup wizard for language, card, network and access | Replaced, emulated |
+| Motion at start | Homes all axes at every start | Asks the controller for its state. Moves home when they need to | Replaced, emulated |
+| Controller firmware | Checked and written at every start | Read back at start. Writing on a mismatch is [built but off](https://github.com/jatmn/Deneb/issues/739) | Owner |
+| Status | Name, cloud state and a ready text | Home and Status with live temperatures and connection state | Extended, emulated |
+| Missing microSD card | Fault page | Storage state and what to do. Saved jobs are unavailable | Replaced, emulated |
+| Dimming | Backlight falls to 5 % | The picture is shaded in three steps when idle and cold. The backlight stays on | Replaced, emulated |
+| After an update | One page | [One notice](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md) with both versions | Present, emulated |
+| Newer firmware | Hourly check and a popup | A button that looks only when pressed, in builds with `--release-check` | Dropped as an automatic check |
+| Interrupted print | Asks to clear the plate | [Turns the heaters off](evidence/SERVICE_RESTART_2026-12-24.md), names the print and how far it got, and asks to clear the plate | Extended, emulated. Resume after power loss: Owner |
+| Languages and sounds | None | Seven languages, optional touch sounds and start melody | Extended, languages emulated |
+| Print history | None on the screen | On the touchscreen and in the Web UI | Extended, emulated |
 
-| Owner function | Development state | What remains |
-| --- | --- | --- |
-| Welcome and first setup | Replaced by the setup wizard | Real first start and persistence |
-| Status and fault pages | Missing temperatures show dashes. Real zero readings remain visible. A new fault or file refusal opens its page once from any page, except during setup, factory reset, a running installation or Wi-Fi entry | Check startup, faults and recovery on the installed panel |
-| Recovered print and update success | Replaced by an informational [interrupted-print notice and a one-time update notice](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md) with durable records and host tests. No resume, motion or heating | Power loss and an in-place update on the installed printer. Resume after power loss is an open owner decision |
-| USB job choice and preparation | Paged listing and material and nozzle review. [Job admission](evidence/JOB_ADMISSION_2026-12-14.md) has host tests | Installed USB handling, media changes and actual printing |
-| Brand, type and color | Present for built-ins and imported profiles with all three names, in alphabetical order. [Grouping, order, paging and saving](evidence/MATERIAL_BROWSER_2026-12-14.md) have host tests | Validate on the actual card and screen |
-| Leveling, material change and diagnostics | Guarded actions, USB summary export and a [host example of LAN requests](touchscreen-screens/lan-history.png) | Supervised application checks |
-| Digital Factory | Present with local reconnect coverage | Live clients, pairing, remote prints and sustained load |
-| Wi-Fi without USB | Replaced by client settings over Ethernet and HTTPS | Real association and fallback |
-| Access point and captive portal | Dropped by owner decision | Keep client-only mode |
-| Update notice | Replaced by manual stable-version lookup | Production release and target trust store |
-| Installation, update and reset | [Host packaging rehearsal](evidence/INSTALLED_LAYOUT_2026-12-14.md) and reset confirmation | Both menu paths, persistence, reset and recovery on hardware |
+## Printing
 
-## Remaining Deneb features
+| Function | UltiMaker firmware | Deneb | State |
+| --- | --- | --- | --- |
+| Browse USB | Folders, `.ufp` and `.gcode` | Same | Present, emulated |
+| Preview | Picture, material and time | Also the nozzle, and pictures from G-code. A `.ufp` is saved to the card first | Replaced, emulated |
+| USB drive during a print | Can be removed once the print moves start | A `.gcode` file is read from the drive until the end. The review says so and offers **Save G-code** | Replaced, emulated |
+| Other material or nozzle | Two pages, stop or go on | One page with both, **Cancel** or **Continue Anyway** | Replaced, emulated |
+| Too large for the printer | Checked for `.ufp` | Checked for `.ufp` and `.gcode`, with the reason | Extended, emulated |
+| Unsupported commands | Not checked | [Refused](evidence/JOB_ADMISSION_2026-12-14.md) before heating or moving | Extended, emulated |
+| Preparation | Home, plate, nozzle, prime | Same order. The prime leaves out the [`G10` moves](evidence/GENERATED_G10_2026-12-11.md) that this controller does not know | Present, emulated |
+| Heating time limit | Plate 30 minutes, nozzle 3 minutes | Same limits | Present, emulated |
+| Progress | Picture, material, total and remaining time | Same, with live temperatures | Extended, emulated |
+| Pause and Resume | Retracts, lifts, parks at the front left, cools the nozzle, purges and returns | [Retracts, lifts, parks and cools the nozzle](evidence/PAUSE_PARK_2026-12-23.md). Resume gives back what was pulled back, without a purge. Holds in place when the position is not certain | Present, emulated |
+| Material change during a pause | In the pause menu | [**Material** on Status](evidence/PAUSE_MATERIAL_2026-12-24.md). Resume waits until someone has confirmed what is loaded | Present, emulated |
+| Stop | Asks, then retracts, homes and cools | Asks, then cools. The head stays where it is, because Stop must not depend on a known position | Replaced, emulated |
+| Finish | Cools, retracts, homes and lowers the plate | Same | Present, emulated |
+| Print removal | A question after cooling down | Blocks new prints and motion until **Print removed**, also after a restart | Extended, emulated |
+| Saved jobs | None | List, review, start and delete on both screens | Extended, emulated |
 
-Validate the full screen catalog, Cura failure paths and multi-hour service
-load. Complete local and USB file management. Verify card-backed history
-and recovery after storage errors on the installed printer. A temporary LAN activity record cannot identify
-individual operators. Third-party slicer profiles need real exports and
-supervised prints. Feedback sounds are deferred. No buzzer pin is driven.
+## Material
 
-## Stock Top Level
+| Function | UltiMaker firmware | Deneb | State |
+| --- | --- | --- | --- |
+| Head position for loading | Moves to the front | [Lowers the plate, homes and moves to the front](evidence/MATERIAL_FLOW_2026-12-12.md#head-position-and-hand-steps-on-the-emulated-printer) before it heats | Present, emulated |
+| Load, unload and change steps | Tells the owner to open the feeder and push the filament by hand | Same steps before the feeder moves. **Done** ends a load, and a print [asks](evidence/MATERIAL_FLOW_2026-12-12.md#a-selected-material-before-a-print) until someone has confirmed what is loaded | Extended, emulated |
+| Move material | Forward and back at temperature | 1 mm steps once the temperature is confirmed, also in the Web UI | Present, emulated |
+| Material list | 10 Generic and 64 UltiMaker materials with their temperatures | [10 Generic and 73 UltiMaker materials](evidence/BUILT_IN_MATERIALS_2026-12-24.md) and imported profiles with their temperatures, by [brand, type and color](evidence/MATERIAL_BROWSER_2026-12-14.md) | Extended, emulated |
+| Import | `.ufp` materials from USB | `.xml`, `.fdm_material` and `.material` from USB, and materials from Cura | Replaced, emulated |
 
-Stock `MainMenuPage` exposes:
+## Maintenance
 
-- Select from USB
-- Materials
-- Maintenance
-- Settings
-- Printer name/status header
-- Digital Factory connection indicator
-- Firmware update notification path, which Deneb intentionally does not use
+| Function | UltiMaker firmware | Deneb | State |
+| --- | --- | --- | --- |
+| Heat by hand | Nozzle only. Off when the page closes | Nozzle and plate. Stays on after leaving the page and goes off after [30 minutes without use](../website/content/docs/touchscreen.md#materials-and-temperatures) | Replaced, emulated |
+| Move the plate | Homes, then moves below the nozzle | X, Y and Z in 1, 10 and 50 mm steps. Homes first when the position is not known, the plate before the head, and stops at the ends of each axis | Replaced, emulated |
+| Leveling | Three wheels, 0.1 mm | [Same points and height](evidence/LEVEL_CANCEL_2026-12-12.md#wheel-positions-on-the-emulated-printer), and the page names the wheel to turn | Extended, emulated |
+| Nozzle size | Four sizes | Same, after a question | Present, emulated |
+| Diagnostics | Air Manager, chamber temperature and fan switch | Same | Present |
+| Logs to USB | Seven days of logs and settings | A [short file](evidence/DIAGNOSTIC_SUMMARY_2026-12-12.md) with the state, the last fault and recent events, without names, addresses or settings. Also in the Web UI | Replaced, emulated |
 
-Deneb now exposes:
+## Settings, network, faults and remote use
 
-- Status
-- Print from USB
-- Material
-- Maintenance
-- Manual Control
-- Temperature
-- Settings
-- Drag interaction absent from the tap-only stock UI: vertical swipe scrolling
-  for long content and horizontal sliders for temperature and lighting controls
+| Function | UltiMaker firmware | Deneb | State |
+| --- | --- | --- | --- |
+| Frame light | On by default, on or off | On by default, with brightness | Extended, emulated |
+| Wi-Fi setup | Access point and captive portal | On the touchscreen, from USB and in the Web UI | Dropped and replaced |
+| Ethernet | Automatic | Automatic, or fixed from USB | Extended, emulated |
+| About | Printer ID and certification | Same, with licenses and source offer | Extended, emulated |
+| Faults | ER number, and a button if it can recover | ER number, the controller's words and advice, on both screens | Extended, emulated |
+| Fault during a print | Print ends, heaters off | Same, and the readings stay live | Present, emulated |
+| Digital Factory | Pair, reconnect, disconnect, remote print and actions | Same | Present. The image has not used a real account |
+| Remote firmware update | From Digital Factory | None. Updates come from USB | Dropped |
+| Firmware from USB | Installs UltiMaker firmware | Checks and names the file. Installing is off until recovery is proven on a printer | Owner |
+| Factory reset | Yes | Page with the reason why it is off | Owner |
+| Reformat the card | Yes | Page with the reason why it is off | Owner |
+| Cura over the local network, REST API and Web UI | None | Yes | Extended, emulated |
 
-## Coverage Matrix
+## Differences that stay
 
-| Stock area | Stock options | Deneb status |
-| --- | --- | --- |
-| Print | Select from USB, browse, preview, prepare, pause/resume/abort, conflict/error pages | Partial. USB browse, file selection, explicit start controls, pause/resume/abort controls, preheat Stop availability, and abort status cleanup exist. The [network mismatch page](evidence/PRINT_CONFLICT_2026-12-11.md) shows material and nozzle differences separately on the host. The USB review shows a G-code or UFP preview and opens the same [mismatch page](evidence/PRINT_PREPARATION_2026-12-14.md) on the host. On-image proof and richer error pages remain open. |
-| Materials | Change material, load material, unload material, set material, move material; import material appears inside Set Material as "Add a new material" | Mostly present. Load/unload/change/move shortcuts exist; Set Material writes stock Generic material GUIDs; Import Material reads USB profiles with the catalog's own parser; on the installed image it uses its own [short read-only mount](evidence/INSTALLED_USB_MEDIA_2026-12-14.md). Set Material browses Generic and imported profiles by brand, type and color ([host evidence](evidence/MATERIAL_BROWSER_2026-12-14.md)). Import is only under Set Material, as in stock. |
-| Maintenance | Set nozzle temperature, update firmware, move build plate, level build plate, diagnostics/save logs | Mostly present. Temperature, Deneb package update from USB, move build plate, guided leveling with the calibration card, diagnostics telemetry, Air Manager fan toggle, and stock-shaped log export exist. Deneb intentionally does not install stock UltiMaker firmware updates. |
-| Settings | Set nozzle size, network configuration, Digital Factory, frame lighting, factory reset, about | Mostly present. Nozzle size, network info, USB WiFi/Ethernet config import (installed image: its own short read-only mount, host-tested only), Digital Factory status/disconnect/PIN pairing, frame lighting, factory reset, language, and about exist. |
-| About | About, printer ID, certifications | Present. Deneb About shows version/project info, stock base version, printer ID, and stock certification text. |
-| Startup/status | Welcome/update success, recovered print, faults, cloud state | Partial. Deneb has status and error display, an [interrupted-print notice and a one-time update notice](evidence/RECOVERED_PRINT_UPDATE_NOTICE_2026-12-14.md) (**SOURCE + HOST**). The stock welcome page is replaced by setup. Cloud-state pages are not yet matched, and neither notice is checked on the printer. |
+- The Z motor stays on while the plate heats, so its position stays valid.
+  UltiMaker firmware releases it and homes Z again.
+- A `.gcode` file without size data is accepted. UltiMaker firmware
+  refuses such a `.ufp`.
+- Neither firmware compares a print file's temperatures with a limit of
+  its own. The controller stops at 365 °C (nozzle) and 200 °C (plate).
 
-## Historical gaps on the stock-based packages
+## Resource evidence
 
-These are scheduled in
-[roadmap Phase 6, Part A](PLATFORM_MODERNIZATION_ROADMAP.md#part-a---parity-with-ultimaker-firmware).
-They do not block the image. A gap that
-[PROJECT_STATUS.md](PROJECT_STATUS.md#known-defects-and-safety-blocks) lists
-as a safety or release blocker does.
-
-1. WiFi setup without a USB stick
-
-   Deneb replaces the stock AP/captive-portal wizard with USB `wifi.txt`
-   import. This avoids the stock Tornado wificonnect service. The access
-   point is dropped on purpose and does not come back: Deneb is client only.
-   Deneb will add a WiFi page to the Web UI, reached over Ethernet (owner
-   decision, 2026-12-10; roadmap Phase 6, Part A, item 3). It is not built
-   yet. Operator USB import steps:
-   https://deneb3d.dev/docs/wifi-setup/ and
-   https://deneb3d.dev/docs/ethernet-setup/.
-
-2. Print preparation parity
-
-   Stock has richer UFP/print preparation handling, including thumbnails and
-   material/nozzle conflict pages. Deneb requires selecting a USB file before
-   starting it. For queued network jobs the full touchscreen compares installed
-   and requested material and nozzle values before Continue Anyway or Cancel.
-   Its Change Material opens the Material pages while the job waits.
-   The USB review shows the preview from a G-code header or a UFP archive,
-   or a No preview frame. For a G-code file whose material or nozzle differs,
-   Start opens the same comparison page with Cancel and Continue Anyway
-   ([evidence](evidence/PRINT_PREPARATION_2026-12-14.md)). On the installed
-   build, Save G-code copies a USB G-code file or extracts a UFP model
-   to the approved card and opens the saved job for review. Starting
-   remains a separate action. The review of a saved job can also delete it.
-   RAM provides a read-only preview for both
-   formats. This is **SOURCE + HOST** evidence. The
-   comparison still needs repetition on the image with real slicer files.
-
-3. Material browser depth
-
-   Stock browses materials by brand, type, and color. Deneb sets Generic
-   materials and imports profiles from USB. The interactive build now
-   browses the Generic and imported profiles the same way, in alphabetical
-   order, and saves the choice through Set Material. The image is built
-   from the same Set Material screen. Both are **HOST** evidence only
-   ([record](evidence/MATERIAL_BROWSER_2026-12-14.md)); the image still
-   needs a check with a real card.
-
-4. Startup and status pages
-
-   The stock fault and cloud-state pages are not matched. Setup replaces the
-   welcome page. Deneb shows its own notices for an interrupted print and the
-   first start of a new version (**SOURCE + HOST**). The interrupted-print
-   notice never offers to resume.
-
-## Implemented Native Replacements And Improvements
-
-### Drag interaction
-
-The stock touchscreen was limited to discrete taps. Scrollable Deneb screens
-support controlled vertical swiping, while Temperature, active material
-workflows, and Frame Lighting provide horizontal drag sliders. These gestures
-manipulate content or a visible control; they do not replace explicit screen
-navigation or safety-related actions.
-
-1. Deneb update / install from USB
-
-   Deneb's runtime update screen is Deneb-only. It scans common USB mount
-   points for `.deneb` packages, extracts the selected package to `/tmp/update`,
-   and runs its `update.sh`. It intentionally does not scan for or install
-   UltiMaker `.img` stock firmware updates. No release check is added to this
-   screen: it belongs to the retired update-package lane. The image does not
-   check for a newer release by itself; it gets a "Check for update" button
-   that looks only when pressed (owner decision, 2026-12-10;
-   [roadmap Phase 6, Part A](PLATFORM_MODERNIZATION_ROADMAP.md#part-a---parity-with-ultimaker-firmware),
-   item 3). The [installed developer build](../image/README.md#installed-service-filesystem)
-   can opt in with `--release-check`. The manual stable version lookup
-   has host tests and stays off by default.
-
-2. Network configuration
-
-   Deneb now displays printer/network address information and supports USB
-   WiFi/Ethernet imports from `wifi.txt` and `eth.txt`. On the installed image the
-   touchscreen mounts the drive read-only for each import and checks every
-   setting before it changes anything
-   ([host evidence](evidence/INSTALLED_USB_MEDIA_2026-12-14.md)). See
-   https://deneb3d.dev/docs/wifi-setup/ and
-   https://deneb3d.dev/docs/ethernet-setup/.
-
-3. Build plate leveling
-
-   The wizard visits the back, front right and front left wheel and the back
-   again at 0.1 mm, as on stock, with Deneb-authored macros. The page names the
-   wheel to turn at each stop
-   ([emulated run](evidence/LEVEL_CANCEL_2026-12-12.md#wheel-positions-on-the-emulated-printer)).
-
-4. Diagnostics / save logs
-
-   The installed build shows Air Manager presence, build-volume temperature
-   and a fan toggle. Its USB export saves a JSON summary with the last fault
-   and recent print service events, without settings or LAN history. Scroll down to **LAN requests** or tap the
-   **LAN request** badge on Status within 15 seconds to see the five latest
-   attempts. The [host examples](TOUCHSCREEN_SCREEN_CATALOG.md) use sample
-   data. A routed request can still be refused.
-
-5. Material workflows
-
-   Deneb now exposes all stock material menu entries. Load, unload, change, and
-   move run as material actions of the print service. It homes and brings the
-   head to the front center before it heats, and a finished load retracts and
-   switches the nozzle off ([record](evidence/MATERIAL_FLOW_2026-12-12.md)).
-   The page names the hand steps at the feeder. Set Material persists the same
-   `ultimaker.option.material_guid` value as stock for Generic materials, and
-   Import Material reads USB material profiles with the native catalog
-   parser. The installed image reads them through its own short read-only
-   mount and saves them on the touchscreen.
-
-6. Digital Factory pairing
-
-   Deneb uses the native `deneb-api digital-factory` command bridge for
-   status/connect/disconnect and packages `deneb-dfsvc` as the long-running
-   native connector service. The current native Digital Factory screen exposes a
-   `Connect` action that starts the service and requests pairing. For an active
-   connection or saved binding, `Disconnect` opens a warning. The upper button
-   confirms and the original tap position cancels. A changed report or busy
-   bridge disables confirmation. Pairing, reconnect, disconnect, rename,
-   representative remote printing, and print actions have bounded target
-   evidence for their named packages. Broader client and soak coverage remains
-   open. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for current blockers.
-
-7. Print-state controls
-
-   Deneb now gates Stop by real print lifecycle state: Stop is disabled on an
-   idle boot/home screen, enabled during preheat as well as active printing,
-   and cleared after abort completion. Status returns from mismatch/continue
-   and abort paths instead of staying stuck on stale Idle or Printing labels.
-
-## Resource Evidence
-
-Touchscreen measurements are retained in
-[BASELINE_MEASUREMENTS.md](evidence/BASELINE_MEASUREMENTS.md). They are dated
-idle observations, not a fixed screen budget. New screens still require
-whole-system memory, CPU, storage, and responsiveness comparison across the
-workflows they affect.
+[Baseline measurements](evidence/BASELINE_MEASUREMENTS.md) hold the dated
+idle figures. New screens still need a whole-system comparison of memory,
+CPU, storage and response.

@@ -94,7 +94,9 @@ image the socket mode is `0600`, so only `root` can connect. lighttpd sets
 `X-Deneb-HTTPS: 1` on HTTPS requests and clears it on HTTP; the API
 trusts the marker because no other user can reach the socket.
 
-The printer also makes outgoing connections. These open no port:
+The printer also makes outgoing connections. None of them accepts a
+connection from the network. The NTP client holds one random UDP port for
+the replies:
 
 - DHCP on Ethernet and the Wi-Fi station, and NTP to the OpenWrt pool.
 - Only an installed developer build with `--release-check` offers **Check
@@ -232,7 +234,8 @@ the rule in the last column.
 *Checked.* Routes that need a session when a Web password is set.
 Open Access accepts them from anyone over HTTPS. Before setup, the
 REST API refuses saved history and returns HTTP 403 for printer writes
-except `stop`, `abort` and `cancel`. A Web print upload is refused as
+except `stop`, `abort` and `cancel`, and `validate_header`, which only
+checks a G-code header. A Web print upload is refused as
 soon as its headers arrive, before it can acquire a card or a spool file.
 
 <!-- check-security-model:auth-routes -->
@@ -340,8 +343,10 @@ with no route authentication.
 
 Dropbear listens on port 22 when switched on, with password login for
 `root`. The image ships the default password `deneb` and no host key;
-Dropbear makes its keys on first start. The touchscreen
+Dropbear makes one RSA key on first start. The touchscreen
 (**Settings → Access and storage**) and the Web UI switch SSH on and off.
+Switching it off refuses new connections. A session that is already open
+stays until it ends or the printer restarts.
 The setting survives a reboot and an update between Deneb images. The
 roadmap requires a factory reset to clear it; no image links the reset
 yet. A `root` login controls the whole printer, flash
@@ -424,6 +429,10 @@ Part B goal of knowing who controls the printer remotely is not met.
   console are trusted.
 
 ## Remaining TARGET checks
+
+The first four passed on the installed image in an
+[emulated printer](evidence/INSTALLED_IMAGE_EMULATION_2026-12-24.md#network-and-access)
+(**HOST**). All five remain open on a printer.
 
 - Scan the installed image over IPv4 and IPv6 and compare the open ports
   with the listener table, with SSH off and on.

@@ -10,25 +10,19 @@ firmware did not provide, and a basic browser Web UI. Local Cura/Web/API jobs
 and Digital Factory cloud jobs converge on the same native print backend while
 preserving hardware safety and a path back to official firmware.
 
-Deneb is being rebuilt as one complete firmware image. That image does not
-exist yet, so there is nothing to install today. The earlier install,
+Deneb is being rebuilt as one complete firmware image. CI builds that image
+for developers. Nothing can be installed yet, because recovery and
+installation are not proven on a printer. The earlier install,
 `Deneb_get_started.img` followed by a `.deneb` update package on top of
 UltiMaker's firmware, is retired. The public site states what a user can
 install and do right now: [Installing Deneb](https://deneb3d.dev/docs/quick-start/).
 
-Deneb is rewriting the firmware's Python application layer in C so Python can
-be removed from the final image entirely. The completed C replacements have
-reduced the measured idle Python-service footprint by 76.4%, from 113.2 MB to
-26.7 MB VSZ. All seven coordinator-replacement workstreams are covered: three
-are closed and four need final target proof or fixes. Remaining work to remove
-Python completely covers those hardware gates, replacing the Python AVR
-programmer/recovery path (a STK500v2 verifier and flash programmer exists and
-is host-tested, but it has never been run against a real controller), retiring the stock-patching bootstrap and
-stock rollback paths, and building a Deneb-owned OpenWrt image without the
-read-only stock Python base.
+The image is built from public OpenWrt sources and contains no Python and no
+UltiMaker application files. Deneb's services are written in C. On the earlier
+stock-based install they reduced the measured idle memory of the services
+from 113.2 MB to 26.7 MB of virtual memory.
 
-> Experimental. There is no installable release: the Deneb image is not built
-> yet, and the earlier two-file install is retired.
+> Experimental. There is no installable release.
 
 ## Name
 
@@ -42,21 +36,18 @@ separate community mod, not official UltiMaker firmware.
 
 | Area | Status | Key gap |
 | --- | --- | --- |
-| Touchscreen | **Experimental** | Native LVGL UI adds vertical swipe scrolling and horizontal drag sliders; Pause safety, material, leveling Cancel, update UX, and diagnostics remain open. |
-| Print service | **Experimental** | One native backend executes USB, local-network Cura/Web/API, and Digital Factory jobs; Pause/Resume and long-soak stability are not release-ready. |
-| Web/API/Cura | **MVP** | Adds the stock-missing local-network discovery, upload, monitoring, control, and basic Web UI; connection cleanup, storage UX, security, and failure recovery need work. |
-| Python elimination | **In progress** | 76.4% of measured stock Python-service VSZ is removed from the idle stack. All 7 coordinator workstreams have implementation/decision coverage: 3 are closed and 4 await bounded target proof or fixes for material, leveling Cancel, Pause/Resume, diagnostics, and recovery. The native controller verifier and flash programmer are host-tested only and have never been run against a real controller. Controller recovery is a separate open item: it is not proven on hardware, and software-ISP recovery is not implemented. Python leaves the printer completely only when the Deneb-built image replaces the read-only stock squashfs base image. |
-| Resource optimization | **In progress** | Retain lighttpd as the HTTP front end and move more generic HTTP work into it where that improves reliability without exceeding resource limits. |
-| Deneb-built image | **Planned; primary direction** | One image built from public upstream sources replaces the stock base. The upstream kernel boots on the printer from RAM; the build recipe, display and touch drivers, installer, and recovery proof do not exist yet. |
-| Stock parity and Deneb features | **Planned; after the image rollout** | Deneb does not yet match everything UltiMaker firmware does, such as print thumbnails, the material browser, and the stock start-up and fault pages, and several of its own features are unfinished. Both are picked up when the image rollout is done: the image installs, updates, and recovers on hardware, and printing is proven on it. |
+| Deneb image | **Developer builds** | CI builds one image from public sources. It runs from RAM on one printer and, as installed, on an [emulated printer](docs/evidence/INSTALLED_IMAGE_EMULATION_2026-12-24.md). Installing it, starting it from flash and recovering from a failed install are not proven on a printer. |
+| Touchscreen | **Experimental** | Printing, material, leveling, setup, network and diagnostics work on the emulated printer. Most screens have not been used on a printer that runs the image. |
+| Print service | **Experimental** | One service runs jobs from USB, saved jobs, Cura, the Web UI and Digital Factory. Pause and Stop need supervised proof on a printer. |
+| Web UI, API and Cura | **Experimental** | Upload, monitoring, control, settings and saved jobs over the local network. Cura was last proven on the earlier install. |
+| UltiMaker parity | **In progress** | [Every UltiMaker function](docs/STOCK_UI_COVERAGE.md) is listed with its state in Deneb. |
 | Modern Marlin | **Planned; last** | The controller keeps UltiMaker's stock Marlin build until the image ships. Deneb's own build with published source follows. |
 
-**Pause limitation in the host-tested print service.** If a job has already
-turned the nozzle off when you pause, Resume is unavailable. Stop ends the
-job. Deneb will not guess a temperature or continue printing cold.
-[Pause](docs/evidence/PAUSE_PARK_2026-12-23.md) and
-[Stop](docs/evidence/PAUSE_STOP_2026-12-11.md) evidence covers the host
-tests and remaining printer checks.
+**Pause limitation.** If a job has already turned the nozzle off when you
+pause, Resume is unavailable. Stop ends the job. Deneb will not guess a
+temperature or continue printing cold. Host tests and the remaining
+printer checks: [Pause](docs/evidence/PAUSE_PARK_2026-12-23.md) and
+[Stop](docs/evidence/PAUSE_STOP_2026-12-11.md).
 
 See [Project Status](docs/PROJECT_STATUS.md) for the detailed work board and
 [Modernization Roadmap](docs/PLATFORM_MODERNIZATION_ROADMAP.md) for phase gates.
@@ -73,15 +64,8 @@ See [Project Status](docs/PROJECT_STATUS.md) for the detailed work board and
 | USB network setup | Client-only WiFi and Ethernet configuration |
 | `.deneb` update package | Retired install. Kept only to load test builds onto a printer until the one-file install of the image works |
 
-Implementation does not imply that every workflow is hardware-proven. The
-76.4% figure is a measured idle runtime footprint reduction, not a claim that
-76.4% of functional de-Pythonization gates are complete; see the
-[baseline measurements](docs/evidence/BASELINE_MEASUREMENTS.md). Likewise, the
-coordinator count distinguishes implemented replacement coverage from final
-target acceptance. Their current state is row 7 of the work table in
-[Project Status](docs/PROJECT_STATUS.md#in-progress). The archived
-[coordinator completion ledger](docs/archive/COORDINATOR_PARITY_COMPLETION_PLAN.md)
-keeps the per-workstream history and is not a status source.
+Implementation does not imply that a workflow is proven on a printer.
+[Project Status](docs/PROJECT_STATUS.md#in-progress) says which are.
 
 ## Documentation
 
@@ -130,8 +114,11 @@ recipe.
 Target binaries require a Debian/Linux host and the documented MIPS
 musl toolchain. Follow the [Debian/Linux build guide](docs/BUILD_ENVIRONMENT.md). There is no Windows build path.
 
-The Deneb image build does not exist yet. These two commands build the retired
-two-file install, which is kept as a developer test tool and is not a release:
+[`image/`](image/README.md) builds the Deneb image. CI runs the same script
+for every change. The images are for developers: do not write one to a printer.
+
+These two commands build the retired two-file install, which is kept as a
+developer test tool and is not a release:
 
 ```sh
 # Bootstrap package, after Getting Started Step 2

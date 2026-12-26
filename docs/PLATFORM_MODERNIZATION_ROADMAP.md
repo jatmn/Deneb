@@ -130,8 +130,8 @@ checklist item, or plan disagrees, this section wins.
   Deneb feature, and the image ships them. lighttpd stays the HTTP front end
   (Phase 2). In the image it is built from the OpenWrt packages feed recipe,
   as part of the same source build, instead of Deneb's own static build.
-  The Web UI is on after an install. A touchscreen setting that switches it
-  off is planned (owner decision, 2026-12-10; Phase 6, Part B).
+  The Web UI is on after an install. A touchscreen setting switches it off
+  (owner decision, 2026-12-10; Phase 6, Part B).
 
 ### How to classify work
 
@@ -229,10 +229,10 @@ Also pending, from Phase 6 Part A item 2
 
 - **Should a material or nozzle mismatch block a print?** (2026-12-14.)
   The USB and network mismatch pages warn and offer Cancel or Continue
-  Anyway. The [coverage comparison](STOCK_UI_COVERAGE.md) records that
-  the stock firmware has conflict pages, not whether they block. Until
-  the owner decides, Deneb keeps warn and confirm. Blocking would remove
-  Continue Anyway from both pages.
+  Anyway. UltiMaker firmware also lets the owner go on
+  ([comparison](STOCK_UI_COVERAGE.md#printing)). Until the owner decides,
+  Deneb keeps warn and confirm. Blocking would remove Continue Anyway from
+  both pages.
 
 Also pending, from Phase 6 Part A item 3 (Check for update).
 
@@ -1072,9 +1072,10 @@ fault/print matrix and can be restored through the native AVR recovery tool.
 
 ## Phase 6 - Stock Parity And Deneb Features
 
-This phase is step 7 of the planned sequence. It starts when steps 1 to 6 are
-done: the image installs, updates, and recovers on hardware, and the
-application gates pass on it. It does not wait for Phase 5. It turns a Deneb that works
+This phase is step 7 of the planned sequence. Its proof on a printer starts
+when steps 1 to 6 are done: the image installs, updates, and recovers on
+hardware, and the application gates pass on it. Source, host tests and
+emulation may come earlier. It does not wait for Phase 5. It turns a Deneb that works
 into a Deneb that is complete: nothing an owner had on UltiMaker firmware is
 missing without a decision, and everything Deneb adds is finished.
 
@@ -1093,13 +1094,14 @@ Three rules hold for the whole phase:
 
 ### Part A - Parity with UltiMaker firmware
 
-1. Repeat the comparison with UltiMaker firmware against the image. The
-   comparison in [STOCK_UI_COVERAGE.md](STOCK_UI_COVERAGE.md) was made for old
-   Deneb and covers the touchscreen menus. The new one covers every stock
-   function an owner can reach: touchscreen menus, start-up and status pages,
-   fault and recovery pages, USB printing, Digital Factory, and firmware
-   update. Mark each function present, replaced, missing, or dropped by owner
-   decision. The missing ones are the work list for this part.
+1. Compare every function an owner can reach in UltiMaker firmware with the
+   image: touchscreen menus, start-up and status pages, fault and recovery
+   pages, USB printing, Digital Factory, and firmware update. The
+   [comparison](STOCK_UI_COVERAGE.md) marks each one present, replaced,
+   missing, or dropped by owner decision. The missing ones are the work list
+   for this part. It was made from both sources and on an
+   [emulated printer](evidence/INSTALLED_IMAGE_EMULATION_2026-12-24.md)
+   (**HOST**). Repeat it on a printer that runs the installed image.
 2. Close the gaps known today:
    - Print preparation: the thumbnail preview, and the stock pages for a
      material or nozzle that does not match the print file. The USB review
@@ -1114,8 +1116,9 @@ Three rules hold for the whole phase:
      UltiMaker materials for this printer are
      [built in](evidence/BUILT_IN_MATERIALS_2026-12-24.md). Proof on the image
      with a real card and panel remains.
-   - Start-up and status: the stock welcome and update-success pages, the
-     recovered-print page, and the stock fault and cloud-state pages.
+   - Start-up and status: the setup wizard, the update and interrupted-print
+     notices, and the fault and cloud-state pages are built (**HOST**).
+     Proof on the installed image remains.
    - Digital Factory: client and soak coverage beyond the proven pairing,
      reconnect, disconnect, rename, and representative remote-print paths.
    - Every defect in
@@ -1180,14 +1183,14 @@ installed test.
 | Web UI and REST API: status, job, temperatures, upload, pause, resume, cancel, heating, guarded motion | Built as a minimum product. Upload progress and cancel, free-space handling and job history have **SOURCE + HOST** proof. File management, update, reboot and rollback pages, the security model and a browser matrix remain ([state of each requirement](WEB_UI.md#first-class-product-requirements)) | The [first-class requirements](WEB_UI.md#first-class-product-requirements) are met: upload progress and cancel, free-space handling, job history, local and USB file management, diagnostics, update, reboot and degraded-state pages, accessible presentation (Phase 2 increment D) |
 | Remote-control security: who may control the printer over the network, an audit record, and a touchscreen sign that remote control is active | The [security model](SECURITY_MODEL.md) is written, and a **HOST** [check](evidence/SECURITY_MODEL_2026-12-14.md) keeps its listener and route inventory matched to the sources. The [site page](../website/content/docs/network-security.md) states it (Phase 4 item 9). The [LAN badge](evidence/PRODUCT_PARITY_2026-12-12.md) reports attempts without identifying anyone. Cura accepts uploads and job control without authentication. Authentication is not a release condition (owner decision, 2026-12-10) | A written trusted-LAN security model, implemented and tested |
 | Extruder jog in the Web UI | [HOST checks](evidence/PRODUCT_PARITY_2026-12-12.md) cover temperature gating and confirmation | Prove the guard and bounded movement on the installed printer |
-| Network setup from USB files, Wi-Fi and Ethernet | Built | Proven on the image's client-only network configuration |
-| On-screen keyboard for Wi-Fi setup | Planned. The first step is a standalone keyboard for entering a network name and masked passphrase. | Join a Wi-Fi network from the installed touchscreen in client mode, verify cancellation leaves settings unchanged and confirm the passphrase stays hidden. |
+| Network setup from USB files, Wi-Fi and Ethernet | Built (**HOST**) | Proven on the image's client-only network configuration |
+| On-screen keyboard for Wi-Fi setup | Built (**HOST**): the [touchscreen](../website/content/docs/touchscreen.md#settings-sound-and-network) finds networks, takes a masked password and can forget a network. No printer has joined a network with it | Join a Wi-Fi network from the installed touchscreen in client mode, verify cancellation leaves settings unchanged and confirm the passphrase stays hidden. |
 | Material profile import from USB | Built | Proven on the image |
-| Diagnostics: Air Manager state and fan control, build-volume temperature, redacted log export | Built in source; not installed on a tested printer | Closed in step 6; listed here so the feature list is complete |
-| Third-party slicers: PrusaSlicer, OrcaSlicer, and others | Planned. [Development profiles](../slicer-profiles/README.md) for PrusaSlicer and OrcaSlicer pass the offline check in [host runs](evidence/SLICER_PROFILES_2026-12-14.md). Admission refuses `G10`, `G11`, `M302`, the five Connect collisions and malformed lines. It logs other accepted commands outside the reviewed set. Their jobs state the nozzle and material in the header lines of a Cura job (owner decision, 2026-12-18), read back in [host runs](evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md). No print has been made and no profile is released ([slicer compatibility](SLICER_COMPATIBILITY.md)) | Published, tested profiles with reviewed start and end G-code, a preflight check of each job, a clear report of any command Deneb does not support, and a review that shows a job's material and nozzle as it does for a Cura job |
-| Firmware install from USB in the touchscreen | Planned in Phase 4 item 2 | Delivered by step 5; listed here so the feature list is complete |
-| Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Planned as backlog (owner, 2026-12-10): it comes after the other rows of this table and holds back nothing. Decided by the owner: the sounds are off after an install. The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). | Feedback tones on touch input at the recorded pitches, and the setting on both screens, off after an install and kept across a reboot |
-| A short, joyful science-fiction startup melody on GPIO 18 | Planned from the owner's wishlist (2026-12-10). Off by default. Requires both Touch sounds and a separate startup opt-in | The installed panel plays once on a healthy start, stays silent on a UI restart or failure and releases the buzzer. Verify the melody and normal touch feedback on the printer |
+| Diagnostics: Air Manager state and fan control, build-volume temperature, redacted log export | Built. The export worked on the [emulated printer](evidence/DIAGNOSTIC_SUMMARY_2026-12-12.md#last-fault-and-recent-events) (**HOST**), and one printer showed the Air Manager and chamber temperature in a [RAM boot](evidence/RAM_PREVIEW_FOLLOWUP_2026-12-22.md) (**TARGET**) | Closed in step 6; listed here so the feature list is complete |
+| Third-party slicers: PrusaSlicer, OrcaSlicer, and others | Built for developers (**HOST**), not released. The [profiles](../slicer-profiles/README.md) for PrusaSlicer and OrcaSlicer pass the offline check in [host runs](evidence/SLICER_PROFILES_2026-12-14.md). Admission refuses `G10`, `G11`, `M302`, the five Connect collisions and malformed lines. It logs other accepted commands outside the reviewed set. Their jobs state the nozzle and material in the header lines of a Cura job (owner decision, 2026-12-18), read back in [host runs](evidence/SLICER_MATERIAL_NOZZLE_2026-12-18.md). No print has been made and no profile is released ([slicer compatibility](SLICER_COMPATIBILITY.md)) | Published, tested profiles with reviewed start and end G-code, a preflight check of each job, a clear report of any command Deneb does not support, and a review that shows a job's material and nozzle as it does for a Cura job |
+| Firmware install from USB in the touchscreen | Built up to the write: the touchscreen finds, checks and names the file, and says why it does not install yet (**HOST**; Phase 4 item 2) | Delivered by step 5; listed here so the feature list is complete |
+| Sounds from the buzzer: a short tone that confirms a tap, a swipe, or a slider move on the touchscreen. A setting on the touchscreen and in the Web UI switches the feedback sounds on and off | Built (**HOST**), with the switch on both screens. Off after an install (owner decision, 2026-12-10). The buzzer is on GPIO 18, and the tones the owner preferred are recorded ([evidence](evidence/CONTROLLER_PROGRAMMING_ROUTE_2026-12-10.md#the-buzzer)). | Feedback tones on touch input at the recorded pitches, and the setting on both screens, off after an install and kept across a reboot |
+| A short, joyful science-fiction startup melody on GPIO 18 | Built (**HOST**), from the owner's wishlist (2026-12-10). Off by default. Requires both Touch sounds and a separate startup opt-in | The installed panel plays once on a healthy start, stays silent on a UI restart or failure and releases the buzzer. Verify the melody and normal touch feedback on the printer |
 | A touchscreen setting that switches the Web UI on and off | [HOST checks](evidence/IMAGE_ADMIN_SETTINGS_2026-12-12.md) cover page visibility. The owner requires Web pages on after installation. Switching them off leaves network control through the API available (step 5). | The setting on the touchscreen, kept across a reboot. With the Web UI off, a browser on the network gets no Web UI page, the REST API and printing from Cura work as before, and the touchscreen shows the state. The SSH switch on the touchscreen (Phase 4 item 10) still works |
 | Reformat the SD card from the touchscreen and from the Web UI, for a card that was formatted differently or to clear what is on it | [HOST checks](evidence/SD_CARD_REFORMAT_2026-12-14.md) cover the option on both screens: the red warning, confirmation, refusal during a print, upload or pending Stop, the lock held throughout and acceptance afterwards. An [experimental backend](../image/README.md#reformatting-the-microsd-card) ran on a virtual card only. Standard builds leave it disabled, so both screens say formatting is unavailable (open owner decision on the formatter). Step 5 requires the full-card layout of Phase 3 item 3, including for a changed card. The owner accepts that Open Access would let anyone on the LAN request formatting. The owner requires confirmation, a red warning and refusal during a print. The author added the upload exclusion and the block on new jobs and uploads during formatting. | The option on both screens. It says in red text that everything on the card is erased, print files and logs included, and erases nothing until the user confirms. It is refused while a print is active or an upload is in progress, and no print and no upload starts while the card is being formatted. Afterwards the card has the image's layout and Deneb stores print files and logs on it again without a reboot by hand |
 

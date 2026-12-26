@@ -28,7 +28,7 @@ stream, so the test can tell which one replied.
 | Web API reads | Every `GET /api/...` route, including settings, diagnostics and saved history | 403 from lighttpd, never redirected, also with a query string | Reach the API |
 | Web actions and passwords | Every `POST`, `PUT` and `DELETE` `/api/...` route: setup, sign-in, both password changes, SSH, Wi-Fi, jog, release check, upload reservation, print and printer writes, and the microSD reformat route | 403 from lighttpd, also with the Web client's headers and a forged `X-Deneb-HTTPS: 1`. No password file and no activity record is written | Need `X-Deneb-Request: 1` and a same-origin browser; the API then applies pairing or the Web password |
 | Event stream | `GET /api/v1/deneb/events` | 403 | Streams |
-| Cura | Every `/cluster-api/v1/` route: printers, jobs, preview, actions, deletion, materials | Reach the API without a Deneb session. Browser `Origin` or Fetch Metadata: 403. `Authorization`: 403 | Reach the API. A supplied token must be a valid Web session |
+| Cura | Every `/cluster-api/v1/` route: printers, jobs, preview, actions, deletion, materials | Reach the API without a Deneb session. Browser `Origin` or Fetch Metadata: 403. `Authorization`: 403 | Reach the API. A supplied token must be a valid Web session for a material upload. The other routes ignore it |
 
 Dot segments and encoded dots cannot reach `/api/` through the Cura prefix.
 lighttpd normalizes `/cluster-api/v1/../../api/...`,

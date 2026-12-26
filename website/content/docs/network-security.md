@@ -33,6 +33,7 @@ On first visit to the Web UI, you use a one-use pairing code to set a **Web pass
   - browse USB folders, save copies to microSD, list or delete saved uploads, and toggle touchscreen sounds or G-code warnings;
   - change Wi-Fi settings (which can disconnect the printer), restart the printer, or reformat the microSD card (once a formatter build exists);
   - **enable SSH and log in as `root` with the public default password `deneb`**, gaining full control of the printer. SSH starts off after install—change the SSH password before turning it on. (Changing the SSH password in Open Access still requires a fresh pairing code.)
+- **Switching SSH off** refuses new sign-ins. Someone who is already signed in stays connected until they leave or the printer restarts.
 
 ## What a Web password protects
 

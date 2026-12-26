@@ -268,8 +268,8 @@ Home (Deneb)
         +-- Check for update (installed developer builds with --release-check)
 ```
 
-See the [interactive image comparison](../docs/STOCK_UI_COVERAGE.md#interactive-image-comparison)
-for stock menu coverage and remaining gaps.
+See the [comparison with UltiMaker firmware](../docs/STOCK_UI_COVERAGE.md)
+for what the menus cover and the remaining gaps.
 
 For visual reference, see https://deneb3d.dev/docs/touchscreen/. Host-capture
 regeneration is in

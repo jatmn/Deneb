@@ -662,8 +662,7 @@ the settings above, and with `-n -F` for UltiMaker firmware. If
 runs and fails, the screen stays until a restart. That write is
 compiled only with `DENEB_IMAGE_INSTALL`. No image defines it, and
 `check-image-policy.sh` fails an image with the executor in any file, or
-with a Deneb program that names `/sbin/sysupgrade`. Every image shows **Installation is disabled
-until recovery is proven.** See the
+with a Deneb program that names `/sbin/sysupgrade`. Every image shows that installation is disabled. See the
 [install flow record](../docs/evidence/IMAGE_INSTALL_FLOW_2026-12-14.md).
 
 ### Release recovery in the host recorder
