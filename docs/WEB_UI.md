@@ -179,9 +179,11 @@ or `unknown`, check the printer in person and do not retry.
 **Settings → microSD** says what is wrong with the card when the printer
 cannot use it. `GET /api/v1/deneb/admin` reports it as `card_problem`:
 `missing`, `too_small`, `changed`, `read_only`, `no_volume` (blank, full,
-or not set up) or `unavailable` (maintenance holds the card, or its state
-cannot be read). It is `null` when nothing is known to be wrong. Reading
-it never accepts, mounts or writes to a card.
+not set up, or put back while the printer was on) or `unavailable`
+(maintenance holds the card, or its state cannot be read). It is `null`
+when nothing is known to be wrong. Reading it never accepts, mounts or
+writes to a card. **Print from USB** on the touchscreen mounts a card that
+was put back.
 
 **Settings → microSD** can also reformat the card. Its red warning says the
 whole card is erased: print files, print history, the material catalog,

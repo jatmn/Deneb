@@ -365,7 +365,7 @@ static int fixture_SYS_umount2(const char *path, int flags)
         assert(!mkdir(SD_DATA "/deneb-logs", 0700));
         logs = 0;
     }
-    assert(!rename(SD_DATA, volume_path[minor(mounted)]) && !mkdir(SD_DATA, 0700));
+    assert(!rename(SD_DATA, volume_path[minor(mounted) % 8]) && !mkdir(SD_DATA, 0700));
     mounted = 0;
     return 0;
 }
@@ -1400,6 +1400,55 @@ static void check_mount(void)
     assert(deneb_sd_prepare() == DENEB_SD_READY && logs);
 }
 
+/* A card taken out of a running printer keeps its volume, and the number of
+ * its partition, until the folder is uncovered. The card put in then gets
+ * other numbers. */
+static void check_removed_card(void)
+{
+    const dev_t left = makedev(179, 10), data = makedev(179, 2);
+    assert(mounted == data && logs == makedev(179, 1));
+    assert(!mkdir("./sys/dev", 0700) && !mkdir(SD_NUMBERS, 0700));
+
+    /* Nothing is detached while the partition is there, */
+    put(SD_NUMBERS "/179:10", "");
+    mounted = left;
+    assert(deneb_sd_prepare() == DENEB_SD_NO_VOLUME && mounted == left && logs);
+    assert(!unlink(SD_NUMBERS "/179:10"));
+    /* by a look at the state, */
+    assert(deneb_sd_inspect(NULL, false) == DENEB_SD_NO_VOLUME && mounted == left);
+    /* while a job or upload holds the card, */
+    int lock = deneb_background_action_share(SD_LOCK);
+    assert(lock >= 0 && deneb_sd_prepare() == DENEB_SD_UNKNOWN && mounted == left && !close(lock));
+    /* or without a card in the slot. */
+    assert(!rename(SD_SYS, "./no-card"));
+    assert(deneb_sd_prepare() == DENEB_SD_MISSING && mounted == left);
+    assert(!rename("./no-card", SD_SYS));
+
+    /* The accepted card is mounted again, with its files. */
+    assert(deneb_sd_prepare() == DENEB_SD_READY);
+    assert(mounted == data && logs == makedev(179, 1) && !access(SD_DATA "/keep", F_OK));
+
+    /* Another card still needs its confirmation, which works again. */
+    mounted = left;
+    identity(CID, 'e');
+    assert(!deneb_sd_offer_replacement() && mounted == left);
+    assert(deneb_sd_prepare() == DENEB_SD_CHANGED && !mounted && !logs);
+    uint64_t token = deneb_sd_offer_replacement();
+    assert(token && !mounted);
+    assert(deneb_sd_accept_replacement(token) == DENEB_SD_READY && mounted == data && logs);
+
+    mounted = left;
+    identity(CID, 'd');
+    assert(deneb_sd_prepare() == DENEB_SD_CHANGED && !mounted);
+    token = deneb_sd_offer_replacement();
+    assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_READY && mounted == data);
+
+    /* A folder that is no mount point has no partition to miss. */
+    assert(!fixture_SYS_umount2(SD_DATA, MNT_DETACH) && !volume_removed());
+    assert(deneb_sd_prepare() == DENEB_SD_READY && mounted == data && logs);
+    assert(!rmdir(SD_NUMBERS) && !rmdir("./sys/dev"));
+}
+
 static enum { BUSY_DATA, NEW_MOUNT, NEW_LOG_MOUNT, NEW_CARD, OCCUPIED, NO_CLONE } detach_case;
 static int detach_lock, unmounts;
 static uint64_t data_mount = 100;
@@ -2126,6 +2175,7 @@ int main(void)
     check_replacement();
     check_maintenance();
     check_mount();
+    check_removed_card();
     check_format();
     check_confirmed_format();
     assert(!munmap(marker_gate, 2 * sizeof(*marker_gate)));

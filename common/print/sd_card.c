@@ -53,6 +53,7 @@
 
 #define SD_SYS DENEB_SD_ROOT "/sys/class/block/mmcblk0"
 #define SD_DEVICE DENEB_SD_ROOT "/dev/mmcblk0"
+#define SD_NUMBERS DENEB_SD_ROOT "/sys/dev/block"
 #define SD_SETTINGS DENEB_SD_ROOT "/etc/deneb"
 #define SD_RECEIPT SD_SETTINGS "/card.cid"
 #define SD_LOCK DENEB_SD_ROOT "/tmp/deneb-maintenance.lock"
@@ -1076,7 +1077,16 @@ deneb_sd_state_t deneb_sd_prepare(void)
     if (!read_sequence(&insertion))
         insertion = 0;
 #endif
-    if (inspect(&info, false, cid, NULL) == DENEB_SD_NO_VOLUME) {
+    deneb_sd_state_t found = inspect(&info, false, cid, NULL);
+    if ((found == DENEB_SD_NO_VOLUME || found == DENEB_SD_CHANGED) && volume_removed()) {
+        int lock = deneb_background_action_exclusive(SD_LOCK);
+        if (lock < 0)
+            return DENEB_SD_UNKNOWN;
+        detach_removed();
+        close(lock);
+        found = inspect(&info, false, cid, NULL);
+    }
+    if (found == DENEB_SD_NO_VOLUME) {
         int lock = deneb_background_action_exclusive(SD_LOCK);
         if (lock < 0)
             return DENEB_SD_UNKNOWN;
