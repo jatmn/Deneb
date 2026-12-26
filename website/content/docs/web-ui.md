@@ -73,7 +73,7 @@ weight: 50
   <div class="deneb-compare-card is-warn">
     <span class="deneb-compare-kicker">Cura Cluster API</span>
     <h3>Unauthenticated on LAN</h3>
-    <p>Stock Cura 5.13 does not send Deneb session credentials, so <code>/cluster-api/v1/</code> stays open over plain HTTP on your LAN, including material uploads up to 128 KiB.</p>
+    <p>Cura does not send Deneb session credentials, so <code>/cluster-api/v1/</code> stays open over plain HTTP on your LAN, including material uploads up to 128 KiB.</p>
   </div>
 </div>
 

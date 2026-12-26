@@ -91,10 +91,12 @@ or a RAM boot cannot establish that an installed image works on hardware.
 - [Plain G-code profile checks](SLICER_PREFLIGHT_2026-12-11.md)
 - [PrusaSlicer and OrcaSlicer profiles and admission command report](SLICER_PROFILES_2026-12-14.md)
 - [Material and nozzle in PrusaSlicer and OrcaSlicer jobs](SLICER_MATERIAL_NOZZLE_2026-12-18.md)
+- [PrusaSlicer and OrcaSlicer prints on an emulated printer](SLICER_PRINT_EMULATED_2026-12-25.md)
 - [Startup and priming without generated retracts](GENERATED_G10_2026-12-11.md)
 
 ## Web, Cura and Digital Factory
 
+- [Desktop Cura 5.14.1 with an emulated printer](CURA_DESKTOP_2026-12-25.md)
 - [Cura 5.13 upload and cancellation checks](CURA_CLEANUP_2026-12-20.md)
 - [Per-printer HTTPS and proxy tests](WEB_HTTPS_2026-12-11.md)
 - [TLS range for the bundled client on the RAM preview](WEB_TLS_CLIENT_2026-12-14.md)

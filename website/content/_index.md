@@ -213,7 +213,7 @@ layout: hextra-home
     <a class="deneb-pathway" href="/docs/cura/">
       <span class="deneb-pathway-kicker">Desktop slicer</span>
       <h3>Connect UltiMaker Cura</h3>
-      <p>Drop the prebuilt <code>.curapackage</code> plugin into Cura 5.13 for local-network discovery.</p>
+      <p>Drop the prebuilt <code>.curapackage</code> plugin into Cura for local-network discovery.</p>
     </a>
   </div>
 </section>

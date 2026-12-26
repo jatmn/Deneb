@@ -1,8 +1,8 @@
 ---
 title: Cura plugin setup
 kicker: "02 // Using Deneb"
-subtitle: "Drop the prebuilt Deneb plugin into UltiMaker Cura 5.13 to discover your printer over LAN using the stock UM2+ Connect profile."
-badge: "Tested: Cura 5.13"
+subtitle: "Drop the prebuilt Deneb plugin into UltiMaker Cura to discover your printer over LAN using the stock UM2+ Connect profile."
+badge: "Tested: Cura 5.13 and 5.14.1"
 badgeType: ok
 audience: "Desktop slicer users"
 artifact: "DenebUM2CNetworkPrinting.curapackage"
@@ -50,7 +50,7 @@ Install the Deneb plugin in UltiMaker Cura on your computer so Cura can discover
 
 ## Requirements
 
-- **UltiMaker Cura 5.13** on your computer. **Cura 5.14.1** was tested with an emulated printer only. Other versions may work but are untested.
+- **UltiMaker Cura 5.13 or 5.14.1** on your computer. Cura 5.14.1 was tested on Linux with an emulated printer only, both with a printer that Cura finds on the network and with one added by IP. Other versions may work but are untested.
 - A printer running **Deneb** on the **same trusted local network** ([Wi-Fi](/docs/wifi-setup/) or [Ethernet](/docs/ethernet-setup/)). Keep the printer off guest networks and the public internet.
 
 ## 1. Download the plugin
@@ -70,7 +70,7 @@ Install the Deneb plugin in UltiMaker Cura on your computer so Cura can discover
 1. Power on your Deneb printer and make sure it has joined your network.
 2. In Cura, open **Settings → Printer → Add Printer**.
 3. Choose **UltiMaker printer → Add local printer**.
-4. Select your printer named `<name> (Deneb UM2C)` (click **Refresh** if needed) and finish the prompt. The name is `Deneb-2C-` and the last four digits of the printer's Ethernet address, unless you changed it.
+4. Select your printer named `<name> (Deneb UM2C)` (click **Refresh** if needed) and finish the prompt. The name is `Deneb-2C-` and the last four digits of the printer's Ethernet address, unless you changed it. If your printer is not in the list, see [Troubleshooting](#troubleshooting): you can also add it by IP address.
 
 The plugin maps Deneb to Cura's stock **UltiMaker 2+ Connect** profile—no custom machine profile is needed.
 
@@ -103,6 +103,10 @@ Select the new network printer in Cura, confirm the printer type is **UltiMaker 
   <div class="deneb-mini-card">
     <h3>Could not upload the data</h3>
     <p>Cura shows this for every refusal. The printer takes no new job while it prints, while another job waits for an answer, until you confirm <strong>Print removed</strong> on the touchscreen, or when the microSD card is full. It also refuses an upload of more than 50 MiB and a print <a href="#4-verify-the-connection">larger than the build volume</a>.</p>
+  </div>
+  <div class="deneb-mini-card">
+    <h3>Monitor stands still</h3>
+    <p>Restart Cura. It stops updating <strong>Monitor</strong> when you click <strong>Refresh</strong> in <strong>Add Printer</strong> while the printer is connected. The print goes on.</p>
   </div>
   <div class="deneb-mini-card">
     <h3>Printer shows offline</h3>
