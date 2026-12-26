@@ -868,6 +868,31 @@ static void check_ended_start(void)
         observed = idle;
         screen_mgr_replace(&screen_print);
     }
+
+    /* The error of an earlier print is not an answer to this start. */
+    observed.has_error = true;
+    open_file("match.gcode");
+    click(locale_get("print.start"));
+    refresh_page();
+    assert(names_start());
+    observed.has_error = false;
+    observed.is_printing = true;
+    refresh_page();
+    assert(!strcmp(screen_mgr_current_name(), "menu.status"));
+    observed = idle;
+    screen_mgr_replace(&screen_print);
+
+    /* It counts again once a report came without it. */
+    observed.has_error = true;
+    open_file("match.gcode");
+    click(locale_get("print.start"));
+    observed.has_error = false;
+    refresh_page();
+    assert(names_start());
+    observed.has_error = true;
+    refresh_page();
+    assert(!shown(starting) && !strcmp(screen_mgr_current_name(), "menu.print"));
+    observed = idle;
     sent_jobs = sent;
 }
 

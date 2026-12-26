@@ -626,7 +626,7 @@ static struct {
     lv_timer_t *timer;
     uint32_t sent;
     uint64_t refusal;
-    bool failed;
+    bool failed, old_error;
 } started;
 
 static void stop_following(void)
@@ -643,10 +643,14 @@ static void follow_start(lv_timer_t *timer)
     /* Any active job ends it, also one that replaced the job sent here. An
      * older refusal stays on record until the service takes the job. */
     bool error = s && s->connected && s->has_error;
+    /* The same goes for an error of an earlier print. */
+    if (s && s->connected && !error)
+        started.old_error = false;
     bool refused = error && s->file_refusal_id && s->file_refusal_id != started.refusal;
     /* After a failed send, an error without a refusal is an older one. */
     bool active = s && s->connected && (s->is_printing || s->is_paused);
-    bool reported = refused || (error && !s->file_refusal_id && !started.failed) || active;
+    bool reported = refused || active ||
+        (error && !s->file_refusal_id && !started.failed && !started.old_error);
     /* An idle report can predate the job, and a lost link brings none. */
     if (!reported && lv_tick_elaps(started.sent) < DENEB_STATUS_STALE_MS)
         return;
@@ -718,6 +722,7 @@ static void start_reviewed_job(void)
     started.sent = lv_tick_get();
     started.refusal = refusal;
     started.failed = sent != 0;
+    started.old_error = s && s->has_error && !s->file_refusal_id;
     started.timer = lv_timer_create(follow_start, 250, NULL);
 }
 #endif
