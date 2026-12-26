@@ -6,6 +6,7 @@ or a RAM boot cannot establish that an installed image works on hardware.
 
 ## Installation and updates
 
+- [The installed image on an emulated printer: network, updates, prints and a long run](INSTALLED_IMAGE_EMULATION_2026-12-24.md)
 - [Installed filesystem, sizes and host restore limits](INSTALLED_LAYOUT_2026-12-14.md)
 - [USB install files sorted by content, no installer](INSTALL_FILE_CLASSIFICATION_2026-12-14.md)
 - [Deneb signatures in the update scan, usign, host only](IMAGE_UPDATE_SIGNATURES_2026-12-14.md)

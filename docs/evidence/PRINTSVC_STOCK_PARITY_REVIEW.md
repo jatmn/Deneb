@@ -53,7 +53,7 @@ Keep parity open until each live claim has current hardware evidence.
 Update the integration audit when ownership of a client path changes.
 The earlier package results leave these checks open on the installed image.
 
-- Verify touchscreen queue, start, Pause/Resume, Stop with park and home,
+- Verify touchscreen queue, start, Pause with park, Resume, Stop,
   completion and stale-state recovery, plus Web status and controls.
 - Exercise desktop Cura discovery, upload, start, monitoring, pause,
   resume, abort, deletion and pending jobs. Verify the Digital Factory

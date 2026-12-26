@@ -1,6 +1,6 @@
 # Deneb UM2C Modding Checklist
 
-Reconciled: 2026-12-09
+Reconciled: 2026-12-25
 
 > **Machine-audited acceptance inventory:** release scripts validate portions
 > of this file at its current path. It is not the current project dashboard or
@@ -73,22 +73,27 @@ Documentation navigation and historical evidence are indexed in
   rollback metadata, operator-readable rollback instructions) and a rollback
   mode for the update-package installer. The image replaces this with a
   whole-image install and bootloader recovery.
-- [ ] Add Deneb image signing: public verification key in repo, private key
-  outside repo, checksums/signatures in artifacts, and target-side verification
-  before install.
+- [x] HOST: the printer verifies the signature of a Deneb image before it
+  offers to install it. Until there is a release key, builds trust a
+  test-only key and refuse every Deneb file.
+- [ ] Create the release key: public verification key in repo, private key
+  outside repo, and checksums/signatures with each release.
 - [ ] Build release-channel UX for the image's releases, with no silent
   updates and no default telemetry. The channels are Stable and Test builds
   (roadmap Phase 4 item 9).
 - [ ] Preserve, document, and prove a deliberate official-firmware restore path.
-- [ ] Build the Deneb image from source in CI and prove install, reboot
-  persistence, failed-install recovery, bootloader recovery, and restore on
-  hardware before recommending use.
+- [x] CI builds the Deneb image from source. One printer boots it from RAM
+  (TARGET), and an [emulated printer](docs/evidence/INSTALLED_IMAGE_EMULATION_2026-12-24.md)
+  runs the installed image (HOST).
+- [ ] Prove install, reboot persistence, failed-install recovery, bootloader
+  recovery, and restore on hardware before recommending use.
 - [ ] Build and prove the decided route from stock firmware to the image:
   one install file chosen in the stock firmware-update screen, with
   bootloader USB recovery as the fallback (roadmap Phase 4 item 1). The
   get-started migration is retired.
-- [ ] Make factory reset return a fresh Deneb with a first-run setup wizard and
-  controller settings at defaults.
+- [x] HOST: a fresh image starts a first-run setup wizard.
+- [ ] Make factory reset return a fresh Deneb with controller settings at
+  defaults. The steps are built and tested on a host, and no image links them.
 
 ## 4. Resource Reduction And Release Gates
 
@@ -106,10 +111,13 @@ Documentation navigation and historical evidence are indexed in
   two-generation log rotation (runtime rotation has **HOST** coverage).
 - [ ] Establish broader stock baselines for booting, printing, paused,
   uploading, updating, diagnostics export, web polling, and Cura monitor paths.
-- [ ] Run Valgrind Memcheck where practical for host-buildable native C changes,
-  especially print-service, shared print-control, parser, and streaming changes,
-  so leak/resource regressions are caught before hardware-only validation.
-- [ ] Prove long active heat/motion/job stability, including resident memory,
+- [x] HOST: run [Valgrind Memcheck and GCC's memory
+  checks](docs/evidence/INSTALLED_IMAGE_EMULATION_2026-12-24.md#memory-checks) on
+  the host tests of the print service, API, touchscreen and Digital Factory client.
+- [x] HOST: [56 jobs in 4.5 hours](docs/evidence/INSTALLED_IMAGE_EMULATION_2026-12-24.md#long-run)
+  on the emulated printer without a restart, a leak or a growing number of
+  descriptors, sockets or threads.
+- [ ] On a printer, prove long active heat/motion/job stability, including resident memory,
   private memory, tmpfs/log growth, fd count, thread count, and process restarts.
 - [ ] Require every new long-running service to carry measured RAM/CPU budgets
   and a release reason.
@@ -132,11 +140,10 @@ Documentation navigation and historical evidence are indexed in
   availability, mismatch continue flow, and abort cleanup/status handling.
 - [ ] Hardware-proof the full screen catalog across idle, printing, paused,
   error, material, update, network, recovery, and populated-USB states.
-- [ ] Add watchdog/logging for slow page transitions, render stalls, backend
-  calls, and UI memory growth.
-- [ ] Complete richer stock-parity gaps called out in
-  [docs/STOCK_UI_COVERAGE.md](docs/STOCK_UI_COVERAGE.md), including preview and
-  recovery/error states where still missing.
+- [x] HOST: the installed touchscreen logs slow activities, a main loop that
+  stalls for 3 seconds, and memory growth.
+- [x] HOST: every row that was marked Missing in
+  [docs/STOCK_UI_COVERAGE.md](docs/STOCK_UI_COVERAGE.md) is closed.
 
 ## 6. Web UI, API, And Cura
 
@@ -161,9 +168,12 @@ Documentation navigation and historical evidence are indexed in
   Live Web UI status/progress/time-left display was proven during the
   2026-06-14 package `9cdb5d6f` print after the timer label was made explicit;
   Web UI pause/resume/cancel and stale-state recovery remain open.
-- [ ] Measure web/API resource behavior under polling, upload, motion, heat, and
-  print-action load.
-- [ ] Keep extruder jog out of web controls until safe-temperature gating exists.
+- [x] HOST: web/API resource behavior under polling, upload, heat and
+  print-action load is measured on the
+  [emulated printer](docs/evidence/INSTALLED_IMAGE_EMULATION_2026-12-24.md#long-run).
+- [ ] Repeat that measurement on a printer, also with motion.
+- [x] HOST: the Web UI offers extruder jog only after a confirmed temperature,
+  and the print service checks it again.
 
 ## 7. Native Print Service
 
@@ -227,8 +237,11 @@ long-soak proof.
 - [ ] Validate USB/local print workflows on populated media with real files.
 - [ ] Prove generic slicer output across realistic geometry, duration, heating,
   cooling, pause/resume, abort, and completion paths.
-- [ ] Add clear unsupported-G-code handling where native/stock behavior is not
-  yet known.
+- [x] HOST: a job with a command from the fixed refusal list is
+  [refused before heating or moving](docs/evidence/JOB_ADMISSION_2026-12-14.md),
+  with the command and the line. Other commands outside the reviewed set
+  print with a warning, unless the owner chose
+  [Reject job](docs/SLICER_COMPATIBILITY.md#job-checks-in-the-full-print-service).
 - [ ] Keep large print files streamed and avoid full-file reads in UI/API paths.
 
 ## 9. Reliability, Security, And Modernization
@@ -237,9 +250,13 @@ long-soak proof.
 - [x] Stock AP/captive-portal setup and AP-side DHCP/DNS/IPv6 services are
   disabled/hidden for Deneb installs where applicable.
 - [x] SOURCE: diagnostics export formatting and Deneb-specific print-service diagnostics exist.
-- [ ] TARGET: package, install, and prove bounded redacted diagnostics export/download.
-- [ ] Add remote-control authorization/audit story for web/API/Cura actions.
-- [ ] Provide touchscreen-visible indication when remote control is active.
+- [x] HOST: the installed image packages the bounded, redacted diagnostics export and download.
+- [ ] TARGET: prove the diagnostics export and download on a printer.
+- [x] The [security model](docs/SECURITY_MODEL.md) says who may control the printer
+  through the Web UI, the API and Cura, and what is recorded. A HOST check keeps
+  it matched to the sources.
+- [x] HOST: the touchscreen shows a [LAN badge](docs/SECURITY_MODEL.md#activity-record-and-lan-badge)
+  after a remote control request.
 - [x] Disable stock `compile_all` for Deneb installs and clear
   `/home/cygnus/__pycache__` after backing up the stock init script.
 - [x] Replace the active Digital Factory connector/init path with native `deneb-dfsvc`. Scoped pairing, reconnect, disconnect, representative cloud print/actions, and rename are target-proven; broader client and soak coverage remains open.
@@ -275,8 +292,9 @@ long-soak proof.
   silently changing behavior expected by Deneb.
 - [ ] Publish tested Cura, PrusaSlicer, OrcaSlicer, and other supported profiles
   with reviewed start/end G-code and representative generated-job fixtures.
-- [ ] Add preflight classification for pass-through, rewritten, Deneb-only,
-  controller-private, unsupported, and unsafe/conflicting commands.
+- [x] HOST: [preflight](docs/SLICER_COMPATIBILITY.md#job-checks-in-the-full-print-service)
+  sorts commands into pass-through, rewritten, Deneb-only, controller-private,
+  unsupported, and unsafe/conflicting.
 - [ ] Port and prove Connect board detection, ADC/thermal, power, TMC2130,
   flow-sensor, fan/light, watchdog, endstop, and fault behavior.
 - [ ] If Marlin work starts, keep it legally separate and GPL-compatible.
@@ -293,9 +311,9 @@ long-soak proof.
 | Web/API runtime | Implemented; hands-on and resource validation remain |
 | Cura compatibility | Cura 5.13 local-network happy path and S5-style progress/time proven; failure modes remain |
 | `.deneb` installer | Retired with old Deneb; kept only to load test code onto a printer; deleted in planned sequence step 5, after the one-file install works |
-| Deneb-built image | Planned; upstream kernel boots from RAM on the printer, no build recipe yet |
+| Deneb-built image | Built in CI. Boots from RAM on one printer and runs installed on an emulated printer. Not installed on a printer |
 | Native print-service replacement | Experimental with strong bounded evidence; client workflows and long soak remain |
-| Stock parity and Deneb's own features | Planned for after the image rollout; roadmap Phase 6 |
+| Stock parity and Deneb's own features | [Compared function by function](docs/STOCK_UI_COVERAGE.md); printer proof remains (roadmap Phase 6) |
 | Stable public release | Not ready |
 
 ## 12. Do Not Do
