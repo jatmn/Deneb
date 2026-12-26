@@ -10,7 +10,6 @@
 #include "api_print_job.h"
 #include "backend_zmq.h"
 #include "command_format.h"
-#include "json_field.h"
 #include "json_writer.h"
 #include "material_catalog.h"
 #include "pending_job_dispatch.h"
@@ -680,6 +679,22 @@ static int cluster_command_failed(int result, const char *failure, http_response
     return 1;
 }
 
+/* Cura always sends exactly {"force": true}. It starts the heaters, so no
+ * other body will do. */
+static bool asks_override(const char *body)
+{
+    static const char blank[] = " \t\r\n";
+    static const char *const tokens[] = {"{", "\"force\"", ":", "true", "}"};
+    for (size_t i = 0; i < sizeof(tokens) / sizeof(tokens[0]); ++i) {
+        size_t len = strlen(tokens[i]);
+        body += strspn(body, blank);
+        if (strncmp(body, tokens[i], len))
+            return false;
+        body += len;
+    }
+    return !body[strspn(body, blank)];
+}
+
 void api_cluster_print_job_action_put(const http_request_t *req, http_response_t *resp)
 {
     char uuid[37];
@@ -695,8 +710,7 @@ void api_cluster_print_job_action_put(const http_request_t *req, http_response_t
         set_json_message(resp, 409, "Invalid print job UUID");
         return;
     }
-    int force = 0;
-    if (override && (deneb_json_get_bool_value(req->body, "force", &force) != 0 || !force)) {
+    if (override && !asks_override(req->body)) {
         set_json_message(resp, 400, "Expected force: true");
         return;
     }

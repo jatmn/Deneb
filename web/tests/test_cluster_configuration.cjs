@@ -110,7 +110,8 @@ async function checkPendingActions(socketPath, tmp) {
         await override(409, id);
         await remove(id, 409);
     }
-    for (const body of ['{"force": false}', '{}', 'force', '{"action": "force"}'])
+    for (const body of ['{"force": false}', '{"force": "true"}', '{"force": 1}', '{"job": {"force": true}}',
+        '{"force": true', '{"force": trueish}', '{"force": true} {}', '{}', 'force', '{"action": "force"}'])
         assert.match((await override(400, guid, body)).message, /force/, body);
     await action('continue', 409, guid + '/preview_image');
     await action('cancel', 409, guid + '/preview_image');
