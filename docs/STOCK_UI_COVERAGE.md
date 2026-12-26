@@ -45,7 +45,7 @@ image. The [guide](https://deneb3d.dev/docs/touchscreen/) shows the screens.
 | USB drive during a print | Can be removed once the print moves start | A `.gcode` file is read from the drive until the end. The review says so and offers **Save G-code** | Replaced, emulated |
 | Other material or nozzle | Two pages, stop or go on | One page with both, **Cancel** or **Continue Anyway** | Replaced, emulated |
 | Too large for the printer | Checked for `.ufp` | Checked for `.ufp` and `.gcode`, with the reason | Extended, emulated |
-| Unsupported commands | Not checked | [Refused](evidence/JOB_ADMISSION_2026-12-14.md) before heating or moving | Extended, emulated |
+| Commands outside the reviewed set | Not checked | A [fixed list](SLICER_COMPATIBILITY.md#job-checks-in-the-full-print-service), such as `G10` and `M92`, is [refused](evidence/JOB_ADMISSION_2026-12-14.md) before heating or moving. Any other one prints with a warning, unless **G-code warnings** is set to **Reject job** | Extended, emulated |
 | Preparation | Home, plate, nozzle, prime | Same order. The prime leaves out the [`G10` moves](evidence/GENERATED_G10_2026-12-11.md) that this controller does not know | Present, emulated |
 | Heating time limit | Plate 30 minutes, nozzle 3 minutes | Same limits | Present, emulated |
 | Progress | Picture, material, total and remaining time | Same, with live temperatures | Extended, emulated |
@@ -86,7 +86,7 @@ image. The [guide](https://deneb3d.dev/docs/touchscreen/) shows the screens.
 | Ethernet | Automatic | Automatic, or fixed from USB | Extended, emulated |
 | About | Printer ID and certification | Same, with licenses and source offer | Extended, emulated |
 | Faults | ER number, and a button if it can recover | ER number, the controller's words and advice, on both screens | Extended, emulated |
-| Fault during a print | Print ends, heaters off | Same, and the readings stay live | Present, emulated |
+| Fault during a print | Print ends, heaters off | Same, and the readings stay live. The shutdown needs a [working serial link](FAULT_POLICY.md#best-effort-shutdown) | Present, emulated |
 | Digital Factory | Pair, reconnect, disconnect, remote print and actions | Same | Present. The image has not used a real account |
 | Remote firmware update | From Digital Factory | None. Updates come from USB | Dropped |
 | Firmware from USB | Installs UltiMaker firmware | Checks and names the file. Installing is off until recovery is proven on a printer | Owner |

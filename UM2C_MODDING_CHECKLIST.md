@@ -237,9 +237,11 @@ long-soak proof.
 - [ ] Validate USB/local print workflows on populated media with real files.
 - [ ] Prove generic slicer output across realistic geometry, duration, heating,
   cooling, pause/resume, abort, and completion paths.
-- [x] HOST: a job with a command that Deneb does not support is
+- [x] HOST: a job with a command from the fixed refusal list is
   [refused before heating or moving](docs/evidence/JOB_ADMISSION_2026-12-14.md),
-  with the command and the line.
+  with the command and the line. Other commands outside the reviewed set
+  print with a warning, unless the owner chose
+  [Reject job](docs/SLICER_COMPATIBILITY.md#job-checks-in-the-full-print-service).
 - [ ] Keep large print files streamed and avoid full-file reads in UI/API paths.
 
 ## 9. Reliability, Security, And Modernization

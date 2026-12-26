@@ -36,7 +36,7 @@ The image includes:
 
 ### Known gaps in the first image
 
-The first release focuses on safe core printing; remaining UltiMaker parity features and extras follow in step 7 below.
+The first release focuses on safe core printing. Most UltiMaker functions and extras are already in the image, but their proof on a real printer follows in step 7 below.
 
 - **No power-loss resume:** after a restart during a print, Deneb shows an informational notice and records the job as interrupted—it never resumes automatically ([touchscreen notices](/docs/touchscreen/#notices-after-a-restart-or-update)).
 - **Still awaiting hardware proof:** imported material profiles, the material/nozzle mismatch confirmation screen, interrupted-print notices, and the full interactive Web UI have computer tests only and still need testing on an installed printer.
@@ -91,7 +91,7 @@ Steps 1–6 are required before the first user release. For detailed measurement
 | 4 | One-file USB install | **Host tests only.** Layout, signature checks, and install screens pass on a computer; writing flash stays disabled until recovery is proven. |
 | 5 | Updates, setup, and Web UI | **Partial.** Interactive RAM preview ran setup and USB review on one printer; persistence, HTTPS access from LAN, updates, reset, and card formatting still need installed hardware proof. |
 | 6 | Printing safety and soak | **Blocked on hardware proof.** Revised Pause/Stop, material, leveling Cancel, diagnostics, and Web recovery pass computer tests; physical printer tests and a long soak remain open. |
-| 7 | Stock parity and Deneb features | **Starts after step 6.** Built-in materials, print previews, and slicer profiles have early tests; full parity and hardware proof follow the rollout. |
+| 7 | Stock parity and Deneb features | **Partial.** Every UltiMaker function is compared with Deneb: it is built, replaced, left out on purpose, or waits for a decision. Most of them ran in the installed image on an emulated printer, and one printer showed a few of the screens in a RAM boot. Proof on an installed printer starts after step 6. |
 | 8 | Modern Marlin controller firmware | **Planned.** Protocol fixtures pass host tests; the board port comes last. |
 
 <div class="deneb-callout deneb-callout-danger">

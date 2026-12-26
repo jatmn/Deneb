@@ -112,7 +112,8 @@ checklist item, or plan disagrees, this section wins.
   remaining gaps against UltiMaker firmware and the rest of Deneb's feature
   work are [Phase 6](#phase-6---stock-parity-and-deneb-features), step 7 of
   the planned sequence. They are not dropped, and they do not delay the
-  image. A gap that
+  image. Source and host work on them may come earlier; their proof on a
+  printer waits for the rollout. A gap that
   [PROJECT_STATUS.md](PROJECT_STATUS.md#known-defects-and-safety-blocks)
   lists as a safety or release blocker is the exception: it is closed before
   the image is offered to users.
@@ -140,7 +141,7 @@ checklist item, or plan disagrees, this section wins.
 | Carries over to the image | Pause/Resume safety, material and leveling flows, diagnostics, printer identity, Web/API connection handling, the native AVR programmer, Marlin and slicer contracts | Active. It is proven on the image. Before the image runs the touchscreen UI, the old update package may be used to load code onto a printer for testing. |
 | Exists only because of the stock image | Stock Cygnus file patching, the stock menu prune, the `prog.sh.stock` wrapper, stock rollback paths, the Python runtime inventory, the two-stage get-started migration, the `.deneb` update-package installer | Retired. No releases, fixes, or compatibility work. It is deleted in step 5 of the planned sequence, after the one-file install of step 4 works. |
 | Needed for the image | Source-build recipe, device tree and drivers, client-only network configuration, image format and installer, factory reset and setup wizard, splash, recovery proofs | Phases 3 and 4. |
-| Stock parity and Deneb features | Print thumbnails, stock conflict and error pages, the material browser, Web UI file management, remote-control authorization, third-party slicer profiles | Phase 6. Picked up when the rollout is done. A safety or release blocker is not in this class: it carries over to the image and is closed before release. |
+| Stock parity and Deneb features | Print thumbnails, stock conflict and error pages, the material browser, Web UI file management, remote-control authorization, third-party slicer profiles | Phase 6. Source, host tests and emulation may come earlier; proof on a printer starts when the rollout is done. A safety or release blocker is not in this class: it carries over to the image and is closed before release. |
 | Retired | Windows and PowerShell build tooling, a Windows-native build, access-point or DHCP-server features, a port of the services to another language | Do not add or extend. |
 
 Phase numbers are kept for reference from other documents. They are not the
