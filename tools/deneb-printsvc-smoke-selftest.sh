@@ -47,6 +47,15 @@ reject_native_summary() {
     expect_failure "compare_rejects_$fault" sh "$COMPARE" "$STOCK_SUMMARY" "$invalid_summary"
 }
 
+# Exercise one verifier mode or one comparison against a single changed record.
+reject_edited_summary() {
+    fault=$1
+    invalid_summary="$TMP_DIR/$fault.summary"
+    sed "$2" "$NATIVE_SUMMARY" > "$invalid_summary"
+    shift 2
+    expect_failure "$fault" sh "$@" "$invalid_summary"
+}
+
 cleanup() {
     rm -rf "$TMP_DIR"
 }
@@ -276,53 +285,39 @@ expect_failure compare_rejects_missing_physical_safety \
 reject_native_summary missing_initial_idle \
     sed '/phase=status-initial /s/status=idle/status=printing/; /phase=status-initial /s/status:idle/status:printing/; /phase=printer-initial /s/native_active:false/native_active:true/; /phase=printer-initial /s/native_stop_allowed:false/native_stop_allowed:true/'
 
-sed '/phase=status-heating /s/status=heating/status=printing/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/manual-heat-printing.summary"
-expect_failure verify_rejects_manual_heat_printing \
-    sh "$VERIFY" --native --heat "$TMP_DIR/manual-heat-printing.summary"
-sed '/phase=printer-heating /s/native_active:false/native_active:true/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/manual-heat-active.summary"
-expect_failure compare_rejects_manual_heat_active \
-    sh "$COMPARE" "$STOCK_SUMMARY" "$TMP_DIR/manual-heat-active.summary"
+reject_edited_summary verify_rejects_manual_heat_printing \
+    '/phase=status-heating /s/status=heating/status=printing/' \
+    "$VERIFY" --native --heat
+reject_edited_summary compare_rejects_manual_heat_active \
+    '/phase=printer-heating /s/native_active:false/native_active:true/' \
+    "$COMPARE" "$STOCK_SUMMARY"
 
-sed '/phase=printer-cura-job-running /s/native_stop_allowed:true/native_stop_allowed:false/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-one-active-stop.summary"
-expect_failure compare_rejects_missing_one_active_stop \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-missing-one-active-stop.summary"
+reject_edited_summary compare_rejects_missing_one_active_stop \
+    '/phase=printer-cura-job-running /s/native_stop_allowed:true/native_stop_allowed:false/' \
+    "$COMPARE" "$STOCK_SUMMARY"
 
-sed '/phase=job-safety /s/axes=XYZ required_home=home/axes=job_defined required_home=z_home/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-pause-resume-z-home-only.summary"
-expect_failure verify_rejects_pause_resume_without_all_axis_home \
-    sh "$VERIFY" --native --job --pause-resume \
-    "$TMP_DIR/native-pause-resume-z-home-only.summary"
+reject_edited_summary verify_rejects_pause_resume_without_all_axis_home \
+    '/phase=job-safety /s/axes=XYZ required_home=home/axes=job_defined required_home=z_home/' \
+    "$VERIFY" --native --job --pause-resume
 
-sed '/phase=printer-job-completed /s/native_stop_allowed:false/native_stop_allowed:true/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-one-inactive-stop.summary"
-expect_failure compare_rejects_missing_one_inactive_stop \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-missing-one-inactive-stop.summary"
+reject_edited_summary compare_rejects_missing_one_inactive_stop \
+    '/phase=printer-job-completed /s/native_stop_allowed:false/native_stop_allowed:true/' \
+    "$COMPARE" "$STOCK_SUMMARY"
 
 reject_native_summary completed_flow_debt \
     sed '/phase=printer-job-completed /s/flow_inflight:0,flow_resend:0/flow_inflight:1,flow_resend:16/'
 
-sed '/phase=complete-job-position /s/delta_z=96.000/delta_z=0.000/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-completed-without-z-travel.summary"
-expect_failure verify_rejects_completed_without_z_travel \
-    sh "$VERIFY" --native --complete-job \
-    "$TMP_DIR/native-completed-without-z-travel.summary"
+reject_edited_summary verify_rejects_completed_without_z_travel \
+    '/phase=complete-job-position /s/delta_z=96.000/delta_z=0.000/' \
+    "$VERIFY" --native --complete-job
 
-sed '/phase=printer-service-restarted /s/native_active:false/native_active:true/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-service-restart-active-stuck.summary"
-expect_failure verify_rejects_service_restart_active_stuck \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-service-restart-active-stuck.summary"
+reject_edited_summary verify_rejects_service_restart_active_stuck \
+    '/phase=printer-service-restarted /s/native_active:false/native_active:true/' \
+    "$VERIFY" --full
 
-grep -v 'phase=local-job-start ' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-local-job.summary"
-expect_failure compare_rejects_missing_local_job \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-missing-local-job.summary"
+reject_edited_summary compare_rejects_missing_local_job \
+    '/phase=local-job-start /d' \
+    "$COMPARE" "$STOCK_SUMMARY"
 
 reject_native_summary local_job_missing_stop \
     sed '/phase=local-job-accepted /s/native_stop_allowed=true/native_stop_allowed=false/'
@@ -333,11 +328,9 @@ reject_native_summary missing_complete_running_status \
 reject_native_summary missing_complete_fixture_check \
     grep -v 'phase=complete-job-fixture-check '
 
-sed '/phase=status-preheat-abort-active /s/status=printing/status=idle/; /phase=status-preheat-abort-active /s/status:printing/status:idle/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-wrong-one-status.summary"
-expect_failure compare_rejects_wrong_one_status \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-wrong-one-status.summary"
+reject_edited_summary compare_rejects_wrong_one_status \
+    '/phase=status-preheat-abort-active /s/status=printing/status=idle/; /phase=status-preheat-abort-active /s/status:printing/status:idle/' \
+    "$COMPARE" "$STOCK_SUMMARY"
 
 reject_native_summary missing_active_abort_status \
     grep -v 'phase=status-active-abort-printing '
@@ -372,26 +365,20 @@ reject_native_summary active_aborted_stop_stuck \
 reject_native_summary non_native_only_route \
     sed 's/native_only_route:true/native_only_route:false/g'
 
-grep -v 'phase=client-cura-printers ' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-client-proof.summary"
-expect_failure verify_rejects_missing_client_proof \
-    sh "$VERIFY" --client-proof \
-    "$TMP_DIR/native-missing-client-proof.summary"
+reject_edited_summary verify_rejects_missing_client_proof \
+    '/phase=client-cura-printers /d' \
+    "$VERIFY" --client-proof
 
 reject_native_summary boot_sync_json_status \
     sed '/phase=boot-sync-ready /s/status=idle/status={status:idle,native_only_route:true}/'
 
-sed '/phase=firmware-proof /s/firmware=Apr_30_2020/firmware=none/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-firmware-fallback.summary"
-expect_failure compare_rejects_native_firmware_fallback \
-    sh "$COMPARE" \
-    "$STOCK_SUMMARY" "$TMP_DIR/native-firmware-fallback.summary"
+reject_edited_summary compare_rejects_native_firmware_fallback \
+    '/phase=firmware-proof /s/firmware=Apr_30_2020/firmware=none/' \
+    "$COMPARE" "$STOCK_SUMMARY"
 
-sed '/phase=firmware-proof /s/nozzle_current=32.8/nozzle_current=0.0/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-zero-nozzle-temp.summary"
-expect_failure verify_rejects_zero_nozzle_temp \
-    sh "$VERIFY" --firmware-proof \
-    "$TMP_DIR/native-zero-nozzle-temp.summary"
+reject_edited_summary verify_rejects_zero_nozzle_temp \
+    '/phase=firmware-proof /s/nozzle_current=32.8/nozzle_current=0.0/' \
+    "$VERIFY" --firmware-proof
 
 reject_native_summary returned_stock_driver \
     awk '
@@ -434,156 +421,98 @@ reject_native_summary missing_native_driver_rss \
 reject_native_summary zero_throughput \
     sed 's/bytes_per_second=500/bytes_per_second=0/g'
 
-sed 's/bytes_per_second=500/bytes_per_second=400/g' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-throughput-regressed.summary"
-expect_failure compare_strict_rejects_lower_throughput \
-    sh "$COMPARE" --require-reduction "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-throughput-regressed.summary"
+reject_edited_summary compare_strict_rejects_lower_throughput \
+    's/bytes_per_second=500/bytes_per_second=400/g' \
+    "$COMPARE" --require-reduction "$STOCK_SUMMARY"
 
-expect_failure smoke_requires_physical_ack \
-    sh "$SMOKE" --heat \
-    --summary "$TMP_DIR/physical-gate.summary" \
-    --log "$TMP_DIR/physical-gate.log"
-if ! grep -Eq 'phase=physical-safety-gate .*rc=2 .*reason=missing_physical_ok' \
-    "$TMP_DIR/physical-gate.summary"; then
-    cat "$TMP_DIR/physical-gate.summary" >&2
-    echo "FAIL: physical safety gate did not write expected summary" >&2
+fixture_failure() {
+    cat "$1" >&2
+    echo "FAIL: $1: $2" >&2
     exit 1
-fi
-expect_failure smoke_rejects_physical_bundle \
-    sh "$SMOKE" --physical-ok --heat --motion \
-    --summary "$TMP_DIR/physical-bundle-gate.summary" \
-    --log "$TMP_DIR/physical-bundle-gate.log"
-if ! grep -Eq 'phase=physical-bundle-safety-gate .*rc=2 .*reason=missing_physical_bundle_ok .*count=2' \
-    "$TMP_DIR/physical-bundle-gate.summary"; then
-    cat "$TMP_DIR/physical-bundle-gate.summary" >&2
-    echo "FAIL: physical bundle safety gate did not write expected summary" >&2
-    exit 1
-fi
+}
 
-sh "$SMOKE" --make-complete-fixture "$TMP_DIR/z-complete.gcode" 24 \
-    --summary "$TMP_DIR/z-complete.summary" \
-    --log "$TMP_DIR/z-complete.log"
-if [ "$(grep -c '^G1 Z' "$TMP_DIR/z-complete.gcode")" != "24" ]; then
-    cat "$TMP_DIR/z-complete.gcode"
-    echo "FAIL: generated completion fixture did not contain 24 Z move commands" >&2
-    exit 1
-fi
-if grep -Eq '^G1 Z0\.20' "$TMP_DIR/z-complete.gcode"; then
-    cat "$TMP_DIR/z-complete.gcode"
-    echo "FAIL: generated completion fixture moves toward Z max after homing" >&2
-    exit 1
-fi
-if [ "$(grep -c '^G1 Z-0\.20 F30$' "$TMP_DIR/z-complete.gcode")" != "24" ]; then
-    cat "$TMP_DIR/z-complete.gcode"
-    echo "FAIL: generated completion fixture does not move away from homed Z max" >&2
-    exit 1
-fi
-if ! grep -qx 'G28 Z' "$TMP_DIR/z-complete.gcode" ||
-   ! grep -qx 'G280 S1' "$TMP_DIR/z-complete.gcode" ||
-   ! grep -qx 'G91' "$TMP_DIR/z-complete.gcode" ||
-   ! grep -qx 'G90' "$TMP_DIR/z-complete.gcode"; then
-    cat "$TMP_DIR/z-complete.gcode"
-    echo "FAIL: generated completion fixture missing stock-prime/Z-home/relative/absolute guards" >&2
-    exit 1
-fi
-if grep -Eq '^(G4|M400|M104|M109|M140|M190|M105)([[:space:]]|$)' \
-    "$TMP_DIR/z-complete.gcode"; then
-    cat "$TMP_DIR/z-complete.gcode"
-    echo "FAIL: generated completion fixture contains dwell/sync commands" >&2
-    exit 1
-fi
-if ! grep -Eq 'phase=make-complete-fixture .*rc=0 .*command=G1_Z' \
-    "$TMP_DIR/z-complete.summary"; then
-    cat "$TMP_DIR/z-complete.summary"
-    echo "FAIL: generated completion fixture summary missing success evidence" >&2
-    exit 1
-fi
+require_commands() {
+    gcode=$1
+    shift
+    for line do
+        grep -Fqx "$line" "$gcode" || fixture_failure "$gcode" "missing command $line"
+    done
+}
+
+forbid_commands() {
+    if grep -Eq "$2" "$1"; then
+        fixture_failure "$1" "$3"
+    else
+        [ "$?" -eq 1 ] || fixture_failure "$1" "cannot check $2"
+    fi
+}
+
+require_count() {
+    count=$(grep -c "$2" "$1") || fixture_failure "$1" "cannot find $2"
+    [ "$count" = "$3" ] || fixture_failure "$1" "expected $3 matches for $2, found $count"
+}
+
+run_smoke() {
+    output=$1
+    shift
+    sh "$SMOKE" "$@" --summary "$TMP_DIR/$output.summary" --log "$TMP_DIR/$output.log"
+}
+
+require_summary() {
+    summary_file="$TMP_DIR/$1.summary"
+    grep -Eq "$2" "$summary_file" || fixture_failure "$summary_file" "missing evidence matching $2"
+}
+
+# A refusal must record the reason, even when the command already failed.
+reject_smoke() {
+    rejection=$1
+    evidence=$2
+    reason=$3
+    shift 3
+    expect_failure "$rejection" run_smoke "$evidence" "$@"
+    require_summary "$evidence" "$reason"
+}
+
+reject_smoke smoke_requires_physical_ack physical-gate \
+    'phase=physical-safety-gate .*rc=2 .*reason=missing_physical_ok' --heat
+reject_smoke smoke_rejects_physical_bundle physical-bundle-gate \
+    'phase=physical-bundle-safety-gate .*rc=2 .*reason=missing_physical_bundle_ok .*count=2' \
+    --physical-ok --heat --motion
+
+complete="$TMP_DIR/z-complete.gcode"
+run_smoke z-complete --make-complete-fixture "$complete" 24
+require_count "$complete" '^G1 Z' 24
+forbid_commands "$complete" '^G1 Z0\.20' "completion fixture moves toward Z max after homing"
+require_count "$complete" '^G1 Z-0\.20 F30$' 24
+require_commands "$complete" 'G28 Z' 'G280 S1' G91 G90
+forbid_commands "$complete" '^(G4|M400|M104|M109|M140|M190|M105)([[:space:]]|$)' \
+    "completion fixture contains dwell, sync, heat or polling commands"
+require_summary z-complete 'phase=make-complete-fixture .*rc=0 .*command=G1_Z'
 echo "PASS: generated bounded Z completion fixture"
 
-sh "$SMOKE" --make-active-fixture "$TMP_DIR/z-active.gcode" 36 \
-    --summary "$TMP_DIR/z-active.summary" \
-    --log "$TMP_DIR/z-active.log"
-if [ "$(grep -c '^G1 Z' "$TMP_DIR/z-active.gcode")" != "36" ]; then
-    cat "$TMP_DIR/z-active.gcode"
-    echo "FAIL: generated active fixture did not contain 36 Z move commands" >&2
-    exit 1
-fi
-if grep -Eq '^(G28|G4|M400|M104|M109|M140|M190|M105)([[:space:]]|$)' \
-    "$TMP_DIR/z-active.gcode"; then
-    cat "$TMP_DIR/z-active.gcode"
-    echo "FAIL: generated active fixture contains home, dwell, sync, heat, or polling commands" >&2
-    exit 1
-fi
-if grep -Eq '^G1 [XYE]' "$TMP_DIR/z-active.gcode"; then
-    cat "$TMP_DIR/z-active.gcode"
-    echo "FAIL: generated active fixture moves X/Y/E axes" >&2
-    exit 1
-fi
-if ! grep -qx 'G1 Z185.0 F300' "$TMP_DIR/z-active.gcode" ||
-   ! grep -qx 'G1 Z181.5 F15' "$TMP_DIR/z-active.gcode"; then
-    cat "$TMP_DIR/z-active.gcode"
-    echo "FAIL: generated active fixture does not move away from homed Z max" >&2
-    exit 1
-fi
-if ! grep -qx 'G90' "$TMP_DIR/z-active.gcode" ||
-   ! grep -qx 'G280 S1' "$TMP_DIR/z-active.gcode" ||
-   grep -qx 'G91' "$TMP_DIR/z-active.gcode"; then
-    cat "$TMP_DIR/z-active.gcode"
-    echo "FAIL: generated active fixture must include stock-prime guard and keep XYZ in absolute mode" >&2
-    exit 1
-fi
-if ! grep -Eq 'phase=make-active-fixture .*rc=0 .*command=G1_Z' \
-    "$TMP_DIR/z-active.summary"; then
-    cat "$TMP_DIR/z-active.summary"
-    echo "FAIL: generated active fixture summary missing success evidence" >&2
-    exit 1
-fi
+active="$TMP_DIR/z-active.gcode"
+no_home_or_heat='^(G28|G4|M400|M104|M109|M140|M190|M105)([[:space:]]|$)'
+run_smoke z-active --make-active-fixture "$active" 36
+require_count "$active" '^G1 Z' 36
+forbid_commands "$active" "$no_home_or_heat" "active fixture contains home, dwell, sync, heat or polling commands"
+forbid_commands "$active" '^G1 [XYE]' "active fixture moves X/Y/E axes"
+require_commands "$active" 'G1 Z185.0 F300' 'G1 Z181.5 F15' G90 'G280 S1'
+forbid_commands "$active" '^G91$' "active fixture must keep XYZ in absolute mode"
+require_summary z-active 'phase=make-active-fixture .*rc=0 .*command=G1_Z'
 echo "PASS: generated bounded Z active fixture"
 
 expect_failure smoke_rejects_oversized_active_fixture \
-    sh "$SMOKE" --make-active-fixture "$TMP_DIR/z-active-too-large.gcode" 481 \
-    --summary "$TMP_DIR/z-active-too-large.summary" \
-    --log "$TMP_DIR/z-active-too-large.log"
+    run_smoke z-active-too-large --make-active-fixture "$TMP_DIR/z-active-too-large.gcode" 481
 
-sh "$SMOKE" --make-representative-fixture "$TMP_DIR/representative-xyz.gcode" 12 \
-    --summary "$TMP_DIR/representative-xyz.summary" \
-    --log "$TMP_DIR/representative-xyz.log"
-if [ "$(grep -c '^G1 X' "$TMP_DIR/representative-xyz.gcode")" != "12" ]; then
-    cat "$TMP_DIR/representative-xyz.gcode"
-    echo "FAIL: generated representative fixture did not contain 12 XYZ move commands" >&2
-    exit 1
-fi
-if ! grep -qx '; DENEB_REPRESENTATIVE_XYZ_FIXTURE=1' "$TMP_DIR/representative-xyz.gcode" ||
-   ! grep -qx 'G280 S1' "$TMP_DIR/representative-xyz.gcode" ||
-   ! grep -qx 'G90' "$TMP_DIR/representative-xyz.gcode"; then
-    cat "$TMP_DIR/representative-xyz.gcode"
-    echo "FAIL: generated representative fixture missing marker, stock-prime guard, or absolute-mode guard" >&2
-    exit 1
-fi
-if grep -Eq '^(G28|G4|M400|M104|M109|M140|M190|M105)([[:space:]]|$)' \
-    "$TMP_DIR/representative-xyz.gcode"; then
-    cat "$TMP_DIR/representative-xyz.gcode"
-    echo "FAIL: generated representative fixture contains home, dwell, sync, heat, or polling commands" >&2
-    exit 1
-fi
-if grep -Eq '[[:space:]]E-?[0-9]' "$TMP_DIR/representative-xyz.gcode"; then
-    cat "$TMP_DIR/representative-xyz.gcode"
-    echo "FAIL: generated representative fixture extrudes material" >&2
-    exit 1
-fi
-if ! grep -qx 'G1 X30.0 Y30.0 Z185.0 F1800' "$TMP_DIR/representative-xyz.gcode" ||
-   ! grep -qx 'G1 X150.0 Y150.0 Z184.6 F1800' "$TMP_DIR/representative-xyz.gcode"; then
-    cat "$TMP_DIR/representative-xyz.gcode"
-    echo "FAIL: generated representative fixture missing bounded Cura-style XYZ moves" >&2
-    exit 1
-fi
-if ! grep -Eq 'phase=make-representative-fixture .*rc=0 .*command=G1_XYZ' \
-    "$TMP_DIR/representative-xyz.summary"; then
-    cat "$TMP_DIR/representative-xyz.summary"
-    echo "FAIL: generated representative fixture summary missing success evidence" >&2
-    exit 1
-fi
+representative="$TMP_DIR/representative-xyz.gcode"
+run_smoke representative-xyz --make-representative-fixture "$representative" 12
+require_count "$representative" '^G1 X' 12
+require_commands "$representative" '; DENEB_REPRESENTATIVE_XYZ_FIXTURE=1' 'G280 S1' G90
+forbid_commands "$representative" "$no_home_or_heat" \
+    "representative fixture contains home, dwell, sync, heat or polling commands"
+forbid_commands "$representative" '[[:space:]]E-?[0-9]' "representative fixture extrudes material"
+require_commands "$representative" 'G1 X30.0 Y30.0 Z185.0 F1800' 'G1 X150.0 Y150.0 Z184.6 F1800'
+require_summary representative-xyz 'phase=make-representative-fixture .*rc=0 .*command=G1_XYZ'
 echo "PASS: generated bounded representative XYZ fixture"
 
 # Check each destination in generated absolute-mode fixtures. Account for
@@ -603,8 +532,8 @@ check_fixture_axes() {
         }
     ' "$1"
 }
-check_fixture_axes "$TMP_DIR/z-active.gcode"
-check_fixture_axes "$TMP_DIR/representative-xyz.gcode"
+check_fixture_axes "$active"
+check_fixture_axes "$representative"
 for axis in Z205.0 Z206.8 Z187.1 X190.1 Y-1; do
     printf 'G90\nG1 %s F30\n' "$axis" >"$TMP_DIR/bad-axis.gcode"
     expect_failure "fixture_axis_$axis" check_fixture_axes "$TMP_DIR/bad-axis.gcode"
@@ -639,62 +568,23 @@ done
 echo "PASS: smoke requires confirmed Pause before Resume"
 
 expect_failure smoke_rejects_oversized_representative_fixture \
-    sh "$SMOKE" --make-representative-fixture "$TMP_DIR/representative-too-large.gcode" 121 \
-    --summary "$TMP_DIR/representative-too-large.summary" \
-    --log "$TMP_DIR/representative-too-large.log"
+    run_smoke representative-too-large --make-representative-fixture "$TMP_DIR/representative-too-large.gcode" 121
 
-expect_failure smoke_rejects_representative_without_all_axis_home \
-    sh "$SMOKE" --physical-ok --job "$TMP_DIR/representative-xyz.gcode" \
-    --summary "$TMP_DIR/representative-home-gate.summary" \
-    --log "$TMP_DIR/representative-home-gate.log"
-if ! grep -Eq 'phase=representative-fixture-safety-gate .*reason=requires_all_axis_home' \
-    "$TMP_DIR/representative-home-gate.summary"; then
-    cat "$TMP_DIR/representative-home-gate.summary"
-    echo "FAIL: representative fixture missing all-axis-home safety summary" >&2
-    exit 1
-fi
+reject_smoke smoke_rejects_representative_without_all_axis_home representative-home-gate \
+    'phase=representative-fixture-safety-gate .*reason=requires_all_axis_home' \
+    --physical-ok --job "$representative"
+touch "$active"
+reject_smoke smoke_rejects_pause_resume_without_all_axis_home pause-resume-z-home-only \
+    'phase=pause-resume-safety-gate .*reason=requires_all_axis_home' \
+    --physical-ok --job "$active" --pause-resume
 
-touch "$TMP_DIR/z-active.gcode"
-expect_failure smoke_rejects_pause_resume_without_all_axis_home \
-    sh "$SMOKE" --physical-ok --job "$TMP_DIR/z-active.gcode" --pause-resume \
-    --summary "$TMP_DIR/pause-resume-z-home-only.summary" \
-    --log "$TMP_DIR/pause-resume-z-home-only.log"
-if ! grep -Eq 'phase=pause-resume-safety-gate .*reason=requires_all_axis_home' \
-    "$TMP_DIR/pause-resume-z-home-only.summary"; then
-    cat "$TMP_DIR/pause-resume-z-home-only.summary"
-    echo "FAIL: pause/resume missing all-axis-home safety summary" >&2
-    exit 1
-fi
-
-sh "$SMOKE" --make-preheat-abort-fixture "$TMP_DIR/preheat-abort.gcode" \
-    --summary "$TMP_DIR/preheat-abort-fixture.summary" \
-    --log "$TMP_DIR/preheat-abort-fixture.log"
-if ! grep -qx 'M140 S35' "$TMP_DIR/preheat-abort.gcode" ||
-   ! grep -qx 'G280 S1' "$TMP_DIR/preheat-abort.gcode" ||
-   ! grep -qx 'M109 S55' "$TMP_DIR/preheat-abort.gcode" ||
-   ! grep -qx 'M104 S0' "$TMP_DIR/preheat-abort.gcode" ||
-   ! grep -qx 'M140 S0' "$TMP_DIR/preheat-abort.gcode"; then
-    cat "$TMP_DIR/preheat-abort.gcode"
-    echo "FAIL: generated preheat-abort fixture missing stock-prime guard or low heat/cooldown commands" >&2
-    exit 1
-fi
-if grep -Eq '^G1 [XYE]' "$TMP_DIR/preheat-abort.gcode"; then
-    cat "$TMP_DIR/preheat-abort.gcode"
-    echo "FAIL: generated preheat-abort fixture moves X/Y/E axes" >&2
-    exit 1
-fi
-if grep -Eq '^(G4|M400|M190|M105)([[:space:]]|$)' \
-    "$TMP_DIR/preheat-abort.gcode"; then
-    cat "$TMP_DIR/preheat-abort.gcode"
-    echo "FAIL: generated preheat-abort fixture contains dwell/sync/poll commands" >&2
-    exit 1
-fi
-if ! grep -Eq 'phase=make-preheat-abort-fixture .*rc=0 .*command=M109_low_target' \
-    "$TMP_DIR/preheat-abort-fixture.summary"; then
-    cat "$TMP_DIR/preheat-abort-fixture.summary"
-    echo "FAIL: generated preheat-abort fixture summary missing success evidence" >&2
-    exit 1
-fi
+preheat="$TMP_DIR/preheat-abort.gcode"
+run_smoke preheat-abort-fixture --make-preheat-abort-fixture "$preheat"
+require_commands "$preheat" 'M140 S35' 'G280 S1' 'M109 S55' 'M104 S0' 'M140 S0'
+forbid_commands "$preheat" '^G1 [XYE]' "preheat-abort fixture moves X/Y/E axes"
+forbid_commands "$preheat" '^(G4|M400|M190|M105)([[:space:]]|$)' \
+    "preheat-abort fixture contains dwell, sync or polling commands"
+require_summary preheat-abort-fixture 'phase=make-preheat-abort-fixture .*rc=0 .*command=M109_low_target'
 echo "PASS: generated low-temperature preheat-abort fixture"
 
 cat > "$TMP_DIR/dwell-only.gcode" <<'EOF'
@@ -702,16 +592,10 @@ cat > "$TMP_DIR/dwell-only.gcode" <<'EOF'
 G4 P1000
 M400
 EOF
-expect_failure smoke_rejects_dwell_only_completion_fixture \
-    sh "$SMOKE" --physical-ok --complete-job "$TMP_DIR/dwell-only.gcode" \
-    --summary "$TMP_DIR/dwell-only.summary" \
-    --log "$TMP_DIR/dwell-only.log"
-if ! grep -Eq 'phase=complete-job-fixture-check .*rc=1 .*reason=dwell_only' \
-    "$TMP_DIR/dwell-only.summary"; then
-    cat "$TMP_DIR/dwell-only.summary"
-    echo "FAIL: dwell-only completion fixture failure did not write expected summary" >&2
-    exit 1
-fi
+reject_smoke smoke_rejects_dwell_only_completion_fixture dwell-only \
+    'phase=complete-job-fixture-check .*rc=1 .*reason=dwell_only' \
+    --physical-ok --complete-job "$TMP_DIR/dwell-only.gcode"
+
 echo "PASS: dwell-only completion fixture writes actionable summary"
 
 echo "deneb-printsvc smoke verifier selftest passed"
