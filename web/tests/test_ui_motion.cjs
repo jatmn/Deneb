@@ -567,6 +567,10 @@ async function jobsReadFailure() {
     for (const list of [pending, history])
         assert.equal(list.firstChild.getAttribute('data-i18n'), 'web.jobs.refresh_needed');
     app.loadJobs();
+    for (const list of [pending, history]) {
+        assert.equal(list.firstChild.getAttribute('data-i18n'), 'web.files.busy');
+        assert.equal(list.firstChild.textContent, 'web.files.busy');
+    }
     reads[2](async () => ({pending: [], history: []}));
     await settle();
     assert.equal(history.firstChild.getAttribute('data-i18n'), 'web.jobs.no_history');

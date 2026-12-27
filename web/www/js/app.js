@@ -666,6 +666,15 @@ Deneb.readJobs = function(snapshot) {
         return;
     }
     Deneb.readingJobs = true;
+    // Replace just the retry prompt. Keep usable lists and choices on screen.
+    ['jobs-pending', 'jobs-history'].forEach(function(id) {
+        var list = document.getElementById(id);
+        var prompt = list && list.firstChild;
+        if (prompt && prompt.getAttribute('data-i18n') === 'web.jobs.refresh_needed') {
+            prompt.setAttribute('data-i18n', 'web.files.busy');
+            prompt.textContent = Deneb.i18n.t('web.files.busy', 'Working…');
+        }
+    });
     // Only a read begun after the reply can offer the same choice again.
     var choices = Deneb.ui.conflictChoices;
     Object.keys(choices).forEach(function(id) {
