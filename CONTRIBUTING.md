@@ -138,8 +138,10 @@ The ratio is unavailable when the production denominator is zero or negative.
   `Test cost:` line.
 
 The 🎯 project limit describes the whole repository after merge. It shows
-⚠️ above 29% through 30% and 🚫 above 30%. A cleanup can reduce test code
-while the project still exceeds the limit.
+⚠️ **Near limit** above 29% through 30% and 🚫 **Over limit** above 30%.
+The status uses exact line counts before the percentage is rounded for
+display. A cleanup can reduce test code while the project still exceeds
+the limit.
 
 Check both SHAs. A push to `main` alone leaves the report unchanged.
 Tick **Re-run test cost** in the bot comment to refresh it against the new

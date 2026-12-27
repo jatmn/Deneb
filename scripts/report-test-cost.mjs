@@ -40,10 +40,10 @@ function headline(state, diff) {
   return diff.growth < 0 ? '🧹 Cleanup' : '⚠️ Review test churn';
 }
 
-function limitIcon({ tests, production }, room) {
-  if (room < 0) return '🚫';
-  if (!production) return 'ℹ️';
-  return 100 * tests > (limit - 1) * production ? '⚠️' : '✅';
+function limitStatus({ tests, production }, room) {
+  if (room < 0) return '🚫 Over limit';
+  if (!production) return 'ℹ️ Ratio unavailable';
+  return 100 * tests > (limit - 1) * production ? '⚠️ Near limit' : '✅ Within limit';
 }
 
 const count = n => n.toLocaleString('en-US');
@@ -83,8 +83,8 @@ export function report(diff) {
     ...(notes.length ? ['#### 🔎 Reviewer checks', '', ...notes.map(note => '- ' + note), ''] : []),
     `#### 🎯 ${limit}% project limit`,
     '',
-    `${limitIcon(after, room)} **${ratio(after.tests, after.production)}** after merge · ` +
-      `${count(Math.abs(room))} lines ${room < 0 ? 'over' : 'remaining'} · ` +
+    `${limitStatus(after, room)} · **${ratio(after.tests, after.production)}** after merge · ` +
+      `${count(Math.abs(room))} ${Math.abs(room) === 1 ? 'line' : 'lines'} ${room < 0 ? 'over' : 'remaining'} · ` +
       `${count(budget)} test lines allowed by production growth`,
     '',
     `[Policy](${repo}/blob/main/CONTRIBUTING.md#test-cost) · Counts estimate source size. They do not measure executed lines or prove a test catches a regression. ` +
