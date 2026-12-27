@@ -127,13 +127,21 @@ base and merge counts, additions, removals, ratios and any required change.
 Net growth uses whole inventories, so moving a guard can reclassify untouched lines.
 The ratio is unavailable when the production denominator is zero or negative.
 
-- **CHANGES REQUESTED** means the change exceeds the limit or lacks a required
+- 🚫 **CHANGES REQUESTED** means the change exceeds the limit or lacks a required
   explanation. The bot requests changes and clears only its own marked request
   when the problem is resolved. It cannot review its own PRs.
-- **ADVISORY** calls for review of a rewrite, cleanup or explained growth.
-- **PASS** means the change meets the size policy. **NO CHANGES** means no
-  measured changes remain. The bot skips a first comment for unmeasured
-  changes unless the description includes a `Test cost:` line.
+- 🧹 **Cleanup**, ⚠️ **Review test churn** and 📝 **Explanation provided** are
+  advisory. Check the retained coverage, churn or explanation as applicable.
+- ✅ **No explanation required** means the change meets the size policy.
+  ℹ️ **No measured changes** means the measured diff is empty. The bot skips
+  a first comment for unmeasured changes unless the description includes a
+  `Test cost:` line.
+
+The 🎯 project limit describes the whole repository after merge. It shows
+⚠️ **Near limit** above 29% through 30% and 🚫 **Over limit** above 30%.
+The status uses exact line counts before the percentage is rounded for
+display. A cleanup can reduce test code while the project still exceeds
+the limit.
 
 Check both SHAs. A push to `main` alone leaves the report unchanged.
 Tick **Re-run test cost** in the bot comment to refresh it against the new

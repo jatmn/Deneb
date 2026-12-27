@@ -69,6 +69,7 @@ test('a rebuilt merge supersedes stale PR base metadata and clears only its own 
       return review;
     }
     if (method === 'POST') comments.push({ user, id: 6, ...fields });
+    if (method === 'PATCH') Object.assign(comments[0], fields);
   }
   assert.ok(matches(api, pr, refs));
   assert.ok(!matches(api, pr, { ...refs, merge: 'old-merge' }));
@@ -76,11 +77,12 @@ test('a rebuilt merge supersedes stale PR base metadata and clears only its own 
   assert.ok(!matches(api, pr, { ...refs, head: 'old' }));
   const before = { tests: 0, production: 100 }, after = { tests: 30, production: 100 };
   const run = () => publish(api, pr, { refs, before, after, ...policy(before, after, pr.body),
-    added: { tests: 30, production: 0 }, removed: { tests: 0, production: 0 }, churn: 30 });
+    added: { tests: 30, production: 0 }, removed: { tests: 0, production: 0 }, churn: 30, warn: true });
   run();
   run();
   const [{ body }] = comments;
   assert.match(body, /state=CHANGES_REQUESTED head=new base=base /);
+  assert.match(body, /🚫 CHANGES REQUESTED/);
   assert.match(body, /Base .*\/commit\/base\).*Head .*\/commit\/new\)/);
   const event = { action: 'edited', issue: { ...pr, pull_request: {} }, changes: { body: { from: body } },
     comment: { user, body: body.replace('[ ]', '[x]') } };
@@ -89,6 +91,7 @@ test('a rebuilt merge supersedes stale PR base metadata and clears only its own 
   assert.equal(requestNumber(event), undefined);
   pr.body = 'Test cost: recovery needs a new process';
   run();
+  assert.match(comments[0].body, /state=ADVISORY .*\n### 📝 Explanation provided/);
   assert.deepEqual(writes, [['POST', 'issues/7/comments'], ['POST', 'pulls/7/reviews'],
     ['PATCH', 'issues/comments/6'], ['PUT', 'pulls/7/reviews/8/dismissals']]);
 });
