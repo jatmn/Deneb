@@ -4804,6 +4804,11 @@ static void test_print_profile_helpers(void)
     assert(deneb_print_profile_normalize_nozzle_size(" 0.80 ", value,
                                                      sizeof(value)) == 0);
     assert(strcmp(value, "0.8") == 0);
+    assert(!deneb_print_profile_normalize_nozzle_size(" 0.25000 ", value, sizeof(value)));
+    assert(!strcmp(value, "0.25"));
+    assert(deneb_print_profile_normalize_nozzle_size("0.60000000000000000000001",
+                                                    value, sizeof(value)) != 0);
+    assert(!strcmp(value, DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE));
     assert(deneb_print_profile_normalize_nozzle_size("1.2", value,
                                                      sizeof(value)) != 0);
     assert(strcmp(value, DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE) == 0);
@@ -5372,6 +5377,52 @@ static void test_nondefault_nozzle_registration(void)
     assert(deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 124,
                                                   &registration) == 0);
     assert(!registration.change_count && registration.should_start_immediately);
+
+    static const struct { const char *diameter, *id; int mismatch; } sizes[] = {
+        {"0.60", "0.6 mm", 0}, {"0.600", "0.6 mm", 0},
+        {"0.40", "0.4 mm", 1}, {"0.4000", "0.4 mm", 1},
+        {"0.80", "0.8 mm", 1}, {"0.250", "0.25 mm", 1},
+        {"0.50", "0.50 mm", 1}, {"0.500", "0.500 mm", 1},
+        {"0.6001", "0.6001 mm", 1},
+        {"0.600000000000000000000", "0.6 mm", 0},
+        {"0.60000000000000000000001", "0.600000000000000... mm", 1},
+    };
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
+        f = fopen(path, "w");
+        assert(f);
+        fprintf(f, ";START_OF_HEADER\n;EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:%s\n"
+                   ";END_OF_HEADER\nG1 X1\n", sizes[i].diameter);
+        assert(fclose(f) == 0);
+        assert(!deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 124,
+                                                       &registration));
+        assert(registration.should_start_immediately == !sizes[i].mismatch);
+        assert(registration.job.print_core_change_required == sizes[i].mismatch);
+        assert(!strcmp(registration.job.nozzle_id, sizes[i].id));
+    }
+
+    const char *const keys[] = {"print_core_id", "nozzle_size", "EXTRUDER_TRAIN.0.NOZZLE.DIAMETER"};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i) {
+        /* Put the first digit that does not fit in the next read. */
+        f = fopen(path, "w");
+        assert(f);
+        fprintf(f, ";%*s%s:0.6000000000000000000001\nG1 X1\n",
+                4096 - 25 - (int)strlen(keys[i]), "", keys[i]);
+        assert(fclose(f) == 0);
+        assert(!deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 124,
+                                                       &registration));
+        assert(!registration.should_start_immediately && registration.job.print_core_change_required);
+        assert(strstr(registration.job.nozzle_id, "..."));
+    }
+
+    /* The scan limit can also split a requirement. No further read can
+     * recover its last digit, so this is still an unknown requirement. */
+    f = fopen(path, "w");
+    assert(f);
+    const char *prefix = ";EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:0.6";
+    fprintf(f, "%*s%s1\n", DENEB_METADATA_SCAN_LIMIT - (int)strlen(prefix), "", prefix);
+    assert(fclose(f) == 0);
+    assert(!deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 124, &registration));
+    assert(!registration.should_start_immediately && registration.job.print_core_change_required);
 
     /* Two materials of one type. The question before the print must tell
      * them apart. */

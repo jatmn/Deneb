@@ -166,6 +166,40 @@ static int metadata_extract_value_bounded(const char *buf,
     return i > 0 ? 0 : -1;
 }
 
+/* A nozzle requirement must never match the installed size just because
+ * its last digit did not fit. Read one extra byte to distinguish a full
+ * field from a prefix, and leave room for " mm" in the conflict label. */
+static int metadata_extract_nozzle(const char *buf, size_t limit, const char *key,
+                                   deneb_print_job_file_metadata_t *meta,
+                                   int at_eof, int at_stop, const char **defer_at)
+{
+    char token[sizeof(meta->nozzle_size) + 1];
+    const char *partial = NULL;
+    if (metadata_extract_value_bounded(buf, limit, key, token, sizeof(token),
+                                       at_eof, &partial)) {
+        if (!partial)
+            return -1;
+        if (!at_stop) {
+            record_defer(defer_at, partial);
+            return -1;
+        }
+        /* A token crossing the scan limit is unknown, not absent. */
+        memcpy(meta->nozzle_size, "...", sizeof("..."));
+        return 0;
+    }
+    size_t len = strlen(token);
+    if (len < sizeof(meta->nozzle_size)) {
+        memcpy(meta->nozzle_size, token, len + 1);
+        return 0;
+    }
+    size_t prefix = sizeof(meta->nozzle_size) - sizeof("... mm");
+    while (prefix && ((unsigned char)token[prefix] & 0xc0) == 0x80)
+        --prefix;
+    memcpy(meta->nozzle_size, token, prefix);
+    memcpy(meta->nozzle_size + prefix, "...", sizeof("..."));
+    return 0;
+}
+
 int deneb_print_job_file_metadata_extract_value(const char *buf,
                                                 const char *key,
                                                 char *out,
@@ -433,7 +467,6 @@ static int read_metadata(int fd, deneb_print_job_file_metadata_t *meta,
 
         if (search_limit > 0) {
             char tmp_guid[sizeof(meta->material_guid)];
-            char tmp_nozzle[sizeof(meta->nozzle_size)];
 
             if (!have_material_guid &&
                 metadata_extract_value_bounded(
@@ -452,27 +485,21 @@ static int read_metadata(int fd, deneb_print_job_file_metadata_t *meta,
                 found = 1;
             }
             if (!have_print_core_id &&
-                metadata_extract_value_bounded(
-                    buf, search_limit, "print_core_id", tmp_nozzle,
-                    sizeof(tmp_nozzle), at_eof, &defer_at) == 0) {
-                memcpy(meta->nozzle_size, tmp_nozzle, sizeof(tmp_nozzle));
+                metadata_extract_nozzle(buf, search_limit, "print_core_id", meta,
+                                        at_eof, at_stop, &defer_at) == 0) {
                 have_print_core_id = 1;
                 found = 1;
             }
             if (!have_print_core_id && !have_nozzle_size &&
-                metadata_extract_value_bounded(
-                    buf, search_limit, "nozzle_size", tmp_nozzle,
-                    sizeof(tmp_nozzle), at_eof, &defer_at) == 0) {
-                memcpy(meta->nozzle_size, tmp_nozzle, sizeof(tmp_nozzle));
+                metadata_extract_nozzle(buf, search_limit, "nozzle_size", meta,
+                                        at_eof, at_stop, &defer_at) == 0) {
                 have_nozzle_size = 1;
                 found = 1;
             }
             if (!have_print_core_id && !have_nozzle_size &&
                 !have_nozzle_fallback &&
-                metadata_extract_value_bounded(
-                    buf, search_limit, "EXTRUDER_TRAIN.0.NOZZLE.DIAMETER",
-                    tmp_nozzle, sizeof(tmp_nozzle), at_eof, &defer_at) == 0) {
-                memcpy(meta->nozzle_size, tmp_nozzle, sizeof(tmp_nozzle));
+                metadata_extract_nozzle(buf, search_limit, "EXTRUDER_TRAIN.0.NOZZLE.DIAMETER",
+                                        meta, at_eof, at_stop, &defer_at) == 0) {
                 have_nozzle_fallback = 1;
                 found = 1;
             }
