@@ -85,6 +85,8 @@ int backend_has_abort_print_context(void);
  */
 int backend_send_gcode(const char *gcode);
 int backend_send_gcodes(const char *const *gcodes, size_t count);
+/* Follow an accepted batch with deneb_status_state_manual_result(). */
+int backend_send_tracked_gcodes(const char *const *gcodes, size_t count, uint64_t *operation);
 int backend_send_macro(const char *macro);
 uint64_t backend_new_manual_request(void);
 int backend_send_reviewed_job(const char *path, const char *review);

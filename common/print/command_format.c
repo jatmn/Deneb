@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "command_format.h"
 #include "json_field.h"
+#include "manual_operation.h"
 #include "print_state_rules.h"
 
 #include <stdio.h>
@@ -305,12 +306,20 @@ static int reply_string(const char **p, const char *end,
 
 int deneb_command_reply_result(const void *data, size_t size)
 {
+    return deneb_command_reply_operation(data, size, NULL);
+}
+
+int deneb_command_reply_operation(const void *data, size_t size, uint64_t *operation)
+{
     const char *p = data;
     const char *end;
     int result = DENEB_COMMAND_UNCONFIRMED;
     int seen_status = 0;
     int notes = 0;
+    uint64_t id = 0;
 
+    if (operation)
+        *operation = 0;
     if (!data || !size || size > 1024)
         return DENEB_COMMAND_UNCONFIRMED;
     end = p + size;
@@ -344,6 +353,15 @@ int deneb_command_reply_result(const void *data, size_t size)
                 result = DENEB_COMMAND_MATERIAL;
             else if (value_len == 8 && memcmp(value, "changing", 8) == 0)
                 result = DENEB_COMMAND_CHANGING;
+        } else if (operation && key_len == 9 && !memcmp(key, "operation", 9)) {
+            char token[21]; /* uint64_t decimal and terminator */
+            if (id || value_len >= sizeof(token))
+                return DENEB_COMMAND_UNCONFIRMED;
+            memcpy(token, value, value_len);
+            token[value_len] = '\0';
+            id = deneb_manual_id_parse(token);
+            if (!id)
+                return DENEB_COMMAND_UNCONFIRMED;
         } else if (key_len == 10 && memcmp(key, "homesFirst", 10) == 0) {
             notes |= DENEB_COMMAND_HOMES_FIRST;
         } else if (key_len == 9 && memcmp(key, "shortened", 9) == 0) {
@@ -359,6 +377,11 @@ int deneb_command_reply_result(const void *data, size_t size)
             reply_space(&p, end);
             if (p != end)
                 return DENEB_COMMAND_UNCONFIRMED;
+            if (operation && !result) {
+                if (!id)
+                    return DENEB_COMMAND_UNCONFIRMED;
+                *operation = id;
+            }
             return result ? result : notes;
         }
         if (*p++ != ',')

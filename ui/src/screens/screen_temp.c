@@ -35,10 +35,14 @@ static lv_obj_t *preview_status;
 static bool nozzle_chosen;
 static bool bed_chosen;
 static lv_obj_t *nozzle_title, *bed_title, *cooldown_title;
+/* Retain the receipt if the operator leaves and reopens Temperature. */
+static uint64_t cooldown_id;
+static uint32_t cooldown_started;
+static void follow_cooldown(const printer_state_t *s);
 
 static int temp_actions_allowed(void)
 {
-    return deneb_status_state_heater_allowed(backend_get_state());
+    return !cooldown_id && deneb_status_state_heater_allowed(backend_get_state());
 }
 #endif
 
@@ -104,6 +108,8 @@ static void show_set_target(lv_obj_t *slider, lv_obj_t *label, float target, boo
 static void update_temperatures(void)
 {
     const printer_state_t *s = backend_get_state();
+    if (cooldown_id)
+        follow_cooldown(s);
     if (nozzle_cur_label)
         set_celsius_label(nozzle_cur_label, s->nozzle_temp_cur,
                           s->connected && !s->nozzle_temp_missing);
@@ -117,6 +123,8 @@ static void update_temperatures(void)
     bool allowed = temp_actions_allowed();
     for (size_t i = 0; i < action_btn_count; i++)
         lv_obj_set_disabled(action_btns[i], !allowed);
+    lv_obj_set_disabled(nozzle_slider, cooldown_id != 0);
+    lv_obj_set_disabled(bed_slider, cooldown_id != 0);
 }
 
 static void nozzle_slider_cb(lv_event_t *e)
@@ -175,6 +183,36 @@ static void set_bed_btn_cb(lv_event_t *e)
     show_result(bed_title, "temp.bed", result ? -1 : backend_send_gcode(gcode));
 }
 
+static void show_cooldown_pending(void)
+{
+    /* Keep the result legible while the button itself is disabled. */
+    lv_obj_set_style_text_color(cooldown_title, lv_color_hex(UI_COLOR_TEXT), LV_STATE_USER_1);
+    lv_obj_set_state(cooldown_title, LV_STATE_USER_1, true);
+    lv_label_set_text_fmt(cooldown_title, LV_SYMBOL_POWER "  %s...", locale_get("temp.cooldown"));
+}
+
+static void follow_cooldown(const printer_state_t *s)
+{
+    deneb_manual_state_t state = deneb_status_state_manual_result(
+        s, cooldown_id, lv_tick_get() - cooldown_started);
+    if (state == DENEB_MANUAL_RUNNING || state == DENEB_MANUAL_CANCELLING)
+        return;
+
+    /* The service publishes zero targets when it queues the batch. Only
+     * completion of this operation confirms the controller finished it. */
+    bool failed = s->connected && s->manual_id == cooldown_id &&
+                  (s->manual_state == DENEB_MANUAL_ERROR || s->manual_state == DENEB_MANUAL_CANCELLED);
+    cooldown_id = 0;
+    if (state != DENEB_MANUAL_COMPLETE) {
+        show_result(cooldown_title, "temp.cooldown", failed ? -1 : DENEB_COMMAND_UNCONFIRMED);
+        return;
+    }
+    show_result(cooldown_title, "temp.cooldown", 0);
+    show_result(nozzle_title, "temp.nozzle", 0);
+    show_result(bed_title, "temp.bed", 0);
+    nozzle_chosen = bed_chosen = false;
+}
+
 static void cooldown_btn_cb(lv_event_t *e)
 {
     (void)e;
@@ -182,16 +220,15 @@ static void cooldown_btn_cb(lv_event_t *e)
         return;
 
     deneb_gcode_cooldown_sequence_t seq;
-    int result = deneb_gcode_build_cooldown_sequence(&seq) ? -1 : backend_send_gcodes(seq.lines, 3);
-    show_result(cooldown_title, "temp.cooldown", result);
-    if (result)
+    int result = deneb_gcode_build_cooldown_sequence(&seq) ? -1 :
+                 backend_send_tracked_gcodes(seq.lines, 3, &cooldown_id);
+    if (result < 0 || !cooldown_id) {
+        show_result(cooldown_title, "temp.cooldown", result < 0 ? result : DENEB_COMMAND_UNCONFIRMED);
         return;
-    show_result(nozzle_title, "temp.nozzle", 0);
-    show_result(bed_title, "temp.bed", 0);
-    lv_slider_set_value(nozzle_slider, 0, LV_ANIM_ON);
-    lv_slider_set_value(bed_slider, 0, LV_ANIM_ON);
-    lv_label_set_text(nozzle_target_label, "0\u00b0C");
-    lv_label_set_text(bed_target_label, "0\u00b0C");
+    }
+    cooldown_started = lv_tick_get();
+    show_cooldown_pending();
+    update_temperatures();
 }
 #endif
 
@@ -312,7 +349,10 @@ static lv_obj_t *temp_create(void)
     action_btns[action_btn_count++] =
         ui_create_btn(temp_screen, 304, 32, "", &deneb_font_14,
                       UI_BTN_COOL, cooldown_btn_cb, NULL, &cooldown_title);
-    show_result(cooldown_title, "temp.cooldown", 0);
+    if (cooldown_id)
+        show_cooldown_pending();
+    else
+        show_result(cooldown_title, "temp.cooldown", 0);
 
     nozzle_chosen = bed_chosen = false;
     update_temperatures();
@@ -348,6 +388,19 @@ const screen_ops_t screen_temp = {
 };
 
 #if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+static lv_obj_t *pending_example(void)
+{
+    cooldown_id = backend_get_state()->manual_id;
+    cooldown_started = lv_tick_get();
+    lv_obj_t *page = temp_create();
+    cooldown_id = 0;
+    return page;
+}
+
+const screen_ops_t screen_temp_pending_example = {
+    .name = "menu.temp", .create = pending_example, .destroy = temp_destroy, .show_back = true
+};
+
 static lv_obj_t *unconfirmed_example(void)
 {
     lv_obj_t *page = temp_create();

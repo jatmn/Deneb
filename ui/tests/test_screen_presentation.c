@@ -100,6 +100,7 @@ int backend_send_reviewed_job(const char *path, const char *review)
 
 static char heater_lines[64];
 static int heater_result;
+static uint64_t cooldown_id;
 int backend_send_gcode(const char *gcode)
 {
     snprintf(heater_lines, sizeof(heater_lines), "%s", gcode);
@@ -111,6 +112,12 @@ int backend_send_gcodes(const char *const *gcodes, size_t count)
     assert(count == 3);
     snprintf(heater_lines, sizeof(heater_lines), "%s|%s|%s", gcodes[0], gcodes[1], gcodes[2]);
     return heater_result;
+}
+
+int backend_send_tracked_gcodes(const char *const *gcodes, size_t count, uint64_t *operation)
+{
+    *operation = heater_result ? 0 : ++cooldown_id;
+    return backend_send_gcodes(gcodes, count);
 }
 
 /* A worker can outlive the page that started it. This counts those that still
@@ -746,7 +753,43 @@ static void check_temperature_actions(void)
     assert(find_label(cards, locale_get("temp.bed")));
     assert(strstr(lv_label_get_text(titles[0]), locale_get("print.unconfirmed")));
     assert(strstr(lv_label_get_text(caption), locale_get("print.unconfirmed")));
-    assert(heater_tap(cooldown, off) && !find_label(lv_screen_active(), "160\u00b0C"));
+    /* The queue publishes zero targets before sending any command. */
+    assert(heater_tap(cooldown, off));
+    observed.nozzle_temp_set = observed.bed_temp_set = 0;
+    assert(find_label(cards, "160\u00b0C") && find_label(cards, "40\u00b0C"));
+    assert(!heater_tap(cooldown, "") && !heater_tap(nozzle, ""));
+    observed.manual_id = cooldown_id;
+    observed.manual_state = DENEB_MANUAL_RUNNING;
+    tick_count(1);
+    assert(strstr(lv_label_get_text(caption), "..."));
+    lv_obj_update_layout(cards);
+    assert(lv_obj_get_width(caption) <= lv_obj_get_content_width(cooldown));
+    assert(strstr(lv_label_get_text(titles[0]), locale_get("print.unconfirmed")));
+    observed.manual_state = DENEB_MANUAL_ERROR;
+    tick_count(1);
+    assert(strstr(lv_label_get_text(caption), locale_get("print.failed")));
+    assert(find_label(cards, "160\u00b0C") && !heater_lines[0]);
+
+    /* Completion of a different operation cannot confirm this Cooldown. */
+    assert(heater_tap(cooldown, off));
+    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    tick_count(DENEB_STATUS_STALE_MS / 500 + 1);
+    assert(strstr(lv_label_get_text(caption), locale_get("print.unconfirmed")));
+    assert(find_label(cards, "160\u00b0C"));
+
+    /* A lost status stream must not turn a timeout into success. */
+    assert(heater_tap(cooldown, off));
+    observed.connected = false;
+    lv_tick_inc(DENEB_MANUAL_TIMEOUT_MS + 10000);
+    tick_count(1);
+    assert(strstr(lv_label_get_text(caption), locale_get("print.unconfirmed")));
+    assert(find_label(cards, "160\u00b0C"));
+    observed.connected = true;
+
+    assert(heater_tap(cooldown, off));
+    observed.manual_id = cooldown_id;
+    tick_count(1);
+    assert(!find_label(lv_screen_active(), "160\u00b0C"));
     assert(find_label(cards, locale_get("temp.nozzle")));
     assert(!strstr(lv_label_get_text(caption), locale_get("print.unconfirmed")));
 
@@ -759,6 +802,14 @@ static void check_temperature_actions(void)
     snprintf(observed.current_req, sizeof(observed.current_req), DENEB_PRINT_REQ_IDLE);
     observed.is_printing = false;
     assert(heater_tap(cooldown, off));
+    screen_mgr_pop();
+    observed.manual_id = cooldown_id;
+    observed.manual_state = DENEB_MANUAL_ERROR;
+    screen_mgr_push(&screen_temp);
+    cards = lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(
+        find_label(lv_screen_active(), "0\u00b0C"))));
+    caption = lv_obj_get_child(lv_obj_get_child(cards, 3), 0);
+    assert(strstr(lv_label_get_text(caption), locale_get("print.failed")));
     screen_mgr_pop();
 }
 

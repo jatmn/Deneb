@@ -3,6 +3,7 @@
 #define DENEB_COMMAND_FORMAT_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include "print_job_file.h"
 
 #define DENEB_COMMAND_VERB_GCODE "GCODE"
@@ -44,6 +45,8 @@
  * started. A client reports success and leaves a waiting job in the queue. */
 #define DENEB_COMMAND_NOTHING_STOPPED 4
 int deneb_command_reply_result(const void *data, size_t size);
+/* A tracked batch needs one valid operation ID in its acceptance reply. */
+int deneb_command_reply_operation(const void *data, size_t size, uint64_t *operation);
 
 typedef struct {
     int len;

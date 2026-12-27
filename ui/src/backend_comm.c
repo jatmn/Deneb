@@ -119,6 +119,13 @@ int backend_manual_action_allowed(void)
 int backend_is_stop_print_inflight(void) { return 0; }
 int backend_send_gcode(const char *gcode) { (void)gcode; return 0; }
 int backend_send_gcodes(const char *const *gcodes, size_t count) { (void)gcodes; (void)count; state.manual_id = ++stub_operation_id; state.manual_state = DENEB_MANUAL_COMPLETE; return 0; }
+int backend_send_tracked_gcodes(const char *const *gcodes, size_t count, uint64_t *operation)
+{
+    int result = backend_send_gcodes(gcodes, count);
+    if (operation)
+        *operation = state.manual_id;
+    return result;
+}
 int backend_send_macro(const char *macro) { (void)macro; state.manual_id = ++stub_operation_id; state.manual_state = DENEB_MANUAL_COMPLETE; return 0; }
 int backend_send_reviewed_job(const char *path, const char *review)
 {
@@ -573,7 +580,7 @@ int backend_is_stop_print_inflight(void)
         (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL);
 }
 
-static int send_rpc(const char *msg, size_t len)
+static int send_rpc(const char *msg, size_t len, uint64_t *operation)
 {
     int rc;
 
@@ -605,8 +612,8 @@ static int send_rpc(const char *msg, size_t len)
             close_rpc_socket();
             return DENEB_COMMAND_UNCONFIRMED;
         }
-        int result = deneb_command_reply_result(
-            zmq_msg_data(&reply), zmq_msg_size(&reply));
+        int result = deneb_command_reply_operation(
+            zmq_msg_data(&reply), zmq_msg_size(&reply), operation);
         zmq_msg_close(&reply);
         return result;
     }
@@ -621,8 +628,10 @@ static int send_rpc(const char *msg, size_t len)
     return DENEB_COMMAND_UNCONFIRMED;
 }
 
-static int send_formatted_rpc(const char *msg, int len, size_t msg_size)
+static int send_formatted_rpc(const char *msg, int len, size_t msg_size, uint64_t *operation)
 {
+    if (operation)
+        *operation = 0;
     if (len < 0 || (size_t)len >= msg_size) {
         fprintf(stderr, "backend: rpc payload too large\n");
         return -1;
@@ -630,7 +639,7 @@ static int send_formatted_rpc(const char *msg, int len, size_t msg_size)
 
     static ui_watch_t warning;
     uint32_t start = monotonic_ms();
-    int result = send_rpc(msg, (size_t)len);
+    int result = send_rpc(msg, (size_t)len, operation);
     ui_watch_elapsed(&warning, "command", start, monotonic_ms());
     return result;
 }
@@ -643,22 +652,27 @@ int backend_send_gcode(const char *gcode)
 
 int backend_send_gcodes(const char *const *gcodes, size_t count)
 {
+    return backend_send_tracked_gcodes(gcodes, count, NULL);
+}
+
+int backend_send_tracked_gcodes(const char *const *gcodes, size_t count, uint64_t *operation)
+{
     char msg[256];
     int len = deneb_command_format_gcode(gcodes, count, msg, sizeof(msg));
-    return send_formatted_rpc(msg, len, sizeof(msg));
+    return send_formatted_rpc(msg, len, sizeof(msg), operation);
 }
 
 int backend_send_macro(const char *macro)
 {
     char msg[256];
     int len = deneb_command_format_macro(macro, msg, sizeof(msg));
-    return send_formatted_rpc(msg, len, sizeof(msg));
+    return send_formatted_rpc(msg, len, sizeof(msg), NULL);
 }
 
 
 static int send_job_frame(const char *path, const char *msg, int len, size_t capacity)
 {
-    int rc = send_formatted_rpc(msg, len, capacity);
+    int rc = send_formatted_rpc(msg, len, capacity, NULL);
     if (rc == 0 && path && *path) {
         retain_print_filename(path);
         set_filename_or_none(state.filename, path);
@@ -728,7 +742,7 @@ int backend_send_command(const char *cmd, const char *args_json)
 
     fprintf(stderr, "backend: command send cmd=%s args=%s\n", cmd, args_json ? args_json : "{}");
     len = deneb_command_plan_frame(cmd, args_json, msg, sizeof(msg), &plan);
-    int rc = send_formatted_rpc(msg, len, sizeof(msg));
+    int rc = send_formatted_rpc(msg, len, sizeof(msg), NULL);
     if (rc == 0 && plan.has_job_path) {
         retain_print_filename(plan.job_path);
         set_filename_or_none(state.filename, plan.job_path);
