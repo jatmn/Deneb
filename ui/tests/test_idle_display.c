@@ -3,6 +3,7 @@
 #include "idle_display.h"
 #include "backend_comm.h"
 #include "screen_mgr.h"
+#include "lvgl_fixture.h"
 
 #include <assert.h>
 #include <string.h>
@@ -59,11 +60,7 @@ static void press(lv_indev_t *device, bool down)
 int main(void)
 {
     lv_init();
-    lv_display_t *display = lv_display_create(320, 240);
-    static uint16_t buffer[320 * 40];
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_buffers(display, buffer, NULL, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, flush);
+    setup_test_display(lv_display_create(320, 240), flush);
     lv_obj_t *button = lv_obj_create(lv_screen_active());
     lv_obj_remove_style_all(button);
     lv_obj_set_size(button, 320, 240);

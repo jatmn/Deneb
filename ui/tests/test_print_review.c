@@ -6,6 +6,7 @@
 #include "command_format.h"
 #include "pending_job_file.h"
 #include "print_usb_stage.h"
+#include "lvgl_fixture.h"
 
 #include <assert.h>
 #include <stdint.h>
@@ -559,27 +560,6 @@ static void check_reader(void)
 
 /* ---- Page cases -------------------------------------------------------- */
 
-static void flush_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
-{
-    (void)area;
-    (void)pixels;
-    lv_display_flush_ready(display);
-}
-
-static lv_obj_t *find_label(lv_obj_t *object, const char *text)
-{
-    if (lv_obj_is_hidden(object))
-        return NULL;
-    if (lv_obj_check_type(object, &lv_label_class) && !strcmp(lv_label_get_text(object), text))
-        return object;
-    for (uint32_t i = 0; i < lv_obj_get_child_count(object); i++) {
-        lv_obj_t *label = find_label(lv_obj_get_child(object, i), text);
-        if (label)
-            return label;
-    }
-    return NULL;
-}
-
 static unsigned count_images(lv_obj_t *object)
 {
     unsigned n = !lv_obj_is_hidden(object) && lv_obj_check_type(object, &lv_image_class);
@@ -610,11 +590,7 @@ static void wait_for_page(const char *text)
 static void click(const char *text)
 {
     wait_for_page(text);
-    lv_obj_t *label = find_label(lv_screen_active(), text);
-    assert(label);
-    lv_obj_t *button = lv_obj_get_parent(label);
-    assert(lv_obj_check_type(button, &lv_button_class));
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(visible_button(text), LV_EVENT_CLICKED, NULL);
 }
 
 /* The page title may equal a button's text, so look only at buttons. */
@@ -960,6 +936,18 @@ static void wait_for_files(void)
     assert(!device_running && !device_queued);
 }
 
+static void open_print_files(void)
+{
+    screen_mgr_push(&screen_print);
+    wait_for_files();
+}
+
+static void click_and_wait_for_files(const char *text)
+{
+    click(text);
+    wait_for_files();
+}
+
 static void start_from_usb(void)
 {
     screen_mgr_replace(&screen_print);
@@ -1008,8 +996,7 @@ static void check_drive_of_start(void)
     wait_for_files();
     assert(!local_files && file_count && !shown(locale_get("update.incomplete")));
     atomic_store(&removed, true);
-    click(LV_SYMBOL_REFRESH);
-    wait_for_files();
+    click_and_wait_for_files(LV_SYMBOL_REFRESH);
     assert(!file_count && shown(locale_get("update.incomplete")));
     atomic_store(&removed, false);
     assert(detached == before && hold_timer);
@@ -1017,8 +1004,7 @@ static void check_drive_of_start(void)
     for (int ms = 0; ms < DENEB_STATUS_STALE_MS; ms += 500)
         refresh_page();
     assert(detached == before && !hold_timer);
-    click(LV_SYMBOL_REFRESH);
-    wait_for_files();
+    click_and_wait_for_files(LV_SYMBOL_REFRESH);
     assert(detached == before + 1 && file_count);
 
     /* Without a start, the drive goes when the page closes. */
@@ -1061,15 +1047,12 @@ static void check_folders(const char *pla)
     write_job("Parts/Blue/match.gcode", pla, "0.4", NULL);
     write_text("usb/Parts/Blue/model.ufp", "archive");
     assert(!symlink("Parts", "usb/link"));
-    screen_mgr_push(&screen_print);
-    wait_for_files();
+    open_print_files();
     assert(shown("Parts") && !shown("link"));
     click("match.gcode");
-    click("Parts");
-    wait_for_files();
+    click_and_wait_for_files("Parts");
     assert(!selected_path[0] && !shown("match.gcode"));
-    click("Blue");
-    wait_for_files();
+    click_and_wait_for_files("Blue");
     click("model.ufp");
     click(locale_get("print.review"));
     assert(shown(locale_get("print.import")) && !shown(locale_get("print.start")) &&
@@ -1085,11 +1068,9 @@ static void check_folders(const char *pla)
     click(locale_get("print.review"));
     click(locale_get("print.start"));
     assert(sent_jobs == before + 1 && !strcmp(selected_path, "usb/Parts/Blue/match.gcode"));
-    click(LV_SYMBOL_UP);
-    wait_for_files();
+    click_and_wait_for_files(LV_SYMBOL_UP);
     assert(!selected_path[0] && shown("Blue"));
-    click(LV_SYMBOL_UP);
-    wait_for_files();
+    click_and_wait_for_files(LV_SYMBOL_UP);
     assert(shown("Parts") && !shown(LV_SYMBOL_UP));
     screen_mgr_pop();
     assert(!unlink("usb/link") && !unlink("usb/Parts/Blue/match.gcode"));
@@ -1106,23 +1087,20 @@ static void check_hidden(void)
     write_text("usb/hidden.gcode", "G1 X1\n");
     hidden_folder = inode("usb/System Volume Information");
     hidden_file = inode("usb/hidden.gcode");
-    screen_mgr_push(&screen_print);
-    wait_for_files();
+    open_print_files();
     int visible = file_count;
     assert(shown("Visible") && shown("match.gcode") && !shown(locale_get("update.incomplete")));
     assert(!shown("System Volume Information") && !shown("hidden.gcode"));
     screen_mgr_pop();
 
     hidden_folder = hidden_file = 0;
-    screen_mgr_push(&screen_print);
-    wait_for_files();
+    open_print_files();
     assert(file_count == visible + 2 && shown("System Volume Information") && shown("hidden.gcode"));
     screen_mgr_pop();
 
     for (int i = 0; i < 2; ++i) {
         unreadable = inode(i ? "usb/System Volume Information" : "usb/hidden.gcode");
-        screen_mgr_push(&screen_print);
-        wait_for_files();
+        open_print_files();
         assert(file_count == visible + 1 && shown(locale_get("update.incomplete")));
         assert(shown("Visible") && shown("match.gcode"));
         assert(shown("System Volume Information") == !i && shown("hidden.gcode") == i);
@@ -1164,10 +1142,8 @@ static void check_usb_names(void)
         snprintf(path, sizeof(path), "usb/Lenses/part%02d.gcode", i);
         write_text(path, "G1 X1\n");
     }
-    screen_mgr_push(&screen_print);
-    wait_for_files();
-    click("Lenses");
-    wait_for_files();
+    open_print_files();
+    click_and_wait_for_files("Lenses");
     unsigned listed = 0, parts = 0;
     bool lens_ufp = false, lens_gcode = false, folder_shown = false;
     for (int page = 0; page < 2; ++page) {
@@ -1186,8 +1162,7 @@ static void check_usb_names(void)
             ++listed;
         }
         if (!page) {
-            click(LV_SYMBOL_RIGHT);
-            wait_for_files();
+            click_and_wait_for_files(LV_SYMBOL_RIGHT);
         }
     }
     assert(listed == 33 && parts == 30 && lens_ufp && lens_gcode && folder_shown);
@@ -1280,10 +1255,8 @@ static void check_import(void)
     /* A Cura print for a larger printer. */
     write_archive(";PRINT.SIZE.MIN.X:9\n;PRINT.SIZE.MIN.Y:9\n;PRINT.SIZE.MIN.Z:0.2\n"
                   ";PRINT.SIZE.MAX.X:310\n;PRINT.SIZE.MAX.Y:200\n;PRINT.SIZE.MAX.Z:50\nG1 X1\n");
-    screen_mgr_push(&screen_print);
-    wait_for_files();
-    click("Parts");
-    wait_for_files();
+    open_print_files();
+    click_and_wait_for_files("Parts");
     begin_copy(false);
     finish_copy("print.bad_size");
     assert(access(path, F_OK));
@@ -1293,10 +1266,8 @@ static void check_import(void)
     write_archive(model);
     begin_copy(false);
     finish_copy("print.changed");
-    click(LV_SYMBOL_REFRESH);
-    wait_for_files();
-    click("Parts");
-    wait_for_files();
+    click_and_wait_for_files(LV_SYMBOL_REFRESH);
+    click_and_wait_for_files("Parts");
 
     free_blocks = 256;
     begin_copy(false);
@@ -1335,10 +1306,8 @@ static void check_import(void)
     write_text("receipt", "approved");
     finish_copy("print.changed");
     assert(access(path, F_OK) && !unlink("receipt") && !rename("original", "receipt"));
-    click(LV_SYMBOL_REFRESH);
-    wait_for_files();
-    click("Parts");
-    wait_for_files();
+    click_and_wait_for_files(LV_SYMBOL_REFRESH);
+    click_and_wait_for_files("Parts");
 
     begin_copy(true);
     write_text(path, "earlier job");
@@ -1415,10 +1384,8 @@ static void check_plain_copy(void)
     for (int i = 0; i < 24000; ++i)
         assert(fputs("G1 X2\n", file) >= 0);
     assert(!fclose(file));
-    screen_mgr_push(&screen_print);
-    wait_for_files();
-    click("Parts");
-    wait_for_files();
+    open_print_files();
+    click_and_wait_for_files("Parts");
     click("Macro Lens Cap.gcode");
     begin_copy(false);
     finish_copy("print.space");
@@ -1485,15 +1452,12 @@ static void check_saved_jobs(void)
     assert(!rename(path, "held"));
     write_text(LEGACY, "G1 X1\n");
 
-    screen_mgr_push(&screen_print);
-    wait_for_files();
+    open_print_files();
     click("match.gcode");
-    click(locale_get("print.saved"));
-    wait_for_files();
+    click_and_wait_for_files(locale_get("print.saved"));
     assert(!*selected_path && !file_count && shown(locale_get("print.local_incomplete")));
     assert(!unlink(LEGACY) && !rename("held", path));
-    click(LV_SYMBOL_REFRESH);
-    wait_for_files();
+    click_and_wait_for_files(LV_SYMBOL_REFRESH);
     assert(!shown(locale_get("print.local_incomplete")));
     assert(!*selected_path && file_count == 1 && shown("Macro Lens Cap.gcode"));
     click("Macro Lens Cap.gcode");
@@ -1505,8 +1469,7 @@ static void check_saved_jobs(void)
     click(LV_SYMBOL_LEFT);
 
     for (int step = 0; step < 5; ++step) {
-        click(LV_SYMBOL_REFRESH);
-        wait_for_files();
+        click_and_wait_for_files(LV_SYMBOL_REFRESH);
         click("Macro Lens Cap.gcode");
         click(locale_get("print.review"));
         assert(shown(locale_get("print.start")) && !shown(locale_get("print.import")));
@@ -1542,14 +1505,12 @@ static void check_saved_jobs(void)
              deneb_print_profile_material_choice(0)->guid);
     write_text(path, job);
     write_text("older", deneb_print_profile_material_choice(3)->guid);
-    click(LV_SYMBOL_REFRESH);
-    wait_for_files();
+    click_and_wait_for_files(LV_SYMBOL_REFRESH);
     click("Macro Lens Cap.gcode");
     click(locale_get("print.review"));
     check_unconfirmed_material();
     before += 2;
-    click(LV_SYMBOL_USB);
-    wait_for_files();
+    click_and_wait_for_files(LV_SYMBOL_USB);
     assert(!*selected_path && shown("nozzle.gcode"));
     screen_mgr_pop();
     assert(!unlink("receipt") && !unlink("old-receipt") && !unlink("previous"));
@@ -1652,8 +1613,7 @@ static void expect_deleted(const char *name)
 
 static void open_second_page(void)
 {
-    click(LV_SYMBOL_REFRESH);
-    wait_for_files();
+    click_and_wait_for_files(LV_SYMBOL_REFRESH);
     lv_obj_t *number = find_label(lv_screen_active(), "Page 1");
     assert(number && more_files);
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_parent(number), 2), LV_EVENT_CLICKED, NULL);
@@ -1670,14 +1630,12 @@ static void check_delete(void)
     write_text(BRACKET, "G1 X1\n");
 
     /* A file on the drive never gets the button. */
-    screen_mgr_push(&screen_print);
-    wait_for_files();
+    open_print_files();
     click("match.gcode");
     click(locale_get("print.review"));
     assert(button("print.start") && button("print.import") && !button("print.delete"));
     click(LV_SYMBOL_LEFT);
-    click(locale_get("print.saved"));
-    wait_for_files();
+    click_and_wait_for_files(locale_get("print.saved"));
     assert(file_count == 2);
 
     /* Cancel returns to a review that can still start the job. */
@@ -1731,8 +1689,7 @@ static void check_delete(void)
     ready = false;
     expect_refusal("storage.changed");
     ready = true;
-    click(LV_SYMBOL_REFRESH);
-    wait_for_files();
+    click_and_wait_for_files(LV_SYMBOL_REFRESH);
     int spool = open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY);
     ask_to_delete("Bracket.gcode");
     assert(spool >= 0 && !flock(spool, LOCK_SH));
@@ -1742,8 +1699,7 @@ static void check_delete(void)
     /* A job whose preview cannot be read can still be deleted, but only
      * the listed file. */
     write_text(BROKEN, "PK archive");
-    click(LV_SYMBOL_REFRESH);
-    wait_for_files();
+    click_and_wait_for_files(LV_SYMBOL_REFRESH);
     ask_to_delete("Broken.gcode");
     press("print.cancel");
     assert(!button("print.start") && button("print.delete") && !access(BROKEN, F_OK));
@@ -1772,8 +1728,7 @@ static void check_delete(void)
     /* Until the result is known nothing can use the card or the queue,
      * and the page cannot be left. */
     write_text(BRACKET, "G1 X1\n");
-    click(LV_SYMBOL_REFRESH);
-    wait_for_files();
+    click_and_wait_for_files(LV_SYMBOL_REFRESH);
     unsigned files = open_files();
     ask_to_delete("Bracket.gcode");
     atomic_store(&hold_sync, true);
@@ -2178,15 +2133,11 @@ int main(int argc, char **argv)
 {
     check_reader();
 
-    static uint16_t draw_buffer[320 * 40];
     lv_init();
     deneb_fonts_init();
     lv_display_t *display = lv_display_create(320, 240);
     assert(display && locale_init("en") == 0);
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer),
-                           LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, flush_frame);
+    setup_test_display(display, finish_frame);
     screen_mgr_init();
     screen_mgr_push(&root);
     assert(argc == 2);

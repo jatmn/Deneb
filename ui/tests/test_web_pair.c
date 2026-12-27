@@ -9,6 +9,7 @@
 #include "sd_card.h"
 #include "ui_theme.h"
 #include "web_pairing.h"
+#include "lvgl_fixture.h"
 
 #include <assert.h>
 #include <stdatomic.h>
@@ -63,13 +64,6 @@ ssize_t __wrap_getrandom(void *buffer, size_t size, unsigned flags)
     return __real_getrandom(buffer, size, flags);
 }
 
-static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
-{
-    (void)area;
-    (void)pixels;
-    lv_display_flush_ready(display);
-}
-
 static void tick(void)
 {
     usleep(1000);
@@ -77,21 +71,7 @@ static void tick(void)
     lv_timer_handler();
 }
 
-static lv_obj_t *find(lv_obj_t *parent, const char *text)
-{
-    if (lv_obj_is_hidden(parent))
-        return NULL;
-    if (lv_obj_check_type(parent, &lv_label_class) && !strcmp(lv_label_get_text(parent), text))
-        return parent;
-    for (int i = 0; i < (int)lv_obj_get_child_count(parent); i++) {
-        lv_obj_t *label = find(lv_obj_get_child(parent, i), text);
-        if (label)
-            return label;
-    }
-    return NULL;
-}
-
-static bool says(const char *key) { return find(lv_screen_active(), locale_get(key)) != NULL; }
+static bool says(const char *key) { return find_label(lv_screen_active(), locale_get(key)) != NULL; }
 
 /* The code on the display, visible or not. An empty string if none is left. */
 static bool find_code(lv_obj_t *parent, char code[17])
@@ -117,7 +97,7 @@ static bool find_code(lv_obj_t *parent, char code[17])
 
 static lv_obj_t *button(const char *key)
 {
-    lv_obj_t *label = find(lv_screen_active(), locale_get(key));
+    lv_obj_t *label = find_label(lv_screen_active(), locale_get(key));
     assert(label);
     lv_obj_t *btn = lv_obj_get_parent(label);
     assert(lv_obj_check_type(btn, &lv_button_class));
@@ -169,7 +149,7 @@ static void switch_pages(const char *shown, bool works)
 {
     char text[64];
     snprintf(text, sizeof(text), "%s    %s", locale_get("admin.web_ui"), locale_get(shown));
-    lv_obj_t *web = lv_obj_get_parent(find(lv_screen_active(), text));
+    lv_obj_t *web = lv_obj_get_parent(find_label(lv_screen_active(), text));
     switch_fails = !works;
     lv_obj_send_event(web, LV_EVENT_CLICKED, NULL);
     assert(lv_obj_is_disabled(button("admin.pair")));
@@ -190,7 +170,7 @@ static bool valid_for(const char *time)
 {
     char text[96];
     assert(!locale_format_s(text, sizeof(text), "pair.valid_fmt", time));
-    return find(lv_screen_active(), text) != NULL;
+    return find_label(lv_screen_active(), text) != NULL;
 }
 
 static void check_ended(void)
@@ -210,13 +190,10 @@ int main(int argc, char **argv)
     char dir[] = "web-pair-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
     assert(argc == 2 && !symlink(argv[1], "locales"));
-    static uint16_t pixels[320 * 40];
     lv_init();
     deneb_fonts_init();
     lv_display_t *display = lv_display_create(320, 240);
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, flush);
+    setup_test_display(display, finish_frame);
     assert(!locale_init("en"));
     screen_mgr_init();
     screen_mgr_push(&screen_admin);

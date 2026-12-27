@@ -16,6 +16,7 @@
 #include "settings_store.h"
 #include "usb_import.h"
 #include "usb_media.h"
+#include "lvgl_fixture.h"
 
 #include <assert.h>
 #include <inttypes.h>
@@ -354,37 +355,6 @@ static const screen_ops_t reading_screen = {
     .refresh_period_ms = 500,
     .show_back = true,
 };
-
-static void flush_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
-{
-    (void)area;
-    (void)pixels;
-    lv_display_flush_ready(display);
-}
-
-static lv_obj_t *find_label(lv_obj_t *object, const char *text)
-{
-    if (lv_obj_is_hidden(object))
-        return NULL;
-    if (lv_obj_check_type(object, &lv_label_class) &&
-        strcmp(lv_label_get_text(object), text) == 0)
-        return object;
-    for (uint32_t index = 0; index < lv_obj_get_child_count(object); index++) {
-        lv_obj_t *label = find_label(lv_obj_get_child(object, index), text);
-        if (label)
-            return label;
-    }
-    return NULL;
-}
-
-static lv_obj_t *visible_button(const char *text)
-{
-    lv_obj_t *label = find_label(lv_screen_active(), text);
-    assert(label);
-    lv_obj_t *button = lv_obj_get_parent(label);
-    assert(lv_obj_check_type(button, &lv_button_class));
-    return button;
-}
 
 static void click(const char *text)
 {
@@ -835,6 +805,9 @@ static const char material[] =
     "{\"type_of_change\":\"material_change\",\"origin_name\":\"PLA\",\"target_name\":\"PETG\"}";
 static const char nozzle[] =
     "{\"target_name\":\"0.6 mm\",\"origin_name\":\"0.4 mm\",\"type_of_change\":\"print_core_change\"}";
+static const char unconfirmed_pla[] =
+    "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"\",\"origin_name\":\"Unknown\","
+    "\"target_id\":\"" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\",\"target_name\":\"Generic PLA\"}";
 static unsigned starts, aborts;
 static bool allow_start, replace_during_abort;
 
@@ -921,12 +894,9 @@ static void settings_hold(const char *selected, const char *nozzle)
 static void check_unconfirmed_conflict(void)
 {
     static const char *const languages[] = {"de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337", "en"};
-    static const char change[] =
-        "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"\",\"origin_name\":\"Unknown\","
-        "\"target_id\":\"" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\",\"target_name\":\"Generic PLA\"}";
     /* The question about it fits between the longest list and the buttons. */
     snprintf(nozzle_guid, sizeof(nozzle_guid), "%s", selected_guid);
-    queue_fixture(5, nozzle, change);
+    queue_fixture(5, nozzle, unconfirmed_pla);
     for (unsigned i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
         assert(!locale_set(languages[i]));
         screen_mgr_push(&screen_print_conflict);
@@ -1000,7 +970,7 @@ static void check_unconfirmed_conflict(void)
     }
     screen_mgr_pop();
     settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
-    queue_fixture(5, change, NULL);
+    queue_fixture(5, unconfirmed_pla, NULL);
     unsigned previous = starts;
     screen_mgr_push(&screen_print_conflict);
     check_row("Material", "Unknown", "Generic PLA");
@@ -1830,14 +1800,11 @@ static void check_material_orders(void)
 static void check_change_before_start(void)
 {
     static const char abs_guid[] = "60636bb4-518f-42e7-8237-fe77b194ebe0";
-    static const char change[] =
-        "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"\",\"origin_name\":\"Unknown\","
-        "\"target_id\":\"" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\",\"target_name\":\"Generic PLA\"}";
     unsigned started = starts, stopped = aborts;
     allow_start = true;
 
     settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, abs_guid);
-    queue_fixture(6, change, NULL);
+    queue_fixture(6, unconfirmed_pla, NULL);
     assert(print_conflict_has_pending());
     screen_mgr_push(&screen_print_conflict);
     check_row("Material", "Unknown", "Generic PLA");
@@ -1859,7 +1826,7 @@ static void check_change_before_start(void)
     screen_mgr_push(&screen_material);
     click(locale_get("material.load_change"));
     heat_nozzle(250);
-    queue_fixture(7, change, NULL);
+    queue_fixture(7, unconfirmed_pla, NULL);
     assert(print_conflict_has_pending());
     screen_mgr_push(&screen_print_conflict);
     click(locale_get("material.change"));
@@ -1878,7 +1845,7 @@ static void check_change_before_start(void)
     check_row("Material", "Unknown", "Generic PLA");
     assert(find_label(lv_screen_active(), locale_get("print_conflict.check_loaded")));
     /* A job that ended meanwhile offers nothing but Close. */
-    queue_fixture(8, change, NULL);
+    queue_fixture(8, unconfirmed_pla, NULL);
     click(locale_get("print_conflict.cancel"));
     assert(aborts == stopped && lv_obj_has_state(visible_button(locale_get("material.change")), LV_STATE_DISABLED));
     click(locale_get("print_conflict.close"));
@@ -1887,7 +1854,7 @@ static void check_change_before_start(void)
     /* Settings that answer late hold up nothing, and an answer from before
      * the change is not shown after it. */
     settings_hold(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID, "");
-    queue_fixture(8, change, NULL);
+    queue_fixture(8, unconfirmed_pla, NULL);
     unsigned reads = atomic_load(&selections);
     atomic_store(&hold_selection, true);
     screen_mgr_push(&screen_print_conflict);
@@ -1914,7 +1881,7 @@ static void check_change_before_start(void)
 
     /* A later visit of the Material menu does not hold back a new job. */
     screen_mgr_push(&screen_material);
-    queue_fixture(9, change, NULL);
+    queue_fixture(9, unconfirmed_pla, NULL);
     assert(print_conflict_has_pending());
     assert(deneb_pending_job_file_clear_default() == 0);
     click(LV_SYMBOL_LEFT);
@@ -1968,15 +1935,11 @@ int main(int argc, char **argv)
 {
     bool measure_only = argc == 3 && strcmp(argv[2], "--measure") == 0;
     assert((argc == 2 || measure_only) && chdir(argv[1]) == 0);
-    static uint16_t draw_buffer[320 * 40];
     lv_init();
     deneb_fonts_init();
     lv_display_t *display = lv_display_create(320, 240);
     assert(display && locale_init("en") == 0);
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer),
-                           LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, flush_frame);
+    setup_test_display(display, finish_frame);
     screen_mgr_init();
     screen_mgr_push(&root_screen);
     assert(root_refreshes == 1);
