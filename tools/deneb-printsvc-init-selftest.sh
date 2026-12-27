@@ -59,112 +59,70 @@ pass() {
     echo "PASS: $*"
 }
 
-require_file() {
-    file="$1"
-    label="$2"
-    if [ -f "$file" ]; then
+check() {
+    label=$1
+    shift
+    if "$@"; then
         pass "$label"
     else
         fail "$label"
     fi
+}
+
+require_file() {
+    check "$2" test -f "$1"
 }
 
 require_pattern() {
-    file="$1"
-    pattern="$2"
-    label="$3"
-
-    if grep -Eq "$pattern" "$file"; then
-        pass "$label"
-    else
-        fail "$label"
-    fi
+    check "$3" grep -Eq "$2" "$1"
 }
 
 reject_pattern() {
-    file="$1"
-    pattern="$2"
-    label="$3"
-
-    if grep -Eq "$pattern" "$file"; then
-        fail "$label"
+    if grep -Eq "$2" "$1"; then
+        fail "$3"
+    elif [ "$?" -eq 1 ]; then
+        pass "$3"
     else
-        pass "$label"
+        fail "could not check $1 for $2"
     fi
 }
 
 require_order() {
-    file="$1"
-    first="$2"
-    second="$3"
-    label="$4"
-
-    if awk -v first="$first" -v second="$second" '
+    check "$4" awk -v first="$2" -v second="$3" '
         $0 ~ first && first_line == 0 { first_line = NR }
         $0 ~ second && first_line > 0 && NR > first_line { found = 1; exit }
         END { exit found ? 0 : 1 }
-    ' "$file"; then
-        pass "$label"
-    else
-        fail "$label"
-    fi
+    ' "$1"
 }
 
 require_pattern_count() {
-    file="$1"
-    pattern="$2"
-    min_count="$3"
-    label="$4"
-    count="$(grep -Ec "$pattern" "$file" 2>/dev/null || true)"
+    count=$(grep -Ec "$2" "$1") || count=0
+    check "$4" test "$count" -ge "$3"
+}
 
-    if [ "$count" -ge "$min_count" ]; then
-        pass "$label"
+check_installer_shim() {
+    service=$1
+    generated="$TMP_DIR/$service.generated"
+    # Match the literal quoted heredoc opener for this service in update.sh.
+    if awk -v service="$service" '
+        BEGIN { opener = "cat > \"${" service "_init}\" <<\047EOF\047" }
+        index($0, opener) { in_shim = 1; next }
+        in_shim && /^EOF$/ { found = 1; exit }
+        in_shim { print }
+        END { exit found ? 0 : 1 }
+    ' "$INSTALLER" > "$generated"; then
+        pass "installer $service shim heredoc extracted"
+        "$2" "$generated" "installer-generated $service shim"
     else
-        fail "$label"
+        fail "installer $service shim heredoc extracted"
     fi
 }
 
-extract_printserver_shim() {
-    installer="$1"
-    out="$2"
-
-    awk '
-        /cat > "\$\{printserver_init\}" <<'\''EOF'\''/ {
-            in_shim = 1;
-            next;
-        }
-        in_shim && /^EOF$/ {
-            found = 1;
-            exit;
-        }
-        in_shim {
-            print;
-        }
-        END {
-            exit found ? 0 : 1;
-        }
-    ' "$installer" > "$out"
-}
-extract_coordinator_shim() {
-    installer="$1"
-    out="$2"
-
-    awk '
-        /cat > "\$\{coordinator_init\}" <<'\''EOF'\''/ {
-            in_shim = 1;
-            next;
-        }
-        in_shim && /^EOF$/ {
-            found = 1;
-            exit;
-        }
-        in_shim {
-            print;
-        }
-        END {
-            exit found ? 0 : 1;
-        }
-    ' "$installer" > "$out"
+check_stock_cleanup() {
+    require_pattern "$1" '/home/cygnus/marlindriver/print_service\.py' \
+        "$2 targets exact stock print_service.py path"
+    require_pattern "$1" 'rm -f /var/run/printserver\.pid' \
+        "$2 clears stale printserver pid"
 }
 
 check_coordinator_disabled_shim() {
@@ -195,10 +153,7 @@ check_printserver_shim() {
         "$prefix has native gate marker"
     require_pattern "$file" 'stop_stock_print_service\(\)' \
         "$prefix has cleanup helper"
-    require_pattern "$file" '/home/cygnus/marlindriver/print_service\.py' \
-        "$prefix targets exact stock print_service.py path"
-    require_pattern "$file" 'rm -f /var/run/printserver\.pid' \
-        "$prefix clears stale printserver pid"
+    check_stock_cleanup "$file" "$prefix"
     require_pattern_count "$file" 'stop_stock_print_service' 3 \
         "$prefix has cleanup helper plus start/stop calls"
     require_order "$file" 'logger -t deneb-printserver "native deneb-printsvc owns the print backend"' '^[[:space:]]*stop_stock_print_service$' \
@@ -221,10 +176,7 @@ if [ "$failures" -eq 0 ]; then
         "native init has explicit stock service cleanup helper"
     require_pattern "$PRINTSVC_INIT" '/etc/init\.d/printserver stop' \
         "native init stops stock printserver"
-    require_pattern "$PRINTSVC_INIT" '/home/cygnus/marlindriver/print_service\.py' \
-        "native init targets exact stock print_service.py path"
-    require_pattern "$PRINTSVC_INIT" 'rm -f /var/run/printserver\.pid' \
-        "native init clears stale printserver pid"
+    check_stock_cleanup "$PRINTSVC_INIT" "native init"
     require_pattern "$PRINTSVC_INIT" '^[[:space:]]*stop_stock_print_service$' \
         "native init invokes stock cleanup"
     require_pattern_count "$PRINTSVC_INIT" 'stop_stock_print_service' 2 \
@@ -241,10 +193,7 @@ if [ "$failures" -eq 0 ]; then
             "installer writes native printserver gate shim"
         require_pattern "$INSTALLER" 'stop_stock_print_service\(\)' \
             "installer shim has explicit stock service cleanup helper"
-        require_pattern "$INSTALLER" '/home/cygnus/marlindriver/print_service\.py' \
-            "installer shim targets exact stock print_service.py path"
-        require_pattern "$INSTALLER" 'rm -f /var/run/printserver\.pid' \
-            "installer shim clears stale printserver pid"
+        check_stock_cleanup "$INSTALLER" "installer shim"
         require_pattern "$INSTALLER" 'native deneb-printsvc owns the print backend' \
             "installer shim declares native ownership"
         require_pattern_count "$INSTALLER" 'stop_stock_print_service' 3 \
@@ -270,21 +219,8 @@ if [ "$failures" -eq 0 ]; then
         require_pattern "$INSTALLER" '/tmp/update/deneb-printsvc-init-selftest >' \
             "installer runs staged init handoff selftest"
 
-        generated_shim="${TMP_DIR}/printserver.generated"
-        if extract_printserver_shim "$INSTALLER" "$generated_shim"; then
-            pass "installer printserver shim heredoc extracted"
-            check_printserver_shim "$generated_shim" "installer-generated printserver shim"
-        else
-            fail "installer printserver shim heredoc extracted"
-        fi
-        generated_coordinator_shim="${TMP_DIR}/coordinator.generated"
-        if extract_coordinator_shim "$INSTALLER" "$generated_coordinator_shim"; then
-            pass "installer coordinator shim heredoc extracted"
-            check_coordinator_disabled_shim "$generated_coordinator_shim" \
-                "installer-generated coordinator shim"
-        else
-            fail "installer coordinator shim heredoc extracted"
-        fi
+        check_installer_shim printserver check_printserver_shim
+        check_installer_shim coordinator check_coordinator_disabled_shim
     fi
 
     if [ -n "$PRINTSERVER_INIT" ]; then
