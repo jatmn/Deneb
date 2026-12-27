@@ -28,10 +28,16 @@ function fileKind(path, firstLine) {
 // Nested conditionals must not end the enclosing test branch.
 function inlineTests(path, kind) {
   if (kind === 'shell') {
-    let end;
+    let helpers = false, end;
     return line => {
-      if (/^(run_)?selftest\(\)\s*[{(]\s*$/.test(line)) end = line.includes('{') ? '}' : ')';
-      if (!end) return false;
+      // check-upstream-pins.sh groups test-only functions before the entry point.
+      // Their own closing braces and subshells don't end the section.
+      if (/^# --- Offline self-test\b/.test(line)) helpers = true;
+      if (/^(run_)?selftest\(\)\s*[{(]\s*$/.test(line)) {
+        helpers = false;
+        end = line.includes('{') ? '}' : ')';
+      }
+      if (!end) return helpers;
       if (line.trimEnd() === end) end = undefined;
       return true;
     };

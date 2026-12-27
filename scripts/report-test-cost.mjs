@@ -36,7 +36,7 @@ const count = n => n.toLocaleString('en-US');
 const signed = n => (n > 0 ? '+' : '') + count(n);
 const ratio = (tests, production) => production > 0 ? (100 * tests / production).toFixed(2) + '%' : 'n/a';
 
-export function report(diff, sha) {
+export function report(diff, { base, head }) {
   const { before, after, added, removed, growth, product, churn, budget } = diff;
   const state = verdict(diff);
   const room = allowance(after.production) - after.tests;
@@ -52,8 +52,10 @@ export function report(diff, sha) {
   if (state === 'NO_CHANGES') notes.push('No measured line changes remain.');
   return [
     marker,
-    `<!-- test-cost state=${state} head=${sha} -->`,
-    `### Test cost · ${state.replaceAll('_', ' ')} · \`${sha.slice(0, 8)}\``,
+    `<!-- test-cost state=${state} head=${head.sha} base=${base.sha} -->`,
+    `### Test cost · ${state.replaceAll('_', ' ')}`,
+    '',
+    `Base [\`${base.sha.slice(0, 8)}\`](${repo}/commit/${base.sha}) · Head [\`${head.sha.slice(0, 8)}\`](${repo}/commit/${head.sha})`,
     '',
     ...notes.flatMap(note => [note, '']),
     '| Nonblank lines | Base | Added | Removed | Net | After merge |',
@@ -67,6 +69,8 @@ export function report(diff, sha) {
     '',
     `[Policy](${repo}/blob/main/CONTRIBUTING.md#test-cost) · Counts estimate source size. They do not measure executed lines or prove a test catches a regression. ` +
       `[Host mutations](${repo}/actions/workflows/mutants.yml) exercise selected faults on main. This report does not rerun required CI.`,
+    '',
+    'If `main` has advanced since this base, refresh the report.',
     '',
     refresh,
   ].join('\n');
@@ -87,7 +91,7 @@ export function publish(api, pr, diff, manual = false) {
   const [existing] = markedEntries(api, comments, marker);
   const show = !diff || manual || existing || explained(pr.body) || verdict(diff) !== 'NO_CHANGES';
   if (show) {
-    const body = diff ? report(diff, pr.head.sha) :
+    const body = diff ? report(diff, pr) :
       marker + '\nTest cost unavailable until the merge conflict is resolved.\n\n' + refresh;
     if (!existing) api(comments, 'POST', { body });
     else if (existing.body !== body) api(`issues/comments/${existing.id}`, 'PATCH', { body });
@@ -119,9 +123,9 @@ function github(path, method = 'GET', fields = {}) {
   return JSON.parse(run('gh', ['api', 'repos/jatmn/Deneb/' + path, '-X', method, ...options]));
 }
 
-export function matches(pr, merge, head) {
+export function matches(pr, merge, base, head) {
   return pr.state === 'open' && pr.base.ref === 'main' && pr.mergeable === true &&
-    pr.merge_commit_sha === merge && pr.head.sha === head;
+    pr.merge_commit_sha === merge && pr.base.sha === base && pr.head.sha === head;
 }
 
 async function main() {
@@ -144,10 +148,10 @@ async function main() {
       continue;
     }
     const [merge, base, head] = run('git', ['rev-parse', 'FETCH_HEAD', 'FETCH_HEAD^1', 'FETCH_HEAD^2']).split('\n');
-    if (!matches(pr, merge, head)) continue;
+    if (!matches(pr, merge, base, head)) continue;
     const diff = measure(base, merge, pr.body);
     const live = current();
-    if (!matches(live, merge, head) || explained(pr.body) !== explained(live.body)) continue;
+    if (!matches(live, merge, base, head) || explained(pr.body) !== explained(live.body)) continue;
     return publish(github, live, diff, Boolean(event.issue));
   }
   throw Error('No current GitHub merge was available for the test cost report');

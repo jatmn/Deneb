@@ -190,7 +190,8 @@ check or helper and suggest the smaller change. Apply the same standard when
 requesting a new test or asking for a removed one back.
 
 On PRs to `main`, match the GitHub Actions test cost report to the current
-head. Resolve any `CHANGES_REQUESTED` result and verify the bot's request
+base and head. Refresh the report if `main` has advanced.
+Resolve any `CHANGES_REQUESTED` result and verify the bot's request
 clears. Check required CI separately. Compare the
 [host mutation results](CONTRIBUTING.md#host-mutation-checks) before and
 after consolidating any of the selected cases. Track cleanup in

@@ -15,8 +15,14 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "report=$report" >> "$GITHUB_OUTPUT"
 fi
 revision=$(git describe --always --abbrev=12 --exclude='*' --dirty)
-# Include local edits to tracked sources and tests, but no previous build output.
-git ls-files -z -- common printsvc | tar -cf - --no-recursion --null -T - | tar -xf - -C "$work"
+# The index still lists unstaged deletions. Copy the remaining tracked paths
+# from disk so local edits apply and missing build inputs still fail in CMake.
+git ls-files -z -- common printsvc |
+    while IFS= read -r -d '' path; do
+        if [[ -f $path || -L $path ]]; then
+            printf '%s\0' "$path"
+        fi
+    done | tar -cf - --no-recursion --null -T - | tar -xf - -C "$work"
 cp tools/fixtures/printsvc-mutations.tsv "$work/cases.tsv"
 cd "$work"
 

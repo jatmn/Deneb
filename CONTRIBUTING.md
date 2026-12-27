@@ -111,18 +111,20 @@ The [checker](scripts/check-test-cost.mjs) counts first-party C and headers,
 shell and init scripts, Web and site code, host tools, the Cura plugin,
 device trees and G-code. Tests include data in test and fixture directories,
 named tests and self-tests, host stubs, controller probes and print-service
-test harnesses. It recognizes Deneb's inline shell self-tests and positive C
-test guards by convention. Keep new test code in recognizable files.
-It skips binaries, documentation, workflows, build manifests, third-party
+test harnesses. It recognizes positive C test guards and inline shell
+`selftest()` and `run_selftest()` functions. A `# --- Offline self-test`
+heading starts a block of test-only helpers ending with the self-test function.
+Keep new test code in recognizable files. The checker skips binaries,
+documentation, workflows, build manifests, third-party
 code and generated fonts, artwork and material tables.
 Track existing suite cleanup in [issue 816](https://github.com/jatmn/Deneb/issues/816).
 
 ### PR report
 
 On PRs to `main`, the [report workflow](.github/workflows/test-cost.yml)
-updates one GitHub Actions comment with the current head, base and merge
-counts, additions, removals, ratios and any required change. Net growth
-uses whole inventories, so moving a guard can reclassify untouched lines.
+updates one GitHub Actions comment with the measured base and head SHAs,
+base and merge counts, additions, removals, ratios and any required change.
+Net growth uses whole inventories, so moving a guard can reclassify untouched lines.
 The ratio is unavailable when the production denominator is zero or negative.
 
 - **CHANGES REQUESTED** means the change exceeds the limit or lacks a required
@@ -133,8 +135,9 @@ The ratio is unavailable when the production denominator is zero or negative.
   measured changes remain. The bot skips a first comment for unmeasured
   changes unless the description includes a `Test cost:` line.
 
-Check the head SHA. Tick **Re-run test cost** in the bot comment to refresh
-it. A description edit also refreshes the report. Neither action reruns
+Check both SHAs. A push to `main` alone leaves the report unchanged.
+Tick **Re-run test cost** in the bot comment to refresh it against the new
+base. A description edit also refreshes the report. Neither action reruns
 required CI or replaces a failing check. Push a commit to run CI again.
 The reporter runs the checker from `main` and reads the verified merge as Git
 objects. It never checks out or runs proposed code. The PR's own
@@ -151,7 +154,8 @@ covers packet encoding, motion policy and position tracking. It uses simulated
 I/O and never starts a printer service or builds a firmware image.
 
 Run the same check on Linux with Git, Bash, CMake, CTest and a C compiler.
-It includes edits to tracked files. Leave out `MUTATION_FILE` to run all cases.
+It includes edits and deletions of tracked files, even before staging.
+Stage new files to include them. Leave out `MUTATION_FILE` to run all cases.
 
 ```sh
 bash tools/run-mutations.sh

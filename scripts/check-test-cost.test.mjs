@@ -28,23 +28,26 @@ test('growth within project room can still need a one-line reason', () => {
   assert.equal(policy(base, { ...after, tests: 31 }).remove, 1);
 });
 
-test('a new guard reclassifies unchanged code and local fixtures count', () => {
+test('count inline C guards, shell self-test helpers and local fixtures', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'deneb-cost-'));
   const git = (...args) => execFileSync('git', args, { cwd });
   const write = (name, data) => writeFileSync(join(cwd, name), data);
   try {
     git('init', '-q');
     write('part.c', 'run();\n'.repeat(10));
+    const pins = '# --- Offline self-test ---\nexpect_failure() {\n    check\n}\nrun_selftest() (\n    expect_failure\n)\n';
+    write('pins.sh', pins);
     git('add', '.');
     git('-c', 'user.name=CI', '-c', 'user.email=ci@example.org', 'commit', '-qm', 'base');
     write('part.c', '#ifdef BACKEND_COMM_STUB\n' + 'run();\n'.repeat(10) + '#endif\n');
+    write('pins.sh', pins.replace('    check', '    setup\n    check') + 'run_live\n');
     write('check-test-cost.mjs', 'run();\n');
     mkdirSync(join(cwd, 'fixtures'));
     write('fixtures/packet.tsv', '\n  \nreplay\n');
     const script = fileURLToPath(new URL('./check-test-cost.mjs', import.meta.url));
     const result = spawnSync(process.execPath, [script, '--base', 'HEAD'], { cwd, encoding: 'utf8' });
     assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stdout, /net 13\), production net -9/);
+    assert.match(result.stdout, /net 14\), production net -8/);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -52,10 +55,12 @@ test('a new guard reclassifies unchanged code and local fixtures count', () => {
 
 test('the report follows the verified merge and clears only its own review', () => {
   const user = { login: 'github-actions[bot]', id: 41898282 };
-  const pr = { number: 7, user: { login: 'dev' }, base: { ref: 'main' }, head: { sha: 'new' },
+  const pr = { number: 7, user: { login: 'dev' }, base: { ref: 'main', sha: 'base' }, head: { sha: 'new' },
     mergeable: true, merge_commit_sha: 'merge', state: 'open' };
-  assert.ok(matches(pr, 'merge', 'new'));
-  assert.ok(!matches(pr, 'old-merge', 'new') && !matches(pr, 'merge', 'old'));
+  assert.ok(matches(pr, 'merge', 'base', 'new'));
+  assert.ok(!matches(pr, 'old-merge', 'base', 'new'));
+  assert.ok(!matches(pr, 'merge', 'old-base', 'new'));
+  assert.ok(!matches(pr, 'merge', 'base', 'old'));
   const comments = [], reviews = [], writes = [];
   function api(path, method, fields) {
     if (!method) return path.startsWith('issues/') ? comments : reviews;
@@ -74,6 +79,7 @@ test('the report follows the verified merge and clears only its own review', () 
   run();
   const [{ body }] = comments;
   assert.match(body, /state=CHANGES_REQUESTED head=new/);
+  assert.match(body, /Base .*\/commit\/base\).*Head .*\/commit\/new\)/);
   const event = { action: 'edited', issue: { ...pr, pull_request: {} }, changes: { body: { from: body } },
     comment: { user, body: body.replace('[ ]', '[x]') } };
   assert.equal(requestNumber(event), 7);
