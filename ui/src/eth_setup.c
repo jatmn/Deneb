@@ -115,13 +115,22 @@ eth_result_t eth_setup_parse_text(const char *text, size_t length, eth_config_t 
 /* Apply config via UCI                                                */
 /* ------------------------------------------------------------------ */
 
-static void stage_dhcp(void)
+static bool stage_dhcp(void)
 {
-    system("uci set " ETHERNET_SECTION ".proto='dhcp'");
-    system("uci delete " ETHERNET_SECTION ".ipaddr 2>/dev/null");
-    system("uci delete " ETHERNET_SECTION ".netmask 2>/dev/null");
-    system("uci delete " ETHERNET_SECTION ".gateway 2>/dev/null");
-    system("uci delete " ETHERNET_SECTION ".dns 2>/dev/null");
+    /* An empty UCI assignment removes the option and also succeeds when
+     * it is already absent. A failed write must still abort the change. */
+    return !net_uci_option("set", ETHERNET_SECTION ".proto", "dhcp") &&
+           !net_uci_option("set", ETHERNET_SECTION ".ipaddr", "") &&
+           !net_uci_option("set", ETHERNET_SECTION ".netmask", "") &&
+           !net_uci_option("set", ETHERNET_SECTION ".gateway", "") &&
+           !net_uci_option("set", ETHERNET_SECTION ".dns", "");
+}
+
+static eth_result_t discard_dhcp(void)
+{
+    /* Otherwise UCI reads can show an unsaved change as active. */
+    system("uci revert " ETHERNET_SECTION);
+    return ETH_ERR_UCI_FAIL;
 }
 
 eth_result_t eth_setup_apply(const eth_config_t *cfg)
@@ -159,9 +168,8 @@ eth_result_t eth_setup_apply(const eth_config_t *cfg)
                 tok = strtok(NULL, " ,;");
             }
         }
-    } else {
-        stage_dhcp();
-    }
+    } else if (!stage_dhcp())
+        return discard_dhcp();
 
     /* Configure NTP server if specified */
     if (cfg->ntp_server[0] != '\0') {
@@ -275,11 +283,8 @@ void eth_setup_get_status(char *buf, int size)
 
 eth_result_t eth_setup_clear(void)
 {
-    stage_dhcp();
-    system("uci delete " ETHERNET_SECTION ".hostname 2>/dev/null");
-
-    int rc = system("uci commit");
-    system("/etc/init.d/network restart >/dev/null 2>&1");
-
-    return rc == 0 ? ETH_OK : ETH_ERR_UCI_FAIL;
+    if (!stage_dhcp() || net_uci_option("set", ETHERNET_SECTION ".hostname", "") ||
+        system("uci commit network"))
+        return discard_dhcp();
+    return system("/etc/init.d/network restart >/dev/null 2>&1") ? ETH_ERR_NET_FAIL : ETH_OK;
 }

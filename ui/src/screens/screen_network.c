@@ -52,7 +52,7 @@ static lv_timer_t *wifi_toggle_timer;
 static lv_timer_t *follow_timer;
 static int follow_left;
 static uint32_t follow_mark;
-static enum { IMPORT_WIFI, IMPORT_ETH, FORGET_WIFI, SAVE_WIFI } network_action;
+static enum { IMPORT_WIFI, IMPORT_ETH, RESET_ETH, FORGET_WIFI, SAVE_WIFI } network_action;
 #ifdef DENEB_IMAGE_ADMIN
 static lv_obj_t *setup_wifi_btn, *wifi_panel;
 static struct {
@@ -116,7 +116,13 @@ static void *import_thread(void *arg)
                             result == 1 ? "network.forget_reload" : "network.forget_failed";
     } else
 #endif
-    {
+    if (network_action == RESET_ETH) {
+        eth_result_t result = eth_setup_clear();
+        import_result_argument[0] = '\0';
+        import_result_key = result == ETH_OK ? "network.eth_reset" :
+                            result == ETH_ERR_NET_FAIL ? "network.eth_restarting" :
+                            "network.eth_save_failed";
+    } else {
         import_result_key = network_action == IMPORT_ETH ?
             eth_setup_import(import_result_argument, sizeof(import_result_argument)) :
             wifi_setup_import(import_result_argument, sizeof(import_result_argument));
@@ -501,10 +507,12 @@ static void reset_eth_cb(lv_event_t *e)
 {
     (void)e;
     if (network_busy()) return;
-    eth_setup_clear();
-    set_status_text(locale_get("network.eth_reset"));
-    follow_connections();
-    refresh_buttons();
+    network_action = RESET_ETH;
+    set_status_text("...");
+    if (!start_job(&import_timer, import_poll_timer_cb, import_thread, true)) {
+        refresh_buttons();
+        set_status_text(locale_get("network.eth_setup_failed"));
+    }
 }
 
 static void wifi_switch_cb(lv_event_t *e)

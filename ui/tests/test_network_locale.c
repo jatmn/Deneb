@@ -29,7 +29,6 @@ static bool fail_hostname;
 #define WRONG_ETH "network.lan"
 #endif
 
-static bool testing_reset;
 static bool fail_network_restart;
 static bool ethernet_static;
 static bool fail_ntp_restart;
@@ -77,17 +76,24 @@ net_usb_config_result_t __wrap_net_read_usb_config(const char *filename, char *t
 #endif
 }
 
+int __real_system(const char *command);
 int __wrap_system(const char *command)
 {
     assert(command);
-    if (!testing_reset)
-        hold_worker();
+    hold_worker();
+    /* Run the reset against the same fixture store as an import. */
+    if (!strcmp(command, "uci commit network")) {
+        int rc = __real_system(command);
+        if (!rc)
+            ethernet_static = false;
+        return rc;
+    }
+    if (!strcmp(command, "uci revert " EXPECTED_ETH))
+        return __real_system(command);
     if (fail_network_restart && strstr(command, "/etc/init.d/network restart"))
         return 1;
     if (!strcmp(command, "uci set " EXPECTED_ETH ".proto='static'"))
         ethernet_static = true;
-    if (!strcmp(command, "uci set " EXPECTED_ETH ".proto='dhcp'"))
-        ethernet_static = false;
     FILE *file = fopen("uci-calls", "a");
     assert(file && fprintf(file, "%s\n", command) > 0 && !fclose(file));
     return fail_ntp_restart && strstr(command, "/etc/init.d/sysntpd restart");
@@ -500,8 +506,9 @@ int main(void)
     write_file("uci", "#!/bin/sh\ncount=$#\n[ \"$1\" != -q ] || shift\n"
                       "printf '%s|%s|%s\\n' \"$count\" \"$1\" \"$2\" >> uci-calls\n"
                       "case $1 in\n"
-                      "set) echo \"$2\" >> \"staged/${2%%.*}\";;\n"
-                      "revert) : > \"staged/$2\";;\n"
+                      "set) [ ! -e \"fail-$2\" ] || exit 1\n"
+                      "echo \"$2\" >> \"staged/${2%%.*}\";;\n"
+                      "revert) : > \"staged/${2%%.*}\";;\n"
                       "import) /bin/cat > new && /bin/mv new \"config/$2\";;\n"
                       "commit) [ ! -e \"fail-$2\" ] || exit 1\n"
                       "/bin/cat \"config/$2\" \"staged/$2\" > new && /bin/mv new \"config/$2\" &&\n"
@@ -560,24 +567,62 @@ int main(void)
     eth_setup_get_status(status, sizeof(status));
     assert(!strcmp(status, "wire (static)"));
 
+    /* Failure at the first or last setting, or at commit, leaves the
+     * fixed address saved, no staged override and no restart. */
+    const char *const failures_at[] = {
+        "fail-" EXPECTED_ETH ".proto=dhcp", "fail-" EXPECTED_ETH ".hostname=", "fail-network"
+    };
+    char before[1024], after[1024];
+    read_store("config", "network", before);
+    for (size_t i = 0; i < sizeof(failures_at) / sizeof(*failures_at); i++) {
+        assert(!unlink("uci-calls"));
+        write_file(failures_at[i], "");
+        start(reset_eth_cb);
+        finish("Failed to save Ethernet config");
+        read_store("config", "network", after);
+        assert(!strcmp(before, after));
+        read_store("staged", "network", after);
+        assert(!*after);
+        expect_no_uci_call("restart");
+        assert(!unlink(failures_at[i]));
+    }
+
     assert(!unlink("uci-calls"));
-    testing_reset = true;
-    reset_eth_cb(NULL);
-    testing_reset = false;
+    start(reset_eth_cb);
+    reset_eth_cb(NULL); /* A second tap cannot replace the pending job. */
+    finish("Ethernet reset to DHCP");
+    read_store("config", "network", after);
+    assert(strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
     assert(!eth_setup_is_static());
     eth_setup_get_status(status, sizeof(status));
     assert(!strcmp(status, "wire (DHCP)"));
-    expect_uci_call("uci delete " EXPECTED_ETH ".hostname 2>/dev/null\n");
-    expect_uci_call("uci delete " EXPECTED_ETH ".ipaddr 2>/dev/null\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".hostname=\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".ipaddr=\n");
+    expect_uci_call("2|commit|network\n");
+    expect_no_uci_call("uci commit");
+    expect_uci_call("/etc/init.d/network restart >/dev/null 2>&1\n");
+
+    /* A fixed address need not have a gateway, DNS or a hostname. */
+    write_file("config/network", "installed\n");
+    write_file("eth.txt", "ip=192.0.2.81\n");
+    start(import_eth_cb);
+    finish("New Ethernet 192.0.2.81");
+    fail_network_restart = true;
+    start(reset_eth_cb);
+    finish("Ethernet saved. Network restart failed.");
+    read_store("config", "network", after);
+    assert(strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
+    assert(!eth_setup_is_static());
+    fail_network_restart = false;
 
     assert(!unlink("uci-calls"));
     write_file("eth.txt", "hostname=fixture\n");
     start(import_eth_cb);
     finish("Ethernet set to DHCP");
-    expect_uci_call("uci set " EXPECTED_ETH ".proto='dhcp'\n");
-    expect_uci_call("uci delete " EXPECTED_ETH ".netmask 2>/dev/null\n");
-    expect_uci_call("uci delete " EXPECTED_ETH ".gateway 2>/dev/null\n");
-    expect_uci_call("uci delete " EXPECTED_ETH ".dns 2>/dev/null\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".proto=dhcp\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".netmask=\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".gateway=\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".dns=\n");
 
     write_file("wifi.txt", "ssid=Fixture Network\nhostname=Workshop\n");
     start(import_wifi_cb);
