@@ -14,7 +14,7 @@ weight: 100
   <p>Plug in an Ethernet cable and Deneb requests an address via DHCP automatically. You only need <code>eth.txt</code> for static IP, custom DNS, hostname, or NTP settings—and you can switch back anytime with <strong>Settings → Network → Reset Ethernet to DHCP</strong>.</p>
 </div>
 
-After **Reset Ethernet to DHCP**, stay on **Network** to see the result and the new address. If the screen says **Failed to save Ethernet config**, check the settings before trying again. If it says **Ethernet saved. Network restart failed.**, restart the printer when idle to apply DHCP.
+After **Reset Ethernet to DHCP**, stay on **Network** to see the result and the new address. If you see **Failed to save Ethernet config**, check for pending network edits over SSH. Finish those edits before trying again. If you see **Ethernet saved. Network restart failed.**, restart the printer when idle to apply DHCP.
 
 Related: [Wi-Fi setup](/docs/wifi-setup/), [eth.txt template](https://github.com/jatmn/Deneb/blob/main/ui/eth.txt.example).
 

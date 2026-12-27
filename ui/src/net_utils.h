@@ -47,6 +47,9 @@ void net_trim(char *s);
 /** Apply one UCI option using a literal key=value argument. */
 int net_uci_option(char *operation, const char *key, const char *value);
 
+/** Run a UCI command, optionally saving changes in a private directory. */
+int net_uci_run(char *stage, char *operation, char *argument);
+
 /**
  * Lowercase a string in-place.
  */

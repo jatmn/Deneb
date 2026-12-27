@@ -55,7 +55,14 @@ int net_uci_option(char *operation, const char *key, const char *value)
     if (length < 0 || (size_t)length >= sizeof(option))
         return -1;
 
-    char *argv[] = {"uci", operation, option, NULL};
+    return net_uci_run(NULL, operation, option);
+}
+
+int net_uci_run(char *stage, char *operation, char *argument)
+{
+    char *normal[] = {"uci", operation, argument, NULL};
+    char *staged[] = {"uci", "-t", stage, operation, argument, NULL};
+    char **argv = stage ? staged : normal;
     pid_t pid;
     if (posix_spawnp(&pid, argv[0], NULL, NULL, argv, environ) != 0)
         return -1;
