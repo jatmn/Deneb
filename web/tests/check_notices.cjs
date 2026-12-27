@@ -29,7 +29,8 @@ module.exports = async function checkNotices(root, request, web, token) {
             getElementById: id => fields[id],
             createElement: tag => ({tag, setAttribute(key, value) { this[key] = value; }})
         },
-        window: {Promise, location: {hash: '#/jobs', protocol: 'https:'}},
+        window: {Promise, AbortController, location: {hash: '#/jobs', protocol: 'https:'}},
+        setTimeout, clearTimeout,
         localStorage: {getItem: key => key === 'deneb_token' ? token : null},
         confirm(text) { question = text; return agree; },
         async fetch(url, options) {

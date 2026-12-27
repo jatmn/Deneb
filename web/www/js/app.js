@@ -671,13 +671,19 @@ Deneb.readJobs = function(snapshot) {
     Object.keys(choices).forEach(function(id) {
         if (choices[id].done) delete choices[id];
     });
-    Deneb.api.get('/deneb/print_jobs').then(function(data) {
+    var controller = new window.AbortController();
+    var timer = setTimeout(function() { controller.abort(); }, 10000);
+    Deneb.api.get('/deneb/print_jobs', controller.signal).then(function(data) {
+        // The API client returns {} if it cannot finish reading the JSON.
+        if (controller.signal.aborted || !data || !Array.isArray(data.pending) ||
+                !Array.isArray(data.history)) throw new Error();
         // History is still useful if a new status superseded the current job.
         if (Deneb.ui.lastStatus !== snapshot) data.current = null;
         Deneb.ui.updateJobsPage(data);
     }).catch(function() {
         Deneb.ui.updateJobsPage({readFailed: true});
     }).finally(function() {
+        clearTimeout(timer);
         Deneb.readingJobs = false;
         if (Deneb.refreshJobs) {
             Deneb.refreshJobs = false;
