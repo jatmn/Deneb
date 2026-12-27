@@ -8,6 +8,7 @@ static struct dirent *scan_readdir(DIR *dir);
 #undef readdir
 #include "../src/screens/screen_image_reset.c"
 #include "../src/screens/release_button.h"
+#include "update_screen_fixture.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -28,20 +29,6 @@ static struct dirent *scan_readdir(DIR *dir)
             assert(!mkdir("usb", 0700));
     }
     return entry;
-}
-
-static void write_fixture(const char *name, const char *bytes, size_t length)
-{
-    int fd = open(name, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    assert(fd >= 0 && write(fd, bytes, length) == (ssize_t)length);
-    assert(!close(fd));
-}
-
-static lv_obj_t *visible(void)
-{
-    lv_obj_t *screen = lv_obj_get_child(lv_screen_active(), -1);
-    lv_obj_update_layout(screen);
-    return screen;
 }
 
 static void release_reply(const char *text)
@@ -111,19 +98,6 @@ static void check_release_button(void)
     alarm(0);
     assert(!unlink("stall") && !unlink("release-called"));
     assert(!unlink("release-reply") && !unlink("mock-release"));
-}
-
-/* A stand-in for usign that gives the verdict, and the key it is given.
- * Real signatures are checked in test_install_file.c and against real
- * usign in tools/check-image-update-selftest.sh. */
-static const char trusted_key[] = "untrusted comment: test key\n"
-                                  "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n";
-static void usign_exits(int status)
-{
-    char script[64];
-    int length = snprintf(script, sizeof(script), "#!/bin/sh\ncat > /dev/null\nexit %d\n", status);
-    write_fixture("usign", script, (size_t)length);
-    assert(!chmod("usign", 0700));
 }
 
 static void scan_and_wait(lv_obj_t *scan)
@@ -285,21 +259,10 @@ static void check_usb_kinds(void)
     for (int i = 0; i < 4; ++i)
         openwrt[4 + i] = (unsigned char)(crc >> (24 - 8 * i));
     memcpy(openwrt + 80, "FWx0\0\0\0\0\1\0\0\0\0\0\0\020", 16);
-    write_fixture("usb/openwrt.bin", (const char *)openwrt, sizeof(openwrt));
+    write_fixture("usb/openwrt.bin", openwrt, sizeof(openwrt));
 
     /* An old package under the new update name. */
-    char tar[2048] = "update.sh";
-    memcpy(tar + 100, "0000644", 7);
-    memcpy(tar + 124, "00000000004", 11);
-    tar[156] = '0';
-    memcpy(tar + 257, "ustar\00000", 8);
-    memset(tar + 148, ' ', 8);
-    unsigned sum = 0;
-    for (int i = 0; i < 512; ++i)
-        sum += (unsigned char)tar[i];
-    snprintf(tar + 148, 8, "%06o", sum);
-    memcpy(tar + 512, "true", 4);
-    write_fixture("usb/Deneb.deneb", tar, sizeof(tar));
+    legacy_package("usb/Deneb.deneb");
     char notes[120];
     memset(notes, 'n', sizeof(notes));
     write_fixture("usb/notes.txt", notes, sizeof(notes));

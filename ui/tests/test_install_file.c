@@ -24,82 +24,12 @@ static ssize_t test_pread(int fd, void *buffer, size_t length, off_t offset)
 #include "../../common/print/install_file_verify.c"
 #include "../../common/print/install_file_usign.c"
 
+#include "sysupgrade_fixture.h"
+
 #include <assert.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
-
-static unsigned char *data;
-static size_t used, capacity;
-
-static void reset(void) { used = 0; }
-
-static void put(const void *bytes, size_t length)
-{
-    if (used + length > capacity) {
-        capacity = (used + length) * 2;
-        data = realloc(data, capacity);
-        assert(data);
-    }
-    memcpy(data + used, bytes, length);
-    used += length;
-}
-
-static void put_be32(uint32_t value)
-{
-    unsigned char b[4] = {value >> 24, value >> 16, value >> 8, value};
-    put(b, 4);
-}
-
-static void set_be32(size_t offset, uint32_t value)
-{
-    unsigned char b[4] = {value >> 24, value >> 16, value >> 8, value};
-    memcpy(data + offset, b, 4);
-}
-
-/* Independent bitwise CRC-32, so the classifier's table is checked too. */
-static uint32_t crc32_ieee(const unsigned char *p, size_t length)
-{
-    uint32_t crc = 0xffffffffU;
-    for (size_t i = 0; i < length; ++i) {
-        crc ^= p[i];
-        for (int bit = 0; bit < 8; ++bit)
-            crc = crc >> 1 ^ (crc & 1 ? 0xedb88320U : 0);
-    }
-    return crc ^ 0xffffffffU;
-}
-
-/* Same layout as fixture() in tools/rehearse-install-selftest.sh, with the
- * given fwtool information record. */
-static void payload_profile(const char *json)
-{
-    static const unsigned char kernel[] = "fake";
-    reset();
-    put_be32(0x27051956U);
-    put_be32(0);
-    put_be32(0);
-    put_be32(4);
-    put_be32(0x80000000U);
-    put_be32(0x80000000U);
-    put_be32(crc32_ieee(kernel, 4));
-    put_be32(0x05050203U);
-    put("\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 32);
-    set_be32(4, crc32_ieee(data, 64));
-    put(kernel, 4);
-    unsigned char fs[96] = "hsqs";
-    fs[28] = 4;
-    fs[40] = 96;
-    put(fs, sizeof(fs));
-    size_t info = used;
-    put("\0\0\0\0\0\0\0\0", 8);
-    put(json, strlen(json));
-    size_t record = used - info;
-    put("FWx0", 4);
-    put_be32(0);
-    put_be32(0x01000000U);
-    put_be32((uint32_t)record + 16);
-    set_be32(used - 12, crc32_ieee(data, used - 16) ^ 0xffffffffU);
-}
 
 static void payload(const char *board)
 {
@@ -108,7 +38,7 @@ static void payload(const char *board)
              "{ \"metadata_version\": \"1.1\", \"compat_version\": \"1.0\",\n"
              "  \"supported_devices\": [ \"ultimaker,um2-connect\" ],\n"
              "  \"version\": { \"target\": \"ramips/mt76x8\", \"board\": \"%s\" } }\n", board);
-    payload_profile(json);
+    payload_profile(json, 0);
 }
 
 static const char key[] = "test-key";
@@ -212,6 +142,12 @@ static void store(const char *name)
     assert(!close(write_file(name, data, used)));
 }
 
+static void store_and_expect(const char *name, enum install_file_kind identified, enum install_file_kind final)
+{
+    store(name);
+    expect(name, identified, final);
+}
+
 /* Sparse file: the content beyond the written bytes reads as zeros. */
 static void store_sparse(const char *name, uint64_t size, const void *head, size_t head_length,
                          const void *tail, size_t tail_length, uint64_t tail_offset)
@@ -259,11 +195,9 @@ static void check_crc(void)
 static void check_deneb(void)
 {
     signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
-    store("update.deneb");
-    expect("update.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_DENEB_SIGNED_VALID);
+    store_and_expect("update.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_DENEB_SIGNED_VALID);
     /* A correct file with an unrelated name. */
-    store("holiday-photos.jpg");
-    expect("holiday-photos.jpg", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_DENEB_SIGNED_VALID);
+    store_and_expect("holiday-photos.jpg", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_DENEB_SIGNED_VALID);
     assert(classify_named("update.deneb", NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
     assert(classify_named("update.deneb", &other_key) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
 
@@ -295,8 +229,7 @@ static void check_deneb(void)
     assert(classify_named("bad-length.deneb", &trusted) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
     assert(verify_calls == 1);
     data[used - 1] ^= 1;
-    store("bad-length.deneb");
-    expect("bad-length.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
+    store_and_expect("bad-length.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
 
     /* Signed, but not for this printer, version format or controller. */
     const char *wrong[][4] = {
@@ -308,8 +241,7 @@ static void check_deneb(void)
     };
     for (size_t i = 0; i < sizeof(wrong) / sizeof(*wrong); ++i) {
         signed_update(wrong[i][0], wrong[i][1], wrong[i][2], wrong[i][3]);
-        store("wrong.deneb");
-        expect("wrong.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
+        store_and_expect("wrong.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
     }
 
     /* Signed payload damage, each resealed so that only one check fails:
@@ -332,18 +264,15 @@ static void check_deneb(void)
         if (damage[i].fwtool)
             set_be32(used - 12, crc32_ieee(data, used - 16) ^ 0xffffffffU);
         envelope_with(metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4"), NULL);
-        store("layout.deneb");
-        expect("layout.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
+        store_and_expect("layout.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
     }
 
     /* Truncated: the envelope is gone and so is the fwtool trailer. */
     signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
     used -= 10;
-    store("truncated.deneb");
-    expect("truncated.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    store_and_expect("truncated.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
     used = 79;
-    store("short.deneb");
-    expect("short.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    store_and_expect("short.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
 
     /* Oversized: larger than the firmware partition. Only the trailer is read. */
     signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
@@ -415,7 +344,7 @@ static void check_report(void)
 
 static const char *profile_reason(const char *json)
 {
-    payload_profile(json);
+    payload_profile(json, 0);
     store("profile.bin");
     int fd = open("profile.bin", O_RDONLY | O_CLOEXEC);
     assert(fd >= 0);
@@ -475,19 +404,15 @@ static void check_profile(void)
 static void check_openwrt(void)
 {
     payload("ultimaker_um2-connect");
-    store("raw.bin");
-    expect("raw.bin", INSTALL_FILE_RAW_OPENWRT, INSTALL_FILE_RAW_OPENWRT);
+    store_and_expect("raw.bin", INSTALL_FILE_RAW_OPENWRT, INSTALL_FILE_RAW_OPENWRT);
     /* A wrong file with the expected update name. */
     payload("onion_omega2p");
-    store("Deneb.deneb");
-    expect("Deneb.deneb", INSTALL_FILE_RAW_OPENWRT, INSTALL_FILE_RAW_OPENWRT);
+    store_and_expect("Deneb.deneb", INSTALL_FILE_RAW_OPENWRT, INSTALL_FILE_RAW_OPENWRT);
     data[35] ^= 1;
-    store("damaged-header.bin");
-    expect("damaged-header.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    store_and_expect("damaged-header.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
     payload("onion_omega2p");
     used -= 1;
-    store("truncated.bin");
-    expect("truncated.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    store_and_expect("truncated.bin", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
     payload("onion_omega2p");
     store_sparse("oversized.bin", FIRMWARE_LIMIT + 1, data, 64, data + used - 16, 16, FIRMWARE_LIMIT + 1 - 16);
     expect("oversized.bin", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
@@ -557,17 +482,14 @@ static void check_packages(void)
     tar_member("deneb-ui", '0', 1500, true, false);
     tar_member("update.sh", '0', 20, true, false);
     tar_end();
-    store("Deneb_Update_1.0.deneb");
-    expect("Deneb_Update_1.0.deneb", INSTALL_FILE_LEGACY_DENEB_PACKAGE, INSTALL_FILE_LEGACY_DENEB_PACKAGE);
-    store("renamed.bin");
-    expect("renamed.bin", INSTALL_FILE_LEGACY_DENEB_PACKAGE, INSTALL_FILE_LEGACY_DENEB_PACKAGE);
+    store_and_expect("Deneb_Update_1.0.deneb", INSTALL_FILE_LEGACY_DENEB_PACKAGE, INSTALL_FILE_LEGACY_DENEB_PACKAGE);
+    store_and_expect("renamed.bin", INSTALL_FILE_LEGACY_DENEB_PACKAGE, INSTALL_FILE_LEGACY_DENEB_PACKAGE);
     /* Stock-menu first-install archive: ustar with update.sh first. */
     reset();
     tar_member("update.sh", '0', 20, false, false);
     tar_member("firmware.bin", '0', 600, false, false);
     tar_end();
-    store("Deneb_verify_only.img");
-    expect("Deneb_verify_only.img", INSTALL_FILE_LEGACY_DENEB_PACKAGE, INSTALL_FILE_LEGACY_DENEB_PACKAGE);
+    store_and_expect("Deneb_verify_only.img", INSTALL_FILE_LEGACY_DENEB_PACKAGE, INSTALL_FILE_LEGACY_DENEB_PACKAGE);
     /* No script, a nested script, a directory, a bad checksum, an old tar
      * without the ustar magic or a member running past the end are not
      * packages Deneb names. */
@@ -588,16 +510,14 @@ static void check_packages(void)
             snprintf((char *)data + 148, 8, "%06o", sum);
         }
         tar_end();
-        store("other.deneb");
-        expect("other.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+        store_and_expect("other.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
     }
     reset();
     tar_member("big.bin", '0', 4096, false, false);
     tar_member("update.sh", '0', 10, false, false);
     tar_end();
     used = 1024;
-    store("truncated.deneb");
-    expect("truncated.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
+    store_and_expect("truncated.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
 }
 
 static void check_unknown(void)
