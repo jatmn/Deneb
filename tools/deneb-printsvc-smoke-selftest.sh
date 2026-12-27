@@ -36,6 +36,17 @@ expect_failure() {
     echo "PASS: expected failure: $label"
 }
 
+# Apply each fault to a fresh copy of the valid evidence. Both the standalone
+# verifier and the stock comparison must independently reject the result.
+reject_native_summary() {
+    fault="$1"
+    shift
+    invalid_summary="$TMP_DIR/$fault.summary"
+    "$@" "$NATIVE_SUMMARY" > "$invalid_summary"
+    expect_failure "verify_rejects_$fault" sh "$VERIFY" --full "$invalid_summary"
+    expect_failure "compare_rejects_$fault" sh "$COMPARE" "$STOCK_SUMMARY" "$invalid_summary"
+}
+
 cleanup() {
     rm -rf "$TMP_DIR"
 }
@@ -249,15 +260,10 @@ sh "$SMOKE" --summary-parser-selftest \
     --log "$TMP_DIR/parser.log" \
     --summary "$TMP_DIR/parser.summary"
 
-sed 's/native_stop_allowed:true/native_stop_allowed:false/g' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-stop.summary"
-expect_failure verify_rejects_missing_active_stop \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-missing-stop.summary"
-expect_failure compare_rejects_missing_active_stop \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-missing-stop.summary"
+reject_native_summary missing_active_stop \
+    sed 's/native_stop_allowed:true/native_stop_allowed:false/g'
 
+# The native source audit checks this safety-plan rejection by name.
 grep -v 'phase=active-abort-safety ' \
     "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-physical-safety.summary"
 expect_failure verify_rejects_missing_physical_safety \
@@ -267,14 +273,8 @@ expect_failure compare_rejects_missing_physical_safety \
     sh "$COMPARE" "$STOCK_SUMMARY" \
     "$TMP_DIR/native-missing-physical-safety.summary"
 
-sed '/phase=status-initial /s/status=idle/status=printing/; /phase=status-initial /s/status:idle/status:printing/; /phase=printer-initial /s/native_active:false/native_active:true/; /phase=printer-initial /s/native_stop_allowed:false/native_stop_allowed:true/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-idle.summary"
-expect_failure verify_rejects_missing_initial_idle \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-missing-idle.summary"
-expect_failure compare_rejects_missing_initial_idle \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-missing-idle.summary"
+reject_native_summary missing_initial_idle \
+    sed '/phase=status-initial /s/status=idle/status=printing/; /phase=status-initial /s/status:idle/status:printing/; /phase=printer-initial /s/native_active:false/native_active:true/; /phase=printer-initial /s/native_stop_allowed:false/native_stop_allowed:true/'
 
 sed '/phase=status-heating /s/status=heating/status=printing/' \
     "$NATIVE_SUMMARY" > "$TMP_DIR/manual-heat-printing.summary"
@@ -303,14 +303,8 @@ expect_failure compare_rejects_missing_one_inactive_stop \
     sh "$COMPARE" "$STOCK_SUMMARY" \
     "$TMP_DIR/native-missing-one-inactive-stop.summary"
 
-sed '/phase=printer-job-completed /s/flow_inflight:0,flow_resend:0/flow_inflight:1,flow_resend:16/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-completed-with-flow-debt.summary"
-expect_failure verify_rejects_completed_flow_debt \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-completed-with-flow-debt.summary"
-expect_failure compare_rejects_completed_flow_debt \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-completed-with-flow-debt.summary"
+reject_native_summary completed_flow_debt \
+    sed '/phase=printer-job-completed /s/flow_inflight:0,flow_resend:0/flow_inflight:1,flow_resend:16/'
 
 sed '/phase=complete-job-position /s/delta_z=96.000/delta_z=0.000/' \
     "$NATIVE_SUMMARY" > "$TMP_DIR/native-completed-without-z-travel.summary"
@@ -330,32 +324,14 @@ expect_failure compare_rejects_missing_local_job \
     sh "$COMPARE" "$STOCK_SUMMARY" \
     "$TMP_DIR/native-missing-local-job.summary"
 
-sed '/phase=local-job-accepted /s/native_stop_allowed=true/native_stop_allowed=false/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-local-job-missing-stop.summary"
-expect_failure verify_rejects_local_job_missing_stop \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-local-job-missing-stop.summary"
-expect_failure compare_rejects_local_job_missing_stop \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-local-job-missing-stop.summary"
+reject_native_summary local_job_missing_stop \
+    sed '/phase=local-job-accepted /s/native_stop_allowed=true/native_stop_allowed=false/'
 
-grep -v 'phase=status-complete-job-running ' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-complete-running-status.summary"
-expect_failure verify_rejects_missing_complete_running_status \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-missing-complete-running-status.summary"
-expect_failure compare_rejects_missing_complete_running_status \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-missing-complete-running-status.summary"
+reject_native_summary missing_complete_running_status \
+    grep -v 'phase=status-complete-job-running '
 
-grep -v 'phase=complete-job-fixture-check ' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-complete-fixture-check.summary"
-expect_failure verify_rejects_missing_complete_fixture_check \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-missing-complete-fixture-check.summary"
-expect_failure compare_rejects_missing_complete_fixture_check \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-missing-complete-fixture-check.summary"
+reject_native_summary missing_complete_fixture_check \
+    grep -v 'phase=complete-job-fixture-check '
 
 sed '/phase=status-preheat-abort-active /s/status=printing/status=idle/; /phase=status-preheat-abort-active /s/status:printing/status:idle/' \
     "$NATIVE_SUMMARY" > "$TMP_DIR/native-wrong-one-status.summary"
@@ -363,104 +339,38 @@ expect_failure compare_rejects_wrong_one_status \
     sh "$COMPARE" "$STOCK_SUMMARY" \
     "$TMP_DIR/native-wrong-one-status.summary"
 
-grep -v 'phase=status-active-abort-printing ' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-active-abort-status.summary"
-expect_failure verify_rejects_missing_active_abort_status \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-missing-active-abort-status.summary"
-expect_failure compare_rejects_missing_active_abort_status \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-missing-active-abort-status.summary"
+reject_native_summary missing_active_abort_status \
+    grep -v 'phase=status-active-abort-printing '
 
-sed '/phase=printer-active-abort-printing /s/native_stop_allowed:true/native_stop_allowed:false/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-active-abort-missing-stop.summary"
-expect_failure verify_rejects_active_abort_missing_stop \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-active-abort-missing-stop.summary"
-expect_failure compare_rejects_active_abort_missing_stop \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-active-abort-missing-stop.summary"
+reject_native_summary active_abort_missing_stop \
+    sed '/phase=printer-active-abort-printing /s/native_stop_allowed:true/native_stop_allowed:false/'
 
-grep -v 'phase=status-active-abort-requested ' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-active-abort-requested-status.summary"
-expect_failure verify_rejects_missing_active_abort_requested_status \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-missing-active-abort-requested-status.summary"
-expect_failure compare_rejects_missing_active_abort_requested_status \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-missing-active-abort-requested-status.summary"
+reject_native_summary missing_active_abort_requested_status \
+    grep -v 'phase=status-active-abort-requested '
 
-grep -v 'phase=status-job-abort-requested ' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-job-abort-requested-status.summary"
-expect_failure verify_rejects_missing_job_abort_requested_status \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-missing-job-abort-requested-status.summary"
-expect_failure compare_rejects_missing_job_abort_requested_status \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-missing-job-abort-requested-status.summary"
+reject_native_summary missing_job_abort_requested_status \
+    grep -v 'phase=status-job-abort-requested '
 
-grep -v 'phase=status-cura-job-abort-requested ' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-cura-job-abort-requested-status.summary"
-expect_failure verify_rejects_missing_cura_job_abort_requested_status \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-missing-cura-job-abort-requested-status.summary"
-expect_failure compare_rejects_missing_cura_job_abort_requested_status \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-missing-cura-job-abort-requested-status.summary"
+reject_native_summary missing_cura_job_abort_requested_status \
+    grep -v 'phase=status-cura-job-abort-requested '
 
-sed '/phase=printer-cura-job-abort-requested /s/native_stop_allowed:false/native_stop_allowed:true/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-cura-job-abort-requested-stop-enabled.summary"
-expect_failure verify_rejects_cura_job_abort_requested_stop_enabled \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-cura-job-abort-requested-stop-enabled.summary"
-expect_failure compare_rejects_cura_job_abort_requested_stop_enabled \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-cura-job-abort-requested-stop-enabled.summary"
+reject_native_summary cura_job_abort_requested_stop_enabled \
+    sed '/phase=printer-cura-job-abort-requested /s/native_stop_allowed:false/native_stop_allowed:true/'
 
-sed '/phase=status-active-abort-draining /s/status=aborting/status=idle/; /phase=status-active-abort-draining /s/body=aborting/body=idle/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-active-abort-draining-idle.summary"
-expect_failure verify_rejects_active_abort_draining_idle \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-active-abort-draining-idle.summary"
-expect_failure compare_rejects_active_abort_draining_idle \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-active-abort-draining-idle.summary"
+reject_native_summary active_abort_draining_idle \
+    sed '/phase=status-active-abort-draining /s/status=aborting/status=idle/; /phase=status-active-abort-draining /s/body=aborting/body=idle/'
 
-sed '/phase=status-cura-job-abort-draining /s/status=aborting/status=idle/; /phase=status-cura-job-abort-draining /s/body=aborting/body=idle/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-cura-job-abort-draining-idle-still-active.summary"
-expect_failure verify_rejects_cura_job_abort_draining_idle_still_active \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-cura-job-abort-draining-idle-still-active.summary"
-expect_failure compare_rejects_cura_job_abort_draining_idle_still_active \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-cura-job-abort-draining-idle-still-active.summary"
+reject_native_summary cura_job_abort_draining_idle_still_active \
+    sed '/phase=status-cura-job-abort-draining /s/status=aborting/status=idle/; /phase=status-cura-job-abort-draining /s/body=aborting/body=idle/'
 
-sed '/phase=printer-preheat-abort-draining /s/native_stop_allowed:false/native_stop_allowed:true/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-preheat-abort-draining-stop-enabled.summary"
-expect_failure verify_rejects_preheat_abort_draining_stop_enabled \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-preheat-abort-draining-stop-enabled.summary"
-expect_failure compare_rejects_preheat_abort_draining_stop_enabled \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-preheat-abort-draining-stop-enabled.summary"
+reject_native_summary preheat_abort_draining_stop_enabled \
+    sed '/phase=printer-preheat-abort-draining /s/native_stop_allowed:false/native_stop_allowed:true/'
 
-sed '/phase=printer-active-aborted /s/native_stop_allowed:false/native_stop_allowed:true/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-active-aborted-stop-stuck.summary"
-expect_failure verify_rejects_active_aborted_stop_stuck \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-active-aborted-stop-stuck.summary"
-expect_failure compare_rejects_active_aborted_stop_stuck \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-active-aborted-stop-stuck.summary"
+reject_native_summary active_aborted_stop_stuck \
+    sed '/phase=printer-active-aborted /s/native_stop_allowed:false/native_stop_allowed:true/'
 
-sed 's/native_only_route:true/native_only_route:false/g' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-route-not-exclusive.summary"
-expect_failure verify_rejects_non_native_only_route \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-route-not-exclusive.summary"
-expect_failure compare_rejects_non_native_only_route \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-route-not-exclusive.summary"
+reject_native_summary non_native_only_route \
+    sed 's/native_only_route:true/native_only_route:false/g'
 
 grep -v 'phase=client-cura-printers ' \
     "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-client-proof.summary"
@@ -468,14 +378,8 @@ expect_failure verify_rejects_missing_client_proof \
     sh "$VERIFY" --client-proof \
     "$TMP_DIR/native-missing-client-proof.summary"
 
-sed '/phase=boot-sync-ready /s/status=idle/status={status:idle,native_only_route:true}/' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-boot-sync-json-status.summary"
-expect_failure verify_rejects_boot_sync_json_status \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-boot-sync-json-status.summary"
-expect_failure compare_rejects_boot_sync_json_status \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-boot-sync-json-status.summary"
+reject_native_summary boot_sync_json_status \
+    sed '/phase=boot-sync-ready /s/status=idle/status={status:idle,native_only_route:true}/'
 
 sed '/phase=firmware-proof /s/firmware=Apr_30_2020/firmware=none/' \
     "$NATIVE_SUMMARY" > "$TMP_DIR/native-firmware-fallback.summary"
@@ -489,18 +393,13 @@ expect_failure verify_rejects_zero_nozzle_temp \
     sh "$VERIFY" --firmware-proof \
     "$TMP_DIR/native-zero-nozzle-temp.summary"
 
-awk '
-    { print }
-    /snapshot=service-restarted/ {
-        print "2026-06-08T00:00:38Z sample=service-restarted pid=333 vmsize_kb=33000 vmrss_kb=12100 command=\"/usr/bin/python3 /home/cygnus/marlindriver/print_service.py\""
-    }
-' "$NATIVE_SUMMARY" > "$TMP_DIR/native-stock-driver-returned.summary"
-expect_failure verify_rejects_returned_stock_driver \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-stock-driver-returned.summary"
-expect_failure compare_rejects_returned_stock_driver \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-stock-driver-returned.summary"
+reject_native_summary returned_stock_driver \
+    awk '
+        { print }
+        /snapshot=service-restarted/ {
+            print "2026-06-08T00:00:38Z sample=service-restarted pid=333 vmsize_kb=33000 vmrss_kb=12100 command=\"/usr/bin/python3 /home/cygnus/marlindriver/print_service.py\""
+        }
+    '
 
 grep -v 'print_service.py' "$STOCK_SUMMARY" > "$TMP_DIR/stock-missing-python.summary"
 expect_failure compare_rejects_missing_stock_python_baseline \
@@ -529,22 +428,11 @@ expect_failure compare_rejects_stock_native_process_sample \
     sh "$COMPARE" \
     "$TMP_DIR/stock-native-process-sample.summary" "$NATIVE_SUMMARY"
 
-grep -v 'command="/usr/bin/deneb-printsvc"' "$NATIVE_SUMMARY" > "$TMP_DIR/native-missing-driver-rss.summary"
-expect_failure verify_rejects_missing_native_driver_rss \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-missing-driver-rss.summary"
-expect_failure compare_rejects_missing_native_driver_rss \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-missing-driver-rss.summary"
+reject_native_summary missing_native_driver_rss \
+    grep -v 'command="/usr/bin/deneb-printsvc"'
 
-sed 's/bytes_per_second=500/bytes_per_second=0/g' \
-    "$NATIVE_SUMMARY" > "$TMP_DIR/native-zero-throughput.summary"
-expect_failure verify_rejects_zero_throughput \
-    sh "$VERIFY" --full \
-    "$TMP_DIR/native-zero-throughput.summary"
-expect_failure compare_rejects_zero_throughput \
-    sh "$COMPARE" "$STOCK_SUMMARY" \
-    "$TMP_DIR/native-zero-throughput.summary"
+reject_native_summary zero_throughput \
+    sed 's/bytes_per_second=500/bytes_per_second=0/g'
 
 sed 's/bytes_per_second=500/bytes_per_second=400/g' \
     "$NATIVE_SUMMARY" > "$TMP_DIR/native-throughput-regressed.summary"
