@@ -7061,8 +7061,10 @@ static void controller_acknowledge(int fd, uint8_t sequence, const char *report)
     controller_send(fd, frame, (size_t)len);
 }
 
-static void start_active_controller_fixture(deneb_print_service_t *svc, int wire[2])
+/* The service owns one socket. The test drives the controller from the peer. */
+static int start_active_controller_fixture(deneb_print_service_t *svc)
 {
+    int wire[2];
     deneb_print_service_init(svc);
     assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire) == 0);
     svc->serial.fd = wire[0];
@@ -7070,6 +7072,7 @@ static void start_active_controller_fixture(deneb_print_service_t *svc, int wire
     svc->job_active = 1;
     svc->job_had_nozzle_target = true;
     svc->status.state = DENEB_PRINT_STATE_PRINTING;
+    return wire[1];
 }
 
 static void expect_controller_quiet(int fd)
@@ -7078,48 +7081,88 @@ static void expect_controller_quiet(int fd)
     assert(read(fd, &byte, 1) < 0 && errno == EAGAIN);
 }
 
+static int start_paused_controller_fixture(deneb_print_service_t *svc)
+{
+    int peer = start_active_controller_fixture(svc);
+    svc->status.state = DENEB_PRINT_STATE_PAUSED;
+    svc->status.position_report_count = 1;
+    svc->paused_position_valid = 1;
+    svc->paused_nozzle_setpoint = 190;
+    return peer;
+}
+
+static void close_controller_fixture(deneb_print_service_t *svc, int peer)
+{
+    close(peer);
+    deneb_print_service_close(svc);
+}
+
+static void expect_quiet_and_close(deneb_print_service_t *svc, int peer)
+{
+    expect_controller_quiet(peer);
+    close_controller_fixture(svc, peer);
+}
+
+static const char *const shutdown_commands[3] = {"M401", "M104 S0", "M140 S0"};
+
+static void expect_shutdown_commands(int peer)
+{
+    for (size_t i = 0; i < 3; ++i)
+        expect_controller_command(peer, shutdown_commands[i]);
+}
+
+static int send_ipc_frame(deneb_print_service_t *svc, const char *frame)
+{
+    char reply[256];
+    return deneb_printsvc_ipc_handle_frame(svc, frame, reply, sizeof(reply));
+}
+
+static int poll_after_ack(deneb_print_service_t *svc, int peer, uint8_t seq, const char *report)
+{
+    controller_acknowledge(peer, seq, report);
+    return deneb_print_service_poll_motion(svc);
+}
+
+static int answer_command(deneb_print_service_t *svc, int peer, const char *command,
+                          const char *report)
+{
+    return poll_after_ack(svc, peer, expect_controller_command(peer, command), report);
+}
+
 static void test_manual_material_stop(void)
 {
     /* The same M401 refused in a file must still reach Connect here. */
     deneb_print_service_t svc;
-    char frame[128], reply[256];
-    int wire[2];
+    char frame[128];
     const char *stop[] = {DENEB_GCODE_STOP_MATERIAL};
-    start_active_controller_fixture(&svc, wire);
+    int peer = start_active_controller_fixture(&svc);
     svc.job_active = 0;
     svc.status.state = DENEB_PRINT_STATE_IDLE;
     assert(deneb_command_format_gcode(stop, 1, frame, sizeof(frame)) > 0);
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
+    assert(!send_ipc_frame(&svc, frame));
     assert(!deneb_gcode_control_poll(&svc));
-    expect_controller_command(wire[1], "M401");
-    close(wire[1]);
-    deneb_print_service_close(&svc);
+    expect_controller_command(peer, "M401");
+    close_controller_fixture(&svc, peer);
 }
 
 static void test_standalone_heat_stop_and_fault(void)
 {
     for (int fault = 0; fault <= 1; ++fault) {
         deneb_print_service_t svc;
-        char reply[256];
-        int wire[2];
-        start_active_controller_fixture(&svc, wire);
+        int peer = start_active_controller_fixture(&svc);
         svc.job_active = 0;
         svc.status.state = DENEB_PRINT_STATE_IDLE;
-        assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M140 S40\"]", reply, sizeof(reply)) == 0);
-        uint8_t seq = expect_controller_command(wire[1], "M140 S40");
-        controller_acknowledge(wire[1], seq, NULL);
-        assert(deneb_print_service_poll_motion(&svc) > 0);
+        assert(send_ipc_frame(&svc, "GCODE<[\"M140 S40\"]") == 0);
+        assert(answer_command(&svc, peer, "M140 S40", NULL) > 0);
         assert_standalone_heat(&svc.status);
         if (fault) {
             const char *bad = "o000FF9\n"; /* bad CRC */
-            controller_send(wire[1], bad, strlen(bad));
+            controller_send(peer, bad, strlen(bad));
             assert(deneb_print_service_poll_motion(&svc) < 0);
             assert(svc.status.state == DENEB_PRINT_STATE_ERROR);
-            expect_controller_command(wire[1], "M401");
-            expect_controller_command(wire[1], "M104 S0");
-            expect_controller_command(wire[1], "M140 S0");
+            expect_shutdown_commands(peer);
         } else {
-            assert(deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)) == 0);
+            assert(send_ipc_frame(&svc, "ABORT<{}") == 0);
             deneb_backend_status_state_t state;
             char payload[1536], retained[128] = "";
             deneb_status_state_init(&state);
@@ -7134,17 +7177,12 @@ static void test_standalone_heat_stop_and_fault(void)
                 "M401", "G90", "M82", "G92 E0", "M104 S0", "M140 S0", "M400"
             };
             assert(deneb_print_service_poll_motion(&svc) == 0);
-            for (size_t i = 0; i < sizeof(stop) / sizeof(stop[0]); i++) {
-                seq = expect_controller_command(wire[1], stop[i]);
-                controller_acknowledge(wire[1], seq, NULL);
-                assert(deneb_print_service_poll_motion(&svc) > 0);
-            }
+            for (size_t i = 0; i < sizeof(stop) / sizeof(stop[0]); i++)
+                assert(answer_command(&svc, peer, stop[i], NULL) > 0);
             assert(!svc.abort_cleanup_pending && svc.status.state == DENEB_PRINT_STATE_IDLE);
             assert(!svc.status.head_t_set && !svc.status.bed_t_set);
         }
-        expect_controller_quiet(wire[1]);
-        close(wire[1]);
-        deneb_print_service_close(&svc);
+        expect_quiet_and_close(&svc, peer);
     }
 }
 
@@ -7220,32 +7258,25 @@ static void test_stationary_pause_wire_protocol(void)
     test_monotonic_ms = 1000;
     for (size_t i = 0; i < sizeof(reports) / sizeof(reports[0]); ++i) {
         deneb_print_service_t svc;
-        int wire[2];
         char reply[256];
-        start_active_controller_fixture(&svc, wire);
+        int peer = start_active_controller_fixture(&svc);
         svc.status.head_t_set = i == 0 ? 0.0f : 190.0f;
         /* A relative-mode job must remain in that mode, with no travel,
          * retract or feed-rate changes introduced by Pause or Resume. */
         assert(deneb_motion_sender_send_gcode(&svc.flow, &svc.serial, 1, "G91") == 0);
-        uint8_t seq = expect_controller_command(wire[1], "G91");
+        uint8_t seq = expect_controller_command(peer, "G91");
         assert(deneb_printsvc_ipc_handle_frame(&svc, "PAUSE<{}", reply, sizeof(reply)) == 0);
-        controller_acknowledge(wire[1], seq, NULL);
-        assert(deneb_print_service_poll_motion(&svc) > 0);
-        seq = expect_controller_command(wire[1], "M400");
-        controller_acknowledge(wire[1], seq, NULL);
-        assert(deneb_print_service_poll_motion(&svc) > 0);
-        seq = expect_controller_command(wire[1], "M104 S0");
+        assert(poll_after_ack(&svc, peer, seq, NULL) > 0);
+        assert(answer_command(&svc, peer, "M400", NULL) > 0);
+        seq = expect_controller_command(peer, "M104 S0");
         assert(svc.status.state == DENEB_PRINT_STATE_PAUSING);
-        controller_acknowledge(wire[1], seq, NULL);
-        assert(deneb_print_service_poll_motion(&svc) > 0);
-        seq = expect_controller_command(wire[1], "M114");
-        controller_acknowledge(wire[1], seq, reports[i]);
+        assert(poll_after_ack(&svc, peer, seq, NULL) > 0);
+        seq = expect_controller_command(peer, "M114");
+        controller_acknowledge(peer, seq, reports[i]);
         if (strstr(reports[i], "nan")) {
             assert(deneb_print_service_poll_motion(&svc) < 0);
             assert(svc.status.fault && !svc.job_active && !svc.paused_position_valid);
-            expect_controller_command(wire[1], "M401");
-            expect_controller_command(wire[1], "M104 S0");
-            expect_controller_command(wire[1], "M140 S0");
+            expect_shutdown_commands(peer);
         } else {
             assert(deneb_print_service_poll_motion(&svc) > 0);
             assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
@@ -7256,7 +7287,7 @@ static void test_stationary_pause_wire_protocol(void)
             assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M140 S40\"]",
                                                     reply, sizeof(reply)) < 0);
             assert(svc.status.bed_t_set == bed_target);
-            expect_controller_quiet(wire[1]);
+            expect_controller_quiet(peer);
             if (i == 0) {
                 /* A zero target cannot resume cold or restore stale heat. */
                 assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) < 0);
@@ -7264,15 +7295,13 @@ static void test_stationary_pause_wire_protocol(void)
                 assert(!svc.resume_policy_pending && !svc.heater_wait.active);
                 assert(strstr(reply, "no valid saved nozzle target"));
                 assert(deneb_print_service_poll_job(&svc) == 0);
-                expect_controller_quiet(wire[1]);
+                expect_controller_quiet(peer);
                 /* Refusing heat must not disable the position guard. */
                 const char *moved = "X:0 Y:0 Z:1 E:0\n";
-                controller_send(wire[1], moved, strlen(moved));
+                controller_send(peer, moved, strlen(moved));
                 assert(deneb_print_service_poll_motion(&svc) < 0);
                 assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
-                expect_controller_command(wire[1], "M401");
-                expect_controller_command(wire[1], "M104 S0");
-                expect_controller_command(wire[1], "M140 S0");
+                expect_shutdown_commands(peer);
             } else if (i == 1) {
                 /* Detect a position change even before the next poll. */
                 svc.status.z -= 1;
@@ -7285,21 +7314,15 @@ static void test_stationary_pause_wire_protocol(void)
             } else {
                 assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) == 0);
                 assert(deneb_print_service_poll_motion(&svc) == 0);
-                seq = expect_controller_command(wire[1], "M104 S190");
-                controller_acknowledge(wire[1], seq, NULL);
-                assert(deneb_print_service_poll_motion(&svc) > 0);
-                seq = expect_controller_command(wire[1], "M105");
-                controller_acknowledge(wire[1], seq, "T0:190.0/190.0\n");
-                assert(deneb_print_service_poll_motion(&svc) > 0);
+                assert(answer_command(&svc, peer, "M104 S190", NULL) > 0);
+                assert(answer_command(&svc, peer, "M105", "T0:190.0/190.0\n") > 0);
                 assert(svc.resume_policy_pending && svc.paused_position_valid);
-                assert(resume_periodic_sample(&svc, wire[1], "T0:190.0/190.0\n") > 0);
+                assert(resume_periodic_sample(&svc, peer, "T0:190.0/190.0\n") > 0);
                 assert(svc.status.state == DENEB_PRINT_STATE_PRINTING);
                 assert(!svc.paused_position_valid && !svc.resume_policy_pending);
             }
         }
-        expect_controller_quiet(wire[1]);
-        close(wire[1]);
-        deneb_print_service_close(&svc);
+        expect_quiet_and_close(&svc, peer);
     }
     test_monotonic_ms = -1;
 }
@@ -7313,27 +7336,18 @@ static void test_resume_requires_fresh_heat_confirmation(void)
     test_monotonic_ms = 1000;
     for (size_t i = 0; i < sizeof(replies) / sizeof(replies[0]); ++i) {
         deneb_print_service_t svc;
-        int wire[2];
-        char reply[256];
-        start_active_controller_fixture(&svc, wire);
-        svc.status.state = DENEB_PRINT_STATE_PAUSED;
-        svc.status.position_report_count = 1;
-        svc.paused_position_valid = 1;
-        svc.paused_nozzle_setpoint = 190;
+        int peer = start_paused_controller_fixture(&svc);
         if (strchr(replies[i], 'B'))
             deneb_heater_wait_start_bed(&svc.paused_heater_wait, 110, 1);
-        assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) == 0);
+        assert(send_ipc_frame(&svc, "RESUME<{}") == 0);
         assert(deneb_print_service_poll_motion(&svc) == 0);
-        uint8_t heat = expect_controller_command(wire[1], "M104 S190");
-        controller_acknowledge(wire[1], heat, "T0:190.0/190.0\n");
-        assert(deneb_print_service_poll_motion(&svc) > 0);
-        uint8_t probe = expect_controller_command(wire[1], "M105");
+        assert(answer_command(&svc, peer, "M104 S190", "T0:190.0/190.0\n") > 0);
+        uint8_t probe = expect_controller_command(peer, "M105");
         /* A lone stale temperature and the correct ACK cannot resume. */
         const char *hot = "T0:190.0/190.0\n";
-        controller_send(wire[1], hot, strlen(hot));
+        controller_send(peer, hot, strlen(hot));
         assert(deneb_print_service_poll_motion(&svc) > 0);
-        controller_acknowledge(wire[1], probe, NULL);
-        assert(deneb_print_service_poll_motion(&svc) > 0);
+        assert(poll_after_ack(&svc, peer, probe, NULL) > 0);
         assert(svc.resume_policy_pending && svc.paused_position_valid);
         assert(deneb_print_service_poll_motion(&svc) == 0);
         assert(svc.resume_policy_pending);
@@ -7342,58 +7356,52 @@ static void test_resume_requires_fresh_heat_confirmation(void)
         for (int mode = 0; mode < 3; mode++) {
             test_monotonic_ms += 40;
             assert(deneb_print_service_poll_motion(&svc) == 0);
-            uint8_t temp_seq = expect_controller_command(wire[1], "M105");
-            uint8_t pos_seq = expect_controller_command(wire[1], "M114");
-            controller_acknowledge(wire[1], temp_seq, hot);
+            uint8_t temp_seq = expect_controller_command(peer, "M105");
+            uint8_t pos_seq = expect_controller_command(peer, "M114");
+            controller_acknowledge(peer, temp_seq, hot);
             const char *held = "X:0 Y:0 Z:0 E:0\n";
-            if (mode == 2) controller_send(wire[1], held, strlen(held));
-            controller_acknowledge(wire[1], pos_seq, mode == 2 ? held : NULL);
-            if (mode == 1) controller_send(wire[1], held, strlen(held));
+            if (mode == 2) controller_send(peer, held, strlen(held));
+            controller_acknowledge(peer, pos_seq, mode == 2 ? held : NULL);
+            if (mode == 1) controller_send(peer, held, strlen(held));
             assert(deneb_print_service_poll_motion(&svc) > 0);
             assert(svc.resume_policy_pending && svc.paused_position_valid);
             assert(deneb_print_service_poll_job(&svc) == 0);
         }
         /* Later, unprompted reports and ambiguous or missing replies cannot
          * count. A cold sample also discards the prior hot observation. */
-        controller_send(wire[1], hot, strlen(hot));
+        controller_send(peer, hot, strlen(hot));
         assert(deneb_print_service_poll_motion(&svc) > 0);
         assert(svc.resume_policy_pending);
-        assert(resume_periodic_sample(&svc, wire[1], hot) > 0);
+        assert(resume_periodic_sample(&svc, peer, hot) > 0);
         assert(svc.resume_policy_pending);
-        assert(resume_periodic_sample(&svc, wire[1], NULL) > 0);
-        assert(resume_periodic_sample(&svc, wire[1], hot) > 0);
+        assert(resume_periodic_sample(&svc, peer, NULL) > 0);
+        assert(resume_periodic_sample(&svc, peer, hot) > 0);
         assert(svc.resume_policy_pending);
-        assert(resume_periodic_sample(&svc, wire[1], "T0:190/190\nT0:190/190\n") > 0);
-        assert(resume_periodic_sample(&svc, wire[1], hot) > 0);
+        assert(resume_periodic_sample(&svc, peer, "T0:190/190\nT0:190/190\n") > 0);
+        assert(resume_periodic_sample(&svc, peer, hot) > 0);
         assert(svc.resume_policy_pending);
         /* An ACK for the later M114 can retire both commands but cannot
          * stand in for the missing M105 ACK. */
         test_monotonic_ms += 40;
         assert(deneb_print_service_poll_motion(&svc) == 0);
-        expect_controller_command(wire[1], "M105");
-        uint8_t position = expect_controller_command(wire[1], "M114");
-        controller_acknowledge(wire[1], position, hot);
-        assert(deneb_print_service_poll_motion(&svc) > 0);
+        expect_controller_command(peer, "M105");
+        assert(answer_command(&svc, peer, "M114", hot) > 0);
         assert(svc.resume_policy_pending);
-        assert(resume_periodic_sample(&svc, wire[1], hot) > 0);
+        assert(resume_periodic_sample(&svc, peer, hot) > 0);
         assert(svc.resume_policy_pending);
-        assert(resume_periodic_sample(&svc, wire[1], "T0:20/190\n") > 0);
-        assert(resume_periodic_sample(&svc, wire[1], hot) > 0);
+        assert(resume_periodic_sample(&svc, peer, "T0:20/190\n") > 0);
+        assert(resume_periodic_sample(&svc, peer, hot) > 0);
         assert(svc.resume_policy_pending && svc.paused_position_valid);
         if (i == 0) {
-            assert(resume_periodic_sample(&svc, wire[1], replies[i]) > 0);
+            assert(resume_periodic_sample(&svc, peer, replies[i]) > 0);
             assert(svc.status.state == DENEB_PRINT_STATE_PRINTING && svc.job_active);
         } else {
-            assert(resume_periodic_sample(&svc, wire[1], replies[i]) < 0);
+            assert(resume_periodic_sample(&svc, peer, replies[i]) < 0);
             assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
-            expect_controller_command(wire[1], "M401");
-            expect_controller_command(wire[1], "M104 S0");
-            expect_controller_command(wire[1], "M140 S0");
+            expect_shutdown_commands(peer);
         }
         assert(!svc.resume_policy_pending && !svc.paused_position_valid);
-        expect_controller_quiet(wire[1]);
-        close(wire[1]);
-        deneb_print_service_close(&svc);
+        expect_quiet_and_close(&svc, peer);
     }
     test_monotonic_ms = -1;
 }
@@ -7407,31 +7415,21 @@ static void test_rejected_pause_position(void)
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
         for (int reheating = 0; reheating <= 1; ++reheating) {
             deneb_print_service_t svc;
-            int wire[2];
-            char reply[256];
-            start_active_controller_fixture(&svc, wire);
-            svc.status.state = DENEB_PRINT_STATE_PAUSED;
-            svc.status.position_report_count = 1;
-            svc.paused_position_valid = 1;
-            svc.paused_nozzle_setpoint = 190;
+            int peer = start_paused_controller_fixture(&svc);
             if (reheating) {
-                assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) == 0);
+                assert(send_ipc_frame(&svc, "RESUME<{}") == 0);
                 assert(deneb_print_service_poll_motion(&svc) == 0);
-                expect_controller_command(wire[1], "M104 S190");
+                expect_controller_command(peer, "M104 S190");
             }
             const char *good = "X:0 Y:0 Z:0 E:0\n";
-            controller_send(wire[1], invalid[i], strlen(invalid[i]));
-            controller_send(wire[1], good, strlen(good));
+            controller_send(peer, invalid[i], strlen(invalid[i]));
+            controller_send(peer, good, strlen(good));
             assert(deneb_print_service_poll_motion(&svc) < 0);
             assert(svc.status.fault && !svc.paused_position_valid && !svc.job_active);
             assert(strstr(svc.status.error.detail, "invalid pause position"));
-            assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) < 0);
-            expect_controller_command(wire[1], "M401");
-            expect_controller_command(wire[1], "M104 S0");
-            expect_controller_command(wire[1], "M140 S0");
-            expect_controller_quiet(wire[1]);
-            close(wire[1]);
-            deneb_print_service_close(&svc);
+            assert(send_ipc_frame(&svc, "RESUME<{}") < 0);
+            expect_shutdown_commands(peer);
+            expect_quiet_and_close(&svc, peer);
         }
     }
 }
@@ -7439,37 +7437,23 @@ static void test_rejected_pause_position(void)
 static void test_resume_latches_position_change(void)
 {
     deneb_print_service_t svc;
-    int wire[2];
-    char reply[256];
-    start_active_controller_fixture(&svc, wire);
-    svc.status.state = DENEB_PRINT_STATE_PAUSED;
-    svc.status.position_report_count = 1;
-    svc.paused_position_valid = 1;
-    svc.paused_nozzle_setpoint = 190;
-    assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) == 0);
+    int peer = start_paused_controller_fixture(&svc);
+    assert(send_ipc_frame(&svc, "RESUME<{}") == 0);
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    uint8_t heat = expect_controller_command(wire[1], "M104 S190");
-    controller_acknowledge(wire[1], heat, "X:0 Y:0 Z:1 E:0\nX:0 Y:0 Z:0 E:0\n");
-    assert(deneb_print_service_poll_motion(&svc) < 0);
+    assert(answer_command(&svc, peer, "M104 S190", "X:0 Y:0 Z:1 E:0\nX:0 Y:0 Z:0 E:0\n") < 0);
     assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
     assert(!svc.resume_policy_pending && !svc.paused_position_valid && !svc.heater_wait.active);
-    expect_controller_command(wire[1], "M401");
-    expect_controller_command(wire[1], "M104 S0");
-    expect_controller_command(wire[1], "M140 S0");
+    expect_shutdown_commands(peer);
     assert(deneb_print_service_poll_motion(&svc) < 0);
     assert(deneb_print_service_poll_job(&svc) < 0);
-    expect_controller_quiet(wire[1]);
-    close(wire[1]);
-    deneb_print_service_close(&svc);
+    expect_quiet_and_close(&svc, peer);
 }
 
 static void test_shutdown_once_per_fault(void)
 {
     deneb_print_service_t svc;
-    int wire[2];
-    char reply[256];
     test_monotonic_ms = 1000;
-    start_active_controller_fixture(&svc, wire);
+    int peer = start_active_controller_fixture(&svc);
     for (int episode = 0; episode < 2; ++episode) {
         if (episode) {
             /* Simulate a recovered controller in the same service instance.
@@ -7479,34 +7463,31 @@ static void test_shutdown_once_per_fault(void)
             svc.status.state = DENEB_PRINT_STATE_PRINTING;
             svc.job_active = 1;
         }
-        assert(deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)) == 0);
+        assert(send_ipc_frame(&svc, "ABORT<{}") == 0);
         svc.abort_cleanup_deadline_ms = 0;
         assert(deneb_print_service_poll_motion(&svc) < 0);
         assert(svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
-        expect_controller_command(wire[1], "M401");
-        expect_controller_command(wire[1], "M104 S0");
-        expect_controller_command(wire[1], "M140 S0");
+        expect_shutdown_commands(peer);
         assert(deneb_print_service_poll_motion(&svc) < 0);
-        expect_controller_quiet(wire[1]);
+        expect_controller_quiet(peer);
         /* It has all its repeats again, and stays quiet after them. */
         for (int tries = 0; tries <= DENEB_FLOW_RESEND_ATTEMPT_LIMIT; ++tries) {
             char refusal[128];
             format_refusal(9, 100, refusal, sizeof(refusal));
-            controller_send(wire[1], refusal, strlen(refusal));
+            controller_send(peer, refusal, strlen(refusal));
             assert(deneb_print_service_poll_motion(&svc) < 0);
             test_monotonic_ms += 30;
             assert(deneb_print_service_poll_motion(&svc) < 0);
             if (tries < DENEB_FLOW_RESEND_ATTEMPT_LIMIT)
-                assert(expect_controller_command(wire[1], "M401") == 100 &&
-                       expect_controller_command(wire[1], "M104 S0") == 101 &&
-                       expect_controller_command(wire[1], "M140 S0") == 102);
+                assert(expect_controller_command(peer, "M401") == 100 &&
+                       expect_controller_command(peer, "M104 S0") == 101 &&
+                       expect_controller_command(peer, "M140 S0") == 102);
         }
-        expect_controller_quiet(wire[1]);
+        expect_controller_quiet(peer);
         svc.fault_shutdown_confirmed = 1; /* as if the last one had arrived */
     }
     test_monotonic_ms = -1;
-    close(wire[1]);
-    deneb_print_service_close(&svc);
+    close_controller_fixture(&svc, peer);
 }
 
 /* What the IPC loop does between two status reports. */
@@ -7551,45 +7532,43 @@ static void expect_faulted_readings(const deneb_print_service_t *svc, bool missi
 }
 
 /* A hot print fails. Leave the shutdown unanswered in the fixture's wire. */
-static void start_faulted_fixture(deneb_print_service_t *svc, int wire[2], uint8_t shutdown[3])
+static int start_faulted_fixture(deneb_print_service_t *svc, uint8_t shutdown[3])
 {
     test_monotonic_ms = 1000;
-    start_active_controller_fixture(svc, wire);
+    int peer = start_active_controller_fixture(svc);
     svc->last_status_probe_ms = test_monotonic_ms;
     svc->status.head_t_set = 260;
     svc->status.bed_t_set = 40;
     /* Movement that the controller has not taken yet. */
     assert(deneb_motion_sender_send_gcode(&svc->flow, &svc->serial, 1, "G1 X9") == 0);
-    expect_controller_command(wire[1], "G1 X9");
+    expect_controller_command(peer, "G1 X9");
     const char fault[] = "T0:221.0/260.0@255f0/0 B40.0/40.0@9t1/25\nError:HEATER_ERROR:0\n";
-    controller_send(wire[1], fault, sizeof(fault) - 1);
+    controller_send(peer, fault, sizeof(fault) - 1);
     poll_faulted(svc);
-    shutdown[0] = expect_controller_command(wire[1], "M401");
-    shutdown[1] = expect_controller_command(wire[1], "M104 S0");
-    shutdown[2] = expect_controller_command(wire[1], "M140 S0");
-    expect_controller_quiet(wire[1]);
+    for (size_t i = 0; i < 3; ++i)
+        shutdown[i] = expect_controller_command(peer, shutdown_commands[i]);
+    expect_controller_quiet(peer);
+    return peer;
 }
 
 static void test_faulted_temperatures_stay_live(void)
 {
     deneb_print_service_t svc;
-    int wire[2];
     uint8_t shutdown[3];
-    char reply[256];
-    start_faulted_fixture(&svc, wire, shutdown);
+    int peer = start_faulted_fixture(&svc, shutdown);
     for (int i = 0; i < 3; ++i)
-        controller_acknowledge(wire[1], shutdown[i], NULL);
+        controller_acknowledge(peer, shutdown[i], NULL);
     poll_faulted(&svc);
 
     /* The panel follows the cooling printer. Only temperatures are asked. */
-    uint8_t seq = faulted_request(&svc, wire[1]);
-    controller_acknowledge(wire[1], seq, "T0:165.0/0.0@0f0/0 B38.0/0.0@0t1/25\n");
+    uint8_t seq = faulted_request(&svc, peer);
+    controller_acknowledge(peer, seq, "T0:165.0/0.0@0f0/0 B38.0/0.0@0t1/25\n");
     poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 165, 0, 38, 0);
 
     /* Fully cold readings admit nothing that the fault refuses. */
-    seq = faulted_request(&svc, wire[1]);
-    controller_acknowledge(wire[1], seq, "T0:24.0/0.0@0f0/0 B23.0/0.0@0t1/25\n");
+    seq = faulted_request(&svc, peer);
+    controller_acknowledge(peer, seq, "T0:24.0/0.0@0f0/0 B23.0/0.0@0t1/25\n");
     poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 24, 0, 23, 0);
     svc.status.plate_id = 7;
@@ -7598,62 +7577,62 @@ static void test_faulted_temperatures_stay_live(void)
         "PAUSE<{}", "GCODE<[\"M104 S0\"]", "GCODE<[\"G28\"]", "JOB<{\"file\":\"/tmp/next.gcode\"}"
     };
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
-        assert(deneb_printsvc_ipc_handle_frame(&svc, refused[i], reply, sizeof(reply)) < 0);
+        assert(send_ipc_frame(&svc, refused[i]) < 0);
     svc.status.plate_id = 0;
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
 
     /* A damaged request is repeated under its own number. The complaint
      * about the packet must not replace the fault. */
-    seq = faulted_request(&svc, wire[1]);
+    seq = faulted_request(&svc, peer);
     char complaint[160], reject[8];
     format_sync_packet('r', seq, 5, reject);
     snprintf(complaint, sizeof(complaint),
              "\nProtoError:Payload size is too big for packet with sequence number: %u\n%s\n",
              seq, reject);
-    controller_send(wire[1], complaint, strlen(complaint));
+    controller_send(peer, complaint, strlen(complaint));
     poll_faulted(&svc);
-    expect_controller_quiet(wire[1]);
-    assert(faulted_request(&svc, wire[1]) == seq);
+    expect_controller_quiet(peer);
+    assert(faulted_request(&svc, peer) == seq);
 
     /* A controller that restarted counts from zero again. */
     format_sync_packet('r', 0, 15, reject);
     snprintf(complaint, sizeof(complaint), "Marlin started\n\nProtoError:Sequence number is "
              "unexpected (received, expected): %u,0\n%s\n", seq, reject);
-    controller_send(wire[1], complaint, strlen(complaint));
+    controller_send(peer, complaint, strlen(complaint));
     poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 24, 0, 23, 0);
-    assert(faulted_request(&svc, wire[1]) == 0);
-    controller_acknowledge(wire[1], 0, "T0:23.5/0.0@0f0/0 B22.5/0.0@0t1/25\n");
+    assert(faulted_request(&svc, peer) == 0);
+    controller_acknowledge(peer, 0, "T0:23.5/0.0@0f0/0 B22.5/0.0@0t1/25\n");
     poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 23.5f, 0, 22.5f, 0);
 
     /* A silent controller ends in missing readings, with one open request. */
     long long answered = test_monotonic_ms;
-    seq = faulted_request(&svc, wire[1]);
+    seq = faulted_request(&svc, peer);
     for (int i = 0; i < 3; ++i)
-        assert(faulted_request(&svc, wire[1]) == seq);
+        assert(faulted_request(&svc, peer) == seq);
     test_monotonic_ms = answered + 4999;
     poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 23.5f, 0, 22.5f, 0);
     test_monotonic_ms = answered + 5000;
     poll_faulted(&svc);
     expect_faulted_readings(&svc, true, 0, 0, 0, 0);
-    assert(expect_controller_command(wire[1], "M105") == seq);
+    assert(expect_controller_command(peer, "M105") == seq);
     for (int i = 0; i < 600; ++i)
-        assert(faulted_request(&svc, wire[1]) == seq);
+        assert(faulted_request(&svc, peer) == seq);
     assert(deneb_flow_inflight(&svc.flow) == 1);
     expect_faulted_readings(&svc, true, 0, 0, 0, 0);
 
     /* One sensor alone never brings the other one back. */
-    controller_send(wire[1], "T0:22.0/0.0\n", 12);
+    controller_send(peer, "T0:22.0/0.0\n", 12);
     poll_faulted(&svc);
     assert(svc.status.head_report_count && !svc.status.bed_report_count);
-    controller_acknowledge(wire[1], seq, "T0:22.0/0.0@0f0/0 B21.0/0.0@0t1/25\n");
+    controller_acknowledge(peer, seq, "T0:22.0/0.0@0f0/0 B21.0/0.0@0t1/25\n");
     poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 22, 0, 21, 0);
 
     /* A write that fails is the last one. It may block for a second. */
-    close(wire[1]);
+    close(peer);
     int full = open("/dev/full", O_WRONLY | O_CLOEXEC);
     assert(full >= 0 && dup2(full, svc.serial.fd) == svc.serial.fd);
     close(full);
@@ -7675,17 +7654,16 @@ static void test_fault_after_silence_hides_old_readings(void)
     /* 0: the bed reported later. 1: nothing did. 2: the host gives up. */
     for (int fault = 0; fault < 3; ++fault) {
         deneb_print_service_t svc;
-        int wire[2];
         test_monotonic_ms = 1000;
-        start_active_controller_fixture(&svc, wire);
+        int peer = start_active_controller_fixture(&svc);
         svc.job_active = 0;
         svc.last_status_probe_ms = 100000;
         const char report[] = "T0:221.0/260.0@255f0/0 B40.0/40.0@9t1/25\n";
-        controller_send(wire[1], report, sizeof(report) - 1);
+        controller_send(peer, report, sizeof(report) - 1);
         assert(deneb_print_service_poll_motion(&svc) >= 0);
         test_monotonic_ms += 4999;
         if (fault == 0)
-            controller_send(wire[1], " B41.0/40.0@9\n", 14);
+            controller_send(peer, " B41.0/40.0@9\n", 14);
         assert(deneb_print_service_poll_motion(&svc) >= 0);
         /* Without a fault a silent controller can just be busy. */
         test_monotonic_ms += 1;
@@ -7695,7 +7673,7 @@ static void test_fault_after_silence_hides_old_readings(void)
         assert(svc.status.bed_report_count && svc.status.bed_t_cur == (fault ? 40 : 41));
 
         if (fault < 2) {
-            controller_send(wire[1], "Error:HEATER_ERROR:0\n", 21);
+            controller_send(peer, "Error:HEATER_ERROR:0\n", 21);
             poll_faulted(&svc);
         } else {
             /* It cannot send the next command. */
@@ -7711,18 +7689,16 @@ static void test_fault_after_silence_hides_old_readings(void)
         assert(svc.status.head_t_cur == 0 && svc.status.head_t_set == 0);
         assert(!svc.status.bed_report_count == (fault != 0));
         assert(svc.status.bed_t_cur == (fault ? 0 : 41));
-        close(wire[1]);
-        deneb_print_service_close(&svc);
+        close_controller_fixture(&svc, peer);
     }
     test_monotonic_ms = -1;
 }
 
 /* The whole shutdown, under the numbers from "number" on. */
-static void expect_shutdown(int peer, uint8_t number)
+static void expect_numbered_shutdown(int peer, uint8_t number)
 {
-    static const char *const shutdown[] = {"M401", "M104 S0", "M140 S0"};
     for (int i = 0; i < 3; ++i)
-        assert(expect_controller_command(peer, shutdown[i]) == number++);
+        assert(expect_controller_command(peer, shutdown_commands[i]) == number++);
     expect_controller_quiet(peer);
 }
 
@@ -7734,11 +7710,10 @@ static void test_unconfirmed_shutdown_stays_quiet(void)
     /* -1: the movement before the shutdown is missing as well. -2: silence. */
     for (int answered = -2; answered < 3; ++answered) {
         deneb_print_service_t svc;
-        int wire[2];
         uint8_t shutdown[3];
-        start_faulted_fixture(&svc, wire, shutdown);
+        int peer = start_faulted_fixture(&svc, shutdown);
         for (int i = 0; i < answered; ++i)
-            controller_acknowledge(wire[1], shutdown[i], NULL);
+            controller_acknowledge(peer, shutdown[i], NULL);
         uint8_t number = (uint8_t)(shutdown[0] + answered);
         for (int tries = 0; tries <= DENEB_FLOW_RESEND_ATTEMPT_LIMIT; ++tries) {
             int wait = 250 << tries;
@@ -7746,41 +7721,40 @@ static void test_unconfirmed_shutdown_stays_quiet(void)
             if (answered > -2) {
                 wait = 30;
                 format_refusal(shutdown[2], number, lost, sizeof(lost));
-                controller_send(wire[1], lost, strlen(lost));
+                controller_send(peer, lost, strlen(lost));
                 poll_faulted(&svc);
             }
             if (tries == DENEB_FLOW_RESEND_ATTEMPT_LIMIT)
                 break; /* that was the last one */
             test_monotonic_ms += wait - 1;
             poll_faulted(&svc);
-            expect_controller_quiet(wire[1]);
+            expect_controller_quiet(peer);
             test_monotonic_ms++;
             poll_faulted(&svc);
             if (answered == -2)
-                assert(read(wire[1], lost, 2) == 2 && !memcmp(lost, "\xff\xff", 2));
-            expect_shutdown(wire[1], answered == -2 ? shutdown[0] : number);
+                assert(read(peer, lost, 2) == 2 && !memcmp(lost, "\xff\xff", 2));
+            expect_numbered_shutdown(peer, answered == -2 ? shutdown[0] : number);
         }
         shutdown[2] = (uint8_t)(svc.flow.next_sequence - 1);
         for (int second = 0; second < 600; ++second) {
             test_monotonic_ms += 1000;
             poll_faulted(&svc);
             assert(deneb_print_service_idle_probe_wait_ms(&svc, test_monotonic_ms) > 0);
-            expect_controller_quiet(wire[1]);
+            expect_controller_quiet(peer);
             if (second == 3 && answered > -2)
                 expect_faulted_readings(&svc, false, 221, 260, 40, 40);
             if (second == 4)
                 expect_faulted_readings(&svc, true, 0, 0, 0, 0);
         }
         /* A late answer to the whole shutdown brings the readings back. */
-        controller_acknowledge(wire[1], shutdown[2], NULL);
+        controller_acknowledge(peer, shutdown[2], NULL);
         poll_faulted(&svc);
-        controller_acknowledge(wire[1], faulted_request(&svc, wire[1]),
+        controller_acknowledge(peer, faulted_request(&svc, peer),
                                "T0:60.0/0.0@0f0/0 B30.0/0.0@0t1/25\n");
         poll_faulted(&svc);
         expect_faulted_readings(&svc, false, 60, 0, 30, 0);
-        (void)faulted_request(&svc, wire[1]);
-        close(wire[1]);
-        deneb_print_service_close(&svc);
+        (void)faulted_request(&svc, peer);
+        close_controller_fixture(&svc, peer);
     }
     test_monotonic_ms = -1;
 }
@@ -7798,55 +7772,53 @@ static void test_shutdown_needs_a_report(void)
     };
     for (int answer = NOZZLE_ON; answer < ENDS; ++answer) {
         deneb_print_service_t svc;
-        int wire[2];
         uint8_t shutdown[3];
         char text[128];
-        start_faulted_fixture(&svc, wire, shutdown);
+        int peer = start_faulted_fixture(&svc, shutdown);
         /* From before the heaters went on */
         svc.status.material_sample_ms = 1;
         svc.status.heat_off_report = true;
         for (int i = 0; i < 3; ++i)
-            controller_acknowledge(wire[1], shutdown[i], NULL);
+            controller_acknowledge(peer, shutdown[i], NULL);
         for (int i = 0; i < 300; ++i) {
             if (i % 40 == 0)
-                controller_acknowledge(wire[1], (uint8_t)(shutdown[2] + 1 + i / 40), NULL);
+                controller_acknowledge(peer, (uint8_t)(shutdown[2] + 1 + i / 40), NULL);
             poll_faulted(&svc);
-            expect_controller_quiet(wire[1]);
+            expect_controller_quiet(peer);
             test_monotonic_ms += 10;
         }
         test_monotonic_ms += 1000;
         poll_faulted(&svc);
-        uint8_t request = expect_controller_command(wire[1], "M105");
+        uint8_t request = expect_controller_command(peer, "M105");
         test_monotonic_ms += 249;
         poll_faulted(&svc);
-        expect_controller_quiet(wire[1]);
+        expect_controller_quiet(peer);
         if (answer == OWN_ANSWER_LOST) {
             test_monotonic_ms++;
             poll_faulted(&svc);
-            assert(read(wire[1], text, 2) == 2 && !memcmp(text, "\xff\xff", 2));
-            assert(expect_controller_command(wire[1], "M105") == request);
+            assert(read(peer, text, 2) == 2 && !memcmp(text, "\xff\xff", 2));
+            assert(expect_controller_command(peer, "M105") == request);
             format_refusal(request, request + 1u, text, sizeof(text));
-            controller_send(wire[1], text, strlen(text));
+            controller_send(peer, text, strlen(text));
         } else {
-            controller_acknowledge(wire[1], request, reports[answer]);
+            controller_acknowledge(peer, request, reports[answer]);
         }
         poll_faulted(&svc);
         test_monotonic_ms += 30;
         poll_faulted(&svc);
-        expect_shutdown(wire[1], (uint8_t)(request + 1));
-        controller_acknowledge(wire[1], (uint8_t)(request + 3), NULL);
+        expect_numbered_shutdown(peer, (uint8_t)(request + 1));
+        controller_acknowledge(peer, (uint8_t)(request + 3), NULL);
         poll_faulted(&svc);
         for (int i = 0; i < 2; ++i) {
             test_monotonic_ms += 1000;
             poll_faulted(&svc);
-            assert(expect_controller_command(wire[1], "M105") == (uint8_t)(request + 4 + i));
-            controller_acknowledge(wire[1], (uint8_t)(request + 4 + i),
+            assert(expect_controller_command(peer, "M105") == (uint8_t)(request + 4 + i));
+            controller_acknowledge(peer, (uint8_t)(request + 4 + i),
                                    "T0:210.0/0.0@0f0/0 B40.0/0.0@0t1/25\n");
             poll_faulted(&svc);
-            expect_controller_quiet(wire[1]);
+            expect_controller_quiet(peer);
         }
-        close(wire[1]);
-        deneb_print_service_close(&svc);
+        close_controller_fixture(&svc, peer);
     }
     test_monotonic_ms = -1;
 }
@@ -7856,25 +7828,22 @@ static void test_shutdown_needs_a_report(void)
 static void test_startup_fault_reports_temperatures(void)
 {
     deneb_print_service_t svc;
-    int wire[2];
     test_monotonic_ms = 1000;
-    start_active_controller_fixture(&svc, wire);
+    int peer = start_active_controller_fixture(&svc);
     svc.job_active = 0;
     svc.status.state = DENEB_PRINT_STATE_IDLE;
     svc.startup_status_probe_pending = svc.firmware_probe_pending = 1;
-    controller_send(wire[1], "Error:HEATER_ERROR:0\n", 21);
+    controller_send(peer, "Error:HEATER_ERROR:0\n", 21);
     poll_faulted(&svc);
-    static const char *const shutdown[] = {"M401", "M104 S0", "M140 S0"};
     for (size_t i = 0; i < 3; ++i)
-        controller_acknowledge(wire[1], expect_controller_command(wire[1], shutdown[i]), NULL);
+        controller_acknowledge(peer, expect_controller_command(peer, shutdown_commands[i]), NULL);
     poll_faulted(&svc);
     expect_faulted_readings(&svc, true, 0, 0, 0, 0);
-    controller_acknowledge(wire[1], faulted_request(&svc, wire[1]),
+    controller_acknowledge(peer, faulted_request(&svc, peer),
                            "T0:31.0/0.0@0f0/0 B29.0/0.0@0t1/25\n");
     poll_faulted(&svc);
     expect_faulted_readings(&svc, false, 31, 0, 29, 0);
-    close(wire[1]);
-    deneb_print_service_close(&svc);
+    close_controller_fixture(&svc, peer);
     test_monotonic_ms = -1;
 }
 
@@ -8070,43 +8039,38 @@ static void test_cancelled_print_never_replays(void)
     enum { DRAIN, RESEND, TIMEOUT, DESYNC };
     for (int mode = DRAIN; mode <= DESYNC; ++mode) {
         deneb_print_service_t svc;
-        int wire[2];
-        char reply[256];
-        start_active_controller_fixture(&svc, wire);
+        int peer = start_active_controller_fixture(&svc);
         test_monotonic_ms = 1000;
         assert(deneb_motion_sender_send_gcode(&svc.flow, &svc.serial, 1, "G1 X189") == 0);
-        uint8_t seq = expect_controller_command(wire[1], "G1 X189");
-        assert(deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)) == 0);
+        uint8_t seq = expect_controller_command(peer, "G1 X189");
+        assert(send_ipc_frame(&svc, "ABORT<{}") == 0);
         assert(deneb_print_service_poll_motion(&svc) == 0);
         assert(deneb_flow_has_pending_cancelled(&svc.flow));
-        expect_controller_quiet(wire[1]);
+        expect_controller_quiet(peer);
         char refusal[128];
         if (mode == RESEND) {
             int n = format_refusal(seq + 1, seq, refusal, sizeof(refusal));
-            controller_send(wire[1], refusal, (size_t)n);
+            controller_send(peer, refusal, (size_t)n);
             assert(deneb_print_service_poll_motion(&svc) > 0);
-            expect_controller_quiet(wire[1]);
+            expect_controller_quiet(peer);
             test_monotonic_ms += 30;
         } else {
-            controller_acknowledge(wire[1], seq, NULL);
-            assert(deneb_print_service_poll_motion(&svc) > 0);
-            seq = expect_controller_command(wire[1], "M401");
+            assert(poll_after_ack(&svc, peer, seq, NULL) > 0);
+            seq = expect_controller_command(peer, "M401");
             assert(deneb_flow_inflight(&svc.flow) == 1);
-            expect_controller_quiet(wire[1]);
+            expect_controller_quiet(peer);
         }
         if (mode == DRAIN) {
             static const char *const commands[] = {
                 "M104 S0", "M140 S0", DENEB_GCODE_FAN_OFF, "M400", "G90", "M82", "M84"
             };
             for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i) {
-                controller_acknowledge(wire[1], seq, NULL);
-                assert(deneb_print_service_poll_motion(&svc) > 0);
-                seq = expect_controller_command(wire[1], commands[i]);
-                expect_controller_quiet(wire[1]);
+                assert(poll_after_ack(&svc, peer, seq, NULL) > 0);
+                seq = expect_controller_command(peer, commands[i]);
+                expect_controller_quiet(peer);
                 assert(svc.status.state == DENEB_PRINT_STATE_ABORTING);
             }
-            controller_acknowledge(wire[1], seq, NULL);
-            assert(deneb_print_service_poll_motion(&svc) > 0);
+            assert(poll_after_ack(&svc, peer, seq, NULL) > 0);
             assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
             assert(deneb_flow_inflight(&svc.flow) == 0);
         } else {
@@ -8114,25 +8078,21 @@ static void test_cancelled_print_never_replays(void)
                 /* It may just be busy, so it is only asked for an answer. */
                 test_monotonic_ms = 60999;
                 assert(deneb_print_service_poll_motion(&svc) == 0);
-                expect_controller_command(wire[1], "M105");
-                assert(deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)) == 0);
+                expect_controller_command(peer, "M105");
+                assert(send_ipc_frame(&svc, "ABORT<{}") == 0);
                 test_monotonic_ms++;
             } else if (mode == DESYNC) {
                 int n = format_refusal(1, 7, refusal, sizeof(refusal));
-                controller_send(wire[1], refusal, (size_t)n);
+                controller_send(peer, refusal, (size_t)n);
             }
             assert(deneb_print_service_poll_motion(&svc) < 0);
             assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.abort_cleanup_pending);
-            expect_controller_command(wire[1], "M401");
-            expect_controller_command(wire[1], "M104 S0");
-            expect_controller_command(wire[1], "M140 S0");
+            expect_shutdown_commands(peer);
             assert(deneb_print_service_poll_motion(&svc) < 0);
         }
         assert(!svc.job_active && !svc.paused_position_valid);
-        assert(deneb_printsvc_ipc_handle_frame(&svc, "RESUME<{}", reply, sizeof(reply)) < 0);
-        expect_controller_quiet(wire[1]);
-        close(wire[1]);
-        deneb_print_service_close(&svc);
+        assert(send_ipc_frame(&svc, "RESUME<{}") < 0);
+        expect_quiet_and_close(&svc, peer);
     }
     test_monotonic_ms = -1;
 }
@@ -8140,123 +8100,94 @@ static void test_cancelled_print_never_replays(void)
 static void test_pause_rejects_periodic_position_report(void)
 {
     deneb_print_service_t svc;
-    int wire[2];
-    char reply[256];
-    start_active_controller_fixture(&svc, wire);
+    int peer = start_active_controller_fixture(&svc);
     test_monotonic_ms = 1000;
     assert(deneb_print_service_poll_motion(&svc) == 0);
     test_monotonic_ms = 1040;
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    uint8_t temperature = expect_controller_command(wire[1], "M105");
-    uint8_t periodic = expect_controller_command(wire[1], "M114");
+    uint8_t temperature = expect_controller_command(peer, "M105");
+    uint8_t periodic = expect_controller_command(peer, "M114");
 
-    assert(deneb_printsvc_ipc_handle_frame(&svc, "PAUSE<{}",
-                                           reply, sizeof(reply)) == 0);
-    controller_acknowledge(wire[1], temperature, NULL);
-    controller_acknowledge(wire[1], periodic, "X:10.00 Y:20.00 Z:30.00 E:0.00\n");
-    assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(send_ipc_frame(&svc, "PAUSE<{}") == 0);
+    controller_acknowledge(peer, temperature, NULL);
+    assert(poll_after_ack(&svc, peer, periodic, "X:10.00 Y:20.00 Z:30.00 E:0.00\n") > 0);
     assert(svc.status.position_report_count == 1 && svc.status.x == 10.0f);
-    uint8_t drain = expect_controller_command(wire[1], "M400");
-    controller_acknowledge(wire[1], drain, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
-    uint8_t cool = expect_controller_command(wire[1], "M104 S0");
-    controller_acknowledge(wire[1], cool, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
-    uint8_t probe = expect_controller_command(wire[1], "M114");
-    controller_acknowledge(wire[1], probe, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(answer_command(&svc, peer, "M400", NULL) > 0);
+    assert(answer_command(&svc, peer, "M104 S0", NULL) > 0);
+    assert(answer_command(&svc, peer, "M114", NULL) > 0);
     assert(svc.pause_position_probe_pending);
     assert(!svc.paused_position_valid);
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
 
     /* Temperature polling continues, but cannot send another position request. */
     test_monotonic_ms = 1080;
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    temperature = expect_controller_command(wire[1], "M105");
-    expect_controller_quiet(wire[1]);
-    controller_acknowledge(wire[1], temperature, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
+    temperature = expect_controller_command(peer, "M105");
+    expect_controller_quiet(peer);
+    assert(poll_after_ack(&svc, peer, temperature, NULL) > 0);
     assert(svc.pause_position_probe_pending);
 
     svc.pause_probe_deadline_ms = 1;
     deneb_print_service_poll_motion(&svc);
     assert(svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
     assert(!svc.pause_position_probe_pending && !svc.paused_position_valid);
-    expect_controller_command(wire[1], "M401");
-    expect_controller_command(wire[1], "M104 S0");
-    expect_controller_command(wire[1], "M140 S0");
-    expect_controller_quiet(wire[1]);
-    close(wire[1]);
-    deneb_print_service_close(&svc);
+    expect_shutdown_commands(peer);
+    expect_quiet_and_close(&svc, peer);
     test_monotonic_ms = -1;
 }
 
 static void test_pause_drains_before_capturing_position(void)
 {
     deneb_print_service_t svc;
-    int wire[2];
-    char reply[256];
-    start_active_controller_fixture(&svc, wire);
+    int peer = start_active_controller_fixture(&svc);
     assert(deneb_motion_sender_send_gcode(&svc.flow, &svc.serial, 1, "G1 X32") == 0);
-    uint8_t move = expect_controller_command(wire[1], "G1 X32");
-    assert(deneb_printsvc_ipc_handle_frame(&svc, "PAUSE<{}",
-                                           reply, sizeof(reply)) == 0);
+    uint8_t move = expect_controller_command(peer, "G1 X32");
+    assert(send_ipc_frame(&svc, "PAUSE<{}") == 0);
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
 
     /* A move ACK leaves planner motion outstanding until M400 completes. */
-    controller_acknowledge(wire[1], move, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
-    uint8_t drain = expect_controller_command(wire[1], "M400");
+    assert(poll_after_ack(&svc, peer, move, NULL) > 0);
+    uint8_t drain = expect_controller_command(peer, "M400");
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
     assert(!svc.paused_position_valid);
-    controller_acknowledge(wire[1], drain, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
-    uint8_t cool = expect_controller_command(wire[1], "M104 S0");
-    controller_acknowledge(wire[1], cool, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
-    uint8_t probe = expect_controller_command(wire[1], "M114");
+    assert(poll_after_ack(&svc, peer, drain, NULL) > 0);
+    assert(answer_command(&svc, peer, "M104 S0", NULL) > 0);
+    uint8_t probe = expect_controller_command(peer, "M114");
     assert(!svc.paused_position_valid);
 
     const char *position = "X:32.00 Y:24.00 Z:16.00 E:8.00 count X:32.00Y:24.00Z:16.00\n";
-    controller_send(wire[1], position, strlen(position));
+    controller_send(peer, position, strlen(position));
     assert(deneb_print_service_poll_motion(&svc) > 0);
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
     assert(!svc.paused_position_valid);
-    controller_acknowledge(wire[1], probe, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(poll_after_ack(&svc, peer, probe, NULL) > 0);
     assert(!svc.pause_position_probe_pending && svc.status.state == DENEB_PRINT_STATE_PAUSED);
     assert(svc.paused_position_valid && svc.paused_x == 32.0f &&
            svc.paused_y == 24.0f && svc.paused_z == 16.0f && svc.paused_e == 8.0f);
-    expect_controller_quiet(wire[1]);
-    close(wire[1]);
-    deneb_print_service_close(&svc);
+    expect_quiet_and_close(&svc, peer);
 }
 
 static void test_abort_during_unacknowledged_pause_drain(void)
 {
     for (int desync = 0; desync <= 1; ++desync) {
         deneb_print_service_t svc;
-        int wire[2];
-        char reply[256];
-        start_active_controller_fixture(&svc, wire);
+        int peer = start_active_controller_fixture(&svc);
         svc.status.bed_t_set = 50.0f;
         svc.status.head_t_set = 195.0f;
-        assert(deneb_printsvc_ipc_handle_frame(&svc, "PAUSE<{}",
-                                               reply, sizeof(reply)) == 0);
+        assert(send_ipc_frame(&svc, "PAUSE<{}") == 0);
         assert(deneb_print_service_poll_motion(&svc) == 0);
-        expect_controller_command(wire[1], "M400");
+        expect_controller_command(peer, "M400");
         if (!desync)
             svc.pause_probe_deadline_ms = 1;
 
-        assert(deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}",
-                                               reply, sizeof(reply)) == 0);
+        assert(send_ipc_frame(&svc, "ABORT<{}") == 0);
         assert(svc.status.state == DENEB_PRINT_STATE_ABORTING);
         if (desync) {
             char refusal[128];
             int n = format_refusal(1, 7, refusal, sizeof(refusal));
-            controller_send(wire[1], refusal, (size_t)n);
+            controller_send(peer, refusal, (size_t)n);
         }
         deneb_print_service_poll_motion(&svc);
         assert(svc.status.state == DENEB_PRINT_STATE_ERROR);
@@ -8265,12 +8196,8 @@ static void test_abort_during_unacknowledged_pause_drain(void)
         assert(svc.status.error.code == DENEB_ERROR_SERIAL);
         assert(!svc.abort_cleanup_pending && !svc.pause_position_probe_pending);
         assert(svc.status.bed_t_set == 50.0f && svc.status.head_t_set == 195.0f);
-        expect_controller_command(wire[1], "M401");
-        expect_controller_command(wire[1], "M104 S0");
-        expect_controller_command(wire[1], "M140 S0");
-        expect_controller_quiet(wire[1]);
-        close(wire[1]);
-        deneb_print_service_close(&svc);
+        expect_shutdown_commands(peer);
+        expect_quiet_and_close(&svc, peer);
     }
 }
 
@@ -8280,49 +8207,38 @@ static void test_pause_handshake_yields_to_abort_and_fault(void)
     for (int wait_position = 0; wait_position <= 2; ++wait_position) {
         for (int interrupt = ABORT; interrupt <= DESYNC; ++interrupt) {
             deneb_print_service_t svc;
-            int wire[2];
-            char reply[256];
-            start_active_controller_fixture(&svc, wire);
-            assert(deneb_printsvc_ipc_handle_frame(&svc, "PAUSE<{}",
-                                                   reply, sizeof(reply)) == 0);
+            int peer = start_active_controller_fixture(&svc);
+            assert(send_ipc_frame(&svc, "PAUSE<{}") == 0);
             assert(deneb_print_service_poll_motion(&svc) == 0);
-            uint8_t pending = expect_controller_command(wire[1], "M400");
+            uint8_t pending = expect_controller_command(peer, "M400");
             if (wait_position) {
-                controller_acknowledge(wire[1], pending, NULL);
-                assert(deneb_print_service_poll_motion(&svc) > 0);
-                pending = expect_controller_command(wire[1], "M104 S0");
+                assert(poll_after_ack(&svc, peer, pending, NULL) > 0);
+                pending = expect_controller_command(peer, "M104 S0");
             }
             if (wait_position == 2) {
-                controller_acknowledge(wire[1], pending, NULL);
-                assert(deneb_print_service_poll_motion(&svc) > 0);
-                pending = expect_controller_command(wire[1], "M114");
+                assert(poll_after_ack(&svc, peer, pending, NULL) > 0);
+                pending = expect_controller_command(peer, "M114");
             }
 
             if (interrupt == ABORT) {
-                assert(deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}",
-                                                       reply, sizeof(reply)) == 0);
-                controller_acknowledge(wire[1], pending,
-                    wait_position == 2 ? "X:32.00 Y:24.00 Z:16.00 E:8.00\n" : NULL);
-                assert(deneb_print_service_poll_motion(&svc) > 0);
+                assert(send_ipc_frame(&svc, "ABORT<{}") == 0);
+                const char *report = wait_position == 2 ? "X:32.00 Y:24.00 Z:16.00 E:8.00\n" : NULL;
+                assert(poll_after_ack(&svc, peer, pending, report) > 0);
                 assert(svc.status.state == DENEB_PRINT_STATE_ABORTING);
                 assert(svc.abort_cleanup_pending && svc.abort_cleanup_index == 1);
-                expect_controller_command(wire[1], "M401");
+                expect_controller_command(peer, "M401");
             } else {
                 char error[128] = "Error:Thermal runaway\n";
                 if (interrupt == DESYNC)
                     format_refusal(1, 7, error, sizeof(error));
-                controller_send(wire[1], error, strlen(error));
+                controller_send(peer, error, strlen(error));
                 assert(deneb_print_service_poll_motion(&svc) < 0);
                 assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.job_active);
-                expect_controller_command(wire[1], "M401");
-                expect_controller_command(wire[1], "M104 S0");
-                expect_controller_command(wire[1], "M140 S0");
+                expect_shutdown_commands(peer);
             }
             assert(!svc.pause_position_probe_pending);
             assert(!svc.paused_position_valid);
-            expect_controller_quiet(wire[1]);
-            close(wire[1]);
-            deneb_print_service_close(&svc);
+            expect_quiet_and_close(&svc, peer);
         }
     }
 }
@@ -8823,8 +8739,7 @@ static void test_service_startup_status_probe(void)
     deneb_print_service_t svc;
     const char *format_idle = "CHECK_IDLE<{\"format\":true}";
     char reply[128];
-    int wire[2];
-    start_active_controller_fixture(&svc, wire);
+    int peer = start_active_controller_fixture(&svc);
     svc.job_active = 0;
     svc.startup_status_probe_pending = 1;
     svc.firmware_probe_pending = 1;
@@ -8835,38 +8750,35 @@ static void test_service_startup_status_probe(void)
     assert(svc.firmware_probe_pending);
     assert(svc.firmware_probe_attempts == 1);
     assert(deneb_flow_inflight(&svc.flow) == 3);
-    uint8_t version = expect_controller_command(wire[1], "M115");
-    uint8_t temperature = expect_controller_command(wire[1], "M105");
-    uint8_t position = expect_controller_command(wire[1], "M114");
+    uint8_t version = expect_controller_command(peer, "M115");
+    uint8_t temperature = expect_controller_command(peer, "M105");
+    uint8_t position = expect_controller_command(peer, "M114");
     assert(deneb_printsvc_ipc_handle_frame(&svc, format_idle, reply, sizeof(reply)) == 0);
-    controller_acknowledge(wire[1], version, NULL);
-    controller_acknowledge(wire[1], temperature, NULL);
-    controller_acknowledge(wire[1], position, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
+    controller_acknowledge(peer, version, NULL);
+    controller_acknowledge(peer, temperature, NULL);
+    assert(poll_after_ack(&svc, peer, position, NULL) > 0);
     test_monotonic_ms = 999;
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
     test_monotonic_ms = 1000;
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    expect_controller_command(wire[1], "M105");
-    expect_controller_command(wire[1], "M114");
-    expect_controller_quiet(wire[1]);
+    expect_controller_command(peer, "M105");
+    expect_controller_command(peer, "M114");
+    expect_controller_quiet(peer);
     assert(svc.firmware_probe_pending && svc.firmware_probe_attempts == 1);
 
     /* A manual adjustment can share the controller window with the probes. */
     assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M142 w128\"]", reply, sizeof(reply)) == 0);
-    uint8_t light = expect_controller_command(wire[1], "M142 w128");
+    uint8_t light = expect_controller_command(peer, "M142 w128");
     /* Cancelling a queued job does not need the adjustment to drain. */
     assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) == 0);
     assert(deneb_printsvc_ipc_handle_frame(&svc, format_idle, reply, sizeof(reply)) < 0);
     assert(deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_STALE);
-    controller_acknowledge(wire[1], light, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(poll_after_ack(&svc, peer, light, NULL) > 0);
     assert(deneb_printsvc_ipc_handle_frame(&svc, format_idle, reply, sizeof(reply)) == 0);
     assert(deneb_printsvc_ipc_handle_frame(&svc, "CHECK_IDLE<{}", reply, sizeof(reply)) == 0);
 
-    close(wire[1]);
-    deneb_print_service_close(&svc);
+    close_controller_fixture(&svc, peer);
     test_monotonic_ms = -1;
 }
 
@@ -9024,8 +8936,7 @@ static void test_service_late_m115_updates_identity(void)
     static const char late[] =
         " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan 01 2000 00:00:00\"\n";
     deneb_print_service_t svc;
-    int wire[2];
-    start_active_controller_fixture(&svc, wire);
+    int peer = start_active_controller_fixture(&svc);
     svc.job_active = 0;
     svc.status.state = DENEB_PRINT_STATE_IDLE;
     svc.startup_status_probe_pending = 1;
@@ -9033,13 +8944,12 @@ static void test_service_late_m115_updates_identity(void)
 
     test_monotonic_ms = 0;
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    uint8_t version = expect_controller_command(wire[1], "M115");
-    uint8_t temperature = expect_controller_command(wire[1], "M105");
-    uint8_t position = expect_controller_command(wire[1], "M114");
-    controller_acknowledge(wire[1], version, "FIRMWARE_NAME:Marlin\n");
-    controller_acknowledge(wire[1], temperature, NULL);
-    controller_acknowledge(wire[1], position, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
+    uint8_t version = expect_controller_command(peer, "M115");
+    uint8_t temperature = expect_controller_command(peer, "M105");
+    uint8_t position = expect_controller_command(peer, "M114");
+    controller_acknowledge(peer, version, "FIRMWARE_NAME:Marlin\n");
+    controller_acknowledge(peer, temperature, NULL);
+    assert(poll_after_ack(&svc, peer, position, NULL) > 0);
     assert(svc.firmware_probe_pending);
     assert_api_identity(&svc.status, "Marlin", "", 0, 0,
                         DENEB_CONTROLLER_IDENTITY_PARTIAL);
@@ -9047,11 +8957,11 @@ static void test_service_late_m115_updates_identity(void)
     /* Stock 1.5.3 under simavr sends this two-field M115 response. Do
      * not borrow the missing machine name from a profile or PCB ID. */
     const char first[] = " PCB_ID:4 BUILD:\"Apr  4 ";
-    controller_send(wire[1], first, sizeof(first) - 1);
+    controller_send(peer, first, sizeof(first) - 1);
     assert(deneb_print_service_poll_motion(&svc) >= 0);
     assert(!svc.status.pcb_id_valid);
     const char tail[] = "2022 13:13:25\"\n";
-    controller_send(wire[1], tail, sizeof(tail) - 1);
+    controller_send(peer, tail, sizeof(tail) - 1);
     assert(deneb_print_service_poll_motion(&svc) >= 0);
     assert(svc.firmware_probe_pending);
     assert_api_identity(&svc.status, "Apr  4 2022 13:13:25", "", 4, 1,
@@ -9062,17 +8972,16 @@ static void test_service_late_m115_updates_identity(void)
     test_monotonic_ms = 500;
     assert(deneb_print_service_poll_motion(&svc) == 0);
     assert(!svc.firmware_probe_pending);
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
 
-    controller_send(wire[1], late, sizeof(late) - 1);
+    controller_send(peer, late, sizeof(late) - 1);
     assert(deneb_print_service_poll_motion(&svc) >= 0);
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
     assert(!svc.firmware_probe_pending);
     assert_api_identity(&svc.status, "Jan 01 2000 00:00:00", "E2", 4, 1,
                         DENEB_CONTROLLER_IDENTITY_COMPLETE);
 
-    close(wire[1]);
-    deneb_print_service_close(&svc);
+    close_controller_fixture(&svc, peer);
     test_monotonic_ms = -1;
 }
 
@@ -9088,8 +8997,7 @@ static void acknowledge_status_probes(int fd, const char *temperature_report)
 static void test_service_idle_status_probe_ignores_rpc_wakes(void)
 {
     deneb_print_service_t svc;
-    int wire[2];
-    start_active_controller_fixture(&svc, wire);
+    int peer = start_active_controller_fixture(&svc);
     svc.job_active = 0;
 
     test_monotonic_ms = 0;
@@ -9098,23 +9006,19 @@ static void test_service_idle_status_probe_ignores_rpc_wakes(void)
         assert(deneb_print_service_poll_motion(&svc) == 0);
     test_monotonic_ms = 999;
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
     test_monotonic_ms = 1000;
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    acknowledge_status_probes(wire[1], NULL);
+    acknowledge_status_probes(peer, NULL);
     assert(deneb_print_service_poll_motion(&svc) > 0);
-    expect_controller_quiet(wire[1]);
-
-    close(wire[1]);
-    deneb_print_service_close(&svc);
+    expect_quiet_and_close(&svc, peer);
     test_monotonic_ms = -1;
 }
 
 static void test_service_active_and_heating_status_probes(void)
 {
     deneb_print_service_t svc;
-    int wire[2];
-    start_active_controller_fixture(&svc, wire);
+    int peer = start_active_controller_fixture(&svc);
     svc.job_active = 0;
 
     test_monotonic_ms = 0;
@@ -9122,65 +9026,58 @@ static void test_service_active_and_heating_status_probes(void)
     deneb_heater_wait_start(&svc.heater_wait, 60.0f, 210.0f, 1.0f);
     for (test_monotonic_ms = 1; test_monotonic_ms < 40; ++test_monotonic_ms)
         assert(deneb_print_service_poll_motion(&svc) == 0);
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    acknowledge_status_probes(wire[1], "T:48.0 /210.0 B:40.0 /60.0\n");
+    acknowledge_status_probes(peer, "T:48.0 /210.0 B:40.0 /60.0\n");
     assert(deneb_print_service_poll_motion(&svc) > 0);
     assert(svc.heater_wait.active);
     assert(svc.status.head_t_cur == 48.0f && svc.status.bed_t_cur == 40.0f);
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
 
     svc.heater_wait.active = 0;
     svc.job_active = 1;
     test_monotonic_ms = 79;
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
     test_monotonic_ms = 80;
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    acknowledge_status_probes(wire[1], NULL);
+    acknowledge_status_probes(peer, NULL);
     assert(deneb_print_service_poll_motion(&svc) > 0);
-    expect_controller_quiet(wire[1]);
-
-    close(wire[1]);
-    deneb_print_service_close(&svc);
+    expect_quiet_and_close(&svc, peer);
     test_monotonic_ms = -1;
 }
 
 static void test_service_status_probe_waits_for_busy_flow(void)
 {
     deneb_print_service_t svc;
-    int wire[2];
-    start_active_controller_fixture(&svc, wire);
+    int peer = start_active_controller_fixture(&svc);
 
     test_monotonic_ms = 0;
     assert(deneb_print_service_poll_motion(&svc) == 0);
     assert(deneb_motion_sender_send_gcode(&svc.flow, &svc.serial, 1, "G1 X32") == 0);
-    uint8_t move = expect_controller_command(wire[1], "G1 X32");
+    uint8_t move = expect_controller_command(peer, "G1 X32");
     test_monotonic_ms = 2000;
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
     assert(deneb_flow_inflight(&svc.flow) == 1);
 
-    controller_acknowledge(wire[1], move, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
-    acknowledge_status_probes(wire[1], NULL);
+    assert(poll_after_ack(&svc, peer, move, NULL) > 0);
+    acknowledge_status_probes(peer, NULL);
     assert(deneb_print_service_poll_motion(&svc) > 0);
     test_monotonic_ms = 2039;
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
     test_monotonic_ms = 2040;
     assert(deneb_print_service_poll_motion(&svc) == 0);
-    acknowledge_status_probes(wire[1], NULL);
+    acknowledge_status_probes(peer, NULL);
 
-    close(wire[1]);
-    deneb_print_service_close(&svc);
+    close_controller_fixture(&svc, peer);
     test_monotonic_ms = -1;
 }
 
 static void test_service_slow_status_probes_allow_job_progress(void)
 {
     deneb_print_service_t svc;
-    int wire[2];
     char path[256];
     const char *tmp = getenv("TMPDIR");
     int length = snprintf(path, sizeof(path), "%s/deneb-slow-probes-XXXXXX",
@@ -9192,48 +9089,42 @@ static void test_service_slow_status_probes_allow_job_progress(void)
     assert(write(fd, gcode, sizeof(gcode) - 1) == (ssize_t)(sizeof(gcode) - 1));
     assert(close(fd) == 0);
 
-    start_active_controller_fixture(&svc, wire);
+    int peer = start_active_controller_fixture(&svc);
     assert(deneb_gcode_stream_open(&svc.job_stream, path) == 0);
     assert(unlink(path) == 0);
 
     test_monotonic_ms = 1000;
     assert(deneb_print_service_poll_motion(&svc) == 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    uint8_t first_line = expect_controller_command(wire[1], "G1 X1");
+    uint8_t first_line = expect_controller_command(peer, "G1 X1");
 
     test_monotonic_ms = 1050;
-    controller_acknowledge(wire[1], first_line, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(poll_after_ack(&svc, peer, first_line, NULL) > 0);
     assert(deneb_print_service_poll_job(&svc) == 0);
-    acknowledge_status_probes(wire[1], NULL);
+    acknowledge_status_probes(peer, NULL);
 
     /* The serial ACKs reach the next IPC tick after the 40 ms deadline. */
     test_monotonic_ms = 1100;
     assert(deneb_print_service_poll_motion(&svc) > 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    uint8_t second_line = expect_controller_command(wire[1], "G1 X2");
+    uint8_t second_line = expect_controller_command(peer, "G1 X2");
 
     test_monotonic_ms = 1150;
-    controller_acknowledge(wire[1], second_line, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(poll_after_ack(&svc, peer, second_line, NULL) > 0);
     assert(deneb_print_service_poll_job(&svc) == 0);
-    acknowledge_status_probes(wire[1], NULL);
+    acknowledge_status_probes(peer, NULL);
 
     test_monotonic_ms = 1200;
     assert(deneb_print_service_poll_motion(&svc) > 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
     assert(svc.finish_cleanup_pending);
-    expect_controller_quiet(wire[1]);
-
-    close(wire[1]);
-    deneb_print_service_close(&svc);
+    expect_quiet_and_close(&svc, peer);
     test_monotonic_ms = -1;
 }
 
 static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
 {
     deneb_print_service_t svc;
-    int wire[2];
     char path[256], frame[352], reply[128];
     const char *tmp = getenv("TMPDIR");
     int length = snprintf(path, sizeof(path), "%s/deneb-cold-job-XXXXXX",
@@ -9245,7 +9136,7 @@ static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
     assert(write(fd, gcode, sizeof(gcode) - 1) == (ssize_t)(sizeof(gcode) - 1));
     assert(close(fd) == 0);
 
-    start_active_controller_fixture(&svc, wire);
+    int peer = start_active_controller_fixture(&svc);
     svc.job_active = 0;
     snprintf(frame, sizeof(frame),
              "JOB<{\"file\":\"%s\",\"bedTset\":45,\"headTset\":180}", path);
@@ -9255,34 +9146,29 @@ static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
     test_monotonic_ms = 1000;
     assert(deneb_print_service_poll_motion(&svc) == 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    uint8_t mode = expect_controller_command(wire[1], "G90");
+    uint8_t mode = expect_controller_command(peer, "G90");
     assert(deneb_print_service_poll_job(&svc) == 0);
-    controller_acknowledge(wire[1], mode, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(poll_after_ack(&svc, peer, mode, NULL) > 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
     static const char *const reset[] = {"M220 S100", "M221 S100", "M203 E45", "M206 X0 Y0 Z0"};
-    for (size_t i = 0; i < sizeof(reset) / sizeof(reset[0]); ++i) {
-        controller_acknowledge(wire[1], expect_controller_command(wire[1], reset[i]), NULL);
-        assert(deneb_print_service_poll_motion(&svc) > 0);
-    }
+    for (size_t i = 0; i < sizeof(reset) / sizeof(reset[0]); ++i)
+        assert(answer_command(&svc, peer, reset[i], NULL) > 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    uint8_t home = expect_controller_command(wire[1], "G28 X Y Z");
+    uint8_t home = expect_controller_command(peer, "G28 X Y Z");
     assert(deneb_print_service_poll_job(&svc) == 0);
 
     test_monotonic_ms = 1010;
-    controller_acknowledge(wire[1], home, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(poll_after_ack(&svc, peer, home, NULL) > 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
-    uint8_t park = expect_controller_command(wire[1], "G0 X105 Y0 F9000");
+    uint8_t park = expect_controller_command(peer, "G0 X105 Y0 F9000");
     assert(deneb_print_service_poll_job(&svc) == 0);
     int homing_drain_stage = svc.job_prepare_stage;
 
     test_monotonic_ms = 1050;
-    controller_acknowledge(wire[1], park, NULL);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
+    assert(poll_after_ack(&svc, peer, park, NULL) > 0);
     assert(deneb_print_service_poll_job(&svc) == 0);
     assert(svc.job_prepare_stage == homing_drain_stage);
-    acknowledge_status_probes(wire[1], "T:20.0 /180.0 B:20.0 /45.0\n");
+    acknowledge_status_probes(peer, "T:20.0 /180.0 B:20.0 /45.0\n");
 
     test_monotonic_ms = 1100;
     assert(deneb_print_service_poll_motion(&svc) > 0);
@@ -9290,21 +9176,20 @@ static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
     assert(svc.job_prepare_stage != homing_drain_stage);
     assert(svc.heater_wait.active);
     assert(!deneb_heater_wait_ready(&svc.heater_wait, &svc.status));
-    expect_controller_quiet(wire[1]);
+    expect_controller_quiet(peer);
 
     /* The next tick can collect temperatures even though heating blocks work. */
     test_monotonic_ms = 1110;
     assert(deneb_print_service_poll_motion(&svc) == 0);
     assert(deneb_print_service_poll_job(&svc) == 0);
-    acknowledge_status_probes(wire[1], "T:180.0 /180.0 B:45.0 /45.0\n");
+    acknowledge_status_probes(peer, "T:180.0 /180.0 B:45.0 /45.0\n");
 
     test_monotonic_ms = 1160;
     assert(deneb_print_service_poll_motion(&svc) > 0);
     assert(deneb_print_service_poll_job(&svc) == 0);
     assert(!svc.heater_wait.active);
 
-    close(wire[1]);
-    deneb_print_service_close(&svc);
+    close_controller_fixture(&svc, peer);
     assert(unlink(path) == 0);
     test_monotonic_ms = -1;
 }
