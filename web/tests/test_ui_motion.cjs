@@ -3,10 +3,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+
+function loadScripts(browser, ...files) {
+    if (!vm.isContext(browser)) vm.createContext(browser);
+    for (const file of files)
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js', file + '.js'), 'utf8'), browser);
+    return browser.Deneb;
+}
+
 const context = {};
-vm.createContext(context);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/ui.js'), 'utf8'), context);
-const ui = context.Deneb.ui;
+const ui = loadScripts(context, 'ui').ui;
 const idle = {status: 'idle', connected: true, is_printing: false, is_paused: false, has_error: false};
 /* Motion controls follow the backend's manual admission while a queued
  * operation (for example Home after its RPC returned) still runs. */
@@ -156,7 +162,7 @@ const fault = {...idle, status: 'error', has_error: true, diagnostics: {
     error_code: 'ER207', error_advice: 'serial'
 }};
 context.localStorage = {getItem: () => null};
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/i18n.js'), 'utf8'), context);
+loadScripts(context, 'i18n');
 const english = require('../www/locales/en.json');
 context.Deneb.i18n.strings = english;
 ui.updateStatus(fault);
@@ -485,10 +491,7 @@ async function conflictRefresh() {
             getElementById: id => id === 'jobs-pending' ? list : null},
         Deneb: {network: {canPrint: () => true, loadUpload() {}}, i18n: {t: key => key}}
     };
-    vm.createContext(client);
-    for (const file of ['ui', 'app'])
-        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
-    const app = client.Deneb;
+    const app = loadScripts(client, 'ui', 'app');
     const data = {pending: [conflict], history: [], conflict_id: 'a'.repeat(64)};
     const buttons = () => list.childNodes[2].childNodes;
     const message = () => list.childNodes[3].textContent;
@@ -549,10 +552,7 @@ async function jobsReadFailure() {
         },
         Deneb: {i18n: {t: key => key}}
     };
-    vm.createContext(client);
-    for (const file of ['api', 'ui', 'app'])
-        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
-    const app = client.Deneb;
+    const app = loadScripts(client, 'api', 'ui', 'app');
     app.ui.currentPage = 'jobs';
     app.loadJobs();
     app.loadJobs();
@@ -688,7 +688,7 @@ function checkCancelFocus() {
         }
     };
     dashboard.window = dashboard;
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/app.js'), 'utf8'), dashboard);
+    loadScripts(dashboard, 'app');
     listeners.DOMContentLoaded();
     assert.equal(fields['cancel-notice'].hidden, false);
     assert.equal(fields['cancel-dismiss'].hidden, false);
@@ -1236,10 +1236,9 @@ async function settings() {
     context.document.addEventListener = () => {};
     // Images without the release switch leave release_check.js out: no card.
     assert.doesNotMatch(ui.pages.settings(), /release/);
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/release_check.js'), 'utf8'), context);
+    loadScripts(context, 'release_check');
     assert.match(ui.pages.settings(), /id="release-card" hidden>.*onclick="Deneb.checkRelease\(\)"/);
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/app.js'), 'utf8'), context);
-    const app = context.Deneb;
+    const app = loadScripts(context, 'app');
     await checkRecovery(app);
     ui.currentPage = 'settings';
     const toggle = fields['auth-toggle'] = element();
@@ -2126,7 +2125,7 @@ async function previewNavigation() {
             ui: {pages: ui.pages, showPage(page) { pages.push(page); }}
         }
     };
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/app.js'), 'utf8'), preview);
+    loadScripts(preview, 'app');
     preview.Deneb.init();
     await Promise.resolve();
     assert.equal(preview.window.location.hash, '#/jobs');
@@ -2193,8 +2192,7 @@ async function profileRead() {
         setTimeout: fn => { expire = fn; return fn; },
         clearTimeout: fn => { if (expire === fn) expire = null; }
     };
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/ui.js'), 'utf8'), browser);
-    const {Deneb} = browser;
+    const Deneb = loadScripts(browser, 'ui');
     const view = Deneb.ui;
     const result = rendered['profile-result'];
     const button = rendered['profile-read'];
@@ -2279,10 +2277,7 @@ async function jobsLogin() {
         setTimeout() {}, clearTimeout() {},
         fetch: async () => ({status: 401})
     };
-    vm.createContext(client);
-    for (const file of ['api', 'ui', 'app'])
-        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
-    const {Deneb: app} = client;
+    const app = loadScripts(client, 'api', 'ui', 'app');
     app.i18n = {t: key => key};
     app.ui.showError = key => errors.push(key);
     assert.equal(app.api.token, null);
@@ -2421,7 +2416,7 @@ async function jobsLogin() {
     // revoke access sooner, for example when its service restarts.
     function reload() {
         app.api.disconnectSSE();
-        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/api.js'), 'utf8'), client);
+        loadScripts(client, 'api');
         app.api.connectSSE();
     }
     browser += day;
@@ -2511,10 +2506,7 @@ async function passwordMessages() {
             return answer(200, require('../www/locales/' + url.split('/locale/')[1] + '.json'));
         }
     };
-    vm.createContext(client);
-    for (const file of ['i18n', 'api', 'ui', 'app'])
-        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
-    const {Deneb: app} = client;
+    const app = loadScripts(client, 'i18n', 'api', 'ui', 'app');
     const next = {id: 'next', focus() { client.document.activeElement = next; }};
     const press = control => { app.ui.newError = false; app.ui.clearError(control); };
     const clear = () => { press(next); assert.deepEqual(shown(), []); };
