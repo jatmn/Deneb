@@ -13,6 +13,7 @@
 #include "frame_light.h"
 #include "command_format.h"
 #include "settings_store.h"
+#include "lvgl_fixture.h"
 
 #include <assert.h>
 #include <signal.h>
@@ -321,12 +322,7 @@ int fb_driver_init(void)
     /* Replace main's monotonic clock with manual ticks so the child can
      * advance the production startup timers without sleeping. */
     lv_tick_set_cb(NULL);
-    static uint16_t buffer[320 * 40];
-    lv_display_t *display = lv_display_create(320, 240);
-    assert(display);
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_buffers(display, buffer, NULL, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, flush);
+    setup_test_display(lv_display_create(320, 240), flush);
     return 0;
 }
 
@@ -613,6 +609,13 @@ static void review_nozzle(lv_obj_t *button, bool confirm)
     assert(!strcmp(screen_mgr_current_name(), "settings.nozzle_size"));
 }
 
+static void check_storage_message(const char *message)
+{
+    click(-1, "Next");
+    check_message(message);
+    click(-2, "Back");
+}
+
 static void test_setup(void)
 {
     check_message("microSD");
@@ -649,26 +652,16 @@ static void test_setup(void)
     lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
     assert(!strcmp(locale_current(), "nl"));
     screen_mgr_pop();
-    click(-1, "Next");
-    check_message("4 GB minimum");
-    click(-2, "Back");
+    check_storage_message("4 GB minimum");
     media = DENEB_SD_READ_ONLY;
-    click(-1, "Next");
-    check_message("another microSD card");
-    click(-2, "Back");
+    check_storage_message("another microSD card");
     media = DENEB_SD_CHANGED;
-    click(-1, "Next");
-    check_message("Card changed");
-    click(-2, "Back");
+    check_storage_message("Card changed");
     media = DENEB_SD_EMPTY;
-    click(-1, "Next");
-    check_message("cannot prepare");
-    click(-2, "Back");
+    check_storage_message("cannot prepare");
     media = DENEB_SD_CHANGED;
     inserted = 100;
-    click(-1, "Next");
-    check_message("keep its files");
-    click(-2, "Back");
+    check_storage_message("keep its files");
     assert(!confirmations);
     supported = true;
     click(-1, "Next");

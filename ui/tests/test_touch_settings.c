@@ -5,6 +5,7 @@
 #include "locale.h"
 #include "screen_mgr.h"
 #include "ui_theme.h"
+#include "lvgl_fixture.h"
 #include <assert.h>
 #include <fcntl.h>
 #include <stdatomic.h>
@@ -35,32 +36,9 @@ bool __wrap_deneb_touch_sound_set(bool enabled)
     return ok;
 }
 
-static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
-{
-    lv_display_flush_ready(display);
-}
-
-static lv_obj_t *find(lv_obj_t *parent, const char *text)
-{
-    if (lv_obj_is_hidden(parent))
-        return NULL;
-    if (lv_obj_check_type(parent, &lv_label_class) && !strcmp(lv_label_get_text(parent), text))
-        return parent;
-    for (int i = 0; i < (int)lv_obj_get_child_count(parent); i++) {
-        lv_obj_t *label = find(lv_obj_get_child(parent, i), text);
-        if (label)
-            return label;
-    }
-    return NULL;
-}
-
 static lv_obj_t *button(const char *key)
 {
-    lv_obj_t *label = find(lv_screen_active(), locale_get(key));
-    assert(label);
-    lv_obj_t *btn = lv_obj_get_parent(label);
-    assert(lv_obj_check_type(btn, &lv_button_class));
-    return btn;
+    return visible_button(locale_get(key));
 }
 
 static void click(lv_obj_t *btn)
@@ -92,24 +70,24 @@ static void wait_readback(int expected, bool warning)
     visible(on);
     assert(lv_obj_is_checked(off) == (expected == 0));
     assert(lv_obj_is_checked(on) == (expected == 1));
-    assert((find(off, LV_SYMBOL_OK) != NULL) == (expected == 0));
-    assert((find(on, LV_SYMBOL_OK) != NULL) == (expected == 1));
+    assert((find_label(off, LV_SYMBOL_OK) != NULL) == (expected == 0));
+    assert((find_label(on, LV_SYMBOL_OK) != NULL) == (expected == 1));
     if (expected >= 0) {
         lv_obj_t *chosen = expected ? on : off;
         lv_area_t mark, text, bounds;
-        lv_obj_get_coords(find(chosen, LV_SYMBOL_OK), &mark);
+        lv_obj_get_coords(find_label(chosen, LV_SYMBOL_OK), &mark);
         lv_obj_get_coords(lv_obj_get_child(chosen, 0), &text);
         lv_obj_get_coords(chosen, &bounds);
         assert(mark.x2 < text.x1 && text.x2 < bounds.x2);
     }
-    lv_obj_t *message = find(lv_screen_active(), locale_get("settings.save_unconfirmed"));
+    lv_obj_t *message = find_label(lv_screen_active(), locale_get("settings.save_unconfirmed"));
     assert((message != NULL) == warning);
     if (message)
         visible(message);
     if (expected == -1 && !warning)
-        assert(find(lv_screen_active(), locale_get("diagnostics.unknown")));
+        assert(find_label(lv_screen_active(), locale_get("diagnostics.unknown")));
     /* The page reads the setting by itself, and its text needs no scrolling. */
-    assert(!find(lv_screen_active(), locale_get("admin.refresh")));
+    assert(!find_label(lv_screen_active(), locale_get("admin.refresh")));
     lv_obj_t *page = lv_obj_get_parent(lv_obj_get_parent(on));
     assert(!lv_obj_get_scroll_bottom(lv_obj_get_child(page, 0)));
     bool melody = !strcmp(screen_mgr_current_name(), "settings.startup_sound");
@@ -126,8 +104,8 @@ static void open_page(const char *key)
     lv_obj_scroll_to_view(row, LV_ANIM_OFF);
     lv_obj_update_layout(row);
     visible(row);
-    assert(find(row, !strcmp(key, "settings.touch_sound") ? LV_SYMBOL_VOLUME_MID :
-                     !strcmp(key, "settings.startup_sound") ? LV_SYMBOL_AUDIO : LV_SYMBOL_WARNING));
+    assert(find_label(row, !strcmp(key, "settings.touch_sound") ? LV_SYMBOL_VOLUME_MID :
+                           !strcmp(key, "settings.startup_sound") ? LV_SYMBOL_AUDIO : LV_SYMBOL_WARNING));
     click(row);
     assert(!strcmp(screen_mgr_current_name(), key));
 }
@@ -137,6 +115,25 @@ static void reopen_page(void)
     const char *key = screen_mgr_current_name();
     screen_mgr_pop();
     open_page(key);
+}
+
+static void check_sound_page(const char *key, const char *hint, const char *lock,
+                             int (*other_sound_enabled)(void))
+{
+    open_page(key);
+    wait_readback(0, false);
+    visible(find_label(lv_screen_active(), locale_get(hint)));
+    int held = deneb_background_action_exclusive(lock);
+    assert(held >= 0);
+    click(button("diagnostics.on"));
+    wait_readback(0, true);
+    assert(!close(held));
+    click(button("diagnostics.on"));
+    wait_readback(1, false);
+    assert(other_sound_enabled() == 0);
+    click(button("diagnostics.off"));
+    wait_readback(0, false);
+    screen_mgr_pop();
 }
 
 static void check_record(int expected)
@@ -156,13 +153,10 @@ int main(int argc, char **argv)
     assert(mkdtemp(dir) && !chdir(dir));
     assert(argc == 2 && !symlink(argv[1], "locales"));
     assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/deneb", 0700));
-    static uint16_t pixels[320 * 40];
     lv_init();
     deneb_fonts_init();
     lv_display_t *display = lv_display_create(320, 240);
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, flush);
+    setup_test_display(display, finish_frame);
     assert(!locale_init("en"));
     screen_mgr_init();
     screen_mgr_push(&screen_settings);
@@ -265,38 +259,14 @@ int main(int argc, char **argv)
         assert(!strcmp(locale_get("settings.startup_sound"), "Startup melody") == (i == 0));
         assert(!strcmp(locale_get("settings.job_warnings"), "G-code warnings") == (i == 0));
         screen_mgr_rebuild_stack();
-        open_page("settings.touch_sound");
-        wait_readback(0, false);
-        visible(find(lv_screen_active(), locale_get("touch_sound.hint")));
-        int held = deneb_background_action_exclusive("tmp/deneb-admin.lock");
-        assert(held >= 0);
-        click(button("diagnostics.on"));
-        wait_readback(0, true);
-        assert(!close(held));
-        click(button("diagnostics.on"));
-        wait_readback(1, false);
-        assert(deneb_startup_sound_enabled() == 0);
-        click(button("diagnostics.off"));
-        wait_readback(0, false);
-        screen_mgr_pop();
-        open_page("settings.startup_sound");
-        wait_readback(0, false);
-        visible(find(lv_screen_active(), locale_get("startup_sound.hint")));
-        held = deneb_background_action_exclusive("tmp/deneb-maintenance.lock");
-        assert(held >= 0);
-        click(button("diagnostics.on"));
-        wait_readback(0, true);
-        assert(!close(held));
-        click(button("diagnostics.on"));
-        wait_readback(1, false);
-        assert(deneb_touch_sound_enabled() == 0);
-        click(button("diagnostics.off"));
-        wait_readback(0, false);
-        screen_mgr_pop();
+        check_sound_page("settings.touch_sound", "touch_sound.hint", "tmp/deneb-admin.lock",
+                         deneb_startup_sound_enabled);
+        check_sound_page("settings.startup_sound", "startup_sound.hint", "tmp/deneb-maintenance.lock",
+                         deneb_touch_sound_enabled);
         open_page("settings.job_warnings");
         wait_readback(0, false);
-        visible(find(lv_screen_active(), locale_get("job_warnings.hint")));
-        held = deneb_background_action_exclusive("tmp/deneb-admin.lock");
+        visible(find_label(lv_screen_active(), locale_get("job_warnings.hint")));
+        int held = deneb_background_action_exclusive("tmp/deneb-admin.lock");
         assert(held >= 0);
         click(button("job_warnings.reject"));
         wait_readback(0, true);

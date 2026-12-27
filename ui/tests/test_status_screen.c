@@ -2,6 +2,7 @@
 #undef NDEBUG
 #include "../src/screens/screen_status.c"
 #include "command_format.h"
+#include "lvgl_fixture.h"
 #ifndef DENEB_STATUS_ONLY
 #include "../src/screens/screen_error.c"
 #define WAIT_KEY "status.wait"
@@ -732,16 +733,10 @@ static void check_fault_updates(lv_display_t *display)
 
 int main(void)
 {
-    static uint16_t draw_buffer[320 * 40];
-
     lv_init();
     deneb_fonts_init();
     lv_display_t *display = lv_display_create(320, 240);
-    assert(display);
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer),
-                           LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, flush_frame);
+    setup_test_display(display, flush_frame);
     screen_mgr_init();
     screen_mgr_push(&screen_status);
 #ifdef DENEB_IMAGE_ADMIN

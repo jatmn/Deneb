@@ -9,6 +9,7 @@
 #include "drivers/touch_driver.h"
 #include "drivers/touch_sound.h"
 #include "lvgl.h"
+#include "lvgl_fixture.h"
 
 #include <assert.h>
 #include <fcntl.h>
@@ -44,13 +45,6 @@ int __wrap_open(const char *path, int flags, ...)
 int __wrap_open64(const char *path, int flags, ...)
 {
     return __wrap_open(path, flags);
-}
-
-static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
-{
-    (void)area;
-    (void)pixels;
-    lv_display_flush_ready(display);
 }
 
 static void count(lv_event_t *event)
@@ -135,10 +129,7 @@ int main(void)
 
     lv_init();
     lv_display_t *display = lv_display_create(WIDTH, HEIGHT);
-    static uint16_t buffer[WIDTH * 40];
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_buffers(display, buffer, NULL, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, flush);
+    setup_test_display(display, finish_frame);
 
     /* Leave no object under empty space: LVGL makes screens and the bottom layer clickable. */
     lv_obj_t *screen = lv_screen_active();

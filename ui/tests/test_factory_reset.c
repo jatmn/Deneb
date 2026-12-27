@@ -8,7 +8,7 @@
 #define DENEB_FACTORY_RESET
 #endif
 #include "../src/screens/screen_image_reset.c"
-#include "app_fonts.h"
+#include "maintenance_fixture.h"
 #include "sd_card.h"
 #include "print_usb_stage.h"
 
@@ -20,11 +20,6 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
-
-static bool printing, stopping, disconnected;
-int backend_manual_action_allowed(void) { return !disconnected; }
-int backend_has_active_print_context(void) { return printing; }
-int backend_is_stop_print_inflight(void) { return stopping; }
 
 static deneb_sd_state_t card_state = DENEB_SD_READY;
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty)
@@ -188,11 +183,6 @@ static void assert_untouched(void)
     assert_card(true);
     assert(exists("ssh-running") && exists("ssh-enabled") && !exists("uci-calls"));
     assert(exists("overlay/upper/etc/deneb/setup-v1.complete") && !exists("rebooted"));
-}
-
-static void tap(lv_obj_t *button)
-{
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
 }
 
 static void button(int value, unsigned elapsed)
@@ -561,18 +551,6 @@ static void check_full_reset(void)
 }
 #endif
 
-static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
-{
-    (void)area;
-    (void)pixels;
-    lv_display_flush_ready(display);
-}
-
-static lv_obj_t *home_create(void)
-{
-    return ui_create_screen(10, 0, false);
-}
-
 static char root[] = "./factory-reset-XXXXXX";
 
 static void enter_root(void)
@@ -594,19 +572,7 @@ static void leave_root(void)
 
 int main(void)
 {
-    static uint16_t draw_buffer[320 * 40];
-    lv_init();
-    deneb_fonts_init();
-    assert(!locale_init("en"));
-    lv_display_t *display = lv_display_create(320, 240);
-    assert(display);
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer),
-                           LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, flush);
-    screen_mgr_init();
-    static const screen_ops_t home = {.name = "home", .create = home_create};
-    screen_mgr_push(&home);
+    start_maintenance_ui();
 
     enter_root();
 #ifdef DENEB_RESET_CONTROLLER_FIXTURE

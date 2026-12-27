@@ -43,15 +43,10 @@ static ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offs
 #undef pread
 #undef pwrite
 
-#include "app_fonts.h"
+#include "maintenance_fixture.h"
 
 #include <assert.h>
 #include <stdlib.h>
-
-static bool printing, stopping, disconnected;
-int backend_manual_action_allowed(void) { return !disconnected; }
-int backend_has_active_print_context(void) { return printing; }
-int backend_is_stop_print_inflight(void) { return stopping; }
 
 /* ---- Fixtures ---- */
 
@@ -667,11 +662,6 @@ static lv_obj_t *visible(void)
     lv_obj_t *screen = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_update_layout(screen);
     return screen;
-}
-
-static void tap(lv_obj_t *button)
-{
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
 }
 
 static void scan_stick(void)
@@ -1318,18 +1308,6 @@ static void check_install_locales(void)
     assert(!locale_set("en"));
 }
 
-static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
-{
-    (void)area;
-    (void)pixels;
-    lv_display_flush_ready(display);
-}
-
-static lv_obj_t *home_create(void)
-{
-    return ui_create_screen(10, 0, false);
-}
-
 int main(int argc, char **argv)
 {
 #ifdef DENEB_USB_MEDIA
@@ -1339,18 +1317,7 @@ int main(int argc, char **argv)
         return usb_install_copy_child(argv[2], argv[3], argv[4]);
 #endif
     assert(argc == 2);
-    static uint16_t draw_buffer[320 * 40];
-    lv_init();
-    deneb_fonts_init();
-    assert(!locale_init("en"));
-    lv_display_t *display = lv_display_create(320, 240);
-    assert(display);
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, flush);
-    screen_mgr_init();
-    static const screen_ops_t home = {.name = "home", .create = home_create};
-    screen_mgr_push(&home);
+    start_maintenance_ui();
     int cwd = open(".", O_RDONLY | O_DIRECTORY);
     assert(cwd >= 0 && !chdir(argv[1]));
     check_install_locales();

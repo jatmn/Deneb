@@ -6,7 +6,7 @@
  * storage fixture in printsvc/tests/test_sd_card.c. */
 #undef NDEBUG
 #include "../src/screens/screen_sd_format.c"
-#include "app_fonts.h"
+#include "maintenance_fixture.h"
 #include "background_action.h"
 
 #include <assert.h>
@@ -18,11 +18,7 @@
 
 #define LOCK "format.lock"
 
-static bool printing, stopping, disconnected, print_starts_at_lock;
-int backend_manual_action_allowed(void) { return !disconnected; }
-int backend_has_active_print_context(void) { return printing; }
-int backend_is_stop_print_inflight(void) { return stopping; }
-
+static bool print_starts_at_lock;
 static bool supported = true;
 static uint64_t replacement_ref;
 static uint64_t next_token = 41;
@@ -86,11 +82,6 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
         ++held_during_format;
     in_format = false;
     return format_result;
-}
-
-static void tap(lv_obj_t *button)
-{
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
 }
 
 static bool status_is(const char *key)
@@ -338,35 +329,11 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
     close_prompt_screen();
 }
 
-static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
-{
-    (void)area;
-    (void)pixels;
-    lv_display_flush_ready(display);
-}
-
-static lv_obj_t *home_create(void)
-{
-    return ui_create_screen(10, 0, false);
-}
-
 int main(void)
 {
-    static uint16_t draw_buffer[320 * 40];
     char root[] = "./sd-format-XXXXXX";
     assert(mkdtemp(root) && !chdir(root));
-    lv_init();
-    deneb_fonts_init();
-    assert(!locale_init("en"));
-    lv_display_t *display = lv_display_create(320, 240);
-    assert(display);
-    lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer),
-                           LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, flush);
-    screen_mgr_init();
-    static const screen_ops_t home = {.name = "home", .create = home_create};
-    screen_mgr_push(&home);
+    start_maintenance_ui();
 
     check_warning_and_disabled();
     check_cancel();
