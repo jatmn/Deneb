@@ -521,6 +521,13 @@ int main(void)
                       "changes) [ ! -e fail-changes ] && /bin/cat \"staged/$2\";;\n"
                       "show) [ \"$2\" = " EXPECTED_ETH " ] || exit 1\n"
                       "if [ \"$stage\" = staged ]; then stage=config; fi\n"
+                      /* UCI prints a whole address list on one line. */
+                      "long_list() {\n"
+                      "  printf '%s.%s=' \"$2\" \"$1\"\n"
+                      "  for n in 1 2 3 4 5 6 7 8; do printf \" '2001:db8:1234:5678:1234:5678:9abc:%s'\" \"$n\"; done\n"
+                      "  echo\n}\n"
+                      "long_list ip6addr \"$2\"\n"
+                      "if ! /bin/grep -Fqx \"$2.dns=\" \"$stage/network\"; then long_list dns \"$2\"; fi\n"
                       "if /bin/grep -Fqx \"$2.proto=dhcp\" \"$stage/network\"; then\n"
                       "  echo \"$2.proto='dhcp'\"\nelse echo \"$2.proto='static'\"; fi\n"
                       "if ! /bin/grep -Fqx \"$2.hostname=\" \"$stage/network\"; then\n"
@@ -614,6 +621,7 @@ int main(void)
     /* A failed read, write or commit leaves the fixed address saved. */
     const char *const failures_at[] = {
         "drop-" EXPECTED_ETH ".proto=dhcp", "drop-" EXPECTED_ETH ".hostname=", "lost-commit",
+        "drop-" EXPECTED_ETH ".dns=",
         "fail-changes", "fail-" EXPECTED_ETH ".proto=dhcp", "fail-" EXPECTED_ETH ".hostname=", "fail-network"
     };
     for (size_t i = 0; i < sizeof(failures_at) / sizeof(*failures_at); i++) {

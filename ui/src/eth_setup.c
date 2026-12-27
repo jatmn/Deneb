@@ -316,15 +316,19 @@ static bool dhcp_settings_match(const char *stage)
         return false;
     bool dhcp = false, clean = true;
     while (fgets(line, sizeof(line), settings)) {
-        if (!strchr(line, '\n')) {
-            clean = false;
-            break;
-        }
         if (!strcmp(line, ETHERNET_SECTION ".proto='dhcp'\n"))
             dhcp = true;
         for (size_t i = 0; i < sizeof(cleared) / sizeof(*cleared); ++i)
             if (!strncmp(line, cleared[i], strlen(cleared[i])))
                 clean = false;
+        /* The option name fits in the first chunk. Skip the rest of a
+         * long list (for example ip6addr) before checking the next key. */
+        while (!strchr(line, '\n')) {
+            if (!fgets(line, sizeof(line), settings)) {
+                clean = false;
+                break;
+            }
+        }
     }
     bool read_ok = !ferror(settings);
     return pclose(settings) == 0 && read_ok && dhcp && clean;
