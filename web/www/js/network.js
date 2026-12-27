@@ -732,6 +732,7 @@ Deneb.network = {
             }
             if (req.status === 409 && reply && reply.outcome === 'reservation_closed')
                 Deneb.network.offerResolution('upload', card, file.name, slot, receipt);
+            if (req.status === 422) return finish('web.files.bounds_outside');
             finish(req.status === 507 ? 'web.upload.space' : 'web.upload.unknown');
         };
         /* Stopping a browser transfer cannot revoke a job already accepted. */
