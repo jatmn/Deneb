@@ -91,18 +91,28 @@ require_commands() {
     # Probe through each brace, excluding any following commands. An inner
     # brace leaves the function incomplete, while a trailing && can hide its end.
     if awk -v first="$2" -v second="$3" -v action="${5:-}" -v order="${6:-ordered}" '
-        BEGIN { syntax = "sh -n 2>/dev/null" }
-        action && !body && $0 !~ ("^[[:space:]]*" action "[[:space:]]*[(][[:space:]]*[)]") { next }
-        # Join continuations for matching only. Skip comments, escaped pairs
-        # and single-quoted text when looking for a trailing backslash.
-        {
-            line = pending $0
-            pending = ""
-            if (line ~ /^([^#\047\\]|\\.|\047[^\047]*\047)*\\$/) {
-                pending = substr(line, 1, length(line) - 1)
-                line = ""
+        # Fold escaped newlines. Keep tracking quotes on literal newlines,
+        # but never match a line that began inside an open string.
+        function command(s,    i, c, result) {
+            for (i = 1; i <= length(s); i++) {
+                c = substr(s, i, 1)
+                if (c == quote) quote = ""
+                else if (c == "\\" && quote != "\047") {
+                    if (++i > length(s)) {
+                        pending = pending substr(s, 1, i - 2)
+                        return ""
+                    }
+                } else if (!quote && (c == "\047" || c == "\"")) quote = c
+                else if (!quote && c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[[:space:];&|()<>]/)) break
             }
+            if (!in_string) result = pending substr(s, 1, i - 1)
+            pending = ""
+            in_string = quote
+            return result
         }
+        BEGIN { syntax = "sh -n 2>/dev/null" }
+        { line = command($0) }
+        action && !body && line !~ ("^[[:space:]]*" action "[[:space:]]*[(][[:space:]]*[)]") { next }
         line ~ first && first_line == 0 { first_line = NR }
         line ~ second && (order == "either" || (first_line && NR > first_line)) { found = 1 }
         !action && first_line && found { exit }
