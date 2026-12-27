@@ -88,17 +88,21 @@ reject_pattern() {
 }
 
 require_order() {
-    # A cleanup call in the other action cannot satisfy this action's check.
+    # A brace may close a group inside the action. Let sh check when the
+    # function is complete without executing any of the shim.
     if awk -v first="$2" -v second="$3" -v action="${5:-}" '
-        action && $0 ~ ("^[[:space:]]*" action "[[:space:]]*[(][[:space:]]*[)]") {
-            inside = 1
-            first_line = 0
-        }
-        action && substr($1, 1, 1) == "}" { inside = 0 }
-        action && !inside { next }
+        BEGIN { syntax = "sh -n 2>/dev/null" }
+        action && !body && $0 !~ ("^[[:space:]]*" action "[[:space:]]*[(][[:space:]]*[)]") { next }
         $0 ~ first && first_line == 0 { first_line = NR }
-        $0 ~ second && first_line > 0 && NR > first_line { found = 1; exit }
-        END { exit found ? 0 : 1 }
+        $0 ~ second && first_line > 0 && NR > first_line { found = 1; if (!action) exit }
+        action {
+            body = body $0 ORS
+            if (index($0, "}")) {
+                printf "%s", body | syntax
+                if (close(syntax) == 0) { complete = 1; exit }
+            }
+        }
+        END { exit found && (!action || complete) ? 0 : 1 }
     ' "$1"; then
         pass "$4"
     else
