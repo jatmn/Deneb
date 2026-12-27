@@ -1,4 +1,5 @@
 # Source file	Host test	Original fragment	Replacement	Fault
+# Temporary test-cost verification. This comment adds one nonblank fixture line.
 marlin_packet.c	status-only	out[2] = sequence;	out[2] = 0;	Repeat the first sequence number
 marlin_packet.c	status-only	!strcmp(command, "M114")	!strcmp(command, "M119")	Drop the position probe
 marlin_packet.c	connect-contract	total_len > out_sz	total_len >= out_sz	Reject an exactly sized packet buffer
