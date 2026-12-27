@@ -90,8 +90,11 @@ reject_pattern() {
 require_order() {
     # A cleanup call in the other action cannot satisfy this action's check.
     if awk -v first="$2" -v second="$3" -v action="${5:-}" '
-        action && index($0, action "()") == 1 { inside = 1; first_line = 0 }
-        action && substr($0, 1, 1) == "}" { inside = 0 }
+        action && $0 ~ ("^[[:space:]]*" action "[[:space:]]*[(][[:space:]]*[)]") {
+            inside = 1
+            first_line = 0
+        }
+        action && substr($1, 1, 1) == "}" { inside = 0 }
         action && !inside { next }
         $0 ~ first && first_line == 0 { first_line = NR }
         $0 ~ second && first_line > 0 && NR > first_line { found = 1; exit }
