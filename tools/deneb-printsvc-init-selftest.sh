@@ -93,8 +93,18 @@ require_commands() {
     if awk -v first="$2" -v second="$3" -v action="${5:-}" -v order="${6:-ordered}" '
         BEGIN { syntax = "sh -n 2>/dev/null" }
         action && !body && $0 !~ ("^[[:space:]]*" action "[[:space:]]*[(][[:space:]]*[)]") { next }
-        $0 ~ first && first_line == 0 { first_line = NR }
-        $0 ~ second && (order == "either" || (first_line && NR > first_line)) { found = 1 }
+        # Join continuations for matching only. Skip comments, escaped pairs
+        # and single-quoted text when looking for a trailing backslash.
+        {
+            line = pending $0
+            pending = ""
+            if (line ~ /^([^#\047\\]|\\.|\047[^\047]*\047)*\\$/) {
+                pending = substr(line, 1, length(line) - 1)
+                line = ""
+            }
+        }
+        line ~ first && first_line == 0 { first_line = NR }
+        line ~ second && (order == "either" || (first_line && NR > first_line)) { found = 1 }
         !action && first_line && found { exit }
         action {
             rest = $0
