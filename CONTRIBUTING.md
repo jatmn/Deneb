@@ -115,6 +115,57 @@ test harnesses. It recognizes Deneb's inline shell self-tests and positive C
 test guards by convention. Keep new test code in recognizable files.
 It skips binaries, documentation, workflows, build manifests, third-party
 code and generated fonts, artwork and material tables.
+Track existing suite cleanup in [issue 816](https://github.com/jatmn/Deneb/issues/816).
+
+### PR report
+
+On PRs to `main`, the [report workflow](.github/workflows/test-cost.yml)
+updates one GitHub Actions comment with the current head, base and merge
+counts, additions, removals, ratios and any required change. Net growth
+uses whole inventories, so moving a guard can reclassify untouched lines.
+The ratio is unavailable when the production denominator is zero or negative.
+
+- **CHANGES REQUESTED** means the change exceeds the limit or lacks a required
+  explanation. The bot requests changes and clears only its own marked request
+  when the problem is resolved. It cannot review its own PRs.
+- **ADVISORY** calls for review of a rewrite, cleanup or explained growth.
+- **PASS** means the change meets the size policy. **NO CHANGES** means no
+  measured changes remain. The bot skips a first comment for unmeasured
+  changes unless the description includes a `Test cost:` line.
+
+Check the head SHA. Tick **Re-run test cost** in the bot comment to refresh
+it. A description edit also refreshes the report. Neither action reruns
+required CI or replaces a failing check. Push a commit to run CI again.
+The reporter runs the checker from `main` and reads the verified merge as Git
+objects. It never checks out or runs proposed code. The PR's own
+`policy-validation` job enforces the proposed checker.
+
+### Host mutation checks
+
+The size report cannot show which code ran or which mistakes a test would
+detect. The [host mutation workflow](.github/workflows/mutants.yml) runs
+weekly and on manual dispatch from `main`. It makes one deliberate change
+at a time to a temporary copy of the print service, then rebuilds and runs
+the named host test. The [case list](tools/fixtures/printsvc-mutations.tsv)
+covers packet encoding, motion policy and position tracking. It uses simulated
+I/O and never starts a printer service or builds a firmware image.
+
+Run the same check on Linux with Git, Bash, CMake, CTest and a C compiler.
+It includes edits to tracked files. Leave out `MUTATION_FILE` to run all cases.
+
+```sh
+bash tools/run-mutations.sh
+MUTATION_FILE=marlin_packet.c FAIL_ON_MISSED=true bash tools/run-mutations.sh
+```
+
+The original tests must pass first. **Caught** means the change triggered an
+assertion. **Missed** means the selected test still passed. Check whether
+the change affects observable behavior or another test already covers it
+before adding a case. Misses warn by default and fail in strict mode.
+Timeouts, unbuildable changes, stale cases and unexpected failures fail the
+run. See the job summary and the `host-mutations` artifact, or the local
+report directory printed at startup. Results apply only to those host cases
+and do not establish printer behavior or overall coverage.
 
 ## Before Submitting
 

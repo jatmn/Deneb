@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { policy } from './check-test-cost.mjs';
+import { matches, publish, requestNumber } from './report-test-cost.mjs';
 
 test('existing debt limits only net test growth, even with an explanation', () => {
   const base = { tests: 40, production: 100 };
@@ -47,4 +48,39 @@ test('a new guard reclassifies unchanged code and local fixtures count', () => {
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test('the report follows the verified merge and clears only its own review', () => {
+  const user = { login: 'github-actions[bot]', id: 41898282 };
+  const pr = { number: 7, user: { login: 'dev' }, base: { ref: 'main' }, head: { sha: 'new' },
+    mergeable: true, merge_commit_sha: 'merge', state: 'open' };
+  assert.ok(matches(pr, 'merge', 'new'));
+  assert.ok(!matches(pr, 'old-merge', 'new') && !matches(pr, 'merge', 'old'));
+  const comments = [], reviews = [], writes = [];
+  function api(path, method, fields) {
+    if (!method) return path.startsWith('issues/') ? comments : reviews;
+    writes.push([method, path]);
+    if (method === 'POST' && fields.event === 'REQUEST_CHANGES') {
+      const review = { user, ...fields, id: 8, state: 'CHANGES_REQUESTED' };
+      reviews.push(review, { ...review, id: 9, user: pr.user }, { ...review, id: 10, body: 'other check' });
+      return review;
+    }
+    if (method === 'POST') comments.push({ user, id: 6, ...fields });
+  }
+  const before = { tests: 0, production: 100 }, after = { tests: 30, production: 100 };
+  const run = () => publish(api, pr, { before, after, ...policy(before, after, pr.body),
+    added: { tests: 30, production: 0 }, removed: { tests: 0, production: 0 }, churn: 30 });
+  run();
+  run();
+  const [{ body }] = comments;
+  assert.match(body, /state=CHANGES_REQUESTED head=new/);
+  const event = { action: 'edited', issue: { ...pr, pull_request: {} }, changes: { body: { from: body } },
+    comment: { user, body: body.replace('[ ]', '[x]') } };
+  assert.equal(requestNumber(event), 7);
+  event.comment.body += ' extra edit';
+  assert.equal(requestNumber(event), undefined);
+  pr.body = 'Test cost: recovery needs a new process';
+  run();
+  assert.deepEqual(writes, [['POST', 'issues/7/comments'], ['POST', 'pulls/7/reviews'],
+    ['PATCH', 'issues/comments/6'], ['PUT', 'pulls/7/reviews/8/dismissals']]);
 });

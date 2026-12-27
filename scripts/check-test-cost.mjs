@@ -4,8 +4,9 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const limit = 30;
-const allowance = production => Math.floor(limit * Math.max(0, production) / 100);
+export const limit = 30;
+export const allowance = production => Math.floor(limit * Math.max(0, production) / 100);
+export const explained = body => /^Test cost:[ \t]+\S/im.test(body ?? '');
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
 
 function fileKind(path, firstLine) {
@@ -56,7 +57,7 @@ function inventory(revision) {
   let records;
   try {
     // -z separates the path and line number even for names containing newlines.
-    records = git('grep', '-GIzn', '--no-color', '--no-column', '--no-heading', '--no-break',
+    records = git('grep', '-GIzn', '--no-color', '--no-column', '--no-heading', '--no-break', '--no-textconv',
       '-e', '[^[:space:]]', ...(revision ? [revision] : ['--untracked']), '--');
   } catch (error) {
     if (error.status === 1) return result; // No nonblank text in this tree.
@@ -71,34 +72,40 @@ function inventory(revision) {
       inline = inlineTests(path, kind);
     }
     if (!kind) continue;
-    if (kind === 'test' || inline(line)) {
-      result.tests++;
-      if (!result.lines.has(path)) result.lines.set(path, new Set());
-      result.lines.get(path).add(Number(number));
-    } else {
-      result.production++;
-    }
+    const category = kind === 'test' || inline(line) ? 'tests' : 'production';
+    result[category]++;
+    if (!result.lines.has(path)) result.lines.set(path, new Map());
+    result.lines.get(path).set(Number(number), category);
   }
   return result;
 }
 
 // Only the advisory needs diff hunks. The limit uses whole inventories, so
 // adding a guard or moving a file can reclassify lines even without edits.
-function churn(before, after, base, head) {
+function changes(before, after, base, head) {
   const revisions = head ? [base, head] : [base];
   const changed = new Set(git('diff', '--no-renames', '--name-only', '-z', ...revisions, '--').split('\0'));
-  let added = 0, removed = 0;
+  const added = { tests: 0, production: 0 }, removed = { tests: 0, production: 0 };
+  function count(totals, lines, start, size) {
+    for (let i = 0; i < size; i++) {
+      const category = lines.get(Number(start) + i);
+      if (category) totals[category]++;
+    }
+  }
   for (const file of new Set([...before.lines.keys(), ...after.lines.keys()])) {
     const old = before.lines.get(file), current = after.lines.get(file);
-    if (!changed.has(file)) {
-      if (!old) added += current.size; // Untracked files have no Git hunks.
+    // Include untracked files, which have no Git hunks.
+    if (!old || !current) {
+      const totals = old ? removed : added;
+      for (const category of (old ?? current).values()) totals[category]++;
       continue;
     }
+    if (!changed.has(file)) continue;
     const patch = git('--literal-pathspecs', 'diff', '--no-renames', '--no-color', '--no-textconv',
       '--no-ext-diff', '-U0', ...revisions, '--', file);
     for (const [, a, n = 1, b, m = 1] of patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
-      for (let i = 0; i < n; i++) if (old?.has(+a + i)) removed++;
-      for (let i = 0; i < m; i++) if (current?.has(+b + i)) added++;
+      count(removed, old, a, n);
+      count(added, current, b, m);
     }
   }
   return { added, removed };
@@ -112,8 +119,23 @@ export function policy(before, after, body) {
   // Reducing tests until either the project or the change fits is sufficient.
   const remove = Math.max(0, Math.min(after.tests - allowance(after.production), excess));
   const reason = growth >= 30 && excess > 0;
-  const missing = reason && !/^Test cost:[ \t]+\S/im.test(body ?? '');
+  const missing = reason && !explained(body);
   return { growth, product, budget, remove, reason, missing };
+}
+
+export function measure(base, head, body) {
+  const before = inventory(base), after = inventory(head);
+  const { added, removed } = changes(before, after, base, head);
+  const cost = policy(before, after, body);
+  const churn = added.tests + removed.tests;
+  return { before, after, added, removed, ...cost, churn, warn: churn >= 100 || cost.reason };
+}
+
+export function requiredChange({ remove, missing }) {
+  if (remove) return `Remove at least ${remove} low-value test line${remove === 1 ? '' : 's'}. ` +
+    'A "Test cost:" line cannot waive the limit.';
+  if (missing) return 'Include a "Test cost:" line in the PR description explaining the risk and why cheaper coverage falls short.';
+  return '';
 }
 
 function describe({ tests, production }) {
@@ -147,27 +169,23 @@ function comparison(args) {
 
 function main(args) {
   const { base, head, pr } = comparison(args);
-  const after = inventory(head);
-  const report = ['Project: ' + describe(after)];
+  const diff = base && measure(base, head, pr?.body);
+  const report = ['Project: ' + describe(diff ? diff.after : inventory(head))];
   const warn = head ? '::warning::' : 'Warning: ';
   const error = head ? '::error::' : 'Error: ';
-  if (base) {
-    const before = inventory(base);
-    const { added, removed } = churn(before, after, base, head);
-    const { growth, product, budget, remove, reason, missing } = policy(before, after, pr?.body);
+  if (diff) {
+    const { before, added, removed, growth, product, budget } = diff;
     report.unshift('Base: ' + describe(before));
-    report.push(`Tests +${added}/-${removed} (net ${growth}), production net ${product}. ` +
+    report.push(`Tests +${added.tests}/-${removed.tests} (net ${growth}), production net ${product}. ` +
       `Production growth allows ${budget} new test lines.`);
-    if (added + removed >= 100 || reason) {
+    if (diff.warn) {
       report.push(warn + 'Review test cost. Check for duplicate cases and reusable fixtures.');
     }
-    if (remove) {
-      report.push(error + `Remove at least ${remove} low-value test line${remove === 1 ? '' : 's'}. ` +
-        'A "Test cost:" line cannot waive the limit.');
+    if (diff.remove || (pr && diff.missing)) {
+      report.push(error + requiredChange(diff));
       process.exitCode = 1;
-    } else if (missing && (pr || !head)) {
-      report.push((pr ? error : '') + 'Include a "Test cost:" line in the PR description explaining the risk and why cheaper coverage falls short.');
-      if (pr) process.exitCode = 1;
+    } else if (diff.missing && !head) {
+      report.push(requiredChange(diff));
     }
   }
   console.log(report.join('\n'));

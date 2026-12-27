@@ -189,6 +189,13 @@ constants, unreachable cases and avoidable real waits. Point to the existing
 check or helper and suggest the smaller change. Apply the same standard when
 requesting a new test or asking for a removed one back.
 
+On PRs to `main`, match the GitHub Actions test cost report to the current
+head. Resolve any `CHANGES_REQUESTED` result and verify the bot's request
+clears. Check required CI separately. Compare the
+[host mutation results](CONTRIBUTING.md#host-mutation-checks) before and
+after consolidating any of the selected cases. Track cleanup in
+[issue 816](https://github.com/jatmn/Deneb/issues/816).
+
 ## Physical Printer Safety
 
 When hardware work is explicitly authorized:
@@ -248,9 +255,8 @@ selects only the affected native component builds (`printsvc`, `ui`, `web`,
 selected job. CI uses diff selection for PR feedback (and for manual CI
 dispatches when `base_ref` is supplied). Merge groups, main pushes and default
 manual CI dispatches run all host lanes and the full site build.
-Title or body edits do not start CI, so they cannot replace a live required
-result on the same commit. Retargeting a PR base does not start a new run;
-re-run the checks or push a commit.
+Title or body edits refresh the separate test cost report but do not start
+required CI. After retargeting a PR base, re-run the checks or push a commit.
 
 Baseline repository checks:
 
@@ -269,6 +275,7 @@ Shell and fixture checks run in the documented Debian/Linux environment:
 ```sh
 bash tools/check-shell-scripts.sh --selftest
 bash tools/check-shell-scripts.sh
+shellcheck tools/run-mutations.sh
 shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linux-build.sh tools/setup-mbedtls.sh \
   tools/setup-mbedtls-selftest.sh tools/build-get-started.sh tools/build-update-release.sh \
   tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh \
