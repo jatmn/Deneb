@@ -715,10 +715,40 @@ static void check_temperature_actions(void)
     bed = lv_obj_get_child(lv_obj_get_child(cards, 1), -1);
     cooldown = lv_obj_get_child(cards, 3);
     assert(heater_tap(nozzle, "M104 S160") && heater_tap(bed, "M140 S40"));
-    heater_result = -1;
-    assert(heater_tap(cooldown, off) && find_label(lv_screen_active(), "160\u00b0C"));
+    lv_obj_t *titles[] = {find_label(cards, locale_get("temp.nozzle")),
+                          find_label(cards, locale_get("temp.bed"))};
+    lv_obj_t *caption = lv_obj_get_child(cooldown, 0);
+    assert(titles[0] && titles[1] && caption);
+    for (int i = 0; i < 2; i++) {
+        heater_result = i ? DENEB_COMMAND_UNCONFIRMED : -1;
+        const char *message = locale_get(i ? "print.unconfirmed" : "print.failed");
+        assert(heater_tap(nozzle, "M104 S160") && heater_tap(bed, "M140 S40"));
+        assert(heater_tap(cooldown, off));
+        /* A status update still changes the reading, without resending
+         * or erasing a warning or pretending the targets are zero. */
+        heater_lines[0] = '\0';
+        observed.nozzle_temp_cur--;
+        tick_count(1);
+        assert(!heater_lines[0] && find_label(cards, i ? "156\u00b0C" : "157\u00b0C"));
+        assert(find_label(cards, "160\u00b0C") && find_label(cards, "40\u00b0C"));
+        lv_obj_update_layout(cards);
+        for (int j = 0; j < 2; j++) {
+            lv_obj_t *title = titles[j];
+            lv_obj_t *numbers = lv_obj_get_child(lv_obj_get_parent(title), 2);
+            assert(strstr(lv_label_get_text(title), message));
+            assert(lv_obj_get_x2(title) < lv_obj_get_x(numbers));
+        }
+        assert(strstr(lv_label_get_text(caption), message));
+        assert(lv_obj_get_width(caption) <= lv_obj_get_content_width(cooldown));
+    }
     heater_result = 0;
+    assert(heater_tap(bed, "M140 S40"));
+    assert(find_label(cards, locale_get("temp.bed")));
+    assert(strstr(lv_label_get_text(titles[0]), locale_get("print.unconfirmed")));
+    assert(strstr(lv_label_get_text(caption), locale_get("print.unconfirmed")));
     assert(heater_tap(cooldown, off) && !find_label(lv_screen_active(), "160\u00b0C"));
+    assert(find_label(cards, locale_get("temp.nozzle")));
+    assert(!strstr(lv_label_get_text(caption), locale_get("print.unconfirmed")));
 
     observed.manual_state = DENEB_MANUAL_RUNNING;
     assert(!heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
@@ -2153,7 +2183,11 @@ int main(int argc, char **argv)
     check_unload_without_save();
     test_print_conflict();
     check_temperature_readings();
-    check_temperature_actions();
+    const char *const languages[] = {"de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337", "en"};
+    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
+        assert(!locale_set(languages[i]));
+        check_temperature_actions();
+    }
     check_diagnostics_usb_export();
     check_stale_mount();
     check_print_mount_on_close();

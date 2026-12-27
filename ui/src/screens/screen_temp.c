@@ -7,6 +7,7 @@
 #include "screen_mgr.h"
 #include "locale.h"
 #include "backend_comm.h"
+#include "command_format.h"
 #include "gcode_command.h"
 #include "ui_theme.h"
 #include "preview_menu.h"
@@ -33,6 +34,7 @@ static lv_obj_t *preview_status;
 #else
 static bool nozzle_chosen;
 static bool bed_chosen;
+static lv_obj_t *nozzle_title, *bed_title, *cooldown_title;
 
 static int temp_actions_allowed(void)
 {
@@ -131,6 +133,22 @@ static void bed_slider_cb(lv_event_t *e)
     lv_label_set_text_fmt(bed_target_label, "%d\u00b0C", temp);
 }
 
+/* Keep the result with its control. Setting one heater says nothing
+ * about the other one, and a slider value is only a selection. */
+static void show_result(lv_obj_t *title, const char *key, int result)
+{
+    const char *icon = title == cooldown_title ? LV_SYMBOL_POWER "  " : "";
+    if (result) {
+        lv_label_set_text_fmt(title, "%s%s - %s", icon, locale_get(key),
+                              locale_get(result == DENEB_COMMAND_UNCONFIRMED ?
+                                         "print.unconfirmed" : "print.failed"));
+        lv_obj_set_style_text_color(title, lv_color_hex(UI_COLOR_WARN), LV_STATE_USER_1);
+    } else {
+        lv_label_set_text_fmt(title, "%s%s", icon, locale_get(key));
+    }
+    lv_obj_set_state(title, LV_STATE_USER_1, result != 0);
+}
+
 static void set_nozzle_btn_cb(lv_event_t *e)
 {
     (void)e;
@@ -139,10 +157,9 @@ static void set_nozzle_btn_cb(lv_event_t *e)
 
     int temp = lv_slider_get_value(nozzle_slider);
     char gcode[32];
-    if (deneb_gcode_format_heater_target(DENEB_GCODE_HEATER_NOZZLE,
-                                         (float)temp, gcode,
-                                         sizeof(gcode)) == 0)
-        backend_send_gcode(gcode);
+    int result = deneb_gcode_format_heater_target(DENEB_GCODE_HEATER_NOZZLE,
+                                                  (float)temp, gcode, sizeof(gcode));
+    show_result(nozzle_title, "temp.nozzle", result ? -1 : backend_send_gcode(gcode));
 }
 
 static void set_bed_btn_cb(lv_event_t *e)
@@ -153,10 +170,9 @@ static void set_bed_btn_cb(lv_event_t *e)
 
     int temp = lv_slider_get_value(bed_slider);
     char gcode[32];
-    if (deneb_gcode_format_heater_target(DENEB_GCODE_HEATER_BED,
-                                         (float)temp, gcode,
-                                         sizeof(gcode)) == 0)
-        backend_send_gcode(gcode);
+    int result = deneb_gcode_format_heater_target(DENEB_GCODE_HEATER_BED,
+                                                  (float)temp, gcode, sizeof(gcode));
+    show_result(bed_title, "temp.bed", result ? -1 : backend_send_gcode(gcode));
 }
 
 static void cooldown_btn_cb(lv_event_t *e)
@@ -166,9 +182,12 @@ static void cooldown_btn_cb(lv_event_t *e)
         return;
 
     deneb_gcode_cooldown_sequence_t seq;
-    if (deneb_gcode_build_cooldown_sequence(&seq) != 0 ||
-        backend_send_gcodes(seq.lines, 3) != 0)
+    int result = deneb_gcode_build_cooldown_sequence(&seq) ? -1 : backend_send_gcodes(seq.lines, 3);
+    show_result(cooldown_title, "temp.cooldown", result);
+    if (result)
         return;
+    show_result(nozzle_title, "temp.nozzle", 0);
+    show_result(bed_title, "temp.bed", 0);
     lv_slider_set_value(nozzle_slider, 0, LV_ANIM_ON);
     lv_slider_set_value(bed_slider, 0, LV_ANIM_ON);
     lv_label_set_text(nozzle_target_label, "0\u00b0C");
@@ -176,6 +195,7 @@ static void cooldown_btn_cb(lv_event_t *e)
 }
 #endif
 
+/* Return the title label for command feedback. */
 static lv_obj_t *create_temp_control(lv_obj_t *parent, const char *title,
                                      const lv_image_dsc_t *icon,
                                      uint32_t accent_hex,
@@ -235,7 +255,7 @@ static lv_obj_t *create_temp_control(lv_obj_t *parent, const char *title,
         lv_obj_set_style_bg_color(*out_slider, lv_color_hex(accent_hex), LV_PART_INDICATOR);
         lv_obj_set_style_bg_opa(*out_slider, LV_OPA_COVER, LV_PART_INDICATOR);
         lv_obj_set_style_radius(*out_slider, 5, LV_PART_INDICATOR);
-        return panel;
+        return title_lbl;
     }
 
     *out_slider = lv_slider_create(panel);
@@ -252,7 +272,7 @@ static lv_obj_t *create_temp_control(lv_obj_t *parent, const char *title,
     lv_obj_align(set_btn, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
     action_btns[action_btn_count++] = set_btn;
 
-    return panel;
+    return title_lbl;
 }
 
 static lv_obj_t *temp_create(void)
@@ -272,17 +292,15 @@ static lv_obj_t *temp_create(void)
     preview_status = preview_notice(temp_screen);
     update_temperatures();
 #else
-    create_temp_control(temp_screen, locale_get("temp.nozzle"),
-                        &ic_nozzle_16, UI_COLOR_GOLD, UI_BTN_PRIMARY,
-                        (int)DENEB_GCODE_MAX_NOZZLE_TEMP_C, nozzle_slider_cb,
-                        set_nozzle_btn_cb, &nozzle_slider, &nozzle_cur_label,
-                        &nozzle_target_label);
+    nozzle_title = create_temp_control(
+        temp_screen, locale_get("temp.nozzle"), &ic_nozzle_16, UI_COLOR_GOLD, UI_BTN_PRIMARY,
+        (int)DENEB_GCODE_MAX_NOZZLE_TEMP_C, nozzle_slider_cb, set_nozzle_btn_cb,
+        &nozzle_slider, &nozzle_cur_label, &nozzle_target_label);
 
-    create_temp_control(temp_screen, locale_get("temp.bed"),
-                        &ic_bed_16, UI_COLOR_CYAN, UI_BTN_COOL,
-                        (int)DENEB_GCODE_MAX_BED_TEMP_C, bed_slider_cb,
-                        set_bed_btn_cb, &bed_slider, &bed_cur_label,
-                        &bed_target_label);
+    bed_title = create_temp_control(
+        temp_screen, locale_get("temp.bed"), &ic_bed_16, UI_COLOR_CYAN, UI_BTN_COOL,
+        (int)DENEB_GCODE_MAX_BED_TEMP_C, bed_slider_cb, set_bed_btn_cb,
+        &bed_slider, &bed_cur_label, &bed_target_label);
 
     /* The print service keeps the time, also for the Web UI. */
     lv_obj_t *limit = lv_label_create(temp_screen);
@@ -291,12 +309,10 @@ static lv_obj_t *temp_create(void)
     lv_obj_set_style_text_font(limit, &deneb_font_12, 0);
 
     /* Cooldown button */
-    lv_obj_t *cd_lbl = NULL;
     action_btns[action_btn_count++] =
         ui_create_btn(temp_screen, 304, 32, "", &deneb_font_14,
-                      UI_BTN_COOL, cooldown_btn_cb, NULL, &cd_lbl);
-    lv_label_set_text_fmt(cd_lbl, "%s  %s", LV_SYMBOL_POWER,
-                          locale_get("temp.cooldown"));
+                      UI_BTN_COOL, cooldown_btn_cb, NULL, &cooldown_title);
+    show_result(cooldown_title, "temp.cooldown", 0);
 
     nozzle_chosen = bed_chosen = false;
     update_temperatures();
@@ -317,6 +333,8 @@ static void temp_destroy(void)
     action_btn_count = 0;
 #ifdef DENEB_RAM_PREVIEW
     preview_status = NULL;
+#else
+    nozzle_title = bed_title = cooldown_title = NULL;
 #endif
 }
 
@@ -328,3 +346,16 @@ const screen_ops_t screen_temp = {
     .refresh = update_temperatures,
     .refresh_period_ms = 500,
 };
+
+#if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
+static lv_obj_t *unconfirmed_example(void)
+{
+    lv_obj_t *page = temp_create();
+    show_result(cooldown_title, "temp.cooldown", DENEB_COMMAND_UNCONFIRMED);
+    return page;
+}
+
+const screen_ops_t screen_temp_unconfirmed_example = {
+    .name = "menu.temp", .create = unconfirmed_example, .destroy = temp_destroy, .show_back = true
+};
+#endif
