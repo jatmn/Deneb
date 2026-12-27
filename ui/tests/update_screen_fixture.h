@@ -33,9 +33,9 @@ static void script(const char *name, const char *body)
     assert(!chmod(name, 0700));
 }
 
-/* A stand-in for usign that gives the verdict, and the key it is given.
- * Real signatures are checked in test_install_file.c and against real
- * usign in tools/check-image-update-selftest.sh. */
+/* These screens and test_install_file.c use stand-ins for usign.
+ * tools/check-image-update-selftest.sh verifies signatures with OpenSSL
+ * and compares with real usign when DENEB_USIGN names its executable. */
 static const char trusted_key[] = "untrusted comment: test key\n"
                                   "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n";
 
