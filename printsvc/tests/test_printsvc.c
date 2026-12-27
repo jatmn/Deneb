@@ -5375,6 +5375,23 @@ static void test_nondefault_nozzle_registration(void)
                                                   &registration) == 0);
     assert(!registration.change_count && registration.should_start_immediately);
 
+    static const struct { const char *diameter, *id; int mismatch; } sizes[] = {
+        {"0.60", "0.6 mm", 0}, {"0.40", "0.4 mm", 1},
+        {"0.80", "0.8 mm", 1}, {"0.50", "0.50 mm", 1},
+    };
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
+        f = fopen(path, "w");
+        assert(f);
+        fprintf(f, ";START_OF_HEADER\n;EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:%s\n"
+                   ";END_OF_HEADER\nG1 X1\n", sizes[i].diameter);
+        assert(fclose(f) == 0);
+        assert(!deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 124,
+                                                       &registration));
+        assert(registration.should_start_immediately == !sizes[i].mismatch);
+        assert(registration.job.print_core_change_required == sizes[i].mismatch);
+        assert(!strcmp(registration.job.nozzle_id, sizes[i].id));
+    }
+
     /* Two materials of one type. The question before the print must tell
      * them apart. */
     f = fopen(path, "w");

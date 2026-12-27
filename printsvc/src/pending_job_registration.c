@@ -36,6 +36,15 @@ int deneb_pending_job_registration_prepare(
         path, &meta, source, uuid, cloud_job_id, tracker_seed, registration);
 }
 
+static void registration_nozzle_id(const char *size, char *out, size_t cap)
+{
+    char normalized[24];
+    /* Keep an unsupported diameter for the warning instead of substituting 0.4. */
+    if (!deneb_print_profile_normalize_nozzle_size(size, normalized, sizeof(normalized)))
+        size = normalized;
+    deneb_print_profile_normalize_nozzle_id(size, out, cap);
+}
+
 int deneb_pending_job_registration_from_metadata(
     const char *path,
     const deneb_print_job_file_metadata_t *meta,
@@ -48,7 +57,6 @@ int deneb_pending_job_registration_from_metadata(
     char loaded_guid[64];
     char loaded_nozzle[24];
     char target_guid[64];
-    char target_nozzle_raw[24];
     char target_nozzle[24];
     char loaded_name[DENEB_PRINT_PROFILE_FULL_NAME];
     char target_name[DENEB_PRINT_PROFILE_FULL_NAME];
@@ -72,8 +80,6 @@ int deneb_pending_job_registration_from_metadata(
         snprintf(target_guid, sizeof(target_guid), "%s", meta->material_guid);
     else
         snprintf(target_guid, sizeof(target_guid), "%s", materials.selected);
-    snprintf(target_nozzle_raw, sizeof(target_nozzle_raw), "%s",
-             meta->nozzle_size[0] ? meta->nozzle_size : loaded_nozzle);
     bv_error[0] = '\0';
     if (deneb_print_job_file_check_build_volume(meta, bv_error, sizeof(bv_error)) < 0) {
         fprintf(stderr, "deneb-printsvc: build volume validation failed: %s\n",
@@ -85,10 +91,9 @@ int deneb_pending_job_registration_from_metadata(
         return -1;
     }
 
-    deneb_print_profile_normalize_nozzle_id(loaded_nozzle, loaded_nozzle,
-                                            sizeof(loaded_nozzle));
-    deneb_print_profile_normalize_nozzle_id(target_nozzle_raw, target_nozzle,
-                                            sizeof(target_nozzle));
+    registration_nozzle_id(meta->nozzle_size[0] ? meta->nozzle_size : loaded_nozzle,
+                           target_nozzle, sizeof(target_nozzle));
+    registration_nozzle_id(loaded_nozzle, loaded_nozzle, sizeof(loaded_nozzle));
     /* The type alone does not tell a black PLA from a white one. */
     if (deneb_print_profile_material_full_name(loaded_guid, loaded_name, sizeof(loaded_name)))
         snprintf(loaded_name, sizeof(loaded_name), "Unknown");
