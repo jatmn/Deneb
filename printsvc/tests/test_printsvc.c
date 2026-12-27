@@ -97,6 +97,23 @@ long long __wrap_deneb_service_context_monotonic_ms(void)
                                    __real_deneb_service_context_monotonic_ms();
 }
 
+static void write_gcode_fixture(const char *path, const char *gcode)
+{
+    FILE *f = fopen(path, "wb");
+    assert(f != NULL);
+    assert(fputs(gcode, f) >= 0);
+    assert(fclose(f) == 0);
+}
+
+static const char valid_bounds[] =
+    ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
+    ";PRINT.MAX.X:200\n;PRINT.MAX.Y:180\n;PRINT.MAX.Z:100\n";
+static const char oversized_bounds[] =
+    ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
+    ";PRINT.MAX.X:224\n;PRINT.MAX.Y:180\n;PRINT.MAX.Z:100\n";
+static const char partial_bounds[] =
+    ";PRINT.MIN.X:0\n;PRINT.MAX.X:200\n;PRINT.MAX.Y:180\n";
+
 static void write_build_volume_fixture(const char *path,
                                        const char *bounds_metadata);
 
@@ -1146,11 +1163,8 @@ static void test_job_control_policy(void)
     size_t written = 0;
     uint8_t seq = 0;
     int pipefd[2] = {-1, -1};
-    FILE *f = fopen(path, "wb");
 
-    assert(f != NULL);
-    fputs("G1 X1\n", f);
-    fclose(f);
+    write_gcode_fixture(path, "G1 X1\n");
 
     deneb_print_service_init(&svc);
     assert(deneb_command_parse("JOB<{}", &cmd) == 0);
@@ -1176,19 +1190,14 @@ static void test_job_control_policy(void)
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
     assert(strcmp(svc.status.file, DENEB_PRINT_NONE_VALUE) == 0);
 
-    write_build_volume_fixture(
-        path,
-        ";PRINT.MIN.X:0\n;PRINT.MAX.X:200\n;PRINT.MAX.Y:180\n");
+    write_build_volume_fixture(path, partial_bounds);
     assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) < 0);
     assert(strstr(reply, "incomplete") != NULL);
     assert(!svc.job_active);
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
     assert(strcmp(svc.status.file, DENEB_PRINT_NONE_VALUE) == 0);
 
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    fputs("M190 S60\nG280\nG1 X10\n", f);
-    fclose(f);
+    write_gcode_fixture(path, "M190 S60\nG280\nG1 X10\n");
     snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", path);
     assert(deneb_command_parse(frame, &cmd) == 0);
     assert(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)) == 0);
@@ -1198,10 +1207,7 @@ static void test_job_control_policy(void)
     assert(svc.job_prepare_stage == 1);
     assert(deneb_job_control_abort(&svc, reply, sizeof(reply)) == 0);
 
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    fputs("G1 X1\n", f);
-    fclose(f);
+    write_gcode_fixture(path, "G1 X1\n");
     deneb_print_service_init(&svc);
     snprintf(frame, sizeof(frame),
              "JOB<{\"file\":\"%s\",\"source\":\"Cura\",\"uuid\":\"job-1\","
@@ -1370,12 +1376,8 @@ static void test_job_streamer_policy(void)
     int job_progress_started = 0;
     int job_original_time_total = 0;
     unsigned int starvation = 0;
-    FILE *f = fopen(path, "wb");
 
-    assert(f != NULL);
-    fputs(";LAYER:0\n", f);
-    fputs("G1 X1\n", f);
-    fclose(f);
+    write_gcode_fixture(path, ";LAYER:0\nG1 X1\n");
 
     deneb_status_init(&status);
     deneb_flow_init(&flow);
@@ -1565,9 +1567,7 @@ static void test_job_streamer_policy(void)
     assert(deneb_job_streamer_poll(&streamer) == -2);
     assert(!job_active && stream.fd < 0 && !wait.active);
 
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    fclose(f);
+    write_gcode_fixture(path, "");
     deneb_status_init(&status);
     deneb_flow_init(&flow);
     deneb_heater_wait_init(&wait);
@@ -1587,12 +1587,7 @@ static void test_job_streamer_policy(void)
     assert(!wait.active);
     assert(status.state == DENEB_PRINT_STATE_PRINTING);
 
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    fputs("M190 S55\n", f);
-    fputs(";LAYER:0\n", f);
-    fputs("G1 X2\n", f);
-    fclose(f);
+    write_gcode_fixture(path, "M190 S55\n;LAYER:0\nG1 X2\n");
     deneb_status_init(&status);
     deneb_flow_init(&flow);
     deneb_heater_wait_init(&wait);
@@ -1637,13 +1632,7 @@ static void test_job_streamer_policy(void)
     assert(job_started_at > 0);
 
     deneb_gcode_stream_close(&stream);
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    fputs(";LAYER:0\n", f);
-    fputs("G1 X3\n", f);
-    fputs(";TIME_ELAPSED:25.0\n", f);
-    fputs("G1 X4\n", f);
-    fclose(f);
+    write_gcode_fixture(path, ";LAYER:0\nG1 X3\n;TIME_ELAPSED:25.0\nG1 X4\n");
     deneb_status_init(&status);
     deneb_flow_init(&flow);
     deneb_heater_wait_init(&wait);
@@ -1691,13 +1680,9 @@ static void test_gcode_stream_rewrite_policy(void)
     int wait_bed = 0;
     int wait_nozzle = 0;
     float target = 0.0f;
-    FILE *f = fopen(path, "wb");
 
-    assert(f != NULL);
-    fputs(";LAYER:0\n;TIME_ELAPSED:12.5\nM117 printing\nM190 S55\n", f);
-    fputs("M109 S205\n", f);
-    fputs("G280 S1\n", f);
-    fclose(f);
+    write_gcode_fixture(path, ";LAYER:0\n;TIME_ELAPSED:12.5\nM117 printing\n"
+                              "M190 S55\nM109 S205\nG280 S1\n");
 
     assert(deneb_gcode_stream_open(&stream, path) == 0);
     assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1);
@@ -1724,7 +1709,7 @@ static void test_gcode_stream_rewrite_policy(void)
     assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 0);
     deneb_gcode_stream_close(&stream);
 
-    f = fopen(path, "wb");
+    FILE *f = fopen(path, "wb");
     assert(f != NULL);
     fputs("G280\n \tG1 X2 ; comment\nG1 X", f);
     for (size_t i = 0; i < DENEB_PRINTSVC_MAX_GCODE_LINE; i++)
@@ -1788,15 +1773,13 @@ static void test_gcode_stream_rewrite_policy(void)
         "M3(comment)02 S0", "(note) G11"
     };
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
-        f = fopen(path, "wb");
-        assert(f && fputs(invalid[i], f) >= 0 && fclose(f) == 0);
+        write_gcode_fixture(path, invalid[i]);
         assert(deneb_gcode_stream_open(&stream, path) == 0);
         assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) < 0);
         deneb_gcode_stream_close(&stream);
     }
-    f = fopen(path, "wb");
-    assert(f && fputs("N7G1X1*102\nN8G90*56\ng001\tX0\nG100\nM29 E1\nM201E500\nG1 X123456789", f) >= 0);
-    assert(fclose(f) == 0);
+    write_gcode_fixture(path, "N7G1X1*102\nN8G90*56\ng001\tX0\nG100\nM29 E1\n"
+                              "M201E500\nG1 X123456789");
     assert(deneb_gcode_stream_open(&stream, path) == 0);
     assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "N7G1X1*102"));
     assert(deneb_gcode_stream_next(&stream, line, sizeof(line)) == 1 && !strcmp(line, "N8G90*56"));
@@ -2349,11 +2332,8 @@ static void test_macro_runner_policy(void)
     const char *path = "/tmp/deneb-printsvc-macro-runner-test.gcode";
     deneb_macro_runner_io_t io;
     macro_runner_fake_t fake;
-    FILE *f = fopen(path, "wb");
 
-    assert(f != NULL);
-    fputs(";comment\nG1 X1\n\nG1 X2\n", f);
-    fclose(f);
+    write_gcode_fixture(path, ";comment\nG1 X1\n\nG1 X2\n");
 
     memset(&fake, 0, sizeof(fake));
     fake.abort_after_sends = -1;
@@ -2414,10 +2394,7 @@ static void test_macro_runner_policy(void)
     assert(fake.sends == 1);
     assert(fake.polls == 1);
 
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    fputs("M109 S205\nG1 X3\n", f);
-    fclose(f);
+    write_gcode_fixture(path, "M109 S205\nG1 X3\n");
     memset(&fake, 0, sizeof(fake));
     fake.abort_after_sends = -1;
     io.ctx = &fake;
@@ -5359,10 +5336,7 @@ static void test_nondefault_nozzle_registration(void)
     assert(fclose(f) == 0 && chmod(uci, 0700) == 0);
     assert(setenv("PATH", dir, 1) == 0);
 
-    f = fopen(path, "w");
-    assert(f);
-    fputs("; nozzle_size=0.4\n", f);
-    assert(fclose(f) == 0);
+    write_gcode_fixture(path, "; nozzle_size=0.4\n");
     assert(deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 123,
                                                   &registration) == 0);
     assert(registration.change_count == 1 && !registration.should_start_immediately);
@@ -5370,10 +5344,7 @@ static void test_nondefault_nozzle_registration(void)
     assert(!strcmp(registration.job.origin_nozzle_id, "0.6 mm"));
     assert(!strcmp(registration.job.nozzle_id, "0.4 mm"));
 
-    f = fopen(path, "w");
-    assert(f);
-    fputs("; nozzle_size=0.6\n", f);
-    assert(fclose(f) == 0);
+    write_gcode_fixture(path, "; nozzle_size=0.6\n");
     assert(deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 124,
                                                   &registration) == 0);
     assert(!registration.change_count && registration.should_start_immediately);
@@ -5426,10 +5397,8 @@ static void test_nondefault_nozzle_registration(void)
 
     /* Two materials of one type. The question before the print must tell
      * them apart. */
-    f = fopen(path, "w");
-    assert(f);
-    fputs("; nozzle_size=0.6\n; material_guid=3ee70a86-77d8-4b87-8005-e4a1bc57d2ce\n", f);
-    assert(fclose(f) == 0);
+    write_gcode_fixture(path, "; nozzle_size=0.6\n"
+                              "; material_guid=3ee70a86-77d8-4b87-8005-e4a1bc57d2ce\n");
     assert(deneb_pending_job_registration_prepare(path, NULL, NULL, NULL, 125,
                                                   &registration) == 0);
     assert(registration.change_count == 1 && !registration.should_start_immediately);
@@ -5442,10 +5411,7 @@ static void test_nondefault_nozzle_registration(void)
     assert(strstr(json, "\"brand\":\"Ultimaker\",\"material\":\"PLA\",\"color\":\"Black\""));
 
     /* The prime of an accepted job presses for this nozzle, not for 0.4 mm. */
-    f = fopen(path, "w");
-    assert(f);
-    fputs("G280\n", f);
-    assert(fclose(f) == 0);
+    write_gcode_fixture(path, "G280\n");
     static deneb_print_service_t svc;
     deneb_command_t cmd;
     char frame[256], reply[256], line[DENEB_PRINTSVC_MAX_GCODE_LINE];
@@ -5685,10 +5651,7 @@ static void test_pending_job_registration_policy(void)
     snprintf(path, sizeof(path), "%s:%s", dir, old_path);
     assert(!setenv("PATH", path, 1));
 
-    f = fopen(plain_path, "wb");
-    assert(f != NULL);
-    fputs("G28\n", f);
-    fclose(f);
+    write_gcode_fixture(plain_path, "G28\n");
 
     assert(deneb_pending_job_registration_prepare(
                plain_path, NULL, NULL, NULL, 123, &registration) == 0);
@@ -5746,10 +5709,7 @@ static void test_pending_job_registration_policy(void)
     assert(deneb_pending_job_registration_dispatch_start(
                &registration, NULL) != 0);
 
-    f = fopen(conflict_path, "wb");
-    assert(f != NULL);
-    fputs("; material_guid='material-123'\n; nozzle_size=0.8\n", f);
-    fclose(f);
+    write_gcode_fixture(conflict_path, "; material_guid='material-123'\n; nozzle_size=0.8\n");
 
     assert(deneb_pending_job_registration_prepare(
                conflict_path, "Digital Factory",
@@ -5787,10 +5747,7 @@ static void test_pending_job_registration_policy(void)
     assert(deneb_pending_job_registration_dispatch_start(
                &registration, NULL) == 0);
 
-    write_build_volume_fixture(
-        bounds_ok_path,
-        ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
-        ";PRINT.MAX.X:200\n;PRINT.MAX.Y:180\n;PRINT.MAX.Z:100\n");
+    write_build_volume_fixture(bounds_ok_path, valid_bounds);
     assert(deneb_pending_job_registration_prepare(
                bounds_ok_path, "Cura", "uuid-bounds-ok", NULL, 789,
                &registration) == 0);
@@ -5800,10 +5757,7 @@ static void test_pending_job_registration_policy(void)
     assert(strcmp(registration.job.uuid, "uuid-bounds-ok") == 0);
     assert(registration.should_start_immediately);
 
-    write_build_volume_fixture(
-        bounds_bad_path,
-        ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
-        ";PRINT.MAX.X:224\n;PRINT.MAX.Y:180\n;PRINT.MAX.Z:100\n");
+    write_build_volume_fixture(bounds_bad_path, oversized_bounds);
     assert(deneb_pending_job_registration_prepare(
                bounds_bad_path, "Cura", "uuid-bounds-bad", NULL, 790,
                &registration) != 0);
@@ -5811,9 +5765,7 @@ static void test_pending_job_registration_policy(void)
     assert(strstr(registration.failure_message, "build volume") != NULL);
     assert(strstr(registration.failure_message, "X max 223 mm, got 224 mm"));
 
-    write_build_volume_fixture(
-        bounds_partial_path,
-        ";PRINT.MIN.X:0\n;PRINT.MAX.X:200\n;PRINT.MAX.Y:180\n");
+    write_build_volume_fixture(bounds_partial_path, partial_bounds);
     assert(deneb_pending_job_registration_prepare(
                bounds_partial_path, "Digital Factory",
                "uuid-bounds-partial", "cloud-job-partial", 791,
@@ -5861,6 +5813,28 @@ static void test_slicer_estimate(void)
         assert(!meta.has_bounds && meta.print_time_seconds == cases[i].seconds);
         assert(ftell(f) == 1 && !fclose(f));
     }
+}
+
+static int load_header_fixture(const char *path, deneb_print_job_file_metadata_t *meta,
+                               const char *header)
+{
+    write_gcode_fixture(path, header);
+    deneb_print_job_file_metadata_init(meta);
+    return deneb_print_job_file_metadata_load(path, meta);
+}
+
+/* Position a key and its value independently across read and scan boundaries. */
+static int load_padded_header(const char *path, deneb_print_job_file_metadata_t *meta,
+                              size_t padding, const char *key, int spaces, const char *value)
+{
+    FILE *f = fopen(path, "wb");
+    assert(f != NULL);
+    for (size_t i = 0; i < padding; i++)
+        assert(fputc(';', f) != EOF);
+    assert(fprintf(f, "%s%*s%s", key, spaces, "", value) >= 0);
+    assert(fclose(f) == 0);
+    deneb_print_job_file_metadata_init(meta);
+    return deneb_print_job_file_metadata_load(path, meta);
 }
 
 static void test_print_job_file_metadata(void)
@@ -5931,52 +5905,28 @@ static void test_print_job_file_metadata(void)
     assert(strcmp(value, "0.8") == 0);
 
     deneb_print_job_file_metadata_init(&meta);
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    fputs("; material_guid='material-123'\n; nozzle_size=0.8\n", f);
-    fclose(f);
+    write_gcode_fixture(path, "; material_guid='material-123'\n; nozzle_size=0.8\n");
     assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
     assert(strcmp(meta.material_guid, "material-123") == 0);
     assert(strcmp(meta.nozzle_size, "0.8") == 0);
 
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    fputs("; print_core_id = 0.6\n", f);
-    fclose(f);
-    deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(load_header_fixture(path, &meta, "; print_core_id = 0.6\n") == 0);
     assert(strcmp(meta.nozzle_size, "0.6") == 0);
 
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    fputs(";START_OF_HEADER\n"
-          ";EXTRUDER_TRAIN.0.MATERIAL.GUID:"
-          "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9\n"
-          ";EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:0.4\n"
-          ";PRINT.TIME:1334\n"
-          ";END_OF_HEADER\n", f);
-    fclose(f);
-    deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(load_header_fixture(path, &meta,
+               ";START_OF_HEADER\n"
+               ";EXTRUDER_TRAIN.0.MATERIAL.GUID:506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9\n"
+               ";EXTRUDER_TRAIN.0.NOZZLE.DIAMETER:0.4\n"
+               ";PRINT.TIME:1334\n;END_OF_HEADER\n") == 0);
     assert(strcmp(meta.material_guid,
                   "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9") == 0);
     assert(strcmp(meta.nozzle_size, "0.4") == 0);
     assert(meta.print_time_seconds == 1334);
 
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    fputs(";TIME:42\n;TIME_ELAPSED:1.0\n", f);
-    fclose(f);
-    deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(load_header_fixture(path, &meta, ";TIME:42\n;TIME_ELAPSED:1.0\n") == 0);
     assert(meta.print_time_seconds == 42);
 
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    fputs(";TIME_ELAPSED:99.0\n", f);
-    fclose(f);
-    deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) == 1);
+    assert(load_header_fixture(path, &meta, ";TIME_ELAPSED:99.0\n") == 1);
     /* A directory opens on Linux but cannot supply a G-code stream. */
     assert(deneb_print_job_file_metadata_load(".", &meta) < 0);
 
@@ -6001,140 +5951,53 @@ static void test_print_job_file_metadata(void)
     assert(meta.min_x == 1.0f && meta.max_y == 180.5f);
 
     /* Metadata strictly past the 128 KiB scan window must not be loaded. */
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    for (int i = 0; i < 131072; i++)
-        fputc(';', f);
-    fputs("\n;PRINT.TIME:999\n", f);
-    fclose(f);
-    deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) != 0);
+    assert(load_padded_header(path, &meta, 131072, "", 0, "\n;PRINT.TIME:999\n") != 0);
 
     /* Unfinished bounds value and leading whitespace crossing the 4 KiB window. */
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    for (int i = 0; i < 3800; i++)
-        fputc(';', f);
-    fputs("\n;PRINT.MAX.X:", f);
-    /* Push the float value across byte 4096 while the key starts before search_limit. */
-    for (int i = 0; i < 280; i++)
-        fputc(' ', f);
-    fputs("180.5\n", f);
-    fclose(f);
-    deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(load_padded_header(path, &meta, 3800, "\n;PRINT.MAX.X:", 280, "180.5\n") == 0);
     assert(meta.has_bounds && !meta.bounds_invalid);
     assert(meta.bounds_field_mask == (1u << 3));
     assert(meta.max_x == 180.5f);
 
     /* Float digits split right at byte 4096 (key < search_limit, "180" before, ".5" after). */
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    for (int i = 0; i < 3820; i++)
-        fputc(';', f);
-    fputs("\n;PRINT.MAX.Y:", f);
-    for (int i = 0; i < 259; i++)
-        fputc(' ', f);
-    fputs("180.5\n", f);
-    fclose(f);
-    deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(load_padded_header(path, &meta, 3820, "\n;PRINT.MAX.Y:", 259, "180.5\n") == 0);
     assert(meta.has_bounds && !meta.bounds_invalid);
     assert(meta.bounds_field_mask == (1u << 4));
     assert(meta.max_y == 180.5f);
 
     /* Unfinished bound exceeding the half-window carry cap fails closed. */
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    fputs(";PRINT.MAX.X:", f);
-    for (int i = 0; i < 4200; i++)
-        fputc(' ', f);
-    fputs("300.0\n", f);
-    fclose(f);
-    deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(load_padded_header(path, &meta, 0, ";PRINT.MAX.X:", 4200, "300.0\n") == 0);
     assert(meta.has_bounds && meta.bounds_invalid);
 
     /* Scientific-notation exponent split across byte 4096 ("180e" / "-2" and "180e-" / "2"). */
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    for (int i = 0; i < 3820; i++)
-        fputc(';', f);
-    fputs("\n;PRINT.MAX.X:", f);
-    /* 3820 + 14 = 3834; add 258 spaces so "180e" ends exactly at byte 4096. */
-    for (int i = 0; i < 258; i++)
-        fputc(' ', f);
-    fputs("180e-2\n", f);
-    fclose(f);
-    deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(load_padded_header(path, &meta, 3820, "\n;PRINT.MAX.X:", 258, "180e-2\n") == 0);
     assert(meta.has_bounds && !meta.bounds_invalid);
     assert(meta.bounds_field_mask == (1u << 3));
     assert(meta.max_x > 1.79f && meta.max_x < 1.81f);
 
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    for (int i = 0; i < 3820; i++)
-        fputc(';', f);
-    fputs("\n;PRINT.MAX.Y:", f);
-    /* 3820 + 14 = 3834; add 257 spaces so "180e-" ends exactly at byte 4096. */
-    for (int i = 0; i < 257; i++)
-        fputc(' ', f);
-    fputs("180e-2\n", f);
-    fclose(f);
-    deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(load_padded_header(path, &meta, 3820, "\n;PRINT.MAX.Y:", 257, "180e-2\n") == 0);
     assert(meta.has_bounds && !meta.bounds_invalid);
     assert(meta.bounds_field_mask == (1u << 4));
     assert(meta.max_y > 1.79f && meta.max_y < 1.81f);
 
     /* Metadata values cut off by the 128 KiB scan limit must not be accepted as complete. */
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    for (int i = 0; i < 131072 - 22; i++)
-        fputc(';', f);
-    /* ";material_guid=506c9f0" (22 bytes) before 131072, remainder past limit. */
-    fputs(";material_guid=506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9\n", f);
-    fclose(f);
-    deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) != 0);
+    assert(load_padded_header(path, &meta, 131072 - 22, ";material_guid=", 0,
+                              "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9\n") != 0);
     assert(meta.material_guid[0] == '\0');
 
     /* Bounds cut off by the 128 KiB scan limit must fail closed rather than truncating. */
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    for (int i = 0; i < 131072 - 15; i++)
-        fputc(';', f);
-    /* ";PRINT.MAX.X:25" (15 bytes) before 131072, "0.0\n" past limit. */
-    fputs(";PRINT.MAX.X:250.0\n", f);
-    fclose(f);
-    deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(load_padded_header(path, &meta, 131072 - 15, ";PRINT.MAX.X:", 0, "250.0\n") == 0);
     assert(meta.has_bounds && meta.bounds_invalid);
     assert(meta.bounds_field_mask == 0);
 
     /* A file ending cleanly at exact 128 KiB EOF without trailing newline is accepted. */
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    for (int i = 0; i < 131072 - 18; i++)
-        fputc(';', f);
-    fputs(";PRINT.MAX.Z:180.5", f);
-    fclose(f);
-    deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(load_padded_header(path, &meta, 131072 - 18, ";PRINT.MAX.Z:", 0, "180.5") == 0);
     assert(meta.has_bounds && !meta.bounds_invalid);
     assert(meta.bounds_field_mask == (1u << 5));
     assert(meta.max_z == 180.5f);
 
     /* A complete bound whose last digit is byte 131072 followed by '\n' at byte 131073 is accepted. */
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    for (int i = 0; i < 131072 - 18; i++)
-        fputc(';', f);
-    fputs(";PRINT.MAX.Z:180.5\nG28\n", f);
-    fclose(f);
-    deneb_print_job_file_metadata_init(&meta);
-    assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
+    assert(load_padded_header(path, &meta, 131072 - 18, ";PRINT.MAX.Z:", 0, "180.5\nG28\n") == 0);
     assert(meta.has_bounds && !meta.bounds_invalid);
     assert(meta.bounds_field_mask == (1u << 5));
     assert(meta.max_z == 180.5f);
@@ -6161,33 +6024,22 @@ static void test_print_job_file_metadata(void)
         assert(deneb_print_service_idle_probe_wait_ms(&probe_svc, 1100) == -1);
     }
 
-    f = fopen(path, "wb");
-    assert(f != NULL);
-    fputs("G28\n", f);
-    fclose(f);
+    write_gcode_fixture(path, "G28\n");
     bv_error[0] = '\0';
     assert(deneb_print_job_file_validate_build_volume_path(
                path, bv_error, sizeof(bv_error)) == 0);
     assert(bv_error[0] == '\0');
 
-    write_build_volume_fixture(
-        path,
-        ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
-        ";PRINT.MAX.X:200\n;PRINT.MAX.Y:180\n;PRINT.MAX.Z:100\n");
+    write_build_volume_fixture(path, valid_bounds);
     assert(deneb_print_job_file_validate_build_volume_path(
                path, bv_error, sizeof(bv_error)) == 0);
 
-    write_build_volume_fixture(
-        path,
-        ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
-        ";PRINT.MAX.X:224\n;PRINT.MAX.Y:180\n;PRINT.MAX.Z:100\n");
+    write_build_volume_fixture(path, oversized_bounds);
     assert(deneb_print_job_file_validate_build_volume_path(
                path, bv_error, sizeof(bv_error)) != 0);
     assert(strstr(bv_error, "build volume") != NULL);
 
-    write_build_volume_fixture(
-        path,
-        ";PRINT.MIN.X:0\n;PRINT.MAX.X:200\n;PRINT.MAX.Y:180\n");
+    write_build_volume_fixture(path, partial_bounds);
     assert(deneb_print_job_file_validate_build_volume_path(
                path, bv_error, sizeof(bv_error)) != 0);
     assert(strstr(bv_error, "incomplete") != NULL);
@@ -6439,7 +6291,6 @@ static void test_macro_safety(void)
     char path[256];
     const char *macro_dir = "/tmp/deneb-macro-override";
     const char *macro_path = "/tmp/deneb-macro-override/init.gcode";
-    FILE *f;
 
     assert(strcmp(DENEB_PRINTSVC_MACRO_DIR,
                   "/etc/deneb/marlindriver/gcode") == 0);
@@ -6459,10 +6310,7 @@ static void test_macro_safety(void)
     assert(deneb_macro_resolve_from_dir("init.gcode", macro_dir,
                                         path, sizeof(path)) != 0);
 
-    f = fopen(macro_path, "wb");
-    assert(f != NULL);
-    fputs("M105\n", f);
-    fclose(f);
+    write_gcode_fixture(macro_path, "M105\n");
     assert(deneb_macro_resolve_from_dir("init.gcode", macro_dir,
                                         path, sizeof(path)) == 0);
     assert(strcmp(path, macro_path) == 0);
@@ -6729,15 +6577,12 @@ static void test_latched_abort_uses_service_cleanup(void)
 static void test_job_accepts_without_blocking(void)
 {
     const char *job_path = "/tmp/deneb-printsvc-job-test.gcode";
-    FILE *f = fopen(job_path, "wb");
     deneb_print_service_t svc;
     deneb_command_t cmd;
     char frame[512];
     char reply[256];
 
-    assert(f != NULL);
-    fputs("M104 S200\nM140 S60\nG1 X1 Y1\n", f);
-    fclose(f);
+    write_gcode_fixture(job_path, "M104 S200\nM140 S60\nG1 X1 Y1\n");
 
     deneb_print_service_init(&svc);
     snprintf(frame, sizeof(frame),
@@ -6877,16 +6722,13 @@ static void test_ipc_frame_policy(void)
 static void test_job_poll_streams_after_preheat(void)
 {
     const char *job_path = "/tmp/deneb-printsvc-job-poll-test.gcode";
-    FILE *f = fopen(job_path, "wb");
     deneb_print_service_t svc;
     deneb_command_t cmd;
     char frame[512];
     char reply[256];
 
-    assert(f != NULL);
-    fputs(";LAYER_CHANGE\nG1 X1 Y1\n;LAYER_CHANGE\nG1 X2 Y2\n"
-          "; estimated printing time (normal mode) = 4m 1s\n", f);
-    fclose(f);
+    write_gcode_fixture(job_path, ";LAYER_CHANGE\nG1 X1 Y1\n;LAYER_CHANGE\nG1 X2 Y2\n"
+                                  "; estimated printing time (normal mode) = 4m 1s\n");
 
     deneb_print_service_init(&svc);
     snprintf(frame, sizeof(frame),
@@ -6966,16 +6808,13 @@ static void test_job_poll_streams_after_preheat(void)
 static void test_job_completion_waits_for_finish_cleanup(void)
 {
     const char *job_path = "/tmp/deneb-printsvc-job-finish-test.gcode";
-    FILE *f = fopen(job_path, "wb");
     deneb_print_service_t svc;
     deneb_command_t cmd;
     char frame[512];
     char reply[256];
     int pipefd[2] = {-1, -1};
 
-    assert(f != NULL);
-    fputs("G1 X1 Y1\n", f);
-    fclose(f);
+    write_gcode_fixture(job_path, "G1 X1 Y1\n");
 
     deneb_print_service_init(&svc);
     snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", job_path);
@@ -8491,15 +8330,12 @@ static void test_pause_handshake_yields_to_abort_and_fault(void)
 static void test_pause_gates_active_job_streaming(void)
 {
     const char *job_path = "/tmp/deneb-printsvc-job-pause-test.gcode";
-    FILE *f = fopen(job_path, "wb");
     deneb_print_service_t svc;
     deneb_command_t cmd;
     char frame[512];
     char reply[256];
 
-    assert(f != NULL);
-    fputs("G1 X1 Y1\nG1 X2 Y2\n", f);
-    fclose(f);
+    write_gcode_fixture(job_path, "G1 X1 Y1\nG1 X2 Y2\n");
 
     deneb_print_service_init(&svc);
     snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", job_path);
@@ -8575,15 +8411,12 @@ static void test_pause_gates_active_job_streaming(void)
 static void test_pause_during_preheat_resumes_to_preparing(void)
 {
     const char *job_path = "/tmp/deneb-printsvc-job-preheat-pause-test.gcode";
-    FILE *f = fopen(job_path, "wb");
     deneb_print_service_t svc;
     deneb_command_t cmd;
     char frame[512];
     char reply[256];
 
-    assert(f != NULL);
-    fputs("G1 X1 Y1\n", f);
-    fclose(f);
+    write_gcode_fixture(job_path, "G1 X1 Y1\n");
 
     deneb_print_service_init(&svc);
     snprintf(frame, sizeof(frame),
@@ -9962,72 +9795,43 @@ static void test_build_volume_validation(void)
     assert(strstr(err, "incomplete") != NULL);
     meta.bounds_field_mask = 0x3f;
 
-    {
-        const char *path = "/tmp/deneb-build-volume-meta-test.gcode";
-        FILE *f = fopen(path, "wb");
-        assert(f != NULL);
-        fputs(";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
-              ";PRINT.MAX.X:223.5\n;PRINT.MAX.Y:220\n;PRINT.MAX.Z:205\n",
-              f);
-        fclose(f);
-        deneb_print_job_file_metadata_init(&meta);
-        assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
-        assert(meta.has_bounds);
-        assert(meta.bounds_field_mask == 0x3f);
-        assert(meta.max_x > 223.0f);
-        assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
-        remove(path);
-    }
+    const char *path = "/tmp/deneb-build-volume-meta-test.gcode";
+    assert(load_header_fixture(path, &meta,
+               ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
+               ";PRINT.MAX.X:223.5\n;PRINT.MAX.Y:220\n;PRINT.MAX.Z:205\n") == 0);
+    assert(meta.has_bounds);
+    assert(meta.bounds_field_mask == 0x3f);
+    assert(meta.max_x > 223.0f);
+    assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
+    remove(path);
 
-    {
-        const char *path = "/tmp/deneb-build-volume-nan-test.gcode";
-        FILE *f = fopen(path, "wb");
-        assert(f != NULL);
-        fputs(";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
-              ";PRINT.MAX.X:223\n;PRINT.MAX.Y:nan\n;PRINT.MAX.Z:205\n",
-              f);
-        fclose(f);
-        deneb_print_job_file_metadata_init(&meta);
-        assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
-        assert(meta.has_bounds);
-        assert(meta.bounds_field_mask == 0x3f);
-        assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
-        assert(strstr(err, "invalid") != NULL);
-        remove(path);
-    }
+    path = "/tmp/deneb-build-volume-nan-test.gcode";
+    assert(load_header_fixture(path, &meta,
+               ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
+               ";PRINT.MAX.X:223\n;PRINT.MAX.Y:nan\n;PRINT.MAX.Z:205\n") == 0);
+    assert(meta.has_bounds);
+    assert(meta.bounds_field_mask == 0x3f);
+    assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
+    assert(strstr(err, "invalid") != NULL);
+    remove(path);
 
-    {
-        const char *path = "/tmp/deneb-build-volume-malformed-test.gcode";
-        FILE *f = fopen(path, "wb");
-        assert(f != NULL);
-        fputs(";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
-              ";PRINT.MAX.X:223\n;PRINT.MAX.Y:abc\n;PRINT.MAX.Z:205\n",
-              f);
-        fclose(f);
-        deneb_print_job_file_metadata_init(&meta);
-        assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
-        assert(meta.has_bounds);
-        assert(meta.bounds_invalid);
-        assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
-        assert(strstr(err, "invalid") != NULL);
-        remove(path);
-    }
+    path = "/tmp/deneb-build-volume-malformed-test.gcode";
+    assert(load_header_fixture(path, &meta,
+               ";PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n"
+               ";PRINT.MAX.X:223\n;PRINT.MAX.Y:abc\n;PRINT.MAX.Z:205\n") == 0);
+    assert(meta.has_bounds);
+    assert(meta.bounds_invalid);
+    assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
+    assert(strstr(err, "invalid") != NULL);
+    remove(path);
 
-    {
-        const char *path = "/tmp/deneb-build-volume-partial-test.gcode";
-        FILE *f = fopen(path, "wb");
-        assert(f != NULL);
-        fputs(";PRINT.MIN.X:0\n;PRINT.MAX.X:200\n;PRINT.MAX.Y:180\n",
-              f);
-        fclose(f);
-        deneb_print_job_file_metadata_init(&meta);
-        assert(deneb_print_job_file_metadata_load(path, &meta) == 0);
-        assert(meta.has_bounds);
-        assert(meta.bounds_field_mask != 0x3f);
-        assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
-        assert(strstr(err, "incomplete") != NULL);
-        remove(path);
-    }
+    path = "/tmp/deneb-build-volume-partial-test.gcode";
+    assert(load_header_fixture(path, &meta, partial_bounds) == 0);
+    assert(meta.has_bounds);
+    assert(meta.bounds_field_mask != 0x3f);
+    assert(deneb_print_job_file_check_build_volume(&meta, err, sizeof(err)) != 0);
+    assert(strstr(err, "incomplete") != NULL);
+    remove(path);
 
     /* The names in the header that Cura writes for this printer. The size
      * comes after the material, nozzle and time. */
@@ -10040,7 +9844,7 @@ static void test_build_volume_validation(void)
         {";PRINT.SIZE.MAX.X:200\n", -1, "model build-volume metadata is incomplete"},
     };
     for (size_t i = 0; i < sizeof(cura) / sizeof(*cura); i++) {
-        const char *path = "/tmp/deneb-build-volume-cura-test.gcode";
+        path = "/tmp/deneb-build-volume-cura-test.gcode";
         FILE *f = fopen(path, "wb");
         assert(f != NULL);
         fprintf(f, ";START_OF_HEADER\n;FLAVOR:Griffin\n"
