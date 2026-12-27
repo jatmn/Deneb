@@ -113,11 +113,6 @@ require_order() {
     fi
 }
 
-require_pattern_count() {
-    count=$(grep -Ec "$2" "$1") || count=0
-    check "$4" test "$count" -ge "$3"
-}
-
 check_installer_shim() {
     service=$1
     generated="$TMP_DIR/$service.generated"
@@ -136,11 +131,15 @@ check_installer_shim() {
     fi
 }
 
-check_stock_cleanup() {
+# BusyBox awk processes backslash escapes in -v arguments. Use [.] for literal dots.
+pid_removal='rm -f /var/run/printserver[.]pid([[:space:];&|<>]|$)'
+cleanup_call='^[[:space:]]*stop_stock_print_service$'
+
+check_stock_helper() {
+    require_pattern "$1" 'stop_stock_print_service\(\)' \
+        "$2 has cleanup helper"
     require_pattern "$1" '/home/cygnus/marlindriver/print_service\.py' \
         "$2 targets exact stock print_service.py path"
-    require_pattern "$1" 'rm -f /var/run/printserver\.pid' \
-        "$2 clears stale printserver pid"
 }
 
 check_coordinator_disabled_shim() {
@@ -169,15 +168,13 @@ check_printserver_shim() {
 
     require_pattern "$file" 'DENEB_PRINTSERVER_NATIVE_GATE' \
         "$prefix has native gate marker"
-    require_pattern "$file" 'stop_stock_print_service\(\)' \
-        "$prefix has cleanup helper"
-    check_stock_cleanup "$file" "$prefix"
-    require_pattern_count "$file" 'stop_stock_print_service' 3 \
-        "$prefix has cleanup helper plus start/stop calls"
-    require_order "$file" 'logger -t deneb-printserver "native deneb-printsvc owns the print backend"' '^[[:space:]]*stop_stock_print_service$' \
+    check_stock_helper "$file" "$prefix"
+    count=$(grep -c 'stop_stock_print_service' "$file") || count=0
+    check "$prefix has cleanup helper plus start/stop calls" test "$count" -ge 3
+    require_order "$file" 'logger -t deneb-printserver "native deneb-printsvc owns the print backend"' "$cleanup_call" \
         "$prefix cleans stock service during start" start
-    require_order "$file" 'rm -f /var/run/printserver\.pid' '^[[:space:]]*stop_stock_print_service$' \
-        "$prefix cleans stock service during stop" stop
+    require_order "$file" "$pid_removal" "$cleanup_call" \
+        "$prefix cleans stock service during stop after removing the stale printserver pid" stop
     reject_pattern "$file" '/usr/bin/python3|python3 ' \
         "$prefix does not launch Python"
 }
@@ -190,18 +187,11 @@ else
 fi
 
 if [ "$failures" -eq 0 ]; then
-    require_pattern "$PRINTSVC_INIT" 'stop_stock_print_service\(\)' \
-        "native init has explicit stock service cleanup helper"
-    require_pattern "$PRINTSVC_INIT" '/etc/init\.d/printserver stop' \
-        "native init stops stock printserver"
-    check_stock_cleanup "$PRINTSVC_INIT" "native init"
-    require_pattern "$PRINTSVC_INIT" '^[[:space:]]*stop_stock_print_service$' \
-        "native init invokes stock cleanup"
-    require_pattern_count "$PRINTSVC_INIT" 'stop_stock_print_service' 2 \
-        "native init has cleanup helper plus startup call"
-    require_order "$PRINTSVC_INIT" '/etc/init\.d/printserver stop' '^[[:space:]]*stop_stock_print_service$' \
+    check_stock_helper "$PRINTSVC_INIT" "native init"
+    require_pattern "$PRINTSVC_INIT" "$pid_removal" "native init clears stale printserver pid"
+    require_order "$PRINTSVC_INIT" '/etc/init[.]d/printserver stop' "$cleanup_call" \
         "native init runs stock cleanup after stopping printserver"
-    require_order "$PRINTSVC_INIT" '^[[:space:]]*stop_stock_print_service$' 'procd_open_instance' \
+    require_order "$PRINTSVC_INIT" "$cleanup_call" 'procd_open_instance' \
         "native init runs stock cleanup before native procd start"
     reject_pattern "$PRINTSVC_INIT" '/usr/bin/python3|python3 ' \
         "native init does not launch Python"
