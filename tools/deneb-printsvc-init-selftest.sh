@@ -87,14 +87,15 @@ reject_pattern() {
     fi
 }
 
-require_order() {
+require_commands() {
     # Probe through each brace, excluding any following commands. An inner
     # brace leaves the function incomplete, while a trailing && can hide its end.
-    if awk -v first="$2" -v second="$3" -v action="${5:-}" '
+    if awk -v first="$2" -v second="$3" -v action="${5:-}" -v order="${6:-ordered}" '
         BEGIN { syntax = "sh -n 2>/dev/null" }
         action && !body && $0 !~ ("^[[:space:]]*" action "[[:space:]]*[(][[:space:]]*[)]") { next }
         $0 ~ first && first_line == 0 { first_line = NR }
-        $0 ~ second && first_line > 0 && NR > first_line { found = 1; if (!action) exit }
+        $0 ~ second && (order == "either" || (first_line && NR > first_line)) { found = 1 }
+        !action && first_line && found { exit }
         action {
             rest = $0
             while ((brace = index(rest, "}")) != 0) {
@@ -105,7 +106,7 @@ require_order() {
             }
             body = body rest ORS
         }
-        END { exit found && (!action || complete) ? 0 : 1 }
+        END { exit first_line && found && (!action || complete) ? 0 : 1 }
     ' "$1"; then
         pass "$4"
     else
@@ -132,14 +133,16 @@ check_installer_shim() {
 }
 
 # BusyBox awk processes backslash escapes in -v arguments. Use [.] for literal dots.
-pid_removal='rm -f /var/run/printserver[.]pid([[:space:];&|<>]|$)'
+arg_end='([[:space:];&|<>]|$)'
+pid_removal='^[[:space:]]*([{][[:space:]]+)*rm[[:space:]]+-f[[:space:]]+/var/run/printserver[.]pid'"$arg_end"
 cleanup_call='^[[:space:]]*stop_stock_print_service$'
 
 check_stock_helper() {
-    require_pattern "$1" 'stop_stock_print_service\(\)' \
-        "$2 has cleanup helper"
-    require_pattern "$1" '/home/cygnus/marlindriver/print_service\.py' \
-        "$2 targets exact stock print_service.py path"
+    driver='/home/cygnus/marlindriver/print_service[.]py'
+    filter='^[[:space:]]*(ps[^#|]*[|][[:space:]]*)?grep[[:space:]]+(-[^[:space:]#]+[[:space:]]+)*'
+    require_commands "$1" "$filter('$driver'|\"$driver\"|$driver)$arg_end" "$pid_removal" \
+        "$2 cleanup helper targets exact stock print_service.py path and clears stale printserver pid" \
+        stop_stock_print_service either
 }
 
 check_coordinator_disabled_shim() {
@@ -171,9 +174,9 @@ check_printserver_shim() {
     check_stock_helper "$file" "$prefix"
     count=$(grep -c 'stop_stock_print_service' "$file") || count=0
     check "$prefix has cleanup helper plus start/stop calls" test "$count" -ge 3
-    require_order "$file" 'logger -t deneb-printserver "native deneb-printsvc owns the print backend"' "$cleanup_call" \
+    require_commands "$file" 'logger -t deneb-printserver "native deneb-printsvc owns the print backend"' "$cleanup_call" \
         "$prefix cleans stock service during start" start
-    require_order "$file" "$pid_removal" "$cleanup_call" \
+    require_commands "$file" "$pid_removal" "$cleanup_call" \
         "$prefix cleans stock service during stop after removing the stale printserver pid" stop
     reject_pattern "$file" '/usr/bin/python3|python3 ' \
         "$prefix does not launch Python"
@@ -188,10 +191,9 @@ fi
 
 if [ "$failures" -eq 0 ]; then
     check_stock_helper "$PRINTSVC_INIT" "native init"
-    require_pattern "$PRINTSVC_INIT" "$pid_removal" "native init clears stale printserver pid"
-    require_order "$PRINTSVC_INIT" '/etc/init[.]d/printserver stop' "$cleanup_call" \
+    require_commands "$PRINTSVC_INIT" '/etc/init[.]d/printserver stop' "$cleanup_call" \
         "native init runs stock cleanup after stopping printserver"
-    require_order "$PRINTSVC_INIT" "$cleanup_call" 'procd_open_instance' \
+    require_commands "$PRINTSVC_INIT" "$cleanup_call" 'procd_open_instance' \
         "native init runs stock cleanup before native procd start"
     reject_pattern "$PRINTSVC_INIT" '/usr/bin/python3|python3 ' \
         "native init does not launch Python"
