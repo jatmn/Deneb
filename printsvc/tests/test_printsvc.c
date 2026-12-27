@@ -4806,6 +4806,11 @@ static void test_print_profile_helpers(void)
     assert(deneb_print_profile_normalize_nozzle_size(" 0.80 ", value,
                                                      sizeof(value)) == 0);
     assert(strcmp(value, "0.8") == 0);
+    assert(!deneb_print_profile_normalize_nozzle_size(" 0.25000 ", value, sizeof(value)));
+    assert(!strcmp(value, "0.25"));
+    assert(deneb_print_profile_normalize_nozzle_size("0.60000000000000000000001",
+                                                    value, sizeof(value)) != 0);
+    assert(!strcmp(value, DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE));
     assert(deneb_print_profile_normalize_nozzle_size("1.2", value,
                                                      sizeof(value)) != 0);
     assert(strcmp(value, DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE) == 0);
@@ -5376,8 +5381,11 @@ static void test_nondefault_nozzle_registration(void)
     assert(!registration.change_count && registration.should_start_immediately);
 
     static const struct { const char *diameter, *id; int mismatch; } sizes[] = {
-        {"0.60", "0.6 mm", 0}, {"0.40", "0.4 mm", 1},
-        {"0.80", "0.8 mm", 1}, {"0.50", "0.50 mm", 1},
+        {"0.60", "0.6 mm", 0}, {"0.600", "0.6 mm", 0},
+        {"0.40", "0.4 mm", 1}, {"0.4000", "0.4 mm", 1},
+        {"0.80", "0.8 mm", 1}, {"0.250", "0.25 mm", 1},
+        {"0.50", "0.50 mm", 1}, {"0.500", "0.500 mm", 1},
+        {"0.6001", "0.6001 mm", 1},
     };
     for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
         f = fopen(path, "w");
