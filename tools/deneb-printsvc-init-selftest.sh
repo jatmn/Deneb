@@ -91,42 +91,45 @@ require_commands() {
     # Probe through each brace, excluding any following commands. An inner
     # brace leaves the function incomplete, while a trailing && can hide its end.
     if awk -v first="$2" -v second="$3" -v action="${5:-}" -v order="${6:-ordered}" '
-        # Fold escaped newlines. Keep tracking quotes on literal newlines,
-        # but never match a line that began inside an open string.
-        function command(s,    i, c, result) {
-            for (i = 1; i <= length(s); i++) {
-                c = substr(s, i, 1)
-                if (c == quote) quote = ""
-                else if (c == "\\" && quote != "\047") {
-                    if (++i > length(s)) {
-                        pending = pending substr(s, 1, i - 2)
-                        return ""
-                    }
-                } else if (!quote && (c == "\047" || c == "\"")) quote = c
-                else if (!quote && c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[[:space:];&|()<>]/)) break
-            }
-            if (!in_string) result = pending substr(s, 1, i - 1)
-            pending = ""
-            in_string = quote
-            return result
+        function syntax(text,    shell) {
+            shell = "sh -n 2>/dev/null"
+            print text | shell
+            return close(shell)
         }
-        BEGIN { syntax = "sh -n 2>/dev/null" }
-        { line = command($0) }
-        action && !body && line !~ ("^[[:space:]]*" action "[[:space:]]*[(][[:space:]]*[)]") { next }
-        line ~ first && first_line == 0 { first_line = NR }
-        line ~ second && (order == "either" || (first_line && NR > first_line)) { found = 1 }
-        !action && first_line && found { exit }
-        action {
-            rest = $0
-            while ((brace = index(rest, "}")) != 0) {
-                body = body substr(rest, 1, brace)
-                print body | syntax
-                if (close(syntax) == 0) { complete = 1; exit }
-                rest = substr(rest, brace + 1)
-            }
-            body = body rest ORS
+        # Two consecutive "then" keywords cannot start a command. Inside a
+        # string, here-document or argument list they are just more text.
+        function command(pattern,    pos) {
+            if (!match(line, pattern)) return 0
+            pos = start + RSTART - 1
+            return syntax(substr(script, 1, pos) "then then " substr(script, pos + 1)) == invalid
         }
-        END { exit first_line && found && (!action || complete) ? 0 : 1 }
+        { lines[NR] = $0; script = script $0 ORS }
+        END {
+            invalid = syntax("then then")
+            if (!invalid || syntax(script)) exit 1
+            header = "^[[:space:]]*" action "[[:space:]]*[(][[:space:]]*[)]"
+            for (n = 1; n <= NR; n++) {
+                start = offset
+                line = lines[n]
+                offset += length(line) + 1
+                if (action && !body && !command(header)) continue
+                # Fold only simple argument continuations for matching.
+                # Syntax probes always see the original physical lines.
+                for (j = n; j < NR && line ~ /^([^#\047\\]|\\.|\047[^\047]*\047)*\\$/; )
+                    line = substr(line, 1, length(line) - 1) lines[++j]
+                if (!seen && command(first)) seen = n
+                if ((order == "either" || (seen && n > seen)) && command(second)) found = 1
+                if (!action) continue
+                rest = lines[n]
+                while ((brace = index(rest, "}")) != 0) {
+                    body = body substr(rest, 1, brace)
+                    if (!syntax(body)) exit !(seen && found)
+                    rest = substr(rest, brace + 1)
+                }
+                body = body rest ORS
+            }
+            exit action || !seen || !found
+        }
     ' "$1"; then
         pass "$4"
     else
