@@ -50,43 +50,36 @@ grep -Fxq 'installed_rootfs=true' "$tmp/outputs"
 grep -Fxq 'installed_layout=false' "$tmp/outputs"
 workflow_mode EVENT_NAME=schedule
 cp "$tmp/outputs" "$tmp/scheduled"
-for cache in true false; do
-    workflow_mode INSTALLED_LAYOUT=true USE_CACHE="$cache"
-    if [[ $cache == true ]]; then diff -u "$tmp/outputs" "$tmp/scheduled"; fi
-    grep -Fxq "cache=$cache" "$tmp/outputs"
-    grep -Fxq 'incremental=false' "$tmp/outputs"
-    grep -Fxq 'installed_rootfs=true' "$tmp/outputs"
-    grep -Fxq 'installed_layout=true' "$tmp/outputs"
-done
-for conflict in INSTALLED_ROOTFS ASKED_INCREMENTAL INSTALL_CANDIDATE INTERACTIVE_RAM \
-                ETHERNET_RAM AVR_PROGRAM AVR_PROBE STOCK_RAM_VERIFIER; do
-    if workflow_mode INSTALLED_LAYOUT=true "$conflict=true"; then
-        echo "FAIL: workflow accepted $conflict with installed layout" >&2
-        exit 1
-    fi
-    grep -q '^::error::' "$tmp/log"
-    [[ ! -s $tmp/outputs ]]
-done
-# The installable image is selected only by its own input. It takes the
-# installed layout's full build and upload exclusions, and its conflicts.
+# Both installed profiles take the full build and upload exclusions.
+check_installed_mode() {
+    local input=$1 description=$2 cache conflict
+    shift 2
+    for cache in true false; do
+        workflow_mode "$input=true" USE_CACHE="$cache"
+        if [[ $input == INSTALLED_LAYOUT && $cache == true ]]; then
+            diff -u "$tmp/outputs" "$tmp/scheduled"
+        fi
+        grep -Fxq "cache=$cache" "$tmp/outputs"
+        grep -Fxq 'incremental=false' "$tmp/outputs"
+        grep -Fxq 'installed_rootfs=true' "$tmp/outputs"
+        grep -Fxq 'installed_layout=true' "$tmp/outputs"
+        if [[ $input == INSTALL_IMAGE ]]; then
+            grep -Fxq 'install_image=true' "$tmp/outputs"
+        fi
+    done
+    for conflict in "$@" INSTALLED_ROOTFS ASKED_INCREMENTAL INSTALL_CANDIDATE INTERACTIVE_RAM \
+                    ETHERNET_RAM AVR_PROGRAM AVR_PROBE STOCK_RAM_VERIFIER; do
+        if workflow_mode "$input=true" "$conflict=true"; then
+            echo "FAIL: workflow accepted $conflict with $description" >&2
+            exit 1
+        fi
+        grep -q '^::error::' "$tmp/log"
+        [[ ! -s $tmp/outputs ]]
+    done
+}
+check_installed_mode INSTALLED_LAYOUT 'installed layout'
 grep -Fxq 'install_image=false' "$tmp/scheduled"
-for cache in true false; do
-    workflow_mode INSTALL_IMAGE=true USE_CACHE="$cache"
-    grep -Fxq "cache=$cache" "$tmp/outputs"
-    grep -Fxq 'incremental=false' "$tmp/outputs"
-    grep -Fxq 'installed_rootfs=true' "$tmp/outputs"
-    grep -Fxq 'installed_layout=true' "$tmp/outputs"
-    grep -Fxq 'install_image=true' "$tmp/outputs"
-done
-for conflict in INSTALLED_LAYOUT INSTALLED_ROOTFS ASKED_INCREMENTAL INSTALL_CANDIDATE INTERACTIVE_RAM \
-                ETHERNET_RAM AVR_PROGRAM AVR_PROBE STOCK_RAM_VERIFIER; do
-    if workflow_mode INSTALL_IMAGE=true "$conflict=true"; then
-        echo "FAIL: workflow accepted $conflict with the installable image" >&2
-        exit 1
-    fi
-    grep -q '^::error::' "$tmp/log"
-    [[ ! -s $tmp/outputs ]]
-done
+check_installed_mode INSTALL_IMAGE 'the installable image' INSTALLED_LAYOUT
 echo 'PASS: workflow selects a full installed layout and rejects conflicting inputs'
 
 # Check the actual workflow too. The combined cache action saves on a miss,
@@ -128,24 +121,27 @@ grep -q 'installed build could run .*GITHUB_STEP_SUMMARY' "$tmp/log"
 echo 'PASS: scheduled layout skips development summaries, inventory, uploads and cache saves'
 
 # Invalid combinations must fail before any build, even with an empty cache.
+reject_build() {
+    local failure=$1 expected=$2
+    shift 2
+    if bash "$script_dir/build.sh" "$@" --jobs 0 >"$tmp/log" 2>&1; then
+        echo "FAIL: $failure" >&2
+        exit 1
+    fi
+    grep -Fq -- "$expected" "$tmp/log"
+}
 for profile in '' --interactive-ram --ethernet-ram --install-candidate --avr-probe --avr-program --installed-rootfs --installed-layout --install-image; do
     for option in --release-check --controller-repair; do
-        if bash "$script_dir/build.sh" ${profile:+"$profile"} "$option" --jobs 0 >"$tmp/log" 2>&1; then
-            echo "FAIL: reached the build with --jobs 0" >&2
-            exit 1
-        fi
         if [[ $profile == --installed-* || $profile == --install-image ]]; then
-            grep -Fq -- '--jobs must be a positive integer' "$tmp/log"
+            expected='--jobs must be a positive integer'
         else
-            grep -Fq -- "$option requires --installed-rootfs, --installed-layout or --install-image" "$tmp/log"
+            expected="$option requires --installed-rootfs, --installed-layout or --install-image"
         fi
+        reject_build 'reached the build with --jobs 0' "$expected" ${profile:+"$profile"} "$option"
     done
 done
-if DENEB_RELEASE_VERSION=1.2.3 bash "$script_dir/build.sh" --install-image --controller-repair --jobs 0 >"$tmp/log" 2>&1; then
-    echo 'FAIL: accepted a release that can write the motion controller' >&2
-    exit 1
-fi
-grep -Fq -- '--controller-repair is for test builds, never for a release' "$tmp/log"
+DENEB_RELEASE_VERSION=1.2.3 reject_build 'accepted a release that can write the motion controller' \
+    '--controller-repair is for test builds, never for a release' --install-image --controller-repair
 # No workflow builds with the option, so no published artifact has it.
 if grep -rFq -e --controller-repair -e DENEB_CONTROLLER_REPAIR "$script_dir/../.github"; then
     echo 'FAIL: a workflow names the controller repair' >&2
@@ -155,43 +151,23 @@ for profile in --installed-rootfs --installed-layout --install-image --interacti
     for mode in --incremental --build-cache --stock-ram-verifier; do
         args=("$mode")
         if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
-        if bash "$script_dir/build.sh" "$profile" "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then
-            echo "FAIL: accepted $mode with $profile" >&2
-            exit 1
-        fi
-        grep -Fq -- "$profile needs a full build" "$tmp/log"
+        reject_build "accepted $mode with $profile" "$profile needs a full build" "$profile" "${args[@]}"
     done
 done
 for mode in --installed-rootfs --installed-layout --install-image --interactive-ram --install-candidate; do
-    if bash "$script_dir/build.sh" --ethernet-ram "$mode" --jobs 0 >"$tmp/log" 2>&1; then
-        echo "FAIL: accepted $mode with --ethernet-ram" >&2
-        exit 1
-    fi
-    grep -Fq 'select only one image profile' "$tmp/log"
+    reject_build "accepted $mode with --ethernet-ram" 'select only one image profile' --ethernet-ram "$mode"
 done
 # The installable image is a profile of its own, not an option on another.
 for mode in --installed-rootfs --installed-layout --install-candidate; do
-    if bash "$script_dir/build.sh" --install-image "$mode" --jobs 0 >"$tmp/log" 2>&1; then
-        echo "FAIL: accepted $mode with --install-image" >&2
-        exit 1
-    fi
-    grep -Fq 'select only one image profile' "$tmp/log"
+    reject_build "accepted $mode with --install-image" 'select only one image profile' --install-image "$mode"
 done
 
 for mode in --incremental --build-cache --stock-ram-verifier --interactive-ram --ethernet-ram --installed-rootfs --installed-layout --install-image --avr-probe; do
     args=("$mode")
     if [[ $mode == --build-cache ]]; then args+=("$tmp/tree"); fi
-    if bash "$script_dir/build.sh" --avr-program "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then
-        echo "FAIL: accepted $mode with the AVR programmer" >&2
-        exit 1
-    fi
-    grep -Fq -- '--avr-program needs a full build' "$tmp/log"
+    reject_build "accepted $mode with the AVR programmer" '--avr-program needs a full build' --avr-program "${args[@]}"
     if [[ $mode == --avr-probe ]]; then continue; fi
-    if bash "$script_dir/build.sh" --avr-probe "${args[@]}" --jobs 0 >"$tmp/log" 2>&1; then
-        echo "FAIL: accepted $mode with the AVR probe" >&2
-        exit 1
-    fi
-    grep -Fq -- '--avr-probe needs a full build' "$tmp/log"
+    reject_build "accepted $mode with the AVR probe" '--avr-probe needs a full build' --avr-probe "${args[@]}"
 done
 
 # Evaluate the package metadata with an empty OpenWrt make harness.
@@ -207,12 +183,16 @@ $(info $(CMAKE_OPTIONS))
 $(info $(DENEB_AVR_MODE) $(DENEB_AVR_FLAGS) $(DENEB_AVR_HASH))
 all: ;
 MAKE
+inspect_package() {
+    local component=$1
+    shift
+    make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
+        "$@" recipe="$script_dir/packages/deneb-${component%/*}/Makefile" component="$component"
+}
 for profile in OFF ON; do
-    metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
-        recipe="$script_dir/packages/deneb-avr/Makefile" component=avr)
+    metadata=$(inspect_package avr)
     [[ $metadata == *DENEB_AVR_INSPECT_ONLY* && $metadata != *sha256.c* ]]
-    metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
-        recipe="$script_dir/packages/deneb-printsvc/Makefile" component=printsvc)
+    metadata=$(inspect_package printsvc)
     [[ $metadata == *"-DDENEB_STORAGE_SESSION=$profile"* && $metadata == *-DDENEB_PRINTSVC_STATUS_ONLY=ON* ]]
     if [[ $profile == ON ]]; then
         [[ $metadata == *+kmod-fs-ext4* && $metadata == *+kmod-fs-vfat* && $metadata == *+kmod-usb-storage* ]]
@@ -220,8 +200,7 @@ for profile in OFF ON; do
         [[ $metadata != *+kmod-fs-* && $metadata != *+kmod-usb-storage* ]]
     fi
     for app in ui web dfsvc; do
-        metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
-            recipe="$script_dir/packages/deneb-$app/Makefile" component="$app")
+        metadata=$(inspect_package "$app")
         [[ $metadata == *-DDENEB_RELEASE_CHECK=OFF* && $metadata != *+curl* ]]
         if [[ $app == dfsvc ]]; then
             [[ $metadata == *+ca-bundle* && $metadata != *DENEB_IMAGE_ADMIN* ]]
@@ -242,8 +221,7 @@ done
 # Only full administration needs libuci in the interactive UI and API.
 cp "$script_dir/packages/interactive.mk" "$pkg/"
 sed -i 's/^DENEB_INSTALLED:=OFF$/DENEB_INSTALLED:=ON/' "$pkg/interactive.mk"
-metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
-    recipe="$script_dir/packages/deneb-avr/Makefile" component=avr)
+metadata=$(inspect_package avr)
 [[ $metadata == *"DENEB_AVR_VERIFY_INSTALLED -DDENEB_IMAGE_STORAGE "*sha256.c* && $metadata != *CONTROLLER_REPAIR* ]]
 # The controller writer needs the staged switch and the installed profile.
 # A Make variable cannot select it.
@@ -253,10 +231,8 @@ for case in saved:ON:no repair:ON:yes repair:OFF:no; do
     IFS=: read -r file mode expected <<< "$case"
     if [[ $file == repair ]]; then file=repair.mk; else file=interactive.saved; fi
     sed "s/^DENEB_INSTALLED:=ON$/DENEB_INSTALLED:=$mode/" "$tmp/$file" > "$pkg/interactive.mk"
-    metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
-        DENEB_CONTROLLER_REPAIR=ON recipe="$script_dir/packages/deneb-avr/Makefile" component=avr)
-    recipe=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
-        DENEB_CONTROLLER_REPAIR=ON recipe="$script_dir/packages/deneb-avr/Makefile" component=avr/install)
+    metadata=$(inspect_package avr DENEB_CONTROLLER_REPAIR=ON)
+    recipe=$(inspect_package avr/install DENEB_CONTROLLER_REPAIR=ON)
     if [[ $expected == yes ]]; then
         [[ $metadata == *-DDENEB_CONTROLLER_REPAIR* && $recipe == *controller-update.rgb565* ]]
     else
@@ -265,13 +241,11 @@ for case in saved:ON:no repair:ON:yes repair:OFF:no; do
 done
 cp "$tmp/interactive.saved" "$pkg/interactive.mk"
 echo 'PASS: only the staged switch builds the controller writer'
-metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
-    recipe="$script_dir/packages/deneb-printsvc/Makefile" component=printsvc)
+metadata=$(inspect_package printsvc)
 [[ $metadata == *-DDENEB_PRINTSVC_STATUS_ONLY=OFF* && $metadata == *-DDENEB_STORAGE_SESSION=OFF* &&
    $metadata == *+deneb-controller-firmware* && $metadata == *+kmod-usb-storage* ]]
 for app in ui web dfsvc; do
-    metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
-        recipe="$script_dir/packages/deneb-$app/Makefile" component="$app")
+    metadata=$(inspect_package "$app")
     [[ $metadata == *-DDENEB_RELEASE_CHECK=OFF* ]]
     [[ $app != dfsvc ]] || continue
     [[ $metadata == *-DDENEB_IMAGE_ADMIN=ON* && $metadata == *-DDENEB_RAM_PREVIEW=OFF* ]]
@@ -291,9 +265,7 @@ for mode in installed ram; do
         expected=OFF
     fi
     for app in ui web dfsvc; do
-        metadata=$(make -s -f "$tmp/inspect.mk" TOPDIR="$tmp" INCLUDE_DIR="$tmp/include" \
-            DENEB_STABLE_CHECK=other DENEB_RELEASE_OPTION=other \
-            recipe="$script_dir/packages/deneb-$app/Makefile" component="$app")
+        metadata=$(inspect_package "$app" DENEB_STABLE_CHECK=other DENEB_RELEASE_OPTION=other)
         [[ $metadata == *"-DDENEB_RELEASE_CHECK=$expected"* ]]
     done
 done
@@ -350,13 +322,9 @@ expect_usage() {
     [[ $status == 2 ]] || { echo "FAIL: expected usage error for '$*'" >&2; exit 1; }
 }
 expect_usage
-expect_usage --probe
-expect_usage --verify-installed
-expect_usage --program-stock
-expect_usage --recover-stock
-expect_usage --session
-expect_usage --reset
-expect_usage --write-flash
+for option in --probe --verify-installed --program-stock --recover-stock --session --reset --write-flash; do
+    expect_usage "$option"
+done
 expect_usage --inspect --write-flash
 expect_usage --write-flash --cache-fd
 expect_usage --baud 115200
@@ -414,37 +382,27 @@ hostapd-common - 2025.08.26-r6
 wpa-supplicant-mbedtls - 2025.08.26-r6
 EOF
 
-seed_clean() {
-    local dir=$1
-    rm -rf "$dir"
-    mkdir -p "$dir/etc/config" "$dir/etc/rc.d" "$dir/usr/sbin"
-    mkdir -p "$dir/lib/upgrade/keep.d"
+build_rootfs() {
+    local dir=$1 exe data
+    mkdir -p "$dir"/etc/{config,rc.d,init.d,uci-defaults,deneb/locales} "$dir"/lib/{upgrade/keep.d,apk/packages} \
+        "$dir"/usr/{bin,sbin,lib/lighttpd,share/deneb/www,libexec} "$dir/www/deneb"
     cp "$script_dir/files/lib/upgrade/keep.d/deneb" "$dir/lib/upgrade/keep.d/"
     printf '%s\n' /etc/config/ /etc/dropbear/ > "$dir/lib/upgrade/keep.d/base-files"
-    mkdir -p "$dir/etc/uci-defaults"
     cp "$script_dir/files/etc/uci-defaults/20-deneb-identity" "$dir/etc/uci-defaults/"
     echo /etc/shadow > "$dir/lib/upgrade/keep.d/base-files-essential"
-    cp "$tmp/wpa_clean" "$dir/usr/sbin/wpa_supplicant"
-    cp "$tmp/wpa_clean" "$dir/usr/sbin/dropbear"
-    cp "$script_dir/files/etc/config/dropbear" "$dir/etc/config/dropbear"
-    cp "$script_dir/files/etc/config/network" "$dir/etc/config/network"
-    cp "$script_dir/files/etc/config/wireless" "$dir/etc/config/wireless"
+    cp "$script_dir"/files/etc/config/{dropbear,network,wireless} "$dir/etc/config/"
     cp "$script_dir/files/etc/shadow" "$dir/etc/shadow"
     chmod 0600 "$dir/etc/shadow"
-    mkdir -p "$dir"/{etc/init.d,etc/deneb/locales,www/deneb,usr/bin,usr/lib/lighttpd,usr/share/deneb}
-    for svc in lighttpd deneb-api deneb-mdns deneb-web deneb-dfsvc deneb-ui deneb-printsvc; do
-        cp "$tmp/wpa_clean" "$dir/etc/init.d/$svc"
+    for exe in etc/init.d/{lighttpd,deneb-api,deneb-mdns,deneb-web,deneb-dfsvc,deneb-ui,deneb-printsvc} \
+               usr/sbin/{wpa_supplicant,dropbear,lighttpd,px5g} usr/bin/deneb-{printsvc,ui,api,mdns,dfsvc} usr/bin/usign; do
+        cp "$tmp/wpa_clean" "$dir/$exe"
     done
     ln -s ../init.d/deneb-ui "$dir/etc/rc.d/S96deneb-ui"
     ln -s ../init.d/deneb-printsvc "$dir/etc/rc.d/S94deneb-printsvc"
     cp "$script_dir/packages/deneb-printsvc/files/deneb-printsvc.init" "$dir/etc/init.d/deneb-printsvc"
     chmod +x "$dir/etc/init.d/deneb-printsvc"
-    mkdir -p "$dir/lib/apk/packages"
     printf '%s\n' /usr/sbin/deneb-motion-firmware-verify > "$dir/lib/apk/packages/deneb-avr.list"
     cp "$tmp/inspect" "$dir/usr/sbin/deneb-motion-firmware-verify"
-    for exe in usr/sbin/lighttpd usr/bin/deneb-{printsvc,ui,api,mdns,dfsvc}; do
-        cp "$tmp/wpa_clean" "$dir/$exe"
-    done
     echo mod_redirect >> "$dir/usr/sbin/lighttpd"
     echo 'Deneb RAM test - status only' >> "$dir/usr/bin/deneb-ui"
     echo 'ram-check result=' >> "$dir/usr/bin/deneb-ui"
@@ -452,19 +410,22 @@ seed_clean() {
     for data in etc/deneb/locales/en.json www/deneb/index.html usr/lib/lighttpd/mod_{proxy,mbedtls}.so; do
         echo test > "$dir/$data"
     done
-    mkdir -p "$dir/usr/share/deneb/www"
     ln -s ../../doc/deneb "$dir/usr/share/deneb/www/legal"
     local web="$script_dir/packages/deneb-web/files"
-    mkdir -p "$dir/usr/libexec"
-    cp "$tmp/wpa_clean" "$dir/usr/sbin/px5g"
     cp "$web/lighttpd.conf" "$dir/etc/deneb/"
     cp "$web/deneb-web-certificate" "$dir/usr/libexec/"
     cp "$web/deneb-web.init" "$dir/etc/init.d/deneb-web"
     (cd "$script_dir/.." && cp --parents motion-controller/stock/{cygnus-marlin.hex,README.md} LICENSES/GPL-3.0-or-later.txt "$dir/usr/share/deneb/")
-    cp "$tmp/wpa_clean" "$dir/usr/bin/usign"
     cp "$tmp/test-key.pub" "$dir/usr/share/deneb/update-key.pub"
     printf '%s\n' /usr/bin/usign /usr/share/deneb/update-key.pub >> "$dir/usr/bin/deneb-ui"
 }
+
+# Copy the baseline at each reset so changes to files or modes stay local.
+seed_clean() {
+    rm -rf "$1"
+    cp -a "$tmp/clean-rootfs" "$1"
+}
+build_rootfs "$tmp/clean-rootfs"
 
 # The licence notices index every package of the manifest a case uses.
 # keep_notices=1 leaves a deliberately broken index in place.
@@ -538,16 +499,13 @@ web_conf="$preview/etc/deneb/lighttpd.conf"
 sed -i '/"MinProtocol" => "TLSv1.2"/d' "$web_conf"
 expect_fail "TLS 1.3-only dashboard" 'missing "MinProtocol" => "TLSv1.2"' "$preview" "$tmp/interactive.manifest"
 cp "$script_dir/packages/deneb-web/files/preview.conf" "$web_conf"
-for marker in --usb-export --usb-publish; do
+for marker in --usb-export --usb-publish --usb-read --usb-materials; do
+    case $marker in
+        --usb-export|--usb-publish) expected='writable or named USB mount in the RAM preview' ;;
+        --usb-read|--usb-materials) expected='USB import in the RAM preview' ;;
+    esac
     echo "$marker" >> "$preview/usr/bin/deneb-ui"
-    expect_fail "preview with $marker" "writable or named USB mount in the RAM preview" \
-        "$preview" "$tmp/interactive.manifest"
-    sed -i '$d' "$preview/usr/bin/deneb-ui"
-done
-for marker in --usb-read --usb-materials; do
-    echo "$marker" >> "$preview/usr/bin/deneb-ui"
-    expect_fail "preview with $marker" "USB import in the RAM preview" \
-        "$preview" "$tmp/interactive.manifest"
+    expect_fail "preview with $marker" "$expected" "$preview" "$tmp/interactive.manifest"
     sed -i '$d' "$preview/usr/bin/deneb-ui"
 done
 install -m0755 "$script_dir/../tools/sample-image-services.sh" "$preview/usr/bin/deneb-sample-services"
@@ -573,11 +531,12 @@ profile_args=(--installed-rootfs)
 installed="$tmp/installed"
 cp -a "$wired" "$installed"
 imf="$tmp/interactive.manifest"
+rc_dir="$installed/etc/rc.d"
 expect_fail "preview as installed" "expected installed print service" "$installed" "$imf"
 rm "$installed"/usr/bin/deneb-{storage-session,sample-services}
 for tool in uci wifi; do cp "$tmp/wpa_clean" "$installed/sbin/$tool"; done
-ln -s ../init.d/deneb-web "$installed/etc/rc.d/S98deneb-web"
-ln -s ../init.d/deneb-mdns "$installed/etc/rc.d/S99deneb-mdns"
+ln -s ../init.d/deneb-web "$rc_dir/S98deneb-web"
+ln -s ../init.d/deneb-mdns "$rc_dir/S99deneb-mdns"
 cp "$script_dir/packages/deneb-ui/files/deneb.config" "$installed/etc/config/deneb"
 identity="$installed/etc/config/ultimaker"
 install -m0600 "$script_dir/packages/deneb-dfsvc/files/ultimaker.config" "$identity"
@@ -624,16 +583,26 @@ for option in --probe --program-stock --recover-stock --reset --write-flash --ca
     "$installed_verifier" "$option" 3<"$hex" </dev/null 2>/dev/null || status=$?
     [[ $status == 2 ]] || exit 1
 done
+
+reject_installed_link() {
+    local target=$1 link=$2 label=$3 pattern=$4
+    ln -s "$target" "$link"
+    expect_fail "$label" "$pattern" "$installed" "$imf"
+    rm "$link"
+}
+
 # The first-boot controller check: the repository's file, one startup link
 # before the print service, and both files in the package inventory.
+receipt_target=../init.d/deneb-controller-receipt
+single_link='expected a single startup link for the controller check'
 receipt_source="$script_dir/packages/deneb-avr/files/deneb-controller-receipt.init"
 receipt_init="$installed/etc/init.d/deneb-controller-receipt"
-receipt_link="$installed/etc/rc.d/S93deneb-controller-receipt"
+receipt_link="$rc_dir/S93deneb-controller-receipt"
 avr_list="$installed/lib/apk/packages/deneb-avr.list"
 expect_fail "installed system without the controller check" "expected the first-boot controller check" "$installed" "$imf"
 install -m0755 "$receipt_source" "$receipt_init"
-expect_fail "controller check that never starts" "expected a single startup link for the controller check" "$installed" "$imf"
-ln -s ../init.d/deneb-controller-receipt "$receipt_link"
+expect_fail "controller check that never starts" "$single_link" "$installed" "$imf"
+ln -s "$receipt_target" "$receipt_link"
 expect_fail "controller check missing from its package" "invalid AVR package inventory" "$installed" "$imf"
 printf '%s\n' /usr/sbin/deneb-motion-firmware-verify /etc/init.d/deneb-controller-receipt > "$avr_list"
 expect_pass "installed service filesystem" "$installed" "$imf"
@@ -644,59 +613,43 @@ expect_fail "controller check that cannot run" "expected the first-boot controll
 rm "$receipt_init"
 cp "$receipt_source" "$tmp/receipt-elsewhere"
 chmod +x "$tmp/receipt-elsewhere"
-ln -s "$tmp/receipt-elsewhere" "$receipt_init"
-expect_fail "linked controller check" "expected the first-boot controller check" "$installed" "$imf"
-rm "$receipt_init"
+reject_installed_link "$tmp/receipt-elsewhere" "$receipt_init" "linked controller check" "expected the first-boot controller check"
 install -m0755 "$receipt_source" "$receipt_init"
-mv "$receipt_link" "$installed/etc/rc.d/S95deneb-controller-receipt"
-expect_fail "controller check after the print service" "expected a single startup link for the controller check" "$installed" "$imf"
-mv "$installed/etc/rc.d/S95deneb-controller-receipt" "$receipt_link"
-ln -s ../init.d/deneb-controller-receipt "$installed/etc/rc.d/K10deneb-controller-receipt"
-expect_fail "second link to the controller check" "expected a single startup link for the controller check" "$installed" "$imf"
-rm "$installed/etc/rc.d/K10deneb-controller-receipt"
-ln -s ../init.d/deneb-controller-receipt "$installed/etc/rc.d/S99deneb-controller-receipt"
-expect_fail "later second link to the controller check" "expected a single startup link for the controller check" "$installed" "$imf"
-rm "$installed/etc/rc.d/S99deneb-controller-receipt"
+mv "$receipt_link" "$rc_dir/S95deneb-controller-receipt"
+expect_fail "controller check after the print service" "$single_link" "$installed" "$imf"
+mv "$rc_dir/S95deneb-controller-receipt" "$receipt_link"
+reject_installed_link "$receipt_target" "$rc_dir/K10deneb-controller-receipt" "second link to the controller check" "$single_link"
+reject_installed_link "$receipt_target" "$rc_dir/S99deneb-controller-receipt" "later second link to the controller check" "$single_link"
 ln -sf ../init.d/deneb-printsvc "$receipt_link"
-expect_fail "controller check link to another script" "expected a single startup link for the controller check" "$installed" "$imf"
-ln -sf ../init.d/deneb-controller-receipt "$receipt_link"
+expect_fail "controller check link to another script" "$single_link" "$installed" "$imf"
+ln -sf "$receipt_target" "$receipt_link"
 # A link under another name would run the check a second time in one boot.
-ln -s ../init.d/deneb-controller-receipt "$installed/etc/rc.d/S50first"
-expect_fail "second link under another name" "expected a single startup link for the controller check" "$installed" "$imf"
-rm "$installed/etc/rc.d/S50first"
-ln -s ../init.d/deneb-printsvc "$installed/etc/rc.d/K10deneb-controller-receipt"
-expect_fail "entry with the check's name that is something else" "expected a single startup link for the controller check" "$installed" "$imf"
-rm "$installed/etc/rc.d/K10deneb-controller-receipt"
-ln -s deneb-controller-receipt "$installed/etc/init.d/first"
-expect_fail "link to the controller check beside it" "expected a single startup link for the controller check" "$installed" "$imf"
-rm "$installed/etc/init.d/first"
-ln -s /etc/init.d/deneb-controller-receipt "$installed/usr/bin/first"
-expect_fail "link to the controller check elsewhere" "expected a single startup link for the controller check" "$installed" "$imf"
-rm "$installed/usr/bin/first"
+reject_installed_link "$receipt_target" "$rc_dir/S50first" "second link under another name" "$single_link"
+reject_installed_link ../init.d/deneb-printsvc "$rc_dir/K10deneb-controller-receipt" \
+    "entry with the check's name that is something else" "$single_link"
+reject_installed_link deneb-controller-receipt "$installed/etc/init.d/first" "link to the controller check beside it" "$single_link"
+reject_installed_link /etc/init.d/deneb-controller-receipt "$installed/usr/bin/first" "link to the controller check elsewhere" "$single_link"
 echo '/etc/init.d/deneb-controller-receipt boot' > "$installed/etc/rc.local"
 expect_fail "controller check called from another file" "controller check named in another file" "$installed" "$imf"
 rm "$installed/etc/rc.local"
 # A start-up link must say what it runs. An alias would start the print
 # service before the controller check and leave it unverified.
-ln -s ../init.d/deneb-printsvc "$installed/etc/rc.d/S92print-alias"
-expect_fail "print service under another link name" "startup entry does not carry the name of its script: S92print-alias" "$installed" "$imf"
-rm "$installed/etc/rc.d/S92print-alias"
+reject_installed_link ../init.d/deneb-printsvc "$rc_dir/S92print-alias" "print service under another link name" \
+    "startup entry does not carry the name of its script: S92print-alias"
 ln -s deneb-printsvc "$installed/etc/init.d/print-alias"
-ln -s ../init.d/print-alias "$installed/etc/rc.d/S92print-alias"
+ln -s ../init.d/print-alias "$rc_dir/S92print-alias"
 expect_fail "print service through a linked script" "startup entry does not lead to a regular script: S92print-alias" "$installed" "$imf"
 rm "$installed/etc/init.d/print-alias"
 cp "$installed/etc/init.d/deneb-printsvc" "$installed/etc/init.d/print-alias"
 expect_fail "copy of the print service script" "print service started from another file" "$installed" "$imf"
-rm "$installed/etc/init.d/print-alias" "$installed/etc/rc.d/S92print-alias"
-ln -s ../init.d/deneb-printsvc "$installed/etc/rc.d/94deneb-printsvc"
-expect_fail "start-up link without S or K" "startup entry does not carry the name of its script: 94deneb-printsvc" "$installed" "$imf"
-rm "$installed/etc/rc.d/94deneb-printsvc"
-ln -s deneb-ui "$installed/etc/rc.d/S50deneb-ui"
-expect_fail "start-up link that does not point into init.d" "startup entry does not carry the name of its script: S50deneb-ui" "$installed" "$imf"
-rm "$installed/etc/rc.d/S50deneb-ui"
-cp "$installed/etc/init.d/deneb-ui" "$installed/etc/rc.d/S50deneb-ui"
+rm "$installed/etc/init.d/print-alias" "$rc_dir/S92print-alias"
+reject_installed_link ../init.d/deneb-printsvc "$rc_dir/94deneb-printsvc" "start-up link without S or K" \
+    "startup entry does not carry the name of its script: 94deneb-printsvc"
+reject_installed_link deneb-ui "$rc_dir/S50deneb-ui" "start-up link that does not point into init.d" \
+    "startup entry does not carry the name of its script: S50deneb-ui"
+cp "$installed/etc/init.d/deneb-ui" "$rc_dir/S50deneb-ui"
 expect_fail "start-up entry that is a file" "startup entry is not a link: S50deneb-ui" "$installed" "$imf"
-rm "$installed/etc/rc.d/S50deneb-ui"
+rm "$rc_dir/S50deneb-ui"
 expect_pass "installed start-up links restored" "$installed" "$imf"
 sed -i 's/^START=94$/START=93/' "$installed/etc/init.d/deneb-printsvc"
 expect_fail "print service no later than the controller check" "the controller check must start before the print service" "$installed" "$imf"
@@ -763,12 +716,12 @@ expect_pass "installed image without the controller repair" "$installed" "$imf"
 printf '%s\n' '--program-stock' >> "$installed_verifier"
 expect_fail "programmer on installed system" "unexpected stock controller programmer" "$installed" "$imf"
 cp "$tmp/verify" "$installed_verifier"
-mv "$installed/etc/rc.d/S98deneb-web" "$installed/etc/rc.d/S91deneb-web"
+mv "$rc_dir/S98deneb-web" "$rc_dir/S91deneb-web"
 expect_fail "Web startup link disagrees with script" "incorrect startup order for deneb-web" "$installed" "$imf"
 sed -i 's/^START=98$/START=91/' "$installed/etc/init.d/deneb-web"
 expect_fail "Web before print service" "out-of-order installed service: deneb-web" "$installed" "$imf"
 sed -i 's/^START=91$/START=98/' "$installed/etc/init.d/deneb-web"
-mv "$installed/etc/rc.d/S91deneb-web" "$installed/etc/rc.d/S98deneb-web"
+mv "$rc_dir/S91deneb-web" "$rc_dir/S98deneb-web"
 for state in setup-v1.complete card.cid web-auth.conf touch-sound startup-sound .startup-sound.tmp \
              reject-job-warnings .reject-job-warnings.tmp \
              booted-version update-notice motion-controller-firmware.sha256 .motion-controller-firmware.sha256.new; do
@@ -776,9 +729,7 @@ for state in setup-v1.complete card.cid web-auth.conf touch-sound startup-sound 
     expect_fail "inherited $state" "preinstalled owner state: $state" "$installed" "$imf"
     rm "$installed/etc/deneb/$state"
 done
-ln -s ../init.d/deneb-api "$installed/etc/rc.d/S97deneb-api"
-expect_fail "second API startup" "unexpected startup link for deneb-api" "$installed" "$imf"
-rm "$installed/etc/rc.d/S97deneb-api"
+reject_installed_link ../init.d/deneb-api "$rc_dir/S97deneb-api" "second API startup" "unexpected startup link for deneb-api"
 echo '--status-only' >> "$installed/usr/bin/deneb-printsvc"
 expect_fail "installed status monitor" "expected installed print service" "$installed" "$imf"
 sed -i '$d' "$installed/usr/bin/deneb-printsvc"
@@ -886,17 +837,14 @@ grep -Fxq 'NOTE: image trusts the test-only update key' "$tmp/out.log" ||
     { echo 'FAIL: test-only update key not reported' >&2; exit 1; }
 mv "$installed/usr/bin/usign" "$tmp/usign.saved"
 expect_fail "installed image without usign" "missing update signature verifier" "$installed" "$imf"
-ln -s deneb-ui "$installed/usr/bin/usign"
-expect_fail "linked usign" "missing update signature verifier" "$installed" "$imf"
-rm "$installed/usr/bin/usign"
+reject_installed_link deneb-ui "$installed/usr/bin/usign" "linked usign" "missing update signature verifier"
 mv "$tmp/usign.saved" "$installed/usr/bin/usign"
 grep -v '^usign ' "$imf" > "$tmp/no-usign.manifest"
 expect_fail "manifest without usign" "required package missing from manifest: usign" "$installed" "$tmp/no-usign.manifest"
 rm "$key"
 expect_fail "installed image without the trusted key" "malformed trusted update key" "$installed" "$imf"
-ln -s ../../../../usr/share/deneb/motion-controller/stock/README.md "$key"
-expect_fail "linked trusted key" "malformed trusted update key" "$installed" "$imf"
-rm "$key"
+reject_installed_link ../../../../usr/share/deneb/motion-controller/stock/README.md "$key" \
+    "linked trusted key" "malformed trusted update key"
 bad_keys=(
     "$(sed 1d "$tmp/test-key.pub")"
     "$(cat "$tmp/test-key.pub")"$'\nextra'
@@ -1016,31 +964,23 @@ sed '/^lighttpd /d' "$manifest" > "$tmp/modules-only.manifest"
 expect_fail "proxy modules without lighttpd" "required package missing from manifest: lighttpd" "$root" "$tmp/modules-only.manifest"
 expect_pass "clean rootfs with AVR package inventory" "$root" "$manifest"
 notices="$root/usr/share/doc/deneb"
-keep_notices=1
+reject_notice() {
+    local keep_notices=1
+    expect_fail "$1" "$2" "$root" "$manifest"
+    keep_notices=0
+    write_notices "$root" "$manifest"
+}
 rm "$notices/README.txt"
-expect_fail "missing licence notices" "missing licence notices file /usr/share/doc/deneb/README.txt" "$root" "$manifest"
-keep_notices=0
-write_notices "$root" "$manifest"
-keep_notices=1
+reject_notice "missing licence notices" "missing licence notices file /usr/share/doc/deneb/README.txt"
 sed -i '/^ubus /d' "$notices/README.txt"
-expect_fail "package missing from licence notices" "do not list each installed package" "$root" "$manifest"
-keep_notices=0
-write_notices "$root" "$manifest"
-keep_notices=1
+reject_notice "package missing from licence notices" "do not list each installed package"
 sed -i 's/^ubus 1 /ubus 2 /' "$notices/README.txt"
-expect_fail "stale package version in licence notices" "do not list each installed package" "$root" "$manifest"
-keep_notices=0
-write_notices "$root" "$manifest"
-keep_notices=1
+reject_notice "stale package version in licence notices" "do not list each installed package"
 rm "$notices/notices/example-1.0.txt"
-expect_fail "missing notice file" "name a missing file: notices/example-1.0.txt" "$root" "$manifest"
-keep_notices=0
-write_notices "$root" "$manifest"
-keep_notices=1
+reject_notice "missing notice file" "name a missing file: notices/example-1.0.txt"
 echo 'No exception.' > "$notices/SOURCE-OFFER.txt"
-expect_fail "offer without the controller exception" "does not route the stock controller" "$root" "$manifest"
-keep_notices=0
-write_notices "$root" "$manifest"
+reject_notice "offer without the controller exception" "does not route the stock controller"
+
 keep_notices=1
 index="the licence notices index does not link each file once"
 echo 'Copyright 2026 Unlisted' > "$notices/notices/unlisted-1.0.txt"
@@ -1161,12 +1101,20 @@ ln -s ../init.d/lighttpd "$root/etc/rc.d/S99lighttpd"
 expect_fail 'unintended web server' 'unexpected startup link for lighttpd' "$root" "$manifest"
 rm "$root/etc/rc.d/S99lighttpd" "$root/etc/rc.d/S94deneb-printsvc"
 expect_fail 'missing status reader' 'expected a single startup link for deneb-printsvc' "$root" "$manifest"
-seed_clean "$root"
-cp "$tmp/wpa_clean" "$root/usr/bin/deneb-printsvc"
-expect_fail 'unrestricted print service' 'missing status-only RAM monitor' "$root" "$manifest"
-seed_clean "$root"
-sed -i '/ram-check result=/d' "$root/usr/bin/deneb-ui"
-expect_fail 'missing guided checks' 'missing status-only RAM monitor' "$root" "$manifest"
+
+# Run one mutation in isolation against the default RAM profile.
+reject_in_clean() {
+    local label=$1 pattern=$2
+    shift 2
+    seed_clean "$root"
+    "$@"
+    expect_fail "$label" "$pattern" "$root" "$manifest"
+}
+
+reject_in_clean 'unrestricted print service' 'missing status-only RAM monitor' \
+    cp "$tmp/wpa_clean" "$root/usr/bin/deneb-printsvc"
+reject_in_clean 'missing guided checks' 'missing status-only RAM monitor' \
+    sed -i '/ram-check result=/d' "$root/usr/bin/deneb-ui"
 seed_clean "$root"
 echo bad > "$root/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex"
 expect_fail 'modified controller image' 'missing or changed motion-controller/stock/cygnus-marlin.hex' "$root" "$manifest"
@@ -1223,12 +1171,8 @@ expect_fail 'linked package manager directory' 'linked package key directory: /e
 rm "$root/etc/apk"
 echo test > "$root/etc/deneb/lighttpd.conf"
 expect_fail 'replaced HTTPS config' 'changed HTTPS service' "$root" "$manifest"
-seed_clean "$root"
-cp "$tmp/wpa_clean" "$root/usr/sbin/lighttpd"
-expect_fail "missing redirect" "missing built-in Web redirect" "$root" "$manifest"
-seed_clean "$root"
-rm "$root/usr/lib/lighttpd/mod_mbedtls.so"
-expect_fail 'absent TLS module' 'missing Web TLS runtime' "$root" "$manifest"
+reject_in_clean "missing redirect" "missing built-in Web redirect" cp "$tmp/wpa_clean" "$root/usr/sbin/lighttpd"
+reject_in_clean 'absent TLS module' 'missing Web TLS runtime' rm "$root/usr/lib/lighttpd/mod_mbedtls.so"
 seed_clean "$root"
 
 
@@ -1244,48 +1188,26 @@ for pkg in kmod-gpio-button-hotplug kmod-button-hotplug kmod-pwm-mediatek-ramips
     expect_fail "$pkg" "forbidden package installed in manifest: $pkg" "$root" "$tmp/bad.manifest"
 done
 
-# Supplicant compiled with AP support must fail.
-seed_clean "$root"
-cp "$tmp/wpa_with_ap" "$root/usr/sbin/wpa_supplicant"
-expect_fail "wpa_supplicant with AP support" "contains AP/mesh support" "$root" "$manifest"
+for support in AP Mesh; do
+    reject_in_clean "wpa_supplicant with $support support" "contains AP/mesh support" \
+        cp "$tmp/wpa_with_${support,,}" "$root/usr/sbin/wpa_supplicant"
+done
+reject_in_clean "wpa_supplicant without WPA3-SAE support" "missing expected WPA3-SAE support" \
+    cp "$tmp/wpa_no_sae" "$root/usr/sbin/wpa_supplicant"
 
-# Supplicant compiled with Mesh support must fail.
-seed_clean "$root"
-cp "$tmp/wpa_with_mesh" "$root/usr/sbin/wpa_supplicant"
-expect_fail "wpa_supplicant with Mesh support" "contains AP/mesh support" "$root" "$manifest"
+reject_in_clean "static IP on lan with dhcp wwan" "non-loopback interface lan uses static proto" \
+    sed -i "/config interface 'lan'/,/^$/s/option proto 'dhcp'/option proto 'static'\n\toption ipaddr '10.0.0.2'/" "$root/etc/config/network"
+reject_in_clean "wireless AP mode" "configures access-point mode" \
+    sed -i "s/option mode 'sta'/option mode 'ap'/" "$root/etc/config/wireless"
+reject_in_clean "incorrect client section" "lacks the named sta client" \
+    sed -i "s/config wifi-iface 'sta'/config wifi-iface 'default_radio0'/" "$root/etc/config/wireless"
 
-# Supplicant missing WPA3-SAE support must fail.
-seed_clean "$root"
-cp "$tmp/wpa_no_sae" "$root/usr/sbin/wpa_supplicant"
-expect_fail "wpa_supplicant without WPA3-SAE support" "missing expected WPA3-SAE support" "$root" "$manifest"
-
-# Static non-loopback IP on lan while wwan stays dhcp must fail.
-seed_clean "$root"
-sed -i "/config interface 'lan'/,/^$/s/option proto 'dhcp'/option proto 'static'\n\toption ipaddr '10.0.0.2'/" "$root/etc/config/network"
-expect_fail "static IP on lan with dhcp wwan" "non-loopback interface lan uses static proto" "$root" "$manifest"
-
-# Wireless mode 'ap' must fail.
-seed_clean "$root"
-sed -i "s/option mode 'sta'/option mode 'ap'/" "$root/etc/config/wireless"
-expect_fail "wireless AP mode" "configures access-point mode" "$root" "$manifest"
-
-seed_clean "$root"
-sed -i "s/config wifi-iface 'sta'/config wifi-iface 'default_radio0'/" "$root/etc/config/wireless"
-expect_fail "incorrect client section" "lacks the named sta client" "$root" "$manifest"
-
-# Enabled dropbear boot symlink must fail.
-seed_clean "$root"
-ln -s ../init.d/dropbear "$root/etc/rc.d/S19dropbear"
-expect_fail "dropbear boot symlink" "dropbear boot symlink exists" "$root" "$manifest"
-# The same server under another link name must fail too.
-seed_clean "$root"
-ln -s ../init.d/dropbear "$root/etc/rc.d/S19ssh"
-expect_fail "dropbear boot symlink under another name" "startup entry does not carry the name of its script: S19ssh" "$root" "$manifest"
-
-# Empty root password in /etc/shadow must fail.
-seed_clean "$root"
-sed -i 's/^root:[^:]*:/root::/' "$root/etc/shadow"
-expect_fail "empty root password" "does not have a valid non-empty crypt password hash" "$root" "$manifest"
+reject_in_clean "dropbear boot symlink" "dropbear boot symlink exists" \
+    ln -s ../init.d/dropbear "$root/etc/rc.d/S19dropbear"
+reject_in_clean "dropbear boot symlink under another name" "startup entry does not carry the name of its script: S19ssh" \
+    ln -s ../init.d/dropbear "$root/etc/rc.d/S19ssh"
+reject_in_clean "empty root password" "does not have a valid non-empty crypt password hash" \
+    sed -i 's/^root:[^:]*:/root::/' "$root/etc/shadow"
 
 # Every image must carry the first-boot step for the printer's ID and
 # name as it is in the repository, and no ID of its own.

@@ -26,9 +26,8 @@ trap cleanup EXIT
 build_a=/build/host-a/openwrt
 build_b=/srv/checkout/deneb
 
-seed_clean() {
+build_rootfs() {
     local dir=$1
-    rm -rf "$dir"
     mkdir -p "$dir/etc/init.d" "$dir/usr/lib" "$dir/bin"
     printf 'Deneb\n' > "$dir/etc/banner"
     printf '#!/bin/sh\n' > "$dir/etc/init.d/boot"
@@ -83,12 +82,12 @@ expect_fail() {
     fi
 }
 
-expect_usage() {
-    local name=$1 status=0
-    shift
+expect_exit() {
+    local expected=$1 name=$2 status=0
+    shift 2
     bash "$checker" "$@" > "$tmp/out" 2> "$tmp/err" || status=$?
-    if [ "$status" -ne 2 ]; then
-        printf 'FAIL: %s: expected exit 2, got %d\n' "$name" "$status" >&2
+    if [ "$status" -ne "$expected" ]; then
+        printf 'FAIL: %s: expected exit %d, got %d\n' "$name" "$expected" "$status" >&2
         exit 1
     fi
 }
@@ -96,13 +95,23 @@ expect_usage() {
 paths=(--build-path "$build_a" --build-path "$build_b")
 root="$tmp/root"
 
+# Preserve the baseline permissions even with the restrictive test umask.
+seed_clean() {
+    rm -rf "$1"
+    cp -a "$tmp/clean-rootfs" "$1"
+}
+build_rootfs "$tmp/clean-rootfs"
 seed_clean "$root"
 expect_pass 'clean root filesystem' "$root" "${paths[@]}"
 expect_pass 'clean root filesystem, trailing slash' "$root/" "${paths[@]}"
 
-seed_clean "$root"
-chmod 664 "$root/etc/banner"
-expect_fail 'group-writable file' "$root" 'FAIL [mode]: /etc/banner is writable by its group or by everyone (mode 664)' "${paths[@]}"
+reject_mode() {
+    local name=$1 path=$2 mode=$3
+    seed_clean "$root"
+    chmod "$mode" "$root$path"
+    expect_fail "$name" "$root" "FAIL [mode]: $path is writable by its group or by everyone (mode $mode)" "${paths[@]}"
+}
+reject_mode 'group-writable file' /etc/banner 664
 grep -Fq 'Build again with --clean' "$tmp/err" || { echo 'FAIL: no advice for a mode finding' >&2; exit 1; }
 
 # A package may ship a directory everyone may write, with the sticky bit.
@@ -114,21 +123,11 @@ chmod 777 "$root/tmp"
 expect_fail 'directory everyone may write, no sticky bit' "$root" 'FAIL [mode]: /tmp is writable by its group or by everyone (mode 777)' "${paths[@]}"
 chmod 1775 "$root/tmp"
 expect_pass 'sticky directory its group may write' "$root" "${paths[@]}"
-seed_clean "$root"
-chmod 1664 "$root/etc/banner"
-expect_fail 'sticky file its group may write' "$root" 'FAIL [mode]: /etc/banner is writable by its group or by everyone (mode 1664)' "${paths[@]}"
 
-seed_clean "$root"
-chmod 646 "$root/etc/banner"
-expect_fail 'world-writable file' "$root" 'FAIL [mode]: /etc/banner is writable by its group or by everyone (mode 646)' "${paths[@]}"
-
-seed_clean "$root"
-chmod 775 "$root/etc/init.d"
-expect_fail 'group-writable directory' "$root" 'FAIL [mode]: /etc/init.d is writable by its group or by everyone (mode 775)' "${paths[@]}"
-
-seed_clean "$root"
-chmod 775 "$root"
-expect_fail 'group-writable top directory' "$root" 'FAIL [mode]: / is writable by its group or by everyone (mode 775)' "${paths[@]}"
+reject_mode 'sticky file its group may write' /etc/banner 1664
+reject_mode 'world-writable file' /etc/banner 646
+reject_mode 'group-writable directory' /etc/init.d 775
+reject_mode 'group-writable top directory' / 775
 
 # More findings than the script lists one by one are still all counted.
 seed_clean "$root"
@@ -162,18 +161,16 @@ write_banner 'openwrt/bld_dir/toolchain/gcc/libstdc++-v3/src/debug.cc\n'
 expect_pass 'remapped path that only starts like the work directory' "$root" "${short[@]}"
 write_banner 'made by /blder and /bld-2 and /bld.old and /bld+x and /bld~\n'
 expect_pass 'longer names that start like the work directory' "$root" "${short[@]}"
-write_banner 'cc -I/bld/include x.c\n'
-expect_fail 'path after an option letter' "$root" 'FAIL [build-path]: /etc/banner' "${short[@]}"
-write_banner 'dir=/bld\n'
-expect_fail 'path at the end of a line' "$root" 'FAIL [build-path]: /etc/banner' "${short[@]}"
-write_banner 'dir=/bld'
-expect_fail 'path at the end of the file' "$root" 'FAIL [build-path]: /etc/banner' "${short[@]}"
-write_banner 'dir="/bld" x\n'
-expect_fail 'path before a quote' "$root" 'FAIL [build-path]: /etc/banner' "${short[@]}"
-write_banner 'A\0000/bld\0000B'
-expect_fail 'path before a NUL byte' "$root" 'FAIL [build-path]: /etc/banner' "${short[@]}"
-write_banner '/bld:/usr/bin\n'
-expect_fail 'path before a colon' "$root" 'FAIL [build-path]: /etc/banner' "${short[@]}"
+reject_banner() {
+    write_banner "$2"
+    expect_fail "$1" "$root" 'FAIL [build-path]: /etc/banner' "${short[@]}"
+}
+reject_banner 'path after an option letter' 'cc -I/bld/include x.c\n'
+reject_banner 'path at the end of a line' 'dir=/bld\n'
+reject_banner 'path at the end of the file' 'dir=/bld'
+reject_banner 'path before a quote' 'dir="/bld" x\n'
+reject_banner 'path before a NUL byte' 'A\0000/bld\0000B'
+reject_banner 'path before a colon' '/bld:/usr/bin\n'
 
 # The characters of a path stand for themselves.
 # shellcheck disable=SC2016
@@ -224,21 +221,17 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 seed_clean "$root"
-expect_usage 'no arguments'
-expect_usage 'no build path' --rootfs "$root"
-expect_usage 'no root filesystem' --build-path "$build_a"
-expect_usage 'relative build path' --rootfs "$root" --build-path build/openwrt
-expect_usage 'root directory as build path' --rootfs "$root" --build-path /
-expect_usage 'empty build path' --rootfs "$root" --build-path ''
-expect_usage 'unknown option' --rootfs "$root" --build-path "$build_a" --other
-expect_usage 'file option without a file' --rootfs "$root" --build-path "$build_a" --file
+expect_exit 2 'no arguments'
+expect_exit 2 'no build path' --rootfs "$root"
+expect_exit 2 'no root filesystem' --build-path "$build_a"
+expect_exit 2 'relative build path' --rootfs "$root" --build-path build/openwrt
+expect_exit 2 'root directory as build path' --rootfs "$root" --build-path /
+expect_exit 2 'empty build path' --rootfs "$root" --build-path ''
+expect_exit 2 'unknown option' --rootfs "$root" --build-path "$build_a" --other
+expect_exit 2 'file option without a file' --rootfs "$root" --build-path "$build_a" --file
 
-status=0
-bash "$checker" --rootfs "$tmp/missing" "${paths[@]}" > "$tmp/out" 2> "$tmp/err" || status=$?
-[ "$status" -eq 1 ] || { echo 'FAIL: a missing root filesystem must fail' >&2; exit 1; }
+expect_exit 1 'a missing root filesystem must fail' --rootfs "$tmp/missing" "${paths[@]}"
 ln -s "$root" "$tmp/rootlink"
-status=0
-bash "$checker" --rootfs "$tmp/rootlink" "${paths[@]}" > "$tmp/out" 2> "$tmp/err" || status=$?
-[ "$status" -eq 1 ] || { echo 'FAIL: a link in place of the root filesystem must fail' >&2; exit 1; }
+expect_exit 1 'a link in place of the root filesystem must fail' --rootfs "$tmp/rootlink" "${paths[@]}"
 
 printf 'PASS: check-build-host self-test\n'

@@ -29,9 +29,8 @@ trap cleanup EXIT
 
 # Seed a clean OpenWrt-like rootfs with apk metadata, shell scripts, and a
 # normal ELF binary so false positives are also tested.
-seed_clean() {
+build_rootfs() {
     local dir=$1
-    rm -rf "$dir"
     mkdir -p "$dir/bin" "$dir/etc/init.d" "$dir/lib/apk/db" "$dir/usr/bin" "$dir/usr/lib"
     cat > "$dir/lib/apk/db/installed" <<'EOF'
 P:base-files
@@ -108,12 +107,14 @@ dropbear - 2025.88-r1
 wpa-supplicant-mbedtls - 2025.08.26-r1
 EOF
 
+run_check() {
+    local dir=$1 mf=${2:-}
+    bash "$checker" --rootfs "$dir" ${mf:+--manifest "$mf"} > "$tmp/out.log" 2>&1
+}
+
 expect_pass() {
-    local label=$1 root=$2 mf=${3:-}
-    local out="$tmp/out.log"
-    local -a cmd=(bash "$checker" --rootfs "$root")
-    [ -z "$mf" ] || cmd+=(--manifest "$mf")
-    if ! "${cmd[@]}" > "$out" 2>&1; then
+    local label=$1 out="$tmp/out.log"
+    if ! run_check "$2" "${3:-}"; then
         cat "$out" >&2
         printf 'FAIL: expected PASS for %s\n' "$label" >&2
         exit 1
@@ -122,11 +123,8 @@ expect_pass() {
 }
 
 expect_fail() {
-    local label=$1 tag=$2 root=$3 mf=${4:-}
-    local out="$tmp/out.log"
-    local -a cmd=(bash "$checker" --rootfs "$root")
-    [ -z "$mf" ] || cmd+=(--manifest "$mf")
-    if "${cmd[@]}" > "$out" 2>&1; then
+    local label=$1 tag=$2 out="$tmp/out.log"
+    if run_check "$3" "${4:-}"; then
         cat "$out" >&2
         printf 'FAIL: expected failure [%s] for %s, but check passed\n' "$tag" "$label" >&2
         exit 1
@@ -140,6 +138,13 @@ expect_fail() {
 }
 
 root="$tmp/rootfs"
+
+# Keep the package databases and ELF fixtures independent across mutations.
+seed_clean() {
+    rm -rf "$1"
+    cp -a "$tmp/clean-rootfs" "$1"
+}
+build_rootfs "$tmp/clean-rootfs"
 
 # Baseline clean rootfs (apk database + manifest).
 seed_clean "$root"
@@ -192,30 +197,21 @@ cp "$clean_manifest" "$bad_manifest"
 printf 'python3-base - 3.12.7-r1\n' >> "$bad_manifest"
 expect_fail "form 1c: manifest containing python3-base" "form-1-package" "$root" "$bad_manifest"
 
-# Form 2a: executable named python*.
-seed_clean "$root"
-cp "$tmp/clean-bin" "$root/usr/bin/python3"
-expect_fail "form 2a: executable named python3" "form-2-interpreter" "$root" "$clean_manifest"
+reject_binary() {
+    local label=$1 tag=$2 binary=$3 destination=$4
+    seed_clean "$root"
+    cp "$tmp/$binary" "$root/usr/$destination"
+    expect_fail "$label" "$tag" "$root" "$clean_manifest"
+}
 
-# Form 2b: stripped Python interpreter under another name (runtime strings).
-seed_clean "$root"
-cp "$tmp/stripped-interp" "$root/usr/bin/not-a-snake"
-expect_fail "form 2b: stripped interpreter under another name" "form-2-interpreter" "$root" "$clean_manifest"
+# Test the filename, runtime strings and exported symbol independently.
+reject_binary "form 2a: executable named python3" form-2-interpreter clean-bin bin/python3
+reject_binary "form 2b: stripped interpreter under another name" form-2-interpreter stripped-interp bin/not-a-snake
+reject_binary "form 2c: renamed interpreter defining Py_Main" form-2-interpreter sym-interp bin/renamed-interp
 
-# Form 2c: Python interpreter under another name (exported ELF symbol).
-seed_clean "$root"
-cp "$tmp/sym-interp" "$root/usr/bin/renamed-interp"
-expect_fail "form 2c: renamed interpreter defining Py_Main" "form-2-interpreter" "$root" "$clean_manifest"
-
-# Form 3a: libpython* shared library.
-seed_clean "$root"
-cp "$tmp/libpython3.12.so.1.0" "$root/usr/lib/libpython3.12.so.1.0"
-expect_fail "form 3a: libpython shared library" "form-3-libpython" "$root" "$clean_manifest"
-
-# Form 3b: ELF executable dynamically linked against libpython* (without the .so present).
-seed_clean "$root"
-cp "$tmp/linked-to-libpython" "$root/usr/bin/embedded-tool"
-expect_fail "form 3b: binary linked against libpython" "form-3-libpython" "$root" "$clean_manifest"
+# The linked executable is checked without the library present.
+reject_binary "form 3a: libpython shared library" form-3-libpython libpython3.12.so.1.0 lib/libpython3.12.so.1.0
+reject_binary "form 3b: binary linked against libpython" form-3-libpython linked-to-libpython bin/embedded-tool
 
 # Form 4: Python library directory.
 seed_clean "$root"
