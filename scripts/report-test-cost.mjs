@@ -36,7 +36,8 @@ const count = n => n.toLocaleString('en-US');
 const signed = n => (n > 0 ? '+' : '') + count(n);
 const ratio = (tests, production) => production > 0 ? (100 * tests / production).toFixed(2) + '%' : 'n/a';
 
-export function report(diff, { base, head }) {
+export function report(diff) {
+  const { base, head } = diff.refs;
   const { before, after, added, removed, growth, product, churn, budget } = diff;
   const state = verdict(diff);
   const room = allowance(after.production) - after.tests;
@@ -52,10 +53,10 @@ export function report(diff, { base, head }) {
   if (state === 'NO_CHANGES') notes.push('No measured line changes remain.');
   return [
     marker,
-    `<!-- test-cost state=${state} head=${head.sha} base=${base.sha} -->`,
+    `<!-- test-cost state=${state} head=${head} base=${base} -->`,
     `### Test cost · ${state.replaceAll('_', ' ')}`,
     '',
-    `Base [\`${base.sha.slice(0, 8)}\`](${repo}/commit/${base.sha}) · Head [\`${head.sha.slice(0, 8)}\`](${repo}/commit/${head.sha})`,
+    `Base [\`${base.slice(0, 8)}\`](${repo}/commit/${base}) · Head [\`${head.slice(0, 8)}\`](${repo}/commit/${head})`,
     '',
     ...notes.flatMap(note => [note, '']),
     '| Nonblank lines | Base | Added | Removed | Net | After merge |',
@@ -91,7 +92,7 @@ export function publish(api, pr, diff, manual = false) {
   const [existing] = markedEntries(api, comments, marker);
   const show = !diff || manual || existing || explained(pr.body) || verdict(diff) !== 'NO_CHANGES';
   if (show) {
-    const body = diff ? report(diff, pr) :
+    const body = diff ? report(diff) :
       marker + '\nTest cost unavailable until the merge conflict is resolved.\n\n' + refresh;
     if (!existing) api(comments, 'POST', { body });
     else if (existing.body !== body) api(`issues/comments/${existing.id}`, 'PATCH', { body });
@@ -104,10 +105,10 @@ export function publish(api, pr, diff, manual = false) {
   if (fix) {
     if (active.length || isActions(pr.user)) return;
     const review = api(reviews, 'POST', {
-      event: 'REQUEST_CHANGES', commit_id: pr.head.sha,
+      event: 'REQUEST_CHANGES', commit_id: diff.refs.head,
       body: reviewMarker + '\n**Test cost** — ' + fix,
     });
-    if (review.state !== 'CHANGES_REQUESTED' || review.commit_id !== pr.head.sha) {
+    if (review.state !== 'CHANGES_REQUESTED' || review.commit_id !== diff.refs.head) {
       throw Error('GitHub did not confirm the test cost review on this commit');
     }
   } else {
@@ -123,9 +124,12 @@ function github(path, method = 'GET', fields = {}) {
   return JSON.parse(run('gh', ['api', 'repos/jatmn/Deneb/' + path, '-X', method, ...options]));
 }
 
-export function matches(pr, merge, base, head) {
+export function matches(api, pr, { merge, base, head }) {
+  // The PR's recorded base SHA can lag a rebuilt merge. Check its first
+  // parent against the live branch, including after measuring the trees.
   return pr.state === 'open' && pr.base.ref === 'main' && pr.mergeable === true &&
-    pr.merge_commit_sha === merge && pr.base.sha === base && pr.head.sha === head;
+    pr.merge_commit_sha === merge && pr.head.sha === head &&
+    api('git/ref/heads/main').object.sha === base;
 }
 
 async function main() {
@@ -148,10 +152,11 @@ async function main() {
       continue;
     }
     const [merge, base, head] = run('git', ['rev-parse', 'FETCH_HEAD', 'FETCH_HEAD^1', 'FETCH_HEAD^2']).split('\n');
-    if (!matches(pr, merge, base, head)) continue;
-    const diff = measure(base, merge, pr.body);
+    const refs = { merge, base, head };
+    if (!matches(github, pr, refs)) continue;
+    const diff = { ...measure(base, merge, pr.body), refs };
     const live = current();
-    if (!matches(live, merge, base, head) || explained(pr.body) !== explained(live.body)) continue;
+    if (!matches(github, live, refs) || explained(pr.body) !== explained(live.body)) continue;
     return publish(github, live, diff, Boolean(event.issue));
   }
   throw Error('No current GitHub merge was available for the test cost report');

@@ -53,16 +53,14 @@ test('count inline C guards, shell self-test helpers and local fixtures', () => 
   }
 });
 
-test('the report follows the verified merge and clears only its own review', () => {
+test('a rebuilt merge supersedes stale PR base metadata and clears only its own review', () => {
   const user = { login: 'github-actions[bot]', id: 41898282 };
-  const pr = { number: 7, user: { login: 'dev' }, base: { ref: 'main', sha: 'base' }, head: { sha: 'new' },
+  const pr = { number: 7, user: { login: 'dev' }, base: { ref: 'main', sha: 'old-base' }, head: { sha: 'new' },
     mergeable: true, merge_commit_sha: 'merge', state: 'open' };
-  assert.ok(matches(pr, 'merge', 'base', 'new'));
-  assert.ok(!matches(pr, 'old-merge', 'base', 'new'));
-  assert.ok(!matches(pr, 'merge', 'old-base', 'new'));
-  assert.ok(!matches(pr, 'merge', 'base', 'old'));
+  const refs = { merge: 'merge', base: 'base', head: 'new' };
   const comments = [], reviews = [], writes = [];
   function api(path, method, fields) {
+    if (path === 'git/ref/heads/main') return { object: { sha: 'base' } };
     if (!method) return path.startsWith('issues/') ? comments : reviews;
     writes.push([method, path]);
     if (method === 'POST' && fields.event === 'REQUEST_CHANGES') {
@@ -72,13 +70,17 @@ test('the report follows the verified merge and clears only its own review', () 
     }
     if (method === 'POST') comments.push({ user, id: 6, ...fields });
   }
+  assert.ok(matches(api, pr, refs));
+  assert.ok(!matches(api, pr, { ...refs, merge: 'old-merge' }));
+  assert.ok(!matches(api, pr, { ...refs, base: 'old-base' }));
+  assert.ok(!matches(api, pr, { ...refs, head: 'old' }));
   const before = { tests: 0, production: 100 }, after = { tests: 30, production: 100 };
-  const run = () => publish(api, pr, { before, after, ...policy(before, after, pr.body),
+  const run = () => publish(api, pr, { refs, before, after, ...policy(before, after, pr.body),
     added: { tests: 30, production: 0 }, removed: { tests: 0, production: 0 }, churn: 30 });
   run();
   run();
   const [{ body }] = comments;
-  assert.match(body, /state=CHANGES_REQUESTED head=new/);
+  assert.match(body, /state=CHANGES_REQUESTED head=new base=base /);
   assert.match(body, /Base .*\/commit\/base\).*Head .*\/commit\/new\)/);
   const event = { action: 'edited', issue: { ...pr, pull_request: {} }, changes: { body: { from: body } },
     comment: { user, body: body.replace('[ ]', '[x]') } };
