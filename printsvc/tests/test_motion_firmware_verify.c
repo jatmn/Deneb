@@ -837,15 +837,119 @@ static void collect_child(pid_t child, int output_fd, const char *expected, int 
     }
 }
 
+enum { image_input = 3, reset_input = 4, cache_input = 5 };
+
+static void move_fd(int source, int target)
+{
+    if (source < 0 || dup2(source, target) < 0)
+        _exit(126);
+    if (source != target)
+        close(source);
+}
+
+static void connect_stdio(int serial, int output)
+{
+    if (serial < 0 || dup2(serial, STDIN_FILENO) < 0 ||
+        dup2(output, STDOUT_FILENO) < 0 || dup2(output, STDERR_FILENO) < 0)
+        _exit(126);
+    if (serial != STDIN_FILENO)
+        close(serial);
+    if (output > STDERR_FILENO)
+        close(output);
+}
+
+static void connect_verifier(int serial, int output, const char *image_path)
+{
+    connect_stdio(serial, output);
+    if (image_path)
+        move_fd(open(image_path, O_RDONLY), image_input);
+    else
+        close(image_input);
+}
+
+static void exec_verifier(const char *binary, const char *const *extra_args)
+{
+    char *argv[12];
+    int argc = 0;
+    argv[argc++] = (char *)binary;
+    if (extra_args) {
+        for (int i = 0; extra_args[i] != NULL; ++i)
+            argv[argc++] = (char *)extra_args[i];
+    }
+    argv[argc] = NULL;
+    execv(binary, argv);
+    _exit(127);
+}
+
+/* The caller retains the reset writer to check its flags or close it for EOF. */
+static pid_t start_reset_session(const char *binary, const char *image_path,
+                                 int peer[2], int output[2], int reset_pipe[2])
+{
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        close(peer[0]);
+        close(output[0]);
+        close(reset_pipe[0]);
+        int reset_wr = reset_pipe[1];
+        if (reset_wr <= reset_input) {
+            reset_wr = fcntl(reset_wr, F_DUPFD_CLOEXEC, 10);
+            if (reset_wr < 0)
+                _exit(126);
+            close(reset_pipe[1]);
+        }
+        connect_stdio(peer[1], output[1]);
+        move_fd(reset_wr, reset_input);
+        move_fd(open(image_path, O_RDONLY), image_input);
+        execl(binary, binary, "--session", "--reset", (char *)NULL);
+        _exit(127);
+    }
+    close(peer[1]);
+    close(output[1]);
+    return child;
+}
+
+/* Leave exactly one byte free so assertion succeeds but release must wait. */
+static size_t prefill_reset_pipe(int reset_pipe[2], uint8_t value)
+{
+    uint8_t fill[4096];
+    memset(fill, value, sizeof(fill));
+    size_t prefilled = 0;
+    for (;;) {
+        ssize_t n = write(reset_pipe[1], fill, sizeof(fill));
+        if (n > 0) {
+            prefilled += (size_t)n;
+            continue;
+        }
+        assert(errno == EAGAIN || errno == EWOULDBLOCK);
+        break;
+    }
+    assert(prefilled >= sizeof(fill));
+    /* Free one full page slot and fill 4095 bytes of it, leaving 1 byte free. */
+    read_exact(reset_pipe[0], fill, sizeof(fill));
+    prefilled -= sizeof(fill);
+    ssize_t almost = write(reset_pipe[1], fill, sizeof(fill) - 1);
+    assert(almost == (ssize_t)(sizeof(fill) - 1));
+    prefilled += (size_t)almost;
+    return prefilled;
+}
+
+static void drain_prefill(int fd, size_t remaining)
+{
+    uint8_t fill[4096];
+    while (remaining) {
+        size_t chunk = remaining < sizeof(fill) ? remaining : sizeof(fill);
+        read_exact(fd, fill, chunk);
+        remaining -= chunk;
+    }
+}
+
 static void run_socket_case_ex(const char *binary, const char *const *extra_args,
                                const char *image_path, int reset_mode,
                                const char *cache_path, int cache_mode,
                                peer_case_t legacy_scenario, bool use_sim, sim_mode_t sim_mode,
                                const char *expected, int exit_code, bool exact_match)
 {
-    const int image_input = 3;
-    const int reset_input = 4;
-    const int cache_input = 5;
     int peer[2];
     int output[2];
     int reset_pipe[2] = { -1, -1 };
@@ -864,73 +968,32 @@ static void run_socket_case_ex(const char *binary, const char *const *extra_args
     if (child == 0) {
         close(peer[0]);
         close(output[0]);
-        if (dup2(peer[1], STDIN_FILENO) < 0 ||
-            dup2(output[1], STDOUT_FILENO) < 0 ||
-            dup2(output[1], STDERR_FILENO) < 0)
-            _exit(126);
-        if (peer[1] != STDIN_FILENO)
-            close(peer[1]);
-        close(output[1]);
-        if (image_path) {
-            int image_fd = open(image_path, O_RDONLY);
-            if (image_fd < 0 || dup2(image_fd, image_input) < 0)
-                _exit(126);
-            if (image_fd != image_input)
-                close(image_fd);
-        } else {
-            close(image_input);
-        }
+        connect_verifier(peer[1], output[1], image_path);
         if (reset_mode == 1) {
             /* Writable reset pipe on fd 4. */
             close(reset_pipe[0]);
-            if (dup2(reset_pipe[1], reset_input) < 0)
-                _exit(126);
-            if (reset_pipe[1] != reset_input)
-                close(reset_pipe[1]);
+            move_fd(reset_pipe[1], reset_input);
         } else if (reset_mode == 2) {
             /* Read-only fd 4 (invalid for reset output). */
             close(reset_pipe[1]);
-            if (dup2(reset_pipe[0], reset_input) < 0)
-                _exit(126);
-            if (reset_pipe[0] != reset_input)
-                close(reset_pipe[0]);
+            move_fd(reset_pipe[0], reset_input);
         } else {
             close(reset_input);
         }
         if (cache_mode == 1 && cache_path) {
             /* Writable regular receipt file on fd 5. */
-            int cfd = open(cache_path, O_RDWR);
-            if (cfd < 0 || dup2(cfd, cache_input) < 0)
-                _exit(126);
-            if (cfd != cache_input)
-                close(cfd);
+            move_fd(open(cache_path, O_RDWR), cache_input);
         } else if (cache_mode == 2 && cache_path) {
             /* Read-only regular receipt file on fd 5 (invalid). */
-            int cfd = open(cache_path, O_RDONLY);
-            if (cfd < 0 || dup2(cfd, cache_input) < 0)
-                _exit(126);
-            if (cfd != cache_input)
-                close(cfd);
+            move_fd(open(cache_path, O_RDONLY), cache_input);
         } else if (cache_mode == 3) {
             /* Non-regular writable pipe on fd 5 (invalid). */
             close(cache_pipe[0]);
-            if (dup2(cache_pipe[1], cache_input) < 0)
-                _exit(126);
-            if (cache_pipe[1] != cache_input)
-                close(cache_pipe[1]);
+            move_fd(cache_pipe[1], cache_input);
         } else {
             close(cache_input);
         }
-        char *argv[12];
-        int argc = 0;
-        argv[argc++] = (char *)binary;
-        if (extra_args) {
-            for (int i = 0; extra_args[i] != NULL; ++i)
-                argv[argc++] = (char *)extra_args[i];
-        }
-        argv[argc] = NULL;
-        execv(binary, argv);
-        _exit(127);
+        exec_verifier(binary, extra_args);
     }
     close(peer[1]);
     close(output[1]);
@@ -999,6 +1062,37 @@ static void configure_pty_raw(int fd)
     assert(ioctl(fd, TCSETS2, &tio) == 0);
 }
 
+static int open_test_pty(const char **slave_name, int *shared_slave)
+{
+    int master = posix_openpt(O_RDWR | O_NOCTTY);
+    assert(master >= 0);
+    assert(grantpt(master) == 0);
+    assert(unlockpt(master) == 0);
+    *slave_name = ptsname(master);
+    assert(*slave_name != NULL);
+    int slave = open(*slave_name, O_RDWR | O_NOCTTY);
+    assert(slave >= 0);
+    configure_pty_raw(slave);
+    if (shared_slave)
+        *shared_slave = slave;
+    else
+        assert(close(slave) == 0);
+    return master;
+}
+
+static void expect_locked_readback(int master, uint8_t seq)
+{
+    expect_enter_progmode(master, &seq);
+    expect_signature_reads(master, &seq, false);
+    uint8_t p0[256] = { 0x11, 0x22, 0x33, 0x44 };
+    expect_flash_read(master, seq, 0, p0, sizeof(p0), false);
+    seq = (uint8_t)(seq + 2);
+    uint8_t p2[256] = { 0xee, 0x55, 0xaa, 0xdd };
+    expect_flash_read(master, seq, 0x0100, p2, sizeof(p2), false);
+    seq = (uint8_t)(seq + 2);
+    expect_leave_progmode(master, &seq, 0x00);
+}
+
 static void run_pty_case_ex(const char *binary, const char *const *extra_args,
                             const char *image_path, bool attach_reset,
                             const char *cache_path, const char *cwd_dir,
@@ -1006,21 +1100,8 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
                             int slave_open_flags, bool hold_printsvc_lock,
                             sim_mode_t sim_mode, const char *expected, int exit_code)
 {
-    const int image_input = 3;
-    const int reset_input = 4;
-    const int cache_input = 5;
-
-    int master = posix_openpt(O_RDWR | O_NOCTTY);
-    assert(master >= 0);
-    assert(grantpt(master) == 0);
-    assert(unlockpt(master) == 0);
-    const char *slave_name = ptsname(master);
-    assert(slave_name != NULL);
-
-    int slave_setup = open(slave_name, O_RDWR | O_NOCTTY);
-    assert(slave_setup >= 0);
-    configure_pty_raw(slave_setup);
-    assert(close(slave_setup) == 0);
+    const char *slave_name;
+    int master = open_test_pty(&slave_name, NULL);
 
     deneb_serial_transport_t held_serial;
     if (hold_printsvc_lock) {
@@ -1059,47 +1140,19 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
         else
             unsetenv("DENEB_TEST_FAIL_UART_RESTORE");
         int slave = open(slave_name, slave_open_flags | O_NOCTTY);
-        if (slave < 0 ||
-            dup2(slave, STDIN_FILENO) < 0 ||
-            dup2(output[1], STDOUT_FILENO) < 0 ||
-            dup2(output[1], STDERR_FILENO) < 0)
-            _exit(126);
-        if (slave != STDIN_FILENO)
-            close(slave);
-        close(output[1]);
-        int image_fd = open(image_path, O_RDONLY);
-        if (image_fd < 0 || dup2(image_fd, image_input) < 0)
-            _exit(126);
-        if (image_fd != image_input)
-            close(image_fd);
+        connect_verifier(slave, output[1], image_path);
         if (attach_reset) {
             close(reset_pipe[0]);
-            if (dup2(reset_pipe[1], reset_input) < 0)
-                _exit(126);
-            if (reset_pipe[1] != reset_input)
-                close(reset_pipe[1]);
+            move_fd(reset_pipe[1], reset_input);
         } else {
             close(reset_input);
         }
         if (cache_path) {
-            int cfd = open(cache_path, O_RDWR);
-            if (cfd < 0 || dup2(cfd, cache_input) < 0)
-                _exit(126);
-            if (cfd != cache_input)
-                close(cfd);
+            move_fd(open(cache_path, O_RDWR), cache_input);
         } else {
             close(cache_input);
         }
-        char *argv[12];
-        int argc = 0;
-        argv[argc++] = (char *)binary;
-        if (extra_args) {
-            for (int i = 0; extra_args[i] != NULL; ++i)
-                argv[argc++] = (char *)extra_args[i];
-        }
-        argv[argc] = NULL;
-        execv(binary, argv);
-        _exit(127);
+        exec_verifier(binary, extra_args);
     }
 
     repair.verifier = child;
@@ -1803,17 +1856,8 @@ int main(int argc, char **argv)
 
     /* Reverse mutual exclusion: while programmer holds the PTY, deneb_serial_open fails. */
     {
-        int master = posix_openpt(O_RDWR | O_NOCTTY);
-        assert(master >= 0);
-        assert(grantpt(master) == 0);
-        assert(unlockpt(master) == 0);
-        const char *slave_name = ptsname(master);
-        assert(slave_name != NULL);
-
-        int slave_setup = open(slave_name, O_RDWR | O_NOCTTY);
-        assert(slave_setup >= 0);
-        configure_pty_raw(slave_setup);
-        assert(close(slave_setup) == 0);
+        const char *slave_name;
+        int master = open_test_pty(&slave_name, NULL);
 
         char reset_file[4096];
         int rlen = snprintf(reset_file, sizeof(reset_file), "%s/deneb-reset-XXXXXX", tmp);
@@ -1832,23 +1876,8 @@ int main(int argc, char **argv)
             close(output[0]);
             close(ready_pipe[0]);
             int slave = open(slave_name, O_RDWR | O_NOCTTY);
-            if (slave < 0 ||
-                dup2(slave, STDIN_FILENO) < 0 ||
-                dup2(output[1], STDOUT_FILENO) < 0 ||
-                dup2(output[1], STDERR_FILENO) < 0)
-                _exit(126);
-            if (slave != STDIN_FILENO)
-                close(slave);
-            close(output[1]);
-            int image_fd = open(image_path, O_RDONLY);
-            if (image_fd < 0 || dup2(image_fd, 3) < 0)
-                _exit(126);
-            if (image_fd != 3)
-                close(image_fd);
-            if (dup2(rfd, 4) < 0)
-                _exit(126);
-            if (rfd != 4)
-                close(rfd);
+            connect_verifier(slave, output[1], image_path);
+            move_fd(rfd, reset_input);
             execl(binary, binary, "--reset", (char *)NULL);
             _exit(127);
         }
@@ -1864,15 +1893,7 @@ int main(int argc, char **argv)
         expect_sign_on(master, &seq, "AVRISP_2", false);
         deneb_serial_transport_t blocked;
         assert(deneb_serial_open(&blocked, slave_name, 250000) != 0);
-        expect_enter_progmode(master, &seq);
-        expect_signature_reads(master, &seq, false);
-        uint8_t p0[256] = { 0x11, 0x22, 0x33, 0x44 };
-        expect_flash_read(master, seq, 0, p0, sizeof(p0), false);
-        seq = (uint8_t)(seq + 2);
-        uint8_t p2[256] = { 0xee, 0x55, 0xaa, 0xdd };
-        expect_flash_read(master, seq, 0x0100, p2, sizeof(p2), false);
-        seq = (uint8_t)(seq + 2);
-        expect_leave_progmode(master, &seq, 0x00);
+        expect_locked_readback(master, seq);
 
         collect_child(child, output[0],
                       "ATmega2560 application image bytes verified by readback\n", 0, true);
@@ -1909,16 +1930,9 @@ int main(int argc, char **argv)
      * without disturbing the first child's lock or STK500v2 session.
      */
     {
-        int master = posix_openpt(O_RDWR | O_NOCTTY);
-        assert(master >= 0);
-        assert(grantpt(master) == 0);
-        assert(unlockpt(master) == 0);
-        const char *slave_name = ptsname(master);
-        assert(slave_name != NULL);
-
-        int shared_slave = open(slave_name, O_RDWR | O_NOCTTY);
-        assert(shared_slave >= 0);
-        configure_pty_raw(shared_slave);
+        const char *slave_name;
+        int shared_slave;
+        int master = open_test_pty(&slave_name, &shared_slave);
 
         int out1[2], ready1[2];
         assert(pipe(out1) == 0);
@@ -1929,18 +1943,7 @@ int main(int argc, char **argv)
             close(master);
             close(out1[0]);
             close(ready1[0]);
-            if (dup2(shared_slave, STDIN_FILENO) < 0 ||
-                dup2(out1[1], STDOUT_FILENO) < 0 ||
-                dup2(out1[1], STDERR_FILENO) < 0)
-                _exit(126);
-            if (shared_slave != STDIN_FILENO)
-                close(shared_slave);
-            close(out1[1]);
-            int image_fd = open(image_path, O_RDONLY);
-            if (image_fd < 0 || dup2(image_fd, 3) < 0)
-                _exit(126);
-            if (image_fd != 3)
-                close(image_fd);
+            connect_verifier(shared_slave, out1[1], image_path);
             execl(binary, binary, (char *)NULL);
             _exit(127);
         }
@@ -1962,18 +1965,7 @@ int main(int argc, char **argv)
             close(master);
             close(out1[0]);
             close(out2[0]);
-            if (dup2(shared_slave, STDIN_FILENO) < 0 ||
-                dup2(out2[1], STDOUT_FILENO) < 0 ||
-                dup2(out2[1], STDERR_FILENO) < 0)
-                _exit(126);
-            if (shared_slave != STDIN_FILENO)
-                close(shared_slave);
-            close(out2[1]);
-            int image_fd = open(image_path, O_RDONLY);
-            if (image_fd < 0 || dup2(image_fd, 3) < 0)
-                _exit(126);
-            if (image_fd != 3)
-                close(image_fd);
+            connect_verifier(shared_slave, out2[1], image_path);
             execl(binary, binary, (char *)NULL);
             _exit(127);
         }
@@ -1983,15 +1975,7 @@ int main(int argc, char **argv)
         /* Child1's flock must still exclude deneb_serial_open and finish cleanly. */
         deneb_serial_transport_t blocked;
         assert(deneb_serial_open(&blocked, slave_name, 250000) != 0);
-        expect_enter_progmode(master, &seq);
-        expect_signature_reads(master, &seq, false);
-        uint8_t p0[256] = { 0x11, 0x22, 0x33, 0x44 };
-        expect_flash_read(master, seq, 0, p0, sizeof(p0), false);
-        seq = (uint8_t)(seq + 2);
-        uint8_t p2[256] = { 0xee, 0x55, 0xaa, 0xdd };
-        expect_flash_read(master, seq, 0x0100, p2, sizeof(p2), false);
-        seq = (uint8_t)(seq + 2);
-        expect_leave_progmode(master, &seq, 0x00);
+        expect_locked_readback(master, seq);
 
         collect_child(child1, out1[0],
                       "ATmega2560 application image bytes verified by readback\n", 0, true);
@@ -2020,65 +2004,13 @@ int main(int argc, char **argv)
         assert(pipe(reset_pipe) == 0);
         assert(fcntl(reset_pipe[1], F_SETFL, O_NONBLOCK) == 0);
 
-        uint8_t fill[4096];
-        memset(fill, 'X', sizeof(fill));
-        size_t prefilled = 0;
-        for (;;) {
-            ssize_t n = write(reset_pipe[1], fill, sizeof(fill));
-            if (n > 0) {
-                prefilled += (size_t)n;
-                continue;
-            }
-            assert(errno == EAGAIN || errno == EWOULDBLOCK);
-            break;
-        }
-        assert(prefilled >= sizeof(fill));
-        /* Free one full page slot and fill 4095 bytes of it, leaving 1 byte free. */
-        read_exact(reset_pipe[0], fill, sizeof(fill));
-        prefilled -= sizeof(fill);
-        ssize_t almost = write(reset_pipe[1], fill, sizeof(fill) - 1);
-        assert(almost == (ssize_t)(sizeof(fill) - 1));
-        prefilled += (size_t)almost;
+        size_t prefilled = prefill_reset_pipe(reset_pipe, 'X');
 
         int avail_before = 0;
         assert(ioctl(reset_pipe[0], FIONREAD, &avail_before) == 0);
         assert((size_t)avail_before == prefilled);
 
-        pid_t child = fork();
-        assert(child >= 0);
-        if (child == 0) {
-            close(peer[0]);
-            close(output[0]);
-            close(reset_pipe[0]);
-            int reset_wr = reset_pipe[1];
-            if (reset_wr <= 4) {
-                reset_wr = fcntl(reset_wr, F_DUPFD_CLOEXEC, 10);
-                if (reset_wr < 0)
-                    _exit(126);
-                close(reset_pipe[1]);
-            }
-            if (dup2(peer[1], STDIN_FILENO) < 0 ||
-                dup2(output[1], STDOUT_FILENO) < 0 ||
-                dup2(output[1], STDERR_FILENO) < 0)
-                _exit(126);
-            if (peer[1] != STDIN_FILENO)
-                close(peer[1]);
-            if (output[1] > STDERR_FILENO)
-                close(output[1]);
-            if (dup2(reset_wr, 4) < 0)
-                _exit(126);
-            if (reset_wr != 4)
-                close(reset_wr);
-            int image_fd = open(image_path, O_RDONLY);
-            if (image_fd < 0 || dup2(image_fd, 3) < 0)
-                _exit(126);
-            if (image_fd != 3)
-                close(image_fd);
-            execl(binary, binary, "--session", "--reset", (char *)NULL);
-            _exit(127);
-        }
-        close(peer[1]);
-        close(output[1]);
+        pid_t child = start_reset_session(binary, image_path, peer, output, reset_pipe);
         close(reset_pipe[1]);
 
         /* Synchronize on observed '0' assertion (+1 byte), then wait past RESET_HOLD_MS. */
@@ -2098,14 +2030,7 @@ int main(int argc, char **argv)
         assert(ioctl(reset_pipe[0], FIONREAD, &avail_mid) == 0);
         assert((size_t)avail_mid == prefilled + 1);
 
-        size_t drained = 0;
-        while (drained < prefilled) {
-            size_t chunk = prefilled - drained;
-            if (chunk > sizeof(fill))
-                chunk = sizeof(fill);
-            read_exact(reset_pipe[0], fill, chunk);
-            drained += chunk;
-        }
+        drain_prefill(reset_pipe[0], prefilled);
         uint8_t levels[2] = { 0, 0 };
         read_exact(reset_pipe[0], levels, 2);
         assert(levels[0] == '0' && levels[1] == '1');
@@ -2132,61 +2057,10 @@ int main(int argc, char **argv)
         int orig_flags = fcntl(reset_pipe[1], F_GETFL);
         assert(orig_flags >= 0 && !(orig_flags & O_NONBLOCK));
         assert(fcntl(reset_pipe[1], F_SETFL, orig_flags | O_NONBLOCK) == 0);
-        uint8_t fill[4096];
-        memset(fill, 'Y', sizeof(fill));
-        size_t prefilled = 0;
-        for (;;) {
-            ssize_t n = write(reset_pipe[1], fill, sizeof(fill));
-            if (n > 0) {
-                prefilled += (size_t)n;
-                continue;
-            }
-            assert(errno == EAGAIN || errno == EWOULDBLOCK);
-            break;
-        }
-        assert(prefilled >= sizeof(fill));
-        read_exact(reset_pipe[0], fill, sizeof(fill));
-        prefilled -= sizeof(fill);
-        ssize_t almost = write(reset_pipe[1], fill, sizeof(fill) - 1);
-        assert(almost == (ssize_t)(sizeof(fill) - 1));
-        prefilled += (size_t)almost;
+        size_t prefilled = prefill_reset_pipe(reset_pipe, 'Y');
         assert(fcntl(reset_pipe[1], F_SETFL, orig_flags) == 0);
 
-        pid_t child = fork();
-        assert(child >= 0);
-        if (child == 0) {
-            close(peer[0]);
-            close(output[0]);
-            close(reset_pipe[0]);
-            int reset_wr = reset_pipe[1];
-            if (reset_wr <= 4) {
-                reset_wr = fcntl(reset_wr, F_DUPFD_CLOEXEC, 10);
-                if (reset_wr < 0)
-                    _exit(126);
-                close(reset_pipe[1]);
-            }
-            if (dup2(peer[1], STDIN_FILENO) < 0 ||
-                dup2(output[1], STDOUT_FILENO) < 0 ||
-                dup2(output[1], STDERR_FILENO) < 0)
-                _exit(126);
-            if (peer[1] != STDIN_FILENO)
-                close(peer[1]);
-            if (output[1] > STDERR_FILENO)
-                close(output[1]);
-            if (dup2(reset_wr, 4) < 0)
-                _exit(126);
-            if (reset_wr != 4)
-                close(reset_wr);
-            int image_fd = open(image_path, O_RDONLY);
-            if (image_fd < 0 || dup2(image_fd, 3) < 0)
-                _exit(126);
-            if (image_fd != 3)
-                close(image_fd);
-            execl(binary, binary, "--session", "--reset", (char *)NULL);
-            _exit(127);
-        }
-        close(peer[1]);
-        close(output[1]);
+        pid_t child = start_reset_session(binary, image_path, peer, output, reset_pipe);
 
         int64_t t0 = monotonic_ms();
         collect_child(child, output[0], "Controller reset GPIO unavailable\n", 12, true);
@@ -2198,14 +2072,7 @@ int main(int argc, char **argv)
         int avail_after = 0;
         assert(ioctl(reset_pipe[0], FIONREAD, &avail_after) == 0);
         assert((size_t)avail_after == prefilled + 1);
-        size_t drained = 0;
-        while (drained < prefilled) {
-            size_t chunk = prefilled - drained;
-            if (chunk > sizeof(fill))
-                chunk = sizeof(fill);
-            read_exact(reset_pipe[0], fill, chunk);
-            drained += chunk;
-        }
+        drain_prefill(reset_pipe[0], prefilled);
         uint8_t asserted = 0;
         read_exact(reset_pipe[0], &asserted, 1);
         assert(asserted == '0');
@@ -2226,41 +2093,7 @@ int main(int argc, char **argv)
         assert(pipe(output) == 0);
         assert(pipe(reset_pipe) == 0);
 
-        pid_t child = fork();
-        assert(child >= 0);
-        if (child == 0) {
-            close(peer[0]);
-            close(output[0]);
-            close(reset_pipe[0]);
-            int reset_wr = reset_pipe[1];
-            if (reset_wr <= 4) {
-                reset_wr = fcntl(reset_wr, F_DUPFD_CLOEXEC, 10);
-                if (reset_wr < 0)
-                    _exit(126);
-                close(reset_pipe[1]);
-            }
-            if (dup2(peer[1], STDIN_FILENO) < 0 ||
-                dup2(output[1], STDOUT_FILENO) < 0 ||
-                dup2(output[1], STDERR_FILENO) < 0)
-                _exit(126);
-            if (peer[1] != STDIN_FILENO)
-                close(peer[1]);
-            if (output[1] > STDERR_FILENO)
-                close(output[1]);
-            if (dup2(reset_wr, 4) < 0)
-                _exit(126);
-            if (reset_wr != 4)
-                close(reset_wr);
-            int image_fd = open(image_path, O_RDONLY);
-            if (image_fd < 0 || dup2(image_fd, 3) < 0)
-                _exit(126);
-            if (image_fd != 3)
-                close(image_fd);
-            execl(binary, binary, "--session", "--reset", (char *)NULL);
-            _exit(127);
-        }
-        close(peer[1]);
-        close(output[1]);
+        pid_t child = start_reset_session(binary, image_path, peer, output, reset_pipe);
         close(reset_pipe[1]);
 
         uint8_t lv0 = 0;
