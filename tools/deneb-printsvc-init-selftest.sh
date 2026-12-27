@@ -88,19 +88,22 @@ reject_pattern() {
 }
 
 require_order() {
-    # A brace may close a group inside the action. Let sh check when the
-    # function is complete without executing any of the shim.
+    # Probe through each brace, excluding any following commands. An inner
+    # brace leaves the function incomplete, while a trailing && can hide its end.
     if awk -v first="$2" -v second="$3" -v action="${5:-}" '
         BEGIN { syntax = "sh -n 2>/dev/null" }
         action && !body && $0 !~ ("^[[:space:]]*" action "[[:space:]]*[(][[:space:]]*[)]") { next }
         $0 ~ first && first_line == 0 { first_line = NR }
         $0 ~ second && first_line > 0 && NR > first_line { found = 1; if (!action) exit }
         action {
-            body = body $0 ORS
-            if (index($0, "}")) {
-                printf "%s", body | syntax
+            rest = $0
+            while ((brace = index(rest, "}")) != 0) {
+                body = body substr(rest, 1, brace)
+                print body | syntax
                 if (close(syntax) == 0) { complete = 1; exit }
+                rest = substr(rest, brace + 1)
             }
+            body = body rest ORS
         }
         END { exit found && (!action || complete) ? 0 : 1 }
     ' "$1"; then
