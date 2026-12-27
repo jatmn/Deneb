@@ -9151,10 +9151,8 @@ static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
     assert(poll_after_ack(&svc, peer, mode, NULL) > 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
     static const char *const reset[] = {"M220 S100", "M221 S100", "M203 E45", "M206 X0 Y0 Z0"};
-    for (size_t i = 0; i < sizeof(reset) / sizeof(reset[0]); ++i) {
-        controller_acknowledge(peer, expect_controller_command(peer, reset[i]), NULL);
-        assert(deneb_print_service_poll_motion(&svc) > 0);
-    }
+    for (size_t i = 0; i < sizeof(reset) / sizeof(reset[0]); ++i)
+        assert(answer_command(&svc, peer, reset[i], NULL) > 0);
     assert(deneb_print_service_poll_job(&svc) == 1);
     uint8_t home = expect_controller_command(peer, "G28 X Y Z");
     assert(deneb_print_service_poll_job(&svc) == 0);
