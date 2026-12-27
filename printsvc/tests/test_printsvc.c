@@ -2483,12 +2483,109 @@ static int fake_dispatch_clear_pending(void *ctx)
     return fake->fail_kind == DENEB_PRINT_ACTION_PLAN_CLEAR_PENDING ? -1 : 0;
 }
 
+static void expect_print_dispatch(const deneb_print_action_plan_t *plan,
+                                  deneb_print_action_plan_kind_t kind, int clear_pending)
+{
+    fake_print_action_dispatch_t fake = {0};
+    deneb_print_action_dispatch_ops_t ops = {
+        &fake,
+        fake_dispatch_pause,
+        fake_dispatch_resume,
+        fake_dispatch_abort,
+        fake_dispatch_stop,
+        fake_dispatch_clear_pending
+    };
+
+    assert(plan->kind == kind);
+    assert(plan->clear_pending_after_success == clear_pending);
+    assert(deneb_print_action_dispatch(plan, &ops) == 0);
+    assert(fake.pause_count == (kind == DENEB_PRINT_ACTION_PLAN_PAUSE));
+    assert(fake.resume_count == (kind == DENEB_PRINT_ACTION_PLAN_RESUME));
+    assert(fake.abort_count == (kind == DENEB_PRINT_ACTION_PLAN_ABORT));
+    assert(fake.stop_count == (kind == DENEB_PRINT_ACTION_PLAN_STOP));
+    assert(fake.clear_count == clear_pending);
+
+    if (kind != DENEB_PRINT_ACTION_PLAN_STOP)
+        return;
+
+    fake.fail_kind = DENEB_PRINT_ACTION_PLAN_CLEAR_PENDING;
+    assert(deneb_print_action_dispatch(plan, &ops) == DENEB_PRINT_ACTION_CLEANUP_FAILED);
+    assert(fake.stop_count == 2 && fake.clear_count == 2);
+    fake.fail_kind = DENEB_PRINT_ACTION_PLAN_STOP;
+    assert(deneb_print_action_dispatch(plan, &ops) != 0);
+    assert(fake.clear_count == 2);
+    /* Success, but nothing was stopped: a waiting job stays. */
+    fake.fail_kind = DENEB_PRINT_ACTION_PLAN_NONE;
+    fake.stop_result = DENEB_COMMAND_NOTHING_STOPPED;
+    assert(deneb_print_action_dispatch(plan, &ops) == 0);
+    assert(fake.stop_count == 4 && fake.clear_count == 2);
+}
+
+static void test_print_action_plans(void)
+{
+    deneb_print_action_plan_t plan;
+    deneb_print_action_route_t route;
+
+    assert(deneb_print_action_plan(DENEB_PRINT_ACTION_PAUSE_TEXT, &plan) == 0);
+    assert(strcmp(plan.command, DENEB_COMMAND_VERB_PAUSE) == 0);
+    expect_print_dispatch(&plan, DENEB_PRINT_ACTION_PLAN_PAUSE, 0);
+    assert(deneb_print_action_plan(DENEB_PRINT_ACTION_CONTINUE_TEXT, &plan) == 0);
+    assert(strcmp(plan.command, DENEB_COMMAND_VERB_RESUME) == 0);
+    expect_print_dispatch(&plan, DENEB_PRINT_ACTION_PLAN_RESUME, 0);
+    assert(deneb_print_action_plan(DENEB_PRINT_ACTION_CANCEL_TEXT, &plan) == 0);
+    assert(strcmp(plan.command, DENEB_COMMAND_VERB_ABORT) == 0);
+    expect_print_dispatch(&plan, DENEB_PRINT_ACTION_PLAN_ABORT, 1);
+    assert(deneb_print_action_plan(DENEB_PRINT_ACTION_STOP_TEXT, &plan) == 0);
+    assert(strcmp(plan.command, DENEB_COMMAND_VERB_ABORT) == 0);
+    expect_print_dispatch(&plan, DENEB_PRINT_ACTION_PLAN_STOP, 1);
+    assert(deneb_print_action_plan("bogus", &plan) != 0);
+    assert(deneb_print_action_dispatch(NULL, NULL) != 0);
+
+    assert(deneb_print_pending_action_plan(DENEB_PRINT_ACTION_PRINT_TEXT, &plan) == 0);
+    assert(plan.kind == DENEB_PRINT_ACTION_PLAN_RESUME);
+    assert(strcmp(plan.command, DENEB_PRINT_REQ_PREPARE) == 0);
+    assert(strcmp(plan.failure_message, "Failed to continue print") == 0);
+    assert(!plan.clear_pending_after_success);
+    assert(deneb_print_pending_action_plan(DENEB_PRINT_ACTION_CANCEL_TEXT, &plan) == 0);
+    assert(plan.kind == DENEB_PRINT_ACTION_PLAN_ABORT);
+    assert(strcmp(plan.command, DENEB_COMMAND_VERB_ABORT) == 0);
+    assert(strcmp(plan.failure_message, "Failed to cancel print") == 0);
+    assert(plan.clear_pending_after_success);
+    assert(deneb_print_pending_action_plan("pause", &plan) != 0);
+    assert(deneb_print_pending_action_plan(DENEB_PRINT_ACTION_PRINT_TEXT, NULL) != 0);
+
+    for (int pending = 1; pending >= 0; --pending) {
+        deneb_print_action_route_t expected = pending ? DENEB_PRINT_ACTION_ROUTE_PENDING
+                                                      : DENEB_PRINT_ACTION_ROUTE_NORMAL;
+        assert(deneb_print_cluster_action_plan(DENEB_PRINT_ACTION_PRINT_TEXT, pending, &plan, &route) == 0);
+        assert(route == expected);
+        assert(plan.kind == DENEB_PRINT_ACTION_PLAN_RESUME);
+        assert(strcmp(plan.command, pending ? DENEB_PRINT_REQ_PREPARE : DENEB_COMMAND_VERB_RESUME) == 0);
+        assert(deneb_print_cluster_action_plan(DENEB_PRINT_ACTION_CANCEL_TEXT, pending, &plan, &route) == 0);
+        assert(route == expected);
+        assert(plan.kind == DENEB_PRINT_ACTION_PLAN_ABORT);
+        assert(strcmp(plan.command, DENEB_COMMAND_VERB_ABORT) == 0);
+    }
+    assert(deneb_print_cluster_action_plan("bogus", 1, &plan, &route) != 0);
+    assert(deneb_print_cluster_action_plan(DENEB_PRINT_ACTION_PRINT_TEXT, 1, NULL, &route) != 0);
+    assert(deneb_print_cluster_action_plan(DENEB_PRINT_ACTION_PRINT_TEXT, 1, &plan, NULL) != 0);
+
+    assert(deneb_print_delete_action_plan(1, &plan) == 0);
+    assert(plan.kind == DENEB_PRINT_ACTION_PLAN_ABORT);
+    assert(strcmp(plan.command, DENEB_COMMAND_VERB_ABORT) == 0);
+    assert(strcmp(plan.failure_message, "Failed to abort print") == 0);
+    assert(!plan.clear_pending_after_success);
+    assert(deneb_print_delete_action_plan(0, &plan) == 0);
+    assert(strcmp(plan.failure_message, "Failed to clear pending print") == 0);
+    expect_print_dispatch(&plan, DENEB_PRINT_ACTION_PLAN_CLEAR_PENDING, 1);
+    assert(deneb_print_delete_action_plan(0, NULL) != 0);
+}
+
 static void test_print_state_rules(void)
 {
     deneb_print_observation_t obs = {0};
     deneb_print_stop_guard_t stop_guard;
     deneb_print_preheat_tracker_t preheat_tracker;
-    deneb_print_action_plan_t action_plan;
 
     assert(deneb_print_req_is_print(DENEB_COMMAND_VERB_JOB));
     assert(deneb_print_req_is_print(DENEB_PRINT_REQ_PRINTING));
@@ -2756,7 +2853,6 @@ static void test_print_state_rules(void)
     }
     {
         char action[16];
-        deneb_print_action_route_t action_route;
         assert(deneb_print_action_parse("\"Pause\"", action, sizeof(action)) == 0);
         assert(strcmp(action, DENEB_PRINT_ACTION_PAUSE_TEXT) == 0);
         assert(deneb_print_action_is_pause(action));
@@ -2791,174 +2887,7 @@ static void test_print_state_rules(void)
         assert(deneb_print_action_is_resume_or_start(DENEB_PRINT_ACTION_CONTINUE_TEXT));
         assert(deneb_print_action_is_resume_or_start(DENEB_PRINT_ACTION_START_TEXT));
         assert(deneb_print_action_is_abort(DENEB_PRINT_ACTION_ABORT_TEXT));
-        assert(deneb_print_action_plan(DENEB_PRINT_ACTION_PAUSE_TEXT,
-                                       &action_plan) == 0);
-        assert(action_plan.kind == DENEB_PRINT_ACTION_PLAN_PAUSE);
-        assert(strcmp(action_plan.command, DENEB_COMMAND_VERB_PAUSE) == 0);
-        assert(!action_plan.clear_pending_after_success);
-        {
-            fake_print_action_dispatch_t fake = {0};
-            deneb_print_action_dispatch_ops_t ops = {
-                &fake,
-                fake_dispatch_pause,
-                fake_dispatch_resume,
-                fake_dispatch_abort,
-                fake_dispatch_stop,
-                fake_dispatch_clear_pending
-            };
-            assert(deneb_print_action_dispatch(&action_plan, &ops) == 0);
-            assert(fake.pause_count == 1);
-            assert(fake.resume_count == 0);
-            assert(fake.abort_count == 0);
-            assert(fake.stop_count == 0);
-            assert(fake.clear_count == 0);
-        }
-        assert(deneb_print_action_plan(DENEB_PRINT_ACTION_CONTINUE_TEXT,
-                                       &action_plan) == 0);
-        assert(action_plan.kind == DENEB_PRINT_ACTION_PLAN_RESUME);
-        assert(strcmp(action_plan.command, DENEB_COMMAND_VERB_RESUME) == 0);
-        {
-            fake_print_action_dispatch_t fake = {0};
-            deneb_print_action_dispatch_ops_t ops = {
-                &fake,
-                fake_dispatch_pause,
-                fake_dispatch_resume,
-                fake_dispatch_abort,
-                fake_dispatch_stop,
-                fake_dispatch_clear_pending
-            };
-            assert(deneb_print_action_dispatch(&action_plan, &ops) == 0);
-            assert(fake.resume_count == 1);
-            assert(fake.clear_count == 0);
-        }
-        assert(deneb_print_action_plan(DENEB_PRINT_ACTION_CANCEL_TEXT,
-                                       &action_plan) == 0);
-        assert(action_plan.kind == DENEB_PRINT_ACTION_PLAN_ABORT);
-        assert(strcmp(action_plan.command, DENEB_COMMAND_VERB_ABORT) == 0);
-        assert(action_plan.clear_pending_after_success);
-        {
-            fake_print_action_dispatch_t fake = {0};
-            deneb_print_action_dispatch_ops_t ops = {
-                &fake,
-                fake_dispatch_pause,
-                fake_dispatch_resume,
-                fake_dispatch_abort,
-                fake_dispatch_stop,
-                fake_dispatch_clear_pending
-            };
-            assert(deneb_print_action_dispatch(&action_plan, &ops) == 0);
-            assert(fake.abort_count == 1);
-            assert(fake.clear_count == 1);
-        }
-        assert(deneb_print_action_plan(DENEB_PRINT_ACTION_STOP_TEXT,
-                                       &action_plan) == 0);
-        assert(action_plan.kind == DENEB_PRINT_ACTION_PLAN_STOP);
-        assert(strcmp(action_plan.command, DENEB_COMMAND_VERB_ABORT) == 0);
-        assert(action_plan.clear_pending_after_success);
-        {
-            fake_print_action_dispatch_t fake = {0};
-            deneb_print_action_dispatch_ops_t ops = {
-                &fake,
-                fake_dispatch_pause,
-                fake_dispatch_resume,
-                fake_dispatch_abort,
-                fake_dispatch_stop,
-                fake_dispatch_clear_pending
-            };
-            assert(deneb_print_action_dispatch(&action_plan, &ops) == 0);
-            assert(fake.stop_count == 1);
-            assert(fake.clear_count == 1);
-            fake.fail_kind = DENEB_PRINT_ACTION_PLAN_CLEAR_PENDING;
-            assert(deneb_print_action_dispatch(&action_plan, &ops) == DENEB_PRINT_ACTION_CLEANUP_FAILED);
-            assert(fake.stop_count == 2 && fake.clear_count == 2);
-            fake.fail_kind = DENEB_PRINT_ACTION_PLAN_STOP;
-            assert(deneb_print_action_dispatch(&action_plan, &ops) != 0);
-            assert(fake.clear_count == 2);
-            /* Success, but nothing was stopped: a waiting job stays. */
-            fake.fail_kind = DENEB_PRINT_ACTION_PLAN_NONE;
-            fake.stop_result = DENEB_COMMAND_NOTHING_STOPPED;
-            assert(deneb_print_action_dispatch(&action_plan, &ops) == 0);
-            assert(fake.stop_count == 4 && fake.clear_count == 2);
-        }
-        assert(deneb_print_action_plan("bogus", &action_plan) != 0);
-        assert(deneb_print_action_dispatch(NULL, NULL) != 0);
-        assert(deneb_print_pending_action_plan(
-                   DENEB_PRINT_ACTION_PRINT_TEXT, &action_plan) == 0);
-        assert(action_plan.kind == DENEB_PRINT_ACTION_PLAN_RESUME);
-        assert(strcmp(action_plan.command, DENEB_PRINT_REQ_PREPARE) == 0);
-        assert(strcmp(action_plan.failure_message,
-                      "Failed to continue print") == 0);
-        assert(!action_plan.clear_pending_after_success);
-        assert(deneb_print_pending_action_plan(
-                   DENEB_PRINT_ACTION_CANCEL_TEXT, &action_plan) == 0);
-        assert(action_plan.kind == DENEB_PRINT_ACTION_PLAN_ABORT);
-        assert(strcmp(action_plan.command, DENEB_COMMAND_VERB_ABORT) == 0);
-        assert(strcmp(action_plan.failure_message,
-                      "Failed to cancel print") == 0);
-        assert(action_plan.clear_pending_after_success);
-        assert(deneb_print_pending_action_plan("pause", &action_plan) != 0);
-        assert(deneb_print_pending_action_plan(
-                   DENEB_PRINT_ACTION_PRINT_TEXT, NULL) != 0);
-        assert(deneb_print_cluster_action_plan(
-                   DENEB_PRINT_ACTION_PRINT_TEXT, 1, &action_plan,
-                   &action_route) == 0);
-        assert(action_route == DENEB_PRINT_ACTION_ROUTE_PENDING);
-        assert(action_plan.kind == DENEB_PRINT_ACTION_PLAN_RESUME);
-        assert(strcmp(action_plan.command, DENEB_PRINT_REQ_PREPARE) == 0);
-        assert(deneb_print_cluster_action_plan(
-                   DENEB_PRINT_ACTION_CANCEL_TEXT, 1, &action_plan,
-                   &action_route) == 0);
-        assert(action_route == DENEB_PRINT_ACTION_ROUTE_PENDING);
-        assert(action_plan.kind == DENEB_PRINT_ACTION_PLAN_ABORT);
-        assert(strcmp(action_plan.command, DENEB_COMMAND_VERB_ABORT) == 0);
-        assert(deneb_print_cluster_action_plan(
-                   DENEB_PRINT_ACTION_PRINT_TEXT, 0, &action_plan,
-                   &action_route) == 0);
-        assert(action_route == DENEB_PRINT_ACTION_ROUTE_NORMAL);
-        assert(action_plan.kind == DENEB_PRINT_ACTION_PLAN_RESUME);
-        assert(strcmp(action_plan.command, DENEB_COMMAND_VERB_RESUME) == 0);
-        assert(deneb_print_cluster_action_plan(
-                   DENEB_PRINT_ACTION_CANCEL_TEXT, 0, &action_plan,
-                   &action_route) == 0);
-        assert(action_route == DENEB_PRINT_ACTION_ROUTE_NORMAL);
-        assert(action_plan.kind == DENEB_PRINT_ACTION_PLAN_ABORT);
-        assert(deneb_print_cluster_action_plan("bogus", 1, &action_plan,
-                                               &action_route) != 0);
-        assert(deneb_print_cluster_action_plan(
-                   DENEB_PRINT_ACTION_PRINT_TEXT, 1, NULL,
-                   &action_route) != 0);
-        assert(deneb_print_cluster_action_plan(
-                   DENEB_PRINT_ACTION_PRINT_TEXT, 1, &action_plan,
-                   NULL) != 0);
-        assert(deneb_print_delete_action_plan(1, &action_plan) == 0);
-        assert(action_plan.kind == DENEB_PRINT_ACTION_PLAN_ABORT);
-        assert(strcmp(action_plan.command, DENEB_COMMAND_VERB_ABORT) == 0);
-        assert(strcmp(action_plan.failure_message,
-                      "Failed to abort print") == 0);
-        assert(!action_plan.clear_pending_after_success);
-        assert(deneb_print_delete_action_plan(0, &action_plan) == 0);
-        assert(action_plan.kind == DENEB_PRINT_ACTION_PLAN_CLEAR_PENDING);
-        assert(strcmp(action_plan.failure_message,
-                      "Failed to clear pending print") == 0);
-        assert(action_plan.clear_pending_after_success);
-        {
-            fake_print_action_dispatch_t fake = {0};
-            deneb_print_action_dispatch_ops_t ops = {
-                &fake,
-                fake_dispatch_pause,
-                fake_dispatch_resume,
-                fake_dispatch_abort,
-                fake_dispatch_stop,
-                fake_dispatch_clear_pending
-            };
-            assert(deneb_print_action_dispatch(&action_plan, &ops) == 0);
-            assert(fake.pause_count == 0);
-            assert(fake.resume_count == 0);
-            assert(fake.abort_count == 0);
-            assert(fake.stop_count == 0);
-            assert(fake.clear_count == 1);
-        }
-        assert(deneb_print_delete_action_plan(0, NULL) != 0);
+        test_print_action_plans();
         assert(deneb_print_action_parse("{}", action, sizeof(action)) != 0);
     }
     assert(deneb_print_job_is_active(1, 0, 0));
