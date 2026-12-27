@@ -36,26 +36,9 @@ expect_failure() {
     echo "PASS: expected native audit failure: $label"
 }
 
-write_valid_package() {
-    root="$1"
-    mkdir -p "$root/deneb-printsvc-macros"
-    touch "$root/deneb-printsvc" \
-        "$root/deneb-dfsvc" \
-        "$root/digitalfactory.init" \
-        "$root/deneb-printsvc-smoke-verify" \
-        "$root/deneb-printsvc-smoke-compare" \
-        "$root/deneb-printsvc-smoke-selftest" \
-        "$root/deneb-printsvc-stability" \
-        "$root/deneb-active-physical-soak-runner" \
-        "$root/deneb-printsvc-stock-baseline" \
-        "$root/deneb-printsvc-cli-selftest" \
-        "$root/deneb-printsvc-init-selftest" \
-        "$root/deneb-printsvc-native-audit" \
-        "$root/deneb-printsvc-native-audit-selftest" \
-        "$root/deneb-printsvc-integration-audit" \
-        "$root/LVGL_LICENSE_TLSF.txt" \
-        "$root/LODEPNG_LICENSE.txt"
-    cat > "$root/deneb-printsvc-smoke" <<'EOF'
+# The same four tools are staged without the source tree's .sh suffix.
+write_smoke_tools() {
+    cat > "$1/deneb-printsvc-smoke$2" <<'EOF'
 #!/bin/sh
 PHYSICAL_OK="${DENEB_PRINTSVC_SMOKE_PHYSICAL_OK:-0}"
 PHYSICAL_BUNDLE_OK="${DENEB_PRINTSVC_SMOKE_PHYSICAL_BUNDLE_OK:-0}"
@@ -82,17 +65,17 @@ summary "phase=physical-safety-gate rc=2 reason=missing_physical_ok"
 summary "phase=physical-bundle-safety-gate rc=2 reason=missing_physical_bundle_ok count=2"
 summary "phase=representative-fixture-safety-gate rc=2 reason=requires_all_axis_home"
 EOF
-    cat > "$root/deneb-printsvc-stability" <<'EOF'
+    cat > "$1/deneb-printsvc-stability$2" <<'EOF'
 #!/bin/sh
 deneb-printsvc-smoke --native-no-restart
 echo "--complete-job requires --physical-ok"
 EOF
-    cat > "$root/deneb-active-physical-soak-runner" <<'EOF'
+    cat > "$1/deneb-active-physical-soak-runner$2" <<'EOF'
 #!/bin/sh
 deneb-printsvc-smoke --native-no-restart --heat --motion --macro home \
     --complete-job "$FIXTURE"
 EOF
-    cat > "$root/deneb-printsvc-stock-baseline" <<'EOF'
+    cat > "$1/deneb-printsvc-stock-baseline$2" <<'EOF'
 #!/bin/sh
 ALLOW_STOCK_SWITCH="${DENEB_PRINTSVC_STOCK_BASELINE_OK:-0}"
 restore_native() {
@@ -107,6 +90,25 @@ wait_for_stock_api_ready() {
 }
 wait_for_stock_api_ready "stock-api-ready"
 EOF
+}
+
+write_valid_package() {
+    root="$1"
+    mkdir -p "$root/deneb-printsvc-macros"
+    touch "$root/deneb-printsvc" \
+        "$root/deneb-dfsvc" \
+        "$root/digitalfactory.init" \
+        "$root/deneb-printsvc-smoke-verify" \
+        "$root/deneb-printsvc-smoke-compare" \
+        "$root/deneb-printsvc-smoke-selftest" \
+        "$root/deneb-printsvc-cli-selftest" \
+        "$root/deneb-printsvc-init-selftest" \
+        "$root/deneb-printsvc-native-audit" \
+        "$root/deneb-printsvc-native-audit-selftest" \
+        "$root/deneb-printsvc-integration-audit" \
+        "$root/LVGL_LICENSE_TLSF.txt" \
+        "$root/LODEPNG_LICENSE.txt"
+    write_smoke_tools "$root" ""
     cat > "$root/deneb-runtime-inventory" <<'EOF'
 #!/bin/sh
 grep -q DENEB_COORDINATOR_DISABLED "$0" 2>/dev/null || true
@@ -283,33 +285,7 @@ DENEB_PACKAGE_VERSION_OVERRIDE="$PACKAGE_VERSION"
 nightly_invalid_stock_summary
 nightly_invalid_native_summary
 EOF
-    cat > "$root/tools/deneb-printsvc-smoke.sh" <<'EOF'
-#!/bin/sh
-PHYSICAL_OK="${DENEB_PRINTSVC_SMOKE_PHYSICAL_OK:-0}"
-PHYSICAL_BUNDLE_OK="${DENEB_PRINTSVC_SMOKE_PHYSICAL_BUNDLE_OK:-0}"
-ABORT_SETTLE_TIMEOUT="${DENEB_PRINTSVC_SMOKE_ABORT_SETTLE_TIMEOUT:-60}"
-guarded_prehome() {
-    summary "phase=$1 action=z_home rc=0 reason=pre_physical_home"
-}
-physical_safety_plan() {
-    summary "phase=$1-safety kind=physical axes=$axes required_home=$required_home travel=$travel stop_conditions=$stop_conditions rc=0"
-}
-write_active_fixture() {
-    :
-}
-write_preheat_abort_fixture() {
-    :
-}
-write_representative_fixture() {
-    :
-}
-wait_for_abort_idle() {
-    :
-}
-summary "phase=physical-safety-gate rc=2 reason=missing_physical_ok"
-summary "phase=physical-bundle-safety-gate rc=2 reason=missing_physical_bundle_ok count=2"
-summary "phase=representative-fixture-safety-gate rc=2 reason=requires_all_axis_home"
-EOF
+    write_smoke_tools "$root/tools" .sh
     cat > "$root/tools/deneb-printsvc-smoke-selftest.sh" <<'EOF'
 #!/bin/sh
 smoke_requires_physical_ack
@@ -319,31 +295,6 @@ generated bounded Z active fixture
 generated low-temperature preheat-abort fixture
 generated bounded representative XYZ fixture
 smoke_rejects_representative_without_all_axis_home
-EOF
-    cat > "$root/tools/deneb-printsvc-stability.sh" <<'EOF'
-#!/bin/sh
-deneb-printsvc-smoke --native-no-restart
-echo "--complete-job requires --physical-ok"
-EOF
-    cat > "$root/tools/deneb-active-physical-soak-runner.sh" <<'EOF'
-#!/bin/sh
-deneb-printsvc-smoke --native-no-restart --heat --motion --macro home \
-    --complete-job "$FIXTURE"
-EOF
-    cat > "$root/tools/deneb-printsvc-stock-baseline.sh" <<'EOF'
-#!/bin/sh
-ALLOW_STOCK_SWITCH="${DENEB_PRINTSVC_STOCK_BASELINE_OK:-0}"
-restore_native() {
-    /etc/init.d/deneb-printsvc restart
-}
-find_stock_init() {
-    /home/deneb/backups/deneb-ui/init/printserver.orig
-    /rom/etc/init.d/printserver
-}
-wait_for_stock_api_ready() {
-    :
-}
-wait_for_stock_api_ready "stock-api-ready"
 EOF
 cat > "$root/ui/installer/update.sh" <<'EOF'
 #!/bin/sh
@@ -441,411 +392,154 @@ write_valid_source "$VALID_SOURCE"
 sh "$AUDIT" --source "$VALID_SOURCE" >"$TMP_DIR/source-valid.log"
 echo "PASS: valid source fixture accepted"
 
-SOURCE_STOCK_SELECTOR="$TMP_DIR/source-stock-selector"
-write_valid_source "$SOURCE_STOCK_SELECTOR"
-cat >> "$SOURCE_STOCK_SELECTOR/common/print/print_backend_route.c" <<'EOF'
-/* Regression fixture: DENEB_PRINT_BACKEND_STOCK must stay rejected. */
-EOF
-expect_failure rejects_source_stock_selector "$AUDIT" --source "$SOURCE_STOCK_SELECTOR"
+# Give each rejection a private copy of the accepted tree. Run just the
+# fixture edit inside it, then call the real audit from the original directory.
+# reject_copy LABEL MODE TEMPLATE COMMAND [ARG ...]
+reject_copy() {
+    fixture="$TMP_DIR/$1"
+    cp -R "$3" "$fixture"
+    (
+        cd "$fixture"
+        shift 3
+        "$@"
+    )
+    expect_failure "$1" "$AUDIT" "$2" "$fixture"
+}
 
-SOURCE_PYTHON_LAUNCH="$TMP_DIR/source-python-launch"
-write_valid_source "$SOURCE_PYTHON_LAUNCH"
-cat >> "$SOURCE_PYTHON_LAUNCH/ui/src/native_client.c" <<'EOF'
-const char *bad_driver = "/usr/bin/python3 /home/cygnus/marlindriver/print_service.py";
-EOF
-expect_failure rejects_source_python_launcher "$AUDIT" --source "$SOURCE_PYTHON_LAUNCH"
+reject_source() {
+    label="rejects_source_$1"
+    shift
+    reject_copy "$label" --source "$VALID_SOURCE" "$@"
+}
 
-SOURCE_DF_PYTHON_BRIDGE="$TMP_DIR/source-df-python-bridge"
-write_valid_source "$SOURCE_DF_PYTHON_BRIDGE"
-mkdir -p "$SOURCE_DF_PYTHON_BRIDGE/ui/scripts"
-touch "$SOURCE_DF_PYTHON_BRIDGE/ui/scripts/deneb-df-bridge.py"
-expect_failure rejects_source_df_python_bridge "$AUDIT" --source "$SOURCE_DF_PYTHON_BRIDGE"
+reject_package() {
+    label="rejects_$1"
+    shift
+    reject_copy "$label" --package-dir "$VALID" "$@"
+}
 
-SOURCE_DF_DOUBLE_START="$TMP_DIR/source-df-double-start"
-write_valid_source "$SOURCE_DF_DOUBLE_START"
-echo 'system(DENEB_DF_INIT " start");' >> "$SOURCE_DF_DOUBLE_START/ui/src/screens/screen_digital_factory.c"
-expect_failure rejects_source_df_double_start "$AUDIT" --source "$SOURCE_DF_DOUBLE_START"
+omit_lines() {
+    file=$1
+    shift
+    for pattern; do
+        grep -v -e "$pattern" "$file" > "$file.tmp"
+        mv "$file.tmp" "$file"
+    done
+}
 
-SOURCE_MISSING_PACKAGE_AUDIT="$TMP_DIR/source-missing-package-audit"
-write_valid_source "$SOURCE_MISSING_PACKAGE_AUDIT"
-grep -v 'deneb-printsvc-native-audit' "$SOURCE_MISSING_PACKAGE_AUDIT/ui/build-package.sh" > "$SOURCE_MISSING_PACKAGE_AUDIT/ui/build-package.tmp"
-mv "$SOURCE_MISSING_PACKAGE_AUDIT/ui/build-package.tmp" "$SOURCE_MISSING_PACKAGE_AUDIT/ui/build-package.sh"
-expect_failure rejects_source_missing_package_audit "$AUDIT" --source "$SOURCE_MISSING_PACKAGE_AUDIT"
+append_lines() {
+    file=$1
+    shift
+    printf '%s\n' "$@" >> "$file"
+}
 
-SOURCE_MISSING_STRICT_COMPARE="$TMP_DIR/source-missing-strict-compare"
-write_valid_source "$SOURCE_MISSING_STRICT_COMPARE"
-grep -v -- '--require-reduction' "$SOURCE_MISSING_STRICT_COMPARE/ui/build-package.sh" > "$SOURCE_MISSING_STRICT_COMPARE/ui/build-package.tmp"
-mv "$SOURCE_MISSING_STRICT_COMPARE/ui/build-package.tmp" "$SOURCE_MISSING_STRICT_COMPARE/ui/build-package.sh"
-expect_failure rejects_source_missing_strict_compare "$AUDIT" --source "$SOURCE_MISSING_STRICT_COMPARE"
+add_python_bridge() {
+    mkdir -p ui/scripts
+    touch ui/scripts/deneb-df-bridge.py
+}
 
-SOURCE_MISSING_RELEASE_GATE_SELFTEST="$TMP_DIR/source-missing-release-gate-selftest"
-write_valid_source "$SOURCE_MISSING_RELEASE_GATE_SELFTEST"
-grep -v 'deneb-printsvc-release-gate-selftest' "$SOURCE_MISSING_RELEASE_GATE_SELFTEST/ui/build-package.sh" > "$SOURCE_MISSING_RELEASE_GATE_SELFTEST/ui/build-package.tmp"
-mv "$SOURCE_MISSING_RELEASE_GATE_SELFTEST/ui/build-package.tmp" "$SOURCE_MISSING_RELEASE_GATE_SELFTEST/ui/build-package.sh"
-expect_failure rejects_source_missing_release_gate_selftest "$AUDIT" --source "$SOURCE_MISSING_RELEASE_GATE_SELFTEST"
+reject_source stock_selector append_lines common/print/print_backend_route.c \
+    '/* Regression fixture: DENEB_PRINT_BACKEND_STOCK must stay rejected. */'
+reject_source python_launcher append_lines ui/src/native_client.c \
+    'const char *bad_driver = "/usr/bin/python3 /home/cygnus/marlindriver/print_service.py";'
+reject_source df_python_bridge add_python_bridge
+reject_source df_double_start append_lines ui/src/screens/screen_digital_factory.c \
+    'system(DENEB_DF_INIT " start");'
 
-SOURCE_MISSING_VERSION_OVERRIDE="$TMP_DIR/source-missing-version-override"
-write_valid_source "$SOURCE_MISSING_VERSION_OVERRIDE"
-grep -v 'DENEB_PACKAGE_VERSION_OVERRIDE' "$SOURCE_MISSING_VERSION_OVERRIDE/ui/build-package.sh" > "$SOURCE_MISSING_VERSION_OVERRIDE/ui/build-package.tmp"
-mv "$SOURCE_MISSING_VERSION_OVERRIDE/ui/build-package.tmp" "$SOURCE_MISSING_VERSION_OVERRIDE/ui/build-package.sh"
-expect_failure rejects_source_missing_version_override "$AUDIT" --source "$SOURCE_MISSING_VERSION_OVERRIDE"
+reject_source missing_package_audit omit_lines ui/build-package.sh 'deneb-printsvc-native-audit'
+reject_source missing_strict_compare omit_lines ui/build-package.sh '--require-reduction'
+reject_source missing_release_gate_selftest omit_lines ui/build-package.sh 'deneb-printsvc-release-gate-selftest'
+reject_source missing_version_override omit_lines ui/build-package.sh 'DENEB_PACKAGE_VERSION_OVERRIDE'
+reject_source missing_gate_isolation omit_lines tools/deneb-printsvc-release-gate-selftest.sh \
+    'DENEB_PACKAGE_VERSION_OVERRIDE="\$PACKAGE_VERSION"'
+reject_source missing_invalid_summary_check omit_lines tools/deneb-printsvc-release-gate-selftest.sh \
+    'nightly_invalid_native_summary'
 
-SOURCE_MISSING_GATE_ISOLATION="$TMP_DIR/source-missing-gate-isolation"
-write_valid_source "$SOURCE_MISSING_GATE_ISOLATION"
-grep -v 'DENEB_PACKAGE_VERSION_OVERRIDE="\$PACKAGE_VERSION"' "$SOURCE_MISSING_GATE_ISOLATION/tools/deneb-printsvc-release-gate-selftest.sh" > "$SOURCE_MISSING_GATE_ISOLATION/tools/deneb-printsvc-release-gate-selftest.tmp"
-mv "$SOURCE_MISSING_GATE_ISOLATION/tools/deneb-printsvc-release-gate-selftest.tmp" "$SOURCE_MISSING_GATE_ISOLATION/tools/deneb-printsvc-release-gate-selftest.sh"
-expect_failure rejects_source_missing_gate_isolation "$AUDIT" --source "$SOURCE_MISSING_GATE_ISOLATION"
-
-SOURCE_MISSING_INVALID_SUMMARY_CHECK="$TMP_DIR/source-missing-invalid-summary-check"
-write_valid_source "$SOURCE_MISSING_INVALID_SUMMARY_CHECK"
-grep -v 'nightly_invalid_native_summary' "$SOURCE_MISSING_INVALID_SUMMARY_CHECK/tools/deneb-printsvc-release-gate-selftest.sh" > "$SOURCE_MISSING_INVALID_SUMMARY_CHECK/tools/deneb-printsvc-release-gate-selftest.tmp"
-mv "$SOURCE_MISSING_INVALID_SUMMARY_CHECK/tools/deneb-printsvc-release-gate-selftest.tmp" "$SOURCE_MISSING_INVALID_SUMMARY_CHECK/tools/deneb-printsvc-release-gate-selftest.sh"
-expect_failure rejects_source_missing_invalid_summary_check "$AUDIT" --source "$SOURCE_MISSING_INVALID_SUMMARY_CHECK"
-
-SOURCE_MISSING_WEB_API_INSTANCE="$TMP_DIR/source-missing-web-api-instance"
-write_valid_source "$SOURCE_MISSING_WEB_API_INSTANCE"
-grep -v '/etc/init.d/deneb-api start' "$SOURCE_MISSING_WEB_API_INSTANCE/web/init/deneb-web.init" > "$SOURCE_MISSING_WEB_API_INSTANCE/web/init/deneb-web.tmp"
-mv "$SOURCE_MISSING_WEB_API_INSTANCE/web/init/deneb-web.tmp" "$SOURCE_MISSING_WEB_API_INSTANCE/web/init/deneb-web.init"
-expect_failure rejects_source_missing_web_api_instance "$AUDIT" --source "$SOURCE_MISSING_WEB_API_INSTANCE"
-
-SOURCE_DUPLICATE_WEB_API_INSTANCE="$TMP_DIR/source-duplicate-web-api-instance"
-write_valid_source "$SOURCE_DUPLICATE_WEB_API_INSTANCE"
-printf '\nprocd_open_instance api\n' >> "$SOURCE_DUPLICATE_WEB_API_INSTANCE/web/init/deneb-web.init"
-expect_failure rejects_source_duplicate_web_api_instance "$AUDIT" --source "$SOURCE_DUPLICATE_WEB_API_INSTANCE"
-
-SOURCE_MISSING_WEB_LIGHTTPD_INSTANCE="$TMP_DIR/source-missing-web-lighttpd-instance"
-write_valid_source "$SOURCE_MISSING_WEB_LIGHTTPD_INSTANCE"
-grep -v 'procd_open_instance web' "$SOURCE_MISSING_WEB_LIGHTTPD_INSTANCE/web/init/deneb-web.init" > "$SOURCE_MISSING_WEB_LIGHTTPD_INSTANCE/web/init/deneb-web.tmp"
-mv "$SOURCE_MISSING_WEB_LIGHTTPD_INSTANCE/web/init/deneb-web.tmp" "$SOURCE_MISSING_WEB_LIGHTTPD_INSTANCE/web/init/deneb-web.init"
-expect_failure rejects_source_missing_web_lighttpd_instance "$AUDIT" --source "$SOURCE_MISSING_WEB_LIGHTTPD_INSTANCE"
-
-SOURCE_MISSING_WEB_API_SOCKET="$TMP_DIR/source-missing-web-api-socket"
-write_valid_source "$SOURCE_MISSING_WEB_API_SOCKET"
-grep -v '/var/run/deneb-api.sock' "$SOURCE_MISSING_WEB_API_SOCKET/web/init/deneb-web.init" > "$SOURCE_MISSING_WEB_API_SOCKET/web/init/deneb-web.tmp"
-mv "$SOURCE_MISSING_WEB_API_SOCKET/web/init/deneb-web.tmp" "$SOURCE_MISSING_WEB_API_SOCKET/web/init/deneb-web.init"
-expect_failure rejects_source_missing_web_api_socket "$AUDIT" --source "$SOURCE_MISSING_WEB_API_SOCKET"
-
-SOURCE_WEB_ENABLE_GATE="$TMP_DIR/source-web-enable-gate"
-write_valid_source "$SOURCE_WEB_ENABLE_GATE"
+reject_source missing_web_api_instance omit_lines web/init/deneb-web.init '/etc/init.d/deneb-api start'
+reject_source duplicate_web_api_instance append_lines web/init/deneb-web.init '' 'procd_open_instance api'
+reject_source missing_web_lighttpd_instance omit_lines web/init/deneb-web.init 'procd_open_instance web'
+reject_source missing_web_api_socket omit_lines web/init/deneb-web.init '/var/run/deneb-api.sock'
 BAD_WEB_ENABLE_KEY=enabled
-cat >> "$SOURCE_WEB_ENABLE_GATE/web/init/deneb-web.init" <<EOF
-uci -q get deneb.web.${BAD_WEB_ENABLE_KEY}
-EOF
-expect_failure rejects_source_web_enable_gate "$AUDIT" --source "$SOURCE_WEB_ENABLE_GATE"
+reject_source web_enable_gate append_lines web/init/deneb-web.init "uci -q get deneb.web.$BAD_WEB_ENABLE_KEY"
+reject_source installer_web_enable_gate append_lines ui/installer/update.sh "uci -q set deneb.web.$BAD_WEB_ENABLE_KEY='1'"
 
-SOURCE_INSTALLER_WEB_ENABLE_GATE="$TMP_DIR/source-installer-web-enable-gate"
-write_valid_source "$SOURCE_INSTALLER_WEB_ENABLE_GATE"
-cat >> "$SOURCE_INSTALLER_WEB_ENABLE_GATE/ui/installer/update.sh" <<EOF
-uci -q set deneb.web.${BAD_WEB_ENABLE_KEY}='1'
-EOF
-expect_failure rejects_source_installer_web_enable_gate "$AUDIT" --source "$SOURCE_INSTALLER_WEB_ENABLE_GATE"
-
-SOURCE_MISSING_WRAPPER_PREFLIGHT="$TMP_DIR/source-missing-wrapper-preflight"
-write_valid_source "$SOURCE_MISSING_WRAPPER_PREFLIGHT"
-grep -v 'Non-experimental release builds require --printsvc-stock-summary and --printsvc-native-summary' \
-    "$SOURCE_MISSING_WRAPPER_PREFLIGHT/tools/build-update-release.sh" > \
-    "$SOURCE_MISSING_WRAPPER_PREFLIGHT/tools/build-update-release.tmp"
-mv "$SOURCE_MISSING_WRAPPER_PREFLIGHT/tools/build-update-release.tmp" \
-    "$SOURCE_MISSING_WRAPPER_PREFLIGHT/tools/build-update-release.sh"
-expect_failure rejects_source_missing_wrapper_preflight "$AUDIT" --source "$SOURCE_MISSING_WRAPPER_PREFLIGHT"
-
-SOURCE_MISSING_NATIVE_CHECKSUM="$TMP_DIR/source-missing-native-checksum"
-write_valid_source "$SOURCE_MISSING_NATIVE_CHECKSUM"
-grep -v 'write-package-checksum' \
-    "$SOURCE_MISSING_NATIVE_CHECKSUM/tools/build-update-release.sh" > \
-    "$SOURCE_MISSING_NATIVE_CHECKSUM/tools/build-update-release.tmp"
-mv "$SOURCE_MISSING_NATIVE_CHECKSUM/tools/build-update-release.tmp" \
-    "$SOURCE_MISSING_NATIVE_CHECKSUM/tools/build-update-release.sh"
-expect_failure rejects_source_missing_native_checksum "$AUDIT" --source "$SOURCE_MISSING_NATIVE_CHECKSUM"
-
-SOURCE_EARLY_NATIVE_CHECKSUM="$TMP_DIR/source-early-native-checksum"
-write_valid_source "$SOURCE_EARLY_NATIVE_CHECKSUM"
-cat > "$SOURCE_EARLY_NATIVE_CHECKSUM/tools/build-update-release.sh" <<'EOF'
+checksum_before_init() {
+    cat > tools/build-update-release.sh <<'EOF'
 #!/bin/sh
 bash "$repo_root/tools/write-package-checksum.sh" "$package"
 DENEB_REPO_ROOT=/tmp/deneb-release-smoke-selftest DENEB_INSTALLER=/tmp/update.sh sh /tmp/deneb-printsvc-init-selftest
 EOF
-expect_failure rejects_source_early_native_checksum "$AUDIT" --source "$SOURCE_EARLY_NATIVE_CHECKSUM"
+}
 
-SOURCE_EARLY_NATIVE_VERIFIED="$TMP_DIR/source-early-native-verified"
-write_valid_source "$SOURCE_EARLY_NATIVE_VERIFIED"
-cat > "$SOURCE_EARLY_NATIVE_VERIFIED/tools/build-update-release.sh" <<'EOF'
-#!/bin/sh
-case "$release_channel" in experimental|nightly|stable) ;; *) die "Invalid release channel: $release_channel" ;; esac
-die "Non-experimental release builds require --printsvc-stock-summary and --printsvc-native-summary."
-package_env+=("DENEB_PRINTSVC_STOCK_SUMMARY=$printsvc_stock_summary")
-package_env+=("DENEB_PRINTSVC_NATIVE_SUMMARY=$printsvc_native_summary")
-(cd "$repo_root" && env "${package_env[@]}" bash ui/build-package.sh \
-    "${printsvc_native_evidence_summaries[@]}")
-DENEB_REPO_ROOT="$repo_root" sh "$repo_root/tools/deneb-printsvc-release-gate-selftest.sh"
-sh /tmp/deneb-release-smoke-selftest/deneb-printsvc-integration-audit --archive "$package"
-sh "$repo_root/tools/deneb-printsvc-integration-audit-selftest.sh"
-DENEB_REPO_ROOT=/tmp/deneb-release-smoke-selftest DENEB_INSTALLER=/tmp/update.sh sh /tmp/deneb-printsvc-init-selftest
-sh "$repo_root/tools/write-native-sbom.sh" "$package"
-printf 'Verified native-only print service package: %s\n' "$package"
-bash "$repo_root/tools/write-package-checksum.sh" "$package"
-EOF
-expect_failure rejects_source_early_native_verified "$AUDIT" --source "$SOURCE_EARLY_NATIVE_VERIFIED"
+move_release_step_last() {
+    file=tools/build-update-release.sh
+    grep -v -e "$1" "$file" > "$file.tmp"
+    grep -e "$1" "$file" >> "$file.tmp"
+    mv "$file.tmp" "$file"
+}
 
-SOURCE_MISSING_SBOM="$TMP_DIR/source-missing-sbom"
-write_valid_source "$SOURCE_MISSING_SBOM"
-grep -v 'write-native-sbom' \
-    "$SOURCE_MISSING_SBOM/tools/build-update-release.sh" > \
-    "$SOURCE_MISSING_SBOM/tools/build-update-release.tmp"
-mv "$SOURCE_MISSING_SBOM/tools/build-update-release.tmp" \
-    "$SOURCE_MISSING_SBOM/tools/build-update-release.sh"
-expect_failure rejects_source_missing_sbom "$AUDIT" --source "$SOURCE_MISSING_SBOM"
+reject_source missing_wrapper_preflight omit_lines tools/build-update-release.sh \
+    'Non-experimental release builds require --printsvc-stock-summary and --printsvc-native-summary'
+reject_source missing_native_checksum omit_lines tools/build-update-release.sh 'write-package-checksum'
+reject_source early_native_checksum checksum_before_init
+# The truncated wrapper above also lacks the release channel. Test each
+# ordering rule separately with all the other steps still present.
+reject_source late_init_check move_release_step_last deneb-printsvc-init-selftest
+reject_source late_sbom move_release_step_last write-native-sbom
+reject_source early_native_verified move_release_step_last write-package-checksum
+reject_source missing_sbom omit_lines tools/build-update-release.sh 'write-native-sbom'
+reject_source missing_evidence_forward omit_lines tools/build-update-release.sh 'printsvc_native_evidence_summaries'
+reject_source missing_stock_summary_verify omit_lines ui/build-package.sh 'deneb-printsvc-smoke-verify" --stock --resources'
+reject_source missing_baseline_helper rm -f tools/deneb-printsvc-stock-baseline.sh
+reject_source stale_firmware_docs omit_lines docs/PRINTSVC_EVIDENCE_LEDGER.md '/tmp/deneb-stock-d82245c[.]summary'
+reject_source stale_stability_docs omit_lines docs/PRINTSVC_EVIDENCE_LEDGER.md \
+    '/tmp/deneb-84376b4-stability-complete5[.]summary'
+reject_source baseline_without_ack omit_lines tools/deneb-printsvc-stock-baseline.sh 'DENEB_PRINTSVC_STOCK_BASELINE_OK'
+reject_source baseline_without_restore omit_lines tools/deneb-printsvc-stock-baseline.sh 'restore_native'
+reject_source missing_installer_selftest omit_lines ui/installer/update.sh 'deneb-printsvc-native-audit-selftest'
+reject_source missing_installer_web_restart omit_lines ui/installer/update.sh \
+    '/etc/init.d/deneb-api restart' '/etc/init.d/deneb-web restart'
+reject_source missing_runtime_inventory rm -f tools/deneb-python-runtime-inventory.sh
+reject_source runtime_inventory_no_shim omit_lines tools/deneb-python-runtime-inventory.sh 'DENEB_COORDINATOR_DISABLED'
 
-SOURCE_MISSING_EVIDENCE_FORWARD="$TMP_DIR/source-missing-evidence-forward"
-write_valid_source "$SOURCE_MISSING_EVIDENCE_FORWARD"
-grep -v 'printsvc_native_evidence_summaries' \
-    "$SOURCE_MISSING_EVIDENCE_FORWARD/tools/build-update-release.sh" > \
-    "$SOURCE_MISSING_EVIDENCE_FORWARD/tools/build-update-release.tmp"
-mv "$SOURCE_MISSING_EVIDENCE_FORWARD/tools/build-update-release.tmp" \
-    "$SOURCE_MISSING_EVIDENCE_FORWARD/tools/build-update-release.sh"
-expect_failure rejects_source_missing_evidence_forward "$AUDIT" --source "$SOURCE_MISSING_EVIDENCE_FORWARD"
-
-SOURCE_MISSING_STOCK_SUMMARY_VERIFY="$TMP_DIR/source-missing-stock-summary-verify"
-write_valid_source "$SOURCE_MISSING_STOCK_SUMMARY_VERIFY"
-grep -v 'deneb-printsvc-smoke-verify" --stock --resources' \
-    "$SOURCE_MISSING_STOCK_SUMMARY_VERIFY/ui/build-package.sh" > \
-    "$SOURCE_MISSING_STOCK_SUMMARY_VERIFY/ui/build-package.tmp"
-mv "$SOURCE_MISSING_STOCK_SUMMARY_VERIFY/ui/build-package.tmp" \
-    "$SOURCE_MISSING_STOCK_SUMMARY_VERIFY/ui/build-package.sh"
-expect_failure rejects_source_missing_stock_summary_verify "$AUDIT" --source "$SOURCE_MISSING_STOCK_SUMMARY_VERIFY"
-
-SOURCE_MISSING_BASELINE_HELPER="$TMP_DIR/source-missing-baseline-helper"
-write_valid_source "$SOURCE_MISSING_BASELINE_HELPER"
-rm -f "$SOURCE_MISSING_BASELINE_HELPER/tools/deneb-printsvc-stock-baseline.sh"
-expect_failure rejects_source_missing_baseline_helper "$AUDIT" --source "$SOURCE_MISSING_BASELINE_HELPER"
-
-SOURCE_STALE_FIRMWARE_DOCS="$TMP_DIR/source-stale-firmware-docs"
-write_valid_source "$SOURCE_STALE_FIRMWARE_DOCS"
-grep -v '/tmp/deneb-stock-d82245c[.]summary' \
-    "$SOURCE_STALE_FIRMWARE_DOCS/docs/PRINTSVC_EVIDENCE_LEDGER.md" > \
-    "$SOURCE_STALE_FIRMWARE_DOCS/docs/PRINTSVC_EVIDENCE_LEDGER.tmp"
-mv "$SOURCE_STALE_FIRMWARE_DOCS/docs/PRINTSVC_EVIDENCE_LEDGER.tmp" \
-    "$SOURCE_STALE_FIRMWARE_DOCS/docs/PRINTSVC_EVIDENCE_LEDGER.md"
-expect_failure rejects_source_stale_firmware_docs "$AUDIT" --source "$SOURCE_STALE_FIRMWARE_DOCS"
-
-SOURCE_STALE_STABILITY_DOCS="$TMP_DIR/source-stale-stability-docs"
-write_valid_source "$SOURCE_STALE_STABILITY_DOCS"
-grep -v '/tmp/deneb-84376b4-stability-complete5[.]summary' \
-    "$SOURCE_STALE_STABILITY_DOCS/docs/PRINTSVC_EVIDENCE_LEDGER.md" > \
-    "$SOURCE_STALE_STABILITY_DOCS/docs/PRINTSVC_EVIDENCE_LEDGER.tmp"
-mv "$SOURCE_STALE_STABILITY_DOCS/docs/PRINTSVC_EVIDENCE_LEDGER.tmp" \
-    "$SOURCE_STALE_STABILITY_DOCS/docs/PRINTSVC_EVIDENCE_LEDGER.md"
-expect_failure rejects_source_stale_stability_docs "$AUDIT" --source "$SOURCE_STALE_STABILITY_DOCS"
-
-SOURCE_BASELINE_WITHOUT_ACK="$TMP_DIR/source-baseline-without-ack"
-write_valid_source "$SOURCE_BASELINE_WITHOUT_ACK"
-grep -v 'DENEB_PRINTSVC_STOCK_BASELINE_OK' \
-    "$SOURCE_BASELINE_WITHOUT_ACK/tools/deneb-printsvc-stock-baseline.sh" > \
-    "$SOURCE_BASELINE_WITHOUT_ACK/tools/deneb-printsvc-stock-baseline.tmp"
-mv "$SOURCE_BASELINE_WITHOUT_ACK/tools/deneb-printsvc-stock-baseline.tmp" \
-    "$SOURCE_BASELINE_WITHOUT_ACK/tools/deneb-printsvc-stock-baseline.sh"
-expect_failure rejects_source_baseline_without_ack "$AUDIT" --source "$SOURCE_BASELINE_WITHOUT_ACK"
-
-SOURCE_BASELINE_WITHOUT_RESTORE="$TMP_DIR/source-baseline-without-restore"
-write_valid_source "$SOURCE_BASELINE_WITHOUT_RESTORE"
-grep -v 'restore_native' \
-    "$SOURCE_BASELINE_WITHOUT_RESTORE/tools/deneb-printsvc-stock-baseline.sh" > \
-    "$SOURCE_BASELINE_WITHOUT_RESTORE/tools/deneb-printsvc-stock-baseline.tmp"
-mv "$SOURCE_BASELINE_WITHOUT_RESTORE/tools/deneb-printsvc-stock-baseline.tmp" \
-    "$SOURCE_BASELINE_WITHOUT_RESTORE/tools/deneb-printsvc-stock-baseline.sh"
-expect_failure rejects_source_baseline_without_restore "$AUDIT" --source "$SOURCE_BASELINE_WITHOUT_RESTORE"
-
-SOURCE_MISSING_INSTALLER_SELFTEST="$TMP_DIR/source-missing-installer-selftest"
-write_valid_source "$SOURCE_MISSING_INSTALLER_SELFTEST"
-grep -v 'deneb-printsvc-native-audit-selftest' "$SOURCE_MISSING_INSTALLER_SELFTEST/ui/installer/update.sh" > "$SOURCE_MISSING_INSTALLER_SELFTEST/ui/installer/update.tmp"
-mv "$SOURCE_MISSING_INSTALLER_SELFTEST/ui/installer/update.tmp" "$SOURCE_MISSING_INSTALLER_SELFTEST/ui/installer/update.sh"
-expect_failure rejects_source_missing_installer_selftest "$AUDIT" --source "$SOURCE_MISSING_INSTALLER_SELFTEST"
-
-SOURCE_MISSING_INSTALLER_WEB_RESTART="$TMP_DIR/source-missing-installer-web-restart"
-write_valid_source "$SOURCE_MISSING_INSTALLER_WEB_RESTART"
-grep -v '/etc/init.d/deneb-api restart' "$SOURCE_MISSING_INSTALLER_WEB_RESTART/ui/installer/update.sh" |
-    grep -v '/etc/init.d/deneb-web restart' > "$SOURCE_MISSING_INSTALLER_WEB_RESTART/ui/installer/update.tmp"
-mv "$SOURCE_MISSING_INSTALLER_WEB_RESTART/ui/installer/update.tmp" "$SOURCE_MISSING_INSTALLER_WEB_RESTART/ui/installer/update.sh"
-expect_failure rejects_source_missing_installer_web_restart "$AUDIT" --source "$SOURCE_MISSING_INSTALLER_WEB_RESTART"
-SOURCE_MISSING_RUNTIME_INVENTORY="$TMP_DIR/source-missing-runtime-inventory"
-write_valid_source "$SOURCE_MISSING_RUNTIME_INVENTORY"
-rm -f "$SOURCE_MISSING_RUNTIME_INVENTORY/tools/deneb-python-runtime-inventory.sh"
-expect_failure rejects_source_missing_runtime_inventory "$AUDIT" --source "$SOURCE_MISSING_RUNTIME_INVENTORY"
-
-SOURCE_RUNTIME_INVENTORY_NO_SHIM="$TMP_DIR/source-runtime-inventory-no-shim"
-write_valid_source "$SOURCE_RUNTIME_INVENTORY_NO_SHIM"
-grep -v 'DENEB_COORDINATOR_DISABLED' \
-    "$SOURCE_RUNTIME_INVENTORY_NO_SHIM/tools/deneb-python-runtime-inventory.sh" > \
-    "$SOURCE_RUNTIME_INVENTORY_NO_SHIM/tools/deneb-python-runtime-inventory.tmp"
-mv "$SOURCE_RUNTIME_INVENTORY_NO_SHIM/tools/deneb-python-runtime-inventory.tmp" \
-    "$SOURCE_RUNTIME_INVENTORY_NO_SHIM/tools/deneb-python-runtime-inventory.sh"
-expect_failure rejects_source_runtime_inventory_no_shim "$AUDIT" --source "$SOURCE_RUNTIME_INVENTORY_NO_SHIM"
-
-MISSING_AUDIT="$TMP_DIR/missing-audit"
-write_valid_package "$MISSING_AUDIT"
-rm -f "$MISSING_AUDIT/deneb-printsvc-native-audit"
-expect_failure rejects_missing_audit "$AUDIT" --package-dir "$MISSING_AUDIT"
-
-MISSING_SMOKE_SELFTEST="$TMP_DIR/missing-smoke-selftest"
-write_valid_package "$MISSING_SMOKE_SELFTEST"
-rm -f "$MISSING_SMOKE_SELFTEST/deneb-printsvc-smoke-selftest"
-expect_failure rejects_missing_smoke_selftest "$AUDIT" --package-dir "$MISSING_SMOKE_SELFTEST"
-
-MISSING_STABILITY="$TMP_DIR/missing-stability"
-write_valid_package "$MISSING_STABILITY"
-rm -f "$MISSING_STABILITY/deneb-printsvc-stability"
-expect_failure rejects_missing_stability "$AUDIT" --package-dir "$MISSING_STABILITY"
-
-MISSING_ACTIVE_SOAK_RUNNER="$TMP_DIR/missing-active-soak-runner"
-write_valid_package "$MISSING_ACTIVE_SOAK_RUNNER"
-rm -f "$MISSING_ACTIVE_SOAK_RUNNER/deneb-active-physical-soak-runner"
-expect_failure rejects_missing_active_soak_runner "$AUDIT" --package-dir "$MISSING_ACTIVE_SOAK_RUNNER"
-
-MISSING_BASELINE_HELPER="$TMP_DIR/missing-baseline-helper"
-write_valid_package "$MISSING_BASELINE_HELPER"
-rm -f "$MISSING_BASELINE_HELPER/deneb-printsvc-stock-baseline"
-expect_failure rejects_missing_baseline_helper "$AUDIT" --package-dir "$MISSING_BASELINE_HELPER"
-
-BASELINE_WITHOUT_ACK="$TMP_DIR/baseline-without-ack"
-write_valid_package "$BASELINE_WITHOUT_ACK"
-grep -v 'DENEB_PRINTSVC_STOCK_BASELINE_OK' \
-    "$BASELINE_WITHOUT_ACK/deneb-printsvc-stock-baseline" > \
-    "$BASELINE_WITHOUT_ACK/deneb-printsvc-stock-baseline.tmp"
-mv "$BASELINE_WITHOUT_ACK/deneb-printsvc-stock-baseline.tmp" \
-    "$BASELINE_WITHOUT_ACK/deneb-printsvc-stock-baseline"
-expect_failure rejects_baseline_without_ack "$AUDIT" --package-dir "$BASELINE_WITHOUT_ACK"
-
-MISSING_PHYSICAL_GATE="$TMP_DIR/missing-physical-gate"
-write_valid_package "$MISSING_PHYSICAL_GATE"
-grep -v 'physical-safety-gate' "$MISSING_PHYSICAL_GATE/deneb-printsvc-smoke" > "$MISSING_PHYSICAL_GATE/deneb-printsvc-smoke.tmp"
-mv "$MISSING_PHYSICAL_GATE/deneb-printsvc-smoke.tmp" "$MISSING_PHYSICAL_GATE/deneb-printsvc-smoke"
-expect_failure rejects_missing_physical_gate "$AUDIT" --package-dir "$MISSING_PHYSICAL_GATE"
-
-MISSING_PHYSICAL_BUNDLE_GATE="$TMP_DIR/missing-physical-bundle-gate"
-write_valid_package "$MISSING_PHYSICAL_BUNDLE_GATE"
-grep -v 'physical-bundle-safety-gate' "$MISSING_PHYSICAL_BUNDLE_GATE/deneb-printsvc-smoke" > "$MISSING_PHYSICAL_BUNDLE_GATE/deneb-printsvc-smoke.tmp"
-mv "$MISSING_PHYSICAL_BUNDLE_GATE/deneb-printsvc-smoke.tmp" "$MISSING_PHYSICAL_BUNDLE_GATE/deneb-printsvc-smoke"
-expect_failure rejects_missing_physical_bundle_gate "$AUDIT" --package-dir "$MISSING_PHYSICAL_BUNDLE_GATE"
-
-MISSING_PREHOME_GATE="$TMP_DIR/missing-prehome-gate"
-write_valid_package "$MISSING_PREHOME_GATE"
-grep -v 'guarded_prehome' "$MISSING_PREHOME_GATE/deneb-printsvc-smoke" | \
-    grep -v 'pre_physical_home' > "$MISSING_PREHOME_GATE/deneb-printsvc-smoke.tmp"
-mv "$MISSING_PREHOME_GATE/deneb-printsvc-smoke.tmp" "$MISSING_PREHOME_GATE/deneb-printsvc-smoke"
-expect_failure rejects_missing_prehome_gate "$AUDIT" --package-dir "$MISSING_PREHOME_GATE"
-
-MISSING_PHYSICAL_PLAN="$TMP_DIR/missing-physical-plan"
-write_valid_package "$MISSING_PHYSICAL_PLAN"
-grep -v 'physical_safety_plan' "$MISSING_PHYSICAL_PLAN/deneb-printsvc-smoke" |
-    grep -v 'axes=\$axes required_home=\$required_home travel=\$travel stop_conditions=\$stop_conditions' > "$MISSING_PHYSICAL_PLAN/deneb-printsvc-smoke.tmp"
-mv "$MISSING_PHYSICAL_PLAN/deneb-printsvc-smoke.tmp" "$MISSING_PHYSICAL_PLAN/deneb-printsvc-smoke"
-expect_failure rejects_missing_physical_plan "$AUDIT" --package-dir "$MISSING_PHYSICAL_PLAN"
-
-MISSING_SAFE_FIXTURES="$TMP_DIR/missing-safe-fixtures"
-write_valid_package "$MISSING_SAFE_FIXTURES"
-grep -v 'write_active_fixture' "$MISSING_SAFE_FIXTURES/deneb-printsvc-smoke" |
-    grep -v 'write_preheat_abort_fixture' |
-    grep -v 'write_representative_fixture' > "$MISSING_SAFE_FIXTURES/deneb-printsvc-smoke.tmp"
-mv "$MISSING_SAFE_FIXTURES/deneb-printsvc-smoke.tmp" "$MISSING_SAFE_FIXTURES/deneb-printsvc-smoke"
-expect_failure rejects_missing_safe_fixtures "$AUDIT" --package-dir "$MISSING_SAFE_FIXTURES"
-
-MISSING_ABORT_WAIT="$TMP_DIR/missing-abort-wait"
-write_valid_package "$MISSING_ABORT_WAIT"
-grep -v 'wait_for_abort_idle' "$MISSING_ABORT_WAIT/deneb-printsvc-smoke" |
-    grep -v 'DENEB_PRINTSVC_SMOKE_ABORT_SETTLE_TIMEOUT' > "$MISSING_ABORT_WAIT/deneb-printsvc-smoke.tmp"
-mv "$MISSING_ABORT_WAIT/deneb-printsvc-smoke.tmp" "$MISSING_ABORT_WAIT/deneb-printsvc-smoke"
-expect_failure rejects_missing_abort_wait "$AUDIT" --package-dir "$MISSING_ABORT_WAIT"
-
-MISSING_CLI_SELFTEST="$TMP_DIR/missing-cli-selftest"
-write_valid_package "$MISSING_CLI_SELFTEST"
-rm -f "$MISSING_CLI_SELFTEST/deneb-printsvc-cli-selftest"
-expect_failure rejects_missing_cli_selftest "$AUDIT" --package-dir "$MISSING_CLI_SELFTEST"
-
-MISSING_INIT_SELFTEST="$TMP_DIR/missing-init-selftest"
-write_valid_package "$MISSING_INIT_SELFTEST"
-rm -f "$MISSING_INIT_SELFTEST/deneb-printsvc-init-selftest"
-expect_failure rejects_missing_init_selftest "$AUDIT" --package-dir "$MISSING_INIT_SELFTEST"
-
-HOST_VALIDATION_SCRIPT="$TMP_DIR/host-validation-script"
-write_valid_package "$HOST_VALIDATION_SCRIPT"
-touch "$HOST_VALIDATION_SCRIPT/deneb-stock-menu-prune-selftest"
-expect_failure rejects_host_validation_script "$AUDIT" --package-dir "$HOST_VALIDATION_SCRIPT"
-
-MISSING_RUNTIME_INVENTORY="$TMP_DIR/missing-runtime-inventory"
-write_valid_package "$MISSING_RUNTIME_INVENTORY"
-rm -f "$MISSING_RUNTIME_INVENTORY/deneb-runtime-inventory"
-expect_failure rejects_missing_runtime_inventory "$AUDIT" --package-dir "$MISSING_RUNTIME_INVENTORY"
-
-RUNTIME_INVENTORY_NO_SHIM="$TMP_DIR/runtime-inventory-no-shim"
-write_valid_package "$RUNTIME_INVENTORY_NO_SHIM"
-grep -v 'DENEB_COORDINATOR_DISABLED' \
-    "$RUNTIME_INVENTORY_NO_SHIM/deneb-runtime-inventory" > \
-    "$RUNTIME_INVENTORY_NO_SHIM/deneb-runtime-inventory.tmp"
-mv "$RUNTIME_INVENTORY_NO_SHIM/deneb-runtime-inventory.tmp" \
-    "$RUNTIME_INVENTORY_NO_SHIM/deneb-runtime-inventory"
-expect_failure rejects_runtime_inventory_no_shim "$AUDIT" --package-dir "$RUNTIME_INVENTORY_NO_SHIM"
-
-MISSING_TLSF_NOTICE="$TMP_DIR/missing-tlsf-notice"
-write_valid_package "$MISSING_TLSF_NOTICE"
-rm -f "$MISSING_TLSF_NOTICE/LVGL_LICENSE_TLSF.txt"
-expect_failure rejects_missing_tlsf_notice "$AUDIT" --package-dir "$MISSING_TLSF_NOTICE"
-
-MISSING_LODEPNG_NOTICE="$TMP_DIR/missing-lodepng-notice"
-write_valid_package "$MISSING_LODEPNG_NOTICE"
-rm -f "$MISSING_LODEPNG_NOTICE/LODEPNG_LICENSE.txt"
-expect_failure rejects_missing_lodepng_notice "$AUDIT" --package-dir "$MISSING_LODEPNG_NOTICE"
-
-DRIVER_ARTIFACT="$TMP_DIR/driver-artifact"
-write_valid_package "$DRIVER_ARTIFACT"
-touch "$DRIVER_ARTIFACT/print_service.py"
-expect_failure rejects_driver_artifact "$AUDIT" --package-dir "$DRIVER_ARTIFACT"
-
-DF_BRIDGE_ARTIFACT="$TMP_DIR/df-bridge-artifact"
-write_valid_package "$DF_BRIDGE_ARTIFACT"
-touch "$DF_BRIDGE_ARTIFACT/deneb-df-bridge.py"
-expect_failure rejects_df_bridge_artifact "$AUDIT" --package-dir "$DF_BRIDGE_ARTIFACT"
-
-MISSING_GATE="$TMP_DIR/missing-gate"
-write_valid_package "$MISSING_GATE"
-grep -v '^native_printsvc_release_gate:' "$MISSING_GATE/manifest.txt" > "$MISSING_GATE/manifest.tmp"
-mv "$MISSING_GATE/manifest.tmp" "$MISSING_GATE/manifest.txt"
-expect_failure rejects_missing_manifest_gate "$AUDIT" --package-dir "$MISSING_GATE"
+reject_package missing_audit rm -f deneb-printsvc-native-audit
+reject_package missing_smoke_selftest rm -f deneb-printsvc-smoke-selftest
+reject_package missing_stability rm -f deneb-printsvc-stability
+reject_package missing_active_soak_runner rm -f deneb-active-physical-soak-runner
+reject_package missing_baseline_helper rm -f deneb-printsvc-stock-baseline
+reject_package baseline_without_ack omit_lines deneb-printsvc-stock-baseline 'DENEB_PRINTSVC_STOCK_BASELINE_OK'
+reject_package missing_physical_gate omit_lines deneb-printsvc-smoke 'physical-safety-gate'
+reject_package missing_physical_bundle_gate omit_lines deneb-printsvc-smoke 'physical-bundle-safety-gate'
+reject_package missing_prehome_gate omit_lines deneb-printsvc-smoke 'guarded_prehome' 'pre_physical_home'
+reject_package missing_physical_plan omit_lines deneb-printsvc-smoke 'physical_safety_plan' \
+    'axes=\$axes required_home=\$required_home travel=\$travel stop_conditions=\$stop_conditions'
+reject_package missing_safe_fixtures omit_lines deneb-printsvc-smoke \
+    'write_active_fixture' 'write_preheat_abort_fixture' 'write_representative_fixture'
+reject_package missing_abort_wait omit_lines deneb-printsvc-smoke \
+    'wait_for_abort_idle' 'DENEB_PRINTSVC_SMOKE_ABORT_SETTLE_TIMEOUT'
+reject_package missing_cli_selftest rm -f deneb-printsvc-cli-selftest
+reject_package missing_init_selftest rm -f deneb-printsvc-init-selftest
+reject_package host_validation_script touch deneb-stock-menu-prune-selftest
+reject_package missing_runtime_inventory rm -f deneb-runtime-inventory
+reject_package runtime_inventory_no_shim omit_lines deneb-runtime-inventory 'DENEB_COORDINATOR_DISABLED'
+reject_package missing_tlsf_notice rm -f LVGL_LICENSE_TLSF.txt
+reject_package missing_lodepng_notice rm -f LODEPNG_LICENSE.txt
+reject_package driver_artifact touch print_service.py
+reject_package df_bridge_artifact touch deneb-df-bridge.py
+reject_package missing_manifest_gate omit_lines manifest.txt '^native_printsvc_release_gate:'
 
 ARCHIVE_DIR="$TMP_DIR/archive-bad"
-write_valid_package "$ARCHIVE_DIR"
+cp -R "$VALID" "$ARCHIVE_DIR"
 touch "$ARCHIVE_DIR/stock_driver.py"
 (cd "$ARCHIVE_DIR" && tar cf "$TMP_DIR/archive-bad.deneb" .)
 expect_failure rejects_archive_driver_artifact "$AUDIT" --archive "$TMP_DIR/archive-bad.deneb"
 
 # Coordinator dependency negative fixtures
-SOURCE_COORD_PORT="$TMP_DIR/source-coord-port"
-write_valid_source "$SOURCE_COORD_PORT"
-cat >> "$SOURCE_COORD_PORT/web/src/native_client.c" <<'EOF'
-const char *bad_port = "tcp://127.0.0.1:5565";
-EOF
-expect_failure rejects_source_coord_port "$AUDIT" --source "$SOURCE_COORD_PORT"
-
-SOURCE_COORD_SERVICE="$TMP_DIR/source-coord-service"
-write_valid_source "$SOURCE_COORD_SERVICE"
-cat >> "$SOURCE_COORD_SERVICE/common/print/print_backend_route.c" <<'EOF'
-const char *bad_service = "coordinator::print::handling";
-EOF
-expect_failure rejects_source_coord_service "$AUDIT" --source "$SOURCE_COORD_SERVICE"
-
-SOURCE_COORD_PRINTER_PUBSUB="$TMP_DIR/source-coord-printer-pubsub"
-write_valid_source "$SOURCE_COORD_PRINTER_PUBSUB"
-mkdir -p "$SOURCE_COORD_PRINTER_PUBSUB/ui/src"
-cat > "$SOURCE_COORD_PRINTER_PUBSUB/ui/src/bad_coord.c" <<'EOF'
-const char *bad = "PRINTER_PUBSUB";
-EOF
-expect_failure rejects_source_coord_printer_pubsub "$AUDIT" --source "$SOURCE_COORD_PRINTER_PUBSUB"
-
-SOURCE_PRINT_ON_BUILDPLATE="$TMP_DIR/source-print-on-buildplate"
-write_valid_source "$SOURCE_PRINT_ON_BUILDPLATE"
-cat >> "$SOURCE_PRINT_ON_BUILDPLATE/common/print/print_state_rules.c" <<'EOF'
-const char *bad = "print_on_buildplate";
-EOF
-expect_failure rejects_source_print_on_buildplate "$AUDIT" --source "$SOURCE_PRINT_ON_BUILDPLATE"
+reject_source coord_port append_lines web/src/native_client.c 'const char *bad_port = "tcp://127.0.0.1:5565";'
+reject_source coord_service append_lines common/print/print_backend_route.c \
+    'const char *bad_service = "coordinator::print::handling";'
+reject_source coord_printer_pubsub append_lines ui/src/bad_coord.c 'const char *bad = "PRINTER_PUBSUB";'
+reject_source print_on_buildplate append_lines common/print/print_state_rules.c 'const char *bad = "print_on_buildplate";'
 
 RUNTIME_SELFTEST_INIT="$TMP_DIR/runtime-inventory-init"
 RUNTIME_SELFTEST_PROC="$TMP_DIR/runtime-inventory-proc"
