@@ -664,13 +664,20 @@ async function run() {
     advance(1000);
     assert.equal(client.transfer, null);
     assert.equal(client.lastResult, 'web.upload.unknown');
+    // The printer refused the declared size before publishing this upload.
+    await client.upload();
+    assert.equal(transfers[5].headers['Idempotency-Key'], transfers[4].headers['Idempotency-Key']);
+    transfers[5].status = 422;
+    transfers[5].onload();
+    assert.equal(field('upload-result').textContent, 'web.files.bounds_outside');
+    assert.equal(receipts.size, 1);
     // A browser that cannot remember the key must not send the file.
     file.arrayBuffer = async () => Buffer.from('new model');
     context.localStorage.setItem = () => { throw new Error('storage disabled'); };
     await client.upload();
     assert.equal(client.transfer, null);
     assert.equal(client.lastResult, 'web.upload.not_sent');
-    assert.equal(transfers.length, 5);
+    assert.equal(transfers.length, 6);
     await client.showJog();
     assert.equal(field('jog-card').hidden, false);
     const request = '9223372036859876543';
