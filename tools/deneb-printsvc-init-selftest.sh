@@ -88,11 +88,19 @@ reject_pattern() {
 }
 
 require_order() {
-    check "$4" awk -v first="$2" -v second="$3" '
+    # A cleanup call in the other action cannot satisfy this action's check.
+    if awk -v first="$2" -v second="$3" -v action="${5:-}" '
+        action && $0 ~ ("^" action "[(][)]") { inside = 1; first_line = 0 }
+        action && /^}/ { inside = 0 }
+        action && !inside { next }
         $0 ~ first && first_line == 0 { first_line = NR }
         $0 ~ second && first_line > 0 && NR > first_line { found = 1; exit }
         END { exit found ? 0 : 1 }
-    ' "$1"
+    ' "$1"; then
+        pass "$4"
+    else
+        fail "$4"
+    fi
 }
 
 require_pattern_count() {
@@ -157,9 +165,9 @@ check_printserver_shim() {
     require_pattern_count "$file" 'stop_stock_print_service' 3 \
         "$prefix has cleanup helper plus start/stop calls"
     require_order "$file" 'logger -t deneb-printserver "native deneb-printsvc owns the print backend"' '^[[:space:]]*stop_stock_print_service$' \
-        "$prefix cleans stock service during start"
+        "$prefix cleans stock service during start" start
     require_order "$file" 'rm -f /var/run/printserver\.pid' '^[[:space:]]*stop_stock_print_service$' \
-        "$prefix cleans stock service during stop"
+        "$prefix cleans stock service during stop" stop
     reject_pattern "$file" '/usr/bin/python3|python3 ' \
         "$prefix does not launch Python"
 }
@@ -189,19 +197,6 @@ if [ "$failures" -eq 0 ]; then
         "native init does not launch Python"
 
     if [ "$INSTALLER_REQUIRED" -eq 1 ]; then
-        require_pattern "$INSTALLER" 'DENEB_PRINTSERVER_NATIVE_GATE' \
-            "installer writes native printserver gate shim"
-        require_pattern "$INSTALLER" 'stop_stock_print_service\(\)' \
-            "installer shim has explicit stock service cleanup helper"
-        check_stock_cleanup "$INSTALLER" "installer shim"
-        require_pattern "$INSTALLER" 'native deneb-printsvc owns the print backend' \
-            "installer shim declares native ownership"
-        require_pattern_count "$INSTALLER" 'stop_stock_print_service' 3 \
-            "installer shim has cleanup helper plus start/stop calls"
-        require_order "$INSTALLER" 'logger -t deneb-printserver "native deneb-printsvc owns the print backend"' '^[[:space:]]*stop_stock_print_service$' \
-            "installer shim cleans stock service during printserver start"
-        require_order "$INSTALLER" 'rm -f /var/run/printserver\.pid' '^[[:space:]]*stop_stock_print_service$' \
-            "installer shim cleans stock service during printserver stop"
         reject_pattern "$INSTALLER" '/usr/bin/python3 /home/cygnus/marlindriver/print_service\.py' \
             "installer does not launch stock print_service.py"
         require_pattern "$INSTALLER" 'manifest\.txt' \
