@@ -511,17 +511,28 @@ int main(void)
     assert(original_directory >= 0 && mkdtemp(directory) && chdir(directory) == 0);
     /* Like uci: set stages a change, commit and import replace the file. */
     write_file("uci", "#!/bin/sh\nstage=staged\n"
-                      "if [ \"$1\" = -t ]; then stage=$2; shift 2; fi\n"
+                      "case $1 in\n"
+                      "-P) [ \"$3\" = set ] || exit 1; stage=$2; shift 2;;\n"
+                      "-p) [ \"$3\" != set ] || exit 1; stage=$2; shift 2;;\n"
+                      "-t) exit 1;;\nesac\n"
                       "count=$#\n[ \"$1\" != -q ] || shift\n"
                       "printf '%s|%s|%s\\n' \"$count\" \"$1\" \"$2\" >> uci-calls\n"
                       "case $1 in\n"
                       "changes) [ ! -e fail-changes ] && /bin/cat \"staged/$2\";;\n"
+                      "show) [ \"$2\" = " EXPECTED_ETH " ] || exit 1\n"
+                      "if [ \"$stage\" = staged ]; then stage=config; fi\n"
+                      "if /bin/grep -Fqx \"$2.proto=dhcp\" \"$stage/network\"; then\n"
+                      "  echo \"$2.proto='dhcp'\"\nelse echo \"$2.proto='static'\"; fi\n"
+                      "if ! /bin/grep -Fqx \"$2.hostname=\" \"$stage/network\"; then\n"
+                      "  echo \"$2.hostname='old'\"; fi;;\n"
                       "set) [ ! -e \"fail-$2\" ] || exit 1\n"
+                      "[ ! -e \"drop-$2\" ] || exit 0\n"
                       "if [ -e concurrent ]; then /bin/cat concurrent > staged/network; fi\n"
                       "echo \"$2\" >> \"$stage/${2%%.*}\";;\n"
                       "revert) : > \"staged/${2%%.*}\";;\n"
                       "import) /bin/cat > new && /bin/mv new \"config/$2\";;\n"
                       "commit) [ ! -e \"fail-$2\" ] || exit 1\n"
+                      "[ ! -e lost-commit ] || exit 0\n"
                       "/bin/cat \"config/$2\" \"$stage/$2\" > new && /bin/mv new \"config/$2\" &&\n"
                       ": > \"$stage/$2\";;\nesac\n");
     static const char *const packages[] = {"ultimaker", "system", "wireless", "network"};
@@ -602,6 +613,7 @@ int main(void)
 
     /* A failed read, write or commit leaves the fixed address saved. */
     const char *const failures_at[] = {
+        "drop-" EXPECTED_ETH ".proto=dhcp", "drop-" EXPECTED_ETH ".hostname=", "lost-commit",
         "fail-changes", "fail-" EXPECTED_ETH ".proto=dhcp", "fail-" EXPECTED_ETH ".hostname=", "fail-network"
     };
     for (size_t i = 0; i < sizeof(failures_at) / sizeof(*failures_at); i++) {
@@ -613,6 +625,10 @@ int main(void)
         assert(!strcmp(before, after));
         read_store("staged", "network", after);
         assert(!*after);
+        if (!strncmp(failures_at[i], "drop-", 5))
+            expect_no_uci_call("commit");
+        if (!strcmp(failures_at[i], "lost-commit"))
+            expect_uci_call("2|commit|network\n");
         expect_no_uci_call("restart");
         expect_no_uci_call("reload");
         assert(!unlink(failures_at[i]));

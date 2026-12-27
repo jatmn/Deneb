@@ -61,7 +61,10 @@ int net_uci_option(char *operation, const char *key, const char *value)
 int net_uci_run(char *stage, char *operation, char *argument)
 {
     char *normal[] = {"uci", operation, argument, NULL};
-    char *staged[] = {"uci", "-t", stage, operation, argument, NULL};
+    /* Stock UCI has no -t. -P saves privately but disables commit, so a
+     * commit must instead load that directory with -p. */
+    char *flag = !strcmp(operation, "commit") ? "-p" : "-P";
+    char *staged[] = {"uci", flag, stage, operation, argument, NULL};
     char **argv = stage ? staged : normal;
     pid_t pid;
     if (posix_spawnp(&pid, argv[0], NULL, NULL, argv, environ) != 0)

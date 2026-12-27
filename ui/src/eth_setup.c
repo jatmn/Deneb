@@ -296,6 +296,40 @@ void eth_setup_get_status(char *buf, int size)
 /* Reset to DHCP                                                       */
 /* ------------------------------------------------------------------ */
 
+/* UCI can report success after a buffered write fails. Check the private
+ * changes before committing, then the saved settings before reloading. */
+static bool dhcp_settings_match(const char *stage)
+{
+    static const char *const cleared[] = {
+        ETHERNET_SECTION ".ipaddr=", ETHERNET_SECTION ".netmask=",
+        ETHERNET_SECTION ".gateway=", ETHERNET_SECTION ".dns=", ETHERNET_SECTION ".hostname="
+    };
+    char command[128], line[256];
+    /* stage is the local mkdtemp path below, never input from eth.txt. */
+    if (stage) {
+        int n = snprintf(command, sizeof(command), "uci -p '%s' -q show " ETHERNET_SECTION, stage);
+        if (n < 0 || (size_t)n >= sizeof(command))
+            return false;
+    }
+    FILE *settings = popen(stage ? command : "uci -q show " ETHERNET_SECTION, "r");
+    if (!settings)
+        return false;
+    bool dhcp = false, clean = true;
+    while (fgets(line, sizeof(line), settings)) {
+        if (!strchr(line, '\n')) {
+            clean = false;
+            break;
+        }
+        if (!strcmp(line, ETHERNET_SECTION ".proto='dhcp'\n"))
+            dhcp = true;
+        for (size_t i = 0; i < sizeof(cleared) / sizeof(*cleared); ++i)
+            if (!strncmp(line, cleared[i], strlen(cleared[i])))
+                clean = false;
+    }
+    bool read_ok = !ferror(settings);
+    return pclose(settings) == 0 && read_ok && dhcp && clean;
+}
+
 eth_result_t eth_setup_clear(void)
 {
     char stage[] = ETH_STAGE_DIR "/deneb-eth-XXXXXX";
@@ -304,7 +338,8 @@ eth_result_t eth_setup_clear(void)
 
     bool saved = stage_dhcp(stage) &&
                  !net_uci_run(stage, "set", ETHERNET_SECTION ".hostname=") &&
-                 network_clean() && !net_uci_run(stage, "commit", "network");
+                 dhcp_settings_match(stage) && network_clean() &&
+                 !net_uci_run(stage, "commit", "network") && dhcp_settings_match(NULL);
     char delta[sizeof(stage) + sizeof("/network")];
     snprintf(delta, sizeof(delta), "%s/network", stage);
     unlink(delta);
