@@ -35,9 +35,10 @@ static lv_obj_t *preview_status;
 static bool nozzle_chosen;
 static bool bed_chosen;
 static lv_obj_t *nozzle_title, *bed_title, *cooldown_title;
-/* Retain the receipt if the operator leaves and reopens Temperature. */
+/* Retain the receipt and choices if the operator reopens Temperature. */
 static uint64_t cooldown_id;
 static uint32_t cooldown_started;
+static int cooldown_nozzle, cooldown_bed;
 static void follow_cooldown(const printer_state_t *s);
 
 static int temp_actions_allowed(void)
@@ -213,6 +214,15 @@ static void follow_cooldown(const printer_state_t *s)
     nozzle_chosen = bed_chosen = false;
 }
 
+static void track_cooldown(void)
+{
+    cooldown_started = lv_tick_get();
+    cooldown_nozzle = lv_slider_get_value(nozzle_slider);
+    cooldown_bed = lv_slider_get_value(bed_slider);
+    show_cooldown_pending();
+    update_temperatures();
+}
+
 static void cooldown_btn_cb(lv_event_t *e)
 {
     (void)e;
@@ -226,9 +236,7 @@ static void cooldown_btn_cb(lv_event_t *e)
         show_result(cooldown_title, "temp.cooldown", result < 0 ? result : DENEB_COMMAND_UNCONFIRMED);
         return;
     }
-    cooldown_started = lv_tick_get();
-    show_cooldown_pending();
-    update_temperatures();
+    track_cooldown();
 }
 #endif
 
@@ -349,12 +357,14 @@ static lv_obj_t *temp_create(void)
     action_btns[action_btn_count++] =
         ui_create_btn(temp_screen, 304, 32, "", &deneb_font_14,
                       UI_BTN_COOL, cooldown_btn_cb, NULL, &cooldown_title);
-    if (cooldown_id)
-        show_cooldown_pending();
-    else
-        show_result(cooldown_title, "temp.cooldown", 0);
-
     nozzle_chosen = bed_chosen = false;
+    if (cooldown_id) {
+        show_set_target(nozzle_slider, nozzle_target_label, cooldown_nozzle, &nozzle_chosen);
+        show_set_target(bed_slider, bed_target_label, cooldown_bed, &bed_chosen);
+        show_cooldown_pending();
+    } else {
+        show_result(cooldown_title, "temp.cooldown", 0);
+    }
     update_temperatures();
 #endif
 
@@ -390,9 +400,9 @@ const screen_ops_t screen_temp = {
 #if defined(BACKEND_COMM_STUB) && defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
 static lv_obj_t *pending_example(void)
 {
-    cooldown_id = backend_get_state()->manual_id;
-    cooldown_started = lv_tick_get();
     lv_obj_t *page = temp_create();
+    cooldown_id = backend_get_state()->manual_id;
+    track_cooldown();
     cooldown_id = 0;
     return page;
 }

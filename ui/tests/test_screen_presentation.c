@@ -801,13 +801,31 @@ static void check_temperature_actions(void)
     assert(!heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
     snprintf(observed.current_req, sizeof(observed.current_req), DENEB_PRINT_REQ_IDLE);
     observed.is_printing = false;
+    /* A visit to Status while the queue already reports zero must not
+     * erase a choice or make it look like an acknowledged command. */
+    const int choices[] = {175, 45};
+    for (int i = 0; i < 2; ++i) {
+        slider = lv_obj_get_child(lv_obj_get_child(cards, i), -2);
+        lv_slider_set_value(slider, choices[i], LV_ANIM_OFF);
+        lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
+    }
     assert(heater_tap(cooldown, off));
     screen_mgr_pop();
     observed.manual_id = cooldown_id;
+    observed.manual_state = DENEB_MANUAL_RUNNING;
+    screen_mgr_push(&screen_temp);
+    assert(find_label(lv_screen_active(), "175\u00b0C"));
+    assert(find_label(lv_screen_active(), "45\u00b0C"));
+    cards = lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(
+        find_label(lv_screen_active(), "175\u00b0C"))));
+    assert(!heater_tap(lv_obj_get_child(cards, 3), ""));
+    screen_mgr_pop();
     observed.manual_state = DENEB_MANUAL_ERROR;
     screen_mgr_push(&screen_temp);
+    assert(find_label(lv_screen_active(), "175\u00b0C"));
+    assert(find_label(lv_screen_active(), "45\u00b0C"));
     cards = lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(
-        find_label(lv_screen_active(), "0\u00b0C"))));
+        find_label(lv_screen_active(), "175\u00b0C"))));
     caption = lv_obj_get_child(lv_obj_get_child(cards, 3), 0);
     assert(strstr(lv_label_get_text(caption), locale_get("print.failed")));
     screen_mgr_pop();
