@@ -32,6 +32,20 @@ function verdict(diff) {
   return 'NO_CHANGES';
 }
 
+function headline(state, diff) {
+  if (state === 'CHANGES_REQUESTED') return '🚫 CHANGES REQUESTED';
+  if (state === 'NO_CHANGES') return 'ℹ️ No measured changes';
+  if (state === 'PASS') return '✅ No explanation required';
+  if (diff.reason) return '📝 Explanation provided';
+  return diff.growth < 0 ? '🧹 Cleanup' : '⚠️ Review test churn';
+}
+
+function limitIcon({ tests, production }, room) {
+  if (room < 0) return '🚫';
+  if (!production) return 'ℹ️';
+  return 100 * tests > (limit - 1) * production ? '⚠️' : '✅';
+}
+
 const count = n => n.toLocaleString('en-US');
 const signed = n => (n > 0 ? '+' : '') + count(n);
 const ratio = (tests, production) => production > 0 ? (100 * tests / production).toFixed(2) + '%' : 'n/a';
@@ -41,6 +55,7 @@ export function report(diff) {
   const { before, after, added, removed, growth, product, churn, budget } = diff;
   const state = verdict(diff);
   const room = allowance(after.production) - after.tests;
+  const highChurn = churn >= 100;
   const row = (name, category, net) => [
     name, count(before[category]), '+' + count(added[category]), '−' + count(removed[category]),
     signed(net), count(after[category]),
@@ -49,24 +64,28 @@ export function report(diff) {
   if (requiredChange(diff)) notes.push('**Required change** — ' + requiredChange(diff));
   if (diff.reason && !diff.missing && !diff.remove) notes.push('Check the explanation against the risk and the existing fixtures.');
   if (growth < 0) notes.push('Verify the retained assertions still catch the recorded failure or unsafe action.');
-  if (churn >= 100) notes.push('Review repeated setup, duplicate scenarios and avoidable waits.');
-  if (state === 'NO_CHANGES') notes.push('No measured line changes remain.');
+  if (highChurn) notes.push('Review repeated setup, duplicate scenarios and avoidable waits.');
   return [
     marker,
     `<!-- test-cost state=${state} head=${head} base=${base} -->`,
-    `### Test cost · ${state.replaceAll('_', ' ')}`,
+    `### ${headline(state, diff)} · Test cost`,
     '',
     `Base [\`${base.slice(0, 8)}\`](${repo}/commit/${base}) · Head [\`${head.slice(0, 8)}\`](${repo}/commit/${head})`,
     '',
-    ...notes.flatMap(note => [note, '']),
     '| Nonblank lines | Base | Added | Removed | Net | After merge |',
     '|:--|--:|--:|--:|--:|--:|',
-    '| ' + row('Tests and fixtures', 'tests', growth) + ' |',
-    '| ' + row('Production', 'production', product) + ' |',
+    '| ' + row('🧪 Tests and fixtures', 'tests', growth) + ' |',
+    '| ' + row('🛠️ Production', 'production', product) + ' |',
     `| Tests / production | ${ratio(before.tests, before.production)} | ${ratio(added.tests, added.production)} | — | ${ratio(growth, product)} | **${ratio(after.tests, after.production)}** |`,
     '',
-    `**${limit}% project limit** · ${count(Math.abs(room))} lines ${room < 0 ? 'over' : 'remaining'} · ` +
-      `${count(budget)} test lines allowed by production growth · ${count(churn)} test additions and deletions`,
+    `${highChurn ? '⚠️ ' : ''}**Test churn** · ${count(churn)} test additions and deletions`,
+    '',
+    ...(notes.length ? ['#### 🔎 Reviewer checks', '', ...notes.map(note => '- ' + note), ''] : []),
+    `#### 🎯 ${limit}% project limit`,
+    '',
+    `${limitIcon(after, room)} **${ratio(after.tests, after.production)}** after merge · ` +
+      `${count(Math.abs(room))} lines ${room < 0 ? 'over' : 'remaining'} · ` +
+      `${count(budget)} test lines allowed by production growth`,
     '',
     `[Policy](${repo}/blob/main/CONTRIBUTING.md#test-cost) · Counts estimate source size. They do not measure executed lines or prove a test catches a regression. ` +
       `[Host mutations](${repo}/actions/workflows/mutants.yml) exercise selected faults on main. This report does not rerun required CI.`,
@@ -93,7 +112,7 @@ export function publish(api, pr, diff, manual = false) {
   const show = !diff || manual || existing || explained(pr.body) || verdict(diff) !== 'NO_CHANGES';
   if (show) {
     const body = diff ? report(diff) :
-      marker + '\nTest cost unavailable until the merge conflict is resolved.\n\n' + refresh;
+      marker + '\n⚠️ Test cost unavailable until the merge conflict is resolved.\n\n' + refresh;
     if (!existing) api(comments, 'POST', { body });
     else if (existing.body !== body) api(`issues/comments/${existing.id}`, 'PATCH', { body });
   }
@@ -106,14 +125,14 @@ export function publish(api, pr, diff, manual = false) {
     if (active.length || isActions(pr.user)) return;
     const review = api(reviews, 'POST', {
       event: 'REQUEST_CHANGES', commit_id: diff.refs.head,
-      body: reviewMarker + '\n**Test cost** — ' + fix,
+      body: reviewMarker + '\n🚫 **Test cost** — ' + fix,
     });
     if (review.state !== 'CHANGES_REQUESTED' || review.commit_id !== diff.refs.head) {
       throw Error('GitHub did not confirm the test cost review on this commit');
     }
   } else {
     for (const review of active) {
-      api(`${reviews}/${review.id}/dismissals`, 'PUT', { message: 'The test cost requirement is satisfied.' });
+      api(`${reviews}/${review.id}/dismissals`, 'PUT', { message: '✅ The test cost requirement is satisfied.' });
     }
   }
 }

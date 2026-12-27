@@ -196,8 +196,10 @@ function main(args) {
   }
   console.log(report.join('\n'));
   if (head && process.env.GITHUB_STEP_SUMMARY) {
-    const summary = report.join('\n\n').replaceAll(/::(error|warning)::/g, '**$1** ');
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, '### Test cost\n\n' + summary + '\n');
+    const summary = report.join('\n\n')
+      .replaceAll('::warning::', '⚠️ **Warning** ')
+      .replaceAll('::error::', '🚫 **Error** ');
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, '### 🧪 Test cost\n\n' + summary + '\n');
   }
 }
 
