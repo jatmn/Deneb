@@ -70,7 +70,8 @@ static void update_job_timing(deneb_job_streamer_t *streamer)
         streamer->status->time_total <= 0)
         return;
 
-    now = time(NULL);
+    /* NTP can set the wall clock for the first time during a USB print. */
+    now = deneb_service_context_monotonic_ms() / 1000;
     if (streamer->status->state == DENEB_PRINT_STATE_PAUSED ||
         streamer->status->state == DENEB_PRINT_STATE_PAUSING ||
         streamer->status->state == DENEB_PRINT_STATE_ABORTING ||
@@ -168,7 +169,7 @@ static void apply_gcode_timing_markers(deneb_job_streamer_t *streamer)
         streamer->status->time_total <= 0)
         return;
 
-    now = time(NULL);
+    now = deneb_service_context_monotonic_ms() / 1000;
     if (*streamer->job_original_time_total <= 0)
         *streamer->job_original_time_total = streamer->status->time_total;
 

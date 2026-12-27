@@ -1448,6 +1448,7 @@ static void test_job_streamer_policy(void)
     }
     assert(job_prepare_stage == 0);
     deneb_flow_clear_inflight(&flow);
+    test_monotonic_ms = 1000;
     assert(deneb_job_streamer_poll(&streamer) == 1);
     assert(status.state == DENEB_PRINT_STATE_PRINTING);
     assert(stream.line_number == 2);
@@ -1458,20 +1459,18 @@ static void test_job_streamer_policy(void)
     assert(deneb_flow_inflight(&flow) == 1);
 
     status.state = DENEB_PRINT_STATE_PAUSED;
-    job_started_at = time(NULL) - 10;
-    job_elapsed_seconds = 0;
-    status.time_left = 100;
+    test_monotonic_ms += 10000;
     assert(deneb_job_streamer_poll(&streamer) == 0);
+    assert(status.time_left == 90);
     assert(job_started_at == 0);
-    assert(job_elapsed_seconds >= 10);
-    assert(status.time_left <= 90);
-    assert(status.time_left > 0);
+    assert(job_elapsed_seconds == 10);
+    test_monotonic_ms += 60000;
     status.state = DENEB_PRINT_STATE_PRINTING;
-    job_started_at = time(NULL);
-    job_progress_started = 1;
     deneb_flow_clear_inflight(&flow);
 
     assert(deneb_job_streamer_poll(&streamer) == 1);
+    assert(status.time_left == 90);
+    test_monotonic_ms = -1;
     assert(job_active);
     assert(finish_cleanup_pending);
     assert(finish_cleanup_policy.count > 0);
@@ -1664,23 +1663,22 @@ static void test_job_streamer_policy(void)
     abort_requested = 0;
     finish_cleanup_pending = 0;
     serial_ready = 0;
+    test_monotonic_ms = 1000;
     assert(deneb_job_streamer_poll(&streamer) == 1);
     assert(stream.line_number == 2);
     assert(status.time_total == 100);
     assert(status.time_left == 100);
     assert(job_progress_started);
     deneb_flow_clear_inflight(&flow);
-    job_started_at = time(NULL) - 10;
-    job_elapsed_seconds = 0;
+    test_monotonic_ms += 10000;
     assert(deneb_job_streamer_poll(&streamer) == 1);
     assert(stream.line_number == 4);
     deneb_flow_clear_inflight(&flow);
     assert(deneb_job_streamer_poll(&streamer) == 1);
     assert(stream.line_number == 4);
-    assert(status.time_total <= 86);
-    assert(status.time_total >= 84);
-    assert(status.time_left <= 76);
-    assert(status.time_left >= 74);
+    assert(status.time_total == 85);
+    assert(status.time_left == 75);
+    test_monotonic_ms = -1;
 
     remove(path);
 }
@@ -6893,6 +6891,7 @@ static void test_job_poll_streams_after_preheat(void)
     deneb_flow_clear_inflight(&svc.flow);
     assert(deneb_print_service_poll_job(&svc) == 0);
     assert(svc.job_prepare_stage == 0);
+    test_monotonic_ms = 1000;
     assert(deneb_print_service_poll_job(&svc) == 1);
     deneb_print_service_refresh_diagnostics(&svc);
     assert(svc.status.state == DENEB_PRINT_STATE_PRINTING);
@@ -6905,9 +6904,10 @@ static void test_job_poll_streams_after_preheat(void)
     assert(svc.status.planner_starvation_count == 1);
     assert(svc.job_progress_started && svc.status.time_total == 241);
     deneb_flow_clear_inflight(&svc.flow);
-    svc.job_started_at = time(NULL) - 10;
+    test_monotonic_ms += 10000;
     assert(deneb_print_service_poll_job(&svc) == 1);
-    assert(svc.status.time_left > 0 && svc.status.time_left <= 231);
+    assert(svc.status.time_left == 231);
+    test_monotonic_ms = -1;
     deneb_print_service_close(&svc);
     remove(job_path);
 }
