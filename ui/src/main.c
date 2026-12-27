@@ -90,6 +90,8 @@ extern const screen_ops_t screen_saved_delete_unknown_example;
 extern const screen_ops_t screen_print_folder_example;
 extern const screen_ops_t screen_print_import_example;
 extern const screen_ops_t screen_jog_blocked_example;
+extern const screen_ops_t screen_temp_unconfirmed_example;
+extern const screen_ops_t screen_temp_pending_example;
 extern const screen_ops_t screen_level_wheel_example;
 extern const screen_ops_t screen_plate_example;
 extern const screen_ops_t screen_plate_cooling_example;
@@ -495,6 +497,13 @@ static int render_screenshot_entry(const char *dir,
     if (!strcmp(screen->slug, "cloud-transfer-unconfirmed")) transfer = DENEB_DF_TRANSFER_UNCONFIRMED;
     if (transfer != DENEB_DF_TRANSFER_NONE)
         backend_example_state(&(printer_state_t){.connected = true, .nozzle_temp_cur = 21, .bed_temp_cur = 20});
+    if (screen->ops == &screen_temp_unconfirmed_example)
+        backend_example_state(&(printer_state_t){.connected = true,
+            .nozzle_temp_cur = 175, .nozzle_temp_set = 180, .bed_temp_cur = 42, .bed_temp_set = 45});
+    if (screen->ops == &screen_temp_pending_example)
+        backend_example_state(&(printer_state_t){.connected = true,
+            .nozzle_temp_cur = 175, .nozzle_temp_set = 180, .bed_temp_cur = 42, .bed_temp_set = 45,
+            .manual_id = 1, .manual_state = DENEB_MANUAL_RUNNING});
 #endif
     screen_mgr_push(screen->ops);
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
@@ -555,6 +564,8 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"print-folder", &screen_print_folder_example, NULL, NULL, NULL},
         {"print-import", &screen_print_import_example, NULL, NULL, NULL},
         {"jog-plate", &screen_jog_blocked_example, NULL, NULL, NULL},
+        {"temperature-pending", &screen_temp_pending_example, NULL, NULL, NULL},
+        {"temperature-unconfirmed", &screen_temp_unconfirmed_example, NULL, NULL, NULL},
         {"level-plate", &screen_level, NULL, NULL, NULL},
         {"level-wheel", &screen_level_wheel_example, NULL, NULL, NULL},
         {"plate-removal", &screen_plate_example, NULL, NULL, NULL},

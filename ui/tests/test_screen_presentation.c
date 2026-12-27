@@ -100,6 +100,7 @@ int backend_send_reviewed_job(const char *path, const char *review)
 
 static char heater_lines[64];
 static int heater_result;
+static uint64_t cooldown_id;
 int backend_send_gcode(const char *gcode)
 {
     snprintf(heater_lines, sizeof(heater_lines), "%s", gcode);
@@ -111,6 +112,12 @@ int backend_send_gcodes(const char *const *gcodes, size_t count)
     assert(count == 3);
     snprintf(heater_lines, sizeof(heater_lines), "%s|%s|%s", gcodes[0], gcodes[1], gcodes[2]);
     return heater_result;
+}
+
+int backend_send_tracked_gcodes(const char *const *gcodes, size_t count, uint64_t *operation)
+{
+    *operation = heater_result ? 0 : ++cooldown_id;
+    return backend_send_gcodes(gcodes, count);
 }
 
 /* A worker can outlive the page that started it. This counts those that still
@@ -715,10 +722,76 @@ static void check_temperature_actions(void)
     bed = lv_obj_get_child(lv_obj_get_child(cards, 1), -1);
     cooldown = lv_obj_get_child(cards, 3);
     assert(heater_tap(nozzle, "M104 S160") && heater_tap(bed, "M140 S40"));
-    heater_result = -1;
-    assert(heater_tap(cooldown, off) && find_label(lv_screen_active(), "160\u00b0C"));
+    lv_obj_t *titles[] = {find_label(cards, locale_get("temp.nozzle")),
+                          find_label(cards, locale_get("temp.bed"))};
+    lv_obj_t *caption = lv_obj_get_child(cooldown, 0);
+    assert(titles[0] && titles[1] && caption);
+    for (int i = 0; i < 2; i++) {
+        heater_result = i ? DENEB_COMMAND_UNCONFIRMED : -1;
+        const char *message = locale_get(i ? "print.unconfirmed" : "print.failed");
+        assert(heater_tap(nozzle, "M104 S160") && heater_tap(bed, "M140 S40"));
+        assert(heater_tap(cooldown, off));
+        /* A status update still changes the reading, without resending
+         * or erasing a warning or pretending the targets are zero. */
+        heater_lines[0] = '\0';
+        observed.nozzle_temp_cur--;
+        tick_count(1);
+        assert(!heater_lines[0] && find_label(cards, i ? "156\u00b0C" : "157\u00b0C"));
+        assert(find_label(cards, "160\u00b0C") && find_label(cards, "40\u00b0C"));
+        lv_obj_update_layout(cards);
+        for (int j = 0; j < 2; j++) {
+            lv_obj_t *title = titles[j];
+            lv_obj_t *numbers = lv_obj_get_child(lv_obj_get_parent(title), 2);
+            assert(strstr(lv_label_get_text(title), message));
+            assert(lv_obj_get_x2(title) < lv_obj_get_x(numbers));
+        }
+        assert(strstr(lv_label_get_text(caption), message));
+        assert(lv_obj_get_width(caption) <= lv_obj_get_content_width(cooldown));
+    }
     heater_result = 0;
-    assert(heater_tap(cooldown, off) && !find_label(lv_screen_active(), "160\u00b0C"));
+    assert(heater_tap(bed, "M140 S40"));
+    assert(find_label(cards, locale_get("temp.bed")));
+    assert(strstr(lv_label_get_text(titles[0]), locale_get("print.unconfirmed")));
+    assert(strstr(lv_label_get_text(caption), locale_get("print.unconfirmed")));
+    /* The queue publishes zero targets before sending any command. */
+    assert(heater_tap(cooldown, off));
+    observed.nozzle_temp_set = observed.bed_temp_set = 0;
+    assert(find_label(cards, "160\u00b0C") && find_label(cards, "40\u00b0C"));
+    assert(!heater_tap(cooldown, "") && !heater_tap(nozzle, ""));
+    observed.manual_id = cooldown_id;
+    observed.manual_state = DENEB_MANUAL_RUNNING;
+    tick_count(1);
+    assert(strstr(lv_label_get_text(caption), "..."));
+    lv_obj_update_layout(cards);
+    assert(lv_obj_get_width(caption) <= lv_obj_get_content_width(cooldown));
+    assert(strstr(lv_label_get_text(titles[0]), locale_get("print.unconfirmed")));
+    observed.manual_state = DENEB_MANUAL_ERROR;
+    tick_count(1);
+    assert(strstr(lv_label_get_text(caption), locale_get("print.failed")));
+    assert(find_label(cards, "160\u00b0C") && !heater_lines[0]);
+
+    /* Completion of a different operation cannot confirm this Cooldown. */
+    assert(heater_tap(cooldown, off));
+    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    tick_count(DENEB_STATUS_STALE_MS / 500 + 1);
+    assert(strstr(lv_label_get_text(caption), locale_get("print.unconfirmed")));
+    assert(find_label(cards, "160\u00b0C"));
+
+    /* A lost status stream must not turn a timeout into success. */
+    assert(heater_tap(cooldown, off));
+    observed.connected = false;
+    lv_tick_inc(DENEB_MANUAL_TIMEOUT_MS + 10000);
+    tick_count(1);
+    assert(strstr(lv_label_get_text(caption), locale_get("print.unconfirmed")));
+    assert(find_label(cards, "160\u00b0C"));
+    observed.connected = true;
+
+    assert(heater_tap(cooldown, off));
+    observed.manual_id = cooldown_id;
+    tick_count(1);
+    assert(!find_label(lv_screen_active(), "160\u00b0C"));
+    assert(find_label(cards, locale_get("temp.nozzle")));
+    assert(!strstr(lv_label_get_text(caption), locale_get("print.unconfirmed")));
 
     observed.manual_state = DENEB_MANUAL_RUNNING;
     assert(!heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
@@ -728,7 +801,33 @@ static void check_temperature_actions(void)
     assert(!heater_tap(nozzle, "") && !heater_tap(bed, "") && !heater_tap(cooldown, ""));
     snprintf(observed.current_req, sizeof(observed.current_req), DENEB_PRINT_REQ_IDLE);
     observed.is_printing = false;
+    /* A visit to Status while the queue already reports zero must not
+     * erase a choice or make it look like an acknowledged command. */
+    const int choices[] = {175, 45};
+    for (int i = 0; i < 2; ++i) {
+        slider = lv_obj_get_child(lv_obj_get_child(cards, i), -2);
+        lv_slider_set_value(slider, choices[i], LV_ANIM_OFF);
+        lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
+    }
     assert(heater_tap(cooldown, off));
+    screen_mgr_pop();
+    observed.manual_id = cooldown_id;
+    observed.manual_state = DENEB_MANUAL_RUNNING;
+    screen_mgr_push(&screen_temp);
+    assert(find_label(lv_screen_active(), "175\u00b0C"));
+    assert(find_label(lv_screen_active(), "45\u00b0C"));
+    cards = lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(
+        find_label(lv_screen_active(), "175\u00b0C"))));
+    assert(!heater_tap(lv_obj_get_child(cards, 3), ""));
+    screen_mgr_pop();
+    observed.manual_state = DENEB_MANUAL_ERROR;
+    screen_mgr_push(&screen_temp);
+    assert(find_label(lv_screen_active(), "175\u00b0C"));
+    assert(find_label(lv_screen_active(), "45\u00b0C"));
+    cards = lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(
+        find_label(lv_screen_active(), "175\u00b0C"))));
+    caption = lv_obj_get_child(lv_obj_get_child(cards, 3), 0);
+    assert(strstr(lv_label_get_text(caption), locale_get("print.failed")));
     screen_mgr_pop();
 }
 
@@ -2153,7 +2252,11 @@ int main(int argc, char **argv)
     check_unload_without_save();
     test_print_conflict();
     check_temperature_readings();
-    check_temperature_actions();
+    const char *const languages[] = {"de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337", "en"};
+    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
+        assert(!locale_set(languages[i]));
+        check_temperature_actions();
+    }
     check_diagnostics_usb_export();
     check_stale_mount();
     check_print_mount_on_close();

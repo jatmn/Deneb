@@ -1316,6 +1316,21 @@ static void test_status_projects_manual_ownership(void)
 }
 #endif
 
+#ifndef TEST_WEB_BACKEND
+static const struct {
+    const char *reply;
+    int expected;
+} tracked[] = {
+    {"{\"status\":\"ok\",\"operation\":\"18446744073709551615\"}", 0},
+    {"{\"status\":\"error\"}", -1},
+    {"{\"status\":\"ok\"}", DENEB_COMMAND_UNCONFIRMED},
+    {"{\"status\":\"ok\",\"operation\":\"0\"}", DENEB_COMMAND_UNCONFIRMED},
+    {"{\"operation\":\"3\",\"operation\":\"4\",\"status\":\"ok\"}", DENEB_COMMAND_UNCONFIRMED},
+    {"{\"operation\":\"18446744073709551616\",\"status\":\"ok\"}", DENEB_COMMAND_UNCONFIRMED},
+    {"{\"operation\":\"3\",\"status\":\"ok\"", DENEB_COMMAND_UNCONFIRMED}
+};
+#endif
+
 static void *serve(void *socket)
 {
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
@@ -1339,6 +1354,12 @@ static void *serve(void *socket)
         int size = zmq_recv(socket, request, sizeof(request), 0);
         assert(size == (int)sizeof(frame) - 1 && !memcmp(request, frame, size));
         assert(zmq_send(socket, replies[i], strlen(replies[i]), 0) >= 0);
+    }
+#else
+    for (size_t i = 0; i < sizeof(tracked) / sizeof(tracked[0]); ++i) {
+        char request[128];
+        assert(zmq_recv(socket, request, sizeof(request), 0) > 0);
+        assert(zmq_send(socket, tracked[i].reply, strlen(tracked[i].reply), 0) >= 0);
     }
 #endif
     zmq_close(socket);
@@ -1600,7 +1621,7 @@ int main(void)
             backend_zmq_stop_print("11111111-2222-4333-8aaa-bbbbbbbbbbbb") :
             backend_zmq_send_frame("GCODE<[\"M105\"]", strlen("GCODE<[\"M105\"]"));
 #else
-        int rc = send_rpc("GCODE<[\"M105\"]", strlen("GCODE<[\"M105\"]"));
+        int rc = send_rpc("GCODE<[\"M105\"]", strlen("GCODE<[\"M105\"]"), NULL);
         if (i == 0)
             first_rpc_socket = rpc_socket;
         assert(rpc_socket != NULL && rpc_socket == first_rpc_socket);
@@ -1608,6 +1629,13 @@ int main(void)
         assert(rc == cases[i].expected);
     }
 #ifndef TEST_WEB_BACKEND
+    const char *off[] = {"M104 S0", "M140 S0", "M106 S0"};
+    for (size_t i = 0; i < sizeof(tracked) / sizeof(tracked[0]); ++i) {
+        uint64_t operation = 123;
+        int result = backend_send_tracked_gcodes(off, 3, &operation);
+        assert(result == tracked[i].expected);
+        assert(operation == (result ? 0 : UINT64_MAX));
+    }
     /* An unrelated reply ID cannot advance the local request clock. */
     assert(backend_new_manual_request() > local_request);
 #else
