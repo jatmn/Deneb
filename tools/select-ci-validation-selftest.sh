@@ -8,414 +8,206 @@ SELECTOR="${SCRIPT_DIR}/select-ci-validation.sh"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+commit() {
+    git -C "$1" add .
+    git -C "$1" commit -qm "$2"
+}
+
+commit_file() {
+    local file="$1/$3"
+    [[ -d ${file%/*} ]] || mkdir -p "${file%/*}"
+    printf '%s\n' "$4" > "$file"
+    commit "$1" "$2"
+}
+
 repo="${TMP_DIR}/repo"
 git init -q "$repo"
 git -C "$repo" config user.email ci-selftest@example.invalid
 git -C "$repo" config user.name "CI self-test"
+commit_file "$repo" base common/original.c 'int original;'
 
-mkdir -p "$repo/.github/workflows" "$repo/common" "$repo/docs" "$repo/packages/ssh-bootstrap" "$repo/tools" "$repo/ui"
-printf 'int original;\n' > "$repo/common/original.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm base
-
-run_selector() {
-    local event_name="$1"
-    local base_ref="${2:-}"
-    local output="${TMP_DIR}/output"
-    local summary="${TMP_DIR}/summary"
+output="$TMP_DIR/output"
+summary="$TMP_DIR/summary"
+run_selector() (
+    cd "$repo" || exit 1
     : > "$output"
     : > "$summary"
-    (
-        cd "$repo"
-        EVENT_NAME="$event_name" \
-        BASE_REF="$base_ref" \
-        GITHUB_OUTPUT="$output" \
-        GITHUB_STEP_SUMMARY="$summary" \
-        RUNNER_TEMP="$TMP_DIR" \
-        bash "$SELECTOR"
-    ) || return $?
-    cat "$output"
+    EVENT_NAME="$1" \
+    BASE_REF="${2:-}" \
+    GITHUB_OUTPUT="$output" \
+    GITHUB_STEP_SUMMARY="$summary" \
+    RUNNER_TEMP="$TMP_DIR" \
+    bash "$SELECTOR"
+)
+
+assert_output() {
+    local dir=$1 expected line
+    local -a lines
+    shift
+    mapfile -t lines < "$output"
+    for expected; do
+        for line in "${lines[@]}"; do
+            if [[ $line == "$expected" ]]; then
+                continue 2  # Found the entire line. Check the next field.
+            fi
+        done
+        git -C "$dir" log -1 --oneline >&2
+        printf 'Missing selector output %s\n' "$expected" >&2
+        cat "$output" >&2
+        exit 1
+    done
 }
 
+# Check all three lanes, including an explicit false for every omitted lane.
 assert_lanes() {
-    local expected_native="$1"
-    local expected_shell="$2"
-    local expected_bootstrap="$3"
-    local actual="$4"
-    grep -qx "native=${expected_native}" <<< "$actual"
-    grep -qx "shell=${expected_shell}" <<< "$actual"
-    grep -qx "bootstrap=${expected_bootstrap}" <<< "$actual"
+    local native=false shell=false bootstrap=false lane
+    for lane; do
+        case "$lane" in
+            native) native=true ;;
+            shell) shell=true ;;
+            bootstrap) bootstrap=true ;;
+            *) printf 'Unknown lane %s\n' "$lane" >&2; exit 1 ;;
+        esac
+    done
+    assert_output "$repo" "native=$native" "shell=$shell" "bootstrap=$bootstrap"
 }
 
 assert_native_scope() {
-    local expected_matrix="$1"
-    local expected_web="$2"
-    local expected_dfsvc="$3"
-    local expected_selftests="$4"
-    local actual="$5"
-    grep -Fxq "native_builds_matrix=${expected_matrix}" <<< "$actual"
-    grep -Fxq "native_web=${expected_web}" <<< "$actual"
-    grep -Fxq "native_dfsvc=${expected_dfsvc}" <<< "$actual"
-    grep -Fxq "native_selftests=${expected_selftests}" <<< "$actual"
+    assert_output "$repo" "native_builds_matrix=$1" "native_web=$2" \
+        "native_dfsvc=$3" "native_selftests=$4"
 }
 
-printf 'documentation\n' > "$repo/docs/guide.md"
-git -C "$repo" add .
-git -C "$repo" commit -qm docs
-assert_lanes false false false "$(run_selector pull_request)"
-assert_lanes true true true "$(run_selector merge_group)"
-assert_lanes true true true "$(run_selector push "$(git -C "$repo" rev-parse HEAD^)")"
-assert_lanes true true true "$(run_selector workflow_dispatch)"
+# pr_change NAME PATH CONTENT [LANE ...] checks one real HEAD^1..HEAD diff.
+pr_change() {
+    commit_file "$repo" "$1" "$2" "$3"
+    shift 3
+    run_selector pull_request
+    assert_lanes "$@"
+}
 
-printf '# Getting started\n' > "$repo/docs/GETTING_STARTED.md"
-git -C "$repo" add .
-git -C "$repo" commit -qm getting-started-docs
-assert_lanes false true false "$(run_selector pull_request)"
+pr_change docs docs/guide.md documentation
+run_selector merge_group
+assert_lanes native shell bootstrap
+run_selector push "$(git -C "$repo" rev-parse HEAD^)"
+assert_lanes native shell bootstrap
+run_selector workflow_dispatch
+assert_lanes native shell bootstrap
 
-printf '# Root readme\n' > "$repo/README.md"
-git -C "$repo" add .
-git -C "$repo" commit -qm root-readme
-assert_lanes false true false "$(run_selector pull_request)"
-
-printf '#!/bin/sh\n' > "$repo/packages/ssh-bootstrap/update.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm shell
-assert_lanes false true true "$(run_selector pull_request)"
-
-printf '# UI notes\n' > "$repo/ui/README.md"
-git -C "$repo" add .
-git -C "$repo" commit -qm ui-docs
-assert_lanes false false false "$(run_selector pull_request)"
+pr_change getting-started-docs docs/GETTING_STARTED.md '# Getting started' shell
+pr_change root-readme README.md '# Root readme' shell
+pr_change shell packages/ssh-bootstrap/update.sh '#!/bin/sh' shell bootstrap
+pr_change ui-docs ui/README.md '# UI notes'
 
 # Printer profiles are checked by the print-service preflight tests.
-mkdir -p "$repo/slicer-profiles/orcaslicer"
-printf '{}\n' > "$repo/slicer-profiles/orcaslicer/profile.json"
-git -C "$repo" add .
-git -C "$repo" commit -qm slicer-profile
-assert_lanes true false false "$(run_selector pull_request)"
+pr_change slicer-profile slicer-profiles/orcaslicer/profile.json '{}' native
 
-printf '#!/bin/sh\n' > "$repo/tools/build-get-started.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm bootstrap-builder
-assert_lanes false true true "$(run_selector pull_request)"
+pr_change bootstrap-builder tools/build-get-started.sh '#!/bin/sh' shell bootstrap
+pr_change bootstrap-patch-selftest tools/ssh-bootstrap-patch-selftest.sh '#!/bin/sh' shell
+pr_change bootstrap-converter tools/png-to-rgb565.c '/* converter */' native bootstrap
+pr_change home-logo-exporter tools/render-deneb-mark.sh '#!/bin/bash' native shell bootstrap
+pr_change bootstrap-converter-decoder common/lodepng/lodepng.c '/* decoder */' native bootstrap
+pr_change install-file-rules common/print/install_file_verify.c '/* rules */' native shell
+pr_change install-file-driver tools/install-file-check.c '/* driver */' native shell
+pr_change host-version-name common/deneb_version.cmake '# version' native shell
+pr_change image-install-executor common/print/image_install.c '/* executor */' native shell
+pr_change bootstrap-branding assets/branding/splash.png branding bootstrap
+pr_change bootstrap-payload packages/ssh-bootstrap/manifest.txt manifest bootstrap
 
-printf '#!/bin/sh\n' > "$repo/tools/ssh-bootstrap-patch-selftest.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm bootstrap-patch-selftest
-assert_lanes false true false "$(run_selector pull_request)"
-
-printf '/* converter */\n' > "$repo/tools/png-to-rgb565.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm bootstrap-converter
-assert_lanes true false true "$(run_selector pull_request)"
-
-printf '#!/bin/bash\n' > "$repo/tools/render-deneb-mark.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm home-logo-exporter
-assert_lanes true true true "$(run_selector pull_request)"
-
-mkdir -p "$repo/common/lodepng"
-printf '/* decoder */\n' > "$repo/common/lodepng/lodepng.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm bootstrap-converter-decoder
-assert_lanes true false true "$(run_selector pull_request)"
-
-mkdir -p "$repo/common/print"
-printf '/* rules */\n' > "$repo/common/print/install_file_verify.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm install-file-rules
-assert_lanes true true false "$(run_selector pull_request)"
-
-printf '/* driver */\n' > "$repo/tools/install-file-check.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm install-file-driver
-assert_lanes true true false "$(run_selector pull_request)"
-
-printf '# version\n' > "$repo/common/deneb_version.cmake"
-git -C "$repo" add .
-git -C "$repo" commit -qm host-version-name
-assert_lanes true true false "$(run_selector pull_request)"
-
-printf '/* executor */\n' > "$repo/common/print/image_install.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm image-install-executor
-assert_lanes true true false "$(run_selector pull_request)"
-
-mkdir -p "$repo/assets/branding"
-printf 'branding\n' > "$repo/assets/branding/splash.png"
-git -C "$repo" add .
-git -C "$repo" commit -qm bootstrap-branding
-assert_lanes false false true "$(run_selector pull_request)"
-
-printf 'manifest\n' > "$repo/packages/ssh-bootstrap/manifest.txt"
-git -C "$repo" add .
-git -C "$repo" commit -qm bootstrap-payload
-assert_lanes false false true "$(run_selector pull_request)"
-
-printf '#!/usr/bin/env bash\n' > "$repo/tools/check-publication-boundary.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm policy-tool
-assert_lanes false true false "$(run_selector pull_request)"
-
-printf '#!/bin/sh\n' > "$repo/tools/select-ci-validation.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm selector
-assert_lanes false true false "$(run_selector pull_request)"
-
-printf '#!/bin/sh\n' > "$repo/tools/deneb-compile-all-selftest.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm native-tool
-assert_lanes true true false "$(run_selector pull_request)"
-
-printf 'int ui;\n' > "$repo/ui/main.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm ui-source
-assert_lanes true false false "$(run_selector pull_request)"
-
-printf 'name: CI\n' > "$repo/.github/workflows/ci.yml"
-git -C "$repo" add .
-git -C "$repo" commit -qm workflow
-assert_lanes true true true "$(run_selector pull_request)"
-
-printf 'assets/branding\n' > "$repo/tools/get-started-source-paths.txt"
-git -C "$repo" add .
-git -C "$repo" commit -qm get-started-paths
-assert_lanes false false true "$(run_selector pull_request)"
+pr_change policy-tool tools/check-publication-boundary.sh '#!/usr/bin/env bash' shell
+pr_change selector tools/select-ci-validation.sh '#!/bin/sh' shell
+pr_change native-tool tools/deneb-compile-all-selftest.sh '#!/bin/sh' native shell
+pr_change ui-source ui/main.c 'int ui;' native
+pr_change workflow .github/workflows/ci.yml 'name: CI' native shell bootstrap
+pr_change get-started-paths tools/get-started-source-paths.txt assets/branding bootstrap
 
 git -C "$repo" mv common/original.c docs/original.md
 git -C "$repo" commit -qm rename
-assert_lanes true false false "$(run_selector pull_request)"
+run_selector pull_request
+assert_lanes native
 
-mkdir -p "$repo/website/scripts"
-printf '#!/bin/sh\necho site\n' > "$repo/website/scripts/prepare-assets.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm website
-assert_lanes false true false "$(run_selector pull_request)"
-
-mkdir -p "$repo/website/content/docs"
-printf '# Installing Deneb\n' > "$repo/website/content/docs/quick-start.md"
-git -C "$repo" add .
-git -C "$repo" commit -qm website-content
-assert_lanes false false false "$(run_selector pull_request)"
-
-printf 'name: cura-plugin\n' > "$repo/.github/workflows/cura-plugin.yml"
-git -C "$repo" add .
-git -C "$repo" commit -qm cura-plugin-workflow
-assert_lanes false true false "$(run_selector pull_request)"
-
-printf '#!/bin/sh\n' > "$repo/tools/inspect-cura-plugin-package.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm cura-inspect
-assert_lanes false true false "$(run_selector pull_request)"
-
-printf '#!/usr/bin/env bash\n' > "$repo/tools/inspect-cura-plugin-package-selftest.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm cura-inspect-selftest
-assert_lanes false true false "$(run_selector pull_request)"
-
-mkdir -p "$repo/tools/eslint"
-printf '{}\n' > "$repo/tools/eslint/package.json"
-git -C "$repo" add .
-git -C "$repo" commit -qm eslint-host-pin
-assert_lanes false false false "$(run_selector pull_request)"
-
-printf '#!/bin/sh\n' > "$repo/tools/eslint-web-selftest.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm eslint-web-selftest
-assert_lanes false true false "$(run_selector pull_request)"
-
+pr_change website website/scripts/prepare-assets.sh $'#!/bin/sh\necho site' shell
+pr_change website-content website/content/docs/quick-start.md '# Installing Deneb'
+pr_change cura-plugin-workflow .github/workflows/cura-plugin.yml 'name: cura-plugin' shell
+pr_change cura-inspect tools/inspect-cura-plugin-package.sh '#!/bin/sh' shell
+pr_change cura-inspect-selftest tools/inspect-cura-plugin-package-selftest.sh '#!/usr/bin/env bash' shell
+pr_change eslint-host-pin tools/eslint/package.json '{}'
+pr_change eslint-web-selftest tools/eslint-web-selftest.sh '#!/bin/sh' shell
 for script in ci-setup-bun install-host-js install-host-js-selftest check-upstream-pins; do
-    printf '#!/usr/bin/env bash\n' > "$repo/tools/$script.sh"
-    git -C "$repo" add .
-    git -C "$repo" commit -qm "$script"
-    assert_lanes false true false "$(run_selector pull_request)"
+    pr_change "$script" "tools/$script.sh" '#!/usr/bin/env bash' shell
 done
+pr_change shell-script-check tools/check-shell-scripts.sh '#!/usr/bin/env bash' shell
 
-printf '#!/usr/bin/env bash\n' > "$repo/tools/check-shell-scripts.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm shell-script-check
-assert_lanes false true false "$(run_selector pull_request)"
-
-mkdir -p "$repo/web/init"
-printf '#!/bin/sh /etc/rc.common\n' > "$repo/web/init/deneb-api.init"
-git -C "$repo" add .
-git -C "$repo" commit -qm init-script
-assert_lanes true true false "$(run_selector pull_request)"
-
-mkdir -p "$repo/scripts"
-printf '#!/usr/bin/env bash\n' > "$repo/scripts/helper"
-git -C "$repo" add .
-git -C "$repo" commit -qm extensionless-bash
-assert_lanes false true false "$(run_selector pull_request)"
-
-printf '#!/usr/bin/env -S "bash" -e\n' > "$repo/scripts/split-helper"
-git -C "$repo" add .
-git -C "$repo" commit -qm extensionless-env-split
-assert_lanes false true false "$(run_selector pull_request)"
-
-printf '#!/usr/bin/env --split-string=/bin/bash -e\n' > "$repo/scripts/long-split-helper"
-git -C "$repo" add .
-git -C "$repo" commit -qm extensionless-env-long-split
-assert_lanes false true false "$(run_selector pull_request)"
-
-printf '#!/usr/bin/env -S\\_bash -e\n' > "$repo/scripts/escape-helper"
-git -C "$repo" add .
-git -C "$repo" commit -qm extensionless-env-escape
-assert_lanes false true false "$(run_selector pull_request)"
-
+pr_change init-script web/init/deneb-api.init '#!/bin/sh /etc/rc.common' native shell
+pr_change extensionless-bash scripts/helper '#!/usr/bin/env bash' shell
+pr_change extensionless-env-split scripts/split-helper '#!/usr/bin/env -S "bash" -e' shell
+pr_change extensionless-env-long-split scripts/long-split-helper '#!/usr/bin/env --split-string=/bin/bash -e' shell
+pr_change extensionless-env-escape scripts/escape-helper '#!/usr/bin/env -S\_bash -e' shell
 # An escape in a non-shell interpreter's own arguments is not shell.
-printf '%s\n' "#!/usr/bin/env -S awk -v 'FS=\\t' -f" > "$repo/scripts/awk-helper"
-git -C "$repo" add .
-git -C "$repo" commit -qm extensionless-awk
-assert_lanes false false false "$(run_selector pull_request)"
+pr_change extensionless-awk scripts/awk-helper "#!/usr/bin/env -S awk -v 'FS=\\t' -f"
+pr_change extensionless-text scripts/notes 'not a script'
 
-printf 'not a script\n' > "$repo/scripts/notes"
-git -C "$repo" add .
-git -C "$repo" commit -qm extensionless-text
-assert_lanes false false false "$(run_selector pull_request)"
-
-mkdir -p "$repo/image/dts" "$repo/image/files/etc/config"
-printf '#!/usr/bin/env bash\n' > "$repo/image/build.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm image-script
-assert_lanes false true false "$(run_selector pull_request)"
-
-printf '/ { model = "UltiMaker 2+ Connect"; };\n' > "$repo/image/dts/mt7628an_ultimaker_um2-connect.dts"
-git -C "$repo" add .
-git -C "$repo" commit -qm image-dts
-assert_lanes false true false "$(run_selector pull_request)"
-
-printf 'CONFIG_TARGET_ramips=y\n' > "$repo/image/config.seed"
-git -C "$repo" add .
-git -C "$repo" commit -qm image-seed
-assert_lanes false true false "$(run_selector pull_request)"
-
-printf "config interface 'lan'\n" > "$repo/image/files/etc/config/network"
-git -C "$repo" add .
-git -C "$repo" commit -qm image-rootfs-file
-assert_lanes false true false "$(run_selector pull_request)"
-
-printf 'name: Deneb image\n' > "$repo/.github/workflows/image.yml"
-git -C "$repo" add .
-git -C "$repo" commit -qm image-workflow
-assert_lanes false true false "$(run_selector pull_request)"
-
+pr_change image-script image/build.sh '#!/usr/bin/env bash' shell
+pr_change image-dts image/dts/mt7628an_ultimaker_um2-connect.dts '/ { model = "UltiMaker 2+ Connect"; };' shell
+pr_change image-seed image/config.seed CONFIG_TARGET_ramips=y shell
+pr_change image-rootfs-file image/files/etc/config/network "config interface 'lan'" shell
+pr_change image-workflow .github/workflows/image.yml 'name: Deneb image' shell
 # The retarget caller is checked by this self-test, which runs in the shell lane.
-printf 'name: Deneb image (base retarget)\n' > "$repo/.github/workflows/image-retarget.yml"
-git -C "$repo" add .
-git -C "$repo" commit -qm image-retarget-workflow
-assert_lanes false true false "$(run_selector pull_request)"
+pr_change image-retarget-workflow .github/workflows/image-retarget.yml 'name: Deneb image (base retarget)' shell
 
 # CodeQL workflow and selector run shell checks without triggering native builds.
-printf 'name: CodeQL\n' > "$repo/.github/workflows/codeql.yml"
-git -C "$repo" add .
-git -C "$repo" commit -qm codeql-workflow
-assert_lanes false true false "$(run_selector pull_request)"
-
-printf '#!/usr/bin/env bash\n' > "$repo/tools/select-codeql-languages.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm codeql-selector
-assert_lanes false true false "$(run_selector pull_request)"
+pr_change codeql-workflow .github/workflows/codeql.yml 'name: CodeQL' shell
+pr_change codeql-selector tools/select-codeql-languages.sh '#!/usr/bin/env bash' shell
 
 # Per-component native dependency closures.
-mkdir -p "$repo/printsvc/tests" "$repo/printsvc/src" "$repo/ui/src" "$repo/web/src" "$repo/web/www/js" \
-    "$repo/dfsvc/src" "$repo/image/packages/deneb-web/files"
+pr_change printsvc-test-only printsvc/tests/test_only.c '/* printsvc test */' native
+assert_native_scope '["printsvc"]' false false false
 
-printf '/* printsvc test */\n' > "$repo/printsvc/tests/test_only.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm printsvc-test-only
-out=$(run_selector pull_request)
-assert_lanes true false false "$out"
-assert_native_scope '["printsvc"]' false false false "$out"
+pr_change printsvc-src printsvc/src/print_control.c '/* printsvc src */' native
+assert_native_scope '["printsvc","web-dfsvc"]' true false false
 
-printf '/* printsvc src */\n' > "$repo/printsvc/src/print_control.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm printsvc-src
-out=$(run_selector pull_request)
-assert_lanes true false false "$out"
-assert_native_scope '["printsvc","web-dfsvc"]' true false false "$out"
+pr_change ui-screen-only ui/src/screen_home.c '/* ui screen */' native
+assert_native_scope '["ui"]' false false false
 
-printf '/* ui screen */\n' > "$repo/ui/src/screen_home.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm ui-screen-only
-out=$(run_selector pull_request)
-assert_lanes true false false "$out"
-assert_native_scope '["ui"]' false false false "$out"
+pr_change ui-backend-comm ui/src/backend_comm.c '/* shared backend rpc */' native
+assert_native_scope '["ui","web-dfsvc"]' true false false
 
-printf '/* shared backend rpc */\n' > "$repo/ui/src/backend_comm.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm ui-backend-comm
-out=$(run_selector pull_request)
-assert_lanes true false false "$out"
-assert_native_scope '["ui","web-dfsvc"]' true false false "$out"
+pr_change ui-watch-header ui/src/ui_watch.h '/* panel log format */' native
+assert_native_scope '["ui","web-dfsvc"]' true false false
 
-printf '/* panel log format */\n' > "$repo/ui/src/ui_watch.h"
-git -C "$repo" add .
-git -C "$repo" commit -qm ui-watch-header
-out=$(run_selector pull_request)
-assert_lanes true false false "$out"
-assert_native_scope '["ui","web-dfsvc"]' true false false "$out"
+pr_change web-src-only web/src/main.c '/* web api */' native
+assert_native_scope '["web-dfsvc"]' true false false
 
-printf '/* web api */\n' > "$repo/web/src/main.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm web-src-only
-out=$(run_selector pull_request)
-assert_lanes true false false "$out"
-assert_native_scope '["web-dfsvc"]' true false false "$out"
+pr_change web-www-only web/www/js/app.js '/* web js */' native
+assert_native_scope '["web-dfsvc"]' true false false
 
-printf '/* web js */\n' > "$repo/web/www/js/app.js"
-git -C "$repo" add .
-git -C "$repo" commit -qm web-www-only
-out=$(run_selector pull_request)
-assert_lanes true false false "$out"
-assert_native_scope '["web-dfsvc"]' true false false "$out"
+pr_change image-web-conf image/packages/deneb-web/files/preview.conf '/* image web conf */' native shell
+assert_native_scope '["web-dfsvc"]' true false false
 
-printf '/* image web conf */\n' > "$repo/image/packages/deneb-web/files/preview.conf"
-git -C "$repo" add .
-git -C "$repo" commit -qm image-web-conf
-out=$(run_selector pull_request)
-assert_lanes true true false "$out"
-assert_native_scope '["web-dfsvc"]' true false false "$out"
+pr_change dfsvc-only dfsvc/src/main.c '/* dfsvc */' native
+assert_native_scope '["web-dfsvc"]' false true false
 
-printf '/* dfsvc */\n' > "$repo/dfsvc/src/main.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm dfsvc-only
-out=$(run_selector pull_request)
-assert_lanes true false false "$out"
-assert_native_scope '["web-dfsvc"]' false true false "$out"
-
-printf '/* common print */\n' > "$repo/common/print/status.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm common-print
-out=$(run_selector pull_request)
-assert_lanes true false false "$out"
-assert_native_scope '["printsvc","ui","web-dfsvc"]' true true false "$out"
+pr_change common-print common/print/status.c '/* common print */' native
+assert_native_scope '["printsvc","ui","web-dfsvc"]' true true false
 
 printf '/* lodepng */\n' >> "$repo/common/lodepng/lodepng.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm common-lodepng
-out=$(run_selector pull_request)
-assert_lanes true false true "$out"
-assert_native_scope '["printsvc","ui","web-dfsvc"]' true true true "$out"
+commit "$repo" common-lodepng
+run_selector pull_request
+assert_lanes native bootstrap
+assert_native_scope '["printsvc","ui","web-dfsvc"]' true true true
 
-printf '#!/bin/sh\necho selftest\n' > "$repo/tools/deneb-compile-all-selftest.sh"
-git -C "$repo" add .
-git -C "$repo" commit -qm selftest-only-tool
-out=$(run_selector pull_request)
-assert_lanes true true false "$out"
-assert_native_scope '[]' false false true "$out"
+pr_change selftest-only-tool tools/deneb-compile-all-selftest.sh $'#!/bin/sh\necho selftest' native shell
+assert_native_scope '[]' false false true
 
 # Optional workflow_dispatch base_ref diff selection vs default full validation.
 git -C "$repo" branch dispatch-base HEAD
 printf '/* web dispatch change */\n' >> "$repo/web/src/main.c"
-git -C "$repo" add .
-git -C "$repo" commit -qm web-dispatch-change
-out=$(run_selector workflow_dispatch dispatch-base)
-assert_lanes true false false "$out"
-assert_native_scope '["web-dfsvc"]' true false false "$out"
-out=$(run_selector workflow_dispatch)
-assert_lanes true true true "$out"
-assert_native_scope '["printsvc","ui","web-dfsvc"]' true true true "$out"
+commit "$repo" web-dispatch-change
+run_selector workflow_dispatch dispatch-base
+assert_lanes native
+assert_native_scope '["web-dfsvc"]' true false false
+run_selector workflow_dispatch
+assert_lanes native shell bootstrap
+assert_native_scope '["printsvc","ui","web-dfsvc"]' true true true
 if run_selector workflow_dispatch '--bad-ref' >/dev/null 2>&1; then
     printf 'Accepted invalid BASE_REF starting with dash\n' >&2
     exit 1
@@ -456,64 +248,41 @@ policy_repo="$TMP_DIR/policy-repo"
 git init -q "$policy_repo"
 git -C "$policy_repo" config user.email ci-selftest@example.invalid
 git -C "$policy_repo" config user.name "Policy scope self-test"
-mkdir -p "$policy_repo/docs" "$policy_repo/tools" "$policy_repo/website/content"
-printf 'base\n' > "$policy_repo/docs/guide.md"
-git -C "$policy_repo" add .
-git -C "$policy_repo" commit -qm base
+commit_file "$policy_repo" base docs/guide.md base
 default_branch=$(git -C "$policy_repo" branch --show-current)
 git -C "$policy_repo" checkout -qb pr-branch
 printf 'pr docs\n' >> "$policy_repo/docs/guide.md"
-git -C "$policy_repo" add .
-git -C "$policy_repo" commit -qm pr-docs
+commit "$policy_repo" pr-docs
 git -C "$policy_repo" checkout -q "$default_branch"
-printf 'base-only site\n' > "$policy_repo/website/content/base.md"
-git -C "$policy_repo" add .
-git -C "$policy_repo" commit -qm base-site
+commit_file "$policy_repo" base-site website/content/base.md 'base-only site'
 # Simulate GitHub's PR merge commit (HEAD^1 = base, HEAD^2 = PR head).
 git -C "$policy_repo" merge --no-ff --no-edit -q pr-branch
-policy_out="$TMP_DIR/policy-out"
-: > "$policy_out"
-(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$policy_out" bash "$policy_scope" >/dev/null)
-grep -Fxq 'needs_site_build=false' "$policy_out"
-grep -Fxq 'needs_printsvc_audits=false' "$policy_out"
-printf '#!/bin/sh\n' > "$policy_repo/tools/build-update-release.sh"
-git -C "$policy_repo" add .
-git -C "$policy_repo" commit -qm tool-wrapper
-: > "$policy_out"
-(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$policy_out" bash "$policy_scope" >/dev/null)
-grep -Fxq 'needs_printsvc_audits=true' "$policy_out"
+
+assert_scope() {
+    local scope=$1
+    shift
+    : > "$output"
+    (cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$output" bash "$scope" >/dev/null)
+    assert_output "$policy_repo" "$@"
+}
+
+assert_scope "$policy_scope" needs_site_build=false needs_printsvc_audits=false
+commit_file "$policy_repo" tool-wrapper tools/build-update-release.sh '#!/bin/sh'
+assert_scope "$policy_scope" needs_printsvc_audits=true
 printf 'Policy scope tool audit and base-only delta checks: PASS\n'
 
 # Verify image audit selftest scope covers direct non-image fixture inputs.
 image_scope="$TMP_DIR/image-scope.sh"
 extract_step_from build 'Detect image audit selftest scope' \
     "$SCRIPT_DIR/../.github/workflows/image.yml" "$image_scope"
-image_out="$TMP_DIR/image-out"
-mkdir -p "$policy_repo/printsvc/src" "$policy_repo/ui/src"
-printf '/* verifier */\n' > "$policy_repo/printsvc/src/motion_firmware_verify.c"
-git -C "$policy_repo" add .
-git -C "$policy_repo" commit -qm verifier-only
-: > "$image_out"
-(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$image_out" bash "$image_scope" >/dev/null)
-grep -Fxq 'run=true' "$image_out"
-printf '#!/bin/sh\n' > "$policy_repo/tools/sample-image-services.sh"
-git -C "$policy_repo" add .
-git -C "$policy_repo" commit -qm sample-services-only
-: > "$image_out"
-(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$image_out" bash "$image_scope" >/dev/null)
-grep -Fxq 'run=true' "$image_out"
-printf '#!/bin/sh\n' > "$policy_repo/tools/check-stock-recovery.sh"
-git -C "$policy_repo" add .
-git -C "$policy_repo" commit -qm stock-recovery-only
-: > "$image_out"
-(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$image_out" bash "$image_scope" >/dev/null)
-grep -Fxq 'run=true' "$image_out"
-printf '/* ui screen */\n' > "$policy_repo/ui/src/screen_home.c"
-git -C "$policy_repo" add .
-git -C "$policy_repo" commit -qm ui-screen-only
-: > "$image_out"
-(cd "$policy_repo" && EVENT_NAME=pull_request GITHUB_OUTPUT="$image_out" bash "$image_scope" >/dev/null)
-grep -Fxq 'run=false' "$image_out"
+commit_file "$policy_repo" verifier-only printsvc/src/motion_firmware_verify.c '/* verifier */'
+assert_scope "$image_scope" run=true
+commit_file "$policy_repo" sample-services-only tools/sample-image-services.sh '#!/bin/sh'
+assert_scope "$image_scope" run=true
+commit_file "$policy_repo" stock-recovery-only tools/check-stock-recovery.sh '#!/bin/sh'
+assert_scope "$image_scope" run=true
+commit_file "$policy_repo" ui-screen-only ui/src/screen_home.c '/* ui screen */'
+assert_scope "$image_scope" run=false
 printf 'Image audit selftest scope checks: PASS\n'
 
 # Verify image.yml does not subscribe to edited (so title/body edits cannot
