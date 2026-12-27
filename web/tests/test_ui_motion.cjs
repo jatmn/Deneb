@@ -3,10 +3,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+
+function loadScripts(browser, ...files) {
+    if (!vm.isContext(browser)) vm.createContext(browser);
+    for (const file of files)
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js', file + '.js'), 'utf8'), browser);
+    return browser.Deneb;
+}
+
 const context = {};
-vm.createContext(context);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/ui.js'), 'utf8'), context);
-const ui = context.Deneb.ui;
+const ui = loadScripts(context, 'ui').ui;
 const idle = {status: 'idle', connected: true, is_printing: false, is_paused: false, has_error: false};
 /* Motion controls follow the backend's manual admission while a queued
  * operation (for example Home after its RPC returned) still runs. */
@@ -41,6 +47,23 @@ const fields = {
     'resume-print-btn': {},
     'motion-note': {classList: {toggle() {}}}
 };
+function addFields(ids, create = () => ({})) {
+    return ids.map(id => fields[id] = create());
+}
+function removeFields(...ids) {
+    for (const id of ids) delete fields[id];
+}
+function checkText(expected) {
+    for (const [id, text] of Object.entries(expected)) assert.equal(fields[id].textContent, text);
+}
+function checkStatusText(status, expected) {
+    ui.updateStatus(status);
+    checkText(expected);
+}
+function checkHidden(status, expected) {
+    ui.updateStatus(status);
+    for (const [id, hidden] of Object.entries(expected)) assert.equal(fields[id].hidden, hidden);
+}
 context.document = {
     getElementById: id => fields[id] || null,
     querySelectorAll: selector => selector === '[data-motion-btn]' ? [jog] :
@@ -60,9 +83,7 @@ assert.equal(announcements, 1);
 assert.equal(jog.disabled, true);
 assert.equal(fields['motion-pos-x'].textContent, '13.0');
 ui.currentPage = 'settings';
-ui.updateStatus({...idle, status: 'paused', pos_x: 14});
-assert.equal(fields['status-text'].textContent, 'paused');
-assert.equal(fields['motion-pos-x'].textContent, '13.0');
+checkStatusText({...idle, status: 'paused', pos_x: 14}, {'status-text': 'paused', 'motion-pos-x': '13.0'});
 context.window = {scrollTo() {}};
 context.Deneb.i18n.apply = () => {};
 let pageFocus = 0;
@@ -102,68 +123,48 @@ assert.equal(fields['abort-print-btn'].disabled, false, 'standalone heat remains
 // The print service has just started. Stop stays while it still reports a target.
 const starting = {...idle, status: 'pre_print', native_active: false};
 assert.equal(ui.motionAllowed(starting), false);
-ui.updateStatus({...starting, native_stop_allowed: true});
-assert.equal(fields['abort-print-btn'].disabled, false);
-ui.updateStatus(starting);
-assert.equal(fields['abort-print-btn'].disabled, true);
-ui.updateStatus(idle);
-assert.equal(fields['abort-print-btn'].disabled, true);
+for (const [state, disabled] of [[{...starting, native_stop_allowed: true}, false], [starting, true], [idle, true]]) {
+    ui.updateStatus(state);
+    assert.equal(fields['abort-print-btn'].disabled, disabled);
+}
 assert.match(ui.pages.jobs(), /id="plate-waiting"/);
 assert.match(ui.pages.status(), /id="plate-waiting"/);
 fields['plate-waiting'] = {hidden: true};
-ui.updateStatus({...idle, plate_waiting: true});
-assert.equal(fields['plate-waiting'].hidden, false);
-ui.updateStatus(idle);
-assert.equal(fields['plate-waiting'].hidden, true);
+checkHidden({...idle, plate_waiting: true}, {'plate-waiting': false});
+checkHidden(idle, {'plate-waiting': true});
 delete fields['plate-waiting'];
-fields['connection-help'] = {};
-for (const id of ['nozzle-temp', 'nozzle-target', 'pos-x', 'progress-text', 'time-left', 'filename'])
-    fields[id] = {};
-ui.updateStatus(running);
-assert.equal(fields['progress-text'].textContent, '40%');
+addFields(['connection-help', 'nozzle-temp', 'nozzle-target', 'pos-x', 'progress-text', 'time-left', 'filename']);
+checkStatusText(running, {'progress-text': '40%'});
 // The printer resource and SSE both carry percentages, even below 1%.
 for (const value of [0, 0.4, 1, 1.1, 99.9, 100]) {
-    ui.updateStatus({...running, progress: value});
-    assert.equal(fields['progress-text'].textContent, value + '%');
+    checkStatusText({...running, progress: value}, {'progress-text': value + '%'});
     assert.equal(fields['progress-fill'].style.width, value + '%');
 }
-ui.updateStatus(stale);
-assert.equal(fields.content.hidden, false);
-assert.equal(fields['connection-help'].hidden, false);
-assert.equal(fields['status-text'].textContent, 'offline');
-assert.equal(fields['pos-x'].textContent, '--');
-assert.equal(fields['nozzle-temp'].textContent, '--');
-assert.equal(fields['nozzle-target'].textContent, '');
-assert.equal(fields['progress-text'].textContent, '--');
+checkHidden(stale, {content: false, 'connection-help': false});
+checkText({'status-text': 'offline', 'pos-x': '--', 'nozzle-temp': '--', 'nozzle-target': '', 'progress-text': '--'});
 assert.equal(fields['progress-fill'].style.width, '0%');
 assert.equal(fields['filename'].textContent, '--');
 assert.match(fields['time-left'].textContent, /^--:--/);
 assert.equal(fields['abort-print-btn'].disabled, false, 'keep the existing Stop path');
-ui.updateStatus({status: 'offline', connected: false, serviceUnavailable: true});
-assert.equal(fields.content.hidden, true);
-assert.equal(fields['connection-help'].hidden, false);
+checkHidden({status: 'offline', connected: false, serviceUnavailable: true}, {content: true, 'connection-help': false});
 let helpFocused = false;
 fields['connection-link'] = {focus() { helpFocused = true; }};
 ui.focusPage();
 assert.equal(helpFocused, true);
-ui.updateStatus(idle);
-assert.equal(fields.content.hidden, false);
-assert.equal(fields['connection-help'].hidden, true);
+checkHidden(idle, {content: false, 'connection-help': true});
 assert.match(ui.pages.status(), /id="printer-fault" role="alert" hidden/);
-for (const id of ['printer-fault', 'fault-key', 'fault-detail', 'fault-help']) fields[id] = {};
+addFields(['printer-fault', 'fault-key', 'fault-detail', 'fault-help']);
 const fault = {...idle, status: 'error', has_error: true, diagnostics: {
     error_key: 'serial_fault', error_category: 'serial', error_detail: '<img src=x> "head"',
     error_code: 'ER207', error_advice: 'serial'
 }};
 context.localStorage = {getItem: () => null};
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/i18n.js'), 'utf8'), context);
+loadScripts(context, 'i18n');
 const english = require('../www/locales/en.json');
 context.Deneb.i18n.strings = english;
-ui.updateStatus(fault);
-assert.equal(fields['printer-fault'].hidden, false);
-assert.equal(fields['fault-key'].textContent, 'ER207 · serial_fault');
-assert.equal(fields['fault-detail'].textContent, fault.diagnostics.error_detail);
-assert.equal(fields['fault-help'].textContent, english['web.fault.serial']);
+checkHidden(fault, {'printer-fault': false});
+checkText({'fault-key': 'ER207 · serial_fault', 'fault-detail': fault.diagnostics.error_detail,
+    'fault-help': english['web.fault.serial']});
 // Every advice the printer can name has its own text in every language.
 const advices = new Set(Array.from(fs.readFileSync(
     path.join(__dirname, '../../common/print/controller_fault.h'), 'utf8').matchAll(/"error\.(\w+)"/g), match => match[1]));
@@ -174,9 +175,7 @@ for (const name of fs.readdirSync(path.join(__dirname, '../www/locales'))) {
     for (const advice of advices) {
         ui.updateStatus({...fault, diagnostics: {error_category: 'thermal', error_advice: advice}});
         assert.ok(strings['web.fault.' + advice], name + ' ' + advice);
-        assert.equal(fields['fault-help'].textContent, strings['web.fault.' + advice]);
-        assert.equal(fields['fault-key'].textContent, '');
-        assert.equal(fields['fault-detail'].textContent, '');
+        checkText({'fault-help': strings['web.fault.' + advice], 'fault-key': '', 'fault-detail': ''});
         seen.add(fields['fault-help'].textContent);
     }
     assert.equal(seen.size, advices.size, name);
@@ -184,50 +183,35 @@ for (const name of fs.readdirSync(path.join(__dirname, '../www/locales'))) {
 context.Deneb.i18n.strings = english;
 // A newer printer may name advice this page has no text for.
 for (const advice of ['constructor', 'new', {}, null, undefined]) {
-    ui.updateStatus({...fault, diagnostics: {error_key: 'none', error_advice: advice}});
-    assert.equal(fields['fault-help'].textContent, english['web.fault.other']);
-    assert.equal(fields['fault-key'].textContent, '');
+    checkStatusText({...fault, diagnostics: {error_key: 'none', error_advice: advice}},
+        {'fault-help': english['web.fault.other'], 'fault-key': ''});
 }
 ui.updateStatus({...fault, diagnostics: {error_key: 'new_fault', error_code: null, error_advice: 'other'}});
 assert.equal(fields['fault-key'].textContent, 'new_fault');
 context.Deneb.i18n.strings = {};
-ui.updateStatus({...fault, diagnostics: null});
-assert.equal(fields['fault-help'].textContent, english['web.fault.other']);
+checkStatusText({...fault, diagnostics: null}, {'fault-help': english['web.fault.other']});
 for (const clear of [{...fault, connected: false}, {...idle, diagnostics: fault.diagnostics}, idle]) {
     ui.updateStatus(fault);
-    ui.updateStatus(clear);
-    assert.equal(fields['printer-fault'].hidden, true);
+    checkHidden(clear, {'printer-fault': true});
     assert.equal(fields['fault-detail'].textContent, '');
 }
-ui.updateStatus({...running, heads: [{position: {x: 0}}]});
-assert.equal(fields['pos-x'].textContent, '0.0');
-assert.equal(fields['progress-text'].textContent, '40%');
+checkStatusText({...running, heads: [{position: {x: 0}}]}, {'pos-x': '0.0', 'progress-text': '40%'});
 assert.match(ui.pages.status(), /<dl id="print-details" hidden>/);
-for (const id of ['print-details', 'time-total', 'job-material']) fields[id] = {hidden: true};
+addFields(['print-details', 'time-total', 'job-material'], () => ({hidden: true}));
 const printingFile = {...running, native_active: true, job_material: '<b>PLA</b>', time_total: 3661, time_left: 9};
 for (const status of ['pre_print', 'printing', 'pausing', 'paused']) {
-    ui.updateStatus({...printingFile, status});
-    assert.equal(fields['print-details'].hidden, false);
-    assert.equal(fields['time-total'].textContent, '1:01:01');
-    assert.equal(fields['time-left'].textContent, '0:00:09');
-    assert.equal(fields['job-material'].textContent, '<b>PLA</b>');
+    checkHidden({...printingFile, status}, {'print-details': false});
+    checkText({'time-total': '1:01:01', 'time-left': '0:00:09', 'job-material': '<b>PLA</b>'});
 }
-ui.updateStatus({...running, time_left: undefined, time_total: 360000});
-assert.equal(fields['time-total'].textContent, '100:00:00');
-assert.equal(fields['time-left'].textContent, '--:--');
-assert.equal(fields['job-material'].textContent, '--');
-ui.updateStatus({...printingFile, time_total: -1, time_left: '3', job_material: {}});
-assert.equal(fields['time-total'].textContent, '--:--');
-assert.equal(fields['time-left'].textContent, '--:--');
-assert.equal(fields['job-material'].textContent, '--');
+for (const [data, total] of [
+    [{...running, time_left: undefined, time_total: 360000}, '100:00:00'],
+    [{...printingFile, time_total: -1, time_left: '3', job_material: {}}, '--:--']
+]) checkStatusText(data, {'time-total': total, 'time-left': '--:--', 'job-material': '--'});
 for (const change of [{connected: false}, {native_active: false}, {status: 'idle'}, {status: 'aborting'},
     {status: 'heating'}, {status: 'error'}, {has_error: true}, {serviceUnavailable: true}]) {
     ui.updateStatus(printingFile);
-    ui.updateStatus({...printingFile, ...change});
-    assert.equal(fields['print-details'].hidden, true);
-    assert.equal(fields['job-material'].textContent, '--');
-    assert.equal(fields['time-total'].textContent, '--:--');
-    assert.equal(fields['time-left'].textContent, '--:--');
+    checkHidden({...printingFile, ...change}, {'print-details': true});
+    checkText({'job-material': '--', 'time-total': '--:--', 'time-left': '--:--'});
 }
 // Live updates also work in the read-only dashboard, which omits Stop.
 context.Deneb.ramPreview = true;
@@ -235,51 +219,34 @@ assert.doesNotMatch(ui.pages.status(), /abort-print-btn/);
 delete fields['abort-print-btn'];
 fields['nozzle-temp'] = {};
 ui.updateStatus({...idle, nozzle_temp_cur: 22});
-ui.updateStatus({...idle, nozzle_temp_cur: 23});
-assert.equal(fields['nozzle-temp'].textContent, '23.0');
+checkStatusText({...idle, nozzle_temp_cur: 23}, {'nozzle-temp': '23.0'});
 context.Deneb.ramPreview = false;
-fields['bed-temp'] = {};
-fields['bed-target'] = {};
-fields['nozzle-target'] = {};
-ui.updateStatus({...idle, nozzle_temp_cur: null});
-assert.equal(fields['nozzle-temp'].textContent, '--');
-assert.equal(fields['bed-temp'].textContent, '--');
+addFields(['bed-temp', 'bed-target', 'nozzle-target']);
+checkStatusText({...idle, nozzle_temp_cur: null}, {'nozzle-temp': '--', 'bed-temp': '--'});
 const streamed = {...idle, nozzle_temp_cur: 0, nozzle_temp_set: 190, bed_temp_cur: 21, bed_temp_set: 50};
 const polled = {...idle, heads: [{extruders: [{hotend: {temperature: {current: 0, target: 190}}}]}],
     bed: {temperature: {current: 21, target: 50}}};
 for (const data of [streamed, polled]) {
-    ui.updateStatus({...data, nozzle_temp_missing: true, has_error: true});
-    assert.equal(fields['nozzle-temp'].textContent, '--');
-    assert.equal(fields['nozzle-target'].textContent, '');
-    assert.equal(fields['bed-temp'].textContent, '21.0');
-    ui.updateStatus({...data, bed_temp_missing: true, has_error: true});
-    assert.equal(fields['bed-temp'].textContent, '--');
-    assert.equal(fields['bed-target'].textContent, '');
-    assert.equal(fields['nozzle-temp'].textContent, '0.0');
-    ui.updateStatus({...data, connected: false});
-    assert.equal(fields['nozzle-temp'].textContent, '--');
-    assert.equal(fields['bed-temp'].textContent, '--');
-    ui.updateStatus(data);
-    assert.equal(fields['nozzle-temp'].textContent, '0.0');
-    assert.equal(fields['nozzle-target'].textContent, ' → 190°C');
-    assert.equal(fields['bed-temp'].textContent, '21.0');
-    assert.equal(fields['bed-target'].textContent, ' → 50°C');
+    checkStatusText({...data, nozzle_temp_missing: true, has_error: true},
+        {'nozzle-temp': '--', 'nozzle-target': '', 'bed-temp': '21.0'});
+    checkStatusText({...data, bed_temp_missing: true, has_error: true},
+        {'bed-temp': '--', 'bed-target': '', 'nozzle-temp': '0.0'});
+    checkStatusText({...data, connected: false}, {'nozzle-temp': '--', 'bed-temp': '--'});
+    checkStatusText(data, {'nozzle-temp': '0.0', 'nozzle-target': ' → 190°C',
+        'bed-temp': '21.0', 'bed-target': ' → 50°C'});
 }
 assert.match(ui.pages.status(), /abort-print-btn/);
 assert.match(ui.pages.status(), /id="job-warning"[^>]*hidden/);
-fields['job-warning'] = {};
-fields['job-warning-text'] = {};
+addFields(['job-warning', 'job-warning-text']);
 const warned = {...idle, status: 'pre_print', native_active: true, job_warning: 'T1 on line 2'};
 for (const status of [warned, {...warned, status: 'printing'}, {...warned, status: 'paused'}]) {
-    ui.updateStatus(status);
-    assert.equal(fields['job-warning'].hidden, false);
+    checkHidden(status, {'job-warning': false});
     assert.equal(fields['job-warning-text'].textContent, warned.job_warning);
 }
 for (const change of [{job_warning: undefined}, {connected: false}, {status: 'error'}, {status: 'offline'},
     {has_error: true}, {native_active: false}, {job_warning: {}}]) {
     ui.updateStatus(warned);
-    ui.updateStatus({...warned, ...change});
-    assert.equal(fields['job-warning'].hidden, true);
+    checkHidden({...warned, ...change}, {'job-warning': true});
     assert.equal(fields['job-warning-text'].textContent, '');
 }
 // Render with the exact Web resources served by the locale endpoint.
@@ -375,8 +342,7 @@ for (const name of catalogs) {
     assert.equal(distance.textContent, '10');
     assert.equal(button['aria-pressed'], 'true');
     assert.equal(changes, 1);
-    delete fields['motion-distance'];
-    delete fields['motion-step-input'];
+    removeFields('motion-distance', 'motion-step-input');
     delete context.document.activeElement;
     delete context.Deneb.motion;
     context.document.querySelectorAll = query;
@@ -403,6 +369,11 @@ function element() {
         getAttribute(name) { return this[name]; }
     };
 }
+function checkNoWrites(status) {
+    writes = 0;
+    ui.updateStatus(status);
+    assert.equal(writes, 0);
+}
 fields['jobs-current'] = element();
 context.document.createElement = element;
 ui.currentPage = 'jobs';
@@ -410,9 +381,7 @@ const print = {...idle, is_printing: true, status: 'printing', progress: 40,
     name: 'part', time_left: 200, time_total: 400};
 ui.updateStatus(print);
 const row = fields['jobs-current'].firstChild;
-writes = 0;
-ui.updateStatus({...print, time_left: 199});
-assert.equal(writes, 0);
+checkNoWrites({...print, time_left: 199});
 ui.updateStatus({...print, progress: 45.9, is_paused: true, status: 'paused'});
 assert.equal(fields['jobs-current'].firstChild, row);
 assert.equal(row.childNodes[1].textContent, context.Deneb.i18n.strings['web.status.paused']);
@@ -429,10 +398,10 @@ for (const status of ['pausing', 'aborting', 'printing']) {
     ui.updateJobsPage({current: {name: 'part', state: 'printing', progress: 40, time_total: 400}});
     assert.equal(fields['jobs-current'].firstChild.childNodes[1].textContent, words);
 }
-ui.updateStatus({...print, progress: 0.4});
-assert.equal(row.firstChild.childNodes[2].firstChild.style.width, '0.4%');
-ui.updateStatus({...print, progress: 1});
-assert.equal(row.firstChild.childNodes[2].firstChild.style.width, '1%');
+for (const progress of [0.4, 1]) {
+    ui.updateStatus({...print, progress});
+    assert.equal(row.firstChild.childNodes[2].firstChild.style.width, progress + '%');
+}
 ui.updateStatus(stale);
 ui.updateJobsPage({current: print});
 assert.equal(fields['jobs-current'].firstChild.getAttribute('data-i18n'), 'web.error.offline');
@@ -440,9 +409,7 @@ ui.updateStatus(idle);
 ui.updateJobsPage({current: print});
 assert.equal(fields['jobs-current'].firstChild.className, 'jobs-empty');
 assert.equal(fields['jobs-current'].firstChild.getAttribute('data-i18n'), 'web.jobs.no_current');
-writes = 0;
-ui.updateStatus(idle);
-assert.equal(writes, 0);
+checkNoWrites(idle);
 // A disconnected printer or a refreshed list retires both choices.
 fields['jobs-pending'] = element();
 context.window.location = {protocol: 'https:'};
@@ -476,6 +443,8 @@ ui.updateJobsPage({pending: []});
 context.Deneb.network = priorNetwork;
 delete fields['jobs-pending'];
 
+const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+
 async function conflictRefresh() {
     const list = element();
     const client = {
@@ -485,10 +454,7 @@ async function conflictRefresh() {
             getElementById: id => id === 'jobs-pending' ? list : null},
         Deneb: {network: {canPrint: () => true, loadUpload() {}}, i18n: {t: key => key}}
     };
-    vm.createContext(client);
-    for (const file of ['ui', 'app'])
-        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
-    const app = client.Deneb;
+    const app = loadScripts(client, 'ui', 'app');
     const data = {pending: [conflict], history: [], conflict_id: 'a'.repeat(64)};
     const buttons = () => list.childNodes[2].childNodes;
     const message = () => list.childNodes[3].textContent;
@@ -501,7 +467,7 @@ async function conflictRefresh() {
     const decision = buttons()[1].onclick();
     app.loadJobs();
     refresh(data);
-    await new Promise(resolve => setImmediate(resolve));
+    await nextTurn();
     assert.ok(buttons().every(button => button.disabled));
     assert.equal(message(), 'web.files.busy');
     buttons()[0].onclick();
@@ -511,12 +477,12 @@ async function conflictRefresh() {
     await decision;
     assert.equal(message(), 'web.files.check');
     refresh(data);
-    await new Promise(resolve => setImmediate(resolve));
+    await nextTurn();
     assert.equal(message(), 'web.files.check');
     assert.ok(buttons().every(button => button.disabled));
     app.loadJobs();
     refresh(data);
-    await new Promise(resolve => setImmediate(resolve));
+    await nextTurn();
     assert.ok(buttons().every(button => !button.disabled));
     const cancel = buttons()[0].onclick();
     app.ui.updateJobsPage({...data, conflict_id: 'b'.repeat(64)});
@@ -530,7 +496,6 @@ conflictRefresh().catch(error => { console.error(error); process.exitCode = 1; }
 async function jobsReadFailure() {
     const pending = element(), history = element();
     const reads = [];
-    const settle = () => new Promise(resolve => setImmediate(resolve));
     let expire;
     const client = {
         window: {AbortController, location: {hash: '#/jobs'}},
@@ -549,10 +514,7 @@ async function jobsReadFailure() {
         },
         Deneb: {i18n: {t: key => key}}
     };
-    vm.createContext(client);
-    for (const file of ['api', 'ui', 'app'])
-        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
-    const app = client.Deneb;
+    const app = loadScripts(client, 'api', 'ui', 'app');
     app.ui.currentPage = 'jobs';
     app.loadJobs();
     app.loadJobs();
@@ -560,10 +522,10 @@ async function jobsReadFailure() {
     assert.equal(reads.length, 1);
     assert.equal(typeof expire, 'function', 'a stalled Jobs read must have a deadline');
     expire();
-    await settle();
+    await nextTurn();
     assert.equal(reads.length, 2, 'only one queued refresh after a stalled read');
     reads[1](async () => { throw Error('truncated body'); });
-    await settle();
+    await nextTurn();
     for (const list of [pending, history])
         assert.equal(list.firstChild.getAttribute('data-i18n'), 'web.jobs.refresh_needed');
     app.loadJobs();
@@ -572,33 +534,29 @@ async function jobsReadFailure() {
         assert.equal(list.firstChild.textContent, 'web.files.busy');
     }
     reads[2](async () => ({pending: [], history: []}));
-    await settle();
+    await nextTurn();
     assert.equal(history.firstChild.getAttribute('data-i18n'), 'web.jobs.no_history');
     assert.equal(expire, null);
 }
 jobsReadFailure().catch(error => { console.error(error); process.exitCode = 1; });
 
+function checkHistory(data, count, messages) {
+    ui.updateJobsPage({history: [], ...data});
+    const rows = fields['jobs-history'].childNodes;
+    assert.equal(rows.length, count);
+    for (const [index, key] of Object.entries(messages))
+        assert.equal(rows[index].getAttribute('data-i18n'), 'web.jobs.' + key);
+}
 fields['jobs-history'] = element();
 ui.updateJobsPage({history: [], history_blocked: true});
 assert.match(fields['jobs-history'].firstChild.textContent, /microSD/);
 ui.updateJobsPage({history: [], history_blocked: false});
 assert.doesNotMatch(fields['jobs-history'].firstChild.textContent, /microSD/);
-ui.updateJobsPage({history: [], history_unavailable: true, history_pending: 2});
-assert.equal(fields['jobs-history'].childNodes.length, 2);
-assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_unavailable');
-assert.equal(fields['jobs-history'].childNodes[1].getAttribute('data-i18n'), 'web.jobs.history_pending');
-ui.updateJobsPage({history: [], history_pending: 16, history_overflow_dropped: 1});
-assert.equal(fields['jobs-history'].childNodes.length, 2);
-assert.equal(fields['jobs-history'].childNodes[1].getAttribute('data-i18n'), 'web.jobs.history_dropped');
-ui.updateJobsPage({history: [], history_pending: 0, history_overflow_dropped: 1});
-assert.equal(fields['jobs-history'].childNodes.length, 1);
-assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_dropped');
-ui.updateJobsPage({history: [], history_unconfirmed: true});
-assert.equal(fields['jobs-history'].childNodes.length, 1);
-assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_unconfirmed');
-ui.updateJobsPage({history: [{name: 'saved.gcode'}], history_unconfirmed: true});
-assert.equal(fields['jobs-history'].childNodes.length, 2);
-assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_unconfirmed');
+checkHistory({history_unavailable: true, history_pending: 2}, 2, {0: 'history_unavailable', 1: 'history_pending'});
+checkHistory({history_pending: 16, history_overflow_dropped: 1}, 2, {1: 'history_dropped'});
+checkHistory({history_pending: 0, history_overflow_dropped: 1}, 1, {0: 'history_dropped'});
+checkHistory({history_unconfirmed: true}, 1, {0: 'history_unconfirmed'});
+checkHistory({history: [{name: 'saved.gcode'}], history_unconfirmed: true}, 2, {0: 'history_unconfirmed'});
 
 ui.updateJobsPage({history: [], history_blocked: true, history_unavailable: true,
     history_approval_dropped: 1, history_overflow_dropped: 2, history_pending: 1, history_unconfirmed: true});
@@ -606,9 +564,7 @@ assert.deepEqual(fields['jobs-history'].childNodes.map(node => node.getAttribute
     'web.jobs.history_blocked', 'web.jobs.history_unavailable', 'web.jobs.history_unconfirmed',
     'web.jobs.history_pending', 'web.jobs.history_dropped', 'web.jobs.history_approval_dropped'
 ]);
-ui.updateJobsPage({history: [], history_approval_dropped: 1});
-assert.equal(fields['jobs-history'].childNodes.length, 1);
-assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_approval_dropped');
+checkHistory({history_approval_dropped: 1}, 1, {0: 'history_approval_dropped'});
 ui.updateJobsPage({history: [], history_approval_dropped: 0});
 assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.no_history');
 
@@ -688,7 +644,7 @@ function checkCancelFocus() {
         }
     };
     dashboard.window = dashboard;
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/app.js'), 'utf8'), dashboard);
+    loadScripts(dashboard, 'app');
     listeners.DOMContentLoaded();
     assert.equal(fields['cancel-notice'].hidden, false);
     assert.equal(fields['cancel-dismiss'].hidden, false);
@@ -737,8 +693,7 @@ function checkCancelFocus() {
     ui.showPage('control');
     assert.ok(!panel.hidden && !panel.style.visibility);
     ui.error = null;
-    delete fields['error-text'];
-    delete fields['error-notice'];
+    removeFields('error-text', 'error-notice');
 }
 
 // An outline of 3:1 shows where a field or switch is, and that Dismiss has
@@ -780,12 +735,10 @@ async function checkRecovery(app) {
     fields['bed-slider'] = {value: '50'};
     fields['bed-val'] = {value: '50'};
     fields['nozzle-val'] = {value: '200'};
-    fields['nozzle-result'] = {};
-    fields['bed-result'] = {};
+    addFields(['nozzle-result', 'bed-result']);
     const cancelledResult = fields['cancel-result'] = element();
     fields['cancel-notice'] = {hidden: true};
-    fields['cancel-dismiss'] = {};
-    fields['abort-print-btn'] = {};
+    addFields(['cancel-dismiss', 'abort-print-btn']);
     context.confirm = () => true;
     ui.currentPage = 'control';
     ui.updateStatus({...idle, plate_waiting: true});
@@ -808,6 +761,10 @@ async function checkRecovery(app) {
     assert.deepEqual(commands.map(([, body]) => body.temperature ?? body), ['abort', 0, 0]);
 
     const feedback = fields['print-command-result'] = {};
+    function feedbackFor(frame) {
+        ui.updateStatus(frame);
+        return feedback.textContent;
+    }
     ui.updateStatus(running);
     const sent = commands.length;
     // A print that still prepares, and a print service that has just started.
@@ -826,8 +783,7 @@ async function checkRecovery(app) {
     await pausing;
     assert.equal(feedback.textContent, '');
     const held = {...running, status: 'paused', is_paused: true, nozzle_temp_set: 0};
-    ui.updateStatus({...held, resume_needs_stop: true});
-    assert.equal(feedback.textContent, app.i18n.t('web.control.resume_blocked'));
+    assert.equal(feedbackFor({...held, resume_needs_stop: true}), app.i18n.t('web.control.resume_blocked'));
     assert.ok(fields['resume-print-btn'].disabled && !fields['abort-print-btn'].disabled);
     const before = commands.length;
     await app.cmd('resume');
@@ -839,18 +795,15 @@ async function checkRecovery(app) {
     const ok = app.api.request;
     for (const [reply, shown] of [[{message: 'OK'}, reason], [{accepted: true, queue_cleared: false}, reason],
         [{}, app.i18n.t('web.control.resume_blocked')]]) {
-        ui.updateStatus(blocked);
-        assert.equal(feedback.textContent, app.i18n.t('web.control.resume_blocked'));
+        assert.equal(feedbackFor(blocked), app.i18n.t('web.control.resume_blocked'));
         const aborts = [];
         app.api.request = async (method, path, action) => { aborts.push(action); return reply; };
         await app.cmdAbort();
         assert.deepEqual(aborts, ['abort']);
         assert.equal(feedback.textContent, shown, JSON.stringify(reply));
         assert.ok(fields['resume-print-btn'].disabled && !fields['abort-print-btn'].disabled);
-        ui.updateStatus(blocked);
-        assert.equal(feedback.textContent, shown, 'the same run before it stops');
-        ui.updateStatus({...blocked, job_run: '9'});
-        assert.equal(feedback.textContent, app.i18n.t('web.control.resume_blocked'), 'another run');
+        assert.equal(feedbackFor(blocked), shown, 'the same run before it stops');
+        assert.equal(feedbackFor({...blocked, job_run: '9'}), app.i18n.t('web.control.resume_blocked'), 'another run');
         assert.deepEqual(aborts, ['abort']);
     }
     /* Pause can still be waiting when the paused snapshot arrives and Cancel
@@ -880,17 +833,13 @@ async function checkRecovery(app) {
         await late;
         assert.equal(feedback.textContent, shown, 'after the Pause reply ' + label);
         assert.ok(fields['resume-print-btn'].disabled && !fields['abort-print-btn'].disabled);
-        ui.updateStatus(frame);
-        assert.equal(feedback.textContent, shown);
+        assert.equal(feedbackFor(frame), shown);
         assert.equal(aborts.length, replies.length);
-        ui.updateStatus({...blocked, job_run: '9'});
-        assert.equal(feedback.textContent, prompt);
+        assert.equal(feedbackFor({...blocked, job_run: '9'}), prompt);
     }
     app.api.request = ok;
-    ui.updateStatus({...held, connected: false, resume_needs_stop: true});
-    assert.equal(feedback.textContent, '');
-    ui.updateStatus(held);
-    assert.equal(feedback.textContent, '');
+    assert.equal(feedbackFor({...held, connected: false, resume_needs_stop: true}), '');
+    assert.equal(feedbackFor(held), '');
     assert.ok(!fields['resume-print-btn'].disabled);
     await app.cmd('resume');
     const send = app.api.request;
@@ -898,12 +847,10 @@ async function checkRecovery(app) {
     for (const refuse of [async () => { throw Error('503'); }, async () => ({})]) {
         app.api.request = refuse;
         await app.cmd('resume');
-        ui.updateStatus(paused);
-        assert.equal(feedback.textContent, app.i18n.t('web.control.resume_unknown'));
+        assert.equal(feedbackFor(paused), app.i18n.t('web.control.resume_unknown'));
         assert.ok(!fields['resume-print-btn'].disabled);
     }
-    ui.updateStatus(running);
-    assert.equal(feedback.textContent, '');
+    assert.equal(feedbackFor(running), '');
     /* An unconfirmed Resume belongs to its paused print run. Live status seen
      * on another page ends it; offline snapshots do not. */
     const run = {...paused, job_run: '7'};
@@ -1071,10 +1018,7 @@ async function checkRecovery(app) {
     assert.deepEqual(commands.splice(8), [['X', 1], ['X', -7]]);
     await new Promise(setImmediate);
     app.setMotionStep(10);
-    delete fields['error-text'];
-    delete fields['error-notice'];
-    delete fields['motion-distance'];
-    delete fields['motion-step-input'];
+    removeFields('error-text', 'error-notice', 'motion-distance', 'motion-step-input');
 
     // Say what the print service made of a move, until the next one.
     assert.match(ui.pages.control(), /<div id="motion-result" role="status"><\/div>/);
@@ -1129,11 +1073,8 @@ async function checkRecovery(app) {
     assert.match(light, /aria-valuetext="50%"/);
     const lamp = fields['light-card'] = {};
     const slider = fields['light-slider'] = Object.assign(element(), {dataset: {}, value: '50'});
-    const lightSet = fields['light-set'] = {};
-    const lightOff = fields['light-off'] = {};
-    const value = fields['light-value'] = {};
-    const target = fields['light-target'] = {};
-    const result = fields['light-result'] = {};
+    const [lightSet, lightOff, value, target, result] =
+        addFields(['light-set', 'light-off', 'light-value', 'light-target', 'light-result']);
     const level = {...idle, frame_light_pct: 25};
     const writes = [];
     let settle;
@@ -1232,19 +1173,23 @@ async function checkRecovery(app) {
     assert.equal(fields['jobs-history'].firstChild.firstChild.firstChild.firstChild.textContent, 'saved.gcode');
 }
 
+// Send both clicks before the first operation settles.
+function doubleClick(action) {
+    const first = action();
+    action();
+    return first;
+}
+
 async function settings() {
     context.document.addEventListener = () => {};
     // Images without the release switch leave release_check.js out: no card.
     assert.doesNotMatch(ui.pages.settings(), /release/);
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/release_check.js'), 'utf8'), context);
+    loadScripts(context, 'release_check');
     assert.match(ui.pages.settings(), /id="release-card" hidden>.*onclick="Deneb.checkRelease\(\)"/);
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/app.js'), 'utf8'), context);
-    const app = context.Deneb;
+    const app = loadScripts(context, 'app');
     await checkRecovery(app);
     ui.currentPage = 'settings';
-    const toggle = fields['auth-toggle'] = element();
-    const retry = fields['settings-retry'] = element();
-    const pair = fields['pair-label'] = element();
+    const [toggle, retry, pair] = addFields(['auth-toggle', 'settings-retry', 'pair-label'], element);
     fields['new-password'] = {value: 'example'};
     let resolveOld;
     let saves = 0;
@@ -1267,9 +1212,7 @@ async function settings() {
     assert.equal(toggle['aria-pressed'], 'true');
     assert.equal(pair.hidden, false);
     app.api.get = async () => ({auth_enabled: false});
-    const save = app.toggleAuth();
-    app.toggleAuth();
-    await save;
+    await doubleClick(() => app.toggleAuth());
     assert.equal(saves, 1);
     assert.equal(toggle['aria-pressed'], 'false');
     assert.equal(pair.hidden, true);
@@ -1288,22 +1231,18 @@ async function settings() {
     assert.equal(retry.hidden, true);
     assert.equal(toggle['aria-pressed'], 'true');
 
-    for (const id of ['ssh-card', 'sd-card', 'sd-preview', 'ssh-toggle', 'ssh-save',
-            'ssh-result', 'ssh-pair-label', 'ssh-password', 'ssh-confirm', 'ssh-pair', 'sd-format',
-            'sd-result', 'sd-problem']) {
-        fields[id] = element();
-    }
+    addFields(['ssh-card', 'sd-card', 'sd-preview', 'ssh-toggle', 'ssh-save',
+        'ssh-result', 'ssh-pair-label', 'ssh-password', 'ssh-confirm', 'ssh-pair', 'sd-format',
+        'sd-result', 'sd-problem'], element);
     let read = 0;
     const updates = [];
     let ssh = false;
     let sound;
-    const soundCard = fields['sound-card'] = element();
-    const soundButton = fields['sound-toggle'] = element();
-    const soundResult = fields['sound-result'] = element();
+    const [soundCard, soundButton, soundResult] =
+        addFields(['sound-card', 'sound-toggle', 'sound-result'], element);
     let policy;
-    const policyCard = fields['policy-card'] = element();
-    const policyButton = fields['policy-toggle'] = element();
-    const policyResult = fields['policy-result'] = element();
+    const [policyCard, policyButton, policyResult] =
+        addFields(['policy-card', 'policy-toggle', 'policy-result'], element);
     soundResult.scrollIntoView = policyResult.scrollIntoView = options => {
         assert.equal(options.block, 'nearest');
     };
@@ -1327,9 +1266,7 @@ async function settings() {
         return {saved: true};
     };
     context.window.location = {protocol: 'http:'};
-    const release = fields['release-card'] = element();
-    fields['release-check'] = element();
-    const releaseResult = fields['release-result'] = element();
+    const [release, , releaseResult] = addFields(['release-card', 'release-check', 'release-result'], element);
     let htmlWrites = 0;
     Object.defineProperty(releaseResult, 'innerHTML', {set() { htmlWrites++; }});
     let checks = 0;
@@ -1373,18 +1310,19 @@ async function settings() {
         return getSettings(url);
     };
     app.api.get = delayedRead;
+    function checkSaving(button, saveAgain) {
+        assert.equal(button.disabled, false);
+        assert.equal(button['aria-disabled'], 'true');
+        assert.equal(saveAgain(), undefined);
+    }
     const soundWrite = app.saveTouchSound();
     // Native disabling or hiding the focused switch drops keyboard focus.
-    assert.equal(soundButton.disabled, false);
-    assert.equal(soundButton['aria-disabled'], 'true');
-    assert.equal(app.saveTouchSound(), undefined);
-    await new Promise(resolve => setImmediate(resolve));
+    checkSaving(soundButton, () => app.saveTouchSound());
+    await nextTurn();
     assert.equal(typeof finishRead, 'function');
     assert.equal(soundCard.hidden, false);
     assert.equal(fields['ssh-card'].hidden, false, 'read-back keeps the Settings layout');
-    assert.equal(soundButton.disabled, false);
-    assert.equal(soundButton['aria-disabled'], 'true');
-    assert.equal(app.saveTouchSound(), undefined);
+    checkSaving(soundButton, () => app.saveTouchSound());
     finishRead();
     await soundWrite;
     app.api.get = getSettings;
@@ -1445,15 +1383,13 @@ async function settings() {
     const policyWrite = app.saveJobPolicy();
     assert.equal(app.saveJobPolicy(), undefined);
     assert.equal(app.saveTouchSound(), undefined);
-    await new Promise(resolve => setImmediate(resolve));
+    await nextTurn();
     assert.equal(typeof finishRead, 'function');
     assert.equal(policyCard.hidden, false);
     assert.equal(soundCard.hidden, false, 'the card above the active switch stays in place');
     assert.equal(fields['ssh-card'].hidden, false, 'the page does not collapse below the switch');
     assert.equal(app.saveTouchSound(), undefined);
-    assert.equal(policyButton.disabled, false);
-    assert.equal(policyButton['aria-disabled'], 'true');
-    assert.equal(app.saveJobPolicy(), undefined);
+    checkSaving(policyButton, () => app.saveJobPolicy());
     assert.equal(policyResult.textContent, app.i18n.t('web.files.busy'),
         'a saved write is not confirmed until the read-back returns the current choice');
     finishRead();
@@ -1480,7 +1416,7 @@ async function settings() {
         signal.addEventListener('abort', reject);
     });
     const stalledPreference = app.saveJobPolicy();
-    await new Promise(resolve => setImmediate(resolve));
+    await nextTurn();
     assert.equal(policyCard.hidden, false);
     assert.equal(policyButton['aria-disabled'], 'true');
     expirePreference();
@@ -1524,9 +1460,7 @@ async function settings() {
     await app.loadSettings();
     assert.equal(release.hidden, false);
     assert.equal(checks, 0, 'opening Settings must not contact the release service');
-    const checking = app.checkRelease();
-    app.checkRelease();
-    await checking;
+    await doubleClick(() => app.checkRelease());
     assert.equal(checks, 1);
     assert.match(releaseResult.textContent, /1\.10\.0$/);
     app.api.post = async () => ({result: 'newer', stable: '<img>'});
@@ -1564,9 +1498,7 @@ async function settings() {
     cardProblem = null;
     await app.loadSettings();
     assert.ok(problem.hidden && !problem.textContent);
-    const pending = app.saveSSH(false);
-    app.saveSSH(false);
-    await pending;
+    await doubleClick(() => app.saveSSH(false));
     assert.deepEqual(updates, [['/deneb/admin/ssh', 'on']]);
     assert.equal(fields['ssh-toggle']['aria-pressed'], 'true');
     fields['ssh-pair'].value = ' 0000 1111 2222 3333';
@@ -1602,16 +1534,17 @@ async function settings() {
 async function liveJobs(app) {
     const oldNetwork = app.network;
     const replies = [];
-    const finish = () => new Promise(resolve => setImmediate(resolve));
+    function reply(data) {
+        replies.shift()(data);
+        return nextTurn();
+    }
     app.network = {loadUpload() { assert.fail('live events must not restart upload setup'); },
         updatePrintButtons() {}};
     app.api = {get(url) {
         assert.equal(url, '/deneb/print_jobs');
         return new Promise(resolve => replies.push(data => resolve({pending: [], history: [], ...data})));
     }};
-    const queue = fields['jobs-pending'] = element();
-    const banner = fields['jobs-fault'] = element();
-    const detail = fields['jobs-fault-detail'] = element();
+    const [queue, banner, detail] = addFields(['jobs-pending', 'jobs-fault', 'jobs-fault-detail'], element);
     ui.currentPage = 'jobs';
     ui.lastStatus = idle;
     app.liveStatus(print);
@@ -1623,43 +1556,35 @@ async function liveJobs(app) {
     assert.equal(replies.length, 1);
     assert.equal(banner.hidden, false);
     assert.equal(detail.textContent, '<M204> line 7125');
-    replies.shift()({current: {name: 'obsolete'}, pending: [{name: 'obsolete'}]});
-    await finish();
+    await reply({current: {name: 'obsolete'}, pending: [{name: 'obsolete'}]});
     assert.equal(replies.length, 1, 'one newer snapshot after the earlier read');
     assert.equal(queue.childNodes.length, 0, 'never restore a superseded pending decision');
-    replies.shift()({history: [], history_pending: 1});
-    await finish();
+    await reply({history: [], history_pending: 1});
     assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.history_pending');
     for (let i = 0; i < 100; i++) {
         app.liveStatus({...error, history_revision: 1, bed_temp_cur: 30 + i});
         assert.equal(detail.textContent, '<M204> line 7125');
     }
     assert.equal(replies.length, 1, 'one refresh when the writer finishes');
-    replies.shift()({history: [{name: 'failed.gcode', state: 'error'}]});
-    await finish();
+    await reply({history: [{name: 'failed.gcode', state: 'error'}]});
     assert.equal(fields['jobs-history'].firstChild.firstChild.firstChild.firstChild.textContent, 'failed.gcode');
     assert.equal(queue.firstChild.getAttribute('data-i18n'), 'web.jobs.no_pending');
     app.liveStatus({connected: false, status: 'offline'});
     assert.ok(banner.hidden && !detail.textContent);
     assert.equal(replies.length, 0);
     app.liveStatus(idle);
-    replies.shift()({});
-    await finish();
+    await reply({});
     app.liveStatus(print);
-    replies.shift()({});
-    await finish();
+    await reply({});
     app.liveStatus({...idle, plate_waiting: true});
     assert.equal(replies.length, 1);
     ui.currentPage = 'about';
     app.liveStatus(error);
     app.liveStatus(idle);
-    replies.shift()({});
-    await finish();
+    await reply({});
     assert.equal(replies.length, 0);
     await fileRefusal(app, error);
-    delete fields['jobs-fault'];
-    delete fields['jobs-fault-detail'];
-    delete fields['jobs-pending'];
+    removeFields('jobs-fault', 'jobs-fault-detail', 'jobs-pending');
     app.network = oldNetwork;
 }
 
@@ -1668,8 +1593,7 @@ async function fileRefusal(app, error) {
     let expire, answer, reads = 0, reconnects = 0;
     context.window = {...original, location: {protocol: 'https:', hash: '#/jobs'}, AbortController,
         setTimeout(fn, ms) { assert.equal(ms, 10000); expire = fn; }, clearTimeout() { expire = null; }};
-    const box = fields['jobs-refusal'] = element();
-    const result = fields['jobs-refusal-result'] = element();
+    const [box, result] = addFields(['jobs-refusal', 'jobs-refusal-result'], element);
     const sent = [];
     app.network = null;
     app.api = {
@@ -1717,14 +1641,13 @@ async function fileRefusal(app, error) {
     button.onclick();
     context.window.location.hash = '#/jobs';
     assert.deepEqual(sent, []);
-    const lost = button.onclick();
-    button.onclick();
+    const lost = doubleClick(() => button.onclick());
     assert.deepEqual(sent, [refusal.file_refusal_id]);
     expire();
     await lost;
     assert.equal(result.textContent, app.i18n.t('web.jobs.ack_unknown'));
     app.loadJobs();
-    await new Promise(resolve => setImmediate(resolve));
+    await nextTurn();
     assert.equal(reconnects, 1);
     assert.ok(button.disabled, 'history and locale refresh cannot authorize another attempt');
     assert.equal(sent.length, 1);
@@ -1752,9 +1675,8 @@ async function fileRefusal(app, error) {
     app.liveStatus(idle);
     assert.ok(!box.firstChild && fields['jobs-fault'].hidden);
     assert.equal(reads, before + 1);
-    await new Promise(resolve => setImmediate(resolve));
-    delete fields['jobs-refusal'];
-    delete fields['jobs-refusal-result'];
+    await nextTurn();
+    removeFields('jobs-refusal', 'jobs-refusal-result');
     context.window = original;
 }
 
@@ -1795,9 +1717,7 @@ async function sdFormat(app, enable) {
     assert.deepEqual(requests, []);
     context.window.location.protocol = 'https:';
 
-    const cancelled = app.formatCard();
-    app.formatCard();
-    await cancelled;
+    await doubleClick(() => app.formatCard());
     assert.equal(requests.length, 2);
     assert.deepEqual(requests[0], ['/deneb/admin/format', 'prepare']);
     assert.ok(requests[1][1].startsWith(app.i18n.t('web.sd.confirm') + '\n'));
@@ -1834,7 +1754,7 @@ async function sdFormat(app, enable) {
     requests.length = 0;
     const formatting = app.formatCard();
     const saving = app.saveTouchSound();
-    await new Promise(resolve => setImmediate(resolve));
+    await nextTurn();
     assert.equal(typeof finishRead, 'function');
     finishFormat({formatted: true});
     await formatting;
@@ -1858,7 +1778,7 @@ async function sdFormat(app, enable) {
     formatted = new Promise(resolve => { finishFormat = resolve; });
     const replacing = app.formatCard();
     assert.equal(problem.hidden, true);
-    await new Promise(resolve => setImmediate(resolve));
+    await nextTurn();
     assert.equal(result.textContent, app.i18n.t('web.sd.running'));
     await app.loadSettings();
     assert.equal(problem.hidden, true);
@@ -1894,10 +1814,8 @@ async function sdFormat(app, enable) {
 async function firmwareSettings(app) {
     // Local media has its own capability, independent of the online check.
     assert.match(ui.pages.settings(), /id="firmware-card" hidden>.*onclick="Deneb.scanFirmware\(\)"/);
-    const firmware = fields['firmware-card'] = element();
-    const build = fields['firmware-build'] = element();
-    const scan = fields['firmware-scan'] = element();
-    const result = fields['firmware-result'] = element();
+    const [firmware, build, scan, result] =
+        addFields(['firmware-card', 'firmware-build', 'firmware-scan', 'firmware-result'], element);
     const api = app.api;
     const report = {signed: 0, bad_signature: 0, wrong_board: 0, stock: 0, raw: 0, legacy: 0};
     let available = false, versions = false, scans = 0;
@@ -2075,9 +1993,7 @@ async function language() {
     await i18n.load('de');
     assert.equal(notice.textContent, german['web.jobs.decided']);
     assert.ok(date('de') !== date('fr') && details().startsWith(date('de') + ' '));
-    writes = 0;
-    ui.updateStatus({...idle});
-    assert.equal(writes, 0);
+    checkNoWrites({...idle});
     assert.equal(failed.firstChild.firstChild.textContent, german['web.about.unknown']);
     assert.equal(failed.childNodes[1].textContent, german['web.jobs.result.error']);
     assert.equal(saved.firstChild.firstChild.textContent, 'part.gcode');
@@ -2126,7 +2042,7 @@ async function previewNavigation() {
             ui: {pages: ui.pages, showPage(page) { pages.push(page); }}
         }
     };
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/app.js'), 'utf8'), preview);
+    loadScripts(preview, 'app');
     preview.Deneb.init();
     await Promise.resolve();
     assert.equal(preview.window.location.hash, '#/jobs');
@@ -2166,7 +2082,7 @@ async function previewNavigation() {
         labels['about-legal'].hidden = true;
         notices = reply;
         preview.Deneb.loadAbout();
-        await new Promise(resolve => setImmediate(resolve));
+        await nextTurn();
         assert.equal(labels['about-legal'].hidden, true);
     }
     version = {};
@@ -2193,8 +2109,7 @@ async function profileRead() {
         setTimeout: fn => { expire = fn; return fn; },
         clearTimeout: fn => { if (expire === fn) expire = null; }
     };
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/ui.js'), 'utf8'), browser);
-    const {Deneb} = browser;
+    const Deneb = loadScripts(browser, 'ui');
     const view = Deneb.ui;
     const result = rendered['profile-result'];
     const button = rendered['profile-read'];
@@ -2279,10 +2194,7 @@ async function jobsLogin() {
         setTimeout() {}, clearTimeout() {},
         fetch: async () => ({status: 401})
     };
-    vm.createContext(client);
-    for (const file of ['api', 'ui', 'app'])
-        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
-    const {Deneb: app} = client;
+    const app = loadScripts(client, 'api', 'ui', 'app');
     app.i18n = {t: key => key};
     app.ui.showError = key => errors.push(key);
     assert.equal(app.api.token, null);
@@ -2307,7 +2219,7 @@ async function jobsLogin() {
     app.ui.showPage = () => {};
     app.ui.updateJobsPage = () => {};
     app.route();
-    await new Promise(resolve => setImmediate(resolve));
+    await nextTurn();
     assert.equal(requests.length, 1);
     assert.equal(requests[0].url, '/api/v1/deneb/print_jobs');
     assert.equal(requests[0].options.credentials, 'omit');
@@ -2380,9 +2292,7 @@ async function jobsLogin() {
     assert.equal(errors.at(-1), 'web.login.https');
     location.protocol = 'https:';
     password.value = 'test';
-    const login = app.signIn();
-    app.signIn();
-    await login;
+    await doubleClick(() => app.signIn());
     assert.equal(posts, 1);
     assert.equal(stored.get('deneb_token'), token);
     assert.equal(location.hash, '#/jobs');
@@ -2421,7 +2331,7 @@ async function jobsLogin() {
     // revoke access sooner, for example when its service restarts.
     function reload() {
         app.api.disconnectSSE();
-        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/api.js'), 'utf8'), client);
+        loadScripts(client, 'api');
         app.api.connectSSE();
     }
     browser += day;
@@ -2511,10 +2421,7 @@ async function passwordMessages() {
             return answer(200, require('../www/locales/' + url.split('/locale/')[1] + '.json'));
         }
     };
-    vm.createContext(client);
-    for (const file of ['i18n', 'api', 'ui', 'app'])
-        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
-    const {Deneb: app} = client;
+    const app = loadScripts(client, 'i18n', 'api', 'ui', 'app');
     const next = {id: 'next', focus() { client.document.activeElement = next; }};
     const press = control => { app.ui.newError = false; app.ui.clearError(control); };
     const clear = () => { press(next); assert.deepEqual(shown(), []); };
