@@ -98,6 +98,7 @@ The printer generates a self-signed certificate the first time the Web UI starts
 
 ### Jobs
 
+- If the browser cannot read pending jobs and print history within 10 seconds, check the printer and choose **Refresh Jobs**. Refreshing never repeats a print command.
 - **Upload and print:** streams G-code or `.ufp` files up to **50 MiB** (stalled transfers close after 30 seconds). Shows free microSD space and MiB sent; you can cancel while uploading, before the printer begins checking the completed file. A file that arrived right before **Cancel upload** can still start—check **Jobs** before retrying. If power is lost while the printer saves a file, the unfinished copy is cleared automatically before the next upload. A FAT-formatted card keeps it.
 - **Saved files (`Show files`):** lists stored uploads (8 per page). Choose **Inspect** to view declared nozzle, material, estimated time, and build bounds; **Print again** to reprint after clearing the plate; or **Delete** when idle to free space.
 - **microSD card problems:** if the card is missing, too small, changed, read-only, or blank, full or not set up, the upload form says which and what to do, and sends no file. **Settings → microSD** shows the same line. The browser cannot accept a changed card: open **Print from USB** on the touchscreen to check it or choose **Use as is**.

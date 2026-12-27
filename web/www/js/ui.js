@@ -540,6 +540,9 @@ Deneb.ui = {
             history.textContent = '';
             history.datedIn = Deneb.i18n.lang;
             history.dated = [];
+            if (data.readFailed) {
+                history.appendChild(this.createJobsEmpty('web.jobs.refresh_needed', 'Refresh Jobs'));
+            }
             if (data.history_blocked) {
                 history.appendChild(this.createJobsEmpty('web.jobs.history_blocked',
                     'History could not be saved. Check the microSD card for leftover history files.'));
@@ -959,12 +962,12 @@ Deneb.ui = {
                 '<h2 class="card-title" data-i18n="web.jobs.pending">Pending Jobs</h2>' +
                 '<button type="button" onclick="Deneb.loadJobs()" data-i18n="web.jobs.refresh">Refresh Jobs</button>' +
                 '<div id="jobs-pending">' +
-                '<div class="jobs-empty" data-i18n="web.jobs.no_pending">No pending jobs</div>' +
+                '<div class="jobs-empty" data-i18n="web.files.busy">Working…</div>' +
                 '</div></div>' +
                 '<div class="card">' +
                 '<h2 class="card-title" data-i18n="web.jobs.history">Print History</h2>' +
                 '<div id="jobs-history">' +
-                '<div class="jobs-empty" data-i18n="web.jobs.no_history">No print history yet</div>' +
+                '<div class="jobs-empty" data-i18n="web.files.busy">Working…</div>' +
                 '</div></div>';
         },
 

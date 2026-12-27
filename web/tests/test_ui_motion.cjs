@@ -19,7 +19,7 @@ for (const invalid of [null, {}, {status: 'idle'}, {connected: true},
     assert.equal(ui.motionAllowed(invalid), false);
 }
 assert.match(ui.pages.status(), /id="progress-text">--</);
-assert.doesNotMatch(ui.pages.jobs(), /No active print job/);
+assert.doesNotMatch(ui.pages.jobs(), /No active print job|web\.jobs\.no_(pending|history)/);
 // The touchscreen shows the pairing code in four groups. Leave room for the spaces.
 const pairInputs = (ui.pages.setup() + ui.pages.settings()).match(/<input[^>]*id="(?:pair-code|ssh-pair)"[^>]*>/g);
 assert.equal(pairInputs.length, 3);
@@ -479,7 +479,8 @@ delete fields['jobs-pending'];
 async function conflictRefresh() {
     const list = element();
     const client = {
-        window: {location: {protocol: 'https:'}}, confirm: () => true,
+        window: {AbortController, location: {protocol: 'https:'}}, confirm: () => true,
+        setTimeout, clearTimeout,
         document: {addEventListener() {}, createElement: element,
             getElementById: id => id === 'jobs-pending' ? list : null},
         Deneb: {network: {canPrint: () => true, loadUpload() {}}, i18n: {t: key => key}}
@@ -488,7 +489,7 @@ async function conflictRefresh() {
     for (const file of ['ui', 'app'])
         vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
     const app = client.Deneb;
-    const data = {pending: [conflict], conflict_id: 'a'.repeat(64)};
+    const data = {pending: [conflict], history: [], conflict_id: 'a'.repeat(64)};
     const buttons = () => list.childNodes[2].childNodes;
     const message = () => list.childNodes[3].textContent;
     let fail, refresh, sent = 0;
@@ -525,6 +526,57 @@ async function conflictRefresh() {
     assert.ok(buttons().every(button => !button.disabled));
 }
 conflictRefresh().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function jobsReadFailure() {
+    const pending = element(), history = element();
+    const reads = [];
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    let expire;
+    const client = {
+        window: {AbortController, location: {hash: '#/jobs'}},
+        localStorage: {getItem: () => null},
+        document: {addEventListener() {}, createElement: element,
+            getElementById: id => id === 'jobs-pending' ? pending : id === 'jobs-history' ? history : null},
+        setTimeout(fn, ms) { assert.equal(ms, 10000); expire = fn; return fn; },
+        clearTimeout(fn) { assert.equal(fn, expire); expire = null; },
+        fetch(url, {method, signal}) {
+            assert.equal(url, '/api/v1/deneb/print_jobs');
+            assert.equal(method, 'GET');
+            return new Promise((resolve, reject) => {
+                reads.push(json => resolve({ok: true, json}));
+                signal.addEventListener('abort', () => reject(Error('aborted')));
+            });
+        },
+        Deneb: {i18n: {t: key => key}}
+    };
+    vm.createContext(client);
+    for (const file of ['api', 'ui', 'app'])
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + file + '.js'), 'utf8'), client);
+    const app = client.Deneb;
+    app.ui.currentPage = 'jobs';
+    app.loadJobs();
+    app.loadJobs();
+    app.loadJobs();
+    assert.equal(reads.length, 1);
+    assert.equal(typeof expire, 'function', 'a stalled Jobs read must have a deadline');
+    expire();
+    await settle();
+    assert.equal(reads.length, 2, 'only one queued refresh after a stalled read');
+    reads[1](async () => { throw Error('truncated body'); });
+    await settle();
+    for (const list of [pending, history])
+        assert.equal(list.firstChild.getAttribute('data-i18n'), 'web.jobs.refresh_needed');
+    app.loadJobs();
+    for (const list of [pending, history]) {
+        assert.equal(list.firstChild.getAttribute('data-i18n'), 'web.files.busy');
+        assert.equal(list.firstChild.textContent, 'web.files.busy');
+    }
+    reads[2](async () => ({pending: [], history: []}));
+    await settle();
+    assert.equal(history.firstChild.getAttribute('data-i18n'), 'web.jobs.no_history');
+    assert.equal(expire, null);
+}
+jobsReadFailure().catch(error => { console.error(error); process.exitCode = 1; });
 
 fields['jobs-history'] = element();
 ui.updateJobsPage({history: [], history_blocked: true});
@@ -1174,7 +1226,7 @@ async function checkRecovery(app) {
     app.loadJobs();
     ui.updateStatus(stale);
     ui.updateStatus({...running, filename: 'new.gcode'});
-    finish({current: print, history: [{name: 'saved.gcode'}]});
+    finish({current: print, pending: [], history: [{name: 'saved.gcode'}]});
     await Promise.resolve();
     assert.equal(fields['jobs-current'].firstChild.readouts.name.textContent, 'new.gcode');
     assert.equal(fields['jobs-history'].firstChild.firstChild.firstChild.firstChild.textContent, 'saved.gcode');
@@ -1555,7 +1607,7 @@ async function liveJobs(app) {
         updatePrintButtons() {}};
     app.api = {get(url) {
         assert.equal(url, '/deneb/print_jobs');
-        return new Promise(resolve => replies.push(resolve));
+        return new Promise(resolve => replies.push(data => resolve({pending: [], history: [], ...data})));
     }};
     const queue = fields['jobs-pending'] = element();
     const banner = fields['jobs-fault'] = element();
@@ -1622,7 +1674,7 @@ async function fileRefusal(app, error) {
     app.network = null;
     app.api = {
         sseHasSnapshot: true, connectSSE() { reconnects++; }, pollStatus() {},
-        async get(path) { assert.equal(path, '/deneb/print_jobs'); reads++; return {}; },
+        async get(path) { assert.equal(path, '/deneb/print_jobs'); reads++; return {pending: [], history: []}; },
         post(path, body, signal) {
             assert.equal(path, '/deneb/admin/ack-file-refusal');
             sent.push(body);
@@ -2213,7 +2265,7 @@ async function jobsLogin() {
     const elements = {'login-password': password, 'login-submit': submit};
     const client = {
         Date: {now: () => browser * 1000},
-        window: {location},
+        window: {location, AbortController},
         document: {addEventListener() {}, getElementById: id => elements[id]},
         localStorage: {
             getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value),
