@@ -14,6 +14,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+#ifndef ETH_STAGE_DIR
+#define ETH_STAGE_DIR "/tmp"
+#endif
 
 /* Both platforms use eth0, but name the UCI interface differently. */
 #ifdef DENEB_IMAGE_BOOT
@@ -115,13 +120,26 @@ eth_result_t eth_setup_parse_text(const char *text, size_t length, eth_config_t 
 /* Apply config via UCI                                                */
 /* ------------------------------------------------------------------ */
 
-static void stage_dhcp(void)
+/* Even with a private save directory, UCI reads the shared changes and
+ * would include them in a network commit. Leave pending edits alone. */
+static bool network_clean(void)
 {
-    system("uci set " ETHERNET_SECTION ".proto='dhcp'");
-    system("uci delete " ETHERNET_SECTION ".ipaddr 2>/dev/null");
-    system("uci delete " ETHERNET_SECTION ".netmask 2>/dev/null");
-    system("uci delete " ETHERNET_SECTION ".gateway 2>/dev/null");
-    system("uci delete " ETHERNET_SECTION ".dns 2>/dev/null");
+    FILE *changes = popen("uci -q changes network", "r");
+    if (!changes)
+        return false;
+    bool empty = fgetc(changes) == EOF && !ferror(changes);
+    return pclose(changes) == 0 && empty;
+}
+
+static bool stage_dhcp(char *stage)
+{
+    /* An empty UCI assignment removes the option and also succeeds when
+     * it is already absent. A failed write must still abort the change. */
+    return !net_uci_run(stage, "set", ETHERNET_SECTION ".proto=dhcp") &&
+           !net_uci_run(stage, "set", ETHERNET_SECTION ".ipaddr=") &&
+           !net_uci_run(stage, "set", ETHERNET_SECTION ".netmask=") &&
+           !net_uci_run(stage, "set", ETHERNET_SECTION ".gateway=") &&
+           !net_uci_run(stage, "set", ETHERNET_SECTION ".dns=");
 }
 
 eth_result_t eth_setup_apply(const eth_config_t *cfg)
@@ -160,7 +178,12 @@ eth_result_t eth_setup_apply(const eth_config_t *cfg)
             }
         }
     } else {
-        stage_dhcp();
+        if (!network_clean())
+            return ETH_ERR_UCI_FAIL;
+        if (!stage_dhcp(NULL)) {
+            system("uci revert " ETHERNET_SECTION);
+            return ETH_ERR_UCI_FAIL;
+        }
     }
 
     /* Configure NTP server if specified */
@@ -273,13 +296,62 @@ void eth_setup_get_status(char *buf, int size)
 /* Reset to DHCP                                                       */
 /* ------------------------------------------------------------------ */
 
+/* UCI can report success after a buffered write fails. Check the private
+ * changes before committing, then the saved settings before reloading. */
+static bool dhcp_settings_match(const char *stage)
+{
+    static const char *const cleared[] = {
+        ETHERNET_SECTION ".ipaddr=", ETHERNET_SECTION ".netmask=",
+        ETHERNET_SECTION ".gateway=", ETHERNET_SECTION ".dns=", ETHERNET_SECTION ".hostname="
+    };
+    char command[128], line[256];
+    /* stage is the local mkdtemp path below, never input from eth.txt. */
+    if (stage) {
+        int n = snprintf(command, sizeof(command), "uci -p '%s' -q show " ETHERNET_SECTION, stage);
+        if (n < 0 || (size_t)n >= sizeof(command))
+            return false;
+    }
+    FILE *settings = popen(stage ? command : "uci -q show " ETHERNET_SECTION, "r");
+    if (!settings)
+        return false;
+    bool dhcp = false, clean = true;
+    while (fgets(line, sizeof(line), settings)) {
+        if (!strcmp(line, ETHERNET_SECTION ".proto='dhcp'\n"))
+            dhcp = true;
+        for (size_t i = 0; i < sizeof(cleared) / sizeof(*cleared); ++i)
+            if (!strncmp(line, cleared[i], strlen(cleared[i])))
+                clean = false;
+        /* The option name fits in the first chunk. Skip the rest of a
+         * long list (for example ip6addr) before checking the next key. */
+        while (!strchr(line, '\n')) {
+            if (!fgets(line, sizeof(line), settings)) {
+                clean = false;
+                break;
+            }
+        }
+    }
+    bool read_ok = !ferror(settings);
+    return pclose(settings) == 0 && read_ok && dhcp && clean;
+}
+
 eth_result_t eth_setup_clear(void)
 {
-    stage_dhcp();
-    system("uci delete " ETHERNET_SECTION ".hostname 2>/dev/null");
+    char stage[] = ETH_STAGE_DIR "/deneb-eth-XXXXXX";
+    if (!network_clean() || !mkdtemp(stage))
+        return ETH_ERR_UCI_FAIL;
 
-    int rc = system("uci commit");
-    system("/etc/init.d/network restart >/dev/null 2>&1");
+    bool saved = stage_dhcp(stage) &&
+                 !net_uci_run(stage, "set", ETHERNET_SECTION ".hostname=") &&
+                 dhcp_settings_match(stage) && network_clean() &&
+                 !net_uci_run(stage, "commit", "network") && dhcp_settings_match(NULL);
+    char delta[sizeof(stage) + sizeof("/network")];
+    snprintf(delta, sizeof(delta), "%s/network", stage);
+    unlink(delta);
+    rmdir(stage);
+    if (!saved)
+        return ETH_ERR_UCI_FAIL;
 
-    return rc == 0 ? ETH_OK : ETH_ERR_UCI_FAIL;
+    /* The restart wrapper can mask a failed start. Reload returns the
+     * result of asking the running network service to apply the change. */
+    return system("/etc/init.d/network reload >/dev/null 2>&1") ? ETH_ERR_NET_FAIL : ETH_OK;
 }

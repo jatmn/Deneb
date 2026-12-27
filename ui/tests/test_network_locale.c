@@ -29,8 +29,8 @@ static bool fail_hostname;
 #define WRONG_ETH "network.lan"
 #endif
 
-static bool testing_reset;
 static bool fail_network_restart;
+static bool fail_network_reload;
 static bool ethernet_static;
 static bool fail_ntp_restart;
 
@@ -77,17 +77,30 @@ net_usb_config_result_t __wrap_net_read_usb_config(const char *filename, char *t
 #endif
 }
 
+FILE *__real_popen(const char *command, const char *mode);
+FILE *__wrap_popen(const char *command, const char *mode)
+{
+    if (!strcmp(command, "uci -q changes network"))
+        hold_worker();
+    return __real_popen(command, mode);
+}
+
+int __real_system(const char *command);
 int __wrap_system(const char *command)
 {
     assert(command);
-    if (!testing_reset)
-        hold_worker();
+    hold_worker();
+    if (!strcmp(command, "uci revert " EXPECTED_ETH))
+        return __real_system(command);
+    if (strstr(command, "/etc/init.d/network reload")) {
+        ethernet_static = false;
+        if (fail_network_reload)
+            return 1;
+    }
     if (fail_network_restart && strstr(command, "/etc/init.d/network restart"))
         return 1;
     if (!strcmp(command, "uci set " EXPECTED_ETH ".proto='static'"))
         ethernet_static = true;
-    if (!strcmp(command, "uci set " EXPECTED_ETH ".proto='dhcp'"))
-        ethernet_static = false;
     FILE *file = fopen("uci-calls", "a");
     assert(file && fprintf(file, "%s\n", command) > 0 && !fclose(file));
     return fail_ntp_restart && strstr(command, "/etc/init.d/sysntpd restart");
@@ -497,15 +510,38 @@ int main(void)
     int original_directory = open(".", O_RDONLY);
     assert(original_directory >= 0 && mkdtemp(directory) && chdir(directory) == 0);
     /* Like uci: set stages a change, commit and import replace the file. */
-    write_file("uci", "#!/bin/sh\ncount=$#\n[ \"$1\" != -q ] || shift\n"
+    write_file("uci", "#!/bin/sh\nstage=staged\n"
+                      "case $1 in\n"
+                      "-P) [ \"$3\" = set ] || exit 1; stage=$2; shift 2;;\n"
+                      "-p) [ \"$3\" != set ] || exit 1; stage=$2; shift 2;;\n"
+                      "-t) exit 1;;\nesac\n"
+                      "count=$#\n[ \"$1\" != -q ] || shift\n"
                       "printf '%s|%s|%s\\n' \"$count\" \"$1\" \"$2\" >> uci-calls\n"
                       "case $1 in\n"
-                      "set) echo \"$2\" >> \"staged/${2%%.*}\";;\n"
-                      "revert) : > \"staged/$2\";;\n"
+                      "changes) [ ! -e fail-changes ] && /bin/cat \"staged/$2\";;\n"
+                      "show) [ \"$2\" = " EXPECTED_ETH " ] || exit 1\n"
+                      "if [ \"$stage\" = staged ]; then stage=config; fi\n"
+                      /* UCI prints a whole address list on one line. */
+                      "long_list() {\n"
+                      "  printf '%s.%s=' \"$2\" \"$1\"\n"
+                      "  for n in 1 2 3 4 5 6 7 8; do printf \" '2001:db8:1234:5678:1234:5678:9abc:%s'\" \"$n\"; done\n"
+                      "  echo\n}\n"
+                      "long_list ip6addr \"$2\"\n"
+                      "if ! /bin/grep -Fqx \"$2.dns=\" \"$stage/network\"; then long_list dns \"$2\"; fi\n"
+                      "if /bin/grep -Fqx \"$2.proto=dhcp\" \"$stage/network\"; then\n"
+                      "  echo \"$2.proto='dhcp'\"\nelse echo \"$2.proto='static'\"; fi\n"
+                      "if ! /bin/grep -Fqx \"$2.hostname=\" \"$stage/network\"; then\n"
+                      "  echo \"$2.hostname='old'\"; fi;;\n"
+                      "set) [ ! -e \"fail-$2\" ] || exit 1\n"
+                      "[ ! -e \"drop-$2\" ] || exit 0\n"
+                      "if [ -e concurrent ]; then /bin/cat concurrent > staged/network; fi\n"
+                      "echo \"$2\" >> \"$stage/${2%%.*}\";;\n"
+                      "revert) : > \"staged/${2%%.*}\";;\n"
                       "import) /bin/cat > new && /bin/mv new \"config/$2\";;\n"
                       "commit) [ ! -e \"fail-$2\" ] || exit 1\n"
-                      "/bin/cat \"config/$2\" \"staged/$2\" > new && /bin/mv new \"config/$2\" &&\n"
-                      ": > \"staged/$2\";;\nesac\n");
+                      "[ ! -e lost-commit ] || exit 0\n"
+                      "/bin/cat \"config/$2\" \"$stage/$2\" > new && /bin/mv new \"config/$2\" &&\n"
+                      ": > \"$stage/$2\";;\nesac\n");
     static const char *const packages[] = {"ultimaker", "system", "wireless", "network"};
     static const char *const eth_packages[] = {"ultimaker", "system", "network"};
     assert(!mkdir("config", 0700) && !mkdir("staged", 0700));
@@ -560,24 +596,89 @@ int main(void)
     eth_setup_get_status(status, sizeof(status));
     assert(!strcmp(status, "wire (static)"));
 
+    /* Neither a preexisting interface edit nor one staged during the reset
+     * should be saved or discarded by the touchscreen. */
+    char before[1024], after[1024];
+    read_store("config", "network", before);
+    const char edit[] = EXPECTED_ETH ".metric=7\n";
+    for (int concurrent = 0; concurrent <= 1; ++concurrent) {
+        assert(!unlink("uci-calls"));
+        write_file(concurrent ? "concurrent" : "staged/network", edit);
+        start(reset_eth_cb);
+        finish("Failed to save Ethernet config");
+        read_store("config", "network", after);
+        assert(!strcmp(before, after));
+        read_store("staged", "network", after);
+        assert(!strcmp(edit, after));
+        expect_no_uci_call("commit");
+        expect_no_uci_call("revert");
+        expect_no_uci_call("reload");
+        if (concurrent)
+            assert(!unlink("concurrent"));
+        write_file("staged/network", "");
+    }
+
+    /* A failed read, write or commit leaves the fixed address saved. */
+    const char *const failures_at[] = {
+        "drop-" EXPECTED_ETH ".proto=dhcp", "drop-" EXPECTED_ETH ".hostname=", "lost-commit",
+        "drop-" EXPECTED_ETH ".dns=",
+        "fail-changes", "fail-" EXPECTED_ETH ".proto=dhcp", "fail-" EXPECTED_ETH ".hostname=", "fail-network"
+    };
+    for (size_t i = 0; i < sizeof(failures_at) / sizeof(*failures_at); i++) {
+        assert(!unlink("uci-calls"));
+        write_file(failures_at[i], "");
+        start(reset_eth_cb);
+        finish("Failed to save Ethernet config");
+        read_store("config", "network", after);
+        assert(!strcmp(before, after));
+        read_store("staged", "network", after);
+        assert(!*after);
+        if (!strncmp(failures_at[i], "drop-", 5))
+            expect_no_uci_call("commit");
+        if (!strcmp(failures_at[i], "lost-commit"))
+            expect_uci_call("2|commit|network\n");
+        expect_no_uci_call("restart");
+        expect_no_uci_call("reload");
+        assert(!unlink(failures_at[i]));
+    }
+
     assert(!unlink("uci-calls"));
-    testing_reset = true;
-    reset_eth_cb(NULL);
-    testing_reset = false;
+    start(reset_eth_cb);
+    reset_eth_cb(NULL); /* A second tap cannot replace the pending job. */
+    finish("Ethernet reset to DHCP");
+    read_store("config", "network", after);
+    assert(strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
     assert(!eth_setup_is_static());
     eth_setup_get_status(status, sizeof(status));
     assert(!strcmp(status, "wire (DHCP)"));
-    expect_uci_call("uci delete " EXPECTED_ETH ".hostname 2>/dev/null\n");
-    expect_uci_call("uci delete " EXPECTED_ETH ".ipaddr 2>/dev/null\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".hostname=\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".ipaddr=\n");
+    expect_uci_call("2|commit|network\n");
+    expect_no_uci_call("uci commit");
+    expect_uci_call("/etc/init.d/network reload >/dev/null 2>&1\n");
+    expect_no_uci_call("restart");
+
+    /* A fixed address need not have a gateway, DNS or a hostname. */
+    write_file("config/network", "installed\n");
+    write_file("eth.txt", "ip=192.0.2.81\n");
+    start(import_eth_cb);
+    finish("New Ethernet 192.0.2.81");
+    fail_network_reload = true;
+    start(reset_eth_cb);
+    finish("Ethernet saved. Network restart failed.");
+    read_store("config", "network", after);
+    assert(strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
+    assert(!eth_setup_is_static());
+    fail_network_reload = false;
 
     assert(!unlink("uci-calls"));
     write_file("eth.txt", "hostname=fixture\n");
     start(import_eth_cb);
     finish("Ethernet set to DHCP");
-    expect_uci_call("uci set " EXPECTED_ETH ".proto='dhcp'\n");
-    expect_uci_call("uci delete " EXPECTED_ETH ".netmask 2>/dev/null\n");
-    expect_uci_call("uci delete " EXPECTED_ETH ".gateway 2>/dev/null\n");
-    expect_uci_call("uci delete " EXPECTED_ETH ".dns 2>/dev/null\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".proto=dhcp\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".netmask=\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".gateway=\n");
+    expect_uci_call("2|set|" EXPECTED_ETH ".dns=\n");
 
     write_file("wifi.txt", "ssid=Fixture Network\nhostname=Workshop\n");
     start(import_wifi_cb);

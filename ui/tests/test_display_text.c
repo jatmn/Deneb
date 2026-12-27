@@ -11,7 +11,7 @@
 
 /* A literal inside one of these calls goes to a log, a shell or a comparison. */
 static const char *const not_drawn[] = {
-    "fprintf", "syslog", "ui_watch_warn", "_Static_assert", "system", "net_read_command",
+    "fprintf", "syslog", "ui_watch_warn", "_Static_assert", "system", "popen", "net_read_command",
     "deneb_background_action_start", "strcmp", "strncmp", "strstr", "memcmp", "sscanf",
 };
 
@@ -26,10 +26,12 @@ static const char *const allowed[] = {
     "QWERTYUIOP", "ASDFGHJKL@", "ZXCVBNM,/_", "ABC",
     /* Shown only if a catalog breaks the network.save_wifi_fmt template. */
     "Save %s",
-    /* Not drawn: process environments, a file name template, hex digits, the
+    /* Not drawn: process environments, temporary path templates, hex digits, the
      * armor lines of a certificate file and the retired update command. */
     "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "PATH=/sbin:/usr/sbin:/bin:/usr/bin",
-    "/deneb-settings-XXXXXX", "0123456789ABCDEF",
+    "/deneb-settings-XXXXXX", "/deneb-eth-XXXXXX", "0123456789ABCDEF",
+    /* Read back the private UCI directory before committing the reset. */
+    "uci -p '%s' -q show ",
     "-----BEGIN CERTIFICATE-----\\n", "-----END CERTIFICATE-----\\n",
     "rm -rf /tmp/update && mkdir -p /tmp/update && ", "tar xf %s -C /tmp/update && ",
     "chmod +x /tmp/update/update.sh && ",

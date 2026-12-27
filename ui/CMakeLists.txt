@@ -642,11 +642,12 @@ if(BACKEND_COMM_STUB AND NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
             src/tls_fingerprint.c ../common/print/sha256.c)
         target_include_directories(${network_test} PRIVATE ${DENEB_UI_INCLUDE_DIRS})
         target_compile_definitions(${network_test} PRIVATE LV_DISABLE_API_MAPPING LOCALE_DIR="."
+            ETH_STAGE_DIR="."
             DENEB_CLUSTER_UCI_CONFIG_DIR="config"
             NETWORK_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}")
         target_compile_options(${network_test} PRIVATE -ffunction-sections -fdata-sections)
         target_link_options(${network_test} PRIVATE -Wl,--gc-sections
-            -Wl,--wrap=system -Wl,--wrap=net_find_usb_config -Wl,--wrap=net_read_usb_config
+            -Wl,--wrap=system -Wl,--wrap=popen -Wl,--wrap=net_find_usb_config -Wl,--wrap=net_read_usb_config
             -Wl,--wrap=net_read_command -Wl,--wrap=gethostname -Wl,--wrap=sethostname
             -Wl,--wrap=locale_get -Wl,--wrap=locale_format_s -Wl,--wrap=locale_format_ss)
         target_link_libraries(${network_test} PRIVATE pthread)
