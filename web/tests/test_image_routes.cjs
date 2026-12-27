@@ -7,24 +7,21 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { X509Certificate, randomBytes } = require('node:crypto');
-const { EventEmitter, once } = require('node:events');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const net = require('node:net');
-const os = require('node:os');
 const path = require('node:path');
 const tls = require('node:tls');
-const server = require('./image_server.cjs');
+const imageServer = require('./image_server.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 
 const browsers = process.argv[2] === '--browsers';
 const [api, lighttpd, px5g] = browsers
     ? [path.resolve(process.argv[3], 'deneb-api-upload-fixture'), 'lighttpd']
     : process.argv.slice(2);
-const files = path.resolve(__dirname, '../../image/packages/deneb-web/files');
 const routeTable = fs.readFileSync(path.resolve(__dirname, '../src/api_http.c'), 'utf8');
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-routes-'));
-const children = [];
-const start = (...args) => server.start(root, children, ...args);
+const server = imageServer('deneb-routes-', api, lighttpd, px5g);
+const { root } = server;
 
 // The material route allowance in lighttpd.conf, in bytes.
 const MATERIAL_LIMIT = 128 * 1024;
@@ -61,18 +58,9 @@ function routes() {
     return found;
 }
 
-async function run() {
-    const helper = path.join(root, 'px5g');
-    if (px5g) {
-        fs.symlinkSync(path.resolve(px5g), helper);
-    } else {
-        fs.writeFileSync(helper, '#!/bin/sh\n[ "$1" = selfsigned ] || exit 1\nshift\n' +
-            'exec openssl req -x509 -nodes -sha256 "$@"\n', { mode: 0o700 });
-    }
+server.run(async function run() {
+    server.installPx5g();
     const dir = path.join(root, 'tls');
-    const generate = (clock = '') => spawnSync('sh', [path.join(files, 'deneb-web-certificate'), dir], {
-        env: { ...process.env, PATH: clock + root + path.delimiter + process.env.PATH }
-    });
     // A clock that was never set would make an expired certificate. The
     // generator refuses it, leaves no identity and succeeds once time is set.
     // The touchscreen names the clock as the cause from the same limit.
@@ -82,12 +70,12 @@ async function run() {
     fs.mkdirSync(unset);
     for (const [seconds, ok] of [['0', false], [String(floor - 1), false], [floor, true]]) {
         fs.writeFileSync(path.join(unset, 'date'), '#!/bin/sh\necho ' + seconds + '\n', { mode: 0o700 });
-        const early = generate(unset + path.delimiter);
+        const early = server.generate(dir, unset + path.delimiter);
         assert.equal(early.status === 0, ok, 'clock ' + seconds);
         assert.equal(fs.existsSync(path.join(dir, 'server.pem')), ok, 'clock ' + seconds);
         fs.rmSync(dir, { recursive: true, force: true });
     }
-    const made = generate();
+    const made = server.generate(dir);
     assert.equal(made.status, 0, made.stderr.toString());
     const pem = fs.readFileSync(path.join(dir, 'server.pem'));
     const identity = new X509Certificate(pem);
@@ -117,15 +105,7 @@ async function run() {
     for (const file of [path.join(www, 'private.txt'), path.join(root, 'doc/private.txt')])
         fs.writeFileSync(file, 'private');
     fs.symlinkSync('../doc/deneb', path.join(www, 'legal'));
-    const installed = fs.readFileSync(path.join(files, 'lighttpd.conf'), 'utf8');
-    const configure = (port, tlsPort) => installed
-        .replace('server.port = 80', 'server.port = ' + port)
-        .replace('server.bind = "0.0.0.0"', 'server.bind = "127.0.0.1"')
-        .replace('":443"', '"127.0.0.1:' + tlsPort + '"')
-        .replace('/etc/deneb/tls', dir)
-        .replace('/www/deneb', www)
-        .replaceAll('/var/run/deneb-api.sock', socket)
-        .replace('mod_mbedtls', px5g ? 'mod_mbedtls' : 'mod_openssl');
+    const startProxy = server.prepareProxy(dir, www, socket);
     if (browsers) {
         // Open Access in the private host fixture only. No setup or job writes.
         fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
@@ -133,8 +113,8 @@ async function run() {
         fs.writeFileSync(path.join(root, 'tmp/deneb-print-history.json'),
             JSON.stringify([{ name: 'sample.gcode', state: 'error' }]));
     }
-    await start(api, [], log => log.includes('deneb-api: listening on api.sock'));
-    const { port, tlsPort } = await server.startProxy(root, children, lighttpd, configure);
+    await server.startApi();
+    const { port, tlsPort } = await startProxy();
     if (browsers) return require('./check_browsers.cjs')(tlsPort);
 
     // A reset or timeout bypasses parseReply. Keep the response head for
@@ -557,20 +537,4 @@ async function run() {
     const open = await request(true, '/api/v1/deneb/setup', 'POST', '{"auth_required":false}', session);
     assert.equal(open.status, 200, open.body);
     assert.equal((await request(true, bed, 'PUT', heat, formatHeaders)).status, 200);
-}
-
-run().catch(error => {
-    console.error(error);
-    // The server logs show what the API and lighttpd saw before the failure.
-    for (const child of children)
-        console.error('--- ' + path.basename(child.spawnfile) + ' stderr\n' + child.log());
-    process.exitCode = 1;
-}).finally(async () => {
-    for (const child of children.reverse()) {
-        if (child.exitCode !== null || child.signalCode !== null) continue;
-        const exited = once(child, 'exit');
-        child.kill('SIGTERM');
-        await exited;
-    }
-    fs.rmSync(root, { recursive: true, force: true });
 });
