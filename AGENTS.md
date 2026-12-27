@@ -129,7 +129,7 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
 - `website/`: public landing page and operator guides for deneb3d.dev (Hugo +
   Hextra). Not a printer runtime.
 - `tools/`: build, audit, fixture, and device scripts.
-- `scripts/`: the Pullfrog command check and a website test, both run by CI.
+- `scripts/`: host JavaScript checks for test cost, Pullfrog and the website.
 - `assets/branding/`: logo and artwork sources.
 - `LICENSES/` and `notices/`: license texts and third-party notices.
 - `docs/touchscreen-screens/`: host captures of the touchscreen for the docs
@@ -148,7 +148,8 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
 3. Keep one implementation owner for each behavior. Do not duplicate status
    classification, printer policy, G-code semantics, or lifecycle state across
    UI, Web, and services.
-4. Add or update focused tests and negative fixtures with behavior changes.
+4. Check behavior changes against existing tests and negative fixtures.
+   Follow [Test cost and review](#test-cost-and-review) before adding coverage.
 5. Update active documentation only when current behavior or evidence changes.
    Put dated test detail in `docs/evidence/` and obsolete plans in
    `docs/archive/`.
@@ -171,6 +172,22 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
 9. Every touchscreen page uses the full screen height and shows only the
    controls of its own task. See the
    [rules for a page](docs/TOUCHSCREEN_SCREEN_CATALOG.md#rules-for-a-page).
+
+## Test cost and review
+
+Keep tests and fixtures within 30 nonblank lines per 100 production lines.
+Only the owner changes this limit. Run `bun scripts/check-test-cost.mjs` and
+follow the [PR rules](CONTRIBUTING.md#test-cost).
+
+Add a case only for a recorded failure or a high-risk contract that lacks
+coverage. Name the failure or contract. Look first for a case, fixture or
+runner to extend. Keep negative checks for unsafe printer actions and failed
+recovery. Preserve required protocol fixtures and acceptance evidence.
+
+Reviewers should flag duplicate setup, assertions about static text or
+constants, unreachable cases and avoidable real waits. Point to the existing
+check or helper and suggest the smaller change. Apply the same standard when
+requesting a new test or asking for a removed one back.
 
 ## Physical Printer Safety
 
@@ -241,6 +258,8 @@ Baseline repository checks:
 bash tools/check-publication-boundary.sh
 bash tools/check-security-model.sh --selftest
 bash tools/check-security-model.sh
+bun test scripts/check-test-cost.test.mjs
+bun scripts/check-test-cost.mjs
 pipx run --spec "reuse[charset-normalizer]==6.3.0" reuse lint
 git diff --check
 ```

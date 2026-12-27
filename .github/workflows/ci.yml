@@ -195,18 +195,12 @@ jobs:
             fi
           fi
 
-          needs_bun=false
-          if [[ "$needs_site_build" == true || "$needs_js_lint" == true || "$needs_dep_notices" == true ]]; then
-            needs_bun=true
-          fi
-
           {
             printf 'diff_base=%s\n' "$diff_base"
             printf 'push_base=%s\n' "$push_base"
             printf 'needs_site_build=%s\n' "$needs_site_build"
             printf 'needs_cura=%s\n' "$needs_cura"
             printf 'needs_js_lint=%s\n' "$needs_js_lint"
-            printf 'needs_bun=%s\n' "$needs_bun"
             printf 'needs_pullfrog=%s\n' "$needs_pullfrog"
             printf 'needs_dep_notices=%s\n' "$needs_dep_notices"
             printf 'needs_dep_notices_selftest=%s\n' "$needs_dep_notices_selftest"
@@ -238,6 +232,12 @@ jobs:
             sh tools/ci-apt-install.sh "${packages[@]}"
           fi
 
+      - name: Install verified Bun
+        run: bash tools/ci-setup-bun.sh
+
+      - name: Check test cost
+        run: bun scripts/check-test-cost.mjs --ci
+
       - name: Build and inspect Cura plugin package
         if: steps.scope.outputs.needs_cura == 'true'
         run: |
@@ -258,10 +258,6 @@ jobs:
         with:
           go-version: "1.25.x"
           cache-dependency-path: website/go.sum
-
-      - name: Install verified Bun
-        if: steps.scope.outputs.needs_bun == 'true'
-        run: bash tools/ci-setup-bun.sh
 
       - name: Cache Hugo binary
         if: steps.scope.outputs.needs_site_build == 'true'
@@ -310,9 +306,10 @@ jobs:
           PIPX_BIN_DIR="$HOME/.cache/deneb-ci/pipx/bin" \
             pipx run --spec reuse==6.3.0 reuse lint
 
-      - name: Lint browser JavaScript
+      - name: Check host and browser JavaScript
         if: steps.scope.outputs.needs_js_lint == 'true'
         run: |
+          bun test scripts/check-test-cost.test.mjs
           bash tools/install-host-js.sh tools/eslint
           bash tools/install-host-js-selftest.sh
           bash tools/eslint-web-selftest.sh
