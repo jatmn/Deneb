@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Test cost report
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  issue_comment:
+    types: [edited]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  report:
+    if: >-
+      github.repository == 'jatmn/Deneb' &&
+      (github.event_name == 'pull_request_target' ||
+       (github.event.issue.pull_request && github.event.issue.state == 'open' &&
+        github.event.comment.user.id == 41898282 &&
+        startsWith(github.event.comment.body, '<!-- deneb-test-cost -->') &&
+        contains(github.event.comment.body, '- [x]') &&
+        contains(github.event.changes.body.from, '- [ ]')))
+    concurrency:
+      group: test-cost-${{ github.event.number || github.event.issue.number }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Only trusted main code runs here. Read the PR merge as Git objects.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Refresh the PR comment and reconcile the test cost review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/report-test-cost.mjs

@@ -1,0 +1,11 @@
+# Source file	Host test	Original fragment	Replacement	Fault
+marlin_packet.c	status-only	out[2] = sequence;	out[2] = 0;	Repeat the first sequence number
+marlin_packet.c	status-only	!strcmp(command, "M114")	!strcmp(command, "M119")	Drop the position probe
+marlin_packet.c	connect-contract	total_len > out_sz	total_len >= out_sz	Reject an exactly sized packet buffer
+motion_policy.c	finish	nozzle >= FINISH_RETRACT_MIN_C	nozzle > FINISH_RETRACT_MIN_C	Skip retraction at the exact threshold
+motion_policy.c	finish	if (position_known)	if (!position_known)	Reverse the position check on finish
+motion_policy.c	pause-park	>= PARK_MIN_LIFT_MM	> PARK_MIN_LIFT_MM	Reject the minimum parking clearance
+motion_policy.c	pause-park	fmaxf(from->highest,	fminf(from->highest,	Use the lower height to calculate clearance
+position_tracker.c	position-tracker	if (mode == DENEB_POSITIONING_RELATIVE)	if (mode != DENEB_POSITIONING_RELATIVE)	Swap relative and absolute moves
+position_tracker.c	position-tracker	if (top > t->highest)	if (top < t->highest)	Forget the highest printed point
+position_tracker.c	position-tracker	t->position[axis] > limit[axis]	t->position[axis] >= limit[axis]	Reject a position exactly on the axis limit

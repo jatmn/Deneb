@@ -129,7 +129,7 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
 - `website/`: public landing page and operator guides for deneb3d.dev (Hugo +
   Hextra). Not a printer runtime.
 - `tools/`: build, audit, fixture, and device scripts.
-- `scripts/`: the Pullfrog command check and a website test, both run by CI.
+- `scripts/`: host JavaScript checks for test cost, Pullfrog and the website.
 - `assets/branding/`: logo and artwork sources.
 - `LICENSES/` and `notices/`: license texts and third-party notices.
 - `docs/touchscreen-screens/`: host captures of the touchscreen for the docs
@@ -148,7 +148,8 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
 3. Keep one implementation owner for each behavior. Do not duplicate status
    classification, printer policy, G-code semantics, or lifecycle state across
    UI, Web, and services.
-4. Add or update focused tests and negative fixtures with behavior changes.
+4. Check behavior changes against existing tests and negative fixtures.
+   Follow [Test cost and review](#test-cost-and-review) before adding coverage.
 5. Update active documentation only when current behavior or evidence changes.
    Put dated test detail in `docs/evidence/` and obsolete plans in
    `docs/archive/`.
@@ -171,6 +172,30 @@ successful host test. Preserve the distinctions between `SOURCE`, `HOST`,
 9. Every touchscreen page uses the full screen height and shows only the
    controls of its own task. See the
    [rules for a page](docs/TOUCHSCREEN_SCREEN_CATALOG.md#rules-for-a-page).
+
+## Test cost and review
+
+Keep tests and fixtures within 30 nonblank lines per 100 production lines.
+Only the owner changes this limit. Run `bun scripts/check-test-cost.mjs` and
+follow the [PR rules](CONTRIBUTING.md#test-cost).
+
+Add a case only for a recorded failure or a high-risk contract that lacks
+coverage. Name the failure or contract. Look first for a case, fixture or
+runner to extend. Keep negative checks for unsafe printer actions and failed
+recovery. Preserve required protocol fixtures and acceptance evidence.
+
+Reviewers should flag duplicate setup, assertions about static text or
+constants, unreachable cases and avoidable real waits. Point to the existing
+check or helper and suggest the smaller change. Apply the same standard when
+requesting a new test or asking for a removed one back.
+
+On PRs to `main`, match the GitHub Actions test cost report to the current
+base and head. Refresh the report if `main` has advanced.
+Resolve any `CHANGES_REQUESTED` result and verify the bot's request
+clears. Check required CI separately. Compare the
+[host mutation results](CONTRIBUTING.md#host-mutation-checks) before and
+after consolidating any of the selected cases. Track cleanup in
+[issue 816](https://github.com/jatmn/Deneb/issues/816).
 
 ## Physical Printer Safety
 
@@ -231,9 +256,8 @@ selects only the affected native component builds (`printsvc`, `ui`, `web`,
 selected job. CI uses diff selection for PR feedback (and for manual CI
 dispatches when `base_ref` is supplied). Merge groups, main pushes and default
 manual CI dispatches run all host lanes and the full site build.
-Title or body edits do not start CI, so they cannot replace a live required
-result on the same commit. Retargeting a PR base does not start a new run;
-re-run the checks or push a commit.
+Title or body edits refresh the separate test cost report but do not start
+required CI. After retargeting a PR base, re-run the checks or push a commit.
 
 Baseline repository checks:
 
@@ -241,6 +265,8 @@ Baseline repository checks:
 bash tools/check-publication-boundary.sh
 bash tools/check-security-model.sh --selftest
 bash tools/check-security-model.sh
+bun test scripts/check-test-cost.test.mjs
+bun scripts/check-test-cost.mjs
 pipx run --spec "reuse[charset-normalizer]==6.3.0" reuse lint
 git diff --check
 ```
@@ -250,6 +276,7 @@ Shell and fixture checks run in the documented Debian/Linux environment:
 ```sh
 bash tools/check-shell-scripts.sh --selftest
 bash tools/check-shell-scripts.sh
+shellcheck tools/run-mutations.sh
 shellcheck tools/check-shell-scripts.sh tools/ci-apt-install.sh tools/setup-linux-build.sh tools/setup-mbedtls.sh \
   tools/setup-mbedtls-selftest.sh tools/build-get-started.sh tools/build-update-release.sh \
   tools/write-package-checksum.sh tools/write-package-checksum-selftest.sh tools/ssh-bootstrap-patch-selftest.sh \

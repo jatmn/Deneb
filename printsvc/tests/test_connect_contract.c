@@ -84,6 +84,7 @@ static void check_packet(char **field)
         snprintf(hex, sizeof(hex), "%02X", (unsigned)wire[i]);
         CHECK(!memcmp(hex, field[2] + 2 * i, 2));
     }
+    CHECK(deneb_marlin_packet_encode(seq, command, wire, n, &n) == 0);
     CHECK(deneb_marlin_packet_encode(seq, command, wire, n - 1, &n) < 0);
 
     char *ack = field[3];

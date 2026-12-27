@@ -71,6 +71,106 @@ Not every technically valid pull request belongs in Deneb. Rejection or closure
 may reflect project direction and maintainer capacity rather than whether the
 code can compile.
 
+## Test cost
+
+Keep one focused check per behavior. Add a test only to reproduce a recorded
+failure or protect a previously unchecked, high-risk contract. Examples include
+motion and heater limits, command ownership, network access, saved data,
+installation, recovery and release gates. Reuse a fixture or extend an existing
+case first. Remove superseded checks while preserving safety coverage.
+
+Run these commands from the repository root with the
+[host Bun version](docs/SOURCE_PROVENANCE.md#host-javascript-tooling).
+
+```sh
+bun scripts/check-test-cost.mjs --inventory
+bun scripts/check-test-cost.mjs
+```
+
+The first command counts the working tree, including nonignored new files.
+The second compares it with the common ancestor of HEAD and `origin/main`.
+Use `--base REF` to compare directly with a particular commit.
+
+The project limit is **30 nonblank test and fixture lines per 100 production
+lines**. The required `policy-validation` check compares the proposed merge
+with its first parent, or a merge group with its base. It fails when **both**
+the result exceeds the project limit and net new test lines exceed 30% of
+net production growth, rounded down. For example, while over the limit,
+10 net new production lines allow three net new test lines. With no production
+growth, offset new tests by removing redundant ones. A change with no net
+test growth always passes this limit, including production deletions.
+
+CI flags 100 or more test additions plus deletions for review. If a PR adds
+at least 30 net test lines and that growth exceeds 30% of its net production
+growth, include a nonempty line starting with `Test cost:` in the description.
+Name the failure or contract and explain why a smaller check would miss it.
+Include it before opening or pushing. Editing the description alone does
+not start CI. An explanation never waives the project limit.
+
+The [checker](scripts/check-test-cost.mjs) counts first-party C and headers,
+shell and init scripts, Web and site code, host tools, the Cura plugin,
+device trees and G-code. Tests include data in test and fixture directories,
+named tests and self-tests, host stubs, controller probes and print-service
+test harnesses. It recognizes positive C test guards and inline shell
+`selftest()` and `run_selftest()` functions. A `# --- Offline self-test`
+heading starts a block of test-only helpers ending with the self-test function.
+Keep new test code in recognizable files. The checker skips binaries,
+documentation, workflows, build manifests, third-party
+code and generated fonts, artwork and material tables.
+Track existing suite cleanup in [issue 816](https://github.com/jatmn/Deneb/issues/816).
+
+### PR report
+
+On PRs to `main`, the [report workflow](.github/workflows/test-cost.yml)
+updates one GitHub Actions comment with the measured base and head SHAs,
+base and merge counts, additions, removals, ratios and any required change.
+Net growth uses whole inventories, so moving a guard can reclassify untouched lines.
+The ratio is unavailable when the production denominator is zero or negative.
+
+- **CHANGES REQUESTED** means the change exceeds the limit or lacks a required
+  explanation. The bot requests changes and clears only its own marked request
+  when the problem is resolved. It cannot review its own PRs.
+- **ADVISORY** calls for review of a rewrite, cleanup or explained growth.
+- **PASS** means the change meets the size policy. **NO CHANGES** means no
+  measured changes remain. The bot skips a first comment for unmeasured
+  changes unless the description includes a `Test cost:` line.
+
+Check both SHAs. A push to `main` alone leaves the report unchanged.
+Tick **Re-run test cost** in the bot comment to refresh it against the new
+base. A description edit also refreshes the report. Neither action reruns
+required CI or replaces a failing check. Push a commit to run CI again.
+The reporter runs the checker from `main` and reads the verified merge as Git
+objects. It never checks out or runs proposed code. The PR's own
+`policy-validation` job enforces the proposed checker.
+
+### Host mutation checks
+
+The size report cannot show which code ran or which mistakes a test would
+detect. The [host mutation workflow](.github/workflows/mutants.yml) runs
+weekly and on manual dispatch from `main`. It makes one deliberate change
+at a time to a temporary copy of the print service, then rebuilds and runs
+the named host test. The [case list](tools/fixtures/printsvc-mutations.tsv)
+covers packet encoding, motion policy and position tracking. It uses simulated
+I/O and never starts a printer service or builds a firmware image.
+
+Run the same check on Linux with Git, Bash, CMake, CTest and a C compiler.
+It includes edits and deletions of tracked files, even before staging.
+Stage new files to include them. Leave out `MUTATION_FILE` to run all cases.
+
+```sh
+bash tools/run-mutations.sh
+MUTATION_FILE=marlin_packet.c FAIL_ON_MISSED=true bash tools/run-mutations.sh
+```
+
+The original tests must pass first. **Caught** means the change triggered an
+assertion. **Missed** means the selected test still passed. Check whether
+the change affects observable behavior or another test already covers it
+before adding a case. Misses warn by default and fail in strict mode.
+Timeouts, unbuildable changes, stale cases and unexpected failures fail the
+run. See the job summary and the `host-mutations` artifact, or the local
+report directory printed at startup. Results apply only to those host cases
+and do not establish printer behavior or overall coverage.
+
 ## Before Submitting
 
 1. Keep proprietary firmware, extracted filesystems, credentials, logs with
