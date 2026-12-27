@@ -689,6 +689,12 @@ static void open_file(const char *name)
     assert(!strcmp(screen_mgr_current_name(), "print.review"));
 }
 
+static void start_file(const char *name)
+{
+    open_file(name);
+    click(locale_get("print.start"));
+}
+
 static void refresh_page(void)
 {
     lv_tick_inc(500);
@@ -701,8 +707,7 @@ static char starting[64];
 static void start_covered(void)
 {
     static const screen_ops_t covering = {.name = "covering", .create = covering_page};
-    open_file("match.gcode");
-    click(locale_get("print.start"));
+    start_file("match.gcode");
     assert(shown(starting));
     screen_mgr_push(&covering);
 }
@@ -810,8 +815,7 @@ static void check_ended_start(void)
         int refused = i & 1;
         observed.has_error = true;
         observed.file_refusal_id = i & 2 ? 8 : 0;
-        open_file("match.gcode");
-        click(locale_get("print.start"));
+        start_file("match.gcode");
         assert(shown(failed));
         refresh_page();
         assert(shown(failed));
@@ -833,8 +837,7 @@ static void check_ended_start(void)
      * running job behind a lost link is an old report. */
     int depth = screen_mgr_depth();
     for (int paused = 0; paused < 2; ++paused) {
-        open_file("match.gcode");
-        click(locale_get("print.start"));
+        start_file("match.gcode");
         observed.is_printing = !paused;
         observed.is_paused = paused;
         observed.connected = false;
@@ -850,8 +853,7 @@ static void check_ended_start(void)
 
     /* The error of an earlier print is not an answer to this start. */
     observed.has_error = true;
-    open_file("match.gcode");
-    click(locale_get("print.start"));
+    start_file("match.gcode");
     refresh_page();
     assert(names_start());
     observed.has_error = false;
@@ -863,8 +865,7 @@ static void check_ended_start(void)
 
     /* It counts again once a report came without it. */
     observed.has_error = true;
-    open_file("match.gcode");
-    click(locale_get("print.start"));
+    start_file("match.gcode");
     observed.has_error = false;
     refresh_page();
     assert(names_start());
@@ -952,8 +953,7 @@ static void start_from_usb(void)
 {
     screen_mgr_replace(&screen_print);
     wait_for_files();
-    open_file("match.gcode");
-    click(locale_get("print.start"));
+    start_file("match.gcode");
     assert(names_start());
 }
 
@@ -1244,6 +1244,12 @@ static void finish_copy(const char *message)
     }
 }
 
+static void copy_and_expect(const char *message)
+{
+    begin_copy(false);
+    finish_copy(message);
+}
+
 static void check_import(void)
 {
     unsigned before = sent_jobs;
@@ -1257,30 +1263,25 @@ static void check_import(void)
                   ";PRINT.SIZE.MAX.X:310\n;PRINT.SIZE.MAX.Y:200\n;PRINT.SIZE.MAX.Z:50\nG1 X1\n");
     open_print_files();
     click_and_wait_for_files("Parts");
-    begin_copy(false);
-    finish_copy("print.bad_size");
+    copy_and_expect("print.bad_size");
     assert(access(path, F_OK));
 
     /* Replacing even a valid archive requires a fresh listing. */
     assert(!rename("usb/Parts/gear.ufp", "outside"));
     write_archive(model);
-    begin_copy(false);
-    finish_copy("print.changed");
+    copy_and_expect("print.changed");
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
     click_and_wait_for_files("Parts");
 
     free_blocks = 256;
-    begin_copy(false);
-    finish_copy("print.space");
+    copy_and_expect("print.space");
     free_blocks = 257;
     write_text(DENEB_PENDING_JOB_PATH, "pending");
-    begin_copy(false);
-    finish_copy("material.busy");
+    copy_and_expect("material.busy");
     assert(!unlink(DENEB_PENDING_JOB_PATH));
     int lock = open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY);
     assert(lock >= 0 && !flock(lock, LOCK_SH));
-    begin_copy(false);
-    finish_copy("material.busy");
+    copy_and_expect("material.busy");
     close(lock);
 
     begin_copy(true);
@@ -1333,8 +1334,7 @@ static void check_import(void)
     assert(!unlink(path));
 
     /* The new copy is a saved job, so it can go. The drive keeps its file. */
-    begin_copy(false);
-    finish_copy("print.start");
+    copy_and_expect("print.start");
     press("print.delete");
     assert(shown("gear.gcode") && shown(locale_get("print.delete_confirm")));
     press("print.delete");
@@ -1343,8 +1343,7 @@ static void check_import(void)
     assert(shown("Deleted: gear.gcode") && shown("gear.ufp") && access(path, F_OK));
     assert(!access("usb/Parts/gear.ufp", F_OK) && sent_jobs == before);
 
-    begin_copy(false);
-    finish_copy("print.start");
+    copy_and_expect("print.start");
     assert(imported && shown("deneb-uploads/gear.gcode") && sent_jobs == before);
     /* The review of the copy takes the place of Save G-code. */
     second_tap("print.start");
@@ -1387,8 +1386,7 @@ static void check_plain_copy(void)
     open_print_files();
     click_and_wait_for_files("Parts");
     click("Macro Lens Cap.gcode");
-    begin_copy(false);
-    finish_copy("print.space");
+    copy_and_expect("print.space");
     free_blocks = 320;
     /* A stale review token must fail even if the FAT timestamps match. */
     click(locale_get("print.review"));
@@ -1414,11 +1412,9 @@ static void check_plain_copy(void)
     assert(access(path, F_OK));
     atomic_store(&removed, false);
     write_text(path, "existing");
-    begin_copy(false);
-    finish_copy("print.exists");
+    copy_and_expect("print.exists");
     assert(!unlink(path));
-    begin_copy(false);
-    finish_copy("print.start");
+    copy_and_expect("print.start");
     assert(sent_jobs == before && shown("deneb-uploads/Macro Lens Cap.gcode"));
     assert(!shown(locale_get("print.import")) && !shown(locale_get("print.keep_usb")));
     assert(!unlink("usb/Parts/Macro Lens Cap.gcode") && !rmdir("usb/Parts"));
@@ -1950,8 +1946,7 @@ static void check_pages(const char *dir)
 
     /* Continue with another material than the selected one settles nothing. */
     write_text("older", petg);
-    open_file("mismatch.gcode");
-    click(locale_get("print.start"));
+    start_file("mismatch.gcode");
     click(locale_get("print_conflict.continue"));
     assert(sent_jobs-- == 4 && !strcmp(older_material(), petg));
     write_text("older", "");
@@ -1971,16 +1966,14 @@ static void check_pages(const char *dir)
     write_text("nozzle", "0.4\n");
 
     /* The file changed between review and Continue: nothing is sent. */
-    open_file("mismatch.gcode");
-    click(locale_get("print.start"));
+    start_file("mismatch.gcode");
     write_job("mismatch.gcode", petg, "0.8", NULL);
     click(locale_get("print_conflict.continue"));
     assert(sent_jobs == 3 && shown(locale_get("print.changed")));
 
     /* A rebuilt stack, as after a language change, loses the selection.
      * The page then offers Cancel only. */
-    open_file("mismatch.gcode");
-    click(locale_get("print.start"));
+    start_file("mismatch.gcode");
     check_row(locale_get("status.nozzle"), "0.4 mm", "0.8 mm");
     screen_mgr_rebuild_stack();
     assert(!strcmp(screen_mgr_current_name(), "print_conflict.title"));
