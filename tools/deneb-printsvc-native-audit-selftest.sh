@@ -463,14 +463,6 @@ BAD_WEB_ENABLE_KEY=enabled
 reject_source web_enable_gate append_lines web/init/deneb-web.init "uci -q get deneb.web.$BAD_WEB_ENABLE_KEY"
 reject_source installer_web_enable_gate append_lines ui/installer/update.sh "uci -q set deneb.web.$BAD_WEB_ENABLE_KEY='1'"
 
-checksum_before_init() {
-    cat > tools/build-update-release.sh <<'EOF'
-#!/bin/sh
-bash "$repo_root/tools/write-package-checksum.sh" "$package"
-DENEB_REPO_ROOT=/tmp/deneb-release-smoke-selftest DENEB_INSTALLER=/tmp/update.sh sh /tmp/deneb-printsvc-init-selftest
-EOF
-}
-
 move_release_step_last() {
     file=tools/build-update-release.sh
     grep -v -e "$1" "$file" > "$file.tmp"
@@ -478,12 +470,11 @@ move_release_step_last() {
     mv "$file.tmp" "$file"
 }
 
+# Change one release rule at a time so an earlier refusal cannot mask it.
+reject_source missing_release_channel omit_lines tools/build-update-release.sh 'case "\$release_channel" in'
 reject_source missing_wrapper_preflight omit_lines tools/build-update-release.sh \
     'Non-experimental release builds require --printsvc-stock-summary and --printsvc-native-summary'
 reject_source missing_native_checksum omit_lines tools/build-update-release.sh 'write-package-checksum'
-reject_source early_native_checksum checksum_before_init
-# The truncated wrapper above also lacks the release channel. Test each
-# ordering rule separately with all the other steps still present.
 reject_source late_init_check move_release_step_last deneb-printsvc-init-selftest
 reject_source late_sbom move_release_step_last write-native-sbom
 reject_source early_native_verified move_release_step_last write-package-checksum
