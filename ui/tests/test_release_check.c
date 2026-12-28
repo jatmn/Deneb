@@ -157,8 +157,7 @@ static void comparisons(void)
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
         char reply[40], stable[DENEB_RELEASE_SIZE];
-        int n = snprintf(reply, sizeof(reply), "%s\n200", cases[i].stable);
-        assert(n > 0 && (size_t)n < sizeof(reply));
+        int n = fixture_length(reply, "%s\n200", cases[i].stable);
         deneb_release_result_t result = parse(reply, (size_t)n, cases[i].installed, stable);
         if (result != cases[i].result || strcmp(stable, cases[i].stable)) {
             fprintf(stderr, "stable %s installed %s: %d\n", cases[i].stable,

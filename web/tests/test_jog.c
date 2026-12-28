@@ -85,8 +85,7 @@ int main(void)
     test_file_refusal();
     state.connected = true;
     state.nozzle_temp_cur = state.nozzle_temp_set = 210;
-    assert(send_action(1, "feed") == 200);
-    assert(sscanf(data, "{\"request\":\"%20[0-9]", id) == 1);
+    EXPECT_RESULT(send_action(1, "feed"), 200, sscanf(data, "{\"request\":\"%20[0-9]", id) == 1);
     state.nozzle_temp_cur = 169;
     assert(send_action(0, id) == 409 && !calls);
     state.nozzle_temp_cur = 210;
@@ -95,15 +94,13 @@ int main(void)
     assert(send_action(1, "feed") == 409);
     state.is_printing = false;
     /* The head moves first, so a part on the plate blocks both steps. */
-    assert(send_action(1, "feed") == 200);
-    assert(sscanf(data, "{\"request\":\"%20[0-9]", id) == 1);
+    EXPECT_RESULT(send_action(1, "feed"), 200, sscanf(data, "{\"request\":\"%20[0-9]", id) == 1);
     state.plate_id = 7;
     assert(send_action(0, id) == 409 && send_action(1, "feed") == 409 && !calls);
     state.plate_id = 0;
     for (int i = 0; i < 2; ++i) {
         const char *action = i ? "feed" : "retract";
-        assert(send_action(1, action) == 200);
-        assert(sscanf(data, "{\"request\":\"%20[0-9]", id) == 1);
+        EXPECT_RESULT(send_action(1, action), 200, sscanf(data, "{\"request\":\"%20[0-9]", id) == 1);
         fixture_format(expected, "{\"macro\":\"deneb_material\",\"action\":\"%s\","
                                  "\"target\":210,\"previous\":210,\"request\":\"%s\"}", action, id);
         lost = i;

@@ -157,8 +157,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
     assert(rotations >= 3);
     assert(log_contains(path, "native.jobLine=4000 "));
     assert(!log_contains(archive, "original fault"));
-    deneb_diagnostics_log_close();
-    assert(deneb_diagnostics_log_open(NULL) == 0);
+    EXPECT_AFTER(deneb_diagnostics_log_close(), deneb_diagnostics_log_open(NULL) == 0);
     EXPECT_AFTER(emit_fault(4001, "fault after restart"), log_contains(path, "native.jobLine=4000 "));
     assert(log_contains(path, "fault after restart"));
     assert(log_stat(archive).st_ino == previous_inode);
@@ -181,8 +180,7 @@ static void test_legacy_and_external_rotation(void)
     for (unsigned int i = 0; i < 20000; i++)
         assert(fputs("legacy diagnostic before the retained tail\n", legacy) >= 0);
     assert(fputs("last useful legacy fault\n", legacy) >= 0);
-    assert(fclose(legacy) == 0);
-    assert(log_stat(PRIMARY).st_size > LIMIT / 2);
+    EXPECT_RESULT(fclose(legacy), 0, log_stat(PRIMARY).st_size > LIMIT / 2);
 
     EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, log_stat(PRIMARY).st_size <= LIMIT / 2);
     assert(log_contains(PRIMARY, "last useful legacy fault") ||
@@ -284,8 +282,7 @@ static void test_clip_failure(void)
         assert(log_stat(PRIMARY).st_size + log_stat(PRIMARY PREVIOUS).st_size <= LIMIT);
         assert(!log_stat(FALLBACK).st_ino);
         (void)first_record(cases[i].path);
-        deneb_diagnostics_log_close();
-        assert(deneb_diagnostics_log_open(NULL) == 0);
+        EXPECT_AFTER(deneb_diagnostics_log_close(), deneb_diagnostics_log_open(NULL) == 0);
         (void)first_record(PRIMARY);
         close_primary(PRIMARY PREVIOUS);
         remove_log(FALLBACK);
@@ -380,8 +377,7 @@ static void test_copytruncate_and_short_write(void)
     assert(log_contains(PRIMARY, "last complete line after truncation"));
 
     /* A stopped process may have left part of an event on an earlier run. */
-    put_text(PRIMARY, "a", "interrupted diagnostic");
-    assert(deneb_diagnostics_log_open(NULL) == 0);
+    EXPECT_AFTER(put_text(PRIMARY, "a", "interrupted diagnostic"), deneb_diagnostics_log_open(NULL) == 0);
     emit_fault(6, "fault after short write and reopen");
     assert(log_contains(PRIMARY, "last complete line after truncation"));
     assert(log_contains(PRIMARY, "fault after short write and reopen"));
@@ -407,8 +403,7 @@ int main(void)
 {
     const char *tmp = getenv("TMPDIR");
     char dir[PATH_MAX];
-    int n = snprintf(dir, sizeof(dir), "%s/deneb-log-test.XXXXXX", tmp ? tmp : "/tmp");
-    assert(n > 0 && (size_t)n < sizeof(dir));
+    fixture_length(dir, "%s/deneb-log-test.XXXXXX", tmp ? tmp : "/tmp");
     assert(mkdtemp(dir));
     assert(chdir(dir) == 0);
     assert(mkdir("fallback", 0700) == 0);

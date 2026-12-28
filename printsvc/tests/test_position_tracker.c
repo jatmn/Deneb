@@ -498,8 +498,7 @@ static void test_prime(void)
             run("G0 X20 Y5");
             if (relative_e)
                 run("M83");
-            run_prime(nozzle);
-            assert(deneb_position_tracker_trusted(&t));
+            EXPECT_AFTER(run_prime(nozzle), deneb_position_tracker_trusted(&t));
             assert(t.position[X] == 20 && t.position[Y] == 15 && t.position[Z] == 2);
             assert(t.position[E] == -6.5f && t.pulled_back == 6.5f && t.feedrate == 9000);
             assert(t.axes == DENEB_POSITIONING_ABSOLUTE);
@@ -508,10 +507,8 @@ static void test_prime(void)
             assert(t.highest == 6 && fabs(m.printed - 6) < 0.001);
             /* The filament comes back in one spot and is not new, up to here. */
             run("G0 X90 Y90 Z30");
-            run(relative_e ? "G1 E6.5" : "G1 E0");
-            assert(t.highest == 6 && t.pulled_back == 0);
-            run("G1 E0.5");
-            assert(t.highest == 30);
+            EXPECT_AFTER(run(relative_e ? "G1 E6.5" : "G1 E0"), t.highest == 6 && t.pulled_back == 0);
+            EXPECT_AFTER(run("G1 E0.5"), t.highest == 30);
         }
     }
 }
@@ -620,10 +617,8 @@ static void test_arcs(void)
     for (size_t p = 0; p + 1 < sizeof(prepare) / sizeof(*prepare); p++)
         deneb_position_tracker_sent(&t, prepare[p]);
     deneb_position_tracker_sent(&t, "G0 X105 Y0");
-    deneb_position_tracker_sent(&t, "G3 X105 Y0 Z1 I10");
-    assert(!deneb_position_tracker_trusted(&t));
-    deneb_position_tracker_sent(&t, "G0 X100 Y100");
-    assert(deneb_position_tracker_trusted(&t));
+    EXPECT_AFTER(deneb_position_tracker_sent(&t, "G3 X105 Y0 Z1 I10"), !deneb_position_tracker_trusted(&t));
+    EXPECT_AFTER(deneb_position_tracker_sent(&t, "G0 X100 Y100"), deneb_position_tracker_trusted(&t));
 
     /* Random arcs, most of them around the point where the length is zero.
      * The tracker may doubt an arc only where rounding could matter. */

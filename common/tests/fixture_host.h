@@ -60,6 +60,16 @@ checked_text(char *out, size_t size, const char *format, ...)
 #define fixture_text(size, ...) checked_text((char[size]){0}, (size), __VA_ARGS__)
 #define fixture_format(array, ...) checked_text((array), sizeof(array), __VA_ARGS__)
 
+/* Some callers also need the emitted byte count for the next write. */
+static inline int fixture_count(int length, size_t size)
+{
+    assert(length > 0 && (size_t)length < size);
+    return length;
+}
+
+#define fixture_length(array, ...) \
+    fixture_count(snprintf((array), sizeof(array), __VA_ARGS__), sizeof(array))
+
 /* PATH can exceed the fixed-size buffers used for individual filenames. */
 static inline void prepend_tools(const char *dir, const char *path)
 {
@@ -73,11 +83,18 @@ static inline void prepend_tools(const char *dir, const char *path)
 }
 
 /* The mutable template belongs to the calling block, including cleanup. */
-#define fixture_workdir(prefix) enter_workdir(mkdtemp((char[]){prefix "-XXXXXX"}))
+#define fixture_dir(prefix) checked_dir(mkdtemp((char[]){prefix "-XXXXXX"}))
+#define fixture_workdir(prefix) enter_workdir(fixture_dir(prefix))
+
+static inline char *checked_dir(char *dir)
+{
+    assert(dir);
+    return dir;
+}
 
 static inline char *enter_workdir(char *dir)
 {
-    assert(dir && !chdir(dir));
+    assert(!chdir(dir));
     return dir;
 }
 
@@ -100,6 +117,35 @@ static inline int checked_fd(int fd)
 {
     assert(fd >= 0);
     return fd;
+}
+
+/* Keep short writes visible, including on streams with injected errors. */
+static inline void fixture_write_fd(int fd, const void *bytes, size_t size)
+{
+    assert(fd >= 0);
+    assert(write(fd, bytes, size) == (ssize_t)size);
+    assert(!close(fd));
+}
+
+static inline void replace_fixture_fd(int fd, int target)
+{
+    assert(fd >= 0);
+    assert(dup2(fd, target) == target);
+    assert(!close(fd));
+}
+
+static inline void *fixture_alloc(size_t size)
+{
+    void *data = malloc(size);
+    assert(data);
+    return data;
+}
+
+static inline FILE *fixture_scratch(void)
+{
+    FILE *file = tmpfile();
+    assert(file);
+    return file;
 }
 
 /* Acquire the competing writer before asking the service to use the resource. */

@@ -657,22 +657,19 @@ static void check_export(void)
     assert(mkdtemp(dir));
     snprintf(name, sizeof(name), "%s/" DENEB_DIAGNOSTICS_FILENAME, dir);
     alternate_mount = -1;
-    usb_file = open(dir, O_RDONLY | O_DIRECTORY);
-    assert(usb_file >= 0);
+    usb_file = checked_fd(open(dir, O_RDONLY | O_DIRECTORY));
     writable = true;
     unsigned fds = open_fds();
 
     /* Writable, flushed while mounted, unmounted before the result. */
-    fresh_child(ROOT);
-    assert(usb_media_write(summary) == DENEB_EXPORT_SAVED);
+    EXPECT_AFTER(fresh_child(ROOT), usb_media_write(summary) == DENEB_EXPORT_SAVED);
     expect_released();
     assert(syncs == 1 && !scan_mount && open_fds() == fds);
     expect_summary(name);
 
     /* Never replace a file. The failed export still unmounts. */
     assert(!close(open(name, O_CREAT | O_EXCL | O_WRONLY, 0600)));
-    fresh_child(ROOT);
-    assert(usb_media_write(summary) == DENEB_EXPORT_EXISTS);
+    EXPECT_AFTER(fresh_child(ROOT), usb_media_write(summary) == DENEB_EXPORT_EXISTS);
     expect_released();
     assert(!syncs && !scan_mount && open_fds() == fds && !unlink(name));
 
@@ -686,8 +683,7 @@ static void check_export(void)
     /* Replaced while mounting, not FAT, absent or already mounted: no
      * file is created and nothing stays mounted. */
     for (int i = 0; i < 4; ++i) {
-        fail_mount(i);
-        assert(usb_media_write(summary) == DENEB_EXPORT_NO_USB);
+        EXPECT_AFTER(fail_mount(i), usb_media_write(summary) == DENEB_EXPORT_NO_USB);
         assert(i ? volume_fd == -1 : (expect_released(), true));
         assert(!syncs && !scan_mount && open_fds() == fds && access(name, F_OK) && errno == ENOENT);
     }
@@ -701,8 +697,7 @@ static void check_export(void)
                          "{\"schema\":2,\"file\":\"/home/3D/part\"}\n", "{\"schema\":2,\"text\":\"\\\"\"}\n",
                          "{\"schema\":2,\"text\":\"\xc3\xa9\"}\n", longest};
     for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
-        fresh_child(ROOT);
-        assert(usb_media_write(bad[i]) == DENEB_EXPORT_FAILED && volume_fd == -1);
+        EXPECT_AFTER(fresh_child(ROOT), usb_media_write(bad[i]) == DENEB_EXPORT_FAILED && volume_fd == -1);
     }
     /* The largest one that the formatter can return is written. */
     longest[sizeof(longest) - 3] = '\n';
@@ -712,8 +707,7 @@ static void check_export(void)
     expect_released();
 
     /* The UI side reports only what the exited child sent. */
-    assert(!chdir(dir));
-    assert(usb_media_export(summary) == DENEB_EXPORT_SAVED && !export_pending);
+    EXPECT_RESULT(chdir(dir), 0, usb_media_export(summary) == DENEB_EXPORT_SAVED && !export_pending);
     expect_summary(DENEB_DIAGNOSTICS_FILENAME);
     assert(!close(open(DENEB_DIAGNOSTICS_FILENAME, O_CREAT | O_EXCL | O_WRONLY, 0600)));
     assert(usb_media_export(summary) == DENEB_EXPORT_EXISTS && !export_pending);
@@ -727,14 +721,12 @@ static void check_export(void)
 
 static void check_publish(void)
 {
-    usb_file = open(".", O_RDONLY | O_DIRECTORY);
-    assert(usb_file >= 0);
+    usb_file = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
     publishing = true;
     unsigned fds = open_fds();
     /* Read-only and never executable at the print path. The child keeps
      * no descriptor: the named mount is the only reference left. */
-    fresh_child(ROOT);
-    assert(!publish_mount() && moves == 1);
+    EXPECT_AFTER(fresh_child(ROOT), !publish_mount() && moves == 1);
     expect_released();
     fresh_child(ROOT);
     fail_move = true;
@@ -742,8 +734,7 @@ static void check_publish(void)
     expect_released();
     /* A replaced, non-FAT, absent or busy drive is never named. */
     for (int i = 0; i < 4; ++i) {
-        fail_mount(i);
-        assert(publish_mount() && !moves);
+        EXPECT_AFTER(fail_mount(i), publish_mount() && !moves);
         assert(i ? volume_fd == -1 : (expect_released(), true));
     }
     assert(open_fds() == fds);
@@ -752,10 +743,8 @@ static void check_publish(void)
     /* With no device, an empty mount point permits local jobs. A stale
      * mount at the same path must never count as an empty mount point. */
     no_partition = true;
-    fresh_child(ROOT);
-    assert(!publish_mount() && !moves);
-    fresh_child(MOUNTED);
-    assert(publish_mount() && !moves);
+    EXPECT_AFTER(fresh_child(ROOT), !publish_mount() && !moves);
+    EXPECT_AFTER(fresh_child(MOUNTED), publish_mount() && !moves);
     no_partition = false;
 
     /* A drive that was pulled out while it was listed kept its letter. The next
@@ -763,19 +752,15 @@ static void check_publish(void)
     publishing = true;
     const char *path = sys_path;
     for (disk = 'b'; disk <= 'p'; ++disk) {
-        fresh_child(MOUNTED);
-        assert(publish_mount() && !moves);
-        fresh_child(ROOT);
-        assert(!publish_mount() && moves == 1 && scan_disk == 100);
+        EXPECT_AFTER(fresh_child(MOUNTED), publish_mount() && !moves);
+        EXPECT_AFTER(fresh_child(ROOT), !publish_mount() && moves == 1 && scan_disk == 100);
         expect_released();
         /* This one is not on the USB bus, so it is no empty list either. */
         sys_path = "/sys/devices/platform/host0/target0";
-        fresh_child(ROOT);
-        assert(publish_mount() && !moves);
+        EXPECT_AFTER(fresh_child(ROOT), publish_mount() && !moves);
         sys_path = path;
         /* A second drive under an earlier letter changes nothing for the first. */
-        fresh_child(ROOT);
-        assert(!publish_mount());
+        EXPECT_AFTER(fresh_child(ROOT), !publish_mount());
         usb_print_mount_t listed = {scan_disk, scan_mount};
         second_disk = 'a';
         assert(disk_sequence() == 7 && usb_media_id(usb_file) == 100);
@@ -814,8 +799,7 @@ static void check_publish(void)
 /* Imports: a temporary directory stands in for the drive's root. */
 static void put(const char *name, const char *data, size_t size)
 {
-    int fd = open(name, O_CREAT | O_EXCL | O_WRONLY, 0600);
-    assert(fd >= 0 && write(fd, data, size) == (ssize_t)size && !close(fd));
+    fixture_write_fd(open(name, O_CREAT | O_EXCL | O_WRONLY, 0600), data, size);
 }
 
 static void put_text(const char *name, const char *text) { put(name, text, strlen(text)); }
@@ -847,8 +831,7 @@ static void expect_unmounted(unsigned fds, bool mounted)
 
 static void refuse_text(const char *name, struct text_reply *reply, int expected, unsigned fds)
 {
-    fresh_child(ROOT);
-    assert(read_text(name, reply) == expected && !reply->length);
+    EXPECT_AFTER(fresh_child(ROOT), read_text(name, reply) == expected && !reply->length);
     expect_unmounted(fds, true);
 }
 
@@ -894,8 +877,7 @@ static void check_import_failures(unsigned fds, struct text_reply *text,
 static unsigned open_import_tree(char *dir)
 {
     assert(mkdtemp(dir) && !chdir(dir));
-    usb_file = open(".", O_RDONLY | O_DIRECTORY);
-    assert(usb_file >= 0);
+    usb_file = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
     import_tree = true;
     return open_fds();
 }
@@ -914,8 +896,7 @@ static void check_text_import(void)
     assert(read_text("wifi.txt", &reply) == USB_IMPORT_OK && reply.length == sizeof(wifi) - 1);
     assert(!memcmp(reply.data, wifi, reply.length));
     expect_unmounted(fds, true);
-    fresh_child(ROOT);
-    assert(read_text("eth.txt", &reply) == USB_IMPORT_OK && reply.length == 14);
+    EXPECT_AFTER(fresh_child(ROOT), read_text("eth.txt", &reply) == USB_IMPORT_OK && reply.length == 14);
     expect_unmounted(fds, true);
 
     check_import_failures(fds, &reply, NULL);
@@ -955,8 +936,7 @@ static void check_text_import(void)
      * another file of the same size. Both are refused. */
     for (int i = 0; i < 2; ++i) {
         before_open = i ? swap_file : swap_link;
-        fresh_child(ROOT);
-        assert(read_text("wifi.txt", &reply) == USB_IMPORT_INVALID && !reply.length);
+        EXPECT_AFTER(fresh_child(ROOT), read_text("wifi.txt", &reply) == USB_IMPORT_INVALID && !reply.length);
         assert(!before_open);
         expect_unmounted(fds, true);
         assert(!unlink("wifi.txt") && !rename("held.txt", "wifi.txt"));
@@ -971,8 +951,7 @@ static void check_text_import(void)
     const char *names[] = {NULL, "", ".wifi.txt", "../secret", "sub/wifi.txt",
                            "0123456789012345678901234567890123456789012345678901234567890123"};
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
-        fresh_child(ROOT);
-        assert(read_text(names[i], &reply) == USB_IMPORT_INVALID);
+        EXPECT_AFTER(fresh_child(ROOT), read_text(names[i], &reply) == USB_IMPORT_INVALID);
         expect_unmounted(fds, false);
     }
 
@@ -1072,8 +1051,7 @@ static void check_material_import(void)
     for (unsigned i = 0; i < reply.count; ++i)
         assert(!deneb_material_catalog_store_record(&reply.records[i], "../catalog"));
     deneb_material_record_t record;
-    int catalog = open("../catalog", O_RDONLY | O_DIRECTORY);
-    assert(catalog >= 0);
+    int catalog = checked_fd(open("../catalog", O_RDONLY | O_DIRECTORY));
     /* The newer alias wins, with its own spelling. */
     assert(!deneb_material_catalog_read(catalog, "506C9F0D-E3AA-4BD4-B2D2-23E2425B1AA9.json", &record) &&
            record.version == 3);
@@ -1097,8 +1075,7 @@ static void check_material_import(void)
     record = reply.records[0];
     strcpy(record.brand, "Bad\"label");
     strcpy(record.type, "PLA");
-    strcpy(record.color, "Red");
-    assert(!deneb_material_catalog_store_record(&record, "../catalog"));
+    EXPECT_AFTER(strcpy(record.color, "Red"), !deneb_material_catalog_store_record(&record, "../catalog"));
 
     /* The catalog limit, through one reply of the full size. */
     assert(!system("rm -rf -- a.xml.fdm_material sub d1 .hidden.xml notes.txt"));
@@ -1190,8 +1167,7 @@ static void check_material_archives(void)
      * than the reader keeps. Its other parts are no profiles, and FAT names can
      * be in capitals. */
     char path[300], members_of_job[400];
-    int length = snprintf(path, sizeof(path), ".parts/Materials/%0238d.fdm_material", 0);
-    assert(length > 0 && (size_t)length < sizeof(path));
+    fixture_length(path, ".parts/Materials/%0238d.fdm_material", 0);
     put_profile(path, GUID_JOB, 3, "");
     put_text(".parts/3D/model.gcode", "G28\n");
     put_text(".parts/Materials/list.xml", "<list/>");
@@ -1221,8 +1197,7 @@ static void check_material_archives(void)
     bytes[entry + 16] ^= 1;
     assert(entry < held - 46 && pwrite(fd, bytes + entry + 16, 1, entry + 16) == 1 && !close(fd));
     fresh_child(ROOT);
-    read_materials(&reply);
-    assert(reply.status == USB_IMPORT_OK && reply.count == 3 && reply.refused == 5);
+    EXPECT_AFTER(read_materials(&reply), reply.status == USB_IMPORT_OK && reply.count == 3 && reply.refused == 5);
     expect_unmounted(fds, true);
 
     /* A directory that is cut off keeps what came before it. The limit counts
@@ -1259,11 +1234,9 @@ int main(int argc, char **argv)
     /* A helper and the parent each start with their own simulated device. */
     if (argc == 1)
         check_identity_timeout();
-    FILE *device = tmpfile();
-    assert(device);
+    FILE *device = fixture_scratch();
     partition_file = fileno(device);
-    usb_file = open(".", O_RDONLY | O_DIRECTORY);
-    assert(usb_file >= 0);
+    usb_file = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
     if ((argc == 3 && !strcmp(argv[1], "--usb-export")) ||
         (argc == 2 && !strcmp(argv[1], "--usb-publish"))) {
         writable = argc == 3;
@@ -1279,8 +1252,7 @@ int main(int argc, char **argv)
     }
     assert(argc == 1);
     char path[128];
-    FILE *other = tmpfile();
-    assert(other);
+    FILE *other = fixture_scratch();
     assert(disk_sequence() == 100 && !usb_media_id(-1) && !usb_media_id(usb_file));
     check_hidden(fileno(other));
     assert(partition_fd == -1);
@@ -1333,8 +1305,7 @@ int main(int argc, char **argv)
     assert(usb_media_on_mount(fd) && !usb_media_on_mount(alternate_mount));
     assert(sequence_reads == reads);
     assert(!usb_media_id(alternate_mount) && usb_media_id(fd) == 101);
-    assert(!close(alternate_mount));
-    assert(!usb_media_root("101", path, sizeof(path)));
+    EXPECT_RESULT(close(alternate_mount), 0, !usb_media_root("101", path, sizeof(path)));
     sequence_text = NULL;
     assert(!usb_media_id(fd) && !disk_sequence());
     sequence_text = "102\n";

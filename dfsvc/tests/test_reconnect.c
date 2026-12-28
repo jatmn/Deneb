@@ -134,8 +134,7 @@ int main(void)
     void *ctx = zmq_ctx_new();
     void *input = zmq_socket(ctx, ZMQ_PAIR);
     void *output = zmq_socket(ctx, ZMQ_PAIR);
-    assert(zmq_bind(input, "inproc://deneb-retry") == 0);
-    assert(zmq_connect(output, "inproc://deneb-retry") == 0);
+    EXPECT_RESULT(zmq_bind(input, "inproc://deneb-retry"), 0, zmq_connect(output, "inproc://deneb-retry") == 0);
     int timeout = 1000;
     assert(zmq_setsockopt(output, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
     bool want_connect = false;
@@ -247,8 +246,7 @@ int main(void)
 
     /* Failed status-file write must not be cached; subsequent publish must retry. */
     {
-        char directory[] = "./df-status-XXXXXX";
-        assert(mkdtemp(directory));
+        char *directory = fixture_dir("./df-status");
         snprintf(g_test_status_file, sizeof(g_test_status_file), "%s/status", directory);
         g_status_close_count = 0;
 

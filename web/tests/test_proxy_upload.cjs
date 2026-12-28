@@ -10,7 +10,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
-const {localReply, startReply, pollEvery, unusedPort, startService, stopService, withFileSync} = require('./service_fixture.cjs');
+const {
+    expectStatus, localReply, startReply, pollEvery, unusedPort, startService, stopService, withFileSync
+} = require('./service_fixture.cjs');
 const { deflateSync } = require('node:zlib');
 
 const [apiBinary, lighttpd, packagedConfig, cmake, unzip] = process.argv.slice(2);
@@ -576,8 +578,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         const blocker = fs.openSync(spool, 'wx', 0o600);
         try {
             fs.closeSync(blocker);
-            const failedStage = await startUpload(port, archive, 'completed.ufp').finish();
-            expectUpload(failedStage, 500, 'Failed to save file');
+            expectUpload(await startUpload(port, archive, 'completed.ufp').finish(), 500, 'Failed to save file');
             assert.deepEqual(JSON.parse(fs.readFileSync(pendingJob, 'utf8')), pending);
             assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         } finally {
@@ -598,8 +599,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         await withinDeadline('Cura body did not reach the API', () =>
             receiveBodies(api.pid).length === 2);
         const password = randomBytes(16).toString('hex');
-        const setup = await enableAuth(port, password, root, apiSocket);
-        assert.equal(setup.status, 200, setup.data);
+        const setup = expectStatus(await enableAuth(port, password, root, apiSocket), 200, r => r.data);
         const credentials = JSON.parse(setup.data);
         assert.equal(credentials.auth_enabled, true);
         assert.equal(await discarded, '');
@@ -658,8 +658,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         const challenge = await authorizedUpload([]).finish();
         assert.match(challenge, /^HTTP\/1\.1 401 Unauthorized\r\n/);
         const badDigest = await digestAuthorization(challenge, randomBytes(16).toString('hex'));
-        const digestRejected = await authorizedUpload([badDigest]).finish();
-        assert.match(digestRejected, /^HTTP\/1\.1 401 Unauthorized\r\n/);
+        assert.match(await authorizedUpload([badDigest]).finish(), /^HTTP\/1\.1 401 Unauthorized\r\n/);
         assert.deepEqual(JSON.parse(fs.readFileSync(pendingJob, 'utf8')), pending);
 
         // Keep response I/O tests separate from the upload cancellation sequence.
@@ -669,8 +668,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         for (const length of [65023, 65024, 65025, 65536]) {
             const expected = localeBody(length);
             fs.writeFileSync(localePath, expected);
-            const response = await get(port, LOCALE_PATH);
-            assert.equal(response.status, 200);
+            const response = expectStatus(await get(port, LOCALE_PATH), 200);
             assert.equal(response.headers['content-length'], String(length), 'locale Content-Length');
             assert.ok(Buffer.from(response.data).equals(Buffer.from(expected)), 'byte-exact locale response');
             assert.deepEqual(JSON.parse(response.data), JSON.parse(expected));
@@ -741,8 +739,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         assert.deepEqual(fs.readdirSync(spool), ['completed.gcode']);
 
         const restarted = await start('Authenticated deneb-api socket did not start');
-        const unauthorized = await get(port, '/api/v1/auth/verify');
-        assert.equal(unauthorized.status, 401);
+        const unauthorized = expectStatus(await get(port, '/api/v1/auth/verify'), 401);
         assert.match(unauthorized.headers['www-authenticate'], /^Digest realm="[^"]+", nonce="[a-f0-9]+", qop="auth"$/);
         assert.deepEqual(JSON.parse(unauthorized.data), { message: 'Unauthorized' });
         const session = await startSocketPost(apiSocket, '/api/v1/deneb/auth', 'application/json',
@@ -909,8 +906,7 @@ async function testMultipartFileRange({root, temp, spool, pendingJob, apiSocket,
         '--' + boundary + '-- \t');
 
     const post = (first, last) => startSocketPost(apiSocket, UPLOAD_PATH, contentType, first, last).finish();
-    const truncated = await post(headers, gcode);
-    assert.match(truncated, /^HTTP\/1\.1 400 Bad Request\r\n/);
+    assert.match(await post(headers, gcode), /^HTTP\/1\.1 400 Bad Request\r\n/);
     assert.deepEqual(fs.readdirSync(temp), []);
 
     async function rejectFile(body, status) {
@@ -931,8 +927,7 @@ async function testMultipartFileRange({root, temp, spool, pendingJob, apiSocket,
     const rejected = await rejectFile(outside, /^HTTP\/1\.1 422 /);
     assert.match(JSON.parse(rejected.split('\r\n\r\n')[1]).message, /X min 0 mm, got -1e\+38 mm/);
 
-    const uploaded = await post(Buffer.concat([headers, gcode]), suffix);
-    assert.match(uploaded, /^HTTP\/1\.1 201 Created\r\n/);
+    assert.match(await post(Buffer.concat([headers, gcode]), suffix), /^HTTP\/1\.1 201 Created\r\n/);
     assert.deepEqual(fs.readFileSync(path.join(spool, 'range.gcode')), gcode);
     const [pending] = JSON.parse(fs.readFileSync(pendingJob, 'utf8'));
     const expected = {uuid, cloud_job_id: 'cloud-fixture', owner: 'Cura', name: 'range.gcode',

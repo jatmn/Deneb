@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const tls = require('node:tls');
+const { expectStatus } = require('./service_fixture.cjs');
 const imageServer = require('./image_server.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 
@@ -70,8 +71,7 @@ server.run(async function run() {
     fs.mkdirSync(unset);
     for (const [seconds, ok] of [['0', false], [String(floor - 1), false], [floor, true]]) {
         fs.writeFileSync(path.join(unset, 'date'), '#!/bin/sh\necho ' + seconds + '\n', { mode: 0o700 });
-        const early = server.generate(dir, unset + path.delimiter);
-        assert.equal(early.status === 0, ok, 'clock ' + seconds);
+        assert.equal(server.generate(dir, unset + path.delimiter).status === 0, ok, 'clock ' + seconds);
         assert.equal(fs.existsSync(path.join(dir, 'server.pem')), ok, 'clock ' + seconds);
         fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -238,8 +238,7 @@ server.run(async function run() {
             refusedByProxy(await request(secure, file), file);
     for (const [page, status] of Object.entries(pages)) {
         for (const method of ['GET', 'HEAD']) {
-            const redirect = await request(false, page + '?q=1', method);
-            assert.equal(redirect.status, 301, page);
+            const redirect = expectStatus(await request(false, page + '?q=1', method), 301, page);
             assert.equal(redirect.headers.location, 'https://deneb.local' + page, page);
             assert.equal(redirect.headers['set-cookie'], undefined, page);
             // An authorization header is refused rather than redirected.
@@ -247,17 +246,14 @@ server.run(async function run() {
         }
         for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'])
             refusedByProxy(await request(false, page, method, 'x'), method + ' ' + page);
-        const secure = await request(true, page);
-        assert.equal(secure.status, status, page);
+        const secure = expectStatus(await request(true, page), status, page);
         transportHeaders(secure, page);
     }
     // Monitor in Cura opens these two addresses in the browser.
     for (const [page, target] of [['/print_jobs', '/#/jobs'], ['/printers', '/#/status']]) {
-        const first = await request(false, page);
-        assert.equal(first.status, 301, shown(first, page));
+        const first = expectStatus(await request(false, page), 301, r => shown(r, page));
         assert.equal(first.headers.location, 'https://deneb.local' + page);
-        const second = await request(true, page);
-        assert.equal(second.status, 301, shown(second, page));
+        const second = expectStatus(await request(true, page), 301, r => shown(r, page));
         assert.equal(second.headers.location, target);
         assert.equal((await request(true, page + '/x')).status, 404, page);
         for (const secure of [false, true])
@@ -306,8 +302,7 @@ server.run(async function run() {
             'HTTP ' + method + ' ' + target);
         refusedByProxy(await request(false, target + '?token=x', method), 'HTTP ' + method + ' ' + target);
     }
-    const system = await request(false, byAddress);
-    assert.equal(system.status, 200, shown(system, byAddress));
+    const system = expectStatus(await request(false, byAddress), 200, r => shown(r, byAddress));
     reachedApi(system, byAddress);
     checkCuraIdentity(JSON.parse(system.body));
     // Cura does not read this route. It keeps UltiMaker's number.
@@ -352,8 +347,7 @@ server.run(async function run() {
         assert.equal((await validate(body)).status, 400, body.slice(0, 20));
     assert.equal((await validate('file=x'.padEnd(4097, 'x'))).status, 413);
     for (const type of ['text/plain', 'application/json', 'multipart/form-data; boundary=foo']) {
-        const reply = await validate('file=x', type);
-        assert.equal(reply.status, 400, type);
+        const reply = expectStatus(await validate('file=x', type), 400, type);
         assert.match(JSON.parse(reply.body).message, /form-encoded/);
     }
     const header = ';FLAVOR:UltiGCode\n;MINX:0\n;MINY:0\n;MINZ:0\n;MAXX:223\n;MAXY:220\n;MAXZ:205\n';
@@ -361,8 +355,7 @@ server.run(async function run() {
     const valid = await validate(form.padEnd(4095, ' '), 'application/x-www-form-urlencoded; charset=UTF-8');
     assert.equal(valid.status, 200);
     assert.deepEqual(JSON.parse(valid.body), []);
-    const invalid = await validate(form.replace('223', '224'));
-    assert.equal(invalid.status, 200);
+    const invalid = expectStatus(await validate(form.replace('223', '224')), 200);
     assert.equal(JSON.parse(invalid.body)[0].fault_code, 'MACHINE_TOO_SMALL_FOR_GCODE');
     const classic = size => validate(new URLSearchParams({file: header + ';NOZZLE_DIAMETER:' + size}).toString());
     assert.deepEqual(JSON.parse((await classic('0.40')).body), []);
@@ -390,8 +383,7 @@ server.run(async function run() {
     assert.match(events, /content-type: text\/event-stream/i);
     assert.doesNotMatch(events, /strict-transport-security|set-cookie/i);
     // The HTTPS setup action itself reaches the API, which needs a code.
-    const unpaired = await request(true, '/api/v1/deneb/setup', 'POST', password, browser);
-    assert.equal(unpaired.status, 403);
+    const unpaired = expectStatus(await request(true, '/api/v1/deneb/setup', 'POST', password, browser), 403);
     reachedApi(unpaired, 'HTTPS setup');
 
     // Before setup, the Web API still reports status and can stop a job.
@@ -418,8 +410,7 @@ server.run(async function run() {
         ['PUT', printState, 'pause'],
         ['PUT', printState, '{"action":"resume"}', { ...browser, Authorization: 'Bearer invalid' }]
     ]) {
-        const rejected = await request(true, target, method, body, headers);
-        assert.equal(rejected.status, 403, method + ' ' + target);
+        const rejected = expectStatus(await request(true, target, method, body, headers), 403, method + ' ' + target);
         assert.equal(JSON.parse(rejected.body).outcome, 'rejected');
     }
     assert.equal(fs.existsSync(commands), false);
@@ -480,9 +471,8 @@ server.run(async function run() {
     await save(false, '/cluster-api/v1/materials/', 1, 12 * 1024);
     await save(false, '/cluster-api/v1/materials', 2, 64 * 1024);
     await save(true, '/cluster-api/v1/materials/', 3, 12 * 1024);
-    const tooLarge = await request(false, '/cluster-api/v1/materials/', 'POST', '',
-        { ...multipart, 'Content-Length': MATERIAL_LIMIT + 1 });
-    assert.equal(tooLarge.status, 413);
+    expectStatus(await request(false, '/cluster-api/v1/materials/', 'POST', '',
+        { ...multipart, 'Content-Length': MATERIAL_LIMIT + 1 }), 413);
     // The allowance belongs only to multipart material and print uploads.
     for (const target of ['/cluster-api/v1/printers', '/cluster-api/v1/materialsx'])
         assert.equal((await request(false, target, 'POST', 'x'.repeat(4097), multipart)).status, 413, target);
@@ -496,12 +486,10 @@ server.run(async function run() {
     // With a Web UI password, stock Cura still saves materials over HTTP.
     const code = spawnSync(api, ['--pair'], { cwd: root, encoding: 'utf8' }).stdout.trim();
     assert.match(code, /^[a-f0-9]{16}$/);
-    const setup = await request(true, '/api/v1/deneb/setup', 'POST',
-        JSON.stringify({ ...JSON.parse(password), pairing_code: code }), browser);
-    assert.equal(setup.status, 200, setup.body);
+    expectStatus(await request(true, '/api/v1/deneb/setup', 'POST',
+        JSON.stringify({ ...JSON.parse(password), pairing_code: code }), browser), 200, r => r.body);
     refusedByProxy(await request(false, '/api/v1/deneb/auth', 'POST', password, browser), 'HTTP login');
-    const login = await request(true, '/api/v1/deneb/auth', 'POST', password, browser);
-    assert.equal(login.status, 200);
+    const login = expectStatus(await request(true, '/api/v1/deneb/auth', 'POST', password, browser), 200);
     const session = { ...formatHeaders, Authorization: 'Bearer ' + JSON.parse(login.body).token };
     assert.equal((await request(true, printState, 'PUT', 'abort', formatHeaders)).status, 401);
     assert.equal((await request(true, bed, 'PUT', heat, formatHeaders)).status, 401);
@@ -515,13 +503,11 @@ server.run(async function run() {
         assert.equal((await request(true, FORMAT, method, body, formatHeaders)).status, 401, method + ' without a session');
     }
     assert.equal((await validate(form)).status, 401);
-    const signedIn = await request(true, '/api/v1/printer/validate_header', 'POST', form,
-        { ...session, 'Content-Type': 'application/x-www-form-urlencoded' });
-    assert.equal(signedIn.status, 200);
+    const signedIn = expectStatus(await request(true, '/api/v1/printer/validate_header', 'POST', form,
+        { ...session, 'Content-Type': 'application/x-www-form-urlencoded' }), 200);
     assert.deepEqual(JSON.parse(signedIn.body), []);
     for (const [method, body, outcome] of formatActions) {
-        const reply = await request(true, FORMAT, method, body, session);
-        assert.equal(reply.status, 409, reply.body);
+        const reply = expectStatus(await request(true, FORMAT, method, body, session), 409, r => r.body);
         assert.equal(JSON.parse(reply.body).outcome, outcome);
     }
     await save(false, '/cluster-api/v1/materials/', 4, 12 * 1024);

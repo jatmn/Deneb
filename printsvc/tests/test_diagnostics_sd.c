@@ -264,8 +264,7 @@ static void expect_probe_failure(unsigned failed_sync, const char *expected)
     assert(fgets(line, sizeof(line), result));
     const char *status = strstr(line, "log_probe=");
     assert(status && !strcmp(status, expected));
-    assert(!fclose(result));
-    assert(!failed_sync || syncs == failed_sync);
+    EXPECT_RESULT(fclose(result), 0, !failed_sync || syncs == failed_sync);
     fail_sync = 0;
 }
 
@@ -596,14 +595,12 @@ static void queue_recovery(void)
     test_time = 159;
     EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 1 && !deneb_sd_log_running());
     test_time = 160;
-    deneb_diagnostics_log_command(&command, 0, 1);
-    assert(starts == before + 2 && !deneb_sd_log_running());
+    EXPECT_AFTER(deneb_diagnostics_log_command(&command, 0, 1), starts == before + 2 && !deneb_sd_log_running());
     fail_queue = false;
     test_time = 219;
     EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 2 && !deneb_sd_log_running());
     test_time = 220;
-    deneb_diagnostics_log_command(&command, 0, 1);
-    assert(starts == before + 3 && deneb_sd_log_running());
+    EXPECT_AFTER(deneb_diagnostics_log_command(&command, 0, 1), starts == before + 3 && deneb_sd_log_running());
 
     /* A rejected packet must leave this same status eligible immediately.
      * A successful retry must restore the usual heartbeat suppression. */
@@ -611,8 +608,7 @@ static void queue_recovery(void)
     const unsigned expected_sends[] = {1, 2, 3, 3};
     for (size_t i = 0; i < sizeof(expected_sends) / sizeof(*expected_sends); ++i) {
         drop_next = i < 2;
-        deneb_diagnostics_log_status(&status, 0);
-        assert(!drop_next && sends == before + expected_sends[i]);
+        EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), !drop_next && sends == before + expected_sends[i]);
     }
     finish_writer();
     assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
@@ -648,8 +644,7 @@ static void receiver_recovery(void)
     assert(!deneb_diagnostics_log_open(NULL));
     test_time = 355; /* An unchanged status would normally be suppressed until 415. */
     deneb_diagnostics_log_status(&status, 0);
-    wait_for(&writer_done);
-    assert(!fail_receive && !deneb_sd_log_running());
+    EXPECT_AFTER(wait_for(&writer_done), !fail_receive && !deneb_sd_log_running());
     assert(contains(CURRENT, "event=log_open") && !contains(CURRENT, "event=status"));
     test_time = 359;
     EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 1);
@@ -705,8 +700,7 @@ static void stalled_shutdown(void)
     assert(deneb_diagnostics_log_open(NULL) == -1);
     assert(!pthread_mutex_unlock(&gate));
 
-    wait_for(&writer_done);
-    assert(!deneb_diagnostics_log_open(NULL));
+    EXPECT_AFTER(wait_for(&writer_done), !deneb_diagnostics_log_open(NULL));
     EXPECT_AFTER(finish_writer(), acquired == before + 4 && acquired == released);
     assert(contains(CURRENT, "event=log_close"));
     assert(!unlink(CURRENT));
@@ -851,8 +845,7 @@ static void recover_first_record(void)
     assert(!unlink(CURRENT));
     /* Without a complete record, preserve all 16 slots. Freeing just one
      * must allow the next attempt to publish without touching the rest. */
-    put_text(path, "wx", DENEB_SD_LOG_HEADER);
-    assert(!attempt() && access(CURRENT, F_OK));
+    EXPECT_AFTER(put_text(path, "wx", DENEB_SD_LOG_HEADER), !attempt() && access(CURRENT, F_OK));
     assert(bytes(path) == sizeof(DENEB_SD_LOG_HEADER) - 1);
     assert(!unlink(path) && attempt() && !unlink(CURRENT));
     for (unsigned i = 0; i < 15; ++i) {
@@ -895,8 +888,7 @@ int main(void)
         assert(access(CURRENT, F_OK));
         /* An exported log line can match the old component filter. */
         static const char unrelated[] = "event=log_open component=deneb-printsvc\nprivate notes";
-        put_text(slots[i], "wx", unrelated);
-        assert(!attempt() && bytes(slots[i]) == sizeof(unrelated) - 1);
+        EXPECT_AFTER(put_text(slots[i], "wx", unrelated), !attempt() && bytes(slots[i]) == sizeof(unrelated) - 1);
         assert(contains(slots[i], "private notes") && !unlink(slots[i]));
         assert(access(CURRENT, F_OK));
         assert(!symlink("../../unrelated", slots[i]));
@@ -914,8 +906,7 @@ int main(void)
         st.st_uid ^= 1;
         assert(!deneb_sd_log_file_valid(dir, fd, &st, false));
         assert(!close(dir) && !close(fd));
-        assert(!chmod(slots[i], 0644));
-        assert(!attempt() && bytes(slots[i]) == before);
+        EXPECT_RESULT(chmod(slots[i], 0644), 0, !attempt() && bytes(slots[i]) == before);
         assert(!stat(slots[i], &st) && (st.st_mode & 0777) == 0644);
         char after[sizeof(original)];
         fd = open(slots[i], O_RDONLY | O_NOFOLLOW);

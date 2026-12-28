@@ -31,8 +31,7 @@ void screen_mgr_pop(void) { pops++; }
 
 static void put(int dir, const char *name, const char *text)
 {
-    int fd = openat(dir, name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    assert(fd >= 0 && write(fd, text, strlen(text)) == (ssize_t)strlen(text) && !close(fd));
+    fixture_write_fd(openat(dir, name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600), text, strlen(text));
 }
 
 static int exists(int dir, const char *name)
@@ -64,8 +63,7 @@ static void running(int dir, const char *version)
 
 static void expect_update(int dir, const char *version, deneb_update_notice_t *n, const char *previous)
 {
-    running(dir, version);
-    assert(deneb_update_notice_check(dir, n) == (previous != NULL));
+    EXPECT_AFTER(running(dir, version), deneb_update_notice_check(dir, n) == (previous != NULL));
     if (previous)
         assert(!strcmp(n->version, version) && !strcmp(n->previous, previous));
 }
@@ -96,8 +94,7 @@ static void test_update_records(int dir)
     assert(notice_for(dir, "1.1.0", NULL) == 1);
     assert(notice_for(dir, "1.0.0", NULL) == 0);
     /* Without the image's version file nothing is shown or recorded. */
-    assert(!unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0));
-    assert(deneb_update_notice_read(dir, &n) == 0);
+    EXPECT_RESULT(unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0), 0, deneb_update_notice_read(dir, &n) == 0);
     EXPECT_RESULT(deneb_update_notice_check(dir, &n), 0, exists(dir, DENEB_UPDATE_NOTICE_NAME));
     expect_booted(dir, "1.1.0");
 
@@ -158,12 +155,10 @@ static void test_update_records(int dir)
         "1234567890123456789012345678901234567890123456789012345678901234\n",
     };
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
-        put(dir, DENEB_IMAGE_VERSION_NAME, invalid[i]);
-        assert(deneb_update_notice_check(dir, &n) == 0);
+        EXPECT_AFTER(put(dir, DENEB_IMAGE_VERSION_NAME, invalid[i]), deneb_update_notice_check(dir, &n) == 0);
         assert(deneb_update_notice_read(dir, &n) == 0);
     }
-    int fd = openat(dir, DENEB_IMAGE_VERSION_NAME, O_WRONLY | O_TRUNC | O_CLOEXEC);
-    assert(fd >= 0 && write(fd, "1.5\0.0\n", 7) == 7 && !close(fd));
+    fixture_write_fd(openat(dir, DENEB_IMAGE_VERSION_NAME, O_WRONLY | O_TRUNC | O_CLOEXEC), "1.5\0.0\n", 7);
     assert(deneb_update_notice_check(dir, &n) == 0);
     char version[64];
     /* The longest accepted version fills the buffer. */
@@ -180,8 +175,7 @@ static void test_update_records(int dir)
     assert(!mkdirat(dir, DENEB_IMAGE_VERSION_NAME, 0700));
     assert(deneb_update_notice_check(dir, &n) == 0);
     assert(!unlinkat(dir, DENEB_IMAGE_VERSION_NAME, AT_REMOVEDIR));
-    running(dir, "9.9.9");
-    assert(deneb_update_notice_check(-1, &n) == -1);
+    EXPECT_AFTER(running(dir, "9.9.9"), deneb_update_notice_check(-1, &n) == -1);
     expect_booted(dir, "1.4.0");
     assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME));
 }
@@ -330,8 +324,7 @@ static void test_update_screen(int dir)
     /* The running version comes from the image's version file. */
     running(dir, "0.0.0-test+0123456789ab");
     booted(dir, "0.0.1-old");
-    notice_screen_check_update();
-    assert(notice_screen_pending());
+    EXPECT_AFTER(notice_screen_check_update(), notice_screen_pending());
     lv_obj_t *page = screen_notice.create();
     char expected[256];
     locale_format_ss(expected, sizeof(expected), "notice.updated_fmt", "0.0.0-test+0123456789ab", "0.0.1-old");
@@ -340,16 +333,14 @@ static void test_update_screen(int dir)
     assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME) && !notice_screen_pending());
     close_notice(page);
     /* The next touchscreen start shows nothing. */
-    notice_screen_check_update();
-    assert(!notice_screen_pending());
+    EXPECT_AFTER(notice_screen_check_update(), !notice_screen_pending());
     expect_booted(dir, "0.0.0-test+0123456789ab");
 
     running(dir, "1.0.0");
     notice_screen_check_update();
     page = screen_notice.create();
     assert(!notice_screen_close_if_cleared());
-    assert(!rename(DENEB_UPDATE_NOTICE_DIR, "offline"));
-    assert(!notice_screen_close_if_cleared());
+    EXPECT_RESULT(rename(DENEB_UPDATE_NOTICE_DIR, "offline"), 0, !notice_screen_close_if_cleared());
     assert(!rename("offline", DENEB_UPDATE_NOTICE_DIR));
     assert(!deneb_update_notice_dismiss(dir)); /* Same operation as the API. */
     assert(notice_screen_close_if_cleared() && !notice_screen_pending());
@@ -428,8 +419,7 @@ static void test_plate(void)
     expected_args = "{\"id\":\"18446744073709551614\"}";
     send_reply(btn, -1, 1, 1);
     send_reply(btn, 0, 2, 2);
-    lv_obj_delete(page);
-    assert(!plate_screen_poll("menu.print")); /* Trailing status frame. */
+    EXPECT_AFTER(lv_obj_delete(page), !plate_screen_poll("menu.print")); /* Trailing status frame. */
     state.plate_id = 0;
     assert(!plate_screen_poll("menu.status"));
     state.plate_id = 9;

@@ -126,8 +126,7 @@ static void test_manual_travel(int fd)
         }
     }
     /* The controller would home for the letters in a comment. */
-    assert(!submit(&svc, "GCODE<[\"M104 S180 ;G28\"]"));
-    assert(!strcmp(svc.flow.slots[0].command, "M104 S180"));
+    EXPECT_RESULT(submit(&svc, "GCODE<[\"M104 S180 ;G28\"]"), 0, !strcmp(svc.flow.slots[0].command, "M104 S180"));
     assert(svc.status.head_t_set == 180);
     assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
     assert(!submit(&svc, "GCODE<[\"M104 S0\",\"M140 S0\",\"M106 S0\"]"));
@@ -173,8 +172,7 @@ int main(void)
     EXPECT_RESULT(step(&svc, 0, 0), 0, !strcmp(svc.gcode_queue[0], "G90"));
     assert(!strcmp(svc.gcode_queue[1], "G28 Z"));
     assert(!deneb_gcode_control_poll(&svc));
-    assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
-    assert(!deneb_gcode_control_poll(&svc));
+    EXPECT_RESULT(deneb_flow_handle_response(&svc.flow, "ok", NULL), 1, !deneb_gcode_control_poll(&svc));
     assert(svc.gcode_queue_index == 2 && deneb_flow_has_pending_barrier(&svc.flow));
     EXPECT_RESULT(deneb_gcode_control_poll(&svc), 0, svc.gcode_queue_index == 2);
     uint64_t first = svc.status.manual_id;

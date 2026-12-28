@@ -241,8 +241,7 @@ static void check_stop_question(lv_display_t *display)
     lv_area_t tapped, yes;
     lv_obj_update_layout(lv_screen_active());
     lv_obj_get_coords(stop_btn, &tapped);
-    lv_obj_get_coords(stop, &yes);
-    assert(yes.x2 < tapped.x1 && lv_obj_get_x(back) > lv_obj_get_x(stop));
+    EXPECT_AFTER(lv_obj_get_coords(stop, &yes), yes.x2 < tapped.x1 && lv_obj_get_x(back) > lv_obj_get_x(stop));
     EXPECT_SCREEN(tick(display), !stop_screen_close_if_over());
     EXPECT_SCREEN(answer("stop.back"), !asking() && !stops);
 
@@ -448,8 +447,7 @@ static void check_fault_poll(lv_display_t *display)
     EXPECT_SCREEN(screen_mgr_push(&below), !poll_fault(display) && showing("below"));
 
     /* A fault without any text is still a fault. */
-    report("", "", "", 0);
-    assert(poll_fault(display) && showing("error.title") && screen_mgr_depth() == 3);
+    EXPECT_AFTER(report("", "", "", 0), poll_fault(display) && showing("error.title") && screen_mgr_depth() == 3);
     assert(poll_fault(display) && screen_mgr_depth() == 3); /* Holds other prompts. */
     EXPECT_SCREEN(screen_mgr_pop(), !poll_fault(display) && showing("below"));
 
@@ -583,8 +581,7 @@ static void check_notice(lv_display_t *display)
         lv_obj_t *notice = lv_obj_get_child(checks, 0), *run = lv_obj_get_child(checks, 1);
         assert_label(notice, languages[i].notice);
         assert_label(lv_obj_get_child(run, 0), languages[i].run);
-        lv_obj_update_layout(status_screen);
-        assert(lv_obj_get_width(notice) <= lv_obj_get_x(run));
+        EXPECT_AFTER(lv_obj_update_layout(status_screen), lv_obj_get_width(notice) <= lv_obj_get_x(run));
         assert(lv_obj_get_width(lv_obj_get_child(run, 0)) <= lv_obj_get_content_width(run));
 
         observed = (printer_state_t){.connected = true, .has_error = true};
@@ -1042,8 +1039,7 @@ int main(void)
     lv_tick_inc(60000);
     flush_delay = 250;
     lv_obj_invalidate(lv_screen_active());
-    lv_timer_handler();
-    assert(slow_pages == 1 && slow_renders == 2);
+    EXPECT_AFTER(lv_timer_handler(), slow_pages == 1 && slow_renders == 2);
     const screen_ops_t page = {.name = "private title", .create = slow_create};
     EXPECT_SCREEN(screen_mgr_push(&page), slow_pages == 2 && slow_renders == 2);
     screen_mgr_pop();

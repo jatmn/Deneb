@@ -99,8 +99,7 @@ static void expect_message(mbedtls_ssl_context *ssl, const char *type, const cha
 
 static void printer_reply(int listener, const char *path, const char *body)
 {
-    int fd = accept(listener, NULL, NULL);
-    assert(fd >= 0);
+    int fd = checked_fd(accept(listener, NULL, NULL));
     FILE *stream = fdopen(fd, "r+");
     char line[256];
     assert(stream && fgets(line, sizeof(line), stream) && strstr(line, path));

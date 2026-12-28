@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { X509Certificate, createPrivateKey, createHash, randomBytes } = require('node:crypto');
-const {signalExit, withFileSync} = require('./service_fixture.cjs');
+const {expectStatus, signalExit, withFileSync} = require('./service_fixture.cjs');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -88,11 +88,6 @@ function bundledClient(client, port, identity, other, index) {
         assert.equal(refused.stdout, '');
     }
     console.log('PASS: bundled client fetched the dashboard and rejected wrong trust and hostname');
-}
-
-function expectStatus(reply, expected, message) {
-    assert.equal(reply.status, expected, message);
-    return reply;
 }
 
 // Run in order. A later operation can change the response to an earlier one.
@@ -305,8 +300,7 @@ touch changed
     // before routing, so only the proxy can turn this into a valid request.
     const invalidMarker = {'x-deneb-https': '0'};
     assert.equal((await request(null, cluster, 'GET', '', invalidMarker)).status, 400);
-    const stripped = expectStatus(await request(false, cluster, 'GET', '', invalidMarker), 200);
-    assert.equal(stripped.data, '[]');
+    assert.equal(expectStatus(await request(false, cluster, 'GET', '', invalidMarker), 200).data, '[]');
 
     // Lighttpd must reject declared over-limit bodies before reading them
     // or forwarding a request to the application's Unix socket.
@@ -766,8 +760,7 @@ touch changed
     await withLock(pendingPath + '.lock', '-xn', async () => {
         assert.equal((await submit(key, model)).status, 503);
     });
-    const accepted = await submit(key, model);
-    assert.equal(accepted.status, 201, accepted.data);
+    const accepted = expectStatus(await submit(key, model), 201, r => r.data);
     const listed = JSON.parse((await stored('0')).data).files;
     assert.equal(listed.length, 1);
     assert.equal(listed[0].bytes, Buffer.byteLength(model));
@@ -910,8 +903,7 @@ touch changed
         assert.equal(job.name, name);
         return job;
     }
-    const job = await queuedFile(selection.name);
-    assert.notEqual(job.uuid, JSON.parse(accepted.data).uuid);
+    assert.notEqual((await queuedFile(selection.name)).uuid, JSON.parse(accepted.data).uuid);
     assert.equal((await reprint(await reserveKey(), selection)).status, 409);
     fs.unlinkSync(pendingPath);
     assert.deepEqual(JSON.parse((await reprint(receipt, selection)).data), {replayed: true, accepted: true});
@@ -925,8 +917,7 @@ touch changed
         await withLock(pendingPath + '.lock', '-xn', async () => {
             const finished = path.join(fs.mkdtempSync(path.join(root, 'finished-')), 'job.json');
             fs.renameSync(pendingPath, finished);
-            const records = JSON.parse(fs.readFileSync(finished, 'utf8'));
-            assert.deepEqual(records.map(job => job.uuid), [uuid]);
+            assert.deepEqual(JSON.parse(fs.readFileSync(finished, 'utf8')).map(job => job.uuid), [uuid]);
         });
     };
     const closed = await reserveKey();
@@ -937,8 +928,7 @@ touch changed
     const sent = commands();
     expectOutcome(await reprint(closed, selection), 409, 'reservation_closed');
     assert.equal(commands(), sent);
-    const distinct = await reprint(await reserveKey(), selection);
-    assert.equal(distinct.status, 201, distinct.data);
+    expectStatus(await reprint(await reserveKey(), selection), 201, r => r.data);
     const later = await queuedFile(selection.name);
     assert.notEqual(later.uuid, prior.uuid);
     assert.equal(commands(), sent + 'JOB\n');
@@ -954,9 +944,8 @@ touch changed
         assert.equal(fs.readFileSync(path.join(root, 'spool', cause + '.gcode'), 'utf8'), model);
         expectStatus(await submit(await reserveKey(), model, 'unrelated.gcode'), 409);
         // Emulate a native Cura action through the proxy.
-        const again = await request(true, cluster + '/' + pending.uuid + '/action',
-            'PUT', JSON.stringify({action: 'continue'}), {'Content-Type': 'application/json'});
-        assert.equal(again.status, 200, again.data);
+        const again = expectStatus(await request(true, cluster + '/' + pending.uuid + '/action',
+            'PUT', JSON.stringify({action: 'continue'}), {'Content-Type': 'application/json'}), 200, r => r.data);
         assert.match(JSON.parse(again.data).message, /unconfirmed/);
         assert.equal(commands(), before + 'JOB\n');
         fs.unlinkSync(pendingPath);
@@ -1162,8 +1151,7 @@ touch changed
     }
     async function connectFour() {
         const streams = await Promise.all(Array.from({length: 4}, async () => {
-            const event = await request(true, '/api/v1/deneb/events', 'GET', '', {}, true, true);
-            assert.equal(event.status, 200);
+            const event = expectStatus(await request(true, '/api/v1/deneb/events', 'GET', '', {}, true, true), 200);
             assert.match(event.res.headers['cache-control'], /no-store/);
             assert.match(event.data, /^data: /);
             return event.res;
@@ -1426,8 +1414,7 @@ touch changed
     for (const [name, make] of Object.entries(uncounted)) {
         const [url, headers] = await make(await challenge());
         for (let i = 0; i < 2; ++i) {
-            const refused = expectStatus(await digest(url, headers), 401, name);
-            assert.ok(refused.headers['www-authenticate'], name);
+            assert.ok(expectStatus(await digest(url, headers), 401, name).headers['www-authenticate'], name);
         }
     }
     // Config is public, but shows the USB pages only to a right answer.
@@ -1487,8 +1474,7 @@ touch changed
     // also when a build that did not note their origin saved them.
     let guest;
     for (const earlier of [true, false]) {
-        unlocked = await unlock(await accessSession(next));
-        assert.equal(unlocked.status, 200);
+        unlocked = expectStatus(await unlock(await accessSession(next)), 200);
         assert.equal((await request(true, jobs)).status, 200);
         guest = JSON.parse((await pairCura(web)).data);
         if (earlier) {

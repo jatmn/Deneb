@@ -85,10 +85,8 @@ static void check_slow_page(void)
     assert(!poll_device_page(&notice) && !file_entries && !file_count);
     discard_device_page();
     file_offset = 0;
-    queue_device_page(true);
-    assert(!poll_device_page(&notice) && device_queued && device_running);
-    atomic_store(&pause_read, false);
-    assert(!finish_page() && file_count == MAX_FILES && more_files);
+    EXPECT_AFTER(queue_device_page(true), !poll_device_page(&notice) && device_queued && device_running);
+    EXPECT_AFTER(atomic_store(&pause_read, false), !finish_page() && file_count == MAX_FILES && more_files);
     assert(!device_queued && !device_running);
 }
 
@@ -98,11 +96,9 @@ static void check_file_sources(void)
     int cwd = open(".", O_RDONLY | O_DIRECTORY);
     assert(cwd >= 0 && mkdtemp(tmp) && !chdir(tmp));
     assert(!mkdir("local", 0700));
-    assert(!fclose(fixture_stream("local/saved.gcode", "wx")));
-    assert(!scan_device_files(true));
+    EXPECT_RESULT(fclose(fixture_stream("local/saved.gcode", "wx")), 0, !scan_device_files(true));
     assert(file_count == 1 && !strcmp(file_entries[0].name, "saved.gcode"));
-    assert(!mkdir("usb", 0700));
-    assert(!scan_device_files(true));
+    EXPECT_RESULT(mkdir("usb", 0700), 0, !scan_device_files(true));
     assert(file_count == 1);
     fail_read = true;
     assert(!strcmp(scan_device_files(true), "update.incomplete") && !file_count && !fail_read);
@@ -146,8 +142,7 @@ static void check_file_sources(void)
         assert(!strncmp(file_entries[i].path, "usb/job", 7));
     numbered_files(jobs, 0, MAX_FILES + 1, 0, NULL, 0);
     assert(!strcmp(scan_device_files(false), "print.no_files") && !file_count && !local_files);
-    assert(!rmdir("usb"));
-    assert(!strcmp(scan_device_files(false), "update.incomplete") && !file_count);
+    EXPECT_RESULT(rmdir("usb"), 0, !strcmp(scan_device_files(false), "update.incomplete") && !file_count);
     file_offset = 0;
     assert(!scan_device_files(true) && file_count == 1 && local_files);
     /* Browse three local pages without switching to a newly inserted USB. */

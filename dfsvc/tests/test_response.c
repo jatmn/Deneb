@@ -66,8 +66,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
     alarm(6);
     for (size_t i = 0; i < count; i++) {
         const local_reply_t *reply = &replies[i];
-        int fd = accept(server, NULL, NULL);
-        assert(fd >= 0);
+        int fd = checked_fd(accept(server, NULL, NULL));
         char request[1024] = "";
         size_t used = 0;
         while (!strstr(request, "\r\n\r\n")) {
@@ -217,13 +216,11 @@ static void test_status_json(void)
     assert(strcmp(out, expected) == 0);
 
     make_array(jobs, exact_jobs + 1, 'j');
-    status_reply(out, printers, jobs, "paused");
-    assert(strstr(out, "\"status\":\"printing\""));
+    EXPECT_AFTER(status_reply(out, printers, jobs, "paused"), strstr(out, "\"status\":\"printing\""));
     assert(strstr(out, "\"print_jobs\":[]"));
 
     make_array(printers, 4096, 'p');
-    status_reply(out, printers, NULL, "unavailable");
-    assert(strstr(out, "\"status\":\"unreachable\""));
+    EXPECT_AFTER(status_reply(out, printers, NULL, "unavailable"), strstr(out, "\"status\":\"unreachable\""));
 }
 
 static void test_plate_removal(void)
@@ -636,8 +633,7 @@ int main(void)
 {
     const char *tmp = getenv("TMPDIR");
     char dir[256];
-    int n = snprintf(dir, sizeof(dir), "%s/deneb-df-response.XXXXXX", tmp ? tmp : "/tmp");
-    assert(n > 0 && (size_t)n < sizeof(dir));
+    fixture_length(dir, "%s/deneb-df-response.XXXXXX", tmp ? tmp : "/tmp");
     assert(mkdtemp(dir) && chdir(dir) == 0);
     assert(setenv("PATH", "/nonexistent", 1) == 0); /* Use built-in UCI/IP fallbacks. */
     test_job_filename();

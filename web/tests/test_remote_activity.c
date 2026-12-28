@@ -11,8 +11,7 @@ static void check_history(void)
     deneb_remote_attempt("/api/v1/deneb/admin", "POST", true);
     deneb_remote_attempt("/api/v1/print_job", "PUT", false);
     deneb_remote_attempt("/cluster-api/v1/print_jobs/private-name", "DELETE", false);
-    deneb_remote_attempt("/api/v1/printer", "POST", true);
-    assert(deneb_remote_history(rows) == 5);
+    EXPECT_AFTER(deneb_remote_attempt("/api/v1/printer", "POST", true), deneb_remote_history(rows) == 5);
     assert(rows[0].group == LAN_PRINTER && rows[0].denied && !strcmp(rows[0].method, "POST"));
     assert(rows[1].group == LAN_CLUSTER && !rows[1].denied && !strcmp(rows[1].method, "DELETE"));
     assert(rows[2].group == LAN_JOB && !rows[2].denied && !strcmp(rows[2].method, "PUT"));
@@ -64,8 +63,7 @@ int main(void)
     assert(!chmod(DENEB_ACTIVITY_PATH, 0600));
     assert(!truncate(DENEB_ACTIVITY_PATH, 7) && !deneb_remote_recent());
     assert(!deneb_remote_history(rows));
-    deneb_remote_attempt("/cluster-api/v1/print_jobs/", "DELETE", true);
-    assert(deneb_remote_recent());
+    EXPECT_AFTER(deneb_remote_attempt("/cluster-api/v1/print_jobs/", "DELETE", true), deneb_remote_recent());
 
     char line[DENEB_EVENT_SIZE + 1] = {0};
     int fd = open(DENEB_ACTIVITY_PATH, O_RDWR);

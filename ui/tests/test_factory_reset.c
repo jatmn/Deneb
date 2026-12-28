@@ -244,14 +244,12 @@ static void check_exclusions(void)
 
     /* An upload or job holds a shared card lease, before or after the
      * prompt opens. Neither lets the reset start. */
-    int upload = deneb_background_action_share(DENEB_SETUP_LOCK);
-    assert(upload >= 0);
+    int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
     open_reset(0);
     send_click(dialog.cancel);
     assert(!close(upload));
     open_reset(7);
-    upload = deneb_background_action_share(DENEB_SETUP_LOCK);
-    assert(upload >= 0);
+    upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
     EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0);
     assert(!close(upload));
     send_click(dialog.cancel);
@@ -379,8 +377,7 @@ static void check_steps(void)
 {
     /* Without the exclusive lock, with another card or with no card. */
     assert(!deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
-    int lock = deneb_background_action_exclusive(DENEB_SETUP_LOCK);
-    assert(lock >= 0);
+    int lock = checked_fd(deneb_background_action_exclusive(DENEB_SETUP_LOCK));
     assert(!deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 8));
     assert(!deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 0));
     card_state = DENEB_SD_UNKNOWN;
@@ -415,16 +412,14 @@ static void check_steps(void)
     assert(deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
     assert(!exists(HOME ".deneb-usb-import"));
     assert(deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
-    put(HOME ".deneb-usb-import", "owner");
-    assert(deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
+    EXPECT_AFTER(put(HOME ".deneb-usb-import", "owner"), deneb_factory_reset_step(DENEB_RESET_PRINT_FILES, 7));
     assert(same(HOME ".deneb-usb-import", "owner") && !unlink(HOME ".deneb-usb-import"));
     assert(!mkdir(HOME ".deneb-usb-import", 0700) && !mkdir(HOME ".deneb-usb-import/sub", 0700));
     put(HOME ".deneb-usb-import/notes.txt", "owner");
     put(HOME ".deneb-usb-import/sub/keep.txt", "owner");
 
     /* No overlay on / means a RAM system: refuse and keep everything. */
-    ram_root();
-    assert(!deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7));
+    EXPECT_AFTER(ram_root(), !deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7));
     assert(!deneb_factory_reset_step(DENEB_RESET_REQUIRE_SETUP, 7));
     /* The last mount on / is the visible root. */
     put("proc/self/mounts",
@@ -444,8 +439,7 @@ static void check_steps(void)
         assert(!deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7));
         assert_overlay_intact();
     }
-    mounts("overlayfs:/overlay");
-    assert(!deneb_factory_reset_step(DENEB_RESET_SSH_PASSWORD, 7));
+    EXPECT_AFTER(mounts("overlayfs:/overlay"), !deneb_factory_reset_step(DENEB_RESET_SSH_PASSWORD, 7));
     assert(!deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
     assert(!deneb_factory_reset_step(DENEB_RESET_REQUIRE_SETUP, 7));
     assert(deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7));
@@ -454,14 +448,10 @@ static void check_steps(void)
     assert(same("rom/etc/shadow", ROM_SHADOW));
 
     /* The image's root entry must be set; the Web root must be visible. */
-    no_password();
-    assert(!deneb_factory_reset_step(DENEB_RESET_SSH_PASSWORD, 7));
-    password();
-    assert(deneb_factory_reset_step(DENEB_RESET_SSH_PASSWORD, 7));
-    hidden_web();
-    assert(!deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
-    visible_web();
-    assert(deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
+    EXPECT_AFTER(no_password(), !deneb_factory_reset_step(DENEB_RESET_SSH_PASSWORD, 7));
+    EXPECT_AFTER(password(), deneb_factory_reset_step(DENEB_RESET_SSH_PASSWORD, 7));
+    EXPECT_AFTER(hidden_web(), !deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
+    EXPECT_AFTER(visible_web(), deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
     assert(deneb_factory_reset_step(DENEB_RESET_REQUIRE_SETUP, 7));
     assert(!exists("rebooted") && deneb_factory_reset_step(DENEB_RESET_RESTART, 7));
     assert(exists("rebooted"));

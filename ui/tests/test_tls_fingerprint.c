@@ -85,8 +85,7 @@ static char *edited(const char *from, const char *to)
     const char *at = strstr(tls_fixture, from);
     assert(at);
     size_t head = (size_t)(at - tls_fixture), from_len = strlen(from), to_len = strlen(to);
-    char *out = malloc(sizeof(tls_fixture) - from_len + to_len);
-    assert(out);
+    char *out = fixture_alloc(sizeof(tls_fixture) - from_len + to_len);
     memcpy(out, tls_fixture, head);
     memcpy(out + head, to, to_len);
     strcpy(out + head + to_len, at + from_len);
@@ -119,8 +118,7 @@ static void check_fixture(const char *pem, const char *openssl, uint8_t digest[3
             *p = ':';
     assert(strcmp(joined, openssl) == 0);
 
-    char dir[] = "./tls-openssl-XXXXXX";
-    assert(mkdtemp(dir));
+    char *dir = fixture_dir("./tls-openssl");
     char path[64], command[160], line[160];
     snprintf(path, sizeof(path), "%s/cert", dir);
     write_file(path, pem, strlen(pem));
@@ -155,8 +153,7 @@ static void test_fixture(void)
     memset(edge, 0, sizeof(edge));
     edge[0] = 0x0a;
     edge[31] = 0xf0;
-    tls_fingerprint_format(edge, text);
-    assert(strlen(text) == TLS_FINGERPRINT_TEXT_SIZE - 1);
+    EXPECT_AFTER(tls_fingerprint_format(edge, text), strlen(text) == TLS_FINGERPRINT_TEXT_SIZE - 1);
     assert(!strncmp(text, "0A:00", 5) && !strcmp(text + strlen(text) - 5, "00:F0"));
     assert(text[23] == '\n' && text[47] == '\n' && text[71] == '\n' && text[22] != ':');
 }
@@ -166,8 +163,7 @@ static char *pem_wrapped(const uint8_t *der, size_t len, size_t width)
 {
     char *b64 = fixture_base64(der, len);
     size_t b64_len = strlen(b64);
-    char *pem = malloc(b64_len + b64_len / width + 64);
-    assert(pem);
+    char *pem = fixture_alloc(b64_len + b64_len / width + 64);
     strcpy(pem, "-----BEGIN CERTIFICATE-----\n");
     for (size_t i = 0; i < b64_len; i += width) {
         strncat(pem, b64 + i, width);
@@ -219,8 +215,7 @@ static void test_synthetic_sequences(void)
             deneb_sha256_t ctx;
             deneb_sha256_init(&ctx);
             deneb_sha256_update(&ctx, der, len);
-            deneb_sha256_final(&ctx, expected);
-            assert(memcmp(digest, expected, 32) == 0);
+            EXPECT_AFTER(deneb_sha256_final(&ctx, expected), memcmp(digest, expected, 32) == 0);
         }
         free(pem);
     }
@@ -323,8 +318,7 @@ static void test_malformed(void)
 
 static void test_read(void)
 {
-    char dir[] = "./tls-read-XXXXXX";
-    assert(mkdtemp(dir));
+    char *dir = fixture_dir("./tls-read");
     assert(chdir(dir) == 0);
     uint8_t digest[32];
 

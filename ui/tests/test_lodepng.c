@@ -59,8 +59,7 @@ int main(void)
     expect_image(&gray_image, gray_bgra);
 
     char file[] = "./deneb-lodepng-XXXXXX.png";
-    int fd = mkstemps(file, 4);
-    assert(fd >= 0);
+    int fd = checked_fd(mkstemps(file, 4));
     FILE *output = fdopen(fd, "wb");
     assert(output != NULL);
     assert(fwrite(rgba16_png, 1, sizeof(rgba16_png), output) == sizeof(rgba16_png));

@@ -32,8 +32,7 @@ static void replace_receipt(void)
 {
     if (receipt)
         assert(!fclose(receipt));
-    receipt = tmpfile();
-    assert(receipt);
+    receipt = fixture_scratch();
 }
 
 int deneb_sd_pin_approval(void)
@@ -210,8 +209,7 @@ int main(void)
     EXPECT_AFTER(wait_writer(), writes == 1 && !held && history_queue_pending() == 1);
     result = 0;
     assert(history_queue_retry(20) == revision);
-    wait_writer();
-    assert(history_queue_retry(25) == revision + 1);
+    EXPECT_AFTER(wait_writer(), history_queue_retry(25) == revision + 1);
     wait_writer();
     assert(writes == 2 && fcntl(last_pin, F_GETFD) < 0 && !history_queue_pending());
     assert(!history_queue_unconfirmed());
@@ -219,8 +217,7 @@ int main(void)
     result = DENEB_HISTORY_UNCERTAIN;
     history_queue_begin();
     history_queue_finish(&job);
-    wait_writer();
-    assert(history_queue_retry(30) == revision + 2);
+    EXPECT_AFTER(wait_writer(), history_queue_retry(30) == revision + 2);
     EXPECT_AFTER(wait_writer(), writes == 3 && !held);
     assert(history_queue_unconfirmed() && !history_queue_pending());
     history_queue_begin();

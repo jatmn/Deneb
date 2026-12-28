@@ -257,8 +257,7 @@ static void test_frame_light(void *pub, uint64_t *previous)
         }
         http_response_t led = {.status_code = 200}, level = {.status_code = 200};
         api_printer_led_get(NULL, &led);
-        api_printer_led_brightness_get(NULL, &level);
-        assert(led.status_code == (expected < 0 ? 503 : 200));
+        EXPECT_AFTER(api_printer_led_brightness_get(NULL, &level), led.status_code == (expected < 0 ? 503 : 200));
         assert(level.status_code == led.status_code);
         if (expected >= 0) {
             char *value = fixture_text(8, "%d", expected);
@@ -464,8 +463,7 @@ static void test_plate_removal(void *pub)
     deneb_print_job_summary_t job;
     publish_manual_until(pub, DENEB_MANUAL_COMPLETE);
     publish_until(pub, active, DENEB_MANUAL_NONE);
-    backend_zmq_get_job_summary(&job);
-    assert(job.active && job.created_at > 0);
+    EXPECT_AFTER(backend_zmq_get_job_summary(&job), job.active && job.created_at > 0);
     long long started = job.created_at;
     publish_until(pub, complete, DENEB_MANUAL_COMPLETE);
     EXPECT_AFTER(publish_until(pub, complete, DENEB_MANUAL_COMPLETE), !backend_zmq_has_active_job());
@@ -757,8 +755,7 @@ static void check_cluster_job(const char *expected)
     assert(!strcmp(plain.state, strcmp(expected, "paused") ? "printing" : "paused"));
     assert(deneb_print_job_summary_format_cluster_active_response(&job, "11111111-2222-4333-8aaa-bbbbbbbbbbbb",
                                                                   "2026-01-01T00:00:00.000Z", json, sizeof(json)) > 0);
-    snprintf(field, sizeof(field), "\"status\":\"%s\"", expected);
-    assert(strstr(json, field));
+    EXPECT_AFTER(snprintf(field, sizeof(field), "\"status\":\"%s\"", expected), strstr(json, field));
 }
 
 static void test_cluster_job_states(void *pub)
@@ -875,11 +872,9 @@ static void test_worst_case_status_event(void)
     assert(!strstr(event, "\"diagnostics\""));
     state.has_error = true;
     printer_state_t previous = state;
-    fill_quotes(state.error_detail, sizeof(state.error_detail));
-    assert(status_fields_changed(&previous));
+    EXPECT_AFTER(fill_quotes(state.error_detail, sizeof(state.error_detail)), status_fields_changed(&previous));
     previous = state;
-    fill_quotes(state.error_key, sizeof(state.error_key));
-    assert(status_fields_changed(&previous));
+    EXPECT_AFTER(fill_quotes(state.error_key, sizeof(state.error_key)), status_fields_changed(&previous));
     previous = state;
     fill_quotes(state.error_category, sizeof(state.error_category));
     assert(status_fields_changed(&previous));
@@ -1409,8 +1404,7 @@ static void test_pending_recovery(void)
         state.is_printing = i < 3;
         state.has_error = i == 2;
         strcpy(state.uuid, i ? DENEB_PRINT_DEFAULT_JOB_UUID : "11111111-2222-4333-8aaa-bbbbbbbbbbbb");
-        deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS);
-        assert(backend_stop_print() == 0);
+        EXPECT_AFTER(deneb_print_stop_guard_init(&stop_guard, STOP_INFLIGHT_MS), backend_stop_print() == 0);
     }
     /* A print service that has just started has nothing to stop. The job that
      * waits stays, and the next Stop asks again at once and removes it. */

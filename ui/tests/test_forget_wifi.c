@@ -146,8 +146,7 @@ static void enter_name(void)
     tap("e"); tap("s"); tap("t"); tap("");
     tap("#+="); tap("'"); tap("ABC"); tap("");
     tap("s"); tap("t"); tap("a"); tap("t"); tap("i"); tap("o"); tap("n");
-    tap(LV_SYMBOL_OK);
-    assert(find_label(lv_layer_top(), locale_get("network.password")));
+    EXPECT_AFTER(tap(LV_SYMBOL_OK), find_label(lv_layer_top(), locale_get("network.password")));
 }
 
 static void review_wifi(void)
@@ -159,8 +158,7 @@ static void review_wifi(void)
     tap("y"); tap("n"); tap("t"); tap("h"); tap("e"); tap("t"); tap("i"); tap("c");
     tap(""); tap("k"); tap("e"); tap("y");
     assert(find_label(lv_layer_top(), "*************"));
-    tap(LV_SYMBOL_OK);
-    assert(find_label(lv_layer_top(), "Test ' station"));
+    EXPECT_AFTER(tap(LV_SYMBOL_OK), find_label(lv_layer_top(), "Test ' station"));
     assert(find_label(lv_layer_top(), locale_get("network.replace_wifi")));
     assert(!find_label(lv_layer_top(), "Synthetic key"));
     assert(!find_label(lv_screen_active(), "Synthetic key"));
@@ -189,8 +187,7 @@ static void check_languages(const char *locales)
         assert(!strcmp(langs[i], "en") || strcmp(locale_get("network.setup_wifi"), "Set up Wi-Fi"));
         screen_mgr_replace(&screen_network);
         lv_obj_update_layout(lv_screen_active());
-        lv_obj_t *host = find_label(lv_screen_active(), locale_get("network.hostname_label"));
-        assert(host);
+        lv_obj_t *host = require_label(lv_screen_active(), locale_get("network.hostname_label"));
         lv_obj_t *row = lv_obj_get_parent(host);
         lv_obj_t *value = lv_obj_get_child(row, -1);
         assert(lv_obj_get_x2(host) < lv_obj_get_x(value));
@@ -237,8 +234,7 @@ static void test_setup_wifi(const char *locales)
     tap("x");
     tap(LV_SYMBOL_CLOSE);
     review_wifi();
-    tap("Cancel");
-    assert(!lv_obj_get_child_count(top));
+    EXPECT_AFTER(tap("Cancel"), !lv_obj_get_child_count(top));
 
     /* A notice can cover Network without destroying it. */
     enter_name();
@@ -359,8 +355,7 @@ int main(int argc, char **argv)
 
     click("network.disconnect_wifi");
     idle = false;
-    click("network.disconnect_wifi");
-    assert(screen_mgr_depth() == 1 && access("committed-mode", F_OK));
+    EXPECT_AFTER(click("network.disconnect_wifi"), screen_mgr_depth() == 1 && access("committed-mode", F_OK));
     assert(find_label(lv_screen_active(), locale_get("install.busy")));
     idle = true;
     shown_ssid = "Previous network";

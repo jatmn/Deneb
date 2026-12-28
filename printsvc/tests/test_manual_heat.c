@@ -52,8 +52,7 @@ static void run(long long ms)
 static void start(void)
 {
     fake_start(&f, &svc);
-    run(3 * STEP);
-    assert(svc.status.state == DENEB_PRINT_STATE_IDLE && !report().heat_off_id);
+    EXPECT_AFTER(run(3 * STEP), svc.status.state == DENEB_PRINT_STATE_IDLE && !report().heat_off_id);
 }
 
 static void set(const char *line)
@@ -97,10 +96,8 @@ static void test_targets(void)
     /* The notice stays while nothing happens, and a new target ends it. */
     uint64_t first = report().heat_off_id;
     run(90 * MINUTE);
-    set("M106 S255");
-    assert(report().heat_off_id == first && f.count == 4);
-    set("M140 S60");
-    assert(!report().heat_off_id);
+    EXPECT_AFTER(set("M106 S255"), report().heat_off_id == first && f.count == 4);
+    EXPECT_AFTER(set("M140 S60"), !report().heat_off_id);
 
     /* Another target, and the same one again, both start the time again.
      * The fan and the light do not. */
@@ -138,8 +135,7 @@ static void test_confirmation(void)
         assert(!f.target[0] && !f.target[1] && report().heat_off_id);
         assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
         /* The printer works as before. */
-        set("M140 S50");
-        assert(f.target[1] == 50 && !report().heat_off_id);
+        EXPECT_AFTER(set("M140 S50"), f.target[1] == 50 && !report().heat_off_id);
         fake_stop(&f, &svc);
     }
 
@@ -258,8 +254,7 @@ static void test_material(void)
         run(STEP);
     assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && !f.target[0]);
     assert(f.fed > fed + 100 && fake_find(&f, from, "M140 S0") == f.count);
-    run(60 * MINUTE);
-    assert(!report().heat_off_id && svc.status.state == DENEB_PRINT_STATE_IDLE);
+    EXPECT_AFTER(run(60 * MINUTE), !report().heat_off_id && svc.status.state == DENEB_PRINT_STATE_IDLE);
 
     /* The way to the front before a new target may go past the limit. */
     set("M84\",\"M104 S200");

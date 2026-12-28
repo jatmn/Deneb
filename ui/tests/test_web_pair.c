@@ -90,8 +90,7 @@ static bool find_code(lv_obj_t *parent, char code[17])
 
 static lv_obj_t *button(const char *key)
 {
-    lv_obj_t *label = find_label(lv_screen_active(), locale_get(key));
-    assert(label);
+    lv_obj_t *label = require_label(lv_screen_active(), locale_get(key));
     lv_obj_t *btn = lv_obj_get_parent(label);
     assert(lv_obj_check_type(btn, &lv_button_class));
     EXPECT_AFTER(lv_obj_update_layout(btn), lv_obj_get_width(label) <= lv_obj_get_content_width(btn));

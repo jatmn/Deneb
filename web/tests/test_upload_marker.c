@@ -127,8 +127,7 @@ int backend_zmq_send_job(const deneb_print_job_start_plan_t *plan)
     int len = deneb_command_format_job(plan, frame, sizeof(frame));
     assert(len > 0 && !access(JOB, F_OK));
     if (job_card) put(SYS "/device/cid", job_card);
-    atomic_store(&shared->delay_ms, job_delay_ms);
-    assert(send(service, frame, (size_t)len, 0) == len);
+    EXPECT_AFTER(atomic_store(&shared->delay_ms, job_delay_ms), send(service, frame, (size_t)len, 0) == len);
     ssize_t size = recv(service, reply, sizeof(reply), 0);
     return size < 0 ? DENEB_COMMAND_UNCONFIRMED : deneb_command_reply_result(reply, (size_t)size);
 }
@@ -199,8 +198,7 @@ static int upload(bool answers, const char *status, const char *next_card)
     assert(!start_upload(pair[0], &request, body, sizeof(body) - 1));
     assert(atomic_load(&shared->reads) == reads);
     start_print_preparation();
-    assert(!pthread_join(preparation.thread, NULL));
-    assert(atomic_load(&shared->reads) == reads + 1);
+    EXPECT_RESULT(pthread_join(preparation.thread, NULL), 0, atomic_load(&shared->reads) == reads + 1);
     bool prepared = preparation.prepared;
     if (next_card) put(SYS "/diskseq", next_card);
     assert(!collect_print_upload(false) && !preparation.upload);

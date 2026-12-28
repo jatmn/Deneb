@@ -13,11 +13,9 @@ static inline void numbered_files(const char *pattern, int first, int limit,
 {
     char path[160];
     for (int i = first; i < limit; ++i) {
-        int n = snprintf(path, sizeof(path), pattern, i);
-        assert(n > 0 && (size_t)n < sizeof(path));
+        fixture_length(path, pattern, i);
         if (mode) {
-            int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, mode);
-            assert(fd >= 0 && write(fd, bytes, size) == (ssize_t)size && !close(fd));
+            fixture_write_fd(open(path, O_CREAT | O_EXCL | O_WRONLY, mode), bytes, size);
         } else {
             assert(!unlink(path));
         }

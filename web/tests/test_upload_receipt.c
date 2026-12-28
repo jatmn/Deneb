@@ -4,24 +4,20 @@
 
 int main(void)
 {
-    char path[] = "/tmp/deneb-receipt-XXXXXX";
-    assert(mkdtemp(path));
+    char *path = fixture_dir("/tmp/deneb-receipt");
     int dir = checked_fd(open(path, O_DIRECTORY | O_RDONLY));
     char key[UPLOAD_KEY_LEN + 1], other[UPLOAD_KEY_LEN + 1];
     upload_receipt_t claim = {.fd = -1}, duplicate = {.fd = -1};
-    assert(upload_reserve(dir, key) == 0);
-    assert(upload_key_valid(key));
+    EXPECT_RESULT(upload_reserve(dir, key), 0, upload_key_valid(key));
     memcpy(other, key, sizeof(other));
     other[0] = 'A';
     assert(upload_claim(dir, other, &claim) == 400);
     other[0] = 'g';
     assert(upload_claim(dir, other, &claim) == 400);
     assert(upload_claim(dir, "", &claim) == 400);
-    assert(upload_claim(dir, key, &claim) == 0);
-    assert(upload_claim(dir, key, &duplicate) == 503);
+    EXPECT_RESULT(upload_claim(dir, key, &claim), 0, upload_claim(dir, key, &duplicate) == 503);
     assert(upload_reserve(dir, other) < 0);
-    assert(upload_finish(&claim, UPLOAD_REGISTERED) == 0);
-    assert(upload_claim(dir, key, &duplicate) == 201);
+    EXPECT_RESULT(upload_finish(&claim, UPLOAD_REGISTERED), 0, upload_claim(dir, key, &duplicate) == 201);
     assert(duplicate.fd == -1);
     assert(upload_reserve(dir, other) == 0 && strcmp(key, other));
     assert(upload_claim(dir, other, &claim) == 0);
@@ -31,13 +27,10 @@ int main(void)
         assert(upload_reserve(dir, other) == 0);
     assert(upload_claim(dir, key, &duplicate) == 409);
     assert(upload_claim(dir, other, &claim) == 0);
-    assert(upload_finish(&claim, UPLOAD_RETRYABLE) == 0);
-    assert(upload_claim(dir, other, &duplicate) == 0);
-    assert(upload_finish(&duplicate, UPLOAD_UNCONFIRMED) == 0);
-    assert(upload_claim(dir, other, &claim) == 409);
+    EXPECT_RESULT(upload_finish(&claim, UPLOAD_RETRYABLE), 0, upload_claim(dir, other, &duplicate) == 0);
+    EXPECT_RESULT(upload_finish(&duplicate, UPLOAD_UNCONFIRMED), 0, upload_claim(dir, other, &claim) == 409);
     assert(unlinkat(dir, ".deneb-web-receipts", 0) == 0);
-    assert(symlinkat("missing", dir, ".deneb-web-receipts") == 0);
-    assert(upload_reserve(dir, key) < 0);
+    EXPECT_RESULT(symlinkat("missing", dir, ".deneb-web-receipts"), 0, upload_reserve(dir, key) < 0);
     assert(unlinkat(dir, ".deneb-web-receipts", 0) == 0);
     close(dir);
     assert(rmdir(path) == 0);

@@ -82,6 +82,14 @@ async function unusedPort() {
     return port;
 }
 
+// Check the completed request before inspecting its body or reusing a session.
+// Some routes need the reply itself to describe a failure.
+function expectStatus(reply, expected, message) {
+    const detail = typeof message === 'function' ? message(reply) : message;
+    assert.equal(reply.status, expected, detail);
+    return reply;
+}
+
 // Raw replies for the local API, UTF-8 for the tracked proxy. A split
 // upload must not start its response deadline until its last write.
 function startReply(options, timeout, message, {trackSocket, encoding} = {}) {
@@ -121,5 +129,6 @@ function previewCertificate(root, openssl, stdio) {
 }
 
 module.exports = {
+    expectStatus,
     signalExit, startService, stopService, startReply, localReply, previewCertificate, pollEvery, unusedPort, withFileSync
 };

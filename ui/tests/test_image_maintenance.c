@@ -58,8 +58,7 @@ static void check_release_button(void)
 
     char stable[DENEB_RELEASE_SIZE];
     release_reply("1.10.0\n\n200");
-    assert(deneb_check_release("1.9.999999", stable) == DENEB_RELEASE_NEWER);
-    assert(!strcmp(stable, "1.10.0"));
+    EXPECT_RESULT(deneb_check_release("1.9.999999", stable), DENEB_RELEASE_NEWER, !strcmp(stable, "1.10.0"));
     assert(deneb_check_release("1.10.0", stable) == DENEB_RELEASE_CURRENT);
     assert(deneb_check_release("2.0.0", stable) == DENEB_RELEASE_CURRENT);
     assert(deneb_check_release("abcdef012345", stable) == DENEB_RELEASE_DEVELOPMENT);
@@ -82,8 +81,7 @@ static void check_release_button(void)
     write_fixture("release-reply", embedded, sizeof(embedded) - 1);
     assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
     release_reply("1.2.3\n200");
-    write_fixture("fail", "", 0);
-    assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
+    EXPECT_AFTER(write_fixture("fail", "", 0), deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED);
     assert(!unlink("fail"));
     write_fixture("stall", "", 0);
     alarm(2);
@@ -119,8 +117,7 @@ static void check_update_text(void)
 static void check_usb(void)
 {
     assert(count_candidates() == 0);
-    assert(!mkdir("usb", 0700));
-    assert(count_candidates() == 0);
+    EXPECT_RESULT(mkdir("usb", 0700), 0, count_candidates() == 0);
     char image[100] = "test";
     memcpy(image + sizeof(image) - 72, "DENEB002", 8);
     write_fixture("usb/omega2.bin", image, sizeof(image));
@@ -131,19 +128,15 @@ static void check_usb(void)
     /* Identified by content: a Deneb envelope under the recovery file name.
      * After the envelope marker identifies it, usign decides the signature
      * before the record, metadata or payload is read. */
-    usign_exits(1);
-    assert(count_candidates() == (1 | 1 << INSTALL_FILE_DENEB_BAD_SIGNATURE << KIND_SHIFT));
+    EXPECT_AFTER(usign_exits(1), count_candidates() == (1 | 1 << INSTALL_FILE_DENEB_BAD_SIGNATURE << KIND_SHIFT));
     /* A valid signature over an invalid record still refuses the file. */
     usign_exits(0);
     assert(count_candidates() == (1 | 1 << INSTALL_FILE_WRONG_BOARD_OR_LAYOUT << KIND_SHIFT));
     /* A check that cannot run, or ends abnormally, is no verdict. */
-    usign_exits(2);
-    assert(count_candidates() == -1);
-    assert(!unlink("usign"));
-    assert(count_candidates() == -1);
+    EXPECT_AFTER(usign_exits(2), count_candidates() == -1);
+    EXPECT_RESULT(unlink("usign"), 0, count_candidates() == -1);
     usign_exits(1);
-    assert(!rename("update-key.pub", "key.saved"));
-    assert(count_candidates() == -1);
+    EXPECT_RESULT(rename("update-key.pub", "key.saved"), 0, count_candidates() == -1);
     assert(!rename("key.saved", "update-key.pub"));
     assert(count_candidates() == (1 | 1 << INSTALL_FILE_DENEB_BAD_SIGNATURE << KIND_SHIFT));
     /* Model a detached reader across Back and reopen. The global scan
@@ -178,10 +171,8 @@ static void check_usb(void)
     assert(!unlink("usb/omega2.bin"));
     assert(!unlink("usb/old.deneb") && !unlink("usb/link.deneb") && !unlink("usb/pipe.deneb"));
     screen_mgr_pop();
-    numbered_files("usb/%d", 0, 128, 0600, "", 0);
-    assert(count_candidates() == 0);
-    numbered_files("usb/%d", 128, 129, 0600, "", 0);
-    assert(count_candidates() == -1);
+    EXPECT_AFTER(numbered_files("usb/%d", 0, 128, 0600, "", 0), count_candidates() == 0);
+    EXPECT_AFTER(numbered_files("usb/%d", 128, 129, 0600, "", 0), count_candidates() == -1);
     numbered_files("usb/%d", 0, 129, 0, NULL, 0);
     assert(!rmdir("usb"));
 }
@@ -401,8 +392,7 @@ static void check_refusals(void)
     attempt_refused();
     button(0, 100);
     screen_mgr_push(&screen_factory_reset);
-    int upload = deneb_background_action_share(DENEB_SETUP_LOCK);
-    assert(upload >= 0);
+    int upload = checked_fd(deneb_background_action_share(DENEB_SETUP_LOCK));
     attempt_refused();
     EXPECT_SCREEN(screen_mgr_push(&screen_factory_reset), !dialog.card);
     assert(!close(upload));
@@ -431,8 +421,7 @@ static void simulate_power_cycle(void)
     dialog.lock = -1;
     /* Losing the process is insufficient. Only a fresh /tmp admits work. */
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
-    assert(!unlink(DENEB_SETUP_LOCK));
-    assert(!deneb_background_action_running(DENEB_SETUP_LOCK));
+    EXPECT_RESULT(unlink(DENEB_SETUP_LOCK), 0, !deneb_background_action_running(DENEB_SETUP_LOCK));
 }
 
 static void check_interrupted_reset(int step)

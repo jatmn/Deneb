@@ -36,8 +36,7 @@ static int verify_calls;
 static bool verify_fake(void *context, int fd, uint64_t length, const uint8_t signature[64])
 {
     ++verify_calls;
-    unsigned char *copy = malloc(length ? length : 1);
-    assert(copy);
+    unsigned char *copy = fixture_alloc(length ? length : 1);
     bool ok = install_read_at(fd, copy, length, 0);
     uint8_t expected[64];
     sign_bytes(copy, length, context, expected);
@@ -177,8 +176,7 @@ static void check_deneb(void)
 
     /* Damage anywhere in the signed bytes, including metadata digits. */
     size_t offsets[] = {0, 40, 64, 100, used - 81, used - 76, used - 72, used - 1};
-    unsigned char *original = malloc(used);
-    assert(original);
+    unsigned char *original = fixture_alloc(used);
     memcpy(original, data, used);
     for (size_t i = 0; i < sizeof(offsets) / sizeof(*offsets); ++i) {
         data[offsets[i]] ^= 1;
@@ -262,14 +260,12 @@ static void check_report(void)
     struct install_file_report report;
     signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
     size_t signed_payload = used - 80 - strlen(metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4"));
-    store("update.deneb");
-    assert(!*classify_reason("update.deneb", &report));
+    EXPECT_AFTER(store("update.deneb"), !*classify_reason("update.deneb", &report));
     assert(report.payload_size == signed_payload && report.kernel_size == 4);
     assert(!strcmp(report.os, "1.10.0") && !strcmp(report.controller, "2022.4.4"));
 
     data[0] ^= 1;
-    store("update.deneb");
-    assert(strstr(classify_reason("update.deneb", &report), "invalid signature"));
+    EXPECT_AFTER(store("update.deneb"), strstr(classify_reason("update.deneb", &report), "invalid signature"));
     assert(!report.payload_size && !*report.os);
 
     /* A second "os" member ahead of the real one is not the canonical record. */
@@ -282,8 +278,7 @@ static void check_report(void)
 
     reset();
     put("x", 1);
-    store("tiny.bin");
-    assert(!strcmp(classify_reason("tiny.bin", &report), "invalid update size"));
+    EXPECT_AFTER(store("tiny.bin"), !strcmp(classify_reason("tiny.bin", &report), "invalid update size"));
 
     char record[512];
     assert(!install_file_metadata("1.10.0", "2022.4.4", record, sizeof(record)));

@@ -77,8 +77,7 @@ static void test_reconnect(void)
 {
     deneb_print_service_t svc;
     deneb_status_monitor_t monitor = {0};
-    deneb_print_service_init(&svc);
-    assert(deneb_status_monitor_poll(&monitor, &svc, 0, false));
+    EXPECT_AFTER(deneb_print_service_init(&svc), deneb_status_monitor_poll(&monitor, &svc, 0, false));
     expect_offline(&svc);
     const int deadlines[] = {1000, 3000, 7000, 15000, 23000};
     for (unsigned i = 0; i < sizeof(deadlines) / sizeof(deadlines[0]); i++) {
@@ -96,8 +95,7 @@ static void test_reconnect(void)
     EXPECT_MONITOR(&monitor, &svc, 23100, false, deneb_flow_inflight(&svc.flow) == 3);
     assert(svc.status.head_report_count == 1 && isnan(svc.status.head_report_target));
     expect_offline(&svc);
-    report(peer, "B21.0/0.0@0\n");
-    assert(deneb_status_monitor_poll(&monitor, &svc, 23200, false));
+    EXPECT_AFTER(report(peer, "B21.0/0.0@0\n"), deneb_status_monitor_poll(&monitor, &svc, 23200, false));
     assert(svc.status.error.code == DENEB_ERROR_NONE && svc.status.bed_t_cur == 21);
 
     /* A real failing read, independently of the poll error path. */
@@ -113,11 +111,9 @@ static void test_reconnect(void)
     EXPECT_MONITOR(&monitor, &svc, 24299, false, !svc.serial_ready);
     EXPECT_MONITOR(&monitor, &svc, 24300, false, svc.serial_ready);
     expect_offline(&svc);
-    report(peer, "ok\nB:20 /0\n");
-    assert(!deneb_status_monitor_poll(&monitor, &svc, 24400, false));
+    EXPECT_AFTER(report(peer, "ok\nB:20 /0\n"), !deneb_status_monitor_poll(&monitor, &svc, 24400, false));
     expect_offline(&svc);
-    report(peer, "T:22 /0\n");
-    assert(deneb_status_monitor_poll(&monitor, &svc, 24500, false));
+    EXPECT_AFTER(report(peer, "T:22 /0\n"), deneb_status_monitor_poll(&monitor, &svc, 24500, false));
     assert(svc.status.head_report_count == 1 && svc.status.head_report_target == 0);
     assert(svc.status.error.code == DENEB_ERROR_NONE && svc.status.head_t_cur == 22);
 
@@ -152,8 +148,7 @@ static void test_controller_identity(void)
     unsigned char startup[30];
     assert(recv(peer, startup, 10, MSG_WAITALL) == 10 && !memcmp(startup + 4, "M105", 4));
     expect_quiet(peer);
-    report(peer, "ok\n");
-    assert(deneb_print_service_poll_motion(&svc) > 0);
+    EXPECT_AFTER(report(peer, "ok\n"), deneb_print_service_poll_motion(&svc) > 0);
     assert(recv(peer, startup, sizeof(startup), MSG_WAITALL) == sizeof(startup));
     report(peer, "FIRMWARE_NAME:Marlin\nok\nok\nok\n");
     EXPECT_MOTION_PROGRESS(&svc, !strcmp(svc.status.firmware, "Marlin") && !svc.status.pcb_id_valid);

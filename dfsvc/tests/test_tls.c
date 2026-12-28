@@ -335,17 +335,14 @@ static void assert_buffered_frames(ws_client_t *client)
     assert(upgrade_reads <= 4);
     char message[16];
     assert(mbedtls_net_poll(&client->net, MBEDTLS_NET_POLL_READ, 0) == 0);
-    assert(ws_wait_readable(client, 250) == 1);
-    assert(ws_read_text(client, message, sizeof(message)) == 1);
+    EXPECT_RESULT(ws_wait_readable(client, 250), 1, ws_read_text(client, message, sizeof(message)) == 1);
     expect_buffered_frame(client, "ok");
     assert(ws_send_control(client, 0x9, NULL, 0) == 0);
-    assert(ws_wait_readable(client, 1000) == 1);
-    assert(ws_read_text(client, message, sizeof(message)) == 1);
+    EXPECT_RESULT(ws_wait_readable(client, 1000), 1, ws_read_text(client, message, sizeof(message)) == 1);
     expect_buffered_frame(client, "one");
     expect_buffered_frame(client, "two");
     assert(ws_send_control(client, 0x9, NULL, 0) == 0);
-    assert(ws_wait_readable(client, 1000) == 1);
-    assert(ws_read_text(client, message, sizeof(message)) == 1);
+    EXPECT_RESULT(ws_wait_readable(client, 1000), 1, ws_read_text(client, message, sizeof(message)) == 1);
 }
 
 static void check_confirmation(ws_client_t *client, unsigned budget_ms)
@@ -414,8 +411,7 @@ static void disconnect_with_buffered_response(ws_client_t *client)
     void *service = zmq_socket(ctx, ZMQ_PAIR);
     void *bridge = zmq_socket(ctx, ZMQ_PAIR);
     assert(service && bridge);
-    assert(!zmq_bind(service, "inproc://df-bridge"));
-    assert(!zmq_connect(bridge, "inproc://df-bridge"));
+    EXPECT_RESULT(zmq_bind(service, "inproc://df-bridge"), 0, !zmq_connect(bridge, "inproc://df-bridge"));
     int timeout = 1000;
     assert(!zmq_setsockopt(bridge, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
     const char *source = "deneb/df-bridge/123";
@@ -450,8 +446,7 @@ static void assert_session_end(ws_client_t *client, unsigned cycle)
         disconnect_with_buffered_response(client);
         return;
     }
-    assert(ws_wait_readable(client, 1000) == 1);
-    assert(ws_read_text(client, message, sizeof(message)) < 0);
+    EXPECT_RESULT(ws_wait_readable(client, 1000), 1, ws_read_text(client, message, sizeof(message)) < 0);
 }
 
 static void assert_release_command(const test_tls_server_t *server, const char *port)
@@ -698,8 +693,7 @@ static void test_release(test_tls_server_t *server)
 int main(int argc, char **argv)
 {
     assert(argc == 5);
-    int n = snprintf(status_path, sizeof(status_path), "%s.status", argv[2]);
-    assert(n > 0 && (size_t)n < sizeof(status_path));
+    fixture_length(status_path, "%s.status", argv[2]);
     const char text[] = {'o', 'k', '\r', '\n'};
     const char bytes[] = {'o', 'k', '\0', 'x'};
     assert(ws_upgrade_header_is_text(text, sizeof(text)));
