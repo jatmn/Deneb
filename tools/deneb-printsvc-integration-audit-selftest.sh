@@ -150,7 +150,8 @@ reject_append web_completion_bypass web/src/backend_zmq.c \
 cp -R "$VALID_SOURCE" "$TMP_DIR/bed-preheat"
 printf '%s\n' 'const char *bad_bed_preheat(void) { return "\"pre_heat\":{\"active\":false}"; }' \
     > "$TMP_DIR/bed-preheat/common/print/printer_status_response.c"
-expect_failure rejects_bed_preheat_hardcode "$AUDIT" --source "$TMP_DIR/bed-preheat"
+expect_failure rejects_replaced_bed_helper "$AUDIT" --source "$TMP_DIR/bed-preheat"
+grep -Fxq 'FAIL: printer status response uses shared state rules' "$TMP_DIR/rejects_replaced_bed_helper.out"
 reject_append api_bed_preheat_hardcode web/src/api_printer.c \
     'const char *bad_api_bed_preheat(void) { return "{\"active\":false}"; }'
 reject_append lcd_raw_gcode_literal ui/src/backend_comm.c \

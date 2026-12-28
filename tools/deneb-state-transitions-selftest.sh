@@ -13,9 +13,11 @@ for result in 0 1; do
         for name in cleanup_tmp_deneb_packages backup_stock install_binary install_web_runtime \
             configure_digitalfactory_boot smoke_test_printsvc_tools install_motion_firmware_verify_cache \
             patch_motion_stack_boot_order smoke_test_printsvc_init_handoff smoke_test_binary \
-            install_config restart_live_deneb_ui prune_stock_wifi_portal prune_stock_menu_ui \
-            prune_stock_compile_all remove_legacy_validation_tools sleep; do
+            install_config restart_live_deneb_ui prune_stock_wifi_portal remove_legacy_validation_tools sleep; do
             printf '%s() { :; }\n' "$name"
+        done
+        for name in prune_stock_menu_ui prune_stock_compile_all; do
+            printf '%s() { touch "%s/%s-%s"; }\n' "$name" "$TASK_TMP" "$name" "$result"
         done
         printf 'schedule_reboot() { touch "%s/reboot-%s"; }\n' "$TASK_TMP" "$result"
         printf 'reboot_now() { touch "%s/reboot-%s"; }\n' "$TASK_TMP" "$result"
@@ -29,6 +31,8 @@ for result in 0 1; do
         [ "$result" -eq 1 ] || exit 1
     fi
 done
-[ -f "$TASK_TMP/reboot-0" ]
-[ ! -e "$TASK_TMP/reboot-1" ]
+for action in prune_stock_menu_ui prune_stock_compile_all reboot; do
+    [ -f "$TASK_TMP/$action-0" ]
+    [ ! -e "$TASK_TMP/$action-1" ]
+done
 printf '%s\n' 'Installer transition tests passed'

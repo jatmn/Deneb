@@ -32,8 +32,6 @@ cat > "$menu/machine_config.json" <<'EOF'
 {"type":"Ultimaker S1","material":"PLA","min_x":0.0,"max_x":220.0,"min_y":0.0,"max_y":208.0,"min_z":0.0,"max_z":207.0}
 EOF
 
-grep -q GCODE_DIR "$menu/menu_settings.py"
-grep -q "Ultimaker S1" "$menu/machine_config.json"
 cp "$menu/menu_settings.py" .
 cp "$menu/machine_config.json" .
 
