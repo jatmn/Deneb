@@ -217,8 +217,12 @@ endif()
 
 add_executable(deneb-printsvc-tests
     tests/test_printsvc.c
+    src/pending_job.c
+    ../common/print/pending_job_file.c
     ../common/print/pending_job_dispatch.c
 )
+# The status test watches every queue open, including reads by other suites.
+target_compile_definitions(deneb-printsvc-tests PRIVATE DENEB_PENDING_JOB_PATH="pending.json")
 # Test setup as well as checks use assert(), even in a Release host build.
 target_compile_options(deneb-printsvc-tests PRIVATE -UNDEBUG)
 target_link_libraries(deneb-printsvc-tests PRIVATE
