@@ -157,20 +157,23 @@
 /* Report the observed flag when a related field disagrees. */
 #define EXPECT_FLAG(flag, expected, effect) EXPECT_RESULT(!!(flag), (expected), (effect))
 
-/* Do not print through a mismatched buffer or revisit it after the next check. */
+/* Locate the first wrong byte without dumping the reply or reading a
+ * buffer again after a subsequent operation might have changed it. */
+#define EXPECT_TEXT_EQ(field, expected) do { \
+    const char *fixture_actual = (field); \
+    const char *fixture_wanted = (expected); \
+    if (strcmp(fixture_actual, fixture_wanted)) { \
+        size_t offset = 0; \
+        while (fixture_actual[offset] && fixture_actual[offset] == fixture_wanted[offset]) \
+            ++offset; \
+        fprintf(stderr, "%s:%d: %s: %s differs from %s at byte %zu\n", \
+                __FILE__, __LINE__, __func__, #field, #expected, offset); \
+        abort(); \
+    } \
+} while (0)
 #define EXPECT_STRING(field, expected, effect) do { \
-    const char *fixture_text_value = (field); \
-    const char *fixture_text_expected = (expected); \
-    const bool fixture_matches = !strcmp(fixture_text_value, fixture_text_expected); \
-    if (!fixture_matches) \
-        fprintf(stderr, "%s:%d: %s: %s did not match %s\n", \
-                __FILE__, __LINE__, __func__, #field, #expected); \
-    assert(fixture_matches); \
-    const bool fixture_effect = !!(effect); \
-    if (!fixture_effect) \
-        fprintf(stderr, "%s:%d: %s: with %s matching %s, expected %s\n", \
-                __FILE__, __LINE__, __func__, #field, #expected, #effect); \
-    assert(fixture_effect); \
+    EXPECT_TEXT_EQ(field, expected); \
+    FAIL_FIXTURE_IF(!(effect), "with %s matching %s, expected %s\n", #field, #expected, #effect); \
 } while (0)
 
 /* Stringize the original predicate at the call site, before expansion of

@@ -1239,19 +1239,13 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     run_pty_case(&installed, NULL, SIM_INSTALLED_FOREIGN_DIR, refused, 14);
     char path[4096];
     fixture_length(path, "%s/receipt-dir/motion-controller-firmware.sha256", dir);
-    FOR_FIXTURE_ROWS(i, failures, (static const struct {
-        sim_mode_t mode;
-        int status;
-        const char *message;
-    }),
-        { SIM_INSTALLED_BAD_PADDING, 10, bad_padding },
-        { SIM_INSTALLED_BAD_IDENTITY, 5, wrong_signature },
-        { SIM_INSTALLED_BAD_LEAVE, 9, bad_reply },
-        { SIM_INSTALLED_UART_FAILURE, 15, "Controller UART settings restoration failed\n" },
-    ) {
-        run_pty_case(&installed, NULL, failures[i].mode, failures[i].message, failures[i].status);
-        assert(fixture_missing(path));
-    }
+#define EXPECT_NO_RECEIPT(mode, code, message) \
+    EXPECT_AFTER(run_pty_case(&installed, NULL, mode, message, code), fixture_missing(path))
+    EXPECT_NO_RECEIPT(SIM_INSTALLED_BAD_PADDING, 10, bad_padding);
+    EXPECT_NO_RECEIPT(SIM_INSTALLED_BAD_IDENTITY, 5, wrong_signature);
+    EXPECT_NO_RECEIPT(SIM_INSTALLED_BAD_LEAVE, 9, bad_reply);
+    EXPECT_NO_RECEIPT(SIM_INSTALLED_UART_FAILURE, 15, "Controller UART settings restoration failed\n");
+#undef EXPECT_NO_RECEIPT
     const char *stage = "receipt-dir/.motion-controller-firmware.sha256.new";
     struct stat st;
     /* A staging file alone is no receipt and does not stop the check. A link
@@ -1392,24 +1386,18 @@ static void installed_repair_tests(const char *writer, const char *plain,
 
     /* None of these is a confirmed mismatch, or the attempt cannot be
      * recorded. Nothing is written and no attempt is used up. */
-    FOR_FIXTURE_ROWS(i, refused, (static const struct {
-        repair_faults_t fault;
-        const char *fsync_fault;
-        int status;
-        const char *message;
-    }),
-        { { .changed_read = 400 }, NULL, 19, "Controller readback is not repeatable\n" },
-        { { .other_chip = 1 }, NULL, 5, wrong_signature },
-        { { .other_chip = 2 }, NULL, 5, wrong_signature },
-        { { .silent_session = 2 }, NULL, 6, timeout_message },
-        { { 0 }, "file", 21, "Cannot record the controller write attempt\n" },
-        { { 0 }, "1", 21, "Cannot record the controller write attempt\n" },
-    ) {
-        run_repair(binary, write, hex, dir, refused[i].fsync_fault, refused[i].fault,
-                   refused[i].message, refused[i].status);
-        assert(repair.programs == 0 && repair.leaves == 0 && count_marks(root) == 0);
-        assert(memcmp(flash, other, sizeof(flash)) == 0);
-    }
+#define EXPECT_REFUSED_REPAIR(fault, sync, code, message) do { \
+    run_repair(binary, write, hex, dir, sync, (repair_faults_t){fault}, message, code); \
+    assert(repair.programs == 0 && repair.leaves == 0 && count_marks(root) == 0); \
+    assert(memcmp(flash, other, sizeof(flash)) == 0); \
+} while (0)
+    EXPECT_REFUSED_REPAIR(.changed_read = 400, NULL, 19, "Controller readback is not repeatable\n");
+    EXPECT_REFUSED_REPAIR(.other_chip = 1, NULL, 5, wrong_signature);
+    EXPECT_REFUSED_REPAIR(.other_chip = 2, NULL, 5, wrong_signature);
+    EXPECT_REFUSED_REPAIR(.silent_session = 2, NULL, 6, timeout_message);
+    EXPECT_REFUSED_REPAIR(0, "file", 21, "Cannot record the controller write attempt\n");
+    EXPECT_REFUSED_REPAIR(0, "1", 21, "Cannot record the controller write attempt\n");
+#undef EXPECT_REFUSED_REPAIR
     /* Both readbacks match the carried firmware after all. That is the proof
      * of the ordinary check, twice: the receipt follows, without a write. */
     memcpy(flash, carried, sizeof(carried));

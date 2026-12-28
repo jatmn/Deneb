@@ -963,13 +963,16 @@ reject_ram "offline verifier in probe" "missing readback-only controller probe"
 cp "$tmp/probe" "$verifier"
 expect_pass "manual AVR readback" "$root" "$manifest"
 "$verifier" --inspect 3<"$hex" | grep -q '^Offline HEX:'
+# Read the image through fd 3. The descriptor checks also get fd 4, never a device.
+reject_verifier() {
+    local errors="$tmp/$1.err" expected=$2 message=$3 status=0
+    shift 3
+    "$verifier" "$@" </dev/null 2>"$errors" || status=$?
+    [[ $status == "$expected" && $(<"$errors") == "$message" ]] ||
+        fail_policy_check "expected verifier rejection for $* (status $expected, got $status): $message"
+}
 for forbidden in --write-flash --cache-fd --baud --reset --session --inspect --program-stock --recover-stock; do
-    status=0
-    "$verifier" --probe "$forbidden" 3<"$hex" </dev/null 2>"$tmp/probe.err" || status=$?
-    if [[ $status != 2 || $(<"$tmp/probe.err") != "Usage: $verifier --inspect or --probe (readback only)" ]]; then
-        echo "Expected probe option rejection for $forbidden" >&2
-        exit 1
-    fi
+    reject_verifier probe 2 "Usage: $verifier --inspect or --probe (readback only)" --probe "$forbidden" 3<"$hex"
 done
 profile_args=(--avr-program)
 reject_ram "probe in programmer build" "missing pinned stock programmer"
@@ -981,15 +984,9 @@ sed -E '1s/^(:10000000)(..)(..)/\1\3\2/' "$hex" > "$tmp/changed.hex"
 ! cmp -s "$hex" "$tmp/changed.hex" || exit 1
 "$tmp/inspect" --inspect 3<"$tmp/changed.hex" | grep -q '^Offline HEX: 71816 data bytes, 281 pages, exclusive end 0x11900$'
 for op in --program-stock --recover-stock; do
-    status=0
-    "$verifier" "$op" 3<"$tmp/changed.hex" 4>/dev/null </dev/null 2>"$tmp/program.err" || status=$?
-    [[ $status == 3 && $(<"$tmp/program.err") == 'Expected the pinned stock application' ]] || exit 1
-    status=0
-    "$verifier" "$op" 3<"$hex" 4>/dev/null </dev/null 2>"$tmp/program.err" || status=$?
-    [[ $status == 4 && $(<"$tmp/program.err") == 'Expected controller UART and reset descriptors' ]] || exit 1
-    status=0
-    "$verifier" "$op" --probe 3<"$hex" </dev/null 2>"$tmp/program.err" || status=$?
-    [[ $status == 2 && $(<"$tmp/program.err") == "Usage: $verifier --inspect | --probe | --program-stock | --recover-stock" ]] || exit 1
+    reject_verifier program 3 'Expected the pinned stock application' "$op" 3<"$tmp/changed.hex" 4>/dev/null
+    reject_verifier program 4 'Expected controller UART and reset descriptors' "$op" 3<"$hex" 4>/dev/null
+    reject_verifier program 2 "Usage: $verifier --inspect | --probe | --program-stock | --recover-stock" "$op" --probe 3<"$hex"
 done
 profile_args=(--avr-probe)
 reject_ram "programmer in probe image" "unexpected stock controller programmer"

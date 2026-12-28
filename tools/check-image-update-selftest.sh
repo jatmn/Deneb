@@ -21,10 +21,7 @@ sign_fixture() {
           controller_sha256:"84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5"}' > metadata
     if [[ ${3:-} == wrong ]]; then sed -i "s/2022.4.4/2022.4.5/" metadata; fi
     if [[ ${3:-} == duplicate ]]; then sed -i 's/^{/{"os":"1.0.0",/' metadata; fi
-    cat image metadata > signed
-    printf '%08dDENEB002' "$(stat -c %s metadata)" >> signed
-    openssl pkeyutl -sign -inkey private -rawin -in signed -out signature
-    cat signed signature > update
+    sign_update_fixture metadata signed
 }
 check() { bash "$here/check-image-update.sh" "$@" >result 2>&1; }
 expect_failure() {
@@ -170,17 +167,16 @@ cp image update
 refuse 'invalid signature' raw-openwrt
 tar -cf update image
 refuse 'invalid signature' unknown
-sign_fixture onion,omega2p 1.10.0
-refuse 'invalid update metadata' wrong-board-or-layout
-sign_fixture ultimaker,um2-connect 01.2.3
-refuse 'version components' wrong-board-or-layout
+reject_metadata() {
+    sign_fixture "${@:2}"
+    refuse "$1" wrong-board-or-layout
+}
+reject_metadata 'invalid update metadata' onion,omega2p 1.10.0
+reject_metadata 'version components' ultimaker,um2-connect 01.2.3
 pack_update onion_omega2p
-sign_fixture ultimaker,um2-connect 1.10.0
-refuse 'printer profile' wrong-board-or-layout
-sign_fixture ultimaker,um2-connect 1.10.0 wrong
-refuse "controller package version" wrong-board-or-layout
-sign_fixture ultimaker,um2-connect 1.10.0 duplicate
-refuse 'invalid update metadata' wrong-board-or-layout
+reject_metadata 'printer profile' ultimaker,um2-connect 1.10.0
+reject_metadata 'controller package version' ultimaker,um2-connect 1.10.0 wrong
+reject_metadata 'invalid update metadata' ultimaker,um2-connect 1.10.0 duplicate
 printf x >> "tree/$controller_path"
 pack_update ultimaker_um2-connect
 sign_fixture ultimaker,um2-connect 1.10.0

@@ -15,13 +15,6 @@ umask 077
 install_workspace
 mkdir scratch
 version() { bash "$version_sh" "$@"; }
-# Run a refused command and check its message.
-refused() {
-    local reason=$1
-    shift
-    if "$@" >out 2>&1; then fail "accepted: $*"; fi
-    grep -Fq -- "$reason" out || { cat out >&2; fail "expected '$reason' from: $*"; }
-}
 
 # 1. The release grammar. The C rule must accept exactly the same releases,
 # so the touchscreen, the release check and signed metadata agree with the
@@ -62,20 +55,20 @@ test_id=0.0.0-test+0123456789ab
 [[ $(DENEB_RELEASE_VERSION='' version resolve "$commit" true) == "$test_id.dirty" ]]
 [[ $(DENEB_RELEASE_VERSION=1.2.3 version resolve "$commit" false) == 1.2.3 ]]
 for v in 01.2.3 v1.2.3 0.0.0 1000000.0.0 1.2 $'1.2.3\n' "$test_id"; do
-    DENEB_RELEASE_VERSION=$v refused 'DENEB_RELEASE_VERSION must be MAJOR.MINOR.PATCH' version resolve "$commit" false
+    DENEB_RELEASE_VERSION=$v reject 'DENEB_RELEASE_VERSION must be MAJOR.MINOR.PATCH' version resolve "$commit" false
 done
-DENEB_RELEASE_VERSION=1.2.3 refused 'needs a clean checkout' version resolve "$commit" true
+DENEB_RELEASE_VERSION=1.2.3 reject 'needs a clean checkout' version resolve "$commit" true
 for args in "${commit:0:12} false" "${commit^^} false" "$commit yes" "$commit-dirty true"; do
     # Word splitting is intended: two fixed arguments.
     # shellcheck disable=SC2086
-    refused 'expected a 40-digit commit' version resolve $args
+    reject 'expected a 40-digit commit' version resolve $args
 done
 for v in "$test_id" "$test_id.dirty"; do
     deneb_version_image "$v" || fail "test identity $v is not an image version"
     if deneb_version_release "$v"; then fail "test identity $v is a release"; fi
     [[ $(version metadata "$v") == 0.0.0 ]] || fail "test identity $v does not sign as 0.0.0"
     # The touchscreen's version rule cannot order the identity itself.
-    refused 'version components' install_file_check scratch decision "$v" 1.2.3
+    reject 'version components' install_file_check scratch decision "$v" 1.2.3
 done
 for v in "${good[@]}"; do
     [[ $(version metadata "$v") == "$v" ]]
@@ -83,15 +76,15 @@ for v in "${good[@]}"; do
     [[ $(install_file_check scratch decision 0.0.0 "$v") == upgrade ]] || fail "$v is not newer than 0.0.0"
 done
 for v in 0.0.0 1.2 "$test_id.other" ''; do
-    refused 'invalid image version' version metadata "$v"
+    reject 'invalid image version' version metadata "$v"
 done
 version agree 1.2.3 1.2.3
 version agree "$test_id" 0.0.0
 version agree "$test_id.dirty" 0.0.0
-refused 'signed version 1.2.4 does not match image version 1.2.3' version agree 1.2.3 1.2.4
-refused 'which signs as 0.0.0' version agree "$test_id" 0.0.1
-refused 'does not match' version agree "$test_id" "$test_id"
-refused 'invalid image version' version agree 0.0.0 0.0.0
+reject 'signed version 1.2.4 does not match image version 1.2.3' version agree 1.2.3 1.2.4
+reject 'which signs as 0.0.0' version agree "$test_id" 0.0.1
+reject 'does not match' version agree "$test_id" "$test_id"
+reject 'invalid image version' version agree 0.0.0 0.0.0
 echo 'PASS: test identities sign as 0.0.0 and never order above a release'
 
 # 3. The build-info record is deterministic and canonical.
@@ -108,23 +101,24 @@ version record "$test_id" "$commit" v25.12.6 "$openwrt" "$feed" 0 > test-record
 jq -e '.release == false and .source_date_epoch == 0' test-record >/dev/null
 version record "$test_id.dirty" "$commit-dirty" v25.12.6 "$openwrt" "$feed" 1700000000 > dirty-record
 jq -e --arg commit "$commit-dirty" '.commit == $commit and .release == false' dirty-record >/dev/null
+# Omitted pins and epoch use the known-good values. An empty argument is a test input.
 record_case() {
-    refused "$1" version record "${@:2}"
+    reject "$1" version record "$2" "$3" "${4-v25.12.6}" "${5-$openwrt}" "${6-$feed}" "${7-1}"
 }
-record_case 'does not name commit' "0.0.0-test+${openwrt:0:12}" "$commit" v25.12.6 "$openwrt" "$feed" 1
-record_case 'does not name commit' "$test_id.dirty" "$commit" v25.12.6 "$openwrt" "$feed" 1
-record_case 'does not name commit' "$test_id" "$commit-dirty" v25.12.6 "$openwrt" "$feed" 1
-record_case 'needs a clean commit' 1.2.3 "$commit-dirty" v25.12.6 "$openwrt" "$feed" 1
-record_case 'invalid image version' 01.2.3 "$commit" v25.12.6 "$openwrt" "$feed" 1
+record_case 'does not name commit' "0.0.0-test+${openwrt:0:12}" "$commit"
+record_case 'does not name commit' "$test_id.dirty" "$commit"
+record_case 'does not name commit' "$test_id" "$commit-dirty"
+record_case 'needs a clean commit' 1.2.3 "$commit-dirty"
+record_case 'invalid image version' 01.2.3 "$commit"
 for epoch in -1 1.5 01 '' 1e9 1234567890123; do
     record_case 'source date epoch' 1.2.3 "$commit" v25.12.6 "$openwrt" "$feed" "$epoch"
 done
 for tag in '' 'v1 2' ../v1 '"v1"'; do
-    record_case 'OpenWrt pin' 1.2.3 "$commit" "$tag" "$openwrt" "$feed" 1
+    record_case 'OpenWrt pin' 1.2.3 "$commit" "$tag"
 done
-record_case 'OpenWrt pin' 1.2.3 "${commit^^}" v25.12.6 "$openwrt" "$feed" 1
-record_case 'OpenWrt pin' 1.2.3 "$commit" v25.12.6 "${openwrt:1}" "$feed" 1
-record_case 'OpenWrt pin' 1.2.3 "$commit" v25.12.6 "$openwrt" "$feed-dirty" 1
+record_case 'OpenWrt pin' 1.2.3 "${commit^^}"
+record_case 'OpenWrt pin' 1.2.3 "$commit" v25.12.6 "${openwrt:1}"
+record_case 'OpenWrt pin' 1.2.3 "$commit" v25.12.6 "$openwrt" "$feed-dirty"
 echo 'PASS: build-info is byte-identical across runs and refuses inconsistent identities'
 
 # 4. The finished root filesystem reports the build's version everywhere.
@@ -153,31 +147,31 @@ for v in 1.2.3 "$test_id" "$test_id.dirty"; do
     version check-rootfs root "$v"
 done
 rootfs 1.2.3
-refused 'says 1.2.3, the build is 1.2.4' version check-rootfs root 1.2.4
+reject 'says 1.2.3, the build is 1.2.4' version check-rootfs root 1.2.4
 rm root/etc/deneb/version
-refused 'missing or invalid /etc/deneb/version' version check-rootfs root 1.2.3
+reject 'missing or invalid /etc/deneb/version' version check-rootfs root 1.2.3
 for text in '1.2.3' $'1.2.3\n\n' $'1.2.3\r\n' $'1.2.3\n1.2.3\n' $'01.2.3\n' $' 1.2.3\n'; do
     printf '%s' "$text" > root/etc/deneb/version
-    refused 'missing or invalid /etc/deneb/version' version check-rootfs root 1.2.3
+    reject 'missing or invalid /etc/deneb/version' version check-rootfs root 1.2.3
 done
 printf '1.2.3\0\n' > root/etc/deneb/version
-refused 'missing or invalid /etc/deneb/version' version check-rootfs root 1.2.3
+reject 'missing or invalid /etc/deneb/version' version check-rootfs root 1.2.3
 printf '1.2.3\n' > saved-version
 ln -sf ../../saved-version root/etc/deneb/version
-refused 'missing or invalid /etc/deneb/version' version check-rootfs root 1.2.3
+reject 'missing or invalid /etc/deneb/version' version check-rootfs root 1.2.3
 for program in "${deneb_version_programs[@]##*/}"; do
     rootfs 1.2.3
     printf 'ELF\0v1.2.3\0version 1.2.3 built\0' > "root/usr/bin/$program"
-    refused "/usr/bin/$program does not report 1.2.3" version check-rootfs root 1.2.3
+    reject "/usr/bin/$program does not report 1.2.3" version check-rootfs root 1.2.3
     rootfs 1.2.3
     printf '%s\0' "$test_id" >> "root/usr/bin/$program"
-    refused "/usr/bin/$program also carries $test_id" version check-rootfs root 1.2.3
+    reject "/usr/bin/$program also carries $test_id" version check-rootfs root 1.2.3
     rootfs "$test_id"
     printf '%s.dirty\0' "$test_id" >> "root/usr/bin/$program"
-    refused "also carries $test_id.dirty" version check-rootfs root "$test_id"
+    reject "also carries $test_id.dirty" version check-rootfs root "$test_id"
     rootfs 1.2.3
     rm "root/usr/bin/$program"
-    refused "/usr/bin/$program does not report" version check-rootfs root 1.2.3
+    reject "/usr/bin/$program does not report" version check-rootfs root 1.2.3
 done
 echo 'PASS: the version file and every program that prints the version must report the build version'
 
@@ -233,37 +227,34 @@ check signed/test.deneb 1.2.2 > out
 grep -Fq 'OS=upgrade' out
 rm -r signed
 for v in 1.2.4 1.2.2 0.0.0 "$test_id"; do
-    refused "does not match image version 1.2.3" prepare "$v"
+    reject "does not match image version 1.2.3" prepare "$v"
     [[ ! -e signed ]] || fail "wrote a package signed as $v"
 done
 product "$test_id"$'\n'
 prepare 0.0.0 >/dev/null
 check signed/test.deneb 0.0.1 > out
 grep -Fq 'OS=keep' out || fail 'a test image ordered above release 0.0.1'
-refused "does not match image version $test_id, which signs as 0.0.0" prepare 0.0.1
+reject "does not match image version $test_id, which signs as 0.0.0" prepare 0.0.1
 product ''
-refused 'cannot read the image version file /etc/deneb/version' prepare 1.2.3
+reject 'cannot read the image version file /etc/deneb/version' prepare 1.2.3
 for text in $'01.2.3\n' $'1.2.3\n1.2.3\n' '1.2.3' $'0.0.0\n'; do
     product "$text"
-    refused 'invalid image version file /etc/deneb/version' prepare 1.2.3
+    reject 'invalid image version file /etc/deneb/version' prepare 1.2.3
 done
 # Metadata signed outside prepare-image-update.sh: the verifier refuses an
 # image whose version differs from the signed one.
 product $'1.2.3\n'
 sign_as() {
     install_file_check scratch metadata "$1" 2022.4.4 > record
-    cat image record > signed-image
-    printf '%08dDENEB002' "$(stat -c %s record)" >> signed-image
-    openssl pkeyutl -sign -inkey private -rawin -in signed-image -out signature
-    cat signed-image signature > update
+    sign_update_fixture record signed-image
 }
 sign_as 1.2.3
 check update 1.2.2 > out
 sign_as 1.2.4
-refused 'signed version 1.2.4 does not match image version 1.2.3' check update 1.2.2
+reject 'signed version 1.2.4 does not match image version 1.2.3' check update 1.2.2
 product ''
 sign_as 1.2.3
-refused 'cannot read the image version file' check update 1.2.2
+reject 'cannot read the image version file' check update 1.2.2
 echo 'PASS: signed metadata must carry the version the image reports'
 
 # 6. Host builds name test builds with common/deneb_version.cmake. Its name

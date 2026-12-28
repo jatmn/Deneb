@@ -107,8 +107,7 @@ static void check(const char *content, const char *prefix)
     assert(!uname(&os) && sscanf(os.release, "%24[0-9.]", kernel) == 1);
     EXPECT_AFTER(snprintf(expected, sizeof(expected), "%s%s", prefix, kernel), !strcmp(platform, expected));
     assert(!strstr(platform, "Stock") && !strstr(platform, "extra"));
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(card, 3)),
-                   locale_get("about.description")));
+    EXPECT_TEXT_EQ(lv_label_get_text(lv_obj_get_child(card, 3)), locale_get("about.description"));
     screen_about.destroy();
     lv_obj_delete(page);
     EXPECT_WHEN(content, !unlink(DENEB_OS_RELEASE));

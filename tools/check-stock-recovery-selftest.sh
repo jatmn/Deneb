@@ -40,13 +40,13 @@ reject_ram 2 'usage:' 352441c2 "$sha"
 reject_ram 2 'usage:' 3 352441c2
 reject_ram 2 'usage:' 3 352441c2 "$sha" extra
 # The archive and staged file precede all three RAM fields in these cases.
-reject_ram 1 'exact full-length RAM CRC' '' 352441c2 "$sha"
-reject_ram 1 'exact full-length RAM CRC' a0f501 352441c2 "$sha"
-reject_ram 1 'exact full-length RAM CRC' 4 352441c2 "$sha"
+for bytes in '' a0f501 4; do
+    reject_ram 1 'exact full-length RAM CRC' "$bytes" 352441c2 "$sha"
+done
 reject_ram 1 'exact full-length RAM CRC' 3 352441c3 "$sha"
-reject_ram 1 'RAM SHA-256 mismatch' 3 352441c2 "0${sha:1}"
-reject_ram 1 'RAM SHA-256 mismatch' 3 352441c2 "${sha:1}"
-reject_ram 1 'RAM SHA-256 mismatch' 3 352441c2 "${sha}0"
+for digest in "0${sha:1}" "${sha:1}" "${sha}0"; do
+    reject_ram 1 'RAM SHA-256 mismatch' 3 352441c2 "$digest"
+done
 reject verify_archive "${fixture[@]}" 352441c3 "$tmp/test.img"
 reject verify_archive "${fixture[@]}" 352441c2 "$tmp/test.img" "$tmp/test.img"
 cp "$tmp/data" "$tmp/abc"
@@ -57,9 +57,9 @@ truncate -s 21263973 "$tmp/data"
 reject bash "$here/check-stock-recovery.sh" "$tmp/data"
 check_ram 0x14400B3 458213e4 "$sha" 14400b3 458213e4 "$sha"
 reject check_ram 14400b2 458213e4 "$sha" 14400b3 458213e4 "$sha"
-reject check_ram 14400b3 458213e "$sha" 14400b3 458213e4 "$sha"
-reject check_ram 14400b3 458213e5 "$sha" 14400b3 458213e4 "$sha"
-reject check_ram 14400b3 '458213e4extra' "$sha" 14400b3 458213e4 "$sha"
+for crc in 458213e 458213e5 458213e4extra; do
+    reject check_ram 14400b3 "$crc" "$sha" 14400b3 458213e4 "$sha"
+done
 echo 'PASS: recovery file and exact CRC-32 and SHA-256 checks'
 
 # A synthetic stock payload, with markers on both sides of the overlay
@@ -173,16 +173,15 @@ compare_sequence > log
 grep -Fxq 'PREBOOT to AFTER  trailer=unchanged overlay_tail=changed' log
 [[ $(tail -n1 log) == 'payload=unchanged Stock already matched. No write shown.' ]]
 
+reject_offset() {
+    put_byte "$capture.bin" "$1" X
+    reject_sequence "$2"
+    cp before.bin "$capture.bin"
+}
 for capture in preboot after; do
-    for offset in 0x4ffff 0x148ffff 0x1f80000; do
-        put_byte "$capture.bin" "$((offset))" X
-        case $offset in
-            0x4ffff) reject_sequence "$capture dump bootloader" ;;
-            0x148ffff) reject_sequence 'differs from stock' ;;
-            0x1f80000) reject_sequence "$capture dump user partition" ;;
-        esac
-        cp before.bin "$capture.bin"
-    done
+    reject_offset "$((0x4ffff))" "$capture dump bootloader"
+    reject_offset "$((0x148ffff))" 'differs from stock'
+    reject_offset "$((0x1f80000))" "$capture dump user partition"
 done
 put_byte preboot.bin $((0x1490000 + 178)) X
 reject_sequence 'readback firmware payload differs'
@@ -190,10 +189,10 @@ truncate -s 33554431 preboot.bin
 reject_sequence '32 MiB preboot dump'
 ln -sf abc preboot.bin
 reject_sequence 'regular preboot dump'
-ln -f before.bin preboot.bin
-reject_sequence 'separate preboot dump'
-ln -f after.bin preboot.bin
-reject_sequence 'separate preboot dump'
+for original in before.bin after.bin; do
+    ln -f "$original" preboot.bin
+    reject_sequence 'separate preboot dump'
+done
 rm preboot.bin
 echo 'PASS: full preboot payload, post-boot prefix and overlay changes across three captures'
 
@@ -208,10 +207,10 @@ for offset in 0 0x30000 0x4ffff 0x50000 0x148ffff 0x1f80000 0x1ffffff; do
         reject_both 'user partition differs'
     fi
 done
-truncate -s 33554431 after.bin
-reject_both '32 MiB after dump'
-truncate -s 33554433 after.bin
-reject_both '32 MiB after dump'
+for bytes in 33554431 33554433; do
+    truncate -s "$bytes" after.bin
+    reject_both '32 MiB after dump'
+done
 rm after.bin
 ln -s abc after.bin
 reject_both 'regular after dump'

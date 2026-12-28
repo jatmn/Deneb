@@ -52,11 +52,18 @@ pack_update() {
     cat header kernel fs info > image
     seal
 }
+# The version and update suites supply different metadata to the same envelope.
+sign_update_fixture() {
+    cat image "$1" > "$2"
+    printf '%08dDENEB002' "$(stat -c %s "$1")" >> "$2"
+    openssl pkeyutl -sign -inkey private -rawin -in "$2" -out signature
+    cat "$2" signature > update
+}
 reject() {
     local reason=$1
     shift
-    if "$@" >log 2>&1; then fail "accepted $reason"; fi
-    grep -Fq "$reason" log || { cat log >&2; fail "expected $reason"; }
+    if "$@" >log 2>&1; then fail "accepted $reason: $*"; fi
+    grep -Fq -- "$reason" log || { cat log >&2; fail "expected $reason from: $*"; }
 }
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     install_workspace

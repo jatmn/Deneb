@@ -700,8 +700,12 @@ static void check_notice(void *pub, uint64_t *previous, const char *active, cons
 
 /* Cura takes Pause away for "pre_print" and "pausing". The other job routes
  * keep "printing". */
-static void check_cluster_job(const char *expected)
+static void check_cluster_job(void *pub, const char *req, const char *extra, const char *expected)
 {
+    publish_until(pub, fixture_text(256,
+        "10001<{\"manualId\":\"9\",\"manualState\":%d,\"req\":\"%s\","
+        "\"denebActive\":%s,\"file\":\"same.gcode\"%s}", (int)DENEB_MANUAL_COMPLETE,
+        req, expected ? "true" : "false", extra), DENEB_MANUAL_COMPLETE);
     deneb_print_job_summary_t job, plain;
     char json[1024], field[32];
     backend_zmq_get_job_summary(&plain);
@@ -717,22 +721,12 @@ static void check_cluster_job(const char *expected)
 
 static void test_cluster_job_states(void *pub)
 {
-    FOR_FIXTURE_ROWS(i, cases, (const struct {
-        const char *req, *extra, *expected;
-    }),
-        {DENEB_PRINT_REQ_PREPARE, ",\"pauseUnavailable\":true", "pre_print"},
-        {DENEB_PRINT_REQ_PREPARE, "", "printing"},
-        {DENEB_PRINT_REQ_PAUSING, "", "pausing"},
-        {DENEB_PRINT_REQ_PAUSED, "", "paused"},
-        {DENEB_PRINT_REQ_ABORTING, ",\"pauseUnavailable\":true", "printing"},
-        {DENEB_PRINT_REQ_IDLE, "", NULL},
-    ) {
-        publish_until(pub, fixture_text(256,
-            "10001<{\"manualId\":\"9\",\"manualState\":%d,\"req\":\"%s\","
-            "\"denebActive\":%s,\"file\":\"same.gcode\"%s}", (int)DENEB_MANUAL_COMPLETE,
-            cases[i].req, cases[i].expected ? "true" : "false", cases[i].extra), DENEB_MANUAL_COMPLETE);
-        check_cluster_job(cases[i].expected);
-    }
+    check_cluster_job(pub, DENEB_PRINT_REQ_PREPARE, ",\"pauseUnavailable\":true", "pre_print");
+    check_cluster_job(pub, DENEB_PRINT_REQ_PREPARE, "", "printing");
+    check_cluster_job(pub, DENEB_PRINT_REQ_PAUSING, "", "pausing");
+    check_cluster_job(pub, DENEB_PRINT_REQ_PAUSED, "", "paused");
+    check_cluster_job(pub, DENEB_PRINT_REQ_ABORTING, ",\"pauseUnavailable\":true", "printing");
+    check_cluster_job(pub, DENEB_PRINT_REQ_IDLE, "", NULL);
 }
 
 static void test_job_run(void *pub, uint64_t *previous)

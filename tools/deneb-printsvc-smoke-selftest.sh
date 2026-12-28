@@ -37,18 +37,24 @@ expect_failure() {
 
 # Apply each fault to a fresh copy of the valid evidence. Both the standalone
 # verifier and the stock comparison must independently reject the result.
-reject_native_summary() {
-    verifier_case=$1
-    fault=${verifier_case#verify_rejects_}
-    shift
+reject_summary() {
+    source_summary=$1
+    fault=$2
+    shift 2
     invalid_summary="$TMP_DIR/$fault.summary"
-    "$@" "$NATIVE_SUMMARY" > "$invalid_summary"
-    expect_failure "$verifier_case" sh "$VERIFY" --full "$invalid_summary"
-    expect_failure "compare_rejects_$fault" sh "$COMPARE" "$STOCK_SUMMARY" "$invalid_summary"
+    "$@" "$source_summary" > "$invalid_summary"
+    if [ "$source_summary" = "$NATIVE_SUMMARY" ]; then
+        expect_failure "verify_rejects_$fault" sh "$VERIFY" --full "$invalid_summary"
+        set -- "$STOCK_SUMMARY" "$invalid_summary"
+    else
+        expect_failure "verify_rejects_$fault" sh "$VERIFY" --stock --resources "$invalid_summary"
+        set -- "$invalid_summary" "$NATIVE_SUMMARY"
+    fi
+    expect_failure "compare_rejects_$fault" sh "$COMPARE" "$@"
 }
 
 reject_missing_phase() {
-    reject_native_summary "$1" grep -v "phase=$2 "
+    reject_summary "$NATIVE_SUMMARY" "${1#verify_rejects_}" grep -v "phase=$2 "
 }
 
 # reject_phase CHECK FAULT PHASE EDIT [VERIFIER_FLAGS...]
@@ -60,21 +66,19 @@ reject_phase() {
     edit="/phase=$3 /$4"
     shift 4
     case "$check" in
-        both)
-            reject_native_summary "verify_rejects_$fault" sed "$edit"
-            return
-            ;;
-        verify) tool="$VERIFY" ;;
-        compare)
-            tool="$COMPARE"
-            set -- "$@" "$STOCK_SUMMARY"
+        both) reject_summary "$NATIVE_SUMMARY" "$fault" sed "$edit" ;;
+        verify|compare)
+            case_name="${check}_rejects_$fault"
+            invalid_summary="$TMP_DIR/$case_name.summary"
+            sed "$edit" "$NATIVE_SUMMARY" > "$invalid_summary"
+            if [ "$check" = verify ]; then
+                expect_failure "$case_name" sh "$VERIFY" "$@" "$invalid_summary"
+            else
+                expect_failure "$case_name" sh "$COMPARE" "$@" "$STOCK_SUMMARY" "$invalid_summary"
+            fi
             ;;
         *) echo "Unknown summary check: $check" >&2; exit 1 ;;
     esac
-    case_name="${check}_rejects_$fault"
-    invalid_summary="$TMP_DIR/$case_name.summary"
-    sed "$edit" "$NATIVE_SUMMARY" > "$invalid_summary"
-    expect_failure "$case_name" sh "$tool" "$@" "$invalid_summary"
 }
 
 cleanup() {
@@ -242,13 +246,13 @@ sh "$SMOKE" --summary-parser-selftest \
     --log "$TMP_DIR/parser.log" \
     --summary "$TMP_DIR/parser.summary"
 
-reject_native_summary verify_rejects_missing_active_stop \
+reject_summary "$NATIVE_SUMMARY" missing_active_stop \
     sed 's/native_stop_allowed:true/native_stop_allowed:false/g'
 
 # The native source audit checks this safety-plan rejection by name.
 reject_missing_phase verify_rejects_missing_physical_safety active-abort-safety
 
-reject_native_summary verify_rejects_missing_initial_idle \
+reject_summary "$NATIVE_SUMMARY" missing_initial_idle \
     sed '/phase=status-initial /s/status=idle/status=printing/; /phase=status-initial /s/status:idle/status:printing/; /phase=printer-initial /s/native_active:false/native_active:true/; /phase=printer-initial /s/native_stop_allowed:false/native_stop_allowed:true/'
 
 hide_stop='s/native_stop_allowed:true/native_stop_allowed:false/'
@@ -284,7 +288,7 @@ reject_phase both cura_job_abort_draining_idle_still_active status-cura-job-abor
 reject_phase both preheat_abort_draining_stop_enabled printer-preheat-abort-draining "$show_stop"
 reject_phase both active_aborted_stop_stuck printer-active-aborted "$show_stop"
 
-reject_native_summary verify_rejects_non_native_only_route \
+reject_summary "$NATIVE_SUMMARY" non_native_only_route \
     sed 's/native_only_route:true/native_only_route:false/g'
 
 reject_phase verify missing_client_proof client-cura-printers 'd' --client-proof
@@ -292,7 +296,7 @@ reject_phase both boot_sync_json_status boot-sync-ready 's/status=idle/status={s
 reject_phase compare native_firmware_fallback firmware-proof 's/firmware=Apr_30_2020/firmware=none/'
 reject_phase verify zero_nozzle_temp firmware-proof 's/nozzle_current=32.8/nozzle_current=0.0/' --firmware-proof
 
-reject_native_summary verify_rejects_returned_stock_driver \
+reject_summary "$NATIVE_SUMMARY" returned_stock_driver \
     awk '
         { print }
         /snapshot=service-restarted/ {
@@ -305,28 +309,19 @@ expect_failure compare_rejects_missing_stock_python_baseline \
     sh "$COMPARE" \
     "$TMP_DIR/stock-missing-python.summary" "$NATIVE_SUMMARY"
 
-reject_stock_summary() {
-    case_name=$1
-    shift
-    altered="$TMP_DIR/$case_name.summary"
-    "$@" "$STOCK_SUMMARY" > "$altered"
-    expect_failure "verify_rejects_$case_name" sh "$VERIFY" --stock --resources "$altered"
-    expect_failure "compare_rejects_$case_name" sh "$COMPARE" "$altered" "$NATIVE_SUMMARY"
-}
-
-reject_stock_summary stock_native_also_running \
+reject_summary "$STOCK_SUMMARY" stock_native_also_running \
     sed '/phase=stock-driver-process /s/deneb_printsvc=0 print_service_py=1/deneb_printsvc=1 print_service_py=1/'
-reject_stock_summary stock_native_process_sample awk '
+reject_summary "$STOCK_SUMMARY" stock_native_process_sample awk '
     { print }
     /sample=initial pid=112/ {
         print "2026-06-08T00:00:00Z sample=initial pid=222 vmsize_kb=9000 vmrss_kb=3000 command=\"/usr/bin/deneb-printsvc\""
     }
 '
 
-reject_native_summary verify_rejects_missing_native_driver_rss \
+reject_summary "$NATIVE_SUMMARY" missing_native_driver_rss \
     grep -v 'command="/usr/bin/deneb-printsvc"'
 
-reject_native_summary verify_rejects_zero_throughput \
+reject_summary "$NATIVE_SUMMARY" zero_throughput \
     sed 's/bytes_per_second=500/bytes_per_second=0/g'
 
 slower="$TMP_DIR/compare_strict_rejects_lower_throughput.summary"
