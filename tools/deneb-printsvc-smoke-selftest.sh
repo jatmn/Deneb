@@ -90,160 +90,118 @@ cat > "$STOCK_SUMMARY" <<'EOF'
 2026-06-08T00:02:00Z snapshot=final
 EOF
 
-cat > "$NATIVE_SUMMARY" <<'EOF'
-2026-06-08T00:00:00Z start api=http://127.0.0.1/api/v1 cluster_api=http://127.0.0.1 native=1 heat=1 motion=1 macro=1 local_job=1 job=1 cura_job=1 preheat_abort=1 active_abort=1 active_abort_delay=60 complete_job=1 pause_resume=1 restart=1 boot_sync=1
-2026-06-08T00:00:00Z phase=printsvc-self-test rc=0
-2026-06-08T00:00:00Z snapshot=initial
-2026-06-08T00:00:00Z phase=route-initial kind=api method=GET path=/api/v1/deneb/print_backend rc=0 body=_print_backend:native_native_only_route:true
-2026-06-08T00:00:00Z phase=status-initial kind=api method=GET path=/printer/status rc=0 status=idle body=idle
-2026-06-08T00:00:00Z phase=printer-initial kind=api method=GET path=/printer rc=0 body={status:idle,native_active:false,native_stop_allowed:false}
-2026-06-08T00:00:00Z sample=initial mem_total_kb=250000 mem_used_kb=100000
-2026-06-08T00:00:00Z sample=initial uptime_seconds=100
-2026-06-08T00:00:00Z sample=initial cpu_total_jiffies=1000
-2026-06-08T00:00:00Z sample=initial load1=0.10
-2026-06-08T00:00:00Z sample=initial pid=222 vmsize_kb=9000 vmrss_kb=3000 command="/usr/bin/deneb-printsvc"
-2026-06-08T00:00:00Z sample=initial pid=223 vmsize_kb=65000 vmrss_kb=50000 command="/usr/bin/deneb-api"
-2026-06-08T00:00:01Z phase=native-route-enabled previous=native-only
-2026-06-08T00:00:01Z phase=native-driver-process kind=process deneb_printsvc=1 print_service_py=0 rc=0
-2026-06-08T00:00:01Z snapshot=native-enabled
-2026-06-08T00:00:01Z phase=route-native-enabled kind=api method=GET path=/api/v1/deneb/print_backend rc=0 body=_print_backend:native_native_only_route:true
-2026-06-08T00:00:01Z phase=status-native-enabled kind=api method=GET path=/printer/status rc=0 status=idle body=idle
-2026-06-08T00:00:01Z phase=printer-native-enabled kind=api method=GET path=/printer rc=0 body={status:idle,native_active:false,native_stop_allowed:false}
-2026-06-08T00:00:02Z phase=boot-sync-ready elapsed_seconds=2 uptime_delta_seconds=2 route_body=_print_backend:native_native_only_route:true status=idle status_body=idle rc=0
-2026-06-08T00:00:02Z snapshot=client-proof
-2026-06-08T00:00:02Z phase=client-deneb-route kind=api method=GET path=/api/v1/deneb/print_backend rc=0 body=_print_backend:native_native_only_route:true
-2026-06-08T00:00:02Z phase=client-um-status kind=api method=GET path=/printer/status rc=0 status=idle body=idle
-2026-06-08T00:00:02Z phase=client-um-printer kind=api method=GET path=/printer rc=0 body={status:idle,native_active:false,native_stop_allowed:false}
-2026-06-08T00:00:02Z optional_phase=client-um-print-job kind=client-get method=GET path=/print_job optional_rc=8 body=unknown
-2026-06-08T00:00:02Z phase=client-um-system kind=client-get method=GET path=/system rc=0 body={hostname:deneb}
-2026-06-08T00:00:02Z phase=client-cura-printers kind=client-get method=GET path=/printers rc=0 body=[{status:idle}]
-2026-06-08T00:00:02Z phase=client-cura-print-jobs kind=client-get method=GET path=/print_jobs rc=0 body=[]
-2026-06-08T00:00:02Z phase=client-cura-materials kind=client-get method=GET path=/materials rc=0 body=[]
-2026-06-08T00:00:02Z phase=client-digital-factory-status kind=digital-factory command=deneb-api_digital-factory_status installed=1 rc=0 body=status=timeout
-2026-06-08T00:00:02Z phase=client-proof-complete rc=0
-2026-06-08T00:00:02Z snapshot=firmware-proof
-2026-06-08T00:00:02Z phase=firmware-proof kind=api root_rc=0 bed_rc=0 nozzle_rc=0 airmanager_rc=0 rc=0 firmware=Apr_30_2020 machine_type=E2 pcb_id=4 pcb_id_valid=true bed_current=30.3 bed_target=0.0 nozzle_current=32.8 nozzle_target=0.0 topcap_present=true topcap_current=31.0 status=idle
-2026-06-08T00:00:03Z phase=heat-safety kind=physical axes=none required_home=none travel=bed_to_40C_nozzle_to_50C_then_cooldown stop_conditions=temperature_sensor_fault_or_runaway rc=0
-2026-06-08T00:00:03Z phase=bed-low-heat kind=api rc=0
-2026-06-08T00:00:03Z phase=nozzle-low-heat kind=api rc=0
-2026-06-08T00:00:03Z snapshot=heating
-2026-06-08T00:00:03Z phase=status-heating kind=api method=GET path=/printer/status rc=0 status=heating body=heating
-2026-06-08T00:00:03Z phase=printer-heating kind=api method=GET path=/printer rc=0 body={status:heating,native_active:false,native_stop_allowed:true}
-2026-06-08T00:00:04Z phase=bed-cooldown kind=api rc=0
-2026-06-08T00:00:04Z phase=nozzle-cooldown kind=api rc=0
-2026-06-08T00:00:04Z snapshot=cooldown
-2026-06-08T00:00:04Z phase=status-cooldown kind=api method=GET path=/printer/status rc=0 status=idle body=idle
-2026-06-08T00:00:04Z phase=printer-cooldown kind=api method=GET path=/printer rc=0 body={status:idle,native_active:false,native_stop_allowed:false}
-2026-06-08T00:00:05Z phase=motion-safety kind=physical axes=Z required_home=Z travel=z_home_to_max_only stop_conditions=z_endstop_or_unexpected_direction rc=0
-2026-06-08T00:00:05Z phase=z-home kind=api rc=0
-2026-06-08T00:00:05Z snapshot=motion
-2026-06-08T00:00:05Z phase=status-motion kind=api method=GET path=/printer/status rc=0 status=idle body=idle
-2026-06-08T00:00:05Z phase=printer-motion kind=api method=GET path=/printer rc=0 body={status:idle,native_active:false,native_stop_allowed:false}
-2026-06-08T00:00:06Z phase=macro-safety kind=physical axes=XYZ required_home=XYZ travel=stock_home_macro stop_conditions=endstop_or_unexpected_motion rc=0
-2026-06-08T00:00:06Z phase=macro-home kind=api rc=0
-2026-06-08T00:00:06Z snapshot=macro
-2026-06-08T00:00:06Z phase=status-macro kind=api method=GET path=/printer/status rc=0 status=idle body=idle
-2026-06-08T00:00:06Z phase=printer-macro kind=api method=GET path=/printer rc=0 body={status:idle,native_active:false,native_stop_allowed:false}
-2026-06-08T00:00:07Z phase=local-job-safety kind=physical axes=job_defined required_home=z_home travel=user_supplied_gcode stop_conditions=endstop_temperature_or_unexpected_motion rc=0
-2026-06-08T00:00:07Z phase=local-job-native kind=printsvc-cli path=/media/usb/local.gcode rc=0
-2026-06-08T00:00:07Z phase=local-job-start path=/media/usb/local.gcode source=USB rc=0
-2026-06-08T00:00:07Z phase=local-job-accepted deneb_state=pre_print native_active=true native_stop_allowed=true source=USB rc=0
-2026-06-08T00:00:07Z phase=local-job-abort rc=0
-2026-06-08T00:00:07Z phase=local-job-aborted-state deneb_state=idle native_active=false native_stop_allowed=false source=USB rc=0
-2026-06-08T00:00:08Z phase=job-safety kind=physical axes=XYZ required_home=home travel=pause_resume_restore_and_user_supplied_gcode_until_abort stop_conditions=endstop_temperature_or_unexpected_motion rc=0
-2026-06-08T00:00:08Z phase=job-start kind=multipart path=/tmp/job.gcode rc=0
-2026-06-08T00:00:08Z snapshot=job-running
-2026-06-08T00:00:08Z phase=status-job-running kind=api method=GET path=/printer/status rc=0 status=printing body=printing
-2026-06-08T00:00:08Z phase=printer-job-running kind=api method=GET path=/printer rc=0 body={status:printing,native_active:true,native_stop_allowed:true}
-2026-06-08T00:00:09Z phase=job-pause kind=api rc=0
-2026-06-08T00:00:09Z snapshot=job-paused
-2026-06-08T00:00:09Z phase=status-job-paused kind=api method=GET path=/printer/status rc=0 status=paused body=paused
-2026-06-08T00:00:09Z phase=printer-job-paused kind=api method=GET path=/printer rc=0 body={status:paused,native_active:true,native_stop_allowed:true}
-2026-06-08T00:00:10Z phase=job-resume kind=api rc=0
-2026-06-08T00:00:10Z snapshot=job-resumed
-2026-06-08T00:00:10Z phase=status-job-resumed kind=api method=GET path=/printer/status rc=0 status=printing body=printing
-2026-06-08T00:00:10Z phase=printer-job-resumed kind=api method=GET path=/printer rc=0 body={status:printing,native_active:true,native_stop_allowed:true}
-2026-06-08T00:00:11Z phase=job-abort kind=api rc=0
-2026-06-08T00:00:11Z snapshot=job-abort-requested
-2026-06-08T00:00:11Z phase=status-job-abort-requested kind=api method=GET path=/printer/status rc=0 status=aborting body=aborting
-2026-06-08T00:00:11Z phase=printer-job-abort-requested kind=api method=GET path=/printer rc=0 body={status:aborting,native_active:true,native_stop_allowed:false}
-2026-06-08T00:00:11Z snapshot=job-abort-draining
-2026-06-08T00:00:11Z phase=status-job-abort-draining kind=api method=GET path=/printer/status rc=0 status=aborting body=aborting
-2026-06-08T00:00:11Z phase=printer-job-abort-draining kind=api method=GET path=/printer rc=0 body={status:aborting,native_active:true,native_stop_allowed:false}
-2026-06-08T00:00:11Z snapshot=job-aborted
-2026-06-08T00:00:11Z phase=status-job-aborted kind=api method=GET path=/printer/status rc=0 status=idle body=idle
-2026-06-08T00:00:11Z phase=printer-job-aborted kind=api method=GET path=/printer rc=0 body={status:idle,native_active:false,native_stop_allowed:false}
-2026-06-08T00:00:12Z phase=cura-job-safety kind=physical axes=job_defined required_home=z_home travel=cura_uploaded_gcode_until_abort stop_conditions=endstop_temperature_or_unexpected_motion rc=0
-2026-06-08T00:00:12Z phase=cura-job-start kind=cluster-multipart path=/tmp/cura.gcode rc=0
-2026-06-08T00:00:12Z snapshot=cura-job-running
-2026-06-08T00:00:12Z phase=status-cura-job-running kind=api method=GET path=/printer/status rc=0 status=printing body=printing
-2026-06-08T00:00:12Z phase=printer-cura-job-running kind=api method=GET path=/printer rc=0 body={status:printing,native_active:true,native_stop_allowed:true}
-2026-06-08T00:00:13Z phase=cura-job-abort kind=cluster-api method=DELETE path=/print_jobs/current rc=0
-2026-06-08T00:00:13Z snapshot=cura-job-abort-requested
-2026-06-08T00:00:13Z phase=status-cura-job-abort-requested kind=api method=GET path=/printer/status rc=0 status=aborting body=aborting
-2026-06-08T00:00:13Z phase=printer-cura-job-abort-requested kind=api method=GET path=/printer rc=0 body={status:aborting,native_active:true,native_stop_allowed:false}
-2026-06-08T00:00:13Z snapshot=cura-job-abort-draining
-2026-06-08T00:00:13Z phase=status-cura-job-abort-draining kind=api method=GET path=/printer/status rc=0 status=aborting body=aborting
-2026-06-08T00:00:13Z phase=printer-cura-job-abort-draining kind=api method=GET path=/printer rc=0 body={status:aborting,native_active:true,native_stop_allowed:false}
-2026-06-08T00:00:13Z snapshot=cura-job-aborted
-2026-06-08T00:00:13Z phase=status-cura-job-aborted kind=api method=GET path=/printer/status rc=0 status=idle body=idle
-2026-06-08T00:00:13Z phase=printer-cura-job-aborted kind=api method=GET path=/printer rc=0 body={status:idle,native_active:false,native_stop_allowed:false}
-2026-06-08T00:00:14Z phase=preheat-abort-safety kind=physical axes=job_defined required_home=z_home travel=preheat_until_abort stop_conditions=temperature_sensor_fault_or_unexpected_motion rc=0
-2026-06-08T00:00:14Z phase=preheat-abort-start kind=multipart path=/tmp/preheat.gcode rc=0
-2026-06-08T00:00:14Z snapshot=preheat-abort-active
-2026-06-08T00:00:14Z phase=status-preheat-abort-active kind=api method=GET path=/printer/status rc=0 status=printing body=printing
-2026-06-08T00:00:14Z phase=printer-preheat-abort-active kind=api method=GET path=/printer rc=0 body={status:printing,native_active:true,native_stop_allowed:true}
-2026-06-08T00:00:15Z phase=preheat-abort kind=api rc=0
-2026-06-08T00:00:15Z snapshot=preheat-abort-requested
-2026-06-08T00:00:15Z phase=status-preheat-abort-requested kind=api method=GET path=/printer/status rc=0 status=aborting body=aborting
-2026-06-08T00:00:15Z phase=printer-preheat-abort-requested kind=api method=GET path=/printer rc=0 body={status:aborting,native_active:true,native_stop_allowed:false}
-2026-06-08T00:00:15Z snapshot=preheat-abort-draining
-2026-06-08T00:00:15Z phase=status-preheat-abort-draining kind=api method=GET path=/printer/status rc=0 status=aborting body=aborting
-2026-06-08T00:00:15Z phase=printer-preheat-abort-draining kind=api method=GET path=/printer rc=0 body={status:aborting,native_active:true,native_stop_allowed:false}
-2026-06-08T00:00:15Z snapshot=preheat-aborted
-2026-06-08T00:00:15Z phase=status-preheat-aborted kind=api method=GET path=/printer/status rc=0 status=idle body=idle
-2026-06-08T00:00:15Z phase=printer-preheat-aborted kind=api method=GET path=/printer rc=0 body={status:idle,native_active:false,native_stop_allowed:false}
-2026-06-08T00:00:16Z phase=active-abort-safety kind=physical axes=job_defined required_home=z_home travel=user_supplied_gcode_until_active_abort stop_conditions=endstop_temperature_or_unexpected_motion rc=0
-2026-06-08T00:00:16Z phase=active-abort-start kind=multipart path=/tmp/active.gcode rc=0
-2026-06-08T00:00:16Z snapshot=active-abort-printing
-2026-06-08T00:00:16Z phase=status-active-abort-printing kind=api method=GET path=/printer/status rc=0 status=printing body=printing
-2026-06-08T00:00:16Z phase=printer-active-abort-printing kind=api method=GET path=/printer rc=0 body={status:printing,native_active:true,native_stop_allowed:true}
-2026-06-08T00:00:17Z phase=active-abort kind=api rc=0
-2026-06-08T00:00:17Z snapshot=active-abort-requested
-2026-06-08T00:00:17Z phase=status-active-abort-requested kind=api method=GET path=/printer/status rc=0 status=aborting body=aborting
-2026-06-08T00:00:17Z phase=printer-active-abort-requested kind=api method=GET path=/printer rc=0 body={status:aborting,native_active:true,native_stop_allowed:false}
-2026-06-08T00:00:17Z snapshot=active-abort-draining
-2026-06-08T00:00:17Z phase=status-active-abort-draining kind=api method=GET path=/printer/status rc=0 status=aborting body=aborting
-2026-06-08T00:00:17Z phase=printer-active-abort-draining kind=api method=GET path=/printer rc=0 body={status:aborting,native_active:true,native_stop_allowed:false}
-2026-06-08T00:00:17Z snapshot=active-aborted
-2026-06-08T00:00:17Z phase=status-active-aborted kind=api method=GET path=/printer/status rc=0 status=idle body=idle
-2026-06-08T00:00:17Z phase=printer-active-aborted kind=api method=GET path=/printer rc=0 body={status:idle,native_active:false,native_stop_allowed:false}
-2026-06-08T00:00:18Z phase=complete-job-fixture-check path=/tmp/complete.gcode rc=0 reason=progress_command
-2026-06-08T00:00:18Z phase=complete-job-safety kind=physical axes=Z required_home=z_home travel=bounded_relative_Z_negative_max_96mm stop_conditions=z_endstop_or_unexpected_direction rc=0
-2026-06-08T00:00:18Z phase=complete-job-start kind=multipart path=/tmp/complete.gcode rc=0
-2026-06-08T00:00:18Z snapshot=complete-job-running
-2026-06-08T00:00:18Z phase=status-complete-job-running kind=api method=GET path=/printer/status rc=0 status=printing body=printing
-2026-06-08T00:00:18Z phase=printer-complete-job-running kind=api method=GET path=/printer rc=0 body={status:printing,native_active:true,native_stop_allowed:true}
-2026-06-08T00:00:38Z phase=job-completion-wait elapsed=20 rc=0
-2026-06-08T00:00:38Z phase=job-throughput path=/tmp/complete.gcode bytes=9000 elapsed_seconds=18 bytes_per_second=500 rc=0
-2026-06-08T00:00:38Z snapshot=job-completed
-2026-06-08T00:00:38Z phase=status-job-completed kind=api method=GET path=/printer/status rc=0 status=idle body=idle
-2026-06-08T00:00:38Z phase=printer-job-completed-flow-wait elapsed=0 status=idle native_active=false native_stop_allowed=false flow_inflight=0 flow_resend=0 rc=0
-2026-06-08T00:00:38Z phase=printer-job-completed kind=api method=GET path=/printer rc=0 body={status:idle,native_active:false,native_stop_allowed:false,flow_inflight:0,flow_resend:0}
-2026-06-08T00:00:38Z phase=complete-job-position running_z=207.0 final_z=111.0 delta_z=96.000 rc=0
-2026-06-08T00:00:39Z phase=service-restart kind=service-restart rc=0
-2026-06-08T00:00:39Z snapshot=service-restarted
-2026-06-08T00:00:39Z phase=route-service-restarted kind=api method=GET path=/api/v1/deneb/print_backend rc=0 body=_print_backend:native_native_only_route:true
-2026-06-08T00:00:39Z phase=status-service-restarted kind=api method=GET path=/printer/status rc=0 status=idle body=idle
-2026-06-08T00:00:39Z phase=printer-service-restarted kind=api method=GET path=/printer rc=0 body={status:idle,native_active:false,native_stop_allowed:false}
-2026-06-08T00:01:00Z sample=final mem_total_kb=250000 mem_used_kb=101000
-2026-06-08T00:01:00Z sample=final uptime_seconds=160
-2026-06-08T00:01:00Z sample=final cpu_total_jiffies=1300
-2026-06-08T00:01:00Z sample=final load1=0.15
-2026-06-08T00:01:00Z sample=final pid=222 vmsize_kb=9000 vmrss_kb=3100 command="/usr/bin/deneb-printsvc"
-2026-06-08T00:01:00Z sample=final pid=223 vmsize_kb=65000 vmrss_kb=50000 command="/usr/bin/deneb-api"
-2026-06-08T00:01:00Z snapshot=final
-EOF
+# Each native snapshot records both API views. Keep the active and Stop
+# flags explicit: manual heating and a draining abort disagree on both.
+event() {
+    printf '2026-06-08T00:%sZ %s\n' "$1" "$2"
+}
+
+snapshot() {
+    event "$1" "snapshot=$2"
+    if [ "${6-}" = route ]; then
+        event "$1" "phase=route-$2 kind=api method=GET path=/api/v1/deneb/print_backend rc=0 body=_print_backend:native_native_only_route:true"
+    fi
+    event "$1" "phase=status-$2 kind=api method=GET path=/printer/status rc=0 status=$3 body=$3"
+    event "$1" "phase=printer-$2 kind=api method=GET path=/printer rc=0 body={status:$3,native_active:$4,native_stop_allowed:$5}"
+}
+
+abort_sequence() {
+    event "$1" "phase=$2-abort kind=api rc=0"
+    snapshot "$1" "$2-abort-requested" aborting true false
+    snapshot "$1" "$2-abort-draining" aborting true false
+    snapshot "$1" "$2-aborted" idle false false
+}
+
+{
+    event 00:00 'start api=http://127.0.0.1/api/v1 cluster_api=http://127.0.0.1 native=1 heat=1 motion=1 macro=1 local_job=1 job=1 cura_job=1 preheat_abort=1 active_abort=1 active_abort_delay=60 complete_job=1 pause_resume=1 restart=1 boot_sync=1'
+    event 00:00 'phase=printsvc-self-test rc=0'
+    snapshot 00:00 initial idle false false route
+    event 00:00 'sample=initial mem_total_kb=250000 mem_used_kb=100000'
+    event 00:00 'sample=initial uptime_seconds=100'
+    event 00:00 'sample=initial cpu_total_jiffies=1000'
+    event 00:00 'sample=initial load1=0.10'
+    event 00:00 'sample=initial pid=222 vmsize_kb=9000 vmrss_kb=3000 command="/usr/bin/deneb-printsvc"'
+    event 00:00 'sample=initial pid=223 vmsize_kb=65000 vmrss_kb=50000 command="/usr/bin/deneb-api"'
+    event 00:01 'phase=native-route-enabled previous=native-only'
+    event 00:01 'phase=native-driver-process kind=process deneb_printsvc=1 print_service_py=0 rc=0'
+    snapshot 00:01 native-enabled idle false false route
+    event 00:02 'phase=boot-sync-ready elapsed_seconds=2 uptime_delta_seconds=2 route_body=_print_backend:native_native_only_route:true status=idle status_body=idle rc=0'
+    event 00:02 snapshot=client-proof
+    event 00:02 'phase=client-deneb-route kind=api method=GET path=/api/v1/deneb/print_backend rc=0 body=_print_backend:native_native_only_route:true'
+    event 00:02 'phase=client-um-status kind=api method=GET path=/printer/status rc=0 status=idle body=idle'
+    event 00:02 'phase=client-um-printer kind=api method=GET path=/printer rc=0 body={status:idle,native_active:false,native_stop_allowed:false}'
+    event 00:02 'optional_phase=client-um-print-job kind=client-get method=GET path=/print_job optional_rc=8 body=unknown'
+    event 00:02 'phase=client-um-system kind=client-get method=GET path=/system rc=0 body={hostname:deneb}'
+    event 00:02 'phase=client-cura-printers kind=client-get method=GET path=/printers rc=0 body=[{status:idle}]'
+    event 00:02 'phase=client-cura-print-jobs kind=client-get method=GET path=/print_jobs rc=0 body=[]'
+    event 00:02 'phase=client-cura-materials kind=client-get method=GET path=/materials rc=0 body=[]'
+    event 00:02 'phase=client-digital-factory-status kind=digital-factory command=deneb-api_digital-factory_status installed=1 rc=0 body=status=timeout'
+    event 00:02 'phase=client-proof-complete rc=0'
+    event 00:02 snapshot=firmware-proof
+    event 00:02 'phase=firmware-proof kind=api root_rc=0 bed_rc=0 nozzle_rc=0 airmanager_rc=0 rc=0 firmware=Apr_30_2020 machine_type=E2 pcb_id=4 pcb_id_valid=true bed_current=30.3 bed_target=0.0 nozzle_current=32.8 nozzle_target=0.0 topcap_present=true topcap_current=31.0 status=idle'
+    event 00:03 'phase=heat-safety kind=physical axes=none required_home=none travel=bed_to_40C_nozzle_to_50C_then_cooldown stop_conditions=temperature_sensor_fault_or_runaway rc=0'
+    event 00:03 'phase=bed-low-heat kind=api rc=0'
+    event 00:03 'phase=nozzle-low-heat kind=api rc=0'
+    snapshot 00:03 heating heating false true
+    event 00:04 'phase=bed-cooldown kind=api rc=0'
+    event 00:04 'phase=nozzle-cooldown kind=api rc=0'
+    snapshot 00:04 cooldown idle false false
+    event 00:05 'phase=motion-safety kind=physical axes=Z required_home=Z travel=z_home_to_max_only stop_conditions=z_endstop_or_unexpected_direction rc=0'
+    event 00:05 'phase=z-home kind=api rc=0'
+    snapshot 00:05 motion idle false false
+    event 00:06 'phase=macro-safety kind=physical axes=XYZ required_home=XYZ travel=stock_home_macro stop_conditions=endstop_or_unexpected_motion rc=0'
+    event 00:06 'phase=macro-home kind=api rc=0'
+    snapshot 00:06 macro idle false false
+    event 00:07 'phase=local-job-safety kind=physical axes=job_defined required_home=z_home travel=user_supplied_gcode stop_conditions=endstop_temperature_or_unexpected_motion rc=0'
+    event 00:07 'phase=local-job-native kind=printsvc-cli path=/media/usb/local.gcode rc=0'
+    event 00:07 'phase=local-job-start path=/media/usb/local.gcode source=USB rc=0'
+    event 00:07 'phase=local-job-accepted deneb_state=pre_print native_active=true native_stop_allowed=true source=USB rc=0'
+    event 00:07 'phase=local-job-abort rc=0'
+    event 00:07 'phase=local-job-aborted-state deneb_state=idle native_active=false native_stop_allowed=false source=USB rc=0'
+    event 00:08 'phase=job-safety kind=physical axes=XYZ required_home=home travel=pause_resume_restore_and_user_supplied_gcode_until_abort stop_conditions=endstop_temperature_or_unexpected_motion rc=0'
+    event 00:08 'phase=job-start kind=multipart path=/tmp/job.gcode rc=0'
+    snapshot 00:08 job-running printing true true
+    event 00:09 'phase=job-pause kind=api rc=0'
+    snapshot 00:09 job-paused paused true true
+    event 00:10 'phase=job-resume kind=api rc=0'
+    snapshot 00:10 job-resumed printing true true
+    abort_sequence 00:11 job
+    event 00:12 'phase=cura-job-safety kind=physical axes=job_defined required_home=z_home travel=cura_uploaded_gcode_until_abort stop_conditions=endstop_temperature_or_unexpected_motion rc=0'
+    event 00:12 'phase=cura-job-start kind=cluster-multipart path=/tmp/cura.gcode rc=0'
+    snapshot 00:12 cura-job-running printing true true
+    event 00:13 'phase=cura-job-abort kind=cluster-api method=DELETE path=/print_jobs/current rc=0'
+    snapshot 00:13 cura-job-abort-requested aborting true false
+    snapshot 00:13 cura-job-abort-draining aborting true false
+    snapshot 00:13 cura-job-aborted idle false false
+    event 00:14 'phase=preheat-abort-safety kind=physical axes=job_defined required_home=z_home travel=preheat_until_abort stop_conditions=temperature_sensor_fault_or_unexpected_motion rc=0'
+    event 00:14 'phase=preheat-abort-start kind=multipart path=/tmp/preheat.gcode rc=0'
+    snapshot 00:14 preheat-abort-active printing true true
+    abort_sequence 00:15 preheat
+    event 00:16 'phase=active-abort-safety kind=physical axes=job_defined required_home=z_home travel=user_supplied_gcode_until_active_abort stop_conditions=endstop_temperature_or_unexpected_motion rc=0'
+    event 00:16 'phase=active-abort-start kind=multipart path=/tmp/active.gcode rc=0'
+    snapshot 00:16 active-abort-printing printing true true
+    abort_sequence 00:17 active
+    event 00:18 'phase=complete-job-fixture-check path=/tmp/complete.gcode rc=0 reason=progress_command'
+    event 00:18 'phase=complete-job-safety kind=physical axes=Z required_home=z_home travel=bounded_relative_Z_negative_max_96mm stop_conditions=z_endstop_or_unexpected_direction rc=0'
+    event 00:18 'phase=complete-job-start kind=multipart path=/tmp/complete.gcode rc=0'
+    snapshot 00:18 complete-job-running printing true true
+    event 00:38 'phase=job-completion-wait elapsed=20 rc=0'
+    event 00:38 'phase=job-throughput path=/tmp/complete.gcode bytes=9000 elapsed_seconds=18 bytes_per_second=500 rc=0'
+    event 00:38 snapshot=job-completed
+    event 00:38 'phase=status-job-completed kind=api method=GET path=/printer/status rc=0 status=idle body=idle'
+    event 00:38 'phase=printer-job-completed-flow-wait elapsed=0 status=idle native_active=false native_stop_allowed=false flow_inflight=0 flow_resend=0 rc=0'
+    event 00:38 'phase=printer-job-completed kind=api method=GET path=/printer rc=0 body={status:idle,native_active:false,native_stop_allowed:false,flow_inflight:0,flow_resend:0}'
+    event 00:38 'phase=complete-job-position running_z=207.0 final_z=111.0 delta_z=96.000 rc=0'
+    event 00:39 'phase=service-restart kind=service-restart rc=0'
+    snapshot 00:39 service-restarted idle false false route
+    event 01:00 'sample=final mem_total_kb=250000 mem_used_kb=101000'
+    event 01:00 'sample=final uptime_seconds=160'
+    event 01:00 'sample=final cpu_total_jiffies=1300'
+    event 01:00 'sample=final load1=0.15'
+    event 01:00 'sample=final pid=222 vmsize_kb=9000 vmrss_kb=3100 command="/usr/bin/deneb-printsvc"'
+    event 01:00 'sample=final pid=223 vmsize_kb=65000 vmrss_kb=50000 command="/usr/bin/deneb-api"'
+    event 01:00 snapshot=final
+} > "$NATIVE_SUMMARY"
 
 sh "$VERIFY" --stock --resources "$STOCK_SUMMARY"
 sh "$VERIFY" --full "$NATIVE_SUMMARY"
@@ -393,27 +351,23 @@ expect_failure compare_rejects_missing_stock_python_baseline \
     sh "$COMPARE" \
     "$TMP_DIR/stock-missing-python.summary" "$NATIVE_SUMMARY"
 
-sed '/phase=stock-driver-process /s/deneb_printsvc=0 print_service_py=1/deneb_printsvc=1 print_service_py=1/' \
-    "$STOCK_SUMMARY" > "$TMP_DIR/stock-native-also-running.summary"
-expect_failure verify_rejects_stock_native_also_running \
-    sh "$VERIFY" --stock --resources \
-    "$TMP_DIR/stock-native-also-running.summary"
-expect_failure compare_rejects_stock_native_also_running \
-    sh "$COMPARE" \
-    "$TMP_DIR/stock-native-also-running.summary" "$NATIVE_SUMMARY"
+reject_stock_summary() {
+    case_name=$1
+    shift
+    altered="$TMP_DIR/$case_name.summary"
+    "$@" "$STOCK_SUMMARY" > "$altered"
+    expect_failure "verify_rejects_$case_name" sh "$VERIFY" --stock --resources "$altered"
+    expect_failure "compare_rejects_$case_name" sh "$COMPARE" "$altered" "$NATIVE_SUMMARY"
+}
 
-awk '
+reject_stock_summary stock_native_also_running \
+    sed '/phase=stock-driver-process /s/deneb_printsvc=0 print_service_py=1/deneb_printsvc=1 print_service_py=1/'
+reject_stock_summary stock_native_process_sample awk '
     { print }
     /sample=initial pid=112/ {
         print "2026-06-08T00:00:00Z sample=initial pid=222 vmsize_kb=9000 vmrss_kb=3000 command=\"/usr/bin/deneb-printsvc\""
     }
-' "$STOCK_SUMMARY" > "$TMP_DIR/stock-native-process-sample.summary"
-expect_failure verify_rejects_stock_native_process_sample \
-    sh "$VERIFY" --stock --resources \
-    "$TMP_DIR/stock-native-process-sample.summary"
-expect_failure compare_rejects_stock_native_process_sample \
-    sh "$COMPARE" \
-    "$TMP_DIR/stock-native-process-sample.summary" "$NATIVE_SUMMARY"
+'
 
 reject_native_summary missing_native_driver_rss \
     grep -v 'command="/usr/bin/deneb-printsvc"'

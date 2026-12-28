@@ -374,10 +374,19 @@ reject_new() {
         exit 1
     fi
 }
+# Recompute checksums for content checks only. Missing, stale and duplicate
+# checksum cases exercise the unmodified build with run or reject_new.
+run_sealed() {
+    seal_build
+    run "$@"
+}
+reject_sealed() {
+    seal_build
+    reject_new "$@"
+}
 reject_new no_sums
 sed -i "s/^deneb_commit=.*/deneb_commit=$unrelated/" build/build-metadata.txt
-seal_build
-reject_new unrelated
+reject_sealed unrelated
 sed -i "s/^deneb_commit=.*/deneb_commit=$commit/" build/build-metadata.txt
 seal_build
 cp build/SHA256SUMS original.sums
@@ -408,40 +417,34 @@ done
 for rev in openwrt openwrt_packages_feed lvgl; do
     cp build/build-metadata.txt backup
     sed -i "s/^${rev}_commit=.*/${rev}_commit=$commit/" build/build-metadata.txt
-    seal_build
-    reject_new "wrong-$rev"
+    reject_sealed "wrong-$rev"
     mv backup build/build-metadata.txt
 done
 cp build/build-metadata.txt backup
 sed -i 's/deneb_worktree_dirty=false/deneb_worktree_dirty=true/' build/build-metadata.txt
-seal_build
-reject_new dirty
+reject_sealed dirty
 cp backup build/build-metadata.txt
 echo 'deneb_commit=' >> build/build-metadata.txt
-seal_build
-reject_new duplicate_revision
+reject_sealed duplicate_revision
 mv backup build/build-metadata.txt
 # Source records must cover exactly the installed packages, each with a
 # recipe, and name an archive only together with its digest.
 cp build/sources.json saved-sources
 rm build/sources.json
-seal_build
-reject_new no_sources 'missing sources.json'
+reject_sealed no_sources 'missing sources.json'
 bad_sources=0
 for filter in '.[0].recipe=null' '.[0].recipe="openwrt:../x"' '.[0].recipe="other:package/x"' \
               '.[0].sha256=null' '.[0].archive=null' '.[0].sha256="00"' '.[0].archive="../x"' \
               '.[1:]' '. + [.[0]]' 'reverse' '.[0].extra=1' \
               '.[0].changed=null' '.[0].changed="yes"'; do
     jq "$filter" saved-sources > build/sources.json
-    seal_build
-    reject_new "sources-$((++bad_sources))"
+    reject_sealed "sources-$((++bad_sources))"
     grep -Eq 'invalid source record|disagree with installed packages|not in projected form' rejection.log
 done
 jq '.[0].license=null' build/packages.json > saved-packages
 mv build/packages.json saved-installed
 mv saved-packages build/packages.json
-seal_build
-reject_new null_license
+reject_sealed null_license
 grep -Fq 'missing license for busybox' rejection.log
 mv saved-installed build/packages.json
 mv saved-sources build/sources.json
@@ -451,25 +454,21 @@ seal_build
 cp build/build-info.json saved-info
 jq -cS . saved-info | cmp - saved-info
 rm build/build-info.json
-seal_build
-reject_new no_build_info 'missing build-info.json'
+reject_sealed no_build_info 'missing build-info.json'
 bad_info=0
 for filter in '.version="1.2.3"' ".commit=\"$unrelated\"" '.openwrt.tag="v1"' '.openwrt.commit=.commit' \
               '.source_date_epoch="1700000000"' '.source_date_epoch=-1' '.source_date_epoch=1.5' \
               '.release=true' '.extra=1' 'del(.source_date_epoch)'; do
     jq -cS "$filter" saved-info > build/build-info.json
-    seal_build
-    reject_new "info-$((++bad_info))" 'version identity disagrees with the build'
+    reject_sealed "info-$((++bad_info))" 'version identity disagrees with the build'
 done
 jq -S . saved-info > build/build-info.json
-seal_build
-reject_new info-spacing 'version identity disagrees with the build'
+reject_sealed info-spacing 'version identity disagrees with the build'
 cp saved-info build/build-info.json
 cp build/build-metadata.txt backup
 for bad in 1.2.3 "0.0.0-test+${commit:0:12}.dirty" ''; do
     sed -i "s/^deneb_version=.*/deneb_version=$bad/" build/build-metadata.txt
-    seal_build
-    reject_new "metadata-version-$((++bad_info))"
+    reject_sealed "metadata-version-$((++bad_info))"
     grep -Eq 'version identity disagrees|invalid deneb_version' rejection.log
 done
 mv backup build/build-metadata.txt
@@ -498,8 +497,7 @@ jq -e 'has("release_tag") and .release_tag == null' a/build.json >/dev/null
 # A tagged version at the build revision, not the current checkout.
 cp build/build-metadata.txt backup
 echo 'deneb_release_tag=v1.2.3' >> build/build-metadata.txt
-seal_build
-reject_new tagged_test 'release tag disagrees with the build'
+reject_sealed tagged_test 'release tag disagrees with the build'
 sed -i 's/^deneb_version=.*/deneb_version=1.2.3/' build/build-metadata.txt
 info "$commit" 1.2.3 > build/build-info.json
 seal_build
@@ -513,14 +511,12 @@ jq -e '.packages[0].versionInfo == "1.2.3"' release/packages.spdx.json >/dev/nul
 jq -e '.release == true and .version == "1.2.3"' release/build-info.json >/dev/null
 grep -Fxq 'Deneb version 1.2.3 (build-info.json)' release/SOURCES.txt
 sed -i 's/^deneb_release_tag=.*/deneb_release_tag=v1.2.4/' build/build-metadata.txt
-seal_build
-reject_new wrong_release_tag 'release tag disagrees with the build'
+reject_sealed wrong_release_tag 'release tag disagrees with the build'
 cp backup build/build-metadata.txt
 bad_version="0.0.0-test+${bad_recovery:0:12}"
 sed -i -e "s/^deneb_commit=.*/deneb_commit=$bad_recovery/" -e "s/^deneb_version=.*/deneb_version=$bad_version/" build/build-metadata.txt
 info "$bad_recovery" "$bad_version" > build/build-info.json
-seal_build
-reject_new wrong_recovery 'stock recovery digests disagree'
+reject_sealed wrong_recovery 'stock recovery digests disagree'
 mv backup build/build-metadata.txt
 cp a/build-info.json build/
 seal_build
@@ -543,8 +539,7 @@ locators() {
     jq --arg first "$1" --arg second "$2" '[.[] | select(.name == $first or .name == $second) |
         .name |= if . == $first then "busybox" else "libstdcpp6" end] | sort_by(.name)' \
         all-sources.json > build/sources.json
-    seal_build
-    run "$3"
+    run_sealed "$3"
 }
 locators deneb-ui lighttpd deneb-feed
 jq -e --arg feed "$feed_rev" --arg commit "$commit" --arg lighttpd "$(digest lighttpd-1.4.tar.xz)" '
@@ -571,14 +566,12 @@ jq -e --arg openwrt "$openwrt_rev" --arg mbedtls "$(digest mbedtls-4.tar.bz2)" '
     files-dfsvc/packages.spdx.json >/dev/null
 # A nested path adds nothing to the directory that holds it.
 jq '.[0].recipe="deneb:image/packages/deneb-avr" | .[0].archive=null | .[0].sha256=null' a/sources.json > build/sources.json
-seal_build
-run avr
+run_sealed avr
 jq -e '.packages[1].sourceInfo == "Deneb sources common/print, printsvc/src/config.h, printsvc/src/motion_firmware_verify.c; recipe image/packages/deneb-avr"' \
     avr/packages.spdx.json >/dev/null
 # A Deneb package must have its recipe at the build revision.
 jq '.[0].recipe="deneb:image/packages/absent"' a/sources.json > build/sources.json
-seal_build
-reject_new absent_recipe 'no Deneb recipe image/packages/absent at the build revision'
+reject_sealed absent_recipe 'no Deneb recipe image/packages/absent at the build revision'
 cp a/sources.json build/sources.json
 seal_build
 [[ $(jq -r .sha256.deneb_source a/build.json) == "$(sha256sum < a/deneb-source.tar.gz | cut -c1-64)" ]]
@@ -608,8 +601,7 @@ for field in arch license; do
         a/packages.json > build/packages.json
     cp original.sums build/SHA256SUMS
     reject_new "changed-$field"
-    seal_build
-    run "rebuilt-$field"
+    run_sealed "rebuilt-$field"
     [[ $(jq -r .documentNamespace a/packages.spdx.json) != "$(jq -r .documentNamespace "rebuilt-$field/packages.spdx.json")" ]]
 done
 jq -e '.packages[1] | .name=="busybox" and .comment=="APK architecture: all" and
@@ -639,24 +631,26 @@ diff -r a b
 # image bytes, even at the same length and with fresh checksums, matters.
 cp -r build repeat
 compare() { bash "$here/inventory.sh" --compare build "$1"; }
-if compare ./build >comparison 2>&1; then exit 1; fi
-grep -Fq 'two different build directories' comparison
+reject_comparison() {
+    local other=$1
+    shift
+    if compare "$other" >comparison 2>&1; then exit 1; fi
+    grep "$@" comparison
+}
+reject_comparison ./build -Fq 'two different build directories'
 sed -i 's/^total_seconds=100$/total_seconds=200/' build/build-metadata.txt
 seal_build
 compare repeat
 # A different source epoch changes only the build-info digest in build.json.
 jq -cS '.source_date_epoch += 1' repeat/build-info.json > build/build-info.json
 seal_build
-if compare repeat >comparison 2>&1; then exit 1; fi
-grep -Eq '^[-+][[:space:]]+"build_info":' comparison
+reject_comparison repeat -Eq '^[-+][[:space:]]+"build_info":'
 cp repeat/build-info.json build/
 seal_build
 printf 'changed\n' > "build/$ram"
-if compare repeat >comparison 2>&1; then exit 1; fi
-grep -Fq 'checksum' comparison
+reject_comparison repeat -Fq 'checksum'
 seal_build
-if compare repeat >comparison 2>&1; then exit 1; fi
-grep -Fq '"ramboot"' comparison
+reject_comparison repeat -Fq '"ramboot"'
 cp "repeat/$ram" "build/$ram"
 seal_build
 (cd a && sha256sum --check --quiet SHA256SUMS)
@@ -669,8 +663,7 @@ jq -e '(.relationships|length)==2 and .packages[1].name=="busybox" and
 [[ $(jq -r .sha256.packages a/build.json) == "$(sha256sum < a/packages.json | cut -c1-64)" ]]
 jq '.[0].license="MIT/GPL-2.0-only"' original > query.json
 collect 0 > build/packages.json
-seal_build
-run compound
+run_sealed compound
 jq -e '.[1].license=="MIT/GPL-2.0-only"' compound/packages.json >/dev/null
 jq -e '.packages[2].licenseDeclared=="NOASSERTION" and
        .packages[2].licenseComments=="APK license field: MIT/GPL-2.0-only"' compound/packages.spdx.json >/dev/null
@@ -685,25 +678,18 @@ for label in 'a/../b' 'src/private/path' 'MIT..Zlib' 'MIT/' 'MIT//Zlib' 'Unrecog
 done
 jq '.[1].license="/private/src"' original > query.json
 collect 0 > build/packages.json
-seal_build
-run unknown
+run_sealed unknown
 jq -e '.[0].license == "[filtered]" and .[1].license == "MIT Zlib"' unknown/packages.json >/dev/null
 jq -e '.packages[1].licenseComments == "APK license field: [filtered]"' unknown/packages.spdx.json >/dev/null
 jq -e 'all(.packages[]; .licenseDeclared=="NOASSERTION")' unknown/packages.spdx.json >/dev/null
 [[ $(jq -r .documentNamespace a/packages.spdx.json) != "$(jq -r .documentNamespace unknown/packages.spdx.json)" ]]
 jq '.[1].version="2"' a/packages.json > build/packages.json
-seal_build
-reject_new stale
+reject_sealed stale
 cp a/packages.json build/
-seal_build
-run stale
+run_sealed stale
 if run stale 2>/dev/null; then exit 1; fi
 diff -r a stale
 # Recompute all checksums so these failures exercise profile consistency.
-reject_profile() {
-    seal_build
-    reject_new "$1" "$2"
-}
 flags_error='inconsistent RAM profile flags'
 image_error='RAM image name or size disagrees with build metadata'
 candidate_error='install candidate disagrees with profile or configuration'
@@ -714,109 +700,97 @@ for key in ethernet_ram avr_probe device; do
     else
         sed -i "s/^$key=.*/$key=2/" build/build-metadata.txt
     fi
-    reject_profile "invalid_$key" "missing, duplicate or invalid $key"
+    reject_sealed "invalid_$key" "missing, duplicate or invalid $key"
 done
 profile ''
 sed -i 's/^ramboot_image=.*/ramboot_image=other.bin/' build/build-metadata.txt
-reject_profile wrong_name "$image_error"
+reject_sealed wrong_name "$image_error"
 profile ''
 sed -i 's/^ramboot_bytes=.*/ramboot_bytes=1/' build/build-metadata.txt
-reject_profile wrong_size "$image_error"
+reject_sealed wrong_size "$image_error"
 profile ''
 cp build/openwrt.config original.config
 sed -i '/DEVICE_/d' build/openwrt.config
-reject_profile missing_device 'missing TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect in the resolved build configuration'
+reject_sealed missing_device 'missing TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect in the resolved build configuration'
 sed '/ROOTFS_INITRAMFS/d' original.config > build/openwrt.config
-reject_profile missing_initramfs 'missing TARGET_ROOTFS_INITRAMFS in the resolved build configuration'
+reject_sealed missing_initramfs 'missing TARGET_ROOTFS_INITRAMFS in the resolved build configuration'
 mv original.config build/openwrt.config
 echo interactive_ram=0 >> build/build-metadata.txt
-reject_profile duplicate_flag 'missing, duplicate or invalid interactive_ram'
+reject_sealed duplicate_flag 'missing, duplicate or invalid interactive_ram'
 profile ''
 sed -i -e '/^ethernet_ram=/d' -e "s/^deneb_commit=.*/deneb_commit=$before_ethernet/" \
     -e "s/^deneb_version=.*/deneb_version=0.0.0-test+${before_ethernet:0:12}/" build/build-metadata.txt
 info "$before_ethernet" "0.0.0-test+${before_ethernet:0:12}" > build/build-info.json
-seal_build
-run before-ethernet
+run_sealed before-ethernet
 cp a/build-info.json build/
 for source in work-dir build-cache; do
     profile ''
     sed -i "s/^target_build_source=.*/target_build_source=$source/" build/build-metadata.txt
-    seal_build
-    run "$source"
+    run_sealed "$source"
     diff -r a "$source"
 done
 profile -stock-verifier stock_ram_verifier
-seal_build
-run verifier
-if compare repeat >comparison 2>&1; then exit 1; fi
-grep -Fq 'different RAM profiles' comparison
+run_sealed verifier
+reject_comparison repeat -Fq 'different RAM profiles'
 profile -avr-probe avr_probe
-seal_build
-run probe
+run_sealed probe
 profile -avr-program avr_program
-seal_build
-run program
+run_sealed program
 profile -interactive-ram interactive_ram
-seal_build
-run interactive
+run_sealed interactive
 profile -ethernet-ram interactive_ram ethernet_ram
-seal_build
-run ethernet
+run_sealed ethernet
 sed -i 's/^target_build_source=.*/target_build_source=build-cache/' build/build-metadata.txt
-reject_profile cached_preview 'selected RAM profile requires a full build'
+reject_sealed cached_preview 'selected RAM profile requires a full build'
 profile -avr-program avr_program avr_probe
-reject_profile both_avr "$flags_error"
+reject_sealed both_avr "$flags_error"
 profile -stock-verifier stock_ram_verifier interactive_ram
-reject_profile stock_interactive "$flags_error"
+reject_sealed stock_interactive "$flags_error"
 profile -interactive-ram interactive_ram avr_probe
-reject_profile avr_interactive "$flags_error"
+reject_sealed avr_interactive "$flags_error"
 profile -ethernet-ram ethernet_ram
-reject_profile wired_without_interactive "$flags_error"
+reject_sealed wired_without_interactive "$flags_error"
 profile -interactive-ram interactive_ram ethernet_ram
-reject_profile wrong_suffix "$image_error"
+reject_sealed wrong_suffix "$image_error"
 profile -avr-probe
-reject_profile unexpected_suffix "$image_error"
+reject_sealed unexpected_suffix "$image_error"
 profile ''
 mv "build/$manifest" build/other.manifest
-reject_profile wrong_manifest 'expected one printer manifest'
+reject_sealed wrong_manifest 'expected one printer manifest'
 mv build/other.manifest "build/$manifest"
 cp "build/$ram" build/other.bin
-reject_profile extra_ram 'expected one RAM image'
+reject_sealed extra_ram 'expected one RAM image'
 rm build/other.bin
 echo candidate > build/deneb-squashfs.candidate
-reject_profile unexpected "$candidate_error"
+reject_sealed unexpected "$candidate_error"
 mv build/deneb-squashfs.candidate saved-candidate
 reject_new leftover_candidate_checksum 'unexpected image, manifest or candidate checksums'
 mv saved-candidate build/deneb-squashfs.candidate
 profile -interactive-ram interactive_ram install_candidate
-reject_profile missing_squashfs "$candidate_error"
+reject_sealed missing_squashfs "$candidate_error"
 echo CONFIG_TARGET_ROOTFS_SQUASHFS=y >> build/openwrt.config
 profile '' install_candidate
-reject_profile candidate_without_interactive "$flags_error"
+reject_sealed candidate_without_interactive "$flags_error"
 profile -ethernet-ram interactive_ram ethernet_ram install_candidate
-reject_profile wired_candidate "$flags_error"
+reject_sealed wired_candidate "$flags_error"
 profile -interactive-ram interactive_ram install_candidate
 cp build/deneb-squashfs.candidate build/other.candidate
-reject_profile extra_candidate "$candidate_error"
+reject_sealed extra_candidate "$candidate_error"
 rm build/deneb-squashfs.candidate
-reject_profile misnamed_candidate 'unexpected install candidate name'
+reject_sealed misnamed_candidate 'unexpected install candidate name'
 mv build/other.candidate build/deneb-squashfs.candidate
-seal_build
-run candidate
+run_sealed candidate
 [[ $(jq -r .sha256.install_candidate candidate/build.json) == "$(sha256sum < build/deneb-squashfs.candidate | cut -c1-64)" ]]
 echo change >> build/deneb-squashfs.candidate
 reject_new stale_candidate 'missing, duplicate or mismatched build checksum for deneb-squashfs.candidate'
 rm build/deneb-squashfs.candidate
-seal_build
-reject_new missing "$candidate_error"
+reject_sealed missing "$candidate_error"
 profile ''
-reject_profile unexpected_squashfs "$candidate_error"
+reject_sealed unexpected_squashfs "$candidate_error"
 sed -i '/^CONFIG_TARGET_ROOTFS_SQUASHFS=/d' build/openwrt.config
 echo changed > "build/$ram"
-seal_build
-run c
+run_sealed c
 ! cmp -s a/build.json c/build.json || exit 1
 echo 'busybox - 1.2-r1' >> "build/$manifest"
-seal_build
-reject_new d
+reject_sealed d
 echo 'PASS: installed packages, required licenses, source records, license projection, pinned Deneb sources, reproducibility, profiles and content binding'

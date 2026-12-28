@@ -440,33 +440,17 @@ write_notices() {
     printf '<li><a href="%s">%s</a>\n' {README,SOURCE-OFFER,licenses/GPL-2.0,notices/example-1.0}.txt{,} | sort > "$dir/index.html"
 }
 
+# shellcheck source=image/check-fixture.sh
+source "$script_dir/check-fixture.sh"
+
 expect_pass() {
-    local label=$1 root=$2 mf=$3
-    local out="$tmp/out.log"
-    write_notices "$root" "$mf"
-    if ! bash "$checker" "${profile_args[@]}" --rootfs "$root" --manifest "$mf" > "$out" 2>&1; then
-        cat "$out" >&2
-        printf 'FAIL: expected PASS for %s\n' "$label" >&2
-        exit 1
-    fi
-    printf 'PASS: %s\n' "$label"
+    write_notices "$2" "$3"
+    check_pass "$1" bash "$checker" "${profile_args[@]}" --rootfs "$2" --manifest "$3"
 }
 
 expect_fail() {
-    local label=$1 pattern=$2 root=$3 mf=$4
-    local out="$tmp/out.log"
-    write_notices "$root" "$mf"
-    if bash "$checker" "${profile_args[@]}" --rootfs "$root" --manifest "$mf" > "$out" 2>&1; then
-        cat "$out" >&2
-        printf 'FAIL: expected failure for %s, but check passed\n' "$label" >&2
-        exit 1
-    fi
-    if ! grep -Fq -- "$pattern" "$out"; then
-        cat "$out" >&2
-        printf 'FAIL: %s failed without expected diagnostic: %s\n' "$label" "$pattern" >&2
-        exit 1
-    fi
-    printf 'PASS: rejects %s\n' "$label"
+    write_notices "$3" "$4"
+    check_rejection "$1" "$2" bash "$checker" "${profile_args[@]}" --rootfs "$3" --manifest "$4"
 }
 
 profile_args=(--interactive-ram)

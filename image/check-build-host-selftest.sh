@@ -42,53 +42,33 @@ build_rootfs() {
     chmod 755 "$dir/etc/init.d/boot"
 }
 
-run_check() {
-    local dir=$1
-    shift
-    bash "$checker" --rootfs "$dir" "$@" > "$tmp/out" 2> "$tmp/err"
-}
-
-expect_pass() {
-    local name=$1 dir=$2
-    shift 2
-    if ! run_check "$dir" "$@"; then
-        printf 'FAIL: %s: expected a pass\n' "$name" >&2
-        cat "$tmp/err" >&2
-        exit 1
-    fi
-    grep -Fq 'PASS: no trace of the build machine' "$tmp/out" || {
-        printf 'FAIL: %s: no PASS line\n' "$name" >&2
-        exit 1
-    }
-}
-
-expect_fail() {
-    local name=$1 dir=$2 want=$3 status=0
-    shift 3
-    run_check "$dir" "$@" || status=$?
-    if [ "$status" -ne 1 ]; then
-        printf 'FAIL: %s: expected exit 1, got %d\n' "$name" "$status" >&2
-        cat "$tmp/out" "$tmp/err" >&2
-        exit 1
-    fi
-    if ! grep -Fq -- "$want" "$tmp/err"; then
-        printf 'FAIL: %s: expected the message: %s\n' "$name" "$want" >&2
-        cat "$tmp/err" >&2
-        exit 1
-    fi
-    if grep -Fq 'PASS' "$tmp/out"; then
-        printf 'FAIL: %s: printed PASS with a finding\n' "$name" >&2
-        exit 1
-    fi
+fail_check() {
+    printf 'FAIL: %s: %s\n' "$1" "$2" >&2
+    cat "$tmp/out" "$tmp/err" >&2
+    exit 1
 }
 
 expect_exit() {
     local expected=$1 name=$2 status=0
     shift 2
     bash "$checker" "$@" > "$tmp/out" 2> "$tmp/err" || status=$?
-    if [ "$status" -ne "$expected" ]; then
-        printf 'FAIL: %s: expected exit %d, got %d\n' "$name" "$expected" "$status" >&2
-        exit 1
+    [[ $status == "$expected" ]] || fail_check "$name" "expected exit $expected, got $status"
+}
+
+expect_pass() {
+    local name=$1
+    shift
+    expect_exit 0 "$name" --rootfs "$@"
+    grep -Fq 'PASS: no trace of the build machine' "$tmp/out" || fail_check "$name" 'no PASS line'
+}
+
+expect_fail() {
+    local name=$1 dir=$2 want=$3
+    shift 3
+    expect_exit 1 "$name" --rootfs "$dir" "$@"
+    grep -Fq -- "$want" "$tmp/err" || fail_check "$name" "expected the message: $want"
+    if grep -Fq 'PASS' "$tmp/out"; then
+        fail_check "$name" 'printed PASS with a finding'
     fi
 }
 
@@ -191,12 +171,7 @@ printf 'ELF\000debug\000%s/build_dir/linux\000' "$build_a" > "$tmp/vdso.so.dbg"
 expect_fail 'build path in an extra file' "$root" "FAIL [build-path]: $tmp/vdso.so.dbg holds the path of a build directory" "${paths[@]}" --file "$tmp/vdso.so.dbg"
 printf 'clean\n' > "$tmp/other.dbg"
 expect_fail 'build path in the second extra file' "$root" "FAIL [build-path]: $tmp/vdso.so.dbg" "${paths[@]}" --file "$tmp/other.dbg" --file "$tmp/vdso.so.dbg"
-status=0
-run_check "$root" "${paths[@]}" --file "$tmp/no-such-file" || status=$?
-if [ "$status" -ne 1 ] || ! grep -Fq 'file to search does not exist' "$tmp/err"; then
-    echo 'FAIL: a missing extra file must fail' >&2
-    exit 1
-fi
+expect_fail 'missing extra file' "$root" 'file to search does not exist' "${paths[@]}" --file "$tmp/no-such-file"
 
 # Both kinds are reported in one run.
 seed_clean "$root"
@@ -211,13 +186,7 @@ grep -Fq 'FAIL: 2 trace(s) of the build machine' "$tmp/err" || { echo 'FAIL: wro
 if [ "$(id -u)" -ne 0 ]; then
     seed_clean "$root"
     chmod 000 "$root/etc/banner"
-    status=0
-    run_check "$root" "${paths[@]}" || status=$?
-    if [ "$status" -ne 1 ] || ! grep -Fq 'could not read every file' "$tmp/err"; then
-        printf 'FAIL: unreadable file: expected a failure, got %d\n' "$status" >&2
-        cat "$tmp/err" >&2
-        exit 1
-    fi
+    expect_fail 'unreadable file' "$root" 'could not read every file' "${paths[@]}"
 fi
 
 seed_clean "$root"

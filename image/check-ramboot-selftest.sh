@@ -256,31 +256,19 @@ cat > "$clean_dts" <<'EOF'
 };
 EOF
 
+# shellcheck source=image/check-fixture.sh
+source "$script_dir/check-fixture.sh"
+
 expect_pass() {
-    local label=$1 out="$tmp/out.log"
+    local label=$1
     shift
-    if ! bash "$checker" "$@" --dtc "$fake_dtc" > "$out" 2>&1; then
-        cat "$out" >&2
-        printf 'FAIL: expected PASS for %s\n' "$label" >&2
-        exit 1
-    fi
-    printf 'PASS: %s\n' "$label"
+    check_pass "$label" bash "$checker" "$@" --dtc "$fake_dtc"
 }
 
 expect_fail() {
-    local label=$1 pattern=$2 out="$tmp/out.log"
+    local label=$1 pattern=$2
     shift 2
-    if bash "$checker" "$@" --dtc "$fake_dtc" > "$out" 2>&1; then
-        cat "$out" >&2
-        printf 'FAIL: expected failure for %s, but check passed\n' "$label" >&2
-        exit 1
-    fi
-    if ! grep -Fq -- "$pattern" "$out"; then
-        cat "$out" >&2
-        printf 'FAIL: %s failed without expected diagnostic: %s\n' "$label" "$pattern" >&2
-        exit 1
-    fi
-    printf 'PASS: rejects %s\n' "$label"
+    check_rejection "$label" "$pattern" bash "$checker" "$@" --dtc "$fake_dtc"
 }
 
 clean_dtb="$tmp/clean.dtb"
