@@ -13,7 +13,10 @@ module.exports = function loadScripts(browser, ...files) {
     return browser.Deneb;
 };
 
-module.exports.nextTurn = () => new Promise(resolve => setImmediate(resolve));
+module.exports.nextTurn = event => {
+    if (event) event();
+    return new Promise(resolve => setImmediate(resolve));
+};
 
 function checkEffect(compare, event, read, expected, message) {
     const actual = read();
@@ -39,3 +42,25 @@ function afterCompletion(compare, result, ...check) {
 module.exports.expectSettled = afterCompletion.bind(null, assert.equal);
 module.exports.expectSequence = afterCompletion.bind(null, assert.deepEqual);
 module.exports.expectMatch = afterCompletion.bind(null, assert.match);
+
+// Check the route before recording the request or returning the fixture's reply.
+function atRoute(route, reply) {
+    return (url, ...args) => {
+        assert.equal(url, route);
+        return reply(...args);
+    };
+}
+module.exports.atRoute = atRoute;
+
+// Async handlers must turn a failed assertion into a rejection.
+module.exports.asyncRoute = (route, reply) => {
+    const handle = atRoute(route, reply);
+    return async (...args) => handle(...args);
+};
+
+module.exports.pendingReply = function pendingReply(signal, message, ready) {
+    return new Promise((resolve, reject) => {
+        if (ready) ready(resolve);
+        signal.addEventListener('abort', () => reject(Error(message)));
+    });
+};

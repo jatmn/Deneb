@@ -9,7 +9,6 @@
 #include "fat_fixture.h"
 #include "lvgl_fixture.h"
 
-#include <stdint.h>
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
 
@@ -390,7 +389,8 @@ static void check_reader(void)
         *field = was;
     }
     /* 4096 x 4096 RGB exceeds the scanline budget. */
-    FIXTURE_COPY(unsigned char, original, 8, red.data + 16);
+    unsigned char original[8];
+    memcpy(original, red.data + 16, sizeof(original));
     memcpy(red.data + 16, (unsigned char[]){0, 0, 16, 0, 0, 0, 16, 0}, 8);
     reject_block(&red, 116, 0, 78);
     memcpy(red.data + 16, original, sizeof(original));
@@ -1776,8 +1776,7 @@ int main(int argc, char **argv)
 
     FIXTURE_RESULT(lv_display_t *display, create_panel(), display && locale_init("en") == 0);
     setup_test_display(display, finish_frame);
-    screen_mgr_init();
-    EXPECT_SCREEN(screen_mgr_push(&root), argc == 2);
+    EXPECT_SCREEN(open_test_screen(&root), argc == 2);
     check_action_layout(argv[1]);
 
     char dir[] = "print-review-XXXXXX", cwd[PATH_MAX];

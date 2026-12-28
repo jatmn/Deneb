@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../../common/tests/fixture_fd.h"
 #include "binary_fixture.h"
-#include <dirent.h>
 static struct dirent *scan_readdir(DIR *dir);
 #define readdir scan_readdir
 #define DENEB_USB_ROOTS "usb", "other"
@@ -43,7 +42,7 @@ static void check_release_button(void)
     release_reply("none\n\n200");
     lv_obj_t *page = lv_obj_create(lv_screen_active());
     add_release_button(page);
-    EXPECT_SCREEN(refresh_release(), access("release-called", F_OK) < 0 && errno == ENOENT);
+    EXPECT_SCREEN(refresh_release(), fixture_missing("release-called"));
     EXPECT_CLICK(release_check_button, lv_obj_has_state(release_check_button, LV_STATE_DISABLED));
     STEP_WHILE(1000, atomic_load(&release_state) == RELEASE_CHECKING, usleep(1000));
     EXPECT_SCREEN(refresh_release(), !lv_obj_has_state(release_check_button, LV_STATE_DISABLED));
@@ -197,7 +196,8 @@ static void check_usb_kinds(void)
 
     /* An old package under the new update name. */
     legacy_package("usb/Deneb.deneb");
-    FIXTURE_FILL(char, notes, 120, 'n');
+    char notes[120];
+    memset(notes, 'n', sizeof(notes));
     write_fixture("usb/notes.txt", notes, sizeof(notes));
 
     screen_mgr_push(&screen_update);
@@ -417,16 +417,9 @@ static void check_interrupted_reset(int step)
     assert(defaults == (step > LINUX_DEFAULTS));
     assert(default_password == (step > SSH_DEFAULT_PASSWORD));
     assert(web_enabled == (step > WEB_DEFAULTS));
-    for (int i = PRINT_FILES; i <= DENEB_LOGS; ++i) {
-        if (i < step)
-            assert(access(names[i], F_OK) < 0 && errno == ENOENT);
-        else
-            assert(!access(names[i], F_OK));
-    }
-    if (step > REQUIRE_SETUP)
-        assert(access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK) < 0 && errno == ENOENT);
-    else
-        assert(!access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK));
+    for (int i = PRINT_FILES; i <= DENEB_LOGS; ++i)
+        expect_presence(names[i], i >= step);
+    expect_presence(DENEB_SETUP_DIR "/setup-v1.complete", step <= REQUIRE_SETUP);
     simulate_power_cycle();
 
     /* Restore the synthetic starting state for an independent trial. */
@@ -462,7 +455,7 @@ void test_image_maintenance(void)
     check_reset_locked("reset.restarting");
     EXPECT_AFTER(simulate_power_cycle(), next_step == RESTART + 1);
     for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
-        assert(access(names[i], F_OK) && errno == ENOENT);
+        assert(fixture_missing(names[i]));
     char data[4];
     int owner = open("card/owner", O_RDONLY);
     assert(owner >= 0 && read(owner, data, 4) == 4 && !memcmp(data, "user", 4) && !close(owner));

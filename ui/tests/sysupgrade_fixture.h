@@ -4,7 +4,6 @@
 
 #include "../../common/tests/fixture_fd.h"
 #include "binary_fixture.h"
-#include <stdint.h>
 
 /* Fail reads on one descriptor that reach past fail_from, to model a stick
  * that stops answering partway through a file. */
@@ -28,8 +27,7 @@ static void put(const void *bytes, size_t length)
 {
     if (used + length > capacity) {
         capacity = (used + length) * 2;
-        data = realloc(data, capacity);
-        assert(data);
+        EXPECT_AFTER(data = realloc(data, capacity), data);
     }
     memcpy(data + used, bytes, length);
     used += length;

@@ -82,43 +82,59 @@ void screen_mgr_transfer_example(deneb_df_transfer_t example);
 extern const screen_ops_t screen_lan_example;
 extern const screen_ops_t screen_warn_example, screen_reject_example;
 extern const screen_ops_t screen_scan_example, screen_admin_example, screen_web_pair_example;
-extern const screen_ops_t screen_print_usb_example;
-extern const screen_ops_t screen_saved_jobs_example;
-extern const screen_ops_t screen_saved_review_example;
-extern const screen_ops_t screen_saved_delete_example;
-extern const screen_ops_t screen_saved_delete_unknown_example;
-extern const screen_ops_t screen_print_folder_example;
-extern const screen_ops_t screen_print_import_example;
-extern const screen_ops_t screen_jog_blocked_example;
-extern const screen_ops_t screen_temp_unconfirmed_example;
-extern const screen_ops_t screen_temp_pending_example;
-extern const screen_ops_t screen_level_wheel_example;
-extern const screen_ops_t screen_plate_example;
-extern const screen_ops_t screen_plate_cooling_example;
-extern const screen_ops_t screen_setup_welcome_example, screen_setup_ready_example;
-extern const screen_ops_t screen_setup_network_example, screen_setup_unsaved_example;
-extern const screen_ops_t screen_setup_card_example;
-extern const screen_ops_t screen_replace_card_example;
-extern const screen_ops_t screen_format_card_example;
-extern const screen_ops_t screen_printer_id_example;
-extern const screen_ops_t screen_wifi_keyboard_example;
-extern const screen_ops_t screen_wifi_save_example;
-extern const screen_ops_t screen_wifi_forget_example;
-extern const screen_ops_t screen_wifi_time_sync_example;
-extern const screen_ops_t screen_eth_time_sync_example;
-extern const screen_ops_t screen_df_pin_example;
-extern const screen_ops_t screen_df_timeout_example;
-extern const screen_ops_t screen_df_retry_example;
-extern const screen_ops_t screen_df_disconnect_example;
-extern const screen_ops_t screen_df_exited_example;
-extern const screen_ops_t screen_material_confirm_example;
-extern const screen_ops_t screen_nozzle_confirm_example;
-extern const screen_ops_t screen_material_move_example;
-extern const screen_ops_t screen_material_change_example;
-extern const screen_ops_t screen_material_steps_example;
-extern const screen_ops_t screen_touch_sound_example;
-extern const screen_ops_t screen_melody_off_example, screen_melody_on_example;
-extern const screen_ops_t screen_settings_sound_example;
+/* Declare the installed pages and render them in the same order from one list.
+ * Multiple transfer states use the real status page. */
+#define INSTALLED_PAGES(EXAMPLE, EXISTING) \
+    EXAMPLE("print-from-usb", screen_print_usb_example) \
+    EXISTING("cloud-receiving-status", screen_status) \
+    EXISTING("cloud-transfer-failed", screen_status) \
+    EXISTING("cloud-transfer-unconfirmed", screen_status) \
+    EXAMPLE("saved-jobs", screen_saved_jobs_example) \
+    EXAMPLE("saved-job-review", screen_saved_review_example) \
+    EXAMPLE("saved-job-delete", screen_saved_delete_example) \
+    EXAMPLE("saved-job-unconfirmed", screen_saved_delete_unknown_example) \
+    EXAMPLE("print-folder", screen_print_folder_example) \
+    EXAMPLE("print-import", screen_print_import_example) \
+    EXAMPLE("jog-plate", screen_jog_blocked_example) \
+    EXAMPLE("temperature-pending", screen_temp_pending_example) \
+    EXAMPLE("temperature-unconfirmed", screen_temp_unconfirmed_example) \
+    EXISTING("level-plate", screen_level) \
+    EXAMPLE("level-wheel", screen_level_wheel_example) \
+    EXAMPLE("plate-removal", screen_plate_example) \
+    EXAMPLE("plate-cooling", screen_plate_cooling_example) \
+    EXAMPLE("setup-welcome", screen_setup_welcome_example) \
+    EXAMPLE("setup-ready", screen_setup_ready_example) \
+    EXAMPLE("setup-card", screen_setup_card_example) \
+    EXAMPLE("replace-card", screen_replace_card_example) \
+    EXAMPLE("setup-network", screen_setup_network_example) \
+    EXAMPLE("setup-unsaved", screen_setup_unsaved_example) \
+    EXAMPLE("format-card", screen_format_card_example) \
+    EXAMPLE("printer-id", screen_printer_id_example) \
+    EXAMPLE("wifi-keyboard", screen_wifi_keyboard_example) \
+    EXAMPLE("wifi-save", screen_wifi_save_example) \
+    EXAMPLE("wifi-forget", screen_wifi_forget_example) \
+    EXAMPLE("wifi-time-sync", screen_wifi_time_sync_example) \
+    EXAMPLE("ethernet-time-sync", screen_eth_time_sync_example) \
+    EXAMPLE("digital-factory-pin", screen_df_pin_example) \
+    EXAMPLE("digital-factory-timeout", screen_df_timeout_example) \
+    EXAMPLE("digital-factory-retry", screen_df_retry_example) \
+    EXAMPLE("digital-factory-disconnect", screen_df_disconnect_example) \
+    EXAMPLE("digital-factory-no-link", screen_df_exited_example) \
+    EXAMPLE("material-confirm", screen_material_confirm_example) \
+    EXAMPLE("nozzle-confirm", screen_nozzle_confirm_example) \
+    EXAMPLE("move-material", screen_material_move_example) \
+    EXAMPLE("change-material", screen_material_change_example) \
+    EXAMPLE("load-steps", screen_material_steps_example) \
+    EXAMPLE("touch-sounds", screen_touch_sound_example) \
+    EXAMPLE("startup-melody-off", screen_melody_off_example) \
+    EXAMPLE("startup-melody-on", screen_melody_on_example) \
+    EXAMPLE("settings-sound", screen_settings_sound_example)
+
+#define DECLARE_PAGE(slug, ops) extern const screen_ops_t ops;
+#define EXISTING_PAGE(slug, ops)
+INSTALLED_PAGES(DECLARE_PAGE, EXISTING_PAGE)
+#undef EXISTING_PAGE
+#undef DECLARE_PAGE
 extern const screen_ops_t screen_nozzle_size_example;
 void status_show_lan_badge_example(void);
 void diagnostics_show_lan_button(void);
@@ -553,50 +569,10 @@ static int run_screenshot_catalog(const char *dir, const char *only_slug)
         {"file-refused-failed", &screen_refusal_failed_example, NULL, NULL, NULL},
 #endif
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-        {"print-from-usb", &screen_print_usb_example, NULL, NULL, NULL},
-        {"cloud-receiving-status", &screen_status, NULL, NULL, NULL},
-        {"cloud-transfer-failed", &screen_status, NULL, NULL, NULL},
-        {"cloud-transfer-unconfirmed", &screen_status, NULL, NULL, NULL},
-        {"saved-jobs", &screen_saved_jobs_example, NULL, NULL, NULL},
-        {"saved-job-review", &screen_saved_review_example, NULL, NULL, NULL},
-        {"saved-job-delete", &screen_saved_delete_example, NULL, NULL, NULL},
-        {"saved-job-unconfirmed", &screen_saved_delete_unknown_example, NULL, NULL, NULL},
-        {"print-folder", &screen_print_folder_example, NULL, NULL, NULL},
-        {"print-import", &screen_print_import_example, NULL, NULL, NULL},
-        {"jog-plate", &screen_jog_blocked_example, NULL, NULL, NULL},
-        {"temperature-pending", &screen_temp_pending_example, NULL, NULL, NULL},
-        {"temperature-unconfirmed", &screen_temp_unconfirmed_example, NULL, NULL, NULL},
-        {"level-plate", &screen_level, NULL, NULL, NULL},
-        {"level-wheel", &screen_level_wheel_example, NULL, NULL, NULL},
-        {"plate-removal", &screen_plate_example, NULL, NULL, NULL},
-        {"plate-cooling", &screen_plate_cooling_example, NULL, NULL, NULL},
-        {"setup-welcome", &screen_setup_welcome_example, NULL, NULL, NULL},
-        {"setup-ready", &screen_setup_ready_example, NULL, NULL, NULL},
-        {"setup-card", &screen_setup_card_example, NULL, NULL, NULL},
-        {"replace-card", &screen_replace_card_example, NULL, NULL, NULL},
-        {"setup-network", &screen_setup_network_example, NULL, NULL, NULL},
-        {"setup-unsaved", &screen_setup_unsaved_example, NULL, NULL, NULL},
-        {"format-card", &screen_format_card_example, NULL, NULL, NULL},
-        {"printer-id", &screen_printer_id_example, NULL, NULL, NULL},
-        {"wifi-keyboard", &screen_wifi_keyboard_example, NULL, NULL, NULL},
-        {"wifi-save", &screen_wifi_save_example, NULL, NULL, NULL},
-        {"wifi-forget", &screen_wifi_forget_example, NULL, NULL, NULL},
-        {"wifi-time-sync", &screen_wifi_time_sync_example, NULL, NULL, NULL},
-        {"ethernet-time-sync", &screen_eth_time_sync_example, NULL, NULL, NULL},
-        {"digital-factory-pin", &screen_df_pin_example, NULL, NULL, NULL},
-        {"digital-factory-timeout", &screen_df_timeout_example, NULL, NULL, NULL},
-        {"digital-factory-retry", &screen_df_retry_example, NULL, NULL, NULL},
-        {"digital-factory-disconnect", &screen_df_disconnect_example, NULL, NULL, NULL},
-        {"digital-factory-no-link", &screen_df_exited_example, NULL, NULL, NULL},
-        {"material-confirm", &screen_material_confirm_example, NULL, NULL, NULL},
-        {"nozzle-confirm", &screen_nozzle_confirm_example, NULL, NULL, NULL},
-        {"move-material", &screen_material_move_example, NULL, NULL, NULL},
-        {"change-material", &screen_material_change_example, NULL, NULL, NULL},
-        {"load-steps", &screen_material_steps_example, NULL, NULL, NULL},
-        {"touch-sounds", &screen_touch_sound_example, NULL, NULL, NULL},
-        {"startup-melody-off", &screen_melody_off_example, NULL, NULL, NULL},
-        {"startup-melody-on", &screen_melody_on_example, NULL, NULL, NULL},
-        {"settings-sound", &screen_settings_sound_example, NULL, NULL, NULL},
+#define CATALOG_PAGE(slug, ops) {slug, &ops, NULL, NULL, NULL},
+        INSTALLED_PAGES(CATALOG_PAGE, CATALOG_PAGE)
+#undef CATALOG_PAGE
+#undef INSTALLED_PAGES
 #else
         {"print-from-usb", &screen_print, NULL, NULL, NULL},
 #endif

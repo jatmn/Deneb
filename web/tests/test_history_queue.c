@@ -3,8 +3,6 @@
 #include "sd_card.h"
 
 #include "../../common/tests/fixture_host.h"
-#include <pthread.h>
-#include <stdatomic.h>
 
 #ifdef TEST_HISTORY_STATUS
 #include "../src/backend_zmq.c"

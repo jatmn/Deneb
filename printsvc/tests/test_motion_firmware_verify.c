@@ -7,10 +7,8 @@
 #undef NDEBUG
 #include <asm/ioctls.h>
 #include <asm/termbits.h>
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_fd.h"
 #include <poll.h>
-#include <signal.h>
-#include <stdint.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 
@@ -136,30 +134,6 @@ static uint8_t checksum(const uint8_t *bytes, size_t len)
     for (size_t i = 0; i < len; ++i)
         result ^= bytes[i];
     return result;
-}
-
-static void read_exact(int fd, uint8_t *buf, size_t len)
-{
-    size_t pos = 0;
-    while (pos < len) {
-        ssize_t n = read(fd, buf + pos, len - pos);
-        if (n < 0 && errno == EINTR)
-            continue;
-        assert(n > 0);
-        pos += (size_t)n;
-    }
-}
-
-static void write_exact(int fd, const uint8_t *buf, size_t len)
-{
-    size_t pos = 0;
-    while (pos < len) {
-        ssize_t n = write(fd, buf + pos, len - pos);
-        if (n < 0 && errno == EINTR)
-            continue;
-        assert(n > 0);
-        pos += (size_t)n;
-    }
 }
 
 static void read_request_frame(int fd, uint8_t *seq_out, uint8_t *body_out, size_t *len_out)
@@ -848,7 +822,8 @@ static size_t queued_bytes(int fd)
 /* Leave exactly one byte free so assertion succeeds but release must wait. */
 static size_t prefill_reset_pipe(int reset_pipe[2], uint8_t value)
 {
-    FIXTURE_FILL(uint8_t, fill, 4096, value);
+    uint8_t fill[4096];
+    memset(fill, value, sizeof(fill));
     size_t prefilled = 0;
     for (;;) {
         ssize_t n = write(reset_pipe[1], fill, sizeof(fill));
@@ -910,8 +885,7 @@ static socket_fds_t open_socket_fds(enum reset_source reset_mode)
     assert(pipe(fds.output) == 0);
     if (reset_mode == RESET_LINE)
         open_reset_line(fds.reset);
-    else if (reset_mode != NO_RESET)
-        assert(pipe(fds.reset) == 0);
+    else EXPECT_WHEN(reset_mode != NO_RESET, pipe(fds.reset) == 0);
     /* Moving the image onto fd 3 must not consume either end of the reset line. */
     assert(reset_mode == NO_RESET || (fds.reset[0] > image_input && fds.reset[1] > image_input));
     return fds;
@@ -969,8 +943,7 @@ static void run_socket_case_ex(const char *binary, const char *const *args,
     expect_eof_and_close(fds.peer[0]);
     if (reset_mode == RESET_LINE)
         expect_eof_and_close(fds.reset[0]);
-    else if (reset_mode == RESET_READ_ONLY)
-        assert(close(fds.reset[1]) == 0);
+    else EXPECT_WHEN(reset_mode == RESET_READ_ONLY, close(fds.reset[1]) == 0);
     EXPECT_WHEN(cache_mode == CACHE_PIPE, close(fds.receipt[0]) == 0);
     collect_child(child, fds.output[0], expected, exit_code, exact_match);
 }
@@ -1028,6 +1001,14 @@ static int open_test_pty(const char **slave_name, int *shared_slave)
     return master;
 }
 
+static void select_fault(const char *name, const char *value)
+{
+    if (value)
+        assert(setenv(name, value, 1) == 0);
+    else
+        assert(!unsetenv(name));
+}
+
 static void run_pty_case_ex(const char *binary, const char *const *extra_args,
                             const char *image_path, bool attach_reset,
                             const char *cache_path, const char *cwd_dir,
@@ -1036,6 +1017,7 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
                             sim_mode_t sim_mode, const char *expected, int exit_code)
 {
     const char *slave_name;
+    bool uart_failure = sim_mode == SIM_STOCK_UART_FAILURE || sim_mode == SIM_INSTALLED_UART_FAILURE;
     int master = open_test_pty(&slave_name, NULL);
 
     deneb_serial_transport_t held_serial;
@@ -1060,18 +1042,9 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
         close(ready_pipe[0]);
         if (cwd_dir && chdir(cwd_dir) != 0)
             _exit(126);
-        if (sim_mode == SIM_INSTALLED_FOREIGN_DIR)
-            assert(setenv("DENEB_TEST_FOREIGN_DIR", "1", 1) == 0);
-        else
-            unsetenv("DENEB_TEST_FOREIGN_DIR");
-        if (fail_dir_fsync)
-            setenv("DENEB_TEST_FAIL_DIR_FSYNC", fail_dir_fsync, 1);
-        else
-            unsetenv("DENEB_TEST_FAIL_DIR_FSYNC");
-        if (sim_mode == SIM_STOCK_UART_FAILURE || sim_mode == SIM_INSTALLED_UART_FAILURE)
-            assert(setenv("DENEB_TEST_FAIL_UART_RESTORE", "1", 1) == 0);
-        else
-            unsetenv("DENEB_TEST_FAIL_UART_RESTORE");
+        select_fault("DENEB_TEST_FOREIGN_DIR", sim_mode == SIM_INSTALLED_FOREIGN_DIR ? "1" : NULL);
+        select_fault("DENEB_TEST_FAIL_DIR_FSYNC", fail_dir_fsync);
+        select_fault("DENEB_TEST_FAIL_UART_RESTORE", uart_failure ? "1" : NULL);
         connect_verifier(open(slave_name, slave_open_flags | O_NOCTTY), output[1], image_path);
         connect_reset(reset_pipe, attach_reset ? RESET_LINE : NO_RESET);
         if (cache_path) {
@@ -1113,7 +1086,7 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
     if (!hold_printsvc_lock && master >= 0 && exit_code != POWER_CUT) {
         int slave_check = checked_fd(open(slave_name, O_RDWR | O_NOCTTY));
         FIXTURE_OUTPUT(struct termios2 tio, ioctl(slave_check, TCGETS2, &tio) == 0);
-        if (sim_mode == SIM_STOCK_UART_FAILURE || sim_mode == SIM_INSTALLED_UART_FAILURE)
+        if (uart_failure)
             assert(tio.c_ispeed == 250000 && tio.c_ospeed == 250000);
         else
             assert(tio.c_ispeed == 9600 && tio.c_ospeed == 19200 && (tio.c_lflag & ECHOK));
@@ -1283,7 +1256,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
         { SIM_INSTALLED_UART_FAILURE, 15, "Controller UART settings restoration failed\n" },
     ) {
         run_pty_case(&installed, NULL, failures[i].mode, failures[i].message, failures[i].status);
-        assert(access(path, F_OK) < 0 && errno == ENOENT);
+        assert(fixture_missing(path));
     }
     const char *stage = "receipt-dir/.motion-controller-firmware.sha256.new";
     struct stat st;
@@ -1302,7 +1275,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14);
     assert(unlinkat(root, stage, AT_REMOVEDIR) == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_STAGE_RACE, exists, 17);
-    EXPECT_RESULT(unlinkat(root, stage, 0), 0, access(path, F_OK) < 0 && errno == ENOENT);
+    EXPECT_RESULT(unlinkat(root, stage, 0), 0, fixture_missing(path));
     assert(symlink("missing", path) == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17);
     assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
@@ -1311,7 +1284,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     assert(unlink(path) == 0);
     run_pty_case(&installed, "file", SIM_INSTALLED_VERIFY, refused, 14);
-    assert(access(path, F_OK) < 0 && errno == ENOENT);
+    assert(fixture_missing(path));
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
 
     /* A stopped verifier may leave even a complete digest in staging. It
@@ -1482,7 +1455,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     ) {
         memcpy(flash, other, sizeof(flash));
         run_repair(binary, write, hex, dir, NULL, cuts[i].fault, "", POWER_CUT);
-        assert(access(receipt, F_OK) < 0 && errno == ENOENT);
+        assert(fixture_missing(receipt));
         assert(count_marks(root) == 1);
         if (cuts[i].differs) {
             run_repair(binary, verify, hex, dir, NULL, none, cuts[i].differs, 10);
@@ -1522,7 +1495,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
         if (publications[i].staged >= 0) {
             assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
                    st.st_size == publications[i].staged);
-            assert(access(receipt, F_OK) < 0 && errno == ENOENT);
+            assert(fixture_missing(receipt));
             run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0);
             assert(repair.programs == 0 && count_marks(root) == 0);
         }
@@ -1550,7 +1523,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     assert(repair.programs == 7 && repair.leaves == 0 && count_marks(root) == 3);
     run_repair(binary, write, hex, dir, NULL, none, "All controller write attempts are used up\n", 20);
     assert(repair.resets == 0 && count_marks(root) == 3);
-    assert(access(receipt, F_OK) < 0 && errno == ENOENT);
+    assert(fixture_missing(receipt));
 
     /* A controller that turns out right still gets its receipt, which ends
      * the count. */

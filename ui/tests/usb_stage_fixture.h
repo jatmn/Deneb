@@ -10,10 +10,7 @@
 static bool stage_lookup_fails;
 WRAP_HOST_CALL(int, fstatat, int fd, const char *name, struct stat *st, int flags)
 {
-    if (stage_lookup_fails && !strcmp(name, DENEB_PRINT_JOB_USB_STAGE_FILE)) {
-        stage_lookup_fails = false;
-        return fail_syscall(EIO);
-    }
+    FAIL_ONCE_WHEN(stage_lookup_fails, !strcmp(name, DENEB_PRINT_JOB_USB_STAGE_FILE), EIO);
     return __real_fstatat(fd, name, st, flags);
 }
 

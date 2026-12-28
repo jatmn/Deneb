@@ -5,8 +5,6 @@
 #include "binary_fixture.h"
 #include "fat_fixture.h"
 #include <dirent.h>
-#include <limits.h>
-#include <signal.h>
 #include <sys/mount.h>
 #include <sys/sysmacros.h>
 #include <linux/fs.h>
@@ -16,7 +14,6 @@
 #include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/ioctl.h>
-#include <time.h>
 
 /* Move the clock forward to end a wait without sleeping through it. */
 static long long clock_skew_ms;
@@ -552,8 +549,7 @@ static void check_identity_timeout(void)
     assert(!unlink("earlier"));
     expect_identity_with(7, 100);
     assert(!close(identity_fd));
-    FIXTURE_OUTPUT(int status, waitpid(identity_pid, &status, 0) == identity_pid);
-    assert(WIFEXITED(status) && !WEXITSTATUS(status));
+    expect_child_exit(identity_pid, 0);
     assert(!chdir("..") && !rmdir(dir));
     alarm(0);
 }
@@ -644,7 +640,7 @@ static void check_export(void)
     for (int i = 0; i < 4; ++i) {
         EXPECT_AFTER(fail_mount(i), usb_media_write(summary) == DENEB_EXPORT_NO_USB);
         assert(i ? volume_fd == -1 : (expect_released(), true));
-        assert(!syncs && !scan_mount && open_fds() == fds && access(name, F_OK) && errno == ENOENT);
+        assert(!syncs && !scan_mount && open_fds() == fds && fixture_missing(name));
     }
 
     /* Only the redacted summary shape is written. It is never mounted. */
@@ -733,11 +729,9 @@ static void check_publish(void)
     atomic_bool cancel = false;
     usb_print_mount_t receipt;
     EXPECT_FLAG(usb_media_publish(&cancel, &receipt), true, usb_media_print_current(&receipt, usb_file));
-    ++receipt.disk;
-    assert(!usb_media_print_current(&receipt, usb_file));
+    EXPECT_AFTER(++receipt.disk, !usb_media_print_current(&receipt, usb_file));
     --receipt.disk;
-    ++receipt.mount;
-    assert(!usb_media_print_current(&receipt, usb_file));
+    EXPECT_AFTER(++receipt.mount, !usb_media_print_current(&receipt, usb_file));
     assert(detaches == 2 && !publish_pending && open_fds() == fds);
     char *dir = fixture_workdir("./publish");
     assert(!close(open("stale-mount", O_CREAT | O_EXCL | O_WRONLY, 0600)));
@@ -849,7 +843,8 @@ static void check_text_import(void)
     check_import_failures(fds, &reply, NULL);
 
     /* Exactly the limit, then one byte more. */
-    FIXTURE_FILL(char, big, USB_IMPORT_TEXT_MAX + 1, '#');
+    char big[USB_IMPORT_TEXT_MAX + 1];
+    memset(big, '#', sizeof(big));
     put("limit.txt", big, USB_IMPORT_TEXT_MAX);
     put("large.txt", big, sizeof(big));
     fresh_child(ROOT);
@@ -963,7 +958,8 @@ static void check_material_import(void)
     put_text("notes.txt", "not a profile");
     put_text("bad.xml", "<fdmmaterial><GUID>../bad</GUID><version>1</version></fdmmaterial>");
     /* A GUID beyond the importer's 128 KiB read window is refused. */
-    FIXTURE_FILL(static char, late, 132 * 1024, ' ');
+    static char late[132 * 1024];
+    memset(late, ' ', sizeof(late));
     memcpy(late + 129 * 1024, "<GUID>" GUID_C "</GUID><version>9</version>", 69);
     put("late.xml", late, sizeof(late));
     FIXTURE_OUTPUT(char target[PATH_MAX], getcwd(target, sizeof(target)) && strlen(target) + 32 < sizeof(target));
@@ -1113,7 +1109,8 @@ static void check_material_archives(void)
 
     /* Five failures: a member that is no profile, one that is too large, one that
      * does not match its checksum, a link and a file that is no archive. */
-    FIXTURE_FILL(static char, large, DENEB_MATERIAL_PROFILE_MAX + 1, ' ');
+    static char large[DENEB_MATERIAL_PROFILE_MAX + 1];
+    memset(large, ' ', sizeof(large));
     memcpy(large, "<GUID>" GUID_C "</GUID><version>9</version>", 69);
     put(".parts/large.fdm_material", large, sizeof(large));
     put_text(".parts/bad.fdm_material", "<GUID>../bad</GUID><version>1</version>");

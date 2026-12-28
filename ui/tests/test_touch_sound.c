@@ -2,9 +2,7 @@
 #define _GNU_SOURCE
 #include "../../common/tests/fixture_host.h"
 #include <linux/gpio.h>
-#include <pthread.h>
 #include <semaphore.h>
-#include <stdint.h>
 #include <sys/ioctl.h>
 
 static int setting, startup, boards, chips, claims, highs, releases, closed;

@@ -5,7 +5,6 @@
 #include "backend_comm.h"
 #include "command_format.h"
 #include "record_file.h"
-#include "screen_mgr.h"
 #include "screens/screen_notice.h"
 
 extern const screen_ops_t screen_notice, screen_plate;
@@ -385,8 +384,7 @@ int main(void)
     test_update_records(dir);
     assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
 
-    lv_init();
-    deneb_fonts_init();
+    init_graphics();
     assert(!locale_init("en"));
     assert(lv_display_create(320, 240));
     test_interrupted_screen();

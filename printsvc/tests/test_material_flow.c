@@ -9,7 +9,6 @@
 #include "material_workflow.h"
 #include "print_profile.h"
 #include "service_context.h"
-#include "status_state.h"
 
 #include <dirent.h>
 #include <math.h>
@@ -384,8 +383,7 @@ int main(int argc, char **argv)
     FIXTURE_OUTPUT(char tools[] = "/tmp/deneb-material-nozzle-XXXXXX", mkdtemp(tools) && !setenv("PATH", tools, 1));
     set_nozzle(tools, "0.4");
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
-    deneb_print_service_init(&svc);
-    attach_controller(&svc, wire[0]);
+    init_with_controller(&svc, wire[0]);
     FOR_EACH_TEXT(refused_input,
         /* Extrusion in a batch, with a line number or after a comment */
         "GCODE<[\"G92 E0\",\"G1 E360 F90\"]", "GCODE<[\"n50g1e-1f60\"]",

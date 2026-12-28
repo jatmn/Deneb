@@ -8,7 +8,6 @@
 #include "fat_fixture.h"
 #include "pending_job_file.h"
 #include <dirent.h>
-#include <signal.h>
 #include <sys/statvfs.h>
 
 /* Stand in for the detached mount and approved card. The child has no
@@ -260,7 +259,7 @@ static void check_save(void)
     request(LIST, "0\nParts/青", 4);
     request(SAVE, arg, 4);
     unreadable = 0;
-    assert(access(saved, F_OK) && errno == ENOENT);
+    assert(fixture_missing(saved));
     char original = arg[0];
     arg[0] = 'A';
     request(SAVE, arg, 4);

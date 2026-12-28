@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const {reportFailure} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {nextTurn, expectNow, expectSettled, expectSequence} = loadScripts;
+const {atRoute, nextTurn, expectNow, expectSettled, expectSequence} = loadScripts;
 const timers = new Map();
 const sources = [];
 let id = 0;
@@ -64,10 +64,7 @@ async function testStatusFallback() {
     const requests = [];
     const last = () => updates.at(-1);
     api.onStatus(data => updates.push(data.status));
-    api.get = path => {
-        assert.equal(path, '/printer');
-        return new Promise(resolve => requests.push(resolve));
-    };
+    api.get = atRoute('/printer', () => new Promise(resolve => requests.push(resolve)));
 
     api.connectSSE();
     const startup = api.pollStatus();
@@ -113,10 +110,8 @@ async function testSilentLinkLoss() {
     const updates = [], requests = [];
     api.onStatus(data => updates.push(data));
     api.get = originalGet;
-    context.fetch = (url, opts) => {
-        assert.equal(url, '/api/v1/printer');
-        return new Promise(resolve => requests.push({signal: opts.signal, resolve}));
-    };
+    context.fetch = atRoute('/api/v1/printer', opts =>
+        new Promise(resolve => requests.push({signal: opts.signal, resolve})));
     api.connectSSE();
     const source = sources.at(-1);
     const initial = timer(5000);

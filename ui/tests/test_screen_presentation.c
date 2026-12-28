@@ -1,27 +1,19 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../../common/tests/fixture_file.h"
-#include "app_fonts.h"
 #include "backend_comm.h"
 #include "command_format.h"
 #include "gcode_command.h"
-#include "locale.h"
 #include "manual_operation.h"
 #include "pending_job_dispatch.h"
 #include "print_controls.h"
 #include "print_profile.h"
 #include "print_state_rules.h"
 #include "remote_activity.h"
-#include "screen_mgr.h"
 #include "sd_card.h"
 #include "settings_store.h"
 #include "usb_import.h"
 #include "usb_media.h"
 #include "lvgl_fixture.h"
-
-#include <inttypes.h>
-#include <limits.h>
-#include <pthread.h>
-#include <stdatomic.h>
 
 extern const screen_ops_t screen_print;
 extern const screen_ops_t screen_print_conflict;
@@ -1074,12 +1066,11 @@ static void test_print_conflict(void)
     EXPECT_AFTER(f = fopen(DENEB_PENDING_JOB_PATH, "a"), f && fputc('\0', f) == 0 && fputs("[]", f) >= 0);
     assert(fclose(f) == 0);
     check_invalid_conflict();
-    queue_field("\"configuration_changes_required\":false");
-    check_invalid_conflict();
-    queue_field("\"configuration_changes_required\" []");
-    check_invalid_conflict();
-    queue_field("\"status\":\"wait_user_action\"");
-    check_invalid_conflict();
+    FOR_EACH_TEXT(invalid, "\"configuration_changes_required\":false",
+                  "\"configuration_changes_required\" []", "\"status\":\"wait_user_action\"") {
+        queue_field(invalid);
+        check_invalid_conflict();
+    }
     queue_field("\"name\":\"configuration_changes_required\"");
     assert(!deneb_pending_job_file_has_conflict_default());
     unsigned cancelled = aborts;
@@ -1772,8 +1763,7 @@ int main(int argc, char **argv)
     assert((argc == 2 || measure_only) && chdir(argv[1]) == 0);
     FIXTURE_RESULT(lv_display_t *display, create_panel(), display && locale_init("en") == 0);
     setup_test_display(display, finish_frame);
-    screen_mgr_init();
-    EXPECT_SCREEN(screen_mgr_push(&root_screen), root_refreshes == 1);
+    EXPECT_SCREEN(open_test_screen(&root_screen), root_refreshes == 1);
     EXPECT_SCREEN(advance_ui(250), root_refreshes == 2);
 
     observed.connected = true;

@@ -2,12 +2,9 @@
 #include "../../common/tests/fixture_host.h"
 #include "admin_settings.h"
 #include "background_action.h"
-#include "locale.h"
-#include "screen_mgr.h"
 #include "ui_theme.h"
 #include "lvgl_fixture.h"
 #include "settings_fixture.h"
-#include <stdatomic.h>
 
 extern const screen_ops_t screen_settings;
 const screen_ops_t screen_about, screen_admin, screen_digital_factory, screen_factory_reset,
@@ -146,8 +143,7 @@ int main(int argc, char **argv)
     lv_display_t *display = create_panel();
     setup_test_display(display, finish_frame);
     assert(!locale_init("en"));
-    screen_mgr_init();
-    screen_mgr_push(&screen_settings);
+    open_test_screen(&screen_settings);
     open_page("settings.startup_sound");
     EXPECT_SCREEN(wait_readback(0, false), access(STARTUP, F_OK));
     screen_mgr_pop();

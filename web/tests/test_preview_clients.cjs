@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 'use strict';
 const assert = require('node:assert/strict');
-const {previewCertificate} = require('./service_fixture.cjs');
-const {once} = require('node:events');
+const {fixtureRoot, listenLocal, previewCertificate} = require('./service_fixture.cjs');
 const fs = require('node:fs');
 const https = require('node:https');
-const os = require('node:os');
 const path = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
 const run = require('./preview_clients.cjs');
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-clients-'));
+const root = fixtureRoot('deneb-clients-');
 const certificate = () => previewCertificate(root, process.argv[2] || 'openssl', 'ignore');
 
 async function test() {
@@ -49,8 +47,7 @@ async function test() {
         res.write('data: ' + JSON.stringify({...state, nozzle_temp_cur: 21, bed_temp_cur: 20}) + '\n\n');
         if (mode !== 'silent') res.write(ping);
     });
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    await listenLocal(server);
     const url = 'https://127.0.0.1:' + server.address().port;
     try {
         await assert.rejects(run(url, other));

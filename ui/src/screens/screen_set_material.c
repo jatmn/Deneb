@@ -509,24 +509,11 @@ static lv_obj_t *material_example(bool colors)
     return screen;
 }
 
-static lv_obj_t *brand_example(void) { return material_example(false); }
-static lv_obj_t *color_example(void) { return material_example(true); }
-
-const screen_ops_t screen_material_brand_example = {
-    .name = "material.set", .create = brand_example, .destroy = set_material_destroy, .show_back = true,
-};
-const screen_ops_t screen_material_color_example = {
-    .name = "material.set", .create = color_example, .destroy = set_material_destroy, .show_back = true,
-};
+SCREEN_VARIANT(material_brand, "material.set", material_example(false), set_material_destroy, true);
+SCREEN_VARIANT(material_color, "material.set", material_example(true), set_material_destroy, true);
 
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-static lv_obj_t *confirm_example(void)
-{
-    return material_review(&examples[2], examples[2].color, NULL);
-}
 
-const screen_ops_t screen_material_confirm_example = {
-    .name = "confirm.title", .create = confirm_example, .show_back = true
-};
+SCREEN_VARIANT(material_confirm, "confirm.title", material_review(&examples[2], examples[2].color, NULL), NULL, true);
 #endif
 #endif

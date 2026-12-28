@@ -195,10 +195,6 @@ static lv_obj_t *nozzle_confirm_example(void)
                           deneb_print_profile_nozzle_label_from_size("0.6"), NULL);
 }
 
-const screen_ops_t screen_nozzle_size_example = {
-    .name = "settings.nozzle_size", .create = nozzle_example, .destroy = nozzle_destroy, .show_back = true
-};
-const screen_ops_t screen_nozzle_confirm_example = {
-    .name = "confirm.title", .create = nozzle_confirm_example, .show_back = true
-};
+SCREEN_EXAMPLE(nozzle_size, "settings.nozzle_size", nozzle_example, nozzle_destroy, true);
+SCREEN_EXAMPLE(nozzle_confirm, "confirm.title", nozzle_confirm_example, NULL, true);
 #endif

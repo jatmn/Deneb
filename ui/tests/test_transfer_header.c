@@ -1,9 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../../common/tests/fixture_host.h"
 #include "digital_factory_transfer.h"
-#include "drivers/fb_driver.h"
-#include "locale.h"
-#include "screen_mgr.h"
+#include "lvgl_fixture.h"
 #include "ui_theme.h"
 
 static lv_obj_t *page(void) { return ui_create_screen(4, 4, false); }
@@ -24,11 +22,9 @@ int main(int argc, char **argv)
 {
     assert(argc == 2 && chdir(argv[1]) == 0);
     int fd = hold_exclusive(open(DENEB_DF_TRANSFER_FILE, O_CREAT | O_TRUNC | O_WRONLY | O_NOFOLLOW, 0600));
-    lv_init();
-    deneb_fonts_init();
-    assert(!fb_driver_init() && !locale_init("en"));
-    screen_mgr_init();
-    screen_mgr_push(&home);
+    start_framebuffer();
+    assert(!locale_init("en"));
+    open_test_screen(&home);
     screen_mgr_push(&status);
     lv_obj_t *bar = lv_obj_get_child(lv_screen_active(), 0);
     lv_obj_t *back = lv_obj_get_child(bar, 0);

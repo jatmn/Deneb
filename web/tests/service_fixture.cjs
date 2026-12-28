@@ -7,8 +7,19 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const net = require('node:net');
+const os = require('node:os');
 const {setTimeout: delay} = require('node:timers/promises');
 const {format} = require('node:util');
+
+const fixtureRoot = prefix => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+const countDescriptors = pid => fs.readdirSync('/proc/' + pid + '/fd').length;
+
+// Arm a fault before calling the API. Some markers are consumed by the
+// fixture, others remain for a later assertion or explicit cleanup.
+function inject(root, flag, send) {
+    fs.writeFileSync(path.join(root, flag), '');
+    return send();
+}
 
 // Use the same open file for checks and I/O, even if its name is replaced.
 function withFileSync(file, flags, inspect) {
@@ -72,10 +83,14 @@ function pollEvery(interval, deadline) {
     };
 }
 
+function listenLocal(server) {
+    server.listen(0, '127.0.0.1');
+    return once(server, 'listening');
+}
+
 async function unusedPort() {
     const server = net.createServer();
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    await listenLocal(server);
     const port = server.address().port;
     await new Promise((resolve, reject) => {
         server.close((error) => error ? reject(error) : resolve());
@@ -95,6 +110,13 @@ function expectStatus(reply, expected, message) {
     const detail = typeof message === 'function' ? message(reply) : message;
     assert.equal(reply.status, expected, detail);
     return reply;
+}
+
+// Run each input only after the preceding response was checked. Avoid
+// including credentials in failures unless the caller selects a safe label.
+async function expectReplies(status, send, inputs, describe) {
+    for (const [index, input] of inputs.entries())
+        expectStatus(await send(input), status, describe ? describe(input) : 'case ' + (index + 1));
 }
 
 function expectJson(reply, status, message) {
@@ -147,6 +169,7 @@ function reportFailure(error) {
 }
 
 module.exports = {
-    reportFailure, expectFields, expectJson, expectStatus,
-    signalExit, startService, stopService, startReply, localReply, previewCertificate, pollEvery, unusedPort, withFileSync
+    reportFailure, expectFields, expectJson, expectReplies, expectStatus,
+    fixtureRoot, inject, countDescriptors, listenLocal, unusedPort, withFileSync, pollEvery,
+    signalExit, startService, stopService, startReply, localReply, previewCertificate
 };

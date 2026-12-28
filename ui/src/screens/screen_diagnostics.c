@@ -114,9 +114,7 @@ static lv_obj_t *lan_example_create(void)
     return page;
 }
 
-const screen_ops_t screen_lan_example = {
-    .name = "lan.title", .create = lan_example_create, .show_back = true
-};
+SCREEN_EXAMPLE(lan, "lan.title", lan_example_create, NULL, true);
 #endif
 
 static const screen_ops_t screen_lan = {

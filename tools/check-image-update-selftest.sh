@@ -11,21 +11,10 @@ if (( $# )); then
     [[ -d $rootfs && $rootfs != / ]] || fail 'expected an image root directory'
 fi
 umask 077
-tmp=$(mktemp -d)
-trap 'rm -rf -- "$tmp"' EXIT
-cd "$tmp"
-openssl genpkey -algorithm ED25519 -out private
-openssl pkey -in private -pubout -out public
-controller_path=usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
-mkdir -p "tree/$(dirname "$controller_path")"
-cp "$here/../motion-controller/stock/cygnus-marlin.hex" "tree/$controller_path"
+install_workspace
+fixture_keys private public
+stage_controller tree
 mkdir -p tree/etc/deneb && echo 1.10.0 > tree/etc/deneb/version
-product() {
-    fixture "$1"
-    mksquashfs tree fs -noappend -no-progress -processors 1 >/dev/null
-    cat header kernel fs info > image
-    seal
-}
 sign_fixture() {
     jq -cnS --arg board "$1" --arg os "$2" \
         '{board:$board,firmware_offset:327680,firmware_size:32702464,os:$os,controller:"2022.4.4",
@@ -85,7 +74,7 @@ malleate() {
     head -c -32 "$1"
     printf '%b' "$out"
 }
-product ultimaker_um2-connect
+pack_update ultimaker_um2-connect
 bash "$here/prepare-image-update.sh" image private 1.10.0 2022.4.4 output
 cp output/test.deneb update
 classified update deneb-signed-valid
@@ -115,7 +104,7 @@ classified other-key.deneb deneb-bad-signature
 # older image reports its own version, as prepare-image-update.sh requires.
 mv image image-1.10.0
 echo 1.9.0 > tree/etc/deneb/version
-product ultimaker_um2-connect
+pack_update ultimaker_um2-connect
 bash "$here/prepare-image-update.sh" image private 1.9.0 2022.4.4 older
 echo 1.10.0 > tree/etc/deneb/version
 mv image-1.10.0 image
@@ -185,7 +174,7 @@ sign_fixture onion,omega2p 1.10.0
 refuse 'invalid update metadata' wrong-board-or-layout
 sign_fixture ultimaker,um2-connect 01.2.3
 refuse 'version components' wrong-board-or-layout
-product onion_omega2p
+pack_update onion_omega2p
 sign_fixture ultimaker,um2-connect 1.10.0
 refuse 'printer profile' wrong-board-or-layout
 sign_fixture ultimaker,um2-connect 1.10.0 wrong
@@ -193,13 +182,13 @@ refuse "controller package version" wrong-board-or-layout
 sign_fixture ultimaker,um2-connect 1.10.0 duplicate
 refuse 'invalid update metadata' wrong-board-or-layout
 printf x >> "tree/$controller_path"
-product ultimaker_um2-connect
+pack_update ultimaker_um2-connect
 sign_fixture ultimaker,um2-connect 1.10.0
 refuse 'unexpected controller content'
 # The C classifier cannot read SquashFS. It relies on the signed
 # controller pin, so only this host check catches changed controller bytes.
 rm "tree/$controller_path"
-product ultimaker_um2-connect
+pack_update ultimaker_um2-connect
 sign_fixture ultimaker,um2-connect 1.10.0
 if check update public 1.9.9 2022.4.4; then fail 'accepted missing controller'; fi
 echo 'PASS: signed offline update framing, independent versions and refusal cases'

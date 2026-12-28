@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {expectFields, expectJson} = require('./service_fixture.cjs');
+const {expectFields, expectJson, expectReplies, inject} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 const {expectNow, expectSettled, expectSequence} = loadScripts;
 
@@ -14,7 +14,8 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     const pending = file('tmp/deneb-cluster-print-job.json');
     const log = file('simulated-restarts');
     const route = '/api/v1/deneb/admin/restart';
-    const login = async () => {
+    const login = async restart => {
+        if (restart) await restart();
         return expectJson(await request(true, '/api/v1/deneb/auth', 'POST', password, web), 200).token;
     };
     let token = await login();
@@ -29,13 +30,10 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     const spent = async value => {
         assert.equal(expectJson(await send('PUT', value), 409).outcome, 'expired');
     };
-    for (const tls of [false, null])
-        assert.equal((await send('POST', 'prepare', token, tls)).status, 403);
+    await expectReplies(403, tls => send('POST', 'prepare', token, tls), [false, null]);
     assert.equal((await send('POST', 'prepare', '')).status, 401);
-    for (const invalid of ['prepare\n', 'prepare\0', 'restart'])
-        assert.equal((await send('POST', invalid)).status, 400);
-    fs.writeFileSync(file('short-random-read'), '');
-    assert.equal((await send('POST', 'prepare')).status, 503);
+    await expectReplies(400, invalid => send('POST', invalid), ['prepare\n', 'prepare\0', 'restart']);
+    assert.equal((await inject(root, 'short-random-read', () => send('POST', 'prepare'))).status, 503);
     const first = await prepare();
     const second = await prepare();
     for (const offer of [first, second]) await spent(offer);
@@ -53,8 +51,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     assert.equal((await send('PUT', current)).status, 200);
     assert.equal(fs.readFileSync(log, 'utf8'), 'accepted\n');
     fs.unlinkSync(log);
-    await cycle(true);
-    token = await login();
+    token = await login(() => cycle(true));
     const expired = await delayedPrepare();
     fs.writeFileSync(clock, '115900');
     await spent(expired);
@@ -133,8 +130,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
             const temperature = {current: 50, target: 0};
             expectNow(() => Deneb.ui.updateStatus({...idle, bed: {temperature},
                 heads: [{extruders: [{hotend: {temperature}}]}]}), () => button.disabled, false);
-            fs.writeFileSync(file('cold-busy'), '');
-            expectSequence(await Deneb.restartPrinter(), () => calls.splice(0), ['POST']);
+            expectSequence(await inject(root, 'cold-busy', () => Deneb.restartPrinter()), () => calls.splice(0), ['POST']);
             assert.match(fields['restart-result'].textContent, /Restart refused/);
 
             const confirm = context.confirm;
@@ -162,10 +158,8 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         assert.equal(fs.readFileSync(log, 'utf8'), 'accepted\n');
         fs.unlinkSync(log);
         assert.equal((await send('POST', 'prepare')).status, 409);
-        await cycle(false);
-        token = await login();
+        token = await login(() => cycle(false));
         assert.equal((await send('POST', 'prepare')).status, 409, 'API restart must preserve exclusion');
-        await cycle(true);
-        token = await login();
+        token = await login(() => cycle(true));
     }
 };

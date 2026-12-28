@@ -3,14 +3,11 @@
 #include "admin_settings.h"
 #include "background_action.h"
 #include "drivers/fb_driver.h"
-#include "locale.h"
-#include "screen_mgr.h"
 #include "wifi_setup.h"
 #include "lvgl_fixture.h"
 #include <arpa/inet.h>
 #include "settings_fixture.h"
 #include <ifaddrs.h>
-#include <pthread.h>
 
 extern const screen_ops_t screen_network;
 void screen_network_set_catalog_placeholder_mode(int enabled);
@@ -325,12 +322,10 @@ int main(int argc, char **argv)
         EXPECT_AFTER(station_off = switches[i].station, wifi_setup_is_enabled() == switches[i].on);
     }
     radio_off = station_off = "1";
-    lv_init();
-    deneb_fonts_init();
-    assert(!fb_driver_init() && !locale_init("en"));
+    start_framebuffer();
+    assert(!locale_init("en"));
     ui_thread = pthread_self();
-    screen_mgr_init();
-    screen_mgr_push(&screen_network);
+    open_test_screen(&screen_network);
     check_time_sync_examples();
     test_setup_wifi(argv[1]);
     EXPECT_SCREEN(click("network.disconnect_wifi"), find_label(lv_screen_active(), "Test ' station"));

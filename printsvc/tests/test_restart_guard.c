@@ -1,11 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "background_action.h"
 #include "crc.h"
-#include "ipc_zmq.h"
+#include "service_fixture.h"
 #include "service_context.h"
-#include "status_state.h"
 
-#include "../../common/tests/fixture_host.h"
 #include <sys/socket.h>
 
 static deneb_print_service_t svc;
@@ -64,9 +62,7 @@ int main(void)
 {
     char *dir = fixture_workdir("./restart");
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
-    deneb_print_service_init(&svc);
-    svc.serial.fd = wire[0];
-    EXPECT_AFTER(svc.serial_ready = 1, !ready());
+    EXPECT_AFTER(init_with_controller(&svc, wire[0]), !ready());
     assert(send_frame("CHECK_COLD<{\"now\":true}", "bad command"));
     const char *cold = "T0:23.5/0.0@0f65535/0 B24.5/0.0@0t1/31\n";
     EXPECT_AFTER(sample(cold, false), !ready());

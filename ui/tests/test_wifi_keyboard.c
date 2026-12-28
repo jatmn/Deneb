@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../../common/tests/fixture_host.h"
 #include "wifi_keyboard.h"
-#include "app_fonts.h"
-#include "drivers/fb_driver.h"
+#include "lvgl_fixture.h"
 
 static void *editor;
 static lv_obj_t *field;
@@ -81,9 +80,7 @@ static void bounds(lv_obj_t *panel)
 
 int main(void)
 {
-    lv_init();
-    deneb_fonts_init();
-    assert(!fb_driver_init());
+    start_framebuffer();
     lv_obj_t *parent = lv_layer_top();
     lv_obj_t *panel = open_editor(parent, false);
     bool typed[128] = {0};

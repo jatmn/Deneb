@@ -148,7 +148,8 @@ static void model_move(const char *line)
         double top = fmin(fmax(m.real[Z], m.real[Z] + to[Z] - m.planned[Z]), TOP);
         m.counted = fmax(m.counted, m.sound[Z] && m.given[Z] && !m.near[Z] ? top : TOP);
     }
-    FIXTURE_COPY(bool, unsettled, 4, m.near);
+    bool unsettled[4];
+    memcpy(unsettled, m.near, sizeof(unsettled));
     float end[4], before[4];
     memcpy(end, m.at, sizeof(end));
     memcpy(before, m.planned, sizeof(before));
@@ -425,6 +426,15 @@ static void test_leftover_filament(void)
     assert(m.printed > 0);
 }
 
+static void run_prepared_job(const char *const *lines)
+{
+    begin(false);
+    for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
+        run(prepare[p]);
+    for (size_t n = 0; lines && lines[n]; n++)
+        run(lines[n]);
+}
+
 /* Filament that a skipped arc left out, and that the next arc feeds with its
  * first line and takes back with the others. All of it starts at E0 and Z1. */
 static void test_feed_and_retract(void)
@@ -440,11 +450,7 @@ static void test_feed_and_retract(void)
         /* All but one line in 62 of the 5 mm went in, so this is no new filament. */
         {{"G3 E5", "G2 J-10 E0", "G0 Z4", "G1 E4.9"}, 1},
     ) {
-        begin(false);
-        for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-            run(prepare[p]);
-        for (size_t n = 0; jobs[i].lines[n]; n++)
-            run(jobs[i].lines[n]);
+        run_prepared_job(jobs[i].lines);
         assert(fabs(m.printed - jobs[i].printed) < 0.001 || complain("prints elsewhere"));
         assert(i != 5 || t.highest == 1);
     }
@@ -465,11 +471,7 @@ static void test_tiny_amounts(void)
         {{"G1 X110 E1", "M83", "G0 Z203", "G1 E0.0008", "G1 E-2", "G1 E2.0008"}, 203},
         {{"G1 X110 E1", "M83", "G0 Z203", "G1 X111 E0.0004"}, 203}, /* a thin line */
     ) {
-        begin(false);
-        for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-            run(prepare[p]);
-        for (size_t n = 0; jobs[i].lines[n]; n++)
-            run(jobs[i].lines[n]);
+        run_prepared_job(jobs[i].lines);
         assert(fabs(t.highest - jobs[i].highest) < 0.001 || complain("counts otherwise"));
     }
 }
@@ -489,9 +491,7 @@ static void test_prime(void)
 {
     for (size_t nozzle = 0; nozzle < deneb_print_profile_nozzle_choice_count(); nozzle++) {
         for (int relative_e = 0; relative_e <= 1; relative_e++) {
-            begin(false);
-            for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-                run(prepare[p]);
+            run_prepared_job(NULL);
             run("G0 X20 Y5");
             if (relative_e)
                 run("M83");
@@ -600,9 +600,7 @@ static void test_arcs(void)
         check_arc("G3 X115 Y110 E5", false, then[i].command, then[i].recovers);
 
     /* A full circle or nothing, but without filament both come to the same. */
-    begin(false);
-    for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
-        run(prepare[p]);
+    run_prepared_job(NULL);
     assert(run("G3 X105 Y0 I10"));
 
     /* After homing, nothing tells whether this arc changes the height. */

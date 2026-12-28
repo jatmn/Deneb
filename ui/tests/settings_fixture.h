@@ -3,7 +3,6 @@
 #define DENEB_TEST_SETTINGS_FIXTURE_H
 
 #include "../../common/tests/fixture_file.h"
-#include <sys/stat.h>
 
 static inline void create_flag(const char *name)
 {

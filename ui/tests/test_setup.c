@@ -16,8 +16,6 @@
 #include "settings_fixture.h"
 #include "lvgl_fixture.h"
 
-#include <signal.h>
-
 void test_image_maintenance(void);
 
 static unsigned flush_count;
@@ -204,7 +202,7 @@ static void test_delayed_commit(void)
     /* A plain UCI writer does not know about Deneb's maintenance lock. */
     int delta = open(".uci/deneb", O_RDWR | O_CLOEXEC);
     assert(delta >= 0 && flock(delta, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK);
-    EXPECT_AFTER(fresh_process("--busy"), access("deneb.system.language", F_OK) < 0 && errno == ENOENT);
+    EXPECT_AFTER(fresh_process("--busy"), fixture_missing("deneb.system.language"));
     assert(!unlink("delay"));
     expect_child_exit(delayed, 0);
     alarm(0);
@@ -554,11 +552,11 @@ static void review_nozzle(lv_obj_t *button, bool confirm, const char *expected)
     lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_t *details = lv_obj_get_child(lv_obj_get_child(page, 1), 0);
     assert(!strcmp(lv_label_get_text(details), "0.6 mm"));
-    assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
+    assert(fixture_missing("deneb.system.nozzle_size"));
     EXPECT_CLICK(lv_obj_get_child(page, confirm ? -1 : -2), !strcmp(screen_mgr_current_name(), "settings.nozzle_size"));
     page = lv_obj_get_child(lv_screen_active(), -1);
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(page, -1), 0)), expected));
-    EXPECT_WHEN(strcmp(expected, "0.6 mm"), access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
+    EXPECT_WHEN(strcmp(expected, "0.6 mm"), fixture_missing("deneb.system.nozzle_size"));
 }
 
 static void check_storage_message(deneb_sd_state_t card, const char *message)
@@ -592,10 +590,7 @@ static void test_setup(void)
         assert(!strcmp(locale_current(), "en"));
         assert(!strcmp(lv_label_get_text(lv_obj_get_child(languages, -1)), failures[i].message));
         assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
-        if (failures[i].committed)
-            assert(!access("deneb.system.language", F_OK));
-        else
-            assert(access("deneb.system.language", F_OK) < 0 && errno == ENOENT);
+        expect_presence("deneb.system.language", failures[i].committed);
         assert(!unlink(failures[i].flag));
     }
     EXPECT_CLICK(lv_obj_get_child(languages, 1), !strcmp(locale_current(), "nl"));
@@ -676,9 +671,9 @@ static void test_setup(void)
     screen_mgr_push(&screen_nozzle_size);
     nozzle = lv_obj_get_child(lv_screen_active(), -1);
     review_nozzle(lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2), true, "0.6 mm");
-    EXPECT_SCREEN(screen_mgr_pop(), access("deneb.frame_light", F_OK) < 0 && errno == ENOENT);
-    assert(access(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY, F_OK) < 0 && errno == ENOENT);
-    assert(access(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY, F_OK) < 0 && errno == ENOENT);
+    EXPECT_SCREEN(screen_mgr_pop(), fixture_missing("deneb.frame_light"));
+    assert(fixture_missing(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY));
+    assert(fixture_missing(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY));
     choose_light(true);
     fresh_process("--restart");
     test_lost_light_command();
@@ -772,8 +767,7 @@ int main(int argc, char **argv)
     assert(!lose_status && !unlink("deneb.system.language"));
     test_delayed_commit();
     test_confirmation_race();
-    lv_init();
-    deneb_fonts_init();
+    init_graphics();
     assert(!locale_init("en"));
     assert(!fb_driver_init());
     test_boot();
@@ -781,8 +775,7 @@ int main(int argc, char **argv)
     test_invalid_marker();
     test_continue_once();
     assert(!unlink("uci"));
-    locale_deinit();
-    lv_deinit();
+    stop_graphics();
     assert(!unlink("deneb-settings.lock") && !unlink(DENEB_SETUP_LOCK) && !rmdir(DENEB_SETUP_DIR));
     assert(!chdir("..") && !rmdir(tmp));
     return 0;

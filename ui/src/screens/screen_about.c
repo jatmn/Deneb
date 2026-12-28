@@ -196,15 +196,9 @@ static lv_obj_t *sample_page(bool show_code)
                       show_code);
 }
 
-static lv_obj_t *about_example(void) { return sample_page(false); }
-const screen_ops_t screen_about_example = {
-    .name = "settings.about", .create = about_example, .destroy = about_destroy, .show_back = true
-};
+SCREEN_VARIANT(about, "settings.about", sample_page(false), about_destroy, true);
 
 #if defined(DENEB_IMAGE_ADMIN) && !defined(DENEB_STATUS_ONLY)
-static lv_obj_t *printer_id_example(void) { return sample_page(true); }
-const screen_ops_t screen_printer_id_example = {
-    .name = "settings.about", .create = printer_id_example, .destroy = about_destroy, .show_back = true
-};
+SCREEN_VARIANT(printer_id, "settings.about", sample_page(true), about_destroy, true);
 #endif
 #endif

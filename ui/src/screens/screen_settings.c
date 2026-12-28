@@ -167,15 +167,8 @@ static lv_obj_t *preference_example(struct preference *setting, int value)
     return page;
 }
 
-static lv_obj_t *warn_example(void) { return preference_example(&warnings, 0); }
-static lv_obj_t *reject_example(void) { return preference_example(&warnings, 1); }
-
-const screen_ops_t screen_warn_example = {
-    .name = "settings.job_warnings", .create = warn_example, .show_back = true
-};
-const screen_ops_t screen_reject_example = {
-    .name = "settings.job_warnings", .create = reject_example, .show_back = true
-};
+SCREEN_VARIANT(warn, "settings.job_warnings", preference_example(&warnings, 0), NULL, true);
+SCREEN_VARIANT(reject, "settings.job_warnings", preference_example(&warnings, 1), NULL, true);
 #endif
 #endif
 
@@ -262,20 +255,8 @@ static lv_obj_t *settings_sound_example(void)
     return page;
 }
 
-static lv_obj_t *sound_example(void) { return preference_example(&sound, 0); }
-static lv_obj_t *melody_off_example(void) { return preference_example(&melody, 0); }
-static lv_obj_t *melody_on_example(void) { return preference_example(&melody, 1); }
-
-const screen_ops_t screen_settings_sound_example = {
-    .name = "menu.settings", .create = settings_sound_example, .destroy = settings_destroy, .show_back = true
-};
-const screen_ops_t screen_touch_sound_example = {
-    .name = "settings.touch_sound", .create = sound_example, .show_back = true
-};
-const screen_ops_t screen_melody_off_example = {
-    .name = "settings.startup_sound", .create = melody_off_example, .show_back = true
-};
-const screen_ops_t screen_melody_on_example = {
-    .name = "settings.startup_sound", .create = melody_on_example, .show_back = true
-};
+SCREEN_EXAMPLE(settings_sound, "menu.settings", settings_sound_example, settings_destroy, true);
+SCREEN_VARIANT(touch_sound, "settings.touch_sound", preference_example(&sound, 0), NULL, true);
+SCREEN_VARIANT(melody_off, "settings.startup_sound", preference_example(&melody, 0), NULL, true);
+SCREEN_VARIANT(melody_on, "settings.startup_sound", preference_example(&melody, 1), NULL, true);
 #endif

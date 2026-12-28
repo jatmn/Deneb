@@ -6,19 +6,43 @@
 #include "app_fonts.h"
 #include "locale.h"
 #include "lvgl.h"
+#include "screen_mgr.h"
+#include "drivers/fb_driver.h"
 
-static inline lv_display_t *create_panel(void)
+static inline void init_graphics(void)
 {
     lv_init();
     deneb_fonts_init();
+}
+
+static inline lv_display_t *create_panel(void)
+{
+    init_graphics();
     return lv_display_create(320, 240);
+}
+
+static inline void start_framebuffer(void)
+{
+    init_graphics();
+    assert(!fb_driver_init());
+}
+
+static inline void open_test_screen(const screen_ops_t *root)
+{
+    screen_mgr_init();
+    screen_mgr_push(root);
+}
+
+static inline void stop_graphics(void)
+{
+    locale_deinit();
+    lv_deinit();
 }
 
 static inline void close_panel(lv_display_t *display)
 {
     lv_display_delete(display);
-    locale_deinit();
-    lv_deinit();
+    stop_graphics();
 }
 
 static inline void assert_label(lv_obj_t *label, const char *text)

@@ -96,6 +96,13 @@ static void request(const char *frame)
     CHECK(!fake_send(&svc, frame, reply, sizeof(reply)));
 }
 
+static void damage_packets(unsigned copies, size_t byte, unsigned char bits)
+{
+    f.copies = copies;
+    f.hit_byte = byte;
+    f.hit_bits = bits;
+}
+
 /* As main() starts it. The one before it has left the heaters on. */
 static void begin(void)
 {
@@ -104,9 +111,7 @@ static void begin(void)
     f.target[FAKE_NOZZLE] = 210;
     f.target[FAKE_BED] = 60;
     f.hit = trouble.packet;
-    f.copies = trouble.copies;
-    f.hit_byte = trouble.byte;
-    f.hit_bits = trouble.bits;
+    damage_packets(trouble.copies, trouble.byte, trouble.bits);
     f.flushed = trouble.flushed;
     f.takes = trouble.takes;
     f.mute = trouble.mute;
@@ -563,9 +568,7 @@ static void test_shutdown_gives_up(void)
         reach_line();
         unsigned before = f.packets;
         f.bad = never[i / 2];
-        f.copies = f.bad ? 1000000 : 0;
-        f.hit_byte = i % 2 ? 5 : 0;
-        f.hit_bits = i % 2 ? 0x04 : 0;
+        damage_packets(f.bad ? 1000000 : 0, i % 2 ? 5 : 0, i % 2 ? 0x04 : 0);
         svc.status.state = DENEB_PRINT_STATE_ERROR;
         long long began = fake_now_ms, last_one = 0;
         while (!f.stopped) {
@@ -841,9 +844,7 @@ static void test_unknown_number(void)
         f.current[FAKE_NOZZLE] = f.current[FAKE_BED] = 24;
         f.target[FAKE_NOZZLE] = f.target[FAKE_BED] = 0;
         f.bad = "M105";
-        f.copies = silent ? 0 : 1000000;
-        f.hit_byte = 6;
-        f.hit_bits = 0x04;
+        damage_packets(silent ? 0 : 1000000, 6, 0x04);
         f.down_until = silent ? fake_now_ms + 600000 : 0;
         for (long long end = fake_now_ms + 599000; fake_now_ms < end;) {
             turn();

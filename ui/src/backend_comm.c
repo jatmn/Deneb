@@ -44,15 +44,7 @@ uint64_t backend_new_manual_request(void)
 
 static uint64_t stub_operation_id;
 static printer_state_t state = {
-    .nozzle_temp_cur = 0, .nozzle_temp_set = 0,
-    .bed_temp_cur = 0, .bed_temp_set = 0,
-    .pos_x = 0, .pos_y = 0, .pos_z = 0, .pos_e = 0,
-    .filename = "(stub)", .source = "usb", .uuid = "",
-    .time_total = 0, .time_left = 0, .progress = 0,
-    .is_printing = false, .is_paused = false, .has_error = false,
-    .native_active = false, .native_stop_allowed = false,
-    .has_native_active = false, .has_native_stop_allowed = false,
-    .current_req = "", .connected = false, .last_update_ms = 0,
+    .filename = "(stub)", .source = "usb",
 };
 static deneb_print_backend_route_t backend_route = {
     DENEB_PRINT_BACKEND_NATIVE,

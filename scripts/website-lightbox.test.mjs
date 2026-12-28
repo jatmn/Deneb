@@ -290,10 +290,11 @@ function buildNetForm(body, kind) {
     edit(name, value, initial);
     assert.equal(dlBtn.disabled, !enabled, label);
   }
-  function expectBlocked(name, value, initial) {
+  function expectBlocked(name, value, reason, initial) {
     expectDownload(name, value, false, { initial });
     assert.equal(copyBtn.disabled, true);
     assert.equal(status.classList.contains('is-error'), true);
+    assert.match(status.textContent, reason, name);
   }
   function expectOutput(checks) {
     for (const [text, present] of Object.entries(checks))
@@ -433,32 +434,29 @@ test('builders reject malformed network syntax and firmware parser buffer overru
 
   // An SSID is at most 32 bytes. Count UTF-8 bytes, not UTF-16 units.
   wifi.expectDownload('ssid', 'é'.repeat(16), true); // 32 UTF-8 bytes
-  wifi.expectBlocked('ssid', 'é'.repeat(16) + 'x'); // 33 UTF-8 bytes
+  wifi.expectBlocked('ssid', 'é'.repeat(16) + 'x', /32-byte/); // 33 UTF-8 bytes
 
-  // Restore valid SSID and verify invalid country code, bad IPv4, bad netmask, bad DNS, bad hostname, bad NTP.
-  wifi.expectDownload('country', 'U', false, { initial: { ssid: 'ValidNet' } });
-  wifi.expectDownload('encryption', 'none', false, { initial: { country: 'US', password: 'secret' } });
-  wifi.expectDownload('encryption', 'psk2', false, { initial: { password: '' } });
+  // A stale disabled button must not mask a missed change event.
+  wifi.expectBlocked('country', 'U', /Country code/, { ssid: 'ValidNet' });
+  wifi.expectBlocked('encryption', 'none', /Clear the password/, { country: 'US', password: 'secret' });
+  wifi.expectBlocked('encryption', 'psk2', /Password is required/, { password: '' });
 
   wifi.presets.static.click();
   assert.equal(wifi.dlBtn.disabled, false);
 
-  for (const [name, invalid, restored] of [
-    ['ip', '999.168.1.1', '10.0.0.50'],
-    ['netmask', '255.0.255.0', '255.255.255.0'], // non-contiguous mask
-    ['dns', '10.0.0.1 not-an-ip', '10.0.0.1'],
-    ['hostname', 'bad host!', 'Printer-3D-01'],
-    ['ntp', 'bad ntp/host'],
+  for (const [name, invalid, reason, restored] of [
+    ['ip', '999.168.1.1', /Static IP/, '10.0.0.50'],
+    ['netmask', '255.0.255.0', /Netmask/, '255.255.255.0'], // non-contiguous mask
+    ['dns', '10.0.0.1 not-an-ip', /DNS entry/, '10.0.0.1'],
+    ['hostname', 'bad host!', /Hostname/, 'Printer-3D-01'],
+    ['ntp', 'bad ntp/host', /NTP server/],
   ]) {
-    wifi.expectDownload(name, invalid, false);
+    wifi.expectBlocked(name, invalid, reason);
     if (restored) wifi.fields[name].value = restored;
   }
   wifi.expectDownload('ntp', '0.us.pool.ntp.org 1.us.pool.ntp.org', true);
 
-  // Ethernet malformed gateway blocks export.
-  eth.edit('gateway', '192.168.1');
-  assert.equal(eth.copyBtn.disabled, true);
-  assert.equal(eth.dlBtn.disabled, true);
+  eth.expectBlocked('gateway', '192.168.1', /Gateway/);
 });
 
 test('clipboard writes are serialized so newer configs commit last and edits cancel pending copies', async () => {
@@ -526,7 +524,7 @@ test('wifi builder blocks blank SSID, omits static-only fields in DHCP mode, and
   const { wifi: f, harness: h } = networkForms(['wifi']);
 
   // Clearing SSID disables export and avoids emitting an invalid config without ssid=.
-  f.expectBlocked('ssid', '   ');
+  f.expectBlocked('ssid', '   ', /SSID is required/);
   f.expectOutput({ 'password=': false });
   assert.equal(f.status.hidden, false);
   assert.equal(f.presets.wpa2.classList.contains('is-active'), false);
@@ -570,7 +568,7 @@ test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP li
   const { wifi, eth } = networkForms(['wifi', 'eth']);
 
   // Auto + short password infers psk2 -> must be rejected.
-  wifi.expectBlocked('password', 'short', { encryption: 'auto' });
+  wifi.expectBlocked('password', 'short', /WPA\/WPA2/, { encryption: 'auto' });
 
   // Explicit psk also rejects <8 chars and >63 non-hex chars, accepts 64-digit hex PSK.
   wifi.expectDownload('encryption', 'psk', false);

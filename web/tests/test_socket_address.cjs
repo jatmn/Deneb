@@ -5,8 +5,8 @@
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const {fixtureRoot} = require('./service_fixture.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 
 const helper = path.join(__dirname, 'socket_address.cjs');
@@ -53,7 +53,7 @@ function run(dir, mode, signal) {
 }
 
 async function main() {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-socket-address-'));
+    const root = fixtureRoot('deneb-socket-address-');
     try {
         // A short path is returned as is, whatever TMPDIR is. It is not created.
         assert.equal(socketAddress('/tmp/deneb-short', 'api.sock'), '/tmp/deneb-short/api.sock');
@@ -64,14 +64,11 @@ async function main() {
             deep = path.join(deep, 'nested-temporary-directory');
         fs.mkdirSync(deep, { recursive: true });
 
-        const exited = await run(deep, 'exit');
-        assert.deepEqual([exited.code, exited.signal], [0, null]);
-        assert.ok(exited.alias && !fs.existsSync(exited.alias), 'alias removed on exit');
-
-        for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
-            const stopped = await run(deep, 'wait', signal);
-            assert.deepEqual([stopped.code, stopped.signal], [null, signal], `${signal} exit status`);
-            assert.ok(stopped.alias && !fs.existsSync(stopped.alias), `alias removed on ${signal}`);
+        for (const signal of [undefined, 'SIGTERM', 'SIGINT', 'SIGHUP']) {
+            const stopped = await run(deep, signal ? 'wait' : 'exit', signal);
+            assert.deepEqual([stopped.code, stopped.signal], signal ? [null, signal] : [0, null],
+                signal && signal + ' exit status');
+            assert.ok(stopped.alias && !fs.existsSync(stopped.alias), 'alias removed on ' + (signal || 'exit'));
         }
     } finally {
         fs.rmSync(root, { recursive: true, force: true });

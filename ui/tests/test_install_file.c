@@ -154,8 +154,7 @@ static void check_crc(void)
 static const char *classify_reason(const char *name, struct install_file_report *report)
 {
     int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
-    install_file_classify(fd, &trusted, report);
-    assert(!close(fd));
+    EXPECT_AFTER(install_file_classify(fd, &trusted, report), !close(fd));
     return report->reason ? report->reason : "";
 }
 

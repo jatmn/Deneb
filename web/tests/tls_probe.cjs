@@ -2,7 +2,7 @@
 'use strict';
 // Host-only TLS handshake probes for the image HTTPS tests.
 const assert = require('node:assert/strict');
-const { once } = require('node:events');
+const {listenLocal} = require('./service_fixture.cjs');
 const tls = require('node:tls');
 
 // OpenSSL 3 renamed the SSLv3 alert prefix to SSL/TLS.
@@ -31,8 +31,7 @@ function handshake(port, options) {
 // has no alert code and fails the assertion.
 async function refuses(port, ca, client, control, code) {
     const server = tls.createServer(control, socket => socket.end());
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    await listenLocal(server);
     try {
         await handshake(server.address().port, { ...client, ca: control.cert ?? ca });
     } finally {

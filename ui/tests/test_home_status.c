@@ -71,11 +71,9 @@ static void expect_link(bool online)
 int main(void)
 {
     char *dir = fixture_workdir("./home");
-    lv_init();
-    deneb_fonts_init();
-    assert(!fb_driver_init() && !locale_init("en"));
-    screen_mgr_init();
-    screen_mgr_push(&screen_home);
+    start_framebuffer();
+    assert(!locale_init("en"));
+    open_test_screen(&screen_home);
     expect_link(false);
     assert(!strcmp(lv_label_get_text(printer), "deneb") && lookups == 1);
     EXPECT_CLICK(lv_obj_get_parent(printer), !strcmp(screen_mgr_current_name(), "settings.network"));

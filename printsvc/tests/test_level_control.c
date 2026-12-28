@@ -6,9 +6,6 @@
 #include "service_fixture.h"
 #include "job_control.h"
 #include "macro_registry.h"
-#include "status_state.h"
-
-#include <inttypes.h>
 
 /* Read the tracked macro files, send only into a private pipe. */
 int __wrap_deneb_macro_resolve(const char *name, char *path, size_t size)
@@ -89,8 +86,7 @@ static void run_level_step(deneb_print_service_t *svc, unsigned index, uint64_t 
 static void test_manual_travel(int fd)
 {
     deneb_print_service_t svc;
-    deneb_print_service_init(&svc);
-    attach_controller(&svc, fd);
+    init_with_controller(&svc, fd);
     const char *travel[] = {
         "MACRO<{\"macro\":\"home_and_center_head.gcode\"}",
         "MACRO<{\"macro\":\"home_release.gcode\"}",
@@ -128,9 +124,7 @@ int main(void)
     FIXTURE_PIPE(fd);
     test_manual_travel(fd[1]);
     uint64_t before_startup = deneb_manual_request_now();
-    deneb_print_service_init(&svc);
-    svc.serial.fd = fd[1];
-    EXPECT_AFTER(svc.serial_ready = 1, send_request(&svc, 0, 0, before_startup) < 0);
+    EXPECT_AFTER(init_with_controller(&svc, fd[1]), send_request(&svc, 0, 0, before_startup) < 0);
     uint64_t startup = svc.last_ui_request;
     /* Advance the apparent age without sleeping in the host test. */
     if (startup > DENEB_MANUAL_REQUEST_BIT + UINT64_C(5000000001)) {

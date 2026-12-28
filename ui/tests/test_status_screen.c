@@ -644,8 +644,7 @@ int main(void)
 {
     lv_display_t *display = create_panel();
     setup_test_display(display, flush_frame);
-    screen_mgr_init();
-    screen_mgr_push(&screen_status);
+    open_test_screen(&screen_status);
 #ifdef DENEB_IMAGE_ADMIN
     deneb_remote_attempt("/api/v1/print_job", "PUT", true);
     EXPECT_SCREEN(tick(display), !lv_obj_is_hidden(remote_badge) && lv_obj_is_clickable(remote_badge));

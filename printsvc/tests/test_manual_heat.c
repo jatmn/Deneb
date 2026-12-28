@@ -5,10 +5,6 @@
 #include "gcode_control.h"
 #include "manual_request.h"
 #include "material_workflow.h"
-#include "print_profile.h"
-#include "status_state.h"
-
-#include <inttypes.h>
 
 enum { MINUTE = 60000, STEP = 1000 };
 

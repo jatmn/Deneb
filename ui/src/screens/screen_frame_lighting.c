@@ -271,9 +271,7 @@ static lv_obj_t *frame_example(void)
     return frame_layout();
 }
 
-const screen_ops_t screen_frame_example = {
-    .name = "settings.frame_lighting", .create = frame_example, .destroy = frame_destroy, .show_back = true
-};
+SCREEN_EXAMPLE(frame, "settings.frame_lighting", frame_example, frame_destroy, true);
 #endif
 
 const screen_ops_t screen_frame_lighting = {

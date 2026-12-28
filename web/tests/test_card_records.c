@@ -145,13 +145,13 @@ static void leased_history_tests(const deneb_print_history_entry_t *entry)
     int acquired = acquisitions;
     int pin = lease.volume;
     int rival = hold_exclusive(open("card", O_RDONLY | O_DIRECTORY));
-    EXPECT_NEGATIVE(deneb_print_history_append_leased(&lease, entry), access(HISTORY, F_OK) && errno == ENOENT);
+    EXPECT_NEGATIVE(deneb_print_history_append_leased(&lease, entry), fixture_missing(HISTORY));
     assert(!flock(rival, LOCK_UN));
 
     /* A replacement after approval must not receive this job. */
     assert(!rename("card", "original") && !mkdir("card", 0700));
-    EXPECT_NEGATIVE(deneb_print_history_append_leased(&lease, entry), access(HISTORY, F_OK) && errno == ENOENT);
-    assert(access("original/" DENEB_HISTORY_NAME, F_OK) && errno == ENOENT);
+    EXPECT_NEGATIVE(deneb_print_history_append_leased(&lease, entry), fixture_missing(HISTORY));
+    assert(fixture_missing("original/" DENEB_HISTORY_NAME));
     assert(!rmdir("card") && !rename("original", "card"));
 
     /* Only the original lease is available. Its lock lasts until release. */
@@ -174,12 +174,12 @@ static void scratch_failure_tests(const deneb_print_history_entry_t *entry)
             assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
             failed_stage = -1;
             assert(saw_lookup_error == fail_stage_lookup);
-            assert(!fail_stage_stat && access(HISTORY, F_OK) && errno == ENOENT);
+            assert(!fail_stage_stat && fixture_missing(HISTORY));
             if (scratch_replacement) {
                 check_file(changed_path, scratch_replacement);
                 assert(!unlink(changed_path));
             }
-            assert(access(STAGE "0000000000000000.tmp", F_OK) && errno == ENOENT);
+            assert(fixture_missing(STAGE "0000000000000000.tmp"));
         }
     }
     scratch_replacement = NULL;
@@ -219,7 +219,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_BLOCKED);
     assert(!strcmp(out, "[]"));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
-    assert(access(HISTORY, F_OK) && errno == ENOENT);
+    assert(fixture_missing(HISTORY));
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_BLOCKED);
     check_file(CORRUPT "000000000000003f", "old history");
     check_file(STAGE "000000000000003f.tmp", "partial");
@@ -317,7 +317,7 @@ static int store_upload(int version)
     char guid[64];
     int saved = 0;
     int rc = deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &saved);
-    assert(access("upload", F_OK) && errno == ENOENT && !readers);
+    assert(fixture_missing("upload") && !readers);
     assert(rc < 0 || (saved == version && !strcmp(guid, GUID)));
     return rc;
 }
@@ -550,10 +550,10 @@ static void profile_version_tests(void)
     assert(!unlink(RECORD));
     put_text(alias, "wx", "{\"guid\":\"" ALIAS_GUID "\",\"version\":1,"
                           "\"brand\":\"First\",\"type\":\"PLA\",\"color\":\"Blue\"}");
-    assert(!save_profile(1) && access(RECORD, F_OK) && errno == ENOENT);
+    assert(!save_profile(1) && fixture_missing(RECORD));
     assert(!deneb_material_catalog_lookup(GUID, &saved));
     assert(!strcmp(saved.guid, ALIAS_GUID) && saved.version == 1 && !saved.brand[0]);
-    assert(!save_profile(2) && access(RECORD, F_OK) && errno == ENOENT);
+    assert(!save_profile(2) && fixture_missing(RECORD));
     assert(save_profile(1) < 0);
     check_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":2}");
     assert(!unlink(alias) && !save_profile(2));

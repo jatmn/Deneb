@@ -187,7 +187,7 @@ static enum image_install_verdict judge(const char *name, int usign_status, cons
     int fd = copy_named(name);
     struct image_install_plan plan;
     enum image_install_verdict verdict = check_with(fd, usign_status, os, controller, &plan);
-    EXPECT_AFTER(image_install_discard(fd), access(DENEB_INSTALL_FILE, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(image_install_discard(fd), fixture_missing(DENEB_INSTALL_FILE));
     return verdict;
 }
 
@@ -414,7 +414,7 @@ static void check_verdicts(void)
     /* A write in a later clock tick changes the modification time. */
     usleep(20000);
     EXPECT_RESULT(pwrite(fd, "x", 1, 0), 1, !image_install_unchanged(fd, &plan));
-    EXPECT_AFTER(image_install_discard(fd), access(DENEB_INSTALL_FILE, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(image_install_discard(fd), fixture_missing(DENEB_INSTALL_FILE));
     /* The name must still be the checked copy. */
     fd = copy_named("usb/update.deneb");
     assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
@@ -520,7 +520,7 @@ static bool refused_with(const char *key)
 static void leave_installer(void)
 {
     EXPECT_CLICK(ui.cancel, !strcmp(screen_mgr_current_name(), "maintenance.update_firmware"));
-    assert(access(DENEB_INSTALL_FILE, F_OK) && errno == ENOENT);
+    assert(fixture_missing(DENEB_INSTALL_FILE));
 }
 
 static void stick_fixtures(void)
@@ -1061,11 +1061,10 @@ int main(int argc, char **argv)
 #else
     check_disabled();
 #endif
-    assert(access("sysupgrade.log", F_OK) && errno == ENOENT);
+    assert(fixture_missing("sysupgrade.log"));
 
     FIXTURE_RESULT(char *command, fixture_text(64, "rm -rf -- '%s'", root), !chdir("..") && !system(command));
     free(data);
-    locale_deinit();
-    lv_deinit();
+    stop_graphics();
     return 0;
 }

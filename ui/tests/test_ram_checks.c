@@ -4,7 +4,7 @@
 /* Included for the built-in table: every check.* line is measured below. */
 #include "../src/locale.c"
 #include "../src/drivers/touch_driver.c"
-#include "drivers/fb_driver.h"
+#include "lvgl_fixture.h"
 
 static printer_state_t observed = {.connected = true, .flow_ack = 10,
                                    .nozzle_temp_cur = 24, .bed_temp_cur = 23};
@@ -276,8 +276,7 @@ static void failures(void)
     assert(ram_check_touch(&c, &e));
     e = (struct input_event){.type = EV_ABS, .code = ABS_MT_TRACKING_ID, .value = 1};
     assert(!ram_check_touch(&c, &e));
-    e.value++;
-    assert(ram_check_touch(&c, &e));
+    EXPECT_AFTER(e.value++, ram_check_touch(&c, &e));
 
     printer_state_t s = observed;
     c = (ram_checks_t){.ack = s.flow_ack, .started = UINT32_MAX - 100, .last_ack_at = UINT32_MAX - 100};
@@ -297,8 +296,7 @@ static void failures(void)
     s.bed_temp_set = 0;
     EXPECT_AFTER(s.nozzle_temp_missing = true, ram_check_status(&c, &s, 5000));
     s.nozzle_temp_missing = false;
-    s.flow_ack--;
-    assert(ram_check_status(&c, &s, 5000));
+    EXPECT_AFTER(s.flow_ack--, ram_check_status(&c, &s, 5000));
     s.flow_ack++;
     EXPECT_AFTER(c.last_ack_at = s.last_update_ms = 180000, ram_check_status(&c, &s, 180000));
 
@@ -336,9 +334,7 @@ int main(int argc, char **argv)
     EXPECT_AFTER(button = tmpfile(), light && button && pipe(events) == 0);
     assert(fcntl(events[0], F_SETFL, O_NONBLOCK) == 0);
     pin(light, true);
-    lv_init();
-    deneb_fonts_init();
-    assert(fb_driver_init() == 0);
+    start_framebuffer();
     pass(15);
     pass(16);
     failures();

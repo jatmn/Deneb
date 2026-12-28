@@ -5,8 +5,6 @@
 #include "sha256.h"
 #include "tls_fixture.h"
 
-#include <stdint.h>
-
 static uint8_t fixture_digest[32];
 
 /* read and close are wrapped. While watching, reads can be interrupted,
@@ -144,7 +142,8 @@ static void test_fixture(void)
     assert(memcmp(px5g_digest, fixture_digest, 32) != 0);
 
     /* Lowercase and uppercase nibbles at both ends. */
-    FIXTURE_FILL(uint8_t, edge, 32, 0);
+    uint8_t edge[32];
+    memset(edge, 0, sizeof(edge));
     edge[0] = 0x0a;
     edge[31] = 0xf0;
     EXPECT_AFTER(tls_fingerprint_format(edge, text), strlen(text) == TLS_FINGERPRINT_TEXT_SIZE - 1);
@@ -348,7 +347,8 @@ static void test_read(void)
     /* Empty, at the size limit and one byte over it. */
     write_file("tls/empty.pem", "", 0);
     assert(tls_fingerprint_read("tls", "empty.pem", digest) == TLS_FINGERPRINT_INVALID);
-    FIXTURE_FILL(static char, big, TLS_FINGERPRINT_MAX_FILE + 1, 'x');
+    static char big[TLS_FINGERPRINT_MAX_FILE + 1];
+    memset(big, 'x', sizeof(big));
     memcpy(big, tls_fixture, sizeof(tls_fixture) - 1);
     write_file("tls/limit.pem", big, TLS_FINGERPRINT_MAX_FILE);
     assert(tls_fingerprint_read("tls", "limit.pem", digest) == TLS_FINGERPRINT_OK);

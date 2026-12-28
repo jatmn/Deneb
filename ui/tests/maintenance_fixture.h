@@ -3,11 +3,8 @@
 #define DENEB_TEST_MAINTENANCE_FIXTURE_H
 
 #include "../../common/tests/fixture_host.h"
-#include "app_fonts.h"
 #include "backend_comm.h"
-#include "locale.h"
 #include "lvgl_fixture.h"
-#include "screen_mgr.h"
 #include "ui_theme.h"
 
 /* Each maintenance executable gets its own backend. */
@@ -27,12 +24,10 @@ static const screen_ops_t home = {.name = "home", .create = home_create};
 
 static inline void start_maintenance_ui(void)
 {
-    lv_init();
-    deneb_fonts_init();
+    init_graphics();
     assert(!locale_init("en"));
     setup_test_display(lv_display_create(320, 240), finish_frame);
-    screen_mgr_init();
-    screen_mgr_push(&home);
+    open_test_screen(&home);
 }
 
 static inline void write_fixture(const char *name, const void *bytes, size_t length)
@@ -45,8 +40,7 @@ static inline void write_fixture(const char *name, const void *bytes, size_t len
 static inline void script(const char *name, const char *body)
 {
     char *text = fixture_text(1024, "#!/bin/sh\n%s", body);
-    write_fixture(name, text, strlen(text));
-    assert(!chmod(name, 0700));
+    EXPECT_AFTER(write_fixture(name, text, strlen(text)), !chmod(name, 0700));
 }
 
 #ifdef DENEB_RESET_INPUT

@@ -4,14 +4,11 @@
  * is saved in a temporary directory. */
 #include "../../common/tests/fixture_host.h"
 #include "admin_settings.h"
-#include "locale.h"
-#include "screen_mgr.h"
 #include "sd_card.h"
 #include "ui_theme.h"
 #include "web_pairing.h"
 #include "lvgl_fixture.h"
 
-#include <stdatomic.h>
 #include <sys/random.h>
 
 extern const screen_ops_t screen_admin, screen_web_pair;
@@ -36,13 +33,7 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info STUB_UNUSED, bool enroll
 bool deneb_sd_format_plan(deneb_sd_layout_t *layout) { (void)layout; return false; }
 
 static atomic_int later;
-WRAP_HOST_CALL(int, clock_gettime, clockid_t clock, struct timespec *now)
-{
-    if (clock != CLOCK_BOOTTIME)
-        return __real_clock_gettime(clock, now);
-    *now = (struct timespec){.tv_sec = 1000 + later};
-    return 0;
-}
+FIXTURE_CLOCK_OVERRIDE(CLOCK_BOOTTIME, true, 1000 + later)
 
 static atomic_bool hold, creating;
 WRAP_HOST_CALL(ssize_t, getrandom, void *buffer, size_t size, unsigned flags)
@@ -162,8 +153,7 @@ int main(int argc, char **argv)
     lv_display_t *display = create_panel();
     setup_test_display(display, finish_frame);
     assert(!locale_init("en"));
-    screen_mgr_init();
-    screen_mgr_push(&screen_admin);
+    open_test_screen(&screen_admin);
 
     /* A code is of no use while the Web pages are off. */
     STEP_WHILE(2000, !says("admin.card_missing"), tick());

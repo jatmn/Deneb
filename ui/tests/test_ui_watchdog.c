@@ -37,8 +37,7 @@ int main(void)
 
     /* Progress rearms the observer. A second stall shares the minute
      * throttle, including when the cooldown crosses the tick wrap. */
-    state = (stall_t){0};
-    assert(stall_due(&state, early + 3000, early));
+    EXPECT_AFTER(state = (stall_t){0}, stall_due(&state, early + 3000, early));
     FIXTURE_RESULT(uint32_t resumed, early + 4000, !stall_due(&state, resumed, resumed));
     EXPECT_FLAG(stall_due(&state, early + 62999, resumed), false, stall_due(&state, early + 63000, resumed));
 

@@ -6,7 +6,6 @@
 #include "command_format.h"
 #define FAKE_EMPTY_QUEUE
 #include "fake_connect.h"
-#include "status_state.h"
 
 static fake_connect_t f;
 static deneb_print_service_t svc;

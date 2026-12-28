@@ -9,10 +9,8 @@
 #include "motion_policy.h"
 #include "position_tracker.h"
 #include "print_profile.h"
-#include "service.h"
 
 #include <math.h>
-#include <signal.h>
 #include <sys/socket.h>
 
 enum { X, Y, Z, E };
@@ -337,8 +335,7 @@ static void start_service(void)
     c.released = true;
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
     c.fd = wire[1];
-    deneb_print_service_init(&svc);
-    attach_controller(&svc, wire[0]);
+    init_with_controller(&svc, wire[0]);
 }
 
 static void start(const char *job)

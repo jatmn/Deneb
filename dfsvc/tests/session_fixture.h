@@ -73,8 +73,7 @@ static void send_message(mbedtls_ssl_context *ssl, const char *text)
     uint8_t frame[127] = {0x81};
     FIXTURE_RESULT(size_t n, strlen(text), n <= 125);
     frame[1] = n;
-    memcpy(frame + 2, text, n);
-    assert(mbedtls_ssl_write(ssl, frame, n + 2) == (int)n + 2);
+    EXPECT_AFTER(memcpy(frame + 2, text, n), mbedtls_ssl_write(ssl, frame, n + 2) == (int)n + 2);
 }
 
 static void expect_message(mbedtls_ssl_context *ssl, const char *type, const char *field)
@@ -90,8 +89,7 @@ static void expect_message(mbedtls_ssl_context *ssl, const char *type, const cha
     assert(mbedtls_ssl_read(ssl, mask, 4) == 4);
     FIXTURE_OUTPUT(uint8_t text[1024], n < sizeof(text) && mbedtls_ssl_read(ssl, text, n) == (int)n);
     for (size_t i = 0; i < n; ++i) text[i] ^= mask[i % 4];
-    text[n] = 0;
-    assert(strstr((char *)text, type) && strstr((char *)text, field));
+    EXPECT_AFTER(text[n] = 0, strstr((char *)text, type) && strstr((char *)text, field));
 }
 
 static void printer_reply(int listener, const char *path, const char *body)

@@ -326,9 +326,7 @@ static lv_obj_t *warning_example(void)
     return page;
 }
 
-const screen_ops_t screen_job_warning_example = {
-    .name = "status.job_warning", .show_back = true, .create = warning_example
-};
+SCREEN_EXAMPLE(job_warning, "status.job_warning", warning_example, NULL, true);
 
 /* Display the same widgets without submitting an acknowledgement. */
 static lv_obj_t *refusal_example(void)
@@ -345,22 +343,10 @@ static lv_obj_t *ack_example(int result)
     return page;
 }
 
-static lv_obj_t *waiting_example(void) { return ack_example(0); }
-static lv_obj_t *unconfirmed_example(void) { return ack_example(DENEB_COMMAND_UNCONFIRMED); }
-static lv_obj_t *failed_example(void) { return ack_example(-1); }
-
-const screen_ops_t screen_refusal_example = {
-    .name = "refusal.title", .show_back = true, .create = refusal_example
-};
-const screen_ops_t screen_refusal_waiting_example = {
-    .name = "refusal.title", .show_back = true, .create = waiting_example
-};
-const screen_ops_t screen_refusal_unconfirmed_example = {
-    .name = "refusal.title", .show_back = true, .create = unconfirmed_example
-};
-const screen_ops_t screen_refusal_failed_example = {
-    .name = "refusal.title", .show_back = true, .create = failed_example
-};
+SCREEN_EXAMPLE(refusal, "refusal.title", refusal_example, NULL, true);
+SCREEN_VARIANT(refusal_waiting, "refusal.title", ack_example(0), NULL, true);
+SCREEN_VARIANT(refusal_unconfirmed, "refusal.title", ack_example(DENEB_COMMAND_UNCONFIRMED), NULL, true);
+SCREEN_VARIANT(refusal_failed, "refusal.title", ack_example(-1), NULL, true);
 #endif
 
 static void warning_cb(lv_event_t *e)

@@ -255,21 +255,9 @@ static lv_obj_t *update_example_create(void)
     return render();
 }
 
-const screen_ops_t screen_notice_interrupted_example = {
-    .name = "notice.title",
-    .create = interrupted_example_create,
-    .destroy = notice_destroy,
-};
+SCREEN_EXAMPLE(notice_interrupted, "notice.title", interrupted_example_create, notice_destroy, false);
 
-const screen_ops_t screen_notice_heat_off_example = {
-    .name = "notice.title",
-    .create = heat_off_example_create,
-    .destroy = notice_destroy,
-};
+SCREEN_EXAMPLE(notice_heat_off, "notice.title", heat_off_example_create, notice_destroy, false);
 
-const screen_ops_t screen_notice_update_example = {
-    .name = "notice.title",
-    .create = update_example_create,
-    .destroy = notice_destroy,
-};
+SCREEN_EXAMPLE(notice_update, "notice.title", update_example_create, notice_destroy, false);
 #endif

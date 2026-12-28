@@ -16,8 +16,6 @@
 #endif
 #include "../../common/tests/fixture_file.h"
 #include <float.h>
-#include <limits.h>
-#include <pthread.h>
 
 #define READ_STATUS_SNAPSHOT(name) \
     deneb_printer_status_response_t name; \
@@ -95,8 +93,7 @@ static void expect_preview(const char *uuid, bool available)
 
 static void expire_status(void)
 {
-    state.last_update_ms -= DENEB_STATUS_STALE_MS;
-    assert(!backend_zmq_poll() && !state.connected);
+    EXPECT_AFTER(state.last_update_ms -= DENEB_STATUS_STALE_MS, !backend_zmq_poll() && !state.connected);
 }
 
 static void check_preview_after(void *pub, const char *status, const char *uuid, bool available)
@@ -1147,8 +1144,7 @@ static void expect_frame(void *peer, const char *expected)
 
 static void reply_to(void *peer, const char *frame, const char *reply)
 {
-    expect_frame(peer, frame);
-    assert(zmq_send(peer, reply, strlen(reply), 0) == (int)strlen(reply));
+    EXPECT_AFTER(expect_frame(peer, frame), zmq_send(peer, reply, strlen(reply), 0) == (int)strlen(reply));
 }
 
 static void *serve(void *socket)
@@ -1327,7 +1323,7 @@ static void test_pending_recovery(void)
     assert(send_pending(&shown, DENEB_COMMAND_VERB_ABORT) == DENEB_COMMAND_STALE);
     assert(send_pending(&shown, DENEB_PRINT_REQ_PREPARE) == DENEB_COMMAND_UNCONFIRMED);
     assert(send_pending(&shown, DENEB_COMMAND_VERB_ABORT) == 0);
-    assert(access(DENEB_PENDING_JOB_PATH, F_OK) < 0 && errno == ENOENT);
+    assert(fixture_missing(DENEB_PENDING_JOB_PATH));
 #ifndef TEST_WEB_BACKEND
     /* An upload, a USB job, a fault during that job, then manual heating. */
     for (int i = 0; i < 4; ++i) {
@@ -1344,7 +1340,7 @@ static void test_pending_recovery(void)
     assert(backend_stop_print() == DENEB_COMMAND_NOTHING_STOPPED);
     assert(!backend_is_stop_print_inflight() && !access(DENEB_PENDING_JOB_PATH, F_OK));
     assert(backend_stop_print() == 0 && backend_is_stop_print_inflight());
-    assert(access(DENEB_PENDING_JOB_PATH, F_OK) < 0 && errno == ENOENT);
+    assert(fixture_missing(DENEB_PENDING_JOB_PATH));
 #endif
     assert(!pthread_join(thread, NULL));
 #ifdef TEST_WEB_BACKEND

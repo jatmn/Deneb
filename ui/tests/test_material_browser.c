@@ -92,7 +92,7 @@ static void add_material(const char *color)
     int version;
     if (!card_ready) {
         assert(deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version) < 0);
-        assert(!leases && access("profiles", F_OK) < 0 && errno == ENOENT);
+        assert(!leases && fixture_missing("profiles"));
         card_ready = true;
         /* A card change before publication leaves neither record nor staging file. */
         assert(deneb_material_catalog_store_file("fixture.xml", "profiles", guid, sizeof(guid), &version) < 0);
@@ -436,7 +436,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     int writer = hold_exclusive(open("profiles", O_DIRECTORY | O_RDONLY));
     assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases && !close(writer));
     EXPECT_AFTER(change_on_close = true, browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases);
-    assert(access("uci.log", F_OK) < 0 && errno == ENOENT);
+    assert(fixture_missing("uci.log"));
     change_on_close = false;
     card_current = true;
     assert(!strcmp(selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
@@ -452,7 +452,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     /* The page still shows another selection than the stored one. */
     snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(3)->guid);
     assert(browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases);
-    assert(access("uci.log", F_OK) < 0 && errno == ENOENT);
+    assert(fixture_missing("uci.log"));
     snprintf(selected, sizeof(selected), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     create_flag("lose-card");
     assert(browser_save(b, entry, selected, false) == MATERIAL_SAVED_CARD_LOST && !leases);
@@ -476,7 +476,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
         alarm(0);
         FILE *file = fopen("last_dir", "r");
         FIXTURE_OUTPUT(char delta[128], file && fgets(delta, sizeof(delta), file) && !fclose(file));
-        EXPECT_AFTER(delta[strcspn(delta, "\n")] = '\0', *delta && access(delta, F_OK) < 0 && errno == ENOENT);
+        EXPECT_AFTER(delta[strcspn(delta, "\n")] = '\0', *delta && fixture_missing(delta));
         assert(!unlink("last_dir"));
         char actual[256], expected[256];
         read_uci_log(actual, sizeof(actual));
@@ -496,7 +496,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     assert(browser_save(b, &invalid, selected, false) == -1);
     EXPECT_AFTER(catalog_row(id, 0, NULL), browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases);
     EXPECT_AFTER(add_material("Red"), browser_save(b, entry, selected, false) == MATERIAL_STALE && !leases);
-    assert(access("uci.log", F_OK) < 0 && errno == ENOENT);
+    assert(fixture_missing("uci.log"));
     assert(!unlink("uci"));
     use_path(false);
 }
@@ -832,8 +832,7 @@ int main(void)
     unsigned last = find_brand(&b, "Sample");
     assert(!strcmp(browser_row(&b, 0), "Generic"));
     EXPECT_FLAG(browser_row(&b, 1), false, !strcmp(browser_row(&b, last), "Sample"));
-    b.filter[b.depth++] = last;
-    assert(!browser_row(&b, 0) && !strcmp(browser_row(&b, last), "PLA"));
+    EXPECT_AFTER(b.filter[b.depth++] = last, !browser_row(&b, 0) && !strcmp(browser_row(&b, last), "PLA"));
     b.filter[b.depth++] = last;
     EXPECT_FLAG(!browser_row(&b, 0) && !strcmp(browser_row(&b, last), "Blue"), true, browser_current(&b.entries[last]));
     char command[256];

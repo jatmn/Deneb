@@ -6,13 +6,12 @@ const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
-const os = require('node:os');
 const path = require('node:path');
 const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 const {
     reportFailure, expectFields, expectJson, expectStatus, localReply, startReply, pollEvery, unusedPort,
-    startService, stopService, withFileSync
+    fixtureRoot, countDescriptors, startService, stopService, withFileSync
 } = require('./service_fixture.cjs');
 const { deflateSync } = require('node:zlib');
 
@@ -49,7 +48,7 @@ function archiveBuilder(root, gcode) {
 // Each scenario gets a new API, spool and socket. Keep the proxy scenario's
 // descriptor baseline independent of preview and multipart decoding.
 async function withUploadApi(test) {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'du-'));
+    const root = fixtureRoot('du-');
     const temp = path.join(root, 'tmp');
     const children = [];
     function launch(binary, args, env) {
@@ -101,7 +100,7 @@ function localeBody(length) {
     return prefix + 'x'.repeat(length - Buffer.byteLength(prefix + suffix)) + suffix;
 }
 
-function pausedLocale(apiSocket, timeout = DEADLINE_MS) {
+async function pausedLocale(apiSocket, timeout = DEADLINE_MS) {
     const flag = path.join(path.dirname(apiSocket), 'small-send-buffer');
     fs.writeFileSync(flag, '', { flag: 'wx' });
     const socket = net.createConnection({ path: apiSocket, allowHalfOpen: true, highWaterMark: 1024 });
@@ -115,13 +114,12 @@ function pausedLocale(apiSocket, timeout = DEADLINE_MS) {
     });
     reply.catch(() => {});
     socket.pause();
-    const started = once(socket, 'readable').then(() => {
-        assert.equal(fs.existsSync(flag), false, 'API did not arm the slow-reader socket');
-    });
+    const started = once(socket, 'readable');
     socket.once('connect', () => socket.end(
         'GET ' + LOCALE_PATH + ' HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'));
+    await started;
+    assert.equal(fs.existsSync(flag), false, 'API did not arm the slow-reader socket');
     return {
-        started,
         finish: () => {
             socket.on('data', (chunk) => received.push(chunk));
             socket.resume();
@@ -321,10 +319,6 @@ function digestAuthorization(challenge, password) {
 // A single persistent sibling lock serializes metadata replacement and cleanup.
 const pendingFiles = ['deneb-cluster-print-job.json', 'deneb-cluster-print-job.json.lock'];
 
-function countDescriptors(pid) {
-    return fs.readdirSync('/proc/' + pid + '/fd').length;
-}
-
 function receiveBodies(pid) {
     const dir = '/proc/' + pid + '/fd';
     const bodies = new Map();
@@ -451,6 +445,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
 
         const streams = token => Array.from({ length: SSE_CLIENTS }, () => liveStatus(port, token));
         let clients = streams();
+        const responsive = phase => assertResponsive(port, clients, advanceStatus, phase);
         await withinDeadline('Four SSE streams did not deliver initial status and ping through lighttpd', () =>
             clients.every((client) => {
                 if (client.error) throw client.error;
@@ -467,7 +462,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         assert.equal(fs.statSync(apiSocket).ino, owner);
 
         const partial = stagedRequest(apiSocket, 'GET ' + STATUS_PATH + ' HTTP/1.1\r\nHo');
-        await assertResponsive(port, clients, advanceStatus, 'with a split upstream header');
+        await responsive('with a split upstream header');
         expectStatusLine(await partial.finish('st: localhost\r\n\r\n'), /^HTTP\/1\.1 200 OK\r\n/);
         for (const header of ['Bad header', 'Content-Length : 0', 'Content-Length: 12x',
             'Content-Length: 0\r\nContent-Length: 0',
@@ -480,13 +475,13 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
 
         const interrupted = startUpload(port, archive, 'interrupted.ufp');
         await withinDeadline('Partial multipart data did not reach the API', uploadedBodyExists);
-        await assertResponsive(port, clients, advanceStatus, 'during incomplete upload');
+        await responsive('during incomplete upload');
         expectUpload(await startUpload(port, archive, 'over-budget.ufp', {
             declaredLength: 50 * 1024 * 1024
         }).finish(), 500, 'Upload failed');
         interrupted.cancel();
 
-        await assertResponsive(port, clients, advanceStatus, 'after cancellation');
+        await responsive('after cancellation');
         await withinDeadline('Cancellation did not release proxy/API upload resources', () =>
             fs.readdirSync(temp).length === 0 &&
             countDescriptors(api.pid) === active[0] && countDescriptors(proxy.pid) === active[1] &&
@@ -515,7 +510,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         assert.deepEqual(otherSpoolEntries, []);
         assert.match(staged, /^\.upload-/);
         assert.deepEqual(fs.readdirSync(path.join(spool, staged)), ['job']);
-        await assertResponsive(port, clients, advanceStatus, 'while a later-cancelled UFP is extracted');
+        await responsive('while a later-cancelled UFP is extracted');
         // A TCP FIN after the full body is also a valid write-side half-close.
         // Send a reset so the proxy recognizes that the client discarded its reply.
         cancelled.reset();
@@ -545,11 +540,11 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
 
         const complete = startUpload(port, archive, 'completed.ufp');
         await withinDeadline('Second partial upload did not reach the API', uploadedBodyExists);
-        await assertResponsive(port, clients, advanceStatus, 'during the subsequent upload');
+        await responsive('during the subsequent upload');
         armExtraction();
         const completing = complete.finish();
         await blockedExtractor();
-        await assertResponsive(port, clients, advanceStatus, 'while UFP extraction is blocked');
+        await responsive('while UFP extraction is blocked');
         fs.writeSync(releaseFd, 'continue\n');
         const result = await completing;
         fs.rmSync(delayExtraction);
@@ -565,7 +560,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
 
         // The proxy still translates chunked requests for the Content-Length API.
         const chunkedRetry = startUpload(port, archive, 'completed.ufp', { chunked: true });
-        await assertResponsive(port, clients, advanceStatus, 'during a chunked multipart upload');
+        await responsive('during a chunked multipart upload');
         const duplicate = expectUpload(await chunkedRetry.finish(), 200, 'Print job already queued');
         assert.equal(duplicate.uuid, response.uuid);
 
@@ -612,7 +607,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
             'X-Deneb-HTTPS: 1\r\n' +
             'Content-Type: application/json\r\nContent-Length: ' + Buffer.byteLength(loginBody) +
             '\r\n\r\n' + loginBody.slice(0, 5));
-        await assertResponsive(port, clients, advanceStatus, 'with a split login body');
+        await responsive('with a split login body');
         expectStatusLine(await split.finish(loginBody.slice(5)), /^HTTP\/1\.1 200 OK\r\n/);
 
         // A boundary parameter selects spooling. Login still needs the complete JSON body.
@@ -620,7 +615,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
             'application/json; boundary=' + boundary,
             Buffer.from(loginBody.slice(0, 5)), Buffer.from(loginBody.slice(5)));
         await withinDeadline('JSON login did not enter the spooled POST path', uploadedBodyExists);
-        await assertResponsive(port, clients, advanceStatus, 'during the spooled JSON login');
+        await responsive('during the spooled JSON login');
         function sessionToken(reply) {
             expectStatusLine(reply, /^HTTP\/1\.1 200 OK\r\n/);
             const { token } = JSON.parse(reply.slice(reply.indexOf('\r\n\r\n') + 4));
@@ -640,7 +635,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         ];
         await withinDeadline('Eight partial uploads did not reach the API', () =>
             receiveBodies(api.pid).length === 8);
-        await assertResponsive(port, clients, advanceStatus, 'with eight pending multipart uploads');
+        await responsive('with eight pending multipart uploads');
         expectQueued(await uploads[0].finish());
         const rejected = expectStatusLine(await uploads[1].finish(), /^HTTP\/1\.1 401 Unauthorized\r\n/);
         for (const upload of uploads.slice(2)) upload.cancel();
@@ -671,9 +666,8 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         await withinDeadline('Locale proxy sockets did not close', () => localeSockets(0));
 
         const fullLocale = Buffer.from(localeBody(65536));
-        const paused = pausedLocale(apiSocket);
-        await paused.started;
-        await assertResponsive(port, clients, advanceStatus, 'while a locale reader paused');
+        const paused = await pausedLocale(apiSocket);
+        await responsive('while a locale reader paused');
         await withinDeadline('Paused reader did not retain the pending API response', () => localeSockets(1));
         const received = await paused.finish();
         const headerEnd = received.indexOf('\r\n\r\n');
@@ -685,24 +679,22 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         assert.equal(body.length, fullLocale.length, 'paused reader received the declared body length');
         assert.ok(body.equals(fullLocale), 'byte-exact locale response after resuming');
 
-        const abandoned = pausedLocale(apiSocket);
-        await abandoned.started;
+        const abandoned = await pausedLocale(apiSocket);
         abandoned.disconnect();
         await withinDeadline('Paused responses did not release their sockets', () => localeSockets(0));
 
         // No client-side timers. Only the server can release these three descriptors.
-        const stalled = pausedLocale(apiSocket, 0);
-        await stalled.started;
+        const stalled = await pausedLocale(apiSocket, 0);
         const idle = stagedRequest(apiSocket);
         const unfinished = stagedRequest(apiSocket, 'GET ' + STATUS_PATH + ' HTTP/1.1\r\n');
         await withinDeadline('Stalled reader and two waiting requests did not connect', () =>
             countDescriptors(api.pid) === active[0] + 3);
-        await assertResponsive(port, clients, advanceStatus, 'with blocked API peers');
+        await responsive('with blocked API peers');
         await withinDeadline('HTTP wait deadlines did not release all three API sockets', () =>
             countDescriptors(api.pid) === active[0], 5000);
         assert.deepEqual(await Promise.all([idle.result, unfinished.result]), ['', '']);
         stalled.disconnect();
-        await assertResponsive(port, clients, advanceStatus, 'after expiring blocked API peers');
+        await responsive('after expiring blocked API peers');
 
         const latestStatus = clients[0].lastEvent;
         for (const client of clients) client.close();

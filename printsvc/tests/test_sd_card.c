@@ -1538,8 +1538,7 @@ static void check_marker_reread(void)
     EXPECT_RESULT(format_ext4(&ctx, SD_MOUNT_BOTH, 12, &layout), 0, elapsed_ms(&start) < 3000);
     /* The device process may reach the read after the caller stopped
      * waiting. Wait until it has, or until it is gone. */
-    SLEEP_WHILE(atomic_load(marker_gate) < 0 && !format_io_idle(), 1000);
-    assert(atomic_load(marker_gate) > 0);
+    EXPECT_AFTER(SLEEP_WHILE(atomic_load(marker_gate) < 0 && !format_io_idle(), 1000), atomic_load(marker_gate) > 0);
     /* Only the device process holds maintenance while the read is pending. */
     assert(!close(ctx.lock) && deneb_sd_format_lock() < 0 && !format_io_idle());
     assert(!stopped && ctx.published < 0 && !mounted && !logs);
@@ -1678,7 +1677,7 @@ static void check_first_setup(void)
     for (unsigned i = 0; i < 4; ++i) {
         stall = i == 0 ? FLUSH_VOLUME : i == 1 ? WRITE_MARK : i == 2 ? FLUSH_MARK : CLOSE_PIN;
         bool volume = stall == FLUSH_VOLUME;
-        EXPECT_AFTER(prepare_until_stalled(&model, sequence[i]), access(SD_RECEIPT, F_OK) && errno == ENOENT);
+        EXPECT_AFTER(prepare_until_stalled(&model, sequence[i]), fixture_missing(SD_RECEIPT));
         assert(!mounted && !logs && model.calls == (volume ? SD_LOG_FS : SD_FINISH_IO));
         release_stall();
         alarm(0);
@@ -1793,8 +1792,7 @@ static void check_confirmed_format(void)
 
     uint64_t token = deneb_sd_format_offer(&layout);
     EXPECT_FLAG(token && layout.data_sectors == 5713300, true, deneb_sd_format(token, -1) == DENEB_SD_UNKNOWN);
-    int lock = deneb_sd_format_lock();
-    assert(lock >= 0 && deneb_sd_format(token, lock) == DENEB_SD_UNKNOWN); /* consumed */
+    FIXTURE_RESULT(int lock, deneb_sd_format_lock(), lock >= 0 && deneb_sd_format(token, lock) == DENEB_SD_UNKNOWN); /* consumed */
     assert(!close(lock));
     assert(!model.calls && !access(SD_DATA "/owner.gcode", F_OK));
 

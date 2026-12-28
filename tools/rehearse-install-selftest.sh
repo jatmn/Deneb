@@ -30,31 +30,54 @@ fixture() {
     seal
 }
 seal() { append_fwtool_trailer image info image; }
-reject() {
-    if bash "$here/rehearse-install.sh" image > log 2>&1; then fail "accepted $1"; fi
-    grep -Fq "$1" log || { cat log >&2; fail "expected $1"; }
-}
-if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+
+# Shared scratch and synthetic inputs for the update and install checks.
+install_workspace() {
     tmp=$(mktemp -d)
     trap 'rm -rf -- "$tmp"' EXIT
     cd "$tmp"
+}
+fixture_keys() {
+    openssl genpkey -algorithm ED25519 -out "$1"
+    openssl pkey -in "$1" -pubout -out "$2"
+}
+controller_path=usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
+stage_controller() {
+    mkdir -p "$1/$(dirname "$controller_path")" "${@:2}"
+    cp "$here/../motion-controller/stock/cygnus-marlin.hex" "$1/$controller_path"
+}
+pack_update() {
+    fixture "$1"
+    mksquashfs tree fs -noappend -no-progress -processors 1 >/dev/null
+    cat header kernel fs info > image
+    seal
+}
+reject() {
+    local reason=$1
+    shift
+    if "$@" >log 2>&1; then fail "accepted $reason"; fi
+    grep -Fq "$reason" log || { cat log >&2; fail "expected $reason"; }
+}
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    install_workspace
+    reject_rehearsal() { reject "$1" bash "$here/rehearse-install.sh" image; }
     fixture ultimaker_um2-connect
     bash "$here/rehearse-install.sh" image
     printf x | dd of=image bs=1 seek=35 conv=notrunc status=none
-    reject 'header CRC'
+    reject_rehearsal 'header CRC'
     fixture onion_omega2p
-    reject 'printer profile'
+    reject_rehearsal 'printer profile'
     printf x | dd of=image bs=1 seek=64 conv=notrunc status=none
-    reject 'fwtool CRC'
+    reject_rehearsal 'fwtool CRC'
     truncate -s -16 image
     seal
-    reject 'kernel CRC'
+    reject_rehearsal 'kernel CRC'
     fixture ultimaker_um2-connect
     truncate -s -16 image
     printf '\377' | dd of=image bs=1 seek=108 conv=notrunc status=none
     seal
-    reject 'filesystem extent'
+    reject_rehearsal 'filesystem extent'
     truncate -s $((0x1f30000 + 1)) image
-    reject 'outside firmware extent'
+    reject_rehearsal 'outside firmware extent'
     echo 'PASS: reject damage, wrong board and partition overrun'
 fi

@@ -35,7 +35,7 @@ int main(void)
     char root[] = "touch-pref-XXXXXX";
     FIXTURE_RESULT(int cwd, open(".", O_DIRECTORY | O_RDONLY), cwd >= 0 && mkdtemp(root) && !chdir(root));
     assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/deneb", 0700));
-    assert(deneb_touch_sound_enabled() == 0 && access(PREF, F_OK) && errno == ENOENT);
+    assert(deneb_touch_sound_enabled() == 0 && fixture_missing(PREF));
     assert(deneb_touch_sound_set(true) && deneb_touch_sound_enabled() == 1);
 
     // Neither a busy admin nor exclusive maintenance may change the setting.
@@ -49,7 +49,7 @@ int main(void)
     // A failed file sync preserves the old value. A failed directory sync
     // reports uncertainty even though the atomic rename is already visible.
     EXPECT_AFTER(fail_sync = 1, !deneb_touch_sound_set(false) && !fail_sync);
-    EXPECT_RESULT(deneb_touch_sound_enabled(), 1, access("etc/deneb/.touch-sound.tmp", F_OK) && errno == ENOENT);
+    EXPECT_RESULT(deneb_touch_sound_enabled(), 1, fixture_missing("etc/deneb/.touch-sound.tmp"));
     int old = checked_fd(open(PREF, O_RDONLY));
     EXPECT_AFTER(fail_sync = 2, !deneb_touch_sound_set(false) && !fail_sync);
     FIXTURE_OUTPUT(char value[2], read(old, value, 2) == 2 && value[0] == '1' && value[1] == '\n' && !close(old));
@@ -68,14 +68,14 @@ int main(void)
 
     // A Web save needs visible Web pages. Without a known page link,
     // it is refused and creates nothing.
-    EXPECT_RESULT(mkdir("www", 0700), 0, deneb_web_touch_sound_set(true) == 1 && access(PREF, F_OK) && errno == ENOENT);
+    EXPECT_RESULT(mkdir("www", 0700), 0, deneb_web_touch_sound_set(true) == 1 && fixture_missing(PREF));
     // A busy lock does not hide that refusal from the browser.
     for (size_t i = 0; i < sizeof(locks) / sizeof(*locks); ++i) {
         int busy = deneb_background_action_exclusive(locks[i]);
         assert(busy >= 0 && deneb_web_touch_sound_set(true) == 1);
         assert(deneb_web_set_reject_job_warnings(true) == 1 && !close(busy));
     }
-    assert(access(PREF, F_OK) && errno == ENOENT);
+    assert(fixture_missing(PREF));
     assert(!symlink("../usr/share/deneb/www", "www/deneb"));
     assert(deneb_web_touch_sound_set(true) == 0 && deneb_touch_sound_enabled() == 1);
     // A busy lock leaves the save unconfirmed, which is not a refusal.

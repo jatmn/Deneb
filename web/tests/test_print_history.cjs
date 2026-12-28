@@ -2,8 +2,7 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
-const {localReply, pollEvery, startService, withFileSync} = require('./service_fixture.cjs');
-const os = require('node:os');
+const {expectReplies, fixtureRoot, localReply, pollEvery, startService, withFileSync} = require('./service_fixture.cjs');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -47,7 +46,7 @@ function assertNewest(history, last) {
 }
 
 async function main() {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dh-'));
+    const root = fixtureRoot('dh-');
     const directory = path.join(root, 'tmp');
     const historyFile = path.join(directory, 'deneb-print-history.json');
     const fileMode = () => withFileSync(historyFile, 'r', fd => fs.fstatSync(fd).mode & 0o777);
@@ -62,18 +61,16 @@ async function main() {
         // No interrupted print and no image settings directory yet.
         assert.deepEqual(await request(socket, 'GET', '/api/v1/deneb/notices'),
             { status: 200, body: { print_interrupted: null, update: null } });
-        for (const bad of ['{}', '{"notice":"resume"}', '{"notice":"update","review":""}',
-            '{"notice":"print_interrupted","review":"invalid"}'])
-            assert.equal((await request(socket, 'POST', '/api/v1/deneb/notices/dismiss', bad)).status, 400);
-        const dismissUpdate = review => request(socket, 'POST', '/api/v1/deneb/notices/dismiss',
-            JSON.stringify({notice: 'update', review}));
+        const dismiss = body => request(socket, 'POST', '/api/v1/deneb/notices/dismiss', body);
+        await expectReplies(400, dismiss, ['{}', '{"notice":"resume"}', '{"notice":"update","review":""}',
+            '{"notice":"print_interrupted","review":"invalid"}']);
+        const dismissUpdate = review => dismiss(JSON.stringify({notice: 'update', review}));
         assert.equal((await dismissUpdate()).status, 500);
         fs.mkdirSync(path.join(root, 'etc/deneb'), {recursive: true});
         assert.equal((await dismissUpdate('a'.repeat(64))).status, 409);
         assert.equal((await dismissUpdate()).status, 200); // Legacy idempotent dismissal.
         // The stub print service accepts the dismissal. It never resumes anything.
-        assert.deepEqual(await request(socket, 'POST', '/api/v1/deneb/notices/dismiss',
-            '{"notice":"print_interrupted"}'), { status: 200, body: { message: 'Dismissed' } });
+        assert.deepEqual(await dismiss('{"notice":"print_interrupted"}'), {status: 200, body: {message: 'Dismissed'}});
 
         const append = (first, count = 1, pause = 0, mode = 'normal') =>
             start(writerBinary, [first, count, pause].map(String), root, mode);

@@ -8,7 +8,6 @@
 #include "manual_request.h"
 
 #include <dirent.h>
-#include <inttypes.h>
 
 enum { HOMES = DENEB_COMMAND_HOMES_FIRST, SHORT = DENEB_COMMAND_SHORTENED, REFUSED = -1 };
 
@@ -343,8 +342,7 @@ static void test_position_lost(void)
     /* A restarted service knows nothing about the controller's position. */
     assert(jog('Z', -1) == 0);
     int fd = svc.serial.fd;
-    deneb_print_service_init(&svc);
-    attach_controller(&svc, fd);
+    init_with_controller(&svc, fd);
     run(500); /* the first probe agrees on the packet number again */
     assert(jog('Z', -1) == HOMES);
 

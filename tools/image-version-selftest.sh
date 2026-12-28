@@ -12,9 +12,7 @@ version_sh="$here/../image/version.sh"
 # shellcheck source=image/version.sh
 source "$version_sh"
 umask 077
-tmp=$(mktemp -d)
-trap 'rm -rf -- "$tmp"' EXIT
-cd "$tmp"
+install_workspace
 mkdir scratch
 version() { bash "$version_sh" "$@"; }
 # Run a refused command and check its message.
@@ -220,18 +218,12 @@ echo "PASS: the installer reads $c_read version files exactly as image/version.s
 
 # 5. Signed metadata carries the version the image reports, both when it is
 # made and when it is verified.
-openssl genpkey -algorithm ED25519 -out private
-openssl pkey -in private -pubout -out public
-controller=usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
-mkdir -p "tree/$(dirname "$controller")" tree/etc/deneb
-cp "$here/../motion-controller/stock/cygnus-marlin.hex" "tree/$controller"
+fixture_keys private public
+stage_controller tree tree/etc/deneb
 product() {
     rm -rf signed
     if [[ -n $1 ]]; then printf '%s' "$1" > tree/etc/deneb/version; else rm -f tree/etc/deneb/version; fi
-    fixture ultimaker_um2-connect
-    mksquashfs tree fs -noappend -no-progress -processors 1 >/dev/null
-    cat header kernel fs info > image
-    seal
+    pack_update ultimaker_um2-connect
 }
 prepare() { bash "$here/prepare-image-update.sh" image private "$1" 2022.4.4 signed; }
 check() { bash "$here/check-image-update.sh" "$1" public "$2" 2022.4.4; }

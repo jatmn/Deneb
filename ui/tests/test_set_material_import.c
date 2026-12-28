@@ -3,7 +3,6 @@
  * the USB child, and the records are saved on the touchscreen thread. */
 #include "settings_fixture.h"
 #include "lvgl_fixture.h"
-#include <pthread.h>
 
 /* The screen detaches its worker. Keep it joinable instead, so the test can
  * wait until the worker has published its last state change. */
@@ -211,8 +210,7 @@ int main(void)
     lv_display_set_flush_cb(display, finish_frame);
     lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer),
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
-    screen_mgr_init();
-    screen_mgr_push(&screen_set_material);
+    open_test_screen(&screen_set_material);
     check_built_in_choices();
 
     /* Each failed read shows its own message and saves nothing. */

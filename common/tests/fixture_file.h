@@ -3,7 +3,6 @@
 #define DENEB_TEST_FIXTURE_FILE_H
 
 #include "fixture_host.h"
-#include <stdarg.h>
 
 static inline void put_text(const char *path, const char *mode, const char *text)
 {

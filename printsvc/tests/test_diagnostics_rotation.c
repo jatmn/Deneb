@@ -5,8 +5,6 @@
 #include "diagnostics_log.h"
 
 #include "../../common/tests/fixture_file.h"
-#include <limits.h>
-#include <signal.h>
 #include <sys/resource.h>
 
 #define PRIMARY DENEB_PRINTSVC_DIAGNOSTIC_LOG
@@ -278,7 +276,8 @@ static void test_clip_failure(void)
 
 static void test_oversize_in_place(void)
 {
-    FIXTURE_FILL(char, line, 1000, 'x');
+    char line[1000];
+    memset(line, 'x', sizeof(line));
     line[sizeof(line) - 1] = '\n';
     FILE *legacy = fixture_stream(PRIMARY, "w");
     EXPECT_RANGE(unsigned int, i, 0, 1200, fwrite(line, 1, sizeof(line), legacy) == sizeof(line));

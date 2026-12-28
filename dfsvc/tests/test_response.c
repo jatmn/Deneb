@@ -350,7 +350,7 @@ static void test_transfer(void)
 #ifdef DENEB_IMAGE_STORAGE
         assert(deneb_df_transfer_read() == expected[i]);
 #else
-        assert(access(DENEB_DF_TRANSFER_FILE, F_OK) < 0 && errno == ENOENT);
+        assert(fixture_missing(DENEB_DF_TRANSFER_FILE));
 #endif
     }
     /* A name that does not fit could have lost its .ufp, so nothing is downloaded. */
@@ -360,7 +360,7 @@ static void test_transfer(void)
         "{\"job_id\":\"fixture\",\"job_name\":\"%0*d.ufp\","
         "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}",
         JOB_NAME_SIZE - 4, 0);
-    EXPECT_AFTER(handle_print_request(&ws, message), access("downloaded", F_OK) < 0 && errno == ENOENT);
+    EXPECT_AFTER(handle_print_request(&ws, message), fixture_missing("downloaded"));
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("wget"));
     finish_replies(pid);
 }

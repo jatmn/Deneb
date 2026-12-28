@@ -7,7 +7,12 @@
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
+#include <limits.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +28,26 @@
 #define WRAP_HOST_CALL(result, name, ...) \
     result __real_##name(__VA_ARGS__); \
     result __wrap_##name(__VA_ARGS__)
+
+/* Model resource exhaustion without creating a worker. POSIX thread
+ * creation reports the error directly, without going through errno. */
+#define FAIL_WORKER_START_WHEN(condition) \
+    WRAP_HOST_CALL(int, pthread_create, pthread_t *thread, const pthread_attr_t *attr, \
+                   void *(*start)(void *), void *arg) \
+    { \
+        return (condition) ? EAGAIN : __real_pthread_create(thread, attr, start, arg); \
+    }
+
+/* Override one clock at whole-second precision. Keep other clocks and
+ * the callers' real deadlines running while the simulation is paused. */
+#define FIXTURE_CLOCK_OVERRIDE(id, enabled, seconds) \
+    WRAP_HOST_CALL(int, clock_gettime, clockid_t clock, struct timespec *now) \
+    { \
+        if (clock != (id) || !(enabled)) \
+            return __real_clock_gettime(clock, now); \
+        *now = (struct timespec){.tv_sec = (seconds)}; \
+        return 0; \
+    }
 
 /* Include the selected branch in failures without evaluating it again. */
 #define EXPECT_WHEN(condition, check) do { \
@@ -160,14 +185,6 @@
     binding = (operation); \
     CHECK_FIXTURE((check), #binding " from " #operation, #check)
 
-/* Size the fill or copy from the destination buffer. */
-#define FIXTURE_FILL(type, name, size, byte) \
-    type name[size]; \
-    memset(name, byte, sizeof(name))
-#define FIXTURE_COPY(type, name, size, from) \
-    type name[size]; \
-    memcpy(name, from, sizeof(name))
-
 /* For output parameters include the destination type and array bound in
  * failures. Retain automatic storage and do not prefill unread bytes. */
 #define FIXTURE_OUTPUT(destination, check) \
@@ -190,6 +207,20 @@ static inline void close_fixture_pair(const int ends[2])
 {
     close(ends[0]);
     close(ends[1]);
+}
+
+/* A permissions or I/O failure is not evidence of removal. */
+static inline bool fixture_missing(const char *path)
+{
+    return access(path, F_OK) < 0 && errno == ENOENT;
+}
+
+static inline void expect_presence(const char *path, bool present)
+{
+    if (present)
+        assert(!access(path, F_OK));
+    else
+        assert(fixture_missing(path));
 }
 
 /* A failed lookup must stop the test before a metadata check can read
@@ -236,8 +267,7 @@ static inline void prepend_tools(const char *dir, const char *path)
     assert(path);
     size_t size = strlen(dir) + strlen(path) + 2;
     FIXTURE_RESULT(char *search, malloc(size), search);
-    checked_text(search, size, "%s:%s", dir, path);
-    assert(!setenv("PATH", search, 1));
+    EXPECT_AFTER(checked_text(search, size, "%s:%s", dir, path), !setenv("PATH", search, 1));
     free(search);
 }
 
@@ -275,6 +305,15 @@ static inline int fail_syscall(int error)
     errno = error;
     return -1;
 }
+
+/* A one-shot fault stays armed through unrelated calls. Consume it before
+ * setting errno, and never inspect the match while the fault is disarmed. */
+#define FAIL_ONCE_WHEN(armed, match, error) do { \
+    if ((armed) && (match)) { \
+        (armed) = false; \
+        return fail_syscall(error); \
+    } \
+} while (0)
 
 /* Keep the flags, permissions and choice of open function at the call site. */
 #define checked_fd(operation) fixture_descriptor((operation), #operation, __FILE__, __LINE__)

@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "../../common/tests/fixture_fd.h"
-#include <signal.h>
 
 int __real_fsync(int fd);
 

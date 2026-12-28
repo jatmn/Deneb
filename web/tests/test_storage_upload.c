@@ -223,8 +223,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
     assert(fwrite(hdr, 1, sizeof(hdr), file) == sizeof(hdr));
     fputs("3D/model.gcode", file);
     assert(fwrite(end, 1, sizeof(end), file) == sizeof(end));
-    fputs("\r\n--body--\r\n", file);
-    assert(!fclose(file));
+    EXPECT_AFTER(fputs("\r\n--body--\r\n", file), !fclose(file));
     assert(!mkdir("card", 0700));
     storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     api_print_upload_t upload = { .volume_fd = storage_fd, .spool_fd = -1 };
@@ -645,7 +644,7 @@ int main(void)
     assert(find_upload(pair[0]) && deneb_background_action_running("lock"));
     snprintf(partial, sizeof(partial), "%s", find_upload(pair[0])->request->upload_path);
     FIXTURE_OUTPUT(struct stat body, !stat(partial, &body) && S_ISREG(body.st_mode) && !body.st_nlink);
-    EXPECT_AFTER(close_client(pair[0]), access(partial, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(close_client(pair[0]), fixture_missing(partial));
     assert(!close(pair[1]) && !deneb_background_action_running("lock"));
 
     assert(!mkdir("card", 0700));
@@ -674,7 +673,7 @@ int main(void)
     stage(pair);
     snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
     collect();
-    EXPECT_AFTER(expect_status(pair[1], "507 Insufficient Storage"), access(partial, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(expect_status(pair[1], "507 Insufficient Storage"), fixture_missing(partial));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
 
     /* Disconnect once the worker has staged the file but before collection. */
@@ -684,7 +683,7 @@ int main(void)
     snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
     EXPECT_AFTER(close_client(pair[0]), preparation.upload->client_fd == -1 && atomic_load(&preparation.cancelled));
     assert(deneb_background_action_running("lock") && !access(partial, F_OK));
-    EXPECT_AFTER(collect(), access(partial, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(collect(), fixture_missing(partial));
     /* Closing the spool descriptor alone makes the /proc path disappear.
      * Removing the empty spool also proves the staged tree is gone. */
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
