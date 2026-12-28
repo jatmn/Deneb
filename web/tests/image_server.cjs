@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 'use strict';
-// Host-only server startup and port selection for the image HTTPS tests.
-const { spawn } = require('node:child_process');
+// Host-only server setup and teardown for the image transport tests.
+const { spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const net = require('node:net');
+const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
+
+const files = path.resolve(__dirname, '../../image/packages/deneb-web/files');
 
 // Start binary in root and wait until its stderr satisfies ready.
 // The child is added to children so the test can stop it.
@@ -60,4 +63,58 @@ async function startProxy(root, children, lighttpd, configure) {
     }
 }
 
-module.exports = { start, startProxy, unusedPort };
+module.exports = function imageServer(prefix, api, lighttpd, px5g) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    const helper = path.join(root, 'px5g');
+    const children = [];
+
+    function installPx5g() {
+        if (px5g) {
+            fs.symlinkSync(path.resolve(px5g), helper);
+        } else {
+            // Distribution CI uses the equivalent OpenSSL certificate options.
+            fs.writeFileSync(helper, '#!/bin/sh\n[ "$1" = selfsigned ] || exit 1\nshift\n' +
+                'exec openssl req -x509 -nodes -sha256 "$@"\n', { mode: 0o700 });
+        }
+    }
+
+    const generate = (dir, clock = '') => spawnSync('sh', [path.join(files, 'deneb-web-certificate'), dir], {
+        env: { ...process.env, PATH: clock + root + path.delimiter + process.env.PATH }
+    });
+
+    function prepareProxy(dir, www, socket) {
+        const installed = fs.readFileSync(path.join(files, 'lighttpd.conf'), 'utf8');
+        const configure = (port, tlsPort) => installed
+            .replace('server.port = 80', 'server.port = ' + port)
+            .replace('server.bind = "0.0.0.0"', 'server.bind = "127.0.0.1"')
+            .replace('":443"', '"127.0.0.1:' + tlsPort + '"')
+            .replace('/etc/deneb/tls', dir)
+            .replace('/www/deneb', www)
+            .replaceAll('/var/run/deneb-api.sock', socket)
+            .replace('mod_mbedtls', px5g ? 'mod_mbedtls' : 'mod_openssl');
+        return () => startProxy(root, children, lighttpd, configure);
+    }
+
+    // After SIGKILL the stale socket path alone cannot signal readiness.
+    const startApi = () => start(root, children, api, [], log => log.includes('deneb-api: listening on api.sock'));
+
+    function run(test) {
+        return test().catch(error => {
+            console.error(error);
+            // The server logs show what the API and lighttpd saw before the failure.
+            for (const child of children)
+                console.error('--- ' + path.basename(child.spawnfile) + ' stderr\n' + child.log());
+            process.exitCode = 1;
+        }).finally(async () => {
+            for (const child of children.reverse()) {
+                if (child.exitCode !== null || child.signalCode !== null) continue;
+                const exited = once(child, 'exit');
+                child.kill('SIGTERM');
+                await exited;
+            }
+            fs.rmSync(root, { recursive: true, force: true });
+        });
+    }
+
+    return { root, helper, installPx5g, generate, prepareProxy, startApi, run };
+};
