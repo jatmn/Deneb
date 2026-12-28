@@ -327,8 +327,7 @@ static void expect_buffered_frame(ws_client_t *client, const char *expected)
     assert(mbedtls_net_poll(&client->net, MBEDTLS_NET_POLL_READ, 0) == 0);
     assert(ws_wait_readable(client, 250) == 1);
     char message[16];
-    assert(ws_read_text(client, message, sizeof(message)) == 0);
-    assert(strcmp(message, expected) == 0);
+    EXPECT_RESULT(ws_read_text(client, message, sizeof(message)), 0, strcmp(message, expected) == 0);
 }
 
 static void assert_buffered_frames(ws_client_t *client)
@@ -402,8 +401,7 @@ static void assert_idle_retries(ws_client_t *client, char *message, size_t cap)
     for (size_t i = 0; i < sizeof(retries) / sizeof(retries[0]); i++) {
         retry_reads = 0;
         first_retry = retries[i];
-        assert(ws_read_text(client, message, cap) == WS_READ_IDLE);
-        assert(retry_reads == 2);
+        EXPECT_RESULT(ws_read_text(client, message, cap), WS_READ_IDLE, retry_reads == 2);
     }
     first_retry = 0;
 }
@@ -430,8 +428,7 @@ static void disconnect_with_buffered_response(ws_client_t *client)
     ws_send_close(client);
 
     publish_request(bridge, source, CONNECT_SERVICE "@execute|D1");
-    wait_for_retry(service, service, 1, &want, &requested);
-    assert(want && requested);
+    EXPECT_AFTER(wait_for_retry(service, service, 1, &want, &requested), want && requested);
     expect_reply(bridge, source);
     assert(!zmq_close(bridge) && !zmq_close(service) && !zmq_ctx_term(ctx));
 }

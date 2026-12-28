@@ -159,8 +159,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
     assert(!log_contains(archive, "original fault"));
     deneb_diagnostics_log_close();
     assert(deneb_diagnostics_log_open(NULL) == 0);
-    emit_fault(4001, "fault after restart");
-    assert(log_contains(path, "native.jobLine=4000 "));
+    EXPECT_AFTER(emit_fault(4001, "fault after restart"), log_contains(path, "native.jobLine=4000 "));
     assert(log_contains(path, "fault after restart"));
     assert(log_stat(archive).st_ino == previous_inode);
     deneb_diagnostics_log_close();
@@ -173,8 +172,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
 static void expect_recovery(const char *path, unsigned line, const char *detail)
 {
     fixture_seconds += 61;
-    emit_fault(line, detail);
-    assert(log_contains(path, detail));
+    EXPECT_AFTER(emit_fault(line, detail), log_contains(path, detail));
 }
 
 static void test_legacy_and_external_rotation(void)
@@ -186,8 +184,7 @@ static void test_legacy_and_external_rotation(void)
     assert(fclose(legacy) == 0);
     assert(log_stat(PRIMARY).st_size > LIMIT / 2);
 
-    assert(deneb_diagnostics_log_open(NULL) == 0);
-    assert(log_stat(PRIMARY).st_size <= LIMIT / 2);
+    EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, log_stat(PRIMARY).st_size <= LIMIT / 2);
     assert(log_contains(PRIMARY, "last useful legacy fault") ||
            log_contains(PRIMARY PREVIOUS, "last useful legacy fault"));
     assert(rename(PRIMARY, PRIMARY ".external") == 0);
@@ -246,8 +243,7 @@ static void test_clip_boundaries(void)
     for (unsigned int i = 0; i < 1024; i++)
         assert(fputc('y', tail) == 'y');
     assert(fclose(tail) == 0);
-    assert(deneb_diagnostics_log_open(NULL) == 0);
-    assert(first_record(PRIMARY) == 601 - (LIMIT / 2) / 1024);
+    EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, first_record(PRIMARY) == 601 - (LIMIT / 2) / 1024);
     deneb_diagnostics_log_close();
 
     /* Both generations are oversized and cut inside a record. */
@@ -298,8 +294,7 @@ static void test_clip_failure(void)
     /* A shrink before any record moved keeps the complete records left. */
     write_records(PRIMARY, 900, 1000);
     pread_truncate_to = 256 * 1000;
-    assert(deneb_diagnostics_log_open(NULL) == 0);
-    assert(pread_truncate_to < 0);
+    EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, pread_truncate_to < 0);
     assert(!log_stat(FALLBACK).st_ino);
     assert(first_record(PRIMARY) == 0);
     assert(log_contains(PRIMARY, "L00255 "));
@@ -323,8 +318,7 @@ static void test_oversize_in_place(void)
     assert(before.st_size > LIMIT);
     /* An existing writable file can be compacted without a directory entry. */
     assert(chmod("primary", 0500) == 0);
-    assert(deneb_diagnostics_log_open(NULL) == 0);
-    assert(log_stat(PRIMARY).st_ino == before.st_ino);
+    EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, log_stat(PRIMARY).st_ino == before.st_ino);
     assert(log_stat(PRIMARY).st_size <= LIMIT / 2);
     assert(log_contains(PRIMARY, "most recent complete fault"));
     assert(!log_contains(PRIMARY, "interrupted legacy record"));

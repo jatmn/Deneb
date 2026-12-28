@@ -661,8 +661,7 @@ int main(void)
         upload_t *upload = find_upload(pair[0]);
         assert(upload && upload->request->storage.lock >= 0 && deneb_background_action_running("lock"));
         assert(!enroll_attempts && ready_attempts == before + 1);
-        release_upload(upload);
-        assert(!deneb_background_action_running("lock"));
+        EXPECT_AFTER(release_upload(upload), !deneb_background_action_running("lock"));
         strcpy(req.authorization, "Bearer invalid");
         assert(start_upload(pair[0], &req, "partial", 7) == -3);
         assert(ready_attempts == before + 1 && !find_upload(pair[0]));
@@ -700,8 +699,7 @@ int main(void)
     snprintf(partial, sizeof(partial), "%s", find_upload(pair[0])->request->upload_path);
     struct stat body;
     assert(!stat(partial, &body) && S_ISREG(body.st_mode) && !body.st_nlink);
-    close_client(pair[0]);
-    assert(access(partial, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(close_client(pair[0]), access(partial, F_OK) && errno == ENOENT);
     assert(!close(pair[1]) && !deneb_background_action_running("lock"));
 
     assert(!mkdir("card", 0700));
@@ -743,16 +741,14 @@ int main(void)
     close_client(pair[0]);
     assert(preparation.upload->client_fd == -1 && atomic_load(&preparation.cancelled));
     assert(deneb_background_action_running("lock") && !access(partial, F_OK));
-    collect();
-    assert(access(partial, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(collect(), access(partial, F_OK) && errno == ENOENT);
     /* Closing the spool descriptor alone makes the /proc path disappear.
      * Removing the empty spool also proves the staged tree is gone. */
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
     char reply;
     assert(read(pair[1], &reply, 1) == 0 && !close(pair[1]));
 
-    stage(pair);
-    assert(deneb_background_action_running("lock"));
+    EXPECT_AFTER(stage(pair), deneb_background_action_running("lock"));
     storage = DENEB_SD_CHANGED;
     collect();
     expect_status(pair[1], "503 Service Unavailable");

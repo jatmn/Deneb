@@ -598,8 +598,7 @@ static char starting[64];
 static void start_covered(void)
 {
     static const screen_ops_t covering = {.name = "covering", .create = covering_page};
-    start_file("match.gcode");
-    assert(shown(starting));
+    EXPECT_SCREEN(start_file("match.gcode"), shown(starting));
     screen_mgr_push(&covering);
 }
 
@@ -681,8 +680,7 @@ static void check_ended_start(void)
     observed.has_error = true;
     refresh_page();
     observed = idle;
-    return_to_print(false);
-    assert(shown(locale_get("print.ready")));
+    EXPECT_SCREEN(return_to_print(false), shown(locale_get("print.ready")));
 
     /* The service refuses the file at once. Its own page says why, so nothing
      * about sending stays here. Without a new refusal the message stays. The
@@ -693,8 +691,7 @@ static void check_ended_start(void)
         int refused = i & 1;
         observed.has_error = true;
         observed.file_refusal_id = i & 2 ? 8 : 0;
-        start_file("match.gcode");
-        assert(shown(failed));
+        EXPECT_SCREEN(start_file("match.gcode"), shown(failed));
         EXPECT_SCREEN(refresh_page(), shown(failed));
         observed.file_refusal_id += refused;
         for (int ms = 0; ms < DENEB_STATUS_STALE_MS; ms += 500)
@@ -809,8 +806,7 @@ static void start_from_usb(void)
 {
     screen_mgr_replace(&screen_print);
     wait_for_files();
-    start_file("match.gcode");
-    assert(names_start());
+    EXPECT_SCREEN(start_file("match.gcode"), names_start());
 }
 
 /* Leaving the page or a new listing detaches the drive, but not before the
@@ -897,8 +893,7 @@ static void check_folders(const char *pla)
     write_job("Parts/Blue/match.gcode", pla, "0.4", NULL);
     write_text("usb/Parts/Blue/model.ufp", "archive");
     assert(!symlink("Parts", "usb/link"));
-    open_print_files();
-    assert(shown("Parts") && !shown("link"));
+    EXPECT_SCREEN(open_print_files(), shown("Parts") && !shown("link"));
     click("match.gcode");
     EXPECT_SCREEN(click_and_wait_for_files("Parts"), !selected_path[0] && !shown("match.gcode"));
     click_and_wait_for_files("Blue");
@@ -1104,8 +1099,7 @@ static void check_import(void)
                   ";PRINT.SIZE.MAX.X:310\n;PRINT.SIZE.MAX.Y:200\n;PRINT.SIZE.MAX.Z:50\nG1 X1\n");
     open_print_files();
     click_and_wait_for_files("Parts");
-    copy_and_expect("print.bad_size");
-    assert(access(path, F_OK));
+    EXPECT_SCREEN(copy_and_expect("print.bad_size"), access(path, F_OK));
 
     /* Replacing even a valid archive requires a fresh listing. */
     assert(!rename("usb/Parts/gear.ufp", "outside"));
@@ -1125,11 +1119,9 @@ static void check_import(void)
     copy_and_expect("material.busy");
     close(lock);
 
-    begin_copy(true);
-    assert(deneb_pending_job_file_lock_empty_default() < 0);
+    EXPECT_SCREEN(begin_copy(true), deneb_pending_job_file_lock_empty_default() < 0);
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), atomic_load(&copy.cancel) && shown("gear.ufp"));
-    finish_copy(NULL);
-    assert(!strcmp(screen_mgr_current_name(), "menu.print") && access(path, F_OK));
+    EXPECT_SCREEN(finish_copy(NULL), !strcmp(screen_mgr_current_name(), "menu.print") && access(path, F_OK));
     /* A same-length change after validation must not reach Saved jobs. */
     begin_copy(true);
     int stage = open(DENEB_PRINT_JOB_LOCAL_SCAN_DIR "/" DENEB_PRINT_JOB_USB_STAGE_NAME "/" DENEB_PRINT_JOB_USB_STAGE_FILE, O_WRONLY | O_NOFOLLOW);
@@ -1167,8 +1159,7 @@ static void check_import(void)
     int reader = copy.reader, volume = copy.card.volume;
     assert(reader >= 0 && volume >= 0);
     click(LV_SYMBOL_LEFT);
-    finish_copy(NULL);
-    assert(!strcmp(screen_mgr_current_name(), "menu.print") && sent_jobs == before);
+    EXPECT_SCREEN(finish_copy(NULL), !strcmp(screen_mgr_current_name(), "menu.print") && sent_jobs == before);
     assert(fcntl(reader, F_GETFD) < 0 && errno == EBADF);
     assert(fcntl(volume, F_GETFD) < 0 && errno == EBADF);
     assert(!unlink(path));
@@ -1232,21 +1223,17 @@ static void check_plain_copy(void)
     second_tap("print.start");
     click(LV_SYMBOL_LEFT);
     click(locale_get("print.review"));
-    second_tap("print.import");
-    assert(!copying);
+    EXPECT_SCREEN(second_tap("print.import"), !copying);
     review.token[0] ^= 1;
     click(locale_get("print.import"));
-    finish_copy("print.changed");
-    assert(access(path, F_OK));
+    EXPECT_SCREEN(finish_copy("print.changed"), access(path, F_OK));
     begin_copy(true);
     EXPECT_SCREEN(click(locale_get("print.start")), sent_jobs == before && copying);
     click(LV_SYMBOL_LEFT);
-    finish_copy(NULL);
-    assert(access(path, F_OK));
+    EXPECT_SCREEN(finish_copy(NULL), access(path, F_OK));
     begin_copy(true);
     atomic_store(&removed, true);
-    finish_copy("print.changed");
-    assert(access(path, F_OK));
+    EXPECT_SCREEN(finish_copy("print.changed"), access(path, F_OK));
     atomic_store(&removed, false);
     write_text(path, "existing");
     copy_and_expect("print.exists");
@@ -1504,8 +1491,7 @@ static void check_delete(void)
     ready = true;
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
     int spool = open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY);
-    ask_to_delete("Bracket.gcode");
-    assert(spool >= 0 && !flock(spool, LOCK_SH));
+    EXPECT_SCREEN(ask_to_delete("Bracket.gcode"), spool >= 0 && !flock(spool, LOCK_SH));
     expect_refusal("print.delete_failed");
     assert(!close(spool) && !access(BRACKET, F_OK));
 
@@ -1545,8 +1531,7 @@ static void check_delete(void)
     press("print.delete");
     for (int i = 0; i < 5000 && !atomic_load(&sync_waiting); ++i)
         usleep(1000);
-    run_timers();
-    assert(atomic_load(&sync_waiting) && shown(locale_get("print.deleting")));
+    EXPECT_SCREEN(run_timers(), atomic_load(&sync_waiting) && shown(locale_get("print.deleting")));
     assert(!button(LV_SYMBOL_LEFT) && card_lock(LOCK_SH) < 0);
     assert(deneb_pending_job_file_lock_empty_default() < 0);
     assert(lv_obj_has_state(button("print.cancel"), LV_STATE_DISABLED));
@@ -1697,17 +1682,14 @@ static void check_pages(const char *dir)
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), !estimate_timer);
     open_file("nozzle.gcode");
     write_text("usb/nozzle.gcode", "G1 X1\n; estimated printing time (normal mode) = 2h\n");
-    wait_for_estimate();
-    assert(!shown("~0:04:01") && !shown("~2:00:00") && sent_jobs == 1);
+    EXPECT_SCREEN(wait_for_estimate(), !shown("~0:04:01") && !shown("~2:00:00") && sent_jobs == 1);
     click(LV_SYMBOL_LEFT);
     write_job("nozzle.gcode", pla, "0.6", &red);
 
     /* A malformed preview falls back to the frame and still allows a start. */
-    open_file("broken.gcode");
-    assert(!picture.data && count_images(lv_screen_active()) == 0);
+    EXPECT_SCREEN(open_file("broken.gcode"), !picture.data && count_images(lv_screen_active()) == 0);
     assert(shown(locale_get("print.no_preview")));
-    wait_for_estimate();
-    assert(shown("~0:04:01") && shown("broken.gcode") && sent_jobs == 1);
+    EXPECT_SCREEN(wait_for_estimate(), shown("~0:04:01") && shown("broken.gcode") && sent_jobs == 1);
     lv_area_t name, time;
     lv_obj_get_coords(find_label(lv_screen_active(), "broken.gcode"), &name);
     lv_obj_get_coords(find_label(lv_screen_active(), "~0:04:01"), &time);
@@ -1747,8 +1729,7 @@ static void check_pages(const char *dir)
     write_text("older", "");
 
     /* Only the nozzle differs, so only its row appears. */
-    open_file("nozzle.gcode");
-    assert(picture.data);
+    EXPECT_SCREEN(open_file("nozzle.gcode"), picture.data);
     click(locale_get("print.start"));
     assert(!shown(locale_get("menu.material")) && shown(locale_get("status.nozzle")));
     assert(!shown(locale_get("material.change")));
@@ -1841,8 +1822,7 @@ static void check_delete_layout(void)
     assert(question && status);
     lv_obj_update_layout(page);
     lv_area_t cancel = fitted_button(page, "print.cancel"), confirm = fitted_button(page, "print.delete"), area;
-    lv_obj_get_coords(question, &area);
-    assert(area.x1 >= 0 && area.x2 < 320 && area.y2 < cancel.y1);
+    EXPECT_AFTER(lv_obj_get_coords(question, &area), area.x1 >= 0 && area.x2 < 320 && area.y2 < cancel.y1);
     assert(confirm.x2 < cancel.x1 && confirm.x2 < ask.x1 && cancel.y2 == 240 - 9);
     assert(cancel.x1 <= ask.x1 && cancel.x2 >= ask.x2 && cancel.y1 <= ask.y1 + 8);
     lv_obj_t *text_card = lv_obj_get_parent(lv_obj_get_parent(status));
@@ -1851,8 +1831,7 @@ static void check_delete_layout(void)
     for (size_t i = 0; i < sizeof(reasons) / sizeof(reasons[0]); i++) {
         lv_label_set_text(status, locale_get(reasons[i]));
         lv_obj_update_layout(page);
-        lv_obj_get_coords(status, &area);
-        assert(area.x1 >= 0 && area.x2 < 320 && area.y2 < confirm.y1);
+        EXPECT_AFTER(lv_obj_get_coords(status, &area), area.x1 >= 0 && area.x2 < 320 && area.y2 < confirm.y1);
         assert(lv_obj_get_scroll_bottom(text_card) <= 0);
     }
     lv_label_set_text(find_label(button("print.cancel"), locale_get("print.cancel")),
@@ -1881,8 +1860,7 @@ static void check_action_layout(const char *locales)
         lv_point_t size;
         lv_area_t line;
         lv_text_get_size(&size, lv_label_get_text(hint), &deneb_font_12, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        lv_obj_get_coords(hint, &line);
-        assert(size.x <= lv_obj_get_width(hint) && line.y2 < start.y1);
+        EXPECT_AFTER(lv_obj_get_coords(hint, &line), size.x <= lv_obj_get_width(hint) && line.y2 < start.y1);
         /* The last line of the comparison is not cut off. */
         lv_area_t column;
         lv_obj_t *last = find_label(page, locale_get("print_conflict.title"));
@@ -1896,8 +1874,7 @@ static void check_action_layout(const char *locales)
         lv_obj_set_hidden(copy_notice, false);
         for (size_t r = 0; r < sizeof(reports) / sizeof(reports[0]); ++r) {
             lv_label_set_text(copy_notice, locale_get(reports[r]));
-            lv_obj_update_layout(page);
-            assert(lv_obj_get_scroll_bottom(page) <= 0);
+            EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_scroll_bottom(page) <= 0);
         }
         close_review();
         lv_obj_delete(page);

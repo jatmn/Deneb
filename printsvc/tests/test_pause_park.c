@@ -110,8 +110,7 @@ static void move(const char *line)
     if (lines)
         plan_line(next);
     memcpy(c.logical, next, sizeof(next));
-    machine(to);
-    assert(!c.released);
+    EXPECT_AFTER(machine(to), !c.released);
     assert(to[X] >= 0 && to[X] <= 223 && to[Y] >= 0 && to[Y] <= 220 && to[Z] >= 0 && to[Z] <= 205);
     if (!c.paused) {
         assert(c.job_lines < LINES);
@@ -496,8 +495,7 @@ static void check_pause(float lift_to, float pulled_back)
         return;
     }
     float at[4];
-    machine(at);
-    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.fault);
+    EXPECT_AFTER(machine(at), svc.status.state == DENEB_PRINT_STATE_PAUSED && !svc.status.fault);
     assert(at[X] == 5 && at[Y] == 10 && fabsf(at[Z] - lift_to) < 0.001f);
     assert(fabsf(c.most_filament - at[E] - pulled_back) < 0.001f);
     assert(c.nozzle_target == 0 && svc.status.head_t_set == 0 && c.bed_target == 60);
@@ -548,8 +546,7 @@ static void test_every_line(const char *job, int first)
         assert(c.move_count == moves && c.nozzle < 25);
         resume_job();
         c.most_filament = c.job[c.job_lines - 1].to[E];
-        wait_resumed();
-        assert(c.nozzle >= 200);
+        EXPECT_AFTER(wait_resumed(), c.nozzle >= 200);
         finish_and_compare();
     }
 }
@@ -706,8 +703,7 @@ static void hold_after(const char *line)
     print_lines(reference_lines - 4);
     PAUSE_AND_WAIT();
     check_held(60);
-    resume_and_wait();
-    assert(!c.move_count);
+    EXPECT_AFTER(resume_and_wait(), !c.move_count);
     finish_and_compare();
 }
 
@@ -743,12 +739,10 @@ static void test_skipped_arc(void)
             jobs[i].arc, jobs[i].then);
         start_with_reference(job);
         print_lines(reference_lines - 4 - jobs[i].moves);
-        PAUSE_AND_WAIT();
-        assert(!strcmp(c.job[c.job_lines - 1].command, jobs[i].arc));
+        EXPECT_AFTER(PAUSE_AND_WAIT(), !strcmp(c.job[c.job_lines - 1].command, jobs[i].arc));
         assert(c.planned[E] != c.logical[E]);
         check_held(60);
-        resume_and_wait();
-        assert(!c.move_count);
+        EXPECT_AFTER(resume_and_wait(), !c.move_count);
         print_lines(reference_lines - 4);
         PAUSE_AND_WAIT();
         check_pause(jobs[i].z > 0 ? jobs[i].z : 15, 16.5f);
@@ -847,8 +841,7 @@ static void test_home_offset(void)
         send_job("", job);
         c.lose_line = jobs[i].lost;
         svc.job_prepare_index = (size_t)jobs[i].without;
-        print_lines(3);
-        assert(!c.lose_line);
+        EXPECT_AFTER(print_lines(3), !c.lose_line);
         assert(jobs[i].without || !strncmp(c.log, prepare, strlen(prepare)));
         PAUSE_AND_WAIT();
         check_pause(jobs[i].parks ? 15 : 0, 16.5f);
@@ -1038,8 +1031,7 @@ static void test_lost_line(void)
 {
     start(FAULT_JOB);
     c.lose_line = "G1 X110 Y100 E1 F1500";
-    print_lines(2);
-    assert(!c.lose_line);
+    EXPECT_AFTER(print_lines(2), !c.lose_line);
     PAUSE_AND_WAIT();
     check_pause(15, 16.5f);
     resume_and_wait();

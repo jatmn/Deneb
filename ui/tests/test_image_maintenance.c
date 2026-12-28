@@ -154,8 +154,7 @@ static void check_usb(void)
     screen_mgr_pop();
     screen_mgr_push(&screen_update);
     EXPECT_SCREEN(screen_update.refresh(), lv_obj_has_state(scan_button, LV_STATE_DISABLED));
-    scan_usb(NULL);
-    assert(!requested && atomic_load(&result) == SCANNING);
+    EXPECT_AFTER(scan_usb(NULL), !requested && atomic_load(&result) == SCANNING);
     atomic_store(&result, 47);
     EXPECT_SCREEN(screen_update.refresh(), !lv_obj_has_state(scan_button, LV_STATE_DISABLED));
     lv_obj_t *count = label, *scan = scan_button;
@@ -348,16 +347,12 @@ static void check_button(void)
     hold_and_release();
     button(1, 5000);
     lv_tick_inc(250);
-    hold_and_release();
-    assert(screen_mgr_depth() == depth);
+    EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth);
     printing = true;
-    hold_and_release();
-    assert(screen_mgr_depth() == depth);
+    EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth);
     printing = false;
-    hold_and_release();
-    assert(screen_mgr_depth() == depth + 1 && dialog.card && !next_step);
-    hold_and_release();
-    assert(screen_mgr_depth() == depth + 1 && !next_step);
+    EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth + 1 && dialog.card && !next_step);
+    EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth + 1 && !next_step);
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth && !dialog.card);
 }
 
@@ -450,8 +445,7 @@ static void check_interrupted_reset(int step)
     /* Neither another button hold nor rebuilding the prompt may rearm it. */
     screen_mgr_pop();
     int depth = screen_mgr_depth();
-    hold_and_release();
-    assert(screen_mgr_depth() == depth);
+    EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth);
     screen_mgr_push(&screen_factory_reset);
     check_reset_locked("reset.incomplete");
     assert((int)next_step == step + 1);
@@ -501,12 +495,10 @@ void test_image_maintenance(void)
         check_interrupted_reset(step);
 
     fail_at = -1;
-    hold_and_release();
-    assert(dialog.card && !next_step && !access(names[PRINT_FILES], F_OK));
+    EXPECT_SCREEN(hold_and_release(), dialog.card && !next_step && !access(names[PRINT_FILES], F_OK));
     send_click(dialog.confirm);
     check_reset_locked("reset.restarting");
-    simulate_power_cycle();
-    assert(next_step == RESTART + 1);
+    EXPECT_AFTER(simulate_power_cycle(), next_step == RESTART + 1);
     for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
         assert(access(names[i], F_OK) && errno == ENOENT);
     char data[4];

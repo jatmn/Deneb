@@ -182,8 +182,7 @@ static void heat(int target)
 static void move(const char *name)
 {
     assert(!action(name, (int)svc.status.head_t_set));
-    RUN_UNTIL(idle_change(), 500);
-    assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
+    EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
 }
 
 /* The change has ended: paused, cold, and the plate still warm. */
@@ -273,8 +272,7 @@ static void change(change_t kind)
             break;
         }
         if (kind != RUN_OUT) {
-            move("unload");
-            assert(f.fed < tip - 350 && svc.status.head_t_set > 0);
+            EXPECT_AFTER(move("unload"), f.fed < tip - 350 && svc.status.head_t_set > 0);
             /* A client that connects now has to know, before the change ends. */
             assert(svc.park.stage == DENEB_PARK_CHANGING && reported("\"needsLoad\":true"));
         }
@@ -290,18 +288,14 @@ static void change(change_t kind)
             RUN_UNTIL(f.fed == fed + 180 || !strcmp(f.log[f.count - 1], "M401"), 20);
             f.cut = 0;
         } else {
-            RUN_UNTIL(f.fed == fed + 180, 50);
-            assert(reported("\"needsLoad\":true"));
+            EXPECT_AFTER(RUN_UNTIL(f.fed == fed + 180, 50), reported("\"needsLoad\":true"));
         }
         tip = f.fed;
-        RUN_UNTIL(svc.park.stage == DENEB_PARK_CLOSING, 500);
-        assert(!reported("needsLoad"));
+        EXPECT_AFTER(RUN_UNTIL(svc.park.stage == DENEB_PARK_CLOSING, 500), !reported("needsLoad"));
         no_resume("material change in progress", DENEB_COMMAND_CHANGING);
-        RUN_UNTIL(idle_change(), 500);
-        assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
+        EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     }
-    check_ended();
-    assert(f.at[FAKE_X] == 105 && f.at[FAKE_Y] == 0 && f.at[FAKE_Z] == 205);
+    EXPECT_AFTER(check_ended(), f.at[FAKE_X] == 105 && f.at[FAKE_Y] == 0 && f.at[FAKE_Z] == 205);
     same(held(), before);
 }
 
@@ -375,8 +369,7 @@ static void test_refused(void)
     start(JOB);
     RUN_UNTIL(fake_find(&f, 0, "G1 X110 E10") < f.count, 20);
     refused(action("set", 215), "busy");
-    pause_after("G1 X110 E10");
-    assert(reported("\"changeTarget\":210") && !reported("needsLoad"));
+    EXPECT_AFTER(pause_after("G1 X110 E10"), reported("\"changeTarget\":210") && !reported("needsLoad"));
     assert(seen().is_paused && seen().change_target == 210 && !seen().needs_load);
     refused(action("set", 209), "target below the one of the print");
     refused(action("load", 0), "material action unavailable");
@@ -420,8 +413,7 @@ static void test_refused(void)
 
     /* Resume would be refused, so a change is of no use. */
     start(HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\nM104 S0\nG1 X110\nG0 X77\n");
-    pause_after("G1 X110");
-    assert(reported("\"resumeNeedsStop\":true") && !reported("changeTarget"));
+    EXPECT_AFTER(pause_after("G1 X110"), reported("\"resumeNeedsStop\":true") && !reported("changeTarget"));
     refused(action("set", 215), "no valid saved nozzle target");
     end();
 }
@@ -438,8 +430,7 @@ static void start_parked(void)
 static void reach(moment_t moment)
 {
     start_parked();
-    open_change(230);
-    assert(svc.status.material_phase == DENEB_MATERIAL_PHASE_PARK);
+    EXPECT_AFTER(open_change(230), svc.status.material_phase == DENEB_MATERIAL_PHASE_PARK);
     if (moment == OPENING) {
         RUN_UNTIL(fake_find(&f, 0, "G0 Z205 F1200") < f.count, 20);
         return;
@@ -515,8 +506,7 @@ static void test_stopped(void)
     for (moment_t moment = OPENING; moment < MOMENTS; ++moment) {
         reach(moment);
         size_t from = f.count;
-        assert(!submit("ABORT<{}"));
-        assert(!reported("MANUAL_STOPPING")); /* it is the print that ends */
+        EXPECT_RESULT(submit("ABORT<{}"), 0, !reported("MANUAL_STOPPING")); /* it is the print that ends */
         no_resume("no active print", -1);
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE, 50);
         for (int i = 0; i < 100; ++i)
@@ -541,8 +531,7 @@ static void test_next_job(void)
     assert(!submit("ABORT<{}"));
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE, 50);
     print_next(JOB);
-    park_after("G1 X110 E10");
-    assert(!reported("needsLoad"));
+    EXPECT_AFTER(park_after("G1 X110 E10"), !reported("needsLoad"));
     resume();
     end();
 }
@@ -687,8 +676,7 @@ static void test_gap(void)
         } else {
             RUN_UNTIL(f.fed == fed + 180, 50);
             tip = f.fed;
-            RUN_UNTIL(idle_change(), 500);
-            assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
+            EXPECT_AFTER(RUN_UNTIL(idle_change(), 500), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
             check_ended();
         }
         f.each = 0;
@@ -700,19 +688,15 @@ static void test_gap(void)
 static void test_heat_limit(void)
 {
     start_parked();
-    wait_minutes(60);
-    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[1] == 60);
+    EXPECT_AFTER(wait_minutes(60), svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[1] == 60);
     heat(230);
     move("unload"); /* its time counts from its end */
-    wait_minutes(29);
-    assert(f.target[0] == 230 && !reported("heatOffId"));
+    EXPECT_AFTER(wait_minutes(29), f.target[0] == 230 && !reported("heatOffId"));
     wait_minutes(2);
-    check_ended();
-    assert(reported("\"heatOffId\":") && reported("\"needsLoad\":true"));
+    EXPECT_AFTER(check_ended(), reported("\"heatOffId\":") && reported("\"needsLoad\":true"));
     assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     /* Set again as often as it takes */
-    heat(230);
-    assert(!reported("heatOffId"));
+    EXPECT_AFTER(heat(230), !reported("heatOffId"));
     assert(!action("set", 0));
     RUN_UNTIL(idle_change(), 50);
     check_ended();
@@ -853,8 +837,7 @@ static void test_service_restart(void)
         refused(submit("RESUME<{}"), "no active print");
         refused(action("load", 0), "material action unavailable");
         refused(action("set", 235), "build plate not confirmed clear");
-        wait_minutes(31);
-        assert(!f.target[0] && f.fed == fed);
+        EXPECT_AFTER(wait_minutes(31), !f.target[0] && f.fed == fed);
         end();
     }
 }
@@ -869,8 +852,7 @@ static void test_inherited_limit(void)
         start(HEAT "M203 E30\n" JOB);
         RUN_UNTIL(fake_find(&f, 0, "G1 X100 E5 F1500") < f.count, 20);
         restart_service();
-        RUN_UNTIL(!svc.startup_heat_off, 50);
-        assert(limit_at(f.count) == 30);
+        EXPECT_AFTER(RUN_UNTIL(!svc.startup_heat_off, 50), limit_at(f.count) == 30);
         print_next(JOB);
         park_after("G1 X110 E10");
         change(kind);

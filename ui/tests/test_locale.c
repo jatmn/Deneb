@@ -140,12 +140,10 @@ static void test_overlay(void)
     test_capacity();
 
     assert(symlink("fixture.custom.json", "linked.json") == 0);
-    assert(locale_set("linked") == 0);
-    assert(strcmp(locale_get("menu.settings"), "Settings") == 0);
+    EXPECT_RESULT(locale_set("linked"), 0, strcmp(locale_get("menu.settings"), "Settings") == 0);
     assert(unlink("linked.json") == 0);
 
-    assert(locale_set("en") == 0);
-    assert(strcmp(locale_get("menu.settings"), "Settings") == 0);
+    EXPECT_RESULT(locale_set("en"), 0, strcmp(locale_get("menu.settings"), "Settings") == 0);
     const char extra[] = "extra.title";
     assert(locale_get(extra) == extra);
     assert(unlink("fixture.custom.json") == 0);
@@ -367,9 +365,7 @@ int main(int argc, char **argv)
     char formatted[128];
     assert(locale_format_s(formatted, sizeof(formatted), "print.selected_fmt", "A.gcode") == 0);
     assert(strcmp(formatted, "已选择\nA.gcode\n\n开始前请检查材料/喷嘴。") == 0);
-    assert(locale_set("missing") == 0);
-    assert(strcmp(locale_get(key), "Home") == 0);
-    locale_deinit();
-    assert(locale_get(key) == key);
+    EXPECT_RESULT(locale_set("missing"), 0, strcmp(locale_get(key), "Home") == 0);
+    EXPECT_AFTER(locale_deinit(), locale_get(key) == key);
     return 0;
 }

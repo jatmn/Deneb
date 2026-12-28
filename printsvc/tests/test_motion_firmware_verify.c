@@ -167,13 +167,11 @@ static void write_exact(int fd, const uint8_t *buf, size_t len)
 static void read_request_frame(int fd, uint8_t *seq_out, uint8_t *body_out, size_t *len_out)
 {
     uint8_t hdr[5];
-    read_exact(fd, hdr, sizeof(hdr));
-    assert(hdr[0] == 0x1b && hdr[4] == 0x0e);
+    EXPECT_AFTER(read_exact(fd, hdr, sizeof(hdr)), hdr[0] == 0x1b && hdr[4] == 0x0e);
     size_t len = ((size_t)hdr[2] << 8) | hdr[3];
     assert(len >= 1 && len <= 10 + 256);
     uint8_t tail[10 + 256 + 1];
-    read_exact(fd, tail, len + 1);
-    assert((checksum(hdr, sizeof(hdr)) ^ checksum(tail, len + 1)) == 0);
+    EXPECT_AFTER(read_exact(fd, tail, len + 1), (checksum(hdr, sizeof(hdr)) ^ checksum(tail, len + 1)) == 0);
     *seq_out = hdr[1];
     memcpy(body_out, tail, len);
     *len_out = len;
@@ -184,8 +182,7 @@ static void expect_request(int fd, uint8_t sequence, const uint8_t *payload, siz
     uint8_t got_seq = 0;
     uint8_t body[10 + 256];
     size_t got_len = 0;
-    read_request_frame(fd, &got_seq, body, &got_len);
-    assert(got_seq == sequence);
+    EXPECT_AFTER(read_request_frame(fd, &got_seq, body, &got_len), got_seq == sequence);
     assert(got_len == len);
     assert(memcmp(body, payload, len) == 0);
 }
@@ -420,8 +417,7 @@ static void simulate_repair(int fd, int reset_fd)
 
         uint8_t seq, body[10 + 256];
         size_t len;
-        read_request_frame(fd, &seq, body, &len);
-        assert(repair.resets > 0 && !repair.held);
+        EXPECT_AFTER(read_request_frame(fd, &seq, body, &len), repair.resets > 0 && !repair.held);
         uint8_t answer[256 + 3] = { body[0], 0 };
         size_t answer_len = 2;
         switch (body[0]) {
@@ -608,8 +604,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     if (stock) {
         struct termios2 tio;
         assert(clock_ms(CLOCK_REALTIME) - reset_released_ms >= 135);
-        assert(ioctl(fd, TCGETS2, &tio) == 0);
-        assert(tio.c_ispeed == 250000 && tio.c_ospeed == 250000);
+        EXPECT_RESULT(ioctl(fd, TCGETS2, &tio), 0, tio.c_ispeed == 250000 && tio.c_ospeed == 250000);
     }
     expect_enter_progmode(fd, &seq);
 
@@ -683,8 +678,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         uint8_t got_seq = 0;
         uint8_t body[10 + 256];
         size_t got_len = 0;
-        read_request_frame(fd, &got_seq, body, &got_len);
-        assert(got_seq == seq);
+        EXPECT_AFTER(read_request_frame(fd, &got_seq, body, &got_len), got_seq == seq);
         assert(got_len == 10 + 256);
         assert(body[0] == 0x13 && body[1] == 0x01 && body[2] == 0x00);
         assert(body[3] == 0xc1 && body[5] == 0x40 && body[6] == 0x4c && body[7] == 0x20);
@@ -1286,8 +1280,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
     } else {
         /* Termios2 must be restored on shared_slave after the verifier exits. */
         struct termios2 tio;
-        assert(ioctl(shared_slave, TCGETS2, &tio) == 0);
-        assert(tio.c_ispeed == 9600 && tio.c_ospeed == 19200);
+        EXPECT_RESULT(ioctl(shared_slave, TCGETS2, &tio), 0, tio.c_ispeed == 9600 && tio.c_ospeed == 19200);
         assert((tio.c_lflag & (ECHO | ECHONL | ECHOK)) == ECHOK);
         assert(close(shared_slave) == 0);
     }
@@ -1885,8 +1878,7 @@ int main(int argc, char **argv)
             drain_prefill(reader, filled);
         }
         uint8_t levels[2];
-        read_exact(reader, levels, fault == RETRY ? 2 : 1);
-        assert(levels[0] == '0');
+        EXPECT_AFTER(read_exact(reader, levels, fault == RETRY ? 2 : 1), levels[0] == '0');
         assert(!close(reader));
         if (fault == RETRY) {
             assert(levels[1] == '1');

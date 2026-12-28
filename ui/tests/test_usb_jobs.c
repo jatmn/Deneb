@@ -200,10 +200,8 @@ static void check_list(void)
         put(path, "G1 X1\n");
     }
     expect_full_page("\"name\":", true);
-    request(LIST, "8\n", 0);
-    assert(strstr(reply, "\"name\":") && strstr(reply, "],\"more\":false}"));
-    request(LIST, "99992\n", 0);
-    assert(!strcmp(reply, "{\"files\":[],\"more\":false}"));
+    EXPECT_AFTER(request(LIST, "8\n", 0), strstr(reply, "\"name\":") && strstr(reply, "],\"more\":false}"));
+    EXPECT_AFTER(request(LIST, "99992\n", 0), !strcmp(reply, "{\"files\":[],\"more\":false}"));
 
     /* Ten eligible names, but exactly one page after filtering. */
     put("usb/Parts/visible.gcode", "G1 X2\n");
@@ -211,8 +209,7 @@ static void check_list(void)
     hidden_file = inode(path);
     expect_full_page("\"id\":", false);
     assert(!strstr(reply, "Parts") && !strstr(reply, path + 4));
-    request(LIST, "8\n", 0);
-    assert(!strcmp(reply, "{\"files\":[],\"more\":false}"));
+    EXPECT_AFTER(request(LIST, "8\n", 0), !strcmp(reply, "{\"files\":[],\"more\":false}"));
     request(LIST, "0\nParts", 4);
     hidden_folder = hidden_file = 0;
     assert(!unlink("usb/Parts/visible.gcode"));
@@ -262,8 +259,7 @@ static void check_save(void)
     const char *saved = DENEB_PRINT_JOB_SPOOL_DIR "/gear.GCODE";
     char arg[194];
     put("usb/Parts/青/gear.GCODE", "G1 X1\n");
-    select_job(arg, "gear.GCODE");
-    assert(strstr(reply, "\"name\":\"gear.GCODE\",\"bytes\":6,"));
+    EXPECT_AFTER(select_job(arg, "gear.GCODE"), strstr(reply, "\"name\":\"gear.GCODE\",\"bytes\":6,"));
     hidden_file = inode("usb/Parts/青/gear.GCODE");
     request(SAVE, arg, 4);
     hidden_file = 0;
@@ -346,8 +342,7 @@ static void check_save(void)
     request(SAVE, arg, 3);
     assert(!close(held) && !fstat(copy, &st) && st.st_nlink == 1);
     /* The next copy reclaims the abandoned one, and only that one. */
-    request(SAVE, arg, 0);
-    assert(!strcmp(reply, "{\"saved\":true,\"name\":\"gear.GCODE\"}"));
+    EXPECT_AFTER(request(SAVE, arg, 0), !strcmp(reply, "{\"saved\":true,\"name\":\"gear.GCODE\"}"));
     assert(!fstat(copy, &st) && st.st_nlink == 0 && !close(copy));
     assert(strays(SPOOL, NULL, STAGE_JOB) + strays("local", NULL, NULL) == 0);
     /* A failed staging lookup is never taken for a missing file. The copy
@@ -369,8 +364,7 @@ static void check_save(void)
     put("3D/model.gcode", "G1 X3\n");
     assert(!system("\"" DENEB_TEST_CMAKE "\" -E tar cf usb/Parts/青/Macro-Lens.ufp --format=zip 3D/model.gcode"));
     select_job(arg, "Macro-Lens.ufp");
-    request(SAVE, arg, 0);
-    assert(!strcmp(reply, "{\"saved\":true,\"name\":\"Macro-Lens.gcode\"}"));
+    EXPECT_AFTER(request(SAVE, arg, 0), !strcmp(reply, "{\"saved\":true,\"name\":\"Macro-Lens.gcode\"}"));
     assert(!unlink("3D/model.gcode") && !rmdir("3D") && !unlink("usb/Parts/青/Macro-Lens.ufp"));
     assert(!unlink(DENEB_PRINT_JOB_SPOOL_DIR "/Macro-Lens.gcode") && !rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
 }
@@ -379,13 +373,11 @@ static void check_root(void)
 {
     assert(!rmdir("usb/Parts/青") && !rmdir("usb/Parts"));
     put("usb/a\"b.gcode", "G1 X7\n");
-    request(LIST, "0\n", 0);
-    assert(strstr(reply, "\"name\":\"a\\\"b.gcode\""));
+    EXPECT_AFTER(request(LIST, "0\n", 0), strstr(reply, "\"name\":\"a\\\"b.gcode\""));
     const char *id = strstr(reply, "\"id\":\"");
     char arg[194];
     assert(id && snprintf(arg, sizeof(arg), "%.64s\na\"b.gcode", id + 6) < sizeof(arg));
-    request(SAVE, arg, 0);
-    assert(!strcmp(reply, "{\"saved\":true,\"name\":\"a\\\"b.gcode\"}"));
+    EXPECT_AFTER(request(SAVE, arg, 0), !strcmp(reply, "{\"saved\":true,\"name\":\"a\\\"b.gcode\"}"));
     assert(!unlink("usb/a\"b.gcode") && !unlink(DENEB_PRINT_JOB_SPOOL_DIR "/a\"b.gcode"));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
 }

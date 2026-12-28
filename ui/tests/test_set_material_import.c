@@ -116,8 +116,7 @@ static void import_once(const usb_material_import_t *reply)
     start_import(reply);
     save_usb_materials(import_timer);
     assert(import_timer && atomic_load(&import_state) == IMPORT_READING);
-    release_reply();
-    assert(atomic_load(&import_state) == IMPORT_READ);
+    EXPECT_AFTER(release_reply(), atomic_load(&import_state) == IMPORT_READ);
     save_usb_materials(import_timer);
     assert(!import_timer && atomic_load(&import_state) == IMPORT_IDLE && !leases);
     for (size_t i = 0; i < sizeof(import_reply); ++i)
@@ -283,8 +282,7 @@ int main(void)
     lv_obj_t *blue = lv_obj_get_child(material_list, 1);
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(blue, 0)), "2. Blue"));
     send_click(blue);
-    review_action(false);
-    assert(access("attempted", F_OK));
+    EXPECT_AFTER(review_action(false), access("attempted", F_OK));
     send_click(blue);
     lease_fails = true;
     review_action(true);
@@ -302,8 +300,7 @@ int main(void)
     /* Without it this is the next material, and the old one is still in there. */
     in_nozzle = false;
     send_click(blue);
-    review_action(true);
-    assert(recorded_old_material());
+    EXPECT_AFTER(review_action(true), recorded_old_material());
     assert(!unlink("attempted") && !access("selected", F_OK));
     assert(!strcmp(current_guid, reply.records[1].guid) && lv_obj_is_hidden(status_label));
     release_reply();
@@ -376,8 +373,7 @@ int main(void)
 
     /* Closing the screen abandons the read. Nothing from it is saved, and the
      * next screen can import once the worker has finished. */
-    set_material_destroy();
-    assert(!import_timer && atomic_load(&import_state) == IMPORT_ABANDONED);
+    EXPECT_AFTER(set_material_destroy(), !import_timer && atomic_load(&import_state) == IMPORT_ABANDONED);
     release_reply();
     assert(atomic_load(&import_state) == IMPORT_IDLE && !saved("10000000-0000-0000-0000-000000000006"));
     for (size_t i = 0; i < sizeof(import_reply); ++i)
@@ -386,8 +382,7 @@ int main(void)
     /* Closing after the read but before the save also drops the reply. */
     assert(set_material_create());
     start_import(&reply);
-    release_reply();
-    assert(atomic_load(&import_state) == IMPORT_READ);
+    EXPECT_AFTER(release_reply(), atomic_load(&import_state) == IMPORT_READ);
     set_material_destroy();
     assert(!import_timer && atomic_load(&import_state) == IMPORT_IDLE &&
            !saved("10000000-0000-0000-0000-000000000006") && reads == 13);

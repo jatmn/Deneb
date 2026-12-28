@@ -653,8 +653,7 @@ static void check_acceptance(void)
     assert(background.volume == -1 && background.lock == -1);
     assert(access(SD_RECEIPT, F_OK) < 0);
     swap_during_write = 1;
-    assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
-    assert(access(SD_RECEIPT, F_OK) < 0);
+    EXPECT_RESULT(deneb_sd_prepare(), DENEB_SD_UNKNOWN, access(SD_RECEIPT, F_OK) < 0);
     identity(CID, 'a');
     competing_writer = 1;
     assert(deneb_sd_prepare() == DENEB_SD_CHANGED);
@@ -681,13 +680,10 @@ static void check_acceptance(void)
     assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_READ_ONLY);
     assert(background.volume == -1 && background.lock == -1);
     put(SD_SYS "/ro", "0");
-    assert(!deneb_sd_acquire_ready(&background));
-    assert(deneb_sd_lease_current(&background));
-    identity(CID, 'b');
-    assert(!deneb_sd_lease_current(&background));
+    EXPECT_RESULT(deneb_sd_acquire_ready(&background), 0, deneb_sd_lease_current(&background));
+    EXPECT_AFTER(identity(CID, 'b'), !deneb_sd_lease_current(&background));
     identity(CID, 'a');
-    deneb_sd_release(&background);
-    assert(!deneb_sd_lease_current(&background));
+    EXPECT_AFTER(deneb_sd_release(&background), !deneb_sd_lease_current(&background));
     assert(prepare_with_cid('A') == DENEB_SD_READY);
     assert(prepare_with_cid('b') == DENEB_SD_CHANGED);
     assert(deneb_sd_report() == DENEB_SD_CHANGED);
@@ -818,8 +814,7 @@ static void check_job(void)
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
     assert(!accept_small(&svc, &cmd, reply, sizeof(reply)));
-    deneb_print_service_close(&svc);
-    assert(!deneb_background_action_running(SD_LOCK));
+    EXPECT_AFTER(deneb_print_service_close(&svc), !deneb_background_action_running(SD_LOCK));
 }
 
 static void check_replacement_warning(void)
@@ -922,8 +917,7 @@ static void check_replacement(void)
     assert(deneb_sd_prepare() == DENEB_SD_READY);
     assert(!deneb_sd_acquire(&lease));
     assert(!field(lease.volume, "kept.gcode", saved) && !strcmp(saved, "keep"));
-    deneb_sd_release(&lease);
-    assert(!deneb_background_action_running(SD_LOCK));
+    EXPECT_AFTER(deneb_sd_release(&lease), !deneb_background_action_running(SD_LOCK));
 }
 
 static void check_maintenance(void)
@@ -935,10 +929,8 @@ static void check_maintenance(void)
     pid_t child = 0;
     assert(deneb_background_action_start(SD_LOCK, ":", "./tmp/test-log", &child) < 0);
     assert(!child);
-    deneb_sd_release(&job);
-    assert(deneb_background_action_running(SD_LOCK));
-    deneb_sd_release(&upload);
-    assert(!deneb_background_action_running(SD_LOCK));
+    EXPECT_AFTER(deneb_sd_release(&job), deneb_background_action_running(SD_LOCK));
+    EXPECT_AFTER(deneb_sd_release(&upload), !deneb_background_action_running(SD_LOCK));
     int maintenance = hold_exclusive(open(SD_LOCK, O_RDWR));
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     assert(deneb_sd_acquire_ready(&upload) == DENEB_SD_LEASE_UNAVAILABLE);
@@ -1041,16 +1033,14 @@ static void check_held_marker(void)
     identity(CID, 'b');
     assert(deneb_sd_inspect(NULL, false) == DENEB_SD_CHANGED && !deneb_sd_lease_current(&lease));
     identity(CID, 'd');
-    identity(SD_RECEIPT, 'b');
-    assert(!deneb_sd_lease_current(&lease));
+    EXPECT_AFTER(identity(SD_RECEIPT, 'b'), !deneb_sd_lease_current(&lease));
     identity(SD_RECEIPT, 'd');
     mounted = makedev(8, 1);
     assert(!deneb_sd_lease_current(&lease));
     mounted = makedev(179, 2);
 
     /* The hold lasts until its last lease ends. */
-    deneb_sd_release(&lease);
-    assert(deneb_sd_lease_current(&other));
+    EXPECT_AFTER(deneb_sd_release(&lease), deneb_sd_lease_current(&other));
     assert(atomic_load(marker_gate) == -1 && atomic_load(marker_reads) == reads);
 
     /* Another card needs its own answer. A late one is no answer. */
@@ -1260,8 +1250,7 @@ static void check_mount(void)
     alarm(0);
 
     swap_on_mount = 1;
-    assert(deneb_sd_prepare() == DENEB_SD_NO_VOLUME);
-    assert(!mounted && tried[0] == 1 && !tried[1]);
+    EXPECT_RESULT(deneb_sd_prepare(), DENEB_SD_NO_VOLUME, !mounted && tried[0] == 1 && !tried[1]);
     assert(access(SD_RECEIPT, F_OK) && access("./volume1/deneb-uploads", F_OK));
     swap_on_mount = 0;
     identity(CID, 'a');
@@ -1685,8 +1674,7 @@ static void check_format_timeout(void)
         /* Only the guard keeps maintenance exclusive until the stalled
          * operation returns, even when the caller has closed its lock. */
         assert(!close(ctx.lock) && !format_io_idle() && deneb_sd_format_lock() < 0);
-        release_stall();
-        assert(!deneb_background_action_running(SD_LOCK));
+        EXPECT_AFTER(release_stall(), !deneb_background_action_running(SD_LOCK));
         if (stall == SCAN)
             assert(io_test->reads == 1);
         /* A stalled marker write still finishes, without a success result. */
@@ -1860,8 +1848,7 @@ static void check_first_setup(void)
     put(SD_SYS "/diskseq", "13");
     io_test->refreshes = io_test->formatted = 0;
     assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
-    await_setup();
-    assert(io_test->refreshes == 1 && !model.calls); /* short read */
+    EXPECT_AFTER(await_setup(), io_test->refreshes == 1 && !model.calls); /* short read */
     assert(!truncate(SD_DEVICE, 1024));
     for (race = SAVE_IDENTITY; race <= NEW_PARTITION; ++race) {
         char *seq = fixture_text(16, "%u", 13 + (unsigned)race);
@@ -1869,8 +1856,7 @@ static void check_first_setup(void)
         io_test->refreshes = io_test->formatted = 0;
         model.calls = 0;
         assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
-        await_setup();
-        assert(io_test->refreshes == 2 && model.calls == 2 && !mounted);
+        EXPECT_AFTER(await_setup(), io_test->refreshes == 2 && model.calls == 2 && !mounted);
         fd = open(SD_DEVICE, O_RDONLY);
         assert(fd >= 0 && inspect_bytes(fd, 1024, -1) == DENEB_SD_EMPTY && !close(fd));
         if (race == SAVE_IDENTITY) assert(!unlink(SD_RECEIPT));
@@ -1899,8 +1885,7 @@ static void check_first_setup(void)
     for (unsigned i = 0; i < 4; ++i) {
         stall = i == 0 ? FLUSH_VOLUME : i == 1 ? WRITE_MARK : i == 2 ? FLUSH_MARK : CLOSE_PIN;
         bool volume = stall == FLUSH_VOLUME;
-        prepare_until_stalled(&model, sequence[i]);
-        assert(access(SD_RECEIPT, F_OK) && errno == ENOENT);
+        EXPECT_AFTER(prepare_until_stalled(&model, sequence[i]), access(SD_RECEIPT, F_OK) && errno == ENOENT);
         assert(!mounted && !logs && model.calls == (volume ? SD_LOG_FS : SD_FINISH_IO));
         release_stall();
         alarm(0);
@@ -1919,8 +1904,7 @@ static void check_first_setup(void)
     io_test->refreshes = io_test->formatted = 0;
     model.calls = 0;
     assert(prepare_with_field(SD_SYS "/diskseq", "12") == DENEB_SD_PREPARING);
-    await_setup();
-    assert(io_test->refreshes == 3 && model.calls == SD_MOUNT_BOTH + 1);
+    EXPECT_AFTER(await_setup(), io_test->refreshes == 3 && model.calls == SD_MOUNT_BOTH + 1);
     assert(io_test->formatted == (1 << 1 | 1 << 2));
     assert(!receipt_field(saved) && saved[0] == 'a');
     assert(deneb_sd_prepare() == DENEB_SD_READY && io_test->refreshes == 3);

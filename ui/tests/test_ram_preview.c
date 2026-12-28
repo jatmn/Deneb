@@ -69,8 +69,7 @@ static void check_failed_wait(int error)
     pid_t pending = 0;
     wait_error = error;
     atomic_store(&delay_reap, true);
-    assert(!usb_child_wait(pid, &pending, NULL));
-    assert(!wait_error && pending == pid);
+    EXPECT_RESULT(usb_child_wait(pid, &pending, NULL), 0, !wait_error && pending == pid);
     siginfo_t info = {0};
     assert(!waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
     assert(info.si_pid == pid && info.si_code == CLD_KILLED && info.si_status == SIGKILL);
@@ -972,8 +971,7 @@ static void check_usb_review(void)
     assert(has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
     /* Review during a late lookup is kept too. A lookup that fails drops
      * it, with the rows that can no longer be trusted, and says so. */
-    request_late_review(list, review);
-    assert(retry_review && !scanning && selected_idx == 0);
+    EXPECT_SCREEN(request_late_review(list, review), retry_review && !scanning && selected_idx == 0);
     assert(has_text(status_msg, locale_get("update.scanning")));
     EXPECT_SCREEN(refresh_print_with(LOST), !retry_review && !scanning && !has_text(list, "test.gcode"));
     assert(has_text(status_msg, locale_get("update.incomplete")));
@@ -983,8 +981,7 @@ static void check_usb_review(void)
     assert(listed_drive == mount_id);
     second_drive = 0;
     /* A replacement drive drops it as well: its list appears instead. */
-    request_late_review(list, review);
-    assert(retry_review);
+    EXPECT_SCREEN(request_late_review(list, review), retry_review);
     ++mount_id;
     EXPECT_SCREEN(refresh_print_with(USB_LOOKUP_READY), !retry_review && selected_idx == -1 && !scan.name[0]);
     expect_test_listing(list);
@@ -1011,8 +1008,7 @@ static void check_usb_review(void)
     assert(!scan.name[0]);
     expect_test_listing(list);
     /* Waiting for Review never restarts the lookup. The first matching drive wins. */
-    request_late_review(list, review);
-    assert(fresh_lookup && kept_drive == mount_id);
+    EXPECT_SCREEN(request_late_review(list, review), fresh_lookup && kept_drive == mount_id);
     for (int i = 0; i < 6; ++i) {
         assert(retry_review && !scanning && selected_idx == 0);
         assert(!has_text(root(), locale_get("update.incomplete")));
@@ -1204,8 +1200,7 @@ static void check_thumbnail_exit(void)
     assert(!pthread_create(&worker, NULL, receive_thumbnail, &pair[1]));
     wait_for_signal(&published);
     assert(atomic_load(&scan.pixels) && !atomic_load(&scan.cancel));
-    print_destroy();
-    assert(!atomic_load(&scan.pixels) && atomic_load(&scan.cancel));
+    EXPECT_AFTER(print_destroy(), !atomic_load(&scan.pixels) && atomic_load(&scan.cancel));
     assert(!sem_post(&resume_worker) && !pthread_join(worker, NULL));
     assert(!atomic_load(&scan.pixels));
     scanning = pause_publication = false;
@@ -1468,8 +1463,7 @@ int main(int argc, char **argv)
     step("trusted network", -2);
     step("microSD ready on partition 2", -1);
     check_setup_text("preview.setup_trust");
-    step("trusted network", -1);
-    assert(setup_complete() && !deneb_setup_active() && inspections == 3);
+    EXPECT_SCREEN(step("trusted network", -1), setup_complete() && !deneb_setup_active() && inspections == 3);
     assert(!strcmp(screen_mgr_current_name(), "status"));
     screen_mgr_pop();
     check_usb_review();
@@ -1556,8 +1550,7 @@ int main(int argc, char **argv)
     /* Network time that arrives during the refused start does not hide it. */
     time_arrives = true;
     send_click(web);
-    wait_for_storage(web, locale_get("admin.clock_unset"));
-    assert(clock_set);
+    EXPECT_SCREEN(wait_for_storage(web, locale_get("admin.clock_unset")), clock_set);
     time_arrives = false;
     send_click(web);
     wait_for_storage(web, locale_get("admin.unknown"));

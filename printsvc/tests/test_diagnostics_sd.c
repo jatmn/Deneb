@@ -594,15 +594,13 @@ static void queue_recovery(void)
     fail_queue = true;
     assert(deneb_diagnostics_log_open(NULL) < 0);
     test_time = 159;
-    deneb_diagnostics_log_status(&status, 0);
-    assert(starts == before + 1 && !deneb_sd_log_running());
+    EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 1 && !deneb_sd_log_running());
     test_time = 160;
     deneb_diagnostics_log_command(&command, 0, 1);
     assert(starts == before + 2 && !deneb_sd_log_running());
     fail_queue = false;
     test_time = 219;
-    deneb_diagnostics_log_status(&status, 0);
-    assert(starts == before + 2 && !deneb_sd_log_running());
+    EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 2 && !deneb_sd_log_running());
     test_time = 220;
     deneb_diagnostics_log_command(&command, 0, 1);
     assert(starts == before + 3 && deneb_sd_log_running());
@@ -637,8 +635,7 @@ static void queue_recovery(void)
     fail_queue = false;
     unsigned before_retry = starts;
     test_time += 120;
-    deneb_diagnostics_log_status(&status, 0);
-    assert(!deneb_sd_log_running() && starts == before_retry);
+    EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), !deneb_sd_log_running() && starts == before_retry);
     test_time = 0;
 }
 
@@ -655,11 +652,9 @@ static void receiver_recovery(void)
     assert(!fail_receive && !deneb_sd_log_running());
     assert(contains(CURRENT, "event=log_open") && !contains(CURRENT, "event=status"));
     test_time = 359;
-    deneb_diagnostics_log_status(&status, 0);
-    assert(starts == before + 1);
+    EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 1);
     test_time = 360;
-    deneb_diagnostics_log_status(&status, 0);
-    assert(starts == before + 2 && deneb_sd_log_running());
+    EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 2 && deneb_sd_log_running());
     finish_writer();
     assert(contains(CURRENT, "event=status") && !unlink(CURRENT));
     assert(descriptor_count() == descriptors);
@@ -689,8 +684,7 @@ static void change_approval(bool first_use)
     assert(!rename("replacement", "approval"));
     assert(!pthread_mutex_unlock(&gate));
     wait_for(&first_release);
-    finish_writer();
-    assert(acquired == before + 2 && released == acquired);
+    EXPECT_AFTER(finish_writer(), acquired == before + 2 && released == acquired);
     assert(contains(CURRENT, "event=log_close") && !contains(CURRENT, "event=log_open"));
     assert(!contains(CURRENT, "previous job") && !unlink(CURRENT));
 }
@@ -713,8 +707,7 @@ static void stalled_shutdown(void)
 
     wait_for(&writer_done);
     assert(!deneb_diagnostics_log_open(NULL));
-    finish_writer();
-    assert(acquired == before + 4 && acquired == released);
+    EXPECT_AFTER(finish_writer(), acquired == before + 4 && acquired == released);
     assert(contains(CURRENT, "event=log_close"));
     assert(!unlink(CURRENT));
 }
@@ -750,8 +743,7 @@ static void exported_summary(void)
         deneb_diagnostics_log_status(&status, 1);
     status.error = deneb_error_from_marlin_line("Error:Unknown command: \"M117 Private note\"");
     deneb_diagnostics_log_status(&status, 1);
-    finish_writer();
-    assert(contains(CURRENT, "Private part") && contains(CURRENT, "Private note"));
+    EXPECT_AFTER(finish_writer(), contains(CURRENT, "Private part") && contains(CURRENT, "Private note"));
 
     deneb_backend_status_state_t shown = {.connected = true, .error_key = "thermal_fault",
                                           .error_detail = "Error:HEATER_ERROR:0"};
@@ -807,8 +799,7 @@ static void session_tests(void)
     for (unsigned i = 0; i < 5000; i++)
         deneb_diagnostics_log_status(&status, 1);
     assert(!pthread_mutex_unlock(&gate));
-    finish_writer();
-    assert(acquired > 0 && acquired < 5000 && acquired == released);
+    EXPECT_AFTER(finish_writer(), acquired > 0 && acquired < 5000 && acquired == released);
     assert(contains(CURRENT, "event=log_open"));
     assert(!unlink(CURRENT));
     /* Each event checks its own lease, including lifecycle events. */

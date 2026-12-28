@@ -468,8 +468,7 @@ static void test_plate_removal(void *pub)
     assert(job.active && job.created_at > 0);
     long long started = job.created_at;
     publish_until(pub, complete, DENEB_MANUAL_COMPLETE);
-    publish_until(pub, complete, DENEB_MANUAL_COMPLETE);
-    assert(!backend_zmq_has_active_job());
+    EXPECT_AFTER(publish_until(pub, complete, DENEB_MANUAL_COMPLETE), !backend_zmq_has_active_job());
     assert(!strcmp(backend_zmq_get_client_status_label(), "printing"));
     assert(backend_zmq_get_cleanup_job(&job));
     assert(job.created_at == started && job.time_elapsed == 120 && job.started);
@@ -479,13 +478,10 @@ static void test_plate_removal(void *pub)
     assert(strstr(json, "\"status\":\"wait_cleanup\"") && strstr(json, "fixture.gcode"));
     assert(strstr(json, "11111111-2222-4333-8aaa-bbbbbbbbbbbb") && strstr(json, "cloud-a"));
     assert(!strstr(json, "plateId") && !strstr(json, "987654321"));
-    expire_status();
-    assert(!backend_zmq_get_cleanup_job(&job));
+    EXPECT_AFTER(expire_status(), !backend_zmq_get_cleanup_job(&job));
     assert(!strcmp(backend_zmq_get_client_status_label(), "offline"));
-    publish_until(pub, complete, DENEB_MANUAL_COMPLETE);
-    assert(backend_zmq_get_cleanup_job(&job));
-    publish_until(pub, restored, DENEB_MANUAL_NONE);
-    assert(!backend_zmq_get_cleanup_job(&job));
+    EXPECT_AFTER(publish_until(pub, complete, DENEB_MANUAL_COMPLETE), backend_zmq_get_cleanup_job(&job));
+    EXPECT_AFTER(publish_until(pub, restored, DENEB_MANUAL_NONE), !backend_zmq_get_cleanup_job(&job));
     assert(!strcmp(backend_zmq_get_client_status_label(), "printing"));
     /* The print service has started again and still ends the last moves. */
     publish_until(pub, "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"STARTING\","
@@ -543,12 +539,10 @@ static void test_plate_removal(void *pub)
             }
         }
         if (key) {
-            expire_status();
-            assert(!backend_zmq_get_cleanup_job(&job));
+            EXPECT_AFTER(expire_status(), !backend_zmq_get_cleanup_job(&job));
             assert(strcmp(backend_zmq_get_client_status_label(), "printing"));
         }
-        publish_manual_until(pub, DENEB_MANUAL_NONE);
-        assert(!backend_zmq_get_cleanup_job(&job));
+        EXPECT_AFTER(publish_manual_until(pub, DENEB_MANUAL_NONE), !backend_zmq_get_cleanup_job(&job));
     }
     /* A completed job after a gap may belong to another request. */
     publish_until(pub, active, DENEB_MANUAL_NONE);
@@ -875,8 +869,7 @@ static void test_worst_case_status_event(void)
     assert(strstr(event, "\"history_revision\":4294967295,"));
     assert(strstr(event, "\"job_run\":\"18446744073709551615\","));
     deneb_printer_status_response_t response;
-    backend_zmq_get_printer_status_response(&response);
-    assert(response.history_revision == UINT_MAX);
+    EXPECT_AFTER(backend_zmq_get_printer_status_response(&response), response.history_revision == UINT_MAX);
     history_revision = 0;
     assert(strstr(event, "\"print_interrupted\":true,"));
     assert(!strstr(event, "\"diagnostics\""));
@@ -1110,18 +1103,14 @@ static void test_cluster_faults(void *pub)
         assert(!strcmp(backend_zmq_get_cluster_fault()->uuid, previous));
     }
     /* No intervening cluster GET is needed to observe a recovery. */
-    publish_manual_until(pub, DENEB_MANUAL_NONE);
-    assert(!backend_zmq_get_cluster_fault());
+    EXPECT_AFTER(publish_manual_until(pub, DENEB_MANUAL_NONE), !backend_zmq_get_cluster_fault());
     publish_until(pub, frame, DENEB_MANUAL_NONE);
     assert(strcmp(backend_zmq_get_cluster_fault()->uuid, previous));
-    expire_status();
-    assert(!backend_zmq_get_cluster_fault());
+    EXPECT_AFTER(expire_status(), !backend_zmq_get_cluster_fault());
     snprintf(frame, sizeof(frame), pattern, "command_fault", "BED_MAXTEMP_ERROR");
-    publish_until(pub, frame, DENEB_MANUAL_NONE);
-    assert(!backend_zmq_get_cluster_fault());
+    EXPECT_AFTER(publish_until(pub, frame, DENEB_MANUAL_NONE), !backend_zmq_get_cluster_fault());
     snprintf(frame, sizeof(frame), pattern, "thermal_fault", "BED_MAXTEMP_ERROR_EXTRA");
-    publish_until(pub, frame, DENEB_MANUAL_NONE);
-    assert(!backend_zmq_get_cluster_fault());
+    EXPECT_AFTER(publish_until(pub, frame, DENEB_MANUAL_NONE), !backend_zmq_get_cluster_fault());
 }
 
 static void test_status_projects_manual_ownership(void)

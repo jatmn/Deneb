@@ -2,7 +2,7 @@
 #define main deneb_api_main
 #include "../src/main.c"
 #undef main
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 
 static char status_event[1200];
 static uint64_t status_revision = 1;
@@ -154,13 +154,10 @@ static void test_http_wait(void)
     close(listen_fd);
     listen_fd = -1;
     assert(next_wait_ms(now, -1) == 50);
-    expire_http(now + 49);
-    assert(waiting_count == MAX_PENDING_HTTP);
-    expire_http(now + 50);
-    assert(waiting_count == MAX_PENDING_HTTP / 2);
+    EXPECT_AFTER(expire_http(now + 49), waiting_count == MAX_PENDING_HTTP);
+    EXPECT_AFTER(expire_http(now + 50), waiting_count == MAX_PENDING_HTTP / 2);
     assert(next_wait_ms(now + 50, -1) == 50);
-    expire_http(now + 100);
-    assert(!waiting_count && next_wait_ms(now + 100, -1) == -1);
+    EXPECT_AFTER(expire_http(now + 100), !waiting_count && next_wait_ms(now + 100, -1) == -1);
     for (int i = 0; i < MAX_PENDING_HTTP; ++i) {
         assert(fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);
         close(peers[i][1]);
@@ -200,8 +197,7 @@ int main(void)
     test_http_wait();
     test_upload_status_pending();
     uint64_t now = monotonic_ms();
-    sse_push_status(now);
-    assert(snapshot_requests == 0);
+    EXPECT_AFTER(sse_push_status(now), snapshot_requests == 0);
     assert(snprintf(status_event, sizeof(status_event), "data: {\"filename\":\"%1100s\"}\n\n", "changed") > 1056);
 
     for (int i = 0; i <= MAX_SSE_CLIENTS; ++i) {
@@ -216,21 +212,18 @@ int main(void)
     close(peers[MAX_SSE_CLIENTS][1]);
 
     now = monotonic_ms();
-    sse_push_status(now);
-    assert(snapshot_requests == 1);
+    EXPECT_AFTER(sse_push_status(now), snapshot_requests == 1);
     assert_event(peers[0][1], status_event);
     for (int i = 1; i < MAX_SSE_CLIENTS; ++i)
         assert_quiet(peers[i][1]); /* These peers already received the initial revision. */
 
     ++status_revision;
-    sse_push_status(now + SSE_PUSH_INTERVAL_MS - 1);
-    assert(snapshot_requests == 1);
+    EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS - 1), snapshot_requests == 1);
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         assert_quiet(peers[i][1]);
 
     now += SSE_PUSH_INTERVAL_MS;
-    sse_push_status(now);
-    assert(snapshot_requests == 2);
+    EXPECT_AFTER(sse_push_status(now), snapshot_requests == 2);
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         assert_event(peers[i][1], status_event);
 
@@ -247,8 +240,7 @@ int main(void)
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         close(peers[i][1]);
     now += SSE_PUSH_INTERVAL_MS;
-    sse_push_status(now);
-    assert(sse_client_count == 0);
+    EXPECT_AFTER(sse_push_status(now), sse_client_count == 0);
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         assert(fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);
     /* A client that stops reading cannot retain a slot or a partial event. */
@@ -259,8 +251,7 @@ int main(void)
     while (write(slow[0], fill, sizeof(fill)) > 0) {}
     assert(errno == EAGAIN || errno == EWOULDBLOCK);
     ++status_revision;
-    sse_push_status(now + SSE_PUSH_INTERVAL_MS);
-    assert(sse_client_count == 0);
+    EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS), sse_client_count == 0);
     assert(fcntl(slow[0], F_GETFD) == -1 && errno == EBADF);
     close(slow[1]);
 
@@ -269,8 +260,7 @@ int main(void)
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, stale) == 0);
     sse_register_client(stale[0], status_revision);
     status_event[0] = '\0';
-    sse_push_status(now + SSE_PUSH_INTERVAL_MS + SSE_KEEPALIVE_MS);
-    assert(sse_client_count == 0);
+    EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS + SSE_KEEPALIVE_MS), sse_client_count == 0);
     assert(recv(stale[1], fill, 1, MSG_DONTWAIT) == 0);
     close(stale[1]);
 

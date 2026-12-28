@@ -17,6 +17,32 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+/* Keep the operation in the failure report. The same output buffer or
+ * simulated device often survives many steps of one scenario. */
+#define EXPECT_AFTER(action, effect) do { \
+    action; \
+    const bool fixture_effect = !!(effect); \
+    if (!fixture_effect) \
+        fprintf(stderr, "%s:%d: %s: after %s, expected %s\n", \
+                __FILE__, __LINE__, __func__, #action, #effect); \
+    assert(fixture_effect); \
+} while (0)
+
+/* Check an integer return before inspecting any output of that call. */
+#define EXPECT_RESULT(call, expected, effect) do { \
+    const long long fixture_result = (call); \
+    const long long fixture_expected = (expected); \
+    if (fixture_result != fixture_expected) \
+        fprintf(stderr, "%s:%d: %s: %s returned %lld, expected %s\n", \
+                __FILE__, __LINE__, __func__, #call, fixture_result, #expected); \
+    assert(fixture_result == fixture_expected); \
+    const bool fixture_effect = !!(effect); \
+    if (!fixture_effect) \
+        fprintf(stderr, "%s:%d: %s: %s returned %lld, expected %s\n", \
+                __FILE__, __LINE__, __func__, #call, fixture_result, #effect); \
+    assert(fixture_effect); \
+} while (0)
+
 /* A truncated path, command or expected reply would exercise the wrong case. */
 static inline char * __attribute__((format(printf, 3, 4)))
 checked_text(char *out, size_t size, const char *format, ...)

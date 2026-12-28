@@ -94,8 +94,7 @@ static lv_obj_t *button(const char *key)
     assert(label);
     lv_obj_t *btn = lv_obj_get_parent(label);
     assert(lv_obj_check_type(btn, &lv_button_class));
-    lv_obj_update_layout(btn);
-    assert(lv_obj_get_width(label) <= lv_obj_get_content_width(btn));
+    EXPECT_AFTER(lv_obj_update_layout(btn), lv_obj_get_width(label) <= lv_obj_get_content_width(btn));
     return btn;
 }
 
@@ -116,12 +115,10 @@ static void check_layout(void)
         lv_obj_t *label = lv_obj_get_child(card, i);
         if (lv_obj_is_hidden(label))
             continue;
-        lv_obj_get_coords(label, &area);
-        assert(area.x1 >= 0 && area.x2 < 320 && area.y1 >= below);
+        EXPECT_AFTER(lv_obj_get_coords(label, &area), area.x1 >= 0 && area.x2 < 320 && area.y1 >= below);
         below = area.y2 + 1;
     }
-    lv_obj_get_coords(button("pair.new"), &area);
-    assert(area.y1 >= below && area.y2 < 240);
+    EXPECT_AFTER(lv_obj_get_coords(button("pair.new"), &area), area.y1 >= below && area.y2 < 240);
 }
 
 /* Wait for the answer. An empty code means that it was a failure. */
@@ -150,8 +147,7 @@ static void switch_pages(const char *shown, bool works)
 
 static void open_code(char code[17])
 {
-    tap("admin.pair");
-    assert(!strcmp(screen_mgr_current_name(), "admin.pair"));
+    EXPECT_SCREEN(tap("admin.pair"), !strcmp(screen_mgr_current_name(), "admin.pair"));
     answer(code);
 }
 
@@ -193,8 +189,7 @@ int main(int argc, char **argv)
         tick();
     switch_pages("admin.on", false);
     switch_pages("admin.on", true);
-    switch_pages("admin.off", true);
-    assert(pages && access(DENEB_WEB_PAIR_PATH, F_OK));
+    EXPECT_AFTER(switch_pages("admin.off", true), pages && access(DENEB_WEB_PAIR_PATH, F_OK));
 
     /* The Web API accepts the code on the screen once. */
     char code[17], other[17];
@@ -204,8 +199,7 @@ int main(int argc, char **argv)
     assert(!web_pair_consume("0123456789abcdeg"));
     EXPECT_SCREEN(tick(), find_code(lv_screen_active(), other) && !strcmp(other, code));
     assert(web_pair_consume(code));
-    check_ended();
-    assert(!web_pair_consume(code));
+    EXPECT_SCREEN(check_ended(), !web_pair_consume(code));
 
     /* Each new code replaces the last one, wherever it comes from. */
     tap("pair.new");
@@ -214,8 +208,7 @@ int main(int argc, char **argv)
     EXPECT_SCREEN(answer(other), code[0] && other[0] && strcmp(code, other));
     assert(!web_pair_consume(code) && web_pair_remaining(other) > 0);
     assert(!web_pair_create(code)); /* deneb-api --pair */
-    check_ended();
-    assert(!web_pair_consume(other) && web_pair_consume(code));
+    EXPECT_SCREEN(check_ended(), !web_pair_consume(other) && web_pair_consume(code));
 
     /* Nobody touches the screen until the time is up. */
     tap("pair.new");
@@ -223,8 +216,7 @@ int main(int argc, char **argv)
     later += 299;
     EXPECT_SCREEN(tick(), find_code(lv_screen_active(), other) && valid_for("0:01"));
     later += 1;
-    check_ended();
-    assert(!web_pair_consume(code));
+    EXPECT_SCREEN(check_ended(), !web_pair_consume(code));
 
     /* A notice covers the page until the time is up. */
     tap("pair.new");

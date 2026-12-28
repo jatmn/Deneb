@@ -131,8 +131,7 @@ static void test_manual_travel(int fd)
     assert(svc.status.head_t_set == 180);
     assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
     assert(!submit(&svc, "GCODE<[\"M104 S0\",\"M140 S0\",\"M106 S0\"]"));
-    drain(&svc);
-    assert(!svc.status.head_t_set && svc.plate_restore_failed);
+    EXPECT_AFTER(drain(&svc), !svc.status.head_t_set && svc.plate_restore_failed);
     svc.plate_restore_failed = false;
     assert(!submit(&svc, travel[0]));
     drain(&svc);
@@ -171,19 +170,16 @@ int main(void)
     assert(step(&svc, 0, 0) < 0 && !svc.gcode_queue_active);
     svc.plate_restore_failed = false;
     svc.manual_position.ready = true;
-    assert(!step(&svc, 0, 0));
-    assert(!strcmp(svc.gcode_queue[0], "G90"));
+    EXPECT_RESULT(step(&svc, 0, 0), 0, !strcmp(svc.gcode_queue[0], "G90"));
     assert(!strcmp(svc.gcode_queue[1], "G28 Z"));
     assert(!deneb_gcode_control_poll(&svc));
     assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
     assert(!deneb_gcode_control_poll(&svc));
     assert(svc.gcode_queue_index == 2 && deneb_flow_has_pending_barrier(&svc.flow));
-    assert(!deneb_gcode_control_poll(&svc));
-    assert(svc.gcode_queue_index == 2);
+    EXPECT_RESULT(deneb_gcode_control_poll(&svc), 0, svc.gcode_queue_index == 2);
     uint64_t first = svc.status.manual_id;
     assert(step(&svc, 1, first) < 0);
-    cancel(&svc);
-    assert(!svc.gcode_queue_active && svc.abort_cleanup_pending);
+    EXPECT_AFTER(cancel(&svc), !svc.gcode_queue_active && svc.abort_cleanup_pending);
     char frame[1536];
     deneb_backend_status_state_t panel = {0};
     assert(deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
@@ -191,8 +187,7 @@ int main(void)
     assert(!panel.is_printing && !panel.native_active && !panel.native_stop_allowed);
     assert(panel.manual_id == first && panel.manual_state == DENEB_MANUAL_CANCELLING);
     assert(deneb_status_state_manual_busy(&panel));
-    assert(!deneb_job_control_poll_abort_cleanup(&svc));
-    assert(svc.abort_cleanup_index == 0);
+    EXPECT_RESULT(deneb_job_control_poll_abort_cleanup(&svc), 0, svc.abort_cleanup_index == 0);
     assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
     for (int i = 0; i < 16 && svc.abort_cleanup_pending; ++i) {
         assert(svc.status.manual_state == DENEB_MANUAL_CANCELLING);
@@ -216,8 +211,7 @@ int main(void)
     assert(svc.status.manual_id == first && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     svc.status.plate_id = 92;
     assert(step(&svc, 1, first) < 0 && !svc.gcode_queue_active);
-    cancel(&svc);
-    assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED);
+    EXPECT_AFTER(cancel(&svc), svc.status.manual_state == DENEB_MANUAL_CANCELLED);
     assert(svc.status.plate_id == 92 && !svc.next_level_step);
     svc.status.plate_id = 0;
     assert(svc.flow.sent_count == sent && !svc.abort_cleanup_pending);
@@ -225,8 +219,7 @@ int main(void)
 
     run_level_step(&svc, 0, 0, false);
     first = svc.status.manual_id;
-    assert(!submit(&svc, "GCODE<[\"G90\"]"));
-    assert(!(svc.status.manual_id & DENEB_MANUAL_REQUEST_BIT));
+    EXPECT_RESULT(submit(&svc, "GCODE<[\"G90\"]"), 0, !(svc.status.manual_id & DENEB_MANUAL_REQUEST_BIT));
     char reply[128];
     assert(deneb_job_control_cancel_manual(&svc, first, reply, sizeof(reply)) < 0);
     assert(svc.gcode_queue_active);

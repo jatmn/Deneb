@@ -34,12 +34,9 @@ static void valid_replies(void)
     assert(parse_text("none\n\n200", "1.0.0", stable) == DENEB_RELEASE_NONE && !stable[0]);
     /* "none" needs no installed version. */
     assert(parse_text("none\n200", NULL, stable) == DENEB_RELEASE_NONE);
-    assert(parse_text("1.2.3\n200", "1.0.0", stable) == DENEB_RELEASE_NEWER);
-    assert(!strcmp(stable, "1.2.3"));
-    assert(parse_text("1.2.3\n\n200", "1.0.0", stable) == DENEB_RELEASE_NEWER);
-    assert(!strcmp(stable, "1.2.3"));
-    assert(parse_text("0.0.1\n200", "0.0.1", stable) == DENEB_RELEASE_CURRENT);
-    assert(!strcmp(stable, "0.0.1"));
+    EXPECT_RESULT(parse_text("1.2.3\n200", "1.0.0", stable), DENEB_RELEASE_NEWER, !strcmp(stable, "1.2.3"));
+    EXPECT_RESULT(parse_text("1.2.3\n\n200", "1.0.0", stable), DENEB_RELEASE_NEWER, !strcmp(stable, "1.2.3"));
+    EXPECT_RESULT(parse_text("0.0.1\n200", "0.0.1", stable), DENEB_RELEASE_CURRENT, !strcmp(stable, "0.0.1"));
     /* The longest valid version fills the buffer with its terminator. */
     assert(parse_text("999999.999999.999999\n\n200", "0.0.1", stable) == DENEB_RELEASE_NEWER);
     assert(!strcmp(stable, "999999.999999.999999"));

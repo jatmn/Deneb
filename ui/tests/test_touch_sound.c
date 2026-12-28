@@ -157,8 +157,7 @@ static void check(touch_sound_t gesture, int period, int duty)
 {
     highs = 0;
     now = 999999990;
-    play(gesture);
-    assert(second - first == period && pulse == period / duty);
+    EXPECT_AFTER(play(gesture), second - first == period && pulse == period / duty);
     assert(now - first <= 80000000 && now - first > 79000000);
     assert(releases == closed && !high);
 }
@@ -206,8 +205,7 @@ static void check_startup(void)
         startup = setting = 1;
         notes = highs = 0;
         now = 999999990;
-        play(SOUND_STARTUP);
-        assert(!high && releases == closed && closed == drop + 1);
+        EXPECT_AFTER(play(SOUND_STARTUP), !high && releases == closed && closed == drop + 1);
         if (drop) {
             assert(notes == 1);
             continue;
@@ -224,8 +222,7 @@ static void check_startup(void)
     startup = 1;
     highs = 0;
     interrupted = true;
-    play(SOUND_STARTUP);
-    assert(highs == 1 && !high && releases == closed && closed == 4);
+    EXPECT_AFTER(play(SOUND_STARTUP), highs == 1 && !high && releases == closed && closed == 4);
     interrupted = false;
     boards = chips = claims = highs = releases = closed = setting = 0;
 }
@@ -235,20 +232,16 @@ int main(void)
     check_startup();
     play(SOUND_TAP);
     setting = -1;
-    play(SOUND_TAP);
-    assert(!boards);
+    EXPECT_AFTER(play(SOUND_TAP), !boards);
     setting = 1;
     other_board = true;
-    play(SOUND_TAP);
-    assert(boards == 1 && !chips);
+    EXPECT_AFTER(play(SOUND_TAP), boards == 1 && !chips);
     other_board = false;
     other_bank = true;
-    play(SOUND_TAP);
-    assert(chips == 3 && !claims);
+    EXPECT_AFTER(play(SOUND_TAP), chips == 3 && !claims);
     other_bank = false;
     busy = true;
-    play(SOUND_TAP);
-    assert(claims == 1 && !highs && !releases);
+    EXPECT_AFTER(play(SOUND_TAP), claims == 1 && !highs && !releases);
     busy = false;
     check(SOUND_TAP, 416667, 2);
     check(SOUND_SWIPE, 333333, 2);
@@ -264,12 +257,10 @@ int main(void)
     check_late_wake(370370 + 50000, 3 * 370370, 214);
     highs = 0;
     late = true;
-    play(SOUND_TAP);
-    assert(highs == 1 && !high && closed == 4);
+    EXPECT_AFTER(play(SOUND_TAP), highs == 1 && !high && closed == 4);
     late = false;
     interrupted = true;
-    play(SOUND_TAP);
-    assert(!high && closed == 5);
+    EXPECT_AFTER(play(SOUND_TAP), !high && closed == 5);
 
     interrupted = false;
     highs = 0;
@@ -281,8 +272,7 @@ int main(void)
     assert(!sem_wait(&entered));
     for (int i = 0; i < 100; ++i) touch_sound_submit(SOUND_SWIPE);
     sem_post(&resume);
-    touch_sound_stop();
-    assert(!running && closed == 6 && second - first == 416667);
+    EXPECT_AFTER(touch_sound_stop(), !running && closed == 6 && second - first == 416667);
     /* Stop during the first pulse. The line must go low and be released. */
     pause_worker = false;
     pause_on_high = true;
@@ -292,8 +282,7 @@ int main(void)
     assert(!sem_wait(&entered));
     atomic_store(&stopping, 1);
     sem_post(&resume);
-    touch_sound_stop();
-    assert(!running && !high && highs == 1 && closed == 7 && releases == closed);
+    EXPECT_AFTER(touch_sound_stop(), !running && !high && highs == 1 && closed == 7 && releases == closed);
     sem_destroy(&entered);
     sem_destroy(&resume);
     return 0;

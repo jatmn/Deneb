@@ -107,18 +107,15 @@ static void check_display(bool swap_red_blue)
     lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(box, lv_color_hex(0xff0000), 0);
     flushes = 0;
-    lv_refr_now(display);
-    assert(flushes == 0);
+    EXPECT_AFTER(lv_refr_now(display), flushes == 0);
     for (unsigned y = 0; y < HEIGHT; y++)
         for (unsigned x = 0; x < WIDTH; x++)
             assert(framebuffer[y][x] == 0x1234);
-    fb_driver_present();
-    assert(flushes == 3);
+    EXPECT_AFTER(fb_driver_present(), flushes == 3);
 
     flushes = 0;
     lv_obj_set_style_bg_color(box, lv_color_hex(0x0000ff), 0);
-    lv_refr_now(display);
-    assert(flushes == 1);
+    EXPECT_AFTER(lv_refr_now(display), flushes == 1);
 
     const uint16_t red = bgr ? 0x001f : 0xf800;
     const uint16_t blue = bgr ? 0xf800 : 0x001f;

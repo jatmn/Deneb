@@ -9,14 +9,20 @@
  * wrong, report the printer state and traffic at that point in the script. */
 #define EXPECT_SERVICE(service, call, effect) do { \
     assert(call); \
-    if (!(effect)) { \
+    const bool fixture_effect = !!(effect); \
+    if (!fixture_effect) { \
         const deneb_print_service_t *observed = (service); \
         fprintf(stderr, "%s:%d: after %s (state %d, active %d, fault %d, sent %u, ack %u), expected %s\n", \
                 __FILE__, __LINE__, #call, (int)observed->status.state, observed->job_active, \
                 observed->status.fault, observed->flow.sent_count, observed->flow.ack_count, #effect); \
-        abort(); \
     } \
+    assert(fixture_effect); \
 } while (0)
+
+#define EXPECT_MOTION_PROGRESS(service, effect) \
+    EXPECT_SERVICE(service, deneb_print_service_poll_motion(service) > 0, effect)
+#define EXPECT_MOTION_ERROR(service, effect) \
+    EXPECT_SERVICE(service, deneb_print_service_poll_motion(service) < 0, effect)
 
 /* Keep the reply in the caller's buffer. Refusals must be negative. */
 #define EXPECT_ACCEPTED(service, request, reply, effect) \

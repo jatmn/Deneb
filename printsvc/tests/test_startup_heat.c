@@ -73,8 +73,7 @@ static bool looks_ready(void)
     deneb_backend_status_state_t s;
     char payload[1536], retained[128] = "";
     deneb_status_state_init(&s);
-    deneb_print_service_refresh_diagnostics(&svc);
-    assert(!svc.status.pause_unavailable);
+    EXPECT_AFTER(deneb_print_service_refresh_diagnostics(&svc), !svc.status.pause_unavailable);
     assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
     assert(!deneb_status_state_apply_json(&s, NULL, payload, retained, sizeof(retained), NULL, 1));
     const char *label = deneb_print_status_label_with_req(
@@ -106,8 +105,7 @@ static void wait_off(long long limit)
         check_refused();
         assert(!svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
         assert(fake_now_ms - began < limit);
-        fake_turn(&f, &svc, 10);
-        assert(looks_ready() == !svc.startup_heat_off);
+        EXPECT_AFTER(fake_turn(&f, &svc, 10), looks_ready() == !svc.startup_heat_off);
     }
     assert(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
     assert(!svc.status.head_t_set && !svc.status.bed_t_set && !svc.status.heat_off_id);
@@ -159,8 +157,7 @@ static void test_start(void)
         /* A print was cut short and the planner is still full. */
         start(startup_numbers[i], 210, 60);
         f.moves = 15;
-        wait_off(2000);
-        assert(f.count == 3 && !f.moves);
+        EXPECT_AFTER(wait_off(2000), f.count == 3 && !f.moves);
         check_ready_and_stop();
     }
 }
@@ -216,8 +213,7 @@ static void test_loss_at_the_limit(void)
         f.bad = bad[i / 2];
         f.lost = i % 2 ? 0 : 1;
         f.unheard = i % 2;
-        fake_turn(&f, &svc, 10);
-        assert(!svc.heat_off.tries && f.target[FAKE_NOZZLE] == 210);
+        EXPECT_AFTER(fake_turn(&f, &svc, 10), !svc.heat_off.tries && f.target[FAKE_NOZZLE] == 210);
         wait_off(20000);
         check_ready_and_stop();
     }
