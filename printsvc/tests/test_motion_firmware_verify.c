@@ -1027,20 +1027,26 @@ static void run_socket_case_ex(const char *binary, const char *const *extra_args
     collect_child(child, output[0], expected, exit_code, exact_match);
 }
 
-static void run_socket_case(const char *binary, const char *const *extra_args,
-                            const char *image_path, int reset_mode,
-                            peer_case_t legacy_scenario, bool use_sim, sim_mode_t sim_mode,
-                            const char *expected, int exit_code, bool exact_match)
+/* These invocations must finish without sending even the first packet. */
+static void run_offline(const char *binary, const char *const *args, const char *image,
+                        int reset_mode, const char *expected, int code, bool exact_match)
 {
-    run_socket_case_ex(binary, extra_args, image_path, reset_mode, NULL, 0,
-                       legacy_scenario, use_sim, sim_mode, expected, exit_code, exact_match);
+    run_socket_case_ex(binary, args, image, reset_mode, NULL, 0, PEER_UNUSED, false,
+                       SIM_SESSION_READ_OK, expected, code, exact_match);
 }
 
 static void verify_case(const char *binary, const char *image_path,
                         peer_case_t scenario, const char *expected, int exit_code)
 {
-    run_socket_case(binary, NULL, image_path, 0, scenario, false, SIM_SESSION_READ_OK,
-                    expected, exit_code, true);
+    run_socket_case_ex(binary, NULL, image_path, 0, NULL, 0, scenario, false,
+                       SIM_SESSION_READ_OK, expected, exit_code, true);
+}
+
+static void run_socket_session(const char *binary, const char *const *args, const char *image,
+                               const char *cache, sim_mode_t mode, const char *expected, int code)
+{
+    run_socket_case_ex(binary, args, image, 0, cache, cache ? 1 : 0, PEER_UNUSED, true,
+                       mode, expected, code, true);
 }
 
 static void configure_pty_raw(int fd)
@@ -1222,15 +1228,20 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
     }
 }
 
-static void run_pty_case(const char *binary, const char *const *extra_args,
-                         const char *image_path, bool attach_reset,
-                         const char *cache_path,
-                         int slave_open_flags, bool hold_printsvc_lock,
-                         sim_mode_t sim_mode, const char *expected, int exit_code)
+/* Share launch arguments only. Each scenario opens and checks its own PTY. */
+typedef struct {
+    const char *binary;
+    const char *const *args;
+    const char *image;
+    const char *dir;
+    bool reset;
+} pty_fixture_t;
+
+static void run_pty_case(const pty_fixture_t *peer, const char *sync_fault,
+                         sim_mode_t mode, const char *expected, int exit_code)
 {
-    run_pty_case_ex(binary, extra_args, image_path, attach_reset, cache_path,
-                    NULL, NULL, slave_open_flags, hold_printsvc_lock,
-                    sim_mode, expected, exit_code);
+    run_pty_case_ex(peer->binary, peer->args, peer->image, peer->reset, NULL,
+                    peer->dir, sync_fault, O_RDWR, false, mode, expected, exit_code);
 }
 
 static void write_image(const char *path, const char *image, size_t size)
@@ -1241,13 +1252,20 @@ static void write_image(const char *path, const char *image, size_t size)
     assert(fclose(file) == 0);
 }
 
+static const char readback_ok[] = "ATmega2560 application image bytes verified by readback\n";
+static const char program_ok[] = "ATmega2560 application image programmed and verified by readback\n";
+static const char bad_reply[] = "Invalid STK500v2 controller reply\n";
+static const char wrong_signature[] = "Unexpected controller signature\n";
+static const char timeout_message[] = "Controller reply timed out\n";
+static const char bad_padding[] = "Flash mismatch at byte 0x11888\n";
+static const char cache_failure[] = "Firmware cache receipt invalidation failed\n";
+
 static void installed_receipt_tests(const char *writer, const char *binary,
                                     const char *hex, const char *wrong_hex)
 {
     /* Seed this simulator explicitly, independently of the RAM recovery tests. */
     const char *write_args[] = { "--write-flash", NULL };
-    run_socket_case(writer, write_args, hex, 0, PEER_UNUSED, true, SIM_WRITE_CARRIED,
-                    "ATmega2560 application image programmed and verified by readback\n", 0, true);
+    run_socket_session(writer, write_args, hex, NULL, SIM_WRITE_CARRIED, program_ok, 0);
     const char *args[] = { "--verify-installed", NULL };
     char dir[] = "/tmp/deneb-installed-XXXXXX";
     assert(mkdtemp(dir));
@@ -1256,22 +1274,20 @@ static void installed_receipt_tests(const char *writer, const char *binary,
     assert(root >= 0);
     const char *refused = "Cannot create first controller receipt\n";
     const char *exists = "Controller receipt or staging file already exists\n";
+    const pty_fixture_t installed = {binary, args, hex, dir, true};
     run_pty_case_ex(binary, args, wrong_hex, true, NULL, dir, NULL, O_RDWR, false,
                     SIM_INSTALLED_PREFLIGHT, "Expected the installed controller image\n", 3);
     assert(symlinkat(".", root, "receipt-dir") == 0);
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_PREFLIGHT, refused, 14);
+    run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14);
     assert(unlinkat(root, "receipt-dir", 0) == 0);
     assert(mkdirat(root, "receipt-dir", 0700) == 0);
     const mode_t unsafe[] = { 0720, 0702 };
     for (size_t i = 0; i < sizeof(unsafe) / sizeof(unsafe[0]); ++i) {
         assert(fchmodat(root, "receipt-dir", unsafe[i], 0) == 0);
-        run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                        SIM_INSTALLED_PREFLIGHT, refused, 14);
+        run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14);
     }
     assert(fchmodat(root, "receipt-dir", 0700, 0) == 0);
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_FOREIGN_DIR, refused, 14);
+    run_pty_case(&installed, NULL, SIM_INSTALLED_FOREIGN_DIR, refused, 14);
     char path[4096];
     int n = snprintf(path, sizeof(path), "%s/receipt-dir/motion-controller-firmware.sha256", dir);
     assert(n > 0 && (size_t)n < sizeof(path));
@@ -1280,74 +1296,62 @@ static void installed_receipt_tests(const char *writer, const char *binary,
         int status;
         const char *message;
     } failures[] = {
-        { SIM_INSTALLED_BAD_PADDING, 10, "Flash mismatch at byte 0x11888\n" },
-        { SIM_INSTALLED_BAD_IDENTITY, 5, "Unexpected controller signature\n" },
-        { SIM_INSTALLED_BAD_LEAVE, 9, "Invalid STK500v2 controller reply\n" },
+        { SIM_INSTALLED_BAD_PADDING, 10, bad_padding },
+        { SIM_INSTALLED_BAD_IDENTITY, 5, wrong_signature },
+        { SIM_INSTALLED_BAD_LEAVE, 9, bad_reply },
         { SIM_INSTALLED_UART_FAILURE, 15, "Controller UART settings restoration failed\n" },
     };
     for (size_t i = 0; i < sizeof(failures) / sizeof(failures[0]); ++i) {
-        run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                        failures[i].mode, failures[i].message, failures[i].status);
+        run_pty_case(&installed, NULL, failures[i].mode, failures[i].message, failures[i].status);
         assert(access(path, F_OK) < 0 && errno == ENOENT);
     }
     const char *stage = "receipt-dir/.motion-controller-firmware.sha256.new";
-    const char *verified = "ATmega2560 application image bytes verified by readback\n";
     struct stat st;
     /* A staging file alone is no receipt and does not stop the check. A link
      * is replaced, and what it points to stays. */
     int saved = openat(root, "receipt-dir/saved", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     assert(saved >= 0 && write(saved, "keep", 4) == 4 && close(saved) == 0);
     assert(symlinkat("saved", root, stage) == 0);
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_VERIFY, verified, 0);
+    run_pty_case(&installed, NULL, SIM_INSTALLED_VERIFY, readback_ok, 0);
     assert(lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 65 && st.st_nlink == 1);
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
     assert(fstatat(root, "receipt-dir/saved", &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_size == 4);
     assert(unlinkat(root, "receipt-dir/saved", 0) == 0 && unlink(path) == 0);
     /* What cannot be removed stops the check before the reset. */
     assert(mkdirat(root, stage, 0700) == 0);
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_PREFLIGHT, refused, 14);
+    run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14);
     assert(unlinkat(root, stage, AT_REMOVEDIR) == 0);
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_STAGE_RACE, exists, 17);
+    run_pty_case(&installed, NULL, SIM_INSTALLED_STAGE_RACE, exists, 17);
     assert(unlinkat(root, stage, 0) == 0);
     assert(access(path, F_OK) < 0 && errno == ENOENT);
     assert(symlink("missing", path) == 0);
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_PREFLIGHT, exists, 17);
+    run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17);
     assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     assert(unlink(path) == 0);
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_RACE, exists, 17);
+    run_pty_case(&installed, NULL, SIM_INSTALLED_RACE, exists, 17);
     assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     assert(unlink(path) == 0);
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, "file", O_RDWR, false,
-                    SIM_INSTALLED_VERIFY, refused, 14);
+    run_pty_case(&installed, "file", SIM_INSTALLED_VERIFY, refused, 14);
     assert(access(path, F_OK) < 0 && errno == ENOENT);
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
 
     /* A stopped verifier may leave even a complete digest in staging. It
      * must neither authorize startup nor count for a controller that holds
      * something else. */
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, "stop-after-sync", O_RDWR, false,
-                    SIM_INSTALLED_VERIFY, "", 99);
+    run_pty_case(&installed, "stop-after-sync", SIM_INSTALLED_VERIFY, "", 99);
     assert(deneb_motion_firmware_check_cache(hex, path, hash) == DENEB_MOTION_FW_PROGRAM_REQUIRED);
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_size == 65);
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_BAD_PADDING, "Flash mismatch at byte 0x11888\n", 10);
+    run_pty_case(&installed, NULL, SIM_INSTALLED_BAD_PADDING, bad_padding, 10);
     assert(deneb_motion_firmware_check_cache(hex, path, hash) == DENEB_MOTION_FW_PROGRAM_REQUIRED);
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
 
     const char *uncertain = "Controller receipt staging cleanup unconfirmed\n";
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, "all", O_RDWR, false,
-                    SIM_INSTALLED_VERIFY, uncertain, 18);
+    run_pty_case(&installed, "all", SIM_INSTALLED_VERIFY, uncertain, 18);
     assert(lstat(path, &st) < 0 && errno == ENOENT);
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
 
     /* An extra link makes the stage ineligible for publication or removal. */
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, "link-stage", O_RDWR, false,
-                    SIM_INSTALLED_VERIFY, uncertain, 18);
+    run_pty_case(&installed, "link-stage", SIM_INSTALLED_VERIFY, uncertain, 18);
     assert(lstat(path, &st) < 0 && errno == ENOENT);
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_nlink == 2);
     assert(unlinkat(root, stage, 0) == 0);
@@ -1357,31 +1361,26 @@ static void installed_receipt_tests(const char *writer, const char *binary,
      * publication and cleanup attempts without becoming the receipt. */
     const char *replace[] = { "replace-stage", "replace-and-fail" };
     for (size_t i = 0; i < sizeof(replace) / sizeof(replace[0]); ++i) {
-        run_pty_case_ex(binary, args, hex, true, NULL, dir, replace[i], O_RDWR, false,
-                        SIM_INSTALLED_VERIFY, uncertain, 18);
+        run_pty_case(&installed, replace[i], SIM_INSTALLED_VERIFY, uncertain, 18);
         assert(lstat(path, &st) < 0 && errno == ENOENT);
         assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode));
         assert(unlinkat(root, stage, 0) == 0);
         assert(unlinkat(root, "receipt-dir/saved", 0) == 0);
     }
 
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, "interrupt", O_RDWR, false,
-                    SIM_INSTALLED_VERIFY, "ATmega2560 application image bytes verified by readback\n", 0);
+    run_pty_case(&installed, "interrupt", SIM_INSTALLED_VERIFY, readback_ok, 0);
     assert(deneb_motion_firmware_check_cache(hex, path, hash) == DENEB_MOTION_FW_CACHE_MATCH);
     assert(unlink(path) == 0);
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, "1", O_RDWR, false,
-                    SIM_INSTALLED_VERIFY, "Controller receipt published but directory sync failed\n", 16);
+    run_pty_case(&installed, "1", SIM_INSTALLED_VERIFY,
+                 "Controller receipt published but directory sync failed\n", 16);
     assert(deneb_motion_firmware_check_cache(hex, path, hash) == DENEB_MOTION_FW_CACHE_MATCH);
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_PREFLIGHT, exists, 17);
+    run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17);
     assert(unlink(path) == 0);
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_VERIFY, "ATmega2560 application image bytes verified by readback\n", 0);
+    run_pty_case(&installed, NULL, SIM_INSTALLED_VERIFY, readback_ok, 0);
     assert(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600 && st.st_size == 65);
     assert(deneb_motion_firmware_check_cache(hex, path, hash) == DENEB_MOTION_FW_CACHE_MATCH);
     write_image(path, "old", 3);
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_PREFLIGHT, exists, 17);
+    run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17);
     assert(stat(path, &st) == 0 && st.st_size == 3);
     assert(unlink(path) == 0);
     assert(unlinkat(root, "receipt-dir", AT_REMOVEDIR) == 0);
@@ -1425,8 +1424,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
                                    const char *binary, const char *hex)
 {
     const char *seed[] = { "--write-flash", NULL };
-    run_socket_case(writer, seed, hex, 0, PEER_UNUSED, true, SIM_WRITE_CARRIED,
-                    "ATmega2560 application image programmed and verified by readback\n", 0, true);
+    run_socket_session(writer, seed, hex, NULL, SIM_WRITE_CARRIED, program_ok, 0);
     static uint8_t carried[REPAIR_BYTES], other[sizeof(flash)];
     memcpy(carried, flash, 71816);  /* The rest is the zero tail. */
     for (size_t i = 0; i < sizeof(other); ++i)
@@ -1443,14 +1441,11 @@ static void installed_repair_tests(const char *writer, const char *plain,
     repair.carried = carried;
     repair.mark = first_mark;
     const char *verify = "--verify-installed", *write = "--repair-installed";
-    const char *verified = "ATmega2560 application image bytes verified by readback\n";
-    const char *repaired = "ATmega2560 application image programmed and verified by readback\n";
     const repair_faults_t none = { 0 };
 
     /* Every other image has no such operation. */
     const char *write_args[] = { write, NULL };
-    run_socket_case(plain, write_args, hex, 1, PEER_UNUSED, false, SIM_SESSION_READ_OK,
-                    " --inspect or --verify-installed\n", 2, false);
+    run_offline(plain, write_args, hex, 1, " --inspect or --verify-installed\n", 2, false);
 
     /* The check alone changes nothing and does not start the application. */
     memcpy(flash, other, sizeof(flash));
@@ -1466,9 +1461,9 @@ static void installed_repair_tests(const char *writer, const char *plain,
         const char *message;
     } refused[] = {
         { { .changed_read = 400 }, NULL, 19, "Controller readback is not repeatable\n" },
-        { { .other_chip = 1 }, NULL, 5, "Unexpected controller signature\n" },
-        { { .other_chip = 2 }, NULL, 5, "Unexpected controller signature\n" },
-        { { .silent_session = 2 }, NULL, 6, "Controller reply timed out\n" },
+        { { .other_chip = 1 }, NULL, 5, wrong_signature },
+        { { .other_chip = 2 }, NULL, 5, wrong_signature },
+        { { .silent_session = 2 }, NULL, 6, timeout_message },
         { { 0 }, "file", 21, "Cannot record the controller write attempt\n" },
         { { 0 }, "1", 21, "Cannot record the controller write attempt\n" },
     };
@@ -1497,7 +1492,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
                "Controller stop page does not read back\n", 22);
     assert(repair.programs == 3 && count_marks(root) == 1 && repair.longest_hold >= 300);
     assert(memcmp(flash + 256, other + 256, sizeof(flash) - 256) == 0);
-    run_repair(binary, write, hex, dir, NULL, (repair_faults_t){ .stuck_program = 1 }, repaired, 0);
+    run_repair(binary, write, hex, dir, NULL, (repair_faults_t){ .stuck_program = 1 }, program_ok, 0);
     assert(repair.resets == 7 && repair.programs == REPAIR_PAGES + 2 && count_marks(root) == 0);
     assert(memcmp(flash, carried, sizeof(carried)) == 0 && unlink(receipt) == 0);
 
@@ -1522,10 +1517,10 @@ static void installed_repair_tests(const char *writer, const char *plain,
         if (cuts[i].differs) {
             run_repair(binary, verify, hex, dir, NULL, none, cuts[i].differs, 10);
             assert(repair.leaves == 0 && count_marks(root) == 1);
-            run_repair(binary, write, hex, dir, NULL, none, repaired, 0);
+            run_repair(binary, write, hex, dir, NULL, none, program_ok, 0);
             assert(repair.resets == 6 && repair.programs == REPAIR_PAGES + 1);
         } else {
-            run_repair(binary, verify, hex, dir, NULL, none, verified, 0);
+            run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0);
             assert(repair.programs == 0);
         }
         assert(repair.leaves == 1 && count_marks(root) == 0);
@@ -1561,7 +1556,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
             assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
                    st.st_size == publications[i].staged);
             assert(access(receipt, F_OK) < 0 && errno == ENOENT);
-            run_repair(binary, verify, hex, dir, NULL, none, verified, 0);
+            run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0);
             assert(repair.programs == 0 && count_marks(root) == 0);
         }
         assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
@@ -1571,7 +1566,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     /* The last one had its receipt, so nothing cleared its marks. */
     assert(count_marks(root) == 3);
     memcpy(flash, carried, sizeof(carried));
-    run_repair(binary, verify, hex, dir, NULL, none, verified, 0);
+    run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0);
     assert(count_marks(root) == 0 && unlink(receipt) == 0);
 
     /* Three failed writes, each in its own way, use up the attempts. Then
@@ -1593,7 +1588,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     /* A controller that turns out right still gets its receipt, which ends
      * the count. */
     memcpy(flash, carried, sizeof(carried));
-    run_repair(binary, verify, hex, dir, NULL, none, verified, 0);
+    run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0);
     assert(count_marks(root) == 0 && unlink(receipt) == 0);
 
     assert(unlinkat(root, "receipt-dir", AT_REMOVEDIR) == 0);
@@ -1644,8 +1639,8 @@ int main(int argc, char **argv)
 
     /* Invalid HEX must reject --write-flash + --reset before touching peer or reset fd. */
     const char *write_reset_args[] = { "--write-flash", "--reset", NULL };
-    run_socket_case(binary, write_reset_args, image_path, 1, PEER_UNUSED, false,
-                    SIM_SESSION_READ_OK, "Invalid Intel HEX application image\n", 3, true);
+    run_offline(binary, write_reset_args, image_path, 1,
+                "Invalid Intel HEX application image\n", 3, true);
 
     write_image(image_path, valid_image, sizeof(valid_image) - 1);
     char cache_path[sizeof(image_path) + sizeof(".sha256")];
@@ -1657,53 +1652,41 @@ int main(int argc, char **argv)
            DENEB_MOTION_FW_CACHE_MATCH);
     verify_case(binary, image_path, PEER_DISCONNECT, "Controller disconnected\n", 7);
 
-    verify_case(binary, image_path, PEER_MATCH,
-                "ATmega2560 application image bytes verified by readback\n", 0);
-    verify_case(binary, image_path, PEER_IDENTITY, "Unexpected controller signature\n", 5);
-    verify_case(binary, image_path, PEER_TIMEOUT, "Controller reply timed out\n", 6);
+    verify_case(binary, image_path, PEER_MATCH, readback_ok, 0);
+    verify_case(binary, image_path, PEER_IDENTITY, wrong_signature, 5);
+    verify_case(binary, image_path, PEER_TIMEOUT, timeout_message, 6);
     verify_case(binary, image_path, PEER_TRUNCATED, "Truncated controller reply\n", 8);
-    verify_case(binary, image_path, PEER_CHECKSUM, "Invalid STK500v2 controller reply\n", 9);
+    verify_case(binary, image_path, PEER_CHECKSUM, bad_reply, 9);
     verify_case(binary, image_path, PEER_MISMATCH, "Flash mismatch at byte 0x3dfff\n", 10);
 
     /* CLI and descriptor validation failures. */
     const char *bad_pos_arg[] = { "unexpected.hex", NULL };
-    run_socket_case(binary, bad_pos_arg, image_path, 0, PEER_UNUSED, false,
-                    SIM_SESSION_READ_OK, "Usage: ", 2, false);
+    run_offline(binary, bad_pos_arg, image_path, 0, "Usage: ", 2, false);
     const char *bad_baud_low[] = { "--baud", "1200", NULL };
-    run_socket_case(binary, bad_baud_low, image_path, 0, PEER_UNUSED, false,
-                    SIM_SESSION_READ_OK, "Usage: ", 2, false);
+    run_offline(binary, bad_baud_low, image_path, 0, "Usage: ", 2, false);
     const char *bad_baud_txt[] = { "--baud", "115200x", NULL };
-    run_socket_case(binary, bad_baud_txt, image_path, 0, PEER_UNUSED, false,
-                    SIM_SESSION_READ_OK, "Usage: ", 2, false);
+    run_offline(binary, bad_baud_txt, image_path, 0, "Usage: ", 2, false);
     const char *baud_on_socket[] = { "--baud", "115200", NULL };
-    run_socket_case(binary, baud_on_socket, image_path, 0, PEER_UNUSED, false,
-                    SIM_SESSION_READ_OK, "Option --baud requires a serial TTY on stdin\n", 2, true);
+    run_offline(binary, baud_on_socket, image_path, 0,
+                "Option --baud requires a serial TTY on stdin\n", 2, true);
     const char *reset_only[] = { "--reset", NULL };
-    run_socket_case(binary, reset_only, image_path, 0, PEER_UNUSED, false,
-                    SIM_SESSION_READ_OK, "Controller reset GPIO unavailable\n", 12, true);
-    run_socket_case(binary, reset_only, image_path, 2, PEER_UNUSED, false,
-                    SIM_SESSION_READ_OK, "Controller reset GPIO unavailable\n", 12, true);
+    run_offline(binary, reset_only, image_path, 0, "Controller reset GPIO unavailable\n", 12, true);
+    run_offline(binary, reset_only, image_path, 2, "Controller reset GPIO unavailable\n", 12, true);
 
     /* Full 992-page extended-address write + readback + sequence wrap-around on valid_image. */
     const char *write_args[] = { "--write-flash", NULL };
-    run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
-                    SIM_WRITE_OK_FULL,
-                    "ATmega2560 application image programmed and verified by readback\n", 0, true);
+    run_socket_session(binary, write_args, image_path, NULL, SIM_WRITE_OK_FULL, program_ok, 0);
 
     const char *inspect[] = { "--inspect", NULL };
     const char *mixed[] = { "--write-flash", "--inspect", NULL };
-    run_socket_case(binary, mixed, image_path, 1, PEER_UNUSED, false,
-                    SIM_SESSION_READ_OK, "Usage: ", 2, false);
-    run_socket_case(binary, inspect, image_path, 1, PEER_UNUSED, false,
-                    SIM_SESSION_READ_OK, "992 pages, exclusive end 0x3e000", 0, false);
+    run_offline(binary, mixed, image_path, 1, "Usage: ", 2, false);
+    run_offline(binary, inspect, image_path, 1, "992 pages, exclusive end 0x3e000", 0, false);
     if (argc == 7)
         installed_receipt_tests(binary, argv[6], argv[3], image_path);
     if (argc >= 4) {
-        run_socket_case(binary, inspect, argv[3], 1, PEER_UNUSED, false,
-                        SIM_SESSION_READ_OK, "Offline HEX: 71816 data bytes, 281 pages, exclusive end 0x11900\n", 0, true);
-        run_socket_case(binary, write_args, argv[3], 0, PEER_UNUSED, true,
-                        SIM_WRITE_CARRIED,
-                        "ATmega2560 application image programmed and verified by readback\n", 0, true);
+        run_offline(binary, inspect, argv[3], 1,
+                    "Offline HEX: 71816 data bytes, 281 pages, exclusive end 0x11900\n", 0, true);
+        run_socket_session(binary, write_args, argv[3], NULL, SIM_WRITE_CARRIED, program_ok, 0);
     }
 
     /* Compact multi-page image tests for session and write-flash negative paths. */
@@ -1712,109 +1695,84 @@ int main(int argc, char **argv)
     if (argc >= 6) {
         const char *refresh[] = { "--program-stock", NULL };
         const char *recover[] = { "--recover-stock", NULL };
-        const char *success = "ATmega2560 application image programmed and verified by readback\n";
-        run_socket_case(argv[5], recover, image_path, 0, PEER_UNUSED, false,
-                        SIM_SESSION_READ_OK, "Expected the pinned stock application\n", 3, true);
-        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, true,
-                     SIM_STOCK_REFRESH, "Controller serial device is busy\n", 11);
-        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
-                     SIM_STOCK_PADDING_BEFORE, "Flash mismatch at byte 0x11888\n", 10);
-        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
-                     SIM_STOCK_REFRESH, success, 0);
-        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
-                     SIM_STOCK_PRECHECK_TIMEOUT, "Controller reply timed out\n", 6);
-        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
-                     SIM_STOCK_INTERRUPTION, "Controller reply timed out\n", 6);
-        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
-                     SIM_STOCK_MISMATCH, "Flash mismatch at byte 0x08c00\n", 10);
-        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
-                     SIM_STOCK_BAD_IDENTITY, "Unexpected controller signature\n", 5);
-        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
-                     SIM_STOCK_RECOVERY_INTERRUPTION, "Controller reply timed out\n", 6);
-        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
-                     SIM_STOCK_RECOVERY, success, 0);
-        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
-                     SIM_STOCK_UART_FAILURE, "Controller UART settings restoration failed\n", 15);
-        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
-                     SIM_STOCK_SECOND_IDENTITY, "Unexpected controller signature\n", 5);
-        run_pty_case(argv[5], recover, argv[3], true, NULL, O_RDWR, false,
-                     SIM_STOCK_BAD_PADDING, "Flash mismatch at byte 0x11888\n", 10);
-        run_pty_case(argv[5], refresh, argv[3], true, NULL, O_RDWR, false,
-                     SIM_STOCK_PADDING_BEFORE, "Flash mismatch at byte 0x11888\n", 10);
+        const pty_fixture_t stock = {argv[5], refresh, argv[3], NULL, true};
+        const pty_fixture_t recovery = {argv[5], recover, argv[3], NULL, true};
+        run_offline(argv[5], recover, image_path, 0,
+                    "Expected the pinned stock application\n", 3, true);
+        run_pty_case_ex(argv[5], refresh, argv[3], true, NULL, NULL, NULL, O_RDWR, true,
+                        SIM_STOCK_REFRESH, "Controller serial device is busy\n", 11);
+        run_pty_case(&stock, NULL, SIM_STOCK_PADDING_BEFORE, bad_padding, 10);
+        run_pty_case(&stock, NULL, SIM_STOCK_REFRESH, program_ok, 0);
+        run_pty_case(&stock, NULL, SIM_STOCK_PRECHECK_TIMEOUT, timeout_message, 6);
+        run_pty_case(&stock, NULL, SIM_STOCK_INTERRUPTION, timeout_message, 6);
+        run_pty_case(&stock, NULL, SIM_STOCK_MISMATCH, "Flash mismatch at byte 0x08c00\n", 10);
+        run_pty_case(&recovery, NULL, SIM_STOCK_BAD_IDENTITY, wrong_signature, 5);
+        run_pty_case(&recovery, NULL, SIM_STOCK_RECOVERY_INTERRUPTION, timeout_message, 6);
+        run_pty_case(&recovery, NULL, SIM_STOCK_RECOVERY, program_ok, 0);
+        run_pty_case(&recovery, NULL, SIM_STOCK_UART_FAILURE,
+                     "Controller UART settings restoration failed\n", 15);
+        run_pty_case(&recovery, NULL, SIM_STOCK_SECOND_IDENTITY, wrong_signature, 5);
+        run_pty_case(&recovery, NULL, SIM_STOCK_BAD_PADDING, bad_padding, 10);
+        run_pty_case(&stock, NULL, SIM_STOCK_PADDING_BEFORE, bad_padding, 10);
     }
     if (argc >= 5) {
         const char *probe_args[] = { "--probe", NULL };
-        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
-                     SIM_PTY_PROBE, "ATmega2560 signature matched\n"
+        const pty_fixture_t probe = {argv[4], probe_args, image_path, NULL, true};
+        run_pty_case(&probe, NULL, SIM_PTY_PROBE,
+                     "ATmega2560 signature matched\n"
                      "ATmega2560 application image bytes verified by readback\n", 0);
-        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, true,
-                     SIM_PTY_PROBE, "Controller serial device is busy\n", 11);
-        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
-                     SIM_PTY_PROBE_ENTER_LOST, "Controller reply timed out\n", 6);
-        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
-                     SIM_PTY_PROBE_ENTER_CORRUPT, "Invalid STK500v2 controller reply\n", 9);
-        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
-                     SIM_PTY_PROBE_BROKEN_PIPE, NULL, 0);
-        run_pty_case(argv[4], probe_args, image_path, true, NULL, O_RDWR, false,
-                     SIM_PTY_PROBE_BAD_TAIL, "ATmega2560 signature matched\n"
+        run_pty_case_ex(argv[4], probe_args, image_path, true, NULL, NULL, NULL, O_RDWR, true,
+                        SIM_PTY_PROBE, "Controller serial device is busy\n", 11);
+        run_pty_case(&probe, NULL, SIM_PTY_PROBE_ENTER_LOST, timeout_message, 6);
+        run_pty_case(&probe, NULL, SIM_PTY_PROBE_ENTER_CORRUPT, bad_reply, 9);
+        run_pty_case(&probe, NULL, SIM_PTY_PROBE_BROKEN_PIPE, NULL, 0);
+        run_pty_case(&probe, NULL, SIM_PTY_PROBE_BAD_TAIL,
+                     "ATmega2560 signature matched\n"
                      "Invalid STK500v2 controller reply\n", 9);
-        run_socket_case(argv[4], probe_args, image_path, 1, PEER_UNUSED, false,
-                        SIM_SESSION_READ_OK, "Probe requires a serial TTY on stdin\n", 2, true);
+        run_offline(argv[4], probe_args, image_path, 1,
+                    "Probe requires a serial TTY on stdin\n", 2, true);
     }
 
     const char *session_args[] = { "--session", NULL };
-    run_socket_case(binary, session_args, image_path, 0, PEER_UNUSED, true,
-                    SIM_SESSION_READ_OK,
-                    "ATmega2560 application image bytes verified by readback\n", 0, true);
-    run_socket_case(binary, session_args, image_path, 0, PEER_UNUSED, true,
-                    SIM_SESSION_BAD_SIGNON, "Invalid STK500v2 controller reply\n", 9, true);
-    run_socket_case(binary, session_args, image_path, 0, PEER_UNUSED, true,
-                    SIM_SESSION_BAD_IDENTITY, "Unexpected controller signature\n", 5, true);
-    run_socket_case(binary, session_args, image_path, 0, PEER_UNUSED, true,
-                    SIM_SESSION_BAD_LEAVE, "Invalid STK500v2 controller reply\n", 9, true);
-    run_socket_case(binary, session_args, image_path, 0, PEER_UNUSED, true,
-                    SIM_SESSION_READ_PROTOCOL_FAIL, "Invalid STK500v2 controller reply\n", 9, true);
+    run_socket_session(binary, session_args, image_path, NULL, SIM_SESSION_READ_OK, readback_ok, 0);
+    run_socket_session(binary, session_args, image_path, NULL, SIM_SESSION_BAD_SIGNON, bad_reply, 9);
+    run_socket_session(binary, session_args, image_path, NULL, SIM_SESSION_BAD_IDENTITY, wrong_signature, 5);
+    run_socket_session(binary, session_args, image_path, NULL, SIM_SESSION_BAD_LEAVE, bad_reply, 9);
+    run_socket_session(binary, session_args, image_path, NULL, SIM_SESSION_READ_PROTOCOL_FAIL, bad_reply, 9);
 
-    run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
-                    SIM_WRITE_OK_COMPACT,
-                    "ATmega2560 application image programmed and verified by readback\n", 0, true);
-    run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
-                    SIM_WRITE_BAD_IDENTITY, "Unexpected controller signature\n", 5, true);
-    run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
-                    SIM_WRITE_PREWRITE_ADDR_FAIL, "Invalid STK500v2 controller reply\n", 9, true);
-    run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
-                    SIM_WRITE_PROGRAM_FAIL, "Controller flash programming failed\n", 13, true);
-    run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
-                    SIM_WRITE_READBACK_MISMATCH, "Flash mismatch at byte 0x00202\n", 10, true);
-    run_socket_case(binary, write_args, image_path, 0, PEER_UNUSED, true,
-                    SIM_WRITE_DISCONNECT_MIDWRITE, "Controller disconnected\n", 7, true);
+    run_socket_session(binary, write_args, image_path, NULL, SIM_WRITE_OK_COMPACT, program_ok, 0);
+    run_socket_session(binary, write_args, image_path, NULL, SIM_WRITE_BAD_IDENTITY, wrong_signature, 5);
+    run_socket_session(binary, write_args, image_path, NULL, SIM_WRITE_PREWRITE_ADDR_FAIL, bad_reply, 9);
+    run_socket_session(binary, write_args, image_path, NULL, SIM_WRITE_PROGRAM_FAIL,
+                       "Controller flash programming failed\n", 13);
+    run_socket_session(binary, write_args, image_path, NULL, SIM_WRITE_READBACK_MISMATCH,
+                       "Flash mismatch at byte 0x00202\n", 10);
+    run_socket_session(binary, write_args, image_path, NULL, SIM_WRITE_DISCONNECT_MIDWRITE,
+                       "Controller disconnected\n", 7);
 
     /* Firmware SHA-256 receipt invalidation (--cache-fd on fd 5). */
     const char *cache_without_write[] = { "--cache-fd", NULL };
-    run_socket_case(binary, cache_without_write, image_path, 0, PEER_UNUSED, false,
-                    SIM_SESSION_READ_OK, "Usage: ", 2, false);
+    run_offline(binary, cache_without_write, image_path, 0, "Usage: ", 2, false);
     const char *write_cache_args[] = { "--write-flash", "--cache-fd", NULL };
     run_socket_case_ex(binary, write_cache_args, image_path, 0, NULL, 0, PEER_UNUSED, false,
-                       SIM_SESSION_READ_OK, "Firmware cache receipt invalidation failed\n", 14, true);
+                       SIM_SESSION_READ_OK, cache_failure, 14, true);
     assert(deneb_motion_firmware_hash_file(image_path, hash) == 0);
     write_image(cache_path, hash, strlen(hash));
     run_socket_case_ex(binary, write_cache_args, image_path, 0, cache_path, 2, PEER_UNUSED, false,
-                       SIM_SESSION_READ_OK, "Firmware cache receipt invalidation failed\n", 14, true);
+                       SIM_SESSION_READ_OK, cache_failure, 14, true);
     run_socket_case_ex(binary, write_cache_args, image_path, 0, NULL, 3, PEER_UNUSED, false,
-                       SIM_SESSION_READ_OK, "Firmware cache receipt invalidation failed\n", 14, true);
+                       SIM_SESSION_READ_OK, cache_failure, 14, true);
 
     /* Wrong signature aborts before flash mutation and leaves existing receipt intact. */
     assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
            DENEB_MOTION_FW_CACHE_MATCH);
-    run_socket_case_ex(binary, write_cache_args, image_path, 0, cache_path, 1, PEER_UNUSED, true,
-                       SIM_WRITE_BAD_IDENTITY, "Unexpected controller signature\n", 5, true);
+    run_socket_session(binary, write_cache_args, image_path, cache_path, SIM_WRITE_BAD_IDENTITY,
+                       wrong_signature, 5);
     assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
            DENEB_MOTION_FW_CACHE_MATCH);
 
     /* Successful write invalidates the old receipt before mutating flash. */
-    run_socket_case_ex(binary, write_cache_args, image_path, 0, cache_path, 1, PEER_UNUSED, true,
-                       SIM_WRITE_OK_COMPACT,
-                       "ATmega2560 application image programmed and verified by readback\n", 0, true);
+    run_socket_session(binary, write_cache_args, image_path, cache_path, SIM_WRITE_OK_COMPACT, program_ok, 0);
     assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
            DENEB_MOTION_FW_PROGRAM_REQUIRED);
 
@@ -1822,37 +1780,34 @@ int main(int argc, char **argv)
     write_image(cache_path, hash, strlen(hash));
     assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
            DENEB_MOTION_FW_CACHE_MATCH);
-    run_socket_case_ex(binary, write_cache_args, image_path, 0, cache_path, 1, PEER_UNUSED, true,
-                       SIM_WRITE_DISCONNECT_MIDWRITE, "Controller disconnected\n", 7, true);
+    run_socket_session(binary, write_cache_args, image_path, cache_path, SIM_WRITE_DISCONNECT_MIDWRITE,
+                       "Controller disconnected\n", 7);
     assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
            DENEB_MOTION_FW_PROGRAM_REQUIRED);
 
     write_image(cache_path, hash, strlen(hash));
-    run_socket_case_ex(binary, write_cache_args, image_path, 0, cache_path, 1, PEER_UNUSED, true,
-                       SIM_WRITE_PROGRAM_FAIL, "Controller flash programming failed\n", 13, true);
+    run_socket_session(binary, write_cache_args, image_path, cache_path, SIM_WRITE_PROGRAM_FAIL,
+                       "Controller flash programming failed\n", 13);
     assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
            DENEB_MOTION_FW_PROGRAM_REQUIRED);
 
     /* Real Linux PTY serial transport, reset GPIO pulse, noise/retry, and flock exclusion. */
     const char *pty_read_args[] = { "--baud", "115200", "--reset", NULL };
-    run_pty_case(binary, pty_read_args, image_path, true, NULL, O_RDWR, false,
-                 SIM_PTY_READ_RETRY_NOISE,
-                 "ATmega2560 application image bytes verified by readback\n", 0);
+    run_pty_case_ex(binary, pty_read_args, image_path, true, NULL, NULL, NULL, O_RDWR, false,
+                    SIM_PTY_READ_RETRY_NOISE, readback_ok, 0);
 
     write_image(cache_path, hash, strlen(hash));
     assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
            DENEB_MOTION_FW_CACHE_MATCH);
     const char *pty_write_args[] = { "--write-flash", "--cache-fd", "--baud", "250000", NULL };
-    run_pty_case(binary, pty_write_args, image_path, false, cache_path, O_RDWR, false,
-                 SIM_WRITE_OK_COMPACT,
-                 "ATmega2560 application image programmed and verified by readback\n", 0);
+    run_pty_case_ex(binary, pty_write_args, image_path, false, cache_path, NULL, NULL, O_RDWR, false,
+                    SIM_WRITE_OK_COMPACT, program_ok, 0);
     assert(deneb_motion_firmware_check_cache(image_path, cache_path, hash) ==
            DENEB_MOTION_FW_PROGRAM_REQUIRED);
 
     /* Mutual exclusion: when deneb_serial_open holds the PTY, programmer fails closed. */
-    run_pty_case(binary, pty_read_args, image_path, true, NULL, O_RDWR, true,
-                 SIM_PTY_READ_RETRY_NOISE,
-                 "Controller serial device is busy\n", 11);
+    run_pty_case_ex(binary, pty_read_args, image_path, true, NULL, NULL, NULL, O_RDWR, true,
+                    SIM_PTY_READ_RETRY_NOISE, "Controller serial device is busy\n", 11);
 
     /* Reverse mutual exclusion: while programmer holds the PTY, deneb_serial_open fails. */
     {
@@ -1895,8 +1850,7 @@ int main(int argc, char **argv)
         assert(deneb_serial_open(&blocked, slave_name, 250000) != 0);
         expect_locked_readback(master, seq);
 
-        collect_child(child, output[0],
-                      "ATmega2560 application image bytes verified by readback\n", 0, true);
+        collect_child(child, output[0], readback_ok, 0, true);
 
         /* Seekable reset file must have been rewritten at offset 0 with released level '1'. */
         int check_fd = open(reset_file, O_RDONLY);
@@ -1914,14 +1868,12 @@ int main(int argc, char **argv)
     }
 
     /* Read-only TTY descriptor must fail closed. */
-    run_pty_case(binary, NULL, image_path, false, NULL, O_RDONLY, false,
-                 SIM_PTY_READ_RETRY_NOISE,
-                 "Controller peer I/O unavailable\n", 4);
+    run_pty_case_ex(binary, NULL, image_path, false, NULL, NULL, NULL, O_RDONLY, false,
+                    SIM_PTY_READ_RETRY_NOISE, "Controller peer I/O unavailable\n", 4);
 
     /* Closing PTY master mid-session reports disconnect (Linux EIO on slave). */
-    run_pty_case(binary, NULL, image_path, false, NULL, O_RDWR, false,
-                 SIM_PTY_DISCONNECT,
-                 "Controller disconnected\n", 7);
+    run_pty_case_ex(binary, NULL, image_path, false, NULL, NULL, NULL, O_RDWR, false,
+                    SIM_PTY_DISCONNECT, "Controller disconnected\n", 7);
 
     /*
      * Inherited TTY descriptor exclusion: two concurrent verifier children
@@ -1977,8 +1929,7 @@ int main(int argc, char **argv)
         assert(deneb_serial_open(&blocked, slave_name, 250000) != 0);
         expect_locked_readback(master, seq);
 
-        collect_child(child1, out1[0],
-                      "ATmega2560 application image bytes verified by readback\n", 0, true);
+        collect_child(child1, out1[0], readback_ok, 0, true);
 
         /* Termios2 must be restored on shared_slave after child1 exits. */
         struct termios2 tio;
@@ -2040,8 +1991,7 @@ int main(int argc, char **argv)
         char extra = 0;
         assert(read(peer[0], &extra, 1) == 0);
         assert(close(peer[0]) == 0);
-        collect_child(child, output[0],
-                      "ATmega2560 application image bytes verified by readback\n", 0, true);
+        collect_child(child, output[0], readback_ok, 0, true);
     }
 
     /* Blocking reset fd that stalls on release must hit bounded deadline and restore flags. */
@@ -2132,31 +2082,22 @@ int main(int argc, char **argv)
                DENEB_MOTION_FW_CACHE_MATCH);
 
         const char *tty_default_write_args[] = { "--write-flash", NULL };
+        const pty_fixture_t retry = {fsync_probe, tty_default_write_args, image_path, probe_dir, false};
         /* Attempt 1: unlink succeeds, parent-dir fsync fails with EIO -> VERIFY_CACHE. */
-        run_pty_case_ex(fsync_probe, tty_default_write_args, image_path, false, NULL,
-                        probe_dir, "1", O_RDWR, false, SIM_WRITE_CACHE_FAIL,
-                        "Firmware cache receipt invalidation failed\n", 14);
+        run_pty_case(&retry, "1", SIM_WRITE_CACHE_FAIL, cache_failure, 14);
         struct stat st;
         assert(stat(default_receipt, &st) < 0 && errno == ENOENT);
 
         /* Attempt 2: receipt already absent (ENOENT), dir fsync STILL failing -> MUST block. */
-        run_pty_case_ex(fsync_probe, tty_default_write_args, image_path, false, NULL,
-                        probe_dir, "1", O_RDWR, false, SIM_WRITE_CACHE_FAIL,
-                        "Firmware cache receipt invalidation failed\n", 14);
+        run_pty_case(&retry, "1", SIM_WRITE_CACHE_FAIL, cache_failure, 14);
 
         /* Attempt 3: receipt absent (ENOENT), dir fsync healthy -> programs and verifies. */
-        run_pty_case_ex(fsync_probe, tty_default_write_args, image_path, false, NULL,
-                        probe_dir, "0", O_RDWR, false, SIM_WRITE_OK_COMPACT,
-                        "ATmega2560 application image programmed and verified by readback\n", 0);
+        run_pty_case(&retry, "0", SIM_WRITE_OK_COMPACT, program_ok, 0);
 
         /* Also cover absent parent directory (walks up to existing ancestor '.'). */
         assert(rmdir(receipt_dir) == 0);
-        run_pty_case_ex(fsync_probe, tty_default_write_args, image_path, false, NULL,
-                        probe_dir, "1", O_RDWR, false, SIM_WRITE_CACHE_FAIL,
-                        "Firmware cache receipt invalidation failed\n", 14);
-        run_pty_case_ex(fsync_probe, tty_default_write_args, image_path, false, NULL,
-                        probe_dir, "0", O_RDWR, false, SIM_WRITE_OK_COMPACT,
-                        "ATmega2560 application image programmed and verified by readback\n", 0);
+        run_pty_case(&retry, "1", SIM_WRITE_CACHE_FAIL, cache_failure, 14);
+        run_pty_case(&retry, "0", SIM_WRITE_OK_COMPACT, program_ok, 0);
         assert(rmdir(probe_dir) == 0);
     }
 
