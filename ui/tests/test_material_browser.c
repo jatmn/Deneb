@@ -258,7 +258,7 @@ static void test_newer_builtin(void)
     char upper[37], path[64];
     for (size_t i = 0; i < sizeof(upper); ++i)
         upper[i] = (char)toupper((unsigned char)black[i]);
-    EXPECT_AFTER(snprintf(path, sizeof(path), "profiles/%s.json", black), choice->print_temp_c == 210);
+    fixture_format(path, "profiles/%s.json", black);
     expect_builtin_temp(210); /* no profiles at all */
 
     /* As Cura uploads it and as USB imports it, also for 1.75 mm filament */
