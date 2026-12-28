@@ -466,6 +466,13 @@ static void check_marker_exit(void)
     assert(!prctl(PR_SET_CHILD_SUBREAPER, 0));
 }
 
+static long long elapsed_ms(const struct timespec *start)
+{
+    struct timespec now;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &now));
+    return (now.tv_sec - start->tv_sec) * 1000LL + (now.tv_nsec - start->tv_nsec) / 1000000;
+}
+
 static void check_scan(void)
 {
     int fd = open(SD_DEVICE, O_CREAT | O_RDWR, 0600);
@@ -509,14 +516,12 @@ static void check_scan(void)
     int stall[2];
     assert(!pipe(stall));
     stalled_read = stall[0];
-    struct timespec start, end;
+    struct timespec start;
     assert(!clock_gettime(CLOCK_MONOTONIC, &start));
     alarm(5);
     assert(check_blank(dir, 1) == DENEB_SD_UNKNOWN);
     alarm(0);
-    assert(!clock_gettime(CLOCK_MONOTONIC, &end));
-    long elapsed = (end.tv_sec - start.tv_sec) * 1000L +
-                   (end.tv_nsec - start.tv_nsec) / 1000000L;
+    long long elapsed = elapsed_ms(&start);
     assert(elapsed >= DENEB_SD_SCAN_TIMEOUT_MS - 1 && elapsed < 3000);
     assert(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
     stalled_read = -1;
@@ -543,12 +548,10 @@ static void check_mkfs_wait(void)
     pending_format_io = child;
     assert(!format_io_idle());
     pending_format_io = 0;
-    struct timespec start, end;
+    struct timespec start;
     assert(!clock_gettime(CLOCK_MONOTONIC, &start));
     assert(!finish_mkfs(child));
-    assert(!clock_gettime(CLOCK_MONOTONIC, &end));
-    long elapsed = (end.tv_sec - start.tv_sec) * 1000L +
-                   (end.tv_nsec - start.tv_nsec) / 1000000L;
+    long long elapsed = elapsed_ms(&start);
     assert(elapsed >= DENEB_MKFS_TIMEOUT_MS - 1 && elapsed < 3000);
     assert(format_io_idle() && waitpid(child, NULL, WNOHANG) == -1 && errno == ECHILD);
     for (int result = 1; result >= 0; --result) {
@@ -1122,13 +1125,6 @@ static void check_held_marker(void)
     assert(!deneb_background_action_running(SD_LOCK) && !unlink(SD_SYS "/diskseq"));
 }
 
-static long long elapsed_ms(const struct timespec *start)
-{
-    struct timespec now;
-    assert(!clock_gettime(CLOCK_MONOTONIC, &now));
-    return (now.tv_sec - start->tv_sec) * 1000LL + (now.tv_nsec - start->tv_nsec) / 1000000;
-}
-
 /* Let the card answer soon after its next reader has arrived. */
 static void *answer_late(void *unused)
 {
@@ -1247,6 +1243,14 @@ static void check_split_action(void)
     assert(!deneb_background_action_running(SD_LOCK) && !unlink(SD_SYS "/diskseq"));
 }
 
+static void set_split_geometry(void)
+{
+    put(P1 "/start", "2048");
+    put(P1 "/size", "2097152");
+    put(P2 "/start", "2099200");
+    put(P2 "/size", "5713300");
+}
+
 static void check_mount(void)
 {
     deneb_sd_layout_t layout;
@@ -1336,10 +1340,7 @@ static void check_mount(void)
     assert(!receipt_field(saved) && saved[0] == 'd');
 
     /* Matching geometry alone does not turn a reused card into a split card. */
-    put(P1 "/start", "2048");
-    put(P1 "/size", "2097152");
-    put(P2 "/start", "2099200");
-    put(P2 "/size", "5713300");
+    set_split_geometry();
     deneb_sd_lease_t lease = DENEB_SD_LEASE_INIT;
     assert(deneb_sd_prepare() == DENEB_SD_READY);
     assert(!deneb_sd_acquire_ready(&lease));
@@ -1614,10 +1615,7 @@ static bool format_fixture(void *ctx, format_step_t step, uint64_t diskseq,
         if (model->blank) {
             assert(!rename("./partition1", P1) && !rename("./partition2", P2));
         }
-        put(P1 "/start", "2048");
-        put(P1 "/size", "2097152");
-        put(P2 "/start", "2099200");
-        put(P2 "/size", "5713300");
+        set_split_geometry();
         break;
     case SD_LOG_FS:
         assert(!mkdir("./log-fs", 0700));
@@ -1656,13 +1654,44 @@ static bool await_stall(void)
     return atomic_load(&io_test->stalled);
 }
 
+static void expect_device_tag(const char expected[static 8])
+{
+    char tag[8];
+    int fd = open(SD_DEVICE, O_RDONLY);
+    assert(fd >= 0 && read(fd, tag, sizeof(tag)) == sizeof(tag) && !close(fd));
+    if (memcmp(tag, expected, sizeof(tag)))
+        fprintf(stderr, "stall %d: expected %.8s, got %.8s\n", stall, expected, tag);
+    assert(!memcmp(tag, expected, sizeof(tag)));
+}
+
+static void release_stall(void)
+{
+    io_test->release = true;
+    while (!format_io_idle())
+        usleep(1000);
+}
+
+/* After the table, a filesystem flush, marker write or marker flush
+ * stalls. Each wait must end on time without reporting success. */
+static void check_stalled_request(struct format_context *ctx)
+{
+    struct timespec start;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &start));
+    assert(stall == FLUSH_VOLUME ?
+           !request_io(ctx, IO_LOGS, makedev(179, 1), DENEB_MKFS_TIMEOUT_MS) :
+           !request_io(ctx, IO_MARK, makedev(179, 0), DENEB_MKFS_TIMEOUT_MS));
+    long long elapsed = elapsed_ms(&start);
+    assert(elapsed >= DENEB_MKFS_TIMEOUT_MS - 1 && elapsed < 3000);
+    assert(ctx->failed);
+}
+
 static void check_format_timeout(void)
 {
     deneb_sd_layout_t layout;
     deneb_sd_info_t info = {.sectors = 7812500};
     assert(plan_layout(&info, &layout));
     put(SD_SYS "/diskseq", "12");
-    for (stall = SCAN; stall <= NO_FREE_FDS; ++stall) {
+    for (stall = SCAN; stall <= FLUSH_MARK; ++stall) {
         put(SD_DEVICE, "ordinary");
         io_test->refreshes = io_test->formatted = 0;
         io_test->stalled = io_test->release = false;
@@ -1678,6 +1707,8 @@ static void check_format_timeout(void)
             assert(format_ext4(&ctx, SD_DETACH, 12, &layout));
             bool written = format_ext4(&ctx, SD_PARTITION, 12, &layout);
             assert(written == (stall >= CLOSE_PIN));
+            if (stall >= FLUSH_VOLUME)
+                check_stalled_request(&ctx);
         }
         /* No spare descriptors are available for a cleanup pipe or
          * pidfd. Releasing the last pin must still stay off this thread. */
@@ -1692,54 +1723,16 @@ static void check_format_timeout(void)
         if (stall == NO_FREE_FDS)
             assert(!setrlimit(RLIMIT_NOFILE, &saved));
         assert(await_stall());
-        /* The caller has no device reference. Only the guard keeps
-         * maintenance exclusive while the last device close is stuck. */
+        /* Only the guard keeps maintenance exclusive until the stalled
+         * operation returns, even when the caller has closed its lock. */
         assert(!close(ctx.lock) && !format_io_idle() && deneb_sd_format_lock() < 0);
-        io_test->release = true;
-        while (!format_io_idle())
-            usleep(1000);
+        release_stall();
         assert(!deneb_background_action_running(SD_LOCK));
         if (stall == SCAN)
             assert(io_test->reads == 1);
-        char tag[8];
-        int fd = open(SD_DEVICE, O_RDONLY);
-        assert(fd >= 0 && read(fd, tag, 8) == 8 && !close(fd));
-        assert(!memcmp(tag, stall <= VERIFY_TABLE ? "ordinary" : "DENEBSD!", 8));
-        alarm(0);
-    }
-    /* After the table: the flush of a new filesystem, then the write and
-     * the flush of the completion marker. Each wait ends on time and the
-     * caller gets no success, but maintenance stays exclusive until the
-     * stalled operation actually returns. */
-    for (stall = FLUSH_VOLUME; stall <= FLUSH_MARK; ++stall) {
-        put(SD_DEVICE, "ordinary");
-        io_test->refreshes = io_test->formatted = 0;
-        io_test->stalled = io_test->release = false;
-        struct format_context ctx = {.lock = deneb_sd_format_lock(), .published = -1};
-        assert(ctx.lock >= 0);
-        alarm(20);
-        assert(format_ext4(&ctx, SD_DETACH, 12, &layout));
-        assert(format_ext4(&ctx, SD_PARTITION, 12, &layout));
-        struct timespec start, end;
-        assert(!clock_gettime(CLOCK_MONOTONIC, &start));
-        assert(stall == FLUSH_VOLUME ?
-               !request_io(&ctx, IO_LOGS, makedev(179, 1), DENEB_MKFS_TIMEOUT_MS) :
-               !request_io(&ctx, IO_MARK, makedev(179, 0), DENEB_MKFS_TIMEOUT_MS));
-        assert(!clock_gettime(CLOCK_MONOTONIC, &end));
-        long elapsed = (end.tv_sec - start.tv_sec) * 1000L +
-                       (end.tv_nsec - start.tv_nsec) / 1000000L;
-        assert(elapsed >= DENEB_MKFS_TIMEOUT_MS - 1 && elapsed < 3000);
-        assert(ctx.failed && !stop_format_io(&ctx) && await_stall());
-        assert(!close(ctx.lock) && !format_io_idle() && deneb_sd_format_lock() < 0);
-        io_test->release = true;
-        while (!format_io_idle())
-            usleep(1000);
-        assert(!deneb_background_action_running(SD_LOCK));
-        char tag[8];
-        int fd = open(SD_DEVICE, O_RDONLY);
-        assert(fd >= 0 && read(fd, tag, 8) == 8 && !close(fd));
-        /* The stalled marker write still finishes, without a success result. */
-        assert(!memcmp(tag, stall == FLUSH_VOLUME ? "DENEBSD!" : "DENEBSD1", 8));
+        /* A stalled marker write still finishes, without a success result. */
+        expect_device_tag(stall <= VERIFY_TABLE ? "ordinary" :
+                          stall <= FLUSH_VOLUME ? "DENEBSD!" : "DENEBSD1");
         alarm(0);
     }
     stall = NO_STALL;
@@ -1752,10 +1745,7 @@ static void check_format_timeout(void)
     assert(io_test->formatted == (1 << 1 | 1 << 2));
     assert(request_io(&ctx, IO_MARK, makedev(179, 0), DENEB_MKFS_TIMEOUT_MS));
     assert(stop_format_io(&ctx) && !close(ctx.lock));
-    char tag[8];
-    int fd = open(SD_DEVICE, O_RDONLY);
-    assert(fd >= 0 && read(fd, tag, 8) == 8 && !close(fd));
-    assert(!memcmp(tag, "DENEBSD1", 8));
+    expect_device_tag("DENEBSD1");
     io_test->refreshes = io_test->formatted = 0;
 }
 
@@ -1769,10 +1759,7 @@ static void check_marker_reread(void)
     deneb_sd_info_t info = {.sectors = 7812500};
     assert(plan_layout(&info, &layout));
     assert(!rename("./partition1", P1) && !rename("./partition2", P2));
-    put(P1 "/start", "2048");
-    put(P1 "/size", "2097152");
-    put(P2 "/start", "2099200");
-    put(P2 "/size", "5713300");
+    set_split_geometry();
     assert(!mkdir(volume_path[1], 0700) && !mkdir(volume_path[2], 0700));
     assert(format_snapshot(&proposed) && !proposed.saved[0]);
     struct format_context ctx = {.lock = deneb_sd_format_lock(), .published = -1};
@@ -1781,16 +1768,13 @@ static void check_marker_reread(void)
     assert(format_ext4(&ctx, SD_DETACH, 12, &layout));
     assert(format_ext4(&ctx, SD_PARTITION, 12, &layout));
     atomic_store(marker_gate, -1);
-    struct timespec start, end;
+    struct timespec start;
     assert(!clock_gettime(CLOCK_MONOTONIC, &start));
     assert(!(format_ext4(&ctx, SD_FINISH_IO, 12, &layout) &&
              format_ext4(&ctx, SD_MOUNT_BOTH, 12, &layout)));
     bool stopped = stop_format_io(&ctx);
     assert(!format_ext4(&ctx, SD_MOUNT_BOTH, 12, &layout));
-    assert(!clock_gettime(CLOCK_MONOTONIC, &end));
-    long elapsed = (end.tv_sec - start.tv_sec) * 1000L +
-                   (end.tv_nsec - start.tv_nsec) / 1000000L;
-    assert(elapsed < 3000);
+    assert(elapsed_ms(&start) < 3000);
     /* The device process may reach the read after the caller stopped
      * waiting. Wait until it has, or until it is gone. */
     while (atomic_load(marker_gate) < 0 && !format_io_idle())
@@ -1799,10 +1783,7 @@ static void check_marker_reread(void)
     /* Only the device process holds maintenance while the read is pending. */
     assert(!close(ctx.lock) && deneb_sd_format_lock() < 0 && !format_io_idle());
     assert(!stopped && ctx.published < 0 && !mounted && !logs);
-    char tag[8];
-    int fd = open(SD_DEVICE, O_RDONLY);
-    assert(fd >= 0 && read(fd, tag, sizeof(tag)) == sizeof(tag) && !close(fd));
-    assert(!memcmp(tag, "DENEBSD1", sizeof(tag)));
+    expect_device_tag("DENEBSD1");
     atomic_store(marker_gate, 0);
     while (!format_io_idle())
         usleep(1000);
@@ -1857,6 +1838,17 @@ static void check_accept_stall(void)
     assert(!rename(P1, "./partition1") && !rename(P2, "./partition2"));
     io_test->refreshes = 0;
     confirmed_model = previous;
+}
+
+static void prepare_until_stalled(model_t *model, const char *sequence)
+{
+    model->calls = 0;
+    put(SD_SYS "/diskseq", sequence);
+    alarm(20);
+    assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
+    while (atomic_load(&preparing))
+        usleep(1000);
+    assert(await_stall() && deneb_sd_format_lock() < 0);
 }
 
 static void check_first_setup(void)
@@ -1931,16 +1923,8 @@ static void check_first_setup(void)
     for (stall_refresh = 2; stall_refresh <= 3; ++stall_refresh) {
         io_test->refreshes = io_test->formatted = 0;
         io_test->stalled = io_test->release = false;
-        model.calls = 0;
-        put(SD_SYS "/diskseq", stall_refresh == 2 ? "21" : "22");
-        alarm(20);
-        assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
-        while (atomic_load(&preparing))
-            usleep(1000);
-        assert(await_stall() && deneb_sd_format_lock() < 0);
-        io_test->release = true;
-        while (!format_io_idle())
-            usleep(1000);
+        prepare_until_stalled(&model, stall_refresh == 2 ? "21" : "22");
+        release_stall();
         alarm(0);
         assert(io_test->refreshes == stall_refresh && model.calls == 2 && !mounted);
         fd = open(SD_DEVICE, O_RDWR);
@@ -1959,26 +1943,15 @@ static void check_first_setup(void)
         bool volume = stall == FLUSH_VOLUME;
         io_test->stalled = io_test->release = false;
         io_test->refreshes = io_test->formatted = 0;
-        model.calls = 0;
-        put(SD_SYS "/diskseq", sequence[i]);
-        alarm(20);
-        assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
-        while (atomic_load(&preparing))
-            usleep(1000);
-        assert(await_stall() && deneb_sd_format_lock() < 0);
+        prepare_until_stalled(&model, sequence[i]);
         assert(access(SD_RECEIPT, F_OK) && errno == ENOENT);
         assert(!mounted && !logs && model.calls == (volume ? SD_LOG_FS : SD_FINISH_IO));
-        io_test->release = true;
-        while (!format_io_idle())
-            usleep(1000);
+        release_stall();
         alarm(0);
         assert(!deneb_background_action_running(SD_LOCK));
         /* Only the log volume was created before its flush stalled. */
         assert(io_test->formatted == (volume ? 1 << 1 : (1 << 1 | 1 << 2)));
-        char tag[8];
-        fd = open(SD_DEVICE, O_RDONLY);
-        assert(fd >= 0 && read(fd, tag, sizeof(tag)) == sizeof(tag) && !close(fd));
-        assert(!memcmp(tag, volume ? "DENEBSD!" : "DENEBSD1", sizeof(tag)));
+        expect_device_tag(volume ? "DENEBSD!" : "DENEBSD1");
         if (volume)
             assert(access("./log-fs", F_OK) && access("./data-fs", F_OK));
         else
