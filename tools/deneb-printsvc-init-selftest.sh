@@ -99,7 +99,7 @@ require_commands() {
         # Two consecutive "then" keywords cannot start a command. Inside a
         # string, here-document or argument list they are just more text.
         function command(pattern,    pos) {
-            if (!match(line, pattern)) return 0
+            if (!match(line, pattern) || RSTART > length(lines[n])) return 0
             pos = start + RSTART - 1
             return syntax(substr(script, 1, pos) "then then " substr(script, pos + 1)) == invalid
         }
@@ -156,6 +156,8 @@ check_installer_shim() {
 }
 
 # BusyBox awk processes backslash escapes in -v arguments. Use [.] for literal dots.
+# Probe the command utility itself when it invokes an external program.
+invoke='(command[[:space:]]+(-p[[:space:]]+)?(--[[:space:]]+)?)?'
 arg_end='([[:space:];&|<>]|$)'
 pid_removal='^[[:space:]]*([{][[:space:]]+)*rm[[:space:]]+-f[[:space:]]+/var/run/printserver[.]pid'"$arg_end"
 cleanup_call='^[[:space:]]*stop_stock_print_service$'
@@ -197,7 +199,7 @@ check_printserver_shim() {
     check_stock_helper "$file" "$prefix"
     count=$(grep -c 'stop_stock_print_service' "$file") || count=0
     check "$prefix has cleanup helper plus start/stop calls" test "$count" -ge 3
-    require_commands "$file" 'logger -t deneb-printserver "native deneb-printsvc owns the print backend"' "$cleanup_call" \
+    require_commands "$file" "$invoke"'(/(usr/)?s?bin/)?logger -t deneb-printserver "native deneb-printsvc owns the print backend"' "$cleanup_call" \
         "$prefix cleans stock service during start" start
     require_commands "$file" "$pid_removal" "$cleanup_call" \
         "$prefix cleans stock service during stop after removing the stale printserver pid" stop
@@ -214,7 +216,7 @@ fi
 
 if [ "$failures" -eq 0 ]; then
     check_stock_helper "$PRINTSVC_INIT" "native init"
-    require_commands "$PRINTSVC_INIT" '/etc/init[.]d/printserver stop' "$cleanup_call" \
+    require_commands "$PRINTSVC_INIT" "$invoke"'/etc/init[.]d/printserver stop' "$cleanup_call" \
         "native init runs stock cleanup after stopping printserver"
     require_commands "$PRINTSVC_INIT" "$cleanup_call" 'procd_open_instance' \
         "native init runs stock cleanup before native procd start"
