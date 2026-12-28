@@ -651,6 +651,16 @@ static void fresh_child(const char *table)
     swap_disk = swap_at_sync = fail_create = fail_move = false;
 }
 
+/* Replaced while mounting, not FAT, absent or already mounted. */
+static void fail_mount(int i)
+{
+    fresh_child(i == 3 ? MOUNTED : ROOT);
+    swap_disk = i == 0;
+    fail_create = i == 1;
+    if (i == 2)
+        sequence_text = NULL;
+}
+
 /* The child kept no descriptor for the volume, so nothing holds it mounted. */
 static void expect_released(void)
 {
@@ -704,11 +714,7 @@ static void check_export(void)
     /* Replaced while mounting, not FAT, absent or already mounted: no
      * file is created and nothing stays mounted. */
     for (int i = 0; i < 4; ++i) {
-        fresh_child(i == 3 ? MOUNTED : ROOT);
-        swap_disk = i == 0;
-        fail_create = i == 1;
-        if (i == 2)
-            sequence_text = NULL;
+        fail_mount(i);
         assert(usb_media_write(summary) == DENEB_EXPORT_NO_USB);
         assert(i ? volume_fd == -1 : (expect_released(), true));
         assert(!syncs && !scan_mount && open_fds() == fds && access(name, F_OK) && errno == ENOENT);
@@ -764,11 +770,7 @@ static void check_publish(void)
     expect_released();
     /* A replaced, non-FAT, absent or busy drive is never named. */
     for (int i = 0; i < 4; ++i) {
-        fresh_child(i == 3 ? MOUNTED : ROOT);
-        swap_disk = i == 0;
-        fail_create = i == 1;
-        if (i == 2)
-            sequence_text = NULL;
+        fail_mount(i);
         assert(publish_mount() && !moves);
         assert(i ? volume_fd == -1 : (expect_released(), true));
     }
@@ -871,16 +873,6 @@ static void expect_unmounted(unsigned fds, bool mounted)
     else
         assert(volume_fd == -1);
     assert(!scan_mount && !scan_disk && import_volume == -1 && open_fds() == fds);
-}
-
-/* Absent, not FAT, replaced while mounting and already mounted. */
-static void fail_mount(int i)
-{
-    fresh_child(i == 3 ? MOUNTED : ROOT);
-    swap_disk = i == 0;
-    fail_create = i == 1;
-    if (i == 2)
-        sequence_text = NULL;
 }
 
 static const int mount_failures[] = {
