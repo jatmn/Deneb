@@ -294,11 +294,7 @@ if(BUILD_HOST_STUB)
     add_test(NAME deneb-reviewed-job-tests COMMAND deneb-reviewed-job-tests)
     set_tests_properties(deneb-reviewed-job-tests PROPERTIES TIMEOUT 5)
 
-    # Retiring an interrupted upload takes the queue lock. Keep it in this
-    # fixture's private directory, independent of concurrent registration tests.
-    add_executable(deneb-print-record-tests tests/test_print_record.c
-        ../common/print/pending_job_file.c)
-    target_compile_definitions(deneb-print-record-tests PRIVATE DENEB_PENDING_JOB_PATH="pending.json")
+    add_executable(deneb-print-record-tests tests/test_print_record.c)
     target_compile_options(deneb-print-record-tests PRIVATE -UNDEBUG)
     target_link_libraries(deneb-print-record-tests PRIVATE deneb-printsvc-core)
     target_link_options(deneb-print-record-tests PRIVATE
@@ -309,6 +305,13 @@ if(BUILD_HOST_STUB)
     endif()
     add_test(NAME deneb-print-record-tests COMMAND deneb-print-record-tests)
     set_tests_properties(deneb-print-record-tests PROPERTIES TIMEOUT 10)
+
+    # Recovery takes the pending-job lock. Use each fixture's private working
+    # directory so it cannot contend with concurrent registration tests.
+    foreach(target IN ITEMS deneb-print-record-tests deneb-pause-material-tests)
+        target_sources(${target} PRIVATE ../common/print/pending_job_file.c)
+        target_compile_definitions(${target} PRIVATE DENEB_PENDING_JOB_PATH="pending.json")
+    endforeach()
 
     add_executable(deneb-finish-tests tests/test_finish.c)
     target_compile_options(deneb-finish-tests PRIVATE -UNDEBUG)

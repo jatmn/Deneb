@@ -930,7 +930,7 @@ int main(void)
     test_service_sends_nothing(false);
     test_service_sends_nothing(true);
     reset_dir();
-    assert(!unlink("pending.json.lock"));
+    assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
     assert(chdir("..") == 0 && rmdir(dir) == 0);
     puts("print record tests passed");
     return 0;
