@@ -2,6 +2,7 @@
 #ifndef DENEB_TEST_SYSUPGRADE_FIXTURE_H
 #define DENEB_TEST_SYSUPGRADE_FIXTURE_H
 
+#include "../../common/tests/fixture_fd.h"
 #include "binary_fixture.h"
 #include <assert.h>
 #include <errno.h>
@@ -15,10 +16,8 @@ static int fail_fd = -1;
 static off_t fail_from;
 static ssize_t test_pread(int fd, void *buffer, size_t length, off_t offset)
 {
-    if (fd == fail_fd && offset + (off_t)length > fail_from) {
-        errno = EIO;
-        return -1;
-    }
+    if (fd == fail_fd && offset + (off_t)length > fail_from)
+        return fail_syscall(EIO);
     return pread(fd, buffer, length, offset);
 }
 

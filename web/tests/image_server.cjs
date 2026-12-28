@@ -4,7 +4,7 @@
 const { spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
-const {startService, unusedPort} = require('./service_fixture.cjs');
+const {signalExit, startService, unusedPort} = require('./service_fixture.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -90,9 +90,7 @@ module.exports = function imageServer(prefix, api, lighttpd, px5g) {
         }).finally(async () => {
             for (const {child} of children.reverse()) {
                 if (child.exitCode !== null || child.signalCode !== null) continue;
-                const exited = once(child, 'exit');
-                child.kill('SIGTERM');
-                await exited;
+                await signalExit(child);
             }
             fs.rmSync(root, { recursive: true, force: true });
         });

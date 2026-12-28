@@ -4,6 +4,7 @@
 #include "config.h"
 #include "diagnostics_log.h"
 
+#include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include <assert.h>
 #include <errno.h>
@@ -46,8 +47,7 @@ ssize_t __wrap_pwrite(int fd, const void *buf, size_t count, off_t offset)
     if (pwrite_fail_at > 0 && ++pwrite_calls == pwrite_fail_at) {
         if (pwrite_fail_truncate_to >= 0)
             assert(ftruncate(fd, pwrite_fail_truncate_to) == 0);
-        errno = ENOSPC;
-        return -1;
+        return fail_syscall(ENOSPC);
     }
     return __real_pwrite(fd, buf, count, offset);
 }

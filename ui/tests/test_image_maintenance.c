@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
+#include "../../common/tests/fixture_fd.h"
 #include "binary_fixture.h"
 #include <dirent.h>
 static struct dirent *scan_readdir(DIR *dir);
@@ -205,10 +206,8 @@ ssize_t __real_pread(int fd, void *buffer, size_t length, off_t offset);
 ssize_t __wrap_pread(int fd, void *buffer, size_t length, off_t offset)
 {
     struct stat st;
-    if (atomic_load(&fail_stock_reads) && length > 64 && !fstat(fd, &st) && st.st_size == STOCK_ARCHIVE_SIZE) {
-        errno = EIO;
-        return -1;
-    }
+    if (atomic_load(&fail_stock_reads) && length > 64 && !fstat(fd, &st) && st.st_size == STOCK_ARCHIVE_SIZE)
+        return fail_syscall(EIO);
     return __real_pread(fd, buffer, length, offset);
 }
 

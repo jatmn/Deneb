@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
+#include "../../common/tests/fixture_fd.h"
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -63,8 +64,7 @@ int __wrap_fsync(int fd)
             int *interrupted = S_ISDIR(st.st_mode) ? &interrupted_dir : &interrupted_file;
             if (!*interrupted) {
                 *interrupted = 1;
-                errno = EINTR;
-                return -1;
+                return fail_syscall(EINTR);
             }
         }
         if (S_ISREG(st.st_mode) && !strcmp(fault, "stop-after-sync"))
@@ -86,18 +86,14 @@ int __wrap_fsync(int fd)
                                    !strcmp(fault, "replace-and-fail"))) {
             if (rename(stage, DENEB_MOTION_FW_DIR "/saved") != 0 || symlink("saved", stage) != 0)
                 _exit(98);
-            if (!strcmp(fault, "replace-and-fail")) {
-                errno = EIO;
-                return -1;
-            }
+            if (!strcmp(fault, "replace-and-fail"))
+                return fail_syscall(EIO);
         }
 #endif
         if ((S_ISDIR(st.st_mode) && !strcmp(fault, "1")) ||
             (S_ISREG(st.st_mode) && !strcmp(fault, "file")) ||
-            !strcmp(fault, "all")) {
-            errno = EIO;
-            return -1;
-        }
+            !strcmp(fault, "all"))
+            return fail_syscall(EIO);
     }
     return __real_fsync(fd);
 }

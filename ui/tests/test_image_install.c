@@ -18,10 +18,8 @@ static void after_copy(void);
 static bool fail_write;
 static ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offset)
 {
-    if (fail_write) {
-        errno = ENOSPC;
-        return -1;
-    }
+    if (fail_write)
+        return fail_syscall(ENOSPC);
     return pwrite(fd, buffer, length, offset);
 }
 #define pread test_pread

@@ -52,22 +52,30 @@ function trackSocket(socket) {
     socket.once('close', () => sockets.delete(socket));
 }
 
-function collect(response, resolve, reject) {
-    const chunks = [];
-    response.on('data', (chunk) => chunks.push(chunk));
-    response.once('error', reject);
-    response.once('end', () => resolve({
-        code: response.statusCode, headers: response.headers, data: Buffer.concat(chunks).toString()
-    }));
+// Proxy replies are UTF-8. Start the deadline only when the client finishes writing.
+function proxyRequest(port, pathname, options, timeout) {
+    let req;
+    const result = new Promise((resolve, reject) => {
+        req = request(port, pathname, options, response => {
+            const chunks = [];
+            response.on('data', chunk => chunks.push(chunk));
+            response.once('error', reject);
+            response.once('end', () => resolve({
+                code: response.statusCode, headers: response.headers, data: Buffer.concat(chunks).toString()
+            }));
+        });
+        req.once('error', reject);
+    });
+    function finish(body) {
+        req.setTimeout(DEADLINE_MS, () => req.destroy(new Error(timeout)));
+        req.end(body);
+        return result;
+    }
+    return {req, result, finish};
 }
 
 function get(port, pathname) {
-    return new Promise((resolve, reject) => {
-        const req = request(port, pathname, {}, (response) => collect(response, resolve, reject));
-        req.once('error', reject);
-        req.setTimeout(DEADLINE_MS, () => req.destroy(new Error('GET deadline exceeded for ' + pathname)));
-        req.end();
-    });
+    return proxyRequest(port, pathname, {}, 'GET deadline exceeded for ' + pathname).finish();
 }
 
 function localeBody(length) {
@@ -107,25 +115,31 @@ function pausedLocale(apiSocket, timeout = DEADLINE_MS) {
 }
 
 // A local Unix socket lets us split the proxy's upstream writes precisely.
-function stagedRequest(apiSocket, first) {
-    const socket = net.createConnection({ path: apiSocket });
+function stagedRequest(apiSocket, first, rest) {
+    const allowHalfOpen = rest !== undefined;
+    const socket = net.createConnection({ path: apiSocket, allowHalfOpen });
     trackSocket(socket);
     let data = '';
     const result = new Promise((resolve, reject) => {
         socket.setEncoding('utf8').on('data', chunk => { data += chunk; });
-        socket.once('error', reject);
+        if (allowHalfOpen) socket.on('error', reject);
+        else socket.once('error', reject);
         socket.once('end', () => resolve(data));
     });
     result.catch(() => {});
     if (first) socket.write(first);
     return {
         finish(last) {
-            assert.equal(data, '', 'API responded to an incomplete request');
-            socket.setTimeout(DEADLINE_MS, () => socket.destroy(new Error('API reply timed out')));
-            socket.end(last);
+            if (!allowHalfOpen) assert.equal(data, '', 'API responded to an incomplete request');
+            const timeout = allowHalfOpen ? 'Half-closed upload reply timed out' : 'API reply timed out';
+            socket.setTimeout(DEADLINE_MS, () => socket.destroy(new Error(timeout)));
+            // A complete POST may already have received its reply.
+            if (allowHalfOpen && !rest.length) socket.end();
+            else socket.end(allowHalfOpen ? rest : last);
             return result;
         },
-        result
+        result,
+        cancel: () => socket.destroy()
     };
 }
 
@@ -225,58 +239,30 @@ function expectUpload(reply, code, message) {
 function startUpload(port, body, filename, { chunked = false, declaredLength } = {}) {
     const payload = multipartPayload(body, filename);
     const split = Math.floor(payload.length / 2);
-    let req;
-    const result = new Promise((resolve, reject) => {
-        req = request(port, UPLOAD_PATH, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'multipart/form-data; boundary=' + boundary,
-                ...(chunked ? { 'Transfer-Encoding': 'chunked' } :
-                    { 'Content-Length': declaredLength ?? payload.length })
-            }
-        }, (response) => collect(response, resolve, reject));
-        req.once('error', reject);
-    });
+    const headers = { 'Content-Type': 'multipart/form-data; boundary=' + boundary,
+        ...(chunked ? { 'Transfer-Encoding': 'chunked' } :
+            { 'Content-Length': declaredLength ?? payload.length })
+    };
+    const {req, result, finish} = proxyRequest(port, UPLOAD_PATH, {method: 'POST', headers},
+        'Upload response deadline exceeded');
     // Cancellation rejects the client request before its response is awaited.
     result.catch(() => {});
     req.write(payload.subarray(0, split));
     return {
-        finish: () => {
-            req.setTimeout(DEADLINE_MS, () => req.destroy(new Error('Upload response deadline exceeded')));
-            req.end(payload.subarray(split));
-            return result;
-        },
+        finish: () => finish(payload.subarray(split)),
         cancel: () => req.destroy(),
         reset: () => req.socket.resetAndDestroy()
     };
 }
 
 function startSocketPost(apiSocket, pathname, contentType, firstBody, restBody, authorizations = []) {
-    const socket = net.createConnection({ path: apiSocket, allowHalfOpen: true });
-    trackSocket(socket);
-    const result = new Promise((resolve, reject) => {
-        socket.on('error', reject);
-        let response = '';
-        socket.setEncoding('utf8').on('data', (chunk) => { response += chunk; });
-        socket.once('end', () => resolve(response));
-    });
-    result.catch(() => {});
     const headers = 'POST ' + pathname + ' HTTP/1.1\r\n' +
         'Host: localhost\r\nConnection: close\r\n' +
         (pathname === '/api/v1/deneb/auth' ? 'X-Deneb-HTTPS: 1\r\n' : '') +
         authorizations.map((value) => 'Authorization: ' + value + '\r\n').join('') +
         'Content-Type: ' + contentType + '\r\n' +
         'Content-Length: ' + (firstBody.length + restBody.length) + '\r\n\r\n';
-    socket.write(Buffer.concat([Buffer.from(headers), firstBody]));
-    return {
-        finish: () => {
-            socket.setTimeout(DEADLINE_MS, () => socket.destroy(new Error('Half-closed upload reply timed out')));
-            // The service may have answered and closed once the body was complete.
-            if (restBody.length) socket.end(restBody); else socket.end();
-            return result;
-        },
-        cancel: () => socket.destroy()
-    };
+    return stagedRequest(apiSocket, Buffer.concat([Buffer.from(headers), firstBody]), restBody);
 }
 
 function startSocketUpload(apiSocket, archive, filename,
@@ -293,16 +279,10 @@ function halfClosedUpload(apiSocket, archive, filename) {
 
 async function enableAuth(port, password, root, apiSocket) {
     const pairing_code = execFileSync(apiBinary, ['--pair'], { cwd: root, encoding: 'utf8' }).trim();
-    const setup = (socketPath) => new Promise((resolve, reject) => {
-        const body = JSON.stringify({ password, auth_required: true, pairing_code });
-        const req = request(port, '/api/v1/deneb/setup', {
-            method: 'POST', socketPath,
-            headers: { 'Content-Type': 'application/json', 'Content-Length': body.length, 'X-Deneb-HTTPS': '1' }
-        }, (response) => collect(response, resolve, reject));
-        req.once('error', reject);
-        req.setTimeout(DEADLINE_MS, () => req.destroy(new Error('Auth setup timed out')));
-        req.end(body);
-    });
+    const body = JSON.stringify({ password, auth_required: true, pairing_code });
+    const headers = { 'Content-Type': 'application/json', 'Content-Length': body.length, 'X-Deneb-HTTPS': '1' };
+    const setup = socketPath => proxyRequest(port, '/api/v1/deneb/setup',
+        { method: 'POST', socketPath, headers }, 'Auth setup timed out').finish(body);
     // The stock HTTP proxy must strip the forged header. Only the direct
     // fixture connection represents the installed image's HTTPS proxy.
     assert.equal((await setup()).code, 403);
@@ -457,6 +437,8 @@ async function main() {
         assert.equal((await get(port, STATUS_PATH)).code, 200);
         await withinDeadline('REST client socket did not close', () => sockets.size === 0);
         const baseline = [process.pid, api.pid, proxy.pid].map(countDescriptors);
+        const atBaseline = owner => sockets.size === 0 &&
+            [process.pid, owner.pid, proxy.pid].every((pid, index) => countDescriptors(pid) === baseline[index]);
 
         let clients = Array.from({ length: SSE_CLIENTS }, () => liveStatus(port));
         await withinDeadline('Four SSE streams did not deliver initial status and ping through lighttpd', () =>
@@ -736,9 +718,7 @@ async function main() {
 
         const latestStatus = clients[0].lastEvent;
         for (const client of clients) client.close();
-        await withinDeadline('Client, API, or lighttpd descriptors did not return to idle', () =>
-            sockets.size === 0 &&
-            [process.pid, api.pid, proxy.pid].every((pid, index) => countDescriptors(pid) === baseline[index]));
+        await withinDeadline('Client, API, or lighttpd descriptors did not return to idle', () => atBaseline(api));
 
         const reconnected = liveStatus(port, token);
         await withinDeadline('Reconnected SSE stream missed the current status', () => {
@@ -746,9 +726,7 @@ async function main() {
             return reconnected.events === 1 && reconnected.lastEvent === latestStatus;
         });
         reconnected.close();
-        await withinDeadline('Reconnected SSE stream did not release its descriptors', () =>
-            sockets.size === 0 &&
-            [process.pid, api.pid, proxy.pid].every((pid, index) => countDescriptors(pid) === baseline[index]));
+        await withinDeadline('Reconnected SSE stream did not release its descriptors', () => atBaseline(api));
 
         const beforeRestart = Array.from({ length: SSE_CLIENTS }, () => liveStatus(port, token));
         await assertResponsive(port, beforeRestart, advanceStatus, 'before API restart');
@@ -779,9 +757,7 @@ async function main() {
         const afterRestart = Array.from({ length: SSE_CLIENTS }, () => liveStatus(port, restored.token));
         await assertResponsive(port, afterRestart, advanceStatus, 'after API restart');
         for (const client of afterRestart) client.close();
-        await withinDeadline('Restarted stack did not return to idle', () =>
-            sockets.size === 0 && [process.pid, restarted.pid, proxy.pid].every(
-                (pid, index) => countDescriptors(pid) === baseline[index]));
+        await withinDeadline('Restarted stack did not return to idle', () => atBaseline(restarted));
 
         const pendingBodyAtExit = startSocketUpload(apiSocket, archive, 'incomplete.ufp');
         await withinDeadline('No body received before abrupt exit', () => receiveBodies(restarted.pid).length === 1);
@@ -834,12 +810,6 @@ async function withUploadApi(test) {
 async function testThumbnailUploads({root, temp, apiSocket, start}) {
     const thumbnailPath = path.join(root, 'deneb-active-thumb.rgb565');
     const pendingJob = path.join(temp, 'deneb-cluster-print-job.json');
-    function acceptedUuid(reply) {
-        assert.match(reply, /^HTTP\/1\.1 201 Created\r\n/);
-        const {uuid} = JSON.parse(reply.slice(reply.indexOf('\r\n\r\n') + 4));
-        assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-        return uuid;
-    }
     async function preview(id, suffix = '/preview_image', code = 404, headers = {}) {
         const {status, headers: reply, data: body} = await localReply({
             socketPath: apiSocket, path: UPLOAD_PATH + '/' + id + suffix, headers
@@ -896,12 +866,20 @@ async function testThumbnailUploads({root, temp, apiSocket, start}) {
     assert.deepEqual(fs.readdirSync(temp), ['deneb-cluster-print-job.json.lock']);
     assert.equal(fs.existsSync(path.join(root, 'accepted-commands')), false);
     fs.rmdirSync(pendingJob + '.lock');
-    const skipped = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
-    assert.match(skipped, /^HTTP\/1\.1 201 Created\r\n/);
+    async function publish(name, payload) {
+        const response = await halfClosedUpload(apiSocket, payload, name + '.ufp');
+        assert.match(response, /^HTTP\/1\.1 201 Created\r\n/);
+        const {uuid} = JSON.parse(response.slice(response.indexOf('\r\n\r\n') + 4));
+        assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+        assert.equal(fs.readFileSync(path.join(spool, name + '.gcode'), 'utf8'), gcode);
+        assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
+        const [queued] = JSON.parse(fs.readFileSync(pendingJob));
+        assert.equal(queued.uuid, uuid);
+        return queued;
+    }
+    await publish('large-preview', archive);
     assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
     assert.equal(fs.existsSync(thumbnailPath), false);
-    assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
-    assert.equal(fs.readFileSync(path.join(root, 'spool/large-preview.gcode'), 'utf8'), gcode);
     fs.rmSync(pendingJob);
 
     const metadata = Array.from({ length: 255 }, (_, index) => {
@@ -912,10 +890,8 @@ async function testThumbnailUploads({root, temp, apiSocket, start}) {
 
     // The eligible image occupies the last record within the lookup budget.
     const eligible = upFilteredRgbaPng(2048, 512, [0xff000080, 0x00ff0080, 0x0000ff80, 0xffff0080]);
-    const mixed = await halfClosedUpload(apiSocket,
-        makeArchive([overBudget, eligible], metadata.slice(0, -2)), 'mixed-preview.ufp');
-    const id = acceptedUuid(mixed);
-    assert.equal(fs.readFileSync(path.join(root, 'spool/mixed-preview.gcode'), 'utf8'), gcode);
+    const queued = await publish('mixed-preview', makeArchive([overBudget, eligible], metadata.slice(0, -2)));
+    const id = queued.uuid;
     const expectedPreview = Buffer.alloc(116 * 116 * 2);
     const rowColors = [0x8021, 0x0421, 0x0031, 0x8421];
     for (let pixel = 0; pixel < 116 * 116; pixel++) {
@@ -926,9 +902,6 @@ async function testThumbnailUploads({root, temp, apiSocket, start}) {
         expectedPreview.writeUInt16LE(color, pixel * 2);
     }
     assert.deepEqual(fs.readFileSync(thumbnailPath), expectedPreview);
-    assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
-    const [queued] = JSON.parse(fs.readFileSync(pendingJob));
-    assert.equal(queued.uuid, id);
     // The panel slot can be replaced by a different source at any time.
     const replacement = path.join(root, 'other-thumb.rgb565');
     fs.writeFileSync(replacement, Buffer.alloc(expectedPreview.length, 0xff), {flag: 'wx'});
@@ -948,10 +921,10 @@ async function testThumbnailUploads({root, temp, apiSocket, start}) {
     for (const suffix of ['/action', '/preview/extra', '/preview_image/', '/../preview_image'])
         await preview(id, suffix);
     assert.deepEqual(JSON.parse(fs.readFileSync(pendingJob)), [queued]);
-    fs.writeFileSync(pendingJob, JSON.stringify([{...queued, deneb_tracker: queued.deneb_tracker + 1}]));
-    await preview(id);
-    fs.writeFileSync(pendingJob, JSON.stringify([{...queued, source: 'USB'}]));
-    await preview(id);
+    for (const change of [{deneb_tracker: queued.deneb_tracker + 1}, {source: 'USB'}]) {
+        fs.writeFileSync(pendingJob, JSON.stringify([{...queued, ...change}]));
+        await preview(id);
+    }
     fs.writeFileSync(pendingJob, JSON.stringify([queued]));
     await start('restarted preview socket');
     await preview(id);
@@ -959,14 +932,9 @@ async function testThumbnailUploads({root, temp, apiSocket, start}) {
     fs.rmSync(thumbnailPath);
     await preview(id);
 
-    const late = await halfClosedUpload(apiSocket,
-        makeArchive([eligible], metadata), 'late-preview.ufp');
-    const lateId = acceptedUuid(late);
+    const late = await publish('late-preview', makeArchive([eligible], metadata));
     assert.equal(fs.existsSync(thumbnailPath), false);
-    assert.equal(fs.readFileSync(path.join(root, 'spool/late-preview.gcode'), 'utf8'), gcode);
-    assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
-    assert.equal(JSON.parse(fs.readFileSync(pendingJob))[0].uuid, lateId);
-    await preview(lateId);
+    await preview(late.uuid);
     // No publication for Web or Digital Factory uploads, even on UUID reuse.
     const image = makeArchive([upFilteredRgbaPng(2, 2, [0xff0000ff])]);
     for (const route of [UPLOAD_PATH + '/', AUTH_UPLOAD_PATH, UPLOAD_PATH]) {

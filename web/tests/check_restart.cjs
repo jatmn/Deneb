@@ -2,12 +2,11 @@
 // Only the isolated HTTPS fixture links the recording restart substitute.
 'use strict';
 const assert = require('node:assert/strict');
-const {spawnSync} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const loadScripts = require('./load_scripts.cjs');
 
-module.exports = async function checkRestart(root, request, web, password, cycle) {
+module.exports = async function checkRestart(root, request, web, password, cycle, withLock) {
     const file = name => path.join(root, name);
     const lock = file('tmp/deneb-maintenance.lock');
     const pending = file('tmp/deneb-cluster-print-job.json');
@@ -78,13 +77,10 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     }
     for (const target of [lock, pending + '.lock']) {
         const offer = await prepare();
-        const fd = fs.openSync(target, 'a', 0o600);
-        try {
-            assert.equal(spawnSync('flock', ['-sn', '3'],
-                {stdio: ['ignore', 'ignore', 'ignore', fd]}).status, 0);
+        await withLock(target, '-sn', async () => {
             assert.equal((await send('PUT', offer)).status, 409);
             assert.equal((await send('POST', 'prepare')).status, 409);
-        } finally { fs.closeSync(fd); }
+        });
     }
     const queued = await prepare();
     fs.writeFileSync(pending, 'corrupt');

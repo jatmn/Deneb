@@ -506,57 +506,51 @@ static void test_plate_removal(void *pub)
     assert(!backend_zmq_get_cleanup_job(&job));
     /* Cura 5.13 shows Finished whenever elapsed reaches total, including
      * 0/0. Keep the removal prompt but show Aborted on a stopped print. */
-    const char stopped[] = "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Idle\","
-        "\"denebActive\":false,\"plateId\":\"987654321\","
-        "\"plateJobUuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
-    const int totals[] = {0, 120};
-    for (size_t i = 0; i < sizeof(totals) / sizeof(totals[0]); ++i) {
-        char frame[256];
-        publish_until(pub, active, DENEB_MANUAL_NONE);
-        snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"ABORT\","
-                 "\"denebActive\":true,\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\","
-                 "\"Ttot\":%d,\"Tleft\":0}", totals[i]);
-        publish_until(pub, frame, DENEB_MANUAL_NONE);
-        assert(state.time_total == totals[i] && state.time_left == 0);
-        publish_until(pub, stopped, DENEB_MANUAL_COMPLETE);
-        assert(!backend_zmq_has_active_job());
-        assert(backend_zmq_get_cleanup_job(&job));
-        assert(!strcmp(job.state, "wait_cleanup"));
-        assert(job.time_elapsed >= 0 && job.time_elapsed < job.time_total);
-        publish_manual_until(pub, DENEB_MANUAL_NONE);
-        assert(!backend_zmq_get_cleanup_job(&job));
-    }
-    /* The service can end a print like Stop does. The reason stays for our own
-     * pages, and stock clients still get the removal prompt. A controller
-     * fault never looks like a print that waits for its removal. */
-    const struct { const char *key, *category; bool prompt; } ends[] = {
-        {"bed_timeout", "heating", true}, {"nozzle_timeout", "heating", true},
-        {"job_unreadable", "storage", true}, {"serial_fault", "transport", false},
+    const struct {
+        int total;
+        const char *key, *category;
+        bool prompt;
+    } stops[] = {
+        {0, NULL, NULL, true}, {120, NULL, NULL, true},
+        /* A service stop keeps the reason while stock clients see removal.
+         * A controller fault must never look like a print awaiting removal. */
+        {120, "bed_timeout", "heating", true}, {120, "nozzle_timeout", "heating", true},
+        {120, "job_unreadable", "storage", true}, {120, "serial_fault", "transport", false}
     };
-    for (size_t i = 0; i < sizeof(ends) / sizeof(ends[0]); ++i) {
-        char reason[128], frame[512];
-        snprintf(reason, sizeof(reason), "\"denebErrorKey\":\"%s\",\"denebErrorCategory\":\"%s\","
-                 "\"denebErrorDetail\":\"too slow\"", ends[i].key, ends[i].category);
+    for (size_t i = 0; i < sizeof(stops) / sizeof(stops[0]); ++i) {
+        char reason[128] = "", frame[512];
+        const char *key = stops[i].key;
+        if (key)
+            snprintf(reason, sizeof(reason), ",\"denebErrorKey\":\"%s\",\"denebErrorCategory\":\"%s\","
+                     "\"denebErrorDetail\":\"too slow\"", key, stops[i].category);
         publish_until(pub, active, DENEB_MANUAL_NONE);
         snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"req\":\"ABORT\",\"denebActive\":true,"
-                 "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\",\"Ttot\":120,\"Tleft\":0,%s}", reason);
+                 "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\",\"Ttot\":%d,\"Tleft\":0%s}",
+                 stops[i].total, reason);
         publish_until(pub, frame, DENEB_MANUAL_NONE);
+        assert(state.time_total == stops[i].total && state.time_left == 0);
         snprintf(frame, sizeof(frame), "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Idle\","
                  "\"denebActive\":false,\"plateId\":\"987654321\","
-                 "\"plateJobUuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\",%s}", reason);
+                 "\"plateJobUuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"%s}", reason);
         publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
-        publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
-        assert(state.has_error && !strcmp(state.error_key, ends[i].key));
-        assert(!strcmp(backend_zmq_get_status_label(), "error"));
-        assert(!strcmp(backend_zmq_get_client_status_label(), ends[i].prompt ? "printing" : "error"));
-        assert(backend_zmq_get_cleanup_job(&job) == ends[i].prompt);
-        if (ends[i].prompt) {
+        if (key) {
+            publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+            assert(state.has_error && !strcmp(state.error_key, key));
+            assert(!strcmp(backend_zmq_get_status_label(), "error"));
+            assert(!strcmp(backend_zmq_get_client_status_label(), stops[i].prompt ? "printing" : "error"));
+        } else {
+            assert(!backend_zmq_has_active_job());
+        }
+        assert(backend_zmq_get_cleanup_job(&job) == stops[i].prompt);
+        if (stops[i].prompt) {
             assert(!strcmp(job.state, "wait_cleanup") && !strcmp(job.name, "fixture.gcode"));
             assert(job.time_elapsed >= 0 && job.time_elapsed < job.time_total);
         }
-        expire_status();
-        assert(!backend_zmq_get_cleanup_job(&job));
-        assert(strcmp(backend_zmq_get_client_status_label(), "printing"));
+        if (key) {
+            expire_status();
+            assert(!backend_zmq_get_cleanup_job(&job));
+            assert(strcmp(backend_zmq_get_client_status_label(), "printing"));
+        }
         publish_manual_until(pub, DENEB_MANUAL_NONE);
         assert(!backend_zmq_get_cleanup_job(&job));
     }
@@ -683,16 +677,21 @@ static void test_job_warning(void *pub, uint64_t *previous)
     }
 }
 
+/* Fill a field with characters that each need two bytes on the wire. */
+static void fill_quotes(char *field, size_t size)
+{
+    memset(field, '"', size - 1);
+    field[size - 1] = '\0';
+}
+
 static void test_long_status_event(void *pub, uint64_t *previous)
 {
     char filename[128], firmware[64], machine[16];
     char file_json[256], firmware_json[128], machine_json[32];
     memset(filename, '"', sizeof(filename) - sizeof(".gcode"));
     memcpy(filename + sizeof(filename) - sizeof(".gcode"), ".gcode", sizeof(".gcode"));
-    memset(firmware, '"', sizeof(firmware) - 1);
-    firmware[sizeof(firmware) - 1] = '\0';
-    memset(machine, '"', sizeof(machine) - 1);
-    machine[sizeof(machine) - 1] = '\0';
+    fill_quotes(firmware, sizeof(firmware));
+    fill_quotes(machine, sizeof(machine));
     deneb_json_escape_string(filename, file_json, sizeof(file_json));
     deneb_json_escape_string(firmware, firmware_json, sizeof(firmware_json));
     deneb_json_escape_string(machine, machine_json, sizeof(machine_json));
@@ -800,13 +799,9 @@ static void test_job_run(void *pub, uint64_t *previous)
      * interfaces carry it exactly, and a run change alone is an update. */
     const char *runs[] = {"18446744073709551615", "18446744073709551614", NULL};
     for (size_t i = 0; i < 3; ++i) {
-        char frame[256], rest[DENEB_PRINTER_ROOT_CAP], expected[48];
-        snprintf(frame, sizeof(frame),
-                 "10001<{\"manualId\":\"9\",\"manualState\":%d,\"req\":\"%s\","
-                 "\"file\":\"same.gcode\"%s%s%s}", (int)DENEB_MANUAL_COMPLETE,
-                 DENEB_PRINT_REQ_PAUSED, runs[i] ? ",\"jobRun\":\"" : "",
-                 runs[i] ? runs[i] : "", runs[i] ? "\"" : "");
-        publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
+        char extra[48] = "", rest[DENEB_PRINTER_ROOT_CAP], expected[48];
+        if (runs[i]) snprintf(extra, sizeof(extra), "\"jobRun\":\"%s\"", runs[i]);
+        publish_complete(pub, "\"req\":\"" DENEB_PRINT_REQ_PAUSED "\",\"file\":\"same.gcode\"", extra);
         const char *event = next_event(previous, __func__);
         read_rest(rest);
         if (runs[i]) {
@@ -816,13 +811,6 @@ static void test_job_run(void *pub, uint64_t *previous)
             assert(!strstr(event, "job_run") && !strstr(rest, "job_run"));
         }
     }
-}
-
-/* Fill a field with characters that each need two bytes on the wire. */
-static void fill_quotes(char *field, size_t size)
-{
-    memset(field, '"', size - 1);
-    field[size - 1] = '\0';
 }
 
 /* The largest possible event must still be served: an event that does not

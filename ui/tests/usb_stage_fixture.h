@@ -2,6 +2,7 @@
 #ifndef DENEB_TEST_USB_STAGE_FIXTURE_H
 #define DENEB_TEST_USB_STAGE_FIXTURE_H
 
+#include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include "print_usb_stage.h"
 #include <errno.h>
@@ -16,8 +17,7 @@ int __wrap_fstatat(int fd, const char *name, struct stat *st, int flags)
 {
     if (stage_lookup_fails && !strcmp(name, DENEB_PRINT_JOB_USB_STAGE_FILE)) {
         stage_lookup_fails = false;
-        errno = EIO;
-        return -1;
+        return fail_syscall(EIO);
     }
     return __real_fstatat(fd, name, st, flags);
 }

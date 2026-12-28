@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
-const {previewCertificate, unusedPort} = require('./service_fixture.cjs');
+const {previewCertificate, signalExit, unusedPort} = require('./service_fixture.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
@@ -116,11 +116,7 @@ async function dashboard(owner, lighttpd, openssl) {
         assert.fail(`Preview connections did not drain to idle. API had ${apiCount} descriptors, expected ${apiBase}. ` +
             `Proxy had ${proxyCount}, expected ${proxyBase}.`);
     } finally {
-        if (proxy.exitCode === null && proxy.signalCode === null) {
-            const exit = once(proxy, 'exit');
-            proxy.kill();
-            await exit;
-        }
+        if (proxy.exitCode === null && proxy.signalCode === null) await signalExit(proxy);
     }
 }
 
@@ -176,25 +172,22 @@ esac
         for (const url of ['/api/v1/deneb/settings', '/api/v1/printer/status', '/api/v1/deneb/admin/activity',
             '/cluster-api/v1/print_jobs', '/api/v1/deneb/print_jobs'])
             assert.equal(await request('GET', url), 404, url);
-        assert.equal(await request('PUT', '/api/v1/deneb/admin/reject-job-warnings', {
-            'Content-Length': 2, 'Content-Type': 'text/plain'
-        }, 'on'), 405);
-        assert.equal(fs.existsSync(path.join(cwd, 'etc/deneb/reject-job-warnings')), false);
+        async function refuse(method, name, body) {
+            const headers = {'Content-Length': body.length, 'Content-Type': 'text/plain'};
+            assert.equal(await request(method, '/api/v1/deneb/admin/' + name, headers, body), 405);
+        }
+        async function refusePreference(name) {
+            await refuse('PUT', name, 'on');
+            assert.equal(fs.existsSync(path.join(cwd, 'etc/deneb', name)), false);
+        }
+        await refusePreference('reject-job-warnings');
         for (const method of ['PUT', 'DELETE', 'POST'])
             assert.equal(await request(method, '/api/v1/print_job', {'Content-Length': 2}, '{}'), 405);
         assert.equal(await request('GET', '/api/v1/deneb/admin'), 404);
-        assert.equal(await request('PUT', '/api/v1/deneb/admin/touch-sound', {
-            'Content-Length': 2, 'Content-Type': 'text/plain'
-        }, 'on'), 405);
-        assert.equal(fs.existsSync(path.join(cwd, 'etc/deneb/touch-sound')), false);
-        for (const method of ['POST', 'PUT'])
-            assert.equal(await request(method, '/api/v1/deneb/admin/restart', {
-                'Content-Length': 7, 'Content-Type': 'text/plain'
-            }, 'prepare'), 405);
-        for (const method of ['POST', 'PUT'])
-            assert.equal(await request(method, '/api/v1/deneb/admin/usb', {
-                'Content-Length': 2, 'Content-Type': 'text/plain'
-            }, '0\n'), 405);
+        await refusePreference('touch-sound');
+        for (const [name, body] of [['restart', 'prepare'], ['usb', '0\n']])
+            for (const method of ['POST', 'PUT'])
+                await refuse(method, name, body);
         const body = '--test--\r\n';
         assert.equal(await request('POST', '/api/v1/print_job', {
             'Content-Length': body.length,
@@ -204,11 +197,7 @@ esac
             !['activity', 'deneb-admin.lock', 'deneb-maintenance.lock'].includes(name)), []);
         assert(!fs.existsSync(path.join(cwd, 'pair')));
     } finally {
-        if (child && child.exitCode === null && child.signalCode === null) {
-            const exit = once(child, 'exit');
-            child.kill();
-            await exit;
-        }
+        if (child && child.exitCode === null && child.signalCode === null) await signalExit(child);
         fs.rmSync(cwd, {recursive: true, force: true});
     }
 }

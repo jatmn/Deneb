@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
+#include "../../common/tests/fixture_fd.h"
 #include "binary_fixture.h"
 #include "tls_fingerprint.h"
 #include "sha256.h"
@@ -34,8 +35,7 @@ ssize_t __wrap_read(int fd, void *buf, size_t count)
         return __real_read(fd, buf, count);
     if (eintr_reads > 0) {
         eintr_reads--;
-        errno = EINTR;
-        return -1;
+        return fail_syscall(EINTR);
     }
     if (!watched_buf)
         watched_buf = buf;
@@ -43,8 +43,7 @@ ssize_t __wrap_read(int fd, void *buf, size_t count)
     if (read_budget == 0) {
         if (!read_error)
             return 0;
-        errno = read_error;
-        return -1;
+        return fail_syscall(read_error);
     }
     ssize_t n = __real_read(fd, buf, count < read_budget ? count : read_budget);
     if (n > 0) {

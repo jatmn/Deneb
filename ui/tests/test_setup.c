@@ -4,6 +4,7 @@
  * branches that the screenshot backend omits. Drivers and IPC stay local. */
 #undef BACKEND_COMM_STUB
 #define main deneb_main
+#include "../../common/tests/fixture_fd.h"
 #include "../src/main.c"
 #undef main
 #include "../src/screens/screen_setup.c"
@@ -92,8 +93,7 @@ pid_t __wrap_waitpid(pid_t pid, int *status, int options)
         /* Only a normal reply carries a status. A save that reaps without
          * one has timed out and killed the child it was meant to lose. */
         assert(status && WIFEXITED(*status) && !WEXITSTATUS(*status));
-        errno = ECHILD;
-        return -1;
+        return fail_syscall(ECHILD);
     }
     return result;
 }
@@ -123,8 +123,7 @@ int __wrap_fsync(int fd)
             return __real_fsync(fd);
         }
         fail_sync = 0;
-        errno = EIO;
-        return -1;
+        return fail_syscall(EIO);
     }
     return __real_fsync(fd);
 }

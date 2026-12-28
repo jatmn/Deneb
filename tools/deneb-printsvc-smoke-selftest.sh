@@ -410,6 +410,12 @@ reject_smoke smoke_rejects_physical_bundle physical-bundle-gate \
     'phase=physical-bundle-safety-gate .*rc=2 .*reason=missing_physical_bundle_ok .*count=2' \
     --physical-ok --heat --motion
 
+# If the fixture guard is lost, fall through only to the offline parser test.
+for kind in complete active representative preheat-abort; do
+    reject_smoke "reject_empty_$kind" "empty-$kind" \
+        "phase=make-$kind-fixture path= .*rc=1$" "--make-$kind-fixture" '' --summary-parser-selftest
+done
+
 complete="$TMP_DIR/z-complete.gcode"
 run_smoke z-complete --make-complete-fixture "$complete" 24
 require_count "$complete" '^G1 Z' 24

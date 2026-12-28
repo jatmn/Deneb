@@ -2,6 +2,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const {execFileSync, spawn} = require('node:child_process');
+const {once} = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
@@ -27,6 +28,13 @@ function startService(binary, args, cwd, env, captureOutput = false) {
     });
     service.done.catch(() => {}); // A writer can fail before its caller awaits it.
     return service;
+}
+
+// Several fixtures check the exact exit signal or restart on exit, before close.
+function signalExit(child, signal = 'SIGTERM') {
+    const exited = once(child, 'exit');
+    child.kill(signal);
+    return exited;
 }
 
 async function stopService(service, timeout) {
@@ -89,4 +97,4 @@ function previewCertificate(root, openssl, stdio) {
     return fs.readFileSync(path.join(root, 'cert'), 'utf8');
 }
 
-module.exports = {startService, stopService, localReply, previewCertificate, pollEvery, unusedPort};
+module.exports = {signalExit, startService, stopService, localReply, previewCertificate, pollEvery, unusedPort};

@@ -137,10 +137,8 @@ static int mock_stat(const char *path, struct stat *st)
     assert(sscanf(path, "/dev/sd%c1%c", &letter, &end) == 1 && letter >= 'a' && letter <= 'p');
     if (identity_fixture)
         second_disk = access("earlier", F_OK) ? 0 : 'a';
-    if (no_partition || (letter != disk && letter != second_disk)) {
-        errno = ENOENT;
-        return -1;
-    }
+    if (no_partition || (letter != disk && letter != second_disk))
+        return fail_syscall(ENOENT);
     *st = (struct stat){.st_mode=S_IFBLK, .st_rdev=makedev(8, first_partition(letter))};
     return 0;
 }
@@ -195,10 +193,8 @@ static int mock_ioctl(int fd, unsigned long request, void *out)
         return 0;
     }
     assert(request == BLKGETDISKSEQ);
-    if (fd != partition_fd || !same_object(fd, partition_file)) {
-        errno = ENOTTY;
-        return -1;
-    }
+    if (fd != partition_fd || !same_object(fd, partition_file))
+        return fail_syscall(ENOTTY);
     *(unsigned long long *)out = sequence;
     return 0;
 }
