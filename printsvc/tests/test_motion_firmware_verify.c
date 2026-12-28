@@ -869,6 +869,13 @@ static void expect_eof_and_close(int fd)
     assert(close(fd) == 0);
 }
 
+static size_t queued_bytes(int fd)
+{
+    int count;
+    assert(ioctl(fd, FIONREAD, &count) == 0 && count >= 0);
+    return (size_t)count;
+}
+
 /* Leave exactly one byte free so assertion succeeds but release must wait. */
 static size_t prefill_reset_pipe(int reset_pipe[2], uint8_t value)
 {
@@ -1703,12 +1710,11 @@ int main(int argc, char **argv)
     verify_case(binary, image_path, PEER_MISMATCH, "Flash mismatch at byte 0x3dfff\n", 10);
 
     /* CLI and descriptor validation failures. */
-    const char *bad_pos_arg[] = { "unexpected.hex", NULL };
-    run_offline(binary, bad_pos_arg, image_path, NO_RESET, "Usage: ", 2, false);
-    const char *bad_baud_low[] = { "--baud", "1200", NULL };
-    run_offline(binary, bad_baud_low, image_path, NO_RESET, "Usage: ", 2, false);
-    const char *bad_baud_txt[] = { "--baud", "115200x", NULL };
-    run_offline(binary, bad_baud_txt, image_path, NO_RESET, "Usage: ", 2, false);
+    const char *invalid[][3] = {
+        {"unexpected.hex"}, {"--baud", "1200"}, {"--baud", "115200x"}
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i)
+        run_offline(binary, invalid[i], image_path, NO_RESET, "Usage: ", 2, false);
     const char *baud_on_socket[] = { "--baud", "115200", NULL };
     run_offline(binary, baud_on_socket, image_path, NO_RESET,
                 "Option --baud requires a serial TTY on stdin\n", 2, true);
@@ -1819,17 +1825,18 @@ int main(int argc, char **argv)
     run_socket_session(binary, write_cache_args, image_path, cache_path, SIM_WRITE_OK_COMPACT, program_ok, 0);
     expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_PROGRAM_REQUIRED);
 
-    /* Interrupted and failed writes also leave the old receipt invalidated. */
-    write_image(cache_path, hash, strlen(hash));
-    expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH);
-    run_socket_session(binary, write_cache_args, image_path, cache_path, SIM_WRITE_DISCONNECT_MIDWRITE,
-                       "Controller disconnected\n", 7);
-    expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_PROGRAM_REQUIRED);
-
-    write_image(cache_path, hash, strlen(hash));
-    run_socket_session(binary, write_cache_args, image_path, cache_path, SIM_WRITE_PROGRAM_FAIL,
-                       "Controller flash programming failed\n", 13);
-    expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_PROGRAM_REQUIRED);
+    /* A receipt for the old image cannot survive either failed write. */
+    static const struct { sim_mode_t mode; const char *message; int code; } failures[] = {
+        {SIM_WRITE_DISCONNECT_MIDWRITE, "Controller disconnected\n", 7},
+        {SIM_WRITE_PROGRAM_FAIL, "Controller flash programming failed\n", 13}
+    };
+    for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
+        write_image(cache_path, hash, strlen(hash));
+        expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH);
+        run_socket_session(binary, write_cache_args, image_path, cache_path,
+                           failures[i].mode, failures[i].message, failures[i].code);
+        expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_PROGRAM_REQUIRED);
+    }
 
     /* Real Linux PTY serial transport, reset GPIO pulse, noise/retry, and flock exclusion. */
     const char *pty_read_args[] = { "--baud", "115200", "--reset", NULL };
@@ -1860,100 +1867,61 @@ int main(int argc, char **argv)
     check_verifier_lock(binary, image_path, NULL);
 
     const char *reset_session[] = { "--session", "--reset", NULL };
-    /*
-     * Reset GPIO release retry: fill a non-blocking reset pipe so exactly 1
-     * byte remains free in its final buffer page; asserting '0' succeeds
-     * immediately and fills the pipe, forcing releasing '1' to hit EAGAIN and
-     * retry until the reader drains the pipe.
-     */
-    {
+    /* Let the first reset release retry after EAGAIN. Stall the second
+     * through its deadline, then close the last reader to provoke EPIPE. */
+    enum { RETRY, TIMEOUT, BROKEN };
+    for (int fault = RETRY; fault <= BROKEN; ++fault) {
         socket_fds_t fds = open_socket_fds(RESET_PIPE);
-        assert(fcntl(fds.reset[1], F_SETFL, O_NONBLOCK) == 0);
-
-        size_t prefilled = prefill_reset_pipe(fds.reset, 'X');
-
-        int avail_before = 0;
-        assert(ioctl(fds.reset[0], FIONREAD, &avail_before) == 0);
-        assert((size_t)avail_before == prefilled);
-
-        pid_t child = start_socket(&fds, binary, reset_session, image_path, NULL, NO_CACHE);
-        close(fds.reset[1]);
-
-        /* Synchronize on observed '0' assertion (+1 byte), then wait past RESET_HOLD_MS. */
-        int avail_mid = 0;
-        int64_t wait_deadline = clock_ms(CLOCK_MONOTONIC) + 2000;
-        for (;;) {
-            assert(ioctl(fds.reset[0], FIONREAD, &avail_mid) == 0);
-            if ((size_t)avail_mid >= prefilled + 1)
-                break;
-            assert(clock_ms(CLOCK_MONOTONIC) < wait_deadline);
-            const struct timespec step = { .tv_sec = 0, .tv_nsec = 5000000L };
-            assert(nanosleep(&step, NULL) == 0);
+        int reader = fds.reset[0], writer = fds.reset[1];
+        size_t filled = 0;
+        if (fault != BROKEN) {
+            int flags = fcntl(writer, F_GETFL);
+            assert(flags >= 0 && !(flags & O_NONBLOCK));
+            assert(!fcntl(writer, F_SETFL, flags | O_NONBLOCK));
+            filled = prefill_reset_pipe(fds.reset, fault == RETRY ? 'X' : 'Y');
+            assert(queued_bytes(reader) == filled);
+            if (fault == TIMEOUT)
+                assert(!fcntl(writer, F_SETFL, flags));
         }
-        assert((size_t)avail_mid == prefilled + 1);
-        const struct timespec wait_hold = { .tv_sec = 0, .tv_nsec = 30000000L };
-        assert(nanosleep(&wait_hold, NULL) == 0);
-        assert(ioctl(fds.reset[0], FIONREAD, &avail_mid) == 0);
-        assert((size_t)avail_mid == prefilled + 1);
-
-        drain_prefill(fds.reset[0], prefilled);
-        uint8_t levels[2] = { 0, 0 };
-        read_exact(fds.reset[0], levels, 2);
-        assert(levels[0] == '0' && levels[1] == '1');
-        assert(close(fds.reset[0]) == 0);
-
-        simulate_bootloader(fds.peer[0], SIM_SESSION_READ_OK, -1, image_path, NULL);
-        expect_eof_and_close(fds.peer[0]);
-        collect_child(child, fds.output[0], readback_ok, 0, true);
-    }
-
-    /* Blocking reset fd that stalls on release must hit bounded deadline and restore flags. */
-    {
-        socket_fds_t fds = open_socket_fds(RESET_PIPE);
-
-        /* Pre-fill using temporary O_NONBLOCK, then restore blocking mode before exec. */
-        int orig_flags = fcntl(fds.reset[1], F_GETFL);
-        assert(orig_flags >= 0 && !(orig_flags & O_NONBLOCK));
-        assert(fcntl(fds.reset[1], F_SETFL, orig_flags | O_NONBLOCK) == 0);
-        size_t prefilled = prefill_reset_pipe(fds.reset, 'Y');
-        assert(fcntl(fds.reset[1], F_SETFL, orig_flags) == 0);
-
         pid_t child = start_socket(&fds, binary, reset_session, image_path, NULL, NO_CACHE);
-
-        int64_t t0 = clock_ms(CLOCK_MONOTONIC);
-        collect_child(child, fds.output[0], reset_failure, 12, true);
-        assert(clock_ms(CLOCK_MONOTONIC) - t0 < 2000);
-        int after_flags = fcntl(fds.reset[1], F_GETFL);
-        assert(after_flags >= 0 && !(after_flags & O_NONBLOCK));
-
-        /* Confirm '0' actually landed in the last free byte before '1' timed out. */
-        int avail_after = 0;
-        assert(ioctl(fds.reset[0], FIONREAD, &avail_after) == 0);
-        assert((size_t)avail_after == prefilled + 1);
-        drain_prefill(fds.reset[0], prefilled);
-        uint8_t asserted = 0;
-        read_exact(fds.reset[0], &asserted, 1);
-        assert(asserted == '0');
-
+        if (fault == TIMEOUT) {
+            int64_t start = clock_ms(CLOCK_MONOTONIC);
+            collect_child(child, fds.output[0], reset_failure, 12, true);
+            assert(clock_ms(CLOCK_MONOTONIC) - start < 2000);
+            int flags = fcntl(writer, F_GETFL);
+            assert(flags >= 0 && !(flags & O_NONBLOCK));
+        } else {
+            assert(!close(writer));
+        }
+        if (fault == RETRY) {
+            /* Wait past RESET_HOLD_MS with the last byte occupied by '0'. */
+            int64_t deadline = clock_ms(CLOCK_MONOTONIC) + 2000;
+            while (queued_bytes(reader) < filled + 1) {
+                assert(clock_ms(CLOCK_MONOTONIC) < deadline);
+                assert(!nanosleep(&(struct timespec){.tv_nsec = 5000000L}, NULL));
+            }
+            assert(queued_bytes(reader) == filled + 1);
+            assert(!nanosleep(&(struct timespec){.tv_nsec = 30000000L}, NULL));
+        }
+        if (filled) {
+            assert(queued_bytes(reader) == filled + 1);
+            drain_prefill(reader, filled);
+        }
+        uint8_t levels[2];
+        read_exact(reader, levels, fault == RETRY ? 2 : 1);
+        assert(levels[0] == '0');
+        assert(!close(reader));
+        if (fault == RETRY) {
+            assert(levels[1] == '1');
+            simulate_bootloader(fds.peer[0], SIM_SESSION_READ_OK, -1, image_path, NULL);
+        }
         expect_eof_and_close(fds.peer[0]);
-        assert(close(fds.reset[1]) == 0);
-        assert(close(fds.reset[0]) == 0);
-    }
-
-    /* Reset release failure (EPIPE after '0') must fail closed before STK500v2 traffic. */
-    {
-        socket_fds_t fds = open_socket_fds(RESET_PIPE);
-
-        pid_t child = start_socket(&fds, binary, reset_session, image_path, NULL, NO_CACHE);
-        close(fds.reset[1]);
-
-        uint8_t lv0 = 0;
-        read_exact(fds.reset[0], &lv0, 1);
-        assert(lv0 == '0');
-        assert(close(fds.reset[0]) == 0);
-
-        expect_eof_and_close(fds.peer[0]);
-        collect_child(child, fds.output[0], reset_failure, 12, true);
+        if (fault == TIMEOUT)
+            assert(!close(writer));
+        else if (fault == BROKEN)
+            collect_child(child, fds.output[0], reset_failure, 12, true);
+        else
+            collect_child(child, fds.output[0], readback_ok, 0, true);
     }
 
     /*

@@ -41,6 +41,24 @@ check_rejection() {
     printf 'PASS: rejects %s\n' "$label"
 }
 
+# Copy the baseline at each reset so changes to files or modes stay local.
+seed_clean() {
+    rm -rf "$1"
+    cp -a "$tmp/clean-rootfs" "$1"
+}
+
+# Stripped host executables for the policy and no-Python scans. Only the
+# fixed marker strings differ between these small binaries.
+marker_elf() {
+    local output=$1
+    shift
+    {
+        printf '%s\n' '#include <stdio.h>' 'int main(void) {'
+        printf '    puts("%s");\n' "$@"
+        printf '%s\n' '    return 0;' '}'
+    } | cc -O2 -s -x c -o "$output" -
+}
+
 if [[ ${BASH_SOURCE[0]:-$0} != "$0" ]]; then
     return
 fi
@@ -304,34 +322,14 @@ for mode in installed ram; do
 done
 echo 'PASS: only opted-in installed packages enable the manual release check'
 
-# Build small host ELF fixtures mimicking wpa_supplicant builds.
-cat > "$tmp/wpa.c" <<'EOF'
-#include <stdio.h>
-static const char sae[] = "sae_password";
-#ifdef EXTRA_MARKER
-static const char extra[] = EXTRA_MARKER;
-#endif
-int main(void) {
-#ifdef NO_SAE
-    puts("WPA-PSK");
-#else
-    puts(sae);
-#endif
-#ifdef EXTRA_MARKER
-    puts(extra);
-#endif
-    return 0;
-}
-EOF
-
 # Exercise the same inspect-only build as the RAM package, using only files.
 src="$script_dir/../printsvc/src/motion_firmware_verify.c"
 common="$script_dir/../common/print"
 cc_pids=()
-cc -O2 -s -o "$tmp/wpa_clean" "$tmp/wpa.c" & cc_pids+=($!)
-cc -O2 -s '-DEXTRA_MARKER="AP-ENABLED "' -o "$tmp/wpa_with_ap" "$tmp/wpa.c" & cc_pids+=($!)
-cc -O2 -s '-DEXTRA_MARKER="MESH-GROUP-STARTED"' -o "$tmp/wpa_with_mesh" "$tmp/wpa.c" & cc_pids+=($!)
-cc -O2 -s -DNO_SAE -o "$tmp/wpa_no_sae" "$tmp/wpa.c" & cc_pids+=($!)
+marker_elf "$tmp/wpa_clean" sae_password & cc_pids+=($!)
+marker_elf "$tmp/wpa_with_ap" sae_password 'AP-ENABLED ' & cc_pids+=($!)
+marker_elf "$tmp/wpa_with_mesh" sae_password MESH-GROUP-STARTED & cc_pids+=($!)
+marker_elf "$tmp/wpa_no_sae" WPA-PSK & cc_pids+=($!)
 cc -O2 -s -DDENEB_AVR_INSPECT_ONLY -o "$tmp/inspect" "$src" & cc_pids+=($!)
 cc -O2 -s -DDENEB_AVR_PROBE_ONLY -o "$tmp/probe" "$src" & cc_pids+=($!)
 cc -O2 -s -DDENEB_AVR_PROGRAM_STOCK -I"$common" -o "$tmp/program" "$src" "$common/sha256.c" & cc_pids+=($!)
@@ -448,11 +446,6 @@ build_rootfs() {
     printf '%s\n' /usr/bin/usign /usr/share/deneb/update-key.pub >> "$dir/usr/bin/deneb-ui"
 }
 
-# Copy the baseline at each reset so changes to files or modes stay local.
-seed_clean() {
-    rm -rf "$1"
-    cp -a "$tmp/clean-rootfs" "$1"
-}
 build_rootfs "$tmp/clean-rootfs"
 
 # The licence notices index every package of the manifest a case uses.
