@@ -410,6 +410,12 @@ static void pause_job(void)
     c.most_filament = c.filament;
 }
 
+static void pause_and_wait(void)
+{
+    pause_job();
+    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+}
+
 static void resume_job(void)
 {
     char reply[256];
@@ -432,6 +438,12 @@ static void wait_resumed(void)
         (void)deneb_print_service_poll_job(&svc);
         controller_run();
     }
+}
+
+static void resume_and_wait(void)
+{
+    resume_job();
+    wait_resumed();
 }
 
 static void print_rest(void)
@@ -464,6 +476,13 @@ static void check_print(void)
             assert(fabsf(a->to[axis] - b->to[axis]) < 0.001f);
         }
     }
+}
+
+static void finish_and_compare(void)
+{
+    print_rest();
+    check_print();
+    end();
 }
 
 static void check_parked(float lift_to, float pulled_back)
@@ -517,8 +536,7 @@ static void test_every_line(const char *job, int first)
             top = at->to[Z];
         start(job);
         print_lines(line);
-        pause_job();
-        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+        pause_and_wait();
         float z = c.job[c.job_lines - 1].to[Z];
         if (line < first)
             check_held(60);
@@ -533,9 +551,7 @@ static void test_every_line(const char *job, int first)
         c.most_filament = c.job[c.job_lines - 1].to[E];
         wait_resumed();
         assert(c.nozzle >= 200);
-        print_rest();
-        check_print();
-        end();
+        finish_and_compare();
     }
 }
 
@@ -604,18 +620,14 @@ static void test_lift(void)
         print_lines(reference_lines - 5);
         /* A second and third pause at the same height go no higher. */
         for (int again = 0; again < 3; again++) {
-            pause_job();
-            RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+            pause_and_wait();
             if (cases[i].z > 0)
                 check_parked(cases[i].z, 16.5f);
             else
                 check_held(60);
-            resume_job();
-            wait_resumed();
+            resume_and_wait();
         }
-        print_rest();
-        check_print();
-        end();
+        finish_and_compare();
     }
 }
 
@@ -629,14 +641,10 @@ static void test_cold_nozzle(void)
     print_lines(3);
     for (int i = 0; i < 60; i++) /* let it cool behind an unanswered poll */
         c.nozzle = toward(c.nozzle, 150, 0, 2);
-    pause_job();
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    pause_and_wait();
     check_parked(15, 0);
-    resume_job();
-    wait_resumed();
-    print_rest();
-    check_print();
-    end();
+    resume_and_wait();
+    finish_and_compare();
 }
 
 /* A flow percentage scales the way back as much as the way out, and like the
@@ -675,9 +683,7 @@ static void test_flow(void)
                                                    sizeof(reply)) < 0);
             wait_resumed();
         }
-        print_rest();
-        check_print();
-        end();
+        finish_and_compare();
     }
 }
 
@@ -687,8 +693,7 @@ static void test_no_target(void)
     char reply[256];
     start(HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\nM104 S0\nG0 X90\nG0 X100\nG0 X90\n");
     print_lines(3);
-    pause_job();
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    pause_and_wait();
     check_parked(15, 0);
     assert(svc.status.resume_needs_stop);
     int moves = c.move_count;
@@ -711,15 +716,11 @@ static void hold_after(const char *line)
     print_reference(job);
     start(job);
     print_lines(reference_lines - 4);
-    pause_job();
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    pause_and_wait();
     check_held(60);
-    resume_job();
-    wait_resumed();
+    resume_and_wait();
     assert(!c.move_count);
-    print_rest();
-    check_print();
-    end();
+    finish_and_compare();
 }
 
 /* After an arc that the controller skips, it reports a place where the head
@@ -755,23 +756,17 @@ static void test_skipped_arc(void)
         print_reference(job);
         start(job);
         print_lines(reference_lines - 4 - jobs[i].moves);
-        pause_job();
-        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+        pause_and_wait();
         assert(!strcmp(c.job[c.job_lines - 1].command, jobs[i].arc));
         assert(c.planned[E] != c.logical[E]);
         check_held(60);
-        resume_job();
-        wait_resumed();
+        resume_and_wait();
         assert(!c.move_count);
         print_lines(reference_lines - 4);
-        pause_job();
-        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+        pause_and_wait();
         check_parked(jobs[i].z > 0 ? jobs[i].z : 15, 16.5f);
-        resume_job();
-        wait_resumed();
-        print_rest();
-        check_print();
-        end();
+        resume_and_wait();
+        finish_and_compare();
     }
 }
 
@@ -788,14 +783,12 @@ static void test_hold(void)
     start_with(",\"headTset\":210",
                HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 E1\nM109 S230\nG1 X120 E2\nG1 X130 E3\n");
     RUN_UNTIL(svc.job_prepare_stage && c.job_lines == 1);
-    pause_job();
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    pause_and_wait();
     check_held(0);
     end();
     start(HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 E1\nM109 S230\nG1 X120 E2\nG1 X130 E3\n");
     RUN_UNTIL(c.job_lines == 4 && svc.heater_wait.active && svc.heater_wait.head_target == 230);
-    pause_job();
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    pause_and_wait();
     check_held(60);
     end();
 }
@@ -870,14 +863,12 @@ static void test_home_offset(void)
         print_lines(3);
         assert(!c.lose_line);
         assert(jobs[i].without || !strncmp(c.log, prepare, strlen(prepare)));
-        pause_job();
-        RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+        pause_and_wait();
         if (jobs[i].parks)
             check_parked(15, 16.5f);
         else
             check_held(60);
-        resume_job();
-        wait_resumed();
+        resume_and_wait();
         print_rest();
     }
     end();
@@ -1019,11 +1010,8 @@ static void test_deadlines(void)
                 check_held(60);
             else
                 check_parked(15, 16.5f);
-            resume_job();
-            wait_resumed();
-            print_rest();
-            check_print();
-            end();
+            resume_and_wait();
+            finish_and_compare();
         }
     }
 }
@@ -1080,14 +1068,10 @@ static void test_lost_line(void)
     c.lose_line = "G1 X110 Y100 E1 F1500";
     print_lines(2);
     assert(!c.lose_line);
-    pause_job();
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    pause_and_wait();
     check_parked(15, 16.5f);
-    resume_job();
-    wait_resumed();
-    print_rest();
-    check_print();
-    end();
+    resume_and_wait();
+    finish_and_compare();
 }
 
 int main(void)

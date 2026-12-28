@@ -192,6 +192,12 @@ static void fixture(int value)
 }
 
 static deneb_print_service_t svc;
+static void reset_service(void)
+{
+    deneb_print_service_close(&svc);
+    deneb_print_service_init(&svc);
+}
+
 static int finish_check(void);
 static void refuse(const char *frame)
 {
@@ -601,16 +607,14 @@ static void check_queued_upload(void)
         assert(!svc.upload.attempt.high && !svc.job_active);
         assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
     }
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
     /* A restarted service cannot infer the outcome of an earlier dispatch
      * that left no print record. */
     assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt));
     assert(!submit_upload(&upload, attempt) && !close(fd));
     assert(!finish_check() && svc.job_active);
     assert(deneb_pending_job_file_clear_if_idle(upload.uuid, confirm_idle) != 0);
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
     deneb_print_service_poll_job(&svc);
     assert(deneb_pending_job_file_has_pending_default());
     dispatch_upload(&upload, attempt, "invalid or expired queue start");
@@ -620,8 +624,7 @@ static void check_queued_upload(void)
 
 static void restart_service(void)
 {
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
     svc.record.dir = "."; /* image storage uses the leased directory */
 }
 
@@ -741,16 +744,14 @@ static void check_thumbnails(void)
     FILE *f = fopen(active, "rb");
     assert(f && fread(pixels, 1, sizeof(pixels), f) == 6 && !fclose(f));
     assert(!memcmp(pixels, "pixels", 6));
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
     assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
     assert(svc.job_check && access(active, F_OK) && errno == ENOENT);
     svc.status.head_t_set = 175;
     assert(finish_check() < 0 && !svc.job_active && extracts == 3);
     assert(access(staged, F_OK) && errno == ENOENT);
     assert(access(active, F_OK) && errno == ENOENT);
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
 
     /* A small file without an image still starts and leaves no stage. */
     fixture(1);
@@ -763,8 +764,7 @@ static void check_thumbnails(void)
     assert(access(active, F_OK) && errno == ENOENT);
     no_thumbnail = 0;
     assert(!unlink("sample.ufp"));
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
 }
 
 static void check_plate(void)
@@ -814,8 +814,7 @@ static void check_plate(void)
     assert(!svc.status.uuid[0] && !strcmp(svc.status.plate_job_uuid, state.plate_job_uuid));
     refuse(job);
     /* Simulate a separate service that has lost all in-memory state. */
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
     assert(deneb_plate_restore(&svc, "settings"));
     assert(svc.status.plate_id && svc.status.plate_id != token);
     refuse(clear);
@@ -902,8 +901,7 @@ static void check_policy_retry(int deferred)
     assert(!observe().file_refusal_id);
     check_ack_reply(previous, DENEB_COMMAND_STALE);
     assert(svc.job_active && svc.status.error.code == DENEB_ERROR_NONE);
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
     assert(!unlinkat(root, "reject-job-warnings", 0) && !close(root));
 }
 
@@ -1024,8 +1022,7 @@ static void check_admission(void)
         svc.job_policy_dir = settings;
         assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
         assert(!finish_check() && svc.job_active && strstr(svc.status.job_warning, "M105"));
-        deneb_print_service_close(&svc);
-        deneb_print_service_init(&svc);
+        reset_service();
     }
     svc.job_policy_dir = settings;
     assert(deneb_set_reject_job_warnings(true) && deneb_reject_job_warnings() == 1);
@@ -1044,8 +1041,7 @@ static void check_admission(void)
     assert(!rmdir(settings) && !rmdir("etc") && !rmdir("tmp"));
     assert(!svc.status.job_warning[0]);
     assert(!deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)));
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
 
     long_fixture("G11");
     assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
@@ -1143,8 +1139,7 @@ static void check_admission(void)
     assert(!strcmp(line, "G1 X1"));
     assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) < 0);
     mask_times = 0;
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
 
     long_fixture("G100 ;private comment\r\n  M117 G11 M401\n;G10 M290\nG280\nM73 P5\n"
                  ";EXTRUDER_TRAIN.0.MATERIAL.GUID:1cbfaeb3-1906-4b26-b2e7-6f777a8c197a\n"
@@ -1217,8 +1212,7 @@ static void check_admission(void)
     assert(strstr(payload, "\"denebErrorDetail\":\"print job lost write protection\""));
     assert(!strstr(payload, "jobWarning"));
     assert(!close(wire[0]));
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
 
     /* The host's immediate cleanup reports the same cause. Starting a new
      * job clears it, and an operator Stop must not bring it back. */
@@ -1235,8 +1229,7 @@ static void check_admission(void)
     assert(svc.job_active && svc.status.state == DENEB_PRINT_STATE_PREPARING);
     assert(!deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)));
     assert(!svc.job_active && svc.status.error.code == DENEB_ERROR_NONE);
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
 }
 
 static void check_snapshot(void)
@@ -1268,8 +1261,7 @@ static void check_snapshot(void)
     assert(!strcmp(line, "G1 X1"));
     assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
     assert(!strcmp(line, "G1 X2"));
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
     refuse(job);
     assert(!strcmp(svc.status.error.detail, "unsupported G-code G11 on line 3"));
     fixture(1);
@@ -1349,8 +1341,7 @@ static void check_saved_job(void)
     assert(deneb_status_state_has_print_name(&panel, display));
     assert(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)) == 1);
     assert(!strcmp(line, "M105"));
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
     assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
 }
 #endif
@@ -1409,8 +1400,7 @@ int main(void)
     assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
     assert(svc.job_check && !svc.status.job_warning[0] && !svc.status.job_material[0]);
     assert(!finish_check() && svc.job_active && !svc.status.job_material[0]);
-    deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
+    reset_service();
 
     fixture(3);
     fd = open("sample.gcode", O_RDONLY);
