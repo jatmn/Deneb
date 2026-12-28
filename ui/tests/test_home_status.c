@@ -84,15 +84,12 @@ int main(void)
     assert(!strcmp(lv_label_get_text(printer), "deneb") && lookups == 1);
     EXPECT_CLICK(lv_obj_get_parent(printer), !strcmp(screen_mgr_current_name(), "settings.network"));
     hostname = "new-host";
-    frame();
-    assert(lookups == 1); /* Covered menus do no work. */
-    screen_mgr_pop();
-    assert(!strcmp(lv_label_get_text(printer), hostname) && lookups == 2);
+    EXPECT_SCREEN(frame(), lookups == 1); /* Covered menus do no work. */
+    EXPECT_SCREEN(screen_mgr_pop(), !strcmp(lv_label_get_text(printer), hostname) && lookups == 2);
     friendly = "West studio";
     int config = open(DENEB_PRINTER_NAME_CONFIG, O_WRONLY | O_CREAT, 0600);
     assert(config >= 0 && !close(config));
-    frame();
-    assert(!strcmp(lv_label_get_text(printer), friendly) && lookups == 3);
+    EXPECT_SCREEN(frame(), !strcmp(lv_label_get_text(printer), friendly) && lookups == 3);
 
     int report = open(DF_STATUS_FILE, O_WRONLY | O_CREAT, 0600);
     assert(report >= 0 && dprintf(report, "state=connected\n") > 0);
@@ -145,8 +142,7 @@ int main(void)
 
     /* The ready card capture shows the ready prompt and no card choice. */
     screen_mgr_replace(&screen_setup_ready_example);
-    frame();
-    assert(has_text(lv_screen_active(), locale_get("setup.card")));
+    EXPECT_SCREEN(frame(), has_text(lv_screen_active(), locale_get("setup.card")));
     assert(has_text(lv_screen_active(), locale_get("setup.card_ready")));
     assert(!has_text(lv_screen_active(), locale_get("storage.use")));
     assert(!has_text(lv_screen_active(), locale_get("admin.format")));

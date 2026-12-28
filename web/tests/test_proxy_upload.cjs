@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
-const {localReply, pollEvery, unusedPort, startService, stopService, withFileSync} = require('./service_fixture.cjs');
+const {localReply, startReply, pollEvery, unusedPort, startService, stopService, withFileSync} = require('./service_fixture.cjs');
 const { deflateSync } = require('node:zlib');
 
 const [apiBinary, lighttpd, packagedConfig, cmake, unzip] = process.argv.slice(2);
@@ -23,6 +23,25 @@ const AUTH_UPLOAD_PATH = '/api/v1/print_job';
 const boundary = 'deneb-host-upload';
 const sockets = new Set();
 const withinDeadline = pollEvery(25, DEADLINE_MS);
+
+// Reuse the model tree across thumbnail variants, including an unnumbered
+// thumbnail for proxy uploads. Metadata order matters to the member limit.
+function archiveBuilder(root, gcode) {
+    for (const dir of ['3D', 'Metadata']) fs.mkdirSync(path.join(root, dir));
+    fs.writeFileSync(path.join(root, '3D/model.gcode'), gcode);
+    return (images, metadata = []) => {
+        const numbered = Array.isArray(images);
+        const thumbnails = (numbered ? images : [images]).map((image, index) => {
+            const suffix = numbered ? '-' + index : '';
+            const name = 'Metadata/thumbnail' + suffix + '.png';
+            fs.writeFileSync(path.join(root, name), image);
+            return name;
+        });
+        execFileSync(cmake, ['-E', 'tar', 'cf', 'job.ufp', '--format=zip',
+            '3D/model.gcode', ...metadata, ...thumbnails], { cwd: root });
+        return fs.readFileSync(path.join(root, 'job.ufp'));
+    };
+}
 
 // Each scenario gets a new API, spool and socket. Keep the proxy scenario's
 // descriptor baseline independent of preview and multipart decoding.
@@ -46,7 +65,9 @@ async function withUploadApi(test) {
     try {
         fs.mkdirSync(temp);
         fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
-        await test({root, temp, apiSocket: socketAddress(root, 'api.sock'), start, launch, children});
+        const spool = path.join(root, 'spool');
+        const pendingJob = path.join(temp, 'deneb-cluster-print-job.json');
+        await test({root, temp, spool, pendingJob, apiSocket: socketAddress(root, 'api.sock'), start, launch, children});
     } catch (error) {
         for (const child of children) process.stderr.write(child.log);
         throw error;
@@ -57,39 +78,14 @@ async function withUploadApi(test) {
     }
 }
 
-function request(port, pathname, options, onResponse) {
-    const req = http.request({
-        host: '127.0.0.1', port, path: pathname, agent: false, ...options
-    }, onResponse);
-    req.on('socket', trackSocket);
-    return req;
-}
-
 function trackSocket(socket) {
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));
 }
 
-// Proxy replies are UTF-8. Start the deadline only when the client finishes writing.
 function proxyRequest(port, pathname, options, timeout) {
-    let req;
-    const result = new Promise((resolve, reject) => {
-        req = request(port, pathname, options, response => {
-            const chunks = [];
-            response.on('data', chunk => chunks.push(chunk));
-            response.once('error', reject);
-            response.once('end', () => resolve({
-                code: response.statusCode, headers: response.headers, data: Buffer.concat(chunks).toString()
-            }));
-        });
-        req.once('error', reject);
-    });
-    function finish(body) {
-        req.setTimeout(DEADLINE_MS, () => req.destroy(new Error(timeout)));
-        req.end(body);
-        return result;
-    }
-    return {req, result, finish};
+    return startReply({host: '127.0.0.1', port, path: pathname, ...options}, DEADLINE_MS, timeout,
+        {trackSocket, encoding: 'utf8'});
 }
 
 function get(port, pathname) {
@@ -164,7 +160,7 @@ function stagedRequest(apiSocket, first, rest) {
 function liveStatus(port, token) {
     const client = { events: 0 };
     const pathname = '/api/v1/deneb/events' + (token ? '?token=' + encodeURIComponent(token) : '');
-    const req = request(port, pathname, {}, (response) => {
+    const req = http.request({host: '127.0.0.1', port, path: pathname, agent: false}, response => {
         try {
             assert.equal(response.statusCode, 200);
             assert.match(response.headers['content-type'], /^text\/event-stream\b/);
@@ -188,6 +184,7 @@ function liveStatus(port, token) {
         });
         response.on('error', (error) => { client.error = error; });
     });
+    req.on('socket', trackSocket);
     req.on('error', (error) => { client.error = error; });
     req.end();
     client.close = () => req.destroy();
@@ -250,7 +247,7 @@ function upFilteredRgbaPng(width, height, colors) {
 }
 
 function expectUpload(reply, code, message) {
-    assert.equal(reply.code, code, reply.data);
+    assert.equal(reply.status, code, reply.data);
     assert.equal(JSON.parse(reply.data).message, message);
 }
 
@@ -296,10 +293,6 @@ function expectQueued(response) {
     assert.match(response, /Print job already queued/);
 }
 
-function halfClosedUpload(apiSocket, archive, filename) {
-    return startSocketUpload(apiSocket, archive, filename).finish();
-}
-
 async function enableAuth(port, password, root, apiSocket) {
     const pairing_code = execFileSync(apiBinary, ['--pair'], { cwd: root, encoding: 'utf8' }).trim();
     const body = JSON.stringify({ password, auth_required: true, pairing_code });
@@ -308,7 +301,7 @@ async function enableAuth(port, password, root, apiSocket) {
         { method: 'POST', socketPath, headers }, 'Auth setup timed out').finish(body);
     // The stock HTTP proxy must strip the forged header. Only the direct
     // fixture connection represents the installed image's HTTPS proxy.
-    assert.equal((await setup()).code, 403);
+    assert.equal((await setup()).status, 403);
     return setup(apiSocket);
 }
 
@@ -361,7 +354,7 @@ async function assertResponsive(port, clients, advanceStatus, phase) {
         }));
     const replies = Promise.all([get(port, STATUS_PATH), get(port, STATUS_PATH)]).then((results) => {
         for (const result of results) {
-            assert.equal(result.code, 200);
+            assert.equal(result.status, 200);
             assert.equal(JSON.parse(result.data), 'idle');
         }
     });
@@ -370,7 +363,7 @@ async function assertResponsive(port, clients, advanceStatus, phase) {
     if (failures.length) throw new AggregateError(failures, 'Status stalled ' + phase);
 }
 
-async function testProxy({root, temp, apiSocket, start, launch, children}) {
+async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launch, children}) {
     let statusRevision = 1;
     function advanceStatus() {
         ++statusRevision;
@@ -396,8 +389,6 @@ async function testProxy({root, temp, apiSocket, start, launch, children}) {
         return pid;
     }
     try {
-        const pendingJob = path.join(temp, 'deneb-cluster-print-job.json');
-        const spool = path.join(root, 'spool');
         execFileSync('mkfifo', [releaseExtraction]);
         releaseFd = fs.openSync(releaseExtraction, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
         const bin = path.join(root, 'bin');
@@ -415,20 +406,15 @@ async function testProxy({root, temp, apiSocket, start, launch, children}) {
             'exec "$DENEB_REAL_UNZIP" "$@"',
             ''
         ].join('\n'), { mode: 0o700 });
-        fs.mkdirSync(path.join(root, '3D'));
-        fs.mkdirSync(path.join(root, 'Metadata'));
         // Keep the compressed upload larger than the API's receive chunk.
         const comments = Array.from({ length: 512 }, (_, index) =>
             ';' + createHash('sha256').update(String(index)).digest('hex') + '\n');
         const gcode = ';TIME:12\nG28\n' + comments.join('');
-        fs.writeFileSync(path.join(root, '3D', 'model.gcode'), gcode);
+        const makeArchive = archiveBuilder(root, gcode);
         // A 1×1 opaque red RGBA PNG. The accepted upload must publish a red preview.
-        fs.writeFileSync(path.join(root, 'Metadata', 'thumbnail.png'), Buffer.from(
+        const archive = makeArchive(Buffer.from(
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
             'base64'));
-        execFileSync(cmake, ['-E', 'tar', 'cf', 'job.ufp', '--format=zip',
-            '3D/model.gcode', 'Metadata/thumbnail.png'], { cwd: root });
-        const archive = fs.readFileSync(path.join(root, 'job.ufp'));
         const uploadedBodyExists = () => receiveBodies(api.pid).length > 0;
 
         const port = await unusedPort();
@@ -451,7 +437,7 @@ async function testProxy({root, temp, apiSocket, start, launch, children}) {
         });
         const proxy = launch(lighttpd, ['-D', '-f', config]).child;
         await withinDeadline('lighttpd did not start listening', () => children[1].log.includes('server started'));
-        assert.equal((await get(port, STATUS_PATH)).code, 200);
+        assert.equal((await get(port, STATUS_PATH)).status, 200);
         await withinDeadline('REST client socket did not close', () => sockets.size === 0);
         const baseline = [process.pid, api.pid, proxy.pid].map(countDescriptors);
         const atBaseline = owner => sockets.size === 0 &&
@@ -564,7 +550,7 @@ async function testProxy({root, temp, apiSocket, start, launch, children}) {
         fs.writeSync(releaseFd, 'continue\n');
         const result = await completing;
         fs.rmSync(delayExtraction);
-        assert.equal(result.code, 201, result.data);
+        assert.equal(result.status, 201, result.data);
         const response = JSON.parse(result.data);
         assert.equal(response.message, 'Print job accepted');
         assert.match(response.uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
@@ -600,7 +586,7 @@ async function testProxy({root, temp, apiSocket, start, launch, children}) {
         }
         assert.equal(fs.readFileSync(path.join(spool, 'completed.gcode'), 'utf8'), gcode);
 
-        expectQueued(await halfClosedUpload(apiSocket, archive, 'completed.ufp'));
+        expectQueued(await startSocketUpload(apiSocket, archive, 'completed.ufp').finish());
 
         // Change from Open Access while a Web job is being prepared and
         // a Cura job is still being received. Only Cura may finish.
@@ -613,7 +599,7 @@ async function testProxy({root, temp, apiSocket, start, launch, children}) {
             receiveBodies(api.pid).length === 2);
         const password = randomBytes(16).toString('hex');
         const setup = await enableAuth(port, password, root, apiSocket);
-        assert.equal(setup.code, 200, setup.data);
+        assert.equal(setup.status, 200, setup.data);
         const credentials = JSON.parse(setup.data);
         assert.equal(credentials.auth_enabled, true);
         assert.equal(await discarded, '');
@@ -684,7 +670,7 @@ async function testProxy({root, temp, apiSocket, start, launch, children}) {
             const expected = localeBody(length);
             fs.writeFileSync(localePath, expected);
             const response = await get(port, LOCALE_PATH);
-            assert.equal(response.code, 200);
+            assert.equal(response.status, 200);
             assert.equal(response.headers['content-length'], String(length), 'locale Content-Length');
             assert.ok(Buffer.from(response.data).equals(Buffer.from(expected)), 'byte-exact locale response');
             assert.deepEqual(JSON.parse(response.data), JSON.parse(expected));
@@ -756,7 +742,7 @@ async function testProxy({root, temp, apiSocket, start, launch, children}) {
 
         const restarted = await start('Authenticated deneb-api socket did not start');
         const unauthorized = await get(port, '/api/v1/auth/verify');
-        assert.equal(unauthorized.code, 401);
+        assert.equal(unauthorized.status, 401);
         assert.match(unauthorized.headers['www-authenticate'], /^Digest realm="[^"]+", nonce="[a-f0-9]+", qop="auth"$/);
         assert.deepEqual(JSON.parse(unauthorized.data), { message: 'Unauthorized' });
         const session = await startSocketPost(apiSocket, '/api/v1/deneb/auth', 'application/json',
@@ -783,9 +769,8 @@ async function testProxy({root, temp, apiSocket, start, launch, children}) {
     }
 }
 
-async function testThumbnailUploads({root, temp, apiSocket, start}) {
+async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, start}) {
     const thumbnailPath = path.join(root, 'deneb-active-thumb.rgb565');
-    const pendingJob = path.join(temp, 'deneb-cluster-print-job.json');
     async function preview(id, suffix = '/preview_image', code = 404, headers = {}) {
         const {status, headers: reply, data: body} = await localReply({
             socketPath: apiSocket, path: UPLOAD_PATH + '/' + id + suffix, headers
@@ -796,29 +781,14 @@ async function testThumbnailUploads({root, temp, apiSocket, start}) {
         if (code === 200) assert.equal(reply['content-type'], 'image/bmp');
         return body;
     }
-    fs.mkdirSync(path.join(root, '3D'));
-    fs.mkdirSync(path.join(root, 'Metadata'));
     const gcode = ';TIME:12\nG28\n';
-    fs.writeFileSync(path.join(root, '3D/model.gcode'), gcode);
-
-    function makeArchive(images, metadata = []) {
-        const thumbnails = images.map((image, index) => {
-            const name = 'Metadata/thumbnail-' + index + '.png';
-            fs.writeFileSync(path.join(root, name), image);
-            return name;
-        });
-        execFileSync(cmake, ['-E', 'tar', 'cf', 'job.ufp', '--format=zip',
-            '3D/model.gcode', ...metadata, ...thumbnails], { cwd: root });
-        return fs.readFileSync(path.join(root, 'job.ufp'));
-    }
-
+    const makeArchive = archiveBuilder(root, gcode);
     await start('deneb-api preview socket did not start', {
         ...process.env, PATH: path.dirname(unzip) + path.delimiter + process.env.PATH
     });
 
     const overBudget = upFilteredRgbaPng(1024, 1025, [0xff000080]);
     const archive = makeArchive([overBudget]);
-    const spool = path.join(root, 'spool');
     const saved = path.join(spool, 'large-preview.gcode');
     fs.mkdirSync(spool);
     const original = fs.openSync(saved, 'wx+');
@@ -829,7 +799,7 @@ async function testThumbnailUploads({root, temp, apiSocket, start}) {
         const before = fs.fstatSync(original, { bigint: true });
         // Deny queue registration after UFP extraction and publication.
         fs.mkdirSync(pendingJob + '.lock');
-        const rejected = await halfClosedUpload(apiSocket, archive, 'large-preview.ufp');
+        const rejected = await startSocketUpload(apiSocket, archive, 'large-preview.ufp').finish();
         assert.match(rejected, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
         assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
         assert.equal(fs.readFileSync(original, 'utf8'), previous);
@@ -843,7 +813,7 @@ async function testThumbnailUploads({root, temp, apiSocket, start}) {
     assert.equal(fs.existsSync(path.join(root, 'accepted-commands')), false);
     fs.rmdirSync(pendingJob + '.lock');
     async function publish(name, payload) {
-        const response = await halfClosedUpload(apiSocket, payload, name + '.ufp');
+        const response = await startSocketUpload(apiSocket, payload, name + '.ufp').finish();
         assert.match(response, /^HTTP\/1\.1 201 Created\r\n/);
         const {uuid} = JSON.parse(response.slice(response.indexOf('\r\n\r\n') + 4));
         assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
@@ -925,7 +895,7 @@ async function testThumbnailUploads({root, temp, apiSocket, start}) {
     }
 }
 
-async function testMultipartFileRange({root, temp, apiSocket, start}) {
+async function testMultipartFileRange({root, temp, spool, pendingJob, apiSocket, start}) {
     const contentType = 'multipart/form-data; boundary=' + boundary;
     await start('deneb-api multipart socket did not start');
     const headers = Buffer.from(field('cloud_job_id', 'cloud-fixture', ' \t') + '--' + boundary +
@@ -943,34 +913,32 @@ async function testMultipartFileRange({root, temp, apiSocket, start}) {
     assert.match(truncated, /^HTTP\/1\.1 400 Bad Request\r\n/);
     assert.deepEqual(fs.readdirSync(temp), []);
 
+    async function rejectFile(body, status) {
+        const response = await post(Buffer.concat([headers, body]), suffix);
+        assert.match(response, status);
+        assert.deepEqual(fs.readdirSync(spool), []);
+        assert.deepEqual(fs.readdirSync(temp), []);
+        return response;
+    }
     fs.writeFileSync(path.join(root, 'fail-metadata-read'), '');
-    const unreadable = await post(Buffer.concat([headers, gcode]), suffix);
-    assert.match(unreadable, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
-    assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
-    assert.deepEqual(fs.readdirSync(temp), []);
+    await rejectFile(gcode, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
 
     // Six large but finite coordinates used to truncate the JSON reply.
     // These are the names in the header of a Cura print.
     const outside = Buffer.from(
         ';PRINT.SIZE.MIN.X:-1e38\n;PRINT.SIZE.MIN.Y:-1e38\n;PRINT.SIZE.MIN.Z:-1e38\n' +
         ';PRINT.SIZE.MAX.X:1e38\n;PRINT.SIZE.MAX.Y:1e38\n;PRINT.SIZE.MAX.Z:1e38\n');
-    const rejected = await post(Buffer.concat([headers, outside]), suffix);
-    assert.match(rejected, /^HTTP\/1\.1 422 /);
+    const rejected = await rejectFile(outside, /^HTTP\/1\.1 422 /);
     assert.match(JSON.parse(rejected.split('\r\n\r\n')[1]).message, /X min 0 mm, got -1e\+38 mm/);
-    assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
-    assert.deepEqual(fs.readdirSync(temp), []);
 
     const uploaded = await post(Buffer.concat([headers, gcode]), suffix);
     assert.match(uploaded, /^HTTP\/1\.1 201 Created\r\n/);
-    assert.deepEqual(fs.readFileSync(path.join(root, 'spool/range.gcode')), gcode);
-    const pending = JSON.parse(fs.readFileSync(path.join(temp, 'deneb-cluster-print-job.json'), 'utf8'));
-    assert.equal(pending[0].uuid, uuid);
-    assert.equal(pending[0].cloud_job_id, 'cloud-fixture');
-    assert.equal(pending[0].owner, 'Cura');
-    assert.equal(pending[0].name, 'range.gcode');
-    assert.equal(pending[0].path, 'spool/range.gcode');
-    assert.equal(pending[0].configuration[0].print_core_id, '0.8 mm');
-    assert.equal(pending[0].status, 'wait_user_action');
+    assert.deepEqual(fs.readFileSync(path.join(spool, 'range.gcode')), gcode);
+    const [pending] = JSON.parse(fs.readFileSync(pendingJob, 'utf8'));
+    const expected = {uuid, cloud_job_id: 'cloud-fixture', owner: 'Cura', name: 'range.gcode',
+        path: 'spool/range.gcode', status: 'wait_user_action'};
+    for (const [key, value] of Object.entries(expected)) assert.equal(pending[key], value, key);
+    assert.equal(pending.configuration[0].print_core_id, '0.8 mm');
 }
 
 withUploadApi(testProxy).then(() => withUploadApi(testThumbnailUploads))

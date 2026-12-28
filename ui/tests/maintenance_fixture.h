@@ -61,10 +61,4 @@ static inline void button(int value, unsigned elapsed)
 }
 #endif
 
-/* Send even queued taps on disabled controls. The screen must reject them. */
-static inline void tap(lv_obj_t *button)
-{
-    send_click(button);
-}
-
 #endif

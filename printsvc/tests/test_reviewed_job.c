@@ -2,7 +2,7 @@
 #define _GNU_SOURCE
 #include "admin_settings.h"
 #include "command_format.h"
-#include "ipc_zmq.h"
+#include "service_fixture.h"
 #include "job_control.h"
 #include "job_lifecycle.h"
 #include "job_streamer.h"
@@ -271,8 +271,7 @@ static deneb_backend_status_state_t published_status(const deneb_status_t *statu
     deneb_backend_status_state_t state;
     deneb_status_state_init(&state);
     assert(deneb_status_serialize_frame(status, frame, sizeof(frame)) > 0);
-    assert(!deneb_status_state_apply_json(&state, NULL, frame + 6, retained,
-                                         sizeof(retained), NULL, 42));
+    APPLY_SNAPSHOT(state, frame + 6, retained, 42);
     return state;
 }
 
@@ -291,8 +290,8 @@ static void check_file_refusal(const char *job)
     assert(first && first == svc.status.error.file_refusal_id);
     for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
         snprintf(frame, sizeof(frame), "ACK_FILE_REJECT<%s", invalid[i]);
-        assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) < 0);
-        assert(strstr(reply, "bad command") && svc.status.error.file_refusal_id == first);
+        EXPECT_REFUSED(&svc, frame, reply,
+                       strstr(reply, "bad command") && svc.status.error.file_refusal_id == first);
     }
     /* An identical rejection, even on the same clock tick, supersedes it. */
     refuse(job);
@@ -739,8 +738,7 @@ static void check_thumbnails(void)
     while (!extracts)
         pthread_cond_wait(&gate, &lock);
     assert(svc.job_check && !access(staged, F_OK));
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)));
-    assert(!svc.job_active && access(active, F_OK) && errno == ENOENT);
+    EXPECT_ACCEPTED(&svc, "ABORT<{}", reply, !svc.job_active && access(active, F_OK) && errno == ENOENT);
     char cancelled[sizeof(staged)];
     strcpy(cancelled, staged);
     block_decode = 0;
@@ -756,8 +754,7 @@ static void check_thumbnails(void)
     assert(f && fread(pixels, 1, sizeof(pixels), f) == 6 && !fclose(f));
     assert(!memcmp(pixels, "pixels", 6));
     reset_service();
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
-    assert(svc.job_check && access(active, F_OK) && errno == ENOENT);
+    EXPECT_ACCEPTED(&svc, job, reply, svc.job_check && access(active, F_OK) && errno == ENOENT);
     svc.status.head_t_set = 175;
     assert(finish_check() < 0 && !svc.job_active && extracts == 3);
     assert(access(staged, F_OK) && errno == ENOENT);
@@ -813,9 +810,7 @@ static void check_plate(void)
     deneb_status_t completed = svc.status;
     deneb_job_lifecycle_complete(&completed);
     assert(!completed.uuid[0] && !strcmp(completed.plate_job_uuid, svc.status.uuid));
-    assert(deneb_status_serialize_payload(&completed, payload, sizeof(payload)) > 0);
-    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
-                                          sizeof(retained), NULL, 40));
+    ROUND_TRIP_STATUS(completed, payload, state, retained, 40);
     assert(state.plate_id == token && !strcmp(state.plate_job_uuid, svc.status.uuid));
     assert(!state.uuid[0]);
     assert(deneb_printsvc_ipc_handle_frame(&svc, clear, reply, sizeof(reply)) < 0);
@@ -832,9 +827,7 @@ static void check_plate(void)
     refuse("PLATE_CLEAR<{\"id\":\"18446744073709551616\"}");
     refuse("PLATE_CLEAR<{\"id\":\"01\"}");
     refuse(job);
-    assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
-    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
-                                          sizeof(retained), NULL, 42));
+    ROUND_TRIP_STATUS(svc.status, payload, state, retained, 42);
     assert(state.plate_id == svc.status.plate_id && state.plate_id);
     assert(!state.plate_job_uuid[0]);
     snprintf(clear, sizeof(clear), "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", state.plate_id);
@@ -848,12 +841,9 @@ static void check_plate(void)
     refuse(clear);
     svc.finish_cleanup_pending = 0;
     svc.status.state = DENEB_PRINT_STATE_COMPLETE;
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, clear, reply, sizeof(reply)));
-    assert(!svc.status.plate_id && access("settings/plate-occupied", F_OK));
+    EXPECT_ACCEPTED(&svc, clear, reply, !svc.status.plate_id && access("settings/plate-occupied", F_OK));
     assert(!svc.flow.sent_count);
-    assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
-    assert(!deneb_status_state_apply_json(&state, NULL, payload, retained,
-                                          sizeof(retained), NULL, 43));
+    ROUND_TRIP_STATUS(svc.status, payload, state, retained, 43);
     assert(!state.plate_id);
     fixture(1);
     assert(accepted(job) && svc.status.plate_id);
@@ -1029,8 +1019,7 @@ static void check_admission(void)
     reset_service();
 
     long_fixture("G11");
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
-    assert(svc.job_active && !svc.flow.sent_count);
+    EXPECT_ACCEPTED(&svc, job, reply, svc.job_active && !svc.flow.sent_count);
     assert(!svc.heater_wait.active && !svc.status.bed_t_set && !svc.status.head_t_set);
     assert(deneb_printsvc_ipc_handle_frame(&svc, "PAUSE<{}", reply, sizeof(reply)) < 0);
     assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M104 S100\"]", reply, sizeof(reply)) < 0);
@@ -1055,8 +1044,8 @@ static void check_admission(void)
     pthread_mutex_unlock(&lock);
     assert(svc.job_check && !deneb_print_service_poll_job(&svc));
     pthread_mutex_lock(&retiring);
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)));
-    assert(!svc.job_active && !svc.abort_cleanup_pending && !svc.flow.sent_count);
+    EXPECT_ACCEPTED(&svc, "ABORT<{}", reply,
+                    !svc.job_active && !svc.abort_cleanup_pending && !svc.flow.sent_count);
     assert(svc.job_stream.fd < 0 && svc.status.state == DENEB_PRINT_STATE_IDLE);
 
     /* Keep the cancelled reader in cleanup until a real Continue has
@@ -1128,8 +1117,7 @@ static void check_admission(void)
     deneb_backend_status_state_t state;
     deneb_status_state_init(&state);
     char retained[128] = "";
-    assert(!deneb_status_state_apply_json(&state, NULL, status_frame + 6, retained,
-                                         sizeof(retained), NULL, 42));
+    APPLY_SNAPSHOT(state, status_frame + 6, retained, 42);
     assert(!strcmp(state.job_warning, "G100 on line 3: outside the reviewed command set; "
                                       "2 lines outside the reviewed command set"));
     assert(!state.has_error && state.frame_light_pct == 90);
@@ -1142,14 +1130,12 @@ static void check_admission(void)
     assert(n > 0 && !strstr(status_frame, "jobRun") && strstr(status_frame, "\"jobMaterial\":\"PETG\""));
     n = deneb_status_serialize_frame(&svc.status, status_frame, (size_t)n);
     assert(n > 0 && !strstr(status_frame, "jobMaterial"));
-    assert(!deneb_status_state_apply_json(&state, NULL, status_frame + 6, retained,
-                                         sizeof(retained), NULL, 43));
+    APPLY_SNAPSHOT(state, status_frame + 6, retained, 43);
     assert(!state.job_material[0] && !strcmp(state.job_warning, svc.status.job_warning));
     assert(state.frame_light_pct == 90 && state.time_total == 7200);
     n = deneb_status_serialize_frame(&svc.status, status_frame, (size_t)n);
     assert(n > 0 && status_frame[n - 1] == '}' && !strstr(status_frame, "jobWarning"));
-    assert(!deneb_status_state_apply_json(&state, NULL, status_frame + 6, retained,
-                                         sizeof(retained), NULL, 44));
+    APPLY_SNAPSHOT(state, status_frame + 6, retained, 44);
     assert(!state.job_warning[0] && state.frame_light_pct == 90);
     assert(deneb_print_service_poll_job(&svc) >= 0);
     assert(svc.job_active && svc.flow.sent_count && svc.job_stream.line_number == 0);
@@ -1200,8 +1186,7 @@ static void check_admission(void)
     assert(svc.status.error.code == DENEB_ERROR_JOB_UNREADABLE);
     assert(accepted(job) && svc.status.error.code == DENEB_ERROR_NONE);
     assert(svc.job_active && svc.status.state == DENEB_PRINT_STATE_PREPARING);
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, "ABORT<{}", reply, sizeof(reply)));
-    assert(!svc.job_active && svc.status.error.code == DENEB_ERROR_NONE);
+    EXPECT_ACCEPTED(&svc, "ABORT<{}", reply, !svc.job_active && svc.status.error.code == DENEB_ERROR_NONE);
     reset_service();
 }
 
@@ -1297,8 +1282,7 @@ static void check_saved_job(void)
     assert(!strcmp(svc.status.file, name) && !strcmp(svc.job_stream.path, published));
     char packet[4096], retained[128] = "";
     deneb_backend_status_state_t panel = {0};
-    assert(deneb_status_serialize_payload(&svc.status, packet, sizeof(packet)) > 0);
-    assert(!deneb_status_state_apply_json(&panel, NULL, packet, retained, sizeof(retained), NULL, 1));
+    ROUND_TRIP_STATUS(svc.status, packet, panel, retained, 1);
     assert(!strcmp(panel.filename, name) && !strcmp(retained, name));
     deneb_status_filename_context_t ctx = deneb_status_state_filename_context(&panel);
     char display[128];
@@ -1359,8 +1343,8 @@ int main(void)
     assert(!svc.flow.sent_count && !svc.heater_wait.active);
     strcpy(svc.status.job_warning, "previous job");
     strcpy(svc.status.job_material, "PETG");
-    assert(!deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)));
-    assert(svc.job_check && !svc.status.job_warning[0] && !svc.status.job_material[0]);
+    EXPECT_ACCEPTED(&svc, frame, reply,
+                    svc.job_check && !svc.status.job_warning[0] && !svc.status.job_material[0]);
     assert(!finish_check() && svc.job_active && !svc.status.job_material[0]);
     reset_service();
 

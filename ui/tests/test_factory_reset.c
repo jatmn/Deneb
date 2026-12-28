@@ -155,9 +155,8 @@ static void assert_untouched(void)
 static void cancel_disabled_reset(void)
 {
     assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.disabled")));
-    tap(dialog.confirm);
-    assert(dialog.lock < 0);
-    tap(dialog.cancel);
+    EXPECT_CLICK(dialog.confirm, dialog.lock < 0);
+    send_click(dialog.cancel);
 }
 
 /* Every image today: the prompt has no executor, a hold opens the same
@@ -212,15 +211,13 @@ static void check_no_erase_before_confirmation(void)
 {
     int depth = screen_mgr_depth();
     open_reset(7);
-    tap(dialog.cancel);
-    assert(screen_mgr_depth() == depth);
+    EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth);
     assert_untouched();
 
     screen_mgr_push(&screen_factory_reset);
     lv_tick_inc(30000);
-    tap(dialog.confirm);
-    assert(!dialog.card && dialog.lock < 0);
-    tap(dialog.cancel);
+    EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0);
+    send_click(dialog.cancel);
     assert_untouched();
 
     /* The button hold opens the same prompt and confirms nothing. */
@@ -229,8 +226,7 @@ static void check_no_erase_before_confirmation(void)
     button(0, 50);
     assert(screen_mgr_depth() == depth + 1 && dialog.card == 7 && dialog.lock < 0);
     assert_untouched();
-    tap(dialog.cancel);
-    assert(screen_mgr_depth() == depth);
+    EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth);
 }
 
 static void check_exclusions(void)
@@ -238,8 +234,8 @@ static void check_exclusions(void)
     /* A print or a pending Stop refuses the prompt and any hold. */
     printing = true;
     open_reset(0);
-    tap(dialog.confirm);
-    tap(dialog.cancel);
+    send_click(dialog.confirm);
+    send_click(dialog.cancel);
     int depth = screen_mgr_depth();
     button(1, 6100);
     button(0, 50);
@@ -247,7 +243,7 @@ static void check_exclusions(void)
     printing = false;
     stopping = true;
     open_reset(0);
-    tap(dialog.cancel);
+    send_click(dialog.cancel);
     stopping = false;
 
     /* An upload or job holds a shared card lease, before or after the
@@ -255,20 +251,19 @@ static void check_exclusions(void)
     int upload = deneb_background_action_share(DENEB_SETUP_LOCK);
     assert(upload >= 0);
     open_reset(0);
-    tap(dialog.cancel);
+    send_click(dialog.cancel);
     assert(!close(upload));
     open_reset(7);
     upload = deneb_background_action_share(DENEB_SETUP_LOCK);
     assert(upload >= 0);
-    tap(dialog.confirm);
-    assert(!dialog.card && dialog.lock < 0);
+    EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0);
     assert(!close(upload));
-    tap(dialog.cancel);
+    send_click(dialog.cancel);
 
     /* A changed or unaccepted card has no token. */
     card_state = DENEB_SD_CHANGED;
     open_reset(0);
-    tap(dialog.cancel);
+    send_click(dialog.cancel);
     card_state = DENEB_SD_READY;
     assert_untouched();
 }
@@ -280,14 +275,13 @@ static void refused(void (*fail)(void), void (*restore)(void))
     fail();
     open_reset(0);
     assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.unavailable")));
-    tap(dialog.confirm);
-    tap(dialog.cancel);
+    send_click(dialog.confirm);
+    send_click(dialog.cancel);
     restore();
     open_reset(7);
     fail();
-    tap(dialog.confirm);
-    assert(!dialog.card && dialog.lock < 0);
-    tap(dialog.cancel);
+    EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0);
+    send_click(dialog.cancel);
     restore();
     assert_untouched();
     assert_overlay_intact();
@@ -327,8 +321,7 @@ static void check_guard_failure(void)
         open_reset(7);
         struct rlimit limit = {0, 0};
         assert(signal(SIGXFSZ, SIG_IGN) != SIG_ERR && !setrlimit(RLIMIT_FSIZE, &limit));
-        tap(dialog.confirm);
-        assert(!dialog.card && dialog.lock < 0);
+        EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0);
         _exit(0);
     }
     expect_child_exit(child, 0);
@@ -344,7 +337,7 @@ static void check_ui_crash(void)
     if (!child) {
         crash_in_controller = true;
         screen_mgr_push(&screen_factory_reset);
-        tap(dialog.confirm);
+        send_click(dialog.confirm);
         _exit(1);
     }
     int status;
@@ -357,8 +350,8 @@ static void check_ui_crash(void)
     screen_mgr_push(&screen_factory_reset);
     assert(!dialog.card && dialog.lock < 0 && lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.blocked")));
-    tap(dialog.confirm);
-    tap(dialog.cancel);
+    send_click(dialog.confirm);
+    send_click(dialog.cancel);
     assert_card(true);
     assert_overlay_intact();
 }
@@ -369,8 +362,7 @@ static void check_failed_controller_step(void)
 {
     controller_works = false;
     screen_mgr_push(&screen_factory_reset);
-    tap(dialog.confirm);
-    assert(dialog.lock >= 0 && controller_applied == 1);
+    EXPECT_CLICK(dialog.confirm, dialog.lock >= 0 && controller_applied == 1);
     assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.incomplete")));
     assert(!exists("ssh-running") && !exists("ssh-enabled"));
     assert(same("uci-calls", "set dropbear.main.enable=0\ncommit dropbear\n"));
@@ -486,8 +478,7 @@ static void check_steps(void)
 static void check_full_reset(void)
 {
     open_reset(7);
-    tap(dialog.confirm);
-    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.restarting")));
+    EXPECT_CLICK(dialog.confirm, !strcmp(lv_label_get_text(dialog.status), locale_get("reset.restarting")));
     assert(controller_applied == 1 && exists("rebooted"));
     assert(!exists("ssh-running") && !exists("ssh-enabled"));
     assert_card(false);

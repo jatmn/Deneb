@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include "ipc_zmq.h"
+#include "service_fixture.h"
 #include "status_monitor.h"
 #include "status_state.h"
 #include "motion_sender.h"
@@ -54,8 +54,7 @@ static void expect_offline(deneb_print_service_t *svc)
      * partial first reply must stay hidden until the monitor is live. */
     deneb_backend_status_state_t screen = {0};
     char retained[128] = "";
-    assert(deneb_status_state_apply_json(&screen, NULL, frame + 6, retained,
-                                         sizeof(retained), NULL, 0) == 0);
+    APPLY_SNAPSHOT(screen, frame + 6, retained, 0);
     assert(screen.connected && screen.has_error);
     assert(screen.nozzle_temp_missing && screen.bed_temp_missing);
 }
@@ -65,8 +64,7 @@ static void expect_fault_snapshot(const deneb_status_t *status, bool head_missin
     char json[1536], retained[256] = "";
     deneb_backend_status_state_t screen = {0};
     assert(deneb_status_serialize_payload(status, json, sizeof(json)) > 0);
-    assert(deneb_status_state_apply_json(&screen, NULL, json, retained, sizeof(retained),
-                                         NULL, 0) == 0);
+    APPLY_SNAPSHOT(screen, json, retained, 0);
     assert(screen.has_error && !strcmp(screen.error_key, "thermal_fault"));
     assert(screen.nozzle_temp_missing == head_missing && screen.bed_temp_missing == bed_missing);
     assert(screen.nozzle_temp_cur == status->head_t_cur && screen.bed_temp_cur == status->bed_t_cur);
@@ -180,13 +178,10 @@ static void test_controller_identity(void)
     assert(deneb_print_service_poll_motion(&svc) == 0);
     assert(!svc.status.pcb_id_valid && svc.status.pcb_id == 0 && svc.firmware_probe_pending);
     report(peer, " 2000 00:00:00\"\r\nok\n");
-    assert(deneb_print_service_poll_motion(&svc) > 0);
-    assert(!svc.firmware_probe_pending);
+    EXPECT_SERVICE(&svc, deneb_print_service_poll_motion(&svc) > 0, !svc.firmware_probe_pending);
     char json[1536], retained[256] = "";
     deneb_backend_status_state_t screen = {0};
-    assert(deneb_status_serialize_payload(&svc.status, json, sizeof(json)) > 0);
-    assert(deneb_status_state_apply_json(&screen, NULL, json, retained, sizeof(retained),
-                                         NULL, 0) == 0);
+    ROUND_TRIP_STATUS(svc.status, json, screen, retained, 0);
     assert(screen.pcb_id_valid && screen.pcb_id == 4);
     assert(!strcmp(screen.machine_type, "E2"));
     assert(!strcmp(screen.firmware, "Jan  1 2000 00:00:00"));
@@ -214,8 +209,7 @@ int main(void)
 
     const char *frames[] = {"JOB<{}", "ABORT<{}", "ACK_FILE_REJECT<123", "GCODE<{\"gcode\":[\"G28\"]}"};
     for (size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); i++) {
-        assert(deneb_printsvc_ipc_handle_frame(&svc, frames[i], reply, sizeof(reply)) < 0);
-        assert(strstr(reply, "controller status only"));
+        EXPECT_REFUSED(&svc, frames[i], reply, strstr(reply, "controller status only"));
     }
     assert(!deneb_print_service_has_active_work(&svc));
     expect_quiet(wire[1]);

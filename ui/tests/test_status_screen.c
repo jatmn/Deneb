@@ -195,12 +195,10 @@ static void check_pause_buttons(lv_display_t *display)
 
     /* A hot nozzle: the change is still open. */
     observed.nozzle_temp_set = 230;
-    tick(display);
-    assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    EXPECT_SCREEN(tick(display), lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     observed.nozzle_temp_set = 0;
     observed.needs_load = true;
-    tick(display);
-    assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    EXPECT_SCREEN(tick(display), lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(material_btn, LV_STATE_DISABLED));
     assert_label(file_label, locale_get("print.load_first"));
     EXPECT_CLICK(pause_resume_btn, resumes == before);
@@ -212,13 +210,11 @@ static void check_pause_buttons(lv_display_t *display)
     reply = DENEB_COMMAND_CHANGING;
     for (int tries = 1; tries <= 2; ++tries) {
         EXPECT_CLICK(pause_resume_btn, resumes == before + tries && screen_mgr_current_name() == page);
-        tick(display);
-        assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+        EXPECT_SCREEN(tick(display), lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
         assert(!strncmp(lv_label_get_text(file_label), locale_get("print.resume"),
                         strlen(locale_get("print.resume"))));
         observed.last_update_ms += 250;
-        tick(display);
-        assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+        EXPECT_SCREEN(tick(display), !lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
         assert_label(file_label, observed.filename);
     }
     /* Now the service asks what was loaded. That is no failure, and Resume stays. */
@@ -228,13 +224,11 @@ static void check_pause_buttons(lv_display_t *display)
     assert(resumes == before + 3);
     assert(!strcmp(screen_mgr_current_name(), screen_material_confirm.name));
     screen_mgr_pop();
-    tick(display);
-    assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    EXPECT_SCREEN(tick(display), !lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert_label(file_label, observed.filename);
     resumes = before;
     observed.connected = false;
-    tick(display);
-    assert(lv_obj_is_hidden(material_btn));
+    EXPECT_SCREEN(tick(display), lv_obj_is_hidden(material_btn));
 }
 
 /* Stop ends nothing before the answer. The question belongs to the job it
@@ -249,10 +243,8 @@ static void check_stop_question(lv_display_t *display)
     lv_obj_get_coords(stop_btn, &tapped);
     lv_obj_get_coords(stop, &yes);
     assert(yes.x2 < tapped.x1 && lv_obj_get_x(back) > lv_obj_get_x(stop));
-    tick(display);
-    assert(!stop_screen_close_if_over());
-    answer("stop.back");
-    assert(!asking() && !stops);
+    EXPECT_SCREEN(tick(display), !stop_screen_close_if_over());
+    EXPECT_SCREEN(answer("stop.back"), !asking() && !stops);
 
     printer_state_t printing = observed;
     for (int fault = 0; fault <= 1; ++fault) {
@@ -268,8 +260,7 @@ static void check_stop_question(lv_display_t *display)
 
     send_click(stop_btn);
     strcpy(observed.uuid, "next job");
-    answer("print.stop");
-    assert(!asking() && !stops);
+    EXPECT_SCREEN(answer("print.stop"), !asking() && !stops);
     observed = printing;
     tick(display);
 
@@ -344,14 +335,12 @@ static void check_refusal(lv_display_t *display)
     EXPECT_CLICK(ack, screen_mgr_depth() == 1 && !acknowledgements);
     ack = open_refusal();
     observed.connected = false;
-    tick(display);
-    assert(screen_mgr_depth() == 1 && !acknowledgements);
+    EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1 && !acknowledgements);
     observed.connected = true;
     tick(display);
     ack = open_refusal();
     assert(!lv_obj_has_state(ack, LV_STATE_DISABLED));
-    screen_mgr_pop();
-    assert(observed.has_error && !acknowledgements);
+    EXPECT_SCREEN(screen_mgr_pop(), observed.has_error && !acknowledgements);
 
     ack = open_refusal();
     ack_result = DENEB_COMMAND_UNCONFIRMED;
@@ -363,8 +352,7 @@ static void check_refusal(lv_display_t *display)
     ack = open_refusal();
     assert(lv_obj_has_state(ack, LV_STATE_DISABLED) && acknowledgements == 1);
     observed.last_update_ms++;
-    tick(display);
-    assert(lv_obj_has_state(ack, LV_STATE_DISABLED) && acknowledgements == 1);
+    EXPECT_SCREEN(tick(display), lv_obj_has_state(ack, LV_STATE_DISABLED) && acknowledgements == 1);
     screen_mgr_pop();
     ack = open_refusal();
     ack_result = DENEB_COMMAND_STALE;
@@ -381,14 +369,11 @@ static void check_refusal(lv_display_t *display)
     observed.file_refusal_id = 0;
     strcpy(observed.error_key, "thermal_fault");
     strcpy(observed.error_category, "thermal");
-    tick(display);
-    assert(screen_mgr_depth() == 1 && observed.has_error);
+    EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1 && observed.has_error);
     open_details("error.title");
-    screen_mgr_pop();
-    assert(observed.has_error && acknowledgements == 3);
+    EXPECT_SCREEN(screen_mgr_pop(), observed.has_error && acknowledgements == 3);
     observed = idle;
-    tick(display);
-    assert(screen_mgr_depth() == 1 && !pauses && !resumes && !stops);
+    EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1 && !pauses && !resumes && !stops);
 }
 
 static lv_obj_t *plain_page(void) { return lv_obj_create(lv_screen_active()); }
@@ -414,31 +399,26 @@ static void check_seen_reports(lv_display_t *display)
 {
     report("thermal_fault", "thermal", "Error:BED_MAXTEMP_ERROR", 0);
     open_details("error.title");
-    screen_mgr_pop();
-    assert(!poll_fault(display) && screen_mgr_depth() == 1);
+    EXPECT_SCREEN(screen_mgr_pop(), !poll_fault(display) && screen_mgr_depth() == 1);
     report("thermal_fault", "thermal", "Error:BED_MINTEMP_ERROR", 0);
     assert(poll_fault(display) && showing("error.title"));
 
     /* The open page shows a second fault, but not yet a third. */
     report("endstop_fault", "motion", "Error:Z_ENDSTOP_ERROR", 0);
     tick(display);
-    screen_mgr_pop();
-    assert(!poll_fault(display) && screen_mgr_depth() == 1);
+    EXPECT_SCREEN(screen_mgr_pop(), !poll_fault(display) && screen_mgr_depth() == 1);
     open_details("error.title");
     report("endstop_fault", "motion", "Error:XY_ENDSTOP_ERROR", 0);
-    screen_mgr_pop();
-    assert(poll_fault(display) && showing("error.title"));
+    EXPECT_SCREEN(screen_mgr_pop(), poll_fault(display) && showing("error.title"));
     screen_mgr_pop();
 
     /* A refusal stays seen while its ID is withheld and after that. */
     report("command_fault", "command", "M206 on line 3", 9);
     open_details("refusal.title");
-    screen_mgr_pop();
-    assert(!poll_fault(display) && screen_mgr_depth() == 1);
+    EXPECT_SCREEN(screen_mgr_pop(), !poll_fault(display) && screen_mgr_depth() == 1);
     observed.file_refusal_id = 0;
     open_details("error.title");
-    screen_mgr_pop();
-    assert(!poll_fault(display));
+    EXPECT_SCREEN(screen_mgr_pop(), !poll_fault(display));
     observed.file_refusal_id = 9;
     assert(!poll_fault(display) && screen_mgr_depth() == 1);
 
@@ -447,15 +427,13 @@ static void check_seen_reports(lv_display_t *display)
     open_details("error.title");
     observed.file_refusal_id = 10;
     assert(poll_fault(display) && showing("refusal.title") && screen_mgr_depth() == 2);
-    screen_mgr_pop();
-    assert(!poll_fault(display) && screen_mgr_depth() == 1);
+    EXPECT_SCREEN(screen_mgr_pop(), !poll_fault(display) && screen_mgr_depth() == 1);
 
     /* A lost link, not the operator, closes this one. */
     observed.file_refusal_id = 11;
     open_details("refusal.title");
     observed.connected = false;
-    tick(display);
-    assert(screen_mgr_depth() == 1);
+    EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1);
     observed.connected = true;
     assert(poll_fault(display) && showing("refusal.title"));
     screen_mgr_pop();
@@ -467,15 +445,13 @@ static void check_fault_poll(lv_display_t *display)
     static const screen_ops_t below = {.name = "below", .create = plain_page, .show_back = true};
     printer_state_t idle = observed;
     unsigned sent = acknowledgements;
-    screen_mgr_push(&below);
-    assert(!poll_fault(display) && showing("below"));
+    EXPECT_SCREEN(screen_mgr_push(&below), !poll_fault(display) && showing("below"));
 
     /* A fault without any text is still a fault. */
     report("", "", "", 0);
     assert(poll_fault(display) && showing("error.title") && screen_mgr_depth() == 3);
     assert(poll_fault(display) && screen_mgr_depth() == 3); /* Holds other prompts. */
-    screen_mgr_pop();
-    assert(!poll_fault(display) && showing("below"));
+    EXPECT_SCREEN(screen_mgr_pop(), !poll_fault(display) && showing("below"));
 
     /* Another fault opens. While its page is open, it shows what is new. */
     report("endstop_fault", "motion", "Error:Z_ENDSTOP_ERROR", 0);
@@ -483,8 +459,7 @@ static void check_fault_poll(lv_display_t *display)
     report("endstop_fault", "motion", "Error:XY_ENDSTOP_ERROR", 0);
     assert(poll_fault(display) && screen_mgr_depth() == 3);
     assert_label(er_desc_label, "Error:XY_ENDSTOP_ERROR");
-    screen_mgr_pop();
-    assert(!poll_fault(display) && showing("below"));
+    EXPECT_SCREEN(screen_mgr_pop(), !poll_fault(display) && showing("below"));
 
     /* A lost link is not a new fault. The fault ending is. */
     observed.connected = false;
@@ -710,12 +685,10 @@ int main(void)
     screen_mgr_push(&screen_status);
 #ifdef DENEB_IMAGE_ADMIN
     deneb_remote_attempt("/api/v1/print_job", "PUT", true);
-    tick(display);
-    assert(!lv_obj_is_hidden(remote_badge) && lv_obj_is_clickable(remote_badge));
+    EXPECT_SCREEN(tick(display), !lv_obj_is_hidden(remote_badge) && lv_obj_is_clickable(remote_badge));
     EXPECT_CLICK(remote_badge, history_opens == 1 && !pauses && !resumes && !stops);
     assert(!unlink(DENEB_ACTIVITY_PATH));
-    tick(display);
-    assert(lv_obj_is_hidden(remote_badge));
+    EXPECT_SCREEN(tick(display), lv_obj_is_hidden(remote_badge));
 #endif
     assert_label(state_label, WAIT_KEY);
     assert_label(file_label, "status.no_file");
@@ -810,8 +783,7 @@ int main(void)
 #endif
     observed.time_total = 7200;
     strcpy(observed.job_material, "Extra long imported material profile");
-    tick(display);
-    assert(strstr(lv_label_get_text(material_label), "..."));
+    EXPECT_SCREEN(tick(display), strstr(lv_label_get_text(material_label), "..."));
     assert_label(time_total_label, "2:00:00");
     observed.progress = 42.9f;
     observed.nozzle_temp_cur = 197.4f;
@@ -829,27 +801,23 @@ int main(void)
 #ifndef DENEB_STATUS_ONLY
     assert(lv_obj_is_hidden(cloud_badge));
     strcpy(observed.cloud_job_id, "fixture");
-    tick(display);
-    assert(!lv_obj_is_hidden(cloud_badge));
+    EXPECT_SCREEN(tick(display), !lv_obj_is_hidden(cloud_badge));
     assert(lv_obj_is_hidden(warning_btn));
     strcpy(observed.job_warning, "M204 on line 12: acceleration kept after the job; "
                                  "2 lines outside the reviewed command set");
-    tick(display);
-    assert(!lv_obj_is_hidden(warning_btn));
+    EXPECT_SCREEN(tick(display), !lv_obj_is_hidden(warning_btn));
     assert(lv_obj_get_y(warning_btn) >= lv_obj_get_y(cloud_badge) + lv_obj_get_height(cloud_badge));
     assert_label(state_label, "status.printing");
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     EXPECT_CLICK(warning_btn, !strcmp(screen_mgr_current_name(), "status.job_warning"));
     assert_label(warning_text, observed.job_warning);
-    screen_mgr_pop();
-    assert(!pauses && !resumes && !stops && !lv_obj_is_hidden(warning_btn));
+    EXPECT_SCREEN(screen_mgr_pop(), !pauses && !resumes && !stops && !lv_obj_is_hidden(warning_btn));
     send_click(warning_btn);
     observed.has_error = true;
     strcpy(observed.error_key, "thermal_fault");
     strcpy(observed.error_category, "thermal");
     memset(observed.error_detail, 'W', sizeof(observed.error_detail) - 1);
-    tick(display);
-    assert(screen_mgr_depth() == 1 && lv_obj_is_hidden(warning_btn));
+    EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1 && lv_obj_is_hidden(warning_btn));
     assert_no_job_details();
     assert_label(state_label, "error.details");
     assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
@@ -866,8 +834,7 @@ int main(void)
     assert(lv_obj_get_y(er_action_label) < lv_obj_get_y(er_desc_label));
     lv_obj_scroll_to_y(body, 8, LV_ANIM_OFF);
     int scrolled = lv_obj_get_scroll_y(body);
-    tick(display);
-    assert(scrolled > 0 && lv_obj_get_scroll_y(body) == scrolled);
+    EXPECT_SCREEN(tick(display), scrolled > 0 && lv_obj_get_scroll_y(body) == scrolled);
     check_fault_updates(display);
     EXPECT_CLICK(dismiss, screen_mgr_depth() == 1 && observed.has_error);
     assert(!pauses && !resumes && !stops);
@@ -904,8 +871,7 @@ int main(void)
 
     lv_obj_set_height(file_label, 14);
     memset(observed.filename, 'W', sizeof(observed.filename) - 1);
-    tick(display);
-    assert(strstr(lv_label_get_text(file_label), "..."));
+    EXPECT_SCREEN(tick(display), strstr(lv_label_get_text(file_label), "..."));
     assert_steady(display);
 
 #ifndef DENEB_STATUS_ONLY
@@ -931,8 +897,7 @@ int main(void)
     expect_status(display, NULL, "print.pause - print.failed");
     strcpy(observed.uuid, "replacement");
     EXPECT_CLICK(stop_btn, !stops);
-    tick(display);
-    assert(strstr(lv_label_get_text(file_label), "..."));
+    EXPECT_SCREEN(tick(display), strstr(lv_label_get_text(file_label), "..."));
 
     reply = 0;
     send_click(pause_resume_btn);
@@ -953,13 +918,11 @@ int main(void)
     assert_label(pause_resume_label, "print.resume");
     observed.resume_needs_stop = true;
     send_click(pause_resume_btn);
-    tick(display);
-    assert(!resumes && lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    EXPECT_SCREEN(tick(display), !resumes && lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     assert_label(file_label, "print.resume_blocked");
     observed.resume_needs_stop = false;
-    tick(display);
-    assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    EXPECT_SCREEN(tick(display), !lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     reply = -1;
     send_click(pause_resume_btn);
     observed.last_update_ms++;
@@ -967,8 +930,7 @@ int main(void)
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     reply = 0;
     send_click(pause_resume_btn);
-    tick(display);
-    assert(resumes == 2);
+    EXPECT_SCREEN(tick(display), resumes == 2);
     assert_label(state_label, "print.resuming");
     strcpy(observed.current_req, "Prepare");
     observed.is_printing = true;
@@ -984,17 +946,14 @@ int main(void)
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     EXPECT_CLICK(pause_resume_btn, pauses == 3);
     observed.pause_unavailable = false;
-    tick(display);
-    assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
+    EXPECT_SCREEN(tick(display), !lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     check_stop_question(display);
     reply = DENEB_COMMAND_UNCONFIRMED;
-    answer("print.stop");
-    assert(!asking() && stops == 1);
+    EXPECT_SCREEN(answer("print.stop"), !asking() && stops == 1);
     expect_status(display, "status.printing", "print.stop - print.unconfirmed");
     EXPECT_CLICK(stop_btn, stops == 1);
     observed.last_update_ms++;
-    tick(display);
-    assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
+    EXPECT_SCREEN(tick(display), !lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     /* The answer was given. Another try does not ask again. */
     reply = BACKEND_STOP_QUEUE_UNCLEARED;
     EXPECT_CLICK(stop_btn, stops == 2 && lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
@@ -1025,8 +984,7 @@ int main(void)
     reply = DENEB_COMMAND_NOTHING_STOPPED;
     send_click(stop_btn);
     heating = false;
-    tick(display);
-    assert(stops == 3);
+    EXPECT_SCREEN(tick(display), stops == 3);
     assert_label(file_label, "print.queue_uncleared");
     observed.is_printing = true;
     strcpy(observed.filename, "new.gcode");
@@ -1079,8 +1037,7 @@ int main(void)
     lv_tick_inc(UINT32_MAX - 100 - lv_tick_get());
     for (int i = 0; i < 2; ++i) {
         flush_delay = 250;
-        screen_mgr_rebuild_stack();
-        assert(slow_pages == 1 && slow_renders == 1);
+        EXPECT_SCREEN(screen_mgr_rebuild_stack(), slow_pages == 1 && slow_renders == 1);
     }
     lv_tick_inc(60000);
     flush_delay = 250;
@@ -1088,8 +1045,7 @@ int main(void)
     lv_timer_handler();
     assert(slow_pages == 1 && slow_renders == 2);
     const screen_ops_t page = {.name = "private title", .create = slow_create};
-    screen_mgr_push(&page);
-    assert(slow_pages == 2 && slow_renders == 2);
+    EXPECT_SCREEN(screen_mgr_push(&page), slow_pages == 2 && slow_renders == 2);
     screen_mgr_pop();
 
     screen_status.destroy();

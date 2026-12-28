@@ -82,20 +82,35 @@ async function unusedPort() {
     return port;
 }
 
-// Collect complete local replies as bytes. The caller owns status, encoding
-// and framing assertions. Streaming and half-closed requests stay separate.
-function localReply(options, body, timeout, message) {
-    return new Promise((resolve, reject) => {
-        const req = http.request({...options, agent: false}, res => {
+// Raw replies for the local API, UTF-8 for the tracked proxy. A split
+// upload must not start its response deadline until its last write.
+function startReply(options, timeout, message, {trackSocket, encoding} = {}) {
+    let req;
+    const result = new Promise((resolve, reject) => {
+        req = http.request({...options, agent: false}, res => {
             const chunks = [];
             res.on('data', chunk => chunks.push(chunk));
             res.once('error', reject);
-            res.once('end', () => resolve({status: res.statusCode, headers: res.headers, data: Buffer.concat(chunks)}));
+            res.once('end', () => {
+                const bytes = Buffer.concat(chunks);
+                resolve({status: res.statusCode, headers: res.headers, data: encoding ? bytes.toString(encoding) : bytes});
+            });
         });
+        if (trackSocket) req.on('socket', trackSocket);
         req.once('error', reject);
-        req.setTimeout(timeout, () => req.destroy(new Error(message)));
-        req.end(body);
     });
+    function finish(body) {
+        if (req) {
+            req.setTimeout(timeout, () => req.destroy(new Error(message)));
+            req.end(body);
+        }
+        return result;
+    }
+    return {req, result, finish};
+}
+
+function localReply(options, body, timeout, message) {
+    return startReply(options, timeout, message).finish(body);
 }
 
 function previewCertificate(root, openssl, stdio) {
@@ -106,5 +121,5 @@ function previewCertificate(root, openssl, stdio) {
 }
 
 module.exports = {
-    signalExit, startService, stopService, localReply, previewCertificate, pollEvery, unusedPort, withFileSync
+    signalExit, startService, stopService, startReply, localReply, previewCertificate, pollEvery, unusedPort, withFileSync
 };

@@ -506,7 +506,7 @@ static void after_copy(void)
 
 static void rescan_stick(void)
 {
-    tap(scan_button);
+    send_click(scan_button);
     for (int i = 0; i < 5000 && atomic_load(&result) == SCANNING; i++)
         usleep(1000);
     assert(atomic_load(&result) >= 0);
@@ -539,11 +539,10 @@ static int sysupgrade_calls(void)
 static enum image_install_verdict prepare_choice(int index)
 {
     assert(!lv_obj_has_state(install_button, LV_STATE_DISABLED));
-    tap(install_button);
-    assert(!strcmp(screen_mgr_current_name(), "install.title"));
+    EXPECT_CLICK(install_button, !strcmp(screen_mgr_current_name(), "install.title"));
     assert(ui.count >= index + 1 && !lv_obj_is_hidden(ui.files[index]));
     assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
-    tap(ui.files[index]);
+    send_click(ui.files[index]);
     for (int i = 0; i < 10000 && ui.preparing; i++) {
         usleep(1000);
         screen_image_install.refresh();
@@ -565,8 +564,7 @@ static bool refused_with(const char *key)
 
 static void leave_installer(void)
 {
-    tap(ui.cancel);
-    assert(!strcmp(screen_mgr_current_name(), "maintenance.update_firmware"));
+    EXPECT_CLICK(ui.cancel, !strcmp(screen_mgr_current_name(), "maintenance.update_firmware"));
     assert(access(DENEB_INSTALL_FILE, F_OK) && errno == ENOENT);
 }
 
@@ -637,8 +635,8 @@ static void check_installed_version(void)
 {
     scan_stick();
     /* Open the installer once so it lists the stick's files. */
-    tap(install_button);
-    tap(ui.cancel);
+    send_click(install_button);
+    send_click(ui.cancel);
     write_text("version", "1.2.999999\n");
     check_prepared_update();
     leave_installer();
@@ -684,12 +682,10 @@ static void simulate_restart(void)
     assert(!strcmp(screen_mgr_current_name(), "install.updating"));
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
     screen_mgr_pop();
-    tap(ui.cancel);
-    assert(!strcmp(screen_mgr_current_name(), "install.title"));
+    EXPECT_CLICK(ui.cancel, !strcmp(screen_mgr_current_name(), "install.title"));
     assert(!close(ui.lock));
     ui.lock = -1;
-    screen_mgr_pop();
-    assert(!deneb_background_action_running(DENEB_SETUP_LOCK));
+    EXPECT_SCREEN(screen_mgr_pop(), !deneb_background_action_running(DENEB_SETUP_LOCK));
     assert(!unlink("sysupgrade.log"));
 }
 
@@ -700,15 +696,15 @@ static void check_refusals(void)
     for (size_t i = 0; i < sizeof(busy_states) / sizeof(*busy_states); ++i) {
         /* Refused when the file is chosen... */
         *busy_states[i] = true;
-        tap(install_button);
-        tap(ui.files[0]);
+        send_click(install_button);
+        send_click(ui.files[0]);
         assert(!ui.preparing && !strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
         *busy_states[i] = false;
         leave_installer();
         /* ...and when Install is tapped. */
         check_prepared_update();
         *busy_states[i] = true;
-        tap(ui.confirm);
+        send_click(ui.confirm);
         *busy_states[i] = false;
         assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
         assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED) && ui.lock < 0);
@@ -717,23 +713,21 @@ static void check_refusals(void)
     /* An upload holds a shared lease on the maintenance lock. */
     int upload = deneb_background_action_share(DENEB_SETUP_LOCK);
     assert(upload >= 0);
-    tap(install_button);
-    tap(ui.files[0]);
-    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
+    send_click(install_button);
+    EXPECT_CLICK(ui.files[0], !strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
     leave_installer();
     assert(!close(upload));
     /* An upload that starts after the check. */
     check_prepared_update();
     upload = deneb_background_action_share(DENEB_SETUP_LOCK);
     assert(upload >= 0);
-    tap(ui.confirm);
-    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.busy")) && ui.lock < 0);
+    EXPECT_CLICK(ui.confirm, !strcmp(lv_label_get_text(ui.text), locale_get("install.busy")) && ui.lock < 0);
     assert(!close(upload));
     leave_installer();
     /* A copy changed after the check is not written. */
     check_prepared_update();
     assert(!chmod(DENEB_INSTALL_FILE, 0600));
-    tap(ui.confirm);
+    send_click(ui.confirm);
     assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.check_error")) && ui.lock < 0);
     leave_installer();
     /* The executor refuses without the lock. */
@@ -742,13 +736,12 @@ static void check_refusals(void)
     leave_installer();
     /* Cancel after the check. */
     check_prepared_update();
-    leave_installer();
-    assert(sysupgrade_calls() == 0);
+    EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
 }
 
 static void expect_install_handoff(const char *command, const unsigned char *image, size_t size)
 {
-    tap(ui.confirm);
+    send_click(ui.confirm);
     /* The updating state is drawn before the first write. */
     assert(!strcmp(screen_mgr_current_name(), "install.updating") && sysupgrade_calls() == 0);
     assert(!strcmp(lv_label_get_text(installing_status), locale_get("install.installing")));
@@ -787,7 +780,7 @@ static void check_update_install(void)
     /* A failed sysupgrade keeps the locked updating state. */
     write_text("sysupgrade.fail", "");
     check_prepared_update();
-    tap(ui.confirm);
+    send_click(ui.confirm);
     run_write();
     assert(sysupgrade_calls() == 1);
     assert(!strcmp(lv_label_get_text(installing_status), locale_get("install.failed")));
@@ -798,7 +791,7 @@ static void check_update_install(void)
      * installer, releases the lock and discards the copy. */
     assert(!rename("sysupgrade", "sysupgrade.saved"));
     check_prepared_update();
-    tap(ui.confirm);
+    send_click(ui.confirm);
     run_write();
     assert(!strcmp(screen_mgr_current_name(), "install.title"));
     assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.not_started")));
@@ -826,8 +819,7 @@ static void check_recovery_install(void)
     /* The same file would now be a downgrade. Never keep settings on
      * the strength of stale confirmation. */
     write_text("version", "1.4.0\n");
-    tap(ui.confirm);
-    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.check_error")));
+    EXPECT_CLICK(ui.confirm, !strcmp(lv_label_get_text(ui.text), locale_get("install.check_error")));
     assert(ui.lock < 0 && sysupgrade_calls() == 0);
     leave_installer();
 
@@ -855,24 +847,21 @@ static void check_recovery_install(void)
     assert(lv_obj_get_height(ui.confirm_label) <= lv_obj_get_content_height(ui.confirm));
     assert(!lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
     assert(image_install_write(ui.fd, &ui.plan) == IMAGE_INSTALL_WRITE_NOT_STARTED);
-    leave_installer();
-    assert(sysupgrade_calls() == 0);
+    EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
 
     assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
     int upload = deneb_background_action_share(DENEB_SETUP_LOCK);
     assert(upload >= 0);
-    tap(ui.confirm);
-    assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
+    EXPECT_CLICK(ui.confirm, !strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
     assert(!close(upload));
     leave_installer();
     /* Even after confirmation, a modified RAM copy stops the handoff. */
     assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
-    tap(ui.confirm);
+    send_click(ui.confirm);
     assert(!chmod(DENEB_INSTALL_FILE, 0600));
     run_write();
     assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.not_started")));
-    leave_installer();
-    assert(sysupgrade_calls() == 0);
+    EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
 
     assert(prepare_choice(index) == IMAGE_INSTALL_DOWNGRADE);
     expect_install_handoff("call\n-n\n" DENEB_INSTALL_FILE "\n", data, payload);
@@ -890,8 +879,7 @@ static void check_stock_install(void)
     assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
     assert(!strcmp(lv_label_get_text(ui.confirm_label), locale_get("install.confirm_stock")));
     assert(!lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
-    leave_installer();
-    assert(sysupgrade_calls() == 0);
+    EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
     /* Confirm: settings are not kept and the format check is skipped,
      * because the full SHA-256 of the copy was checked instead. */
     assert(prepare_choice(index_of("omega2.bin")) == IMAGE_INSTALL_STOCK);
@@ -961,15 +949,13 @@ static void check_disabled(void)
     script("usign", "printf . >> checks\ncmp -s expected -\n");
     scan_stick();
     assert(file_size("checks") == 1);
-    tap(install_button);
-    assert(!strcmp(lv_label_get_text(ui.notice), locale_get("install.disabled")));
-    tap(ui.cancel);
+    EXPECT_CLICK(install_button, !strcmp(lv_label_get_text(ui.notice), locale_get("install.disabled")));
+    send_click(ui.cancel);
     check_prepared_update();
     assert(file_size("checks") == 2);
     assert(same_bytes(DENEB_INSTALL_FILE, data, payload));
     assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
-    tap(ui.confirm);
-    assert(ui.lock < 0 && !strcmp(screen_mgr_current_name(), "install.title"));
+    EXPECT_CLICK(ui.confirm, ui.lock < 0 && !strcmp(screen_mgr_current_name(), "install.title"));
     leave_installer();
 
     /* Only the signed version changes after discovery, at the same name
@@ -1002,9 +988,8 @@ static void check_disabled(void)
     assert(prepare_choice(index_of("omega2.bin")) == IMAGE_INSTALL_STOCK);
     assert(lv_color_eq(lv_obj_get_style_text_color(ui.text, 0), lv_color_hex(UI_COLOR_DANGER)));
     assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
-    tap(ui.confirm);
-    leave_installer();
-    assert(sysupgrade_calls() == 0);
+    send_click(ui.confirm);
+    EXPECT_SCREEN(leave_installer(), sysupgrade_calls() == 0);
     screen_mgr_pop();
 }
 #endif
@@ -1079,8 +1064,7 @@ static void check_install_locales(void)
             {.name = "update.deneb"}, {.name = "previous.deneb"}, {.name = "omega2.bin"},
         };
         image_install_offer(choices, INSTALL_CHOICES);
-        lv_refr_now(NULL);
-        assert(lv_obj_get_y2(ui.text) < lv_obj_get_y(ui.files[0]));
+        EXPECT_SCREEN(lv_refr_now(NULL), lv_obj_get_y2(ui.text) < lv_obj_get_y(ui.files[0]));
         assert(lv_obj_get_y2(ui.files[INSTALL_CHOICES - 1]) < lv_obj_get_y(executor ? ui.cancel : ui.notice));
         for (int j = 0; j < INSTALL_CHOICES; j++)
             lv_obj_set_hidden(ui.files[j], true);
@@ -1099,11 +1083,9 @@ static void check_install_locales(void)
         screen_mgr_pop();
 
         screen_mgr_push(&screen_image_installing);
-        lv_refr_now(NULL);
-        assert(lv_obj_get_y(installing_status) >= 0);
+        EXPECT_SCREEN(lv_refr_now(NULL), lv_obj_get_y(installing_status) >= 0);
         lv_label_set_text(installing_status, locale_get("install.failed"));
-        lv_refr_now(NULL);
-        assert(lv_obj_get_y(installing_status) >= 0);
+        EXPECT_SCREEN(lv_refr_now(NULL), lv_obj_get_y(installing_status) >= 0);
         screen_mgr_pop();
     }
     assert(!locale_set("en"));

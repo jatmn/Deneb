@@ -165,8 +165,7 @@ static bool valid_for(const char *time)
 static void check_ended(void)
 {
     char code[17];
-    tick();
-    assert(!find_code(lv_screen_active(), code));
+    EXPECT_SCREEN(tick(), !find_code(lv_screen_active(), code));
     assert(says("pair.ended") && !says("pair.hint"));
     check_layout();
 }
@@ -200,12 +199,10 @@ int main(int argc, char **argv)
     /* The Web API accepts the code on the screen once. */
     char code[17], other[17];
     struct stat st;
-    open_code(code);
-    assert(code[0] && valid_for("5:00"));
+    EXPECT_SCREEN(open_code(code), code[0] && valid_for("5:00"));
     assert(!stat(DENEB_WEB_PAIR_PATH, &st) && (st.st_mode & 0777) == 0600);
     assert(!web_pair_consume("0123456789abcdeg"));
-    tick();
-    assert(find_code(lv_screen_active(), other) && !strcmp(other, code));
+    EXPECT_SCREEN(tick(), find_code(lv_screen_active(), other) && !strcmp(other, code));
     assert(web_pair_consume(code));
     check_ended();
     assert(!web_pair_consume(code));
@@ -214,8 +211,7 @@ int main(int argc, char **argv)
     tap("pair.new");
     answer(code);
     tap("pair.new");
-    answer(other);
-    assert(code[0] && other[0] && strcmp(code, other));
+    EXPECT_SCREEN(answer(other), code[0] && other[0] && strcmp(code, other));
     assert(!web_pair_consume(code) && web_pair_remaining(other) > 0);
     assert(!web_pair_create(code)); /* deneb-api --pair */
     check_ended();
@@ -225,8 +221,7 @@ int main(int argc, char **argv)
     tap("pair.new");
     answer(code);
     later += 299;
-    tick();
-    assert(find_code(lv_screen_active(), other) && valid_for("0:01"));
+    EXPECT_SCREEN(tick(), find_code(lv_screen_active(), other) && valid_for("0:01"));
     later += 1;
     check_ended();
     assert(!web_pair_consume(code));
@@ -236,15 +231,13 @@ int main(int argc, char **argv)
     answer(code);
     screen_mgr_push(&cover);
     later += 300;
-    screen_mgr_pop();
-    assert(!find_code(lv_screen_active(), other) && says("pair.ended"));
+    EXPECT_SCREEN(screen_mgr_pop(), !find_code(lv_screen_active(), other) && says("pair.ended"));
 
     /* Leaving the page removes the code. A person who wrote it down can
      * still use it. */
     tap("pair.new");
     answer(code);
-    screen_mgr_pop();
-    assert(!find_code(lv_screen_active(), other));
+    EXPECT_SCREEN(screen_mgr_pop(), !find_code(lv_screen_active(), other));
     assert(web_pair_consume(code));
 
     /* A code that arrives after the page has closed stays off the screen. */
@@ -260,8 +253,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < 20; i++)
         tick();
     assert(!find_code(lv_screen_active(), other));
-    open_code(code);
-    assert(web_pair_consume(code));
+    EXPECT_SCREEN(open_code(code), web_pair_consume(code));
     screen_mgr_pop();
 
     /* A failure in any language shows no code, and the next attempt works. */
@@ -273,12 +265,10 @@ int main(int argc, char **argv)
         for (int j = 0; j < 2000 && lv_obj_is_disabled(button("admin.pair")); j++)
             tick();
         assert(!mkdir(DENEB_WEB_PAIR_PATH, 0700));
-        open_code(code);
-        assert(!code[0] && says("pair.failed"));
+        EXPECT_SCREEN(open_code(code), !code[0] && says("pair.failed"));
         assert(!rmdir(DENEB_WEB_PAIR_PATH));
         tap("pair.new");
-        answer(code);
-        assert(code[0] && web_pair_consume(code));
+        EXPECT_SCREEN(answer(code), code[0] && web_pair_consume(code));
         check_ended();
         screen_mgr_pop();
     }

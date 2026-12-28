@@ -108,33 +108,26 @@ static void check_followed(void)
     const char *none = locale_get("network.not_connected");
     wire = "192.0.2.9";
     assert(find_label(lv_screen_active(), none));
-    wait_ms(2500);
-    assert(find_label(lv_screen_active(), "192.0.2.9 (DHCP)"));
+    EXPECT_SCREEN(wait_ms(2500), find_label(lv_screen_active(), "192.0.2.9 (DHCP)"));
     unsigned reads = uci_reads;
-    wait_ms(4000);
-    assert(uci_reads == reads);
+    EXPECT_SCREEN(wait_ms(4000), uci_reads == reads);
     wire = "192.0.2.10";
     fail = true;
-    wait_ms(2000);
-    assert(find_label(lv_screen_active(), none) && !fail);
-    wait_ms(2000);
-    assert(find_label(lv_screen_active(), "192.0.2.10 (DHCP)"));
+    EXPECT_SCREEN(wait_ms(2000), find_label(lv_screen_active(), none) && !fail);
+    EXPECT_SCREEN(wait_ms(2000), find_label(lv_screen_active(), "192.0.2.10 (DHCP)"));
     static const char *const parts[] = { "192.0.2.1", "92.0.2.10" };
     for (int i = 0; i < 2; i++) {
         unseen = parts[i];
         wait_ms(2000);
         reads = uci_reads;
-        wait_ms(2000);
-        assert(uci_reads > reads);
+        EXPECT_SCREEN(wait_ms(2000), uci_reads > reads);
     }
     unseen = "";
     wire = "";
-    wait_ms(2000);
-    assert(find_label(lv_screen_active(), none));
+    EXPECT_SCREEN(wait_ms(2000), find_label(lv_screen_active(), none));
     wait_ms(10000);
     wire = "192.0.2.9";
-    wait_ms(10000);
-    assert(find_label(lv_screen_active(), none));
+    EXPECT_SCREEN(wait_ms(10000), find_label(lv_screen_active(), none));
 }
 
 /* The fixture UCI accepts only these two synthetic values. Drive the
@@ -146,8 +139,7 @@ static void tap(const char *text)
 
 static void enter_name(void)
 {
-    click("network.setup_wifi");
-    assert(find_label(lv_layer_top(), "SSID"));
+    EXPECT_SCREEN(click("network.setup_wifi"), find_label(lv_layer_top(), "SSID"));
     tap(LV_SYMBOL_UP);
     tap("T");
     tap(LV_SYMBOL_UP);
@@ -208,8 +200,7 @@ static void check_languages(const char *locales)
         for (int j = 0; j < 32; j++) tap("W");
         tap(LV_SYMBOL_OK);
         lv_obj_t *top = lv_layer_top();
-        lv_refr_now(NULL);
-        assert(find_label(top, locale_get("network.password")));
+        EXPECT_SCREEN(lv_refr_now(NULL), find_label(top, locale_get("network.password")));
         for (int j = 0; j < 8; j++) tap("x");
         tap(LV_SYMBOL_OK);
         lv_refr_now(NULL);
@@ -238,8 +229,7 @@ static void test_setup_wifi(const char *locales)
     setup_ready = true;
     check_languages(locales);
     idle = false;
-    click("network.setup_wifi");
-    assert(!lv_obj_get_child_count(top));
+    EXPECT_SCREEN(click("network.setup_wifi"), !lv_obj_get_child_count(top));
     idle = true;
     click("network.setup_wifi");
     tap(LV_SYMBOL_CLOSE);
@@ -253,12 +243,10 @@ static void test_setup_wifi(const char *locales)
     /* A notice can cover Network without destroying it. */
     enter_name();
     static const screen_ops_t notice = { .name = "notice.title", .create = notice_create };
-    screen_mgr_push(&notice);
-    assert(!lv_obj_get_child_count(top));
+    EXPECT_SCREEN(screen_mgr_push(&notice), !lv_obj_get_child_count(top));
     screen_mgr_pop();
     review_wifi();
-    screen_mgr_replace(&screen_network);
-    assert(!lv_obj_get_child_count(top));
+    EXPECT_SCREEN(screen_mgr_replace(&screen_network), !lv_obj_get_child_count(top));
     review_wifi();
     stopping = true;
     tap("Save WPA3");
@@ -297,8 +285,7 @@ static void test_setup_wifi(const char *locales)
     assert(!unlink("committed-mode"));
     screen_mgr_replace(&screen_network);
     unsigned reads = uci_reads;
-    wait_ms(5000);
-    assert(uci_reads == reads);
+    EXPECT_SCREEN(wait_ms(5000), uci_reads == reads);
 }
 
 /* The guide's time-sync examples. A Wi-Fi import reaches the time-sync
@@ -367,10 +354,8 @@ int main(int argc, char **argv)
     screen_mgr_push(&screen_network);
     check_time_sync_examples();
     test_setup_wifi(argv[1]);
-    click("network.disconnect_wifi");
-    assert(find_label(lv_screen_active(), "Test ' station"));
-    click("print.cancel");
-    assert(screen_mgr_depth() == 1 && access("committed-mode", F_OK));
+    EXPECT_SCREEN(click("network.disconnect_wifi"), find_label(lv_screen_active(), "Test ' station"));
+    EXPECT_SCREEN(click("print.cancel"), screen_mgr_depth() == 1 && access("committed-mode", F_OK));
 
     click("network.disconnect_wifi");
     idle = false;
@@ -379,16 +364,14 @@ int main(int argc, char **argv)
     assert(find_label(lv_screen_active(), locale_get("install.busy")));
     idle = true;
     shown_ssid = "Previous network";
-    click("network.disconnect_wifi");
-    assert(find_label(lv_screen_active(), shown_ssid));
+    EXPECT_SCREEN(click("network.disconnect_wifi"), find_label(lv_screen_active(), shown_ssid));
     shown_ssid = saved;
     click("network.disconnect_wifi");
     await_result("network.forget_failed");
     assert(access("committed-mode", F_OK) && access("reloaded", F_OK));
     click("network.disconnect_wifi");
     click("network.disconnect_wifi");
-    await_result("network.wifi_disconnected");
-    assert(!access("reloaded", F_OK));
+    EXPECT_SCREEN(await_result("network.wifi_disconnected"), !access("reloaded", F_OK));
     assert(!find_label(lv_screen_active(), locale_get("network.disconnect_wifi")));
     struct stat st;
     assert(!stat("etc/config/wireless", &st) && (st.st_mode & 0777) == 0600);
