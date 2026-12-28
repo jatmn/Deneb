@@ -154,8 +154,7 @@ static void expect_request(int fd, uint8_t sequence, const uint8_t *payload, siz
     uint8_t body[10 + 256];
     size_t got_len = 0;
     EXPECT_AFTER(read_request_frame(fd, &got_seq, body, &got_len), got_seq == sequence);
-    assert(got_len == len);
-    assert(memcmp(body, payload, len) == 0);
+    EXPECT_RESULT(got_len, len, memcmp(body, payload, len) == 0);
 }
 
 static void reply(int fd, uint8_t sequence, const uint8_t *data, size_t len,

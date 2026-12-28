@@ -58,6 +58,12 @@ static void tick(void)
     lv_timer_handler();
 }
 
+static void acknowledge_link(void)
+{
+    observed.flow_ack++;
+    tick();
+}
+
 static void report(int type, int code, int value)
 {
     struct input_event e = {.type = type, .code = code, .value = value};
@@ -113,34 +119,33 @@ static void tap(int i, int shift)
     EXPECT_AFTER(tick(), !view.check.down && view.check.point == i + 1);
 }
 
+static void sample_reset(bool high, int count)
+{
+    pin(button, high);
+    RUN_STEPS(count, tick());
+}
+
 static void pass(int shift)
 {
     pin(button, true);
     ram_checks_open(NULL);
     EXPECT_AFTER(tick(), view.touch_fd == -1 && view.check.step == RAM_LINK);
-    observed.flow_ack++;
-    EXPECT_AFTER(tick(), !strcmp(lv_label_get_text(view.stage), "TOUCH     1 / 5"));
+    EXPECT_AFTER(acknowledge_link(), !strcmp(lv_label_get_text(view.stage), "TOUCH     1 / 5"));
     assert(!strcmp(lv_label_get_text(view.prompt), "Tap the gold dot"));
     for (int i = 0; i < 5; ++i) tap(i, i == 2 ? shift : 0);
     EXPECT_FLAG(view.check.max_dx == shift && view.check.max_dy == 0, true, view.check.misses == (shift > 15));
     assert(!strcmp(lv_label_get_text(view.prompt), "Release reset"));
     for (int i = 0; i < 10; ++i) tick();
-    pin(button, false);
-    EXPECT_AFTER(tick(), !strcmp(lv_label_get_text(view.prompt), "Tap reset briefly"));
+    EXPECT_AFTER(sample_reset(false, 1), !strcmp(lv_label_get_text(view.prompt), "Tap reset briefly"));
     assert(!strcmp(lv_label_get_text(view.stage), "RESET     1 / 2"));
     assert(!strcmp(lv_label_get_text(view.detail), "Use the physical button"));
-    pin(button, true);
-    tick();
+    sample_reset(true, 1);
     lv_tick_inc(120);
     EXPECT_AFTER(tick(), view.check.max_gap_ms == 140 && !view.check.armed && !view.check.short_ms);
     assert(!strcmp(lv_label_get_text(view.reading), "Sampling gap - try again"));
-    pin(button, false);
-    tick();
-    pin(button, true);
-    for (int i = 0; i < 20; ++i) tick();
-    pin(button, false);
-    tick();
-    EXPECT_AFTER(tick(), view.check.short_ms == 400 && view.check.step == RAM_LONG);
+    sample_reset(false, 1);
+    sample_reset(true, 20);
+    EXPECT_AFTER(sample_reset(false, 2), view.check.short_ms == 400 && view.check.step == RAM_LONG);
     assert(!strcmp(lv_label_get_text(view.stage), "RESET     2 / 2"));
     assert(!strcmp(lv_label_get_text(view.reading), "Tap   400 ms"));
     pin(button, true);
@@ -150,11 +155,8 @@ static void pass(int shift)
     }
     assert(!strcmp(lv_label_get_text(view.prompt), "Release reset"));
     EXPECT_STRING(lv_label_get_text(view.reading), "Held   6.5 s", lv_bar_get_value(view.hold) == 65);
-    pin(button, false);
-    tick();
-    EXPECT_AFTER(tick(), view.check.long_ms == 6520 && view.check.step == RAM_VERIFY);
-    observed.flow_ack++;
-    EXPECT_AFTER(tick(), view.check.step == RAM_DONE && !view.timer && view.button_fd < 0 && view.touch_fd < 0);
+    EXPECT_AFTER(sample_reset(false, 2), view.check.long_ms == 6520 && view.check.step == RAM_VERIFY);
+    EXPECT_AFTER(acknowledge_link(), view.check.step == RAM_DONE && !view.timer && view.button_fd < 0 && view.touch_fd < 0);
     assert(!strcmp(lv_label_get_text(view.stage), shift > 15 ? "TOUCH MISSED" : "CHECKS PASSED"));
     assert(!strcmp(lv_label_get_text(view.prompt), shift > 15 ? "Touch   4 / 5   within 15 px" :
                                                                "Touch   5 / 5   within 15 px"));
@@ -253,8 +255,7 @@ static void translated(void)
     EXPECT_AFTER(ram_checks_open(NULL), view.timer && !strcmp(lv_label_get_text(view.stage), "CONTROLLER"));
     assert(!strcmp(lv_label_get_text(view.prompt), "Live-Meldungen werden geprüft"));
     assert(!strcmp(lv_label_get_text(view.detail), "Drucker im Leerlauf lassen"));
-    observed.flow_ack++;
-    EXPECT_AFTER(tick(), !strcmp(lv_label_get_text(view.stage), "BERÜHRUNG     1 / 5"));
+    EXPECT_AFTER(acknowledge_link(), !strcmp(lv_label_get_text(view.stage), "BERÜHRUNG     1 / 5"));
     assert(!strcmp(lv_label_get_text(view.prompt), "Goldenen Punkt antippen"));
     ram_checks_close();
     pin(button, false);
@@ -301,8 +302,7 @@ static void failures(void)
 
     bad_axis = true;
     ram_checks_open(NULL);
-    observed.flow_ack++;
-    EXPECT_AFTER(tick(), !view.timer && !strcmp(lv_label_get_text(view.prompt), "Check touch input"));
+    EXPECT_AFTER(acknowledge_link(), !view.timer && !strcmp(lv_label_get_text(view.prompt), "Check touch input"));
     ram_checks_close();
     bad_axis = false;
     pin(light, false);
@@ -312,13 +312,11 @@ static void failures(void)
     ram_checks_open(NULL);
     view.check.step = RAM_VERIFY;
     pin(button, true);
-    observed.flow_ack++;
-    EXPECT_AFTER(tick(), !view.timer && !strcmp(lv_label_get_text(view.prompt), "Reset pressed again"));
+    EXPECT_AFTER(acknowledge_link(), !view.timer && !strcmp(lv_label_get_text(view.prompt), "Reset pressed again"));
     ram_checks_close();
     pin(button, false);
     ram_checks_open(NULL);
-    observed.flow_ack++;
-    EXPECT_AFTER(tick(), view.touch_fd >= 0);
+    EXPECT_AFTER(acknowledge_link(), view.touch_fd >= 0);
     lv_obj_send_event(lv_obj_get_child(view.panel, 4), LV_EVENT_CLICKED, NULL);
     assert(!view.panel && !view.timer && view.touch_fd < 0 && view.button_fd < 0);
 }

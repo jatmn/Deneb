@@ -433,6 +433,12 @@ static unsigned tick_count(unsigned steps)
     return state_reads - initial;
 }
 
+static void wait_for_panel_worker(unsigned ticks)
+{
+    usleep(5000);
+    tick_count(ticks);
+}
+
 /* The list reaches the bottom margin with any number of requests, and its
  * rows keep a readable height. */
 static void check_lan_heights(void)
@@ -471,10 +477,7 @@ static void check_diagnostics_usb_export(void)
     lv_obj_t *button = visible_button(locale_get("diagnostics.export_logs"));
     assert(!lv_obj_has_state(button, LV_STATE_DISABLED));
     send_click(button);
-    for (int i = 0; i < 200 && !find_label(lv_screen_active(), locale_get("diagnostics.usb_required")); i++) {
-        usleep(5000);
-        tick_count(2);
-    }
+    STEP_WHILE(200, !find_label(lv_screen_active(), locale_get("diagnostics.usb_required")), wait_for_panel_worker(2));
     assert(find_label(lv_screen_active(), locale_get("diagnostics.usb_required")));
     assert(!lv_obj_has_state(button, LV_STATE_DISABLED));
     screen_mgr_pop();
@@ -530,10 +533,7 @@ static void check_stale_mount(void)
     pthread_mutex_unlock(&mount_lock);
     screen_mgr_push(&screen_print);
     const char *warning = locale_get("update.incomplete");
-    for (int i = 0; i < 400 && !find_label(lv_screen_active(), warning); ++i) {
-        usleep(5000);
-        tick_count(1);
-    }
+    STEP_WHILE(400, !find_label(lv_screen_active(), warning), wait_for_panel_worker(1));
     lv_obj_t *notice = require_label(lv_screen_active(), warning);
     /* Only the warning and the explicit source switch, never stale rows. */
     lv_obj_t *list = lv_obj_get_parent(notice);
@@ -549,8 +549,7 @@ static void check_stale_mount(void)
 static void check_print_mount_on_close(void)
 {
     bool busy = false;
-    for (int i = 0; i < 400 && (mount_state(&busy) || busy); i++)
-        usleep(5000);
+    STEP_WHILE(400, mount_state(&busy) || busy, usleep(5000));
     assert(!mount_state(&busy) && !busy);
 
     pthread_mutex_lock(&mount_lock);
@@ -560,10 +559,8 @@ static void check_print_mount_on_close(void)
     screen_mgr_push(&screen_print);
     for (int i = 0; i < 400 && !busy; i++) {
         mount_state(&busy);
-        if (!busy) {
-            usleep(5000);
-            tick_count(1);
-        }
+        if (!busy)
+            wait_for_panel_worker(1);
     }
     assert(busy && publishes == before + 1);
     EXPECT_SCREEN(screen_mgr_pop(), atomic_load(publish_cancel));
@@ -572,8 +569,7 @@ static void check_print_mount_on_close(void)
     hold_publish = false;
     pthread_cond_broadcast(&mount_moved);
     pthread_mutex_unlock(&mount_lock);
-    for (int i = 0; i < 400 && (mount_state(&busy) || busy); i++)
-        usleep(5000);
+    STEP_WHILE(400, mount_state(&busy) || busy, usleep(5000));
     assert(!mount_state(&busy) && !busy);
     tick_count(8);
     usleep(50000);
@@ -830,6 +826,13 @@ static void settings_hold(const char *selected, const char *nozzle)
     snprintf(nozzle_guid, sizeof(nozzle_guid), "%s", nozzle);
 }
 
+static void queue_with_material(const char *selected, const char *held, int tracker,
+                                const char *first, const char *second)
+{
+    settings_hold(selected, held);
+    queue_fixture(tracker, first, second);
+}
+
 static const char *const panel_languages[] = {"de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337", "en"};
 
 /* Inject the dispatch or cleanup outcome before answering this job. */
@@ -885,8 +888,7 @@ static void check_unconfirmed_conflict(void)
             "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"%s\","
             "\"origin_name\":\"%s\",\"target_id\":\"x\",\"target_name\":\"Imported\"}",
             material->guid, material->label);
-        settings_hold(material->guid, "");
-        queue_fixture(5, nozzle, named);
+        queue_with_material(material->guid, "", 5, nozzle, named);
         open_conflict("Material", material->label, "Imported");
         lv_obj_t *name = find_label(lv_screen_active(), material->label);
         EXPECT_AFTER(lv_obj_update_layout(name), lv_label_get_long_mode(name) == LV_LABEL_LONG_MODE_WRAP);
@@ -898,8 +900,7 @@ static void check_unconfirmed_conflict(void)
     char *named = fixture_text(256,
         "{\"type_of_change\":\"material_change\",\"index\":0,\"origin_id\":\"\","
         "\"origin_name\":\"Unknown\",\"target_id\":\"x\",\"target_name\":\"%s\"}", longest);
-    settings_hold(imported_guid, "");
-    queue_fixture(5, nozzle, named);
+    queue_with_material(imported_guid, "", 5, nozzle, named);
     EXPECT_SCREEN(screen_mgr_push(&screen_print_conflict), find_label(lv_screen_active(), "Unknown"));
     check_row("Material", imported_name, longest);
     for (int side = 0; side < 2; ++side) {
@@ -908,8 +909,7 @@ static void check_unconfirmed_conflict(void)
         assert(lv_obj_get_height(moving) == lv_font_get_line_height(&deneb_font_12));
     }
     screen_mgr_pop();
-    settings_hold(pla_guid, pla_guid);
-    queue_fixture(5, unconfirmed_pla, NULL);
+    queue_with_material(pla_guid, pla_guid, 5, unconfirmed_pla, NULL);
     unsigned previous = starts;
     open_conflict("Material", "Unknown", "Generic PLA");
     EXPECT_ANSWER(allow_start, false, "Continue Anyway", starts == previous && !*confirmed_guid);
@@ -1007,8 +1007,7 @@ static void check_answered_elsewhere(void)
 static void test_print_conflict(void)
 {
     EXPECT_RESULT(deneb_pending_job_file_clear_default(), 0, screen_print_conflict.destroy);
-    settings_hold(pla_guid, "");
-    queue_fixture(1, nozzle, NULL);
+    queue_with_material(pla_guid, "", 1, nozzle, NULL);
     EXPECT_SCREEN(open_conflict("Nozzle", "0.4 mm", "0.6 mm"), !find_label(lv_screen_active(), "Material"));
     EXPECT_TAP("Continue Anyway", !starts && find_label(lv_screen_active(), "Unable to update print. Try again."));
     EXPECT_ANSWER(allow_start, true, "Continue Anyway", starts == 1 && !deneb_pending_job_file_has_conflict_default());
@@ -1016,8 +1015,7 @@ static void test_print_conflict(void)
     check_unconfirmed_conflict();
     check_answered_elsewhere();
 
-    settings_hold(pla_guid, "");
-    queue_fixture(1, material, NULL);
+    queue_with_material(pla_guid, "", 1, material, NULL);
     EXPECT_AFTER(open_conflict("Material", "Generic PLA", "PETG"), !find_label(lv_screen_active(), "Nozzle"));
     assert(!find_label(lv_screen_active(), locale_get("print_conflict.check_loaded")));
     queue_fixture(2, material, NULL);
@@ -1678,8 +1676,7 @@ static void check_change_before_start(void)
 
     /* Settings that answer late hold up nothing, and an answer from before
      * the change is not shown after it. */
-    settings_hold(pla_guid, "");
-    queue_fixture(8, unconfirmed_pla, NULL);
+    queue_with_material(pla_guid, "", 8, unconfirmed_pla, NULL);
     unsigned reads = atomic_load(&selections);
     atomic_store(&hold_selection, true);
     screen_mgr_push(&screen_print_conflict);

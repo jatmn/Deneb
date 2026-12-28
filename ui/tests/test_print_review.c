@@ -253,15 +253,16 @@ static uint16_t pixel(const unsigned char *pixels, unsigned x, unsigned y)
 /* The decoder's letterbox color, (10, 10, 26) in RGB565. */
 #define BACKDROP565 0x0843
 
-static void expect_thumbnail(const buf_t *job, int color, bool letterbox)
+static void check_and_free_thumbnail(buf_t job, int color, bool letterbox)
 {
-    FIXTURE_RESULT(unsigned char *pixels, read_preview(job), !!pixels == (color >= 0));
+    FIXTURE_RESULT(unsigned char *pixels, read_preview(&job), !!pixels == (color >= 0));
     if (pixels) {
         assert(pixel(pixels, 58, 58) == color);
         assert(pixel(pixels, 58, 0) == (letterbox ? BACKDROP565 : color));
         EXPECT_WHEN(!letterbox, pixel(pixels, 0, 0) == color);
     }
     free(pixels);
+    free(job.data);
 }
 
 static buf_t header(void)
@@ -276,8 +277,7 @@ static void reject_block(const buf_t *png, unsigned size, long skew, size_t widt
 {
     buf_t b = header();
     put_block(&b, png, size, size, skew, width, "\n");
-    expect_thumbnail(&b, -1, false);
-    free(b.data);
+    check_and_free_thumbnail(b, -1, false);
 }
 
 /* ---- Reader cases ------------------------------------------------------ */
@@ -315,19 +315,16 @@ static void check_reader(void)
         if (previews[i].competing)
             put_block(&b, &blue, 16, 16, 0, 78, "\n");
         put_text(&b, previews[i].suffix);
-        expect_thumbnail(&b, previews[i].color, previews[i].image == &wide);
-        free(b.data);
+        check_and_free_thumbnail(b, previews[i].color, previews[i].image == &wide);
     }
 
     /* Files with no preview, or a preview after the first command. */
     b = header();
     put_text(&b, "G28\n");
-    expect_thumbnail(&b, -1, false);
+    assert(!read_preview(&b));
     put_block(&b, &red, 116, 116, 0, 78, "\n");
-    expect_thumbnail(&b, -1, false);
-    free(b.data);
-    b = (buf_t){0};
-    expect_thumbnail(&b, -1, false);
+    check_and_free_thumbnail(b, -1, false);
+    assert(!read_preview(&(buf_t){0}));
 
     /* Declared length: too long, too short, not whole base64, too large. */
     FOR_FIXTURE_ROWS(i, skews, (long), 4, -4, 1, 2 ) {
@@ -352,8 +349,7 @@ static void check_reader(void)
     ) {
         b = header();
         put_text(&b, bad_line);
-        expect_thumbnail(&b, -1, false);
-        free(b.data);
+        check_and_free_thumbnail(b, -1, false);
     }
 
     /* A line longer than the reader keeps drops the block around it. */
@@ -374,8 +370,7 @@ static void check_reader(void)
                 put_text(&b, "; thumbnail begin 116x116 8\n; AAAAAAAA\n; thumbnail end\n");
         }
         put_block(&b, &red, 116, 116, 0, 78, "\n");
-        expect_thumbnail(&b, -1, false);
-        free(b.data);
+        check_and_free_thumbnail(b, -1, false);
     }
 
     /* PNG layouts the decoder refuses: palette, 16-bit, interlaced,
@@ -761,16 +756,18 @@ static const char *older_material(void)
     return materials.older;
 }
 
-static void open_print_files(void)
-{
-    screen_mgr_push(&screen_print);
-    wait_for_files();
-}
-
 static void click_and_wait_for_files(const char *text)
 {
     click(text);
     wait_for_files();
+}
+
+static void open_print_files(const char *folder)
+{
+    screen_mgr_push(&screen_print);
+    wait_for_files();
+    if (folder)
+        click_and_wait_for_files(folder);
 }
 
 static unsigned start_from_usb(void)
@@ -850,7 +847,7 @@ static void check_folders(const char *pla)
     write_job("Parts/Blue/match.gcode", pla, "0.4", NULL);
     write_text("usb/Parts/Blue/model.ufp", "archive");
     assert(!symlink("Parts", "usb/link"));
-    EXPECT_SCREEN(open_print_files(), shown("Parts") && !shown("link"));
+    EXPECT_SCREEN(open_print_files(NULL), shown("Parts") && !shown("link"));
     click("match.gcode");
     EXPECT_SCREEN(click_and_wait_for_files("Parts"), !selected_path[0] && !shown("match.gcode"));
     click_and_wait_for_files("Blue");
@@ -882,20 +879,20 @@ static void check_hidden(void)
     write_text("usb/hidden.gcode", "G1 X1\n");
     hidden_folder = inode("usb/System Volume Information");
     hidden_file = inode("usb/hidden.gcode");
-    open_print_files();
+    open_print_files(NULL);
     int visible = file_count;
     assert(shown("Visible") && shown("match.gcode") && !shown(locale_get("update.incomplete")));
     assert(!shown("System Volume Information") && !shown("hidden.gcode"));
     screen_mgr_pop();
 
     hidden_folder = hidden_file = 0;
-    open_print_files();
+    open_print_files(NULL);
     assert(file_count == visible + 2 && shown("System Volume Information") && shown("hidden.gcode"));
     screen_mgr_pop();
 
     for (int i = 0; i < 2; ++i) {
         unreadable = inode(i ? "usb/System Volume Information" : "usb/hidden.gcode");
-        EXPECT_AFTER(open_print_files(), file_count == visible + 1 && shown(locale_get("update.incomplete")));
+        EXPECT_AFTER(open_print_files(NULL), file_count == visible + 1 && shown(locale_get("update.incomplete")));
         assert(shown("Visible") && shown("match.gcode"));
         assert(shown("System Volume Information") == !i && shown("hidden.gcode") == i);
         screen_mgr_pop();
@@ -930,8 +927,7 @@ static void check_usb_names(void)
     /* One folder, two ordinary names and 30 parts: one more than a page. */
     const char *parts_pattern = "usb/Lenses/part%02d.gcode";
     numbered_files(parts_pattern, 0, 30, 0666, "G1 X1\n", 6);
-    open_print_files();
-    click_and_wait_for_files("Lenses");
+    open_print_files("Lenses");
     unsigned listed = 0, parts = 0;
     bool lens_ufp = false, lens_gcode = false, folder_shown = false;
     for (int page = 0; page < 2; ++page) {
@@ -1035,8 +1031,7 @@ static void check_import(void)
     /* A Cura print for a larger printer. */
     write_archive(";PRINT.SIZE.MIN.X:9\n;PRINT.SIZE.MIN.Y:9\n;PRINT.SIZE.MIN.Z:0.2\n"
                   ";PRINT.SIZE.MAX.X:310\n;PRINT.SIZE.MAX.Y:200\n;PRINT.SIZE.MAX.Z:50\nG1 X1\n");
-    open_print_files();
-    click_and_wait_for_files("Parts");
+    open_print_files("Parts");
     EXPECT_SCREEN(copy_and_expect("print.bad_size"), access(path, F_OK));
 
     /* Replacing even a valid archive requires a fresh listing. */
@@ -1141,8 +1136,7 @@ static void check_plain_copy(void)
     FIXTURE_RESULT(FILE *file, fopen("usb/Parts/Macro Lens Cap.gcode", "w"), file && fputs("G1 X1\n", file) >= 0);
     EXPECT_RANGE(int, i, 0, 24000, fputs("G1 X2\n", file) >= 0);
     assert(!fclose(file));
-    open_print_files();
-    click_and_wait_for_files("Parts");
+    open_print_files("Parts");
     click("Macro Lens Cap.gcode");
     copy_and_expect("print.space");
     free_blocks = 320;
@@ -1196,7 +1190,7 @@ static void check_saved_jobs(void)
     assert(!rename(path, "held"));
     write_text(LEGACY, "G1 X1\n");
 
-    open_print_files();
+    open_print_files(NULL);
     click("match.gcode");
     click_and_wait_for_files(locale_get("print.saved"));
     assert(!*selected_path && !file_count && shown(locale_get("print.local_incomplete")));
@@ -1348,7 +1342,7 @@ static void check_delete(void)
     write_text(BRACKET, "G1 X1\n");
 
     /* A file on the drive never gets the button. */
-    open_print_files();
+    open_print_files(NULL);
     click("match.gcode");
     EXPECT_BUTTON("print.review", button("print.start") && button("print.import") && !button("print.delete"));
     click(LV_SYMBOL_LEFT);

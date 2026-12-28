@@ -233,8 +233,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
     http_response_t resp;
     api_http_response_init(&resp);
     assert(api_print_job_prepare_upload("body", "multipart", &upload, &resp, &cancelled) < 0);
-    assert(extracts == (enough ? 1u : 0u));
-    assert(resp.status_code == (enough ? 400 : 507));
+    EXPECT_RESULT(extracts, (enough ? 1u : 0u), resp.status_code == (enough ? 400 : 507));
     free(resp.body);
     EXPECT_AFTER(api_upload_spool_release(&upload), !close(storage_fd) && !unlink("multipart"));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));

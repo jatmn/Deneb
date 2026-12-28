@@ -35,8 +35,7 @@ static void check(const char *data, size_t size, deneb_marlin_reply_t expected)
 {
     deneb_marlin_reply_t reply = deneb_marlin_parse_reply(data, size);
     EXPECT_FLAG(reply.kind == expected.kind && reply.has_line == expected.has_line, true, reply.line == expected.line);
-    assert(reply.planner_free == expected.planner_free);
-    assert(reply.command_free == expected.command_free);
+    EXPECT_RESULT(reply.planner_free, expected.planner_free, reply.command_free == expected.command_free);
 }
 
 int main(void)

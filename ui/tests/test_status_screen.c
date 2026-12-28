@@ -141,6 +141,15 @@ static void expect_status(lv_display_t *display, const char *state, const char *
         assert_label(file_label, file);
 }
 
+static void expect_readings(lv_display_t *display, const char *state, const char *file,
+                            const char *nozzle, const char *bed)
+{
+    expect_status(display, state, file);
+    assert_label(nozzle_temp_label, nozzle);
+    if (bed)
+        assert_label(bed_temp_label, bed);
+}
+
 #ifndef DENEB_STATUS_ONLY
 static lv_obj_t *material_page(void) { return lv_obj_create(NULL); }
 const screen_ops_t screen_material = {.name = "menu.material", .create = material_page};
@@ -271,8 +280,7 @@ static void check_stop_question(lv_display_t *display)
     EXPECT_AFTER(lose_link = false, asking() && !stop_screen_close_if_over() && !stops);
     assert(lv_obj_has_state(stop_action("print.stop"), LV_STATE_DISABLED));
     observed.connected = true;
-    tick(display);
-    tick(display);
+    RUN_STEPS(2, tick(display));
 }
 
 static unsigned acknowledgements;
@@ -292,12 +300,17 @@ static lv_obj_t *refusal_line(lv_obj_t *ack, int line)
     return lv_obj_get_child(lv_obj_get_child(card, 0), line);
 }
 
+static void fault_kind(const char *key, const char *category)
+{
+    strcpy(observed.error_key, key);
+    strcpy(observed.error_category, category);
+}
+
 static void report(const char *key, const char *category, const char *detail, uint64_t refusal)
 {
     observed.has_error = true;
     observed.file_refusal_id = refusal;
-    strcpy(observed.error_key, key);
-    strcpy(observed.error_category, category);
+    fault_kind(key, category);
     strcpy(observed.error_detail, detail);
 }
 
@@ -363,8 +376,7 @@ static void check_refusal(lv_display_t *display)
     EXPECT_TICK_LABEL(display, refusal_line(ack, 1), "refusal.wait");
     assert(observed.has_error && acknowledgements == 3);
     observed.file_refusal_id = 0;
-    strcpy(observed.error_key, "thermal_fault");
-    strcpy(observed.error_category, "thermal");
+    fault_kind("thermal_fault", "thermal");
     EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1 && observed.has_error);
     open_details("error.title");
     EXPECT_SCREEN(screen_mgr_pop(), observed.has_error && acknowledgements == 3);
@@ -621,8 +633,7 @@ static void check_fault_updates(lv_display_t *display)
         {"marlin_fault", "firmware", "Error:unknown stop", "marlin_fault", "error.firmware"},
         {"", "", "", "status.error", "error.other"},
     ) {
-        strcpy(observed.error_key, reports[i].key);
-        strcpy(observed.error_category, reports[i].category);
+        fault_kind(reports[i].key, reports[i].category);
         strcpy(observed.error_detail, reports[i].detail);
         EXPECT_TICK_LABEL(display, er_code_label, reports[i].heading);
         assert(!lv_obj_get_scroll_y(lv_obj_get_parent(er_desc_label)));
@@ -638,8 +649,7 @@ static void check_fault_updates(lv_display_t *display)
     EXPECT_TICK_LABEL(display, er_code_label, "error.cleared");
     assert_label(er_action_label, "error.recheck");
     observed.has_error = true;
-    strcpy(observed.error_key, "endstop_fault");
-    strcpy(observed.error_category, "motion");
+    fault_kind("endstop_fault", "motion");
     EXPECT_TICK_LABEL(display, er_action_label, "error.motion");
     assert_steady(display);
 }
@@ -672,14 +682,12 @@ int main(void)
     assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
 #endif
-    expect_status(display, WAIT_KEY, NULL);
-    assert_label(nozzle_temp_label, "-- / --");
+    expect_readings(display, WAIT_KEY, NULL, "-- / --", NULL);
     assert_steady(display);
 
     observed.connected = true;
     observed.nozzle_temp_cur = 21.2f;
-    expect_status(display, "status.idle", NULL);
-    assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
+    expect_readings(display, "status.idle", NULL, "21 / 0 \u00b0C", NULL);
 #ifndef DENEB_STATUS_ONLY
     check_refusal(display);
     check_fault_poll(display);
@@ -700,8 +708,8 @@ int main(void)
             observed.has_error = false;
             observed.error_key[0] = 0;
         }
-        EXPECT_TICK_LABEL(display, nozzle_temp_label, gaps[i].nozzle ? missing : "21 / 0 \u00b0C");
-        assert_label(bed_temp_label, gaps[i].bed ? missing : "0 / 0 \u00b0C");
+        expect_readings(display, NULL, NULL, gaps[i].nozzle ? missing : "21 / 0 \u00b0C",
+                        gaps[i].bed ? missing : "0 / 0 \u00b0C");
         if (!i)
             assert_steady(display);
     }
@@ -709,19 +717,14 @@ int main(void)
 #ifdef DENEB_STATUS_ONLY
     observed.has_error = true;
     strcpy(observed.error_key, "controller_unavailable");
-    expect_status(display, "status.offline", NULL);
-    assert_label(nozzle_temp_label, "-- / --");
-    assert_label(bed_temp_label, "-- / --");
+    expect_readings(display, "status.offline", NULL, "-- / --", "-- / --");
     strcpy(observed.error_key, "thermal_fault");
     observed.bed_temp_cur = 19.2f;
-    expect_status(display, "status.error", "preview.last_temps");
-    assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
-    assert_label(bed_temp_label, "19 / 0 \u00b0C");
+    expect_readings(display, "status.error", "preview.last_temps", "21 / 0 \u00b0C", "19 / 0 \u00b0C");
     assert_steady(display);
     observed.has_error = false;
     observed.error_key[0] = 0;
-    expect_status(display, "status.idle", "status.no_file");
-    assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
+    expect_readings(display, "status.idle", "status.no_file", "21 / 0 \u00b0C", NULL);
 #endif
     observed.is_printing = true;
     observed.nozzle_temp_cur = 197.2f;
@@ -776,8 +779,7 @@ int main(void)
     EXPECT_SCREEN(screen_mgr_pop(), !pauses && !resumes && !stops && !lv_obj_is_hidden(warning_btn));
     send_click(warning_btn);
     observed.has_error = true;
-    strcpy(observed.error_key, "thermal_fault");
-    strcpy(observed.error_category, "thermal");
+    fault_kind("thermal_fault", "thermal");
     memset(observed.error_detail, 'W', sizeof(observed.error_detail) - 1);
     EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1 && lv_obj_is_hidden(warning_btn));
     assert_no_job_details();

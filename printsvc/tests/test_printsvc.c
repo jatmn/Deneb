@@ -1906,8 +1906,7 @@ static void expect_print_dispatch(const deneb_print_action_plan_t *plan,
         fake_dispatch_clear_pending
     };
 
-    assert(plan->kind == kind);
-    assert(plan->clear_pending_after_success == clear_pending);
+    EXPECT_RESULT(plan->kind, kind, plan->clear_pending_after_success == clear_pending);
     assert(deneb_print_action_dispatch(plan, &ops) == 0);
     assert(fake.pause.calls == (kind == DENEB_PRINT_ACTION_PLAN_PAUSE));
     assert(fake.resume.calls == (kind == DENEB_PRINT_ACTION_PLAN_RESUME));
@@ -2552,8 +2551,7 @@ static void test_status_payload_filename_resolution(void)
         "{\"file\":\"/home/3D/cube.gcode\",\"req\":\"JOB\","
         "\"Ttot\":120,\"Tleft\":90}",
         &payload) == 0);
-    f.curr = unnamed_file(&payload);
-    assert(f.curr.req == payload.req);
+    EXPECT_AFTER(f.curr = unnamed_file(&payload), f.curr.req == payload.req);
     assert(f.curr.filename && f.curr.filename[0] == '\0');
     EXPECT_RESULT(f.curr.time_total, 120, f.curr.time_left == 90);
     assert(deneb_status_filename_context_from_fields(
@@ -2567,8 +2565,7 @@ static void test_status_payload_filename_resolution(void)
     f.prev.time_total = 120;
     f.prev.time_left = 90;
     f.prev.is_printing = 1;
-    f.curr = unnamed_file(&payload);
-    assert(strcmp(resolve_report(&f, &payload), "cube.gcode") == 0);
+    EXPECT_AFTER(f.curr = unnamed_file(&payload), strcmp(resolve_report(&f, &payload), "cube.gcode") == 0);
 
     f.out[0] = '\0';
     const char *home = "/home/cygnus/marlindriver/gcode/" DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD;
@@ -2579,8 +2576,7 @@ static void test_status_payload_filename_resolution(void)
         &payload) == 0);
     f.curr = deneb_status_filename_context_from_fields(
         payload.req, "cube.gcode", "", 120, 90, 0.0f, 0.0f, 0, 0);
-    assert(resolve_report(&f, &payload)[0] == '\0');
-    assert(f.retained[0] == '\0');
+    EXPECT_RESULT(resolve_report(&f, &payload)[0], '\0', f.retained[0] == '\0');
 
     /* A report after the end cannot bring the name back. */
     EXPECT_AFTER(f.prev = f.curr, resolve_report(&f, &payload)[0] == '\0');
@@ -2657,10 +2653,8 @@ static void test_status_payload_pending_file_opens(void)
     snprintf(f.retained, sizeof(f.retained), "%s", "retained.gcode");
     assert(strcmp(resolve_name(&f, DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD), "first.gcode") == 0);
     assert(strcmp(f.retained, "retained.gcode") == 0);
-    assert(read(monitor, &event, sizeof(event)) == (ssize_t)sizeof(event));
-    assert(event.mask == IN_OPEN);
-    assert(read(monitor, &event, sizeof(event)) == (ssize_t)sizeof(event));
-    assert(event.mask == IN_CLOSE_NOWRITE);
+    EXPECT_RESULT(read(monitor, &event, sizeof(event)), (ssize_t)sizeof(event), event.mask == IN_OPEN);
+    EXPECT_RESULT(read(monitor, &event, sizeof(event)), (ssize_t)sizeof(event), event.mask == IN_CLOSE_NOWRITE);
     assert(read(monitor, &event, sizeof(event)) == -1 && errno == EAGAIN);
     assert(close(monitor) == 0);
 
@@ -4482,8 +4476,7 @@ static void test_print_job_file_metadata(void)
     EXPECT_AFTER(deneb_print_job_file_metadata_init(&meta), deneb_print_job_file_metadata_load(path, &meta) == 0);
     EXPECT_STRING(meta.material_guid, "primary-across-boundary", strcmp(meta.nozzle_size, "0.8") == 0);
     EXPECT_RESULT(meta.print_time_seconds, 777, meta.has_bounds && !meta.bounds_invalid);
-    assert(meta.bounds_field_mask == ((1u << 0) | (1u << 4)));
-    assert(meta.min_x == 1.0f && meta.max_y == 180.5f);
+    EXPECT_RESULT(meta.bounds_field_mask, ((1u << 0) | (1u << 4)), meta.min_x == 1.0f && meta.max_y == 180.5f);
 
     /* Metadata strictly past the 128 KiB scan window must not be loaded. */
     assert(load_padded_header(path, &meta, 131072, "", 0, "\n;PRINT.TIME:999\n") != 0);
@@ -4917,8 +4910,7 @@ static void test_abort_clears_status(void)
 
 static void expect_queue(const deneb_status_t *status, unsigned queued, unsigned line, unsigned starved)
 {
-    assert(status->job_queue_depth == queued);
-    assert(status->job_line_number == line);
+    EXPECT_RESULT(status->job_queue_depth, queued, status->job_line_number == line);
     assert(status->planner_starvation_count == starved);
 }
 
@@ -7343,10 +7335,8 @@ static void test_build_volume_validation(void)
 }
 static void expect_material_target(const deneb_material_workflow_t *wf, int selected, int accepted)
 {
-    assert(wf->target_temp_c == selected);
-    assert(wf->accepted_target_temp_c == accepted);
-    assert(!!wf->target_sent == (accepted > 0));
-    assert(!!wf->heating == (accepted > 0));
+    EXPECT_RESULT(wf->target_temp_c, selected, wf->accepted_target_temp_c == accepted);
+    EXPECT_FLAG(wf->target_sent, (accepted > 0), !!wf->heating == (accepted > 0));
     assert(deneb_material_workflow_status_for_state(wf, 1, 0) ==
            (accepted ? DENEB_MATERIAL_WORKFLOW_STATUS_HEATING
                      : DENEB_MATERIAL_WORKFLOW_STATUS_SET_TARGET));

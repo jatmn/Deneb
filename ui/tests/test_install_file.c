@@ -91,10 +91,11 @@ static enum install_file_kind identify_from(const char *name, off_t fail_at)
     return kind;
 }
 
-static enum install_file_kind classify_named(const char *name, const struct install_file_verifier *verifier)
+static enum install_file_kind classify_named(const char *name, const struct install_file_verifier *verifier,
+                                             struct install_file_report *report)
 {
     int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
-    enum install_file_kind kind = install_file_classify(fd, verifier, NULL);
+    enum install_file_kind kind = install_file_classify(fd, verifier, report);
     assert(!close(fd));
     return kind;
 }
@@ -105,7 +106,7 @@ static void expect(const char *name, enum install_file_kind identified, enum ins
     if (kind != identified)
         fprintf(stderr, "%s: identified %s\n", name, install_file_kind_name(kind));
     assert(kind == identified);
-    kind = classify_named(name, &trusted);
+    kind = classify_named(name, &trusted, NULL);
     if (kind != final)
         fprintf(stderr, "%s: classified %s\n", name, install_file_kind_name(kind));
     assert(kind == final);
@@ -153,8 +154,7 @@ static void check_crc(void)
 
 static const char *classify_reason(const char *name, struct install_file_report *report)
 {
-    int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
-    EXPECT_AFTER(install_file_classify(fd, &trusted, report), !close(fd));
+    classify_named(name, &trusted, report);
     return report->reason ? report->reason : "";
 }
 
@@ -164,8 +164,8 @@ static void check_deneb(void)
     store_and_expect("update.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_DENEB_SIGNED_VALID);
     /* A correct file with an unrelated name. */
     store_and_expect("holiday-photos.jpg", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_DENEB_SIGNED_VALID);
-    assert(classify_named("update.deneb", NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
-    assert(classify_named("update.deneb", &other_key) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
+    assert(classify_named("update.deneb", NULL, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
+    assert(classify_named("update.deneb", &other_key, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
 
     /* The identification pass never asks for a signature. */
     EXPECT_AFTER(verify_calls = 0, identify_from("update.deneb", -1) == INSTALL_FILE_DENEB_UNVERIFIED && !verify_calls);
@@ -176,7 +176,7 @@ static void check_deneb(void)
     memcpy(original, data, used);
     for (size_t i = 0; i < sizeof(offsets) / sizeof(*offsets); ++i) {
         data[offsets[i]] ^= 1;
-        EXPECT_AFTER(store("damaged.deneb"), classify_named("damaged.deneb", &trusted) ==
+        EXPECT_AFTER(store("damaged.deneb"), classify_named("damaged.deneb", &trusted, NULL) ==
                      (offsets[i] == used - 72 ? INSTALL_FILE_UNKNOWN : INSTALL_FILE_DENEB_BAD_SIGNATURE));
         memcpy(data, original, used);
     }
@@ -188,7 +188,7 @@ static void check_deneb(void)
     envelope_with(metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4"), "99999999");
     data[used - 1] ^= 1;
     store("bad-length.deneb");
-    EXPECT_AFTER(verify_calls = 0, classify_named("bad-length.deneb", &trusted) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
+    EXPECT_AFTER(verify_calls = 0, classify_named("bad-length.deneb", &trusted, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
     assert(verify_calls == 1);
     data[used - 1] ^= 1;
     store_and_expect("bad-length.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
@@ -294,9 +294,10 @@ static const char *profile_reason(const char *json)
  * quotes and backslashes, member order and extra members are all valid. */
 static void check_profile(void)
 {
+#define PROFILE_LAYOUT "\"compat_version\":\"1.0\",\"supported_devices\":" \
+                       "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}"
     FOR_FIXTURE_ROWS(i, valid, (static const char *const),
-        "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\",\"supported_devices\":"
-        "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}",
+        "{\"metadata_version\":\"1.1\"," PROFILE_LAYOUT,
         /* An escaped quote, then spaced members that must still be found. */
         "{ \"note\": \"a \\\" b , \\\"x\\\" : 1\",\n  \"metadata_version\": \"1.1\", \"compat_version\": \"1.0\",\n"
         "  \"supported_devices\": [ \"ultimaker,um2-connect\" ],\n"
@@ -313,20 +314,15 @@ static void check_profile(void)
     }
     FOR_FIXTURE_ROWS(i, refused, (static const char *const),
         /* Required members only inside a string or a nested object. */
-        "{\"note\":\"\\\"metadata_version\\\": \\\"1.1\\\"\",\"compat_version\":\"1.0\",\"supported_devices\":"
-        "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}",
-        "{\"x\":{\"metadata_version\":\"1.1\"},\"compat_version\":\"1.0\",\"supported_devices\":"
-        "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}",
+        "{\"note\":\"\\\"metadata_version\\\": \\\"1.1\\\"\"," PROFILE_LAYOUT,
+        "{\"x\":{\"metadata_version\":\"1.1\"}," PROFILE_LAYOUT,
         /* A duplicate member, whichever value comes last. */
-        "{\"metadata_version\":\"1.0\",\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\",\"supported_devices\":"
-        "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}",
+        "{\"metadata_version\":\"1.0\",\"metadata_version\":\"1.1\"," PROFILE_LAYOUT,
         /* An unescaped quote ends the string early; an open string never ends. */
-        "{\"note\":\"a \" b\",\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\",\"supported_devices\":"
-        "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}",
+        "{\"note\":\"a \" b\",\"metadata_version\":\"1.1\"," PROFILE_LAYOUT,
         "{\"note\":\"a \\\"}",
         /* Two values, or trailing text. */
-        "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\",\"supported_devices\":"
-        "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}{}",
+        "{\"metadata_version\":\"1.1\"," PROFILE_LAYOUT "{}",
         "[]",
     ) {
         const char *reason = profile_reason(refused[i]);
@@ -335,6 +331,8 @@ static void check_profile(void)
         assert(reason && !strcmp(reason, "printer profile required"));
     }
 }
+
+#undef PROFILE_LAYOUT
 
 static void check_openwrt(void)
 {
@@ -588,13 +586,13 @@ static void check_usign(void)
     struct install_file_usign through = {"./usign", "usign.pub", false};
     const struct install_file_verifier verifier = {install_file_usign_verify, &through};
     write_text("usign-status", "0");
-    assert(classify_named("usign.deneb", &verifier) == INSTALL_FILE_DENEB_SIGNED_VALID && !through.error);
+    assert(classify_named("usign.deneb", &verifier, NULL) == INSTALL_FILE_DENEB_SIGNED_VALID && !through.error);
     EXPECT_AFTER(text = slurp("usign-message", &length), length == used - 64 && !memcmp(text, data, length));
     free(text);
     write_text("usign-status", "1");
-    assert(classify_named("usign.deneb", &verifier) == INSTALL_FILE_DENEB_BAD_SIGNATURE && !through.error);
+    assert(classify_named("usign.deneb", &verifier, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE && !through.error);
     write_text("usign-status", "2");
-    assert(classify_named("usign.deneb", &verifier) == INSTALL_FILE_DENEB_BAD_SIGNATURE && through.error);
+    assert(classify_named("usign.deneb", &verifier, NULL) == INSTALL_FILE_DENEB_BAD_SIGNATURE && through.error);
 }
 
 int main(void)

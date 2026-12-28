@@ -532,8 +532,7 @@ static void test_random_requests(void)
                 assert(fabs(f.at[i] - want.at[i]) < 0.002 && fabs(p->at[i] - want.at[i]) < 0.002 &&
                        fabs(f.pos[i] - want.at[i]) < 0.002);
         }
-        assert(p->relative == want.relative);
-        assert(!p->ready || (f.relative == want.relative && !f.offset[2]));
+        EXPECT_RESULT(p->relative, want.relative, !p->ready || (f.relative == want.relative && !f.offset[2]));
     }
     /* Both notes, many moves, and G91 before the first of them. */
     assert(moved > 4000 && notes == (HOMES | SHORT) && alone > 10);

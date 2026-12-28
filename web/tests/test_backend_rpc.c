@@ -691,10 +691,8 @@ static void check_notice(void *pub, uint64_t *previous, const char *active, cons
         read_rest(rest);
         bool in_event = strstr(event, expected) != NULL;
         bool in_rest = strstr(rest, expected) != NULL;
-        if (in_event != (i == 1) || in_rest != (i == 1))
-            fprintf(stderr, "%s step %u: SSE %d REST %d\n", hint, i, in_event, in_rest);
-        assert(in_event == (i == 1));
-        assert(in_rest == (i == 1));
+        FAIL_FIXTURE_IF(in_event != (i == 1) || in_rest != (i == 1),
+                        "%s step %u: SSE %d REST %d\n", hint, i, in_event, in_rest);
     }
 }
 

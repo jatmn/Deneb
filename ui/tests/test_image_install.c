@@ -127,8 +127,12 @@ void usb_media_import_done(int root)
     held_root = -1;
 }
 
-static void web_scan(bool versions, int code, const char *expected)
+enum { KEEP_USIGN = -1 };
+
+static void web_scan(bool versions, int usign_status, int code, const char *expected)
 {
+    if (usign_status != KEEP_USIGN)
+        usign_exits(usign_status);
     int channel[2], saved = dup(STDOUT_FILENO);
     EXPECT_FLAG(saved >= 0 && !pipe(channel), true, dup2(channel[1], STDOUT_FILENO) >= 0 && !close(channel[1]));
     assert(usb_web_updates_child(versions) == code && held_root == -1);
@@ -254,26 +258,23 @@ static void check_web_versions(void)
     for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i) {
         write_update(files[i], i == 4 ? "ultimaker_other" : "ultimaker_um2-connect", versions[i]);
     }
-    usign_exits(0);
-    web_scan(true, 0, "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
+    web_scan(true, 0, 0, "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
                       "\"newer\":1,\"same\":1,\"older\":1,\"unordered\":1}");
     const char *unordered = "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
                             "\"newer\":0,\"same\":0,\"older\":0,\"unordered\":4}";
-    write_text("version", "0.0.0-test+319359d207d3.dirty\n");
-    web_scan(true, 0, unordered);
-    write_text("version", "1.02.0\n");
-    web_scan(true, 0, unordered);
+    FOR_EACH_TEXT(version, "0.0.0-test+319359d207d3.dirty\n", "1.02.0\n") {
+        write_text("version", version);
+        web_scan(true, KEEP_USIGN, 0, unordered);
+    }
     assert(!unlink("version"));
-    web_scan(true, 0, unordered);
+    web_scan(true, KEEP_USIGN, 0, unordered);
     write_text("version", "1.2.0\n");
     script("usign", "cat > /dev/null\nprintf '1.4.0\\n' > version\n");
-    web_scan(true, 0, unordered);
+    web_scan(true, KEEP_USIGN, 0, unordered);
     write_text("version", "1.2.0\n");
-    usign_exits(1);
-    web_scan(true, 0, "{\"signed\":0,\"bad_signature\":5,\"wrong_board\":0,\"stock\":0,\"raw\":0,\"legacy\":0,"
+    web_scan(true, 1, 0, "{\"signed\":0,\"bad_signature\":5,\"wrong_board\":0,\"stock\":0,\"raw\":0,\"legacy\":0,"
                       "\"newer\":0,\"same\":0,\"older\":0,\"unordered\":0}");
-    usign_exits(2);
-    web_scan(true, 1, "");
+    web_scan(true, 2, 1, "");
     EXPECT_TABLE(i, files, !unlink(files[i]));
 }
 #endif
@@ -377,21 +378,19 @@ static void check_verdicts(void)
 #ifdef DENEB_USB_MEDIA
     /* Stock includes both the recognized archive and its payload. A
      * failed verifier or unreadable mount invalidates the entire report. */
-    web_scan(false, 0, "{\"signed\":1,\"bad_signature\":0,\"wrong_board\":1,\"stock\":2,\"raw\":1,\"legacy\":1}");
-    usign_exits(1);
-    web_scan(false, 0, "{\"signed\":0,\"bad_signature\":2,\"wrong_board\":0,\"stock\":2,\"raw\":1,\"legacy\":1}");
-    usign_exits(2);
-    web_scan(false, 1, "");
+    web_scan(false, KEEP_USIGN, 0,
+             "{\"signed\":1,\"bad_signature\":0,\"wrong_board\":1,\"stock\":2,\"raw\":1,\"legacy\":1}");
+    web_scan(false, 1, 0, "{\"signed\":0,\"bad_signature\":2,\"wrong_board\":0,\"stock\":2,\"raw\":1,\"legacy\":1}");
+    web_scan(false, 2, 1, "");
     usign_exits(0);
     write_text("wrong-mount", "");
-    web_scan(false, 1, "");
+    web_scan(false, KEEP_USIGN, 1, "");
     assert(!unlink("wrong-mount"));
-    web_media = USB_MEDIA_ABSENT;
-    web_scan(false, 2, "");
-    web_scan(true, 2, "");
-    web_media = USB_MEDIA_BUSY;
-    web_scan(false, 3, "");
-    web_scan(true, 3, "");
+    FOR_FIXTURE_ROWS(i, media, (const struct { int state, exit_code; }), {USB_MEDIA_ABSENT, 2}, {USB_MEDIA_BUSY, 3}) {
+        web_media = media[i].state;
+        web_scan(false, KEEP_USIGN, media[i].exit_code, "");
+        web_scan(true, KEEP_USIGN, media[i].exit_code, "");
+    }
     web_media = 0;
 #endif
     const char *leftovers[] = {"usb/other.deneb", "usb/openwrt.bin", "usb/omega2.bin",
