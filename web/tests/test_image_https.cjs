@@ -478,12 +478,22 @@ touch changed
     const password = (body, headers = {}) => adminText('password', 'PUT', body, true, headers);
     // Before setup every admin operation must be refused, even over HTTPS.
     await expectEach(403,
-        () => adminText('restart', 'POST', 'prepare'), reserve, () => request(true, storage),
-        () => stored('0'), () => inspect(unlisted), () => reprint('bad', {}),
-        () => decision('bad', 'continue'), () => release('check'), () => ack('1'),
-        () => jog('POST', 'feed'), () => policy.save('on'), () => changeLight(level, '52'),
-        () => request(true, setupProfile), () => wifi(fixture),
-        () => request(true, diagnostics), () => request(true, activity));
+        () => adminText('restart', 'POST', 'prepare'),
+        reserve,
+        () => request(true, storage),
+        () => stored('0'),
+        () => inspect(unlisted),
+        () => reprint('bad', {}),
+        () => decision('bad', 'continue'),
+        () => release('check'),
+        () => ack('1'),
+        () => jog('POST', 'feed'),
+        () => policy.save('on'),
+        () => changeLight(level, '52'),
+        () => request(true, setupProfile),
+        () => wifi(fixture),
+        () => request(true, diagnostics),
+        () => request(true, activity));
     expectStatus(await adminText('password', 'PUT', 'test', false, {'X-Deneb-HTTPS': '1'}), 403);
     const sdFormat = (method, body, secure = true, headers = {}) => adminText('format', method, body, secure, headers);
     const confirmation = '0123456789abcdef0123456789abcdef';
@@ -492,8 +502,11 @@ touch changed
         expectStatus(await sdFormat('PUT', confirmation, secure, headers), status);
     }
     await denyFormat(403);
-    await expectEach(403, () => request(true, admin), () => changeSSH('on'),
-        () => sound.save('on'), () => password('\ntest example'));
+    await expectEach(403,
+        () => request(true, admin),
+        () => changeSSH('on'),
+        () => sound.save('on'),
+        () => password('\ntest example'));
     const open = { auth_required: false };
     assert.equal(await pair(open), 403);
     assert.equal(await pair(JSON.parse(body)), 403);
@@ -1273,8 +1286,13 @@ touch changed
         assert.equal(fs.readFileSync(file, 'utf8'), '0\n');
     }
     await disableAfterRestart(policy);
-    await expectEach(401, () => request(true, diagnostics), () => request(true, setupProfile), () => inspect(selection));
-    await expectEach(200, () => inspect(selection, true, session), () => request(true, setupProfile, 'GET', '', session));
+    await expectEach(401,
+        () => request(true, diagnostics),
+        () => request(true, setupProfile),
+        () => inspect(selection));
+    await expectEach(200,
+        () => inspect(selection, true, session),
+        () => request(true, setupProfile, 'GET', '', session));
     for (const headers of [{}, {Authorization: 'Bearer invalid'}]) {
         const denied = expectStatus(await request(true, jobs, 'GET', '', headers), 401);
         assert.doesNotMatch(denied.data, /private\.gcode/);
@@ -1286,7 +1304,10 @@ touch changed
     assert.doesNotMatch((await request(true, cluster)).data, /private\.gcode/);
     assert.equal((await wifi(fixture, {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal((await request(true, diagnostics, 'GET', '', {Authorization: 'Bearer ' + token})).status, 200);
-    await expectEach(401, () => password('\ntest example'), () => changeSSH('off'), () => sound.save('off'));
+    await expectEach(401,
+        () => password('\ntest example'),
+        () => changeSSH('off'),
+        () => sound.save('off'));
     await disableAfterRestart(sound);
     await denyFormat(401);
     assert.equal((await sdFormat('PUT', confirmation, true, {Authorization: 'Bearer invalid'})).status, 401);
