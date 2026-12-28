@@ -752,12 +752,11 @@ static void test_skipped_arc(void)
 /* Anything that leaves the position or the modes in doubt holds in place. */
 static void test_hold(void)
 {
-    static const char *const doubt[] = {
+    FOR_EACH_TEXT(uncertain_move,
         "G92 X0", "G92 Z3", "G28 X10", "M84 X", "M206 Z1", "M900 K1", "M501", "N7 G0 X90",
-        "G0 X9E1", "G0 X90 X90", "g0 x90", "G5 X90", "M12000 X1", "T1",
-    };
-    for (size_t i = 0; i < sizeof(doubt) / sizeof(*doubt); i++)
-        hold_after(doubt[i]);
+        "G0 X9E1", "G0 X90 X90", "g0 x90", "G5 X90", "M12000 X1", "T1"
+    )
+        hold_after(uncertain_move);
     /* A heat wait or preparation in progress. */
     static const char heating[] = HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 E1\nM109 S230\nG1 X120 E2\nG1 X130 E3\n";
     start_service();
@@ -993,12 +992,11 @@ static void test_parked(void)
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
         int lines = c.job_lines, moves = c.move_count;
         assert(!request("PAUSE", reply, sizeof(reply)));
-        static const char *const refused[] = {
+        FOR_EACH_TEXT(refused_input,
             "GCODE<[\"M104 S200\"]", "GCODE<[\"M140 S0\"]", "GCODE<[\"G28\"]",
             "GCODE<[\"G0 X50\"]", "GCODE<[\"M221 S50\"]"
-        };
-        for (size_t r = 0; r < sizeof(refused) / sizeof(*refused); r++)
-            assert(deneb_printsvc_ipc_handle_frame(&svc, refused[r], reply, sizeof(reply)) < 0);
+        )
+            assert(deneb_printsvc_ipc_handle_frame(&svc, refused_input, reply, sizeof(reply)) < 0);
         for (int s = 0; s < 40; s++)
             step();
         assert(c.job_lines == lines && c.move_count == moves);

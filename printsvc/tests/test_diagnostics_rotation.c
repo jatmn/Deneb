@@ -152,8 +152,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
         }
     }
     assert(rotations >= 3);
-    assert(log_contains(path, "native.jobLine=4000 "));
-    assert(!log_contains(archive, "original fault"));
+    EXPECT_FLAG(log_contains(path, "native.jobLine=4000 "), true, !log_contains(archive, "original fault"));
     EXPECT_AFTER(deneb_diagnostics_log_close(), deneb_diagnostics_log_open(NULL) == 0);
     EXPECT_AFTER(emit_fault(4001, "fault after restart"), log_contains(path, "native.jobLine=4000 "));
     EXPECT_FLAG(log_contains(path, "fault after restart"), true, log_stat(archive).st_ino == previous_inode);
@@ -387,8 +386,7 @@ static void test_custom_write_failure(void)
     emit_fault(1, "failed custom fault");
     assert(setrlimit(RLIMIT_FSIZE, &saved) == 0);
     expect_recovery(path, 2, "custom fault after recovery");
-    assert(!log_stat(PRIMARY).st_ino);
-    assert(!log_stat(FALLBACK).st_ino);
+    EXPECT_FLAG(log_stat(PRIMARY).st_ino, false, !log_stat(FALLBACK).st_ino);
     deneb_diagnostics_log_close();
     remove_log(path);
 }
@@ -398,8 +396,7 @@ int main(void)
     const char *tmp = getenv("TMPDIR");
     char dir[PATH_MAX];
     EXPECT_AFTER(fixture_length(dir, "%s/deneb-log-test.XXXXXX", tmp ? tmp : "/tmp"), mkdtemp(dir));
-    assert(chdir(dir) == 0);
-    assert(mkdir("fallback", 0700) == 0);
+    EXPECT_RESULT(chdir(dir), 0, mkdir("fallback", 0700) == 0);
     test_continuous_rotation(FALLBACK, FALLBACK PREVIOUS);
     assert(mkdir("primary", 0700) == 0);
     test_continuous_rotation(PRIMARY, PRIMARY PREVIOUS);
@@ -413,7 +410,6 @@ int main(void)
     test_clip_failure();
     assert(rmdir("primary") == 0);
     assert(rmdir("fallback") == 0);
-    assert(chdir("/") == 0);
-    assert(rmdir(dir) == 0);
+    EXPECT_RESULT(chdir("/"), 0, rmdir(dir) == 0);
     return 0;
 }

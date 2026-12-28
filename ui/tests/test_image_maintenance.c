@@ -61,20 +61,18 @@ static void check_release_button(void)
     EXPECT_RESULT(deneb_check_release("1.9.999999", stable), DENEB_RELEASE_NEWER, !strcmp(stable, "1.10.0"));
     assert(deneb_check_release("1.10.0", stable) == DENEB_RELEASE_CURRENT);
     assert(deneb_check_release("2.0.0", stable) == DENEB_RELEASE_CURRENT);
-    assert(deneb_check_release("abcdef012345", stable) == DENEB_RELEASE_DEVELOPMENT);
-    assert(!strcmp(stable, "1.10.0"));
+    EXPECT_RESULT(deneb_check_release("abcdef012345", stable), DENEB_RELEASE_DEVELOPMENT, !strcmp(stable, "1.10.0"));
     release_reply("999999.999999.999999\n200");
     assert(deneb_check_release("0.0.1", stable) == DENEB_RELEASE_NEWER);
     assert(deneb_check_release("0.0.0-test+0123456789ab", stable) == DENEB_RELEASE_DEVELOPMENT);
     release_reply("0.0.0\n200");
     assert(deneb_check_release("0.0.1", stable) == DENEB_RELEASE_FAILED && !stable[0]);
-    const char *invalid[] = {
+    FOR_EACH_TEXT(rejected,
         "1.2.3\n302", "1.2.3\n404", "none\n500", "\n200", "1.2\n200",
         "1.02.3\n200", "1.2.3-rc\n200", "1.2.3\n4.5.6\n200", "1000000.2.3\n200",
         "1.2.3\n200........................................\n200"
-    };
-    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
-        release_reply(invalid[i]);
+    ) {
+        release_reply(rejected);
         assert(deneb_check_release("1.0.0", stable) == DENEB_RELEASE_FAILED && !stable[0]);
     }
     const char embedded[] = "1.2.3\0extra\n200";
@@ -107,8 +105,7 @@ static void check_update_text(void)
     lv_obj_t *page = visible(), *text = lv_obj_get_child(page, 0);
     EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_child_count(page) == 2 && !lv_obj_get_scroll_bottom(text));
     assert(lv_obj_get_y2(text) < lv_obj_get_y(lv_obj_get_child(page, 1)));
-    text = lv_obj_get_child(text, 0);
-    assert(strstr(lv_label_get_text(lv_obj_get_child(text, 0)), "Version"));
+    EXPECT_AFTER(text = lv_obj_get_child(text, 0), strstr(lv_label_get_text(lv_obj_get_child(text, 0)), "Version"));
     assert(lv_obj_get_child(text, 1) == label && lv_obj_get_child(text, 2) == notice);
     assert(lv_obj_get_y2(label) < lv_obj_get_y(notice));
 }
@@ -121,16 +118,14 @@ static void check_usb(void)
     memcpy(image + sizeof(image) - 72, "DENEB002", 8);
     write_fixture("usb/omega2.bin", image, sizeof(image));
     image[sizeof(image) - 72] = '?';
-    write_fixture("usb/old.deneb", image, sizeof(image));
-    assert(!symlink("omega2.bin", "usb/link.deneb"));
+    EXPECT_AFTER(write_fixture("usb/old.deneb", image, sizeof(image)), !symlink("omega2.bin", "usb/link.deneb"));
     assert(!mkfifo("usb/pipe.deneb", 0600));
     /* Identified by content: a Deneb envelope under the recovery file name.
      * After the envelope marker identifies it, usign decides the signature
      * before the record, metadata or payload is read. */
     EXPECT_AFTER(usign_exits(1), count_candidates() == (1 | 1 << INSTALL_FILE_DENEB_BAD_SIGNATURE << KIND_SHIFT));
     /* A valid signature over an invalid record still refuses the file. */
-    usign_exits(0);
-    assert(count_candidates() == (1 | 1 << INSTALL_FILE_WRONG_BOARD_OR_LAYOUT << KIND_SHIFT));
+    EXPECT_AFTER(usign_exits(0), count_candidates() == (1 | 1 << INSTALL_FILE_WRONG_BOARD_OR_LAYOUT << KIND_SHIFT));
     /* A check that cannot run, or ends abnormally, is no verdict. */
     EXPECT_AFTER(usign_exits(2), count_candidates() == -1);
     EXPECT_RESULT(unlink("usign"), 0, count_candidates() == -1);
@@ -411,8 +406,7 @@ static void check_reset_locked(const char *message)
 
 static void simulate_power_cycle(void)
 {
-    screen_mgr_pop();
-    assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
+    EXPECT_AFTER(screen_mgr_pop(), deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
     assert(!close(dialog.lock));
     dialog.lock = -1;
     /* Losing the process is insufficient. Only a fresh /tmp admits work. */

@@ -112,8 +112,7 @@ int main(void)
     assert(!close(report) && !unlink(DF_STATUS_FILE));
     assert(!symlink(DENEB_PRINTER_NAME_CONFIG, DF_STATUS_FILE));
     expect_link(false);
-    assert(!unlink(DF_STATUS_FILE));
-    assert(!mkfifo(DF_STATUS_FILE, 0600));
+    EXPECT_RESULT(unlink(DF_STATUS_FILE), 0, !mkfifo(DF_STATUS_FILE, 0600));
     expect_link(false);
     assert(!unlink(DF_STATUS_FILE) && lookups == 3);
 

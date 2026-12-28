@@ -426,8 +426,7 @@ static const char *check_action_status(bool success)
     assert(len < sizeof(response) && capture_size == len + mask + 4);
     for (size_t j = 0; j < len; ++j)
         response[j] = (char)(captured[mask + 4 + j] ^ captured[mask + j % 4]);
-    response[len] = 0;
-    assert(strstr(response, success ? "\"status\":\"success\"" : "\"status\":\"failed\""));
+    EXPECT_AFTER(response[len] = 0, strstr(response, success ? "\"status\":\"success\"" : "\"status\":\"failed\""));
     return response;
 }
 
@@ -436,9 +435,8 @@ static void check_update_rpc(void *peer)
     zmq_msg_t message;
     EXPECT_RESULT(zmq_msg_init(&message), 0, zmq_msg_recv(&message, peer, 0) > 0 && zmq_msg_more(&message));
     char action[32] = "", source[32] = "", target[96] = "";
-    assert(!read_key_parts(&message, action, sizeof(action), source, sizeof(source),
-                           target, sizeof(target)));
-    assert(!strcmp(action, "rpc-request") && !strcmp(source, "connector"));
+    EXPECT_RESULT(read_key_parts(&message, action, sizeof(action), source, sizeof(source), target, sizeof(target)), 0,
+        !strcmp(action, "rpc-request") && !strcmp(source, "connector"));
     assert(strstr(target, "coordinator::digitalfactory::handling@execute|D") == target);
     assert(zmq_msg_recv(&message, peer, 0) > 0 && !zmq_msg_more(&message));
     mp_reader_t payload = {zmq_msg_data(&message), zmq_msg_size(&message), 0};

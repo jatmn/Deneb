@@ -395,10 +395,9 @@ static void test_refused(void)
 
     /* Without a park the head can be over the part. Pause also holds in place at
      * a low flow, and after it until the job ends. */
-    static const char *const holds[] = {"M206 Z1", "M221 S0", "M221 S0\nM221 S100"};
-    for (size_t i = 0; i < sizeof(holds) / sizeof(*holds); ++i) {
+    FOR_EACH_TEXT(hold, "M206 Z1", "M221 S0", "M221 S0\nM221 S100") {
         char *job = fixture_text(256, HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\n%s\n"
-                                      "G1 X110 E10\nG0 X77\n", holds[i]);
+                                      "G1 X110 E10\nG0 X77\n", hold);
         start(job);
         EXPECT_AFTER(pause_after("G1 X110 E10"), svc.park.stage == DENEB_PARK_NONE && !reported("changeTarget"));
         refused(action("set", 215), "print head is not parked");
@@ -480,9 +479,8 @@ static void test_cancelled(void)
         }
         assert(svc.park.stage == DENEB_PARK_CLOSING);
         EXPECT_AFTER(no_resume("material change in progress", DENEB_COMMAND_CHANGING), !reported("materialPhase"));
-        RUN_UNTIL(idle_change(), 50);
-        assert(svc.status.manual_state == (i == WAITING || i == CLOSING ?
-                                           DENEB_MANUAL_COMPLETE : DENEB_MANUAL_CANCELLED));
+        EXPECT_AFTER(RUN_UNTIL(idle_change(), 50),
+            svc.status.manual_state == (i == WAITING || i == CLOSING ? DENEB_MANUAL_COMPLETE : DENEB_MANUAL_CANCELLED));
         refused(cancel(), "manual operation is not active");
         f.cut = 0;
         check_ended();
@@ -623,8 +621,7 @@ static void test_lost_command(void)
         open_change(230);
         RUN_UNTIL(idle_change() && deneb_status_material_sample_ready(&svc.status), 100);
         assert(!action("load", 230));
-        RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 100);
-        assert(!action("finish", 230));
+        EXPECT_AFTER(RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 100), !action("finish", 230));
         RUN_UNTIL(fake_find(&f, from, "M401") < f.count, 20);
         tip = f.fed;
         RUN_UNTIL(idle_change(), 100);
@@ -658,8 +655,7 @@ static void test_gap(void)
             f.current[0] = 200;
         assert(f.fed == fed && svc.status.manual_state == DENEB_MANUAL_RUNNING);
         if (gaps[i].ends) {
-            RUN_UNTIL(idle_change(), 50);
-            assert(svc.status.manual_state == DENEB_MANUAL_ERROR && f.fed == fed);
+            EXPECT_AFTER(RUN_UNTIL(idle_change(), 50), svc.status.manual_state == DENEB_MANUAL_ERROR && f.fed == fed);
             broken = false;
             check_ended();
             change(RUN_OUT);

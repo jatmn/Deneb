@@ -395,8 +395,7 @@ static void test_jobs_after_error(void *pub)
         char *frame = fixture_text(256, "10001<{\"manualId\":\"9\",\"denebState\":\"error\",%s}",
                                         faults[i].fields);
         publish_until(pub, frame, DENEB_MANUAL_NONE);
-        body = get_jobs_body();
-        assert(state.has_error);
+        EXPECT_AFTER(body = get_jobs_body(), state.has_error);
         assert(strstr(body, faults[i].current ? "\"current\":{" : "\"current\":null"));
         if (faults[i].current)
             assert(strstr(body, "\"state\":\"error\""));
@@ -969,9 +968,8 @@ static void test_policy_retry(void *pub, uint64_t *previous)
         const char *views[] = {event, rest};
         for (size_t j = 0; j < 2; ++j) {
             assert(strstr(views[j], "\"has_error\":true"));
-            assert(strstr(views[j], "\"error_detail\":\"job policy refused G28 on line 3\""));
-            assert(strstr(views[j], cases[i].allowed ? "\"print_start_allowed\":true" :
-                                                      "\"print_start_allowed\":false"));
+            EXPECT_FLAG(strstr(views[j], "\"error_detail\":\"job policy refused G28 on line 3\""), true,
+                strstr(views[j], cases[i].allowed ? "\"print_start_allowed\":true" : "\"print_start_allowed\":false"));
         }
     }
 }
@@ -1003,14 +1001,13 @@ static void check_fault_help(const char *er, const char *advice)
     backend_zmq_get_printer_status_response(&response);
     assert(serialize_status_event(event));
     assert(deneb_printer_status_response_format_um_root(&response, rest, sizeof(rest)) > 0);
-    const char *views[] = {event + strlen("data: "), rest};
-    for (size_t i = 0; i < sizeof(views) / sizeof(views[0]); ++i) {
-        assert(!strstr(views[i], "\"error_advice\":") == !advice);
-        assert(!strstr(views[i], "\"error_code\":") == !er);
+    FOR_EACH_TEXT(view, event + strlen("data: "), rest) {
+        assert(!strstr(view, "\"error_advice\":") == !advice);
+        assert(!strstr(view, "\"error_code\":") == !er);
         if (advice)
-            expect_string(views[i], "error_advice", 32, advice);
+            expect_string(view, "error_advice", 32, advice);
         if (er)
-            expect_string(views[i], "error_code", 32, er);
+            expect_string(view, "error_code", 32, er);
     }
 }
 
@@ -1492,8 +1489,7 @@ int main(void)
 #endif
     /* The peer receives the request but never confirms its outcome. */
     backend_route.command_url = "inproc://deneb-rpc-silent";
-    server = zmq_socket(zmq_ctx, ZMQ_REP);
-    assert(server && zmq_bind(server, backend_route.command_url) == 0);
+    EXPECT_AFTER(server = zmq_socket(zmq_ctx, ZMQ_REP), server && zmq_bind(server, backend_route.command_url) == 0);
     struct timespec start, end;
     assert(clock_gettime(CLOCK_MONOTONIC, &start) == 0);
 #ifdef TEST_WEB_BACKEND

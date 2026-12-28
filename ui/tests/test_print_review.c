@@ -347,7 +347,7 @@ static void check_reader(void)
     reject_block(&big, 300, 0, 78);
     free(big.data);
 
-    static const char *const bad_lines[] = {
+    FOR_EACH_TEXT(bad_line,
         "; thumbnail begin 116x116 8\n; AAA*AAAA\n; thumbnail end\n",     /* bad character */
         "; thumbnail begin 116x116 8\n; AA==AAAA\n; thumbnail end\n",     /* data after padding */
         "; thumbnail begin 116x116 8\n; A===AAAA\n; thumbnail end\n",     /* early padding */
@@ -359,10 +359,9 @@ static void check_reader(void)
         "; thumbnail begin 116x116 -8\n; AAAAAAAA\n; thumbnail end\n",   /* negative */
         "; thumbnail begin 116x116 99999999999\n; AAAA\n; thumbnail end\n", /* overflow */
         "; thumbnail begin 116x116 8\n; AAAAAAAA\n; thumbnail end\n",    /* not a PNG */
-    };
-    for (size_t i = 0; i < sizeof(bad_lines) / sizeof(bad_lines[0]); i++) {
+    ) {
         b = header();
-        put_text(&b, bad_lines[i]);
+        put_text(&b, bad_line);
         expect_thumbnail(&b, -1, false);
         free(b.data);
     }
@@ -566,9 +565,8 @@ static void select_during_pause(void)
     observed.is_paused = true;
     click("match.gcode");
     EXPECT_SCREEN(screen_print.refresh(), !strcmp(lv_label_get_text(preview_label), "match.gcode"));
-    const char *const others[] = {"print.pause", "print.resume", "print.stop", "menu.material"};
-    for (size_t i = 0; i < sizeof(others) / sizeof(*others); ++i)
-        assert(!shown(locale_get(others[i])));
+    FOR_EACH_TEXT(other, "print.pause", "print.resume", "print.stop", "menu.material")
+        assert(!shown(locale_get(other)));
     observed.is_paused = false;
     EXPECT_SCREEN(screen_print.refresh(), !strcmp(selected_path, "usb/match.gcode"));
 }
@@ -714,8 +712,7 @@ static void check_ended_start(void)
         observed.connected = false;
         EXPECT_SCREEN(refresh_page(), names_start());
         observed.connected = true;
-        refresh_page();
-        assert(!strcmp(screen_mgr_current_name(), "menu.status") && screen_mgr_depth() == depth);
+        EXPECT_AFTER(refresh_page(), !strcmp(screen_mgr_current_name(), "menu.status") && screen_mgr_depth() == depth);
         assert(!started.timer);
         observed = idle;
         screen_mgr_replace(&screen_print);
@@ -838,10 +835,8 @@ static void check_drive_of_start(void)
     screen_mgr_replace(&screen_print);
     EXPECT_SCREEN(wait_for_files(), !local_files && file_count && !shown(locale_get("update.incomplete")));
     atomic_store(&removed, true);
-    click_and_wait_for_files(LV_SYMBOL_REFRESH);
-    assert(!file_count && shown(locale_get("update.incomplete")));
-    atomic_store(&removed, false);
-    assert(detached == before && hold_timer);
+    EXPECT_AFTER(click_and_wait_for_files(LV_SYMBOL_REFRESH), !file_count && shown(locale_get("update.incomplete")));
+    EXPECT_AFTER(atomic_store(&removed, false), detached == before && hold_timer);
     /* The hold ends while the page is open: the page keeps its drive. */
     for (int ms = 0; ms < DENEB_STATUS_STALE_MS; ms += 500)
         refresh_page();
@@ -949,9 +944,8 @@ static void check_usb_names(void)
         "move_buildplate_down.gcode"
     };
     deneb_print_job_upload_storage_plan_t plan;
-    assert(!print_import_plan("MOVE_BUILDPLATE_DOWN.ufp", &plan));
-    assert(print_import_plan("Macro Lens Cap.ufp", &plan) &&
-           !strcmp(plan.filename, "Macro Lens Cap.gcode"));
+    EXPECT_RESULT(print_import_plan("MOVE_BUILDPLATE_DOWN.ufp", &plan), 0,
+        print_import_plan("Macro Lens Cap.ufp", &plan) && !strcmp(plan.filename, "Macro Lens Cap.gcode"));
 
     char path[64];
     assert(!mkdir("usb/Lenses", 0700) && !mkdir("usb/Lenses/move_buildplate_up.ufp", 0700));
@@ -1119,8 +1113,7 @@ static void check_import(void)
     atomic_store(&removed, true);
     finish_copy("print.changed");
     atomic_store(&removed, false);
-    begin_copy(true);
-    assert(!rename("receipt", "original"));
+    EXPECT_AFTER(begin_copy(true), !rename("receipt", "original"));
     write_text("receipt", "approved");
     finish_copy("print.changed");
     assert(access(path, F_OK) && !unlink("receipt") && !rename("original", "receipt"));
@@ -1158,8 +1151,7 @@ static void check_import(void)
     assert(shown("Deleted: gear.gcode") && shown("gear.ufp") && access(path, F_OK));
     assert(!access("usb/Parts/gear.ufp", F_OK) && sent_jobs == before);
 
-    copy_and_expect("print.start");
-    assert(imported && shown("deneb-uploads/gear.gcode") && sent_jobs == before);
+    EXPECT_AFTER(copy_and_expect("print.start"), imported && shown("deneb-uploads/gear.gcode") && sent_jobs == before);
     /* The review of the copy takes the place of Save G-code. */
     second_tap("print.start");
     /* Material leads back to the copy, not to the archive on the drive. */
@@ -1220,8 +1212,7 @@ static void check_plain_copy(void)
     write_text(path, "existing");
     copy_and_expect("print.exists");
     assert(!unlink(path));
-    copy_and_expect("print.start");
-    assert(sent_jobs == before && shown("deneb-uploads/Macro Lens Cap.gcode"));
+    EXPECT_AFTER(copy_and_expect("print.start"), sent_jobs == before && shown("deneb-uploads/Macro Lens Cap.gcode"));
     assert(!shown(locale_get("print.import")) && !shown(locale_get("print.keep_usb")));
     assert(!unlink("usb/Parts/Macro Lens Cap.gcode") && !rmdir("usb/Parts"));
     atomic_store(&removed, true);
@@ -1453,8 +1444,7 @@ static void check_delete(void)
 
     /* A replaced file and a replaced card are not what was shown. */
     replace_before_delete("Bracket.gcode", BRACKET, "previous", "G1 X1\n");
-    replace_before_delete("Bracket.gcode", "receipt", "old-receipt", "accepted");
-    assert(!access(BRACKET, F_OK));
+    EXPECT_AFTER(replace_before_delete("Bracket.gcode", "receipt", "old-receipt", "accepted"), !access(BRACKET, F_OK));
 
     /* A card that was not accepted needs more than a look at the card. */
     ask_to_delete("Bracket.gcode");
@@ -1513,8 +1503,7 @@ static void check_delete(void)
     assert(access(BRACKET, F_OK) && !access(KEEP, F_OK) && shown("Keep.gcode"));
     assert(file_count == 1 && open_fds() == files);
     queue = deneb_pending_job_file_lock_empty_default();
-    other = card_lock(LOCK_EX);
-    assert(queue >= 0 && !close(queue) && other >= 0 && !close(other));
+    EXPECT_AFTER(other = card_lock(LOCK_EX), queue >= 0 && !close(queue) && other >= 0 && !close(other));
 
     /* The only job of the second page. Stay there while it exists, and show
      * the first page once it is gone, whatever the page said about it. */
@@ -1530,8 +1519,7 @@ static void check_delete(void)
     ask_to_delete(last);
     atomic_store(&fail_sync, true);
     expect_refusal("print.delete_unknown");
-    atomic_store(&fail_sync, false);
-    assert(!file_offset && file_count == MAX_FILES && !more_files);
+    EXPECT_AFTER(atomic_store(&fail_sync, false), !file_offset && file_count == MAX_FILES && !more_files);
     write_text(KEEP, "G1 X1\n");
     snprintf(path, sizeof(path), DENEB_PRINT_JOB_SPOOL_DIR "/%s", last);
     write_text(path, "G1 X1\n");
@@ -1732,10 +1720,9 @@ static void check_pages(const char *dir)
     check_plain_copy();
     assert(forbidden == 0);
     free(red.data);
-    const char *names[] = { "usb/match.gcode", "usb/mismatch.gcode", "usb/nozzle.gcode",
-                            "usb/broken.gcode", "uci", "material", "nozzle", "older", "maintenance.lock" };
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
-        assert(!unlink(names[i]));
+    FOR_EACH_TEXT(entry_name, "usb/match.gcode", "usb/mismatch.gcode", "usb/nozzle.gcode",
+                               "usb/broken.gcode", "uci", "material", "nozzle", "older", "maintenance.lock")
+        assert(!unlink(entry_name));
     assert(!rmdir("usb"));
 }
 
@@ -1788,10 +1775,9 @@ static void check_delete_layout(void)
     assert(confirm.x2 < cancel.x1 && confirm.x2 < ask.x1 && cancel.y2 == 240 - 9);
     assert(cancel.x1 <= ask.x1 && cancel.x2 >= ask.x2 && cancel.y1 <= ask.y1 + 8);
     lv_obj_t *text_card = lv_obj_get_parent(lv_obj_get_parent(status));
-    const char *reasons[] = {"print.changed", "print.deleting", "print.delete_busy",
-                             "print.delete_unknown", "print.delete_failed", "storage.changed"};
-    for (size_t i = 0; i < sizeof(reasons) / sizeof(reasons[0]); i++) {
-        lv_label_set_text(status, locale_get(reasons[i]));
+    FOR_EACH_TEXT(reason, "print.changed", "print.deleting", "print.delete_busy",
+                          "print.delete_unknown", "print.delete_failed", "storage.changed") {
+        lv_label_set_text(status, locale_get(reason));
         lv_obj_update_layout(page);
         EXPECT_AFTER(lv_obj_get_coords(status, &area), area.x1 >= 0 && area.x2 < 320 && area.y2 < confirm.y1);
         assert(lv_obj_get_scroll_bottom(text_card) <= 0);
@@ -1827,8 +1813,7 @@ static void check_action_layout(const char *locales)
         lv_area_t column;
         lv_obj_t *last = find_label(page, locale_get("print_conflict.title"));
         lv_obj_get_coords(last, &line);
-        lv_obj_get_coords(lv_obj_get_parent(last), &column);
-        assert(line.y1 >= column.y1 && line.y2 <= column.y2);
+        EXPECT_AFTER(lv_obj_get_coords(lv_obj_get_parent(last), &column), line.y1 >= column.y1 && line.y2 <= column.y2);
         assert(lv_obj_get_scroll_bottom(page) <= 0);
         /* It stays when a save reports something, and all of it fits. */
         static const char *const reports[] = {"print.importing", "print.import_failed", "print.space", "print.bad_size",

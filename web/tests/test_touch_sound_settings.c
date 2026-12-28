@@ -72,8 +72,7 @@ int main(void)
 
     // A Web save needs visible Web pages. Without a known page link,
     // it is refused and creates nothing.
-    assert(!mkdir("www", 0700));
-    assert(deneb_web_touch_sound_set(true) == 1 && access(PREF, F_OK) && errno == ENOENT);
+    EXPECT_RESULT(mkdir("www", 0700), 0, deneb_web_touch_sound_set(true) == 1 && access(PREF, F_OK) && errno == ENOENT);
     // A busy lock does not hide that refusal from the browser.
     for (size_t i = 0; i < sizeof(locks) / sizeof(*locks); ++i) {
         int busy = deneb_background_action_exclusive(locks[i]);

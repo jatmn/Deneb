@@ -17,6 +17,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+/* Walk a table of strings once, including any NULL test inputs. */
+#define FOR_EACH_TEXT(value, ...) \
+    for (const char *const fixture_inputs[] = {__VA_ARGS__}, *const *fixture_cursor = fixture_inputs, *value; \
+         fixture_cursor != fixture_inputs + sizeof(fixture_inputs) / sizeof(*fixture_inputs) && \
+             ((value = *fixture_cursor), true); \
+         ++fixture_cursor)
+
 /* Keep the operation in the failure report. The same output buffer or
  * simulated device often survives many steps of one scenario. */
 #define EXPECT_AFTER(action, effect) do { \

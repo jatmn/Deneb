@@ -52,8 +52,7 @@ static void replay(const struct sample *sample, bool refuse)
     fprintf(f, "%s\n", refuse ? "M302 S0" : sample->wall);
     pad_to(f, sample->estimate_offset);
     fprintf(f, "; estimated printing time (normal mode) = %s\n", sample->duration);
-    pad_to(f, sample->bytes);
-    assert(!fflush(f));
+    EXPECT_AFTER(pad_to(f, sample->bytes), !fflush(f));
 
     int fd = fileno(f);
     char token[65];
@@ -79,8 +78,7 @@ static void replay(const struct sample *sample, bool refuse)
         const char *commands[] = {"M140 S60", "M104 S210", "G1 E-6.5 F2700", "G92 E0", sample->wall};
         char command[DENEB_PRINTSVC_MAX_GCODE_LINE];
         for (size_t i = 0; i < sizeof(commands) / sizeof(*commands); ++i) {
-            assert(deneb_gcode_stream_next(&stream, command, sizeof(command)) == 1);
-            assert(!strcmp(command, commands[i]));
+            EXPECT_RESULT(deneb_gcode_stream_next(&stream, command, sizeof(command)), 1, !strcmp(command, commands[i]));
             assert(stream.last_wait_for_bed == (i == 0));
             assert(stream.last_wait_for_nozzle == (i == 1));
             assert(stream.last_wait_target == (i == 0 ? 60 : i == 1 ? 210 : 0));

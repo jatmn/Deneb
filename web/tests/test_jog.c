@@ -65,8 +65,7 @@ static void test_file_refusal(void)
     state.connected = true;
     EXPECT_AFTER(state.native_active = true, acknowledge(id) == 409 && !calls);
     state.native_active = false;
-    refusal_reply = DENEB_COMMAND_STALE;
-    assert(acknowledge(id) == 409 && calls == 1 && strstr(data, "rejected"));
+    EXPECT_AFTER(refusal_reply = DENEB_COMMAND_STALE, acknowledge(id) == 409 && calls == 1 && strstr(data, "rejected"));
     refusal_reply = DENEB_COMMAND_UNCONFIRMED;
     assert(acknowledge(id) == 503 && calls == 2 && strstr(data, "unknown"));
     EXPECT_AFTER(refusal_reply = 0, acknowledge(id) == 200 && calls == 3 && strstr(data, "acknowledged"));

@@ -171,8 +171,7 @@ static void check_deneb(void)
     assert(classify_named("update.deneb", &other_key) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
 
     /* The identification pass never asks for a signature. */
-    verify_calls = 0;
-    assert(identify_from("update.deneb", -1) == INSTALL_FILE_DENEB_UNVERIFIED && !verify_calls);
+    EXPECT_AFTER(verify_calls = 0, identify_from("update.deneb", -1) == INSTALL_FILE_DENEB_UNVERIFIED && !verify_calls);
 
     /* Damage anywhere in the signed bytes, including metadata digits. */
     size_t offsets[] = {0, 40, 64, 100, used - 81, used - 76, used - 72, used - 1};
@@ -192,8 +191,7 @@ static void check_deneb(void)
     envelope_with(metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4"), "99999999");
     data[used - 1] ^= 1;
     store("bad-length.deneb");
-    verify_calls = 0;
-    assert(classify_named("bad-length.deneb", &trusted) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
+    EXPECT_AFTER(verify_calls = 0, classify_named("bad-length.deneb", &trusted) == INSTALL_FILE_DENEB_BAD_SIGNATURE);
     assert(verify_calls == 1);
     data[used - 1] ^= 1;
     store_and_expect("bad-length.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
@@ -450,10 +448,9 @@ static void check_packages(void)
 
 static void check_unknown(void)
 {
-    const char *texts[] = {"", "G28\nG1 X10\n", "DENEB002"};
-    for (size_t i = 0; i < sizeof(texts) / sizeof(*texts); ++i) {
+    FOR_EACH_TEXT(text, "", "G28\nG1 X10\n", "DENEB002") {
         reset();
-        put(texts[i], strlen(texts[i]));
+        put(text, strlen(text));
         store("file.gcode");
         int fd = checked_fd(open("file.gcode", O_RDONLY | O_CLOEXEC));
         assert(install_file_classify(fd, &trusted, NULL) == INSTALL_FILE_UNKNOWN);
@@ -564,8 +561,7 @@ static void check_usign(void)
     memcpy(high + 32, group_order, 32);
     assert(!usign_run("0", high, &error) && !error && access("usign-message", F_OK));
     EXPECT_AFTER(high[32] = 0xec, usign_run("0", high, &error) && !error);
-    memset(high + 32, 0xff, 32);
-    assert(!usign_run("0", high, &error) && !error && access("usign-message", F_OK));
+    EXPECT_AFTER(memset(high + 32, 0xff, 32), !usign_run("0", high, &error) && !error && access("usign-message", F_OK));
     /* A read error while the message is sent. */
     int fd = checked_fd(open("signed.bin", O_RDONLY | O_CLOEXEC));
     struct install_file_usign usign = {"./usign", "usign.pub", false};

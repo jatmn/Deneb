@@ -127,8 +127,7 @@ static void hold(void)
     const char *move = strstr(sent, "G1 E");
     assert(move && strstr(sent, "M203 E45") && strstr(sent, "M203 E45") < move);
     assert(strstr(sent, "M221 S100") && strstr(sent, "M221 S100") < move);
-    assert(!strstr(sent, "M400"));
-    assert(svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_RUNNING);
+    EXPECT_FLAG(strstr(sent, "M400"), false, svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_RUNNING);
     /* The controller still answers, so the shown temperature stays live. */
     assert(deneb_print_service_poll_motion(&svc) >= 0); /* the queue had its turn */
     EXPECT_AFTER(measured("T0:211/210\n"), svc.status.head_t_cur == 211 && svc.status.material_sample_ms);
@@ -186,8 +185,7 @@ static void cancel(bool in_flight)
     if (in_flight)
         ack(); /* what the controller was busy with */
     for (int i = 0; i < 16 && svc.abort_cleanup_pending; i++) {
-        assert(svc.status.manual_state == DENEB_MANUAL_CANCELLING);
-        assert(deneb_job_control_poll_abort_cleanup(&svc) >= 0);
+        EXPECT_RESULT(svc.status.manual_state, DENEB_MANUAL_CANCELLING, deneb_job_control_poll_abort_cleanup(&svc) >= 0);
         if (!in_flight && !i)
             assert(strstr(sent_lines(), "M401"));
         ack();
@@ -205,8 +203,7 @@ static void check_park(const char *dir)
     /* Homing is under way: the nozzle stays cold and Stop still works. */
     sent_lines();
     EXPECT_RESULT(action("set", 210, 0), 0, panel_phase() == DENEB_MATERIAL_PHASE_PARK);
-    assert(!svc.status.head_t_set);
-    assert(!deneb_gcode_control_poll(&svc));
+    EXPECT_FLAG(svc.status.head_t_set, false, !deneb_gcode_control_poll(&svc));
     ack(); /* G90 */
     for (int i = 0; i < 4; ++i)
         assert(!deneb_gcode_control_poll(&svc));
@@ -214,8 +211,7 @@ static void check_park(const char *dir)
     assert(strstr(sent, "G28 Z") && !strstr(sent, "G28 X") && !strstr(sent, "M104"));
     assert(panel_phase() == DENEB_MATERIAL_PHASE_PARK);
     EXPECT_AFTER(cancel(true), !panel_phase());
-    sent = sent_lines();
-    assert(strstr(sent, "M401") && strstr(sent, "M104 S0") && !strstr(sent, "M104 S210"));
+    EXPECT_AFTER(sent = sent_lines(), strstr(sent, "M401") && strstr(sent, "M104 S0") && !strstr(sent, "M104 S210"));
     assert(!strstr(sent, "G28 X"));
 
     assert(!action("set", 210, 0));
@@ -410,7 +406,7 @@ int main(int argc, char **argv)
     deneb_print_service_init(&svc);
     svc.serial.fd = wire[0];
     svc.serial_ready = 1;
-    static const char *const refused[] = {
+    FOR_EACH_TEXT(refused_input,
         /* Extrusion in a batch, with a line number or after a comment */
         "GCODE<[\"G92 E0\",\"G1 E360 F90\"]", "GCODE<[\"n50g1e-1f60\"]",
         "GCODE<[\"G1 X1\",\"G1E1\"]", "GCODE<[\"G1 X1 ;comment\nG1 E1\"]",
@@ -423,10 +419,9 @@ int main(int argc, char **argv)
         "GCODE<[\"n3m0302s0\"]",
         /* Cold extrusion, steps per unit and extra commands on one line */
         "GCODE<[\"M302 S0\"]", "GCODE<[\"M92 X40\"]", "GCODE<[\"G90\",\"m092Z800\"]",
-        "GCODE<[\"G1 X1 M302 S0\"]", "GCODE<[\"G1X1G10\"]", "GCODE<[\"M105 G90\"]",
-    };
-    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
-        EXPECT_NEGATIVE(submit(refused[i]), !svc.gcode_queue_active && !svc.flow.sent_count);
+        "GCODE<[\"G1 X1 M302 S0\"]", "GCODE<[\"G1X1G10\"]", "GCODE<[\"M105 G90\"]"
+    ) {
+        EXPECT_NEGATIVE(submit(refused_input), !svc.gcode_queue_active && !svc.flow.sent_count);
     }
     assert(submit("MACRO<{\"macro\":\"deneb_material\",\"action\":\"set\",\"target\":210,\"previous\":0}x") < 0);
     assert(action("load", 0, 0) < 0);
@@ -446,13 +441,12 @@ int main(int argc, char **argv)
     measured("T0:210/210\nok\n"); /* unnumbered ACK */
     EXPECT_AFTER(check_panel_sample(false), action("load", 210, 210) < 0);
     EXPECT_AFTER(measured("T0:210/210\nT0:210/210\n"), action("load", 210, 210) < 0);
-    const char *bad[] = {"T0:207/210\n", "T0:235.1/210\n", "T0:210/0\n",
-        "T0:207.99/210\n", "T0:210/210.01\n", /* display rounding must not authorize a move */
-        "T0:210\n", "T0:210/210x\n", "T0:nan/210\n", "T0:inf/210\n", "T0:bad\n"};
-    for (unsigned i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
+    FOR_EACH_TEXT(bad_input, "T0:207/210\n", "T0:235.1/210\n", "T0:210/0\n",
+            "T0:207.99/210\n", "T0:210/210.01\n", /* display rounding must not authorize a move */
+            "T0:210\n", "T0:210/210x\n", "T0:nan/210\n", "T0:inf/210\n", "T0:bad\n") {
         svc.status.head_t_set = 210;
         measured("T0:210/210\n");
-        measured(bad[i]);
+        measured(bad_input);
         EXPECT_AFTER(check_panel_sample(false), action("unload", 210, 210) < 0 && !svc.gcode_queue_active);
     }
     assert(!deneb_material_temperature_ready(169, 170));

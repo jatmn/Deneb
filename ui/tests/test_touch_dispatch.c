@@ -158,8 +158,7 @@ int main(void)
     /* Dragging a list row scrolls the list and plays one swipe, not a tap. */
     assert(lv_obj_get_scroll_y(list) == 0);
     assert(gesture((lv_point_t){240, 200}, (lv_point_t){240, 110}, 9, &sound) == 1);
-    assert(sound == SOUND_SWIPE);
-    assert(lv_obj_get_scroll_y(list) > 0 && row_clicks == 0);
+    EXPECT_RESULT(sound, SOUND_SWIPE, lv_obj_get_scroll_y(list) > 0 && row_clicks == 0);
 
     /* Dragging the slider moves it and plays one slider sound. */
     assert(gesture((lv_point_t){40, 98}, (lv_point_t){150, 98}, 10, &sound) == 1);

@@ -111,8 +111,7 @@ void __wrap_deneb_sd_release(deneb_sd_lease_t *lease)
     ++released;
 #ifndef DENEB_STORAGE_SESSION
     if (notify_release) {
-        notify_release = false;
-        assert(!sem_post(&first_release));
+        EXPECT_AFTER(notify_release = false, !sem_post(&first_release));
     }
 #endif
 }
@@ -250,8 +249,7 @@ static bool attempt(void)
 static void expect_probe_failure(unsigned failed_sync, const char *expected)
 {
     syncs = 0;
-    fail_sync = failed_sync;
-    assert(!fflush(stdout));
+    EXPECT_AFTER(fail_sync = failed_sync, !fflush(stdout));
     int saved = dup(STDOUT_FILENO);
     FILE *result = tmpfile();
     assert(saved >= 0 && result && dup2(fileno(result), STDOUT_FILENO) == STDOUT_FILENO);
@@ -305,8 +303,7 @@ static void session_tests(void)
      * nor unlink by name. Leave the staged bytes for recovery. */
     syncs = 0;
     EXPECT_AFTER(expose_dir = true, !attempt() && syncs == 1 && access(CURRENT, F_OK) && errno == ENOENT);
-    expose_dir = false;
-    assert(contains(orphan, "event=storage_probe"));
+    EXPECT_AFTER(expose_dir = false, contains(orphan, "event=storage_probe"));
     assert(!chmod(LOGS, 0700) && !unlink(orphan));
     assert(!close(open(orphan, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     const off_t probe_size = sizeof("event=storage_probe component=deneb-printsvc\n") - 1;
@@ -533,15 +530,13 @@ static void service_shutdown(void)
     blocked_reason = "Controller firmware verification unavailable";
     assert(!unlink("controller.hex") && !symlink(TEST_STOCK_HEX, "controller.hex"));
     assert(!deneb_motion_firmware_hash_file(TEST_STOCK_HEX, digest));
-    receipt = fopen("receipt", "w");
-    assert(receipt && fprintf(receipt, "%s\n", digest) == 65 && !fclose(receipt));
+    EXPECT_AFTER(receipt = fopen("receipt", "w"), receipt && fprintf(receipt, "%s\n", digest) == 65 && !fclose(receipt));
     check_blocked_start(argv);
     assert(!unlink("controller.hex") && !mkfifo("controller.hex", 0600));
     check_blocked_start(argv);
     assert(!unlink("controller.hex"));
     startup_hex = TEST_STOCK_HEX;
-    blocked_reason = NULL;
-    assert(service_main(1, argv) == -1 && motion_opens == 1 && !deneb_sd_log_running());
+    EXPECT_AFTER(blocked_reason = NULL, service_main(1, argv) == -1 && motion_opens == 1 && !deneb_sd_log_running());
     /* Recheck the receipt on every restart, including after a valid boot. */
     assert(!rename("receipt", "removed"));
     blocked_reason = "No matching controller firmware receipt";
@@ -639,8 +634,7 @@ static void receiver_recovery(void)
     wait_for(&writer_done);
     deneb_diagnostics_log_close();
     test_time += 120;
-    deneb_diagnostics_log_status(&status, 1);
-    assert(starts == before + 3 && descriptor_count() == descriptors);
+    EXPECT_AFTER(deneb_diagnostics_log_status(&status, 1), starts == before + 3 && descriptor_count() == descriptors);
     test_time = 0;
 }
 
@@ -687,8 +681,7 @@ static void stalled_shutdown(void)
 static bool attempt(void)
 {
     deneb_status_t status = {0};
-    strcpy(status.req, "idle");
-    assert(deneb_diagnostics_log_open(NULL) == 0);
+    EXPECT_AFTER(strcpy(status.req, "idle"), deneb_diagnostics_log_open(NULL) == 0);
     deneb_diagnostics_log_status(&status, 1);
     finish_writer();
     struct stat st;
@@ -727,9 +720,8 @@ static void exported_summary(void)
     assert(strstr(json, "\"last_fault\":{\"time\":null,\"key\":\"thermal_fault\",\"code\":\"ER202\""));
     free(json);
     shown.connected = false;
-    json = deneb_diagnostics_report(&shown, "v1", &count);
-    assert(json && strstr(json, "\"last_fault\":{\"time\":\"20") &&
-           strstr(json, "\"text\":\"Error:Unknown command: \"}"));
+    EXPECT_AFTER(json = deneb_diagnostics_report(&shown, "v1", &count),
+        json && strstr(json, "\"last_fault\":{\"time\":\"20") && strstr(json, "\"text\":\"Error:Unknown command: \"}"));
     const char *const lines[] = {" log_open\"", " command command.verb=", " native.phase=printing ",
                                  " native.jobLine=41 ", " native.jobLine=42 ",
                                  "native.errorDetail=Error:HEATER_ERROR:0\"",
@@ -887,8 +879,7 @@ int main(void)
         EXPECT_RESULT(link("retained", slots[i]), 0, !attempt() && !unlink(slots[i]));
         assert(bytes("retained") == before && !unlink("retained"));
         EXPECT_RESULT(mkfifo(slots[i], 0600), 0, !attempt() && !unlink(slots[i]));
-        assert(!rename("unrelated", slots[i]));
-        assert(!attempt() && !rename(slots[i], "unrelated"));
+        EXPECT_RESULT(rename("unrelated", slots[i]), 0, !attempt() && !rename(slots[i], "unrelated"));
         assert(bytes("unrelated") == 9 && contains("unrelated", "not a log"));
     }
     assert(!unlink("unrelated"));

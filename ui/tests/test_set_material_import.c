@@ -280,8 +280,7 @@ int main(void)
     EXPECT_AFTER(review_action(false), access("attempted", F_OK));
     send_click(blue);
     lease_fails = true;
-    review_action(true);
-    assert(!strcmp(shown(), locale_get("storage.unavailable")) && access("attempted", F_OK));
+    EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("storage.unavailable")) && access("attempted", F_OK));
     lease_fails = false;
     create_flag("fail");
     /* With the switch on, this names what the nozzle holds. The material
@@ -314,8 +313,7 @@ int main(void)
     send_click(lv_obj_get_child(material_list, 1));
     release_reply();
     EXPECT_AFTER(save_usb_materials(import_timer), !lv_obj_is_hidden(status_label) && !strcmp(shown(), expected));
-    review_action(true);
-    assert(!strcmp(shown(), locale_get("material.changed")) && access("attempted", F_OK));
+    EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("material.changed")) && access("attempted", F_OK));
     assert(!strcmp(current_guid, reply.records[1].guid));
 
     /* A profile can also disappear on disk without a picker refresh. */
@@ -323,8 +321,7 @@ int main(void)
     send_click(lv_obj_get_child(material_list, 0));
     send_click(lv_obj_get_child(material_list, 1));
     assert(!unlink("profiles/10000000-0000-0000-0000-000000000003.json"));
-    review_action(true);
-    assert(!strcmp(shown(), locale_get("material.changed")) && access("attempted", F_OK));
+    EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("material.changed")) && access("attempted", F_OK));
     assert(!unlink("uci") && !unlink("selected") && !leases);
 
     /* Profiles the child refused, or a record the catalog refuses, make the

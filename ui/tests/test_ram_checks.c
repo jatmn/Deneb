@@ -337,8 +337,7 @@ int main(int argc, char **argv)
     assert(locale_get(unloaded) == unloaded);
     assert(argc == 2 && !chdir(argv[1]) && !locale_init("en"));
     light = tmpfile();
-    button = tmpfile();
-    assert(light && button && pipe(events) == 0);
+    EXPECT_AFTER(button = tmpfile(), light && button && pipe(events) == 0);
     assert(fcntl(events[0], F_SETFL, O_NONBLOCK) == 0);
     pin(light, true);
     lv_init();

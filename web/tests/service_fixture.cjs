@@ -82,6 +82,12 @@ async function unusedPort() {
     return port;
 }
 
+// Check only the selected fields in order, then allow further inspection.
+function expectFields(record, expected) {
+    for (const [name, value] of Object.entries(expected)) assert.equal(record[name], value, name);
+    return record;
+}
+
 // Check the completed request before inspecting its body or reusing a session.
 // Some routes need the reply itself to describe a failure.
 function expectStatus(reply, expected, message) {
@@ -129,6 +135,6 @@ function previewCertificate(root, openssl, stdio) {
 }
 
 module.exports = {
-    expectStatus,
+    expectFields, expectStatus,
     signalExit, startService, stopService, startReply, localReply, previewCertificate, pollEvery, unusedPort, withFileSync
 };

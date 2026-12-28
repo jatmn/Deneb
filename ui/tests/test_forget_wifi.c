@@ -159,8 +159,7 @@ static void review_wifi(void)
     assert(find_label(lv_layer_top(), "*************"));
     EXPECT_AFTER(tap(LV_SYMBOL_OK), find_label(lv_layer_top(), "Test ' station"));
     assert(find_label(lv_layer_top(), locale_get("network.replace_wifi")));
-    assert(!find_label(lv_layer_top(), "Synthetic key"));
-    assert(!find_label(lv_screen_active(), "Synthetic key"));
+    EXPECT_FLAG(find_label(lv_layer_top(), "Synthetic key"), false, !find_label(lv_screen_active(), "Synthetic key"));
 }
 
 static void saved_mode(const char *expected)
@@ -304,8 +303,7 @@ static void check_time_sync_examples(void)
         assert(warning);
         lv_area_t shown, page;
         lv_obj_get_coords(warning, &shown);
-        lv_obj_get_coords(lv_obj_get_parent(warning), &page);
-        assert(shown.y1 >= page.y1 && shown.y2 <= page.y2);
+        EXPECT_AFTER(lv_obj_get_coords(lv_obj_get_parent(warning), &page), shown.y1 >= page.y1 && shown.y2 <= page.y2);
     }
     assert(uci_reads == reads); /* No live network settings were read. */
     screen_network_set_catalog_placeholder_mode(0);
@@ -318,8 +316,7 @@ int main(int argc, char **argv)
     char *root = fixture_workdir("./forget-wifi");
     assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/config", 0700));
     assert(!mkdir("sbin", 0700));
-    put("sbin/wifi", "#!/bin/sh\n[ \"$1\" = reload ] && touch reloaded\n");
-    assert(!chmod("sbin/wifi", 0700));
+    EXPECT_AFTER(put("sbin/wifi", "#!/bin/sh\n[ \"$1\" = reload ] && touch reloaded\n"), !chmod("sbin/wifi", 0700));
     const char *saved = "Test ' station";
     EXPECT_RESULT(deneb_wifi_forget("Old network"), -1, deneb_wifi_client(saved, NULL, false) == -1);
     int lock = deneb_background_action_share("./tmp/deneb-maintenance.lock");

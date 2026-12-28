@@ -356,9 +356,8 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
     session_ms = last_rx;
     while (session_ms < 1000 + PONGS * READ_MS) {
         /* A TLS 1.3 ticket can wake the poll without a WebSocket frame. */
-        assert(ws_wait_readable(client, 1000) == 1);
-        assert(!read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin),
-                                           &status, &last_rx, &want, false));
+        EXPECT_RESULT(ws_wait_readable(client, 1000), 1,
+            !read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin), &status, &last_rx, &want, false));
         assert(state == DF_STATE_RECONNECTING && last_rx == 1000 && !status);
     }
     if (budget_ms < DF_WS_PING_TIMEOUT_MS)
@@ -375,9 +374,8 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
         assert(!read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin),
                                            &status, &last_rx, &want, false));
         assert(last_rx > status && last_rx == session_ms);
-        state = DF_STATE_ENTER_PIN;
-        assert(!read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin),
-                                           &status, &last_rx, &want, true));
+        EXPECT_AFTER(state = DF_STATE_ENTER_PIN,
+            !read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin), &status, &last_rx, &want, true));
         assert(state == DF_STATE_ENTER_PIN && last_rx == session_ms);
         /* A connected report belongs to the session until disconnect. */
         write_status_file(DF_STATE_DISCONNECTED, "");
@@ -532,8 +530,7 @@ static void assert_connection(test_tls_server_t *server, const char *host,
             assert(monotonic_ms() < deadline && ws_wait_readable(&client, 1000) == 1);
             received = ws_read_text(&client, message, sizeof(message));
         }
-        assert(received == 0);
-        assert(strcmp(message, "ok") == 0);
+        EXPECT_RESULT(received, 0, strcmp(message, "ok") == 0);
     }
     EXPECT_AFTER(ws_free(&client), !client.connected && !client.upgrade_tail_len && !client.read_deadline_ms);
 finished: ;

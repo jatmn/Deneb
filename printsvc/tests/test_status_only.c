@@ -50,8 +50,7 @@ static void expect_offline(deneb_print_service_t *svc)
 {
     char frame[1536];
     EXPECT_FRAME(&svc->status, frame, strstr(frame, "\"denebErrorKey\":\"controller_unavailable\""));
-    assert(strstr(frame, "Controller unavailable"));
-    assert(!svc->status.fault);
+    EXPECT_FLAG(strstr(frame, "Controller unavailable"), true, !svc->status.fault);
 
     /* The service remains connected during a controller outage. Even a
      * partial first reply must stay hidden until the monitor is live. */
@@ -157,15 +156,13 @@ static void test_controller_identity(void)
     unsigned char request[10];
     assert(recv(peer, request, sizeof(request), MSG_WAITALL) == sizeof(request));
     assert(memcmp(request + 4, "M115", 4) == 0);
-    report(peer, " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan  1");
-    assert(deneb_print_service_poll_motion(&svc) == 0);
+    EXPECT_AFTER(report(peer, " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan  1"), deneb_print_service_poll_motion(&svc) == 0);
     assert(!svc.status.pcb_id_valid && svc.status.pcb_id == 0 && svc.firmware_probe_pending);
     report(peer, " 2000 00:00:00\"\r\nok\n");
     EXPECT_SERVICE(&svc, deneb_print_service_poll_motion(&svc) > 0, !svc.firmware_probe_pending);
     char json[1536], retained[256] = "";
     deneb_backend_status_state_t screen = {0};
-    ROUND_TRIP_STATUS(svc.status, json, screen, retained, 0);
-    assert(screen.pcb_id_valid && screen.pcb_id == 4);
+    EXPECT_AFTER(ROUND_TRIP_STATUS(svc.status, json, screen, retained, 0), screen.pcb_id_valid && screen.pcb_id == 4);
     EXPECT_STRING(screen.machine_type, "E2", !strcmp(screen.firmware, "Jan  1 2000 00:00:00"));
     deneb_print_service_close(&svc);
     close(peer);
@@ -188,9 +185,8 @@ int main(void)
     svc.serial.fd = wire[0];
     svc.serial_ready = 1;
 
-    const char *frames[] = {"JOB<{}", "ABORT<{}", "ACK_FILE_REJECT<123", "GCODE<{\"gcode\":[\"G28\"]}"};
-    for (size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); i++) {
-        EXPECT_REFUSED(&svc, frames[i], reply, strstr(reply, "controller status only"));
+    FOR_EACH_TEXT(frame, "JOB<{}", "ABORT<{}", "ACK_FILE_REJECT<123", "GCODE<{\"gcode\":[\"G28\"]}") {
+        EXPECT_REFUSED(&svc, frame, reply, strstr(reply, "controller status only"));
     }
     assert(!deneb_print_service_has_active_work(&svc));
     expect_quiet(wire[1]);
@@ -213,9 +209,8 @@ int main(void)
 
     deneb_flow_clear_inflight(&svc.flow);
     unsigned next = svc.flow.next_sequence;
-    const char *unsafe[] = {"G28", "M104 S210", "M140 S0", "M105\nG1 X1", "M114 S1"};
-    for (size_t i = 0; i < sizeof(unsafe) / sizeof(unsafe[0]); i++)
-        assert(deneb_motion_sender_send_gcode(&svc.flow, &svc.serial, 1, unsafe[i]) < 0);
+    FOR_EACH_TEXT(unsafe_input, "G28", "M104 S210", "M140 S0", "M105\nG1 X1", "M114 S1")
+        assert(deneb_motion_sender_send_gcode(&svc.flow, &svc.serial, 1, unsafe_input) < 0);
     EXPECT_SERVICE(&svc, svc.flow.next_sequence == next, deneb_flow_inflight(&svc.flow) == 0);
     expect_quiet(wire[1]);
 

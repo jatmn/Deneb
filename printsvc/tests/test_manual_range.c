@@ -210,26 +210,24 @@ static void job(const char *lines)
 /* The head homes by itself only when the plate is down. */
 static void test_head_homing(void)
 {
-    static const char *const lines[] = {"G28", "G28 X", "G28 Y", "G28 X Y", "G28 Y0"};
-    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); ++i) {
-        char *frame = fixture_text(64, "GCODE<[\"%s\"]", lines[i]);
+    FOR_EACH_TEXT(line, "G28", "G28 X", "G28 Y", "G28 X Y", "G28 Y0") {
+        char *frame = fixture_text(64, "GCODE<[\"%s\"]", line);
         EXPECT_AFTER(power_on(), command(frame) == HOMES);
-        HOMED(0, "G28 Z", lines[i]);
-        CHECK_HOMING(command(frame) == 0, lines[i]);
+        HOMED(0, "G28 Z", line);
+        CHECK_HOMING(command(frame) == 0, line);
         assert(jog('Z', -1) == 0);
-        CHECK_HOMING(command(frame) == HOMES, "G28 Z", lines[i]);
+        CHECK_HOMING(command(frame) == HOMES, "G28 Z", line);
         assert(command("GCODE<[\"M84 Z\"]") == 0);
         size_t from = f.count;
         assert(command(frame) == HOMES);
-        EXPECT_AFTER(HOMED(from, "G28 Z", lines[i]), f.at[2] == 207);
+        EXPECT_AFTER(HOMED(from, "G28 Z", line), f.at[2] == 207);
         fake_stop(&f, &svc);
     }
     /* The controller lowers the plate for these by itself. */
-    static const char *const all[] = {"G28 Z", "G28 X Z", "G28 X Y Z", "G28 X0 Y0 Z0"};
-    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); ++i) {
-        char *frame = fixture_text(64, "GCODE<[\"%s\"]", all[i]);
+    FOR_EACH_TEXT(homing_line, "G28 Z", "G28 X Z", "G28 X Y Z", "G28 X0 Y0 Z0") {
+        char *frame = fixture_text(64, "GCODE<[\"%s\"]", homing_line);
         EXPECT_AFTER(power_on(), command(frame) == 0);
-        HOMED(0, all[i]);
+        HOMED(0, homing_line);
         fake_stop(&f, &svc);
     }
 }
@@ -423,8 +421,7 @@ static void test_macros_after_mode(void)
             continue;
         snprintf(path, sizeof(path), "%s/%s", DENEB_MACRO_SOURCE, entry->d_name);
         FILE *file = fixture_stream(path, "r");
-        lines[fread(lines, 1, sizeof(lines) - 1, file)] = '\0';
-        assert(feof(file) && !fclose(file));
+        EXPECT_AFTER(lines[fread(lines, 1, sizeof(lines) - 1, file)] = '\0', feof(file) && !fclose(file));
         for (int relative = 0; relative < 2; ++relative) {
             EXPECT_AFTER(power_on(), command("GCODE<[\"G90\",\"G1 X50 Y60 Z70 F6000\"]") == HOMES);
             assert(command(relative ? "GCODE<[\"G91\"]" : "GCODE<[\"G90\"]") == 0);
@@ -613,8 +610,7 @@ static void test_lines(void)
         char frame[96];
         /* Without an axis G92 changes nothing. */
         int expect = strcmp(refused[i], "G92") ? REFUSED : 0;
-        snprintf(frame, sizeof(frame), "GCODE<[\"G90\",\"%s\"]", refused[i]);
-        assert(command(frame) == expect);
+        EXPECT_AFTER(snprintf(frame, sizeof(frame), "GCODE<[\"G90\",\"%s\"]", refused[i]), command(frame) == expect);
         EXPECT_AFTER(snprintf(frame, sizeof(frame), "G90\n%s\n", refused[i]), macro(frame) == expect);
     }
     assert(macro("M2060e-1 X5\n") == REFUSED && macro("M206E0 X5\n") == REFUSED);
@@ -633,12 +629,11 @@ static void test_lines(void)
     NOT_HOMED(from);
 
     /* Commands between G91 and the move leave the move relative. */
-    static const char *const between[] = {"M220 S100", "M42 P13 S0", "M117 G90", "T0", "M114"};
-    for (size_t i = 0; i < sizeof(between) / sizeof(between[0]); ++i) {
+    FOR_EACH_TEXT(intervening, "M220 S100", "M42 P13 S0", "M117 G90", "T0", "M114") {
         char frame[96];
         double y = f.at[1];
-        snprintf(frame, sizeof(frame), "GCODE<[\"G91\",\"%s\",\"G1 Y10\",\"G90\"]", between[i]);
-        if (strncmp(between[i], "M42", 3)) {
+        snprintf(frame, sizeof(frame), "GCODE<[\"G91\",\"%s\",\"G1 Y10\",\"G90\"]", intervening);
+        if (strncmp(intervening, "M42", 3)) {
             assert(command(frame) == 0);
             expect_at(223, y + 10, 200);
         } else {

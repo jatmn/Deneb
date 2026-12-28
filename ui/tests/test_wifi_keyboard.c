@@ -105,8 +105,7 @@ int main(void)
             if (!lv_obj_check_type(button, &lv_button_class)) continue;
             const char *label = lv_label_get_text(lv_obj_get_child(button, 0));
             if (strlen(label) != 1) continue;
-            lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
-            assert(!strcmp(lv_label_get_text(field), label));
+            EXPECT_AFTER(lv_obj_send_event(button, LV_EVENT_CLICKED, NULL), !strcmp(lv_label_get_text(field), label));
             typed[(unsigned char)*label] = true;
             tap(panel, LV_SYMBOL_BACKSPACE);
         }

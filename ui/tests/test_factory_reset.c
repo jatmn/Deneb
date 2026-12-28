@@ -366,8 +366,7 @@ static void check_failed_controller_step(void)
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
     screen_mgr_pop();
     assert(!close(dialog.lock));
-    dialog.lock = -1;
-    assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
+    EXPECT_AFTER(dialog.lock = -1, deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EBUSY);
     assert(!unlink(DENEB_SETUP_LOCK)); /* Fresh /tmp for the next trial. */
     controller_works = true;
     controller_applied = 0;
@@ -423,22 +422,19 @@ static void check_steps(void)
     assert(exists("overlay/upper/etc/shadow"));
     /* A root of another type with a look-alike upper option and directory
      * is not the overlay. Nothing below it may be erased. */
-    static const char *const not_overlay[] = {
+    FOR_EACH_TEXT(other_mount,
         "/dev/mtdblock6 / jffs2 rw,upperdir=/overlay/upper,workdir=/overlay/work 0 0\n",
         "ubi0:rootfs_data / ubifs rw,upperdir=/overlay/upper 0 0\n",
-        "tmpfs / tmpfs rw,upperdir=/overlay/upper,workdir=/overlay/work 0 0\n",
-    };
-    for (size_t i = 0; i < sizeof(not_overlay) / sizeof(*not_overlay); ++i) {
-        put("proc/self/mounts", not_overlay[i]);
-        assert(!deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7));
+        "tmpfs / tmpfs rw,upperdir=/overlay/upper,workdir=/overlay/work 0 0\n"
+    ) {
+        EXPECT_AFTER(put("proc/self/mounts", other_mount), !deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7));
         assert_overlay_intact();
     }
     EXPECT_AFTER(mounts("overlayfs:/overlay"), !deneb_factory_reset_step(DENEB_RESET_SSH_PASSWORD, 7));
     assert(!deneb_factory_reset_step(DENEB_RESET_WEB_DEFAULTS, 7));
     assert(!deneb_factory_reset_step(DENEB_RESET_REQUIRE_SETUP, 7));
-    assert(deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7));
-    assert(!stat("overlay/upper", &st) && S_ISDIR(st.st_mode) && !rmdir("overlay/upper") &&
-           !mkdir("overlay/upper", 0700));
+    EXPECT_FLAG(deneb_factory_reset_step(DENEB_RESET_LINUX_DEFAULTS, 7), true,
+        !stat("overlay/upper", &st) && S_ISDIR(st.st_mode) && !rmdir("overlay/upper") && !mkdir("overlay/upper", 0700));
     assert(same("rom/etc/shadow", ROM_SHADOW));
 
     /* The image's root entry must be set; the Web root must be visible. */

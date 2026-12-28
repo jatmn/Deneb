@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const loadScripts = require('./load_scripts.cjs');
+const {expectNow} = loadScripts;
 const { Blob } = require('node:buffer');
 
 const fields = Object.create(null);
@@ -268,8 +269,7 @@ async function closedUploads() {
     assert.equal(await submit(409, closed), key);
     assert.equal(account.hidden, false);
     const oldAction = account.onclick;
-    field('upload-file').onchange();
-    assert.ok(account.hidden);
+    expectNow(() => field('upload-file').onchange(), () => account.hidden);
     assert.equal(await submit(409, closed), key);
     const requests = transfers.length, prompts = questions.length;
     await oldAction();
@@ -313,8 +313,7 @@ async function run() {
     assert.ok(!clicked);
     // Nothing is claimed about free space before the first reading.
     field('upload-card').hidden = false;
-    client.renderTransfer();
-    assert.equal(field('upload-space').textContent, '');
+    expectNow(() => client.renderTransfer(), () => field('upload-space').textContent, '');
     field('upload-card').hidden = true;
     admin = true;
     await checkVisibility(true, false);
@@ -367,8 +366,7 @@ async function run() {
     await client.save();
     assert.equal(calls.length, 0);
     confirmed = true;
-    const saving = client.save();
-    assert.equal(field('wifi-password').value, '');
+    const saving = expectNow(() => client.save(), () => field('wifi-password').value, '');
     assert.ok(field('wifi-save').disabled);
     client.save();
     await saving;
@@ -601,8 +599,7 @@ async function run() {
     await client.upload();
     assert.equal(transfers[1].headers['Idempotency-Key'], first);
     transfers[1].upload.onload();
-    client.cancel();
-    assert.ok(field('upload-cancel').disabled && client.transfer);
+    expectNow(() => client.cancel(), () => field('upload-cancel').disabled && client.transfer);
     assert.equal(field('upload-result').textContent, 'web.upload.waiting');
     transfers[1].reply(507);
     checkStopped('web.upload.space', 2);
@@ -610,20 +607,16 @@ async function run() {
     assert.equal(transfers[2].headers['Idempotency-Key'], first);
     assert.ok(!transfers[2].timeout);
     for (let i = 1; i <= 6; i++) {
-        advance(25000);
-        assert.ok(client.transfer);
+        expectNow(() => advance(25000), () => client.transfer);
         transfers[2].upload.onprogress({lengthComputable: true, loaded: i, total: 10});
     }
     transfers[2].upload.onload();
-    advance(119999);
-    assert.ok(client.transfer);
-    advance(1);
-    assert.equal(client.transfer, null);
+    expectNow(() => advance(119999), () => client.transfer);
+    expectNow(() => advance(1), () => client.transfer, null);
     await client.upload();
     assert.equal(transfers[3].headers['Idempotency-Key'], first);
     assert.equal(reserved, 1);
-    transfers[3].reply(201, {replayed: true, accepted: true});
-    assert.equal(receipts.size, 0);
+    expectNow(() => transfers[3].reply(201, {replayed: true, accepted: true}), () => receipts.size, 0);
     checkStopped('web.upload.accepted', 4);
     assert.equal(timers.size, 0);
     await client.upload();
@@ -635,8 +628,7 @@ async function run() {
     // The printer refused the declared size before publishing this upload.
     await client.upload();
     assert.equal(transfers[5].headers['Idempotency-Key'], transfers[4].headers['Idempotency-Key']);
-    transfers[5].reply(422);
-    assert.equal(field('upload-result').textContent, 'web.files.bounds_outside');
+    expectNow(() => transfers[5].reply(422), () => field('upload-result').textContent, 'web.files.bounds_outside');
     assert.equal(receipts.size, 1);
     // A browser that cannot remember the key must not send the file.
     file.arrayBuffer = async () => Buffer.from('new model');
@@ -671,8 +663,7 @@ async function run() {
         client.updateJogControls();
         for (const id of ['jog-feed', 'jog-retract']) assert.equal(field(id).disabled, disabled);
     }
-    const offer = client.jog(false);
-    assert.ok(field('jog-feed').disabled && field('jog-retract').disabled);
+    const offer = expectNow(() => client.jog(false), () => field('jog-feed').disabled && field('jog-retract').disabled);
     context.Deneb.ui.lastStatus = {...live, connected: false};
     await offer;
     assert.equal(calls.length, count + 1, 'no confirmation PUT after losing the printer');
@@ -739,8 +730,7 @@ async function run() {
         await task;
         assert(!info.hidden);
         const output = info.textContent;
-        inspect.onclick();
-        assert.equal(info.textContent, '');
+        expectNow(() => inspect.onclick(), () => info.textContent, '');
         return output;
     }
     const latest = inspect.onclick();
@@ -793,8 +783,7 @@ async function run() {
     const refused = {...idle, status: 'error', has_error: true, print_start_allowed: true};
     function checkPrintButtons(status, allowed) {
         context.Deneb.ui.lastStatus = status;
-        client.updatePrintButtons();
-        assert.equal(field('upload-start').disabled, !allowed);
+        expectNow(() => client.updatePrintButtons(), () => field('upload-start').disabled, !allowed);
         assert.equal(list.row.print.disabled, !allowed);
     }
     checkPrintButtons(refused, true);
@@ -946,12 +935,9 @@ async function run() {
         });
     };
     loadScripts(context, 'api');
-    const stalled = usbList.row.print.onclick();
-    assert.ok(saveSignal);
-    advance(29999);
-    assert.equal(saveSignal.aborted, false);
-    advance(1);
-    assert.equal(saveSignal.aborted, true);
+    const stalled = expectNow(() => usbList.row.print.onclick(), () => saveSignal);
+    expectNow(() => advance(29999), () => saveSignal.aborted, false);
+    expectNow(() => advance(1), () => saveSignal.aborted, true);
     await stalled;
     assert.equal(result.textContent, 'web.usb.unknown');
     assert.equal(timers.size, 0);

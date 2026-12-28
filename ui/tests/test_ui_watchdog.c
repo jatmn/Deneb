@@ -32,12 +32,10 @@ int main(void)
     uint32_t start = UINT32_MAX - 4000;
     /* A long poll crosses the clock wrap. An early wake replaces its
      * deadline before touch or status processing can stall. */
-    assert(!stall_due(&state, start, start + INT32_MAX));
-    assert(!stall_due(&state, start + 500, start + 9000));
+    EXPECT_FLAG(stall_due(&state, start, start + INT32_MAX), false, !stall_due(&state, start + 500, start + 9000));
     uint32_t early = start + 600;
     assert(!stall_due(&state, early + 2999, early));
-    assert(stall_due(&state, early + 3000, early));
-    assert(!stall_due(&state, early + 63000, early));
+    EXPECT_FLAG(stall_due(&state, early + 3000, early), true, !stall_due(&state, early + 63000, early));
 
     /* Progress rearms the observer. A second stall shares the minute
      * throttle, including when the cooldown crosses the tick wrap. */
@@ -45,8 +43,7 @@ int main(void)
     assert(stall_due(&state, early + 3000, early));
     uint32_t resumed = early + 4000;
     assert(!stall_due(&state, resumed, resumed));
-    assert(!stall_due(&state, early + 62999, resumed));
-    assert(stall_due(&state, early + 63000, resumed));
+    EXPECT_FLAG(stall_due(&state, early + 62999, resumed), false, stall_due(&state, early + 63000, resumed));
 
     assert(pipe(notified) == 0);
     struct pollfd event = {.fd = notified[0], .events = POLLIN};

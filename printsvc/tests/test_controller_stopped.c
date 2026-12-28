@@ -151,9 +151,8 @@ static void print_with_pause(void)
 
 static void change_material(int target)
 {
-    material("set", target);
-    material("unload", target);
-    material("load", target);
+    FOR_EACH_TEXT(action, "set", "unload", "load")
+        material(action, target);
 }
 
 static void change_in_pause(void)

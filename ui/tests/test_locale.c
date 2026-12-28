@@ -47,10 +47,8 @@ static void check_light_format(const char *format, bool has_state)
 static void check_storage_and_notices(bool english)
 {
     /* Formatting erases the card. Reset only removes Deneb's files from it. */
-    assert(strstr(locale_get("format.scope"), "microSD"));
-    assert(strstr(locale_get("reset.scope"), "Deneb"));
-    assert(strstr(locale_get("reset.scope"), "SD"));
-    assert(strstr(locale_get("reset.after"), "SSH"));
+    EXPECT_FLAG(strstr(locale_get("format.scope"), "microSD"), true, strstr(locale_get("reset.scope"), "Deneb"));
+    EXPECT_FLAG(strstr(locale_get("reset.scope"), "SD"), true, strstr(locale_get("reset.after"), "SSH"));
     assert(strcmp(locale_get("format.confirm"), locale_get("reset.confirm")));
     assert((!strcmp(locale_get("format.confirm"), "Erase and format")) == english);
     assert((!strcmp(locale_get("reset.confirm"), "Erase and reset")) == english);
@@ -237,18 +235,17 @@ static void check_catalog(const char *code)
 /* The RAM preview and test image text follows the language like the rest. */
 static void check_preview_text(bool english)
 {
-    static const char *const keys[] = {
+    FOR_EACH_TEXT(key,
         "preview.setup_intro", "preview.setup_trust", "preview.home", "preview.status_only",
         "preview.run_checks", "preview.last_temps", "preview.admin_ssh", "preview.admin_web",
         "preview.ssh_off", "preview.ssh_check", "preview.maintenance_off", "check.passed",
         "check.tap_dot", "check.hold_reset", "check.back", "check.timeout",
         "settings.admin", "release.check", "admin.ssh", "admin.on",
-        "update.complete", "update.failed", "update.deneb",
-    };
-    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
-        const char *text = locale_get(keys[i]);
-        assert(*text && strcmp(text, keys[i]));
-        assert((!strcmp(text, locale_english(keys[i]))) == english);
+        "update.complete", "update.failed", "update.deneb"
+    ) {
+        const char *text = locale_get(key);
+        assert(*text && strcmp(text, key));
+        assert((!strcmp(text, locale_english(key))) == english);
     }
     /* The log needs the English text whatever language is shown. */
     assert(!strcmp(locale_english("check.timeout"), "Check timed out"));
@@ -286,8 +283,7 @@ int main(int argc, char **argv)
         check_setup_and_connections(english);
         char material[128];
         assert(locale_format_s(material, sizeof(material), "material.set_fmt", "Sample PLA") == 0);
-        assert(strstr(material, "Sample PLA"));
-        assert(strcmp(locale_current(), languages[i].code) == 0);
+        EXPECT_FLAG(strstr(material, "Sample PLA"), true, strcmp(locale_current(), languages[i].code) == 0);
         assert(strcmp(locale_get(key), languages[i].home) == 0);
         check_material_guidance(english);
         assert(strstr(locale_get("usb.busy"), locale_get("menu.print")));

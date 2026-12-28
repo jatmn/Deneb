@@ -138,8 +138,7 @@ static void stalled_writer(deneb_print_history_entry_t *job)
     assert(!pthread_mutex_unlock(&card_gate));
     EXPECT_AFTER(wait_writer(), writes == before + 1 && !held && fcntl(pin, F_GETFD) < 0);
     assert(!history_queue_unconfirmed());
-    result = 0;
-    assert(history_queue_pending() == 1);
+    EXPECT_AFTER(result = 0, history_queue_pending() == 1);
     history_queue_retry(405);
     EXPECT_AFTER(wait_writer(), writes == before + 2 && !held && !history_queue_pending());
     history_queue_close();

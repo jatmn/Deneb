@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const {expectStatus} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
 
 module.exports = async function checkRestart(root, request, web, password, cycle, withLock) {
@@ -13,8 +14,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     const log = file('simulated-restarts');
     const route = '/api/v1/deneb/admin/restart';
     const login = async () => {
-        const response = await request(true, '/api/v1/deneb/auth', 'POST', password, web);
-        assert.equal(response.status, 200);
+        const response = expectStatus(await request(true, '/api/v1/deneb/auth', 'POST', password, web), 200);
         return JSON.parse(response.data).token;
     };
     let token = await login();
@@ -22,16 +22,14 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         request(tls, route, method, value, {...web, 'Content-Type': 'text/plain',
             ...(session && {Authorization: 'Bearer ' + session})});
     const prepare = async () => {
-        const reply = await send('POST', 'prepare');
-        assert.equal(reply.status, 200, reply.data);
+        const reply = expectStatus(await send('POST', 'prepare'), 200, r => r.data);
         const offer = JSON.parse(reply.data);
         assert.match(offer.confirm, /^[0-9a-f]{32}$/);
         assert.equal(offer.expires, 15);
         return offer.confirm;
     };
     const spent = async value => {
-        const reply = await send('PUT', value);
-        assert.equal(reply.status, 409);
+        const reply = expectStatus(await send('PUT', value), 409);
         assert.equal(JSON.parse(reply.data).outcome, 'expired');
     };
     for (const tls of [false, null])
@@ -70,8 +68,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     for (const cause of ['cold-busy', 'cold-lost', 'fail-worker-start']) {
         const offer = await prepare();
         fs.writeFileSync(file(cause), '');
-        const refused = await send('PUT', offer);
-        assert.equal(refused.status, cause === 'fail-worker-start' ? 503 : 409);
+        const refused = expectStatus(await send('PUT', offer), cause === 'fail-worker-start' ? 503 : 409);
         assert.equal(JSON.parse(refused.data).outcome, 'rejected');
         await spent(offer);
     }

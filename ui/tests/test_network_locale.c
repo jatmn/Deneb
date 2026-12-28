@@ -325,7 +325,7 @@ static void check_parsers(void)
            cleared(&wifi, sizeof(wifi)));
 
     /* Refused, and nothing from the file is kept. */
-    static const char *const bad_wifi[] = {
+    FOR_EACH_TEXT(invalid_wifi,
         "ssid=123456789012345678901234567890123\n",                 /* SSID over 32 bytes */
         "ssid=a\tb\n",                                              /* control byte in SSID */
         "ssid=x\npassword=1234567\n",                               /* WPA passphrase too short */
@@ -343,11 +343,10 @@ static void check_parsers(void)
         "ssid=x\nhostname=-deneb\n", "ssid=x\nhostname=deneb_1\n",
         "ssid=x\nthis line has no separator\n", "ssid=x\n=value\n",
         "ssid=x\rpassword=12345678\n",                              /* bare CR */
-        "ssid=x\npassword=1234\x7f" "5678\n",
-    };
-    for (size_t i = 0; i < sizeof(bad_wifi) / sizeof(*bad_wifi); ++i) {
+        "ssid=x\npassword=1234\x7f" "5678\n"
+    ) {
         memset(&wifi, 0xa5, sizeof(wifi));
-        assert(parse_wifi(bad_wifi[i], &wifi) == WIFI_ERR_PARSE && cleared(&wifi, sizeof(wifi)));
+        assert(parse_wifi(invalid_wifi, &wifi) == WIFI_ERR_PARSE && cleared(&wifi, sizeof(wifi)));
     }
     /* A NUL byte ends nothing early: the whole length is checked. */
     assert(wifi_setup_parse_text("ssid=x\n\0ssid=y\n", 15, &wifi) == WIFI_ERR_PARSE);
@@ -368,13 +367,12 @@ static void check_parsers(void)
     assert(parse_eth("ip_address=192.0.2.80\nsubnet=255.255.255.0\nrouter=192.0.2.1\n"
                      "nameserver=192.0.2.53, 192.0.2.54\ntime_server=ntp.example\n"
                      "host=bench\n", &eth) == ETH_OK && !strcmp(eth.ip_address, "192.0.2.80"));
-    static const char *const bad_eth[] = {
+    FOR_EACH_TEXT(invalid_eth,
         "ip=192.0.2.80\nip=192.0.2.81\n", "ip=fe80::1\n", "netmask=24\n",
-        "hostname=a b\n", "ip=192.0.2.80 \x01\n", "gateway\n",
-    };
-    for (size_t i = 0; i < sizeof(bad_eth) / sizeof(*bad_eth); ++i) {
+        "hostname=a b\n", "ip=192.0.2.80 \x01\n", "gateway\n"
+    ) {
         memset(&eth, 0xa5, sizeof(eth));
-        assert(parse_eth(bad_eth[i], &eth) == ETH_ERR_PARSE && cleared(&eth, sizeof(eth)));
+        assert(parse_eth(invalid_eth, &eth) == ETH_ERR_PARSE && cleared(&eth, sizeof(eth)));
     }
 
     /* The example files in the source tree stay importable. */
@@ -401,9 +399,8 @@ static void check_file_reads(void)
     put("limit.txt", big + 1);
     assert(net_read_config_file("limit.txt", text, sizeof(text), &length) == NET_USB_CONFIG_FOUND &&
            length == NET_CONFIG_MAX_FILE && !text[length]);
-    put("large.txt", big);
-    assert(net_read_config_file("large.txt", text, sizeof(text), &length) == NET_USB_CONFIG_INVALID &&
-           !length && !text[0]);
+    EXPECT_AFTER(put("large.txt", big),
+        net_read_config_file("large.txt", text, sizeof(text), &length) == NET_USB_CONFIG_INVALID && !length && !text[0]);
     assert(net_read_config_file("limit.txt", text, NET_CONFIG_MAX_FILE, &length) ==
            NET_USB_CONFIG_FAILED);
     assert(!symlink("limit.txt", "link.txt") && !mkfifo("fifo.txt", 0600));
@@ -549,9 +546,8 @@ int main(void)
 
     run_action(import_eth_cb, "New Ethernet 192.0.2.80");
     /* Only the station and wired client, never an access point or DHCP server. */
-    expect_no_uci_call("dhcp.");
-    expect_no_uci_call(".mode");
-    expect_no_uci_call("wireless.ap.disabled='0'");
+    FOR_EACH_TEXT(change, "dhcp.", ".mode", "wireless.ap.disabled='0'")
+        expect_no_uci_call(change);
     expect_uci_call("2|set|wireless.radio0.country=CA\n");
     expect_uci_call("2|set|wireless.sta.ssid=Fixture Network\n");
     expect_uci_call("2|set|wireless.sta.key=Bob's $guest key\n");
@@ -577,32 +573,30 @@ int main(void)
         put(concurrent ? "concurrent" : "staged/network", edit);
         run_action(reset_eth_cb, "Failed to save Ethernet config");
         expect_store("network", before, edit);
-        expect_no_uci_call("commit");
-        expect_no_uci_call("revert");
-        expect_no_uci_call("reload");
+        FOR_EACH_TEXT(command, "commit", "revert", "reload")
+            expect_no_uci_call(command);
         if (concurrent)
             assert(!unlink("concurrent"));
         put("staged/network", "");
     }
 
     /* A failed read, write or commit leaves the fixed address saved. */
-    const char *const failures_at[] = {
+    FOR_EACH_TEXT(failure_point,
         "drop-" EXPECTED_ETH ".proto=dhcp", "drop-" EXPECTED_ETH ".hostname=", "lost-commit",
         "drop-" EXPECTED_ETH ".dns=",
         "fail-changes", "fail-" EXPECTED_ETH ".proto=dhcp", "fail-" EXPECTED_ETH ".hostname=", "fail-network"
-    };
-    for (size_t i = 0; i < sizeof(failures_at) / sizeof(*failures_at); i++) {
+    ) {
         assert(!unlink("uci-calls"));
-        put(failures_at[i], "");
+        put(failure_point, "");
         run_action(reset_eth_cb, "Failed to save Ethernet config");
         expect_store("network", before, "");
-        if (!strncmp(failures_at[i], "drop-", 5))
+        if (!strncmp(failure_point, "drop-", 5))
             expect_no_uci_call("commit");
-        if (!strcmp(failures_at[i], "lost-commit"))
+        if (!strcmp(failure_point, "lost-commit"))
             expect_uci_call("2|commit|network\n");
         expect_no_uci_call("restart");
         expect_no_uci_call("reload");
-        assert(!unlink(failures_at[i]));
+        assert(!unlink(failure_point));
     }
 
     assert(!unlink("uci-calls"));
@@ -632,10 +626,9 @@ int main(void)
     assert(!unlink("uci-calls"));
     put("eth.txt", "hostname=fixture\n");
     run_action(import_eth_cb, "Ethernet set to DHCP");
-    expect_uci_call("2|set|" EXPECTED_ETH ".proto=dhcp\n");
-    expect_uci_call("2|set|" EXPECTED_ETH ".netmask=\n");
-    expect_uci_call("2|set|" EXPECTED_ETH ".gateway=\n");
-    expect_uci_call("2|set|" EXPECTED_ETH ".dns=\n");
+    FOR_EACH_TEXT(change, "2|set|" EXPECTED_ETH ".proto=dhcp\n", "2|set|" EXPECTED_ETH ".netmask=\n",
+        "2|set|" EXPECTED_ETH ".gateway=\n", "2|set|" EXPECTED_ETH ".dns=\n")
+        expect_uci_call(change);
 
     put("wifi.txt", "ssid=Fixture Network\nhostname=Workshop\n");
     run_action(import_wifi_cb, "New Wi-Fi Fixture Network");

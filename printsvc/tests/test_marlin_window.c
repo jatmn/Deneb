@@ -27,11 +27,8 @@ static deneb_marlin_window_t full_window(void)
 {
     deneb_marlin_window_t w = deneb_marlin_window_begin(1);
     expect(&w, DENEB_PROBE_M115, "N1 M115*39\n");
-    observe(&w, "FIRMWARE_NAME:Marlin");
-    observe(&w, "echo:busy: processing");
-    observe(&w, "ok");
-    observe(&w, "ok P15 B3");
-    observe(&w, "ok N1 P4");
+    FOR_EACH_TEXT(reply, "FIRMWARE_NAME:Marlin", "echo:busy: processing", "ok", "ok P15 B3", "ok N1 P4")
+        observe(&w, reply);
     expect_after_record(&w, "ok N2 P15 B3", DENEB_PROBE_M114, "");
     expect_after_record(&w, "ok N1 P15 B3\n", DENEB_PROBE_M114, "N2 M114*37\n");
     expect(&w, DENEB_PROBE_M115, "N3 M115*37\n");
@@ -95,12 +92,11 @@ static void resend(void)
 
 static void boundaries(void)
 {
-    const char *stop[] = {"start\r\n", "Error:Printer halted.", "Resend: 1",
-                          "Resend: 4", "Resend: -1", "Resend: 2147483648",
-                          "Error:checksum mismatch, Last Line: 2147483647"};
-    for (size_t i = 0; i < sizeof(stop) / sizeof(*stop); ++i) {
+    FOR_EACH_TEXT(stop_reply, "start\r\n", "Error:Printer halted.", "Resend: 1",
+                              "Resend: 4", "Resend: -1", "Resend: 2147483648",
+                              "Error:checksum mismatch, Last Line: 2147483647") {
         deneb_marlin_window_t w = full_window();
-        observe(&w, stop[i]);
+        observe(&w, stop_reply);
         observe(&w, "ok");
         EXPECT_AFTER(observe(&w, "ok N2 P15 B3"), w.phase == DENEB_TRACE_CLOSED && !w.count);
         expect(&w, DENEB_PROBE_REPLAY, "");

@@ -141,8 +141,7 @@ int main(void)
     const char *bridge = "deneb/df-bridge/123";
     publish_request(output, bridge, "other::service");
     int64_t start = monotonic_ms();
-    wait_for_retry(input, input, 1, &want_connect, &connect_requested);
-    assert(monotonic_ms() - start >= 1000);
+    EXPECT_AFTER(wait_for_retry(input, input, 1, &want_connect, &connect_requested), monotonic_ms() - start >= 1000);
     assert(!want_connect && !connect_requested);
     char data[32];
     assert(zmq_recv(output, data, sizeof(data), ZMQ_DONTWAIT) < 0 && errno == EAGAIN);
@@ -170,8 +169,7 @@ int main(void)
         g_stop_on_long_poll = false;
         g_stop_ptr = NULL;
         g_stop = 0;
-        assert(g_long_poll_calls == 1);
-        assert(g_last_poll_timeout > 0 && g_last_poll_timeout <= 1000);
+        EXPECT_RESULT(g_long_poll_calls, 1, g_last_poll_timeout > 0 && g_last_poll_timeout <= 1000);
         assert(elapsed < 500);
     }
 
@@ -213,25 +211,21 @@ int main(void)
      * Unrelated traffic must not starve the readable socket. */
     want_connect = true;
     assert(write(sv[1], "x", 1) == 1);
-    publish_request(output, bridge, CONNECT_SERVICE "@execute|D1");
-    assert(ws_wait_readable_or_command(&idle_ws, input, input, 500,
-                                       &want_connect, &connect_requested) == 0);
+    EXPECT_AFTER(publish_request(output, bridge, CONNECT_SERVICE "@execute|D1"),
+        ws_wait_readable_or_command(&idle_ws, input, input, 500, &want_connect, &connect_requested) == 0);
     assert(want_connect && connect_requested);
     expect_reply(output, bridge);
     connect_requested = false;
-    publish_request(output, bridge, "other::service");
-    assert(ws_wait_readable_or_command(&idle_ws, input, input, 500,
-                                       &want_connect, &connect_requested) == 1);
+    EXPECT_AFTER(publish_request(output, bridge, "other::service"),
+        ws_wait_readable_or_command(&idle_ws, input, input, 500, &want_connect, &connect_requested) == 1);
     assert(want_connect && !connect_requested);
     assert(read(sv[0], data, 1) == 1);
 
     /* The HTTP upgrade can also leave the first frame in the client buffer. */
-    idle_ws.upgrade_tail_len = 2;
-    assert(ws_wait_readable_or_command(&idle_ws, input, input, 500,
-                                       &want_connect, &connect_requested) == 1);
-    publish_request(output, bridge, DISCONNECT_SERVICE "@execute|D1");
-    assert(ws_wait_readable_or_command(&idle_ws, input, input, 500,
-                                       &want_connect, &connect_requested) == 0);
+    EXPECT_AFTER(idle_ws.upgrade_tail_len = 2,
+        ws_wait_readable_or_command(&idle_ws, input, input, 500, &want_connect, &connect_requested) == 1);
+    EXPECT_AFTER(publish_request(output, bridge, DISCONNECT_SERVICE "@execute|D1"),
+        ws_wait_readable_or_command(&idle_ws, input, input, 500, &want_connect, &connect_requested) == 0);
     assert(!want_connect && !connect_requested);
     expect_reply(output, bridge);
 

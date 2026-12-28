@@ -225,8 +225,7 @@ static void test_silent_controller(void)
     start(37, 210, 60);
     f.down_until = fake_now_ms + 2400 * 1000;
     for (int i = 0; i < 2400; ++i) {
-        fake_turn(&f, &svc, 1000);
-        assert(svc.startup_heat_off && svc.status.state == DENEB_PRINT_STATE_IDLE);
+        EXPECT_AFTER(fake_turn(&f, &svc, 1000), svc.startup_heat_off && svc.status.state == DENEB_PRINT_STATE_IDLE);
         check_refused();
     }
     wait_off(10000);
@@ -249,8 +248,7 @@ static void test_fault(void)
 {
     static const char fault[] = "Error:Thermal runaway\n";
     char reply[256];
-    start(0, 210, 60);
-    assert(write(f.fd, fault, sizeof(fault) - 1) == sizeof(fault) - 1);
+    EXPECT_AFTER(start(0, 210, 60), write(f.fd, fault, sizeof(fault) - 1) == sizeof(fault) - 1);
     for (int i = 0; i < 100; ++i)
         fake_turn(&f, &svc, 10);
     assert(svc.status.fault && svc.startup_heat_off);
