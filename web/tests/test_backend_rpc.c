@@ -168,8 +168,7 @@ static void test_status_continues_after_batch(void)
     }
     assert(backend_zmq_poll());
     assert(state.pos_x == MAX_STATUS_MSGS);
-    assert(!backend_zmq_poll());
-    assert(state.pos_x == MAX_STATUS_MSGS + 1);
+    EXPECT_RESULT(backend_zmq_poll(), 0, state.pos_x == MAX_STATUS_MSGS + 1);
 
     test_preview_lifetime(pub);
     zmq_close(status_sock);
@@ -252,8 +251,7 @@ static void test_frame_light(void *pub, uint64_t *previous)
             int connected, target;
             assert(!deneb_json_get_bool_value(views[j], "connected", &connected));
             assert(connected == (samples[i].fields != NULL));
-            assert(!deneb_json_get_int_value(views[j], "frame_light_pct", &target));
-            assert(target == expected);
+            EXPECT_RESULT(deneb_json_get_int_value(views[j], "frame_light_pct", &target), 0, target == expected);
         }
         http_response_t led = {.status_code = 200}, level = {.status_code = 200};
         api_printer_led_get(NULL, &led);
@@ -438,10 +436,9 @@ static void test_stopped_job_name(void *pub)
             publish_until(pub, frame, DENEB_MANUAL_NONE);
             assert(!strcmp(state.filename, step ? cases[i].name : cases[i].job));
         }
-        publish_until(pub, "10001<{\"manualId\":\"9\",\"req\":\"Idle\",\"denebActive\":false,"
-                      "\"denebStopAllowed\":false,\"file\":\"none\",\"denebState\":\"idle\"}",
-                      DENEB_MANUAL_NONE);
-        assert(!state.filename[0]);
+        EXPECT_AFTER(publish_until(pub, "10001<{\"manualId\":\"9\",\"req\":\"Idle\",\"denebActive\":false,"
+                                   "\"denebStopAllowed\":false,\"file\":\"none\",\"denebState\":\"idle\"}",
+                                   DENEB_MANUAL_NONE), !state.filename[0]);
         char *body = get_jobs_body(), expected[64];
         snprintf(expected, sizeof(expected), "\"history\":[{\"name\":\"%s\"", cases[i].name);
         assert(strstr(body, "\"current\":null") && strstr(body, expected));
@@ -547,8 +544,7 @@ static void test_plate_removal(void *pub)
     publish_until(pub, "10001<{\"manualId\":\"9\",\"manualState\":2,\"req\":\"Complete\","
         "\"denebActive\":false,\"plateId\":\"123456789\","
         "\"plateJobUuid\":\"22222222-2222-4333-8aaa-bbbbbbbbbbbb\"}", DENEB_MANUAL_COMPLETE);
-    assert(!backend_zmq_get_cleanup_job(&job));
-    assert(!strcmp(backend_zmq_get_client_status_label(), "printing"));
+    EXPECT_RESULT(backend_zmq_get_cleanup_job(&job), 0, !strcmp(backend_zmq_get_client_status_label(), "printing"));
     publish_manual_until(pub, DENEB_MANUAL_NONE);
     assert(!unlink(DENEB_PRINT_HISTORY_PATH));
 }
@@ -876,8 +872,7 @@ static void test_worst_case_status_event(void)
     previous = state;
     EXPECT_AFTER(fill_quotes(state.error_key, sizeof(state.error_key)), status_fields_changed(&previous));
     previous = state;
-    fill_quotes(state.error_category, sizeof(state.error_category));
-    assert(status_fields_changed(&previous));
+    EXPECT_AFTER(fill_quotes(state.error_category, sizeof(state.error_category)), status_fields_changed(&previous));
     assert(!status_fields_changed(&state));
     len = serialize_status_event(event);
     assert(len > 0 && len == strlen(event));
@@ -998,8 +993,7 @@ static void test_plate_status(void *pub, uint64_t *previous)
         "10001<{\"manualId\":\"9\"}"
     };
     for (unsigned i = 0; i < 2; i++) {
-        publish_until(pub, frames[i], DENEB_MANUAL_NONE);
-        assert(backend_zmq_print_start_allowed() == (int)i);
+        EXPECT_AFTER(publish_until(pub, frames[i], DENEB_MANUAL_NONE), backend_zmq_print_start_allowed() == (int)i);
         char rest[DENEB_PRINTER_ROOT_CAP];
         read_rest(rest);
         const char *event = next_event(previous, __func__);
@@ -1132,8 +1126,7 @@ static void test_status_projects_manual_ownership(void)
         int allowed = states[i] == DENEB_MANUAL_COMPLETE;
         assert(backend_zmq_manual_action_allowed() == allowed);
         deneb_printer_status_response_t response;
-        backend_zmq_get_printer_status_response(&response);
-        assert(response.manual_action_allowed == allowed);
+        EXPECT_AFTER(backend_zmq_get_printer_status_response(&response), response.manual_action_allowed == allowed);
         const char *event = next_event(&revision, __func__);
         assert(strstr(event, allowed ? "\"manual_action_allowed\":true" :
                                        "\"manual_action_allowed\":false"));

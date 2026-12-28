@@ -143,8 +143,7 @@ int main(void)
         lv_obj_add_event_cb(row, count, LV_EVENT_CLICKED, &row_clicks);
     }
 
-    assert(touch_driver_init() == 0);
-    assert(device_read == -1 && touch_driver_get_fd() == pipe_fds[0]);
+    EXPECT_RESULT(touch_driver_init(), 0, device_read == -1 && touch_driver_get_fd() == pipe_fds[0]);
     assert(starts == 1);
     lv_refr_now(display);
 
@@ -173,8 +172,7 @@ int main(void)
     assert(gesture((lv_point_t){60, 200}, (lv_point_t){60, 200}, 0, NULL) == 0);
     assert(gesture((lv_point_t){60, 200}, (lv_point_t){60, 140}, 6, NULL) == 0);
 
-    touch_driver_deinit();
-    assert(stops == 1 && touch_driver_get_fd() == -1);
+    EXPECT_AFTER(touch_driver_deinit(), stops == 1 && touch_driver_get_fd() == -1);
     close(device_write);
     lv_deinit();
     return 0;

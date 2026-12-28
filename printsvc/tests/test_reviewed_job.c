@@ -88,8 +88,7 @@ int __wrap_deneb_print_job_file_extract_ufp_thumbnail_fd(int source, int output)
     char *target = fixture_text(48, "/proc/self/fd/%d", output);
     ssize_t n = readlink(target, staged, sizeof(staged));
     assert(n > 0 && (size_t)n < sizeof(staged));
-    staged[n] = 0;
-    assert(strcmp(staged, DENEB_ACTIVE_THUMB_PATH));
+    EXPECT_AFTER(staged[n] = 0, strcmp(staged, DENEB_ACTIVE_THUMB_PATH));
     if (no_thumbnail)
         return __real_deneb_print_job_file_extract_ufp_thumbnail_fd(source, output);
     assert(write(output, "pixels", 6) == 6);
@@ -311,16 +310,13 @@ static void check_file_refusal(const char *job)
     assert(deneb_status_serialize_frame(&svc.status, frame, n) > 0);
     assert(!strstr(frame, "fileRefusalId") && strstr(frame, "command_fault"));
 
-    svc.status.fault = true;
-    assert(!observe().file_refusal_id);
+    EXPECT_AFTER(svc.status.fault = true, !observe().file_refusal_id);
     EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.fault);
     svc.status.fault = false;
-    svc.status.head_t_set = 175;
-    assert(!observe().file_refusal_id);
+    EXPECT_AFTER(svc.status.head_t_set = 175, !observe().file_refusal_id);
     EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.head_t_set == 175);
     svc.status.head_t_set = 0;
-    svc.status.manual_state = DENEB_MANUAL_RUNNING;
-    assert(!observe().file_refusal_id);
+    EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_RUNNING, !observe().file_refusal_id);
     EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.manual_state == DENEB_MANUAL_RUNNING);
     svc.status.manual_state = DENEB_MANUAL_NONE;
     svc.heater_wait.active = 1;
@@ -330,9 +326,8 @@ static void check_file_refusal(const char *job)
     strcpy(svc.status.req, DENEB_PRINT_REQ_COMPLETE);
     svc.record.notice = svc.status.print_interrupted = true;
     assert(observe().file_refusal_id == id);
-    acknowledge(id, 0);
-    assert(svc.status.state == DENEB_PRINT_STATE_COMPLETE && svc.record.notice &&
-           svc.status.print_interrupted && !observe().has_error && !observe().file_refusal_id);
+    EXPECT_AFTER(acknowledge(id, 0), svc.status.state == DENEB_PRINT_STATE_COMPLETE && svc.record.notice &&
+                 svc.status.print_interrupted && !observe().has_error && !observe().file_refusal_id);
     acknowledge(id, DENEB_COMMAND_STALE);
     svc.record.notice = svc.status.print_interrupted = false;
     svc.status.state = DENEB_PRINT_STATE_IDLE;
@@ -347,8 +342,7 @@ static void check_file_refusal(const char *job)
     assert(!observe().file_refusal_id && svc.status.error.code == DENEB_ERROR_COMMAND);
     fail_start = 1;
     refuse(job);
-    fail_start = 0;
-    assert(!observe().file_refusal_id && svc.status.error.code == DENEB_ERROR_STORAGE);
+    EXPECT_AFTER(fail_start = 0, !observe().file_refusal_id && svc.status.error.code == DENEB_ERROR_STORAGE);
     EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.error.code == DENEB_ERROR_STORAGE);
 }
 
@@ -533,15 +527,13 @@ static void check_queued_upload(void)
     assert(!submit_upload(&upload, start.attempt));
     assert(!deneb_pending_job_file_finish_locked(DENEB_PENDING_JOB_PATH, &current, &start));
     assert(!close(fd) && !deneb_pending_job_file_has_conflict_default());
-    assert(finish_check() < 0);
-    assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
+    EXPECT_NEGATIVE(finish_check(), deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
     /* A small job can be refused before the reply. Releasing the
      * Continue claim does not erase the identity needed for cleanup. */
     EXPECT_AFTER(put(upload.path, "M290 Z0.1\n"), !deneb_pending_job_write_default(&upload));
     fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
     assert(fd >= 0 && !deneb_pending_job_file_claim(fd, &start));
-    hold_deadline = 1;
-    assert(submit_upload(&upload, start.attempt) < 0 && !svc.job_check);
+    EXPECT_AFTER(hold_deadline = 1, submit_upload(&upload, start.attempt) < 0 && !svc.job_check);
     hold_deadline = 0;
     deneb_pending_job_file_release_claim(fd, &start);
     assert(!close(fd));
@@ -554,8 +546,7 @@ static void check_queued_upload(void)
     /* An immediate upload rolls back under the original dispatch lock.
      * A later service poll must leave a fresh claim in place. */
     assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt));
-    hold_deadline = 1;
-    assert(submit_upload(&upload, attempt) < 0 && !svc.job_check);
+    EXPECT_AFTER(hold_deadline = 1, submit_upload(&upload, attempt) < 0 && !svc.job_check);
     hold_deadline = 0;
     assert(!deneb_pending_job_file_rollback_locked(fd, upload.uuid) && !close(fd));
     assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd));
@@ -565,8 +556,7 @@ static void check_queued_upload(void)
     long_fixture("G11\n");
 
     /* Even the same clock sample, UUID, filename and tracker are insufficient. */
-    hold_deadline = 1;
-    assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt));
+    EXPECT_AFTER(hold_deadline = 1, !deneb_pending_job_publish_start(&upload, &fd, &attempt));
     assert(!submit_upload(&upload, attempt));
     assert(finish_check() < 0 && !close(fd));
     assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd));
@@ -582,8 +572,7 @@ static void check_queued_upload(void)
     --key.tracker;
     EXPECT_AFTER(strcpy(key.path, "other.gcode"), deneb_pending_job_file_clear_key(&key) == DENEB_COMMAND_STALE);
     strcpy(key.path, upload.path);
-    key.uuid[0] = '9';
-    assert(deneb_pending_job_file_clear_key(&key) == DENEB_COMMAND_STALE);
+    EXPECT_AFTER(key.uuid[0] = '9', deneb_pending_job_file_clear_key(&key) == DENEB_COMMAND_STALE);
     fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
     assert(fd >= 0 && deneb_pending_job_file_claim(fd, &start) == 1 && !close(fd));
 
@@ -736,8 +725,7 @@ static void check_thumbnails(void)
     assert(!memcmp(pixels, "pixels", 6));
     reset_service();
     EXPECT_ACCEPTED(&svc, job, reply, svc.job_check && access(active, F_OK) && errno == ENOENT);
-    svc.status.head_t_set = 175;
-    assert(finish_check() < 0 && !svc.job_active && extracts == 3);
+    EXPECT_AFTER(svc.status.head_t_set = 175, finish_check() < 0 && !svc.job_active && extracts == 3);
     assert(access(staged, F_OK) && errno == ENOENT);
     assert(access(active, F_OK) && errno == ENOENT);
     reset_service();
@@ -746,8 +734,7 @@ static void check_thumbnails(void)
     fixture(1);
     assert(!rename("sample.gcode", "sample.ufp"));
     no_thumbnail = 1;
-    staged[0] = 0;
-    assert(accepted(job) && svc.job_active && svc.status.time_total == 42);
+    EXPECT_AFTER(staged[0] = 0, accepted(job) && svc.job_active && svc.status.time_total == 42);
     assert(staged[0] && access(staged, F_OK) && errno == ENOENT);
     assert(access(active, F_OK) && errno == ENOENT);
     no_thumbnail = 0;
@@ -836,12 +823,10 @@ static void check_policy_retry(int deferred)
     if (deferred) {
         long_fixture("M204 S600\n");
         assert(!deneb_printsvc_ipc_handle_frame(&svc, job, result, sizeof(result)) && svc.job_check);
-        assert(finish_check() < 0);
-        assert(!strcmp(svc.status.error.detail, "job policy refused M204 on line 3"));
+        EXPECT_NEGATIVE(finish_check(), !strcmp(svc.status.error.detail, "job policy refused M204 on line 3"));
     } else {
         fixture(1);
-        hold_deadline = 1;
-        assert(deneb_printsvc_ipc_handle_frame(&svc, job, result, sizeof(result)) < 0);
+        EXPECT_AFTER(hold_deadline = 1, deneb_printsvc_ipc_handle_frame(&svc, job, result, sizeof(result)) < 0);
         hold_deadline = 0;
         assert(!strcmp(svc.status.error.detail, "job policy refused M105 on line 2"));
     }
@@ -849,11 +834,9 @@ static void check_policy_retry(int deferred)
     uint64_t previous = observe().file_refusal_id;
     assert(previous);
     deneb_status_t blocked = svc.status;
-    blocked.fault = 1;
-    assert(!published_start_allowed(&blocked));
+    EXPECT_AFTER(blocked.fault = 1, !published_start_allowed(&blocked));
     blocked = svc.status;
-    blocked.state = DENEB_PRINT_STATE_ERROR;
-    assert(!published_start_allowed(&blocked));
+    EXPECT_AFTER(blocked.state = DENEB_PRINT_STATE_ERROR, !published_start_allowed(&blocked));
     blocked = svc.status;
     blocked.error = deneb_error_make(DENEB_ERROR_COMMAND, svc.status.error.detail);
     assert(!published_start_allowed(&blocked));
@@ -991,8 +974,7 @@ static void check_admission(void)
     assert(!svc.heater_wait.active && !svc.status.bed_t_set && !svc.status.head_t_set);
     assert(deneb_printsvc_ipc_handle_frame(&svc, "PAUSE<{}", reply, sizeof(reply)) < 0);
     assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M104 S100\"]", reply, sizeof(reply)) < 0);
-    assert(finish_check() < 0);
-    assert(!svc.job_active && svc.job_stream.fd < 0 && !svc.flow.sent_count);
+    EXPECT_NEGATIVE(finish_check(), !svc.job_active && svc.job_stream.fd < 0 && !svc.flow.sent_count);
     assert(!svc.status.fault && svc.status.state == DENEB_PRINT_STATE_IDLE);
     assert(!svc.heater_wait.active && !svc.job_prepare_stage);
     assert(!strcmp(svc.status.error.detail, "unsupported G-code G11 on line 3"));
@@ -1040,8 +1022,7 @@ static void check_admission(void)
     restart(job);
     EXPECT_RESULT(finish_check(), 0, svc.status.plate_id && !access("settings/plate-occupied", F_OK));
     assert(!close(stalled[0]) && !close(stalled[1]));
-    contend_after_stat = 1;
-    assert(deneb_print_service_poll_job(&svc) < 0);
+    EXPECT_AFTER(contend_after_stat = 1, deneb_print_service_poll_job(&svc) < 0);
     assert(!contend_after_stat && !svc.job_active && !svc.flow.sent_count && svc.job_stream.fd < 0);
     assert(svc.status.error.code == DENEB_ERROR_STORAGE && published_start_allowed(&svc.status));
     assert(!svc.status.plate_id && !rmdir("settings"));
@@ -1056,8 +1037,7 @@ static void check_admission(void)
     /* Identical file size and timestamps do not authorize changed bytes.
      * The second command straddles the block boundary after the long comment. */
     EXPECT_AFTER(long_fixture("G1 X3\n"), !stat("sample.gcode", &original));
-    mask_times = 1;
-    assert(accepted(job));
+    EXPECT_AFTER(mask_times = 1, accepted(job));
     /* Once preparation ends, streamed block hashes guard later edits. */
     assert(deneb_gcode_stream_end_prepare(&svc.job_stream));
     int changed = open("sample.gcode", O_WRONLY);
@@ -1068,10 +1048,9 @@ static void check_admission(void)
     mask_times = 0;
     reset_service();
 
-    long_fixture("G100 ;private comment\r\n  M117 G11 M401\n;G10 M290\nG280\nM73 P5\n"
-                 ";EXTRUDER_TRAIN.0.MATERIAL.GUID:1cbfaeb3-1906-4b26-b2e7-6f777a8c197a\n"
-                 ";TIME:7200\n");
-    assert(accepted(job));
+    EXPECT_AFTER(long_fixture("G100 ;private comment\r\n  M117 G11 M401\n;G10 M290\nG280\nM73 P5\n"
+                              ";EXTRUDER_TRAIN.0.MATERIAL.GUID:1cbfaeb3-1906-4b26-b2e7-6f777a8c197a\n"
+                              ";TIME:7200\n"), accepted(job));
     char status_frame[1536];
     svc.status.frame_light_pct = 90;
     assert(deneb_status_serialize_frame(&svc.status, status_frame, sizeof(status_frame)) > 0);
@@ -1125,10 +1104,8 @@ static void check_admission(void)
     assert(!svc.status.fault && svc.status.error.code == DENEB_ERROR_JOB_UNREADABLE);
     /* Only the plate question is between this and another start. */
     deneb_status_t stopped = svc.status;
-    stopped.plate_id = 1;
-    assert(!published_start_allowed(&stopped));
-    stopped.plate_id = 0;
-    assert(published_start_allowed(&stopped));
+    EXPECT_AFTER(stopped.plate_id = 1, !published_start_allowed(&stopped));
+    EXPECT_AFTER(stopped.plate_id = 0, published_start_allowed(&stopped));
     char payload[4096];
     assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
     assert(strstr(payload, "\"denebErrorDetail\":\"print job lost write protection\""));
@@ -1291,8 +1268,7 @@ int main(void)
     put_format("sample.gcode", "w", "G1 X1\n;%*s\n", (int)DENEB_REVIEW_BYTES, "");
     review_sample(frame);
     change_review = 1;
-    refuse(frame);
-    assert(!change_review && strstr(svc.status.error.detail, "reviewed print file changed"));
+    EXPECT_AFTER(refuse(frame), !change_review && strstr(svc.status.error.detail, "reviewed print file changed"));
     assert(!svc.flow.sent_count && !svc.heater_wait.active);
     strcpy(svc.status.job_warning, "previous job");
     strcpy(svc.status.job_material, "PETG");
@@ -1302,8 +1278,7 @@ int main(void)
     reset_service();
 
     fixture(3);
-    fd = open("sample.gcode", O_RDONLY);
-    assert(fd >= 0 && !deneb_print_job_review(fd, &meta, token));
+    EXPECT_AFTER(fd = open("sample.gcode", O_RDONLY), fd >= 0 && !deneb_print_job_review(fd, &meta, token));
     assert(deneb_command_format_reviewed_job("sample.gcode", token, frame, sizeof(frame)) > 0);
     assert(accepted(frame) && svc.job_active && svc.status.time_total == 42);
     assert(!strcmp(svc.status.source, "USB"));

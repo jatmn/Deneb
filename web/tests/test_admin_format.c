@@ -121,8 +121,7 @@ int main(void)
     /* Plain HTTP and an unpaired printer are refused before anything runs. */
     assert(send(false, "POST", "prepare") == 403 && !offers);
     EXPECT_AFTER(prepare(confirm), send(false, "PUT", confirm) == 403 && !formats);
-    setup_complete = false;
-    assert(send(true, "POST", "prepare") == 403);
+    EXPECT_AFTER(setup_complete = false, send(true, "POST", "prepare") == 403);
     assert(send(true, "PUT", confirm) == 403 && !formats);
     setup_complete = true;
 
@@ -132,8 +131,7 @@ int main(void)
     assert(send(true, "POST", "format") == 400 && !formats);
     prepare(confirm);
     memcpy(other, confirm, sizeof(other));
-    other[0] = other[0] == 'a' ? 'b' : 'a';
-    assert(send(true, "PUT", other) == 409 && outcome("expired"));
+    EXPECT_AFTER(other[0] = other[0] == 'a' ? 'b' : 'a', send(true, "PUT", other) == 409 && outcome("expired"));
     assert(send(true, "PUT", confirm) == 409 && outcome("expired") && !formats); /* spent by the wrong one */
     prepare(other);
     prepare(confirm);
@@ -145,27 +143,22 @@ int main(void)
     assert(send(true, "PUT", confirm) == 409 && outcome("expired") && !formats);
 
     /* Busy: print, pending Stop, lost link, unsupported build, upload. */
-    printing = true;
-    assert(send(true, "POST", "prepare") == 409);
+    EXPECT_AFTER(printing = true, send(true, "POST", "prepare") == 409);
     printing = false;
     prepare(confirm);
-    printing = true;
-    assert(send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
+    EXPECT_AFTER(printing = true, send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
     printing = false;
     prepare(confirm);
-    aborting = true;
-    assert(send(true, "PUT", confirm) == 409 && !formats);
+    EXPECT_AFTER(aborting = true, send(true, "PUT", confirm) == 409 && !formats);
     assert(send(true, "POST", "prepare") == 409);
     aborting = false;
-    state.connected = false;
-    assert(send(true, "POST", "prepare") == 409);
+    EXPECT_AFTER(state.connected = false, send(true, "POST", "prepare") == 409);
     state.connected = true;
     supported = false;
     int before = offers;
     assert(send(true, "POST", "prepare") == 409 && offers == before);
     supported = true;
-    next_offer = 0;
-    assert(send(true, "POST", "prepare") == 409); /* no eligible card */
+    EXPECT_AFTER(next_offer = 0, send(true, "POST", "prepare") == 409); /* no eligible card */
     next_offer = 7;
     prepare(confirm);
     int upload = deneb_background_action_share(LOCK);
@@ -175,8 +168,7 @@ int main(void)
     /* A print admitted just before the lock is seen under it; the lock is
      * released and nothing runs. */
     prepare(confirm);
-    print_at_lock = true;
-    assert(send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
+    EXPECT_AFTER(print_at_lock = true, send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
     assert(!deneb_background_action_running(LOCK));
     print_at_lock = printing = false;
 
@@ -188,8 +180,7 @@ int main(void)
         idle_reply = refused[i];
         assert(send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
         assert(!deneb_background_action_running(LOCK));
-        idle_reply = 0;
-        assert(send(true, "PUT", confirm) == 409 && outcome("expired") && !formats);
+        EXPECT_AFTER(idle_reply = 0, send(true, "PUT", confirm) == 409 && outcome("expired") && !formats);
     }
 
     /* A worker that never starts gives the lock back. */

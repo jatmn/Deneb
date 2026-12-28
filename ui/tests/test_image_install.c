@@ -303,15 +303,13 @@ static void check_copy_failures(void)
     assert(file_size(DENEB_INSTALL_FILE) == 0);
     /* Free RAM below the file plus the reserve refuses before any write. */
     memory((used + DENEB_INSTALL_RESERVE) / 1024 - 1);
-    assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_NO_SPACE);
-    assert(file_size(DENEB_INSTALL_FILE) == 0);
+    EXPECT_RESULT(image_install_copy(source, fd, NULL), IMAGE_INSTALL_NO_SPACE, file_size(DENEB_INSTALL_FILE) == 0);
     EXPECT_RESULT(unlink("meminfo"), 0, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_NO_SPACE);
     write_text("meminfo", "MemTotal: 123456 kB\n");
     assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_NO_SPACE);
     memory((used + DENEB_INSTALL_RESERVE + 1023) / 1024);
     /* The RAM disk fills while copying. */
-    fail_write = true;
-    assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_NO_SPACE);
+    EXPECT_AFTER(fail_write = true, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_NO_SPACE);
     fail_write = false;
     assert(file_size(DENEB_INSTALL_FILE) == 0);
     /* Enough room: an exact copy. */
@@ -436,8 +434,7 @@ static void check_verdicts(void)
     EXPECT_RESULT(fchmod(fd, 0400), 0, image_install_unchanged(fd, &plan));
     /* A write in a later clock tick changes the modification time. */
     usleep(20000);
-    assert(pwrite(fd, "x", 1, 0) == 1);
-    assert(!image_install_unchanged(fd, &plan));
+    EXPECT_RESULT(pwrite(fd, "x", 1, 0), 1, !image_install_unchanged(fd, &plan));
     EXPECT_AFTER(image_install_discard(fd), access(DENEB_INSTALL_FILE, F_OK) && errno == ENOENT);
     /* The name must still be the checked copy. */
     fd = copy_named("usb/update.deneb");
@@ -449,8 +446,7 @@ static void check_verdicts(void)
     image_install_discard(fd);
     assert(!unlink(DENEB_INSTALL_FILE));
     /* Refused plans are never unchanged copies. */
-    plan.verdict = IMAGE_INSTALL_NOT_NEWER;
-    assert(!image_install_unchanged(-1, &plan));
+    EXPECT_AFTER(plan.verdict = IMAGE_INSTALL_NOT_NEWER, !image_install_unchanged(-1, &plan));
 }
 
 /* Replace the USB file after the copy. The verdict must come from the copy. */

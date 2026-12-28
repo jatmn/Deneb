@@ -150,14 +150,12 @@ int main(void)
 
     publish_request(output, bridge, CONNECT_SERVICE "@execute|D1");
     start = monotonic_ms();
-    wait_for_retry(input, input, 3, &want_connect, &connect_requested);
-    assert(monotonic_ms() - start < 2000);
+    EXPECT_AFTER(wait_for_retry(input, input, 3, &want_connect, &connect_requested), monotonic_ms() - start < 2000);
     assert(want_connect && connect_requested);
     expect_reply(output, bridge);
 
     start = monotonic_ms();
-    wait_for_retry(input, input, 0, &want_connect, &connect_requested);
-    assert(monotonic_ms() - start < 100);
+    EXPECT_AFTER(wait_for_retry(input, input, 0, &want_connect, &connect_requested), monotonic_ms() - start < 100);
 
     /* Bounded retry polling must cap each zmq_poll slice at <= 1000 ms and
      * observe g_stop on the test thread without waiting the full 30 s. */
@@ -190,9 +188,8 @@ int main(void)
     /* With neither WS data nor ZMQ commands, wait must actually block until timeout. */
     start = monotonic_ms();
     connect_requested = false;
-    assert(ws_wait_readable_or_command(&idle_ws, input, input, 150,
-                                       &want_connect, &connect_requested) == 0);
-    assert(monotonic_ms() - start >= 100);
+    EXPECT_RESULT(ws_wait_readable_or_command(&idle_ws, input, input, 150,
+            &want_connect, &connect_requested), 0, monotonic_ms() - start >= 100);
 
     /* Publish DISCONNECT_SERVICE while blocked to prove ZMQ wakes the poll. */
     {

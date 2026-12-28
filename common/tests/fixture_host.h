@@ -28,14 +28,20 @@
     assert(fixture_effect); \
 } while (0)
 
-/* Check an integer return before inspecting any output of that call. */
-#define EXPECT_RESULT(call, expected, effect) do { \
+/* A positive byte count and a negative refusal have different contracts
+ * from an exact return code. Check the return before touching any output. */
+#define EXPECT_RESULT(call, expected, effect) EXPECT_RETURN((call), ==, (expected), (effect))
+#define EXPECT_NEGATIVE(call, effect) EXPECT_RETURN((call), <, 0, (effect))
+#define EXPECT_POSITIVE(call, effect) EXPECT_RETURN((call), >, 0, (effect))
+#define EXPECT_NONZERO(call, effect) EXPECT_RETURN((call), !=, 0, (effect))
+
+#define EXPECT_RETURN(call, op, expected, effect) do { \
     const long long fixture_result = (call); \
     const long long fixture_expected = (expected); \
-    if (fixture_result != fixture_expected) \
+    if (!(fixture_result op fixture_expected)) \
         fprintf(stderr, "%s:%d: %s: %s returned %lld, expected %s\n", \
-                __FILE__, __LINE__, __func__, #call, fixture_result, #expected); \
-    assert(fixture_result == fixture_expected); \
+                __FILE__, __LINE__, __func__, #call, fixture_result, #op " " #expected); \
+    assert(fixture_result op fixture_expected); \
     const bool fixture_effect = !!(effect); \
     if (!fixture_effect) \
         fprintf(stderr, "%s:%d: %s: %s returned %lld, expected %s\n", \

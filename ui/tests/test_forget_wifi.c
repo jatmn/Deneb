@@ -324,8 +324,7 @@ int main(int argc, char **argv)
     put("sbin/wifi", "#!/bin/sh\n[ \"$1\" = reload ] && touch reloaded\n");
     assert(!chmod("sbin/wifi", 0700));
     const char *saved = "Test ' station";
-    assert(deneb_wifi_forget("Old network") == -1);
-    assert(deneb_wifi_client(saved, NULL, false) == -1);
+    EXPECT_RESULT(deneb_wifi_forget("Old network"), -1, deneb_wifi_client(saved, NULL, false) == -1);
     int lock = deneb_background_action_share("./tmp/deneb-maintenance.lock");
     assert(lock >= 0 && deneb_wifi_forget(saved) == -1 && !close(lock));
     lock = deneb_background_action_exclusive("./tmp/deneb-admin.lock");
@@ -362,8 +361,7 @@ int main(int argc, char **argv)
     EXPECT_SCREEN(click("network.disconnect_wifi"), find_label(lv_screen_active(), shown_ssid));
     shown_ssid = saved;
     click("network.disconnect_wifi");
-    await_result("network.forget_failed");
-    assert(access("committed-mode", F_OK) && access("reloaded", F_OK));
+    EXPECT_AFTER(await_result("network.forget_failed"), access("committed-mode", F_OK) && access("reloaded", F_OK));
     click("network.disconnect_wifi");
     click("network.disconnect_wifi");
     EXPECT_SCREEN(await_result("network.wifi_disconnected"), !access("reloaded", F_OK));

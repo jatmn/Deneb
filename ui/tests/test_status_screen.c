@@ -267,8 +267,7 @@ static void check_stop_question(lv_display_t *display)
     send_click(stop_btn);
     lose_link = true;
     answer("print.stop");
-    lose_link = false;
-    assert(asking() && !stop_screen_close_if_over() && !stops);
+    EXPECT_AFTER(lose_link = false, asking() && !stop_screen_close_if_over() && !stops);
     assert(lv_obj_has_state(stop_action("print.stop"), LV_STATE_DISABLED));
     observed.connected = true;
     tick(display);
@@ -337,8 +336,7 @@ static void check_refusal(lv_display_t *display)
     EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1 && !acknowledgements);
     observed.connected = true;
     tick(display);
-    ack = open_refusal();
-    assert(!lv_obj_has_state(ack, LV_STATE_DISABLED));
+    EXPECT_AFTER(ack = open_refusal(), !lv_obj_has_state(ack, LV_STATE_DISABLED));
     EXPECT_SCREEN(screen_mgr_pop(), observed.has_error && !acknowledgements);
 
     ack = open_refusal();
@@ -348,8 +346,7 @@ static void check_refusal(lv_display_t *display)
     assert_label(refusal_line(ack, 1), "refusal.unconfirmed");
     send_click(ack);
     screen_mgr_pop();
-    ack = open_refusal();
-    assert(lv_obj_has_state(ack, LV_STATE_DISABLED) && acknowledgements == 1);
+    EXPECT_AFTER(ack = open_refusal(), lv_obj_has_state(ack, LV_STATE_DISABLED) && acknowledgements == 1);
     observed.last_update_ms++;
     EXPECT_SCREEN(tick(display), lv_obj_has_state(ack, LV_STATE_DISABLED) && acknowledgements == 1);
     screen_mgr_pop();
@@ -418,8 +415,7 @@ static void check_seen_reports(lv_display_t *display)
     observed.file_refusal_id = 0;
     open_details("error.title");
     EXPECT_SCREEN(screen_mgr_pop(), !poll_fault(display));
-    observed.file_refusal_id = 9;
-    assert(!poll_fault(display) && screen_mgr_depth() == 1);
+    EXPECT_AFTER(observed.file_refusal_id = 9, !poll_fault(display) && screen_mgr_depth() == 1);
 
     /* The ID can also arrive while the fault page shows the refusal. */
     report("command_fault", "command", "M207 on line 4", 0);
@@ -433,8 +429,7 @@ static void check_seen_reports(lv_display_t *display)
     open_details("refusal.title");
     observed.connected = false;
     EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1);
-    observed.connected = true;
-    assert(poll_fault(display) && showing("refusal.title"));
+    EXPECT_AFTER(observed.connected = true, poll_fault(display) && showing("refusal.title"));
     screen_mgr_pop();
 }
 
@@ -460,14 +455,10 @@ static void check_fault_poll(lv_display_t *display)
     EXPECT_SCREEN(screen_mgr_pop(), !poll_fault(display) && showing("below"));
 
     /* A lost link is not a new fault. The fault ending is. */
-    observed.connected = false;
-    assert(!poll_fault(display));
-    observed.connected = true;
-    assert(!poll_fault(display) && showing("below"));
-    observed.has_error = false;
-    assert(!poll_fault(display));
-    observed.has_error = true;
-    assert(poll_fault(display) && showing("error.title"));
+    EXPECT_AFTER(observed.connected = false, !poll_fault(display));
+    EXPECT_AFTER(observed.connected = true, !poll_fault(display) && showing("below"));
+    EXPECT_AFTER(observed.has_error = false, !poll_fault(display));
+    EXPECT_AFTER(observed.has_error = true, poll_fault(display) && showing("error.title"));
     screen_mgr_pop();
 
     /* A refusal replaces an open fault page. Its page closes with it, and
@@ -476,25 +467,18 @@ static void check_fault_poll(lv_display_t *display)
     assert(poll_fault(display) && showing("error.title"));
     report("command_fault", "command", "M204 on line 21", 5);
     assert(poll_fault(display) && showing("refusal.title") && screen_mgr_depth() == 3);
-    observed.connected = false;
-    assert(poll_fault(display) && showing("below"));
+    EXPECT_AFTER(observed.connected = false, poll_fault(display) && showing("below"));
     assert(!poll_fault(display));
-    observed.connected = true;
-    assert(poll_fault(display) && showing("refusal.title"));
+    EXPECT_AFTER(observed.connected = true, poll_fault(display) && showing("refusal.title"));
     screen_mgr_pop();
-    observed.connected = false;
-    assert(!poll_fault(display));
-    observed.connected = true;
-    assert(!poll_fault(display) && showing("below"));
+    EXPECT_AFTER(observed.connected = false, !poll_fault(display));
+    EXPECT_AFTER(observed.connected = true, !poll_fault(display) && showing("below"));
 
     /* The ID is withheld while a heater is on. The same text with a new ID
      * is a new refusal. */
-    observed.file_refusal_id = 0;
-    assert(!poll_fault(display));
-    observed.file_refusal_id = 5;
-    assert(!poll_fault(display) && showing("below"));
-    observed.file_refusal_id = 6;
-    assert(poll_fault(display) && showing("refusal.title"));
+    EXPECT_AFTER(observed.file_refusal_id = 0, !poll_fault(display));
+    EXPECT_AFTER(observed.file_refusal_id = 5, !poll_fault(display) && showing("below"));
+    EXPECT_AFTER(observed.file_refusal_id = 6, poll_fault(display) && showing("refusal.title"));
     report("thermal_fault", "thermal", "Error:HEATER_ERROR:0", 0);
     assert(poll_fault(display) && showing("below"));
     assert(poll_fault(display) && showing("error.title"));
@@ -515,8 +499,7 @@ static void check_fault_poll(lv_display_t *display)
     assert(!poll_fault(display) && showing("below"));
     finger = LV_INDEV_STATE_RELEASED;
     tick(display);
-    typing = true;
-    assert(!poll_fault(display) && showing("below"));
+    EXPECT_AFTER(typing = true, !poll_fault(display) && showing("below"));
     typing = false;
     while (screen_mgr_depth() < SCREEN_STACK_MAX)
         screen_mgr_push(&below);
@@ -527,8 +510,7 @@ static void check_fault_poll(lv_display_t *display)
 
     while (screen_mgr_depth() > 1)
         screen_mgr_pop();
-    observed = idle;
-    assert(!poll_fault(display));
+    EXPECT_AFTER(observed = idle, !poll_fault(display));
     assert(acknowledgements == sent && !pauses && !resumes && !stops);
 }
 #endif

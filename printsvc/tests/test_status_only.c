@@ -143,8 +143,7 @@ static void test_controller_identity(void)
     deneb_print_service_t svc;
     deneb_print_service_init(&svc);
     int peer = prepare_link();
-    assert(deneb_print_service_open_motion(&svc) == 0);
-    assert(deneb_print_service_poll_motion(&svc) == 0);
+    EXPECT_RESULT(deneb_print_service_open_motion(&svc), 0, deneb_print_service_poll_motion(&svc) == 0);
     unsigned char startup[30];
     assert(recv(peer, startup, 10, MSG_WAITALL) == 10 && !memcmp(startup + 4, "M105", 4));
     expect_quiet(peer);
@@ -154,11 +153,9 @@ static void test_controller_identity(void)
     EXPECT_MOTION_PROGRESS(&svc, !strcmp(svc.status.firmware, "Marlin") && !svc.status.pcb_id_valid);
     assert(svc.firmware_probe_pending);
     svc.firmware_probe_ticks = 19;
-    svc.gcode_queue_active = 1;
-    assert(deneb_print_service_poll_motion(&svc) == 0);
+    EXPECT_AFTER(svc.gcode_queue_active = 1, deneb_print_service_poll_motion(&svc) == 0);
     expect_quiet(peer);
-    svc.gcode_queue_active = 0;
-    assert(deneb_print_service_poll_motion(&svc) == 0);
+    EXPECT_AFTER(svc.gcode_queue_active = 0, deneb_print_service_poll_motion(&svc) == 0);
     unsigned char request[10];
     assert(recv(peer, request, sizeof(request), MSG_WAITALL) == sizeof(request));
     assert(memcmp(request + 4, "M115", 4) == 0);
@@ -176,8 +173,7 @@ static void test_controller_identity(void)
     deneb_print_service_close(&svc);
     close(peer);
     peer = prepare_link();
-    assert(deneb_print_service_open_motion(&svc) == 0);
-    assert(!svc.status.pcb_id_valid && svc.status.pcb_id == 0);
+    EXPECT_RESULT(deneb_print_service_open_motion(&svc), 0, !svc.status.pcb_id_valid && svc.status.pcb_id == 0);
     assert(!svc.status.machine_type[0] && !svc.status.firmware[0]);
     deneb_print_service_close(&svc);
     close(peer);
@@ -203,8 +199,7 @@ int main(void)
     expect_quiet(wire[1]);
 
     svc.startup_status_probe_pending = 1;
-    svc.firmware_probe_pending = 1;
-    assert(deneb_print_service_poll_motion(&svc) == 0);
+    EXPECT_AFTER(svc.firmware_probe_pending = 1, deneb_print_service_poll_motion(&svc) == 0);
     const char *probes[] = {"M115", "M105", "M114"};
     for (unsigned i = 0; i < 3; ++i) {
         unsigned char packet[10];

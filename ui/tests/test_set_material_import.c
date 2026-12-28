@@ -343,8 +343,7 @@ int main(void)
     reply.count = 1;
     reply.refused = 3;
     reply.records[0] = record("10000000-0000-0000-0000-000000000005", "Sample", 1);
-    import_once(&reply);
-    assert(!strcmp(shown(), expected) && saved("10000000-0000-0000-0000-000000000005"));
+    EXPECT_AFTER(import_once(&reply), !strcmp(shown(), expected) && saved("10000000-0000-0000-0000-000000000005"));
 
     /* A save that cannot be confirmed stops the import. Nothing after it is
      * written, and the message says not to retry. */
@@ -377,9 +376,8 @@ int main(void)
     assert(set_material_create());
     start_import(&reply);
     EXPECT_AFTER(release_reply(), atomic_load(&import_state) == IMPORT_READ);
-    set_material_destroy();
-    assert(!import_timer && atomic_load(&import_state) == IMPORT_IDLE &&
-           !saved("10000000-0000-0000-0000-000000000006") && reads == 13);
+    EXPECT_AFTER(set_material_destroy(), !import_timer && atomic_load(&import_state) == IMPORT_IDLE &&
+                 !saved("10000000-0000-0000-0000-000000000006") && reads == 13);
 
     locale_deinit();
     assert(!unlink("maintenance.lock") && !unlink("deneb-settings.lock"));

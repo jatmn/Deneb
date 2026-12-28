@@ -660,14 +660,12 @@ static void test_flow(void)
         for (int again = 0; again < 2; again++) {
             RUN_UNTIL(strstr(c.log, again ? "G0 Y120\n" : jobs[i].lines));
             assert(!strstr(c.log, again ? "G1 Y130" : "G0 Y120"));
-            pause_job();
-            assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M221 S80\"]", reply,
-                                                   sizeof(reply)) < 0);
+            EXPECT_AFTER(pause_job(), deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M221 S80\"]", reply,
+                    sizeof(reply)) < 0);
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
             check_pause(jobs[i].scale > 0 ? 15 : 0, 16.5f * jobs[i].scale);
-            resume_job();
-            assert(deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M221 S80\"]", reply,
-                                                   sizeof(reply)) < 0);
+            EXPECT_AFTER(resume_job(), deneb_printsvc_ipc_handle_frame(&svc, "GCODE<[\"M221 S80\"]", reply,
+                    sizeof(reply)) < 0);
             wait_resumed();
         }
         finish_and_compare();

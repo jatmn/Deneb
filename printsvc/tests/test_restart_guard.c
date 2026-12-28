@@ -36,8 +36,7 @@ static bool ready(void)
 
 static void start_probe(void)
 {
-    svc.last_status_probe_ms = 0;
-    assert(deneb_print_service_poll_motion(&svc) >= 0);
+    EXPECT_AFTER(svc.last_status_probe_ms = 0, deneb_print_service_poll_motion(&svc) >= 0);
     assert(svc.status.material_probe_ms > 0);
 }
 
@@ -52,8 +51,7 @@ static void reply_to_probe(const char *line, bool numbered)
     assert(write(wire[1], packet, strlen(packet)) == (ssize_t)strlen(packet));
     deneb_motion_runtime_t runtime;
     assert(!deneb_service_context_motion_runtime(&svc, &runtime));
-    assert(deneb_motion_runtime_poll(&runtime) > 0);
-    assert(!ready()); /* The position probe is still outstanding. */
+    EXPECT_POSITIVE(deneb_motion_runtime_poll(&runtime), !ready()); /* The position probe is still outstanding. */
     while (deneb_flow_inflight(&svc.flow))
         assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
 }
@@ -70,8 +68,7 @@ int main(void)
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
     deneb_print_service_init(&svc);
     svc.serial.fd = wire[0];
-    svc.serial_ready = 1;
-    assert(!ready());
+    EXPECT_AFTER(svc.serial_ready = 1, !ready());
     assert(send_frame("CHECK_COLD<{\"now\":true}", "bad command"));
     const char *cold = "T0:23.5/0.0@0f65535/0 B24.5/0.0@0t1/31\n";
     EXPECT_AFTER(sample(cold, false), !ready());
@@ -101,15 +98,11 @@ int main(void)
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
     assert(!ready());
     EXPECT_AFTER(sample(cold, true), ready());
-    queue = DENEB_PENDING_JOB_UNTRACKED;
-    assert(!ready());
-    queue = DENEB_PENDING_JOB_TRACKED;
-    assert(!ready());
+    EXPECT_AFTER(queue = DENEB_PENDING_JOB_UNTRACKED, !ready());
+    EXPECT_AFTER(queue = DENEB_PENDING_JOB_TRACKED, !ready());
     queue = DENEB_PENDING_JOB_ABSENT;
-    svc.status.manual_state = DENEB_MANUAL_RUNNING;
-    assert(!ready());
-    svc.status.manual_state = DENEB_MANUAL_CANCELLING;
-    assert(!ready());
+    EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_RUNNING, !ready());
+    EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_CANCELLING, !ready());
     svc.status.manual_state = DENEB_MANUAL_COMPLETE;
 #define BLOCKED(field, value) do { svc.field = value; assert(!ready()); svc.field = 0; } while (0)
     BLOCKED(job_active, 1);
@@ -125,8 +118,7 @@ int main(void)
     BLOCKED(finish_cleanup_pending, 1);
     BLOCKED(status.head_t_set, 200);
     BLOCKED(status.bed_t_set, 60);
-    svc.serial_ready = 0;
-    assert(!ready());
+    EXPECT_AFTER(svc.serial_ready = 0, !ready());
     svc.serial_ready = 1;
     /* A hangup must invalidate the sample even if the descriptor is
      * usable again by the next request. */
@@ -135,12 +127,10 @@ int main(void)
     assert(!ready());
     close(wire[0]);
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
-    svc.serial.fd = wire[0];
-    assert(!ready());
+    EXPECT_AFTER(svc.serial.fd = wire[0], !ready());
     /* A numbered reply to a probe from before a read error is too old. */
     start_probe();
-    assert(write(wire[1], "\0\n", 2) == 2);
-    assert(deneb_print_service_poll_motion(&svc) < 0);
+    EXPECT_RESULT(write(wire[1], "\0\n", 2), 2, deneb_print_service_poll_motion(&svc) < 0);
     EXPECT_AFTER(reply_to_probe(cold, true), !ready());
     sample(cold, true);
     int lock = deneb_background_action_exclusive(DENEB_MAINTENANCE_LOCK);
@@ -165,8 +155,7 @@ int main(void)
     EXPECT_RESULT(deneb_print_service_poll_motion(&svc), 0, !ready());
     const char rest[] = " runaway\n";
     assert(write(wire[1], rest, sizeof(rest) - 1) == sizeof(rest) - 1);
-    assert(deneb_print_service_poll_motion(&svc) < 0);
-    assert(svc.status.fault && !ready());
+    EXPECT_NEGATIVE(deneb_print_service_poll_motion(&svc), svc.status.fault && !ready());
     close(wire[1]);
     deneb_print_service_close(&svc);
     assert(!unlink(DENEB_MAINTENANCE_LOCK));

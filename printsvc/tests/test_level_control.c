@@ -131,8 +131,7 @@ static void test_manual_travel(int fd)
     assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
     assert(!submit(&svc, "GCODE<[\"M104 S0\",\"M140 S0\",\"M106 S0\"]"));
     EXPECT_AFTER(drain(&svc), !svc.status.head_t_set && svc.plate_restore_failed);
-    svc.plate_restore_failed = false;
-    assert(!submit(&svc, travel[0]));
+    EXPECT_AFTER(svc.plate_restore_failed = false, !submit(&svc, travel[0]));
     drain(&svc);
 }
 
@@ -145,8 +144,7 @@ int main(void)
     uint64_t before_startup = deneb_manual_request_now();
     deneb_print_service_init(&svc);
     svc.serial.fd = fd[1];
-    svc.serial_ready = 1;
-    assert(send_request(&svc, 0, 0, before_startup) < 0);
+    EXPECT_AFTER(svc.serial_ready = 1, send_request(&svc, 0, 0, before_startup) < 0);
     uint64_t startup = svc.last_ui_request;
     /* Advance the apparent age without sleeping in the host test. */
     if (startup > DENEB_MANUAL_REQUEST_BIT + UINT64_C(5000000001)) {
@@ -160,13 +158,10 @@ int main(void)
     assert(step(&svc, 1, 4) < 0);
     /* A cached clear screen cannot start a new home on an occupied plate.
      * Clearing it later must not make the rejected request replayable. */
-    svc.status.plate_id = 91;
-    assert(step(&svc, 0, 0) < 0);
+    EXPECT_AFTER(svc.status.plate_id = 91, step(&svc, 0, 0) < 0);
     assert(svc.status.plate_id == 91 && !svc.gcode_queue_active && !svc.flow.sent_count);
-    svc.status.plate_id = 0;
-    assert(submit(&svc, last_frame) < 0);
-    svc.plate_restore_failed = true;
-    assert(step(&svc, 0, 0) < 0 && !svc.gcode_queue_active);
+    EXPECT_AFTER(svc.status.plate_id = 0, submit(&svc, last_frame) < 0);
+    EXPECT_AFTER(svc.plate_restore_failed = true, step(&svc, 0, 0) < 0 && !svc.gcode_queue_active);
     svc.plate_restore_failed = false;
     svc.manual_position.ready = true;
     EXPECT_RESULT(step(&svc, 0, 0), 0, !strcmp(svc.gcode_queue[0], "G90"));
@@ -204,11 +199,9 @@ int main(void)
     run_level_step(&svc, 0, 0, true);
     first = svc.status.manual_id;
     unsigned sent = svc.flow.sent_count;
-    assert(submit(&svc, last_frame) < 0);
-    assert(!svc.gcode_queue_active && svc.flow.sent_count == sent);
+    EXPECT_NEGATIVE(submit(&svc, last_frame), !svc.gcode_queue_active && svc.flow.sent_count == sent);
     assert(svc.status.manual_id == first && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-    svc.status.plate_id = 92;
-    assert(step(&svc, 1, first) < 0 && !svc.gcode_queue_active);
+    EXPECT_AFTER(svc.status.plate_id = 92, step(&svc, 1, first) < 0 && !svc.gcode_queue_active);
     EXPECT_AFTER(cancel(&svc), svc.status.manual_state == DENEB_MANUAL_CANCELLED);
     assert(svc.status.plate_id == 92 && !svc.next_level_step);
     svc.status.plate_id = 0;
@@ -219,15 +212,12 @@ int main(void)
     first = svc.status.manual_id;
     EXPECT_RESULT(submit(&svc, "GCODE<[\"G90\"]"), 0, !(svc.status.manual_id & DENEB_MANUAL_REQUEST_BIT));
     char reply[128];
-    assert(deneb_job_control_cancel_manual(&svc, first, reply, sizeof(reply)) < 0);
-    assert(svc.gcode_queue_active);
-    drain(&svc);
-    assert(step(&svc, 1, first) < 0);
+    EXPECT_NEGATIVE(deneb_job_control_cancel_manual(&svc, first, reply, sizeof(reply)), svc.gcode_queue_active);
+    EXPECT_AFTER(drain(&svc), step(&svc, 1, first) < 0);
     assert(step(&svc, 1, svc.status.manual_id) < 0);
 
     run_level_step(&svc, 0, 0, false);
-    svc.manual_deadline_ms = 1;
-    assert(step(&svc, 1, svc.status.manual_id) < 0);
+    EXPECT_AFTER(svc.manual_deadline_ms = 1, step(&svc, 1, svc.status.manual_id) < 0);
 
     /* The wizard disappeared after Step 1. No Next or Cancel arrives. */
     run_level_step(&svc, 0, 0, false);
@@ -245,15 +235,13 @@ int main(void)
     assert(!svc.gcode_queue_active && svc.flow.sent_count == sent);
     assert(step(&svc, 1, abandoned) < 0);
 
-    run_level_step(&svc, 0, 0, false);
-    assert(step(&svc, 1, first) < 0);
+    EXPECT_AFTER(run_level_step(&svc, 0, 0, false), step(&svc, 1, first) < 0);
     assert(step(&svc, 2, svc.status.manual_id) < 0);
     assert(submit(&svc, "MACRO<{\"macro\":\"buildplate_level_step2.gcode\"}") < 0);
     for (int i = 1; i <= DENEB_BUILDPLATE_LEVEL_STEP_FINISH; ++i)
         run_level_step(&svc, i, svc.status.manual_id, false);
     assert(!svc.next_level_step);
-    svc.status.head_t_set = 100;
-    assert(step(&svc, 0, 0) < 0);
+    EXPECT_AFTER(svc.status.head_t_set = 100, step(&svc, 0, 0) < 0);
     close(fd[0]);
     deneb_print_service_close(&svc);
     return 0;

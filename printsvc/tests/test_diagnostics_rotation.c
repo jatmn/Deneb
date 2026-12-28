@@ -115,8 +115,7 @@ static int first_record(const char *path)
         assert(line[strlen(line) - 1] == '\n');
         unsigned int index;
         if (line[0] == 'L') {
-            assert(sscanf(line, "L%u ", &index) == 1);
-            assert((int)index > previous);
+            EXPECT_RESULT(sscanf(line, "L%u ", &index), 1, (int)index > previous);
             if (first < 0)
                 first = (int)index;
             previous = (int)index;
@@ -403,8 +402,7 @@ int main(void)
 {
     const char *tmp = getenv("TMPDIR");
     char dir[PATH_MAX];
-    fixture_length(dir, "%s/deneb-log-test.XXXXXX", tmp ? tmp : "/tmp");
-    assert(mkdtemp(dir));
+    EXPECT_AFTER(fixture_length(dir, "%s/deneb-log-test.XXXXXX", tmp ? tmp : "/tmp"), mkdtemp(dir));
     assert(chdir(dir) == 0);
     assert(mkdir("fallback", 0700) == 0);
     test_continuous_rotation(FALLBACK, FALLBACK PREVIOUS);

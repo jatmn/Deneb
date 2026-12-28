@@ -58,11 +58,9 @@ static void replay(const struct sample *sample, bool refuse)
     int fd = fileno(f);
     char token[65];
     deneb_print_job_file_metadata_t meta;
-    assert(!deneb_print_job_review(fd, &meta, token));
-    assert(strlen(token) == 64);
+    EXPECT_RESULT(deneb_print_job_review(fd, &meta, token), 0, strlen(token) == 64);
     assert(!strcmp(meta.material_guid, pla) && !strcmp(meta.nozzle_size, sample->nozzle));
-    deneb_print_job_file_metadata_init(&meta);
-    assert(!deneb_print_job_file_metadata_fd(fd, &meta));
+    EXPECT_AFTER(deneb_print_job_file_metadata_init(&meta), !deneb_print_job_file_metadata_fd(fd, &meta));
     assert(!strcmp(meta.material_guid, pla) && !strcmp(meta.nozzle_size, sample->nozzle));
     assert(meta.print_time_seconds == sample->seconds);
 

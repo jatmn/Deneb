@@ -81,14 +81,12 @@ static void test_capacity(void)
     for (int i = 0; i <= EXTRA_SLOTS; i++)
         assert(fprintf(file, "\"capacity.extra_%d\": \"X%d\",\n", i, i) > 0);
     assert(fprintf(file, "\"%s\": \"Late\",\n", en_defaults[LATE].key) > 0);
-    assert(fprintf(file, "\"%s\": \"Again\"}", en_defaults[0].key) > 0);
-    assert(ftell(file) < MAX_FILE_SIZE);
+    EXPECT_POSITIVE(fprintf(file, "\"%s\": \"Again\"}", en_defaults[0].key), ftell(file) < MAX_FILE_SIZE);
     assert(fclose(file) == 0);
 
     assert(locale_set("capacity") == 0);
     for (int i = 1; i < LATE; i++) {
-        snprintf(value, sizeof(value), "T%d", i);
-        assert(strcmp(locale_get(en_defaults[i].key), value) == 0);
+        EXPECT_AFTER(snprintf(value, sizeof(value), "T%d", i), strcmp(locale_get(en_defaults[i].key), value) == 0);
     }
     for (int i = 0; i < EXTRA_SLOTS; i++) {
         snprintf(key, sizeof(key), "capacity.extra_%d", i);
@@ -260,8 +258,7 @@ static void check_preview_text(bool english)
     char line[64];
     assert(!locale_format_ss(line, sizeof(line), "check.touch_stage_fmt", "2", "5"));
     assert(strstr(line, "2 / 5"));
-    assert(!locale_format_s(line, sizeof(line), "network.hostname_fmt", "deneb"));
-    assert(strstr(line, "deneb"));
+    EXPECT_RESULT(locale_format_s(line, sizeof(line), "network.hostname_fmt", "deneb"), 0, strstr(line, "deneb"));
 }
 
 int main(int argc, char **argv)

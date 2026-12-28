@@ -10,10 +10,8 @@ int main(void)
     upload_receipt_t claim = {.fd = -1}, duplicate = {.fd = -1};
     EXPECT_RESULT(upload_reserve(dir, key), 0, upload_key_valid(key));
     memcpy(other, key, sizeof(other));
-    other[0] = 'A';
-    assert(upload_claim(dir, other, &claim) == 400);
-    other[0] = 'g';
-    assert(upload_claim(dir, other, &claim) == 400);
+    EXPECT_AFTER(other[0] = 'A', upload_claim(dir, other, &claim) == 400);
+    EXPECT_AFTER(other[0] = 'g', upload_claim(dir, other, &claim) == 400);
     assert(upload_claim(dir, "", &claim) == 400);
     EXPECT_RESULT(upload_claim(dir, key, &claim), 0, upload_claim(dir, key, &duplicate) == 503);
     assert(upload_reserve(dir, other) < 0);

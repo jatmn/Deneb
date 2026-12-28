@@ -74,8 +74,7 @@ int main(void)
     uint16_t second = advance(60000);
     uint16_t third = advance(60000);
     assert(0xffff > first && first > second && second > third && third > 0);
-    frames = 0;
-    assert(advance(60000) == third && frames == 0);
+    EXPECT_AFTER(frames = 0, advance(60000) == third && frames == 0);
     EXPECT_AFTER(press(device, true), pixel == 0xffff);
     press(device, true);
     EXPECT_AFTER(press(device, false), !taps);
@@ -95,39 +94,29 @@ int main(void)
         *busy[i] = false;
     }
     assert(advance(60000) == first);
-    status.connected = false;
-    assert(advance(250) == 0xffff);
+    EXPECT_AFTER(status.connected = false, advance(250) == 0xffff);
     status.connected = true;
-    status.nozzle_temp_set = 190;
-    assert(advance(180000) == 0xffff);
+    EXPECT_AFTER(status.nozzle_temp_set = 190, advance(180000) == 0xffff);
     status.nozzle_temp_set = 0;
-    status.bed_temp_cur = 60;
-    assert(advance(180000) == 0xffff);
+    EXPECT_AFTER(status.bed_temp_cur = 60, advance(180000) == 0xffff);
     status.bed_temp_cur = 23;
-    page = "app.name";
-    assert(advance(60000) == first);
-    page = "notice.title";
-    assert(advance(250) == 0xffff);
+    EXPECT_AFTER(page = "app.name", advance(60000) == first);
+    EXPECT_AFTER(page = "notice.title", advance(250) == 0xffff);
     strcpy(status.current_req, "Prepare");
-    page = "menu.status";
-    assert(advance(180000) == 0xffff && taps == 1);
+    EXPECT_AFTER(page = "menu.status", advance(180000) == 0xffff && taps == 1);
 
     /* A finished job retains Complete even after both heaters cool. */
     strcpy(status.current_req, DENEB_PRINT_REQ_COMPLETE);
     for (unsigned home = 0; home < 2; ++home) {
         page = home ? "app.name" : "menu.status";
-        status.nozzle_temp_cur = 50;
-        assert(advance(180000) == 0xffff);
-        status.nozzle_temp_cur = 23;
-        assert(advance(59750) == 0xffff);
+        EXPECT_AFTER(status.nozzle_temp_cur = 50, advance(180000) == 0xffff);
+        EXPECT_AFTER(status.nozzle_temp_cur = 23, advance(59750) == 0xffff);
         assert(advance(250) == first);
         assert(advance(60000) == second);
         assert(advance(60000) == third);
-        status.bed_temp_cur = 50;
-        assert(advance(250) == 0xffff);
+        EXPECT_AFTER(status.bed_temp_cur = 50, advance(250) == 0xffff);
         status.bed_temp_cur = 23;
-        status.nozzle_temp_missing = true;
-        assert(advance(180000) == 0xffff);
+        EXPECT_AFTER(status.nozzle_temp_missing = true, advance(180000) == 0xffff);
         status.nozzle_temp_missing = false;
     }
     lv_deinit();

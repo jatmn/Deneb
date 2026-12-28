@@ -77,11 +77,10 @@ int backend_send_command(const char *verb, const char *payload)
         assert(!change_recorded);
     int heat = !strcmp(expected_material, "heat");
     int cool = !strcmp(expected_material, "cool");
-    fixture_format(expected, "{\"macro\":\"deneb_material\",\"action\":\"%s\",\"target\":%d,"
-                             "\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
-                             heat || cool ? "set" : expected_material, cool ? 0 : 190, heat ? 0 : 190,
-                             current_request);
-    assert(!strcmp(expected, payload));
+    EXPECT_AFTER(fixture_format(expected, "{\"macro\":\"deneb_material\",\"action\":\"%s\",\"target\":%d,"
+                                "\"previous\":%d,\"request\":\"%" PRIu64 "\"}",
+                                heat || cool ? "set" : expected_material, cool ? 0 : 190, heat ? 0 : 190,
+                                current_request), !strcmp(expected, payload));
     if (cool)
         strcpy(sent_gcode, "M104 S0");
     return material_rc;
@@ -219,8 +218,7 @@ static void finish_first_point(uint64_t operation)
 static void test_level_plate(void)
 {
     observed.plate_id = 71;
-    level_next_cb(NULL);
-    assert(!level_sends && !active_timer && !strcmp(level_status_text(), "level.plate"));
+    EXPECT_AFTER(level_next_cb(NULL), !level_sends && !active_timer && !strcmp(level_status_text(), "level.plate"));
     observed.plate_id = 0;
     EXPECT_MOTION(finish_first_point(90), level_sends == 1);
     observed.plate_id = 72;
@@ -697,8 +695,7 @@ static void test_material_paused(void)
     observed.nozzle_temp_set = 0;
     material_loads = 0;
     nozzle_holds_other = true;
-    workflow_update();
-    assert(!strcmp(shown_status, "material.loaded_check") && !workflow_state.target_sent);
+    EXPECT_AFTER(workflow_update(), !strcmp(shown_status, "material.loaded_check") && !workflow_state.target_sent);
     workflow_load_cb(NULL); /* Done: only now the new material counts */
     assert(material_loads == 1 && !nozzle_holds_other && !load_unconfirmed);
     EXPECT_MOTION(material_workflow_destroy(), material_actions == 3 && !cancel_requested);
@@ -817,14 +814,12 @@ static void test_material_ack_requires_token(void)
         uint64_t request = current_request;
         assert(workflow_state.moving && workflow_operation_id == request);
         if (i) { /* a second tap on Load ends the load early */
-            callbacks[i](NULL);
-            assert(material_actions == before + 1);
+            EXPECT_AFTER(callbacks[i](NULL), material_actions == before + 1);
         }
         assert(observed.manual_id != request);
         EXPECT_MOTION(workflow_stop_cb(NULL), cancel_requested == request);
         observed.manual_id = request;
-        report_motion(DENEB_MANUAL_CANCELLED);
-        assert(!workflow_state.moving && !workflow_state.target_sent);
+        EXPECT_AFTER(report_motion(DENEB_MANUAL_CANCELLED), !workflow_state.moving && !workflow_state.target_sent);
         material_rc = 0;
         abort_rc = -1;
         deneb_material_workflow_set_target(&workflow_state, 190, 1);

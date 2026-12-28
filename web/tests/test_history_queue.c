@@ -38,8 +38,7 @@ static void replace_receipt(void)
 int deneb_sd_pin_approval(void)
 {
     ++pins;
-    last_pin = dup(fileno(receipt));
-    assert(last_pin >= 0);
+    last_pin = checked_fd(dup(fileno(receipt)));
     return last_pin;
 }
 bool deneb_sd_approval_current(int pin)
@@ -61,8 +60,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
     if (!present)
         return -1;
     held = lease;
-    lease->volume = open(".", O_RDONLY | O_DIRECTORY);
-    assert(lease->volume >= 0);
+    lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY));
     return 0;
 }
 void deneb_sd_release(deneb_sd_lease_t *lease)

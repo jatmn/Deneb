@@ -114,8 +114,7 @@ static void check_connect_timeout(void)
     for (int i = 0; i < 2; ++i) {
         EXPECT_CLICK(connect_button, !bridge_is_busy());
         lv_obj_delete(df_screen);
-        df_destroy();
-        assert(df_create());
+        EXPECT_AFTER(df_destroy(), df_create());
         refresh_status();
         char report[64];
         EXPECT_AFTER(read_status(report, sizeof(report)), !strcmp(report, "state=reconnecting"));
@@ -131,9 +130,8 @@ static void check_connect_timeout(void)
         EXPECT_AFTER(refresh_status(), !strcmp(lv_label_get_text(status_label), i ? "Connected" : "PIN: 4321"));
         assert(lv_obj_has_state(connect_button, LV_STATE_DISABLED) == (i != 0));
         write_file(DF_STATUS_FILE, "state=reconnecting\n");
-        refresh_status();
-        assert(!strcmp(lv_label_get_text(status_label),
-                       locale_get("digital_factory.status_reconnecting")));
+        EXPECT_AFTER(refresh_status(), !strcmp(lv_label_get_text(status_label),
+                locale_get("digital_factory.status_reconnecting")));
     }
 
     /* A confirmed Disconnect also retires the failed Connect request. */
@@ -220,8 +218,7 @@ int main(int argc, char **argv)
     expect_status(1400, false, false, locale_get("digital_factory.requesting_pin"), 1);
     EXPECT_AFTER(connect_cb(NULL), bridge_is_busy() && manual_commands == 1);
     lv_obj_delete(df_screen);
-    df_destroy();
-    assert(df_create());
+    EXPECT_AFTER(df_destroy(), df_create());
     expect_status(1500, false, false, locale_get("digital_factory.request_running"), 1);
     write_file(DF_STATUS_FILE, "state=enter_pin\n");
     expect_status(1700, false, false, "Request unconfirmed", 1);
@@ -327,8 +324,7 @@ int main(int argc, char **argv)
     assert(strcmp(lv_label_get_text(status_label), pending));
 
     /* No command may start if the marker cannot be written. */
-    assert(mkdir(DF_STATUS_FILE, 0700) == 0);
-    assert(!start_disconnect() && manual_commands == 4 && !bridge_is_busy());
+    EXPECT_RESULT(mkdir(DF_STATUS_FILE, 0700), 0, !start_disconnect() && manual_commands == 4 && !bridge_is_busy());
     assert(rmdir(DF_STATUS_FILE) == 0);
 
     /* Connecting after a transient drop must never remove the saved binding. */

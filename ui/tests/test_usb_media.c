@@ -145,8 +145,7 @@ static int mock_umount2(const char *target, int flags)
 static int mock_open(const char *path, int flags)
 {
     char expected[] = "/dev/sda1";
-    expected[strlen("/dev/sd")] = disk;
-    assert(!strcmp(path, expected));
+    EXPECT_AFTER(expected[strlen("/dev/sd")] = disk, !strcmp(path, expected));
     assert(flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
     return partition_fd = fcntl(partition_file, F_DUPFD_CLOEXEC, 0);
 }
@@ -196,8 +195,7 @@ static long mock_syscall(long call, ...)
         assert(va_arg(args, int) == FSOPEN_CLOEXEC);
         source_set = readonly = 0;
         utf8_set = mask_set = false;
-        source_fd = partition_fd;
-        assert(source_fd >= 0 && fcntl(source_fd, F_GETFD) >= 0);
+        EXPECT_AFTER(source_fd = partition_fd, source_fd >= 0 && fcntl(source_fd, F_GETFD) >= 0);
         rc = open("/dev/null", O_RDONLY);
     } else if (call == SYS_fsconfig) {
         assert(va_arg(args, int) >= 0);
@@ -424,8 +422,7 @@ static void check_identity_timeout(void)
     pid_t pid = identity_pid;
     for (int i = 0; i < 30; ++i) {
         usleep(10000);
-        current = 100;
-        assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+        EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
         assert(identity_pid == pid && !retired_identity && identity_fd >= 0);
     }
     assert(!waitpid(pid, NULL, WNOHANG) && !unlink("cold-start"));
@@ -439,8 +436,7 @@ static void check_identity_timeout(void)
     /* The slowest screen polls once a second. With the same slow helper,
      * the answer to one tick's request is still taken on the next. */
     set_reply_delay(30);
-    current = 100;
-    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+    EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
     await_reply(POLLIN);
     clock_skew_ms += 1000;
     assert(usb_media_lookup(&current) == USB_LOOKUP_READY && current == 100 && !late_reply);
@@ -467,8 +463,7 @@ static void check_identity_timeout(void)
     pause_lookup();
     set_replacement(true);
     usb_media_lookup_end();
-    current = 100;
-    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+    EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
     resume_identity_reader(pid);
     expect_same_reader(pid, 101);
 
@@ -487,8 +482,7 @@ static void check_identity_timeout(void)
      * then the operator taps. That answer is recent, yet the scan must not
      * get it. The scan still finishes, on the answer to a new request. */
     set_reply_delay(30);
-    current = 100;
-    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+    EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
     await_reply(POLLIN);
     set_replacement(false);
     usb_media_lookup_fresh();
@@ -498,8 +492,7 @@ static void check_identity_timeout(void)
     pause_lookup();
     set_replacement(true);
     usb_media_lookup_fresh();
-    current = 100;
-    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
+    EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
     resume_identity_reader(pid);
     expect_same_reader(pid, 101);
 
@@ -519,8 +512,7 @@ static void check_identity_timeout(void)
     siginfo_t info = {0};
     assert(!kill(pid, SIGKILL) && !waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
     await_reply(POLLHUP);
-    current = 100;
-    assert(usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
+    EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
     assert(!identity_pid && !retired_identity);
     expect_identity(101);
     pid = identity_pid;
@@ -539,8 +531,7 @@ static void check_identity_timeout(void)
     assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && identity_pid == held_pid);
     usb_media_lookup_fresh();
     clock_skew_ms += DENEB_USB_TIMEOUT_MS / 2;
-    current = 100;
-    assert(usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
+    EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
     assert(!waitid(P_PID, held_pid, &info, WEXITED | WNOWAIT));
     assert(info.si_code == CLD_KILLED && info.si_status == SIGKILL);
     expect_identity(100);
@@ -600,13 +591,10 @@ static void check_hidden(int other)
         {ATTR_NONE, 0}, {ATTR_DIR, 0}, {ATTR_ARCH, 0}, {ATTR_ARCH | ATTR_SYS | ATTR_RO, 0},
     };
     for (size_t i = 0; i < sizeof(entries) / sizeof(*entries); ++i) {
-        fat_attributes = entries[i].attributes;
-        assert(usb_media_hidden(usb_file) == entries[i].hidden);
+        EXPECT_AFTER(fat_attributes = entries[i].attributes, usb_media_hidden(usb_file) == entries[i].hidden);
     }
-    fat_attributes = ATTR_HIDDEN;
-    assert(usb_media_hidden(other) == -1 && usb_media_hidden(-1) == -1);
-    fail_attributes = true;
-    assert(usb_media_hidden(usb_file) == -1);
+    EXPECT_AFTER(fat_attributes = ATTR_HIDDEN, usb_media_hidden(other) == -1 && usb_media_hidden(-1) == -1);
+    EXPECT_AFTER(fail_attributes = true, usb_media_hidden(usb_file) == -1);
     fail_attributes = false;
     fat_attributes = 0;
 }
@@ -675,8 +663,7 @@ static void check_export(void)
 
     /* A drive replaced during the flush is a failure, never a success. */
     fresh_child(ROOT);
-    swap_at_sync = true;
-    assert(usb_media_write(summary) == DENEB_EXPORT_FAILED);
+    EXPECT_AFTER(swap_at_sync = true, usb_media_write(summary) == DENEB_EXPORT_FAILED);
     expect_released();
     assert(syncs == 1 && !scan_mount && open_fds() == fds && !unlink(name));
 
@@ -729,8 +716,7 @@ static void check_publish(void)
     EXPECT_AFTER(fresh_child(ROOT), !publish_mount() && moves == 1);
     expect_released();
     fresh_child(ROOT);
-    fail_move = true;
-    assert(publish_mount() && moves == 1);
+    EXPECT_AFTER(fail_move = true, publish_mount() && moves == 1);
     expect_released();
     /* A replaced, non-FAT, absent or busy drive is never named. */
     for (int i = 0; i < 4; ++i) {
@@ -762,8 +748,7 @@ static void check_publish(void)
         /* A second drive under an earlier letter changes nothing for the first. */
         EXPECT_AFTER(fresh_child(ROOT), !publish_mount());
         usb_print_mount_t listed = {scan_disk, scan_mount};
-        second_disk = 'a';
-        assert(disk_sequence() == 7 && usb_media_id(usb_file) == 100);
+        EXPECT_AFTER(second_disk = 'a', disk_sequence() == 7 && usb_media_id(usb_file) == 100);
         assert(usb_media_print_current(&listed, usb_file));
         scan_mount = scan_disk = 0;
         assert(attach(100, false) >= 0 && scan_disk == 100 && !close(volume_fd));
@@ -790,8 +775,7 @@ static void check_publish(void)
     assert(detaches == 2 && !publish_pending && open_fds() == fds);
     char *dir = fixture_workdir("./publish");
     assert(!close(open("stale-mount", O_CREAT | O_EXCL | O_WRONLY, 0600)));
-    assert(!usb_media_publish(&cancel, &receipt));
-    assert(detaches == 3 && !publish_pending && open_fds() == fds);
+    EXPECT_RESULT(usb_media_publish(&cancel, &receipt), 0, detaches == 3 && !publish_pending && open_fds() == fds);
     assert(!unlink("stale-mount") && !chdir("..") && !rmdir(dir));
     assert(!close(usb_file));
 }
@@ -1061,8 +1045,7 @@ static void check_material_import(void)
 
     /* The store checks each field again. */
     record = reply.records[0];
-    record.version = -1;
-    assert(deneb_material_catalog_store_record(&record, "../catalog") < 0);
+    EXPECT_AFTER(record.version = -1, deneb_material_catalog_store_record(&record, "../catalog") < 0);
     record = reply.records[0];
     memset(record.guid, 'a', sizeof(record.guid));
     assert(deneb_material_catalog_store_record(&record, "../catalog") < 0);
@@ -1262,8 +1245,7 @@ int main(int argc, char **argv)
     sys_path = good;
     const char *bad[] = {NULL, "0\n", "-1\n", "1\n2\n", "1x\n", "18446744073709551616\n"};
     for (size_t i = 0; i < sizeof(bad)/sizeof(bad[0]); ++i) {
-        sequence_text = bad[i];
-        assert(!disk_sequence());
+        EXPECT_AFTER(sequence_text = bad[i], !disk_sequence());
     }
     sequence_text = "100\n";
     const char *bad_drive[] = {NULL, "", "0", "0100", "+100", "-100", " 100", "100\n",
@@ -1272,28 +1254,22 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < sizeof(bad_drive) / sizeof(*bad_drive); ++i)
         assert(!usb_media_root(bad_drive[i], path, sizeof(path)));
     assert(sequence_reads == reads);
-    mount_table = MOUNTED;
-    assert(!usb_media_root("100", path, sizeof(path)));
+    EXPECT_AFTER(mount_table = MOUNTED, !usb_media_root("100", path, sizeof(path)));
     mount_table = ROOT "3 1 8:1 / /other ro - vfat /dev/sda1 ro\n";
     assert(!usb_media_root("100", path, sizeof(path)));
     mount_table = ROOT "3 1 8:17 / /other ro - vfat /dev/sdb1 ro\n";
     assert(!usb_media_root("100", path, sizeof(path)));
-    mount_table = ROOT;
-    assert(!usb_media_root("101", path, sizeof(path)));
+    EXPECT_AFTER(mount_table = ROOT, !usb_media_root("101", path, sizeof(path)));
     substitute_fd = fileno(other);
     assert(!usb_media_root("100", path, sizeof(path)) && substitute_fd < 0);
     assert(source_fd == -1);
-    sequence = 101;
-    assert(!usb_media_root("100", path, sizeof(path)) && source_fd == -1);
+    EXPECT_AFTER(sequence = 101, !usb_media_root("100", path, sizeof(path)) && source_fd == -1);
     sequence = 100;
-    fail_create = true;
-    assert(!usb_media_root("100", path, sizeof(path)));
+    EXPECT_AFTER(fail_create = true, !usb_media_root("100", path, sizeof(path)));
     fail_create = false;
-    swap_disk = true;
-    assert(!usb_media_root("100", path, sizeof(path)));
+    EXPECT_AFTER(swap_disk = true, !usb_media_root("100", path, sizeof(path)));
     swap_disk = false;
-    sequence = 101;
-    assert(disk_sequence() == 101);
+    EXPECT_AFTER(sequence = 101, disk_sequence() == 101);
     assert(!usb_media_root("101", path, 3));
     assert(usb_media_root("101", path, sizeof(path)) == 101);
     int fd = open(path, O_DIRECTORY | O_NOFOLLOW | O_RDONLY);
@@ -1306,10 +1282,8 @@ int main(int argc, char **argv)
     assert(sequence_reads == reads);
     assert(!usb_media_id(alternate_mount) && usb_media_id(fd) == 101);
     EXPECT_RESULT(close(alternate_mount), 0, !usb_media_root("101", path, sizeof(path)));
-    sequence_text = NULL;
-    assert(!usb_media_id(fd) && !disk_sequence());
-    sequence_text = "102\n";
-    assert(!usb_media_id(fd) && disk_sequence() == 102);
+    EXPECT_AFTER(sequence_text = NULL, !usb_media_id(fd) && !disk_sequence());
+    EXPECT_AFTER(sequence_text = "102\n", !usb_media_id(fd) && disk_sequence() == 102);
     assert(!close(fd) && !close(usb_file) && !fclose(other));
     check_export();
     check_publish();
