@@ -2,6 +2,7 @@
 /* The installed Set Material import: the drive is read by a worker through
  * the USB child, and the records are saved on the touchscreen thread. */
 #undef NDEBUG
+#include "settings_fixture.h"
 #include <assert.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -300,8 +301,7 @@ int main(void)
     review_action(true);
     assert(!strcmp(shown(), locale_get("storage.unavailable")) && access("attempted", F_OK));
     lease_fails = false;
-    FILE *fail = fopen("fail", "wx");
-    assert(fail && !fclose(fail));
+    create_flag("fail");
     /* With the switch on, this names what the nozzle holds. The material
      * before it is gone. */
     in_nozzle = true;

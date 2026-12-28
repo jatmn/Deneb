@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const {spawnSync} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
+const loadScripts = require('./load_scripts.cjs');
 
 module.exports = async function checkRestart(root, request, web, password, cycle) {
     const file = name => path.join(root, name);
@@ -108,7 +108,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         let now = 100000;
         let wallOffset = 0;
         let decisionMs = 15000;
-        const context = vm.createContext({
+        const context = {
             performance: {now: () => now},
             Date: class extends Date { static now() { return now + wallOffset; } },
             document: {addEventListener() {}, getElementById: id => fields[id]},
@@ -128,10 +128,8 @@ module.exports = async function checkRestart(root, request, web, password, cycle
                 if (method === 'PUT' && result === 'lost') throw Error('reply lost');
                 return {status: reply.status, ok: reply.status === 200, json: async () => JSON.parse(reply.data)};
             }
-        });
-        for (const name of ['api', 'ui', 'app', 'i18n'])
-            vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + name + '.js'), 'utf8'), context);
-        const {Deneb} = context;
+        };
+        const Deneb = loadScripts(context, 'api', 'ui', 'app', 'i18n');
         Deneb.i18n.strings = require('../www/locales/en.json');
         Deneb.ui.currentPage = 'settings';
         for (const [, id] of Deneb.ui.pages.settings().matchAll(/id="([^"]+)"/g))

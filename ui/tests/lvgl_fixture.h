@@ -2,14 +2,44 @@
 #ifndef DENEB_TEST_LVGL_FIXTURE_H
 #define DENEB_TEST_LVGL_FIXTURE_H
 
+#include "app_fonts.h"
+#include "locale.h"
 #include "lvgl.h"
 #include <assert.h>
+#include <stdio.h>
 #include <string.h>
+
+static inline lv_display_t *create_panel(void)
+{
+    lv_init();
+    deneb_fonts_init();
+    return lv_display_create(320, 240);
+}
+
+static inline void close_panel(lv_display_t *display)
+{
+    lv_display_delete(display);
+    locale_deinit();
+    lv_deinit();
+}
+
+static inline void assert_label(lv_obj_t *label, const char *text)
+{
+    if (strcmp(lv_label_get_text(label), text))
+        fprintf(stderr, "Expected %s, got %s\n", text, lv_label_get_text(label));
+    assert(strcmp(lv_label_get_text(label), text) == 0);
+}
 
 static inline void finish_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
     assert(area && pixels);
     lv_display_flush_ready(display);
+}
+
+static inline void advance_ui(uint32_t ms)
+{
+    lv_tick_inc(ms);
+    lv_timer_handler();
 }
 
 /* One 320 x 240 display per fixture. Its buffer must survive the last refresh. */

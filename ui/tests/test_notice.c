@@ -213,6 +213,12 @@ static const char *body_text(lv_obj_t *page, int index)
     return lv_label_get_text(lv_obj_get_child(body, index));
 }
 
+static void close_notice(lv_obj_t *page)
+{
+    screen_notice.destroy();
+    lv_obj_delete(page);
+}
+
 static void test_interrupted_screen(void)
 {
     deneb_print_record_t record = {
@@ -248,8 +254,7 @@ static void test_interrupted_screen(void)
     lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
     assert(sends == 2 && pops == 1);
     assert(!strcmp(sent_cmd, DENEB_COMMAND_VERB_DISMISS_NOTICE) && !strcmp(sent_args, "{}"));
-    screen_notice.destroy();
-    lv_obj_delete(page);
+    close_notice(page);
     /* The next status frame can trail the reply: do not reopen meanwhile. */
     assert(!notice_screen_pending());
     state.print_interrupted = false;
@@ -277,16 +282,14 @@ static void test_interrupted_screen(void)
     state.print_interrupted_known = true;
     assert(notice_screen_close_if_cleared());
     assert(sends == 4 && pops == 2);
-    screen_notice.destroy();
-    lv_obj_delete(page);
+    close_notice(page);
 
     /* Without readable details the screen still informs. */
     assert(!unlink(DENEB_PRINT_RECORD_INTERRUPTED));
     state.print_interrupted = true;
     page = screen_notice.create();
     assert(!strcmp(body_text(page, 0), locale_get("notice.interrupted_body")));
-    screen_notice.destroy();
-    lv_obj_delete(page);
+    close_notice(page);
     state.print_interrupted = false;
 }
 
@@ -310,16 +313,14 @@ static void test_heat_off_screen(void)
     /* Dismissal stays on this panel. The service still reports the ID. */
     lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
     assert(pops == 1 && sends == 0 && !notice_screen_pending());
-    screen_notice.destroy();
-    lv_obj_delete(page);
+    close_notice(page);
 
     /* A material change in a pause: the plate stays warm. */
     state.heat_off_id = 1500;
     state.is_paused = true;
     page = screen_notice.create();
     assert(!strcmp(body_text(page, 0), locale_get("notice.heat_off_paused")));
-    screen_notice.destroy();
-    lv_obj_delete(page);
+    close_notice(page);
     state.is_paused = false;
 
     /* The next time opens again. Heating again closes it without a tap. */
@@ -330,8 +331,7 @@ static void test_heat_off_screen(void)
     page = screen_notice.create();
     state.heat_off_id = 0;
     assert(notice_screen_close_if_cleared() && pops == 2 && !notice_screen_pending());
-    screen_notice.destroy();
-    lv_obj_delete(page);
+    close_notice(page);
 
     /* An interrupted print comes first and does not swallow this one. */
     state.heat_off_id = 3000;
@@ -339,8 +339,7 @@ static void test_heat_off_screen(void)
     page = screen_notice.create();
     assert(!strcmp(body_text(page, 0), locale_get("notice.interrupted_body")));
     lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
-    screen_notice.destroy();
-    lv_obj_delete(page);
+    close_notice(page);
     state.print_interrupted = false;
     assert(sends == 1 && notice_screen_pending());
     state.heat_off_id = 0;
@@ -361,8 +360,7 @@ static void test_update_screen(int dir)
     lv_obj_send_event(dismiss_button(page), LV_EVENT_CLICKED, NULL);
     assert(pops == 1 && sends == 0); /* Nothing goes to the print service. */
     assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME) && !notice_screen_pending());
-    screen_notice.destroy();
-    lv_obj_delete(page);
+    close_notice(page);
     /* The next touchscreen start shows nothing. */
     notice_screen_check_update();
     assert(!notice_screen_pending());
@@ -378,8 +376,7 @@ static void test_update_screen(int dir)
     assert(!deneb_update_notice_dismiss(dir)); /* Same operation as the API. */
     assert(notice_screen_close_if_cleared() && !notice_screen_pending());
     assert(pops == 2 && sends == 0);
-    screen_notice.destroy();
-    lv_obj_delete(page);
+    close_notice(page);
 }
 
 static unsigned pushed;

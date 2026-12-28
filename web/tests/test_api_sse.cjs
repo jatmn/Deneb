@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
+const loadScripts = require('./load_scripts.cjs');
 const timers = new Map();
 const sources = [];
 let id = 0;
@@ -26,9 +25,7 @@ function fire(ms) {
     for (const [key, item] of timers) if (item === target) timers.delete(key);
     target.fn();
 }
-vm.createContext(context);
-vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '../www/js/api.js'), 'utf8'), context);
-const api = context.Deneb.api;
+const api = loadScripts(context, 'api').api;
 const originalGet = api.get;
 api.get = () => Promise.reject(new Error('REST unavailable'));
 api.connectSSE();
@@ -194,7 +191,7 @@ async function testPageRestore() {
         assert.equal(url, '/api/v1/printer');
         return new Promise(resolve => polls.push({signal: opts.signal, resolve}));
     };
-    vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '../www/js/app.js'), 'utf8'), context);
+    loadScripts(context, 'app');
     context.Deneb.route = () => {};
     const count = sources.length;
     context.Deneb.init();

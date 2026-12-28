@@ -61,8 +61,7 @@ static void wait_readback(int expected, bool warning)
     lv_obj_t *on = button(jobs ? "job_warnings.reject" : "diagnostics.on");
     for (int i = 0; i < 1000 && lv_obj_is_disabled(on); ++i) {
         usleep(1000);
-        lv_tick_inc(101);
-        lv_timer_handler();
+        advance_ui(101);
     }
     assert(!lv_obj_is_disabled(on) && !lv_obj_is_disabled(off));
     lv_obj_update_layout(on);
@@ -95,6 +94,12 @@ static void wait_readback(int expected, bool warning)
             melody ? deneb_startup_sound_enabled() : deneb_touch_sound_enabled()) == expected);
 }
 
+static void choose_and_check(const char *option, int expected, bool warning)
+{
+    click(button(option));
+    wait_readback(expected, warning);
+}
+
 static void open_page(const char *key)
 {
     lv_obj_t *row = button(key);
@@ -125,14 +130,11 @@ static void check_sound_page(const char *key, const char *hint, const char *lock
     visible(find_label(lv_screen_active(), locale_get(hint)));
     int held = deneb_background_action_exclusive(lock);
     assert(held >= 0);
-    click(button("diagnostics.on"));
-    wait_readback(0, true);
+    choose_and_check("diagnostics.on", 0, true);
     assert(!close(held));
-    click(button("diagnostics.on"));
-    wait_readback(1, false);
+    choose_and_check("diagnostics.on", 1, false);
     assert(other_sound_enabled() == 0);
-    click(button("diagnostics.off"));
-    wait_readback(0, false);
+    choose_and_check("diagnostics.off", 0, false);
     screen_mgr_pop();
 }
 
@@ -153,9 +155,7 @@ int main(int argc, char **argv)
     assert(mkdtemp(dir) && !chdir(dir));
     assert(argc == 2 && !symlink(argv[1], "locales"));
     assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/deneb", 0700));
-    lv_init();
-    deneb_fonts_init();
-    lv_display_t *display = lv_display_create(320, 240);
+    lv_display_t *display = create_panel();
     setup_test_display(display, finish_frame);
     assert(!locale_init("en"));
     screen_mgr_init();
@@ -177,8 +177,7 @@ int main(int argc, char **argv)
     open_page("settings.job_warnings");
     wait_readback(0, false);
     assert(access(WARNINGS, F_OK));
-    click(button("job_warnings.reject"));
-    wait_readback(1, false);
+    choose_and_check("job_warnings.reject", 1, false);
     check_record(1);
     assert(access(RECORD, F_OK));
     screen_mgr_pop();
@@ -189,12 +188,10 @@ int main(int argc, char **argv)
 
     int lock = deneb_background_action_exclusive("tmp/deneb-maintenance.lock");
     assert(lock >= 0);
-    click(button("diagnostics.off"));
-    wait_readback(1, true);
+    choose_and_check("diagnostics.off", 1, true);
     assert(!close(lock));
     external_change = true;
-    click(button("diagnostics.off"));
-    wait_readback(1, true);
+    choose_and_check("diagnostics.off", 1, true);
     assert(__real_deneb_touch_sound_set(false));
     reopen_page();
     wait_readback(0, false);
@@ -202,8 +199,7 @@ int main(int argc, char **argv)
     assert(file && fputs("invalid", file) >= 0 && !fclose(file));
     reopen_page();
     wait_readback(-1, false);
-    click(button("diagnostics.off"));
-    wait_readback(0, false);
+    choose_and_check("diagnostics.off", 0, false);
     assert(writes == 4);
     screen_mgr_pop();
 
@@ -212,11 +208,9 @@ int main(int argc, char **argv)
     assert(file && fputs("1\nX", file) >= 0 && !fclose(file));
     open_page("settings.startup_sound");
     wait_readback(-1, false);
-    click(button("diagnostics.off"));
-    wait_readback(0, false);
+    choose_and_check("diagnostics.off", 0, false);
     assert(!unlink(STARTUP) && !symlink("touch-sound", STARTUP));
-    click(button("diagnostics.on"));
-    wait_readback(-1, true);
+    choose_and_check("diagnostics.on", -1, true);
     assert(!unlink(STARTUP) && deneb_touch_sound_enabled() == 0);
     screen_mgr_pop();
 
@@ -224,8 +218,7 @@ int main(int argc, char **argv)
     wait_readback(1, false);
     lock = deneb_background_action_exclusive("tmp/deneb-maintenance.lock");
     assert(lock >= 0);
-    click(button("job_warnings.warn"));
-    wait_readback(1, true);
+    choose_and_check("job_warnings.warn", 1, true);
     assert(!close(lock));
     assert(deneb_set_reject_job_warnings(false));
     reopen_page();
@@ -238,12 +231,10 @@ int main(int argc, char **argv)
         reopen_page();
         wait_readback(-1, false);
     }
-    click(button("job_warnings.reject"));
-    wait_readback(1, false);
+    choose_and_check("job_warnings.reject", 1, false);
     check_record(1);
     assert(!unlink(WARNINGS) && !symlink("touch-sound", WARNINGS));
-    click(button("job_warnings.reject"));
-    wait_readback(-1, true);
+    choose_and_check("job_warnings.reject", -1, true);
     assert(deneb_touch_sound_enabled() == 0);
     assert(!unlink(WARNINGS) && !link(RECORD, WARNINGS));
     assert(deneb_reject_job_warnings() == -1 && !deneb_set_reject_job_warnings(true));
@@ -268,20 +259,15 @@ int main(int argc, char **argv)
         visible(find_label(lv_screen_active(), locale_get("job_warnings.hint")));
         int held = deneb_background_action_exclusive("tmp/deneb-admin.lock");
         assert(held >= 0);
-        click(button("job_warnings.reject"));
-        wait_readback(0, true);
+        choose_and_check("job_warnings.reject", 0, true);
         assert(!close(held));
-        click(button("job_warnings.reject"));
-        wait_readback(1, false);
+        choose_and_check("job_warnings.reject", 1, false);
         check_record(1);
-        click(button("job_warnings.warn"));
-        wait_readback(0, false);
+        choose_and_check("job_warnings.warn", 0, false);
         check_record(0);
         screen_mgr_pop();
     }
-    lv_display_delete(display);
-    locale_deinit();
-    lv_deinit();
+    close_panel(display);
     assert(!unlink(RECORD) && !unlink(STARTUP) && !unlink(WARNINGS));
     assert(!rmdir("etc/deneb") && !rmdir("etc"));
     assert(!unlink("tmp/deneb-maintenance.lock") && !unlink("tmp/deneb-admin.lock") && !rmdir("tmp"));
