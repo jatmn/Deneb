@@ -7,6 +7,7 @@
 #ifndef DENEB_TESTS_FAKE_CONNECT_H
 #define DENEB_TESTS_FAKE_CONNECT_H
 
+#include "../../common/tests/fixture_file.h"
 #include "crc.h"
 #include "ipc_zmq.h"
 #include "print_profile.h"
@@ -578,11 +579,10 @@ static void fake_observe(const deneb_print_service_t *svc, deneb_backend_status_
 #define FAKE_UNREADABLE "unreadable"
 static void fake_settings(const char *older)
 {
-    FILE *uci = fopen("uci", "w");
-    assert(uci && fprintf(uci, "#!/bin/sh\n[ \"$2\" != show ] || echo \""
-                          DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='%s'\"\nexit %d\n", older,
-                          !strcmp(older, FAKE_UNREADABLE)) > 0);
-    assert(!fclose(uci) && !chmod("uci", 0700));
+    put_format("uci", "w", "#!/bin/sh\n[ \"$2\" != show ] || echo \""
+                           DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='%s'\"\nexit %d\n",
+               older, !strcmp(older, FAKE_UNREADABLE));
+    assert(!chmod("uci", 0700));
 }
 
 #ifdef FAKE_EMPTY_QUEUE

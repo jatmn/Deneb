@@ -4,6 +4,7 @@
 #include "print_history.h"
 #include "print_profile.h"
 #include "sd_card.h"
+#include "../../common/tests/fixture_file.h"
 
 #include <assert.h>
 #include <errno.h>
@@ -47,12 +48,6 @@ static char changed_path[128];
 static bool fail_stage_stat;
 static const char *scratch_replacement;
 
-static void write_file(const char *path, const char *text)
-{
-    FILE *file = fopen(path, "wx");
-    assert(file && fputs(text, file) >= 0 && !fclose(file));
-}
-
 static void check_file(const char *path, const char *text)
 {
     char buf[256];
@@ -82,7 +77,7 @@ int __wrap_fstat(int fd, struct stat *st)
         if (fail_stage_stat && scratch_replacement) {
             find_one(STAGE "*.tmp");
             assert(!unlink(changed_path));
-            write_file(changed_path, scratch_replacement);
+            put_text(changed_path, "wx", scratch_replacement);
         }
         fail_stage_stat = false;
         errno = EIO;
@@ -141,7 +136,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
     } else if (action == SWAP_FILE || action == ADD_FILE) {
         if (action == SWAP_FILE)
             assert(!rename(HISTORY, "saved"));
-        write_file(HISTORY, "[]");
+        put_text(HISTORY, "wx", "[]");
     } else if (action == SWAP_STAGE || action == BLOCK_BACKUP) {
         find_one(STAGE "*.tmp");
         if (action == SWAP_STAGE) {
@@ -151,7 +146,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
             assert(sscanf(changed_path, STAGE "%16llx.tmp", &suffix) == 1);
             snprintf(changed_path, sizeof(changed_path), CORRUPT "%016llx", suffix);
         }
-        write_file(changed_path, "occupied");
+        put_text(changed_path, "wx", "occupied");
     } else if (action == LOSE_AFTER_RENAME) {
         removed = true;
         return true;
@@ -235,8 +230,8 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     /* The process stopped after quarantining the old file. Neither
      * that file nor the unpublished replacement may be consumed. */
     assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
-    write_file(CORRUPT "000000000000003f", "old history");
-    write_file(STAGE "000000000000003f.tmp", "partial");
+    put_text(CORRUPT "000000000000003f", "wx", "old history");
+    put_text(STAGE "000000000000003f.tmp", "wx", "partial");
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_BLOCKED);
     assert(!strcmp(out, "[]"));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
@@ -272,7 +267,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     check_file(changed_path, "occupied");
     assert(!unlink(changed_path) && !unlink(HISTORY));
 
-    write_file(HISTORY, "unrelated");
+    put_text(HISTORY, "wx", "unrelated");
     change = BLOCK_BACKUP;
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     check_file(changed_path, "occupied");
@@ -317,7 +312,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
      * any file the operator already has on the card. */
     for (unsigned i = 0; i < 64; ++i) {
         snprintf(changed_path, sizeof(changed_path), STAGE "%016x.tmp", i);
-        write_file(changed_path, "occupied");
+        put_text(changed_path, "wx", "occupied");
     }
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
     assert(strstr(out, entry->name));
@@ -334,11 +329,11 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
     for (unsigned i = 0; i < 64; ++i) {
         snprintf(changed_path, sizeof(changed_path), CORRUPT "%016x", i);
-        write_file(changed_path, "occupied");
+        put_text(changed_path, "wx", "occupied");
     }
     assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
     assert(!unlink(HISTORY));
-    write_file(HISTORY, "malformed");
+    put_text(HISTORY, "wx", "malformed");
     int both = DENEB_HISTORY_BLOCKED | DENEB_HISTORY_UNAVAILABLE;
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == both);
     assert(!truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1));
@@ -364,18 +359,20 @@ int __wrap_fsync(int fd)
     return rc;
 }
 
-static int save_profile(int version)
+static int store_upload(int version)
 {
-    FILE *file = fopen("upload", "wx");
-    assert(file);
-    fprintf(file, "<GUID>" GUID "</GUID><version>%d</version>", version);
-    assert(!fclose(file));
     char guid[64];
     int saved = 0;
     int rc = deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &saved);
     assert(access("upload", F_OK) && errno == ENOENT && !readers);
     assert(rc < 0 || (saved == version && !strcmp(guid, GUID)));
     return rc;
+}
+
+static int save_profile(int version)
+{
+    put_format("upload", "wx", "<GUID>" GUID "</GUID><version>%d</version>", version);
+    return store_upload(version);
 }
 
 /* Cura leaves out what the printer names here, so it has to be exactly what
@@ -430,32 +427,22 @@ static void profile_label_tests(void)
         {"Sample", "PLA", "B\nlue"}
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
-        FILE *file = fopen("upload", "wx");
-        assert(file);
-        fprintf(file, "<GUID>" GUID "</GUID><version>2</version>"
-                "<brand>%s</brand><material>%s</material><color>%s</color>",
-                bad[i][0], bad[i][1], bad[i][2]);
-        assert(!fclose(file));
-        char guid[64];
-        int version;
-        assert(!deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &version));
-        assert(access("upload", F_OK) && errno == ENOENT && !readers);
+        put_format("upload", "wx", "<GUID>" GUID "</GUID><version>2</version>"
+                                   "<brand>%s</brand><material>%s</material><color>%s</color>",
+                   bad[i][0], bad[i][1], bad[i][2]);
+        assert(!store_upload(2));
         check_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":2}");
     }
 }
 
 static void save_settings(const char *properties, const char *settings, const char *expected)
 {
-    FILE *file = fopen("upload", "wx");
-    assert(file);
-    fprintf(file, "<?xml version='1.0'?><fdmmaterial><metadata><name><brand>Sample</brand>"
-            "<material>ABS</material><color>Blue</color></name><GUID>" GUID "</GUID>"
-            "<version>2</version></metadata><properties>%s</properties>"
-            "<settings>%s</settings></fdmmaterial>", properties, settings);
-    assert(!fclose(file));
-    char guid[64], record[256];
-    int version;
-    assert(!deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &version));
+    put_format("upload", "wx", "<?xml version='1.0'?><fdmmaterial><metadata><name><brand>Sample</brand>"
+                               "<material>ABS</material><color>Blue</color></name><GUID>" GUID "</GUID>"
+                               "<version>2</version></metadata><properties>%s</properties>"
+                               "<settings>%s</settings></fdmmaterial>", properties, settings);
+    assert(!store_upload(2));
+    char record[256];
     snprintf(record, sizeof(record), "{\"guid\":\"" GUID "\",\"version\":2%s}", expected);
     check_file(RECORD, record);
 }
@@ -530,34 +517,32 @@ static void profile_settings_tests(void)
     assert(!deneb_material_catalog_lookup(GUID, &saved) && saved.print_temp_c == 240);
     assert(deneb_print_profile_material_print_temp(GUID) == 240);
     assert(!unlink(RECORD));
-    write_file(RECORD, "{\"guid\":\"" GUID "\",\"version\":2" NAMES ",\"print_temp\":2400}");
+    put_text(RECORD, "wx", "{\"guid\":\"" GUID "\",\"version\":2" NAMES ",\"print_temp\":2400}");
     assert(deneb_material_catalog_lookup(GUID, &saved));
 }
 
 static void profile_quota_tests(void)
 {
-    char path[128], guid[64];
-    int version;
+    char path[128];
     assert(!unlink(RECORD));
     for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT - 1; ++i) {
         snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i);
-        write_file(path, "{}");
+        put_text(path, "wx", "{}");
     }
     const char *scratch = "card/" DENEB_MATERIAL_CATALOG_NAME "/.import-1234-63";
     const char *others[] = {".import-1234-63.json", ".import-1234-64", ".import-abc-1"};
-    write_file(scratch, "partial");
+    put_text(scratch, "wx", "partial");
     for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); ++i) {
         snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%s", others[i]);
-        write_file(path, "reserved");
+        put_text(path, "wx", "reserved");
         assert(save_profile(1) < 0); /* A similar prefix alone does not exempt a file. */
         assert(!unlink(path));
     }
     assert(!save_profile(1)); /* Last free entry, even with an interrupted import. */
     check_file(scratch, "partial");
     assert(!unlink(scratch));
-    write_file("upload", "<GUID>bbbbbbbb-0000-0000-0000-000000000001</GUID><version>1</version>");
-    assert(deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &version) < 0);
-    assert(access("upload", F_OK) && errno == ENOENT && !readers);
+    put_text("upload", "wx", "<GUID>bbbbbbbb-0000-0000-0000-000000000001</GUID><version>1</version>");
+    assert(store_upload(1) < 0);
     assert(!save_profile(2)); /* Existing entries still accept updates. */
     assert(save_profile(1) < 0);
     for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT - 1; ++i) {
@@ -586,9 +571,9 @@ static void profile_publication_tests(void)
     /* Identical candidates make this independent of directory order.
      * The first save is confirmed, the next is uncertain and the last is skipped. */
     const char *xml = "<GUID>" GUID "</GUID><version>6</version>";
-    write_file("usb/sub/a.xml", xml);
-    write_file("usb/sub/b.xml", xml);
-    write_file("usb/sub/c.xml", xml);
+    put_text("usb/sub/a.xml", "wx", xml);
+    put_text("usb/sub/b.xml", "wx", xml);
+    put_text("usb/sub/c.xml", "wx", xml);
     int count = 0;
     ready = false;
     assert(deneb_material_catalog_import_tree("usb", DENEB_MATERIAL_CATALOG_DIR, 1, &count) < 0);
@@ -616,7 +601,7 @@ static void profile_version_tests(void)
     assert(!save_profile(2));
     assert(!save_profile(2)); /* equal-version retry */
     assert(save_profile(1) < 0);
-    write_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":7}");
+    put_text(alias, "wx", "{\"guid\":\"" ALIAS_GUID "\",\"version\":7}");
     assert(save_profile(3) < 0);
     assert(!save_profile(8));
     check_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":8}");
@@ -627,8 +612,8 @@ static void profile_version_tests(void)
     /* With only the other spelling present, equal and newer uploads must
      * refresh its labels without creating a second physical record. */
     assert(!unlink(RECORD));
-    write_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":1,"
-                      "\"brand\":\"First\",\"type\":\"PLA\",\"color\":\"Blue\"}");
+    put_text(alias, "wx", "{\"guid\":\"" ALIAS_GUID "\",\"version\":1,"
+                          "\"brand\":\"First\",\"type\":\"PLA\",\"color\":\"Blue\"}");
     assert(!save_profile(1) && access(RECORD, F_OK) && errno == ENOENT);
     assert(!deneb_material_catalog_lookup(GUID, &saved));
     assert(!strcmp(saved.guid, ALIAS_GUID) && saved.version == 1 && !saved.brand[0]);

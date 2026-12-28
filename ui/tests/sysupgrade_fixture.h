@@ -4,9 +4,23 @@
 
 #include "binary_fixture.h"
 #include <assert.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Fail reads on one descriptor that reach past fail_from, to model a stick
+ * that stops answering partway through a file. */
+static int fail_fd = -1;
+static off_t fail_from;
+static ssize_t test_pread(int fd, void *buffer, size_t length, off_t offset)
+{
+    if (fd == fail_fd && offset + (off_t)length > fail_from) {
+        errno = EIO;
+        return -1;
+    }
+    return pread(fd, buffer, length, offset);
+}
 
 /* A private buffer in each test executable, also used to damage individual
  * fields after building an otherwise valid image. */

@@ -4,7 +4,7 @@
 #include "config.h"
 #include "diagnostics_log.h"
 
-#include "fixture_file.h"
+#include "../../common/tests/fixture_file.h"
 #include <assert.h>
 #include <errno.h>
 #include <limits.h>

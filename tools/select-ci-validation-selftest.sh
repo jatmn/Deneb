@@ -41,16 +41,10 @@ run_selector() (
 )
 
 assert_output() {
-    local dir=$1 expected line
-    local -a lines
+    local dir=$1 expected
     shift
-    mapfile -t lines < "$output"
     for expected; do
-        for line in "${lines[@]}"; do
-            if [[ $line == "$expected" ]]; then
-                continue 2  # Found the entire line. Check the next field.
-            fi
-        done
+        grep -Fxq -- "$expected" "$output" && continue
         git -C "$dir" log -1 --oneline >&2
         printf 'Missing selector output %s\n' "$expected" >&2
         cat "$output" >&2
@@ -159,41 +153,31 @@ pr_change codeql-workflow .github/workflows/codeql.yml 'name: CodeQL' shell
 pr_change codeql-selector tools/select-codeql-languages.sh '#!/usr/bin/env bash' shell
 
 # Per-component native dependency closures.
-pr_change printsvc-test-only printsvc/tests/test_only.c '/* printsvc test */' native
-assert_native_scope '["printsvc"]' false false false
-
-pr_change printsvc-src printsvc/src/print_control.c '/* printsvc src */' native
-assert_native_scope '["printsvc","web-dfsvc"]' true false false
-
-pr_change ui-screen-only ui/src/screen_home.c '/* ui screen */' native
-assert_native_scope '["ui"]' false false false
-
-pr_change ui-backend-comm ui/src/backend_comm.c '/* shared backend rpc */' native
-assert_native_scope '["ui","web-dfsvc"]' true false false
-
-pr_change ui-watch-header ui/src/ui_watch.h '/* panel log format */' native
-assert_native_scope '["ui","web-dfsvc"]' true false false
-
-pr_change web-src-only web/src/main.c '/* web api */' native
-assert_native_scope '["web-dfsvc"]' true false false
-
-pr_change web-www-only web/www/js/app.js '/* web js */' native
-assert_native_scope '["web-dfsvc"]' true false false
-
-pr_change image-web-conf image/packages/deneb-web/files/preview.conf '/* image web conf */' native shell
-assert_native_scope '["web-dfsvc"]' true false false
-
-pr_change dfsvc-only dfsvc/src/main.c '/* dfsvc */' native
-assert_native_scope '["web-dfsvc"]' false true false
-
-pr_change common-print common/print/status.c '/* common print */' native
-assert_native_scope '["printsvc","ui","web-dfsvc"]' true true false
+# Each input changes a single file. Check its lanes and its dependency
+# closure against the same selector result before committing the next one.
+native_change() {
+    pr_change "$1" "$2" "$3" native "${@:7}"
+    assert_native_scope "$4" "$5" "$6" false
+}
+all_components='["printsvc","ui","web-dfsvc"]'
+web_only='["web-dfsvc"]'
+ui_web='["ui","web-dfsvc"]'
+native_change printsvc-test-only printsvc/tests/test_only.c '/* printsvc test */' '["printsvc"]' false false
+native_change printsvc-src printsvc/src/print_control.c '/* printsvc src */' '["printsvc","web-dfsvc"]' true false
+native_change ui-screen-only ui/src/screen_home.c '/* ui screen */' '["ui"]' false false
+native_change ui-backend-comm ui/src/backend_comm.c '/* shared backend rpc */' "$ui_web" true false
+native_change ui-watch-header ui/src/ui_watch.h '/* panel log format */' "$ui_web" true false
+native_change web-src-only web/src/main.c '/* web api */' "$web_only" true false
+native_change web-www-only web/www/js/app.js '/* web js */' "$web_only" true false
+native_change image-web-conf image/packages/deneb-web/files/preview.conf '/* image web conf */' "$web_only" true false shell
+native_change dfsvc-only dfsvc/src/main.c '/* dfsvc */' "$web_only" false true
+native_change common-print common/print/status.c '/* common print */' "$all_components" true true
 
 printf '/* lodepng */\n' >> "$repo/common/lodepng/lodepng.c"
 commit "$repo" common-lodepng
 run_selector pull_request
 assert_lanes native bootstrap
-assert_native_scope '["printsvc","ui","web-dfsvc"]' true true true
+assert_native_scope "$all_components" true true true
 
 pr_change selftest-only-tool tools/deneb-compile-all-selftest.sh $'#!/bin/sh\necho selftest' native shell
 assert_native_scope '[]' false false true
@@ -207,7 +191,7 @@ assert_lanes native
 assert_native_scope '["web-dfsvc"]' true false false
 run_selector workflow_dispatch
 assert_lanes native shell bootstrap
-assert_native_scope '["printsvc","ui","web-dfsvc"]' true true true
+assert_native_scope "$all_components" true true true
 if run_selector workflow_dispatch '--bad-ref' >/dev/null 2>&1; then
     printf 'Accepted invalid BASE_REF starting with dash\n' >&2
     exit 1

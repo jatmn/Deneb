@@ -3,35 +3,17 @@
 #define DENEB_TEST_UPDATE_SCREEN_FIXTURE_H
 
 #include "binary_fixture.h"
-#include "lvgl.h"
+#include "maintenance_fixture.h"
 
 #include <assert.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 static lv_obj_t *visible(void)
 {
     lv_obj_t *screen = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_update_layout(screen);
     return screen;
-}
-
-static void write_fixture(const char *name, const void *bytes, size_t length)
-{
-    int fd = open(name, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    assert(fd >= 0 && write(fd, bytes, length) == (ssize_t)length);
-    assert(!close(fd));
-}
-
-static void script(const char *name, const char *body)
-{
-    char text[1024];
-    snprintf(text, sizeof(text), "#!/bin/sh\n%s", body);
-    write_fixture(name, text, strlen(text));
-    assert(!chmod(name, 0700));
 }
 
 /* These screens and test_install_file.c use stand-ins for usign.

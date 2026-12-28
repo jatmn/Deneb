@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include "../src/screens/screen_home.c"
+#include "lvgl_fixture.h"
 #include "drivers/fb_driver.h"
 #include "background_action.h"
 #include "printer_identity.h"
@@ -50,16 +51,6 @@ void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)
 }
 void deneb_reset_button_init(void) { forbidden(__func__); }
 int deneb_background_action_share(const char *lock_path) { (void)lock_path; forbidden(__func__); }
-
-static bool shows(lv_obj_t *obj, const char *text)
-{
-    if (lv_obj_check_type(obj, &lv_label_class) && !strcmp(lv_label_get_text(obj), text))
-        return true;
-    for (uint32_t i = 0; i < lv_obj_get_child_count(obj); ++i)
-        if (shows(lv_obj_get_child(obj, i), text))
-            return true;
-    return false;
-}
 
 static const char *hostname = "deneb";
 static const char *friendly;
@@ -166,10 +157,10 @@ int main(void)
     /* The ready card capture shows the ready prompt and no card choice. */
     screen_mgr_replace(&screen_setup_ready_example);
     frame();
-    assert(shows(lv_screen_active(), locale_get("setup.card")));
-    assert(shows(lv_screen_active(), locale_get("setup.card_ready")));
-    assert(!shows(lv_screen_active(), locale_get("storage.use")));
-    assert(!shows(lv_screen_active(), locale_get("admin.format")));
+    assert(has_text(lv_screen_active(), locale_get("setup.card")));
+    assert(has_text(lv_screen_active(), locale_get("setup.card_ready")));
+    assert(!has_text(lv_screen_active(), locale_get("storage.use")));
+    assert(!has_text(lv_screen_active(), locale_get("admin.format")));
     const screen_ops_t *setup[] = {
         &screen_setup_welcome_example, &screen_setup_card_example,
         &screen_replace_card_example, &screen_setup_network_example,

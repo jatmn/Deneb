@@ -145,6 +145,16 @@ static void select_job(char arg[194], const char *name)
     assert(snprintf(arg, 194, "%.64s\nParts/青/%s", id + 6, name) < 194);
 }
 
+static void expect_full_page(const char *field, bool more)
+{
+    request(LIST, "0\n", 0);
+    int count = 0;
+    for (char *p = reply; (p = strstr(p, field)); ++p)
+        ++count;
+    assert(count == 8);
+    assert(strstr(reply, more ? "],\"more\":true}" : "],\"more\":false}"));
+}
+
 static void check_list(void)
 {
     request(LIST, NULL, 4);
@@ -188,15 +198,11 @@ static void check_list(void)
         "usb/home_and_center_head.ufp"};
     for (size_t i = 0; i < sizeof(lens) / sizeof(*lens); ++i)
         put(lens[i], "G1 X1\n");
-    request(LIST, "0\n", 0);
+    expect_full_page("\"name\":", false);
     assert(strstr(reply, "\"name\":\"Macro Lens Cap.ufp\"") &&
            strstr(reply, "\"name\":\"Macro Lens Cap.gcode\"") &&
            !strstr(reply, "buildplate") && !strstr(reply, "BUILDPLATE") &&
-           !strstr(reply, "home_and") && strstr(reply, "],\"more\":false}"));
-    int names = 0;
-    for (char *p = reply; (p = strstr(p, "\"name\":")); ++p)
-        ++names;
-    assert(names == 8);
+           !strstr(reply, "home_and"));
     for (size_t i = 0; i < sizeof(lens) / sizeof(*lens); ++i)
         assert(!unlink(lens[i]));
 
@@ -204,12 +210,7 @@ static void check_list(void)
         snprintf(path, sizeof(path), "usb/%d%0120d.gcode", i, 0);
         put(path, "G1 X1\n");
     }
-    request(LIST, "0\n", 0);
-    assert(strstr(reply, "],\"more\":true}"));
-    int count = 0;
-    for (char *p = reply; (p = strstr(p, "\"name\":")); ++p)
-        ++count;
-    assert(count == 8);
+    expect_full_page("\"name\":", true);
     request(LIST, "8\n", 0);
     assert(strstr(reply, "\"name\":") && strstr(reply, "],\"more\":false}"));
     request(LIST, "99992\n", 0);
@@ -219,12 +220,8 @@ static void check_list(void)
     put("usb/Parts/visible.gcode", "G1 X2\n");
     hidden_folder = inode("usb/Parts");
     hidden_file = inode(path);
-    request(LIST, "0\n", 0);
+    expect_full_page("\"id\":", false);
     assert(!strstr(reply, "Parts") && !strstr(reply, path + 4));
-    count = 0;
-    for (char *p = reply; (p = strstr(p, "\"id\":")); ++p)
-        ++count;
-    assert(count == 8 && strstr(reply, "],\"more\":false}"));
     request(LIST, "8\n", 0);
     assert(!strcmp(reply, "{\"files\":[],\"more\":false}"));
     request(LIST, "0\nParts", 4);

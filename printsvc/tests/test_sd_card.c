@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #undef NDEBUG
-#include "fixture_file.h"
+#include "../../common/tests/fixture_file.h"
 #include <assert.h>
 #include <fcntl.h>
 #include <ftw.h>
@@ -805,13 +805,11 @@ static void check_job(void)
     assert(accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
     assert(!strcmp(svc.status.error.detail, "unsupported G-code G10 on line 2"));
     assert(!deneb_background_action_running(SD_LOCK));
-    FILE *job = fopen(cmd.file, "w");
-    assert(job && fprintf(job, ";%32768s\nG11\n", "") > 0 && !fclose(job));
+    put_format(cmd.file, "w", ";%32768s\nG11\n", "");
     stop_during_read(&svc, &cmd, 4096); /* metadata */
     stop_during_read(&svc, &cmd, 32768 + 6); /* full parser */
     deneb_command_t ufp = {.type = DENEB_COMMAND_JOB, .file = "test.ufp"};
-    job = fopen(ufp.file, "w");
-    assert(job && fprintf(job, ";%70000s\nM105\n", "") > 0 && !fclose(job));
+    put_format(ufp.file, "w", ";%70000s\nM105\n", "");
     stop_during_read(&svc, &ufp, 66000); /* heap-backed ZIP tail */
     assert(!unlink(ufp.file));
     while (deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply))) {

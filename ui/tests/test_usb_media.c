@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #undef NDEBUG
+#include "binary_fixture.h"
 #include "fat_fixture.h"
 #include <assert.h>
 #include <dirent.h>
@@ -1134,11 +1135,7 @@ static void check_material_import(void)
 
     /* The entry limit stops the walk and reports it. */
     assert(!mkdir("crowd", 0700));
-    for (int i = 0; i < USB_IMPORT_MATERIAL_ENTRIES; ++i) {
-        char name[48];
-        snprintf(name, sizeof(name), "crowd/%05d", i);
-        put_text(name, "");
-    }
+    numbered_files("crowd/%05d", 0, USB_IMPORT_MATERIAL_ENTRIES, 0600, "", 0);
     fresh_child(ROOT);
     read_materials(&reply);
     assert(reply.status == USB_IMPORT_OK && reply.refused >= 1);

@@ -12,6 +12,7 @@
 #include "pending_job_file.h"
 #include "service.h"
 #include "status_state.h"
+#include "../../common/tests/fixture_file.h"
 #include <assert.h>
 #include <sys/mman.h>
 #include <sys/sysmacros.h>
@@ -75,12 +76,6 @@ static int card_fstatat(int fd, const char *name, struct stat *st, int flags)
 #undef read
 #undef fstat
 #undef fstatat
-
-static void put(const char *path, const char *text)
-{
-    FILE *file = fopen(path, "w");
-    assert(file && fputs(text, file) >= 0 && !fclose(file));
-}
 
 #define SYS "./sys/class/block/mmcblk0"
 #define JOB DENEB_PRINT_JOB_SPOOL_DIR "/job.gcode"

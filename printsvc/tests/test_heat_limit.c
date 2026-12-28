@@ -28,8 +28,7 @@ static const char *report(void)
 static void start(const char *text, const char *targets)
 {
     char frame[192];
-    FILE *file = fopen(path, "w");
-    assert(file && fputs(text, file) >= 0 && !fclose(file));
+    put(path, text);
     fake_start(&f, &svc);
     assert(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings));
     deneb_status_state_init(&seen);

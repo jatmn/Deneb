@@ -37,12 +37,9 @@ static size_t print_job(fake_connect_t *f, deneb_print_service_t *svc, const cha
 static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finish_case_t *c)
 {
     char last[64];
-    FILE *file = fopen(path, "w");
-    assert(file);
     snprintf(last, sizeof(last), "G1 X%g Y%g Z10 E1.5", c->x, c->y);
-    fprintf(file, "M190 S60\nM109 S%g\nG1 Z10 F9000\n%s\n%s\n%s", c->nozzle ? c->nozzle : 210,
-            c->relative_e ? "M83" : "M82", last, c->after ? c->after : "");
-    assert(!fclose(file));
+    put_format(path, "w", "M190 S60\nM109 S%g\nG1 Z10 F9000\n%s\n%s\n%s",
+               c->nozzle ? c->nozzle : 210, c->relative_e ? "M83" : "M82", last, c->after ? c->after : "");
     f->hide_position = c->hide_position;
     double fed = f->fed;
     size_t i = fake_find(f, print_job(f, svc, last), "M400");
@@ -130,9 +127,8 @@ static void check_stop(double nozzle, double cut, double flow)
     for (int turns = 0, complete = 0; !complete; ++turns) {
         fake_connect_t f;
         deneb_print_service_t svc;
-        FILE *file = fopen(path, "w");
-        assert(file && fprintf(file, "M190 S60\nM109 S%g\nM83\nG1 X90 Y90 Z10 E1500 F9000\n"
-                               "M221 S%g\n", nozzle, flow) > 0 && !fclose(file));
+        put_format(path, "w", "M190 S60\nM109 S%g\nM83\nG1 X90 Y90 Z10 E1500 F9000\n"
+                              "M221 S%g\n", nozzle, flow);
         fake_start(&f, &svc);
         assert(!fake_send(&svc, "JOB<{\"file\":\"finish.gcode\"}", reply, sizeof(reply)));
         for (int i = 0; i < 400 && !svc.finish_cleanup_pending; ++i) {

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include "../src/screens/screen_print.c"
+#include "binary_fixture.h"
 #include <assert.h>
 #include <time.h>
 
@@ -124,45 +125,36 @@ static void check_file_sources(void)
     file_offset = MAX_FILES;
     assert(!strcmp(scan_device_files(false), "update.incomplete") && !remove_candidate && !file_count);
     file_offset = 0;
-    char name[48];
-    for (int i = 0; i <= MAX_FILES; ++i) {
-        snprintf(name, sizeof(name), "usb/job%d.gcode", i);
-        file = fopen(name, "wx");
-        assert(file && !fclose(file));
-        if (i + 1 == MAX_FILES)
-            assert(!scan_device_files(true) && file_count == MAX_FILES && !more_files);
-    }
+    const char *jobs = "usb/job%d.gcode";
+    numbered_files(jobs, 0, MAX_FILES, 0666, "", 0);
+    assert(!scan_device_files(true) && file_count == MAX_FILES && !more_files);
+    numbered_files(jobs, MAX_FILES, MAX_FILES + 1, 0666, "", 0);
     assert(!scan_device_files(true) && file_count == MAX_FILES && more_files);
     check_slow_page();
     print_file_entry_t first[MAX_FILES];
     memcpy(first, file_entries, sizeof(first));
     file_offset = MAX_FILES;
-    job_type = DT_UNKNOWN;
-    metadata_reads = 0;
-    assert(!scan_device_files(false) && metadata_reads == MAX_FILES + 1);
-    job_type = DT_REG;
-    metadata_reads = 0;
-    assert(!scan_device_files(false) && file_count == 1 && !more_files);
-    assert(metadata_reads == MAX_FILES + 1);
+    const int types[] = {DT_UNKNOWN, DT_REG};
+    for (int i = 0; i < 2; ++i) {
+        job_type = types[i];
+        metadata_reads = 0;
+        assert(!scan_device_files(false) && metadata_reads == MAX_FILES + 1);
+    }
+    assert(file_count == 1 && !more_files);
     job_type = -1;
     for (int i = 0; i < MAX_FILES; ++i)
         assert(strcmp(first[i].name, file_entries[0].name));
     for (int i = 0; i < file_count; ++i)
         assert(!strncmp(file_entries[i].path, "usb/job", 7));
-    for (int i = 0; i <= MAX_FILES; ++i) {
-        snprintf(name, sizeof(name), "usb/job%d.gcode", i);
-        assert(!unlink(name));
-    }
+    numbered_files(jobs, 0, MAX_FILES + 1, 0, NULL, 0);
     assert(!strcmp(scan_device_files(false), "print.no_files") && !file_count && !local_files);
     assert(!rmdir("usb"));
     assert(!strcmp(scan_device_files(false), "update.incomplete") && !file_count);
     file_offset = 0;
     assert(!scan_device_files(true) && file_count == 1 && local_files);
     /* Browse three local pages without switching to a newly inserted USB. */
-    for (int i = 0; i < MAX_FILES * 2; ++i) {
-        snprintf(name, sizeof(name), "local/job%d.gcode", i);
-        assert(!close(open(name, O_WRONLY | O_CREAT | O_EXCL, 0600)));
-    }
+    jobs = "local/job%d.gcode";
+    numbered_files(jobs, 0, MAX_FILES * 2, 0600, "", 0);
     assert(!scan_device_files(true) && file_count == MAX_FILES && more_files);
     assert(!mkdir("usb", 0700));
     assert(!close(open("usb/new.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
@@ -174,10 +166,7 @@ static void check_file_sources(void)
     file_offset = 0;
     assert(!scan_device_files(true) && file_count == 1 && !strcmp(file_entries[0].name, "new.gcode"));
     assert(!unlink("usb/new.gcode") && !rmdir("usb"));
-    for (int i = 0; i < MAX_FILES * 2; ++i) {
-        snprintf(name, sizeof(name), "local/job%d.gcode", i);
-        assert(!unlink(name));
-    }
+    numbered_files(jobs, 0, MAX_FILES * 2, 0, NULL, 0);
     fail_read = true;
     assert(!strcmp(scan_device_files(true), "print.local_incomplete") && !file_count && !fail_read);
     assert(!unlink("local/saved.gcode") && !rmdir("local"));

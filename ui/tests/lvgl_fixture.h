@@ -52,28 +52,57 @@ static inline void setup_test_display(lv_display_t *display, lv_display_flush_cb
     lv_display_set_flush_cb(display, flush);
 }
 
-/* A hidden page may still have the same text as the active one. */
-static inline lv_obj_t *find_label(lv_obj_t *object, const char *text)
+/* A hidden page may still have the same text as the active one. Only
+ * searches of the complete widget tree include hidden descendants. */
+static inline lv_obj_t *find_widget(lv_obj_t *object, const lv_obj_class_t *type,
+                                    const char *text, bool visible_only)
 {
-    if (lv_obj_is_hidden(object))
+    if (visible_only && lv_obj_is_hidden(object))
         return NULL;
-    if (lv_obj_check_type(object, &lv_label_class) && !strcmp(lv_label_get_text(object), text))
-        return object;
+    if (lv_obj_check_type(object, type)) {
+        if (type == &lv_label_class) {
+            if (!strcmp(lv_label_get_text(object), text))
+                return object;
+        } else if (!text || find_widget(object, &lv_label_class, text, visible_only)) {
+            return object;
+        }
+    }
     for (uint32_t i = 0; i < lv_obj_get_child_count(object); i++) {
-        lv_obj_t *label = find_label(lv_obj_get_child(object, i), text);
-        if (label)
-            return label;
+        lv_obj_t *found = find_widget(lv_obj_get_child(object, i), type, text, visible_only);
+        if (found)
+            return found;
     }
     return NULL;
 }
 
-static inline lv_obj_t *visible_button(const char *text)
+static inline bool has_text(lv_obj_t *object, const char *text)
 {
-    lv_obj_t *label = find_label(lv_screen_active(), text);
+    return find_widget(object, &lv_label_class, text, false) != NULL;
+}
+
+static inline lv_obj_t *find_label(lv_obj_t *object, const char *text)
+{
+    return find_widget(object, &lv_label_class, text, true);
+}
+
+static inline lv_obj_t *button_in(lv_obj_t *root, const char *text)
+{
+    lv_obj_t *label = find_label(root, text);
     assert(label);
     lv_obj_t *button = lv_obj_get_parent(label);
     assert(lv_obj_check_type(button, &lv_button_class));
     return button;
+}
+
+static inline lv_obj_t *visible_button(const char *text)
+{
+    return button_in(lv_screen_active(), text);
+}
+
+static inline void tap_enabled(lv_obj_t *button)
+{
+    assert(!lv_obj_is_disabled(button));
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
 }
 
 #endif

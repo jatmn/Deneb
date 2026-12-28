@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "command_format.h"
 #include "manual_request.h"
+#include "../../common/tests/fixture_file.h"
 #include "crc.h"
 #include <stdio.h>
 #include "gcode_control.h"
@@ -159,12 +160,10 @@ static void write_settings(const char *dir, const char *size, const char *older,
 {
     char path[128];
     snprintf(path, sizeof(path), "%s/uci", dir);
-    FILE *f = fopen(path, "w");
-    assert(f);
-    fprintf(f, "#!/bin/sh\n%s\n[ \"$2\" = show ] || exit 1\n"
-            "echo \"" DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='%s'\"\n"
-            "echo \"" DENEB_PROFILE_SECTION "nozzle_size='%s'\"\n", first, older, size);
-    assert(!fclose(f) && !chmod(path, 0700));
+    put_format(path, "w", "#!/bin/sh\n%s\n[ \"$2\" = show ] || exit 1\n"
+                          "echo \"" DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='%s'\"\n"
+                          "echo \"" DENEB_PROFILE_SECTION "nozzle_size='%s'\"\n", first, older, size);
+    assert(!chmod(path, 0700));
 }
 
 static void set_nozzle(const char *dir, const char *size)
@@ -301,8 +300,7 @@ static void check_park(const char *dir)
     char path[128], reply[128];
     snprintf(path, sizeof(path), "%s/feed.gcode", dir);
     for (size_t i = 0; i < sizeof(extrusions) / sizeof(extrusions[0]); i++) {
-        FILE *f = fopen(path, "w");
-        assert(f && fputs(extrusions[i], f) >= 0 && !fclose(f));
+        put(path, extrusions[i]);
         assert(deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)) < 0);
         assert(!svc.gcode_queue_active && !*sent_lines() && !unlink(path));
     }

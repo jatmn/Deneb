@@ -32,6 +32,15 @@ awk '
 ' "$installer" > "$installer_lib"
 sh -n "$installer_lib"
 
+expect_refusal() {
+    refusal_message=$1
+    shift
+    if "$@" >/dev/null 2>&1; then
+        echo "$refusal_message" >&2
+        exit 1
+    fi
+}
+
 run_patch_suite() {
     suite_dir=$1
     cygnus_root="$suite_dir/cygnus"
@@ -53,9 +62,9 @@ run_patch_suite() {
     # shellcheck disable=SC2016
     PATCH_NEW='active Deneb block & \1 $1
 '
-    printf '%s' "$PATCH_NEW" > "$suite_dir/unit.want"
     check_replacement() {
         printf '%s' "$2" > "$u_in"
+        printf '%s' "${3-$PATCH_NEW}" > "$suite_dir/unit.want"
         patch_replace_known_block "$u_in" "$u_out" "$1 fixture"
         cmp -s "$u_out" "$suite_dir/unit.want"
     }
@@ -67,10 +76,7 @@ run_patch_suite() {
     PATCH_OLD1='old_token'
     PATCH_OLD2=''
     PATCH_NEW='new_token'
-    printf 'prefix old_token suffix' > "$u_in"
-    patch_replace_known_block "$u_in" "$u_out" "no-newline fixture"
-    printf 'prefix new_token suffix' > "$suite_dir/unit.want"
-    cmp -s "$u_out" "$suite_dir/unit.want"
+    check_replacement no-newline 'prefix old_token suffix' 'prefix new_token suffix'
 
     # Normalize CRLF and lone-CR input to LF just like Python Path.read_text().
     PATCH_OLD1='active stock block
@@ -112,10 +118,7 @@ EOF
     done
 
     # Reject truncated staging writes (for example BusyBox awk under ENOSPC/ulimit -f).
-    printf 'active stock block\n' > "$u_in"
-    PATCH_OLD1='active stock block
-'
-    PATCH_OLD2=''
+    printf '%s' "$PATCH_OLD1" > "$u_in"
     PATCH_NEW=$(awk 'BEGIN { for (i = 0; i < 40; i++) printf "0123456789abcdef0123456789abcdef\n" }')
     if ( ulimit -f 1 && patch_replace_known_block "$u_in" "$u_out" "truncated write" ) >/dev/null 2>&1; then
         echo "truncated staging write was accepted" >&2
@@ -129,14 +132,9 @@ EOF
     verify_diag=$(patch_verify_staged_output "$u_out" "${u_out}.len" "mismatch fixture" 2>&1) || verify_rc=$?
     [ "$verify_rc" -ne 0 ]
     printf '%s\n' "$verify_diag" | grep -Fq 'expected 999, actual 5'
-    if patch_verify_staged_output "$u_out" "${u_out}.len" "mismatch fixture" >/dev/null 2>&1; then
-        echo "missing length file was accepted" >&2
-        exit 1
-    fi
+    expect_refusal "missing length file was accepted" patch_verify_staged_output "$u_out" "${u_out}.len" "mismatch fixture"
 
     # Reject unknown, ambiguous, and duplicate blocks.
-    PATCH_OLD1='active stock block
-'
     PATCH_OLD2='legacy Deneb block
 '
     PATCH_NEW='active Deneb block
@@ -382,17 +380,11 @@ EOF
     # Missing file and unknown layout fail closed without mutating files.
     populate_stock_tree stock
     rm -f "$cygnus_root/menu/screens/main_menu_page.py"
-    if patch_stock_cygnus_files preflight >/dev/null 2>&1; then
-        echo "missing stock file was accepted" >&2
-        exit 1
-    fi
+    expect_refusal "missing stock file was accepted" patch_stock_cygnus_files preflight
 
     populate_stock_tree stock
     printf 'unknown stock content\n' > "$cygnus_root/menu/screens/main_menu_page.py"
-    if patch_stock_cygnus_files apply >/dev/null 2>&1; then
-        echo "unknown stock layout was accepted" >&2
-        exit 1
-    fi
+    expect_refusal "unknown stock layout was accepted" patch_stock_cygnus_files apply
     cmp -s "$navigator_file" "$suite_dir/nav.before"
 
     # Rollback restores already-written files when a later write fails (non-root hosts).
@@ -401,10 +393,7 @@ EOF
         cp "$navigator_file" "$suite_dir/nav.rb"
         cp "$browse_file" "$suite_dir/browse.rb"
         chmod 0444 "$handler_path"
-        if patch_stock_cygnus_files apply >/dev/null 2>&1; then
-            echo "apply unexpectedly succeeded on read-only target" >&2
-            exit 1
-        fi
+        expect_refusal "apply unexpectedly succeeded on read-only target" patch_stock_cygnus_files apply
         chmod 0644 "$handler_path"
         cmp -s "$navigator_file" "$suite_dir/nav.rb"
         cmp -s "$browse_file" "$suite_dir/browse.rb"

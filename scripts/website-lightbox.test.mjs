@@ -197,35 +197,68 @@ function createHarness({ clipboard, hash = '', readyState = 'complete' } = {}) {
   return { body: document.body, document, window, boot, flushTimers, downloads, execCalls };
 }
 
-function buildGallery(body) {
+function gallery(published = false) {
+  const { body, boot } = createHarness();
   const bar = body.appendChild(new FakeElement('div', { 'data-screen-filters': '' }));
-  const btnAll = bar.appendChild(new FakeElement('button', { 'data-filter': 'all', class: 'is-active' }, 'All'));
-  const btnPrint = bar.appendChild(new FakeElement('button', { 'data-filter': 'printing' }, 'Printing'));
-  const btnSet = bar.appendChild(new FakeElement('button', { 'data-filter': 'settings' }, 'Settings'));
+  const buttons = {};
+  function filter(group, label, attrs = {}) {
+    buttons[group] = bar.appendChild(new FakeElement('button', { 'data-filter': group, ...attrs }, label));
+  }
+  if (published) {
+    for (const [, group] of guide.matchAll(/data-filter="([^"]+)"/g)) filter(group, group);
+  } else {
+    filter('all', 'All', { class: 'is-active' });
+    filter('printing', 'Printing');
+    filter('settings', 'Settings');
+  }
   const search = bar.appendChild(new FakeElement('input', { 'data-screen-search': '' }));
   const count = body.appendChild(new FakeElement('span', { 'data-screen-count': '' }));
-  const empty = body.appendChild(new FakeElement('p', { 'data-screen-empty': '', hidden: true }));
-
+  const empty = !published && body.appendChild(new FakeElement('p', { 'data-screen-empty': '', hidden: true }));
   const catalog = body.appendChild(new FakeElement('div', { class: 'deneb-catalog' }));
-  const addCard = (cat, href, title, desc) => {
-    const card = catalog.appendChild(new FakeElement('article', { class: 'deneb-screen', 'data-category': cat }));
+  const cards = [];
+  function addCard(category, href, title, caption, zoomText, after) {
+    const card = catalog.appendChild(new FakeElement('article', { class: 'deneb-screen', 'data-category': category }));
     const link = card.appendChild(new FakeElement('a', {
-      class: 'deneb-zoom',
-      href,
-      'data-title': title,
-      'data-caption': desc,
-    }));
+      class: 'deneb-zoom', href, 'data-title': title, 'data-caption': caption,
+    }, zoomText));
     link.appendChild(new FakeElement('img'));
-    card.appendChild(new FakeElement('h3', {}, title));
-    card.appendChild(new FakeElement('p', {}, desc));
-    return { card, link };
-  };
+    if (published) {
+      // Only visible text participates in search. Keep attributes separate.
+      card.appendChild(new FakeElement('div', {}, after));
+    } else {
+      card.appendChild(new FakeElement('h3', {}, title));
+      card.appendChild(new FakeElement('p', {}, caption));
+    }
+    cards.push({ card, link, href });
+  }
+  if (published) {
+    const articles = /<article class="deneb-screen" data-category="([^"]+)">([\s\S]*?)<\/article>/g;
+    for (const [, category, inner] of guide.matchAll(articles)) {
+      const [, attrs, zoomInner] = inner.match(/<a class="deneb-zoom" ([^>]*)>([\s\S]*?)<\/a>/);
+      const attr = name => attrs.match(new RegExp(name + '="([^"]*)"'))[1];
+      addCard(category, attr('href'), attr('data-title'), attr('data-caption'),
+        visibleText(zoomInner), visibleText(inner.slice(inner.indexOf('</a>') + 4)));
+    }
+  } else {
+    addCard('printing', '/images/screens/home.png', 'Home', 'Root menu');
+    addCard('printing', '/images/screens/status.png', 'Status', 'Print progress');
+    addCard('settings', '/images/screens/network.png', 'Network', 'Wi-Fi import');
+  }
+  boot();
+  const dialog = body.children.find(c => c.tagName === 'DIALOG');
+  assert.ok(dialog);
+  return { buttons, search, count, empty, cards, dialog,
+    titleEl: dialog.querySelector('.deneb-zoom-title'),
+    countEl: dialog.querySelector('.deneb-zoom-count'),
+    nextBtn: dialog.querySelector('[data-step="1"]') };
+}
 
-  const c1 = addCard('printing', '/images/screens/home.png', 'Home', 'Root menu');
-  const c2 = addCard('printing', '/images/screens/status.png', 'Status', 'Print progress');
-  const c3 = addCard('settings', '/images/screens/network.png', 'Network', 'Wi-Fi import');
-
-  return { bar, btnAll, btnPrint, btnSet, search, count, empty, cards: [c1, c2, c3] };
+function networkForms(kinds, options) {
+  const harness = createHarness(options);
+  const forms = { harness };
+  for (const kind of kinds) forms[kind] = buildNetForm(harness.body, kind);
+  harness.boot();
+  return forms;
 }
 
 function buildNetForm(body, kind) {
@@ -264,17 +297,9 @@ function buildNetForm(body, kind) {
 }
 
 test('lightbox opens, steps with prev/next and arrow keys, and hides nav for a single visible screen', () => {
-  const h = createHarness();
-  const g = buildGallery(h.body);
-  h.boot();
-
-  const dialog = h.body.children.find((c) => c.tagName === 'DIALOG');
-  assert.ok(dialog);
-  const titleEl = dialog.querySelector('.deneb-zoom-title');
-  const countEl = dialog.querySelector('.deneb-zoom-count');
+  const g = gallery();
+  const { dialog, titleEl, countEl, nextBtn } = g;
   const navEl = dialog.querySelector('.deneb-zoom-nav');
-  const nextBtn = dialog.querySelector('[data-step="1"]');
-
   const ev = g.cards[0].link.dispatch('click');
   assert.equal(ev.defaultPrevented, true);
   assert.equal(dialog.open, true);
@@ -293,7 +318,7 @@ test('lightbox opens, steps with prev/next and arrow keys, and hides nav for a s
   assert.equal(dialog.open, false);
 
   // Filter down to a single screen and verify single-screen nav hides cleanly.
-  g.btnSet.click();
+  g.buttons.settings.click();
   assert.equal(g.count.textContent, 'Showing 1 of 3');
   g.cards[2].link.dispatch('click');
   assert.equal(titleEl.textContent, 'Network');
@@ -328,77 +353,29 @@ test('every touchscreen capture is a native 320×240 PNG linked from the guide',
 });
 
 test('gallery filter combines category and search query and handles both positive matches and empty state', () => {
-  const h = createHarness();
-  const g = buildGallery(h.body);
-  h.boot();
-
-  g.btnPrint.click();
-  assert.equal(g.cards[0].card.hidden, false);
-  assert.equal(g.cards[1].card.hidden, false);
-  assert.equal(g.cards[2].card.hidden, true);
-  assert.equal(g.btnPrint.classList.contains('is-active'), true);
-  assert.equal(g.btnAll.classList.contains('is-active'), false);
-
-  // Positive match: known title/caption inside selected category stays visible.
-  g.search.value = 'Status';
-  g.search.dispatch('input');
-  assert.equal(g.count.textContent, 'Showing 1 of 3');
-  assert.equal(g.cards[0].card.hidden, true);
-  assert.equal(g.cards[1].card.hidden, false);
-  assert.equal(g.cards[2].card.hidden, true);
-  assert.equal(g.empty.hidden, true);
-
-  // Switching category to settings excludes Status even though it matches the query.
-  g.btnSet.click();
-  assert.equal(g.count.textContent, 'Showing 0 of 3');
-  assert.equal(g.empty.hidden, false);
-
-  // Positive match in settings category.
-  g.search.value = 'network';
-  g.search.dispatch('input');
-  assert.equal(g.count.textContent, 'Showing 1 of 3');
-  assert.equal(g.cards[2].card.hidden, false);
-  assert.equal(g.empty.hidden, true);
-
-  // Negative case: nonexistent query reveals empty state.
-  g.search.value = 'nonexistent-screen';
-  g.search.dispatch('input');
-  assert.equal(g.count.textContent, 'Showing 0 of 3');
-  assert.equal(g.empty.hidden, false);
+  const g = gallery();
+  g.buttons.printing.click();
+  assert.equal(g.buttons.printing.classList.contains('is-active'), true);
+  assert.equal(g.buttons.all.classList.contains('is-active'), false);
+  function visible(...indices) {
+    g.cards.forEach(({ card }, i) => assert.equal(card.hidden, !indices.includes(i), 'card ' + i));
+  }
+  visible(0, 1);
+  // Changing category while searching must keep the query.
+  for (const [query, matches] of [['Status', [1]], [null, []], ['network', [2]], ['nonexistent-screen', []]]) {
+    if (query === null) g.buttons.settings.click();
+    else {
+      g.search.value = query;
+      g.search.dispatch('input');
+    }
+    assert.equal(g.count.textContent, 'Showing ' + matches.length + ' of 3');
+    visible(...matches);
+    assert.equal(g.empty.hidden, matches.length > 0);
+  }
 });
 
 function visibleText(html) {
   return html.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
-}
-
-function buildPublishedGallery(body) {
-  const bar = body.appendChild(new FakeElement('div', { 'data-screen-filters': '' }));
-  const buttons = {};
-  for (const [, group] of guide.matchAll(/data-filter="([^"]+)"/g)) {
-    buttons[group] = bar.appendChild(new FakeElement('button', { 'data-filter': group }, group));
-  }
-  const search = bar.appendChild(new FakeElement('input', { 'data-screen-search': '' }));
-  const count = body.appendChild(new FakeElement('span', { 'data-screen-count': '' }));
-  const catalog = body.appendChild(new FakeElement('div', { class: 'deneb-catalog' }));
-  const cards = [];
-  const articles = /<article class="deneb-screen" data-category="([^"]+)">([\s\S]*?)<\/article>/g;
-  for (const [, category, inner] of guide.matchAll(articles)) {
-    const [, attrs, zoomInner] = inner.match(/<a class="deneb-zoom" ([^>]*)>([\s\S]*?)<\/a>/);
-    const attr = (name) => attrs.match(new RegExp(`${name}="([^"]*)"`))[1];
-    const card = catalog.appendChild(new FakeElement('article', { class: 'deneb-screen', 'data-category': category }));
-    // Only text nodes count toward the search, as with the browser's textContent; attributes do not.
-    const link = card.appendChild(new FakeElement('a', {
-      class: 'deneb-zoom',
-      href: attr('href'),
-      'data-title': attr('data-title'),
-      'data-caption': attr('data-caption'),
-    }, visibleText(zoomInner)));
-    link.appendChild(new FakeElement('img'));
-    const after = inner.slice(inner.indexOf('</a>') + 4);
-    card.appendChild(new FakeElement('div', {}, visibleText(after)));
-    cards.push({ card, link, href: attr('href') });
-  }
-  return { buttons, search, count, cards };
 }
 
 test('searching the published gallery for setup keeps every first-run screen in order and reachable in the lightbox', () => {
@@ -409,15 +386,9 @@ test('searching the published gallery for setup keeps every first-run screen in 
     ['/images/screens/setup-unsaved.png', 'Setup could not be saved'],
   ];
   for (const group of ['all', 'settings']) {
-    const h = createHarness();
-    const g = buildPublishedGallery(h.body);
-    h.boot();
-    const dialog = h.body.children.find((c) => c.tagName === 'DIALOG');
-    const titleEl = dialog.querySelector('.deneb-zoom-title');
+    const g = gallery(true);
+    const { dialog, titleEl, countEl, nextBtn } = g;
     const captionEl = dialog.querySelector('.deneb-zoom-caption');
-    const countEl = dialog.querySelector('.deneb-zoom-count');
-    const nextBtn = dialog.querySelector('[data-step="1"]');
-
     g.buttons[group].click();
     g.search.value = 'setup';
     g.search.dispatch('input');
@@ -441,10 +412,8 @@ test('the setup network card states the installed warning without the screenshot
   const locale = readFileSync(new URL('../ui/src/locale.c', import.meta.url), 'utf8');
   const [, warning] = locale.match(/\{"setup\.trust", "([^"]*)"\}/);
   const [, password] = warning.match(/default root password \((\w+)\)/);
-  const h = createHarness();
-  const g = buildPublishedGallery(h.body);
-  h.boot();
-  const dialog = h.body.children.find((c) => c.tagName === 'DIALOG');
+  const g = gallery(true);
+  const { dialog } = g;
   const card = g.cards.find((c) => c.href === '/images/screens/setup-network.png');
   card.link.dispatch('click');
   const zoom = dialog.querySelector('.deneb-zoom-caption').textContent;
@@ -458,10 +427,7 @@ test('the setup network card states the installed warning without the screenshot
 });
 
 test('builders reject malformed network syntax and firmware parser buffer overruns', () => {
-  const h = createHarness();
-  const wifi = buildNetForm(h.body, 'wifi');
-  const eth = buildNetForm(h.body, 'eth');
-  h.boot();
+  const { wifi, eth } = networkForms(['wifi', 'eth']);
 
   // An SSID is at most 32 bytes. Count UTF-8 bytes, not UTF-16 units.
   wifi.expectDownload('ssid', 'é'.repeat(16), true); // 32 UTF-8 bytes
@@ -486,20 +452,16 @@ test('builders reject malformed network syntax and firmware parser buffer overru
   wifi.presets.static.click();
   assert.equal(wifi.dlBtn.disabled, false);
 
-  wifi.expectDownload('ip', '999.168.1.1', false);
-
-  wifi.fields.ip.value = '10.0.0.50';
-  wifi.expectDownload('netmask', '255.0.255.0', false); // non-contiguous mask
-
-  wifi.fields.netmask.value = '255.255.255.0';
-  wifi.expectDownload('dns', '10.0.0.1 not-an-ip', false);
-
-  wifi.fields.dns.value = '10.0.0.1';
-  wifi.expectDownload('hostname', 'bad host!', false);
-
-  wifi.fields.hostname.value = 'Printer-3D-01';
-  wifi.expectDownload('ntp', 'bad ntp/host', false);
-
+  for (const [name, invalid, restored] of [
+    ['ip', '999.168.1.1', '10.0.0.50'],
+    ['netmask', '255.0.255.0', '255.255.255.0'], // non-contiguous mask
+    ['dns', '10.0.0.1 not-an-ip', '10.0.0.1'],
+    ['hostname', 'bad host!', 'Printer-3D-01'],
+    ['ntp', 'bad ntp/host'],
+  ]) {
+    wifi.expectDownload(name, invalid, false);
+    if (restored) wifi.fields[name].value = restored;
+  }
   wifi.expectDownload('ntp', '0.us.pool.ntp.org 1.us.pool.ntp.org', true);
 
   // Ethernet malformed gateway blocks export.
@@ -517,9 +479,7 @@ test('clipboard writes are serialized so newer configs commit last and edits can
       return new Promise((resolve, reject) => { copies.push({ resolve, reject }); });
     },
   };
-  const h = createHarness({ clipboard });
-  const f = buildNetForm(h.body, 'eth');
-  h.boot();
+  const { eth: f, harness: h } = networkForms(['eth'], { clipboard });
 
   // First copy starts immediately with ip=192.168.1.100.
   f.copyBtn.click();
@@ -563,11 +523,9 @@ test('clipboard writes are serialized so newer configs commit last and edits can
   assert.equal(f.copyBtn.textContent, 'Copy');
 
   // Verify non-overlapping Clipboard API rejection uses the execCommand fallback.
-  const h2 = createHarness({
+  const { eth: f2, harness: h2 } = networkForms(['eth'], {
     clipboard: { writeText: () => Promise.reject(new Error('denied')) },
   });
-  const f2 = buildNetForm(h2.body, 'eth');
-  h2.boot();
   f2.copyBtn.click();
   await Promise.resolve();
   await Promise.resolve();
@@ -576,9 +534,7 @@ test('clipboard writes are serialized so newer configs commit last and edits can
 });
 
 test('wifi builder blocks blank SSID, omits static-only fields in DHCP mode, and clears stale presets on edit', () => {
-  const h = createHarness();
-  const f = buildNetForm(h.body, 'wifi');
-  h.boot();
+  const { wifi: f, harness: h } = networkForms(['wifi']);
 
   // Clearing SSID disables export and avoids emitting an invalid config without ssid=.
   f.edit('ssid', '   ');
@@ -615,9 +571,7 @@ test('wifi builder blocks blank SSID, omits static-only fields in DHCP mode, and
 });
 
 test('ethernet builder omits DNS/netmask/gateway when IP is cleared and supports DHCP reset preset', () => {
-  const h = createHarness();
-  const f = buildNetForm(h.body, 'eth');
-  h.boot();
+  const { eth: f } = networkForms(['eth']);
 
   f.edit('ip', '');
   assert.equal(f.copyBtn.disabled, false);
@@ -632,10 +586,7 @@ test('ethernet builder omits DNS/netmask/gateway when IP is cleared and supports
 });
 
 test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP lists to spaces', () => {
-  const h = createHarness();
-  const wifi = buildNetForm(h.body, 'wifi');
-  const eth = buildNetForm(h.body, 'eth');
-  h.boot();
+  const { wifi, eth } = networkForms(['wifi', 'eth']);
 
   // Auto + short password infers psk2 -> must be rejected.
   wifi.fields.encryption.value = 'auto';
@@ -664,17 +615,16 @@ test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP li
   wifi.fields.encryption.value = 'auto';
   wifi.fields.password.value = 'ValidPass123';
   wifi.fields.ip.value = '10.0.0.50';
-  wifi.fields.dns.value = '1.1.1.1\t8.8.8.8,9.9.9.9';
-  wifi.expectDownload('ntp', '0.us.pool.ntp.org\t1.us.pool.ntp.org', true);
-  assert.equal(wifi.output.textContent.includes('dns=1.1.1.1 8.8.8.8 9.9.9.9\n'), true);
-  assert.equal(wifi.output.textContent.includes('ntp=0.us.pool.ntp.org 1.us.pool.ntp.org\n'), true);
-  assert.equal(wifi.output.textContent.includes('\t'), false);
-
-  eth.fields.dns.value = '8.8.8.8\t8.8.4.4';
-  eth.expectDownload('ntp', '0.us.pool.ntp.org\t1.us.pool.ntp.org', true);
-  assert.equal(eth.output.textContent.includes('dns=8.8.8.8 8.8.4.4\n'), true);
-  assert.equal(eth.output.textContent.includes('ntp=0.us.pool.ntp.org 1.us.pool.ntp.org\n'), true);
-  assert.equal(eth.output.textContent.includes('\t'), false);
+  for (const [form, dns, expected] of [
+    [wifi, '1.1.1.1\t8.8.8.8,9.9.9.9', '1.1.1.1 8.8.8.8 9.9.9.9'],
+    [eth, '8.8.8.8\t8.8.4.4', '8.8.8.8 8.8.4.4'],
+  ]) {
+    form.fields.dns.value = dns;
+    form.expectDownload('ntp', '0.us.pool.ntp.org\t1.us.pool.ntp.org', true);
+    assert.equal(form.output.textContent.includes('dns=' + expected + '\n'), true);
+    assert.equal(form.output.textContent.includes('ntp=0.us.pool.ntp.org 1.us.pool.ntp.org\n'), true);
+    assert.equal(form.output.textContent.includes('\t'), false);
+  }
 });
 
 test('OS fragment hash waits for DOMContentLoaded after deferred Hextra tabs init and handles hashchange', () => {

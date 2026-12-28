@@ -42,12 +42,6 @@ static lv_obj_t *button(const char *key)
     return visible_button(locale_get(key));
 }
 
-static void click(lv_obj_t *btn)
-{
-    assert(!lv_obj_is_disabled(btn));
-    lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
-}
-
 static void visible(lv_obj_t *obj)
 {
     lv_area_t rect;
@@ -97,7 +91,7 @@ static void wait_readback(int expected, bool warning)
 
 static void choose_and_check(const char *option, int expected, bool warning)
 {
-    click(button(option));
+    tap_enabled(button(option));
     wait_readback(expected, warning);
 }
 
@@ -112,7 +106,7 @@ static void open_page(const char *key)
     visible(row);
     assert(find_label(row, !strcmp(key, "settings.touch_sound") ? LV_SYMBOL_VOLUME_MID :
                            !strcmp(key, "settings.startup_sound") ? LV_SYMBOL_AUDIO : LV_SYMBOL_WARNING));
-    click(row);
+    tap_enabled(row);
     assert(!strcmp(screen_mgr_current_name(), key));
 }
 
@@ -180,7 +174,7 @@ int main(int argc, char **argv)
     assert(!writes && access(RECORD, F_OK));
 
     hold = true;
-    click(button("diagnostics.on"));
+    tap_enabled(button("diagnostics.on"));
     assert(lv_obj_is_disabled(button("diagnostics.off")));
     lv_obj_send_event(button("diagnostics.off"), LV_EVENT_CLICKED, NULL);
     screen_mgr_pop();

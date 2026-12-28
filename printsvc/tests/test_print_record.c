@@ -9,7 +9,7 @@
 #include "service.h"
 #include "status_state.h"
 
-#include "fixture_file.h"
+#include "../../common/tests/fixture_file.h"
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>

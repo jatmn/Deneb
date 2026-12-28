@@ -238,10 +238,9 @@ static void check_busy(void)
     close_prompt_screen();
     printing = false;
 
-    bool *flags[] = {&printing, &stopping, &disconnected};
-    for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+    for (size_t i = 0; i < sizeof(busy_states) / sizeof(busy_states[0]); ++i) {
         open_offer();
-        *flags[i] = true;
+        *busy_states[i] = true;
         tap(dialog.confirm);
         assert(status_is("format.unavailable") && !confirm_enabled() && !formats);
         /* The capacity preview stays visible when a busy printer invalidates the offer. */
@@ -249,7 +248,7 @@ static void check_busy(void)
         lv_obj_update_layout(card);
         assert(!lv_obj_get_scroll_bottom(card) && lv_obj_get_y2(card) < lv_obj_get_y(dialog.status));
         assert(lv_obj_get_y2(dialog.warning) < lv_obj_get_y(dialog.plan));
-        *flags[i] = false;
+        *busy_states[i] = false;
         tap(dialog.confirm);
         assert(!formats);
         close_prompt_screen();

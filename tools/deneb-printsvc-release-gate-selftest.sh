@@ -35,9 +35,8 @@ expect_failure() {
     label="$1"
     pattern="$2"
     channel="$3"
-    shift 3
     if env DENEB_RELEASE_CHANNEL="$channel" DENEB_PACKAGE_VERSION_OVERRIDE="$PACKAGE_VERSION" \
-        "$@" sh "$BUILD_PACKAGE" "$bin/deneb-ui" "$bin/deneb-api" "$bin/lighttpd" \
+        sh "$BUILD_PACKAGE" "$bin/deneb-ui" "$bin/deneb-api" "$bin/lighttpd" \
         "$bin/deneb-mdns" "$bin/deneb-printsvc" "$bin/deneb-dfsvc" > "$TMP_DIR/$label.out" 2>&1; then
         cat "$TMP_DIR/$label.out"
         echo "FAIL: expected release-gate failure: $label" >&2
@@ -81,27 +80,21 @@ expect_failure invalid_channel \
 expect_failure stable_missing_summaries \
     'non-experimental native printsvc builds require DENEB_PRINTSVC_STOCK_SUMMARY and DENEB_PRINTSVC_NATIVE_SUMMARY' stable
 
-expect_failure nightly_missing_stock_summary \
-    'stock printsvc smoke summary not found' nightly \
-    DENEB_PRINTSVC_STOCK_SUMMARY="$TMP_DIR/missing-stock.summary" \
-    DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/missing-native.summary"
+# Advance one input at a time. The next failure identifies which
+# summary the builder reached after it accepted the preceding one.
+export DENEB_PRINTSVC_STOCK_SUMMARY="$TMP_DIR/missing-stock.summary"
+export DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/missing-native.summary"
+expect_failure nightly_missing_stock_summary 'stock printsvc smoke summary not found' nightly
 
-touch "$TMP_DIR/stock.summary"
-expect_failure nightly_missing_native_summary \
-    'native printsvc smoke summary not found' nightly \
-    DENEB_PRINTSVC_STOCK_SUMMARY="$TMP_DIR/stock.summary" \
-    DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/missing-native.summary"
+DENEB_PRINTSVC_STOCK_SUMMARY="$TMP_DIR/stock.summary"
+touch "$DENEB_PRINTSVC_STOCK_SUMMARY"
+expect_failure nightly_missing_native_summary 'native printsvc smoke summary not found' nightly
 
-touch "$TMP_DIR/native.summary"
-expect_failure nightly_invalid_stock_summary \
-    'summary file missing or empty' nightly \
-    DENEB_PRINTSVC_STOCK_SUMMARY="$TMP_DIR/stock.summary" \
-    DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/native.summary"
+DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/native.summary"
+touch "$DENEB_PRINTSVC_NATIVE_SUMMARY"
+expect_failure nightly_invalid_stock_summary 'summary file missing or empty' nightly
 
-write_valid_stock_summary "$TMP_DIR/stock.summary"
-expect_failure nightly_invalid_native_summary \
-    'summary file missing or empty' nightly \
-    DENEB_PRINTSVC_STOCK_SUMMARY="$TMP_DIR/stock.summary" \
-    DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/native.summary"
+write_valid_stock_summary "$DENEB_PRINTSVC_STOCK_SUMMARY"
+expect_failure nightly_invalid_native_summary 'summary file missing or empty' nightly
 
 echo "deneb-printsvc release gate selftest passed"

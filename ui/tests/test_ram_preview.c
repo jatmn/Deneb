@@ -7,6 +7,7 @@ static void thumbnail_published(void);
 #include "../src/screens/screen_print.c"
 #include "backend_comm.h"
 #include "net_utils.h"
+#include "binary_fixture.h"
 #include "tls_fixture.h"
 #include "usb_media.h"
 #include "lvgl_fixture.h"
@@ -307,16 +308,6 @@ static void select_row(unsigned rows, int row, const char *name)
     assert(lv_obj_get_child_count(content) == rows);
     lv_obj_send_event(lv_obj_get_child(content, row), LV_EVENT_CLICKED, NULL);
     assert(!strcmp(screen_mgr_current_name(), name));
-}
-
-static bool has_text(lv_obj_t *obj, const char *text)
-{
-    if (lv_obj_check_type(obj, &lv_label_class) && !strcmp(lv_label_get_text(obj), text))
-        return true;
-    for (unsigned i = 0; i < lv_obj_get_child_count(obj); ++i)
-        if (has_text(lv_obj_get_child(obj, i), text))
-            return true;
-    return false;
 }
 
 /* A title label directly followed by its value in the same column. */
@@ -808,13 +799,9 @@ static void check_usb_review(void)
     tap_and_finish_scan(refresh);
     assert(has_text(root(), "caf\u00e9-\u661f-\U0001f31f.gcode"));
     assert(!unlink("usb/caf\u00e9-\u661f-\U0001f31f.gcode"));
-    char path[48];
     /* test.gcode plus 31 numbered jobs exactly fill the list. */
-    for (int i = 1; i < 32; ++i) {
-        snprintf(path, sizeof(path), "usb/test%d.gcode", i);
-        file = fopen(path, "wx");
-        assert(file && !fclose(file));
-    }
+    const char *jobs = "usb/test%d.gcode";
+    numbered_files(jobs, 1, 32, 0666, "", 0);
     tap_and_finish_scan(refresh);
     assert(lv_obj_get_child_count(lv_obj_get_child(root(), 1)) == 32);
     assert(!more_files && !file_offset);
@@ -933,10 +920,7 @@ static void check_usb_review(void)
     assert(!has_text(root(), "test.gcode") && has_text(root(), locale_get("update.incomplete")));
     assert(lv_obj_get_child_count(lv_obj_get_child(root(), 1)) == 1);
     assert(!unlink("fail-read"));
-    for (int i = 1; i < 32; ++i) {
-        snprintf(path, sizeof(path), "usb/test%d.gcode", i);
-        assert(!unlink(path));
-    }
+    numbered_files(jobs, 1, 32, 0, NULL, 0);
     tap_and_finish_scan(refresh);
     lv_obj_t *list = lv_obj_get_child(root(), 1);
     assert(lv_obj_get_child_count(list) == 1 && has_text(list, "test.gcode"));
@@ -1454,17 +1438,10 @@ static void check_update_info(void)
     }
     /* Fill the directory to the limit. The child must still perform only
      * two live identity checks while checking every candidate's mount. */
-    char path[32];
-    for (int i = 1; i < UPDATE_LIMIT; ++i) {
-        snprintf(path, sizeof(path), "usb/candidate%d", i);
-        fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
-        assert(fd >= 0 && write(fd, image, sizeof(image)) == sizeof(image) && !close(fd));
-    }
+    const char *candidates = "usb/candidate%d";
+    numbered_files(candidates, 1, UPDATE_LIMIT, 0600, image, sizeof(image));
     check_update_scan(scan, deneb_found(128));
-    for (int i = 1; i < UPDATE_LIMIT; ++i) {
-        snprintf(path, sizeof(path), "usb/candidate%d", i);
-        assert(!unlink(path));
-    }
+    numbered_files(candidates, 1, UPDATE_LIMIT, 0, NULL, 0);
     usb_present = false;
     screen_update.refresh();
     assert(has_text(root(), locale_get("preview.no_usb")));

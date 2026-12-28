@@ -39,15 +39,13 @@ static void release_reply(const char *text)
 
 static void check_release_button(void)
 {
-    const char client[] =
-        "#!/bin/sh\nset -eu\n"
-        "test \"$#\" = 1 && test \"$1\" = '--check-release' || exit 2\n"
-        "printf . >> release-called\n"
-        "test ! -f stall || exec /bin/sleep 3\n"
-        "test ! -f fail || exit 60\n"
-        "exec /bin/cat release-reply\n";
-    write_fixture("mock-release", client, sizeof(client) - 1);
-    assert(!chmod("mock-release", 0700));
+    script("mock-release",
+           "set -eu\n"
+           "test \"$#\" = 1 && test \"$1\" = '--check-release' || exit 2\n"
+           "printf . >> release-called\n"
+           "test ! -f stall || exec /bin/sleep 3\n"
+           "test ! -f fail || exit 60\n"
+           "exec /bin/cat release-reply\n");
     release_reply("none\n\n200");
     lv_obj_t *page = lv_obj_create(lv_screen_active());
     add_release_button(page);
@@ -192,18 +190,11 @@ static void check_usb(void)
     assert(!unlink("usb/omega2.bin"));
     assert(!unlink("usb/old.deneb") && !unlink("usb/link.deneb") && !unlink("usb/pipe.deneb"));
     screen_mgr_pop();
-    char path[32];
-    for (int i = 0; i < 129; i++) {
-        if (i == 128)
-            assert(count_candidates() == 0);
-        snprintf(path, sizeof(path), "usb/%d", i);
-        write_fixture(path, "", 0);
-    }
+    numbered_files("usb/%d", 0, 128, 0600, "", 0);
+    assert(count_candidates() == 0);
+    numbered_files("usb/%d", 128, 129, 0600, "", 0);
     assert(count_candidates() == -1);
-    for (int i = 0; i < 129; i++) {
-        snprintf(path, sizeof(path), "usb/%d", i);
-        assert(!unlink(path));
-    }
+    numbered_files("usb/%d", 0, 129, 0, NULL, 0);
     assert(!rmdir("usb"));
 }
 
@@ -311,10 +302,6 @@ static void check_usb_kinds(void)
 
 static uint64_t generation = 1;
 static bool busy, ssh = true, default_password, web_enabled, defaults, controller;
-static bool printing, stopping, disconnected;
-int backend_manual_action_allowed(void) { return !disconnected; }
-int backend_has_active_print_context(void) { return printing; }
-int backend_is_stop_print_inflight(void) { return stopping; }
 static enum reset_step next_step;
 static int fail_at = -1;
 static const char *const names[] = {
@@ -351,27 +338,12 @@ static bool simulate(enum reset_step step, uint64_t card)
     return true;
 }
 
-static void tap(lv_obj_t *button)
-{
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
-}
-
 static void attempt_refused(void)
 {
     tap(dialog.confirm);
     assert(!dialog.card && dialog.lock < 0 && next_step == SSH_OFF);
     assert(!access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK));
     tap(dialog.cancel);
-}
-
-static void button(int value, unsigned elapsed)
-{
-    const char *text = value == 1 ? "1\n" : value == 0 ? "0\n" : "?\n";
-    write_fixture(DENEB_RESET_INPUT, text, 2);
-    for (unsigned i = 0; i < elapsed; i += 50) {
-        lv_tick_inc(50);
-        sample_reset(NULL);
-    }
 }
 
 static void hold_and_release(void)
@@ -424,14 +396,13 @@ static void check_refusals(void)
     static const struct reset_executor fake = {idle_card, simulate};
     executor = &fake;
     check_button();
-    screen_mgr_push(&screen_factory_reset);
-    stopping = true;
-    attempt_refused();
-    stopping = false;
-    screen_mgr_push(&screen_factory_reset);
-    disconnected = true;
-    attempt_refused();
-    disconnected = false;
+    bool *const blocked[] = {&stopping, &disconnected};
+    for (size_t i = 0; i < sizeof(blocked) / sizeof(*blocked); ++i) {
+        screen_mgr_push(&screen_factory_reset);
+        *blocked[i] = true;
+        attempt_refused();
+        *blocked[i] = false;
+    }
     busy = true;
     screen_mgr_push(&screen_factory_reset);
     assert(!dialog.card);

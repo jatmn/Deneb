@@ -104,8 +104,7 @@ static void request(const char *frame)
 static void start_print(void)
 {
     char frame[64];
-    FILE *file = fopen(path, "w");
-    assert(file && fputs(job, file) >= 0 && !fclose(file));
+    put(path, job);
     snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\"}", path);
     request(frame);
 }
