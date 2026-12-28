@@ -90,14 +90,18 @@ run_linux() {
         "${evidence_args[@]}"
 }
 
+builder_failure() {
+    cat "$scratch/output" >&2
+    printf '%s\n' "$1" >&2
+    exit 1
+}
+
 check_failure() {
     local marker=$1
     shift
     : > "$EVIDENCE_CALLS"
     if "$@" > "$scratch/output" 2>&1 || ! grep -Fq -- "$marker" "$scratch/output"; then
-        cat "$scratch/output" >&2
-        printf 'Expected package builder to stop at %s\n' "$marker" >&2
-        exit 1
+        builder_failure "Expected package builder to stop at $marker"
     fi
     test -z "$(find "$fixture" -name '*.deneb' -print -quit)"
     diff -u "$scratch/expected" "$EVIDENCE_CALLS"
@@ -178,15 +182,10 @@ for audit in deneb-printsvc-release-gate-selftest.sh deneb-printsvc-integration-
 done
 export DENEB_PACKAGE_VERSION_OVERRIDE=fixture
 mkdir "$package.sbom.cdx.json"
-if run_linux > "$scratch/output" 2>&1; then
-    cat "$scratch/output" >&2
-    echo 'Expected SBOM publication to fail at the fixture output directory' >&2
-    exit 1
-fi
+run_linux > "$scratch/output" 2>&1 &&
+    builder_failure 'Expected SBOM publication to fail at the fixture output directory'
 if [ -e "$package.sha256" ] || grep -Fq 'Verified native-only print service package' "$scratch/output"; then
-    cat "$scratch/output" >&2
-    echo 'A failed SBOM write still published the package' >&2
-    exit 1
+    builder_failure 'A failed SBOM write still published the package'
 fi
 rmdir "$package.sbom.cdx.json"
 run_linux > "$scratch/output" 2>&1 || { cat "$scratch/output" >&2; exit 1; }
@@ -207,15 +206,17 @@ zmq_root="$build/zeromq-$ZMQ_VERSION"
 printf '%s\n' 'fixture header' > "$zmq_root/include/zmq.h"
 record_native_dependency libzmq "$zmq_root"
 native_dependency_verified libzmq "$zmq_root"
-if ZMQ_VERSION=0.0.0 native_dependency_verified libzmq "$zmq_root"; then
-    echo 'A receipt from a previous pin was accepted' >&2
-    exit 1
-fi
+expect_refusal() {
+    local reason=$1
+    shift
+    if "$@"; then
+        echo "$reason" >&2
+        exit 1
+    fi
+}
+ZMQ_VERSION=0.0.0 expect_refusal 'A receipt from a previous pin was accepted' native_dependency_verified libzmq "$zmq_root"
 printf '%s\n' 'changed fixture header' > "$zmq_root/include/zmq.h"
-if native_dependency_verified libzmq "$zmq_root"; then
-    echo 'A modified dependency tree was accepted' >&2
-    exit 1
-fi
+expect_refusal 'A modified dependency tree was accepted' native_dependency_verified libzmq "$zmq_root"
 echo 'PASS: mismatched pins and modified dependency inputs invalidate receipts'
 
 # A pinned toolchain receipt identifies the static runtimes in the SBOM.
@@ -238,10 +239,8 @@ write_fixture_sbom() {
 write_fixture_sbom
 grep -Fq "\"version\": \"$revision\"" "$package.sbom.cdx.json"
 grep -Fq "\"version\": \"$lvgl_revision\"" "$package.sbom.cdx.json"
-if grep -Fq "$MIPS_TOOLCHAIN_URL" "$package.sbom.cdx.json"; then
-    echo 'A toolchain receipt without a matching package receipt was accepted' >&2
-    exit 1
-fi
+expect_refusal 'A toolchain receipt without a matching package receipt was accepted' \
+    grep -Fq "$MIPS_TOOLCHAIN_URL" "$package.sbom.cdx.json"
 printf 'mips_runtime_receipt: %s\n' "$(mips_toolchain_key "$toolchain_root")" > "$scratch/manifest.txt"
 tar cf "$package" -C "$scratch" manifest.txt
 write_fixture_sbom
@@ -251,8 +250,6 @@ grep -Fq "pkg:generic/libstdc%2B%2B@$MIPS_TOOLCHAIN_GCC_VERSION" "$package.sbom.
 grep -Fq "pkg:generic/libgcc@$MIPS_TOOLCHAIN_GCC_VERSION" "$package.sbom.cdx.json"
 printf '%s\n' 'changed fixture runtime' > "$gcc_lib/libgcc_eh.a"
 write_fixture_sbom
-if grep -Fq "$MIPS_TOOLCHAIN_URL" "$package.sbom.cdx.json"; then
-    echo 'A modified static runtime retained pinned provenance in the SBOM' >&2
-    exit 1
-fi
+expect_refusal 'A modified static runtime retained pinned provenance in the SBOM' \
+    grep -Fq "$MIPS_TOOLCHAIN_URL" "$package.sbom.cdx.json"
 echo 'PASS: runtime SBOM provenance requires matching package and toolchain receipts'

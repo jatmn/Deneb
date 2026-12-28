@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
+#include "../../common/tests/fixture_file.h"
 #include "../src/locale.c"
 
 #include <assert.h>
@@ -14,10 +15,7 @@
 
 static void check_rejected_locale_path(const char *lang, const char *filename)
 {
-    FILE *file = fopen(filename, "w");
-    assert(file != NULL);
-    assert(fputs("{\"menu.status\":\"Unexpected locale\"}", file) >= 0);
-    assert(fclose(file) == 0);
+    put(filename, "{\"menu.status\":\"Unexpected locale\"}");
     assert(locale_set(lang) == 0);
     assert(strcmp(locale_current(), lang) == 0);
     assert(strcmp(locale_get("menu.status"), "Home") == 0);
@@ -133,15 +131,13 @@ static void test_overlay(void)
     assert(mkdtemp(directory) != NULL);
     assert(chdir(directory) == 0);
 
-    FILE *file = fopen("fixture.custom.json", "w");
-    assert(file != NULL);
-    assert(fputs("{\"menu.status\": \"Old value\",\n"
-                 "\"menu.status\": \"Home\",\n"
-                 "\"menu.settings\": \"Escaped \\\"quote\\\" \\u00c9\",\n"
-                 "\"menu.print\": \"Invalid \\u12xz\",\n"
-                 "\"extra.title\": \"Extra\\n%s and %s\",\n"
-                 "}", file) >= 0);
-    assert(fclose(file) == 0);
+    put("fixture.custom.json",
+        "{\"menu.status\": \"Old value\",\n"
+        "\"menu.status\": \"Home\",\n"
+        "\"menu.settings\": \"Escaped \\\"quote\\\" \\u00c9\",\n"
+        "\"menu.print\": \"Invalid \\u12xz\",\n"
+        "\"extra.title\": \"Extra\\n%s and %s\",\n"
+        "}");
 
     assert(locale_init("fixture.custom") == 0);
     assert(strcmp(locale_current(), "fixture.custom") == 0);
@@ -311,14 +307,15 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); i++) {
         check_catalog(languages[i].code);
         assert(locale_set(languages[i].code) == 0);
-        check_preview_text(!strcmp(languages[i].code, "en"));
-        check_setup_and_connections(!strcmp(languages[i].code, "en"));
+        bool english = !strcmp(languages[i].code, "en");
+        check_preview_text(english);
+        check_setup_and_connections(english);
         char material[128];
         assert(locale_format_s(material, sizeof(material), "material.set_fmt", "Sample PLA") == 0);
         assert(strstr(material, "Sample PLA"));
         assert(strcmp(locale_current(), languages[i].code) == 0);
         assert(strcmp(locale_get(key), languages[i].home) == 0);
-        check_material_guidance(!strcmp(languages[i].code, "en"));
+        check_material_guidance(english);
         assert(strstr(locale_get("usb.busy"), locale_get("menu.print")));
         const char *archive = locale_get("print.archive");
         assert(strstr(archive, "G-code") && strstr(archive, "USB"));
@@ -326,7 +323,6 @@ int main(int argc, char **argv)
         const char *usb = locale_get("update.incomplete");
         assert(*local && strcmp(local, "print.local_incomplete"));
         assert(*usb && strcmp(usb, "update.incomplete") && strcmp(local, usb));
-        bool english = !strcmp(languages[i].code, "en");
         const char *wifi = locale_get("network.wifi_ntp_restart_failed");
         const char *eth = locale_get("network.eth_ntp_restart_failed");
         assert(strcmp(wifi, eth) && strstr(wifi, "NTP") && strstr(eth, "NTP"));

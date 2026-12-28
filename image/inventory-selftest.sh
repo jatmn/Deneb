@@ -384,10 +384,17 @@ reject_sealed() {
     seal_build
     reject_new "$@"
 }
+# Every independent metadata fault starts with the default RAM profile.
+cp build/build-metadata.txt default-metadata
+reject_metadata() {
+    local edit=$1
+    shift
+    sed "$edit" default-metadata > build/build-metadata.txt
+    reject_sealed "$@"
+    cp default-metadata build/build-metadata.txt
+}
 reject_new no_sums
-sed -i "s/^deneb_commit=.*/deneb_commit=$unrelated/" build/build-metadata.txt
-reject_sealed unrelated
-sed -i "s/^deneb_commit=.*/deneb_commit=$commit/" build/build-metadata.txt
+reject_metadata "s/^deneb_commit=.*/deneb_commit=$unrelated/" unrelated
 seal_build
 cp build/SHA256SUMS original.sums
 # A later helper must not silently change the archive or run on mismatch.
@@ -415,18 +422,10 @@ for file in "$ram" "$manifest" openwrt.config build-metadata.txt sources.json; d
     mv backup "build/$file"
 done
 for rev in openwrt openwrt_packages_feed lvgl; do
-    cp build/build-metadata.txt backup
-    sed -i "s/^${rev}_commit=.*/${rev}_commit=$commit/" build/build-metadata.txt
-    reject_sealed "wrong-$rev"
-    mv backup build/build-metadata.txt
+    reject_metadata "s/^${rev}_commit=.*/${rev}_commit=$commit/" "wrong-$rev"
 done
-cp build/build-metadata.txt backup
-sed -i 's/deneb_worktree_dirty=false/deneb_worktree_dirty=true/' build/build-metadata.txt
-reject_sealed dirty
-cp backup build/build-metadata.txt
-echo 'deneb_commit=' >> build/build-metadata.txt
-reject_sealed duplicate_revision
-mv backup build/build-metadata.txt
+reject_metadata 's/deneb_worktree_dirty=false/deneb_worktree_dirty=true/' dirty
+reject_metadata "\$a\\deneb_commit=" duplicate_revision
 # Source records must cover exactly the installed packages, each with a
 # recipe, and name an archive only together with its digest.
 cp build/sources.json saved-sources
@@ -465,13 +464,10 @@ done
 jq -S . saved-info > build/build-info.json
 reject_sealed info-spacing 'version identity disagrees with the build'
 cp saved-info build/build-info.json
-cp build/build-metadata.txt backup
 for bad in 1.2.3 "0.0.0-test+${commit:0:12}.dirty" ''; do
-    sed -i "s/^deneb_version=.*/deneb_version=$bad/" build/build-metadata.txt
-    reject_sealed "metadata-version-$((++bad_info))"
+    reject_metadata "s/^deneb_version=.*/deneb_version=$bad/" "metadata-version-$((++bad_info))"
     grep -Eq 'version identity disagrees|invalid deneb_version' rejection.log
 done
-mv backup build/build-metadata.txt
 seal_build
 GZIP=-1 run a
 [[ ! -e a/source-tree.sh ]]
@@ -695,31 +691,20 @@ diff -r a stale
 flags_error='inconsistent RAM profile flags'
 image_error='RAM image name or size disagrees with build metadata'
 candidate_error='install candidate disagrees with profile or configuration'
-for key in ethernet_ram avr_probe device; do
-    profile ''
-    if [[ $key == ethernet_ram ]]; then
-        sed -i '/^ethernet_ram=/d' build/build-metadata.txt
-    else
-        sed -i "s/^$key=.*/$key=2/" build/build-metadata.txt
-    fi
-    reject_sealed "invalid_$key" "missing, duplicate or invalid $key"
+profile ''
+reject_metadata '/^ethernet_ram=/d' invalid_ethernet_ram 'missing, duplicate or invalid ethernet_ram'
+for key in avr_probe device; do
+    reject_metadata "s/^$key=.*/$key=2/" "invalid_$key" "missing, duplicate or invalid $key"
 done
-profile ''
-sed -i 's/^ramboot_image=.*/ramboot_image=other.bin/' build/build-metadata.txt
-reject_sealed wrong_name "$image_error"
-profile ''
-sed -i 's/^ramboot_bytes=.*/ramboot_bytes=1/' build/build-metadata.txt
-reject_sealed wrong_size "$image_error"
-profile ''
+reject_metadata 's/^ramboot_image=.*/ramboot_image=other.bin/' wrong_name "$image_error"
+reject_metadata 's/^ramboot_bytes=.*/ramboot_bytes=1/' wrong_size "$image_error"
 cp build/openwrt.config original.config
 sed -i '/DEVICE_/d' build/openwrt.config
 reject_sealed missing_device 'missing TARGET_ramips_mt76x8_DEVICE_ultimaker_um2-connect in the resolved build configuration'
 sed '/ROOTFS_INITRAMFS/d' original.config > build/openwrt.config
 reject_sealed missing_initramfs 'missing TARGET_ROOTFS_INITRAMFS in the resolved build configuration'
 mv original.config build/openwrt.config
-echo interactive_ram=0 >> build/build-metadata.txt
-reject_sealed duplicate_flag 'missing, duplicate or invalid interactive_ram'
-profile ''
+reject_metadata "\$a\\interactive_ram=0" duplicate_flag 'missing, duplicate or invalid interactive_ram'
 sed -i -e '/^ethernet_ram=/d' -e "s/^deneb_commit=.*/deneb_commit=$before_ethernet/" \
     -e "s/^deneb_version=.*/deneb_version=0.0.0-test+${before_ethernet:0:12}/" build/build-metadata.txt
 info "$before_ethernet" "0.0.0-test+${before_ethernet:0:12}" > build/build-info.json

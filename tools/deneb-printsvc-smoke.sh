@@ -30,10 +30,9 @@ RUN_BOOT_SYNC=0
 RUN_CLIENT_PROOF=0
 RUN_FIRMWARE_PROOF=0
 RUN_PARSER_SELFTEST=0
-MAKE_COMPLETE_FIXTURE=0
-MAKE_ACTIVE_FIXTURE=0
-MAKE_PREHEAT_ABORT_FIXTURE=0
-MAKE_REPRESENTATIVE_FIXTURE=0
+# A supplied empty path is still a fixture request. Never fall through to live phases.
+unset MAKE_COMPLETE_FIXTURE_PATH MAKE_ACTIVE_FIXTURE_PATH \
+    MAKE_PREHEAT_ABORT_FIXTURE_PATH MAKE_REPRESENTATIVE_FIXTURE_PATH
 PHYSICAL_OK="${DENEB_PRINTSVC_SMOKE_PHYSICAL_OK:-0}"
 PHYSICAL_BUNDLE_OK="${DENEB_PRINTSVC_SMOKE_PHYSICAL_BUNDLE_OK:-0}"
 JOB_PATH=""
@@ -42,12 +41,8 @@ CURA_JOB_PATH=""
 PREHEAT_ABORT_PATH=""
 ACTIVE_ABORT_PATH=""
 COMPLETE_JOB_PATH=""
-MAKE_COMPLETE_FIXTURE_PATH=""
 MAKE_COMPLETE_FIXTURE_CYCLES=80
-MAKE_ACTIVE_FIXTURE_PATH=""
 MAKE_ACTIVE_FIXTURE_CYCLES=120
-MAKE_PREHEAT_ABORT_FIXTURE_PATH=""
-MAKE_REPRESENTATIVE_FIXTURE_PATH=""
 MAKE_REPRESENTATIVE_FIXTURE_CYCLES=24
 MACRO_ACTION=""
 COMPLETION_TIMEOUT="${DENEB_PRINTSVC_SMOKE_COMPLETION_TIMEOUT:-300}"
@@ -200,45 +195,40 @@ while [ "$#" -gt 0 ]; do
             esac
             shift
             ;;
-        --make-complete-fixture|--make-active-fixture)
+        --make-complete-fixture|--make-active-fixture|--make-representative-fixture|--make-preheat-abort-fixture)
             [ "$#" -gt 1 ] || { echo "missing path after $1" >&2; exit 2; }
-            if [ "$1" = --make-active-fixture ]; then
-                MAKE_ACTIVE_FIXTURE=1
-                MAKE_ACTIVE_FIXTURE_PATH="$2"
-            else
-                MAKE_COMPLETE_FIXTURE=1
-                MAKE_COMPLETE_FIXTURE_PATH="$2"
-            fi
-            if [ "$#" -gt 2 ] && printf '%s' "$3" | grep -Eq '^[0-9]+$'; then
-                if [ "$1" = --make-active-fixture ]; then
-                    MAKE_ACTIVE_FIXTURE_CYCLES="$3"
-                else
-                    MAKE_COMPLETE_FIXTURE_CYCLES="$3"
-                fi
-                shift
-            fi
+            cycles=
+            case "$1" in
+                --make-preheat-abort-fixture) ;;
+                --make-representative-fixture)
+                    case "${3-}" in
+                        ''|*[!0-9]*) ;;
+                        *) cycles="$3" ;;
+                    esac
+                    ;;
+                *)
+                    if [ "$#" -gt 2 ] && printf '%s' "$3" | grep -Eq '^[0-9]+$'; then
+                        cycles="$3"
+                    fi
+                    ;;
+            esac
+            case "$1" in
+                --make-complete-fixture)
+                    MAKE_COMPLETE_FIXTURE_PATH="$2"
+                    MAKE_COMPLETE_FIXTURE_CYCLES="${cycles:-$MAKE_COMPLETE_FIXTURE_CYCLES}"
+                    ;;
+                --make-active-fixture)
+                    MAKE_ACTIVE_FIXTURE_PATH="$2"
+                    MAKE_ACTIVE_FIXTURE_CYCLES="${cycles:-$MAKE_ACTIVE_FIXTURE_CYCLES}"
+                    ;;
+                --make-representative-fixture)
+                    MAKE_REPRESENTATIVE_FIXTURE_PATH="$2"
+                    MAKE_REPRESENTATIVE_FIXTURE_CYCLES="${cycles:-$MAKE_REPRESENTATIVE_FIXTURE_CYCLES}"
+                    ;;
+                --make-preheat-abort-fixture) MAKE_PREHEAT_ABORT_FIXTURE_PATH="$2" ;;
+            esac
+            [ -z "$cycles" ] || shift
             shift
-            ;;
-        --make-preheat-abort-fixture)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --make-preheat-abort-fixture" >&2; exit 2; }
-            MAKE_PREHEAT_ABORT_FIXTURE=1
-            MAKE_PREHEAT_ABORT_FIXTURE_PATH="$1"
-            ;;
-        --make-representative-fixture)
-            shift
-            [ "$#" -gt 0 ] || { echo "missing path after --make-representative-fixture" >&2; exit 2; }
-            MAKE_REPRESENTATIVE_FIXTURE=1
-            MAKE_REPRESENTATIVE_FIXTURE_PATH="$1"
-            if [ "$#" -gt 1 ]; then
-                case "$2" in
-                    ''|*[!0-9]*) ;;
-                    *)
-                        MAKE_REPRESENTATIVE_FIXTURE_CYCLES="$2"
-                        shift
-                        ;;
-                esac
-            fi
             ;;
         --restart) RUN_RESTART=1 ;;
         --boot-sync) RUN_BOOT_SYNC=1 ;;
@@ -437,22 +427,22 @@ finish_fixture() {
     exit 0
 }
 
-if [ "$MAKE_COMPLETE_FIXTURE" = "1" ]; then
+if [ "${MAKE_COMPLETE_FIXTURE_PATH+set}" ]; then
     write_travel_fixture completion "$MAKE_COMPLETE_FIXTURE_PATH" "$MAKE_COMPLETE_FIXTURE_CYCLES"
     finish_fixture "$?" complete "$MAKE_COMPLETE_FIXTURE_PATH" G1_Z complete-job "$MAKE_COMPLETE_FIXTURE_CYCLES"
 fi
 
-if [ "$MAKE_ACTIVE_FIXTURE" = "1" ]; then
+if [ "${MAKE_ACTIVE_FIXTURE_PATH+set}" ]; then
     write_travel_fixture active "$MAKE_ACTIVE_FIXTURE_PATH" "$MAKE_ACTIVE_FIXTURE_CYCLES"
     finish_fixture "$?" active "$MAKE_ACTIVE_FIXTURE_PATH" G1_Z active-job "$MAKE_ACTIVE_FIXTURE_CYCLES"
 fi
 
-if [ "$MAKE_PREHEAT_ABORT_FIXTURE" = "1" ]; then
+if [ "${MAKE_PREHEAT_ABORT_FIXTURE_PATH+set}" ]; then
     write_preheat_abort_fixture "$MAKE_PREHEAT_ABORT_FIXTURE_PATH"
     finish_fixture "$?" preheat-abort "$MAKE_PREHEAT_ABORT_FIXTURE_PATH" M109_low_target preheat-abort
 fi
 
-if [ "$MAKE_REPRESENTATIVE_FIXTURE" = "1" ]; then
+if [ "${MAKE_REPRESENTATIVE_FIXTURE_PATH+set}" ]; then
     write_travel_fixture "representative XYZ" "$MAKE_REPRESENTATIVE_FIXTURE_PATH" "$MAKE_REPRESENTATIVE_FIXTURE_CYCLES"
     finish_fixture "$?" representative "$MAKE_REPRESENTATIVE_FIXTURE_PATH" G1_XYZ \
         "representative XYZ" "$MAKE_REPRESENTATIVE_FIXTURE_CYCLES"
@@ -562,10 +552,7 @@ http_status_code() {
         say "ERROR: no curl/wget available for status-code check $method $url"
         return 2
     fi
-    if [ -s "$body_file" ]; then
-        cat "$body_file" >>"$LOG"
-        printf '\n' >>"$LOG"
-    fi
+    append_response "$body_file"
     rm -f "$body_file"
     [ "$rc" = "0" ] || return "$rc"
     printf '%s\n' "$code"
@@ -1070,10 +1057,7 @@ printer_native_idle_flow_step() {
     while [ "$elapsed" -le "$timeout" ]; do
         http_get_capture /printer "$body_file"
         rc=$?
-        if [ -s "$body_file" ]; then
-            cat "$body_file" >>"$LOG"
-            printf '\n' >>"$LOG"
-        fi
+        append_response "$body_file"
         raw_body="$(cat "$body_file" 2>/dev/null || true)"
         body_value="$(sanitize_summary_value "$raw_body")"
         status_value="$(extract_status_value "$raw_body")"
@@ -1198,14 +1182,8 @@ wait_for_boot_sync() {
         status_value="$(extract_status_value "$raw_status")"
         status_body_value="$(sanitize_summary_value "$raw_status")"
 
-        if [ -s "$route_file" ]; then
-            cat "$route_file" >>"$LOG"
-            printf '\n' >>"$LOG"
-        fi
-        if [ -s "$status_file" ]; then
-            cat "$status_file" >>"$LOG"
-            printf '\n' >>"$LOG"
-        fi
+        append_response "$route_file"
+        append_response "$status_file"
         rm -f "$route_file" "$status_file"
 
         if [ "$route_rc" = "0" ] && [ "$status_rc" = "0" ] && \

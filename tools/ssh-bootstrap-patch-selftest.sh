@@ -14,15 +14,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if grep -Eiq '(^|[^A-Za-z0-9_])python3?([^A-Za-z0-9_]|$)' "$installer"; then
-    echo "packages/ssh-bootstrap/update.sh must not invoke Python" >&2
-    exit 1
-fi
+forbid_pattern() {
+    if grep "$2" "$3" "$4"; then
+        echo "$1" >&2
+        exit 1
+    fi
+}
 
-if grep -Eq 'DENEB_PATCH_AWK|DENEB_SSH_BOOTSTRAP_SOURCE_ONLY' "$installer"; then
-    echo "packages/ssh-bootstrap/update.sh must not expose test-only execution hooks" >&2
-    exit 1
-fi
+forbid_pattern "packages/ssh-bootstrap/update.sh must not invoke Python" \
+    -Eiq '(^|[^A-Za-z0-9_])python3?([^A-Za-z0-9_]|$)' "$installer"
+
+forbid_pattern "packages/ssh-bootstrap/update.sh must not expose test-only execution hooks" \
+    -Eq 'DENEB_PATCH_AWK|DENEB_SSH_BOOTSTRAP_SOURCE_ONLY' "$installer"
 
 installer_lib="$work_dir/update-lib.sh"
 awk '
@@ -458,27 +461,16 @@ for marker in 'ca-certificates gcc libc6-dev tar' 'bash tools/build-get-started.
         exit 1
     }
 done
-if grep -Eq 'apt-get install --no-install-recommends gcc libc6-dev tar' \
-    "$repo_root/README.md"; then
-    echo "README.md must not duplicate a shortened bootstrap apt recipe" >&2
-    exit 1
-fi
-if grep -Eiq 'python|pillow' "$repo_root/tools/build-get-started.sh"; then
-    echo "tools/build-get-started.sh must not depend on Python or Pillow" >&2
-    exit 1
-fi
+forbid_pattern "README.md must not duplicate a shortened bootstrap apt recipe" \
+    -Eq 'apt-get install --no-install-recommends gcc libc6-dev tar' "$repo_root/README.md"
+forbid_pattern "tools/build-get-started.sh must not depend on Python or Pillow" \
+    -Eiq 'python|pillow' "$repo_root/tools/build-get-started.sh"
 
 # Active package notes must describe framebuffer-only boot, not the retired
 # LVGL welcome timer. The installer must not still write that unused path.
-if grep -Fq 'automatically advance to the main UI after about 1 second' \
-    "$repo_root/packages/ssh-bootstrap/README.md"; then
-    echo "packages/ssh-bootstrap/README.md still documents the retired LVGL welcome timer" >&2
-    exit 1
-fi
-if grep -Eq 'deneb_boot = auto|/home/cygnus/menu/img/deneb_boot.png|show_welcome_link.py' \
-    "$installer"; then
-    echo "packages/ssh-bootstrap/update.sh still writes the unused Cygnus LVGL welcome path" >&2
-    exit 1
-fi
+forbid_pattern "packages/ssh-bootstrap/README.md still documents the retired LVGL welcome timer" \
+    -Fq 'automatically advance to the main UI after about 1 second' "$repo_root/packages/ssh-bootstrap/README.md"
+forbid_pattern "packages/ssh-bootstrap/update.sh still writes the unused Cygnus LVGL welcome path" \
+    -Eq 'deneb_boot = auto|/home/cygnus/menu/img/deneb_boot.png|show_welcome_link.py' "$installer"
 
 printf 'SSH bootstrap patch self-test: PASS\n'

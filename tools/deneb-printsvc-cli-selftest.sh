@@ -14,14 +14,17 @@ TMP_DIR="${TMPDIR:-/tmp}/deneb-printsvc-cli-selftest.$$"
 JOB_PATH="local-job.gcode"
 OUT="out.txt"
 
+fail() {
+    echo "FAIL: $1" >&2
+    if [ "$#" = 2 ]; then cat "$2" >&2; fi
+    exit 1
+}
+
 # Resolve the binary before the cd below, including relative PATH entries.
 case "$PRINTSVC" in
     */*) ;;
     *)
-        if ! PRINTSVC_FOUND="$(command -v "$PRINTSVC")"; then
-            echo "FAIL: $PRINTSVC not found" >&2
-            exit 1
-        fi
+        PRINTSVC_FOUND="$(command -v "$PRINTSVC")" || fail "$PRINTSVC not found"
         # dash and BusyBox print a bare name for an empty PATH entry.
         case "$PRINTSVC_FOUND" in
             */*) PRINTSVC="$PRINTSVC_FOUND" ;;
@@ -44,29 +47,21 @@ cd -P "$TMP_DIR"
 TMP_DIR="$PWD"
 
 require_pattern() {
-    pattern="$1"
-    label="$2"
-
-    if grep -Eq "$pattern" "$OUT"; then
-        echo "PASS: $label"
-    else
-        echo "FAIL: $label" >&2
-        cat "$OUT" >&2
-        exit 1
-    fi
+    grep -Eq "$1" "$OUT" || fail "$2" "$OUT"
+    echo "PASS: $2"
 }
 
-# Report a refusal that should not happen instead of letting set -e stop
-# the script without a message.
 run_ok() {
-    label="$1"
+    label=$1
     shift
+    "$PRINTSVC" "$@" >"$OUT" 2>&1 || fail "$label exited with an error" "$OUT"
+}
 
-    if ! "$PRINTSVC" "$@" >"$OUT" 2>&1; then
-        echo "FAIL: $label exited with an error" >&2
-        cat "$OUT" >&2
-        exit 1
+reject_job() {
+    if "$PRINTSVC" --local-job-smoke "$1" >"$OUT" 2>&1; then
+        fail "$2"
     fi
+    require_pattern "$3" "$4"
 }
 
 run_ok "native smoke-test entry point" --smoke-test
@@ -83,34 +78,23 @@ require_pattern \
     "local-job aborted state is idle and not stoppable"
 
 # A 128-byte name cannot fit the status name, so the check must say why.
-if "$PRINTSVC" --local-job-smoke "$(printf '%0122d' 0).gcode" >"$OUT" 2>&1; then
-    echo "FAIL: accepted a job name longer than the status file name" >&2
-    exit 1
-fi
-require_pattern '^local job name is longer than the 127-byte status file name$' \
-    "overlong job name is reported"
+reject_job "$(printf '%0122d' 0).gcode" "accepted a job name longer than the status file name" \
+    '^local job name is longer than the 127-byte status file name$' "overlong job name is reported"
 
 # Large jobs reserve a slot before the parser reaches the last command.
 printf ';%32768s\nM105\n' '' >"$JOB_PATH"
 run_ok "large local job" --local-job-smoke "$JOB_PATH"
 require_pattern '^job_protection=(read-lease|sealed-copy)$' "completed admission identifies file protection"
 printf 'G11\n' >>"$JOB_PATH"
-if "$PRINTSVC" --local-job-smoke "$JOB_PATH" >"$OUT" 2>&1; then
-    echo "FAIL: a pending reservation was mistaken for admission" >&2
-    exit 1
-fi
-require_pattern '^local job rejected: unsupported G-code G11 on line 3$' "late refusal"
+reject_job "$JOB_PATH" "a pending reservation was mistaken for admission" \
+    '^local job rejected: unsupported G-code G11 on line 3$' "late refusal"
 
 # Exercise both immediate checks and reservations for large files.
 for pad in 0 32768; do
     for collision in M290 M401 M405 M406 M407; do
         printf ';%s\nG1 X1\n%s\n' "$(printf "%${pad}s" '')" "$collision" >"$JOB_PATH"
-        if "$PRINTSVC" --local-job-smoke "$JOB_PATH" >"$OUT" 2>&1; then
-            echo "FAIL: admitted $collision (padding $pad)" >&2
-            exit 1
-        fi
-        require_pattern "^local job rejected: unsupported G-code $collision on line 3$" \
-            "refused $collision (padding $pad)"
+        reject_job "$JOB_PATH" "admitted $collision (padding $pad)" \
+            "^local job rejected: unsupported G-code $collision on line 3$" "refused $collision (padding $pad)"
     done
     # Other commands outside the reviewed set still produce a warning.
     printf ';%s\n' "$(printf "%${pad}s" '')" >"$JOB_PATH"
@@ -123,8 +107,7 @@ done
 printf 'G90\nG21\nM82\nG92 E0\nG1 X1 E1\n' >"$JOB_PATH"
 run_ok "reviewed job" --local-job-smoke "$JOB_PATH"
 if grep -q 'job file warning' "$OUT"; then
-    echo "FAIL: a reviewed job produced a warning" >&2
-    exit 1
+    fail "a reviewed job produced a warning"
 fi
 echo "PASS: reviewed job produces no warning"
 

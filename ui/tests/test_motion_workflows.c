@@ -419,6 +419,13 @@ static void expect_response(lv_event_cb_t tap, const char *message)
     }
 }
 
+static void request_heat(uint64_t operation)
+{
+    expected_material = "heat";
+    admitted_operation = operation;
+    workflow_set_temp_cb(NULL);
+}
+
 static void test_material_heat(void)
 {
     material_start(false);
@@ -446,8 +453,7 @@ static void test_material_heat(void)
     observed.plate_id = 0;
     /* A lost request leaves the nozzle cold and nothing to switch off. */
     material_rc = DENEB_COMMAND_UNCONFIRMED;
-    admitted_operation = 88;
-    workflow_set_temp_cb(NULL);
+    request_heat(88);
     assert(workflow_state.moving && workflow_state.target_sent && material_actions == 2);
     assert(!strcmp(shown_status, "material.parking"));
     observed.manual_id = 88;
@@ -458,8 +464,7 @@ static void test_material_heat(void)
     material_rc = abort_rc = 0;
     observed.manual_state = DENEB_MANUAL_NONE;
     deneb_material_workflow_edit_target(&workflow_state, 190);
-    admitted_operation = 89;
-    workflow_set_temp_cb(NULL);
+    request_heat(89);
     observed.manual_id = 89;
     observed.manual_state = DENEB_MANUAL_RUNNING;
     workflow_stop_cb(NULL);
@@ -468,8 +473,7 @@ static void test_material_heat(void)
     assert(!workflow_state.moving && !workflow_state.target_sent && material_actions == 3);
     /* The head goes to the front first, then the nozzle heats. */
     deneb_material_workflow_edit_target(&workflow_state, 190);
-    admitted_operation = 90;
-    workflow_set_temp_cb(NULL);
+    request_heat(90);
     assert(workflow_state.target_sent && material_actions == 4);
     observed.manual_id = 90;
     observed.manual_state = DENEB_MANUAL_RUNNING;
@@ -542,10 +546,8 @@ static void test_material_heat_off(void)
     deneb_material_workflow_edit_target(&workflow_state, 190);
     material_loads = 0;
     for (int stage = HEATING; stage < STAGES; ++stage) {
-        expected_material = "heat";
         material_actions = 0;
-        admitted_operation = 70 + stage;
-        workflow_set_temp_cb(NULL);
+        request_heat(70 + stage);
         assert(material_actions == 1 && workflow_state.target_sent);
         observed.manual_id = admitted_operation;
         report_motion(DENEB_MANUAL_RUNNING);
@@ -680,9 +682,7 @@ static void end_pause(void)
 /* Set, until the service reports the end of the way to the front. */
 static void heat_in_pause(uint64_t operation)
 {
-    expected_material = "heat";
-    admitted_operation = operation;
-    workflow_set_temp_cb(NULL);
+    request_heat(operation);
     assert(workflow_state.moving);
     observed.manual_id = operation;
     observed.manual_state = DENEB_MANUAL_RUNNING;
@@ -772,9 +772,7 @@ static void load_in_pause(uint64_t heat, uint64_t load)
 static void test_material_leave_paused(void)
 {
     pause_print();
-    expected_material = "heat";
-    admitted_operation = 110;
-    workflow_set_temp_cb(NULL);
+    request_heat(110);
     material_workflow_destroy();
     assert(cancel_requested == 110);
 
@@ -830,6 +828,8 @@ static void start_running_unload(uint64_t operation)
     observed.manual_id = admitted_operation;
     report_motion(DENEB_MANUAL_RUNNING);
     assert(workflow_state.moving);
+    expected_material = "cool";
+    sent_gcode[0] = '\0';
 }
 
 static void test_material_ack_requires_token(void)
@@ -837,7 +837,6 @@ static void test_material_ack_requires_token(void)
     lv_event_cb_t callbacks[] = {workflow_load_cb, workflow_unload_cb,
                                  workflow_load_cb, workflow_unload_cb};
     const char *actions[] = {"load", "unload", "feed", "retract"};
-    workflow_status_label = (lv_obj_t *)&timer_handle;
     for (size_t i = 0; i < sizeof(callbacks) / sizeof(callbacks[0]); ++i) {
         material_start(true);
         single_step = i >= 2;
@@ -889,53 +888,48 @@ static void test_material_ack_requires_token(void)
     single_step = false;
 }
 
-enum { STOP_RETRY, LEAVE_AFTER_COMPLETE, LEAVE_BEFORE_COMPLETE };
-
-static void test_material_stop_race_keeps_cooldown(int route)
+static void stop_or_leave(bool leave)
 {
-    /* Stop reaches the backend after the move completed: the scoped cancel
-     * is rejected, so the heater cleanup it carried never ran. */
-    start_running_unload(20 + (uint64_t)route);
-
-    expected_material = "cool";
-    abort_rc = -1;
-    sent_gcode[0] = '\0';
-    observed.manual_state = DENEB_MANUAL_COMPLETE;
-    if (route == LEAVE_BEFORE_COMPLETE) {
-        material_workflow_destroy();
-        assert(cancel_requested == admitted_operation);
-        assert(strcmp(sent_gcode, "M104 S0") == 0);
-        assert(!workflow_state.target_sent);
-        return;
-    }
-    workflow_stop_cb(NULL);
-    assert(cancel_requested == admitted_operation);
-    /* Completion is observed; no unprompted unscoped command is sent. */
-    assert(!workflow_state.moving && workflow_state.target_sent);
-    assert(workflow_state.accepted_target_temp_c == 190);
-    assert(strcmp(shown_status, "material.stop_unconfirmed") == 0);
-    assert(sent_gcode[0] == '\0');
-
-    if (route == LEAVE_AFTER_COMPLETE)
+    if (leave)
         material_workflow_destroy();
     else
         workflow_stop_cb(NULL);
+}
+
+static void expect_cooldown(void)
+{
     assert(strcmp(sent_gcode, "M104 S0") == 0);
     assert(!workflow_state.target_sent);
+}
+
+/* Stop reaches the backend after completion. The rejected scoped cancel
+ * did not cool the nozzle. Leaving before the reply must still cool it. */
+enum { STOP_RETRY, LEAVE_AFTER_COMPLETE, LEAVE_BEFORE_COMPLETE };
+
+static void test_material_stop_race(int route)
+{
+    start_running_unload(20 + (uint64_t)route);
+    abort_rc = -1;
+    observed.manual_state = DENEB_MANUAL_COMPLETE;
+    stop_or_leave(route == LEAVE_BEFORE_COMPLETE);
+    assert(cancel_requested == admitted_operation);
+    if (route != LEAVE_BEFORE_COMPLETE) {
+        assert(!workflow_state.moving && workflow_state.target_sent);
+        assert(workflow_state.accepted_target_temp_c == 190);
+        assert(strcmp(shown_status, "material.stop_unconfirmed") == 0);
+        assert(sent_gcode[0] == '\0');
+        stop_or_leave(route == LEAVE_AFTER_COMPLETE);
+    }
+    expect_cooldown();
     if (route == STOP_RETRY)
         assert(strcmp(shown_status, "material.stop_unconfirmed") != 0);
 }
 
-enum { OUTAGE_STOP_RUNNING, OUTAGE_LEAVE_RUNNING, OUTAGE_STOP_COMPLETE, OUTAGE_LEAVE_COMPLETE };
-
-static void test_material_status_outage_keeps_ownership(int route)
+/* Lost status keeps the operation token and the accepted target owned.
+ * Check both recovery states with the same two ways of leaving a move. */
+static void test_material_status_outage(uint64_t operation, bool complete, bool leave)
 {
-    /* Lost status is not backend evidence that the move or its heater
-     * cleanup ended: the operation token and accepted target stay owned. */
-    start_running_unload(30 + (uint64_t)route);
-
-    expected_material = "cool";
-    sent_gcode[0] = '\0';
+    start_running_unload(operation);
     cancel_requested = 0;
     abort_rc = 0;
     observed.connected = false;
@@ -944,33 +938,23 @@ static void test_material_status_outage_keeps_ownership(int route)
     assert(workflow_state.target_sent && workflow_state.accepted_target_temp_c == 190);
 
     observed.connected = true;
-    if (route == OUTAGE_STOP_RUNNING || route == OUTAGE_LEAVE_RUNNING) {
-        /* The service is still running the same operation after recovery. */
-        workflow_update();
-        assert(workflow_state.moving);
-        if (route == OUTAGE_LEAVE_RUNNING)
-            material_workflow_destroy();
-        else
-            workflow_stop_cb(NULL);
-        assert(cancel_requested == admitted_operation);
-        assert(sent_gcode[0] == '\0');
-        if (route == OUTAGE_LEAVE_RUNNING)
-            return;
-        report_motion(DENEB_MANUAL_CANCELLED);
-        assert(!workflow_state.moving && !workflow_state.target_sent);
-        return;
-    }
-
-    report_motion(DENEB_MANUAL_COMPLETE);
-    assert(!workflow_state.moving);
-    assert(workflow_state.target_sent && sent_gcode[0] == '\0');
-    if (route == OUTAGE_LEAVE_COMPLETE)
-        material_workflow_destroy();
+    if (complete)
+        report_motion(DENEB_MANUAL_COMPLETE);
     else
-        workflow_stop_cb(NULL);
-    assert(cancel_requested == 0);
-    assert(strcmp(sent_gcode, "M104 S0") == 0);
-    assert(!workflow_state.target_sent);
+        workflow_update();
+    assert(workflow_state.moving == !complete);
+    assert(workflow_state.target_sent && sent_gcode[0] == '\0');
+    stop_or_leave(leave);
+    assert(cancel_requested == (complete ? 0 : admitted_operation));
+    if (complete) {
+        expect_cooldown();
+    } else {
+        assert(sent_gcode[0] == '\0');
+        if (!leave) {
+            report_motion(DENEB_MANUAL_CANCELLED);
+            assert(!workflow_state.moving && !workflow_state.target_sent);
+        }
+    }
 }
 
 static void test_jog_rejection_feedback(void)
@@ -1032,13 +1016,12 @@ int main(void)
     test_material_leave_paused();
     test_material_pause_ended();
     test_material_ack_requires_token();
-    test_material_stop_race_keeps_cooldown(STOP_RETRY);
-    test_material_stop_race_keeps_cooldown(LEAVE_AFTER_COMPLETE);
-    test_material_stop_race_keeps_cooldown(LEAVE_BEFORE_COMPLETE);
-    test_material_status_outage_keeps_ownership(OUTAGE_STOP_RUNNING);
-    test_material_status_outage_keeps_ownership(OUTAGE_LEAVE_RUNNING);
-    test_material_status_outage_keeps_ownership(OUTAGE_STOP_COMPLETE);
-    test_material_status_outage_keeps_ownership(OUTAGE_LEAVE_COMPLETE);
+    test_material_stop_race(STOP_RETRY);
+    test_material_stop_race(LEAVE_AFTER_COMPLETE);
+    test_material_stop_race(LEAVE_BEFORE_COMPLETE);
+    for (int complete = 0; complete <= 1; ++complete)
+        for (int leave = 0; leave <= 1; ++leave)
+            test_material_status_outage(30 + 2 * complete + leave, complete, leave);
     test_jog_rejection_feedback();
     return 0;
 }
