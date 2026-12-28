@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
+const loadScripts = require('./load_scripts.cjs');
 
 module.exports = async function checkNotices(root, request, web, token) {
     const route = '/api/v1/deneb/notices';
@@ -23,7 +23,7 @@ module.exports = async function checkNotices(root, request, web, token) {
     const fields = {};
     const writes = [];
     let agree = false, question, reads = 0, failRead = false;
-    const context = vm.createContext({
+    const context = {
         document: {
             addEventListener() {},
             getElementById: id => fields[id],
@@ -44,10 +44,8 @@ module.exports = async function checkNotices(root, request, web, token) {
             return {status: response.status, ok: response.status === 200,
                 json: async () => JSON.parse(response.data)};
         }
-    });
-    for (const name of ['api', 'ui', 'network', 'app', 'i18n'])
-        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js/' + name + '.js'), 'utf8'), context);
-    const {Deneb} = context;
+    };
+    const Deneb = loadScripts(context, 'api', 'ui', 'network', 'app', 'i18n');
     Deneb.i18n.strings = require('../www/locales/en.json');
     for (const [, id] of Deneb.ui.pages.jobs().matchAll(/id="([^"]+)"/g))
         if (!id.startsWith('jobs-') || id === 'jobs-notices') fields[id] = {};

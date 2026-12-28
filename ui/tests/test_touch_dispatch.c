@@ -81,15 +81,13 @@ static void report(lv_point_t point, bool down, bool first)
     emit(events, &n, EV_SYN, SYN_REPORT, 0);
     assert(write(device_write, events, n * sizeof(events[0])) == (ssize_t)(n * sizeof(events[0])));
     touch_driver_service_events();
-    lv_tick_inc(FRAME_MS);
-    lv_timer_handler();
+    advance_ui(FRAME_MS);
 }
 
 static void settle(void)
 {
     for (int i = 0; i < 100; i++) {
-        lv_tick_inc(FRAME_MS);
-        lv_timer_handler();
+        advance_ui(FRAME_MS);
     }
 }
 

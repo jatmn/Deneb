@@ -44,8 +44,7 @@ static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 
 static uint16_t advance(uint32_t ms)
 {
-    lv_tick_inc(ms);
-    lv_timer_handler();
+    advance_ui(ms);
     lv_refr_now(lv_display_get_default());
     return pixel;
 }

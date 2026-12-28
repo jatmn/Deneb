@@ -108,16 +108,18 @@ static void flush_frame(lv_display_t *display, const lv_area_t *area, uint8_t *p
 
 static void tick(lv_display_t *display)
 {
-    lv_tick_inc(250);
-    lv_timer_handler();
+    advance_ui(250);
     lv_refr_now(display);
 }
 
-static void assert_label(lv_obj_t *label, const char *text)
+/* Keep the refresh and the public labels from the same frame together. */
+static void expect_status(lv_display_t *display, const char *state, const char *file)
 {
-    if (strcmp(lv_label_get_text(label), text))
-        fprintf(stderr, "Expected %s, got %s\n", text, lv_label_get_text(label));
-    assert(strcmp(lv_label_get_text(label), text) == 0);
+    tick(display);
+    if (state)
+        assert_label(state_label, state);
+    if (file)
+        assert_label(file_label, file);
 }
 
 #ifndef DENEB_STATUS_ONLY
@@ -733,9 +735,7 @@ static void check_fault_updates(lv_display_t *display)
 
 int main(void)
 {
-    lv_init();
-    deneb_fonts_init();
-    lv_display_t *display = lv_display_create(320, 240);
+    lv_display_t *display = create_panel();
     setup_test_display(display, flush_frame);
     screen_mgr_init();
     screen_mgr_push(&screen_status);
@@ -764,15 +764,13 @@ int main(void)
     assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
 #endif
-    tick(display);
-    assert_label(state_label, WAIT_KEY);
+    expect_status(display, WAIT_KEY, NULL);
     assert_label(nozzle_temp_label, "-- / --");
     assert_steady(display);
 
     observed.connected = true;
     observed.nozzle_temp_cur = 21.2f;
-    tick(display);
-    assert_label(state_label, "status.idle");
+    expect_status(display, "status.idle", NULL);
     assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
 #ifndef DENEB_STATUS_ONLY
     check_refusal(display);
@@ -806,22 +804,18 @@ int main(void)
 #ifdef DENEB_STATUS_ONLY
     observed.has_error = true;
     strcpy(observed.error_key, "controller_unavailable");
-    tick(display);
-    assert_label(state_label, "status.offline");
+    expect_status(display, "status.offline", NULL);
     assert_label(nozzle_temp_label, "-- / --");
     assert_label(bed_temp_label, "-- / --");
     strcpy(observed.error_key, "thermal_fault");
     observed.bed_temp_cur = 19.2f;
-    tick(display);
-    assert_label(state_label, "status.error");
-    assert_label(file_label, "preview.last_temps");
+    expect_status(display, "status.error", "preview.last_temps");
     assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
     assert_label(bed_temp_label, "19 / 0 \u00b0C");
     assert_steady(display);
     observed.has_error = false;
     observed.error_key[0] = 0;
-    tick(display);
-    assert_label(file_label, "status.no_file");
+    expect_status(display, NULL, "status.no_file");
     assert_label(state_label, "status.idle");
     assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
 #endif
@@ -833,9 +827,7 @@ int main(void)
     observed.progress = 42.1f;
     observed.time_left = 3666;
     strcpy(observed.filename, "calibration.ufp");
-    tick(display);
-    assert_label(state_label, "status.printing");
-    assert_label(file_label, "calibration.ufp");
+    expect_status(display, "status.printing", "calibration.ufp");
     assert_label(time_left_label, "1:01:06");
     assert_label(progress_label, "42%");
     assert(lv_bar_get_value(progress_bar) == 42);
@@ -929,9 +921,7 @@ int main(void)
     observed.connected = true;
     observed.is_printing = false;
     observed.progress = 0;
-    tick(display);
-    assert_label(state_label, "status.idle");
-    assert_label(file_label, "status.unknown_job");
+    expect_status(display, "status.idle", "status.unknown_job");
     assert(lv_obj_is_hidden(cloud_badge));
     assert(lv_obj_is_hidden(warning_btn));
     observed.job_warning[0] = 0;
@@ -945,8 +935,7 @@ int main(void)
     assert_label(progress_label, "0%");
     assert(lv_bar_get_value(progress_bar) == 0);
     observed.connected = true;
-    tick(display);
-    assert_label(file_label, "calibration.ufp");
+    expect_status(display, NULL, "calibration.ufp");
     assert_label(progress_label, "43%");
     assert(lv_bar_get_value(progress_bar) == 43);
 
@@ -961,9 +950,7 @@ int main(void)
      * again and erase the warning. Stop stays independent. */
     reply = DENEB_COMMAND_UNCONFIRMED;
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
-    tick(display);
-    assert_label(state_label, "status.printing");
-    assert_label(file_label, "print.pause - print.unconfirmed");
+    expect_status(display, "status.printing", "print.pause - print.unconfirmed");
     assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
@@ -971,19 +958,16 @@ int main(void)
     lose_link = true;
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
     lose_link = false;
-    tick(display);
-    assert_label(state_label, "status.lost");
+    expect_status(display, "status.lost", NULL);
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
     assert(!stops);
     observed.connected = true;
     observed.last_update_ms++;
-    tick(display);
-    assert_label(file_label, "print.pause - print.unconfirmed");
+    expect_status(display, NULL, "print.pause - print.unconfirmed");
     assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     reply = -1;
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
-    tick(display);
-    assert_label(file_label, "print.pause - print.failed");
+    expect_status(display, NULL, "print.pause - print.failed");
     strcpy(observed.uuid, "replacement");
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
     assert(!stops);
@@ -993,24 +977,20 @@ int main(void)
     reply = 0;
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
     observed.last_update_ms++;
-    tick(display);
-    assert_label(state_label, "print.pausing");
+    expect_status(display, "print.pausing", NULL);
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
     assert(pauses == 3 && !lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     observed.last_update_ms += DENEB_STATUS_STALE_MS;
-    tick(display);
-    assert_label(file_label, "print.pause - print.unconfirmed");
+    expect_status(display, NULL, "print.pause - print.unconfirmed");
     assert(!lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     strcpy(observed.current_req, "Pausing");
-    tick(display);
-    assert_label(state_label, "status.pausing");
+    expect_status(display, "status.pausing", NULL);
     assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     strcpy(observed.current_req, "Paused");
     observed.is_printing = false;
     observed.is_paused = true;
     observed.nozzle_temp_set = 0;
-    tick(display);
-    assert_label(state_label, "status.paused");
+    expect_status(display, "status.paused", NULL);
     assert_label(pause_resume_label, "print.resume");
     observed.resume_needs_stop = true;
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
@@ -1024,8 +1004,7 @@ int main(void)
     reply = -1;
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
     observed.last_update_ms++;
-    tick(display);
-    assert_label(file_label, "print.resume - print.failed");
+    expect_status(display, NULL, "print.resume - print.failed");
     assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
     reply = 0;
     lv_obj_send_event(pause_resume_btn, LV_EVENT_CLICKED, NULL);
@@ -1054,8 +1033,7 @@ int main(void)
     reply = DENEB_COMMAND_UNCONFIRMED;
     answer("print.stop");
     assert(!asking() && stops == 1);
-    tick(display);
-    assert_label(file_label, "print.stop - print.unconfirmed");
+    expect_status(display, NULL, "print.stop - print.unconfirmed");
     assert_label(state_label, "status.printing");
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
     assert(stops == 1);
@@ -1070,8 +1048,7 @@ int main(void)
     assert_label(file_label, "print.queue_uncleared");
 #endif
     strcpy(observed.current_req, "Abort");
-    tick(display);
-    assert_label(state_label, "status.cooling");
+    expect_status(display, "status.cooling", NULL);
     assert_no_job_details();
 #ifndef DENEB_STATUS_ONLY
     assert_label(file_label, "print.queue_uncleared");
@@ -1089,8 +1066,7 @@ int main(void)
      * warning through idle, then retire it for the next job. */
     observed = (printer_state_t){.connected = true};
     stopping = false;
-    tick(display);
-    assert_label(file_label, "print.queue_uncleared");
+    expect_status(display, NULL, "print.queue_uncleared");
     heating = true;
     reply = DENEB_COMMAND_NOTHING_STOPPED;
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
@@ -1100,8 +1076,7 @@ int main(void)
     assert_label(file_label, "print.queue_uncleared");
     observed.is_printing = true;
     strcpy(observed.filename, "new.gcode");
-    tick(display);
-    assert_label(file_label, "new.gcode");
+    expect_status(display, NULL, "new.gcode");
 
     /* No question while a fault is reported or for manual heating. */
     observed.has_error = true;
@@ -1124,9 +1099,7 @@ int main(void)
         lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
         assert(!asking() && stops == sent);
         for (unsigned ms = 0; ms <= 2 * DENEB_STATUS_STALE_MS; ms += 500) {
-            tick(display);
-            assert_label(state_label, "status.preparing");
-            assert_label(file_label, "status.no_file");
+            expect_status(display, "status.preparing", "status.no_file");
             assert(!lv_obj_has_state(stop_btn, LV_STATE_DISABLED));
             assert(lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
             observed.last_update_ms += 500;
@@ -1146,9 +1119,7 @@ int main(void)
     tick(display);
     assert_label(state_label, locale_get(WAIT_KEY));
     observed.connected = true;
-    tick(display);
-    assert_label(state_label, "Inactief");
-    assert_label(file_label, "Geen bestand geladen");
+    expect_status(display, "Inactief", "Geen bestand geladen");
     assert_steady(display);
 
     /* A delayed synchronous flush is part of both the transition and

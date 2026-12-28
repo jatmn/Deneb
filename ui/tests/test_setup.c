@@ -13,6 +13,7 @@
 #include "frame_light.h"
 #include "command_format.h"
 #include "settings_store.h"
+#include "settings_fixture.h"
 #include "lvgl_fixture.h"
 
 #include <assert.h>
@@ -139,9 +140,8 @@ int __wrap_system(const char *command)
  * settings that really reached commit. No system UCI or flash access. */
 static void create_uci(void)
 {
-    FILE *f = fopen("uci", "wx");
-    assert(f);
-    fputs("#!/bin/sh\nset -eu\n"
+    install_uci(
+          "#!/bin/sh\nset -eu\n"
           "if [ \"$1\" = -q ]; then shift; fi\n"
           "if [ \"$1\" = -t ]; then\n"
           "    case $2 in ./deneb-settings-?????? ) ;; *) exit 2 ;; esac\n"
@@ -192,8 +192,8 @@ static void create_uci(void)
           "    done < \"$delta\"\n"
           "    if [ -e stall-after-commit ]; then exec /bin/sleep 20; fi ;;\n"
           "  get:deneb.system.*|get:deneb.frame_light.*) /bin/cat \"$2\" ;;\n"
-          "  *) exit 2 ;;\nesac\n", f);
-    assert(!fclose(f) && !chmod("uci", 0700) && !setenv("PATH", ".", 1));
+          "  *) exit 2 ;;\nesac\n");
+    assert(!setenv("PATH", ".", 1));
 }
 
 static void fresh_process(const char *mode)
@@ -210,8 +210,7 @@ static void fresh_process(const char *mode)
 
 static void test_delayed_commit(void)
 {
-    FILE *flag = fopen("delay", "wx");
-    assert(flag && !fclose(flag));
+    create_flag("delay");
     delay_exit = true;
     alarm(8);
     assert(deneb_settings_save("deneb.system.language", "deneb.system.language=nl") ==
@@ -254,8 +253,7 @@ static void test_confirmation_race(void)
     assert(!deneb_settings_save_group(pla_after_petg) && !deneb_print_profile_read_materials(&now));
     assert(!strcmp(now.older, PETG_GUID) && !*now.confirmed);
     /* The read of a save has its time limit too: it holds the locks. */
-    FILE *stall = fopen("stall-show", "wx");
-    assert(stall && !fclose(stall));
+    create_flag("stall-show");
     alarm(5);
     deneb_settings_confirm_material(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     alarm(0);
@@ -437,8 +435,7 @@ static void check_light_warning(lv_obj_t *page, const char *text)
 static void advance_light_startup(void)
 {
     for (int i = 0; i < 7; ++i) {
-        lv_tick_inc(1000);
-        lv_timer_handler();
+        advance_ui(1000);
     }
 }
 
@@ -539,8 +536,7 @@ static void test_light_recovery(void)
     lv_obj_t *off = lv_obj_get_child(lv_obj_get_child(page_root, 1), 1);
     lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(page_root, 2), 0);
     assert(lv_slider_get_value(slider) == 63);
-    FILE *fail = fopen("fail-commit", "wx");
-    assert(fail && !fclose(fail));
+    create_flag("fail-commit");
     light_calls = 0;
     lv_slider_set_value(slider, 40, LV_ANIM_OFF);
     lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
@@ -628,8 +624,7 @@ static void test_setup(void)
     assert(!strcmp(locale_current(), "en") && !close(locked));
     const char *failures[] = {"fail-set", "fail-commit", "stall-set", "stall-commit"};
     for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
-        FILE *fail = fopen(failures[i], "wx");
-        assert(fail && !fclose(fail));
+        create_flag(failures[i]);
         alarm(6);
         lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
         alarm(0);
@@ -641,8 +636,7 @@ static void test_setup(void)
         assert(!unlink(failures[i]));
     }
     /* Commit can reach storage before the command stops responding. */
-    FILE *late = fopen("stall-after-commit", "wx");
-    assert(late && !fclose(late));
+    create_flag("stall-after-commit");
     alarm(6);
     lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
     alarm(0);
@@ -714,12 +708,10 @@ static void test_setup(void)
 
     /* Fail after staging both frame-light options, then commit a different
      * preference. Neither operation may publish the failed transaction. */
-    FILE *partial = fopen("fail-light", "wx");
-    assert(partial && !fclose(partial));
+    create_flag("fail-light");
     choose_light(false);
     assert(!unlink("fail-light"));
-    FILE *fail = fopen("fail-commit", "wx");
-    assert(fail && !fclose(fail));
+    create_flag("fail-commit");
     choose_light(false);
     screen_mgr_push(&screen_nozzle_size);
     lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);
