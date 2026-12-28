@@ -410,11 +410,11 @@ static void pause_job(void)
     c.most_filament = c.filament;
 }
 
-static void pause_and_wait(void)
-{
-    pause_job();
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-}
+/* Keep RUN_UNTIL's timeout diagnostic at the failing pause site. */
+#define PAUSE_AND_WAIT() do { \
+    pause_job(); \
+    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED); \
+} while (0)
 
 static void resume_job(void)
 {
@@ -536,7 +536,7 @@ static void test_every_line(const char *job, int first)
             top = at->to[Z];
         start(job);
         print_lines(line);
-        pause_and_wait();
+        PAUSE_AND_WAIT();
         float z = c.job[c.job_lines - 1].to[Z];
         if (line < first)
             check_held(60);
@@ -620,7 +620,7 @@ static void test_lift(void)
         print_lines(reference_lines - 5);
         /* A second and third pause at the same height go no higher. */
         for (int again = 0; again < 3; again++) {
-            pause_and_wait();
+            PAUSE_AND_WAIT();
             if (cases[i].z > 0)
                 check_parked(cases[i].z, 16.5f);
             else
@@ -641,7 +641,7 @@ static void test_cold_nozzle(void)
     print_lines(3);
     for (int i = 0; i < 60; i++) /* let it cool behind an unanswered poll */
         c.nozzle = toward(c.nozzle, 150, 0, 2);
-    pause_and_wait();
+    PAUSE_AND_WAIT();
     check_parked(15, 0);
     resume_and_wait();
     finish_and_compare();
@@ -693,7 +693,7 @@ static void test_no_target(void)
     char reply[256];
     start(HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\nM104 S0\nG0 X90\nG0 X100\nG0 X90\n");
     print_lines(3);
-    pause_and_wait();
+    PAUSE_AND_WAIT();
     check_parked(15, 0);
     assert(svc.status.resume_needs_stop);
     int moves = c.move_count;
@@ -716,7 +716,7 @@ static void hold_after(const char *line)
     print_reference(job);
     start(job);
     print_lines(reference_lines - 4);
-    pause_and_wait();
+    PAUSE_AND_WAIT();
     check_held(60);
     resume_and_wait();
     assert(!c.move_count);
@@ -756,14 +756,14 @@ static void test_skipped_arc(void)
         print_reference(job);
         start(job);
         print_lines(reference_lines - 4 - jobs[i].moves);
-        pause_and_wait();
+        PAUSE_AND_WAIT();
         assert(!strcmp(c.job[c.job_lines - 1].command, jobs[i].arc));
         assert(c.planned[E] != c.logical[E]);
         check_held(60);
         resume_and_wait();
         assert(!c.move_count);
         print_lines(reference_lines - 4);
-        pause_and_wait();
+        PAUSE_AND_WAIT();
         check_parked(jobs[i].z > 0 ? jobs[i].z : 15, 16.5f);
         resume_and_wait();
         finish_and_compare();
@@ -783,12 +783,12 @@ static void test_hold(void)
     start_with(",\"headTset\":210",
                HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 E1\nM109 S230\nG1 X120 E2\nG1 X130 E3\n");
     RUN_UNTIL(svc.job_prepare_stage && c.job_lines == 1);
-    pause_and_wait();
+    PAUSE_AND_WAIT();
     check_held(0);
     end();
     start(HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 E1\nM109 S230\nG1 X120 E2\nG1 X130 E3\n");
     RUN_UNTIL(c.job_lines == 4 && svc.heater_wait.active && svc.heater_wait.head_target == 230);
-    pause_and_wait();
+    PAUSE_AND_WAIT();
     check_held(60);
     end();
 }
@@ -863,7 +863,7 @@ static void test_home_offset(void)
         print_lines(3);
         assert(!c.lose_line);
         assert(jobs[i].without || !strncmp(c.log, prepare, strlen(prepare)));
-        pause_and_wait();
+        PAUSE_AND_WAIT();
         if (jobs[i].parks)
             check_parked(15, 16.5f);
         else
@@ -1068,7 +1068,7 @@ static void test_lost_line(void)
     c.lose_line = "G1 X110 Y100 E1 F1500";
     print_lines(2);
     assert(!c.lose_line);
-    pause_and_wait();
+    PAUSE_AND_WAIT();
     check_parked(15, 16.5f);
     resume_and_wait();
     finish_and_compare();

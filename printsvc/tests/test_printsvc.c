@@ -3237,8 +3237,10 @@ static void test_json_field_helpers(void)
         assert(deneb_json_get_bool_value("{\"auth_required\":\"later\"}",
                                          "auth_required", &flag) != 0);
         static const struct { const char *json; int present; } topcap[] = {
-            {"{\"topcapIsPresent\":\"yes\"}", 1}, {"{\"topcapIsPresent\":\"t\"}", 1},
-            {"{\"topcapIsPresent\":1}", 1}, {"{\"topcapIsPresent\":\"no\"}", 0}
+            {"{\"topcapIsPresent\":\"yes\"}", 1},
+            {"{\"topcapIsPresent\":\"t\"}", 1},
+            {"{\"topcapIsPresent\":1}", 1},
+            {"{\"topcapIsPresent\":\"no\"}", 0}
         };
         for (size_t i = 0; i < sizeof(topcap) / sizeof(*topcap); ++i) {
             ASSERT_ROW(i, deneb_json_get_truthy_value(topcap[i].json, "topcapIsPresent", &flag) == 0);
@@ -4114,8 +4116,14 @@ static void test_parse_int_helpers(void)
     int value = 12345;
 
     static const struct { const char *text; int number; } valid[] = {
-        {"0", 0}, {"-7", -7}, {"42", 42}, {"  100\n", 100},
-        {"1\r", 1}, {"\v42\f", 42}, {"7\v", 7}, {"+8", 8}
+        {"0", 0},
+        {"-7", -7},
+        {"42", 42},
+        {"  100\n", 100},
+        {"1\r", 1},
+        {"\v42\f", 42},
+        {"7\v", 7},
+        {"+8", 8}
     };
     for (size_t i = 0; i < sizeof(valid) / sizeof(*valid); ++i) {
         ASSERT_ROW(i, deneb_parse_int(valid[i].text, &value) == 0);
@@ -4123,7 +4131,15 @@ static void test_parse_int_helpers(void)
     }
 
     const char *invalid[] = {
-        "", "   ", "12abc", "0x10", "+", "2147483648", "-2147483649", "999999999999999999999", NULL
+        "",
+        "   ",
+        "12abc",
+        "0x10",
+        "+",
+        "2147483648",
+        "-2147483649",
+        "999999999999999999999",
+        NULL
     };
     value = 99;
     for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
