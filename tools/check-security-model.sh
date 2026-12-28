@@ -460,37 +460,39 @@ check() {
 }
 
 selftest() {
-    local fixture status
+    local fixture
     # Global so the EXIT trap can still see it after this function returns.
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
 
+    # Snapshot once. Each check edits its own copy of the original inputs.
+    (cd "$root" && tar -cf "$scratch/inputs.tar" docs/SECURITY_MODEL.md image/packages/deneb-web/files/{lighttpd,preview}.conf \
+        image/packages/deneb-ui/files/deneb.config image/files/etc/{config/dropbear,shadow} \
+        image/{build,check-image-policy,stage-packages}.sh image/packages/{interactive.mk,*/Makefile} \
+        common {printsvc,dfsvc,web,ui}/src web/init/deneb-mdns.init web/tests/test_image_routes.cjs)
     seed() {
         fixture="$scratch/$1"
-        mkdir -p "$fixture"
-        # Preserve the source layout and copy only the model inputs.
-        (cd "$root" && tar -cf - docs/SECURITY_MODEL.md image/packages/deneb-web/files/{lighttpd,preview}.conf \
-            image/packages/deneb-ui/files/deneb.config image/files/etc/{config/dropbear,shadow} \
-            image/{build,check-image-policy,stage-packages}.sh image/packages/{interactive.mk,*/Makefile} \
-            common {printsvc,dfsvc,web,ui}/src web/init/deneb-mdns.init web/tests/test_image_routes.cjs) |
-            tar -xf - -C "$fixture"
+        mkdir "$fixture"
+        tar -xf "$scratch/inputs.tar" -C "$fixture"
     }
 
-    # expect_failure CASE PATTERN: the check must fail and name the drift.
+    # Run the check once per fixture and require each named diagnostic.
     expect_failure() {
-        status=0
-        "$SCRIPT_DIR/check-security-model.sh" --root "$fixture" > "$scratch/$1.log" 2>&1 || status=$?
-        if [ "$status" -eq 0 ]; then
-            cat "$scratch/$1.log" >&2
+        local log="$scratch/${fixture##*/}.log"
+        if "$SCRIPT_DIR/check-security-model.sh" --root "$fixture" > "$log" 2>&1; then
+            cat "$log" >&2
             printf 'FAIL: selftest %s: drift was accepted\n' "$1" >&2
             exit 1
         fi
-        if ! grep -Fq -- "$2" "$scratch/$1.log"; then
-            cat "$scratch/$1.log" >&2
-            printf 'FAIL: selftest %s: missing diagnostic %s\n' "$1" "$2" >&2
-            exit 1
-        fi
-        printf 'PASS: selftest rejects %s\n' "$1"
+        while (( $# )); do
+            if ! grep -Fq -- "${2:?missing diagnostic}" "$log"; then
+                cat "$log" >&2
+                printf 'FAIL: selftest %s: missing diagnostic %s\n' "$1" "$2" >&2
+                exit 1
+            fi
+            printf 'PASS: selftest rejects %s\n' "$1"
+            shift 2
+        done
     }
 
     seed clean
@@ -539,8 +541,8 @@ selftest() {
 
     seed wild-bind
     printf '%s\n' 'static const char *ep = "tcp://*:5560";' 'void f(void *s) { zmq_bind(s, ep); }' > "$fixture/ui/src/listener.c"
-    expect_failure 'a new listener off loopback' 'loopback: endpoint off loopback in ui/src/listener.c'
-    expect_failure 'a socket in an unreviewed file' 'loopback: unreviewed socket in ui/src/listener.c'
+    expect_failure 'a new listener off loopback' 'loopback: endpoint off loopback in ui/src/listener.c' \
+        'a socket in an unreviewed file' 'loopback: unreviewed socket in ui/src/listener.c'
 
     seed reviewed-file
     printf '%s\n' 'static void public_listener(int fd, struct sockaddr_in *any) {' \

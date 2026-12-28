@@ -308,15 +308,14 @@ static void change(change_t kind)
     same(held(), before);
 }
 
-static char rest[2][1024][64]; /* all commands from Resume on */
-static size_t rests[2];
+#define MORE(e) "G1 X90 Y20 E" e "1\nG0 X77\nG1 X80 Y30 E" e "2\nG1 X90 Y40 E" e "3\n"
+#define JOB HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\nG1 X110 E10\n" MORE("1")
 
-/* Run the job with one pause, and another one near its end. */
-static void run(const char *job, const char *line, change_t kind, int slot)
+/* Compare every command after Resume to the same print with no change. */
+static void finish_and_compare(bool reference)
 {
-    start(job);
-    park_after(line);
-    change(kind);
+    static char rest[1024][64];
+    static size_t count;
     size_t from = f.count;
     resume();
     pause_after("G0 X77");
@@ -324,23 +323,20 @@ static void run(const char *job, const char *line, change_t kind, int slot)
     assert(f.at[FAKE_X] == 5 && f.at[FAKE_Y] == 10 && z < 30); /* it parks again */
     resume();
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE && !svc.finish_cleanup_pending, 50);
-    rests[slot] = f.count - from;
-    memcpy(rest[slot], f.log + from, rests[slot] * sizeof(rest[slot][0]));
+    if (reference) {
+        count = f.count - from;
+        memcpy(rest, f.log + from, count * sizeof(*rest));
+    } else {
+        assert(f.count - from == count);
+        for (size_t i = 0; i < count; ++i)
+            assert(!strcmp(f.log[from + i], rest[i]));
+    }
     end();
-}
-
-static void same_rest(void)
-{
-    assert(rests[0] == rests[1]);
-    for (size_t i = 0; i < rests[0]; ++i)
-        assert(!strcmp(rest[0][i], rest[1][i]));
 }
 
 static void test_same_print(void)
 {
-#define MORE(e) "G1 X90 Y20 E" e "1\nG0 X77\nG1 X80 Y30 E" e "2\nG1 X90 Y40 E" e "3\n"
     static const struct { const char *job, *line; } jobs[] = {
-        {HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\nG1 X110 E10\n" MORE("1"), "G1 X110 E10"},
         /* Relative extrusion, a slower feeder and another flow */
         {HEAT "M83\nM203 E30\nG0 X90 Y90 Z0.2 F9000\nM221 S85\nG1 X100 E5 F1500\nG1 X110 E5\n"
          MORE("."), "G1 X110 E5"},
@@ -353,12 +349,15 @@ static void test_same_print(void)
         /* All moves relative */
         {HEAT "G0 X50 Y90 Z0.2 F9000\nG91\nG1 X10 E5 F1500\nG1 X1.5 E5\nG90\nM82\nG92 E0\n"
          MORE("1"), "G1 X1.5 E5"},
+        /* Keep this reference for the interrupted changes below. */
+        {JOB, "G1 X110 E10"},
     };
     for (size_t j = 0; j < sizeof(jobs) / sizeof(*jobs); ++j) {
-        run(jobs[j].job, jobs[j].line, NO_CHANGE, 0);
-        for (change_t kind = RUN_OUT; kind <= ONLY_HEAT; ++kind) {
-            run(jobs[j].job, jobs[j].line, kind, 1);
-            same_rest();
+        for (change_t kind = NO_CHANGE; kind <= ONLY_HEAT; ++kind) {
+            start(jobs[j].job);
+            park_after(jobs[j].line);
+            change(kind);
+            finish_and_compare(kind == NO_CHANGE);
         }
     }
 }
@@ -371,8 +370,6 @@ static deneb_backend_status_state_t seen(void)
     fake_observe(&svc, &state, NULL);
     return state;
 }
-
-#define JOB HEAT "M82\nG0 X90 Y90 Z0.2 F9000\nG1 X100 E5 F1500\nG1 X110 E10\n" MORE("1")
 
 static void test_refused(void)
 {
@@ -477,21 +474,12 @@ static void complete(void)
     }
     assert(!reported("needsLoad"));
     same(held(), before);
-    size_t from = f.count;
-    resume();
-    pause_after("G0 X77");
-    resume();
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE && !svc.finish_cleanup_pending, 50);
-    rests[1] = f.count - from;
-    memcpy(rest[1], f.log + from, rests[1] * sizeof(rest[1][0]));
-    same_rest();
-    end();
+    finish_and_compare(false);
 }
 
 /* Leaving the page: the print stays paused, and Resume does the same. */
 static void test_cancelled(void)
 {
-    run(JOB, "G1 X110 E10", NO_CHANGE, 0);
     /* The last time, the cancel for the heating comes just after its end. */
     for (int i = OPENING; i <= MOMENTS; ++i) {
         moment_t moment = i == MOMENTS ? WAITING : (moment_t)i;
@@ -583,20 +571,14 @@ static void check_fault(const char *detail)
     end();
 }
 
-/* The controller starts again: it no longer knows where the head is. */
-static void test_controller_restart(void)
+/* A restart, a missing port and a silent controller all interrupt the change. */
+static void test_link_lost(void)
 {
     for (moment_t moment = OPENING; moment < MOMENTS; ++moment) {
         reach(moment);
         fake_restart(&f);
         check_fault(NULL);
-    }
-}
 
-/* The port is gone, or the controller says nothing any more. */
-static void test_link_lost(void)
-{
-    for (moment_t moment = OPENING; moment < MOMENTS; ++moment) {
         reach(moment);
         int gone = open("/dev/null", O_WRONLY);
         assert(gone >= 0 && dup2(gone, svc.serial.fd) == svc.serial.fd && !close(gone));
@@ -774,7 +756,6 @@ static void test_cold(void)
 static void test_not_recorded(void)
 {
     static const char *const names[] = {"unload", "load"};
-    run(JOB, "G1 X110 E10", NO_CHANGE, 0);
     for (int i = 0; i < 4; ++i) {
         start_parked();
         heat(230);
@@ -916,7 +897,6 @@ int main(void)
     test_cancelled();
     test_stopped();
     test_next_job();
-    test_controller_restart();
     test_link_lost();
     test_no_replay();
     test_not_in_front();

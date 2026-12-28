@@ -1063,6 +1063,15 @@ static void drive_service_job_prepare(deneb_print_service_t *svc)
 }
 
 /* An upload name can have all 127 bytes. Its folder must not cut it. */
+static void create_job_file(char *path, const char *gcode)
+{
+    int fd = mkstemp(path);
+    assert(fd >= 0);
+    size_t bytes = strlen(gcode);
+    assert(!bytes || write(fd, gcode, bytes) == (ssize_t)bytes);
+    assert(close(fd) == 0);
+}
+
 static void test_job_name(void)
 {
     char folder[] = "/tmp/deneb-job-name-XXXXXX";
@@ -4984,11 +4993,8 @@ static void test_unconfirmed_material_registration(void)
 
 static void test_pending_job_registration_policy(void)
 {
-    const char *plain_path = "/tmp/deneb-registration-plain.gcode";
-    const char *conflict_path = "/tmp/deneb-registration-conflict.gcode";
-    const char *bounds_ok_path = "/tmp/deneb-registration-bounds-ok.gcode";
-    const char *bounds_bad_path = "/tmp/deneb-registration-bounds-bad.gcode";
-    const char *bounds_partial_path = "/tmp/deneb-registration-bounds-partial.gcode";
+    const char *plain_path = "deneb-registration-plain.gcode";
+    const char *conflict_path = "deneb-registration-conflict.gcode";
     deneb_pending_job_registration_t registration;
     pending_dispatch_fake_t fake = { .start_allowed = 1 };
     const deneb_pending_job_registration_dispatch_ops_t ops = {
@@ -5090,37 +5096,30 @@ static void test_pending_job_registration_policy(void)
     assert(deneb_pending_job_registration_dispatch_start(
                &registration, NULL) == 0);
 
-    write_build_volume_fixture(bounds_ok_path, valid_bounds);
-    assert(deneb_pending_job_registration_prepare(
-               bounds_ok_path, "Cura", "uuid-bounds-ok", NULL, 789,
-               &registration) == 0);
-    assert(registration.job.tracker == 789);
-    assert(strcmp(registration.job.path, bounds_ok_path) == 0);
-    assert(strcmp(registration.job.source, "Cura") == 0);
-    assert(strcmp(registration.job.uuid, "uuid-bounds-ok") == 0);
-    assert(registration.should_start_immediately);
+    /* Each registration consumes its file before the next case replaces it. */
+    const char *bounds = "deneb-registration-bounds.gcode";
+    write_build_volume_fixture(bounds, valid_bounds);
+    assert(!deneb_pending_job_registration_prepare(bounds, "Cura", "uuid-bounds-ok", NULL,
+                                                    789, &registration));
+    assert(registration.job.tracker == 789 && registration.should_start_immediately);
+    assert(!strcmp(registration.job.path, bounds));
+    assert(!strcmp(registration.job.source, "Cura"));
+    assert(!strcmp(registration.job.uuid, "uuid-bounds-ok"));
 
-    write_build_volume_fixture(bounds_bad_path, oversized_bounds);
-    assert(deneb_pending_job_registration_prepare(
-               bounds_bad_path, "Cura", "uuid-bounds-bad", NULL, 790,
-               &registration) != 0);
-    assert(registration.failure_status_code == 422);
-    assert(strstr(registration.failure_message, "build volume") != NULL);
-    assert(strstr(registration.failure_message, "X max 223 mm, got 224 mm"));
-
-    write_build_volume_fixture(bounds_partial_path, partial_bounds);
-    assert(deneb_pending_job_registration_prepare(
-               bounds_partial_path, "Digital Factory",
-               "uuid-bounds-partial", "cloud-job-partial", 791,
-               &registration) != 0);
-    assert(registration.failure_status_code == 422);
-    assert(strstr(registration.failure_message, "incomplete") != NULL);
-
-    remove(plain_path);
-    remove(conflict_path);
-    remove(bounds_ok_path);
-    remove(bounds_bad_path);
-    remove(bounds_partial_path);
+    const struct { const char *header, *source, *uuid, *cloud, *failure, *detail; } refusals[] = {
+        {oversized_bounds, "Cura", "uuid-bounds-bad", NULL, "build volume", "X max 223 mm, got 224 mm"},
+        {partial_bounds, "Digital Factory", "uuid-bounds-partial", "cloud-job-partial", "incomplete", NULL}
+    };
+    for (size_t i = 0; i < sizeof(refusals) / sizeof(*refusals); ++i) {
+        write_build_volume_fixture(bounds, refusals[i].header);
+        int rc = deneb_pending_job_registration_prepare(bounds, refusals[i].source, refusals[i].uuid,
+                                                        refusals[i].cloud, 790 + i, &registration);
+        ASSERT_ROW(i, rc != 0 && registration.failure_status_code == 422);
+        ASSERT_ROW(i, strstr(registration.failure_message, refusals[i].failure));
+        if (refusals[i].detail)
+            ASSERT_ROW(i, strstr(registration.failure_message, refusals[i].detail));
+    }
+    assert(!unlink(plain_path) && !unlink(conflict_path) && !unlink(bounds));
     assert(!unlink(uci) && !rmdir(dir) && !setenv("PATH", old_path, 1));
     free(old_path);
 }
@@ -5343,12 +5342,12 @@ static void test_print_job_file_metadata(void)
 
 static void test_material_catalog_helpers(void)
 {
-    char material_path[256] = "/tmp/deneb-material-catalog-test.xml";
-    const char *catalog_dir = "/tmp/deneb-material-catalog";
-    const char *import_dir = "/tmp/deneb-material-import";
-    const char *import_nested_dir = "/tmp/deneb-material-import/nested";
-    const char *import_path = "/tmp/deneb-material-import/nested/profile.material";
-    const char *ignored_path = "/tmp/deneb-material-import/nested/readme.txt";
+    const char *catalog_dir = "deneb-material-catalog";
+    const char *import_dir = "deneb-material-import";
+    const char *import_nested_dir = "deneb-material-import/nested";
+    const char *import_path = "deneb-material-import/nested/profile.material";
+    const char *ignored_path = "deneb-material-import/nested/readme.txt";
+    const char *material_path = "deneb-material-catalog-test.xml";
     const char *guid = "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9";
     char parsed_guid[64];
     char tag_value[64];
@@ -5372,12 +5371,6 @@ static void test_material_catalog_helpers(void)
     assert(deneb_material_catalog_guid_is_safe(guid));
     assert(!deneb_material_catalog_guid_is_safe("../bad-guid"));
 
-    remove("/tmp/deneb-material-catalog/506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9.json");
-    rmdir(catalog_dir);
-    remove(import_path);
-    remove(ignored_path);
-    rmdir(import_nested_dir);
-    rmdir(import_dir);
     assert(mkdir(import_dir, 0755) == 0);
     assert(mkdir(import_nested_dir, 0755) == 0);
     write_fixture(import_path, "<fdmmaterial><metadata><GUID>%s</GUID><version>7</version>"
@@ -5387,12 +5380,10 @@ static void test_material_catalog_helpers(void)
                                               DENEB_MATERIAL_IMPORT_MAX_DEPTH,
                                               &imported) == 0);
     assert(imported == 1);
-    remove("/tmp/deneb-material-catalog/506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9.json");
-    rmdir(catalog_dir);
-    remove(import_path);
-    remove(ignored_path);
-    rmdir(import_nested_dir);
-    rmdir(import_dir);
+    assert(!unlink(import_path) && !unlink(ignored_path));
+    assert(!rmdir(import_nested_dir));
+    assert(!unlink("deneb-material-catalog/506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9.json"));
+    assert(!rmdir(catalog_dir));
 
     write_fixture(material_path, "<fdmmaterial><metadata><GUID>%s</GUID><version>7</version>"
                                  "</metadata></fdmmaterial>", guid);
@@ -5408,7 +5399,7 @@ static void test_material_catalog_helpers(void)
                                              &version) == 0);
     umask(old_mask);
     struct stat record;
-    assert(stat("/tmp/deneb-material-catalog/506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9.json",
+    assert(stat("deneb-material-catalog/506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9.json",
                 &record) == 0);
     assert((record.st_mode & 0777) == 0644);
     const deneb_material_identity_t builtin = {"builtin", 3};
@@ -5419,39 +5410,29 @@ static void test_material_catalog_helpers(void)
     assert(strstr(body, guid) != NULL);
     free(body);
 
-    snprintf(material_path, sizeof(material_path), "%s/uploaded.material",
-             import_dir);
-    assert(mkdir(import_dir, 0755) == 0);
-    write_fixture(material_path, "<GUID>abcdefabcdefabcdefabcdefabcdefab</GUID>"
-                                 "<version>7</version>");
-    assert(deneb_material_catalog_store_uploaded_file_to_dir(
-               material_path, catalog_dir, parsed_guid, sizeof(parsed_guid),
-               &version) == 0);
-    assert(strcmp(parsed_guid, "abcdefabcdefabcdefabcdefabcdefab") == 0);
-    assert(version == 7);
-    assert(access(material_path, F_OK) != 0);
+    const char *uploaded = "abcdefabcdefabcdefabcdefabcdefab";
+    const char *uploads[] = {"uploaded.material", "bad-upload.material"};
+    for (int bad = 0; bad <= 1; ++bad) {
+        char path[256];
+        snprintf(path, sizeof(path), "%s/%s", import_dir, uploads[bad]);
+        write_fixture(path, "<GUID>%s</GUID><version>%d</version>", bad ? "bad" : uploaded, bad ? 1 : 7);
+        int rc = deneb_material_catalog_store_uploaded_file_to_dir(
+            path, catalog_dir, parsed_guid, sizeof(parsed_guid), &version);
+        assert((rc != 0) == bad);
+        if (!bad)
+            assert(!strcmp(parsed_guid, uploaded) && version == 7);
+        assert(access(path, F_OK) != 0);
+    }
+    assert(!unlink("deneb-material-catalog/abcdefabcdefabcdefabcdefabcdefab.json"));
+    assert(!rmdir(import_dir));
 
-    snprintf(material_path, sizeof(material_path), "%s/bad-upload.material",
-             import_dir);
-    write_fixture(material_path, "<GUID>bad</GUID><version>1</version>");
-    assert(deneb_material_catalog_store_uploaded_file_to_dir(
-               material_path, catalog_dir, parsed_guid, sizeof(parsed_guid),
-               &version) != 0);
-    assert(access(material_path, F_OK) != 0);
-    remove("/tmp/deneb-material-catalog/abcdefabcdefabcdefabcdefabcdefab.json");
-    rmdir(catalog_dir);
-    rmdir(import_dir);
-
-    snprintf(material_path, sizeof(material_path),
-             "/tmp/deneb-material-catalog-test.xml");
     write_fixture(material_path, "<fdmmaterial><metadata><GUID>%s</GUID><version>7x</version>"
                                  "</metadata></fdmmaterial>", guid);
     assert(deneb_material_catalog_parse_file(material_path, parsed_guid,
                                              sizeof(parsed_guid),
                                              &version) != 0);
-    remove("/tmp/deneb-material-catalog/506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9.json");
-    rmdir(catalog_dir);
-    remove(material_path);
+    assert(!unlink("deneb-material-catalog/506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9.json"));
+    assert(!rmdir(catalog_dir) && !unlink(material_path));
 }
 
 static void test_material_catalog_scan_boundaries(void)
@@ -7000,12 +6981,9 @@ static void test_pause_after_nozzle_off(void)
     char payload[1536], retained[128] = "";
     char path[] = "/tmp/deneb-pause-XXXXXX";
     const char job[] = "M104 S195\nM104 S0\nG1 X20\n";
-    int fd = mkstemp(path);
     deneb_print_service_t svc;
     char reply[256];
-    assert(fd >= 0);
-    assert(write(fd, job, sizeof(job) - 1) == (ssize_t)sizeof(job) - 1);
-    close(fd);
+    create_job_file(path, job);
     deneb_print_service_init(&svc);
     assert(deneb_gcode_stream_open(&svc.job_stream, path) == 0);
     unlink(path);
@@ -8115,23 +8093,19 @@ static void test_service_status_probe_waits_for_busy_flow(void)
     test_monotonic_ms = -1;
 }
 
-static void write_probe_job(char *path, size_t size, const char *name, const char *gcode)
+static void write_temporary_job(char *path, size_t size, const char *name, const char *gcode)
 {
     const char *tmp = getenv("TMPDIR");
     int length = snprintf(path, size, "%s/%s-XXXXXX", tmp ? tmp : "/tmp", name);
     assert(length >= 0 && (size_t)length < size);
-    int fd = mkstemp(path);
-    assert(fd >= 0);
-    size_t bytes = strlen(gcode);
-    assert(write(fd, gcode, bytes) == (ssize_t)bytes);
-    assert(close(fd) == 0);
+    create_job_file(path, gcode);
 }
 
 static void test_service_slow_status_probes_allow_job_progress(void)
 {
     deneb_print_service_t svc;
     char path[256];
-    write_probe_job(path, sizeof(path), "deneb-slow-probes", "G1 X1\nG1 X2\n");
+    write_temporary_job(path, sizeof(path), "deneb-slow-probes", "G1 X1\nG1 X2\n");
 
     int peer = start_active_controller_fixture(&svc);
     assert(deneb_gcode_stream_open(&svc.job_stream, path) == 0);
@@ -8161,7 +8135,7 @@ static void test_service_slow_status_probes_allow_cold_job_homing_drain(void)
 {
     deneb_print_service_t svc;
     char path[256], frame[352], reply[128];
-    write_probe_job(path, sizeof(path), "deneb-cold-job", "G1 X1\n");
+    write_temporary_job(path, sizeof(path), "deneb-cold-job", "G1 X1\n");
 
     int peer = start_controller_without_job(&svc, DENEB_PRINT_STATE_PRINTING);
     snprintf(frame, sizeof(frame),
@@ -8354,8 +8328,7 @@ static void test_motion_firmware_cache(void)
 static void test_pending_job_structure(void)
 {
     char path[] = "/tmp/deneb-queue-shape-XXXXXX";
-    int fd = mkstemp(path);
-    assert(fd >= 0 && close(fd) == 0);
+    create_job_file(path, "");
     deneb_pending_job_file_t job;
     deneb_pending_job_action_plan_t plan;
     const char *prefix = "[{\"deneb_tracker\":42,\"path\":\"first.gcode\",";
@@ -8958,12 +8931,7 @@ static void test_manual_operation_boundaries(void)
     deneb_print_service_t svc;
     deneb_command_t cmd;
     char reply[256], path[256];
-    snprintf(path, sizeof(path), "%s/manual-XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
-    int fd = mkstemp(path);
-    assert(fd >= 0);
-    const char *macro = "G90\nG1 X10\nM400\n";
-    assert(write(fd, macro, strlen(macro)) == (ssize_t)strlen(macro));
-    close(fd);
+    write_temporary_job(path, sizeof(path), "manual", "G90\nG1 X10\nM400\n");
     deneb_print_service_init(&svc);
     int peer = attach_output_pipe(&svc);
     assert(deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)) == 0);
@@ -9194,9 +9162,7 @@ static void test_fault_never_replays_motion(void)
     char reply[128];
     char path[] = "/tmp/deneb-fault-stream-XXXXXX";
     int peer = start_controller_fixture(&svc);
-    int fd = mkstemp(path);
-    assert(fd >= 0);
-    assert(close(fd) == 0);
+    create_job_file(path, "");
     assert(deneb_gcode_stream_open(&svc.job_stream, path) == 0);
     int stream_fd = svc.job_stream.fd;
     unsigned int before_fault = gcode_stream_close_calls;

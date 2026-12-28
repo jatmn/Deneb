@@ -235,12 +235,14 @@ selftest() {
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
 
+    # Snapshot once. Each check edits its own copy of the original inputs.
+    (cd "$root" && tar -cf "$scratch/inputs.tar" tools/eslint/package-lock.json website/{package-lock.json,go.mod,go.sum} \
+        website/vendor-pins/flexsearch.bundle.min.js.sha256 docs/SOURCE_PROVENANCE.md \
+        THIRD_PARTY_NOTICES.md REUSE.toml notices)
     seed() {
         fixture="$scratch/$1"
-        mkdir -p "$fixture"
-        (cd "$root" && tar -cf - tools/eslint/package-lock.json website/{package-lock.json,go.mod,go.sum} \
-            website/vendor-pins/flexsearch.bundle.min.js.sha256 docs/SOURCE_PROVENANCE.md \
-            THIRD_PARTY_NOTICES.md REUSE.toml notices) | tar -xf - -C "$fixture"
+        mkdir "$fixture"
+        tar -xf "$scratch/inputs.tar" -C "$fixture"
     }
 
     # set_npm_lock FILE PACKAGE VERSION: a Dependabot-style lockfile edit.

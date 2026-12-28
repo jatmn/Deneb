@@ -205,7 +205,7 @@ static void run_work(size_t work)
 }
 
 /* Learn what the work does without any trouble. Only the first request is refused. */
-static void learn(size_t work, unsigned *packets)
+static unsigned learn(size_t work)
 {
     trouble.work = works[work].name;
     trouble.packet = trouble.copies = 0;
@@ -213,9 +213,8 @@ static void learn(size_t work, unsigned *packets)
     run_work(work);
     CHECK(!svc.flow.resend_count && svc.flow.reject_count == 1);
     write_log(expected);
-    if (packets)
-        *packets = f.packets;
     fake_stop(&f, &svc);
+    return f.packets;
 }
 
 static void check_command_log(void)
@@ -242,24 +241,22 @@ static size_t check_work(size_t work)
     return size;
 }
 
-/* One packet after the other is lost, or damaged in each of its bytes. */
-static void test_every_packet(void)
+/* Lose or damage every packet. During long commands, lose every third one. */
+static void test_packets(size_t work, unsigned packets)
 {
     static const size_t flushed[] = {127, 0, 9};
-    for (size_t work = 0; work < WORKS; ++work) {
-        unsigned packets;
-        learn(work, &packets);
-        for (trouble.packet = 1; trouble.packet <= packets; ++trouble.packet) {
-            trouble.bits = 0;
-            trouble.copies = 1 + trouble.packet % 2;
-            size_t size = check_work(work);
-            for (trouble.byte = 0; trouble.byte < size; ++trouble.byte) {
-                size_t mix = trouble.packet + trouble.byte;
-                trouble.bits = mix % 2 ? 0x01 : 0x80;
-                trouble.copies = 1 + mix / 2 % 2;
-                trouble.flushed = flushed[mix % 3];
-                (void)check_work(work);
-            }
+    for (trouble.packet = 1; trouble.packet <= packets; trouble.packet += trouble.takes ? 3 : 1) {
+        trouble.bits = 0;
+        trouble.copies = 1 + trouble.packet % 2;
+        size_t size = check_work(work);
+        if (trouble.takes)
+            continue;
+        for (trouble.byte = 0; trouble.byte < size; ++trouble.byte) {
+            size_t mix = trouble.packet + trouble.byte;
+            trouble.bits = mix % 2 ? 0x01 : 0x80;
+            trouble.copies = 1 + mix / 2 % 2;
+            trouble.flushed = flushed[mix % 3];
+            (void)check_work(work);
         }
     }
     trouble.packet = trouble.copies = trouble.bits = 0;
@@ -273,14 +270,8 @@ static void test_long_commands(void)
 {
     step = 50;
     trouble.takes = 25000;
-    for (size_t work = 0; work < WORKS; ++work) {
-        unsigned packets;
-        learn(work, &packets);
-        for (trouble.packet = 1; trouble.packet <= packets; trouble.packet += 3) {
-            trouble.copies = 1 + trouble.packet % 2;
-            (void)check_work(work);
-        }
-    }
+    for (size_t work = 0; work < WORKS; ++work)
+        test_packets(work, learn(work));
     /* For 20 minutes its receive buffer cannot even hold the requests. Only a
      * print waits that long. */
     step = 250;
@@ -337,8 +328,6 @@ static void interrupt_move(unsigned copies, size_t byte, unsigned char bits)
 /* A packet that never gets through ends the print after eight resends. */
 static void test_limit(void)
 {
-    learn(0, NULL);
-    trouble.happens = NULL;
     for (unsigned i = 0; i < 4; ++i) {
         const unsigned limit = DENEB_FLOW_RESEND_ATTEMPT_LIMIT;
         interrupt_move(i < 2 ? limit : limit + 1, 6, i % 2 ? 0x04 : 0);
@@ -359,7 +348,6 @@ static void test_limit(void)
 static void test_stop_after_loss(void)
 {
     enum { LOST, REFUSED, UNHEARD };
-    learn(2, NULL);
     for (int what = LOST; what <= UNHEARD; ++what) {
         interrupt_move(what != UNHEARD, 6, what == REFUSED ? 0x04 : 0);
         f.unheard = what == UNHEARD;
@@ -392,7 +380,6 @@ static void test_shutdown_after_loss(void)
      * does not name the number either. The shutdown then has the next one, which is
      * wrong, and only its own refusal tells the right one. */
     enum { STOP, FAULT, UNREADABLE, SIZE, CHARACTER, NOT_ALLOWED, ENDS };
-    learn(0, NULL);
     for (int how = STOP; how < ENDS; ++how) {
         interrupt_move(1, how == SIZE ? 3 : 6,
                        how == SIZE || how == NOT_ALLOWED ? 0x80 : how == CHARACTER ? 0x04 : 0);
@@ -431,7 +418,6 @@ static void test_shutdown_after_loss(void)
 static void test_fault_in_long_command(void)
 {
     static const int seconds[] = {1, 3, 10, 30, 60, 90, 200};
-    learn(0, NULL);
     for (size_t i = 0; i < sizeof(seconds) / sizeof(seconds[0]); ++i) {
         trouble.takes = seconds[i] * 1000;
         start();
@@ -498,7 +484,6 @@ static void reach_start(void)
 
 static void test_fault(void)
 {
-    learn(0, NULL);
     step = 50;
     for (missing = 0; missing < 3; ++missing)
         check_fault(reach_line);
@@ -516,7 +501,6 @@ static void test_fault(void)
  * and then nothing that could restart its own timeout. */
 static void test_fault_while_busy(void)
 {
-    learn(0, NULL);
     for (missing = 0; missing < 3; ++missing) {
         for (int minutes = 0; minutes <= 10; ++minutes) {
             step = 10;
@@ -549,7 +533,6 @@ static void test_fault_while_busy(void)
 static void test_shutdown_with_late_answers(void)
 {
     static const int late[] = {30, 90, 200, 400, 1000};
-    learn(0, NULL);
     for (int kind = 0; kind < 4; ++kind) {
         missing = 1 + kind % 2;
         for (size_t i = 0; i < sizeof(late) / sizeof(late[0]); ++i) {
@@ -584,7 +567,6 @@ static void test_shutdown_with_late_answers(void)
 static void test_shutdown_gives_up(void)
 {
     static const char *const never[] = {"M401", "M104 S0", "M140 S0", "M105", NULL};
-    learn(0, NULL);
     for (size_t i = 0; i < 2 * sizeof(never) / sizeof(never[0]); ++i) {
         missing = 0;
         step = 50;
@@ -655,57 +637,40 @@ static void nothing(void)
  * before Pause moves the head, after it, and before Resume moves it back. Without
  * the last temperature the finish does not pull the filament back, and without the
  * last position it does not leave the part sideways. */
-static void test_every_answer(void)
+static void test_every_answer(size_t work, unsigned answers)
 {
     static const char heaters_off[] = "M400\nM104 S0\nM140 S0\n";
     static const unsigned reports[WORKS][2] = {{0, 2}, {3, 2}};
     char text[sizeof(expected)];
-    for (size_t work = 0; work < WORKS; ++work) {
-        learn(work, NULL);
-        const char *finish = strstr(expected, heaters_off);
-        unsigned answers = f.taken;
-        trouble.happens = nothing;
-        for (int part = FAKE_ALL; part <= FAKE_ACK; ++part) {
-            unsigned faults = 0, careful = 0;
-            trouble.part = part;
-            for (trouble.mute = 1; trouble.mute <= answers; ++trouble.mute) {
-                long long began = fake_now_ms;
-                bool end = ends_early(work);
-                write_log(text);
-                if (end) {
-                    CHECK(strstr(svc.status.error.detail, "timed out"));
-                    check_ended();
-                    faults++;
-                } else {
-                    CHECK(fake_now_ms - began <= duration + 1500);
-                    if (strcmp(text, expected)) {
-                        CHECK(finish && !strncmp(text, expected, (size_t)(finish - expected) +
-                                                                 sizeof(heaters_off) - 1));
-                        careful++;
-                    }
+    const char *finish = strstr(expected, heaters_off);
+    trouble.happens = nothing;
+    for (int part = FAKE_ALL; part <= FAKE_ACK; ++part) {
+        unsigned faults = 0, careful = 0;
+        trouble.part = part;
+        for (trouble.mute = 1; trouble.mute <= answers; ++trouble.mute) {
+            long long began = fake_now_ms;
+            bool end = ends_early(work);
+            write_log(text);
+            if (end) {
+                CHECK(strstr(svc.status.error.detail, "timed out"));
+                check_ended();
+                faults++;
+            } else {
+                CHECK(fake_now_ms - began <= duration + 1500);
+                if (strcmp(text, expected)) {
+                    CHECK(finish && !strncmp(text, expected, (size_t)(finish - expected) +
+                                                             sizeof(heaters_off) - 1));
+                    careful++;
                 }
-                fake_stop(&f, &svc);
             }
-            trouble.mute = 0;
-            CHECK(faults == (part == FAKE_ACK ? 0 : reports[work][0]));
-            CHECK(careful == (part == FAKE_ACK ? 0 : reports[work][1]));
+            fake_stop(&f, &svc);
         }
-        trouble.part = FAKE_ALL;
-        trouble.happens = NULL;
+        trouble.mute = 0;
+        CHECK(faults == (part == FAKE_ACK ? 0 : reports[work][0]));
+        CHECK(careful == (part == FAKE_ACK ? 0 : reports[work][1]));
     }
-}
-
-static void clear_trouble_schedule(void)
-{
+    trouble.part = FAKE_ALL;
     trouble.happens = NULL;
-    trouble.when = 0;
-}
-
-static void learn_then_inject(size_t work, void (*fault)(void))
-{
-    clear_trouble_schedule();
-    learn(work, NULL);
-    trouble.happens = fault;
 }
 
 static void cut(void)
@@ -719,7 +684,7 @@ static void cut(void)
  * shortly before that, and nothing heats any more. Only a command that waits for
  * moves can take longer, so its limit is an hour. The service asks all the time, but
  * ever more seldom, and the requests leave places for other packets. */
-static void test_silence(void)
+static void test_silence(size_t work)
 {
     static const struct { long long gap; size_t works; bool goes_on, one_way; } gaps[] = {
         {5000, WORKS, true, false}, {100000, 1, true, false}, {299000, 1, false, false},
@@ -727,41 +692,42 @@ static void test_silence(void)
         {36000000, 1, false, false}, {4000000, WORKS, false, true},
     };
     char text[sizeof(expected)];
+    trouble.happens = cut;
     for (size_t i = 0; i < sizeof(gaps) / sizeof(gaps[0]); ++i) {
-        for (size_t work = 0; work < gaps[i].works; ++work) {
-            learn_then_inject(work, cut);
-            trouble.gap = gaps[i].gap;
-            trouble.one_way = gaps[i].one_way;
-            unsigned ends = 0, modes = 0;
-            for (trouble.when = 1;; ++trouble.when) {
-                bool end = ends_early(work), all = turns < trouble.when;
-                long long gone = fake_now_ms - cut_ms;
-                if (end) {
-                    CHECK(!gaps[i].goes_on);
-                    CHECK(gone <= (fake_waits(waited) ? 3600000 : 290000) + 1000);
-                    ends++;
-                    modes += !strcmp(waited, "G90") || !strcmp(waited, "M82");
-                    while (fake_now_ms < cut_ms + 700000)
-                        turn();
-                    CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
-                }
-                CHECK(unheard <= 20 + trouble.gap / 32000 + (end ? SHUTDOWN_PACKETS : 0));
-                CHECK(most <= DENEB_PRINTSVC_STREAM_WINDOW + 3 + DENEB_FLOW_REQUEST_LIMIT);
-                write_log(text);
-                size_t size = strlen(text);
-                if (end && size >= 21 && !strcmp(text + size - 21, "M401\nM104 S0\nM140 S0\n"))
-                    text[size - 21] = '\0';
-                CHECK(end ? !strncmp(text, expected, strlen(text)) :
-                            !strcmp(text, expected) && !f.stopped);
-                fake_stop(&f, &svc);
-                if (all)
-                    break;
+        if (work >= gaps[i].works)
+            continue;
+        trouble.gap = gaps[i].gap;
+        trouble.one_way = gaps[i].one_way;
+        unsigned ends = 0, modes = 0;
+        for (trouble.when = 1;; ++trouble.when) {
+            bool end = ends_early(work), all = turns < trouble.when;
+            long long gone = fake_now_ms - cut_ms;
+            if (end) {
+                CHECK(!gaps[i].goes_on);
+                CHECK(gone <= (fake_waits(waited) ? 3600000 : 290000) + 1000);
+                ends++;
+                modes += !strcmp(waited, "G90") || !strcmp(waited, "M82");
+                while (fake_now_ms < cut_ms + 700000)
+                    turn();
+                CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
             }
-            CHECK(gaps[i].goes_on ? !ends : ends > 5 && (work || modes));
+            CHECK(unheard <= 20 + trouble.gap / 32000 + (end ? SHUTDOWN_PACKETS : 0));
+            CHECK(most <= DENEB_PRINTSVC_STREAM_WINDOW + 3 + DENEB_FLOW_REQUEST_LIMIT);
+            write_log(text);
+            size_t size = strlen(text);
+            if (end && size >= 21 && !strcmp(text + size - 21, "M401\nM104 S0\nM140 S0\n"))
+                text[size - 21] = '\0';
+            CHECK(end ? !strncmp(text, expected, strlen(text)) :
+                        !strcmp(text, expected) && !f.stopped);
+            fake_stop(&f, &svc);
+            if (all)
+                break;
         }
+        CHECK(gaps[i].goes_on ? !ends : ends > 5 && (work || modes));
     }
     trouble.one_way = false;
-    clear_trouble_schedule();
+    trouble.when = 0;
+    trouble.happens = NULL;
 }
 
 /* No answer arrives after a start, or only refusals. The controller does not take a
@@ -800,7 +766,6 @@ static void check_print_after_recovery(void)
  * that refusal is damaged. Nothing waits any more, so nothing has to go out again. */
 static void test_damaged_refusal_of_copy(void)
 {
-    learn(0, NULL);
     for (int idle = 0; idle < 2; ++idle) {
         if (idle) {
             start();
@@ -824,7 +789,6 @@ static void test_damaged_refusal_of_copy(void)
  * print that began meanwhile ends. */
 static void test_silence_when_idle(void)
 {
-    learn(0, NULL);
     for (int early_print = 0; early_print < 2; ++early_print) {
         start();
         UNTIL(!deneb_flow_inflight(&svc.flow));
@@ -856,18 +820,17 @@ static void fill(void)
     full_until = fake_now_ms + 2000;
 }
 
-static void test_full_planner(void)
+static void test_full_planner(size_t work)
 {
-    for (size_t work = 0; work < WORKS; ++work) {
-        learn_then_inject(work, fill);
-        do {
-            trouble.when++;
-            CHECK(!ends_early(work));
-            check_command_log();
-            fake_stop(&f, &svc);
-        } while (turns >= trouble.when);
-    }
-    clear_trouble_schedule();
+    trouble.happens = fill;
+    do {
+        trouble.when++;
+        CHECK(!ends_early(work));
+        check_command_log();
+        fake_stop(&f, &svc);
+    } while (turns >= trouble.when);
+    trouble.when = 0;
+    trouble.happens = NULL;
 }
 
 /* The controller does not take the first request after a start of the service or
@@ -877,7 +840,6 @@ static void test_unknown_number(void)
     static const char *const works_[] = {"JOB<{\"file\":\"lost.gcode\"}", "GCODE<[\"G28\"]",
                                          "GCODE<[\"G91\",\"G1 X10 F6000\"]",
                                          "GCODE<[\"M104 S200\"]"};
-    learn(0, NULL);
     for (int i = 0; i < 4; ++i) {
         bool silent = i % 2, controller = i / 2;
         char reply[256];
@@ -913,61 +875,74 @@ static void test_unknown_number(void)
 
 /* The controller expects a number that no command has, or starts again. No
  * command of the work may follow. */
-static void test_lost_count(void)
+static void test_lost_count(size_t work)
 {
     void (*const happens[])(void) = {lose_count, restart};
     for (size_t i = 0; i < 2; ++i) {
-        for (size_t work = 0; work < WORKS; ++work) {
-            learn_then_inject(work, happens[i]);
-            int early = 0, zero = 0;
-            for (trouble.when = 1;; ++trouble.when) {
-                waiting = -1;
-                bool end = ends_early(work);
-                if (waiting > 0) {
-                    fake_stop(&f, &svc);
-                    first = (first + 255 - (unsigned)waiting) % 255;
-                    end = ends_early(work);
-                    CHECK(!waiting);
-                    first = 230;
-                    zero++;
-                }
-                bool all = turns < trouble.when;
-                if (end)
-                    check_ended();
-                else
-                    CHECK(all || !svc.job_active);
-                early += end;
+        trouble.happens = happens[i];
+        int early = 0, zero = 0;
+        for (trouble.when = 1;; ++trouble.when) {
+            waiting = -1;
+            bool end = ends_early(work);
+            if (waiting > 0) {
                 fake_stop(&f, &svc);
-                if (all)
-                    break;
+                first = (first + 255 - (unsigned)waiting) % 255;
+                end = ends_early(work);
+                CHECK(!waiting);
+                first = 230;
+                zero++;
             }
-            CHECK(early > 5 && (i == 0 || zero > 5));
+            bool all = turns < trouble.when;
+            if (end)
+                check_ended();
+            else
+                CHECK(all || !svc.job_active);
+            early += end;
+            fake_stop(&f, &svc);
+            if (all)
+                break;
         }
+        CHECK(early > 5 && (i == 0 || zero > 5));
     }
-    clear_trouble_schedule();
+    trouble.when = 0;
+    trouble.happens = NULL;
+}
+
+static void test_interrupted_print(void)
+{
+    test_limit();
+    test_shutdown_after_loss();
+    test_fault_in_long_command();
+    test_silence_when_idle();
+    test_start_without_answers();
+    test_damaged_refusal_of_copy();
+    test_unknown_number();
+    trouble.work = works[0].name;
+    test_fault();
+    trouble.work = works[0].name;
+    test_fault_while_busy();
+    test_shutdown_with_late_answers();
+    test_shutdown_gives_up();
 }
 
 int main(void)
 {
-    trouble.flushed = 127;
-    test_every_packet();
+    /* Each fault starts a new controller. The same clean command log,
+     * duration and packet counts apply to all faults on that work. */
+    for (size_t work = 0; work < WORKS; ++work) {
+        unsigned packets = learn(work);
+        unsigned answers = f.taken;
+        test_packets(work, packets);
+        test_every_answer(work, answers);
+        test_silence(work);
+        test_full_planner(work);
+        test_lost_count(work);
+        if (works[work].run == stop_print)
+            test_stop_after_loss();
+        if (works[work].run == print)
+            test_interrupted_print();
+    }
     test_long_commands();
-    test_limit();
-    test_stop_after_loss();
-    test_shutdown_after_loss();
-    test_fault_in_long_command();
-    test_every_answer();
-    test_silence();
-    test_silence_when_idle();
-    test_start_without_answers();
-    test_damaged_refusal_of_copy();
-    test_full_planner();
-    test_unknown_number();
-    test_fault();
-    test_fault_while_busy();
-    test_shutdown_with_late_answers();
-    test_shutdown_gives_up();
-    test_lost_count();
     (void)remove(path);
     return 0;
 }

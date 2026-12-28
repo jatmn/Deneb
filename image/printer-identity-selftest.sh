@@ -157,8 +157,18 @@ set_option() {
     "$root/bin/uci" set "$1" && "$root/bin/uci" commit "${1%%.*}"
 }
 
+retry_save() {
+    touch "$root/$1"
+    boot
+    [[ -e $root/uci-defaults/$step ]] || fail "$label: the step was removed"
+    grep -Fq "could not $2" "$root/log" || fail "$label: nothing logged for $2"
+    # A restart empties /tmp, where uci keeps unsaved changes.
+    rm -f "$root/$1" "$root"/delta/*
+    boot_expect "$3" "$4" gone
+}
+
 run_cases() {
-    local id=00000000-0000-0000-0000-40a36bc0ffee name=Deneb-2C-FFEE bad key problem
+    local id=00000000-0000-0000-0000-40a36bc0ffee name=Deneb-2C-FFEE bad key
     label="$shell, $uci uci"
 
     make_root 40:a3:6b:c0:ff:ee
@@ -243,20 +253,11 @@ run_cases() {
     for bad in set-fails commit-fails; do
         make_root 40:a3:6b:c0:ff:ee
         label="$shell, $uci uci, $bad"
-        for problem in 'save deneb.system.guid' 'remove network.wwan.hostname'; do
-            if [[ $problem == remove* ]]; then
-                # Now only the old Wi-Fi name is left to fix.
-                new_image
-                set_option network.wwan.hostname=Ultimaker-2C
-            fi
-            touch "$root/$bad"
-            boot
-            [[ -e $root/uci-defaults/$step ]] || fail "$label: the step was removed"
-            grep -Fq "could not $problem" "$root/log" || fail "$label: nothing logged for $problem"
-            # A restart empties /tmp, where uci keeps unsaved changes.
-            rm -f "$root/$bad" "$root"/delta/*
-            boot_expect "$id" "$name" gone
-        done
+        retry_save "$bad" 'save deneb.system.guid' "$id" "$name"
+        # Now only the old Wi-Fi name is left to fix.
+        new_image
+        set_option network.wwan.hostname=Ultimaker-2C
+        retry_save "$bad" 'remove network.wwan.hostname' "$id" "$name"
         expect_wifi_name unset
     done
 }

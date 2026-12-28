@@ -107,22 +107,17 @@ static void expect_stop(const char *key, const char *detail)
     expect_reason(key, "heating", detail);
 }
 
-static void test_plate(void)
+static void test_cold_heater(int heater)
 {
-    start("M190 S110\nG1 X10 Y10\n", "");
-    until_wait(FAKE_BED);
-    f.current[FAKE_BED] = 108.5;
-    hold(30 * MINUTE - 5 * STEP, DENEB_PRINT_STATE_PREPARING);
-    expect_stop("bed_timeout", "build plate did not reach 110 C within 30 minutes");
-}
-
-static void test_nozzle(void)
-{
-    start("M109 S210\nG1 X10 Y10\n", "");
-    until_wait(FAKE_NOZZLE);
-    f.current[FAKE_NOZZLE] = 208.5;
-    hold(3 * MINUTE - 5 * STEP, DENEB_PRINT_STATE_PREPARING);
-    expect_stop("nozzle_timeout", "nozzle did not reach 210 C within 3 minutes");
+    bool bed = heater == FAKE_BED;
+    start(bed ? "M190 S110\nG1 X10 Y10\n" : "M109 S210\nG1 X10 Y10\n", "");
+    until_wait(heater);
+    f.current[heater] = bed ? 108.5 : 208.5;
+    hold((bed ? 30 : 3) * MINUTE - 5 * STEP, DENEB_PRINT_STATE_PREPARING);
+    if (bed)
+        expect_stop("bed_timeout", "build plate did not reach 110 C within 30 minutes");
+    else
+        expect_stop("nozzle_timeout", "nozzle did not reach 210 C within 3 minutes");
 }
 
 /* Each wait has a time of its own, and the last one can still be in time. */
@@ -156,19 +151,30 @@ static void test_job_targets(void)
     expect_stop("nozzle_timeout", "nozzle did not reach 210 C within 3 minutes");
 }
 
-/* Paused time is not heating time. Resume heats the nozzle again, and the
- * plate keeps what was left of its own 30 minutes. */
-static void test_pause(bool warm)
+static void pause_and_cool(void)
+{
+    fake_send_ok(&svc, "PAUSE<{}");
+    for (int i = 0; i < 50 && svc.status.state != DENEB_PRINT_STATE_PAUSED; ++i)
+        fake_turn(&f, &svc, STEP);
+    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    f.current[FAKE_NOZZLE] = 30;
+}
+
+static void pause_bed_wait(long long elapsed)
 {
     start("M104 S210\nM190 S110\nG1 X10 Y10\n", "");
     until_wait(FAKE_BED);
     f.current[FAKE_NOZZLE] = 210;
     f.current[FAKE_BED] = 60;
-    hold(5 * MINUTE, DENEB_PRINT_STATE_PREPARING);
-    fake_send_ok(&svc, "PAUSE<{}");
-    for (int i = 0; i < 50 && svc.status.state != DENEB_PRINT_STATE_PAUSED; ++i)
-        fake_turn(&f, &svc, STEP);
-    f.current[FAKE_NOZZLE] = 30;
+    hold(elapsed, DENEB_PRINT_STATE_PREPARING);
+    pause_and_cool();
+}
+
+/* Paused time is not heating time. Resume heats the nozzle again, and the
+ * plate keeps what was left of its own 30 minutes. */
+static void test_pause(bool warm)
+{
+    pause_bed_wait(5 * MINUTE);
     hold(180 * MINUTE, DENEB_PRINT_STATE_PAUSED);
     fake_send_ok(&svc, "RESUME<{}");
     for (int i = 0; i < 60; ++i)
@@ -193,16 +199,7 @@ static void test_pause(bool warm)
 /* A plate that is ready costs nothing while Resume heats the nozzle. */
 static void test_resume_dip(void)
 {
-    start("M104 S210\nM190 S110\nG1 X10 Y10\n", "");
-    until_wait(FAKE_BED);
-    f.current[FAKE_NOZZLE] = 210;
-    f.current[FAKE_BED] = 60;
-    hold(30 * MINUTE - 30 * STEP, DENEB_PRINT_STATE_PREPARING);
-    fake_send_ok(&svc, "PAUSE<{}");
-    for (int i = 0; i < 50 && svc.status.state != DENEB_PRINT_STATE_PAUSED; ++i)
-        fake_turn(&f, &svc, STEP);
-    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-    f.current[FAKE_NOZZLE] = 30;
+    pause_bed_wait(30 * MINUTE - 30 * STEP);
     fake_send_ok(&svc, "RESUME<{}");
     for (int i = 0; i < 80; ++i) {
         f.current[FAKE_BED] = i < 5 || (i >= 65 && i < 70) ? 108.5 : 110;
@@ -221,11 +218,7 @@ static void resume_until_late(double reached, int turns)
     until_wait(FAKE_NOZZLE);
     f.current[FAKE_NOZZLE] = 210;
     until("G1 X1 Y1");
-    fake_send_ok(&svc, "PAUSE<{}");
-    for (int i = 0; i < 50 && svc.status.state != DENEB_PRINT_STATE_PAUSED; ++i)
-        fake_turn(&f, &svc, STEP);
-    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-    f.current[FAKE_NOZZLE] = 30;
+    pause_and_cool();
     /* The time of Resume decides when the readings come. */
     while (turns-- > 0)
         fake_turn(&f, &svc, STEP / 4);
@@ -300,8 +293,8 @@ int main(void)
 {
     char dir[] = "./heat-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
-    test_plate();
-    test_nozzle();
+    test_cold_heater(FAKE_BED);
+    test_cold_heater(FAKE_NOZZLE);
     test_slow_heaters();
     test_job_targets();
     test_pause(true);
