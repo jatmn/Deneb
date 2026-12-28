@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Manual moves over the serial link: from a known place, inside the machine. */
-#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
 #include "buildplate_level.h"
 #include "command_format.h"
@@ -76,8 +75,7 @@ static int macro(const char *lines)
 static int jog(char axis, float distance)
 {
     char frame[160];
-    deneb_gcode_jog_sequence_t seq;
-    assert(!deneb_gcode_build_jog_sequence(axis, distance, &seq));
+    FIXTURE_OUTPUT(deneb_gcode_jog_sequence_t seq, !deneb_gcode_build_jog_sequence(axis, distance, &seq));
     assert(deneb_command_format_gcode(seq.lines, 3, frame, sizeof(frame)) > 0);
     return command(frame);
 }
@@ -350,8 +348,7 @@ static void test_position_lost(void)
     assert(jog('Z', -1) == 0);
     int fd = svc.serial.fd;
     deneb_print_service_init(&svc);
-    svc.serial.fd = fd;
-    svc.serial_ready = 1;
+    attach_controller(&svc, fd);
     run(500); /* the first probe agrees on the packet number again */
     assert(jog('Z', -1) == HOMES);
 
@@ -360,8 +357,7 @@ static void test_position_lost(void)
     run(5);
     svc.status.fault = 0;
     svc.status.state = DENEB_PRINT_STATE_IDLE;
-    svc.status.manual_state = DENEB_MANUAL_COMPLETE;
-    EXPECT_AFTER(run(5), jog('Z', -1) == HOMES);
+    EXPECT_AFTER(INPUT_STEP(svc.status.manual_state, DENEB_MANUAL_COMPLETE, run(5)), jog('Z', -1) == HOMES);
     fake_stop(&f, &svc);
 }
 
@@ -407,8 +403,7 @@ static void test_mode_alone(void)
 static void test_macros_after_mode(void)
 {
     unsigned moving = 0;
-    DIR *dir = opendir(DENEB_MACRO_SOURCE);
-    assert(dir);
+    FIXTURE_RESULT(DIR *dir, opendir(DENEB_MACRO_SOURCE), dir);
     for (const struct dirent *entry; (entry = readdir(dir));) {
         char path[512], lines[1024];
         double place[2][3];
@@ -541,8 +536,7 @@ static void test_random_requests(void)
             strcat(lines, "\n");
         }
         f.count = 0;
-        int result = macro(lines);
-        assert(result >= 0);
+        FIXTURE_RESULT(int result, macro(lines), result >= 0);
         notes |= (unsigned)result;
         alone += relative && !ready && p->ready;
         for (size_t i = 0; i < f.count; ++i)
@@ -651,8 +645,7 @@ static uint64_t level(unsigned step, uint64_t previous)
 static void test_level(void)
 {
     power_on();
-    uint64_t id = level(DENEB_BUILDPLATE_LEVEL_STEP_1, 0);
-    assert(id);
+    FIXTURE_RESULT(uint64_t id, level(DENEB_BUILDPLATE_LEVEL_STEP_1, 0), id);
     HOMED(0, "G28 Z", "G28 X Y");
     expect_at(122, 216, 0.1);
     assert((id = level(DENEB_BUILDPLATE_LEVEL_STEP_2, id)));

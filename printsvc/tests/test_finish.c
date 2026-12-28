@@ -28,8 +28,7 @@ static size_t print_job(fake_connect_t *f, deneb_print_service_t *svc, const cha
         assert(svc->status.state != DENEB_PRINT_STATE_ERROR);
     }
     assert(svc->status.state == DENEB_PRINT_STATE_COMPLETE);
-    size_t end = fake_find(f, from, last);
-    assert(end < f->count);
+    FIXTURE_RESULT(size_t end, fake_find(f, from, last), end < f->count);
     return end + 1;
 }
 

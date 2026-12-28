@@ -143,8 +143,7 @@ int main(int argc, char **argv)
 {
     assert(argc == 2);
     char *tmp = fixture_workdir("about");
-    lv_display_t *display = create_panel();
-    assert(display && !locale_init("en"));
+    FIXTURE_RESULT(lv_display_t *display, create_panel(), display && !locale_init("en"));
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_FULL);
     lv_display_set_flush_cb(display, finish_frame);

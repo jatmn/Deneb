@@ -79,8 +79,7 @@ int main(void)
     expect_link(false);
     assert(!strcmp(lv_label_get_text(printer), "deneb") && lookups == 1);
     EXPECT_CLICK(lv_obj_get_parent(printer), !strcmp(screen_mgr_current_name(), "settings.network"));
-    hostname = "new-host";
-    EXPECT_SCREEN(frame(), lookups == 1); /* Covered menus do no work. */
+    EXPECT_SCREEN(INPUT_STEP(hostname, "new-host", frame()), lookups == 1); /* Covered menus do no work. */
     EXPECT_SCREEN(screen_mgr_pop(), !strcmp(lv_label_get_text(printer), hostname) && lookups == 2);
     friendly = "West studio";
     int config = open(DENEB_PRINTER_NAME_CONFIG, O_WRONLY | O_CREAT, 0600);

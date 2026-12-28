@@ -142,8 +142,7 @@ int main(void)
     int64_t start = monotonic_ms();
     EXPECT_AFTER(wait_for_retry(input, input, 1, &want_connect, &connect_requested), monotonic_ms() - start >= 1000);
     assert(!want_connect && !connect_requested);
-    char data[32];
-    assert(zmq_recv(output, data, sizeof(data), ZMQ_DONTWAIT) < 0 && errno == EAGAIN);
+    FIXTURE_OUTPUT(char data[32], zmq_recv(output, data, sizeof(data), ZMQ_DONTWAIT) < 0 && errno == EAGAIN);
 
     publish_request(output, bridge, CONNECT_SERVICE "@execute|D1");
     start = monotonic_ms();

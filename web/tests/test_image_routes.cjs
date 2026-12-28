@@ -75,8 +75,7 @@ server.run(async function run() {
         assert.equal(fs.existsSync(path.join(dir, 'server.pem')), ok, 'clock ' + seconds);
         fs.rmSync(dir, { recursive: true, force: true });
     }
-    const made = server.generate(dir);
-    assert.equal(made.status, 0, made.stderr.toString());
+    expectStatus(server.generate(dir), 0, r => r.stderr.toString());
     const pem = fs.readFileSync(path.join(dir, 'server.pem'));
     const identity = new X509Certificate(pem);
     // Ten years from generation, P-256, named deneb.local only.
@@ -352,8 +351,7 @@ server.run(async function run() {
     }
     const header = ';FLAVOR:UltiGCode\n;MINX:0\n;MINY:0\n;MINZ:0\n;MAXX:223\n;MAXY:220\n;MAXZ:205\n';
     const form = new URLSearchParams({file: header}).toString();
-    const valid = await validate(form.padEnd(4095, ' '), 'application/x-www-form-urlencoded; charset=UTF-8');
-    assert.equal(valid.status, 200);
+    const valid = expectStatus(await validate(form.padEnd(4095, ' '), 'application/x-www-form-urlencoded; charset=UTF-8'), 200);
     assert.deepEqual(JSON.parse(valid.body), []);
     const invalid = expectStatus(await validate(form.replace('223', '224')), 200);
     assert.equal(JSON.parse(invalid.body)[0].fault_code, 'MACHINE_TOO_SMALL_FOR_GCODE');
@@ -446,8 +444,7 @@ server.run(async function run() {
         }
     }
     assert.equal(JSON.parse((await request(false, '/cluster-api/v1/print_jobs')).body).length, 0);
-    const cura = await request(false, '/cluster-api/v1/print_jobs', 'POST', model, multipart);
-    assert.equal(cura.status, 201, cura.body);
+    expectStatus(await request(false, '/cluster-api/v1/print_jobs', 'POST', model, multipart), 201, r => r.body);
     assert.match(fs.readFileSync(commands, 'utf8'), /JOB\n$/);
 
     // Stock Cura uploads full material files without a Deneb session.
@@ -516,7 +513,6 @@ server.run(async function run() {
     assert.deepEqual(JSON.parse(fs.readFileSync(profile)), { guid, version: 4 });
 
     // Explicit Open Access permits the same command without a session.
-    const open = await request(true, '/api/v1/deneb/setup', 'POST', '{"auth_required":false}', session);
-    assert.equal(open.status, 200, open.body);
+    expectStatus(await request(true, '/api/v1/deneb/setup', 'POST', '{"auth_required":false}', session), 200, r => r.body);
     assert.equal((await request(true, bed, 'PUT', heat, formatHeaders)).status, 200);
 });

@@ -69,8 +69,7 @@ int main(void)
     EXPECT_AFTER(idle_display_start(), advance(59750) == 0xffff);
     uint16_t first = advance(250);
     uint16_t second = advance(60000);
-    uint16_t third = advance(60000);
-    assert(0xffff > first && first > second && second > third && third > 0);
+    FIXTURE_RESULT(uint16_t third, advance(60000), 0xffff > first && first > second && second > third && third > 0);
     EXPECT_AFTER(frames = 0, advance(60000) == third && frames == 0);
     EXPECT_AFTER(press(device, true), pixel == 0xffff);
     press(device, true);

@@ -148,8 +148,7 @@ static int fixture_ssl_read(mbedtls_ssl_context *ssl, unsigned char *buf, size_t
         return first_retry;
     case 2: {
         // TLS can ask the transport again as it processes control records.
-        int rc = ws_tls_receive(retry_client, buf, len, 100);
-        assert(rc == MBEDTLS_ERR_SSL_WANT_READ);
+        FIXTURE_RESULT(int rc, ws_tls_receive(retry_client, buf, len, 100), rc == MBEDTLS_ERR_SSL_WANT_READ);
         return rc;
     }
     default:
@@ -166,8 +165,7 @@ static int fixture_ssl_check_pending(const mbedtls_ssl_context *ssl)
 
 static void expect_client_control(mbedtls_ssl_context *ssl, uint8_t opcode)
 {
-    uint8_t frame[6];
-    assert(mbedtls_ssl_read(ssl, frame, sizeof(frame)) == (int)sizeof(frame));
+    FIXTURE_OUTPUT(uint8_t frame[6], mbedtls_ssl_read(ssl, frame, sizeof(frame)) == (int)sizeof(frame));
     assert(frame[0] == (0x80 | opcode) && frame[1] == 0x80);
 }
 
@@ -226,14 +224,11 @@ static void serve_websocket(test_tls_server_t *server)
             goto done;
         }
         const char key_header[] = "Sec-WebSocket-Key: ";
-        char *nonce = strstr(request, key_header);
-        assert(nonce);
+        FIXTURE_RESULT(char *nonce, strstr(request, key_header), nonce);
         nonce += strlen(key_header);
-        char *end = strstr(nonce, "\r\n");
-        assert(end && end - nonce == 24);
+        FIXTURE_RESULT(char *end, strstr(nonce, "\r\n"), end && end - nonce == 24);
         *end = '\0';
-        char accept[32];
-        assert(ws_expected_accept(nonce, accept) == 0);
+        FIXTURE_OUTPUT(char accept[32], ws_expected_accept(nonce, accept) == 0);
         char response[256];
         int len = snprintf(response, sizeof(response),
                            "HTTP/1.1 101 Switching Protocols\r\n"
@@ -344,8 +339,7 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
 {
     int64_t deadline = client->read_deadline_ms;
     void *ctx = zmq_ctx_new();
-    void *pub = zmq_socket(ctx, ZMQ_PUB);
-    assert(pub);
+    FIXTURE_RESULT(void *pub, zmq_socket(ctx, ZMQ_PUB), pub);
     int state = DF_STATE_RECONNECTING;
     bool want = true;
     char pin[64] = "";
@@ -399,11 +393,9 @@ static void assert_idle_retries(ws_client_t *client, char *message, size_t cap)
 static void disconnect_with_buffered_response(ws_client_t *client)
 {
     assert(mbedtls_ssl_check_pending(&client->ssl));
-    void *ctx = zmq_ctx_new();
-    assert(ctx);
+    FIXTURE_RESULT(void *ctx, zmq_ctx_new(), ctx);
     void *service = zmq_socket(ctx, ZMQ_PAIR);
-    void *bridge = zmq_socket(ctx, ZMQ_PAIR);
-    assert(service && bridge);
+    FIXTURE_RESULT(void *bridge, zmq_socket(ctx, ZMQ_PAIR), service && bridge);
     EXPECT_RESULT(zmq_bind(service, "inproc://df-bridge"), 0, !zmq_connect(bridge, "inproc://df-bridge"));
     int timeout = 1000;
     assert(!zmq_setsockopt(bridge, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
@@ -646,8 +638,7 @@ static void test_release_framing(void)
         size += fill + extra;
         memcpy(big + size, tail, strlen(tail));
         size += strlen(tail);
-        int result = release_fixture(big, size, output);
-        assert(extra ? result < 0 : result == 9);
+        FIXTURE_RESULT(int result, release_fixture(big, size, output), extra ? result < 0 : result == 9);
     }
 }
 
@@ -689,8 +680,7 @@ int main(int argc, char **argv)
     assert(ws_upgrade_header_is_text(bytes, 2));
     assert(!ws_upgrade_header_is_text(bytes, sizeof(bytes)));
     assert(psa_crypto_init() == PSA_SUCCESS);
-    char accept[32];
-    assert(ws_expected_accept("dGhlIHNhbXBsZSBub25jZQ==", accept) == 0);
+    FIXTURE_OUTPUT(char accept[32], ws_expected_accept("dGhlIHNhbXBsZSBub25jZQ==", accept) == 0);
     assert(strcmp(accept, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") == 0);
 
     test_tls_server_t server = {

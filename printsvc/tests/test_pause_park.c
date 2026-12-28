@@ -5,13 +5,12 @@
  * the same filament and speed, as in a run without a pause. */
 #include "connect_arc.h"
 #include "crc.h"
-#include "ipc_zmq.h"
+#include "service_fixture.h"
 #include "motion_policy.h"
 #include "position_tracker.h"
 #include "print_profile.h"
 #include "service.h"
 
-#include "../../common/tests/fixture_host.h"
 #include <math.h>
 #include <signal.h>
 #include <sys/socket.h>
@@ -155,8 +154,7 @@ static void check_owner(const char *line)
                listed(" G0 G1 G90 G91 G92 M82 M83 M104 M140 M400 M401 ", line));
         return;
     }
-    size_t used = strlen(c.log);
-    assert(used + strlen(line) + 2 < sizeof(c.log));
+    FIXTURE_RESULT(size_t used, strlen(c.log), used + strlen(line) + 2 < sizeof(c.log));
     sprintf(c.log + used, "%s\n", line);
 }
 
@@ -340,8 +338,7 @@ static void start_service(void)
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
     c.fd = wire[1];
     deneb_print_service_init(&svc);
-    svc.serial.fd = wire[0];
-    svc.serial_ready = 1;
+    attach_controller(&svc, wire[0]);
 }
 
 static void start(const char *job)
@@ -387,8 +384,7 @@ static void print_lines(int lines)
 
 static void pause_job(void)
 {
-    char reply[256];
-    assert(!request("PAUSE", reply, sizeof(reply)));
+    FIXTURE_OUTPUT(char reply[256], !request("PAUSE", reply, sizeof(reply)));
     c.paused = true;
     c.received = c.move_count = 0;
     c.lowest_travel = INFINITY;
@@ -403,8 +399,7 @@ static void pause_job(void)
 
 static void resume_job(void)
 {
-    char reply[256];
-    assert(!request("RESUME", reply, sizeof(reply)));
+    FIXTURE_OUTPUT(char reply[256], !request("RESUME", reply, sizeof(reply)));
     c.received = 0;
 }
 
@@ -831,8 +826,7 @@ static void test_home_offset(void)
         *c.log = 0;
         send_job("", job);
         c.lose_line = jobs[i].lost;
-        svc.job_prepare_index = (size_t)jobs[i].without;
-        EXPECT_AFTER(print_lines(3), !c.lose_line);
+        EXPECT_AFTER(INPUT_STEP(svc.job_prepare_index, (size_t)jobs[i].without, print_lines(3)), !c.lose_line);
         assert(jobs[i].without || !strncmp(c.log, prepare, strlen(prepare)));
         PAUSE_AND_WAIT();
         check_pause(jobs[i].parks ? 15 : 0, 16.5f);
@@ -1015,8 +1009,7 @@ static void test_parked(void)
 static void test_lost_line(void)
 {
     start(FAULT_JOB);
-    c.lose_line = "G1 X110 Y100 E1 F1500";
-    EXPECT_AFTER(print_lines(2), !c.lose_line);
+    EXPECT_AFTER(INPUT_STEP(c.lose_line, "G1 X110 Y100 E1 F1500", print_lines(2)), !c.lose_line);
     PAUSE_AND_WAIT();
     check_pause(15, 16.5f);
     resume_and_wait();

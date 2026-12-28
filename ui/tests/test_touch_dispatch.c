@@ -109,8 +109,7 @@ static lv_obj_t *place(lv_obj_t *obj, int x, int y, int w, int h)
 
 int main(void)
 {
-    int pipe_fds[2];
-    assert(pipe2(pipe_fds, O_CLOEXEC | O_NONBLOCK) == 0);
+    FIXTURE_OUTPUT(int pipe_fds[2], pipe2(pipe_fds, O_CLOEXEC | O_NONBLOCK) == 0);
     device_read = pipe_fds[0];
     device_write = pipe_fds[1];
 

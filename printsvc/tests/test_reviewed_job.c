@@ -193,8 +193,7 @@ static void expect_refusal(const char *frame, const char *detail)
  * across it. The job must stay interruptible without starting preparation. */
 static void long_fixture(const char *tail)
 {
-    FILE *f = fopen("sample.gcode", "w");
-    assert(f && fputs("G1 X1\n;", f) >= 0);
+    FIXTURE_RESULT(FILE *f, fopen("sample.gcode", "w"), f && fputs("G1 X1\n;", f) >= 0);
     EXPECT_RANGE(int, i, 7, 65533, fputc('x', f) != EOF);
     assert(fputc('\n', f) != EOF && fputs(tail, f) >= 0);
     assert(!fclose(f));
@@ -302,8 +301,7 @@ static void check_file_refusal(const char *job)
     EXPECT_AFTER(svc.status.manual_state = DENEB_MANUAL_RUNNING, !observe().file_refusal_id);
     EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.status.manual_state == DENEB_MANUAL_RUNNING);
     svc.status.manual_state = DENEB_MANUAL_NONE;
-    svc.heater_wait.active = 1;
-    EXPECT_AFTER(acknowledge(id, DENEB_COMMAND_STALE), svc.heater_wait.active);
+    EXPECT_AFTER(INPUT_STEP(svc.heater_wait.active, 1, acknowledge(id, DENEB_COMMAND_STALE)), svc.heater_wait.active);
     svc.heater_wait.active = 0;
     svc.status.state = DENEB_PRINT_STATE_COMPLETE;
     strcpy(svc.status.req, DENEB_PRINT_REQ_COMPLETE);
@@ -396,8 +394,7 @@ static void check_upload_fields(const deneb_pending_job_t *upload)
 static deneb_start_attempt_t start_upload(deneb_pending_job_t *upload)
 {
     int fd;
-    deneb_start_attempt_t attempt;
-    assert(!deneb_pending_job_publish_start(upload, &fd, &attempt));
+    FIXTURE_OUTPUT(deneb_start_attempt_t attempt, !deneb_pending_job_publish_start(upload, &fd, &attempt));
     assert(!submit_upload(upload, attempt) && !close(fd));
     assert(!finish_check() && svc.job_active);
     return attempt;
@@ -1024,8 +1021,7 @@ static void check_admission(void)
     /* A writer after the first preparation command takes the Stop path.
      * Exercise the deferred cleanup, including its final acknowledgement. */
     FIXTURE_PIPE(wire);
-    svc.serial.fd = wire[1];
-    svc.serial_ready = 1;
+    attach_controller(&svc, wire[1]);
     assert(open("sample.gcode", O_WRONLY | O_NONBLOCK) < 0 && errno == EAGAIN);
     assert(deneb_print_service_poll_job(&svc) < 0 && svc.abort_requested);
     assert(svc.status.error.code == DENEB_ERROR_JOB_UNREADABLE && !svc.status.fault);
@@ -1043,8 +1039,7 @@ static void check_admission(void)
     deneb_status_t stopped = svc.status;
     EXPECT_AFTER(stopped.plate_id = 1, !published_start_allowed(&stopped));
     EXPECT_AFTER(stopped.plate_id = 0, published_start_allowed(&stopped));
-    char payload[4096];
-    assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
+    FIXTURE_OUTPUT(char payload[4096], deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);
     assert(strstr(payload, "\"denebErrorDetail\":\"print job lost write protection\""));
     assert(!strstr(payload, "jobWarning"));
     assert(!close(wire[0]));
@@ -1175,8 +1170,7 @@ int main(void)
     check_saved_job();
 #endif
     fixture(1);
-    int fd = open("sample.gcode", O_RDONLY);
-    assert(fd >= 0 && !fstat(fd, &original));
+    FIXTURE_RESULT(int fd, open("sample.gcode", O_RDONLY), fd >= 0 && !fstat(fd, &original));
     char frame[512], token[65], reply[256], line[64];
     deneb_print_job_file_metadata_t meta;
     assert(!deneb_print_job_review(fd, &meta, token) && meta.print_time_seconds == 42);

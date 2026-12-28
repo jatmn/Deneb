@@ -4,7 +4,6 @@
 #include "status_state.h"
 #include "motion_sender.h"
 
-#include "../../common/tests/fixture_host.h"
 #include <math.h>
 #include <sys/socket.h>
 
@@ -14,8 +13,7 @@
 
 static void expect_quiet(int fd)
 {
-    char c;
-    assert(read(fd, &c, 1) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+    FIXTURE_OUTPUT(char c, read(fd, &c, 1) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
 }
 
 static int next_fd = -1;
@@ -93,8 +91,7 @@ static void test_reconnect(void)
     assert(svc.status.error.code == DENEB_ERROR_NONE && svc.status.bed_t_cur == 21);
 
     /* A real failing read, independently of the poll error path. */
-    int sink = open("/dev/null", O_WRONLY);
-    assert(sink >= 0 && dup2(sink, svc.serial.fd) == svc.serial.fd);
+    FIXTURE_RESULT(int sink, open("/dev/null", O_WRONLY), sink >= 0 && dup2(sink, svc.serial.fd) == svc.serial.fd);
     close(sink);
     EXPECT_AFTER(close(peer), deneb_status_monitor_poll(&monitor, &svc, 23300, false));
     expect_offline(&svc);
@@ -148,8 +145,7 @@ static void test_controller_identity(void)
     EXPECT_AFTER(svc.gcode_queue_active = 1, deneb_print_service_poll_motion(&svc) == 0);
     expect_quiet(peer);
     EXPECT_AFTER(svc.gcode_queue_active = 0, deneb_print_service_poll_motion(&svc) == 0);
-    unsigned char request[10];
-    assert(recv(peer, request, sizeof(request), MSG_WAITALL) == sizeof(request));
+    FIXTURE_OUTPUT(unsigned char request[10], recv(peer, request, sizeof(request), MSG_WAITALL) == sizeof(request));
     assert(memcmp(request + 4, "M115", 4) == 0);
     EXPECT_AFTER(report(peer, " MACHINE_TYPE:E2 PCB_ID:4 BUILD:\"Jan  1"), deneb_print_service_poll_motion(&svc) == 0);
     assert(!svc.status.pcb_id_valid && svc.status.pcb_id == 0 && svc.firmware_probe_pending);
@@ -175,8 +171,7 @@ int main(void)
     char reply[128];
     FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK);
     FIXTURE_SERVICE(svc);
-    svc.serial.fd = wire[0];
-    svc.serial_ready = 1;
+    attach_controller(&svc, wire[0]);
 
     FOR_EACH_TEXT(frame, "JOB<{}", "ABORT<{}", "ACK_FILE_REJECT<123", "GCODE<{\"gcode\":[\"G28\"]}") {
         EXPECT_REFUSED(&svc, frame, reply, strstr(reply, "controller status only"));
@@ -188,8 +183,7 @@ int main(void)
     EXPECT_AFTER(svc.firmware_probe_pending = 1, deneb_print_service_poll_motion(&svc) == 0);
     const char *probes[] = {"M115", "M105", "M114"};
     for (unsigned i = 0; i < 3; ++i) {
-        unsigned char packet[10];
-        assert(recv(wire[1], packet, sizeof(packet), MSG_WAITALL) == sizeof(packet));
+        FIXTURE_OUTPUT(unsigned char packet[10], recv(wire[1], packet, sizeof(packet), MSG_WAITALL) == sizeof(packet));
         EXPECT_FLAG(packet[0] == 0xff && packet[1] == 0xff, true, packet[2] == i && packet[3] == 4);
         assert(memcmp(packet + 4, probes[i], 4) == 0);
     }

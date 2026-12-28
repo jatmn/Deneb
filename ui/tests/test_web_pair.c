@@ -84,8 +84,7 @@ static bool find_code(lv_obj_t *parent, char code[17])
 static lv_obj_t *button(const char *key)
 {
     lv_obj_t *label = require_label(lv_screen_active(), locale_get(key));
-    lv_obj_t *btn = lv_obj_get_parent(label);
-    assert(lv_obj_check_type(btn, &lv_button_class));
+    FIXTURE_RESULT(lv_obj_t *btn, lv_obj_get_parent(label), lv_obj_check_type(btn, &lv_button_class));
     EXPECT_AFTER(lv_obj_update_layout(btn), lv_obj_get_width(label) <= lv_obj_get_content_width(btn));
     return btn;
 }
@@ -141,8 +140,7 @@ static void open_code(char code[17])
 
 static bool valid_for(const char *time)
 {
-    char text[96];
-    assert(!locale_format_s(text, sizeof(text), "pair.valid_fmt", time));
+    FIXTURE_OUTPUT(char text[96], !locale_format_s(text, sizeof(text), "pair.valid_fmt", time));
     return find_label(lv_screen_active(), text) != NULL;
 }
 

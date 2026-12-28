@@ -88,15 +88,12 @@ static void test_event_wait(void)
     EXPECT_AFTER(sse_client_count = 0, next_wait_ms(now + 350, 1) == 0);
 
     EXPECT_AFTER(uploads[0].preparation_order = 1, next_wait_ms(now, -1) == -1);
-    int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    assert(fd >= 0 && watch_fd(fd) == 0);
+    FIXTURE_RESULT(int fd, eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK), fd >= 0 && watch_fd(fd) == 0);
     atomic_store(&wake_fd, fd);
     preparation.upload = &uploads[0];
     assert(pthread_create(&preparation.thread, NULL, prepare_print_upload, NULL) == 0);
-    struct epoll_event ready;
-    assert(epoll_wait(epoll_fd, &ready, 1, 2000) == 1 && ready.data.fd == fd);
-    uint64_t notification;
-    assert(read(fd, &notification, sizeof(notification)) == sizeof(notification));
+    FIXTURE_OUTPUT(struct epoll_event ready, epoll_wait(epoll_fd, &ready, 1, 2000) == 1 && ready.data.fd == fd);
+    FIXTURE_OUTPUT(uint64_t notification, read(fd, &notification, sizeof(notification)) == sizeof(notification));
     assert(pthread_join(preparation.thread, NULL) == 0 && preparation.prepared);
 
     signal_handler(SIGTERM);
@@ -115,8 +112,7 @@ static void test_http_wait(void)
     const uint64_t now = (uint64_t)UINT32_MAX + 1;
     for (int i = 0; i < MAX_PENDING_HTTP; ++i) {
         assert(socketpair(AF_UNIX, SOCK_STREAM, 0, peers[i]) == 0);
-        pending_http_t *slot = wait_for_http(peers[i][0]);
-        assert(slot);
+        FIXTURE_RESULT(pending_http_t *slot, wait_for_http(peers[i][0]), slot);
         slot->since_ms = now - HTTP_WAIT_TIMEOUT_MS + (i % 2 ? 50 : 100);
     }
     assert(!wait_for_http(-1));
@@ -169,8 +165,7 @@ static void assert_event(int fd, const char *expected)
 
 static void assert_quiet(int fd)
 {
-    char byte;
-    assert(recv(fd, &byte, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN);
+    FIXTURE_OUTPUT(char byte, recv(fd, &byte, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN);
 }
 
 int main(void)

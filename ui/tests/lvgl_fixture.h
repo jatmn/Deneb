@@ -85,8 +85,7 @@ static inline lv_obj_t *find_label(lv_obj_t *object, const char *text)
 
 static inline lv_obj_t *require_label(lv_obj_t *root, const char *text)
 {
-    lv_obj_t *label = find_label(root, text);
-    assert(label);
+    FIXTURE_RESULT(lv_obj_t *label, find_label(root, text), label);
     return label;
 }
 

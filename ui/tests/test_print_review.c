@@ -124,8 +124,7 @@ int backend_send_reviewed_job(const char *path, const char *token)
 {
     assert(!strcmp(path, review_path()));
     /* The print service takes the queue lock when it admits a saved start. */
-    int queue = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
-    assert(queue >= 0 && !close(queue));
+    FIXTURE_RESULT(int queue, deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH), queue >= 0 && !close(queue));
     snprintf(sent_path, sizeof(sent_path), "%s", path);
     snprintf(sent_token, sizeof(sent_token), "%s", token);
     sent_jobs++;
@@ -236,8 +235,7 @@ static int file_fd(const buf_t *b)
 
 static unsigned char *read_preview(const buf_t *b)
 {
-    int fd = file_fd(b);
-    assert(lseek(fd, 3, SEEK_SET) == 3);
+    FIXTURE_RESULT(int fd, file_fd(b), lseek(fd, 3, SEEK_SET) == 3);
     unsigned char *pixels = deneb_print_job_file_read_gcode_thumbnail_fd(fd);
     /* The reader borrows the descriptor and leaves its offset alone. */
     assert(lseek(fd, 0, SEEK_CUR) == 3);
@@ -258,8 +256,7 @@ static uint16_t pixel(const unsigned char *pixels, unsigned x, unsigned y)
 
 static void expect_thumbnail(const buf_t *job, int color, bool letterbox)
 {
-    unsigned char *pixels = read_preview(job);
-    assert(!!pixels == (color >= 0));
+    FIXTURE_RESULT(unsigned char *pixels, read_preview(job), !!pixels == (color >= 0));
     if (pixels) {
         assert(pixel(pixels, 58, 58) == color);
         assert(pixel(pixels, 58, 0) == (letterbox ? BACKDROP565 : color));
@@ -338,8 +335,7 @@ static void check_reader(void)
     for (size_t i = 0; i < sizeof(skews) / sizeof(skews[0]); i++) {
         reject_block(&red, 116, skews[i], 78);
     }
-    buf_t big = make_png(300, 300, 255, 0, 0);
-    assert(big.size > 256 * 1024);
+    FIXTURE_RESULT(buf_t big, make_png(300, 300, 255, 0, 0), big.size > 256 * 1024);
     reject_block(&big, 300, 0, 78);
     free(big.data);
 
@@ -502,8 +498,7 @@ static lv_obj_t *button(const char *key)
 static void press(const char *key)
 {
     wait_for_page(locale_get(key));
-    lv_obj_t *target = button(key);
-    assert(target && !lv_obj_has_state(target, LV_STATE_DISABLED));
+    FIXTURE_RESULT(lv_obj_t *target, button(key), target && !lv_obj_has_state(target, LV_STATE_DISABLED));
     send_click(target);
 }
 
@@ -523,8 +518,7 @@ static void run_timers(void)
 
 static void write_text(const char *path, const char *text)
 {
-    FILE *f = fopen(path, "w");
-    assert(f && fputs(text, f) >= 0 && !fclose(f));
+    FIXTURE_RESULT(FILE *f, fopen(path, "w"), f && fputs(text, f) >= 0 && !fclose(f));
 }
 
 static void write_job(const char *name, const char *guid, const char *nozzle, const buf_t *png)
@@ -540,8 +534,7 @@ static void write_job(const char *name, const char *guid, const char *nozzle, co
     if (!strcmp(name, "match.gcode"))
         put_text(&b, ";PRINT.TIME:3905\n");
     put_text(&b, "G28\n");
-    FILE *f = fopen(path, "w");
-    assert(f && fwrite(b.data, 1, b.size, f) == b.size && !fclose(f));
+    FIXTURE_RESULT(FILE *f, fopen(path, "w"), f && fwrite(b.data, 1, b.size, f) == b.size && !fclose(f));
     free(b.data);
 }
 
@@ -613,10 +606,8 @@ static void check_ended_start(void)
     /* Nothing covers it: old state behind a lost link does not count. */
     EXPECT_SCREEN(refresh_page(), shown(starting));
     observed.has_error = true;
-    observed.connected = false;
-    EXPECT_SCREEN(refresh_page(), shown(starting));
-    observed.connected = true;
-    EXPECT_SCREEN(refresh_page(), !shown(starting));
+    EXPECT_SCREEN(INPUT_STEP(observed.connected, false, refresh_page()), shown(starting));
+    EXPECT_SCREEN(INPUT_STEP(observed.connected, true, refresh_page()), !shown(starting));
     observed = idle;
 
     /* A cleared fault, an acknowledged refusal or a new refusal replacing
@@ -639,8 +630,7 @@ static void check_ended_start(void)
     /* The link drops before any report of the job. The first report after
      * that is of another client's job, which keeps running. */
     start_covered();
-    observed.connected = false;
-    EXPECT_SCREEN(refresh_page(), names_start());
+    EXPECT_SCREEN(INPUT_STEP(observed.connected, false, refresh_page()), names_start());
     observed.connected = observed.is_printing = true;
     observed.job_run = 5;
     refresh_page();
@@ -671,8 +661,7 @@ static void check_ended_start(void)
     lv_label_set_text(status_msg, locale_get("print.ready"));
     observed.has_error = true;
     refresh_page();
-    observed = idle;
-    EXPECT_SCREEN(return_to_print(false), shown(locale_get("print.ready")));
+    EXPECT_SCREEN(INPUT_STEP(observed, idle, return_to_print(false)), shown(locale_get("print.ready")));
 
     /* The service refuses the file at once. Its own page says why, so nothing
      * about sending stays here. Without a new refusal the message stays. The
@@ -682,8 +671,7 @@ static void check_ended_start(void)
     for (int i = 0; i < 4; ++i) {
         int refused = i & 1;
         observed.has_error = true;
-        observed.file_refusal_id = i & 2 ? 8 : 0;
-        EXPECT_SCREEN(start_file("match.gcode"), shown(failed));
+        EXPECT_SCREEN(INPUT_STEP(observed.file_refusal_id, i & 2 ? 8 : 0, start_file("match.gcode")), shown(failed));
         EXPECT_SCREEN(refresh_page(), shown(failed));
         observed.file_refusal_id += refused;
         for (int ms = 0; ms < DENEB_STATUS_STALE_MS; ms += 500)
@@ -705,8 +693,7 @@ static void check_ended_start(void)
         start_file("match.gcode");
         observed.is_printing = !paused;
         observed.is_paused = paused;
-        observed.connected = false;
-        EXPECT_SCREEN(refresh_page(), names_start());
+        EXPECT_SCREEN(INPUT_STEP(observed.connected, false, refresh_page()), names_start());
         observed.connected = true;
         EXPECT_AFTER(refresh_page(), !strcmp(screen_mgr_current_name(), "menu.status") && screen_mgr_depth() == depth);
         assert(!started.timer);
@@ -718,8 +705,7 @@ static void check_ended_start(void)
     for (int cleared = 0; cleared <= 1; ++cleared) {
         observed.has_error = true;
         start_file("match.gcode");
-        observed.has_error = !cleared;
-        EXPECT_SCREEN(refresh_page(), names_start());
+        EXPECT_SCREEN(INPUT_STEP(observed.has_error, !cleared, refresh_page()), names_start());
         observed.has_error = cleared;
         observed.is_printing = !cleared;
         EXPECT_AFTER(refresh_page(), !strcmp(screen_mgr_current_name(), cleared ? "menu.print" : "menu.status"));
@@ -771,8 +757,7 @@ static void change_material_first(const char *file, const char *before, const ch
 
 static const char *older_material(void)
 {
-    static deneb_print_profile_materials_t materials;
-    assert(!deneb_print_profile_read_materials(&materials));
+    FIXTURE_OUTPUT(static deneb_print_profile_materials_t materials, !deneb_print_profile_read_materials(&materials));
     return materials.older;
 }
 
@@ -1020,8 +1005,7 @@ static void begin_copy(bool pause)
     if (!*selected_path)
         click("gear.ufp");
     click(locale_get("print.review"));
-    bool archive = shown("Parts/gear.ufp");
-    assert(archive != shown(locale_get("print.start")));
+    FIXTURE_RESULT(bool archive, shown("Parts/gear.ufp"), archive != shown(locale_get("print.start")));
     second_tap("print.import");
     EXPECT_SCREEN(click(locale_get("print.import")), copying && shown(locale_get("print.importing")));
     if (!archive)
@@ -1170,8 +1154,7 @@ static void check_plain_copy(void)
     const char *path = DENEB_PRINT_JOB_SPOOL_DIR "/Macro Lens Cap.gcode";
     assert(!mkdir("local", 0700) && !mkdir("usb/Parts", 0700));
     write_text("receipt", "approved");
-    FILE *file = fopen("usb/Parts/Macro Lens Cap.gcode", "w");
-    assert(file && fputs("G1 X1\n", file) >= 0);
+    FIXTURE_RESULT(FILE *file, fopen("usb/Parts/Macro Lens Cap.gcode", "w"), file && fputs("G1 X1\n", file) >= 0);
     EXPECT_RANGE(int, i, 0, 24000, fputs("G1 X2\n", file) >= 0);
     assert(!fclose(file));
     open_print_files();
@@ -1204,8 +1187,7 @@ static void check_plain_copy(void)
     assert(!unlink("usb/Parts/Macro Lens Cap.gcode") && !rmdir("usb/Parts"));
     atomic_store(&removed, true);
     file = fopen(path, "r");
-    char line[16];
-    assert(file && fgets(line, sizeof(line), file) && !strcmp(line, "G1 X1\n"));
+    FIXTURE_OUTPUT(char line[16], file && fgets(line, sizeof(line), file) && !strcmp(line, "G1 X1\n"));
     EXPECT_RANGE(int, i, 0, 24000, fgets(line, sizeof(line), file) && !strcmp(line, "G1 X2\n"));
     assert(fgetc(file) == EOF && !ferror(file) && !fclose(file));
     EXPECT_BUTTON("print.start", sent_jobs == before + 1 && !strcmp(sent_path, path) && strlen(sent_token) == 64);
@@ -1329,8 +1311,7 @@ WRAP_HOST_CALL(int, flock, int fd, int operation)
 static void ask_to_delete(const char *name)
 {
     bool readable = strcmp(name, "Broken.gcode");
-    lv_obj_t *row = find_button(lv_screen_active(), name);
-    assert(row);
+    FIXTURE_RESULT(lv_obj_t *row, find_button(lv_screen_active(), name), row);
     send_click(row);
     EXPECT_AFTER(click(locale_get("print.review")), !button("print.start") == !readable && button("print.delete"));
     assert(shown(locale_get("print.unreadable")) == !readable);
@@ -1361,8 +1342,7 @@ static void expect_deleted(const char *name)
 static void open_second_page(void)
 {
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
-    lv_obj_t *number = find_label(lv_screen_active(), "Page 1");
-    assert(number && more_files);
+    FIXTURE_RESULT(lv_obj_t *number, find_label(lv_screen_active(), "Page 1"), number && more_files);
     send_click(lv_obj_get_child(lv_obj_get_parent(number), 2));
     EXPECT_SCREEN(wait_for_files(), file_offset == MAX_FILES && file_count == 1);
 }
@@ -1533,8 +1513,7 @@ static void check_pages(const char *dir)
 {
     const char *pla = deneb_print_profile_material_choice(0)->guid;
     const char *petg = deneb_print_profile_material_choice(2)->guid;
-    char path[PATH_MAX];
-    assert(snprintf(path, sizeof(path), "%s:/usr/bin:/bin", dir) < (int)sizeof(path));
+    FIXTURE_OUTPUT(char path[PATH_MAX], snprintf(path, sizeof(path), "%s:/usr/bin:/bin", dir) < (int)sizeof(path));
     assert(!setenv("PATH", path, 1));
     write_text("uci", "#!/bin/sh\ncase \"$*\" in\n"
                "'-q show " DENEB_PROFILE_SHOW "')\n"
@@ -1705,8 +1684,7 @@ static void check_pages(const char *dir)
 /* The button for this key, with its whole text inside the display. */
 static lv_area_t fitted_button(lv_obj_t *page, const char *key)
 {
-    lv_obj_t *target = find_button(page, locale_get(key));
-    assert(target);
+    FIXTURE_RESULT(lv_obj_t *target, find_button(page, locale_get(key)), target);
     lv_area_t area;
     lv_obj_get_coords(target, &area);
     assert(area.x1 >= 0 && area.x2 < 320 && area.y1 >= UI_HEADER_H && area.y2 < 240);
@@ -1743,8 +1721,7 @@ static void check_delete_layout(void)
 
     page = lv_screen_active();
     lv_obj_t *question = find_label(page, locale_get("print.delete_confirm"));
-    lv_obj_t *status = find_label(page, locale_get("print.changed"));
-    assert(question && status);
+    FIXTURE_RESULT(lv_obj_t *status, find_label(page, locale_get("print.changed")), question && status);
     lv_obj_update_layout(page);
     lv_area_t cancel = fitted_button(page, "print.cancel"), confirm = fitted_button(page, "print.delete"), area;
     EXPECT_AFTER(lv_obj_get_coords(question, &area), area.x1 >= 0 && area.x2 < 320 && area.y2 < cancel.y1);
@@ -1767,8 +1744,7 @@ static void check_delete_layout(void)
 
 static void check_action_layout(const char *locales)
 {
-    int cwd = open(".", O_RDONLY | O_DIRECTORY);
-    assert(cwd >= 0 && !chdir(locales));
+    FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_DIRECTORY), cwd >= 0 && !chdir(locales));
     const char *languages[] = {"en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337"};
     review.mismatch = true;
     for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); i++) {
@@ -1777,8 +1753,7 @@ static void check_action_layout(const char *locales)
         lv_obj_t *page = render_review(true, false);
         lv_obj_update_layout(page);
         lv_area_t start = fitted_button(page, "print.start");
-        lv_area_t save = fitted_button(page, "print.import");
-        assert(start.x2 < save.x1);
+        FIXTURE_RESULT(lv_area_t save, fitted_button(page, "print.import"), start.x2 < save.x1);
         /* The advice to leave the drive in is readable at a glance. */
         lv_obj_t *hint = find_label(page, locale_get("print.keep_usb"));
         lv_point_t size;
@@ -1810,8 +1785,7 @@ int main(int argc, char **argv)
 {
     check_reader();
 
-    lv_display_t *display = create_panel();
-    assert(display && locale_init("en") == 0);
+    FIXTURE_RESULT(lv_display_t *display, create_panel(), display && locale_init("en") == 0);
     setup_test_display(display, finish_frame);
     screen_mgr_init();
     EXPECT_SCREEN(screen_mgr_push(&root), argc == 2);

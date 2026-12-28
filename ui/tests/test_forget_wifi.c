@@ -110,8 +110,7 @@ static void check_followed(void)
     unsigned reads = uci_reads;
     EXPECT_SCREEN(wait_ms(4000), uci_reads == reads);
     wire = "192.0.2.10";
-    fail = true;
-    EXPECT_SCREEN(wait_ms(2000), find_label(lv_screen_active(), none) && !fail);
+    EXPECT_SCREEN(INPUT_STEP(fail, true, wait_ms(2000)), find_label(lv_screen_active(), none) && !fail);
     EXPECT_SCREEN(wait_ms(2000), find_label(lv_screen_active(), "192.0.2.10 (DHCP)"));
     static const char *const parts[] = { "192.0.2.1", "92.0.2.10" };
     for (int i = 0; i < 2; i++) {
@@ -121,11 +120,9 @@ static void check_followed(void)
         EXPECT_SCREEN(wait_ms(2000), uci_reads > reads);
     }
     unseen = "";
-    wire = "";
-    EXPECT_SCREEN(wait_ms(2000), find_label(lv_screen_active(), none));
+    EXPECT_SCREEN(INPUT_STEP(wire, "", wait_ms(2000)), find_label(lv_screen_active(), none));
     wait_ms(10000);
-    wire = "192.0.2.9";
-    EXPECT_SCREEN(wait_ms(10000), find_label(lv_screen_active(), none));
+    EXPECT_SCREEN(INPUT_STEP(wire, "192.0.2.9", wait_ms(10000)), find_label(lv_screen_active(), none));
 }
 
 /* The fixture UCI accepts only these two synthetic values. Drive the
@@ -186,8 +183,7 @@ static void check_languages(const char *locales)
         lv_obj_update_layout(lv_screen_active());
         lv_obj_t *host = require_label(lv_screen_active(), locale_get("network.hostname_label"));
         lv_obj_t *row = lv_obj_get_parent(host);
-        lv_obj_t *value = lv_obj_get_child(row, -1);
-        assert(lv_obj_get_x2(host) < lv_obj_get_x(value));
+        FIXTURE_RESULT(lv_obj_t *value, lv_obj_get_child(row, -1), lv_obj_get_x2(host) < lv_obj_get_x(value));
         assert(lv_obj_get_x2(value) <= lv_obj_get_content_width(row));
         click("network.setup_wifi");
         tap(LV_SYMBOL_UP);
@@ -221,8 +217,7 @@ static void test_setup_wifi(const char *locales)
     assert(name && lv_obj_is_disabled(lv_obj_get_parent(name)));
     setup_ready = true;
     check_languages(locales);
-    idle = false;
-    EXPECT_SCREEN(click("network.setup_wifi"), !lv_obj_get_child_count(top));
+    EXPECT_SCREEN(INPUT_STEP(idle, false, click("network.setup_wifi")), !lv_obj_get_child_count(top));
     idle = true;
     click("network.setup_wifi");
     tap(LV_SYMBOL_CLOSE);

@@ -20,6 +20,20 @@
     deneb_pending_job_t name; \
     deneb_pending_job_init(&(name), (path))
 
+/* A borrowed endpoint may survive a service reset. The caller chooses
+ * whether to initialize the service or keep the current job and state. */
+static inline void attach_controller(deneb_print_service_t *svc, int fd)
+{
+    svc->serial.fd = fd;
+    svc->serial_ready = 1;
+}
+
+static inline int send_ipc_frame(deneb_print_service_t *svc, const char *frame)
+{
+    char reply[256];
+    return deneb_printsvc_ipc_handle_frame(svc, frame, reply, sizeof(reply));
+}
+
 /* One service transition. If the call succeeds but the observed state is
  * wrong, report the printer state and traffic at that point in the script. */
 #define EXPECT_SERVICE(service, call, effect) do { \

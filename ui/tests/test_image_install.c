@@ -127,8 +127,7 @@ static void web_scan(bool versions, int code, const char *expected)
     EXPECT_FLAG(saved >= 0 && !pipe(channel), true, dup2(channel[1], STDOUT_FILENO) >= 0 && !close(channel[1]));
     assert(usb_web_updates_child(versions) == code && held_root == -1);
     assert(dup2(saved, STDOUT_FILENO) >= 0 && !close(saved));
-    char reply[256];
-    assert(read(channel[0], reply, sizeof(reply)) == (ssize_t)strlen(expected));
+    FIXTURE_OUTPUT(char reply[256], read(channel[0], reply, sizeof(reply)) == (ssize_t)strlen(expected));
     assert(!memcmp(reply, expected, strlen(expected)) && !close(channel[0]));
 }
 #endif
@@ -277,8 +276,7 @@ static void check_copy_failures(void)
 {
     size_t payload = write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
     int fd = image_install_private();
-    int source = open("usb/update.deneb", O_RDONLY | O_CLOEXEC);
-    assert(fd >= 0 && source >= 0);
+    FIXTURE_RESULT(int source, open("usb/update.deneb", O_RDONLY | O_CLOEXEC), fd >= 0 && source >= 0);
     /* The stick stops answering partway through. */
     fail_fd = source;
     EXPECT_AFTER(fail_from = (off_t)payload / 2, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPY_FAILED);
@@ -487,8 +485,7 @@ static int sysupgrade_calls(void)
         return 0;
     char text[512];
     int fd = open("sysupgrade.log", O_RDONLY | O_CLOEXEC);
-    ssize_t n = read(fd, text, sizeof(text) - 1);
-    assert(fd >= 0 && n >= 0 && !close(fd));
+    FIXTURE_RESULT(ssize_t n, read(fd, text, sizeof(text) - 1), fd >= 0 && n >= 0 && !close(fd));
     text[n] = 0;
     int calls = 0;
     for (const char *p = text; (p = strstr(p, "call\n")); p += 5)
@@ -581,8 +578,7 @@ static void expect_refused_update(enum image_install_verdict verdict, const char
 static void check_prepared_update(void)
 {
     assert(prepare_choice(index_of("update.deneb")) == IMAGE_INSTALL_UPDATE);
-    const char *text = lv_label_get_text(ui.text);
-    assert(strstr(text, "1.3.0") && strstr(text, "2022.4.4"));
+    FIXTURE_RESULT(const char *text, lv_label_get_text(ui.text), strstr(text, "1.3.0") && strstr(text, "2022.4.4"));
     assert(!strcmp(lv_label_get_text(ui.confirm_label), locale_get("install.confirm")));
     assert(!access(DENEB_INSTALL_FILE, F_OK));
 }
@@ -641,8 +637,7 @@ static void simulate_restart(void)
     screen_mgr_pop();
     EXPECT_CLICK(ui.cancel, !strcmp(screen_mgr_current_name(), "install.title"));
     assert(!close(ui.lock));
-    ui.lock = -1;
-    EXPECT_SCREEN(screen_mgr_pop(), !deneb_background_action_running(DENEB_SETUP_LOCK));
+    EXPECT_SCREEN(INPUT_STEP(ui.lock, -1, screen_mgr_pop()), !deneb_background_action_running(DENEB_SETUP_LOCK));
     assert(!unlink("sysupgrade.log"));
 }
 
@@ -715,8 +710,7 @@ static void check_update_install(void)
     size_t payload = deneb_update("ultimaker_um2-connect", "1.3.0");
     unsigned char *original = fixture_alloc(payload);
     memcpy(original, data, payload);
-    swap_after_copy = 1;
-    EXPECT_SCREEN(check_prepared_update(), !swap_after_copy);
+    EXPECT_SCREEN(INPUT_STEP(swap_after_copy, 1, check_prepared_update()), !swap_after_copy);
     script("sysupgrade",
            "for last; do :; done\n"
            "{ echo call; printf '%s\\n' \"$@\"; } >> sysupgrade.log\n"
@@ -972,8 +966,7 @@ static void check_install_locales(void)
     for (size_t i = 0; i < sizeof(langs) / sizeof(*langs); i++) {
         assert(!locale_set(langs[i]));
         for (size_t j = 0; j < sizeof(warnings) / sizeof(*warnings); j++) {
-            const char *value = locale_get(warnings[j]);
-            assert(*value && strcmp(value, warnings[j]));
+            FIXTURE_RESULT(const char *value, locale_get(warnings[j]), *value && strcmp(value, warnings[j]));
             if (!i)
                 snprintf(english[j], sizeof(english[j]), "%s", value);
             else
@@ -1038,8 +1031,7 @@ int main(int argc, char **argv)
 #endif
     assert(argc == 2);
     start_maintenance_ui();
-    int cwd = open(".", O_RDONLY | O_DIRECTORY);
-    assert(cwd >= 0 && !chdir(argv[1]));
+    FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_DIRECTORY), cwd >= 0 && !chdir(argv[1]));
     check_install_locales();
     assert(!fchdir(cwd) && !close(cwd));
 
@@ -1073,8 +1065,7 @@ int main(int argc, char **argv)
 #endif
     assert(access("sysupgrade.log", F_OK) && errno == ENOENT);
 
-    char *command = fixture_text(64, "rm -rf -- '%s'", root);
-    assert(!chdir("..") && !system(command));
+    FIXTURE_RESULT(char *command, fixture_text(64, "rm -rf -- '%s'", root), !chdir("..") && !system(command));
     free(data);
     locale_deinit();
     lv_deinit();

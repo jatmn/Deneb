@@ -18,8 +18,7 @@ static void check_history(void)
     assert(rows[3].group == LAN_SETTINGS && rows[3].denied);
     assert(rows[4].group == LAN_PRINTER && !rows[4].denied);
 
-    int fd = open(DENEB_ACTIVITY_PATH, O_WRONLY);
-    assert(fd >= 0 && !ftruncate(fd, DENEB_EVENT_SIZE));
+    FIXTURE_RESULT(int fd, open(DENEB_ACTIVITY_PATH, O_WRONLY), fd >= 0 && !ftruncate(fd, DENEB_EVENT_SIZE));
     const struct { const char *text; unsigned count; } cases[] = {
         {"0 routedsettings post", 0}, {"0 routed job untrusted", 0},
         {"0 routed job put extra", 0}, {"999999999999999999 routed job put", 0},
@@ -51,8 +50,7 @@ int main(void)
     check_history();
 
     RUN_STEPS(DENEB_EVENT_LIMIT + 1, deneb_remote_attempt("/api/v1/print_job", "POST", false));
-    struct stat st;
-    assert(!stat(DENEB_ACTIVITY_PATH, &st) && st.st_size == DENEB_EVENT_SIZE);
+    FIXTURE_OUTPUT(struct stat st, !stat(DENEB_ACTIVITY_PATH, &st) && st.st_size == DENEB_EVENT_SIZE);
     EXPECT_FLAG(deneb_remote_recent(), true, deneb_remote_history(rows) == 1 && rows[0].group == LAN_JOB);
     EXPECT_FLAG(!chmod(DENEB_ACTIVITY_PATH, 0644) && !deneb_remote_recent(), true, !deneb_remote_history(rows));
     EXPECT_RESULT(chmod(DENEB_ACTIVITY_PATH, 0600), 0, !truncate(DENEB_ACTIVITY_PATH, 7) && !deneb_remote_recent());

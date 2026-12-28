@@ -166,8 +166,7 @@ int main(int argc, char **argv)
     assert(access(RECORD, F_OK));
     screen_mgr_pop();
     open_page("settings.touch_sound");
-    hold = false;
-    EXPECT_SCREEN(wait_readback(1, false), writes == 1);
+    EXPECT_SCREEN(INPUT_STEP(hold, false, wait_readback(1, false)), writes == 1);
 
     int lock = checked_fd(deneb_background_action_exclusive("tmp/deneb-maintenance.lock"));
     choose_and_check("diagnostics.off", 1, true);

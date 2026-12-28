@@ -7,8 +7,7 @@
 
 static inline void put_text(const char *path, const char *mode, const char *text)
 {
-    FILE *file = fixture_stream(path, mode);
-    assert(fputs(text, file) >= 0 && !fclose(file));
+    FIXTURE_RESULT(FILE *file, fixture_stream(path, mode), fputs(text, file) >= 0 && !fclose(file));
 }
 
 static inline void put(const char *path, const char *text)

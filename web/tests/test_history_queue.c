@@ -194,8 +194,7 @@ int main(void)
     unsigned revision = history_queue_retry(10);
     wait_writer();
     present = true;
-    result = -1;
-    EXPECT_AFTER(history_queue_retry(11), !writes);
+    EXPECT_AFTER(INPUT_STEP(result, -1, history_queue_retry(11)), !writes);
     history_queue_retry(15);
     EXPECT_AFTER(wait_writer(), writes == 1 && !held && history_queue_pending() == 1);
     EXPECT_AFTER(result = 0, history_queue_retry(20) == revision);

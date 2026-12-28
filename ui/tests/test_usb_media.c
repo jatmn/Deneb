@@ -84,8 +84,7 @@ static FILE *mock_info(const char *path, const char *mode)
     if (!strcmp(path, "/proc/self/mountinfo"))
         data = mount_table;
     else {
-        char letter;
-        assert(sscanf(path, "/sys/block/sd%c/diskseq", &letter) == 1 && strstr(path, "/diskseq"));
+        FIXTURE_OUTPUT(char letter, sscanf(path, "/sys/block/sd%c/diskseq", &letter) == 1 && strstr(path, "/diskseq"));
         if (letter != disk) {
             assert(letter == second_disk);
             return fmemopen("7\n", 2, "r");
@@ -110,8 +109,7 @@ static FILE *mock_info(const char *path, const char *mode)
 }
 static char *mock_path(const char *path, char *out)
 {
-    int number;
-    assert(sscanf(path, "/sys/dev/block/8:%d", &number) == 1 && number % 16 == 1);
+    FIXTURE_OUTPUT(int number, sscanf(path, "/sys/dev/block/8:%d", &number) == 1 && number % 16 == 1);
     char letter = 'a' + number / 16;
     assert(letter == disk || letter == second_disk);
     assert(snprintf(out, PATH_MAX, "%s/block/sd%c/sd%c1", sys_path, letter, letter) < PATH_MAX);
@@ -239,14 +237,12 @@ static long mock_syscall(long call, ...)
             .stx_mnt_id=on_usb(fd) ? unique_id : 999};
     } else if (call == SYS_syncfs) {
         /* Only the export flushes, through its directory on the live mount. */
-        int fd = va_arg(args, int);
-        assert(writable && on_usb(fd) && fcntl(volume_fd, F_GETFD) >= 0);
+        FIXTURE_RESULT(int fd, va_arg(args, int), writable && on_usb(fd) && fcntl(volume_fd, F_GETFD) >= 0);
         ++syncs;
         if (swap_at_sync)
             sequence_text = "101\n";
     } else if (call == SYS_move_mount) {
-        int fd = va_arg(args, int);
-        assert(publishing && readonly && fd == volume_fd && on_usb(fd));
+        FIXTURE_RESULT(int fd, va_arg(args, int), publishing && readonly && fd == volume_fd && on_usb(fd));
         assert(!*va_arg(args, const char *) && va_arg(args, int) == AT_FDCWD);
         assert(!strcmp(va_arg(args, const char *), "/mnt/sda1"));
         assert(va_arg(args, unsigned) == MOVE_MOUNT_F_EMPTY_PATH);
@@ -564,8 +560,7 @@ static void check_identity_timeout(void)
     assert(!unlink("earlier"));
     expect_identity_with(7, 100);
     assert(!close(identity_fd));
-    int status;
-    assert(waitpid(identity_pid, &status, 0) == identity_pid);
+    FIXTURE_OUTPUT(int status, waitpid(identity_pid, &status, 0) == identity_pid);
     assert(WIFEXITED(status) && !WEXITSTATUS(status));
     assert(!chdir("..") && !rmdir(dir));
     alarm(0);
@@ -715,8 +710,7 @@ static void check_publish(void)
 
     /* With no device, an empty mount point permits local jobs. A stale
      * mount at the same path must never count as an empty mount point. */
-    no_partition = true;
-    EXPECT_AFTER(fresh_child(ROOT), !publish_mount() && !moves);
+    EXPECT_AFTER(INPUT_STEP(no_partition, true, fresh_child(ROOT)), !publish_mount() && !moves);
     EXPECT_AFTER(fresh_child(MOUNTED), publish_mount() && !moves);
     no_partition = false;
 
@@ -878,8 +872,7 @@ static void check_text_import(void)
     refuse_text("large.txt", &reply, USB_IMPORT_INVALID, fds);
 
     /* Never a link, even to a file on the drive, nor a FIFO or folder. */
-    char secret[PATH_MAX];
-    assert(getcwd(secret, sizeof(secret)) && strlen(secret) + 12 < sizeof(secret));
+    FIXTURE_OUTPUT(char secret[PATH_MAX], getcwd(secret, sizeof(secret)) && strlen(secret) + 12 < sizeof(secret));
     strcat(secret, "/../secret");
     put_text("../secret", "ssid=outside\n");
     assert(!symlink(secret, "outside.txt") && !symlink("wifi.txt", "inside.txt"));
@@ -922,8 +915,7 @@ static void check_text_import(void)
 
     /* The touchscreen side: one real child each, nothing left running. */
     char text[USB_IMPORT_TEXT_MAX + 1];
-    size_t length;
-    assert(usb_import_text("wifi.txt", text, sizeof(text), &length) == USB_IMPORT_OK);
+    FIXTURE_OUTPUT(size_t length, usb_import_text("wifi.txt", text, sizeof(text), &length) == USB_IMPORT_OK);
     assert(length == sizeof(wifi) - 1 && !strcmp(text, wifi) && !text_pending);
     assert(usb_import_text("inside.txt", text, sizeof(text), &length) == USB_IMPORT_INVALID &&
            !length && !text[0] && !text_pending);
@@ -990,8 +982,7 @@ static void check_material_import(void)
     memset(late, ' ', sizeof(late));
     memcpy(late + 129 * 1024, "<GUID>" GUID_C "</GUID><version>9</version>", 69);
     put("late.xml", late, sizeof(late));
-    char target[PATH_MAX];
-    assert(getcwd(target, sizeof(target)) && strlen(target) + 32 < sizeof(target));
+    FIXTURE_OUTPUT(char target[PATH_MAX], getcwd(target, sizeof(target)) && strlen(target) + 32 < sizeof(target));
     strcat(target, "/a.xml.fdm_material");
     assert(!symlink(target, "link.xml") && !symlink("sub", "folder.xml") && !mkfifo("fifo.xml", 0600));
 
@@ -999,8 +990,7 @@ static void check_material_import(void)
     EXPECT_AFTER(read_materials(&reply), reply.status == USB_IMPORT_OK && reply.count == 3);
     /* bad, late, thin, the file link, the folder link and the FIFO. */
     assert(reply.refused == 6);
-    const deneb_material_record_t *a = find_record(&reply, GUID_A);
-    assert(a && a->version == 3 && !a->brand[0]);
+    FIXTURE_RESULT(const deneb_material_record_t *a, find_record(&reply, GUID_A), a && a->version == 3 && !a->brand[0]);
     assert(find_record(&reply, GUID_B)->version == 2 && find_record(&reply, GUID_C)->version == 1);
     expect_unmounted(fds, true);
 
@@ -1163,8 +1153,7 @@ static void check_material_archives(void)
     /* A directory that is cut off keeps what came before it. The limit counts
      * every entry, also those that are no profile. */
     fd = open("materials.umm", O_RDWR | O_CLOEXEC);
-    struct stat st;
-    assert(fd >= 0 && !fstat(fd, &st));
+    FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st));
     check_archive_members(fd, 5, -1, true);
     check_archive_members(fd, 6, 0, true);
     assert(st.st_size < (off_t)sizeof(bytes) && pread(fd, bytes, sizeof(bytes), 0) == st.st_size);

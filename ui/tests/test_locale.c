@@ -28,8 +28,7 @@ static void check_material_guidance(bool english)
     const char *cancel = locale_get("material.stop_unconfirmed");
     assert(strcmp(heat, move) && strcmp(heat, cancel) && strcmp(move, cancel));
     assert((!strcmp(move, "Material move could not be confirmed.")) == english);
-    char current[128];
-    assert(!locale_format_s(current, sizeof(current), "material.current_fmt", "Sample PLA"));
+    FIXTURE_OUTPUT(char current[128], !locale_format_s(current, sizeof(current), "material.current_fmt", "Sample PLA"));
     assert(strstr(current, "Sample PLA"));
 }
 
@@ -52,8 +51,7 @@ static void check_storage_and_notices(bool english)
     assert((!strcmp(locale_get("format.confirm"), "Erase and format")) == english);
     assert((!strcmp(locale_get("reset.confirm"), "Erase and reset")) == english);
     assert((!strcmp(locale_get("notice.interrupted_title"), "Print interrupted")) == english);
-    char line[256];
-    assert(!locale_format_s(line, sizeof(line), "notice.interrupted_progress_fmt", "73%"));
+    FIXTURE_OUTPUT(char line[256], !locale_format_s(line, sizeof(line), "notice.interrupted_progress_fmt", "73%"));
     assert(strstr(line, "73%"));
     assert(!locale_format_ss(line, sizeof(line), "notice.updated_fmt", "2.0", "1.9"));
     const char *current = strstr(line, "2.0"), *previous = strstr(line, "1.9");
@@ -71,8 +69,7 @@ static void test_capacity(void)
     /* Every default but the last, every reserved JSON-only slot, one excess
      * key, then the last default and a replacement of the first default once
      * the table is full. */
-    FILE *file = fixture_stream("capacity.json", "w");
-    assert(fputc('{', file) == '{');
+    FIXTURE_RESULT(FILE *file, fixture_stream("capacity.json", "w"), fputc('{', file) == '{');
     EXPECT_RANGE(int, i, 0, LATE, fprintf(file, "\"%s\": \"T%d\",\n", en_defaults[i].key, i) > 0);
     for (int i = 0; i <= EXTRA_SLOTS; i++)
         assert(fprintf(file, "\"capacity.extra_%d\": \"X%d\",\n", i, i) > 0);
@@ -118,8 +115,7 @@ static void test_overlay(void)
     EXPECT_RESULT(locale_init("fixture.custom"), 0, strcmp(locale_current(), "fixture.custom") == 0);
     assert(strcmp(locale_get("menu.status"), "Home") == 0);
     const char *settings = locale_get("menu.settings");
-    char formatted[64];
-    assert(locale_format_ss(formatted, sizeof(formatted), "extra.title", "A", "B") == 0);
+    FIXTURE_OUTPUT(char formatted[64], locale_format_ss(formatted, sizeof(formatted), "extra.title", "A", "B") == 0);
     assert(strcmp(formatted, "Extra\nA and B") == 0);
     assert(strcmp(settings, "Escaped \"quote\" É") == 0);
     assert(strcmp(locale_get("menu.print"), "Print from USB") == 0);
@@ -150,8 +146,7 @@ static void check_setup_and_connections(bool english)
     assert((!strcmp(locale_get("setup.next"), "Next")) == english);
     assert((!strcmp(locale_get("network.wifi_turning_off"), "Turning WiFi off...")) == english);
     assert((!strcmp(locale_get("digital_factory.unknown"), "No status available")) == english);
-    char text[128];
-    assert(!locale_format_s(text, sizeof(text), "digital_factory.status_pin_fmt", "001234"));
+    FIXTURE_OUTPUT(char text[128], !locale_format_s(text, sizeof(text), "digital_factory.status_pin_fmt", "001234"));
     assert(strstr(text, "001234"));
     assert(!locale_format_ss(text, sizeof(text), "network.wifi_connected_fmt", "Test %s", "192.0.2.1"));
     assert(strstr(text, "Test %s") && strstr(text, "192.0.2.1"));
@@ -247,8 +242,7 @@ static void check_preview_text(bool english)
     assert(!strcmp(locale_english("check.timeout"), "Check timed out"));
     const char unknown[] = "check.unknown";
     assert(locale_english(unknown) == unknown);
-    char line[64];
-    assert(!locale_format_ss(line, sizeof(line), "check.touch_stage_fmt", "2", "5"));
+    FIXTURE_OUTPUT(char line[64], !locale_format_ss(line, sizeof(line), "check.touch_stage_fmt", "2", "5"));
     assert(strstr(line, "2 / 5"));
     EXPECT_RESULT(locale_format_s(line, sizeof(line), "network.hostname_fmt", "deneb"), 0, strstr(line, "deneb"));
 }

@@ -82,8 +82,7 @@ static int write_file(const char *name, const unsigned char *bytes, size_t lengt
 static enum install_file_kind identify_from(const char *name, off_t fail_at)
 {
     int fd = open(name, O_RDONLY | O_CLOEXEC);
-    struct stat st;
-    assert(fd >= 0 && !fstat(fd, &st));
+    FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st));
     fail_fd = fail_at < 0 ? -1 : fd;
     fail_from = fail_at;
     enum install_file_kind kind = install_file_identify(fd, (uint64_t)st.st_size);
@@ -276,8 +275,7 @@ static void check_report(void)
     put("x", 1);
     EXPECT_AFTER(store("tiny.bin"), !strcmp(classify_reason("tiny.bin", &report), "invalid update size"));
 
-    char record[512];
-    assert(!install_file_metadata("1.10.0", "2022.4.4", record, sizeof(record)));
+    FIXTURE_OUTPUT(char record[512], !install_file_metadata("1.10.0", "2022.4.4", record, sizeof(record)));
     assert(!strcmp(record, metadata_for("ultimaker,um2-connect", "1.10.0", "2022.4.4")));
     assert(strstr(install_file_metadata("1.2", "2022.4.4", record, sizeof(record)), "version components"));
     assert(strstr(install_file_metadata("1.0.0", "2022.04.4", record, sizeof(record)), "version components"));
@@ -483,8 +481,7 @@ static void check_change(void)
 static char *slurp(const char *name, size_t *length)
 {
     int fd = open(name, O_RDONLY | O_CLOEXEC);
-    struct stat st;
-    assert(fd >= 0 && !fstat(fd, &st));
+    FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st));
     char *text = malloc((size_t)st.st_size + 1);
     assert(text && read(fd, text, (size_t)st.st_size) == st.st_size && !close(fd));
     text[st.st_size] = '\0';
@@ -536,8 +533,7 @@ static void check_usign(void)
     uint8_t signature[64];
     memset(signature, 'r', 32);
     memset(signature + 32, 1, 32);
-    bool error;
-    assert(usign_run("0", signature, &error) && !error);
+    FIXTURE_OUTPUT(bool error, usign_run("0", signature, &error) && !error);
     size_t length;
     char *text = slurp("usign-args", NULL);
     assert(!strcmp(text, "-V\n-q\n-p\nusign.pub\n-x\n/proc/self/fd/3\n-m\n-\n"));

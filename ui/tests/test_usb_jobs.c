@@ -110,8 +110,7 @@ static void request(char *cmd, const char *arg, int code)
         _exit(usb_jobs_child(arg ? 3 : 2, args));
     }
     close(channel[1]);
-    int status;
-    assert(waitpid(pid, &status, 0) == pid);
+    FIXTURE_OUTPUT(int status, waitpid(pid, &status, 0) == pid);
     if (code < 0)
         assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
     else
@@ -125,8 +124,7 @@ static void request(char *cmd, const char *arg, int code)
 static void select_job(char arg[194], const char *name)
 {
     request(LIST, "0\nParts/青", 0);
-    const char *id = strstr(reply, "\"id\":\"");
-    assert(id && strspn(id + 6, "0123456789abcdef") == 64);
+    FIXTURE_RESULT(const char *id, strstr(reply, "\"id\":\""), id && strspn(id + 6, "0123456789abcdef") == 64);
     assert(snprintf(arg, 194, "%.64s\nParts/青/%s", id + 6, name) < 194);
 }
 
@@ -220,8 +218,7 @@ static int strays(const char *folder, char path[256], const char *job)
     static const char *const known[] = {".", "..", ".upload-web123", ".upload-abc123", ".usb-import",
         DENEB_PRINT_JOB_USB_STAGE_NAME ".gcode", "owner.gcode", "deneb-uploads",
         ".usb-import.gcode", "other.gcode", "gear.GCODE"};
-    DIR *dir = opendir(folder);
-    assert(dir);
+    FIXTURE_RESULT(DIR *dir, opendir(folder), dir);
     int count = 0;
     for (struct dirent *entry; (entry = readdir(dir));) {
         size_t i = 0;
@@ -325,8 +322,7 @@ static void check_save(void)
     char abandoned[256] = "";
     assert(strays(SPOOL, abandoned, STAGE_JOB) + strays("local", abandoned, NULL) >= 1);
     int copy = open(abandoned, O_RDONLY | O_CLOEXEC);
-    struct stat st;
-    assert(copy >= 0 && !fstat(copy, &st) && S_ISREG(st.st_mode) && st.st_size == 6);
+    FIXTURE_OUTPUT(struct stat st, copy >= 0 && !fstat(copy, &st) && S_ISREG(st.st_mode) && st.st_size == 6);
     /* A copy that still holds the spool lock keeps its staging file. */
     int held = hold_exclusive(open(SPOOL, O_RDONLY | O_DIRECTORY));
     EXPECT_AFTER(request(SAVE, arg, 3), !close(held) && !fstat(copy, &st) && st.st_nlink == 1);
@@ -364,8 +360,7 @@ static void check_root(void)
     put("usb/a\"b.gcode", "G1 X7\n");
     EXPECT_AFTER(request(LIST, "0\n", 0), strstr(reply, "\"name\":\"a\\\"b.gcode\""));
     const char *id = strstr(reply, "\"id\":\"");
-    char arg[194];
-    assert(id && snprintf(arg, sizeof(arg), "%.64s\na\"b.gcode", id + 6) < sizeof(arg));
+    FIXTURE_OUTPUT(char arg[194], id && snprintf(arg, sizeof(arg), "%.64s\na\"b.gcode", id + 6) < sizeof(arg));
     EXPECT_AFTER(request(SAVE, arg, 0), !strcmp(reply, "{\"saved\":true,\"name\":\"a\\\"b.gcode\"}"));
     assert(!unlink("usb/a\"b.gcode") && !unlink(DENEB_PRINT_JOB_SPOOL_DIR "/a\"b.gcode"));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));

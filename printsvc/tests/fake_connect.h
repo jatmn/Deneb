@@ -9,7 +9,7 @@
 
 #include "../../common/tests/fixture_file.h"
 #include "crc.h"
-#include "ipc_zmq.h"
+#include "service_fixture.h"
 #include "print_profile.h"
 #include "service.h"
 #include "status_state.h"
@@ -548,8 +548,7 @@ static int fake_send(deneb_print_service_t *svc, const char *frame, char *reply,
 
 static void fake_send_ok(deneb_print_service_t *svc, const char *frame)
 {
-    char reply[256];
-    assert(!fake_send(svc, frame, reply, sizeof(reply)));
+    FIXTURE_OUTPUT(char reply[256], !fake_send(svc, frame, reply, sizeof(reply)));
 }
 
 /* Use the same payload and transition code that the touchscreen reads. */

@@ -114,8 +114,7 @@ static void test_preview_lifetime(void *pub)
     const char usb[] = "10001<{\"denebActive\":true,\"source\":\"USB\",\"file\":\"model.gcode\","
                        "\"uuid\":\"22222222-2222-4333-8aaa-bbbbbbbbbbbb\"}";
     const char idle[] = "10001<{\"denebActive\":false}";
-    struct cura_preview *image = calloc(1, sizeof(*image));
-    assert(image);
+    FIXTURE_RESULT(struct cura_preview *image, calloc(1, sizeof(*image)), image);
     strcpy(image->uuid, uuid);
     strcpy(image->path, "spool/model.gcode");
     strcpy(image->source, "Cura");
@@ -156,8 +155,7 @@ static void test_status_continues_after_batch(void)
     EXPECT_AFTER(status_sock = zmq_socket(zmq_ctx, ZMQ_SUB), status_sock);
     assert(zmq_setsockopt(status_sock, ZMQ_SUBSCRIBE, STATUS_TOPIC, strlen(STATUS_TOPIC)) == 0);
     assert(zmq_connect(status_sock, endpoint) == 0);
-    char frame[128];
-    assert(zmq_recv(pub, frame, sizeof(frame), 0) == (int)sizeof(STATUS_TOPIC));
+    FIXTURE_OUTPUT(char frame[128], zmq_recv(pub, frame, sizeof(frame), 0) == (int)sizeof(STATUS_TOPIC));
 
     for (int i = 1; i <= MAX_STATUS_MSGS + 1; i++) {
         int n = snprintf(frame, sizeof(frame), "10001<{\"X\":%d}", i);
@@ -674,8 +672,7 @@ static void test_long_status_event(void *pub, uint64_t *previous)
     assert(n > 0 && (size_t)n < sizeof(frame));
     publish_until(pub, frame, DENEB_MANUAL_RUNNING);
 
-    const char *event = next_event(previous, __func__);
-    assert(strlen(event) > 1056);
+    FIXTURE_RESULT(const char *event, next_event(previous, __func__), strlen(event) > 1056);
     const char *json = event + strlen("data: ");
     expect_string(json, "filename", 128, filename);
     expect_string(json, "firmware", 128, firmware);
@@ -879,8 +876,7 @@ static void test_file_refusal(void *pub, uint64_t *previous)
         assert(strstr(event, expected) && strstr(rest, expected));
     }
     expire_status();
-    const char *event = next_event(previous, __func__);
-    assert(!strstr(event, "file_refusal_id"));
+    FIXTURE_RESULT(const char *event, next_event(previous, __func__), !strstr(event, "file_refusal_id"));
 }
 
 /* Identity reaches SSE and REST only as reported by M115: missing, partial,
@@ -1099,8 +1095,7 @@ static void test_status_projects_manual_ownership(void)
                                        "\"manual_action_allowed\":false"));
         publish_manual_until(pub, states[i]);
         size_t len;
-        uint64_t current_revision;
-        assert(backend_zmq_get_status_event(&len, &current_revision) == event);
+        FIXTURE_OUTPUT(uint64_t current_revision, backend_zmq_get_status_event(&len, &current_revision) == event);
         assert(current_revision == revision);
     }
     test_policy_retry(pub, &revision);
@@ -1128,8 +1123,7 @@ static void test_status_projects_manual_ownership(void)
     status_sock = NULL;
     zmq_close(pub);
     expire_status();
-    const char *event = next_event(&revision, __func__);
-    assert(strstr(event, "\"connected\":false"));
+    FIXTURE_RESULT(const char *event, next_event(&revision, __func__), strstr(event, "\"connected\":false"));
     assert(unlink("fixture-history.json") == 0 || errno == ENOENT);
 }
 #endif
@@ -1161,8 +1155,7 @@ static void *command_peer(const char *url)
 static void expect_frame(void *peer, const char *expected)
 {
     char request[512];
-    int n = zmq_recv(peer, request, sizeof(request), 0);
-    assert(n > 0);
+    FIXTURE_RESULT(int n, zmq_recv(peer, request, sizeof(request), 0), n > 0);
     EXPECT_WHEN(expected, n == (int)strlen(expected) && !memcmp(request, expected, n));
 }
 
@@ -1305,8 +1298,7 @@ static void test_pending_recovery(void)
 #ifdef TEST_WEB_BACKEND
     assert(create_rpc_socket() == 0);
 #endif
-    deneb_pending_job_file_t shown;
-    assert(deneb_pending_job_file_load_conflict_default(&shown) == 0);
+    FIXTURE_OUTPUT(deneb_pending_job_file_t shown, deneb_pending_job_file_load_conflict_default(&shown) == 0);
     for (int attempt = 0; attempt < 2; ++attempt) {
         assert(send_pending(&shown, DENEB_PRINT_REQ_PREPARE) == DENEB_COMMAND_UNCONFIRMED);
         char request[1024];
@@ -1314,8 +1306,7 @@ static void test_pending_recovery(void)
         if (attempt == 0) {
             assert(len > 4 && (size_t)len < sizeof(request) && memcmp(request, "JOB<", 4) == 0);
             request[len] = '\0';
-            const char *start = strstr(request, "\"deneb_start\":\"0000007b");
-            assert(start);
+            FIXTURE_RESULT(const char *start, strstr(request, "\"deneb_start\":\"0000007b"), start);
             start += strlen("\"deneb_start\":\"0000007b");
             assert(strspn(start, "0123456789abcdef") == 32 && start[32] == '"');
             assert(strncmp(start, "0000000000000000", 16));
@@ -1337,8 +1328,7 @@ static void test_pending_recovery(void)
     old.tracker++;
 #endif
     assert(send_pending(&old, DENEB_COMMAND_VERB_ABORT) == DENEB_COMMAND_STALE);
-    char extra;
-    assert(zmq_recv(peer, &extra, 1, ZMQ_DONTWAIT) < 0 && errno == EAGAIN);
+    FIXTURE_OUTPUT(char extra, zmq_recv(peer, &extra, 1, ZMQ_DONTWAIT) < 0 && errno == EAGAIN);
 
     /* The reply arrives after the idle check times out. A retry must
      * obtain a fresh answer and leave the uncertain JOB claim intact. */
@@ -1347,8 +1337,7 @@ static void test_pending_recovery(void)
     const char idle[] = "{\"status\":\"ok\",\"message\":\"idle\"}";
     assert(zmq_send(peer, idle, sizeof(idle) - 1, 0) >= 0);
     assert(send_pending(&shown, DENEB_PRINT_REQ_PREPARE) == DENEB_COMMAND_UNCONFIRMED);
-    pthread_t thread;
-    assert(!pthread_create(&thread, NULL, serve_cancel, peer));
+    FIXTURE_OUTPUT(pthread_t thread, !pthread_create(&thread, NULL, serve_cancel, peer));
     assert(send_pending(&shown, DENEB_COMMAND_VERB_ABORT) == DENEB_COMMAND_STALE);
     assert(send_pending(&shown, DENEB_PRINT_REQ_PREPARE) == DENEB_COMMAND_UNCONFIRMED);
     assert(send_pending(&shown, DENEB_COMMAND_VERB_ABORT) == 0);
@@ -1406,8 +1395,7 @@ int main(void)
     char *dir = fixture_workdir("/tmp/deneb-rpc");
     EXPECT_AFTER(zmq_ctx = zmq_ctx_new(), zmq_ctx);
     void *server = command_peer("inproc://deneb-rpc-regression");
-    pthread_t thread;
-    assert(pthread_create(&thread, NULL, serve, server) == 0);
+    FIXTURE_OUTPUT(pthread_t thread, pthread_create(&thread, NULL, serve, server) == 0);
 #ifdef TEST_WEB_BACKEND
     reset_rpc_socket();
     assert(rpc_sock);
@@ -1434,8 +1422,7 @@ int main(void)
     const char *off[] = {"M104 S0", "M140 S0", "M106 S0"};
     for (size_t i = 0; i < sizeof(tracked) / sizeof(tracked[0]); ++i) {
         uint64_t operation = 123;
-        int result = backend_send_tracked_gcodes(off, 3, &operation);
-        assert(result == tracked[i].expected);
+        FIXTURE_RESULT(int result, backend_send_tracked_gcodes(off, 3, &operation), result == tracked[i].expected);
         assert(operation == (result ? 0 : UINT64_MAX));
     }
     /* An unrelated reply ID cannot advance the local request clock. */
@@ -1483,8 +1470,7 @@ int main(void)
     long elapsed_ms = (end.tv_sec - start.tv_sec) * 1000 +
                       (end.tv_nsec - start.tv_nsec) / 1000000;
     assert(elapsed_ms < 3000);
-    char request[512];
-    assert(zmq_recv(server, request, sizeof(request), ZMQ_DONTWAIT) > 0);
+    FIXTURE_OUTPUT(char request[512], zmq_recv(server, request, sizeof(request), ZMQ_DONTWAIT) > 0);
     zmq_close(server);
 #ifdef TEST_WEB_BACKEND
     test_move_replies();

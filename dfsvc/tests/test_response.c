@@ -69,8 +69,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
         char request[1024] = "";
         size_t used = 0;
         while (!strstr(request, "\r\n\r\n")) {
-            ssize_t n = read(fd, request + used, sizeof(request) - 1 - used);
-            assert(n > 0);
+            FIXTURE_RESULT(ssize_t n, read(fd, request + used, sizeof(request) - 1 - used), n > 0);
             used += (size_t)n;
             request[used] = '\0';
         }
@@ -80,25 +79,21 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
 #ifdef DENEB_IMAGE_STORAGE
             assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
 #endif
-            const char *length = strstr(request, "Content-Length: ");
-            assert(length);
+            FIXTURE_RESULT(const char *length, strstr(request, "Content-Length: "), length);
             size_t end = (strstr(request, "\r\n\r\n") + 4 - request) +
                          strtoul(length + strlen("Content-Length: "), NULL, 10);
             assert(end < sizeof(request));
             while (used < end) {
-                ssize_t n = read(fd, request + used, end - used);
-                assert(n > 0);
+                FIXTURE_RESULT(ssize_t n, read(fd, request + used, end - used), n > 0);
                 used += (size_t)n;
             }
             assert(strstr(request, ";TIME:1"));
         }
         if (strcmp(reply->method, "PUT") == 0) {
             char *body = strstr(request, "\r\n\r\n") + 4;
-            size_t got = strlen(body);
-            assert(got <= 6);
+            FIXTURE_RESULT(size_t got, strlen(body), got <= 6);
             while (got < 6) {
-                ssize_t n = read(fd, body + got, 6 - got);
-                assert(n > 0);
+                FIXTURE_RESULT(ssize_t n, read(fd, body + got, 6 - got), n > 0);
                 got += (size_t)n;
             }
             assert(memcmp(body, "resume", 6) == 0);
@@ -227,8 +222,7 @@ static void test_plate_removal(void)
         {"GET", STATUS, 200, "idle", 0, false},
     };
     pid_t pid = serve_replies(replies, sizeof(replies) / sizeof(replies[0]));
-    char out[4096];
-    assert(build_status_response(out, sizeof(out)));
+    FIXTURE_OUTPUT(char out[4096], build_status_response(out, sizeof(out)));
     assert(strstr(out, replies[0].body) && strstr(out, replies[1].body));
     assert(build_status_response(out, sizeof(out)));
     assert(strstr(out, "\"status\":\"printing\"") && strstr(out, "\"print_jobs\":[]"));
@@ -257,8 +251,7 @@ static void test_profile_fallback(void)
         "ultimaker.option.material_guid) echo 60636bb4-518f-42e7-8237-fe77b194ebe0;;\n"
         "ultimaker.option.nozzle_size) echo 0.25;;\n"
         "*) exit 1;;\nesac\n");
-    char out[4096];
-    assert(build_status_response(out, sizeof(out)));
+    FIXTURE_OUTPUT(char out[4096], build_status_response(out, sizeof(out)));
 #ifdef DENEB_IMAGE_STORAGE
     assert(strstr(out, "\"guid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\""));
     assert(strstr(out, "\"material\":\"PETG\"") && strstr(out, "\"brand\":\"Fixture\""));
@@ -315,8 +308,7 @@ static void test_transfer_lifetime(void)
     expect_child_exit(pid, 0);
     assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
     int fd = open(DENEB_DF_TRANSFER_FILE, O_WRONLY | O_CLOEXEC);
-    struct stat st;
-    assert(fd >= 0 && !fstat(fd, &st) && (st.st_mode & 0777) == 0600 && st.st_size == 8);
+    FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st) && (st.st_mode & 0777) == 0600 && st.st_size == 8);
     assert(!flock(fd, LOCK_EX | LOCK_NB));
     FIXTURE_CLOCK(now, CLOCK_MONOTONIC);
     deneb_df_transfer_record_t stale = {DENEB_DF_TRANSFER_FAILED, (uint32_t)now.tv_sec - 60};
@@ -472,8 +464,7 @@ static void test_firmware_action(void)
         assert(zmq_send(pub, "!", 1, 0) == 1);
         if (forwarded)
             check_update_rpc(peer);
-        char marker;
-        assert(zmq_recv(peer, &marker, 1, 0) == 1 && marker == '!');
+        FIXTURE_OUTPUT(char marker, zmq_recv(peer, &marker, 1, 0) == 1 && marker == '!');
         /* The image must reject even with an idle API and a listening peer. */
         EXPECT_WHEN(!stock, df_printer_is_idle() == (i < 2));
     }

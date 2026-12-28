@@ -252,10 +252,8 @@ static bool page_message(const char *key)
  * text needs no scrolling. */
 static const char *setup_text(void)
 {
-    lv_obj_t *content = root();
-    assert(lv_obj_get_child_count(content) == 3);
-    lv_obj_t *card = lv_obj_get_child(content, 1);
-    assert(!lv_obj_get_scroll_bottom(card));
+    FIXTURE_RESULT(lv_obj_t *content, root(), lv_obj_get_child_count(content) == 3);
+    FIXTURE_RESULT(lv_obj_t *card, lv_obj_get_child(content, 1), !lv_obj_get_scroll_bottom(card));
     return lv_label_get_text(lv_obj_get_child(lv_obj_get_child(card, 0), 0));
 }
 
@@ -290,8 +288,7 @@ static void check_setup_text(const char *key)
 
 static void select_row(unsigned rows, int row, const char *name)
 {
-    lv_obj_t *content = root();
-    assert(lv_obj_get_child_count(content) == rows);
+    FIXTURE_RESULT(lv_obj_t *content, root(), lv_obj_get_child_count(content) == rows);
     EXPECT_CLICK(lv_obj_get_child(content, row), !strcmp(screen_mgr_current_name(), name));
 }
 
@@ -360,8 +357,7 @@ int deneb_settings_save_planned(deneb_settings_plan_t plan, void *context, char 
 static void check_material_pages(void)
 {
     const char *path_env = getenv("PATH");
-    char *old_path = strdup(path_env ? path_env : "/nonexistent");
-    assert(old_path);
+    FIXTURE_RESULT(char *old_path, strdup(path_env ? path_env : "/nonexistent"), old_path);
     install_uci("#!/bin/sh\n[ ! -f selected-guid ] || IFS= read -r guid < selected-guid\n"
                 "case \"$*\" in\n"
                 "'-q get " DENEB_PROFILE_MATERIAL_KEY "') [ \"$guid\" ] && printf '%s\\n' \"$guid\" ;;\n"
@@ -499,8 +495,7 @@ static void check_temperatures(void)
 /* Use a real deadline even when the child supervisor's clock is frozen. */
 static long long test_ms(void)
 {
-    struct timespec now;
-    assert(!__real_clock_gettime(CLOCK_MONOTONIC, &now));
+    FIXTURE_OUTPUT(struct timespec now, !__real_clock_gettime(CLOCK_MONOTONIC, &now));
     return now.tv_sec * 1000LL + now.tv_nsec / 1000000;
 }
 
@@ -662,8 +657,7 @@ static void check_usb_review(void)
     assert(has_text(root(), "test.gcode") && !page_message("usb.waiting"));
     atomic_store(&delay_reap, true);
     EXPECT_SCREEN(tap_and_finish_scan(refresh), page_message("usb.waiting"));
-    usb_present = false;
-    EXPECT_SCREEN(screen_print.refresh(), page_message("preview.no_usb"));
+    EXPECT_SCREEN(INPUT_STEP(usb_present, false, screen_print.refresh()), page_message("preview.no_usb"));
     /* The removed disk's reader is still stuck. A new disk must work
      * without waiting for it, and the old reader must stay tracked. */
     pid_t first_reader = scan.pending;
@@ -919,8 +913,7 @@ static void check_usb_review(void)
     assert(!page_message("update.scanning"));
     assert(!unlink("hold-scan") && !unlink("reading"));
     /* The operator asked for no other drive, so a second one is no answer. */
-    second_drive = 999;
-    EXPECT_SCREEN(refresh_print_with(USB_LOOKUP_READY), kept_drive == mount_id);
+    EXPECT_SCREEN(INPUT_STEP(second_drive, 999, refresh_print_with(USB_LOOKUP_READY)), kept_drive == mount_id);
     assert(page_message("update.scanning"));
     assert(!page_message("update.incomplete"));
     EXPECT_SCREEN(finish_scan(), has_text(list, "test.gcode") && !page_message("update.incomplete"));
@@ -1128,8 +1121,7 @@ static void *receive_thumbnail(void *arg)
 
 static void check_thumbnail_exit(void)
 {
-    int pair[2];
-    assert(!scanning && !socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair));
+    FIXTURE_OUTPUT(int pair[2], !scanning && !socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair));
     static const unsigned char pixels[116 * 116 * 2] = {1};
     print_preview_t data = {0};
     memcpy(scan.name, "job.ufp", sizeof("job.ufp"));
@@ -1138,8 +1130,7 @@ static void check_thumbnail_exit(void)
     assert(send(pair[0], pixels, sizeof(pixels), 0) == sizeof(pixels));
     scanning = pause_publication = true;
     atomic_store(&scan.cancel, false);
-    pthread_t worker;
-    assert(!pthread_create(&worker, NULL, receive_thumbnail, &pair[1]));
+    FIXTURE_OUTPUT(pthread_t worker, !pthread_create(&worker, NULL, receive_thumbnail, &pair[1]));
     EXPECT_AFTER(wait_for_signal(&published), atomic_load(&scan.pixels) && !atomic_load(&scan.cancel));
     EXPECT_AFTER(print_destroy(), !atomic_load(&scan.pixels) && atomic_load(&scan.cancel));
     assert(!sem_post(&resume_worker) && !pthread_join(worker, NULL));
@@ -1201,8 +1192,7 @@ static void check_update_info(void)
     fixture_write_fd(open("usb/test.bin", O_WRONLY | O_CREAT | O_EXCL, 0600), image, sizeof(image));
     EXPECT_AFTER(select_row(5, 1, "maintenance.update_firmware"), page_message("update.disabled"));
     assert(lv_obj_get_child_count(root()) == 2); /* The text and one button. */
-    lv_obj_t *scan = lv_obj_get_child(root(), -1);
-    assert(has_text(scan, locale_get("update.rescan")));
+    FIXTURE_RESULT(lv_obj_t *scan, lv_obj_get_child(root(), -1), has_text(scan, locale_get("update.rescan")));
     /* A directory at the old path does not establish a mounted stick. */
     usb_present = false;
     check_update_scan(scan, locale_get("preview.no_usb"));
@@ -1234,8 +1224,7 @@ static void check_update_info(void)
     assert(page_message("update.incomplete"));
     identity = USB_LOOKUP_READY;
     check_update_scan(scan, deneb_found(1));
-    identity = LOST;
-    EXPECT_SCREEN(screen_update.refresh(), page_message("update.incomplete"));
+    EXPECT_SCREEN(INPUT_STEP(identity, LOST, screen_update.refresh()), page_message("update.incomplete"));
     assert(!lv_obj_has_state(scan, LV_STATE_DISABLED));
     /* The lookup may be late first and fail afterwards. Another scan looks
      * for any drive again. */
@@ -1258,8 +1247,7 @@ static void check_update_info(void)
     numbered_files(candidates, 1, UPDATE_LIMIT, 0600, image, sizeof(image));
     check_update_scan(scan, deneb_found(128));
     numbered_files(candidates, 1, UPDATE_LIMIT, 0, NULL, 0);
-    usb_present = false;
-    EXPECT_SCREEN(screen_update.refresh(), page_message("preview.no_usb"));
+    EXPECT_SCREEN(INPUT_STEP(usb_present, false, screen_update.refresh()), page_message("preview.no_usb"));
     assert(lv_obj_get_child_count(root()) == 2 && has_text(scan, locale_get("update.rescan")));
 
     /* Back must cancel the update reader even if readdir is blocked. */
@@ -1364,8 +1352,7 @@ int main(int argc, char **argv)
     check_failed_wait(ECHILD);
     const char *names[] = {"x\xc2\xa2", "x\xe2\x82\xac", "x\xf0\x9f\x8c\x9f"};
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
-        size_t length = strlen(names[i]);
-        assert(valid_filename_encoding(names[i], length));
+        FIXTURE_RESULT(size_t length, strlen(names[i]), valid_filename_encoding(names[i], length));
         EXPECT_RANGE(size_t, cut, 2, length, !valid_filename_encoding(names[i], cut));
     }
     assert(argc == 2);

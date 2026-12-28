@@ -388,8 +388,7 @@ static void check_steps(void)
         assert(deneb_factory_reset_step(step, 7));
     assert_card(false);
     assert(!exists(HOME "deneb-uploads/link.gcode") && !exists(HOME "deneb-uploads/nested"));
-    struct stat st;
-    assert(!stat(HOME "deneb-uploads", &st) && S_ISDIR(st.st_mode));
+    FIXTURE_OUTPUT(struct stat st, !stat(HOME "deneb-uploads", &st) && S_ISDIR(st.st_mode));
     assert(!stat(HOME "deneb-logs", &st) && S_ISDIR(st.st_mode));
     assert(!stat(HOME "deneb-materials", &st) && S_ISDIR(st.st_mode));
     /* Only the USB staging file goes. Its folder stays while it holds
@@ -475,8 +474,7 @@ static void enter_root(void)
 
 static void leave_root(void)
 {
-    char *command = fixture_text(64, "rm -rf -- '%s'", root);
-    assert(!chdir("..") && !system(command));
+    FIXTURE_RESULT(char *command, fixture_text(64, "rm -rf -- '%s'", root), !chdir("..") && !system(command));
 }
 
 int main(void)

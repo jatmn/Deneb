@@ -90,8 +90,7 @@ static void select_file(http_response_t *resp)
     resp->admin_action = ADMIN_FILES;
     strcpy(resp->file_request, "0");
     EXPECT_AFTER(stored_files(resp), resp->status_code == 200);
-    const char *id = strstr(resp->body, "\"id\":\"");
-    assert(id);
+    FIXTURE_RESULT(const char *id, strstr(resp->body, "\"id\":\""), id);
     snprintf(resp->file_request, sizeof(resp->file_request), "%.64s\npart.gcode", id + 6);
 }
 
@@ -138,8 +137,7 @@ static void check_files(void)
     during_read = NORMAL;
     assert(!access(path, F_OK));
     resp.admin_action = ADMIN_REMOVE;
-    int job = open(".", O_DIRECTORY | O_RDONLY);
-    assert(job >= 0 && !flock(job, LOCK_SH));
+    FIXTURE_RESULT(int job, open(".", O_DIRECTORY | O_RDONLY), job >= 0 && !flock(job, LOCK_SH));
     for (int attempt = 0; attempt < 3; ++attempt) {
         if (attempt == 1) {
             assert(!close(job));

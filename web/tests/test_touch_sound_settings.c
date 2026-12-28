@@ -33,8 +33,7 @@ WRAP_HOST_CALL(int, deneb_background_action_exclusive, const char *path)
 int main(void)
 {
     char root[] = "touch-pref-XXXXXX";
-    int cwd = open(".", O_DIRECTORY | O_RDONLY);
-    assert(cwd >= 0 && mkdtemp(root) && !chdir(root));
+    FIXTURE_RESULT(int cwd, open(".", O_DIRECTORY | O_RDONLY), cwd >= 0 && mkdtemp(root) && !chdir(root));
     assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/deneb", 0700));
     assert(deneb_touch_sound_enabled() == 0 && access(PREF, F_OK) && errno == ENOENT);
     assert(deneb_touch_sound_set(true) && deneb_touch_sound_enabled() == 1);
@@ -53,8 +52,7 @@ int main(void)
     EXPECT_RESULT(deneb_touch_sound_enabled(), 1, access("etc/deneb/.touch-sound.tmp", F_OK) && errno == ENOENT);
     int old = checked_fd(open(PREF, O_RDONLY));
     EXPECT_AFTER(fail_sync = 2, !deneb_touch_sound_set(false) && !fail_sync);
-    char value[2];
-    assert(read(old, value, 2) == 2 && value[0] == '1' && value[1] == '\n' && !close(old));
+    FIXTURE_OUTPUT(char value[2], read(old, value, 2) == 2 && value[0] == '1' && value[1] == '\n' && !close(old));
     assert(deneb_touch_sound_enabled() == 0);
 
     // Observe external replacement or loss on the very next read.
