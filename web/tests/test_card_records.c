@@ -282,7 +282,8 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(!unlink("alias") && !readers);
     stat_error = true;
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
-    EXPECT_FLAG(strstr(out, entry->name), true, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    assert(strstr(out, entry->name));
+    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     stat_error = false;
     /* Simulate repeated interrupted writes without assuming ownership of
      * any file the operator already has on the card. */

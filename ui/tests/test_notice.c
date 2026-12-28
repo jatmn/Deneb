@@ -90,7 +90,8 @@ static void test_update_records(int dir)
     /* A touchscreen respawn before dismissal shows it again. */
     memset(&n, 0, sizeof(n));
     expect_update(dir, "1.1.0", &n, "1.0.0");
-    EXPECT_RESULT(notice_for(dir, "1.1.0", NULL), 1, notice_for(dir, "1.0.0", NULL) == 0);
+    assert(notice_for(dir, "1.1.0", NULL) == 1);
+    assert(notice_for(dir, "1.0.0", NULL) == 0);
     /* Without the image's version file nothing is shown or recorded. */
     EXPECT_RESULT(unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0), 0, deneb_update_notice_read(dir, &n) == 0);
     EXPECT_RESULT(deneb_update_notice_check(dir, &n), 0, exists(dir, DENEB_UPDATE_NOTICE_NAME));

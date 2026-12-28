@@ -664,7 +664,8 @@ static void stalled_shutdown(void)
     /* Count the requested sleep budget while the writer is pinned. */
     measure_drain = true;
     deneb_diagnostics_log_close();
-    EXPECT_AFTER(measure_drain = false, drain_ns == 200000000);
+    measure_drain = false;
+    assert(drain_ns == 200000000);
     EXPECT_RESULT(deneb_sd_log_running(), 0, deneb_diagnostics_log_open(NULL) == -1);
     assert(!pthread_mutex_unlock(&gate));
 

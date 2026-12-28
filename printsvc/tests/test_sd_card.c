@@ -1056,7 +1056,8 @@ static void check_split_action(void)
     atomic_store(marker_gate, -1);
     int reads = atomic_load(marker_reads);
     assert(!deneb_sd_acquire_unread(&lease, true) && atomic_load(marker_reads) == reads);
-    EXPECT_NEGATIVE(deneb_sd_format_lock(), !pthread_create(&card, NULL, answer_late, NULL));
+    assert(deneb_sd_format_lock() < 0);
+    assert(!pthread_create(&card, NULL, answer_late, NULL));
     assert(deneb_sd_confirm_action(&lease, true) && !pthread_join(card, NULL));
     assert(atomic_load(marker_reads) == reads + 1);
     /* The answer counts for the rest of the lease. */

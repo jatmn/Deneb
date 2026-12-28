@@ -370,8 +370,9 @@ static void check_confirmation(ws_client_t *client, unsigned budget_ms)
         size_t left = mbedtls_ssl_get_bytes_avail(&client->ssl);
         assert(budget_ms < 5 * READ_MS ? left > 4 : left == 4);
     } else {
-        EXPECT_FLAG(!rc && state == DF_STATE_CONNECTED && status == session_ms && last_rx == session_ms, true,
-            !read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin), &status, &last_rx, &want, false));
+        assert(!rc && state == DF_STATE_CONNECTED && status == session_ms && last_rx == session_ms);
+        assert(!read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin),
+                                           &status, &last_rx, &want, false));
         assert(last_rx > status && last_rx == session_ms);
         EXPECT_AFTER(state = DF_STATE_ENTER_PIN,
             !read_and_handle_ws_message(pub, client, &state, pin, sizeof(pin), &status, &last_rx, &want, true));
@@ -688,7 +689,8 @@ int main(int argc, char **argv)
     const char text[] = {'o', 'k', '\r', '\n'};
     const char bytes[] = {'o', 'k', '\0', 'x'};
     assert(ws_upgrade_header_is_text(text, sizeof(text)));
-    EXPECT_FLAG(ws_upgrade_header_is_text(bytes, 2), true, !ws_upgrade_header_is_text(bytes, sizeof(bytes)));
+    assert(ws_upgrade_header_is_text(bytes, 2));
+    assert(!ws_upgrade_header_is_text(bytes, sizeof(bytes)));
     assert(psa_crypto_init() == PSA_SUCCESS);
     char accept[32];
     assert(ws_expected_accept("dGhlIHNhbXBsZSBub25jZQ==", accept) == 0);

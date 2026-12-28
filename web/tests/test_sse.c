@@ -28,7 +28,8 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
 {
     (void)upload;
     (void)resp;
-    EXPECT_STRING(boundary, "status-fixture", strcmp(upload_path, UPLOAD_FD_PREFIX "17") == 0);
+    assert(strcmp(boundary, "status-fixture") == 0);
+    assert(strcmp(upload_path, UPLOAD_FD_PREFIX "17") == 0);
     assert(!atomic_load(cancelled));
     return 0;
 }

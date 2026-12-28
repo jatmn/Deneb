@@ -121,7 +121,8 @@ static void test_overlay(void)
     const char *settings = locale_get("menu.settings");
     char formatted[64];
     assert(locale_format_ss(formatted, sizeof(formatted), "extra.title", "A", "B") == 0);
-    EXPECT_STRING(formatted, "Extra\nA and B", strcmp(settings, "Escaped \"quote\" É") == 0);
+    assert(strcmp(formatted, "Extra\nA and B") == 0);
+    assert(strcmp(settings, "Escaped \"quote\" É") == 0);
     assert(strcmp(locale_get("menu.print"), "Print from USB") == 0);
     test_capacity();
 

@@ -244,7 +244,8 @@ static void translated(void)
     assert(dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
     char line[256] = "";
     EXPECT_AFTER(rewind(log), fgets(line, sizeof(line), log));
-    EXPECT_RESULT(fclose(log), 0, strstr(line, "ram-check result=Check backlight released=0 "));
+    assert(!fclose(log));
+    assert(strstr(line, "ram-check result=Check backlight released=0 "));
     assert(!view.timer && !strcmp(lv_label_get_text(view.stage), "PRÜFUNG GESTOPPT"));
     assert(!strcmp(lv_label_get_text(view.prompt), "Hintergrundlicht prüfen"));
     assert(!strcmp(lv_label_get_text(view.detail), "Vor neuem Versuch zurück zum Status"));

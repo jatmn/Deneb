@@ -457,7 +457,8 @@ static void check_queued_upload(void)
             assert(!close(fd));
         assert(finish_check() < 0 && !svc.job_active && !svc.flow.sent_count);
         if (busy) {
-            EXPECT_FLAG(deneb_pending_job_file_has_pending_default(), true, !close(fd));
+            assert(deneb_pending_job_file_has_pending_default());
+            assert(!close(fd));
             deneb_print_service_poll_job(&svc);
         }
         assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
@@ -1039,7 +1040,8 @@ static void check_admission(void)
     n = deneb_status_serialize_frame(&svc.status, status_frame, (size_t)n);
     assert(n > 0 && status_frame[n - 1] == '}' && !strstr(status_frame, "jobWarning"));
     APPLY_SNAPSHOT(state, status_frame + 6, retained, 44);
-    EXPECT_FLAG(!state.job_warning[0] && state.frame_light_pct == 90, true, deneb_print_service_poll_job(&svc) >= 0);
+    assert(!state.job_warning[0] && state.frame_light_pct == 90);
+    assert(deneb_print_service_poll_job(&svc) >= 0);
     assert(svc.job_active && svc.flow.sent_count && svc.job_stream.line_number == 0);
     assert(svc.heater_wait.active && svc.status.bed_t_set == 40 && svc.status.head_t_set == 175);
     EXPECT_RESULT(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)), 1, !strcmp(line, "G1 X1"));

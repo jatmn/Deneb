@@ -533,7 +533,8 @@ static void check_job_details(lv_display_t *display)
             lv_obj_get_coords(values[j], &value);
             assert(lv_obj_is_visible(values[j]) && lv_obj_is_visible(caption));
             assert(key.x1 >= card.x1 && key.x2 < value.x1 && value.x2 <= card.x2);
-            EXPECT_FLAG(previous.y2 < key.y1 && previous.y2 < value.y1, true, key.y2 <= card.y2 && value.y2 <= card.y2);
+            assert(previous.y2 < key.y1 && previous.y2 < value.y1);
+            assert(key.y2 <= card.y2 && value.y2 <= card.y2);
             previous = value;
         }
         assert_label(material_label, "PETG");

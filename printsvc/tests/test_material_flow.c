@@ -452,7 +452,8 @@ int main(int argc, char **argv)
     /* A nozzle that is too hot does not hold up filament as a cold one does. */
     assert(deneb_material_temperature_ready(208, 210) && !deneb_material_temperature_ready(207.9f, 210));
     assert(deneb_material_temperature_ready(235, 210) && !deneb_material_temperature_ready(235.1f, 210));
-    EXPECT_FLAG(deneb_material_temperature_ready(262.1f, 260), true, !deneb_material_temperature_ready(261, 261));
+    assert(deneb_material_temperature_ready(262.1f, 260));
+    assert(!deneb_material_temperature_ready(261, 261));
     assert(!deneb_material_temperature_ready(210, NAN));
     measured("T0:213/210@0 B25/0@0\n");
     check_panel_sample(true);

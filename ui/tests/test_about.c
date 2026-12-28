@@ -93,7 +93,8 @@ static void check(const char *content, const char *prefix)
     lv_obj_t *title = lv_obj_get_child(card, 0);
     lv_obj_t *name = lv_obj_get_child(title, 0);
     lv_obj_t *revision = lv_obj_get_child(title, 1);
-    EXPECT_STRING(lv_label_get_text(name), "Deneb RAM", !strcmp(lv_label_get_text(revision), DENEB_VERSION));
+    assert(!strcmp(lv_label_get_text(name), "Deneb RAM"));
+    assert(!strcmp(lv_label_get_text(revision), DENEB_VERSION));
     /* A complete label string can still scroll through a clipped viewport. */
     lv_point_t size;
     lv_text_get_size(&size, DENEB_VERSION, lv_obj_get_style_text_font(revision, 0),

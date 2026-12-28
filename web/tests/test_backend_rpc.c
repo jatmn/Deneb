@@ -255,7 +255,8 @@ static void test_frame_light(void *pub, uint64_t *previous)
         assert(level.status_code == led.status_code);
         if (expected >= 0) {
             char *value = fixture_text(8, "%d", expected);
-            EXPECT_STRING(level.body, value, deneb_json_get_float(led.body, "brightness", -1) == expected);
+            assert(!strcmp(level.body, value));
+            assert(deneb_json_get_float(led.body, "brightness", -1) == expected);
         }
         free(led.body);
         free(level.body);

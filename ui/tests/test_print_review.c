@@ -1138,7 +1138,8 @@ static void check_import(void)
     assert(reader >= 0 && volume >= 0);
     click(LV_SYMBOL_LEFT);
     EXPECT_SCREEN(finish_copy(NULL), !strcmp(screen_mgr_current_name(), "menu.print") && sent_jobs == before);
-    EXPECT_FLAG(fcntl(reader, F_GETFD) < 0 && errno == EBADF, true, fcntl(volume, F_GETFD) < 0 && errno == EBADF);
+    assert(fcntl(reader, F_GETFD) < 0 && errno == EBADF);
+    assert(fcntl(volume, F_GETFD) < 0 && errno == EBADF);
     assert(!unlink(path));
 
     /* The new copy is a saved job, so it can go. The drive keeps its file. */

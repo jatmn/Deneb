@@ -454,7 +454,8 @@ static void check_full_reset(void)
 {
     open_reset(7);
     EXPECT_CLICK(dialog.confirm, !strcmp(lv_label_get_text(dialog.status), locale_get("reset.restarting")));
-    EXPECT_FLAG(controller_applied == 1 && exists("rebooted"), true, !exists("ssh-running") && !exists("ssh-enabled"));
+    assert(controller_applied == 1 && exists("rebooted"));
+    assert(!exists("ssh-running") && !exists("ssh-enabled"));
     assert_card(false);
     assert(!rmdir("overlay/upper") && !mkdir("overlay/upper", 0700));
     screen_mgr_pop();

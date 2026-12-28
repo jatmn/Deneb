@@ -538,7 +538,8 @@ static void test_random_programs(void)
            seen.primes, seen.cleared, seen.back, seen.close);
     assert(seen.trusted > seen.commands / 20 && seen.clear > seen.trusted / 10);
     assert(seen.skipped > 10000 && seen.doubtful > 10000 && seen.back > 10000);
-    EXPECT_FLAG(seen.hidden > 700 && seen.primes > 10000 && seen.cleared > 10000, true, seen.close > 500);
+    assert(seen.hidden > 700 && seen.primes > 10000 && seen.cleared > 10000);
+    assert(seen.close > 500);
 }
 
 /* Whether Pause trusts the position after an arc from X105 Y100 Z1, and after

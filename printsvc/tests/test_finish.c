@@ -76,7 +76,8 @@ static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finis
             assert(head.at[0] == x && head.at[1] == y);
         } else {
             assert(fabs(head.at[0] - x) >= 5 && fabs(head.at[1] - y) >= 5);
-            EXPECT_FLAG(head.at[0] >= 0 && head.at[0] <= 223, true, head.at[1] >= 0 && head.at[1] <= 220);
+            assert(head.at[0] >= 0 && head.at[0] <= 223);
+            assert(head.at[1] >= 0 && head.at[1] <= 220);
         }
         /* The plate drops 3 mm before the head crosses the part to go home. */
         for (size_t n = pull + 1; n < home; ++n)

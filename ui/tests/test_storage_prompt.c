@@ -166,7 +166,8 @@ static void check_file_sources(void)
 int main(void)
 {
     check_file_sources();
-    EXPECT_RESULT(locale_init("en"), 0, !storage_prompt(DENEB_SD_READY));
+    assert(locale_init("en") == 0);
+    assert(!storage_prompt(DENEB_SD_READY));
     for (int state = DENEB_SD_UNKNOWN; state < DENEB_SD_READY; ++state) {
         const char *message = storage_prompt(state);
         assert(message && !strstr(message, "storage."));

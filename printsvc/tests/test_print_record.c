@@ -418,7 +418,8 @@ static void test_interrupted_name(void)
     assert(count(DENEB_PRINT_RECORD_ACTIVE, "/home/3D/deneb-uploads/part.gcode") == 1);
 
     EXPECT_AFTER(start_idle(&t, &status, 1700001000), t.notice && !strcmp(t.interrupted.file, "part.gcode"));
-    EXPECT_RESULT(count(DENEB_HISTORY_NAME, "\"name\":\"part.gcode\""), 1, !count(DENEB_HISTORY_NAME, "deneb-uploads"));
+    assert(count(DENEB_HISTORY_NAME, "\"name\":\"part.gcode\"") == 1);
+    assert(!count(DENEB_HISTORY_NAME, "deneb-uploads"));
 }
 
 static void wait_for_card(void)

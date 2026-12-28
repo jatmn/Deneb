@@ -672,7 +672,8 @@ static void test_command_audit_policy(void)
     deneb_command_t cmd;
     char reply[256];
 
-    EXPECT_RESULT(deneb_command_audit_elapsed_ms(100, 90), 0, deneb_command_audit_elapsed_ms(100, 60150) == 60000);
+    assert(deneb_command_audit_elapsed_ms(100, 90) == 0);
+    assert(deneb_command_audit_elapsed_ms(100, 60150) == 60000);
     assert(deneb_command_audit_elapsed_ms(100, 250) == 150);
 
     deneb_print_service_init(&svc);
@@ -833,7 +834,8 @@ static void test_job_lifecycle_policy(void)
         status.state == DENEB_PRINT_STATE_PREPARING);
     EXPECT_STRING(status.req, DENEB_PRINT_REQ_PREPARE, strcmp(status.file, "/tmp/cube.gcode") == 0);
     EXPECT_STRING(status.source, DENEB_PRINT_USB_JOB_SOURCE, strcmp(status.uuid, "uuid-1") == 0);
-    EXPECT_STRING(status.cloud_job_id, "cloud-job-1", status.bed_t_set == 60.0f);
+    assert(strcmp(status.cloud_job_id, "cloud-job-1") == 0);
+    assert(status.bed_t_set == 60.0f);
     assert(status.head_t_set == 205.0f);
     /* Each run carries its own ID, so a client can tell a reprint of the
      * same file from the run it saw before a connection gap. */
@@ -1469,8 +1471,10 @@ static void test_motion_sender_policy(void)
     EXPECT_RESULT(deneb_motion_sender_send_gcode(&flow, &serial, 0, "M105"), 0, deneb_flow_inflight(&flow) == 1);
     EXPECT_RESULT(flow.sent_count, 1,
         deneb_motion_sender_resend_sequence(&flow, &serial, 0, DENEB_FLOW_INITIAL_SEQUENCE) == 0);
-    EXPECT_RESULT(deneb_motion_sender_resend_sequence(&flow, &serial, 0, 7), DENEB_MOTION_SEND_FLOW_FULL,
-        deneb_motion_sender_send_gcode(&flow, &serial, 1, "M104 S0") == DENEB_MOTION_SEND_SERIAL);
+    assert(deneb_motion_sender_resend_sequence(&flow, &serial, 0, 7) ==
+           DENEB_MOTION_SEND_FLOW_FULL);
+    assert(deneb_motion_sender_send_gcode(&flow, &serial, 1, "M104 S0") ==
+           DENEB_MOTION_SEND_SERIAL);
     assert(deneb_motion_send_error_code(DENEB_MOTION_SEND_SERIAL) ==
            DENEB_ERROR_SERIAL);
     assert(deneb_motion_send_error_code(DENEB_MOTION_SEND_FLOW_FULL) ==
@@ -2091,7 +2095,8 @@ static void test_print_state_rules(void)
     assert(DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C == 170.0f);
     assert(DENEB_PRINT_MATERIAL_READY_TOLERANCE_C == 2.0f);
     assert(!deneb_print_material_move_ready(210.0f, 160.0f));
-    EXPECT_FLAG(deneb_print_material_move_ready(207.0f, 210.0f), false, deneb_print_material_move_ready(208.0f, 210.0f));
+    assert(!deneb_print_material_move_ready(207.0f, 210.0f));
+    assert(deneb_print_material_move_ready(208.0f, 210.0f));
     assert(deneb_print_is_cluster_guid("506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9"));
     assert(strcmp(deneb_print_cluster_job_uuid_or_default(
                       "506C9F0D-E3AA-4BD4-B2D2-23E2425B1AA9"),
@@ -2336,7 +2341,8 @@ static void test_print_job_summary(void)
     EXPECT_AFTER(deneb_print_job_summary_init(&summary, "", "", "", 0, 0, 0, 0, 0, 0.0f), !summary.active);
     EXPECT_FLAG(summary.started, false, strcmp(summary.name, DENEB_PRINT_DEFAULT_JOB_NAME) == 0);
     assert(strcmp(summary.uuid, DENEB_PRINT_DEFAULT_JOB_UUID) == 0);
-    EXPECT_STRING(summary.source, DENEB_PRINT_DEFAULT_JOB_SOURCE, strcmp(summary.state, DENEB_PRINT_NONE_VALUE) == 0);
+    assert(strcmp(summary.source, DENEB_PRINT_DEFAULT_JOB_SOURCE) == 0);
+    assert(strcmp(summary.state, DENEB_PRINT_NONE_VALUE) == 0);
 
     EXPECT_AFTER(deneb_print_job_summary_init_queued(&summary, "queued.gcode"), summary.active);
     assert(!summary.started);
@@ -2411,8 +2417,10 @@ static void test_print_job_summary(void)
             "\"configuration\":[{\"extruder_index\":0", "\"print_core_id\":\"0.4 mm\"",
             "\"material\":{\"guid\":\"506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9\"",
             "\"printer_uuid\":\"printer-1\"", "\"assigned_to\":\"printer-1\"");
-        EXPECT_FLAG(strstr(json, "\"cloud_job_id\""), false, strstr(json, "\"owner\"") == NULL);
-        EXPECT_FLAG(strstr(json, "\"build_plate\""), false, strstr(json, "\"compatible_machine_families\"") == NULL);
+        assert(strstr(json, "\"cloud_job_id\"") == NULL);
+        assert(strstr(json, "\"owner\"") == NULL);
+        assert(strstr(json, "\"build_plate\"") == NULL);
+        assert(strstr(json, "\"compatible_machine_families\"") == NULL);
         assert(strstr(json, "\"impediments_to_printing\"") == NULL);
         summary.cloud_job_id = "cloud-job-123";
         EXPECT_POSITIVE(deneb_print_job_summary_format_cluster_active_response(
@@ -2539,8 +2547,10 @@ static void test_printer_status_response(void)
     assert(strcmp(material, "{\"GUID\":\"AABBCCDD-0123-4567-89AB-0123456789AB\","
                             "\"guid\":\"AABBCCDD-0123-4567-89AB-0123456789AB\","
                             "\"length_remaining\":-1}") == 0);
-    EXPECT_NEGATIVE(deneb_printer_status_response_format_um_material(guid, material, (size_t)size),
-        deneb_printer_status_response_format_um_material(guid, material, (size_t)size + 1) == size);
+    assert(deneb_printer_status_response_format_um_material(
+               guid, material, (size_t)size) < 0);
+    assert(deneb_printer_status_response_format_um_material(
+               guid, material, (size_t)size + 1) == size);
     EXPECT_API_JSON(json, um_material, "{\"GUID\":\"\",\"guid\":\"\",\"length_remaining\":-1}", "bad\"guid");
     EXPECT_API_JSON(json, um_led, "{\"hue\":0.0,\"saturation\":0.0,\"brightness\":35.0}", 35);
     EXPECT_API_JSON(json, um_led_brightness, "0", 0);
@@ -2756,8 +2766,10 @@ static void test_status_payload_pending_file_opens(void)
     assert(strcmp(resolve_name(&f, DENEB_PRINT_MACRO_HOME_AND_CENTER_HEAD), "first.gcode") == 0);
     assert(strcmp(f.retained, "retained.gcode") == 0);
     assert(read(monitor, &event, sizeof(event)) == (ssize_t)sizeof(event));
-    EXPECT_RESULT(event.mask, IN_OPEN, read(monitor, &event, sizeof(event)) == (ssize_t)sizeof(event));
-    EXPECT_RESULT(event.mask, IN_CLOSE_NOWRITE, read(monitor, &event, sizeof(event)) == -1 && errno == EAGAIN);
+    assert(event.mask == IN_OPEN);
+    assert(read(monitor, &event, sizeof(event)) == (ssize_t)sizeof(event));
+    assert(event.mask == IN_CLOSE_NOWRITE);
+    assert(read(monitor, &event, sizeof(event)) == -1 && errno == EAGAIN);
     assert(close(monitor) == 0);
 
     EXPECT_STRING(resolve_name(&f, "Macro Lens.GCODE"), "first.gcode", strcmp(f.retained, "retained.gcode") == 0);
@@ -2776,9 +2788,11 @@ static void test_gcode_command_helpers(void)
     char value[96];
 
     assert(DENEB_GCODE_MAX_JOG_DISTANCE_MM == 50.0f);
-    EXPECT_FLAG(deneb_gcode_axis_is_motion_axis('z'), true, !deneb_gcode_axis_is_motion_axis('e'));
+    assert(deneb_gcode_axis_is_motion_axis('z'));
+    assert(!deneb_gcode_axis_is_motion_axis('e'));
     assert(deneb_gcode_valid_jog_distance(1.0f));
-    EXPECT_FLAG(deneb_gcode_valid_jog_distance(-50.0f), true, !deneb_gcode_valid_jog_distance(0.5f));
+    assert(deneb_gcode_valid_jog_distance(-50.0f));
+    assert(!deneb_gcode_valid_jog_distance(0.5f));
     assert(!deneb_gcode_valid_jog_distance(51.0f));
     assert(deneb_gcode_valid_position_value('x', DENEB_GCODE_MAX_POSITION_X_MM));
     assert(!deneb_gcode_valid_position_value('X', DENEB_GCODE_MAX_POSITION_X_MM + 1.0f));
@@ -2957,7 +2971,8 @@ static void test_frame_light_helpers(void)
     assert(strcmp(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY,
                   "deneb.frame_light.brightness") == 0);
 
-    EXPECT_RESULT(deneb_frame_light_clamp_brightness(-1), 0, deneb_frame_light_clamp_brightness(101) == 100);
+    assert(deneb_frame_light_clamp_brightness(-1) == 0);
+    assert(deneb_frame_light_clamp_brightness(101) == 100);
     assert(deneb_frame_light_clamp_brightness(42) == 42);
 
     deneb_frame_light_state_init(&state);
@@ -3463,7 +3478,8 @@ static void test_status_payload_helpers(void)
                           "\"denebActive\":true";
     size_t json_len = sizeof(frames) - sizeof("\"denebActive\":true");
     assert(deneb_status_payload_parse_span(frames, json_len, &payload) == 0);
-    EXPECT_STRING(payload.file, "cube\"one.gcode", payload.pos_x == 2.5f);
+    assert(strcmp(payload.file, "cube\"one.gcode") == 0);
+    assert(payload.pos_x == 2.5f);
     assert(payload.time_total == 200 && payload.time_left == 0);
     assert(!payload.has_native_active && !payload.has_error);
 
@@ -3529,7 +3545,8 @@ static void test_status_state_helpers(void)
             "\"bedTset\":60,\"denebActive\":true,"
             "\"denebStopAllowed\":true}",
             retained, sizeof(retained), &stop_guard, 2234), 0, strcmp(state.filename, "cube.gcode") == 0);
-    EXPECT_STRING(retained, "cube.gcode", stop_guard.in_flight);
+    assert(strcmp(retained, "cube.gcode") == 0);
+    assert(stop_guard.in_flight);
 
     prev = state;
     assert(deneb_status_state_apply_json(
@@ -3661,8 +3678,9 @@ static void test_print_profile_helpers(void)
     assert(strcmp(material->label, "Generic PLA") == 0);
     assert(strcmp(material->guid, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID) == 0);
     assert(deneb_print_profile_material_choice(DENEB_PRINT_PROFILE_BUILTIN_COUNT) == NULL);
-    EXPECT_STRING(deneb_print_profile_material_label_from_guid(material->guid), "Generic PLA",
-        deneb_print_profile_material_label_from_guid("unknown") == NULL);
+    assert(strcmp(deneb_print_profile_material_label_from_guid(material->guid),
+                  "Generic PLA") == 0);
+    assert(deneb_print_profile_material_label_from_guid("unknown") == NULL);
     assert(deneb_print_profile_material_assignment(
                material->guid, command, sizeof(command)) == 0);
 #ifdef DENEB_IMAGE_STORAGE
@@ -3676,8 +3694,10 @@ static void test_print_profile_helpers(void)
     EXPECT_AFTER(nozzle = deneb_print_profile_nozzle_choice(1), nozzle != NULL);
     EXPECT_STRING(nozzle->size, DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_SIZE, strcmp(nozzle->label, "0.4 mm") == 0);
     assert(deneb_print_profile_nozzle_choice(4) == NULL);
-    EXPECT_STRING(deneb_print_profile_nozzle_label_from_size("0.6"), "0.6 mm",
-        strcmp(deneb_print_profile_nozzle_label_from_size("bad"), DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_ID) == 0);
+    assert(strcmp(deneb_print_profile_nozzle_label_from_size("0.6"),
+                  "0.6 mm") == 0);
+    assert(strcmp(deneb_print_profile_nozzle_label_from_size("bad"),
+                  DENEB_PRINT_PROFILE_DEFAULT_NOZZLE_ID) == 0);
     EXPECT_RESULT(deneb_print_profile_format_set_nozzle_command("0.60", command, sizeof(command)), 0,
         strstr(command, "nozzle_size=0.6") != NULL);
     assert(deneb_print_profile_format_set_nozzle_command("1.2", command,
@@ -4411,7 +4431,8 @@ static void test_pending_job_registration_policy(void)
     assert(registration.should_start_immediately);
     int start_lock = -1;
     EXPECT_RESULT(deneb_pending_job_registration_write_default(&registration, &start_lock), 0, start_lock >= 0);
-    EXPECT_NEGATIVE(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH), strcmp(registration.job.path, plain_path) == 0);
+    assert(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0);
+    assert(strcmp(registration.job.path, plain_path) == 0);
     EXPECT_STRING(registration.job.source, DENEB_PRINT_DEFAULT_JOB_SOURCE, registration.job.cloud_job_id[0] == '\0');
 
     assert(deneb_pending_job_registration_dispatch_start(
@@ -4466,7 +4487,9 @@ static void test_pending_job_registration_policy(void)
     fake = (pending_dispatch_fake_t){ .start_allowed = 1 };
     EXPECT_RESULT(deneb_pending_job_registration_dispatch_start(
             &registration, &ops), 0, fake.start_checks == 0);
-    EXPECT_RESULT(fake.job_calls, 0, deneb_pending_job_registration_dispatch_start(&registration, NULL) == 0);
+    assert(fake.job_calls == 0);
+    assert(deneb_pending_job_registration_dispatch_start(
+               &registration, NULL) == 0);
 
     /* Each registration consumes its file before the next case replaces it. */
     const char *bounds = "deneb-registration-bounds.gcode";
@@ -4578,8 +4601,10 @@ static void test_print_job_file_metadata(void)
                   DENEB_PRINT_JOB_SPOOL_DIR "/cura cube.gcode") == 0);
     EXPECT_RESULT(deneb_print_job_file_upload_storage_plan("", &upload_plan), 0,
         strcmp(upload_plan.filename, "upload.gcode") == 0);
-    EXPECT_STRING(upload_plan.dest_path, DENEB_PRINT_JOB_SPOOL_DIR "/upload.gcode",
-        deneb_print_job_file_upload_storage_plan("cube.gcode", NULL) != 0);
+    assert(strcmp(upload_plan.dest_path,
+                  DENEB_PRINT_JOB_SPOOL_DIR "/upload.gcode") == 0);
+    assert(deneb_print_job_file_upload_storage_plan(
+               "cube.gcode", NULL) != 0);
     assert(deneb_print_job_file_has_extension("print.UFP", ".ufp"));
     assert(!deneb_print_job_file_has_extension("print.gcode", ".ufp"));
     EXPECT_TEXT(safe, "print.gcode", deneb_print_job_file_replace_extension, "print.UFP", ".gcode");
@@ -4847,7 +4872,8 @@ static void test_macro_safety(void)
                   "/etc/deneb/marlindriver/gcode") == 0);
     assert(deneb_macro_resolve("missing-test-only.gcode",
                                path, sizeof(path)) != 0);
-    EXPECT_FLAG(deneb_macro_name_is_safe("init.gcode"), true, !deneb_macro_name_is_safe("init.gcode.bak"));
+    assert(deneb_macro_name_is_safe("init.gcode"));
+    assert(!deneb_macro_name_is_safe("init.gcode.bak"));
     assert(!deneb_macro_name_is_safe("gcode"));
     assert(!deneb_macro_name_is_safe("init.GCODE"));
     assert(deneb_macro_resolve("../init.gcode", path, sizeof(path)) != 0);
@@ -4884,7 +4910,8 @@ static void test_system_language_helpers(void)
     EXPECT_STRING(choice->code, "zh-Hans", strcmp(choice->label_key, "language.zh_Hans") == 0);
     assert(deneb_system_language_choice(99) == NULL);
     assert(deneb_system_language_code_is_valid("en"));
-    EXPECT_FLAG(deneb_system_language_code_is_valid("en-1337"), true, !deneb_system_language_code_is_valid(""));
+    assert(deneb_system_language_code_is_valid("en-1337"));
+    assert(!deneb_system_language_code_is_valid(""));
     assert(!deneb_system_language_code_is_valid("en;reboot"));
     EXPECT_AFTER(deneb_system_language_copy_or_default("de\n", value, sizeof(value)), strcmp(value, "de") == 0);
     deneb_system_language_copy_or_default("missing", value, sizeof(value));
@@ -5736,7 +5763,8 @@ static void test_resume_requires_fresh_heat_confirmation(void)
         expect_controller_command(peer, "M105");
         EXPECT_SERVICE(&svc, answer_command(&svc, peer, "M114", hot) > 0, svc.resume_policy_pending);
         EXPECT_SERVICE(&svc, resume_periodic_sample(&svc, peer, hot) > 0, svc.resume_policy_pending);
-        EXPECT_POSITIVE(resume_periodic_sample(&svc, peer, "T0:20/190\n"), resume_periodic_sample(&svc, peer, hot) > 0);
+        assert(resume_periodic_sample(&svc, peer, "T0:20/190\n") > 0);
+        assert(resume_periodic_sample(&svc, peer, hot) > 0);
         assert(svc.resume_policy_pending && svc.paused_position_valid);
         if (i == 0) {
             assert(resume_periodic_sample(&svc, peer, replies[i]) > 0);
@@ -6376,7 +6404,8 @@ static void test_pause_rejects_periodic_position_report(void)
 {
     deneb_print_service_t svc;
     int peer = start_active_controller_fixture(&svc);
-    EXPECT_RESULT(poll_motion_at(&svc, 1000), 0, poll_motion_at(&svc, 1040) == 0);
+    assert(poll_motion_at(&svc, 1000) == 0);
+    assert(poll_motion_at(&svc, 1040) == 0);
     uint8_t temperature = expect_controller_command(peer, "M105");
     uint8_t periodic = expect_controller_command(peer, "M114");
 
@@ -6384,7 +6413,8 @@ static void test_pause_rejects_periodic_position_report(void)
     controller_acknowledge(peer, temperature, NULL);
     assert(poll_after_ack(&svc, peer, periodic, "X:10.00 Y:20.00 Z:30.00 E:0.00\n") > 0);
     assert(svc.status.position_report_count == 1 && svc.status.x == 10.0f);
-    EXPECT_POSITIVE(answer_command(&svc, peer, "M400", NULL), answer_command(&svc, peer, "M104 S0", NULL) > 0);
+    assert(answer_command(&svc, peer, "M400", NULL) > 0);
+    assert(answer_command(&svc, peer, "M104 S0", NULL) > 0);
     EXPECT_SERVICE(&svc, answer_command(&svc, peer, "M114", NULL) > 0, svc.pause_position_probe_pending);
     assert(!svc.paused_position_valid);
     expect_controller_quiet(peer);
@@ -6617,8 +6647,9 @@ static void test_status_parser(void)
 
     assert(deneb_status_parse_marlin_line(&status, "X:1.00 Y:2.00 Z:3.00 E:4.00 R0:-3.50 Count X:80 Y:160 Z:1200") == DENEB_PARSE_POSITION);
     EXPECT_FLAG(status.x == 1.0f && status.y == 2.0f && status.z == 3.0f && status.e == 4.0f, true, status.r0 == -3.5f);
-    EXPECT_RESULT(status.position_report_count, 1,
-        deneb_status_parse_marlin_line(&status, "X:1.25Y:2.50Z:3.75E:-1.50 count X:9Y:8Z:7") == DENEB_PARSE_POSITION);
+    assert(status.position_report_count == 1);
+    assert(deneb_status_parse_marlin_line(&status, "X:1.25Y:2.50Z:3.75E:-1.50 count X:9Y:8Z:7")
+           == DENEB_PARSE_POSITION);
     assert(status.x == 1.25f && status.y == 2.5f && status.z == 3.75f && status.e == -1.5f);
     assert(deneb_status_parse_marlin_line(&status, "X:2Y:3Z:4E:") == DENEB_PARSE_NO_MATCH);
     assert(status.position_report_count == 2 && status.x == 1.25f);
@@ -6720,7 +6751,8 @@ static void test_home_distance_parser(void)
     deneb_status_init(&status);
     assert(deneb_status_parse_marlin_line(&status, "G28 home-distance X:0.12 Y:-0.25 Z:1.50") == DENEB_PARSE_HOME_DISTANCE);
     EXPECT_FLAG(status.home_distance_valid, true, status.home_x > 0.11f && status.home_x < 0.13f);
-    EXPECT_FLAG(status.home_y < -0.24f && status.home_y > -0.26f, true, status.home_z > 1.49f && status.home_z < 1.51f);
+    assert(status.home_y < -0.24f && status.home_y > -0.26f);
+    assert(status.home_z > 1.49f && status.home_z < 1.51f);
     EXPECT_FRAME(&status, frame, strstr(frame, "\"homeDistanceValid\":true") != NULL);
 }
 
@@ -6783,7 +6815,8 @@ static void test_flow_control(void)
     /* The first was taken. The second goes out again, once for both refusals,
      * and before any other. */
     EXPECT_AFTER(format_sync_packet('r', 1, 5, sync), deneb_flow_handle_response(&flow, sync, &resend) == 2);
-    EXPECT_FLAG(resend == 1 && flow.next_sequence == 2, true, deneb_flow_handle_response(&flow, sync, &resend) == 0);
+    assert(resend == 1 && flow.next_sequence == 2);
+    assert(deneb_flow_handle_response(&flow, sync, &resend) == 0);
     assert(deneb_flow_inflight(&flow) == 1 && !deneb_flow_can_send(&flow));
     assert(flow.reject_count == 2 && flow.resend_count == 1);
     /* Both were taken after all, and only the answers were lost. */
@@ -6997,8 +7030,9 @@ static void test_controller_identity_states(void)
     CHECK_IDENTITY(NULL, NULL, 0, DENEB_CONTROLLER_IDENTITY_UNKNOWN);
     CHECK_IDENTITY("", "E2", 0, DENEB_CONTROLLER_IDENTITY_PARTIAL);
     CHECK_IDENTITY("", "", 1, DENEB_CONTROLLER_IDENTITY_PARTIAL);
-    EXPECT_STRING(deneb_printer_status_response_identity_state("b", "", 1), DENEB_CONTROLLER_IDENTITY_PARTIAL,
-        !deneb_printer_status_response_identity_complete("b", "E2", 0));
+    assert(!strcmp(deneb_printer_status_response_identity_state("b", "", 1),
+                   DENEB_CONTROLLER_IDENTITY_PARTIAL));
+    assert(!deneb_printer_status_response_identity_complete("b", "E2", 0));
     assert(deneb_printer_status_response_identity_complete("b", "E2", 1));
 }
 
@@ -7768,8 +7802,9 @@ static void test_buildplate_level_workflow(void)
     }
     assert(deneb_buildplate_level_plan_step(
                (deneb_buildplate_level_step_t)99, &plan) != 0);
-    EXPECT_NONZERO(deneb_buildplate_level_plan_step(DENEB_BUILDPLATE_LEVEL_STEP_1, NULL),
-        level_state(wf.state, DENEB_BUILDPLATE_LEVEL_STATE_FINAL, "final"));
+    assert(deneb_buildplate_level_plan_step(
+               DENEB_BUILDPLATE_LEVEL_STEP_1, NULL) != 0);
+    assert(level_state(wf.state, DENEB_BUILDPLATE_LEVEL_STATE_FINAL, "final"));
     assert(deneb_buildplate_level_workflow_next_step(&wf, &next) != 0);
     assert(deneb_buildplate_level_workflow_advance(&wf, DENEB_BUILDPLATE_LEVEL_STEP_FINISH) != 0);
 
@@ -7983,7 +8018,8 @@ static void test_scoped_manual_cancel(void)
                            svc.status.manual_id);
     assert(send_ipc_frame(&svc, "CANCEL_MANUAL<{}") < 0);
     assert(svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_RUNNING);
-    EXPECT_RESULT(send_ipc_frame(&svc, cancel), 0, send_ipc_frame(&svc, cancel) == 0);
+    assert(send_ipc_frame(&svc, cancel) == 0);
+    assert(send_ipc_frame(&svc, cancel) == 0);
     EXPECT_AFTER(drain_manual_abort(&svc), svc.status.manual_state == DENEB_MANUAL_CANCELLED);
 
     assert(send_ipc_frame(&svc, "GCODE<[\"G1 X20\"]") == 0);
@@ -8030,8 +8066,9 @@ static void test_operation_observation(void)
     state.connected = true;
     state.manual_id = 4;
     state.manual_state = DENEB_MANUAL_RUNNING;
-    EXPECT_RESULT(deneb_status_state_manual_result(&state, 4, 0), DENEB_MANUAL_RUNNING,
-        deneb_status_state_manual_result(&state, 4, DENEB_MANUAL_TIMEOUT_MS + 10000) == DENEB_MANUAL_ERROR);
+    assert(deneb_status_state_manual_result(&state, 4, 0) == DENEB_MANUAL_RUNNING);
+    assert(deneb_status_state_manual_result(&state, 4, DENEB_MANUAL_TIMEOUT_MS + 10000) ==
+           DENEB_MANUAL_ERROR);
     state.manual_state = DENEB_MANUAL_COMPLETE;
     assert(deneb_status_state_manual_result(&state, 4, 100) == DENEB_MANUAL_COMPLETE);
     assert(deneb_status_state_manual_result(&state, 4, DENEB_MANUAL_TIMEOUT_MS + 10000) ==

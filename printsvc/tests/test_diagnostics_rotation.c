@@ -138,7 +138,8 @@ static void test_continuous_rotation(const char *path, const char *archive)
         emit_fault(i, "continuous fault");
         struct stat active = log_stat(path);
         struct stat previous = log_stat(archive);
-        EXPECT_FLAG(active.st_size > 0 && active.st_size <= LIMIT / 2, true, previous.st_size <= LIMIT / 2);
+        assert(active.st_size > 0 && active.st_size <= LIMIT / 2);
+        assert(previous.st_size <= LIMIT / 2);
         off_t total = active.st_size + previous.st_size;
         assert(total <= LIMIT);
         if (total > high_water)
