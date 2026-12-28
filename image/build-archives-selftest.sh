@@ -98,6 +98,12 @@ for input in "${inputs[@]}"; do
     [ "$splash_host" = "$(archive_host_patches_sha256 "$splash_dir")" ] || fail "$input invalidated host tools"
 done
 
+expect_patch_outside_tools() {
+    if archive_patch_reaches_host_tools "$tmp/one.patch"; then
+        fail "$1"
+    fi
+}
+
 patch_reaches() {
     write_patch "$tmp/one.patch" "$@"
     archive_patch_reaches_host_tools "$tmp/one.patch"
@@ -115,9 +121,8 @@ for path in \
     target/linux/ramips/config-6.12 \
     target/linux/ramips/mt76x8/config-6.12
 do
-    if patch_reaches "$path"; then
-        fail "a patch to $path counts as reaching the tools"
-    fi
+    write_patch "$tmp/one.patch" "$path"
+    expect_patch_outside_tools "a patch to $path counts as reaching the tools"
 done
 for path in \
     rules.mk \
@@ -156,9 +161,7 @@ if ! patch_reaches package/Makefile tools/Makefile package/base-files/Makefile; 
 fi
 # A new file and a deleted file name /dev/null on one side.
 printf -- '--- /dev/null\n+++ b/package/new/Makefile\n@@ -0,0 +1 @@\n+new\n--- a/package/old/Makefile\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n' > "$tmp/one.patch"
-if archive_patch_reaches_host_tools "$tmp/one.patch"; then
-    fail "a patch that adds and deletes package files counts as reaching the tools"
-fi
+expect_patch_outside_tools "a patch that adds and deletes package files counts as reaching the tools"
 printf -- '--- /dev/null\n+++ b/tools/new/Makefile\n@@ -0,0 +1 @@\n+new\n' > "$tmp/one.patch"
 archive_patch_reaches_host_tools "$tmp/one.patch" ||
     fail "a patch that adds a file under tools/ does not count as reaching the tools"
@@ -182,14 +185,10 @@ index 0123456..89abcde 100644
 PATCH
 # The signature line of git ends with a space.
 printf -- '-- \n2.43.0\n' >> "$tmp/one.patch"
-if archive_patch_reaches_host_tools "$tmp/one.patch"; then
-    fail "a git format-patch for a package counts as reaching the tools"
-fi
+expect_patch_outside_tools "a git format-patch for a package counts as reaching the tools"
 # File times after the name, as "diff -u" writes them.
 printf -- '--- a/package/Makefile\t2026-01-01 00:00:00\n+++ b/package/Makefile\t2026-01-02 00:00:00\n@@ -1 +1 @@\n-old\n+new\n' > "$tmp/one.patch"
-if archive_patch_reaches_host_tools "$tmp/one.patch"; then
-    fail "file times in the headers made a package patch count as reaching the tools"
-fi
+expect_patch_outside_tools "file times in the headers made a package patch count as reaching the tools"
 # A removed line that looks like a file header can only add a path.
 printf -- '--- a/package/Makefile\n+++ b/package/Makefile\n@@ -1,2 +1 @@\n--- a/tools/Makefile\n keep\n' > "$tmp/one.patch"
 archive_patch_reaches_host_tools "$tmp/one.patch" ||
@@ -466,50 +465,34 @@ done
 # 7. image/build.sh refuses a cache directory it would delete, and
 # --incremental without an archive directory. These checks stop the script
 # before it fetches anything.
-expect_overlap_refusal() {
-    local label=$1 output status=0
-    shift
+expect_build_refusal() {
+    local label=$1 expected=$2 pattern=$3 output status=0
+    shift 3
     output=$(bash "$script_dir/build.sh" "$@" 2>&1) || status=$?
-    if [ "$status" -ne 1 ] || ! grep -q 'must not overlap' <<< "$output"; then
+    if [ "$status" -ne "$expected" ] || ! grep -q -- "$pattern" <<< "$output"; then
         printf '%s\n' "$output" >&2
         fail "image/build.sh did not refuse $label"
     fi
 }
-expect_overlap_refusal "a --host-cache inside --work-dir" \
-    --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" --host-cache "$tmp/b-work/cache"
-expect_overlap_refusal "a --host-cache inside --output-dir" \
-    --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" --host-cache "$tmp/b-out/cache"
-expect_overlap_refusal "a --host-cache that is --output-dir" \
-    --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" --host-cache "$tmp/b-out"
-expect_overlap_refusal "a --build-cache inside --work-dir" \
-    --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" --build-cache "$tmp/b-work/tree"
-expect_overlap_refusal "a --build-cache inside --output-dir" \
-    --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" --build-cache "$tmp/b-out/tree"
-
-status=0
-output=$(bash "$script_dir/build.sh" --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" \
-    --host-cache "$tmp/b-cache" --build-cache "$tmp/b-cache" 2>&1) || status=$?
-if [ "$status" -ne 1 ] || ! grep -q 'must be different directories' <<< "$output"; then
-    printf '%s\n' "$output" >&2
-    fail "image/build.sh did not refuse one directory for both archives"
-fi
-
-status=0
-output=$(bash "$script_dir/build.sh" --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" --incremental 2>&1) || status=$?
-if [ "$status" -ne 2 ] || ! grep -q 'needs --build-cache' <<< "$output"; then
-    printf '%s\n' "$output" >&2
-    fail "image/build.sh did not refuse --incremental without --build-cache"
-fi
+build_dirs=(--work-dir "$tmp/b-work" --output-dir "$tmp/b-out")
+expect_overlap_refusal() {
+    expect_build_refusal "a $1 $3" 1 'must not overlap' "${build_dirs[@]}" "$1" "$2"
+}
+expect_overlap_refusal --host-cache "$tmp/b-work/cache" "inside --work-dir"
+expect_overlap_refusal --host-cache "$tmp/b-out/cache" "inside --output-dir"
+expect_overlap_refusal --host-cache "$tmp/b-out" "that is --output-dir"
+expect_overlap_refusal --build-cache "$tmp/b-work/tree" "inside --work-dir"
+expect_overlap_refusal --build-cache "$tmp/b-out/tree" "inside --output-dir"
+expect_build_refusal "one directory for both archives" 1 'must be different directories' \
+    "${build_dirs[@]}" --host-cache "$tmp/b-cache" --build-cache "$tmp/b-cache"
+expect_build_refusal "--incremental without --build-cache" 2 'needs --build-cache' \
+    "${build_dirs[@]}" --incremental
 
 # The download cache is kept outside the work directory, which a build
 # cleans.
 for inside in "$tmp/b-work" "$tmp/b-work/cache" "$tmp/b-work/dl"; do
-    status=0
-    output=$(bash "$script_dir/build.sh" --work-dir "$tmp/b-work" --output-dir "$tmp/b-out" --dl-dir "$inside" 2>&1) || status=$?
-    if [ "$status" -ne 1 ] || ! grep -q 'must not be --work-dir .* or inside it' <<< "$output"; then
-        printf '%s\n' "$output" >&2
-        fail "image/build.sh did not refuse --dl-dir $inside inside the work directory"
-    fi
+    expect_build_refusal "--dl-dir $inside inside the work directory" 1 'must not be --work-dir .* or inside it' \
+        "${build_dirs[@]}" --dl-dir "$inside"
     [ ! -e "$inside" ] || fail "image/build.sh created the refused --dl-dir $inside"
 done
 
@@ -599,11 +582,7 @@ if co_prepare; then fail "a patch that does not apply did not stop the preparati
 
 mkdir -p "$tmp/b-stopped"
 : > "$tmp/b-stopped/$ARCHIVE_EXTRACT_MARKER"
-status=0
-output=$(bash "$script_dir/build.sh" --work-dir "$tmp/b-stopped" --output-dir "$tmp/b-out" 2>&1) || status=$?
-if [ "$status" -ne 1 ] || ! grep -q 'stopped while it restored an archive' <<< "$output"; then
-    printf '%s\n' "$output" >&2
-    fail "image/build.sh did not refuse a work directory with a stopped restore"
-fi
+expect_build_refusal "a work directory with a stopped restore" 1 'stopped while it restored an archive' \
+    --work-dir "$tmp/b-stopped" --output-dir "$tmp/b-out"
 
 printf 'image/build-archives.sh self-test passed\n'

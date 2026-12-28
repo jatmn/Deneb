@@ -272,39 +272,33 @@ done
 echo 'PASS: only opted-in installed packages enable the manual release check'
 
 # Build small host ELF fixtures mimicking wpa_supplicant builds.
-cat > "$tmp/wpa_clean.c" <<'EOF'
+cat > "$tmp/wpa.c" <<'EOF'
 #include <stdio.h>
 static const char sae[] = "sae_password";
-int main(void) { puts(sae); return 0; }
-EOF
-
-cat > "$tmp/wpa_with_ap.c" <<'EOF'
-#include <stdio.h>
-static const char sae[] = "sae_password";
-static const char ap[] = "AP-ENABLED ";
-int main(void) { puts(sae); puts(ap); return 0; }
-EOF
-
-cat > "$tmp/wpa_with_mesh.c" <<'EOF'
-#include <stdio.h>
-static const char sae[] = "sae_password";
-static const char mesh[] = "MESH-GROUP-STARTED";
-int main(void) { puts(sae); puts(mesh); return 0; }
-EOF
-
-cat > "$tmp/wpa_no_sae.c" <<'EOF'
-#include <stdio.h>
-int main(void) { puts("WPA-PSK"); return 0; }
+#ifdef EXTRA_MARKER
+static const char extra[] = EXTRA_MARKER;
+#endif
+int main(void) {
+#ifdef NO_SAE
+    puts("WPA-PSK");
+#else
+    puts(sae);
+#endif
+#ifdef EXTRA_MARKER
+    puts(extra);
+#endif
+    return 0;
+}
 EOF
 
 # Exercise the same inspect-only build as the RAM package, using only files.
 src="$script_dir/../printsvc/src/motion_firmware_verify.c"
 common="$script_dir/../common/print"
 cc_pids=()
-cc -O2 -s -o "$tmp/wpa_clean" "$tmp/wpa_clean.c" & cc_pids+=($!)
-cc -O2 -s -o "$tmp/wpa_with_ap" "$tmp/wpa_with_ap.c" & cc_pids+=($!)
-cc -O2 -s -o "$tmp/wpa_with_mesh" "$tmp/wpa_with_mesh.c" & cc_pids+=($!)
-cc -O2 -s -o "$tmp/wpa_no_sae" "$tmp/wpa_no_sae.c" & cc_pids+=($!)
+cc -O2 -s -o "$tmp/wpa_clean" "$tmp/wpa.c" & cc_pids+=($!)
+cc -O2 -s '-DEXTRA_MARKER="AP-ENABLED "' -o "$tmp/wpa_with_ap" "$tmp/wpa.c" & cc_pids+=($!)
+cc -O2 -s '-DEXTRA_MARKER="MESH-GROUP-STARTED"' -o "$tmp/wpa_with_mesh" "$tmp/wpa.c" & cc_pids+=($!)
+cc -O2 -s -DNO_SAE -o "$tmp/wpa_no_sae" "$tmp/wpa.c" & cc_pids+=($!)
 cc -O2 -s -DDENEB_AVR_INSPECT_ONLY -o "$tmp/inspect" "$src" & cc_pids+=($!)
 cc -O2 -s -DDENEB_AVR_PROBE_ONLY -o "$tmp/probe" "$src" & cc_pids+=($!)
 cc -O2 -s -DDENEB_AVR_PROGRAM_STOCK -I"$common" -o "$tmp/program" "$src" "$common/sha256.c" & cc_pids+=($!)
@@ -317,17 +311,18 @@ done
 hex="$script_dir/../motion-controller/stock/cygnus-marlin.hex"
 "$tmp/inspect" --inspect 3<"$hex" | grep -q '^Offline HEX:'
 expect_usage() {
-    local status=0
-    "$tmp/inspect" "$@" 3<"$hex" </dev/null 2>/dev/null || status=$?
-    [[ $status == 2 ]] || { echo "FAIL: expected usage error for '$*'" >&2; exit 1; }
+    local executable=$1 status=0
+    shift
+    "$executable" "$@" 3<"$hex" </dev/null 2>/dev/null || status=$?
+    [[ $status == 2 ]] || { echo "FAIL: expected usage error for $executable '$*'" >&2; exit 1; }
 }
-expect_usage
+expect_usage "$tmp/inspect"
 for option in --probe --verify-installed --program-stock --recover-stock --session --reset --write-flash; do
-    expect_usage "$option"
+    expect_usage "$tmp/inspect" "$option"
 done
-expect_usage --inspect --write-flash
-expect_usage --write-flash --cache-fd
-expect_usage --baud 115200
+expect_usage "$tmp/inspect" --inspect --write-flash
+expect_usage "$tmp/inspect" --write-flash --cache-fd
+expect_usage "$tmp/inspect" --baud 115200
 
 # The trusted update key the build writes from a PEM public key. The
 # fingerprint comes from the key, so the committed test key always gives
@@ -579,16 +574,18 @@ status=0
 "$installed_verifier" --inspect 3<"$tmp/reformatted.hex" 2>/dev/null || status=$?
 [[ $status == 3 ]] || exit 1
 for option in --probe --program-stock --recover-stock --reset --write-flash --cache-fd; do
-    status=0
-    "$installed_verifier" "$option" 3<"$hex" </dev/null 2>/dev/null || status=$?
-    [[ $status == 2 ]] || exit 1
+    expect_usage "$installed_verifier" "$option"
 done
 
-reject_installed_link() {
-    local target=$1 link=$2 label=$3 pattern=$4
+reject_link() {
+    local target=$1 link=$2
+    shift 2
     ln -s "$target" "$link"
-    expect_fail "$label" "$pattern" "$installed" "$imf"
+    expect_fail "$@"
     rm "$link"
+}
+reject_installed_link() {
+    reject_link "$@" "$installed" "$imf"
 }
 
 # The first-boot controller check: the repository's file, one startup link
@@ -730,23 +727,31 @@ for state in setup-v1.complete card.cid web-auth.conf touch-sound startup-sound 
     rm "$installed/etc/deneb/$state"
 done
 reject_installed_link ../init.d/deneb-api "$rc_dir/S97deneb-api" "second API startup" "unexpected startup link for deneb-api"
-echo '--status-only' >> "$installed/usr/bin/deneb-printsvc"
-expect_fail "installed status monitor" "expected installed print service" "$installed" "$imf"
-sed -i '$d' "$installed/usr/bin/deneb-printsvc"
-echo 'Read-only RAM preview' >> "$installed/usr/bin/deneb-api"
-expect_fail "installed preview API" "expected installed setup" "$installed" "$imf"
-sed -i '$d' "$installed/usr/bin/deneb-api"
+# Change one installed marker at a time. Match entire lines for the
+# independent USB children and signature scan, substrings for diagnostics.
+reject_installed_marker() {
+    local action=$1 file=$2 marker=$3 label=$4 diagnostic=$5
+    cp "$file" "$tmp/marker.saved"
+    case $action in
+        add) printf '%s\n' "$marker" >> "$file" ;;
+        remove) grep -vF -- "$marker" "$tmp/marker.saved" > "$file" ;;
+        remove-line) grep -vxF -- "$marker" "$tmp/marker.saved" > "$file" ;;
+        *) echo "FAIL: unknown marker action: $action" >&2; exit 1 ;;
+    esac
+    expect_fail "$label" "$diagnostic" "$installed" "$imf"
+    cp "$tmp/marker.saved" "$file"
+}
+reject_installed_marker add "$installed/usr/bin/deneb-printsvc" '--status-only' \
+    "installed status monitor" "expected installed print service"
+reject_installed_marker add "$installed/usr/bin/deneb-api" 'Read-only RAM preview' \
+    "installed preview API" "expected installed setup"
 # Each piece of the diagnostics export is required on its own.
 for missing in 'usr/bin/deneb-ui|"schema":2' 'usr/bin/deneb-ui|--usb-export' \
                'usr/bin/deneb-api|"schema":2' 'usr/bin/deneb-api|/admin/diagnostics' \
                "www/deneb/assets/0123abcd.js|'/deneb/admin/diagnostics'" \
                'www/deneb/assets/0123abcd.js|Deneb.network.download()'; do
-    file="$installed/${missing%%|*}"
-    cp "$file" "$tmp/diagnostics.saved"
-    grep -vF -- "${missing#*|}" "$tmp/diagnostics.saved" > "$file"
-    expect_fail "installed ${missing%%|*} without ${missing#*|}" \
-        "missing installed diagnostics export" "$installed" "$imf"
-    cp "$tmp/diagnostics.saved" "$file"
+    reject_installed_marker remove "$installed/${missing%%|*}" "${missing#*|}" \
+        "installed ${missing%%|*} without ${missing#*|}" "missing installed diagnostics export"
 done
 mv "$installed/www/deneb/assets" "$tmp/diagnostics.assets"
 expect_fail "installed Web UI without assets" "missing installed diagnostics export" "$installed" "$imf"
@@ -761,11 +766,8 @@ release_parts=(
     'www/deneb/assets/0123abcd.js|<section class="card" id="release-card" hidden>'
 )
 for part in "${release_parts[@]}"; do
-    file="$installed/${part%%|*}"
-    cp "$file" "$tmp/release.saved"
-    printf '%s\n' "${part#*|}" >> "$file"
-    expect_fail "${part%%|*} with ${part#*|}" "release check in an image" "$installed" "$imf"
-    cp "$tmp/release.saved" "$file"
+    reject_installed_marker add "$installed/${part%%|*}" "${part#*|}" \
+        "${part%%|*} with ${part#*|}" "release check in an image"
 done
 # The explicit installed profile must have all parts together.
 enabled="$tmp/enabled"
@@ -803,33 +805,26 @@ printf '%s\n' "document.getElementById('release-card')" 'data.release_check !== 
 expect_pass "Settings script that only looks for the release card" "$installed" "$imf"
 cp "$tmp/release.saved" "$asset"
 # The print mount needs its child and an empty, real mount point.
-cp "$installed/usr/bin/deneb-ui" "$tmp/diagnostics.saved"
-grep -vF -- --usb-publish "$tmp/diagnostics.saved" > "$installed/usr/bin/deneb-ui"
-expect_fail "installed UI without the print mount" "missing installed USB print mount" "$installed" "$imf"
-cp "$tmp/diagnostics.saved" "$installed/usr/bin/deneb-ui"
+ui_binary="$installed/usr/bin/deneb-ui"
+reject_installed_marker remove "$ui_binary" --usb-publish \
+    "installed UI without the print mount" "missing installed USB print mount"
 touch "$installed/mnt/sda1/unrelated"
 expect_fail "occupied USB mount point" "missing installed USB print mount" "$installed" "$imf"
 rm -r "$installed/mnt/sda1"
 expect_fail "no USB mount point" "missing installed USB print mount" "$installed" "$imf"
 mkdir "$tmp/usb-target"
-ln -s "$tmp/usb-target" "$installed/mnt/sda1"
-expect_fail "linked USB mount point" "missing installed USB print mount" "$installed" "$imf"
-rm "$installed/mnt/sda1"
+reject_link "$tmp/usb-target" "$installed/mnt/sda1" \
+    "linked USB mount point" "missing installed USB print mount" "$installed" "$imf"
 mkdir "$installed/mnt/sda1"
 expect_pass "installed USB print mount restored" "$installed" "$imf"
 # Each import child is required, and nothing names a shared USB path.
+import_error="installed USB imports outside the USB media owner"
 for missing in --usb-read --usb-materials; do
-    grep -vxF -- "$missing" "$tmp/diagnostics.saved" > "$installed/usr/bin/deneb-ui"
-    expect_fail "installed UI without $missing" "installed USB imports outside the USB media owner" \
-        "$installed" "$imf"
+    reject_installed_marker remove-line "$ui_binary" "$missing" "installed UI without $missing" "$import_error"
 done
 for path in /mnt/usb /media/usb; do
-    cp "$tmp/diagnostics.saved" "$installed/usr/bin/deneb-ui"
-    echo "$path" >> "$installed/usr/bin/deneb-ui"
-    expect_fail "installed UI naming $path" "installed USB imports outside the USB media owner" \
-        "$installed" "$imf"
+    reject_installed_marker add "$ui_binary" "$path" "installed UI naming $path" "$import_error"
 done
-cp "$tmp/diagnostics.saved" "$installed/usr/bin/deneb-ui"
 expect_pass "installed USB imports restored" "$installed" "$imf"
 # The update scan needs usign, a well-formed trusted key and both in use.
 key="$installed/usr/share/deneb/update-key.pub"
@@ -865,10 +860,8 @@ if grep -Fq 'test-only update key' "$tmp/out.log"; then
 fi
 cp "$tmp/test-key.pub" "$key"
 for marker in /usr/bin/usign /usr/share/deneb/update-key.pub; do
-    cp "$installed/usr/bin/deneb-ui" "$tmp/ui.saved"
-    grep -vFx -- "$marker" "$tmp/ui.saved" > "$installed/usr/bin/deneb-ui"
-    expect_fail "installed scan without $marker" "update scan does not verify signatures" "$installed" "$imf"
-    cp "$tmp/ui.saved" "$installed/usr/bin/deneb-ui"
+    reject_installed_marker remove-line "$ui_binary" "$marker" \
+        "installed scan without $marker" "update scan does not verify signatures"
 done
 expect_pass "installed update verifier restored" "$installed" "$imf"
 # No program may link the install executor or call sysupgrade. Tie the
@@ -876,11 +869,9 @@ expect_pass "installed update verifier restored" "$installed" "$imf"
 # of the same file passes.
 for case in deneb-ui:deneb-image-install-executor deneb-api:deneb-image-install-executor \
         deneb-printsvc:/sbin/sysupgrade; do
-    program=$installed/usr/bin/${case%%:*}
-    cp "$program" "$tmp/program.saved"
-    echo "${case#*:}" >> "$program"
-    expect_fail "${case%%:*} with ${case#*:}" "image install executor linked in /usr/bin/${case%%:*}" "$installed" "$imf"
-    cp "$tmp/program.saved" "$program"
+    program=${case%%:*}
+    reject_installed_marker add "$installed/usr/bin/$program" "${case#*:}" \
+        "$program with ${case#*:}" "image install executor linked in /usr/bin/$program"
 done
 # Anywhere in the image, such as a library under another name.
 mkdir -p "$installed/usr/lib"
@@ -944,9 +935,8 @@ rm "$preview/home/3D/unrelated"
 echo 'deneb-storage-session --use-existing' >> "$inventory"
 expect_fail "command in service inventory" "invalid print service inventory" "$preview" "$tmp/interactive.manifest"
 rm "$inventory"
-ln -s /usr/bin/deneb-storage-session "$preview/etc/rc.d/S50storage"
-expect_fail "storage helper startup link" "storage session in startup link" "$preview" "$tmp/interactive.manifest"
-rm "$preview/etc/rc.d/S50storage"
+reject_link /usr/bin/deneb-storage-session "$preview/etc/rc.d/S50storage" \
+    "storage helper startup link" "storage session in startup link" "$preview" "$tmp/interactive.manifest"
 echo 'deneb-storage-session --use-existing' > "$preview/etc/rc.local"
 expect_fail "automatic storage mount" "storage session in startup file" "$preview" "$tmp/interactive.manifest"
 rm "$preview/etc/rc.local"
@@ -1084,16 +1074,14 @@ for file in lib/preinit/10_bad lib/functions/test lib/helper.sh lib/netifd/proto
     expect_fail "verifier in $file" 'controller verifier in startup file' "$root" "$manifest"
     rm "$root/$file"
 done
-ln -s /usr/sbin/deneb-motion-firmware-verify "$root/etc/rc.d/S50test"
-expect_fail 'direct verifier link' 'controller verifier in startup link' "$root" "$manifest"
-rm "$root/etc/rc.d/S50test"
+reject_link /usr/sbin/deneb-motion-firmware-verify "$root/etc/rc.d/S50test" \
+    'direct verifier link' 'controller verifier in startup link' "$root" "$manifest"
 # Only the installed image checks the controller at boot.
 install -m0755 "$script_dir/packages/deneb-avr/files/deneb-controller-receipt.init" "$root/etc/init.d/deneb-controller-receipt"
 expect_fail 'controller check in a RAM image' 'unexpected first-boot controller check' "$root" "$manifest"
 rm "$root/etc/init.d/deneb-controller-receipt"
-ln -s ../init.d/deneb-controller-receipt "$root/etc/rc.d/S93deneb-controller-receipt"
-expect_fail 'controller check link in a RAM image' 'unexpected first-boot controller check' "$root" "$manifest"
-rm "$root/etc/rc.d/S93deneb-controller-receipt"
+reject_link ../init.d/deneb-controller-receipt "$root/etc/rc.d/S93deneb-controller-receipt" \
+    'controller check link in a RAM image' 'unexpected first-boot controller check' "$root" "$manifest"
 echo '/etc/init.d/deneb-controller-receipt boot' > "$root/etc/rc.local"
 expect_fail 'controller check named in a RAM image' 'controller check named in another file' "$root" "$manifest"
 rm "$root/etc/rc.local"
@@ -1160,15 +1148,13 @@ rmdir "$root/etc/apk/keys"
 # A linked directory would keep its files out of the scan.
 mkdir "$tmp/linked-keys"
 : > "$tmp/linked-keys/public-key.pem"
-ln -s "$tmp/linked-keys" "$root/etc/apk/keys"
-expect_fail 'linked package key directory' 'linked package key directory: /etc/apk/keys' "$root" "$manifest"
-rm "$root/etc/apk/keys"
+reject_link "$tmp/linked-keys" "$root/etc/apk/keys" \
+    'linked package key directory' 'linked package key directory: /etc/apk/keys' "$root" "$manifest"
 rmdir "$root/etc/apk"
 mkdir "$tmp/linked-apk"
 mv "$tmp/linked-keys" "$tmp/linked-apk/keys"
-ln -s "$tmp/linked-apk" "$root/etc/apk"
-expect_fail 'linked package manager directory' 'linked package key directory: /etc/apk/keys' "$root" "$manifest"
-rm "$root/etc/apk"
+reject_link "$tmp/linked-apk" "$root/etc/apk" \
+    'linked package manager directory' 'linked package key directory: /etc/apk/keys' "$root" "$manifest"
 echo test > "$root/etc/deneb/lighttpd.conf"
 expect_fail 'replaced HTTPS config' 'changed HTTPS service' "$root" "$manifest"
 reject_in_clean "missing redirect" "missing built-in Web redirect" cp "$tmp/wpa_clean" "$root/usr/sbin/lighttpd"

@@ -289,25 +289,22 @@ reject_archive 'invalid signature' copy.img signed/test.deneb wrong.pub
 # Only the signed inner update's key may authenticate its wrapper. Verify
 # the detached signature independently of the builder and the signed input.
 invalid='invalid archive signature'
-if build --verify-only signed/test.deneb refused --sign-archive >log 2>&1; then
-    fail 'accepted --sign-archive without a key argument'
-fi
-grep -Fq 'usage:' log
-[[ ! -e refused ]]
+reject_signing_key() {
+    local reason=$1
+    shift
+    if build --verify-only signed/test.deneb refused --sign-archive "$@" >log 2>&1; then
+        fail "accepted --sign-archive with ${1-no argument}"
+    fi
+    grep -Fq "$reason" log || { cat log >&2; fail "expected $reason"; }
+    [[ ! -e refused ]] || fail 'published an archive after rejecting its signing key'
+}
+reject_signing_key 'usage:'
 ln -s private linked.key
 cp private ./-
 for key in missing.key linked.key . -; do
-    if build --verify-only signed/test.deneb refused --sign-archive "$key" >log 2>&1; then
-        fail "accepted signing key path $key"
-    fi
-    grep -Fq 'expected a regular signing key' log
-    [[ ! -e refused ]]
+    reject_signing_key 'expected a regular signing key' "$key"
 done
-if build --verify-only signed/test.deneb refused --sign-archive wrong.key >log 2>&1; then
-    fail 'signed the archive with a different key'
-fi
-grep -Fq "$invalid" log
-[[ ! -e refused ]]
+reject_signing_key "$invalid" wrong.key
 build --verify-only signed/test.deneb detached --sign-archive private
 sig=detached/Deneb_verify_only.img.sig
 cmp "$archive" "${sig%.sig}"
@@ -697,11 +694,26 @@ refuse() {
     stage
 }
 # Standard output that is closed, or that accepts nothing.
-unreadable() {
-    case $1 in
-        closed) "${shell[@]}" "$exercise" >&- 2>log ;;
-        full) "${shell[@]}" "$exercise" >/dev/full 2>log ;;
-    esac
+refuse_unreadable_output() {
+    local output
+    for output in closed full; do
+        begin
+        if case $output in
+            closed) "${shell[@]}" "$exercise" >&- 2>log ;;
+            full) "${shell[@]}" "$exercise" >/dev/full 2>log ;;
+        esac; then fail "$exercise succeeded on $output output"; fi
+        [[ $(cat mock/calls) == test && $(left) == 0 && ! -e mock/written ]] ||
+            fail "$exercise asked for a write or left an image on $output output"
+        stage
+    done
+}
+check_stock_refusals() {
+    touch mock/alter
+    refuse '/firmware.bin digest' test
+    rm mock/alter
+    touch mock/refuse
+    refuse 'stock image check' test
+    rm mock/refuse
 }
 mkfifo pipe
 verify_runs() {
@@ -716,12 +728,7 @@ verify_runs() {
     "${shell[@]}" "$exercise" >log 2>&1 && fail 'ran twice on one extraction'
     grep -Fq 'firmware.bin must be a regular file' log
     stage
-    for output in closed full; do
-        begin
-        if unreadable "$output"; then fail "reported a check on $output output"; fi
-        [[ $(cat mock/calls) == test && $(left) == 0 ]] || fail "left an image on $output output"
-        stage
-    done
+    refuse_unreadable_output
     begin
     if "${shell[@]}" "$exercise" extra >log 2>&1; then fail 'accepted an argument'; fi
     grep -Fq 'unexpected arguments' log
@@ -765,12 +772,7 @@ verify_runs() {
     touch mock/short-append
     refuse '/firmware.bin digest'
     rm mock/short-append
-    touch mock/alter
-    refuse '/firmware.bin digest' test
-    rm mock/alter
-    touch mock/refuse
-    refuse 'stock image check' test
-    rm mock/refuse
+    check_stock_refusals
 }
 # The staged image as the write request left it.
 staged_image() {
@@ -796,20 +798,9 @@ install_runs() {
     printf 'fixture /sbin/mtd\n' > mock/sbin/mtd
     printf X >> mock/tmp/update/firmware.bin
     refuse 'Deneb refused: firmware.bin digest'
-    touch mock/alter
-    refuse '/firmware.bin digest' test
-    rm mock/alter
-    touch mock/refuse
-    refuse 'stock image check' test
-    rm mock/refuse
+    check_stock_refusals
     # So does output that cannot show the warning not to switch off.
-    for output in closed full; do
-        begin
-        if unreadable "$output"; then fail "asked for a write on $output output"; fi
-        [[ $(cat mock/calls) == test && $(left) == 0 && ! -e mock/written ]] ||
-            fail "asked for a write or left an image on $output output"
-        stage
-    done
+    refuse_unreadable_output
     # Output that nobody reads any more ends the script before the request.
     begin
     "${shell[@]}" "$exercise" >pipe 2>log &

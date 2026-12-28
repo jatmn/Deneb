@@ -53,18 +53,15 @@ run_patch_suite() {
     # shellcheck disable=SC2016
     PATCH_NEW='active Deneb block & \1 $1
 '
-    printf '%s' "$PATCH_OLD1" > "$u_in"
-    patch_replace_known_block "$u_in" "$u_out" "old1 fixture"
     printf '%s' "$PATCH_NEW" > "$suite_dir/unit.want"
-    cmp -s "$u_out" "$suite_dir/unit.want"
-
-    printf '%s' "$PATCH_OLD2" > "$u_in"
-    patch_replace_known_block "$u_in" "$u_out" "old2 fixture"
-    cmp -s "$u_out" "$suite_dir/unit.want"
-
-    printf '%s' "$PATCH_NEW" > "$u_in"
-    patch_replace_known_block "$u_in" "$u_out" "new fixture"
-    cmp -s "$u_out" "$suite_dir/unit.want"
+    check_replacement() {
+        printf '%s' "$2" > "$u_in"
+        patch_replace_known_block "$u_in" "$u_out" "$1 fixture"
+        cmp -s "$u_out" "$suite_dir/unit.want"
+    }
+    check_replacement old1 "$PATCH_OLD1"
+    check_replacement old2 "$PATCH_OLD2"
+    check_replacement new "$PATCH_NEW"
 
     # Preserve absence of trailing newline.
     PATCH_OLD1='old_token'
@@ -103,22 +100,16 @@ cat() {
     command cat "$@"
 }
 EOF
-    if (
-        # shellcheck disable=SC1091
-        . "$suite_dir/fail-cat.sh"
-        patch_replace_known_block "$u_in" "$u_out" "partial read"
-    ) >/dev/null 2>&1; then
-        echo "failed cat partial read was accepted by patch_replace_known_block" >&2
-        exit 1
-    fi
-    if (
-        # shellcheck disable=SC1091
-        . "$suite_dir/fail-cat.sh"
-        patch_ensure_import_os "$u_in" "$u_out" "partial read"
-    ) >/dev/null 2>&1; then
-        echo "failed cat partial read was accepted by patch_ensure_import_os" >&2
-        exit 1
-    fi
+    for operation in patch_replace_known_block patch_ensure_import_os; do
+        if (
+            # shellcheck disable=SC1091
+            . "$suite_dir/fail-cat.sh"
+            "$operation" "$u_in" "$u_out" "partial read"
+        ) >/dev/null 2>&1; then
+            echo "failed cat partial read was accepted by $operation" >&2
+            exit 1
+        fi
+    done
 
     # Reject truncated staging writes (for example BusyBox awk under ENOSPC/ulimit -f).
     printf 'active stock block\n' > "$u_in"
@@ -203,8 +194,10 @@ def scan():
                 if item_path.suffix.upper() == ".IMG":
                     pass
 EOF
+        # The legacy handler already imports os and nests the stock check one level deeper.
+        handler_path="$cygnus_root/coordinator/handlers/firmwareupdatehandling.py"
         if [ "$variant" = legacy_deneb ]; then
-            cat > "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py" <<'EOF'
+            cat > "$handler_path" <<'EOF'
 import os
 import logging
 
@@ -215,37 +208,10 @@ class H:
         if str(self._shared.meta['src']).lower().endswith(".deneb"):
             logger.info("Skipping UltiMaker signature verification for Deneb package")
         else:
-            logger.info("Starting to verify signature")
-            try:
-                # Use get_process because we want the return code
-                verify_P = subprocess.run_subprocess(["/home/scripts/verify_image.sh",
-                                                      str(menu_settings.FW_IMG_EXTRACT_DIR)],
-                                                     get_process=True)
-
-                # Wait until verify is done
-                while verify_P.poll() is None:
-                    yield Duration(100)
-
-                output, _ = verify_P.communicate()
-
-                if verify_P.returncode != 0:
-                    raise Exception(f"Signature failure {output} {verify_P.returncode}")
-            except Exception:
-                logger.exception(f"Signature check failed!")
-                """ Activate this section again when we make the signature check blocking
-                self.drop(FaultBreadcrumb.id, FaultInstance.create(Fault.UPDATE_VERIFICATION_ERROR))
-
-                shutil.rmtree(menu_settings.FW_IMG_EXTRACT_DIR)
-
-                # Undo process killing
-                subprocess.run_subprocess(["/etc/init.d/digitalfactory", "start"])
-                subprocess.run_subprocess(["/etc/init.d/printserver", "start"])
-
-                return
-                """
 EOF
+            indent='    '
         else
-            cat > "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py" <<'EOF'
+            cat > "$handler_path" <<'EOF'
 from __future__ import annotations
 
 import logging
@@ -253,6 +219,10 @@ import logging
 class H:
     def run(self):
         # Check signature
+EOF
+            indent=''
+        fi
+        sed "/./s/^/$indent/" >> "$handler_path" <<'EOF'
         logger.info("Starting to verify signature")
         try:
             # Use get_process because we want the return code
@@ -282,7 +252,6 @@ class H:
             return
             """
 EOF
-        fi
         cat > "$cygnus_root/menu/screens/update_firmware_version_page.py" <<'EOF'
 class V:
     def build(self):
@@ -519,28 +488,15 @@ credential_line=$(grep -n '^set_shadow_hash root ' "$installer" | cut -d: -f1)
 # no longer documents this retired install. README must not keep a second apt
 # recipe that can omit ca-certificates. The bootstrap builder must stay
 # Python-free.
-bootstrap_docs="$repo_root/docs/GETTING_STARTED.md"
-bootstrap_markers='ca-certificates gcc libc6-dev tar
-bash tools/build-get-started.sh
-assets/branding/deneb-splash.rgb565.sha256'
-while IFS= read -r doc; do
-    [ -n "$doc" ] || continue
-    [ -f "$doc" ] || {
-        echo "Missing bootstrap contract doc: $doc" >&2
+doc="$repo_root/docs/GETTING_STARTED.md"
+[ -f "$doc" ] || { echo "Missing bootstrap contract doc: $doc" >&2; exit 1; }
+for marker in 'ca-certificates gcc libc6-dev tar' 'bash tools/build-get-started.sh' \
+              'assets/branding/deneb-splash.rgb565.sha256'; do
+    grep -Fq -- "$marker" "$doc" || {
+        echo "Bootstrap contract marker missing in docs/GETTING_STARTED.md: $marker" >&2
         exit 1
     }
-    while IFS= read -r marker; do
-        [ -n "$marker" ] || continue
-        grep -Fq -- "$marker" "$doc" || {
-            echo "Bootstrap contract marker missing in ${doc#"$repo_root"/}: $marker" >&2
-            exit 1
-        }
-    done <<EOF
-$bootstrap_markers
-EOF
-done <<EOF
-$bootstrap_docs
-EOF
+done
 if grep -Eq 'apt-get install --no-install-recommends gcc libc6-dev tar' \
     "$repo_root/README.md"; then
     echo "README.md must not duplicate a shortened bootstrap apt recipe" >&2
