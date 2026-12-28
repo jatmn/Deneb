@@ -510,8 +510,7 @@ static void check_identity_timeout(void)
     EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
     assert(!identity_pid && !retired_identity);
     expect_identity(101);
-    pid = identity_pid;
-    assert(pid > 0 && !kill(pid, SIGKILL) && !waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
+    EXPECT_AFTER(pid = identity_pid, pid > 0 && !kill(pid, SIGKILL) && !waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
     expect_identity(101);
     assert(identity_pid > 0 && identity_pid != pid && !retired_identity);
 
@@ -538,8 +537,7 @@ static void check_identity_timeout(void)
     assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && identity_pid == second_pid);
     clock_skew_ms += DENEB_USB_TIMEOUT_MS / 2;
     for (int i = 0; i < 2; ++i) {
-        current = 100;
-        assert(usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
+        EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
     }
     assert(identity_pid == second_pid && retired_identity == held_pid);
     assert(!waitid(P_PID, second_pid, &info, WEXITED | WNOWAIT));
@@ -674,11 +672,10 @@ static void check_export(void)
     memset(longest, 'a', sizeof(longest) - 1);
     memcpy(longest, "{\"schema\":2,", 12);
     longest[sizeof(longest) - 2] = '\n';
-    const char *bad[] = {"", "{}", "{\"schema\":2,", "{\"ip\":\"192.0.2.1\"}\n", "/x\n",
-                         "{\"schema\":2,\"file\":\"/home/3D/part\"}\n", "{\"schema\":2,\"text\":\"\\\"\"}\n",
-                         "{\"schema\":2,\"text\":\"\xc3\xa9\"}\n", longest};
-    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
-        EXPECT_AFTER(fresh_child(ROOT), usb_media_write(bad[i]) == DENEB_EXPORT_FAILED && volume_fd == -1);
+    FOR_EACH_TEXT(bad_input, "", "{}", "{\"schema\":2,", "{\"ip\":\"192.0.2.1\"}\n", "/x\n",
+                             "{\"schema\":2,\"file\":\"/home/3D/part\"}\n", "{\"schema\":2,\"text\":\"\\\"\"}\n",
+                             "{\"schema\":2,\"text\":\"\xc3\xa9\"}\n", longest) {
+        EXPECT_AFTER(fresh_child(ROOT), usb_media_write(bad_input) == DENEB_EXPORT_FAILED && volume_fd == -1);
     }
     /* The largest one that the formatter can return is written. */
     longest[sizeof(longest) - 3] = '\n';
@@ -744,8 +741,7 @@ static void check_publish(void)
         EXPECT_AFTER(second_disk = 'a', disk_sequence() == 7 && usb_media_id(usb_file) == 100);
         assert(usb_media_print_current(&listed, usb_file));
         EXPECT_AFTER(scan_mount = scan_disk = 0, attach(100, false) >= 0 && scan_disk == 100 && !close(volume_fd));
-        sequence_text = "101\n";
-        assert(!usb_media_id(usb_file) && !usb_media_print_current(&listed, usb_file));
+        EXPECT_AFTER(sequence_text = "101\n", !usb_media_id(usb_file) && !usb_media_print_current(&listed, usb_file));
         second_disk = 0;
     }
     fresh_child(ROOT);
@@ -923,10 +919,9 @@ static void check_text_import(void)
     foreign_ino = 0;
 
     /* Only plain names in the root. These never mount anything. */
-    const char *names[] = {NULL, "", ".wifi.txt", "../secret", "sub/wifi.txt",
-                           "0123456789012345678901234567890123456789012345678901234567890123"};
-    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
-        EXPECT_AFTER(fresh_child(ROOT), read_text(names[i], &reply) == USB_IMPORT_INVALID);
+    FOR_EACH_TEXT(entry_name, NULL, "", ".wifi.txt", "../secret", "sub/wifi.txt",
+                              "0123456789012345678901234567890123456789012345678901234567890123") {
+        EXPECT_AFTER(fresh_child(ROOT), read_text(entry_name, &reply) == USB_IMPORT_INVALID);
         expect_unmounted(fds, false);
     }
 
@@ -943,10 +938,9 @@ static void check_text_import(void)
     assert(usb_import_text("wifi.txt", text, USB_IMPORT_TEXT_MAX, &length) == USB_IMPORT_FAILED);
     assert(open_fds() == fds);
 
-    const char *files[] = {"wifi.txt", "eth.txt", "limit.txt", "large.txt", "../secret",
-                           "outside.txt", "inside.txt", "fifo.txt"};
-    for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i)
-        assert(!unlink(files[i]));
+    FOR_EACH_TEXT(file_entry, "wifi.txt", "eth.txt", "limit.txt", "large.txt", "../secret",
+                              "outside.txt", "inside.txt", "fifo.txt")
+        assert(!unlink(file_entry));
     assert(!rmdir("folder.txt") && !close(usb_file) && !chdir("..") && !rmdir(dir));
     import_tree = false;
 }
@@ -1260,15 +1254,13 @@ int main(int argc, char **argv)
     EXPECT_AFTER(swap_disk = true, !usb_media_root("100", path, sizeof(path)));
     swap_disk = false;
     EXPECT_AFTER(sequence = 101, disk_sequence() == 101);
-    assert(!usb_media_root("101", path, 3));
-    assert(usb_media_root("101", path, sizeof(path)) == 101);
+    EXPECT_FLAG(usb_media_root("101", path, 3), false, usb_media_root("101", path, sizeof(path)) == 101);
     int fd = open(path, O_DIRECTORY | O_NOFOLLOW | O_RDONLY);
     assert(fd >= 0 && usb_media_id(fd) == 101 && !usb_media_id(fileno(other)));
     /* Model a second mount of the same root. Only statx distinguishes it. */
     alternate_mount = open(".", O_DIRECTORY | O_RDONLY);
     assert(alternate_mount >= 0 && same_object(alternate_mount, fd));
-    reads = sequence_reads;
-    assert(usb_media_on_mount(fd) && !usb_media_on_mount(alternate_mount));
+    EXPECT_AFTER(reads = sequence_reads, usb_media_on_mount(fd) && !usb_media_on_mount(alternate_mount));
     assert(sequence_reads == reads);
     assert(!usb_media_id(alternate_mount) && usb_media_id(fd) == 101);
     EXPECT_RESULT(close(alternate_mount), 0, !usb_media_root("101", path, sizeof(path)));

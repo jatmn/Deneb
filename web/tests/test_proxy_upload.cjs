@@ -11,7 +11,7 @@ const path = require('node:path');
 const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 const {
-    expectStatus, localReply, startReply, pollEvery, unusedPort, startService, stopService, withFileSync
+    expectFields, expectStatus, localReply, startReply, pollEvery, unusedPort, startService, stopService, withFileSync
 } = require('./service_fixture.cjs');
 const { deflateSync } = require('node:zlib');
 
@@ -553,15 +553,13 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         const result = await completing;
         fs.rmSync(delayExtraction);
         assert.equal(result.status, 201, result.data);
-        const response = JSON.parse(result.data);
-        assert.equal(response.message, 'Print job accepted');
+        const response = expectFields(JSON.parse(result.data), {message: 'Print job accepted'});
         assert.match(response.uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
         assert.equal(response.name, 'completed.gcode');
         assert.equal(fs.readFileSync(path.join(spool, 'completed.gcode'), 'utf8'), gcode);
         assert.deepEqual(fs.readFileSync(path.join(root, 'deneb-active-thumb.rgb565')),
             Buffer.alloc(116 * 116 * 2, Buffer.from([0x00, 0xf8])));
-        const pending = JSON.parse(fs.readFileSync(pendingJob, 'utf8'));
-        assert.equal(pending.length, 1);
+        const pending = expectFields(JSON.parse(fs.readFileSync(pendingJob, 'utf8')), {length: 1});
         assert.equal(pending[0].path, 'spool/completed.gcode');
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
 
@@ -600,8 +598,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
             receiveBodies(api.pid).length === 2);
         const password = randomBytes(16).toString('hex');
         const setup = expectStatus(await enableAuth(port, password, root, apiSocket), 200, r => r.data);
-        const credentials = JSON.parse(setup.data);
-        assert.equal(credentials.auth_enabled, true);
+        const credentials = expectFields(JSON.parse(setup.data), {auth_enabled: true});
         assert.equal(await discarded, '');
         await withinDeadline('Old Web upload or streams stayed active', () =>
             !fs.existsSync('/proc/' + previousPid) && sockets.size === 1 &&
@@ -800,9 +797,7 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
         assert.match(rejected, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
         assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
         assert.equal(fs.readFileSync(original, 'utf8'), previous);
-        const restored = fs.lstatSync(saved, { bigint: true });
-        assert.equal(restored.dev, before.dev);
-        assert.equal(restored.ino, before.ino);
+        expectFields(fs.lstatSync(saved, { bigint: true }), {dev: before.dev, ino: before.ino});
     } finally {
         fs.closeSync(original);
     }

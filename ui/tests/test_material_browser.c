@@ -159,8 +159,7 @@ static void test_material_identity(void)
     char name[DENEB_PRINT_PROFILE_FULL_NAME];
     assert(!deneb_print_profile_material_full_name(upper, name, sizeof(name)));
     assert(!strcmp(name, "Sample PETG Blue"));
-    assert(!deneb_print_profile_material_full_name(builtin, name, sizeof(name)));
-    assert(!strcmp(name, "Generic PLA"));
+    EXPECT_RESULT(deneb_print_profile_material_full_name(builtin, name, sizeof(name)), 0, !strcmp(name, "Generic PLA"));
     assert(deneb_print_profile_material_full_name(id, name, sizeof(name)) < 0 && !*name);
     /* Pending jobs name a material by type, never by its internal ID. */
     deneb_print_profile_material_name_from_guid(upper, name, sizeof(name));
@@ -321,8 +320,7 @@ static void test_newer_builtin(void)
     fail_next_read = true;
     assert(deneb_print_profile_material_print_temp(black) == 210 && !fail_next_read && !leases);
     for (unsigned check = 1; check <= 3; ++check) {
-        lose_at = check;
-        assert(deneb_print_profile_material_print_temp(black) == 210 && !card_current && !leases);
+        EXPECT_AFTER(lose_at = check, deneb_print_profile_material_print_temp(black) == 210 && !card_current && !leases);
         card_current = true;
     }
     put(path, "{\"guid\"");
@@ -451,8 +449,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases && !fail_next_read);
     int writer = hold_exclusive(open("profiles", O_DIRECTORY | O_RDONLY));
     assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases && !close(writer));
-    change_on_close = true;
-    assert(browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases);
+    EXPECT_AFTER(change_on_close = true, browser_save(b, entry, selected, false) == MATERIAL_UNAVAILABLE && !leases);
     assert(access("uci.log", F_OK) < 0 && errno == ENOENT);
     change_on_close = false;
     card_current = true;
@@ -464,8 +461,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     alarm(5);
     assert(browser_save(b, entry, selected, false) == -1 && !leases && !unlink("stall-show"));
     /* More than a pipe holds must not count as a complete answer. */
-    put("long-show", "");
-    assert(browser_save(b, entry, selected, false) == -1 && !leases && !unlink("long-show"));
+    EXPECT_AFTER(put("long-show", ""), browser_save(b, entry, selected, false) == -1 && !leases && !unlink("long-show"));
     alarm(0);
     /* The page still shows another selection than the stored one. */
     snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(3)->guid);
@@ -693,8 +689,7 @@ static void test_grouping_and_order(void)
     snprintf(selected, sizeof(selected), "%s", b.entries[builtin].guid);
     put("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     save_choice(&b, second, selected, false, b.entries[builtin].guid);
-    save_choice(&b, second, selected, true, "");
-    assert(!truncate("held", 0));
+    EXPECT_AFTER(save_choice(&b, second, selected, true, ""), !truncate("held", 0));
     save_choice(&b, builtin, selected, true, NULL);
     use_path(false);
     assert(!unlink("held") && !unlink("selected"));
@@ -834,29 +829,24 @@ int main(void)
     free(stock);
     stock = NULL;
     card_ready = maintenance = true;
-    browser_load(&b);
-    assert(b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
+    EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
     assert(deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length) < 0);
     assert(!stock && !leases);
     maintenance = false;
     read_only = true;
-    browser_load(&b);
-    assert(b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
+    EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
     read_only = false;
     browser_load(&b);
     assert(!b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count() + 1);
     change_on_close = true;
-    browser_load(&b);
-    assert(b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
+    EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
     EXPECT_AFTER(card_current = true, deneb_material_catalog_lookup(id, &rejected) && !leases);
-    card_current = true;
-    assert(deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length) < 0);
+    EXPECT_AFTER(card_current = true, deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length) < 0);
     assert(!stock && !leases);
     change_on_close = false;
     card_current = true;
     fail_after_profile = true;
-    browser_load(&b);
-    assert(b.unavailable && !fail_after_profile && !fail_next_read && !leases && !b.limited);
+    EXPECT_AFTER(browser_load(&b), b.unavailable && !fail_after_profile && !fail_next_read && !leases && !b.limited);
     expect_builtin_order(&b);
     fail_after_profile = true;
     assert(deneb_material_catalog_build_response(&known, 1, "profiles", &stock, &length) < 0);
@@ -864,8 +854,7 @@ int main(void)
     EXPECT_AFTER(browser_load(&b), !b.unavailable && b.count == deneb_print_profile_material_choice_count() + 1);
     unsigned last = find_brand(&b, "Sample");
     assert(!strcmp(browser_row(&b, 0), "Generic"));
-    assert(!browser_row(&b, 1));
-    assert(!strcmp(browser_row(&b, last), "Sample"));
+    EXPECT_FLAG(browser_row(&b, 1), false, !strcmp(browser_row(&b, last), "Sample"));
     b.filter[b.depth++] = last;
     assert(!browser_row(&b, 0) && !strcmp(browser_row(&b, last), "PLA"));
     b.filter[b.depth++] = last;

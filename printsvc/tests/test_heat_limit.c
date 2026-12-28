@@ -273,14 +273,12 @@ static void test_lost_file(void)
     }
     until_wait(FAKE_NOZZLE);
     f.current[FAKE_NOZZLE] = 210;
-    until("G1 X5 Y20");
-    assert(svc.status.state == DENEB_PRINT_STATE_PRINTING && f.target[FAKE_NOZZLE] == 210);
+    EXPECT_AFTER(until("G1 X5 Y20"), svc.status.state == DENEB_PRINT_STATE_PRINTING && f.target[FAKE_NOZZLE] == 210);
 
     replace_fixture_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), svc.job_stream.fd);
     for (int i = 0; i < 20000 && svc.status.state == DENEB_PRINT_STATE_PRINTING; ++i)
         fake_turn(&f, &svc, 50);
-    assert(svc.status.state == DENEB_PRINT_STATE_ABORTING);
-    assert(sent("G1 X50 Y20") && !sent("G1 X100 Y20"));
+    EXPECT_RESULT(svc.status.state, DENEB_PRINT_STATE_ABORTING, sent("G1 X50 Y20") && !sent("G1 X100 Y20"));
     expect_reason("job_unreadable", "storage", "job stream read failed");
 }
 

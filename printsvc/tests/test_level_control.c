@@ -183,8 +183,7 @@ int main(void)
     EXPECT_RESULT(deneb_job_control_poll_abort_cleanup(&svc), 0, svc.abort_cleanup_index == 0);
     assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
     for (int i = 0; i < 16 && svc.abort_cleanup_pending; ++i) {
-        assert(svc.status.manual_state == DENEB_MANUAL_CANCELLING);
-        assert(deneb_job_control_poll_abort_cleanup(&svc) >= 0);
+        EXPECT_RESULT(svc.status.manual_state, DENEB_MANUAL_CANCELLING, deneb_job_control_poll_abort_cleanup(&svc) >= 0);
         if (deneb_flow_inflight(&svc.flow)) {
             const char *cmd = svc.abort_cleanup_policy.commands[svc.abort_cleanup_index - 1];
             assert(!strncmp(cmd, "M", 1) || !strcmp(cmd, "G90") || !strcmp(cmd, "G92 E0"));

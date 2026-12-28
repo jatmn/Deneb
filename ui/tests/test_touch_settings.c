@@ -89,9 +89,8 @@ static void choose_and_check(const char *option, int expected, bool warning)
 static void open_page(const char *key)
 {
     lv_obj_t *row = button(key);
-    lv_obj_update_layout(row);
-    assert(lv_obj_get_scroll_top(lv_obj_get_parent(row)) > 0 ||
-           lv_obj_get_scroll_bottom(lv_obj_get_parent(row)) > 0);
+    EXPECT_AFTER(lv_obj_update_layout(row),
+        lv_obj_get_scroll_top(lv_obj_get_parent(row)) > 0 || lv_obj_get_scroll_bottom(lv_obj_get_parent(row)) > 0);
     lv_obj_scroll_to_view(row, LV_ANIM_OFF);
     lv_obj_update_layout(row);
     visible(row);
@@ -202,9 +201,8 @@ int main(int argc, char **argv)
     EXPECT_RESULT(close(lock), 0, deneb_set_reject_job_warnings(false));
     reopen_page(0);
     check_record(0);
-    const char *invalid[] = {"", "1", "0\nx", "2\n", "invalid"};
-    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
-        put(WARNINGS, invalid[i]);
+    FOR_EACH_TEXT(rejected, "", "1", "0\nx", "2\n", "invalid") {
+        put(WARNINGS, rejected);
         reopen_page(-1);
     }
     choose_and_check("job_warnings.reject", 1, false);

@@ -144,13 +144,12 @@ static void remove_card(deneb_print_record_tracker_t *t, bool missing)
 
 static void reset_dir(void)
 {
-    static const char *names[] = {
+    FOR_EACH_TEXT(name,
         DENEB_PRINT_RECORD_ACTIVE, DENEB_PRINT_RECORD_INTERRUPTED,
         "." DENEB_PRINT_RECORD_ACTIVE ".tmp", "." DENEB_PRINT_RECORD_INTERRUPTED ".tmp",
-        DENEB_HISTORY_NAME,
-    };
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
-        unlink(names[i]);
+        DENEB_HISTORY_NAME
+    )
+        unlink(name);
 }
 
 /* Start, progress, completion. The record exists only while the job does. */
@@ -163,8 +162,7 @@ static void test_lifecycle(void)
         reset_dir();
         deneb_print_record_tracker_t t;
         deneb_status_t status;
-        start_idle(&t, &status, 1700000000);
-        assert(t.moved && !t.notice && !exists(DENEB_PRINT_RECORD_ACTIVE));
+        EXPECT_AFTER(start_idle(&t, &status, 1700000000), t.moved && !t.notice && !exists(DENEB_PRINT_RECORD_ACTIVE));
 
         printing(&status, "cube.gcode", "11111111-2222-4333-8aaa-bbbbbbbbbbbb", 1000, 1000);
         settle(&t, &status, 2000, 1700000001);
@@ -260,7 +258,7 @@ static void test_partial_and_corrupt_records(void)
     put("." DENEB_PRINT_RECORD_ACTIVE ".tmp", "garbage");
     EXPECT_AFTER(start_idle(&t, &idle, 1700000000), t.notice && t.interrupted.progress_tenths == 600);
 
-    static const char *corrupt[] = {
+    FOR_EACH_TEXT(corrupt_input,
         "",
         "deneb-print-record 1\nuuid=u\nfile=a.gcode\n", /* torn: no end */
         "deneb-print-record 2\nuuid=u\nfile=a.gcode\nsource=USB\nstarted_at=1\n"
@@ -270,15 +268,14 @@ static void test_partial_and_corrupt_records(void)
         "deneb-print-record 1\nuuid=u\nfile=\nsource=USB\nstarted_at=1\n"
         "updated_at=1\nprogress_tenths=1\nelapsed=1\ntime_total=1\nhistory=pending\nend=1\n",
         "deneb-print-record 1\nuuid=u\nfile=a.gcode\nsource=USB\nstarted_at=x\n"
-        "updated_at=1\nprogress_tenths=1\nelapsed=1\ntime_total=1\nhistory=pending\nend=1\n",
-    };
-    for (size_t i = 0; i < sizeof(corrupt) / sizeof(corrupt[0]); ++i) {
+        "updated_at=1\nprogress_tenths=1\nelapsed=1\ntime_total=1\nhistory=pending\nend=1\n"
+    ) {
         reset_dir();
-        put(DENEB_PRINT_RECORD_ACTIVE, corrupt[i]);
+        put(DENEB_PRINT_RECORD_ACTIVE, corrupt_input);
         EXPECT_AFTER(start_idle(&t, &idle, 1700000000), t.moved && !t.notice && !exists(DENEB_PRINT_RECORD_ACTIVE));
         assert(!count(DENEB_HISTORY_NAME, DENEB_PRINT_RECORD_STATE));
         /* An unreadable notice is discarded the same way. */
-        put(DENEB_PRINT_RECORD_INTERRUPTED, corrupt[i]);
+        put(DENEB_PRINT_RECORD_INTERRUPTED, corrupt_input);
         EXPECT_AFTER(start_idle(&t, &idle, 1700000000), !t.notice && !exists(DENEB_PRINT_RECORD_INTERRUPTED));
     }
 
@@ -526,8 +523,7 @@ static void test_slow_card(void)
         EXPECT_AFTER(deneb_print_record_tracker_poll(&t, &status, 17500, 1700001017), t.pass && !t.notice);
         end_slow_card();
         EXPECT_AFTER(settle(&t, &status, 18000, 1700001018), !t.notice && !t.history_pending && !t.dismiss_pending);
-        assert(!exists(DENEB_PRINT_RECORD_INTERRUPTED));
-        assert(exists(DENEB_PRINT_RECORD_ACTIVE) == !event);
+        EXPECT_FLAG(exists(DENEB_PRINT_RECORD_INTERRUPTED), false, exists(DENEB_PRINT_RECORD_ACTIVE) == !event);
         assert(count(DENEB_HISTORY_NAME, "\"state\":\"interrupted\"") == 1);
     }
 }
@@ -556,8 +552,7 @@ static void test_slow_recovery(void)
         deneb_print_record_tracker_poll(&t, &status, 1000, 1700001000);
         wait_for_card();
         deneb_status_init(&status);
-        deneb_print_record_tracker_poll(&t, &status, 2000, 1700001001);
-        assert(t.pass && !t.moved && !t.tracking);
+        EXPECT_AFTER(deneb_print_record_tracker_poll(&t, &status, 2000, 1700001001), t.pass && !t.moved && !t.tracking);
         end_slow_card();
         do {
             EXPECT_AFTER(deneb_print_record_tracker_poll(&t, &status, 3000, 1700001002), !t.notice);
@@ -718,8 +713,7 @@ static void test_service_sends_nothing(bool reviewed)
     char frame[1536], retained[128] = "";
     deneb_backend_status_state_t screen = {0};
     EXPECT_FRAME(&svc.status, frame, !strstr(frame, "printInterrupted"));
-    APPLY_SNAPSHOT(screen, frame + 6, retained, 0);
-    assert(screen.connected && !screen.print_interrupted_known);
+    EXPECT_AFTER(APPLY_SNAPSHOT(screen, frame + 6, retained, 0), screen.connected && !screen.print_interrupted_known);
 
     remove_card(&svc.record, false);
     long long polled_ms = svc.record.next_try_ms;
@@ -732,10 +726,8 @@ static void test_service_sends_nothing(bool reviewed)
     assert(polled_ms > 0 && screen.notice_sample_ms == (uint64_t)polled_ms);
 
     /* One byte short for the optional time still carries the notice. */
-    assert(deneb_status_serialize_frame(&svc.status, frame, (size_t)size) > 0);
-    assert(!strstr(frame, "noticeSampleMs"));
-    APPLY_SNAPSHOT(screen, frame + 6, retained, 0);
-    assert(screen.print_interrupted && !screen.notice_sample_ms);
+    EXPECT_POSITIVE(deneb_status_serialize_frame(&svc.status, frame, (size_t)size), !strstr(frame, "noticeSampleMs"));
+    EXPECT_AFTER(APPLY_SNAPSHOT(screen, frame + 6, retained, 0), screen.print_interrupted && !screen.notice_sample_ms);
 
     char reply[256];
     /* Even with an unverified controller, only the dismissal is accepted. */

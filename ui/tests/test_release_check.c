@@ -44,7 +44,7 @@ static void valid_replies(void)
 
 static void hostile_replies(void)
 {
-    static const char *const text[] = {
+    FOR_EACH_TEXT(release_text,
         /* Missing, partial or wrong HTTP status. */
         "", "\n", "200", "\n200", "1.2.3", "1.2.3\n", "1.2.3\n20", "1.2.3\n2000",
         "1.2.3\n201", "1.2.3\n204", "1.2.3\n301", "1.2.3\n302", "1.2.3\n404",
@@ -76,10 +76,9 @@ static void hostile_replies(void)
         /* Lengths at and over the reply buffer. */
         "1.2.3\n200........................................\n200",
         "1234567890123456789012345678901234567\n200",
-        "12345678901234567890123456789012345\n200",
-    };
-    for (size_t i = 0; i < sizeof(text) / sizeof(*text); ++i)
-        refused(text[i], strlen(text[i]));
+        "12345678901234567890123456789012345\n200"
+    )
+        refused(release_text, strlen(release_text));
 
     /* Embedded NUL bytes, before, inside and after the version. */
     static const char nul_first[] = "\0" "1.2.3\n200";

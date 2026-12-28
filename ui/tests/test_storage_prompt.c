@@ -100,8 +100,7 @@ static void check_file_sources(void)
     assert(file_count == 1 && !strcmp(file_entries[0].name, "saved.gcode"));
     EXPECT_RESULT(mkdir("usb", 0700), 0, !scan_device_files(true));
     assert(file_count == 1);
-    fail_read = true;
-    assert(!strcmp(scan_device_files(true), "update.incomplete") && !file_count && !fail_read);
+    EXPECT_AFTER(fail_read = true, !strcmp(scan_device_files(true), "update.incomplete") && !file_count && !fail_read);
     for (int count = 0; count <= 1; ++count) {
         if (count)
             assert(!close(open("usb/keep.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));

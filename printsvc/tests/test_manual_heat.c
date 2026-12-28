@@ -145,8 +145,7 @@ static void test_confirmation(void)
     set("M140 S60");
     f.bad = NULL;
     f.lost = 100000;
-    run(30 * MINUTE + 60 * STEP);
-    assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.status.heat_off_id);
+    EXPECT_AFTER(run(30 * MINUTE + 60 * STEP), svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.status.heat_off_id);
     assert(!strcmp(svc.status.error.category, "serial"));
     unsigned sent = svc.flow.sent_count;
     EXPECT_AFTER(run(10 * MINUTE), svc.flow.sent_count == sent && !svc.status.heat_off_id);
@@ -240,8 +239,7 @@ static void test_material(void)
      * before the nozzle heats again. */
     size_t from = f.count;
     material("set", 210, 0);
-    run(5 * STEP);
-    assert(fake_find(&f, from, "G28 Z") < fake_find(&f, from, "M104 S210") && f.target[0] == 210);
+    EXPECT_AFTER(run(5 * STEP), fake_find(&f, from, "G28 Z") < fake_find(&f, from, "M104 S210") && f.target[0] == 210);
 
     /* A load that starts in the last seconds runs its whole time. It ends
      * with the nozzle off, so there is nothing to tell later. */
@@ -265,8 +263,7 @@ static void test_material(void)
         fake_now_ms += STEP;
         (void)deneb_print_service_poll_motion(&svc); /* the controller is busy */
     }
-    run(5 * STEP);
-    assert(fake_find(&f, from, "G28 Z") < f.count && fake_find(&f, from, "M104 S0") == f.count);
+    EXPECT_AFTER(run(5 * STEP), fake_find(&f, from, "G28 Z") < f.count && fake_find(&f, from, "M104 S0") == f.count);
     expect_off(5 * STEP, 210, 0);
 
     /* A target in a queue is use as well. */

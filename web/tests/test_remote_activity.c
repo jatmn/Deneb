@@ -59,8 +59,7 @@ int main(void)
     EXPECT_FLAG(deneb_remote_recent(), true, deneb_remote_history(rows) == 1 && rows[0].group == LAN_JOB);
     assert(!chmod(DENEB_ACTIVITY_PATH, 0644) && !deneb_remote_recent());
     assert(!deneb_remote_history(rows));
-    assert(!chmod(DENEB_ACTIVITY_PATH, 0600));
-    assert(!truncate(DENEB_ACTIVITY_PATH, 7) && !deneb_remote_recent());
+    EXPECT_RESULT(chmod(DENEB_ACTIVITY_PATH, 0600), 0, !truncate(DENEB_ACTIVITY_PATH, 7) && !deneb_remote_recent());
     assert(!deneb_remote_history(rows));
     EXPECT_AFTER(deneb_remote_attempt("/cluster-api/v1/print_jobs/", "DELETE", true), deneb_remote_recent());
 
@@ -76,8 +75,7 @@ int main(void)
     char after[DENEB_EVENT_SIZE];
     fd = open("old", O_RDONLY | O_NOFOLLOW);
     assert(fd >= 0 && read(fd, after, sizeof(after)) == sizeof(after) && !close(fd));
-    assert(!memcmp(after, "999999999999999999 ", 19));
-    assert(!memcmp(after + 19, line + 19, sizeof(after) - 19));
+    EXPECT_RESULT(memcmp(after, "999999999999999999 ", 19), 0, !memcmp(after + 19, line + 19, sizeof(after) - 19));
     assert(!unlink(DENEB_ACTIVITY_PATH) && !unlink("old") && !rmdir("tmp"));
     assert(!chdir("/") && !rmdir(root));
     return 0;

@@ -41,8 +41,7 @@ static void check_file(const char *path, const char *text)
     FILE *file = fopen(path, "r");
     size_t len = strlen(text);
     assert(file && len <= sizeof(buf) && fread(buf, 1, len, file) == len);
-    assert(!memcmp(buf, text, len));
-    assert(fgetc(file) == EOF && !ferror(file) && !fclose(file));
+    EXPECT_RESULT(memcmp(buf, text, len), 0, fgetc(file) == EOF && !ferror(file) && !fclose(file));
 }
 
 static void find_one(const char *pattern)
@@ -61,8 +60,7 @@ int __wrap_fstat(int fd, struct stat *st)
         failed_stage = fd;
     if (fd == failed_stage && fd >= 0) {
         if (fail_stage_stat && scratch_replacement) {
-            find_one(STAGE "*.tmp");
-            assert(!unlink(changed_path));
+            EXPECT_AFTER(find_one(STAGE "*.tmp"), !unlink(changed_path));
             put_text(changed_path, "wx", scratch_replacement);
         }
         fail_stage_stat = false;
@@ -298,8 +296,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     history_slots(STAGE, ".tmp", false);
     assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
-    history_slots(CORRUPT, "", true);
-    assert(!deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
+    EXPECT_AFTER(history_slots(CORRUPT, "", true), !deneb_print_history_read_default_array_or_empty(out, sizeof(out)));
     assert(!unlink(HISTORY));
     put_text(HISTORY, "wx", "malformed");
     int both = DENEB_HISTORY_BLOCKED | DENEB_HISTORY_UNAVAILABLE;
@@ -442,34 +439,31 @@ static void profile_settings_tests(void)
         "<setting key=\"processing temperature graph\"><point flow=\"2\" temperature=\"200\"/></setting>",
         NAMES ",\"print_temp\":240");
     /* XML allows whitespace around the equals sign, and both kinds of quotes. */
-    const char *spaced[] = {
+    FOR_EACH_TEXT(spaced_input,
         "key = \"print temperature\"", "key ='print temperature' ", "key\t=\r\n\t\"print temperature\"",
-        "xkey=\"other\"\nkey= 'print temperature'", "note=\"key='other'\" key=\"print temperature\" more = \"'\"",
-    };
-    for (size_t i = 0; i < sizeof(spaced) / sizeof(spaced[0]); ++i) {
-        snprintf(settings, sizeof(settings), "<setting\n %s>240</setting>", spaced[i]);
+        "xkey=\"other\"\nkey= 'print temperature'", "note=\"key='other'\" key=\"print temperature\" more = \"'\""
+    ) {
+        snprintf(settings, sizeof(settings), "<setting\n %s>240</setting>", spaced_input);
         save_settings(fits, settings, NAMES ",\"print_temp\":240");
     }
     save_settings(fits, TEMP("240") "<machine><machine_identifier\tmanufacturer = 'Ultimaker B.V.' product\n=\n"
         "'Ultimaker 2+ Connect' />" TEMP("245") "<hotend id\t= \"0.4 mm\" >" TEMP("250") "</hotend></machine>",
         NAMES ",\"print_temp\":250");
     /* Not the attribute, or not the value */
-    const char *near[] = {
+    FOR_EACH_TEXT(near_match,
         "xkey=\"print temperature\"", "xkey = \"print temperature\"", "key2=\"print temperature\"",
         "ke=\"print temperature\"", "note=' key=\"print temperature\"'", "note=\" key = 'print temperature' \"",
         "key=\"print temperature 2\"", "key=\"print temp\"", "key=\"the print temperature\"",
-        "key \"print temperature\"", "key==\"print temperature\"", "key=print temperature", "key=", "key", "=",
-    };
-    for (size_t i = 0; i < sizeof(near) / sizeof(near[0]); ++i) {
-        snprintf(settings, sizeof(settings), TEMP("240") "<setting %s>99</setting>", near[i]);
+        "key \"print temperature\"", "key==\"print temperature\"", "key=print temperature", "key=", "key", "="
+    ) {
+        snprintf(settings, sizeof(settings), TEMP("240") "<setting %s>99</setting>", near_match);
         save_settings(fits, settings, NAMES ",\"print_temp\":240");
     }
     save_settings(fits, TEMP("240") "<machine><machine_identifier note=\" product='Ultimaker 2+ Connect'\" "
         "product=\"Ultimaker S5\"/>" TEMP("230") "</machine>", NAMES ",\"print_temp\":240");
-    const char *bad[] = {TEMP("hot"), TEMP(""), TEMP("-5"), TEMP("0"), TEMP("1000"), TEMP("nan"),
-                         TEMP("1111111111111111240"), "<setting key=\"print temperature\"/>240"};
-    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
-        save_settings(fits, bad[i], NAMES);
+    FOR_EACH_TEXT(bad_input, TEMP("hot"), TEMP(""), TEMP("-5"), TEMP("0"), TEMP("1000"), TEMP("nan"),
+                             TEMP("1111111111111111240"), "<setting key=\"print temperature\"/>240")
+        save_settings(fits, bad_input, NAMES);
 
     /* The same names exist for 1.75 mm. Known to Cura, but not offered. */
     save_settings("<diameter>1.75</diameter>", TEMP("240"), "");
@@ -507,8 +501,7 @@ static void profile_quota_tests(void)
     assert(!save_profile(2)); /* Existing entries still accept updates. */
     assert(save_profile(1) < 0);
     for (unsigned i = 0; i < DENEB_MATERIAL_CARD_LIMIT - 1; ++i) {
-        snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i);
-        assert(!unlink(path));
+        EXPECT_AFTER(snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%032x.json", i), !unlink(path));
     }
 }
 
@@ -531,9 +524,8 @@ static void profile_publication_tests(void)
     /* Identical candidates make this independent of directory order.
      * The first save is confirmed, the next is uncertain and the last is skipped. */
     const char *xml = "<GUID>" GUID "</GUID><version>6</version>";
-    put_text("usb/sub/a.xml", "wx", xml);
-    put_text("usb/sub/b.xml", "wx", xml);
-    put_text("usb/sub/c.xml", "wx", xml);
+    FOR_EACH_TEXT(path, "usb/sub/a.xml", "usb/sub/b.xml", "usb/sub/c.xml")
+        put_text(path, "wx", xml);
     /* No card, failure before the second rename, then an uncertain second save. */
     const struct { int fail_at, imported; bool uncertain; } attempts[] = {
         {0, 0, false}, {4, 2, false}, {5, 1, true}

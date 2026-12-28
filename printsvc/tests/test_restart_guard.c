@@ -72,14 +72,13 @@ int main(void)
     assert(send_frame("CHECK_COLD<{\"now\":true}", "bad command"));
     const char *cold = "T0:23.5/0.0@0f65535/0 B24.5/0.0@0t1/31\n";
     EXPECT_AFTER(sample(cold, false), !ready());
-    const char *bad[] = {
+    FOR_EACH_TEXT(bad_input,
         "T0:24/0@0\n", "T0:24/0@0 B25@0\n", "T0:24/0@0 B25/0@0 B25/60@0\n",
         "T0:25/0@1 B25/0@0\n", "T0:25/0@0 B25/0@2\n", "T0:0/0@0 B25/0@0\n",
         "T0:50/0@0 B25/0@0\n", "T0:25/0@0 B50/0@0\n", "T0:25/90@0 B25/0@0\n",
         "T0:25/0@0 B25/55@0\n", "T0:25/0@0 B25/0@0\nok\n"
-    };
-    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
-        EXPECT_AFTER(sample(bad[i], true), !ready());
+    ) {
+        EXPECT_AFTER(sample(bad_input, true), !ready());
     }
     /* The same displayed readings can have different CHECK_COLD results. */
     const char *rounded[] = {

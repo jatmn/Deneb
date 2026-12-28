@@ -479,8 +479,7 @@ static void check_fault_poll(lv_display_t *display)
     EXPECT_AFTER(observed.file_refusal_id = 0, !poll_fault(display));
     EXPECT_AFTER(observed.file_refusal_id = 5, !poll_fault(display) && showing("below"));
     EXPECT_AFTER(observed.file_refusal_id = 6, poll_fault(display) && showing("refusal.title"));
-    report("thermal_fault", "thermal", "Error:HEATER_ERROR:0", 0);
-    assert(poll_fault(display) && showing("below"));
+    EXPECT_AFTER(report("thermal_fault", "thermal", "Error:HEATER_ERROR:0", 0), poll_fault(display) && showing("below"));
     assert(poll_fault(display) && showing("error.title"));
     screen_mgr_pop();
 

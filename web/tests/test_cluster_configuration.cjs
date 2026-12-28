@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const {localReply, startService, stopService} = require('./service_fixture.cjs');
+const {expectFields, localReply, startService, stopService} = require('./service_fixture.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
@@ -71,8 +71,7 @@ async function checkPendingActions(socketPath, tmp) {
     const original = fs.readFileSync(file, 'utf8');
     const occupied = path.join(tmp, 'occupied-plate');
     mark(occupied);
-    const printer = await getPrinter(socketPath);
-    assert.equal(printer.status, 'printing');
+    const printer = expectFields(await getPrinter(socketPath), {status: 'printing'});
     assert.ok(!JSON.stringify(printer).includes('123456789'));
     assert.equal(await getJson(socketPath, '/api/v1/printer/status'), 'printing');
     assert.deepEqual(await getJson(socketPath, '/cluster-api/v1/print_jobs'), []);
@@ -137,10 +136,7 @@ async function checkPendingActions(socketPath, tmp) {
         mark(path.join(tmp, 'block-stop-cleanup'));
         const reply = await state(verb);
         assert.match(reply.message, message);
-        if (verb === 'abort') {
-            assert.equal(reply.accepted, true);
-            assert.equal(reply.queue_cleared, false);
-        }
+        if (verb === 'abort') expectFields(reply, {accepted: true, queue_cleared: false});
         assert.deepEqual(await action('continue'), unknown);
     }
     await blockedStop(5, 'abort', /Cancel accepted. Queue not cleared/);
@@ -598,8 +594,7 @@ exit 1
         store('uci-calls', '');
         const first = await getPrinter(socketPath);
         function checkConfiguration(printer, name, id, core, material) {
-            assert.equal(printer.friendly_name, name);
-            assert.equal(printer.uuid, id);
+            expectFields(printer, {friendly_name: name, uuid: id});
             assert.equal(printer.configuration[0].print_core_id, core);
             assert.equal(printer.configuration[0].material.guid, material);
         }
@@ -660,8 +655,7 @@ exit 1
 
         store('override/ultimaker', 'ultimaker.version.latest=1.0\n');
         store('delta/ultimaker', 'ultimaker.option.printer_name=Delta on Override\n');
-        const overridden = await getPrinter(socketPath);
-        assert.equal(overridden.latest_available_firmware, '1.0');
+        const overridden = expectFields(await getPrinter(socketPath), {latest_available_firmware: '1.0'});
         assert.notEqual(overridden.firmware_version, '1.0');
         assert.equal(overridden.firmware_update_status, 'update_available');
         checkConfiguration(overridden, 'Delta on Override', fallbackGuid, '0.4 mm', pla);

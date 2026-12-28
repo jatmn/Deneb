@@ -273,15 +273,11 @@ static void test_malformed(void)
     for (size_t len = 0; len < sizeof(tls_fixture) - 1; len++)
         assert(tls_fingerprint_from_pem(tls_fixture, len, digest) == TLS_FINGERPRINT_INVALID);
 
-    expect_edit_invalid("-----BEGIN CERTIFICATE-----\n", "");
-    expect_edit_invalid("-----BEGIN CERTIFICATE-----\n", " -----BEGIN CERTIFICATE-----\n");
-    expect_edit_invalid("-----BEGIN CERTIFICATE-----\n", "\xef\xbb\xbf-----BEGIN CERTIFICATE-----\n");
-    expect_edit_invalid("-----BEGIN CERTIFICATE-----\n", "-----BEGIN X509 CRL-----\n");
-    expect_edit_invalid("-----BEGIN CERTIFICATE-----\n", "-----BEGIN CERTIFICATX-----\n");
-    expect_edit_invalid("-----BEGIN CERTIFICATE-----\n", "-----BEGIN CERTIFICATE-----\r\n");
-    expect_edit_invalid("-----END CERTIFICATE-----\n", "-----END CERTIFICATE-----");
-    expect_edit_invalid("-----END CERTIFICATE-----\n", "-----END CERTIFICATE----\n");
-    expect_edit_invalid("-----END CERTIFICATE-----\n", "-----END PRIVATE KEY-----\n");
+    FOR_EACH_TEXT(edit, "", " -----BEGIN CERTIFICATE-----\n", "\xef\xbb\xbf-----BEGIN CERTIFICATE-----\n",
+        "-----BEGIN X509 CRL-----\n", "-----BEGIN CERTIFICATX-----\n", "-----BEGIN CERTIFICATE-----\r\n")
+        expect_edit_invalid("-----BEGIN CERTIFICATE-----\n", edit);
+    FOR_EACH_TEXT(edit, "-----END CERTIFICATE-----", "-----END CERTIFICATE----\n", "-----END PRIVATE KEY-----\n")
+        expect_edit_invalid("-----END CERTIFICATE-----\n", edit);
     /* Carriage returns, blank lines, spaces and over-long lines. */
     expect_edit_invalid("zj0EAwIw\n", "zj0EAwIw\r\n");
     expect_edit_invalid("zj0EAwIw\n", "zj0EAwIw\n\n");
@@ -299,9 +295,8 @@ static void test_malformed(void)
     expect_edit_invalid("FjEUMBIGA1UEAwwLZGVuZWIubG9jYWwwHhcNMjYxMjE1MTYwNDE1WhcNMzYxMjEy\n", "");
     expect_edit_invalid("MIIB", "MII*");
     expect_edit_invalid("MIIB", "MII=");
-    expect_edit_invalid("XU8=\n", "XU8\n");
-    expect_edit_invalid("XU8=\n", "XU8==\n");
-    expect_edit_invalid("XU8=\n", "XU8=AAAA\n");
+    FOR_EACH_TEXT(edit, "XU8\n", "XU8==\n", "XU8=AAAA\n")
+        expect_edit_invalid("XU8=\n", edit);
     /* Non-zero bits under the padding decode to the same bytes elsewhere. */
     expect_edit_invalid("XU8=\n", "XU9=\n");
     /* An empty body. */
@@ -321,8 +316,7 @@ static void test_read(void)
     uint8_t digest[32];
 
     assert(tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_ABSENT);
-    assert(mkdir("tls", 0700) == 0);
-    assert(tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_ABSENT);
+    EXPECT_RESULT(mkdir("tls", 0700), 0, tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_ABSENT);
 
     /* The installed layout: the certificate, then the key. */
     char combined[sizeof(tls_fixture) + 64];
@@ -334,16 +328,14 @@ static void test_read(void)
 
     /* The copy of the file, key included, is zero when the file closes,
      * also after interrupted reads. */
-    watch_reads(SIZE_MAX, 0, 2);
-    assert(tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_OK);
+    EXPECT_AFTER(watch_reads(SIZE_MAX, 0, 2), tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_OK);
     assert(closed_seen && closed_wiped && watched_len == (size_t)len && eintr_reads == 0);
     /* A file that ends early, here just after the certificate, is refused. */
     watch_reads(sizeof(tls_fixture) - 1, 0, 0);
     assert(tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_INVALID);
     assert(closed_seen && closed_wiped && watched_len == sizeof(tls_fixture) - 1);
     /* A read error after part of the file. */
-    watch_reads(100, EIO, 0);
-    assert(tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_INVALID);
+    EXPECT_AFTER(watch_reads(100, EIO, 0), tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_INVALID);
     assert(closed_seen && closed_wiped && watched_len == 100);
     watch = false;
 
@@ -383,16 +375,14 @@ static void test_read(void)
     write_file("tls/bad.pem", tls_fixture, sizeof(tls_fixture) - 3);
     assert(tls_fingerprint_read("tls", "bad.pem", digest) == TLS_FINGERPRINT_INVALID);
     if (geteuid() != 0) {
-        assert(chmod("tls", 0) == 0);
-        assert(tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_INVALID);
+        EXPECT_RESULT(chmod("tls", 0), 0, tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_INVALID);
         assert(chmod("tls", 0700) == 0);
     }
 
-    const char *files[] = {"tls/server.pem", "tls/linked.pem", "tls-link", "tls/dangling.pem",
-                           "tls/fifo.pem", "plain", "tls/empty.pem", "tls/limit.pem",
-                           "tls/over.pem", "tls/bad.pem"};
-    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
-        assert(unlink(files[i]) == 0);
+    FOR_EACH_TEXT(file_entry, "tls/server.pem", "tls/linked.pem", "tls-link", "tls/dangling.pem",
+                              "tls/fifo.pem", "plain", "tls/empty.pem", "tls/limit.pem",
+                              "tls/over.pem", "tls/bad.pem")
+        assert(unlink(file_entry) == 0);
     assert(rmdir("tls/dir.pem") == 0 && rmdir("tls") == 0);
     assert(chdir("..") == 0 && rmdir(dir) == 0);
 }

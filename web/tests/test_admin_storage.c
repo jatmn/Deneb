@@ -65,8 +65,7 @@ int __wrap_deneb_print_job_file_metadata_fd(int fd, deneb_print_job_file_metadat
     int rc = __real_deneb_print_job_file_metadata_fd(fd, meta);
     if (during_read == LOST_APPROVAL) approved = false;
     if (during_read == SPOOL_REPLACED) {
-        assert(!rename(DENEB_PRINT_JOB_SPOOL_NAME, "old-spool"));
-        assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700));
+        EXPECT_RESULT(rename(DENEB_PRINT_JOB_SPOOL_NAME, "old-spool"), 0, !mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700));
     }
     if (during_read == FILE_CHANGED) {
         fixture_write_fd(open(path, O_WRONLY | O_APPEND), "\n", 1);
@@ -119,8 +118,7 @@ static void check_files(void)
      * but the spool is no longer the directory we locked by that name. */
     assert(!rename(DENEB_PRINT_JOB_SPOOL_NAME, "moved"));
     EXPECT_RESULT(symlink("moved", DENEB_PRINT_JOB_SPOOL_NAME), 0, !api_upload_spool_reprint_current(&saved));
-    assert(!unlink(DENEB_PRINT_JOB_SPOOL_NAME));
-    assert(!rename("moved", DENEB_PRINT_JOB_SPOOL_NAME));
+    EXPECT_RESULT(unlink(DENEB_PRINT_JOB_SPOOL_NAME), 0, !rename("moved", DENEB_PRINT_JOB_SPOOL_NAME));
     strcpy(saved.storage.dest_path, DENEB_PRINT_JOB_SPOOL_DIR "/other.gcode");
     assert(!api_upload_spool_reprint_current(&saved));
     strcpy(saved.storage.dest_path, DENEB_PRINT_JOB_SPOOL_DIR "/part.gcode");
@@ -222,8 +220,7 @@ static void check_diagnostics(void)
     live = (printer_state_t){ .connected = true, .flow_sent = 41 };
     acquisitions = 0;
     resp.admin_action = ADMIN_BUSY;
-    api_admin_diagnostics_get(&req, &resp);
-    assert(resp.status_code == 503 && resp.admin_action == ADMIN_BUSY);
+    EXPECT_AFTER(api_admin_diagnostics_get(&req, &resp), resp.status_code == 503 && resp.admin_action == ADMIN_BUSY);
     free(resp.body);
     api_http_response_init(&resp);
     api_admin_diagnostics_get(&req, &resp);

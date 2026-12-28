@@ -140,18 +140,16 @@ static void expect_full_page(const char *field, bool more)
     int count = 0;
     for (char *p = reply; (p = strstr(p, field)); ++p)
         ++count;
-    assert(count == 8);
-    assert(strstr(reply, more ? "],\"more\":true}" : "],\"more\":false}"));
+    EXPECT_RESULT(count, 8, strstr(reply, more ? "],\"more\":true}" : "],\"more\":false}"));
 }
 
 static void check_list(void)
 {
     request(LIST, NULL, 4);
-    const char *bad[] = {"1\n", "100000\n", "0", "0\n/Parts", "0\nParts/", "0\n..",
-        "0\nParts/../Parts", "0\nParts//青", "0\n.hidden", "0\nParts/.hidden",
-        "0\nParts\\x", "0\nParts/\177", "0\nParts/\300\200", "0\nParts\nx", "0\nlink"};
-    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i)
-        request(LIST, bad[i], 4);
+    FOR_EACH_TEXT(bad_input, "1\n", "100000\n", "0", "0\n/Parts", "0\nParts/", "0\n..",
+            "0\nParts/../Parts", "0\nParts//青", "0\n.hidden", "0\nParts/.hidden",
+            "0\nParts\\x", "0\nParts/\177", "0\nParts/\300\200", "0\nParts\nx", "0\nlink")
+        request(LIST, bad_input, 4);
     request(SAVE, "no-id\ngear.gcode", 4);
     char too_long[132] = "0\n";
     memset(too_long + 2, 'a', 128);
@@ -172,11 +170,10 @@ static void check_list(void)
     request(LIST, "0\nlink", 4);
     request(LIST, "0\nParts", 0);
     assert(!strcmp(reply, "{\"files\":[{\"name\":\"青\",\"folder\":true}],\"more\":false}"));
-    const char *files[] = {"usb/wifi.json","usb/notes.txt","usb/.private.gcode","usb/x\377.ufp",
+    FOR_EACH_TEXT(file, "usb/wifi.json","usb/notes.txt","usb/.private.gcode","usb/x\377.ufp",
         "usb/home_and_center_head.gcode","usb/MOVE_BUILDPLATE_DOWN.ufp",
-        "usb/no.gcode.bak","usb/empty.gcode","usb/link","usb/link.gcode","usb/pipe.gcode"};
-    for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i)
-        assert(!unlink(files[i]));
+        "usb/no.gcode.bak","usb/empty.gcode","usb/link","usb/link.gcode","usb/pipe.gcode")
+        assert(!unlink(file));
 
     /* The touchscreen list agrees: a .ufp counts by its saved .gcode
      * name. One folder and seven ordinary names fill exactly one page. */
@@ -337,8 +334,7 @@ static void check_save(void)
     assert(copy >= 0 && !fstat(copy, &st) && S_ISREG(st.st_mode) && st.st_size == 6);
     /* A copy that still holds the spool lock keeps its staging file. */
     int held = hold_exclusive(open(SPOOL, O_RDONLY | O_DIRECTORY));
-    request(SAVE, arg, 3);
-    assert(!close(held) && !fstat(copy, &st) && st.st_nlink == 1);
+    EXPECT_AFTER(request(SAVE, arg, 3), !close(held) && !fstat(copy, &st) && st.st_nlink == 1);
     /* The next copy reclaims the abandoned one, and only that one. */
     EXPECT_AFTER(request(SAVE, arg, 0), !strcmp(reply, "{\"saved\":true,\"name\":\"gear.GCODE\"}"));
     assert(!fstat(copy, &st) && st.st_nlink == 0 && !close(copy));

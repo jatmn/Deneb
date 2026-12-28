@@ -206,11 +206,10 @@ static void check_versions(void)
     assert(install_file_version_compare("1.2.0", "1.2.0") == 0);
     assert(install_file_version_compare("1.10.0", "1.9.0") == -1);
     assert(install_file_version_compare("2.0.0", "1.999999.999999") == -1);
-    const char *invalid[] = {"abcdef012345", "0.0.0-test+319359d207d3", "0.0.0-test+319359d207d3.dirty",
-                             "1.2", "1.02.0", "1.2.3-rc", "", "1000000.0.0"};
-    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
-        assert(install_file_version_compare(invalid[i], "1.2.0") == INSTALL_FILE_VERSION_INVALID);
-        assert(install_file_version_compare("1.2.0", invalid[i]) == INSTALL_FILE_VERSION_INVALID);
+    FOR_EACH_TEXT(rejected, "abcdef012345", "0.0.0-test+319359d207d3", "0.0.0-test+319359d207d3.dirty",
+                            "1.2", "1.02.0", "1.2.3-rc", "", "1000000.0.0") {
+        assert(install_file_version_compare(rejected, "1.2.0") == INSTALL_FILE_VERSION_INVALID);
+        assert(install_file_version_compare("1.2.0", rejected) == INSTALL_FILE_VERSION_INVALID);
     }
     assert(install_file_version_compare(NULL, "1.2.0") == INSTALL_FILE_VERSION_INVALID);
     /* image/version.sh: a release is valid and not 0.0.0; a test build is
@@ -219,25 +218,21 @@ static void check_versions(void)
     assert(!install_file_version_release("0.0.0") && !install_file_version_release("0.0.0-test+319359d207d3"));
     assert(install_file_version_test("0.0.0-test+319359d207d3"));
     assert(install_file_version_test("0.0.0-test+319359d207d3.dirty"));
-    const char *not_test[] = {"0.0.0-test+319359d207d", "0.0.0-test+319359d207d3a", "0.0.0-test+319359D207D3",
-                              "0.0.0-test+319359d207d3-dirty", "0.0.0-test+319359d207d3.dirty.dirty",
-                              "1.2.3-test+319359d207d3", "0.0.0-test+", "1.2.0"};
-    for (size_t i = 0; i < sizeof(not_test) / sizeof(*not_test); ++i)
-        assert(!install_file_version_test(not_test[i]));
+    FOR_EACH_TEXT(other_version, "0.0.0-test+319359d207d", "0.0.0-test+319359d207d3a", "0.0.0-test+319359D207D3",
+                                 "0.0.0-test+319359d207d3-dirty", "0.0.0-test+319359d207d3.dirty.dirty",
+                                 "1.2.3-test+319359d207d3", "0.0.0-test+", "1.2.0")
+        assert(!install_file_version_test(other_version));
     /* The version file: one version and a newline, as image/version.sh
      * writes and reads it. */
     char version[INSTALL_FILE_VERSION_SIZE];
-    const char *files[] = {"1.2.0\n", "0.0.0-test+319359d207d3\n", "0.0.0-test+319359d207d3.dirty\n"};
-    for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i) {
-        EXPECT_AFTER(write_text("version", files[i]), install_file_read_version("version", version));
-        assert(strlen(version) + 1 == strlen(files[i]) && !strncmp(version, files[i], strlen(version)));
+    FOR_EACH_TEXT(file_entry, "1.2.0\n", "0.0.0-test+319359d207d3\n", "0.0.0-test+319359d207d3.dirty\n") {
+        EXPECT_AFTER(write_text("version", file_entry), install_file_read_version("version", version));
+        assert(strlen(version) + 1 == strlen(file_entry) && !strncmp(version, file_entry, strlen(version)));
     }
-    const char *bad_files[] = {"1.2.0", "1.2.0\n\n", "\n1.2.0\n", " 1.2.0\n", "1.2.0\r\n", "0.0.0\n", "01.2.0\n",
-                               "v1.2.0\n", "0.0.0-test+319359d207d3.other\n", "\n", "",
-                               "1.2.0\n                                                                \n"};
-    for (size_t i = 0; i < sizeof(bad_files) / sizeof(*bad_files); ++i) {
-        write_text("version", bad_files[i]);
-        assert(!install_file_read_version("version", version) && !version[0]);
+    FOR_EACH_TEXT(bad_file, "1.2.0", "1.2.0\n\n", "\n1.2.0\n", " 1.2.0\n", "1.2.0\r\n", "0.0.0\n", "01.2.0\n",
+                            "v1.2.0\n", "0.0.0-test+319359d207d3.other\n", "\n", "",
+                            "1.2.0\n                                                                \n") {
+        EXPECT_AFTER(write_text("version", bad_file), !install_file_read_version("version", version) && !version[0]);
     }
     EXPECT_AFTER(write_fixture("version", "1.2.0\0\n", 7), !install_file_read_version("version", version));
     EXPECT_AFTER(write_fixture("version", "1.2.0\n\0", 7), !install_file_read_version("version", version));
@@ -293,8 +288,7 @@ static void check_copy_failures(void)
     assert(fd >= 0 && source >= 0);
     /* The stick stops answering partway through. */
     fail_fd = source;
-    fail_from = (off_t)payload / 2;
-    assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPY_FAILED);
+    EXPECT_AFTER(fail_from = (off_t)payload / 2, image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPY_FAILED);
     fail_fd = -1;
     assert(file_size(DENEB_INSTALL_FILE) == 0);
     /* A cancelled copy. */
@@ -320,8 +314,7 @@ static void check_copy_failures(void)
     memory(65536);
     /* A directory and a file larger than the firmware partition. */
     fd = image_install_private();
-    source = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(fd >= 0 && source >= 0);
+    EXPECT_AFTER(source = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC), fd >= 0 && source >= 0);
     assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPY_FAILED);
     assert(!close(source));
     source = open("usb/huge.bin", O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0600);
@@ -344,8 +337,7 @@ static void check_copy_failures(void)
     assert(copy_reply(IMAGE_INSTALL_VERDICTS) == IMAGE_INSTALL_COPY_FAILED);
     /* The private directory must be ours alone. */
     EXPECT_RESULT(chmod("install", 0755), 0, image_install_private() < 0);
-    assert(!chmod("install", 0700));
-    assert(!unlink("usb/update.deneb"));
+    EXPECT_RESULT(chmod("install", 0700), 0, !unlink("usb/update.deneb"));
 }
 
 static void check_verdicts(void)
@@ -367,10 +359,9 @@ static void check_verdicts(void)
 #endif
     /* A test build, named 0.0.0-test+COMMIT by image/version.sh, has no
      * release version to order. */
-    const char *unversioned[] = {"0.0.0-test+319359d207d3", "0.0.0-test+319359d207d3.dirty",
-                                 "abcdef012345", "0.0.0", "", NULL};
-    for (size_t i = 0; i < sizeof(unversioned) / sizeof(*unversioned); ++i)
-        assert(judge("usb/update.deneb", 0, unversioned[i], "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
+    FOR_EACH_TEXT(unversioned_text, "0.0.0-test+319359d207d3", "0.0.0-test+319359d207d3.dirty",
+                                    "abcdef012345", "0.0.0", "", NULL)
+        assert(judge("usb/update.deneb", 0, unversioned_text, "2022.4.4") == IMAGE_INSTALL_NO_VERSION);
     /* Newer controller firmware: the image cannot program it yet. */
     assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.3") == IMAGE_INSTALL_CONTROLLER);
     assert(judge("usb/update.deneb", 0, "1.2.0", "2022.4.5") == IMAGE_INSTALL_CONTROLLER);
@@ -657,8 +648,7 @@ static void simulate_restart(void)
     lv_obj_t *buttons = visible();
     assert(lv_obj_get_child_count(buttons) == 1);
     /* Nothing leaves the updating state: no Back, a locked installer. */
-    image_install_offer(offered, offered_count);
-    assert(!strcmp(screen_mgr_current_name(), "install.updating"));
+    EXPECT_AFTER(image_install_offer(offered, offered_count), !strcmp(screen_mgr_current_name(), "install.updating"));
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
     screen_mgr_pop();
     EXPECT_CLICK(ui.cancel, !strcmp(screen_mgr_current_name(), "install.title"));
@@ -897,8 +887,7 @@ static void check_copy_refusals(void)
     /* The file is gone when it is copied. */
     assert(!rename("usb/update.deneb", "update.saved"));
     expect_refused_update(IMAGE_INSTALL_COPY_FAILED, NULL);
-    assert(!rename("update.saved", "usb/update.deneb"));
-    assert(sysupgrade_calls() == 0);
+    EXPECT_RESULT(rename("update.saved", "usb/update.deneb"), 0, sysupgrade_calls() == 0);
 }
 
 #ifndef DENEB_IMAGE_INSTALL
@@ -936,12 +925,11 @@ static void check_disabled(void)
     check_copy_refusals();
     assert(file_size("checks") == 3);
 
-    const char *changes[] = {"changed-drive", "wrong-mount", "replace-copy"};
-    for (size_t i = 0; i < sizeof(changes) / sizeof(*changes); ++i) {
-        EXPECT_AFTER(write_text(changes[i], ""), prepare_choice(update) == IMAGE_INSTALL_COPY_FAILED);
+    FOR_EACH_TEXT(change, "changed-drive", "wrong-mount", "replace-copy") {
+        EXPECT_AFTER(write_text(change, ""), prepare_choice(update) == IMAGE_INSTALL_COPY_FAILED);
         assert(file_size("checks") == 3 && ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
-        assert(!unlink(changes[i]));
-        if (!strcmp(changes[i], "replace-copy")) {
+        assert(!unlink(change));
+        if (!strcmp(change, "replace-copy")) {
             /* The child must not write the replacement, and the parent
              * must not discard a name it no longer owns. */
             assert(same_bytes(DENEB_INSTALL_FILE, "replacement", 11));

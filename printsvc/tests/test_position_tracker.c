@@ -563,8 +563,7 @@ static void check_arc(const char *line, bool runs, const char *then, bool recove
     assert(deneb_position_tracker_trusted(&t) == runs);
     if (then)
         deneb_position_tracker_sent(&t, then);
-    deneb_position_tracker_sent(&t, "G0 X100 Y100 Z2");
-    assert(deneb_position_tracker_trusted(&t) == recovers);
+    EXPECT_AFTER(deneb_position_tracker_sent(&t, "G0 X100 Y100 Z2"), deneb_position_tracker_trusted(&t) == recovers);
 }
 
 /* Every way in which the controller comes to the length of an arc. */

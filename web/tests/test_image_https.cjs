@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { X509Certificate, createPrivateKey, createHash, randomBytes } = require('node:crypto');
-const {expectStatus, signalExit, withFileSync} = require('./service_fixture.cjs');
+const {expectFields, expectStatus, signalExit, withFileSync} = require('./service_fixture.cjs');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -341,8 +341,7 @@ touch changed
     await assert.rejects(request(true, '/', 'GET', '', {}, false), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
     // The installed LAN dashboard keeps lighttpd's TLS 1.3-only default.
     // Only the RAM preview accepts TLS 1.2 for the bundled wget.
-    const peerTLS = await handshake(tlsPort, { ca: identity.toString() });
-    assert.equal(peerTLS.protocol, 'TLSv1.3');
+    const peerTLS = expectFields(await handshake(tlsPort, { ca: identity.toString() }), {protocol: 'TLSv1.3'});
     assert.equal(panelFingerprint(), displayed);
     assert.equal(peerTLS.fingerprint, displayed.replaceAll('\n', ':'));
     // The floor is lighttpd's default, which became TLS 1.3 in 1.4.77. The
@@ -522,8 +521,7 @@ touch changed
     const staging = path.join(root, '.web-auth.conf.tmp');
     function assertNotSaved(reply, outcome) {
         assert.equal(reply.status, 503);
-        const data = JSON.parse(reply.data);
-        assert.equal(data.outcome, outcome);
+        const data = expectFields(JSON.parse(reply.data), {outcome});
         for (const key of ['id', 'key', 'token']) assert.equal(data[key], undefined);
     }
     fs.mkdirSync(staging);
@@ -761,8 +759,7 @@ touch changed
         assert.equal((await submit(key, model)).status, 503);
     });
     const accepted = expectStatus(await submit(key, model), 201, r => r.data);
-    const listed = JSON.parse((await stored('0')).data).files;
-    assert.equal(listed.length, 1);
+    const listed = expectFields(JSON.parse((await stored('0')).data).files, {length: 1});
     assert.equal(listed[0].bytes, Buffer.byteLength(model));
     const inspected = async file => {
         const reply = await inspect(file);
@@ -786,11 +783,9 @@ touch changed
     // status while the operator submits a corrected file with a fresh key.
     const refusal = path.join(root, 'policy-refusal');
     fs.writeFileSync(refusal, '', {flag: 'wx'});
-    const refused = JSON.parse((await request(true, '/api/v1/printer')).data);
-    assert.equal(refused.has_error, true);
+    const refused = expectFields(JSON.parse((await request(true, '/api/v1/printer')).data), {has_error: true});
     assert.equal(refused.diagnostics.error_detail, 'job policy refused G28 on line 3');
-    assert.equal(refused.print_start_allowed, true);
-    assert.equal(refused.manual_action_allowed, false);
+    expectFields(refused, {print_start_allowed: true, manual_action_allowed: false});
     assert.equal((await restart('POST', 'prepare')).status, 409);
     assert.equal((await submit(nextKey, model, 'other.gcode')).status, 201);
     fs.unlinkSync(refusal);
@@ -805,8 +800,7 @@ touch changed
     assert.equal(fs.readFileSync(first, 'utf8'), 'replacement');
     assert.equal((await remove({...listed[0], name: '../file.gcode'})).status, 400);
     fs.symlinkSync(first, path.join(spool, 'link.gcode'));
-    const refreshedFiles = JSON.parse((await stored('0')).data).files;
-    assert.equal(refreshedFiles.length, 2);
+    const refreshedFiles = expectFields(JSON.parse((await stored('0')).data).files, {length: 2});
     const actual = refreshedFiles.find(entry => entry.name === listed[0].name);
     assert.equal((await inspect({...actual, name: 'link.gcode'})).status, 409);
     assert.deepEqual(await inspected(actual), unknown);
@@ -865,11 +859,9 @@ touch changed
     assert.equal(commands(), 'JOB\nJOB\n');
     const extra = Array.from({length: 9}, (_, i) => 'part "' + i + '".gcode');
     for (const name of extra) fs.writeFileSync(path.join(spool, name), model);
-    const page = JSON.parse((await stored('0')).data);
-    assert.equal(page.more, true);
+    const page = expectFields(JSON.parse((await stored('0')).data), {more: true});
     assert.equal(page.files.length, 8);
-    const last = JSON.parse((await stored('8')).data);
-    assert.equal(last.more, false);
+    const last = expectFields(JSON.parse((await stored('8')).data), {more: false});
     assert.deepEqual(page.files.concat(last.files).map(entry => entry.name).sort(),
         [...extra, 'other.gcode'].sort());
     const selection = refreshedFiles.find(entry => entry.name === 'other.gcode');
@@ -883,8 +875,7 @@ touch changed
         const {dev, ino} = fs.fstatSync(fd);
         return {dev, ino, contents: fs.readFileSync(fd, 'utf8')};
     });
-    const original = savedFile();
-    assert.equal(original.contents, model);
+    const original = expectFields(savedFile(), {contents: model});
     fs.writeFileSync(pendingPath, 'corrupt', {flag: 'wx'});
     expectOutcome(await reprint(receipt, selection), 409, 'rejected');
     fs.unlinkSync(pendingPath);
@@ -1304,9 +1295,8 @@ touch changed
     assert.match(fs.readFileSync(auditFile, 'utf8').slice(-64), /denied settings put/);
     assert.equal((await sdFormat('POST', 'prepare', true, {Authorization: 'Bearer ' + token})).status, 409);
     fs.writeFileSync(path.join(root, 'fail-worker-start'), '');
-    const signedIn = JSON.parse(expectStatus(await password('\ntest example', session), 503).data);
-    assert.equal(signedIn.outcome, 'rejected');
-    assert.equal(signedIn.pairing_consumed, undefined);
+    expectFields(JSON.parse(expectStatus(await password('\ntest example', session), 503).data),
+        {outcome: 'rejected', pairing_consumed: undefined});
     assert.equal((await password('\ntest example', {Authorization: 'Bearer ' + token})).status, 200);
     const audit = fs.readFileSync(auditFile, 'utf8');
     assert.match(audit.slice(-64), /routed settings put/);
@@ -1314,8 +1304,7 @@ touch changed
     for (const line of audit.trimEnd().split('\n'))
         assert.match(line, /^\d+ (denied|routed) (settings|printer|cluster|job) (post|put|delete) *$/);
     const events = '/api/v1/deneb/events?token=';
-    const event = await request(true, events + encodeURIComponent(token), 'GET', '', {}, true, true);
-    assert.equal(event.status, 200);
+    const event = expectStatus(await request(true, events + encodeURIComponent(token), 'GET', '', {}, true, true), 200);
     assert.match(event.data, /^data: /);
     const second = expectStatus(await request(true, auth, 'POST', body, web), 200);
     const otherSession = { Authorization: 'Bearer ' + JSON.parse(second.data).token };

@@ -574,8 +574,7 @@ static void review_nozzle(lv_obj_t *button, bool confirm, const char *expected)
     lv_obj_t *details = lv_obj_get_child(lv_obj_get_child(page, 1), 0);
     assert(!strcmp(lv_label_get_text(details), "0.6 mm"));
     assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
-    send_click(lv_obj_get_child(page, confirm ? -1 : -2));
-    assert(!strcmp(screen_mgr_current_name(), "settings.nozzle_size"));
+    EXPECT_CLICK(lv_obj_get_child(page, confirm ? -1 : -2), !strcmp(screen_mgr_current_name(), "settings.nozzle_size"));
     page = lv_obj_get_child(lv_screen_active(), -1);
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(page, -1), 0)), expected));
     if (strcmp(expected, "0.6 mm"))
@@ -597,8 +596,7 @@ static void test_setup(void)
     assert(deneb_setup_active() && !strcmp(screen_mgr_current_name(), "settings.language"));
     lv_obj_t *languages = lv_obj_get_child(lv_screen_active(), -1);
     int locked = hold_exclusive(open(DENEB_SETUP_LOCK, O_CREAT | O_RDWR, 0600));
-    send_click(lv_obj_get_child(languages, 1));
-    assert(!strcmp(locale_current(), "en") && !close(locked));
+    EXPECT_CLICK(lv_obj_get_child(languages, 1), !strcmp(locale_current(), "en") && !close(locked));
     const struct {
         const char *flag, *message;
         bool committed;
@@ -733,8 +731,7 @@ static void test_continue_once(void)
     assert(!chmod(DENEB_SETUP_DIR, 0777));
     click(-1, "Finish");
     click(-2, "Continue once");
-    assert(!chmod(DENEB_SETUP_DIR, 0700));
-    assert(!deneb_setup_active() && !setup_complete() && !deneb_setup_ready());
+    EXPECT_RESULT(chmod(DENEB_SETUP_DIR, 0700), 0, !deneb_setup_active() && !setup_complete() && !deneb_setup_ready());
     assert(!strcmp(screen_mgr_current_name(), "status"));
     fresh_process("--defaults");
 }
@@ -799,9 +796,8 @@ int main(int argc, char **argv)
     assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
     create_uci();
     /* Collect the commit elsewhere after a successful set and commit. */
-    lose_status = 2;
-    assert(deneb_settings_save("deneb.system.language", "deneb.system.language=nl") ==
-           DENEB_SAVE_UNCONFIRMED);
+    EXPECT_AFTER(lose_status = 2,
+        deneb_settings_save("deneb.system.language", "deneb.system.language=nl") == DENEB_SAVE_UNCONFIRMED);
     assert(!lose_status && !unlink("deneb.system.language"));
     test_delayed_commit();
     test_confirmation_race();

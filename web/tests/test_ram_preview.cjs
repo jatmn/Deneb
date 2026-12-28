@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
-const {previewCertificate, signalExit, unusedPort} = require('./service_fixture.cjs');
+const {expectFields, previewCertificate, signalExit, unusedPort} = require('./service_fixture.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
@@ -25,8 +25,7 @@ const executable = process.argv[2];
 // the cipher list; the CBC and TLS 1.1 refusals depend on the settings.
 async function previewTls(port, ca, pem, openssl) {
     const { handshake, refuses, PROTOCOL_VERSION, HANDSHAKE_FAILURE } = require('./tls_probe.cjs');
-    const tls12 = await handshake(port, { ca, maxVersion: 'TLSv1.2' });
-    assert.equal(tls12.protocol, 'TLSv1.2');
+    const tls12 = expectFields(await handshake(port, { ca, maxVersion: 'TLSv1.2' }), {protocol: 'TLSv1.2'});
     assert.match(tls12.cipher, /^TLS_ECDHE_ECDSA_WITH_(AES_128_GCM_SHA256|AES_256_GCM_SHA384|CHACHA20_POLY1305_SHA256)$/);
     const legacy = { minVersion: 'TLSv1', maxVersion: 'TLSv1.1', ciphers: 'DEFAULT@SECLEVEL=0' };
     await refuses(port, ca, legacy, { key: pem, cert: ca, ...legacy }, PROTOCOL_VERSION);

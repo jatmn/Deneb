@@ -1068,8 +1068,7 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
     int output[2];
     int ready_pipe[2];
     int reset_pipe[2] = { -1, -1 };
-    assert(pipe(output) == 0);
-    assert(pipe2(ready_pipe, O_CLOEXEC) == 0);
+    EXPECT_RESULT(pipe(output), 0, pipe2(ready_pipe, O_CLOEXEC) == 0);
     if (attach_reset)
         open_reset_line(reset_pipe);
 
@@ -1213,8 +1212,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
     }
 
     int output[2], ready[2];
-    assert(pipe(output) == 0);
-    assert(pipe2(ready, O_CLOEXEC) == 0);
+    EXPECT_RESULT(pipe(output), 0, pipe2(ready, O_CLOEXEC) == 0);
     pid_t owner = fixture_fork();
     if (!owner) {
         close(master);
@@ -1366,18 +1364,15 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     run_pty_case(&installed, "link-stage", SIM_INSTALLED_VERIFY, uncertain, 18);
     assert(lstat(path, &st) < 0 && errno == ENOENT);
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_nlink == 2);
-    assert(unlinkat(root, stage, 0) == 0);
-    assert(unlinkat(root, "receipt-dir/saved", 0) == 0);
+    EXPECT_RESULT(unlinkat(root, stage, 0), 0, unlinkat(root, "receipt-dir/saved", 0) == 0);
 
     /* A replacement that points back to the same file must survive both
      * publication and cleanup attempts without becoming the receipt. */
-    const char *replace[] = { "replace-stage", "replace-and-fail" };
-    for (size_t i = 0; i < sizeof(replace) / sizeof(replace[0]); ++i) {
-        run_pty_case(&installed, replace[i], SIM_INSTALLED_VERIFY, uncertain, 18);
+    FOR_EACH_TEXT(case_name, "replace-stage", "replace-and-fail") {
+        run_pty_case(&installed, case_name, SIM_INSTALLED_VERIFY, uncertain, 18);
         assert(lstat(path, &st) < 0 && errno == ENOENT);
         assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode));
-        assert(unlinkat(root, stage, 0) == 0);
-        assert(unlinkat(root, "receipt-dir/saved", 0) == 0);
+        EXPECT_RESULT(unlinkat(root, stage, 0), 0, unlinkat(root, "receipt-dir/saved", 0) == 0);
     }
 
     run_pty_case(&installed, "interrupt", SIM_INSTALLED_VERIFY, readback_ok, 0);
@@ -1395,8 +1390,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17);
     assert(stat(path, &st) == 0 && st.st_size == 3);
     assert(unlink(path) == 0);
-    assert(unlinkat(root, "receipt-dir", AT_REMOVEDIR) == 0);
-    assert(close(root) == 0);
+    EXPECT_RESULT(unlinkat(root, "receipt-dir", AT_REMOVEDIR), 0, close(root) == 0);
     assert(rmdir(dir) == 0);
 }
 
@@ -1534,9 +1528,8 @@ static void installed_repair_tests(const char *writer, const char *plain,
             EXPECT_AFTER(run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0), repair.programs == 0);
         }
         assert(repair.leaves == 1 && count_marks(root) == 0);
-        assert(memcmp(flash, carried, sizeof(carried)) == 0);
-        assert(memcmp(flash + REPAIR_BYTES, other + REPAIR_BYTES,
-                      sizeof(flash) - REPAIR_BYTES) == 0);
+        EXPECT_RESULT(memcmp(flash, carried, sizeof(carried)), 0,
+            memcmp(flash + REPAIR_BYTES, other + REPAIR_BYTES, sizeof(flash) - REPAIR_BYTES) == 0);
         expect_receipt(hex, receipt, hash, DENEB_MOTION_FW_CACHE_MATCH);
         assert(unlink(receipt) == 0);
     }
@@ -1600,8 +1593,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0);
     assert(count_marks(root) == 0 && unlink(receipt) == 0);
 
-    assert(unlinkat(root, "receipt-dir", AT_REMOVEDIR) == 0);
-    assert(close(root) == 0 && rmdir(dir) == 0);
+    EXPECT_RESULT(unlinkat(root, "receipt-dir", AT_REMOVEDIR), 0, close(root) == 0 && rmdir(dir) == 0);
 }
 
 int main(int argc, char **argv)
@@ -1625,7 +1617,7 @@ int main(int argc, char **argv)
     verify_case(binary, NULL, PEER_UNUSED,
                 "Cannot open firmware image on file descriptor 3 (use 3<IMAGE.hex)\n", 3);
 
-    static const char *const invalid_images[] = {
+    FOR_EACH_TEXT(invalid_image,
         ":01000100xA54\n:00000001FF\n",                         /* Non-hex. */
         ":01000100AA55\n:00000001FF\n",                         /* Checksum. */
         ":01000100AA54\n",                                      /* Missing EOF. */
@@ -1636,9 +1628,8 @@ int main(int argc, char **argv)
         ":01000100AA54\n:00000001FF\n:01000100AA54\n",         /* After EOF. */
         ":01000100AA54\n:0400000500000000F7\n:00000001FF\n",  /* Start address. */
         ":00000001FF\n"                                        /* No data. */
-    };
-    for (size_t i = 0; i < sizeof(invalid_images) / sizeof(invalid_images[0]); ++i) {
-        write_image(image_path, invalid_images[i], strlen(invalid_images[i]));
+    ) {
+        write_image(image_path, invalid_image, strlen(invalid_image));
         verify_case(binary, image_path, PEER_UNUSED, "Invalid Intel HEX application image\n", 3);
     }
     const char nul_image[] = ":01000100AA54\n:00000001FF\0";

@@ -105,8 +105,7 @@ static void tap(const char *key)
 static void check_layout(void)
 {
     lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1), *card = lv_obj_get_child(page, 0);
-    lv_obj_update_layout(page);
-    assert(lv_obj_get_scroll_bottom(page) <= 0 && lv_obj_get_scroll_bottom(card) <= 0);
+    EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_scroll_bottom(page) <= 0 && lv_obj_get_scroll_bottom(card) <= 0);
     lv_area_t area;
     int32_t below = UI_HEADER_H;
     for (int i = 0; i < (int)lv_obj_get_child_count(card); i++) {

@@ -241,9 +241,8 @@ int main(int argc, char **argv)
     send_click(disconnect_button);
     tick = 9000;
     screen_digital_factory.refresh();
-    lv_obj_update_layout(df_screen);
-    assert(strcmp(lv_label_get_text(status_label),
-                  locale_get("digital_factory.confirm_disconnect")) == 0);
+    EXPECT_AFTER(lv_obj_update_layout(df_screen),
+        strcmp(lv_label_get_text(status_label), locale_get("digital_factory.confirm_disconnect")) == 0);
     assert(lv_obj_is_visible(cancel_button) && lv_obj_is_visible(confirm_button));
     assert(!lv_obj_is_visible(connect_button) && !lv_obj_is_visible(disconnect_button));
     assert(lv_obj_get_y(cancel_button) == original_y && lv_obj_get_y2(confirm_button) < original_y);

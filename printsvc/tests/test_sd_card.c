@@ -341,8 +341,7 @@ static int fixture_SYS_umount2(const char *path, int flags)
     assert(!stat(path, &pinned) && !stat(SD_DATA, &current));
     assert(pinned.st_ino == current.st_ino && pinned.st_dev == current.st_dev);
     if (logs) {
-        assert(!rename(SD_DATA "/deneb-logs", volume_path[1]));
-        assert(!mkdir(SD_DATA "/deneb-logs", 0700));
+        EXPECT_RESULT(rename(SD_DATA "/deneb-logs", volume_path[1]), 0, !mkdir(SD_DATA "/deneb-logs", 0700));
         logs = 0;
     }
     assert(!rename(SD_DATA, volume_path[minor(mounted) % 8]) && !mkdir(SD_DATA, 0700));
@@ -635,11 +634,10 @@ static void check_acceptance(void)
     assert(!stat(SD_RECEIPT, &st) && st.st_size == 32 && !(st.st_mode & 077));
     int pin = deneb_sd_pin_approval();
     assert(pin >= 0 && deneb_sd_approval_current(pin));
-    const char *invalid[] = {"", "bad", "00000000000000000000000000000000",
-                             "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
-                             "aaaaaaaaxaaaaaaaaaaaaaaaaaaaaaaa", "a\nb"};
-    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
-        EXPECT_AFTER(put(SD_RECEIPT, invalid[i]), deneb_sd_pin_approval() < 0 && !deneb_sd_approval_current(pin));
+    FOR_EACH_TEXT(rejected, "", "bad", "00000000000000000000000000000000",
+                            "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+                            "aaaaaaaaxaaaaaaaaaaaaaaaaaaaaaaa", "a\nb") {
+        EXPECT_AFTER(put(SD_RECEIPT, rejected), deneb_sd_pin_approval() < 0 && !deneb_sd_approval_current(pin));
     }
     EXPECT_AFTER(identity(SD_RECEIPT, 'a'), deneb_sd_approval_current(pin));
     assert(!unlink(SD_RECEIPT) && deneb_sd_prepare() == DENEB_SD_READY);
@@ -730,8 +728,7 @@ static void check_job(void)
 
     /* Linux opens a directory read-only, then fails the metadata read. */
     EXPECT_RESULT(mkdir(cmd.file, 0700), 0, accept_small(&svc, &cmd, reply, sizeof(reply)) < 0);
-    assert(strstr(reply, "failed to read print job file"));
-    assert(svc.status.error.code == DENEB_ERROR_STORAGE);
+    EXPECT_FLAG(strstr(reply, "failed to read print job file"), true, svc.status.error.code == DENEB_ERROR_STORAGE);
     assert(!svc.job_active && !svc.job_prepare_stage && !svc.heater_wait.active);
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE && svc.job_stream.fd == -1);
     assert(svc.storage.lock == -1 && svc.storage.volume == -1);
@@ -794,11 +791,9 @@ static void check_replacement_warning(void)
     assert(deneb_sd_replacement_choices(&ref) && ref);
     uint64_t stale = ref;
     uint64_t use = deneb_sd_replacement_choices(&ref);
-    format = deneb_sd_format_offer(&plan);
-    assert(use && format && !deneb_sd_replacement_matches(stale, format));
+    EXPECT_AFTER(format = deneb_sd_format_offer(&plan), use && format && !deneb_sd_replacement_matches(stale, format));
     assert(deneb_sd_replacement_matches(ref, format));
-    assert(!deneb_sd_replacement_matches(ref, format));
-    assert(deneb_sd_accept_replacement(use) == DENEB_SD_UNKNOWN);
+    EXPECT_RESULT(deneb_sd_replacement_matches(ref, format), 0, deneb_sd_accept_replacement(use) == DENEB_SD_UNKNOWN);
 
     EXPECT_AFTER(mounted = 0, !deneb_sd_replacement_choices(&ref) && ref);
     assert(deneb_sd_accept_replacement(ref) == DENEB_SD_UNKNOWN);
@@ -870,8 +865,7 @@ static void check_maintenance(void)
     EXPECT_AFTER(deneb_sd_release(&upload), !deneb_background_action_running(SD_LOCK));
     int maintenance = hold_exclusive(open(SD_LOCK, O_RDWR));
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
-    assert(deneb_sd_acquire_ready(&upload) == DENEB_SD_LEASE_UNAVAILABLE);
-    assert(upload.lock == -1 && upload.volume == -1);
+    EXPECT_RESULT(deneb_sd_acquire_ready(&upload), DENEB_SD_LEASE_UNAVAILABLE, upload.lock == -1 && upload.volume == -1);
     /* Whatever the card looks like meanwhile, do not advise to take it out. */
     EXPECT_AFTER(identity(CID, 'c'), deneb_sd_inspect(NULL, false) == DENEB_SD_CHANGED);
     assert(deneb_sd_report() == DENEB_SD_UNKNOWN);
@@ -881,8 +875,7 @@ static void check_maintenance(void)
      * may use this otherwise healthy card until a new boot. */
     assert(deneb_sd_prepare() == DENEB_SD_UNKNOWN);
     assert(deneb_sd_acquire(&job) < 0 && job.lock == -1 && job.volume == -1);
-    assert(deneb_sd_acquire_ready(&upload) == DENEB_SD_LEASE_UNAVAILABLE);
-    assert(upload.lock == -1 && upload.volume == -1);
+    EXPECT_RESULT(deneb_sd_acquire_ready(&upload), DENEB_SD_LEASE_UNAVAILABLE, upload.lock == -1 && upload.volume == -1);
     assert(deneb_background_action_start(SD_LOCK, ":", "./tmp/test-log", &child) < 0);
     assert(!child && deneb_background_action_running(SD_LOCK));
     assert(!unlink(SD_LOCK)); /* Simulate a fresh /tmp. */
@@ -898,8 +891,7 @@ static void check_split_unavailable(void)
 {
     deneb_sd_lease_t lease;
     assert(deneb_sd_prepare() != DENEB_SD_READY);
-    assert(deneb_sd_acquire_ready(&lease) == DENEB_SD_LEASE_UNAVAILABLE);
-    assert(lease.lock == -1 && lease.volume == -1);
+    EXPECT_RESULT(deneb_sd_acquire_ready(&lease), DENEB_SD_LEASE_UNAVAILABLE, lease.lock == -1 && lease.volume == -1);
 }
 
 static void *check_pending_marker(void *unused)
@@ -931,8 +923,7 @@ static void check_marker_stall(deneb_sd_lease_t *lease)
      * while the first read is stuck, without starting another one. */
     deneb_sd_lease_t other;
     assert(deneb_sd_inspect(NULL, false) == DENEB_SD_UNKNOWN);
-    assert(deneb_sd_acquire_ready(&other) == DENEB_SD_LEASE_UNAVAILABLE);
-    assert(other.lock == -1 && other.volume == -1);
+    EXPECT_RESULT(deneb_sd_acquire_ready(&other), DENEB_SD_LEASE_UNAVAILABLE, other.lock == -1 && other.volume == -1);
 
     /* The delayed ordinary marker must not mask a newly split card. This
      * card has no disk sequence, so the lease keeps no marker for it. */
@@ -1128,9 +1119,8 @@ static void set_split_geometry(void)
 static void check_mount(void)
 {
     deneb_sd_layout_t layout;
-    assert(deneb_sd_format_plan(&layout));
-    assert(layout.log_sectors == 2097152 &&
-           layout.data_start + layout.data_sectors == 7812500);
+    EXPECT_FLAG(deneb_sd_format_plan(&layout), true,
+        layout.log_sectors == 2097152 && layout.data_start + layout.data_sectors == 7812500);
     EXPECT_AFTER(put(SD_SYS "/ro", "1"), !deneb_sd_format_plan(&layout) && !layout.data_sectors);
     put(SD_SYS "/ro", "0");
 
@@ -1188,8 +1178,7 @@ static void check_mount(void)
     assert(!mounted && tried[0] == 3 && !tried[1]);
     /* Refuse publication of a new receipt after attaching the volume. */
     put(stale, "stale");
-    token = deneb_sd_offer_replacement();
-    assert(token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
+    EXPECT_AFTER(token = deneb_sd_offer_replacement(), token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
     assert(!mounted && !unlink(stale));
     token = deneb_sd_offer_replacement();
     EXPECT_AFTER(fat_only = true, token && deneb_sd_accept_replacement(token) == DENEB_SD_READY);
@@ -1360,12 +1349,10 @@ static void check_busy_detach(void)
             check_split_unavailable();
             if (detach_case == OCCUPIED)
                 assert(!unlink(SD_DATA "/deneb-logs/keep"));
-            put(SD_SYS "/diskseq", "12");
-            assert(!rename(volume_path[1], SD_DATA "/deneb-logs"));
+            EXPECT_AFTER(put(SD_SYS "/diskseq", "12"), !rename(volume_path[1], SD_DATA "/deneb-logs"));
             logs = makedev(179, 1);
         }
-        assert(!access(SD_DATA "/deneb-logs/log", F_OK));
-        assert(deneb_sd_prepare() == DENEB_SD_READY);
+        EXPECT_RESULT(access(SD_DATA "/deneb-logs/log", F_OK), 0, deneb_sd_prepare() == DENEB_SD_READY);
     }
 }
 
@@ -1700,9 +1687,8 @@ static void check_first_setup(void)
     confirmed_model = &model;
     int previous_disk = fake_disk;
     fake_disk = 1;
-    io_test = mmap(NULL, sizeof(*io_test), PROT_READ | PROT_WRITE,
-                   MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-    assert(io_test != MAP_FAILED);
+    EXPECT_AFTER(io_test = mmap(NULL, sizeof(*io_test), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0),
+        io_test != MAP_FAILED);
     check_format_timeout();
     check_marker_reread();
     check_accept_stall();
@@ -1719,8 +1705,7 @@ static void check_first_setup(void)
     put(SD_SYS "/diskseq", "10");
     EXPECT_RESULT(rename(SD_SETTINGS, "./away"), 0, deneb_sd_prepare() == DENEB_SD_PREPARING);
     EXPECT_AFTER(await_setup(), !io_test->refreshes && !rename("./away", SD_SETTINGS));
-    put(SD_SYS "/diskseq", "11");
-    assert(prepare_with_field(SD_DATA "/existing", "keep") == DENEB_SD_PREPARING);
+    EXPECT_AFTER(put(SD_SYS "/diskseq", "11"), prepare_with_field(SD_DATA "/existing", "keep") == DENEB_SD_PREPARING);
     EXPECT_AFTER(await_setup(), !io_test->refreshes && !unlink(SD_DATA "/existing"));
     put(SD_SYS "/diskseq", "12");
     EXPECT_AFTER(atomic_store(&io_test->hold_scan, true), deneb_sd_prepare() == DENEB_SD_PREPARING);
@@ -1730,8 +1715,7 @@ static void check_first_setup(void)
     assert(deneb_background_action_share(SD_LOCK) < 0);
     assert(!deneb_sd_format_offer(&(deneb_sd_layout_t){0}));
     atomic_store(&io_test->hold_scan, false);
-    await_setup();
-    assert(io_test->refreshes == 1 && !model.calls && deneb_sd_prepare() == DENEB_SD_NO_VOLUME);
+    EXPECT_AFTER(await_setup(), io_test->refreshes == 1 && !model.calls && deneb_sd_prepare() == DENEB_SD_NO_VOLUME);
     assert(!truncate(SD_DEVICE, 1023));
     put(SD_SYS "/diskseq", "13");
     EXPECT_AFTER(io_test->refreshes = io_test->formatted = 0, deneb_sd_prepare() == DENEB_SD_PREPARING);
@@ -1757,9 +1741,8 @@ static void check_first_setup(void)
         release_stall();
         alarm(0);
         assert(io_test->refreshes == stall_refresh && model.calls == 2 && !mounted);
-        fd = open(SD_DEVICE, O_RDWR);
-        assert(fd >= 0 && inspect_bytes(fd, 1024, -1) ==
-               (stall_refresh == 2 ? DENEB_SD_EMPTY : DENEB_SD_NO_VOLUME));
+        EXPECT_AFTER(fd = open(SD_DEVICE, O_RDWR),
+            fd >= 0 && inspect_bytes(fd, 1024, -1) == (stall_refresh == 2 ? DENEB_SD_EMPTY : DENEB_SD_NO_VOLUME));
         assert(!ftruncate(fd, 0) && !ftruncate(fd, 1024) && !close(fd));
     }
     stall_refresh = 0;
@@ -1936,10 +1919,9 @@ int main(void)
     char tmp[] = "./storage-XXXXXX";
     umask(077);
     assert(mkdtemp(tmp) && !chdir(tmp));
-    const char *dirs[] = {"sys", "sys/class", "sys/class/block", "dev", "etc",
-                          "tmp", "home", SD_DATA};
-    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); ++i)
-        assert(!mkdir(dirs[i], 0700));
+    FOR_EACH_TEXT(dir, "sys", "sys/class", "sys/class/block", "dev", "etc",
+                       "tmp", "home", SD_DATA)
+        assert(!mkdir(dir, 0700));
     marker_gate = mmap(NULL, 2 * sizeof(*marker_gate), PROT_READ | PROT_WRITE,
                        MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     assert(marker_gate != MAP_FAILED);

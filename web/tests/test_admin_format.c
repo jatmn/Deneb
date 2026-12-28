@@ -177,8 +177,7 @@ int main(void)
     const int refused[] = {DENEB_COMMAND_STALE, DENEB_COMMAND_UNCONFIRMED, -1};
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i) {
         prepare(confirm);
-        idle_reply = refused[i];
-        assert(send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
+        EXPECT_AFTER(idle_reply = refused[i], send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
         assert(!deneb_background_action_running(LOCK));
         EXPECT_AFTER(idle_reply = 0, send(true, "PUT", confirm) == 409 && outcome("expired") && !formats);
     }

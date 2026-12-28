@@ -286,8 +286,7 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
     assert(lv_obj_has_state(dialog.cancel, LV_STATE_DISABLED) && offers == offered);
     hold_format = false;
     EXPECT_SCREEN(settle(outcome), formats == 1 && held_during_format == 2);
-    assert(!deneb_background_action_running(LOCK));
-    assert(lv_obj_is_hidden(dialog.confirm));
+    EXPECT_RESULT(deneb_background_action_running(LOCK), 0, lv_obj_is_hidden(dialog.confirm));
     EXPECT_CLICK(dialog.confirm, formats == 1);
     close_prompt_screen();
 }

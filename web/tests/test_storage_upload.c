@@ -179,8 +179,7 @@ static void stage(int pair[2])
     upload_t *upload = find_upload(pair[0]);
     assert(upload && upload->preparation_order);
     upload->request->storage.volume = storage_fd;
-    start_print_preparation();
-    assert(preparation.upload == upload && !pthread_join(preparation.thread, NULL));
+    EXPECT_AFTER(start_print_preparation(), preparation.upload == upload && !pthread_join(preparation.thread, NULL));
     assert(confirmed_enroll && preparation.prepared == !consume_space);
     assert(!access(preparation.files.staged_gcode, F_OK));
 #ifdef DENEB_IMAGE_ADMIN
@@ -247,8 +246,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
     assert(extracts == (enough ? 1u : 0u));
     assert(resp.status_code == (enough ? 400 : 507));
     free(resp.body);
-    api_upload_spool_release(&upload);
-    assert(!close(storage_fd) && !unlink("multipart"));
+    EXPECT_AFTER(api_upload_spool_release(&upload), !close(storage_fd) && !unlink("multipart"));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
 }
 
@@ -546,10 +544,8 @@ static void check_foreign_kept(void)
     enum { UNTOUCHED = sizeof(untouched) / sizeof(*untouched) };
     for (size_t i = 0; i < UNTOUCHED; ++i)
         put(untouched[i], "keep");
-    put("outside/one", "keep");
-    assert(!symlink("../../../outside/one", IN_SPOOL(".upload-joblnk/job")));
-    assert(!mkdir(IN_SPOOL(".upload-jobdir/job"), 0700));
-    assert(!link("outside/job", IN_SPOOL(".upload-hardln/job")));
+    EXPECT_AFTER(put("outside/one", "keep"), !symlink("../../../outside/one", IN_SPOOL(".upload-joblnk/job")));
+    EXPECT_RESULT(mkdir(IN_SPOOL(".upload-jobdir/job"), 0700), 0, !link("outside/job", IN_SPOOL(".upload-hardln/job")));
     assert(!chmod(IN_SPOOL(".upload-shared"), 0755));
 
     unsigned kept = hidden_uploads(false);
@@ -677,8 +673,7 @@ int main(void)
 
     assert(!mkdir("card", 0700));
     storage_fd = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    epoll_fd = epoll_create1(EPOLL_CLOEXEC);
-    assert(storage_fd >= 0 && epoll_fd >= 0);
+    EXPECT_AFTER(epoll_fd = epoll_create1(EPOLL_CLOEXEC), storage_fd >= 0 && epoll_fd >= 0);
 #ifdef DENEB_IMAGE_ADMIN
     /* Reuse one browser reservation after the space refusal and disconnect. */
     assert(!upload_reserve(storage_fd, key));
@@ -711,8 +706,7 @@ int main(void)
     free_blocks = RESERVE_BLOCKS + 1;
     stage(pair);
     snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
-    close_client(pair[0]);
-    assert(preparation.upload->client_fd == -1 && atomic_load(&preparation.cancelled));
+    EXPECT_AFTER(close_client(pair[0]), preparation.upload->client_fd == -1 && atomic_load(&preparation.cancelled));
     assert(deneb_background_action_running("lock") && !access(partial, F_OK));
     EXPECT_AFTER(collect(), access(partial, F_OK) && errno == ENOENT);
     /* Closing the spool descriptor alone makes the /proc path disappear.

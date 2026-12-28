@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const loadScripts = require('./load_scripts.cjs');
+const {expectNow} = loadScripts;
 
 const context = {};
 const ui = loadScripts(context, 'ui').ui;
@@ -47,6 +48,13 @@ function addFields(ids, create = () => ({})) {
 function removeFields(...ids) {
     for (const id of ids) delete fields[id];
 }
+function expectList(event, read, expected) {
+    event();
+    assert.deepEqual(read(), expected, 'after ' + event + ', checking ' + read);
+}
+function checkStatus(status, ...check) {
+    expectNow(() => ui.updateStatus(status), ...check);
+}
 function checkStatusText(status, expected, hidden = {}) {
     ui.updateStatus(status);
     for (const [id, value] of Object.entries(hidden)) assert.equal(fields[id].hidden, value, id);
@@ -59,8 +67,7 @@ context.document = {
 };
 context.Deneb.i18n = {t: (key, fallback) => fallback};
 ui.currentPage = 'control';
-ui.updateMotionState();
-assert.ok(heat.disabled && jog.disabled);
+expectNow(() => ui.updateMotionState(), () => heat.disabled && jog.disabled);
 assert.ok(fields['pause-print-btn'].disabled && fields['resume-print-btn'].disabled);
 checkStatusText({...idle, pos_x: 12}, {'motion-pos-x': '12.0'});
 assert.equal(heat.disabled, false);
@@ -82,15 +89,13 @@ ui.setTrustedStaticHtml = (content, html) => {
     assert.match(html, /id="motion-pos-x"/);
     fields['motion-pos-x'] = {};
 };
-ui.showPage('control');
-assert.equal(pageFocus, 1);
+expectNow(() => ui.showPage('control'), () => pageFocus, 1);
 assert.equal(fields['motion-pos-x'].textContent, '14.0');
 assert.equal(jog.disabled, true);
 const running = {...idle, status: 'printing', is_printing: true, pos_x: 14, progress: 40,
     filename: 'prior.gcode', time_left: 120, nozzle_temp_cur: 190, nozzle_temp_set: 195};
 const stale = {...running, connected: false};
-ui.updateStatus(running);
-assert.equal(pageFocus, 1, 'telemetry must leave focus alone');
+checkStatus(running, () => pageFocus, 1, 'telemetry must leave focus alone');
 assert.ok(!fields['pause-print-btn'].disabled && fields['resume-print-btn'].disabled);
 checkStatusText(stale, {'motion-pos-x': '--'});
 assert.ok(heat.disabled && jog.disabled);
@@ -103,14 +108,12 @@ fields['progress-fill'] = {style: {}};
 fields['abort-print-btn'] = {disabled: true};
 const heating = Object.assign({}, idle, {status: 'heating', native_stop_allowed: true});
 assert.equal(ui.motionAllowed(heating), false, 'standalone heat must not allow travel');
-ui.updateStatus(heating);
-assert.equal(fields['abort-print-btn'].disabled, false, 'standalone heat remains stoppable');
+checkStatus(heating, () => fields['abort-print-btn'].disabled, false, 'standalone heat remains stoppable');
 // The print service has just started. Stop stays while it still reports a target.
 const starting = {...idle, status: 'pre_print', native_active: false};
 assert.equal(ui.motionAllowed(starting), false);
 for (const [state, disabled] of [[{...starting, native_stop_allowed: true}, false], [starting, true], [idle, true]]) {
-    ui.updateStatus(state);
-    assert.equal(fields['abort-print-btn'].disabled, disabled);
+    checkStatus(state, () => fields['abort-print-btn'].disabled, disabled);
 }
 assert.match(ui.pages.jobs(), /id="plate-waiting"/);
 assert.match(ui.pages.status(), /id="plate-waiting"/);
@@ -135,8 +138,7 @@ checkStatusText({status: 'offline', connected: false, serviceUnavailable: true},
     {content: true, 'connection-help': false});
 let helpFocused = false;
 fields['connection-link'] = {focus() { helpFocused = true; }};
-ui.focusPage();
-assert.equal(helpFocused, true);
+expectNow(() => ui.focusPage(), () => helpFocused, true);
 checkStatusText(idle, {}, {content: false, 'connection-help': true});
 assert.match(ui.pages.status(), /id="printer-fault" role="alert" hidden/);
 addFields(['printer-fault', 'fault-key', 'fault-detail', 'fault-help']);
@@ -315,8 +317,7 @@ for (const name of catalogs) {
     context.Deneb.motion = {currentStep: () => 10};
     ui.currentPage = 'control';
     ui.updateStatus(idle);
-    ui.updateStatus({...idle, manual_action_allowed: false});
-    assert.equal(draft.value, '51');
+    checkStatus({...idle, manual_action_allowed: false}, () => draft.value, '51');
     assert.equal(distance.textContent, '10');
     assert.equal(button['aria-pressed'], 'true');
     assert.equal(changes, 1);
@@ -349,8 +350,7 @@ function element() {
 }
 function checkNoWrites(status) {
     writes = 0;
-    ui.updateStatus(status);
-    assert.equal(writes, 0);
+    checkStatus(status, () => writes, 0);
 }
 fields['jobs-current'] = element();
 context.document.createElement = element;
@@ -371,21 +371,18 @@ assert.equal(row.role, undefined);
 // for a live update as well as for a list that still says "printing".
 for (const status of ['pausing', 'aborting', 'printing']) {
     const words = context.Deneb.i18n.strings['web.status.' + status];
-    ui.updateStatus({...print, status});
-    assert.equal(row.childNodes[1].textContent, words);
+    checkStatus({...print, status}, () => row.childNodes[1].textContent, words);
     ui.updateJobsPage({current: {name: 'part', state: 'printing', progress: 40, time_total: 400}});
     assert.equal(fields['jobs-current'].firstChild.childNodes[1].textContent, words);
 }
 for (const progress of [0.4, 1]) {
-    ui.updateStatus({...print, progress});
-    assert.equal(row.firstChild.childNodes[2].firstChild.style.width, progress + '%');
+    checkStatus({...print, progress}, () => row.firstChild.childNodes[2].firstChild.style.width, progress + '%');
 }
 ui.updateStatus(stale);
 ui.updateJobsPage({current: print});
 assert.equal(fields['jobs-current'].firstChild.getAttribute('data-i18n'), 'web.error.offline');
 ui.updateStatus(idle);
-ui.updateJobsPage({current: print});
-assert.equal(fields['jobs-current'].firstChild.className, 'jobs-empty');
+expectNow(() => ui.updateJobsPage({current: print}), () => fields['jobs-current'].firstChild.className, 'jobs-empty');
 assert.equal(fields['jobs-current'].firstChild.getAttribute('data-i18n'), 'web.jobs.no_current');
 checkNoWrites(idle);
 // A disconnected printer or a refreshed list retires both choices.
@@ -405,8 +402,7 @@ assert.equal(waitingList.role, 'list');
 assert.deepEqual(waitingList.childNodes.map(item => [item.role, item.childNodes[1].textContent]), [['listitem', '']]);
 assert.match(description.textContent, /<PLA> → PETG\n.*0.4 mm → 0.8 mm/);
 assert.ok(choices.childNodes.every(button => !button.disabled));
-ui.updateStatus({connected: false, status: 'offline'});
-assert.ok(choices.childNodes.every(button => button.disabled));
+checkStatus({connected: false, status: 'offline'}, () => choices.childNodes.every(button => button.disabled));
 ui.updateStatus(idle);
 ui.updateJobsPage({pending: []});
 for (const button of choices.childNodes) button.onclick();
@@ -458,8 +454,7 @@ async function conflictRefresh() {
     await finishRefresh();
     assert.ok(buttons().every(button => button.disabled));
     assert.equal(message(), 'web.files.busy');
-    buttons()[0].onclick();
-    assert.equal(sent, 1);
+    expectNow(() => buttons()[0].onclick(), () => sent, 1);
     app.loadJobs();
     fail(Error('lost reply'));
     await decision;
@@ -501,8 +496,7 @@ async function jobsReadFailure() {
     app.ui.currentPage = 'jobs';
     app.loadJobs();
     app.loadJobs();
-    app.loadJobs();
-    assert.equal(reads.length, 1);
+    expectNow(() => app.loadJobs(), () => reads.length, 1);
     assert.equal(typeof expire, 'function', 'a stalled Jobs read must have a deadline');
     expire();
     await nextTurn();
@@ -624,8 +618,7 @@ function checkCancelFocus() {
     };
     dashboard.window = dashboard;
     loadScripts(dashboard, 'app');
-    listeners.DOMContentLoaded();
-    assert.equal(fields['cancel-notice'].hidden, false);
+    expectNow(() => listeners.DOMContentLoaded(), () => fields['cancel-notice'].hidden, false);
     assert.equal(fields['cancel-dismiss'].hidden, false);
     assert.equal(fields['pause-print-btn'].disabled, false);
 
@@ -640,14 +633,11 @@ function checkCancelFocus() {
             scrolls.push([style.scrollPaddingTop, style.scrollPaddingBottom, block, inline]);
         }
     };
-    listeners.focusin();
-    assert.deepEqual(scrolls, [['143px', '5px', 'nearest', 'nearest']]);
+    expectList(() => listeners.focusin(), () => scrolls, [['143px', '5px', 'nearest', 'nearest']]);
     header.offsetHeight = 118; // Rotate while Pause still has focus.
-    resize();
-    assert.deepEqual(scrolls[1], ['123px', '5px', 'nearest', 'nearest']);
+    expectList(() => resize(), () => scrolls[1], ['123px', '5px', 'nearest', 'nearest']);
     notice.offsetHeight = 40; // An error at the bottom of the window.
-    resize();
-    assert.deepEqual(scrolls[2], ['123px', '45px', 'nearest', 'nearest']);
+    expectList(() => resize(), () => scrolls[2], ['123px', '45px', 'nearest', 'nearest']);
 
     // Using a button or link removes the error before it, but not its own.
     const message = fields['error-text'] = element();
@@ -660,17 +650,14 @@ function checkCancelFocus() {
         listeners.click({target});
         return panel.style.visibility ? null : message.textContent;
     };
-    ui.showError('A');
-    assert.equal(press('input'), 'A');
+    expectNow(() => ui.showError('A'), () => press('input'), 'A');
     assert.equal(press('button', () => ui.showError('B')), 'B');
     // Its space stays until the page changes. An error of that moment stays too.
     assert.equal(press('a'), null);
     assert.equal(panel.hidden, false);
-    ui.showPage('control');
-    assert.equal(panel.hidden, true);
+    expectNow(() => ui.showPage('control'), () => panel.hidden, true);
     ui.showError('C');
-    ui.showPage('control');
-    assert.ok(!panel.hidden && !panel.style.visibility);
+    expectNow(() => ui.showPage('control'), () => !panel.hidden && !panel.style.visibility);
     ui.error = null;
     removeFields('error-text', 'error-notice');
 }
@@ -724,11 +711,9 @@ async function checkRecovery(app) {
     app.setBed();
     app.cmd('pause');
     app.cmd('resume');
-    app.jog('X', 1);
-    assert.deepEqual(commands, []);
+    expectList(() => app.jog('X', 1), () => commands, []);
     context.confirm = () => false;
-    app.cmdAbort();
-    assert.deepEqual(commands, []);
+    expectList(() => app.cmdAbort(), () => commands, []);
     context.confirm = () => true;
     await app.cmdAbort();
     assert.equal(cancelledResult.textContent, app.i18n.t('web.control.cancel_accepted'));
@@ -744,15 +729,12 @@ async function checkRecovery(app) {
     const sent = commands.length;
     // A print that still prepares, and a print service that has just started.
     for (const frame of [{...running, pause_unavailable: true}, {...starting, native_stop_allowed: true}]) {
-        ui.updateStatus(frame);
-        assert.ok(fields['pause-print-btn'].disabled && !fields['abort-print-btn'].disabled);
+        checkStatus(frame, () => fields['pause-print-btn'].disabled && !fields['abort-print-btn'].disabled);
         await app.cmd('pause');
         assert.equal(commands.length, sent, 'neither can be paused');
     }
-    ui.updateStatus(running);
-    assert.ok(!fields['pause-print-btn'].disabled);
-    const pausing = app.cmd('pause');
-    assert.ok(fields['pause-print-btn'].disabled);
+    checkStatus(running, () => !fields['pause-print-btn'].disabled);
+    const pausing = expectNow(() => app.cmd('pause'), () => fields['pause-print-btn'].disabled);
     app.cmd('pause');
     app.cmd('resume');
     await pausing;
@@ -873,8 +855,7 @@ async function checkRecovery(app) {
     const aborting = app.cmdAbort();
     assert.ok(fields['abort-print-btn'].disabled && fields['pause-print-btn'].disabled);
     ui.currentPage = 'status';
-    ui.updateStatus(running);
-    assert.ok(fields['abort-print-btn'].disabled);
+    checkStatus(running, () => fields['abort-print-btn'].disabled);
     app.cmdAbort();
     expire();
     await aborting;
@@ -935,8 +916,7 @@ async function checkRecovery(app) {
         shown.hidden = true;
         alerts.said = [];
         app.motion.setStepFromInput();
-        ui.updateStatus(idle);
-        assert.ok(!shown.hidden && !shown.style.visibility);
+        checkStatus(idle, () => !shown.hidden && !shown.style.visibility);
         press();
         assert.equal(commands.length, 8, 'moved with the step ' + JSON.stringify(bad));
         assert.equal(stepField.value, bad);
@@ -946,42 +926,33 @@ async function checkRecovery(app) {
         assert.deepEqual(alerts.said, [limits]);
         assert.equal(ui.newError, true, 'the press keeps the message');
         // The next press says it again, and so does one after Dismiss.
-        press();
-        assert.deepEqual(alerts.said, [limits, limits]);
+        expectList(() => press(), () => alerts.said, [limits, limits]);
         app.motion.setStepFromInput();
         ui.newError = false;
-        ui.clearError({id: 'fixture'});
-        assert.equal(shown.style.visibility, 'hidden');
+        expectNow(() => ui.clearError({id: 'fixture'}), () => shown.style.visibility, 'hidden');
         alerts.said = [];
-        press();
-        assert.deepEqual(alerts.said, [limits]);
+        expectList(() => press(), () => alerts.said, [limits]);
         // An error in between replaces the reason, so the press gives it again.
         app.motion.setStepFromInput();
         ui.showError('Fixture');
-        press();
-        assert.deepEqual(alerts.said, [limits, limits, 'Fixture', limits]);
+        expectList(() => press(), () => alerts.said, [limits, limits, 'Fixture', limits]);
         // Going back to the field keeps the reason.
         context.document.activeElement = stepField;
-        ui.updateStatus(idle);
-        assert.equal(described.textContent, limits);
+        checkStatus(idle, () => described.textContent, limits);
         delete context.document.activeElement;
     }
     // Two failures of anything else are said twice, also with the same words.
     alerts.said = [];
     ui.showError('Fixture');
-    ui.showError('Fixture');
-    assert.deepEqual(alerts.said, ['Fixture', 'Fixture']);
+    expectList(() => ui.showError('Fixture'), () => alerts.said, ['Fixture', 'Fixture']);
     // A preset or a valid entry replaces it.
-    app.setMotionStep(1);
-    assert.equal(stepField.value, '1');
+    expectNow(() => app.setMotionStep(1), () => stepField.value, '1');
     assert.equal(stepField['aria-invalid'], 'false');
     assert.equal(described.textContent, '1');
     app.jog('X', 1);
     stepField.value = '07';
-    app.motion.setStepFromInput();
-    assert.equal(stepField.value, '7');
-    app.jog('X', -1);
-    assert.deepEqual(commands.splice(8), [['X', 1], ['X', -7]]);
+    expectNow(() => app.motion.setStepFromInput(), () => stepField.value, '7');
+    expectList(() => app.jog('X', -1), () => commands.splice(8), [['X', 1], ['X', -7]]);
     await new Promise(setImmediate);
     app.setMotionStep(10);
     removeFields('error-text', 'error-notice', 'motion-distance', 'motion-step-input');
@@ -1000,8 +971,7 @@ async function checkRecovery(app) {
         app.api.jog = app.api.bedDown = async () => reply;
         move();
         await new Promise(setImmediate);
-        ui.updateStatus(idle);
-        assert.equal(moved.textContent, shown);
+        checkStatus(idle, () => moved.textContent, shown);
     }
     app.api.jog = jog;
     fields['bed-val'].value = '62';
@@ -1049,15 +1019,12 @@ async function checkRecovery(app) {
         settle = error => error ? reject(error) : resolve({});
     });
     for (const bad of [idle, {...idle, frame_light_pct: 101}, {...idle, frame_light_pct: null}]) {
-        ui.updateStatus(bad);
-        assert.ok(lamp.hidden);
+        checkStatus(bad, () => lamp.hidden);
         app.setLight(false);
     }
-    ui.updateStatus({...idle, frame_light_pct: -1});
-    assert.ok(!lamp.hidden && !slider.disabled);
+    checkStatus({...idle, frame_light_pct: -1}, () => !lamp.hidden && !slider.disabled);
     assert.equal(target.textContent, '—');
-    ui.updateStatus(level);
-    assert.equal(target.textContent, '25%');
+    checkStatus(level, () => target.textContent, '25%');
     assert.equal(slider.value, '25');
     assert.equal(slider.getAttribute('aria-valuetext'), '25%');
     slider.value = '70';
@@ -1074,16 +1041,13 @@ async function checkRecovery(app) {
         [{...level, status: 'offline'}, '—'],
         [{...level, serviceUnavailable: true}, '—']
     ]) {
-        ui.updateStatus(status);
-        assert.equal(lamp.hidden, false);
+        checkStatus(status, () => lamp.hidden, false);
         assert.equal(target.textContent, expected);
         assert.ok(slider.disabled && lightSet.disabled && lightOff.disabled);
         app.setLight(false);
-        app.setLight(true);
-        assert.deepEqual(writes, []);
+        expectList(() => app.setLight(true), () => writes, []);
     }
-    ui.updateStatus({...running, frame_light_pct: 40});
-    assert.ok(!slider.disabled && !lightSet.disabled && !lightOff.disabled);
+    checkStatus({...running, frame_light_pct: 40}, () => !slider.disabled && !lightSet.disabled && !lightOff.disabled);
     assert.equal(target.textContent, '40%');
     assert.equal(slider.value, '70');
     assert.equal(slider.getAttribute('aria-valuetext'), '70%');
@@ -1108,12 +1072,10 @@ async function checkRecovery(app) {
             assert.equal(result.textContent, pending);
         }
         ui.showPage('about');
-        ui.showPage('control');
-        assert.equal(fields['light-result'].textContent, pending);
+        expectNow(() => ui.showPage('control'), () => fields['light-result'].textContent, pending);
         for (const id of ['light-slider', 'light-set', 'light-off']) assert.equal(fields[id].disabled, true);
         app.setLight(false);
-        app.setLight(true);
-        assert.deepEqual(writes, [['/printer/led/brightness', percent]]);
+        expectList(() => app.setLight(true), () => writes, [['/printer/led/brightness', percent]]);
         if (away) ui.showPage('about');
         settle(error);
         await change;
@@ -1169,8 +1131,7 @@ async function settings() {
         },
         setToken() {}, connectSSE() {}
     };
-    const first = app.loadSettings();
-    assert.equal(toggle.disabled, true);
+    const first = expectNow(() => app.loadSettings(), () => toggle.disabled, true);
     app.api.get = async () => ({auth_enabled: true, pairing_required: true});
     await app.loadSettings();
     resolveOld({auth_enabled: false, pairing_required: false});
@@ -1187,8 +1148,7 @@ async function settings() {
         await app.loadSettings();
         assert.equal(toggle.disabled, true);
         assert.equal(retry.hidden, false);
-        app.toggleAuth();
-        assert.equal(saves, 1);
+        expectNow(() => app.toggleAuth(), () => saves, 1);
     }
     assert.match(ui.pages.settings(), /id="settings-retry"[^>]*onclick="Deneb.loadSettings\(\)"/);
     app.api.get = async () => ({auth_enabled: true});
@@ -1268,8 +1228,7 @@ async function settings() {
     };
     await app.loadSettings();
     assert.equal(release.hidden, true);
-    app.checkRelease();
-    assert.equal(fields['ssh-card'].hidden, true);
+    expectNow(() => app.checkRelease(), () => fields['ssh-card'].hidden, true);
     assert.equal(read, 0);
     context.window.location.protocol = 'https:';
     await app.loadSettings();
@@ -1405,8 +1364,7 @@ async function settings() {
     app.api.put = put;
     // A build without the release switch has no route, so no button.
     assert.equal(release.hidden, true);
-    app.checkRelease();
-    assert.equal(checks, 0);
+    expectNow(() => app.checkRelease(), () => checks, 0);
     releaseBuilt = true;
     await app.loadSettings();
     assert.equal(release.hidden, false);
@@ -1500,8 +1458,7 @@ async function liveJobs(app) {
     app.liveStatus({...print, status: 'paused', is_paused: true});
     const error = {...idle, status: 'error', has_error: true, diagnostics: {error_detail: '<M204> line 7125'}};
     app.liveStatus(error);
-    app.liveStatus(error);
-    assert.equal(replies.length, 1);
+    expectNow(() => app.liveStatus(error), () => replies.length, 1);
     assert.equal(banner.hidden, false);
     assert.equal(detail.textContent, '<M204> line 7125');
     await reply({current: {name: 'obsolete'}, pending: [{name: 'obsolete'}]});
@@ -1517,15 +1474,13 @@ async function liveJobs(app) {
     await reply({history: [{name: 'failed.gcode', state: 'error'}]});
     assert.equal(fields['jobs-history'].firstChild.firstChild.firstChild.firstChild.textContent, 'failed.gcode');
     assert.equal(queue.firstChild.getAttribute('data-i18n'), 'web.jobs.no_pending');
-    app.liveStatus({connected: false, status: 'offline'});
-    assert.ok(banner.hidden && !detail.textContent);
+    expectNow(() => app.liveStatus({connected: false, status: 'offline'}), () => banner.hidden && !detail.textContent);
     assert.equal(replies.length, 0);
     app.liveStatus(idle);
     await reply({});
     app.liveStatus(print);
     await reply({});
-    app.liveStatus({...idle, plate_waiting: true});
-    assert.equal(replies.length, 1);
+    expectNow(() => app.liveStatus({...idle, plate_waiting: true}), () => replies.length, 1);
     ui.currentPage = 'about';
     app.liveStatus(error);
     app.liveStatus(idle);
@@ -1563,24 +1518,20 @@ async function fileRefusal(app, error) {
         {native_active: true}, {is_paused: true}, {is_printing: true}, {native_stop_allowed: true},
         {diagnostics: {error_detail: ' '}}, {diagnostics: {...refusal.diagnostics, error_category: 'thermal'}}
     ]) {
-        ui.updateStatus({...refusal, ...patch});
-        assert.ok(!box.firstChild);
+        checkStatus({...refusal, ...patch}, () => !box.firstChild);
     }
     app.ramPreview = true;
-    ui.updateStatus(refusal);
-    assert.ok(!box.firstChild);
+    checkStatus(refusal, () => !box.firstChild);
     app.ramPreview = false;
     context.window.location.protocol = 'http:';
-    ui.updateStatus(refusal);
-    assert.ok(!box.firstChild);
+    checkStatus(refusal, () => !box.firstChild);
     context.window.location.protocol = 'https:';
     app.liveStatus({...refusal, file_refusal_id: '7'});
     const old = box.firstChild;
     app.liveStatus(refusal);
     const button = box.firstChild;
     assert.notEqual(button, old);
-    app.liveStatus({...refusal});
-    assert.equal(box.firstChild, button);
+    expectNow(() => app.liveStatus({...refusal}), () => box.firstChild, button);
     old.onclick();
     context.window.location.hash = '#/about';
     button.onclick();
@@ -1601,15 +1552,13 @@ async function fileRefusal(app, error) {
         [() => Promise.reject({outcome: 'stale'}), 'ack_rejected'],
         [{acknowledged: true}, 'ack_sent']
     ]) {
-        app.liveStatus({...refusal});
-        assert.ok(!button.disabled);
+        expectNow(() => app.liveStatus({...refusal}), () => !button.disabled);
         const request = button.onclick();
         answer(typeof reply === 'function' ? reply() : reply);
         await request;
         assert.equal(result.textContent, app.i18n.t('web.jobs.' + key));
     }
-    app.liveStatus({...refusal});
-    assert.ok(button.disabled && !expire);
+    expectNow(() => app.liveStatus({...refusal}), () => button.disabled && !expire);
     app.liveStatus({...refusal, file_refusal_id: '8'});
     const later = box.firstChild.onclick();
     app.liveStatus({...refusal, file_refusal_id: '9'});
@@ -1617,8 +1566,7 @@ async function fileRefusal(app, error) {
     await later;
     assert.ok(!box.firstChild.disabled && !result.textContent);
     const before = reads;
-    app.liveStatus(idle);
-    assert.ok(!box.firstChild && fields['jobs-fault'].hidden);
+    expectNow(() => app.liveStatus(idle), () => !box.firstChild && fields['jobs-fault'].hidden);
     assert.equal(reads, before + 1);
     await nextTurn();
     removeFields('jobs-refusal', 'jobs-refusal-result');
@@ -1718,8 +1666,7 @@ async function sdFormat(app, enable) {
     await app.loadSettings();
     assert.equal(problem.hidden, false);
     formatted = new Promise(resolve => { finishFormat = resolve; });
-    const replacing = app.formatCard();
-    assert.equal(problem.hidden, true);
+    const replacing = expectNow(() => app.formatCard(), () => problem.hidden, true);
     await nextTurn();
     assert.equal(result.textContent, app.i18n.t('web.sd.running'));
     await app.loadSettings();
@@ -1876,8 +1823,7 @@ async function language() {
         assert.equal(fields['fault-help'].textContent, require('../www/locales/de.json')['web.fault.' + advice]);
     }
     i18n.strings = {};
-    ui.updateStatus(fault);
-    assert.equal(fields['fault-help'].textContent, english['web.fault.serial']);
+    checkStatus(fault, () => fields['fault-help'].textContent, english['web.fault.serial']);
     context.fetch = async () => ({ok: true, json: () => ({'web.nav.settings': 'Einstellungen'})});
     await i18n.load('de');
     assert.equal(label.textContent, 'Einstellungen');
@@ -1898,8 +1844,7 @@ async function language() {
     assert.equal(context.document.documentElement.lang, 'fr');
     assert.equal(select.value, 'fr');
     select.value = '';
-    i18n.apply();
-    assert.equal(select.value, 'fr');
+    expectNow(() => i18n.apply(), () => select.value, 'fr');
 
     // Jobs can arrive before the catalog. The same rows then change language.
     // A decision that was already sent stays sent.
@@ -1946,15 +1891,12 @@ async function language() {
     // that is active stays on the page.
     const preparing = {...idle, status: 'pre_print', name: 'part'};
     const current = () => fields['jobs-current'].firstChild;
-    ui.updateStatus(preparing);
-    assert.equal(current().getAttribute('data-i18n'), 'web.jobs.no_current');
+    checkStatus(preparing, () => current().getAttribute('data-i18n'), 'web.jobs.no_current');
     i18n.strings = {};
-    ui.updateStatus({...preparing, native_active: true});
-    assert.equal(current().childNodes[1].textContent, 'pre_print');
+    checkStatus({...preparing, native_active: true}, () => current().childNodes[1].textContent, 'pre_print');
     await i18n.load('de');
     assert.equal(current().childNodes[1].textContent, german['status.preparing']);
-    ui.updateStatus(idle);
-    assert.equal(current().getAttribute('data-i18n'), 'web.jobs.no_current');
+    checkStatus(idle, () => current().getAttribute('data-i18n'), 'web.jobs.no_current');
     delete fields['jobs-pending'];
     ui.currentPage = 'status';
 }
@@ -1988,8 +1930,7 @@ async function previewNavigation() {
     preview.Deneb.ramPreview = false;
     for (const hash of ['#/unavailable', '#/constructor', '#/__proto__']) {
         preview.window.location.hash = hash;
-        preview.Deneb.route();
-        assert.equal(pages.pop(), 'status');
+        expectNow(() => preview.Deneb.route(), () => pages.pop(), 'status');
     }
     preview.Deneb.ramPreview = true;
     const labels = {'about-version': {}, 'about-platform': {}, 'about-legal': {hidden: true}};
@@ -2064,8 +2005,7 @@ async function profileRead() {
     assert.doesNotMatch(view.pages.status(), /id="profile-read"/);
     Deneb.ramPreview = false;
     connected();
-    let pending = view.readProfile();
-    assert.ok(button.disabled);
+    let pending = expectNow(() => view.readProfile(), () => button.disabled);
     assert.equal(view.readProfile(), undefined);
     assert.equal(result.textContent, 'web.profile.reading');
     accept(profile);
@@ -2085,8 +2025,7 @@ async function profileRead() {
     assert.equal(result.textContent, 'web.profile.failed');
     pending = view.readProfile();
     accept(profile);
-    view.updateProfileButton({connected: false});
-    assert.ok(signal.aborted && button.disabled);
+    expectNow(() => view.updateProfileButton({connected: false}), () => signal.aborted && button.disabled);
     connected();
     const next = view.readProfile();
     await pending;
@@ -2095,8 +2034,7 @@ async function profileRead() {
     accept(profile);
     await next;
     browser.window.location.protocol = 'http:';
-    view.updateProfileButton(idle);
-    assert.equal(result.textContent, '');
+    expectNow(() => view.updateProfileButton(idle), () => result.textContent, '');
     assert.ok(button.disabled);
     assert.equal(view.readProfile(), undefined);
 }
@@ -2198,8 +2136,7 @@ async function jobsLogin() {
     assert.match(wait.textContent, /\b1\b/);
     assert.deepEqual(notices, ['web.login.paused'], 'ticks stay out of the live region');
     elapsed = 15000;
-    tick();
-    assert.equal(submit.disabled, false);
+    expectNow(() => tick(), () => submit.disabled, false);
     assert.equal(wait.textContent, '');
     assert.deepEqual(notices, ['web.login.paused', 'web.login.ready']);
     assert.equal(retries, 1, 'never resubmit a password when the timer expires');
@@ -2209,8 +2146,7 @@ async function jobsLogin() {
     assert.deepEqual(notices.slice(-2), ['', 'web.login.paused']);
     elements['login-submit'] = {};
     elapsed += 15000;
-    tick();
-    assert.equal(notices.at(-1), 'web.login.paused', 'no late notice from the old form');
+    expectNow(() => tick(), () => notices.at(-1), 'web.login.paused', 'no late notice from the old form');
 
     let posts = 0;
     const token = 'a'.repeat(63);
@@ -2271,8 +2207,7 @@ async function jobsLogin() {
         app.api.connectSSE();
     }
     browser += day;
-    reload();
-    assert.equal(app.api.token, replacement);
+    expectNow(() => reload(), () => app.api.token, replacement);
     assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + replacement);
     client.fetch = async () => ({status: 401});
     await assert.rejects(app.api.get('/deneb/print_jobs'));
@@ -2314,8 +2249,7 @@ async function jobsLogin() {
     assert.equal(stored.get('deneb_token'), token);
     assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + token);
     browser += 30 * day;
-    reload();
-    assert.equal(stored.has('deneb_token'), false);
+    expectNow(() => reload(), () => stored.has('deneb_token'), false);
     assert.equal(streams.at(-1), '/api/v1/deneb/events');
 }
 jobsLogin().catch(error => { console.error(error); process.exitCode = 1; });
@@ -2461,11 +2395,9 @@ async function passwordMessages() {
         elements.content.hidden = page === 11;
         app.ui.newError = false;
         app.ui.showError('Fixture');
-        app.ui.clearError(last);
-        assert.deepEqual(shown(), ['Fixture']);
+        expectList(() => app.ui.clearError(last), () => shown(), ['Fixture']);
         client.document.activeElement = dismiss;
-        press(dismiss);
-        assert.deepEqual(shown(), []);
+        expectList(() => press(dismiss), () => shown(), []);
         assert.equal(client.document.activeElement, focused);
         assert.equal(inPage, page);
     }
