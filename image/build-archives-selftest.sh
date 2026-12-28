@@ -98,16 +98,17 @@ for input in "${inputs[@]}"; do
     [ "$splash_host" = "$(archive_host_patches_sha256 "$splash_dir")" ] || fail "$input invalidated host tools"
 done
 
-expect_patch_outside_tools() {
-    if archive_patch_reaches_host_tools "$tmp/one.patch"; then
-        fail "$1"
-    fi
+check_patch() {
+    local expected=$1 actual=outside
+    archive_patch_reaches_host_tools "$tmp/one.patch" && actual=reaches
+    [[ $actual == "$expected" ]] || fail "expected $expected for $2"
 }
 
-patch_reaches() {
-    write_patch "$tmp/one.patch" "$@"
-    archive_patch_reaches_host_tools "$tmp/one.patch"
+check_diff() {
+    printf '%b' "$2" > "$tmp/one.patch"
+    check_patch reaches "$1"
 }
+
 for path in \
     package/Makefile \
     package/network/services/hostapd/Makefile \
@@ -122,7 +123,7 @@ for path in \
     target/linux/ramips/mt76x8/config-6.12
 do
     write_patch "$tmp/one.patch" "$path"
-    expect_patch_outside_tools "a patch to $path counts as reaching the tools"
+    check_patch outside "$path"
 done
 for path in \
     rules.mk \
@@ -151,17 +152,15 @@ for path in \
     target/linux/ramips/image/../Makefile \
     ../outside
 do
-    if ! patch_reaches "$path"; then
-        fail "a patch to $path does not count as reaching the tools"
-    fi
+    write_patch "$tmp/one.patch" "$path"
+    check_patch reaches "$path"
 done
 # One path that reaches the tools is enough.
-if ! patch_reaches package/Makefile tools/Makefile package/base-files/Makefile; then
-    fail "a patch to a package and to tools/ does not count as reaching the tools"
-fi
+write_patch "$tmp/one.patch" package/Makefile tools/Makefile package/base-files/Makefile
+check_patch reaches "a patch to a package and to tools/"
 # A new file and a deleted file name /dev/null on one side.
 printf -- '--- /dev/null\n+++ b/package/new/Makefile\n@@ -0,0 +1 @@\n+new\n--- a/package/old/Makefile\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n' > "$tmp/one.patch"
-expect_patch_outside_tools "a patch that adds and deletes package files counts as reaching the tools"
+check_patch outside "package files added and deleted"
 printf -- '--- /dev/null\n+++ b/tools/new/Makefile\n@@ -0,0 +1 @@\n+new\n' > "$tmp/one.patch"
 archive_patch_reaches_host_tools "$tmp/one.patch" ||
     fail "a patch that adds a file under tools/ does not count as reaching the tools"
@@ -185,31 +184,23 @@ index 0123456..89abcde 100644
 PATCH
 # The signature line of git ends with a space.
 printf -- '-- \n2.43.0\n' >> "$tmp/one.patch"
-expect_patch_outside_tools "a git format-patch for a package counts as reaching the tools"
+check_patch outside "a git format-patch for a package"
 # File times after the name, as "diff -u" writes them.
 printf -- '--- a/package/Makefile\t2026-01-01 00:00:00\n+++ b/package/Makefile\t2026-01-02 00:00:00\n@@ -1 +1 @@\n-old\n+new\n' > "$tmp/one.patch"
-expect_patch_outside_tools "file times in the headers made a package patch count as reaching the tools"
+check_patch outside "package patch with file times in the headers"
 # A removed line that looks like a file header can only add a path.
 printf -- '--- a/package/Makefile\n+++ b/package/Makefile\n@@ -1,2 +1 @@\n--- a/tools/Makefile\n keep\n' > "$tmp/one.patch"
 archive_patch_reaches_host_tools "$tmp/one.patch" ||
     fail "a line that reads like a header for tools/ was not counted"
-# Patches whose paths cannot all be read from file headers.
-: > "$tmp/one.patch"
-archive_patch_reaches_host_tools "$tmp/one.patch" || fail "an empty patch does not count as reaching the tools"
-printf 'no file header here\n' > "$tmp/one.patch"
-archive_patch_reaches_host_tools "$tmp/one.patch" || fail "a patch without file headers does not count as reaching the tools"
-printf 'diff --git a/package/a b/package/b\nsimilarity index 100%%\nrename from package/a\nrename to package/b\n' > "$tmp/one.patch"
-archive_patch_reaches_host_tools "$tmp/one.patch" || fail "a rename does not count as reaching the tools"
-printf 'diff --git a/package/a file b/package/a file\n--- a/package/a file\n+++ b/package/a file\n@@ -1 +1 @@\n-old\n+new\n' > "$tmp/one.patch"
-archive_patch_reaches_host_tools "$tmp/one.patch" || fail "a diff --git line with spaces in a name does not count as reaching the tools"
-printf 'diff --git a/package/a.bin b/package/a.bin\nGIT binary patch\nliteral 0\n' > "$tmp/one.patch"
-archive_patch_reaches_host_tools "$tmp/one.patch" || fail "a binary patch does not count as reaching the tools"
-printf 'diff --git a/tools/run.sh b/tools/run.sh\nold mode 100644\nnew mode 100755\n' > "$tmp/one.patch"
-archive_patch_reaches_host_tools "$tmp/one.patch" || fail "a mode change under tools/ does not count as reaching the tools"
-printf 'Index: package/Makefile\n--- a/package/Makefile\n+++ b/package/Makefile\n@@ -1 +1 @@\n-old\n+new\n' > "$tmp/one.patch"
-archive_patch_reaches_host_tools "$tmp/one.patch" || fail "a patch with an Index line does not count as reaching the tools"
-printf -- '*** a/package/Makefile\n--- b/package/Makefile\n***************\n*** 1 ****\n! old\n--- 1 ----\n! new\n' > "$tmp/one.patch"
-archive_patch_reaches_host_tools "$tmp/one.patch" || fail "a context diff does not count as reaching the tools"
+# Treat patches with unreadable or ambiguous paths as host changes.
+check_diff "an empty patch" ''
+check_diff "a patch without file headers" 'no file header here\n'
+check_diff "a rename" 'diff --git a/package/a b/package/b\nsimilarity index 100%\nrename from package/a\nrename to package/b\n'
+check_diff "a diff --git line with spaces in a name" 'diff --git a/package/a file b/package/a file\n--- a/package/a file\n+++ b/package/a file\n@@ -1 +1 @@\n-old\n+new\n'
+check_diff "a binary patch" 'diff --git a/package/a.bin b/package/a.bin\nGIT binary patch\nliteral 0\n'
+check_diff "a mode change under tools/" 'diff --git a/tools/run.sh b/tools/run.sh\nold mode 100644\nnew mode 100755\n'
+check_diff "a patch with an Index line" 'Index: package/Makefile\n--- a/package/Makefile\n+++ b/package/Makefile\n@@ -1 +1 @@\n-old\n+new\n'
+check_diff "a context diff" '*** a/package/Makefile\n--- b/package/Makefile\n***************\n*** 1 ****\n! old\n--- 1 ----\n! new\n'
 
 # The identity of the tools leaves out the patches that do not reach them;
 # the identity of the build tree leaves out none.
@@ -238,14 +229,14 @@ write_patch "$tmp/patches-package-only/001-package.patch" package/Makefile
 
 other_identity=$(archive_identity commit-two "$tmp/patches" "$tmp/config" /work)
 [ "$identity" != "$other_identity" ] || fail "another OpenWrt commit kept the identity"
-[ "$identity" != "$(archive_identity commit-one "$tmp/patches-changed" "$tmp/config" /work)" ] ||
-    fail "a changed patch kept the identity"
-[ "$identity" != "$(archive_identity commit-one "$tmp/patches-none" "$tmp/config" /work)" ] ||
-    fail "removing the patches kept the identity"
-[ "$identity" != "$(archive_identity commit-one "$tmp/patches" "$tmp/config-compiler" /work)" ] ||
-    fail "another compiler version kept the identity"
-[ "$identity" != "$(archive_identity commit-one "$tmp/patches" "$tmp/config" /elsewhere)" ] ||
-    fail "another work directory kept the identity"
+check_invalidation() {
+    [ "$identity" != "$(archive_identity commit-one "$tmp/$1" "$tmp/$2" "$3")" ] ||
+        fail "archive identity did not change for $*"
+}
+check_invalidation patches-changed config /work
+check_invalidation patches-none config /work
+check_invalidation patches config-compiler /work
+check_invalidation patches config /elsewhere
 if archive_identity commit-one "$tmp/patches" "$tmp/config-no-toolchain" /work > /dev/null 2>&1; then
     fail "a configuration without toolchain options got an identity"
 fi
@@ -275,25 +266,27 @@ cache="$tmp/cache"
 mkdir -p "$cache"
 [ "$(archive_state "$cache" host-tools "$identity")" = missing ] || fail "an empty directory is not reported missing"
 
-host_tools_archive_write "$work" "$cache" "$identity" || fail "writing the archive failed"
-[ "$(archive_state "$cache" host-tools "$identity")" = usable ] || fail "a fresh archive is not usable by the same build"
-[ "$(archive_state "$cache" host-tools "$other_identity")" = different ] ||
-    fail "an archive of another build is not reported different"
-[ -z "$(find "$cache" -mindepth 1 ! -name host-tools.tar ! -name host-tools.id)" ] ||
-    fail "writing the archive left other files behind"
+# Both archives must include the toolchain stamps and compiler, reject
+# a different identity and leave only their tar and identity files.
+check_archive() {
+    local dir=$1 kind=$2 wanted
+    shift 2
+    [[ $(archive_state "$dir" "$kind" "$identity") == usable ]] || fail "unusable $kind"
+    [[ $(archive_state "$dir" "$kind" "$other_identity") == different ]] || fail "accepted another $kind build"
+    [[ -z $(find "$dir" -mindepth 1 ! -name "$kind.tar" ! -name "$kind.id") ]] || fail "extra $kind files"
+    members=$(tar -tf "$dir/$kind.tar")
+    for wanted in build_dir/host/m4-1.4.19/.built build_dir/toolchain-test/gcc-14.3.0/.built \
+        staging_dir/toolchain-test/bin/cc "$@"; do
+        grep -Fxq "$wanted" <<< "$members" || fail "$kind archive lacks $wanted"
+    done
+}
 
-members=$(tar -tf "$cache/host-tools.tar")
-for wanted in \
-    build_dir/host/m4-1.4.19/.built \
-    build_dir/toolchain-test/gcc-14.3.0/.built \
+host_tools_archive_write "$work" "$cache" "$identity" || fail "writing the archive failed"
+check_archive "$cache" host-tools \
     build_dir/toolchain-test/gcc-link \
     staging_dir/host/bin/tool \
     staging_dir/host/stamp/.m4_installed \
-    staging_dir/toolchain-test/bin/cc \
     staging_dir/toolchain-test/stamp/.gcc_installed
-do
-    grep -Fxq "$wanted" <<< "$members" || fail "archive lacks $wanted"
-done
 if grep -Eq 'large\.o|gcc-14\.3\.0/\.config' <<< "$members"; then
     fail "archive holds toolchain build files that are not stamps"
 fi
@@ -385,17 +378,7 @@ fi
 mkdir -p "$work/bin/targets/test"
 printf 'image\n' > "$work/bin/targets/test/image.bin"
 build_tree_archive_write "$work" "$tree_cache" "$identity" || fail "writing the build tree archive failed"
-[ "$(archive_state "$tree_cache" build-tree "$identity")" = usable ] || fail "a fresh build tree archive is not usable"
-[ "$(archive_state "$tree_cache" build-tree "$other_identity")" = different ] ||
-    fail "a build tree archive of another build is not reported different"
-[ -z "$(find "$tree_cache" -mindepth 1 ! -name build-tree.tar ! -name build-tree.id)" ] ||
-    fail "writing the build tree archive left other files behind"
-
-members=$(tar -tf "$tree_cache/build-tree.tar")
-for wanted in \
-    build_dir/host/m4-1.4.19/.built \
-    build_dir/toolchain-test/gcc-14.3.0/.built \
-    staging_dir/toolchain-test/bin/cc \
+check_archive "$tree_cache" build-tree \
     build_dir/target-test/linux-test/linux-6.12/.prepared_0123 \
     build_dir/target-test/linux-test/linux-6.12/include/config/EXAMPLE \
     build_dir/target-test/linux-test/linux-6.12/built-in.a \
@@ -403,9 +386,6 @@ for wanted in \
     staging_dir/target-test/stamp/.dropbear_installed \
     staging_dir/target-test/usr/lib/libexample.so \
     bin/targets/test/image.bin
-do
-    grep -Fxq "$wanted" <<< "$members" || fail "build tree archive lacks $wanted"
-done
 if grep -Eq 'large\.o|\.dep_files' <<< "$members"; then
     fail "build tree archive holds toolchain objects or the kernel file list"
 fi
@@ -501,19 +481,17 @@ mark_identity=$(archive_identity commit-one "$tmp/patches" "$tmp/config" /work)
 mark_patched=$(archive_identity commit-one "$tmp/patches-changed" "$tmp/config" /work)
 [ "$mark_identity" != "$mark_patched" ] || fail "the two identities for the work directory record are equal"
 mkdir -p "$tmp/w-mark"
-[ "$(work_dir_tools_state "$tmp/w-mark" "$mark_identity")" = unmarked ] ||
-    fail "a work directory without a record is not reported as unmarked"
+check_record() {
+    [[ $(work_dir_tools_state "$tmp/w-mark" "$1") == "$2" ]] || fail "expected $2 for $3"
+}
+check_record "$mark_identity" unmarked "a new work directory"
 work_dir_tools_mark "$tmp/w-mark" "$mark_identity"
-[ "$(work_dir_tools_state "$tmp/w-mark" "$mark_identity")" = same ] ||
-    fail "a work directory is not recognised by the identity recorded in it"
-[ "$(work_dir_tools_state "$tmp/w-mark" "$mark_patched")" = different ] ||
-    fail "a patch that reaches the toolchain does not make the recorded tools different"
+check_record "$mark_identity" same "the recorded identity"
+check_record "$mark_patched" different "a patch that reaches the toolchain"
 work_dir_tools_mark "$tmp/w-mark" "$mark_patched"
-[ "$(work_dir_tools_state "$tmp/w-mark" "$mark_identity")" = different ] ||
-    fail "a second record does not replace the first"
+check_record "$mark_identity" different "a replaced record"
 : > "$tmp/w-mark/$WORK_DIR_TOOLS_ID"
-[ "$(work_dir_tools_state "$tmp/w-mark" "$mark_identity")" = different ] ||
-    fail "an empty record is taken for a matching one"
+check_record "$mark_identity" different "an empty record"
 
 # A work directory is prepared the same way every time. A patch that
 # creates a file must apply again after an earlier build applied it.

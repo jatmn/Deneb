@@ -4,6 +4,7 @@
 #include "config.h"
 #include "diagnostics_log.h"
 
+#include "fixture_file.h"
 #include <assert.h>
 #include <errno.h>
 #include <limits.h>
@@ -78,23 +79,20 @@ static struct stat log_stat(const char *path)
 
 static int log_contains(const char *path, const char *fragment)
 {
-    char line[2048];
-    FILE *file = fopen(path, "r");
-    assert(file);
-    int found = 0;
-    while (fgets(line, sizeof(line), file)) {
-        assert(line[strlen(line) - 1] == '\n');
-        found |= strstr(line, fragment) != NULL;
-    }
-    assert(!ferror(file));
-    assert(fclose(file) == 0);
-    return found;
+    return fixture_contains(path, fragment, true);
 }
 
 static void remove_log(const char *path)
 {
     if (unlink(path) != 0)
         assert(errno == ENOENT);
+}
+
+static void close_primary(const char *other)
+{
+    deneb_diagnostics_log_close();
+    remove_log(PRIMARY);
+    remove_log(other);
 }
 
 /* Numbered records of `width` bytes, including the newline. */
@@ -183,6 +181,13 @@ static void test_continuous_rotation(const char *path, const char *archive)
     remove_log(archive);
 }
 
+static void expect_recovery(const char *path, unsigned line, const char *detail)
+{
+    fixture_seconds += 61;
+    emit_fault(line, detail);
+    assert(log_contains(path, detail));
+}
+
 static void test_legacy_and_external_rotation(void)
 {
     FILE *legacy = fopen(PRIMARY, "w");
@@ -199,15 +204,11 @@ static void test_legacy_and_external_rotation(void)
            log_contains(PRIMARY PREVIOUS, "last useful legacy fault"));
     assert(rename(PRIMARY, PRIMARY ".external") == 0);
     off_t external_bytes = log_stat(PRIMARY ".external").st_size;
-    fixture_seconds += 61;
-    emit_fault(1, "fault after external rename");
-    assert(log_contains(PRIMARY, "fault after external rename"));
+    expect_recovery(PRIMARY, 1, "fault after external rename");
     assert(log_stat(PRIMARY ".external").st_size == external_bytes);
 
     assert(truncate(PRIMARY, 0) == 0);
-    fixture_seconds += 61;
-    emit_fault(2, "fault after external truncate");
-    assert(log_contains(PRIMARY, "fault after external truncate"));
+    expect_recovery(PRIMARY, 2, "fault after external truncate");
     assert(!log_contains(PRIMARY, "fault after external rename"));
 
     /* Rotation tools often rename the log and create an empty replacement. */
@@ -215,13 +216,9 @@ static void test_legacy_and_external_rotation(void)
     FILE *created = fopen(PRIMARY, "w");
     assert(created && fclose(created) == 0);
     off_t rotated_bytes = log_stat(PRIMARY ".rotated").st_size;
-    fixture_seconds += 61;
-    emit_fault(3, "fault after rename and create");
-    assert(log_contains(PRIMARY, "fault after rename and create"));
+    expect_recovery(PRIMARY, 3, "fault after rename and create");
     assert(log_stat(PRIMARY ".rotated").st_size == rotated_bytes);
-    deneb_diagnostics_log_close();
-    remove_log(PRIMARY);
-    remove_log(PRIMARY PREVIOUS);
+    close_primary(PRIMARY PREVIOUS);
     remove_log(PRIMARY ".external");
     remove_log(PRIMARY ".rotated");
 }
@@ -275,9 +272,7 @@ static void test_clip_boundaries(void)
     assert(active.st_size <= LIMIT / 2 && previous.st_size <= LIMIT / 2);
     assert(first_record(PRIMARY) == 376);
     assert(first_record(PRIMARY PREVIOUS) == 176);
-    deneb_diagnostics_log_close();
-    remove_log(PRIMARY);
-    remove_log(PRIMARY PREVIOUS);
+    close_primary(PRIMARY PREVIOUS);
 }
 
 static void test_clip_failure(void)
@@ -309,9 +304,7 @@ static void test_clip_failure(void)
         deneb_diagnostics_log_close();
         assert(deneb_diagnostics_log_open(NULL) == 0);
         (void)first_record(PRIMARY);
-        deneb_diagnostics_log_close();
-        remove_log(PRIMARY);
-        remove_log(PRIMARY PREVIOUS);
+        close_primary(PRIMARY PREVIOUS);
         remove_log(FALLBACK);
     }
 
@@ -324,9 +317,7 @@ static void test_clip_failure(void)
     assert(first_record(PRIMARY) == 0);
     assert(log_contains(PRIMARY, "L00255 "));
     assert(!log_contains(PRIMARY, "L00256 "));
-    deneb_diagnostics_log_close();
-    remove_log(PRIMARY);
-    remove_log(FALLBACK);
+    close_primary(FALLBACK);
 }
 
 static void test_oversize_in_place(void)
@@ -356,31 +347,33 @@ static void test_oversize_in_place(void)
     remove_log(PRIMARY);
 }
 
-static void test_write_failure(void)
+static struct rlimit limit_writes(rlim_t size)
 {
     struct rlimit saved;
     assert(getrlimit(RLIMIT_FSIZE, &saved) == 0);
+    struct rlimit limit = { .rlim_cur = size, .rlim_max = saved.rlim_max };
+    assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+    return saved;
+}
+
+static void test_write_failure(void)
+{
     assert(signal(SIGXFSZ, SIG_IGN) != SIG_ERR);
     assert(deneb_diagnostics_log_open(NULL) == 0);
     for (unsigned int i = 1; i <= 8; i++)
         emit_fault(i, "primary fault retained under write failure");
 
     off_t original_size = log_stat(PRIMARY).st_size;
-    struct rlimit limit = { .rlim_cur = (rlim_t)original_size + 8,
-                            .rlim_max = saved.rlim_max };
-    assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+    struct rlimit saved = limit_writes((rlim_t)original_size + 8);
     emit_fault(9, "fault sent to fallback after a partial write");
     assert(log_stat(PRIMARY).st_size == original_size);
     assert(log_contains(PRIMARY, "native.jobLine=8 "));
     assert(log_contains(FALLBACK, "fault sent to fallback after a partial write"));
 
-    limit.rlim_cur = (rlim_t)log_stat(FALLBACK).st_size;
-    assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+    limit_writes((rlim_t)log_stat(FALLBACK).st_size);
     emit_fault(10, "fault while fallback cannot write");
     assert(setrlimit(RLIMIT_FSIZE, &saved) == 0);
-    fixture_seconds += 61;
-    emit_fault(11, "fault after storage recovers");
-    assert(log_contains(PRIMARY, "fault after storage recovers"));
+    expect_recovery(PRIMARY, 11, "fault after storage recovers");
     assert(!log_contains(FALLBACK, "fault after storage recovers"));
     assert(!log_contains(FALLBACK, "fault while fallback cannot write"));
     deneb_diagnostics_log_close();
@@ -388,27 +381,18 @@ static void test_write_failure(void)
     assert(deneb_diagnostics_log_open(NULL) == 0);
     emit_fault(12, "fault after reopening primary");
     assert(log_contains(PRIMARY, "fault after reopening primary"));
-    deneb_diagnostics_log_close();
-    remove_log(PRIMARY);
-    remove_log(FALLBACK);
+    close_primary(FALLBACK);
 }
 
 static void test_copytruncate_and_short_write(void)
 {
-    struct rlimit saved;
-    assert(getrlimit(RLIMIT_FSIZE, &saved) == 0);
     assert(deneb_diagnostics_log_open(NULL) == 0);
     for (unsigned int i = 1; i <= 4; i++)
         emit_fault(i, "fault before external truncation");
 
-    FILE *replaced = fopen(PRIMARY, "w");
-    assert(replaced);
-    assert(fputs("last complete line after truncation\n", replaced) >= 0);
-    assert(fclose(replaced) == 0);
+    put(PRIMARY, "last complete line after truncation\n");
     off_t boundary = log_stat(PRIMARY).st_size;
-    struct rlimit limit = { .rlim_cur = (rlim_t)boundary + 8,
-                            .rlim_max = saved.rlim_max };
-    assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+    struct rlimit saved = limit_writes((rlim_t)boundary + 8);
     /* Leave the monotonic clock unchanged so the byte counter is stale. */
     emit_fault(5, "fault during short write");
     assert(setrlimit(RLIMIT_FSIZE, &saved) == 0);
@@ -416,33 +400,23 @@ static void test_copytruncate_and_short_write(void)
     assert(log_contains(PRIMARY, "last complete line after truncation"));
 
     /* A stopped process may have left part of an event on an earlier run. */
-    FILE *incomplete = fopen(PRIMARY, "a");
-    assert(incomplete);
-    assert(fputs("interrupted diagnostic", incomplete) >= 0);
-    assert(fclose(incomplete) == 0);
+    put_text(PRIMARY, "a", "interrupted diagnostic");
     assert(deneb_diagnostics_log_open(NULL) == 0);
     emit_fault(6, "fault after short write and reopen");
     assert(log_contains(PRIMARY, "last complete line after truncation"));
     assert(log_contains(PRIMARY, "fault after short write and reopen"));
     assert(!log_contains(PRIMARY, "interrupted diagnostic"));
-    deneb_diagnostics_log_close();
-    remove_log(PRIMARY);
-    remove_log(FALLBACK);
+    close_primary(FALLBACK);
 }
 
 static void test_custom_write_failure(void)
 {
     const char *path = "primary/custom.log";
-    struct rlimit saved;
-    assert(getrlimit(RLIMIT_FSIZE, &saved) == 0);
     assert(deneb_diagnostics_log_open(path) == 0);
-    struct rlimit limit = { .rlim_cur = 0, .rlim_max = saved.rlim_max };
-    assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+    struct rlimit saved = limit_writes(0);
     emit_fault(1, "failed custom fault");
     assert(setrlimit(RLIMIT_FSIZE, &saved) == 0);
-    fixture_seconds += 61;
-    emit_fault(2, "custom fault after recovery");
-    assert(log_contains(path, "custom fault after recovery"));
+    expect_recovery(path, 2, "custom fault after recovery");
     assert(!log_stat(PRIMARY).st_ino);
     assert(!log_stat(FALLBACK).st_ino);
     deneb_diagnostics_log_close();

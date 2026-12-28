@@ -22,30 +22,9 @@ fail() {
 }
 
 # Decode a PNG on stdin back to the PPM form deneb-ui writes.
-cat > "$work_dir/png-to-ppm.c" <<'EOF'
-#include <stdio.h>
-
-#include "lodepng.h"
-
-int main(void)
-{
-    static unsigned char png[1u << 20];
-    unsigned char *rgb = NULL;
-    unsigned width = 0;
-    unsigned height = 0;
-    size_t size = fread(png, 1, sizeof(png), stdin);
-    size_t pixels;
-
-    if (lodepng_decode24(&rgb, &width, &height, png, size) != 0)
-        return 1;
-    pixels = (size_t)width * height * 3u;
-    printf("P6\n%u %u\n255\n", width, height);
-    return fwrite(rgb, 1, pixels, stdout) == pixels ? 0 : 1;
-}
-EOF
 
 cc -O2 -DLODEPNG_NO_COMPILE_ENCODER -DLODEPNG_NO_COMPILE_DISK -DLODEPNG_NO_COMPILE_CPP \
-    -I"$lodepng_dir" -o "$work_dir/png-to-ppm" "$work_dir/png-to-ppm.c" "$lodepng_dir/lodepng.c"
+    -I"$lodepng_dir" -o "$work_dir/png-to-ppm" "$repo_root/tools/fixtures/png-to-ppm.c" "$lodepng_dir/lodepng.c"
 cc -O2 -DLODEPNG_NO_COMPILE_DECODER -DLODEPNG_NO_COMPILE_DISK -DLODEPNG_NO_COMPILE_CPP \
     -I"$lodepng_dir" -o "$work_dir/ppm-to-png" \
     "$repo_root/tools/ppm-to-png.c" "$lodepng_dir/lodepng.c"

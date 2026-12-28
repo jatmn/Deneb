@@ -5,6 +5,7 @@
 #include "diagnostics_sd.h"
 #include "sd_card.h"
 
+#include "fixture_file.h"
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>
@@ -134,15 +135,7 @@ static off_t bytes(const char *path)
 
 static bool contains(const char *path, const char *marker)
 {
-    FILE *file = fopen(path, "r");
-    assert(file);
-    bool found = false;
-    char buf[2048];
-    while (fgets(buf, sizeof(buf), file))
-        if (strstr(buf, marker))
-            found = true;
-    assert(!ferror(file) && !fclose(file));
-    return found;
+    return fixture_contains(path, marker, false);
 }
 
 static unsigned descriptor_count(void)
@@ -178,8 +171,7 @@ int __wrap_renameat2(int from, const char *old, int to, const char *name, unsign
     assert(from == to && flags == RENAME_NOREPLACE);
     if (occupy_backup && !strcmp(name, DENEB_SD_LOG_NAME DENEB_DIAG_PREVIOUS_SUFFIX)) {
         occupy_backup = false;
-        FILE *other = fopen(PREVIOUS, "wx");
-        assert(other && fputs("private\n", other) >= 0 && !fclose(other));
+        put_text(PREVIOUS, "wx", "private\n");
     }
     if (fail_move && !--fail_move) {
         errno = EIO;
@@ -199,6 +191,12 @@ ssize_t __wrap_pwrite(int fd, const void *data, size_t length, off_t offset)
     return __real_pwrite(fd, data, length, offset);
 }
 
+static void replace_current(void)
+{
+    assert(!rename(CURRENT, "old.log"));
+    assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+}
+
 ssize_t __real_pread(int fd, void *data, size_t length, off_t offset);
 ssize_t __wrap_pread(int fd, void *data, size_t length, off_t offset)
 {
@@ -210,8 +208,7 @@ ssize_t __wrap_pread(int fd, void *data, size_t length, off_t offset)
     ssize_t n = __real_pread(fd, data, length, offset);
     if (replace_after_read && n > (ssize_t)sizeof(DENEB_SD_LOG_HEADER)) {
         replace_after_read = false;
-        assert(!rename(CURRENT, "old.log"));
-        assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+        replace_current();
     }
     return n;
 }
@@ -226,8 +223,7 @@ ssize_t __wrap_write(int fd, const void *data, size_t length)
     ssize_t n = __real_write(fd, data, length);
     if (replace_after_write && n > 0) {
         replace_after_write = false;
-        assert(!rename(CURRENT, "old.log"));
-        assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+        replace_current();
     }
     return n;
 }
@@ -261,10 +257,8 @@ int __wrap_fsync(int fd)
         assert(!rename(swap_slot, "original") || errno == ENOENT);
         assert(!rename("replacement", swap_slot));
     }
-    if (syncs == 1 && replace_log) {
-        assert(!rename(CURRENT, "old.log"));
-        assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
-    }
+    if (syncs == 1 && replace_log)
+        replace_current();
     if (syncs == 3 && replace_dir) {
         assert(!rename(LOGS, "old-dir") && !mkdir(LOGS, 0700));
     }
@@ -278,8 +272,10 @@ static bool attempt(void)
     return session_main(2, args) == 0;
 }
 
-static void expect_probe_failure(const char *expected)
+static void expect_probe_failure(unsigned failed_sync, const char *expected)
 {
+    syncs = 0;
+    fail_sync = failed_sync;
     assert(!fflush(stdout));
     int saved = dup(STDOUT_FILENO);
     FILE *result = tmpfile();
@@ -292,6 +288,8 @@ static void expect_probe_failure(const char *expected)
     const char *status = strstr(line, "log_probe=");
     assert(status && !strcmp(status, expected));
     assert(!fclose(result));
+    assert(!failed_sync || syncs == failed_sync);
+    fail_sync = 0;
 }
 
 static void failed_open_tests(void)
@@ -305,8 +303,7 @@ static void failed_open_tests(void)
     for (int i = 0; i < 8; ++i)
         assert(deneb_sd_log_probe() < 0);
     assert(descriptor_count() == before);
-    file = fopen(PREVIOUS, "w");
-    assert(file && fputs(DENEB_SD_LOG_HEADER "previous\n", file) >= 0 && !fclose(file));
+    put(PREVIOUS, DENEB_SD_LOG_HEADER "previous\n");
     /* Both pins succeed before the log opener fails reading the tail. */
     for (int i = 0; i < 8; ++i) {
         fail_tail_read = true;
@@ -345,10 +342,7 @@ static void session_tests(void)
     assert(!close(open(orphan, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     const off_t probe_size = sizeof("event=storage_probe component=deneb-printsvc\n") - 1;
     for (unsigned i = 1; i <= 3; i++) {
-        syncs = 0;
-        fail_sync = i;
-        expect_probe_failure(i == 1 ? "log_probe=failed\n" : "log_probe=unconfirmed\n");
-        assert(syncs == i);
+        expect_probe_failure(i, i == 1 ? "log_probe=failed\n" : "log_probe=unconfirmed\n");
         if (i == 1) {
             assert(access(CURRENT, F_OK) && errno == ENOENT);
         } else {
@@ -361,25 +355,20 @@ static void session_tests(void)
     assert(!bytes(orphan) && !unlink(orphan));
     /* A direct append is already visible before even its first sync. */
     off_t length = bytes(CURRENT);
-    syncs = 0;
-    fail_sync = 1;
-    expect_probe_failure("log_probe=unconfirmed\n");
-    assert(syncs == 1 && bytes(CURRENT) == length + probe_size);
-    fail_sync = 0;
-    syncs = 0;
+    expect_probe_failure(1, "log_probe=unconfirmed\n");
+    assert(bytes(CURRENT) == length + probe_size);
     replace_log = true;
-    expect_probe_failure("log_probe=unconfirmed\n");
+    expect_probe_failure(0, "log_probe=unconfirmed\n");
     assert(!bytes(CURRENT) && !unlink("old.log"));
     replace_log = false;
     assert(!attempt() && !bytes(CURRENT) && !unlink(CURRENT));
-    syncs = 0;
     replace_dir = true;
-    expect_probe_failure("log_probe=unconfirmed\n");
+    expect_probe_failure(0, "log_probe=unconfirmed\n");
     assert(access(CURRENT, F_OK));
     assert(!rmdir(LOGS) && !rename("old-dir", LOGS));
     replace_dir = false;
     stale_at = checks + 2;
-    expect_probe_failure("log_probe=unconfirmed\n");
+    expect_probe_failure(0, "log_probe=unconfirmed\n");
     assert(!ready);
     ready = true;
     syncs = 0;
@@ -560,8 +549,7 @@ static void service_shutdown(void)
     check_blocked_start(argv);
     assert(!fflush(stderr) && contains("startup", "diagnostics unavailable at startup"));
     assert(contains("startup", blocked_reason));
-    FILE *hex = fopen("controller.hex", "wx");
-    assert(hex && fputs("fixture", hex) >= 0 && !fclose(hex));
+    put_text("controller.hex", "wx", "fixture");
     blocked_reason = "No matching controller firmware receipt";
     check_blocked_start(argv);
     assert(!fflush(stderr) && contains("startup", blocked_reason));
@@ -650,16 +638,12 @@ static void queue_recovery(void)
     /* A rejected packet must leave this same status eligible immediately.
      * A successful retry must restore the usual heartbeat suppression. */
     before = sends;
-    drop_next = true;
-    deneb_diagnostics_log_status(&status, 0);
-    assert(!drop_next && sends == before + 1);
-    drop_next = true;
-    deneb_diagnostics_log_status(&status, 0);
-    assert(!drop_next && sends == before + 2);
-    deneb_diagnostics_log_status(&status, 0);
-    assert(sends == before + 3);
-    deneb_diagnostics_log_status(&status, 0);
-    assert(sends == before + 3);
+    const unsigned expected_sends[] = {1, 2, 3, 3};
+    for (size_t i = 0; i < sizeof(expected_sends) / sizeof(*expected_sends); ++i) {
+        drop_next = i < 2;
+        deneb_diagnostics_log_status(&status, 0);
+        assert(!drop_next && sends == before + expected_sends[i]);
+    }
     finish_writer();
     assert(!fflush(stderr) && dup2(saved, STDERR_FILENO) >= 0 && !close(saved));
     rewind(report);
@@ -893,17 +877,12 @@ static void recover_first_record(void)
      * leaves only the recovered record, without appending the new probe. */
     unsigned before = descriptor_count();
     off_t length = bytes(path);
-    syncs = 0;
-    fail_sync = 1;
-    expect_probe_failure("log_probe=failed\n");
-    assert(syncs == 1 && access(CURRENT, F_OK) && bytes(path) == length);
-    syncs = 0;
-    fail_sync = 2;
-    expect_probe_failure("log_probe=skipped log_recovery=unconfirmed\n");
-    assert(syncs == 2 && access(path, F_OK) && errno == ENOENT);
+    expect_probe_failure(1, "log_probe=failed\n");
+    assert(access(CURRENT, F_OK) && bytes(path) == length);
+    expect_probe_failure(2, "log_probe=skipped log_recovery=unconfirmed\n");
+    assert(access(path, F_OK) && errno == ENOENT);
     assert(bytes(CURRENT) == length && contains(CURRENT, "recovered=yes"));
     assert(!contains(CURRENT, "event=storage_probe") && descriptor_count() == before);
-    fail_sync = 0;
     assert(!rename(CURRENT, path));
 #endif
     assert(attempt() && contains(CURRENT, "recovered=yes"));
@@ -911,8 +890,7 @@ static void recover_first_record(void)
     assert(!unlink(CURRENT));
     /* Without a complete record, preserve all 16 slots. Freeing just one
      * must allow the next attempt to publish without touching the rest. */
-    FILE *header = fopen(path, "wx");
-    assert(header && fputs(DENEB_SD_LOG_HEADER, header) >= 0 && !fclose(header));
+    put_text(path, "wx", DENEB_SD_LOG_HEADER);
     assert(!attempt() && access(CURRENT, F_OK));
     assert(bytes(path) == sizeof(DENEB_SD_LOG_HEADER) - 1);
     assert(!unlink(path) && attempt() && !unlink(CURRENT));
@@ -948,8 +926,7 @@ int main(void)
     assert(!chmod(LOGS, 0702) && !attempt() && access(CURRENT, F_OK) && errno == ENOENT);
     assert(!chmod(LOGS, 0700));
 
-    FILE *other = fopen("unrelated", "w");
-    assert(other && fputs("not a log", other) >= 0 && !fclose(other));
+    put("unrelated", "not a log");
     const char *slots[] = {CURRENT, PREVIOUS};
     for (size_t i = 0; i < 2; ++i) {
         /* A reserved name alone cannot establish ownership on reused media. */
@@ -958,8 +935,7 @@ int main(void)
         assert(access(CURRENT, F_OK));
         /* An exported log line can match the old component filter. */
         static const char unrelated[] = "event=log_open component=deneb-printsvc\nprivate notes";
-        FILE *other_log = fopen(slots[i], "wx");
-        assert(other_log && fputs(unrelated, other_log) >= 0 && !fclose(other_log));
+        put_text(slots[i], "wx", unrelated);
         assert(!attempt() && bytes(slots[i]) == sizeof(unrelated) - 1);
         assert(contains(slots[i], "private notes") && !unlink(slots[i]));
         assert(access(CURRENT, F_OK));
@@ -967,9 +943,7 @@ int main(void)
         assert(!attempt() && !unlink(slots[i]));
         /* A valid record still must not authorize writing a second name. */
         static const char original[] = DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n";
-        FILE *valid = fopen("retained", "w");
-        assert(valid && fputs(original, valid) >= 0);
-        assert(!fclose(valid));
+        put("retained", original);
         off_t before = bytes("retained");
         assert(!rename("retained", slots[i]));
         int dir = open(LOGS, O_RDONLY | O_DIRECTORY);
@@ -1011,18 +985,15 @@ int main(void)
         assert(fputs("\nlast complete record\npartial", large) >= 0 && !fclose(large));
 #ifdef DENEB_STORAGE_SESSION
         off_t original = bytes(slots[i]);
-        fail_tail_read = true;
-        assert(!attempt() && !fail_tail_read);
-        assert(bytes(slots[i]) == original && contains(slots[i], "old record"));
-        assert(contains(slots[i], "last complete record") && contains(slots[i], "partial"));
-        interrupt_copy = true;
-        assert(!attempt() && !interrupt_copy);
-        assert(bytes(slots[i]) == original && contains(slots[i], "old record"));
-        assert(contains(slots[i], "last complete record") && contains(slots[i], "partial"));
-        fail_move = 2;
-        assert(!attempt() && !fail_move);
-        assert(bytes(slots[i]) == original && contains(slots[i], "old record"));
-        assert(contains(slots[i], "last complete record") && contains(slots[i], "partial"));
+        enum { TAIL_READ, COPY, RENAME };
+        for (int fault = TAIL_READ; fault <= RENAME; ++fault) {
+            fail_tail_read = fault == TAIL_READ;
+            interrupt_copy = fault == COPY;
+            fail_move = fault == RENAME ? 2 : 0;
+            assert(!attempt() && !fail_tail_read && !interrupt_copy && !fail_move);
+            assert(bytes(slots[i]) == original && contains(slots[i], "old record"));
+            assert(contains(slots[i], "last complete record") && contains(slots[i], "partial"));
+        }
 #endif
     }
     assert(attempt() && attempt());
@@ -1048,11 +1019,9 @@ int main(void)
     const char *targets[] = {PREVIOUS, PREVIOUS, CURRENT};
     for (size_t i = 0; i < 3; ++i) {
         if (i == 1) {
-            FILE *backup = fopen(PREVIOUS, "wx");
-            assert(backup && fputs(DENEB_SD_LOG_HEADER "prior\n", backup) >= 0 && !fclose(backup));
+            put_text(PREVIOUS, "wx", DENEB_SD_LOG_HEADER "prior\n");
         }
-        FILE *file = fopen("replacement", "wx");
-        assert(file && fputs(DENEB_SD_LOG_HEADER "private\n", file) >= 0 && !fclose(file));
+        put_text("replacement", "wx", DENEB_SD_LOG_HEADER "private\n");
         off_t size = bytes("replacement");
         swap_slot = targets[i];
         syncs = 0;

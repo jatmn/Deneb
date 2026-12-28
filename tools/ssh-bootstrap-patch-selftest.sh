@@ -155,15 +155,13 @@ EOF
         fi
     done
 
-    # Unit tests for patch_ensure_import_os (LF, CRLF, CR-only, and idempotent).
-    printf 'from __future__ import annotations\r\n\r\nimport logging\r\n' > "$u_in"
-    patch_ensure_import_os "$u_in" "$u_out"
+    # Both stock line endings must produce the same LF output.
     printf 'from __future__ import annotations\n\nimport os\nimport logging\n' > "$suite_dir/unit.want"
-    cmp -s "$u_out" "$suite_dir/unit.want"
-
-    printf 'from __future__ import annotations\r\rimport logging\r' > "$u_in"
-    patch_ensure_import_os "$u_in" "$u_out"
-    cmp -s "$u_out" "$suite_dir/unit.want"
+    for eol in '\r\n' '\r'; do
+        printf 'from __future__ import annotations%b%bimport logging%b' "$eol" "$eol" "$eol" > "$u_in"
+        patch_ensure_import_os "$u_in" "$u_out"
+        cmp -s "$u_out" "$suite_dir/unit.want"
+    done
 
     # Idempotent when import os already exists.
     patch_ensure_import_os "$u_out" "$u_in"
@@ -314,98 +312,72 @@ EOF
         fi
     }
 
-    # Stock preflight must succeed without mutating files or creating backups.
-    populate_stock_tree stock
-    cp "$cygnus_root/menu/navigator/settings/update_firmware_navigator.py" "$suite_dir/nav.before"
-    patch_stock_cygnus_files preflight
-    cmp -s "$cygnus_root/menu/navigator/settings/update_firmware_navigator.py" "$suite_dir/nav.before"
-    [ ! -e "$backup_dir" ]
+    # Keep the expected paths independent of patch_target_path.
+    navigator_file=$cygnus_root/menu/navigator/settings/update_firmware_navigator.py
+    browse_file=$cygnus_root/menu/screens/update_firmware_browse_page.py
+    root_file=$cygnus_root/menu/navigator/root_navigator.py
+    check_patched_tree() {
+        grep -Fq "('*.img', '*.IMG', '*.deneb', '*.DENEB')" "$navigator_file"
+        grep -Fq '(".IMG", ".DENEB")' "$browse_file"
+        grep -Fq 'deneb_get_started.img' "$handler_path"
+        grep -Fxq 'import os' "$handler_path"
+        grep -Fq 'Install firmware from USB' "$cygnus_root/menu/screens/update_firmware_version_page.py"
+        grep -Fq 'Deneb disables stock internet firmware update checks' "$cygnus_root/menu/screens/main_menu_page.py"
+        grep -Fq 'self.goto(MenuNavigator)' "$root_file"
+    }
 
-    # Apply patches all 6 files and writes 6 backups.
+    populate_stock_tree stock
+    cp "$navigator_file" "$suite_dir/nav.before"
+    patch_stock_cygnus_files preflight
+    cmp -s "$navigator_file" "$suite_dir/nav.before"
+    [ ! -e "$backup_dir" ]
     patch_stock_cygnus_files apply
-    grep -Fq "('*.img', '*.IMG', '*.deneb', '*.DENEB')" \
-        "$cygnus_root/menu/navigator/settings/update_firmware_navigator.py"
-    grep -Fq '(".IMG", ".DENEB")' \
-        "$cygnus_root/menu/screens/update_firmware_browse_page.py"
-    grep -Fq 'deneb_get_started.img' \
-        "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py"
-    grep -Fx 'import os' \
-        "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py" >/dev/null
-    grep -Fq 'Install firmware from USB' \
-        "$cygnus_root/menu/screens/update_firmware_version_page.py"
-    grep -Fq 'Deneb disables stock internet firmware update checks' \
-        "$cygnus_root/menu/screens/main_menu_page.py"
-    grep -Fq 'self.goto(MenuNavigator)' \
-        "$cygnus_root/menu/navigator/root_navigator.py"
+    check_patched_tree
     cmp -s "$backup_dir/update_firmware_navigator.py.orig" "$suite_dir/nav.before"
 
     # Re-running preflight and apply on already-patched files is idempotent and preserves originals.
-    cp "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py" "$suite_dir/handler.after"
+    cp "$handler_path" "$suite_dir/handler.after"
     patch_stock_cygnus_files preflight
     patch_stock_cygnus_files apply
-    cmp -s "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py" "$suite_dir/handler.after"
+    cmp -s "$handler_path" "$suite_dir/handler.after"
     cmp -s "$backup_dir/update_firmware_navigator.py.orig" "$suite_dir/nav.before"
 
-    # Already-patched CRLF and CR-only files on disk must be skipped without rewriting or creating backups.
-    for eol_mode in crlf cr; do
-        mkdir -p "$suite_dir/eol-$eol_mode"
+    # Already-patched files retain their bytes. Unpatched CR stock files
+    # must get raw CR backups, with the same working postimages as LF.
+    for eol_mode in crlf cr cr-stock; do
+        originals="$suite_dir/$eol_mode"
+        mkdir -p "$originals"
+        if [ "$eol_mode" = cr-stock ]; then populate_stock_tree stock; fi
         for key in navigator browse handler version_page main_menu root_navigator; do
             target_path=$(patch_target_path "$key")
-            if [ "$eol_mode" = crlf ]; then
-                awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' "$target_path" > "$suite_dir/eol-$eol_mode/$key.want"
-            else
-                awk '{ sub(/\r$/, ""); printf "%s\r", $0 }' "$target_path" > "$suite_dir/eol-$eol_mode/$key.want"
-            fi
-            cp "$suite_dir/eol-$eol_mode/$key.want" "$target_path"
+            awk -v mode="$eol_mode" '{ sub(/\r$/, ""); printf "%s\r%s", $0, (mode == "crlf" ? "\n" : "") }' \
+                "$target_path" > "$originals/$key"
+            cp "$originals/$key" "$target_path"
         done
         rm -rf "$backup_dir"
         patch_stock_cygnus_files preflight
-        patch_stock_cygnus_files apply
         [ ! -e "$backup_dir" ]
+        patch_stock_cygnus_files apply
+        if [ "$eol_mode" = cr-stock ]; then check_patched_tree; else [ ! -e "$backup_dir" ]; fi
         for key in navigator browse handler version_page main_menu root_navigator; do
             target_path=$(patch_target_path "$key")
-            cmp -s "$target_path" "$suite_dir/eol-$eol_mode/$key.want"
+            if [ "$eol_mode" = cr-stock ]; then
+                cmp -s "$backup_dir/$(basename "$target_path").orig" "$originals/$key"
+            else
+                cmp -s "$target_path" "$originals/$key"
+                patch_normalize_input "$target_path" "$originals/$key.lf" "$key"
+                cp "$originals/$key.lf" "$target_path"
+            fi
         done
-        # Restore LF postimages before the next EOL iteration.
-        for key in navigator browse handler version_page main_menu root_navigator; do
-            target_path=$(patch_target_path "$key")
-            patch_normalize_input "$target_path" "$suite_dir/eol-$eol_mode/$key.lf" "$key"
-            cp "$suite_dir/eol-$eol_mode/$key.lf" "$target_path"
-        done
     done
-
-    # Unpatched CR-only stock files pass preflight, patch cleanly, and preserve raw CR-only backups.
-    populate_stock_tree stock
-    mkdir -p "$suite_dir/cr-stock"
-    for key in navigator browse handler version_page main_menu root_navigator; do
-        target_path=$(patch_target_path "$key")
-        awk '{ sub(/\r$/, ""); printf "%s\r", $0 }' "$target_path" > "$suite_dir/cr-stock/$key.orig"
-        cp "$suite_dir/cr-stock/$key.orig" "$target_path"
-    done
-    patch_stock_cygnus_files preflight
-    [ ! -e "$backup_dir" ]
-    patch_stock_cygnus_files apply
-    for key in navigator browse handler version_page main_menu root_navigator; do
-        target_path=$(patch_target_path "$key")
-        cmp -s "$backup_dir/$(basename "$target_path").orig" "$suite_dir/cr-stock/$key.orig"
-    done
-    grep -Fq "('*.img', '*.IMG', '*.deneb', '*.DENEB')" \
-        "$cygnus_root/menu/navigator/settings/update_firmware_navigator.py"
-    grep -Fq 'deneb_get_started.img' \
-        "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py"
-    grep -Fx 'import os' \
-        "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py" >/dev/null
 
     # Legacy Deneb preimages upgrade cleanly without duplicating import os.
     populate_stock_tree legacy_deneb
     patch_stock_cygnus_files preflight
     patch_stock_cygnus_files apply
-    grep -Fq 'deneb_get_started.img' \
-        "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py"
-    import_os_count=$(grep -c '^import os$' "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py")
+    check_patched_tree
+    import_os_count=$(grep -c '^import os$' "$handler_path")
     [ "$import_os_count" -eq 1 ]
-    grep -Fq 'self.goto(MenuNavigator)' \
-        "$cygnus_root/menu/navigator/root_navigator.py"
 
     # Missing file and unknown layout fail closed without mutating files.
     populate_stock_tree stock
@@ -421,21 +393,21 @@ EOF
         echo "unknown stock layout was accepted" >&2
         exit 1
     fi
-    cmp -s "$cygnus_root/menu/navigator/settings/update_firmware_navigator.py" "$suite_dir/nav.before"
+    cmp -s "$navigator_file" "$suite_dir/nav.before"
 
     # Rollback restores already-written files when a later write fails (non-root hosts).
     if [ "$(id -u)" -ne 0 ]; then
         populate_stock_tree stock
-        cp "$cygnus_root/menu/navigator/settings/update_firmware_navigator.py" "$suite_dir/nav.rb"
-        cp "$cygnus_root/menu/screens/update_firmware_browse_page.py" "$suite_dir/browse.rb"
-        chmod 0444 "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py"
+        cp "$navigator_file" "$suite_dir/nav.rb"
+        cp "$browse_file" "$suite_dir/browse.rb"
+        chmod 0444 "$handler_path"
         if patch_stock_cygnus_files apply >/dev/null 2>&1; then
             echo "apply unexpectedly succeeded on read-only target" >&2
             exit 1
         fi
-        chmod 0644 "$cygnus_root/coordinator/handlers/firmwareupdatehandling.py"
-        cmp -s "$cygnus_root/menu/navigator/settings/update_firmware_navigator.py" "$suite_dir/nav.rb"
-        cmp -s "$cygnus_root/menu/screens/update_firmware_browse_page.py" "$suite_dir/browse.rb"
+        chmod 0644 "$handler_path"
+        cmp -s "$navigator_file" "$suite_dir/nav.rb"
+        cmp -s "$browse_file" "$suite_dir/browse.rb"
     fi
 }
 

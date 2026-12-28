@@ -2,6 +2,7 @@
 #ifndef DENEB_TEST_UPDATE_SCREEN_FIXTURE_H
 #define DENEB_TEST_UPDATE_SCREEN_FIXTURE_H
 
+#include "binary_fixture.h"
 #include "lvgl.h"
 
 #include <assert.h>
@@ -53,11 +54,7 @@ static void legacy_package(const char *name)
     memcpy(tar + 124, "00000000004", 11);
     tar[156] = '0';
     memcpy(tar + 257, "ustar\00000", 8);
-    memset(tar + 148, ' ', 8);
-    unsigned sum = 0;
-    for (int i = 0; i < 512; ++i)
-        sum += (unsigned char)tar[i];
-    snprintf(tar + 148, 8, "%06o", sum);
+    tar_checksum((unsigned char *)tar, 0);
     memcpy(tar + 512, "true", 4);
     write_fixture(name, tar, sizeof(tar));
 }

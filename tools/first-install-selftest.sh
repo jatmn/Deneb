@@ -79,12 +79,14 @@ pack_candidate() {
     cat info >> image
     seal
 }
-reject_payload() {
-    if bash "$here/check-install-candidate.sh" image raw tree root >log 2>&1; then
-        fail "expected rejection for $1"
-    fi
-    grep -Fq "$1" log || { cat log >&2; fail "expected $1"; }
+reject() {
+    local reason=$1
+    shift
+    if "$@" >log 2>&1; then fail "accepted $reason"; fi
+    grep -Fq "$reason" log || { cat log >&2; fail "expected $reason"; }
 }
+candidate() { bash "$here/check-install-candidate.sh" "$@"; }
+reject_payload() { reject "$1" candidate image raw tree root; }
 # Correct service files are insufficient if the packaged boot links differ.
 link=root/etc/rc.d/S94deneb-printsvc
 for change in missing extra redirected regular; do
@@ -123,7 +125,7 @@ done
 pack_candidate
 mkdir scratch
 export TMPDIR="$PWD/scratch"
-bash "$here/check-install-candidate.sh" image raw tree >log
+candidate image raw tree >log
 if grep -Fq 'signed update' log; then fail 'packaged a preview'; fi
 # The kernel erases the old settings only if the end marker is on the first
 # flash block after the SquashFS. Leave it out, then put it one block late.
@@ -154,7 +156,7 @@ cp image boundary
 end_marker
 cat info >> image
 seal
-bash "$here/check-install-candidate.sh" image raw tree >log
+candidate image raw tree >log
 grep -Fq "$(printf 'JFFS2 end marker at %#x,' "$size")" log
 mv boundary image
 truncate -s +64K image
@@ -181,17 +183,14 @@ reject_payload "kernel and DTB unpack to $((0xc00000)) bytes"
 truncate -s -1 raw
 use_board install
 pack_candidate
-bash "$here/check-install-candidate.sh" image raw tree >log
+candidate image raw tree >log
 grep -Fq "unpack to $((0xc00000 - 1)) of less than $((0xc00000)) bytes" log
 mv saved raw
 use_board install
 pack_candidate
 # The claim is checked only where the install archive is built.
-if bash "$here/check-install-candidate.sh" --installable image raw tree >log 2>&1; then
-    fail 'accepted an installable claim without the audit that checks it'
-fi
-grep -Fq 'usage:' log
-bash "$here/check-install-candidate.sh" --installable image raw tree root >log
+reject 'usage:' candidate --installable image raw tree
+candidate --installable image raw tree root >log
 grep -Fq 'verification-only archive signature matches' log
 grep -Fq 'verification-only archive matches rebuild' log
 grep -Eq '^PASS: signed update \([0-9]+ bytes\) and verification archive \([0-9]+ bytes\) match the audited image$' log
@@ -205,14 +204,11 @@ reject_payload 'built an install archive for an image that was not declared inst
 [[ -z $(find scratch -mindepth 1 -print -quit) ]] || fail 'left packaging files after an undeclared image'
 use_board installed
 pack_candidate
-bash "$here/check-install-candidate.sh" image raw tree root >log
+candidate image raw tree root >log
 grep -Fq 'verification-only archive matches rebuild' log
 grep -Fxq 'PASS: no install archive: the firmware partition of this image is read-only' log
 if grep -Fq 'install archive signature matches' log; then fail 'packaged a read-only image for installation'; fi
-if bash "$here/check-install-candidate.sh" --installable image raw tree root >log 2>&1; then
-    fail 'accepted a read-only image as installable'
-fi
-grep -Fq '(firmware) is read-only in an installable image' log
+reject '(firmware) is read-only in an installable image' candidate --installable image raw tree root
 [[ -z $(find scratch -mindepth 1 -print -quit) ]] || fail 'left packaging files after a read-only image'
 # A compiler that is missing is another reason, and passes for neither case.
 DENEB_DTC=$PWD/missing-dtc reject_payload 'refused this image for another reason'
@@ -248,31 +244,23 @@ for member in usr/bin/deneb-printsvc etc/init.d/deneb-web usr/sbin/deneb-motion-
     reject_payload "installed payload mismatch: $member"
     mv saved "root/$member"
 done
-if bash "$here/check-install-candidate.sh" image raw raw >log 2>&1; then fail 'wrong DTB'; fi
-grep -q 'unexpected kernel or DTB' log
+reject 'unexpected kernel or DTB' candidate image raw raw
 openssl genpkey -algorithm ED25519 -out private
 openssl pkey -in private -pubout -out public
 build() { bash "$here/build-first-install.sh" "$1" "$2" public "${@:3}"; }
-if build --verify-only image unsigned >log 2>&1; then fail 'accepted unsigned input'; fi
-grep -q 'invalid signature' log
+reject 'invalid signature' build --verify-only image unsigned
 [[ ! -e unsigned ]]
 bash "$here/prepare-image-update.sh" image private 1.2.3 2022.4.4 signed
 bash "$here/prepare-image-update.sh" read-only-image private 1.2.3 2022.4.4 signed-read-only
 for mode in --write --verify --install-only ''; do
-    if build "$mode" signed/test.deneb refused >log 2>&1; then fail "accepted mode $mode"; fi
-    grep -q 'usage:' log
+    reject 'usage:' build "$mode" signed/test.deneb refused
     [[ ! -e refused ]]
 done
 build --verify-only signed/test.deneb verify
 (cd verify && sha256sum --check SHA256SUMS)
 archive=verify/Deneb_verify_only.img
 compare() { bash "$here/check-first-install.sh" "$@"; }
-reject_archive() {
-    local reason=$1
-    shift
-    if compare "$@" >log 2>&1; then fail "accepted $reason"; fi
-    grep -Fq "$reason" log || { cat log >&2; fail "expected $reason"; }
-}
+reject_archive() { reject "$1" compare "${@:2}"; }
 # Require an independent deterministic rebuild, even without a sidecar.
 cp "$archive" copy.img
 compare copy.img signed/test.deneb public >log
@@ -290,12 +278,7 @@ reject_archive 'invalid signature' copy.img signed/test.deneb wrong.pub
 # the detached signature independently of the builder and the signed input.
 invalid='invalid archive signature'
 reject_signing_key() {
-    local reason=$1
-    shift
-    if build --verify-only signed/test.deneb refused --sign-archive "$@" >log 2>&1; then
-        fail "accepted --sign-archive with ${1-no argument}"
-    fi
-    grep -Fq "$reason" log || { cat log >&2; fail "expected $reason"; }
+    reject "$1" build --verify-only signed/test.deneb refused --sign-archive "${@:2}"
     [[ ! -e refused ]] || fail 'published an archive after rejecting its signing key'
 }
 reject_signing_key 'usage:'
@@ -347,14 +330,18 @@ reject_archive "$invalid" --signature altered.img "$sig" public
 
 # The archive names no owner, so its bytes do not depend on the host's names.
 [[ $(tar -tvf "$archive" | awk '{ print $2 }' | sort -u) == 0/0 ]] || fail 'archive holds owner names from this host'
-mkdir verify/extracted
-tar -xf verify/Deneb_verify_only.img -C verify/extracted
-cmp image verify/extracted/firmware.bin
-script=verify/extracted/update.sh
-test -x "$script"
-sh -n "$script"
-if grep -Eq "@[A-Z_]+@" "$script"; then fail "unexpanded placeholder"; fi
-grep -Fxq 'mode=verify-only' verify/extracted/manifest.txt
+extract_package() {
+    local dir=$1/extracted
+    mkdir "$dir"
+    tar -xf "$2" -C "$dir"
+    cmp image "$dir/firmware.bin"
+    grep -Fxq "mode=$3" "$dir/manifest.txt"
+    script=$dir/update.sh
+    test -x "$script"
+    sh -n "$script"
+    if grep -Eq "@[A-Z_]+@" "$script"; then fail "unexpanded placeholder"; fi
+}
+extract_package verify "$archive" verify-only
 cat > expected-call <<'CALL'
 /sbin/sysupgrade -T -n "$candidate" || fail 'stock image check'
 CALL
@@ -363,13 +350,14 @@ if grep -Eq 'trap - EXIT|trap .. PIPE|set [+]e|sleep' "$script"; then fail 'veri
 
 # A receiving host with both signed inputs can bind the transferred files
 # to one independently authenticated rebuild. Nothing on stdout on refusal.
-reject_handoff() {
-    local reason=$1
-    shift
-    if compare --handoff "$@" >members 2>log; then fail "accepted $reason"; fi
+reject_output() {
+    local mode=$1 output=$2 reason=$3
+    shift 3
+    if compare "$mode" "$@" >"$output" 2>log; then fail "accepted $reason"; fi
     grep -Fq "$reason" log || { cat log >&2; fail "expected $reason"; }
-    [[ ! -s members ]] || fail 'published member digests on rejection'
+    [[ ! -s "$output" ]] || fail "published $mode output on rejection"
 }
+reject_handoff() { reject_output --handoff members "$@"; }
 reject_handoff 'usage:' copy.img "$sig" public
 reject_handoff 'separate files' copy.img "$sig" signed/test.deneb alias.img
 reject_handoff "$invalid" copy.img bad.sig signed/test.deneb public
@@ -396,13 +384,7 @@ grep -Fq "matches signature and rebuild ($(stat -c %s copy.img) bytes, SHA-256 $
 staged='staged copy'
 cp -R verify/extracted "$staged"
 inputs=(copy.img "$sig" signed/test.deneb public)
-reject_staged() {
-    local reason=$1
-    shift
-    if compare --staged "$@" >result 2>log; then fail "accepted $reason"; fi
-    grep -Fq "$reason" log || { cat log >&2; fail "expected $reason"; }
-    [[ ! -s result ]] || fail 'published staged result on rejection'
-}
+reject_staged() { reject_output --staged result "$@"; }
 reject_staged 'usage:' "${inputs[@]}"
 reject_staged 'usage:' "${inputs[@]}" ''
 reject_staged "$invalid" copy.img bad.sig signed/test.deneb public "$staged"
@@ -436,18 +418,16 @@ cp saved "$staged/UPDATE.SH"
 reject_staged "$names" "${inputs[@]}" "$staged"
 rm "$staged/UPDATE.SH"
 regular='expected a regular staged file without links: update.sh'
-ln -s ../saved "$staged/update.sh"
-reject_staged "$regular" "${inputs[@]}" "$staged"
-rm "$staged/update.sh"
-ln saved "$staged/update.sh"
-reject_staged "$regular" "${inputs[@]}" "$staged"
-rm "$staged/update.sh"
-mkfifo "$staged/update.sh"
-reject_staged "$regular" "${inputs[@]}" "$staged"
-rm "$staged/update.sh"
-mkdir "$staged/update.sh"
-reject_staged "$regular" "${inputs[@]}" "$staged"
-rmdir "$staged/update.sh"
+for kind in symlink hardlink fifo directory; do
+    case $kind in
+        symlink) ln -s ../saved "$staged/update.sh" ;;
+        hardlink) ln saved "$staged/update.sh" ;;
+        fifo) mkfifo "$staged/update.sh" ;;
+        directory) mkdir "$staged/update.sh" ;;
+    esac
+    reject_staged "$regular" "${inputs[@]}" "$staged"
+    if [[ $kind == directory ]]; then rmdir "$staged/update.sh"; else rm "$staged/update.sh"; fi
+done
 mv saved "$staged/update.sh"
 for member in update.sh manifest.txt firmware.bin legacy.info; do
     printf X | dd of="$staged/$member" bs=1 conv=notrunc status=none
@@ -482,8 +462,7 @@ cat image verify/extracted/legacy.info > legacy
     tail -c +9 verify/extracted/legacy.info | head -c -16 |
         jq -e '.supported_devices == ["omega2p"]' >/dev/null
 )
-if bash "$here/check-install-layout.sh" legacy >log 2>&1; then fail 'accepted legacy image'; fi
-grep -q 'printer profile required' log
+reject 'printer profile required' bash "$here/check-install-layout.sh" legacy
 
 # Exercise only the generated, local entry points with all absolute device
 # paths redirected into a fixture. Never invoke a host sysupgrade.
@@ -626,29 +605,16 @@ reject_archive 'usage:' --signature --install "$install" "$install.sig" public
 # An install package takes only the image that can keep its settings. The
 # verification package takes either. The checker's rebuild refuses as well.
 takes_only='an install package takes only the installable image'
-if build --install signed-read-only/test.deneb refused --sign-archive private >log 2>&1; then
-    fail 'packaged a read-only image for installation'
-fi
+reject "$takes_only" build --install signed-read-only/test.deneb refused --sign-archive private
 grep -Fq '(firmware) is read-only in an installable image' log
-grep -Fq "$takes_only" log
 [[ ! -e refused ]]
 build --verify-only signed-read-only/test.deneb verify-read-only
 reject_archive "$takes_only" --install "$install" signed-read-only/test.deneb public
 # Without a device tree compiler nothing is audited and nothing is built.
-if DENEB_DTC=$PWD/missing-dtc build --install signed/test.deneb refused >log 2>&1; then
-    fail 'built an install package without auditing the device tree'
-fi
-grep -Fq "$takes_only" log
+DENEB_DTC=$PWD/missing-dtc reject "$takes_only" build --install signed/test.deneb refused
 [[ ! -e refused ]]
-mkdir install/extracted
-tar -xf "$install" -C install/extracted
-cmp image install/extracted/firmware.bin
+extract_package install "$install" install
 cmp verify/extracted/legacy.info install/extracted/legacy.info
-grep -Fxq 'mode=install' install/extracted/manifest.txt
-script=install/extracted/update.sh
-test -x "$script"
-sh -n "$script"
-if grep -Eq "@[A-Z_]+@" "$script"; then fail "unexpanded placeholder"; fi
 # The same steps as the verification package up to its last line.
 lines=$(($(wc -l < verify/extracted/update.sh) - 1))
 head -n "$lines" verify/extracted/update.sh > common

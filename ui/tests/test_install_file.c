@@ -106,12 +106,15 @@ static int write_file(const char *name, const unsigned char *bytes, size_t lengt
     return fd;
 }
 
-static enum install_file_kind identify_named(const char *name)
+static enum install_file_kind identify_from(const char *name, off_t fail_at)
 {
     int fd = open(name, O_RDONLY | O_CLOEXEC);
     struct stat st;
     assert(fd >= 0 && !fstat(fd, &st));
+    fail_fd = fail_at < 0 ? -1 : fd;
+    fail_from = fail_at;
     enum install_file_kind kind = install_file_identify(fd, (uint64_t)st.st_size);
+    fail_fd = -1;
     assert(!close(fd));
     return kind;
 }
@@ -127,7 +130,7 @@ static enum install_file_kind classify_named(const char *name, const struct inst
 
 static void expect(const char *name, enum install_file_kind identified, enum install_file_kind final)
 {
-    enum install_file_kind kind = identify_named(name);
+    enum install_file_kind kind = identify_from(name, -1);
     if (kind != identified)
         fprintf(stderr, "%s: identified %s\n", name, install_file_kind_name(kind));
     assert(kind == identified);
@@ -148,17 +151,6 @@ static void store_and_expect(const char *name, enum install_file_kind identified
     expect(name, identified, final);
 }
 
-/* Sparse file: the content beyond the written bytes reads as zeros. */
-static void store_sparse(const char *name, uint64_t size, const void *head, size_t head_length,
-                         const void *tail, size_t tail_length, uint64_t tail_offset)
-{
-    int fd = write_file(name, head, head_length);
-    assert(!ftruncate(fd, (off_t)size));
-    if (tail)
-        assert(pwrite(fd, tail, tail_length, (off_t)tail_offset) == (ssize_t)tail_length);
-    assert(!close(fd));
-}
-
 static void tar_member(const char *name, char type, size_t size, bool gnu, bool corrupt)
 {
     unsigned char header[512] = {0};
@@ -170,11 +162,7 @@ static void tar_member(const char *name, char type, size_t size, bool gnu, bool 
     snprintf((char *)header + 136, 12, "%011o", 0);
     header[156] = (unsigned char)type;
     memcpy(header + 257, gnu ? "ustar  " : "ustar\00000", 8);
-    memset(header + 148, ' ', 8);
-    unsigned sum = 0;
-    for (size_t i = 0; i < sizeof(header); ++i)
-        sum += header[i];
-    snprintf((char *)header + 148, 8, "%06o", corrupt ? sum + 1 : sum);
+    tar_checksum(header, corrupt);
     put(header, sizeof(header));
     unsigned char block[512] = {0};
     for (size_t left = size; left; left -= left < 512 ? left : 512)
@@ -192,6 +180,15 @@ static void check_crc(void)
     assert(deneb_crc32((const unsigned char *)"123456789", 9) == 0xcbf43926U);
 }
 
+static const char *classify_reason(const char *name, struct install_file_report *report)
+{
+    int fd = open(name, O_RDONLY | O_CLOEXEC);
+    assert(fd >= 0);
+    install_file_classify(fd, &trusted, report);
+    assert(!close(fd));
+    return report->reason ? report->reason : "";
+}
+
 static void check_deneb(void)
 {
     signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
@@ -203,7 +200,7 @@ static void check_deneb(void)
 
     /* The identification pass never asks for a signature. */
     verify_calls = 0;
-    assert(identify_named("update.deneb") == INSTALL_FILE_DENEB_UNVERIFIED && !verify_calls);
+    assert(identify_from("update.deneb", -1) == INSTALL_FILE_DENEB_UNVERIFIED && !verify_calls);
 
     /* Damage anywhere in the signed bytes, including metadata digits. */
     size_t offsets[] = {0, 40, 64, 100, used - 81, used - 76, used - 72, used - 1};
@@ -231,17 +228,19 @@ static void check_deneb(void)
     data[used - 1] ^= 1;
     store_and_expect("bad-length.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
 
-    /* Signed, but not for this printer, version format or controller. */
-    const char *wrong[][4] = {
-        {"ultimaker_um2-connect", "onion,omega2p", "1.10.0", "2022.4.4"},
-        {"onion_omega2p", "ultimaker,um2-connect", "1.10.0", "2022.4.4"},
-        {"ultimaker_um2-connect", "ultimaker,um2-connect", "01.2.3", "2022.4.4"},
-        {"ultimaker_um2-connect", "ultimaker,um2-connect", "1.2", "2022.4.4"},
-        {"ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.5"},
+    /* Both the verdict without a report and the reason printed by the host checkers. */
+    struct install_file_report report;
+    const struct { const char *fw, *board, *os, *controller, *reason; } wrong[] = {
+        {"ultimaker_um2-connect", "onion,omega2p", "1.10.0", "2022.4.4", "invalid update metadata"},
+        {"onion_omega2p", "ultimaker,um2-connect", "1.10.0", "2022.4.4", "printer profile required"},
+        {"ultimaker_um2-connect", "ultimaker,um2-connect", "01.2.3", "2022.4.4", "version components"},
+        {"ultimaker_um2-connect", "ultimaker,um2-connect", "1.2", "2022.4.4", "version components"},
+        {"ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.5", "controller package version"},
     };
     for (size_t i = 0; i < sizeof(wrong) / sizeof(*wrong); ++i) {
-        signed_update(wrong[i][0], wrong[i][1], wrong[i][2], wrong[i][3]);
+        signed_update(wrong[i].fw, wrong[i].board, wrong[i].os, wrong[i].controller);
         store_and_expect("wrong.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
+        assert(strstr(classify_reason("wrong.deneb", &report), wrong[i].reason));
     }
 
     /* Signed payload damage, each resealed so that only one check fails:
@@ -283,15 +282,6 @@ static void check_deneb(void)
     assert(!verify_calls);
 }
 
-static const char *classify_reason(const char *name, struct install_file_report *report)
-{
-    int fd = open(name, O_RDONLY | O_CLOEXEC);
-    assert(fd >= 0);
-    install_file_classify(fd, &trusted, report);
-    assert(!close(fd));
-    return report->reason ? report->reason : "";
-}
-
 /* The host shell checkers print these reasons and their selftests match
  * them, so keep them stable. */
 static void check_report(void)
@@ -309,17 +299,6 @@ static void check_report(void)
     assert(strstr(classify_reason("update.deneb", &report), "invalid signature"));
     assert(!report.payload_size && !*report.os);
 
-    const struct { const char *fw, *board, *os, *controller, *reason; } wrong[] = {
-        {"ultimaker_um2-connect", "onion,omega2p", "1.10.0", "2022.4.4", "invalid update metadata"},
-        {"ultimaker_um2-connect", "ultimaker,um2-connect", "01.2.3", "2022.4.4", "version components"},
-        {"ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.5", "controller package version"},
-        {"onion_omega2p", "ultimaker,um2-connect", "1.10.0", "2022.4.4", "printer profile required"},
-    };
-    for (size_t i = 0; i < sizeof(wrong) / sizeof(*wrong); ++i) {
-        signed_update(wrong[i].fw, wrong[i].board, wrong[i].os, wrong[i].controller);
-        store("wrong.deneb");
-        assert(strstr(classify_reason("wrong.deneb", &report), wrong[i].reason));
-    }
     /* A second "os" member ahead of the real one is not the canonical record. */
     payload("ultimaker_um2-connect");
     char duplicate[512] = "{\"os\":\"1.0.0\",";
@@ -418,19 +397,6 @@ static void check_openwrt(void)
     expect("oversized.bin", INSTALL_FILE_WRONG_BOARD_OR_LAYOUT, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
 }
 
-static enum install_file_kind identify_failing(const char *name, off_t from)
-{
-    int fd = open(name, O_RDONLY | O_CLOEXEC);
-    struct stat st;
-    assert(fd >= 0 && !fstat(fd, &st));
-    fail_fd = fd;
-    fail_from = from;
-    enum install_file_kind kind = install_file_identify(fd, (uint64_t)st.st_size);
-    fail_fd = -1;
-    assert(!close(fd));
-    return kind;
-}
-
 static void check_stock(void)
 {
     static const unsigned char gzip[] = {0x1f, 0x8b, 0x08};
@@ -441,9 +407,9 @@ static void check_stock(void)
     /* A read error partway through the hash, or on the header, is a read
      * error. It is never taken as another file, which would hide the
      * UltiMaker warning. */
-    assert(identify_failing("UM2C_00100503.img", (off_t)STOCK_ARCHIVE_SIZE / 2) == INSTALL_FILE_READ_ERROR);
-    assert(identify_failing("omega2.bin", (off_t)STOCK_PAYLOAD_SIZE / 2) == INSTALL_FILE_READ_ERROR);
-    assert(identify_failing("omega2.bin", 0) == INSTALL_FILE_READ_ERROR);
+    assert(identify_from("UM2C_00100503.img", (off_t)STOCK_ARCHIVE_SIZE / 2) == INSTALL_FILE_READ_ERROR);
+    assert(identify_from("omega2.bin", (off_t)STOCK_PAYLOAD_SIZE / 2) == INSTALL_FILE_READ_ERROR);
+    assert(identify_from("omega2.bin", 0) == INSTALL_FILE_READ_ERROR);
     assert(!strcmp(install_file_kind_name(INSTALL_FILE_READ_ERROR), "read-error"));
 #ifdef SYNTHETIC_STOCK
     expect("UM2C_00100503.img", INSTALL_FILE_STOCK_ULTIMAKER, INSTALL_FILE_STOCK_ULTIMAKER);
@@ -471,7 +437,7 @@ static void check_stock(void)
     store_sparse("other.img", 4097, gzip, sizeof(gzip), NULL, 0, 0);
     expect("other.img", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);
     /* At any other size an unreadable file is only unknown. */
-    assert(identify_failing("other.img", 0) == INSTALL_FILE_UNKNOWN);
+    assert(identify_from("other.img", 0) == INSTALL_FILE_UNKNOWN);
 }
 
 static void check_packages(void)
@@ -503,11 +469,7 @@ static void check_packages(void)
         tar_member(other[i].name, other[i].type, other[i].size, false, other[i].corrupt);
         if (other[i].v7) {
             memset(data + 257, 0, 8);
-            memset(data + 148, ' ', 8);
-            unsigned sum = 0;
-            for (size_t j = 0; j < 512; ++j)
-                sum += data[j];
-            snprintf((char *)data + 148, 8, "%06o", sum);
+            tar_checksum(data, 0);
         }
         tar_end();
         store_and_expect("other.deneb", INSTALL_FILE_UNKNOWN, INSTALL_FILE_UNKNOWN);

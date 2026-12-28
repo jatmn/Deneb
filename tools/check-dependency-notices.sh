@@ -230,20 +230,17 @@ EOF
 }
 
 selftest() {
-    local fixture status version old
+    local fixture version old
     # Global so the EXIT trap can still see it after this function returns.
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
 
     seed() {
         fixture="$scratch/$1"
-        mkdir -p "$fixture/tools/eslint" "$fixture/website/vendor-pins" "$fixture/docs"
-        cp "$root/tools/eslint/package-lock.json" "$fixture/tools/eslint/"
-        cp "$root/website/package-lock.json" "$root/website/go.mod" "$root/website/go.sum" "$fixture/website/"
-        cp "$root/website/vendor-pins/flexsearch.bundle.min.js.sha256" "$fixture/website/vendor-pins/"
-        cp "$root/docs/SOURCE_PROVENANCE.md" "$fixture/docs/"
-        cp "$root/THIRD_PARTY_NOTICES.md" "$root/REUSE.toml" "$fixture/"
-        cp -R "$root/notices" "$fixture/"
+        mkdir -p "$fixture"
+        (cd "$root" && tar -cf - tools/eslint/package-lock.json website/{package-lock.json,go.mod,go.sum} \
+            website/vendor-pins/flexsearch.bundle.min.js.sha256 docs/SOURCE_PROVENANCE.md \
+            THIRD_PARTY_NOTICES.md REUSE.toml notices) | tar -xf - -C "$fixture"
     }
 
     # set_npm_lock FILE PACKAGE VERSION: a Dependabot-style lockfile edit.
@@ -276,120 +273,94 @@ selftest() {
         sed -i "s#eslint/-/eslint-$locked\\.tgz#eslint/-/eslint-$locked.zip#" "$fixture/THIRD_PARTY_NOTICES.md"
     }
 
-    # expect_failure CASE PATTERN: the check must fail and name the drift.
-    expect_failure() {
-        status=0
-        "$SCRIPT_DIR/check-dependency-notices.sh" --root "$fixture" > "$scratch/$1.log" 2>&1 || status=$?
-        if [ "$status" -eq 0 ]; then
-            cat "$scratch/$1.log" >&2
-            printf 'FAIL: selftest %s: drift was accepted\n' "$1" >&2
-            exit 1
+    # Each run checks the selected tree, including the diagnostic for a refusal.
+    expect_notices() {
+        local label=$1 reason=${2:?expected diagnostic or success} log="$scratch/${fixture##*/}.log"
+        if "$SCRIPT_DIR/check-dependency-notices.sh" --root "$fixture" > "$log" 2>&1; then
+            if [[ $reason == success ]]; then
+                printf 'PASS: selftest accepts %s\n' "$label"
+                return
+            fi
+        elif [[ $reason != success ]] && grep -Fq -- "$reason" "$log"; then
+            printf 'PASS: selftest rejects %s\n' "$label"
+            return
         fi
-        if ! grep -Fq -- "$2" "$scratch/$1.log"; then
-            cat "$scratch/$1.log" >&2
-            printf 'FAIL: selftest %s: missing diagnostic %s\n' "$1" "$2" >&2
-            exit 1
-        fi
-        printf 'PASS: selftest rejects %s\n' "$1"
+        cat "$log" >&2
+        printf 'FAIL: %s, expected %s\n' "$label" "$reason" >&2
+        exit 1
     }
 
     seed clean
-    if ! "$SCRIPT_DIR/check-dependency-notices.sh" --root "$fixture" > "$scratch/clean.log" 2>&1; then
-        cat "$scratch/clean.log" >&2
-        printf '%s\n' "FAIL: selftest: unchanged copy of the tree failed" >&2
-        exit 1
-    fi
-    printf '%s\n' "PASS: selftest accepts the current tree"
+    expect_notices 'the current tree' success
 
     # A Dependabot-style lockfile-only npm bump.
     seed globals
     set_npm_lock "$fixture/tools/eslint/package-lock.json" globals 99.0.0
-    expect_failure "lockfile-only globals bump" "notices/GLOBALS-99.0.0-LICENSE.txt"
+    expect_notices "lockfile-only globals bump" "notices/GLOBALS-99.0.0-LICENSE.txt"
 
     # A record that extends the locked version as a prefix (10.0.1 vs 10.0.10).
     seed prefix
     set_npm_lock "$fixture/tools/eslint/package-lock.json" @eslint/js 7.0.1
     sed -i "s#${BT}@eslint/js${BT} [0-9.]*#${BT}@eslint/js${BT} 7.0.10#" "$fixture/docs/SOURCE_PROVENANCE.md" "$fixture/THIRD_PARTY_NOTICES.md"
-    expect_failure "record version that extends the locked version" "has '${BT}@eslint/js${BT} 7.0.10'; expected '${BT}@eslint/js${BT} 7.0.1'"
+    expect_notices "record version that extends the locked version" "has '${BT}@eslint/js${BT} 7.0.10'; expected '${BT}@eslint/js${BT} 7.0.1'"
 
     # A record that ends with the locked version (110.0.1 vs 10.0.1).
     seed suffix
-    version=$(bun -p 'require(process.argv[1]).packages["node_modules/eslint"].version' "$fixture/tools/eslint/package-lock.json")
+    version=$(locked_version tools/eslint/package-lock.json eslint)
     sed -i "s/${BT}eslint${BT} $version/${BT}eslint${BT} 1$version/" "$fixture/docs/SOURCE_PROVENANCE.md"
-    expect_failure "record version that ends with the locked version" "has '${BT}eslint${BT} 1$version'"
+    expect_notices "record version that ends with the locked version" "has '${BT}eslint${BT} 1$version'"
 
     # A stale second reference left beside the new one.
     seed stale-reference
     sed -i "s/\\(| ESLint host checker |[^|]*\\)|/\\1and ${BT}globals${BT} 0.0.1 |/" "$fixture/docs/SOURCE_PROVENANCE.md"
-    expect_failure "stale extra version reference" "has '${BT}globals${BT} 0.0.1'"
+    expect_notices "stale extra version reference" "has '${BT}globals${BT} 0.0.1'"
 
     # A duplicated provenance row whose second copy is stale.
     seed duplicate-row
     grep -F '| FlexSearch |' "$fixture/docs/SOURCE_PROVENANCE.md" | sed 's/| [0-9][0-9.]* in/| 0.0.1 in/' > "$scratch/row"
     cat "$scratch/row" >> "$fixture/docs/SOURCE_PROVENANCE.md"
-    expect_failure "duplicate provenance row" "has 2 'FlexSearch' rows; expected exactly one"
+    expect_notices "duplicate provenance row" "has 2 'FlexSearch' rows; expected exactly one"
 
     # A go.mod-only Hextra bump: go.sum still has only the old hash.
     seed hextra
     sed -i 's#github.com/imfing/hextra v[^ ]*#github.com/imfing/hextra v99.0.0#' "$fixture/website/go.mod"
-    expect_failure "go.mod-only Hextra bump" "website/go.sum has no hash for v99.0.0"
+    expect_notices "go.mod-only Hextra bump" "website/go.sum has no hash for v99.0.0"
 
-    # A replace directive that swaps the Hextra source.
-    seed hextra-replace
-    printf '\nreplace github.com/imfing/hextra => ../hextra-fork\n' >> "$fixture/website/go.mod"
-    expect_failure "Hextra replace directive" "website/go.mod replaces github.com/imfing/hextra"
-
-    # A quoted module path on the left side of a single-line replace.
-    seed hextra-replace-quoted
-    printf '\nreplace "github.com/imfing/hextra" => ../hextra-fork\n' >> "$fixture/website/go.mod"
-    expect_failure "quoted Hextra replace" "website/go.mod replaces github.com/imfing/hextra"
-
-    # A replace block with a versioned left side.
-    seed hextra-replace-block
-    printf '\nreplace (\n\texample.com/other v1.0.0 => ../other\n\tgithub.com/imfing/hextra v0.13.0 => ../hextra-fork\n)\n' >> "$fixture/website/go.mod"
-    expect_failure "Hextra replace block with a version" "website/go.mod replaces github.com/imfing/hextra"
-
-    # A single-line replace with a quoted, versioned left side.
-    seed hextra-replace-versioned
-    printf '\nreplace "github.com/imfing/hextra" v0.13.0 => example.com/hextra-fork v0.13.1\n' >> "$fixture/website/go.mod"
-    expect_failure "versioned Hextra replace" "website/go.mod replaces github.com/imfing/hextra"
-
-    # A quoted version on the Hextra side of a replace.
-    seed hextra-replace-quoted-version
-    printf '\nreplace github.com/imfing/hextra "v0.13.0" => ../hextra-fork\n' >> "$fixture/website/go.mod"
-    expect_failure "Hextra replace with a quoted version" "website/go.mod replaces github.com/imfing/hextra"
-
-    # Go decodes escapes in a quoted path; this check fails closed instead.
-    seed hextra-replace-escape
-    printf '\nreplace "github.com/imfing/he\\x78tra" => ../hextra-fork\n' >> "$fixture/website/go.mod"
-    expect_failure "escaped module path in a replace" "cannot verify as a plain module path"
-
-    # A replace line that does not parse.
-    seed replace-unparsed
-    printf '\nreplace github.com/imfing/hextra\n' >> "$fixture/website/go.mod"
-    expect_failure "unparseable replace" "cannot verify as a plain module path"
+    # Go accepts both forms and quoted left sides. Escapes must fail closed.
+    reject_replace() {
+        seed "$1"
+        printf '\nreplace %b\n' "$2" >> "$fixture/website/go.mod"
+        expect_notices "$3" "${4:-website/go.mod replaces github.com/imfing/hextra}"
+    }
+    reject_replace hextra-replace 'github.com/imfing/hextra => ../hextra-fork' 'Hextra replace directive'
+    reject_replace hextra-replace-quoted '"github.com/imfing/hextra" => ../hextra-fork' 'quoted Hextra replace'
+    reject_replace hextra-replace-block \
+        '(\n\texample.com/other v1.0.0 => ../other\n\tgithub.com/imfing/hextra v0.13.0 => ../hextra-fork\n)' \
+        'Hextra replace block with a version'
+    reject_replace hextra-replace-versioned '"github.com/imfing/hextra" v0.13.0 => example.com/hextra-fork v0.13.1' \
+        'versioned Hextra replace'
+    reject_replace hextra-replace-quoted-version 'github.com/imfing/hextra "v0.13.0" => ../hextra-fork' \
+        'Hextra replace with a quoted version'
+    reject_replace hextra-replace-escape '"github.com/imfing/he\\x78tra" => ../hextra-fork' \
+        'escaped module path in a replace' 'cannot verify as a plain module path'
+    reject_replace replace-unparsed 'github.com/imfing/hextra' 'unparseable replace' 'cannot verify as a plain module path'
 
     # Replaces of another module are allowed, including a quoted version.
     seed other-replace
     printf '\nreplace example.com/other => ../other\n' >> "$fixture/website/go.mod"
     printf '\nreplace example.com/quoted "v1.2.3" => ../quoted\n' >> "$fixture/website/go.mod"
-    if ! "$SCRIPT_DIR/check-dependency-notices.sh" --root "$fixture" > "$scratch/other-replace.log" 2>&1; then
-        cat "$scratch/other-replace.log" >&2
-        printf '%s\n' "FAIL: selftest: a replace of another module was rejected" >&2
-        exit 1
-    fi
-    printf '%s\n' "PASS: selftest accepts replaces of other modules, including a quoted version"
+    expect_notices 'replaces of other modules, including a quoted version' success
 
     # The registry archive in the notice URL changed type but kept the version.
     seed eslint-archive
     mutate_eslint_archive
-    expect_failure "non-tgz ESLint archive in the notice URL" ".zip'; expected 'eslint/-/eslint-"
+    expect_notices "non-tgz ESLint archive in the notice URL" ".zip'; expected 'eslint/-/eslint-"
 
     # A REUSE.toml license path with an extra extension.
     seed reuse-extension
     version=$(locked_version tools/eslint/package-lock.json globals)
     sed -i "s#\\(path = \"notices/GLOBALS-$(sed_escape "$version")-LICENSE\\.txt\\)\"#\\1.bak\"#" "$fixture/REUSE.toml"
-    expect_failure "REUSE.toml license path with an extra extension" "-LICENSE.txt.bak'; expected 'path = \"notices/GLOBALS-"
+    expect_notices "REUSE.toml license path with an extra extension" "-LICENSE.txt.bak'; expected 'path = \"notices/GLOBALS-"
 
     # A synchronized prerelease ESLint pin passes, and the archive mutation
     # still applies to it.
@@ -406,31 +377,26 @@ selftest() {
     if [ "$version" != 10.16.0-rc.1 ]; then
         mv "$fixture/notices/ESLINT-$version-LICENSE.txt" "$fixture/notices/ESLINT-10.16.0-rc.1-LICENSE.txt"
     fi
-    if ! "$SCRIPT_DIR/check-dependency-notices.sh" --root "$fixture" > "$scratch/prerelease.log" 2>&1; then
-        cat "$scratch/prerelease.log" >&2
-        printf '%s\n' "FAIL: selftest: a synchronized prerelease ESLint pin was rejected" >&2
-        exit 1
-    fi
-    printf '%s\n' "PASS: selftest accepts a synchronized prerelease ESLint pin"
+    expect_notices 'a synchronized prerelease ESLint pin' success
     cp -R "$fixture" "$scratch/prerelease-archive"
     fixture="$scratch/prerelease-archive"
     mutate_eslint_archive
-    expect_failure "non-tgz prerelease ESLint archive" "eslint-10.16.0-rc.1.zip'; expected 'eslint/-/eslint-10.16.0-rc.1.tgz'"
+    expect_notices "non-tgz prerelease ESLint archive" "eslint-10.16.0-rc.1.zip'; expected 'eslint/-/eslint-10.16.0-rc.1.tgz'"
 
     # A provenance checksum that starts with the pinned digest but is longer.
     seed flexsearch-long-sha
     sed -i "s/\(bundle SHA-256 ${BT}[0-9a-f]*\)${BT}/\10${BT}/" "$fixture/docs/SOURCE_PROVENANCE.md"
-    expect_failure "65-character FlexSearch checksum" "0'; expected 'bundle SHA-256 ${BT}"
+    expect_notices "65-character FlexSearch checksum" "0'; expected 'bundle SHA-256 ${BT}"
 
     # A FlexSearch bundle pin change without the provenance checksum.
     seed flexsearch
     printf '%064d  flexsearch.bundle.min.js\n' 0 > "$fixture/website/vendor-pins/flexsearch.bundle.min.js.sha256"
-    expect_failure "FlexSearch pin-only change" "bundle SHA-256"
+    expect_notices "FlexSearch pin-only change" "bundle SHA-256"
 
     # A renamed notice with the old file left behind.
     seed stale
     cp "$fixture/notices/GLOBALS-"*-LICENSE.txt "$fixture/notices/GLOBALS-0.0.1-LICENSE.txt"
-    expect_failure "stale notice file" "stale notice notices/GLOBALS-0.0.1-LICENSE.txt"
+    expect_notices "stale notice file" "stale notice notices/GLOBALS-0.0.1-LICENSE.txt"
 
     printf '%s\n' "Dependency notice self-test: PASS"
 }

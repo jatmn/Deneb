@@ -467,30 +467,13 @@ selftest() {
 
     seed() {
         fixture="$scratch/$1"
-        mkdir -p "$fixture/docs" "$fixture/image/packages/deneb-web/files" "$fixture/image/files/etc/config" \
-                 "$fixture/printsvc" "$fixture/dfsvc" "$fixture/web" "$fixture/ui"
-        cp "$root/docs/SECURITY_MODEL.md" "$fixture/docs/"
-        cp "$root/image/packages/deneb-web/files/lighttpd.conf" "$root/image/packages/deneb-web/files/preview.conf" \
-           "$fixture/image/packages/deneb-web/files/"
-        mkdir -p "$fixture/image/packages/deneb-ui/files"
-        cp "$root/image/packages/deneb-ui/files/deneb.config" "$fixture/image/packages/deneb-ui/files/"
-        cp "$root/image/files/etc/config/dropbear" "$fixture/image/files/etc/config/"
-        cp "$root/image/files/etc/shadow" "$fixture/image/files/etc/"
-        cp "$root/image/build.sh" "$root/image/check-image-policy.sh" "$root/image/stage-packages.sh" "$fixture/image/"
-        cp "$root/image/packages/interactive.mk" "$fixture/image/packages/"
-        local package
-        for package in "$root"/image/packages/*/Makefile; do
-            mkdir -p "$fixture/image/packages/$(basename "$(dirname "$package")")"
-            cp "$package" "$fixture/image/packages/$(basename "$(dirname "$package")")/"
-        done
-        cp -R "$root/common" "$fixture/"
-        cp -R "$root/printsvc/src" "$fixture/printsvc/"
-        cp -R "$root/dfsvc/src" "$fixture/dfsvc/"
-        cp -R "$root/web/src" "$fixture/web/"
-        mkdir -p "$fixture/web/init" "$fixture/web/tests"
-        cp "$root/web/init/deneb-mdns.init" "$fixture/web/init/"
-        cp "$root/web/tests/test_image_routes.cjs" "$fixture/web/tests/"
-        cp -R "$root/ui/src" "$fixture/ui/"
+        mkdir -p "$fixture"
+        # Preserve the source layout and copy only the model inputs.
+        (cd "$root" && tar -cf - docs/SECURITY_MODEL.md image/packages/deneb-web/files/{lighttpd,preview}.conf \
+            image/packages/deneb-ui/files/deneb.config image/files/etc/{config/dropbear,shadow} \
+            image/{build,check-image-policy,stage-packages}.sh image/packages/{interactive.mk,*/Makefile} \
+            common {printsvc,dfsvc,web,ui}/src web/init/deneb-mdns.init web/tests/test_image_routes.cjs) |
+            tar -xf - -C "$fixture"
     }
 
     # expect_failure CASE PATTERN: the check must fail and name the drift.

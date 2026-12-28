@@ -524,15 +524,23 @@ seal_build
 grep -Fxq "$(sha256sum < a/sources.json | cut -c1-64)  sources.json" a/SHA256SUMS
 pins=$(git -C "$here" show "$commit:image/openwrt-pin.sh")
 openwrt_rev=$(sed -n 's/^OPENWRT_COMMIT=//p' <<< "$pins")
-jq -e --arg openwrt "$openwrt_rev" --arg commit "$commit" \
-      --arg busybox "$(digest busybox-1.1.tar.bz2)" --arg gcc "$(digest gcc-3.tar.xz)" '
-    .packages[0].downloadLocation == "git+https://github.com/jatmn/Deneb.git@\($commit)" and
-    .packages[1].downloadLocation == "git+https://github.com/openwrt/openwrt.git@\($openwrt)#package/utils/busybox" and
-    .packages[1].sourceInfo == "Archive busybox-1.1.tar.bz2 SHA-256 \($busybox)" and
-    .packages[2].downloadLocation == "git+https://github.com/openwrt/openwrt.git@\($openwrt)#toolchain/gcc" and
-    .packages[2].sourceInfo == "Archive gcc-3.tar.xz SHA-256 \($gcc)"' a/packages.spdx.json >/dev/null
-grep -Fxq "busybox 1.1-r1 | GPL-2.0-only | https://github.com/openwrt/openwrt/tree/$openwrt_rev/package/utils/busybox | Archive busybox-1.1.tar.bz2 SHA-256 $(digest busybox-1.1.tar.bz2)" a/SOURCES.txt
-grep -Fxq "libstdcpp6 3~git | MIT Zlib | https://github.com/openwrt/openwrt/tree/$openwrt_rev/toolchain/gcc | Archive gcc-3.tar.xz SHA-256 $(digest gcc-3.tar.xz)" a/SOURCES.txt
+# Check the SPDX entry and the exact human-readable citation against
+# the same expected repository, revision, path and source description.
+check_source() {
+    local dir=$1 index=$2 repo=$3 rev=$4 path=$5 info=$6 package
+    jq -e --argjson index "$index" --arg location "git+https://github.com/$repo.git@$rev${path:+#$path}" \
+        --arg info "$info" '.packages[$index] | .downloadLocation == $location and .sourceInfo == $info' \
+        "$dir/packages.spdx.json" >/dev/null
+    case $index in
+        1) package='busybox 1.1-r1 | GPL-2.0-only' ;;
+        2) package='libstdcpp6 3~git | MIT Zlib' ;;
+    esac
+    grep -Fxq "$package | https://github.com/$repo/tree/$rev${path:+/$path} | $info" "$dir/SOURCES.txt"
+}
+jq -e --arg commit "$commit" '.packages[0].downloadLocation == "git+https://github.com/jatmn/Deneb.git@\($commit)"' \
+    a/packages.spdx.json >/dev/null
+check_source a 1 openwrt/openwrt "$openwrt_rev" package/utils/busybox "Archive busybox-1.1.tar.bz2 SHA-256 $(digest busybox-1.1.tar.bz2)"
+check_source a 2 openwrt/openwrt "$openwrt_rev" toolchain/gcc "Archive gcc-3.tar.xz SHA-256 $(digest gcc-3.tar.xz)"
 # Every other locator form. Give two fixture records the fixture names.
 feed_rev=$(sed -n 's/^OPENWRT_PACKAGES_FEED_COMMIT=//p' <<< "$pins")
 locators() {
@@ -542,22 +550,16 @@ locators() {
     run_sealed "$3"
 }
 locators deneb-ui lighttpd deneb-feed
-jq -e --arg feed "$feed_rev" --arg commit "$commit" --arg lighttpd "$(digest lighttpd-1.4.tar.xz)" '
-    .packages[1].downloadLocation == "git+https://github.com/jatmn/Deneb.git@\($commit)" and
-    .packages[1].sourceInfo == "Deneb sources common, ui; recipe image/packages/deneb-ui" and
-    .packages[2].downloadLocation == "git+https://github.com/openwrt/packages.git@\($feed)#net/lighttpd" and
-    .packages[2].sourceInfo == "Archive lighttpd-1.4.tar.xz SHA-256 \($lighttpd); Deneb changes this tree, see image/patches and image/build.sh"' \
-    deneb-feed/packages.spdx.json >/dev/null
-grep -Fxq "busybox 1.1-r1 | GPL-2.0-only | https://github.com/jatmn/Deneb/tree/$commit | Deneb sources common, ui; recipe image/packages/deneb-ui" deneb-feed/SOURCES.txt
-grep -Fxq "libstdcpp6 3~git | MIT Zlib | https://github.com/openwrt/packages/tree/$feed_rev/net/lighttpd | Archive lighttpd-1.4.tar.xz SHA-256 $(digest lighttpd-1.4.tar.xz); Deneb changes this tree, see image/patches and image/build.sh" deneb-feed/SOURCES.txt
+check_source deneb-feed 1 jatmn/Deneb "$commit" '' "Deneb sources common, ui; recipe image/packages/deneb-ui"
+check_source deneb-feed 2 openwrt/packages "$feed_rev" net/lighttpd \
+    "Archive lighttpd-1.4.tar.xz SHA-256 $(digest lighttpd-1.4.tar.xz); Deneb changes this tree, see image/patches and image/build.sh"
 locators deneb-controller-firmware kernel controller-kernel
-jq -e --arg openwrt "$openwrt_rev" --arg commit "$commit" --arg linux "$(digest linux-6.1.tar.xz)" '
-    .packages[1].downloadLocation == "git+https://github.com/jatmn/Deneb.git@\($commit)" and
-    .packages[1].sourceInfo == "Deneb sources LICENSES/GPL-3.0-or-later.txt, motion-controller/stock/README.md; recipe image/packages/deneb-controller-firmware; stock controller firmware motion-controller/stock/cygnus-marlin.hex built by UltiMaker, its source is not available from Deneb, see controller-notice.md" and
+check_source controller-kernel 1 jatmn/Deneb "$commit" '' \
+    "Deneb sources LICENSES/GPL-3.0-or-later.txt, motion-controller/stock/README.md; recipe image/packages/deneb-controller-firmware; stock controller firmware motion-controller/stock/cygnus-marlin.hex built by UltiMaker, its source is not available from Deneb, see controller-notice.md"
+jq -e --arg openwrt "$openwrt_rev" --arg linux "$(digest linux-6.1.tar.xz)" '
     .packages[2].downloadLocation == "git+https://github.com/openwrt/openwrt.git@\($openwrt)#target/linux" and
     .packages[2].sourceInfo == "Archive linux-6.1.tar.xz SHA-256 \($linux); Deneb changes this tree, see image/patches and image/build.sh"' \
     controller-kernel/packages.spdx.json >/dev/null
-grep -Fxq "busybox 1.1-r1 | GPL-2.0-only | https://github.com/jatmn/Deneb/tree/$commit | Deneb sources LICENSES/GPL-3.0-or-later.txt, motion-controller/stock/README.md; recipe image/packages/deneb-controller-firmware; stock controller firmware motion-controller/stock/cygnus-marlin.hex built by UltiMaker, its source is not available from Deneb, see controller-notice.md" controller-kernel/SOURCES.txt
 locators base-files deneb-dfsvc files-dfsvc
 jq -e --arg openwrt "$openwrt_rev" --arg mbedtls "$(digest mbedtls-4.tar.bz2)" '
     .packages[1].downloadLocation == "git+https://github.com/openwrt/openwrt.git@\($openwrt)#package/base-files" and
@@ -729,31 +731,28 @@ for source in work-dir build-cache; do
     run_sealed "$source"
     diff -r a "$source"
 done
-profile -stock-verifier stock_ram_verifier
-run_sealed verifier
+check_profile() {
+    profile "${@:2}"
+    run_sealed "$1"
+}
+reject_profile() {
+    profile "${@:3}"
+    reject_sealed "$1" "$2"
+}
+check_profile verifier -stock-verifier stock_ram_verifier
 reject_comparison repeat -Fq 'different RAM profiles'
-profile -avr-probe avr_probe
-run_sealed probe
-profile -avr-program avr_program
-run_sealed program
-profile -interactive-ram interactive_ram
-run_sealed interactive
-profile -ethernet-ram interactive_ram ethernet_ram
-run_sealed ethernet
+check_profile probe -avr-probe avr_probe
+check_profile program -avr-program avr_program
+check_profile interactive -interactive-ram interactive_ram
+check_profile ethernet -ethernet-ram interactive_ram ethernet_ram
 sed -i 's/^target_build_source=.*/target_build_source=build-cache/' build/build-metadata.txt
 reject_sealed cached_preview 'selected RAM profile requires a full build'
-profile -avr-program avr_program avr_probe
-reject_sealed both_avr "$flags_error"
-profile -stock-verifier stock_ram_verifier interactive_ram
-reject_sealed stock_interactive "$flags_error"
-profile -interactive-ram interactive_ram avr_probe
-reject_sealed avr_interactive "$flags_error"
-profile -ethernet-ram ethernet_ram
-reject_sealed wired_without_interactive "$flags_error"
-profile -interactive-ram interactive_ram ethernet_ram
-reject_sealed wrong_suffix "$image_error"
-profile -avr-probe
-reject_sealed unexpected_suffix "$image_error"
+reject_profile both_avr "$flags_error" -avr-program avr_program avr_probe
+reject_profile stock_interactive "$flags_error" -stock-verifier stock_ram_verifier interactive_ram
+reject_profile avr_interactive "$flags_error" -interactive-ram interactive_ram avr_probe
+reject_profile wired_without_interactive "$flags_error" -ethernet-ram ethernet_ram
+reject_profile wrong_suffix "$image_error" -interactive-ram interactive_ram ethernet_ram
+reject_profile unexpected_suffix "$image_error" -avr-probe
 profile ''
 mv "build/$manifest" build/other.manifest
 reject_sealed wrong_manifest 'expected one printer manifest'
@@ -766,13 +765,10 @@ reject_sealed unexpected "$candidate_error"
 mv build/deneb-squashfs.candidate saved-candidate
 reject_new leftover_candidate_checksum 'unexpected image, manifest or candidate checksums'
 mv saved-candidate build/deneb-squashfs.candidate
-profile -interactive-ram interactive_ram install_candidate
-reject_sealed missing_squashfs "$candidate_error"
+reject_profile missing_squashfs "$candidate_error" -interactive-ram interactive_ram install_candidate
 echo CONFIG_TARGET_ROOTFS_SQUASHFS=y >> build/openwrt.config
-profile '' install_candidate
-reject_sealed candidate_without_interactive "$flags_error"
-profile -ethernet-ram interactive_ram ethernet_ram install_candidate
-reject_sealed wired_candidate "$flags_error"
+reject_profile candidate_without_interactive "$flags_error" '' install_candidate
+reject_profile wired_candidate "$flags_error" -ethernet-ram interactive_ram ethernet_ram install_candidate
 profile -interactive-ram interactive_ram install_candidate
 cp build/deneb-squashfs.candidate build/other.candidate
 reject_sealed extra_candidate "$candidate_error"
@@ -785,8 +781,7 @@ echo change >> build/deneb-squashfs.candidate
 reject_new stale_candidate 'missing, duplicate or mismatched build checksum for deneb-squashfs.candidate'
 rm build/deneb-squashfs.candidate
 reject_sealed missing "$candidate_error"
-profile ''
-reject_sealed unexpected_squashfs "$candidate_error"
+reject_profile unexpected_squashfs "$candidate_error" ''
 sed -i '/^CONFIG_TARGET_ROOTFS_SQUASHFS=/d' build/openwrt.config
 echo changed > "build/$ram"
 run_sealed c

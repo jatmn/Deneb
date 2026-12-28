@@ -3,9 +3,34 @@
 #define DENEB_TEST_BINARY_FIXTURE_H
 
 #include <assert.h>
+#include <fcntl.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 #include <stdint.h>
 #include <stdlib.h>
+
+/* A small header and an optional second write model even oversized USB files. */
+static inline void store_sparse(const char *name, uint64_t size, const void *head, size_t head_length,
+                                const void *tail, size_t tail_length, uint64_t tail_offset)
+{
+    int fd = open(name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    assert(fd >= 0 && write(fd, head, head_length) == (ssize_t)head_length);
+    assert(!ftruncate(fd, (off_t)size));
+    if (tail)
+        assert(pwrite(fd, tail, tail_length, (off_t)tail_offset) == (ssize_t)tail_length);
+    assert(!close(fd));
+}
+
+static inline void tar_checksum(unsigned char *header, unsigned error)
+{
+    memset(header + 148, ' ', 8);
+    unsigned sum = 0;
+    for (size_t i = 0; i < 512; ++i)
+        sum += header[i];
+    snprintf((char *)header + 148, 8, "%06o", sum + error);
+}
 
 /* Independent bitwise CRC-32, so the classifier's table is checked too. */
 static inline uint32_t crc32_ieee(const unsigned char *p, size_t length)
