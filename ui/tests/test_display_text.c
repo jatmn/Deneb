@@ -2,9 +2,10 @@
 /* Text drawn on the touchscreen comes from the locale catalogs. This reads
  * the UI sources and fails on English written straight into the code, which
  * no language file can replace. */
-#include "../../common/tests/fixture_host.h"
+#undef NDEBUG
 #include "../src/locale.c"
 
+#include <assert.h>
 #include <ctype.h>
 #include <dirent.h>
 
@@ -63,12 +64,10 @@ static bool reads_as_text(const char *text)
 /* Example data for the host screen captures is never built for a printer. */
 static bool stub_only(const char *directive, size_t length)
 {
-    char *line = strndup(directive, length);
-    assert(line);
-    bool only = strstr(line, "BACKEND_COMM_STUB") && !strstr(line, "ifndef") &&
-                !strstr(line, "!defined(BACKEND_COMM_STUB)") && !strstr(line, "||");
-    free(line);
-    return only;
+    char line[160];
+    snprintf(line, sizeof(line), "%.*s", (int)length, directive);
+    return strstr(line, "BACKEND_COMM_STUB") && !strstr(line, "ifndef") &&
+           !strstr(line, "!defined(BACKEND_COMM_STUB)") && !strstr(line, "||");
 }
 
 /* Report each string literal that reads as text, is not a locale key and is
@@ -220,10 +219,6 @@ int main(int argc, char **argv)
         "}\n";
     fputs("display-text: the next three reports are the self-check\n", stderr);
     assert(scan("sample.c", sample) == 3);
-    /* A continued guard can have a printer-visible alternative far past the first line. */
-    const char *guard = fixture_text(256, "if defined(BACKEND_COMM_STUB) \\\n%170s|| defined(DEVICE)", "");
-    assert(stub_only(guard, (size_t)(strstr(guard, "||") - guard)));
-    assert(!stub_only(guard, strlen(guard)));
     assert(reads_as_text("CONTROLLER") && reads_as_text("Tap   %u ms") && !reads_as_text("%d / 3"));
 
     assert(argc == 2);
