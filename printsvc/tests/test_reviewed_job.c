@@ -22,17 +22,15 @@
 /* Hold only the submitting thread's short admission deadline. The real
  * worker still reads and parses the job, and CTest bounds the fixture. */
 static _Thread_local int hold_deadline, fail_start, fail_digest_read, fail_digest_write;
-int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
-int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
-                          void *(*fn)(void *), void *arg)
+WRAP_HOST_CALL(int, pthread_create, pthread_t *thread, const pthread_attr_t *attr,
+               void *(*fn)(void *), void *arg)
 {
     if (fail_start)
         return EAGAIN;
     return __real_pthread_create(thread, attr, fn, arg);
 }
 
-int __real_clock_gettime(clockid_t clock, struct timespec *now);
-int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
+WRAP_HOST_CALL(int, clock_gettime, clockid_t clock, struct timespec *now)
 {
     if (hold_deadline && clock == CLOCK_MONOTONIC) {
         *now = (struct timespec){.tv_sec = 1};
@@ -55,8 +53,7 @@ static void wait_for_retirement(void *unused)
 
 static int block_read, entered, stalled[2], change_review;
 static int lease_error;
-int __real_deneb_gcode_stream_lease(int fd);
-int __wrap_deneb_gcode_stream_lease(int fd)
+WRAP_HOST_CALL(int, deneb_gcode_stream_lease, int fd)
 {
     if (!lease_error)
         return __real_deneb_gcode_stream_lease(fd);
@@ -65,8 +62,7 @@ int __wrap_deneb_gcode_stream_lease(int fd)
 
 /* Keep the active name private to this fixture. Exercise the real rename. */
 static const char active[] = "active.rgb565";
-int __real_rename(const char *from, const char *to);
-int __wrap_rename(const char *from, const char *to)
+WRAP_HOST_CALL(int, rename, const char *from, const char *to)
 {
     return __real_rename(from, !strcmp(to, DENEB_ACTIVE_THUMB_PATH) ? active : to);
 }
@@ -79,14 +75,12 @@ void __wrap_deneb_print_job_file_clear_active_thumbnail(void)
 /* Only stand in for the ZIP decoder. Admission still parses real G-code. */
 static char staged[256];
 static int extracts, block_decode, no_thumbnail;
-int __real_deneb_print_job_file_extract_ufp_thumbnail_fd(int, int);
-int __wrap_deneb_print_job_file_extract_ufp_thumbnail_fd(int source, int output)
+WRAP_HOST_CALL(int, deneb_print_job_file_extract_ufp_thumbnail_fd, int source, int output)
 {
     struct stat job, input;
     assert(!stat("sample.ufp", &job) && !fstat(source, &input));
     assert(job.st_dev == input.st_dev && job.st_ino == input.st_ino);
-    char *target = fixture_text(48, "/proc/self/fd/%d", output);
-    ssize_t n = readlink(target, staged, sizeof(staged));
+    ssize_t n = readlink(fixture_text(48, "/proc/self/fd/%d", output), staged, sizeof(staged));
     assert(n > 0 && (size_t)n < sizeof(staged));
     EXPECT_AFTER(staged[n] = 0, strcmp(staged, DENEB_ACTIVE_THUMB_PATH));
     if (no_thumbnail)
@@ -105,8 +99,7 @@ int __wrap_deneb_print_job_file_extract_ufp_thumbnail_fd(int source, int output)
     return 0;
 }
 
-ssize_t __real_pwrite(int fd, const void *buf, size_t n, off_t pos);
-ssize_t __wrap_pwrite(int fd, const void *buf, size_t n, off_t pos)
+WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *buf, size_t n, off_t pos)
 {
     if (fail_digest_write && n == 32) {
         fail_digest_write = 0;
@@ -115,8 +108,7 @@ ssize_t __wrap_pwrite(int fd, const void *buf, size_t n, off_t pos)
     return __real_pwrite(fd, buf, n, pos);
 }
 
-ssize_t __real_pread(int fd, void *buf, size_t n, off_t pos);
-ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t pos)
+WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t n, off_t pos)
 {
     pthread_mutex_lock(&lock);
     if (fail_digest_read && n == 32 && --fail_digest_read == 0) {
@@ -147,8 +139,8 @@ ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t pos)
 }
 
 /* A future rewrite refusal must be caught even when the opcode is legal. */
-int __real_deneb_gcode_rewrite_special(const char *line, float nozzle, deneb_gcode_rewrite_t *rewrite);
-int __wrap_deneb_gcode_rewrite_special(const char *line, float nozzle, deneb_gcode_rewrite_t *rewrite)
+WRAP_HOST_CALL(int, deneb_gcode_rewrite_special,
+    const char *line, float nozzle, deneb_gcode_rewrite_t *rewrite)
 {
     assert(nozzle == 1); /* the check sees the same prime as the print */
     return !strcmp(line, "G280 S777") ? -1 : __real_deneb_gcode_rewrite_special(line, nozzle, rewrite);
@@ -157,8 +149,7 @@ int __wrap_deneb_gcode_rewrite_special(const char *line, float nozzle, deneb_gco
 /* Simulate a filesystem whose timestamp granularity misses an edit. */
 static struct stat original;
 static int mask_times, contend_after_stat;
-int __real_fstat(int fd, struct stat *s);
-int __wrap_fstat(int fd, struct stat *s)
+WRAP_HOST_CALL(int, fstat, int fd, struct stat *s)
 {
     int rc = __real_fstat(fd, s);
     if (!rc && contend_after_stat) {
@@ -241,8 +232,7 @@ static void check_ack_reply(uint64_t id, int expected)
 {
     char request[64], reply[128];
     snprintf(request, sizeof(request), "ACK_FILE_REJECT<%llu", (unsigned long long)id);
-    int rc = deneb_printsvc_ipc_handle_frame(&svc, request, reply, sizeof(reply));
-    assert((rc == 0) == (expected == 0));
+    assert((deneb_printsvc_ipc_handle_frame(&svc, request, reply, sizeof(reply)) == 0) == (expected == 0));
     assert(deneb_command_reply_result(reply, strlen(reply)) == expected);
 }
 
@@ -264,8 +254,7 @@ static void settle_record(long long now_ms, long long wall_s)
 static deneb_backend_status_state_t published_status(const deneb_status_t *status)
 {
     char frame[1536], retained[128] = "";
-    deneb_backend_status_state_t state;
-    deneb_status_state_init(&state);
+    FIXTURE_BACKEND_STATE(state);
     assert(deneb_status_serialize_frame(status, frame, sizeof(frame)) > 0);
     APPLY_SNAPSHOT(state, frame + 6, retained, 42);
     return state;
@@ -430,8 +419,7 @@ static int claim_continue(deneb_pending_job_t *upload, deneb_pending_job_file_t 
 
 static void check_queued_upload(void)
 {
-    deneb_pending_job_t upload;
-    deneb_pending_job_init(&upload, "sample.gcode");
+    FIXTURE_PENDING_JOB(upload, "sample.gcode");
     strcpy(upload.uuid, "86ab818f-15e4-42e8-9dc7-16e18d2c2880");
     upload.tracker = 42;
     check_upload_fields(&upload);
@@ -462,8 +450,7 @@ static void check_queued_upload(void)
             deneb_print_service_poll_job(&svc);
         }
         assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
-        struct stat st;
-        assert(!stat(DENEB_PENDING_JOB_PATH ".lock", &st) && !st.st_size);
+        EXPECT_PATH_INFO(DENEB_PENDING_JOB_PATH ".lock", st, !st.st_size);
         assert(!strcmp(svc.status.error.detail, "unsupported G-code M401 on line 3"));
         assert(!svc.heater_wait.active && !svc.job_prepare_stage);
         assert(!svc.status.bed_t_set && !svc.status.head_t_set);
@@ -723,8 +710,7 @@ static void check_plate(void)
     const char *job = "JOB<{\"file\":\"sample.gcode\","
                       "\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
     char reply[256], clear[64], payload[1536], retained[128] = "";
-    deneb_backend_status_state_t state;
-    deneb_status_state_init(&state);
+    FIXTURE_BACKEND_STATE(state);
     assert(!deneb_plate_restore(&svc, "settings"));
     EXPECT_RESULT(mkdir("settings", 0700), 0, !deneb_plate_claim(&svc));
     EXPECT_RESULT(mkdir("settings/plate-occupied", 0700), 0, !deneb_plate_restore(&svc, "settings"));
@@ -965,8 +951,7 @@ static void check_admission(void)
 
     /* Keep the cancelled reader in cleanup until a real Continue has
      * been refused, released its claim and survived the idle poll. */
-    deneb_pending_job_t queued;
-    deneb_pending_job_init(&queued, "sample.gcode");
+    FIXTURE_PENDING_JOB(queued, "sample.gcode");
     strcpy(queued.uuid, "86ab818f-15e4-42e8-9dc7-16e18d2c2880");
     queued.tracker = 123;
     deneb_pending_job_file_t current;
@@ -1018,8 +1003,7 @@ static void check_admission(void)
     char status_frame[1536];
     svc.status.frame_light_pct = 90;
     EXPECT_FRAME(&svc.status, status_frame, !strstr(status_frame, "private comment"));
-    deneb_backend_status_state_t state;
-    deneb_status_state_init(&state);
+    FIXTURE_BACKEND_STATE(state);
     char retained[128] = "";
     APPLY_SNAPSHOT(state, status_frame + 6, retained, 42);
     assert(!strcmp(state.job_warning, "G100 on line 3: outside the reviewed command set; "
@@ -1039,8 +1023,7 @@ static void check_admission(void)
     assert(state.frame_light_pct == 90 && state.time_total == 7200);
     n = deneb_status_serialize_frame(&svc.status, status_frame, (size_t)n);
     assert(n > 0 && status_frame[n - 1] == '}' && !strstr(status_frame, "jobWarning"));
-    APPLY_SNAPSHOT(state, status_frame + 6, retained, 44);
-    assert(!state.job_warning[0] && state.frame_light_pct == 90);
+    EXPECT_SNAPSHOT(state, status_frame + 6, retained, 44, !state.job_warning[0] && state.frame_light_pct == 90);
     assert(deneb_print_service_poll_job(&svc) >= 0);
     assert(svc.job_active && svc.flow.sent_count && svc.job_stream.line_number == 0);
     assert(svc.heater_wait.active && svc.status.bed_t_set == 40 && svc.status.head_t_set == 175);

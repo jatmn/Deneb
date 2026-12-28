@@ -17,6 +17,12 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+/* Linker --wrap calls must agree with the real function, including
+ * variadic and callback parameters. Give both symbols one signature. */
+#define WRAP_HOST_CALL(result, name, ...) \
+    result __real_##name(__VA_ARGS__); \
+    result __wrap_##name(__VA_ARGS__)
+
 /* Walk a table of strings once, including any NULL test inputs. */
 #define FOR_EACH_TEXT(value, ...) \
     for (const char *const fixture_inputs[] = {__VA_ARGS__}, *const *fixture_cursor = fixture_inputs, *value; \
@@ -92,6 +98,17 @@ static inline void close_fixture_pair(const int ends[2])
     close(ends[0]);
     close(ends[1]);
 }
+
+/* A failed lookup must stop the test before a metadata check can read
+ * the record. Keep calls here at the use site for tests overriding stat. */
+#define EXPECT_PATH_INFO(path, info, check) do { \
+    struct stat info; \
+    EXPECT_RESULT(stat((path), &(info)), 0, check); \
+} while (0)
+#define EXPECT_FD_INFO(fd, info, check) do { \
+    struct stat info; \
+    EXPECT_RESULT(fstat((fd), &(info)), 0, check); \
+} while (0)
 
 /* A truncated path, command or expected reply would exercise the wrong case. */
 static inline char * __attribute__((format(printf, 3, 4)))

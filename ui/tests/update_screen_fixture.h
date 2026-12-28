@@ -21,8 +21,7 @@ static const char trusted_key[] = "untrusted comment: test key\n"
 
 static void usign_exits(int status)
 {
-    char *body = fixture_text(64, "cat > /dev/null\nexit %d\n", status);
-    script("usign", body);
+    script("usign", fixture_text(64, "cat > /dev/null\nexit %d\n", status));
 }
 
 static void legacy_package(const char *name)

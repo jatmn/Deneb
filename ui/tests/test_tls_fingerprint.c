@@ -12,14 +12,12 @@ static uint8_t fixture_digest[32];
 /* read and close are wrapped. While watching, reads can be interrupted,
  * cut short or failed, and the read buffer is checked when its descriptor
  * closes, which is after the wipe. */
-ssize_t __real_read(int, void *, size_t);
-int __real_close(int);
 static bool watch, closed_seen, closed_wiped;
 static int read_fd = -1, read_error, eintr_reads;
 static size_t read_budget, watched_len;
 static const char *watched_buf;
 
-ssize_t __wrap_read(int fd, void *buf, size_t count)
+WRAP_HOST_CALL(ssize_t, read, int fd, void *buf, size_t count)
 {
     if (!watch)
         return __real_read(fd, buf, count);
@@ -43,7 +41,7 @@ ssize_t __wrap_read(int fd, void *buf, size_t count)
     return n;
 }
 
-int __wrap_close(int fd)
+WRAP_HOST_CALL(int, close, int fd)
 {
     if (watch && fd == read_fd) {
         closed_seen = true;

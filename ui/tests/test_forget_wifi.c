@@ -27,8 +27,7 @@ int backend_manual_action_allowed(void) { return idle; }
 int backend_is_stop_print_inflight(void) { return stopping; }
 bool deneb_setup_ready(void) { return setup_ready; }
 
-int __real_deneb_wifi_client(const char *ssid, const char *password, bool sae);
-int __wrap_deneb_wifi_client(const char *ssid, const char *password, bool sae)
+WRAP_HOST_CALL(int, deneb_wifi_client, const char *ssid, const char *password, bool sae)
 {
     if (password) assert(!pthread_equal(ui_thread, pthread_self()));
     return __real_deneb_wifi_client(ssid, password, sae);
@@ -357,8 +356,7 @@ int main(int argc, char **argv)
     click("network.disconnect_wifi");
     EXPECT_SCREEN(await_result("network.wifi_disconnected"), !access("reloaded", F_OK));
     assert(!find_label(lv_screen_active(), locale_get("network.disconnect_wifi")));
-    struct stat st;
-    assert(!stat("etc/config/wireless", &st) && (st.st_mode & 0777) == 0600);
+    EXPECT_PATH_INFO("etc/config/wireless", st, (st.st_mode & 0777) == 0600);
     saved_mode("removed");
     fb_driver_deinit();
     lv_deinit();

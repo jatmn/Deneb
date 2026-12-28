@@ -12,8 +12,7 @@ static int fragment;
 static const char *host_guid, *deneb_guid, *address;
 static int command_status;
 static uint16_t pixels[240][320];
-ssize_t __real_read(int fd, void *data, size_t length);
-ssize_t __wrap_read(int fd, void *data, size_t length)
+WRAP_HOST_CALL(ssize_t, read, int fd, void *data, size_t length)
 {
     if (fragment) {
         if (++read_calls == 1)

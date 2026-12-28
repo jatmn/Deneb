@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {expectStatus} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
+const {expectNow, expectSettled, expectSequence} = loadScripts;
 
 module.exports = async function checkRestart(root, request, web, password, cycle, withLock) {
     const file = name => path.join(root, name);
@@ -128,12 +129,10 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         for (const [, id] of Deneb.ui.pages.settings().matchAll(/id="([^"]+)"/g))
             fields[id] = {setAttribute() {}};
         const button = fields['restart-button'];
-        await Deneb.loadSettings();
-        assert.equal(fields['restart-card'].hidden, false);
+        expectSettled(await Deneb.loadSettings(), () => fields['restart-card'].hidden, false);
         for (const unsafe of [{connected: false}, {bed_temp_missing: true}, {nozzle_temp_set: 200},
             {manual_action_allowed: false}, {has_error: true}, {status: 'printing'}]) {
-            Deneb.ui.updateStatus({...idle, ...unsafe});
-            assert.equal(button.disabled, true);
+            expectNow(() => Deneb.ui.updateStatus({...idle, ...unsafe}), () => button.disabled, true);
             await Deneb.restartPrinter();
         }
         assert.deepEqual(calls, []);
@@ -143,8 +142,7 @@ module.exports = async function checkRestart(root, request, web, password, cycle
                 heads: [{extruders: [{hotend: {temperature}}]}]});
             assert.equal(button.disabled, false);
             fs.writeFileSync(file('cold-busy'), '');
-            await Deneb.restartPrinter();
-            assert.deepEqual(calls.splice(0), ['POST']);
+            expectSequence(await Deneb.restartPrinter(), () => calls.splice(0), ['POST']);
             assert.match(fields['restart-result'].textContent, /Restart refused/);
 
             const confirm = context.confirm;
@@ -158,22 +156,17 @@ module.exports = async function checkRestart(root, request, web, password, cycle
             assert.match(fields['restart-result'].textContent, /Restart refused/);
             assert.equal(fs.existsSync(log), false);
         }
-        Deneb.ui.updateStatus(idle);
-        assert.equal(button.disabled, false);
-        await Deneb.restartPrinter();
-        assert.deepEqual(calls, ['POST']);
+        expectNow(() => Deneb.ui.updateStatus(idle), () => button.disabled, false);
+        expectSequence(await Deneb.restartPrinter(), () => calls, ['POST']);
         agree = true;
-        await Deneb.restartPrinter();
-        assert.deepEqual(calls, ['POST', 'POST'], 'do not send at the deadline');
+        expectSequence(await Deneb.restartPrinter(), () => calls, ['POST', 'POST'], 'do not send at the deadline');
         decisionMs = 14999;
         if (result === 'uncertain') fs.writeFileSync(file('restart-uncertain'), '');
         await Promise.all([Deneb.restartPrinter(), Deneb.restartPrinter()]);
         assert.match(fields['restart-result'].textContent,
             result === 'accepted' ? /Restart requested/ : /Do not retry/);
-        Deneb.ui.updateStatus(idle);
-        assert.equal(button.disabled, true);
-        await Deneb.restartPrinter();
-        assert.deepEqual(calls, ['POST', 'POST', 'POST', 'PUT']);
+        expectNow(() => Deneb.ui.updateStatus(idle), () => button.disabled, true);
+        expectSequence(await Deneb.restartPrinter(), () => calls, ['POST', 'POST', 'POST', 'PUT']);
         assert.equal(fs.readFileSync(log, 'utf8'), 'accepted\n');
         fs.unlinkSync(log);
         assert.equal((await send('POST', 'prepare')).status, 409);

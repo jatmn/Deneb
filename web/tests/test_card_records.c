@@ -13,8 +13,7 @@
 #define STAGE "card/." DENEB_HISTORY_NAME "."
 static bool stat_error, fail_stage_lookup, saw_lookup_error, fail_at_creation;
 static int failed_stage = -1;
-int __real_fstatat(int dir, const char *path, struct stat *st, int flags);
-int __wrap_fstatat(int dir, const char *path, struct stat *st, int flags)
+WRAP_HOST_CALL(int, fstatat, int dir, const char *path, struct stat *st, int flags)
 {
     /* Optionally fail the name lookup too, but only once the slot exists. */
     if (fail_stage_lookup && (fail_at_creation || failed_stage >= 0) &&
@@ -270,8 +269,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(!unlink(HISTORY) && !rename("saved", HISTORY));
     assert(!deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry));
     find_one(CORRUPT "*");
-    struct stat st;
-    assert(!stat(changed_path, &st) && st.st_size == DENEB_PRINT_HISTORY_MAX_BYTES + 1);
+    EXPECT_PATH_INFO(changed_path, st, st.st_size == DENEB_PRINT_HISTORY_MAX_BYTES + 1);
     assert(!unlink(changed_path) && !unlink(HISTORY));
 
     change = LOSE_AFTER_RENAME;
@@ -308,8 +306,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
 }
 
 static int fail_sync;
-int __real_fsync(int fd);
-int __wrap_fsync(int fd)
+WRAP_HOST_CALL(int, fsync, int fd)
 {
     if (fail_sync && !--fail_sync)
         return fail_syscall(EIO);
@@ -401,8 +398,7 @@ static void save_settings(const char *properties, const char *settings, const ch
                                "<version>2</version></metadata><properties>%s</properties>"
                                "<settings>%s</settings></fdmmaterial>", properties, settings);
     assert(!store_upload(2));
-    char *record = fixture_text(256, "{\"guid\":\"" GUID "\",\"version\":2%s}", expected);
-    check_file(RECORD, record);
+    check_file(RECORD, fixture_text(256, "{\"guid\":\"" GUID "\",\"version\":2%s}", expected));
 }
 
 #define TEMP(value) "<setting key=\"print temperature\">" value "</setting>"

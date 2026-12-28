@@ -26,8 +26,7 @@ static deneb_backend_status_state_t report(void)
 
 /* Writes of f.bad that fail in the serial port of the printer. */
 static int broken_writes;
-int __real_deneb_serial_write_all(deneb_serial_transport_t *t, const uint8_t *data, size_t len);
-int __wrap_deneb_serial_write_all(deneb_serial_transport_t *t, const uint8_t *data, size_t len)
+WRAP_HOST_CALL(int, deneb_serial_write_all, deneb_serial_transport_t *t, const uint8_t *data, size_t len)
 {
     size_t size = broken_writes ? strlen(f.bad) : 0;
     if (size && len > 4 + size && !memcmp(data + 4, f.bad, size)) {
@@ -57,8 +56,7 @@ static void start(void)
 
 static void set(const char *line)
 {
-    char *frame = fixture_text(64, "GCODE<[\"%s\"]", line);
-    fake_send_ok(&svc, frame);
+    fake_send_ok(&svc, fixture_text(64, "GCODE<[\"%s\"]", line));
     run(5 * STEP);
 }
 

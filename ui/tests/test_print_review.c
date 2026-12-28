@@ -216,8 +216,7 @@ static void put_block(buf_t *b, const buf_t *png, unsigned w, unsigned h,
 {
     char *encoded = fixture_base64(png->data, png->size);
     size_t length = strlen(encoded);
-    char *line = fixture_text(96, "; thumbnail begin %ux%u %ld%s", w, h, (long)length + skew, eol);
-    put_text(b, line);
+    put_text(b, fixture_text(96, "; thumbnail begin %ux%u %ld%s", w, h, (long)length + skew, eol));
     for (size_t i = 0; i < length; i += width) {
         put_text(b, "; ");
         put(b, encoded + i, length - i < width ? length - i : width);
@@ -748,8 +747,7 @@ static void wait_for_estimate(void)
 /* Check one comparison row: its title, the installed and the file value. */
 static void check_row(const char *type, const char *loaded, const char *target)
 {
-    lv_obj_t *label = require_label(lv_screen_active(), type);
-    lv_obj_t *line = lv_obj_get_parent(label);
+    lv_obj_t *line = lv_obj_get_parent(require_label(lv_screen_active(), type));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(line, 1)), loaded));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(line, 2)), target));
 }
@@ -857,8 +855,7 @@ static void check_unconfirmed_material(void)
     const char *label = deneb_print_profile_material_choice(0)->label;
     unsigned before = sent_jobs;
     assert(shown(locale_get("print_conflict.title")) && shown("Unknown   /   0.4"));
-    click(locale_get("print.start"));
-    assert(sent_jobs == before && !strcmp(screen_mgr_current_name(), "print_conflict.title"));
+    EXPECT_BUTTON("print.start", sent_jobs == before && !strcmp(screen_mgr_current_name(), "print_conflict.title"));
     check_row(locale_get("menu.material"), "Unknown", label);
     assert(shown(locale_get("print_conflict.check_loaded")) && !shown(locale_get("status.nozzle")));
     click(locale_get("print_conflict.cancel"));
@@ -1285,9 +1282,8 @@ static void check_saved_jobs(void)
     assert(!strcmp(selected_path, path));
 
     /* A saved job asks about the same selection as one on a USB drive. */
-    char *job = fixture_text(96, "; material_guid: %s\n; nozzle_size: 0.4\nG1 X1\n",
-                                 deneb_print_profile_material_choice(0)->guid);
-    write_text(path, job);
+    write_text(path, fixture_text(96, "; material_guid: %s\n; nozzle_size: 0.4\nG1 X1\n",
+        deneb_print_profile_material_choice(0)->guid));
     write_text("older", deneb_print_profile_material_choice(3)->guid);
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
     click("Macro Lens Cap.gcode");
@@ -1305,8 +1301,7 @@ static void check_saved_jobs(void)
 
 /* Fail or hold the write that makes a deletion last. */
 static atomic_bool fail_sync, hold_sync, sync_waiting;
-int __real_fsync(int fd);
-int __wrap_fsync(int fd)
+WRAP_HOST_CALL(int, fsync, int fd)
 {
     if (atomic_load(&hold_sync)) {
         atomic_store(&sync_waiting, true);
@@ -1321,8 +1316,7 @@ int __wrap_fsync(int fd)
 /* Another service's card lease that ends once it has refused an exclusive
  * lock on the card. */
 static atomic_int short_lease = -1;
-int __real_flock(int fd, int operation);
-int __wrap_flock(int fd, int operation)
+WRAP_HOST_CALL(int, flock, int fd, int operation)
 {
     int result = __real_flock(fd, operation), error = errno;
     int lease = atomic_load(&short_lease);
@@ -1676,8 +1670,7 @@ static void check_pages(const char *dir)
     /* Continue with another material than the selected one settles nothing. */
     write_text("older", petg);
     start_file("mismatch.gcode");
-    click(locale_get("print_conflict.continue"));
-    assert(sent_jobs-- == 4 && !strcmp(older_material(), petg));
+    EXPECT_BUTTON("print_conflict.continue", sent_jobs-- == 4 && !strcmp(older_material(), petg));
     write_text("older", "");
 
     /* Only the nozzle differs, so only its row appears. */
@@ -1705,8 +1698,7 @@ static void check_pages(const char *dir)
     lv_obj_t *proceed = lv_obj_get_parent(find_label(lv_screen_active(),
                                                      locale_get("print_conflict.continue")));
     assert(lv_obj_has_state(proceed, LV_STATE_DISABLED));
-    click(locale_get("print_conflict.cancel"));
-    assert(shown(locale_get("print.changed")) && !shown(locale_get("print.start")));
+    EXPECT_BUTTON("print_conflict.cancel", shown(locale_get("print.changed")) && !shown(locale_get("print.start")));
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), !strcmp(screen_mgr_current_name(), "menu.print") && sent_jobs == 3);
 
     screen_mgr_pop();

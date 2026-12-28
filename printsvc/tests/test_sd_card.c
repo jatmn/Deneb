@@ -247,8 +247,7 @@ static int fixture_stat(int fd, struct stat *st)
         if (S_ISDIR(st->st_mode) && !access(devices[i], F_OK)) {
             const char *root = mounted == makedev(179, i) ? SD_DATA : volume_path[i];
             for (unsigned j = 0; j < 3; ++j) {
-                char *path = fixture_text(128, "%s%s", root, folders[j]);
-                if (!lstat(path, &data) && st->st_ino == data.st_ino)
+                if (!lstat(fixture_text(128, "%s%s", root, folders[j]), &data) && st->st_ino == data.st_ino)
                     st->st_dev = makedev(179, i);
             }
         }
@@ -624,8 +623,7 @@ static void check_acceptance(void)
     EXPECT_AFTER(competing_writer = 1, deneb_sd_prepare() == DENEB_SD_CHANGED);
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     EXPECT_RESULT(unlink(SD_RECEIPT), 0, deneb_sd_prepare() == DENEB_SD_READY);
-    struct stat st;
-    assert(!stat(SD_RECEIPT, &st) && st.st_size == 32 && !(st.st_mode & 077));
+    EXPECT_PATH_INFO(SD_RECEIPT, st, st.st_size == 32 && !(st.st_mode & 077));
     int pin = deneb_sd_pin_approval();
     assert(pin >= 0 && deneb_sd_approval_current(pin));
     FOR_EACH_TEXT(rejected, "", "bad", "00000000000000000000000000000000",
@@ -666,8 +664,7 @@ void __wrap_deneb_print_job_file_clear_active_thumbnail(void) {}
 
 static int admission_pipe[2], read_ready[2];
 static atomic_size_t stall_size;
-ssize_t __real_pread(int fd, void *buf, size_t size, off_t offset);
-ssize_t __wrap_pread(int fd, void *buf, size_t size, off_t offset)
+WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t size, off_t offset)
 {
     if (size && size == atomic_load(&stall_size)) {
         atomic_store(&stall_size, 0);
@@ -1526,8 +1523,7 @@ static void check_format_timeout(void)
             EXPECT_AFTER(ctx.first = &card, !format_ext4(&ctx, SD_CHECK_ZERO, 12, &layout));
         } else {
             assert(format_ext4(&ctx, SD_DETACH, 12, &layout));
-            bool written = format_ext4(&ctx, SD_PARTITION, 12, &layout);
-            assert(written == (stall >= CLOSE_PIN));
+            assert(format_ext4(&ctx, SD_PARTITION, 12, &layout) == (stall >= CLOSE_PIN));
             if (stall >= FLUSH_VOLUME)
                 check_stalled_request(&ctx);
         }
@@ -1709,8 +1705,7 @@ static void check_first_setup(void)
     EXPECT_AFTER(await_setup(), io_test->refreshes == 1 && !model.calls); /* short read */
     assert(!truncate(SD_DEVICE, 1024));
     for (race = SAVE_IDENTITY; race <= NEW_PARTITION; ++race) {
-        char *seq = fixture_text(16, "%u", 13 + (unsigned)race);
-        put(SD_SYS "/diskseq", seq);
+        put(SD_SYS "/diskseq", fixture_text(16, "%u", 13 + (unsigned)race));
         io_test->refreshes = io_test->formatted = 0;
         EXPECT_AFTER(model.calls = 0, deneb_sd_prepare() == DENEB_SD_PREPARING);
         EXPECT_AFTER(await_setup(), io_test->refreshes == 2 && model.calls == 2 && !mounted);

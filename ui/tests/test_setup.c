@@ -79,8 +79,7 @@ static mode_t interrupt_sync;
 static bool delay_exit;
 static pid_t delayed;
 static int lose_status;
-pid_t __real_waitpid(pid_t, int *, int);
-pid_t __wrap_waitpid(pid_t pid, int *status, int options)
+WRAP_HOST_CALL(pid_t, waitpid, pid_t pid, int *status, int options)
 {
     pid_t result = __real_waitpid(pid, status, options);
     if (lose_status && result > 0 && !--lose_status) {
@@ -92,8 +91,7 @@ pid_t __wrap_waitpid(pid_t pid, int *status, int options)
     return result;
 }
 
-int __real_kill(pid_t pid, int sig);
-int __wrap_kill(pid_t pid, int sig)
+WRAP_HOST_CALL(int, kill, pid_t pid, int sig)
 {
     /* Model an outstanding commit still in kernel I/O after SIGKILL. */
     if (delay_exit && sig == SIGKILL) {
@@ -104,8 +102,7 @@ int __wrap_kill(pid_t pid, int sig)
     return __real_kill(pid, sig);
 }
 
-int __real_fsync(int fd);
-int __wrap_fsync(int fd)
+WRAP_HOST_CALL(int, fsync, int fd)
 {
     struct stat st;
     assert(!fstat(fd, &st));

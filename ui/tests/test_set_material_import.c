@@ -133,8 +133,7 @@ static deneb_material_record_t record(const char *guid, const char *brand, int v
 
 static bool saved(const char *guid)
 {
-    char *path = fixture_text(96, "profiles/%s.json", guid);
-    return !access(path, F_OK);
+    return !access(fixture_text(96, "profiles/%s.json", guid), F_OK);
 }
 
 /* The answer is off on every new page: a selection names the next material. */

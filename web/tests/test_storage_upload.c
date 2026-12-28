@@ -17,8 +17,7 @@ static unsigned free_blocks;
 static bool consume_space;
 
 static bool fat_card;
-int __real_fstatfs(int fd, struct statfs *fs);
-int __wrap_fstatfs(int fd, struct statfs *fs)
+WRAP_HOST_CALL(int, fstatfs, int fd, struct statfs *fs)
 {
     int result = __real_fstatfs(fd, fs);
     if (fat_card) fs->f_type = MSDOS_SUPER_MAGIC;
@@ -129,8 +128,7 @@ upload_result_t __wrap_api_print_job_commit_upload(api_print_upload_t *upload, h
     assert(0);
 }
 
-void __real_api_print_job_release_upload(const api_print_upload_t *upload);
-void __wrap_api_print_job_release_upload(const api_print_upload_t *upload)
+WRAP_HOST_CALL(void, api_print_job_release_upload, const api_print_upload_t *upload)
 {
     assert(deneb_background_action_running("lock"));
     __real_api_print_job_release_upload(upload);
@@ -288,8 +286,7 @@ static void crash_at(enum crash step)
     if (crash == step) _exit(0);
 }
 
-char *__real_mkdtemp(char *name);
-char *__wrap_mkdtemp(char *name)
+WRAP_HOST_CALL(char *, mkdtemp, char *name)
 {
     crash_at(BEFORE_FOLDER);
     char *made = __real_mkdtemp(name);
@@ -297,23 +294,20 @@ char *__wrap_mkdtemp(char *name)
     return made;
 }
 
-ssize_t __real_write(int fd, const void *data, size_t bytes);
-ssize_t __wrap_write(int fd, const void *data, size_t bytes)
+WRAP_HOST_CALL(ssize_t, write, int fd, const void *data, size_t bytes)
 {
     ssize_t n = __real_write(fd, data, crash == PARTIAL_FILE ? bytes / 2 : bytes);
     crash_at(PARTIAL_FILE);
     return n;
 }
 
-int __real_fsync(int fd);
-int __wrap_fsync(int fd)
+WRAP_HOST_CALL(int, fsync, int fd)
 {
     crash_at(BEFORE_SYNC);
     return __real_fsync(fd);
 }
 
-int __real_renameat2(int from, const char *src, int to, const char *dest, unsigned flags);
-int __wrap_renameat2(int from, const char *src, int to, const char *dest, unsigned flags)
+WRAP_HOST_CALL(int, renameat2, int from, const char *src, int to, const char *dest, unsigned flags)
 {
     if (swap_during_rename && flags == RENAME_NOREPLACE)
         swap_volume();

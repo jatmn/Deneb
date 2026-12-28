@@ -141,8 +141,7 @@ static void accept_position(void)
 
 static bool listed(const char *codes, const char *line)
 {
-    char *code = fixture_text(16, " %.*s ", (int)strcspn(line, " "), line);
-    return strstr(codes, code);
+    return strstr(codes, fixture_text(16, " %.*s ", (int)strcspn(line, " "), line));
 }
 
 /* The whole job arrives outside the pauses. During one, only what Pause, the
@@ -320,8 +319,7 @@ static void step(void)
 
 static int request(const char *verb, char *reply, size_t size)
 {
-    char *frame = fixture_text(96, "%s<{}", verb);
-    return deneb_printsvc_ipc_handle_frame(&svc, frame, reply, size);
+    return deneb_printsvc_ipc_handle_frame(&svc, fixture_text(96, "%s<{}", verb), reply, size);
 }
 
 static void send_job(const char *targets, const char *job)
@@ -695,9 +693,8 @@ static void test_no_target(void)
 /* Pause after a line and one more move. */
 static void hold_after(const char *line)
 {
-    char *job = fixture_text(512, "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s\n"
-                                  "G1 Y110 E2\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, line);
-    start_with_reference(job);
+    start_with_reference(fixture_text(512, "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s\n"
+        "G1 Y110 E2\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, line));
     print_lines(reference_lines - 4);
     PAUSE_AND_WAIT();
     check_held(60);
@@ -731,11 +728,10 @@ static void test_skipped_arc(void)
         {"G3 X110.04 Y100 I10 E5", "G3 X110 Y120 J10 E1\nG0 Y110 Z5", 2, "G0 Z50\n", 60},
     };
     for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
-        char *job = fixture_text(512,
+        start_with_reference(fixture_text(512,
             "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s%s\n"
             "%s\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, jobs[i].before ? jobs[i].before : "",
-            jobs[i].arc, jobs[i].then);
-        start_with_reference(job);
+            jobs[i].arc, jobs[i].then));
         print_lines(reference_lines - 4 - jobs[i].moves);
         EXPECT_AFTER(PAUSE_AND_WAIT(), !strcmp(c.job[c.job_lines - 1].command, jobs[i].arc));
         assert(c.planned[E] != c.logical[E]);

@@ -10,8 +10,7 @@ static bool card_ready, card_current, change_on_close, maintenance, read_only;
 static unsigned leases, lose_at; /* the check that finds the card gone */
 static size_t catalog_peak, fail_size;
 
-void *__real_realloc(void *, size_t);
-void *__wrap_realloc(void *old, size_t bytes)
+WRAP_HOST_CALL(void *, realloc, void *old, size_t bytes)
 {
     if (bytes == fail_size && fail_size) {
         fail_size = 0;
@@ -24,8 +23,7 @@ void *__wrap_realloc(void *old, size_t bytes)
 
 /* Inject an enumeration error only after a complete imported row. */
 static bool fail_after_profile, fail_next_read;
-struct dirent *__real_readdir(DIR *dir);
-struct dirent *__wrap_readdir(DIR *dir)
+WRAP_HOST_CALL(struct dirent *, readdir, DIR *dir)
 {
     if (fail_next_read) {
         fail_next_read = false;

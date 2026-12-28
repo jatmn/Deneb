@@ -1090,8 +1090,7 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
             assert(setenv("DENEB_TEST_FAIL_UART_RESTORE", "1", 1) == 0);
         else
             unsetenv("DENEB_TEST_FAIL_UART_RESTORE");
-        int slave = open(slave_name, slave_open_flags | O_NOCTTY);
-        connect_verifier(slave, output[1], image_path);
+        connect_verifier(open(slave_name, slave_open_flags | O_NOCTTY), output[1], image_path);
         connect_reset(reset_pipe, attach_reset ? RESET_LINE : NO_RESET);
         if (cache_path) {
             move_fd(open(cache_path, O_RDWR), cache_input);
@@ -1156,8 +1155,7 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
         struct pollfd pfd = { .fd = master, .events = POLLIN };
         if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
             char leftover = 0;
-            ssize_t n = read(master, &leftover, 1);
-            assert(n <= 0);
+            assert(read(master, &leftover, 1) <= 0);
         }
         assert(close(master) == 0);
     }

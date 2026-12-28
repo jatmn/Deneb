@@ -545,7 +545,6 @@ int main(int argc, char **argv)
     assert(action("set", 0, 190) < 0);
     EXPECT_RESULT(action("set", 0, 210), 0, !svc.status.head_t_set);
     close_fixture_pair(wire);
-    char *uci = fixture_text(64, "%s/uci", tools);
-    assert(!unlink(uci) && !rmdir(tools));
+    assert(!unlink(fixture_text(64, "%s/uci", tools)) && !rmdir(tools));
     return 0;
 }

@@ -42,8 +42,7 @@ static int exists(int dir, const char *name)
 
 static void booted(int dir, const char *version)
 {
-    char *text = fixture_text(128, "deneb-booted-version 1\nversion=%s\nend=1\n", version);
-    put(dir, DENEB_BOOTED_VERSION_NAME, text);
+    put(dir, DENEB_BOOTED_VERSION_NAME, fixture_text(128, "deneb-booted-version 1\nversion=%s\nend=1\n", version));
 }
 
 static void expect_booted(int dir, const char *version)
@@ -56,8 +55,7 @@ static void expect_booted(int dir, const char *version)
 /* The image's version file, as image/build.sh writes it. */
 static void running(int dir, const char *version)
 {
-    char *text = fixture_text(128, "%s\n", version);
-    put(dir, DENEB_IMAGE_VERSION_NAME, text);
+    put(dir, DENEB_IMAGE_VERSION_NAME, fixture_text(128, "%s\n", version));
 }
 
 static void expect_update(int dir, const char *version, deneb_update_notice_t *n, const char *previous)
@@ -181,8 +179,7 @@ static void send_reply(lv_obj_t *button, int rc, unsigned commands, unsigned clo
 
 static lv_obj_t *dismiss_button(lv_obj_t *page)
 {
-    lv_obj_t *card = lv_obj_get_child(page, 0);
-    return lv_obj_get_child(card, -1);
+    return lv_obj_get_child(lv_obj_get_child(page, 0), -1);
 }
 
 static const char *body_text(lv_obj_t *page, int index)

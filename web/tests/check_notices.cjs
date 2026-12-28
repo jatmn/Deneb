@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const loadScripts = require('./load_scripts.cjs');
-const {expectSettled} = loadScripts;
+const {expectSettled, expectSequence, expectMatch} = loadScripts;
 
 module.exports = async function checkNotices(root, request, web, token) {
     const route = '/api/v1/deneb/notices';
@@ -89,20 +89,17 @@ module.exports = async function checkNotices(root, request, web, token) {
     await refresh();
     release({print_interrupted: null, update: null});
     expectSettled(await stale, () => rows.length, 3);
-    await rows[2].onclick();
-    assert.match(question, /2\.1 → 2\.3/);
+    expectMatch(await rows[2].onclick(), () => question, /2\.1 → 2\.3/);
     assert.equal(writes.length, 0);
     agree = true;
     saveUpdate('2.2');
-    await rows[2].onclick();
-    assert.match(result.textContent, /changed/);
+    expectMatch(await rows[2].onclick(), () => result.textContent, /changed/);
     assert.match(rows[1].textContent, /2\.2 → 2\.3/);
     assert.equal(writes.length, 1);
     const oldButton = rows[2];
     await refresh();
     expectSettled(await oldButton.onclick(), () => writes.length, 1);
-    await rows[2].onclick();
-    assert.match(result.textContent, /dismissed/);
+    expectMatch(await rows[2].onclick(), () => result.textContent, /dismissed/);
     assert.ok(!fs.existsSync(update));
     assert.equal(rows.length, 1);
 
@@ -110,28 +107,23 @@ module.exports = async function checkNotices(root, request, web, token) {
         'started_at=1760000000\nupdated_at=1760000300\nprogress_tenths=123\n' +
         'elapsed=300\ntime_total=2000\nhistory=saved\nend=1\n';
     fs.writeFileSync(print, record);
-    await refresh();
-    assert.match(rows[0].textContent, /<part>\.gcode · 12\.3% · usb\nLast saved/);
+    expectMatch(await refresh(), () => rows[0].textContent, /<part>\.gcode · 12\.3% · usb\nLast saved/);
     fs.unlinkSync(print);
-    await rows[1].onclick();
-    assert.match(result.textContent, /changed/);
+    expectMatch(await rows[1].onclick(), () => result.textContent, /changed/);
     assert.ok(!fs.existsSync(file('notice-command')));
     fs.writeFileSync(print, record);
     await refresh();
     fs.writeFileSync(file('lose-dismissal'), '');
     const button = rows[1];
-    await Promise.all([button.onclick(), button.onclick()]);
-    assert.match(result.textContent, /unconfirmed/);
+    expectMatch(await Promise.all([button.onclick(), button.onclick()]), () => result.textContent, /unconfirmed/);
     assert.equal(writes.length, 4);
     assert.deepEqual(JSON.parse(fs.readFileSync(file('notice-command'))), {review: writes[3][1].review});
     failRead = true;
-    await refresh();
-    assert.match(result.textContent, /unavailable/);
+    expectMatch(await refresh(), () => result.textContent, /unavailable/);
     assert.equal(rows.length, 0);
     failRead = false;
     await refresh();
-    await rows[1].onclick();
-    assert.match(result.textContent, /dismissed/);
+    expectMatch(await rows[1].onclick(), () => result.textContent, /dismissed/);
     assert.equal(rows.length, 0);
     assert.equal(writes.length, 5);
     for (const [url, body] of writes) {
@@ -148,22 +140,19 @@ module.exports = async function checkNotices(root, request, web, token) {
     fs.unlinkSync(print);
     await refresh('the dismissed record is gone but status is still catching up');
     saveUpdate('2.2');
-    await refresh();
-    assert.deepEqual(rows.map(el => el.tag), ['p', 'button']);
+    expectSequence(await refresh(), () => rows.map(el => el.tag), ['p', 'button']);
     assert.match(rows[0].textContent, /2\.2 → 2\.3/);
     fs.unlinkSync(update);
 
     // A new interruption can arrive between reads without an intervening clear.
     fs.writeFileSync(print, record.replace('<part>', 'next'));
-    await refresh();
-    assert.match(rows[0].textContent, /next\.gcode/);
+    expectMatch(await refresh(), () => rows[0].textContent, /next\.gcode/);
     assert.equal(writes.length, 5);
     expectSettled(await rows[1].onclick(), () => writes.length, 6);
 
     async function unreadableInterruption(count) {
         fs.writeFileSync(file('interrupted'), '');
-        await refresh();
-        assert.deepEqual(rows.map(el => el.tag), ['p']);
+        expectSequence(await refresh(), () => rows.map(el => el.tag), ['p']);
         assert.match(rows[0].textContent, /interrupted\n.*microSD/);
         assert.equal(writes.length, count);
     }

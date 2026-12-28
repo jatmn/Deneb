@@ -64,8 +64,7 @@ static void expect_fault_snapshot(const deneb_status_t *status, bool head_missin
     char json[1536], retained[256] = "";
     deneb_backend_status_state_t screen = {0};
     assert(deneb_status_serialize_payload(status, json, sizeof(json)) > 0);
-    APPLY_SNAPSHOT(screen, json, retained, 0);
-    assert(screen.has_error && !strcmp(screen.error_key, "thermal_fault"));
+    EXPECT_SNAPSHOT(screen, json, retained, 0, screen.has_error && !strcmp(screen.error_key, "thermal_fault"));
     assert(screen.nozzle_temp_missing == head_missing && screen.bed_temp_missing == bed_missing);
     assert(screen.nozzle_temp_cur == status->head_t_cur && screen.bed_temp_cur == status->bed_t_cur);
 }
@@ -136,8 +135,7 @@ static void test_reconnect(void)
 
 static void test_controller_identity(void)
 {
-    deneb_print_service_t svc;
-    deneb_print_service_init(&svc);
+    FIXTURE_SERVICE(svc);
     int peer = prepare_link();
     EXPECT_RESULT(deneb_print_service_open_motion(&svc), 0, deneb_print_service_poll_motion(&svc) == 0);
     unsigned char startup[30];
@@ -176,10 +174,9 @@ int main(void)
 {
     test_reconnect();
     test_controller_identity();
-    deneb_print_service_t svc;
     char reply[128];
     FIXTURE_SOCKET_PAIR(wire, SOCK_STREAM | SOCK_NONBLOCK);
-    deneb_print_service_init(&svc);
+    FIXTURE_SERVICE(svc);
     svc.serial.fd = wire[0];
     svc.serial_ready = 1;
 

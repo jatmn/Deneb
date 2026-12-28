@@ -8,8 +8,7 @@
 
 /* One failed lookup of the USB staging file, as a card read error. */
 static bool stage_lookup_fails;
-int __real_fstatat(int fd, const char *name, struct stat *st, int flags);
-int __wrap_fstatat(int fd, const char *name, struct stat *st, int flags)
+WRAP_HOST_CALL(int, fstatat, int fd, const char *name, struct stat *st, int flags)
 {
     if (stage_lookup_fails && !strcmp(name, DENEB_PRINT_JOB_USB_STAGE_FILE)) {
         stage_lookup_fails = false;

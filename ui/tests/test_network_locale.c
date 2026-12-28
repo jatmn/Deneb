@@ -75,16 +75,14 @@ net_usb_config_result_t __wrap_net_read_usb_config(const char *filename, char *t
 #endif
 }
 
-FILE *__real_popen(const char *command, const char *mode);
-FILE *__wrap_popen(const char *command, const char *mode)
+WRAP_HOST_CALL(FILE *, popen, const char *command, const char *mode)
 {
     if (!strcmp(command, "uci -q changes network"))
         hold_worker();
     return __real_popen(command, mode);
 }
 
-int __real_system(const char *command);
-int __wrap_system(const char *command)
+WRAP_HOST_CALL(int, system, const char *command)
 {
     assert(command);
     hold_worker();
@@ -130,8 +128,7 @@ void __wrap_net_read_command(char *buf, size_t size, const char *command)
     snprintf(buf, size, "%s", value);
 }
 
-const char *__real_locale_get(const char *key);
-const char *__wrap_locale_get(const char *key)
+WRAP_HOST_CALL(const char *, locale_get, const char *key)
 {
     assert(pthread_equal(pthread_self(), ui_thread));
     const char *text = __real_locale_get(key);
@@ -139,17 +136,14 @@ const char *__wrap_locale_get(const char *key)
     return text;
 }
 
-int __real_locale_format_s(char *out, size_t size, const char *key, const char *arg);
-int __wrap_locale_format_s(char *out, size_t size, const char *key, const char *arg)
+WRAP_HOST_CALL(int, locale_format_s, char *out, size_t size, const char *key, const char *arg)
 {
     assert(pthread_equal(pthread_self(), ui_thread));
     return __real_locale_format_s(out, size, key, arg);
 }
 
-int __real_locale_format_ss(char *out, size_t size, const char *key,
-                            const char *first, const char *second);
-int __wrap_locale_format_ss(char *out, size_t size, const char *key,
-                            const char *first, const char *second)
+WRAP_HOST_CALL(int, locale_format_ss, char *out, size_t size, const char *key,
+               const char *first, const char *second)
 {
     assert(pthread_equal(pthread_self(), ui_thread));
     return __real_locale_format_ss(out, size, key, first, second);
@@ -420,14 +414,12 @@ static void check_file_reads(void)
 
 static bool uci_called(const char *operation, const char *package)
 {
-    char *expected = fixture_text(64, "3|%s|%s\n", operation, package);
-    return uci_log_contains(expected, true);
+    return uci_log_contains(fixture_text(64, "3|%s|%s\n", operation, package), true);
 }
 
 static void read_store(const char *directory, const char *package, char text[1024])
 {
-    char *path = fixture_text(64, "%s/%s", directory, package);
-    FILE *file = fixture_stream(path, "r");
+    FILE *file = fixture_stream(fixture_text(64, "%s/%s", directory, package), "r");
     size_t length = fread(text, 1, 1023, file);
     assert(length < 1023 && !fclose(file));
     text[length] = '\0';

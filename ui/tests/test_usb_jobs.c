@@ -69,8 +69,7 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
     return 0;
 }
 
-ssize_t __real_write(int fd, const void *buf, size_t n);
-ssize_t __wrap_write(int fd, const void *buf, size_t n)
+WRAP_HOST_CALL(ssize_t, write, int fd, const void *buf, size_t n)
 {
     if (fd == STDOUT_FILENO)
         assert(root < 0);
