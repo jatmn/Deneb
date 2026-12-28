@@ -20,25 +20,21 @@ static deneb_backend_status_state_t seen;
 /* What the touchscreen and the Web API read from the service. */
 static const char *report(void)
 {
-    char frame[2048];
     static deneb_status_transition_t change;
-    deneb_backend_status_state_t before = seen;
-    assert(deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
-    assert(!deneb_status_state_apply_json(&seen, &before, frame, NULL, 0, NULL, 1));
-    assert(!deneb_status_state_transition_from_pair(&change, &before, &seen));
+    fake_observe(&svc, &seen, &change);
     return change.completion_label;
 }
 
 static void start(const char *text, const char *targets)
 {
-    char frame[192], reply[256];
+    char frame[192];
     FILE *file = fopen(path, "w");
     assert(file && fputs(text, file) >= 0 && !fclose(file));
     fake_start(&f, &svc);
     assert(!mkdir(settings, 0700) && deneb_plate_restore(&svc, settings));
     deneb_status_state_init(&seen);
     snprintf(frame, sizeof(frame), "JOB<{\"file\":\"%s\",\"uuid\":\"" JOB_UUID "\"%s}", path, targets);
-    assert(!fake_send(&svc, frame, reply, sizeof(reply)));
+    fake_send_ok(&svc, frame);
     (void)report();
 }
 
@@ -52,12 +48,6 @@ static void stop(void)
 static bool sent(const char *command)
 {
     return fake_find(&f, 0, command) < f.count;
-}
-
-static void send_ok(const char *frame)
-{
-    char reply[256];
-    assert(!fake_send(&svc, frame, reply, sizeof(reply)));
 }
 
 /* Print until the controller has this command. */
@@ -105,7 +95,7 @@ static void expect_reason(const char *key, const char *category, const char *det
     char clear[64];
     assert(seen.plate_id && !deneb_status_state_print_start_allowed(&seen));
     snprintf(clear, sizeof(clear), "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", seen.plate_id);
-    send_ok(clear);
+    fake_send_ok(&svc, clear);
     (void)report();
     assert(!seen.has_error && deneb_status_state_print_start_allowed(&seen) &&
            deneb_status_state_heater_allowed(&seen));
@@ -175,12 +165,12 @@ static void test_pause(bool warm)
     f.current[FAKE_NOZZLE] = 210;
     f.current[FAKE_BED] = 60;
     hold(5 * MINUTE, DENEB_PRINT_STATE_PREPARING);
-    send_ok("PAUSE<{}");
+    fake_send_ok(&svc, "PAUSE<{}");
     for (int i = 0; i < 50 && svc.status.state != DENEB_PRINT_STATE_PAUSED; ++i)
         fake_turn(&f, &svc, STEP);
     f.current[FAKE_NOZZLE] = 30;
     hold(180 * MINUTE, DENEB_PRINT_STATE_PAUSED);
-    send_ok("RESUME<{}");
+    fake_send_ok(&svc, "RESUME<{}");
     for (int i = 0; i < 60; ++i)
         fake_turn(&f, &svc, STEP);
     f.current[FAKE_NOZZLE] = 210;
@@ -208,12 +198,12 @@ static void test_resume_dip(void)
     f.current[FAKE_NOZZLE] = 210;
     f.current[FAKE_BED] = 60;
     hold(30 * MINUTE - 30 * STEP, DENEB_PRINT_STATE_PREPARING);
-    send_ok("PAUSE<{}");
+    fake_send_ok(&svc, "PAUSE<{}");
     for (int i = 0; i < 50 && svc.status.state != DENEB_PRINT_STATE_PAUSED; ++i)
         fake_turn(&f, &svc, STEP);
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
     f.current[FAKE_NOZZLE] = 30;
-    send_ok("RESUME<{}");
+    fake_send_ok(&svc, "RESUME<{}");
     for (int i = 0; i < 80; ++i) {
         f.current[FAKE_BED] = i < 5 || (i >= 65 && i < 70) ? 108.5 : 110;
         fake_turn(&f, &svc, STEP);
@@ -231,7 +221,7 @@ static void resume_until_late(double reached, int turns)
     until_wait(FAKE_NOZZLE);
     f.current[FAKE_NOZZLE] = 210;
     until("G1 X1 Y1");
-    send_ok("PAUSE<{}");
+    fake_send_ok(&svc, "PAUSE<{}");
     for (int i = 0; i < 50 && svc.status.state != DENEB_PRINT_STATE_PAUSED; ++i)
         fake_turn(&f, &svc, STEP);
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
@@ -239,7 +229,7 @@ static void resume_until_late(double reached, int turns)
     /* The time of Resume decides when the readings come. */
     while (turns-- > 0)
         fake_turn(&f, &svc, STEP / 4);
-    send_ok("RESUME<{}");
+    fake_send_ok(&svc, "RESUME<{}");
     f.current[FAKE_NOZZLE] = reached;
     hold(10 * MINUTE - LAST * STEP, DENEB_PRINT_STATE_PREPARING);
 }

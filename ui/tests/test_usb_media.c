@@ -885,14 +885,32 @@ static void refuse_text(const char *name, struct text_reply *reply, int expected
     expect_unmounted(fds, true);
 }
 
-static void check_text_import(void)
+/* Neither losing the drive after open nor replacing it during the read
+ * may pass along even a prefix of the credentials. */
+static void check_lost_drive(bool *fault, struct text_reply *reply, unsigned fds)
 {
-    char dir[] = "./text-XXXXXX";
+    fresh_child(ROOT);
+    *fault = true;
+    assert(read_text("wifi.txt", reply) == USB_IMPORT_FAILED && !reply->length);
+    *fault = false;
+    for (size_t i = 0; i < sizeof(reply->data); ++i)
+        assert(!reply->data[i]);
+    expect_unmounted(fds, true);
+}
+
+static unsigned open_import_tree(char *dir)
+{
     assert(mkdtemp(dir) && !chdir(dir));
     usb_file = open(".", O_RDONLY | O_DIRECTORY);
     assert(usb_file >= 0);
     import_tree = true;
-    unsigned fds = open_fds();
+    return open_fds();
+}
+
+static void check_text_import(void)
+{
+    char dir[] = "./text-XXXXXX";
+    unsigned fds = open_import_tree(dir);
     struct text_reply reply;
     static const char wifi[] = "ssid=Fixture\npassword=fixture key\n";
     put_text("wifi.txt", wifi);
@@ -907,13 +925,7 @@ static void check_text_import(void)
     assert(read_text("eth.txt", &reply) == USB_IMPORT_OK && reply.length == 14);
     expect_unmounted(fds, true);
 
-    fresh_child(ROOT);
-    unplug_after_open = true;
-    assert(read_text("wifi.txt", &reply) == USB_IMPORT_FAILED && !reply.length);
-    unplug_after_open = false;
-    for (size_t i = 0; i < sizeof(reply.data); ++i)
-        assert(!reply.data[i]);
-    expect_unmounted(fds, true);
+    check_lost_drive(&unplug_after_open, &reply, fds);
 
     for (int i = 0; i < 4; ++i) {
         fail_mount(i);
@@ -921,14 +933,7 @@ static void check_text_import(void)
         expect_unmounted(fds, !i);
     }
 
-    /* A drive replaced during the read never passes on its bytes. */
-    fresh_child(ROOT);
-    swap_after_read = true;
-    assert(read_text("wifi.txt", &reply) == USB_IMPORT_FAILED && !reply.length);
-    swap_after_read = false;
-    for (size_t i = 0; i < sizeof(reply.data); ++i)
-        assert(!reply.data[i]);
-    expect_unmounted(fds, true);
+    check_lost_drive(&swap_after_read, &reply, fds);
 
     /* Exactly the limit, then one byte more. */
     char big[USB_IMPORT_TEXT_MAX + 1];
@@ -1033,11 +1038,7 @@ static const deneb_material_record_t *find_record(const usb_material_import_t *r
 static void check_material_import(void)
 {
     char dir[] = "./materials-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
-    usb_file = open(".", O_RDONLY | O_DIRECTORY);
-    assert(usb_file >= 0);
-    import_tree = true;
-    unsigned fds = open_fds();
+    unsigned fds = open_import_tree(dir);
     static usb_material_import_t reply;
 
     /* Labels, aliases by GUID case, the depth limit and ignored names. */
@@ -1183,15 +1184,21 @@ static void count_member(void *context, const unsigned char *data, size_t size)
     ++*(unsigned *)context;
 }
 
+static void check_archive_members(int fd, unsigned limit, int result, bool exhausted)
+{
+    unsigned entries = limit, members = 0;
+    assert(deneb_print_job_file_read_archive(fd, ".fdm_material", DENEB_MATERIAL_PROFILE_MAX,
+                                             &entries, count_member, &members) == result);
+    assert(members == 5);
+    if (exhausted)
+        assert(!entries);
+}
+
 static void check_material_archives(void)
 {
     char dir[] = "./archives-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
-    usb_file = open(".", O_RDONLY | O_DIRECTORY);
-    assert(usb_file >= 0 && !mkdir(".parts", 0700) && !mkdir(".parts/Materials", 0700) &&
-           !mkdir(".parts/3D", 0700));
-    import_tree = true;
-    unsigned fds = open_fds();
+    unsigned fds = open_import_tree(dir);
+    assert(!mkdir(".parts", 0700) && !mkdir(".parts/Materials", 0700) && !mkdir(".parts/3D", 0700));
     static usb_material_import_t reply;
 
     /* All materials of Cura: a new one, two for thinner filament, one of them
@@ -1266,25 +1273,15 @@ static void check_material_archives(void)
     fd = open("materials.umm", O_RDWR | O_CLOEXEC);
     struct stat st;
     assert(fd >= 0 && !fstat(fd, &st));
-    unsigned entries = 5, members = 0;
-    assert(deneb_print_job_file_read_archive(fd, ".fdm_material", DENEB_MATERIAL_PROFILE_MAX,
-                                             &entries, count_member, &members) == -1);
-    assert(!entries && members == 5);
-    entries = 6;
-    members = 0;
-    assert(!deneb_print_job_file_read_archive(fd, ".fdm_material", DENEB_MATERIAL_PROFILE_MAX,
-                                              &entries, count_member, &members));
-    assert(!entries && members == 5);
+    check_archive_members(fd, 5, -1, true);
+    check_archive_members(fd, 6, 0, true);
     assert(st.st_size < (off_t)sizeof(bytes) && pread(fd, bytes, sizeof(bytes), 0) == st.st_size);
     off_t last = st.st_size;
     while (last-- && memcmp(bytes + last, "PK\1\2", 4))
         ;
     assert(last > 0 && pwrite(fd, "XX", 2, last) == 2);
-    entries = 7;
-    members = 0;
-    assert(deneb_print_job_file_read_archive(fd, ".fdm_material", DENEB_MATERIAL_PROFILE_MAX,
-                                             &entries, count_member, &members) == -1);
-    assert(members == 5 && !close(fd));
+    check_archive_members(fd, 7, -1, false);
+    assert(!close(fd));
 
     import_tree = false;
     assert(!close(usb_file) && !chdir(".."));

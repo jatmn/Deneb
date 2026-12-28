@@ -9,7 +9,9 @@
 
 #include "crc.h"
 #include "ipc_zmq.h"
+#include "print_profile.h"
 #include "service.h"
+#include "status_state.h"
 
 #include <assert.h>
 #include <ctype.h>
@@ -19,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -551,5 +554,43 @@ static int fake_send(deneb_print_service_t *svc, const char *frame, char *reply,
 {
     return deneb_printsvc_ipc_handle_frame(svc, frame, reply, size);
 }
+
+static void fake_send_ok(deneb_print_service_t *svc, const char *frame)
+{
+    char reply[256];
+    assert(!fake_send(svc, frame, reply, sizeof(reply)));
+}
+
+/* Use the same payload and transition code that the touchscreen reads. */
+static void fake_observe(const deneb_print_service_t *svc, deneb_backend_status_state_t *state,
+                         deneb_status_transition_t *change)
+{
+    char frame[2048];
+    deneb_backend_status_state_t before = *state;
+    assert(deneb_status_serialize_payload(&svc->status, frame, sizeof(frame)) > 0);
+    assert(!deneb_status_state_apply_json(state, &before, frame, NULL, 0, NULL, 1));
+    if (change)
+        assert(!deneb_status_state_transition_from_pair(change, &before, state));
+}
+
+/* What UCI reports about material left in the nozzle. Empty means the
+ * selected material counts as loaded. */
+#define FAKE_UNREADABLE "unreadable"
+static void fake_settings(const char *older)
+{
+    FILE *uci = fopen("uci", "w");
+    assert(uci && fprintf(uci, "#!/bin/sh\n[ \"$2\" != show ] || echo \""
+                          DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='%s'\"\nexit %d\n", older,
+                          !strcmp(older, FAKE_UNREADABLE)) > 0);
+    assert(!fclose(uci) && !chmod("uci", 0700));
+}
+
+#ifdef FAKE_EMPTY_QUEUE
+/* No pending job can interfere with CHECK_COLD in these scenarios. */
+deneb_pending_job_file_state_t __wrap_deneb_pending_job_file_state_default(void)
+{
+    return DENEB_PENDING_JOB_ABSENT;
+}
+#endif
 
 #endif

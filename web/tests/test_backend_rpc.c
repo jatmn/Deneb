@@ -103,6 +103,13 @@ static void expire_status(void)
     assert(!more && !state.connected);
 }
 
+static void check_preview_after(void *pub, const char *status, const char *uuid, bool available)
+{
+    assert(zmq_send(pub, status, strlen(status), 0) > 0);
+    assert(!backend_zmq_poll());
+    expect_preview(uuid, available);
+}
+
 static void test_preview_lifetime(void *pub)
 {
     const char uuid[] = "11111111-2222-4333-8aaa-bbbbbbbbbbbb";
@@ -122,29 +129,19 @@ static void test_preview_lifetime(void *pub)
     assert(file && fprintf(file, "[{\"deneb_tracker\":7,\"uuid\":\"%s\",\"path\":\"%s\"}]",
                            uuid, image->path) > 0 && !fclose(file));
     expect_preview(uuid, true);
-    assert(zmq_send(pub, usb, sizeof(usb) - 1, 0) > 0);
-    assert(!backend_zmq_poll());
-    expect_preview(uuid, false);
-    assert(zmq_send(pub, idle, sizeof(idle) - 1, 0) > 0);
-    assert(!backend_zmq_poll());
-    expect_preview(uuid, true);
+    check_preview_after(pub, usb, uuid, false);
+    check_preview_after(pub, idle, uuid, true);
 
     expire_status();
     expect_preview(uuid, false);
-    assert(zmq_send(pub, idle, sizeof(idle) - 1, 0) > 0);
-    assert(!backend_zmq_poll());
-    expect_preview(uuid, true);
+    check_preview_after(pub, idle, uuid, true);
     assert(unlink(DENEB_PENDING_JOB_PATH) == 0);
     expect_preview(uuid, false);
 
-    assert(zmq_send(pub, job, sizeof(job) - 1, 0) > 0);
-    assert(!backend_zmq_poll());
-    expect_preview(uuid, true);
+    check_preview_after(pub, job, uuid, true);
     expire_status();
     expect_preview(uuid, false);
-    assert(zmq_send(pub, job, sizeof(job) - 1, 0) > 0);
-    assert(!backend_zmq_poll());
-    expect_preview(uuid, true);
+    check_preview_after(pub, job, uuid, true);
 
     /* Even an end and a replay of the same identity in one batch must expire it. */
     assert(zmq_send(pub, idle, sizeof(idle) - 1, 0) > 0);
@@ -829,6 +826,13 @@ static void test_job_run(void *pub, uint64_t *previous)
     }
 }
 
+/* Fill a field with characters that each need two bytes on the wire. */
+static void fill_quotes(char *field, size_t size)
+{
+    memset(field, '"', size - 1);
+    field[size - 1] = '\0';
+}
+
 /* The largest possible event must still be served: an event that does not
  * fit STATUS_EVENT_CAP is dropped together with every SSE client. */
 static void test_worst_case_status_event(void)
@@ -837,15 +841,11 @@ static void test_worst_case_status_event(void)
     deneb_print_backend_route_t saved_route = backend_route;
     char url[256] = "", route[256], event[STATUS_EVENT_CAP];
 
-    memset(state.filename, '"', sizeof(state.filename) - 1);
-    state.filename[sizeof(state.filename) - 1] = '\0';
-    memset(state.firmware, '"', sizeof(state.firmware) - 1);
-    state.firmware[sizeof(state.firmware) - 1] = '\0';
-    memset(state.machine_type, '"', sizeof(state.machine_type) - 1);
-    state.machine_type[sizeof(state.machine_type) - 1] = '\0';
+    fill_quotes(state.filename, sizeof(state.filename));
+    fill_quotes(state.firmware, sizeof(state.firmware));
+    fill_quotes(state.machine_type, sizeof(state.machine_type));
     state.nozzle_temp_cur = state.nozzle_temp_set = -FLT_MAX;
-    memset(state.job_material, '"', sizeof(state.job_material) - 1);
-    state.job_material[sizeof(state.job_material) - 1] = '\0';
+    fill_quotes(state.job_material, sizeof(state.job_material));
     state.bed_temp_cur = state.bed_temp_set = state.topcap_temp_cur = -FLT_MAX;
     state.pos_x = state.pos_y = state.pos_z = state.progress = -FLT_MAX;
     state.nozzle_temp_missing = state.bed_temp_missing = state.print_interrupted = true;
@@ -891,8 +891,7 @@ static void test_worst_case_status_event(void)
     }
 
     assert(!strcmp(backend_zmq_get_status_label(), DENEB_PRINT_PHASE_NAME_PRE_PRINT));
-    memset(state.job_warning, '"', sizeof(state.job_warning) - 1);
-    state.job_warning[sizeof(state.job_warning) - 1] = '\0';
+    fill_quotes(state.job_warning, sizeof(state.job_warning));
     size_t len = serialize_status_event(event);
     assert(len > 0 && len == strlen(event));
     assert(!strcmp(event + len - 3, "}\n\n"));
@@ -912,16 +911,13 @@ static void test_worst_case_status_event(void)
     assert(!strstr(event, "\"diagnostics\""));
     state.has_error = true;
     printer_state_t previous = state;
-    memset(state.error_detail, '"', sizeof(state.error_detail) - 1);
-    state.error_detail[sizeof(state.error_detail) - 1] = '\0';
+    fill_quotes(state.error_detail, sizeof(state.error_detail));
     assert(status_fields_changed(&previous));
     previous = state;
-    memset(state.error_key, '"', sizeof(state.error_key) - 1);
-    state.error_key[sizeof(state.error_key) - 1] = '\0';
+    fill_quotes(state.error_key, sizeof(state.error_key));
     assert(status_fields_changed(&previous));
     previous = state;
-    memset(state.error_category, '"', sizeof(state.error_category) - 1);
-    state.error_category[sizeof(state.error_category) - 1] = '\0';
+    fill_quotes(state.error_category, sizeof(state.error_category));
     assert(status_fields_changed(&previous));
     assert(!status_fields_changed(&state));
     len = serialize_status_event(event);

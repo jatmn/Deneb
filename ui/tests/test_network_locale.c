@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #undef NDEBUG
 #include "../src/screens/screen_network.c"
+#include "settings_fixture.h"
 #include <assert.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -195,12 +196,6 @@ void lv_label_set_text(lv_obj_t *obj, const char *text)
 /* Only an open page reads its labels again. */
 char *lv_label_get_text(const lv_obj_t *obj) { (void)obj; abort(); }
 
-static void write_file(const char *path, const char *text)
-{
-    FILE *file = fopen(path, "w");
-    assert(file && fputs(text, file) >= 0 && fclose(file) == 0);
-}
-
 static void expect_uci_call(const char *call)
 {
     FILE *file = fopen("uci-calls", "r");
@@ -278,6 +273,12 @@ static void finish(const char *expected)
     active_callback((lv_timer_t *)&timer_token);
     assert(!active_callback && !network_busy());
     assert(strcmp(shown, expected) == 0);
+}
+
+static void run_action(void (*event)(lv_event_t *), const char *message)
+{
+    start(event);
+    finish(message);
 }
 
 static wifi_result_t parse_wifi(const char *text, wifi_config_t *cfg)
@@ -408,10 +409,10 @@ static void check_file_reads(void)
     size_t length;
     memset(big, 'x', sizeof(big) - 1);
     big[sizeof(big) - 1] = '\0';
-    write_file("limit.txt", big + 1);
+    write_setting("limit.txt", big + 1);
     assert(net_read_config_file("limit.txt", text, sizeof(text), &length) == NET_USB_CONFIG_FOUND &&
            length == NET_CONFIG_MAX_FILE && !text[length]);
-    write_file("large.txt", big);
+    write_setting("large.txt", big);
     assert(net_read_config_file("large.txt", text, sizeof(text), &length) == NET_USB_CONFIG_INVALID &&
            !length && !text[0]);
     assert(net_read_config_file("limit.txt", text, NET_CONFIG_MAX_FILE, &length) ==
@@ -483,7 +484,7 @@ static void check_failed_save(void (*import)(lv_event_t *), const char *key,
         fail_hostname = failed == count;
         if (!fail_hostname) {
             snprintf(flag, sizeof(flag), "fail-%s", packages[failed]);
-            write_file(flag, "");
+            write_setting(flag, "");
         }
         assert(!unlink("uci-calls"));
         start(import);
@@ -510,7 +511,7 @@ int main(void)
     int original_directory = open(".", O_RDONLY);
     assert(original_directory >= 0 && mkdtemp(directory) && chdir(directory) == 0);
     /* Like uci: set stages a change, commit and import replace the file. */
-    write_file("uci", "#!/bin/sh\nstage=staged\n"
+    write_setting("uci", "#!/bin/sh\nstage=staged\n"
                       "case $1 in\n"
                       "-P) [ \"$3\" = set ] || exit 1; stage=$2; shift 2;;\n"
                       "-p) [ \"$3\" != set ] || exit 1; stage=$2; shift 2;;\n"
@@ -548,15 +549,15 @@ int main(void)
     for (size_t i = 0; i < 4; i++) {
         char path[32];
         snprintf(path, sizeof(path), "config/%s", packages[i]);
-        write_file(path, "installed\n");
+        write_setting(path, "installed\n");
         snprintf(path, sizeof(path), "staged/%s", packages[i]);
-        write_file(path, "");
+        write_setting(path, "");
     }
     assert(chmod("uci", 0700) == 0 && setenv("PATH", ".", 1) == 0);
-    write_file("wifi.txt", "ssid=Fixture Network\npassword=Bob's $guest key\ncountry=ca\n");
-    write_file("eth.txt", "ip=192.0.2.80\ndns=192.0.2.53, 192.0.2.54\n"
+    write_setting("wifi.txt", "ssid=Fixture Network\npassword=Bob's $guest key\ncountry=ca\n");
+    write_setting("eth.txt", "ip=192.0.2.80\ndns=192.0.2.53, 192.0.2.54\n"
                           "gateway=192.0.2.1\nnetmask=255.255.255.0\nhostname=fixture\n");
-    write_file("fixture.json",
+    write_setting("fixture.json",
         "{\"network.wifi_configured_fmt\":\"New Wi-Fi %s\","
         "\"network.eth_static_fmt\":\"New Ethernet %s\","
         "\"network.wifi_disabled\":\"New Wi-Fi off\","
@@ -577,8 +578,7 @@ int main(void)
     assert(uci_called("commit", "wireless") && uci_called("commit", "network"));
     assert(!strcmp(running_name, "deneb") && !strcmp(shown_hostname, "deneb"));
 
-    start(import_eth_cb);
-    finish("New Ethernet 192.0.2.80");
+    run_action(import_eth_cb, "New Ethernet 192.0.2.80");
     expect_client_only();
     expect_uci_call("2|set|wireless.radio0.country=CA\n");
     expect_uci_call("2|set|wireless.sta.ssid=Fixture Network\n");
@@ -603,9 +603,8 @@ int main(void)
     const char edit[] = EXPECTED_ETH ".metric=7\n";
     for (int concurrent = 0; concurrent <= 1; ++concurrent) {
         assert(!unlink("uci-calls"));
-        write_file(concurrent ? "concurrent" : "staged/network", edit);
-        start(reset_eth_cb);
-        finish("Failed to save Ethernet config");
+        write_setting(concurrent ? "concurrent" : "staged/network", edit);
+        run_action(reset_eth_cb, "Failed to save Ethernet config");
         read_store("config", "network", after);
         assert(!strcmp(before, after));
         read_store("staged", "network", after);
@@ -615,7 +614,7 @@ int main(void)
         expect_no_uci_call("reload");
         if (concurrent)
             assert(!unlink("concurrent"));
-        write_file("staged/network", "");
+        write_setting("staged/network", "");
     }
 
     /* A failed read, write or commit leaves the fixed address saved. */
@@ -626,9 +625,8 @@ int main(void)
     };
     for (size_t i = 0; i < sizeof(failures_at) / sizeof(*failures_at); i++) {
         assert(!unlink("uci-calls"));
-        write_file(failures_at[i], "");
-        start(reset_eth_cb);
-        finish("Failed to save Ethernet config");
+        write_setting(failures_at[i], "");
+        run_action(reset_eth_cb, "Failed to save Ethernet config");
         read_store("config", "network", after);
         assert(!strcmp(before, after));
         read_store("staged", "network", after);
@@ -659,56 +657,48 @@ int main(void)
     expect_no_uci_call("restart");
 
     /* A fixed address need not have a gateway, DNS or a hostname. */
-    write_file("config/network", "installed\n");
-    write_file("eth.txt", "ip=192.0.2.81\n");
-    start(import_eth_cb);
-    finish("New Ethernet 192.0.2.81");
+    write_setting("config/network", "installed\n");
+    write_setting("eth.txt", "ip=192.0.2.81\n");
+    run_action(import_eth_cb, "New Ethernet 192.0.2.81");
     fail_network_reload = true;
-    start(reset_eth_cb);
-    finish("Ethernet saved. Network restart failed.");
+    run_action(reset_eth_cb, "Ethernet saved. Network restart failed.");
     read_store("config", "network", after);
     assert(strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
     assert(!eth_setup_is_static());
     fail_network_reload = false;
 
     assert(!unlink("uci-calls"));
-    write_file("eth.txt", "hostname=fixture\n");
-    start(import_eth_cb);
-    finish("Ethernet set to DHCP");
+    write_setting("eth.txt", "hostname=fixture\n");
+    run_action(import_eth_cb, "Ethernet set to DHCP");
     expect_uci_call("2|set|" EXPECTED_ETH ".proto=dhcp\n");
     expect_uci_call("2|set|" EXPECTED_ETH ".netmask=\n");
     expect_uci_call("2|set|" EXPECTED_ETH ".gateway=\n");
     expect_uci_call("2|set|" EXPECTED_ETH ".dns=\n");
 
-    write_file("wifi.txt", "ssid=Fixture Network\nhostname=Workshop\n");
-    start(import_wifi_cb);
-    finish("New Wi-Fi Fixture Network");
+    write_setting("wifi.txt", "ssid=Fixture Network\nhostname=Workshop\n");
+    run_action(import_wifi_cb, "New Wi-Fi Fixture Network");
     expect_rename("Workshop", "3|set|network.wwan.hostname=%s\n");
-    start(import_eth_cb);
-    finish("Ethernet set to DHCP");
-    write_file("wifi.txt", "ssid=Fixture Network\nhostname=Refused\n");
-    write_file("eth.txt", "ip=192.0.2.80\nhostname=Refused\n");
+    run_action(import_eth_cb, "Ethernet set to DHCP");
+    write_setting("wifi.txt", "ssid=Fixture Network\nhostname=Refused\n");
+    write_setting("eth.txt", "ip=192.0.2.80\nhostname=Refused\n");
     check_failed_save(import_wifi_cb, "network.wifi_save_failed", packages, 4);
     check_failed_save(import_eth_cb, "network.eth_save_failed", eth_packages, 3);
     /* The same without a new name. */
-    write_file("wifi.txt", "ssid=Fixture Network\nip=192.0.2.81\nntp=ntp.example\n");
-    write_file("eth.txt", "ip=192.0.2.80\nntp=ntp.example\n");
+    write_setting("wifi.txt", "ssid=Fixture Network\nip=192.0.2.81\nntp=ntp.example\n");
+    write_setting("eth.txt", "ip=192.0.2.80\nntp=ntp.example\n");
     check_failed_save(import_wifi_cb, "network.wifi_save_failed", packages + 1, 3);
     check_failed_save(import_eth_cb, "network.eth_save_failed", eth_packages + 1, 2);
-    write_file("wifi.txt", "ssid=Fixture Network\npassword=Bob's $guest key\ncountry=ca\n");
-    write_file("eth.txt", "hostname=fixture\n");
+    write_setting("wifi.txt", "ssid=Fixture Network\npassword=Bob's $guest key\ncountry=ca\n");
+    write_setting("eth.txt", "hostname=fixture\n");
 
     /* A failed restart after a successful commit is not a pending import. */
     fail_network_restart = true;
-    start(import_wifi_cb);
-    finish("WiFi saved. Network restart failed.");
-    start(import_eth_cb);
-    finish("Ethernet saved. Network restart failed.");
+    run_action(import_wifi_cb, "WiFi saved. Network restart failed.");
+    run_action(import_eth_cb, "Ethernet saved. Network restart failed.");
     fail_network_restart = false;
 
     worker_usb_result = NET_USB_CONFIG_NO_FILE;
-    start(import_wifi_cb);
-    finish("New missing Wi-Fi file");
+    run_action(import_wifi_cb, "New missing Wi-Fi file");
 
     /* Every failed read shows its own message, on the touchscreen thread. */
     static const struct { net_usb_config_result_t result; const char *key; } failures[] = {
@@ -729,14 +719,12 @@ int main(void)
 
     /* A committed profile can still fail to restart time sync. Exercise
      * both embedded English and a locale without either translation. */
-    write_file("wifi.txt", "ssid=Fixture Network\nntp=ntp.example\n");
-    write_file("eth.txt", "ntp=ntp.example\n");
+    write_setting("wifi.txt", "ssid=Fixture Network\nntp=ntp.example\n");
+    write_setting("eth.txt", "ntp=ntp.example\n");
     fail_ntp_restart = true;
-    start(import_wifi_cb);
-    finish("WiFi saved but time sync did not restart. Reboot when idle or fix NTP over SSH.");
+    run_action(import_wifi_cb, "WiFi saved but time sync did not restart. Reboot when idle or fix NTP over SSH.");
     assert(locale_set("en") == 0);
-    start(import_eth_cb);
-    finish("Ethernet saved but time sync did not restart. Reboot when idle or fix NTP over SSH.");
+    run_action(import_eth_cb, "Ethernet saved but time sync did not restart. Reboot when idle or fix NTP over SSH.");
     fail_ntp_restart = false;
 
     wifi_switch = (lv_obj_t *)&switch_token;

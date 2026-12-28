@@ -686,28 +686,13 @@ extract_status_value() {
 }
 
 http_get_capture() {
-    path="$1"
-    out="$2"
-    url="${API_BASE}${path}"
-
-    : >"$out" || return 1
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsS -X GET "$url" >"$out" 2>>"$LOG"
-        return $?
-    fi
-    if command -v wget >/dev/null 2>&1; then
-        wget -q -O "$out" "$url" 2>>"$LOG"
-        return $?
-    fi
-    say "SKIP: no curl/wget available for GET $url"
-    return 0
+    http_get_capture_base "$API_BASE" "$1" "$2"
 }
 
 http_get_capture_base() {
-    base="$1"
     path="$2"
     out="$3"
-    url="${base}${path}"
+    url="${1}${path}"
 
     : >"$out" || return 1
     if command -v curl >/dev/null 2>&1; then
@@ -798,6 +783,24 @@ macro_safety_plan() {
     esac
 }
 
+append_response() {
+    if [ -s "$1" ]; then
+        cat "$1" >>"$LOG"
+        printf '\n' >>"$LOG"
+    fi
+}
+
+poll_printer() {
+    http_get_capture /printer/status "$status_file"
+    status_rc=$?
+    status_raw="$(cat "$status_file" 2>/dev/null || true)"
+    status_value="$(extract_status_value "$status_raw")"
+    http_get_capture /printer "$printer_file"
+    printer_rc=$?
+    printer_raw="$(cat "$printer_file" 2>/dev/null || true)"
+    printer_body="$(sanitize_summary_value "$printer_raw")"
+}
+
 wait_for_prehome_idle() {
     label="$1"
     timeout="${2:-45}"
@@ -807,24 +810,10 @@ wait_for_prehome_idle() {
     printer_file="/tmp/deneb-printsvc-smoke-prehome-printer.$$"
 
     while [ "$elapsed" -le "$timeout" ]; do
-        http_get_capture /printer/status "$status_file"
-        status_rc=$?
-        status_raw="$(cat "$status_file" 2>/dev/null || true)"
-        status_value="$(extract_status_value "$status_raw")"
+        poll_printer
         status_body="$(sanitize_summary_value "$status_raw")"
-        http_get_capture /printer "$printer_file"
-        printer_rc=$?
-        printer_raw="$(cat "$printer_file" 2>/dev/null || true)"
-        printer_body="$(sanitize_summary_value "$printer_raw")"
-
-        if [ -s "$status_file" ]; then
-            cat "$status_file" >>"$LOG"
-            printf '\n' >>"$LOG"
-        fi
-        if [ -s "$printer_file" ]; then
-            cat "$printer_file" >>"$LOG"
-            printf '\n' >>"$LOG"
-        fi
+        append_response "$status_file"
+        append_response "$printer_file"
 
         if [ "$status_value" = "error" ] ||
            printf '%s' "$printer_raw" | grep -q '"has_error":true'; then
@@ -892,60 +881,41 @@ guarded_prehome() {
     return 0
 }
 
-status_step() {
-    label="$1"
-    body_file="/tmp/deneb-printsvc-smoke-status.$$"
-
-    say "$label: GET /printer/status"
-    http_get_capture /printer/status "$body_file"
-    rc=$?
-    if [ -s "$body_file" ]; then
-        cat "$body_file" >>"$LOG"
-        printf '\n' >>"$LOG"
-    fi
-    raw_body="$(cat "$body_file" 2>/dev/null || true)"
-    status_value="$(extract_status_value "$raw_body")"
+read_response() {
+    append_response "$1"
+    raw_body="$(cat "$1" 2>/dev/null || true)"
     body_value="$(sanitize_summary_value "$raw_body")"
-    rm -f "$body_file"
-    say "$label rc=$rc status=${status_value:-unknown}"
-    summary "phase=$label kind=api method=GET path=/printer/status rc=$rc status=${status_value:-unknown} body=${body_value:-unknown}"
+    rm -f "$1"
+}
+
+api_get_step() {
+    label="$1"
+    body_file="/tmp/deneb-printsvc-smoke-$3.$$"
+    say "$label: GET $2"
+    http_get_capture "$2" "$body_file"
+    rc=$?
+    read_response "$body_file"
+    if [ "$2" = /printer/status ]; then
+        status_value="$(extract_status_value "$raw_body")"
+        say "$label rc=$rc status=${status_value:-unknown}"
+        summary "phase=$label kind=api method=GET path=$2 rc=$rc status=${status_value:-unknown} body=${body_value:-unknown}"
+    else
+        say "$label rc=$rc body=${body_value:-unknown}"
+        summary "phase=$label kind=api method=GET path=$2 rc=$rc body=${body_value:-unknown}"
+    fi
     return "$rc"
+}
+
+status_step() {
+    api_get_step "$1" /printer/status status
 }
 
 printer_root_step() {
-    label="$1"
-    body_file="/tmp/deneb-printsvc-smoke-printer.$$"
-
-    say "$label: GET /printer"
-    http_get_capture /printer "$body_file"
-    rc=$?
-    if [ -s "$body_file" ]; then
-        cat "$body_file" >>"$LOG"
-        printf '\n' >>"$LOG"
-    fi
-    body_value="$(sanitize_summary_value "$(cat "$body_file" 2>/dev/null || true)")"
-    rm -f "$body_file"
-    say "$label rc=$rc body=${body_value:-unknown}"
-    summary "phase=$label kind=api method=GET path=/printer rc=$rc body=${body_value:-unknown}"
-    return "$rc"
+    api_get_step "$1" /printer printer
 }
 
 route_step() {
-    label="$1"
-    body_file="/tmp/deneb-printsvc-smoke-route.$$"
-
-    say "$label: GET /deneb/print_backend"
-    http_get_capture /deneb/print_backend "$body_file"
-    rc=$?
-    if [ -s "$body_file" ]; then
-        cat "$body_file" >>"$LOG"
-        printf '\n' >>"$LOG"
-    fi
-    body_value="$(sanitize_summary_value "$(cat "$body_file" 2>/dev/null || true)")"
-    rm -f "$body_file"
-    say "$label rc=$rc body=${body_value:-unknown}"
-    summary "phase=$label kind=api method=GET path=/deneb/print_backend rc=$rc body=${body_value:-unknown}"
-    return "$rc"
+    api_get_step "$1" /deneb/print_backend route
 }
 
 client_get_step() {
@@ -958,12 +928,7 @@ client_get_step() {
     say "$label: GET ${base}${path}"
     http_get_capture_base "$base" "$path" "$body_file"
     rc=$?
-    if [ -s "$body_file" ]; then
-        cat "$body_file" >>"$LOG"
-        printf '\n' >>"$LOG"
-    fi
-    body_value="$(sanitize_summary_value "$(cat "$body_file" 2>/dev/null || true)")"
-    rm -f "$body_file"
+    read_response "$body_file"
     say "$label rc=$rc body=${body_value:-unknown}"
     if [ "$required" = "optional" ]; then
         summary "optional_phase=$label kind=client-get method=GET path=$path optional_rc=$rc body=${body_value:-unknown}"
@@ -986,12 +951,7 @@ digital_factory_status_step() {
     say "$label: deneb-api digital-factory status"
     deneb-api digital-factory status --timeout 3 >"$out" 2>>"$LOG"
     rc=$?
-    if [ -s "$out" ]; then
-        cat "$out" >>"$LOG"
-        printf '\n' >>"$LOG"
-    fi
-    body_value="$(sanitize_summary_value "$(cat "$out" 2>/dev/null || true)")"
-    rm -f "$out"
+    read_response "$out"
     say "$label rc=$rc body=${body_value:-unknown}"
     summary "phase=$label kind=digital-factory command=deneb-api_digital-factory_status installed=1 rc=$rc body=${body_value:-unknown}"
     return "$rc"
@@ -1152,14 +1112,8 @@ wait_for_job_inactive() {
         elapsed=$((elapsed + interval))
     done
 
-    http_get_capture /printer/status "$status_file"
-    status_rc=$?
-    status_raw="$(cat "$status_file" 2>/dev/null || true)"
-    status_value="$(extract_status_value "$status_raw")"
+    poll_printer
     status_body="$(sanitize_summary_value "$status_raw")"
-    http_get_capture /printer "$printer_file"
-    printer_rc=$?
-    printer_body="$(sanitize_summary_value "$(cat "$printer_file" 2>/dev/null || true)")"
     rm -f "$status_file" "$printer_file"
 
     say "job completion timeout after ${elapsed}s status=${status_value:-unknown}"
@@ -1226,73 +1180,31 @@ job_completed_snapshot() {
 }
 
 wait_for_abort_idle() {
-    label="$1"
-    timeout="$2"
-    elapsed=0
-    interval=2
-    status_file="/tmp/deneb-printsvc-smoke-abort-status.$$"
-    printer_file="/tmp/deneb-printsvc-smoke-abort-printer.$$"
-
-    while [ "$elapsed" -le "$timeout" ]; do
-        http_get_capture /printer/status "$status_file"
-        status_rc=$?
-        status_raw="$(cat "$status_file" 2>/dev/null || true)"
-        status_value="$(extract_status_value "$status_raw")"
-        http_get_capture /printer "$printer_file"
-        printer_rc=$?
-        printer_raw="$(cat "$printer_file" 2>/dev/null || true)"
-        printer_body="$(sanitize_summary_value "$printer_raw")"
-
-        if [ "$status_rc" = "0" ] &&
-           [ "$printer_rc" = "0" ] &&
-           [ "$status_value" = "idle" ] &&
-           printf '%s\n' "$printer_body" | grep -q 'native_active:false' &&
-           printf '%s\n' "$printer_body" | grep -q 'native_stop_allowed:false'; then
-            summary "phase=${label}-wait elapsed=$elapsed rc=0 status=idle"
-            rm -f "$status_file" "$printer_file"
-            return 0
-        fi
-
-        sleep "$interval"
-        elapsed=$((elapsed + interval))
-    done
-
-    status_body="$(sanitize_summary_value "$status_raw")"
-    say "$label timeout after ${elapsed}s status=${status_value:-unknown}"
-    summary "phase=${label}-wait elapsed=$elapsed rc=1 status=${status_value:-unknown} status_rc=$status_rc status_body=${status_body:-unknown} printer_rc=$printer_rc printer_body=${printer_body:-unknown}"
-    rm -f "$status_file" "$printer_file"
-    return 1
+    # Abort always needs explicit native idle evidence, even in stock mode.
+    wait_for_idle "$1" "$2" abort 1
 }
 
 wait_for_idle_after_cooldown() {
+    wait_for_idle "$1" "$2" idle "$ENABLE_NATIVE"
+}
+
+wait_for_idle() {
     label="$1"
     timeout="$2"
     elapsed=0
     interval=2
-    status_file="/tmp/deneb-printsvc-smoke-idle-status.$$"
-    printer_file="/tmp/deneb-printsvc-smoke-idle-printer.$$"
+    status_file="/tmp/deneb-printsvc-smoke-$3-status.$$"
+    printer_file="/tmp/deneb-printsvc-smoke-$3-printer.$$"
 
     while [ "$elapsed" -le "$timeout" ]; do
-        http_get_capture /printer/status "$status_file"
-        status_rc=$?
-        status_raw="$(cat "$status_file" 2>/dev/null || true)"
-        status_value="$(extract_status_value "$status_raw")"
-        http_get_capture /printer "$printer_file"
-        printer_rc=$?
-        printer_raw="$(cat "$printer_file" 2>/dev/null || true)"
-        printer_body="$(sanitize_summary_value "$printer_raw")"
-
+        poll_printer
         if [ "$status_rc" = "0" ] &&
            [ "$printer_rc" = "0" ] &&
-           [ "$status_value" = "idle" ]; then
-            if [ "$ENABLE_NATIVE" = "1" ]; then
-                if ! printf '%s\n' "$printer_body" | grep -q 'native_active:false' ||
-                   ! printf '%s\n' "$printer_body" | grep -q 'native_stop_allowed:false'; then
-                    sleep "$interval"
-                    elapsed=$((elapsed + interval))
-                    continue
-                fi
-            fi
+           [ "$status_value" = "idle" ] &&
+           { [ "$4" != "1" ] || {
+               printf '%s\n' "$printer_body" | grep -q 'native_active:false' &&
+               printf '%s\n' "$printer_body" | grep -q 'native_stop_allowed:false'
+           }; }; then
             summary "phase=${label}-wait elapsed=$elapsed rc=0 status=idle"
             rm -f "$status_file" "$printer_file"
             return 0
@@ -1411,30 +1323,14 @@ sample_processes() {
 }
 
 assert_native_driver_process() {
-    label="$1"
-    deneb_running=0
-    stock_running=0
-
-    if ps w | grep -E '(^|[ /])deneb-printsvc([ ]|$)' |
-       grep -v grep >/dev/null 2>&1; then
-        deneb_running=1
-    fi
-    if ps w | grep 'print_service.py' | grep -v grep >/dev/null 2>&1; then
-        stock_running=1
-    fi
-
-    if [ "$deneb_running" = "1" ] && [ "$stock_running" = "0" ]; then
-        rc=0
-    else
-        rc=1
-    fi
-
-    say "$label: native process check deneb_printsvc=$deneb_running print_service_py=$stock_running rc=$rc"
-    summary "phase=$label kind=process deneb_printsvc=$deneb_running print_service_py=$stock_running rc=$rc"
-    return "$rc"
+    assert_driver_process "$1" native 'print_service.py' 1 0
 }
 
 assert_stock_driver_process() {
+    assert_driver_process "$1" stock '/home/cygnus/marlindriver/print_service.py' 0 1
+}
+
+assert_driver_process() {
     label="$1"
     deneb_running=0
     stock_running=0
@@ -1443,18 +1339,17 @@ assert_stock_driver_process() {
        grep -v grep >/dev/null 2>&1; then
         deneb_running=1
     fi
-    if ps w | grep '/home/cygnus/marlindriver/print_service.py' |
-       grep -v grep >/dev/null 2>&1; then
+    if ps w | grep "$3" | grep -v grep >/dev/null 2>&1; then
         stock_running=1
     fi
 
-    if [ "$stock_running" = "1" ] && [ "$deneb_running" = "0" ]; then
+    if [ "$deneb_running" = "$4" ] && [ "$stock_running" = "$5" ]; then
         rc=0
     else
         rc=1
     fi
 
-    say "$label: stock process check deneb_printsvc=$deneb_running print_service_py=$stock_running rc=$rc"
+    say "$label: $2 process check deneb_printsvc=$deneb_running print_service_py=$stock_running rc=$rc"
     summary "phase=$label kind=process deneb_printsvc=$deneb_running print_service_py=$stock_running rc=$rc"
     return "$rc"
 }
@@ -1657,33 +1552,42 @@ if [ "$RUN_JOB" = "1" ] || [ "$RUN_CURA_JOB" = "1" ] || [ "$RUN_PREHEAT_ABORT" =
     fi
 fi
 
-if [ "$RUN_CURA_JOB" = "1" ]; then
-    if [ ! -f "$CURA_JOB_PATH" ]; then
-        say "ERROR: cura-job path does not exist: $CURA_JOB_PATH"
+check_job_path() {
+    if [ "$1" = "1" ] && [ ! -f "$3" ]; then
+        say "ERROR: $2 path does not exist: $3"
         exit 1
     fi
-fi
+}
 
-if [ "$RUN_PREHEAT_ABORT" = "1" ]; then
-    if [ ! -f "$PREHEAT_ABORT_PATH" ]; then
-        say "ERROR: preheat-abort path does not exist: $PREHEAT_ABORT_PATH"
-        exit 1
-    fi
-fi
+start_job_upload() {
+    say "$1-start: multipart upload $2"
+    multipart_post "${API_BASE}/print_job" "$2" "$(basename "$2")" "$3"
+    rc=$?
+    say "$1-start rc=$rc"
+    summary "phase=$1-start kind=multipart path=$2 rc=$rc"
+    [ "$rc" = "0" ] || exit "$rc"
+}
 
-if [ "$RUN_ACTIVE_ABORT" = "1" ]; then
-    if [ ! -f "$ACTIVE_ABORT_PATH" ]; then
-        say "ERROR: active-abort path does not exist: $ACTIVE_ABORT_PATH"
-        exit 1
-    fi
-fi
+capture_abort() {
+    api_snapshot "$1-abort-requested"
+    sleep 2
+    snapshot "$1-abort-draining"
+    abort_wait_rc=0
+    wait_for_abort_idle "$1-aborted" "$ABORT_SETTLE_TIMEOUT" || abort_wait_rc=$?
+    snapshot "$1-aborted"
+    [ "$abort_wait_rc" = "0" ] || exit "$abort_wait_rc"
+}
 
-if [ "$RUN_JOB" = "1" ]; then
-    if [ ! -f "$JOB_PATH" ]; then
-        say "ERROR: job path does not exist: $JOB_PATH"
-        exit 1
-    fi
-fi
+abort_uploaded_job() {
+    api_step "$1-abort" PUT /print_job/state '{"action":"abort"}' || \
+        api_step "$1-stop" PUT /print_job/state '{"action":"stop"}' || true
+    capture_abort "$1"
+}
+
+check_job_path "$RUN_CURA_JOB" cura-job "$CURA_JOB_PATH"
+check_job_path "$RUN_PREHEAT_ABORT" preheat-abort "$PREHEAT_ABORT_PATH"
+check_job_path "$RUN_ACTIVE_ABORT" active-abort "$ACTIVE_ABORT_PATH"
+check_job_path "$RUN_JOB" job "$JOB_PATH"
 
 if [ "$RUN_JOB" = "1" ]; then
     if [ "$RUN_PAUSE_RESUME" = "1" ]; then
@@ -1694,13 +1598,7 @@ if [ "$RUN_JOB" = "1" ]; then
         physical_safety_plan "job" "job_defined" "$PREHOME_ACTION" "user_supplied_gcode_until_abort" "endstop_temperature_or_unexpected_motion"
     fi
     guarded_prehome "job-prehome" || exit $?
-    say "job-start: multipart upload $JOB_PATH"
-    multipart_post "${API_BASE}/print_job" "$JOB_PATH" \
-        "$(basename "$JOB_PATH")" "Deneb smoke"
-    rc=$?
-    say "job-start rc=$rc"
-    summary "phase=job-start kind=multipart path=$JOB_PATH rc=$rc"
-    [ "$rc" = "0" ] || exit "$rc"
+    start_job_upload job "$JOB_PATH" "Deneb smoke"
     sleep 20
     snapshot "job-running"
     pause_rc=0
@@ -1708,39 +1606,17 @@ if [ "$RUN_JOB" = "1" ]; then
         run_pause_resume || pause_rc=$?
         summary "phase=pause-resume-state-check rc=$pause_rc"
     fi
-    api_step "job-abort" PUT /print_job/state '{"action":"abort"}' || \
-        api_step "job-stop" PUT /print_job/state '{"action":"stop"}' || true
-    api_snapshot "job-abort-requested"
-    sleep 2
-    snapshot "job-abort-draining"
-    abort_wait_rc=0
-    wait_for_abort_idle "job-aborted" "$ABORT_SETTLE_TIMEOUT" || abort_wait_rc=$?
-    snapshot "job-aborted"
-    [ "$abort_wait_rc" = "0" ] || exit "$abort_wait_rc"
+    abort_uploaded_job job
     [ "$pause_rc" = "0" ] || exit "$pause_rc"
 fi
 
 if [ "$RUN_PREHEAT_ABORT" = "1" ]; then
     physical_safety_plan "preheat-abort" "job_defined" "$PREHOME_ACTION" "preheat_until_abort" "temperature_sensor_fault_or_unexpected_motion"
     guarded_prehome "preheat-abort-prehome" || exit $?
-    say "preheat-abort-start: multipart upload $PREHEAT_ABORT_PATH"
-    multipart_post "${API_BASE}/print_job" "$PREHEAT_ABORT_PATH" \
-        "$(basename "$PREHEAT_ABORT_PATH")" "Deneb smoke preheat abort"
-    rc=$?
-    say "preheat-abort-start rc=$rc"
-    summary "phase=preheat-abort-start kind=multipart path=$PREHEAT_ABORT_PATH rc=$rc"
-    [ "$rc" = "0" ] || exit "$rc"
+    start_job_upload preheat-abort "$PREHEAT_ABORT_PATH" "Deneb smoke preheat abort"
     sleep 5
     snapshot "preheat-abort-active"
-    api_step "preheat-abort" PUT /print_job/state '{"action":"abort"}' || \
-        api_step "preheat-stop" PUT /print_job/state '{"action":"stop"}' || true
-    api_snapshot "preheat-abort-requested"
-    sleep 2
-    snapshot "preheat-abort-draining"
-    abort_wait_rc=0
-    wait_for_abort_idle "preheat-aborted" "$ABORT_SETTLE_TIMEOUT" || abort_wait_rc=$?
-    snapshot "preheat-aborted"
-    [ "$abort_wait_rc" = "0" ] || exit "$abort_wait_rc"
+    abort_uploaded_job preheat
 fi
 
 if [ "$RUN_ACTIVE_ABORT" = "1" ]; then
@@ -1750,24 +1626,10 @@ if [ "$RUN_ACTIVE_ABORT" = "1" ]; then
         physical_safety_plan "active-abort" "job_defined" "$PREHOME_ACTION" "user_supplied_gcode_until_active_abort" "endstop_temperature_or_unexpected_motion"
     fi
     guarded_prehome "active-abort-prehome" || exit $?
-    say "active-abort-start: multipart upload $ACTIVE_ABORT_PATH"
-    multipart_post "${API_BASE}/print_job" "$ACTIVE_ABORT_PATH" \
-        "$(basename "$ACTIVE_ABORT_PATH")" "Deneb smoke active abort"
-    rc=$?
-    say "active-abort-start rc=$rc"
-    summary "phase=active-abort-start kind=multipart path=$ACTIVE_ABORT_PATH rc=$rc"
-    [ "$rc" = "0" ] || exit "$rc"
+    start_job_upload active-abort "$ACTIVE_ABORT_PATH" "Deneb smoke active abort"
     sleep "$ACTIVE_ABORT_DELAY"
     snapshot "active-abort-printing"
-    api_step "active-abort" PUT /print_job/state '{"action":"abort"}' || \
-        api_step "active-stop" PUT /print_job/state '{"action":"stop"}' || true
-    api_snapshot "active-abort-requested"
-    sleep 2
-    snapshot "active-abort-draining"
-    abort_wait_rc=0
-    wait_for_abort_idle "active-aborted" "$ABORT_SETTLE_TIMEOUT" || abort_wait_rc=$?
-    snapshot "active-aborted"
-    [ "$abort_wait_rc" = "0" ] || exit "$abort_wait_rc"
+    abort_uploaded_job active
 fi
 
 if [ "$RUN_CURA_JOB" = "1" ]; then
@@ -1796,23 +1658,14 @@ if [ "$RUN_CURA_JOB" = "1" ]; then
     say "cura-job-abort rc=$rc"
     summary "phase=cura-job-abort kind=cluster-api method=DELETE path=/print_jobs/current rc=$rc"
     [ "$rc" = "0" ] || exit "$rc"
-    api_snapshot "cura-job-abort-requested"
-    sleep 2
-    snapshot "cura-job-abort-draining"
-    abort_wait_rc=0
-    wait_for_abort_idle "cura-job-aborted" "$ABORT_SETTLE_TIMEOUT" || abort_wait_rc=$?
-    snapshot "cura-job-aborted"
-    [ "$abort_wait_rc" = "0" ] || exit "$abort_wait_rc"
+    capture_abort cura-job
 fi
 
 if [ "$RUN_COMPLETE_JOB" = "1" ]; then
     complete_job_running_z=""
     complete_job_final_z=""
     complete_job_delta_z=""
-    if [ ! -f "$COMPLETE_JOB_PATH" ]; then
-        say "ERROR: complete-job path does not exist: $COMPLETE_JOB_PATH"
-        exit 1
-    fi
+    check_job_path "$RUN_COMPLETE_JOB" complete-job "$COMPLETE_JOB_PATH"
     if ! completion_fixture_has_progress_command "$COMPLETE_JOB_PATH"; then
         say "ERROR: complete-job fixture must not be dwell/M400-only: $COMPLETE_JOB_PATH"
         summary "phase=complete-job-fixture-check path=$COMPLETE_JOB_PATH rc=1 reason=dwell_only"
@@ -1828,13 +1681,7 @@ if [ "$RUN_COMPLETE_JOB" = "1" ]; then
     complete_job_bytes="$(wc -c <"$COMPLETE_JOB_PATH" 2>/dev/null | awk '{print $1}')"
     complete_job_bytes="${complete_job_bytes:-0}"
     complete_job_start="$(monotonic_seconds)"
-    say "complete-job-start: multipart upload $COMPLETE_JOB_PATH"
-    multipart_post "${API_BASE}/print_job" "$COMPLETE_JOB_PATH" \
-        "$(basename "$COMPLETE_JOB_PATH")" "Deneb smoke completion"
-    rc=$?
-    say "complete-job-start rc=$rc"
-    summary "phase=complete-job-start kind=multipart path=$COMPLETE_JOB_PATH rc=$rc"
-    [ "$rc" = "0" ] || exit "$rc"
+    start_job_upload complete-job "$COMPLETE_JOB_PATH" "Deneb smoke completion"
     sleep 20
     snapshot "complete-job-running"
     running_printer_file="/tmp/deneb-printsvc-complete-running-printer.$$"

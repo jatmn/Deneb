@@ -20,10 +20,7 @@ static deneb_print_service_t svc;
 static deneb_backend_status_state_t report(void)
 {
     static deneb_backend_status_state_t seen;
-    char frame[2048];
-    deneb_backend_status_state_t before = seen;
-    assert(deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
-    assert(!deneb_status_state_apply_json(&seen, &before, frame, NULL, 0, NULL, 1));
+    fake_observe(&svc, &seen, NULL);
     assert(seen.heat_off_id == svc.status.heat_off_id);
     return seen;
 }
@@ -53,12 +50,6 @@ static void run(long long ms)
     }
 }
 
-static void send_ok(const char *frame)
-{
-    char reply[256];
-    assert(!fake_send(&svc, frame, reply, sizeof(reply)));
-}
-
 static void start(void)
 {
     fake_start(&f, &svc);
@@ -70,7 +61,7 @@ static void set(const char *line)
 {
     char frame[64];
     snprintf(frame, sizeof(frame), "GCODE<[\"%s\"]", line);
-    send_ok(frame);
+    fake_send_ok(&svc, frame);
     run(5 * STEP);
 }
 
@@ -80,7 +71,7 @@ static void material(const char *action, int target, int previous)
     assert(!deneb_material_payload(payload, sizeof(payload), action, target, previous,
                                    deneb_manual_request_now()));
     snprintf(frame, sizeof(frame), "MACRO<%s", payload);
-    send_ok(frame);
+    fake_send_ok(&svc, frame);
     run(STEP);
 }
 
@@ -323,11 +314,11 @@ static void test_job(void)
     start();
     set("M104 S200");
     expect_off(5 * STEP, 200, 0);
-    send_ok("JOB<{\"file\":\"manual.gcode\",\"uuid\":\"12345678-1234-4123-8123-123456789abc\"}");
+    fake_send_ok(&svc, "JOB<{\"file\":\"manual.gcode\",\"uuid\":\"12345678-1234-4123-8123-123456789abc\"}");
     for (int i = 0; i < 60 && fake_find(&f, 0, "G1 X20") == f.count; ++i)
         run(STEP);
     assert(fake_find(&f, 0, "G1 X20") < f.count && !report().heat_off_id);
-    send_ok("PAUSE<{}");
+    fake_send_ok(&svc, "PAUSE<{}");
     run(180 * MINUTE);
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[1] == 60);
     assert(!report().heat_off_id);
@@ -340,10 +331,7 @@ int main(void)
     char dir[] = "./manual-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir) && !setenv("PATH", ".", 1));
     /* The touchscreen has recorded the unload in the settings. */
-    FILE *uci = fopen("uci", "w");
-    assert(uci && fputs("#!/bin/sh\n[ \"$2\" != show ] || echo \"" DENEB_PROFILE_NOZZLE_MATERIAL_KEY
-                        "='" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "'\"\n", uci) >= 0);
-    assert(!fclose(uci) && !chmod("uci", 0700));
+    fake_settings(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     test_targets();
     test_confirmation();
     test_commands();

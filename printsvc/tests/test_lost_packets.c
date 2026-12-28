@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* A packet to the controller gets lost or damaged, and so may its resends. The
  * controller still takes every command once and in order, or the work ends. */
+#define FAKE_EMPTY_QUEUE
 #include "fake_connect.h"
 
 #include <setjmp.h>
@@ -37,12 +38,6 @@ static size_t most;          /* packets that waited for an answer at once */
 static unsigned unheard;     /* packets while the link was down */
 static char waited[64];      /* the first command that had no answer meanwhile */
 static long long cut_ms;     /* when that began, or 0 */
-
-/* No job waits. */
-deneb_pending_job_file_state_t __wrap_deneb_pending_job_file_state_default(void)
-{
-    return DENEB_PENDING_JOB_ABSENT;
-}
 
 static void fail(int line, const char *what)
 {
