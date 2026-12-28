@@ -88,12 +88,16 @@ function expectFields(record, expected) {
     return record;
 }
 
-// Check the completed request before inspecting its body or reusing a session.
-// Some routes need the reply itself to describe a failure.
+// Check an HTTP reply or host command before using its output.
+// Include the response body or stderr where the caller needs it.
 function expectStatus(reply, expected, message) {
     const detail = typeof message === 'function' ? message(reply) : message;
     assert.equal(reply.status, expected, detail);
     return reply;
+}
+
+function expectJson(reply, status, message) {
+    return JSON.parse(expectStatus(reply, status, message).data);
 }
 
 // Raw replies for the local API, UTF-8 for the tracked proxy. A split
@@ -135,6 +139,6 @@ function previewCertificate(root, openssl, stdio) {
 }
 
 module.exports = {
-    expectFields, expectStatus,
+    expectFields, expectJson, expectStatus,
     signalExit, startService, stopService, startReply, localReply, previewCertificate, pollEvery, unusedPort, withFileSync
 };

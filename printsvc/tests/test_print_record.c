@@ -166,8 +166,7 @@ static void test_lifecycle(void)
 
         printing(&status, "cube.gcode", "11111111-2222-4333-8aaa-bbbbbbbbbbbb", 1000, 1000);
         settle(&t, &status, 2000, 1700000001);
-        deneb_print_record_t r;
-        assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_ACTIVE, &r) == 1);
+        FIXTURE_OUTPUT(deneb_print_record_t r, deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_ACTIVE, &r) == 1);
         assert(!strcmp(r.file, "cube.gcode") && r.progress_tenths == 0 &&
                r.started_at == 1700000001 && !strcmp(r.source, "USB"));
 
@@ -351,8 +350,7 @@ static int appends, append_result;
  * slot can then prevent the claim from being rolled back. */
 static int claimed_append(void *block_staging, const deneb_print_history_entry_t *entry)
 {
-    deneb_print_record_t r;
-    assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_INTERRUPTED, &r) == 1);
+    FIXTURE_OUTPUT(deneb_print_record_t r, deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_INTERRUPTED, &r) == 1);
     assert(r.history_saved && !strcmp(entry->state, DENEB_PRINT_RECORD_STATE));
     EXPECT_WHEN(block_staging, !mkdir(block_staging, 0700));
     appends++;
@@ -703,8 +701,7 @@ static void test_service_sends_nothing(bool reviewed)
     remove_card(&svc.record, false);
     long long polled_ms = svc.record.next_try_ms;
     EXPECT_AFTER(settle_service(&svc, polled_ms, 1700001015), svc.status.print_interrupted);
-    int size = deneb_status_serialize_frame(&svc.status, frame, sizeof(frame));
-    assert(size > 0);
+    FIXTURE_RESULT(int size, deneb_status_serialize_frame(&svc.status, frame, sizeof(frame)), size > 0);
     assert(strstr(frame, "\"printInterrupted\":true,"));
     EXPECT_SNAPSHOT(screen, frame + 6, retained, 0, screen.print_interrupted_known && screen.print_interrupted);
     assert(polled_ms > 0 && screen.notice_sample_ms == (uint64_t)polled_ms);

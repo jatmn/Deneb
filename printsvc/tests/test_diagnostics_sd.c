@@ -116,8 +116,7 @@ void __wrap_deneb_sd_release(deneb_sd_lease_t *lease)
 
 static off_t bytes(const char *path)
 {
-    struct stat st;
-    assert(!stat(path, &st));
+    FIXTURE_OUTPUT(struct stat st, !stat(path, &st));
     return st.st_size;
 }
 
@@ -245,18 +244,15 @@ static void expect_probe_failure(unsigned failed_sync, const char *expected)
     assert(session_main(2, args) == 1 && !fflush(stdout));
     assert(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO && !close(saved));
     rewind(result);
-    char line[160];
-    assert(fgets(line, sizeof(line), result));
-    const char *status = strstr(line, "log_probe=");
-    assert(status && !strcmp(status, expected));
+    FIXTURE_OUTPUT(char line[160], fgets(line, sizeof(line), result));
+    FIXTURE_RESULT(const char *status, strstr(line, "log_probe="), status && !strcmp(status, expected));
     EXPECT_RESULT(fclose(result), 0, !failed_sync || syncs == failed_sync);
     fail_sync = 0;
 }
 
 static void failed_open_tests(void)
 {
-    FILE *file = fopen(CURRENT, "wx");
-    assert(file && fputs(DENEB_SD_LOG_HEADER, file) >= 0);
+    FIXTURE_RESULT(FILE *file, fopen(CURRENT, "wx"), file && fputs(DENEB_SD_LOG_HEADER, file) >= 0);
     assert(!fseek(file, 4096, SEEK_SET) && fputc('\n', file) >= 0 && !fclose(file));
     assert(!close(open(PREVIOUS, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     unsigned before = descriptor_count();
@@ -489,8 +485,7 @@ static void service_shutdown(void)
     assert(!rmdir("receipt") && !mkfifo("receipt", 0600));
     check_blocked_start(argv);
     assert(!unlink("receipt"));
-    char digest[65];
-    assert(!deneb_motion_firmware_hash_file("controller.hex", digest));
+    FIXTURE_OUTPUT(char digest[65], !deneb_motion_firmware_hash_file("controller.hex", digest));
     FILE *receipt = fopen("receipt", "wx");
     assert(receipt && fprintf(receipt, "%064d\n", 0) == 65 && !fclose(receipt));
     check_blocked_start(argv);
@@ -542,8 +537,7 @@ static void queue_recovery(void)
     deneb_status_t status = {0};
     deneb_command_t command = {0};
     int saved = dup(STDERR_FILENO);
-    FILE *report = tmpfile();
-    assert(saved >= 0 && report && dup2(fileno(report), STDERR_FILENO) >= 0);
+    FIXTURE_RESULT(FILE *report, tmpfile(), saved >= 0 && report && dup2(fileno(report), STDERR_FILENO) >= 0);
     test_time = 100;
     unsigned before = starts;
     EXPECT_AFTER(fail_queue = true, deneb_diagnostics_log_open(NULL) < 0);
@@ -600,8 +594,7 @@ static void receiver_recovery(void)
     deneb_diagnostics_log_status(&status, 0);
     EXPECT_AFTER(wait_for(&writer_done), !fail_receive && !deneb_sd_log_running());
     assert(contains(CURRENT, "event=log_open") && !contains(CURRENT, "event=status"));
-    test_time = 359;
-    EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 1);
+    EXPECT_AFTER(INPUT_STEP(test_time, 359, deneb_diagnostics_log_status(&status, 0)), starts == before + 1);
     test_time = 360;
     EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 2 && deneb_sd_log_running());
     EXPECT_AFTER(finish_writer(), contains(CURRENT, "event=status") && !unlink(CURRENT));

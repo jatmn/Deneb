@@ -390,8 +390,7 @@ static void simulate_repair(int fd, int reset_fd)
         assert(poll(peers, 2, 10000) > 0);
         if (peers[0].revents) {
             uint8_t level;
-            ssize_t n = read(reset_fd, &level, 1);
-            assert(n >= 0);
+            FIXTURE_RESULT(ssize_t n, read(reset_fd, &level, 1), n >= 0);
             if (n == 0)
                 return;     /* The verifier has exited. */
             if (level == '1') {
@@ -560,8 +559,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
          */
         expect_request(fd, 1, (uint8_t[]){ 0x01 }, 1);
         EXPECT_WHEN(reset_released_ms >= 0, clock_ms(CLOCK_REALTIME) - reset_released_ms >= 135);
-        struct termios2 tio;
-        assert(ioctl(fd, TCGETS2, &tio) == 0);
+        FIXTURE_OUTPUT(struct termios2 tio, ioctl(fd, TCGETS2, &tio) == 0);
         unsigned int baud = probe ? 250000 : 115200;
         assert(tio.c_ispeed == baud && tio.c_ospeed == baud);
         expect_request(fd, 2, (uint8_t[]){ 0x01 }, 1);
@@ -847,8 +845,7 @@ static void expect_eof_and_close(int fd)
 
 static size_t queued_bytes(int fd)
 {
-    int count;
-    assert(ioctl(fd, FIONREAD, &count) == 0 && count >= 0);
+    FIXTURE_OUTPUT(int count, ioctl(fd, FIONREAD, &count) == 0 && count >= 0);
     return (size_t)count;
 }
 
@@ -871,8 +868,7 @@ static size_t prefill_reset_pipe(int reset_pipe[2], uint8_t value)
     /* Free one full page slot and fill 4095 bytes of it, leaving 1 byte free. */
     read_exact(reset_pipe[0], fill, sizeof(fill));
     prefilled -= sizeof(fill);
-    ssize_t almost = write(reset_pipe[1], fill, sizeof(fill) - 1);
-    assert(almost == (ssize_t)(sizeof(fill) - 1));
+    FIXTURE_RESULT(ssize_t almost, write(reset_pipe[1], fill, sizeof(fill) - 1), almost == (ssize_t)(sizeof(fill) - 1));
     prefilled += (size_t)almost;
     return prefilled;
 }
@@ -1008,8 +1004,7 @@ static void run_socket_session(const char *binary, const char *const *args, cons
 
 static void configure_pty_raw(int fd)
 {
-    struct termios2 tio;
-    assert(ioctl(fd, TCGETS2, &tio) == 0);
+    FIXTURE_OUTPUT(struct termios2 tio, ioctl(fd, TCGETS2, &tio) == 0);
     tio.c_iflag &= ~(tcflag_t)(IGNBRK | BRKINT | PARMRK | ISTRIP |
                                INLCR | IGNCR | ICRNL | IXON);
     tio.c_oflag &= ~(tcflag_t)OPOST;
@@ -1122,8 +1117,7 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
     /* Verify original TTY termios2 settings were restored before exit. */
     if (!hold_printsvc_lock && master >= 0 && exit_code != POWER_CUT) {
         int slave_check = checked_fd(open(slave_name, O_RDWR | O_NOCTTY));
-        struct termios2 tio;
-        assert(ioctl(slave_check, TCGETS2, &tio) == 0);
+        FIXTURE_OUTPUT(struct termios2 tio, ioctl(slave_check, TCGETS2, &tio) == 0);
         if (sim_mode == SIM_STOCK_UART_FAILURE || sim_mode == SIM_INSTALLED_UART_FAILURE)
             assert(tio.c_ispeed == 250000 && tio.c_ospeed == 250000);
         else
@@ -1170,8 +1164,7 @@ static void run_pty_case(const pty_fixture_t *peer, const char *sync_fault,
 
 static void write_image(const char *path, const char *image, size_t size)
 {
-    FILE *file = fixture_stream(path, "wb");
-    assert(fwrite(image, 1, size, file) == size);
+    FIXTURE_RESULT(FILE *file, fixture_stream(path, "wb"), fwrite(image, 1, size, file) == size);
     assert(fclose(file) == 0);
 }
 
@@ -1237,8 +1230,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
     }
 
     /* The owner's lock and STK500v2 session must both remain intact. */
-    deneb_serial_transport_t blocked;
-    assert(deneb_serial_open(&blocked, slave_name, 250000) != 0);
+    FIXTURE_OUTPUT(deneb_serial_transport_t blocked, deneb_serial_open(&blocked, slave_name, 250000) != 0);
     expect_enter_progmode(master, &seq);
     expect_signature_reads(master, &seq, PEER_MATCH);
     expect_compact_readback(master, seq, 0, 0, 0);
@@ -1253,8 +1245,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
         assert(unlink(reset_file) == 0);
 
         /* After programmer exits, deneb_serial_open must succeed again. */
-        deneb_serial_transport_t reopened;
-        assert(deneb_serial_open(&reopened, slave_name, 250000) == 0);
+        FIXTURE_OUTPUT(deneb_serial_transport_t reopened, deneb_serial_open(&reopened, slave_name, 250000) == 0);
         deneb_serial_close(&reopened);
     } else {
         /* Termios2 must be restored on shared_slave after the verifier exits. */
@@ -1595,8 +1586,7 @@ int main(int argc, char **argv)
         tmp = "/tmp";
     char image_path[4096];
     fixture_length(image_path, "%s/deneb-readback-XXXXXX", tmp);
-    int fd = mkstemp(image_path);
-    assert(fd >= 0 && close(fd) == 0);
+    FIXTURE_RESULT(int fd, mkstemp(image_path), fd >= 0 && close(fd) == 0);
 
     /* Existing read-only socket tests. */
     verify_case(binary, NULL, PEER_UNUSED,
@@ -1629,8 +1619,7 @@ int main(int argc, char **argv)
     write_image(image_path, valid_image, sizeof(valid_image) - 1);
     char cache_path[sizeof(image_path) + sizeof(".sha256")];
     assert(snprintf(cache_path, sizeof(cache_path), "%s.sha256", image_path) > 0);
-    char hash[65];
-    assert(deneb_motion_firmware_hash_file(image_path, hash) == 0);
+    FIXTURE_OUTPUT(char hash[65], deneb_motion_firmware_hash_file(image_path, hash) == 0);
     write_image(cache_path, hash, strlen(hash));
     expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH);
     verify_case(binary, image_path, PEER_DISCONNECT, "Controller disconnected\n", 7);
@@ -1818,8 +1807,7 @@ int main(int argc, char **argv)
             int64_t start = clock_ms(CLOCK_MONOTONIC);
             collect_child(child, fds.output[0], reset_failure, 12, true);
             assert(clock_ms(CLOCK_MONOTONIC) - start < 2000);
-            int flags = fcntl(writer, F_GETFL);
-            assert(flags >= 0 && !(flags & O_NONBLOCK));
+            FIXTURE_RESULT(int flags, fcntl(writer, F_GETFL), flags >= 0 && !(flags & O_NONBLOCK));
         } else {
             assert(!close(writer));
         }
@@ -1877,8 +1865,7 @@ int main(int argc, char **argv)
         const pty_fixture_t retry = {fsync_probe, write_args, image_path, probe_dir, false};
         /* Attempt 1: unlink succeeds, parent-dir fsync fails with EIO -> VERIFY_CACHE. */
         run_pty_case(&retry, "1", SIM_WRITE_CACHE_FAIL, cache_failure, 14);
-        struct stat st;
-        assert(stat(default_receipt, &st) < 0 && errno == ENOENT);
+        FIXTURE_OUTPUT(struct stat st, stat(default_receipt, &st) < 0 && errno == ENOENT);
 
         /* Attempt 2: receipt already absent (ENOENT), dir fsync STILL failing -> MUST block. */
         run_pty_case(&retry, "1", SIM_WRITE_CACHE_FAIL, cache_failure, 14);

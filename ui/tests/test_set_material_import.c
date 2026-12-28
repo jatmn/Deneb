@@ -206,8 +206,7 @@ int main(void)
     lv_init();
     deneb_font_12 = lv_font_montserrat_12;
     deneb_font_14 = lv_font_montserrat_14;
-    lv_display_t *display = lv_display_create(320, 240);
-    assert(display && !locale_init("en"));
+    FIXTURE_RESULT(lv_display_t *display, lv_display_create(320, 240), display && !locale_init("en"));
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
     lv_display_set_flush_cb(display, finish_frame);
     lv_display_set_buffers(display, draw_buffer, NULL, sizeof(draw_buffer),

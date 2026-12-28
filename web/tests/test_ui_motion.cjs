@@ -48,9 +48,9 @@ function addFields(ids, create = () => ({})) {
 function removeFields(...ids) {
     for (const id of ids) delete fields[id];
 }
-function expectList(event, read, expected) {
+function expectList(event, read, expected, message) {
     event();
-    assert.deepEqual(read(), expected, 'after ' + event + ', checking ' + read);
+    assert.deepEqual(read(), expected, message ?? 'after ' + event + ', checking ' + read);
 }
 function expectTranslation(result, field, app, key) {
     assert.equal(field.textContent, app.i18n.t(key), key);
@@ -364,8 +364,7 @@ const print = {...idle, is_printing: true, status: 'printing', progress: 40,
 ui.updateStatus(print);
 const row = fields['jobs-current'].firstChild;
 checkNoWrites({...print, time_left: 199});
-ui.updateStatus({...print, progress: 45.9, is_paused: true, status: 'paused'});
-assert.equal(fields['jobs-current'].firstChild, row);
+checkStatus({...print, progress: 45.9, is_paused: true, status: 'paused'}, () => fields['jobs-current'].firstChild, row);
 assert.equal(row.childNodes[1].textContent, context.Deneb.i18n.strings['web.status.paused']);
 assert.equal(row.childNodes[1].className, 'jobs-item-status paused');
 assert.match(row.firstChild.childNodes[1].textContent, /^3m \/ 6m · 45% · /);
@@ -701,8 +700,7 @@ async function checkRecovery(app) {
     context.confirm = () => true;
     ui.currentPage = 'control';
     ui.updateStatus({...idle, plate_waiting: true});
-    app.jog('X', 1);
-    assert.deepEqual(commands, [], 'dispatch must recheck removal even if a button was enabled');
+    expectList(() => app.jog('X', 1), () => commands, [], 'dispatch must recheck removal even if a button was enabled');
     ui.updateStatus(stale);
     app.setNozzle();
     app.setBed();
@@ -713,8 +711,7 @@ async function checkRecovery(app) {
     expectList(() => app.cmdAbort(), () => commands, []);
     context.confirm = () => true;
     expectTranslation(await app.cmdAbort(), cancelledResult, app, 'web.control.cancel_accepted');
-    await app.cmdCooldown();
-    assert.deepEqual(commands.map(([, body]) => body.temperature ?? body), ['abort', 0, 0]);
+    expectSequence(await app.cmdCooldown(), () => commands.map(([, body]) => body.temperature ?? body), ['abort', 0, 0]);
 
     const feedback = fields['print-command-result'] = {};
     function feedbackFor(frame) {
@@ -779,8 +776,7 @@ async function checkRecovery(app) {
         assert.equal(feedback.textContent, shown, 'before the Pause reply ' + label);
         assert.equal(app.printCommand.pending, true, 'Pause and Resume stay blocked until Pause settles');
         settle({message: 'OK'});
-        await late;
-        assert.equal(feedback.textContent, shown, 'after the Pause reply ' + label);
+        expectSettled(await late, () => feedback.textContent, shown, 'after the Pause reply ' + label);
         assert.ok(fields['resume-print-btn'].disabled && !fields['abort-print-btn'].disabled);
         assert.equal(feedbackFor(frame), shown);
         assert.equal(aborts.length, replies.length);
@@ -904,8 +900,7 @@ async function checkRecovery(app) {
         alerts.said = [];
         app.motion.setStepFromInput();
         checkStatus(idle, () => !shown.hidden && !shown.style.visibility);
-        press();
-        assert.equal(commands.length, 8, 'moved with the step ' + JSON.stringify(bad));
+        expectNow(press, () => commands.length, 8, 'moved with the step ' + JSON.stringify(bad));
         assert.equal(stepField.value, bad);
         // The field and the buttons say why, and one press says it once.
         assert.equal(stepField['aria-invalid'], 'true');
@@ -1082,8 +1077,7 @@ async function checkRecovery(app) {
     ui.updateStatus(stale);
     ui.updateStatus({...running, filename: 'new.gcode'});
     finish({current: print, pending: [], history: [{name: 'saved.gcode'}]});
-    await Promise.resolve();
-    assert.equal(fields['jobs-current'].firstChild.readouts.name.textContent, 'new.gcode');
+    expectSettled(await Promise.resolve(), () => fields['jobs-current'].firstChild.readouts.name.textContent, 'new.gcode');
     assert.equal(fields['jobs-history'].firstChild.firstChild.firstChild.firstChild.textContent, 'saved.gcode');
 }
 
@@ -1155,8 +1149,7 @@ async function settings() {
             assert.equal(button['aria-pressed'], 'false');
         }
         async function retryRead() {
-            await readOff();
-            assert.equal(result.textContent, '', 'Retry never shows Saved beside an unconfirmed value');
+            expectSettled(await readOff(), () => result.textContent, '', 'Retry never shows Saved beside an unconfirmed value');
         }
         async function readUnavailable() {
             preferences[name] = null;
@@ -1370,8 +1363,7 @@ async function settings() {
     fields['ssh-confirm'].value = 'mismatch';
     expectSettled(await app.saveSSH(true), () => updates.length, 1);
     fields['ssh-confirm'].value = 'fixture value';
-    await app.saveSSH(true);
-    assert.deepEqual(updates[1], ['/deneb/admin/password', '0000111122223333\nfixture value']);
+    expectSequence(await app.saveSSH(true), () => updates[1], ['/deneb/admin/password', '0000111122223333\nfixture value']);
     for (const id of ['ssh-password', 'ssh-confirm', 'ssh-pair']) assert.equal(fields[id].value, '');
     app.ui.showError = () => {};
     fields['ssh-pair'].value = 'fixture';
@@ -1381,9 +1373,8 @@ async function settings() {
     assert.equal(fields['ssh-pair'].value, '');
     for (const rejected of [true, false]) {
         app.api.put = async () => { throw Object.assign(new Error(), {rejected}); };
-        await app.saveSSH(false);
-        assert.equal(fields['ssh-result'].textContent,
-            app.i18n.t(rejected ? 'web.settings.retry' : 'web.ssh.unknown'));
+        expectTranslation(await app.saveSSH(false), fields['ssh-result'], app,
+            rejected ? 'web.settings.retry' : 'web.ssh.unknown');
     }
     await sdFormat(app, () => { formatSupported = true; });
     app.api.get = async () => ({auth_enabled: true});
@@ -1743,8 +1734,7 @@ async function language() {
         ['constructor', 'other', 'other'], [undefined, 'other', 'other']]) {
         i18n.strings = {};
         const reported = {...fault, diagnostics: {error_category: category, error_advice: advice}};
-        ui.updateStatus(reported);
-        assert.equal(fields['fault-help'].textContent, english['web.fault.' + precaution], category);
+        checkStatus(reported, () => fields['fault-help'].textContent, english['web.fault.' + precaution], category);
         context.fetch = async () => ({ok: true, json: () => require('../www/locales/de.json')});
         await i18n.load('de');
         assert.equal(fields['fault-help'].textContent, require('../www/locales/de.json')['web.fault.' + advice]);
@@ -1796,8 +1786,7 @@ async function language() {
     assert.equal(failed.childNodes[1].textContent, 'Error');
     assert.ok(details().startsWith(date('fr') + ' '));
     expectSettled(await decision.childNodes[1].onclick(), () => notice.textContent, 'web.jobs.decided');
-    await i18n.load('de');
-    assert.equal(notice.textContent, german['web.jobs.decided']);
+    expectSettled(await i18n.load('de'), () => notice.textContent, german['web.jobs.decided']);
     assert.ok(date('de') !== date('fr') && details().startsWith(date('de') + ' '));
     checkNoWrites({...idle});
     assert.equal(failed.firstChild.firstChild.textContent, german['web.about.unknown']);
@@ -1818,8 +1807,7 @@ async function language() {
     checkStatus(preparing, () => current().getAttribute('data-i18n'), 'web.jobs.no_current');
     i18n.strings = {};
     checkStatus({...preparing, native_active: true}, () => current().childNodes[1].textContent, 'pre_print');
-    await i18n.load('de');
-    assert.equal(current().childNodes[1].textContent, german['status.preparing']);
+    expectSettled(await i18n.load('de'), () => current().childNodes[1].textContent, german['status.preparing']);
     checkStatus(idle, () => current().getAttribute('data-i18n'), 'web.jobs.no_current');
     delete fields['jobs-pending'];
     ui.currentPage = 'status';
@@ -2229,8 +2217,7 @@ async function passwordMessages() {
             reply = () => assert.fail('no request without a usable password');
             act();
             assert.deepEqual(shown(), [text(lang, key)]);
-            await app.i18n.load(other);
-            assert.deepEqual(shown(), [text(other, key)], key + ' keeps ' + lang);
+            expectSequence(await app.i18n.load(other), () => shown(), [text(other, key)], key + ' keeps ' + lang);
             clear();
         }
 
@@ -2241,8 +2228,7 @@ async function passwordMessages() {
         const result = elements['auth-result'];
         assert.equal(result.getAttribute('role'), 'status');
         assert.equal(result.textContent, text(lang, 'web.settings.password_changed'));
-        await app.i18n.load(other);
-        assert.equal(result.textContent, text(other, 'web.settings.password_changed'));
+        expectSettled(await app.i18n.load(other), () => result.textContent, text(other, 'web.settings.password_changed'));
 
         // The next attempt drops it for good, whatever its outcome.
         reply = () => {
@@ -2280,8 +2266,7 @@ async function passwordMessages() {
         assert.equal(line.textContent, '', from + ' confirms on a new Settings page');
 
         // A change made on the new page still gets its own confirmation.
-        await changePassword(accepted);
-        assert.equal(line.textContent, text('fr', 'web.settings.password_changed'));
+        expectSettled(await changePassword(accepted), () => line.textContent, text('fr', 'web.settings.password_changed'));
     }
 
     // Dismiss returns to what was used before, or to the page if that is gone.

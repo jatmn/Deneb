@@ -123,8 +123,7 @@ static const char *job_card; /* identity of the card in the slot then */
 int backend_zmq_send_job(const deneb_print_job_start_plan_t *plan)
 {
     char frame[1024], reply[256];
-    int len = deneb_command_format_job(plan, frame, sizeof(frame));
-    assert(len > 0 && !access(JOB, F_OK));
+    FIXTURE_RESULT(int len, deneb_command_format_job(plan, frame, sizeof(frame)), len > 0 && !access(JOB, F_OK));
     if (job_card) put(SYS "/device/cid", job_card);
     EXPECT_AFTER(atomic_store(&shared->delay_ms, job_delay_ms), send(service, frame, (size_t)len, 0) == len);
     ssize_t size = recv(service, reply, sizeof(reply), 0);
@@ -188,8 +187,7 @@ static void settle_card(void)
  * no further one after that. The request loop itself reads nothing. */
 static int upload(bool answers, const char *status, const char *next_card)
 {
-    int pair[2];
-    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair) && !watch_fd(pair[0]));
+    FIXTURE_OUTPUT(int pair[2], !socketpair(AF_UNIX, SOCK_STREAM, 0, pair) && !watch_fd(pair[0]));
     atomic_store(&shared->job, 0);
     atomic_store(&shared->first_ms, answers ? LATE_MS : 0);
     atomic_store(&shared->delay_ms, STUCK_MS);

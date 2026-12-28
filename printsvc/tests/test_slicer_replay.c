@@ -63,8 +63,7 @@ static void replay(const struct sample *sample, bool refuse)
     assert(!strcmp(meta.material_guid, pla) && !strcmp(meta.nozzle_size, sample->nozzle));
     assert(meta.print_time_seconds == sample->seconds);
 
-    struct stat original;
-    assert(!fstat(fd, &original) && original.st_size == sample->bytes);
+    FIXTURE_OUTPUT(struct stat original, !fstat(fd, &original) && original.st_size == sample->bytes);
     deneb_gcode_stream_t stream = {.fd = dup(fd)};
     assert(stream.fd >= 0);
     deneb_gcode_report_t report = {0};

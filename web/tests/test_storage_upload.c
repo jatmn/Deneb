@@ -140,8 +140,7 @@ static void expect_status(int fd, const char *status)
      * line without waiting for the connection to close. */
     size_t used = 0;
     while (!strstr(buf, "\r\n")) {
-        ssize_t n = recv(fd, buf + used, sizeof(buf) - 1 - used, MSG_DONTWAIT);
-        assert(n > 0);
+        FIXTURE_RESULT(ssize_t n, recv(fd, buf + used, sizeof(buf) - 1 - used, MSG_DONTWAIT), n > 0);
         used += (size_t)n;
     }
     assert(!strncmp(buf, "HTTP/1.1 ", 9) && !strncmp(buf + 9, status, strlen(status)));
@@ -173,8 +172,7 @@ static void stage(int pair[2])
 #endif
     assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair) && !watch_fd(pair[0]));
     assert(!start_upload(pair[0], &req, body, sizeof(body) - 1));
-    upload_t *upload = find_upload(pair[0]);
-    assert(upload && upload->preparation_order);
+    FIXTURE_RESULT(upload_t *upload, find_upload(pair[0]), upload && upload->preparation_order);
     upload->request->storage.volume = storage_fd;
     EXPECT_AFTER(start_print_preparation(), preparation.upload == upload && !pthread_join(preparation.thread, NULL));
     assert(confirmed_enroll && preparation.prepared == !consume_space);
@@ -184,8 +182,7 @@ static void stage(int pair[2])
      * preparation must hold the claim until the event loop collects it. */
     assert((preparation.receipt.fd >= 0) == preparation.prepared);
     if (preparation.prepared) {
-        upload_receipt_t other;
-        assert(upload_claim(storage_fd, key, &other) == 503);
+        FIXTURE_OUTPUT(upload_receipt_t other, upload_claim(storage_fd, key, &other) == 503);
     }
 #endif
 }
@@ -394,8 +391,7 @@ static void check_failed_restore(bool during_publish)
     put(JOB, "kept");
     put(upload.staged_gcode, "new");
     int stage = open(upload.staged_directory, O_RDONLY | O_DIRECTORY);
-    int spool = dup(upload.spool_fd);
-    assert(stage >= 0 && spool >= 0);
+    FIXTURE_RESULT(int spool, dup(upload.spool_fd), stage >= 0 && spool >= 0);
     if (during_publish) {
         read_only_after_exchange = true;
         EXPECT_RESULT(api_upload_spool_publish(&upload), UPLOAD_ROLLBACK_FAILED, storage == DENEB_SD_READ_ONLY);
@@ -437,8 +433,7 @@ static int receive(api_print_upload_t *upload, const char *name, const char *gco
     char *body = fixture_text(256, "--body\r\nContent-Disposition: form-data; name=\"file\"; "
                                    "filename=\"%s\"\r\n\r\n%s\r\n--body--\r\n", name, gcode);
     /* stdio stays clear of the wrapped write. */
-    FILE *file = fopen("multipart", "wb");
-    assert(file && fputs(body, file) >= 0 && !fclose(file));
+    FIXTURE_RESULT(FILE *file, fopen("multipart", "wb"), file && fputs(body, file) >= 0 && !fclose(file));
     *upload = (api_print_upload_t){ .volume_fd = storage_fd, .spool_fd = -1 };
     atomic_bool cancelled = false;
     http_response_t resp;
@@ -567,8 +562,7 @@ static void check_foreign_kept(void)
         expect_file(path, "keep");
         assert(i + 1 == NAMES || (!unlink(path) && !rmdir(names[i])));
     }
-    char target[32];
-    assert(readlink(IN_SPOOL(".upload-linked"), target, sizeof(target)) == 17);
+    FIXTURE_OUTPUT(char target[32], readlink(IN_SPOOL(".upload-linked"), target, sizeof(target)) == 17);
     assert(readlink(IN_SPOOL(".upload-joblnk/job"), target, sizeof(target)) == 20);
     expect_file(IN_SPOOL(".upload-hardln/job"), "keep");
     for (size_t i = 0; i < UNTOUCHED; ++i) {
@@ -642,8 +636,7 @@ int main(void)
     assert(!unlink(DENEB_ACTIVITY_PATH));
     setup_complete = 1;
 #endif
-    storage = DENEB_SD_MISSING;
-    EXPECT_AFTER(start(pair), !find_upload(pair[0]));
+    EXPECT_AFTER(INPUT_STEP(storage, DENEB_SD_MISSING, start(pair)), !find_upload(pair[0]));
     expect_status(pair[1], "503 Service Unavailable");
 
     /* A browser cancel closes the connection mid-body. The partial body is
@@ -653,8 +646,7 @@ int main(void)
     char partial[sizeof(((upload_request_t *)0)->upload_path)];
     assert(find_upload(pair[0]) && deneb_background_action_running("lock"));
     snprintf(partial, sizeof(partial), "%s", find_upload(pair[0])->request->upload_path);
-    struct stat body;
-    assert(!stat(partial, &body) && S_ISREG(body.st_mode) && !body.st_nlink);
+    FIXTURE_OUTPUT(struct stat body, !stat(partial, &body) && S_ISREG(body.st_mode) && !body.st_nlink);
     EXPECT_AFTER(close_client(pair[0]), access(partial, F_OK) && errno == ENOENT);
     assert(!close(pair[1]) && !deneb_background_action_running("lock"));
 
@@ -699,8 +691,7 @@ int main(void)
     /* Closing the spool descriptor alone makes the /proc path disappear.
      * Removing the empty spool also proves the staged tree is gone. */
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
-    char reply;
-    assert(read(pair[1], &reply, 1) == 0 && !close(pair[1]));
+    FIXTURE_OUTPUT(char reply, read(pair[1], &reply, 1) == 0 && !close(pair[1]));
 
     EXPECT_AFTER(stage(pair), deneb_background_action_running("lock"));
     storage = DENEB_SD_CHANGED;

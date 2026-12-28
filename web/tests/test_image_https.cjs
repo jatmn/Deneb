@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { X509Certificate, createPrivateKey, createHash, randomBytes } = require('node:crypto');
-const {expectFields, expectStatus, signalExit, withFileSync} = require('./service_fixture.cjs');
+const {expectFields, expectJson, expectStatus, signalExit, withFileSync} = require('./service_fixture.cjs');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -74,16 +74,14 @@ function bundledClient(client, port, identity, other, index) {
         return result;
     }
 
-    const page = fetch('deneb.local', identity);
-    assert.equal(page.status, 0, page.stderr);
+    const page = expectStatus(fetch('deneb.local', identity), 0, r => r.stderr);
     assert.match(page.stderr, /Connecting to 127\.0\.0\.1:/);
     assert.equal(page.stdout, index);
     for (const [host, trust, reason] of [
         ['deneb.local', other, /certificate is self-signed or not signed by a trusted CA/],
         ['127.0.0.1', identity, /Server hostname does not match SSL certificate/],
     ]) {
-        const refused = fetch(host, trust);
-        assert.equal(refused.status, 5, refused.stderr);
+        const refused = expectStatus(fetch(host, trust), 5, r => r.stderr);
         assert.match(refused.stderr, reason);
         assert.equal(refused.stdout, '');
     }
@@ -102,13 +100,11 @@ function privateResult(reply, status, message) {
 }
 
 function expectOutcome(reply, status, outcome, message) {
-    expectStatus(reply, status, message);
-    assert.equal(JSON.parse(reply.data).outcome, outcome);
+    assert.equal(expectJson(reply, status, message).outcome, outcome);
 }
 
 function expectBody(reply, status, body) {
-    expectStatus(reply, status);
-    assert.deepEqual(JSON.parse(reply.data), body);
+    assert.deepEqual(expectJson(reply, status), body);
 }
 
 async function checkPreference({file, field, read, save}) {
@@ -137,8 +133,7 @@ server.run(async function run() {
     const dir = path.join(root, 'etc/deneb/tls');
     fs.mkdirSync(path.dirname(dir), { recursive: true });
     function panelFingerprint() {
-        const read = spawnSync(pages, ['fingerprint'], { cwd: root, encoding: 'utf8' });
-        assert.equal(read.status, 0, read.stderr);
+        const read = expectStatus(spawnSync(pages, ['fingerprint'], { cwd: root, encoding: 'utf8' }), 0, r => r.stderr);
         return read.stdout.trim();
     }
     assert.equal(panelFingerprint(), 'absent');
@@ -236,8 +231,7 @@ touch changed
     let owner = await startApi();
     const { proxy, port, tlsPort } = await startProxy();
     const conf = fs.readFileSync(path.join(root, 'test.conf'), 'utf8');
-    const check = spawnSync(lighttpd, ['-tt', '-f', 'test.conf'], { cwd: root });
-    assert.equal(check.status, 0, check.stderr.toString());
+    expectStatus(spawnSync(lighttpd, ['-tt', '-f', 'test.conf'], { cwd: root }), 0, r => r.stderr.toString());
     fs.writeFileSync(path.join(root, 'broken.pem'), 'incomplete');
     fs.writeFileSync(path.join(root, 'broken.conf'), conf.replace(dir + '/server.pem', path.join(root, 'broken.pem')));
     const broken = spawnSync(lighttpd, ['-tt', '-f', 'broken.conf'], { cwd: root });
@@ -274,8 +268,7 @@ touch changed
     }
 
     for (const method of ['GET', 'HEAD']) {
-        const redir = await request(false, '/index.html?discard=1', method, '', { Host: 'deneb.local:80' });
-        assert.equal(redir.status, 301);
+        const redir = expectStatus(await request(false, '/index.html?discard=1', method, '', { Host: 'deneb.local:80' }), 301);
         assert.equal(redir.headers.location, 'https://deneb.local/index.html');
     }
     const setup = '/api/v1/deneb/setup';
@@ -317,8 +310,7 @@ touch changed
             uploadBody('<GUID>' + guid + '</GUID><version>' + version + '</version>', 'test.xml'),
             { ...multipart, ...headers });
     const curaSave = async (tls, suffix, version) => {
-        const result = expectStatus(await material(tls, {}, suffix, version), 200);
-        assert.equal(JSON.parse(result.data).message, 'Material accepted');
+        assert.equal(expectJson(await material(tls, {}, suffix, version), 200).message, 'Material accepted');
         assert.deepEqual(JSON.parse(fs.readFileSync(profile)), {guid, version});
         assert.deepEqual(fs.readdirSync(path.join(root, 'tmp')).filter(n => /^deneb-(upload|gcode)-/.test(n)), []);
     };
@@ -402,8 +394,7 @@ touch changed
 
     const pairFile = path.join(root, 'web-pair');
     function issue() {
-        const result = spawnSync(api, ['--pair'], { cwd: root, encoding: 'utf8' });
-        assert.equal(result.status, 0);
+        const result = expectStatus(spawnSync(api, ['--pair'], { cwd: root, encoding: 'utf8' }), 0);
         assert.equal(fs.statSync(pairFile).mode & 0o777, 0o600);
         assert.match(result.stdout.trim(), /^[a-f0-9]{16}$/);
         return result.stdout.trim();
@@ -520,8 +511,7 @@ touch changed
     assert.throws(readAccessFile, {code: 'ENOENT'});
     const staging = path.join(root, '.web-auth.conf.tmp');
     function assertNotSaved(reply, outcome) {
-        assert.equal(reply.status, 503);
-        const data = expectFields(JSON.parse(reply.data), {outcome});
+        const data = expectFields(expectJson(reply, 503), {outcome});
         for (const key of ['id', 'key', 'token']) assert.equal(data[key], undefined);
     }
     fs.mkdirSync(staging);
@@ -559,9 +549,8 @@ touch changed
         }
     }
     await withFaults(['controller-fault', 'controller-offline'], async cause => {
-        const status = JSON.parse((await request(true, '/api/v1/printer')).data);
-        assert.equal(status.has_error, cause === 'controller-fault');
-        assert.equal(status.connected, cause !== 'controller-offline');
+        const status = expectFields(JSON.parse((await request(true, '/api/v1/printer')).data),
+            {has_error: cause === 'controller-fault', connected: cause !== 'controller-offline'});
         assert.equal(status.frame_light_pct, status.connected ? 50 : -1);
         assert.equal((await changeLight(level, '3')).status, 409);
         if (status.connected) {
@@ -714,7 +703,7 @@ touch changed
         assert.notEqual(attempt, 19, 'free space was never between its readings: ' + readings.join(', '));
     }
     async function reserveKey() {
-        const {key} = JSON.parse(expectStatus(await reserve(), 200).data);
+        const {key} = expectJson(await reserve(), 200);
         assert.match(key, /^[0-9a-f]{32}$/);
         return key;
     }
@@ -749,8 +738,7 @@ touch changed
     // The saved file list would never show these jobs, so none of them is kept.
     for (const name of ['none.txt', 'part', '.hidden.gcode', '.hidden.ufp', 'a\x7fb.gcode',
         'x'.repeat(122) + '.gcode', 'x'.repeat(121) + '.gcode.txt', 'x'.repeat(122) + '.ufp', '.ufp']) {
-        const refused = expectStatus(await submit(key, model, name), 400, name);
-        assert.match(JSON.parse(refused.data).message, /^Rename the file/);
+        assert.match(expectJson(await submit(key, model, name), 400, name).message, /^Rename the file/);
     }
     assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
     fs.writeFileSync(path.join(root, 'fail-metadata-read'), '');
@@ -771,8 +759,7 @@ touch changed
     assert.equal((await remove(listed[0])).status, 409, 'must retain a pending job');
     assert.equal(commands(), 'JOB\n');
     const nextKey = await reserveKey();
-    const occupied = expectStatus(await submit(nextKey, model, 'other.gcode'), 409);
-    assert.notEqual(JSON.parse(occupied.data).outcome, 'reservation_closed');
+    assert.notEqual(expectJson(await submit(nextKey, model, 'other.gcode'), 409).outcome, 'reservation_closed');
     // Simulate a completed job before retrying after a lost response.
     fs.unlinkSync(pendingPath);
     expectBody(await submit(key, model), 201, {replayed: true, accepted: true});
@@ -889,7 +876,7 @@ touch changed
     fs.unlinkSync(refusal);
     expectStatus(printed, 201, printed.data);
     async function queuedFile(name) {
-        const [job] = JSON.parse(expectStatus(await request(true, cluster), 200).data);
+        const [job] = expectJson(await request(true, cluster), 200);
         assert.ok(job);
         assert.equal(job.name, name);
         return job;
@@ -935,9 +922,9 @@ touch changed
         assert.equal(fs.readFileSync(path.join(root, 'spool', cause + '.gcode'), 'utf8'), model);
         expectStatus(await submit(await reserveKey(), model, 'unrelated.gcode'), 409);
         // Emulate a native Cura action through the proxy.
-        const again = expectStatus(await request(true, cluster + '/' + pending.uuid + '/action',
+        const again = expectJson(await request(true, cluster + '/' + pending.uuid + '/action',
             'PUT', JSON.stringify({action: 'continue'}), {'Content-Type': 'application/json'}), 200, r => r.data);
-        assert.match(JSON.parse(again.data).message, /unconfirmed/);
+        assert.match(again.message, /unconfirmed/);
         assert.equal(commands(), before + 'JOB\n');
         fs.unlinkSync(pendingPath);
         expectOutcome(await submit(uncertain, model, cause + '.gcode'), 409, 'reservation_closed');
@@ -1136,8 +1123,7 @@ touch changed
     async function checkClients() {
         const [printer, cura] = await Promise.all([request(true, '/api/v1/printer'), request(false, cluster)]);
         assert.equal(printer.status, 200);
-        assert.equal(cura.status, 200);
-        assert.equal(cura.data, '[]');
+        expectFields(cura, {status: 200, data: '[]'});
         assert.match(printer.headers['cache-control'], /no-store/);
     }
     async function connectFour() {
@@ -1178,9 +1164,8 @@ touch changed
 
     async function checkTravel(occupied) {
         const position = '/api/v1/printer/heads/0/position';
-        const state = JSON.parse((await request(true, '/api/v1/printer')).data);
-        assert.equal(state.plate_waiting, occupied);
-        assert.equal(state.manual_action_allowed, true);
+        expectFields(JSON.parse((await request(true, '/api/v1/printer')).data),
+            {plate_waiting: occupied, manual_action_allowed: true});
         assert.equal((await request(true, position)).status, 200);
         for (const [method, body] of [['PUT', {x: 1}], ['POST', {action: 'home'}],
             ['POST', {action: 'bed_up'}]]) {
@@ -1207,10 +1192,9 @@ touch changed
         await checkTravel(signal === 'SIGTERM');
         const reconnected = await connectFour();
         const inode = fs.statSync(socket).ino;
-        const duplicate = spawnSync(api, [], {
+        const duplicate = expectStatus(spawnSync(api, [], {
             cwd: root, timeout: 2000, killSignal: 'SIGKILL', encoding: 'utf8'
-        });
-        assert.equal(duplicate.status, 1, 'second API owner was not rejected after ' + signal);
+        }), 1, 'second API owner was not rejected after ' + signal);
         assert.match(duplicate.stderr, /failed to create listen socket/);
         assert.equal(fs.statSync(socket).ino, inode, 'second API owner replaced the live socket');
         assert.equal(descriptors(owner), base + 4);
@@ -1230,8 +1214,8 @@ touch changed
         owner = await startApi();
     }
     await require('./check_restart.cjs')(root, request, web, body, restartApi, withLock);
-    const login = expectStatus(await request(true, auth, 'POST', body, web), 200);
-    const { token } = JSON.parse(login.data);
+    const signIn = value => request(true, auth, 'POST', value, web);
+    const { token } = expectJson(await signIn(body), 200);
     assert.ok(token);
     const session = {Authorization: 'Bearer ' + token};
     for (const feature of ['jobs', 'updates', 'versions']) await checkUsbRefusal(feature, 401);
@@ -1277,8 +1261,7 @@ touch changed
         assert.doesNotMatch(denied.data, /private\.gcode/);
     }
     await require('./check_activity.cjs')(root, request, web, session);
-    const ownerJobs = expectStatus(await request(true, jobs, 'GET', '', {Authorization: 'Bearer ' + token}), 200);
-    assert.deepEqual(JSON.parse(ownerJobs.data).history, saved);
+    assert.deepEqual(expectJson(await request(true, jobs, 'GET', '', session), 200).history, saved);
     await require('./check_notices.cjs')(root, request, web, token);
     assert.doesNotMatch((await request(true, cluster)).data, /private\.gcode/);
     assert.equal((await wifi(fixture, {Authorization: 'Bearer ' + token})).status, 200);
@@ -1295,7 +1278,7 @@ touch changed
     assert.match(fs.readFileSync(auditFile, 'utf8').slice(-64), /denied settings put/);
     assert.equal((await sdFormat('POST', 'prepare', true, {Authorization: 'Bearer ' + token})).status, 409);
     fs.writeFileSync(path.join(root, 'fail-worker-start'), '');
-    expectFields(JSON.parse(expectStatus(await password('\ntest example', session), 503).data),
+    expectFields(expectJson(await password('\ntest example', session), 503),
         {outcome: 'rejected', pairing_consumed: undefined});
     assert.equal((await password('\ntest example', {Authorization: 'Bearer ' + token})).status, 200);
     const audit = fs.readFileSync(auditFile, 'utf8');
@@ -1306,12 +1289,10 @@ touch changed
     const events = '/api/v1/deneb/events?token=';
     const event = expectStatus(await request(true, events + encodeURIComponent(token), 'GET', '', {}, true, true), 200);
     assert.match(event.data, /^data: /);
-    const second = expectStatus(await request(true, auth, 'POST', body, web), 200);
-    const otherSession = { Authorization: 'Bearer ' + JSON.parse(second.data).token };
+    const otherSession = { Authorization: 'Bearer ' + expectJson(await signIn(body), 200).token };
     const next = JSON.stringify({ password: randomBytes(16).toString('hex') });
     const clock = path.join(root, 'login-clock-ms');
     const advanceTo = ms => fs.writeFileSync(clock, String(ms));
-    const signIn = value => request(true, auth, 'POST', value, web);
     async function fourFailures() {
         for (let i = 0; i < 4; ++i)
             assert.equal((await signIn(next)).status, 401);
@@ -1342,15 +1323,14 @@ touch changed
     await limited(next, 15);
     assert.equal((await request(true, setup, 'POST', next, web)).status, 401);
     fs.writeFileSync(path.join(root, 'short-random-read'), '');
-    const failedChange = expectStatus(await request(true, setup, 'POST', next, { ...web, ...session }), 503);
-    assert.equal(JSON.parse(failedChange.data).token, undefined);
+    assert.equal(expectJson(await request(true, setup, 'POST', next, { ...web, ...session }), 503).token, undefined);
     for (const current of [session, otherSession])
         expectStatus(await request(true, jobs, 'GET', '', current), 200);
     assert.equal(event.res.destroyed, false);
     await limited(body, 15); // A refused access change cannot reset the limit.
 
-    const changed = expectStatus(await request(true, setup, 'POST', next, { ...web, ...session }), 200);
-    const replacement = { Authorization: 'Bearer ' + JSON.parse(changed.data).token };
+    const changed = expectJson(await request(true, setup, 'POST', next, { ...web, ...session }), 200);
+    const replacement = { Authorization: 'Bearer ' + changed.token };
     for (const old of [session, otherSession])
         assert.equal((await request(true, jobs, 'GET', '', old)).status, 401);
     assert.equal((await request(true, events + token)).status, 401);
@@ -1479,8 +1459,7 @@ touch changed
     assert.equal((await request(true, cluster)).data, '[]');
 
     async function accessSession(password) {
-        const reply = expectStatus(await request(true, auth, 'POST', password, web), 200);
-        return { ...web, Authorization: 'Bearer ' + JSON.parse(reply.data).token };
+        return { ...web, Authorization: 'Bearer ' + expectJson(await signIn(password), 200).token };
     }
     await restartApi();
     assert.equal(await digestAs(guest.key, guest.id), 401);
@@ -1491,8 +1470,7 @@ touch changed
     assert.equal(await pair({ auth_required: true }, issue()), 200);
     assert.equal(await digestAs(right), 200);
     access = await accessSession(next);
-    const pairing = expectStatus(await pairCura(access), 200);
-    const { id, key: pairingKey } = JSON.parse(pairing.data);
+    const { id, key: pairingKey } = expectJson(await pairCura(access), 200);
     assert.ok(id && pairingKey);
     const checkCura = async () => JSON.parse((await request(true, '/api/v1/auth/check/' + id)).data).message;
     const accessOriginal = readAccessFile();

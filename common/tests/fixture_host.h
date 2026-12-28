@@ -76,6 +76,14 @@
 /* Host callbacks keep the full interface even when the stub needs only part. */
 #define STUB_UNUSED __attribute__((unused))
 
+/* Deliver one simulated input before the event that consumes it. Pass this
+ * step to EXPECT_AFTER, EXPECT_SCREEN or EXPECT_MOTION so that their failure
+ * reports identify the injected field and value as well as the event. */
+#define INPUT_STEP(field, value, event) do { \
+    (field) = (value); \
+    event; \
+} while (0)
+
 /* Keep the operation in the failure report. The same output buffer or
  * simulated device often survives many steps of one scenario. */
 #define EXPECT_AFTER(action, effect) do { \
@@ -126,6 +134,29 @@
                 __FILE__, __LINE__, __func__, #field, #expected, #effect); \
     assert(fixture_effect); \
 } while (0)
+
+/* Stringize the original predicate at the call site, before expansion of
+ * constants such as SEEK_SET and protocol error codes. */
+#define CHECK_FIXTURE(condition, source, expected) do { \
+    if (!(condition)) { \
+        fprintf(stderr, "%s:%d: %s: %s, expected %s\n", \
+                __FILE__, __LINE__, __func__, source, expected); \
+        abort(); \
+    } \
+} while (0)
+
+/* Keep a checked result in the calling block for later steps. The same
+ * predicate can guard many different calls, so identify its producer on
+ * failure. A check may consume the handle. Never inspect it afterwards. */
+#define FIXTURE_RESULT(binding, operation, check) \
+    binding = (operation); \
+    CHECK_FIXTURE((check), #binding " from " #operation, #check)
+
+/* For output parameters include the destination type and array bound in
+ * failures. Retain automatic storage and do not prefill unread bytes. */
+#define FIXTURE_OUTPUT(destination, check) \
+    destination; \
+    CHECK_FIXTURE((check), "writing " #destination, #check)
 
 /* Declare local endpoints and sample clocks where the test installs its
  * syscall overrides. Only expose the result after a successful call. */

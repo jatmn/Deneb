@@ -59,8 +59,7 @@ int main(void)
     assert(monotonic_ms() - now >= 3000);
     ui_watchdog_expect(monotonic_ms());
     EXPECT_AFTER(ui_watchdog_stop(), wake == -1);
-    char buf[2];
-    assert(read(notified[0], buf, sizeof(buf)) == 1);
+    FIXTURE_OUTPUT(char buf[2], read(notified[0], buf, sizeof(buf)) == 1);
     close_fixture_pair(notified);
     return 0;
 }

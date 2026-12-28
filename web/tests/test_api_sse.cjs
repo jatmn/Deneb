@@ -90,8 +90,7 @@ async function testStatusFallback() {
     assert.equal(updates.at(-1), 'offline', 'release old data before the fallback request completes');
     expectNow(() => timer(3000), () => requests.length, 1, 'a broken status stream starts REST fallback');
     requests.shift()({status: 'paused'});
-    await Promise.resolve();
-    assert.deepEqual(updates, ['idle', 'printing', 'offline', 'printing', 'offline', 'paused']);
+    expectSequence(await Promise.resolve(), () => updates, ['idle', 'printing', 'offline', 'printing', 'offline', 'paused']);
 
     const older = api.pollStatus();
     const newer = api.pollStatus();
@@ -101,8 +100,7 @@ async function testStatusFallback() {
     expectSettled(await older, () => updates.at(-1), 'idle', 'an older fallback reply cannot replace a newer one');
     api.disconnectSSE();
     api.get = async () => { throw Error('unavailable'); };
-    await api.pollStatus();
-    assert.equal(updates.at(-1), 'offline', 'REST failure must clear previously live status');
+    expectSettled(await api.pollStatus(), () => updates.at(-1), 'offline', 'REST failure must clear previously live status');
     api.connectSSE();
     const failed = api.pollStatus();
     sources.at(-1).onmessage({data: '{"status":"paused"}'});
@@ -134,8 +132,7 @@ async function testSilentLinkLoss() {
     source.onerror();
     expectNow(() => source.ping(), () => requests.length, 1, 'a stalled stream triggers one fallback');
     assert.equal(requests[0].signal.aborted, false);
-    fire(2500);
-    assert.equal(requests[0].signal.aborted, true, 'a stalled poll releases the browser connection');
+    expectNow(() => fire(2500), () => requests[0].signal.aborted, true, 'a stalled poll releases the browser connection');
     assert.equal(updates.at(-1).serviceUnavailable, true);
     fire(3000);
     const next = sources.at(-1);

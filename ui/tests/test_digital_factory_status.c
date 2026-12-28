@@ -58,8 +58,7 @@ static int fake_uci(int argc, char **argv)
     assert(argc == 4 && strcmp(argv[0], "uci") == 0);
     assert(strcmp(argv[1], "-q") == 0 && strcmp(argv[2], "get") == 0);
     assert(strcmp(argv[3], "ultimaker.option.cluster_id") == 0);
-    FILE *calls = fopen("uci-calls", "a");
-    assert(calls && fputc('.', calls) != EOF && fclose(calls) == 0);
+    FIXTURE_RESULT(FILE *calls, fopen("uci-calls", "a"), calls && fputc('.', calls) != EOF && fclose(calls) == 0);
     return access("binding", F_OK) == 0 ? 0 : 1;
 }
 
@@ -151,8 +150,7 @@ static void check_stale_connected_report(void)
 {
     const char *connected = locale_get("digital_factory.status_connected");
     int commands = manual_commands;
-    struct stat calls;
-    assert(!stat("uci-calls", &calls));
+    FIXTURE_OUTPUT(struct stat calls, !stat("uci-calls", &calls));
     off_t lookups = calls.st_size;
     write_file("binding", "bound");
     launch_result = 0;
@@ -188,8 +186,7 @@ int main(int argc, char **argv)
         return fake_uci(argc, argv);
 
     char directory[] = "./deneb-df-status-XXXXXX";
-    int cwd = open(".", O_RDONLY | O_CLOEXEC);
-    assert(cwd >= 0 && mkdtemp(directory) && chdir(directory) == 0);
+    FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_CLOEXEC), cwd >= 0 && mkdtemp(directory) && chdir(directory) == 0);
     umask(022); /* The live report must not be group or world writable. */
     assert(symlink("/proc/self/exe", "uci") == 0 && setenv("PATH", ".", 1) == 0);
 

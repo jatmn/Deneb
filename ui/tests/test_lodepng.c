@@ -56,8 +56,7 @@ int main(void)
     expect_image(&gray_image, gray_bgra);
 
     char file[] = "./deneb-lodepng-XXXXXX.png";
-    FILE *output = fdopen(checked_fd(mkstemps(file, 4)), "wb");
-    assert(output != NULL);
+    FIXTURE_RESULT(FILE *output, fdopen(checked_fd(mkstemps(file, 4)), "wb"), output != NULL);
     EXPECT_RESULT(fwrite(rgba16_png, 1, sizeof(rgba16_png), output), sizeof(rgba16_png), fclose(output) == 0);
     char path[sizeof(file) + 2];
     snprintf(path, sizeof(path), "A:%s", file);

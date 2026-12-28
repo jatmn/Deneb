@@ -131,8 +131,7 @@ void __wrap_net_read_command(char *buf, size_t size, const char *command)
 WRAP_HOST_CALL(const char *, locale_get, const char *key)
 {
     assert(pthread_equal(pthread_self(), ui_thread));
-    const char *text = __real_locale_get(key);
-    assert(text && *text && strcmp(text, key));
+    FIXTURE_RESULT(const char *text, __real_locale_get(key), text && *text && strcmp(text, key));
     return text;
 }
 
@@ -419,8 +418,7 @@ static bool uci_called(const char *operation, const char *package)
 static void read_store(const char *directory, const char *package, char text[1024])
 {
     FILE *file = fixture_stream(fixture_text(64, "%s/%s", directory, package), "r");
-    size_t length = fread(text, 1, 1023, file);
-    assert(length < 1023 && !fclose(file));
+    FIXTURE_RESULT(size_t length, fread(text, 1, 1023, file), length < 1023 && !fclose(file));
     text[length] = '\0';
 }
 

@@ -153,16 +153,14 @@ static bool asking(void)
 
 static lv_obj_t *stop_action(const char *text)
 {
-    lv_obj_t *button = visible_button(text);
-    assert(lv_obj_is_visible(find_label(button, text)));
+    FIXTURE_RESULT(lv_obj_t *button, visible_button(text), lv_obj_is_visible(find_label(button, text)));
     return button;
 }
 
 static void answer(const char *text)
 {
     assert(asking());
-    lv_obj_t *button = stop_action(text);
-    assert(button && !lv_obj_has_state(button, LV_STATE_DISABLED));
+    FIXTURE_RESULT(lv_obj_t *button, stop_action(text), button && !lv_obj_has_state(button, LV_STATE_DISABLED));
     send_click(button);
 }
 
@@ -228,8 +226,7 @@ static void check_pause_buttons(lv_display_t *display)
     EXPECT_SCREEN(tick(display), !lv_obj_has_state(pause_resume_btn, LV_STATE_DISABLED));
     assert_label(file_label, observed.filename);
     resumes = before;
-    observed.connected = false;
-    EXPECT_SCREEN(tick(display), lv_obj_is_hidden(material_btn));
+    EXPECT_SCREEN(INPUT_STEP(observed.connected, false, tick(display)), lv_obj_is_hidden(material_btn));
 }
 
 /* Stop ends nothing before the answer. The question belongs to the job it
@@ -333,8 +330,7 @@ static void check_refusal(lv_display_t *display)
     observed.file_refusal_id = UINT64_MAX; /* Identical text, different check. */
     EXPECT_CLICK(ack, screen_mgr_depth() == 1 && !acknowledgements);
     ack = open_refusal();
-    observed.connected = false;
-    EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1 && !acknowledgements);
+    EXPECT_SCREEN(INPUT_STEP(observed.connected, false, tick(display)), screen_mgr_depth() == 1 && !acknowledgements);
     observed.connected = true;
     tick(display);
     EXPECT_AFTER(ack = open_refusal(), !lv_obj_has_state(ack, LV_STATE_DISABLED));
@@ -367,8 +363,7 @@ static void check_refusal(lv_display_t *display)
     EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1 && observed.has_error);
     open_details("error.title");
     EXPECT_SCREEN(screen_mgr_pop(), observed.has_error && acknowledgements == 3);
-    observed = idle;
-    EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1 && !pauses && !resumes && !stops);
+    EXPECT_SCREEN(INPUT_STEP(observed, idle, tick(display)), screen_mgr_depth() == 1 && !pauses && !resumes && !stops);
 }
 
 static lv_obj_t *plain_page(void) { return lv_obj_create(lv_screen_active()); }
@@ -425,8 +420,7 @@ static void check_seen_reports(lv_display_t *display)
     /* A lost link, not the operator, closes this one. */
     observed.file_refusal_id = 11;
     open_details("refusal.title");
-    observed.connected = false;
-    EXPECT_SCREEN(tick(display), screen_mgr_depth() == 1);
+    EXPECT_SCREEN(INPUT_STEP(observed.connected, false, tick(display)), screen_mgr_depth() == 1);
     EXPECT_AFTER(observed.connected = true, poll_fault(display) && showing("refusal.title"));
     screen_mgr_pop();
 }
@@ -1004,8 +998,7 @@ int main(void)
     assert(!slow_pages && !slow_renders);
     lv_tick_inc(UINT32_MAX - 100 - lv_tick_get());
     for (int i = 0; i < 2; ++i) {
-        flush_delay = 250;
-        EXPECT_SCREEN(screen_mgr_rebuild_stack(), slow_pages == 1 && slow_renders == 1);
+        EXPECT_SCREEN(INPUT_STEP(flush_delay, 250, screen_mgr_rebuild_stack()), slow_pages == 1 && slow_renders == 1);
     }
     lv_tick_inc(60000);
     flush_delay = 250;

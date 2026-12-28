@@ -48,8 +48,7 @@ static void reply_to_probe(const char *line, bool numbered)
     }
     assert(write(wire[1], line, strlen(line)) == (ssize_t)strlen(line));
     assert(write(wire[1], packet, strlen(packet)) == (ssize_t)strlen(packet));
-    deneb_motion_runtime_t runtime;
-    assert(!deneb_service_context_motion_runtime(&svc, &runtime));
+    FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime));
     EXPECT_POSITIVE(deneb_motion_runtime_poll(&runtime), !ready()); /* The position probe is still outstanding. */
     while (deneb_flow_inflight(&svc.flow))
         assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
@@ -129,8 +128,7 @@ int main(void)
     EXPECT_RESULT(write(wire[1], "\0\n", 2), 2, deneb_print_service_poll_motion(&svc) < 0);
     EXPECT_AFTER(reply_to_probe(cold, true), !ready());
     sample(cold, true);
-    int lock = deneb_background_action_exclusive(DENEB_MAINTENANCE_LOCK);
-    assert(lock >= 0 && ready());
+    FIXTURE_RESULT(int lock, deneb_background_action_exclusive(DENEB_MAINTENANCE_LOCK), lock >= 0 && ready());
     assert(send_frame("GCODE<[\"G28\"]", "maintenance active"));
     assert(send_frame("MACRO<{\"macro\":\"init.gcode\"}", "maintenance active"));
     assert(send_frame("JOB<{\"file\":\"part.gcode\"}", "maintenance active"));

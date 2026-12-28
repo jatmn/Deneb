@@ -63,8 +63,7 @@ static void check_slow_page(void)
     file_offset = MAX_FILES;
     atomic_store(&pause_read, true);
     queue_device_page(false);
-    const char *notice;
-    assert(!poll_device_page(&notice));
+    FIXTURE_OUTPUT(const char *notice, !poll_device_page(&notice));
     long long deadline = now_ms() + 5000;
     CHECK_DURING_WAIT(!atomic_load(&entered), 1000, now_ms() < deadline);
     /* The UI can still refresh, leave and reopen Print during fstatat.
@@ -80,8 +79,7 @@ static void check_slow_page(void)
 static void check_file_sources(void)
 {
     char tmp[] = "/tmp/deneb-print-list-XXXXXX";
-    int cwd = open(".", O_RDONLY | O_DIRECTORY);
-    assert(cwd >= 0 && mkdtemp(tmp) && !chdir(tmp));
+    FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_DIRECTORY), cwd >= 0 && mkdtemp(tmp) && !chdir(tmp));
     assert(!mkdir("local", 0700));
     EXPECT_RESULT(fclose(fixture_stream("local/saved.gcode", "wx")), 0, !scan_device_files(true));
     assert(file_count == 1 && !strcmp(file_entries[0].name, "saved.gcode"));
@@ -153,8 +151,7 @@ int main(void)
     assert(locale_init("en") == 0);
     assert(!storage_prompt(DENEB_SD_READY));
     for (int state = DENEB_SD_UNKNOWN; state < DENEB_SD_READY; ++state) {
-        const char *message = storage_prompt(state);
-        assert(message && !strstr(message, "storage."));
+        FIXTURE_RESULT(const char *message, storage_prompt(state), message && !strstr(message, "storage."));
         if (state == DENEB_SD_MISSING || state == DENEB_SD_TOO_SMALL) {
             EXPECT_FLAG(strstr(message, "Switch off"), true, strstr(message, "4 GB minimum"));
             assert(strstr(message, "8 GB recommended"));

@@ -35,8 +35,7 @@ static void test_array_copy_and_growth(void)
     EXPECT_AFTER(lv_array_copy(&copy, &array), lv_array_concat(&array, &copy) == LV_RESULT_OK);
     assert(lv_array_size(&array) == 4);
     for (uint32_t i = 0; i < lv_array_size(&array); ++i) {
-        const uint32_t *value = lv_array_at(&array, i);
-        assert(value && *value == values[i % 2]);
+        FIXTURE_RESULT(const uint32_t *value, lv_array_at(&array, i), value && *value == values[i % 2]);
     }
     lv_array_deinit(&copy);
     lv_array_deinit(&array);

@@ -151,8 +151,7 @@ static void test_start(void)
 
         /* A print was cut short and the planner is still full. */
         start(startup_numbers[i], 210, 60);
-        f.moves = 15;
-        EXPECT_AFTER(wait_off(2000), f.count == 3 && !f.moves);
+        EXPECT_AFTER(INPUT_STEP(f.moves, 15, wait_off(2000)), f.count == 3 && !f.moves);
         check_ready_and_stop();
     }
 }

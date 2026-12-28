@@ -321,8 +321,7 @@ static void check_button(void)
     button(1, 5000);
     lv_tick_inc(250);
     EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth);
-    printing = true;
-    EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth);
+    EXPECT_SCREEN(INPUT_STEP(printing, true, hold_and_release()), screen_mgr_depth() == depth);
     printing = false;
     EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth + 1 && dialog.card && !next_step);
     EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth + 1 && !next_step);
@@ -355,8 +354,7 @@ static void check_refusals(void)
         attempt_refused();
         *blocked[i] = false;
     }
-    busy = true;
-    EXPECT_SCREEN(screen_mgr_push(&screen_factory_reset), !dialog.card);
+    EXPECT_SCREEN(INPUT_STEP(busy, true, screen_mgr_push(&screen_factory_reset)), !dialog.card);
     busy = false;
     attempt_refused();
     screen_mgr_push(&screen_factory_reset);

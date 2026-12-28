@@ -210,8 +210,7 @@ static void test_level_plate(void)
 {
     observed.plate_id = 71;
     EXPECT_AFTER(level_next_cb(NULL), !level_sends && !active_timer && !strcmp(level_status_text(), "level.plate"));
-    observed.plate_id = 0;
-    EXPECT_MOTION(finish_first_point(90), level_sends == 1);
+    EXPECT_MOTION(INPUT_STEP(observed.plate_id, 0, finish_first_point(90)), level_sends == 1);
     observed.plate_id = 72;
     EXPECT_MOTION(level_next_cb(NULL), level_sends == 1 && !level_previous_id && !level_workflow.step_count);
     assert(!strcmp(level_status_text(), "level.plate"));
@@ -319,8 +318,7 @@ static void test_level_failed_abort(bool leaving_screen)
     if (!leaving_screen) {
         /* The same token is still RUNNING: a scoped retry is available. */
         abort_rc = 0;
-        cancel_requested = 0;
-        EXPECT_MOTION(level_cancel_cb(NULL), cancel_requested == admitted_operation);
+        EXPECT_MOTION(INPUT_STEP(cancel_requested, 0, level_cancel_cb(NULL)), cancel_requested == admitted_operation);
         assert(strcmp(level_status_text(), "level.cancelling") == 0);
         observed.manual_state = DENEB_MANUAL_CANCELLED;
     } else {
@@ -426,10 +424,8 @@ static void test_material_heat(void)
     workflow_set_temp_cb(NULL);
     assert(!workflow_state.target_sent && !strcmp(shown_status, "material.heat_unconfirmed"));
     /* With a part on the plate the head must not move to the front. */
-    observed.plate_id = 7;
-    EXPECT_MOTION(workflow_set_temp_cb(NULL), material_actions == 1);
-    workflow_heat_unconfirmed = 0;
-    EXPECT_MOTION(workflow_update(), !strcmp(shown_status, "level.plate"));
+    EXPECT_MOTION(INPUT_STEP(observed.plate_id, 7, workflow_set_temp_cb(NULL)), material_actions == 1);
+    EXPECT_MOTION(INPUT_STEP(workflow_heat_unconfirmed, 0, workflow_update()), !strcmp(shown_status, "level.plate"));
     observed.plate_id = 0;
     /* A lost request leaves the nozzle cold and nothing to switch off. */
     material_rc = DENEB_COMMAND_UNCONFIRMED;
@@ -503,8 +499,7 @@ static void test_material_heat(void)
     material_rc = -1;
     workflow_stop_cb(NULL);
     assert(workflow_state.target_sent && !strcmp(shown_status, "material.stop_unconfirmed"));
-    material_rc = 0;
-    EXPECT_MOTION(workflow_stop_cb(NULL), !workflow_state.target_sent);
+    EXPECT_MOTION(INPUT_STEP(material_rc, 0, workflow_stop_cb(NULL)), !workflow_state.target_sent);
 }
 
 /* The service turned the unused nozzle off. The page must not wait for its
@@ -674,8 +669,7 @@ static void test_material_paused(void)
 
     EXPECT_MOTION(heat_in_pause(100), material_actions == 1);
     EXPECT_MOTION(retry_unload(101), material_actions == 2);
-    observed.manual_id = 101;
-    EXPECT_MOTION(workflow_update(), !strcmp(shown_status, "material.replace"));
+    EXPECT_MOTION(INPUT_STEP(observed.manual_id, 101, workflow_update()), !strcmp(shown_status, "material.replace"));
     start_load(102);
     observed.manual_id = 102;
     observed.nozzle_temp_set = 0;

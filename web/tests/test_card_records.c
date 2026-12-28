@@ -38,15 +38,13 @@ static void check_file(const char *path, const char *text)
 {
     char buf[256];
     FILE *file = fopen(path, "r");
-    size_t len = strlen(text);
-    assert(file && len <= sizeof(buf) && fread(buf, 1, len, file) == len);
+    FIXTURE_RESULT(size_t len, strlen(text), file && len <= sizeof(buf) && fread(buf, 1, len, file) == len);
     EXPECT_RESULT(memcmp(buf, text, len), 0, fgetc(file) == EOF && !ferror(file) && !fclose(file));
 }
 
 static void find_one(const char *pattern)
 {
-    glob_t found;
-    assert(!glob(pattern, GLOB_NOSORT, NULL, &found) && found.gl_pathc == 1);
+    FIXTURE_OUTPUT(glob_t found, !glob(pattern, GLOB_NOSORT, NULL, &found) && found.gl_pathc == 1);
     fixture_length(changed_path, "%s", found.gl_pathv[0]);
     globfree(&found);
 }
@@ -120,8 +118,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
         if (action == SWAP_STAGE) {
             assert(!unlink(changed_path));
         } else {
-            unsigned long long suffix;
-            assert(sscanf(changed_path, STAGE "%16llx.tmp", &suffix) == 1);
+            FIXTURE_OUTPUT(unsigned long long suffix, sscanf(changed_path, STAGE "%16llx.tmp", &suffix) == 1);
             snprintf(changed_path, sizeof(changed_path), CORRUPT "%016llx", suffix);
         }
         put_text(changed_path, "wx", "occupied");
@@ -357,8 +354,7 @@ static void catalog_response_tests(void)
         http_response_t resp;
         api_http_response_init(&resp);
         api_cluster_materials_get(&req, &resp);
-        char headers[1024];
-        assert(!readers && api_http_serialize_headers(&resp, headers, sizeof(headers)) > 0);
+        FIXTURE_OUTPUT(char headers[1024], !readers && api_http_serialize_headers(&resp, headers, sizeof(headers)) > 0);
         assert(resp.body && resp.body_len == strlen(resp.body));
         if (lease_error == DENEB_SD_LEASE_READ_ONLY) {
             assert(resp.status_code == 200);
@@ -549,8 +545,7 @@ static void profile_version_tests(void)
     assert(!save_profile(8));
     check_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":8}");
     assert(!unlink(alias));
-    deneb_material_record_t saved;
-    assert(!deneb_material_catalog_lookup(GUID, &saved) && saved.version == 2);
+    FIXTURE_OUTPUT(deneb_material_record_t saved, !deneb_material_catalog_lookup(GUID, &saved) && saved.version == 2);
 
     /* With only the other spelling present, equal and newer uploads must
      * refresh its labels without creating a second physical record. */

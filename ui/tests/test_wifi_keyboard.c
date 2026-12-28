@@ -39,8 +39,7 @@ static void done(const char *text, void *user)
 
 static lv_obj_t *open_editor(lv_obj_t *parent, bool password)
 {
-    lv_obj_t *panel = wifi_keyboard_open(parent, "Wi-Fi", password, done, expected);
-    assert(panel && !editor);
+    FIXTURE_RESULT(lv_obj_t *panel, wifi_keyboard_open(parent, "Wi-Fi", password, done, expected), panel && !editor);
     editor = lv_obj_get_user_data(panel);
     field = lv_obj_get_child(panel, -1);
     masked = password;

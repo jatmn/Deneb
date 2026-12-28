@@ -4,7 +4,7 @@
 #include "../../common/tests/fixture_file.h"
 #include "crc.h"
 #include "gcode_control.h"
-#include "ipc_zmq.h"
+#include "service_fixture.h"
 #include "job_control.h"
 #include "material_workflow.h"
 #include "print_profile.h"
@@ -20,19 +20,13 @@ static int wire[2];
 
 static char last_frame[160];
 
-static int submit(const char *frame)
-{
-    char reply[256];
-    return deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply));
-}
-
 static int action(const char *action, int target, int previous)
 {
     char payload[128];
     uint64_t request = deneb_manual_request_now();
     assert(!deneb_material_payload(payload, sizeof(payload), action, target, previous, request));
     assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, last_frame, sizeof(last_frame)) > 0);
-    int result = submit(last_frame);
+    int result = send_ipc_frame(&svc, last_frame);
     /* Switching off and ending a load early are no operations of their own. */
     EXPECT_WHEN(!result && target && strcmp(action, "finish"), svc.status.manual_id == request);
     return result;
@@ -40,8 +34,7 @@ static int action(const char *action, int target, int previous)
 
 static void sample(const char *line)
 {
-    deneb_motion_runtime_t runtime;
-    assert(!deneb_service_context_motion_runtime(&svc, &runtime));
+    FIXTURE_OUTPUT(deneb_motion_runtime_t runtime, !deneb_service_context_motion_runtime(&svc, &runtime));
     assert(write(wire[1], line, strlen(line)) == (ssize_t)strlen(line));
     assert(deneb_motion_runtime_poll(&runtime) > 0);
 }
@@ -71,8 +64,7 @@ static int panel_read(deneb_backend_status_state_t *panel, size_t capacity)
 {
     char frame[PANEL_FRAME_SIZE];
     assert(capacity <= sizeof(frame));
-    int n = deneb_status_serialize_frame(&svc.status, frame, capacity);
-    assert(n > 6 && (size_t)n < capacity);
+    FIXTURE_RESULT(int n, deneb_status_serialize_frame(&svc.status, frame, capacity), n > 6 && (size_t)n < capacity);
     assert(!strncmp(frame, "10001<", 6) && frame[n - 1] == '}');
     assert(!deneb_status_state_apply_json_span(panel, NULL, frame + 6, n - 6, NULL, 0, NULL, 0));
     return n;
@@ -178,8 +170,7 @@ static void heat(void)
 
 static void cancel(bool in_flight)
 {
-    char reply[128];
-    assert(!deneb_job_control_cancel_manual(&svc, svc.status.manual_id, reply, sizeof(reply)));
+    FIXTURE_OUTPUT(char reply[128], !deneb_job_control_cancel_manual(&svc, svc.status.manual_id, reply, sizeof(reply)));
     if (in_flight)
         ack(); /* what the controller was busy with */
     for (int i = 0; i < 16 && svc.abort_cleanup_pending; i++) {
@@ -224,7 +215,7 @@ static void check_park(const char *dir)
     sent_lines();
 
     /* Another motion ends that. The next action homes again. */
-    assert(!submit("GCODE<[\"G91\",\"G1 X1 F300\",\"G90\"]"));
+    assert(!send_ipc_frame(&svc, "GCODE<[\"G91\",\"G1 X1 F300\",\"G90\"]"));
     drain();
     measured("T0:210/210\n");
     sent_lines();
@@ -236,7 +227,7 @@ static void check_park(const char *dir)
 
     /* The same after switching off, also when the Web UI heats the nozzle. */
     assert(!action("set", 0, 210));
-    EXPECT_AFTER(ack(), !submit("GCODE<[\"M104 S210\"]"));
+    EXPECT_AFTER(ack(), !send_ipc_frame(&svc, "GCODE<[\"M104 S210\"]"));
     ack();
     for (int late = 0; late < 3; ++late) {
         measured("T0:210/210\n");
@@ -283,8 +274,7 @@ static void check_park(const char *dir)
 /* Every macro that ships still runs, up to its last line. */
 static void check_installed_macros(const char *dir)
 {
-    DIR *macros = opendir(dir);
-    assert(macros);
+    FIXTURE_RESULT(DIR *macros, opendir(dir), macros);
     int count = 0, resets = 0;
     for (struct dirent *entry; (entry = readdir(macros)); ) {
         const char *end = strrchr(entry->d_name, '.');
@@ -307,8 +297,7 @@ static void check_installed_macros(const char *dir)
         for (int i = 0; i < 64 && svc.gcode_queue_active; i++) {
             assert(deneb_gcode_control_poll(&svc) >= 0);
             ack();
-            const char *more = sent_lines();
-            assert(strlen(sent) + strlen(more) < sizeof(sent));
+            FIXTURE_RESULT(const char *more, sent_lines(), strlen(sent) + strlen(more) < sizeof(sent));
             strcat(sent, more);
         }
         assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && strstr(sent, last));
@@ -398,8 +387,7 @@ int main(int argc, char **argv)
     set_nozzle(tools, "0.4");
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
     deneb_print_service_init(&svc);
-    svc.serial.fd = wire[0];
-    svc.serial_ready = 1;
+    attach_controller(&svc, wire[0]);
     FOR_EACH_TEXT(refused_input,
         /* Extrusion in a batch, with a line number or after a comment */
         "GCODE<[\"G92 E0\",\"G1 E360 F90\"]", "GCODE<[\"n50g1e-1f60\"]",
@@ -415,12 +403,13 @@ int main(int argc, char **argv)
         "GCODE<[\"M302 S0\"]", "GCODE<[\"M92 X40\"]", "GCODE<[\"G90\",\"m092Z800\"]",
         "GCODE<[\"G1 X1 M302 S0\"]", "GCODE<[\"G1X1G10\"]", "GCODE<[\"M105 G90\"]"
     ) {
-        EXPECT_NEGATIVE(submit(refused_input), !svc.gcode_queue_active && !svc.flow.sent_count);
+        EXPECT_NEGATIVE(send_ipc_frame(&svc, refused_input), !svc.gcode_queue_active && !svc.flow.sent_count);
     }
-    assert(submit("MACRO<{\"macro\":\"deneb_material\",\"action\":\"set\",\"target\":210,\"previous\":0}x") < 0);
+    assert(send_ipc_frame(&svc,
+        "MACRO<{\"macro\":\"deneb_material\",\"action\":\"set\",\"target\":210,\"previous\":0}x") < 0);
     assert(action("load", 0, 0) < 0);
     EXPECT_AFTER(svc.job_active = 1, action("set", 210, 0) < 0);
-    EXPECT_AFTER(svc.job_active = 0, submit(last_frame) < 0 && !svc.status.head_t_set);
+    EXPECT_AFTER(svc.job_active = 0, send_ipc_frame(&svc, last_frame) < 0 && !svc.status.head_t_set);
     check_installed_macros(argv[1]);
     check_park(tools);
     check_occupied_plate();
@@ -463,7 +452,7 @@ int main(int argc, char **argv)
     for (int direction = 0; direction < 2; direction++) {
         EXPECT_RESULT(action(direction ? "feed" : "retract", 210, 210), 0, !strcmp(svc.gcode_queue[2], "G92 E0"));
         EXPECT_STRING(svc.gcode_queue[3], direction ? "G1 E1 F60" : "G1 E-1 F60", !strcmp(svc.gcode_queue[4], "M400"));
-        EXPECT_AFTER(drain(), submit(last_frame) < 0 && !svc.gcode_queue_active);
+        EXPECT_AFTER(drain(), send_ipc_frame(&svc, last_frame) < 0 && !svc.gcode_queue_active);
     }
     /* Without the record, a print could start with an empty nozzle or with
      * another material. Settings that fail or hang do not show it. */
@@ -490,7 +479,7 @@ int main(int argc, char **argv)
     EXPECT_AFTER(drain(), strstr(sent_lines(), "M400"));
     uint64_t prior = svc.status.manual_id;
     unsigned sent = svc.flow.sent_count;
-    EXPECT_NEGATIVE(submit(retry), !svc.gcode_queue_active && svc.flow.sent_count == sent);
+    EXPECT_NEGATIVE(send_ipc_frame(&svc, retry), !svc.gcode_queue_active && svc.flow.sent_count == sent);
     assert(svc.status.manual_id == prior && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     EXPECT_RESULT(action("load", 210, 210), 0, !strcmp(svc.gcode_queue[3], "G1 E180 F60")); /* three minutes */
     assert(svc.status.manual_id != prior);

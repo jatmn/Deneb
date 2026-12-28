@@ -2,7 +2,6 @@
 /* A material change while a print is paused, over the serial link. The measure
  * is the same job with the same pause and no change: the controller has to get
  * the same commands from Resume on, and to be in the same state before it. */
-#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
 #include "command_format.h"
 #include "manual_request.h"
@@ -245,8 +244,7 @@ static void park_after(const char *line)
 
 static bool reported(const char *field)
 {
-    char frame[2048];
-    assert(deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
+    FIXTURE_OUTPUT(char frame[2048], deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
     return strstr(frame, field);
 }
 
@@ -769,8 +767,7 @@ static void restart_service(void)
     svc.serial_ready = 0;
     deneb_print_service_close(&svc);
     deneb_print_service_init(&svc);
-    svc.serial.fd = wire;
-    svc.serial_ready = 1;
+    attach_controller(&svc, wire);
     svc.startup_heat_off = true; /* as main() does */
     assert(deneb_plate_restore(&svc, settings));
 }

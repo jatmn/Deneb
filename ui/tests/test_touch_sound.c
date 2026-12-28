@@ -153,8 +153,7 @@ static int fake_wait(clockid_t clock, int flags, const struct timespec *ts, stru
 static void check(touch_sound_t gesture, int period, int duty)
 {
     highs = 0;
-    now = 999999990;
-    EXPECT_AFTER(play(gesture), second - first == period && pulse == period / duty);
+    EXPECT_AFTER(INPUT_STEP(now, 999999990, play(gesture)), second - first == period && pulse == period / duty);
     assert(now - first <= 80000000 && now - first > 79000000);
     assert(releases == closed && !high);
 }
@@ -228,17 +227,13 @@ int main(void)
 {
     check_startup();
     play(SOUND_TAP);
-    setting = -1;
-    EXPECT_AFTER(play(SOUND_TAP), !boards);
+    EXPECT_AFTER(INPUT_STEP(setting, -1, play(SOUND_TAP)), !boards);
     setting = 1;
-    other_board = true;
-    EXPECT_AFTER(play(SOUND_TAP), boards == 1 && !chips);
+    EXPECT_AFTER(INPUT_STEP(other_board, true, play(SOUND_TAP)), boards == 1 && !chips);
     other_board = false;
-    other_bank = true;
-    EXPECT_AFTER(play(SOUND_TAP), chips == 3 && !claims);
+    EXPECT_AFTER(INPUT_STEP(other_bank, true, play(SOUND_TAP)), chips == 3 && !claims);
     other_bank = false;
-    busy = true;
-    EXPECT_AFTER(play(SOUND_TAP), claims == 1 && !highs && !releases);
+    EXPECT_AFTER(INPUT_STEP(busy, true, play(SOUND_TAP)), claims == 1 && !highs && !releases);
     busy = false;
     check(SOUND_TAP, 416667, 2);
     check(SOUND_SWIPE, 333333, 2);
@@ -253,11 +248,9 @@ int main(void)
     check_late_wake(370370 + 10000, 3 * 370370, 214);
     check_late_wake(370370 + 50000, 3 * 370370, 214);
     highs = 0;
-    late = true;
-    EXPECT_AFTER(play(SOUND_TAP), highs == 1 && !high && closed == 4);
+    EXPECT_AFTER(INPUT_STEP(late, true, play(SOUND_TAP)), highs == 1 && !high && closed == 4);
     late = false;
-    interrupted = true;
-    EXPECT_AFTER(play(SOUND_TAP), !high && closed == 5);
+    EXPECT_AFTER(INPUT_STEP(interrupted, true, play(SOUND_TAP)), !high && closed == 5);
 
     interrupted = false;
     highs = 0;

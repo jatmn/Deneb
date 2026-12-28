@@ -116,8 +116,7 @@ static void catalog_row(const char *guid, int version, const char *brand)
 
 static void clear_profiles(void)
 {
-    DIR *dir = opendir("profiles");
-    assert(dir);
+    FIXTURE_RESULT(DIR *dir, opendir("profiles"), dir);
     struct dirent *entry;
     while ((entry = readdir(dir)))
         EXPECT_WHEN(entry->d_name[0] != '.', !unlinkat(dirfd(dir), entry->d_name, 0));
@@ -136,8 +135,7 @@ static void test_material_identity(void)
     catalog_row(lower, 7, "Sample");
     catalog_row(id, 5, "Invalid\200");
     char *response;
-    size_t size;
-    assert(!deneb_material_catalog_build_response(&stock, 1, "profiles", &response, &size));
+    FIXTURE_OUTPUT(size_t size, !deneb_material_catalog_build_response(&stock, 1, "profiles", &response, &size));
     /* A newer built-in one from Cura, once and with the version Cura sent */
     assert(!strcmp(response, "[{\"guid\":\"" DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID
         "\",\"version\":99},{\"guid\":\"aaaaaaaa-0000-0000-0000-000000000001\",\"version\":7}]"));
@@ -145,8 +143,7 @@ static void test_material_identity(void)
     free(response);
     material_browser_t b = {0};
     EXPECT_AFTER(browser_load(&b), b.count == deneb_print_profile_material_choice_count() + 1);
-    unsigned sample = find_brand(&b, "Sample");
-    assert(browser_current(&b.entries[sample]));
+    FIXTURE_RESULT(unsigned sample, find_brand(&b, "Sample"), browser_current(&b.entries[sample]));
     deneb_material_record_t details;
     deneb_print_profile_material_details(upper, &details);
     assert(!strcmp(details.brand, "Sample") && !strcmp(details.type, "PETG"));
@@ -168,8 +165,7 @@ static void test_material_identity(void)
     deneb_print_profile_material_name_from_guid(upper, name, sizeof(name));
     assert(!strcmp(name, "Unknown") && !leases && !card_current);
     change_on_close = false;
-    card_current = true;
-    EXPECT_AFTER(catalog_row(upper, 7, "Tie"), !browser_current(&b.entries[sample]));
+    EXPECT_AFTER(INPUT_STEP(card_current, true, catalog_row(upper, 7, "Tie")), !browser_current(&b.entries[sample]));
     browser_clear(&b);
     assert(!deneb_material_catalog_lookup(lower, &details) && !strcmp(details.brand, "Tie"));
     assert(!deneb_material_catalog_build_response(NULL, 0, "profiles", &response, &size));
@@ -351,16 +347,13 @@ static void test_full_catalog(void)
     assert(catalog_peak == b.count * sizeof(*b.entries));
     printf("Full material catalog: %zu bytes requested, %zu bytes static browser\n",
            catalog_peak, sizeof(b));
-    material_page_t brands = browser_page(&b);
-    assert(brands.pages == 1 && brands.count == 3);
+    FIXTURE_RESULT(material_page_t brands, browser_page(&b), brands.pages == 1 && brands.count == 3);
     b.filter[b.depth++] = brands.rows[1];
-    material_page_t types = browser_page(&b);
-    assert(types.pages == 1 && types.count == 1);
+    FIXTURE_RESULT(material_page_t types, browser_page(&b), types.pages == 1 && types.count == 1);
     b.filter[b.depth++] = types.rows[0];
     unsigned seen = 0;
     for (;;) {
-        material_page_t colors = browser_page(&b);
-        assert(colors.count && colors.count <= MATERIAL_PAGE_SIZE);
+        FIXTURE_RESULT(material_page_t colors, browser_page(&b), colors.count && colors.count <= MATERIAL_PAGE_SIZE);
         for (unsigned i = 0; i < colors.count; ++i) {
             const deneb_material_record_t *record = &b.entries[colors.rows[i]];
             snprintf(guid, sizeof(guid), "%08x-0000-0000-0000-000000000001", seen++);
@@ -384,8 +377,7 @@ static void test_catalog_guid_limit(void)
     catalog_row(guid, 2, "Too long");
     catalog_row(guid + 1, 1, "Fits");
     char *response, expected[100];
-    size_t size;
-    assert(!deneb_material_catalog_build_response(NULL, 0, "profiles", &response, &size));
+    FIXTURE_OUTPUT(size_t size, !deneb_material_catalog_build_response(NULL, 0, "profiles", &response, &size));
     snprintf(expected, sizeof(expected), "[{\"guid\":\"%s\",\"version\":1}]", guid + 1);
     assert(size == strlen(expected) && !strcmp(response, expected));
     free(response);
@@ -485,8 +477,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
         assert(!leases);
         alarm(0);
         FILE *file = fopen("last_dir", "r");
-        char delta[128];
-        assert(file && fgets(delta, sizeof(delta), file) && !fclose(file));
+        FIXTURE_OUTPUT(char delta[128], file && fgets(delta, sizeof(delta), file) && !fclose(file));
         EXPECT_AFTER(delta[strcspn(delta, "\n")] = '\0', *delta && access(delta, F_OK) < 0 && errno == ENOENT);
         assert(!unlink("last_dir"));
         char actual[256], expected[256];
@@ -630,8 +621,7 @@ static void test_grouping_and_order(void)
         "Black", "Blue", "Generic", "Green", "Magenta", "Orange", "Pearl-White", "Red",
         "Silver Metallic", "Transparent", "White", "Yellow"};
     expect_rows(&b, "PLA", 12, maker_colors);
-    unsigned black_row = open_row(&b, "Black", 0);
-    assert(!strcmp(b.entries[black_row].guid, black));
+    FIXTURE_RESULT(unsigned black_row, open_row(&b, "Black", 0), !strcmp(b.entries[black_row].guid, black));
     up_to_brands(&b);
     expect_rows(&b, "Generic", sizeof(builtin_types) / sizeof(*builtin_types), builtin_types);
     expect_rows(&b, "Tough PLA", 1, (const char *const[]){"Generic"});
@@ -696,8 +686,7 @@ static void check_identity_record(const char *guid)
 {
     char path[100], data[128] = {0}, expected[128];
     snprintf(path, sizeof(path), "profiles/%s.json", guid);
-    FILE *file = fopen(path, "r");
-    assert(file && fread(data, 1, sizeof(data) - 1, file) && !fclose(file));
+    FIXTURE_RESULT(FILE *file, fopen(path, "r"), file && fread(data, 1, sizeof(data) - 1, file) && !fclose(file));
     snprintf(expected, sizeof(expected), "{\"guid\":\"%s\",\"version\":1}", guid);
     assert(!strcmp(data, expected) && !leases);
 }
@@ -763,14 +752,12 @@ static void test_many_profiles(void)
     }
     material_browser_t b = {0};
     EXPECT_AFTER(browser_load(&b), !b.limited && b.count == deneb_print_profile_material_choice_count() + 120);
-    material_page_t page = browser_page(&b);
-    assert(page.pages == 3 && page.count == MATERIAL_PAGE_SIZE);
+    FIXTURE_RESULT(material_page_t page, browser_page(&b), page.pages == 3 && page.count == MATERIAL_PAGE_SIZE);
     b.page[0] = 2;
     EXPECT_AFTER(page = browser_page(&b), page.count == 42 - 2 * MATERIAL_PAGE_SIZE);
     assert(!strcmp(browser_row(&b, page.rows[page.count - 1]), "Ultimaker"));
     const char *text[MAX_ROWS];
-    unsigned index[MAX_ROWS];
-    assert(list_rows(&b, text, index) == 42);
+    FIXTURE_OUTPUT(unsigned index[MAX_ROWS], list_rows(&b, text, index) == 42);
     for (unsigned i = 0; i < 40; ++i) {
         EXPECT_AFTER(snprintf(brand, sizeof(brand), "Brand%02u", i), !strcmp(text[i], brand));
     }
@@ -814,8 +801,7 @@ int main(void)
     const deneb_material_identity_t known = {"known", 1};
     char *stock = NULL;
     size_t length;
-    card_ready = false;
-    EXPECT_AFTER(browser_load(&b), !b.unavailable && !leases);
+    EXPECT_AFTER(INPUT_STEP(card_ready, false, browser_load(&b)), !b.unavailable && !leases);
     expect_builtin_order(&b);
     assert(deneb_material_catalog_lookup(id, &rejected));
     assert(!deneb_material_catalog_build_response(NULL, 0, "profiles", &stock, &length));
@@ -857,8 +843,7 @@ int main(void)
     assert(!deneb_print_profile_format_set_nozzle_command("0.4", command, sizeof(command)));
     assert(strstr(command, "deneb.system.nozzle_size"));
     char *response;
-    size_t size;
-    assert(!deneb_material_catalog_build_response(&known, 1, "profiles", &response, &size));
+    FIXTURE_OUTPUT(size_t size, !deneb_material_catalog_build_response(&known, 1, "profiles", &response, &size));
     assert(strstr(response, id) && !strstr(response, "Blue"));
     free(response);
     test_material_save(&b, &b.entries[last]);
@@ -868,8 +853,7 @@ int main(void)
     browser_clear(&b);
     char *record = fixture_text(100, "profiles/%s.json", id);
     EXPECT_RESULT(unlink(record), 0, !symlink("../fixture.xml", record));
-    deneb_material_record_t item;
-    assert(deneb_material_catalog_lookup(id, &item));
+    FIXTURE_OUTPUT(deneb_material_record_t item, deneb_material_catalog_lookup(id, &item));
     assert(!unlink(record) && !rmdir("profiles") && !unlink("fixture.xml"));
     test_material_identity();
     test_print_temperature();

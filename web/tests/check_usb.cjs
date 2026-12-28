@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const {expectJson} = require('./service_fixture.cjs');
 
 module.exports = async function checkUsb(root, request, session, until) {
     const file = name => path.join(root, name);
@@ -19,10 +20,8 @@ module.exports = async function checkUsb(root, request, session, until) {
     const calls = file('usb-calls');
     const supply = (code, body = '') => fs.writeFileSync(file('usb-reply'),
         Buffer.concat([Buffer.from([code]), Buffer.from(body)]));
-    const expect = (response, status, value) => {
-        assert.equal(response.status, status, response.data);
-        assert.deepEqual(JSON.parse(response.data), value);
-    };
+    const expect = (response, status, value) =>
+        assert.deepEqual(expectJson(response, status, response.data), value);
     const busy = {outcome: 'rejected', reason: 'busy'};
     const unknown = {outcome: 'unknown'};
     assert.equal(fs.readFileSync(calls, 'utf8'), '--web-usb-list\n0\n\n');

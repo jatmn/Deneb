@@ -61,8 +61,7 @@ static int session_poll(zmq_pollitem_t *items, int count, long timeout)
     if (!retry_fds) retry_fds = count_fd_entries(false);
     assert(count_fd_entries(false) == retry_fds);
     char state[80];
-    FILE *fp = fopen(DF_STATUS_FILE, "r");
-    assert(fp && fgets(state, sizeof(state), fp) && !fclose(fp));
+    FIXTURE_RESULT(FILE *fp, fopen(DF_STATUS_FILE, "r"), fp && fgets(state, sizeof(state), fp) && !fclose(fp));
     assert(access(DF_PAIR_REQUEST_FILE, F_OK) && errno == ENOENT);
     assert(!strcmp(state, sessions_left == 1 ? "state=disconnected\n" : "state=reconnecting\n"));
     if (!--sessions_left) g_stop = 1;
@@ -72,8 +71,7 @@ static int session_poll(zmq_pollitem_t *items, int count, long timeout)
 static void send_message(mbedtls_ssl_context *ssl, const char *text)
 {
     uint8_t frame[127] = {0x81};
-    size_t n = strlen(text);
-    assert(n <= 125);
+    FIXTURE_RESULT(size_t n, strlen(text), n <= 125);
     frame[1] = n;
     memcpy(frame + 2, text, n);
     assert(mbedtls_ssl_write(ssl, frame, n + 2) == (int)n + 2);
@@ -90,8 +88,7 @@ static void expect_message(mbedtls_ssl_context *ssl, const char *type, const cha
         n = 256 * header[0] + header[1];
     }
     assert(mbedtls_ssl_read(ssl, mask, 4) == 4);
-    uint8_t text[1024];
-    assert(n < sizeof(text) && mbedtls_ssl_read(ssl, text, n) == (int)n);
+    FIXTURE_OUTPUT(uint8_t text[1024], n < sizeof(text) && mbedtls_ssl_read(ssl, text, n) == (int)n);
     for (size_t i = 0; i < n; ++i) text[i] ^= mask[i % 4];
     text[n] = 0;
     assert(strstr((char *)text, type) && strstr((char *)text, field));
@@ -101,8 +98,7 @@ static void printer_reply(int listener, const char *path, const char *body)
 {
     int fd = checked_fd(accept(listener, NULL, NULL));
     FILE *stream = fdopen(fd, "r+");
-    char line[256];
-    assert(stream && fgets(line, sizeof(line), stream) && strstr(line, path));
+    FIXTURE_OUTPUT(char line[256], stream && fgets(line, sizeof(line), stream) && strstr(line, path));
     do {
         assert(fgets(line, sizeof(line), stream));
     } while (strcmp(line, "\r\n"));

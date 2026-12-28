@@ -3,12 +3,11 @@
 #include "command_format.h"
 #include "manual_request.h"
 #include "gcode_control.h"
-#include "ipc_zmq.h"
+#include "service_fixture.h"
 #include "job_control.h"
 #include "macro_registry.h"
 #include "status_state.h"
 
-#include "../../common/tests/fixture_host.h"
 #include <inttypes.h>
 
 /* Read the tracked macro files, send only into a private pipe. */
@@ -19,19 +18,13 @@ int __wrap_deneb_macro_resolve(const char *name, char *path, size_t size)
 
 static char last_frame[160];
 
-static int submit(deneb_print_service_t *svc, const char *frame)
-{
-    char reply[256];
-    return deneb_printsvc_ipc_handle_frame(svc, frame, reply, sizeof(reply));
-}
-
 static int send_request(deneb_print_service_t *svc, unsigned index, uint64_t previous,
                         uint64_t request)
 {
     char payload[128];
     assert(!deneb_buildplate_level_payload(index, previous, request, payload, sizeof(payload)));
     assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, last_frame, sizeof(last_frame)) > 0);
-    int result = submit(svc, last_frame);
+    int result = send_ipc_frame(svc, last_frame);
     EXPECT_WHEN(!result, svc->status.manual_id == request);
     return result;
 }
@@ -43,7 +36,7 @@ static int step(deneb_print_service_t *svc, unsigned index, uint64_t previous)
 
 static void cancel(deneb_print_service_t *svc)
 {
-    assert(!submit(svc, fixture_text(128, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
+    assert(!send_ipc_frame(svc, fixture_text(128, "CANCEL_MANUAL<{\"operation\":\"%" PRIu64 "\"}",
         svc->status.manual_id)));
 }
 
@@ -97,8 +90,7 @@ static void test_manual_travel(int fd)
 {
     deneb_print_service_t svc;
     deneb_print_service_init(&svc);
-    svc.serial.fd = fd;
-    svc.serial_ready = 1;
+    attach_controller(&svc, fd);
     const char *travel[] = {
         "MACRO<{\"macro\":\"home_and_center_head.gcode\"}",
         "MACRO<{\"macro\":\"home_release.gcode\"}",
@@ -114,18 +106,19 @@ static void test_manual_travel(int fd)
         svc.plate_restore_failed = failed;
         svc.status.plate_id = failed ? 0 : 42;
         for (size_t i = 0; i < sizeof(travel) / sizeof(travel[0]); ++i) {
-            assert(submit(&svc, travel[i]) < 0);
+            assert(send_ipc_frame(&svc, travel[i]) < 0);
             assert(!svc.status.manual_id && !svc.gcode_queue_count && !svc.gcode_queue_active);
             EXPECT_FLAG(!svc.status.head_t_set && !svc.flow.sent_count, true, svc.status.plate_id == (failed ? 0 : 42));
         }
     }
     /* The controller would home for the letters in a comment. */
-    EXPECT_RESULT(submit(&svc, "GCODE<[\"M104 S180 ;G28\"]"), 0, !strcmp(svc.flow.slots[0].command, "M104 S180"));
+    EXPECT_RESULT(send_ipc_frame(&svc, "GCODE<[\"M104 S180 ;G28\"]"), 0,
+        !strcmp(svc.flow.slots[0].command, "M104 S180"));
     assert(svc.status.head_t_set == 180);
     assert(deneb_flow_handle_response(&svc.flow, "ok", NULL) == 1);
-    assert(!submit(&svc, "GCODE<[\"M104 S0\",\"M140 S0\",\"M106 S0\"]"));
+    assert(!send_ipc_frame(&svc, "GCODE<[\"M104 S0\",\"M140 S0\",\"M106 S0\"]"));
     EXPECT_AFTER(drain(&svc), !svc.status.head_t_set && svc.plate_restore_failed);
-    EXPECT_AFTER(svc.plate_restore_failed = false, !submit(&svc, travel[0]));
+    EXPECT_AFTER(svc.plate_restore_failed = false, !send_ipc_frame(&svc, travel[0]));
     drain(&svc);
 }
 
@@ -145,15 +138,16 @@ int main(void)
         assert(send_request(&svc, 0, 0, startup - UINT64_C(5000000000)) < 0);
         svc.last_ui_request = startup;
     }
-    assert(submit(&svc, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\"}") < 0);
-    assert(submit(&svc, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"4\"}") < 0);
-    assert(submit(&svc, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"18446744073709551615\"}") < 0);
+    assert(send_ipc_frame(&svc, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\"}") < 0);
+    assert(send_ipc_frame(&svc, "MACRO<{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"4\"}") < 0);
+    assert(send_ipc_frame(&svc,
+        "MACRO<{\"macro\":\"buildplate_level_step1.gcode\",\"request\":\"18446744073709551615\"}") < 0);
     assert(step(&svc, 1, 4) < 0);
     /* A cached clear screen cannot start a new home on an occupied plate.
      * Clearing it later must not make the rejected request replayable. */
     EXPECT_AFTER(svc.status.plate_id = 91, step(&svc, 0, 0) < 0);
     assert(svc.status.plate_id == 91 && !svc.gcode_queue_active && !svc.flow.sent_count);
-    EXPECT_AFTER(svc.status.plate_id = 0, submit(&svc, last_frame) < 0);
+    EXPECT_AFTER(svc.status.plate_id = 0, send_ipc_frame(&svc, last_frame) < 0);
     EXPECT_AFTER(svc.plate_restore_failed = true, step(&svc, 0, 0) < 0 && !svc.gcode_queue_active);
     svc.plate_restore_failed = false;
     svc.manual_position.ready = true;
@@ -190,7 +184,7 @@ int main(void)
     run_level_step(&svc, 0, 0, true);
     first = svc.status.manual_id;
     unsigned sent = svc.flow.sent_count;
-    EXPECT_NEGATIVE(submit(&svc, last_frame), !svc.gcode_queue_active && svc.flow.sent_count == sent);
+    EXPECT_NEGATIVE(send_ipc_frame(&svc, last_frame), !svc.gcode_queue_active && svc.flow.sent_count == sent);
     assert(svc.status.manual_id == first && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     EXPECT_AFTER(svc.status.plate_id = 92, step(&svc, 1, first) < 0 && !svc.gcode_queue_active);
     EXPECT_AFTER(cancel(&svc), svc.status.manual_state == DENEB_MANUAL_CANCELLED);
@@ -200,7 +194,7 @@ int main(void)
 
     run_level_step(&svc, 0, 0, false);
     first = svc.status.manual_id;
-    EXPECT_RESULT(submit(&svc, "GCODE<[\"G90\"]"), 0, !(svc.status.manual_id & DENEB_MANUAL_REQUEST_BIT));
+    EXPECT_RESULT(send_ipc_frame(&svc, "GCODE<[\"G90\"]"), 0, !(svc.status.manual_id & DENEB_MANUAL_REQUEST_BIT));
     char reply[128];
     EXPECT_NEGATIVE(deneb_job_control_cancel_manual(&svc, first, reply, sizeof(reply)), svc.gcode_queue_active);
     EXPECT_AFTER(drain(&svc), step(&svc, 1, first) < 0);
@@ -226,7 +220,7 @@ int main(void)
 
     EXPECT_AFTER(run_level_step(&svc, 0, 0, false), step(&svc, 1, first) < 0);
     assert(step(&svc, 2, svc.status.manual_id) < 0);
-    assert(submit(&svc, "MACRO<{\"macro\":\"buildplate_level_step2.gcode\"}") < 0);
+    assert(send_ipc_frame(&svc, "MACRO<{\"macro\":\"buildplate_level_step2.gcode\"}") < 0);
     for (int i = 1; i <= DENEB_BUILDPLATE_LEVEL_STEP_FINISH; ++i)
         run_level_step(&svc, i, svc.status.manual_id, false);
     assert(!svc.next_level_step);

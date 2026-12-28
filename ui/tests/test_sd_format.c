@@ -139,8 +139,7 @@ static void check_warning_and_disabled(void)
     screen_mgr_push(&screen_sd_format);
     lv_color_t red = lv_obj_get_style_text_color(dialog.warning, LV_PART_MAIN);
     assert(lv_color_to_u32(red) == lv_color_to_u32(lv_color_hex(UI_COLOR_DANGER)));
-    const char *scope = lv_label_get_text(dialog.warning);
-    assert(!strcmp(scope, locale_get("format.scope")));
+    FIXTURE_RESULT(const char *scope, lv_label_get_text(dialog.warning), !strcmp(scope, locale_get("format.scope")));
     for (const char *word = "Print files\0print history\0material catalog\0logs\0other files\0";
          *word; word += strlen(word) + 1)
         assert(strstr(scope, word));
@@ -175,8 +174,7 @@ static void finish_offer(void)
 
 static void check_late_offer(void)
 {
-    hold_offer = true;
-    EXPECT_SCREEN(screen_mgr_push(&screen_sd_format), !confirm_enabled());
+    EXPECT_SCREEN(INPUT_STEP(hold_offer, true, screen_mgr_push(&screen_sd_format)), !confirm_enabled());
     EXPECT_SCREEN(close_prompt_screen(), !dialog.awaiting_offer);
     EXPECT_SCREEN(screen_mgr_push(&screen_sd_format), status_is("format.unavailable") && !confirm_enabled());
     finish_offer();
@@ -278,8 +276,7 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
     EXPECT_SCREEN(screen_mgr_pop(), screen_mgr_depth() == depth - 1);
     EXPECT_SCREEN(screen_mgr_push(&screen_sd_format), status_is("format.running") && !confirm_enabled());
     assert(lv_obj_has_state(dialog.cancel, LV_STATE_DISABLED) && offers == offered);
-    hold_format = false;
-    EXPECT_SCREEN(settle(outcome), formats == 1 && held_during_format == 2);
+    EXPECT_SCREEN(INPUT_STEP(hold_format, false, settle(outcome)), formats == 1 && held_during_format == 2);
     EXPECT_RESULT(deneb_background_action_running(LOCK), 0, lv_obj_is_hidden(dialog.confirm));
     EXPECT_CLICK(dialog.confirm, formats == 1);
     close_prompt_screen();

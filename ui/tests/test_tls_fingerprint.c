@@ -80,8 +80,7 @@ static void write_file(const char *path, const char *data, size_t len)
 /* Replace the first occurrence of from with to in the tls_fixture. */
 static char *edited(const char *from, const char *to)
 {
-    const char *at = strstr(tls_fixture, from);
-    assert(at);
+    FIXTURE_RESULT(const char *at, strstr(tls_fixture, from), at);
     size_t head = (size_t)(at - tls_fixture), from_len = strlen(from), to_len = strlen(to);
     char *out = fixture_alloc(sizeof(tls_fixture) - from_len + to_len);
     memcpy(out, tls_fixture, head);
@@ -121,14 +120,12 @@ static void check_fixture(const char *pem, const char *openssl, uint8_t digest[3
     snprintf(path, sizeof(path), "%s/cert", dir);
     write_file(path, pem, strlen(pem));
     fixture_format(command, "openssl x509 -noout -fingerprint -sha256 -in %s 2>/dev/null", path);
-    FILE *pipe = popen(command, "r");
-    assert(pipe);
+    FIXTURE_RESULT(FILE *pipe, popen(command, "r"), pipe);
     bool got = fgets(line, sizeof(line), pipe) != NULL;
     int status = pclose(pipe);
     if (got && status == 0) {
         line[strcspn(line, "\n")] = '\0';
-        const char *value = strchr(line, '=');
-        assert(value && strcmp(value + 1, openssl) == 0);
+        FIXTURE_RESULT(const char *value, strchr(line, '='), value && strcmp(value + 1, openssl) == 0);
         printf("host openssl agrees\n");
     } else {
         printf("host openssl not available; compared with the recorded value\n");
@@ -230,8 +227,7 @@ static void test_synthetic_sequences(void)
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         char *pem = pem_of(bad[i], sizeof(bad[i]));
-        uint8_t digest[32];
-        assert(from_text(pem, digest) == TLS_FINGERPRINT_INVALID);
+        FIXTURE_OUTPUT(uint8_t digest[32], from_text(pem, digest) == TLS_FINGERPRINT_INVALID);
         free(pem);
     }
 
@@ -245,18 +241,15 @@ static void test_synthetic_sequences(void)
     };
     for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) {
         char *pem = pem_wrapped(der, 4 + 0x128, widths[i].width);
-        uint8_t digest[32];
-        assert(from_text(pem, digest) == widths[i].result);
+        FIXTURE_OUTPUT(uint8_t digest[32], from_text(pem, digest) == widths[i].result);
         free(pem);
     }
 
     /* A blank line after a last line of exactly 64 characters. */
     const uint8_t full[48] = {0x30, 46};
     char *pem = pem_of(full, sizeof(full));
-    uint8_t digest[32];
-    assert(from_text(pem, digest) == TLS_FINGERPRINT_OK);
-    char *end = strstr(pem, "-----END");
-    assert(end && end[-1] == '\n' && end[-2] != '\n');
+    FIXTURE_OUTPUT(uint8_t digest[32], from_text(pem, digest) == TLS_FINGERPRINT_OK);
+    FIXTURE_RESULT(char *end, strstr(pem, "-----END"), end && end[-1] == '\n' && end[-2] != '\n');
     memmove(end + 1, end, strlen(end) + 1);
     EXPECT_AFTER(*end = '\n', from_text(pem, digest) == TLS_FINGERPRINT_INVALID);
     free(pem);
@@ -264,8 +257,7 @@ static void test_synthetic_sequences(void)
 
 static void test_malformed(void)
 {
-    uint8_t digest[32];
-    assert(tls_fingerprint_from_pem(NULL, 0, digest) == TLS_FINGERPRINT_INVALID);
+    FIXTURE_OUTPUT(uint8_t digest[32], tls_fingerprint_from_pem(NULL, 0, digest) == TLS_FINGERPRINT_INVALID);
     assert(tls_fingerprint_from_pem(tls_fixture, 0, digest) == TLS_FINGERPRINT_INVALID);
     /* Cut anywhere before the END line's newline. */
     for (size_t len = 0; len < sizeof(tls_fixture) - 1; len++)
@@ -309,8 +301,7 @@ static void test_malformed(void)
 
 static void test_read(void)
 {
-    char *dir = fixture_dir("./tls-read");
-    assert(chdir(dir) == 0);
+    FIXTURE_RESULT(char *dir, fixture_dir("./tls-read"), chdir(dir) == 0);
     uint8_t digest[32];
 
     assert(tls_fingerprint_read("tls", "server.pem", digest) == TLS_FINGERPRINT_ABSENT);

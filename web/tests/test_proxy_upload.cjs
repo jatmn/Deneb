@@ -11,7 +11,8 @@ const path = require('node:path');
 const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 const {
-    expectFields, expectStatus, localReply, startReply, pollEvery, unusedPort, startService, stopService, withFileSync
+    expectFields, expectJson, expectStatus, localReply, startReply, pollEvery, unusedPort,
+    startService, stopService, withFileSync
 } = require('./service_fixture.cjs');
 const { deflateSync } = require('node:zlib');
 
@@ -249,8 +250,7 @@ function upFilteredRgbaPng(width, height, colors) {
 }
 
 function expectUpload(reply, code, message) {
-    assert.equal(reply.status, code, reply.data);
-    assert.equal(JSON.parse(reply.data).message, message);
+    assert.equal(expectJson(reply, code, reply.data).message, message);
 }
 
 function startUpload(port, body, filename, { chunked = false, declaredLength } = {}) {
@@ -290,8 +290,13 @@ function startSocketUpload(apiSocket, archive, filename,
         payload.subarray(0, split), payload.subarray(split), authorizations);
 }
 
+function expectStatusLine(reply, pattern) {
+    assert.match(reply, pattern);
+    return reply;
+}
+
 function expectQueued(response) {
-    assert.match(response, /^HTTP\/1\.1 200 OK\r\n/);
+    expectStatusLine(response, /^HTTP\/1\.1 200 OK\r\n/);
     assert.match(response, /Print job already queued/);
 }
 
@@ -356,8 +361,7 @@ async function assertResponsive(port, clients, advanceStatus, phase) {
         }));
     const replies = Promise.all([get(port, STATUS_PATH), get(port, STATUS_PATH)]).then((results) => {
         for (const result of results) {
-            assert.equal(result.status, 200);
-            assert.equal(JSON.parse(result.data), 'idle');
+            assert.equal(expectJson(result, 200), 'idle');
         }
     });
     const checks = await Promise.allSettled([replies, freshEvents]);
@@ -464,24 +468,22 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
 
         const partial = stagedRequest(apiSocket, 'GET ' + STATUS_PATH + ' HTTP/1.1\r\nHo');
         await assertResponsive(port, clients, advanceStatus, 'with a split upstream header');
-        assert.match(await partial.finish('st: localhost\r\n\r\n'), /^HTTP\/1\.1 200 OK\r\n/);
+        expectStatusLine(await partial.finish('st: localhost\r\n\r\n'), /^HTTP\/1\.1 200 OK\r\n/);
         for (const header of ['Bad header', 'Content-Length : 0', 'Content-Length: 12x',
             'Content-Length: 0\r\nContent-Length: 0',
             'Transfer-Encoding: chunked', 'Content-Length: 4096', 'Content-Length: 52428801']) {
             const malformed = stagedRequest(apiSocket);
-            const rejection = await malformed.finish('GET ' + STATUS_PATH + ' HTTP/1.1\r\n' +
-                header + '\r\n\r\n');
-            assert.match(rejection, /^HTTP\/1\.1 400 Bad Request\r\n/);
+            const rejection = expectStatusLine(await malformed.finish('GET ' + STATUS_PATH + ' HTTP/1.1\r\n' +
+                header + '\r\n\r\n'), /^HTTP\/1\.1 400 Bad Request\r\n/);
             assert.equal(JSON.parse(rejection.split('\r\n\r\n')[1]).outcome, 'rejected');
         }
 
         const interrupted = startUpload(port, archive, 'interrupted.ufp');
         await withinDeadline('Partial multipart data did not reach the API', uploadedBodyExists);
         await assertResponsive(port, clients, advanceStatus, 'during incomplete upload');
-        const overflow = await startUpload(port, archive, 'over-budget.ufp', {
+        expectUpload(await startUpload(port, archive, 'over-budget.ufp', {
             declaredLength: 50 * 1024 * 1024
-        }).finish();
-        expectUpload(overflow, 500, 'Upload failed');
+        }).finish(), 500, 'Upload failed');
         interrupted.cancel();
 
         await assertResponsive(port, clients, advanceStatus, 'after cancellation');
@@ -552,8 +554,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         fs.writeSync(releaseFd, 'continue\n');
         const result = await completing;
         fs.rmSync(delayExtraction);
-        assert.equal(result.status, 201, result.data);
-        const response = expectFields(JSON.parse(result.data), {message: 'Print job accepted'});
+        const response = expectFields(expectJson(result, 201, result.data), {message: 'Print job accepted'});
         assert.match(response.uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
         assert.equal(response.name, 'completed.gcode');
         assert.equal(fs.readFileSync(path.join(spool, 'completed.gcode'), 'utf8'), gcode);
@@ -597,14 +598,14 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         await withinDeadline('Cura body did not reach the API', () =>
             receiveBodies(api.pid).length === 2);
         const password = randomBytes(16).toString('hex');
-        const setup = expectStatus(await enableAuth(port, password, root, apiSocket), 200, r => r.data);
-        const credentials = expectFields(JSON.parse(setup.data), {auth_enabled: true});
+        const setup = expectJson(await enableAuth(port, password, root, apiSocket), 200, r => r.data);
+        const credentials = expectFields(setup, {auth_enabled: true});
         assert.equal(await discarded, '');
         await withinDeadline('Old Web upload or streams stayed active', () =>
             !fs.existsSync('/proc/' + previousPid) && sockets.size === 1 &&
             fs.readdirSync(spool).length === 1);
         fs.unlinkSync(delayExtraction);
-        assert.match(await cura.finish(), /^HTTP\/1\.1 200 OK\r\n/);
+        expectStatusLine(await cura.finish(), /^HTTP\/1\.1 200 OK\r\n/);
         assert.deepEqual(fs.readdirSync(spool), ['completed.gcode']);
         clients = streams(credentials.token);
 
@@ -614,7 +615,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
             'Content-Type: application/json\r\nContent-Length: ' + Buffer.byteLength(loginBody) +
             '\r\n\r\n' + loginBody.slice(0, 5));
         await assertResponsive(port, clients, advanceStatus, 'with a split login body');
-        assert.match(await split.finish(loginBody.slice(5)), /^HTTP\/1\.1 200 OK\r\n/);
+        expectStatusLine(await split.finish(loginBody.slice(5)), /^HTTP\/1\.1 200 OK\r\n/);
 
         // A boundary parameter selects spooling. Login still needs the complete JSON body.
         const login = startSocketPost(apiSocket, '/api/v1/deneb/auth',
@@ -623,7 +624,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         await withinDeadline('JSON login did not enter the spooled POST path', uploadedBodyExists);
         await assertResponsive(port, clients, advanceStatus, 'during the spooled JSON login');
         function sessionToken(reply) {
-            assert.match(reply, /^HTTP\/1\.1 200 OK\r\n/);
+            expectStatusLine(reply, /^HTTP\/1\.1 200 OK\r\n/);
             const { token } = JSON.parse(reply.slice(reply.indexOf('\r\n\r\n') + 4));
             assert.ok(token);
             return token;
@@ -643,8 +644,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
             receiveBodies(api.pid).length === 8);
         await assertResponsive(port, clients, advanceStatus, 'with eight pending multipart uploads');
         expectQueued(await uploads[0].finish());
-        const rejected = await uploads[1].finish();
-        assert.match(rejected, /^HTTP\/1\.1 401 Unauthorized\r\n/);
+        const rejected = expectStatusLine(await uploads[1].finish(), /^HTTP\/1\.1 401 Unauthorized\r\n/);
         for (const upload of uploads.slice(2)) upload.cancel();
         await withinDeadline('Eight-slot test retained upload files or descriptors', () =>
             countDescriptors(api.pid) === active[0] &&
@@ -652,10 +652,9 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
 
         const digest = await digestAuthorization(rejected, password);
         expectQueued(await authorizedUpload([digest]).finish());
-        const challenge = await authorizedUpload([]).finish();
-        assert.match(challenge, /^HTTP\/1\.1 401 Unauthorized\r\n/);
+        const challenge = expectStatusLine(await authorizedUpload([]).finish(), /^HTTP\/1\.1 401 Unauthorized\r\n/);
         const badDigest = await digestAuthorization(challenge, randomBytes(16).toString('hex'));
-        assert.match(await authorizedUpload([badDigest]).finish(), /^HTTP\/1\.1 401 Unauthorized\r\n/);
+        expectStatusLine(await authorizedUpload([badDigest]).finish(), /^HTTP\/1\.1 401 Unauthorized\r\n/);
         assert.deepEqual(JSON.parse(fs.readFileSync(pendingJob, 'utf8')), pending);
 
         // Keep response I/O tests separate from the upload cancellation sequence.
@@ -683,7 +682,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
         const headerEnd = received.indexOf('\r\n\r\n');
         assert.ok(headerEnd > 0);
         const headers = received.subarray(0, headerEnd + 2).toString();
-        assert.match(headers, /^HTTP\/1\.1 200 OK\r\n/);
+        expectStatusLine(headers, /^HTTP\/1\.1 200 OK\r\n/);
         assert.match(headers, /\r\nContent-Length: 65536\r\n/);
         const body = received.subarray(headerEnd + 4);
         assert.equal(body.length, fullLocale.length, 'paused reader received the declared body length');
@@ -793,8 +792,8 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
         const before = fs.fstatSync(original, { bigint: true });
         // Deny queue registration after UFP extraction and publication.
         fs.mkdirSync(pendingJob + '.lock');
-        const rejected = await startSocketUpload(apiSocket, archive, 'large-preview.ufp').finish();
-        assert.match(rejected, /^HTTP\/1\.1 503 Service Unavailable\r\n/);
+        expectStatusLine(await startSocketUpload(apiSocket, archive, 'large-preview.ufp').finish(),
+            /^HTTP\/1\.1 503 Service Unavailable\r\n/);
         assert.deepEqual(fs.readdirSync(spool), ['large-preview.gcode']);
         assert.equal(fs.readFileSync(original, 'utf8'), previous);
         expectFields(fs.lstatSync(saved, { bigint: true }), {dev: before.dev, ino: before.ino});
@@ -805,8 +804,8 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
     assert.equal(fs.existsSync(path.join(root, 'accepted-commands')), false);
     fs.rmdirSync(pendingJob + '.lock');
     async function publish(name, payload) {
-        const response = await startSocketUpload(apiSocket, payload, name + '.ufp').finish();
-        assert.match(response, /^HTTP\/1\.1 201 Created\r\n/);
+        const response = expectStatusLine(await startSocketUpload(apiSocket, payload, name + '.ufp').finish(),
+            /^HTTP\/1\.1 201 Created\r\n/);
         const {uuid} = JSON.parse(response.slice(response.indexOf('\r\n\r\n') + 4));
         assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
         assert.equal(fs.readFileSync(path.join(spool, name + '.gcode'), 'utf8'), gcode);
@@ -879,9 +878,8 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
         fs.rmSync(pendingJob);
         const prefix = field('job_instance_uuid', id) +
             (route === UPLOAD_PATH ? field('cloud_job_id', 'cloud-job') : '');
-        const result = await startSocketPost(apiSocket, route, 'multipart/form-data; boundary=' + boundary,
-            Buffer.from(prefix), multipartPayload(image, 'mixed-preview.ufp')).finish();
-        assert.match(result, /^HTTP\/1\.1 201 Created\r\n/);
+        expectStatusLine(await startSocketPost(apiSocket, route, 'multipart/form-data; boundary=' + boundary,
+            Buffer.from(prefix), multipartPayload(image, 'mixed-preview.ufp')).finish(), /^HTTP\/1\.1 201 Created\r\n/);
         assert.equal(JSON.parse(fs.readFileSync(pendingJob))[0].uuid, id);
         await preview(id, '/preview_image', route === UPLOAD_PATH + '/' ? 200 : 404);
     }
@@ -901,12 +899,11 @@ async function testMultipartFileRange({root, temp, spool, pendingJob, apiSocket,
         '--' + boundary + '-- \t');
 
     const post = (first, last) => startSocketPost(apiSocket, UPLOAD_PATH, contentType, first, last).finish();
-    assert.match(await post(headers, gcode), /^HTTP\/1\.1 400 Bad Request\r\n/);
+    expectStatusLine(await post(headers, gcode), /^HTTP\/1\.1 400 Bad Request\r\n/);
     assert.deepEqual(fs.readdirSync(temp), []);
 
     async function rejectFile(body, status) {
-        const response = await post(Buffer.concat([headers, body]), suffix);
-        assert.match(response, status);
+        const response = expectStatusLine(await post(Buffer.concat([headers, body]), suffix), status);
         assert.deepEqual(fs.readdirSync(spool), []);
         assert.deepEqual(fs.readdirSync(temp), []);
         return response;
@@ -922,12 +919,11 @@ async function testMultipartFileRange({root, temp, spool, pendingJob, apiSocket,
     const rejected = await rejectFile(outside, /^HTTP\/1\.1 422 /);
     assert.match(JSON.parse(rejected.split('\r\n\r\n')[1]).message, /X min 0 mm, got -1e\+38 mm/);
 
-    assert.match(await post(Buffer.concat([headers, gcode]), suffix), /^HTTP\/1\.1 201 Created\r\n/);
+    expectStatusLine(await post(Buffer.concat([headers, gcode]), suffix), /^HTTP\/1\.1 201 Created\r\n/);
     assert.deepEqual(fs.readFileSync(path.join(spool, 'range.gcode')), gcode);
     const [pending] = JSON.parse(fs.readFileSync(pendingJob, 'utf8'));
-    const expected = {uuid, cloud_job_id: 'cloud-fixture', owner: 'Cura', name: 'range.gcode',
-        path: 'spool/range.gcode', status: 'wait_user_action'};
-    for (const [key, value] of Object.entries(expected)) assert.equal(pending[key], value, key);
+    expectFields(pending, {uuid, cloud_job_id: 'cloud-fixture', owner: 'Cura', name: 'range.gcode',
+        path: 'spool/range.gcode', status: 'wait_user_action'});
     assert.equal(pending.configuration[0].print_core_id, '0.8 mm');
 }
 

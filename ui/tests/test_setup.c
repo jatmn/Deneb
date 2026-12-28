@@ -102,8 +102,7 @@ WRAP_HOST_CALL(int, kill, pid_t pid, int sig)
 
 WRAP_HOST_CALL(int, fsync, int fd)
 {
-    struct stat st;
-    assert(!fstat(fd, &st));
+    FIXTURE_OUTPUT(struct stat st, !fstat(fd, &st));
     if (interrupt_sync && (st.st_mode & S_IFMT) == interrupt_sync)
         _exit(0); /* Lose the UI process before it can roll back the marker. */
     if (fail_sync && (st.st_mode & S_IFMT) == fail_sync) {
@@ -211,8 +210,7 @@ static void test_delayed_commit(void)
     alarm(0);
     assert(!flock(delta, LOCK_EX | LOCK_NB) && !close(delta));
     assert(!unlink("deneb.system.language"));
-    int idle = deneb_background_action_exclusive(DENEB_SETUP_LOCK);
-    assert(idle >= 0 && !close(idle));
+    FIXTURE_RESULT(int idle, deneb_background_action_exclusive(DENEB_SETUP_LOCK), idle >= 0 && !close(idle));
     fresh_process("--available");
     assert(!unlink("deneb.system.nozzle_size"));
 }
@@ -228,8 +226,7 @@ static void test_confirmation_race(void)
         DENEB_PROFILE_NOZZLE_MATERIAL_KEY "=" PETG_GUID, NULL
     };
     char self[PATH_MAX];
-    ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
-    assert(length > 0);
+    FIXTURE_RESULT(ssize_t length, readlink("/proc/self/exe", self, sizeof(self) - 1), length > 0);
     self[length] = '\0';
     deneb_print_profile_materials_t now;
     assert(!deneb_settings_save_group(pla_after_petg) && !deneb_print_profile_read_materials(&now));
@@ -312,8 +309,7 @@ static lv_obj_t *setup_page(void)
     assert(!strcmp(screen_mgr_current_name(), "setup.title"));
     lv_obj_t *root = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_update_layout(root);
-    int parts = lv_obj_get_child_count(root);
-    assert(parts == 3 || parts == 4);
+    FIXTURE_RESULT(int parts, lv_obj_get_child_count(root), parts == 3 || parts == 4);
     int above = -1;
     for (int i = 0; i < parts; ++i) {
         lv_obj_t *part = lv_obj_get_child(root, i);
@@ -327,8 +323,7 @@ static lv_obj_t *setup_page(void)
     assert(!lv_obj_get_y(lv_obj_get_child(root, 0)) && lv_obj_get_y2(buttons) == UI_SCREEN_H - 16);
     assert(!lv_obj_get_scroll_bottom(text));
     lv_obj_t *left = lv_obj_get_child(buttons, 0);
-    lv_obj_t *right = lv_obj_get_child(buttons, 1);
-    assert(lv_obj_get_x2(left) < lv_obj_get_x(right));
+    FIXTURE_RESULT(lv_obj_t *right, lv_obj_get_child(buttons, 1), lv_obj_get_x2(left) < lv_obj_get_x(right));
     assert(lv_obj_get_width(lv_obj_get_child(left, 0)) <= lv_obj_get_width(left));
     assert(lv_obj_get_width(lv_obj_get_child(right, 0)) <= lv_obj_get_width(right));
     return root;
@@ -437,8 +432,7 @@ static void check_restored_settings(const char *nozzle_size, const char *command
     lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(nozzle, -1), 0);
     assert(!strcmp(lv_label_get_text(label), nozzle_size));
     screen_mgr_pop();
-    light_page_t light = open_light();
-    assert(lv_slider_get_value(light.slider) == brightness);
+    FIXTURE_RESULT(light_page_t light, open_light(), lv_slider_get_value(light.slider) == brightness);
     assert(!strcmp(lv_label_get_text(light.label), status));
     screen_mgr_pop();
 }
@@ -499,8 +493,7 @@ static void test_lost_light_command(void)
 
 static void test_light_recovery(void)
 {
-    light_page_t page = open_light();
-    assert(lv_slider_get_value(page.slider) == 63);
+    FIXTURE_RESULT(light_page_t page, open_light(), lv_slider_get_value(page.slider) == 63);
     create_flag("fail-commit");
     light_calls = 0;
     lv_slider_set_value(page.slider, 40, LV_ANIM_OFF);
@@ -551,8 +544,7 @@ static void interrupt_retry(mode_t type)
     }
     expect_child_exit(child, 0);
     fresh_process("--unfinished");
-    struct stat st;
-    assert(!lstat(DENEB_SETUP_DIR "/" SETUP_MARKER, &st));
+    FIXTURE_OUTPUT(struct stat st, !lstat(DENEB_SETUP_DIR "/" SETUP_MARKER, &st));
     assert(S_ISREG(st.st_mode) && !(st.st_mode & 07777) && !setup_complete());
 }
 
@@ -729,8 +721,7 @@ static void test_invalid_marker(void)
     EXPECT_RESULT(symlink("../maintenance.lock", path), 0, !setup_complete() && !save_setup());
     assert(!unlink(path));
     fixture_write_fd(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600), "?", 1);
-    struct stat st;
-    assert(!stat(path, &st) && st.st_size == 1);
+    FIXTURE_OUTPUT(struct stat st, !stat(path, &st) && st.st_size == 1);
     struct stat foreign = st;
     EXPECT_AFTER(foreign.st_uid ^= 1, classify_marker(&foreign) == MARKER_UNSAFE);
     EXPECT_RESULT(link(path, "second-name"), 0, !setup_complete() && !save_setup());

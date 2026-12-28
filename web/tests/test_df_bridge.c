@@ -35,8 +35,7 @@ int __wrap_system(const char *cmd)
 static void test_connector_start(void)
 {
     char directory[] = "./df-bridge-XXXXXX";
-    int cwd = open(".", O_RDONLY | O_CLOEXEC);
-    assert(cwd >= 0 && mkdtemp(directory) && chdir(directory) == 0);
+    FIXTURE_RESULT(int cwd, open(".", O_RDONLY | O_CLOEXEC), cwd >= 0 && mkdtemp(directory) && chdir(directory) == 0);
     assert(digital_factory_is_unpaired_disabled() && command == 2);
     assert(ensure_native_connector_started_for_connect() == 0 && command == 4);
     EXPECT_RESULT(unlink(DF_PAIR_REQUEST_FILE), 0, ensure_native_connector_started_for_connect() == -1 && command == 6);
@@ -55,8 +54,7 @@ static void publish(void *pub, const char *action, const char *target,
 
 static void test_action_messages(void)
 {
-    void *ctx = zmq_ctx_new();
-    assert(ctx);
+    FIXTURE_RESULT(void *ctx, zmq_ctx_new(), ctx);
     void *pub = zmq_socket(ctx, ZMQ_PAIR);
     void *sub = zmq_socket(ctx, ZMQ_PAIR);
     EXPECT_RESULT(zmq_bind(pub, "inproc://df-bridge-result"), 0, zmq_connect(sub, "inproc://df-bridge-result") == 0);

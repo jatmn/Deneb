@@ -90,8 +90,7 @@ static void write_records(const char *path, unsigned int count, size_t width)
     for (unsigned int i = 0; i < count; i++) {
         memset(line, 'x', width - 1);
         line[width - 1] = '\n';
-        int n = snprintf(line, width, "L%05u ", i);
-        assert(n > 0 && (size_t)n < width);
+        FIXTURE_RESULT(int n, snprintf(line, width, "L%05u ", i), n > 0 && (size_t)n < width);
         EXPECT_AFTER(line[n] = 'x', fwrite(line, 1, width, file) == width);
     }
     assert(fclose(file) == 0);
@@ -183,8 +182,7 @@ static void test_legacy_and_external_rotation(void)
 
     /* Rotation tools often rename the log and create an empty replacement. */
     assert(rename(PRIMARY, PRIMARY ".rotated") == 0);
-    FILE *created = fopen(PRIMARY, "w");
-    assert(created && fclose(created) == 0);
+    FIXTURE_RESULT(FILE *created, fopen(PRIMARY, "w"), created && fclose(created) == 0);
     off_t rotated_bytes = log_stat(PRIMARY ".rotated").st_size;
     expect_recovery(PRIMARY, 3, "fault after rename and create");
     assert(log_stat(PRIMARY ".rotated").st_size == rotated_bytes);
@@ -212,8 +210,7 @@ static void test_clip_boundaries(void)
 {
     /* An oversized single record on a custom path still produces a usable log. */
     const char *custom = "primary/oversized.log";
-    FILE *sparse = fopen(custom, "wb");
-    assert(sparse && fseek(sparse, LIMIT + 16, SEEK_SET) == 0);
+    FIXTURE_RESULT(FILE *sparse, fopen(custom, "wb"), sparse && fseek(sparse, LIMIT + 16, SEEK_SET) == 0);
     assert(fputc('\n', sparse) != EOF && fclose(sparse) == 0);
     assert(deneb_diagnostics_log_open(custom) == 0);
     deneb_diagnostics_log_close();
@@ -294,8 +291,7 @@ static void test_oversize_in_place(void)
     assert(fwrite(line, 1, sizeof(line), legacy) == sizeof(line));
     assert(fputs("interrupted legacy record", legacy) >= 0);
     assert(fclose(legacy) == 0);
-    struct stat before = log_stat(PRIMARY);
-    assert(before.st_size > LIMIT);
+    FIXTURE_RESULT(struct stat before, log_stat(PRIMARY), before.st_size > LIMIT);
     /* An existing writable file can be compacted without a directory entry. */
     assert(chmod("primary", 0500) == 0);
     EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, log_stat(PRIMARY).st_ino == before.st_ino);
@@ -309,8 +305,7 @@ static void test_oversize_in_place(void)
 
 static struct rlimit limit_writes(rlim_t size)
 {
-    struct rlimit saved;
-    assert(getrlimit(RLIMIT_FSIZE, &saved) == 0);
+    FIXTURE_OUTPUT(struct rlimit saved, getrlimit(RLIMIT_FSIZE, &saved) == 0);
     struct rlimit limit = { .rlim_cur = size, .rlim_max = saved.rlim_max };
     assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
     return saved;
