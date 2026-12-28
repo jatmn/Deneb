@@ -25,21 +25,20 @@ cleanup() {
 }
 
 trap cleanup EXIT HUP INT TERM
-mkdir -p "$TMP_DIR/bin"
-
-touch "$TMP_DIR/bin/deneb-ui" \
-    "$TMP_DIR/bin/deneb-api" \
-    "$TMP_DIR/bin/lighttpd" \
-    "$TMP_DIR/bin/deneb-mdns" \
-    "$TMP_DIR/bin/deneb-printsvc" \
-    "$TMP_DIR/bin/deneb-dfsvc"
-chmod 0755 "$TMP_DIR/bin/"*
+bin="$TMP_DIR/bin"
+mkdir -p "$bin"
+touch "$bin/deneb-ui" "$bin/deneb-api" "$bin/lighttpd" \
+    "$bin/deneb-mdns" "$bin/deneb-printsvc" "$bin/deneb-dfsvc"
+chmod 0755 "$bin/"*
 
 expect_failure() {
     label="$1"
     pattern="$2"
-    shift 2
-    if "$@" > "$TMP_DIR/$label.out" 2>&1; then
+    channel="$3"
+    shift 3
+    if env DENEB_RELEASE_CHANNEL="$channel" DENEB_PACKAGE_VERSION_OVERRIDE="$PACKAGE_VERSION" \
+        "$@" sh "$BUILD_PACKAGE" "$bin/deneb-ui" "$bin/deneb-api" "$bin/lighttpd" \
+        "$bin/deneb-mdns" "$bin/deneb-printsvc" "$bin/deneb-dfsvc" > "$TMP_DIR/$label.out" 2>&1; then
         cat "$TMP_DIR/$label.out"
         echo "FAIL: expected release-gate failure: $label" >&2
         exit 1
@@ -77,86 +76,32 @@ EOF
 }
 
 expect_failure invalid_channel \
-    'DENEB_RELEASE_CHANNEL must be experimental, nightly, or stable' \
-    env DENEB_RELEASE_CHANNEL=beta \
-        DENEB_PACKAGE_VERSION_OVERRIDE="$PACKAGE_VERSION" \
-    sh "$BUILD_PACKAGE" \
-        "$TMP_DIR/bin/deneb-ui" \
-        "$TMP_DIR/bin/deneb-api" \
-        "$TMP_DIR/bin/lighttpd" \
-        "$TMP_DIR/bin/deneb-mdns" \
-        "$TMP_DIR/bin/deneb-printsvc" \
-        "$TMP_DIR/bin/deneb-dfsvc"
+    'DENEB_RELEASE_CHANNEL must be experimental, nightly, or stable' beta
 
 expect_failure stable_missing_summaries \
-    'non-experimental native printsvc builds require DENEB_PRINTSVC_STOCK_SUMMARY and DENEB_PRINTSVC_NATIVE_SUMMARY' \
-    env DENEB_RELEASE_CHANNEL=stable \
-        DENEB_PACKAGE_VERSION_OVERRIDE="$PACKAGE_VERSION" \
-    sh "$BUILD_PACKAGE" \
-        "$TMP_DIR/bin/deneb-ui" \
-        "$TMP_DIR/bin/deneb-api" \
-        "$TMP_DIR/bin/lighttpd" \
-        "$TMP_DIR/bin/deneb-mdns" \
-        "$TMP_DIR/bin/deneb-printsvc" \
-        "$TMP_DIR/bin/deneb-dfsvc"
+    'non-experimental native printsvc builds require DENEB_PRINTSVC_STOCK_SUMMARY and DENEB_PRINTSVC_NATIVE_SUMMARY' stable
 
 expect_failure nightly_missing_stock_summary \
-    'stock printsvc smoke summary not found' \
-    env DENEB_RELEASE_CHANNEL=nightly \
-        DENEB_PACKAGE_VERSION_OVERRIDE="$PACKAGE_VERSION" \
-        DENEB_PRINTSVC_STOCK_SUMMARY="$TMP_DIR/missing-stock.summary" \
-        DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/missing-native.summary" \
-    sh "$BUILD_PACKAGE" \
-        "$TMP_DIR/bin/deneb-ui" \
-        "$TMP_DIR/bin/deneb-api" \
-        "$TMP_DIR/bin/lighttpd" \
-        "$TMP_DIR/bin/deneb-mdns" \
-        "$TMP_DIR/bin/deneb-printsvc" \
-        "$TMP_DIR/bin/deneb-dfsvc"
+    'stock printsvc smoke summary not found' nightly \
+    DENEB_PRINTSVC_STOCK_SUMMARY="$TMP_DIR/missing-stock.summary" \
+    DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/missing-native.summary"
 
 touch "$TMP_DIR/stock.summary"
 expect_failure nightly_missing_native_summary \
-    'native printsvc smoke summary not found' \
-    env DENEB_RELEASE_CHANNEL=nightly \
-        DENEB_PACKAGE_VERSION_OVERRIDE="$PACKAGE_VERSION" \
-        DENEB_PRINTSVC_STOCK_SUMMARY="$TMP_DIR/stock.summary" \
-        DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/missing-native.summary" \
-    sh "$BUILD_PACKAGE" \
-        "$TMP_DIR/bin/deneb-ui" \
-        "$TMP_DIR/bin/deneb-api" \
-        "$TMP_DIR/bin/lighttpd" \
-        "$TMP_DIR/bin/deneb-mdns" \
-        "$TMP_DIR/bin/deneb-printsvc" \
-        "$TMP_DIR/bin/deneb-dfsvc"
+    'native printsvc smoke summary not found' nightly \
+    DENEB_PRINTSVC_STOCK_SUMMARY="$TMP_DIR/stock.summary" \
+    DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/missing-native.summary"
 
 touch "$TMP_DIR/native.summary"
 expect_failure nightly_invalid_stock_summary \
-    'summary file missing or empty' \
-    env DENEB_RELEASE_CHANNEL=nightly \
-        DENEB_PACKAGE_VERSION_OVERRIDE="$PACKAGE_VERSION" \
-        DENEB_PRINTSVC_STOCK_SUMMARY="$TMP_DIR/stock.summary" \
-        DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/native.summary" \
-    sh "$BUILD_PACKAGE" \
-        "$TMP_DIR/bin/deneb-ui" \
-        "$TMP_DIR/bin/deneb-api" \
-        "$TMP_DIR/bin/lighttpd" \
-        "$TMP_DIR/bin/deneb-mdns" \
-        "$TMP_DIR/bin/deneb-printsvc" \
-        "$TMP_DIR/bin/deneb-dfsvc"
+    'summary file missing or empty' nightly \
+    DENEB_PRINTSVC_STOCK_SUMMARY="$TMP_DIR/stock.summary" \
+    DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/native.summary"
 
 write_valid_stock_summary "$TMP_DIR/stock.summary"
 expect_failure nightly_invalid_native_summary \
-    'summary file missing or empty' \
-    env DENEB_RELEASE_CHANNEL=nightly \
-        DENEB_PACKAGE_VERSION_OVERRIDE="$PACKAGE_VERSION" \
-        DENEB_PRINTSVC_STOCK_SUMMARY="$TMP_DIR/stock.summary" \
-        DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/native.summary" \
-    sh "$BUILD_PACKAGE" \
-        "$TMP_DIR/bin/deneb-ui" \
-        "$TMP_DIR/bin/deneb-api" \
-        "$TMP_DIR/bin/lighttpd" \
-        "$TMP_DIR/bin/deneb-mdns" \
-        "$TMP_DIR/bin/deneb-printsvc" \
-        "$TMP_DIR/bin/deneb-dfsvc"
+    'summary file missing or empty' nightly \
+    DENEB_PRINTSVC_STOCK_SUMMARY="$TMP_DIR/stock.summary" \
+    DENEB_PRINTSVC_NATIVE_SUMMARY="$TMP_DIR/native.summary"
 
 echo "deneb-printsvc release gate selftest passed"
