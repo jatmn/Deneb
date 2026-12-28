@@ -107,7 +107,8 @@ static void check_file_sources(void)
     numbered_files(jobs, MAX_FILES, MAX_FILES + 1, 0666, "", 0);
     assert(!scan_device_files(true) && file_count == MAX_FILES && more_files);
     check_slow_page();
-    FIXTURE_COPY(print_file_entry_t, first, MAX_FILES, file_entries);
+    print_file_entry_t first[MAX_FILES];
+    memcpy(first, file_entries, sizeof(first));
     file_offset = MAX_FILES;
     const int types[] = {DT_UNKNOWN, DT_REG};
     for (int i = 0; i < 2; ++i) {
@@ -130,8 +131,7 @@ static void check_file_sources(void)
     assert(!close(open("usb/new.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
     file_offset = MAX_FILES;
     assert(!scan_device_files(false) && file_count == MAX_FILES && more_files && local_files);
-    file_offset += MAX_FILES;
-    assert(!scan_device_files(false) && file_count == 1 && !more_files && local_files);
+    EXPECT_AFTER(file_offset += MAX_FILES, !scan_device_files(false) && file_count == 1 && !more_files && local_files);
     assert(!strncmp(file_entries[0].path, "local/", 6));
     file_offset = 0;
     assert(!scan_device_files(true) && file_count == 1 && !strcmp(file_entries[0].name, "new.gcode"));

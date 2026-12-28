@@ -9,9 +9,7 @@ source "$here/rehearse-install-selftest.sh"
 hex_at() { od -An -v -tx1 -j "$1" -N "$2" "$image" | tr -d ' \n'; }
 word() { printf '%d' "$((16#$(hex_at "$1" 4)))"; }
 umask 077
-work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
-cd "$work"
+install_workspace
 fixture ultimaker_um2-connect
 # A kernel and two boards that pass the build's own audit: install.dtb with
 # a writable firmware partition, as the installable image has it, and
@@ -44,9 +42,7 @@ use_board() {
     seal_kernel
 }
 use_board install
-path=usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
-mkdir -p "root/$(dirname "$path")"
-cp "$here/../motion-controller/stock/cygnus-marlin.hex" "root/$path"
+stage_controller root
 mkdir -p root/{usr/bin,usr/sbin,usr/libexec,etc/init.d,etc/config,etc/deneb,lib/preinit}
 for member in usr/bin/deneb-{printsvc,storage-status,ui,api,mdns,dfsvc} usr/sbin/deneb-motion-firmware-verify \
               etc/init.d/deneb-{printsvc,ui,api,web,mdns,dfsvc} usr/libexec/deneb-web-certificate; do
@@ -82,12 +78,6 @@ pack_candidate() {
     mksquashfs root fs -noappend -nopad -no-progress -processors 1 >/dev/null
     cat header kernel fs > image
     finish_candidate
-}
-reject() {
-    local reason=$1
-    shift
-    if "$@" >log 2>&1; then fail "accepted $reason"; fi
-    grep -Fq "$reason" log || { cat log >&2; fail "expected $reason"; }
 }
 candidate() { bash "$here/check-install-candidate.sh" "$@"; }
 reject_payload() { reject "$1" candidate image raw tree root; }
@@ -238,8 +228,7 @@ for member in usr/bin/deneb-printsvc etc/init.d/deneb-web usr/sbin/deneb-motion-
     mv saved "root/$member"
 done
 reject 'unexpected kernel or DTB' candidate image raw raw
-openssl genpkey -algorithm ED25519 -out private
-openssl pkey -in private -pubout -out public
+fixture_keys private public
 build() { bash "$here/build-first-install.sh" "$1" "$2" public "${@:3}"; }
 reject 'invalid signature' build --verify-only image unsigned
 [[ ! -e unsigned ]]
@@ -263,8 +252,7 @@ reject_archive 'regular files' link.img signed/test.deneb public
 ln signed/test.deneb alias.img
 reject_archive 'separate files' alias.img signed/test.deneb public
 reject_archive 'invalid signature' copy.img image public
-openssl genpkey -algorithm ED25519 -out wrong.key
-openssl pkey -in wrong.key -pubout -out wrong.pub
+fixture_keys wrong.key wrong.pub
 reject_archive 'invalid signature' copy.img signed/test.deneb wrong.pub
 
 # Only the signed inner update's key may authenticate its wrapper. Verify
@@ -460,7 +448,7 @@ reject 'printer profile required' bash "$here/check-install-layout.sh" legacy
 # Exercise only the generated, local entry points with all absolute device
 # paths redirected into a fixture. Never invoke a host sysupgrade.
 mkdir -p mock/{proc,tmp/sysinfo,sbin}
-export MOCK_ROOT="$work/mock"
+export MOCK_ROOT="$tmp/mock"
 cat > mock/proc/mtd <<'MTD'
 dev:    size   erasesize  name
 mtd0: 00030000 00010000 "u-boot"
@@ -556,7 +544,7 @@ grep -Fxq 'unset FAILSAFE REQUIRE_IMAGE_METADATA IPKG_INSTROOT DEBUG LD_PRELOAD 
 while read -r _ file pin; do
     mkdir -p "mock$(dirname "$file")"
     case "$file" in
-        /rom/*) cp "root/$path" "mock$file" ;;
+        /rom/*) cp "root/$controller_path" "mock$file" ;;
         /sbin/sysupgrade) ;; # Recorder above
         *) printf 'fixture %s\n' "$file" > "mock$file" ;;
     esac
@@ -732,7 +720,7 @@ verify_runs() {
 # The staged image as the write request left it.
 staged_image() {
     [[ $(left) == 1 ]] || fail "expected one staged image after: $1"
-    [[ $(cat mock/written) == "$(find "$work/mock/tmp" -maxdepth 1 -name 'deneb-install.*')/firmware.bin" ]]
+    [[ $(cat mock/written) == "$(find "$tmp/mock/tmp" -maxdepth 1 -name 'deneb-install.*')/firmware.bin" ]]
     cmp "$(cat mock/written)" legacy || fail "staged image changed or removed after: $1"
 }
 printf -v waits 'sleep\n%.0s' {1..36}

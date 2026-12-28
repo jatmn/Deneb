@@ -2,6 +2,8 @@
 #ifndef DENEB_TEST_SERVICE_FIXTURE_H
 #define DENEB_TEST_SERVICE_FIXTURE_H
 
+#include "service.h"
+#include "status_state.h"
 #include "ipc_zmq.h"
 #include "../../common/tests/fixture_host.h"
 
@@ -26,6 +28,12 @@ static inline void attach_controller(deneb_print_service_t *svc, int fd)
 {
     svc->serial.fd = fd;
     svc->serial_ready = 1;
+}
+
+static inline void init_with_controller(deneb_print_service_t *svc, int fd)
+{
+    deneb_print_service_init(svc);
+    attach_controller(svc, fd);
 }
 
 static inline int send_ipc_frame(deneb_print_service_t *svc, const char *frame)

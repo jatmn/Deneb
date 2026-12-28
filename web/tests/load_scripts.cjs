@@ -13,7 +13,10 @@ module.exports = function loadScripts(browser, ...files) {
     return browser.Deneb;
 };
 
-module.exports.nextTurn = () => new Promise(resolve => setImmediate(resolve));
+module.exports.nextTurn = event => {
+    if (event) event();
+    return new Promise(resolve => setImmediate(resolve));
+};
 
 function checkEffect(compare, event, read, expected, message) {
     const actual = read();
@@ -24,11 +27,13 @@ function checkEffect(compare, event, read, expected, message) {
 
 // Observe the event before timers or promise callbacks can change the page.
 // Return any pending work unchanged. Omit the expectation for assert.ok().
-module.exports.expectNow = function expectNow(event, ...check) {
+function afterEvent(compare, event, ...check) {
     const result = event();
-    checkEffect(assert.equal, event, ...check);
+    checkEffect(compare, event, ...check);
     return result;
-};
+}
+module.exports.expectNow = afterEvent.bind(null, assert.equal);
+module.exports.expectList = afterEvent.bind(null, assert.deepEqual);
 
 // Keep await at the call site. A second yield could change the observed page.
 // Select the assertion explicitly so list comparisons never replace identity checks.
@@ -39,3 +44,25 @@ function afterCompletion(compare, result, ...check) {
 module.exports.expectSettled = afterCompletion.bind(null, assert.equal);
 module.exports.expectSequence = afterCompletion.bind(null, assert.deepEqual);
 module.exports.expectMatch = afterCompletion.bind(null, assert.match);
+
+// Check the route before recording the request or returning the fixture's reply.
+function atRoute(route, reply) {
+    return (url, ...args) => {
+        assert.equal(url, route);
+        return reply(...args);
+    };
+}
+module.exports.atRoute = atRoute;
+
+// Async handlers must turn a failed assertion into a rejection.
+module.exports.asyncRoute = (route, reply) => {
+    const handle = atRoute(route, reply);
+    return async (...args) => handle(...args);
+};
+
+module.exports.pendingReply = function pendingReply(signal, message, ready) {
+    return new Promise((resolve, reject) => {
+        if (ready) ready(resolve);
+        signal.addEventListener('abort', () => reject(Error(message)));
+    });
+};

@@ -62,6 +62,12 @@ static size_t write_update(const char *name, const char *board, const char *os)
     return payload;
 }
 
+static void write_raw_openwrt(const char *name)
+{
+    sysupgrade_image("ultimaker_um2-connect");
+    write_fixture(name, data, used);
+}
+
 static void write_text(const char *name, const char *text)
 {
     write_fixture(name, text, strlen(text));
@@ -121,8 +127,12 @@ void usb_media_import_done(int root)
     held_root = -1;
 }
 
-static void web_scan(bool versions, int code, const char *expected)
+enum { KEEP_USIGN = -1 };
+
+static void web_scan(bool versions, int usign_status, int code, const char *expected)
 {
+    if (usign_status != KEEP_USIGN)
+        usign_exits(usign_status);
     int channel[2], saved = dup(STDOUT_FILENO);
     EXPECT_FLAG(saved >= 0 && !pipe(channel), true, dup2(channel[1], STDOUT_FILENO) >= 0 && !close(channel[1]));
     assert(usb_web_updates_child(versions) == code && held_root == -1);
@@ -187,7 +197,7 @@ static enum image_install_verdict judge(const char *name, int usign_status, cons
     int fd = copy_named(name);
     struct image_install_plan plan;
     enum image_install_verdict verdict = check_with(fd, usign_status, os, controller, &plan);
-    EXPECT_AFTER(image_install_discard(fd), access(DENEB_INSTALL_FILE, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(image_install_discard(fd), fixture_missing(DENEB_INSTALL_FILE));
     return verdict;
 }
 
@@ -248,26 +258,23 @@ static void check_web_versions(void)
     for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i) {
         write_update(files[i], i == 4 ? "ultimaker_other" : "ultimaker_um2-connect", versions[i]);
     }
-    usign_exits(0);
-    web_scan(true, 0, "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
+    web_scan(true, 0, 0, "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
                       "\"newer\":1,\"same\":1,\"older\":1,\"unordered\":1}");
     const char *unordered = "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
                             "\"newer\":0,\"same\":0,\"older\":0,\"unordered\":4}";
-    write_text("version", "0.0.0-test+319359d207d3.dirty\n");
-    web_scan(true, 0, unordered);
-    write_text("version", "1.02.0\n");
-    web_scan(true, 0, unordered);
+    FOR_EACH_TEXT(version, "0.0.0-test+319359d207d3.dirty\n", "1.02.0\n") {
+        write_text("version", version);
+        web_scan(true, KEEP_USIGN, 0, unordered);
+    }
     assert(!unlink("version"));
-    web_scan(true, 0, unordered);
+    web_scan(true, KEEP_USIGN, 0, unordered);
     write_text("version", "1.2.0\n");
     script("usign", "cat > /dev/null\nprintf '1.4.0\\n' > version\n");
-    web_scan(true, 0, unordered);
+    web_scan(true, KEEP_USIGN, 0, unordered);
     write_text("version", "1.2.0\n");
-    usign_exits(1);
-    web_scan(true, 0, "{\"signed\":0,\"bad_signature\":5,\"wrong_board\":0,\"stock\":0,\"raw\":0,\"legacy\":0,"
+    web_scan(true, 1, 0, "{\"signed\":0,\"bad_signature\":5,\"wrong_board\":0,\"stock\":0,\"raw\":0,\"legacy\":0,"
                       "\"newer\":0,\"same\":0,\"older\":0,\"unordered\":0}");
-    usign_exits(2);
-    web_scan(true, 1, "");
+    web_scan(true, 2, 1, "");
     EXPECT_TABLE(i, files, !unlink(files[i]));
 }
 #endif
@@ -297,8 +304,7 @@ static void check_copy_failures(void)
     fail_write = false;
     assert(file_size(DENEB_INSTALL_FILE) == 0);
     /* Enough room: an exact copy. */
-    assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPIED);
-    assert(same_bytes(DENEB_INSTALL_FILE, data, used));
+    EXPECT_RESULT(image_install_copy(source, fd, NULL), IMAGE_INSTALL_COPIED, same_bytes(DENEB_INSTALL_FILE, data, used));
     assert(!close(source));
     image_install_discard(fd);
     memory(65536);
@@ -313,18 +319,15 @@ static void check_copy_failures(void)
     assert(!close(source) && !unlink("usb/huge.bin"));
     image_install_discard(fd);
     /* The screen keeps every verdict the copy gives, from the child too. */
-    assert(copy_reply(IMAGE_INSTALL_COPIED) == IMAGE_INSTALL_COPIED);
-    assert(copy_reply(IMAGE_INSTALL_NO_SPACE) == IMAGE_INSTALL_NO_SPACE);
-    assert(copy_reply(IMAGE_INSTALL_WRONG_BOARD) == IMAGE_INSTALL_WRONG_BOARD);
-    assert(copy_reply(IMAGE_INSTALL_COPY_FAILED) == IMAGE_INSTALL_COPY_FAILED);
-    assert(copy_reply(IMAGE_INSTALL_UPDATE) == IMAGE_INSTALL_COPY_FAILED);
-    assert(copy_reply(IMAGE_INSTALL_STOCK) == IMAGE_INSTALL_COPY_FAILED);
+    const enum image_install_verdict replies[] = {IMAGE_INSTALL_COPIED, IMAGE_INSTALL_NO_SPACE,
+                                                  IMAGE_INSTALL_WRONG_BOARD, IMAGE_INSTALL_COPY_FAILED};
+    EXPECT_TABLE(i, replies, copy_reply(replies[i]) == replies[i]);
+    const int invalid[] = {IMAGE_INSTALL_UPDATE, IMAGE_INSTALL_STOCK,
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
-    assert(copy_reply(IMAGE_INSTALL_REINSTALL) == IMAGE_INSTALL_COPY_FAILED);
-    assert(copy_reply(IMAGE_INSTALL_DOWNGRADE) == IMAGE_INSTALL_COPY_FAILED);
+                           IMAGE_INSTALL_REINSTALL, IMAGE_INSTALL_DOWNGRADE,
 #endif
-    assert(copy_reply(-1) == IMAGE_INSTALL_COPY_FAILED);
-    assert(copy_reply(IMAGE_INSTALL_VERDICTS) == IMAGE_INSTALL_COPY_FAILED);
+                           -1, IMAGE_INSTALL_VERDICTS};
+    EXPECT_TABLE(i, invalid, copy_reply(invalid[i]) == IMAGE_INSTALL_COPY_FAILED);
     /* The private directory must be ours alone. */
     EXPECT_RESULT(chmod("install", 0755), 0, image_install_private() < 0);
     EXPECT_RESULT(chmod("install", 0700), 0, !unlink("usb/update.deneb"));
@@ -363,8 +366,7 @@ static void check_verdicts(void)
     write_update("usb/other.deneb", "ultimaker_other", "1.3.0");
     assert(judge("usb/other.deneb", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_WRONG_BOARD);
     assert(judge("usb/other.deneb", 0, "1.10.0", "2022.4.4") == IMAGE_INSTALL_WRONG_BOARD);
-    sysupgrade_image("ultimaker_um2-connect");
-    write_fixture("usb/openwrt.bin", data, used);
+    write_raw_openwrt("usb/openwrt.bin");
     assert(judge("usb/openwrt.bin", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_RAW_OPENWRT);
     EXPECT_AFTER(stock_payload(), judge("usb/omega2.bin", 0, "1.2.0", "2022.4.4") == IMAGE_INSTALL_STOCK);
     store_sparse("usb/UM2C.img", STOCK_ARCHIVE_SIZE, "\x1f\x8b\x08", 3, NULL, 0, 0);
@@ -376,28 +378,24 @@ static void check_verdicts(void)
 #ifdef DENEB_USB_MEDIA
     /* Stock includes both the recognized archive and its payload. A
      * failed verifier or unreadable mount invalidates the entire report. */
-    web_scan(false, 0, "{\"signed\":1,\"bad_signature\":0,\"wrong_board\":1,\"stock\":2,\"raw\":1,\"legacy\":1}");
-    usign_exits(1);
-    web_scan(false, 0, "{\"signed\":0,\"bad_signature\":2,\"wrong_board\":0,\"stock\":2,\"raw\":1,\"legacy\":1}");
-    usign_exits(2);
-    web_scan(false, 1, "");
+    web_scan(false, KEEP_USIGN, 0,
+             "{\"signed\":1,\"bad_signature\":0,\"wrong_board\":1,\"stock\":2,\"raw\":1,\"legacy\":1}");
+    web_scan(false, 1, 0, "{\"signed\":0,\"bad_signature\":2,\"wrong_board\":0,\"stock\":2,\"raw\":1,\"legacy\":1}");
+    web_scan(false, 2, 1, "");
     usign_exits(0);
     write_text("wrong-mount", "");
-    web_scan(false, 1, "");
+    web_scan(false, KEEP_USIGN, 1, "");
     assert(!unlink("wrong-mount"));
-    web_media = USB_MEDIA_ABSENT;
-    web_scan(false, 2, "");
-    web_scan(true, 2, "");
-    web_media = USB_MEDIA_BUSY;
-    web_scan(false, 3, "");
-    web_scan(true, 3, "");
+    FOR_FIXTURE_ROWS(i, media, (const struct { int state, exit_code; }), {USB_MEDIA_ABSENT, 2}, {USB_MEDIA_BUSY, 3}) {
+        web_media = media[i].state;
+        web_scan(false, KEEP_USIGN, media[i].exit_code, "");
+        web_scan(true, KEEP_USIGN, media[i].exit_code, "");
+    }
     web_media = 0;
 #endif
-    const char *names[] = {"other.deneb", "openwrt.bin", "omega2.bin", "UM2C.img", "old.deneb", "notes.txt"};
-    char path[32];
-    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
-        EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%s", names[i]), !unlink(path));
-    }
+    const char *leftovers[] = {"usb/other.deneb", "usb/openwrt.bin", "usb/omega2.bin",
+                               "usb/UM2C.img", "usb/old.deneb", "usb/notes.txt"};
+    EXPECT_TABLE(i, leftovers, !unlink(leftovers[i]));
 
     /* An update is cut to its signed sysupgrade payload and made
      * read-only. Any later change to the copy is detected. */
@@ -414,7 +412,7 @@ static void check_verdicts(void)
     /* A write in a later clock tick changes the modification time. */
     usleep(20000);
     EXPECT_RESULT(pwrite(fd, "x", 1, 0), 1, !image_install_unchanged(fd, &plan));
-    EXPECT_AFTER(image_install_discard(fd), access(DENEB_INSTALL_FILE, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(image_install_discard(fd), fixture_missing(DENEB_INSTALL_FILE));
     /* The name must still be the checked copy. */
     fd = copy_named("usb/update.deneb");
     assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
@@ -437,8 +435,7 @@ static void check_swap_after_copy(void)
     write_fixture("usb/update.deneb", data, used);
     int fd = copy_named("usb/update.deneb");
     struct image_install_plan plan;
-    sysupgrade_image("ultimaker_um2-connect");
-    write_fixture("usb/update.deneb", data, used);
+    write_raw_openwrt("usb/update.deneb");
     assert(check_with(fd, 0, "1.2.0", "2022.4.4", &plan) == IMAGE_INSTALL_UPDATE);
     assert(same_bytes(DENEB_INSTALL_FILE, original, payload));
     image_install_discard(fd);
@@ -460,8 +457,7 @@ static void after_copy(void)
     if (!swap_after_copy)
         return;
     swap_after_copy = 0;
-    sysupgrade_image("ultimaker_um2-connect");
-    write_fixture("usb/update.deneb", data, used);
+    write_raw_openwrt("usb/update.deneb");
 }
 
 static void rescan_stick(void)
@@ -520,15 +516,14 @@ static bool refused_with(const char *key)
 static void leave_installer(void)
 {
     EXPECT_CLICK(ui.cancel, !strcmp(screen_mgr_current_name(), "maintenance.update_firmware"));
-    assert(access(DENEB_INSTALL_FILE, F_OK) && errno == ENOENT);
+    assert(fixture_missing(DENEB_INSTALL_FILE));
 }
 
 static void stick_fixtures(void)
 {
     write_update("usb/update.deneb", "ultimaker_um2-connect", "1.3.0");
     stock_payload();
-    sysupgrade_image("ultimaker_um2-connect");
-    write_fixture("usb/openwrt.bin", data, used);
+    write_raw_openwrt("usb/openwrt.bin");
     legacy_package("usb/old.deneb");
 }
 
@@ -604,11 +599,10 @@ static void check_installed_version(void)
     write_text("version", "1.10.0\n");
     expect_refused_update(IMAGE_INSTALL_NOT_NEWER, NULL);
 #endif
-    const char *refused[] = {"0.0.0-test+319359d207d3\n", "0.0.0-test+319359d207d3.dirty\n", "0.0.0\n",
-                             "1.2.0", "1.2.0\n\n", "v1.2.0\n", ""};
-    for (size_t i = 0; i <= sizeof(refused) / sizeof(*refused); ++i) {
-        if (i < sizeof(refused) / sizeof(*refused))
-            write_text("version", refused[i]);
+    FOR_EACH_TEXT(version, "0.0.0-test+319359d207d3\n", "0.0.0-test+319359d207d3.dirty\n", "0.0.0\n",
+                  "1.2.0", "1.2.0\n\n", "v1.2.0\n", "", NULL) {
+        if (version)
+            write_text("version", version);
         else
             assert(!unlink("version"));
         expect_refused_update(IMAGE_INSTALL_NO_VERSION, "install.no_version");
@@ -825,8 +819,7 @@ static void check_stock_install(void)
  * OpenWrt and is refused. */
 static void check_swap_before_copy(void)
 {
-    sysupgrade_image("ultimaker_um2-connect");
-    write_fixture("usb/update.deneb", data, used);
+    write_raw_openwrt("usb/update.deneb");
     expect_refused_update(IMAGE_INSTALL_RAW_OPENWRT, "update.openwrt");
     /* A bad signature, a wrong board and a test image, through the screen. */
     usign_exits(1);
@@ -1061,11 +1054,10 @@ int main(int argc, char **argv)
 #else
     check_disabled();
 #endif
-    assert(access("sysupgrade.log", F_OK) && errno == ENOENT);
+    assert(fixture_missing("sysupgrade.log"));
 
     FIXTURE_RESULT(char *command, fixture_text(64, "rm -rf -- '%s'", root), !chdir("..") && !system(command));
     free(data);
-    locale_deinit();
-    lv_deinit();
+    stop_graphics();
     return 0;
 }

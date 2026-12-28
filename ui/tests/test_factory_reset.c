@@ -12,7 +12,6 @@
 #include "sd_card.h"
 #include "usb_stage_fixture.h"
 
-#include <signal.h>
 #include <sys/resource.h>
 
 static deneb_sd_state_t card_state = DENEB_SD_READY;
@@ -500,7 +499,6 @@ int main(void)
 #endif
     leave_root();
 
-    locale_deinit();
-    lv_deinit();
+    stop_graphics();
     return 0;
 }

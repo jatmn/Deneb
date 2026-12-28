@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "service_fixture.h"
 #include "status_monitor.h"
-#include "status_state.h"
 #include "motion_sender.h"
 
 #include <math.h>
@@ -94,8 +93,7 @@ static void test_reconnect(void)
     FIXTURE_RESULT(int sink, open("/dev/null", O_WRONLY), sink >= 0 && dup2(sink, svc.serial.fd) == svc.serial.fd);
     close(sink);
     EXPECT_AFTER(close(peer), deneb_status_monitor_poll(&monitor, &svc, 23300, false));
-    expect_offline(&svc);
-    assert(!svc.serial_ready && svc.serial.fd == -1);
+    EXPECT_AFTER(expect_offline(&svc), !svc.serial_ready && svc.serial.fd == -1);
     assert(deneb_flow_inflight(&svc.flow) == 0 && svc.status.head_t_cur == 0);
     peer = prepare_link();
     EXPECT_MONITOR(&monitor, &svc, 24299, false, !svc.serial_ready);

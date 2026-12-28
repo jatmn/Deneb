@@ -71,11 +71,9 @@ static void expect_link(bool online)
 int main(void)
 {
     char *dir = fixture_workdir("./home");
-    lv_init();
-    deneb_fonts_init();
-    assert(!fb_driver_init() && !locale_init("en"));
-    screen_mgr_init();
-    screen_mgr_push(&screen_home);
+    start_framebuffer();
+    assert(!locale_init("en"));
+    open_test_screen(&screen_home);
     expect_link(false);
     assert(!strcmp(lv_label_get_text(printer), "deneb") && lookups == 1);
     EXPECT_CLICK(lv_obj_get_parent(printer), !strcmp(screen_mgr_current_name(), "settings.network"));
@@ -114,9 +112,8 @@ int main(void)
     friendly = "A very long printer name that must not overlap Digital Factory";
     assert(!unlink(DENEB_PRINTER_NAME_CONFIG));
     frame();
-    lv_area_t left, right;
-    lv_obj_get_coords(printer, &left);
-    EXPECT_AFTER(lv_obj_get_coords(cloud, &right), left.x1 >= 0 && left.x2 < right.x1 && right.x2 < 320);
+    lv_area_t left = widget_bounds(printer);
+    FIXTURE_RESULT(lv_area_t right, widget_bounds(cloud), left.x1 >= 0 && left.x2 < right.x1 && right.x2 < 320);
     assert(left.y1 >= 52 && left.y2 < 76);
 
     /* Installed catalog captures stay synthetic on initial draw and reveal. */

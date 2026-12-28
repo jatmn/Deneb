@@ -4,8 +4,7 @@
 const { spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
-const {signalExit, startService, unusedPort} = require('./service_fixture.cjs');
-const os = require('node:os');
+const {fixtureRoot, signalExit, startService, unusedPort} = require('./service_fixture.cjs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
@@ -46,7 +45,7 @@ async function startProxy(root, children, lighttpd, configure) {
 }
 
 module.exports = function imageServer(prefix, api, lighttpd, px5g) {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    const root = fixtureRoot(prefix);
     const helper = path.join(root, 'px5g');
     const children = [];
 

@@ -5,7 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const {reportFailure, expectFields} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {nextTurn, expectNow, expectSettled, expectSequence, expectMatch} = loadScripts;
+const {atRoute, asyncRoute, pendingReply, nextTurn, expectNow, expectList,
+    expectSettled, expectSequence, expectMatch} = loadScripts;
 
 const context = {};
 const ui = loadScripts(context, 'ui').ui;
@@ -48,11 +49,6 @@ function addFields(ids, create = () => ({})) {
 }
 function removeFields(...ids) {
     for (const id of ids) delete fields[id];
-}
-function expectList(event, read, expected, message) {
-    const result = event();
-    assert.deepEqual(read(), expected, message ?? 'after ' + event + ', checking ' + read);
-    return result;
 }
 function expectTranslation(result, field, app, key) {
     assert.equal(field.textContent, app.i18n.t(key), key);
@@ -291,10 +287,9 @@ for (const name of catalogs) {
     }
     checkAbout(report, 'web.about.complete', report.firmware, 'E2', '4');
     // The stock controller can report the build and board without a machine type.
-    checkAbout({...report, controller_identity: 'partial', machine_type: '', pcb_id: 0},
-        'web.about.partial', report.firmware, '--', '0');
-    checkAbout({...report, controller_identity: 'partial', machine_type: '', pcb_id_valid: false},
-        'web.about.partial', report.firmware, '--', '--');
+    const partial = {...report, controller_identity: 'partial', machine_type: ''};
+    checkAbout({...partial, pcb_id: 0}, 'web.about.partial', report.firmware, '--', '0');
+    checkAbout({...partial, pcb_id_valid: false}, 'web.about.partial', report.firmware, '--', '--');
     checkAbout({...report, controller_identity: 'unknown'}, 'web.about.unknown', '--', '--', '--');
     for (const lost of [{connected: false}, {status: 'offline'}, {serviceUnavailable: true},
         {status: 'error', diagnostics: {error_key: 'controller_unavailable'}}]) {
@@ -358,14 +353,15 @@ function checkNoWrites(status) {
     checkStatus(status, () => writes, 0);
 }
 fields['jobs-current'] = element();
+const currentJob = () => fields['jobs-current'].firstChild;
 context.document.createElement = element;
 ui.currentPage = 'jobs';
 const print = {...idle, is_printing: true, status: 'printing', progress: 40,
     name: 'part', time_left: 200, time_total: 400};
 ui.updateStatus(print);
-const row = fields['jobs-current'].firstChild;
+const row = currentJob();
 checkNoWrites({...print, time_left: 199});
-checkStatus({...print, progress: 45.9, is_paused: true, status: 'paused'}, () => fields['jobs-current'].firstChild, row);
+checkStatus({...print, progress: 45.9, is_paused: true, status: 'paused'}, currentJob, row);
 assert.equal(row.childNodes[1].textContent, context.Deneb.i18n.strings['web.status.paused']);
 assert.equal(row.childNodes[1].className, 'jobs-item-status paused');
 assert.match(row.firstChild.childNodes[1].textContent, /^3m \/ 6m · 45% · /);
@@ -377,17 +373,16 @@ for (const status of ['pausing', 'aborting', 'printing']) {
     const words = context.Deneb.i18n.strings['web.status.' + status];
     checkStatus({...print, status}, () => row.childNodes[1].textContent, words);
     ui.updateJobsPage({current: {name: 'part', state: 'printing', progress: 40, time_total: 400}});
-    assert.equal(fields['jobs-current'].firstChild.childNodes[1].textContent, words);
+    assert.equal(currentJob().childNodes[1].textContent, words);
 }
 for (const progress of [0.4, 1]) {
     checkStatus({...print, progress}, () => row.firstChild.childNodes[2].firstChild.style.width, progress + '%');
 }
 ui.updateStatus(stale);
-ui.updateJobsPage({current: print});
-assert.equal(fields['jobs-current'].firstChild.getAttribute('data-i18n'), 'web.error.offline');
+expectNow(() => ui.updateJobsPage({current: print}), () => currentJob().getAttribute('data-i18n'), 'web.error.offline');
 ui.updateStatus(idle);
-expectNow(() => ui.updateJobsPage({current: print}), () => fields['jobs-current'].firstChild.className, 'jobs-empty');
-assert.equal(fields['jobs-current'].firstChild.getAttribute('data-i18n'), 'web.jobs.no_current');
+expectNow(() => ui.updateJobsPage({current: print}), () => currentJob().className, 'jobs-empty');
+assert.equal(currentJob().getAttribute('data-i18n'), 'web.jobs.no_current');
 checkNoWrites(idle);
 // A disconnected printer or a refreshed list retires both choices.
 fields['jobs-pending'] = element();
@@ -420,13 +415,6 @@ assert.ok(fields['jobs-pending'].childNodes[1].textContent.endsWith('Unknown →
 ui.updateJobsPage({pending: []});
 context.Deneb.network = priorNetwork;
 delete fields['jobs-pending'];
-
-function pendingReply(signal, message, ready) {
-    return new Promise((resolve, reject) => {
-        if (ready) ready(resolve);
-        signal.addEventListener('abort', () => reject(Error(message)));
-    });
-}
 
 async function conflictRefresh() {
     const list = element();
@@ -493,10 +481,8 @@ async function jobsReadFailure() {
     app.loadJobs();
     expectNow(() => app.loadJobs(), () => reads.length, 1);
     assert.equal(typeof expire, 'function', 'a stalled Jobs read must have a deadline');
-    expire();
-    expectSettled(await nextTurn(), () => reads.length, 2, 'only one queued refresh after a stalled read');
-    reads[1](async () => { throw Error('truncated body'); });
-    await nextTurn();
+    expectSettled(await nextTurn(expire), () => reads.length, 2, 'only one queued refresh after a stalled read');
+    await nextTurn(() => reads[1](async () => { throw Error('truncated body'); }));
     for (const list of [pending, history])
         assert.equal(list.firstChild.getAttribute('data-i18n'), 'web.jobs.refresh_needed');
     app.loadJobs();
@@ -510,33 +496,34 @@ async function jobsReadFailure() {
 }
 jobsReadFailure().catch(reportFailure);
 
-function checkHistory(data, count, messages) {
+function renderHistory(data) {
     ui.updateJobsPage({history: [], ...data});
-    const rows = fields['jobs-history'].childNodes;
+    return fields['jobs-history'];
+}
+function checkHistory(data, count, messages) {
+    const rows = renderHistory(data).childNodes;
     assert.equal(rows.length, count);
     for (const [index, key] of Object.entries(messages))
         assert.equal(rows[index].getAttribute('data-i18n'), 'web.jobs.' + key);
 }
 fields['jobs-history'] = element();
-ui.updateJobsPage({history: [], history_blocked: true});
-assert.match(fields['jobs-history'].firstChild.textContent, /microSD/);
-ui.updateJobsPage({history: [], history_blocked: false});
-assert.doesNotMatch(fields['jobs-history'].firstChild.textContent, /microSD/);
+const savedJobName = () => fields['jobs-history'].firstChild.firstChild.firstChild.firstChild.textContent;
+assert.match(renderHistory({history_blocked: true}).firstChild.textContent, /microSD/);
+assert.doesNotMatch(renderHistory({history_blocked: false}).firstChild.textContent, /microSD/);
 checkHistory({history_unavailable: true, history_pending: 2}, 2, {0: 'history_unavailable', 1: 'history_pending'});
 checkHistory({history_pending: 16, history_overflow_dropped: 1}, 2, {1: 'history_dropped'});
 checkHistory({history_pending: 0, history_overflow_dropped: 1}, 1, {0: 'history_dropped'});
 checkHistory({history_unconfirmed: true}, 1, {0: 'history_unconfirmed'});
 checkHistory({history: [{name: 'saved.gcode'}], history_unconfirmed: true}, 2, {0: 'history_unconfirmed'});
 
-ui.updateJobsPage({history: [], history_blocked: true, history_unavailable: true,
+const alerts = renderHistory({history_blocked: true, history_unavailable: true,
     history_approval_dropped: 1, history_overflow_dropped: 2, history_pending: 1, history_unconfirmed: true});
-assert.deepEqual(fields['jobs-history'].childNodes.map(node => node.getAttribute('data-i18n')), [
+assert.deepEqual(alerts.childNodes.map(node => node.getAttribute('data-i18n')), [
     'web.jobs.history_blocked', 'web.jobs.history_unavailable', 'web.jobs.history_unconfirmed',
     'web.jobs.history_pending', 'web.jobs.history_dropped', 'web.jobs.history_approval_dropped'
 ]);
 checkHistory({history_approval_dropped: 1}, 1, {0: 'history_approval_dropped'});
-ui.updateJobsPage({history: [], history_approval_dropped: 0});
-assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.jobs.no_history');
+assert.equal(renderHistory({history_approval_dropped: 0}).firstChild.getAttribute('data-i18n'), 'web.jobs.no_history');
 
 // Each saved result shows in the browser language with its local end time,
 // newest first. A date from an unset clock and an unknown result stay as saved.
@@ -557,27 +544,23 @@ assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.j
         ['later.gcode', 'queued', 'tomorrow', 'queued']
     ];
     const history = results.map(([name, state, finished_at]) => ({...job, name, state, finished_at}));
-    ui.updateJobsPage({history});
-    const list = fields['jobs-history'].firstChild;
+    const list = renderHistory({history}).firstChild;
     const rows = list.childNodes;
     assert.ok(list.role === 'list' && rows.every(row => row.role === 'listitem'));
     const expected = results.map(([name, , , text, suffix = '']) => [name, text, 'jobs-item-status' + suffix]);
     assert.deepEqual(rows.map(row => [row.firstChild.firstChild.textContent,
         row.childNodes[1].textContent, row.childNodes[1].className]), expected.reverse());
     const meta = row => row.firstChild.childNodes[1].textContent;
-    const local = new Date(ended).toLocaleString('de', {dateStyle: 'short', timeStyle: 'short'});
-    assert.equal(meta(rows[7]), local + ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
+    const jobDate = lang => new Date(ended).toLocaleString(lang, {dateStyle: 'short', timeStyle: 'short'});
+    assert.equal(meta(rows[7]), jobDate('de') + ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
     for (const row of rows.slice(0, 6)) assert.equal(meta(row), '1m / 2m \u00b7 100% \u00b7 web');
     // A language tag the browser rejects still shows the time.
     context.Deneb.i18n.lang = 'not a tag';
-    ui.updateJobsPage({history: [{...job, name: 'done.gcode', state: 'completed', finished_at: ended}]});
-    assert.equal(meta(fields['jobs-history'].firstChild.firstChild),
-        new Date(ended).toLocaleString(undefined, {dateStyle: 'short', timeStyle: 'short'}) +
-        ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
+    const completed = renderHistory({history: [{...job, name: 'done.gcode', state: 'completed', finished_at: ended}]});
+    assert.equal(meta(completed.firstChild.firstChild), jobDate(undefined) + ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
     // The source as a reader knows it, never the internal name.
     for (const [source, shown] of [['WEB_API', 'LAN'], ['SD', 'microSD'], ['USB', 'USB'], ['Cura', 'Cura'], [undefined, '']]) {
-        ui.updateJobsPage({history: [{...job, source}]});
-        const [text] = fields['jobs-history'].firstChild.childNodes;
+        const [text] = renderHistory({history: [{...job, source}]}).firstChild.childNodes;
         assert.equal(meta(text), '1m / 2m \u00b7 100% \u00b7 ' + shown);
         assert.equal(text.firstChild.firstChild.textContent, 'Unbekannt');
     }
@@ -837,8 +820,7 @@ async function checkRecovery(app) {
     checkStatus(running, () => fields['abort-print-btn'].disabled);
     app.cmdAbort();
     expire();
-    await aborting;
-    assert.deepEqual(stops.map(({method, path, action, signal}) => [method, path, action, signal.aborted]),
+    expectSequence(await aborting, () => stops.map(s => [s.method, s.path, s.action, s.signal.aborted]),
         [['PUT', '/print_job/state', 'abort', true]]);
     assert.equal(fields['abort-print-btn'].disabled, false);
     assert.equal(fields['cancel-dismiss'].hidden, false);
@@ -945,8 +927,7 @@ async function checkRecovery(app) {
         [() => app.jog('Y', 1), {homes_first: false, shortened: false}, '']
     ]) {
         app.api.jog = app.api.bedDown = async () => reply;
-        move();
-        await new Promise(setImmediate);
+        await nextTurn(move);
         checkStatus(idle, () => moved.textContent, shown);
     }
     app.api.jog = jog;
@@ -1071,8 +1052,8 @@ async function checkRecovery(app) {
     ui.updateStatus(stale);
     ui.updateStatus({...running, filename: 'new.gcode'});
     finish({current: print, pending: [], history: [{name: 'saved.gcode'}]});
-    expectSettled(await Promise.resolve(), () => fields['jobs-current'].firstChild.readouts.name.textContent, 'new.gcode');
-    assert.equal(fields['jobs-history'].firstChild.firstChild.firstChild.firstChild.textContent, 'saved.gcode');
+    expectSettled(await Promise.resolve(), () => currentJob().readouts.name.textContent, 'new.gcode');
+    assert.equal(savedJobName(), 'saved.gcode');
 }
 
 // Send both clicks before the first operation settles.
@@ -1097,12 +1078,11 @@ async function settings() {
     let saves = 0;
     app.api = {
         get: () => new Promise(resolve => { resolveOld = resolve; }),
-        post: async (url, body) => {
-            assert.equal(url, '/deneb/setup');
+        post: asyncRoute('/deneb/setup', body => {
             assert.equal(body.auth_required, false);
             saves++;
             return {token: 'fixture', expires: Date.now() / 1000 + 600};
-        },
+        }),
         setToken() {}, connectSSE() {}
     };
     const first = expectNow(() => app.loadSettings(), () => toggle.disabled, true);
@@ -1270,13 +1250,12 @@ async function settings() {
     };
     const policies = [];
     let keepInstalled = false;
-    app.api.put = async (url, value) => {
-        assert.equal(url, '/deneb/admin/reject-job-warnings');
+    app.api.put = asyncRoute('/deneb/admin/reject-job-warnings', value => {
         policies.push(value);
         if (keepInstalled || policies.length === 2) return {saved: true, reject_job_warnings: true};
         preferences.policy = value === 'on';
         return {saved: true, reject_job_warnings: preferences.policy};
-    };
+    });
     expectSettled(await checkReadBack(policy), () => confirmations, 0);
     expectSequence(await app.saveJobPolicy(), () => policies, ['on']);
     expectSettled(await app.saveJobPolicy(), () => policy.button['aria-pressed'], 'true');
@@ -1384,10 +1363,8 @@ async function liveJobs(app) {
     }
     app.network = {loadUpload() { assert.fail('live events must not restart upload setup'); },
         updatePrintButtons() {}};
-    app.api = {get(url) {
-        assert.equal(url, '/deneb/print_jobs');
-        return new Promise(resolve => replies.push(data => resolve({pending: [], history: [], ...data})));
-    }};
+    app.api = {get: atRoute('/deneb/print_jobs', () =>
+        new Promise(resolve => replies.push(data => resolve({pending: [], history: [], ...data}))))};
     const [queue, banner, detail] = addFields(['jobs-pending', 'jobs-fault', 'jobs-fault-detail'], element);
     ui.currentPage = 'jobs';
     ui.lastStatus = idle;
@@ -1409,8 +1386,7 @@ async function liveJobs(app) {
         assert.equal(detail.textContent, '<M204> line 7125');
     }
     assert.equal(replies.length, 1, 'one refresh when the writer finishes');
-    await reply({history: [{name: 'failed.gcode', state: 'error'}]});
-    assert.equal(fields['jobs-history'].firstChild.firstChild.firstChild.firstChild.textContent, 'failed.gcode');
+    expectSettled(await reply({history: [{name: 'failed.gcode', state: 'error'}]}), savedJobName, 'failed.gcode');
     assert.equal(queue.firstChild.getAttribute('data-i18n'), 'web.jobs.no_pending');
     expectNow(() => app.liveStatus({connected: false, status: 'offline'}), () => banner.hidden && !detail.textContent);
     assert.equal(replies.length, 0);
@@ -1438,11 +1414,10 @@ async function fileRefusal(app, error) {
     app.api = {
         sseHasSnapshot: true, connectSSE() { reconnects++; }, pollStatus() {},
         async get(path) { assert.equal(path, '/deneb/print_jobs'); reads++; return {pending: [], history: []}; },
-        post(path, body, signal) {
-            assert.equal(path, '/deneb/admin/ack-file-refusal');
+        post: atRoute('/deneb/admin/ack-file-refusal', (body, signal) => {
             sent.push(body);
             return pendingReply(signal, 'no reply', resolve => { answer = resolve; });
-        }
+        })
     };
     ui.currentPage = 'jobs';
     ui.lastStatus = error;
@@ -1476,8 +1451,7 @@ async function fileRefusal(app, error) {
     const lost = expectList(() => doubleClick(() => button.onclick()), () => sent, [refusal.file_refusal_id]);
     expire();
     expectTranslation(await lost, result, app, 'web.jobs.ack_unknown');
-    app.loadJobs();
-    expectSettled(await nextTurn(), () => reconnects, 1);
+    expectSettled(await nextTurn(() => app.loadJobs()), () => reconnects, 1);
     assert.ok(button.disabled, 'history and locale refresh cannot authorize another attempt');
     assert.equal(sent.length, 1);
     for (const [reply, key] of [
@@ -1632,12 +1606,11 @@ async function firmwareSettings(app) {
             if (url === '/deneb/version') return {deneb_version: '1.2.3', image_platform: 'UM2C'};
             return api.get(url);
         },
-        post(url, body, signal) {
-            assert.equal(url, '/deneb/admin/usb');
+        post: atRoute('/deneb/admin/usb', (body, signal) => {
             assert.equal(body, versions ? 'versions' : 'updates');
             ++scans;
             return answer(signal);
-        }
+        })
     };
     expectSettled(await app.loadSettings(), () => firmware.hidden);
     available = true;
@@ -1770,17 +1743,18 @@ async function language() {
     const [, comparison, decision, notice] = pending.childNodes;
     const date = lang => new Date('2026-12-14T10:05:00Z').toLocaleString(lang, {dateStyle: 'short', timeStyle: 'short'});
     const details = () => saved.firstChild.childNodes[1].textContent;
-    assert.equal(failed.firstChild.firstChild.textContent, 'Unknown');
-    assert.equal(failed.childNodes[1].textContent, 'Error');
+    function jobLabel(row, name, state) {
+        assert.equal(row.firstChild.firstChild.textContent, name);
+        assert.equal(row.childNodes[1].textContent, state);
+    }
+    jobLabel(failed, 'Unknown', 'Error');
     assert.ok(details().startsWith(date('fr') + ' '));
     expectSettled(await decision.childNodes[1].onclick(), () => notice.textContent, 'web.jobs.decided');
     expectSettled(await i18n.load('de'), () => notice.textContent, german['web.jobs.decided']);
     assert.ok(date('de') !== date('fr') && details().startsWith(date('de') + ' '));
     checkNoWrites({...idle});
-    assert.equal(failed.firstChild.firstChild.textContent, german['web.about.unknown']);
-    assert.equal(failed.childNodes[1].textContent, german['web.jobs.result.error']);
-    assert.equal(saved.firstChild.firstChild.textContent, 'part.gcode');
-    assert.equal(saved.childNodes[1].textContent, 'queued');
+    jobLabel(failed, german['web.about.unknown'], german['web.jobs.result.error']);
+    jobLabel(saved, 'part.gcode', 'queued');
     assert.equal(comparison.textContent, german['web.jobs.comparison'] + '\n' +
         german['web.jobs.material'] + '   <PLA> → PETG\n' + german['web.status.nozzle'] + '   0.4 mm → 0.8 mm');
     assert.deepEqual(decision.childNodes.map(button => [button.textContent, button.disabled]),
@@ -1791,12 +1765,11 @@ async function language() {
     // The service also prepares when it starts, without a job. Only a job
     // that is active stays on the page.
     const preparing = {...idle, status: 'pre_print', name: 'part'};
-    const current = () => fields['jobs-current'].firstChild;
-    checkStatus(preparing, () => current().getAttribute('data-i18n'), 'web.jobs.no_current');
+    checkStatus(preparing, () => currentJob().getAttribute('data-i18n'), 'web.jobs.no_current');
     i18n.strings = {};
-    checkStatus({...preparing, native_active: true}, () => current().childNodes[1].textContent, 'pre_print');
-    expectSettled(await i18n.load('de'), () => current().childNodes[1].textContent, german['status.preparing']);
-    checkStatus(idle, () => current().getAttribute('data-i18n'), 'web.jobs.no_current');
+    checkStatus({...preparing, native_active: true}, () => currentJob().childNodes[1].textContent, 'pre_print');
+    expectSettled(await i18n.load('de'), () => currentJob().childNodes[1].textContent, german['status.preparing']);
+    checkStatus(idle, () => currentJob().getAttribute('data-i18n'), 'web.jobs.no_current');
     delete fields['jobs-pending'];
     ui.currentPage = 'status';
 }
@@ -1834,17 +1807,13 @@ async function previewNavigation() {
     const labels = {'about-version': {}, 'about-platform': {}, 'about-legal': {hidden: true}};
     preview.document.getElementById = id => labels[id];
     let version = {deneb_version: 'abc123', image_platform: 'OpenWrt test / Linux 6'};
-    preview.Deneb.api.get = async url => {
-        assert.equal(url, '/deneb/version');
-        return version;
-    };
+    preview.Deneb.api.get = asyncRoute('/deneb/version', () => version);
     // The link to the notices shows only where the printer serves them.
     let notices = {ok: true};
-    preview.fetch = async url => {
-        assert.equal(url, 'legal/');
+    preview.fetch = asyncRoute('legal/', () => {
         if (!notices) throw new Error('offline');
         return notices;
-    };
+    });
     preview.window.location.hash = '#/about';
     preview.Deneb.route();
     expectSettled(await Promise.resolve(), () => pages.pop(), 'about');
@@ -1856,8 +1825,7 @@ async function previewNavigation() {
     for (const reply of [{ok: false}, null]) {
         labels['about-legal'].hidden = true;
         notices = reply;
-        preview.Deneb.loadAbout();
-        expectSettled(await nextTurn(), () => labels['about-legal'].hidden, true);
+        expectSettled(await nextTurn(() => preview.Deneb.loadAbout()), () => labels['about-legal'].hidden, true);
     }
     version = {};
     preview.Deneb.loadAbout();
@@ -1887,11 +1855,10 @@ async function profileRead() {
     const {'profile-result': result, 'profile-read': button} = rendered;
     Deneb.i18n = {t: key => key};
     let accept, signal;
-    Deneb.api = {get: (route, abort) => {
-        assert.equal(route, '/deneb/admin/profile');
+    Deneb.api = {get: atRoute('/deneb/admin/profile', abort => {
         signal = abort;
         return pendingReply(signal, 'aborted', resolve => { accept = resolve; });
-    }};
+    })};
     const connected = () => view.updateProfileButton(view.lastStatus = idle);
     const profile = {brand: '<Studio>', material: 'PETG', color: 'Sea blue', nozzle_mm: '0.6'};
     assert.match(view.pages.status(), /id="profile-read"/);
@@ -1979,8 +1946,7 @@ async function jobsLogin() {
     };
     app.ui.showPage = () => {};
     app.ui.updateJobsPage = () => {};
-    app.route();
-    expectSettled(await nextTurn(), () => requests.length, 1);
+    expectSettled(await nextTurn(() => app.route()), () => requests.length, 1);
     assert.equal(requests[0].url, '/api/v1/deneb/print_jobs');
     assert.equal(requests[0].options.credentials, 'omit');
     assert.equal(requests[0].options.headers.Authorization, undefined);
@@ -2069,11 +2035,10 @@ async function jobsLogin() {
         assert.equal(app.api.sseSource, previous);
     }
     const replacement = 'b'.repeat(63);
-    client.fetch = async (url, options) => {
-        assert.equal(url, '/api/v1/deneb/setup');
+    client.fetch = asyncRoute('/api/v1/deneb/setup', options => {
         assert.equal(options.headers.Authorization, 'Bearer ' + token);
         return answer(200, {token: replacement, expires});
-    };
+    });
     expectSettled(await app.saveAccess({password: 'updated'}), () => stored.get('deneb_token'), replacement);
     assert.equal(previous.closed, true);
     assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + replacement);
@@ -2116,12 +2081,11 @@ async function jobsLogin() {
     }
     location.hash = '#/setup';
     elements['pair-code'] = {value: '0123 4567 89ab cdef '};
-    client.fetch = async (url, options) => {
-        assert.equal(url, '/api/v1/deneb/setup');
+    client.fetch = asyncRoute('/api/v1/deneb/setup', options => {
         assert.equal(options.headers.Authorization, undefined);
         assert.equal(JSON.parse(options.body).pairing_code, '0123456789abcdef');
         return answer(200, {token, expires});
-    };
+    });
     expectSettled(await app.setup(true), () => location.hash, '#/status');
     assert.equal(stored.get('deneb_token'), token);
     assert.equal(streams.at(-1), '/api/v1/deneb/events?token=' + token);

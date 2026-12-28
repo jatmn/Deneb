@@ -5,10 +5,6 @@
 #include "gcode_control.h"
 #include "manual_request.h"
 #include "material_workflow.h"
-#include "print_profile.h"
-#include "status_state.h"
-
-#include <inttypes.h>
 
 enum { MINUTE = 60000, STEP = 1000 };
 
@@ -206,10 +202,8 @@ static void test_commands(void)
         }
         run(2 * MINUTE);
         bool on = f.target[0] || f.target[1];
-        if ((rc != 0) != (expect == REFUSED) || on != (expect == USE) || on == !!svc.status.heat_off_id) {
-            fprintf(stderr, "%s %s: rc %d on %d\n", i % 2 ? "manual" : "macro", line, rc, on);
-            abort();
-        }
+        FAIL_FIXTURE_IF((rc != 0) != (expect == REFUSED) || on != (expect == USE) || on == !!svc.status.heat_off_id,
+                        "%s %s: rc %d on %d\n", i % 2 ? "manual" : "macro", line, rc, on);
         fake_stop(&f, &svc);
     }
 }

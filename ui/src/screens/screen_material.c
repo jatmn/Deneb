@@ -1010,17 +1010,8 @@ static void workflow_example_destroy(void)
     backend_example_state(NULL);
 }
 
-static lv_obj_t *move_example(void) { return workflow_example(true, false); }
-static lv_obj_t *change_example(void) { return workflow_example(false, false); }
-static lv_obj_t *steps_example(void) { return workflow_example(false, true); }
-const screen_ops_t screen_material_move_example = {
-    .name = "material.move", .create = move_example, .destroy = workflow_example_destroy, .show_back = true
-};
-const screen_ops_t screen_material_change_example = {
-    .name = "material.change", .create = change_example, .destroy = workflow_example_destroy, .show_back = true
-};
-const screen_ops_t screen_material_steps_example = {
-    .name = "material.change", .create = steps_example, .destroy = workflow_example_destroy, .show_back = true
-};
+SCREEN_VARIANT(material_move, "material.move", workflow_example(true, false), workflow_example_destroy, true);
+SCREEN_VARIANT(material_change, "material.change", workflow_example(false, false), workflow_example_destroy, true);
+SCREEN_VARIANT(material_steps, "material.change", workflow_example(false, true), workflow_example_destroy, true);
 #endif
 #endif

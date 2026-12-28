@@ -153,9 +153,5 @@ static lv_obj_t *home_example_create(void)
     return screen;
 }
 
-const screen_ops_t screen_home_example = {
-    .name = "app.name",
-    .create = home_example_create,
-    .destroy = home_destroy,
-};
+SCREEN_EXAMPLE(home, "app.name", home_example_create, home_destroy, false);
 #endif

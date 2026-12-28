@@ -35,8 +35,7 @@ static void check(const char *data, size_t size, deneb_marlin_reply_t expected)
 {
     deneb_marlin_reply_t reply = deneb_marlin_parse_reply(data, size);
     EXPECT_FLAG(reply.kind == expected.kind && reply.has_line == expected.has_line, true, reply.line == expected.line);
-    assert(reply.planner_free == expected.planner_free);
-    assert(reply.command_free == expected.command_free);
+    EXPECT_RESULT(reply.planner_free, expected.planner_free, reply.command_free == expected.command_free);
 }
 
 int main(void)
@@ -66,7 +65,8 @@ int main(void)
     check(raw, 2, (deneb_marlin_reply_t){.kind = DENEB_MARLIN_PLAIN_OK});
     check(raw, sizeof(raw), unknown);
 
-    FIXTURE_FILL(char, padded, 129, '0');
+    char padded[129];
+    memset(padded, '0', sizeof(padded));
     memcpy(padded, "ok N", 4);
     memcpy(padded + 122, " P1 B2\n", 7);
     check(padded, 128, (deneb_marlin_reply_t){DENEB_MARLIN_ADVANCED_OK, true, 0, 1, 2});

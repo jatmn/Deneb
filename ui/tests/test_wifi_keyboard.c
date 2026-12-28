@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../../common/tests/fixture_host.h"
 #include "wifi_keyboard.h"
-#include "app_fonts.h"
-#include "drivers/fb_driver.h"
+#include "lvgl_fixture.h"
 
 static void *editor;
 static lv_obj_t *field;
@@ -67,13 +66,11 @@ static void bounds(lv_obj_t *panel)
     lv_refr_now(NULL);
     for (uint32_t i = 0; i < lv_obj_get_child_count(panel); ++i) {
         lv_obj_t *obj = lv_obj_get_child(panel, i);
-        lv_area_t a;
-        EXPECT_AFTER(lv_obj_get_coords(obj, &a), a.x1 >= 0 && a.y1 >= 0 && a.x2 < 320 && a.y2 < 240);
+        FIXTURE_RESULT(lv_area_t a, widget_bounds(obj), a.x1 >= 0 && a.y1 >= 0 && a.x2 < 320 && a.y2 < 240);
         if (!lv_obj_check_type(obj, &lv_button_class)) continue;
         assert(lv_obj_get_width(obj) >= 30 && lv_obj_get_height(obj) >= 30);
         for (uint32_t j = 0; j < i; ++j) {
-            lv_area_t b;
-            lv_obj_get_coords(lv_obj_get_child(panel, j), &b);
+            lv_area_t b = widget_bounds(lv_obj_get_child(panel, j));
             assert(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
         }
     }
@@ -81,9 +78,7 @@ static void bounds(lv_obj_t *panel)
 
 int main(void)
 {
-    lv_init();
-    deneb_fonts_init();
-    assert(!fb_driver_init());
+    start_framebuffer();
     lv_obj_t *parent = lv_layer_top();
     lv_obj_t *panel = open_editor(parent, false);
     bool typed[128] = {0};

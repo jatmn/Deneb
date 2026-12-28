@@ -4,14 +4,11 @@
  * is saved in a temporary directory. */
 #include "../../common/tests/fixture_host.h"
 #include "admin_settings.h"
-#include "locale.h"
-#include "screen_mgr.h"
 #include "sd_card.h"
 #include "ui_theme.h"
 #include "web_pairing.h"
 #include "lvgl_fixture.h"
 
-#include <stdatomic.h>
 #include <sys/random.h>
 
 extern const screen_ops_t screen_admin, screen_web_pair;
@@ -36,13 +33,7 @@ deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info STUB_UNUSED, bool enroll
 bool deneb_sd_format_plan(deneb_sd_layout_t *layout) { (void)layout; return false; }
 
 static atomic_int later;
-WRAP_HOST_CALL(int, clock_gettime, clockid_t clock, struct timespec *now)
-{
-    if (clock != CLOCK_BOOTTIME)
-        return __real_clock_gettime(clock, now);
-    *now = (struct timespec){.tv_sec = 1000 + later};
-    return 0;
-}
+FIXTURE_CLOCK_OVERRIDE(CLOCK_BOOTTIME, true, 1000 + later)
 
 static atomic_bool hold, creating;
 WRAP_HOST_CALL(ssize_t, getrandom, void *buffer, size_t size, unsigned flags)
@@ -99,21 +90,26 @@ static void check_layout(void)
 {
     lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1), *card = lv_obj_get_child(page, 0);
     EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_scroll_bottom(page) <= 0 && lv_obj_get_scroll_bottom(card) <= 0);
-    lv_area_t area;
     int32_t below = UI_HEADER_H;
     for (int i = 0; i < (int)lv_obj_get_child_count(card); i++) {
         lv_obj_t *label = lv_obj_get_child(card, i);
         if (lv_obj_is_hidden(label))
             continue;
-        EXPECT_AFTER(lv_obj_get_coords(label, &area), area.x1 >= 0 && area.x2 < 320 && area.y1 >= below);
+        FIXTURE_RESULT(lv_area_t area, widget_bounds(label), area.x1 >= 0 && area.x2 < 320 && area.y1 >= below);
         below = area.y2 + 1;
     }
-    EXPECT_AFTER(lv_obj_get_coords(button("pair.new"), &area), area.y1 >= below && area.y2 < 240);
+    FIXTURE_RESULT(lv_area_t next, widget_bounds(button("pair.new")), next.y1 >= below && next.y2 < 240);
 }
 
-/* Wait for the answer. An empty code means that it was a failure. */
-static void answer(char code[17])
+enum code_request { OPEN_PAIRING, NEW_CODE };
+
+/* An empty code means the request failed. */
+static void request_code(enum code_request request, char code[17])
 {
+    if (request == OPEN_PAIRING)
+        EXPECT_SCREEN(tap("admin.pair"), !strcmp(screen_mgr_current_name(), "admin.pair"));
+    else
+        tap("pair.new");
     STEP_WHILE(2000, lv_obj_is_disabled(button("pair.new")), tick());
     assert(!lv_obj_is_disabled(button("pair.new")));
     bool found = find_code(lv_screen_active(), code);
@@ -130,12 +126,6 @@ static void switch_pages(const char *shown, bool works)
     EXPECT_CLICK(web, lv_obj_is_disabled(button("admin.pair")));
     STEP_WHILE(2000, lv_obj_is_disabled(web), tick());
     EXPECT_FLAG(lv_obj_is_disabled(web), false, lv_obj_is_disabled(button("admin.pair")) == !pages);
-}
-
-static void open_code(char code[17])
-{
-    EXPECT_SCREEN(tap("admin.pair"), !strcmp(screen_mgr_current_name(), "admin.pair"));
-    answer(code);
 }
 
 static bool valid_for(const char *time)
@@ -162,8 +152,7 @@ int main(int argc, char **argv)
     lv_display_t *display = create_panel();
     setup_test_display(display, finish_frame);
     assert(!locale_init("en"));
-    screen_mgr_init();
-    screen_mgr_push(&screen_admin);
+    open_test_screen(&screen_admin);
 
     /* A code is of no use while the Web pages are off. */
     STEP_WHILE(2000, !says("admin.card_missing"), tick());
@@ -177,7 +166,7 @@ int main(int argc, char **argv)
 
     /* The Web API accepts the code on the screen once. */
     char code[17], other[17];
-    EXPECT_SCREEN(open_code(code), code[0] && valid_for("5:00"));
+    EXPECT_SCREEN(request_code(OPEN_PAIRING, code), code[0] && valid_for("5:00"));
     EXPECT_PATH_INFO(DENEB_WEB_PAIR_PATH, st, (st.st_mode & 0777) == 0600);
     assert(!web_pair_consume("0123456789abcdeg"));
     EXPECT_SCREEN(tick(), find_code(lv_screen_active(), other) && !strcmp(other, code));
@@ -185,32 +174,27 @@ int main(int argc, char **argv)
     EXPECT_SCREEN(check_ended(), !web_pair_consume(code));
 
     /* Each new code replaces the last one, wherever it comes from. */
-    tap("pair.new");
-    answer(code);
-    tap("pair.new");
-    EXPECT_SCREEN(answer(other), code[0] && other[0] && strcmp(code, other));
+    request_code(NEW_CODE, code);
+    EXPECT_SCREEN(request_code(NEW_CODE, other), code[0] && other[0] && strcmp(code, other));
     EXPECT_FLAG(!web_pair_consume(code) && web_pair_remaining(other) > 0, true, !web_pair_create(code)); /* deneb-api --pair */
     EXPECT_SCREEN(check_ended(), !web_pair_consume(other) && web_pair_consume(code));
 
     /* Nobody touches the screen until the time is up. */
-    tap("pair.new");
-    answer(code);
+    request_code(NEW_CODE, code);
     later += 299;
     EXPECT_SCREEN(tick(), find_code(lv_screen_active(), other) && valid_for("0:01"));
     later += 1;
     EXPECT_SCREEN(check_ended(), !web_pair_consume(code));
 
     /* A notice covers the page until the time is up. */
-    tap("pair.new");
-    answer(code);
+    request_code(NEW_CODE, code);
     screen_mgr_push(&cover);
     later += 300;
     EXPECT_SCREEN(screen_mgr_pop(), !find_code(lv_screen_active(), other) && says("pair.ended"));
 
     /* Leaving the page removes the code. A person who wrote it down can
      * still use it. */
-    tap("pair.new");
-    answer(code);
+    request_code(NEW_CODE, code);
     EXPECT_SCREEN(screen_mgr_pop(), !find_code(lv_screen_active(), other));
     assert(web_pair_consume(code));
 
@@ -223,7 +207,7 @@ int main(int argc, char **argv)
     hold = false;
     STEP_WHILE(2000, access(DENEB_WEB_PAIR_PATH, F_OK), usleep(1000));
     EXPECT_AFTER(RUN_STEPS(20, tick()), !find_code(lv_screen_active(), other));
-    EXPECT_SCREEN(open_code(code), web_pair_consume(code));
+    EXPECT_SCREEN(request_code(OPEN_PAIRING, code), web_pair_consume(code));
     screen_mgr_pop();
 
     /* A failure in any language shows no code, and the next attempt works. */
@@ -233,10 +217,9 @@ int main(int argc, char **argv)
         screen_mgr_rebuild_stack();
         STEP_WHILE(2000, lv_obj_is_disabled(button("admin.pair")), tick());
         assert(!mkdir(DENEB_WEB_PAIR_PATH, 0700));
-        EXPECT_SCREEN(open_code(code), !code[0] && says("pair.failed"));
+        EXPECT_SCREEN(request_code(OPEN_PAIRING, code), !code[0] && says("pair.failed"));
         assert(!rmdir(DENEB_WEB_PAIR_PATH));
-        tap("pair.new");
-        EXPECT_SCREEN(answer(code), code[0] && web_pair_consume(code));
+        EXPECT_SCREEN(request_code(NEW_CODE, code), code[0] && web_pair_consume(code));
         check_ended();
         screen_mgr_pop();
     }

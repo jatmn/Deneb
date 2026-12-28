@@ -223,8 +223,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
     assert(fwrite(hdr, 1, sizeof(hdr), file) == sizeof(hdr));
     fputs("3D/model.gcode", file);
     assert(fwrite(end, 1, sizeof(end), file) == sizeof(end));
-    fputs("\r\n--body--\r\n", file);
-    assert(!fclose(file));
+    EXPECT_AFTER(fputs("\r\n--body--\r\n", file), !fclose(file));
     assert(!mkdir("card", 0700));
     storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     api_print_upload_t upload = { .volume_fd = storage_fd, .spool_fd = -1 };
@@ -234,8 +233,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
     http_response_t resp;
     api_http_response_init(&resp);
     assert(api_print_job_prepare_upload("body", "multipart", &upload, &resp, &cancelled) < 0);
-    assert(extracts == (enough ? 1u : 0u));
-    assert(resp.status_code == (enough ? 400 : 507));
+    EXPECT_RESULT(extracts, (enough ? 1u : 0u), resp.status_code == (enough ? 400 : 507));
     free(resp.body);
     EXPECT_AFTER(api_upload_spool_release(&upload), !close(storage_fd) && !unlink("multipart"));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR) && !rmdir("card"));
@@ -374,8 +372,7 @@ static void check_spool(int swap, bool existing)
     if (swap) {
         if (existing) {
             const char *old = "detached/" DENEB_PRINT_JOB_SPOOL_NAME "/job.gcode";
-            expect_file(old, "kept");
-            assert(!unlink(old));
+            EXPECT_AFTER(expect_file(old, "kept"), !unlink(old));
         }
         assert(!rmdir("detached/" DENEB_PRINT_JOB_SPOOL_NAME));
         assert(!rmdir("detached"));
@@ -461,8 +458,7 @@ static void next_upload(void)
     EXPECT_AFTER(leftovers_fill_card = true, !receive(&upload, "next.gcode", "; next\n"));
     EXPECT_AFTER(leftovers_fill_card = false, api_upload_spool_publish(&upload) == UPLOAD_PUBLISHED);
     api_upload_spool_release(&upload);
-    expect_file(NEXT, "; next\n");
-    assert(!unlink(NEXT));
+    EXPECT_AFTER(expect_file(NEXT, "; next\n"), !unlink(NEXT));
 }
 
 /* An API process dies at each step. The job keeps its old or its new
@@ -565,8 +561,7 @@ static void check_foreign_kept(void)
     assert(readlink(IN_SPOOL(".upload-joblnk/job"), target, sizeof(target)) == 20);
     expect_file(IN_SPOOL(".upload-hardln/job"), "keep");
     for (size_t i = 0; i < UNTOUCHED; ++i) {
-        expect_file(untouched[i], "keep");
-        assert(!unlink(untouched[i]));
+        EXPECT_AFTER(expect_file(untouched[i], "keep"), !unlink(untouched[i]));
     }
     assert(!unlink(IN_SPOOL(".upload-linked")) && !unlink(IN_SPOOL(".upload-joblnk/job")));
     assert(!rmdir(IN_SPOOL(".upload-jobdir/job")) && !unlink(IN_SPOOL(".upload-hardln/job")));
@@ -645,7 +640,7 @@ int main(void)
     assert(find_upload(pair[0]) && deneb_background_action_running("lock"));
     snprintf(partial, sizeof(partial), "%s", find_upload(pair[0])->request->upload_path);
     FIXTURE_OUTPUT(struct stat body, !stat(partial, &body) && S_ISREG(body.st_mode) && !body.st_nlink);
-    EXPECT_AFTER(close_client(pair[0]), access(partial, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(close_client(pair[0]), fixture_missing(partial));
     assert(!close(pair[1]) && !deneb_background_action_running("lock"));
 
     assert(!mkdir("card", 0700));
@@ -674,7 +669,7 @@ int main(void)
     stage(pair);
     snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
     collect();
-    EXPECT_AFTER(expect_status(pair[1], "507 Insufficient Storage"), access(partial, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(expect_status(pair[1], "507 Insufficient Storage"), fixture_missing(partial));
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
 
     /* Disconnect once the worker has staged the file but before collection. */
@@ -684,7 +679,7 @@ int main(void)
     snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
     EXPECT_AFTER(close_client(pair[0]), preparation.upload->client_fd == -1 && atomic_load(&preparation.cancelled));
     assert(deneb_background_action_running("lock") && !access(partial, F_OK));
-    EXPECT_AFTER(collect(), access(partial, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(collect(), fixture_missing(partial));
     /* Closing the spool descriptor alone makes the /proc path disappear.
      * Removing the empty spool also proves the staged tree is gone. */
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));

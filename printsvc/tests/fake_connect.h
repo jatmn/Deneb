@@ -11,13 +11,10 @@
 #include "crc.h"
 #include "service_fixture.h"
 #include "print_profile.h"
-#include "service.h"
-#include "status_state.h"
 
 #include <ctype.h>
 #include <math.h>
 #include <sys/socket.h>
-#include <time.h>
 
 enum { FAKE_X, FAKE_Y, FAKE_Z, FAKE_E, FAKE_NOZZLE = 0, FAKE_BED };
 
@@ -161,7 +158,8 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
     if ((letter == 'M' && code == 400) || (letter == 'G' && (code == 28 || code == 92)))
         f->last_e = 0; /* they wait until the moves have ended */
     if (letter == 'G' && code <= 1) {
-        FIXTURE_COPY(double, from, 4, f->pos);
+        double from[4];
+        memcpy(from, f->pos, sizeof(from));
         if (fake_word(line, 'F', &value) && value > 0)
             f->feed = value;
         for (int i = FAKE_X; i <= FAKE_E; ++i) {

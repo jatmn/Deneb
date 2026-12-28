@@ -3,9 +3,7 @@
 #include <arpa/inet.h>
 #include "../../common/tests/fixture_host.h"
 #include <ifaddrs.h>
-#include <inttypes.h>
 #include <net/if.h>
-#include <pthread.h>
 #include <sys/socket.h>
 
 #include "admin_settings.h"
@@ -16,6 +14,14 @@
 #include "pending_job_file.h"
 #include "print_job_file.h"
 #include "upload_receipt.h"
+
+/* The host service must fail immediately, without flushing a response
+ * or running shutdown handlers, if a simulated peer breaks its contract. */
+static void require_fixture(bool ok)
+{
+    if (!ok)
+        _exit(1);
+}
 
 /* Only the restart handler sees simulated monotonic time. Keep the event
  * loop's timeouts and real-time token expiration on their normal clocks. */
@@ -36,8 +42,7 @@ WRAP_HOST_CALL(int, clock_gettime, clockid_t id, struct timespec *now)
     if (!file)
         return __real_clock_gettime(id, now);
     long ms;
-    if (fscanf(file, "%ld", &ms) != 1)
-        _exit(1);
+    require_fixture(fscanf(file, "%ld", &ms) == 1);
     fclose(file);
     *now = (struct timespec){ .tv_sec = ms / 1000, .tv_nsec = ms % 1000 * 1000000 };
     return 0;
@@ -73,8 +78,7 @@ WRAP_HOST_CALL(int, getifaddrs, struct ifaddrs **result)
             interfaces[count - 1].entry.ifa_next = entry;
         count++;
     }
-    if (!feof(file) || !count)
-        _exit(1);
+    require_fixture(feof(file) && count);
     fclose(file);
     *result = &interfaces[0].entry;
     return 0;
@@ -102,21 +106,14 @@ WRAP_HOST_CALL(int, upload_finish, upload_receipt_t *claim, upload_result_t resu
     return __real_upload_finish(claim, result);
 }
 
-WRAP_HOST_CALL(int, pthread_create, pthread_t *thread, const pthread_attr_t *attr,
-               void *(*start)(void *), void *arg)
-{
-    if (unlink("fail-worker-start") == 0)
-        return EAGAIN;
-    return __real_pthread_create(thread, attr, start, arg);
-}
+FAIL_WORKER_START_WHEN(unlink("fail-worker-start") == 0)
 
 /* Use the same idle check for external commands and for the backend's
  * own pending cancellation, which bypasses linker wrapping. */
 int test_pending_idle(void)
 {
     /* A second descriptor must not be able to claim the queue here. */
-    if (deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0)
-        _exit(1);
+    require_fixture(deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0);
     if (unlink("service-busy") == 0)
         return DENEB_COMMAND_STALE;
     if (unlink("idle-reply-lost") == 0)
@@ -129,14 +126,12 @@ WRAP_HOST_CALL(int, deneb_print_job_file_metadata_load, const char *path,
                deneb_print_job_file_metadata_t *meta)
 {
     const char prefix[] = DENEB_PRINT_JOB_SPOOL_DIR "/.upload-";
-    if (strncmp(path, prefix, sizeof(prefix) - 1) != 0)
-        _exit(1);
+    require_fixture(!strncmp(path, prefix, sizeof(prefix) - 1));
     const char *leaf = strchr(path + sizeof(prefix) - 1, '/');
-    if (!leaf || strcmp(leaf, "/job") != 0)
-        _exit(1);
+    require_fixture(leaf && !strcmp(leaf, "/job"));
     if (!unlink("hold-metadata")) {
         STEP_WHILE(500, access("release-metadata", F_OK), usleep(10000));
-        if (unlink("release-metadata")) _exit(1);
+        require_fixture(!unlink("release-metadata"));
     }
     if (unlink("fail-metadata-read") == 0)
         return -1;
@@ -148,12 +143,10 @@ WRAP_HOST_CALL(int, deneb_print_job_file_metadata_load, const char *path,
 bool __wrap_deneb_reset_restart(void)
 {
     FILE *lock = fopen("./tmp/deneb-maintenance.lock", "r");
-    if (!lock || fgetc(lock) == EOF || fclose(lock) ||
-        deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0)
-        _exit(1);
+    require_fixture(lock && fgetc(lock) != EOF && !fclose(lock) &&
+                    deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0);
     FILE *log = fopen("simulated-restarts", "a");
-    if (!log || fputs("accepted\n", log) < 0 || fclose(log))
-        _exit(1);
+    require_fixture(log && fputs("accepted\n", log) >= 0 && !fclose(log));
     return unlink("restart-uncertain") < 0;
 }
 
@@ -161,9 +154,8 @@ bool __wrap_deneb_reset_restart(void)
  * the next admin lock. The hide takes that lock itself, then releases it. */
 WRAP_HOST_CALL(int, deneb_background_action_exclusive, const char *path)
 {
-    if (!strcmp(path, "./tmp/deneb-admin.lock") && !unlink("hide-pages-at-admin-lock") &&
-        !deneb_web_pages_set(false))
-        _exit(1);
+    if (!strcmp(path, "./tmp/deneb-admin.lock") && !unlink("hide-pages-at-admin-lock"))
+        require_fixture(deneb_web_pages_set(false));
     return __real_deneb_background_action_exclusive(path);
 }
 
@@ -188,7 +180,7 @@ WRAP_HOST_CALL(const printer_state_t *, backend_zmq_get_state, void)
 WRAP_HOST_CALL(int, backend_zmq_send_command, const char *cmd, const char *args)
 {
     if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE) && !access("usb-test", F_OK)) {
-        if (strcmp(args, "{}")) _exit(1);
+        require_fixture(!strcmp(args, "{}"));
         if (!unlink("usb-busy")) return DENEB_COMMAND_STALE;
         if (!unlink("usb-lost")) return DENEB_COMMAND_UNCONFIRMED;
         /* After this idle reply, a touchscreen saved print tries to start
@@ -196,25 +188,22 @@ WRAP_HOST_CALL(int, backend_zmq_send_command, const char *cmd, const char *args)
         int start = deneb_pending_job_file_lock_empty_default();
         if (start >= 0) {
             FILE *log = fopen("usb-print-started", "w");
-            if (!log || fclose(log)) _exit(1);
+            require_fixture(log && !fclose(log));
             close(start);
         }
         return 0;
     }
     if (!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_COLD)) {
-        if (strcmp(args, "{}") || deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0 ||
-            deneb_background_action_share("./tmp/deneb-maintenance.lock") >= 0)
-            _exit(1);
+        require_fixture(!strcmp(args, "{}") && deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) < 0 &&
+                        deneb_background_action_share("./tmp/deneb-maintenance.lock") < 0);
         if (!unlink("cold-busy")) return DENEB_COMMAND_STALE;
         if (!unlink("cold-lost")) return DENEB_COMMAND_UNCONFIRMED;
-        if (rename("cold-reply-ms", "restart-clock-ms") && errno != ENOENT)
-            _exit(1);
+        require_fixture(!rename("cold-reply-ms", "restart-clock-ms") || errno == ENOENT);
         return 0;
     }
     if (!strcmp(cmd, DENEB_COMMAND_VERB_DISMISS_NOTICE) && !access("interrupted", F_OK)) {
         FILE *log = fopen("notice-command", "a");
-        if (!log || fprintf(log, "%s\n", args) < 0 || fclose(log))
-            _exit(1);
+        require_fixture(log && fprintf(log, "%s\n", args) >= 0 && !fclose(log));
         if (!unlink("lose-dismissal"))
             return DENEB_COMMAND_UNCONFIRMED;
         /* Reply now. The test publishes the new status separately. */
@@ -301,8 +290,7 @@ WRAP_HOST_CALL(int, deneb_pending_job_file_clear_after_stop, void)
     if (unlink("block-stop-cleanup") != 0)
         return __real_deneb_pending_job_file_clear_after_stop();
     int fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
-    if (fd < 0)
-        _exit(1);
+    require_fixture(fd >= 0);
     int rc = __real_deneb_pending_job_file_clear_after_stop();
     close(fd);
     return rc;

@@ -542,9 +542,7 @@ static lv_obj_t *scan_example(void)
     return screen;
 }
 
-const screen_ops_t screen_scan_example = {
-    .name = "maintenance.update_firmware", .create = scan_example, .show_back = true
-};
+SCREEN_EXAMPLE(scan, "maintenance.update_firmware", scan_example, NULL, true);
 #endif
 
 const screen_ops_t screen_update = {

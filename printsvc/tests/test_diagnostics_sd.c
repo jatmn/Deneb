@@ -7,9 +7,7 @@
 
 #include "../../common/tests/fixture_file.h"
 #include "../../common/tests/fixture_fd.h"
-#include <pthread.h>
 #include <semaphore.h>
-#include <stdatomic.h>
 #include <sys/socket.h>
 
 #define LOGS "card/deneb-logs"
@@ -157,10 +155,7 @@ WRAP_HOST_CALL(int, renameat2, int from, const char *old, int to, const char *na
 
 WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *data, size_t length, off_t offset)
 {
-    if (interrupt_copy && offset > (off_t)(sizeof(DENEB_SD_LOG_HEADER) - 1)) {
-        interrupt_copy = false;
-        return fail_syscall(ENOSPC);
-    }
+    FAIL_ONCE_WHEN(interrupt_copy, offset > (off_t)(sizeof(DENEB_SD_LOG_HEADER) - 1), ENOSPC);
     return __real_pwrite(fd, data, length, offset);
 }
 
@@ -171,10 +166,7 @@ static void replace_current(void)
 
 WRAP_HOST_CALL(ssize_t, pread, int fd, void *data, size_t length, off_t offset)
 {
-    if (fail_tail_read && offset > 0) {
-        fail_tail_read = false;
-        return fail_syscall(EIO);
-    }
+    FAIL_ONCE_WHEN(fail_tail_read, offset > 0, EIO);
     ssize_t n = __real_pread(fd, data, length, offset);
     if (replace_after_read && n > (ssize_t)sizeof(DENEB_SD_LOG_HEADER)) {
         replace_after_read = false;
@@ -284,7 +276,7 @@ static void session_tests(void)
     /* If the directory becomes shared after staging, neither publish
      * nor unlink by name. Leave the staged bytes for recovery. */
     syncs = 0;
-    EXPECT_AFTER(expose_dir = true, !attempt() && syncs == 1 && access(CURRENT, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(expose_dir = true, !attempt() && syncs == 1 && fixture_missing(CURRENT));
     EXPECT_AFTER(expose_dir = false, contains(orphan, "event=storage_probe"));
     assert(!chmod(LOGS, 0700) && !unlink(orphan));
     assert(!close(open(orphan, O_WRONLY | O_CREAT | O_EXCL, 0600)));
@@ -292,7 +284,7 @@ static void session_tests(void)
     for (unsigned i = 1; i <= 3; i++) {
         expect_probe_failure(i, i == 1 ? "log_probe=failed\n" : "log_probe=unconfirmed\n");
         if (i == 1) {
-            assert(access(CURRENT, F_OK) && errno == ENOENT);
+            assert(fixture_missing(CURRENT));
         } else {
             assert(contains(CURRENT, "event=storage_probe"));
             assert(bytes(CURRENT) == (off_t)sizeof(DENEB_SD_LOG_HEADER) - 1 + probe_size);
@@ -381,10 +373,7 @@ WRAP_HOST_CALL(ssize_t, sendmsg, int fd, const struct msghdr *msg, int flags)
 {
     assert((flags & MSG_DONTWAIT) && (flags & MSG_NOSIGNAL));
     ++sends;
-    if (drop_next) {
-        drop_next = false;
-        return fail_syscall(EAGAIN);
-    }
+    FAIL_ONCE_WHEN(drop_next, true, EAGAIN);
     return __real_sendmsg(fd, msg, flags);
 }
 
@@ -759,13 +748,13 @@ static void recover_first_record(void)
     expect_probe_failure(1, "log_probe=failed\n");
     assert(access(CURRENT, F_OK) && bytes(path) == length);
     expect_probe_failure(2, "log_probe=skipped log_recovery=unconfirmed\n");
-    assert(access(path, F_OK) && errno == ENOENT);
+    assert(fixture_missing(path));
     assert(bytes(CURRENT) == length && contains(CURRENT, "recovered=yes"));
     assert(!contains(CURRENT, "event=storage_probe") && descriptor_count() == before);
     assert(!rename(CURRENT, path));
 #endif
     assert(attempt() && contains(CURRENT, "recovered=yes"));
-    assert(access(path, F_OK) && errno == ENOENT);
+    assert(fixture_missing(path));
     assert(!unlink(CURRENT));
     /* Without a complete record, preserve all 16 slots. Freeing just one
      * must allow the next attempt to publish without touching the rest. */
@@ -795,8 +784,8 @@ int main(void)
     EXPECT_RESULT(rmdir(LOGS), 0, !attempt() && !symlink("..", LOGS));
     assert(!attempt() && access(DENEB_SD_LOG_NAME, F_OK));
     assert(!unlink(LOGS) && !mkdir(LOGS, 0700));
-    assert(!chmod(LOGS, 0770) && !attempt() && access(CURRENT, F_OK) && errno == ENOENT);
-    assert(!chmod(LOGS, 0702) && !attempt() && access(CURRENT, F_OK) && errno == ENOENT);
+    assert(!chmod(LOGS, 0770) && !attempt() && fixture_missing(CURRENT));
+    assert(!chmod(LOGS, 0702) && !attempt() && fixture_missing(CURRENT));
     assert(!chmod(LOGS, 0700));
 
     put("unrelated", "not a log");
@@ -892,7 +881,7 @@ int main(void)
             assert(bytes(CURRENT) == GENERATION && !unlink(PREVIOUS));
             EXPECT_WHEN(i == 1, contains("original", "prior") && !unlink("original"));
         } else {
-            assert(access(PREVIOUS, F_OK) && errno == ENOENT);
+            assert(fixture_missing(PREVIOUS));
             assert(bytes("original") == GENERATION && !rename("original", CURRENT));
         }
     }

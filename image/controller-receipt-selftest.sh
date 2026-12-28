@@ -182,7 +182,10 @@ run_boot() {
     [[ $boot_status == 0 ]] || fail "$shell: $1: boot returned $boot_status"
     [[ ! -s $tmp/out ]] || fail "$shell: $1: boot printed: $(< "$tmp/out")"
 }
+# Each blocked boot starts with one fresh tree and one deliberate fault.
 expect_not_run() {
+    make_root
+    "${@:3}"
     run_boot "$1"
     [[ ! -e $root/calls ]] || fail "$shell: $1: the verifier ran"
     if [[ -n ${2-} ]]; then
@@ -213,6 +216,8 @@ repair_root() {
     echo "${1:-0}" > "$root/repair.status"
 }
 expect_repair() {
+    repair_root "$4"
+    if [[ $# == 5 ]]; then printf '%s\n' "$5" > "$root/repair.err"; fi
     run_boot "$1"
     cmp -s "$root/steps" - <<'STEPS' || fail "$shell: $1: wrong steps: $(< "$root/steps")"
 --verify-installed with the panel showing splash
@@ -228,34 +233,37 @@ STEPS
     [[ $(tail -n 1 "$root/log") == *"-p daemon.$3 "*"$2"* ]] || fail "$shell: $1: log lacks: $2"
 }
 expect_no_repair() {
+    repair_root
+    "${@:3}"
     run_boot "$1"
     if grep -Fq -- --repair-installed "$root/steps"; then fail "$shell: $1: the repair ran"; fi
     [[ $(< "$root/dev/panel") == splash ]] || fail "$shell: $1: the notice was shown"
     [[ $(tail -n 1 "$root/log") == *'-p daemon.err '*"$2"* ]] || fail "$shell: $1: log lacks: $2"
 }
 
+set_answer_state() { echo "$1" > "$root/answer.state"; }
+used_up() { : > "$root/etc/deneb/.write.3"; }
+write_receipt() {
+    echo hash > "$root/etc/deneb/receipt"
+    if (( $# )); then echo hash > "$root/etc/deneb/$1"; fi
+}
+regular_port() {
+    rm -f -- "$root/dev/uart"
+    : > "$root/dev/uart"
+}
+cannot_start='the controller check cannot start'
+cannot_save='settings cannot be kept on flash; nothing was written'
 for shell in "${shells[@]}"; do
     # A receipt of any kind: nothing runs and nothing is logged.
-    make_root
-    echo hash > "$root/etc/deneb/receipt"
-    expect_not_run "receipt present"
-    make_root
-    ln -s missing "$root/etc/deneb/receipt"
-    expect_not_run "receipt is a dangling link"
+    expect_not_run "receipt present" '' write_receipt
+    expect_not_run "receipt is a dangling link" '' ln -s missing "$root/etc/deneb/receipt"
 
     # Anything the verifier needs is missing: it is not started.
     for missing in sbin/verify share/firmware.hex dev/uart gpio/value; do
-        make_root
-        rm -f -- "$root/$missing"
-        expect_not_run "no $missing" 'the controller check cannot start'
+        expect_not_run "no $missing" "$cannot_start" rm -f -- "$root/$missing"
     done
-    make_root
-    chmod -x "$root/sbin/verify"
-    expect_not_run "verifier not executable" 'the controller check cannot start'
-    make_root
-    rm -f -- "$root/dev/uart"
-    : > "$root/dev/uart"
-    expect_not_run "port is not a device" 'the controller check cannot start'
+    expect_not_run "verifier not executable" "$cannot_start" chmod -x "$root/sbin/verify"
+    expect_not_run "port is not a device" "$cannot_start" regular_port
 
     # No receipt: one call, with the port, the firmware and the reset line.
     make_root
@@ -284,16 +292,13 @@ for shell in "${shells[@]}"; do
     # The same after a repair on its last attempt: a check, no other write.
     repair_root
     echo 0 > "$root/answer.status"
-    : > "$root/etc/deneb/.write.3"
+    used_up
     echo hash > "$root/etc/deneb/$unfinished"
     run_boot "unfinished receipt after the last attempt"
     [[ $(< "$root/steps") == '--verify-installed with the panel showing splash' ]] ||
         fail "$shell: unfinished receipt after the last attempt led to: $(< "$root/steps")"
     grep -Fq 'receipt created' "$root/log" || fail "$shell: unfinished receipt after the last attempt: not logged"
-    make_root
-    echo hash > "$root/etc/deneb/receipt"
-    echo hash > "$root/etc/deneb/$unfinished"
-    expect_not_run "receipt beside an unfinished one"
+    expect_not_run "receipt beside an unfinished one" '' write_receipt "$unfinished"
 
     make_root 10 'Flash mismatch at byte 0x11888'
     expect_run "other firmware" 'the controller holds other firmware (Flash mismatch at byte 0x11888); nothing was written' err
@@ -316,15 +321,12 @@ for shell in "${shells[@]}"; do
 
     # With the notice in the image, other firmware leads to one repair.
     # The settings are on flash and the notice is up before it starts.
-    repair_root
-    expect_repair "repair" 'the carried firmware was written to the controller and read back; receipt created' notice
-    repair_root 16
-    expect_repair "repair, sync uncertain" 'the controller holds the carried firmware; the receipt is written but may not survive a power loss' warn
+    expect_repair "repair" 'the carried firmware was written to the controller and read back; receipt created' notice 0
+    expect_repair "repair, sync uncertain" 'the controller holds the carried firmware; the receipt is written but may not survive a power loss' warn 16
     if grep -Fq 'refuses commands' "$root/log"; then fail "$shell: a repair with a receipt logged as a refusal"; fi
     # Nothing had to be written after all. The log must not blame the
     # readback, speak of a write or call it a refusal.
-    repair_root 23
-    expect_repair "repair not needed" 'two more complete readbacks match the carried firmware; nothing was written; receipt created' warn
+    expect_repair "repair not needed" 'two more complete readbacks match the carried firmware; nothing was written; receipt created' warn 23
     if grep -Eq 'refuses commands|did not read the same|was written to' "$root/log"; then
         fail "$shell: a repair that was not needed is logged as something else: $(< "$root/log")"
     fi
@@ -333,9 +335,7 @@ for shell in "${shells[@]}"; do
                 '22:the controller did not take the stop instruction, so no other page was changed' \
                 '10:the controller repair failed with status 10 (first line second line)' \
                 '13:the controller repair failed with status 13 (first line second line)'; do
-        repair_root "${case%%:*}"
-        printf 'first line\nsecond line\n' > "$root/repair.err"
-        expect_repair "repair status ${case%%:*}" "${case#*:}" err
+        expect_repair "repair status ${case%%:*}" "${case#*:}" err "${case%%:*}" $'first line\nsecond line'
         grep -Fq 'refuses commands' "$root/log" || fail "$shell: repair status ${case%%:*}: the refusal is not logged"
     done
 
@@ -350,24 +350,14 @@ for shell in "${shells[@]}"; do
 
     # The attempts could not be counted on flash.
     for state in 0 1; do
-        repair_root
-        echo "$state" > "$root/answer.state"
-        expect_no_repair "settings state $state" 'settings cannot be kept on flash; nothing was written'
+        expect_no_repair "settings state $state" "$cannot_save" set_answer_state "$state"
     done
-    repair_root
-    rm -- "$root/answer.mounts"
-    expect_no_repair "settings still in memory" 'settings cannot be kept on flash; nothing was written'
-    repair_root
-    rm -- "$root/sbin/mount_root"
-    expect_no_repair "no mount_root" 'settings cannot be kept on flash; nothing was written'
+    expect_no_repair "settings still in memory" "$cannot_save" rm -- "$root/answer.mounts"
+    expect_no_repair "no mount_root" "$cannot_save" rm -- "$root/sbin/mount_root"
 
     # Every attempt is used up: nothing is written and no notice is shown.
-    repair_root
-    : > "$root/etc/deneb/.write.3"
-    expect_no_repair "attempts used up" 'every attempt to write the controller failed, and no start will try again'
-    repair_root
-    ln -s missing "$root/etc/deneb/.write.3"
-    expect_no_repair "last attempt is a dangling link" 'every attempt to write the controller failed'
+    expect_no_repair "attempts used up" 'every attempt to write the controller failed, and no start will try again' used_up
+    expect_no_repair "last attempt is a dangling link" 'every attempt to write the controller failed' ln -s missing "$root/etc/deneb/.write.3"
 
     # Nobody could be told. No repair may start or recreate a missing panel.
     for panel in 'no panel' 'panel error'; do

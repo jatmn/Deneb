@@ -5,11 +5,8 @@
 static void publish_request(void *socket, const char *source, const char *target)
 {
     FIXTURE_OUTPUT(mp_buf_t key = {0}, mp_put_u8(&key, 0x83) == 0);
-    assert(mp_put_str(&key, "action") == 0);
-    assert(mp_put_str(&key, "rpc-request") == 0);
-    assert(mp_put_str(&key, "source") == 0);
-    assert(mp_put_str(&key, source) == 0);
-    assert(mp_put_str(&key, "target") == 0);
+    FOR_EACH_TEXT(field, "action", "rpc-request", "source", source, "target")
+        assert(mp_put_str(&key, field) == 0);
     /* The Web bridge uses a str8 header for connector service names. */
     FIXTURE_RESULT(size_t target_len, strlen(target), target_len <= UINT8_MAX);
     assert(mp_put_u8(&key, 0xd9) == 0);

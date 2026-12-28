@@ -21,10 +21,8 @@ static deneb_release_result_t parse_text(const char *reply, const char *installe
 static void refused(const char *reply, size_t length)
 {
     char stable[DENEB_RELEASE_SIZE];
-    if (parse(reply, length, "1.0.0", stable) != DENEB_RELEASE_FAILED || stable[0]) {
-        fprintf(stderr, "accepted reply of %zu bytes: %.*s\n", length, (int)length, reply);
-        assert(0);
-    }
+    FAIL_FIXTURE_IF(parse(reply, length, "1.0.0", stable) != DENEB_RELEASE_FAILED || stable[0],
+                    "accepted reply of %zu bytes: %.*s\n", length, (int)length, reply);
 }
 
 static void valid_replies(void)
@@ -98,7 +96,8 @@ static void hostile_replies(void)
     refused(NULL, 9);
 
     /* Overlong replies just under and at the buffer size. */
-    FIXTURE_FILL(char, edge, 64, '1');
+    char edge[64];
+    memset(edge, '1', sizeof(edge));
     memcpy(edge + 35, "\n200", 4);
     refused(edge, 39);
     memcpy(edge + 36, "\n200", 4);
@@ -156,11 +155,8 @@ static void comparisons(void)
         char reply[40], stable[DENEB_RELEASE_SIZE];
         int n = fixture_length(reply, "%s\n200", cases[i].stable);
         deneb_release_result_t result = parse(reply, (size_t)n, cases[i].installed, stable);
-        if (result != cases[i].result || strcmp(stable, cases[i].stable)) {
-            fprintf(stderr, "stable %s installed %s: %d\n", cases[i].stable,
-                    cases[i].installed, (int)result);
-            assert(0);
-        }
+        FAIL_FIXTURE_IF(result != cases[i].result || strcmp(stable, cases[i].stable),
+                        "stable %s installed %s: %d\n", cases[i].stable, cases[i].installed, (int)result);
     }
     char stable[DENEB_RELEASE_SIZE];
     EXPECT_RESULT(parse_text("1.2.3\n200", NULL, stable), DENEB_RELEASE_DEVELOPMENT, !strcmp(stable, "1.2.3"));

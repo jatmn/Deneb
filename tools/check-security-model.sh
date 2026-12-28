@@ -470,10 +470,14 @@ selftest() {
         image/packages/deneb-ui/files/deneb.config image/files/etc/{config/dropbear,shadow} \
         image/{build,check-image-policy,stage-packages}.sh image/packages/{interactive.mk,*/Makefile} \
         common {printsvc,dfsvc,web,ui}/src web/init/deneb-mdns.init web/tests/test_image_routes.cjs)
+    # A case can supply one edit relative to the fresh snapshot.
     seed() {
         fixture="$scratch/$1"
         mkdir "$fixture"
         tar -xf "$scratch/inputs.tar" -C "$fixture"
+        if (( $# > 1 )); then
+            sed -i "$3" "$fixture/$2"
+        fi
     }
 
     # Run the check once per fixture and require each named diagnostic.
@@ -503,40 +507,35 @@ selftest() {
     fi
     printf '%s\n' 'PASS: selftest accepts the current tree'
 
+    local lighttpd=image/packages/deneb-web/files/lighttpd.conf routes=web/src/api_http.c
     seed extra-port
     printf '$SERVER["socket"] == ":8080" {\n}\n' >> "$fixture/image/packages/deneb-web/files/lighttpd.conf"
     expect_failure 'a new lighttpd listener' "listeners: the sources have 'tcp/8080 lighttpd 0.0.0.0 on off'"
 
-    seed ssh-port
-    sed -i "s/option Port '22'/option Port '2222'/" "$fixture/image/files/etc/config/dropbear"
+    seed ssh-port image/files/etc/config/dropbear "s/option Port '22'/option Port '2222'/"
     expect_failure 'a changed SSH port' "listeners: the model lists 'tcp/22 dropbear"
 
-    seed ssh-on
-    sed -i "s/option enable '0'/option enable '1'/" "$fixture/image/files/etc/config/dropbear"
+    seed ssh-on image/files/etc/config/dropbear "s/option enable '0'/option enable '1'/"
     expect_failure 'SSH on at boot' "listeners: the sources have 'tcp/22 dropbear any on on'"
 
-    seed mdns-off
-    sed -i 's/^\([[:space:]]\{1,\}disabled_services="\)/\1deneb-mdns /' "$fixture/image/build.sh"
+    seed mdns-off image/build.sh 's/^\([[:space:]]\{1,\}disabled_services="\)/\1deneb-mdns /'
     expect_failure 'discovery off on the installed image' "listeners: the sources have 'udp/5353 deneb-mdns 0.0.0.0 off off'"
 
-    seed mdns-init-off
-    sed -i '/deneb\.mdns\.enabled/s/echo "1"/echo "0"/' "$fixture/web/init/deneb-mdns.init"
+    seed mdns-init-off web/init/deneb-mdns.init '/deneb\.mdns\.enabled/s/echo "1"/echo "0"/'
     expect_failure 'discovery off by default in the init script' 'listeners: unreviewed mDNS startup rule'
 
     seed mdns-config-off
     printf '%s\n' 'config mdns "mdns"' '    option enabled "0"' >> "$fixture/image/packages/deneb-ui/files/deneb.config"
     expect_failure 'discovery disabled in the shipped configuration' 'listeners: cannot confirm the mDNS init default'
 
-    seed open-route
-    sed -i 's|^\(    {"PUT",  "/api/v1/print_job/state",.*\),[[:space:]]*1},|\1, 0},|' "$fixture/web/src/api_http.c"
+    seed open-route "$routes" 's|^\(    {"PUT",  "/api/v1/print_job/state",.*\),[[:space:]]*1},|\1, 0},|'
     expect_failure 'a write route without authentication' "open-writes: the sources have 'PUT /api/v1/print_job/state'"
 
     seed new-route
     sed -i 's|^\(    {"GET",  "/api/v1/deneb/print_backend",.*\)$|\1\n    {"POST", "/api/v1/deneb/reboot", api_deneb_version_get, 0},|' "$fixture/web/src/api_http.c"
     expect_failure 'a new unauthenticated route' "open-writes: the sources have 'POST /api/v1/deneb/reboot'"
 
-    seed open-admin
-    sed -i 's|^\(    {"GET",  "/api/v1/deneb/admin/diagnostics",.*\),[[:space:]]*1},|\1, 0},|' "$fixture/web/src/api_http.c"
+    seed open-admin "$routes" 's|^\(    {"GET",  "/api/v1/deneb/admin/diagnostics",.*\),[[:space:]]*1},|\1, 0},|'
     expect_failure 'an administration route without authentication' 'administration route without route authentication: GET /api/v1/deneb/admin/diagnostics'
 
     seed wild-bind
@@ -554,12 +553,10 @@ selftest() {
         "$fixture/image/packages/deneb-web/files/lighttpd.conf"
     expect_failure 'the Web API over plain HTTP' "facts: the sources have 'http-proxy /api/ /cluster-api/v1/ =/api/v1/system'"
 
-    seed http-system-prefix
-    sed -i 's|\["url"\] == "/api/v1/system"|["url"] =^ "/api/v1/system"|' "$fixture/image/packages/deneb-web/files/lighttpd.conf"
+    seed http-system-prefix "$lighttpd" 's|\["url"\] == "/api/v1/system"|["url"] =^ "/api/v1/system"|'
     expect_failure 'more than one Web API path over plain HTTP' "facts: the sources have 'http-proxy /api/v1/system /cluster-api/v1/'"
 
-    seed material-limit
-    sed -i 's/server.max-request-size = 128$/server.max-request-size = 256/' "$fixture/image/packages/deneb-web/files/lighttpd.conf"
+    seed material-limit "$lighttpd" 's/server.max-request-size = 128$/server.max-request-size = 256/'
     expect_failure 'another material upload limit' "upload-limits: the sources have '/cluster-api/v1/materials 256'"
 
     seed prefix-limit
@@ -578,12 +575,10 @@ selftest() {
 
     # No preview default at all also fails: lighttpd would then fall back to
     # its built-in limit, which the model does not describe.
-    seed preview-no-default
-    sed -i '/^server\.max-request-size/d' "$fixture/image/packages/deneb-web/files/preview.conf"
+    seed preview-no-default image/packages/deneb-web/files/preview.conf '/^server\.max-request-size/d'
     expect_failure 'a preview configuration without a request limit' 'could not read preview request limit'
 
-    seed badge
-    sed -i 's/now\.tv_sec - stamp < 15;/now.tv_sec - stamp < 30;/' "$fixture/common/print/remote_activity.h"
+    seed badge common/print/remote_activity.h 's/now\.tv_sec - stamp < 15;/now.tv_sec - stamp < 30;/'
     expect_failure 'a longer LAN badge' "facts: the sources have 'badge-seconds 30'"
 
     seed password
@@ -591,23 +586,21 @@ selftest() {
         "$fixture/image/files/etc/shadow"
     expect_failure 'a changed default SSH password' "facts: the sources have 'ssh-default-password unknown'"
 
-    seed release-unguarded
-    sed -i '/^#ifdef DENEB_RELEASE_CHECK$/{N;N;s/^#ifdef DENEB_RELEASE_CHECK\n\(.*admin\/release.*\)\n#endif$/\1/}' "$fixture/web/src/api_http.c"
+    seed release-unguarded "$routes" \
+        '/^#ifdef DENEB_RELEASE_CHECK$/{N;N;s/^#ifdef DENEB_RELEASE_CHECK\n\(.*admin\/release.*\)\n#endif$/\1/}'
     expect_failure 'the release route built into every image with administration' \
         "admin-routes: the sources have 'POST /api/v1/deneb/admin/release'"
 
-    seed release-image
-    sed -i 's|^\(\t-DDENEB_IMAGE_ADMIN=$(DENEB_IMAGE_ADMIN) \\\)$|\1\n\t-DDENEB_RELEASE_CHECK=ON \\|' \
-        "$fixture/image/packages/deneb-web/Makefile"
+    seed release-image image/packages/deneb-web/Makefile \
+        's|^\(\t-DDENEB_IMAGE_ADMIN=$(DENEB_IMAGE_ADMIN) \\\)$|\1\n\t-DDENEB_RELEASE_CHECK=ON \\|'
     expect_failure 'a package setting the release check independently' \
         "facts: the sources have 'release-check-builds image/packages/deneb-web/Makefile image/packages/interactive.mk'"
 
-    seed release-default
-    sed -i 's/^override DENEB_STABLE_CHECK:=OFF$/override DENEB_STABLE_CHECK:=ON/' "$fixture/image/packages/interactive.mk"
+    seed release-default image/packages/interactive.mk \
+        's/^override DENEB_STABLE_CHECK:=OFF$/override DENEB_STABLE_CHECK:=ON/'
     expect_failure 'an enabled release check by default' "facts: the sources have 'release-check-default ON'"
 
-    seed release-auth
-    sed -i '/admin\/release/s/1},/0},/' "$fixture/web/src/api_http.c"
+    seed release-auth "$routes" '/admin\/release/s/1},/0},/'
     expect_failure 'the release check without authentication' 'optional route without route authentication'
 
     seed release-admin
@@ -616,8 +609,7 @@ selftest() {
     }' "$fixture/web/src/api_http.c"
     expect_failure 'the release check outside administration' 'optional route outside image administration'
 
-    seed doc-row
-    sed -i '/^| `DELETE \/cluster-api\/v1\/print_jobs\/` |/d' "$fixture/docs/SECURITY_MODEL.md"
+    seed doc-row docs/SECURITY_MODEL.md '/^| `DELETE \/cluster-api\/v1\/print_jobs\/` |/d'
     expect_failure 'a route missing from the model' "open-writes: the sources have 'DELETE /cluster-api/v1/print_jobs/'"
 }
 

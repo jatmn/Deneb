@@ -11,31 +11,17 @@ if (( $# )); then
     [[ -d $rootfs && $rootfs != / ]] || fail 'expected an image root directory'
 fi
 umask 077
-tmp=$(mktemp -d)
-trap 'rm -rf -- "$tmp"' EXIT
-cd "$tmp"
-openssl genpkey -algorithm ED25519 -out private
-openssl pkey -in private -pubout -out public
-controller_path=usr/share/deneb/motion-controller/stock/cygnus-marlin.hex
-mkdir -p "tree/$(dirname "$controller_path")"
-cp "$here/../motion-controller/stock/cygnus-marlin.hex" "tree/$controller_path"
+install_workspace
+fixture_keys private public
+stage_controller tree
 mkdir -p tree/etc/deneb && echo 1.10.0 > tree/etc/deneb/version
-product() {
-    fixture "$1"
-    mksquashfs tree fs -noappend -no-progress -processors 1 >/dev/null
-    cat header kernel fs info > image
-    seal
-}
 sign_fixture() {
     jq -cnS --arg board "$1" --arg os "$2" \
         '{board:$board,firmware_offset:327680,firmware_size:32702464,os:$os,controller:"2022.4.4",
           controller_sha256:"84c3fbf5247e1637520052cd298830b3f9b8fbeb3e8cc229707e5870b8fef4e5"}' > metadata
     if [[ ${3:-} == wrong ]]; then sed -i "s/2022.4.4/2022.4.5/" metadata; fi
     if [[ ${3:-} == duplicate ]]; then sed -i 's/^{/{"os":"1.0.0",/' metadata; fi
-    cat image metadata > signed
-    printf '%08dDENEB002' "$(stat -c %s metadata)" >> signed
-    openssl pkeyutl -sign -inkey private -rawin -in signed -out signature
-    cat signed signature > update
+    sign_update_fixture metadata signed
 }
 check() { bash "$here/check-image-update.sh" "$@" >result 2>&1; }
 expect_failure() {
@@ -85,7 +71,7 @@ malleate() {
     head -c -32 "$1"
     printf '%b' "$out"
 }
-product ultimaker_um2-connect
+pack_update ultimaker_um2-connect
 bash "$here/prepare-image-update.sh" image private 1.10.0 2022.4.4 output
 cp output/test.deneb update
 classified update deneb-signed-valid
@@ -115,7 +101,7 @@ classified other-key.deneb deneb-bad-signature
 # older image reports its own version, as prepare-image-update.sh requires.
 mv image image-1.10.0
 echo 1.9.0 > tree/etc/deneb/version
-product ultimaker_um2-connect
+pack_update ultimaker_um2-connect
 bash "$here/prepare-image-update.sh" image private 1.9.0 2022.4.4 older
 echo 1.10.0 > tree/etc/deneb/version
 mv image-1.10.0 image
@@ -181,25 +167,24 @@ cp image update
 refuse 'invalid signature' raw-openwrt
 tar -cf update image
 refuse 'invalid signature' unknown
-sign_fixture onion,omega2p 1.10.0
-refuse 'invalid update metadata' wrong-board-or-layout
-sign_fixture ultimaker,um2-connect 01.2.3
-refuse 'version components' wrong-board-or-layout
-product onion_omega2p
-sign_fixture ultimaker,um2-connect 1.10.0
-refuse 'printer profile' wrong-board-or-layout
-sign_fixture ultimaker,um2-connect 1.10.0 wrong
-refuse "controller package version" wrong-board-or-layout
-sign_fixture ultimaker,um2-connect 1.10.0 duplicate
-refuse 'invalid update metadata' wrong-board-or-layout
+reject_metadata() {
+    sign_fixture "${@:2}"
+    refuse "$1" wrong-board-or-layout
+}
+reject_metadata 'invalid update metadata' onion,omega2p 1.10.0
+reject_metadata 'version components' ultimaker,um2-connect 01.2.3
+pack_update onion_omega2p
+reject_metadata 'printer profile' ultimaker,um2-connect 1.10.0
+reject_metadata 'controller package version' ultimaker,um2-connect 1.10.0 wrong
+reject_metadata 'invalid update metadata' ultimaker,um2-connect 1.10.0 duplicate
 printf x >> "tree/$controller_path"
-product ultimaker_um2-connect
+pack_update ultimaker_um2-connect
 sign_fixture ultimaker,um2-connect 1.10.0
 refuse 'unexpected controller content'
 # The C classifier cannot read SquashFS. It relies on the signed
 # controller pin, so only this host check catches changed controller bytes.
 rm "tree/$controller_path"
-product ultimaker_um2-connect
+pack_update ultimaker_um2-connect
 sign_fixture ultimaker,um2-connect 1.10.0
 if check update public 1.9.9 2022.4.4; then fail 'accepted missing controller'; fi
 echo 'PASS: signed offline update framing, independent versions and refusal cases'

@@ -2,7 +2,7 @@
 #define main deneb_connector_main
 #include "../src/main.c"
 #undef main
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 
 /* Deflated ZIP containing 3D/model.gcode with eight lines of ";TIME:1". */
 static const unsigned char ufp[] = {
@@ -31,22 +31,18 @@ int main(void)
     char actual[sizeof(expected)];
     struct stat st;
     int archive = open_job_file();
-    int model = open_job_file();
-    assert(archive >= 0 && model >= 0);
+    FIXTURE_RESULT(int model, open_job_file(), archive >= 0 && model >= 0);
     assert(fstat(model, &st) == 0 && st.st_nlink == 0);
     assert((fcntl(archive, F_GETFD) & FD_CLOEXEC) != 0);
     assert(write(archive, ufp, sizeof(ufp)) == sizeof(ufp));
-    off_t prefix_size = write_file_metadata(model, guid, "AA 0.4");
-    assert(prefix_size > 0);
+    FIXTURE_RESULT(off_t prefix_size, write_file_metadata(model, guid, "AA 0.4"), prefix_size > 0);
     assert(download_file_with_wget("--test-invalid-url", model, prefix_size) == -1);
     assert(fstat(model, &st) == 0 && st.st_size == prefix_size);
-    assert(extract_ufp_model_gcode(archive, model, prefix_size) == 0);
-    assert((fcntl(archive, F_GETFD) & FD_CLOEXEC) != 0);
+    EXPECT_RESULT(extract_ufp_model_gcode(archive, model, prefix_size), 0, (fcntl(archive, F_GETFD) & FD_CLOEXEC) != 0);
     assert(pread(model, actual, sizeof(actual), 0) == sizeof(expected) - 1);
     assert(memcmp(actual, expected, sizeof(expected) - 1) == 0);
 
-    assert(ftruncate(model, prefix_size) == 0);
-    assert(lseek(model, prefix_size, SEEK_SET) == prefix_size);
+    EXPECT_RESULT(ftruncate(model, prefix_size), 0, lseek(model, prefix_size, SEEK_SET) == prefix_size);
     /* Both unzip variants emit the deflated member before checking its CRC. */
     const unsigned char bad_crc_byte = 0x67;
     assert(pwrite(archive, &bad_crc_byte, 1, 14) == 1); /* Local header CRC. */
@@ -54,18 +50,15 @@ int main(void)
     assert(extract_ufp_model_gcode(archive, model, prefix_size) != 0);
     assert(fstat(model, &st) == 0 && st.st_size == prefix_size);
 
-    assert(ftruncate(archive, 0) == 0);
-    assert(extract_ufp_model_gcode(archive, model, prefix_size) != 0);
+    EXPECT_RESULT(ftruncate(archive, 0), 0, extract_ufp_model_gcode(archive, model, prefix_size) != 0);
 
-    pid_t writer = start_job_writer(model);
-    assert(writer >= 0);
+    FIXTURE_RESULT(pid_t writer, start_job_writer(model), writer >= 0);
     if (writer == 0) {
         for (;;)
             pause();
     }
     g_stop = 1;
-    assert(wait_for_job_writer(writer, model, prefix_size) != 0);
-    assert(waitpid(writer, NULL, WNOHANG) < 0 && errno == ECHILD);
+    EXPECT_NONZERO(wait_for_job_writer(writer, model, prefix_size), waitpid(writer, NULL, WNOHANG) < 0 && errno == ECHILD);
     assert(local_api_upload_file(model, "job.gcode", guid, "cloud", actual,
                                  sizeof(actual)) == -1);
     assert(fcntl(model, F_GETFD) < 0 && errno == EBADF);

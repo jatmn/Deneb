@@ -9,8 +9,6 @@
 #include "maintenance_fixture.h"
 #include "background_action.h"
 
-#include <stdatomic.h>
-
 #define LOCK "format.lock"
 
 static bool print_starts_at_lock;
@@ -294,8 +292,7 @@ int main(void)
     check_confirm(DENEB_SD_READY, "format.done");
     check_confirm(DENEB_SD_NO_VOLUME, "format.failed");
 
-    locale_deinit();
-    lv_deinit();
+    stop_graphics();
     assert(!unlink(LOCK) && !chdir("..") && !rmdir(root));
     return 0;
 }

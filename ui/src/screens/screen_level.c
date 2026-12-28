@@ -437,10 +437,8 @@ static void level_wheel_example_destroy(void)
     level_destroy();
 }
 
-const screen_ops_t screen_level_wheel_example = {
-    .name = "maintenance.level_buildplate", .create = level_wheel_example,
-    .destroy = level_wheel_example_destroy, .show_back = true
-};
+SCREEN_EXAMPLE(level_wheel, "maintenance.level_buildplate",
+               level_wheel_example, level_wheel_example_destroy, true);
 #endif
 
 const screen_ops_t screen_level = {

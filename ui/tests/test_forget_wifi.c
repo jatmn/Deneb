@@ -3,14 +3,11 @@
 #include "admin_settings.h"
 #include "background_action.h"
 #include "drivers/fb_driver.h"
-#include "locale.h"
-#include "screen_mgr.h"
 #include "wifi_setup.h"
 #include "lvgl_fixture.h"
 #include <arpa/inet.h>
 #include "settings_fixture.h"
 #include <ifaddrs.h>
-#include <pthread.h>
 
 extern const screen_ops_t screen_network;
 void screen_network_set_catalog_placeholder_mode(int enabled);
@@ -135,23 +132,17 @@ static void tap(const char *text)
 static void enter_name(void)
 {
     EXPECT_SCREEN(click("network.setup_wifi"), find_label(lv_layer_top(), "SSID"));
-    tap(LV_SYMBOL_UP);
-    tap("T");
-    tap(LV_SYMBOL_UP);
-    tap("e"); tap("s"); tap("t"); tap("");
-    tap("#+="); tap("'"); tap("ABC"); tap("");
-    tap("s"); tap("t"); tap("a"); tap("t"); tap("i"); tap("o"); tap("n");
+    FOR_EACH_TEXT(key, LV_SYMBOL_UP, "T", LV_SYMBOL_UP, "e", "s", "t", "",
+                       "#+=", "'", "ABC", "", "s", "t", "a", "t", "i", "o", "n")
+        tap(key);
     EXPECT_AFTER(tap(LV_SYMBOL_OK), find_label(lv_layer_top(), locale_get("network.password")));
 }
 
 static void review_wifi(void)
 {
     enter_name();
-    tap(LV_SYMBOL_UP);
-    tap("S");
-    tap(LV_SYMBOL_UP);
-    tap("y"); tap("n"); tap("t"); tap("h"); tap("e"); tap("t"); tap("i"); tap("c");
-    tap(""); tap("k"); tap("e"); tap("y");
+    FOR_EACH_TEXT(key, LV_SYMBOL_UP, "S", LV_SYMBOL_UP, "y", "n", "t", "h", "e", "t", "i", "c", "", "k", "e", "y")
+        tap(key);
     assert(find_label(lv_layer_top(), "*************"));
     EXPECT_AFTER(tap(LV_SYMBOL_OK), find_label(lv_layer_top(), "Test ' station"));
     assert(find_label(lv_layer_top(), locale_get("network.replace_wifi")));
@@ -174,11 +165,10 @@ static lv_obj_t *notice_create(void)
  * localized choices readable on the 320x240 panel. */
 static void check_languages(const char *locales)
 {
-    const char *langs[] = {"de", "fr", "nl", "zh-Hans", "en-1337", "en-pirate", "en"};
     int dir = checked_fd(open(".", O_DIRECTORY | O_RDONLY));
-    for (size_t i = 0; i < sizeof(langs) / sizeof(*langs); i++) {
-        assert(!chdir(locales) && !locale_set(langs[i]) && !fchdir(dir));
-        assert(!strcmp(langs[i], "en") || strcmp(locale_get("network.setup_wifi"), "Set up Wi-Fi"));
+    FOR_EACH_TEXT(lang, "de", "fr", "nl", "zh-Hans", "en-1337", "en-pirate", "en") {
+        assert(!chdir(locales) && !locale_set(lang) && !fchdir(dir));
+        assert(!strcmp(lang, "en") || strcmp(locale_get("network.setup_wifi"), "Set up Wi-Fi"));
         screen_mgr_replace(&screen_network);
         lv_obj_update_layout(lv_screen_active());
         lv_obj_t *host = require_label(lv_screen_active(), locale_get("network.hostname_label"));
@@ -187,11 +177,11 @@ static void check_languages(const char *locales)
         assert(lv_obj_get_x2(value) <= lv_obj_get_content_width(row));
         click("network.setup_wifi");
         tap(LV_SYMBOL_UP);
-        for (int j = 0; j < 32; j++) tap("W");
+        RUN_STEPS(32, tap("W"));
         tap(LV_SYMBOL_OK);
         lv_obj_t *top = lv_layer_top();
         EXPECT_SCREEN(lv_refr_now(NULL), find_label(top, locale_get("network.password")));
-        for (int j = 0; j < 8; j++) tap("x");
+        RUN_STEPS(8, tap("x"));
         tap(LV_SYMBOL_OK);
         lv_refr_now(NULL);
         lv_obj_t *name = find_label(top, "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
@@ -199,9 +189,9 @@ static void check_languages(const char *locales)
         lv_obj_t *cancel = find_label(top, locale_get("print.cancel"));
         EXPECT_FLAG(name && note && cancel, true, lv_obj_get_y2(name) < lv_obj_get_y(note));
         assert(lv_obj_get_y2(note) < lv_obj_get_y(lv_obj_get_parent(cancel)));
-        for (int mode = 2; mode <= 3; mode++) {
+        FOR_EACH_TEXT(mode, "WPA2", "WPA3") {
             char text[128];
-            assert(!locale_format_s(text, sizeof(text), "network.save_wifi_fmt", mode == 2 ? "WPA2" : "WPA3"));
+            assert(!locale_format_s(text, sizeof(text), "network.save_wifi_fmt", mode));
             lv_obj_t *save = find_label(top, text);
             assert(save && lv_obj_get_width(save) <= lv_obj_get_content_width(lv_obj_get_parent(save)));
         }
@@ -294,9 +284,9 @@ static void check_time_sync_examples(void)
         lv_obj_t *warning = find_label(root, locale_get(ethernet ? "network.eth_ntp_restart_failed" :
                                                                    "network.wifi_ntp_restart_failed"));
         assert(warning);
-        lv_area_t shown, page;
-        lv_obj_get_coords(warning, &shown);
-        EXPECT_AFTER(lv_obj_get_coords(lv_obj_get_parent(warning), &page), shown.y1 >= page.y1 && shown.y2 <= page.y2);
+        lv_area_t shown = widget_bounds(warning);
+        FIXTURE_RESULT(lv_area_t page, widget_bounds(lv_obj_get_parent(warning)),
+                       shown.y1 >= page.y1 && shown.y2 <= page.y2);
     }
     assert(uci_reads == reads); /* No live network settings were read. */
     screen_network_set_catalog_placeholder_mode(0);
@@ -325,12 +315,10 @@ int main(int argc, char **argv)
         EXPECT_AFTER(station_off = switches[i].station, wifi_setup_is_enabled() == switches[i].on);
     }
     radio_off = station_off = "1";
-    lv_init();
-    deneb_fonts_init();
-    assert(!fb_driver_init() && !locale_init("en"));
+    start_framebuffer();
+    assert(!locale_init("en"));
     ui_thread = pthread_self();
-    screen_mgr_init();
-    screen_mgr_push(&screen_network);
+    open_test_screen(&screen_network);
     check_time_sync_examples();
     test_setup_wifi(argv[1]);
     EXPECT_SCREEN(click("network.disconnect_wifi"), find_label(lv_screen_active(), "Test ' station"));
@@ -346,8 +334,7 @@ int main(int argc, char **argv)
     shown_ssid = saved;
     click("network.disconnect_wifi");
     EXPECT_AFTER(await_result("network.forget_failed"), access("committed-mode", F_OK) && access("reloaded", F_OK));
-    click("network.disconnect_wifi");
-    click("network.disconnect_wifi");
+    RUN_STEPS(2, click("network.disconnect_wifi"));
     EXPECT_SCREEN(await_result("network.wifi_disconnected"), !access("reloaded", F_OK));
     assert(!find_label(lv_screen_active(), locale_get("network.disconnect_wifi")));
     EXPECT_PATH_INFO("etc/config/wireless", st, (st.st_mode & 0777) == 0600);

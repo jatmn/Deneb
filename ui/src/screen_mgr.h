@@ -24,6 +24,20 @@ typedef struct screen_ops {
     uint32_t refresh_period_ms;
 } screen_ops_t;
 
+#ifdef BACKEND_COMM_STUB
+/* Screenshot fixtures use the normal screen lifecycle, without a refresh
+ * timer. A page with a live refresh callback supplies its full operations. */
+#define SCREEN_EXAMPLE(id, title, build, cleanup, back) \
+    const screen_ops_t screen_##id##_example = { \
+        .name = title, .create = build, .destroy = cleanup, .show_back = back \
+    }
+
+/* Bind the sample input when a renderer supplies several catalog pages. */
+#define SCREEN_VARIANT(id, title, render, cleanup, back) \
+    static lv_obj_t *create_##id##_sample(void) { return render; } \
+    SCREEN_EXAMPLE(id, title, create_##id##_sample, cleanup, back)
+#endif
+
 /**
  * Initialize the screen manager.
  */

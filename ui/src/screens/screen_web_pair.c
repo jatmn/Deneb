@@ -168,7 +168,5 @@ static lv_obj_t *example(void)
     return page;
 }
 
-const screen_ops_t screen_web_pair_example = {
-    .name = "admin.pair", .create = example, .destroy = leave, .show_back = true
-};
+SCREEN_EXAMPLE(web_pair, "admin.pair", example, leave, true);
 #endif

@@ -1,8 +1,4 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#undef NDEBUG
-#include <assert.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <time.h>
@@ -23,6 +19,7 @@ int test_clock_gettime(clockid_t id, struct timespec *ts);
 #define DENEB_IMAGE_STORAGE
 #define pthread_create test_pthread_create
 #define pthread_detach test_pthread_detach
+#include "../../common/tests/fixture_host.h"
 #define main deneb_main
 #include "../src/main.c"
 #undef main
@@ -52,10 +49,8 @@ long test_sysconf(int key)
 }
 
 /* syslog() waits for its lock and for room in the log socket. */
-void test_syslog(int level, const char *format, ...)
+void test_syslog(int level STUB_UNUSED, const char *format STUB_UNUSED, ...)
 {
-    (void)level;
-    (void)format;
     assert(!"the panel loop called syslog()");
 }
 
@@ -104,8 +99,7 @@ static void check_log_header(void)
 static bool queue_other_line(void)
 {
     static const struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = "log"};
-    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    assert(fd >= 0);
+    int fd = checked_fd(socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
     ssize_t n = sendto(fd, "x", 1, 0, (const struct sockaddr *)&addr, sizeof(addr));
     int error = errno;
     close(fd);
@@ -115,8 +109,7 @@ static bool queue_other_line(void)
 
 static double real_ms(void)
 {
-    struct timespec ts;
-    assert(!clock_gettime(CLOCK_MONOTONIC, &ts));
+    FIXTURE_CLOCK(ts, CLOCK_MONOTONIC);
     return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
 }
 
@@ -169,18 +162,16 @@ void touch_driver_service_events(void)
 }
 int backend_get_status_fd(void) { return test_zmq_fd; }
 bool backend_status_readable(void) { return false; }
-uint32_t backend_status_expiry_wait_ms(uint32_t now)
+uint32_t backend_status_expiry_wait_ms(uint32_t now STUB_UNUSED)
 {
-    (void)now;
     return DENEB_STATUS_STALE_MS;
 }
 
 /* A slow card keeps its worker until the test runs it. */
-int test_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
+int test_pthread_create(pthread_t *thread, const pthread_attr_t *attr STUB_UNUSED,
                         void *(*start)(void *), void *arg)
 {
     *thread = pthread_self();
-    (void)attr;
     assert(!card_worker && !arg);
     if (card_slow)
         card_worker = start;
@@ -189,9 +180,8 @@ int test_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
     return 0;
 }
 
-int test_pthread_detach(pthread_t thread)
+int test_pthread_detach(pthread_t thread STUB_UNUSED)
 {
-    (void)thread;
     return 0;
 }
 
@@ -217,9 +207,8 @@ bool fault_screen_poll(const char *current)
     fault_checks++;
     return fault_open;
 }
-bool plate_screen_poll(const char *current)
+bool plate_screen_poll(const char *current STUB_UNUSED)
 {
-    (void)current;
     assert(!fault_open && ++plate_checks == fault_checks);
     return false;
 }
@@ -279,9 +268,8 @@ void ui_watchdog_start(void)
     watching = true;
 }
 
-void ui_watchdog_expect(uint32_t tick)
+void ui_watchdog_expect(uint32_t tick STUB_UNUSED)
 {
-    (void)tick;
     assert(watching);
 }
 
@@ -401,11 +389,15 @@ static void reset_fixture(uint64_t start, uint32_t duration,
 
 #define EXPECT_LOOP(effect) do { \
     run_main_loop(); \
-    if (!(effect)) { \
-        fprintf(stderr, "%s:%d: after %llu ms, %u polls, %u sleeps, expected %s\n", \
-                __FILE__, __LINE__, (unsigned long long)(now_ms - start_ms), status_polls, sleeps, #effect); \
-        abort(); \
-    } \
+    FAIL_FIXTURE_IF(!(effect), "after %llu ms, %u polls, %u sleeps, expected %s\n", \
+                    (unsigned long long)(now_ms - start_ms), status_polls, sleeps, #effect); \
+} while (0)
+
+/* The loop under load uses the same one millisecond LVGL period and
+ * 250 ms status poll on either side of a logger deadline. */
+#define EXPECT_SLOW_POLL(at, effect) do { \
+    reset_fixture(at, 251, 1, 250); \
+    EXPECT_LOOP(effect); \
 } while (0)
 
 int main(void)
@@ -414,12 +406,11 @@ int main(void)
 
     /* The backend shortens the seventh wait across wrap. Polling can
      * also consume part of an LVGL period or pass both deadlines. */
-    const struct { uint64_t start; uint32_t duration, cost, waits, polls; } periods[] = {
+    FOR_FIXTURE_ROWS(i, periods, (const struct { uint64_t start; uint32_t duration, cost, waits, polls; }),
         {UINT32_MAX - 4, 50, 0, 7, 1},
         {2000, 8, 5, 1, 1},
         {2000, 81, 73, 1, 2},
-    };
-    for (size_t i = 0; i < sizeof(periods) / sizeof(*periods); ++i) {
+    ) {
         reset_fixture(periods[i].start, periods[i].duration, 8, periods[i].cost);
         EXPECT_LOOP(sleeps == periods[i].waits && status_polls == periods[i].polls && conflict_checks == 1);
     }
@@ -440,11 +431,10 @@ int main(void)
 
     /* A busy card at startup is tried again a second later, until there is
      * an answer or no attempt is left. */
-    const struct { unsigned left; deneb_sd_state_t answer; unsigned attempts, after; } cards[] = {
+    FOR_FIXTURE_ROWS(i, cards, (const struct { unsigned left; deneb_sd_state_t answer; unsigned attempts, after; }),
         {5, DENEB_SD_READY, 2, 0}, {5, DENEB_SD_CHANGED, 2, 0}, {5, DENEB_SD_UNKNOWN, 2, 3},
         {1, DENEB_SD_READY, 1, 0}, {0, DENEB_SD_READY, 0, 0}
-    };
-    for (size_t i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
+    ) {
         reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
         card_retries = cards[i].left;
         card = cards[i].answer;
@@ -474,8 +464,7 @@ int main(void)
     fault_open = false;
 
     /* Setup, factory reset and a running installation keep the screen. */
-    static const char *const kept[] = {"setup.title", "settings.factory_reset", "install.updating"};
-    for (int i = 0; i < 3; ++i) {
+    FOR_FIXTURE_ROWS(i, kept, (static const char *const), "setup.title", "settings.factory_reset", "install.updating") {
         page = kept[i];
         setup_active = i == 0;
         reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
@@ -495,8 +484,7 @@ int main(void)
     fault_open = false;
 
     /* Event-driven mode wakes immediately from poll() on readable touch input. */
-    int pfd[2];
-    assert(pipe(pfd) == 0);
+    FIXTURE_PIPE(pfd);
     /* Only a working status screen with a prompt service reply may chime.
      * The touch event ends each run, even if the backend never connects. */
     panel.connected = true;
@@ -535,8 +523,7 @@ int main(void)
      * poll, so the startup check sees busy before idle and stays silent.
      * It waits for a print service that has just started as well. */
     test_touch_fd = pfd[1]; /* Idle while the status pipe is readable. */
-    const char *reports[] = {"iz", "cz", "brz", "rz", "ssrz", "siz"};
-    for (int i = 0; i < 6; ++i) {
+    FOR_FIXTURE_ROWS(i, reports, (const char *), "iz", "cz", "brz", "rz", "ssrz", "siz") {
         reset_fixture(6000, 1000, LV_NO_TIMER_READY, 0);
         panel.connected = false;
         startup_sound = true;
@@ -566,18 +553,14 @@ int main(void)
     samples = 0;
     uint64_t start = UINT32_MAX - 100;
     statm = "4096 1024 0 0 0 0 0\n";
-    reset_fixture(start, 251, 1, 250);
-    EXPECT_LOOP(samples == 1 && logged("slow status 250 ms") && logged(NULL));
-    reset_fixture(start + 300, 251, 1, 250);
-    EXPECT_LOOP(samples == 1 && logged(NULL));
+    EXPECT_SLOW_POLL(start, samples == 1 && logged("slow status 250 ms") && logged(NULL));
+    EXPECT_SLOW_POLL(start + 300, samples == 1 && logged(NULL));
     statm = "4096 1152 0 0 0 0 0\n";
-    reset_fixture(start + 60000, 251, 1, 250);
-    EXPECT_LOOP(samples == 2 && logged("slow status 250 ms") && logged(NULL));
+    EXPECT_SLOW_POLL(start + 60000, samples == 2 && logged("slow status 250 ms") && logged(NULL));
 
     /* Small increases accumulate. A bad sample or a dip must not reset
      * the baseline and turn a return to the previous level into growth. */
-    char *values[] = {NULL, "invalid", "4096 1280", "4096 512", "4096 1280"};
-    for (unsigned i = 0; i < 5; ++i) {
+    FOR_FIXTURE_ROWS(i, values, (char *), NULL, "invalid", "4096 1280", "4096 512", "4096 1280") {
         statm = values[i];
         reset_fixture(start + (2 + i) * 60000, 1, 1, 0);
         EXPECT_LOOP(samples == i + 3);
@@ -593,8 +576,7 @@ int main(void)
     assert(queued > 0);
     statm = "4096 2048";
     double before = real_ms();
-    reset_fixture(start + 7 * 60000, 251, 1, 250);
-    EXPECT_LOOP(real_ms() - before < 1000 && samples == 8);
+    EXPECT_SLOW_POLL(start + 7 * 60000, real_ms() - before < 1000 && samples == 8);
 
     /* Once the logger catches up, the next warnings arrive. A dropped
      * warning still started its minute and moved the RSS baseline. */
@@ -602,8 +584,7 @@ int main(void)
         assert(recv(log_fd, line, sizeof(line), MSG_DONTWAIT) == 1 && line[0] == 'x');
     assert(logged(NULL));
     statm = "4096 2560";
-    reset_fixture(start + 8 * 60000, 251, 1, 250);
-    EXPECT_LOOP(samples == 9 && logged("RSS grew 2048 KiB to 10240 KiB"));
+    EXPECT_SLOW_POLL(start + 8 * 60000, samples == 9 && logged("RSS grew 2048 KiB to 10240 KiB"));
     assert(logged("slow status 250 ms") && logged(NULL));
 
     close(log_fd);

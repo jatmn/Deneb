@@ -1485,32 +1485,21 @@ static lv_obj_t *review_example(bool archive)
     return render_review(true, archive);
 }
 
-static lv_obj_t *review_example_create(void) { return review_example(false); }
-
-const screen_ops_t screen_print_review_example = {
-    .name = "print.review", .create = review_example_create, .destroy = close_review,
-    .show_back = true
-};
+SCREEN_VARIANT(print_review, "print.review", review_example(false), close_review, true);
 #ifdef PRINT_SAVED_JOBS
-static lv_obj_t *saved_review_example(void)
+typedef enum { SAMPLE_REVIEW, SAMPLE_DELETE, SAMPLE_UNKNOWN } saved_sample_t;
+
+static lv_obj_t *saved_example(saved_sample_t sample)
 {
     saved_jobs = true;
     strcpy(selected_path, DENEB_SAVED_JOB_PREFIX "Bracket.gcode");
-    local_files = true;
-    return review_example(false);
-}
-
-static lv_obj_t *delete_example(void)
-{
-    saved_jobs = true;
-    strcpy(selected_path, DENEB_SAVED_JOB_PREFIX "Bracket.gcode");
-    return delete_layout();
-}
-
-static lv_obj_t *delete_unknown_example(void)
-{
-    lv_obj_t *page = delete_example();
-    show_delete_reason(DENEB_SAVED_DELETE_UNKNOWN, false);
+    if (sample == SAMPLE_REVIEW) {
+        local_files = true;
+        return review_example(false);
+    }
+    lv_obj_t *page = delete_layout();
+    if (sample == SAMPLE_UNKNOWN)
+        show_delete_reason(DENEB_SAVED_DELETE_UNKNOWN, false);
     return page;
 }
 
@@ -1521,24 +1510,13 @@ static void close_saved_example(void)
     selected_path[0] = '\0';
 }
 
-const screen_ops_t screen_saved_review_example = {
-    .name = "print.review", .create = saved_review_example, .destroy = close_saved_example,
-    .show_back = true
-};
-const screen_ops_t screen_saved_delete_example = {
-    .name = "print.delete", .create = delete_example, .destroy = close_saved_example
-};
-const screen_ops_t screen_saved_delete_unknown_example = {
-    .name = "print.delete", .create = delete_unknown_example, .destroy = close_saved_example
-};
+SCREEN_VARIANT(saved_review, "print.review", saved_example(SAMPLE_REVIEW), close_saved_example, true);
+SCREEN_VARIANT(saved_delete, "print.delete", saved_example(SAMPLE_DELETE), close_saved_example, false);
+SCREEN_VARIANT(saved_delete_unknown, "print.delete", saved_example(SAMPLE_UNKNOWN), close_saved_example, false);
 #endif
 #if defined(PRINT_SAVED_JOBS) && defined(PRINT_USB_MOUNT)
-static lv_obj_t *import_example_create(void) { return review_example(true); }
 
-const screen_ops_t screen_print_import_example = {
-    .name = "print.review", .create = import_example_create, .destroy = close_review,
-    .show_back = true
-};
+SCREEN_VARIANT(print_import, "print.review", review_example(true), close_review, true);
 #endif
 #endif
 
@@ -2157,50 +2135,29 @@ const screen_ops_t screen_print = {
 
 #if defined(BACKEND_COMM_STUB) && defined(PRINT_SAVED_JOBS)
 /* Draw the installed browser without starting a card or USB scan. */
-static lv_obj_t *browser_example(print_file_entry_t *entry)
+typedef enum { SAMPLE_USB, SAMPLE_FOLDER, SAMPLE_SAVED } browser_sample_t;
+
+static lv_obj_t *browser_example(browser_sample_t sample)
 {
+    static print_file_entry_t entries[] = {
+        [SAMPLE_USB] = { .name = "Lenses", .path = USB_PRINT_PREFIX "Lenses", .directory = true },
+        [SAMPLE_FOLDER] = { .name = "Macro Lens Cap.ufp", .path = USB_PRINT_PREFIX "Lenses/Macro Lens Cap.ufp" },
+        [SAMPLE_SAVED] = { .name = "Macro Lens Cap.gcode", .path = DENEB_SAVED_JOB_PREFIX "Macro Lens Cap.gcode" }
+    };
+    if (sample == SAMPLE_FOLDER)
+        strcpy(folder, "Lenses/");
+    if (sample == SAMPLE_SAVED)
+        saved_jobs = true;
     print_layout();
-    file_entries = entry;
+    file_entries = &entries[sample];
     file_count = 1;
     draw_file_list(NULL);
+    if (sample == SAMPLE_FOLDER)
+        lv_obj_send_event(file_buttons[0], LV_EVENT_CLICKED, NULL);
     return print_screen;
 }
 
-static lv_obj_t *usb_example(void)
-{
-    static print_file_entry_t directory = {
-        .name = "Lenses", .path = USB_PRINT_PREFIX "Lenses", .directory = true
-    };
-    return browser_example(&directory);
-}
-
-static lv_obj_t *folder_example(void)
-{
-    static print_file_entry_t file = {
-        .name = "Macro Lens Cap.ufp", .path = USB_PRINT_PREFIX "Lenses/Macro Lens Cap.ufp"
-    };
-    strcpy(folder, "Lenses/");
-    browser_example(&file);
-    lv_obj_send_event(file_buttons[0], LV_EVENT_CLICKED, NULL);
-    return print_screen;
-}
-
-static lv_obj_t *saved_example(void)
-{
-    static print_file_entry_t file = {
-        .name = "Macro Lens Cap.gcode", .path = DENEB_SAVED_JOB_PREFIX "Macro Lens Cap.gcode"
-    };
-    saved_jobs = true;
-    return browser_example(&file);
-}
-
-const screen_ops_t screen_print_usb_example = {
-    .name = "menu.print", .create = usb_example, .destroy = print_destroy, .show_back = true
-};
-const screen_ops_t screen_print_folder_example = {
-    .name = "menu.print", .create = folder_example, .destroy = print_destroy, .show_back = true
-};
-const screen_ops_t screen_saved_jobs_example = {
-    .name = "menu.print", .create = saved_example, .destroy = print_destroy, .show_back = true
-};
+SCREEN_VARIANT(print_usb, "menu.print", browser_example(SAMPLE_USB), print_destroy, true);
+SCREEN_VARIANT(print_folder, "menu.print", browser_example(SAMPLE_FOLDER), print_destroy, true);
+SCREEN_VARIANT(saved_jobs, "menu.print", browser_example(SAMPLE_SAVED), print_destroy, true);
 #endif

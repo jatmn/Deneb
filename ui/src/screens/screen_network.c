@@ -912,8 +912,6 @@ static lv_obj_t *time_sync_example(bool ethernet)
     return page;
 }
 
-static lv_obj_t *wifi_time_sync_example(void) { return time_sync_example(false); }
-static lv_obj_t *eth_time_sync_example(void) { return time_sync_example(true); }
 
 /* Only display the keyboard and choices. Never submit either form. */
 static lv_obj_t *keyboard_example(void)
@@ -941,19 +939,9 @@ static lv_obj_t *forget_example(void)
     return forget_create();
 }
 
-const screen_ops_t screen_wifi_keyboard_example = {
-    .name = "settings.network", .create = keyboard_example, .destroy = network_destroy, .show_back = true
-};
-const screen_ops_t screen_wifi_save_example = {
-    .name = "settings.network", .create = save_example, .destroy = network_destroy, .show_back = true
-};
-const screen_ops_t screen_wifi_forget_example = {
-    .name = "settings.network", .create = forget_example, .show_back = true
-};
-const screen_ops_t screen_wifi_time_sync_example = {
-    .name = "settings.network", .create = wifi_time_sync_example, .destroy = network_destroy, .show_back = true
-};
-const screen_ops_t screen_eth_time_sync_example = {
-    .name = "settings.network", .create = eth_time_sync_example, .destroy = network_destroy, .show_back = true
-};
+SCREEN_EXAMPLE(wifi_keyboard, "settings.network", keyboard_example, network_destroy, true);
+SCREEN_EXAMPLE(wifi_save, "settings.network", save_example, network_destroy, true);
+SCREEN_EXAMPLE(wifi_forget, "settings.network", forget_example, NULL, true);
+SCREEN_VARIANT(wifi_time_sync, "settings.network", time_sync_example(false), network_destroy, true);
+SCREEN_VARIANT(eth_time_sync, "settings.network", time_sync_example(true), network_destroy, true);
 #endif

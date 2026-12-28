@@ -3,7 +3,6 @@
 #include "../../common/tests/fixture_host.h"
 #ifdef TEST_PANEL_FINGERPRINT
 #include "tls_fingerprint.h"
-#include <signal.h>
 #endif
 
 #ifdef TEST_PANEL_FINGERPRINT

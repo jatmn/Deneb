@@ -3,8 +3,8 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
-const {expectFields, previewCertificate, signalExit, unusedPort} = require('./service_fixture.cjs');
-const os = require('node:os');
+const {fixtureRoot, countDescriptors, expectFields, previewCertificate,
+    signalExit, unusedPort} = require('./service_fixture.cjs');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
 const tls = require('node:tls');
@@ -12,7 +12,7 @@ const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 
-const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'deneb-preview-'));
+const cwd = fixtureRoot('deneb-preview-');
 const socketPath = socketAddress(cwd, 'preview.sock');
 const executable = process.argv[2];
 
@@ -71,7 +71,6 @@ async function dashboard(owner, lighttpd, openssl) {
     const proxy = spawn(lighttpd, ['-D', '-f', 'preview.conf'], {cwd});
     let log = '';
     proxy.stderr.on('data', chunk => { log += chunk; });
-    const descriptors = child => fs.readdirSync('/proc/' + child.pid + '/fd').length;
     try {
         for (let i = 0; i < 100 && proxy.exitCode === null && !log.includes('server started'); i++)
             await delay(20);
@@ -85,17 +84,17 @@ async function dashboard(owner, lighttpd, openssl) {
         try {
             await once(first, 'secureConnect');
             assert.equal(first.getProtocol(), 'TLSv1.3');
-            proxyBase = descriptors(proxy) - 1;
+            proxyBase = countDescriptors(proxy.pid) - 1;
         } finally {
             first.destroy();
         }
-        const apiBase = descriptors(owner);
+        const apiBase = countDescriptors(owner.pid);
         await previewTls(port, cert, fs.readFileSync(path.join(cwd, 'server.pem')), openssl);
         await clients('https://127.0.0.1:' + port, cert, {hold: 100, log: () => {}});
         let apiCount, proxyCount;
         for (let i = 0; i < 150; i++) {
-            apiCount = descriptors(owner);
-            proxyCount = descriptors(proxy);
+            apiCount = countDescriptors(owner.pid);
+            proxyCount = countDescriptors(proxy.pid);
             if (apiCount === apiBase && proxyCount === proxyBase) break;
             await delay(20);
         }

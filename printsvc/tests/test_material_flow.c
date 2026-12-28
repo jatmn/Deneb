@@ -9,7 +9,6 @@
 #include "material_workflow.h"
 #include "print_profile.h"
 #include "service_context.h"
-#include "status_state.h"
 
 #include <dirent.h>
 #include <math.h>
@@ -289,10 +288,8 @@ static void check_installed_macros(const char *dir)
         }
         assert(!fclose(f));
         while (*sent_lines()) {}
-        if (deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply))) {
-            fprintf(stderr, "%s: %s\n", entry->d_name, reply);
-            abort();
-        }
+        FAIL_FIXTURE_IF(deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)),
+                        "%s: %s\n", entry->d_name, reply);
         for (int i = 0; i < 64 && svc.gcode_queue_active; i++) {
             assert(deneb_gcode_control_poll(&svc) >= 0);
             ack();
@@ -384,8 +381,7 @@ int main(int argc, char **argv)
     FIXTURE_OUTPUT(char tools[] = "/tmp/deneb-material-nozzle-XXXXXX", mkdtemp(tools) && !setenv("PATH", tools, 1));
     set_nozzle(tools, "0.4");
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
-    deneb_print_service_init(&svc);
-    attach_controller(&svc, wire[0]);
+    init_with_controller(&svc, wire[0]);
     FOR_EACH_TEXT(refused_input,
         /* Extrusion in a batch, with a line number or after a comment */
         "GCODE<[\"G92 E0\",\"G1 E360 F90\"]", "GCODE<[\"n50g1e-1f60\"]",

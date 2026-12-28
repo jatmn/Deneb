@@ -5,6 +5,32 @@
 #include "fixture_host.h"
 #include <dirent.h>
 
+/* Blocking controller streams can split a frame. Retry only interrupted
+ * calls. EOF or a write that makes no progress is a failed exchange. */
+static inline void read_exact(int fd, void *data, size_t len)
+{
+    unsigned char *bytes = data;
+    for (size_t pos = 0; pos < len;) {
+        ssize_t n = read(fd, bytes + pos, len - pos);
+        if (n < 0 && errno == EINTR)
+            continue;
+        assert(n > 0);
+        pos += (size_t)n;
+    }
+}
+
+static inline void write_exact(int fd, const void *data, size_t len)
+{
+    const unsigned char *bytes = data;
+    for (size_t pos = 0; pos < len;) {
+        ssize_t n = write(fd, bytes + pos, len - pos);
+        if (n < 0 && errno == EINTR)
+            continue;
+        assert(n > 0);
+        pos += (size_t)n;
+    }
+}
+
 /* The scan itself holds a descriptor. Only the absolute resource report
  * subtracts it. Leak checks compare samples taken in the same way. */
 static inline unsigned count_fd_entries(bool include_dot_entries)

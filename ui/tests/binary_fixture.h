@@ -4,7 +4,6 @@
 
 #include "../../common/tests/fixture_host.h"
 #include <stddef.h>
-#include <stdint.h>
 
 /* Fill [first, limit) with identical jobs or update candidates. Use the
  * same pattern with mode 0 to remove the files this test owns. */

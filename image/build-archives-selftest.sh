@@ -1,29 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-#
-# Self-test for image/build-archives.sh and for the --host-cache and
-# --build-cache argument checks of image/build.sh.
-# Proves that the identity changes with the OpenWrt commit, a patch that
-# reaches the tools or the toolchain, a toolchain option and the work
-# directory, but not with a package option or with a patch to a package, to
-# the kernel of a target or to its image; that a patch whose paths cannot be
-# read counts as reaching the tools; that the build tree identity changes
-# with every patch; that
-# an archive written by another build, or an incomplete one, is not usable;
-# that the archive holds the install trees and stamp files but no toolchain
-# sources or objects; that a restore puts them back and refreshes the stamps;
-# that a stopped restore is noticed; that a failed write leaves the previous
-# archive in place; that the build tree archive also holds the kernel build
-# and the packages, but neither the key pair of the build nor the kernel's
-# file list, and that its identity carries every patch and the packages feed
-# commit; that its
-# restore makes the checkout older than the restored stamps without touching
-# the files image/build.sh writes for each build; and that image/build.sh
-# refuses a --host-cache or --build-cache inside --work-dir or --output-dir,
-# --incremental without --build-cache, and a work directory with a stopped
-# restore.
-#
-# usage: image/build-archives-selftest.sh
+# Exercise host and build tree cache identities, archive contents, interrupted
+# restores, failed writes and build.sh refusals in disposable checkouts.
 
 set -euo pipefail
 
@@ -115,7 +93,7 @@ check_patch() {
 
 check_diff() {
     printf '%b' "$2" > "$tmp/one.patch"
-    check_patch reaches "$1"
+    check_patch "${3:-reaches}" "$1"
 }
 
 # Exercise each path in its own patch. Preserve the literal components,
@@ -147,11 +125,10 @@ check_paths reaches '' package package/../tools/Makefile target/linux/ramips/ima
 write_patch "$tmp/one.patch" package/Makefile tools/Makefile package/base-files/Makefile
 check_patch reaches "a patch to a package and to tools/"
 # A new file and a deleted file name /dev/null on one side.
-printf -- '--- /dev/null\n+++ b/package/new/Makefile\n@@ -0,0 +1 @@\n+new\n--- a/package/old/Makefile\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n' > "$tmp/one.patch"
-check_patch outside "package files added and deleted"
-printf -- '--- /dev/null\n+++ b/tools/new/Makefile\n@@ -0,0 +1 @@\n+new\n' > "$tmp/one.patch"
-archive_patch_reaches_host_tools "$tmp/one.patch" ||
-    fail "a patch that adds a file under tools/ does not count as reaching the tools"
+check_diff "package files added and deleted" \
+    '--- /dev/null\n+++ b/package/new/Makefile\n@@ -0,0 +1 @@\n+new\n--- a/package/old/Makefile\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n' outside
+check_diff "added file under tools/" \
+    '--- /dev/null\n+++ b/tools/new/Makefile\n@@ -0,0 +1 @@\n+new\n'
 # A patch as "git format-patch" writes it.
 cat > "$tmp/one.patch" <<'PATCH'
 From 0123456789abcdef0123456789abcdef01234567 Mon Sep 17 00:00:00 2001
@@ -174,12 +151,11 @@ PATCH
 printf -- '-- \n2.43.0\n' >> "$tmp/one.patch"
 check_patch outside "a git format-patch for a package"
 # File times after the name, as "diff -u" writes them.
-printf -- '--- a/package/Makefile\t2026-01-01 00:00:00\n+++ b/package/Makefile\t2026-01-02 00:00:00\n@@ -1 +1 @@\n-old\n+new\n' > "$tmp/one.patch"
-check_patch outside "package patch with file times in the headers"
+check_diff "package patch with file times in the headers" \
+    '--- a/package/Makefile\t2026-01-01 00:00:00\n+++ b/package/Makefile\t2026-01-02 00:00:00\n@@ -1 +1 @@\n-old\n+new\n' outside
 # A removed line that looks like a file header can only add a path.
-printf -- '--- a/package/Makefile\n+++ b/package/Makefile\n@@ -1,2 +1 @@\n--- a/tools/Makefile\n keep\n' > "$tmp/one.patch"
-archive_patch_reaches_host_tools "$tmp/one.patch" ||
-    fail "a line that reads like a header for tools/ was not counted"
+check_diff "a removed line resembling a tools/ header" \
+    '--- a/package/Makefile\n+++ b/package/Makefile\n@@ -1,2 +1 @@\n--- a/tools/Makefile\n keep\n'
 # Treat patches with unreadable or ambiguous paths as host changes.
 check_diff "an empty patch" ''
 check_diff "a patch without file headers" 'no file header here\n'
@@ -248,17 +224,23 @@ printf 'tool\n' > "$work/staging_dir/host/bin/tool"
 printf 'compiler\n' > "$work/staging_dir/toolchain-test/bin/cc"
 : > "$work/staging_dir/toolchain-test/stamp/.gcc_installed"
 
+expect_state() {
+    local state
+    state=$(archive_state "$1" "$2" "$3") || fail "could not inspect $2 in $1"
+    [[ $state == "$4" ]] || fail "$2 in $1 reported $state, expected $4"
+}
+
 cache="$tmp/cache"
 mkdir -p "$cache"
-[ "$(archive_state "$cache" host-tools "$identity")" = missing ] || fail "an empty directory is not reported missing"
+expect_state "$cache" host-tools "$identity" missing
 
 # Both archives must include the toolchain stamps and compiler, reject
 # a different identity and leave only their tar and identity files.
 check_archive() {
     local dir=$1 kind=$2 wanted
     shift 2
-    [[ $(archive_state "$dir" "$kind" "$identity") == usable ]] || fail "unusable $kind"
-    [[ $(archive_state "$dir" "$kind" "$other_identity") == different ]] || fail "accepted another $kind build"
+    expect_state "$dir" "$kind" "$identity" usable
+    expect_state "$dir" "$kind" "$other_identity" different
     [[ -z $(find "$dir" -mindepth 1 ! -name "$kind.tar" ! -name "$kind.id") ]] || fail "extra $kind files"
     members=$(tar -tf "$dir/$kind.tar")
     for wanted in build_dir/host/m4-1.4.19/.built build_dir/toolchain-test/gcc-14.3.0/.built \
@@ -284,8 +266,7 @@ exclude_members 'large\.o|gcc-14\.3\.0/\.config' "archive holds toolchain build 
 # An archive without its identity file is incomplete.
 mkdir -p "$tmp/cache-incomplete"
 cp "$cache/host-tools.tar" "$tmp/cache-incomplete/"
-[ "$(archive_state "$tmp/cache-incomplete" host-tools "$identity")" = missing ] ||
-    fail "an archive without an identity file is not reported missing"
+expect_state "$tmp/cache-incomplete" host-tools "$identity" missing
 
 # 3. Restore into a fresh checkout. The stand-in for OpenWrt's
 # scripts/ext-tools.sh records how it is called.
@@ -297,15 +278,11 @@ printf '%s\n' "$*" >> ext-tools.log
 EOF
 chmod +x "$fresh/scripts/ext-tools.sh"
 
-if archive_extract_unfinished "$fresh"; then
-    fail "a work directory without a restore is reported as a stopped restore"
-fi
+expect_failure "a work directory without a restore is reported as a stopped restore" archive_extract_unfinished "$fresh"
 expect_failure "extracting a missing archive succeeded" archive_extract "$fresh" "$tmp/cache-empty" host-tools
 archive_extract_unfinished "$fresh" || fail "a failed restore left no mark in the work directory"
 archive_extract "$fresh" "$cache" host-tools || fail "extracting the archive failed"
-if archive_extract_unfinished "$fresh"; then
-    fail "a finished restore left its mark in the work directory"
-fi
+expect_failure "a finished restore left its mark in the work directory" archive_extract_unfinished "$fresh"
 host_tools_refresh_stamps "$fresh" || fail "refreshing the restored stamps failed"
 [ "$(cat "$fresh/staging_dir/toolchain-test/bin/cc")" = compiler ] || fail "the restore did not bring back the toolchain"
 [ -f "$fresh/build_dir/host/m4-1.4.19/.built" ] || fail "the restore did not bring back the host tool stamps"
@@ -329,9 +306,8 @@ expect_failure "a work directory without built tools produced an archive" host_t
     fail "a failed write left other files behind"
 
 host_tools_archive_write "$work" "$cache" "$other_identity" || fail "replacing the archive failed"
-[ "$(archive_state "$cache" host-tools "$other_identity")" = usable ] || fail "the replaced archive is not usable"
-[ "$(archive_state "$cache" host-tools "$identity")" = different ] ||
-    fail "the replaced archive is still usable by the previous build"
+expect_state "$cache" host-tools "$other_identity" usable
+expect_state "$cache" host-tools "$identity" different
 
 # 5. The build tree archive: a finished build on top of the tools above,
 # with the key pair OpenWrt makes for it and a copy of the private key where
@@ -353,8 +329,7 @@ printf 'library\n' > "$work/staging_dir/target-test/usr/lib/libexample.so"
 tree_cache="$tmp/tree-cache"
 mkdir -p "$tree_cache"
 expect_failure "a build without built packages produced a build tree archive" build_tree_archive_write "$work" "$tree_cache" "$identity"
-[ "$(archive_state "$tree_cache" build-tree "$identity")" = missing ] ||
-    fail "a failed build tree write left an archive"
+expect_state "$tree_cache" build-tree "$identity" missing
 [ -z "$(find "$tree_cache" -mindepth 1)" ] || fail "a failed build tree write left files behind"
 
 mkdir -p "$work/bin/targets/test"

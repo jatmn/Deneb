@@ -2,12 +2,9 @@
 #include "../../common/tests/fixture_host.h"
 #include "admin_settings.h"
 #include "background_action.h"
-#include "locale.h"
-#include "screen_mgr.h"
 #include "ui_theme.h"
 #include "lvgl_fixture.h"
 #include "settings_fixture.h"
-#include <stdatomic.h>
 
 extern const screen_ops_t screen_settings;
 const screen_ops_t screen_about, screen_admin, screen_digital_factory, screen_factory_reset,
@@ -34,8 +31,7 @@ static lv_obj_t *button(const char *key)
 
 static void visible(lv_obj_t *obj)
 {
-    lv_area_t rect;
-    lv_obj_get_coords(obj, &rect);
+    lv_area_t rect = widget_bounds(obj);
     assert(rect.x1 >= 0 && rect.x2 < 320 && rect.y1 >= UI_HEADER_H && rect.y2 < 240);
 }
 
@@ -57,10 +53,9 @@ static void wait_readback(int expected, bool warning)
     assert((find_label(on, LV_SYMBOL_OK) != NULL) == (expected == 1));
     if (expected >= 0) {
         lv_obj_t *chosen = expected ? on : off;
-        lv_area_t mark, text, bounds;
-        lv_obj_get_coords(find_label(chosen, LV_SYMBOL_OK), &mark);
-        lv_obj_get_coords(lv_obj_get_child(chosen, 0), &text);
-        EXPECT_AFTER(lv_obj_get_coords(chosen, &bounds), mark.x2 < text.x1 && text.x2 < bounds.x2);
+        lv_area_t mark = widget_bounds(find_label(chosen, LV_SYMBOL_OK));
+        lv_area_t text = widget_bounds(lv_obj_get_child(chosen, 0));
+        FIXTURE_RESULT(lv_area_t bounds, widget_bounds(chosen), mark.x2 < text.x1 && text.x2 < bounds.x2);
     }
     lv_obj_t *message = find_label(lv_screen_active(), locale_get("settings.save_unconfirmed"));
     assert((message != NULL) == warning);
@@ -146,8 +141,7 @@ int main(int argc, char **argv)
     lv_display_t *display = create_panel();
     setup_test_display(display, finish_frame);
     assert(!locale_init("en"));
-    screen_mgr_init();
-    screen_mgr_push(&screen_settings);
+    open_test_screen(&screen_settings);
     open_page("settings.startup_sound");
     EXPECT_SCREEN(wait_readback(0, false), access(STARTUP, F_OK));
     screen_mgr_pop();

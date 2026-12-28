@@ -331,9 +331,7 @@ int main(int argc, char **argv)
 #endif
     check_connect_timeout();
     df_destroy();
-    lv_display_delete(display);
-    locale_deinit();
-    lv_deinit();
+    close_panel(display);
     assert(unlink("uci") == 0 && unlink("uci-calls") == 0);
     assert(fchdir(cwd) == 0 && close(cwd) == 0 && rmdir(directory) == 0);
     return 0;

@@ -7,12 +7,6 @@
 #include "manual_request.h"
 #include "material_workflow.h"
 #include "plate.h"
-#include "print_profile.h"
-#include "status_state.h"
-
-#include <inttypes.h>
-#include <limits.h>
-#include <signal.h>
 
 static const char path[] = "change.gcode", settings[] = "change-settings";
 #define UUID "12345678-1234-4123-8123-123456789abc"
@@ -47,12 +41,9 @@ static void turn(long long ms)
 
 #define RUN_UNTIL(condition, ms) do { \
     for (int turns_ = 0; !(condition); turn(ms)) { \
-        if (++turns_ > 9000) { \
-            fprintf(stderr, "line %d: state %d, stage %d, last \"%s\", %s\n", __LINE__, \
-                    (int)svc.status.state, (int)svc.park.stage, \
-                    f.count ? f.log[f.count - 1] : "", svc.status.error.detail); \
-            abort(); \
-        } \
+        FAIL_FIXTURE_IF(++turns_ > 9000, "state %d, stage %d, last \"%s\", %s\n", \
+                        (int)svc.status.state, (int)svc.park.stage, \
+                        f.count ? f.log[f.count - 1] : "", svc.status.error.detail); \
     } \
 } while (0)
 
@@ -119,10 +110,7 @@ static void refused(int result, const char *reason)
 {
     size_t count = f.count;
     unsigned sent = svc.flow.sent_count;
-    if (result != -1 || !strstr(reply, reason)) {
-        fprintf(stderr, "expected \"%s\": %s\n", reason, reply);
-        abort();
-    }
+    FAIL_FIXTURE_IF(result != -1 || !strstr(reply, reason), "expected \"%s\": %s\n", reason, reply);
     assert(svc.flow.sent_count == sent && f.count == count);
 }
 
@@ -195,10 +183,7 @@ static void resume(void)
         held_back("loaded material not confirmed", DENEB_COMMAND_MATERIAL);
         fake_settings("");
     }
-    if (submit("RESUME<{}")) {
-        fprintf(stderr, "%s\n", reply);
-        abort();
-    }
+    FAIL_FIXTURE_IF(submit("RESUME<{}"), "%s\n", reply);
     no_resume("pause/resume already pending", -1);
     record_change();
     opened = false;
@@ -299,8 +284,7 @@ static void finish_and_compare(bool reference)
     size_t from = f.count;
     resume();
     pause_after("G0 X77");
-    double z = f.at[FAKE_Z];
-    assert(f.at[FAKE_X] == 5 && f.at[FAKE_Y] == 10 && z < 30); /* it parks again */
+    FIXTURE_RESULT(double z, f.at[FAKE_Z], f.at[FAKE_X] == 5 && f.at[FAKE_Y] == 10 && z < 30); /* it parks again */
     resume();
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE && !svc.finish_cleanup_pending, 50);
     if (reference) {
@@ -517,10 +501,8 @@ static void test_next_job(void)
 static void check_fault(const char *detail)
 {
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR, 50);
-    if (detail && strcmp(svc.status.error.detail, detail)) {
-        fprintf(stderr, "expected \"%s\": %s\n", detail, svc.status.error.detail);
-        abort();
-    }
+    FAIL_FIXTURE_IF(detail && strcmp(svc.status.error.detail, detail),
+                    "expected \"%s\": %s\n", detail, svc.status.error.detail);
     double fed = f.fed;
     EXPECT_AFTER(RUN_STEPS(20, turn(100)), f.fed == fed && !f.target[0]);
     EXPECT_FLAG(!svc.job_active && !svc.gcode_queue_active, true,
@@ -759,8 +741,7 @@ static void restart_service(void)
     svc.serial.fd = -1;
     svc.serial_ready = 0;
     deneb_print_service_close(&svc);
-    deneb_print_service_init(&svc);
-    attach_controller(&svc, wire);
+    init_with_controller(&svc, wire);
     svc.startup_heat_off = true; /* as main() does */
     assert(deneb_plate_restore(&svc, settings));
 }

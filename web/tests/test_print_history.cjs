@@ -2,8 +2,8 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
-const {localReply, pollEvery, startService, withFileSync} = require('./service_fixture.cjs');
-const os = require('node:os');
+const {expectReplies, fixtureRoot, localReply, pollEvery, startService,
+    withFileSync, writeFixture} = require('./service_fixture.cjs');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -12,12 +12,6 @@ const [apiBinary, writerBinary] = process.argv.slice(2);
 const children = [];
 
 const withinDeadline = pollEvery(10, 4000);
-
-function start(binary, args, cwd, mode) {
-    const run = startService(binary, args, cwd, {...process.env, DENEB_HISTORY_TEST_RENAME: mode}, true);
-    children.push(run);
-    return run;
-}
 
 async function getJobs(socketPath) {
     const {status, data} = await localReply({
@@ -47,36 +41,36 @@ function assertNewest(history, last) {
 }
 
 async function main() {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dh-'));
+    const root = fixtureRoot('dh-');
     const directory = path.join(root, 'tmp');
     const historyFile = path.join(directory, 'deneb-print-history.json');
     const fileMode = () => withFileSync(historyFile, 'r', fd => fs.fstatSync(fd).mode & 0o777);
     const socket = socketAddress(root, 'api.sock');
+    const start = (binary, args, mode) => startService(binary, args, root,
+        {...process.env, DENEB_HISTORY_TEST_RENAME: mode}, {captureOutput: true, children});
     try {
         fs.mkdirSync(directory);
         fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
         const limit = Number(execFileSync(writerBinary, ['limit'], { cwd: root, encoding: 'utf8' }));
-        start(apiBinary, [], root, 'normal');
+        start(apiBinary, [], 'normal');
         await withinDeadline('API socket did not start', () => fs.existsSync(socket));
         assert.deepEqual(await getJobs(socket), { current: null, pending: [], history: [] });
         // No interrupted print and no image settings directory yet.
         assert.deepEqual(await request(socket, 'GET', '/api/v1/deneb/notices'),
             { status: 200, body: { print_interrupted: null, update: null } });
-        for (const bad of ['{}', '{"notice":"resume"}', '{"notice":"update","review":""}',
-            '{"notice":"print_interrupted","review":"invalid"}'])
-            assert.equal((await request(socket, 'POST', '/api/v1/deneb/notices/dismiss', bad)).status, 400);
-        const dismissUpdate = review => request(socket, 'POST', '/api/v1/deneb/notices/dismiss',
-            JSON.stringify({notice: 'update', review}));
+        const dismiss = body => request(socket, 'POST', '/api/v1/deneb/notices/dismiss', body);
+        await expectReplies(400, dismiss, ['{}', '{"notice":"resume"}', '{"notice":"update","review":""}',
+            '{"notice":"print_interrupted","review":"invalid"}']);
+        const dismissUpdate = review => dismiss(JSON.stringify({notice: 'update', review}));
         assert.equal((await dismissUpdate()).status, 500);
         fs.mkdirSync(path.join(root, 'etc/deneb'), {recursive: true});
         assert.equal((await dismissUpdate('a'.repeat(64))).status, 409);
         assert.equal((await dismissUpdate()).status, 200); // Legacy idempotent dismissal.
         // The stub print service accepts the dismissal. It never resumes anything.
-        assert.deepEqual(await request(socket, 'POST', '/api/v1/deneb/notices/dismiss',
-            '{"notice":"print_interrupted"}'), { status: 200, body: { message: 'Dismissed' } });
+        assert.deepEqual(await dismiss('{"notice":"print_interrupted"}'), {status: 200, body: {message: 'Dismissed'}});
 
         const append = (first, count = 1, pause = 0, mode = 'normal') =>
-            start(writerBinary, [first, count, pause].map(String), root, mode);
+            start(writerBinary, [first, count, pause].map(String), mode);
         async function publish(first, count = 1, mode = 'normal') {
             const writer = append(first, count, 0, mode);
             assert.equal((await writer.done).code, mode === 'fail' ? 1 : 0, writer.log);
@@ -113,8 +107,7 @@ async function main() {
         const records = legacy.map((item) => JSON.stringify(item, null, 2));
         contents = ' \n[\n' + records.join(',\n') + '\n]\n' + ' '.repeat(limit);
         assert.ok(Buffer.byteLength(contents) > 65536);
-        const legacyFile = path.join(directory, 'legacy-history.json');
-        fs.writeFileSync(legacyFile, contents, { flag: 'wx', mode: 0o640 });
+        const legacyFile = writeFixture(directory, 'legacy-history.json', contents, { flag: 'wx', mode: 0o640 });
         fs.renameSync(legacyFile, historyFile);
         history = (await getJobs(socket)).history;
         assertNewest(history, 1399);

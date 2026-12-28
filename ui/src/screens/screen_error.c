@@ -152,9 +152,7 @@ const screen_ops_t screen_error = {
 
 #ifdef BACKEND_COMM_STUB
 /* Keep the catalog independent of the live status timer. */
-const screen_ops_t screen_error_example = {
-    .name = "error.title", .create = error_create, .destroy = error_destroy,
-};
+SCREEN_EXAMPLE(error, "error.title", error_create, error_destroy, false);
 
 void error_screen_show(const char *heading, const char *detail, const char *advice)
 {

@@ -16,8 +16,6 @@
 #endif
 #include "../../common/tests/fixture_file.h"
 #include <float.h>
-#include <limits.h>
-#include <pthread.h>
 
 #define READ_STATUS_SNAPSHOT(name) \
     deneb_printer_status_response_t name; \
@@ -95,8 +93,7 @@ static void expect_preview(const char *uuid, bool available)
 
 static void expire_status(void)
 {
-    state.last_update_ms -= DENEB_STATUS_STALE_MS;
-    assert(!backend_zmq_poll() && !state.connected);
+    EXPECT_AFTER(state.last_update_ms -= DENEB_STATUS_STALE_MS, !backend_zmq_poll() && !state.connected);
 }
 
 static void check_preview_after(void *pub, const char *status, const char *uuid, bool available)
@@ -193,19 +190,23 @@ static void publish_complete(void *pub, const char *fields, const char *extra)
     publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
 }
 
-static const char *next_event(uint64_t *previous, const char *scenario)
+static const char *checked_event(uint64_t *previous, bool require_new, const char *scenario)
 {
     size_t len;
     uint64_t revision;
     const char *event = backend_zmq_get_status_event(&len, &revision);
-    if (!event || revision <= *previous)
+    if (require_new && (!event || revision <= *previous))
         fprintf(stderr, "%s: expected a new status after revision %llu\n", scenario,
                 (unsigned long long)*previous);
-    assert(event && revision > *previous && len == strlen(event));
-    assert(len >= 3 && !strcmp(event + len - 3, "}\n\n"));
-    *previous = revision;
+    assert(event && (!require_new || revision > *previous));
+    assert(len >= 3 && len < STATUS_EVENT_CAP && len == strlen(event));
+    assert(!strcmp(event + len - 3, "}\n\n"));
+    if (previous)
+        *previous = revision;
     return event;
 }
+
+#define next_event(previous, scenario) checked_event(previous, true, scenario)
 
 static size_t read_rest(char rest[static DENEB_PRINTER_ROOT_CAP])
 {
@@ -261,10 +262,8 @@ static void expect_string(const char *json, const char *key, size_t limit, const
 {
     FIXTURE_OUTPUT(char value[128], limit <= sizeof(value));
     bool found = !deneb_json_get_value(json, key, value, limit);
-    if (found != (expected != NULL) || (found && strcmp(value, expected))) {
-        fprintf(stderr, "Unexpected %s in %s\n", key, json);
-        abort();
-    }
+    FAIL_FIXTURE_IF(found != (expected != NULL) || (found && strcmp(value, expected)),
+                    "Unexpected %s in %s\n", key, json);
 }
 
 static void test_job_material(void *pub, uint64_t *previous)
@@ -290,12 +289,8 @@ static void test_job_material(void *pub, uint64_t *previous)
             publish_complete(pub, "\"Ttot\":244,\"Tleft\":111", samples[i].fields);
         else
             expire_status();
-        size_t len;
-        uint64_t revision;
-        const char *event = backend_zmq_get_status_event(&len, &revision);
-        assert(event && len == strlen(event) && len >= 3 && !strcmp(event + len - 3, "}\n\n"));
-        EXPECT_WHEN(i < 3 || !state.connected, revision > *previous); /* A material-only change must invalidate the cached event. */
-        *previous = revision;
+        /* A material-only change must invalidate the cached event. */
+        const char *event = checked_event(previous, i < 3 || !state.connected, __func__);
 
         char rest[DENEB_PRINTER_ROOT_CAP];
         size_t n = read_rest(rest);
@@ -696,17 +691,19 @@ static void check_notice(void *pub, uint64_t *previous, const char *active, cons
         read_rest(rest);
         bool in_event = strstr(event, expected) != NULL;
         bool in_rest = strstr(rest, expected) != NULL;
-        if (in_event != (i == 1) || in_rest != (i == 1))
-            fprintf(stderr, "%s step %u: SSE %d REST %d\n", hint, i, in_event, in_rest);
-        assert(in_event == (i == 1));
-        assert(in_rest == (i == 1));
+        FAIL_FIXTURE_IF(in_event != (i == 1) || in_rest != (i == 1),
+                        "%s step %u: SSE %d REST %d\n", hint, i, in_event, in_rest);
     }
 }
 
 /* Cura takes Pause away for "pre_print" and "pausing". The other job routes
  * keep "printing". */
-static void check_cluster_job(const char *expected)
+static void check_cluster_job(void *pub, const char *req, const char *extra, const char *expected)
 {
+    publish_until(pub, fixture_text(256,
+        "10001<{\"manualId\":\"9\",\"manualState\":%d,\"req\":\"%s\","
+        "\"denebActive\":%s,\"file\":\"same.gcode\"%s}", (int)DENEB_MANUAL_COMPLETE,
+        req, expected ? "true" : "false", extra), DENEB_MANUAL_COMPLETE);
     deneb_print_job_summary_t job, plain;
     char json[1024], field[32];
     backend_zmq_get_job_summary(&plain);
@@ -722,22 +719,12 @@ static void check_cluster_job(const char *expected)
 
 static void test_cluster_job_states(void *pub)
 {
-    FOR_FIXTURE_ROWS(i, cases, (const struct {
-        const char *req, *extra, *expected;
-    }),
-        {DENEB_PRINT_REQ_PREPARE, ",\"pauseUnavailable\":true", "pre_print"},
-        {DENEB_PRINT_REQ_PREPARE, "", "printing"},
-        {DENEB_PRINT_REQ_PAUSING, "", "pausing"},
-        {DENEB_PRINT_REQ_PAUSED, "", "paused"},
-        {DENEB_PRINT_REQ_ABORTING, ",\"pauseUnavailable\":true", "printing"},
-        {DENEB_PRINT_REQ_IDLE, "", NULL},
-    ) {
-        publish_until(pub, fixture_text(256,
-            "10001<{\"manualId\":\"9\",\"manualState\":%d,\"req\":\"%s\","
-            "\"denebActive\":%s,\"file\":\"same.gcode\"%s}", (int)DENEB_MANUAL_COMPLETE,
-            cases[i].req, cases[i].expected ? "true" : "false", cases[i].extra), DENEB_MANUAL_COMPLETE);
-        check_cluster_job(cases[i].expected);
-    }
+    check_cluster_job(pub, DENEB_PRINT_REQ_PREPARE, ",\"pauseUnavailable\":true", "pre_print");
+    check_cluster_job(pub, DENEB_PRINT_REQ_PREPARE, "", "printing");
+    check_cluster_job(pub, DENEB_PRINT_REQ_PAUSING, "", "pausing");
+    check_cluster_job(pub, DENEB_PRINT_REQ_PAUSED, "", "paused");
+    check_cluster_job(pub, DENEB_PRINT_REQ_ABORTING, ",\"pauseUnavailable\":true", "printing");
+    check_cluster_job(pub, DENEB_PRINT_REQ_IDLE, "", NULL);
 }
 
 static void test_job_run(void *pub, uint64_t *previous)
@@ -805,10 +792,7 @@ static void test_worst_case_status_event(void)
     assert(deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route)) == 255);
 
     ++status_revision;
-    size_t full;
-    uint64_t revision;
-    const char *wire = backend_zmq_get_status_event(&full, &revision);
-    EXPECT_FLAG(wire && full < STATUS_EVENT_CAP && full == strlen(wire), true, !strcmp(wire + full - 3, "}\n\n"));
+    const char *wire = checked_event(NULL, false, __func__);
     if (strstr(wire, "\"job_material\"")) {
         expect_string(wire + strlen("data: "), "job_material", sizeof(state.job_material), state.job_material);
     }
@@ -1147,8 +1131,7 @@ static void expect_frame(void *peer, const char *expected)
 
 static void reply_to(void *peer, const char *frame, const char *reply)
 {
-    expect_frame(peer, frame);
-    assert(zmq_send(peer, reply, strlen(reply), 0) == (int)strlen(reply));
+    EXPECT_AFTER(expect_frame(peer, frame), zmq_send(peer, reply, strlen(reply), 0) == (int)strlen(reply));
 }
 
 static void *serve(void *socket)
@@ -1327,7 +1310,7 @@ static void test_pending_recovery(void)
     assert(send_pending(&shown, DENEB_COMMAND_VERB_ABORT) == DENEB_COMMAND_STALE);
     assert(send_pending(&shown, DENEB_PRINT_REQ_PREPARE) == DENEB_COMMAND_UNCONFIRMED);
     assert(send_pending(&shown, DENEB_COMMAND_VERB_ABORT) == 0);
-    assert(access(DENEB_PENDING_JOB_PATH, F_OK) < 0 && errno == ENOENT);
+    assert(fixture_missing(DENEB_PENDING_JOB_PATH));
 #ifndef TEST_WEB_BACKEND
     /* An upload, a USB job, a fault during that job, then manual heating. */
     for (int i = 0; i < 4; ++i) {
@@ -1344,7 +1327,7 @@ static void test_pending_recovery(void)
     assert(backend_stop_print() == DENEB_COMMAND_NOTHING_STOPPED);
     assert(!backend_is_stop_print_inflight() && !access(DENEB_PENDING_JOB_PATH, F_OK));
     assert(backend_stop_print() == 0 && backend_is_stop_print_inflight());
-    assert(access(DENEB_PENDING_JOB_PATH, F_OK) < 0 && errno == ENOENT);
+    assert(fixture_missing(DENEB_PENDING_JOB_PATH));
 #endif
     assert(!pthread_join(thread, NULL));
 #ifdef TEST_WEB_BACKEND
@@ -1370,10 +1353,8 @@ int main(void)
     deneb_printer_status_response_t startup;
     backend_zmq_get_printer_status_response(&startup);
     assert(!startup.connected && !startup.manual_action_allowed && !strcmp(startup.status_label, "offline"));
-    size_t len;
-    uint64_t revision;
-    const char *event = backend_zmq_get_status_event(&len, &revision);
-    assert(event && strstr(event, "\"connected\":false") && strstr(event, "\"status\":\"offline\""));
+    const char *event = checked_event(NULL, false, __func__);
+    assert(strstr(event, "\"connected\":false") && strstr(event, "\"status\":\"offline\""));
     assert(zmq_close(publisher) == 0);
     assert(zmq_close(responder) == 0);
     backend_zmq_deinit();

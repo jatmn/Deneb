@@ -246,9 +246,7 @@ static lv_obj_t *admin_example(void)
     return page;
 }
 
-const screen_ops_t screen_admin_example = {
-    .name = "settings.admin", .create = admin_example, .show_back = true
-};
+SCREEN_EXAMPLE(admin, "settings.admin", admin_example, NULL, true);
 #endif
 
 const screen_ops_t screen_admin = {

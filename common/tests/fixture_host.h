@@ -7,7 +7,12 @@
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
+#include <limits.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +29,35 @@
     result __real_##name(__VA_ARGS__); \
     result __wrap_##name(__VA_ARGS__)
 
+/* Model resource exhaustion without creating a worker. POSIX thread
+ * creation reports the error directly, without going through errno. */
+#define FAIL_WORKER_START_WHEN(condition) \
+    WRAP_HOST_CALL(int, pthread_create, pthread_t *thread, const pthread_attr_t *attr, \
+                   void *(*start)(void *), void *arg) \
+    { \
+        return (condition) ? EAGAIN : __real_pthread_create(thread, attr, start, arg); \
+    }
+
+/* Override one clock at whole-second precision. Keep other clocks and
+ * the callers' real deadlines running while the simulation is paused. */
+#define FIXTURE_CLOCK_OVERRIDE(id, enabled, seconds) \
+    WRAP_HOST_CALL(int, clock_gettime, clockid_t clock, struct timespec *now) \
+    { \
+        if (clock != (id) || !(enabled)) \
+            return __real_clock_gettime(clock, now); \
+        *now = (struct timespec){.tv_sec = (seconds)}; \
+        return 0; \
+    }
+
+/* Only evaluate diagnostic arguments on failure. Include the caller even
+ * when the same malformed input could be accepted in several scenarios. */
+#define FAIL_FIXTURE_IF(fault, format, ...) do { \
+    if (fault) { \
+        fprintf(stderr, "%s:%d: %s: " format, __FILE__, __LINE__, __func__, __VA_ARGS__); \
+        abort(); \
+    } \
+} while (0)
+
 /* Include the selected branch in failures without evaluating it again. */
 #define EXPECT_WHEN(condition, check) do { \
     if (condition) \
@@ -34,11 +68,7 @@
  * Keep the counter type and re-evaluate the upper bound on every pass. */
 #define EXPECT_RANGE(type, index, first, end, check) do { \
     for (type index = (first); index < (end); ++index) { \
-        if (!(check)) { \
-            fprintf(stderr, "%s:%d: %s: %s=%lld, expected %s\n", \
-                    __FILE__, __LINE__, __func__, #index, (long long)index, #check); \
-            abort(); \
-        } \
+        FAIL_FIXTURE_IF(!(check), "%s=%lld, expected %s\n", #index, (long long)index, #check); \
     } \
 } while (0)
 
@@ -127,31 +157,29 @@
 /* Report the observed flag when a related field disagrees. */
 #define EXPECT_FLAG(flag, expected, effect) EXPECT_RESULT(!!(flag), (expected), (effect))
 
-/* Do not print through a mismatched buffer or revisit it after the next check. */
+/* Locate the first wrong byte without dumping the reply or reading a
+ * buffer again after a subsequent operation might have changed it. */
+#define EXPECT_TEXT_EQ(field, expected) do { \
+    const char *fixture_actual = (field); \
+    const char *fixture_wanted = (expected); \
+    if (strcmp(fixture_actual, fixture_wanted)) { \
+        size_t offset = 0; \
+        while (fixture_actual[offset] && fixture_actual[offset] == fixture_wanted[offset]) \
+            ++offset; \
+        fprintf(stderr, "%s:%d: %s: %s differs from %s at byte %zu\n", \
+                __FILE__, __LINE__, __func__, #field, #expected, offset); \
+        abort(); \
+    } \
+} while (0)
 #define EXPECT_STRING(field, expected, effect) do { \
-    const char *fixture_text_value = (field); \
-    const char *fixture_text_expected = (expected); \
-    const bool fixture_matches = !strcmp(fixture_text_value, fixture_text_expected); \
-    if (!fixture_matches) \
-        fprintf(stderr, "%s:%d: %s: %s did not match %s\n", \
-                __FILE__, __LINE__, __func__, #field, #expected); \
-    assert(fixture_matches); \
-    const bool fixture_effect = !!(effect); \
-    if (!fixture_effect) \
-        fprintf(stderr, "%s:%d: %s: with %s matching %s, expected %s\n", \
-                __FILE__, __LINE__, __func__, #field, #expected, #effect); \
-    assert(fixture_effect); \
+    EXPECT_TEXT_EQ(field, expected); \
+    FAIL_FIXTURE_IF(!(effect), "with %s matching %s, expected %s\n", #field, #expected, #effect); \
 } while (0)
 
 /* Stringize the original predicate at the call site, before expansion of
  * constants such as SEEK_SET and protocol error codes. */
-#define CHECK_FIXTURE(condition, source, expected) do { \
-    if (!(condition)) { \
-        fprintf(stderr, "%s:%d: %s: %s, expected %s\n", \
-                __FILE__, __LINE__, __func__, source, expected); \
-        abort(); \
-    } \
-} while (0)
+#define CHECK_FIXTURE(condition, source, expected) \
+    FAIL_FIXTURE_IF(!(condition), "%s, expected %s\n", source, expected)
 
 /* Keep a checked result in the calling block for later steps. The same
  * predicate can guard many different calls, so identify its producer on
@@ -159,14 +187,6 @@
 #define FIXTURE_RESULT(binding, operation, check) \
     binding = (operation); \
     CHECK_FIXTURE((check), #binding " from " #operation, #check)
-
-/* Size the fill or copy from the destination buffer. */
-#define FIXTURE_FILL(type, name, size, byte) \
-    type name[size]; \
-    memset(name, byte, sizeof(name))
-#define FIXTURE_COPY(type, name, size, from) \
-    type name[size]; \
-    memcpy(name, from, sizeof(name))
 
 /* For output parameters include the destination type and array bound in
  * failures. Retain automatic storage and do not prefill unread bytes. */
@@ -190,6 +210,20 @@ static inline void close_fixture_pair(const int ends[2])
 {
     close(ends[0]);
     close(ends[1]);
+}
+
+/* A permissions or I/O failure is not evidence of removal. */
+static inline bool fixture_missing(const char *path)
+{
+    return access(path, F_OK) < 0 && errno == ENOENT;
+}
+
+static inline void expect_presence(const char *path, bool present)
+{
+    if (present)
+        assert(!access(path, F_OK));
+    else
+        assert(fixture_missing(path));
 }
 
 /* A failed lookup must stop the test before a metadata check can read
@@ -236,8 +270,7 @@ static inline void prepend_tools(const char *dir, const char *path)
     assert(path);
     size_t size = strlen(dir) + strlen(path) + 2;
     FIXTURE_RESULT(char *search, malloc(size), search);
-    checked_text(search, size, "%s:%s", dir, path);
-    assert(!setenv("PATH", search, 1));
+    EXPECT_AFTER(checked_text(search, size, "%s:%s", dir, path), !setenv("PATH", search, 1));
     free(search);
 }
 
@@ -275,6 +308,15 @@ static inline int fail_syscall(int error)
     errno = error;
     return -1;
 }
+
+/* A one-shot fault stays armed through unrelated calls. Consume it before
+ * setting errno, and never inspect the match while the fault is disarmed. */
+#define FAIL_ONCE_WHEN(armed, match, error) do { \
+    if ((armed) && (match)) { \
+        (armed) = false; \
+        return fail_syscall(error); \
+    } \
+} while (0)
 
 /* Keep the flags, permissions and choice of open function at the call site. */
 #define checked_fd(operation) fixture_descriptor((operation), #operation, __FILE__, __LINE__)

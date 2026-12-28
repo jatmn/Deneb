@@ -333,9 +333,5 @@ static lv_obj_t *example_create(void)
     return render_prompt(&prompt);
 }
 
-const screen_ops_t screen_print_conflict_example = {
-    .name = "print_conflict.title",
-    .create = example_create,
-    .destroy = conflict_destroy,
-};
+SCREEN_EXAMPLE(print_conflict, "print_conflict.title", example_create, conflict_destroy, false);
 #endif

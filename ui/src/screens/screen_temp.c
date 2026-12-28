@@ -407,9 +407,7 @@ static lv_obj_t *pending_example(void)
     return page;
 }
 
-const screen_ops_t screen_temp_pending_example = {
-    .name = "menu.temp", .create = pending_example, .destroy = temp_destroy, .show_back = true
-};
+SCREEN_EXAMPLE(temp_pending, "menu.temp", pending_example, temp_destroy, true);
 
 static lv_obj_t *unconfirmed_example(void)
 {
@@ -418,7 +416,5 @@ static lv_obj_t *unconfirmed_example(void)
     return page;
 }
 
-const screen_ops_t screen_temp_unconfirmed_example = {
-    .name = "menu.temp", .create = unconfirmed_example, .destroy = temp_destroy, .show_back = true
-};
+SCREEN_EXAMPLE(temp_unconfirmed, "menu.temp", unconfirmed_example, temp_destroy, true);
 #endif

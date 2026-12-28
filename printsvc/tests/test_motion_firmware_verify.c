@@ -7,10 +7,8 @@
 #undef NDEBUG
 #include <asm/ioctls.h>
 #include <asm/termbits.h>
-#include "../../common/tests/fixture_host.h"
+#include "../../common/tests/fixture_fd.h"
 #include <poll.h>
-#include <signal.h>
-#include <stdint.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 
@@ -138,30 +136,6 @@ static uint8_t checksum(const uint8_t *bytes, size_t len)
     return result;
 }
 
-static void read_exact(int fd, uint8_t *buf, size_t len)
-{
-    size_t pos = 0;
-    while (pos < len) {
-        ssize_t n = read(fd, buf + pos, len - pos);
-        if (n < 0 && errno == EINTR)
-            continue;
-        assert(n > 0);
-        pos += (size_t)n;
-    }
-}
-
-static void write_exact(int fd, const uint8_t *buf, size_t len)
-{
-    size_t pos = 0;
-    while (pos < len) {
-        ssize_t n = write(fd, buf + pos, len - pos);
-        if (n < 0 && errno == EINTR)
-            continue;
-        assert(n > 0);
-        pos += (size_t)n;
-    }
-}
-
 static void read_request_frame(int fd, uint8_t *seq_out, uint8_t *body_out, size_t *len_out)
 {
     uint8_t hdr[5];
@@ -180,8 +154,7 @@ static void expect_request(int fd, uint8_t sequence, const uint8_t *payload, siz
     uint8_t body[10 + 256];
     size_t got_len = 0;
     EXPECT_AFTER(read_request_frame(fd, &got_seq, body, &got_len), got_seq == sequence);
-    assert(got_len == len);
-    assert(memcmp(body, payload, len) == 0);
+    EXPECT_RESULT(got_len, len, memcmp(body, payload, len) == 0);
 }
 
 static void reply(int fd, uint8_t sequence, const uint8_t *data, size_t len,
@@ -782,11 +755,8 @@ static void collect_child(pid_t child, int output_fd, const char *expected, int 
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
     bool ok = exact_match ? (strcmp(diagnostic, expected) == 0)
                           : (strstr(diagnostic, expected) != NULL);
-    if (!ok || code != exit_code) {
-        fprintf(stderr, "Wanted exit %d and %sGot exit %d and %s",
-                exit_code, expected, code, diagnostic);
-        abort();
-    }
+    FAIL_FIXTURE_IF(!ok || code != exit_code,
+                    "Wanted exit %d and %sGot exit %d and %s", exit_code, expected, code, diagnostic);
 }
 
 enum { image_input = 3, reset_input = 4, cache_input = 5 };
@@ -848,7 +818,8 @@ static size_t queued_bytes(int fd)
 /* Leave exactly one byte free so assertion succeeds but release must wait. */
 static size_t prefill_reset_pipe(int reset_pipe[2], uint8_t value)
 {
-    FIXTURE_FILL(uint8_t, fill, 4096, value);
+    uint8_t fill[4096];
+    memset(fill, value, sizeof(fill));
     size_t prefilled = 0;
     for (;;) {
         ssize_t n = write(reset_pipe[1], fill, sizeof(fill));
@@ -910,8 +881,7 @@ static socket_fds_t open_socket_fds(enum reset_source reset_mode)
     assert(pipe(fds.output) == 0);
     if (reset_mode == RESET_LINE)
         open_reset_line(fds.reset);
-    else if (reset_mode != NO_RESET)
-        assert(pipe(fds.reset) == 0);
+    else EXPECT_WHEN(reset_mode != NO_RESET, pipe(fds.reset) == 0);
     /* Moving the image onto fd 3 must not consume either end of the reset line. */
     assert(reset_mode == NO_RESET || (fds.reset[0] > image_input && fds.reset[1] > image_input));
     return fds;
@@ -969,8 +939,7 @@ static void run_socket_case_ex(const char *binary, const char *const *args,
     expect_eof_and_close(fds.peer[0]);
     if (reset_mode == RESET_LINE)
         expect_eof_and_close(fds.reset[0]);
-    else if (reset_mode == RESET_READ_ONLY)
-        assert(close(fds.reset[1]) == 0);
+    else EXPECT_WHEN(reset_mode == RESET_READ_ONLY, close(fds.reset[1]) == 0);
     EXPECT_WHEN(cache_mode == CACHE_PIPE, close(fds.receipt[0]) == 0);
     collect_child(child, fds.output[0], expected, exit_code, exact_match);
 }
@@ -1028,18 +997,33 @@ static int open_test_pty(const char **slave_name, int *shared_slave)
     return master;
 }
 
-static void run_pty_case_ex(const char *binary, const char *const *extra_args,
-                            const char *image_path, bool attach_reset,
-                            const char *cache_path, const char *cwd_dir,
-                            const char *fail_dir_fsync,
-                            int slave_open_flags, bool hold_printsvc_lock,
-                            sim_mode_t sim_mode, const char *expected, int exit_code)
+static void select_fault(const char *name, const char *value)
+{
+    if (value)
+        assert(setenv(name, value, 1) == 0);
+    else
+        assert(!unsetenv(name));
+}
+
+/* Share launch arguments only. Each scenario opens and checks its own PTY. */
+typedef struct {
+    const char *binary;
+    const char *const *args;
+    const char *image;
+    const char *dir;
+    const char *cache;
+    bool reset, read_only, busy;
+} pty_fixture_t;
+
+static void run_pty_case(const pty_fixture_t *peer, const char *fail_dir_fsync,
+                         sim_mode_t sim_mode, const char *expected, int exit_code)
 {
     const char *slave_name;
+    bool uart_failure = sim_mode == SIM_STOCK_UART_FAILURE || sim_mode == SIM_INSTALLED_UART_FAILURE;
     int master = open_test_pty(&slave_name, NULL);
 
     deneb_serial_transport_t held_serial;
-    if (hold_printsvc_lock) {
+    if (peer->busy) {
         assert(deneb_serial_open(&held_serial, slave_name, 250000) == 0);
         /* A second deneb_serial_open on the same TTY must also fail closed. */
         deneb_serial_transport_t second_serial;
@@ -1050,7 +1034,7 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
     int ready_pipe[2];
     int reset_pipe[2] = { -1, -1 };
     EXPECT_RESULT(pipe(output), 0, pipe2(ready_pipe, O_CLOEXEC) == 0);
-    if (attach_reset)
+    if (peer->reset)
         open_reset_line(reset_pipe);
 
     pid_t child = fixture_fork();
@@ -1058,45 +1042,37 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
         close(master);
         close(output[0]);
         close(ready_pipe[0]);
-        if (cwd_dir && chdir(cwd_dir) != 0)
+        if (peer->dir && chdir(peer->dir) != 0)
             _exit(126);
-        if (sim_mode == SIM_INSTALLED_FOREIGN_DIR)
-            assert(setenv("DENEB_TEST_FOREIGN_DIR", "1", 1) == 0);
-        else
-            unsetenv("DENEB_TEST_FOREIGN_DIR");
-        if (fail_dir_fsync)
-            setenv("DENEB_TEST_FAIL_DIR_FSYNC", fail_dir_fsync, 1);
-        else
-            unsetenv("DENEB_TEST_FAIL_DIR_FSYNC");
-        if (sim_mode == SIM_STOCK_UART_FAILURE || sim_mode == SIM_INSTALLED_UART_FAILURE)
-            assert(setenv("DENEB_TEST_FAIL_UART_RESTORE", "1", 1) == 0);
-        else
-            unsetenv("DENEB_TEST_FAIL_UART_RESTORE");
-        connect_verifier(open(slave_name, slave_open_flags | O_NOCTTY), output[1], image_path);
-        connect_reset(reset_pipe, attach_reset ? RESET_LINE : NO_RESET);
-        if (cache_path) {
-            move_fd(open(cache_path, O_RDWR), cache_input);
+        select_fault("DENEB_TEST_FOREIGN_DIR", sim_mode == SIM_INSTALLED_FOREIGN_DIR ? "1" : NULL);
+        select_fault("DENEB_TEST_FAIL_DIR_FSYNC", fail_dir_fsync);
+        select_fault("DENEB_TEST_FAIL_UART_RESTORE", uart_failure ? "1" : NULL);
+        int access_mode = peer->read_only ? O_RDONLY : O_RDWR;
+        connect_verifier(open(slave_name, access_mode | O_NOCTTY), output[1], peer->image);
+        connect_reset(reset_pipe, peer->reset ? RESET_LINE : NO_RESET);
+        if (peer->cache) {
+            move_fd(open(peer->cache, O_RDWR), cache_input);
         } else {
             close(cache_input);
         }
-        exec_verifier(binary, extra_args);
+        exec_verifier(peer->binary, peer->args);
     }
 
     repair.verifier = child;
     close(output[1]);
     close(ready_pipe[1]);
-    if (attach_reset)
+    if (peer->reset)
         close(reset_pipe[1]);
 
     /* Wait until child opened the PTY slave and reached execv (O_CLOEXEC closes ready_pipe). */
     expect_eof_and_close(ready_pipe[0]);
     EXPECT_WHEN(sim_mode == SIM_PTY_PROBE_BROKEN_PIPE, close(output[0]) == 0);
 
-    bool expect_session = !hold_printsvc_lock && slave_open_flags == O_RDWR &&
+    bool expect_session = !peer->busy && !peer->read_only &&
                           sim_mode != SIM_INSTALLED_PREFLIGHT && sim_mode != SIM_INSTALLED_FOREIGN_DIR;
     if (expect_session) {
-        simulate_bootloader(master, sim_mode, attach_reset ? reset_pipe[0] : -1,
-                            image_path, sim_mode >= SIM_INSTALLED_VERIFY ? cwd_dir : cache_path);
+        simulate_bootloader(master, sim_mode, peer->reset ? reset_pipe[0] : -1,
+                            peer->image, sim_mode >= SIM_INSTALLED_VERIFY ? peer->dir : peer->cache);
         if (sim_mode == SIM_PTY_DISCONNECT) {
             assert(close(master) == 0);
             master = -1;
@@ -1110,10 +1086,10 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
     }
 
     /* Verify original TTY termios2 settings were restored before exit. */
-    if (!hold_printsvc_lock && master >= 0 && exit_code != POWER_CUT) {
+    if (!peer->busy && master >= 0 && exit_code != POWER_CUT) {
         int slave_check = checked_fd(open(slave_name, O_RDWR | O_NOCTTY));
         FIXTURE_OUTPUT(struct termios2 tio, ioctl(slave_check, TCGETS2, &tio) == 0);
-        if (sim_mode == SIM_STOCK_UART_FAILURE || sim_mode == SIM_INSTALLED_UART_FAILURE)
+        if (uart_failure)
             assert(tio.c_ispeed == 250000 && tio.c_ospeed == 250000);
         else
             assert(tio.c_ispeed == 9600 && tio.c_ospeed == 19200 && (tio.c_lflag & ECHOK));
@@ -1122,13 +1098,13 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
         assert(close(slave_check) == 0);
     }
 
-    if (attach_reset) {
+    if (peer->reset) {
         if (!expect_session) {
             FIXTURE_RESULT(char unexpected, 0, read(reset_pipe[0], &unexpected, 1) == 0);
         }
         assert(close(reset_pipe[0]) == 0);
     }
-    if (hold_printsvc_lock)
+    if (peer->busy)
         deneb_serial_close(&held_serial);
     if (master >= 0) {
         struct pollfd pfd = { .fd = master, .events = POLLIN };
@@ -1139,20 +1115,10 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
     }
 }
 
-/* Share launch arguments only. Each scenario opens and checks its own PTY. */
-typedef struct {
-    const char *binary;
-    const char *const *args;
-    const char *image;
-    const char *dir;
-    bool reset;
-} pty_fixture_t;
-
-static void run_pty_case(const pty_fixture_t *peer, const char *sync_fault,
-                         sim_mode_t mode, const char *expected, int exit_code)
+static void expect_busy_pty(pty_fixture_t peer, sim_mode_t mode)
 {
-    run_pty_case_ex(peer->binary, peer->args, peer->image, peer->reset, NULL,
-                    peer->dir, sync_fault, O_RDWR, false, mode, expected, exit_code);
+    peer.busy = true;
+    run_pty_case(&peer, NULL, mode, "Controller serial device is busy\n", 11);
 }
 
 static void write_image(const char *path, const char *image, size_t size)
@@ -1258,9 +1224,9 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     int root = checked_fd(open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     const char *refused = "Cannot create first controller receipt\n";
     const char *exists = "Controller receipt or staging file already exists\n";
-    const pty_fixture_t installed = {binary, args, hex, dir, true};
-    run_pty_case_ex(binary, args, wrong_hex, true, NULL, dir, NULL, O_RDWR, false,
-                    SIM_INSTALLED_PREFLIGHT, "Expected the installed controller image\n", 3);
+    const pty_fixture_t installed = {binary, args, hex, dir, .reset = true};
+    run_pty_case(&(pty_fixture_t){binary, args, wrong_hex, dir, .reset = true}, NULL,
+                 SIM_INSTALLED_PREFLIGHT, "Expected the installed controller image\n", 3);
     assert(symlinkat(".", root, "receipt-dir") == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14);
     EXPECT_RESULT(unlinkat(root, "receipt-dir", 0), 0, mkdirat(root, "receipt-dir", 0700) == 0);
@@ -1272,19 +1238,13 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     run_pty_case(&installed, NULL, SIM_INSTALLED_FOREIGN_DIR, refused, 14);
     char path[4096];
     fixture_length(path, "%s/receipt-dir/motion-controller-firmware.sha256", dir);
-    FOR_FIXTURE_ROWS(i, failures, (static const struct {
-        sim_mode_t mode;
-        int status;
-        const char *message;
-    }),
-        { SIM_INSTALLED_BAD_PADDING, 10, bad_padding },
-        { SIM_INSTALLED_BAD_IDENTITY, 5, wrong_signature },
-        { SIM_INSTALLED_BAD_LEAVE, 9, bad_reply },
-        { SIM_INSTALLED_UART_FAILURE, 15, "Controller UART settings restoration failed\n" },
-    ) {
-        run_pty_case(&installed, NULL, failures[i].mode, failures[i].message, failures[i].status);
-        assert(access(path, F_OK) < 0 && errno == ENOENT);
-    }
+#define EXPECT_NO_RECEIPT(mode, code, message) \
+    EXPECT_AFTER(run_pty_case(&installed, NULL, mode, message, code), fixture_missing(path))
+    EXPECT_NO_RECEIPT(SIM_INSTALLED_BAD_PADDING, 10, bad_padding);
+    EXPECT_NO_RECEIPT(SIM_INSTALLED_BAD_IDENTITY, 5, wrong_signature);
+    EXPECT_NO_RECEIPT(SIM_INSTALLED_BAD_LEAVE, 9, bad_reply);
+    EXPECT_NO_RECEIPT(SIM_INSTALLED_UART_FAILURE, 15, "Controller UART settings restoration failed\n");
+#undef EXPECT_NO_RECEIPT
     const char *stage = "receipt-dir/.motion-controller-firmware.sha256.new";
     struct stat st;
     /* A staging file alone is no receipt and does not stop the check. A link
@@ -1302,7 +1262,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14);
     assert(unlinkat(root, stage, AT_REMOVEDIR) == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_STAGE_RACE, exists, 17);
-    EXPECT_RESULT(unlinkat(root, stage, 0), 0, access(path, F_OK) < 0 && errno == ENOENT);
+    EXPECT_RESULT(unlinkat(root, stage, 0), 0, fixture_missing(path));
     assert(symlink("missing", path) == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17);
     assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
@@ -1311,7 +1271,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     assert(unlink(path) == 0);
     run_pty_case(&installed, "file", SIM_INSTALLED_VERIFY, refused, 14);
-    assert(access(path, F_OK) < 0 && errno == ENOENT);
+    assert(fixture_missing(path));
     assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
 
     /* A stopped verifier may leave even a complete digest in staging. It
@@ -1345,8 +1305,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     }
 
     run_pty_case(&installed, "interrupt", SIM_INSTALLED_VERIFY, readback_ok, 0);
-    expect_receipt(hex, path, hash, DENEB_MOTION_FW_CACHE_MATCH);
-    assert(unlink(path) == 0);
+    EXPECT_AFTER(expect_receipt(hex, path, hash, DENEB_MOTION_FW_CACHE_MATCH), unlink(path) == 0);
     run_pty_case(&installed, "1", SIM_INSTALLED_VERIFY,
                  "Controller receipt published but directory sync failed\n", 16);
     expect_receipt(hex, path, hash, DENEB_MOTION_FW_CACHE_MATCH);
@@ -1372,8 +1331,8 @@ static void run_repair(const char *binary, const char *operation, const char *he
     repair.resets = repair.programs = repair.reads = repair.leaves = 0;
     repair.held = false;
     repair.longest_hold = 0;
-    run_pty_case_ex(binary, args, hex, true, NULL, dir, fsync_fault, O_RDWR, false,
-                    SIM_REPAIR, expected, exit_code);
+    run_pty_case(&(pty_fixture_t){binary, args, hex, dir, .reset = true}, fsync_fault,
+                 SIM_REPAIR, expected, exit_code);
     /* Firmware that failed the check never runs: the controller stays in
      * reset. One that passed is started, and was the only one. */
     EXPECT_WHEN(exit_code != POWER_CUT, repair.held == (repair.resets > 0 && repair.leaves == 0));
@@ -1426,24 +1385,18 @@ static void installed_repair_tests(const char *writer, const char *plain,
 
     /* None of these is a confirmed mismatch, or the attempt cannot be
      * recorded. Nothing is written and no attempt is used up. */
-    FOR_FIXTURE_ROWS(i, refused, (static const struct {
-        repair_faults_t fault;
-        const char *fsync_fault;
-        int status;
-        const char *message;
-    }),
-        { { .changed_read = 400 }, NULL, 19, "Controller readback is not repeatable\n" },
-        { { .other_chip = 1 }, NULL, 5, wrong_signature },
-        { { .other_chip = 2 }, NULL, 5, wrong_signature },
-        { { .silent_session = 2 }, NULL, 6, timeout_message },
-        { { 0 }, "file", 21, "Cannot record the controller write attempt\n" },
-        { { 0 }, "1", 21, "Cannot record the controller write attempt\n" },
-    ) {
-        run_repair(binary, write, hex, dir, refused[i].fsync_fault, refused[i].fault,
-                   refused[i].message, refused[i].status);
-        assert(repair.programs == 0 && repair.leaves == 0 && count_marks(root) == 0);
-        assert(memcmp(flash, other, sizeof(flash)) == 0);
-    }
+#define EXPECT_REFUSED_REPAIR(fault, sync, code, message) do { \
+    run_repair(binary, write, hex, dir, sync, (repair_faults_t){fault}, message, code); \
+    assert(repair.programs == 0 && repair.leaves == 0 && count_marks(root) == 0); \
+    assert(memcmp(flash, other, sizeof(flash)) == 0); \
+} while (0)
+    EXPECT_REFUSED_REPAIR(.changed_read = 400, NULL, 19, "Controller readback is not repeatable\n");
+    EXPECT_REFUSED_REPAIR(.other_chip = 1, NULL, 5, wrong_signature);
+    EXPECT_REFUSED_REPAIR(.other_chip = 2, NULL, 5, wrong_signature);
+    EXPECT_REFUSED_REPAIR(.silent_session = 2, NULL, 6, timeout_message);
+    EXPECT_REFUSED_REPAIR(0, "file", 21, "Cannot record the controller write attempt\n");
+    EXPECT_REFUSED_REPAIR(0, "1", 21, "Cannot record the controller write attempt\n");
+#undef EXPECT_REFUSED_REPAIR
     /* Both readbacks match the carried firmware after all. That is the proof
      * of the ordinary check, twice: the receipt follows, without a write. */
     memcpy(flash, carried, sizeof(carried));
@@ -1482,7 +1435,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     ) {
         memcpy(flash, other, sizeof(flash));
         run_repair(binary, write, hex, dir, NULL, cuts[i].fault, "", POWER_CUT);
-        assert(access(receipt, F_OK) < 0 && errno == ENOENT);
+        assert(fixture_missing(receipt));
         assert(count_marks(root) == 1);
         if (cuts[i].differs) {
             run_repair(binary, verify, hex, dir, NULL, none, cuts[i].differs, 10);
@@ -1495,8 +1448,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
         assert(repair.leaves == 1 && count_marks(root) == 0);
         EXPECT_RESULT(memcmp(flash, carried, sizeof(carried)), 0,
             memcmp(flash + REPAIR_BYTES, other + REPAIR_BYTES, sizeof(flash) - REPAIR_BYTES) == 0);
-        expect_receipt(hex, receipt, hash, DENEB_MOTION_FW_CACHE_MATCH);
-        assert(unlink(receipt) == 0);
+        EXPECT_AFTER(expect_receipt(hex, receipt, hash, DENEB_MOTION_FW_CACHE_MATCH), unlink(receipt) == 0);
     }
 
     /* Cut the power while the receipt of a finished write is published, on
@@ -1522,13 +1474,12 @@ static void installed_repair_tests(const char *writer, const char *plain,
         if (publications[i].staged >= 0) {
             assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
                    st.st_size == publications[i].staged);
-            assert(access(receipt, F_OK) < 0 && errno == ENOENT);
+            assert(fixture_missing(receipt));
             run_repair(binary, verify, hex, dir, NULL, none, readback_ok, 0);
             assert(repair.programs == 0 && count_marks(root) == 0);
         }
         assert(fstatat(root, stage, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT);
-        expect_receipt(hex, receipt, hash, DENEB_MOTION_FW_CACHE_MATCH);
-        assert(unlink(receipt) == 0);
+        EXPECT_AFTER(expect_receipt(hex, receipt, hash, DENEB_MOTION_FW_CACHE_MATCH), unlink(receipt) == 0);
     }
     /* The last one had its receipt, so nothing cleared its marks. */
     assert(count_marks(root) == 3);
@@ -1550,7 +1501,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
     assert(repair.programs == 7 && repair.leaves == 0 && count_marks(root) == 3);
     run_repair(binary, write, hex, dir, NULL, none, "All controller write attempts are used up\n", 20);
     assert(repair.resets == 0 && count_marks(root) == 3);
-    assert(access(receipt, F_OK) < 0 && errno == ENOENT);
+    assert(fixture_missing(receipt));
 
     /* A controller that turns out right still gets its receipt, which ends
      * the count. */
@@ -1658,12 +1609,11 @@ int main(int argc, char **argv)
     if (argc >= 6) {
         const char *refresh[] = { "--program-stock", NULL };
         const char *recover[] = { "--recover-stock", NULL };
-        const pty_fixture_t stock = {argv[5], refresh, argv[3], NULL, true};
-        const pty_fixture_t recovery = {argv[5], recover, argv[3], NULL, true};
+        const pty_fixture_t stock = {argv[5], refresh, argv[3], NULL, .reset = true};
+        const pty_fixture_t recovery = {argv[5], recover, argv[3], NULL, .reset = true};
         run_offline(argv[5], recover, image_path, NO_RESET,
                     "Expected the pinned stock application\n", 3, true);
-        run_pty_case_ex(argv[5], refresh, argv[3], true, NULL, NULL, NULL, O_RDWR, true,
-                        SIM_STOCK_REFRESH, "Controller serial device is busy\n", 11);
+        expect_busy_pty(stock, SIM_STOCK_REFRESH);
         run_pty_case(&stock, NULL, SIM_STOCK_PADDING_BEFORE, bad_padding, 10);
         run_pty_case(&stock, NULL, SIM_STOCK_REFRESH, program_ok, 0);
         run_pty_case(&stock, NULL, SIM_STOCK_PRECHECK_TIMEOUT, timeout_message, 6);
@@ -1680,12 +1630,11 @@ int main(int argc, char **argv)
     }
     if (argc >= 5) {
         const char *probe_args[] = { "--probe", NULL };
-        const pty_fixture_t probe = {argv[4], probe_args, image_path, NULL, true};
+        const pty_fixture_t probe = {argv[4], probe_args, image_path, NULL, .reset = true};
         run_pty_case(&probe, NULL, SIM_PTY_PROBE,
                      "ATmega2560 signature matched\n"
                      "ATmega2560 application image bytes verified by readback\n", 0);
-        run_pty_case_ex(argv[4], probe_args, image_path, true, NULL, NULL, NULL, O_RDWR, true,
-                        SIM_PTY_PROBE, "Controller serial device is busy\n", 11);
+        expect_busy_pty(probe, SIM_PTY_PROBE);
         run_pty_case(&probe, NULL, SIM_PTY_PROBE_ENTER_LOST, timeout_message, 6);
         run_pty_case(&probe, NULL, SIM_PTY_PROBE_ENTER_CORRUPT, bad_reply, 9);
         run_pty_case(&probe, NULL, SIM_PTY_PROBE_BROKEN_PIPE, NULL, 0);
@@ -1749,29 +1698,28 @@ int main(int argc, char **argv)
 
     /* Real Linux PTY serial transport, reset GPIO pulse, noise/retry, and flock exclusion. */
     const char *pty_read_args[] = { "--baud", "115200", "--reset", NULL };
-    run_pty_case_ex(binary, pty_read_args, image_path, true, NULL, NULL, NULL, O_RDWR, false,
-                    SIM_PTY_READ_RETRY_NOISE, readback_ok, 0);
+    const pty_fixture_t tty_read = {binary, pty_read_args, image_path, .reset = true};
+    run_pty_case(&tty_read, NULL, SIM_PTY_READ_RETRY_NOISE, readback_ok, 0);
 
     write_image(cache_path, hash, strlen(hash));
     expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH);
     const char *pty_write_args[] = { "--write-flash", "--cache-fd", "--baud", "250000", NULL };
-    run_pty_case_ex(binary, pty_write_args, image_path, false, cache_path, NULL, NULL, O_RDWR, false,
-                    SIM_WRITE_OK_COMPACT, program_ok, 0);
+    const pty_fixture_t tty_write = {binary, pty_write_args, image_path, .cache = cache_path};
+    run_pty_case(&tty_write, NULL, SIM_WRITE_OK_COMPACT, program_ok, 0);
     expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_PROGRAM_REQUIRED);
 
     /* Mutual exclusion: when deneb_serial_open holds the PTY, programmer fails closed. */
-    run_pty_case_ex(binary, pty_read_args, image_path, true, NULL, NULL, NULL, O_RDWR, true,
-                    SIM_PTY_READ_RETRY_NOISE, "Controller serial device is busy\n", 11);
+    expect_busy_pty(tty_read, SIM_PTY_READ_RETRY_NOISE);
 
     check_verifier_lock(binary, image_path, tmp);
 
     /* Read-only TTY descriptor must fail closed. */
-    run_pty_case_ex(binary, NULL, image_path, false, NULL, NULL, NULL, O_RDONLY, false,
-                    SIM_PTY_READ_RETRY_NOISE, "Controller peer I/O unavailable\n", 4);
+    run_pty_case(&(pty_fixture_t){binary, NULL, image_path, .read_only = true}, NULL,
+                 SIM_PTY_READ_RETRY_NOISE, "Controller peer I/O unavailable\n", 4);
 
     /* Closing PTY master mid-session reports disconnect (Linux EIO on slave). */
-    run_pty_case_ex(binary, NULL, image_path, false, NULL, NULL, NULL, O_RDWR, false,
-                    SIM_PTY_DISCONNECT, "Controller disconnected\n", 7);
+    run_pty_case(&(pty_fixture_t){binary, NULL, image_path, .read_only = false}, NULL,
+                 SIM_PTY_DISCONNECT, "Controller disconnected\n", 7);
 
     check_verifier_lock(binary, image_path, NULL);
 
@@ -1850,7 +1798,7 @@ int main(int argc, char **argv)
         write_image(default_receipt, hash, strlen(hash));
         expect_receipt(image_path, default_receipt, hash, DENEB_MOTION_FW_CACHE_MATCH);
 
-        const pty_fixture_t retry = {fsync_probe, write_args, image_path, probe_dir, false};
+        const pty_fixture_t retry = {fsync_probe, write_args, image_path, probe_dir, .reset = false};
         /* Attempt 1: unlink succeeds, parent-dir fsync fails with EIO -> VERIFY_CACHE. */
         run_pty_case(&retry, "1", SIM_WRITE_CACHE_FAIL, cache_failure, 14);
         FIXTURE_OUTPUT(struct stat st, stat(default_receipt, &st) < 0 && errno == ENOENT);

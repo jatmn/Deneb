@@ -223,6 +223,12 @@ STUB
         exit 1
     }
 
+    reject_install() {
+        reason=$1
+        shift
+        if run env "$@"; then fail "$reason"; fi
+    }
+
     run env sh "$0" lighttpd unzip || fail "a clean update and install failed"
     opts="-o Acquire::Retries=3 -o Dir::Etc::SourceList=/dev/null -o Dir::Etc::SourceParts="
     index_opts="-o Acquire::Languages=none -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false"
@@ -243,15 +249,11 @@ STUB
     [ ! -s "$APT_LOG" ] || fail "apt-get ran when every requested package was already installed"
     echo "PASS: apt-get is skipped when all requested packages are already installed"
 
-    if run env FAIL_UPDATE=1 sh "$0" lighttpd; then
-        fail "a failed Ubuntu update was accepted"
-    fi
+    reject_install "a failed Ubuntu update was accepted" FAIL_UPDATE=1 sh "$0" lighttpd
     ! grep -q ' install ' "$APT_LOG" || fail "install ran after a failed update"
     echo "PASS: a failed Ubuntu update fails before installing"
 
-    if run env FAIL_INSTALL=1 sh "$0" lighttpd; then
-        fail "a failed install was accepted"
-    fi
+    reject_install "a failed install was accepted" FAIL_INSTALL=1 sh "$0" lighttpd
     echo "PASS: a failed install fails"
 
     # A one-line sources.list mixing Ubuntu and another host is not used.
@@ -302,15 +304,11 @@ STUB
     echo "PASS: comments are skipped the way APT reads each format"
 
     rm -f "$root/sources.list.d/ubuntu.sources"
-    if run env sh "$0" lighttpd; then
-        fail "no Ubuntu sources was accepted"
-    fi
+    reject_install "no Ubuntu sources was accepted" sh "$0" lighttpd
     grep -q 'No Ubuntu-only apt sources' "$work/out" || fail "missing sources were not reported"
     echo "PASS: no Ubuntu sources is an error"
 
-    if run env sh "$0"; then
-        fail "no packages was accepted"
-    fi
+    reject_install "no packages was accepted" sh "$0"
     echo "PASS: no packages is a usage error"
     echo "CI apt install self-test: PASS"
 }

@@ -9,7 +9,6 @@
 #include "command_format.h"
 #include "manual_request.h"
 #include "material_workflow.h"
-#include "print_profile.h"
 
 #include <setjmp.h>
 
@@ -297,7 +296,8 @@ static void test_stops_and_reports(void)
         int all = turns - TURNS_AFTER;
         size_t count = f.count;
         unsigned reports = f.reports;
-        FIXTURE_COPY(double, end, 3, f.steps);
+        double end[3];
+        memcpy(end, f.steps, sizeof(end));
         memcpy(want, f.log, sizeof(want));
         fake_stop(&f, &svc);
 

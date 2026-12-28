@@ -77,8 +77,7 @@ static void replay(const struct sample *sample, bool refuse)
         char command[DENEB_PRINTSVC_MAX_GCODE_LINE];
         for (size_t i = 0; i < sizeof(commands) / sizeof(*commands); ++i) {
             EXPECT_RESULT(deneb_gcode_stream_next(&stream, command, sizeof(command)), 1, !strcmp(command, commands[i]));
-            assert(stream.last_wait_for_bed == (i == 0));
-            assert(stream.last_wait_for_nozzle == (i == 1));
+            EXPECT_RESULT(stream.last_wait_for_bed, (i == 0), stream.last_wait_for_nozzle == (i == 1));
             assert(stream.last_wait_target == (i == 0 ? 60 : i == 1 ? 210 : 0));
             assert(stream.last_layer_zero == (i == 2));
         }

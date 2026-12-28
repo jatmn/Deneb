@@ -132,15 +132,8 @@ static lv_obj_t *plate_example(float nozzle, float bed)
     return page;
 }
 
-static lv_obj_t *cooling_example(void) { return plate_example(87, 48); }
-static lv_obj_t *removal_example(void) { return plate_example(32, 27); }
-
-const screen_ops_t screen_plate_cooling_example = {
-    .name = "plate.title", .create = cooling_example, .show_back = true
-};
-const screen_ops_t screen_plate_example = {
-    .name = "plate.title", .create = removal_example, .show_back = true
-};
+SCREEN_VARIANT(plate_cooling, "plate.title", plate_example(87, 48), NULL, true);
+SCREEN_VARIANT(plate, "plate.title", plate_example(32, 27), NULL, true);
 #endif
 
 /* Back defers the question on this page. Opening Status, Print or a

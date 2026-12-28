@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {reportFailure, expectFields} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {nextTurn, expectNow, expectSettled, expectSequence, expectMatch} = loadScripts;
+const {atRoute, asyncRoute, pendingReply, nextTurn, expectNow, expectSettled, expectSequence, expectMatch} = loadScripts;
 const { Blob } = require('node:buffer');
 
 const fields = Object.create(null);
@@ -70,11 +70,10 @@ const context = {
         i18n: {t: key => key, strings: {}},
         api: {
             token: 'fixture',
-            async post(url, body) {
-                assert.equal(url, '/deneb/admin/upload');
+            post: asyncRoute('/deneb/admin/upload', body => {
                 assert.equal(body, 'reserve');
                 return {key: String(++reserved).padStart(32, '0')};
-            },
+            }),
             put(url, body) {
                 calls.push([url, body]);
                 return Promise.resolve(reply);
@@ -92,11 +91,10 @@ const context = {
 const client = loadScripts(context, 'ui', 'network').network;
 
 function recordPost(route, requests, respond) {
-    context.Deneb.api.post = async (url, body) => {
-        assert.equal(url, '/deneb/admin/' + route);
+    context.Deneb.api.post = asyncRoute('/deneb/admin/' + route, body => {
         requests.push(body);
         return respond(body);
-    };
+    });
 }
 
 async function decline(button, prompt, attempts) {
@@ -334,8 +332,7 @@ async function run() {
     context.Deneb.api.get = readApi;
     answerOld(Promise.reject(Object.assign(new Error(), {rejected: true, reason: 'changed'})));
     expectSettled(await returning, () => field('upload-space').textContent, '');
-    answerConfig({image_admin: true, usb_jobs: true});
-    await nextTurn();
+    await nextTurn(() => answerConfig({image_admin: true, usb_jobs: true}));
     assert.notEqual(answerSpace, answerOld);
     assert.equal(field('upload-space').textContent, '');
     answerSpace({free_bytes: 0});
@@ -371,11 +368,10 @@ async function run() {
         assert.match(client.controls(), new RegExp('role="status" id="' + id + '-result"'));
         assert.equal(field(id + '-card').hidden, false);
         let answer, signal;
-        context.Deneb.api.get = (path, abort) => {
-            assert.equal(path, '/deneb/admin/' + route);
+        context.Deneb.api.get = atRoute('/deneb/admin/' + route, abort => {
             signal = abort;
             return new Promise(resolve => { answer = resolve; });
-        };
+        });
         async function refresh(data) {
             const task = read();
             assert(button.disabled);
@@ -661,12 +657,11 @@ async function run() {
     assert(info.hidden);
     const pageFiles = context.Deneb.api.post;
     let deliver, readingSignal;
-    context.Deneb.api.post = (url, body, abort) => {
-        assert.equal(url, '/deneb/admin/files/inspect');
+    context.Deneb.api.post = atRoute('/deneb/admin/files/inspect', (body, abort) => {
         assert.equal(body, item.id + '\n' + item.name);
         readingSignal = abort;
         return new Promise(resolve => { deliver = resolve; });
-    };
+    });
     const sampleFile = {material: '<PLA>', nozzle_mm: '0.25', print_time_seconds: 90062, bounds: 'inside'};
     const old = inspect.onclick();
     const firstResult = deliver;
@@ -784,10 +779,7 @@ async function run() {
     assert.deepEqual(prints.slice(-3).map(body => body.split('\n')[0]), [issued, issued, issued]);
     const prompt = questions.length;
     let queue;
-    context.Deneb.api.get = async url => {
-        assert.equal(url, '/deneb/print_jobs');
-        return queue;
-    };
+    context.Deneb.api.get = asyncRoute('/deneb/print_jobs', () => queue);
     for (queue of [{}, {current: {}, pending: []}, {current: null, pending: [{}]}])
         await account.onclick();
     queue = {current: null, pending: []};
@@ -853,14 +845,11 @@ async function run() {
     await client.usb(0, dir.name);
     // Exercise the production PUT helper all the way to the fetch boundary.
     let saveSignal;
-    context.fetch = (url, options) => {
-        assert.equal(url, '/api/v1/deneb/admin/usb');
+    context.fetch = atRoute('/api/v1/deneb/admin/usb', options => {
         assert.equal(options.method, 'PUT');
         saveSignal = options.signal;
-        return new Promise((resolve, reject) => {
-            saveSignal.addEventListener('abort', () => reject(Error('timeout')));
-        });
-    };
+        return pendingReply(saveSignal, 'timeout');
+    });
     loadScripts(context, 'api');
     const stalled = expectNow(() => usbList.row.print.onclick(), () => saveSignal);
     expectNow(() => advance(29999), () => saveSignal.aborted, false);

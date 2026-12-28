@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "../../common/tests/fixture_host.h"
-#include <pthread.h>
-#include <signal.h>
 #include <zmq.h>
 
 static char g_test_status_file[256];

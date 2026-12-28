@@ -282,9 +282,7 @@ static lv_obj_t *format_example(void)
     return root;
 }
 
-const screen_ops_t screen_format_card_example = {
-    .name = "admin.format", .create = format_example, .destroy = close_prompt
-};
+SCREEN_EXAMPLE(format_card, "admin.format", format_example, close_prompt, false);
 #endif
 
 void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)

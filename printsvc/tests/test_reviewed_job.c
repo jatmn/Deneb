@@ -7,36 +7,20 @@
 #include "job_lifecycle.h"
 #include "job_streamer.h"
 #include "plate.h"
-#include <inttypes.h>
 #include "pending_job.h"
 #include "print_job_review.h"
 #include "print_state_rules.h"
 #include "record_file.h"
-#include "status_state.h"
 
 #include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
-#include <pthread.h>
 
 /* Hold only the submitting thread's short admission deadline. The real
  * worker still reads and parses the job, and CTest bounds the fixture. */
 static _Thread_local int hold_deadline, fail_start, fail_digest_read, fail_digest_write;
-WRAP_HOST_CALL(int, pthread_create, pthread_t *thread, const pthread_attr_t *attr,
-               void *(*fn)(void *), void *arg)
-{
-    if (fail_start)
-        return EAGAIN;
-    return __real_pthread_create(thread, attr, fn, arg);
-}
+FAIL_WORKER_START_WHEN(fail_start)
 
-WRAP_HOST_CALL(int, clock_gettime, clockid_t clock, struct timespec *now)
-{
-    if (hold_deadline && clock == CLOCK_MONOTONIC) {
-        *now = (struct timespec){.tv_sec = 1};
-        return 0;
-    }
-    return __real_clock_gettime(clock, now);
-}
+FIXTURE_CLOCK_OVERRIDE(CLOCK_MONOTONIC, hold_deadline, 1)
 
 /* Hold a real preflight read until the service has processed Stop. */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -99,10 +83,7 @@ WRAP_HOST_CALL(int, deneb_print_job_file_extract_ufp_thumbnail_fd, int source, i
 
 WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *buf, size_t n, off_t pos)
 {
-    if (fail_digest_write && n == 32) {
-        fail_digest_write = 0;
-        return fail_syscall(EIO);
-    }
+    FAIL_ONCE_WHEN(fail_digest_write, n == 32, EIO);
     return __real_pwrite(fd, buf, n, pos);
 }
 
@@ -348,8 +329,7 @@ static int dispatch_upload(const deneb_pending_job_t *upload, deneb_start_attemp
     assert(!strcmp(svc.upload.uuid, upload->uuid) && !strcmp(svc.upload.path, upload->path));
     if (svc.job_check)
         assert(strstr(reply, "checking job file"));
-    else if (rc < 0)
-        assert(svc.status.error.detail[0] && strstr(reply, svc.status.error.detail));
+    else EXPECT_WHEN(rc < 0, svc.status.error.detail[0] && strstr(reply, svc.status.error.detail));
     return rc;
 }
 
@@ -487,8 +467,7 @@ static void check_queued_upload(void)
     assert(published_start_allowed(&svc.status));
     fail_start = 0;
     dispatch_upload(&upload, start.attempt, "invalid or expired queue start");
-    deneb_pending_job_file_release_claim(fd, &start);
-    assert(!close(fd));
+    EXPECT_AFTER(deneb_pending_job_file_release_claim(fd, &start), !close(fd));
     EXPECT_AFTER(deneb_print_service_poll_job(&svc), deneb_pending_job_file_has_conflict_default());
     fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
     EXPECT_FLAG(fd >= 0 && !deneb_pending_job_file_claim(fd, &start), true, !submit_upload(&upload, start.attempt));
@@ -502,8 +481,7 @@ static void check_queued_upload(void)
     assert(fd >= 0 && !deneb_pending_job_file_claim(fd, &start));
     EXPECT_AFTER(hold_deadline = 1, submit_upload(&upload, start.attempt) < 0 && !svc.job_check);
     hold_deadline = 0;
-    deneb_pending_job_file_release_claim(fd, &start);
-    assert(!close(fd));
+    EXPECT_AFTER(deneb_pending_job_file_release_claim(fd, &start), !close(fd));
     EXPECT_AFTER(deneb_print_service_poll_job(&svc), deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
     assert(!strcmp(svc.status.error.detail, "unsupported G-code M290 on line 1"));
     assert(!svc.heater_wait.active && !svc.job_prepare_stage && !svc.flow.sent_count);
@@ -652,7 +630,7 @@ static void check_thumbnails(void)
     char reply[256], pixels[16];
     EXPECT_AFTER(long_fixture("G11\n"), !rename("sample.gcode", "sample.ufp"));
     EXPECT_ACCEPTED(&svc, job, reply, svc.job_check && finish_check() < 0);
-    assert(!extracts && access(active, F_OK) && errno == ENOENT);
+    assert(!extracts && fixture_missing(active));
 
     EXPECT_AFTER(long_fixture("G1 X3\n"), !rename("sample.gcode", "sample.ufp"));
     block_decode = 1;
@@ -661,7 +639,7 @@ static void check_thumbnails(void)
     while (!extracts)
         pthread_cond_wait(&gate, &lock);
     assert(svc.job_check && !access(staged, F_OK));
-    EXPECT_ACCEPTED(&svc, "ABORT<{}", reply, !svc.job_active && access(active, F_OK) && errno == ENOENT);
+    EXPECT_ACCEPTED(&svc, "ABORT<{}", reply, !svc.job_active && fixture_missing(active));
     char cancelled[sizeof(staged)];
     strcpy(cancelled, staged);
     block_decode = 0;
@@ -669,24 +647,24 @@ static void check_thumbnails(void)
 
     restart(job);
     assert(!close(stalled[0]) && !close(stalled[1]));
-    assert(access(cancelled, F_OK) && errno == ENOENT);
-    assert(svc.job_check && access(active, F_OK) && errno == ENOENT);
+    assert(fixture_missing(cancelled));
+    assert(svc.job_check && fixture_missing(active));
     assert(!finish_check() && svc.job_active && extracts == 2);
-    assert(access(staged, F_OK) && errno == ENOENT);
+    assert(fixture_missing(staged));
     FILE *f = fopen(active, "rb");
     EXPECT_FLAG(f && fread(pixels, 1, sizeof(pixels), f) == 6 && !fclose(f), true, !memcmp(pixels, "pixels", 6));
     reset_service();
-    EXPECT_ACCEPTED(&svc, job, reply, svc.job_check && access(active, F_OK) && errno == ENOENT);
+    EXPECT_ACCEPTED(&svc, job, reply, svc.job_check && fixture_missing(active));
     EXPECT_AFTER(svc.status.head_t_set = 175, finish_check() < 0 && !svc.job_active && extracts == 3);
-    assert(access(staged, F_OK) && errno == ENOENT);
-    assert(access(active, F_OK) && errno == ENOENT);
+    assert(fixture_missing(staged));
+    assert(fixture_missing(active));
     reset_service();
 
     /* A small file without an image still starts and leaves no stage. */
     EXPECT_AFTER(fixture(1), !rename("sample.gcode", "sample.ufp"));
     no_thumbnail = 1;
     EXPECT_AFTER(staged[0] = 0, accepted(job) && svc.job_active && svc.status.time_total == 42);
-    EXPECT_FLAG(staged[0] && access(staged, F_OK) && errno == ENOENT, true, access(active, F_OK) && errno == ENOENT);
+    EXPECT_FLAG(staged[0] && fixture_missing(staged), true, fixture_missing(active));
     no_thumbnail = 0;
     assert(!unlink("sample.ufp"));
     reset_service();
@@ -941,8 +919,7 @@ static void check_admission(void)
     int fd = claim_continue(&queued, &current, &plan);
     dispatch_upload(&queued, plan.attempt, "previous file check still stopping");
     assert(published_start_allowed(&svc.status));
-    deneb_pending_job_file_release_claim(fd, &plan);
-    assert(!close(fd));
+    EXPECT_AFTER(deneb_pending_job_file_release_claim(fd, &plan), !close(fd));
     EXPECT_AFTER(deneb_print_service_poll_job(&svc), deneb_pending_job_file_has_conflict_default());
     EXPECT_RESULT(deneb_pending_job_file_clear_default(), 0, !unlink(DENEB_PENDING_JOB_PATH ".lock"));
     pthread_mutex_unlock(&retiring);

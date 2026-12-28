@@ -6,11 +6,6 @@
 #include "print_record_tracker.h"
 #include "print_state_rules.h"
 #include "record_file.h"
-#include "service.h"
-#include "status_state.h"
-
-#include <pthread.h>
-#include <stdatomic.h>
 
 #define EXPECT_RECORD(path, record, effect) \
     EXPECT_RESULT(deneb_print_record_load(AT_FDCWD, (path), &(record)), 1, (effect))
@@ -43,11 +38,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
 }
 
 static bool no_threads;
-WRAP_HOST_CALL(int, pthread_create, pthread_t *thread, const pthread_attr_t *attr,
-               void *(*fn)(void *), void *arg)
-{
-    return no_threads ? EAGAIN : __real_pthread_create(thread, attr, fn, arg);
-}
+FAIL_WORKER_START_WHEN(no_threads)
 
 #ifdef DENEB_IMAGE_STORAGE
 /* The host has no card. Lease the test directory, as the image leases the

@@ -318,10 +318,10 @@ int main(void)
 
     /* The card in the slot was exchanged during the upload. Its marker is
      * unread, so nothing of the job may be published on it. */
-    EXPECT_RESULT(upload(true, "503", "6"), 0, access(JOB, F_OK) && errno == ENOENT);
+    EXPECT_RESULT(upload(true, "503", "6"), 0, fixture_missing(JOB));
 
     /* Nor on a card that never answered the API. */
-    EXPECT_RESULT(upload(false, "503", NULL), 0, access(JOB, F_OK) && errno == ENOENT);
+    EXPECT_RESULT(upload(false, "503", NULL), 0, fixture_missing(JOB));
 
     job_card = NULL;
     assert(!close(epoll_fd));

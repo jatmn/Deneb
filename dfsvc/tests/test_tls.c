@@ -609,10 +609,8 @@ static void test_release_framing(void)
         "HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n<html>1.2.3</a>",
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.x",
     ) {
-        if (release_fixture(refused[i], strlen(refused[i]), output) >= 0) {
-            fprintf(stderr, "accepted release reply %zu\n", i);
-            assert(0);
-        }
+        FAIL_FIXTURE_IF(release_fixture(refused[i], strlen(refused[i]), output) >= 0,
+                        "accepted release reply %zu\n", i);
     }
 
     /* Embedded NULs require explicit lengths. */
@@ -637,17 +635,20 @@ static void test_release_framing(void)
     }
 }
 
+static void check_release_reply(test_tls_server_t *server, const char *response, const char *output)
+{
+    server->release_reply = response;
+    server->release_output = output;
+    assert_connection(server, "localhost", NULL);
+}
+
 static void test_release(test_tls_server_t *server)
 {
     char *args[] = {"deneb-dfsvc", "--check-release", "extra", NULL};
     assert(release_command(3, args));
     assert(release_command(2, args + 1));
-    server->release_reply = "HTTP/1.0 200 OK\r\ncOnTeNt-LeNgTh: 5\r\n\r\nnone\n";
-    server->release_output = "none\n\n200";
-    assert_connection(server, "localhost", NULL);
-    server->release_reply = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n1.10.0\n";
-    server->release_output = "1.10.0\n\n200";
-    assert_connection(server, "localhost", NULL);
+    check_release_reply(server, "HTTP/1.0 200 OK\r\ncOnTeNt-LeNgTh: 5\r\n\r\nnone\n", "none\n\n200");
+    check_release_reply(server, "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n1.10.0\n", "1.10.0\n\n200");
     // Reject an untrusted peer, then a trusted peer for the wrong hostname.
     test_tls_server_t refused = *server;
     refused.expect_success = false;
@@ -657,9 +658,7 @@ static void test_release(test_tls_server_t *server)
     refused.cert_file = "local.crt";
     refused.key_file = "local.key";
     assert_connection(&refused, "localhost", NULL);
-    server->release_reply = "HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 5\r\n\r\n1.2.3";
-    server->release_output = NULL;
-    assert_connection(server, "localhost", NULL);
+    check_release_reply(server, "HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 5\r\n\r\n1.2.3", NULL);
     server->release_reply = NULL;
 
     test_release_framing();
