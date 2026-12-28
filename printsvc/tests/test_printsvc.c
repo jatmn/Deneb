@@ -5494,6 +5494,7 @@ static void test_unconfirmed_material_registration(void)
 
     assert(!unlink("uci") && !unlink("test.gcode") && !unlink(DENEB_PROFILE_MATERIAL_KEY));
     assert(access(DENEB_PROFILE_NOZZLE_MATERIAL_KEY, F_OK));
+    assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
     assert(!chdir(cwd) && !rmdir(dir) && !setenv("PATH", old_path, 1));
     free(old_path);
 }
@@ -10367,6 +10368,8 @@ int main(int argc, char **argv)
         printf("%" PRIu64 "\n", svc.status.manual_id);
         return 0;
     }
+    char dir[] = "./printsvc-XXXXXX";
+    assert(mkdtemp(dir) && !chdir(dir));
     test_manual_operation_boundaries();
     test_manual_controller_failure();
     test_manual_cancel_never_replays_motion();
@@ -10504,6 +10507,8 @@ int main(int argc, char **argv)
     test_material_workflow_state_machine();
     test_buildplate_level_workflow();
     test_fault_auto_abort_policy();
+    assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
+    assert(!chdir("..") && !rmdir(dir));
     puts("deneb-printsvc tests passed");
     return 0;
 }

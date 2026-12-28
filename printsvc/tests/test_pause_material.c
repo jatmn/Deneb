@@ -948,6 +948,9 @@ int main(void)
     test_not_confirmed();
     test_service_restart();
     test_inherited_limit();
+#ifndef DENEB_IMAGE_STORAGE
+    assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
+#endif
     assert(!unlink("uci") && !chdir("..") && !rmdir(dir));
     return 0;
 }
