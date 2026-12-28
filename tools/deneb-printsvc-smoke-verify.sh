@@ -96,23 +96,12 @@ while [ "$#" -gt 0 ]; do
         --client-proof) REQUIRE_CLIENT_PROOF=1 ;;
         --firmware-proof) REQUIRE_FIRMWARE_PROOF=1 ;;
         --full)
-            REQUIRE_NATIVE=1
-            REQUIRE_IDLE=1
-            REQUIRE_HEAT=1
-            REQUIRE_MOTION=1
-            REQUIRE_MACRO=1
-            REQUIRE_LOCAL_JOB=1
-            REQUIRE_JOB=1
-            REQUIRE_CURA_JOB=1
-            REQUIRE_PREHEAT_ABORT=1
-            REQUIRE_ACTIVE_ABORT=1
-            REQUIRE_PAUSE_RESUME=1
-            REQUIRE_COMPLETE_JOB=1
-            REQUIRE_RESTART=1
-            REQUIRE_RESOURCES=1
-            REQUIRE_BOOT_SYNC=1
-            REQUIRE_CLIENT_PROOF=1
-            REQUIRE_FIRMWARE_PROOF=1
+            # Expand the same switches as individual runs, including their dependencies.
+            shift
+            set -- --native --idle --heat --motion --macro --local-job --pause-resume \
+                --cura-job --preheat-abort --active-abort --complete-job --restart \
+                --resources --boot-sync --client-proof --firmware-proof "$@"
+            continue
             ;;
         -h|--help)
             usage
@@ -196,25 +185,35 @@ require_completion_runtime_evidence() {
     fail "completion runtime evidence is neither active-running nor fast-completed"
 }
 
-require_abort_requested_phase() {
-    phase="$1"
-    label="$2"
-
-    require_pattern " phase=status-${phase} .*rc=0 .*status=aborting" "$label status is aborting"
-    require_pattern " phase=printer-${phase} .*rc=0 .*body=.*native_active:true.*native_stop_allowed:false" "$label native active stays true and stop is disabled"
+require_job_snapshot() {
+    require_pattern " snapshot=$1" "$2 snapshot present"
+    require_pattern " phase=status-$1 .*rc=0 .*status=$3" "$2 status is $3"
+    require_pattern " phase=printer-$1 .*rc=0 .*body=.*native_active:$4.*native_stop_allowed:$4" \
+        "${5:-$2} native active/stop flags are $4"
 }
 
-require_abort_draining_phase() {
-    phase="$1"
-    label="$2"
-
-    if grep -Eq " phase=status-${phase} .*rc=0 .*status=aborting" "$SUMMARY"; then
-        require_pattern " phase=printer-${phase} .*rc=0 .*body=.*native_active:true.*native_stop_allowed:false" "$label draining abort state keeps native active and stop disabled"
-        return
+# Only preheat can finish before the abort request snapshot. Any job can
+# finish before the draining snapshot. Both states must have matching flags.
+require_abort_phase() {
+    require_pattern " snapshot=$1" "$2 snapshot present"
+    if [ "$3" != allow-idle ]; then
+        require_pattern " phase=status-$1 .*rc=0 .*status=aborting" "$2 status is aborting"
+        require_pattern " phase=printer-$1 .*rc=0 .*body=.*native_active:true.*native_stop_allowed:false" \
+            "$2 native active stays true and stop is disabled"
+    elif grep -Eq " phase=status-$1 .*rc=0 .*status=aborting" "$SUMMARY"; then
+        require_pattern " phase=printer-$1 .*rc=0 .*body=.*native_active:true.*native_stop_allowed:false" \
+            "$2 abort state keeps native active and stop disabled"
+    else
+        require_pattern " phase=status-$1 .*rc=0 .*status=idle" "$2 status is aborting or idle after cleanup"
+        require_pattern " phase=printer-$1 .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false" \
+            "$2 idle state clears native active/stop flags"
     fi
+}
 
-    require_pattern " phase=status-${phase} .*rc=0 .*status=idle" "$label draining status is aborting or idle after cleanup"
-    require_pattern " phase=printer-${phase} .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false" "$label draining idle state clears native active/stop flags"
+require_abort_cleanup() {
+    require_abort_phase "$1-abort-requested" "$2 requested" "$3"
+    require_abort_phase "$1-abort-draining" "$2 draining" allow-idle
+    require_job_snapshot "$1-aborted" "$4" idle false
 }
 
 if [ ! -s "$SUMMARY" ]; then
@@ -363,103 +362,40 @@ if [ "$REQUIRE_JOB" = "1" ]; then
         require_pattern ' phase=job-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0' "job physical safety plan present"
     fi
     require_pattern ' phase=job-start .*rc=0' "job start passed"
-    require_pattern ' snapshot=job-running' "job-running snapshot present"
-    require_pattern ' phase=status-job-running .*rc=0 .*status=printing' "job-running status is printing"
-    require_pattern ' phase=printer-job-running .*rc=0 .*body=.*native_active:true.*native_stop_allowed:true' "job-running native active/stop flags are true"
+    require_job_snapshot job-running "job-running" printing true
     if [ "$REQUIRE_PAUSE_RESUME" = "1" ]; then
         require_pattern ' phase=job-pause .*rc=0' "job pause passed"
-        require_pattern ' snapshot=job-paused' "job-paused snapshot present"
-        require_pattern ' phase=status-job-paused .*rc=0 .*status=paused' "job-paused status is paused"
-        require_pattern ' phase=printer-job-paused .*rc=0 .*body=.*native_active:true.*native_stop_allowed:true' "job-paused native active/stop flags are true"
+        require_job_snapshot job-paused "job-paused" paused true
         require_pattern ' phase=job-resume .*rc=0' "job resume passed"
-        require_pattern ' snapshot=job-resumed' "job-resumed snapshot present"
-        require_pattern ' phase=status-job-resumed .*rc=0 .*status=printing' "job-resumed status is printing"
-        require_pattern ' phase=printer-job-resumed .*rc=0 .*body=.*native_active:true.*native_stop_allowed:true' "job-resumed native active/stop flags are true"
+        require_job_snapshot job-resumed "job-resumed" printing true
     fi
-    if grep -Eq ' phase=job-abort .*rc=0| phase=job-stop .*rc=0' "$SUMMARY"; then
-        pass "job abort/stop passed"
-    else
-        fail "job abort/stop passed"
-    fi
-    require_pattern ' snapshot=job-abort-requested' "job abort-requested snapshot present"
-    require_abort_requested_phase "job-abort-requested" "job abort requested"
-    require_pattern ' snapshot=job-abort-draining' "job abort-draining snapshot present"
-    require_abort_draining_phase "job-abort-draining" "job abort"
-    require_pattern ' snapshot=job-aborted' "job-aborted snapshot present"
-    require_pattern ' phase=status-job-aborted .*rc=0 .*status=idle' "job-aborted status is idle"
-    require_pattern ' phase=printer-job-aborted .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false' "job-aborted native active/stop flags are false"
+    require_pattern ' phase=job-abort .*rc=0| phase=job-stop .*rc=0' "job abort/stop passed"
+    require_abort_cleanup job "job abort" pending job-aborted
 fi
 
 if [ "$REQUIRE_CURA_JOB" = "1" ]; then
     require_pattern ' phase=cura-job-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0' "Cura job physical safety plan present"
     require_pattern ' phase=cura-job-start .*rc=0' "Cura job start passed"
-    require_pattern ' snapshot=cura-job-running' "Cura job-running snapshot present"
-    require_pattern ' phase=status-cura-job-running .*rc=0 .*status=printing' "Cura job-running status is printing"
-    require_pattern ' phase=printer-cura-job-running .*rc=0 .*body=.*native_active:true.*native_stop_allowed:true' "Cura job-running native active/stop flags are true"
+    require_job_snapshot cura-job-running "Cura job-running" printing true
     require_pattern ' phase=cura-job-abort .*rc=0' "Cura job abort passed"
-    require_pattern ' snapshot=cura-job-abort-requested' "Cura job abort-requested snapshot present"
-    require_abort_requested_phase "cura-job-abort-requested" "Cura job abort requested"
-    require_pattern ' snapshot=cura-job-abort-draining' "Cura job abort-draining snapshot present"
-    require_abort_draining_phase "cura-job-abort-draining" "Cura job abort"
-    require_pattern ' snapshot=cura-job-aborted' "Cura job-aborted snapshot present"
-    require_pattern ' phase=status-cura-job-aborted .*rc=0 .*status=idle' "Cura job-aborted status is idle"
-    require_pattern ' phase=printer-cura-job-aborted .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false' "Cura job-aborted native active/stop flags are false"
+    require_abort_cleanup cura-job "Cura job abort" pending "Cura job-aborted"
 fi
 
+require_abort_job() {
+    require_pattern " phase=$1-abort-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0" \
+        "$1-abort physical safety plan present"
+    require_pattern " phase=$1-abort-start .*rc=0" "$1 abort job start passed"
+    require_job_snapshot "$1-abort-$2" "$1-abort $2" printing true "$1-abort"
+    require_pattern " phase=$1-abort .*rc=0| phase=$1-stop .*rc=0" "$1 abort/stop passed"
+    require_abort_cleanup "$1" "$1-abort" "$3" "$1-aborted"
+}
+
 if [ "$REQUIRE_PREHEAT_ABORT" = "1" ]; then
-    require_pattern ' phase=preheat-abort-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0' "preheat-abort physical safety plan present"
-    require_pattern ' phase=preheat-abort-start .*rc=0' "preheat abort job start passed"
-    require_pattern ' snapshot=preheat-abort-active' "preheat-abort active snapshot present"
-    require_pattern ' phase=status-preheat-abort-active .*rc=0 .*status=printing' "preheat-abort active status is printing"
-    require_pattern ' phase=printer-preheat-abort-active .*rc=0 .*body=.*native_active:true.*native_stop_allowed:true' "preheat-abort native active/stop flags are true"
-    if grep -Eq ' phase=preheat-abort .*rc=0| phase=preheat-stop .*rc=0' "$SUMMARY"; then
-        pass "preheat abort/stop passed"
-    else
-        fail "preheat abort/stop passed"
-    fi
-    require_pattern ' snapshot=preheat-abort-requested' "preheat-abort requested snapshot present"
-    if grep -Eq ' phase=status-preheat-abort-requested .*rc=0 .*status=aborting' "$SUMMARY"; then
-        require_pattern ' phase=printer-preheat-abort-requested .*rc=0 .*body=.*native_active:true.*native_stop_allowed:false' "preheat-abort requested abort state keeps native active and stop disabled"
-    else
-        require_pattern ' phase=status-preheat-abort-requested .*rc=0 .*status=idle' "preheat-abort requested status is aborting or already idle after fast cleanup"
-        require_pattern ' phase=printer-preheat-abort-requested .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false' "preheat-abort requested idle state clears native active/stop flags"
-    fi
-    require_pattern ' snapshot=preheat-abort-draining' "preheat-abort draining snapshot present"
-    if grep -Eq ' phase=status-preheat-abort-draining .*rc=0 .*status=aborting' "$SUMMARY"; then
-        require_pattern ' phase=printer-preheat-abort-draining .*rc=0 .*body=.*native_active:true.*native_stop_allowed:false' "preheat-abort draining abort state keeps native active and stop disabled"
-    else
-        require_pattern ' phase=status-preheat-abort-draining .*rc=0 .*status=idle' "preheat-abort draining status is aborting or idle after cleanup"
-        require_pattern ' phase=printer-preheat-abort-draining .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false' "preheat-abort draining idle state clears native active/stop flags"
-    fi
-    require_pattern ' snapshot=preheat-aborted' "preheat-aborted snapshot present"
-    require_pattern ' phase=status-preheat-aborted .*rc=0 .*status=idle' "preheat-aborted status is idle"
-    require_pattern ' phase=printer-preheat-aborted .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false' "preheat-aborted native active/stop flags are false"
+    require_abort_job preheat active allow-idle
 fi
 
 if [ "$REQUIRE_ACTIVE_ABORT" = "1" ]; then
-    require_pattern ' phase=active-abort-safety .*kind=physical .*axes=(job_defined|XYZ) .*required_home=(z_home|home) .*rc=0' "active-abort physical safety plan present"
-    require_pattern ' phase=active-abort-start .*rc=0' "active abort job start passed"
-    require_pattern ' snapshot=active-abort-printing' "active-abort printing snapshot present"
-    require_pattern ' phase=status-active-abort-printing .*rc=0 .*status=printing' "active-abort printing status is printing"
-    require_pattern ' phase=printer-active-abort-printing .*rc=0 .*body=.*native_active:true.*native_stop_allowed:true' "active-abort native active/stop flags are true"
-    if grep -Eq ' phase=active-abort .*rc=0| phase=active-stop .*rc=0' "$SUMMARY"; then
-        pass "active abort/stop passed"
-    else
-        fail "active abort/stop passed"
-    fi
-    require_pattern ' snapshot=active-abort-requested' "active-abort requested snapshot present"
-    require_pattern ' phase=status-active-abort-requested .*rc=0 .*status=aborting' "active-abort requested status is aborting"
-    require_pattern ' phase=printer-active-abort-requested .*rc=0 .*body=.*native_active:true.*native_stop_allowed:false' "active-abort requested native active stays true and stop is disabled"
-    require_pattern ' snapshot=active-abort-draining' "active-abort draining snapshot present"
-    if grep -Eq ' phase=status-active-abort-draining .*rc=0 .*status=aborting' "$SUMMARY"; then
-        require_pattern ' phase=printer-active-abort-draining .*rc=0 .*body=.*native_active:true.*native_stop_allowed:false' "active-abort draining abort state keeps native active and stop disabled"
-    else
-        require_pattern ' phase=status-active-abort-draining .*rc=0 .*status=idle' "active-abort draining status is aborting or idle after cleanup"
-        require_pattern ' phase=printer-active-abort-draining .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false' "active-abort draining idle state clears native active/stop flags"
-    fi
-    require_pattern ' snapshot=active-aborted' "active-aborted snapshot present"
-    require_pattern ' phase=status-active-aborted .*rc=0 .*status=idle' "active-aborted status is idle"
-    require_pattern ' phase=printer-active-aborted .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false' "active-aborted native active/stop flags are false"
+    require_abort_job active printing pending
 fi
 
 if [ "$REQUIRE_COMPLETE_JOB" = "1" ]; then
@@ -471,9 +407,7 @@ if [ "$REQUIRE_COMPLETE_JOB" = "1" ]; then
     require_pattern ' phase=job-completion-wait .*rc=0' "completion wait observed inactive job"
     require_pattern ' phase=job-throughput .*bytes=[1-9][0-9]* .*elapsed_seconds=[1-9][0-9]* .*bytes_per_second=[1-9][0-9]* .*rc=0' "completion throughput sample present"
     require_pattern ' phase=complete-job-position .*running_z=[0-9][0-9.]* .*final_z=[0-9][0-9.]* .*delta_z=[1-9][0-9.]* .*rc=0' "completion job moved after running snapshot"
-    require_pattern ' snapshot=job-completed' "job-completed snapshot present"
-    require_pattern ' phase=status-job-completed .*rc=0 .*status=idle' "job-completed status is idle"
-    require_pattern ' phase=printer-job-completed .*rc=0 .*body=.*native_active:false.*native_stop_allowed:false' "job-completed native active/stop flags are false"
+    require_job_snapshot job-completed "job-completed" idle false
     if [ "$REQUIRE_NATIVE" = "1" ]; then
         require_pattern ' phase=printer-job-completed-flow-wait .*status=idle .*native_active=false .*native_stop_allowed=false .*flow_resend=0 .*rc=0' "job-completed native flow wait observed idle without resend debt"
         require_pattern ' phase=printer-job-completed .*rc=0 .*body=.*flow_resend:0' "job-completed native flow completed without resend debt"

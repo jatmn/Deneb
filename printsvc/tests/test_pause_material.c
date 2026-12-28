@@ -19,7 +19,6 @@
 static const char path[] = "change.gcode", settings[] = "change-settings";
 #define UUID "12345678-1234-4123-8123-123456789abc"
 #define HEAT "M140 S60\nM109 S210\n"
-#define UNREADABLE "unreadable"
 
 static fake_connect_t f;
 static deneb_print_service_t svc;
@@ -60,22 +59,10 @@ static void turn(long long ms)
     } \
 } while (0)
 
-/* The settings as uci shows them: which material can still be in the nozzle.
- * It is empty while the selected one counts as loaded, and "unreadable" if the
- * settings do not answer. */
-static void write_settings(const char *older)
-{
-    FILE *uci = fopen("uci", "w");
-    assert(uci && fprintf(uci, "#!/bin/sh\n[ \"$2\" != show ] || echo \""
-                          DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='%s'\"\nexit %d\n", older,
-                          !strcmp(older, UNREADABLE)) > 0);
-    assert(!fclose(uci) && !chmod("uci", 0700));
-}
-
 /* The touchscreen records a load or an unload before it asks for one. */
 static void record_change(void)
 {
-    write_settings(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    fake_settings(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
 }
 
 static int submit(const char *frame)
@@ -218,7 +205,7 @@ static void resume(void)
 {
     if (opened) {
         held_back("loaded material not confirmed", DENEB_COMMAND_MATERIAL);
-        write_settings("");
+        fake_settings("");
     }
     if (submit("RESUME<{}")) {
         fprintf(stderr, "%s\n", reply);
@@ -379,12 +366,9 @@ static void test_same_print(void)
 /* What the touchscreen reads from the same report */
 static deneb_backend_status_state_t seen(void)
 {
-    char frame[2048];
-    deneb_backend_status_state_t state, before;
-    deneb_status_state_init(&before);
-    state = before;
-    assert(deneb_status_serialize_payload(&svc.status, frame, sizeof(frame)) > 0);
-    assert(!deneb_status_state_apply_json(&state, &before, frame, NULL, 0, NULL, 1));
+    deneb_backend_status_state_t state;
+    deneb_status_state_init(&state);
+    fake_observe(&svc, &state, NULL);
     return state;
 }
 
@@ -794,7 +778,7 @@ static void test_not_recorded(void)
     for (int i = 0; i < 4; ++i) {
         start_parked();
         heat(230);
-        write_settings(i / 2 ? "" : UNREADABLE);
+        fake_settings(i / 2 ? "" : FAKE_UNREADABLE);
         uint64_t before_id = svc.status.manual_id;
         refused(action(names[i % 2], 230), "material change not recorded in the settings");
         for (int turns = 0; turns < 20; ++turns)
@@ -817,7 +801,7 @@ static void test_not_confirmed(void)
         change(kinds[i % 2]);
         for (int again = 0; again < 2; ++again) {
             held_back("loaded material not confirmed", DENEB_COMMAND_MATERIAL);
-            write_settings(UNREADABLE);
+            fake_settings(FAKE_UNREADABLE);
             held_back("loaded material not confirmed", DENEB_COMMAND_MATERIAL);
             record_change();
             wait_minutes(1);
@@ -825,7 +809,7 @@ static void test_not_confirmed(void)
             same(held(), before);
         }
         if (i / 2) {
-            write_settings("");
+            fake_settings("");
             assert(!submit("RESUME<{}"));
             record_change();
         }

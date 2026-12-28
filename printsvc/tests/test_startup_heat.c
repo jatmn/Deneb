@@ -4,17 +4,12 @@
  * is sent, and nothing that heats or moves is accepted until the controller has
  * confirmed that the heaters are off. */
 #include "command_format.h"
+#define FAKE_EMPTY_QUEUE
 #include "fake_connect.h"
 #include "status_state.h"
 
 static fake_connect_t f;
 static deneb_print_service_t svc;
-
-/* No job waits, so nothing else keeps CHECK_COLD from its answer. */
-deneb_pending_job_file_state_t __wrap_deneb_pending_job_file_state_default(void)
-{
-    return DENEB_PENDING_JOB_ABSENT;
-}
 
 /* As main() starts it, with a controller that has counted this far. */
 static void start(unsigned next, double nozzle, double bed)

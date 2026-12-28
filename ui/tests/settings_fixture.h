@@ -6,6 +6,14 @@
 #include <stdio.h>
 #include <sys/stat.h>
 
+/* Unlike the exclusive flags and UCI executable, settings inputs are
+ * replaced between actions in the same temporary directory. */
+static inline void write_setting(const char *path, const char *value)
+{
+    FILE *file = fopen(path, "w");
+    assert(file && fputs(value, file) >= 0 && !fclose(file));
+}
+
 static inline void create_flag(const char *name)
 {
     FILE *flag = fopen(name, "wx");

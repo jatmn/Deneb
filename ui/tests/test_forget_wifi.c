@@ -8,6 +8,7 @@
 #include "wifi_setup.h"
 #include "lvgl_fixture.h"
 #include <arpa/inet.h>
+#include "settings_fixture.h"
 #include <assert.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
@@ -82,12 +83,6 @@ int __wrap_getifaddrs(struct ifaddrs **all)
     return 0;
 }
 void __wrap_freeifaddrs(struct ifaddrs *all) { assert(all); }
-
-static void write_file(const char *path, const char *text)
-{
-    FILE *file = fopen(path, "w");
-    assert(file && fputs(text, file) >= 0 && !fclose(file));
-}
 
 static void press(lv_obj_t *root, const char *caption)
 {
@@ -292,12 +287,12 @@ static void test_setup_wifi(const char *locales)
     setup_ready = true;
     assert(!lv_obj_get_child_count(top) && access("committed-mode", F_OK) && access("reloaded", F_OK));
 
-    write_file("second-iface", "");
+    write_setting("second-iface", "");
     review_wifi();
     tap("Save WPA3");
     await_result("settings.save_unconfirmed");
     assert(!unlink("second-iface") && access("committed-mode", F_OK) && access("reloaded", F_OK));
-    write_file("missing-wireless", "");
+    write_setting("missing-wireless", "");
     review_wifi();
     tap("Save WPA3");
     await_result("admin.unknown");
@@ -371,7 +366,7 @@ int main(int argc, char **argv)
     assert(mkdtemp(root) && !chdir(root));
     assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir("etc/config", 0700));
     assert(!mkdir("sbin", 0700));
-    write_file("sbin/wifi", "#!/bin/sh\n[ \"$1\" = reload ] && touch reloaded\n");
+    write_setting("sbin/wifi", "#!/bin/sh\n[ \"$1\" = reload ] && touch reloaded\n");
     assert(!chmod("sbin/wifi", 0700));
     const char *saved = "Test ' station";
     assert(deneb_wifi_forget("Old network") == -1);
@@ -380,7 +375,7 @@ int main(int argc, char **argv)
     assert(lock >= 0 && deneb_wifi_forget(saved) == -1 && !close(lock));
     lock = deneb_background_action_exclusive("./tmp/deneb-admin.lock");
     assert(lock >= 0 && deneb_wifi_forget(saved) == -1 && !close(lock));
-    write_file("fail-commit", "");
+    write_setting("fail-commit", "");
     assert(deneb_wifi_forget(saved) == -1 && !unlink("fail-commit"));
     assert(access("committed-mode", F_OK) && access("reloaded", F_OK));
     static const struct { const char *radio, *station; bool on; } switches[] = {

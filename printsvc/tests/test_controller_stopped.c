@@ -3,6 +3,7 @@
  * and its only message about that can get lost. The service has to notice it, must not
  * count a print or a move by hand as done then, and must never fault a controller that
  * works. */
+#define FAKE_EMPTY_QUEUE
 #include "fake_connect.h"
 #include "command_format.h"
 #include "manual_request.h"
@@ -30,12 +31,6 @@ static bool said_done;        /* a manual operation of this work was reported as
 static const char *alone;     /* after this command no regular request comes, or NULL */
 static const char *changes;   /* after this one a millimeter has another count of steps */
 static jmp_buf ended;         /* where the work goes on after a fault */
-
-/* No job waits. */
-deneb_pending_job_file_state_t __wrap_deneb_pending_job_file_state_default(void)
-{
-    return DENEB_PENDING_JOB_ABSENT;
-}
 
 static void fail(int line, const char *what)
 {
@@ -158,23 +153,13 @@ static void print_with_pause(void)
     resume_print();
 }
 
-/* The settings as uci shows them: which material can still be in the nozzle. It is
- * empty when the selected one counts as loaded. */
-static void write_settings(const char *older)
-{
-    FILE *uci = fopen("uci", "w");
-    assert(uci && fprintf(uci, "#!/bin/sh\n[ \"$2\" != show ] || echo \""
-                          DENEB_PROFILE_NOZZLE_MATERIAL_KEY "='%s'\"\n", older) > 0);
-    assert(!fclose(uci) && !chmod("uci", 0700));
-}
-
 static void change_in_pause(void)
 {
     pause_print();
     material("set", 215);
     material("unload", 215);
     material("load", 215);
-    write_settings("");
+    fake_settings("");
     resume_print();
 }
 
@@ -244,7 +229,7 @@ static void start(size_t work)
 {
     work_name = works[work].name;
     fake_start(&f, &svc);
-    write_settings(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    fake_settings(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     for (int i = 0; i < 3; ++i) /* where the last work has ended */
         f.pos[i] = f.goal[i] = f.steps[i] = (double[]){105, 110, 100}[i];
     f.homed[0] = f.homed[1] = f.homed[2] = true;

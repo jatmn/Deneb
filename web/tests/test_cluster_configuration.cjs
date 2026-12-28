@@ -705,74 +705,50 @@ exit 1
         await checkMaterial(socketPath, '', '0.4 mm');
         fs.unlinkSync(path.join(tmp, 'multiline-material'));
 
-        // Verify narrow GUID cache (used by active print_jobs and /api/v1/system/guid)
-        // never caches transient UCI failures, preserves last good GUID on warm failure,
-        // and still caches successful or confirmed-missing lookups.
+        // Both narrow caches must retry transient errors, but a confirmed
+        // missing option has a stable fallback. Count real UCI invocations.
+        async function checkCache(option, {value, missing, read, cold, warm, fallback, touches}) {
+            const file = option.split('.')[0];
+            const write = contents => store('config/' + file, contents);
+            async function cached(expected) {
+                const count = calls().length;
+                for (let i = 0; i < 3; i++) assert.equal(await read(), expected, option);
+                assert.equal(calls().length, count, option + ' reran UCI');
+            }
+            async function retry(previous) {
+                assert.equal(await read(), previous, option + ' on transient failure');
+                const count = calls().length;
+                assert.equal(await read(), warm, option + ' on retry');
+                assert.ok(calls().length > count, option + ' must retry immediately');
+            }
+            write(value);
+            store('uci-calls', '');
+            store('fail-once', option + ' io\n');
+            await retry(cold);
+            await cached(warm);
+            for (const [mode, comment] of touches) {
+                store('fail-once', option + ' ' + mode + '\n');
+                write(value + '# ' + comment + '\n');
+                await retry(warm);
+            }
+            write(missing);
+            assert.equal(await read(), fallback);
+            await cached(fallback);
+        }
         fs.unlinkSync(path.join(tmp, 'override/ultimaker'));
         fs.unlinkSync(path.join(tmp, 'delta/ultimaker'));
-        store('config/ultimaker', config);
-        store('uci-calls', '');
-        store('fail-once', 'ultimaker.option.host_guid io\n');
-        assert.equal(await getJson(socketPath, '/api/v1/system/guid'), defaultGuid,
-            'cold GUID UCI error must not fall through to alternate GUID');
-        const afterColdGuidFail = calls().length;
-        assert.equal(await getJson(socketPath, '/api/v1/system/guid'), guid,
-            'cold GUID UCI failure must retry immediately without caching default');
-        const afterGuidWarm = calls().length;
-        assert.ok(afterGuidWarm > afterColdGuidFail);
-        for (let i = 0; i < 3; i++)
-            assert.equal(await getJson(socketPath, '/api/v1/system/guid'), guid);
-        assert.equal(calls().length, afterGuidWarm, 'unchanged GUID reran UCI');
-
-        for (const mode of ['io', 'no-output', 'signal']) {
-            store('fail-once', 'ultimaker.option.host_guid ' + mode + '\n');
-            store('config/ultimaker', config + '# guid-' + mode + '\n');
-            assert.equal(await getJson(socketPath, '/api/v1/system/guid'), guid,
-                'warm GUID transient failure must preserve last valid GUID');
-            const afterTransient = calls().length;
-            assert.equal(await getJson(socketPath, '/api/v1/system/guid'), guid);
-            assert.ok(calls().length > afterTransient,
-                'warm GUID transient failure must retry on next request');
-        }
-
-        // Confirmed missing host_guid falls back to deneb.system.guid and caches.
-        store('config/ultimaker', firmware);
-        assert.equal(await getJson(socketPath, '/api/v1/system/guid'), fallbackGuid);
-        const afterFallbackGuid = calls().length;
-        for (let i = 0; i < 3; i++)
-            assert.equal(await getJson(socketPath, '/api/v1/system/guid'), fallbackGuid);
-        assert.equal(calls().length, afterFallbackGuid, 'confirmed fallback GUID reran UCI');
-
-        // Verify system language cache has the same transient-failure protection.
-        store('config/deneb', 'deneb.system.guid=' + fallbackGuid + '\ndeneb.system.language=de\n');
-        store('uci-calls', '');
-        store('fail-once', 'deneb.system.language io\n');
-        assert.equal((await getJson(socketPath, '/api/v1/deneb/config')).language, 'en');
-        const afterColdLangFail = calls().length;
-        assert.equal((await getJson(socketPath, '/api/v1/deneb/config')).language, 'de',
-            'cold language UCI failure must retry immediately without caching default');
-        const afterLangWarm = calls().length;
-        assert.ok(afterLangWarm > afterColdLangFail);
-        for (let i = 0; i < 3; i++)
-            assert.equal((await getJson(socketPath, '/api/v1/deneb/config')).language, 'de');
-        assert.equal(calls().length, afterLangWarm, 'unchanged language reran UCI');
-
-        store('fail-once', 'deneb.system.language io\n');
-        store('config/deneb', 'deneb.system.guid=' + fallbackGuid + '\ndeneb.system.language=de\n# touch\n');
-        assert.equal((await getJson(socketPath, '/api/v1/deneb/config')).language, 'de',
-            'warm language transient failure must preserve last valid language');
-        const afterLangTransient = calls().length;
-        assert.equal((await getJson(socketPath, '/api/v1/deneb/config')).language, 'de');
-        assert.ok(calls().length > afterLangTransient,
-            'warm language transient failure must retry on next request');
-
-        // Confirmed missing language caches default "en".
-        store('config/deneb', 'deneb.system.guid=' + fallbackGuid + '\n');
-        assert.equal((await getJson(socketPath, '/api/v1/deneb/config')).language, 'en');
-        const afterMissingLang = calls().length;
-        for (let i = 0; i < 3; i++)
-            assert.equal((await getJson(socketPath, '/api/v1/deneb/config')).language, 'en');
-        assert.equal(calls().length, afterMissingLang, 'confirmed missing language reran UCI');
+        // A cold failure must not fall through to the alternate GUID.
+        await checkCache('ultimaker.option.host_guid', {
+            value: config, missing: firmware, cold: defaultGuid, warm: guid, fallback: fallbackGuid,
+            read: () => getJson(socketPath, '/api/v1/system/guid'),
+            touches: ['io', 'no-output', 'signal'].map(mode => [mode, 'guid-' + mode])
+        });
+        const system = 'deneb.system.guid=' + fallbackGuid + '\n';
+        await checkCache('deneb.system.language', {
+            value: system + 'deneb.system.language=de\n', missing: system, cold: 'en', warm: 'de', fallback: 'en',
+            read: async () => (await getJson(socketPath, '/api/v1/deneb/config')).language,
+            touches: [['io', 'touch']]
+        });
         await checkNetwork(socketPath, tmp, store);
         await checkPendingActions(socketPath, tmp);
         store('config/ultimaker', config);

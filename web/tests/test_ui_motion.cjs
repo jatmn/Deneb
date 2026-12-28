@@ -1231,15 +1231,26 @@ async function settings() {
     let read = 0;
     const updates = [];
     let ssh = false;
-    let sound;
-    const [soundCard, soundButton, soundResult] =
-        addFields(['sound-card', 'sound-toggle', 'sound-result'], element);
-    let policy;
-    const [policyCard, policyButton, policyResult] =
-        addFields(['policy-card', 'policy-toggle', 'policy-result'], element);
-    soundResult.scrollIntoView = policyResult.scrollIntoView = options => {
-        assert.equal(options.block, 'nearest');
-    };
+    const preferences = {};
+    function preference(name, save) {
+        const [card, button, result] = addFields([name + '-card', name + '-toggle', name + '-result'], element);
+        result.scrollIntoView = options => assert.equal(options.block, 'nearest');
+        async function readOff() {
+            preferences[name] = false;
+            await app.loadSettings();
+            assert.equal(card.hidden, false);
+            assert.equal(button['aria-pressed'], 'false');
+        }
+        async function readUnavailable() {
+            preferences[name] = null;
+            await app.loadSettings();
+            assert.ok(card.hidden && !retry.hidden);
+            await readOff();
+        }
+        return {card, button, result, save, readOff, readUnavailable};
+    }
+    const sound = preference('sound', () => app.saveTouchSound());
+    const policy = preference('policy', () => app.saveJobPolicy());
     let formatSupported = false;
     let cardProblem = null;
     let releaseBuilt = false;
@@ -1251,7 +1262,7 @@ async function settings() {
         }
         assert.equal(url, '/deneb/admin');
         read++;
-        return {ssh, touch_sound: sound, reject_job_warnings: policy,
+        return {ssh, touch_sound: preferences.sound, reject_job_warnings: preferences.policy,
             data_mib: 4096, logs_mib: 256, format: formatSupported, card_problem: cardProblem};
     };
     app.api.put = async (url, value) => {
@@ -1278,87 +1289,88 @@ async function settings() {
     context.window.location.protocol = 'https:';
     await app.loadSettings();
     assert.equal(fields['ssh-card'].hidden, false);
-    assert.ok(soundCard.hidden);
+    assert.ok(sound.card.hidden);
     await app.saveTouchSound();
     assert.equal(updates.length, 0);
-    sound = null;
-    await app.loadSettings();
-    assert.ok(soundCard.hidden && !retry.hidden);
-    sound = false;
-    await app.loadSettings();
-    assert.equal(soundCard.hidden, false);
-    assert.equal(soundButton['aria-pressed'], 'false');
+    await sound.readUnavailable();
     Object.assign(context.window, {AbortController, setTimeout, clearTimeout});
     const put = app.api.put;
     const sounds = [];
     app.api.put = async (url, value) => {
         sounds.push([url, value]);
         if (value === 'off') throw new Error('lost');
-        sound = true;
-        return {saved: true, touch_sound: sound};
+        preferences.sound = true;
+        return {saved: true, touch_sound: preferences.sound};
     };
     const getSettings = app.api.get;
-    let finishRead;
-    const delayedRead = async url => {
-        if (url === '/deneb/admin') await new Promise(resolve => { finishRead = resolve; });
-        return getSettings(url);
-    };
-    app.api.get = delayedRead;
-    function checkSaving(button, saveAgain) {
-        assert.equal(button.disabled, false);
-        assert.equal(button['aria-disabled'], 'true');
-        assert.equal(saveAgain(), undefined);
+    async function checkReadBack(control) {
+        const {card, button, result, save} = control;
+        let finishRead;
+        app.api.get = async url => {
+            if (url === '/deneb/admin') await new Promise(resolve => { finishRead = resolve; });
+            return getSettings(url);
+        };
+        function checkSaving() {
+            // Native disabling or hiding the focused switch drops keyboard focus.
+            assert.equal(button.disabled, false);
+            assert.equal(button['aria-disabled'], 'true');
+            assert.equal(save(), undefined);
+        }
+        const write = save();
+        if (control === policy) {
+            assert.equal(save(), undefined);
+            assert.equal(app.saveTouchSound(), undefined);
+        } else {
+            checkSaving();
+        }
+        await nextTurn();
+        assert.equal(typeof finishRead, 'function');
+        assert.equal(card.hidden, false);
+        assert.equal(fields['ssh-card'].hidden, false, 'read-back keeps the Settings layout');
+        if (control === policy) {
+            assert.equal(sound.card.hidden, false, 'the card above the active switch stays in place');
+            assert.equal(app.saveTouchSound(), undefined);
+        }
+        checkSaving();
+        if (control === policy) {
+            assert.equal(result.textContent, app.i18n.t('web.files.busy'),
+                'a saved write is not confirmed until the read-back returns the current choice');
+        }
+        finishRead();
+        await write;
+        app.api.get = getSettings;
+        assert.equal(button['aria-disabled'], 'false');
+        assert.equal(button['aria-pressed'], 'true');
+        assert.equal(result.textContent, app.i18n.t('web.ssh.saved'));
     }
-    const soundWrite = app.saveTouchSound();
-    // Native disabling or hiding the focused switch drops keyboard focus.
-    checkSaving(soundButton, () => app.saveTouchSound());
-    await nextTurn();
-    assert.equal(typeof finishRead, 'function');
-    assert.equal(soundCard.hidden, false);
-    assert.equal(fields['ssh-card'].hidden, false, 'read-back keeps the Settings layout');
-    checkSaving(soundButton, () => app.saveTouchSound());
-    finishRead();
-    await soundWrite;
-    app.api.get = getSettings;
-    assert.equal(soundButton['aria-disabled'], 'false');
-    assert.equal(soundButton['aria-pressed'], 'true');
-    assert.equal(soundResult.textContent, app.i18n.t('web.ssh.saved'));
+    await checkReadBack(sound);
     await app.saveTouchSound();
-    assert.equal(soundResult.textContent, app.i18n.t('web.ssh.unknown'));
-    assert.equal(soundButton['aria-pressed'], 'true');
+    assert.equal(sound.result.textContent, app.i18n.t('web.ssh.unknown'));
+    assert.equal(sound.button['aria-pressed'], 'true');
     assert.deepEqual(sounds, [['/deneb/admin/touch-sound', 'on'], ['/deneb/admin/touch-sound', 'off']]);
-    sound = null;
+    preferences.sound = null;
     await app.saveTouchSound();
-    assert.ok(soundCard.hidden && !retry.hidden);
+    assert.ok(sound.card.hidden && !retry.hidden);
     assert.equal(app.saveTouchSound(), undefined);
-    sound = false;
+    preferences.sound = false;
     await app.loadSettings();
-    assert.equal(soundButton['aria-disabled'], 'false');
-    assert.equal(soundButton['aria-pressed'], 'false');
+    assert.equal(sound.button['aria-disabled'], 'false');
+    assert.equal(sound.button['aria-pressed'], 'false');
     // The write is acknowledged but its read-back fails, so nothing is confirmed.
     const soundPut = app.api.put;
     app.api.put = async () => {
-        sound = null;
+        preferences.sound = null;
         return {saved: true, touch_sound: true};
     };
     await app.saveTouchSound();
-    assert.ok(soundCard.hidden && !retry.hidden);
-    sound = false;
-    await app.loadSettings();
-    assert.equal(soundCard.hidden, false);
-    assert.equal(soundButton['aria-pressed'], 'false');
-    assert.equal(soundResult.textContent, '', 'Retry never shows Saved beside an unconfirmed value');
+    assert.ok(sound.card.hidden && !retry.hidden);
+    await sound.readOff();
+    assert.equal(sound.result.textContent, '', 'Retry never shows Saved beside an unconfirmed value');
     app.api.put = soundPut;
     const soundWrites = sounds.length;
-    assert.ok(policyCard.hidden);
+    assert.ok(policy.card.hidden);
     await app.saveJobPolicy();
-    policy = null;
-    await app.loadSettings();
-    assert.ok(policyCard.hidden && !retry.hidden);
-    policy = false;
-    await app.loadSettings();
-    assert.equal(policyCard.hidden, false);
-    assert.equal(policyButton['aria-pressed'], 'false');
+    await policy.readUnavailable();
     let confirmations = 0;
     context.confirm = question => {
         assert.equal(question, app.i18n.t('web.policy.confirm'));
@@ -1369,38 +1381,19 @@ async function settings() {
         assert.equal(url, '/deneb/admin/reject-job-warnings');
         policies.push(value);
         if (policies.length === 2) return {saved: true, reject_job_warnings: true};
-        policy = value === 'on';
-        return {saved: true, reject_job_warnings: policy};
+        preferences.policy = value === 'on';
+        return {saved: true, reject_job_warnings: preferences.policy};
     };
-    app.api.get = delayedRead;
-    finishRead = undefined;
-    const policyWrite = app.saveJobPolicy();
-    assert.equal(app.saveJobPolicy(), undefined);
-    assert.equal(app.saveTouchSound(), undefined);
-    await nextTurn();
-    assert.equal(typeof finishRead, 'function');
-    assert.equal(policyCard.hidden, false);
-    assert.equal(soundCard.hidden, false, 'the card above the active switch stays in place');
-    assert.equal(fields['ssh-card'].hidden, false, 'the page does not collapse below the switch');
-    assert.equal(app.saveTouchSound(), undefined);
-    checkSaving(policyButton, () => app.saveJobPolicy());
-    assert.equal(policyResult.textContent, app.i18n.t('web.files.busy'),
-        'a saved write is not confirmed until the read-back returns the current choice');
-    finishRead();
-    await policyWrite;
-    app.api.get = getSettings;
-    assert.equal(policyButton['aria-disabled'], 'false');
-    assert.equal(policyButton['aria-pressed'], 'true');
-    assert.equal(policyResult.textContent, app.i18n.t('web.ssh.saved'));
+    await checkReadBack(policy);
     assert.equal(confirmations, 0);
     await app.saveJobPolicy();
     assert.deepEqual(policies, ['on']);
     await app.saveJobPolicy();
-    assert.equal(policyButton['aria-pressed'], 'true');
-    assert.equal(policyResult.textContent, app.i18n.t('web.ssh.unknown'));
+    assert.equal(policy.button['aria-pressed'], 'true');
+    assert.equal(policy.result.textContent, app.i18n.t('web.ssh.unknown'));
     await app.saveJobPolicy();
     assert.deepEqual(policies, ['on', 'off', 'off']);
-    assert.equal(policyButton['aria-pressed'], 'false');
+    assert.equal(policy.button['aria-pressed'], 'false');
     assert.equal(confirmations, 3);
     assert.equal(sounds.length, soundWrites, 'changing the warning policy never saves sound');
     let expirePreference;
@@ -1411,19 +1404,16 @@ async function settings() {
     });
     const stalledPreference = app.saveJobPolicy();
     await nextTurn();
-    assert.equal(policyCard.hidden, false);
-    assert.equal(policyButton['aria-disabled'], 'true');
+    assert.equal(policy.card.hidden, false);
+    assert.equal(policy.button['aria-disabled'], 'true');
     expirePreference();
     await stalledPreference;
-    assert.ok(policyCard.hidden && !retry.hidden);
+    assert.ok(policy.card.hidden && !retry.hidden);
     assert.equal(policies.length, 4, 'a read timeout never repeats a write');
     context.window.setTimeout = setTimeout;
     app.api.get = getSettings;
-    policy = false;
-    await app.loadSettings();
-    assert.equal(policyCard.hidden, false);
-    assert.equal(policyButton['aria-pressed'], 'false');
-    assert.equal(policyResult.textContent, '', 'Retry never shows Saved beside an unconfirmed value');
+    await policy.readOff();
+    assert.equal(policy.result.textContent, '', 'Retry never shows Saved beside an unconfirmed value');
     // The touchscreen or another browser changes the choice between the write and the read-back.
     app.api.put = async (url, value) => {
         assert.equal(url, '/deneb/admin/reject-job-warnings');
@@ -1432,19 +1422,19 @@ async function settings() {
     };
     await app.saveJobPolicy();
     assert.deepEqual(policies.slice(4), ['on']);
-    assert.equal(policyButton['aria-pressed'], 'false', 'the switch shows the installed choice');
-    assert.equal(policyButton['aria-disabled'], 'false');
-    assert.notEqual(policyResult.textContent, app.i18n.t('web.ssh.saved'));
-    assert.equal(policyResult.textContent, app.i18n.t('web.settings.changed'));
-    assert.equal(policyCard.hidden, false);
+    assert.equal(policy.button['aria-pressed'], 'false', 'the switch shows the installed choice');
+    assert.equal(policy.button['aria-disabled'], 'false');
+    assert.notEqual(policy.result.textContent, app.i18n.t('web.ssh.saved'));
+    assert.equal(policy.result.textContent, app.i18n.t('web.settings.changed'));
+    assert.equal(policy.card.hidden, false);
     app.api.put = async () => {
-        policy = null;
+        preferences.policy = null;
         return {saved: true, reject_job_warnings: true};
     };
     await app.saveJobPolicy();
-    assert.ok(policyCard.hidden && !retry.hidden);
+    assert.ok(policy.card.hidden && !retry.hidden);
     assert.equal(app.saveJobPolicy(), undefined);
-    policy = false;
+    preferences.policy = false;
     app.api.put = put;
     // A build without the release switch has no route, so no button.
     assert.equal(release.hidden, true);

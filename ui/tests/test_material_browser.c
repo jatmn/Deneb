@@ -342,8 +342,7 @@ static void test_newer_builtin(void)
         assert(deneb_print_profile_material_print_temp(black) == 210 && !card_current && !leases);
         card_current = true;
     }
-    file = fopen(path, "w");
-    assert(file && fputs("{\"guid\"", file) >= 0 && !fclose(file));
+    write_setting(path, "{\"guid\"");
     expect_builtin_temp(210);
     clear_profiles();
     assert(!unlink("fixture.xml"));
@@ -438,12 +437,6 @@ static void use_path(bool here)
     assert(getcwd(directory, sizeof(directory)) && !setenv("PATH", here ? directory : "/dev/null", 1));
 }
 
-static void hold(const char *name, const char *guid)
-{
-    FILE *file = fopen(name, "w");
-    assert(file && fputs(guid, file) >= 0 && !fclose(file));
-}
-
 static void read_uci_log(char *actual, size_t size)
 {
     FILE *file = fopen("uci.log", "r");
@@ -500,13 +493,13 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     card_current = true;
     assert(!strcmp(selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
     /* What the nozzle holds is not known without the settings. */
-    hold("unreadable", "");
+    write_setting("unreadable", "");
     assert(browser_save(b, entry, selected, false) == -1 && !leases && !unlink("unreadable"));
-    hold("stall-show", "");
+    write_setting("stall-show", "");
     alarm(5);
     assert(browser_save(b, entry, selected, false) == -1 && !leases && !unlink("stall-show"));
     /* More than a pipe holds must not count as a complete answer. */
-    hold("long-show", "");
+    write_setting("long-show", "");
     assert(browser_save(b, entry, selected, false) == -1 && !leases && !unlink("long-show"));
     alarm(0);
     /* The page still shows another selection than the stored one. */
@@ -719,10 +712,10 @@ static void test_grouping_and_order(void)
           "esac\n");
     deneb_material_guid_t selected = DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID;
     use_path(true);
-    hold("selected", selected);
+    write_setting("selected", selected);
     assert(!browser_save(&b, &b.entries[second], selected, false) && !leases);
     assert(!strcmp(selected, b.entries[second].guid));
-    hold("selected", selected);
+    write_setting("selected", selected);
     char actual[256];
     read_uci_log(actual, sizeof(actual));
     assert(!strcmp(actual, "-P set deneb.system.material_guid=00000007-0000-0000-0000-00000000000b\n"
@@ -732,7 +725,7 @@ static void test_grouping_and_order(void)
     assert(!unlink("uci.log"));
     /* Nothing was loaded since, so each of the two can be in the nozzle. The
      * second one is imported. Its temperature is not known, so it stays. */
-    hold("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    write_setting("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     /* A built-in needs no card and is saved the same way. */
     up_to_brands(&b);
     open_row(&b, "Generic", 0);
@@ -746,19 +739,19 @@ static void test_grouping_and_order(void)
              b.entries[second].guid);
     assert(strstr(actual, record));
     /* Whatever is selected after that, it stays recorded. */
-    hold("held", b.entries[second].guid);
+    write_setting("held", b.entries[second].guid);
     for (int i = 0; i < 2; ++i) {
         const deneb_material_record_t *next = &b.entries[i ? first : builtin];
         snprintf(selected, sizeof(selected), "%s", deneb_print_profile_material_choice(i ? 3 : 0)->guid);
-        hold("selected", selected);
+        write_setting("selected", selected);
         assert(!unlink("uci.log") && !browser_save(&b, next, selected, false) && !leases);
         read_uci_log(actual, sizeof(actual));
         assert(strstr(actual, next->guid) && !strstr(actual, "nozzle_material_guid"));
     }
     /* The built-in one is hotter than the one recorded. */
     snprintf(selected, sizeof(selected), "%s", b.entries[builtin].guid);
-    hold("selected", selected);
-    hold("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
+    write_setting("selected", selected);
+    write_setting("held", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     assert(!unlink("uci.log") && !browser_save(&b, &b.entries[second], selected, false) && !leases);
     read_uci_log(actual, sizeof(actual));
     char hotter[96];
@@ -767,14 +760,14 @@ static void test_grouping_and_order(void)
     assert(strstr(actual, hotter));
     /* The person says that this one is in the nozzle. Nothing older may stay
      * recorded. */
-    hold("selected", selected);
+    write_setting("selected", selected);
     assert(!unlink("uci.log") && !browser_save(&b, &b.entries[second], selected, true) && !leases);
     read_uci_log(actual, sizeof(actual));
     assert(!strcmp(actual, "-P set deneb.system.material_guid=00000007-0000-0000-0000-00000000000b\n"
                            "-P set deneb.system.nozzle_material_guid=\n"
                            "-p commit deneb\n"));
     assert(!unlink("uci.log") && !truncate("held", 0));
-    hold("selected", selected);
+    write_setting("selected", selected);
     assert(!browser_save(&b, &b.entries[builtin], selected, true) && !leases);
     read_uci_log(actual, sizeof(actual));
     assert(strstr(actual, "deneb.system.material_guid=") && !strstr(actual, "nozzle_material_guid"));
