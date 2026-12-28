@@ -15,7 +15,8 @@ WRAP_HOST_CALL(int, fsync, int fd)
         hide_in_write = false;
         hid_in_write = deneb_web_pages_set(false);
     }
-    RETURN_WHEN(fail_sync && !--fail_sync, fail_syscall(EIO));
+    if (fail_sync && !--fail_sync)
+        return fail_syscall(EIO);
     return __real_fsync(fd);
 }
 
@@ -100,5 +101,6 @@ int main(void)
 
     assert(!unlink(locks[0]) && !unlink(locks[1]) && !rmdir("tmp"));
     assert(!rmdir("etc/deneb") && !rmdir("etc"));
-    return CHECKED_VALUE(!fchdir(cwd) && !close(cwd) && !rmdir(root), 0);
+    assert(!fchdir(cwd) && !close(cwd) && !rmdir(root));
+    return 0;
 }

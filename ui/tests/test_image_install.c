@@ -17,7 +17,8 @@ static void after_copy(void);
 static bool fail_write;
 static ssize_t test_pwrite(int fd, const void *buffer, size_t length, off_t offset)
 {
-    RETURN_WHEN(fail_write, fail_syscall(ENOSPC));
+    if (fail_write)
+        return fail_syscall(ENOSPC);
     return pwrite(fd, buffer, length, offset);
 }
 #define pread test_pread
@@ -61,7 +62,10 @@ static size_t write_update(const char *name, const char *board, const char *os)
     return payload;
 }
 
-FIXTURE_ACTION(static void write_text(const char *name, const char *text), write_fixture(name, text, strlen(text)))
+static void write_text(const char *name, const char *text)
+{
+    write_fixture(name, text, strlen(text));
+}
 
 #ifdef DENEB_USB_MEDIA
 /* The scan and the copy each start a fresh process. Substitute only the
@@ -105,7 +109,8 @@ static int web_media, held_root = -1;
 int usb_media_import_root(void)
 {
     assert(held_root == -1);
-    RETURN_WHEN(web_media, web_media);
+    if (web_media)
+        return web_media;
     held_root = checked_fd(open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     return held_root;
 }
@@ -127,8 +132,10 @@ static void web_scan(bool versions, int code, const char *expected)
 }
 #endif
 
-FIXTURE_ACTION(static void stock_payload(void),
-               store_sparse("usb/omega2.bin", STOCK_PAYLOAD_SIZE, "\x27\x05\x19\x56", 4, NULL, 0, 0))
+static void stock_payload(void)
+{
+    store_sparse("usb/omega2.bin", STOCK_PAYLOAD_SIZE, "\x27\x05\x19\x56", 4, NULL, 0, 0);
+}
 
 static bool same_bytes(const char *name, const void *bytes, size_t length)
 {
@@ -160,7 +167,8 @@ static int copy_named(const char *name)
     int fd = checked_fd(image_install_private());
     int source = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
     assert(image_install_copy(source, fd, NULL) == IMAGE_INSTALL_COPIED);
-    return CHECKED_VALUE(!close(source), fd);
+    assert(!close(source));
+    return fd;
 }
 
 static enum image_install_verdict check_with(int fd, int usign_status, const char *os, const char *controller,
@@ -237,7 +245,9 @@ static void check_web_versions(void)
     /* The filenames deliberately disagree with their signed records. */
     const char *files[] = {"usb/0.1.0", "usb/same", "usb/9.9.9", "usb/3.0.0", "usb/other"};
     const char *versions[] = {"1.10.0", "1.2.0", "1.1.999999", "0.0.0", "4.0.0"};
-    RUN_TABLE(i, files, write_update(files[i], i == 4 ? "ultimaker_other" : "ultimaker_um2-connect", versions[i]));
+    for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i) {
+        write_update(files[i], i == 4 ? "ultimaker_other" : "ultimaker_um2-connect", versions[i]);
+    }
     usign_exits(0);
     web_scan(true, 0, "{\"signed\":4,\"bad_signature\":0,\"wrong_board\":1,\"stock\":0,\"raw\":0,\"legacy\":0,"
                       "\"newer\":1,\"same\":1,\"older\":1,\"unordered\":1}");
@@ -385,7 +395,9 @@ static void check_verdicts(void)
 #endif
     const char *names[] = {"other.deneb", "openwrt.bin", "omega2.bin", "UM2C.img", "old.deneb", "notes.txt"};
     char path[32];
-    RUN_TABLE(i, names, EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%s", names[i]), !unlink(path)));
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%s", names[i]), !unlink(path));
+    }
 
     /* An update is cut to its signed sysupgrade payload and made
      * read-only. Any later change to the copy is detected. */
@@ -447,7 +459,8 @@ static void after_copy(void)
 {
     if (!swap_after_copy)
         return;
-    INPUT_STEP(swap_after_copy, 0, sysupgrade_image("ultimaker_um2-connect"));
+    swap_after_copy = 0;
+    sysupgrade_image("ultimaker_um2-connect");
     write_fixture("usb/update.deneb", data, used);
 }
 
@@ -492,7 +505,8 @@ static enum image_install_verdict prepare_choice(int index)
     }
     assert(!ui.preparing && atomic_load(&worker_state) == IDLE);
     EXPECT_RANGE(int, i, 0, ui.count, lv_obj_is_hidden(ui.files[i]));
-    EXPECT_WHEN(!image_install_offered(ui.plan.verdict), ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
+    if (!image_install_offered(ui.plan.verdict))
+        assert(ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
     return ui.plan.verdict;
 }
 
@@ -576,7 +590,8 @@ static void check_installed_version(void)
     /* Open the installer once so it lists the stick's files. */
     send_click(install_button);
     send_click(ui.cancel);
-    OBSERVE_AFTER(write_text("version", "1.2.999999\n"), check_prepared_update());
+    write_text("version", "1.2.999999\n");
+    check_prepared_update();
     leave_installer();
     write_text("version", "1.3.0\n");
 #ifdef DENEB_IMAGE_INSTALL_RECOVERY
@@ -630,13 +645,15 @@ static void check_refusals(void)
     scan_stick();
     for (size_t i = 0; i < sizeof(busy_states) / sizeof(*busy_states); ++i) {
         /* Refused when the file is chosen... */
-        INPUT_STEP(*busy_states[i], true, send_click(install_button));
+        *busy_states[i] = true;
+        send_click(install_button);
         EXPECT_CLICK(ui.files[0], !ui.preparing && !strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
         *busy_states[i] = false;
         leave_installer();
         /* ...and when Install is tapped. */
         check_prepared_update();
-        INPUT_STEP(*busy_states[i], true, send_click(ui.confirm));
+        *busy_states[i] = true;
+        send_click(ui.confirm);
         *busy_states[i] = false;
         assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.busy")));
         assert(lv_obj_has_state(ui.confirm, LV_STATE_DISABLED) && ui.lock < 0);
@@ -703,7 +720,8 @@ static void check_update_install(void)
     free(original);
 
     /* A failed sysupgrade keeps the locked updating state. */
-    OBSERVE_AFTER(write_text("sysupgrade.fail", ""), check_prepared_update());
+    write_text("sysupgrade.fail", "");
+    check_prepared_update();
     send_click(ui.confirm);
     EXPECT_SCREEN(run_write(), sysupgrade_calls() == 1);
     assert(!strcmp(lv_label_get_text(installing_status), locale_get("install.failed")));
@@ -712,7 +730,8 @@ static void check_update_install(void)
 
     /* sysupgrade cannot start: nothing ran, so the screen returns to the
      * installer, releases the lock and discards the copy. */
-    OBSERVE_AFTER(assert(!rename("sysupgrade", "sysupgrade.saved")), check_prepared_update());
+    assert(!rename("sysupgrade", "sysupgrade.saved"));
+    check_prepared_update();
     send_click(ui.confirm);
     EXPECT_SCREEN(run_write(), !strcmp(screen_mgr_current_name(), "install.title"));
     assert(!strcmp(lv_label_get_text(ui.text), locale_get("install.not_started")));
@@ -834,7 +853,8 @@ static void check_swap_before_copy(void)
 static void check_copy_refusals(void)
 {
     /* Not enough RAM for the copy. */
-    OBSERVE_AFTER(memory(1024), expect_refused_update(IMAGE_INSTALL_NO_SPACE, "install.no_space"));
+    memory(1024);
+    expect_refused_update(IMAGE_INSTALL_NO_SPACE, "install.no_space");
     memory(65536);
     /* A file larger than the firmware partition, named as the scan saw. */
     assert(!rename("usb/update.deneb", "update.saved"));
@@ -914,7 +934,8 @@ static void check_caption(lv_obj_t *button)
 static void check_confirmation(enum image_install_verdict verdict, const char *button,
                                const char *first, const char *second)
 {
-    INPUT_STEP(ui.plan.verdict, verdict, show_plan());
+    ui.plan.verdict = verdict;
+    show_plan();
     lv_refr_now(NULL);
     const char *text = lv_label_get_text(ui.text);
     if (first) {
@@ -959,7 +980,8 @@ static void check_install_locales(void)
         for (int stock = 0; stock <= 1; stock++) {
             kinds |= stock << INSTALL_FILE_STOCK_ULTIMAKER;
             show_found(UPDATE_LIMIT | (kinds << KIND_SHIFT));
-            OBSERVE_AFTER(lv_refr_now(NULL), check_caption(scan_button));
+            lv_refr_now(NULL);
+            check_caption(scan_button);
             check_caption(install_button);
             assert(strstr(lv_label_get_text(label), locale_get("update.legacy")));
             assert(lv_obj_get_y2(label) < lv_obj_get_y(notice));
@@ -973,7 +995,8 @@ static void check_install_locales(void)
         image_install_offer(choices, INSTALL_CHOICES);
         EXPECT_SCREEN(lv_refr_now(NULL), lv_obj_get_y2(ui.text) < lv_obj_get_y(ui.files[0]));
         assert(lv_obj_get_y2(ui.files[INSTALL_CHOICES - 1]) < lv_obj_get_y(executor ? ui.cancel : ui.notice));
-        RUN_RANGE(int, j, 0, INSTALL_CHOICES, lv_obj_set_hidden(ui.files[j], true));
+        for (int j = 0; j < INSTALL_CHOICES; j++)
+            lv_obj_set_hidden(ui.files[j], true);
         strcpy(ui.plan.os, "999999.999999.999998");
         strcpy(ui.plan.controller, "2022.4.4");
         check_confirmation(IMAGE_INSTALL_UPDATE, "install.confirm", ui.plan.os, ui.plan.controller);

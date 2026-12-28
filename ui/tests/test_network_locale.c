@@ -38,7 +38,8 @@ static void hold_worker(void)
     pthread_mutex_lock(&worker_lock);
     worker_waiting = true;
     pthread_cond_signal(&worker_cond);
-    DRIVE_WHILE(!worker_released, pthread_cond_wait(&worker_cond, &worker_lock));
+    while (!worker_released)
+        pthread_cond_wait(&worker_cond, &worker_lock);
     pthread_mutex_unlock(&worker_lock);
 }
 
@@ -76,7 +77,8 @@ net_usb_config_result_t __wrap_net_read_usb_config(const char *filename, char *t
 
 WRAP_HOST_CALL(FILE *, popen, const char *command, const char *mode)
 {
-    INJECT_WHEN(!strcmp(command, "uci -q changes network"), hold_worker());
+    if (!strcmp(command, "uci -q changes network"))
+        hold_worker();
     return __real_popen(command, mode);
 }
 
@@ -88,22 +90,28 @@ WRAP_HOST_CALL(int, system, const char *command)
         return __real_system(command);
     if (strstr(command, "/etc/init.d/network reload")) {
         ethernet_static = false;
-        RETURN_WHEN(fail_network_reload, 1);
+        if (fail_network_reload)
+            return 1;
     }
-    RETURN_WHEN(fail_network_restart && strstr(command, "/etc/init.d/network restart"), 1);
-    INJECT_WHEN(!strcmp(command, "uci set " EXPECTED_ETH ".proto='static'"), ethernet_static = true);
+    if (fail_network_restart && strstr(command, "/etc/init.d/network restart"))
+        return 1;
+    if (!strcmp(command, "uci set " EXPECTED_ETH ".proto='static'"))
+        ethernet_static = true;
     put_format("uci-calls", "a", "%s\n", command);
     return fail_ntp_restart && strstr(command, "/etc/init.d/sysntpd restart");
 }
 
-FIXTURE_REPLY(int __wrap_gethostname(char *name, size_t size),
-              snprintf(name, size, "%s", running_name) < (int)size ? 0 : -1)
+int __wrap_gethostname(char *name, size_t size)
+{
+    return snprintf(name, size, "%s", running_name) < (int)size ? 0 : -1;
+}
 
 int __wrap_sethostname(const char *name, size_t length)
 {
     assert(!pthread_equal(pthread_self(), ui_thread));
     assert(length == strlen(name) && length < sizeof(running_name));
-    RETURN_WHEN(fail_hostname, -1);
+    if (fail_hostname)
+        return -1;
     memcpy(running_name, name, length + 1);
     put_format("uci-calls", "a", "sethostname %s\n", name);
     return 0;
@@ -157,8 +165,11 @@ void lv_obj_add_flag(lv_obj_t *obj, lv_obj_flag_t flag) { (void)obj; (void)flag;
 void lv_obj_remove_flag(lv_obj_t *obj, lv_obj_flag_t flag) { (void)obj; (void)flag; }
 void lv_obj_add_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; }
 void lv_obj_remove_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; }
-FIXTURE_REPLY(bool lv_obj_has_state(const lv_obj_t *obj, lv_state_t state),
-              CHECKED_VALUE(obj == wifi_switch && state == LV_STATE_CHECKED, false))
+bool lv_obj_has_state(const lv_obj_t *obj, lv_state_t state)
+{
+    assert(obj == wifi_switch && state == LV_STATE_CHECKED);
+    return false;
+}
 
 void lv_label_set_text(lv_obj_t *obj, const char *text)
 {
@@ -185,12 +196,19 @@ static bool uci_log_contains(const char *text, bool exact)
         if (exact ? !strcmp(line, text) : strstr(line, text) != NULL)
             found = true;
     }
-    return CHECKED_VALUE(!ferror(file) && !fclose(file), found);
+    assert(!ferror(file) && !fclose(file));
+    return found;
 }
 
-FIXTURE_ACTION(static void expect_uci_call(const char *line), assert(uci_log_contains(line, true)))
+static void expect_uci_call(const char *line)
+{
+    assert(uci_log_contains(line, true));
+}
 
-FIXTURE_ACTION(static void expect_no_uci_call(const char *part), assert(!uci_log_contains(part, false)))
+static void expect_no_uci_call(const char *part)
+{
+    assert(!uci_log_contains(part, false));
+}
 
 /* Every call logged by an import that saves and uses a new name. The
  * network restart sends that name to DHCP, so it comes last. */
@@ -223,7 +241,8 @@ static void start(void (*event)(lv_event_t *))
 
     EXPECT_AFTER(event(NULL), active_callback && network_busy());
     pthread_mutex_lock(&worker_lock);
-    DRIVE_WHILE(!worker_waiting, pthread_cond_wait(&worker_cond, &worker_lock));
+    while (!worker_waiting)
+        pthread_cond_wait(&worker_cond, &worker_lock);
     pthread_mutex_unlock(&worker_lock);
     EXPECT_AFTER(active_callback((lv_timer_t *)&timer_token), active_callback && network_busy());
 }
@@ -247,11 +266,15 @@ static void run_action(void (*event)(lv_event_t *), const char *message)
     finish(message);
 }
 
-FIXTURE_REPLY(static wifi_result_t parse_wifi(const char *text, wifi_config_t *cfg),
-              wifi_setup_parse_text(text, strlen(text), cfg))
+static wifi_result_t parse_wifi(const char *text, wifi_config_t *cfg)
+{
+    return wifi_setup_parse_text(text, strlen(text), cfg);
+}
 
-FIXTURE_REPLY(static eth_result_t parse_eth(const char *text, eth_config_t *cfg),
-              eth_setup_parse_text(text, strlen(text), cfg))
+static eth_result_t parse_eth(const char *text, eth_config_t *cfg)
+{
+    return eth_setup_parse_text(text, strlen(text), cfg);
+}
 
 static bool cleared(const void *data, size_t size)
 {
@@ -387,8 +410,10 @@ static void check_file_reads(void)
 }
 #endif
 
-FIXTURE_REPLY(static bool uci_called(const char *operation, const char *package),
-              uci_log_contains(fixture_text(64, "3|%s|%s\n", operation, package), true))
+static bool uci_called(const char *operation, const char *package)
+{
+    return uci_log_contains(fixture_text(64, "3|%s|%s\n", operation, package), true);
+}
 
 static void read_store(const char *directory, const char *package, char text[1024])
 {
@@ -413,7 +438,8 @@ static void check_failed_save(void (*import)(lv_event_t *), const char *key,
     char before[4][1024], flag[64];
     bool named = !strcmp(packages[0], "ultimaker");
     assert(count <= 4 && !strcmp(running_name, "fixture"));
-    RUN_RANGE(size_t, i, 0, count, read_store("config", packages[i], before[i]));
+    for (size_t i = 0; i < count; i++)
+        read_store("config", packages[i], before[i]);
     for (size_t failed = 0; failed < count + named; failed++) {
         fail_hostname = failed == count;
         if (!fail_hostname) {
@@ -501,7 +527,8 @@ int main(void)
 
     assert(locale_init("en") == 0);
     EXPECT_AFTER(start(import_wifi_cb), locale_set("fixture") == 0);
-    OBSERVE_AFTER(finish("New Wi-Fi Fixture Network"), expect_no_uci_call("hostname"));
+    finish("New Wi-Fi Fixture Network");
+    expect_no_uci_call("hostname");
     EXPECT_AFTER(expect_no_uci_call("ultimaker"), uci_called("commit", "wireless") && uci_called("commit", "network"));
     assert(!strcmp(running_name, "deneb") && !strcmp(shown_hostname, "deneb"));
 
@@ -548,9 +575,12 @@ int main(void)
     ) {
         assert(!unlink("uci-calls"));
         put(failure_point, "");
-        OBSERVE_AFTER(run_action(reset_eth_cb, "Failed to save Ethernet config"), expect_store("network", before, ""));
-        INJECT_WHEN(!strncmp(failure_point, "drop-", 5), expect_no_uci_call("commit"));
-        INJECT_WHEN(!strcmp(failure_point, "lost-commit"), expect_uci_call("2|commit|network\n"));
+        run_action(reset_eth_cb, "Failed to save Ethernet config");
+        expect_store("network", before, "");
+        if (!strncmp(failure_point, "drop-", 5))
+            expect_no_uci_call("commit");
+        if (!strcmp(failure_point, "lost-commit"))
+            expect_uci_call("2|commit|network\n");
         expect_no_uci_call("restart");
         expect_no_uci_call("reload");
         assert(!unlink(failure_point));
@@ -574,7 +604,8 @@ int main(void)
     put("config/network", "installed\n");
     put("eth.txt", "ip=192.0.2.81\n");
     run_action(import_eth_cb, "New Ethernet 192.0.2.81");
-    INPUT_STEP(fail_network_reload, true, run_action(reset_eth_cb, "Ethernet saved. Network restart failed."));
+    fail_network_reload = true;
+    run_action(reset_eth_cb, "Ethernet saved. Network restart failed.");
     EXPECT_AFTER(read_store("config", "network", after), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
     assert(!eth_setup_is_static());
     fail_network_reload = false;
@@ -603,11 +634,13 @@ int main(void)
     put("eth.txt", "hostname=fixture\n");
 
     /* A failed restart after a successful commit is not a pending import. */
-    INPUT_STEP(fail_network_restart, true, run_action(import_wifi_cb, "WiFi saved. Network restart failed."));
+    fail_network_restart = true;
+    run_action(import_wifi_cb, "WiFi saved. Network restart failed.");
     run_action(import_eth_cb, "Ethernet saved. Network restart failed.");
     fail_network_restart = false;
 
-    INPUT_STEP(worker_usb_result, NET_USB_CONFIG_NO_FILE, run_action(import_wifi_cb, "New missing Wi-Fi file"));
+    worker_usb_result = NET_USB_CONFIG_NO_FILE;
+    run_action(import_wifi_cb, "New missing Wi-Fi file");
 
     /* Every failed read shows its own message, on the touchscreen thread. */
     FOR_FIXTURE_ROWS(i, failures, (static const struct { net_usb_config_result_t result; const char *key; }),
@@ -616,7 +649,8 @@ int main(void)
         {NET_USB_CONFIG_INVALID, "network.eth_parse_error"},
         {NET_USB_CONFIG_FAILED, "usb.read_failed"},
     ) {
-        INPUT_STEP(worker_usb_result, failures[i].result, run_action(import_eth_cb, locale_get(failures[i].key)));
+        worker_usb_result = failures[i].result;
+        run_action(import_eth_cb, locale_get(failures[i].key));
     }
     worker_usb_result = NET_USB_CONFIG_INVALID;
     run_action(import_wifi_cb, locale_get("network.wifi_parse_error"));
@@ -632,7 +666,8 @@ int main(void)
     run_action(import_eth_cb, "Ethernet saved but time sync did not restart. Reboot when idle or fix NTP over SSH.");
     fail_ntp_restart = false;
 
-    INPUT_STEP(wifi_switch, (lv_obj_t *)&switch_token, start(wifi_switch_cb));
+    wifi_switch = (lv_obj_t *)&switch_token;
+    start(wifi_switch_cb);
     network_destroy();
     EXPECT_AFTER(locale_deinit(), locale_init("fixture") == 0);
     status_label = (lv_obj_t *)&label_token;
@@ -644,5 +679,6 @@ int main(void)
     assert(!rmdir("config") && !rmdir("staged"));
     assert(unlink("uci") == 0 && unlink("uci-calls") == 0);
     assert(fchdir(original_directory) == 0 && close(original_directory) == 0);
-    return CHECKED_VALUE(rmdir(directory) == 0, 0);
+    assert(rmdir(directory) == 0);
+    return 0;
 }

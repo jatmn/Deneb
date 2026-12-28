@@ -37,9 +37,15 @@ int __wrap_open(const char *path, int flags, ...)
     return fd;
 }
 
-FIXTURE_REPLY(int __wrap_open64(const char *path, int flags, ...), __wrap_open(path, flags))
+int __wrap_open64(const char *path, int flags, ...)
+{
+    return __wrap_open(path, flags);
+}
 
-FIXTURE_ACTION(static void count(lv_event_t *event), ++*(unsigned *)lv_event_get_user_data(event))
+static void count(lv_event_t *event)
+{
+    ++*(unsigned *)lv_event_get_user_data(event);
+}
 
 static void emit(struct input_event *events, size_t *n, int type, int code, int value)
 {
@@ -72,13 +78,17 @@ static void report(lv_point_t point, bool down, bool first)
     advance_ui(FRAME_MS);
 }
 
-FIXTURE_ACTION(static void settle(void), RUN_STEPS(100, advance_ui(FRAME_MS)))
+static void settle(void)
+{
+    RUN_STEPS(100, advance_ui(FRAME_MS));
+}
 
 /* Press at from, move to the end point over steps reports, lift, and return
  * what the release submitted. Nothing may be submitted while the finger is down. */
 static unsigned gesture(lv_point_t from, lv_point_t to, int steps, touch_sound_t *sound)
 {
-    INPUT_STEP(submitted, 0, EXPECT_AFTER(report(from, true, true), submitted == 0));
+    submitted = 0;
+    EXPECT_AFTER(report(from, true, true), submitted == 0);
     for (int i = 1; i <= steps; i++) {
         lv_point_t at = {from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps};
         EXPECT_AFTER(report(at, true, false), submitted == 0);

@@ -45,13 +45,15 @@ static void connect_while_connected(void)
     } else if (connect_phase == 3) {
         /* The pairing request lasts until the new session is confirmed. */
         assert(!access(DF_PAIR_REQUEST_FILE, F_OK));
-        INJECT_WHEN(!strcmp(state, "state=reconnecting\n"), connect_phase = 4);
+        if (!strcmp(state, "state=reconnecting\n"))
+            connect_phase = 4;
     }
 }
 
 static int session_poll(zmq_pollitem_t *items, int count, long timeout)
 {
-    INJECT_WHEN(sessions_left && count == 2, connect_while_connected());
+    if (sessions_left && count == 2)
+        connect_while_connected();
     /* Advance only the retry sleep. The connected loop and peer use real I/O. */
     if (!sessions_left || count != 1 || timeout <= 0)
         return zmq_poll(items, count, timeout);
@@ -71,7 +73,8 @@ static void send_message(mbedtls_ssl_context *ssl, const char *text)
     uint8_t frame[127] = {0x81};
     FIXTURE_RESULT(size_t n, strlen(text), n <= 125);
     frame[1] = n;
-    EXPECT_AFTER(memcpy(frame + 2, text, n), mbedtls_ssl_write(ssl, frame, n + 2) == (int)n + 2);
+    memcpy(frame + 2, text, n);
+    assert(mbedtls_ssl_write(ssl, frame, n + 2) == (int)n + 2);
 }
 
 static void expect_message(mbedtls_ssl_context *ssl, const char *type, const char *field)
@@ -87,7 +90,8 @@ static void expect_message(mbedtls_ssl_context *ssl, const char *type, const cha
     assert(mbedtls_ssl_read(ssl, mask, 4) == 4);
     FIXTURE_OUTPUT(uint8_t text[1024], n < sizeof(text) && mbedtls_ssl_read(ssl, text, n) == (int)n);
     for (size_t i = 0; i < n; ++i) text[i] ^= mask[i % 4];
-    EXPECT_AFTER(text[n] = 0, strstr((char *)text, type) && strstr((char *)text, field));
+    text[n] = 0;
+    assert(strstr((char *)text, type) && strstr((char *)text, field));
 }
 
 static void printer_reply(int listener, const char *path, const char *body)
@@ -159,7 +163,8 @@ static void run_sessions(const char *port, unsigned count)
     /* A rename opens the saved files that it replaces. */
     static const char *const saved[] = {"config/ultimaker", "config/system", "config/network"};
     assert(!mkdir("config", 0700));
-    RUN_RANGE(size_t, i, 0, 3, assert(!fclose(fixture_stream(saved[i], "w"))));
+    for (size_t i = 0; i < 3; ++i)
+        assert(!fclose(fixture_stream(saved[i], "w")));
     assert(!symlink("uci", "hostname") && !symlink("uci", "ip") && !symlink("uci", "awk"));
     strcpy(status_path, "status");
     EXPECT_AFTER(create_pair_request(), pair_request_is_fresh());

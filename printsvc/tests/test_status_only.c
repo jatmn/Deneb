@@ -36,8 +36,10 @@ static int prepare_link(void)
     return wire[1];
 }
 
-FIXTURE_ACTION(static void report(int fd, const char *line),
-               assert(write(fd, line, strlen(line)) == (ssize_t)strlen(line)))
+static void report(int fd, const char *line)
+{
+    assert(write(fd, line, strlen(line)) == (ssize_t)strlen(line));
+}
 
 static void expect_offline(deneb_print_service_t *svc)
 {

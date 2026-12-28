@@ -11,9 +11,11 @@ static deneb_release_result_t parse(const char *reply, size_t length, const char
     return deneb_release_parse(reply, length, installed, stable);
 }
 
-FIXTURE_REPLY(static deneb_release_result_t parse_text(const char *reply, const char *installed,
-                                         char stable[DENEB_RELEASE_SIZE]),
-              parse(reply, strlen(reply), installed, stable))
+static deneb_release_result_t parse_text(const char *reply, const char *installed,
+                                         char stable[DENEB_RELEASE_SIZE])
+{
+    return parse(reply, strlen(reply), installed, stable);
+}
 
 /* A refused reply shows no version. */
 static void refused(const char *reply, size_t length)

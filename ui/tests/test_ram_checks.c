@@ -26,7 +26,8 @@ WRAP_HOST_CALL(int, open, const char *path, int flags, ...)
     }
     assert(flags == (O_RDONLY | O_CLOEXEC));
     if (!strcmp(path, "/sys/class/gpio/deneb-reset/value")) return dup(fileno(button));
-    return CHECKED_VALUE(!strcmp(path, "/sys/class/gpio/deneb-backlight/value"), dup(fileno(light)));
+    assert(!strcmp(path, "/sys/class/gpio/deneb-backlight/value"));
+    return dup(fileno(light));
 }
 
 int __wrap_open64(const char *path, int flags, ...) { return __wrap_open(path, flags); }
@@ -45,7 +46,10 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
     return 0;
 }
 
-FIXTURE_ACTION(static void pin(FILE *fp, bool high), assert(pwrite(fileno(fp), high ? "1\n" : "0\n", 2, 0) == 2))
+static void pin(FILE *fp, bool high)
+{
+    assert(pwrite(fileno(fp), high ? "1\n" : "0\n", 2, 0) == 2);
+}
 
 static void tick(void)
 {
@@ -74,7 +78,8 @@ static void check_mapping(void)
         report(EV_KEY, BTN_TOUCH, 1);
         report(EV_SYN, SYN_REPORT, 0);
         touch_driver_service_events();
-        PREPARE_FIXTURE(lv_point_t actual, lv_indev_get_point(pointer, &actual));
+        lv_point_t actual;
+        lv_indev_get_point(pointer, &actual);
         int x, y;
         EXPECT_AFTER(touch_map_point(raw_x, raw_y, &x, &y), x == actual.x && y == actual.y);
     }
@@ -89,7 +94,8 @@ static void tap(int i, int shift)
     static const int x[] = {25, 294, 160, 25, 294};
     static const int y[] = {25, 25, 120, 214, 214};
     EXPECT_AFTER(lv_obj_update_layout(view.panel), !lv_obj_is_hidden(view.target));
-    PREPARE_FIXTURE(lv_area_t dot, lv_obj_get_coords(lv_obj_get_child(view.target, 0), &dot));
+    lv_area_t dot;
+    lv_obj_get_coords(lv_obj_get_child(view.target, 0), &dot);
     assert((dot.x1 + dot.x2) / 2 == x[i] && (dot.y1 + dot.y2) / 2 == y[i]);
     report(EV_ABS, ABS_MT_TRACKING_ID, i);
     /* First contact reuses unchanged coordinates from EVIOCGABS. */
@@ -286,8 +292,10 @@ static void failures(void)
     EXPECT_AFTER(strcpy(s.current_req, DENEB_PRINT_REQ_MANUAL_STOPPING), ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.current_req[0] = 0, !ram_check_status(&c, &s, 5000));
     EXPECT_AFTER(s.has_error = true, ram_check_status(&c, &s, 5000));
-    INPUT_STEP(s.has_error, false, EXPECT_AFTER(s.bed_temp_set = 50, ram_check_status(&c, &s, 5000)));
-    INPUT_STEP(s.bed_temp_set, 0, EXPECT_AFTER(s.nozzle_temp_missing = true, ram_check_status(&c, &s, 5000)));
+    s.has_error = false;
+    EXPECT_AFTER(s.bed_temp_set = 50, ram_check_status(&c, &s, 5000));
+    s.bed_temp_set = 0;
+    EXPECT_AFTER(s.nozzle_temp_missing = true, ram_check_status(&c, &s, 5000));
     s.nozzle_temp_missing = false;
     s.flow_ack--;
     assert(ram_check_status(&c, &s, 5000));

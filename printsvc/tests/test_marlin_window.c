@@ -4,8 +4,10 @@
 
 /* Synthetic read-only transcripts for Marlin 2.1.2.8. Wire reference:
  * https://github.com/MarlinFirmware/Marlin/blob/1cd56c4ccd483045eb5a92c99e3ad3b5ab1bea6d/Marlin/src/gcode/queue.cpp#L473-L510 */
-FIXTURE_ACTION(static void observe(deneb_marlin_window_t *w, const char *record),
-               deneb_marlin_window_observe(w, record, strlen(record)))
+static void observe(deneb_marlin_window_t *w, const char *record)
+{
+    deneb_marlin_window_observe(w, record, strlen(record));
+}
 
 static void expect(deneb_marlin_window_t *w, deneb_probe_t probe, const char *expected)
 {
@@ -14,9 +16,12 @@ static void expect(deneb_marlin_window_t *w, deneb_probe_t probe, const char *ex
     assert(!strcmp(output, expected));
 }
 
-FIXTURE_ACTION(static void expect_after_record(deneb_marlin_window_t *w, const char *record,
-                                deneb_probe_t probe, const char *expected),
-               OBSERVE_AFTER(observe(w, record), expect(w, probe, expected)))
+static void expect_after_record(deneb_marlin_window_t *w, const char *record,
+                                deneb_probe_t probe, const char *expected)
+{
+    observe(w, record);
+    expect(w, probe, expected);
+}
 
 static deneb_marlin_window_t full_window(void)
 {
@@ -53,7 +58,8 @@ static void resend(void)
     deneb_marlin_window_t w = full_window();
     observe(&w, "Error:checksum mismatch, Last Line: 1");
     expect_after_record(&w, "ok", DENEB_PROBE_REPLAY, "");
-    OBSERVE_AFTER(observe(&w, "Resend: 2"), expect_after_record(&w, "ok N2 P15 B3", DENEB_PROBE_REPLAY, ""));
+    observe(&w, "Resend: 2");
+    expect_after_record(&w, "ok N2 P15 B3", DENEB_PROBE_REPLAY, "");
     EXPECT_AFTER(observe(&w, "ok\r\n"), w.count == 2);
     expect(&w, DENEB_PROBE_REPLAY, "N2 M114*37\n");
     expect(&w, DENEB_PROBE_REPLAY, "");
@@ -72,7 +78,8 @@ static void resend(void)
 
     w = full_window();
     observe(&w, "Resend: 3");
-    OBSERVE_AFTER(observe(&w, "ok"), expect_after_record(&w, "ok N2 P15 B0", DENEB_PROBE_REPLAY, ""));
+    observe(&w, "ok");
+    expect_after_record(&w, "ok N2 P15 B0", DENEB_PROBE_REPLAY, "");
     expect_after_record(&w, "start", DENEB_PROBE_M114, "");
 
     w = full_window();

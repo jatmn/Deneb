@@ -11,7 +11,10 @@ static int manual_commands;
 static int launch_result;
 static bool run_worker;
 
-FIXTURE_REPLY(static uint32_t read_tick(void), tick)
+static uint32_t read_tick(void)
+{
+    return tick;
+}
 
 WRAP_HOST_CALL(int, system, const char *command)
 {
@@ -28,7 +31,8 @@ WRAP_HOST_CALL(int, system, const char *command)
             char local[1024];
             int n = snprintf(local, sizeof(local), "%.*s./bridge%s wait",
                              (int)(api - command), command, api + strlen("/usr/bin/deneb-api"));
-            return CHECKED_VALUE(n > 0 && (size_t)n < sizeof(local), __real_system(local));
+            assert(n > 0 && (size_t)n < sizeof(local));
+            return __real_system(local);
         }
         return launch_result;
     }
@@ -70,7 +74,8 @@ static void release_live_report(void)
 
 static void write_file(const char *path, const char *contents)
 {
-    INJECT_WHEN(!strcmp(path, DF_STATUS_FILE), release_live_report());
+    if (!strcmp(path, DF_STATUS_FILE))
+        release_live_report();
     put(path, contents);
 }
 
@@ -127,7 +132,8 @@ static void check_connect_timeout(void)
     send_click(connect_button);
     EXPECT_AFTER(refresh_status(), !strcmp(lv_label_get_text(status_label), "Request unconfirmed"));
     run_worker = false;
-    INPUT_STEP(launch_result, 0, send_click(disconnect_button));
+    launch_result = 0;
+    send_click(disconnect_button);
     EXPECT_CLICK(confirm_button, bridge_is_busy());
     write_file(DF_STATUS_FILE, "state=disconnected\n");
     assert(!rmdir(DF_LOCK_DIR));
@@ -148,7 +154,8 @@ static void check_stale_connected_report(void)
     off_t lookups = calls.st_size;
     write_file("binding", "bound");
     launch_result = 0;
-    OBSERVE_AFTER(write_live_report(), expect_status(tick += DF_BINDING_REFRESH_MS, false, true, connected, lookups));
+    write_live_report();
+    expect_status(tick += DF_BINDING_REFRESH_MS, false, true, connected, lookups);
     assert(digital_factory_link_live());
 
     /* That report still confirms an earlier request that timed out. */
@@ -164,7 +171,8 @@ static void check_stale_connected_report(void)
     EXPECT_CLICK(connect_button, manual_commands == commands && !bridge_is_busy());
     assert(lv_obj_has_state(connect_button, LV_STATE_DISABLED));
 
-    OBSERVE_AFTER(release_live_report(), expect_status(tick, true, true, connected, lookups + 2));
+    release_live_report();
+    expect_status(tick, true, true, connected, lookups + 2);
     EXPECT_CLICK(connect_button, manual_commands == commands + 1 && bridge_is_busy());
     assert(access("binding", F_OK) == 0);
     assert(!strcmp(lv_label_get_text(status_label), locale_get("digital_factory.requesting_pin")));
@@ -189,7 +197,8 @@ int main(int argc, char **argv)
     assert(display && locale_init("en") == 0 && df_create());
     const char *unknown = locale_get("digital_factory.unknown");
     expect_status(1000, true, false, unknown, 1);
-    OBSERVE_AFTER(write_file(DF_STATUS_FILE, "old_state=connected\n"), expect_status(1100, true, false, unknown, 1));
+    write_file(DF_STATUS_FILE, "old_state=connected\n");
+    expect_status(1100, true, false, unknown, 1);
     assert(unlink(DF_STATUS_FILE) == 0);
 
     assert(manual_commands == 0);
@@ -206,7 +215,8 @@ int main(int argc, char **argv)
     expect_status(1700, false, false, "Request unconfirmed", 1);
     assert(strcmp(lv_label_get_text(info_label), "Enter in Digital Factory"));
     write_file(DF_STATUS_FILE, "accepted=1 state=enter_pin pin=4321\r\nstate=connected\n");
-    OBSERVE_AFTER(assert(rmdir(DF_LOCK_DIR) == 0), expect_status(2000, true, true, "PIN: 4321", 1));
+    assert(rmdir(DF_LOCK_DIR) == 0);
+    expect_status(2000, true, true, "PIN: 4321", 1);
     assert(!strcmp(lv_label_get_text(info_label), "Enter in Digital Factory"));
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(connect_button, 0)), "Retry connection"));
     EXPECT_CLICK(connect_button, manual_commands == 2);
@@ -222,7 +232,8 @@ int main(int argc, char **argv)
     lv_obj_update_layout(df_screen);
     int32_t original_y = lv_obj_get_y(disconnect_button);
     send_click(disconnect_button);
-    INPUT_STEP(tick, 9000, screen_digital_factory.refresh());
+    tick = 9000;
+    screen_digital_factory.refresh();
     EXPECT_AFTER(lv_obj_update_layout(df_screen),
         strcmp(lv_label_get_text(status_label), locale_get("digital_factory.confirm_disconnect")) == 0);
     assert(lv_obj_is_visible(cancel_button) && lv_obj_is_visible(confirm_button));
@@ -256,10 +267,12 @@ int main(int argc, char **argv)
     expect_status(10000, true, true, offline, 2);
 
     /* Keep the offline status unchanged when the binding is removed. */
-    OBSERVE_AFTER(assert(unlink("binding") == 0), expect_status(14000, true, true, offline, 2));
+    assert(unlink("binding") == 0);
+    expect_status(14000, true, true, offline, 2);
     expect_status(15000, true, false, offline, 3);
     assert(unlink(DF_STATUS_FILE) == 0);
-    OBSERVE_AFTER(write_file("binding", "bound"), expect_status(19000, true, false, unknown, 3));
+    write_file("binding", "bound");
+    expect_status(19000, true, false, unknown, 3);
     expect_status(20000, true, true, unknown, 4);
 
     /* A cached binding alone cannot authorize a disconnect. */
@@ -268,7 +281,8 @@ int main(int argc, char **argv)
     EXPECT_CLICK(confirm_button,
                  lv_obj_has_state(confirm_button, LV_STATE_DISABLED) && manual_commands == 2);
     send_click(cancel_button);
-    OBSERVE_AFTER(write_file("binding", "bound"), expect_status(25000, true, true, unknown, 6));
+    write_file("binding", "bound");
+    expect_status(25000, true, true, unknown, 6);
 
     send_click(disconnect_button);
     EXPECT_CLICK(confirm_button, manual_commands == 3);
@@ -281,16 +295,19 @@ int main(int argc, char **argv)
     assert(bridge_is_busy());
 
     /* Redirecting the command output clears the marker before UCI is updated. */
-    OBSERVE_AFTER(write_file(DF_STATUS_FILE, ""), expect_status(27000, false, false, pending, 7));
+    write_file(DF_STATUS_FILE, "");
+    expect_status(27000, false, false, pending, 7);
 
     assert(unlink("binding") == 0);
     write_file(DF_STATUS_FILE, "state=disconnected\n");
-    OBSERVE_AFTER(assert(rmdir(DF_LOCK_DIR) == 0), expect_status(28000, true, false, offline, 8));
+    assert(rmdir(DF_LOCK_DIR) == 0);
+    expect_status(28000, true, false, offline, 8);
 
     /* A shell launch failure cannot strand a lock or a pending status. */
     write_live_report();
     expect_status(29000, false, true, locale_get("digital_factory.status_connected"), 8);
-    INPUT_STEP(launch_result, -1, send_click(disconnect_button));
+    launch_result = -1;
+    send_click(disconnect_button);
     EXPECT_CLICK(confirm_button, manual_commands == 4 && !bridge_is_busy());
     assert(!strcmp(lv_label_get_text(status_label), locale_get("digital_factory.status_disconnect_failed")));
     EXPECT_AFTER(refresh_status(), !lv_obj_has_state(connect_button, LV_STATE_DISABLED));
@@ -318,5 +335,6 @@ int main(int argc, char **argv)
     locale_deinit();
     lv_deinit();
     assert(unlink("uci") == 0 && unlink("uci-calls") == 0);
-    return CHECKED_VALUE(fchdir(cwd) == 0 && close(cwd) == 0 && rmdir(directory) == 0, 0);
+    assert(fchdir(cwd) == 0 && close(cwd) == 0 && rmdir(directory) == 0);
+    return 0;
 }

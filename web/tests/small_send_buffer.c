@@ -53,7 +53,8 @@ static struct {
 
 WRAP_HOST_CALL(int, getifaddrs, struct ifaddrs **result)
 {
-    RETURN_WHEN(!unlink("fail-interfaces"), fail_syscall(ENOBUFS));
+    if (!unlink("fail-interfaces"))
+        return fail_syscall(ENOBUFS);
     FILE *file = fopen("interfaces", "r");
     if (!file)
         return __real_getifaddrs(result);
@@ -87,7 +88,8 @@ WRAP_HOST_CALL(void, freeifaddrs, struct ifaddrs *list)
 
 WRAP_HOST_CALL(ssize_t, getrandom, void *buf, size_t len, unsigned flags)
 {
-    RETURN_WHEN(!unlink("short-random-read"), 0);
+    if (!unlink("short-random-read"))
+        return 0;
     return __real_getrandom(buf, len, flags);
 }
 
@@ -103,7 +105,8 @@ WRAP_HOST_CALL(int, upload_finish, upload_receipt_t *claim, upload_result_t resu
 WRAP_HOST_CALL(int, pthread_create, pthread_t *thread, const pthread_attr_t *attr,
                void *(*start)(void *), void *arg)
 {
-    RETURN_WHEN(unlink("fail-worker-start") == 0, EAGAIN);
+    if (unlink("fail-worker-start") == 0)
+        return EAGAIN;
     return __real_pthread_create(thread, attr, start, arg);
 }
 
@@ -114,8 +117,10 @@ int test_pending_idle(void)
     /* A second descriptor must not be able to claim the queue here. */
     if (deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH) >= 0)
         _exit(1);
-    RETURN_WHEN(unlink("service-busy") == 0, DENEB_COMMAND_STALE);
-    RETURN_WHEN(unlink("idle-reply-lost") == 0, DENEB_COMMAND_UNCONFIRMED);
+    if (unlink("service-busy") == 0)
+        return DENEB_COMMAND_STALE;
+    if (unlink("idle-reply-lost") == 0)
+        return DENEB_COMMAND_UNCONFIRMED;
     return 0;
 }
 
@@ -133,7 +138,8 @@ WRAP_HOST_CALL(int, deneb_print_job_file_metadata_load, const char *path,
         STEP_WHILE(500, access("release-metadata", F_OK), usleep(10000));
         if (unlink("release-metadata")) _exit(1);
     }
-    RETURN_WHEN(unlink("fail-metadata-read") == 0, -1);
+    if (unlink("fail-metadata-read") == 0)
+        return -1;
     return __real_deneb_print_job_file_metadata_load(path, meta);
 }
 
@@ -209,7 +215,8 @@ WRAP_HOST_CALL(int, backend_zmq_send_command, const char *cmd, const char *args)
         FILE *log = fopen("notice-command", "a");
         if (!log || fprintf(log, "%s\n", args) < 0 || fclose(log))
             _exit(1);
-        RETURN_WHEN(!unlink("lose-dismissal"), DENEB_COMMAND_UNCONFIRMED);
+        if (!unlink("lose-dismissal"))
+            return DENEB_COMMAND_UNCONFIRMED;
         /* Reply now. The test publishes the new status separately. */
         return 0;
     }
@@ -284,7 +291,8 @@ WRAP_HOST_CALL(const char *, backend_zmq_get_status_event, size_t *len, uint64_t
 WRAP_HOST_CALL(int, deneb_pending_job_file_finish_locked, const char *path,
                const deneb_pending_job_file_t *job, const deneb_pending_job_action_plan_t *plan)
 {
-    RETURN_WHEN(unlink("block-pending-cleanup") == 0, -1);
+    if (unlink("block-pending-cleanup") == 0)
+        return -1;
     return __real_deneb_pending_job_file_finish_locked(path, job, plan);
 }
 

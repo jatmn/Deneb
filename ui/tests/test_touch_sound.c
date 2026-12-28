@@ -23,7 +23,9 @@ static int64_t edge_at[1024], lag;
 
 int deneb_touch_sound_enabled(void)
 {
-    INJECT_WHEN(pause_worker, EXPECT_AFTER(sem_post(&entered), !sem_wait(&resume)));
+    if (pause_worker) {
+        EXPECT_AFTER(sem_post(&entered), !sem_wait(&resume));
+    }
     return setting;
 }
 
@@ -110,7 +112,9 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
         if (!highs) first = now;
         if (highs == 1) second = now;
         ++highs;
-        INJECT_WHEN(pause_on_high, EXPECT_AFTER(sem_post(&entered), !sem_wait(&resume)));
+        if (pause_on_high) {
+            EXPECT_AFTER(sem_post(&entered), !sem_wait(&resume));
+        }
     } else if (highs == 1 && high) pulse = now - first;
     high = v->bits;
     return 0;
@@ -163,7 +167,8 @@ static void check_late_wake(int64_t delay, int64_t rise, int pulses)
     lag = delay;
     lag_wait = 2;
     logging = true;
-    INPUT_STEP(now, start, play(SOUND_SLIDER));
+    now = start;
+    play(SOUND_SLIDER);
     logging = false;
     lag_wait = 0;
     assert(edges == 2 * pulses && !high && closed == released + 1 && releases == closed);
@@ -181,9 +186,11 @@ static void check_startup(void)
     assert(touch_sound_claim_startup() && !touch_sound_claim_startup());
     for (int i = -1; i <= 0; ++i) {
         setting = i;
-        INPUT_STEP(startup, 1, play(SOUND_STARTUP));
+        startup = 1;
+        play(SOUND_STARTUP);
         setting = 1;
-        INPUT_STEP(startup, i, play(SOUND_STARTUP));
+        startup = i;
+        play(SOUND_STARTUP);
     }
     assert(!boards);
     measuring = true;
@@ -224,7 +231,8 @@ int main(void)
     EXPECT_AFTER(INPUT_STEP(other_bank, true, play(SOUND_TAP)), chips == 3 && !claims);
     other_bank = false;
     EXPECT_AFTER(INPUT_STEP(busy, true, play(SOUND_TAP)), claims == 1 && !highs && !releases);
-    INPUT_STEP(busy, false, check(SOUND_TAP, 416667, 2));
+    busy = false;
+    check(SOUND_TAP, 416667, 2);
     check(SOUND_SWIPE, 333333, 2);
     check(SOUND_SLIDER, 370370, 10);
     /* 216 slider periods fit in 80 ms. A wake before the falling edge

@@ -21,7 +21,10 @@ static atomic_int offers, formats, held_during_format;
 static atomic_bool hold_format, in_format, hold_offer;
 static deneb_sd_state_t format_result = DENEB_SD_READY;
 
-FIXTURE_REPLY(bool deneb_sd_format_supported(void), supported)
+bool deneb_sd_format_supported(void)
+{
+    return supported;
+}
 
 bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
 {
@@ -43,7 +46,8 @@ uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
 int deneb_sd_format_lock(void)
 {
     /* A print admitted just before the lock: the check under it refuses. */
-    INJECT_WHEN(print_starts_at_lock, printing = true);
+    if (print_starts_at_lock)
+        printing = true;
     return deneb_background_action_exclusive(LOCK);
 }
 
@@ -73,7 +77,10 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
     return format_result;
 }
 
-FIXTURE_REPLY(static bool status_is(const char *key), !strcmp(lv_label_get_text(dialog.status), locale_get(key)))
+static bool status_is(const char *key)
+{
+    return !strcmp(lv_label_get_text(dialog.status), locale_get(key));
+}
 
 static void settle(const char *key)
 {
@@ -108,12 +115,14 @@ static void close_prompt_screen(void)
 static void check_replacement(const screen_ops_t *origin)
 {
     int depth = screen_mgr_depth();
-    INPUT_STEP(replacement_ref, 71, sd_format_replacement(70, origin));
+    replacement_ref = 71;
+    sd_format_replacement(70, origin);
     settle("format.unavailable");
     EXPECT_CLICK(dialog.confirm, !confirm_enabled() && !formats && !replacement_ref);
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth && !strcmp(screen_mgr_current_name(), origin->name));
 
-    INPUT_STEP(replacement_ref, 72, sd_format_replacement(replacement_ref, origin));
+    replacement_ref = 72;
+    sd_format_replacement(replacement_ref, origin);
     EXPECT_SCREEN(settle("format.after"), !formats && !replacement_ref && confirm_enabled());
     send_click(dialog.confirm);
     settle("format.done");
@@ -126,7 +135,8 @@ static void check_replacement(const screen_ops_t *origin)
  * backend can offer Confirm. */
 static void check_warning_and_disabled(void)
 {
-    INPUT_STEP(supported, false, screen_mgr_push(&screen_sd_format));
+    supported = false;
+    screen_mgr_push(&screen_sd_format);
     lv_color_t red = lv_obj_get_style_text_color(dialog.warning, LV_PART_MAIN);
     assert(lv_color_to_u32(red) == lv_color_to_u32(lv_color_hex(UI_COLOR_DANGER)));
     FIXTURE_RESULT(const char *scope, lv_label_get_text(dialog.warning), !strcmp(scope, locale_get("format.scope")));
@@ -182,7 +192,8 @@ static void check_late_offer(void)
     close_prompt_screen();
 
     /* A click queued before the details were displayed cannot confirm. */
-    INPUT_STEP(hold_offer, true, screen_mgr_push(&screen_sd_format));
+    hold_offer = true;
+    screen_mgr_push(&screen_sd_format);
     EXPECT_AFTER(finish_offer(), !confirm_enabled());
     EXPECT_CLICK(dialog.confirm, !dialog.formatting && !formats);
     EXPECT_SCREEN(refresh(), confirm_enabled() && status_is("format.after"));
@@ -194,7 +205,8 @@ static void check_late_offer(void)
 static void check_busy(void)
 {
     int before = offers;
-    INPUT_STEP(printing, true, screen_mgr_push(&screen_sd_format));
+    printing = true;
+    screen_mgr_push(&screen_sd_format);
     assert(status_is("format.unavailable") && !confirm_enabled() && offers == before);
     close_prompt_screen();
     printing = false;
@@ -208,12 +220,14 @@ static void check_busy(void)
         lv_obj_update_layout(card);
         assert(!lv_obj_get_scroll_bottom(card) && lv_obj_get_y2(card) < lv_obj_get_y(dialog.status));
         assert(lv_obj_get_y2(dialog.warning) < lv_obj_get_y(dialog.plan));
-        INPUT_STEP(*busy_states[i], false, EXPECT_CLICK(dialog.confirm, !formats));
+        *busy_states[i] = false;
+        EXPECT_CLICK(dialog.confirm, !formats);
         close_prompt_screen();
     }
 
     open_offer();
-    INPUT_STEP(print_starts_at_lock, true, EXPECT_CLICK(dialog.confirm, status_is("format.unavailable") && !formats));
+    print_starts_at_lock = true;
+    EXPECT_CLICK(dialog.confirm, status_is("format.unavailable") && !formats);
     assert(!deneb_background_action_running(LOCK));
     print_starts_at_lock = printing = false;
     close_prompt_screen();
@@ -232,7 +246,8 @@ static void check_busy(void)
 
     /* The owner found no eligible card. */
     uint64_t saved = next_token;
-    INPUT_STEP(next_token, 0, screen_mgr_push(&screen_sd_format));
+    next_token = 0;
+    screen_mgr_push(&screen_sd_format);
     EXPECT_SCREEN(settle("format.unavailable"), !confirm_enabled());
     close_prompt_screen();
     next_token = saved;
@@ -247,7 +262,8 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
     formats = held_during_format = 0;
     open_offer();
     int offered = offers;
-    INPUT_STEP(hold_format, true, send_click(dialog.confirm));
+    hold_format = true;
+    send_click(dialog.confirm);
     EXPECT_CLICK(dialog.confirm, status_is("format.running"));
     EXPECT_AFTER(STEP_WHILE(2000, !in_format, usleep(1000)), in_format && formats == 1);
     EXPECT_FLAG(deneb_background_action_running(LOCK), true, deneb_background_action_share(LOCK) < 0); /* no job or upload starts */
@@ -280,5 +296,6 @@ int main(void)
 
     locale_deinit();
     lv_deinit();
-    return CHECKED_VALUE(!unlink(LOCK) && !chdir("..") && !rmdir(root), 0);
+    assert(!unlink(LOCK) && !chdir("..") && !rmdir(root));
+    return 0;
 }

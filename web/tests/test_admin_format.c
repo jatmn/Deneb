@@ -23,7 +23,8 @@ int backend_zmq_has_active_job(void) { return printing; }
 int backend_zmq_send_command(const char *cmd, const char *args)
 {
     assert(!strcmp(cmd, DENEB_COMMAND_VERB_CHECK_IDLE) && !strcmp(args, "{\"format\":true}"));
-    return CHECKED_VALUE(format.lock >= 0 && deneb_background_action_share(LOCK) < 0, idle_reply);
+    assert(format.lock >= 0 && deneb_background_action_share(LOCK) < 0);
+    return idle_reply;
 }
 int deneb_status_state_has_abort_context(const deneb_backend_status_state_t *s STUB_UNUSED, int inflight STUB_UNUSED)
 {
@@ -91,8 +92,10 @@ static int send(bool https, const char *method, const char *body)
     return resp.status_code;
 }
 
-FIXTURE_REPLY(static bool outcome(const char *expected),
-              strstr(data, fixture_text(48, "\"outcome\":\"%s\"", expected)) != NULL)
+static bool outcome(const char *expected)
+{
+    return strstr(data, fixture_text(48, "\"outcome\":\"%s\"", expected)) != NULL;
+}
 
 static void prepare(char confirm[33])
 {
@@ -135,18 +138,22 @@ int main(void)
 
     /* Busy: print, pending Stop, lost link, unsupported build, upload. */
     EXPECT_AFTER(printing = true, send(true, "POST", "prepare") == 409);
-    INPUT_STEP(printing, false, prepare(confirm));
+    printing = false;
+    prepare(confirm);
     EXPECT_AFTER(printing = true, send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
-    INPUT_STEP(printing, false, prepare(confirm));
+    printing = false;
+    prepare(confirm);
     EXPECT_AFTER(aborting = true, send(true, "PUT", confirm) == 409 && !formats);
     assert(send(true, "POST", "prepare") == 409);
-    INPUT_STEP(aborting, false, EXPECT_AFTER(state.connected = false, send(true, "POST", "prepare") == 409));
+    aborting = false;
+    EXPECT_AFTER(state.connected = false, send(true, "POST", "prepare") == 409);
     state.connected = true;
     supported = false;
     FIXTURE_RESULT(int before, offers, send(true, "POST", "prepare") == 409 && offers == before);
     supported = true;
     EXPECT_AFTER(next_offer = 0, send(true, "POST", "prepare") == 409); /* no eligible card */
-    INPUT_STEP(next_offer, 7, prepare(confirm));
+    next_offer = 7;
+    prepare(confirm);
     int upload = deneb_background_action_share(LOCK);
     assert(upload >= 0 && send(true, "PUT", confirm) == 409 && outcome("rejected") && !formats);
     EXPECT_RESULT(close(upload), 0, send(true, "PUT", confirm) == 409 && !formats);
@@ -173,7 +180,8 @@ int main(void)
         http_request_t req = {.image_https = true, .content_type = "text/plain", .method = "PUT"};
         http_response_t resp = {.status_code = 200};
         strcpy(req.body, confirm);
-        INPUT_STEP(req.body_len, 32, api_admin_format_put(&req, &resp));
+        req.body_len = 32;
+        api_admin_format_put(&req, &resp);
         assert(resp.admin_action == ADMIN_FORMAT && deneb_background_action_running(LOCK));
         api_admin_abandon(&resp);
         assert(!deneb_background_action_running(LOCK) && format.lock < 0 && !format.confirmed);
@@ -189,5 +197,6 @@ int main(void)
     /* A failed format reports failure, not success. */
     result = DENEB_SD_NO_VOLUME;
     EXPECT_AFTER(prepare(confirm), send(true, "PUT", confirm) == 503 && formats == 2 && held == 2);
-    return CHECKED_VALUE(!unlink(LOCK) && !chdir("..") && !rmdir(root), 0);
+    assert(!unlink(LOCK) && !chdir("..") && !rmdir(root));
+    return 0;
 }

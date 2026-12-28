@@ -35,12 +35,14 @@ static void check(const char *data, size_t size, deneb_marlin_reply_t expected)
 {
     deneb_marlin_reply_t reply = deneb_marlin_parse_reply(data, size);
     EXPECT_FLAG(reply.kind == expected.kind && reply.has_line == expected.has_line, true, reply.line == expected.line);
-    EXPECT_REPORT_PAIR(reply, planner_free == expected.planner_free, command_free == expected.command_free);
+    assert(reply.planner_free == expected.planner_free);
+    assert(reply.command_free == expected.command_free);
 }
 
 int main(void)
 {
-    RUN_TABLE(i, fixtures, check(fixtures[i].record, strlen(fixtures[i].record), fixtures[i].expected));
+    for (size_t i = 0; i < sizeof(fixtures) / sizeof(*fixtures); i++)
+        check(fixtures[i].record, strlen(fixtures[i].record), fixtures[i].expected);
 
     const char *invalid[] = {
         "", "okay", "OK", " ok", "ok ", "ok\r", "ok T:24.1 /0", "ok N5",
@@ -55,7 +57,8 @@ int main(void)
         "Error:checksum mismatch, Last Line: 1x", "startup", "o010F93"
     };
     const deneb_marlin_reply_t unknown = {0};
-    RUN_TABLE(i, invalid, check(invalid[i], strlen(invalid[i]), unknown));
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++)
+        check(invalid[i], strlen(invalid[i]), unknown);
     check(NULL, 1, unknown);
     check("ok", SIZE_MAX, unknown);
     check("ok\0 P1 B2", 9, unknown);

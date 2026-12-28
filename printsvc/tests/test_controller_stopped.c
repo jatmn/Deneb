@@ -4,6 +4,7 @@
  * count a print or a move by hand as done then, and must never fault a controller that
  * works. */
 #define FAKE_EMPTY_QUEUE
+#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
 #include "command_format.h"
 #include "manual_request.h"
@@ -55,15 +56,23 @@ static bool arrived(const double end[3])
            fabs(f.steps[2] - end[2]) < 0.6;
 }
 
-FIXTURE_REPLY(static bool taken(const char *command), command && fake_find(&f, 0, command) < f.count)
+static bool taken(const char *command)
+{
+    return command && fake_find(&f, 0, command) < f.count;
+}
 
 static void turn(void)
 {
     /* After its own stop it still heats when a command asks for it. */
-    RUN_RANGE(int, i, 0, 2, INJECT_WHEN(f.target[i] > 0, f.current[i] = f.target[i]));
-    INJECT_WHEN(++turns == stop_turn, fake_halt(&f));
-    INJECT_WHEN(taken(alone), svc.last_status_probe_ms = fake_now_ms);
-    INJECT_WHEN(taken(changes), f.slack = 5);
+    for (int i = 0; i < 2; ++i)
+        if (f.target[i] > 0)
+            f.current[i] = f.target[i];
+    if (++turns == stop_turn)
+        fake_halt(&f);
+    if (taken(alone))
+        svc.last_status_probe_ms = fake_now_ms;
+    if (taken(changes))
+        f.slack = 5;
     fake_turn(&f, &svc, svc.material_drain_ms ? 1000 : turn_ms); /* a load takes minutes */
     said_done |= svc.status.manual_state == DENEB_MANUAL_COMPLETE;
     hot_turns += differs() && (f.target[FAKE_NOZZLE] > 0 || f.target[FAKE_BED] > 0);
@@ -100,8 +109,11 @@ static void start_print(void)
     request(frame);
 }
 
-FIXTURE_ACTION(static void print(void),
-               OBSERVE_AFTER(start_print(), UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE)))
+static void print(void)
+{
+    start_print();
+    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
+}
 
 static void material(const char *action, int target)
 {
@@ -117,13 +129,19 @@ static void material(const char *action, int target)
 
 static void pause_print(bool stop_before_park)
 {
-    OBSERVE_AFTER(start_print(), UNTIL(taken("G1 X40 Y40 E2")));
-    INJECT_WHEN(stop_before_park, fake_halt(&f));
-    OBSERVE_AFTER(request("PAUSE<{}"), UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED));
+    start_print();
+    UNTIL(taken("G1 X40 Y40 E2"));
+    if (stop_before_park)
+        fake_halt(&f);
+    request("PAUSE<{}");
+    UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
 }
 
-FIXTURE_ACTION(static void resume_print(void),
-               OBSERVE_AFTER(request("RESUME<{}"), UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE)))
+static void resume_print(void)
+{
+    request("RESUME<{}");
+    UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
+}
 
 static void print_with_pause(void)
 {
@@ -181,7 +199,10 @@ static void level(void)
             "\"G1 Z0.1 F300\",\"M400\"]");
 }
 
-FIXTURE_ACTION(static void load(void), change_material(210))
+static void load(void)
+{
+    change_material(210);
+}
 
 static const struct {
     const char *name;
@@ -231,7 +252,10 @@ static bool run_to_end(size_t work)
     return true;
 }
 
-FIXTURE_REPLY(static bool noticed(void), svc.status.error.key && !strcmp(svc.status.error.key, "controller_stopped"))
+static bool noticed(void)
+{
+    return svc.status.error.key && !strcmp(svc.status.error.key, "controller_stopped");
+}
 
 static void check_noticed(void)
 {
@@ -280,7 +304,8 @@ static void test_stops_and_reports(void)
         /* The controller stops in any turn of the work. */
         unsigned found = 0;
         for (int when = 1; when <= all; when += 1 + all / 150) {
-            INPUT_STEP(idle, when % 17, start(work));
+            idle = when % 17;
+            start(work);
             f.travel = when % 3 * 30;
             alone = work < PRINTS && when % 2 ? last_line : NULL;
             stop_turn = when;
@@ -301,15 +326,18 @@ static void test_stops_and_reports(void)
             /* A pause waits a minute for a lost one, and then ends the print. */
             for (unsigned some = 1; some <= 4 && work != 1 && work != 2; some += 3) {
                 start(work);
-                REPORT_PAIR(f, lose_report = first, lose_reports = some);
+                f.lose_report = first;
+                f.lose_reports = some;
                 CHECK(run_to_end(work) && f.count == count && arrived(end));
                 fake_stop(&f, &svc);
             }
         }
         for (int stopped = 0; stopped < 2; ++stopped) {
             start(work);
-            INJECT_WHEN(stopped, fake_halt(&f));
-            REPORT_PAIR(f, lose_report = 1, lose_reports = -1U);
+            if (stopped)
+                fake_halt(&f);
+            f.lose_report = 1;
+            f.lose_reports = -1U;
             CHECK(!run_to_end(work) && !noticed() && !said_done);
             CHECK(svc.status.fault && svc.status.error.code == DENEB_ERROR_SERIAL);
             CHECK(turns < 4000);
@@ -334,13 +362,15 @@ static void test_stops_in_a_pause(void)
     for (int kind = 0; kind < KINDS * 8; ++kind) {
         static volatile bool went_on; /* the service said that it had done it */
         went_on = false;
-        INPUT_STEP(turn_ms, 5 + kind / KINDS * 10, start(1));
+        turn_ms = 5 + kind / KINDS * 10;
+        start(1);
         if (!setjmp(ended)) {
             pause_print(kind % KINDS == PAUSE);
             if (kind % KINDS != PAUSE) {
                 fake_halt(&f);
                 if (kind % KINDS == RESUME) {
-                    OBSERVE_AFTER(request("RESUME<{}"), UNTIL(svc.status.state == DENEB_PRINT_STATE_PRINTING));
+                    request("RESUME<{}");
+                    UNTIL(svc.status.state == DENEB_PRINT_STATE_PRINTING);
                 } else {
                     material("set", 215);
                 }
@@ -368,10 +398,12 @@ static void test_stops_in_the_finish(void)
                     print(); /* the end of another one tells nothing about this one */
                     f.count = 0;
                 }
-                OBSERVE_AFTER(start_print(), UNTIL(taken("G28 X Y")));
+                start_print();
+                UNTIL(taken("G28 X Y"));
                 fake_halt(&f);
                 f.lose_report = f.reports + (unsigned)lost;
-                INPUT_STEP(f.lose_reports, lost > 0, UNTIL(taken("M84")));
+                f.lose_reports = lost > 0;
+                UNTIL(taken("M84"));
                 before = f.reports;
                 UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
             }
@@ -400,7 +432,8 @@ static void test_damaged_reports(void)
     }
     /* A command that moves no axis does not wait for one. */
     start(MOVE);
-    REPORT_PAIR(f, lose_report = 1, lose_reports = -1U);
+    f.lose_report = 1;
+    f.lose_reports = -1U;
     CHECK(!setjmp(ended));
     by_hand("GCODE<[\"G90\"]");
     fake_stop(&f, &svc);
@@ -452,7 +485,8 @@ static void test_no_false_alarm(void)
         for (int n = 0; n < 9; ++n) {
             snprintf(lines, sizeof(lines), "%s%s%s%s", jobs[i].before, wait, jobs[i].after, wait);
             job = lines;
-            INPUT_STEP(idle, n, start(0));
+            idle = n;
+            start(0);
             changes = jobs[i].changes;
             f.slack = (n / 3 - 1) * 0.0625;
             f.travel = travel[n % 3];
@@ -504,7 +538,8 @@ static void test_works_again(void)
     check_noticed();
     fake_restart(&f);
     RUN_STEPS(200, turn());
-    REPORT_PAIR(svc.status, fault = 0, state = DENEB_PRINT_STATE_IDLE);
+    svc.status.fault = 0;
+    svc.status.state = DENEB_PRINT_STATE_IDLE;
     CHECK(run_to_end(MOVE) && run_to_end(0));
     fake_stop(&f, &svc);
 }

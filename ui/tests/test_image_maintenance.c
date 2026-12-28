@@ -26,7 +26,10 @@ static struct dirent *scan_readdir(DIR *dir)
     return entry;
 }
 
-FIXTURE_ACTION(static void release_reply(const char *text), write_fixture("release-reply", text, strlen(text)))
+static void release_reply(const char *text)
+{
+    write_fixture("release-reply", text, strlen(text));
+}
 
 static void check_release_button(void)
 {
@@ -187,7 +190,8 @@ static void check_usb_kinds(void)
 
     unsigned char openwrt[96] = {0x27, 0x05, 0x19, 0x56};
     uint32_t crc = crc32_ieee(openwrt, 64);
-    RUN_RANGE(int, i, 0, 4, openwrt[4 + i] = (unsigned char)(crc >> (24 - 8 * i)));
+    for (int i = 0; i < 4; ++i)
+        openwrt[4 + i] = (unsigned char)(crc >> (24 - 8 * i));
     memcpy(openwrt + 80, "FWx0\0\0\0\0\1\0\0\0\0\0\0\020", 16);
     write_fixture("usb/openwrt.bin", openwrt, sizeof(openwrt));
 
@@ -244,7 +248,9 @@ static void check_usb_kinds(void)
     screen_mgr_pop();
     const char *names[] = {"update.deneb", "huge.bin", "firmware.img", "openwrt.bin", "Deneb.deneb", "notes.txt"};
     char path[32];
-    RUN_TABLE(i, names, EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%s", names[i]), !unlink(path)));
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%s", names[i]), !unlink(path));
+    }
     assert(!rmdir("usb"));
 }
 
@@ -257,7 +263,10 @@ static const char *const names[] = {
     [MATERIAL_CATALOG] = "card/materials", [DENEB_LOGS] = "card/logs"
 };
 
-FIXTURE_REPLY(static uint64_t idle_card(void), busy ? 0 : generation)
+static uint64_t idle_card(void)
+{
+    return busy ? 0 : generation;
+}
 
 static bool simulate(enum reset_step step, uint64_t card)
 {
@@ -265,7 +274,8 @@ static bool simulate(enum reset_step step, uint64_t card)
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0);
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0);
     assert(step == next_step++);
-    RETURN_WHEN((int)step == fail_at, false);
+    if ((int)step == fail_at)
+        return false;
     switch (step) {
     case SSH_OFF: ssh = false; break;
     case PRINTER_DEFAULTS: controller = true; break;
@@ -331,17 +341,22 @@ static void check_refusals(void)
     attempt_refused();
 
     static const struct reset_executor fake = {idle_card, simulate};
-    INPUT_STEP(executor, &fake, check_button());
+    executor = &fake;
+    check_button();
     FOR_FIXTURE_ROWS(i, blocked, (bool *const), &stopping, &disconnected) {
         screen_mgr_push(&screen_factory_reset);
-        INPUT_STEP(*blocked[i], true, attempt_refused());
+        *blocked[i] = true;
+        attempt_refused();
         *blocked[i] = false;
     }
     EXPECT_SCREEN(INPUT_STEP(busy, true, screen_mgr_push(&screen_factory_reset)), !dialog.card);
-    INPUT_STEP(busy, false, attempt_refused());
+    busy = false;
+    attempt_refused();
     screen_mgr_push(&screen_factory_reset);
-    INPUT_STEP(busy, true, attempt_refused());
-    INPUT_STEP(busy, false, screen_mgr_push(&screen_factory_reset));
+    busy = true;
+    attempt_refused();
+    busy = false;
+    screen_mgr_push(&screen_factory_reset);
     ++generation;
     attempt_refused();
     screen_mgr_push(&screen_factory_reset);
@@ -384,7 +399,8 @@ static void simulate_power_cycle(void)
 
 static void check_interrupted_reset(int step)
 {
-    INPUT_STEP(fail_at, step, screen_mgr_push(&screen_factory_reset));
+    fail_at = step;
+    screen_mgr_push(&screen_factory_reset);
     EXPECT_CLICK(dialog.confirm, (int)next_step == step + 1);
     check_reset_locked("reset.incomplete");
 
@@ -392,7 +408,8 @@ static void check_interrupted_reset(int step)
     screen_mgr_pop();
     int depth = screen_mgr_depth();
     EXPECT_SCREEN(hold_and_release(), screen_mgr_depth() == depth);
-    OBSERVE_AFTER(screen_mgr_push(&screen_factory_reset), check_reset_locked("reset.incomplete"));
+    screen_mgr_push(&screen_factory_reset);
+    check_reset_locked("reset.incomplete");
     assert((int)next_step == step + 1);
 
     /* Only steps strictly before the failed operation took effect. */
@@ -418,16 +435,19 @@ static void check_interrupted_reset(int step)
     next_step = SSH_OFF;
     for (int i = PRINT_FILES; i <= DENEB_LOGS && i < step; ++i)
         write_fixture(names[i], "test", 4);
-    INJECT_WHEN(step > REQUIRE_SETUP, write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0));
+    if (step > REQUIRE_SETUP)
+        write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0);
 }
 
 void test_image_maintenance(void)
 {
     check_release_button();
-    OBSERVE_AFTER(write_fixture("update-key.pub", trusted_key, sizeof(trusted_key) - 1), check_usb());
+    write_fixture("update-key.pub", trusted_key, sizeof(trusted_key) - 1);
+    check_usb();
     check_usb_kinds();
     assert(!unlink("usign") && !unlink("update-key.pub"));
-    OBSERVE_AFTER(write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0), check_refusals());
+    write_fixture(DENEB_SETUP_DIR "/setup-v1.complete", "", 0);
+    check_refusals();
     assert(!mkdir("card", 0700));
     write_fixture("card/owner", "user", 4);
     for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
@@ -438,7 +458,8 @@ void test_image_maintenance(void)
 
     fail_at = -1;
     EXPECT_SCREEN(hold_and_release(), dialog.card && !next_step && !access(names[PRINT_FILES], F_OK));
-    OBSERVE_AFTER(send_click(dialog.confirm), check_reset_locked("reset.restarting"));
+    send_click(dialog.confirm);
+    check_reset_locked("reset.restarting");
     EXPECT_AFTER(simulate_power_cycle(), next_step == RESTART + 1);
     for (int i = PRINT_FILES; i <= DENEB_LOGS; i++)
         assert(access(names[i], F_OK) && errno == ENOENT);

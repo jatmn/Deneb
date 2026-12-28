@@ -43,7 +43,8 @@ WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *buf, size_t count, off_t off
 int __wrap_clock_gettime(clockid_t clock_id, struct timespec *time)
 {
     assert(clock_id == CLOCK_MONOTONIC);
-    REPORT_PAIR(*time, tv_sec = fixture_seconds, tv_nsec = 0);
+    time->tv_sec = fixture_seconds;
+    time->tv_nsec = 0;
     return 0;
 }
 
@@ -63,9 +64,15 @@ static struct stat log_stat(const char *path)
     return st;
 }
 
-FIXTURE_REPLY(static int log_contains(const char *path, const char *fragment), fixture_contains(path, fragment, true))
+static int log_contains(const char *path, const char *fragment)
+{
+    return fixture_contains(path, fragment, true);
+}
 
-FIXTURE_ACTION(static void remove_log(const char *path), EXPECT_WHEN(unlink(path) != 0, errno == ENOENT))
+static void remove_log(const char *path)
+{
+    EXPECT_WHEN(unlink(path) != 0, errno == ENOENT);
+}
 
 static void close_primary(const char *other)
 {
@@ -167,7 +174,8 @@ static void test_legacy_and_external_rotation(void)
     expect_recovery(PRIMARY, 1, "fault after external rename");
     assert(log_stat(PRIMARY ".external").st_size == external_bytes);
 
-    OBSERVE_AFTER(assert(truncate(PRIMARY, 0) == 0), expect_recovery(PRIMARY, 2, "fault after external truncate"));
+    assert(truncate(PRIMARY, 0) == 0);
+    expect_recovery(PRIMARY, 2, "fault after external truncate");
     assert(!log_contains(PRIMARY, "fault after external rename"));
 
     /* Rotation tools often rename the log and create an empty replacement. */
@@ -185,10 +193,12 @@ static void test_external_truncate_near_limit(void)
 {
     unsigned int line = 0;
     assert(deneb_diagnostics_log_open(NULL) == 0);
-    DRIVE_WHILE(log_stat(PRIMARY).st_size <= LIMIT / 4, emit_fault(++line, "fault before external truncate"));
+    while (log_stat(PRIMARY).st_size <= LIMIT / 4)
+        emit_fault(++line, "fault before external truncate");
     assert(truncate(PRIMARY, 0) == 0);
     /* Keep the clock still so only the byte threshold triggers a recheck. */
-    DRIVE_WHILE(log_stat(PRIMARY).st_size <= LIMIT / 4, emit_fault(++line, "fault after external truncate"));
+    while (log_stat(PRIMARY).st_size <= LIMIT / 4)
+        emit_fault(++line, "fault after external truncate");
     assert(!log_stat(PRIMARY PREVIOUS).st_ino);
     deneb_diagnostics_log_close();
     remove_log(PRIMARY);

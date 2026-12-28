@@ -24,12 +24,15 @@ int deneb_web_pages_enabled(void) { return pages; }
 static atomic_bool switch_fails;
 bool deneb_web_pages_set(bool enabled)
 {
-    RETURN_WHEN(switch_fails, false);
+    if (switch_fails)
+        return false;
     pages = enabled;
     return true;
 }
-FIXTURE_REPLY(deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info STUB_UNUSED, bool enroll STUB_UNUSED),
-              DENEB_SD_MISSING)
+deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info STUB_UNUSED, bool enroll STUB_UNUSED)
+{
+    return DENEB_SD_MISSING;
+}
 bool deneb_sd_format_plan(deneb_sd_layout_t *layout) { (void)layout; return false; }
 
 static atomic_int later;
@@ -86,7 +89,10 @@ static lv_obj_t *button(const char *key)
     return btn;
 }
 
-FIXTURE_ACTION(static void tap(const char *key), tap_enabled(button(key)))
+static void tap(const char *key)
+{
+    tap_enabled(button(key));
+}
 
 /* Nothing on the page may be cut off or cover the line below it. */
 static void check_layout(void)
@@ -120,7 +126,8 @@ static void switch_pages(const char *shown, bool works)
 {
     char *text = fixture_text(64, "%s    %s", locale_get("admin.web_ui"), locale_get(shown));
     lv_obj_t *web = lv_obj_get_parent(find_label(lv_screen_active(), text));
-    INPUT_STEP(switch_fails, !works, EXPECT_CLICK(web, lv_obj_is_disabled(button("admin.pair"))));
+    switch_fails = !works;
+    EXPECT_CLICK(web, lv_obj_is_disabled(button("admin.pair")));
     STEP_WHILE(2000, lv_obj_is_disabled(web), tick());
     EXPECT_FLAG(lv_obj_is_disabled(web), false, lv_obj_is_disabled(button("admin.pair")) == !pages);
 }
@@ -209,7 +216,9 @@ int main(int argc, char **argv)
 
     /* A code that arrives after the page has closed stays off the screen. */
     hold = true;
-    OBSERVE_AFTER(INPUT_STEP(creating, false, tap("admin.pair")), SLEEP_WHILE(!creating, 1000));
+    creating = false;
+    tap("admin.pair");
+    SLEEP_WHILE(!creating, 1000);
     screen_mgr_pop();
     hold = false;
     STEP_WHILE(2000, access(DENEB_WEB_PAIR_PATH, F_OK), usleep(1000));
@@ -232,5 +241,6 @@ int main(int argc, char **argv)
         screen_mgr_pop();
     }
     close_panel(display);
-    return CHECKED_VALUE(!unlink("locales") && !chdir("..") && !rmdir(dir), 0);
+    assert(!unlink("locales") && !chdir("..") && !rmdir(dir));
+    return 0;
 }

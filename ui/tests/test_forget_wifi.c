@@ -76,7 +76,10 @@ int __wrap_getifaddrs(struct ifaddrs **all)
 }
 void __wrap_freeifaddrs(struct ifaddrs *all) { assert(all); }
 
-FIXTURE_ACTION(static void click(const char *key), tap_enabled(visible_button(locale_get(key))))
+static void click(const char *key)
+{
+    tap_enabled(visible_button(locale_get(key)));
+}
 
 static void await_result(const char *key)
 {
@@ -111,7 +114,8 @@ static void check_followed(void)
     EXPECT_SCREEN(wait_ms(2000), find_label(lv_screen_active(), "192.0.2.10 (DHCP)"));
     static const char *const parts[] = { "192.0.2.1", "92.0.2.10" };
     for (int i = 0; i < 2; i++) {
-        INPUT_STEP(unseen, parts[i], wait_ms(2000));
+        unseen = parts[i];
+        wait_ms(2000);
         reads = uci_reads;
         EXPECT_SCREEN(wait_ms(2000), uci_reads > reads);
     }
@@ -123,7 +127,10 @@ static void check_followed(void)
 
 /* The fixture UCI accepts only these two synthetic values. Drive the
  * actual keys, including spaces, a quote and a shift on each keyboard. */
-FIXTURE_ACTION(static void tap(const char *text), tap_enabled(button_in(lv_layer_top(), text)))
+static void tap(const char *text)
+{
+    tap_enabled(button_in(lv_layer_top(), text));
+}
 
 static void enter_name(void)
 {
@@ -158,7 +165,10 @@ static void saved_mode(const char *expected)
     assert(mode && fgets(result, sizeof(result), mode) && !strcmp(result, expected) && !fclose(mode));
 }
 
-FIXTURE_REPLY(static lv_obj_t *notice_create(void), lv_obj_create(lv_screen_active()))
+static lv_obj_t *notice_create(void)
+{
+    return lv_obj_create(lv_screen_active());
+}
 
 /* The longest name must leave the replacement warning and both
  * localized choices readable on the 320x240 panel. */
@@ -208,7 +218,8 @@ static void test_setup_wifi(const char *locales)
     setup_ready = true;
     check_languages(locales);
     EXPECT_SCREEN(INPUT_STEP(idle, false, click("network.setup_wifi")), !lv_obj_get_child_count(top));
-    INPUT_STEP(idle, true, click("network.setup_wifi"));
+    idle = true;
+    click("network.setup_wifi");
     tap(LV_SYMBOL_CLOSE);
     enter_name();
     tap("x");
@@ -224,10 +235,12 @@ static void test_setup_wifi(const char *locales)
     review_wifi();
     EXPECT_SCREEN(screen_mgr_replace(&screen_network), !lv_obj_get_child_count(top));
     review_wifi();
-    INPUT_STEP(stopping, true, tap("Save WPA3"));
+    stopping = true;
+    tap("Save WPA3");
     EXPECT_AFTER(stopping = false, find_label(lv_screen_active(), locale_get("material.busy")));
     review_wifi();
-    INPUT_STEP(setup_ready, false, tap("Save WPA2"));
+    setup_ready = false;
+    tap("Save WPA2");
     setup_ready = true;
     assert(!lv_obj_get_child_count(top) && access("committed-mode", F_OK) && access("reloaded", F_OK));
 
@@ -246,7 +259,8 @@ static void test_setup_wifi(const char *locales)
     tap("Save WPA2");
     assert(lv_obj_is_disabled(lv_obj_get_parent(find_label(lv_screen_active(), "Set up Wi-Fi"))));
     assert(lv_obj_is_disabled(lv_obj_get_parent(find_label(lv_screen_active(), locale_get("network.import_wifi")))));
-    OBSERVE_AFTER(await_result("network.wifi_configured"), check_followed());
+    await_result("network.wifi_configured");
+    check_followed();
     saved_mode("psk2");
     assert(!unlink("reloaded") && !rename("sbin/wifi", "sbin/off"));
     review_wifi();
@@ -329,7 +343,8 @@ int main(int argc, char **argv)
     idle = true;
     shown_ssid = "Previous network";
     EXPECT_SCREEN(click("network.disconnect_wifi"), find_label(lv_screen_active(), shown_ssid));
-    INPUT_STEP(shown_ssid, saved, click("network.disconnect_wifi"));
+    shown_ssid = saved;
+    click("network.disconnect_wifi");
     EXPECT_AFTER(await_result("network.forget_failed"), access("committed-mode", F_OK) && access("reloaded", F_OK));
     click("network.disconnect_wifi");
     click("network.disconnect_wifi");
@@ -343,5 +358,6 @@ int main(int argc, char **argv)
     assert(deneb_wifi_forget(saved) == 1 && !unlink("committed-mode"));
     assert(!unlink("etc/config/wireless") && !rmdir("etc/config") && !rmdir("etc"));
     assert(!unlink("tmp/deneb-admin.lock") && !unlink("tmp/deneb-maintenance.lock"));
-    return CHECKED_VALUE(!rmdir("tmp") && !rmdir("sbin") && !chdir("..") && !rmdir(root), 0);
+    assert(!rmdir("tmp") && !rmdir("sbin") && !chdir("..") && !rmdir(root));
+    return 0;
 }

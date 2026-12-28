@@ -37,7 +37,8 @@ static inline void tar_checksum(unsigned char *header, unsigned error)
 {
     memset(header + 148, ' ', 8);
     unsigned sum = 0;
-    RUN_RANGE(size_t, i, 0, 512, sum += header[i]);
+    for (size_t i = 0; i < 512; ++i)
+        sum += header[i];
     snprintf((char *)header + 148, 8, "%06o", sum + error);
 }
 
@@ -47,7 +48,8 @@ static inline uint32_t crc32_ieee(const unsigned char *p, size_t length)
     uint32_t crc = 0xffffffffU;
     for (size_t i = 0; i < length; ++i) {
         crc ^= p[i];
-        RUN_RANGE(int, bit, 0, 8, crc = crc >> 1 ^ (crc & 1 ? 0xedb88320U : 0));
+        for (int bit = 0; bit < 8; ++bit)
+            crc = crc >> 1 ^ (crc & 1 ? 0xedb88320U : 0);
     }
     return crc ^ 0xffffffffU;
 }

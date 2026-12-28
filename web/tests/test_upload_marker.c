@@ -44,7 +44,8 @@ static void show_card(struct stat *st)
 {
     struct stat known;
     if (!stat("./dev/mmcblk0", &known) && known.st_ino == st->st_ino) {
-        REPORT_PAIR(*st, st_mode = S_IFBLK | 0600, st_rdev = makedev(179, 0));
+        st->st_mode = S_IFBLK | 0600;
+        st->st_rdev = makedev(179, 0);
     }
     if ((!stat("card", &known) && known.st_ino == st->st_ino) ||
         (!stat(DENEB_PRINT_JOB_SPOOL_DIR, &known) && known.st_ino == st->st_ino))
@@ -80,7 +81,8 @@ static int card_fstatat(int fd, const char *name, struct stat *st, int flags)
 static int published_start_allowed(const deneb_status_t *status)
 {
     char json[1536], name[128] = "";
-    PREPARE_FIXTURE(deneb_backend_status_state_t state, deneb_status_state_init(&state));
+    deneb_backend_status_state_t state;
+    deneb_status_state_init(&state);
     assert(deneb_status_serialize_payload(status, json, sizeof(json)) > 0);
     assert(!deneb_status_state_apply_json(&state, NULL, json, name, sizeof(name), NULL, 1));
     return deneb_status_state_print_start_allowed(&state);
@@ -213,7 +215,8 @@ static int send_request(const char *head, const char *content)
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     assert(fd >= 0 && len > 0 && (size_t)len < sizeof(text));
     SLEEP_WHILE(connect(fd, (struct sockaddr *)&addr, sizeof(addr)), 1000);
-    return CHECKED_VALUE(send(fd, text, (size_t)len, 0) == len, fd);
+    assert(send(fd, text, (size_t)len, 0) == len);
+    return fd;
 }
 
 /* Status and Cancel get their answers while that read waits for the card. */
@@ -230,7 +233,8 @@ static void expect_no_wait(int read)
 static void *run_api(void *unused)
 {
     char *args[] = {"deneb-api", NULL};
-    return CHECKED_VALUE(!deneb_api_main(1, args), unused);
+    assert(!deneb_api_main(1, args));
+    return unused;
 }
 
 /* The API's own loop, with a card that is busy for the upload's worker and
@@ -279,7 +283,8 @@ int main(void)
         {SYS "/mmcblk0p1/dev", "179:1"}, {SYS "/mmcblk0p1/ro", "0"}
     };
     assert(!symlink("mmcblk0/mmcblk0p1", SYS "p1"));
-    RUN_TABLE(i, files, put(files[i][0], files[i][1]));
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); ++i)
+        put(files[i][0], files[i][1]);
     int commands[2], result;
     assert(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, commands));
     pid_t child = fixture_fork();
@@ -329,5 +334,6 @@ int main(void)
     assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
     for (size_t i = sizeof(dirs) / sizeof(dirs[0]); i--;)
         assert(!rmdir(dirs[i]));
-    return CHECKED_VALUE(!chdir("..") && !rmdir(tmp), 0);
+    assert(!chdir("..") && !rmdir(tmp));
+    return 0;
 }

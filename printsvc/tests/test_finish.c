@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* The end of a job, from its last line to Complete, over the serial link. */
+#include "../../common/tests/fixture_host.h"
 #include "fake_connect.h"
 #include "job_streamer.h"
 
@@ -91,8 +92,10 @@ static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finis
 static void check_finish(finish_case_t c)
 {
     fake_connect_t f;
-    PREPARE_FIXTURE(deneb_print_service_t svc, fake_start(&f, &svc));
-    INPUT_STEP(f.idle_loss, 19, check_job(&f, &svc, &c));
+    deneb_print_service_t svc;
+    fake_start(&f, &svc);
+    f.idle_loss = 19;
+    check_job(&f, &svc, &c);
     fake_stop(&f, &svc);
 }
 
@@ -100,7 +103,8 @@ static void check_finish(finish_case_t c)
 static void check_next_job(void)
 {
     fake_connect_t f;
-    PREPARE_FIXTURE(deneb_print_service_t svc, fake_start(&f, &svc));
+    deneb_print_service_t svc;
+    fake_start(&f, &svc);
     check_job(&f, &svc, &(finish_case_t){.x = 223, .y = 105, .after = "G92 X0\n", .straight = true});
     check_job(&f, &svc, &(finish_case_t){.x = 223, .y = 105});
     /* A stopped or failed job can leave its overrides in the controller. */
@@ -187,5 +191,6 @@ int main(void)
         check_stop(210, 4, flow);
         check_stop(180, 0, flow);
     }
-    return CHECKED_VALUE(!unlink(path) && !chdir("..") && !rmdir(dir), 0);
+    assert(!unlink(path) && !chdir("..") && !rmdir(dir));
+    return 0;
 }

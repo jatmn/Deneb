@@ -281,7 +281,8 @@ static int lines;
 static bool complain(const char *what)
 {
     fprintf(stderr, "%s\n", what);
-    RUN_RANGE(int, i, 0, lines, fprintf(stderr, "  %s\n", program[i]));
+    for (int i = 0; i < lines; i++)
+        fprintf(stderr, "  %s\n", program[i]);
     fprintf(stderr, "  reported %g %g %g %g, starts at %g %g %g %g, really %g %g %g\n",
             m.at[X], m.at[Y], m.at[Z], m.at[E], m.planned[X], m.planned[Y], m.planned[Z],
             m.planned[E], m.real[X], m.real[Y], m.real[Z]);
@@ -419,7 +420,8 @@ static void test_leftover_filament(void)
     };
     begin(false);
     m.at[E] = m.planned[E] = -20;
-    RUN_TABLE(i, job, run(job[i]));
+    for (size_t i = 0; i < sizeof(job) / sizeof(*job); i++)
+        run(job[i]);
     assert(m.printed > 0);
 }
 
@@ -439,7 +441,8 @@ static void test_feed_and_retract(void)
         {{"G3 E5", "G2 J-10 E0", "G0 Z4", "G1 E4.9"}, 1},
     ) {
         begin(false);
-        RUN_TABLE(p, prepare, run(prepare[p]));
+        for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
+            run(prepare[p]);
         for (size_t n = 0; jobs[i].lines[n]; n++)
             run(jobs[i].lines[n]);
         assert(fabs(m.printed - jobs[i].printed) < 0.001 || complain("prints elsewhere"));
@@ -463,7 +466,8 @@ static void test_tiny_amounts(void)
         {{"G1 X110 E1", "M83", "G0 Z203", "G1 X111 E0.0004"}, 203}, /* a thin line */
     ) {
         begin(false);
-        RUN_TABLE(p, prepare, run(prepare[p]));
+        for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
+            run(prepare[p]);
         for (size_t n = 0; jobs[i].lines[n]; n++)
             run(jobs[i].lines[n]);
         assert(fabs(t.highest - jobs[i].highest) < 0.001 || complain("counts otherwise"));
@@ -475,7 +479,8 @@ static void run_prime(size_t nozzle)
     deneb_gcode_rewrite_t prime;
     float ratio = strtof(deneb_print_profile_nozzle_choice(nozzle)->size, NULL) / 0.4f;
     assert(deneb_gcode_rewrite_special("G280", ratio, &prime) == 1 && prime.count == 13);
-    RUN_RANGE(size_t, i, 0, prime.count, run(prime.commands[i]));
+    for (size_t i = 0; i < prime.count; i++)
+        run(prime.commands[i]);
 }
 
 /* The prime feeds on its way from Z2 to Z6, then pulls 6.5 mm back higher up,
@@ -485,9 +490,11 @@ static void test_prime(void)
     for (size_t nozzle = 0; nozzle < deneb_print_profile_nozzle_choice_count(); nozzle++) {
         for (int relative_e = 0; relative_e <= 1; relative_e++) {
             begin(false);
-            RUN_TABLE(p, prepare, run(prepare[p]));
+            for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
+                run(prepare[p]);
             run("G0 X20 Y5");
-            INJECT_WHEN(relative_e, run("M83"));
+            if (relative_e)
+                run("M83");
             EXPECT_AFTER(run_prime(nozzle), deneb_position_tracker_trusted(&t));
             assert(t.position[X] == 20 && t.position[Y] == 15 && t.position[Z] == 2);
             assert(t.position[E] == -6.5f && t.pulled_back == 6.5f && t.feedrate == 9000);
@@ -508,7 +515,9 @@ static void test_random_programs(void)
     memset(&seen, 0, sizeof(seen));
     for (int n = 0; n < 50000; n++) {
         begin(pick(2));
-        RUN_TABLE(p, prepare, INJECT_WHEN(n % 4 || pick(4), run(prepare[p])));
+        for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
+            if (n % 4 || pick(4))
+                run(prepare[p]);
         for (int i = 0; i < 40; i++) {
             if (!pick(80)) {
                 run_prime((size_t)pick(4));
@@ -540,13 +549,15 @@ static void check_arc(const char *line, bool runs, const char *then, bool recove
     snprintf(arc, sizeof(arc), "%s%s", line, strchr(line, 'E') ? "" : " E1");
     t = (deneb_position_tracker_t){0};
     deneb_position_tracker_start_job(&t);
-    RUN_TABLE(p, prepare, deneb_position_tracker_sent(&t, prepare[p]));
+    for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
+        deneb_position_tracker_sent(&t, prepare[p]);
     deneb_position_tracker_sent(&t, "G0 X105 Y100");
     deneb_position_tracker_sent(&t, arc);
     for (int i = X; i <= E; i++)
         to[i] = word(arc, "XYZE"[i], &value) ? value : from[i];
     EXPECT_FLAG(!runs || arc_lines(arc, from, to), true, deneb_position_tracker_trusted(&t) == runs);
-    INJECT_WHEN(then, deneb_position_tracker_sent(&t, then));
+    if (then)
+        deneb_position_tracker_sent(&t, then);
     EXPECT_AFTER(deneb_position_tracker_sent(&t, "G0 X100 Y100 Z2"), deneb_position_tracker_trusted(&t) == recovers);
 }
 
@@ -583,12 +594,15 @@ static void test_arcs(void)
         /* These make the reported position of the other axes the real one. */
         {"G28 X", false}, {"G28 Z", false}, {"G92 Y100", false}, {"G92 Z1", false},
     };
-    RUN_TABLE(i, edges, check_arc(edges[i].arc, edges[i].runs, NULL, true));
-    RUN_TABLE(i, then, check_arc("G3 X115 Y110 E5", false, then[i].command, then[i].recovers));
+    for (size_t i = 0; i < sizeof(edges) / sizeof(*edges); i++)
+        check_arc(edges[i].arc, edges[i].runs, NULL, true);
+    for (size_t i = 0; i < sizeof(then) / sizeof(*then); i++)
+        check_arc("G3 X115 Y110 E5", false, then[i].command, then[i].recovers);
 
     /* A full circle or nothing, but without filament both come to the same. */
     begin(false);
-    RUN_TABLE(p, prepare, run(prepare[p]));
+    for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
+        run(prepare[p]);
     assert(run("G3 X105 Y0 I10"));
 
     /* After homing, nothing tells whether this arc changes the height. */
@@ -672,7 +686,8 @@ static void test_tracker(void)
         deneb_position_tracker_start_job(&t);
         for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++) {
             const char *line = p == 1 ? cleared[i].prepared : prepare[p];
-            INJECT_WHEN(line, deneb_position_tracker_sent(&t, line));
+            if (line)
+                deneb_position_tracker_sent(&t, line);
         }
         deneb_position_tracker_sent(&t, cleared[i].set);
         deneb_position_tracker_sent(&t, "G0 X105 Y0 Z1");

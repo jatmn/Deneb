@@ -24,13 +24,18 @@ int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
     volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     lease->volume = volume;
     lease->lock = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    return CHECKED_VALUE(lease->lock >= 0 && !flock(lease->lock, LOCK_SH | LOCK_NB), 0);
+    assert(lease->lock >= 0 && !flock(lease->lock, LOCK_SH | LOCK_NB));
+    return 0;
 }
 /* The material catalog only. */
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease) { return deneb_sd_acquire_action(lease, false); }
 
 /* Asked only for a refused lease or a failed reading, after its release. */
-FIXTURE_REPLY(deneb_sd_state_t deneb_sd_report(void), CHECKED_VALUE(acquisitions == 1 && volume < 0, card))
+deneb_sd_state_t deneb_sd_report(void)
+{
+    assert(acquisitions == 1 && volume < 0);
+    return card;
+}
 
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {
@@ -41,8 +46,11 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 }
 
 static bool approved = true;
-FIXTURE_REPLY(deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool deep),
-              CHECKED_VALUE(!out && !deep, DENEB_SD_READY))
+deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool deep)
+{
+    assert(!out && !deep);
+    return DENEB_SD_READY;
+}
 int deneb_sd_pin_approval(void) { return open("receipt", O_RDONLY | O_CLOEXEC); }
 bool deneb_sd_approval_current(int pin) { return pin >= 0 && approved; }
 bool deneb_sd_lease_current(const deneb_sd_lease_t *lease) { return lease->volume == volume; }
@@ -58,7 +66,9 @@ WRAP_HOST_CALL(int, deneb_print_job_file_metadata_fd, int fd, deneb_print_job_fi
     if (during_read == SPOOL_REPLACED) {
         EXPECT_RESULT(rename(DENEB_PRINT_JOB_SPOOL_NAME, "old-spool"), 0, !mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700));
     }
-    INJECT_WHEN(during_read == FILE_CHANGED, fixture_write_fd(open(path, O_WRONLY | O_APPEND), "\n", 1));
+    if (during_read == FILE_CHANGED) {
+        fixture_write_fd(open(path, O_WRONLY | O_APPEND), "\n", 1);
+    }
     return rc;
 }
 
@@ -66,7 +76,8 @@ static void inspect(const char *selection, int expected)
 {
     http_request_t req = { .method = "POST", .image_https = 1, .content_type = "text/plain" };
     req.body_len = snprintf(req.body, sizeof(req.body), "%s", selection);
-    PREPARE_FIXTURE(http_response_t resp, api_http_response_init(&resp));
+    http_response_t resp;
+    api_http_response_init(&resp);
     acquisitions = 0;
     EXPECT_AFTER(api_admin_inspect(&req, &resp), resp.admin_action == ADMIN_INSPECT && !acquisitions);
     EXPECT_AFTER(stored_files(&resp), acquisitions == 1 && volume < 0 && resp.status_code == expected);
@@ -90,10 +101,13 @@ static void check_files(void)
     assert(!close(open("receipt", O_CREAT | O_WRONLY, 0600)));
     int file = open(path, O_CREAT | O_WRONLY, 0600);
     assert(file >= 0 && write(file, ";test", 5) == 5 && !close(file));
-    PREPARE_FIXTURE(http_response_t resp, api_http_response_init(&resp));
+    http_response_t resp;
+    api_http_response_init(&resp);
     select_file(&resp);
-    INPUT_STEP(during_read, FILE_CHANGED, inspect(resp.file_request, 409));
-    INPUT_STEP(during_read, NORMAL, select_file(&resp));
+    during_read = FILE_CHANGED;
+    inspect(resp.file_request, 409);
+    during_read = NORMAL;
+    select_file(&resp);
     api_print_upload_t saved = { .volume_fd = open(".", O_RDONLY | O_DIRECTORY), .spool_fd = -1 };
     assert(saved.volume_fd >= 0);
     assert(api_admin_prepare_reprint(resp.file_request, &saved, &resp));
@@ -112,10 +126,13 @@ static void check_files(void)
     assert(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB));
     inspect(resp.file_request, 503);
     EXPECT_AFTER(api_print_job_release_upload(&saved), !flock(writer, LOCK_EX | LOCK_NB) && !close(writer));
-    INPUT_STEP(during_read, READ_ERROR, inspect(resp.file_request, 503));
-    INPUT_STEP(during_read, LOST_APPROVAL, inspect(resp.file_request, 409));
+    during_read = READ_ERROR;
+    inspect(resp.file_request, 503);
+    during_read = LOST_APPROVAL;
+    inspect(resp.file_request, 409);
     approved = true;
-    INPUT_STEP(during_read, SPOOL_REPLACED, inspect(resp.file_request, 409));
+    during_read = SPOOL_REPLACED;
+    inspect(resp.file_request, 409);
     EXPECT_RESULT(rmdir(DENEB_PRINT_JOB_SPOOL_NAME), 0, !rename("old-spool", DENEB_PRINT_JOB_SPOOL_NAME));
     during_read = NORMAL;
     assert(!access(path, F_OK));
@@ -141,7 +158,8 @@ static void check_files(void)
         }
     }
     assert(!close(saved.volume_fd));
-    INPUT_STEP(lease_result, DENEB_SD_LEASE_ABSENT, inspect(resp.file_request, 503));
+    lease_result = DENEB_SD_LEASE_ABSENT;
+    inspect(resp.file_request, 503);
     lease_result = 0;
     free(resp.body);
     assert(!unlink(path) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
@@ -163,7 +181,8 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
 static void check_storage(unsigned blocks, const char *expected)
 {
     http_request_t req = { .method = "GET", .image_https = 1 };
-    PREPARE_FIXTURE(http_response_t resp, api_http_response_init(&resp));
+    http_response_t resp;
+    api_http_response_init(&resp);
     free_blocks = blocks;
     acquisitions = readings = 0;
     EXPECT_AFTER(api_admin_storage_get(&req, &resp), resp.admin_action == ADMIN_STORAGE && !acquisitions);
@@ -187,7 +206,8 @@ const printer_state_t *backend_zmq_get_state(void) { return &live; }
 static void check_diagnostics(void)
 {
     http_request_t req = { .method = "GET", .image_https = 1 };
-    PREPARE_FIXTURE(http_response_t resp, api_http_response_init(&resp));
+    http_response_t resp;
+    api_http_response_init(&resp);
     FIXTURE_OUTPUT(char root[] = "logs-XXXXXX", mkdtemp(root) && !chdir(root) && !mkdir(DENEB_SD_LOG_DIR, 0700));
     FILE *log = fopen(DENEB_SD_LOG_DIR "/" DENEB_SD_LOG_NAME, "w");
     assert(log && fputs(DENEB_SD_LOG_HEADER "ts=\"t1\" event=log_open component=deneb-printsvc\n", log) >= 0);
@@ -226,11 +246,15 @@ int main(void)
     check_storage(258, "{\"free_bytes\":8192}");
     assert(access(LEFTOVER, F_OK) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
     assert(!chdir("..") && !rmdir(root));
-    INPUT_STEP(stat_error, true, check_storage(258, NULL));
+    stat_error = true;
+    check_storage(258, NULL);
     stat_error = false;
-    INPUT_STEP(lease_result, DENEB_SD_LEASE_ABSENT, check_storage(258, NULL));
-    INPUT_STEP(lease_result, DENEB_SD_LEASE_UNAVAILABLE, check_storage(258, NULL));
-    INPUT_STEP(lease_result, DENEB_SD_LEASE_READ_ONLY, check_storage(258, NULL));
+    lease_result = DENEB_SD_LEASE_ABSENT;
+    check_storage(258, NULL);
+    lease_result = DENEB_SD_LEASE_UNAVAILABLE;
+    check_storage(258, NULL);
+    lease_result = DENEB_SD_LEASE_READ_ONLY;
+    check_storage(258, NULL);
     /* A refused reading names the card's state for the browser, but not a
      * first card, which the upload itself still accepts. */
     FOR_FIXTURE_ROWS(i, cards, (static const struct { deneb_sd_state_t state; const char *reason; }),
@@ -241,7 +265,8 @@ int main(void)
         {DENEB_SD_FIRST_USE, NULL}, {DENEB_SD_READY, NULL},
     ) {
         card = cards[i].state;
-        INPUT_STEP(reason, cards[i].reason, check_storage(258, NULL));
+        reason = cards[i].reason;
+        check_storage(258, NULL);
     }
     return 0;
 }

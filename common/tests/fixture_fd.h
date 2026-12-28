@@ -18,7 +18,8 @@ static inline unsigned count_fd_entries(bool include_dot_entries)
             ++count;
     }
     assert(!errno);
-    return CHECKED_VALUE(!closedir(dir), count);
+    assert(!closedir(dir));
+    return count;
 }
 
 #endif

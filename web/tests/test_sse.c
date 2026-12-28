@@ -17,7 +17,10 @@ bool backend_zmq_poll(void)
     return poll_result;
 }
 
-FIXTURE_REPLY(const printer_state_t *backend_zmq_get_state(void), &printer_state)
+const printer_state_t *backend_zmq_get_state(void)
+{
+    return &printer_state;
+}
 
 int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
                                  api_print_upload_t *upload STUB_UNUSED, http_response_t *resp STUB_UNUSED,
@@ -25,7 +28,8 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
 {
     assert(strcmp(boundary, "status-fixture") == 0);
     assert(strcmp(upload_path, UPLOAD_FD_PREFIX "17") == 0);
-    return CHECKED_VALUE(!atomic_load(cancelled), 0);
+    assert(!atomic_load(cancelled));
+    return 0;
 }
 
 upload_result_t api_print_job_commit_upload(api_print_upload_t *upload STUB_UNUSED, http_response_t *resp)
@@ -62,7 +66,8 @@ static void test_upload_status_pending(void)
     uploads[0] = (upload_t){ .client_fd = -1, .temp_fd = -1,
                              .request = calloc(1, sizeof(upload_request_t)) };
     assert(uploads[0].request);
-    INPUT_STEP(preparation.upload, &uploads[0], EXPECT_AFTER(preparation.prepared = 0, collect_print_upload(true)));
+    preparation.upload = &uploads[0];
+    EXPECT_AFTER(preparation.prepared = 0, collect_print_upload(true));
     assert(!preparation.upload && status_polls == 2);
 }
 
@@ -191,21 +196,26 @@ int main(void)
 
     ++status_revision;
     EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS - 1), snapshot_requests == 1);
-    RUN_RANGE(int, i, 0, MAX_SSE_CLIENTS, assert_quiet(peers[i][1]));
+    for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
+        assert_quiet(peers[i][1]);
 
     now += SSE_PUSH_INTERVAL_MS;
     EXPECT_AFTER(sse_push_status(now), snapshot_requests == 2);
-    RUN_RANGE(int, i, 0, MAX_SSE_CLIENTS, assert_event(peers[i][1], status_event));
+    for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
+        assert_event(peers[i][1], status_event);
 
     now += SSE_PUSH_INTERVAL_MS;
     sse_push_status(now);
-    RUN_RANGE(int, i, 0, MAX_SSE_CLIENTS, assert_quiet(peers[i][1]));
+    for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
+        assert_quiet(peers[i][1]);
     now += SSE_KEEPALIVE_MS;
     sse_push_status(now);
-    RUN_RANGE(int, i, 0, MAX_SSE_CLIENTS, assert_event(peers[i][1], "event: ping\ndata: 1\n\n"));
+    for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
+        assert_event(peers[i][1], "event: ping\ndata: 1\n\n");
 
     ++status_revision;
-    RUN_RANGE(int, i, 0, MAX_SSE_CLIENTS, close(peers[i][1]));
+    for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
+        close(peers[i][1]);
     now += SSE_PUSH_INTERVAL_MS;
     EXPECT_AFTER(sse_push_status(now), sse_client_count == 0);
     EXPECT_RANGE(int, i, 0, MAX_SSE_CLIENTS, fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);

@@ -18,7 +18,8 @@ static unsigned long long disk = 123;
 static bool busy, foreign, no_space, short_write, swap_drive, swap_card, cancel, killed;
 int usb_media_import_root(void)
 {
-    RETURN_WHEN(busy, USB_MEDIA_BUSY);
+    if (busy)
+        return USB_MEDIA_BUSY;
     return root = open("usb", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 }
 void usb_media_import_done(int fd)
@@ -43,7 +44,10 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
     lease->volume = -1;
 }
 
-FIXTURE_REPLY(int usb_media_hidden(int fd), fat_hidden(fd))
+int usb_media_hidden(int fd)
+{
+    return fat_hidden(fd);
+}
 
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
 {
@@ -53,7 +57,8 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
     if (++calls == 2) {
         EXPECT_WHEN(cancel, !raise(SIGTERM));
         /* The Web worker's forced stop after the copy, before publication. */
-        INJECT_WHEN(killed, raise(SIGKILL));
+        if (killed)
+            raise(SIGKILL);
         if (swap_drive)
             ++disk;
         EXPECT_WHEN(swap_card, !rename("receipt", "old"));
@@ -99,7 +104,8 @@ static void request(char *cmd, const char *arg, int code)
         close(channel[0]);
         assert(dup2(channel[1], STDOUT_FILENO) == STDOUT_FILENO);
         close(channel[1]);
-        INJECT_WHEN(!strcmp(cmd, SAVE), pass_queue());
+        if (!strcmp(cmd, SAVE))
+            pass_queue();
         char *args[] = {"deneb-ui", cmd, (char *)arg, NULL};
         _exit(usb_jobs_child(arg ? 3 : 2, args));
     }
@@ -141,7 +147,8 @@ static void check_list(void)
     request(SAVE, "no-id\ngear.gcode", 4);
     char too_long[132] = "0\n";
     memset(too_long + 2, 'a', 128);
-    INPUT_STEP(too_long[130], 0, request(LIST, too_long, 4));
+    too_long[130] = 0;
+    request(LIST, too_long, 4);
     put("usb/wifi.json", "secret");
     put("usb/notes.txt", "private");
     put("usb/.private.gcode", "private");
@@ -165,7 +172,7 @@ static void check_list(void)
     /* The touchscreen list agrees: a .ufp counts by its saved .gcode
      * name. One folder and seven ordinary names fill exactly one page. */
     char path[160];
-    FOR_FIXTURE_ROWS(i, lens, (const char *),"usb/Macro Lens Cap.ufp", "usb/Macro Lens Cap.gcode",
+    FOR_FIXTURE_ROWS(i, lens, (const char *), "usb/Macro Lens Cap.ufp", "usb/Macro Lens Cap.gcode",
         "usb/part0.gcode", "usb/part1.gcode", "usb/part2.gcode", "usb/part3.gcode",
         "usb/part4.gcode", "usb/MOVE_BUILDPLATE_DOWN.ufp", "usb/move_buildplate_up.UFP",
         "usb/home_and_center_head.ufp")
@@ -195,7 +202,9 @@ static void check_list(void)
     hidden_folder = hidden_file = 0;
     assert(!unlink("usb/Parts/visible.gcode"));
 
-    RUN_RANGE(int, i, 0, 9, EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%d%0120d.gcode", i, 0), !unlink(path)));
+    for (int i = 0; i < 9; ++i) {
+        EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%d%0120d.gcode", i, 0), !unlink(path));
+    }
 }
 
 /* Count entries, and those in unknown folders, other than the planted
@@ -227,7 +236,8 @@ static int strays(const char *folder, char path[256], const char *job)
         else if (path)
             strcpy(path, name);
     }
-    return CHECKED_VALUE(!closedir(dir), count);
+    assert(!closedir(dir));
+    return count;
 }
 
 static void check_save(void)
@@ -236,19 +246,24 @@ static void check_save(void)
     char arg[194];
     put("usb/Parts/青/gear.GCODE", "G1 X1\n");
     EXPECT_AFTER(select_job(arg, "gear.GCODE"), strstr(reply, "\"name\":\"gear.GCODE\",\"bytes\":6,"));
-    INPUT_STEP(hidden_file, inode("usb/Parts/青/gear.GCODE"), request(SAVE, arg, 4));
-    hidden_file = 0;
-    INPUT_STEP(hidden_folder, inode("usb/Parts"), request(LIST, "0\nParts/青", 4));
+    hidden_file = inode("usb/Parts/青/gear.GCODE");
     request(SAVE, arg, 4);
-    INPUT_STEP(hidden_folder, inode("usb/Parts/青"), request(LIST, "0\nParts/青", 4));
+    hidden_file = 0;
+    hidden_folder = inode("usb/Parts");
+    request(LIST, "0\nParts/青", 4);
+    request(SAVE, arg, 4);
+    hidden_folder = inode("usb/Parts/青");
+    request(LIST, "0\nParts/青", 4);
     request(SAVE, arg, 4);
     hidden_folder = 0;
-    INPUT_STEP(unreadable, inode("usb/Parts/青/gear.GCODE"), request(LIST, "0\nParts/青", 4));
+    unreadable = inode("usb/Parts/青/gear.GCODE");
+    request(LIST, "0\nParts/青", 4);
     request(SAVE, arg, 4);
     unreadable = 0;
     assert(access(saved, F_OK) && errno == ENOENT);
     char original = arg[0];
-    INPUT_STEP(arg[0], 'A', request(SAVE, arg, 4));
+    arg[0] = 'A';
+    request(SAVE, arg, 4);
     arg[0] = original;
     char *other = fixture_text(194, "%.64s\ngear.GCODE", arg);
     put("usb/gear.GCODE", "G1 X1\n");
@@ -295,7 +310,7 @@ static void check_save(void)
      * staging folder, an older staging name, jobs published under the old
      * and current staging names, other jobs and the owner's own files. */
     assert(!mkdir(SPOOL, 0755) && !mkdir(SPOOL "/.upload-web123", 0700));
-    FOR_FIXTURE_ROWS(i, kept, (const char *),SPOOL "/.upload-web123/job", SPOOL "/.upload-abc123",
+    FOR_FIXTURE_ROWS(i, kept, (const char *), SPOOL "/.upload-web123/job", SPOOL "/.upload-abc123",
         SPOOL "/.usb-import", SPOOL "/" DENEB_PRINT_JOB_USB_STAGE_NAME,
         SPOOL "/.usb-import.gcode", SPOOL "/other.gcode",
         "local/owner.gcode", "local/" DENEB_PRINT_JOB_USB_STAGE_NAME ".gcode")
@@ -363,5 +378,6 @@ int main(void)
     check_root();
     assert(!unlink("receipt") && !unlink("pending.json.lock") && !rmdir("local"));
     assert(!rmdir("usb"));
-    return CHECKED_VALUE(!chdir("..") && !rmdir(dir), 0);
+    assert(!chdir("..") && !rmdir(dir));
+    return 0;
 }

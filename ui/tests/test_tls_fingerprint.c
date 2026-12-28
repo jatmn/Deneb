@@ -29,7 +29,8 @@ WRAP_HOST_CALL(ssize_t, read, int fd, void *buf, size_t count)
         watched_buf = buf;
     read_fd = fd;
     if (read_budget == 0) {
-        RETURN_WHEN(!read_error, 0);
+        if (!read_error)
+            return 0;
         return fail_syscall(read_error);
     }
     ssize_t n = __real_read(fd, buf, count < read_budget ? count : read_budget);
@@ -64,8 +65,10 @@ static void watch_reads(size_t budget, int error, int interruptions)
     watched_buf = NULL;
 }
 
-FIXTURE_REPLY(static tls_fingerprint_result_t from_text(const char *pem, uint8_t digest[32]),
-              tls_fingerprint_from_pem(pem, strlen(pem), digest))
+static tls_fingerprint_result_t from_text(const char *pem, uint8_t digest[32])
+{
+    return tls_fingerprint_from_pem(pem, strlen(pem), digest);
+}
 
 static void write_file(const char *path, const char *data, size_t len)
 {
@@ -105,7 +108,8 @@ static void check_fixture(const char *pem, const char *openssl, uint8_t digest[3
     assert(from_text(pem, digest) == TLS_FINGERPRINT_OK);
     tls_fingerprint_format(digest, text);
     /* The display differs from OpenSSL's text only at the line breaks. */
-    PREPARE_FIXTURE(char joined[TLS_FINGERPRINT_TEXT_SIZE], strcpy(joined, text));
+    char joined[TLS_FINGERPRINT_TEXT_SIZE];
+    strcpy(joined, text);
     for (char *p = joined; *p; p++)
         if (*p == '\n')
             *p = ':';
@@ -164,7 +168,10 @@ static char *pem_wrapped(const uint8_t *der, size_t len, size_t width)
     return pem;
 }
 
-FIXTURE_REPLY(static char *pem_of(const uint8_t *der, size_t len), pem_wrapped(der, len, 64))
+static char *pem_of(const uint8_t *der, size_t len)
+{
+    return pem_wrapped(der, len, 64);
+}
 
 /* Every DER length form, padding and final line length agrees with a
  * direct hash of the DER. */
@@ -190,7 +197,8 @@ static void test_synthetic_sequences(void)
             continue;
         }
         der[0] = 0x30;
-        RUN_RANGE(size_t, i, header, len, der[i] = (uint8_t)(i * 7 + len));
+        for (size_t i = header; i < len; i++)
+            der[i] = (uint8_t)(i * 7 + len);
         char *pem = pem_of(der, len);
         uint8_t digest[32], expected[32];
         tls_fingerprint_result_t result = from_text(pem, digest);
@@ -198,7 +206,8 @@ static void test_synthetic_sequences(void)
             assert(result == TLS_FINGERPRINT_INVALID);
         } else {
             assert(result == TLS_FINGERPRINT_OK);
-            PREPARE_FIXTURE(deneb_sha256_t ctx, deneb_sha256_init(&ctx));
+            deneb_sha256_t ctx;
+            deneb_sha256_init(&ctx);
             deneb_sha256_update(&ctx, der, len);
             EXPECT_AFTER(deneb_sha256_final(&ctx, expected), memcmp(digest, expected, 32) == 0);
         }

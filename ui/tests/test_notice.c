@@ -29,8 +29,10 @@ int backend_send_command(const char *cmd, const char *args_json)
 
 void screen_mgr_pop(void) { pops++; }
 
-FIXTURE_ACTION(static void put(int dir, const char *name, const char *text),
-               fixture_write_fd(openat(dir, name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600), text, strlen(text)))
+static void put(int dir, const char *name, const char *text)
+{
+    fixture_write_fd(openat(dir, name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600), text, strlen(text));
+}
 
 static int exists(int dir, const char *name)
 {
@@ -51,8 +53,10 @@ static void expect_booted(int dir, const char *version)
 }
 
 /* The image's version file, as image/build.sh writes it. */
-FIXTURE_ACTION(static void running(int dir, const char *version),
-               put(dir, DENEB_IMAGE_VERSION_NAME, fixture_text(128, "%s\n", version)))
+static void running(int dir, const char *version)
+{
+    put(dir, DENEB_IMAGE_VERSION_NAME, fixture_text(128, "%s\n", version));
+}
 
 static void expect_update(int dir, const char *version, deneb_update_notice_t *n, const char *previous)
 {
@@ -71,7 +75,8 @@ static void test_update_records(int dir)
     deneb_update_notice_t n;
 
     /* First start after installation or factory reset: silent. */
-    OBSERVE_AFTER(memset(&n, 0x5a, sizeof(n)), expect_update(dir, "1.0.0", &n, NULL));
+    memset(&n, 0x5a, sizeof(n));
+    expect_update(dir, "1.0.0", &n, NULL);
     EXPECT_AFTER(expect_booted(dir, "1.0.0"), !exists(dir, DENEB_UPDATE_NOTICE_NAME));
     expect_update(dir, "1.0.0", &n, NULL);
 
@@ -93,7 +98,8 @@ static void test_update_records(int dir)
     EXPECT_AFTER(expect_update(dir, "1.1.0", &n, NULL), notice_for(dir, "1.1.0", &n) == 0);
 
     /* Factory reset wipes both files: the next start is a first start. */
-    OBSERVE_AFTER(assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0)), expect_update(dir, "1.2.0", &n, NULL));
+    assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
+    expect_update(dir, "1.2.0", &n, NULL);
     expect_booted(dir, "1.2.0");
 
     /* A torn or corrupt version record is replaced without a notice. */
@@ -156,10 +162,16 @@ static void test_update_records(int dir)
     EXPECT_AFTER(expect_booted(dir, "1.4.0"), !exists(dir, DENEB_UPDATE_NOTICE_NAME));
 }
 
-FIXTURE_ACTION(static void send_reply(lv_obj_t *button, int rc, unsigned commands, unsigned closed),
-               INPUT_STEP(send_rc, rc, EXPECT_CLICK(button, sends == commands && pops == closed)))
+static void send_reply(lv_obj_t *button, int rc, unsigned commands, unsigned closed)
+{
+    send_rc = rc;
+    EXPECT_CLICK(button, sends == commands && pops == closed);
+}
 
-FIXTURE_REPLY(static lv_obj_t *dismiss_button(lv_obj_t *page), lv_obj_get_child(lv_obj_get_child(page, 0), -1))
+static lv_obj_t *dismiss_button(lv_obj_t *page)
+{
+    return lv_obj_get_child(lv_obj_get_child(page, 0), -1);
+}
 
 static const char *body_text(lv_obj_t *page, int index)
 {
@@ -229,7 +241,8 @@ static void test_interrupted_screen(void)
 static void test_heat_off_screen(void)
 {
     EXPECT_AFTER(sends = pops = 0, !notice_screen_pending());
-    INPUT_STEP(state.heat_off_id, 1000, EXPECT_AFTER(state.connected = false, !notice_screen_pending()));
+    state.heat_off_id = 1000;
+    EXPECT_AFTER(state.connected = false, !notice_screen_pending());
     EXPECT_AFTER(state.connected = true, notice_screen_pending());
     lv_obj_t *page = screen_notice.create();
     assert(!strcmp(body_text(page, 0), locale_get("notice.heat_off_body")));
@@ -314,7 +327,8 @@ static void test_plate(void)
     state.bed_temp_cur = 35;
     state.nozzle_temp_missing = true;
     EXPECT_AFTER(screen_plate.refresh(), lv_obj_has_state(btn, LV_STATE_DISABLED));
-    REPORT_PAIR(state, nozzle_temp_missing = false, nozzle_temp_set = 100);
+    state.nozzle_temp_missing = false;
+    state.nozzle_temp_set = 100;
     EXPECT_AFTER(screen_plate.refresh(), lv_obj_has_state(btn, LV_STATE_DISABLED));
     state.nozzle_temp_set = 0;
     EXPECT_AFTER(screen_plate.refresh(), !lv_obj_has_state(btn, LV_STATE_DISABLED));
@@ -331,7 +345,8 @@ static void test_plate(void)
     EXPECT_AFTER(screen_plate.refresh(), !lv_obj_has_state(btn, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(msg), locale_get("plate.inspect")));
     /* A new service, heater target or loss of status between refresh and tap. */
-    INPUT_STEP(state.connected, false, send_click(btn));
+    state.connected = false;
+    send_click(btn);
     state.connected = true;
     state.plate_id--;
     EXPECT_CLICK(btn, !sends && plate_screen_poll("plate.title") && pops == 1);
@@ -351,10 +366,12 @@ static void test_plate(void)
     msg = lv_obj_get_child(lv_obj_get_child(page, 0), 1);
     assert(!strcmp(lv_label_get_text(msg), locale_get("status.wait")));
     EXPECT_CLICK(btn, !sends && !plate_screen_poll("plate.title") && pops == 1);
-    REPORT_PAIR(state, connected = true, last_update_ms = lv_tick_get());
+    state.connected = true;
+    state.last_update_ms = lv_tick_get();
     EXPECT_AFTER(screen_plate.refresh(), !lv_obj_has_state(btn, LV_STATE_DISABLED));
     expected_cmd = "PLATE_CLEAR";
-    INPUT_STEP(expected_args, "{\"id\":\"18446744073709551614\"}", send_reply(btn, -1, 1, 1));
+    expected_args = "{\"id\":\"18446744073709551614\"}";
+    send_reply(btn, -1, 1, 1);
     send_reply(btn, 0, 2, 2);
     EXPECT_AFTER(lv_obj_delete(page), !plate_screen_poll("menu.print")); /* Trailing status frame. */
     EXPECT_AFTER(state.plate_id = 0, !plate_screen_poll("menu.status"));

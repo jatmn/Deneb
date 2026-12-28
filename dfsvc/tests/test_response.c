@@ -21,7 +21,8 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
 static bool approved = true;
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
-    RETURN_WHEN(!approved, -1);
+    if (!approved)
+        return -1;
     lease->volume = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     return lease->volume < 0 ? -1 : 0;
 }
@@ -232,8 +233,10 @@ static void test_plate_removal(void)
     finish_replies(pid);
 }
 
-FIXTURE_ACTION(static void install_command(const char *name, const char *script),
-               EXPECT_AFTER(put(name, script), !chmod(name, 0700) && !setenv("PATH", ".", 1)))
+static void install_command(const char *name, const char *script)
+{
+    EXPECT_AFTER(put(name, script), !chmod(name, 0700) && !setenv("PATH", ".", 1));
+}
 
 static void test_profile_fallback(void)
 {
@@ -273,9 +276,11 @@ static int fixture_ssl_write(mbedtls_ssl_context *ssl STUB_UNUSED, const unsigne
 {
     if (len > largest_write)
         largest_write = len;
-    RETURN_WHEN(capture_size == fail_after, MBEDTLS_ERR_NET_SEND_FAILED);
+    if (capture_size == fail_after)
+        return MBEDTLS_ERR_NET_SEND_FAILED;
     size_t count = len < 13 ? len : 13;
-    INJECT_WHEN(count > fail_after - capture_size, count = fail_after - capture_size);
+    if (count > fail_after - capture_size)
+        count = fail_after - capture_size;
     assert(count <= sizeof(captured) - capture_size);
     memcpy(captured + capture_size, buf, count);
     capture_size += count;
@@ -286,7 +291,8 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len)
 {
     assert(len == 4);
     ++masks;
-    RUN_RANGE(size_t, i, 0, len, out[i] = (uint8_t)(17 * masks + 41 * i));
+    for (size_t i = 0; i < len; i++)
+        out[i] = (uint8_t)(17 * masks + 41 * i);
     return PSA_SUCCESS;
 }
 
@@ -367,7 +373,8 @@ static void test_masked_frames(void)
     fail_after = sizeof(captured);
     for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
         size_t length = lengths[i];
-        RUN_RANGE(size_t, j, 0, length, text[j] = (char)('a' + j % 26));
+        for (size_t j = 0; j < length; j++)
+            text[j] = (char)('a' + j % 26);
         text[length] = '\0';
         EXPECT_AFTER(capture_size = largest_write = 0, ws_send_text(&ws, text) == 0);
         size_t mask_offset = length < 126 ? 2 : 4;
@@ -397,7 +404,8 @@ static const char *check_action_status(bool success)
         mask = 4;
     }
     FIXTURE_OUTPUT(static char response[256], len < sizeof(response) && capture_size == len + mask + 4);
-    RUN_RANGE(size_t, j, 0, len, response[j] = (char)(captured[mask + 4 + j] ^ captured[mask + j % 4]));
+    for (size_t j = 0; j < len; ++j)
+        response[j] = (char)(captured[mask + 4 + j] ^ captured[mask + j % 4]);
     EXPECT_AFTER(response[len] = 0, strstr(response, success ? "\"status\":\"success\"" : "\"status\":\"failed\""));
     return response;
 }
@@ -423,7 +431,8 @@ static void test_firmware_action(void)
 #else
     const bool stock = true;
 #endif
-    PREPARE_FIXTURE(char connection[2048], build_connection_request(connection, sizeof(connection)));
+    char connection[2048];
+    build_connection_request(connection, sizeof(connection));
     assert(strstr(connection, "\"rename\"") && strstr(connection, "\"print_job_action\""));
     const local_reply_t replies[] = {
         {"GET", STATUS, 200, "\"idle\"", 0, false},
@@ -451,7 +460,8 @@ static void test_firmware_action(void)
         assert(strstr(response, "\"cluster_printer_id\":\"fixture\""));
         /* A marker makes an unexpected publication observable without a timeout. */
         assert(zmq_send(pub, "!", 1, 0) == 1);
-        INJECT_WHEN(forwarded, check_update_rpc(peer));
+        if (forwarded)
+            check_update_rpc(peer);
         FIXTURE_OUTPUT(char marker, zmq_recv(peer, &marker, 1, 0) == 1 && marker == '!');
         /* The image must reject even with an idle API and a listening peer. */
         EXPECT_WHEN(!stock, df_printer_is_idle() == (i < 2));
@@ -486,13 +496,16 @@ static void test_action_confirmation(void)
 static char running_name[65] = "Before";
 static bool fail_hostname;
 
-FIXTURE_REPLY(int __wrap_gethostname(char *name, size_t len),
-              snprintf(name, len, "%s", running_name) < (int)len ? 0 : -1)
+int __wrap_gethostname(char *name, size_t len)
+{
+    return snprintf(name, len, "%s", running_name) < (int)len ? 0 : -1;
+}
 
 int __wrap_sethostname(const char *name, size_t len)
 {
     assert(len == strlen(name) && len < sizeof(running_name));
-    RETURN_WHEN(fail_hostname, -1);
+    if (fail_hostname)
+        return -1;
     memcpy(running_name, name, len + 1);
     return 0;
 }
@@ -525,7 +538,8 @@ static void test_printer_rename(void)
     /* Success, a failure after the first package was saved, then a failed
      * live hostname change. */
     for (int i = 0; i < 3; ++i) {
-        RUN_RANGE(int, j, 0, 3, put(packages[j], "old\n"));
+        for (int j = 0; j < 3; ++j)
+            put(packages[j], "old\n");
         assert(!setenv("FAIL_COMMIT", i == 1 ? "system" : "", 1));
         fail_hostname = i == 2;
         strcpy(running_name, "Before");
@@ -582,7 +596,8 @@ static void test_job_filename(void)
 int main(void)
 {
     const char *tmp = getenv("TMPDIR");
-    PREPARE_FIXTURE(char dir[256], fixture_length(dir, "%s/deneb-df-response.XXXXXX", tmp ? tmp : "/tmp"));
+    char dir[256];
+    fixture_length(dir, "%s/deneb-df-response.XXXXXX", tmp ? tmp : "/tmp");
     assert(mkdtemp(dir) && chdir(dir) == 0);
     assert(setenv("PATH", "/nonexistent", 1) == 0); /* Use built-in UCI/IP fallbacks. */
     test_job_filename();
@@ -600,5 +615,6 @@ int main(void)
     test_action_confirmation();
     test_printer_rename();
     test_firmware_action();
-    return CHECKED_VALUE(chdir("/") == 0 && rmdir(dir) == 0, 0);
+    assert(chdir("/") == 0 && rmdir(dir) == 0);
+    return 0;
 }

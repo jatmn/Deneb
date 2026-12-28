@@ -73,8 +73,10 @@ static int readers, acquisitions;
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
     ++acquisitions;
-    RETURN_WHEN(lease_error, lease_error);
-    RETURN_WHEN(!ready, -1);
+    if (lease_error)
+        return lease_error;
+    if (!ready)
+        return -1;
     lease->volume = checked_fd(open("card", O_RDONLY | O_DIRECTORY));
     ++readers;
     return 0;
@@ -302,9 +304,11 @@ static void history_tests(const deneb_print_history_entry_t *entry)
 static int fail_sync;
 WRAP_HOST_CALL(int, fsync, int fd)
 {
-    RETURN_WHEN(fail_sync && !--fail_sync, fail_syscall(EIO));
+    if (fail_sync && !--fail_sync)
+        return fail_syscall(EIO);
     int rc = __real_fsync(fd);
-    INJECT_WHEN(!rc && fail_stage_stat && !fail_at_creation, failed_stage = fd);
+    if (!rc && fail_stage_stat && !fail_at_creation)
+        failed_stage = fd;
     return rc;
 }
 
@@ -314,7 +318,8 @@ static int store_upload(int version)
     int saved = 0;
     int rc = deneb_material_catalog_store_uploaded_file("upload", guid, sizeof(guid), &saved);
     assert(access("upload", F_OK) && errno == ENOENT && !readers);
-    return CHECKED_VALUE(rc < 0 || (saved == version && !strcmp(guid, GUID)), rc);
+    assert(rc < 0 || (saved == version && !strcmp(guid, GUID)));
+    return rc;
 }
 
 static int save_profile(int version)
@@ -343,9 +348,10 @@ static void check_builtin_list(const char *body)
 static void catalog_response_tests(void)
 {
     const http_request_t req = { .method = "GET" };
-    FOR_FIXTURE_ROWS(i, results, (const int), DENEB_SD_LEASE_READ_ONLY, DENEB_SD_LEASE_UNAVAILABLE, 0) {
+    FOR_FIXTURE_ROWS(i, results, (const int), DENEB_SD_LEASE_READ_ONLY, DENEB_SD_LEASE_UNAVAILABLE, 0 ) {
         lease_error = results[i];
-        PREPARE_FIXTURE(http_response_t resp, api_http_response_init(&resp));
+        http_response_t resp;
+        api_http_response_init(&resp);
         api_cluster_materials_get(&req, &resp);
         FIXTURE_OUTPUT(char headers[1024], !readers && api_http_serialize_headers(&resp, headers, sizeof(headers)) > 0);
         assert(resp.body && resp.body_len == strlen(resp.body));
@@ -534,7 +540,8 @@ static void profile_version_tests(void)
     assert(!save_profile(2)); /* equal-version retry */
     assert(save_profile(1) < 0);
     EXPECT_AFTER(put_text(alias, "wx", "{\"guid\":\"" ALIAS_GUID "\",\"version\":7}"), save_profile(3) < 0);
-    OBSERVE_AFTER(assert(!save_profile(8)), check_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":8}"));
+    assert(!save_profile(8));
+    check_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":8}");
     assert(!unlink(alias));
     FIXTURE_OUTPUT(deneb_material_record_t saved, !deneb_material_catalog_lookup(GUID, &saved) && saved.version == 2);
 
@@ -547,7 +554,8 @@ static void profile_version_tests(void)
     assert(!deneb_material_catalog_lookup(GUID, &saved));
     assert(!strcmp(saved.guid, ALIAS_GUID) && saved.version == 1 && !saved.brand[0]);
     assert(!save_profile(2) && access(RECORD, F_OK) && errno == ENOENT);
-    OBSERVE_AFTER(assert(save_profile(1) < 0), check_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":2}"));
+    assert(save_profile(1) < 0);
+    check_file(alias, "{\"guid\":\"" ALIAS_GUID "\",\"version\":2}");
     assert(!unlink(alias) && !save_profile(2));
 }
 
@@ -596,5 +604,6 @@ int main(void)
     assert(!unlink(HISTORY) && !symlink("../flash/target", HISTORY));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &entry));
     assert(!unlink(HISTORY) && !readers);
-    return CHECKED_VALUE(!rmdir("card") && !rmdir("flash") && !chdir("/") && !rmdir(tmp), 0);
+    assert(!rmdir("card") && !rmdir("flash") && !chdir("/") && !rmdir(tmp));
+    return 0;
 }

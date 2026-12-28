@@ -119,7 +119,8 @@ static void fake_arrive(fake_connect_t *f)
 /* It stops itself. The moves in the planner still end. */
 static void fake_halt(fake_connect_t *f)
 {
-    INJECT_WHEN(f->moving, fake_arrive(f));
+    if (f->moving)
+        fake_arrive(f);
     f->stopped = true;
     f->target[FAKE_NOZZLE] = f->target[FAKE_BED] = 0;
 }
@@ -161,7 +162,8 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         f->last_e = 0; /* they wait until the moves have ended */
     if (letter == 'G' && code <= 1) {
         FIXTURE_COPY(double, from, 4, f->pos);
-        INJECT_WHEN(fake_word(line, 'F', &value) && value > 0, f->feed = value);
+        if (fake_word(line, 'F', &value) && value > 0)
+            f->feed = value;
         for (int i = FAKE_X; i <= FAKE_E; ++i) {
             if (!fake_word(line, "XYZE"[i], &value))
                 continue;
@@ -206,9 +208,12 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         memcpy(f->goal, f->pos, sizeof(f->goal));
     } else if (letter == 'G' && code == 92) {
         for (int i = FAKE_X; i <= FAKE_E; ++i)
-            INJECT_WHEN(fake_word(line, "XYZE"[i], &value), f->pos[i] = value);
-        INJECT_WHEN(fake_word(line, 'E', &value), f->motor_e = value);
-        INJECT_WHEN(strpbrk(line, "XYZ"), memcpy(f->goal, f->pos, sizeof(f->goal)));
+            if (fake_word(line, "XYZE"[i], &value))
+                f->pos[i] = value;
+        if (fake_word(line, 'E', &value))
+            f->motor_e = value;
+        if (strpbrk(line, "XYZ"))
+            memcpy(f->goal, f->pos, sizeof(f->goal));
     } else if (letter == 'G' && (code == 90 || code == 91)) {
         f->relative = code == 91;
     } else if (letter == 'M' && (code == 82 || code == 83)) {
@@ -221,19 +226,22 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
         if (code == 140 || !fake_word(line, 'T', &value) || value < 1)
             (void)fake_word(line, 'S', &f->target[code == 140]);
     } else if (letter == 'M' && (code == 220 || code == 221)) {
-        INJECT_WHEN(fake_word(line, 'S', &value), *(code == 220 ? &f->speed : &f->flow) = value - 100);
+        if (fake_word(line, 'S', &value))
+            *(code == 220 ? &f->speed : &f->flow) = value - 100;
     } else if (letter == 'M' && code == 401) {
         /* Moves end where they are, and E is then what the motor has done. */
         double cut = copysign(fmin(f->cut, fabs(f->last_e)), f->last_e);
         f->fed -= cut;
         f->pos[FAKE_E] = f->motor_e -= cut;
         f->moves = 0;
-        INJECT_WHEN(f->stopped, memcpy(f->pos, f->steps, sizeof(f->steps)));
+        if (f->stopped)
+            memcpy(f->pos, f->steps, sizeof(f->steps));
         memcpy(f->goal, f->pos, sizeof(f->goal));
         fake_arrive(f);
     } else if (letter == 'M' && (code == 18 || code == 84)) {
         for (int i = FAKE_X; i <= FAKE_Z; ++i)
-            INJECT_WHEN(!strpbrk(line + 1, "XYZE") || strchr(line + 1, "XYZ"[i]), f->homed[i] = false);
+            if (!strpbrk(line + 1, "XYZE") || strchr(line + 1, "XYZ"[i]))
+                f->homed[i] = false;
     } else if (letter == 'M' && code == 105) {
         snprintf(report, size, "T0:%.1f/%.1f@%d B%.1f/%.1f@%d\n", f->current[0],
                  f->target[0], f->target[0] > 0, f->current[1], f->target[1],
@@ -250,7 +258,8 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
                           f->damaged == 'X' ? NAN : f->steps[0] + (wrong ? 10 : 0),
                           f->damaged == 'Y' ? NAN : f->steps[1],
                           f->damaged == 'Z' ? NAN : f->steps[2]);
-        INJECT_WHEN(f->cut_report && f->cut_report < (size_t)n, n = (int)f->cut_report);
+        if (f->cut_report && f->cut_report < (size_t)n)
+            n = (int)f->cut_report;
         snprintf(report + n, size - (size_t)n, "\n");
     }
 }
@@ -333,12 +342,16 @@ static void fake_take(fake_connect_t *f, const char *line)
         snprintf(f->log[f->count++], sizeof(f->log[0]), "%.63s", line);
     }
     bool slow = fake_waits(line);
-    INJECT_WHEN(slow && f->moving, fake_arrive(f));
+    if (slow && f->moving)
+        fake_arrive(f);
     fake_run(f, line, report, sizeof(report));
-    INJECT_WHEN(slow && !f->stopped, fake_arrive(f));
-    INJECT_WHEN(slow ? f->takes : f->each, f->busy_until = fake_now_ms + (slow ? f->takes : f->each));
+    if (slow && !f->stopped)
+        fake_arrive(f);
+    if (slow ? f->takes : f->each)
+        f->busy_until = fake_now_ms + (slow ? f->takes : f->each);
     *f->held = '\0';
-    INJECT_WHEN(!fake_loses(f, &f->unheard, line), fake_answer(f, report, 'o', number));
+    if (!fake_loses(f, &f->unheard, line))
+        fake_answer(f, report, 'o', number);
 }
 
 static void fake_byte(fake_connect_t *f, unsigned char byte)
@@ -436,7 +449,8 @@ static void fake_watch(fake_connect_t *f)
  * busy, its receive buffer takes 127 bytes and drops the rest. */
 static void fake_serve(fake_connect_t *f)
 {
-    INJECT_WHEN(f->moving && fake_now_ms >= f->arrives, fake_arrive(f));
+    if (f->moving && fake_now_ms >= f->arrives)
+        fake_arrive(f);
     while (f->on_way && fake_now_ms >= f->way[0].due) {
         assert(write(f->fd, f->way[0].text, strlen(f->way[0].text)) > 0);
         memmove(f->way, f->way + 1, --f->on_way * sizeof(f->way[0]));
@@ -457,8 +471,10 @@ static void fake_serve(fake_connect_t *f)
     f->len -= f->read;
     memmove(f->in, f->in + f->read, f->len);
     f->read = 0;
-    INJECT_WHEN(f->busy_until && f->len > 127, f->len = 127);
-    INJECT_WHEN(!f->busy_until, fake_watch(f));
+    if (f->busy_until && f->len > 127)
+        f->len = 127;
+    if (!f->busy_until)
+        fake_watch(f);
 }
 
 static void fake_start(fake_connect_t *f, deneb_print_service_t *svc)
@@ -511,7 +527,9 @@ static void fake_turn(fake_connect_t *f, deneb_print_service_t *svc, long long m
 /* Heaters that work: the readings reach their targets at once. */
 static void fake_heat(fake_connect_t *f)
 {
-    RUN_RANGE(int, i, 0, 2, INJECT_WHEN(f->target[i] > 0 && !f->stopped, f->current[i] = f->target[i]));
+    for (int i = 0; i < 2; ++i)
+        if (f->target[i] > 0 && !f->stopped)
+            f->current[i] = f->target[i];
 }
 
 static size_t fake_find(const fake_connect_t *f, size_t from, const char *command)
