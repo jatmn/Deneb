@@ -4,7 +4,7 @@
 #include "../src/mdns_advertiser.c"
 #undef main
 
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 
 #define FIXTURE_SOCKET 9
 
@@ -253,8 +253,7 @@ ssize_t __wrap_sendto(int fd, const void *data, size_t size, int flags,
                                                  "224.0.0.251" : "192.0.2.2"));
     assert(outgoing.s_addr == inet_addr(expected_sends[sent].address));
     assert(size > 12 && size <= sizeof(announced.data));
-    const uint8_t *bytes = data;
-    assert(bytes[2] == 0x84 && bytes[7] == 4);
+    FIXTURE_RESULT(const uint8_t *bytes, data, bytes[2] == 0x84 && bytes[7] == 4);
     const char *goodbye = expected_sends[sent].goodbye;
     in_addr_t told = goodbye ? inet_addr(goodbye) : outgoing.s_addr;
     assert(memcmp(bytes + size - 4, &told, 4) == 0);

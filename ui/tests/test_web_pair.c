@@ -90,16 +90,15 @@ static void check_layout(void)
 {
     lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1), *card = lv_obj_get_child(page, 0);
     EXPECT_AFTER(lv_obj_update_layout(page), lv_obj_get_scroll_bottom(page) <= 0 && lv_obj_get_scroll_bottom(card) <= 0);
-    lv_area_t area;
     int32_t below = UI_HEADER_H;
     for (int i = 0; i < (int)lv_obj_get_child_count(card); i++) {
         lv_obj_t *label = lv_obj_get_child(card, i);
         if (lv_obj_is_hidden(label))
             continue;
-        EXPECT_AFTER(lv_obj_get_coords(label, &area), area.x1 >= 0 && area.x2 < 320 && area.y1 >= below);
+        FIXTURE_RESULT(lv_area_t area, widget_bounds(label), area.x1 >= 0 && area.x2 < 320 && area.y1 >= below);
         below = area.y2 + 1;
     }
-    EXPECT_AFTER(lv_obj_get_coords(button("pair.new"), &area), area.y1 >= below && area.y2 < 240);
+    FIXTURE_RESULT(lv_area_t next, widget_bounds(button("pair.new")), next.y1 >= below && next.y2 < 240);
 }
 
 /* Wait for the answer. An empty code means that it was a failure. */

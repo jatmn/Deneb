@@ -681,12 +681,14 @@ run_selftest() {
     printf 'pipx run --spec "reuse[charset-normalizer]==6.1.0" reuse lint\n' > "$dir/older.md"
     printf 'no linter pin here\n' > "$dir/none.md"
     printf 'pipx run --spec reuse==6.2.0x reuse lint\n' > "$dir/bad.yml"
-    expect "reuse pins that agree resolve" "ok 6.2.0" "" resolve_reuse_pin "$dir/ci.yml" "$dir/agents.md"
-    expect "a file without a reuse pin is missing" "missing $dir/none.md" "" \
-        resolve_reuse_pin "$dir/ci.yml" "$dir/none.md"
-    expect "reuse pins that differ disagree" "disagree 6.1.0 6.2.0" "" \
-        resolve_reuse_pin "$dir/ci.yml" "$dir/older.md"
-    expect "a malformed reuse pin is invalid" "invalid 6.2.0x" "" resolve_reuse_pin "$dir/bad.yml"
+    expect_reuse() {
+        local -a inputs=("${@:3}")
+        expect "$1" "$2" "" resolve_reuse_pin "${inputs[@]/#/"$dir"/}"
+    }
+    expect_reuse "reuse pins that agree resolve" "ok 6.2.0" ci.yml agents.md
+    expect_reuse "a file without a reuse pin is missing" "missing $dir/none.md" ci.yml none.md
+    expect_reuse "reuse pins that differ disagree" "disagree 6.1.0 6.2.0" ci.yml older.md
+    expect_reuse "a malformed reuse pin is invalid" "invalid 6.2.0x" bad.yml
 
     # Quote, Markdown, and bare spellings of one pin all agree.
     printf "run: pipx run --spec 'reuse==6.2.0' reuse lint\n" > "$dir/single.yml"
@@ -695,13 +697,11 @@ run_selftest() {
     # shellcheck disable=SC2016
     printf 'Run `pipx run --spec reuse==6.2.0 reuse lint`.\n' > "$dir/markdown.md"
     printf "pipx run --spec 'reuse[charset-normalizer]==6.2.0' reuse lint\n" > "$dir/extra.md"
-    expect "single-quoted, double-quoted, bare, Markdown, and extra specs agree" "ok 6.2.0" "" \
-        resolve_reuse_pin "$dir/single.yml" "$dir/double.yml" "$dir/ci.yml" "$dir/markdown.md" \
-        "$dir/extra.md" "$dir/agents.md"
+    expect_reuse "single-quoted, double-quoted, bare, Markdown, and extra specs agree" "ok 6.2.0" \
+        single.yml double.yml ci.yml markdown.md extra.md agents.md
     printf "pipx run --spec 'reuse==6.2.0x' reuse lint\n" > "$dir/quoted-bad.yml"
-    expect "a quoted suffix stays invalid" "invalid 6.2.0x" "" resolve_reuse_pin "$dir/quoted-bad.yml"
-    expect "a missing reuse pin file is missing, not an abort" "missing $dir/absent.yml" "" \
-        resolve_reuse_pin "$dir/absent.yml"
+    expect_reuse "a quoted suffix stays invalid" "invalid 6.2.0x" quoted-bad.yml
+    expect_reuse "a missing reuse pin file is missing, not an abort" "missing $dir/absent.yml" absent.yml
 
     # A missing local pin file is a reported pin problem, not an abort.
     printf ' 0.170.1\n' > "$dir/hugo.version"
@@ -754,19 +754,17 @@ run_selftest() {
     # shellcheck disable=SC2016
     printf 'run: REUSE_SPEC=reuse==6.2.0; pipx run --spec "$REUSE_SPEC" reuse lint\n' > "$dir/separator.yml"
     printf 'run: (pipx run --spec reuse==6.2.0 reuse lint)&& true\n' > "$dir/subshell.yml"
-    expect "a bare pin ends at a shell command separator" "ok 6.2.0" "" \
-        resolve_reuse_pin "$dir/separator.yml" "$dir/subshell.yml" "$dir/agents.md"
+    expect_reuse "a bare pin ends at a shell command separator" "ok 6.2.0" separator.yml subshell.yml agents.md
     printf '%s\n' "run: pipx run --spec 'reuse==6.2.0;sys_platform==\"win32\"' reuse lint" > "$dir/marker-single.yml"
     printf '%s\n' 'run: pipx run --spec "reuse==6.2.0; python_version<\x273.9\x27" reuse lint' > "$dir/marker-double.yml"
-    expect "a quoted environment marker is invalid" 'invalid 6.2.0;sys_platform=="win32"' "" \
-        resolve_reuse_pin "$dir/marker-single.yml" "$dir/agents.md"
-    expect "a double-quoted marker is invalid" "invalid 6.2.0; python_version<\\x273.9\\x27" "" \
-        resolve_reuse_pin "$dir/marker-double.yml" "$dir/agents.md"
+    expect_reuse "a quoted environment marker is invalid" 'invalid 6.2.0;sys_platform=="win32"' \
+        marker-single.yml agents.md
+    expect_reuse "a double-quoted marker is invalid" "invalid 6.2.0; python_version<\\x273.9\\x27" \
+        marker-double.yml agents.md
     printf "run: pipx run --spec 'reuse==6.2.0,==6.3.0' reuse lint\n" > "$dir/comma.yml"
-    expect "a compound reuse requirement is invalid" "invalid 6.2.0,==6.3.0" "" \
-        resolve_reuse_pin "$dir/comma.yml" "$dir/agents.md"
+    expect_reuse "a compound reuse requirement is invalid" "invalid 6.2.0,==6.3.0" comma.yml agents.md
     printf 'pipx run --spec "reuse>=6.2.0" reuse lint\n' > "$dir/range.md"
-    expect "a reuse range is invalid" "invalid reuse>=6.2.0" "" resolve_reuse_pin "$dir/range.md"
+    expect_reuse "a reuse range is invalid" "invalid reuse>=6.2.0" range.md
 
     # Row classification: info lookups never fail the run.
     ROWS=() behind=0 failed=0
@@ -778,33 +776,32 @@ run_selftest() {
     expect "a tracked lookup failure is fatal" "1 1" "" echo "$behind $failed"
 
     # Pullfrog workflow + helper pin resolution.
-    printf '        uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712 # v0.1.149\n        uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712 # v0.1.149\n' > "$dir/pullfrog-ok.yml"
-    printf '        uses: pullfrog/pullfrog@cc7c25c594a85f6521b0dc6cabe00c29014a06fe # v0.1.158\n        uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712 # v0.1.149\n' > "$dir/pullfrog-split.yml"
-    printf '        uses: pullfrog/pullfrog@cc7c25c594a85f6521b0dc6cabe00c29014a06fe # v0.1.149\n        uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712 # v0.1.149\n' > "$dir/pullfrog-sha-drift.yml"
-    printf '        uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712\n' > "$dir/pullfrog-nocomment.yml"
+    local pinned=6c7f71f5f3883690dbf2d5a88663da12f4cc4712 other=cc7c25c594a85f6521b0dc6cabe00c29014a06fe
+    local action='        uses: pullfrog/pullfrog@'
+    local job="$action$pinned # v0.1.149"
+    printf '%s\n' "$job" "$job" > "$dir/pullfrog-ok.yml"
+    printf '%s\n' "$action$other # v0.1.158" "$job" > "$dir/pullfrog-split.yml"
+    printf '%s\n' "$action$other # v0.1.149" "$job" > "$dir/pullfrog-sha-drift.yml"
+    printf '%s\n' "$action$pinned" > "$dir/pullfrog-nocomment.yml"
     printf "const PULLFROG_VERSION = '0.1.149';\n" > "$dir/helper-ok.mjs"
     printf "const PULLFROG_VERSION = '0.1.158';\n" > "$dir/helper-newer.mjs"
     printf "const PULLFROG_VERSION = process.env.V;\n" > "$dir/helper-bad.mjs"
     printf 'no version here\n' > "$dir/helper-none.mjs"
-    expect "matching Pullfrog pins resolve" "ok 0.1.149 6c7f71f5f3883690dbf2d5a88663da12f4cc4712" "" \
-        resolve_pullfrog_pin "$dir/pullfrog-ok.yml" "$dir/helper-ok.mjs"
-    expect "workflow and helper Pullfrog drift disagrees" "disagree 0.1.149 0.1.158" "" \
-        resolve_pullfrog_pin "$dir/pullfrog-ok.yml" "$dir/helper-newer.mjs"
-    expect "mismatched Pullfrog workflow jobs disagree" "disagree 0.1.149 0.1.158" "" \
-        resolve_pullfrog_pin "$dir/pullfrog-split.yml" "$dir/helper-ok.mjs"
-    expect "Pullfrog workflow SHA drift with matching version comments disagrees" \
-        "disagree 6c7f71f5f3883690dbf2d5a88663da12f4cc4712 cc7c25c594a85f6521b0dc6cabe00c29014a06fe" "" \
-        resolve_pullfrog_pin "$dir/pullfrog-sha-drift.yml" "$dir/helper-ok.mjs"
-    expect "uncommented Pullfrog SHA pin is invalid" \
-        "invalid uses: pullfrog/pullfrog@6c7f71f5f3883690dbf2d5a88663da12f4cc4712" "" \
-        resolve_pullfrog_pin "$dir/pullfrog-nocomment.yml" "$dir/helper-ok.mjs"
-    expect "non-literal PULLFROG_VERSION is invalid" \
-        "invalid const PULLFROG_VERSION = process.env.V;" "" \
-        resolve_pullfrog_pin "$dir/pullfrog-ok.yml" "$dir/helper-bad.mjs"
-    expect "missing Pullfrog helper pin reports missing" "missing $dir/helper-none.mjs" "" \
-        resolve_pullfrog_pin "$dir/pullfrog-ok.yml" "$dir/helper-none.mjs"
-    expect "missing Pullfrog workflow reports missing" "missing $dir/absent-pullfrog.yml" "" \
-        resolve_pullfrog_pin "$dir/absent-pullfrog.yml" "$dir/helper-ok.mjs"
+    expect_pullfrog() {
+        expect "$3" "$4" "" resolve_pullfrog_pin "$dir/$1.yml" "$dir/helper-$2.mjs"
+    }
+    expect_pullfrog pullfrog-ok ok "matching Pullfrog pins resolve" "ok 0.1.149 $pinned"
+    expect_pullfrog pullfrog-ok newer "workflow and helper Pullfrog drift disagrees" "disagree 0.1.149 0.1.158"
+    expect_pullfrog pullfrog-split ok "mismatched Pullfrog workflow jobs disagree" "disagree 0.1.149 0.1.158"
+    expect_pullfrog pullfrog-sha-drift ok "Pullfrog workflow SHA drift with matching version comments disagrees" \
+        "disagree $pinned $other"
+    expect_pullfrog pullfrog-nocomment ok "uncommented Pullfrog SHA pin is invalid" \
+        "invalid uses: pullfrog/pullfrog@$pinned"
+    expect_pullfrog pullfrog-ok bad "non-literal PULLFROG_VERSION is invalid" \
+        "invalid const PULLFROG_VERSION = process.env.V;"
+    expect_pullfrog pullfrog-ok none "missing Pullfrog helper pin reports missing" "missing $dir/helper-none.mjs"
+    expect_pullfrog absent-pullfrog ok "missing Pullfrog workflow reports missing" \
+        "missing $dir/absent-pullfrog.yml"
 
     # Pullfrog tag-SHA verification against the resolved workflow commit.
     mkdir -p "$dir/pf-repo/.github/workflows" "$dir/pf-repo/scripts"
@@ -812,10 +809,10 @@ run_selftest() {
     cp "$dir/helper-ok.mjs" "$dir/pf-repo/scripts/pullfrog-command-check.mjs"
     expect "Pullfrog matching tag SHA proceeds to release comparison" \
         "| Pullfrog | 0.1.149 | 0.1.149 | pullfrog/pullfrog releases; pins: pullfrog.yml, pullfrog-command-check.mjs | current | 0 0" "" \
-        pullfrog_row_with_stubs "$dir/pf-repo" 6c7f71f5f3883690dbf2d5a88663da12f4cc4712 0.1.149
+        pullfrog_row_with_stubs "$dir/pf-repo" "$pinned" 0.1.149
     expect "Pullfrog stale workflow SHA disagrees with upstream tag" \
         "| Pullfrog | 0.1.149 @ 6c7f71f | v0.1.149 @ cc7c25c | pullfrog/pullfrog v0.1.149 tag | disagree | 1 0" "" \
-        pullfrog_row_with_stubs "$dir/pf-repo" cc7c25c594a85f6521b0dc6cabe00c29014a06fe 0.1.149
+        pullfrog_row_with_stubs "$dir/pf-repo" "$other" 0.1.149
     expect "Pullfrog failed tag SHA lookup reports lookup failed" \
         "| Pullfrog | 0.1.149 @ 6c7f71f | ? | pullfrog/pullfrog v0.1.149 tag | lookup failed | 0 1" "" \
         pullfrog_row_with_stubs "$dir/pf-repo" "" 0.1.149

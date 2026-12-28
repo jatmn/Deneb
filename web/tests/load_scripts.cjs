@@ -27,11 +27,13 @@ function checkEffect(compare, event, read, expected, message) {
 
 // Observe the event before timers or promise callbacks can change the page.
 // Return any pending work unchanged. Omit the expectation for assert.ok().
-module.exports.expectNow = function expectNow(event, ...check) {
+function afterEvent(compare, event, ...check) {
     const result = event();
-    checkEffect(assert.equal, event, ...check);
+    checkEffect(compare, event, ...check);
     return result;
-};
+}
+module.exports.expectNow = afterEvent.bind(null, assert.equal);
+module.exports.expectList = afterEvent.bind(null, assert.deepEqual);
 
 // Keep await at the call site. A second yield could change the observed page.
 // Select the assertion explicitly so list comparisons never replace identity checks.

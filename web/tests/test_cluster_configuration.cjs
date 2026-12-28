@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {fixtureRoot, reportFailure, expectFields, localReply,
-    startService, stopService} = require('./service_fixture.cjs');
+    writeFixture, startService, stopService} = require('./service_fixture.cjs');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -188,8 +188,7 @@ async function checkPendingActions(socketPath, tmp) {
     assert.deepEqual(accepted(), beforeClear);
 
     // A damaged queue must not turn a queue choice into an active Resume.
-    const paused = path.join(tmp, 'paused-job');
-    fs.writeFileSync(paused, '');
+    const paused = writeFixture(tmp, 'paused-job', '');
     try {
         assert.equal(await getJson(socketPath, '/api/v1/print_job/state'), 'paused');
         queue(9, material, fallbackGuid);
@@ -350,7 +349,8 @@ async function checkHeader(socketPath, tmp, store) {
         ';PRINT.SIZE.MAX.X:35', ';PRINT.SIZE.MAX.Y:40', ';PRINT.SIZE.MAX.Z:100',
         ';END_OF_HEADER', 'G28', ';PRINT.SIZE.MAX.X:999'
     ].join('\r\n');
-    const validate = async (file) => {
+    const validate = async (file, profile) => {
+        if (profile !== undefined) store('config/ultimaker', profile);
         const faults = await requestJson(socketPath, '/api/v1/printer/validate_header', 2000,
             new URLSearchParams({file}).toString(), 200, 'POST', 'application/x-www-form-urlencoded');
         for (const fault of faults) {
@@ -374,20 +374,18 @@ async function checkHeader(socketPath, tmp, store) {
         assert.deepEqual(await validate(header.replace(from, to)), [['MACHINE_TOO_SMALL_FOR_GCODE', 'ERROR']], to);
 
     // Change the loaded profile without restarting the API.
-    store('config/ultimaker', 'ultimaker.option.material_guid=' + petg + '\nultimaker.option.nozzle_size=0.6\n');
-    assert.deepEqual(await validate(header), [['GUID_MISMATCH', 'WARNING'], ['NOZZLE_MISMATCH', 'WARNING']]);
+    const other = 'ultimaker.option.material_guid=' + petg + '\nultimaker.option.nozzle_size=0.6\n';
+    assert.deepEqual(await validate(header, other), [['GUID_MISMATCH', 'WARNING'], ['NOZZLE_MISMATCH', 'WARNING']]);
     assert.deepEqual(await validate(header.replace(pla, petg).replace('0.40', '0.6')), []);
-    store('config/ultimaker', 'ultimaker.option.material_guid=unknown\n');
-    assert.deepEqual(await validate(header), [['MATERIAL_NOT_LOADED', 'WARNING']]);
+    const notLoaded = [['MATERIAL_NOT_LOADED', 'WARNING']];
+    assert.deepEqual(await validate(header, 'ultimaker.option.material_guid=unknown\n'), notLoaded);
     // Selected for the next load, but ABS can still be in the nozzle.
-    store('config/ultimaker', 'ultimaker.option.material_guid=' + pla +
-        '\nultimaker.option.nozzle_material_guid=' + abs + '\n');
-    assert.deepEqual(await validate(header), [['MATERIAL_NOT_LOADED', 'WARNING']]);
+    const unconfirmed = 'ultimaker.option.material_guid=' + pla + '\nultimaker.option.nozzle_material_guid=' + abs + '\n';
+    assert.deepEqual(await validate(header, unconfirmed), notLoaded);
     // No selection yet means Generic PLA. Settings that cannot be read do not.
-    store('config/ultimaker', '');
-    assert.deepEqual(await validate(header), []);
+    assert.deepEqual(await validate(header, ''), []);
     store('fail-show', '');
-    assert.deepEqual(await validate(header), [['MATERIAL_NOT_LOADED', 'WARNING']]);
+    assert.deepEqual(await validate(header), notLoaded);
     fs.unlinkSync(path.join(tmp, 'fail-show'));
 }
 

@@ -190,19 +190,23 @@ static void publish_complete(void *pub, const char *fields, const char *extra)
     publish_until(pub, frame, DENEB_MANUAL_COMPLETE);
 }
 
-static const char *next_event(uint64_t *previous, const char *scenario)
+static const char *checked_event(uint64_t *previous, bool require_new, const char *scenario)
 {
     size_t len;
     uint64_t revision;
     const char *event = backend_zmq_get_status_event(&len, &revision);
-    if (!event || revision <= *previous)
+    if (require_new && (!event || revision <= *previous))
         fprintf(stderr, "%s: expected a new status after revision %llu\n", scenario,
                 (unsigned long long)*previous);
-    assert(event && revision > *previous && len == strlen(event));
-    assert(len >= 3 && !strcmp(event + len - 3, "}\n\n"));
-    *previous = revision;
+    assert(event && (!require_new || revision > *previous));
+    assert(len >= 3 && len < STATUS_EVENT_CAP && len == strlen(event));
+    assert(!strcmp(event + len - 3, "}\n\n"));
+    if (previous)
+        *previous = revision;
     return event;
 }
+
+#define next_event(previous, scenario) checked_event(previous, true, scenario)
 
 static size_t read_rest(char rest[static DENEB_PRINTER_ROOT_CAP])
 {
@@ -258,10 +262,8 @@ static void expect_string(const char *json, const char *key, size_t limit, const
 {
     FIXTURE_OUTPUT(char value[128], limit <= sizeof(value));
     bool found = !deneb_json_get_value(json, key, value, limit);
-    if (found != (expected != NULL) || (found && strcmp(value, expected))) {
-        fprintf(stderr, "Unexpected %s in %s\n", key, json);
-        abort();
-    }
+    FAIL_FIXTURE_IF(found != (expected != NULL) || (found && strcmp(value, expected)),
+                    "Unexpected %s in %s\n", key, json);
 }
 
 static void test_job_material(void *pub, uint64_t *previous)
@@ -287,12 +289,8 @@ static void test_job_material(void *pub, uint64_t *previous)
             publish_complete(pub, "\"Ttot\":244,\"Tleft\":111", samples[i].fields);
         else
             expire_status();
-        size_t len;
-        uint64_t revision;
-        const char *event = backend_zmq_get_status_event(&len, &revision);
-        assert(event && len == strlen(event) && len >= 3 && !strcmp(event + len - 3, "}\n\n"));
-        EXPECT_WHEN(i < 3 || !state.connected, revision > *previous); /* A material-only change must invalidate the cached event. */
-        *previous = revision;
+        /* A material-only change must invalidate the cached event. */
+        const char *event = checked_event(previous, i < 3 || !state.connected, __func__);
 
         char rest[DENEB_PRINTER_ROOT_CAP];
         size_t n = read_rest(rest);
@@ -802,10 +800,7 @@ static void test_worst_case_status_event(void)
     assert(deneb_print_backend_route_json_fields(&backend_route, route, sizeof(route)) == 255);
 
     ++status_revision;
-    size_t full;
-    uint64_t revision;
-    const char *wire = backend_zmq_get_status_event(&full, &revision);
-    EXPECT_FLAG(wire && full < STATUS_EVENT_CAP && full == strlen(wire), true, !strcmp(wire + full - 3, "}\n\n"));
+    const char *wire = checked_event(NULL, false, __func__);
     if (strstr(wire, "\"job_material\"")) {
         expect_string(wire + strlen("data: "), "job_material", sizeof(state.job_material), state.job_material);
     }
@@ -1366,10 +1361,8 @@ int main(void)
     deneb_printer_status_response_t startup;
     backend_zmq_get_printer_status_response(&startup);
     assert(!startup.connected && !startup.manual_action_allowed && !strcmp(startup.status_label, "offline"));
-    size_t len;
-    uint64_t revision;
-    const char *event = backend_zmq_get_status_event(&len, &revision);
-    assert(event && strstr(event, "\"connected\":false") && strstr(event, "\"status\":\"offline\""));
+    const char *event = checked_event(NULL, false, __func__);
+    assert(strstr(event, "\"connected\":false") && strstr(event, "\"status\":\"offline\""));
     assert(zmq_close(publisher) == 0);
     assert(zmq_close(responder) == 0);
     backend_zmq_deinit();

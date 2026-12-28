@@ -48,9 +48,8 @@ int main(int argc, char **argv)
             const char *message = locale_get(keys[state]);
             assert(strcmp(message, keys[state]) && strstr(lv_label_get_text(title), message));
             assert((strcmp(message, english[state]) == 0) == (i == 0));
-            lv_area_t label, button;
-            lv_obj_get_coords(title, &label);
-            lv_obj_get_coords(back, &button);
+            lv_area_t label = widget_bounds(title);
+            lv_area_t button = widget_bounds(back);
             fprintf(stderr, "%s [%d,%d]\n", lv_label_get_text(title), label.x1, label.x2);
             EXPECT_FLAG(label.x1 > button.x2 && label.x2 < UI_SCREEN_W, true, label.y1 >= 0 && label.y2 < UI_HEADER_H);
             assert(!lv_obj_is_hidden(back) && screen_mgr_depth() == 2);

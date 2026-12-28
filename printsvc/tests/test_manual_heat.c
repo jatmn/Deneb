@@ -202,10 +202,8 @@ static void test_commands(void)
         }
         run(2 * MINUTE);
         bool on = f.target[0] || f.target[1];
-        if ((rc != 0) != (expect == REFUSED) || on != (expect == USE) || on == !!svc.status.heat_off_id) {
-            fprintf(stderr, "%s %s: rc %d on %d\n", i % 2 ? "manual" : "macro", line, rc, on);
-            abort();
-        }
+        FAIL_FIXTURE_IF((rc != 0) != (expect == REFUSED) || on != (expect == USE) || on == !!svc.status.heat_off_id,
+                        "%s %s: rc %d on %d\n", i % 2 ? "manual" : "macro", line, rc, on);
         fake_stop(&f, &svc);
     }
 }

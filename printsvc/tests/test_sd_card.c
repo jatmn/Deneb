@@ -450,9 +450,8 @@ static void check_scan(void)
     fake_disk = 1;
     check_marker_exit();
     FIXTURE_RESULT(deneb_sd_state_t state, check_blank(dir, 1), state == DENEB_SD_EMPTY);
-    deneb_sd_layout_t layout;
     deneb_sd_info_t info = {.sectors = 7812500};
-    assert(deneb_sd_preview(state, &info, &layout));
+    FIXTURE_OUTPUT(deneb_sd_layout_t layout, deneb_sd_preview(state, &info, &layout));
     assert(layout.log_start == 2048 && layout.log_sectors * 512 == 1073741824);
     assert(layout.data_start == layout.log_start + layout.log_sectors);
     assert(layout.data_start + layout.data_sectors == info.sectors);
@@ -1457,9 +1456,8 @@ static void check_stalled_request(struct format_context *ctx)
 
 static void check_format_timeout(void)
 {
-    deneb_sd_layout_t layout;
     deneb_sd_info_t info = {.sectors = 7812500};
-    assert(plan_layout(&info, &layout));
+    FIXTURE_OUTPUT(deneb_sd_layout_t layout, plan_layout(&info, &layout));
     put(SD_SYS "/diskseq", "12");
     for (stall = SCAN; stall <= FLUSH_MARK; ++stall) {
         put(SD_DEVICE, "ordinary");
@@ -1518,9 +1516,8 @@ static void check_format_timeout(void)
  * attempt mounts both volumes without reading the disk again. */
 static void check_marker_reread(void)
 {
-    deneb_sd_layout_t layout;
     deneb_sd_info_t info = {.sectors = 7812500};
-    assert(plan_layout(&info, &layout));
+    FIXTURE_OUTPUT(deneb_sd_layout_t layout, plan_layout(&info, &layout));
     assert(!rename("./partition1", P1) && !rename("./partition2", P2));
     set_split_geometry();
     assert(!mkdir(volume_path[1], 0700) && !mkdir(volume_path[2], 0700));

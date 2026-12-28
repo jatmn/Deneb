@@ -45,6 +45,13 @@ static inline void close_panel(lv_display_t *display)
     stop_graphics();
 }
 
+static inline lv_area_t widget_bounds(const lv_obj_t *widget)
+{
+    lv_area_t box;
+    lv_obj_get_coords(widget, &box);
+    return box;
+}
+
 static inline void assert_label(lv_obj_t *label, const char *text)
 {
     if (strcmp(lv_label_get_text(label), text))

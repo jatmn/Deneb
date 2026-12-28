@@ -112,9 +112,8 @@ int main(void)
     friendly = "A very long printer name that must not overlap Digital Factory";
     assert(!unlink(DENEB_PRINTER_NAME_CONFIG));
     frame();
-    lv_area_t left, right;
-    lv_obj_get_coords(printer, &left);
-    EXPECT_AFTER(lv_obj_get_coords(cloud, &right), left.x1 >= 0 && left.x2 < right.x1 && right.x2 < 320);
+    lv_area_t left = widget_bounds(printer);
+    FIXTURE_RESULT(lv_area_t right, widget_bounds(cloud), left.x1 >= 0 && left.x2 < right.x1 && right.x2 < 320);
     assert(left.y1 >= 52 && left.y2 < 76);
 
     /* Installed catalog captures stay synthetic on initial draw and reveal. */

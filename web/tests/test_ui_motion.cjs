@@ -5,7 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const {reportFailure, expectFields} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {atRoute, asyncRoute, pendingReply, nextTurn, expectNow, expectSettled, expectSequence, expectMatch} = loadScripts;
+const {atRoute, asyncRoute, pendingReply, nextTurn, expectNow, expectList,
+    expectSettled, expectSequence, expectMatch} = loadScripts;
 
 const context = {};
 const ui = loadScripts(context, 'ui').ui;
@@ -48,11 +49,6 @@ function addFields(ids, create = () => ({})) {
 }
 function removeFields(...ids) {
     for (const id of ids) delete fields[id];
-}
-function expectList(event, read, expected, message) {
-    const result = event();
-    assert.deepEqual(read(), expected, message ?? 'after ' + event + ', checking ' + read);
-    return result;
 }
 function expectTranslation(result, field, app, key) {
     assert.equal(field.textContent, app.i18n.t(key), key);
@@ -291,10 +287,9 @@ for (const name of catalogs) {
     }
     checkAbout(report, 'web.about.complete', report.firmware, 'E2', '4');
     // The stock controller can report the build and board without a machine type.
-    checkAbout({...report, controller_identity: 'partial', machine_type: '', pcb_id: 0},
-        'web.about.partial', report.firmware, '--', '0');
-    checkAbout({...report, controller_identity: 'partial', machine_type: '', pcb_id_valid: false},
-        'web.about.partial', report.firmware, '--', '--');
+    const partial = {...report, controller_identity: 'partial', machine_type: ''};
+    checkAbout({...partial, pcb_id: 0}, 'web.about.partial', report.firmware, '--', '0');
+    checkAbout({...partial, pcb_id_valid: false}, 'web.about.partial', report.firmware, '--', '--');
     checkAbout({...report, controller_identity: 'unknown'}, 'web.about.unknown', '--', '--', '--');
     for (const lost of [{connected: false}, {status: 'offline'}, {serviceUnavailable: true},
         {status: 'error', diagnostics: {error_key: 'controller_unavailable'}}]) {
@@ -556,15 +551,13 @@ assert.equal(renderHistory({history_approval_dropped: 0}).firstChild.getAttribut
     assert.deepEqual(rows.map(row => [row.firstChild.firstChild.textContent,
         row.childNodes[1].textContent, row.childNodes[1].className]), expected.reverse());
     const meta = row => row.firstChild.childNodes[1].textContent;
-    const local = new Date(ended).toLocaleString('de', {dateStyle: 'short', timeStyle: 'short'});
-    assert.equal(meta(rows[7]), local + ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
+    const jobDate = lang => new Date(ended).toLocaleString(lang, {dateStyle: 'short', timeStyle: 'short'});
+    assert.equal(meta(rows[7]), jobDate('de') + ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
     for (const row of rows.slice(0, 6)) assert.equal(meta(row), '1m / 2m \u00b7 100% \u00b7 web');
     // A language tag the browser rejects still shows the time.
     context.Deneb.i18n.lang = 'not a tag';
-    ui.updateJobsPage({history: [{...job, name: 'done.gcode', state: 'completed', finished_at: ended}]});
-    assert.equal(meta(fields['jobs-history'].firstChild.firstChild),
-        new Date(ended).toLocaleString(undefined, {dateStyle: 'short', timeStyle: 'short'}) +
-        ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
+    const completed = renderHistory({history: [{...job, name: 'done.gcode', state: 'completed', finished_at: ended}]});
+    assert.equal(meta(completed.firstChild.firstChild), jobDate(undefined) + ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
     // The source as a reader knows it, never the internal name.
     for (const [source, shown] of [['WEB_API', 'LAN'], ['SD', 'microSD'], ['USB', 'USB'], ['Cura', 'Cura'], [undefined, '']]) {
         const [text] = renderHistory({history: [{...job, source}]}).firstChild.childNodes;
@@ -827,8 +820,7 @@ async function checkRecovery(app) {
     checkStatus(running, () => fields['abort-print-btn'].disabled);
     app.cmdAbort();
     expire();
-    await aborting;
-    assert.deepEqual(stops.map(({method, path, action, signal}) => [method, path, action, signal.aborted]),
+    expectSequence(await aborting, () => stops.map(s => [s.method, s.path, s.action, s.signal.aborted]),
         [['PUT', '/print_job/state', 'abort', true]]);
     assert.equal(fields['abort-print-btn'].disabled, false);
     assert.equal(fields['cancel-dismiss'].hidden, false);
@@ -935,8 +927,7 @@ async function checkRecovery(app) {
         [() => app.jog('Y', 1), {homes_first: false, shortened: false}, '']
     ]) {
         app.api.jog = app.api.bedDown = async () => reply;
-        move();
-        await new Promise(setImmediate);
+        await nextTurn(move);
         checkStatus(idle, () => moved.textContent, shown);
     }
     app.api.jog = jog;

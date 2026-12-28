@@ -66,8 +66,7 @@ static void run_level_step(deneb_print_service_t *svc, unsigned index, uint64_t 
     }
     assert(!strcmp(svc->gcode_queue[i++], "G90"));
     if (first || finish) {
-        assert(!strcmp(svc->gcode_queue[i++], "G28 Z"));
-        assert(!strcmp(svc->gcode_queue[i++], "G28 X Y"));
+        EXPECT_STRING(svc->gcode_queue[i++], "G28 Z", !strcmp(svc->gcode_queue[i++], "G28 X Y"));
     }
     if (!finish) {
         EXPECT_WHEN(!first, !strcmp(svc->gcode_queue[i++], "G1 Z5 F6000"));

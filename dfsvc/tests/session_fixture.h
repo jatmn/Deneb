@@ -79,8 +79,7 @@ static void send_message(mbedtls_ssl_context *ssl, const char *text)
 static void expect_message(mbedtls_ssl_context *ssl, const char *type, const char *field)
 {
     uint8_t header[4], mask[4];
-    assert(mbedtls_ssl_read(ssl, header, 2) == 2);
-    assert(header[0] == 0x81 && (header[1] & 0x80));
+    EXPECT_RESULT(mbedtls_ssl_read(ssl, header, 2), 2, header[0] == 0x81 && (header[1] & 0x80));
     size_t n = header[1] & 0x7f;
     if (n == 126) {
         assert(mbedtls_ssl_read(ssl, header, 2) == 2);

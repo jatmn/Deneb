@@ -686,8 +686,7 @@ static void test_setup(void)
     EXPECT_AFTER(test_image_maintenance(), !setup_complete());
     EXPECT_AFTER(fresh_process("--defaults"), deneb_setup_begin() && deneb_setup_active());
     check_message("microSD");
-    click(-1, "Next");
-    click(-1, "Next");
+    RUN_STEPS(2, click(-1, "Next"));
     EXPECT_SCREEN(click(-1, "Finish"), setup_complete() && !deneb_setup_active() && deneb_setup_ready());
     assert(!unlink(DENEB_SETUP_DIR "/" SETUP_MARKER));
 }
@@ -695,8 +694,7 @@ static void test_setup(void)
 static void test_continue_once(void)
 {
     assert(deneb_setup_begin());
-    click(-1, "Next");
-    click(-1, "Next");
+    RUN_STEPS(2, click(-1, "Next"));
     assert(!chmod(DENEB_SETUP_DIR, 0777));
     click(-1, "Finish");
     click(-2, "Continue once");
@@ -724,8 +722,7 @@ static void test_invalid_marker(void)
     /* A malformed marker triggers setup. Finish must repair it so the next
      * startup can skip the wizard. Reading alone must leave it untouched. */
     EXPECT_FLAG(deneb_setup_begin(), true, !stat(path, &st) && st.st_size == 1);
-    click(-1, "Next");
-    click(-1, "Next");
+    RUN_STEPS(2, click(-1, "Next"));
     EXPECT_SCREEN(click(-1, "Finish"), setup_complete() && !deneb_setup_active() && !deneb_setup_begin());
     assert(!stat(path, &st) && !st.st_size && (st.st_mode & 07777) == 0600);
     EXPECT_RESULT(chmod(path, 0644), 0, !setup_complete() && save_setup() && setup_complete());

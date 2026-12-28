@@ -241,8 +241,7 @@ int main(void)
     char path[108], lock[116];
     snprintf(path, sizeof(path), "%s/api-%ld.sock", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (long)getpid());
     snprintf(lock, sizeof(lock), "%s.lock", path);
-    int owner = checked_fd(create_listen_socket_at(path));
-    assert(create_listen_socket_at(path) < 0);
+    FIXTURE_RESULT(int owner, checked_fd(create_listen_socket_at(path)), create_listen_socket_at(path) < 0);
     EXPECT_PATH_INFO(path, st, S_ISSOCK(st.st_mode));
     close(owner);
     close(owner_lock_fd);

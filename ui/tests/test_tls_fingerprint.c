@@ -91,10 +91,8 @@ static void expect_edit_invalid(const char *from, const char *to)
 {
     char *pem = edited(from, to);
     uint8_t digest[32];
-    if (from_text(pem, digest) != TLS_FINGERPRINT_INVALID) {
-        fprintf(stderr, "accepted edit %s -> %s\n", from, to);
-        abort();
-    }
+    FAIL_FIXTURE_IF(from_text(pem, digest) != TLS_FINGERPRINT_INVALID,
+                    "accepted edit %s -> %s\n", from, to);
     free(pem);
 }
 

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { X509Certificate, createPrivateKey, createHash, randomBytes } = require('node:crypto');
 const {countDescriptors, expectFields, expectJson, expectReplies, expectStatus,
-    inject, signalExit, withFileSync} = require('./service_fixture.cjs');
+    consumeText, writeFixture, inject, signalExit, withFileSync} = require('./service_fixture.cjs');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -66,8 +66,7 @@ function certificate(dir, shouldSucceed = true) {
 // deneb.local to loopback inside its private network namespace.
 function bundledClient(client, port, identity, other, index) {
     function fetch(host, trust) {
-        const ca = path.join(root, 'client-ca.pem');
-        fs.writeFileSync(ca, trust.toString()); // Only the public certificate.
+        const ca = writeFixture(root, 'client-ca.pem', trust.toString()); // Only the public certificate.
         const result = spawnSync(client, ['-4', '--no-proxy', '--ca-certificate=' + ca,
             '-T', '5', '-O', '-', 'https://' + host + ':' + port + '/'],
             { cwd: root, timeout: 8000, encoding: 'utf8' });
@@ -231,8 +230,8 @@ touch changed
     const { proxy, port, tlsPort } = await startProxy();
     const conf = fs.readFileSync(path.join(root, 'test.conf'), 'utf8');
     expectStatus(spawnSync(lighttpd, ['-tt', '-f', 'test.conf'], { cwd: root }), 0, r => r.stderr.toString());
-    fs.writeFileSync(path.join(root, 'broken.pem'), 'incomplete');
-    fs.writeFileSync(path.join(root, 'broken.conf'), conf.replace(dir + '/server.pem', path.join(root, 'broken.pem')));
+    const brokenPem = writeFixture(root, 'broken.pem', 'incomplete');
+    writeFixture(root, 'broken.conf', conf.replace(dir + '/server.pem', brokenPem));
     const broken = spawnSync(lighttpd, ['-tt', '-f', 'broken.conf'], { cwd: root });
     assert.notEqual(broken.status, 0, 'lighttpd accepted an unusable TLS identity');
     const base = countDescriptors(owner.pid);
@@ -557,8 +556,7 @@ touch changed
     expectOutcome(await inject(root, 'lose-pending-reply', () => changeLight(level, '0')), 503, 'unknown');
     assert.equal(JSON.parse((await request(true, level)).data), 0);
     const lightTrace = path.join(root, 'accepted-commands');
-    assert.equal(fs.readFileSync(lightTrace, 'utf8'), 'M142 w128\nM142 w255\nM142 w0\n');
-    fs.unlinkSync(lightTrace);
+    consumeText(lightTrace, 'M142 w128\nM142 w255\nM142 w0\n');
     // In Open Access, transport is the only barrier protecting saved history.
     const marker = {'X-Deneb-HTTPS': '1'};
     assert.deepEqual(JSON.parse((await request(null, jobs, 'GET', '', marker)).data).history, saved);
@@ -701,8 +699,7 @@ touch changed
     // Drop the peer while the preparation worker holds the claim.
     const restart = (method, value) => adminText('restart', method, value);
     const beforeUpload = expectStatus(await restart('POST', 'prepare'), 200);
-    const hold = path.join(root, 'hold-metadata');
-    fs.writeFileSync(hold, '');
+    const hold = writeFixture(root, 'hold-metadata', '');
     const peer = net.createConnection(socket);
     await once(peer, 'connect');
     const payload = uploadBody(model);
@@ -750,8 +747,7 @@ touch changed
     assert.equal(commands(), 'JOB\n');
     // The first job failed preflight after upload. Keep the refusal in
     // status while the operator submits a corrected file with a fresh key.
-    const refusal = path.join(root, 'policy-refusal');
-    fs.writeFileSync(refusal, '', {flag: 'wx'});
+    const refusal = writeFixture(root, 'policy-refusal', '', {flag: 'wx'});
     const refused = expectFields(JSON.parse((await request(true, '/api/v1/printer')).data), {has_error: true});
     assert.equal(refused.diagnostics.error_detail, 'job policy refused G28 on line 3');
     expectFields(refused, {print_start_allowed: true, manual_action_allowed: false});
@@ -778,8 +774,7 @@ touch changed
         fs.writeFileSync(sample, contents);
         const file = JSON.parse((await stored('0')).data).files.find(item => item.name === unlisted.name);
         assert.deepEqual(await inspected(file), {...unknown, ...expected});
-        assert.equal(fs.readFileSync(sample, 'utf8'), contents);
-        fs.unlinkSync(sample);
+        consumeText(sample, contents);
     };
     const limits = ';PRINT.MIN.X:0\n;PRINT.MIN.Y:0\n;PRINT.MIN.Z:0\n' +
         ';PRINT.MAX.X:223\n;PRINT.MAX.Y:220\n;PRINT.MAX.Z:205\n';
@@ -808,14 +803,12 @@ touch changed
     assert.ok(!fs.readdirSync(path.dirname(pendingPath)).includes(path.basename(pendingPath)));
     assert.equal(commands(), 'JOB\nJOB\n');
     const receipt = await reserveKey();
-    const invalid = path.join(spool, 'invalid.gcode');
-    fs.writeFileSync(invalid, ';PRINT.MAX.X:999\n' + model);
+    const invalid = writeFixture(spool, 'invalid.gcode', ';PRINT.MAX.X:999\n' + model);
     const invalidFile = JSON.parse((await stored('0')).data).files.find(entry => entry.name === 'invalid.gcode');
     assert.equal((await inspected(invalidFile)).bounds, 'outside');
     const blocked = await reprint(receipt, invalidFile);
     expectOutcome(blocked, 422, 'rejected', blocked.data);
-    assert.equal(fs.readFileSync(invalid, 'utf8'), ';PRINT.MAX.X:999\n' + model);
-    fs.unlinkSync(invalid);
+    consumeText(invalid, ';PRINT.MAX.X:999\n' + model);
     for (const condition of ['service-busy', 'idle-reply-lost']) {
         assert.equal((await inject(root, condition, () => remove(actual))).status, 409);
         assert.equal(fs.existsSync(first), true);
@@ -983,8 +976,7 @@ touch changed
             assert.equal(await problem(), 'unavailable');
         });
         assert.equal(await problem(), 'changed');
-        assert.equal(fs.readFileSync(receipt, 'utf8'), 'b'.repeat(32));
-        fs.unlinkSync(receipt);
+        consumeText(receipt, 'b'.repeat(32));
         fs.rmSync(path.join(root, 'sys'), {recursive: true});
     }
     // Reformat: HTTPS only, an explicit prepare step, and a confirmation.
@@ -1013,17 +1005,17 @@ touch changed
     assert.equal(JSON.parse((await request(true, admin)).data).ssh, false);
     // The event loop consumed the invitation before the worker failed.
     const spent = issue();
-    fs.writeFileSync(path.join(root, 'fail-worker-start'), '');
-    expectBody(await password(spent + '\ntest example'), 503, {outcome: 'rejected', pairing_consumed: true});
+    expectBody(await inject(root, 'fail-worker-start', () => password(spent + '\ntest example')), 503,
+        {outcome: 'rejected', pairing_consumed: true});
     assert.equal(fs.existsSync(path.join(root, 'changed')), false);
     assert.equal((await password(spent + '\ntest example')).status, 403);
     const fresh = issue();
     await expectReplies(400, invalid => password(fresh + '\n' + invalid),
         ['', 'short', '          ', 'x'.repeat(64), 'double\nline', 'body\x00cut']);
-    assert.equal((await password('\ntest example')).status, 403);
-    assert.equal(fs.existsSync(path.join(root, 'changed')), false);
-    assert.equal((await password(fresh + '\ntest example')).status, 200);
-    assert.equal(fs.existsSync(path.join(root, 'changed')), true);
+    for (const [invitation, status, changed] of [['', 403, false], [fresh, 200, true]]) {
+        expectStatus(await password(invitation + '\ntest example'), status);
+        assert.equal(fs.existsSync(path.join(root, 'changed')), changed);
+    }
     assert.equal((await password(fresh + '\ntest example')).status, 403);
     // Swap only the document root while the same proxy continues serving both APIs.
     // A previous touchscreen executable treats unknown commands as
@@ -1039,8 +1031,7 @@ touch changed
     const pendingPages = www + '.next';
     fs.writeFileSync(pendingPages, 'unrelated');
     assert.notEqual(spawnSync(pages, ['off'], { cwd: root }).status, 0);
-    assert.equal(fs.readFileSync(pendingPages, 'utf8'), 'unrelated');
-    fs.unlinkSync(pendingPages);
+    consumeText(pendingPages, 'unrelated');
     fs.symlinkSync('../usr/share/deneb/empty', pendingPages);
     for (const visible of [false, true]) {
         assert.equal(spawnSync(pages, [visible ? 'on' : 'off'], { cwd: root }).status, 0);

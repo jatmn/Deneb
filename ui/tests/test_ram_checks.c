@@ -94,8 +94,7 @@ static void tap(int i, int shift)
     static const int x[] = {25, 294, 160, 25, 294};
     static const int y[] = {25, 25, 120, 214, 214};
     EXPECT_AFTER(lv_obj_update_layout(view.panel), !lv_obj_is_hidden(view.target));
-    lv_area_t dot;
-    lv_obj_get_coords(lv_obj_get_child(view.target, 0), &dot);
+    lv_area_t dot = widget_bounds(lv_obj_get_child(view.target, 0));
     assert((dot.x1 + dot.x2) / 2 == x[i] && (dot.y1 + dot.y2) / 2 == y[i]);
     report(EV_ABS, ABS_MT_TRACKING_ID, i);
     /* First contact reuses unchanged coordinates from EVIOCGABS. */

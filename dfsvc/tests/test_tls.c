@@ -609,10 +609,8 @@ static void test_release_framing(void)
         "HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n<html>1.2.3</a>",
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.x",
     ) {
-        if (release_fixture(refused[i], strlen(refused[i]), output) >= 0) {
-            fprintf(stderr, "accepted release reply %zu\n", i);
-            assert(0);
-        }
+        FAIL_FIXTURE_IF(release_fixture(refused[i], strlen(refused[i]), output) >= 0,
+                        "accepted release reply %zu\n", i);
     }
 
     /* Embedded NULs require explicit lengths. */

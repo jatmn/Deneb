@@ -373,8 +373,7 @@ static void check_spool(int swap, bool existing)
     if (swap) {
         if (existing) {
             const char *old = "detached/" DENEB_PRINT_JOB_SPOOL_NAME "/job.gcode";
-            expect_file(old, "kept");
-            assert(!unlink(old));
+            EXPECT_AFTER(expect_file(old, "kept"), !unlink(old));
         }
         assert(!rmdir("detached/" DENEB_PRINT_JOB_SPOOL_NAME));
         assert(!rmdir("detached"));
@@ -460,8 +459,7 @@ static void next_upload(void)
     EXPECT_AFTER(leftovers_fill_card = true, !receive(&upload, "next.gcode", "; next\n"));
     EXPECT_AFTER(leftovers_fill_card = false, api_upload_spool_publish(&upload) == UPLOAD_PUBLISHED);
     api_upload_spool_release(&upload);
-    expect_file(NEXT, "; next\n");
-    assert(!unlink(NEXT));
+    EXPECT_AFTER(expect_file(NEXT, "; next\n"), !unlink(NEXT));
 }
 
 /* An API process dies at each step. The job keeps its old or its new
@@ -564,8 +562,7 @@ static void check_foreign_kept(void)
     assert(readlink(IN_SPOOL(".upload-joblnk/job"), target, sizeof(target)) == 20);
     expect_file(IN_SPOOL(".upload-hardln/job"), "keep");
     for (size_t i = 0; i < UNTOUCHED; ++i) {
-        expect_file(untouched[i], "keep");
-        assert(!unlink(untouched[i]));
+        EXPECT_AFTER(expect_file(untouched[i], "keep"), !unlink(untouched[i]));
     }
     assert(!unlink(IN_SPOOL(".upload-linked")) && !unlink(IN_SPOOL(".upload-joblnk/job")));
     assert(!rmdir(IN_SPOOL(".upload-jobdir/job")) && !unlink(IN_SPOOL(".upload-hardln/job")));

@@ -585,15 +585,12 @@ test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP li
   }
 
   // Pasted tabs in DNS and NTP are normalized to single spaces for firmware strtok(" ,;").
-  wifi.fields.encryption.value = 'auto';
-  wifi.fields.password.value = 'ValidPass123';
-  wifi.fields.ip.value = '10.0.0.50';
-  for (const [form, dns, expected] of [
-    [wifi, '1.1.1.1\t8.8.8.8,9.9.9.9', '1.1.1.1 8.8.8.8 9.9.9.9'],
-    [eth, '8.8.8.8\t8.8.4.4', '8.8.8.8 8.8.4.4'],
+  const wifiConfig = { encryption: 'auto', password: 'ValidPass123', ip: '10.0.0.50' };
+  for (const [form, initial, expected] of [
+    [wifi, { ...wifiConfig, dns: '1.1.1.1\t8.8.8.8,9.9.9.9' }, '1.1.1.1 8.8.8.8 9.9.9.9'],
+    [eth, { dns: '8.8.8.8\t8.8.4.4' }, '8.8.8.8 8.8.4.4'],
   ]) {
-    form.fields.dns.value = dns;
-    form.expectDownload('ntp', '0.us.pool.ntp.org\t1.us.pool.ntp.org', true);
+    form.expectDownload('ntp', '0.us.pool.ntp.org\t1.us.pool.ntp.org', true, { initial });
     form.expectOutput({ ['dns=' + expected + '\n']: true,
       'ntp=0.us.pool.ntp.org 1.us.pool.ntp.org\n': true, '\t': false });
   }

@@ -11,7 +11,7 @@ const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
 const {
     reportFailure, expectFields, expectJson, expectStatus, localReply, startReply, pollEvery, unusedPort,
-    fixtureRoot, countDescriptors, startService, stopService, withFileSync
+    fixtureRoot, writeFixture, countDescriptors, startService, stopService, withFileSync
 } = require('./service_fixture.cjs');
 const { deflateSync } = require('node:zlib');
 
@@ -51,11 +51,7 @@ async function withUploadApi(test) {
     const root = fixtureRoot('du-');
     const temp = path.join(root, 'tmp');
     const children = [];
-    function launch(binary, args, env) {
-        const service = startService(binary, args, root, env);
-        children.push(service);
-        return service;
-    }
+    const launch = (binary, args, env) => startService(binary, args, root, env, {children});
     let api;
     async function start(message, env) {
         if (api && !api.stopped) await stopService(api, DEADLINE_MS);
@@ -101,8 +97,7 @@ function localeBody(length) {
 }
 
 async function pausedLocale(apiSocket, timeout = DEADLINE_MS) {
-    const flag = path.join(path.dirname(apiSocket), 'small-send-buffer');
-    fs.writeFileSync(flag, '', { flag: 'wx' });
+    const flag = writeFixture(path.dirname(apiSocket), 'small-send-buffer', '', { flag: 'wx' });
     const socket = net.createConnection({ path: apiSocket, allowHalfOpen: true, highWaterMark: 1024 });
     trackSocket(socket);
     socket.setTimeout(timeout, () => socket.destroy(new Error('Paused locale response timed out')));
@@ -367,8 +362,7 @@ async function testProxy({root, temp, spool, pendingJob, apiSocket, start, launc
     let statusRevision = 1;
     function advanceStatus() {
         ++statusRevision;
-        const pending = path.join(root, 'next-status-revision');
-        fs.writeFileSync(pending, String(statusRevision));
+        const pending = writeFixture(root, 'next-status-revision', String(statusRevision));
         fs.renameSync(pending, path.join(root, 'status-revision'));
         return 'data: ' + JSON.stringify({ revision: statusRevision, fixture: '0'.repeat(1100) });
     }
@@ -826,8 +820,7 @@ async function testThumbnailUploads({root, temp, spool, pendingJob, apiSocket, s
     }
     assert.deepEqual(fs.readFileSync(thumbnailPath), expectedPreview);
     // The panel slot can be replaced by a different source at any time.
-    const replacement = path.join(root, 'other-thumb.rgb565');
-    fs.writeFileSync(replacement, Buffer.alloc(expectedPreview.length, 0xff), {flag: 'wx'});
+    const replacement = writeFixture(root, 'other-thumb.rgb565', Buffer.alloc(expectedPreview.length, 0xff), {flag: 'wx'});
     fs.renameSync(replacement, thumbnailPath);
     const bmp = await preview(id, '/preview_image', 200);
     assert.equal(bmp.toString('ascii', 0, 2), 'BM');

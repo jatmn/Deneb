@@ -234,30 +234,19 @@ const screen_ops_t screen_notice = {
 
 #ifdef BACKEND_COMM_STUB
 /* Fixed examples for the public screenshot catalog. */
-static lv_obj_t *interrupted_example_create(void)
+static lv_obj_t *notice_example(notice_kind_t sample)
 {
-    kind = NOTICE_INTERRUPTED;
-    record = (deneb_print_record_t){ .file = "Bracket.gcode", .progress_tenths = 423 };
-    record_state = 1;
+    kind = sample;
+    if (kind == NOTICE_INTERRUPTED) {
+        record = (deneb_print_record_t){ .file = "Bracket.gcode", .progress_tenths = 423 };
+        record_state = 1;
+    } else if (kind == NOTICE_UPDATE) {
+        update = (deneb_update_notice_t){ .version = "1.1.0", .previous = "1.0.0" };
+    }
     return render();
 }
 
-static lv_obj_t *heat_off_example_create(void)
-{
-    kind = NOTICE_HEAT_OFF;
-    return render();
-}
-
-static lv_obj_t *update_example_create(void)
-{
-    kind = NOTICE_UPDATE;
-    update = (deneb_update_notice_t){ .version = "1.1.0", .previous = "1.0.0" };
-    return render();
-}
-
-SCREEN_EXAMPLE(notice_interrupted, "notice.title", interrupted_example_create, notice_destroy, false);
-
-SCREEN_EXAMPLE(notice_heat_off, "notice.title", heat_off_example_create, notice_destroy, false);
-
-SCREEN_EXAMPLE(notice_update, "notice.title", update_example_create, notice_destroy, false);
+SCREEN_VARIANT(notice_interrupted, "notice.title", notice_example(NOTICE_INTERRUPTED), notice_destroy, false);
+SCREEN_VARIANT(notice_heat_off, "notice.title", notice_example(NOTICE_HEAT_OFF), notice_destroy, false);
+SCREEN_VARIANT(notice_update, "notice.title", notice_example(NOTICE_UPDATE), notice_destroy, false);
 #endif

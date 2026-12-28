@@ -41,12 +41,9 @@ static void turn(long long ms)
 
 #define RUN_UNTIL(condition, ms) do { \
     for (int turns_ = 0; !(condition); turn(ms)) { \
-        if (++turns_ > 9000) { \
-            fprintf(stderr, "line %d: state %d, stage %d, last \"%s\", %s\n", __LINE__, \
-                    (int)svc.status.state, (int)svc.park.stage, \
-                    f.count ? f.log[f.count - 1] : "", svc.status.error.detail); \
-            abort(); \
-        } \
+        FAIL_FIXTURE_IF(++turns_ > 9000, "state %d, stage %d, last \"%s\", %s\n", \
+                        (int)svc.status.state, (int)svc.park.stage, \
+                        f.count ? f.log[f.count - 1] : "", svc.status.error.detail); \
     } \
 } while (0)
 
@@ -113,10 +110,7 @@ static void refused(int result, const char *reason)
 {
     size_t count = f.count;
     unsigned sent = svc.flow.sent_count;
-    if (result != -1 || !strstr(reply, reason)) {
-        fprintf(stderr, "expected \"%s\": %s\n", reason, reply);
-        abort();
-    }
+    FAIL_FIXTURE_IF(result != -1 || !strstr(reply, reason), "expected \"%s\": %s\n", reason, reply);
     assert(svc.flow.sent_count == sent && f.count == count);
 }
 
@@ -189,10 +183,7 @@ static void resume(void)
         held_back("loaded material not confirmed", DENEB_COMMAND_MATERIAL);
         fake_settings("");
     }
-    if (submit("RESUME<{}")) {
-        fprintf(stderr, "%s\n", reply);
-        abort();
-    }
+    FAIL_FIXTURE_IF(submit("RESUME<{}"), "%s\n", reply);
     no_resume("pause/resume already pending", -1);
     record_change();
     opened = false;
@@ -510,10 +501,8 @@ static void test_next_job(void)
 static void check_fault(const char *detail)
 {
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR, 50);
-    if (detail && strcmp(svc.status.error.detail, detail)) {
-        fprintf(stderr, "expected \"%s\": %s\n", detail, svc.status.error.detail);
-        abort();
-    }
+    FAIL_FIXTURE_IF(detail && strcmp(svc.status.error.detail, detail),
+                    "expected \"%s\": %s\n", detail, svc.status.error.detail);
     double fed = f.fed;
     EXPECT_AFTER(RUN_STEPS(20, turn(100)), f.fed == fed && !f.target[0]);
     EXPECT_FLAG(!svc.job_active && !svc.gcode_queue_active, true,

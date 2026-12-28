@@ -393,6 +393,17 @@ static void expect_same_reader(pid_t pid, unsigned long long expected)
     EXPECT_AFTER(expect_identity(expected), identity_pid == pid);
 }
 
+/* A screen change or a fresh tap can race a reply from the old stick. */
+static void restart_before_reply(pid_t pid, unsigned long long *current, void (*restart)(void))
+{
+    pause_lookup();
+    set_replacement(true);
+    restart();
+    EXPECT_AFTER(*current = 100, usb_media_lookup(current) == USB_LOOKUP_PENDING && !*current);
+    resume_identity_reader(pid);
+    expect_same_reader(pid, 101);
+}
+
 static void check_identity_timeout(void)
 {
     alarm(30);
@@ -444,12 +455,7 @@ static void check_identity_timeout(void)
     expect_same_reader(pid, 100);
     /* The same holds when that answer arrives after the next screen has
      * started to poll. */
-    pause_lookup();
-    set_replacement(true);
-    usb_media_lookup_end();
-    EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
-    resume_identity_reader(pid);
-    expect_same_reader(pid, 101);
+    restart_before_reply(pid, &current, usb_media_lookup_end);
 
     /* A closed screen's wait is not charged to the next one either. */
     pause_lookup();
@@ -472,12 +478,7 @@ static void check_identity_timeout(void)
     expect_same_reader(pid, 100);
     set_reply_delay(0);
     /* The same holds when the tap comes before that answer. */
-    pause_lookup();
-    set_replacement(true);
-    usb_media_lookup_fresh();
-    EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
-    resume_identity_reader(pid);
-    expect_same_reader(pid, 101);
+    restart_before_reply(pid, &current, usb_media_lookup_fresh);
 
     /* A wait that no screen polled to its end was abandoned. When the
      * next request is late too, it starts a new wait on the same helper. */
@@ -993,17 +994,14 @@ static void check_material_import(void)
     assert(!deneb_material_catalog_read(catalog, GUID_C ".json", &record) && !close(catalog));
 
     /* The store checks each field again. */
-    record = reply.records[0];
-    EXPECT_AFTER(record.version = -1, deneb_material_catalog_store_record(&record, "../catalog") < 0);
-    record = reply.records[0];
-    memset(record.guid, 'a', sizeof(record.guid));
-    assert(deneb_material_catalog_store_record(&record, "../catalog") < 0);
-    record = reply.records[0];
-    strcpy(record.guid, "../../escape-0000-0000-0000-000000000000");
-    assert(deneb_material_catalog_store_record(&record, "../catalog") < 0);
-    record = reply.records[0];
-    memset(record.color, 'c', sizeof(record.color));
-    assert(deneb_material_catalog_store_record(&record, "../catalog") < 0);
+#define EXPECT_REJECTED_RECORD(mutation) \
+    EXPECT_AFTER(INPUT_STEP(record, reply.records[0], mutation), \
+                 deneb_material_catalog_store_record(&record, "../catalog") < 0)
+    EXPECT_REJECTED_RECORD(record.version = -1);
+    EXPECT_REJECTED_RECORD(memset(record.guid, 'a', sizeof(record.guid)));
+    EXPECT_REJECTED_RECORD(strcpy(record.guid, "../../escape-0000-0000-0000-000000000000"));
+    EXPECT_REJECTED_RECORD(memset(record.color, 'c', sizeof(record.color)));
+#undef EXPECT_REJECTED_RECORD
     record = reply.records[0];
     strcpy(record.brand, "Bad\"label");
     strcpy(record.type, "PLA");
@@ -1186,21 +1184,17 @@ int main(int argc, char **argv)
     sys_path = "/sys/devices/platform/host0/target0";
     assert(!disk_sequence() && !usb_media_root("100", path, sizeof(path)));
     sys_path = good;
-    const char *bad[] = {NULL, "0\n", "-1\n", "1\n2\n", "1x\n", "18446744073709551616\n"};
-    for (size_t i = 0; i < sizeof(bad)/sizeof(bad[0]); ++i) {
-        EXPECT_AFTER(sequence_text = bad[i], !disk_sequence());
-    }
+    FOR_EACH_TEXT(sequence_line, NULL, "0\n", "-1\n", "1\n2\n", "1x\n", "18446744073709551616\n")
+        EXPECT_AFTER(sequence_text = sequence_line, !disk_sequence());
     sequence_text = "100\n";
     const char *bad_drive[] = {NULL, "", "0", "0100", "+100", "-100", " 100", "100\n",
                                "100x", "18446744073709551616"};
     unsigned reads = sequence_reads;
     EXPECT_TABLE(i, bad_drive, !usb_media_root(bad_drive[i], path, sizeof(path)));
     assert(sequence_reads == reads);
-    EXPECT_AFTER(mount_table = MOUNTED, !usb_media_root("100", path, sizeof(path)));
-    mount_table = ROOT "3 1 8:1 / /other ro - vfat /dev/sda1 ro\n";
-    assert(!usb_media_root("100", path, sizeof(path)));
-    mount_table = ROOT "3 1 8:17 / /other ro - vfat /dev/sdb1 ro\n";
-    assert(!usb_media_root("100", path, sizeof(path)));
+    FOR_EACH_TEXT(table, MOUNTED, ROOT "3 1 8:1 / /other ro - vfat /dev/sda1 ro\n",
+                         ROOT "3 1 8:17 / /other ro - vfat /dev/sdb1 ro\n")
+        EXPECT_AFTER(mount_table = table, !usb_media_root("100", path, sizeof(path)));
     EXPECT_AFTER(mount_table = ROOT, !usb_media_root("101", path, sizeof(path)));
     EXPECT_AFTER(substitute_fd = fileno(other), !usb_media_root("100", path, sizeof(path)) && substitute_fd < 0);
     assert(source_fd == -1);

@@ -4,9 +4,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {expectFields, expectJson, expectReplies, inject} = require('./service_fixture.cjs');
+const {expectFields, expectJson, expectReplies, consumeText, inject} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {expectNow, expectSettled, expectSequence} = loadScripts;
+const {expectMatch, expectNow, expectSettled, expectSequence} = loadScripts;
 
 module.exports = async function checkRestart(root, request, web, password, cycle, withLock) {
     const file = name => path.join(root, name);
@@ -49,18 +49,16 @@ module.exports = async function checkRestart(root, request, web, password, cycle
     const current = await delayedPrepare();
     fs.writeFileSync(clock, '115899');
     assert.equal((await send('PUT', current)).status, 200);
-    assert.equal(fs.readFileSync(log, 'utf8'), 'accepted\n');
-    fs.unlinkSync(log);
+    consumeText(log, 'accepted\n');
     token = await login(() => cycle(true));
     const expired = await delayedPrepare();
     fs.writeFileSync(clock, '115900');
     await spent(expired);
     fs.unlinkSync(clock);
-    for (const cause of ['cold-busy', 'cold-lost', 'fail-worker-start']) {
+    for (const [cause, status] of [['cold-busy', 409], ['cold-lost', 409], ['fail-worker-start', 503]]) {
         const offer = await prepare();
-        fs.writeFileSync(file(cause), '');
-        const refused = expectJson(await send('PUT', offer), cause === 'fail-worker-start' ? 503 : 409);
-        assert.equal(refused.outcome, 'rejected');
+        const refused = expectJson(await inject(root, cause, () => send('PUT', offer)), status, cause);
+        assert.equal(refused.outcome, 'rejected', cause);
         await spent(offer);
     }
     for (const target of [lock, pending + '.lock']) {
@@ -150,13 +148,11 @@ module.exports = async function checkRestart(root, request, web, password, cycle
         expectSequence(await Deneb.restartPrinter(), () => calls, ['POST', 'POST'], 'do not send at the deadline');
         decisionMs = 14999;
         if (result === 'uncertain') fs.writeFileSync(file('restart-uncertain'), '');
-        await Promise.all([Deneb.restartPrinter(), Deneb.restartPrinter()]);
-        assert.match(fields['restart-result'].textContent,
-            result === 'accepted' ? /Restart requested/ : /Do not retry/);
+        expectMatch(await Promise.all([Deneb.restartPrinter(), Deneb.restartPrinter()]),
+            () => fields['restart-result'].textContent, result === 'accepted' ? /Restart requested/ : /Do not retry/);
         expectNow(() => Deneb.ui.updateStatus(idle), () => button.disabled, true);
         expectSequence(await Deneb.restartPrinter(), () => calls, ['POST', 'POST', 'POST', 'PUT']);
-        assert.equal(fs.readFileSync(log, 'utf8'), 'accepted\n');
-        fs.unlinkSync(log);
+        consumeText(log, 'accepted\n');
         assert.equal((await send('POST', 'prepare')).status, 409);
         token = await login(() => cycle(false));
         assert.equal((await send('POST', 'prepare')).status, 409, 'API restart must preserve exclusion');

@@ -288,10 +288,8 @@ static void check_installed_macros(const char *dir)
         }
         assert(!fclose(f));
         while (*sent_lines()) {}
-        if (deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply))) {
-            fprintf(stderr, "%s: %s\n", entry->d_name, reply);
-            abort();
-        }
+        FAIL_FIXTURE_IF(deneb_gcode_control_run_file(&svc, path, reply, sizeof(reply)),
+                        "%s: %s\n", entry->d_name, reply);
         for (int i = 0; i < 64 && svc.gcode_queue_active; i++) {
             assert(deneb_gcode_control_poll(&svc) >= 0);
             ack();

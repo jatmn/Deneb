@@ -151,16 +151,13 @@ static void test_material_identity(void)
     assert(!strcmp(details.brand, "Generic") && !strcmp(details.type, "PLA"));
     /* The question after a load has to tell two profiles of one type apart. */
     char name[DENEB_PRINT_PROFILE_FULL_NAME];
-    assert(!deneb_print_profile_material_full_name(upper, name, sizeof(name)));
-    assert(!strcmp(name, "Sample PETG Blue"));
+    EXPECT_RESULT(deneb_print_profile_material_full_name(upper, name, sizeof(name)), 0, !strcmp(name, "Sample PETG Blue"));
     EXPECT_RESULT(deneb_print_profile_material_full_name(builtin, name, sizeof(name)), 0, !strcmp(name, "Generic PLA"));
     assert(deneb_print_profile_material_full_name(id, name, sizeof(name)) < 0 && !*name);
     /* Pending jobs name a material by type, never by its internal ID. */
-    deneb_print_profile_material_name_from_guid(upper, name, sizeof(name));
-    assert(!strcmp(name, "PETG") && !leases);
+    EXPECT_AFTER(deneb_print_profile_material_name_from_guid(upper, name, sizeof(name)), !strcmp(name, "PETG") && !leases);
     EXPECT_AFTER(deneb_print_profile_material_name_from_guid(builtin, name, sizeof(name)), !strcmp(name, "PLA"));
-    deneb_print_profile_material_name_from_guid(id, name, sizeof(name));
-    assert(!strcmp(name, "Unknown") && !leases);
+    EXPECT_AFTER(deneb_print_profile_material_name_from_guid(id, name, sizeof(name)), !strcmp(name, "Unknown") && !leases);
     change_on_close = true;
     deneb_print_profile_material_name_from_guid(upper, name, sizeof(name));
     assert(!strcmp(name, "Unknown") && !leases && !card_current);
@@ -171,10 +168,8 @@ static void test_material_identity(void)
     assert(!deneb_material_catalog_build_response(NULL, 0, "profiles", &response, &size));
     assert(!strncmp(response, "[{\"guid\"", 8) && strstr(response, upper) && !strstr(response, lower));
     free(response);
-    catalog_row(lower, 0, NULL);
-    catalog_row(upper, 0, NULL);
-    catalog_row(builtin, 0, NULL);
-    catalog_row(id, 0, NULL);
+    FOR_EACH_TEXT(guid, lower, upper, builtin, id)
+        catalog_row(guid, 0, NULL);
     assert(!rmdir("profiles"));
 }
 
@@ -458,20 +453,16 @@ static void test_material_save(const material_browser_t *b, const deneb_material
     assert(browser_save(b, entry, selected, false) == MATERIAL_SAVED_CARD_LOST && !leases);
     assert(!strcmp(selected, entry->guid));
     assert(!unlink("lose-card") && !unlink("card-lost") && !unlink("last_dir") && !unlink("uci.log"));
-    const char *failures[] = {"fail-set", "stall-set", "fail-commit", "stall-commit", NULL};
     snprintf(selected, sizeof(selected), "%s", DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
-    for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
-        if (failures[i]) {
-            create_flag(failures[i]);
-        }
+    FOR_FIXTURE_ROWS(i, writes, (static const struct { const char *fault; int result; bool commit; }),
+        {"fail-set", -1, false}, {"stall-set", -1, false}, {"fail-commit", -1, true},
+        {"stall-commit", DENEB_SAVE_UNCONFIRMED, true}, {NULL, 0, true},
+    ) {
+        if (writes[i].fault)
+            create_flag(writes[i].fault);
         alarm(5);
-        int result = browser_save(b, entry, selected, false);
-        if (failures[i]) {
-            assert(result == (!strcmp(failures[i], "stall-commit") ? DENEB_SAVE_UNCONFIRMED : -1));
-            assert(!strcmp(selected, DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID));
-        } else {
-            assert(!result && !strcmp(selected, entry->guid));
-        }
+        EXPECT_RESULT(browser_save(b, entry, selected, false), writes[i].result,
+                      !strcmp(selected, writes[i].fault ? DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID : entry->guid));
         assert(!leases);
         alarm(0);
         FILE *file = fopen("last_dir", "r");
@@ -482,12 +473,12 @@ static void test_material_save(const material_browser_t *b, const deneb_material
         read_uci_log(actual, sizeof(actual));
         /* The old selection stays known as the material in the nozzle. */
         fixture_format(expected, "-P set deneb.system.material_guid=%s\n%s", id,
-                                 (!failures[i] || strstr(failures[i], "-commit")) ?
+                                 writes[i].commit ?
                                  "-P set deneb.system.nozzle_material_guid="
                                  DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n-p commit deneb\n" : "");
         assert(!strcmp(actual, expected));
         assert(!unlink("uci.log"));
-        EXPECT_WHEN(failures[i], !unlink(failures[i]));
+        EXPECT_WHEN(writes[i].fault, !unlink(writes[i].fault));
     }
     deneb_material_record_t invalid = *entry;
     invalid.guid[0] = '\'';
@@ -702,13 +693,12 @@ static void test_incomplete_names(void)
 {
     assert(!mkdir("profiles", 0700));
     label_row(0, "Acme", "PLA", "Red");
-    static const char *const fixtures[] = {
+    FOR_FIXTURE_ROWS(i, fixtures, (static const char *const),
         "<brand>Acme</brand><material>PLA</material>",
         "<brand></brand><material>PLA</material><color>Blue</color>",
         "<brand>Acme</brand><material>PLA</material><color>   </color>",
         "<brand>Acme</brand><material></material><color>Blue</color>",
-    };
-    for (unsigned i = 0; i < sizeof(fixtures) / sizeof(*fixtures); ++i) {
+    ) {
         write_incomplete(i, 'c', fixtures[i]);
         char guid[64];
         int version;
@@ -813,8 +803,7 @@ int main(void)
     read_only = true;
     EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
     read_only = false;
-    browser_load(&b);
-    assert(!b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count() + 1);
+    EXPECT_AFTER(browser_load(&b), !b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count() + 1);
     change_on_close = true;
     EXPECT_AFTER(browser_load(&b), b.unavailable && !leases && b.count == deneb_print_profile_material_choice_count());
     EXPECT_AFTER(card_current = true, deneb_material_catalog_lookup(id, &rejected) && !leases);

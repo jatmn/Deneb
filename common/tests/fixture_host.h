@@ -49,6 +49,15 @@
         return 0; \
     }
 
+/* Only evaluate diagnostic arguments on failure. Include the caller even
+ * when the same malformed input could be accepted in several scenarios. */
+#define FAIL_FIXTURE_IF(fault, format, ...) do { \
+    if (fault) { \
+        fprintf(stderr, "%s:%d: %s: " format, __FILE__, __LINE__, __func__, __VA_ARGS__); \
+        abort(); \
+    } \
+} while (0)
+
 /* Include the selected branch in failures without evaluating it again. */
 #define EXPECT_WHEN(condition, check) do { \
     if (condition) \
@@ -59,11 +68,7 @@
  * Keep the counter type and re-evaluate the upper bound on every pass. */
 #define EXPECT_RANGE(type, index, first, end, check) do { \
     for (type index = (first); index < (end); ++index) { \
-        if (!(check)) { \
-            fprintf(stderr, "%s:%d: %s: %s=%lld, expected %s\n", \
-                    __FILE__, __LINE__, __func__, #index, (long long)index, #check); \
-            abort(); \
-        } \
+        FAIL_FIXTURE_IF(!(check), "%s=%lld, expected %s\n", #index, (long long)index, #check); \
     } \
 } while (0)
 
@@ -170,13 +175,8 @@
 
 /* Stringize the original predicate at the call site, before expansion of
  * constants such as SEEK_SET and protocol error codes. */
-#define CHECK_FIXTURE(condition, source, expected) do { \
-    if (!(condition)) { \
-        fprintf(stderr, "%s:%d: %s: %s, expected %s\n", \
-                __FILE__, __LINE__, __func__, source, expected); \
-        abort(); \
-    } \
-} while (0)
+#define CHECK_FIXTURE(condition, source, expected) \
+    FAIL_FIXTURE_IF(!(condition), "%s, expected %s\n", source, expected)
 
 /* Keep a checked result in the calling block for later steps. The same
  * predicate can guard many different calls, so identify its producer on

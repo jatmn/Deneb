@@ -14,10 +14,22 @@ const {format} = require('node:util');
 const fixtureRoot = prefix => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const countDescriptors = pid => fs.readdirSync('/proc/' + pid + '/fd').length;
 
+// Check each worker handoff before removing its marker for the next request.
+function consumeText(file, expected) {
+    assert.equal(fs.readFileSync(file, 'utf8'), expected, path.basename(file));
+    fs.unlinkSync(file);
+}
+
+function writeFixture(dir, name, contents, options) {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, contents, options);
+    return file;
+}
+
 // Arm a fault before calling the API. Some markers are consumed by the
 // fixture, others remain for a later assertion or explicit cleanup.
 function inject(root, flag, send) {
-    fs.writeFileSync(path.join(root, flag), '');
+    writeFixture(root, flag, '');
     return send();
 }
 
@@ -33,7 +45,7 @@ function withFileSync(file, flags, inspect) {
 
 // Keep stderr until close, including output written just before exit.
 // History writers also report readiness on stdout and must propagate spawn errors.
-function startService(binary, args, cwd, env, captureOutput = false) {
+function startService(binary, args, cwd, env, {captureOutput = false, children} = {}) {
     const child = spawn(binary, args, {cwd, env, stdio: captureOutput ? 'pipe' : ['ignore', 'ignore', 'pipe']});
     const service = {child, log: '', output: '', stopped: false};
     child.stderr.setEncoding('utf8').on('data', chunk => { service.log += chunk; });
@@ -49,6 +61,7 @@ function startService(binary, args, cwd, env, captureOutput = false) {
         });
     });
     service.done.catch(() => {}); // A writer can fail before its caller awaits it.
+    children?.push(service);
     return service;
 }
 
@@ -170,6 +183,6 @@ function reportFailure(error) {
 
 module.exports = {
     reportFailure, expectFields, expectJson, expectReplies, expectStatus,
-    fixtureRoot, inject, countDescriptors, listenLocal, unusedPort, withFileSync, pollEvery,
+    fixtureRoot, consumeText, writeFixture, inject, countDescriptors, listenLocal, unusedPort, withFileSync, pollEvery,
     signalExit, startService, stopService, startReply, localReply, previewCertificate
 };
