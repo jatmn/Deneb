@@ -17,12 +17,8 @@
 #include "settings_fixture.h"
 #include "lvgl_fixture.h"
 
-#include <assert.h>
 #include <signal.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/file.h>
-#include <sys/wait.h>
 
 void test_image_maintenance(void);
 
@@ -197,14 +193,12 @@ static void create_uci(void)
 
 static void fresh_process(const char *mode)
 {
-    pid_t child = fork();
-    assert(child >= 0);
+    pid_t child = fixture_fork();
     if (!child) {
         execl("/proc/self/exe", "deneb-setup-tests", mode, (char *)NULL);
         _exit(1);
     }
-    int status;
-    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    expect_child_exit(child, 0);
 }
 
 static void test_delayed_commit(void)
@@ -223,8 +217,7 @@ static void test_delayed_commit(void)
     fresh_process("--busy");
     assert(access("deneb.system.language", F_OK) < 0 && errno == ENOENT);
     assert(!unlink("delay"));
-    int status;
-    assert(waitpid(delayed, &status, 0) == delayed && WIFEXITED(status) && !WEXITSTATUS(status));
+    expect_child_exit(delayed, 0);
     alarm(0);
     assert(!flock(delta, LOCK_EX | LOCK_NB) && !close(delta));
     assert(!unlink("deneb.system.language"));
@@ -573,15 +566,13 @@ static void fail_retry(mode_t type)
 
 static void interrupt_retry(mode_t type)
 {
-    pid_t child = fork();
-    assert(child >= 0);
+    pid_t child = fixture_fork();
     if (!child) {
         interrupt_sync = type;
         click(-1, "Try again");
         _exit(1); /* Did not reach the requested sync. */
     }
-    int status;
-    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+    expect_child_exit(child, 0);
     fresh_process("--unfinished");
     struct stat st;
     assert(!lstat(DENEB_SETUP_DIR "/" SETUP_MARKER, &st));
@@ -716,13 +707,13 @@ static void test_setup(void)
     assert(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB));
     review_nozzle(button, true, "Save failed");
     assert(!close(writer));
-    write_setting(".uci/deneb", "another writer");
+    put(".uci/deneb", "another writer");
     review_nozzle(button, true, "Save failed");
     assert(!unlink(".uci/deneb") && !rmdir(".uci"));
     review_nozzle(button, true, "0.6 mm");
     /* Another writer changed the setting during review. Do not overwrite it. */
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
-    write_setting("deneb.system.nozzle_size", "0.8\n");
+    put("deneb.system.nozzle_size", "0.8\n");
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(lv_screen_active(), -1), -1),
                       LV_EVENT_CLICKED, NULL);
     char live[8];

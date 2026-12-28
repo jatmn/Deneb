@@ -5,12 +5,8 @@
 #include "service_context.h"
 #include "status_state.h"
 
-#include <assert.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "../../common/tests/fixture_host.h"
 #include <sys/socket.h>
-#include <unistd.h>
 
 static deneb_print_service_t svc;
 static int wire[2];
@@ -70,8 +66,7 @@ static void sample(const char *line, bool numbered)
 
 int main(void)
 {
-    char dir[] = "./restart-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
+    char *dir = fixture_workdir("./restart");
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
     deneb_print_service_init(&svc);
     svc.serial.fd = wire[0];

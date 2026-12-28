@@ -9,11 +9,8 @@
 #include "maintenance_fixture.h"
 #include "background_action.h"
 
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 #include <stdatomic.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/file.h>
 
 #define LOCK "format.lock"
@@ -330,8 +327,7 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
 
 int main(void)
 {
-    char root[] = "./sd-format-XXXXXX";
-    assert(mkdtemp(root) && !chdir(root));
+    char *root = fixture_workdir("./sd-format");
     start_maintenance_ui();
 
     check_warning_and_disabled();

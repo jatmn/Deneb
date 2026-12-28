@@ -2,11 +2,8 @@
 #ifndef DENEB_TEST_FAT_FIXTURE_H
 #define DENEB_TEST_FAT_FIXTURE_H
 
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 #include "../../common/tests/fixture_fd.h"
-#include <errno.h>
-#include <fcntl.h>
-#include <sys/stat.h>
 
 /* Change only the FAT flags between requests, leaving the selection's
  * timestamps and contents intact on the host filesystem. */

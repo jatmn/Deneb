@@ -11,15 +11,10 @@
 #include "web_pairing.h"
 #include "lvgl_fixture.h"
 
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 #include <stdatomic.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/random.h>
-#include <sys/stat.h>
 #include <time.h>
-#include <unistd.h>
 
 extern const screen_ops_t screen_admin, screen_web_pair;
 const screen_ops_t screen_sd_format;
@@ -184,8 +179,7 @@ static const screen_ops_t cover = {.name = "notice.title", .create = cover_creat
 
 int main(int argc, char **argv)
 {
-    char dir[] = "web-pair-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
+    char *dir = fixture_workdir("web-pair");
     assert(argc == 2 && !symlink(argv[1], "locales"));
     lv_display_t *display = create_panel();
     setup_test_display(display, finish_frame);

@@ -2,14 +2,9 @@
 #include "history_queue.h"
 #include "sd_card.h"
 
-#include <assert.h>
-#include <fcntl.h>
+#include "../../common/tests/fixture_host.h"
 #include <pthread.h>
 #include <stdatomic.h>
-#include <stdio.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #ifdef TEST_HISTORY_STATUS
 #include "../src/backend_zmq.c"

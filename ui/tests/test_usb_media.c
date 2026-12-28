@@ -5,19 +5,12 @@
 #undef NDEBUG
 #include "binary_fixture.h"
 #include "fat_fixture.h"
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 #include <dirent.h>
-#include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
-#include <sys/wait.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <sys/stat.h>
 #include <sys/mount.h>
 #include <sys/sysmacros.h>
-#include <string.h>
-#include <errno.h>
 #include <linux/fs.h>
 #include <linux/mount.h>
 #include <linux/msdos_fs.h>
@@ -26,9 +19,7 @@
 #include <sys/un.h>
 #include <sys/ioctl.h>
 #include <stdarg.h>
-#include <stdbool.h>
 #include <time.h>
-#include <unistd.h>
 
 /* Move the clock forward to end a wait without sleeping through it. */
 static long long clock_skew_ms;
@@ -426,8 +417,7 @@ static void expect_same_reader(pid_t pid, unsigned long long expected)
 static void check_identity_timeout(void)
 {
     alarm(30);
-    char dir[] = "./identity-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
+    char *dir = fixture_workdir("./identity");
 
     /* The first helper after boot starts slowly. Thirty lookups over more
      * than 300 ms all wait for that one helper: none replaces it, and none
@@ -818,8 +808,7 @@ static void check_publish(void)
     ++receipt.mount;
     assert(!usb_media_print_current(&receipt, usb_file));
     assert(detaches == 2 && !publish_pending && open_fds() == fds);
-    char dir[] = "./publish-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
+    char *dir = fixture_workdir("./publish");
     assert(!close(open("stale-mount", O_CREAT | O_EXCL | O_WRONLY, 0600)));
     assert(!usb_media_publish(&cancel, &receipt));
     assert(detaches == 3 && !publish_pending && open_fds() == fds);

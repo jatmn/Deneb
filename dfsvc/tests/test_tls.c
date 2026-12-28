@@ -2,9 +2,8 @@
 #include <mbedtls/ssl.h>
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/x509_crt.h>
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 #include <time.h>
-#include <unistd.h>
 #include <zmq.h>
 #include "digital_factory_service.h"
 #include "../src/ws_upgrade_header.h"
@@ -101,12 +100,10 @@ static void *fixture_socket(void *ctx, int type)
 #undef mbedtls_ssl_check_pending
 #undef mbedtls_ssl_read
 #include <arpa/inet.h>
-#include <assert.h>
-#include <sys/wait.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/ssl_ticket.h>
 #include <psa/crypto_extra.h>
-#include "open_descriptors.h"
+#include "../../common/tests/fixture_fd.h"
 #include "bridge_fixture.h"
 
 enum { PEER_DISCONNECT_CYCLES = 32, LOCAL_DISCONNECT_CYCLES = 16 };
@@ -495,8 +492,7 @@ static void assert_connection(test_tls_server_t *server, const char *host,
     assert(getsockname(server->listener.fd, (struct sockaddr *)&address, &address_len) == 0);
 
     // The default TF-PSA-Crypto build has no locks for its global state.
-    pid_t pid = fork();
-    assert(pid >= 0);
+    pid_t pid = fixture_fork();
     if (pid == 0) {
         alarm(5);
         mbedtls_psa_crypto_free();
@@ -553,8 +549,7 @@ static void assert_connection(test_tls_server_t *server, const char *host,
     ws_free(&client);
     assert(!client.connected && !client.upgrade_tail_len && !client.read_deadline_ms);
 finished: ;
-    int status;
-    assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    expect_child_exit(pid, 0);
 }
 
 /* Hostile and unusual framing for the Check for update reply. Each reply is
@@ -726,15 +721,15 @@ int main(int argc, char **argv)
     };
     test_release(&server);
     const unsigned budgets[] = {3 * READ_MS, 5 * READ_MS, DF_WS_PING_TIMEOUT_MS};
-    unsigned initial = open_descriptors();
+    unsigned initial = count_fd_entries(false);
     for (size_t i = 0; i < sizeof(budgets) / sizeof(*budgets); ++i) {
         server.confirmation_ms = budgets[i];
         server.version = MBEDTLS_SSL_VERSION_TLS1_3;
         assert_connection(&server, "localhost", argv[3]);
-        assert(open_descriptors() == initial);
+        assert(count_fd_entries(false) == initial);
         server.version = MBEDTLS_SSL_VERSION_TLS1_2;
         assert_connection(&server, "localhost", argv[3]);
-        assert(open_descriptors() == initial);
+        assert(count_fd_entries(false) == initial);
     }
     server.confirmation_ms = 0;
     assert_connection(&server, "localhost", argv[3]);
@@ -751,23 +746,23 @@ int main(int argc, char **argv)
     assert(!setenv("PATH", "/dev/null", 1));
     /* Each retry follows a refusal. Exercise both TLS versions with peer
      * closes, transport loss and local cancellation in the same client. */
-    unsigned baseline = open_descriptors();
+    unsigned baseline = count_fd_entries(false);
     for (unsigned i = 1; i <= PEER_DISCONNECT_CYCLES + LOCAL_DISCONNECT_CYCLES; ++i) {
         server.cycle = i;
         server.version = (i & 1) ? MBEDTLS_SSL_VERSION_TLS1_2 : MBEDTLS_SSL_VERSION_TLS1_3;
         server.unavailable = true;
         assert_connection(&server, "localhost", argv[3]);
-        assert(open_descriptors() == baseline);
+        assert(count_fd_entries(false) == baseline);
         server.unavailable = false;
         assert_connection(&server, "localhost", argv[3]);
-        assert(open_descriptors() == baseline);
+        assert(count_fd_entries(false) == baseline);
     }
     assert(!chdir(argv[3]) && !chdir("..") && !mkdir("client", 0700) && !chdir("client"));
     server.cert_file = "../trusted/server.crt";
     server.key_file = "../server.key";
     server.sessions = DF_TEST_SESSIONS;
     assert_connection(&server, "localhost", "../trusted");
-    assert(open_descriptors() == baseline);
+    assert(count_fd_entries(false) == baseline);
     mbedtls_psa_crypto_free();
     return 0;
 }

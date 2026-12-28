@@ -2,13 +2,7 @@
 #include "admin_settings.h"
 #include "background_action.h"
 
-#include <assert.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
+#include "../../common/tests/fixture_host.h"
 
 #define PREF "etc/deneb/touch-sound"
 
@@ -64,8 +58,7 @@ int main(void)
     assert(!deneb_touch_sound_set(false) && !fail_sync);
     assert(deneb_touch_sound_enabled() == 1);
     assert(access("etc/deneb/.touch-sound.tmp", F_OK) && errno == ENOENT);
-    int old = open(PREF, O_RDONLY);
-    assert(old >= 0);
+    int old = checked_fd(open(PREF, O_RDONLY));
     fail_sync = 2;
     assert(!deneb_touch_sound_set(false) && !fail_sync);
     char value[2];

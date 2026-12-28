@@ -62,14 +62,12 @@ ui.currentPage = 'control';
 ui.updateMotionState();
 assert.ok(heat.disabled && jog.disabled);
 assert.ok(fields['pause-print-btn'].disabled && fields['resume-print-btn'].disabled);
-ui.updateStatus({...idle, pos_x: 12});
+checkStatusText({...idle, pos_x: 12}, {'motion-pos-x': '12.0'});
 assert.equal(heat.disabled, false);
 assert.equal(jog.disabled, false);
-assert.equal(fields['motion-pos-x'].textContent, '12.0');
-ui.updateStatus({...idle, pos_x: 13, manual_action_allowed: false});
+checkStatusText({...idle, pos_x: 13, manual_action_allowed: false}, {'motion-pos-x': '13.0'});
 assert.equal(announcements, 1);
 assert.equal(jog.disabled, true);
-assert.equal(fields['motion-pos-x'].textContent, '13.0');
 ui.currentPage = 'settings';
 checkStatusText({...idle, status: 'paused', pos_x: 14}, {'status-text': 'paused', 'motion-pos-x': '13.0'});
 context.window = {scrollTo() {}};
@@ -94,8 +92,7 @@ const stale = {...running, connected: false};
 ui.updateStatus(running);
 assert.equal(pageFocus, 1, 'telemetry must leave focus alone');
 assert.ok(!fields['pause-print-btn'].disabled && fields['resume-print-btn'].disabled);
-ui.updateStatus(stale);
-assert.equal(fields['motion-pos-x'].textContent, '--');
+checkStatusText(stale, {'motion-pos-x': '--'});
 assert.ok(heat.disabled && jog.disabled);
 assert.ok(fields['pause-print-btn'].disabled && fields['resume-print-btn'].disabled);
 ui.updateStatus({...running, status: 'paused', is_paused: true});
@@ -246,7 +243,7 @@ assert.ok(states.size === 9 && states.has('pausing') && states.has('aborting'));
 for (const name of catalogs) {
     const strings = JSON.parse(fs.readFileSync(path.join(locales, name), 'utf8'));
     assert.ok(strings['status.heating'] && strings['web.setup.pair'] && strings['web.settings.retry'], name);
-    assert.deepEqual(Object.keys(strings).sort(), Object.keys(require('../www/locales/en.json')).sort());
+    assert.deepEqual(Object.keys(strings).sort(), Object.keys(english).sort());
     if (!name.startsWith('en')) {
         assert.notEqual(strings['web.nav.settings'], 'Settings', name);
         assert.notEqual(strings['web.control.confirm_abort'], 'Are you sure you want to cancel the print?', name);
@@ -261,28 +258,23 @@ for (const name of catalogs) {
         named.add(fields['status-text'].textContent);
     }
     assert.equal(named.size, states.size, name);
-    ui.updateStatus({...idle, plate_waiting: true, manual_action_allowed: true});
+    checkStatusText({...idle, plate_waiting: true, manual_action_allowed: true},
+        {'motion-note': strings['web.control.motion_plate']});
     assert.ok(jog.disabled && !heat.disabled, name);
-    assert.equal(fields['motion-note'].textContent, strings['web.control.motion_plate'], name);
-    ui.updateStatus({...idle, plate_waiting: true, connected: false});
-    assert.equal(fields['motion-note'].textContent, strings['web.control.motion_unavailable'], name);
-    ui.updateStatus({...idle, plate_waiting: false});
+    checkStatusText({...idle, plate_waiting: true, connected: false},
+        {'motion-note': strings['web.control.motion_unavailable']});
+    checkStatusText({...idle, plate_waiting: false}, {'motion-note': strings['web.control.motion_ready']});
     assert.ok(!jog.disabled, name);
-    assert.equal(fields['motion-note'].textContent, strings['web.control.motion_ready'], name);
     ui.currentPage = 'status';
-    ui.updateStatus(heating);
-    assert.equal(fields['status-text'].textContent, strings['status.heating'], name);
-    ui.updateStatus(starting);
+    checkStatusText(heating, {'status-text': strings['status.heating']});
     assert.ok(strings['status.preparing'], name);
-    assert.equal(fields['status-text'].textContent, strings['status.preparing'], name);
+    checkStatusText(starting, {'status-text': strings['status.preparing']});
 
     ui.currentPage = 'about';
     for (const [, key] of ui.pages.about().matchAll(/data-i18n="([^"]+)"/g)) assert.ok(strings[key], key);
     const labels = ['about-identity', 'about-firmware', 'about-machine', 'about-pcb'];
-    for (const id of labels) {
-        assert.ok(ui.pages.about().includes('id="' + id + '"'));
-        fields[id] = {};
-    }
+    for (const id of labels) assert.ok(ui.pages.about().includes('id="' + id + '"'));
+    addFields(labels);
     const report = {...idle, controller_identity: 'complete', machine_type: 'E2',
         firmware: 'Apr 30 2020 12:57:04', pcb_id: 4, pcb_id_valid: true};
     function checkAbout(data, key, ...values) {
@@ -431,6 +423,13 @@ delete fields['jobs-pending'];
 
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
 
+function pendingReply(signal, message, ready) {
+    return new Promise((resolve, reject) => {
+        if (ready) ready(resolve);
+        signal.addEventListener('abort', () => reject(Error(message)));
+    });
+}
+
 async function conflictRefresh() {
     const list = element();
     const client = {
@@ -449,11 +448,14 @@ async function conflictRefresh() {
         get: () => new Promise(resolve => { refresh = resolve; }),
         put: () => new Promise((resolve, reject) => { sent++; fail = reject; })
     };
+    function finishRefresh() {
+        refresh(data);
+        return nextTurn();
+    }
     app.ui.updateJobsPage(data);
     const decision = buttons()[1].onclick();
     app.loadJobs();
-    refresh(data);
-    await nextTurn();
+    await finishRefresh();
     assert.ok(buttons().every(button => button.disabled));
     assert.equal(message(), 'web.files.busy');
     buttons()[0].onclick();
@@ -462,13 +464,11 @@ async function conflictRefresh() {
     fail(Error('lost reply'));
     await decision;
     assert.equal(message(), 'web.files.check');
-    refresh(data);
-    await nextTurn();
+    await finishRefresh();
     assert.equal(message(), 'web.files.check');
     assert.ok(buttons().every(button => button.disabled));
     app.loadJobs();
-    refresh(data);
-    await nextTurn();
+    await finishRefresh();
     assert.ok(buttons().every(button => !button.disabled));
     const cancel = buttons()[0].onclick();
     app.ui.updateJobsPage({...data, conflict_id: 'b'.repeat(64)});
@@ -493,10 +493,7 @@ async function jobsReadFailure() {
         fetch(url, {method, signal}) {
             assert.equal(url, '/api/v1/deneb/print_jobs');
             assert.equal(method, 'GET');
-            return new Promise((resolve, reject) => {
-                reads.push(json => resolve({ok: true, json}));
-                signal.addEventListener('abort', () => reject(Error('aborted')));
-            });
+            return pendingReply(signal, 'aborted', resolve => reads.push(json => resolve({ok: true, json})));
         },
         Deneb: {i18n: {t: key => key}}
     };
@@ -859,9 +856,7 @@ async function checkRecovery(app) {
     let expire;
     context.setTimeout = (fn, ms) => { assert.equal(ms, 10000); expire = fn; return 42; };
     context.clearTimeout = id => assert.equal(id, 42);
-    app.api.request = (method, path, action, signal) => new Promise((resolve, reject) => {
-        signal.addEventListener('abort', () => reject(Error('deadline')));
-    });
+    app.api.request = (method, path, action, signal) => pendingReply(signal, 'deadline');
     const stalled = app.cmd('pause');
     expire();
     await stalled;
@@ -881,10 +876,10 @@ async function checkRecovery(app) {
     await superseded;
     assert.equal(feedback.textContent, '');
     const stops = [];
-    app.api.request = (method, path, action, signal) => new Promise((resolve, reject) => {
+    app.api.request = (method, path, action, signal) => {
         stops.push({method, path, action, signal});
-        signal.addEventListener('abort', () => reject(Error('deadline')));
-    });
+        return pendingReply(signal, 'deadline');
+    };
     const aborting = app.cmdAbort();
     assert.ok(fields['abort-print-btn'].disabled && fields['pause-print-btn'].disabled);
     ui.currentPage = 'status';
@@ -893,11 +888,8 @@ async function checkRecovery(app) {
     app.cmdAbort();
     expire();
     await aborting;
-    assert.equal(stops.length, 1);
-    assert.equal(stops[0].method, 'PUT');
-    assert.equal(stops[0].path, '/print_job/state');
-    assert.equal(stops[0].action, 'abort');
-    assert.equal(stops[0].signal.aborted, true);
+    assert.deepEqual(stops.map(({method, path, action, signal}) => [method, path, action, signal.aborted]),
+        [['PUT', '/print_job/state', 'abort', true]]);
     assert.equal(fields['abort-print-btn'].disabled, false);
     assert.equal(fields['cancel-dismiss'].hidden, false);
     assert.equal(cancelledResult.textContent, app.i18n.t('web.control.cancel_unknown'));
@@ -1231,6 +1223,10 @@ async function settings() {
             assert.equal(card.hidden, false);
             assert.equal(button['aria-pressed'], 'false');
         }
+        async function retryRead() {
+            await readOff();
+            assert.equal(result.textContent, '', 'Retry never shows Saved beside an unconfirmed value');
+        }
         async function readUnavailable() {
             preferences[name] = null;
             await app.loadSettings();
@@ -1246,7 +1242,7 @@ async function settings() {
             await save();
             assert.ok(card.hidden && !retry.hidden);
         }
-        return {card, button, result, save, readOff, readUnavailable, lostReadBack};
+        return {card, button, result, save, retryRead, readUnavailable, lostReadBack};
     }
     const sound = preference('sound', 'touch_sound', () => app.saveTouchSound());
     const policy = preference('policy', 'reject_job_warnings', () => app.saveJobPolicy());
@@ -1351,14 +1347,11 @@ async function settings() {
     await app.saveTouchSound();
     assert.ok(sound.card.hidden && !retry.hidden);
     assert.equal(app.saveTouchSound(), undefined);
-    preferences.sound = false;
-    await app.loadSettings();
+    await sound.retryRead();
     assert.equal(sound.button['aria-disabled'], 'false');
-    assert.equal(sound.button['aria-pressed'], 'false');
     const soundPut = app.api.put;
     await sound.lostReadBack();
-    await sound.readOff();
-    assert.equal(sound.result.textContent, '', 'Retry never shows Saved beside an unconfirmed value');
+    await sound.retryRead();
     app.api.put = soundPut;
     const soundWrites = sounds.length;
     assert.ok(policy.card.hidden);
@@ -1370,10 +1363,11 @@ async function settings() {
         return ++confirmations > 1;
     };
     const policies = [];
+    let keepInstalled = false;
     app.api.put = async (url, value) => {
         assert.equal(url, '/deneb/admin/reject-job-warnings');
         policies.push(value);
-        if (policies.length === 2) return {saved: true, reject_job_warnings: true};
+        if (keepInstalled || policies.length === 2) return {saved: true, reject_job_warnings: true};
         preferences.policy = value === 'on';
         return {saved: true, reject_job_warnings: preferences.policy};
     };
@@ -1405,14 +1399,9 @@ async function settings() {
     assert.equal(policies.length, 4, 'a read timeout never repeats a write');
     context.window.setTimeout = setTimeout;
     app.api.get = getSettings;
-    await policy.readOff();
-    assert.equal(policy.result.textContent, '', 'Retry never shows Saved beside an unconfirmed value');
+    await policy.retryRead();
     // The touchscreen or another browser changes the choice between the write and the read-back.
-    app.api.put = async (url, value) => {
-        assert.equal(url, '/deneb/admin/reject-job-warnings');
-        policies.push(value);
-        return {saved: true, reject_job_warnings: true};
-    };
+    keepInstalled = true;
     await app.saveJobPolicy();
     assert.deepEqual(policies.slice(4), ['on']);
     assert.equal(policy.button['aria-pressed'], 'false', 'the switch shows the installed choice');
@@ -1452,18 +1441,15 @@ async function settings() {
     assert.ok(problem.hidden && !problem.textContent);
     for (const name of catalogs) {
         app.i18n.strings = JSON.parse(fs.readFileSync(path.join(locales, name), 'utf8'));
-        for (cardProblem of ['missing', 'too_small', 'changed', 'read_only', 'no_volume', 'unavailable']) {
+        // A newer printer may name a state this page has no text for.
+        const known = ['missing', 'too_small', 'changed', 'read_only', 'no_volume', 'unavailable'];
+        for (cardProblem of [...known, 'worn_out', 'constructor']) {
             await app.loadSettings();
+            const key = 'web.card.' + (known.includes(cardProblem) ? cardProblem : 'unavailable');
             assert.equal(problem.hidden, false);
             assert.ok(problem.textContent, name);
-            assert.equal(problem.textContent, app.i18n.strings['web.card.' + cardProblem], name + ' ' + cardProblem);
-            assert.equal(problem['data-i18n'], 'web.card.' + cardProblem);
-        }
-        // A newer printer may name a state this page has no text for.
-        for (cardProblem of ['worn_out', 'constructor']) {
-            await app.loadSettings();
-            assert.equal(problem.textContent, app.i18n.strings['web.card.unavailable'], name);
-            assert.equal(problem['data-i18n'], 'web.card.unavailable');
+            assert.equal(problem.textContent, app.i18n.strings[key], name + ' ' + cardProblem);
+            assert.equal(problem['data-i18n'], key);
         }
     }
     app.i18n.strings = spoken;
@@ -1574,10 +1560,7 @@ async function fileRefusal(app, error) {
         post(path, body, signal) {
             assert.equal(path, '/deneb/admin/ack-file-refusal');
             sent.push(body);
-            return new Promise((resolve, reject) => {
-                answer = resolve;
-                signal.addEventListener('abort', () => reject(new Error('no reply')));
-            });
+            return pendingReply(signal, 'no reply', resolve => { answer = resolve; });
         }
     };
     ui.currentPage = 'jobs';
@@ -2082,10 +2065,7 @@ async function profileRead() {
     Deneb.api = {get: (route, abort) => {
         assert.equal(route, '/deneb/admin/profile');
         signal = abort;
-        return new Promise((resolve, reject) => {
-            accept = resolve;
-            signal.addEventListener('abort', () => reject(new Error('aborted')));
-        });
+        return pendingReply(signal, 'aborted', resolve => { accept = resolve; });
     }};
     const connected = () => view.updateProfileButton(view.lastStatus = idle);
     const profile = {brand: '<Studio>', material: 'PETG', color: 'Sea blue', nozzle_mm: '0.6'};
@@ -2400,6 +2380,12 @@ async function passwordMessages() {
                 elements[id].setAttribute(attribute, value);
         }
     }
+    const refused = () => answer(503, {outcome: 'rejected', message: 'Access unchanged'});
+    function changePassword(outcome) {
+        elements['new-password'].value = 'example';
+        reply = outcome;
+        return app.changePassword();
+    }
     const languages = ['nl', 'de', 'fr', 'zh-Hans', 'en'];
     for (const [at, lang] of languages.entries()) {
         const other = languages[(at + 1) % languages.length];
@@ -2424,9 +2410,7 @@ async function passwordMessages() {
         // A change that worked is a status next to the button, never an alert.
         await app.i18n.load(lang);
         open('settings');
-        elements['new-password'].value = 'example';
-        reply = accepted;
-        await app.changePassword();
+        await changePassword(accepted);
         assert.deepEqual(shown(), []);
         const result = elements['auth-result'];
         assert.equal(result.getAttribute('role'), 'status');
@@ -2437,7 +2421,7 @@ async function passwordMessages() {
         // The next attempt drops it for good, whatever its outcome.
         reply = () => {
             assert.equal(result.textContent, '');
-            return answer(503, {outcome: 'rejected', message: 'Access unchanged'});
+            return refused();
         };
         await app.changePassword();
         await app.i18n.load(lang);
@@ -2448,7 +2432,6 @@ async function passwordMessages() {
     // Settings can close, and open again, before the reply arrives. The new
     // page shows no result of the earlier change, also after a switch. A
     // saved change is no error, and a failed one is reported on any page.
-    const refused = () => answer(503, {outcome: 'rejected', message: 'Access unchanged'});
     for (const [from, pages, outcome, alerts] of [
         ['settings', ['about'], accepted, []],
         ['settings', ['about', 'settings'], accepted, []],
@@ -2463,8 +2446,7 @@ async function passwordMessages() {
             elements['setup-password'].value = elements['setup-confirm'].value = 'example';
             await app.setup(true);
         } else {
-            elements['new-password'].value = 'example';
-            await app.changePassword();
+            await changePassword(reply);
         }
         await app.i18n.load('fr');
         assert.deepEqual(shown(), alerts);
@@ -2474,9 +2456,7 @@ async function passwordMessages() {
         assert.equal(line.textContent, '', from + ' confirms on a new Settings page');
 
         // A change made on the new page still gets its own confirmation.
-        elements['new-password'].value = 'example';
-        reply = accepted;
-        await app.changePassword();
+        await changePassword(accepted);
         assert.equal(line.textContent, text('fr', 'web.settings.password_changed'));
     }
 

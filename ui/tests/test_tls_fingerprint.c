@@ -6,16 +6,7 @@
 #include "sha256.h"
 #include "tls_fixture.h"
 
-#include <assert.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 static uint8_t fixture_digest[32];
 
@@ -84,8 +75,7 @@ static tls_fingerprint_result_t from_text(const char *pem, uint8_t digest[32])
 
 static void write_file(const char *path, const char *data, size_t len)
 {
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    assert(fd >= 0);
+    int fd = checked_fd(open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600));
     assert(write(fd, data, len) == (ssize_t)len);
     assert(close(fd) == 0);
 }

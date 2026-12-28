@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
-const {localReply, pollEvery, unusedPort, startService, stopService} = require('./service_fixture.cjs');
+const {localReply, pollEvery, unusedPort, startService, stopService, withFileSync} = require('./service_fixture.cjs');
 const { deflateSync } = require('node:zlib');
 
 const [apiBinary, lighttpd, packagedConfig, cmake, unzip] = process.argv.slice(2);
@@ -22,22 +22,40 @@ const UPLOAD_PATH = '/cluster-api/v1/print_jobs';
 const AUTH_UPLOAD_PATH = '/api/v1/print_job';
 const boundary = 'deneb-host-upload';
 const sockets = new Set();
-const children = [];
-
 const withinDeadline = pollEvery(25, DEADLINE_MS);
 
-function launch(binary, args, cwd, env) {
-    const service = startService(binary, args, cwd, env);
-    children.push(service);
-    return service;
+// Each scenario gets a new API, spool and socket. Keep the proxy scenario's
+// descriptor baseline independent of preview and multipart decoding.
+async function withUploadApi(test) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'du-'));
+    const temp = path.join(root, 'tmp');
+    const children = [];
+    function launch(binary, args, env) {
+        const service = startService(binary, args, root, env);
+        children.push(service);
+        return service;
+    }
+    let api;
+    async function start(message, env) {
+        if (api && !api.stopped) await stopService(api, DEADLINE_MS);
+        api = launch(apiBinary, [], env);
+        // A socket file can exist before its new owner starts listening.
+        await withinDeadline(message, () => api.log.includes('deneb-api: listening on '));
+        return api.child;
+    }
+    try {
+        fs.mkdirSync(temp);
+        fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
+        await test({root, temp, apiSocket: socketAddress(root, 'api.sock'), start, launch, children});
+    } catch (error) {
+        for (const child of children) process.stderr.write(child.log);
+        throw error;
+    } finally {
+        for (const socket of sockets) socket.destroy();
+        await Promise.all(children.map(child => stopService(child, DEADLINE_MS)));
+        fs.rmSync(root, { recursive: true, force: true });
+    }
 }
-
-// The socket file exists before the service just started listens on it.
-function apiListening() {
-    return children.at(-1).log.includes('deneb-api: listening on ');
-}
-
-const stop = service => stopService(service, DEADLINE_MS);
 
 function request(port, pathname, options, onResponse) {
     const req = http.request({
@@ -273,6 +291,11 @@ function startSocketUpload(apiSocket, archive, filename,
         payload.subarray(0, split), payload.subarray(split), authorizations);
 }
 
+function expectQueued(response) {
+    assert.match(response, /^HTTP\/1\.1 200 OK\r\n/);
+    assert.match(response, /Print job already queued/);
+}
+
 function halfClosedUpload(apiSocket, archive, filename) {
     return startSocketUpload(apiSocket, archive, filename).finish();
 }
@@ -347,8 +370,7 @@ async function assertResponsive(port, clients, advanceStatus, phase) {
     if (failures.length) throw new AggregateError(failures, 'Status stalled ' + phase);
 }
 
-async function main() {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'du-'));
+async function testProxy({root, temp, apiSocket, start, launch, children}) {
     let statusRevision = 1;
     function advanceStatus() {
         ++statusRevision;
@@ -374,11 +396,8 @@ async function main() {
         return pid;
     }
     try {
-        const temp = path.join(root, 'tmp');
         const pendingJob = path.join(temp, 'deneb-cluster-print-job.json');
         const spool = path.join(root, 'spool');
-        const apiSocket = socketAddress(root, 'api.sock');
-        fs.mkdirSync(temp);
         execFileSync('mkfifo', [releaseExtraction]);
         releaseFd = fs.openSync(releaseExtraction, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
         const bin = path.join(root, 'bin');
@@ -398,7 +417,6 @@ async function main() {
         ].join('\n'), { mode: 0o700 });
         fs.mkdirSync(path.join(root, '3D'));
         fs.mkdirSync(path.join(root, 'Metadata'));
-        fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
         // Keep the compressed upload larger than the API's receive chunk.
         const comments = Array.from({ length: 512 }, (_, index) =>
             ';' + createHash('sha256').update(String(index)).digest('hex') + '\n');
@@ -422,7 +440,7 @@ async function main() {
             .replaceAll('"/var/run/deneb-api.sock"', JSON.stringify(apiSocket));
         fs.writeFileSync(config, isolatedConfig + '\nserver.upload-dirs = (' + JSON.stringify(temp) + ')\n');
 
-        const api = launch(apiBinary, [], root, {
+        const api = await start('deneb-api socket did not start', {
             ...process.env,
             PATH: bin + path.delimiter + process.env.PATH,
             DENEB_REAL_UNZIP: unzip,
@@ -430,9 +448,8 @@ async function main() {
             DENEB_DELAY_EXTRACTION: delayExtraction,
             DENEB_EXTRACTION_STARTED: extractionStarted,
             DENEB_RELEASE_EXTRACTION: releaseExtraction
-        }).child;
-        await withinDeadline('deneb-api socket did not start', apiListening);
-        const proxy = launch(lighttpd, ['-D', '-f', config], root).child;
+        });
+        const proxy = launch(lighttpd, ['-D', '-f', config]).child;
         await withinDeadline('lighttpd did not start listening', () => children[1].log.includes('server started'));
         assert.equal((await get(port, STATUS_PATH)).code, 200);
         await withinDeadline('REST client socket did not close', () => sockets.size === 0);
@@ -440,7 +457,8 @@ async function main() {
         const atBaseline = owner => sockets.size === 0 &&
             [process.pid, owner.pid, proxy.pid].every((pid, index) => countDescriptors(pid) === baseline[index]);
 
-        let clients = Array.from({ length: SSE_CLIENTS }, () => liveStatus(port));
+        const streams = token => Array.from({ length: SSE_CLIENTS }, () => liveStatus(port, token));
+        let clients = streams();
         await withinDeadline('Four SSE streams did not deliver initial status and ping through lighttpd', () =>
             clients.every((client) => {
                 if (client.error) throw client.error;
@@ -450,7 +468,7 @@ async function main() {
         assert.ok(active[0] >= baseline[1] + SSE_CLIENTS, 'API accepted four SSE clients');
 
         const owner = fs.statSync(apiSocket).ino;
-        const secondOwner = launch(apiBinary, [], root);
+        const secondOwner = launch(apiBinary, []);
         await withinDeadline('A second API owner remained alive', () => secondOwner.stopped);
         assert.equal(secondOwner.child.exitCode, 1);
         assert.match(secondOwner.log, /failed to create listen socket/);
@@ -499,13 +517,10 @@ async function main() {
         const cancelledPid = await blockedExtractor();
         assert.deepEqual(fs.readdirSync(temp), []);
         const [receiveSpool] = receiveBodies(api.pid);
-        const bodyFd = fs.openSync(receiveSpool, 'r');
-        try {
+        withFileSync(receiveSpool, 'r', bodyFd => {
             assert.equal(fs.fstatSync(bodyFd).nlink, 0);
             assert.deepEqual(fs.readFileSync(bodyFd), archive);
-        } finally {
-            fs.closeSync(bodyFd);
-        }
+        });
         const [staged, ...otherSpoolEntries] = fs.readdirSync(spool);
         assert.deepEqual(otherSpoolEntries, []);
         assert.match(staged, /^\.upload-/);
@@ -585,9 +600,7 @@ async function main() {
         }
         assert.equal(fs.readFileSync(path.join(spool, 'completed.gcode'), 'utf8'), gcode);
 
-        const halfClosed = await halfClosedUpload(apiSocket, archive, 'completed.ufp');
-        assert.match(halfClosed, /^HTTP\/1\.1 200 OK\r\n/);
-        assert.match(halfClosed, /Print job already queued/);
+        expectQueued(await halfClosedUpload(apiSocket, archive, 'completed.ufp'));
 
         // Change from Open Access while a Web job is being prepared and
         // a Cura job is still being received. Only Cura may finish.
@@ -610,7 +623,7 @@ async function main() {
         fs.unlinkSync(delayExtraction);
         assert.match(await cura.finish(), /^HTTP\/1\.1 200 OK\r\n/);
         assert.deepEqual(fs.readdirSync(spool), ['completed.gcode']);
-        clients = Array.from({ length: SSE_CLIENTS }, () => liveStatus(port, credentials.token));
+        clients = streams(credentials.token);
 
         const loginBody = JSON.stringify({ password });
         const split = stagedRequest(apiSocket, 'POST /api/v1/deneb/auth HTTP/1.1\r\n' +
@@ -626,10 +639,13 @@ async function main() {
             Buffer.from(loginBody.slice(0, 5)), Buffer.from(loginBody.slice(5)));
         await withinDeadline('JSON login did not enter the spooled POST path', uploadedBodyExists);
         await assertResponsive(port, clients, advanceStatus, 'during the spooled JSON login');
-        const loginReply = await login.finish();
-        assert.match(loginReply, /^HTTP\/1\.1 200 OK\r\n/);
-        const { token } = JSON.parse(loginReply.slice(loginReply.indexOf('\r\n\r\n') + 4));
-        assert.ok(token);
+        function sessionToken(reply) {
+            assert.match(reply, /^HTTP\/1\.1 200 OK\r\n/);
+            const { token } = JSON.parse(reply.slice(reply.indexOf('\r\n\r\n') + 4));
+            assert.ok(token);
+            return token;
+        }
+        const token = sessionToken(await login.finish());
         const bearer = 'Bearer ' + token;
         const authorizedUpload = (authorizations) => startSocketUpload(
             apiSocket, archive, 'completed.ufp', { pathname: AUTH_UPLOAD_PATH, authorizations });
@@ -643,9 +659,7 @@ async function main() {
         await withinDeadline('Eight partial uploads did not reach the API', () =>
             receiveBodies(api.pid).length === 8);
         await assertResponsive(port, clients, advanceStatus, 'with eight pending multipart uploads');
-        const accepted = await uploads[0].finish();
-        assert.match(accepted, /^HTTP\/1\.1 200 OK\r\n/);
-        assert.match(accepted, /Print job already queued/);
+        expectQueued(await uploads[0].finish());
         const rejected = await uploads[1].finish();
         assert.match(rejected, /^HTTP\/1\.1 401 Unauthorized\r\n/);
         for (const upload of uploads.slice(2)) upload.cancel();
@@ -654,9 +668,7 @@ async function main() {
             fs.readdirSync(temp).sort().join() === pendingFiles.join());
 
         const digest = await digestAuthorization(rejected, password);
-        const digestAccepted = await authorizedUpload([digest]).finish();
-        assert.match(digestAccepted, /^HTTP\/1\.1 200 OK\r\n/);
-        assert.match(digestAccepted, /Print job already queued/);
+        expectQueued(await authorizedUpload([digest]).finish());
         const challenge = await authorizedUpload([]).finish();
         assert.match(challenge, /^HTTP\/1\.1 401 Unauthorized\r\n/);
         const badDigest = await digestAuthorization(challenge, randomBytes(16).toString('hex'));
@@ -677,15 +689,15 @@ async function main() {
             assert.ok(Buffer.from(response.data).equals(Buffer.from(expected)), 'byte-exact locale response');
             assert.deepEqual(JSON.parse(response.data), JSON.parse(expected));
         }
-        await withinDeadline('Locale proxy sockets did not close', () =>
-            countDescriptors(api.pid) === active[0] && sockets.size === SSE_CLIENTS);
+        const localeSockets = extra =>
+            countDescriptors(api.pid) === active[0] + extra && sockets.size === SSE_CLIENTS + extra;
+        await withinDeadline('Locale proxy sockets did not close', () => localeSockets(0));
 
         const fullLocale = Buffer.from(localeBody(65536));
         const paused = pausedLocale(apiSocket);
         await paused.started;
         await assertResponsive(port, clients, advanceStatus, 'while a locale reader paused');
-        await withinDeadline('Paused reader did not retain the pending API response', () =>
-            countDescriptors(api.pid) === active[0] + 1 && sockets.size === SSE_CLIENTS + 1);
+        await withinDeadline('Paused reader did not retain the pending API response', () => localeSockets(1));
         const received = await paused.finish();
         const headerEnd = received.indexOf('\r\n\r\n');
         assert.ok(headerEnd > 0);
@@ -699,8 +711,7 @@ async function main() {
         const abandoned = pausedLocale(apiSocket);
         await abandoned.started;
         abandoned.disconnect();
-        await withinDeadline('Paused responses did not release their sockets', () =>
-            countDescriptors(api.pid) === active[0] && sockets.size === SSE_CLIENTS);
+        await withinDeadline('Paused responses did not release their sockets', () => localeSockets(0));
 
         // No client-side timers. Only the server can release these three descriptors.
         const stalled = pausedLocale(apiSocket, 0);
@@ -728,7 +739,7 @@ async function main() {
         reconnected.close();
         await withinDeadline('Reconnected SSE stream did not release its descriptors', () => atBaseline(api));
 
-        const beforeRestart = Array.from({ length: SSE_CLIENTS }, () => liveStatus(port, token));
+        const beforeRestart = streams(token);
         await assertResponsive(port, beforeRestart, advanceStatus, 'before API restart');
         armExtraction();
         const terminating = startUpload(port, archive, 'shutdown-finalization.ufp');
@@ -743,18 +754,14 @@ async function main() {
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         assert.deepEqual(fs.readdirSync(spool), ['completed.gcode']);
 
-        const restarted = launch(apiBinary, [], root).child;
-        await withinDeadline('Authenticated deneb-api socket did not start', apiListening);
+        const restarted = await start('Authenticated deneb-api socket did not start');
         const unauthorized = await get(port, '/api/v1/auth/verify');
         assert.equal(unauthorized.code, 401);
         assert.match(unauthorized.headers['www-authenticate'], /^Digest realm="[^"]+", nonce="[a-f0-9]+", qop="auth"$/);
         assert.deepEqual(JSON.parse(unauthorized.data), { message: 'Unauthorized' });
         const session = await startSocketPost(apiSocket, '/api/v1/deneb/auth', 'application/json',
             Buffer.from(loginBody), Buffer.alloc(0)).finish();
-        assert.match(session, /^HTTP\/1\.1 200 OK\r\n/);
-        const restored = JSON.parse(session.slice(session.indexOf('\r\n\r\n') + 4));
-        assert.ok(restored.token);
-        const afterRestart = Array.from({ length: SSE_CLIENTS }, () => liveStatus(port, restored.token));
+        const afterRestart = streams(sessionToken(session));
         await assertResponsive(port, afterRestart, advanceStatus, 'after API restart');
         for (const client of afterRestart) client.close();
         await withinDeadline('Restarted stack did not return to idle', () => atBaseline(restarted));
@@ -768,42 +775,11 @@ async function main() {
         assert.equal(restarted.signalCode, 'SIGKILL');
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         assert.equal(fs.readFileSync(path.join(spool, 'completed.gcode'), 'utf8'), gcode);
-    } catch (error) {
-        for (const child of children) process.stderr.write(child.log);
-        throw error;
     } finally {
         if (releaseFd !== undefined) {
             fs.writeSync(releaseFd, 'continue\n');
             fs.closeSync(releaseFd);
         }
-        for (const socket of sockets) socket.destroy();
-        await Promise.all(children.map(stop));
-        fs.rmSync(root, { recursive: true, force: true });
-    }
-}
-
-// Preview decoding has separate fixtures so the proxy cancellation test keeps
-// its original request sizes, connection sequence, and descriptor baseline.
-async function withUploadApi(test) {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'du-'));
-    const temp = path.join(root, 'tmp');
-    let api;
-    async function start(message, env = process.env) {
-        if (api) await stop(api);
-        api = launch(apiBinary, [], root, env);
-        await withinDeadline(message, apiListening);
-    }
-    try {
-        fs.mkdirSync(temp);
-        fs.writeFileSync(path.join(root, 'web-auth.conf'), 'setup_complete=1\nauth_disabled=1\n');
-        await test({root, temp, apiSocket: socketAddress(root, 'api.sock'), start});
-    } catch (error) {
-        if (api) process.stderr.write(api.log);
-        throw error;
-    } finally {
-        for (const socket of sockets) socket.destroy();
-        if (api) await stop(api);
-        fs.rmSync(root, { recursive: true, force: true });
     }
 }
 
@@ -997,7 +973,8 @@ async function testMultipartFileRange({root, temp, apiSocket, start}) {
     assert.equal(pending[0].status, 'wait_user_action');
 }
 
-main().then(() => withUploadApi(testThumbnailUploads)).then(() => withUploadApi(testMultipartFileRange)).catch((error) => {
-    console.error(error);
-    process.exitCode = 1;
-});
+withUploadApi(testProxy).then(() => withUploadApi(testThumbnailUploads))
+    .then(() => withUploadApi(testMultipartFileRange)).catch((error) => {
+        console.error(error);
+        process.exitCode = 1;
+    });

@@ -1,17 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "admin_settings.h"
+#include "../../common/tests/fixture_host.h"
 #ifdef TEST_PANEL_FINGERPRINT
 #include "tls_fingerprint.h"
-#include <errno.h>
-#include <fcntl.h>
 #include <signal.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <sys/file.h>
-#include <sys/stat.h>
-#include <unistd.h>
 #endif
-#include <string.h>
 
 #ifdef TEST_PANEL_FINGERPRINT
 static volatile sig_atomic_t cancelled;

@@ -5,12 +5,11 @@
 #undef main
 #include "api_deneb.h"
 #include "background_action.h"
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 #include <dirent.h>
 #include <linux/magic.h>
 #include <sys/statvfs.h>
 #include <sys/vfs.h>
-#include <sys/wait.h>
 
 static int storage_fd;
 enum { BLOCK_BYTES = 4096, RESERVE_BLOCKS = 1024 * 1024 / BLOCK_BYTES };
@@ -234,8 +233,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
 {
     /* Synthetic ZIP directory only. Its compressed body fits in one
      * block, but the declared model requires two. Never run unzip. */
-    FILE *file = fopen("multipart", "wb");
-    assert(file);
+    FILE *file = fixture_stream("multipart", "wb");
     fputs("--body\r\nContent-Disposition: form-data; name=\"file\"; filename=\"job.ufp\"\r\n\r\n", file);
     unsigned char hdr[46] = {'P','K',1,2, [24] = 1, [25] = 16, [28] = 14};
     unsigned char end[22] = {'P','K',5,6};
@@ -245,8 +243,7 @@ static void check_ufp_space(unsigned blocks, bool enough)
     fputs("\r\n--body--\r\n", file);
     assert(!fclose(file));
     assert(!mkdir("card", 0700));
-    storage_fd = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(storage_fd >= 0);
+    storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     api_print_upload_t upload = { .volume_fd = storage_fd, .spool_fd = -1 };
     free_blocks = blocks;
     extracts = 0;
@@ -488,8 +485,7 @@ static int receive(api_print_upload_t *upload, const char *name, const char *gco
 static void open_card(void)
 {
     assert(!mkdir("card", 0700) && !mkdir(DENEB_PRINT_JOB_SPOOL_DIR, 0755));
-    storage_fd = open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(storage_fd >= 0);
+    storage_fd = checked_fd(open("card", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
 }
 
 #define OLD_JOB "; old\n"
@@ -516,8 +512,7 @@ static void check_interrupted(enum crash step, bool existing)
     open_card();
     free_blocks = RESERVE_BLOCKS + 1;
     if (existing) put(JOB, OLD_JOB);
-    pid_t api = fork();
-    assert(api >= 0);
+    pid_t api = fixture_fork();
     if (!api) {
         api_print_upload_t upload;
         crash = step;
@@ -527,8 +522,7 @@ static void check_interrupted(enum crash step, bool existing)
         crash_at(ROLLED_BACK);
         _exit(1);
     }
-    int status;
-    assert(waitpid(api, &status, 0) == api && WIFEXITED(status) && !WEXITSTATUS(status));
+    expect_child_exit(api, 0);
     if (step < STAGED) assert(!unlink("multipart"));
     const char *saved = step == PUBLISHED ? NEW_JOB : existing ? OLD_JOB : NULL;
     assert(hidden_uploads(false) == (step != BEFORE_FOLDER));

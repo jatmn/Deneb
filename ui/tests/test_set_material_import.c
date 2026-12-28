@@ -4,9 +4,8 @@
 #undef NDEBUG
 #include "settings_fixture.h"
 #include "lvgl_fixture.h"
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 #include <pthread.h>
-#include <stdbool.h>
 
 /* The screen detaches its worker. Keep it joinable instead, so the test can
  * wait until the worker has published its last state change. */
@@ -22,10 +21,6 @@ static int keep_worker(pthread_t thread)
 #define pthread_detach(thread) keep_worker(thread)
 #include "../src/screens/screen_set_material.c"
 #undef pthread_detach
-
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 lv_font_t deneb_font_12;
 lv_font_t deneb_font_14;

@@ -4,13 +4,9 @@
 #include "status_state.h"
 #include "motion_sender.h"
 
-#include <assert.h>
-#include <errno.h>
-#include <fcntl.h>
+#include "../../common/tests/fixture_host.h"
 #include <math.h>
-#include <string.h>
 #include <sys/socket.h>
-#include <unistd.h>
 
 static void expect_quiet(int fd)
 {

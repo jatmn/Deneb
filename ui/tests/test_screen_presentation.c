@@ -19,15 +19,10 @@
 #include "../../common/tests/fixture_file.h"
 #include "lvgl_fixture.h"
 
-#include <assert.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdatomic.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
 
 extern const screen_ops_t screen_print;
 extern const screen_ops_t screen_print_conflict;

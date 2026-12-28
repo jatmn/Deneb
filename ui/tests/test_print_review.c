@@ -10,16 +10,11 @@
 #include "fat_fixture.h"
 #include "lvgl_fixture.h"
 
-#include <assert.h>
+#include "../../common/tests/fixture_host.h"
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/file.h>
-#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
-#include <unistd.h>
 
 static lv_obj_t *covering_page(void) { return lv_obj_create(lv_screen_active()); }
 const screen_ops_t screen_material = { .name = "menu.material", .create = covering_page, .show_back = true };
@@ -73,8 +68,7 @@ uint64_t deneb_sd_offer_replacement(void) { return 0; }
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token) { abort(); }
 static int card_lock(int mode)
 {
-    int fd = open("maintenance.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    assert(fd >= 0);
+    int fd = checked_fd(open("maintenance.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600));
     if (flock(fd, mode | LOCK_NB)) {
         close(fd);
         return -1;

@@ -13,7 +13,6 @@
 #include "service.h"
 #include "status_state.h"
 #include "../../common/tests/fixture_file.h"
-#include <assert.h>
 #include <sys/mman.h>
 #include <sys/sysmacros.h>
 
@@ -281,8 +280,7 @@ static void forget_job(void)
 
 int main(void)
 {
-    char tmp[] = "./marker-XXXXXX";
-    assert(mkdtemp(tmp) && !chdir(tmp));
+    char *tmp = fixture_workdir("./marker");
     shared = mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     assert(shared != MAP_FAILED);
     atomic_store(&shared->startable, 1);
@@ -303,8 +301,7 @@ int main(void)
         put(files[i][0], files[i][1]);
     int commands[2], result;
     assert(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, commands));
-    pid_t child = fork();
-    assert(child >= 0);
+    pid_t child = fixture_fork();
     if (!child) {
         close(commands[0]);
         run_service(commands[1]);

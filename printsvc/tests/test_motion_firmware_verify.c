@@ -7,22 +7,13 @@
 #undef NDEBUG
 #include <asm/ioctls.h>
 #include <asm/termbits.h>
-#include <assert.h>
-#include <errno.h>
-#include <fcntl.h>
+#include "../../common/tests/fixture_host.h"
 #include <poll.h>
 #include <signal.h>
-#include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
 #include <time.h>
-#include <unistd.h>
 
 static const char valid_image[] =
     ":020000040003F7\r\n"    /* Extended linear address 0x30000. */
@@ -637,8 +628,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         expect_readback(fd, &seq, 281);
         if (mode == SIM_INSTALLED_RACE || mode == SIM_INSTALLED_STAGE_RACE) {
             /* Install a competing entry before the verifier can publish. */
-            int dir = open(cache_path, O_RDONLY | O_DIRECTORY);
-            assert(dir >= 0);
+            int dir = checked_fd(open(cache_path, O_RDONLY | O_DIRECTORY));
             const char *name = mode == SIM_INSTALLED_RACE ?
                 "receipt-dir/motion-controller-firmware.sha256" :
                 "receipt-dir/.motion-controller-firmware.sha256.new";
@@ -957,8 +947,7 @@ static pid_t start_socket(socket_fds_t *fds, const char *binary, const char *con
 {
     if (cache_mode == CACHE_PIPE)
         assert(pipe(fds->receipt) == 0);
-    pid_t child = fork();
-    assert(child >= 0);
+    pid_t child = fixture_fork();
     if (!child) {
         close(fds->peer[0]);
         close(fds->output[0]);
@@ -1060,8 +1049,7 @@ static int open_test_pty(const char **slave_name, int *shared_slave)
     assert(unlockpt(master) == 0);
     *slave_name = ptsname(master);
     assert(*slave_name != NULL);
-    int slave = open(*slave_name, O_RDWR | O_NOCTTY);
-    assert(slave >= 0);
+    int slave = checked_fd(open(*slave_name, O_RDWR | O_NOCTTY));
     configure_pty_raw(slave);
     if (shared_slave)
         *shared_slave = slave;
@@ -1096,8 +1084,7 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
     if (attach_reset)
         open_reset_line(reset_pipe);
 
-    pid_t child = fork();
-    assert(child >= 0);
+    pid_t child = fixture_fork();
     if (child == 0) {
         close(master);
         close(output[0]);
@@ -1150,17 +1137,14 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
     }
 
     if (sim_mode == SIM_PTY_PROBE_BROKEN_PIPE) {
-        int status;
-        assert(waitpid(child, &status, 0) == child);
-        assert(WIFEXITED(status) && WEXITSTATUS(status) == exit_code);
+        expect_child_exit(child, exit_code);
     } else {
         collect_child(child, output[0], expected, exit_code, true);
     }
 
     /* Verify original TTY termios2 settings were restored before exit. */
     if (!hold_printsvc_lock && master >= 0 && exit_code != POWER_CUT) {
-        int slave_check = open(slave_name, O_RDWR | O_NOCTTY);
-        assert(slave_check >= 0);
+        int slave_check = checked_fd(open(slave_name, O_RDWR | O_NOCTTY));
         struct termios2 tio;
         assert(ioctl(slave_check, TCGETS2, &tio) == 0);
         if (sim_mode == SIM_STOCK_UART_FAILURE || sim_mode == SIM_INSTALLED_UART_FAILURE)
@@ -1210,8 +1194,7 @@ static void run_pty_case(const pty_fixture_t *peer, const char *sync_fault,
 
 static void write_image(const char *path, const char *image, size_t size)
 {
-    FILE *file = fopen(path, "wb");
-    assert(file);
+    FILE *file = fixture_stream(path, "wb");
     assert(fwrite(image, 1, size, file) == size);
     assert(fclose(file) == 0);
 }
@@ -1238,15 +1221,13 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
     if (reset_dir) {
         int len = snprintf(reset_file, sizeof(reset_file), "%s/deneb-reset-XXXXXX", reset_dir);
         assert(len > 0 && (size_t)len < sizeof(reset_file));
-        rfd = mkstemp(reset_file);
-        assert(rfd >= 0);
+        rfd = checked_fd(mkstemp(reset_file));
     }
 
     int output[2], ready[2];
     assert(pipe(output) == 0);
     assert(pipe2(ready, O_CLOEXEC) == 0);
-    pid_t owner = fork();
-    assert(owner >= 0);
+    pid_t owner = fixture_fork();
     if (!owner) {
         close(master);
         close(output[0]);
@@ -1270,8 +1251,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
     if (!reset_dir) {
         int other[2];
         assert(pipe(other) == 0);
-        pid_t contender = fork();
-        assert(contender >= 0);
+        pid_t contender = fixture_fork();
         if (!contender) {
             close(master);
             close(output[0]);
@@ -1293,8 +1273,7 @@ static void check_verifier_lock(const char *binary, const char *image_path, cons
 
     if (reset_dir) {
         /* Seekable reset file must have been rewritten at offset 0 with released level '1'. */
-        int check_fd = open(reset_file, O_RDONLY);
-        assert(check_fd >= 0);
+        int check_fd = checked_fd(open(reset_file, O_RDONLY));
         char reset_buf[4] = { 0 };
         assert(read(check_fd, reset_buf, sizeof(reset_buf)) == 1 && reset_buf[0] == '1');
         assert(close(check_fd) == 0);
@@ -1321,8 +1300,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     char dir[] = "/tmp/deneb-installed-XXXXXX";
     assert(mkdtemp(dir));
     char hash[65];
-    int root = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(root >= 0);
+    int root = checked_fd(open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     const char *refused = "Cannot create first controller receipt\n";
     const char *exists = "Controller receipt or staging file already exists\n";
     const pty_fixture_t installed = {binary, args, hex, dir, true};

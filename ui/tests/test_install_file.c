@@ -10,10 +10,7 @@
 #include "../../common/print/install_file_verify.c"
 #include "../../common/print/install_file_usign.c"
 
-#include <assert.h>
-#include <fcntl.h>
-#include <stdio.h>
-#include <stdlib.h>
+#include "../../common/tests/fixture_host.h"
 
 static void payload(const char *board)
 {
@@ -105,8 +102,7 @@ static enum install_file_kind identify_from(const char *name, off_t fail_at)
 
 static enum install_file_kind classify_named(const char *name, const struct install_file_verifier *verifier)
 {
-    int fd = open(name, O_RDONLY | O_CLOEXEC);
-    assert(fd >= 0);
+    int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
     enum install_file_kind kind = install_file_classify(fd, verifier, NULL);
     assert(!close(fd));
     return kind;
@@ -166,8 +162,7 @@ static void check_crc(void)
 
 static const char *classify_reason(const char *name, struct install_file_report *report)
 {
-    int fd = open(name, O_RDONLY | O_CLOEXEC);
-    assert(fd >= 0);
+    int fd = checked_fd(open(name, O_RDONLY | O_CLOEXEC));
     install_file_classify(fd, &trusted, report);
     assert(!close(fd));
     return report->reason ? report->reason : "";
@@ -309,8 +304,7 @@ static const char *profile_reason(const char *json)
 {
     payload_profile(json, 0);
     store("profile.bin");
-    int fd = open("profile.bin", O_RDONLY | O_CLOEXEC);
-    assert(fd >= 0);
+    int fd = checked_fd(open("profile.bin", O_RDONLY | O_CLOEXEC));
     const char *reason = install_file_check_layout(fd, used, NULL);
     assert(!close(fd));
     return reason;
@@ -473,8 +467,7 @@ static void check_unknown(void)
         reset();
         put(texts[i], strlen(texts[i]));
         store("file.gcode");
-        int fd = open("file.gcode", O_RDONLY | O_CLOEXEC);
-        assert(fd >= 0);
+        int fd = checked_fd(open("file.gcode", O_RDONLY | O_CLOEXEC));
         assert(install_file_classify(fd, &trusted, NULL) == INSTALL_FILE_UNKNOWN);
         assert(!close(fd));
     }
@@ -498,8 +491,7 @@ static void check_change(void)
     signed_update("ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.4");
     grow_fd = write_file("changing.deneb", data, used);
     const struct install_file_verifier changing = {verify_then_grow, (void *)key};
-    int fd = open("changing.deneb", O_RDONLY | O_CLOEXEC);
-    assert(fd >= 0);
+    int fd = checked_fd(open("changing.deneb", O_RDONLY | O_CLOEXEC));
     assert(install_file_classify(fd, &changing, NULL) == INSTALL_FILE_UNKNOWN);
     assert(!close(fd) && !close(grow_fd));
 }
@@ -530,8 +522,7 @@ static bool usign_run(const char *status, const uint8_t signature[64], bool *err
     write_text("usign-status", status);
     unlink("usign-message");
     struct install_file_usign usign = {"./usign", "usign.pub", false};
-    int fd = open("signed.bin", O_RDONLY | O_CLOEXEC);
-    assert(fd >= 0);
+    int fd = checked_fd(open("signed.bin", O_RDONLY | O_CLOEXEC));
     bool ok = install_file_usign_verify(&usign, fd, 100000, signature);
     assert(!close(fd));
     *error = usign.error;
@@ -590,8 +581,7 @@ static void check_usign(void)
     memset(high + 32, 0xff, 32);
     assert(!usign_run("0", high, &error) && !error && access("usign-message", F_OK));
     /* A read error while the message is sent. */
-    int fd = open("signed.bin", O_RDONLY | O_CLOEXEC);
-    assert(fd >= 0);
+    int fd = checked_fd(open("signed.bin", O_RDONLY | O_CLOEXEC));
     struct install_file_usign usign = {"./usign", "usign.pub", false};
     write_text("usign-status", "0");
     fail_fd = fd;
@@ -641,8 +631,7 @@ static void check_usign(void)
 
 int main(void)
 {
-    char directory[] = "./install-file-XXXXXX";
-    assert(mkdtemp(directory) && !chdir(directory));
+    char *directory = fixture_workdir("./install-file");
     check_crc();
     check_deneb();
     check_openwrt();

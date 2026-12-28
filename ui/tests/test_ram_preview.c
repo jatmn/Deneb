@@ -14,15 +14,10 @@ static void thumbnail_published(void);
 #include "usb_media.h"
 #include "lvgl_fixture.h"
 
-#include <assert.h>
 #include <dirent.h>
-#include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdatomic.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/wait.h>
 #include <time.h>
 
 static unsigned inspections;
@@ -66,8 +61,7 @@ pid_t __wrap_waitpid(pid_t pid, int *status, int options)
 
 static void check_failed_wait(int error)
 {
-    pid_t pid = fork();
-    assert(pid >= 0);
+    pid_t pid = fixture_fork();
     if (!pid) {
         alarm(5);
         for (;;)

@@ -3,8 +3,7 @@
  * worker here with a simulated card and the real upload reserve. */
 #include "../src/api_admin.c"
 #include "diagnostics_log_extract.h"
-#include <assert.h>
-#include <stdlib.h>
+#include "../../common/tests/fixture_host.h"
 #include <sys/statvfs.h>
 
 static int lease_result, acquisitions, readings;
@@ -22,8 +21,7 @@ int deneb_sd_acquire_action(deneb_sd_lease_t *lease, bool enroll)
     ++acquisitions;
     if (lease_result) return lease_result;
     assert(volume < 0);
-    volume = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(volume >= 0);
+    volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     lease->volume = volume;
     lease->lock = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     assert(lease->lock >= 0 && !flock(lease->lock, LOCK_SH | LOCK_NB));
@@ -105,8 +103,7 @@ static void select_file(http_response_t *resp)
 
 static void check_files(void)
 {
-    char root[] = "files-XXXXXX";
-    assert(mkdtemp(root) && !chdir(root));
+    char *root = fixture_workdir("files");
     assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0700));
     assert(!close(open("receipt", O_CREAT | O_WRONLY, 0600)));
     int file = open(path, O_CREAT | O_WRONLY, 0600);
@@ -264,8 +261,7 @@ int main(void)
     check_storage(258, "{\"free_bytes\":8192}");
     /* The browser refuses a file above this reading and sends nothing, so
      * the reading itself must clear a leftover, but never a held upload. */
-    char root[] = "space-XXXXXX";
-    assert(mkdtemp(root) && !chdir(root));
+    char *root = fixture_workdir("space");
     assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0755) && !mkdir(LEFTOVER, 0700));
     assert(!close(open(LEFTOVER "/job", O_CREAT | O_WRONLY, 0600)));
     int upload = open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY);

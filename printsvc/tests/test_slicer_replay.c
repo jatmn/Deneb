@@ -6,11 +6,7 @@
 #include "gcode_stream.h"
 #include "print_job_review.h"
 
-#include <assert.h>
-#include <stdbool.h>
-#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
+#include "../../common/tests/fixture_host.h"
 
 static const char pla[] = "506c9f0d-e3aa-4bd4-b2d2-23e2425b1aa9";
 

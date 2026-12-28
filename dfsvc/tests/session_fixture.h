@@ -58,8 +58,8 @@ static int session_poll(zmq_pollitem_t *items, int count, long timeout)
     if (!sessions_left || count != 1 || timeout <= 0)
         return zmq_poll(items, count, timeout);
     session_ms += timeout;
-    if (!retry_fds) retry_fds = open_descriptors();
-    assert(open_descriptors() == retry_fds);
+    if (!retry_fds) retry_fds = count_fd_entries(false);
+    assert(count_fd_entries(false) == retry_fds);
     char state[80];
     FILE *fp = fopen(DF_STATUS_FILE, "r");
     assert(fp && fgets(state, sizeof(state), fp) && !fclose(fp));
@@ -155,8 +155,7 @@ static void serve_session(mbedtls_ssl_context *ssl, unsigned left)
 static void run_sessions(const char *port, unsigned count)
 {
     assert(!setenv("PATH", ".", 1));
-    FILE *uci = fopen("uci", "w");
-    assert(uci);
+    FILE *uci = fixture_stream("uci", "w");
     fprintf(uci, "#!/bin/sh\ncase \"$3\" in\n"
             "ultimaker.option.digitalfactory_url) echo wss://localhost:%s/ ;;\n"
             "ultimaker.option.cluster_id) if [ \"$2\" = delete ]; then : > unpaired;\n"
@@ -169,10 +168,8 @@ static void run_sessions(const char *port, unsigned count)
     /* A rename opens the saved files that it replaces. */
     static const char *const saved[] = {"config/ultimaker", "config/system", "config/network"};
     assert(!mkdir("config", 0700));
-    for (size_t i = 0; i < 3; ++i) {
-        FILE *config = fopen(saved[i], "w");
-        assert(config && !fclose(config));
-    }
+    for (size_t i = 0; i < 3; ++i)
+        assert(!fclose(fixture_stream(saved[i], "w")));
     assert(!symlink("uci", "hostname") && !symlink("uci", "ip") && !symlink("uci", "awk"));
     strcpy(status_path, "status");
     create_pair_request();

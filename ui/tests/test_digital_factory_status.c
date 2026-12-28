@@ -4,8 +4,7 @@
 #define DF_STATUS_FILE "status"
 #include "../src/screens/screen_digital_factory.c"
 
-#include <assert.h>
-#include <sys/stat.h>
+#include "../../common/tests/fixture_file.h"
 
 lv_font_t deneb_font_16;
 static uint32_t tick;
@@ -84,8 +83,7 @@ static void write_file(const char *path, const char *contents)
 {
     if (!strcmp(path, DF_STATUS_FILE))
         release_live_report();
-    FILE *file = fopen(path, "w");
-    assert(file && fputs(contents, file) >= 0 && fclose(file) == 0);
+    put(path, contents);
 }
 
 static void write_live_report(void)

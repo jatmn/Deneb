@@ -8,14 +8,8 @@
 #include "sd_card_prompt.h"
 #include "../src/screens/screen_image_reset.h"
 #include "../src/screens/screen_setup.h"
-#include <assert.h>
-#include <fcntl.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "../../common/tests/fixture_host.h"
 #include <sys/file.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 const screen_ops_t screen_status, screen_print, screen_maintenance, screen_material;
 const screen_ops_t screen_temp, screen_settings, screen_jog, screen_language;
@@ -82,8 +76,7 @@ static void expect_link(bool online)
 
 int main(void)
 {
-    char dir[] = "./home-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
+    char *dir = fixture_workdir("./home");
     lv_init();
     deneb_fonts_init();
     assert(!fb_driver_init() && !locale_init("en"));

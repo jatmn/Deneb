@@ -1,17 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "upload_receipt.h"
-#include <assert.h>
-#include <fcntl.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
+#include "../../common/tests/fixture_host.h"
 
 int main(void)
 {
     char path[] = "/tmp/deneb-receipt-XXXXXX";
     assert(mkdtemp(path));
-    int dir = open(path, O_DIRECTORY | O_RDONLY);
-    assert(dir >= 0);
+    int dir = checked_fd(open(path, O_DIRECTORY | O_RDONLY));
     char key[UPLOAD_KEY_LEN + 1], other[UPLOAD_KEY_LEN + 1];
     upload_receipt_t claim = {.fd = -1}, duplicate = {.fd = -1};
     assert(upload_reserve(dir, key) == 0);

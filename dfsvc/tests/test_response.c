@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include <mbedtls/ssl.h>
 #include <psa/crypto.h>
-#include <unistd.h>
+#include "../../common/tests/fixture_host.h"
 
 static int fixture_ssl_write(mbedtls_ssl_context *ssl, const unsigned char *buf, size_t len);
 static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
@@ -14,13 +14,11 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len);
 #undef main
 #undef psa_generate_random
 #undef mbedtls_ssl_write
-#include <assert.h>
 #include "../../common/tests/fixture_file.h"
 #include "digital_factory_transfer.h"
 
 #ifdef DENEB_IMAGE_STORAGE
 #include "sd_card.h"
-#include <fcntl.h>
 static bool approved = true;
 int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 {
@@ -61,8 +59,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
     struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = API_SOCKET_PATH};
     assert(server >= 0 && bind(server, (struct sockaddr *)&addr, sizeof(addr)) == 0);
     assert(listen(server, 1) == 0);
-    pid_t pid = fork();
-    assert(pid >= 0);
+    pid_t pid = fixture_fork();
     if (pid != 0) {
         close(server);
         return pid;
@@ -133,8 +130,7 @@ static pid_t serve_replies(const local_reply_t *replies, size_t count)
 
 static void finish_replies(pid_t pid)
 {
-    int status;
-    assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    expect_child_exit(pid, 0);
     assert(unlink(API_SOCKET_PATH) == 0);
 }
 
@@ -327,15 +323,13 @@ static psa_status_t fixture_generate_random(uint8_t *out, size_t len)
 #ifdef DENEB_IMAGE_STORAGE
 static void test_transfer_lifetime(void)
 {
-    pid_t pid = fork();
-    assert(pid >= 0);
+    pid_t pid = fixture_fork();
     if (!pid) {
         report_transfer(DENEB_DF_TRANSFER_RECEIVING);
         assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
         _exit(0); /* No normal shutdown. */
     }
-    int status;
-    assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    expect_child_exit(pid, 0);
     assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
     int fd = open(DENEB_DF_TRANSFER_FILE, O_WRONLY | O_CLOEXEC);
     struct stat st;

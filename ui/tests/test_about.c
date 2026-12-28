@@ -5,8 +5,7 @@
 #include "image_platform.h"
 #include "printer_identity.h"
 #include "screen_mgr.h"
-#include <assert.h>
-#include <stdlib.h>
+#include "../../common/tests/fixture_file.h"
 
 extern const screen_ops_t screen_about;
 static unsigned read_calls;
@@ -89,10 +88,8 @@ static void check_id(const char *id, bool expect_code)
 
 static void check(const char *content, const char *prefix)
 {
-    if (content) {
-        FILE *f = fopen(DENEB_OS_RELEASE, "wx");
-        assert(f && fputs(content, f) >= 0 && !fclose(f));
-    }
+    if (content)
+        put_text(DENEB_OS_RELEASE, "wx", content);
     lv_obj_t *page = screen_about.create();
     lv_obj_update_layout(page);
     lv_obj_t *card = lv_obj_get_child(page, 0);
@@ -154,8 +151,7 @@ static void check_notices(const char *catalogs)
 int main(int argc, char **argv)
 {
     assert(argc == 2);
-    char tmp[] = "about-XXXXXX";
-    assert(mkdtemp(tmp) && !chdir(tmp));
+    char *tmp = fixture_workdir("about");
     lv_display_t *display = create_panel();
     assert(display && !locale_init("en"));
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
@@ -169,8 +165,7 @@ int main(int argc, char **argv)
     check("DISTRIB_RELEASE='25.12.6' extra\n", "OpenWrt  /  Linux ");
     check(NULL, "OpenWrt  /  Linux ");
     assert(!mkdir("locales", 0700));
-    FILE *fr = fopen("locales/fr.json", "wx");
-    assert(fr && fputs("{\"about.description\":\"Description en français\"}", fr) >= 0 && !fclose(fr));
+    put_text("locales/fr.json", "wx", "{\"about.description\":\"Description en français\"}");
     assert(!locale_set("fr"));
     assert(!strcmp(locale_get("about.description"), "Description en français"));
     check("DISTRIB_RELEASE='25.12.6'\n", "OpenWrt 25.12.6  /  Linux ");

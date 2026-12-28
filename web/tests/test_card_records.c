@@ -6,17 +6,8 @@
 #include "sd_card.h"
 #include "../../common/tests/fixture_file.h"
 
-#include <assert.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <glob.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/file.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #define HISTORY "card/" DENEB_HISTORY_NAME
 #define CORRUPT HISTORY ".corrupt-"
@@ -123,16 +114,14 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
     change = NORMAL;
     if (action == OTHER_WRITER) {
         /* This point is after the parent's read, before its publication. */
-        pid_t child = fork();
-        assert(child >= 0);
+        pid_t child = fixture_fork();
         if (!child) {
             assert(!close(lease->volume));
             readers = 0;
             deneb_print_history_entry_t other = {.name = "other.gcode"};
             _exit(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, &other) < 0 ? 0 : 1);
         }
-        int status;
-        assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+        expect_child_exit(child, 0);
     } else if (action == SWAP_FILE || action == ADD_FILE) {
         if (action == SWAP_FILE)
             assert(!rename(HISTORY, "saved"));

@@ -9,6 +9,16 @@ const path = require('node:path');
 const net = require('node:net');
 const {setTimeout: delay} = require('node:timers/promises');
 
+// Use the same open file for checks and I/O, even if its name is replaced.
+function withFileSync(file, flags, inspect) {
+    const fd = fs.openSync(file, flags);
+    try {
+        return inspect(fd);
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
 // Keep stderr until close, including output written just before exit.
 // History writers also report readiness on stdout and must propagate spawn errors.
 function startService(binary, args, cwd, env, captureOutput = false) {
@@ -63,10 +73,8 @@ function pollEvery(interval, deadline) {
 
 async function unusedPort() {
     const server = net.createServer();
-    await new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(0, '127.0.0.1', resolve);
-    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
     const port = server.address().port;
     await new Promise((resolve, reject) => {
         server.close((error) => error ? reject(error) : resolve());
@@ -97,4 +105,6 @@ function previewCertificate(root, openssl, stdio) {
     return fs.readFileSync(path.join(root, 'cert'), 'utf8');
 }
 
-module.exports = {signalExit, startService, stopService, localReply, previewCertificate, pollEvery, unusedPort};
+module.exports = {
+    signalExit, startService, stopService, localReply, previewCertificate, pollEvery, unusedPort, withFileSync
+};

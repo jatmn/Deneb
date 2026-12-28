@@ -99,8 +99,7 @@ static void check_file_sources(void)
     int cwd = open(".", O_RDONLY | O_DIRECTORY);
     assert(cwd >= 0 && mkdtemp(tmp) && !chdir(tmp));
     assert(!mkdir("local", 0700));
-    FILE *file = fopen("local/saved.gcode", "wx");
-    assert(file && !fclose(file));
+    assert(!fclose(fixture_stream("local/saved.gcode", "wx")));
     assert(!scan_device_files(true));
     assert(file_count == 1 && !strcmp(file_entries[0].name, "saved.gcode"));
     assert(!mkdir("usb", 0700));

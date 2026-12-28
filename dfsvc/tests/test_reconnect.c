@@ -1,15 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#include <assert.h>
-#include <errno.h>
-#include <fcntl.h>
+#include "../../common/tests/fixture_host.h"
 #include <pthread.h>
 #include <signal.h>
-#include <stdbool.h>
-#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
 #include <sys/file.h>
-#include <sys/stat.h>
 #include <zmq.h>
 
 static char g_test_status_file[256];
@@ -73,8 +66,7 @@ static int test_zmq_poll(zmq_pollitem_t *items, int nitems, long timeout)
 #undef main
 #undef zmq_poll
 #undef fclose
-#include <assert.h>
-#include "open_descriptors.h"
+#include "../../common/tests/fixture_fd.h"
 #include "bridge_fixture.h"
 
 typedef struct {
@@ -113,7 +105,7 @@ static void connect_after_failure(void)
 
 static void reconnect_cycles(void *input, void *output)
 {
-    unsigned baseline = open_descriptors();
+    unsigned baseline = count_fd_entries(false);
     bool want = false, requested = false;
     for (int i = 0; i < 256; ++i) {
         char bridge[48];
@@ -134,7 +126,7 @@ static void reconnect_cycles(void *input, void *output)
         assert(!want && !requested);
         expect_reply(output, bridge);
         check_status_write(DF_STATE_DISCONNECTED, "state=disconnected\n");
-        assert(open_descriptors() == baseline);
+        assert(count_fd_entries(false) == baseline);
     }
 }
 

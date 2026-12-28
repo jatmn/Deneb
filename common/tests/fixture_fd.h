@@ -2,10 +2,8 @@
 #ifndef DENEB_TEST_FIXTURE_FD_H
 #define DENEB_TEST_FIXTURE_FD_H
 
-#include <assert.h>
+#include "fixture_host.h"
 #include <dirent.h>
-#include <errno.h>
-#include <stdbool.h>
 
 /* The scan itself holds a descriptor. Only the absolute resource report
  * subtracts it. Leak checks compare samples taken in the same way. */

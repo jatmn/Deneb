@@ -290,8 +290,7 @@ static void test_lost_file(void)
 
 int main(void)
 {
-    char dir[] = "./heat-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
+    char *dir = fixture_workdir("./heat");
     test_cold_heater(FAKE_BED);
     test_cold_heater(FAKE_NOZZLE);
     test_slow_heaters();

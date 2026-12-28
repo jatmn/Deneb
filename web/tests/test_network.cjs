@@ -90,6 +90,15 @@ const context = {
 };
 const client = loadScripts(context, 'ui', 'network').network;
 
+async function decline(button, prompt, attempts) {
+    const before = attempts.length;
+    confirmed = false;
+    await button.onclick();
+    assert.equal(questions.at(-1), prompt);
+    assert.equal(attempts.length, before);
+    confirmed = true;
+}
+
 // A copy attempt drops the rows of a nested second page but keeps its
 // outcome. Refresh offers the same folder page with fresh identities.
 // Each later save asks again and nothing is ever resent on its own.
@@ -156,13 +165,8 @@ async function usbFolderRefresh(dir, seen, copies) {
     assert.equal(result.textContent, '9–10');
     assert.ok(reload.hidden && !field('usb-prev').hidden && field('usb-next').hidden);
     assert.equal(active(), rows[0].print);
-    confirmed = false;
-    let count = copies.length;
-    await rows[1].print.onclick();
-    assert.equal(questions.at(-1), 'web.usb.confirm\n' + nested + '/part9.gcode');
-    assert.equal(copies.length, count);
+    await decline(rows[1].print, 'web.usb.confirm\n' + nested + '/part9.gcode', copies);
     assert.equal(rows.length, 2);
-    confirmed = true;
     copy = async () => { throw Object.assign(new Error(), {rejected: true, reason: 'exists'}); };
     await pick(rows[1].print, 'web.usb.exists');
     // A changed or removed drive keeps Refresh until a page lists again.
@@ -176,7 +180,7 @@ async function usbFolderRefresh(dir, seen, copies) {
     }
     scan = '';
     drive = 'c';
-    count = copies.length;
+    const count = copies.length;
     await refresh();
     assert.equal(rows.length, 2);
     assert.ok(reload.hidden);
@@ -295,13 +299,14 @@ async function run() {
         get: () => announcement,
         set: value => { announced++; announcement = value; }
     });
-    client.show(true);
-    await client.loadUpload();
-    assert.ok(field('client-settings').hidden && field('upload-card').hidden);
+    async function checkVisibility(enabled, hidden) {
+        client.show(enabled);
+        await client.loadUpload();
+        for (const id of ['client-settings', 'upload-card']) assert.equal(field(id).hidden, hidden, id);
+    }
+    await checkVisibility(true, true);
     location.protocol = 'https:';
-    client.show(false);
-    await client.loadUpload();
-    assert.ok(field('client-settings').hidden && field('upload-card').hidden);
+    await checkVisibility(false, true);
     await client.download();
     assert.ok(!clicked);
     // Nothing is claimed about free space before the first reading.
@@ -310,9 +315,7 @@ async function run() {
     assert.equal(field('upload-space').textContent, '');
     field('upload-card').hidden = true;
     admin = true;
-    client.show(true);
-    await client.loadUpload();
-    assert.ok(!field('client-settings').hidden && !field('upload-card').hidden);
+    await checkVisibility(true, false);
     assert.ok(field('usb-card').hidden);
     usb = true;
     await client.loadUpload();
@@ -457,11 +460,14 @@ async function run() {
     context.Deneb.api.get = get;
 
     const file = {name: 'fixture.txt', size: 10, arrayBuffer: async () => Buffer.from('test model')};
-    function expectNotSent(sent = 0) {
+    function checkStopped(message, sent) {
         assert.equal(transfers.length, sent);
         assert.equal(client.transfer, null);
-        assert.equal(client.lastResult, 'web.upload.not_sent');
-        assert.equal(field('upload-result').textContent, 'web.upload.not_sent');
+        assert.equal(client.lastResult, message);
+        assert.equal(field('upload-result').textContent, message);
+    }
+    function expectNotSent(sent = 0) {
+        checkStopped('web.upload.not_sent', sent);
         assert.equal(field('upload-file').files[0], file);
     }
     field('upload-file').files = [file];
@@ -516,12 +522,10 @@ async function run() {
     file.name = 'fixture.gcode';
     confirmed = true;
     await client.upload();
-    assert.equal(client.lastResult, 'web.upload.too_large');
-    assert.equal(field('upload-result').textContent, 'web.upload.too_large');
+    checkStopped('web.upload.too_large', 0);
     assert.equal(field('upload-space').textContent, 'web.upload.free 0 MiB');
     assert.equal(questions.length, 0);
     assert.equal(reserved, 0);
-    assert.equal(transfers.length, 0);
     field('upload-file').files = [file];
     confirmed = false;
     file.name = 'fixture.ufp';
@@ -567,9 +571,8 @@ async function run() {
         assert.equal(field('upload-bytes').textContent, '');
         if (timeout) advance(30000);
         else client.cancel();
-        assert.equal(client.transfer, null);
+        checkStopped('web.upload.not_sent', 0);
         assert.ok(signal.aborted);
-        assert.equal(client.lastResult, 'web.upload.not_sent');
         resolveReply({key: 'f'.repeat(32)});
         await pendingUpload;
         expectNotSent();
@@ -592,10 +595,8 @@ async function run() {
     // A cancel during the transfer says so. The printer deletes the partial
     // body, but one that arrived just before the cancel may still start.
     client.cancel();
-    assert.equal(client.lastResult, 'web.upload.cancelled');
-    assert.equal(field('upload-result').textContent, 'web.upload.cancelled');
+    checkStopped('web.upload.cancelled', 1);
     assert.equal(field('upload-bytes').textContent, '');
-    assert.equal(client.transfer, null);
     transfers[0].reply(201, {uuid: 'late'});
     file.name = 'fixture.gcode';
     await client.upload();
@@ -605,7 +606,7 @@ async function run() {
     assert.ok(field('upload-cancel').disabled && client.transfer);
     assert.equal(field('upload-result').textContent, 'web.upload.waiting');
     transfers[1].reply(507);
-    assert.equal(client.lastResult, 'web.upload.space');
+    checkStopped('web.upload.space', 2);
     await client.upload();
     assert.equal(transfers[2].headers['Idempotency-Key'], first);
     assert.ok(!transfers[2].timeout);
@@ -624,15 +625,14 @@ async function run() {
     assert.equal(reserved, 1);
     transfers[3].reply(201, {replayed: true, accepted: true});
     assert.equal(receipts.size, 0);
-    assert.equal(client.lastResult, 'web.upload.accepted');
+    checkStopped('web.upload.accepted', 4);
     assert.equal(timers.size, 0);
     await client.upload();
     assert.notEqual(transfers[4].headers['Idempotency-Key'], first);
     advance(29000);
     transfers[4].upload.onprogress({lengthComputable: false, loaded: 0});
     advance(1000);
-    assert.equal(client.transfer, null);
-    assert.equal(client.lastResult, 'web.upload.unknown');
+    checkStopped('web.upload.unknown', 5);
     // The printer refused the declared size before publishing this upload.
     await client.upload();
     assert.equal(transfers[5].headers['Idempotency-Key'], transfers[4].headers['Idempotency-Key']);
@@ -817,21 +817,19 @@ async function run() {
     assert.deepEqual(offsets, ['0', '8', '0']);
     const listing = context.Deneb.api.post;
     const prints = [];
-    let updates = 0;
+    let updates = 0, outcome;
     context.Deneb.loadJobs = () => { ++updates; };
     context.localStorage.setItem = (key, value) => receipts.set(key, value);
     context.Deneb.api.post = async (url, body) => {
         if (url === '/deneb/admin/upload') return post(url, body);
         assert.equal(url, '/deneb/admin/reprint');
         prints.push(body);
+        if (outcome) throw {outcome, rejected: outcome === 'rejected'};
         if (prints.length === 1) throw new Error('Lost response');
         return {accepted: true, replayed: true};
     };
-    confirmed = false;
-    await list.row.print.onclick();
-    assert.equal(questions.at(-1), 'web.upload.confirm\n' + item.name);
+    await decline(list.row.print, 'web.upload.confirm\n' + item.name, prints);
     assert.equal(prints.length, 0);
-    confirmed = true;
     await clickTwice(list.row.print);
     assert.equal(field('stored-result').textContent, 'web.files.check');
     assert.equal(prints.length, 1);
@@ -850,13 +848,6 @@ async function run() {
     const getJobs = context.Deneb.api.get;
     const issued = receipts.get(slot);
     assert.ok(issued && account.hidden);
-    let outcome;
-    const replay = context.Deneb.api.post;
-    context.Deneb.api.post = async (url, body) => {
-        if (url === '/deneb/admin/upload') return post(url, body);
-        prints.push(body);
-        throw {outcome, rejected: outcome === 'rejected'};
-    };
     for (outcome of ['rejected', 'unknown', 'reservation_closed']) {
         await list.row.print.onclick();
         assert.equal(account.hidden, outcome !== 'reservation_closed');
@@ -881,17 +872,12 @@ async function run() {
     assert.ok(account.hidden);
     assert.equal(field('stored-result').textContent, 'web.files.accounted');
     context.Deneb.api.get = getJobs;
-    context.Deneb.api.post = replay;
+    outcome = undefined;
     await list.row.print.onclick();
     assert.equal(prints.length, 6);
     assert.notEqual(prints.at(-1).split('\n')[0], issued);
     context.Deneb.api.post = listing;
-    confirmed = false;
-    const before = calls.length;
-    await list.row.button.onclick();
-    assert.equal(questions.at(-1), 'web.files.confirm\n' + item.name);
-    assert.equal(calls.length, before);
-    confirmed = true;
+    await decline(list.row.button, 'web.files.confirm\n' + item.name, calls);
     reply = {deleted: true};
     storage = async () => ({free_bytes: 1234});
     await list.row.button.onclick();
@@ -929,11 +915,8 @@ async function run() {
     await field('usb-prev').onclick();
     assert.deepEqual(seen, ['0\n', '0\n' + dir.name, '8\n' + dir.name, '0\n' + dir.name]);
     const save = usbList.row.print;
-    confirmed = false;
-    await save.onclick();
     const relative = dir.name + '/' + item.name;
-    assert.equal(questions.at(-1), 'web.usb.confirm\n' + relative);
-    confirmed = true;
+    await decline(save, 'web.usb.confirm\n' + relative, copies);
     context.Deneb.ui.lastStatus.connected = false;
     await save.onclick();
     assert.equal(result.textContent, 'web.upload.busy');

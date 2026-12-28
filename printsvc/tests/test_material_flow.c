@@ -3,7 +3,6 @@
 #include "manual_request.h"
 #include "../../common/tests/fixture_file.h"
 #include "crc.h"
-#include <stdio.h>
 #include "gcode_control.h"
 #include "ipc_zmq.h"
 #include "job_control.h"
@@ -12,15 +11,9 @@
 #include "service_context.h"
 #include "status_state.h"
 
-#include <assert.h>
 #include <dirent.h>
-#include <fcntl.h>
 #include <math.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 static deneb_print_service_t svc;
 static int wire[2];
@@ -320,8 +313,7 @@ static void check_installed_macros(const char *dir)
             continue;
         char path[512], line[160], last[160] = "", reply[128], sent[2048] = "";
         assert(snprintf(path, sizeof(path), "%s/%s", dir, entry->d_name) < (int)sizeof(path));
-        FILE *f = fopen(path, "r");
-        assert(f);
+        FILE *f = fixture_stream(path, "r");
         while (fgets(line, sizeof(line), f)) {
             line[strcspn(line, ";\r\n")] = '\0';
             if (*line)

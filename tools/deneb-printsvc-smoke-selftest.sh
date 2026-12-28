@@ -399,21 +399,27 @@ reject_smoke() {
     rejection=$1
     evidence=$2
     reason=$3
-    shift 3
-    expect_failure "$rejection" run_smoke "$evidence" "$@"
+    expected=$4
+    shift 4
+    rc=0
+    run_smoke "$evidence" "$@" > "$TMP_DIR/$rejection.out" 2>&1 || rc=$?
+    [ "$rc" = "$expected" ] || fixture_failure "$TMP_DIR/$rejection.out" "expected exit $expected, got $rc"
+    echo "PASS: expected failure: $rejection"
     require_summary "$evidence" "$reason"
 }
 
 reject_smoke smoke_requires_physical_ack physical-gate \
-    'phase=physical-safety-gate .*rc=2 .*reason=missing_physical_ok' --heat
+    'phase=physical-safety-gate .*rc=2 .*reason=missing_physical_ok' 2 --heat
 reject_smoke smoke_rejects_physical_bundle physical-bundle-gate \
-    'phase=physical-bundle-safety-gate .*rc=2 .*reason=missing_physical_bundle_ok .*count=2' \
+    'phase=physical-bundle-safety-gate .*rc=2 .*reason=missing_physical_bundle_ok .*count=2' 2 \
     --physical-ok --heat --motion
 
 # If the fixture guard is lost, fall through only to the offline parser test.
 for kind in complete active representative preheat-abort; do
+    cycles=' cycles=[0-9]+'
+    [ "$kind" != preheat-abort ] || cycles=''
     reject_smoke "reject_empty_$kind" "empty-$kind" \
-        "phase=make-$kind-fixture path= .*rc=1$" "--make-$kind-fixture" '' --summary-parser-selftest
+        "phase=make-$kind-fixture path=${cycles} rc=1$" 1 "--make-$kind-fixture" '' --summary-parser-selftest
 done
 
 complete="$TMP_DIR/z-complete.gcode"
@@ -508,11 +514,11 @@ expect_failure smoke_rejects_oversized_representative_fixture \
     run_smoke representative-too-large --make-representative-fixture "$TMP_DIR/representative-too-large.gcode" 121
 
 reject_smoke smoke_rejects_representative_without_all_axis_home representative-home-gate \
-    'phase=representative-fixture-safety-gate .*reason=requires_all_axis_home' \
+    'phase=representative-fixture-safety-gate .*reason=requires_all_axis_home' 2 \
     --physical-ok --job "$representative"
 touch "$active"
 reject_smoke smoke_rejects_pause_resume_without_all_axis_home pause-resume-z-home-only \
-    'phase=pause-resume-safety-gate .*reason=requires_all_axis_home' \
+    'phase=pause-resume-safety-gate .*reason=requires_all_axis_home' 2 \
     --physical-ok --job "$active" --pause-resume
 
 preheat="$TMP_DIR/preheat-abort.gcode"
@@ -530,7 +536,7 @@ G4 P1000
 M400
 EOF
 reject_smoke smoke_rejects_dwell_only_completion_fixture dwell-only \
-    'phase=complete-job-fixture-check .*rc=1 .*reason=dwell_only' \
+    'phase=complete-job-fixture-check .*rc=1 .*reason=dwell_only' 1 \
     --physical-ok --complete-job "$TMP_DIR/dwell-only.gcode"
 
 echo "PASS: dwell-only completion fixture writes actionable summary"
