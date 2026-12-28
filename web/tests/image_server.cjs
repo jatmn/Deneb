@@ -4,7 +4,7 @@
 const { spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
-const net = require('node:net');
+const {unusedPort} = require('./service_fixture.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -31,15 +31,6 @@ async function start(root, children, binary, args, ready) {
         await delay(20);
     }
     throw new Error('Server startup failed: ' + log);
-}
-
-async function unusedPort() {
-    const server = net.createServer();
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const port = server.address().port;
-    await new Promise(resolve => server.close(resolve));
-    return port;
 }
 
 // Write root/test.conf from configure(port, tlsPort) and start lighttpd on it.

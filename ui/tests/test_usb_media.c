@@ -413,6 +413,18 @@ static void check_slow_replies(unsigned delay_ms, unsigned period_ms)
     set_reply_delay(0);
 }
 
+static void resume_identity_reader(pid_t pid)
+{
+    assert(!kill(pid, SIGCONT));
+    await_reply(POLLIN);
+}
+
+static void expect_same_reader(pid_t pid, unsigned long long expected)
+{
+    expect_identity(expected);
+    assert(identity_pid == pid);
+}
+
 static void check_identity_timeout(void)
 {
     alarm(30);
@@ -456,20 +468,16 @@ static void check_identity_timeout(void)
      * for a fresh sequence on the same socket. */
     pause_lookup();
     set_replacement(true);
-    assert(!kill(pid, SIGCONT));
-    await_reply(POLLIN);
+    resume_identity_reader(pid);
     clock_skew_ms += USB_LOOKUP_FRESH_MS + 1000;
-    expect_identity(101);
-    assert(identity_pid == pid);
+    expect_same_reader(pid, 101);
 
     /* So is an answer to a screen that has closed, however recent. */
     pause_lookup();
     set_replacement(false);
-    assert(!kill(pid, SIGCONT));
-    await_reply(POLLIN);
+    resume_identity_reader(pid);
     usb_media_lookup_end();
-    expect_identity(100);
-    assert(identity_pid == pid);
+    expect_same_reader(pid, 100);
     /* The same holds when that answer arrives after the next screen has
      * started to poll. */
     pause_lookup();
@@ -477,10 +485,8 @@ static void check_identity_timeout(void)
     usb_media_lookup_end();
     current = 100;
     assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
-    assert(!kill(pid, SIGCONT));
-    await_reply(POLLIN);
-    expect_identity(101);
-    assert(identity_pid == pid);
+    resume_identity_reader(pid);
+    expect_same_reader(pid, 101);
 
     /* A closed screen's wait is not charged to the next one either. */
     pause_lookup();
@@ -489,10 +495,8 @@ static void check_identity_timeout(void)
     usb_media_lookup_end();
     clock_skew_ms += DENEB_USB_TIMEOUT_MS - 1000;
     assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && identity_pid == pid);
-    assert(!kill(pid, SIGCONT));
-    await_reply(POLLIN);
-    expect_identity(101);
-    assert(identity_pid == pid);
+    resume_identity_reader(pid);
+    expect_same_reader(pid, 101);
 
     /* A tap wants a reading of its own. With a slow helper a refresh has
      * left a request open. The stick is replaced after its answer arrived,
@@ -504,8 +508,7 @@ static void check_identity_timeout(void)
     await_reply(POLLIN);
     set_replacement(false);
     usb_media_lookup_fresh();
-    expect_identity(100);
-    assert(identity_pid == pid);
+    expect_same_reader(pid, 100);
     set_reply_delay(0);
     /* The same holds when the tap comes before that answer. */
     pause_lookup();
@@ -513,22 +516,18 @@ static void check_identity_timeout(void)
     usb_media_lookup_fresh();
     current = 100;
     assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && !current);
-    assert(!kill(pid, SIGCONT));
-    await_reply(POLLIN);
-    expect_identity(101);
-    assert(identity_pid == pid);
+    resume_identity_reader(pid);
+    expect_same_reader(pid, 101);
 
     /* A wait that no screen polled to its end was abandoned. When the
      * next request is late too, it starts a new wait on the same helper. */
     pause_lookup();
-    assert(!kill(pid, SIGCONT));
-    await_reply(POLLIN);
+    resume_identity_reader(pid);
     clock_skew_ms += DENEB_USB_TIMEOUT_MS;
     pause_lookup();
     assert(identity_pid == pid && !kill(pid, SIGCONT));
     await_reply(POLLIN);
-    expect_identity(101);
-    assert(identity_pid == pid);
+    expect_same_reader(pid, 101);
 
     /* A helper that exits while a request is open fails that lookup at
      * once. An idle one that has gone is replaced within the next lookup. */
@@ -879,6 +878,13 @@ static const int mount_failures[] = {
     USB_IMPORT_NO_DRIVE, USB_IMPORT_NO_DRIVE, USB_IMPORT_NO_DRIVE, USB_IMPORT_BUSY
 };
 
+static void refuse_text(const char *name, struct text_reply *reply, int expected, unsigned fds)
+{
+    fresh_child(ROOT);
+    assert(read_text(name, reply) == expected && !reply->length);
+    expect_unmounted(fds, true);
+}
+
 static void check_text_import(void)
 {
     char dir[] = "./text-XXXXXX";
@@ -932,9 +938,7 @@ static void check_text_import(void)
     fresh_child(ROOT);
     assert(read_text("limit.txt", &reply) == USB_IMPORT_OK && reply.length == USB_IMPORT_TEXT_MAX);
     expect_unmounted(fds, true);
-    fresh_child(ROOT);
-    assert(read_text("large.txt", &reply) == USB_IMPORT_INVALID && !reply.length);
-    expect_unmounted(fds, true);
+    refuse_text("large.txt", &reply, USB_IMPORT_INVALID, fds);
 
     /* Never a link, even to a file on the drive, nor a FIFO or folder. */
     char secret[PATH_MAX];
@@ -945,22 +949,16 @@ static void check_text_import(void)
     assert(!mkfifo("fifo.txt", 0600) && !mkdir("folder.txt", 0700));
     const char *refused[] = {"outside.txt", "inside.txt", "fifo.txt", "folder.txt"};
     for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
-        fresh_child(ROOT);
-        assert(read_text(refused[i], &reply) == USB_IMPORT_INVALID && !reply.length);
-        expect_unmounted(fds, true);
+        refuse_text(refused[i], &reply, USB_IMPORT_INVALID, fds);
     }
-    fresh_child(ROOT);
-    assert(read_text("absent.txt", &reply) == USB_IMPORT_NO_FILE && !reply.length);
-    expect_unmounted(fds, true);
+    refuse_text("absent.txt", &reply, USB_IMPORT_NO_FILE, fds);
 
     /* A socket is refused before any open. */
     int unix_socket = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     struct sockaddr_un address = {.sun_family = AF_UNIX, .sun_path = "socket.txt"};
     assert(unix_socket >= 0 && !bind(unix_socket, (struct sockaddr *)&address, sizeof(address)) &&
            !close(unix_socket));
-    fresh_child(ROOT);
-    assert(read_text("socket.txt", &reply) == USB_IMPORT_INVALID && !reply.length);
-    expect_unmounted(fds, true);
+    refuse_text("socket.txt", &reply, USB_IMPORT_INVALID, fds);
     assert(!unlink("socket.txt"));
 
     /* A name changed after its check: to a link to the same file, or to
@@ -978,9 +976,7 @@ static void check_text_import(void)
     struct stat held;
     assert(!stat("eth.txt", &held));
     foreign_ino = held.st_ino;
-    fresh_child(ROOT);
-    assert(read_text("eth.txt", &reply) == USB_IMPORT_INVALID && !reply.length);
-    expect_unmounted(fds, true);
+    refuse_text("eth.txt", &reply, USB_IMPORT_INVALID, fds);
     foreign_ino = 0;
 
     /* Only plain names in the root. These never mount anything. */

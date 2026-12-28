@@ -21,6 +21,29 @@ const [api, lighttpd, px5g, pages = path.resolve(path.dirname(api), 'deneb-admin
 const server = imageServer('deneb-tls-', api, lighttpd, px5g);
 const { root } = server;
 
+function readPrivateFile(file) {
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+        const stat = fs.fstatSync(fd);
+        assert.ok(stat.isFile());
+        assert.equal(stat.mode & 0o777, 0o600);
+        return fs.readFileSync(fd);
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
+async function withLock(file, mode, action) {
+    const fd = fs.openSync(file, 'a', 0o600);
+    try {
+        assert.equal(spawnSync('flock', [mode, '3'],
+            {stdio: ['ignore', 'ignore', 'ignore', fd]}).status, 0);
+        await action();
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
 function certificate(dir, shouldSucceed = true) {
     const result = server.generate(dir);
     if (!shouldSucceed) {
@@ -31,16 +54,7 @@ function certificate(dir, shouldSucceed = true) {
     assert.deepEqual(fs.readdirSync(dir), ['server.pem']);
     const file = path.join(dir, 'server.pem');
     assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
-    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-    let pem;
-    try {
-        const stat = fs.fstatSync(fd);
-        assert.ok(stat.isFile());
-        assert.equal(stat.mode & 0o777, 0o600);
-        pem = fs.readFileSync(fd);
-    } finally {
-        fs.closeSync(fd);
-    }
+    const pem = readPrivateFile(file);
     const cert = new X509Certificate(pem);
     assert.ok(cert.verify(cert.publicKey));
     assert.ok(cert.checkPrivateKey(createPrivateKey(pem)));
@@ -415,14 +429,17 @@ touch changed
         request(secure, admin + '/' + action, method, value, {...web, ...headers, 'Content-Type': 'text/plain'});
     const compareVersions = () => adminText('usb', 'POST', 'versions');
     const usbRoot = () => adminText('usb', 'POST', '0\n');
+    async function checkUsbRefusal(feature, status) {
+        const calls = {jobs: usbRoot, updates: () => adminText('usb', 'POST', 'updates'), versions: compareVersions};
+        assert.equal(await usbFlag('usb_' + feature), undefined);
+        expectStatus(await calls[feature](), status);
+    }
     fs.mkdirSync(path.dirname(usbPanel), {recursive: true});
     fs.symlinkSync(path.resolve(pages), usbPanel);
     fs.writeFileSync(versionsMarker, '');
-    assert.equal(await usbFlag('usb_versions'), undefined);
-    assert.equal((await compareVersions()).status, 403);
+    await checkUsbRefusal('versions', 403);
     fs.unlinkSync(versionsMarker);
-    assert.equal(await usbFlag('usb_jobs'), undefined);
-    assert.equal((await usbRoot()).status, 403);
+    await checkUsbRefusal('jobs', 403);
     expectStatus(await adminText('restart', 'POST', 'prepare'), 403);
     const reserve = () => adminText('upload', 'POST', 'reserve');
     assert.equal((await reserve()).status, 403);
@@ -498,15 +515,7 @@ touch changed
     fs.chmodSync(pairFile, 0o600);
     const proposed = JSON.stringify({...JSON.parse(body), pairing_code: code});
     assert.equal((await request(null, setup, 'POST', proposed, web)).status, 403);
-    function readAccessFile() {
-        const fd = fs.openSync(path.join(root, 'web-auth.conf'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-        try {
-            assert.equal(fs.fstatSync(fd).mode & 0o777, 0o600);
-            return fs.readFileSync(fd);
-        } finally {
-            fs.closeSync(fd);
-        }
-    }
+    const readAccessFile = () => readPrivateFile(path.join(root, 'web-auth.conf'));
     assert.throws(readAccessFile, {code: 'ENOENT'});
     const staging = path.join(root, '.web-auth.conf.tmp');
     function assertNotSaved(reply, outcome) {
@@ -627,15 +636,10 @@ touch changed
         assert.equal((await wifi(invalid)).status, 400);
     // The controller stub reports idle. A print already holding a shared
     // lease must still prevent commit even when the status view is stale.
-    const lease = fs.openSync(path.join(root, 'tmp/deneb-maintenance.lock'), 'a', 0o600);
-    try {
-        assert.equal(spawnSync('flock', ['-sn', '3'],
-            {stdio: ['ignore', 'ignore', 'ignore', lease]}).status, 0);
+    await withLock(path.join(root, 'tmp/deneb-maintenance.lock'), '-sn', async () => {
         assert.equal((await wifi(fixture)).status, 503);
         assert.equal(fs.existsSync(path.join(root, 'committed-mode')), false);
-    } finally {
-        fs.closeSync(lease);
-    }
+    });
     for (const cause of ['wrong-mode', 'second-iface', 'fail-commit']) {
         fs.writeFileSync(path.join(root, cause), '');
         assert.equal((await wifi(fixture)).status, 503);
@@ -757,14 +761,9 @@ touch changed
     assert.deepEqual(fs.readdirSync(path.join(root, 'spool')), []);
     fs.writeFileSync(path.join(root, 'fail-metadata-read'), '');
     assert.equal((await submit(key, model, 'x'.repeat(121) + '.gcode')).status, 503);
-    const queueLease = fs.openSync(pendingPath + '.lock', 'a', 0o600);
-    try {
-        assert.equal(spawnSync('flock', ['-xn', '3'],
-            {stdio: ['ignore', 'ignore', 'ignore', queueLease]}).status, 0);
+    await withLock(pendingPath + '.lock', '-xn', async () => {
         assert.equal((await submit(key, model)).status, 503);
-    } finally {
-        fs.closeSync(queueLease);
-    }
+    });
     const accepted = await submit(key, model);
     assert.equal(accepted.status, 201, accepted.data);
     const listed = JSON.parse((await stored('0')).data).files;
@@ -904,15 +903,10 @@ touch changed
     expectOutcome(await reprint(receipt, selection), 409, 'rejected');
     fs.unlinkSync(pendingPath);
     // Registration must not roll back the saved file if the queue is locked.
-    const busyQueue = fs.openSync(pendingPath + '.lock', 'a', 0o600);
-    try {
-        assert.equal(spawnSync('flock', ['-xn', '3'],
-            {stdio: ['ignore', 'ignore', 'ignore', busyQueue]}).status, 0);
+    await withLock(pendingPath + '.lock', '-xn', async () => {
         expectOutcome(await reprint(receipt, selection), 503, 'rejected');
         assert.deepEqual(savedFile(), original);
-    } finally {
-        fs.closeSync(busyQueue);
-    }
+    });
     fs.writeFileSync(refusal, '', {flag: 'wx'});
     const printed = await reprint(receipt, selection);
     fs.unlinkSync(refusal);
@@ -927,27 +921,22 @@ touch changed
     assert.deepEqual(savedFile(), original);
     // Lost service reply after accepting Print again. The original
     // reservation remains closed even when the job leaves the queue.
-    const finishReprint = uuid => {
+    const finishReprint = async uuid => {
         // Claim the fixture record under the native queue lock. Keep it
         // in the private test directory and verify which job was retired.
-        const lease = fs.openSync(pendingPath + '.lock', 'a', 0o600);
-        try {
-            assert.equal(spawnSync('flock', ['-xn', '3'],
-                {stdio: ['ignore', 'ignore', 'ignore', lease]}).status, 0);
+        await withLock(pendingPath + '.lock', '-xn', async () => {
             const finished = path.join(fs.mkdtempSync(path.join(root, 'finished-')), 'job.json');
             fs.renameSync(pendingPath, finished);
             const records = JSON.parse(fs.readFileSync(finished, 'utf8'));
             assert.deepEqual(records.map(job => job.uuid), [uuid]);
-        } finally {
-            fs.closeSync(lease);
-        }
+        });
     };
     const closed = JSON.parse((await reserve()).data).key;
     fs.writeFileSync(path.join(root, 'lose-pending-reply'), '');
     expectOutcome(await reprint(closed, selection), 503, 'unknown');
     const [prior] = JSON.parse((await request(true, cluster)).data);
     assert.equal(prior.name, selection.name);
-    finishReprint(prior.uuid);
+    await finishReprint(prior.uuid);
     const sent = commands();
     expectOutcome(await reprint(closed, selection), 409, 'reservation_closed');
     assert.equal(commands(), sent);
@@ -956,7 +945,7 @@ touch changed
     const [later] = JSON.parse((await request(true, cluster)).data);
     assert.notEqual(later.uuid, prior.uuid);
     assert.equal(commands(), sent + 'JOB\n');
-    finishReprint(later.uuid);
+    await finishReprint(later.uuid);
     // The service may already be printing in either failure case.
     for (const cause of ['lose-pending-reply', 'fail-receipt-save']) {
         const uncertain = JSON.parse((await reserve()).data).key;
@@ -1063,11 +1052,9 @@ touch changed
         // An exclusive create fails if one of these readings had accepted the card.
         fs.writeFileSync(receipt, 'b'.repeat(32), {mode: 0o600, flag: 'wx'});
         assert.equal(await problem(), 'changed');
-        const maintenance = fs.openSync(path.join(root, 'tmp/deneb-maintenance.lock'), 'a', 0o600);
-        assert.equal(spawnSync('flock', ['-xn', '3'],
-            {stdio: ['ignore', 'ignore', 'ignore', maintenance]}).status, 0);
-        assert.equal(await problem(), 'unavailable');
-        fs.closeSync(maintenance);
+        await withLock(path.join(root, 'tmp/deneb-maintenance.lock'), '-xn', async () => {
+            assert.equal(await problem(), 'unavailable');
+        });
         assert.equal(await problem(), 'changed');
         assert.equal(fs.readFileSync(receipt, 'utf8'), 'b'.repeat(32));
         fs.unlinkSync(receipt);
@@ -1120,15 +1107,12 @@ touch changed
     // Swap only the document root while the same proxy continues serving both APIs.
     // A previous touchscreen executable treats unknown commands as
     // normal startup. Never run it to discover its capabilities.
-    assert.equal(await usbFlag('usb_jobs'), undefined);
-    assert.equal((await usbRoot()).status, 403);
+    await checkUsbRefusal('jobs', 403);
     assert.equal(fs.existsSync(path.join(root, 'usb-calls')), false);
     fs.writeFileSync(path.join(root, 'usr/share/deneb/usb-jobs'), '');
-    assert.equal(await usbFlag('usb_updates'), undefined);
-    expectStatus(await adminText('usb', 'POST', 'updates'), 403);
+    await checkUsbRefusal('updates', 403);
     fs.writeFileSync(path.join(root, 'usr/share/deneb/usb-updates'), '');
-    assert.equal(await usbFlag('usb_versions'), undefined);
-    assert.equal((await compareVersions()).status, 403);
+    await checkUsbRefusal('versions', 403);
     assert.equal(fs.existsSync(path.join(root, 'usb-calls')), false);
     fs.writeFileSync(versionsMarker, '');
     const pendingPages = www + '.next';
@@ -1292,12 +1276,9 @@ touch changed
     const { token } = JSON.parse(login.data);
     assert.ok(token);
     const session = {Authorization: 'Bearer ' + token};
-    assert.equal(await usbFlag('usb_jobs'), undefined);
-    assert.equal((await usbRoot()).status, 401);
-    assert.equal(await usbFlag('usb_updates'), undefined);
-    expectStatus(await adminText('usb', 'POST', 'updates'), 401);
-    assert.equal(await usbFlag('usb_versions'), undefined);
-    assert.equal((await compareVersions()).status, 401);
+    await checkUsbRefusal('jobs', 401);
+    await checkUsbRefusal('updates', 401);
+    await checkUsbRefusal('versions', 401);
     await checkUsbFlags(true, {...web, ...session});
     await require('./check_usb.cjs')(root, request, {...web, ...session}, until);
     fs.unlinkSync(usbPanel);

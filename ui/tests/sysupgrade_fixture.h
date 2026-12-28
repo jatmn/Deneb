@@ -2,6 +2,7 @@
 #ifndef DENEB_TEST_SYSUPGRADE_FIXTURE_H
 #define DENEB_TEST_SYSUPGRADE_FIXTURE_H
 
+#include "binary_fixture.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -35,18 +36,6 @@ static void set_be32(size_t offset, uint32_t value)
 {
     unsigned char b[4] = {value >> 24, value >> 16, value >> 8, value};
     memcpy(data + offset, b, 4);
-}
-
-/* Independent bitwise CRC-32, so the classifier's table is checked too. */
-static uint32_t crc32_ieee(const unsigned char *p, size_t length)
-{
-    uint32_t crc = 0xffffffffU;
-    for (size_t i = 0; i < length; ++i) {
-        crc ^= p[i];
-        for (int bit = 0; bit < 8; ++bit)
-            crc = crc >> 1 ^ (crc & 1 ? 0xedb88320U : 0);
-    }
-    return crc ^ 0xffffffffU;
 }
 
 /* Same layout as fixture() in tools/rehearse-install-selftest.sh, with the

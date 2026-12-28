@@ -368,26 +368,23 @@ for marker in fb_ili9341 ilitek,ili9341 deneb-splash-v2 i2c-mt7621 edt_ft5x06 ed
 done
 
 # Binary / framing rejections (known non-raw formats)
-uimage_img="$tmp/uimage.bin"
-{ printf '\x27\x05\x19\x56'; cat "$clean_img"; } > "$uimage_img"
-expect_fail "U-Boot uImage header" "U-Boot uImage magic" --image "$uimage_img" --dtb "$clean_dtb"
+reject_prefix() {
+    local image="$tmp/$1.bin"
+    { printf '%b' "$2"; cat "$clean_img"; } > "$image"
+    expect_fail "$3" "$4" --image "$image" --dtb "$clean_dtb"
+}
+reject_prefix uimage '\x27\x05\x19\x56' "U-Boot uImage header" "U-Boot uImage magic"
+reject_prefix elf '\x7fELF' "ELF kernel binary" "ELF magic"
+reject_prefix lzma '\x5d\x00\x00\x80' "LZMA-compressed kernel" "LZMA stream magic"
 
-elf_img="$tmp/elf.bin"
-{ printf '\x7fELF'; cat "$clean_img"; } > "$elf_img"
-expect_fail "ELF kernel binary" "ELF magic" --image "$elf_img" --dtb "$clean_dtb"
-
-lzma_img="$tmp/lzma.bin"
-{ printf '\x5d\x00\x00\x80'; cat "$clean_img"; } > "$lzma_img"
-expect_fail "LZMA-compressed kernel" "LZMA stream magic" --image "$lzma_img" --dtb "$clean_dtb"
-
-# Positive MIPS CONFIG_BOOT_RAW rejections (unlisted compressed / malformed payloads)
-zstd_img="$tmp/zstd.bin"
-{ printf '\x28\xb5\x2f\xfd'; dd if=/dev/zero bs=1052 count=1 2>/dev/null; cat "$clean_dtb"; } > "$zstd_img"
-expect_fail "unlisted zstd-compressed kernel" "MIPS KSEG0 exception-vector nop sled" --image "$zstd_img" --dtb "$clean_dtb"
-
-bzip2_img="$tmp/bzip2.bin"
-{ printf 'BZh9'; dd if=/dev/zero bs=1052 count=1 2>/dev/null; cat "$clean_dtb"; } > "$bzip2_img"
-expect_fail "unlisted bzip2-compressed kernel" "MIPS KSEG0 exception-vector nop sled" --image "$bzip2_img" --dtb "$clean_dtb"
+# Unlisted formats still have to fail the positive MIPS entry check.
+reject_compressed() {
+    local image="$tmp/$1.bin"
+    { printf '%b' "$2"; dd if=/dev/zero bs=1052 count=1 2>/dev/null; cat "$clean_dtb"; } > "$image"
+    expect_fail "unlisted $1-compressed kernel" "MIPS KSEG0 exception-vector nop sled" --image "$image" --dtb "$clean_dtb"
+}
+reject_compressed zstd '\x28\xb5\x2f\xfd'
+reject_compressed bzip2 'BZh9'
 
 short_img="$tmp/short.bin"
 { dd if=/dev/zero bs=64 count=1 2>/dev/null; cat "$clean_dtb"; } > "$short_img"
@@ -398,24 +395,17 @@ unaligned_img="$tmp/unaligned.bin"
 expect_fail "unaligned kernel payload size" "not 4-byte aligned" --image "$unaligned_img" --dtb "$clean_dtb"
 expect_fail "unaligned embedded DTB" "aligned trailing DTB" --image "$unaligned_img" --embedded-dtb
 
-bad_opcode_kernel="$tmp/bad-opcode.kernel"
-bad_opcode_img="$tmp/bad-opcode.bin"
-make_raw_kernel "$bad_opcode_kernel" 0x24020001
-make_raw_image "$bad_opcode_img" "$clean_dtb" "$bad_opcode_kernel"
-expect_fail "non-j instruction at 0x400" "expected MIPS32 j instruction" --image "$bad_opcode_img" --dtb "$clean_dtb"
-
-bad_target_kernel="$tmp/bad-target.kernel"
-bad_target_img="$tmp/bad-target.bin"
+reject_entry() {
+    local kernel="$tmp/bad-$1.kernel" image="$tmp/bad-$1.bin" label=$2 pattern=$3
+    shift 3
+    make_raw_kernel "$kernel" "$@"
+    make_raw_image "$image" "$clean_dtb" "$kernel"
+    expect_fail "$label" "$pattern" --image "$image" --dtb "$clean_dtb"
+}
+reject_entry opcode "non-j instruction at 0x400" "expected MIPS32 j instruction" 0x24020001
 # j 0x10000 (65536), outside kernel payload
-make_raw_kernel "$bad_target_kernel" 0x08004000
-make_raw_image "$bad_target_img" "$clean_dtb" "$bad_target_kernel"
-expect_fail "out-of-range j target at 0x400" "is outside kernel payload" --image "$bad_target_img" --dtb "$clean_dtb"
-
-bad_delay_kernel="$tmp/bad-delay.kernel"
-bad_delay_img="$tmp/bad-delay.bin"
-make_raw_kernel "$bad_delay_kernel" 0x08000104 0x00000001
-make_raw_image "$bad_delay_img" "$clean_dtb" "$bad_delay_kernel"
-expect_fail "non-nop delay slot at 0x404" "expected nop (0x00000000)" --image "$bad_delay_img" --dtb "$clean_dtb"
+reject_entry target "out-of-range j target at 0x400" "is outside kernel payload" 0x08004000
+reject_entry delay "non-nop delay slot at 0x404" "expected nop (0x00000000)" 0x08000104 0x00000001
 
 other_kernel="$tmp/other.kernel"
 make_raw_kernel "$other_kernel" 0x08000105
@@ -441,9 +431,11 @@ expect_fail "FDT totalsize mismatch" "does not match file size" --image "$bad_si
 
 # DTB semantic rejections
 test_dts_mutation() {
-    local label=$1 pattern=$2 dts_mut=$3
+    local label=$1 pattern=$2
+    shift 2
     local dtb_mut="$tmp/mut.dtb" img_mut="$tmp/mut.bin"
-    make_dtb "$dtb_mut" "$dts_mut"
+    "$@" "$clean_dts" > "$mut"
+    make_dtb "$dtb_mut" "$mut"
     make_raw_image "$img_mut" "$dtb_mut" "$clean_kernel"
     expect_fail "$label" "$pattern" --image "$img_mut" --dtb "$dtb_mut"
     expect_fail "download with $label" "$pattern" --image "$img_mut" --embedded-dtb
@@ -451,26 +443,25 @@ test_dts_mutation() {
 
 mut="$tmp/mut.dts"
 
-sed 's/ultimaker,um2-connect/onion,omega2p/' "$clean_dts" > "$mut"
-test_dts_mutation "wrong root compatible" 'does not start with "ultimaker,um2-connect"' "$mut"
+test_dts_mutation "wrong root compatible" 'does not start with "ultimaker,um2-connect"' \
+    sed 's/ultimaker,um2-connect/onion,omega2p/'
 
-sed '/model = /a \	keys {\n\t\tcompatible = "gpio-keys";\n\t};' "$clean_dts" > "$mut"
-test_dts_mutation "present /keys node" "forbidden /keys node is present" "$mut"
+test_dts_mutation "present /keys node" "forbidden /keys node is present" \
+    sed '/model = /a \	keys {\n\t\tcompatible = "gpio-keys";\n\t};'
 
-awk '/label = "firmware";/ { in_fw=1 } in_fw && /read-only;/ { in_fw=0; next } { print }' "$clean_dts" > "$mut"
-test_dts_mutation "writable firmware partition" "partition@50000 (firmware) is not marked read-only" "$mut"
+test_dts_mutation "writable firmware partition" "partition@50000 (firmware) is not marked read-only" \
+    awk '/label = "firmware";/ { in_fw=1 } in_fw && /read-only;/ { in_fw=0; next } { print }'
 
-sed 's/0x1f30000/0x1fb0000/' "$clean_dts" > "$mut"
-test_dts_mutation "upstream 0x1fb0000 firmware size" "partition@50000 reg is" "$mut"
+test_dts_mutation "upstream 0x1fb0000 firmware size" "partition@50000 reg is" sed 's/0x1f30000/0x1fb0000/'
 
-awk '/label = "user";/ { in_u=1 } in_u && /read-only;/ { in_u=0; next } { print }' "$clean_dts" > "$mut"
-test_dts_mutation "writable user partition" "partition@1f80000 (user) is not marked read-only" "$mut"
+test_dts_mutation "writable user partition" "partition@1f80000 (user) is not marked read-only" \
+    awk '/label = "user";/ { in_u=1 } in_u && /read-only;/ { in_u=0; next } { print }'
 
-awk '/ethernet@10100000/ { in_e=1 } in_e && /status = "disabled";/ { sub("disabled", "okay"); in_e=0 } { print }' "$clean_dts" > "$mut"
-test_dts_mutation "enabled ethernet node" "/ethernet@10100000 is not disabled" "$mut"
+test_dts_mutation "enabled ethernet node" "/ethernet@10100000 is not disabled" \
+    awk '/ethernet@10100000/ { in_e=1 } in_e && /status = "disabled";/ { sub("disabled", "okay"); in_e=0 } { print }'
 
-awk '/esw@10110000/ { in_e=1 } in_e && /status = "disabled";/ { sub("disabled", "okay"); in_e=0 } { print }' "$clean_dts" > "$mut"
-test_dts_mutation "enabled esw node" "/esw@10110000 is not disabled" "$mut"
+test_dts_mutation "enabled esw node" "/esw@10110000 is not disabled" \
+    awk '/esw@10110000/ { in_e=1 } in_e && /status = "disabled";/ { sub("disabled", "okay"); in_e=0 } { print }'
 
 # Require both nodes and both kernel drivers, only in the wired profile.
 wired_args=(--ethernet-ram --image "$tmp/wired.bin" --dtb "$tmp/wired.dtb")
@@ -487,7 +478,7 @@ sed "/gpio-export {/r $tmp/avr-node" "$tmp/wired.dts" > "$tmp/installed.dts"
 make_dtb "$tmp/installed.dtb" "$tmp/installed.dts"
 installed_args=(--installed-components --dtb "$tmp/installed.dtb")
 mkdir -p "$tmp/kernel/linux-6.12"
-cp "$elf_img" "$tmp/kernel/linux-6.12/vmlinux"
+cp "$tmp/elf.bin" "$tmp/kernel/linux-6.12/vmlinux"
 expect_fail "installed kernel missing despite linked ELF" "missing or empty raw kernel binary" \
     "${installed_args[@]}" --kernel "$tmp/kernel/vmlinux"
 expect_fail "installed kernel from Linux link step" "ELF magic" \
@@ -554,103 +545,87 @@ for node in ethernet@10100000 esw@10110000; do
     expect_fail "wired preview with disabled $node" "/$node is not okay" "${wired_args[@]}"
 done
 
-awk '/spi@b00 \{/ { print; print "\t\t\tspidev@1 { compatible = \"linux,spidev\"; reg = <0x01>; };"; next } { print }' "$clean_dts" > "$mut"
-test_dts_mutation "present spidev@1 node" "spidev@1 node present" "$mut"
+test_dts_mutation "present spidev@1 node" "spidev@1 node present" \
+    awk '/spi@b00 \{/ { print; print "\t\t\tspidev@1 { compatible = \"linux,spidev\"; reg = <0x01>; };"; next } { print }'
 
-sed 's/interrupts = <0x10 0x02>;/interrupts = <0x10 0x01>;/' "$clean_dts" > "$mut"
-test_dts_mutation "wrong touch interrupt trigger" "interrupts is not <16 IRQ_TYPE_EDGE_FALLING>" "$mut"
+test_dts_mutation "wrong touch interrupt trigger" "interrupts is not <16 IRQ_TYPE_EDGE_FALLING>" \
+    sed 's/interrupts = <0x10 0x02>;/interrupts = <0x10 0x01>;/'
 
-sed 's/interrupt-parent = <0x07>;/interrupt-parent = <0x99>;/' "$clean_dts" > "$mut"
-test_dts_mutation "wrong touch interrupt-parent phandle" "interrupt-parent does not match" "$mut"
+test_dts_mutation "wrong touch interrupt-parent phandle" "interrupt-parent does not match" \
+    sed 's/interrupt-parent = <0x07>;/interrupt-parent = <0x99>;/'
 
-sed '/interrupt-controller;/d' "$clean_dts" > "$mut"
-test_dts_mutation "missing GPIO interrupt controller" "GPIO interrupt controller missing" "$mut"
+test_dts_mutation "missing GPIO interrupt controller" "GPIO interrupt controller missing" \
+    sed '/interrupt-controller;/d'
 
-sed 's/mediatek,mt7621-gpio/mediatek,mt7621-gpio-bad/' "$clean_dts" > "$mut"
-test_dts_mutation "wrong GPIO compatible" "missing or disabled MT7621 GPIO controller" "$mut"
+test_dts_mutation "wrong GPIO compatible" "missing or disabled MT7621 GPIO controller" \
+    sed 's/mediatek,mt7621-gpio/mediatek,mt7621-gpio-bad/'
 
-sed '/gpio@600 {/a status = "disabled";' "$clean_dts" > "$mut"
-test_dts_mutation "disabled GPIO controller" "missing or disabled MT7621 GPIO controller" "$mut"
+test_dts_mutation "disabled GPIO controller" "missing or disabled MT7621 GPIO controller" \
+    sed '/gpio@600 {/a status = "disabled";'
 
-sed 's/interrupts = <0x10 /interrupts = <0x50 /' "$clean_dts" > "$mut"
-test_dts_mutation "bank 2 pin 16" "interrupts is not <16 IRQ_TYPE_EDGE_FALLING>" "$mut"
+test_dts_mutation "bank 2 pin 16" "interrupts is not <16 IRQ_TYPE_EDGE_FALLING>" \
+    sed 's/interrupts = <0x10 /interrupts = <0x50 /'
 
-sed '/i2c@900 {/,/touchscreen@38 {/s/"okay"/"disabled"/' "$clean_dts" > "$mut"
-test_dts_mutation "disabled I2C bus" "disabled MT7621 I2C controller" "$mut"
+test_dts_mutation "disabled I2C bus" "disabled MT7621 I2C controller" \
+    sed '/i2c@900 {/,/touchscreen@38 {/s/"okay"/"disabled"/'
 
-sed '/touchscreen@38 {/a status = "disabled";' "$clean_dts" > "$mut"
-test_dts_mutation "disabled touch" "disabled touch controller" "$mut"
+test_dts_mutation "disabled touch" "disabled touch controller" sed '/touchscreen@38 {/a status = "disabled";'
 
 for axis in x y; do
-    sed "s/touchscreen-size-$axis = .*;/touchscreen-size-$axis = <0>;/" "$clean_dts" > "$mut"
-    test_dts_mutation "wrong raw $axis size" "touchscreen-size-$axis must be" "$mut"
+    test_dts_mutation "wrong raw $axis size" "touchscreen-size-$axis must be" \
+        sed "s/touchscreen-size-$axis = .*;/touchscreen-size-$axis = <0>;/"
 done
 for prop in touchscreen-swapped-x-y touchscreen-inverted-x touchscreen-inverted-y interrupts-extended reset-gpios; do
-    sed "/touchscreen@38 {/a $prop;" "$clean_dts" > "$mut"
-    test_dts_mutation "touch $prop" "touchscreen@38 unexpected $prop" "$mut"
+    test_dts_mutation "touch $prop" "touchscreen@38 unexpected $prop" sed "/touchscreen@38 {/a $prop;"
 done
 
-sed '/display@1 {/,/};/d' "$clean_dts" > "$mut"
-test_dts_mutation "missing display" "missing or disabled ILI9341" "$mut"
+test_dts_mutation "missing display" "missing or disabled ILI9341" sed '/display@1 {/,/};/d'
 
 for prop in reg spi-max-frequency dc-gpios reset-gpios buswidth rotate txbuflen init; do
-    sed "/display@1 {/,/};/s/$prop = .*;/$prop = <0>;/" "$clean_dts" > "$mut"
-    test_dts_mutation "wrong panel $prop" "display@1 $prop must be" "$mut"
+    test_dts_mutation "wrong panel $prop" "display@1 $prop must be" \
+        sed "/display@1 {/,/};/s/$prop = .*;/$prop = <0>;/"
 done
-sed 's/0x1000021/0x1000020/' "$clean_dts" > "$mut"
-test_dts_mutation "inversion off" "display@1 init must be" "$mut"
-sed '/bgr;/d' "$clean_dts" > "$mut"
-test_dts_mutation "missing BGR setting" "requires bgr" "$mut"
+test_dts_mutation "inversion off" "display@1 init must be" sed 's/0x1000021/0x1000020/'
+test_dts_mutation "missing BGR setting" "requires bgr" sed '/bgr;/d'
 for prop in spi-cpha spi-cpol led-gpios; do
-    sed "/display@1 {/a $prop;" "$clean_dts" > "$mut"
-    test_dts_mutation "panel $prop" "unexpected $prop" "$mut"
+    test_dts_mutation "panel $prop" "unexpected $prop" sed "/display@1 {/a $prop;"
 done
 
-sed '/gpio-export {/a status = "disabled";' "$clean_dts" > "$mut"
-test_dts_mutation "disabled exports" "missing or disabled gpio-export" "$mut"
+test_dts_mutation "disabled exports" "missing or disabled gpio-export" sed '/gpio-export {/a status = "disabled";'
 
-sed 's/deneb-reset/reset/' "$clean_dts" > "$mut"
-test_dts_mutation "wrong button name" "must export deneb-reset" "$mut"
+test_dts_mutation "wrong button name" "must export deneb-reset" sed 's/deneb-reset/reset/'
 
-sed 's/0x07 19 0/0x07 18 0/' "$clean_dts" > "$mut"
-test_dts_mutation "backlight on buzzer" "backlight gpios must be" "$mut"
+test_dts_mutation "backlight on buzzer" "backlight gpios must be" sed 's/0x07 19 0/0x07 18 0/'
 
-sed 's/0x07 38 0/0x07 38 1/' "$clean_dts" > "$mut"
-test_dts_mutation "button active low" "reset-button gpios must be" "$mut"
+test_dts_mutation "button active low" "reset-button gpios must be" sed 's/0x07 38 0/0x07 38 1/'
 
-sed '/gpio-export,output/d' "$clean_dts" > "$mut"
-test_dts_mutation "missing initial backlight" "gpio-export,output must be" "$mut"
+test_dts_mutation "missing initial backlight" "gpio-export,output must be" sed '/gpio-export,output/d'
 
 for value in ' = <0>' ''; do
-    sed "s/output = <1>;/output$value;/" "$clean_dts" > "$mut"
-    test_dts_mutation "invalid initial backlight" "gpio-export,output must be" "$mut"
+    test_dts_mutation "invalid initial backlight" "gpio-export,output must be" sed "s/output = <1>;/output$value;/"
 done
-sed '/reset-button {/a gpio-export,output = <0>;' "$clean_dts" > "$mut"
-test_dts_mutation "button driven low" "reset button must be input only" "$mut"
+test_dts_mutation "button driven low" "reset button must be input only" \
+    sed '/reset-button {/a gpio-export,output = <0>;'
 
 for node in backlight reset-button; do
-    sed "/$node {/a gpio-export,direction_may_change;" "$clean_dts" > "$mut"
-    test_dts_mutation "mutable $node direction" "direction must be fixed" "$mut"
+    test_dts_mutation "mutable $node direction" "direction must be fixed" \
+        sed "/$node {/a gpio-export,direction_may_change;"
 done
-sed '/leds {/a buzzer-gpios = <0x07 18 0>;' "$clean_dts" > "$mut"
-test_dts_mutation "extra buzzer consumer" "unexpected GPIO consumer" "$mut"
+test_dts_mutation "extra buzzer consumer" "unexpected GPIO consumer" sed '/leds {/a buzzer-gpios = <0x07 18 0>;'
 
-sed '/leds {/a interrupt-parent = <0x07>; interrupts = <19 2>;' "$clean_dts" > "$mut"
-test_dts_mutation "backlight claimed as IRQ" "unexpected GPIO interrupt parent" "$mut"
+test_dts_mutation "backlight claimed as IRQ" "unexpected GPIO interrupt parent" \
+    sed '/leds {/a interrupt-parent = <0x07>; interrupts = <19 2>;'
 
-sed '/leds {/a interrupts-extended = <0x07 18 2>;' "$clean_dts" > "$mut"
-test_dts_mutation "buzzer claimed as extended IRQ" "unexpected interrupts-extended" "$mut"
+test_dts_mutation "buzzer claimed as extended IRQ" "unexpected interrupts-extended" \
+    sed '/leds {/a interrupts-extended = <0x07 18 2>;'
 
-sed '/leds {/a interrupt-map = <0 0x07 19 2>;' "$clean_dts" > "$mut"
-test_dts_mutation "remapped backlight IRQ" "unexpected interrupt-map" "$mut"
+test_dts_mutation "remapped backlight IRQ" "unexpected interrupt-map" \
+    sed '/leds {/a interrupt-map = <0 0x07 19 2>;'
 
-sed '/pwm@5000 {/,/};/s/disabled/okay/' "$clean_dts" > "$mut"
-test_dts_mutation "enabled PWM" "PWM controller must stay disabled" "$mut"
+test_dts_mutation "enabled PWM" "PWM controller must stay disabled" sed '/pwm@5000 {/,/};/s/disabled/okay/'
 
-sed 's/pinctrl-0 = <0x0e>/pinctrl-0 = <0x0c>/' "$clean_dts" > "$mut"
-test_dts_mutation "wrong default mux" "pinctrl-0 must be" "$mut"
+test_dts_mutation "wrong default mux" "pinctrl-0 must be" sed 's/pinctrl-0 = <0x0e>/pinctrl-0 = <0x0c>/'
 
-sed '/pwm0 {/,/};/s/"gpio"/"pwm0"/' "$clean_dts" > "$mut"
-test_dts_mutation "buzzer PWM mux" "pwm0 must select gpio" "$mut"
+test_dts_mutation "buzzer PWM mux" "pwm0 must select gpio" sed '/pwm0 {/,/};/s/"gpio"/"pwm0"/'
 
 printf 'PASS: check-ramboot self-test passed\n'

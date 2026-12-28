@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
-const http = require('node:http');
+const {localReply, pollEvery} = require('./service_fixture.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
@@ -11,14 +11,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const [apiBinary, writerBinary] = process.argv.slice(2);
 const children = [];
 
-async function withinDeadline(description, predicate) {
-    const deadline = performance.now() + 4000;
-    do {
-        if (predicate()) return;
-        await delay(10);
-    } while (performance.now() < deadline);
-    assert.fail(description);
-}
+const withinDeadline = pollEvery(10, 4000);
 
 function start(binary, args, cwd, mode) {
     const child = spawn(binary, args, { cwd, env: { ...process.env, DENEB_HISTORY_TEST_RENAME: mode } });
@@ -37,44 +30,20 @@ function start(binary, args, cwd, mode) {
     return run;
 }
 
-function getJobs(socketPath) {
-    return new Promise((resolve, reject) => {
-        const req = http.get({ socketPath, path: '/api/v1/deneb/print_jobs',
-            headers: { 'X-Deneb-HTTPS': '1' }, agent: false }, (res) => {
-            const chunks = [];
-            res.on('data', (chunk) => chunks.push(chunk));
-            res.on('error', reject);
-            res.on('end', () => {
-                try {
-                    assert.equal(res.statusCode, 200);
-                    resolve(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))));
-                } catch (err) { reject(err); }
-            });
-        });
-        req.on('error', reject);
-        req.setTimeout(1000, () => req.destroy(new Error('Jobs response timed out')));
-    });
+async function getJobs(socketPath) {
+    const {status, data} = await localReply({
+        socketPath, path: '/api/v1/deneb/print_jobs', headers: {'X-Deneb-HTTPS': '1'}
+    }, undefined, 1000, 'Jobs response timed out');
+    assert.equal(status, 200);
+    return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(data));
 }
 
-function request(socketPath, method, urlPath, body) {
-    return new Promise((resolve, reject) => {
-        const req = http.request({ socketPath, method, path: urlPath,
-            headers: { 'X-Deneb-HTTPS': '1', 'Content-Type': 'application/json',
-                'Content-Length': Buffer.byteLength(body || '') },
-            agent: false }, (res) => {
-            const chunks = [];
-            res.on('data', (chunk) => chunks.push(chunk));
-            res.on('error', reject);
-            res.on('end', () => {
-                try {
-                    resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString()) });
-                } catch (err) { reject(err); }
-            });
-        });
-        req.on('error', reject);
-        req.setTimeout(1000, () => req.destroy(new Error('Notice response timed out')));
-        req.end(body);
-    });
+async function request(socketPath, method, urlPath, body) {
+    const headers = {'X-Deneb-HTTPS': '1', 'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body || '')};
+    const {status, data} = await localReply({socketPath, method, path: urlPath, headers},
+        body, 1000, 'Notice response timed out');
+    return {status, body: JSON.parse(data.toString())};
 }
 
 function id(record) {

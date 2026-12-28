@@ -2,6 +2,7 @@
 /* USB print preparation: the G-code preview reader, its fallback and the
  * mismatch page. Every fixture is generated here; none is a slicer file. */
 #undef NDEBUG
+#include "binary_fixture.h"
 #include "../src/screens/screen_print.c"
 #include "command_format.h"
 #include "pending_job_file.h"
@@ -168,17 +169,6 @@ int backend_send_reviewed_job(const char *path, const char *token)
 
 /* ---- Fixture builders ------------------------------------------------ */
 
-static uint32_t crc32_bytes(const unsigned char *p, size_t n)
-{
-    uint32_t crc = 0xffffffffU;
-    for (size_t i = 0; i < n; i++) {
-        crc ^= p[i];
-        for (int k = 0; k < 8; k++)
-            crc = crc >> 1 ^ (0xedb88320U & (0U - (crc & 1U)));
-    }
-    return ~crc;
-}
-
 typedef struct {
     unsigned char *data;
     size_t size, cap;
@@ -209,7 +199,7 @@ static void put_chunk(buf_t *b, const char *type, const unsigned char *p, size_t
     size_t start = b->size;
     put(b, type, 4);
     put(b, p, n);
-    put_be32(b, crc32_bytes(b->data + start, n + 4));
+    put_be32(b, crc32_ieee(b->data + start, n + 4));
 }
 
 /* An 8-bit RGB PNG of one color, stored without compression. */
@@ -249,24 +239,6 @@ static buf_t make_png(uint32_t w, uint32_t h, unsigned char r, unsigned char g, 
     return png;
 }
 
-static char *base64(const unsigned char *p, size_t n)
-{
-    static const char alphabet[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    char *out = malloc((n + 2) / 3 * 4 + 1), *o = out;
-    assert(out);
-    for (size_t i = 0; i < n; i += 3) {
-        uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) |
-                     (i + 2 < n ? p[i + 2] : 0);
-        *o++ = alphabet[v >> 18 & 63];
-        *o++ = alphabet[v >> 12 & 63];
-        *o++ = i + 1 < n ? alphabet[v >> 6 & 63] : '=';
-        *o++ = i + 2 < n ? alphabet[v & 63] : '=';
-    }
-    *o = '\0';
-    return out;
-}
-
 static void put_text(buf_t *b, const char *text)
 {
     put(b, text, strlen(text));
@@ -276,7 +248,7 @@ static void put_text(buf_t *b, const char *text)
 static void put_block(buf_t *b, const buf_t *png, unsigned w, unsigned h,
                       long skew, size_t width, const char *eol)
 {
-    char *encoded = base64(png->data, png->size);
+    char *encoded = fixture_base64(png->data, png->size);
     size_t length = strlen(encoded);
     char line[96];
     snprintf(line, sizeof(line), "; thumbnail begin %ux%u %ld%s", w, h, (long)length + skew, eol);

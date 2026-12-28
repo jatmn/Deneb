@@ -123,7 +123,7 @@ static void wait_off(long long limit)
 }
 
 /* From here on the service works as usual: a new target stays. */
-static void check_ready(void)
+static void check_ready_and_stop(void)
 {
     char reply[256];
     size_t from = f.count;
@@ -144,20 +144,21 @@ static void check_ready(void)
     assert(deneb_command_reply_result(reply, strlen(reply)) == DENEB_COMMAND_STALE);
     assert(!fake_send(&svc, stops[0], reply, sizeof(reply)) && svc.abort_cleanup_pending);
     assert(!deneb_command_reply_result(reply, strlen(reply)));
+    fake_stop(&f, &svc);
 }
+
+/* Include the numbers reused by the first packets and the wrap boundary. */
+static const unsigned startup_numbers[] = {0, 1, 2, 3, 37, 254};
 
 static void test_start(void)
 {
-    /* After a job, after a preheat, and cold. The count can stand anywhere,
-     * also at a number that the first packets use. */
-    static const unsigned next[] = {0, 1, 2, 3, 37, 254};
+    /* After a job, after a preheat, and cold. */
     static const double heat[][2] = {{210, 60}, {180, 0}, {0, 60}, {0, 0}};
-    for (size_t i = 0; i < sizeof(next) / sizeof(next[0]); ++i) {
+    for (size_t i = 0; i < sizeof(startup_numbers) / sizeof(startup_numbers[0]); ++i) {
         for (size_t h = 0; h < sizeof(heat) / sizeof(heat[0]); ++h) {
-            start(next[i], heat[h][0], heat[h][1]);
+            start(startup_numbers[i], heat[h][0], heat[h][1]);
             wait_off(5000);
-            check_ready();
-            fake_stop(&f, &svc);
+            check_ready_and_stop();
         }
     }
 }
@@ -166,14 +167,12 @@ static void test_start(void)
  * place in the full planner, and each of them goes out once. */
 static void test_full_planner(void)
 {
-    static const unsigned next[] = {0, 1, 2, 3, 37, 254};
-    for (size_t i = 0; i < sizeof(next) / sizeof(next[0]); ++i) {
-        start(next[i], 210, 60);
+    for (size_t i = 0; i < sizeof(startup_numbers) / sizeof(startup_numbers[0]); ++i) {
+        start(startup_numbers[i], 210, 60);
         f.moves = 15;
         wait_off(2000);
         assert(f.count == 3 && !f.moves);
-        check_ready();
-        fake_stop(&f, &svc);
+        check_ready_and_stop();
     }
 }
 
@@ -185,8 +184,7 @@ static void test_garbled_number(void)
         start(i / 8, i % 2 ? 210 : 0, i % 2 ? 60 : 0);
         f.garbled = 1 + i % 8 / 2;
         wait_off(20000);
-        check_ready();
-        fake_stop(&f, &svc);
+        check_ready_and_stop();
     }
 }
 
@@ -202,8 +200,7 @@ static void test_full_planner_and_loss(void)
         wait_off(3000);
         assert(f.count == 3 && !strcmp(f.log[0], "M104 S0") &&
                !strcmp(f.log[1], "M140 S0") && !strcmp(f.log[2], "M401"));
-        check_ready();
-        fake_stop(&f, &svc);
+        check_ready_and_stop();
     }
 }
 
@@ -217,8 +214,7 @@ static void test_trouble(void)
         f.bad = bad[i / 4];
         *(i % 2 ? &f.unheard : &f.lost) = times;
         wait_off(30000);
-        check_ready();
-        fake_stop(&f, &svc);
+        check_ready_and_stop();
     }
 }
 
@@ -241,8 +237,7 @@ static void test_loss_at_the_limit(void)
         fake_turn(&f, &svc, 10);
         assert(!svc.heat_off.tries && f.target[FAKE_NOZZLE] == 210);
         wait_off(20000);
-        check_ready();
-        fake_stop(&f, &svc);
+        check_ready_and_stop();
     }
 }
 
@@ -258,8 +253,7 @@ static void test_silent_controller(void)
         check_refused();
     }
     wait_off(10000);
-    check_ready();
-    fake_stop(&f, &svc);
+    check_ready_and_stop();
 
     /* Without a link nothing is sent and nothing is accepted. */
     start(37, 210, 60);
