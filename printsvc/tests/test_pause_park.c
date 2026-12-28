@@ -539,8 +539,7 @@ static void test_every_line(const char *job, int first)
         check_pause(line < first ? 0 : fmaxf(z, top) + 10, 16.5f);
         /* Cool down completely. The head does not move while it stands. */
         int moves = c.move_count;
-        for (int i = 0; i < 200; i++)
-            step();
+        RUN_STEPS(200, step());
         assert(c.move_count == moves && c.nozzle < 25);
         resume_job();
         c.most_filament = c.job[c.job_lines - 1].to[E];
@@ -681,8 +680,7 @@ static void test_no_target(void)
     assert(svc.status.resume_needs_stop);
     int moves = c.move_count;
     assert(request("RESUME", reply, sizeof(reply)) < 0 && strstr(reply, "Use Stop"));
-    for (int i = 0; i < 20; i++)
-        step();
+    RUN_STEPS(20, step());
     assert(c.move_count == moves && svc.status.state == DENEB_PRINT_STATE_PAUSED);
     assert(!request("ABORT", reply, sizeof(reply)));
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
@@ -863,8 +861,7 @@ static void check_fault(int job_lines)
         /* The stop goes out even if the open command never got a reply. */
         int moves = c.move_count;
         c.lose_reply = c.lose_command = 0;
-        for (int i = 0; i < 20; i++)
-            step();
+        RUN_STEPS(20, step());
         assert(c.shutdown == 3 && c.move_count == moves);
         assert(c.stop_count == 1 && c.nozzle_target == 0 && c.bed_target == 0);
     }
@@ -993,8 +990,7 @@ static void test_parked(void)
             "GCODE<[\"G0 X50\"]", "GCODE<[\"M221 S50\"]"
         )
             assert(deneb_printsvc_ipc_handle_frame(&svc, refused_input, reply, sizeof(reply)) < 0);
-        for (int s = 0; s < 40; s++)
-            step();
+        RUN_STEPS(40, step());
         assert(c.job_lines == lines && c.move_count == moves);
         check_pause(15, 16.5f);
         if (i == 0) {

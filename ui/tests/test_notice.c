@@ -61,8 +61,7 @@ static void running(int dir, const char *version)
 static void expect_update(int dir, const char *version, deneb_update_notice_t *n, const char *previous)
 {
     EXPECT_AFTER(running(dir, version), deneb_update_notice_check(dir, n) == (previous != NULL));
-    if (previous)
-        assert(!strcmp(n->version, version) && !strcmp(n->previous, previous));
+    EXPECT_WHEN(previous, !strcmp(n->version, version) && !strcmp(n->previous, previous));
 }
 
 static int notice_for(int dir, const char *version, deneb_update_notice_t *n)

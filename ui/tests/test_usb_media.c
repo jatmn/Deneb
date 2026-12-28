@@ -96,8 +96,7 @@ static FILE *mock_info(const char *path, const char *mode)
                 return NULL;
             if (!access("replacement", F_OK))
                 data = "101\n";
-            if (!access("stall", F_OK))
-                assert(!raise(SIGSTOP));
+            EXPECT_WHEN(!access("stall", F_OK), !raise(SIGSTOP));
             /* Take this many milliseconds over every reading. */
             FILE *slow = fopen("reply-delay", "r");
             unsigned delay;
@@ -330,10 +329,8 @@ static pid_t pause_lookup(void)
     long long until = usb_milliseconds() + 5000;
     int status;
     pid_t pid;
-    while (!(pid = waitpid(identity_pid, &status, WNOHANG | WUNTRACED))) {
-        assert(usb_milliseconds() < until);
-        usleep(1000);
-    }
+    CHECK_DURING_WAIT(!(pid = waitpid(identity_pid, &status, WNOHANG | WUNTRACED)), 1000,
+                      usb_milliseconds() < until);
     assert(pid == identity_pid && WIFSTOPPED(status));
     assert(!unlink("stall"));
     return pid;
@@ -833,8 +830,7 @@ static void check_import_failures(unsigned fds, struct text_reply *text,
         if (text) {
             assert(read_text("wifi.txt", text) == expected && !text->length);
             if (loss)
-                for (size_t j = 0; j < sizeof(text->data); ++j)
-                    assert(!text->data[j]);
+                EXPECT_RANGE(size_t, j, 0, sizeof(text->data), !text->data[j]);
         } else {
             read_materials(materials);
             assert(materials->status == expected && !materials->count && !materials->refused);
@@ -1090,8 +1086,7 @@ static void check_archive_members(int fd, unsigned limit, int result, bool exhau
     assert(deneb_print_job_file_read_archive(fd, ".fdm_material", DENEB_MATERIAL_PROFILE_MAX,
                                              &entries, count_member, &members) == result);
     assert(members == 5);
-    if (exhausted)
-        assert(!entries);
+    EXPECT_WHEN(exhausted, !entries);
 }
 
 static void check_material_archives(void)
@@ -1191,8 +1186,7 @@ int main(int argc, char **argv)
         identity_fixture = true;
         disk = 'b';
         /* A cold start: the program is not ready to answer yet. */
-        while (!access("cold-start", F_OK))
-            usleep(1000);
+        SLEEP_WHILE(!access("cold-start", F_OK), 1000);
         return usb_identity_child();
     }
     /* A helper and the parent each start with their own simulated device. */
@@ -1232,8 +1226,7 @@ int main(int argc, char **argv)
     const char *bad_drive[] = {NULL, "", "0", "0100", "+100", "-100", " 100", "100\n",
                                "100x", "18446744073709551616"};
     unsigned reads = sequence_reads;
-    for (size_t i = 0; i < sizeof(bad_drive) / sizeof(*bad_drive); ++i)
-        assert(!usb_media_root(bad_drive[i], path, sizeof(path)));
+    EXPECT_TABLE(i, bad_drive, !usb_media_root(bad_drive[i], path, sizeof(path)));
     assert(sequence_reads == reads);
     EXPECT_AFTER(mount_table = MOUNTED, !usb_media_root("100", path, sizeof(path)));
     mount_table = ROOT "3 1 8:1 / /other ro - vfat /dev/sda1 ro\n";

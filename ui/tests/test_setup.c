@@ -42,10 +42,8 @@ bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
     return replacement == inserted && format == 42;
 }
 int deneb_sd_format_lock(void) { assert(0); return -1; }
-deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
+deneb_sd_state_t deneb_sd_format(uint64_t token STUB_UNUSED, int lock STUB_UNUSED)
 {
-    (void)token;
-    (void)lock;
     assert(0);
     return DENEB_SD_UNKNOWN;
 }
@@ -119,9 +117,8 @@ WRAP_HOST_CALL(int, fsync, int fd)
     return __real_fsync(fd);
 }
 
-int __wrap_system(const char *command)
+int __wrap_system(const char *command STUB_UNUSED)
 {
-    (void)command;
     assert(0 && "image settings must not call system()");
     return -1;
 }
@@ -410,8 +407,7 @@ static void choose_light(bool success)
     lv_obj_send_event(page.slider, LV_EVENT_VALUE_CHANGED, NULL);
     EXPECT_CLICK(page.on, light_calls == (success ? 1u : 2u));
     assert(!strcmp(light_command[0], "M142 w161")); /* 63% of 255, rounded */
-    if (!success)
-        assert(!strcmp(light_command[1], "M142 w255")); /* on until it is saved off */
+    EXPECT_WHEN(!success, !strcmp(light_command[1], "M142 w255")); /* on until it is saved off */
     assert(lv_slider_get_value(page.slider) == (success ? 63 : DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS));
     assert(!strcmp(lv_label_get_text(page.label), success ? "Saved: on at 63%" : "Save failed"));
     screen_mgr_pop();
@@ -426,9 +422,7 @@ static void check_light_warning(light_page_t page, const char *text)
 
 static void advance_light_startup(void)
 {
-    for (int i = 0; i < 7; ++i) {
-        advance_ui(1000);
-    }
+    RUN_STEPS(7, advance_ui(1000));
 }
 
 static void check_restored_settings(const char *nozzle_size, const char *command,
@@ -572,8 +566,7 @@ static void review_nozzle(lv_obj_t *button, bool confirm, const char *expected)
     EXPECT_CLICK(lv_obj_get_child(page, confirm ? -1 : -2), !strcmp(screen_mgr_current_name(), "settings.nozzle_size"));
     page = lv_obj_get_child(lv_screen_active(), -1);
     assert(!strcmp(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(page, -1), 0)), expected));
-    if (strcmp(expected, "0.6 mm"))
-        assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
+    EXPECT_WHEN(strcmp(expected, "0.6 mm"), access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
 }
 
 static void check_storage_message(deneb_sd_state_t card, const char *message)

@@ -34,8 +34,7 @@ static int action(const char *action, int target, int previous)
     assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, last_frame, sizeof(last_frame)) > 0);
     int result = submit(last_frame);
     /* Switching off and ending a load early are no operations of their own. */
-    if (!result && target && strcmp(action, "finish"))
-        assert(svc.status.manual_id == request);
+    EXPECT_WHEN(!result && target && strcmp(action, "finish"), svc.status.manual_id == request);
     return result;
 }
 
@@ -137,8 +136,7 @@ static void drain(void)
 {
     for (int i = 0; i < 16 && svc.gcode_queue_active; ++i) {
         assert(deneb_gcode_control_poll(&svc) >= 0);
-        if (deneb_flow_inflight(&svc.flow))
-            assert(svc.status.manual_state == DENEB_MANUAL_RUNNING);
+        EXPECT_WHEN(deneb_flow_inflight(&svc.flow), svc.status.manual_state == DENEB_MANUAL_RUNNING);
         ack();
     }
     assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_COMPLETE);
@@ -186,8 +184,7 @@ static void cancel(bool in_flight)
         ack(); /* what the controller was busy with */
     for (int i = 0; i < 16 && svc.abort_cleanup_pending; i++) {
         EXPECT_RESULT(svc.status.manual_state, DENEB_MANUAL_CANCELLING, deneb_job_control_poll_abort_cleanup(&svc) >= 0);
-        if (!in_flight && !i)
-            assert(strstr(sent_lines(), "M401"));
+        EXPECT_WHEN(!in_flight && !i, strstr(sent_lines(), "M401"));
         ack();
     }
     assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED && !svc.status.head_t_set);
@@ -205,8 +202,7 @@ static void check_park(const char *dir)
     EXPECT_RESULT(action("set", 210, 0), 0, panel_phase() == DENEB_MATERIAL_PHASE_PARK);
     EXPECT_FLAG(svc.status.head_t_set, false, !deneb_gcode_control_poll(&svc));
     ack(); /* G90 */
-    for (int i = 0; i < 4; ++i)
-        assert(!deneb_gcode_control_poll(&svc));
+    EXPECT_RANGE(int, i, 0, 4, !deneb_gcode_control_poll(&svc));
     const char *sent = sent_lines();
     assert(strstr(sent, "G28 Z") && !strstr(sent, "G28 X") && !strstr(sent, "M104"));
     assert(panel_phase() == DENEB_MATERIAL_PHASE_PARK);
@@ -336,8 +332,7 @@ static void check_occupied_plate(void)
             if (!parked)
                 deneb_gcode_control_position_lost(&svc);
             assert(action("set", 200, 210) < 0);
-            for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); i++)
-                assert(action(moves[i], 210, 210) < 0);
+            EXPECT_TABLE(i, moves, action(moves[i], 210, 210) < 0);
         }
         assert(!svc.gcode_queue_active && !*sent_lines() && svc.status.head_t_set == 210);
     }

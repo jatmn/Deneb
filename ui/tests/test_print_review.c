@@ -98,10 +98,8 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
 }
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {
-    if (lease->volume >= 0)
-        assert(!close(lease->volume));
-    if (lease->lock >= 0)
-        assert(!close(lease->lock));
+    EXPECT_WHEN(lease->volume >= 0, !close(lease->volume));
+    EXPECT_WHEN(lease->lock >= 0, !close(lease->lock));
     *lease = (deneb_sd_lease_t)DENEB_SD_LEASE_INIT;
 }
 
@@ -265,8 +263,7 @@ static void expect_thumbnail(const buf_t *job, int color, bool letterbox)
     if (pixels) {
         assert(pixel(pixels, 58, 58) == color);
         assert(pixel(pixels, 58, 0) == (letterbox ? BACKDROP565 : color));
-        if (!letterbox)
-            assert(pixel(pixels, 0, 0) == color);
+        EXPECT_WHEN(!letterbox, pixel(pixels, 0, 0) == color);
     }
     free(pixels);
 }
@@ -810,8 +807,7 @@ static void check_drive_of_start(void)
     observed.is_printing = true;
     strcpy(observed.current_req, DENEB_PRINT_REQ_PREPARE);
     EXPECT_SCREEN(refresh_page(), !strcmp(screen_mgr_current_name(), "menu.status"));
-    for (int i = 0; i < 40; ++i)
-        refresh_page();
+    RUN_STEPS(40, refresh_page());
     assert(detached == before);
     strcpy(observed.current_req, DENEB_PRINT_REQ_PRINTING);
     EXPECT_SCREEN(refresh_page(), detached == before + 1 && !hold_timer);
@@ -968,8 +964,7 @@ static void check_usb_names(void)
         assert(file_count == (page ? 1 : MAX_FILES));
         for (int i = 0; i < file_count; ++i) {
             const char *shown_name = file_entries[i].name;
-            for (size_t m = 0; m < sizeof(macros) / sizeof(*macros); ++m)
-                assert(file_entries[i].directory || strcmp(shown_name, macros[m]));
+            EXPECT_TABLE(m, macros, file_entries[i].directory || strcmp(shown_name, macros[m]));
             assert(strcmp(shown_name, "Hidden folder") && strcmp(shown_name, "hidden.gcode"));
             lens_ufp |= !strcmp(shown_name, "Macro Lens Cap.ufp");
             lens_gcode |= !strcmp(shown_name, "Macro Lens Cap.gcode");
@@ -1005,8 +1000,7 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
     assert(fd >= 0);
     if (++space_checks == 2 && atomic_load(&hold_copy)) {
         atomic_store(&copy_waiting, true);
-        while (atomic_load(&hold_copy))
-            usleep(1000);
+        SLEEP_WHILE(atomic_load(&hold_copy), 1000);
     }
     *fs = (struct statvfs){ .f_frsize = 4096, .f_bavail = free_blocks };
     return 0;
@@ -1034,8 +1028,7 @@ static void begin_copy(bool pause)
         assert(lv_obj_has_state(lv_obj_get_parent(find_label(lv_screen_active(),
                                 locale_get("print.start"))), LV_STATE_DISABLED));
     if (pause) {
-        for (int i = 0; i < 5000 && !atomic_load(&copy_waiting) && !atomic_load(&copy.done); ++i)
-            usleep(1000);
+        STEP_WHILE(5000, !atomic_load(&copy_waiting) && !atomic_load(&copy.done), usleep(1000));
         assert(atomic_load(&copy_waiting));
     }
 }
@@ -1128,8 +1121,7 @@ static void check_import(void)
     /* Back after commit but before LVGL polls keeps the copy and drops
      * both the unpublished review and its volume lease. */
     begin_copy(false);
-    for (int i = 0; i < 5000 && !atomic_load(&copy.done); ++i)
-        usleep(1000);
+    STEP_WHILE(5000, !atomic_load(&copy.done), usleep(1000));
     assert(atomic_load(&copy.done) && !copy.error);
     int reader = copy.reader, volume = copy.card.volume;
     assert(reader >= 0 && volume >= 0);
@@ -1143,8 +1135,7 @@ static void check_import(void)
     copy_and_expect("print.start");
     EXPECT_SCREEN(press("print.delete"), shown("gear.gcode") && shown(locale_get("print.delete_confirm")));
     press("print.delete");
-    for (int i = 0; i < 5000 && strcmp(screen_mgr_current_name(), "menu.print"); ++i)
-        run_timers();
+    STEP_WHILE(5000, strcmp(screen_mgr_current_name(), "menu.print"), run_timers());
     assert(shown("Deleted: gear.gcode") && shown("gear.ufp") && access(path, F_OK));
     assert(!access("usb/Parts/gear.ufp", F_OK) && sent_jobs == before);
 
@@ -1181,8 +1172,7 @@ static void check_plain_copy(void)
     write_text("receipt", "approved");
     FILE *file = fopen("usb/Parts/Macro Lens Cap.gcode", "w");
     assert(file && fputs("G1 X1\n", file) >= 0);
-    for (int i = 0; i < 24000; ++i)
-        assert(fputs("G1 X2\n", file) >= 0);
+    EXPECT_RANGE(int, i, 0, 24000, fputs("G1 X2\n", file) >= 0);
     assert(!fclose(file));
     open_print_files();
     click_and_wait_for_files("Parts");
@@ -1216,8 +1206,7 @@ static void check_plain_copy(void)
     file = fopen(path, "r");
     char line[16];
     assert(file && fgets(line, sizeof(line), file) && !strcmp(line, "G1 X1\n"));
-    for (int i = 0; i < 24000; ++i)
-        assert(fgets(line, sizeof(line), file) && !strcmp(line, "G1 X2\n"));
+    EXPECT_RANGE(int, i, 0, 24000, fgets(line, sizeof(line), file) && !strcmp(line, "G1 X2\n"));
     assert(fgetc(file) == EOF && !ferror(file) && !fclose(file));
     EXPECT_BUTTON("print.start", sent_jobs == before + 1 && !strcmp(sent_path, path) && strlen(sent_token) == 64);
     screen_mgr_pop();
@@ -1305,8 +1294,7 @@ WRAP_HOST_CALL(int, fsync, int fd)
 {
     if (atomic_load(&hold_sync)) {
         atomic_store(&sync_waiting, true);
-        while (atomic_load(&hold_sync))
-            usleep(1000);
+        SLEEP_WHILE(atomic_load(&hold_sync), 1000);
     }
     if (atomic_load(&fail_sync))
         return fail_syscall(EIO);
@@ -1355,8 +1343,7 @@ static void ask_to_delete(const char *name)
 static void expect_refusal(const char *reason)
 {
     press("print.delete");
-    for (int i = 0; i < 5000 && !button("print_conflict.close"); ++i)
-        run_timers();
+    STEP_WHILE(5000, !button("print_conflict.close"), run_timers());
     assert(shown(locale_get(reason)) && !button("print.delete") && !button("print.cancel"));
     EXPECT_SCREEN(press("print_conflict.close"), !strcmp(screen_mgr_current_name(), "menu.print"));
     wait_for_files();
@@ -1365,8 +1352,7 @@ static void expect_refusal(const char *reason)
 static void expect_deleted(const char *name)
 {
     char message[128];
-    for (int i = 0; i < 5000 && strcmp(screen_mgr_current_name(), "menu.print"); ++i)
-        run_timers();
+    STEP_WHILE(5000, strcmp(screen_mgr_current_name(), "menu.print"), run_timers());
     wait_for_files();
     snprintf(message, sizeof(message), locale_get("print.deleted_fmt"), name);
     assert(shown(message) && !shown(name) && !*selected_path);
@@ -1483,8 +1469,7 @@ static void check_delete(void)
     ask_to_delete("Bracket.gcode");
     atomic_store(&hold_sync, true);
     press("print.delete");
-    for (int i = 0; i < 5000 && !atomic_load(&sync_waiting); ++i)
-        usleep(1000);
+    STEP_WHILE(5000, !atomic_load(&sync_waiting), usleep(1000));
     EXPECT_SCREEN(run_timers(), atomic_load(&sync_waiting) && shown(locale_get("print.deleting")));
     assert(!button(LV_SYMBOL_LEFT) && card_lock(LOCK_SH) < 0);
     assert(deneb_pending_job_file_lock_empty_default() < 0);

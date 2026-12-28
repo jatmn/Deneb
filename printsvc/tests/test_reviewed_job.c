@@ -17,7 +17,6 @@
 #include "../../common/tests/fixture_fd.h"
 #include "../../common/tests/fixture_file.h"
 #include <pthread.h>
-#include <time.h>
 
 /* Hold only the submitting thread's short admission deadline. The real
  * worker still reads and parses the job, and CTest bounds the fixture. */
@@ -196,8 +195,7 @@ static void long_fixture(const char *tail)
 {
     FILE *f = fopen("sample.gcode", "w");
     assert(f && fputs("G1 X1\n;", f) >= 0);
-    for (int i = 7; i < 65533; ++i)
-        assert(fputc('x', f) != EOF);
+    EXPECT_RANGE(int, i, 7, 65533, fputc('x', f) != EOF);
     assert(fputc('\n', f) != EOF && fputs(tail, f) >= 0);
     assert(!fclose(f));
 }
@@ -441,8 +439,7 @@ static void check_queued_upload(void)
         settle_record(1000, 1700000000);
         assert(svc.record.tracking && !access(DENEB_PRINT_RECORD_ACTIVE, F_OK));
 #endif
-        if (!busy)
-            assert(!close(fd));
+        EXPECT_WHEN(!busy, !close(fd));
         assert(finish_check() < 0 && !svc.job_active && !svc.flow.sent_count);
         if (busy) {
             assert(deneb_pending_job_file_has_pending_default());
@@ -554,8 +551,7 @@ static void check_queued_upload(void)
     /* Two successful starts with the same identity and no API observer.
      * Simulate the final drain, including a lock held past completion. */
     for (int busy = 1; busy >= 0; --busy) {
-        if (!busy)
-            assert(!deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd));
+        EXPECT_WHEN(!busy, !deneb_pending_job_publish_start(&upload, &fd, &attempt) && !close(fd));
         assert(!submit_upload(&upload, attempt));
         assert(!finish_check() && svc.job_active && deneb_pending_job_file_has_pending_default());
         if (busy) {
@@ -653,10 +649,8 @@ static void check_interrupted_upload(void)
 static void restart(const char *job)
 {
     char reply[256];
-    while (deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply))) {
-        assert(strstr(reply, "previous file check still stopping"));
-        usleep(1000);
-    }
+    CHECK_DURING_WAIT(deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)), 1000,
+                      strstr(reply, "previous file check still stopping"));
 }
 
 static void check_thumbnails(void)
@@ -900,8 +894,7 @@ static void check_admission(void)
     refuse(job);
     assert(!unlink("alias") && !unlinkat(root, setting, 0) && !svc.flow.sent_count);
     for (int explicit_off = 0; explicit_off <= 1; ++explicit_off) {
-        if (explicit_off)
-            assert(deneb_set_reject_job_warnings(false));
+        EXPECT_WHEN(explicit_off, deneb_set_reject_job_warnings(false));
         assert(deneb_reject_job_warnings() == 0);
         svc.job_policy_dir = settings;
         assert(accepted(job) && svc.job_active && strstr(svc.status.job_warning, "M105"));

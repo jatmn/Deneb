@@ -69,12 +69,9 @@ static lv_obj_t *slow_create(void)
 }
 
 /* The screen manager's warnings go to the log socket, not syslog(). */
-ssize_t __wrap_sendto(int fd, const void *buf, size_t len, int flags,
-                      const struct sockaddr *to, socklen_t size)
+ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags,
+                      const struct sockaddr *to STUB_UNUSED, socklen_t size STUB_UNUSED)
 {
-    (void)fd;
-    (void)to;
-    (void)size;
     char prefix[32], line[80];
     int tag = snprintf(prefix, sizeof(prefix), "deneb-ui[%d]: ", (int)getpid());
     int header = 20 + tag;
@@ -93,10 +90,8 @@ ssize_t __wrap_sendto(int fd, const void *buf, size_t len, int flags,
     return (ssize_t)len;
 }
 
-static void flush_frame(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
+static void flush_frame(lv_display_t *display, const lv_area_t *area STUB_UNUSED, uint8_t *pixels STUB_UNUSED)
 {
-    (void)area;
-    (void)pixels;
     flushes++;
     lv_tick_inc(flush_delay);
     flush_delay = 0;
@@ -387,9 +382,8 @@ static bool poll_fault(lv_display_t *display)
 }
 
 static lv_indev_state_t finger = LV_INDEV_STATE_RELEASED;
-static void read_finger(lv_indev_t *input, lv_indev_data_t *data)
+static void read_finger(lv_indev_t *input STUB_UNUSED, lv_indev_data_t *data)
 {
-    (void)input;
     data->state = finger;
 }
 

@@ -17,7 +17,6 @@ static void thumbnail_published(void);
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdatomic.h>
-#include <time.h>
 
 static unsigned inspections;
 static bool fail_worker;
@@ -531,11 +530,15 @@ static void wait_for_marker(const char *name)
     }
 }
 
+#define POLL_SCREEN(deadline, screen, pending) do { \
+    while (pending) \
+        wait_step(deadline, screen); \
+} while (0)
+
 static void finish_scan(void)
 {
     long long deadline = test_ms() + DENEB_USB_TIMEOUT_MS + 5000;
-    while (page_message("update.scanning"))
-        wait_step(deadline, &screen_print);
+    POLL_SCREEN(deadline, &screen_print, page_message("update.scanning"));
 }
 
 static void tap_and_finish_scan(lv_obj_t *button)
@@ -550,8 +553,7 @@ static void finish_delayed_scan(void)
     EXPECT_SCREEN(screen_print.refresh(), page_message("usb.waiting"));
     atomic_store(&delay_reap, false);
     long long deadline = test_ms() + 5000;
-    while (page_message("usb.waiting"))
-        wait_step(deadline, &screen_print);
+    POLL_SCREEN(deadline, &screen_print, page_message("usb.waiting"));
     assert(page_message("update.incomplete"));
 }
 
@@ -656,8 +658,7 @@ static void check_usb_review(void)
     EXPECT_CLICK(refresh, page_message("usb.waiting"));
     atomic_store(&delay_reap, false);
     long long until = test_ms() + 5000;
-    while (!has_text(root(), "test.gcode"))
-        wait_step(until, &screen_print);
+    POLL_SCREEN(until, &screen_print, !has_text(root(), "test.gcode"));
     assert(has_text(root(), "test.gcode") && !page_message("usb.waiting"));
     atomic_store(&delay_reap, true);
     EXPECT_SCREEN(tap_and_finish_scan(refresh), page_message("usb.waiting"));
@@ -686,14 +687,12 @@ static void check_usb_review(void)
     atomic_store(&stalled_pid, second_reader);
     atomic_store(&delay_reap, false);
     until = test_ms() + 5000;
-    while (!has_text(root(), "test.gcode"))
-        wait_step(until, &screen_print);
+    POLL_SCREEN(until, &screen_print, !has_text(root(), "test.gcode"));
     assert(retired_reader == second_reader && !scan.pending && !retry_listing);
     assert(__real_waitpid(first_reader, NULL, WNOHANG) < 0 && errno == ECHILD);
     atomic_store(&stalled_pid, 0);
     until = test_ms() + 5000;
-    while (retired_reader)
-        wait_step(until, &screen_print);
+    POLL_SCREEN(until, &screen_print, retired_reader);
     assert(__real_waitpid(second_reader, NULL, WNOHANG) < 0 && errno == ECHILD);
     assert(has_text(root(), "test.gcode"));
     assert(!close(open("wrong-directory", O_CREAT | O_EXCL | O_WRONLY, 0600)));
@@ -769,13 +768,11 @@ static void check_usb_review(void)
     EXPECT_CLICK(file_buttons[0], !retry_review);
     EXPECT_AFTER(refresh_print_with(USB_LOOKUP_READY), !scanning && !strcmp(screen_mgr_current_name(), "menu.print"));
     assert(file_count == 1 && has_text(overflow, "Page 2"));
-    for (int i = 0; i < MAX_FILES; ++i)
-        assert(strcmp(first[i].name, file_entries[0].name));
+    EXPECT_RANGE(int, i, 0, MAX_FILES, strcmp(first[i].name, file_entries[0].name));
     pager = lv_obj_get_child(overflow, 0);
     assert(lv_obj_has_state(lv_obj_get_child(pager, -1), LV_STATE_DISABLED));
     EXPECT_SCAN(lv_obj_get_child(pager, 0), file_count == MAX_FILES && more_files && has_text(overflow, "Page 1"));
-    for (int i = 0; i < MAX_FILES; ++i)
-        assert(!strcmp(first[i].name, file_entries[i].name));
+    EXPECT_RANGE(int, i, 0, MAX_FILES, !strcmp(first[i].name, file_entries[i].name));
     /* A late identity reply on Next must not hide the timed-out reader.
      * Reaping it preserves the offset even if the last job disappears. */
     send_click(file_buttons[0]);
@@ -791,8 +788,7 @@ static void check_usb_review(void)
     assert(!unlink("usb/extra.gcode"));
     atomic_store(&delay_reap, false);
     until = test_ms() + 5000;
-    while (retry_listing)
-        wait_step(until, &screen_print);
+    POLL_SCREEN(until, &screen_print, retry_listing);
     finish_scan();
     assert(!file_count && has_text(overflow, "Page 2") && has_text(overflow, locale_get("print.no_files")));
     assert(!has_text(overflow, locale_get("update.incomplete")));
@@ -859,8 +855,7 @@ static void check_usb_review(void)
     identity = USB_LOOKUP_READY;
     atomic_store(&delay_reap, false);
     until = test_ms() + 5000;
-    while (retry_review)
-        wait_step(until, &screen_print);
+    POLL_SCREEN(until, &screen_print, retry_review);
     EXPECT_SCREEN(finish_scan(), !strcmp(screen_mgr_current_name(), "print.review"));
     assert(page_message("print.requirements"));
     EXPECT_SCREEN(screen_mgr_pop(), !strcmp(screen_mgr_current_name(), "menu.print") && has_text(list, "test.gcode"));
@@ -976,8 +971,7 @@ static void check_usb_review(void)
     }
     EXPECT_AFTER(refresh_print_with(USB_LOOKUP_READY), !retry_review && scanning && !strcmp(scan.name, "test.gcode"));
     until = test_ms() + 5000;
-    while (!atomic_load(&scan.done))
-        wait_step(until, NULL);
+    POLL_SCREEN(until, NULL, !atomic_load(&scan.done));
     EXPECT_SCREEN(refresh_print_with(LATE), scanning && !strcmp(screen_mgr_current_name(), "menu.print"));
     identity = USB_LOOKUP_READY;
     EXPECT_SCREEN(finish_scan(), !strcmp(screen_mgr_current_name(), "print.review"));
@@ -1156,8 +1150,7 @@ static void check_thumbnail_exit(void)
     /* Also cover completed, already cancelled and thumbnail-less results. */
     for (int pass = 0; pass < 3; ++pass) {
         assert(send(pair[0], &data, sizeof(data), 0) == sizeof(data));
-        if (pass != 2)
-            assert(send(pair[0], pixels, sizeof(pixels), 0) == sizeof(pixels));
+        EXPECT_WHEN(pass != 2, send(pair[0], pixels, sizeof(pixels), 0) == sizeof(pixels));
         scanning = true;
         atomic_store(&scan.cancel, false);
         if (pass == 1)
@@ -1174,8 +1167,7 @@ static void check_thumbnail_exit(void)
 static void expect_update_result(lv_obj_t *scan, const char *expected)
 {
     long long deadline = test_ms() + 5000;
-    while (lv_obj_has_state(scan, LV_STATE_DISABLED))
-        wait_step(deadline, &screen_update);
+    POLL_SCREEN(deadline, &screen_update, lv_obj_has_state(scan, LV_STATE_DISABLED));
     EXPECT_FLAG(has_text(root(), expected), true, page_message("update.disabled"));
 }
 
@@ -1303,8 +1295,7 @@ static void check_update_info(void)
 static void wait_for_storage(lv_obj_t *web, const char *message)
 {
     long long deadline = test_ms() + 5000;
-    while (lv_obj_has_state(web, LV_STATE_DISABLED))
-        wait_step(deadline, &screen_admin);
+    POLL_SCREEN(deadline, &screen_admin, lv_obj_has_state(web, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(web, LV_STATE_DISABLED));
     EXPECT_FLAG(has_text(root(), message), true, !page_message("admin.format_note"));
     assert(!page_message("admin.format"));
@@ -1375,8 +1366,7 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
         size_t length = strlen(names[i]);
         assert(valid_filename_encoding(names[i], length));
-        for (size_t cut = 2; cut < length; ++cut)
-            assert(!valid_filename_encoding(names[i], cut));
+        EXPECT_RANGE(size_t, cut, 2, length, !valid_filename_encoding(names[i], cut));
     }
     assert(argc == 2);
     locale_dir = open(argv[1], O_RDONLY | O_DIRECTORY | O_CLOEXEC);

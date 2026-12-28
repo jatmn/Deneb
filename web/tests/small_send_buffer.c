@@ -7,7 +7,6 @@
 #include <net/if.h>
 #include <pthread.h>
 #include <sys/socket.h>
-#include <time.h>
 
 #include "admin_settings.h"
 #include "api_admin.h"
@@ -136,8 +135,7 @@ WRAP_HOST_CALL(int, deneb_print_job_file_metadata_load, const char *path,
     if (!leaf || strcmp(leaf, "/job") != 0)
         _exit(1);
     if (!unlink("hold-metadata")) {
-        for (int i = 0; i < 500 && access("release-metadata", F_OK); i++)
-            usleep(10000);
+        STEP_WHILE(500, access("release-metadata", F_OK), usleep(10000));
         if (unlink("release-metadata")) _exit(1);
     }
     if (unlink("fail-metadata-read") == 0)

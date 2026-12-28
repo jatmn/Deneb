@@ -30,8 +30,7 @@ static void wait_writer(void)
 /* Replacing the receipt leaves old pins open on the previous inode. */
 static void replace_receipt(void)
 {
-    if (receipt)
-        assert(!fclose(receipt));
+    EXPECT_WHEN(receipt, !fclose(receipt));
     receipt = fixture_scratch();
 }
 
@@ -232,8 +231,7 @@ int main(void)
             oldest[i] = last_pin;
         history_queue_finish(&job);
         wait_writer();
-        if (i >= 16)
-            assert(fcntl(oldest[i - 16], F_GETFD) < 0);
+        EXPECT_WHEN(i >= 16, fcntl(oldest[i - 16], F_GETFD) < 0);
         assert(history_queue_overflow_dropped() == (i < 16 ? 0u : (unsigned)i - 15));
     }
     assert(history_queue_pending() == 16 && writes == 3);

@@ -3,7 +3,6 @@
 #include "print_history.h"
 
 #include "../../common/tests/fixture_host.h"
-#include <time.h>
 
 WRAP_HOST_CALL(int, rename, const char *old_path, const char *new_path)
 {

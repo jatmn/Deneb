@@ -32,8 +32,7 @@ static int send_request(deneb_print_service_t *svc, unsigned index, uint64_t pre
     assert(!deneb_buildplate_level_payload(index, previous, request, payload, sizeof(payload)));
     assert(deneb_command_format_raw(DENEB_COMMAND_VERB_MACRO, payload, last_frame, sizeof(last_frame)) > 0);
     int result = submit(svc, last_frame);
-    if (!result)
-        assert(svc->status.manual_id == request);
+    EXPECT_WHEN(!result, svc->status.manual_id == request);
     return result;
 }
 
@@ -81,16 +80,13 @@ static void run_level_step(deneb_print_service_t *svc, unsigned index, uint64_t 
         assert(!strcmp(svc->gcode_queue[i++], "G28 X Y"));
     }
     if (!finish) {
-        if (!first)
-            assert(!strcmp(svc->gcode_queue[i++], "G1 Z5 F6000"));
+        EXPECT_WHEN(!first, !strcmp(svc->gcode_queue[i++], "G1 Z5 F6000"));
         assert(!strcmp(svc->gcode_queue[i++], wheel[index]));
-        if (first)
-            assert(!strcmp(svc->gcode_queue[i++], "G1 Z5 F6000"));
+        EXPECT_WHEN(first, !strcmp(svc->gcode_queue[i++], "G1 Z5 F6000"));
         assert(!strcmp(svc->gcode_queue[i++], "G1 Z0.1 F300"));
     }
     assert(!strcmp(svc->gcode_queue[i++], "M400"));
-    if (finish)
-        assert(!strcmp(svc->gcode_queue[i++], "M18"));
+    EXPECT_WHEN(finish, !strcmp(svc->gcode_queue[i++], "M18"));
     /* The service adds a final drain after the macro's own stop. */
     assert(!strcmp(svc->gcode_queue[i++], "M400"));
     assert(i == svc->gcode_queue_count);

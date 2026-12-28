@@ -21,11 +21,9 @@ static void expect_quiet(int fd)
 static int next_fd = -1;
 static unsigned opens;
 
-int __wrap_deneb_serial_open(deneb_serial_transport_t *serial, const char *device,
-                             unsigned int baud)
+int __wrap_deneb_serial_open(deneb_serial_transport_t *serial, const char *device STUB_UNUSED,
+                             unsigned int baud STUB_UNUSED)
 {
-    (void)device;
-    (void)baud;
     opens++;
     memset(serial, 0, sizeof(*serial));
     serial->fd = next_fd;

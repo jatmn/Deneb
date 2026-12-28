@@ -120,8 +120,7 @@ static void clear_profiles(void)
     assert(dir);
     struct dirent *entry;
     while ((entry = readdir(dir)))
-        if (entry->d_name[0] != '.')
-            assert(!unlinkat(dirfd(dir), entry->d_name, 0));
+        EXPECT_WHEN(entry->d_name[0] != '.', !unlinkat(dirfd(dir), entry->d_name, 0));
     assert(!closedir(dir) && !rmdir("profiles"));
 }
 
@@ -499,8 +498,7 @@ static void test_material_save(const material_browser_t *b, const deneb_material
                                  DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID "\n-p commit deneb\n" : "");
         assert(!strcmp(actual, expected));
         assert(!unlink("uci.log"));
-        if (failures[i])
-            assert(!unlink(failures[i]));
+        EXPECT_WHEN(failures[i], !unlink(failures[i]));
     }
     deneb_material_record_t invalid = *entry;
     invalid.guid[0] = '\'';
@@ -624,8 +622,7 @@ static void test_grouping_and_order(void)
     material_browser_t b = {0};
     EXPECT_AFTER(browser_load(&b), !b.unavailable && !b.limited && !b.low_memory && !leases);
     assert(b.count == deneb_print_profile_material_choice_count() + 9);
-    for (unsigned i = 1; i < b.count; ++i)
-        assert(compare_material(&b.entries[i - 1], &b.entries[i]) < 0);
+    EXPECT_RANGE(unsigned, i, 1, b.count, compare_material(&b.entries[i - 1], &b.entries[i]) < 0);
     expect_rows(&b, NULL, 6, (const char *const[]){"Acme", "acme", "Beta", "Generic", "Ultimaker", "zeta"});
     /* UltiMaker's own materials, each color a row of its own */
     expect_rows(&b, "Ultimaker", 10, builtin_types);

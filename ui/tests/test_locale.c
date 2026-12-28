@@ -73,8 +73,7 @@ static void test_capacity(void)
      * the table is full. */
     FILE *file = fixture_stream("capacity.json", "w");
     assert(fputc('{', file) == '{');
-    for (int i = 0; i < LATE; i++)
-        assert(fprintf(file, "\"%s\": \"T%d\",\n", en_defaults[i].key, i) > 0);
+    EXPECT_RANGE(int, i, 0, LATE, fprintf(file, "\"%s\": \"T%d\",\n", en_defaults[i].key, i) > 0);
     for (int i = 0; i <= EXTRA_SLOTS; i++)
         assert(fprintf(file, "\"capacity.extra_%d\": \"X%d\",\n", i, i) > 0);
     assert(fprintf(file, "\"%s\": \"Late\",\n", en_defaults[LATE].key) > 0);

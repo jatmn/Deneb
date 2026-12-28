@@ -32,9 +32,8 @@ int deneb_status_state_has_abort_context(const deneb_backend_status_state_t *s, 
     (void)inflight;
     return aborting;
 }
-void api_http_set_body_str(http_response_t *resp, const char *str)
+void api_http_set_body_str(http_response_t *resp STUB_UNUSED, const char *str)
 {
-    (void)resp;
     assert(strlen(str) < sizeof(data));
     strcpy(data, str);
 }

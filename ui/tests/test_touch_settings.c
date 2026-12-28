@@ -21,11 +21,9 @@ static atomic_uint writes;
 WRAP_HOST_CALL(bool, deneb_touch_sound_set, bool enabled)
 {
     ++writes;
-    while (atomic_load(&hold))
-        usleep(1000);
+    SLEEP_WHILE(atomic_load(&hold), 1000);
     bool ok = __real_deneb_touch_sound_set(enabled);
-    if (atomic_exchange(&external_change, false))
-        assert(__real_deneb_touch_sound_set(!enabled));
+    EXPECT_WHEN(atomic_exchange(&external_change, false), __real_deneb_touch_sound_set(!enabled));
     return ok;
 }
 
@@ -68,8 +66,7 @@ static void wait_readback(int expected, bool warning)
     assert((message != NULL) == warning);
     if (message)
         visible(message);
-    if (expected == -1 && !warning)
-        assert(find_label(lv_screen_active(), locale_get("diagnostics.unknown")));
+    EXPECT_WHEN(expected == -1 && !warning, find_label(lv_screen_active(), locale_get("diagnostics.unknown")));
     /* The page reads the setting by itself, and its text needs no scrolling. */
     assert(!find_label(lv_screen_active(), locale_get("admin.refresh")));
     lv_obj_t *page = lv_obj_get_parent(lv_obj_get_parent(on));

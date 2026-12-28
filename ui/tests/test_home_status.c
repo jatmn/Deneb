@@ -25,20 +25,16 @@ static _Noreturn void forbidden(const char *call)
     abort();
 }
 deneb_sd_state_t deneb_sd_prepare(void) { forbidden(__func__); }
-deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty)
+deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out STUB_UNUSED, bool check_empty STUB_UNUSED)
 {
-    (void)out;
-    (void)check_empty;
     forbidden(__func__);
 }
 bool deneb_sd_format_supported(void) { forbidden(__func__); }
 uint64_t deneb_sd_replacement_choices(uint64_t *reformat) { (void)reformat; forbidden(__func__); }
 uint64_t deneb_sd_offer_replacement(void) { forbidden(__func__); }
 deneb_sd_state_t deneb_sd_accept_replacement(uint64_t token) { (void)token; forbidden(__func__); }
-void sd_format_replacement(uint64_t replacement, const screen_ops_t *origin)
+void sd_format_replacement(uint64_t replacement STUB_UNUSED, const screen_ops_t *origin STUB_UNUSED)
 {
-    (void)replacement;
-    (void)origin;
     forbidden(__func__);
 }
 void deneb_reset_button_init(void) { forbidden(__func__); }

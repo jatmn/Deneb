@@ -3,47 +3,31 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
+# shellcheck source=tools/select-ci-validation-selftest.sh
+source "$(dirname -- "$0")/select-ci-validation-selftest.sh"
 SELECTOR="${SCRIPT_DIR}/select-codeql-languages.sh"
-TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+init_repo "$repo" "CodeQL selector self-test"
 
-repo="${TMP_DIR}/repo"
-git init -q "$repo"
-git -C "$repo" config user.email ci-selftest@example.invalid
-git -C "$repo" config user.name "CodeQL selector self-test"
-
-mkdir -p "$repo/.github/workflows" "$repo/common/print" "$repo/cura/plugins/DenebUM2CNetworkPrinting" \
-    "$repo/dfsvc/src" "$repo/docs" "$repo/printsvc/src" "$repo/scripts" \
-    "$repo/tools/eslint" "$repo/ui/locales" "$repo/ui/src" "$repo/web/src" \
-    "$repo/web/tests" "$repo/web/www/js" "$repo/website/assets/js"
-printf 'init\n' > "$repo/README.md"
-git -C "$repo" add .
-git -C "$repo" commit -qm base
+# Two cases touch multiple files before their commit.
+mkdir -p "$repo/docs" "$repo/ui/locales"
+commit_file "$repo" base README.md init
 
 ALL_JSON='["c-cpp","javascript-typescript","python","actions"]'
 
 check_selection() {
-    local expected=$1 output="$TMP_DIR/output" summary="$TMP_DIR/summary" has=true
+    local expected=$1 has=true
     [[ $expected != '[]' ]] || has=false
-    : > "$output"
-    : > "$summary"
-    (
-        cd "$repo"
-        EVENT_NAME="$2" GITHUB_OUTPUT="$output" GITHUB_STEP_SUMMARY="$summary" \
-            RUNNER_TEMP="$TMP_DIR" bash "$SELECTOR"
-    )
-    grep -Fxq "has_languages=$has" "$output"
-    grep -Fxq "languages=$expected" "$output"
+    run_selector "$2"
+    assert_output "$repo" "has_languages=$has" "languages=$expected"
 }
 
 # Each case needs a distinct parent so the real PR diff isolates its inputs.
 check_change() {
     if [[ $# == 4 ]]; then
-        printf '%s\n' "$4" > "$repo/$3"
+        commit_file "$repo" "$1" "$3" "$4"
+    else
+        commit "$repo" "$1"
     fi
-    git -C "$repo" add .
-    git -C "$repo" commit -qm "$1"
     check_selection "$2" pull_request
 }
 

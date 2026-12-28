@@ -233,8 +233,7 @@ static void start(size_t work)
     f.homed[0] = f.homed[1] = f.homed[2] = true;
     stop_turn = 0;
     alone = changes = NULL;
-    for (int i = 0; i < 3 + idle; ++i)
-        turn();
+    RUN_STEPS(3 + idle, turn());
     turns = hot_turns = 0;
     said_done = false;
 }
@@ -261,8 +260,7 @@ static bool noticed(void)
 static void check_noticed(void)
 {
     CHECK(svc.status.state == DENEB_PRINT_STATE_ERROR && svc.status.fault && noticed());
-    for (int i = 0; i < 100; ++i)
-        turn();
+    RUN_STEPS(100, turn());
     CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED] && !svc.job_active);
 }
 
@@ -540,8 +538,7 @@ static void test_works_again(void)
     CHECK(!run_to_end(0));
     check_noticed();
     fake_restart(&f);
-    for (int i = 0; i < 200; ++i)
-        turn();
+    RUN_STEPS(200, turn());
     svc.status.fault = 0;
     svc.status.state = DENEB_PRINT_STATE_IDLE;
     CHECK(run_to_end(MOVE) && run_to_end(0));

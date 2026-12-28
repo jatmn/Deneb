@@ -16,9 +16,8 @@
 #include <sys/resource.h>
 
 static deneb_sd_state_t card_state = DENEB_SD_READY;
-deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty)
+deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool check_empty STUB_UNUSED)
 {
-    (void)check_empty;
     if (out)
         *out = (deneb_sd_info_t){0};
     return card_state;

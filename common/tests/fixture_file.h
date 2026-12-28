@@ -35,8 +35,7 @@ static inline bool fixture_contains(const char *path, const char *marker, bool r
     char line[2048];
     bool found = false;
     while (fgets(line, sizeof(line), file)) {
-        if (require_newline)
-            assert(line[0] && line[strlen(line) - 1] == '\n');
+        EXPECT_WHEN(require_newline, line[0] && line[strlen(line) - 1] == '\n');
         found |= strstr(line, marker) != NULL;
     }
     assert(!ferror(file) && !fclose(file));

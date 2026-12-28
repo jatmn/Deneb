@@ -4,7 +4,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
-SELECTOR="${SCRIPT_DIR}/select-ci-validation.sh"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -20,11 +19,14 @@ commit_file() {
     commit "$1" "$2"
 }
 
+# CI and CodeQL selectors both read the actual diff in a temporary repository.
+init_repo() {
+    git init -q "$1"
+    git -C "$1" config user.email ci-selftest@example.invalid
+    git -C "$1" config user.name "$2"
+}
+
 repo="${TMP_DIR}/repo"
-git init -q "$repo"
-git -C "$repo" config user.email ci-selftest@example.invalid
-git -C "$repo" config user.name "CI self-test"
-commit_file "$repo" base common/original.c 'int original;'
 
 output="$TMP_DIR/output"
 summary="$TMP_DIR/summary"
@@ -32,8 +34,8 @@ run_selector() (
     cd "$repo" || exit 1
     : > "$output"
     : > "$summary"
+    if (( $# == 2 )); then export BASE_REF=$2; fi
     EVENT_NAME="$1" \
-    BASE_REF="${2:-}" \
     GITHUB_OUTPUT="$output" \
     GITHUB_STEP_SUMMARY="$summary" \
     RUNNER_TEMP="$TMP_DIR" \
@@ -52,8 +54,17 @@ assert_output() {
     done
 }
 
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return; fi
+
+SELECTOR="${SCRIPT_DIR}/select-ci-validation.sh"
+init_repo "$repo" "CI self-test"
+commit_file "$repo" base common/original.c 'int original;'
+
 # Check all three lanes, including an explicit false for every omitted lane.
-assert_lanes() {
+# expect_lanes EVENT BASE_REF [LANE ...]
+expect_lanes() {
+    run_selector "$1" "$2"
+    shift 2
     local native=false shell=false bootstrap=false lane
     for lane; do
         case "$lane" in
@@ -74,18 +85,13 @@ assert_native_scope() {
 # pr_change NAME PATH CONTENT [LANE ...] checks one real HEAD^1..HEAD diff.
 pr_change() {
     commit_file "$repo" "$1" "$2" "$3"
-    shift 3
-    run_selector pull_request
-    assert_lanes "$@"
+    expect_lanes pull_request '' "${@:4}"
 }
 
 pr_change docs docs/guide.md documentation
-run_selector merge_group
-assert_lanes native shell bootstrap
-run_selector push "$(git -C "$repo" rev-parse HEAD^)"
-assert_lanes native shell bootstrap
-run_selector workflow_dispatch
-assert_lanes native shell bootstrap
+expect_lanes merge_group '' native shell bootstrap
+expect_lanes push "$(git -C "$repo" rev-parse HEAD^)" native shell bootstrap
+expect_lanes workflow_dispatch '' native shell bootstrap
 
 pr_change getting-started-docs docs/GETTING_STARTED.md '# Getting started' shell
 pr_change root-readme README.md '# Root readme' shell
@@ -116,8 +122,7 @@ pr_change get-started-paths tools/get-started-source-paths.txt assets/branding b
 
 git -C "$repo" mv common/original.c docs/original.md
 git -C "$repo" commit -qm rename
-run_selector pull_request
-assert_lanes native
+expect_lanes pull_request '' native
 
 pr_change website website/scripts/prepare-assets.sh $'#!/bin/sh\necho site' shell
 pr_change website-content website/content/docs/quick-start.md '# Installing Deneb'
@@ -175,8 +180,7 @@ native_change common-print common/print/status.c '/* common print */' "$all_comp
 
 printf '/* lodepng */\n' >> "$repo/common/lodepng/lodepng.c"
 commit "$repo" common-lodepng
-run_selector pull_request
-assert_lanes native bootstrap
+expect_lanes pull_request '' native bootstrap
 assert_native_scope "$all_components" true true true
 
 pr_change selftest-only-tool tools/deneb-compile-all-selftest.sh $'#!/bin/sh\necho selftest' native shell
@@ -186,11 +190,9 @@ assert_native_scope '[]' false false true
 git -C "$repo" branch dispatch-base HEAD
 printf '/* web dispatch change */\n' >> "$repo/web/src/main.c"
 commit "$repo" web-dispatch-change
-run_selector workflow_dispatch dispatch-base
-assert_lanes native
-assert_native_scope '["web-dfsvc"]' true false false
-run_selector workflow_dispatch
-assert_lanes native shell bootstrap
+expect_lanes workflow_dispatch dispatch-base native
+assert_native_scope "$web_only" true false false
+expect_lanes workflow_dispatch '' native shell bootstrap
 assert_native_scope "$all_components" true true true
 expect_rejection() {
     local message=$1
@@ -231,9 +233,7 @@ printf 'Scoped dispatch checkout depth expression: PASS\n'
 policy_scope="$TMP_DIR/policy-scope.sh"
 extract_step policy-validation 'Detect policy-validation scope' "$policy_scope"
 policy_repo="$TMP_DIR/policy-repo"
-git init -q "$policy_repo"
-git -C "$policy_repo" config user.email ci-selftest@example.invalid
-git -C "$policy_repo" config user.name "Policy scope self-test"
+init_repo "$policy_repo" "Policy scope self-test"
 commit_file "$policy_repo" base docs/guide.md base
 default_branch=$(git -C "$policy_repo" branch --show-current)
 git -C "$policy_repo" checkout -qb pr-branch
@@ -261,14 +261,14 @@ printf 'Policy scope tool audit and base-only delta checks: PASS\n'
 image_scope="$TMP_DIR/image-scope.sh"
 extract_step_from build 'Detect image audit selftest scope' \
     "$SCRIPT_DIR/../.github/workflows/image.yml" "$image_scope"
-commit_file "$policy_repo" verifier-only printsvc/src/motion_firmware_verify.c '/* verifier */'
-assert_scope "$image_scope" run=true
-commit_file "$policy_repo" sample-services-only tools/sample-image-services.sh '#!/bin/sh'
-assert_scope "$image_scope" run=true
-commit_file "$policy_repo" stock-recovery-only tools/check-stock-recovery.sh '#!/bin/sh'
-assert_scope "$image_scope" run=true
-commit_file "$policy_repo" ui-screen-only ui/src/screen_home.c '/* ui screen */'
-assert_scope "$image_scope" run=false
+image_change() {
+    commit_file "$policy_repo" "${@:2}"
+    assert_scope "$image_scope" "run=$1"
+}
+image_change true verifier-only printsvc/src/motion_firmware_verify.c '/* verifier */'
+image_change true sample-services-only tools/sample-image-services.sh '#!/bin/sh'
+image_change true stock-recovery-only tools/check-stock-recovery.sh '#!/bin/sh'
+image_change false ui-screen-only ui/src/screen_home.c '/* ui screen */'
 printf 'Image audit selftest scope checks: PASS\n'
 
 # Verify image.yml does not subscribe to edited (so title/body edits cannot

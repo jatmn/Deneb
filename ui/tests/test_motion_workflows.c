@@ -71,10 +71,8 @@ int backend_send_command(const char *verb, const char *payload)
     ++material_actions;
     /* A print has to ask what is loaded before the filament changes. A short
      * move changes nothing. */
-    if (!strcmp(expected_material, "unload") || !strcmp(expected_material, "load"))
-        assert(change_recorded);
-    if (!strcmp(expected_material, "feed") || !strcmp(expected_material, "retract"))
-        assert(!change_recorded);
+    EXPECT_WHEN(!strcmp(expected_material, "unload") || !strcmp(expected_material, "load"), change_recorded);
+    EXPECT_WHEN(!strcmp(expected_material, "feed") || !strcmp(expected_material, "retract"), !change_recorded);
     int heat = !strcmp(expected_material, "heat");
     int cool = !strcmp(expected_material, "cool");
     EXPECT_AFTER(fixture_format(expected, "{\"macro\":\"deneb_material\",\"action\":\"%s\",\"target\":%d,"
@@ -146,15 +144,13 @@ void lv_obj_add_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state;
 void lv_obj_remove_state(lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; }
 bool lv_obj_has_state(const lv_obj_t *obj, lv_state_t state) { (void)obj; (void)state; return false; }
 char *lv_label_get_text(const lv_obj_t *obj) { (void)obj; return NULL; }
-void lv_label_set_text(lv_obj_t *obj, const char *text)
+void lv_label_set_text(lv_obj_t *obj STUB_UNUSED, const char *text)
 {
-    (void)obj;
     shown_status = text;
 }
 static char shown_format[96];
-void lv_label_set_text_fmt(lv_obj_t *obj, const char *fmt, ...)
+void lv_label_set_text_fmt(lv_obj_t *obj STUB_UNUSED, const char *fmt, ...)
 {
-    (void)obj;
     va_list args;
     va_start(args, fmt);
     vsnprintf(shown_format, sizeof(shown_format), fmt, args);
@@ -164,24 +160,19 @@ void lv_obj_set_hidden(lv_obj_t *obj, bool hidden) { (void)obj; (void)hidden; }
 void lv_obj_set_height(lv_obj_t *obj, int32_t height) { (void)obj; (void)height; }
 void lv_obj_move_to_index(lv_obj_t *obj, int32_t index) { (void)obj; (void)index; }
 static int32_t slider_least, slider_shown;
-void lv_slider_set_range(lv_obj_t *obj, int32_t least, int32_t most)
+void lv_slider_set_range(lv_obj_t *obj STUB_UNUSED, int32_t least, int32_t most)
 {
-    (void)obj;
     assert(most == DENEB_GCODE_MAX_NOZZLE_TEMP_C);
     slider_least = least;
     slider_shown = LV_MAX(slider_shown, least);
 }
 int32_t lv_slider_get_min_value(const lv_obj_t *obj) { (void)obj; return slider_least; }
-void lv_slider_set_value(lv_obj_t *obj, int32_t value, lv_anim_enable_t anim)
+void lv_slider_set_value(lv_obj_t *obj STUB_UNUSED, int32_t value, lv_anim_enable_t anim STUB_UNUSED)
 {
-    (void)obj;
-    (void)anim;
     slider_shown = LV_CLAMP(slider_least, value, DENEB_GCODE_MAX_NOZZLE_TEMP_C);
 }
-lv_timer_t *lv_timer_create(lv_timer_cb_t cb, uint32_t period, void *data)
+lv_timer_t *lv_timer_create(lv_timer_cb_t cb, uint32_t period STUB_UNUSED, void *data STUB_UNUSED)
 {
-    (void)period;
-    (void)data;
     if (fail_level_timer && cb == level_macro_timer_cb)
         return NULL;
     active_timer = cb;
@@ -865,8 +856,7 @@ static void test_material_stop_race(int route)
         stop_or_leave(route == LEAVE_AFTER_COMPLETE);
     }
     expect_cooldown();
-    if (route == STOP_RETRY)
-        assert(strcmp(shown_status, "material.stop_unconfirmed") != 0);
+    EXPECT_WHEN(route == STOP_RETRY, strcmp(shown_status, "material.stop_unconfirmed") != 0);
 }
 
 /* Lost status keeps the operation token and the accepted target owned.

@@ -29,8 +29,7 @@ static inline void store_sparse(const char *name, uint64_t size, const void *hea
     int fd = open(name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     assert(fd >= 0 && write(fd, head, head_length) == (ssize_t)head_length);
     assert(!ftruncate(fd, (off_t)size));
-    if (tail)
-        assert(pwrite(fd, tail, tail_length, (off_t)tail_offset) == (ssize_t)tail_length);
+    EXPECT_WHEN(tail, pwrite(fd, tail, tail_length, (off_t)tail_offset) == (ssize_t)tail_length);
     assert(!close(fd));
 }
 

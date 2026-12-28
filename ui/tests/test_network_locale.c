@@ -255,8 +255,7 @@ static void finish(const char *expected)
     pthread_cond_signal(&worker_cond);
     pthread_mutex_unlock(&worker_lock);
 
-    for (int i = 0; i < 2000 && atomic_load(&job_running); i++)
-        usleep(1000);
+    STEP_WHILE(2000, atomic_load(&job_running), usleep(1000));
     assert(!atomic_load(&job_running) && network_busy());
     EXPECT_AFTER(active_callback((lv_timer_t *)&timer_token), !active_callback && !network_busy());
     assert(strcmp(shown, expected) == 0);
@@ -567,8 +566,7 @@ int main(void)
         expect_store("network", before, edit);
         FOR_EACH_TEXT(command, "commit", "revert", "reload")
             expect_no_uci_call(command);
-        if (concurrent)
-            assert(!unlink("concurrent"));
+        EXPECT_WHEN(concurrent, !unlink("concurrent"));
         put("staged/network", "");
     }
 
@@ -681,8 +679,7 @@ int main(void)
     locale_deinit();
 
     assert(unlink("fixture.json") == 0 && unlink("eth.txt") == 0 && unlink("wifi.txt") == 0);
-    for (size_t i = 0; i < 4; i++)
-        assert(!unlink(saved[i]) && !unlink(staged[i]));
+    EXPECT_RANGE(size_t, i, 0, 4, !unlink(saved[i]) && !unlink(staged[i]));
     assert(!rmdir("config") && !rmdir("staged"));
     assert(unlink("uci") == 0 && unlink("uci-calls") == 0);
     assert(fchdir(original_directory) == 0 && close(original_directory) == 0);

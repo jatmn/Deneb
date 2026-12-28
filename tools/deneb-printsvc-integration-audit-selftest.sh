@@ -53,6 +53,8 @@ reject_edit() {
     case $3 in
         append) printf '%s\n' "$4" >> "$tree/$2" ;;
         replace) printf '%s\n' "$4" > "$tree/$2" ;;
+        omit) sed "/$4/d" "$VALID_SOURCE/$2" > "$tree/$2" ;;
+        append_fn) printf 'const char *bad_%s(void) { return %s; }\n' "$4" "$5" >> "$tree/$2" ;;
         sed) sed "$4" "$VALID_SOURCE/$2" > "$tree/$2" ;;
         *) echo "Unknown fixture edit: $3" >&2; exit 1 ;;
     esac
@@ -69,32 +71,23 @@ reject_edit placeholder_doc docs/PRINTSVC_INTEGRATION_AUDIT.md append \
     'TBD'
 reject_edit missing_placement_decision docs/PRINTSVC_INTEGRATION_AUDIT.md sed \
     's/Client via shared helpers/missing decision/'
-reject_edit missing_shared_helper web/src/api_print_job.c sed \
-    '/print_action_dispatch.h/d'
-reject_edit missing_lcd_abort_helper ui/src/backend_comm.c sed \
-    '/deneb_status_state_has_abort_context/d'
-reject_edit missing_lcd_transition_helper ui/src/backend_comm.c sed \
-    '/deneb_status_state_transition_from_pair/d'
-reject_edit missing_web_preheat_helper web/src/backend_zmq.c sed \
-    '/deneb_status_state_preheat_events/d'
-reject_edit web_status_label_bypass web/src/backend_zmq.c append \
-    'const char *bad_status_label(void) { return deneb_print_status_label(1, 0, 0, 0); }'
-reject_edit web_completion_bypass web/src/backend_zmq.c append \
-    'const char *bad_completion(void) { return deneb_print_completion_state_label_with_req(0, 1, 1, "Idle"); }'
+reject_edit missing_shared_helper web/src/api_print_job.c omit print_action_dispatch.h
+reject_edit missing_lcd_abort_helper ui/src/backend_comm.c omit deneb_status_state_has_abort_context
+reject_edit missing_lcd_transition_helper ui/src/backend_comm.c omit deneb_status_state_transition_from_pair
+reject_edit missing_web_preheat_helper web/src/backend_zmq.c omit deneb_status_state_preheat_events
+reject_edit web_status_label_bypass web/src/backend_zmq.c append_fn status_label 'deneb_print_status_label(1, 0, 0, 0)'
+reject_edit web_completion_bypass web/src/backend_zmq.c append_fn completion \
+    'deneb_print_completion_state_label_with_req(0, 1, 1, "Idle")'
 # The whole helper is absent here, including its state-rules dependency.
 reject_edit replaced_bed_helper common/print/printer_status_response.c replace \
     'const char *bad_bed_preheat(void) { return "\"pre_heat\":{\"active\":false}"; }'
 grep -Fxq 'FAIL: printer status response uses shared state rules' "$TMP_DIR/rejects_replaced_bed_helper.out"
-reject_edit api_bed_preheat_hardcode web/src/api_printer.c append \
-    'const char *bad_api_bed_preheat(void) { return "{\"active\":false}"; }'
-reject_edit lcd_raw_gcode_literal ui/src/backend_comm.c append \
-    'const char *bad_lcd_gcode(void) { return "M104 S200"; }'
-reject_edit web_raw_gcode_literal web/src/api_printer.c append \
-    'const char *bad_web_gcode(void) { return "G28 Z"; }'
-reject_edit lcd_pending_path_bypass ui/src/backend_comm.c append \
-    'const char *bad_lcd_pending_path(void) { return "/tmp/deneb-cluster-print-job.json"; }'
-reject_edit web_pending_path_bypass web/src/api_cluster.c append \
-    'const char *bad_web_pending_path(void) { return DENEB_PENDING_JOB_PATH; }'
+reject_edit api_bed_preheat_hardcode web/src/api_printer.c append_fn api_bed_preheat '"{\"active\":false}"'
+reject_edit lcd_raw_gcode_literal ui/src/backend_comm.c append_fn lcd_gcode '"M104 S200"'
+reject_edit web_raw_gcode_literal web/src/api_printer.c append_fn web_gcode '"G28 Z"'
+reject_edit lcd_pending_path_bypass ui/src/backend_comm.c append_fn lcd_pending_path \
+    '"/tmp/deneb-cluster-print-job.json"'
+reject_edit web_pending_path_bypass web/src/api_cluster.c append_fn web_pending_path 'DENEB_PENDING_JOB_PATH'
 reject_edit python_driver_launch web/src/backend_zmq.c append \
     'const char *bad_driver = "/usr/bin/python3 /home/cygnus/marlindriver/print_service.py";'
 

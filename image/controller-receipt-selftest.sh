@@ -11,8 +11,8 @@ set -euo pipefail
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 repo_root=$(cd "$script_dir/.." && pwd)
-hook="$script_dir/packages/deneb-avr/files/deneb-controller-receipt.init"
-# An absolute path: the script under test runs in another directory.
+# The identity test uses the same isolated first-boot environment.
+# The script under test runs in another directory, so keep tmp absolute.
 tmp=$(mktemp -d)
 tmp=$(cd "$tmp" && pwd)
 trap 'rm -rf -- "$tmp"' EXIT
@@ -22,6 +22,20 @@ fail() {
     exit 1
 }
 
+root="$tmp/root"
+# Both copied hooks expand the private root when sourced. Temporary directory
+# names must never become part of the sed program or shell source.
+export DENEB_TEST_ROOT="$root"
+boot_root="\${DENEB_TEST_ROOT:?}"
+
+boot_shells() {
+    shells=(sh)
+    if command -v busybox > /dev/null && busybox sh -c : 2> /dev/null; then shells+=('busybox sh'); fi
+}
+
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return; fi
+
+hook="$script_dir/packages/deneb-avr/files/deneb-controller-receipt.init"
 # 1. The paths in the script are the ones the verifier is pinned to.
 setting() {
     sed -n "s/^$1=//p" "$hook"
@@ -67,7 +81,6 @@ service_start=$(sed -n 's/^START=//p' "$script_dir/packages/deneb-printsvc/files
 echo 'PASS: only boot acts, and it runs before the print service'
 
 # 3. Run "boot" against a stand-in verifier in a private directory.
-root="$tmp/root"
 copy="$tmp/hook"
 # By default verification succeeds without any diagnostic.
 make_root() {
@@ -131,19 +144,19 @@ STANDIN
 }
 
 # Point the eleven paths at the private directory. Each must be replaced once.
-sed -e "s|^VERIFIER=.*|VERIFIER=$root/sbin/verify|" \
-    -e "s|^FIRMWARE=.*|FIRMWARE=$root/share/firmware.hex|" \
-    -e "s|^RECEIPT=.*|RECEIPT=$root/etc/deneb/receipt|" \
-    -e "s|^LAST_ATTEMPT=.*|LAST_ATTEMPT=$root/etc/deneb/.write.3|" \
-    -e "s|^UART=.*|UART=$root/dev/uart|" \
-    -e "s|^RESET=.*|RESET=$root/gpio/value|" \
-    -e "s|^NOTICE=.*|NOTICE=$root/share/notice|" \
-    -e "s|^PANEL=.*|PANEL=$root/dev/panel|" \
-    -e "s|^MOUNT_ROOT=.*|MOUNT_ROOT=$root/sbin/mount_root|" \
-    -e "s|^MOUNTS=.*|MOUNTS=$root/mounts|" \
-    -e "s|^SETTINGS_STATE=.*|SETTINGS_STATE=$root/state|" "$hook" > "$copy"
-[[ $(grep -c "=$root/" "$copy") == 11 ]] || fail "could not redirect the script's paths"
-if grep -v -e '^[[:space:]]*#' -e "=$root/" "$copy" | sed 's|>/dev/null||g; s|2>/dev/null||g' |
+sed -e "s|^VERIFIER=.*|VERIFIER=$boot_root/sbin/verify|" \
+    -e "s|^FIRMWARE=.*|FIRMWARE=$boot_root/share/firmware.hex|" \
+    -e "s|^RECEIPT=.*|RECEIPT=$boot_root/etc/deneb/receipt|" \
+    -e "s|^LAST_ATTEMPT=.*|LAST_ATTEMPT=$boot_root/etc/deneb/.write.3|" \
+    -e "s|^UART=.*|UART=$boot_root/dev/uart|" \
+    -e "s|^RESET=.*|RESET=$boot_root/gpio/value|" \
+    -e "s|^NOTICE=.*|NOTICE=$boot_root/share/notice|" \
+    -e "s|^PANEL=.*|PANEL=$boot_root/dev/panel|" \
+    -e "s|^MOUNT_ROOT=.*|MOUNT_ROOT=$boot_root/sbin/mount_root|" \
+    -e "s|^MOUNTS=.*|MOUNTS=$boot_root/mounts|" \
+    -e "s|^SETTINGS_STATE=.*|SETTINGS_STATE=$boot_root/state|" "$hook" > "$copy"
+[[ $(grep -Fc "=$boot_root/" "$copy") == 11 ]] || fail "could not redirect the script's paths"
+if grep -v -e '^[[:space:]]*#' "$copy" | grep -Fv "=$boot_root/" | sed 's|>/dev/null||g; s|2>/dev/null||g' |
     grep -Eq '(^|[^A-Za-z_$.])/(usr|etc|dev|sys|proc|tmp|var)/'; then
     fail "the script names a system path outside its settings"
 fi
@@ -151,8 +164,7 @@ fi
 # The verifier names its staging file after the receipt.
 unfinished=.receipt.new
 
-shells=(sh)
-if command -v busybox > /dev/null && busybox sh -c : 2> /dev/null; then shells+=('busybox sh'); fi
+boot_shells
 
 # usage: run_boot  (sets boot_status; the script's own output must be empty)
 run_boot() {

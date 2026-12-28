@@ -13,7 +13,6 @@
 
 #include <stdatomic.h>
 #include <sys/random.h>
-#include <time.h>
 
 extern const screen_ops_t screen_admin, screen_web_pair;
 const screen_ops_t screen_sd_format;
@@ -30,10 +29,8 @@ bool deneb_web_pages_set(bool enabled)
     pages = enabled;
     return true;
 }
-deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info, bool enroll)
+deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *info STUB_UNUSED, bool enroll STUB_UNUSED)
 {
-    (void)info;
-    (void)enroll;
     return DENEB_SD_MISSING;
 }
 bool deneb_sd_format_plan(deneb_sd_layout_t *layout) { (void)layout; return false; }
@@ -51,8 +48,7 @@ static atomic_bool hold, creating;
 WRAP_HOST_CALL(ssize_t, getrandom, void *buffer, size_t size, unsigned flags)
 {
     creating = true;
-    while (hold)
-        usleep(1000);
+    SLEEP_WHILE(hold, 1000);
     return __real_getrandom(buffer, size, flags);
 }
 
@@ -119,8 +115,7 @@ static void check_layout(void)
 /* Wait for the answer. An empty code means that it was a failure. */
 static void answer(char code[17])
 {
-    for (int i = 0; i < 2000 && lv_obj_is_disabled(button("pair.new")); i++)
-        tick();
+    STEP_WHILE(2000, lv_obj_is_disabled(button("pair.new")), tick());
     assert(!lv_obj_is_disabled(button("pair.new")));
     bool found = find_code(lv_screen_active(), code);
     assert(found == says("pair.hint") && found == !says("pair.failed"));
@@ -134,8 +129,7 @@ static void switch_pages(const char *shown, bool works)
     lv_obj_t *web = lv_obj_get_parent(find_label(lv_screen_active(), text));
     switch_fails = !works;
     EXPECT_CLICK(web, lv_obj_is_disabled(button("admin.pair")));
-    for (int i = 0; i < 2000 && lv_obj_is_disabled(web); i++)
-        tick();
+    STEP_WHILE(2000, lv_obj_is_disabled(web), tick());
     EXPECT_FLAG(lv_obj_is_disabled(web), false, lv_obj_is_disabled(button("admin.pair")) == !pages);
 }
 
@@ -174,13 +168,11 @@ int main(int argc, char **argv)
     screen_mgr_push(&screen_admin);
 
     /* A code is of no use while the Web pages are off. */
-    for (int i = 0; i < 2000 && !says("admin.card_missing"); i++)
-        tick();
+    STEP_WHILE(2000, !says("admin.card_missing"), tick());
     assert(says("admin.card_missing") && lv_obj_is_disabled(button("admin.pair")));
     pages = 1;
     tap("admin.refresh");
-    for (int i = 0; i < 2000 && lv_obj_is_disabled(button("admin.pair")); i++)
-        tick();
+    STEP_WHILE(2000, lv_obj_is_disabled(button("admin.pair")), tick());
     switch_pages("admin.on", false);
     switch_pages("admin.on", true);
     EXPECT_AFTER(switch_pages("admin.off", true), pages && access(DENEB_WEB_PAIR_PATH, F_OK));
@@ -228,14 +220,11 @@ int main(int argc, char **argv)
     hold = true;
     creating = false;
     tap("admin.pair");
-    while (!creating)
-        usleep(1000);
+    SLEEP_WHILE(!creating, 1000);
     screen_mgr_pop();
     hold = false;
-    for (int i = 0; i < 2000 && access(DENEB_WEB_PAIR_PATH, F_OK); i++)
-        usleep(1000);
-    for (int i = 0; i < 20; i++)
-        tick();
+    STEP_WHILE(2000, access(DENEB_WEB_PAIR_PATH, F_OK), usleep(1000));
+    RUN_STEPS(20, tick());
     assert(!find_code(lv_screen_active(), other));
     EXPECT_SCREEN(open_code(code), web_pair_consume(code));
     screen_mgr_pop();
@@ -246,8 +235,7 @@ int main(int argc, char **argv)
         assert(!locale_set(languages[i]));
         assert(!strcmp(locale_get("admin.pair"), "Web UI pairing code") == (i == 0));
         screen_mgr_rebuild_stack();
-        for (int j = 0; j < 2000 && lv_obj_is_disabled(button("admin.pair")); j++)
-            tick();
+        STEP_WHILE(2000, lv_obj_is_disabled(button("admin.pair")), tick());
         assert(!mkdir(DENEB_WEB_PAIR_PATH, 0700));
         EXPECT_SCREEN(open_code(code), !code[0] && says("pair.failed"));
         assert(!rmdir(DENEB_WEB_PAIR_PATH));

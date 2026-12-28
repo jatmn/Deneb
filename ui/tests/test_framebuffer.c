@@ -109,8 +109,7 @@ static void check_display(bool swap_red_blue)
     flushes = 0;
     EXPECT_AFTER(lv_refr_now(display), flushes == 0);
     for (unsigned y = 0; y < HEIGHT; y++)
-        for (unsigned x = 0; x < WIDTH; x++)
-            assert(framebuffer[y][x] == 0x1234);
+        EXPECT_RANGE(unsigned, x, 0, WIDTH, framebuffer[y][x] == 0x1234);
     EXPECT_AFTER(fb_driver_present(), flushes == 3);
 
     flushes = 0;

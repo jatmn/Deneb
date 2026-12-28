@@ -11,7 +11,6 @@
 #include <semaphore.h>
 #include <stdatomic.h>
 #include <sys/socket.h>
-#include <time.h>
 
 #define LOGS "card/deneb-logs"
 #define CURRENT LOGS "/" DENEB_SD_LOG_NAME
@@ -217,19 +216,15 @@ WRAP_HOST_CALL(int, fsync, int fd)
 {
     if (++syncs == fail_sync)
         return fail_syscall(EIO);
-    if (occupy_name && syncs == 1)
-        assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
-    if (expose_dir && syncs == 1)
-        assert(!chmod(LOGS, 0770));
+    EXPECT_WHEN(occupy_name && syncs == 1, !close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    EXPECT_WHEN(expose_dir && syncs == 1, !chmod(LOGS, 0770));
     if (syncs == 1 && swap_slot) {
         assert(!rename(swap_slot, "original") || errno == ENOENT);
         assert(!rename("replacement", swap_slot));
     }
     if (syncs == 1 && replace_log)
         replace_current();
-    if (syncs == 3 && replace_dir) {
-        assert(!rename(LOGS, "old-dir") && !mkdir(LOGS, 0700));
-    }
+    EXPECT_WHEN(syncs == 3 && replace_dir, !rename(LOGS, "old-dir") && !mkdir(LOGS, 0700));
     return __real_fsync(fd);
 }
 
@@ -266,8 +261,7 @@ static void failed_open_tests(void)
     assert(!close(open(PREVIOUS, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     unsigned before = descriptor_count();
     /* The first pin succeeds but the empty previous file is refused. */
-    for (int i = 0; i < 8; ++i)
-        assert(deneb_sd_log_probe() < 0);
+    EXPECT_RANGE(int, i, 0, 8, deneb_sd_log_probe() < 0);
     assert(descriptor_count() == before);
     put(PREVIOUS, DENEB_SD_LOG_HEADER "previous\n");
     /* Both pins succeed before the log opener fails reading the tail. */
@@ -308,8 +302,7 @@ static void session_tests(void)
         } else {
             assert(contains(CURRENT, "event=storage_probe"));
             assert(bytes(CURRENT) == (off_t)sizeof(DENEB_SD_LOG_HEADER) - 1 + probe_size);
-            if (i == 2)
-                assert(!unlink(CURRENT));
+            EXPECT_WHEN(i == 2, !unlink(CURRENT));
         }
     }
     assert(!bytes(orphan) && !unlink(orphan));
@@ -626,8 +619,7 @@ static void receiver_recovery(void)
 static void change_approval(bool first_use)
 {
     int before = acquired;
-    if (first_use)
-        assert(!unlink("approval"));
+    EXPECT_WHEN(first_use, !unlink("approval"));
     notify_release = true;
     EXPECT_RESULT(pthread_mutex_lock(&gate), 0, !deneb_diagnostics_log_open(NULL));
     deneb_diag_event_t old = {.text = "previous job\n", .length = 13};
@@ -687,8 +679,7 @@ static void exported_summary(void)
     status.state = DENEB_PRINT_STATE_ERROR;
     status.fault = true;
     status.error = deneb_error_from_marlin_line("Error:HEATER_ERROR:0");
-    for (int i = 0; i < 4; i++)
-        deneb_diagnostics_log_status(&status, 1);
+    RUN_STEPS(4, deneb_diagnostics_log_status(&status, 1));
     status.error = deneb_error_from_marlin_line("Error:Unknown command: \"M117 Private note\"");
     deneb_diagnostics_log_status(&status, 1);
     EXPECT_AFTER(finish_writer(), contains(CURRENT, "Private part") && contains(CURRENT, "Private note"));
@@ -768,10 +759,8 @@ static void recover_first_record(void)
         FILE *file = fixture_stream(path, "wx");
         if (i == 1 || i == 15)
             assert(fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc", file) >= 0);
-        if (i == 2)
-            assert(fputs("event=log_open component=deneb-printsvc\n", file) >= 0);
-        if (i == 15)
-            assert(fputs(" recovered=yes\n", file) >= 0);
+        EXPECT_WHEN(i == 2, fputs("event=log_open component=deneb-printsvc\n", file) >= 0);
+        EXPECT_WHEN(i == 15, fputs(" recovered=yes\n", file) >= 0);
         assert(!fclose(file));
     }
     int dir = hold_exclusive(open(LOGS, O_RDONLY | O_DIRECTORY));
@@ -800,8 +789,7 @@ static void recover_first_record(void)
     assert(!unlink(path) && attempt() && !unlink(CURRENT));
     for (unsigned i = 0; i < 15; ++i) {
         snprintf(path, sizeof(path), LOGS "/." DENEB_SD_LOG_NAME ".%02x.tmp", i);
-        if (i == 1)
-            assert(contains(path, "component=deneb-printsvc"));
+        EXPECT_WHEN(i == 1, contains(path, "component=deneb-printsvc"));
         assert(!unlink(path));
     }
 }
@@ -871,8 +859,7 @@ int main(void)
         FILE *large = fopen(slots[i], "wx");
         assert(large && fputs(DENEB_SD_LOG_HEADER "old record\n", large) >= 0);
         assert(!fseek(large, 16 * 1024, SEEK_SET) && fputc('\n', large) >= 0);
-        for (int line = 0; line < 256; ++line)
-            assert(fputs("retained record\n", large) >= 0);
+        EXPECT_RANGE(int, line, 0, 256, fputs("retained record\n", large) >= 0);
         assert(!fseek(large, GENERATION + 100, SEEK_SET));
         assert(fputs("\nlast complete record\npartial", large) >= 0 && !fclose(large));
 #ifdef DENEB_STORAGE_SESSION
@@ -918,8 +905,7 @@ int main(void)
         EXPECT_RESULT(attempt(), 0, bytes(swap_slot) == size && contains(swap_slot, "private"));
         if (i < 2) {
             assert(bytes(CURRENT) == GENERATION && !unlink(PREVIOUS));
-            if (i == 1)
-                assert(contains("original", "prior") && !unlink("original"));
+            EXPECT_WHEN(i == 1, contains("original", "prior") && !unlink("original"));
         } else {
             assert(access(PREVIOUS, F_OK) && errno == ENOENT);
             assert(bytes("original") == GENERATION && !rename("original", CURRENT));
@@ -944,8 +930,7 @@ int main(void)
     EXPECT_RESULT(fseek(full, GENERATION - 1, SEEK_SET), 0, fputc('\n', full) >= 0 && !fclose(full));
 #ifdef DENEB_STORAGE_SESSION
     struct stat pinned[2];
-    for (size_t i = 0; i < 2; ++i)
-        assert(!stat(slots[i], &pinned[i]));
+    EXPECT_RANGE(size_t, i, 0, 2, !stat(slots[i], &pinned[i]));
     /* Fail staging, each rename, and each sync through publication. */
     for (unsigned step = 0; step <= 6; ++step) {
         fail_write = step == 0;

@@ -42,10 +42,9 @@ static void test_array_copy_and_growth(void)
     lv_array_deinit(&array);
 }
 
-static bool get_test_glyph(const lv_font_t *font, lv_font_glyph_dsc_t *glyph,
+static bool get_test_glyph(const lv_font_t *font STUB_UNUSED, lv_font_glyph_dsc_t *glyph,
                            uint32_t letter, uint32_t next_letter)
 {
-    (void)font;
     glyph->adv_w = letter == 'A' && next_letter == 'V' ? 6 : 9;
     return true;
 }

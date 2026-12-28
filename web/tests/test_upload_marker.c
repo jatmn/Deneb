@@ -35,8 +35,7 @@ static ssize_t card_read(int fd, void *buf, size_t size)
     if (size == 8) {
         int first = atomic_exchange(&shared->first_ms, 0);
         atomic_fetch_add(&shared->reads, 1);
-        for (int ms = 0; ms < (first ? first : atomic_load(&shared->delay_ms)); ++ms)
-            usleep(1000);
+        RUN_STEPS((first ? first : atomic_load(&shared->delay_ms)), usleep(1000));
     }
     return read(fd, buf, size);
 }
@@ -203,8 +202,7 @@ static int upload(bool answers, const char *status, const char *next_card)
     assert(!collect_print_upload(false) && !preparation.upload);
 
     expect_reply(pair[1], status);
-    while (prepared && !next_card && !atomic_load(&shared->job))
-        usleep(1000);
+    SLEEP_WHILE(prepared && !next_card && !atomic_load(&shared->job), 1000);
     assert(!deneb_background_action_running(SD_LOCK));
     settle_card();
     return atomic_load(&shared->job);
@@ -219,8 +217,7 @@ static int send_request(const char *head, const char *content)
                        "Content-Type: multipart/form-data; boundary=fixture\r\n" : "", content);
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     assert(fd >= 0 && len > 0 && (size_t)len < sizeof(text));
-    while (connect(fd, (struct sockaddr *)&addr, sizeof(addr)))
-        usleep(1000);
+    SLEEP_WHILE(connect(fd, (struct sockaddr *)&addr, sizeof(addr)), 1000);
     assert(send(fd, text, (size_t)len, 0) == len);
     return fd;
 }
@@ -228,8 +225,7 @@ static int send_request(const char *head, const char *content)
 /* Status and Cancel get their answers while that read waits for the card. */
 static void expect_no_wait(int read)
 {
-    while (atomic_load(&shared->reads) < read)
-        usleep(1000);
+    SLEEP_WHILE(atomic_load(&shared->reads) < read, 1000);
     uint64_t start = monotonic_ms();
     int status = send_request("GET /api/v1/printer/status", "");
     int cancel = send_request("PUT /api/v1/print_job/state", "\"abort\"");
@@ -260,8 +256,7 @@ static void check_other_requests(void)
     expect_no_wait(reads + 1);
     expect_no_wait(reads + 2);
     expect_reply(job, "201");
-    while (!atomic_load(&shared->job))
-        usleep(1000);
+    SLEEP_WHILE(!atomic_load(&shared->job), 1000);
     assert(atomic_load(&shared->job) == JOB_STARTED && !access(JOB, F_OK));
     EXPECT_AFTER(signal_handler(SIGTERM), !pthread_join(api, NULL) && !deneb_background_action_running(SD_LOCK));
     assert(!unlink(DENEB_API_SOCKET_PATH ".lock"));
@@ -283,8 +278,7 @@ int main(void)
     const char *dirs[] = {"card", DENEB_PRINT_JOB_SPOOL_DIR, "dev", "tmp", "etc", "etc/deneb", "sys",
                           "sys/class", "sys/class/block", SYS, SYS "/device", SYS "/mmcblk0p1"};
     umask(077);
-    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); ++i)
-        assert(!mkdir(dirs[i], 0700));
+    EXPECT_TABLE(i, dirs, !mkdir(dirs[i], 0700));
     const char cid[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const char *files[][2] = {
         {"dev/mmcblk0", "ordinary"}, {"etc/deneb/card.cid", cid}, {SYS "/device/cid", cid},
@@ -339,8 +333,7 @@ int main(void)
     forget_job();
 
     assert(!close(service) && waitpid(child, &result, 0) == child && !result);
-    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); ++i)
-        assert(!unlink(files[i][0]));
+    EXPECT_TABLE(i, files, !unlink(files[i][0]));
     assert(!unlink(SYS "p1") && !unlink(SD_LOCK) && !unlink(SD_MARKER_LOCK));
     assert(!unlink(DENEB_PENDING_JOB_PATH ".lock"));
     for (size_t i = sizeof(dirs) / sizeof(dirs[0]); i--;)

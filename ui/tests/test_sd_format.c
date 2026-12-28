@@ -37,8 +37,7 @@ bool deneb_sd_replacement_matches(uint64_t replacement, uint64_t format)
 uint64_t deneb_sd_format_offer(deneb_sd_layout_t *layout)
 {
     ++offers;
-    while (hold_offer)
-        usleep(1000);
+    SLEEP_WHILE(hold_offer, 1000);
     *layout = (deneb_sd_layout_t){.log_start = 2048, .log_sectors = 2097152,
                                   .data_start = 2099200, .data_sectors = 5713300};
     return next_token;
@@ -71,8 +70,7 @@ deneb_sd_state_t deneb_sd_format(uint64_t token, int lock)
     in_format = true;
     if (lock_held_by(lock))
         ++held_during_format;
-    while (hold_format)
-        usleep(1000);
+    SLEEP_WHILE(hold_format, 1000);
     if (lock_held_by(lock))
         ++held_during_format;
     in_format = false;
@@ -269,8 +267,7 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
     hold_format = true;
     send_click(dialog.confirm);
     EXPECT_CLICK(dialog.confirm, status_is("format.running"));
-    for (int i = 0; i < 2000 && !in_format; ++i)
-        usleep(1000);
+    STEP_WHILE(2000, !in_format, usleep(1000));
     assert(in_format && formats == 1);
     EXPECT_FLAG(deneb_background_action_running(LOCK), true, deneb_background_action_share(LOCK) < 0); /* no job or upload starts */
     int depth = screen_mgr_depth();

@@ -8,9 +8,8 @@ static int calls, lost, refusal_reply;
 
 int api_auth_is_setup_complete(void) { return 1; }
 const printer_state_t *backend_zmq_get_state(void) { return &state; }
-void api_http_set_body_str(http_response_t *resp, const char *str)
+void api_http_set_body_str(http_response_t *resp STUB_UNUSED, const char *str)
 {
-    (void)resp;
     assert(strlen(str) < sizeof(data));
     strcpy(data, str);
 }

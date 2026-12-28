@@ -55,15 +55,13 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
     /* A touchscreen saved print cannot start while the copy runs. */
     assert(deneb_pending_job_file_lock_empty_default() < 0);
     if (++calls == 2) {
-        if (cancel)
-            assert(!raise(SIGTERM));
+        EXPECT_WHEN(cancel, !raise(SIGTERM));
         /* The Web worker's forced stop after the copy, before publication. */
         if (killed)
             raise(SIGKILL);
         if (swap_drive)
             ++disk;
-        if (swap_card)
-            assert(!rename("receipt", "old"));
+        EXPECT_WHEN(swap_card, !rename("receipt", "old"));
     }
     *fs = (struct statvfs){.f_frsize = 4096, .f_bavail = no_space ? 256 : 4096};
     return 0;
@@ -187,8 +185,7 @@ static void check_list(void)
            strstr(reply, "\"name\":\"Macro Lens Cap.gcode\"") &&
            !strstr(reply, "buildplate") && !strstr(reply, "BUILDPLATE") &&
            !strstr(reply, "home_and"));
-    for (size_t i = 0; i < sizeof(lens) / sizeof(*lens); ++i)
-        assert(!unlink(lens[i]));
+    EXPECT_TABLE(i, lens, !unlink(lens[i]));
 
     for (int i = 0; i < 9; ++i) {
         snprintf(path, sizeof(path), "usb/%d%0120d.gcode", i, 0);
