@@ -132,6 +132,13 @@ static void settle(deneb_print_record_tracker_t *t, const deneb_status_t *status
     } while (t->pass);
 }
 
+static void start_idle(deneb_print_record_tracker_t *t, deneb_status_t *status, long long wall_s)
+{
+    tracker(t);
+    deneb_status_init(status);
+    settle(t, status, 1000, wall_s);
+}
+
 static void settle_service(deneb_print_service_t *svc, long long now_ms, long long wall_s)
 {
     do {
@@ -167,9 +174,7 @@ static void test_lifecycle(void)
         reset_dir();
         deneb_print_record_tracker_t t;
         deneb_status_t status;
-        tracker(&t);
-        deneb_status_init(&status);
-        settle(&t, &status, 1000, 1700000000);
+        start_idle(&t, &status, 1700000000);
         assert(t.moved && !t.notice && !exists(DENEB_PRINT_RECORD_ACTIVE));
 
         printing(&status, "cube.gcode", "11111111-2222-4333-8aaa-bbbbbbbbbbbb", 1000, 1000);
@@ -207,6 +212,7 @@ static void test_lifecycle(void)
 
 static void leave_interrupted_job(void)
 {
+    reset_dir();
     deneb_print_record_tracker_t t;
     deneb_status_t status;
     tracker(&t);
@@ -218,14 +224,11 @@ static void leave_interrupted_job(void)
 
 static void test_interrupted_notice(void)
 {
-    reset_dir();
     leave_interrupted_job();
 
     deneb_print_record_tracker_t t;
     deneb_status_t idle;
-    tracker(&t);
-    deneb_status_init(&idle);
-    settle(&t, &idle, 1000, 1700001000);
+    start_idle(&t, &idle, 1700001000);
     assert(t.notice && !t.history_pending && !exists(DENEB_PRINT_RECORD_ACTIVE));
     assert(!strcmp(t.interrupted.file, "boat \"v2\".gcode") &&
            t.interrupted.progress_tenths == 600 && t.interrupted.history_saved);
@@ -268,7 +271,6 @@ static void test_partial_and_corrupt_records(void)
     assert(!count(DENEB_HISTORY_NAME, DENEB_PRINT_RECORD_STATE));
 
     /* A staging file beside a committed record changes nothing. */
-    reset_dir();
     leave_interrupted_job();
     put("." DENEB_PRINT_RECORD_ACTIVE ".tmp", "garbage");
     tracker(&t);
@@ -315,13 +317,10 @@ static void test_partial_and_corrupt_records(void)
 /* A new print retires an old notice, which is then stale. */
 static void test_stale_notice(void)
 {
-    reset_dir();
     leave_interrupted_job();
     deneb_print_record_tracker_t t;
     deneb_status_t status;
-    tracker(&t);
-    deneb_status_init(&status);
-    settle(&t, &status, 1000, 1700001000);
+    start_idle(&t, &status, 1700001000);
     assert(t.notice);
     printing(&status, "next.gcode", "33333333-2222-4333-8aaa-bbbbbbbbbbbb", 100, 100);
     settle(&t, &status, 2000, 1700001001);
@@ -341,15 +340,12 @@ static void test_stale_notice(void)
  * print retires it, until history accepts the entry once. */
 static void test_history_failure(void)
 {
-    reset_dir();
     leave_interrupted_job();
     assert(!mkdir(DENEB_HISTORY_NAME, 0700)); /* Appends now fail. */
     deneb_print_record_tracker_t t;
     deneb_status_t status;
     deneb_print_record_t r;
-    tracker(&t);
-    deneb_status_init(&status);
-    settle(&t, &status, 1000, 1700001000);
+    start_idle(&t, &status, 1700001000);
     assert(t.notice && t.history_pending && !exists(DENEB_PRINT_RECORD_ACTIVE));
     assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_INTERRUPTED, &r) == 1 &&
            !r.history_saved);
@@ -402,7 +398,6 @@ static int claimed_append(void *ctx, const deneb_print_history_entry_t *entry)
 /* Crashes and uncertain appends never add the entry twice. */
 static void test_history_never_replayed(void)
 {
-    reset_dir();
     leave_interrupted_job();
     int dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     deneb_print_record_t r;
@@ -427,9 +422,7 @@ static void test_history_never_replayed(void)
     /* A crash right after the mark looks the same: no second append. */
     deneb_print_record_tracker_t t;
     deneb_status_t idle;
-    tracker(&t);
-    deneb_status_init(&idle);
-    settle(&t, &idle, 1000, 1700001000);
+    start_idle(&t, &idle, 1700001000);
     assert(t.notice && !t.history_pending && !count(DENEB_HISTORY_NAME, DENEB_PRINT_RECORD_STATE));
     assert(!close(dir));
 }
@@ -448,7 +441,6 @@ static int refused_append(void *ctx, const deneb_print_history_entry_t *entry)
 
 static void test_failed_revert_retried(void)
 {
-    reset_dir();
     leave_interrupted_job();
     int dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     deneb_print_record_t first, r;
@@ -484,14 +476,11 @@ static void test_failed_revert_retried(void)
  * before replacing it. */
 static void test_older_notice_logged_first(void)
 {
-    reset_dir();
     leave_interrupted_job();
     assert(!mkdir(DENEB_HISTORY_NAME, 0700));
     deneb_print_record_tracker_t t;
     deneb_status_t status;
-    tracker(&t);
-    deneb_status_init(&status);
-    settle(&t, &status, 1000, 1700001000);
+    start_idle(&t, &status, 1700001000);
     assert(t.notice && t.history_pending);
     printing(&status, "next.gcode", "33333333-2222-4333-8aaa-bbbbbbbbbbbb", 100, 50);
     settle(&t, &status, 2000, 1700001001);
@@ -571,9 +560,7 @@ static void test_slow_card(void)
     /* The job goes on, ends, or makes place for another one. */
     for (int event = 0; event < 3; ++event) {
         reset_dir();
-        tracker(&t);
-        deneb_status_init(&status);
-        settle(&t, &status, 1000, 1700000000);
+        start_idle(&t, &status, 1700000000);
         atomic_store(&slow_card, true);
         printing(&status, "cube.gcode", uuid, 1000, 1000);
         deneb_print_record_tracker_poll(&t, &status, 2000, 1700000001);
@@ -605,7 +592,6 @@ static void test_slow_card(void)
     /* A new print can begin, and the operator can dismiss the notice, before
      * the card has answered. Neither brings the notice back. */
     for (int event = 0; event < 2; ++event) {
-        reset_dir();
         leave_interrupted_job();
         tracker(&t);
         deneb_status_init(&status);
@@ -649,7 +635,6 @@ static void test_slow_recovery(void)
         const int refused = variant & 1, asked_first = variant & 2;
         deneb_print_record_tracker_t t;
         deneb_status_t status;
-        reset_dir();
         leave_interrupted_job();
         if (refused)
             assert(!mkdir(DENEB_HISTORY_NAME, 0700));
@@ -781,9 +766,7 @@ static void test_close(void)
     enum { ANSWERED, LATE, UNSEEN, RUNNING, STUCK };
     for (int card = ANSWERED; card <= STUCK; ++card) {
         reset_dir();
-        tracker(&t);
-        deneb_status_init(&status);
-        settle(&t, &status, 1000, 1700000000);
+        start_idle(&t, &status, 1700000000);
         atomic_store(&slow_card, true);
         printing(&status, "cube.gcode", "11111111-2222-4333-8aaa-bbbbbbbbbbbb", 1000, 1000);
         deneb_print_record_tracker_poll(&t, &status, 2000, 1700000001);
@@ -850,7 +833,6 @@ static void test_manual_heat_not_recorded(void)
 /* Recovery and dismissal only touch files. No command, motion or heat. */
 static void test_service_sends_nothing(bool reviewed)
 {
-    reset_dir();
     leave_interrupted_job();
     deneb_print_service_t svc;
     deneb_print_service_init(&svc);
@@ -948,6 +930,7 @@ int main(void)
     test_service_sends_nothing(false);
     test_service_sends_nothing(true);
     reset_dir();
+    assert(!unlink("pending.json.lock"));
     assert(chdir("..") == 0 && rmdir(dir) == 0);
     puts("print record tests passed");
     return 0;
