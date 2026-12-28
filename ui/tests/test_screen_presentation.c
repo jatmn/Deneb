@@ -955,8 +955,7 @@ static void check_invalid_conflict(void)
     assert(deneb_pending_job_file_load_conflict_default(&job) == 0 && job.invalid_changes);
     assert(!job.material.required && !job.material.loaded[0] && !job.material.target[0]);
     assert(!job.nozzle.required && !job.nozzle.loaded[0] && !job.nozzle.target[0]);
-    assert(job.path[0]);
-    assert(deneb_pending_job_file_plan_action(&job, DENEB_PRINT_REQ_PREPARE, &plan) < 0);
+    EXPECT_FLAG(job.path[0], true, deneb_pending_job_file_plan_action(&job, DENEB_PRINT_REQ_PREPARE, &plan) < 0);
     assert(plan.kind == DENEB_PENDING_JOB_ACTION_NONE);
 
     open_conflict("Nozzle", "Unknown", "Unknown");
@@ -1015,8 +1014,7 @@ static void check_answered_elsewhere(void)
     screen_mgr_push(&screen_print_conflict);
     printer_state_t idle = observed;
     snprintf(observed.uuid, sizeof(observed.uuid), "%s", "22222222-2222-4333-8aaa-bbbbbbbbbbbb");
-    observed.is_printing = true;
-    assert(!print_conflict_close_if_answered() && print_conflict_has_pending());
+    EXPECT_AFTER(observed.is_printing = true, !print_conflict_close_if_answered() && print_conflict_has_pending());
     snprintf(observed.uuid, sizeof(observed.uuid), "%s", uuid);
     assert(print_conflict_close_if_answered() && screen_mgr_depth() == 1 && !print_conflict_has_pending());
     EXPECT_AFTER(observed = idle, print_conflict_has_pending());
@@ -1101,8 +1099,7 @@ static void test_print_conflict(void)
     assert(fclose(f) == 0);
     check_invalid_conflict();
     queue_fixture(1, nozzle, NULL);
-    f = fopen(DENEB_PENDING_JOB_PATH, "a");
-    assert(f && fputc('\0', f) == 0 && fputs("[]", f) >= 0);
+    EXPECT_AFTER(f = fopen(DENEB_PENDING_JOB_PATH, "a"), f && fputc('\0', f) == 0 && fputs("[]", f) >= 0);
     assert(fclose(f) == 0);
     check_invalid_conflict();
     queue_field("\"configuration_changes_required\":false");

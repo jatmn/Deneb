@@ -76,8 +76,7 @@ static bool find_code(lv_obj_t *parent, char code[17])
                 assert(!i || text[5 * i - 1] == ' ');
                 memcpy(code + 4 * i, text + 5 * i, 4);
             }
-            code[16] = '\0';
-            assert(!strchr(code, ' '));
+            EXPECT_AFTER(code[16] = '\0', !strchr(code, ' '));
             return true;
         }
     }
@@ -140,8 +139,7 @@ static void switch_pages(const char *shown, bool works)
     EXPECT_CLICK(web, lv_obj_is_disabled(button("admin.pair")));
     for (int i = 0; i < 2000 && lv_obj_is_disabled(web); i++)
         tick();
-    assert(!lv_obj_is_disabled(web));
-    assert(lv_obj_is_disabled(button("admin.pair")) == !pages);
+    EXPECT_FLAG(lv_obj_is_disabled(web), false, lv_obj_is_disabled(button("admin.pair")) == !pages);
 }
 
 static void open_code(char code[17])

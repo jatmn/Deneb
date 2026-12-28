@@ -166,8 +166,7 @@ static void comparisons(void)
         }
     }
     char stable[DENEB_RELEASE_SIZE];
-    assert(parse_text("1.2.3\n200", NULL, stable) == DENEB_RELEASE_DEVELOPMENT);
-    assert(!strcmp(stable, "1.2.3"));
+    EXPECT_RESULT(parse_text("1.2.3\n200", NULL, stable), DENEB_RELEASE_DEVELOPMENT, !strcmp(stable, "1.2.3"));
 }
 
 int main(void)

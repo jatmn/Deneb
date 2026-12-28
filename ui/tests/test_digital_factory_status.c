@@ -20,8 +20,7 @@ static uint32_t read_tick(void)
 
 int __wrap_system(const char *command)
 {
-    assert(bridge_is_busy());
-    assert(!strstr(command, " enable") && !strstr(command, " start"));
+    EXPECT_FLAG(bridge_is_busy(), true, !strstr(command, " enable") && !strstr(command, " start"));
     assert(!strstr(command, "deneb-df-pair-request"));
     if (strstr(command, "/usr/bin/deneb-api digital-factory connect ")) {
         assert(!strstr(command, "uci") && !strstr(command, "/etc/init.d/"));
@@ -170,8 +169,7 @@ static void check_stale_connected_report(void)
     release_live_report();
     expect_status(tick += DF_BINDING_REFRESH_MS, true, true, connected, lookups + 1);
     assert(access(DF_CONNECT_FAILED, F_OK));
-    assert(!digital_factory_link_live());
-    assert(!strcmp(lv_label_get_text(connect_label), "Retry connection"));
+    EXPECT_RESULT(digital_factory_link_live(), 0, !strcmp(lv_label_get_text(connect_label), "Retry connection"));
     assert(!strcmp(lv_label_get_text(info_label), locale_get("digital_factory.last_report")));
 
     /* A real reconnection between the refresh and the tap wins. */

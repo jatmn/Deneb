@@ -54,8 +54,7 @@ int deneb_sd_acquire(deneb_sd_lease_t *lease)
     assert(pthread_equal(pthread_self(), ui_thread));
     if (lease_fails)
         return -1;
-    lease->volume = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    assert(lease->volume >= 0);
+    lease->volume = checked_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     ++leases;
     return 0;
 }
@@ -289,8 +288,7 @@ int main(void)
      * before it is gone. */
     in_nozzle = true;
     send_click(blue);
-    review_action(true);
-    assert(!strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
+    EXPECT_AFTER(review_action(true), !strcmp(shown(), locale_get("settings.save_failed")) && !unlink("fail"));
     assert(!recorded_old_material());
     assert(!unlink("attempted") && access("selected", F_OK));
     /* Without it this is the next material, and the old one is still in there. */

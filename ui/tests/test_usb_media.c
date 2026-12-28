@@ -172,10 +172,8 @@ static bool fail_attributes;
 static int mock_ioctl(int fd, unsigned long request, void *out)
 {
     if (request == FAT_IOCTL_GET_ATTRIBUTES) {
-        if (fail_attributes || !on_usb(fd)) {
-            errno = fail_attributes ? EIO : ENOTTY;
-            return -1;
-        }
+        if (fail_attributes || !on_usb(fd))
+            return fail_syscall(fail_attributes ? EIO : ENOTTY);
         *(__u32 *)out = fat_attributes;
         return 0;
     }
@@ -237,8 +235,7 @@ static long mock_syscall(long call, ...)
     } else if (call == SYS_statx) {
         int fd = va_arg(args, int);
         assert(!*va_arg(args, const char *));
-        assert(va_arg(args, int) == AT_EMPTY_PATH);
-        assert(va_arg(args, unsigned) == STATX_MNT_ID_UNIQUE);
+        EXPECT_RESULT(va_arg(args, int), AT_EMPTY_PATH, va_arg(args, unsigned) == STATX_MNT_ID_UNIQUE);
         *va_arg(args, struct statx *) = (struct statx){.stx_mask=STATX_MNT_ID_UNIQUE,
             .stx_mnt_id=on_usb(fd) ? unique_id : 999};
     } else if (call == SYS_syncfs) {
@@ -469,8 +466,7 @@ static void check_identity_timeout(void)
 
     /* A closed screen's wait is not charged to the next one either. */
     pause_lookup();
-    clock_skew_ms += DENEB_USB_TIMEOUT_MS - 1000;
-    assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING);
+    EXPECT_AFTER(clock_skew_ms += DENEB_USB_TIMEOUT_MS - 1000, usb_media_lookup(&current) == USB_LOOKUP_PENDING);
     usb_media_lookup_end();
     clock_skew_ms += DENEB_USB_TIMEOUT_MS - 1000;
     assert(usb_media_lookup(&current) == USB_LOOKUP_PENDING && identity_pid == pid);
@@ -501,8 +497,7 @@ static void check_identity_timeout(void)
     pause_lookup();
     resume_identity_reader(pid);
     clock_skew_ms += DENEB_USB_TIMEOUT_MS;
-    pause_lookup();
-    assert(identity_pid == pid && !kill(pid, SIGCONT));
+    EXPECT_AFTER(pause_lookup(), identity_pid == pid && !kill(pid, SIGCONT));
     await_reply(POLLIN);
     expect_same_reader(pid, 101);
 
@@ -624,8 +619,7 @@ static void fail_mount(int i)
 /* The child kept no descriptor for the volume, so nothing holds it mounted. */
 static void expect_released(void)
 {
-    errno = 0;
-    assert(volume_fd >= 0 && fcntl(volume_fd, F_GETFD) == -1 && errno == EBADF);
+    EXPECT_AFTER(errno = 0, volume_fd >= 0 && fcntl(volume_fd, F_GETFD) == -1 && errno == EBADF);
 }
 
 static const char summary[] = "{\"schema\":2,\"deneb\":\"v1.2\",\"connected\":0,\n\"last_fault\":null,\n"
@@ -689,8 +683,7 @@ static void check_export(void)
     /* The largest one that the formatter can return is written. */
     longest[sizeof(longest) - 3] = '\n';
     longest[sizeof(longest) - 2] = '\0';
-    fresh_child(ROOT);
-    assert(usb_media_write(longest) == DENEB_EXPORT_SAVED && !unlink(name));
+    EXPECT_AFTER(fresh_child(ROOT), usb_media_write(longest) == DENEB_EXPORT_SAVED && !unlink(name));
     expect_released();
 
     /* The UI side reports only what the exited child sent. */
@@ -750,8 +743,7 @@ static void check_publish(void)
         usb_print_mount_t listed = {scan_disk, scan_mount};
         EXPECT_AFTER(second_disk = 'a', disk_sequence() == 7 && usb_media_id(usb_file) == 100);
         assert(usb_media_print_current(&listed, usb_file));
-        scan_mount = scan_disk = 0;
-        assert(attach(100, false) >= 0 && scan_disk == 100 && !close(volume_fd));
+        EXPECT_AFTER(scan_mount = scan_disk = 0, attach(100, false) >= 0 && scan_disk == 100 && !close(volume_fd));
         sequence_text = "101\n";
         assert(!usb_media_id(usb_file) && !usb_media_print_current(&listed, usb_file));
         second_disk = 0;
@@ -765,8 +757,7 @@ static void check_publish(void)
     EXPECT_AFTER(usb_media_unpublish(), detaches == 1);
     atomic_bool cancel = false;
     usb_print_mount_t receipt;
-    assert(usb_media_publish(&cancel, &receipt));
-    assert(usb_media_print_current(&receipt, usb_file));
+    EXPECT_FLAG(usb_media_publish(&cancel, &receipt), true, usb_media_print_current(&receipt, usb_file));
     ++receipt.disk;
     assert(!usb_media_print_current(&receipt, usb_file));
     --receipt.disk;
@@ -1260,8 +1251,7 @@ int main(int argc, char **argv)
     mount_table = ROOT "3 1 8:17 / /other ro - vfat /dev/sdb1 ro\n";
     assert(!usb_media_root("100", path, sizeof(path)));
     EXPECT_AFTER(mount_table = ROOT, !usb_media_root("101", path, sizeof(path)));
-    substitute_fd = fileno(other);
-    assert(!usb_media_root("100", path, sizeof(path)) && substitute_fd < 0);
+    EXPECT_AFTER(substitute_fd = fileno(other), !usb_media_root("100", path, sizeof(path)) && substitute_fd < 0);
     assert(source_fd == -1);
     EXPECT_AFTER(sequence = 101, !usb_media_root("100", path, sizeof(path)) && source_fd == -1);
     sequence = 100;

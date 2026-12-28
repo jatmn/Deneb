@@ -174,8 +174,7 @@ ssize_t __wrap_pwrite(int fd, const void *data, size_t length, off_t offset)
 
 static void replace_current(void)
 {
-    assert(!rename(CURRENT, "old.log"));
-    assert(!close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
+    EXPECT_RESULT(rename(CURRENT, "old.log"), 0, !close(open(CURRENT, O_WRONLY | O_CREAT | O_EXCL, 0600)));
 }
 
 ssize_t __real_pread(int fd, void *data, size_t length, off_t offset);
@@ -299,15 +298,13 @@ static void session_tests(void)
      * during the sync belongs to someone else, even when it is empty. */
     EXPECT_AFTER(fail_write = true, !attempt() && access(CURRENT, F_OK));
     fail_write = false;
-    occupy_name = true;
-    assert(!attempt() && !bytes(CURRENT) && !unlink(CURRENT));
+    EXPECT_AFTER(occupy_name = true, !attempt() && !bytes(CURRENT) && !unlink(CURRENT));
     occupy_name = false;
     const char *orphan = LOGS "/." DENEB_SD_LOG_NAME ".00.tmp";
     /* If the directory becomes shared after staging, neither publish
      * nor unlink by name. Leave the staged bytes for recovery. */
     syncs = 0;
-    expose_dir = true;
-    assert(!attempt() && syncs == 1 && access(CURRENT, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(expose_dir = true, !attempt() && syncs == 1 && access(CURRENT, F_OK) && errno == ENOENT);
     expose_dir = false;
     assert(contains(orphan, "event=storage_probe"));
     assert(!chmod(LOGS, 0700) && !unlink(orphan));
@@ -332,8 +329,7 @@ static void session_tests(void)
     replace_log = true;
     expect_probe_failure(0, "log_probe=unconfirmed\n");
     assert(!bytes(CURRENT) && !unlink("old.log"));
-    replace_log = false;
-    assert(!attempt() && !bytes(CURRENT) && !unlink(CURRENT));
+    EXPECT_AFTER(replace_log = false, !attempt() && !bytes(CURRENT) && !unlink(CURRENT));
     replace_dir = true;
     expect_probe_failure(0, "log_probe=unconfirmed\n");
     assert(access(CURRENT, F_OK));
@@ -355,8 +351,7 @@ static void session_tests(void)
     fail_sync = 2;
     EXPECT_RESULT(deneb_diagnostics_write_sd_record(dir, &event, false), DENEB_SD_LOG_UNCONFIRMED, syncs == 2);
     assert(contains(CURRENT, "event=log_open"));
-    fail_sync = syncs = 0;
-    assert(!deneb_diagnostics_write_sd_record(dir, &event, false) && !syncs);
+    EXPECT_AFTER(fail_sync = syncs = 0, !deneb_diagnostics_write_sd_record(dir, &event, false) && !syncs);
     /* Replace the live name after normalization reads the last line, and
      * again during the append. The replacement must never receive data. */
     length = bytes(CURRENT);
@@ -454,8 +449,7 @@ deneb_motion_fw_result_t __wrap_deneb_motion_firmware_check_cache(
 
 int __wrap_deneb_print_service_open_motion(deneb_print_service_t *svc)
 {
-    assert(!blocked_reason && !svc->status.fault && !svc->serial_ready);
-    assert(svc->status.plate_id);
+    EXPECT_SERVICE(svc, !blocked_reason && !svc->status.fault && !svc->serial_ready, svc->status.plate_id);
     ++motion_opens;
     return 0;
 }
@@ -469,10 +463,9 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
         char frame[1536], reply[256];
         assert(svc->status.fault && svc->status.state == DENEB_PRINT_STATE_ERROR);
         assert(!svc->startup_heat_off);
-        assert(deneb_status_serialize_frame(&svc->status, frame, sizeof(frame)) > 0);
-        assert(strstr(frame, "\"denebErrorKey\":\"controller_unverified\"") &&
-               strstr(frame, blocked_reason) && strstr(frame, "\"headMissing\":true") &&
-               strstr(frame, "\"bedMissing\":true"));
+        EXPECT_FRAME(&svc->status, frame, strstr(frame, "\"denebErrorKey\":\"controller_unverified\"") &&
+                strstr(frame, blocked_reason) && strstr(frame, "\"headMissing\":true") &&
+                strstr(frame, "\"bedMissing\":true"));
         EXPECT_REFUSED(svc, "ABORT<{}", reply, strstr(reply, blocked_reason) && svc->status.fault);
         EXPECT_REFUSED(svc, "JOB<{}", reply, strstr(reply, blocked_reason) && !svc->job_active);
     } else {
@@ -638,8 +631,7 @@ static void receiver_recovery(void)
     EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 1);
     test_time = 360;
     EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), starts == before + 2 && deneb_sd_log_running());
-    finish_writer();
-    assert(contains(CURRENT, "event=status") && !unlink(CURRENT));
+    EXPECT_AFTER(finish_writer(), contains(CURRENT, "event=status") && !unlink(CURRENT));
     assert(descriptor_count() == descriptors);
 
     /* Shutdown after a receiver failure must cancel any future retry. */
@@ -683,8 +675,7 @@ static void stalled_shutdown(void)
     deneb_diagnostics_log_close();
     measure_drain = false;
     assert(drain_ns == 200000000);
-    assert(!deneb_sd_log_running());
-    assert(deneb_diagnostics_log_open(NULL) == -1);
+    EXPECT_RESULT(deneb_sd_log_running(), 0, deneb_diagnostics_log_open(NULL) == -1);
     assert(!pthread_mutex_unlock(&gate));
 
     EXPECT_AFTER(wait_for(&writer_done), !deneb_diagnostics_log_open(NULL));
@@ -745,8 +736,7 @@ static void exported_summary(void)
                                  "native.errorDetail='Error:Unknown command: '\"", " log_close\"\n]}\n"};
     const char *at = strstr(json, "\"log\":[\n");
     for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
-        at = at ? strstr(at, lines[i]) : NULL;
-        assert(at);
+        EXPECT_AFTER(at = at ? strstr(at, lines[i]) : NULL, at);
     }
     /* An unchanged stop is told once. */
     EXPECT_AFTER(at = strstr(json, "Error:HEATER_ERROR:0"), at && !strstr(at + 1, "Error:HEATER_ERROR:0"));
@@ -855,8 +845,7 @@ int main(void)
     ready = true;
     EXPECT_AFTER(stale_at = checks + 1, !attempt() && !ready && access(CURRENT, F_OK));
     ready = true;
-    assert(!rmdir(LOGS));
-    assert(!attempt() && !symlink("..", LOGS));
+    EXPECT_RESULT(rmdir(LOGS), 0, !attempt() && !symlink("..", LOGS));
     assert(!attempt() && access(DENEB_SD_LOG_NAME, F_OK));
     assert(!unlink(LOGS) && !mkdir(LOGS, 0700));
     assert(!chmod(LOGS, 0770) && !attempt() && access(CURRENT, F_OK) && errno == ENOENT);
@@ -875,8 +864,7 @@ int main(void)
         EXPECT_AFTER(put_text(slots[i], "wx", unrelated), !attempt() && bytes(slots[i]) == sizeof(unrelated) - 1);
         assert(contains(slots[i], "private notes") && !unlink(slots[i]));
         assert(access(CURRENT, F_OK));
-        assert(!symlink("../../unrelated", slots[i]));
-        assert(!attempt() && !unlink(slots[i]));
+        EXPECT_RESULT(symlink("../../unrelated", slots[i]), 0, !attempt() && !unlink(slots[i]));
         /* A valid record still must not authorize writing a second name. */
         static const char original[] = DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n";
         put("retained", original);
@@ -887,8 +875,7 @@ int main(void)
         struct stat st;
         assert(dir >= 0 && fd >= 0 && !fstat(fd, &st));
         assert(deneb_sd_log_file_valid(dir, fd, &st, false));
-        st.st_uid ^= 1;
-        assert(!deneb_sd_log_file_valid(dir, fd, &st, false));
+        EXPECT_AFTER(st.st_uid ^= 1, !deneb_sd_log_file_valid(dir, fd, &st, false));
         assert(!close(dir) && !close(fd));
         EXPECT_RESULT(chmod(slots[i], 0644), 0, !attempt() && bytes(slots[i]) == before);
         assert(!stat(slots[i], &st) && (st.st_mode & 0777) == 0644);
@@ -897,11 +884,9 @@ int main(void)
         assert(fd >= 0 && read(fd, after, sizeof(after)) == (ssize_t)sizeof(original) - 1);
         assert(!memcmp(after, original, sizeof(original) - 1) && !close(fd));
         assert(!chmod(slots[i], 0600) && !rename(slots[i], "retained"));
-        assert(!link("retained", slots[i]));
-        assert(!attempt() && !unlink(slots[i]));
+        EXPECT_RESULT(link("retained", slots[i]), 0, !attempt() && !unlink(slots[i]));
         assert(bytes("retained") == before && !unlink("retained"));
-        assert(!mkfifo(slots[i], 0600));
-        assert(!attempt() && !unlink(slots[i]));
+        EXPECT_RESULT(mkfifo(slots[i], 0600), 0, !attempt() && !unlink(slots[i]));
         assert(!rename("unrelated", slots[i]));
         assert(!attempt() && !rename(slots[i], "unrelated"));
         assert(bytes("unrelated") == 9 && contains("unrelated", "not a log"));
@@ -934,8 +919,7 @@ int main(void)
     assert(attempt() && attempt());
     for (size_t i = 0; i < 2; ++i) {
         assert(bytes(slots[i]) <= GENERATION);
-        assert(contains(slots[i], DENEB_SD_LOG_HEADER));
-        assert(contains(slots[i], "retained record"));
+        EXPECT_FLAG(contains(slots[i], DENEB_SD_LOG_HEADER), true, contains(slots[i], "retained record"));
         assert(contains(slots[i], "last complete record") && !contains(slots[i], "partial"));
         assert(!unlink(slots[i]));
     }
@@ -943,8 +927,7 @@ int main(void)
     /* A full current file rotates on the next event, even after restart. */
     FILE *full = fopen(CURRENT, "w");
     assert(full && fputs(DENEB_SD_LOG_HEADER "event=log_open component=deneb-printsvc\n", full) >= 0);
-    assert(!fseek(full, GENERATION - 1, SEEK_SET));
-    assert(fputc('\n', full) >= 0 && !fclose(full));
+    EXPECT_RESULT(fseek(full, GENERATION - 1, SEEK_SET), 0, fputc('\n', full) >= 0 && !fclose(full));
     assert(!close(open(PREVIOUS, O_WRONLY | O_CREAT | O_EXCL, 0600)));
     assert(!attempt() && bytes(CURRENT) == GENERATION && !bytes(PREVIOUS));
     assert(!unlink(PREVIOUS));
@@ -986,8 +969,7 @@ int main(void)
     /* Rotate only after the first new record has been staged. */
     full = fopen(CURRENT, "r+");
     assert(full && !fseek(full, 0, SEEK_END) && fputs("second generation\n", full) >= 0);
-    assert(!fseek(full, GENERATION - 1, SEEK_SET));
-    assert(fputc('\n', full) >= 0 && !fclose(full));
+    EXPECT_RESULT(fseek(full, GENERATION - 1, SEEK_SET), 0, fputc('\n', full) >= 0 && !fclose(full));
 #ifdef DENEB_STORAGE_SESSION
     struct stat pinned[2];
     for (size_t i = 0; i < 2; ++i)

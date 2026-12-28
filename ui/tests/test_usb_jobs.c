@@ -215,8 +215,7 @@ static void check_list(void)
     assert(!unlink("usb/Parts/visible.gcode"));
 
     for (int i = 0; i < 9; ++i) {
-        snprintf(path, sizeof(path), "usb/%d%0120d.gcode", i, 0);
-        assert(!unlink(path));
+        EXPECT_AFTER(snprintf(path, sizeof(path), "usb/%d%0120d.gcode", i, 0), !unlink(path));
     }
 }
 

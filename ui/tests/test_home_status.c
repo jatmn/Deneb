@@ -122,8 +122,7 @@ int main(void)
     frame();
     lv_area_t left, right;
     lv_obj_get_coords(printer, &left);
-    lv_obj_get_coords(cloud, &right);
-    assert(left.x1 >= 0 && left.x2 < right.x1 && right.x2 < 320);
+    EXPECT_AFTER(lv_obj_get_coords(cloud, &right), left.x1 >= 0 && left.x2 < right.x1 && right.x2 < 320);
     assert(left.y1 >= 52 && left.y2 < 76);
 
     /* Installed catalog captures stay synthetic on initial draw and reveal. */

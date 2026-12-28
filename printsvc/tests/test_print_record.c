@@ -12,6 +12,9 @@
 #include <pthread.h>
 #include <stdatomic.h>
 
+#define EXPECT_RECORD(path, record, effect) \
+    EXPECT_RESULT(deneb_print_record_load(AT_FDCWD, (path), &(record)), 1, (effect))
+
 static bool card_missing;
 
 /* A card that takes its time: while it is slow, a confirmation waits, and the
@@ -173,18 +176,15 @@ static void test_lifecycle(void)
         /* Small steps are not written. Five percent is. */
         status.time_left = 990;
         settle(&t, &status, 3000, 1700000002);
-        assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_ACTIVE, &r) == 1 &&
-               r.progress_tenths == 0);
+        EXPECT_RECORD(DENEB_PRINT_RECORD_ACTIVE, r, r.progress_tenths == 0);
         status.time_left = 900;
         settle(&t, &status, 4000, 1700000003);
-        assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_ACTIVE, &r) == 1 &&
-               r.progress_tenths == 100 && r.elapsed == 100 && r.time_total == 1000 &&
-               r.updated_at == 1700000003);
+        EXPECT_RECORD(DENEB_PRINT_RECORD_ACTIVE, r, r.progress_tenths == 100 && r.elapsed == 100 &&
+                      r.time_total == 1000 && r.updated_at == 1700000003);
         /* A slow job is still saved after the interval. */
         status.time_left = 899;
         settle(&t, &status, 4000 + DENEB_PRINT_RECORD_SAVE_MS, 1700000400);
-        assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_ACTIVE, &r) == 1 &&
-               r.progress_tenths == 101);
+        EXPECT_RECORD(DENEB_PRINT_RECORD_ACTIVE, r, r.progress_tenths == 101);
 
         status.state = endings[i];
         if (endings[i] != DENEB_PRINT_STATE_ERROR)
@@ -306,22 +306,19 @@ static void test_notice_replacement(enum successor next)
     deneb_print_record_t r;
     start_idle(&t, &status, 1700001000);
     assert(t.notice && t.history_pending == pending && !exists(DENEB_PRINT_RECORD_ACTIVE));
-    assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_INTERRUPTED, &r) == 1 &&
-           r.history_saved == !pending);
+    EXPECT_RECORD(DENEB_PRINT_RECORD_INTERRUPTED, r, r.history_saved == !pending);
 
     printing(&status, "next.gcode", "33333333-2222-4333-8aaa-bbbbbbbbbbbb", 100,
              next == INTERRUPT_AGAIN ? 50 : 100);
     EXPECT_AFTER(settle(&t, &status, 2000, 1700001001), !t.notice && t.history_pending == pending);
     assert(exists(DENEB_PRINT_RECORD_ACTIVE) && exists(DENEB_PRINT_RECORD_INTERRUPTED) == pending);
-    assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_ACTIVE, &r) == 1 &&
-           !strcmp(r.file, "next.gcode"));
+    EXPECT_RECORD(DENEB_PRINT_RECORD_ACTIVE, r, !strcmp(r.file, "next.gcode"));
 
     if (next == REPLACE_JOB) {
         /* A different job replacing this one without an idle report is new. */
         printing(&status, "other.gcode", "44444444-2222-4333-8aaa-bbbbbbbbbbbb", 100, 50);
         settle(&t, &status, 3000, 1700001002);
-        assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_ACTIVE, &r) == 1 &&
-               !strcmp(r.file, "other.gcode") && r.started_at == 1700001002);
+        EXPECT_RECORD(DENEB_PRINT_RECORD_ACTIVE, r, !strcmp(r.file, "other.gcode") && r.started_at == 1700001002);
         return;
     }
     if (next == INTERRUPT_AGAIN) {
@@ -344,8 +341,7 @@ static void test_notice_replacement(enum successor next)
     EXPECT_AFTER(settle(&t, &status, 46000, 1700001046), t.history_retry_ms == 30000 && t.history_next_ms == 48000);
     remove_card(&t, false);
 
-    assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_INTERRUPTED, &r) == 1 &&
-           !r.history_saved);
+    EXPECT_RECORD(DENEB_PRINT_RECORD_INTERRUPTED, r, !r.history_saved);
 
     assert(!rmdir(DENEB_HISTORY_NAME));
     settle(&t, &status, 47999, 1700001047);
@@ -354,8 +350,7 @@ static void test_notice_replacement(enum successor next)
     assert(!t.history_pending && !t.notice && !exists(DENEB_PRINT_RECORD_INTERRUPTED));
     assert(count(DENEB_HISTORY_NAME, "\"state\":\"interrupted\"") == 1);
     assert(count(DENEB_HISTORY_NAME, "boat \\\"v2\\\".gcode") == 1);
-    assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_ACTIVE, &r) == 1 &&
-           !strcmp(r.file, "next.gcode"));
+    EXPECT_RECORD(DENEB_PRINT_RECORD_ACTIVE, r, !strcmp(r.file, "next.gcode"));
 }
 
 static int appends, append_result;
@@ -440,8 +435,7 @@ static void wait_for_card(void)
 static void end_slow_card(void)
 {
     assert(!pthread_mutex_lock(&card_lock));
-    atomic_store(&slow_card, false);
-    assert(!pthread_cond_broadcast(&card_answers));
+    EXPECT_AFTER(atomic_store(&slow_card, false), !pthread_cond_broadcast(&card_answers));
     assert(!pthread_mutex_unlock(&card_lock));
 }
 
@@ -624,12 +618,10 @@ static void test_failure_before_change(void)
             deneb_print_record_tracker_close(&t, &status, 17200, 1700000016);
         else
             settle(&t, &status, 17200, 1700000016);
-        assert(!atomic_load(&fail_next));
-        assert(!t.pass && !t.dirty && !t.clear_pending);
+        EXPECT_RESULT(atomic_load(&fail_next), 0, !t.pass && !t.dirty && !t.clear_pending);
         assert(exists(DENEB_PRINT_RECORD_ACTIVE) == (event == NEXT_JOB));
         if (event == NEXT_JOB)
-            assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_ACTIVE, &r) == 1 &&
-                   !strcmp(r.file, "next.gcode"));
+            EXPECT_RECORD(DENEB_PRINT_RECORD_ACTIVE, r, !strcmp(r.file, "next.gcode"));
     }
 }
 
@@ -725,8 +717,7 @@ static void test_service_sends_nothing(bool reviewed)
     settle_service(&svc, 1000, 1700001000);
     char frame[1536], retained[128] = "";
     deneb_backend_status_state_t screen = {0};
-    assert(deneb_status_serialize_frame(&svc.status, frame, sizeof(frame)) > 0);
-    assert(!strstr(frame, "printInterrupted"));
+    EXPECT_FRAME(&svc.status, frame, !strstr(frame, "printInterrupted"));
     APPLY_SNAPSHOT(screen, frame + 6, retained, 0);
     assert(screen.connected && !screen.print_interrupted_known);
 
@@ -771,8 +762,7 @@ static void test_service_sends_nothing(bool reviewed)
     assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) != 0);
     EXPECT_AFTER(settle_service(&svc, 17000, 1700001016), !exists(DENEB_PRINT_RECORD_INTERRUPTED));
     assert(deneb_printsvc_ipc_handle_frame(&svc, "DISMISS_NOTICE<{}", reply, sizeof(reply)) != 0);
-    assert(deneb_status_serialize_frame(&svc.status, frame, sizeof(frame)) > 0);
-    assert(strstr(frame, "\"printInterrupted\":false,"));
+    EXPECT_FRAME(&svc.status, frame, strstr(frame, "\"printInterrupted\":false,"));
     APPLY_SNAPSHOT(screen, frame + 6, retained, 0);
     assert(screen.print_interrupted_known && !screen.print_interrupted);
 

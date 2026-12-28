@@ -849,8 +849,7 @@ static void exec_verifier(const char *binary, const char *const *extra_args)
 static void expect_eof_and_close(int fd)
 {
     char extra = 0;
-    assert(read(fd, &extra, 1) == 0);
-    assert(close(fd) == 0);
+    EXPECT_RESULT(read(fd, &extra, 1), 0, close(fd) == 0);
 }
 
 static size_t queued_bytes(int fd)
@@ -1031,16 +1030,14 @@ static void configure_pty_raw(int fd)
     tio.c_cflag &= ~(tcflag_t)(CSIZE | PARENB | CBAUD | CIBAUD);
     tio.c_cflag |= (tcflag_t)(CS8 | B19200 | (B9600 << IBSHIFT));
     tio.c_ispeed = 9600;
-    tio.c_ospeed = 19200;
-    assert(ioctl(fd, TCSETS2, &tio) == 0);
+    EXPECT_AFTER(tio.c_ospeed = 19200, ioctl(fd, TCSETS2, &tio) == 0);
 }
 
 static int open_test_pty(const char **slave_name, int *shared_slave)
 {
     int master = checked_fd(posix_openpt(O_RDWR | O_NOCTTY));
     EXPECT_RESULT(grantpt(master), 0, unlockpt(master) == 0);
-    *slave_name = ptsname(master);
-    assert(*slave_name != NULL);
+    EXPECT_AFTER(*slave_name = ptsname(master), *slave_name != NULL);
     int slave = checked_fd(open(*slave_name, O_RDWR | O_NOCTTY));
     configure_pty_raw(slave);
     if (shared_slave)
@@ -1297,8 +1294,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
                     SIM_INSTALLED_PREFLIGHT, "Expected the installed controller image\n", 3);
     assert(symlinkat(".", root, "receipt-dir") == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14);
-    assert(unlinkat(root, "receipt-dir", 0) == 0);
-    assert(mkdirat(root, "receipt-dir", 0700) == 0);
+    EXPECT_RESULT(unlinkat(root, "receipt-dir", 0), 0, mkdirat(root, "receipt-dir", 0700) == 0);
     const mode_t unsafe[] = { 0720, 0702 };
     for (size_t i = 0; i < sizeof(unsafe) / sizeof(unsafe[0]); ++i) {
         assert(fchmodat(root, "receipt-dir", unsafe[i], 0) == 0);
@@ -1339,8 +1335,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14);
     assert(unlinkat(root, stage, AT_REMOVEDIR) == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_STAGE_RACE, exists, 17);
-    assert(unlinkat(root, stage, 0) == 0);
-    assert(access(path, F_OK) < 0 && errno == ENOENT);
+    EXPECT_RESULT(unlinkat(root, stage, 0), 0, access(path, F_OK) < 0 && errno == ENOENT);
     assert(symlink("missing", path) == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, exists, 17);
     assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
@@ -1768,9 +1763,8 @@ int main(int argc, char **argv)
     const char *cache_without_write[] = { "--cache-fd", NULL };
     run_offline(binary, cache_without_write, image_path, NO_RESET, "Usage: ", 2, false);
     const char *write_cache_args[] = { "--write-flash", "--cache-fd", NULL };
-    run_socket_case_ex(binary, write_cache_args, image_path, NO_RESET, NULL, NO_CACHE, PEER_UNUSED,
-                       SIM_NONE, cache_failure, 14, true);
-    assert(deneb_motion_firmware_hash_file(image_path, hash) == 0);
+    EXPECT_AFTER(run_socket_case_ex(binary, write_cache_args, image_path, NO_RESET, NULL, NO_CACHE, PEER_UNUSED,
+            SIM_NONE, cache_failure, 14, true), deneb_motion_firmware_hash_file(image_path, hash) == 0);
     write_image(cache_path, hash, strlen(hash));
     run_socket_case_ex(binary, write_cache_args, image_path, NO_RESET, cache_path, CACHE_READ_ONLY,
                        PEER_UNUSED, SIM_NONE, cache_failure, 14, true);

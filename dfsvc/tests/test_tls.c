@@ -323,8 +323,7 @@ done:
 
 static void expect_buffered_frame(ws_client_t *client, const char *expected)
 {
-    assert(mbedtls_net_poll(&client->net, MBEDTLS_NET_POLL_READ, 0) == 0);
-    assert(ws_wait_readable(client, 250) == 1);
+    EXPECT_RESULT(mbedtls_net_poll(&client->net, MBEDTLS_NET_POLL_READ, 0), 0, ws_wait_readable(client, 250) == 1);
     char message[16];
     EXPECT_RESULT(ws_read_text(client, message, sizeof(message)), 0, strcmp(message, expected) == 0);
 }
@@ -486,8 +485,7 @@ static void assert_connection(test_tls_server_t *server, const char *host,
     pid_t pid = fixture_fork();
     if (pid == 0) {
         alarm(5);
-        mbedtls_psa_crypto_free();
-        assert(psa_crypto_init() == PSA_SUCCESS);
+        EXPECT_AFTER(mbedtls_psa_crypto_free(), psa_crypto_init() == PSA_SUCCESS);
         do {
             alarm(5);
             serve_websocket(server);

@@ -23,11 +23,4 @@ static inline unsigned count_fd_entries(bool include_dot_entries)
     return count;
 }
 
-/* System call doubles return -1 and expose the injected error to the caller. */
-static inline int fail_syscall(int error)
-{
-    errno = error;
-    return -1;
-}
-
 #endif

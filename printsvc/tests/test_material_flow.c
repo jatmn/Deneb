@@ -244,8 +244,7 @@ static void check_park(const char *dir)
 
     /* The same after switching off, also when the Web UI heats the nozzle. */
     assert(!action("set", 0, 210));
-    ack();
-    assert(!submit("GCODE<[\"M104 S210\"]"));
+    EXPECT_AFTER(ack(), !submit("GCODE<[\"M104 S210\"]"));
     ack();
     for (int late = 0; late < 3; ++late) {
         measured("T0:210/210\n");
@@ -253,8 +252,7 @@ static void check_park(const char *dir)
         EXPECT_AFTER(deneb_gcode_control_position_lost(&svc), !action(late ? "load" : "feed", 210, 210));
         for (int i = 0; i < 5; ++i) {
             /* The controller reports nothing while it homes. */
-            svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
-            assert(!deneb_gcode_control_poll(&svc));
+            EXPECT_AFTER(svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS, !deneb_gcode_control_poll(&svc));
             assert(panel_phase() == (svc.material_parked_ms ? DENEB_MATERIAL_PHASE_NONE :
                                                               DENEB_MATERIAL_PHASE_PARK));
             assert(action("finish", 210, 210) < 0);
@@ -372,8 +370,7 @@ static void check_load_end(void)
         }
         hold();
         /* The panel offers Done now, and only now. */
-        assert(panel_phase() == DENEB_MATERIAL_PHASE_FEED);
-        assert(action("finish", 0, 0) < 0);
+        EXPECT_RESULT(panel_phase(), DENEB_MATERIAL_PHASE_FEED, action("finish", 0, 0) < 0);
         sent_lines();
         if (done) {
             uint64_t id = svc.status.manual_id;
@@ -399,8 +396,7 @@ static void check_load_end(void)
         assert(action("finish", 0, 0) < 0);
     }
     EXPECT_AFTER(heat(), !action("unload", 210, 210));
-    hold();
-    assert(action("finish", 210, 210) < 0); /* an unload has no early end */
+    EXPECT_AFTER(hold(), action("finish", 210, 210) < 0); /* an unload has no early end */
     cancel(true);
 }
 
@@ -449,8 +445,7 @@ int main(int argc, char **argv)
     EXPECT_AFTER(check_panel_sample(false), action("load", 210, 210) < 0);
     measured("T0:210/210\nok\n"); /* unnumbered ACK */
     EXPECT_AFTER(check_panel_sample(false), action("load", 210, 210) < 0);
-    measured("T0:210/210\nT0:210/210\n");
-    assert(action("load", 210, 210) < 0);
+    EXPECT_AFTER(measured("T0:210/210\nT0:210/210\n"), action("load", 210, 210) < 0);
     const char *bad[] = {"T0:207/210\n", "T0:235.1/210\n", "T0:210/0\n",
         "T0:207.99/210\n", "T0:210/210.01\n", /* display rounding must not authorize a move */
         "T0:210\n", "T0:210/210x\n", "T0:nan/210\n", "T0:inf/210\n", "T0:bad\n"};
@@ -481,8 +476,7 @@ int main(int argc, char **argv)
         EXPECT_RESULT(action(direction ? "feed" : "retract", 210, 210), 0, !strcmp(svc.gcode_queue[2], "G92 E0"));
         assert(!strcmp(svc.gcode_queue[3], direction ? "G1 E1 F60" : "G1 E-1 F60"));
         assert(!strcmp(svc.gcode_queue[4], "M400"));
-        drain();
-        assert(submit(last_frame) < 0 && !svc.gcode_queue_active);
+        EXPECT_AFTER(drain(), submit(last_frame) < 0 && !svc.gcode_queue_active);
     }
     /* Without the record, a print could start with an empty nozzle or with
      * another material. Settings that fail or hang do not show it. */
@@ -502,8 +496,7 @@ int main(int argc, char **argv)
     EXPECT_AFTER(set_nozzle(tools, "0.4"), !action("unload", 210, 210));
     char retry[sizeof(last_frame)];
     strcpy(retry, last_frame);
-    assert(!strcmp(svc.gcode_queue[3], "G1 E-360 F300"));
-    assert(!strcmp(svc.gcode_queue[4], "M400"));
+    EXPECT_STRING(svc.gcode_queue[3], "G1 E-360 F300", !strcmp(svc.gcode_queue[4], "M400"));
     assert(action("set", 0, 210) < 0 && action("load", 210, 210) < 0);
     hold();
     svc.material_drain_ms = 1; /* the planned time is over */

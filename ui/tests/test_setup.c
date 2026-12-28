@@ -212,8 +212,7 @@ static void test_delayed_commit(void)
     /* A plain UCI writer does not know about Deneb's maintenance lock. */
     int delta = open(".uci/deneb", O_RDWR | O_CLOEXEC);
     assert(delta >= 0 && flock(delta, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK);
-    fresh_process("--busy");
-    assert(access("deneb.system.language", F_OK) < 0 && errno == ENOENT);
+    EXPECT_AFTER(fresh_process("--busy"), access("deneb.system.language", F_OK) < 0 && errno == ENOENT);
     assert(!unlink("delay"));
     expect_child_exit(delayed, 0);
     alarm(0);
@@ -749,8 +748,7 @@ static void test_invalid_marker(void)
     struct stat st;
     assert(!stat(path, &st) && st.st_size == 1);
     struct stat foreign = st;
-    foreign.st_uid ^= 1;
-    assert(classify_marker(&foreign) == MARKER_UNSAFE);
+    EXPECT_AFTER(foreign.st_uid ^= 1, classify_marker(&foreign) == MARKER_UNSAFE);
     EXPECT_RESULT(link(path, "second-name"), 0, !setup_complete() && !save_setup());
     assert(!stat(path, &st) && st.st_size == 1 && st.st_nlink == 2);
     assert(!unlink("second-name"));
@@ -768,8 +766,7 @@ static void test_invalid_marker(void)
     assert(!stat(path, &st) && !st.st_size && (st.st_mode & 07777) == 0600);
     EXPECT_RESULT(chmod(path, 0644), 0, !setup_complete() && save_setup() && setup_complete());
     assert(!unlink(path));
-    assert(!mkfifo(path, 0600));
-    assert(!setup_complete() && !save_setup());
+    EXPECT_RESULT(mkfifo(path, 0600), 0, !setup_complete() && !save_setup());
     assert(!unlink(path));
     EXPECT_RESULT(chmod(DENEB_SETUP_DIR, 0777), 0, !save_setup());
     assert(!chmod(DENEB_SETUP_DIR, 0700));

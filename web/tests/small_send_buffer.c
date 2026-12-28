@@ -57,10 +57,8 @@ static struct {
 int __real_getifaddrs(struct ifaddrs **);
 int __wrap_getifaddrs(struct ifaddrs **result)
 {
-    if (!unlink("fail-interfaces")) {
-        errno = ENOBUFS;
-        return -1;
-    }
+    if (!unlink("fail-interfaces"))
+        return fail_syscall(ENOBUFS);
     FILE *file = fopen("interfaces", "r");
     if (!file)
         return __real_getifaddrs(result);
@@ -252,10 +250,8 @@ int __wrap_fsync(int fd)
         int directory = S_ISDIR(actual.st_mode);
         if (!stat(directory ? "." : ".web-auth.conf.tmp", &target) &&
             actual.st_ino == target.st_ino && actual.st_dev == target.st_dev &&
-            !unlink(directory ? "fail-auth-directory-sync" : "fail-auth-file-sync")) {
-            errno = EIO;
-            return -1;
-        }
+            !unlink(directory ? "fail-auth-directory-sync" : "fail-auth-file-sync"))
+            return fail_syscall(EIO);
     }
     return __real_fsync(fd);
 }
@@ -273,8 +269,7 @@ int __wrap_accept4(int fd, struct sockaddr *addr, socklen_t *addrlen, int flags)
     if (setsockopt(client, SOL_SOCKET, SO_SNDBUF, &size, sizeof(size)) < 0) {
         int error = errno;
         close(client);
-        errno = error;
-        return -1;
+        return fail_syscall(error);
     }
     return client;
 }

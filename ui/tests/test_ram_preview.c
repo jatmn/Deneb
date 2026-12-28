@@ -263,8 +263,7 @@ static const char *setup_text(void)
 
 static void step(const char *message, int button)
 {
-    assert(deneb_setup_active());
-    assert(strstr(setup_text(), message));
+    EXPECT_FLAG(deneb_setup_active(), true, strstr(setup_text(), message));
     send_click(lv_obj_get_child(lv_obj_get_child(root(), -1), button));
 }
 
@@ -438,8 +437,7 @@ static void check_material_pages(void)
     catalog_present = false;
     EXPECT_CLICK(reload, material_saves == 1 && lv_obj_is_hidden(controls));
     assert(lv_obj_get_child_count(list) == 2 && has_text(list, "Generic") && has_text(list, "Ultimaker"));
-    assert(!has_text(summary, selection));
-    assert(has_text(root(), locale_get("material.current_unknown")));
+    EXPECT_FLAG(has_text(summary, selection), false, has_text(root(), locale_get("material.current_unknown")));
     deneb_material_guid_t saved;
     deneb_print_profile_read_loaded_material_guid(saved, sizeof(saved));
     assert(!strcmp(saved, "00000020-0000-0000-0000-000000000001"));
@@ -481,8 +479,7 @@ static void check_certificate_card(const char *title)
 static void locked(int row, const char *key)
 {
     lv_obj_t *button = lv_obj_get_child(root(), row);
-    assert(lv_obj_has_state(button, LV_STATE_DISABLED));
-    assert(has_text(button, locale_get(key)));
+    EXPECT_FLAG(lv_obj_has_state(button, LV_STATE_DISABLED), true, has_text(button, locale_get(key)));
     assert(has_text(button, locale_get("preview.locked")));
     const char *name = screen_mgr_current_name();
     EXPECT_CLICK(button, !strcmp(screen_mgr_current_name(), name));
@@ -575,7 +572,7 @@ static void refresh_print_with(usb_lookup_t lookup)
 
 static void expect_test_listing(lv_obj_t *list)
 {
-    EXPECT_AFTER(finish_scan(), !strcmp(screen_mgr_current_name(), "menu.print") && has_text(list, "test.gcode"));
+    EXPECT_SCREEN(finish_scan(), !strcmp(screen_mgr_current_name(), "menu.print") && has_text(list, "test.gcode"));
 }
 
 static void request_late_review(lv_obj_t *list, lv_obj_t *review)
@@ -685,7 +682,7 @@ static void check_usb_review(void)
     ++mount_id;
     usb_present = true;
     screen_print.refresh();
-    EXPECT_AFTER(finish_scan(), has_text(root(), "test.gcode") && retired_reader == first_reader && !scan.pending);
+    EXPECT_SCREEN(finish_scan(), has_text(root(), "test.gcode") && retired_reader == first_reader && !scan.pending);
     /* Stop at two readers, even if the disk changes again. Releasing
      * the older slot should service the queued request automatically. */
     atomic_store(&delay_reap, true);
@@ -918,7 +915,7 @@ static void check_usb_review(void)
     second_drive = 999;
     EXPECT_SCREEN(screen_print.refresh(), kept_drive == mount_id && listed_drive == mount_id);
     second_drive = 0;
-    EXPECT_AFTER(finish_scan(), has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
+    EXPECT_SCREEN(finish_scan(), has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
     /* The same for a Refresh whose own lookup fails. A second Refresh
      * during the next late lookup says that it is scanning again. */
     identity = LOST;
@@ -929,7 +926,7 @@ static void check_usb_review(void)
     EXPECT_CLICK(refresh, retry_listing && has_text(root(), locale_get("update.scanning")));
     assert(!has_text(root(), locale_get("update.incomplete")));
     EXPECT_SCREEN(refresh_print_with(USB_LOOKUP_READY), scanning);
-    EXPECT_AFTER(finish_scan(), has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
+    EXPECT_SCREEN(finish_scan(), has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
     /* A second drive does not disturb a scan. Another Refresh that stops the
      * scan finds it, whether the lookup answers at once or late. */
     for (int late = 0; late < 2; ++late) {
@@ -957,7 +954,7 @@ static void check_usb_review(void)
     EXPECT_SCREEN(refresh_print_with(USB_LOOKUP_READY), kept_drive == mount_id);
     assert(has_text(root(), locale_get("update.scanning")));
     assert(!has_text(root(), locale_get("update.incomplete")));
-    EXPECT_AFTER(finish_scan(), has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
+    EXPECT_SCREEN(finish_scan(), has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
     /* Review during a late lookup is kept too. A lookup that fails drops
      * it, with the rows that can no longer be trusted, and says so. */
     EXPECT_SCREEN(request_late_review(list, review), retry_review && !scanning && selected_idx == 0);
@@ -1049,7 +1046,7 @@ static void check_usb_review(void)
     assert(!has_text(root(), "test.gcode") && retry_listing && !scanning);
     assert(has_text(root(), locale_get("update.incomplete")));
     EXPECT_SCREEN(screen_print.refresh(), scanning && !has_text(root(), locale_get("update.incomplete")));
-    EXPECT_AFTER(finish_scan(), has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
+    EXPECT_SCREEN(finish_scan(), has_text(list, "test.gcode") && !has_text(root(), locale_get("update.incomplete")));
     send_click(lv_obj_get_child(list, 0));
     EXPECT_SCREEN(tap_and_finish_scan(review), !strcmp(screen_mgr_current_name(), "print.review"));
     usb_present = false;
@@ -1057,8 +1054,7 @@ static void check_usb_review(void)
     assert(!has_text(root(), "test.gcode"));
     /* Each folder scan and review runs in a fresh child. A replacement
      * stick must start at the root, even if it has the same nested job. */
-    assert(!mkdir("usb/Parts", 0700));
-    assert(!rename("usb/test.gcode", "usb/Parts/Macro Lens.gcode"));
+    EXPECT_RESULT(mkdir("usb/Parts", 0700), 0, !rename("usb/test.gcode", "usb/Parts/Macro Lens.gcode"));
     /* Open Print from USB with a stick in while the helper is still late.
      * The list appears when it answers, without a tap. */
     screen_mgr_pop();
@@ -1106,7 +1102,7 @@ static void check_usb_review(void)
     /* An entry whose attributes cannot be read is never taken as visible.
      * The preview shows no list that it could not check. */
     assert(!close(open("usb/unreadable.gcode", O_CREAT | O_EXCL | O_WRONLY, 0600)));
-    EXPECT_AFTER(tap_and_finish_scan(refresh), !file_count && has_text(root(), locale_get("update.incomplete")));
+    EXPECT_SCREEN(tap_and_finish_scan(refresh), !file_count && has_text(root(), locale_get("update.incomplete")));
     assert(!has_text(list, "shown.gcode") && !has_text(list, "unreadable.gcode"));
     assert(!unlink("usb/unreadable.gcode") && !unlink("usb/hidden.gcode") && !unlink("usb/shown.gcode"));
     assert(!rmdir("usb/System Volume Information"));
@@ -1201,8 +1197,7 @@ static void check_thumbnail_exit(void)
         atomic_store(&scan.cancel, false);
         if (pass == 1)
             print_destroy();
-        assert(read_result(pair[1]));
-        assert((atomic_load(&scan.pixels) != NULL) == (pass == 0));
+        EXPECT_FLAG(read_result(pair[1]), true, (atomic_load(&scan.pixels) != NULL) == (pass == 0));
         if (pass != 1)
             print_destroy();
         assert(!atomic_load(&scan.pixels));
@@ -1216,8 +1211,7 @@ static void expect_update_result(lv_obj_t *scan, const char *expected)
     long long deadline = test_ms() + 5000;
     while (lv_obj_has_state(scan, LV_STATE_DISABLED))
         wait_step(deadline, &screen_update);
-    assert(has_text(root(), expected));
-    assert(has_text(root(), locale_get("update.disabled")));
+    EXPECT_FLAG(has_text(root(), expected), true, has_text(root(), locale_get("update.disabled")));
 }
 
 static void check_update_scan(lv_obj_t *scan, const char *expected)
@@ -1348,8 +1342,7 @@ static void wait_for_storage(lv_obj_t *web, const char *message)
     while (lv_obj_has_state(web, LV_STATE_DISABLED))
         wait_step(deadline, &screen_admin);
     assert(!lv_obj_has_state(web, LV_STATE_DISABLED));
-    assert(has_text(root(), message));
-    assert(!has_text(root(), locale_get("admin.format_note")));
+    EXPECT_FLAG(has_text(root(), message), true, !has_text(root(), locale_get("admin.format_note")));
     assert(!has_text(root(), locale_get("admin.format")));
     /* The preview dashboard is read-only and takes no pairing code. */
     assert(!has_text(root(), locale_get("admin.pair")));
@@ -1499,8 +1492,7 @@ int main(int argc, char **argv)
     /* A failed refresh leaves the previous card result visible. */
     fail_worker = true;
     EXPECT_SCREEN(select_row(7, -1, "settings.admin"), has_text(root(), locale_get("settings.save_failed")));
-    assert(has_text(root(), locale_get("admin.card_idle")));
-    assert(!lv_obj_has_state(web, LV_STATE_DISABLED));
+    EXPECT_FLAG(has_text(root(), locale_get("admin.card_idle")), true, !lv_obj_has_state(web, LV_STATE_DISABLED));
     fail_worker = false;
     media = DENEB_SD_READY;
     select_row(7, -1, "settings.admin");

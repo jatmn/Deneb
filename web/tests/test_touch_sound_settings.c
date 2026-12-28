@@ -16,10 +16,8 @@ int __wrap_fsync(int fd)
         hide_in_write = false;
         hid_in_write = deneb_web_pages_set(false);
     }
-    if (fail_sync && !--fail_sync) {
-        errno = EIO;
-        return -1;
-    }
+    if (fail_sync && !--fail_sync)
+        return fail_syscall(EIO);
     return __real_fsync(fd);
 }
 
@@ -54,8 +52,7 @@ int main(void)
     // A failed file sync preserves the old value. A failed directory sync
     // reports uncertainty even though the atomic rename is already visible.
     EXPECT_AFTER(fail_sync = 1, !deneb_touch_sound_set(false) && !fail_sync);
-    assert(deneb_touch_sound_enabled() == 1);
-    assert(access("etc/deneb/.touch-sound.tmp", F_OK) && errno == ENOENT);
+    EXPECT_RESULT(deneb_touch_sound_enabled(), 1, access("etc/deneb/.touch-sound.tmp", F_OK) && errno == ENOENT);
     int old = checked_fd(open(PREF, O_RDONLY));
     EXPECT_AFTER(fail_sync = 2, !deneb_touch_sound_set(false) && !fail_sync);
     char value[2];

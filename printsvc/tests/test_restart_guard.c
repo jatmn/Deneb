@@ -95,8 +95,7 @@ int main(void)
         assert(ready() == (i == 0));
     }
     EXPECT_AFTER(sample(cold, true), ready());
-    svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
-    assert(!ready());
+    EXPECT_AFTER(svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS, !ready());
     EXPECT_AFTER(sample(cold, true), ready());
     EXPECT_AFTER(queue = DENEB_PENDING_JOB_UNTRACKED, !ready());
     EXPECT_AFTER(queue = DENEB_PENDING_JOB_TRACKED, !ready());
@@ -123,8 +122,7 @@ int main(void)
     /* A hangup must invalidate the sample even if the descriptor is
      * usable again by the next request. */
     assert(ready());
-    close(wire[1]);
-    assert(!ready());
+    EXPECT_AFTER(close(wire[1]), !ready());
     close(wire[0]);
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
     EXPECT_AFTER(svc.serial.fd = wire[0], !ready());

@@ -49,8 +49,7 @@ static void report(int fd, const char *line)
 static void expect_offline(deneb_print_service_t *svc)
 {
     char frame[1536];
-    assert(deneb_status_serialize_frame(&svc->status, frame, sizeof(frame)) > 0);
-    assert(strstr(frame, "\"denebErrorKey\":\"controller_unavailable\""));
+    EXPECT_FRAME(&svc->status, frame, strstr(frame, "\"denebErrorKey\":\"controller_unavailable\""));
     assert(strstr(frame, "Controller unavailable"));
     assert(!svc->status.fault);
 
@@ -102,8 +101,7 @@ static void test_reconnect(void)
     int sink = open("/dev/null", O_WRONLY);
     assert(sink >= 0 && dup2(sink, svc.serial.fd) == svc.serial.fd);
     close(sink);
-    close(peer);
-    assert(deneb_status_monitor_poll(&monitor, &svc, 23300, false));
+    EXPECT_AFTER(close(peer), deneb_status_monitor_poll(&monitor, &svc, 23300, false));
     expect_offline(&svc);
     assert(!svc.serial_ready && svc.serial.fd == -1);
     assert(deneb_flow_inflight(&svc.flow) == 0 && svc.status.head_t_cur == 0);
@@ -168,8 +166,7 @@ static void test_controller_identity(void)
     deneb_backend_status_state_t screen = {0};
     ROUND_TRIP_STATUS(svc.status, json, screen, retained, 0);
     assert(screen.pcb_id_valid && screen.pcb_id == 4);
-    assert(!strcmp(screen.machine_type, "E2"));
-    assert(!strcmp(screen.firmware, "Jan  1 2000 00:00:00"));
+    EXPECT_STRING(screen.machine_type, "E2", !strcmp(screen.firmware, "Jan  1 2000 00:00:00"));
     deneb_print_service_close(&svc);
     close(peer);
     peer = prepare_link();
@@ -219,8 +216,7 @@ int main(void)
     const char *unsafe[] = {"G28", "M104 S210", "M140 S0", "M105\nG1 X1", "M114 S1"};
     for (size_t i = 0; i < sizeof(unsafe) / sizeof(unsafe[0]); i++)
         assert(deneb_motion_sender_send_gcode(&svc.flow, &svc.serial, 1, unsafe[i]) < 0);
-    assert(svc.flow.next_sequence == next);
-    assert(deneb_flow_inflight(&svc.flow) == 0);
+    EXPECT_SERVICE(&svc, svc.flow.next_sequence == next, deneb_flow_inflight(&svc.flow) == 0);
     expect_quiet(wire[1]);
 
     const char fault[] = "Error:Thermal runaway\nResend: 0\n";

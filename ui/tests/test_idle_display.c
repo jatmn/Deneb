@@ -68,8 +68,7 @@ int main(void)
     lv_indev_set_type(device, LV_INDEV_TYPE_POINTER);
     lv_indev_set_mode(device, LV_INDEV_MODE_EVENT);
     lv_indev_set_read_cb(device, read_point);
-    idle_display_start();
-    assert(advance(59750) == 0xffff);
+    EXPECT_AFTER(idle_display_start(), advance(59750) == 0xffff);
     uint16_t first = advance(250);
     uint16_t second = advance(60000);
     uint16_t third = advance(60000);
@@ -88,8 +87,7 @@ int main(void)
                     &status.nozzle_temp_missing, &status.bed_temp_missing};
     for (size_t i = 0; i < sizeof(busy) / sizeof(busy[0]); ++i) {
         assert(advance(60000) == first);
-        *busy[i] = true;
-        assert(advance(250) == 0xffff);
+        EXPECT_AFTER(*busy[i] = true, advance(250) == 0xffff);
         assert(advance(180000) == 0xffff);
         *busy[i] = false;
     }

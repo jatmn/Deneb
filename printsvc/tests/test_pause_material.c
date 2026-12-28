@@ -146,8 +146,7 @@ static void held_back(const char *reason, int result)
 /* Print until the controller has this line, then pause. */
 static void pause_after(const char *line)
 {
-    RUN_UNTIL(fake_find(&f, first, line) < f.count, 20);
-    assert(!submit("PAUSE<{}"));
+    EXPECT_AFTER(RUN_UNTIL(fake_find(&f, first, line) < f.count, 20), !submit("PAUSE<{}"));
     no_resume("pause/resume already pending", -1);
     EXPECT_AFTER(RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED, 50), !f.target[0] && f.target[1] == 60);
 }
@@ -521,8 +520,7 @@ static void test_next_job(void)
 {
     start_parked();
     heat(215);
-    move("unload");
-    assert(!submit("ABORT<{}"));
+    EXPECT_AFTER(move("unload"), !submit("ABORT<{}"));
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE, 50);
     print_next(JOB);
     EXPECT_AFTER(park_after("G1 X110 E10"), !reported("needsLoad"));
@@ -585,8 +583,7 @@ static void test_no_replay(void)
     start_parked();
     heat(230);
     f.bad = "G1 E180 F60";
-    f.lost = 1;
-    assert(!action("load", 230));
+    EXPECT_AFTER(f.lost = 1, !action("load", 230));
     RUN_UNTIL(!f.lost, 50);
     double fed = f.fed;
     assert(!cancel());

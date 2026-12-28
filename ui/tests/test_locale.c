@@ -93,8 +93,7 @@ static void test_capacity(void)
         EXPECT_AFTER(snprintf(value, sizeof(value), "X%d", i), strcmp(locale_get(key), value) == 0);
     }
     EXPECT_AFTER(snprintf(key, sizeof(key), "capacity.extra_%d", EXTRA_SLOTS), locale_get(key) == key);
-    assert(strcmp(locale_get(en_defaults[LATE].key), "Late") == 0);
-    assert(strcmp(locale_get(en_defaults[0].key), "Again") == 0);
+    EXPECT_STRING(locale_get(en_defaults[LATE].key), "Late", strcmp(locale_get(en_defaults[0].key), "Again") == 0);
 
     /* A smaller catalog reuses the first JSON-only slot. */
     EXPECT_RESULT(locale_set("fixture.custom"), 0, strcmp(locale_get("extra.title"), "Extra\n%s and %s") == 0);

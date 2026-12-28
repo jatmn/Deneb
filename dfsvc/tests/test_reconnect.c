@@ -97,8 +97,7 @@ static int check_status_write(int state, const char *expected)
 static void connect_after_failure(void)
 {
     int before = g_status_close_count;
-    g_fail_next_status_close = true;
-    assert(check_status_write(DF_STATE_CONNECTED, "") == before + 1);
+    EXPECT_AFTER(g_fail_next_status_close = true, check_status_write(DF_STATE_CONNECTED, "") == before + 1);
     assert(check_status_write(DF_STATE_CONNECTED, "state=connected\n") == before + 2);
 }
 
@@ -205,8 +204,7 @@ int main(void)
         assert(ws_wait_readable_or_command(&idle_ws, input, input, 5000,
                                            &want_connect, &connect_requested) == 0);
         int64_t elapsed = monotonic_ms() - start;
-        assert(pthread_join(pub_tid, NULL) == 0);
-        assert(elapsed >= 50 && elapsed < 1000);
+        EXPECT_RESULT(pthread_join(pub_tid, NULL), 0, elapsed >= 50 && elapsed < 1000);
     }
     assert(!want_connect && !connect_requested);
     expect_reply(output, bridge);

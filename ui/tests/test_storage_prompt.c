@@ -174,15 +174,12 @@ int main(void)
         const char *message = storage_prompt(state);
         assert(message && !strstr(message, "storage."));
         if (state == DENEB_SD_MISSING || state == DENEB_SD_TOO_SMALL) {
-            assert(strstr(message, "Switch off"));
-            assert(strstr(message, "4 GB minimum"));
+            EXPECT_FLAG(strstr(message, "Switch off"), true, strstr(message, "4 GB minimum"));
             assert(strstr(message, "8 GB recommended"));
         }
         if (state == DENEB_SD_EMPTY) {
-            assert(strstr(message, "Blank card verified"));
-            assert(strstr(message, "cannot prepare"));
-            assert(strstr(message, "4 GB minimum"));
-            assert(strstr(message, "8 GB recommended"));
+            EXPECT_FLAG(strstr(message, "Blank card verified"), true, strstr(message, "cannot prepare"));
+            EXPECT_FLAG(strstr(message, "4 GB minimum"), true, strstr(message, "8 GB recommended"));
         }
         if (state == DENEB_SD_CHANGED)
             assert(strstr(message, "No data erased"));

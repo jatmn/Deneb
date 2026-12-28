@@ -102,8 +102,7 @@ static void expire_status(void)
 
 static void check_preview_after(void *pub, const char *status, const char *uuid, bool available)
 {
-    assert(zmq_send(pub, status, strlen(status), 0) > 0);
-    assert(!backend_zmq_poll());
+    EXPECT_POSITIVE(zmq_send(pub, status, strlen(status), 0), !backend_zmq_poll());
     expect_preview(uuid, available);
 }
 
@@ -141,8 +140,7 @@ static void test_preview_lifetime(void *pub)
 
     /* Even an end and a replay of the same identity in one batch must expire it. */
     assert(zmq_send(pub, idle, sizeof(idle) - 1, 0) > 0);
-    assert(zmq_send(pub, job, sizeof(job) - 1, 0) > 0);
-    assert(!backend_zmq_poll() && state.native_active);
+    EXPECT_POSITIVE(zmq_send(pub, job, sizeof(job) - 1, 0), !backend_zmq_poll() && state.native_active);
     expect_preview(uuid, false);
     assert(unlink("fixture-history.json") == 0);
 }
@@ -155,8 +153,7 @@ static void test_status_continues_after_batch(void)
     assert(pub && zmq_setsockopt(pub, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
     assert(zmq_bind(pub, endpoint) == 0);
 
-    status_sock = zmq_socket(zmq_ctx, ZMQ_SUB);
-    assert(status_sock);
+    EXPECT_AFTER(status_sock = zmq_socket(zmq_ctx, ZMQ_SUB), status_sock);
     assert(zmq_setsockopt(status_sock, ZMQ_SUBSCRIBE, STATUS_TOPIC, strlen(STATUS_TOPIC)) == 0);
     assert(zmq_connect(status_sock, endpoint) == 0);
     char frame[128];
@@ -166,8 +163,7 @@ static void test_status_continues_after_batch(void)
         int n = snprintf(frame, sizeof(frame), "10001<{\"X\":%d}", i);
         assert(n > 0 && (size_t)n < sizeof(frame) && zmq_send(pub, frame, (size_t)n, 0) == n);
     }
-    assert(backend_zmq_poll());
-    assert(state.pos_x == MAX_STATUS_MSGS);
+    EXPECT_FLAG(backend_zmq_poll(), true, state.pos_x == MAX_STATUS_MSGS);
     EXPECT_RESULT(backend_zmq_poll(), 0, state.pos_x == MAX_STATUS_MSGS + 1);
 
     test_preview_lifetime(pub);
@@ -374,10 +370,8 @@ static void test_jobs_after_error(void *pub)
                   "\"denebStopAllowed\":false,\"file\":\"none\",\"denebState\":\"idle\","
                   "\"denebErrorKey\":\"command_fault\"}", DENEB_MANUAL_NONE);
     char *body = get_jobs_body();
-    assert(strstr(body, "\"current\":null"));
-    assert(strstr(body, "\"pending\":[]"));
-    assert(strstr(body, "\"history\":[{\"name\":\"bench.gcode\""));
-    assert(strstr(body, "\"state\":\"error\""));
+    EXPECT_FLAG(strstr(body, "\"current\":null"), true, strstr(body, "\"pending\":[]"));
+    EXPECT_FLAG(strstr(body, "\"history\":[{\"name\":\"bench.gcode\""), true, strstr(body, "\"state\":\"error\""));
     free(body);
     assert(!unlink(DENEB_PRINT_HISTORY_PATH));
     assert(state.has_error && !strcmp(state.error_key, "command_fault"));
@@ -464,8 +458,7 @@ static void test_plate_removal(void *pub)
     long long started = job.created_at;
     publish_until(pub, complete, DENEB_MANUAL_COMPLETE);
     EXPECT_AFTER(publish_until(pub, complete, DENEB_MANUAL_COMPLETE), !backend_zmq_has_active_job());
-    assert(!strcmp(backend_zmq_get_client_status_label(), "printing"));
-    assert(backend_zmq_get_cleanup_job(&job));
+    EXPECT_RESULT(strcmp(backend_zmq_get_client_status_label(), "printing"), 0, backend_zmq_get_cleanup_job(&job));
     assert(job.created_at == started && job.time_elapsed == 120 && job.started);
     char json[2048];
     assert(deneb_print_job_summary_format_cluster_active_response(
@@ -487,8 +480,7 @@ static void test_plate_removal(void *pub)
     assert(!backend_zmq_print_start_allowed() && !backend_zmq_manual_action_allowed());
     publish_until(pub, restored, DENEB_MANUAL_NONE);
     publish_manual_until(pub, DENEB_MANUAL_COMPLETE);
-    assert(!strcmp(backend_zmq_get_client_status_label(), "idle"));
-    assert(!backend_zmq_get_cleanup_job(&job));
+    EXPECT_RESULT(strcmp(backend_zmq_get_client_status_label(), "idle"), 0, !backend_zmq_get_cleanup_job(&job));
     /* Cura 5.13 shows Finished whenever elapsed reaches total, including
      * 0/0. Keep the removal prompt but show Aborted on a stopped print. */
     const struct {
@@ -864,8 +856,7 @@ static void test_worst_case_status_event(void)
     deneb_printer_status_response_t response;
     EXPECT_AFTER(backend_zmq_get_printer_status_response(&response), response.history_revision == UINT_MAX);
     history_revision = 0;
-    assert(strstr(event, "\"print_interrupted\":true,"));
-    assert(!strstr(event, "\"diagnostics\""));
+    EXPECT_FLAG(strstr(event, "\"print_interrupted\":true,"), true, !strstr(event, "\"diagnostics\""));
     state.has_error = true;
     printer_state_t previous = state;
     EXPECT_AFTER(fill_quotes(state.error_detail, sizeof(state.error_detail)), status_fields_changed(&previous));
@@ -874,8 +865,7 @@ static void test_worst_case_status_event(void)
     previous = state;
     EXPECT_AFTER(fill_quotes(state.error_category, sizeof(state.error_category)), status_fields_changed(&previous));
     assert(!status_fields_changed(&state));
-    len = serialize_status_event(event);
-    assert(len > 0 && len == strlen(event));
+    EXPECT_AFTER(len = serialize_status_event(event), len > 0 && len == strlen(event));
     expect_string(event + strlen("data: "), "error_detail", sizeof(state.error_detail), state.error_detail);
     assert(strstr(event, "\"error_advice\":\"other\"},"));
     char rest[DENEB_PRINTER_ROOT_CAP];
@@ -1107,8 +1097,7 @@ static void test_status_projects_manual_ownership(void)
     backend_route = deneb_print_backend_route_detect();
     void *pub = zmq_socket(zmq_ctx, ZMQ_PUB);
     assert(pub && zmq_bind(pub, "inproc://deneb-status-regression") == 0);
-    status_sock = zmq_socket(zmq_ctx, ZMQ_SUB);
-    assert(status_sock);
+    EXPECT_AFTER(status_sock = zmq_socket(zmq_ctx, ZMQ_SUB), status_sock);
     configure_status_socket(status_sock);
     assert(zmq_connect(status_sock, "inproc://deneb-status-regression") == 0);
     assert(zmq_setsockopt(status_sock, ZMQ_SUBSCRIBE, STATUS_TOPIC, strlen(STATUS_TOPIC)) == 0);
@@ -1309,8 +1298,7 @@ static void test_move_replies(void)
         assert(response.status_code == moves[i].status && !strcmp(response.body, moves[i].body));
         free(response.body);
     }
-    assert(!pthread_join(thread, NULL));
-    assert(rpc_sock && zmq_close(rpc_sock) == 0);
+    EXPECT_RESULT(pthread_join(thread, NULL), 0, rpc_sock && zmq_close(rpc_sock) == 0);
     rpc_sock = NULL;
     assert(zmq_close(peer) == 0);
 }
@@ -1442,8 +1430,7 @@ int main(void)
     backend_zmq_deinit();
 #endif
     char *dir = fixture_workdir("/tmp/deneb-rpc");
-    zmq_ctx = zmq_ctx_new();
-    assert(zmq_ctx);
+    EXPECT_AFTER(zmq_ctx = zmq_ctx_new(), zmq_ctx);
     void *server = command_peer("inproc://deneb-rpc-regression");
     pthread_t thread;
     assert(pthread_create(&thread, NULL, serve, server) == 0);

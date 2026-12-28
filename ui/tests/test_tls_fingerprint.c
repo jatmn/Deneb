@@ -260,8 +260,7 @@ static void test_synthetic_sequences(void)
     char *end = strstr(pem, "-----END");
     assert(end && end[-1] == '\n' && end[-2] != '\n');
     memmove(end + 1, end, strlen(end) + 1);
-    *end = '\n';
-    assert(from_text(pem, digest) == TLS_FINGERPRINT_INVALID);
+    EXPECT_AFTER(*end = '\n', from_text(pem, digest) == TLS_FINGERPRINT_INVALID);
     free(pem);
 }
 
@@ -312,8 +311,7 @@ static void test_malformed(void)
     /* Whatever follows the END line is never parsed. */
     char followed[sizeof(tls_fixture) + 64];
     snprintf(followed, sizeof(followed), "%s%s", tls_fixture, TLS_FIXTURE_TRAILER);
-    assert(from_text(followed, digest) == TLS_FINGERPRINT_OK);
-    assert(memcmp(digest, fixture_digest, 32) == 0);
+    EXPECT_RESULT(from_text(followed, digest), TLS_FINGERPRINT_OK, memcmp(digest, fixture_digest, 32) == 0);
 }
 
 static void test_read(void)
