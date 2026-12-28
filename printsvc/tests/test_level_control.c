@@ -66,17 +66,17 @@ static void drain(deneb_print_service_t *svc)
 
 /* The tracked macros have three paths. Check every queued command, including
  * clearance before crossing a clip, approach speed and release after M400. */
-static void run_level_step(deneb_print_service_t *svc, unsigned index, uint64_t previous)
+static void run_level_step(deneb_print_service_t *svc, unsigned index, uint64_t previous,
+                           bool expect_reset)
 {
     static const char *const wheel[] = {
         "G1 X122 Y216 F6000", "G1 X222 Y40 F6000", "G1 X23 Y40 F6000", "G1 X122 Y216 F6000"
     };
     bool first = index == DENEB_BUILDPLATE_LEVEL_STEP_1;
     bool finish = index == DENEB_BUILDPLATE_LEVEL_STEP_FINISH;
-    bool reset = !svc->manual_position.ready;
     assert(!step(svc, index, previous));
     size_t i = 0;
-    if (reset) {
+    if (expect_reset) {
         assert(!strcmp(svc->gcode_queue[i++], "G90"));
         assert(!strcmp(svc->gcode_queue[i++], "M206 X0 Y0 Z0"));
     }
@@ -210,8 +210,9 @@ int main(void)
     assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED && !svc.next_level_step);
     assert(step(&svc, 1, first) < 0);
 
-    /* Between steps Cancel retires the successor without any serial I/O. */
-    run_level_step(&svc, 0, 0);
+    /* Only the interrupted move above invalidated the manual position.
+     * Between steps Cancel retires the successor without any serial I/O. */
+    run_level_step(&svc, 0, 0, true);
     first = svc.status.manual_id;
     unsigned sent = svc.flow.sent_count;
     assert(submit(&svc, last_frame) < 0);
@@ -226,7 +227,7 @@ int main(void)
     assert(svc.flow.sent_count == sent && !svc.abort_cleanup_pending);
     assert(step(&svc, 1, first) < 0);
 
-    run_level_step(&svc, 0, 0);
+    run_level_step(&svc, 0, 0, false);
     first = svc.status.manual_id;
     assert(!submit(&svc, "GCODE<[\"G90\"]"));
     assert(!(svc.status.manual_id & DENEB_MANUAL_REQUEST_BIT));
@@ -237,12 +238,12 @@ int main(void)
     assert(step(&svc, 1, first) < 0);
     assert(step(&svc, 1, svc.status.manual_id) < 0);
 
-    run_level_step(&svc, 0, 0);
+    run_level_step(&svc, 0, 0, false);
     svc.manual_deadline_ms = 1;
     assert(step(&svc, 1, svc.status.manual_id) < 0);
 
     /* The wizard disappeared after Step 1. No Next or Cancel arrives. */
-    run_level_step(&svc, 0, 0);
+    run_level_step(&svc, 0, 0, false);
     uint64_t abandoned = svc.status.manual_id;
     sent = svc.flow.sent_count;
     deneb_gcode_control_refresh_manual_status(&svc);
@@ -257,12 +258,12 @@ int main(void)
     assert(!svc.gcode_queue_active && svc.flow.sent_count == sent);
     assert(step(&svc, 1, abandoned) < 0);
 
-    run_level_step(&svc, 0, 0);
+    run_level_step(&svc, 0, 0, false);
     assert(step(&svc, 1, first) < 0);
     assert(step(&svc, 2, svc.status.manual_id) < 0);
     assert(submit(&svc, "MACRO<{\"macro\":\"buildplate_level_step2.gcode\"}") < 0);
     for (int i = 1; i <= DENEB_BUILDPLATE_LEVEL_STEP_FINISH; ++i)
-        run_level_step(&svc, i, svc.status.manual_id);
+        run_level_step(&svc, i, svc.status.manual_id, false);
     assert(!svc.next_level_step);
     svc.status.head_t_set = 100;
     assert(step(&svc, 0, 0) < 0);
