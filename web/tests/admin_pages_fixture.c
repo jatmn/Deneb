@@ -9,9 +9,8 @@
 #ifdef TEST_PANEL_FINGERPRINT
 static volatile sig_atomic_t cancelled;
 
-static void cancel_copy(int signal_number)
+static void cancel_copy(int signal_number STUB_UNUSED)
 {
-    (void)signal_number;
     cancelled = 1;
 }
 

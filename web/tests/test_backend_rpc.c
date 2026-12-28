@@ -29,12 +29,9 @@
 /* The panel's slow-command warning goes to the log socket, not syslog():
  * priority, the 16-byte timestamp logd drops, then the deneb-ui tag. */
 static unsigned slow_commands;
-ssize_t __wrap_sendto(int fd, const void *buf, size_t len, int flags,
-                      const struct sockaddr *to, socklen_t size)
+ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags,
+                      const struct sockaddr *to STUB_UNUSED, socklen_t size STUB_UNUSED)
 {
-    (void)fd;
-    (void)to;
-    (void)size;
     char tag[32], line[80];
     int end = -1, header = 20 + snprintf(tag, sizeof(tag), "deneb-ui[%d]: ", (int)getpid());
     unsigned elapsed;
@@ -304,8 +301,7 @@ static void test_job_material(void *pub, uint64_t *previous)
         uint64_t revision;
         const char *event = backend_zmq_get_status_event(&len, &revision);
         assert(event && len == strlen(event) && len >= 3 && !strcmp(event + len - 3, "}\n\n"));
-        if (i < 3 || !state.connected)
-            assert(revision > *previous); /* A material-only change must invalidate the cached event. */
+        EXPECT_WHEN(i < 3 || !state.connected, revision > *previous); /* A material-only change must invalidate the cached event. */
         *previous = revision;
 
         char rest[DENEB_PRINTER_ROOT_CAP];
@@ -315,8 +311,7 @@ static void test_job_material(void *pub, uint64_t *previous)
         const char *views[] = {rest, event + strlen("data: ")};
         for (size_t j = 0; j < 2; ++j) {
             expect_string(views[j], "job_material", 40, expected);
-            if (expected)
-                assert(strstr(views[j], "\"time_total\":244,\"time_left\":111"));
+            EXPECT_WHEN(expected, strstr(views[j], "\"time_total\":244,\"time_left\":111"));
         }
     }
 }
@@ -339,9 +334,8 @@ void deneb_print_profile_read_loaded_cluster_material_guid(char *out, size_t siz
     out[0] = '\0';
 }
 
-void deneb_print_profile_material_details(const char *guid, deneb_material_record_t *out)
+void deneb_print_profile_material_details(const char *guid STUB_UNUSED, deneb_material_record_t *out)
 {
-    (void)guid;
     memset(out, 0, sizeof(*out));
 }
 
@@ -396,8 +390,7 @@ static void test_jobs_after_error(void *pub)
             faults[i].fields), DENEB_MANUAL_NONE);
         EXPECT_AFTER(body = get_jobs_body(), state.has_error);
         assert(strstr(body, faults[i].current ? "\"current\":{" : "\"current\":null"));
-        if (faults[i].current)
-            assert(strstr(body, "\"state\":\"error\""));
+        EXPECT_WHEN(faults[i].current, strstr(body, "\"state\":\"error\""));
         free(body);
     }
     publish_manual_until(pub, DENEB_MANUAL_NONE);
@@ -953,8 +946,7 @@ static void test_policy_retry(void *pub, uint64_t *previous)
         publish_until(pub, frame, DENEB_MANUAL_NONE);
         assert(backend_zmq_print_start_allowed() == cases[i].allowed);
         assert(!backend_zmq_manual_action_allowed());
-        if (cases[i].allowed)
-            assert(!backend_zmq_has_active_job());
+        EXPECT_WHEN(cases[i].allowed, !backend_zmq_has_active_job());
         read_rest(rest);
         const char *event = next_event(previous, __func__);
         const char *views[] = {event, rest};
@@ -1171,8 +1163,7 @@ static void expect_frame(void *peer, const char *expected)
     char request[512];
     int n = zmq_recv(peer, request, sizeof(request), 0);
     assert(n > 0);
-    if (expected)
-        assert(n == (int)strlen(expected) && !memcmp(request, expected, n));
+    EXPECT_WHEN(expected, n == (int)strlen(expected) && !memcmp(request, expected, n));
 }
 
 static void reply_to(void *peer, const char *frame, const char *reply)

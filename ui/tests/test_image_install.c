@@ -269,8 +269,7 @@ static void check_web_versions(void)
                       "\"newer\":0,\"same\":0,\"older\":0,\"unordered\":0}");
     usign_exits(2);
     web_scan(true, 1, "");
-    for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i)
-        assert(!unlink(files[i]));
+    EXPECT_TABLE(i, files, !unlink(files[i]));
 }
 #endif
 
@@ -471,8 +470,7 @@ static void after_copy(void)
 static void rescan_stick(void)
 {
     send_click(scan_button);
-    for (int i = 0; i < 5000 && atomic_load(&result) == SCANNING; i++)
-        usleep(1000);
+    STEP_WHILE(5000, atomic_load(&result) == SCANNING, usleep(1000));
     assert(atomic_load(&result) >= 0);
     screen_update.refresh();
 }
@@ -511,8 +509,7 @@ static enum image_install_verdict prepare_choice(int index)
         screen_image_install.refresh();
     }
     assert(!ui.preparing && atomic_load(&worker_state) == IDLE);
-    for (int i = 0; i < ui.count; ++i)
-        assert(lv_obj_is_hidden(ui.files[i]));
+    EXPECT_RANGE(int, i, 0, ui.count, lv_obj_is_hidden(ui.files[i]));
     if (!image_install_offered(ui.plan.verdict))
         assert(ui.fd < 0 && lv_obj_has_state(ui.confirm, LV_STATE_DISABLED));
     return ui.plan.verdict;

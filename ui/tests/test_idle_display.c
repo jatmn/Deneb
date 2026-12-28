@@ -17,15 +17,13 @@ int backend_is_stop_print_inflight(void) { return stopping; }
 int backend_has_stoppable_print_context(void) { return status.is_printing || status.is_paused; }
 const char *screen_mgr_current_name(void) { return page; }
 
-static void tap(lv_event_t *e)
+static void tap(lv_event_t *e STUB_UNUSED)
 {
-    (void)e;
     taps++;
 }
 
-static void read_point(lv_indev_t *device, lv_indev_data_t *data)
+static void read_point(lv_indev_t *device STUB_UNUSED, lv_indev_data_t *data)
 {
-    (void)device;
     data->point = (lv_point_t){20, 20};
     data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }

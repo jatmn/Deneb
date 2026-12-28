@@ -8,7 +8,6 @@
 #include <limits.h>
 #include <signal.h>
 #include <sys/resource.h>
-#include <time.h>
 
 #define PRIMARY DENEB_PRINTSVC_DIAGNOSTIC_LOG
 #define FALLBACK DENEB_PRINTSVC_DIAGNOSTIC_LOG_FALLBACK
@@ -35,8 +34,7 @@ WRAP_HOST_CALL(ssize_t, pread, int fd, void *buf, size_t count, off_t offset)
 WRAP_HOST_CALL(ssize_t, pwrite, int fd, const void *buf, size_t count, off_t offset)
 {
     if (pwrite_fail_at > 0 && ++pwrite_calls == pwrite_fail_at) {
-        if (pwrite_fail_truncate_to >= 0)
-            assert(ftruncate(fd, pwrite_fail_truncate_to) == 0);
+        EXPECT_WHEN(pwrite_fail_truncate_to >= 0, ftruncate(fd, pwrite_fail_truncate_to) == 0);
         return fail_syscall(ENOSPC);
     }
     return __real_pwrite(fd, buf, count, offset);
@@ -62,8 +60,7 @@ static void emit_fault(unsigned int line, const char *detail)
 static struct stat log_stat(const char *path)
 {
     struct stat st = { 0 };
-    if (stat(path, &st) != 0)
-        assert(errno == ENOENT);
+    EXPECT_WHEN(stat(path, &st) != 0, errno == ENOENT);
     return st;
 }
 
@@ -74,8 +71,7 @@ static int log_contains(const char *path, const char *fragment)
 
 static void remove_log(const char *path)
 {
-    if (unlink(path) != 0)
-        assert(errno == ENOENT);
+    EXPECT_WHEN(unlink(path) != 0, errno == ENOENT);
 }
 
 static void close_primary(const char *other)
@@ -169,8 +165,7 @@ static void expect_recovery(const char *path, unsigned line, const char *detail)
 static void test_legacy_and_external_rotation(void)
 {
     FILE *legacy = fixture_stream(PRIMARY, "w");
-    for (unsigned int i = 0; i < 20000; i++)
-        assert(fputs("legacy diagnostic before the retained tail\n", legacy) >= 0);
+    EXPECT_RANGE(unsigned int, i, 0, 20000, fputs("legacy diagnostic before the retained tail\n", legacy) >= 0);
     assert(fputs("last useful legacy fault\n", legacy) >= 0);
     EXPECT_RESULT(fclose(legacy), 0, log_stat(PRIMARY).st_size > LIMIT / 2);
 
@@ -230,8 +225,7 @@ static void test_clip_boundaries(void)
     /* The cut lands exactly after a newline, behind an incomplete record. */
     write_records(PRIMARY, 600, 1024);
     FILE *tail = fixture_stream(PRIMARY, "a");
-    for (unsigned int i = 0; i < 1024; i++)
-        assert(fputc('y', tail) == 'y');
+    EXPECT_RANGE(unsigned int, i, 0, 1024, fputc('y', tail) == 'y');
     assert(fclose(tail) == 0);
     EXPECT_RESULT(deneb_diagnostics_log_open(NULL), 0, first_record(PRIMARY) == 601 - (LIMIT / 2) / 1024);
     deneb_diagnostics_log_close();
@@ -295,8 +289,7 @@ static void test_oversize_in_place(void)
     memset(line, 'x', sizeof(line));
     line[sizeof(line) - 1] = '\n';
     FILE *legacy = fixture_stream(PRIMARY, "w");
-    for (unsigned int i = 0; i < 1200; i++)
-        assert(fwrite(line, 1, sizeof(line), legacy) == sizeof(line));
+    EXPECT_RANGE(unsigned int, i, 0, 1200, fwrite(line, 1, sizeof(line), legacy) == sizeof(line));
     memcpy(line, "most recent complete fault", sizeof("most recent complete fault") - 1);
     assert(fwrite(line, 1, sizeof(line), legacy) == sizeof(line));
     assert(fputs("interrupted legacy record", legacy) >= 0);

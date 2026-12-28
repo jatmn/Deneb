@@ -87,10 +87,8 @@ int backend_pause_print(void) { return -1; }
 static int resume_result = -1;
 int backend_resume_print(void) { return resume_result; }
 int backend_stop_print(void) { return -1; }
-int backend_send_reviewed_job(const char *path, const char *review)
+int backend_send_reviewed_job(const char *path STUB_UNUSED, const char *review STUB_UNUSED)
 {
-    (void)path;
-    (void)review;
     return -1;
 }
 
@@ -146,8 +144,7 @@ static atomic_uint selections;
 /* However long the machine takes. A held lookup ends only with its hold. */
 static void finish_lookups(void)
 {
-    while (atomic_load(&workers) && !atomic_load(&hold_selection))
-        usleep(500);
+    SLEEP_WHILE(atomic_load(&workers) && !atomic_load(&hold_selection), 500);
 }
 
 /* What the settings hold. Every page reads it again, also after a restart. */
@@ -175,8 +172,7 @@ int __wrap_deneb_print_profile_read_materials(deneb_print_profile_materials_t *o
     snprintf(out->older, sizeof(out->older), "%s", nozzle_guid);
     snprintf(out->confirmed, sizeof(out->confirmed), "%s", *nozzle_guid ? "" : selected_guid);
     atomic_fetch_add(&selections, 1);
-    while (atomic_load(&hold_selection))
-        usleep(1000);
+    SLEEP_WHILE(atomic_load(&hold_selection), 1000);
     return atomic_load(&settings_unreadable) ? deneb_print_profile_parse_materials(NULL, out) : 0;
 }
 
@@ -779,9 +775,8 @@ static int permit_start(void *ctx) { (void)ctx; return allow_start; }
 
 static bool lose_start_reply;
 
-static int record_start(void *ctx, const deneb_print_job_start_plan_t *plan)
+static int record_start(void *ctx STUB_UNUSED, const deneb_print_job_start_plan_t *plan)
 {
-    (void)ctx;
     assert(!strcmp(plan->path, "/fixture/Test.gcode"));
     starts++;
     return lose_start_reply ? DENEB_COMMAND_UNCONFIRMED : 0;
@@ -795,9 +790,8 @@ WRAP_HOST_CALL(int, deneb_pending_job_file_finish_locked, const char *path,
     return fail_cleanup ? -1 : __real_deneb_pending_job_file_finish_locked(path, job, plan);
 }
 
-static int record_abort(void *ctx)
+static int record_abort(void *ctx STUB_UNUSED)
 {
-    (void)ctx;
     aborts++;
     if (replace_during_abort)
         queue_fixture(3, nozzle, NULL);
@@ -823,8 +817,7 @@ static void check_row(const char *type, const char *loaded, const char *target)
     lv_obj_t *label = require_label(lv_screen_active(), type);
     lv_obj_t *line = lv_obj_get_parent(label);
     lv_obj_t *left = lv_obj_get_child(line, 1), *right = lv_obj_get_child(line, 2);
-    for (int i = 0; i < 3000 && left && strcmp(lv_label_get_text(left), loaded); ++i)
-        pump_timers();
+    STEP_WHILE(3000, left && strcmp(lv_label_get_text(left), loaded), pump_timers());
     EXPECT_AFTER(lv_obj_update_layout(line), left && !strcmp(lv_label_get_text(left), loaded));
     assert(right && !strcmp(lv_label_get_text(right), target));
     assert(lv_obj_get_x(left) == lv_obj_get_x(find_label(lv_screen_active(), "Installed")));
@@ -991,8 +984,7 @@ static void check_answered_elsewhere(void)
     /* The answer came just before the page opened, or before a tap on it. */
     for (int i = 0; i < 2; ++i) {
         queue_fixture(7, nozzle, NULL);
-        if (!i)
-            assert(!deneb_pending_job_file_clear_default());
+        EXPECT_WHEN(!i, !deneb_pending_job_file_clear_default());
         screen_mgr_push(&screen_print_conflict);
         if (i) {
             assert(!deneb_pending_job_file_clear_default());
@@ -1740,8 +1732,7 @@ static void check_change_before_start(void)
     settings_hold(abs_guid, "");
     EXPECT_SCREEN(click(LV_SYMBOL_LEFT), print_conflict_has_pending());
     screen_mgr_push(&screen_print_conflict);
-    for (int i = 0; i < 5; ++i)
-        pump_timers();
+    RUN_STEPS(5, pump_timers());
     check_row("Material", "Unknown", "Generic PLA");
     atomic_store(&hold_selection, false);
     check_row("Material", "Generic ABS", "Generic PLA");
@@ -1871,8 +1862,7 @@ int main(int argc, char **argv)
     settings_hold(abs_guid, "");
     atomic_store(&hold_selection, true);
     click(locale_get("material.move"));
-    while (!atomic_load(&selections))
-        usleep(1000);
+    SLEEP_WHILE(!atomic_load(&selections), 1000);
     lv_obj_t *set = visible_button(locale_get("temp.set"));
     assert(lv_obj_has_state(set, LV_STATE_DISABLED));
     send_click(set);
@@ -1945,8 +1935,7 @@ int main(int argc, char **argv)
      * manual target available. It cannot heat or revise the fallback. */
     atomic_store(&hold_selection, true);
     click(locale_get("material.move"));
-    while (atomic_load(&selections) < 4)
-        usleep(1000);
+    SLEEP_WHILE(atomic_load(&selections) < 4, 1000);
     tick_count(3);
     expect_proposal(210);
     atomic_store(&hold_selection, false);

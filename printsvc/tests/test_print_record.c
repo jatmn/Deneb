@@ -292,8 +292,7 @@ static void test_notice_replacement(enum successor next)
 {
     bool pending = next != REPLACE_JOB;
     leave_interrupted_job();
-    if (pending)
-        assert(!mkdir(DENEB_HISTORY_NAME, 0700)); /* Appends now fail. */
+    EXPECT_WHEN(pending, !mkdir(DENEB_HISTORY_NAME, 0700)); /* Appends now fail. */
     deneb_print_record_tracker_t t;
     deneb_status_t status;
     deneb_print_record_t r;
@@ -355,8 +354,7 @@ static int claimed_append(void *block_staging, const deneb_print_history_entry_t
     deneb_print_record_t r;
     assert(deneb_print_record_load(AT_FDCWD, DENEB_PRINT_RECORD_INTERRUPTED, &r) == 1);
     assert(r.history_saved && !strcmp(entry->state, DENEB_PRINT_RECORD_STATE));
-    if (block_staging)
-        assert(!mkdir(block_staging, 0700));
+    EXPECT_WHEN(block_staging, !mkdir(block_staging, 0700));
     appends++;
     return append_result;
 }
@@ -380,8 +378,7 @@ static void test_history_retry(bool failed_revert)
     assert(deneb_print_record_recover(dir, &first, claimed_append, failed_revert ? staging : NULL)
            == DENEB_PRINT_RECORD_NOTICE);
     assert(appends == 1 && !first.history_saved);
-    if (failed_revert)
-        assert(!rmdir(staging));
+    EXPECT_WHEN(failed_revert, !rmdir(staging));
     assert(deneb_print_record_load(dir, DENEB_PRINT_RECORD_INTERRUPTED, &r) == 1 &&
            r.history_saved == failed_revert);
 
@@ -420,8 +417,7 @@ static void test_interrupted_name(void)
 
 static void wait_for_card(void)
 {
-    while (!atomic_load(&confirming))
-        usleep(200);
+    SLEEP_WHILE(!atomic_load(&confirming), 200);
 }
 
 static void end_slow_card(void)
@@ -533,8 +529,7 @@ static void test_slow_recovery(void)
         deneb_print_record_tracker_t t;
         deneb_status_t status;
         leave_interrupted_job();
-        if (refused)
-            assert(!mkdir(DENEB_HISTORY_NAME, 0700));
+        EXPECT_WHEN(refused, !mkdir(DENEB_HISTORY_NAME, 0700));
         tracker(&t);
         atomic_store(&slow_card, true);
         if (asked_first) {
@@ -659,8 +654,7 @@ static void test_close(void)
     }
     card_answers_ms = 0;
     end_slow_card();
-    while (atomic_load(&confirming) || !exists(DENEB_PRINT_RECORD_ACTIVE))
-        usleep(200);
+    SLEEP_WHILE(atomic_load(&confirming) || !exists(DENEB_PRINT_RECORD_ACTIVE), 200);
     usleep(20000);
 
     /* The end of the service includes this. */

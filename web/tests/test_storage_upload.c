@@ -104,8 +104,7 @@ int deneb_sd_acquire_ready(deneb_sd_lease_t *lease)
 
 void deneb_sd_release(deneb_sd_lease_t *lease)
 {
-    if (lease->lock >= 0)
-        assert(!close(lease->lock));
+    EXPECT_WHEN(lease->lock >= 0, !close(lease->lock));
 }
 
 deneb_sd_state_t deneb_sd_inspect(deneb_sd_info_t *out, bool deep)
@@ -210,10 +209,8 @@ static bool read_only_after_exchange;
 
 static unsigned extracts;
 deneb_ufp_model_result_t __wrap_deneb_print_job_file_extract_ufp_model_gcode(
-    const char *path, const char *output, size_t bytes, const atomic_bool *cancelled)
+    const char *path STUB_UNUSED, const char *output STUB_UNUSED, size_t bytes, const atomic_bool *cancelled)
 {
-    (void)path;
-    (void)output;
     assert(!atomic_load(cancelled) && bytes == 4097);
     ++extracts;
     return DENEB_UFP_MODEL_EXTRACT_FAILED;
@@ -366,8 +363,7 @@ static void check_spool(int swap, bool existing)
     if (!swap) {
         assert(api_upload_spool_stage(&other) < 0);
         api_upload_spool_release(&other);
-        if (existing)
-            assert(!api_upload_spool_rollback(&upload));
+        EXPECT_WHEN(existing, !api_upload_spool_rollback(&upload));
     }
     assert(!strcmp(upload.storage.dest_path, JOB));
     EXPECT_AFTER(api_upload_spool_release(&upload), fcntl(upload.spool_fd, F_GETFD) == -1 && errno == EBADF);
@@ -529,8 +525,7 @@ static void check_foreign_kept(void)
         IN_SPOOL(".upload-jobdir"), IN_SPOOL(".upload-hardln"), IN_SPOOL(".upload-shared")
     };
     enum { FOLDERS = sizeof(folders) / sizeof(folders[0]) };
-    for (size_t i = 0; i < FOLDERS; ++i)
-        assert(!mkdir(folders[i], 0700));
+    EXPECT_RANGE(size_t, i, 0, FOLDERS, !mkdir(folders[i], 0700));
     static const char *const untouched[] = {
         IN_SPOOL(".upload-isfile"), IN_SPOOL(".upload-extra1/job"), IN_SPOOL(".upload-extra1/notes"),
         IN_SPOOL(".upload-other1/previous"), IN_SPOOL(".upload-shared/job")
@@ -582,8 +577,7 @@ static void check_foreign_kept(void)
     }
     assert(!unlink(IN_SPOOL(".upload-linked")) && !unlink(IN_SPOOL(".upload-joblnk/job")));
     assert(!rmdir(IN_SPOOL(".upload-jobdir/job")) && !unlink(IN_SPOOL(".upload-hardln/job")));
-    for (size_t i = 0; i < FOLDERS; ++i)
-        assert(!rmdir(folders[i]));
+    EXPECT_RANGE(size_t, i, 0, FOLDERS, !rmdir(folders[i]));
     api_upload_spool_reclaim(spool);
     holder = open(DENEB_PRINT_JOB_SPOOL_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     assert(holder >= 0 && !flock(holder, LOCK_EX | LOCK_NB) && !close(holder) && !close(spool));

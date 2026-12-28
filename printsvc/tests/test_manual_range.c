@@ -96,8 +96,7 @@ static int api(const char *json)
 static void expect_at(double x, double y, double z)
 {
     double want[] = {x, y, z};
-    for (int i = 0; i < 3; ++i)
-        assert(fabs(f.at[i] - want[i]) < 0.002);
+    EXPECT_RANGE(int, i, 0, 3, fabs(f.at[i] - want[i]) < 0.002);
 }
 
 /* These homing commands and no others went out since then. */
@@ -170,8 +169,7 @@ static void test_axis_ends(void)
     expect_at(223, 0, 207);
     assert(jog('X', 1) == SHORT && jog('Y', -1) == SHORT && jog('Z', 1) == SHORT);
     expect_at(223, 0, 207);
-    for (int i = 0; i < 4; ++i)
-        assert(jog('X', -50) == 0 && jog('Y', 50) == 0 && jog('Z', -50) == 0);
+    EXPECT_RANGE(int, i, 0, 4, jog('X', -50) == 0 && jog('Y', 50) == 0 && jog('Z', -50) == 0);
     assert(jog('X', -50) == SHORT && jog('Y', 50) == SHORT && jog('Z', -50) == SHORT);
     expect_at(0, 220, 0);
     assert(command(UP) == SHORT);
@@ -240,8 +238,7 @@ static void test_plate_first(void)
         size_t request = i / 2;
         power_on();
         f.at[2] = 5;
-        if (i % 2)
-            assert(command("GCODE<[\"G90\",\"G1 X50 Y60 Z5 F6000\"]") == HOMES);
+        EXPECT_WHEN(i % 2, command("GCODE<[\"G90\",\"G1 X50 Y60 Z5 F6000\"]") == HOMES);
         size_t from = f.count;
         assert(command(frames[request]) == (request == 2 ? HOMES : 0));
         if (request == 2)
@@ -282,8 +279,7 @@ static void test_offset_before_job(void)
     power_on();
     EXPECT_AFTER(job("M206 X10 Y-5 Z-3\nG1 X10 Y10 Z5 F6000\n"), f.offset[0] == 10);
     job("G1 X10 Y10 Z5 F6000\n");
-    for (int i = 0; i < 3; ++i)
-        assert(f.offset[i] == 0);
+    EXPECT_RANGE(int, i, 0, 3, f.offset[i] == 0);
     fake_stop(&f, &svc);
 }
 
@@ -574,17 +570,14 @@ static void test_restart_during_move(void)
         for (int homed = 0; homed < 2; ++homed) {
             char reply[256];
             power_on();
-            if (homed)
-                assert(command(CENTER) == 0);
+            EXPECT_WHEN(homed, command(CENTER) == 0);
             assert(!fake_send(&svc, first, reply, sizeof(reply)));
-            for (int i = 0; i < turns; ++i)
-                fake_turn(&f, &svc, 20);
+            RUN_STEPS(turns, fake_turn(&f, &svc, 20));
             bool busy = svc.gcode_queue_active;
             assert(busy || turns);
             fake_restart(&f);
             size_t from = f.count;
-            for (int i = 0; i < 100; ++i)
-                fake_turn(&f, &svc, 20);
+            RUN_STEPS(100, fake_turn(&f, &svc, 20));
             NOT_HOMED(from);
             for (; from < f.count; ++from)
                 assert(strncmp(f.log[from], "G1", 2));

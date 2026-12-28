@@ -113,8 +113,7 @@ bool deneb_sd_lease_current(const deneb_sd_lease_t *lease)
         }
         expect_child_exit(child, 0);
     } else if (action == SWAP_FILE || action == ADD_FILE) {
-        if (action == SWAP_FILE)
-            assert(!rename(HISTORY, "saved"));
+        EXPECT_WHEN(action == SWAP_FILE, !rename(HISTORY, "saved"));
         put_text(HISTORY, "wx", "[]");
     } else if (action == SWAP_STAGE || action == BLOCK_BACKUP) {
         find_one(STAGE "*.tmp");

@@ -150,8 +150,7 @@ static void pause_print(void)
     UNTIL(taken("G1 X40 Y40 E2"));
     request("PAUSE<{}");
     UNTIL(svc.status.state == DENEB_PRINT_STATE_PAUSED);
-    for (int i = 0; i < 20; ++i)
-        turn();
+    RUN_STEPS(20, turn());
     CHECK(trouble.happens || (f.at[FAKE_X] == 5 && f.at[FAKE_Y] == 10 && !f.target[FAKE_NOZZLE]));
     request("RESUME<{}");
     UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE);
@@ -305,8 +304,7 @@ static bool shut_down(void)
 static void check_ended(void)
 {
     CHECK(svc.status.state == DENEB_PRINT_STATE_ERROR);
-    for (int i = 0; i < 250; ++i)
-        turn();
+    RUN_STEPS(250, turn());
     CHECK(shut_down());
 }
 
@@ -328,8 +326,7 @@ static void test_limit(void)
     for (unsigned i = 0; i < 4; ++i) {
         const unsigned limit = DENEB_FLOW_RESEND_ATTEMPT_LIMIT;
         interrupt_move(i < 2 ? limit : limit + 1, 6, i % 2 ? 0x04 : 0);
-        for (int n = 0; n < 1000 && svc.status.state != DENEB_PRINT_STATE_ERROR; ++n)
-            turn();
+        STEP_WHILE(1000, svc.status.state != DENEB_PRINT_STATE_ERROR, turn());
         CHECK(!f.copies && taken(f.bad) == (i < 2));
         CHECK((svc.status.state == DENEB_PRINT_STATE_COMPLETE) == (i < 2));
         if (i >= 2) {
@@ -475,8 +472,7 @@ static int early;
 static void reach_start(void)
 {
     begin();
-    for (int i = 0; i < early; ++i)
-        turn();
+    RUN_STEPS(early, turn());
 }
 
 static void test_fault(void)
@@ -586,8 +582,7 @@ static void test_shutdown_gives_up(void)
         }
         CHECK(last_one < began + 150000 && f.packets <= before + SHUTDOWN_PACKETS);
         CHECK(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
-        for (int k = 0; k < 2000; ++k)
-            turn();
+        RUN_STEPS(2000, turn());
         CHECK(f.packets <= before + SHUTDOWN_PACKETS);
         fake_stop(&f, &svc);
     }

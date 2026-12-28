@@ -8,18 +8,11 @@
 # tested as well.
 set -euo pipefail
 
-script_dir=$(cd "$(dirname "$0")" && pwd)
-repo_root=$(cd "$script_dir/.." && pwd)
+# shellcheck source=image/controller-receipt-selftest.sh
+source "$(dirname "$0")/controller-receipt-selftest.sh"
+
 step=20-deneb-identity
 hook="$script_dir/files/etc/uci-defaults/$step"
-tmp=$(mktemp -d)
-tmp=$(cd "$tmp" && pwd)
-trap 'rm -rf -- "$tmp"' EXIT
-
-fail() {
-    printf 'FAIL: %s\n' "$*" >&2
-    exit 1
-}
 [[ -f $hook ]] || fail "the image has no first-boot step for the printer's ID and name"
 
 # 1. The step uses the settings the services read.
@@ -32,7 +25,6 @@ done
 echo 'PASS: the step checks the settings the services read'
 
 # 2. Run it.
-root="$tmp/root"
 net="$root/net/eth0"
 real_uci=$(command -v uci || true)
 
@@ -114,8 +106,9 @@ make_root() {
 }
 # An update brings the step back and keeps the settings.
 new_image() {
-    sed "s|^ETHERNET=.*|ETHERNET=$net|" "$hook" > "$root/uci-defaults/$step"
-    grep -Fxq "ETHERNET=$net" "$root/uci-defaults/$step" || fail "could not redirect the step's path"
+    local ethernet="$boot_root${net#"$root"}"
+    sed "s|^ETHERNET=.*|ETHERNET=$ethernet|" "$hook" > "$root/uci-defaults/$step"
+    grep -Fxq "ETHERNET=$ethernet" "$root/uci-defaults/$step" || fail "could not redirect the step's path"
 }
 # uci_apply_defaults of OpenWrt 25.12, which sources each file in a subshell.
 boot() {
@@ -195,10 +188,8 @@ run_cases() {
 
     # Leading zeros stay. A programmed local address is used, as it is by
     # UltiMaker's firmware.
-    make_root 00:03:7f:00:00:0a
-    boot_expect 00000000-0000-0000-0000-00037f00000a Deneb-2C-000A gone
-    make_root 02:11:22:33:44:55
-    boot_expect 00000000-0000-0000-0000-021122334455 Deneb-2C-4455 gone
+    configured_boot 00:03:7f:00:00:0a 00000000-0000-0000-0000-00037f00000a Deneb-2C-000A
+    configured_boot 02:11:22:33:44:55 00000000-0000-0000-0000-021122334455 Deneb-2C-4455
 
     # An ID under either key stays, and the default name is still replaced.
     configured_boot "$mac" unset "$name" "ultimaker.option.host_guid=$owner"
@@ -255,8 +246,7 @@ run_cases() {
     done
 }
 
-shells=(sh)
-if command -v busybox > /dev/null && busybox sh -c : 2> /dev/null; then shells+=('busybox sh'); fi
+boot_shells
 ucis=(stand-in)
 if [[ -n $real_uci ]]; then ucis+=(real); fi
 for shell in "${shells[@]}"; do

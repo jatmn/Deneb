@@ -52,8 +52,7 @@ static bool sent(const char *command)
 /* Print until the controller has this command. */
 static void until(const char *command)
 {
-    for (int i = 0; i < 100 && !sent(command); ++i)
-        fake_turn(&f, &svc, 50);
+    STEP_WHILE(100, !sent(command), fake_turn(&f, &svc, 50));
     assert(sent(command));
 }
 
@@ -151,8 +150,7 @@ static void test_job_targets(void)
 static void pause_and_cool(void)
 {
     fake_send_ok(&svc, "PAUSE<{}");
-    for (int i = 0; i < 50 && svc.status.state != DENEB_PRINT_STATE_PAUSED; ++i)
-        fake_turn(&f, &svc, STEP);
+    STEP_WHILE(50, svc.status.state != DENEB_PRINT_STATE_PAUSED, fake_turn(&f, &svc, STEP));
     assert(svc.status.state == DENEB_PRINT_STATE_PAUSED);
     f.current[FAKE_NOZZLE] = 30;
 }
@@ -174,22 +172,18 @@ static void test_pause(bool warm)
     pause_bed_wait(5 * MINUTE);
     hold(180 * MINUTE, DENEB_PRINT_STATE_PAUSED);
     fake_send_ok(&svc, "RESUME<{}");
-    for (int i = 0; i < 60; ++i)
-        fake_turn(&f, &svc, STEP);
+    RUN_STEPS(60, fake_turn(&f, &svc, STEP));
     f.current[FAKE_NOZZLE] = 210;
-    for (int i = 0; i < 23 * 60; ++i)
-        fake_turn(&f, &svc, STEP);
+    RUN_STEPS(23 * 60, fake_turn(&f, &svc, STEP));
     assert(svc.job_active && !svc.status.fault && !sent("G1 X10 Y10"));
     if (warm) {
         f.current[FAKE_BED] = 110;
-        for (int i = 0; i < 20 && !sent("G1 X10 Y10"); ++i)
-            fake_turn(&f, &svc, STEP);
+        STEP_WHILE(20, !sent("G1 X10 Y10"), fake_turn(&f, &svc, STEP));
         assert(sent("G1 X10 Y10"));
         stop();
         return;
     }
-    for (int i = 0; i < 90 && svc.job_active; ++i)
-        fake_turn(&f, &svc, STEP);
+    STEP_WHILE(90, svc.job_active, fake_turn(&f, &svc, STEP));
     expect_stop("bed_timeout", "build plate did not reach 110 C within 30 minutes");
 }
 
@@ -275,8 +269,7 @@ static void test_lost_file(void)
     EXPECT_AFTER(until("G1 X5 Y20"), svc.status.state == DENEB_PRINT_STATE_PRINTING && f.target[FAKE_NOZZLE] == 210);
 
     replace_fixture_fd(open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), svc.job_stream.fd);
-    for (int i = 0; i < 20000 && svc.status.state == DENEB_PRINT_STATE_PRINTING; ++i)
-        fake_turn(&f, &svc, 50);
+    STEP_WHILE(20000, svc.status.state == DENEB_PRINT_STATE_PRINTING, fake_turn(&f, &svc, 50));
     EXPECT_RESULT(svc.status.state, DENEB_PRINT_STATE_ABORTING, sent("G1 X50 Y20") && !sent("G1 X100 Y20"));
     expect_reason("job_unreadable", "storage", "job stream read failed");
 }

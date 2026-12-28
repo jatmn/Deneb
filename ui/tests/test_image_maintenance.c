@@ -19,12 +19,9 @@ static struct dirent *scan_readdir(DIR *dir)
     struct dirent *entry = readdir(dir);
     if (entry && !strcmp(entry->d_name, "unrelated")) {
         int change = atomic_exchange(&change_usb, UNCHANGED);
-        if (change == REPLACE)
-            assert(!rename("usb", "detached"));
-        if (change == REMOVE)
-            assert(!rmdir("usb"));
-        if (change == REPLACE || change == APPEAR)
-            assert(!mkdir("usb", 0700));
+        EXPECT_WHEN(change == REPLACE, !rename("usb", "detached"));
+        EXPECT_WHEN(change == REMOVE, !rmdir("usb"));
+        EXPECT_WHEN(change == REPLACE || change == APPEAR, !mkdir("usb", 0700));
     }
     return entry;
 }
@@ -48,8 +45,7 @@ static void check_release_button(void)
     add_release_button(page);
     EXPECT_SCREEN(refresh_release(), access("release-called", F_OK) < 0 && errno == ENOENT);
     EXPECT_CLICK(release_check_button, lv_obj_has_state(release_check_button, LV_STATE_DISABLED));
-    for (int i = 0; i < 1000 && atomic_load(&release_state) == RELEASE_CHECKING; ++i)
-        usleep(1000);
+    STEP_WHILE(1000, atomic_load(&release_state) == RELEASE_CHECKING, usleep(1000));
     EXPECT_SCREEN(refresh_release(), !lv_obj_has_state(release_check_button, LV_STATE_DISABLED));
     assert(strstr(lv_label_get_text(check_result), "No stable release"));
     EXPECT_PATH_INFO("release-called", st, st.st_size == 1);
@@ -91,8 +87,7 @@ static void check_release_button(void)
 static void scan_and_wait(lv_obj_t *scan)
 {
     send_click(scan);
-    for (int i = 0; i < 1000 && atomic_load(&result) == SCANNING; i++)
-        usleep(1000);
+    STEP_WHILE(1000, atomic_load(&result) == SCANNING, usleep(1000));
     assert(atomic_load(&result) != SCANNING);
     screen_update.refresh();
 }
@@ -214,8 +209,7 @@ static void check_usb_kinds(void)
     const char *text = lv_label_get_text(found);
     EXPECT_FLAG(strstr(text, "USB install files  5"), true, strstr(text, locale_get("update.refused")));
     const char *keys[] = {"update.bad_signature", "update.wrong_board", "update.openwrt", "update.legacy"};
-    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i)
-        assert(strstr(text, locale_get(keys[i])));
+    EXPECT_TABLE(i, keys, strstr(text, locale_get(keys[i])));
     assert(!strcmp(lv_label_get_text(notice), locale_get("update.stock_warning")));
     assert(lv_color_eq(lv_obj_get_style_text_color(notice, 0), lv_color_hex(UI_COLOR_DANGER)));
     check_update_text();
@@ -236,8 +230,7 @@ static void check_usb_kinds(void)
     char *line = fixture_text(96, "USB install files  6\n%s\n%s", locale_get("update.signed"),
                                   locale_get("update.refused"));
     assert(strstr(text, line));
-    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i)
-        assert(strstr(text, locale_get(keys[i])));
+    EXPECT_TABLE(i, keys, strstr(text, locale_get(keys[i])));
     check_update_text();
 
     /* A read error while the UltiMaker file is hashed makes the whole scan

@@ -69,8 +69,7 @@ static int live_report = -1;
 
 static void release_live_report(void)
 {
-    if (live_report >= 0)
-        assert(!close(live_report));
+    EXPECT_WHEN(live_report >= 0, !close(live_report));
     live_report = -1;
 }
 

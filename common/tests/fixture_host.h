@@ -15,6 +15,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 /* Linker --wrap calls must agree with the real function, including
@@ -23,12 +24,57 @@
     result __real_##name(__VA_ARGS__); \
     result __wrap_##name(__VA_ARGS__)
 
+/* Include the selected branch in failures without evaluating it again. */
+#define EXPECT_WHEN(condition, check) do { \
+    if (condition) \
+        assert((check) && "when " #condition); \
+} while (0)
+
+/* Check every element in [first, end), reporting the exact failing index.
+ * Keep the counter type and re-evaluate the upper bound on every pass. */
+#define EXPECT_RANGE(type, index, first, end, check) do { \
+    for (type index = (first); index < (end); ++index) { \
+        if (!(check)) { \
+            fprintf(stderr, "%s:%d: %s: %s=%lld, expected %s\n", \
+                    __FILE__, __LINE__, __func__, #index, (long long)index, #check); \
+            abort(); \
+        } \
+    } \
+} while (0)
+
+#define EXPECT_TABLE(index, table, check) \
+    EXPECT_RANGE(size_t, index, 0, sizeof(table) / sizeof((table)[0]), check)
+
+/* Drive simulated time or service polls. Test the step limit first so that
+ * the last step cannot trigger an extra read of a device or widget. */
+#define STEP_WHILE(limit, pending, action) do { \
+    for (int fixture_step = 0; fixture_step < (limit) && (pending); ++fixture_step) \
+        action; \
+} while (0)
+#define RUN_STEPS(count, action) STEP_WHILE(count, true, action)
+
+/* Let the peer release the gate. A checked wait tests the intermediate
+ * state or deadline before each sleep, including the first. */
+#define SLEEP_WHILE(pending, usec) do { \
+    while (pending) \
+        usleep(usec); \
+} while (0)
+#define CHECK_DURING_WAIT(pending, usec, check) do { \
+    while (pending) { \
+        assert((check) && "while " #pending); \
+        usleep(usec); \
+    } \
+} while (0)
+
 /* Walk a table of strings once, including any NULL test inputs. */
 #define FOR_EACH_TEXT(value, ...) \
     for (const char *const fixture_inputs[] = {__VA_ARGS__}, *const *fixture_cursor = fixture_inputs, *value; \
          fixture_cursor != fixture_inputs + sizeof(fixture_inputs) / sizeof(*fixture_inputs) && \
              ((value = *fixture_cursor), true); \
          ++fixture_cursor)
+
+/* Host callbacks keep the full interface even when the stub needs only part. */
+#define STUB_UNUSED __attribute__((unused))
 
 /* Keep the operation in the failure report. The same output buffer or
  * simulated device often survives many steps of one scenario. */

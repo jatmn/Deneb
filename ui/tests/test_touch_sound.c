@@ -6,7 +6,6 @@
 #include <semaphore.h>
 #include <stdint.h>
 #include <sys/ioctl.h>
-#include <time.h>
 
 static int setting, startup, boards, chips, claims, highs, releases, closed;
 static bool claimed, measuring;

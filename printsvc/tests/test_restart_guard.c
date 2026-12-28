@@ -21,8 +21,7 @@ static int send_frame(const char *frame, const char *expected)
 {
     char reply[256];
     int result = deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply));
-    if (expected)
-        assert(strstr(reply, expected));
+    EXPECT_WHEN(expected, strstr(reply, expected));
     return result;
 }
 

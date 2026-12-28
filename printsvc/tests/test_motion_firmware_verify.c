@@ -13,7 +13,6 @@
 #include <stdint.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
-#include <time.h>
 
 static const char valid_image[] =
     ":020000040003F7\r\n"    /* Extended linear address 0x30000. */
@@ -246,8 +245,7 @@ static void expect_signature_reads(int fd, uint8_t *seq, peer_case_t scenario)
             value = 0x97;
         reply(fd, *seq, (uint8_t[]){ 0x1b, 0, value, 0 }, 4, scenario);
         ++*seq;
-        if (scenario == PEER_TRUNCATED)
-            assert(shutdown(fd, SHUT_WR) == 0);
+        EXPECT_WHEN(scenario == PEER_TRUNCATED, shutdown(fd, SHUT_WR) == 0);
         if (scenario == PEER_TRUNCATED || scenario == PEER_CHECKSUM || value != identity[index])
             return;
     }
@@ -542,8 +540,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
                               mode == SIM_PTY_PROBE_ENTER_CORRUPT;
     const bool probe = mode == SIM_PTY_PROBE || failed_entry ||
                        mode == SIM_PTY_PROBE_BROKEN_PIPE || mode == SIM_PTY_PROBE_BAD_TAIL;
-    if (probe || stock)
-        assert(reset_read_fd >= 0);
+    EXPECT_WHEN(probe || stock, reset_read_fd >= 0);
     int64_t reset_released_ms = -1;
     if (reset_read_fd >= 0) {
         const bool high = probe || stock;
@@ -562,8 +559,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
          * UART noise on attempt 3.
          */
         expect_request(fd, 1, (uint8_t[]){ 0x01 }, 1);
-        if (reset_released_ms >= 0)
-            assert(clock_ms(CLOCK_REALTIME) - reset_released_ms >= 135);
+        EXPECT_WHEN(reset_released_ms >= 0, clock_ms(CLOCK_REALTIME) - reset_released_ms >= 135);
         struct termios2 tio;
         assert(ioctl(fd, TCGETS2, &tio) == 0);
         unsigned int baud = probe ? 250000 : 115200;
@@ -724,8 +720,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         deneb_sha256_final(&sha, digest);
         deneb_sha256_hex(digest, hex);
         assert(!strcmp(hex, "76f7ae033620434e99989a02cf73962fa08104a31404522115e60c1131aa6e82"));
-        for (size_t i = 71816; i < expected_pages * 256; ++i)
-            assert(flash[i] == (stock ? 0x00 : 0xff));
+        EXPECT_RANGE(size_t, i, 71816, expected_pages * 256, flash[i] == (stock ? 0x00 : 0xff));
         assert(flash[expected_pages * 256] == 0xaa);
     } else if (mode == SIM_WRITE_OK_FULL) {
         assert(flash[0x00000] == 0xff);
@@ -740,8 +735,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
     } else {
         assert(flash[0] == 0x11 && flash[1] == 0x22 && flash[2] == 0x33 && flash[3] == 0x44);
         assert(flash[4] == 0xff);
-        for (size_t i = 0x100; i < 0x200; ++i)
-            assert(flash[i] == 0xff);
+        EXPECT_RANGE(size_t, i, 0x100, 0x200, flash[i] == 0xff);
         assert(flash[0x200] == 0xff && flash[0x201] == 0x55 && flash[0x202] == 0xaa);
     }
 
@@ -937,8 +931,7 @@ static socket_fds_t open_socket_fds(enum reset_source reset_mode)
 static pid_t start_socket(socket_fds_t *fds, const char *binary, const char *const *args,
                           const char *image, const char *cache, enum cache_source cache_mode)
 {
-    if (cache_mode == CACHE_PIPE)
-        assert(pipe(fds->receipt) == 0);
+    EXPECT_WHEN(cache_mode == CACHE_PIPE, pipe(fds->receipt) == 0);
     pid_t child = fixture_fork();
     if (!child) {
         close(fds->peer[0]);
@@ -987,8 +980,7 @@ static void run_socket_case_ex(const char *binary, const char *const *args,
         expect_eof_and_close(fds.reset[0]);
     else if (reset_mode == RESET_READ_ONLY)
         assert(close(fds.reset[1]) == 0);
-    if (cache_mode == CACHE_PIPE)
-        assert(close(fds.receipt[0]) == 0);
+    EXPECT_WHEN(cache_mode == CACHE_PIPE, close(fds.receipt[0]) == 0);
     collect_child(child, fds.output[0], expected, exit_code, exact_match);
 }
 
@@ -1108,8 +1100,7 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
 
     /* Wait until child opened the PTY slave and reached execv (O_CLOEXEC closes ready_pipe). */
     expect_eof_and_close(ready_pipe[0]);
-    if (sim_mode == SIM_PTY_PROBE_BROKEN_PIPE)
-        assert(close(output[0]) == 0);
+    EXPECT_WHEN(sim_mode == SIM_PTY_PROBE_BROKEN_PIPE, close(output[0]) == 0);
 
     bool expect_session = !hold_printsvc_lock && slave_open_flags == O_RDWR &&
                           sim_mode != SIM_INSTALLED_PREFLIGHT && sim_mode != SIM_INSTALLED_FOREIGN_DIR;
@@ -1403,8 +1394,7 @@ static void run_repair(const char *binary, const char *operation, const char *he
                     SIM_REPAIR, expected, exit_code);
     /* Firmware that failed the check never runs: the controller stays in
      * reset. One that passed is started, and was the only one. */
-    if (exit_code != POWER_CUT)
-        assert(repair.held == (repair.resets > 0 && repair.leaves == 0));
+    EXPECT_WHEN(exit_code != POWER_CUT, repair.held == (repair.resets > 0 && repair.leaves == 0));
 }
 
 static int count_marks(int root)
@@ -1416,8 +1406,7 @@ static int count_marks(int root)
     int count = 0;
     while (count < 3 && faccessat(root, marks[count], F_OK, 0) == 0)
         ++count;
-    for (int i = count; i < 3; ++i)
-        assert(faccessat(root, marks[i], F_OK, 0) < 0 && errno == ENOENT);
+    EXPECT_RANGE(int, i, count, 3, faccessat(root, marks[i], F_OK, 0) < 0 && errno == ENOENT);
     return count;
 }
 
@@ -1822,8 +1811,7 @@ int main(int argc, char **argv)
             EXPECT_FLAG(flags >= 0 && !(flags & O_NONBLOCK), true, !fcntl(writer, F_SETFL, flags | O_NONBLOCK));
             filled = prefill_reset_pipe(fds.reset, fault == RETRY ? 'X' : 'Y');
             assert(queued_bytes(reader) == filled);
-            if (fault == TIMEOUT)
-                assert(!fcntl(writer, F_SETFL, flags));
+            EXPECT_WHEN(fault == TIMEOUT, !fcntl(writer, F_SETFL, flags));
         }
         pid_t child = start_socket(&fds, binary, reset_session, image_path, NULL, NO_CACHE);
         if (fault == TIMEOUT) {

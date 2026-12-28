@@ -159,12 +159,10 @@ static void test_coalesced_reply(bool close_writer)
     EXPECT_RESULT(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0, fcntl(pair[1], F_SETFL, O_NONBLOCK) == 0);
     assert(socket_write_all(pair[0], response, sizeof(response) - 1) == 0);
     /* With the writer open, the EOF check must see EAGAIN. */
-    if (close_writer)
-        assert(shutdown(pair[0], SHUT_WR) == 0);
+    EXPECT_WHEN(close_writer, shutdown(pair[0], SHUT_WR) == 0);
     int status = local_api_read_response(pair[1], headers, sizeof(headers), out, sizeof(out));
     assert(status == (close_writer ? 200 : -1));
-    if (close_writer)
-        assert(strcmp(out, "\"idle\"") == 0);
+    EXPECT_WHEN(close_writer, strcmp(out, "\"idle\"") == 0);
     close_fixture_pair(pair);
 }
 
@@ -281,9 +279,8 @@ static uint8_t captured[65535 + 8];
 static size_t capture_size, largest_write, fail_after;
 static unsigned masks;
 
-static int fixture_ssl_write(mbedtls_ssl_context *ssl, const unsigned char *buf, size_t len)
+static int fixture_ssl_write(mbedtls_ssl_context *ssl STUB_UNUSED, const unsigned char *buf, size_t len)
 {
-    (void)ssl;
     if (len > largest_write)
         largest_write = len;
     if (capture_size == fail_after)
@@ -358,8 +355,7 @@ static void test_transfer(void)
         int n = snprintf(reply, sizeof(reply), "{\"payload\":{\"job_id\":\"fixture\","
                          "\"status\":\"%s\"},\"type\":\"print_response\"}", i == 3 ? "queued" : "failed");
         assert(n > 0 && n < 126 && capture_size == (size_t)n + 6);
-        for (int j = 0; j < n; ++j)
-            assert((captured[j + 6] ^ captured[2 + j % 4]) == reply[j]);
+        EXPECT_RANGE(int, j, 0, n, (captured[j + 6] ^ captured[2 + j % 4]) == reply[j]);
 #ifdef DENEB_IMAGE_STORAGE
         assert(deneb_df_transfer_read() == expected[i]);
 #else
@@ -393,8 +389,7 @@ static void test_masked_frames(void)
         size_t mask_offset = length < 126 ? 2 : 4;
         assert(captured[0] == 0x81 && (captured[1] & 0x80));
         assert((captured[1] & 0x7f) == (length < 126 ? length : 126));
-        if (length >= 126)
-            assert(((size_t)captured[2] << 8 | captured[3]) == length);
+        EXPECT_WHEN(length >= 126, ((size_t)captured[2] << 8 | captured[3]) == length);
         assert(capture_size == length + mask_offset + 4 && largest_write <= 1024);
         assert(masks == i + 1 && captured[mask_offset] == (uint8_t)(17 * masks));
         for (size_t j = 0; j < length; j++)
@@ -480,8 +475,7 @@ static void test_firmware_action(void)
         char marker;
         assert(zmq_recv(peer, &marker, 1, 0) == 1 && marker == '!');
         /* The image must reject even with an idle API and a listening peer. */
-        if (!stock)
-            assert(df_printer_is_idle() == (i < 2));
+        EXPECT_WHEN(!stock, df_printer_is_idle() == (i < 2));
     }
     assert(!zmq_close(peer) && !zmq_close(pub) && !zmq_ctx_term(ctx));
     EXPECT_AFTER(finish_replies(pid), (strstr(connection, "\"update_firmware\"") != NULL) == stock);

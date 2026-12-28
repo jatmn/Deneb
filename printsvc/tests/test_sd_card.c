@@ -9,7 +9,6 @@
 #include <sys/sysmacros.h>
 #include <sys/syscall.h>
 #include <sys/resource.h>
-#include <time.h>
 #include "job_control.h"
 
 /* No privileges, mounts or real devices. Simulate the kernel's st_dev only
@@ -70,8 +69,7 @@ static void stall_device(void)
 {
     alarm(5);
     atomic_store(&io_test->stalled, true);
-    while (!atomic_load(&io_test->release))
-        usleep(1000);
+    SLEEP_WHILE(!atomic_load(&io_test->release), 1000);
     alarm(0);
 }
 
@@ -88,11 +86,8 @@ static ssize_t format_pwrite(int fd, const void *buf, size_t size, off_t offset)
 
 /* Stand in for mke2fs in its child. Record which verified partition it
  * was given on fd 3, so a flush can prove it follows filesystem creation. */
-static int format_mkfs(const char *path, char *const argv[], char *const envp[])
+static int format_mkfs(const char *path STUB_UNUSED, char *const argv[] STUB_UNUSED, char *const envp[] STUB_UNUSED)
 {
-    (void)path;
-    (void)argv;
-    (void)envp;
     struct stat st;
     if (fixture_stat(3, &st) || !S_ISBLK(st.st_mode) ||
         (minor(st.st_rdev) != 1 && minor(st.st_rdev) != 2))
@@ -183,8 +178,7 @@ static void start_late_hold(int fd)
         opened.st_ino != sequence.st_ino || --hold_at_sequence)
         return;
     put(SD_DEVICE, "ordinary");
-    while (deneb_sd_acquire_ready(&late_hold))
-        usleep(1000);
+    SLEEP_WHILE(deneb_sd_acquire_ready(&late_hold), 1000);
 }
 
 static ssize_t fixture_read(int fd, void *buf, size_t size)
@@ -196,8 +190,7 @@ static ssize_t fixture_read(int fd, void *buf, size_t size)
     if (fd == disk_fd && size == 8 && atomic_load(marker_gate)) {
         atomic_store(marker_gate, getpid());
         alarm(4);
-        while (atomic_load(marker_gate))
-            usleep(1000);
+        SLEEP_WHILE(atomic_load(marker_gate), 1000);
         alarm(0);
         memcpy(buf, "ordinary", 8);
         return 8;
@@ -381,8 +374,7 @@ static int fixture_link(int from, const char *name, int to, const char *target, 
 static pid_t await_marker_reader(void)
 {
     pid_t reader;
-    while ((reader = atomic_load(marker_gate)) < 0)
-        usleep(1000);
+    SLEEP_WHILE((reader = atomic_load(marker_gate)) < 0, 1000);
     return reader;
 }
 
@@ -391,10 +383,8 @@ static pid_t await_marker_reader(void)
 static pid_t hold_marker_reader(void)
 {
     pid_t reader;
-    while ((reader = atomic_load(marker_gate)) < 0) {
-        assert(layout_marker(makedev(179, 0)) == MARKER_UNKNOWN);
-        usleep(1000);
-    }
+    CHECK_DURING_WAIT((reader = atomic_load(marker_gate)) < 0, 1000,
+                      layout_marker(makedev(179, 0)) == MARKER_UNKNOWN);
     return reader;
 }
 
@@ -535,8 +525,7 @@ static void check_partition_table(void)
     EXPECT_FLAG(sector[510] == 0x55 && sector[511] == 0xaa, true, sector[450] == 0x83 && sector[466] == 0x83);
     assert(le_sector(sector + 454) == 2048 && le_sector(sector + 458) == 2097152);
     assert(le_sector(sector + 470) == 2099200 && le_sector(sector + 474) == 29150801);
-    for (int i = 478; i < 510; ++i)
-        assert(!sector[i]);
+    EXPECT_RANGE(int, i, 478, 510, !sector[i]);
     int ro = open("fixture.mbr", O_RDONLY);
     assert(ro >= 0 && !write_layout(ro, &layout) && !close(ro));
     assert(!close(fd));
@@ -693,16 +682,13 @@ static void stop_during_read(deneb_print_service_t *svc, const deneb_command_t *
     char reply[128], ready;
     assert(!pipe(admission_pipe) && !pipe(read_ready));
     atomic_store(&stall_size, read_size);
-    while (deneb_job_control_accept(svc, cmd, reply, sizeof(reply))) {
-        assert(strstr(reply, "previous file check still stopping"));
-        usleep(1000);
-    }
+    CHECK_DURING_WAIT(deneb_job_control_accept(svc, cmd, reply, sizeof(reply)), 1000,
+                      strstr(reply, "previous file check still stopping"));
     assert(svc->job_check);
     assert(read(read_ready[0], &ready, 1) == 1 && deneb_background_action_running(SD_LOCK));
     assert(!deneb_job_control_abort(svc, reply, sizeof(reply)));
     /* No data or EOF arrives before cancellation releases the card. */
-    while (deneb_background_action_running(SD_LOCK))
-        usleep(1000);
+    SLEEP_WHILE(deneb_background_action_running(SD_LOCK), 1000);
     assert(!close(admission_pipe[0]) && !close(admission_pipe[1]));
     assert(!close(read_ready[0]) && !close(read_ready[1]));
     assert(!svc->flow.sent_count);
@@ -737,10 +723,8 @@ static void check_job(void)
     put_format(ufp.file, "w", ";%70000s\nM105\n", "");
     stop_during_read(&svc, &ufp, 66000); /* heap-backed ZIP tail */
     assert(!unlink(ufp.file));
-    while (deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply))) {
-        assert(strstr(reply, "previous file check still stopping"));
-        usleep(1000);
-    }
+    CHECK_DURING_WAIT(deneb_job_control_accept(&svc, &cmd, reply, sizeof(reply)), 1000,
+                      strstr(reply, "previous file check still stopping"));
     while (svc.job_check) {
         deneb_print_service_poll_job(&svc);
         usleep(1000);
@@ -895,8 +879,7 @@ static void check_late_marker(deneb_sd_lease_t *lease, int (*probe)(dev_t))
     put(SD_DEVICE, "DENEBSD1");
     atomic_store(marker_gate, 0);
     int marker;
-    while ((marker = probe(makedev(179, 0))) < 0)
-        usleep(1000);
+    SLEEP_WHILE((marker = probe(makedev(179, 0))) < 0, 1000);
     assert(marker == 1 && !deneb_sd_lease_current(lease));
 }
 
@@ -927,8 +910,7 @@ static void check_held_marker(void)
     deneb_sd_lease_t lease, other;
     put(SD_SYS "/diskseq", "41");
     alarm(10);
-    while (deneb_sd_acquire_ready(&lease))
-        usleep(1000);
+    SLEEP_WHILE(deneb_sd_acquire_ready(&lease), 1000);
     atomic_store(marker_gate, -1);
     int reads = atomic_load(marker_reads);
     assert(deneb_sd_lease_current(&lease) && deneb_sd_lease_current(&lease));
@@ -960,14 +942,12 @@ static void check_held_marker(void)
     put(SD_SYS "/diskseq", "43");
     EXPECT_AFTER(put(SD_DEVICE, "DENEBSD9"), !deneb_sd_lease_current(&other));
     put(SD_DEVICE, "ordinary");
-    while (!deneb_sd_lease_current(&other))
-        usleep(1000);
+    SLEEP_WHILE(!deneb_sd_lease_current(&other), 1000);
 
     /* A format can follow the last lease. Nothing is kept without one, and
      * the next hold reads again. */
     deneb_sd_release(&other);
-    while (deneb_sd_inspect(NULL, false) != DENEB_SD_READY)
-        usleep(1000);
+    SLEEP_WHILE(deneb_sd_inspect(NULL, false) != DENEB_SD_READY, 1000);
     EXPECT_AFTER(atomic_store(marker_gate, -1), deneb_sd_inspect(NULL, false) == DENEB_SD_UNKNOWN);
     assert(deneb_sd_acquire_ready(&lease) == DENEB_SD_LEASE_UNAVAILABLE && lease.lock == -1);
     assert(hold_marker_reader() > 0);
@@ -1003,8 +983,7 @@ static void check_action_wait(void)
     pthread_t card;
     put(SD_SYS "/diskseq", "44");
     alarm(20);
-    while (deneb_sd_inspect(NULL, false) != DENEB_SD_READY)
-        usleep(1000);
+    SLEEP_WHILE(deneb_sd_inspect(NULL, false) != DENEB_SD_READY, 1000);
     atomic_store(marker_gate, -1);
     assert(!pthread_create(&card, NULL, answer_late, NULL));
     assert(!deneb_sd_acquire_action(&lease, false) && !pthread_join(card, NULL));
@@ -1137,8 +1116,7 @@ static void check_mount(void)
         assert(!mounted && !tried[0] && !tried[1] && access(SD_RECEIPT, F_OK));
     } while (atomic_load(marker_gate) < 0);
     atomic_store(marker_gate, 0);
-    while (layout_marker(makedev(179, 0)) < 0)
-        usleep(1000);
+    SLEEP_WHILE(layout_marker(makedev(179, 0)) < 0, 1000);
     alarm(0);
 
     swap_on_mount = 1;
@@ -1334,8 +1312,7 @@ static void check_busy_detach(void)
         if (detach_case != BUSY_DATA && detach_case != NO_CLONE) {
             assert(!logs && !access("./volume1/log", F_OK));
             check_split_unavailable();
-            if (detach_case == OCCUPIED)
-                assert(!unlink(SD_DATA "/deneb-logs/keep"));
+            EXPECT_WHEN(detach_case == OCCUPIED, !unlink(SD_DATA "/deneb-logs/keep"));
             EXPECT_AFTER(put(SD_SYS "/diskseq", "12"), !rename(volume_path[1], SD_DATA "/deneb-logs"));
             logs = makedev(179, 1);
         }
@@ -1399,8 +1376,7 @@ static deneb_sd_state_t short_scan(int exclusive, uint64_t bytes, int channel)
     assert(bytes == UINT64_C(4000000000) && io_test->refreshes == 1);
     claimed = exclusive;
     atomic_store(&io_test->scanning, true);
-    while (atomic_load(&io_test->hold_scan))
-        usleep(1000);
+    SLEEP_WHILE(atomic_load(&io_test->hold_scan), 1000);
     return inspect_bytes(exclusive, stall == SCAN ? 32768 : 1024, channel);
 }
 
@@ -1432,9 +1408,7 @@ static bool format_fixture(void *ctx, format_step_t step, uint64_t diskseq,
         }
         break;
     case SD_PARTITION:
-        if (model->blank) {
-            assert(!rename("./partition1", P1) && !rename("./partition2", P2));
-        }
+        EXPECT_WHEN(model->blank, !rename("./partition1", P1) && !rename("./partition2", P2));
         set_split_geometry();
         break;
     case SD_LOG_FS:
@@ -1460,8 +1434,7 @@ static bool format_fixture(void *ctx, format_step_t step, uint64_t diskseq,
 
 static void await_setup(void)
 {
-    for (int i = 0; i < 3000 && atomic_load(&preparing); ++i)
-        usleep(1000);
+    STEP_WHILE(3000, atomic_load(&preparing), usleep(1000));
     assert(!atomic_load(&preparing) && !deneb_background_action_running(SD_LOCK));
 }
 
@@ -1469,8 +1442,7 @@ static void await_setup(void)
  * device process late. Wait until that process stalls or is gone. */
 static bool await_stall(void)
 {
-    while (!atomic_load(&io_test->stalled) && !format_io_idle())
-        usleep(1000);
+    SLEEP_WHILE(!atomic_load(&io_test->stalled) && !format_io_idle(), 1000);
     return atomic_load(&io_test->stalled);
 }
 
@@ -1487,8 +1459,7 @@ static void expect_device_tag(const char expected[static 8])
 static void release_stall(void)
 {
     io_test->release = true;
-    while (!format_io_idle())
-        usleep(1000);
+    SLEEP_WHILE(!format_io_idle(), 1000);
 }
 
 /* After the table, a filesystem flush, marker write or marker flush
@@ -1536,15 +1507,13 @@ static void check_format_timeout(void)
             EXPECT_AFTER(limit.rlim_cur = 0, !setrlimit(RLIMIT_NOFILE, &limit));
         }
         assert(!stop_format_io(&ctx));
-        if (stall == NO_FREE_FDS)
-            assert(!setrlimit(RLIMIT_NOFILE, &saved));
+        EXPECT_WHEN(stall == NO_FREE_FDS, !setrlimit(RLIMIT_NOFILE, &saved));
         assert(await_stall());
         /* Only the guard keeps maintenance exclusive until the stalled
          * operation returns, even when the caller has closed its lock. */
         assert(!close(ctx.lock) && !format_io_idle() && deneb_sd_format_lock() < 0);
         EXPECT_AFTER(release_stall(), !deneb_background_action_running(SD_LOCK));
-        if (stall == SCAN)
-            assert(io_test->reads == 1);
+        EXPECT_WHEN(stall == SCAN, io_test->reads == 1);
         /* A stalled marker write still finishes, without a success result. */
         expect_device_tag(stall <= VERIFY_TABLE ? "ordinary" :
                           stall <= FLUSH_VOLUME ? "DENEBSD!" : "DENEBSD1");
@@ -1590,16 +1559,14 @@ static void check_marker_reread(void)
     EXPECT_RESULT(format_ext4(&ctx, SD_MOUNT_BOTH, 12, &layout), 0, elapsed_ms(&start) < 3000);
     /* The device process may reach the read after the caller stopped
      * waiting. Wait until it has, or until it is gone. */
-    while (atomic_load(marker_gate) < 0 && !format_io_idle())
-        usleep(1000);
+    SLEEP_WHILE(atomic_load(marker_gate) < 0 && !format_io_idle(), 1000);
     assert(atomic_load(marker_gate) > 0);
     /* Only the device process holds maintenance while the read is pending. */
     assert(!close(ctx.lock) && deneb_sd_format_lock() < 0 && !format_io_idle());
     assert(!stopped && ctx.published < 0 && !mounted && !logs);
     expect_device_tag("DENEBSD1");
     atomic_store(marker_gate, 0);
-    while (!format_io_idle())
-        usleep(1000);
+    SLEEP_WHILE(!format_io_idle(), 1000);
     assert(!deneb_background_action_running(SD_LOCK));
 
     /* The mount step must not read the card, even when the card stalls. */
@@ -1626,8 +1593,7 @@ static void prepare_card(const char *sequence)
     put(SD_SYS "/diskseq", sequence);
     alarm(20);
     assert(deneb_sd_prepare() == DENEB_SD_PREPARING);
-    while (atomic_load(&preparing))
-        usleep(1000);
+    SLEEP_WHILE(atomic_load(&preparing), 1000);
 }
 
 /* The checks that accept a new layout after mounting must not reopen
@@ -1692,8 +1658,7 @@ static void check_first_setup(void)
     EXPECT_AFTER(await_setup(), !io_test->refreshes && !unlink(SD_DATA "/existing"));
     put(SD_SYS "/diskseq", "12");
     EXPECT_AFTER(atomic_store(&io_test->hold_scan, true), deneb_sd_prepare() == DENEB_SD_PREPARING);
-    for (int i = 0; i < 3000 && !atomic_load(&io_test->scanning); ++i)
-        usleep(1000);
+    STEP_WHILE(3000, !atomic_load(&io_test->scanning), usleep(1000));
     assert(atomic_load(&io_test->scanning) && deneb_sd_prepare() == DENEB_SD_PREPARING);
     assert(deneb_background_action_share(SD_LOCK) < 0);
     assert(!deneb_sd_format_offer(&(deneb_sd_layout_t){0}));

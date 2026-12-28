@@ -28,8 +28,7 @@ static int test_fclose(FILE *fp)
     int fd = status_report && !rc ? open(g_test_status_file, O_RDONLY) : -1;
     if (fd >= 0) {
         assert(read(fd, text, sizeof(text) - 1) >= 0);
-        if (!strcmp(text, "state=connected\n"))
-            assert(flock(fd, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK);
+        EXPECT_WHEN(!strcmp(text, "state=connected\n"), flock(fd, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK);
         assert(!close(fd));
     }
 #endif

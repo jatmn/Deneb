@@ -25,8 +25,7 @@ WRAP_HOST_CALL(void, free, void *ptr)
 /* Inspect every update, not just what is visible after the last refresh. */
 WRAP_HOST_CALL(void, lv_label_set_text, lv_obj_t *label, const char *text)
 {
-    if (masked && label == field)
-        assert(text && strspn(text, "*") == strlen(text));
+    EXPECT_WHEN(masked && label == field, text && strspn(text, "*") == strlen(text));
     __real_lv_label_set_text(label, text);
 }
 

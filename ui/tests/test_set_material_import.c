@@ -116,8 +116,7 @@ static void import_once(const usb_material_import_t *reply)
     EXPECT_AFTER(release_reply(), atomic_load(&import_state) == IMPORT_READ);
     save_usb_materials(import_timer);
     assert(!import_timer && atomic_load(&import_state) == IMPORT_IDLE && !leases);
-    for (size_t i = 0; i < sizeof(import_reply); ++i)
-        assert(!((const unsigned char *)&import_reply)[i]);
+    EXPECT_RANGE(size_t, i, 0, sizeof(import_reply), !((const unsigned char *)&import_reply)[i]);
 }
 
 static deneb_material_record_t record(const char *guid, const char *brand, int version)
@@ -363,8 +362,7 @@ int main(void)
     EXPECT_AFTER(set_material_destroy(), !import_timer && atomic_load(&import_state) == IMPORT_ABANDONED);
     release_reply();
     assert(atomic_load(&import_state) == IMPORT_IDLE && !saved("10000000-0000-0000-0000-000000000006"));
-    for (size_t i = 0; i < sizeof(import_reply); ++i)
-        assert(!((const unsigned char *)&import_reply)[i]);
+    EXPECT_RANGE(size_t, i, 0, sizeof(import_reply), !((const unsigned char *)&import_reply)[i]);
 
     /* Closing after the read but before the save also drops the reply. */
     assert(set_material_create());

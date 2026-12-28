@@ -50,8 +50,7 @@ int main(void)
     EXPECT_FLAG(access(DENEB_ACTIVITY_PATH, F_OK) && !deneb_remote_recent(), true, !deneb_remote_history(rows));
     check_history();
 
-    for (int i = 0; i < DENEB_EVENT_LIMIT + 1; i++)
-        deneb_remote_attempt("/api/v1/print_job", "POST", false);
+    RUN_STEPS(DENEB_EVENT_LIMIT + 1, deneb_remote_attempt("/api/v1/print_job", "POST", false));
     struct stat st;
     assert(!stat(DENEB_ACTIVITY_PATH, &st) && st.st_size == DENEB_EVENT_SIZE);
     EXPECT_FLAG(deneb_remote_recent(), true, deneb_remote_history(rows) == 1 && rows[0].group == LAN_JOB);

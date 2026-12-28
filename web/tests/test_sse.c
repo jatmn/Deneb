@@ -23,27 +23,23 @@ const printer_state_t *backend_zmq_get_state(void)
 }
 
 int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
-                                 api_print_upload_t *upload, http_response_t *resp,
+                                 api_print_upload_t *upload STUB_UNUSED, http_response_t *resp STUB_UNUSED,
                                  const atomic_bool *cancelled)
 {
-    (void)upload;
-    (void)resp;
     assert(strcmp(boundary, "status-fixture") == 0);
     assert(strcmp(upload_path, UPLOAD_FD_PREFIX "17") == 0);
     assert(!atomic_load(cancelled));
     return 0;
 }
 
-upload_result_t api_print_job_commit_upload(api_print_upload_t *upload, http_response_t *resp)
+upload_result_t api_print_job_commit_upload(api_print_upload_t *upload STUB_UNUSED, http_response_t *resp)
 {
-    (void)upload;
     resp->status_code = 200;
     return UPLOAD_ALREADY_QUEUED;
 }
 
-void api_print_job_release_upload(const api_print_upload_t *upload)
+void api_print_job_release_upload(const api_print_upload_t *upload STUB_UNUSED)
 {
-    (void)upload;
 }
 
 int api_http_serialize_headers(const http_response_t *resp, char *dest, size_t size)
@@ -230,8 +226,7 @@ int main(void)
         close(peers[i][1]);
     now += SSE_PUSH_INTERVAL_MS;
     EXPECT_AFTER(sse_push_status(now), sse_client_count == 0);
-    for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
-        assert(fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);
+    EXPECT_RANGE(int, i, 0, MAX_SSE_CLIENTS, fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);
     /* A client that stops reading cannot retain a slot or a partial event. */
     FIXTURE_SOCKET_PAIR(slow, SOCK_STREAM);
     sse_register_client(slow[0], status_revision);

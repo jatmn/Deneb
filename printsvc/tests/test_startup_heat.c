@@ -120,14 +120,11 @@ static void check_ready_and_stop(void)
     char reply[256];
     size_t from = f.count;
     f.current[FAKE_NOZZLE] = f.current[FAKE_BED] = 24;
-    for (int i = 0; i < 150; ++i)
-        fake_turn(&f, &svc, 10);
-    for (size_t i = 0; i < sizeof(questions) / sizeof(questions[0]); ++i)
-        assert(!fake_send(&svc, questions[i], reply, sizeof(reply)));
+    RUN_STEPS(150, fake_turn(&f, &svc, 10));
+    EXPECT_TABLE(i, questions, !fake_send(&svc, questions[i], reply, sizeof(reply)));
     EXPECT_FLAG(f.count == from && svc.status.state == DENEB_PRINT_STATE_IDLE, true, !svc.startup_status_probe_pending);
     assert(!fake_send(&svc, "GCODE<[\"M104 S180\"]", reply, sizeof(reply)));
-    for (int i = 0; i < 1000; ++i)
-        fake_turn(&f, &svc, 10);
+    RUN_STEPS(1000, fake_turn(&f, &svc, 10));
     assert(f.target[FAKE_NOZZLE] == 180 && fake_find(&f, from, "M104 S0") == f.count);
     assert(svc.status.state == DENEB_PRINT_STATE_MANUAL_HEATING && !svc.status.fault);
     /* Stop ends the heating, but not in place of another print. */
@@ -233,8 +230,7 @@ static void test_silent_controller(void)
     /* Without a link nothing is sent and nothing is accepted. */
     start(37, 210, 60);
     svc.serial_ready = 0;
-    for (int i = 0; i < 100; ++i)
-        fake_turn(&f, &svc, 250);
+    RUN_STEPS(100, fake_turn(&f, &svc, 250));
     check_refused();
     assert(!svc.flow.sent_count && svc.startup_heat_off);
     svc.serial_ready = 1;
@@ -248,8 +244,7 @@ static void test_fault(void)
     static const char fault[] = "Error:Thermal runaway\n";
     char reply[256];
     EXPECT_AFTER(start(0, 210, 60), write(f.fd, fault, sizeof(fault) - 1) == sizeof(fault) - 1);
-    for (int i = 0; i < 100; ++i)
-        fake_turn(&f, &svc, 10);
+    RUN_STEPS(100, fake_turn(&f, &svc, 10));
     assert(svc.status.fault && svc.startup_heat_off);
     assert(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
     assert(fake_send(&svc, "GCODE<[\"M104 S200\"]", reply, sizeof(reply)) < 0);

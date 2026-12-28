@@ -38,8 +38,7 @@ static void turn(long long ms)
     if (f.target[1] > 0)
         f.current[1] = f.target[1];
     /* Filament moves only in front of the lowered plate. */
-    if (changing && f.fed != fed)
-        assert(f.at[FAKE_X] == 105 && f.at[FAKE_Y] == 0 && f.at[FAKE_Z] == 205);
+    EXPECT_WHEN(changing && f.fed != fed, f.at[FAKE_X] == 105 && f.at[FAKE_Y] == 0 && f.at[FAKE_Z] == 205);
     /* The record of the print follows these, and stays as long as they do. */
     if (changing && svc.job_active && !svc.status.fault &&
         svc.status.state != DENEB_PRINT_STATE_ABORTING)
@@ -152,8 +151,7 @@ static void pause_after(const char *line)
 
 static void wait_minutes(int minutes)
 {
-    for (int i = 0; i < minutes * 60; ++i)
-        turn(1000);
+    RUN_STEPS(minutes * 60, turn(1000));
 }
 
 static bool idle_change(void)
@@ -275,8 +273,7 @@ static void change(change_t kind)
         assert(!action("load", (int)svc.status.head_t_set));
         if (kind == EARLY) {
             RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 50);
-            for (int s = 0; s < 40; ++s)
-                turn(500);
+            RUN_STEPS(40, turn(500));
             f.cut = 158; /* so much of the 180 mm is still to come */
             assert(!action("finish", (int)svc.status.head_t_set));
             RUN_UNTIL(f.fed == fed + 180 || !strcmp(f.log[f.count - 1], "M401"), 20);
@@ -313,8 +310,7 @@ static void finish_and_compare(bool reference)
         memcpy(rest, f.log + from, count * sizeof(*rest));
     } else {
         assert(f.count - from == count);
-        for (size_t i = 0; i < count; ++i)
-            assert(!strcmp(f.log[from + i], rest[i]));
+        EXPECT_RANGE(size_t, i, 0, count, !strcmp(f.log[from + i], rest[i]));
     }
     end();
 }
@@ -497,8 +493,7 @@ static void test_stopped(void)
         EXPECT_RESULT(submit("ABORT<{}"), 0, !reported("MANUAL_STOPPING")); /* it is the print that ends */
         no_resume("no active print", -1);
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE, 50);
-        for (int i = 0; i < 100; ++i)
-            turn(100);
+        RUN_STEPS(100, turn(100));
         EXPECT_FLAG(!svc.job_active && !svc.gcode_queue_active && !svc.status.fault, true,
             svc.status.manual_state == (moment == WAITING ? DENEB_MANUAL_COMPLETE : DENEB_MANUAL_CANCELLED));
         assert(!f.target[0] && !f.target[1] && !reported("changeTarget"));
@@ -531,8 +526,7 @@ static void check_fault(const char *detail)
         abort();
     }
     double fed = f.fed;
-    for (int i = 0; i < 20; ++i)
-        turn(100);
+    RUN_STEPS(20, turn(100));
     assert(f.fed == fed && !f.target[0]);
     EXPECT_FLAG(!svc.job_active && !svc.gcode_queue_active, true,
         svc.status.manual_state != DENEB_MANUAL_RUNNING && svc.status.manual_state != DENEB_MANUAL_CANCELLING);
@@ -694,8 +688,7 @@ static void test_cold(void)
             RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 20);
             broken = true;
             f.current[0] = 160;
-            for (int i = 0; i < 10; ++i)
-                turn(1000);
+            RUN_STEPS(10, turn(1000));
             assert(!action("finish", 230));
         } else {
             svc.status.head_t_cur = 180;
@@ -720,8 +713,7 @@ static void test_not_recorded(void)
         fake_settings(i / 2 ? "" : FAKE_UNREADABLE);
         uint64_t before_id = svc.status.manual_id;
         refused(action(names[i % 2], 230), "material change not recorded in the settings");
-        for (int turns = 0; turns < 20; ++turns)
-            turn(100);
+        RUN_STEPS(20, turn(100));
         assert(svc.status.manual_id == before_id && !svc.status.needs_load);
         assert(svc.park.stage == DENEB_PARK_CHANGING && f.target[0] == 230);
         record_change();

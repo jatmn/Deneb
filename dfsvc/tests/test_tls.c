@@ -3,7 +3,6 @@
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/x509_crt.h>
 #include "../../common/tests/fixture_host.h"
-#include <time.h>
 #include <zmq.h>
 #include "digital_factory_service.h"
 #include "../src/ws_upgrade_header.h"
@@ -62,10 +61,8 @@ static int session_poll(zmq_pollitem_t *items, int count, long timeout);
 #define mbedtls_x509_crt_parse_path(chain, path) mbedtls_x509_crt_parse_path(chain, \
     strcmp(path, "/etc/ssl/certs") ? (path) : "../trusted")
 #define clock_gettime fixture_clock_gettime
-int __wrap_sethostname(const char *name, size_t len)
+int __wrap_sethostname(const char *name STUB_UNUSED, size_t len STUB_UNUSED)
 {
-    (void)name;
-    (void)len;
     return 0;
 }
 static char status_path[4096];

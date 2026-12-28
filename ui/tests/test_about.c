@@ -71,8 +71,7 @@ static void check_id(const char *id, bool expect_code)
         EXPECT_AFTER(lv_obj_get_coords(frame, &box), box.x1 >= 0 && box.x2 < 320 && box.y1 >= 32 && box.y2 < 240);
         /* A white quiet zone and the first black finder square must survive
          * the indexed bitmap to RGB565 conversion on the actual display. */
-        for (int x = 0; x < 16; ++x)
-            assert(pixels[box.y1 + 16][box.x1 + x] == 0xffff);
+        EXPECT_RANGE(int, x, 0, 16, pixels[box.y1 + 16][box.x1 + x] == 0xffff);
         assert(pixels[box.y1 + 16][box.x1 + 16] == 0);
     }
     lv_obj_t *cert = lv_obj_get_child(card, -1);
@@ -113,8 +112,7 @@ static void check(const char *content, const char *prefix)
                    locale_get("about.description")));
     screen_about.destroy();
     lv_obj_delete(page);
-    if (content)
-        assert(!unlink(DENEB_OS_RELEASE));
+    EXPECT_WHEN(content, !unlink(DENEB_OS_RELEASE));
 }
 
 /* One line in every shipped language says where to read the notices. */

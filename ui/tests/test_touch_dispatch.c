@@ -80,9 +80,7 @@ static void report(lv_point_t point, bool down, bool first)
 
 static void settle(void)
 {
-    for (int i = 0; i < 100; i++) {
-        advance_ui(FRAME_MS);
-    }
+    RUN_STEPS(100, advance_ui(FRAME_MS));
 }
 
 /* Press at from, move to the end point over steps reports, lift, and return

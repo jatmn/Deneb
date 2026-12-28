@@ -2,7 +2,6 @@
 #include "../../common/tests/fixture_host.h"
 #include "../src/screens/screen_print.c"
 #include "binary_fixture.h"
-#include <time.h>
 
 static bool fail_read, remove_candidate;
 static atomic_bool pause_read, entered;
@@ -19,10 +18,7 @@ WRAP_HOST_CALL(int, fstatat, int fd, const char *name, struct stat *st, int flag
     if (atomic_load(&pause_read)) {
         long long deadline = now_ms() + 5000;
         atomic_store(&entered, true);
-        while (atomic_load(&pause_read)) {
-            assert(now_ms() < deadline);
-            usleep(1000);
-        }
+        CHECK_DURING_WAIT(atomic_load(&pause_read), 1000, now_ms() < deadline);
     }
     ++metadata_reads;
     return __real_fstatat(fd, name, st, flags);
@@ -50,10 +46,7 @@ static const char *finish_page(void)
 {
     const char *notice;
     long long deadline = now_ms() + 5000;
-    while (!poll_device_page(&notice)) {
-        assert(now_ms() < deadline);
-        usleep(1000);
-    }
+    CHECK_DURING_WAIT(!poll_device_page(&notice), 1000, now_ms() < deadline);
     return notice;
 }
 
@@ -73,10 +66,7 @@ static void check_slow_page(void)
     const char *notice;
     assert(!poll_device_page(&notice));
     long long deadline = now_ms() + 5000;
-    while (!atomic_load(&entered)) {
-        assert(now_ms() < deadline);
-        usleep(1000);
-    }
+    CHECK_DURING_WAIT(!atomic_load(&entered), 1000, now_ms() < deadline);
     /* The UI can still refresh, leave and reopen Print during fstatat.
      * Only the new first page can be published when the read returns. */
     assert(!poll_device_page(&notice) && !file_entries && !file_count);
@@ -99,15 +89,13 @@ static void check_file_sources(void)
     assert(file_count == 1);
     EXPECT_AFTER(fail_read = true, !strcmp(scan_device_files(true), "update.incomplete") && !file_count && !fail_read);
     for (int count = 0; count <= 1; ++count) {
-        if (count)
-            assert(!close(open("usb/keep.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
+        EXPECT_WHEN(count, !close(open("usb/keep.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
         assert(!close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
         remove_candidate = true;
         const char *notice = scan_device_files(true);
         assert(notice && !strcmp(notice, "update.incomplete") && !remove_candidate);
         assert(file_count == count);
-        if (count)
-            assert(!strcmp(file_entries[0].name, "keep.gcode") && !unlink("usb/keep.gcode"));
+        EXPECT_WHEN(count, !strcmp(file_entries[0].name, "keep.gcode") && !unlink("usb/keep.gcode"));
     }
     /* A stale regular-file hint on an earlier page must not count as a job. */
     assert(!close(open("usb/gone.gcode", O_WRONLY | O_CREAT | O_EXCL, 0600)));
@@ -131,10 +119,8 @@ static void check_file_sources(void)
     }
     assert(file_count == 1 && !more_files);
     job_type = -1;
-    for (int i = 0; i < MAX_FILES; ++i)
-        assert(strcmp(first[i].name, file_entries[0].name));
-    for (int i = 0; i < file_count; ++i)
-        assert(!strncmp(file_entries[i].path, "usb/job", 7));
+    EXPECT_RANGE(int, i, 0, MAX_FILES, strcmp(first[i].name, file_entries[0].name));
+    EXPECT_RANGE(int, i, 0, file_count, !strncmp(file_entries[i].path, "usb/job", 7));
     numbered_files(jobs, 0, MAX_FILES + 1, 0, NULL, 0);
     assert(!strcmp(scan_device_files(false), "print.no_files") && !file_count && !local_files);
     EXPECT_RESULT(rmdir("usb"), 0, !strcmp(scan_device_files(false), "update.incomplete") && !file_count);
@@ -177,8 +163,7 @@ int main(void)
             EXPECT_FLAG(strstr(message, "Blank card verified"), true, strstr(message, "cannot prepare"));
             EXPECT_FLAG(strstr(message, "4 GB minimum"), true, strstr(message, "8 GB recommended"));
         }
-        if (state == DENEB_SD_CHANGED)
-            assert(strstr(message, "No data erased"));
+        EXPECT_WHEN(state == DENEB_SD_CHANGED, strstr(message, "No data erased"));
         if (state == DENEB_SD_PREPARING)
             assert(strstr(message, "Keep power on") && strstr(message, "Reopen Print"));
         if (state == DENEB_SD_READ_ONLY || state == DENEB_SD_NO_VOLUME)
