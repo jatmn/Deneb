@@ -23,7 +23,7 @@ mkdir -p "$TMP_DIR"
 expect_failure() {
     label="$1"
     shift
-    if sh "$@" > "$TMP_DIR/$label.out" 2>&1; then
+    if sh "$@" > "$TMP_DIR/$label.out" 2>&1 || ! grep -q '^FAIL: ' "$TMP_DIR/$label.out"; then
         cat "$TMP_DIR/$label.out"
         echo "FAIL: expected integration audit failure: $label" >&2
         exit 1
@@ -95,15 +95,9 @@ EOF
 #include "printer_status_response.h"
 int uses_bed_preheat(void) { return deneb_printer_status_response_format_um_bed_preheat(0, 0, 0); }
 EOF
-    cat > "$root/ui/build-package.sh" <<'EOF'
-deneb-printsvc-integration-audit
-EOF
-    cat > "$root/ui/installer/update.sh" <<'EOF'
-deneb-printsvc-integration-audit
-EOF
-    cat > "$root/printsvc/CMakeLists.txt" <<'EOF'
-deneb-printsvc-integration-audit
-EOF
+    for file in ui/build-package.sh ui/installer/update.sh printsvc/CMakeLists.txt; do
+        echo deneb-printsvc-integration-audit > "$root/$file"
+    done
     touch "$root/common/print/placeholder.c" "$root/printsvc/src/placeholder.c" "$root/tools/placeholder.sh"
 }
 
@@ -115,118 +109,65 @@ write_valid_package() {
 
 VALID_SOURCE="$TMP_DIR/source-valid"
 write_valid_source "$VALID_SOURCE"
-sh "$AUDIT" --source "$VALID_SOURCE" >/tmp/deneb-integration-audit-selftest-source-valid.log
+sh "$AUDIT" --source "$VALID_SOURCE" > "$TMP_DIR/source-valid.log"
 echo "PASS: valid source fixture accepted"
 
-MISSING_ROW="$TMP_DIR/source-missing-row"
-write_valid_source "$MISSING_ROW"
-grep -v 'REST `api_printer`' "$MISSING_ROW/docs/PRINTSVC_INTEGRATION_AUDIT.md" > "$MISSING_ROW/docs/audit.tmp"
-mv "$MISSING_ROW/docs/audit.tmp" "$MISSING_ROW/docs/PRINTSVC_INTEGRATION_AUDIT.md"
-expect_failure rejects_missing_doc_row "$AUDIT" --source "$MISSING_ROW"
+# Start every refusal from the accepted tree. A failed fixture edit must stop
+# the self-test before the audit runs.
+reject_edit() {
+    tree="$TMP_DIR/$1"
+    cp -R "$VALID_SOURCE" "$tree"
+    sed "$3" "$VALID_SOURCE/$2" > "$tree/$2"
+    expect_failure "rejects_$1" "$AUDIT" --source "$tree"
+}
 
-PLACEHOLDER="$TMP_DIR/source-placeholder"
-write_valid_source "$PLACEHOLDER"
-cat >> "$PLACEHOLDER/docs/PRINTSVC_INTEGRATION_AUDIT.md" <<'EOF'
-TBD
-EOF
-expect_failure rejects_placeholder_doc "$AUDIT" --source "$PLACEHOLDER"
+reject_append() {
+    tree="$TMP_DIR/$1"
+    cp -R "$VALID_SOURCE" "$tree"
+    printf '%s\n' "$3" >> "$tree/$2"
+    expect_failure "rejects_$1" "$AUDIT" --source "$tree"
+}
 
-MISSING_DECISION="$TMP_DIR/source-missing-decision"
-write_valid_source "$MISSING_DECISION"
-sed 's/Client via shared helpers/missing decision/' "$MISSING_DECISION/docs/PRINTSVC_INTEGRATION_AUDIT.md" > "$MISSING_DECISION/docs/audit.tmp"
-mv "$MISSING_DECISION/docs/audit.tmp" "$MISSING_DECISION/docs/PRINTSVC_INTEGRATION_AUDIT.md"
-expect_failure rejects_missing_placement_decision "$AUDIT" --source "$MISSING_DECISION"
-
-MISSING_HELPER="$TMP_DIR/source-missing-helper"
-write_valid_source "$MISSING_HELPER"
-grep -v 'print_action_dispatch.h' "$MISSING_HELPER/web/src/api_print_job.c" > "$MISSING_HELPER/web/src/api_print_job.tmp"
-mv "$MISSING_HELPER/web/src/api_print_job.tmp" "$MISSING_HELPER/web/src/api_print_job.c"
-expect_failure rejects_missing_shared_helper "$AUDIT" --source "$MISSING_HELPER"
-
-MISSING_LCD_ABORT_HELPER="$TMP_DIR/source-missing-lcd-abort-helper"
-write_valid_source "$MISSING_LCD_ABORT_HELPER"
-grep -v 'deneb_status_state_has_abort_context' "$MISSING_LCD_ABORT_HELPER/ui/src/backend_comm.c" > "$MISSING_LCD_ABORT_HELPER/ui/src/backend_comm.tmp"
-mv "$MISSING_LCD_ABORT_HELPER/ui/src/backend_comm.tmp" "$MISSING_LCD_ABORT_HELPER/ui/src/backend_comm.c"
-expect_failure rejects_missing_lcd_abort_helper "$AUDIT" --source "$MISSING_LCD_ABORT_HELPER"
-
-MISSING_LCD_TRANSITION_HELPER="$TMP_DIR/source-missing-lcd-transition-helper"
-write_valid_source "$MISSING_LCD_TRANSITION_HELPER"
-grep -v 'deneb_status_state_transition_from_pair' "$MISSING_LCD_TRANSITION_HELPER/ui/src/backend_comm.c" > "$MISSING_LCD_TRANSITION_HELPER/ui/src/backend_comm.tmp"
-mv "$MISSING_LCD_TRANSITION_HELPER/ui/src/backend_comm.tmp" "$MISSING_LCD_TRANSITION_HELPER/ui/src/backend_comm.c"
-expect_failure rejects_missing_lcd_transition_helper "$AUDIT" --source "$MISSING_LCD_TRANSITION_HELPER"
-
-MISSING_WEB_PREHEAT_HELPER="$TMP_DIR/source-missing-web-preheat-helper"
-write_valid_source "$MISSING_WEB_PREHEAT_HELPER"
-grep -v 'deneb_status_state_preheat_events' "$MISSING_WEB_PREHEAT_HELPER/web/src/backend_zmq.c" > "$MISSING_WEB_PREHEAT_HELPER/web/src/backend_zmq.tmp"
-mv "$MISSING_WEB_PREHEAT_HELPER/web/src/backend_zmq.tmp" "$MISSING_WEB_PREHEAT_HELPER/web/src/backend_zmq.c"
-expect_failure rejects_missing_web_preheat_helper "$AUDIT" --source "$MISSING_WEB_PREHEAT_HELPER"
-
-WEB_STATUS_BYPASS="$TMP_DIR/source-web-status-bypass"
-write_valid_source "$WEB_STATUS_BYPASS"
-cat >> "$WEB_STATUS_BYPASS/web/src/backend_zmq.c" <<'EOF'
-const char *bad_status_label(void) { return deneb_print_status_label(1, 0, 0, 0); }
-EOF
-expect_failure rejects_web_status_label_bypass "$AUDIT" --source "$WEB_STATUS_BYPASS"
-
-WEB_COMPLETION_BYPASS="$TMP_DIR/source-web-completion-bypass"
-write_valid_source "$WEB_COMPLETION_BYPASS"
-cat >> "$WEB_COMPLETION_BYPASS/web/src/backend_zmq.c" <<'EOF'
-const char *bad_completion(void) { return deneb_print_completion_state_label_with_req(0, 1, 1, "Idle"); }
-EOF
-expect_failure rejects_web_completion_bypass "$AUDIT" --source "$WEB_COMPLETION_BYPASS"
-
-BED_PREHEAT_HARDCODE="$TMP_DIR/source-bed-preheat-hardcode"
-write_valid_source "$BED_PREHEAT_HARDCODE"
-cat > "$BED_PREHEAT_HARDCODE/common/print/printer_status_response.c" <<'EOF'
-const char *bad_bed_preheat(void) { return "\"pre_heat\":{\"active\":false}"; }
-EOF
-expect_failure rejects_bed_preheat_hardcode "$AUDIT" --source "$BED_PREHEAT_HARDCODE"
-
-API_BED_PREHEAT_HARDCODE="$TMP_DIR/source-api-bed-preheat-hardcode"
-write_valid_source "$API_BED_PREHEAT_HARDCODE"
-cat >> "$API_BED_PREHEAT_HARDCODE/web/src/api_printer.c" <<'EOF'
-const char *bad_api_bed_preheat(void) { return "{\"active\":false}"; }
-EOF
-expect_failure rejects_api_bed_preheat_hardcode "$AUDIT" --source "$API_BED_PREHEAT_HARDCODE"
-
-LCD_RAW_GCODE="$TMP_DIR/source-lcd-raw-gcode"
-write_valid_source "$LCD_RAW_GCODE"
-cat >> "$LCD_RAW_GCODE/ui/src/backend_comm.c" <<'EOF'
-const char *bad_lcd_gcode(void) { return "M104 S200"; }
-EOF
-expect_failure rejects_lcd_raw_gcode_literal "$AUDIT" --source "$LCD_RAW_GCODE"
-
-WEB_RAW_GCODE="$TMP_DIR/source-web-raw-gcode"
-write_valid_source "$WEB_RAW_GCODE"
-cat >> "$WEB_RAW_GCODE/web/src/api_printer.c" <<'EOF'
-const char *bad_web_gcode(void) { return "G28 Z"; }
-EOF
-expect_failure rejects_web_raw_gcode_literal "$AUDIT" --source "$WEB_RAW_GCODE"
-
-LCD_PENDING_PATH="$TMP_DIR/source-lcd-pending-path"
-write_valid_source "$LCD_PENDING_PATH"
-cat >> "$LCD_PENDING_PATH/ui/src/backend_comm.c" <<'EOF'
-const char *bad_lcd_pending_path(void) { return "/tmp/deneb-cluster-print-job.json"; }
-EOF
-expect_failure rejects_lcd_pending_path_bypass "$AUDIT" --source "$LCD_PENDING_PATH"
-
-WEB_PENDING_PATH="$TMP_DIR/source-web-pending-path"
-write_valid_source "$WEB_PENDING_PATH"
-cat >> "$WEB_PENDING_PATH/web/src/api_cluster.c" <<'EOF'
-const char *bad_web_pending_path(void) { return DENEB_PENDING_JOB_PATH; }
-EOF
-expect_failure rejects_web_pending_path_bypass "$AUDIT" --source "$WEB_PENDING_PATH"
-
-PYTHON_LAUNCH="$TMP_DIR/source-python-launch"
-write_valid_source "$PYTHON_LAUNCH"
-cat >> "$PYTHON_LAUNCH/web/src/backend_zmq.c" <<'EOF'
-const char *bad_driver = "/usr/bin/python3 /home/cygnus/marlindriver/print_service.py";
-EOF
-expect_failure rejects_python_driver_launch "$AUDIT" --source "$PYTHON_LAUNCH"
+reject_edit missing_doc_row docs/PRINTSVC_INTEGRATION_AUDIT.md \
+    "/REST \`api_printer\`/d"
+reject_append placeholder_doc docs/PRINTSVC_INTEGRATION_AUDIT.md \
+    'TBD'
+reject_edit missing_placement_decision docs/PRINTSVC_INTEGRATION_AUDIT.md \
+    's/Client via shared helpers/missing decision/'
+reject_edit missing_shared_helper web/src/api_print_job.c \
+    '/print_action_dispatch.h/d'
+reject_edit missing_lcd_abort_helper ui/src/backend_comm.c \
+    '/deneb_status_state_has_abort_context/d'
+reject_edit missing_lcd_transition_helper ui/src/backend_comm.c \
+    '/deneb_status_state_transition_from_pair/d'
+reject_edit missing_web_preheat_helper web/src/backend_zmq.c \
+    '/deneb_status_state_preheat_events/d'
+reject_append web_status_label_bypass web/src/backend_zmq.c \
+    'const char *bad_status_label(void) { return deneb_print_status_label(1, 0, 0, 0); }'
+reject_append web_completion_bypass web/src/backend_zmq.c \
+    'const char *bad_completion(void) { return deneb_print_completion_state_label_with_req(0, 1, 1, "Idle"); }'
+# The whole helper is absent here, including its state-rules dependency.
+cp -R "$VALID_SOURCE" "$TMP_DIR/bed-preheat"
+printf '%s\n' 'const char *bad_bed_preheat(void) { return "\"pre_heat\":{\"active\":false}"; }' \
+    > "$TMP_DIR/bed-preheat/common/print/printer_status_response.c"
+expect_failure rejects_replaced_bed_helper "$AUDIT" --source "$TMP_DIR/bed-preheat"
+grep -Fxq 'FAIL: printer status response uses shared state rules' "$TMP_DIR/rejects_replaced_bed_helper.out"
+reject_append api_bed_preheat_hardcode web/src/api_printer.c \
+    'const char *bad_api_bed_preheat(void) { return "{\"active\":false}"; }'
+reject_append lcd_raw_gcode_literal ui/src/backend_comm.c \
+    'const char *bad_lcd_gcode(void) { return "M104 S200"; }'
+reject_append web_raw_gcode_literal web/src/api_printer.c \
+    'const char *bad_web_gcode(void) { return "G28 Z"; }'
+reject_append lcd_pending_path_bypass ui/src/backend_comm.c \
+    'const char *bad_lcd_pending_path(void) { return "/tmp/deneb-cluster-print-job.json"; }'
+reject_append web_pending_path_bypass web/src/api_cluster.c \
+    'const char *bad_web_pending_path(void) { return DENEB_PENDING_JOB_PATH; }'
+reject_append python_driver_launch web/src/backend_zmq.c \
+    'const char *bad_driver = "/usr/bin/python3 /home/cygnus/marlindriver/print_service.py";'
 
 VALID_PACKAGE="$TMP_DIR/package-valid"
 write_valid_package "$VALID_PACKAGE"
-sh "$AUDIT" --package-dir "$VALID_PACKAGE" >/tmp/deneb-integration-audit-selftest-package-valid.log
+sh "$AUDIT" --package-dir "$VALID_PACKAGE" > "$TMP_DIR/package-valid.log"
 echo "PASS: valid package fixture accepted"
 
 MISSING_PACKAGE_TOOL="$TMP_DIR/package-missing-tool"
@@ -236,7 +177,7 @@ expect_failure rejects_missing_package_tool "$AUDIT" --package-dir "$MISSING_PAC
 ARCHIVE_DIR="$TMP_DIR/archive-valid"
 write_valid_package "$ARCHIVE_DIR"
 (cd "$ARCHIVE_DIR" && tar cf "$TMP_DIR/archive-valid.deneb" .)
-sh "$AUDIT" --archive "$TMP_DIR/archive-valid.deneb" >/tmp/deneb-integration-audit-selftest-archive-valid.log
+sh "$AUDIT" --archive "$TMP_DIR/archive-valid.deneb" > "$TMP_DIR/archive-valid.log"
 echo "PASS: valid archive fixture accepted"
 
 echo "deneb-printsvc integration audit selftest passed"
