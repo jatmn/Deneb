@@ -170,8 +170,7 @@ static void leased_history_tests(const deneb_print_history_entry_t *entry)
     assert(!rmdir("card") && !rename("original", "card"));
 
     /* Only the original lease is available. Its lock lasts until release. */
-    assert(!deneb_print_history_append_leased(&lease, entry));
-    assert(acquisitions == acquired);
+    EXPECT_RESULT(deneb_print_history_append_leased(&lease, entry), 0, acquisitions == acquired);
     assert(lease.volume == pin && readers == 1 && fcntl(pin, F_GETFD) >= 0);
     assert(flock(rival, LOCK_EX | LOCK_NB) < 0 && errno == EWOULDBLOCK);
     deneb_sd_release(&lease);
@@ -278,12 +277,10 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     find_one(CORRUPT "*");
     check_file(changed_path, "unrelated");
     assert(!unlink(changed_path));
-    deneb_print_history_read_default_array_or_empty(out, sizeof(out));
-    assert(strstr(out, entry->name));
+    EXPECT_AFTER(deneb_print_history_read_default_array_or_empty(out, sizeof(out)), strstr(out, entry->name));
 
     assert(!truncate(HISTORY, DENEB_PRINT_HISTORY_MAX_BYTES + 1));
-    deneb_print_history_read_default_array_or_empty(out, sizeof(out));
-    assert(!strcmp(out, "[]"));
+    EXPECT_AFTER(deneb_print_history_read_default_array_or_empty(out, sizeof(out)), !strcmp(out, "[]"));
     /* Exchange the oversized source just before the quarantine check. */
     change = SWAP_FILE;
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
@@ -299,8 +296,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     change = LOSE_AFTER_RENAME;
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) == DENEB_HISTORY_UNCERTAIN);
     removed = false;
-    deneb_print_history_read_default_array_or_empty(out, sizeof(out));
-    assert(strstr(out, entry->name));
+    EXPECT_AFTER(deneb_print_history_read_default_array_or_empty(out, sizeof(out)), strstr(out, entry->name));
     assert(!link(HISTORY, "alias"));
     assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     assert(!unlink("alias") && !readers);

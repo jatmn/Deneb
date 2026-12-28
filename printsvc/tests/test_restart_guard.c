@@ -74,8 +74,7 @@ int main(void)
     assert(!ready());
     assert(send_frame("CHECK_COLD<{\"now\":true}", "bad command"));
     const char *cold = "T0:23.5/0.0@0f65535/0 B24.5/0.0@0t1/31\n";
-    sample(cold, false);
-    assert(!ready());
+    EXPECT_AFTER(sample(cold, false), !ready());
     const char *bad[] = {
         "T0:24/0@0\n", "T0:24/0@0 B25@0\n", "T0:24/0@0 B25/0@0 B25/60@0\n",
         "T0:25/0@1 B25/0@0\n", "T0:25/0@0 B25/0@2\n", "T0:0/0@0 B25/0@0\n",
@@ -83,8 +82,7 @@ int main(void)
         "T0:25/0@0 B25/55@0\n", "T0:25/0@0 B25/0@0\nok\n"
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
-        sample(bad[i], true);
-        assert(!ready());
+        EXPECT_AFTER(sample(bad[i], true), !ready());
     }
     /* The same displayed readings can have different CHECK_COLD results. */
     const char *rounded[] = {
@@ -99,12 +97,10 @@ int main(void)
         assert(strstr(payload, "\"headTcur\":50.0,") && strstr(payload, "\"bedTcur\":50.0,"));
         assert(ready() == (i == 0));
     }
-    sample(cold, true);
-    assert(ready());
+    EXPECT_AFTER(sample(cold, true), ready());
     svc.status.material_sample_ms -= DENEB_STATUS_STALE_MS;
     assert(!ready());
-    sample(cold, true);
-    assert(ready());
+    EXPECT_AFTER(sample(cold, true), ready());
     queue = DENEB_PENDING_JOB_UNTRACKED;
     assert(!ready());
     queue = DENEB_PENDING_JOB_TRACKED;
@@ -145,8 +141,7 @@ int main(void)
     start_probe();
     assert(write(wire[1], "\0\n", 2) == 2);
     assert(deneb_print_service_poll_motion(&svc) < 0);
-    reply_to_probe(cold, true);
-    assert(!ready());
+    EXPECT_AFTER(reply_to_probe(cold, true), !ready());
     sample(cold, true);
     int lock = deneb_background_action_exclusive(DENEB_MAINTENANCE_LOCK);
     assert(lock >= 0 && ready());

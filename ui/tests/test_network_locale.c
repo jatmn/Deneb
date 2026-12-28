@@ -446,10 +446,8 @@ static void read_store(const char *directory, const char *package, char text[102
 static void expect_store(const char *package, const char *saved, const char *staged)
 {
     char text[1024];
-    read_store("config", package, text);
-    assert(!strcmp(text, saved));
-    read_store("staged", package, text);
-    assert(!strcmp(text, staged));
+    EXPECT_AFTER(read_store("config", package, text), !strcmp(text, saved));
+    EXPECT_AFTER(read_store("staged", package, text), !strcmp(text, staged));
 }
 
 /* Fail to save each package in turn, then to change the running name. The
@@ -575,8 +573,7 @@ int main(void)
     expect_uci_call("2|add_list|" EXPECTED_ETH ".dns=192.0.2.54\n");
     char status[80];
     assert(eth_setup_is_static());
-    eth_setup_get_status(status, sizeof(status));
-    assert(!strcmp(status, "wire (static)"));
+    EXPECT_AFTER(eth_setup_get_status(status, sizeof(status)), !strcmp(status, "wire (static)"));
 
     /* Neither a preexisting interface edit nor one staged during the reset
      * should be saved or discarded by the touchscreen. */
@@ -620,11 +617,9 @@ int main(void)
     start(reset_eth_cb);
     reset_eth_cb(NULL); /* A second tap cannot replace the pending job. */
     finish("Ethernet reset to DHCP");
-    read_store("config", "network", after);
-    assert(strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
+    EXPECT_AFTER(read_store("config", "network", after), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
     assert(!eth_setup_is_static());
-    eth_setup_get_status(status, sizeof(status));
-    assert(!strcmp(status, "wire (DHCP)"));
+    EXPECT_AFTER(eth_setup_get_status(status, sizeof(status)), !strcmp(status, "wire (DHCP)"));
     expect_uci_call("2|set|" EXPECTED_ETH ".hostname=\n");
     expect_uci_call("2|set|" EXPECTED_ETH ".ipaddr=\n");
     expect_uci_call("2|commit|network\n");
@@ -638,8 +633,7 @@ int main(void)
     run_action(import_eth_cb, "New Ethernet 192.0.2.81");
     fail_network_reload = true;
     run_action(reset_eth_cb, "Ethernet saved. Network restart failed.");
-    read_store("config", "network", after);
-    assert(strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
+    EXPECT_AFTER(read_store("config", "network", after), strstr(after, EXPECTED_ETH ".proto=dhcp\n"));
     assert(!eth_setup_is_static());
     fail_network_reload = false;
 

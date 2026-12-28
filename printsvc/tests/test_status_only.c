@@ -8,6 +8,10 @@
 #include <math.h>
 #include <sys/socket.h>
 
+/* A normal poll may update the link without publishing a new status. */
+#define EXPECT_MONITOR(monitor, service, at, published, effect) \
+    EXPECT_SERVICE(service, !!deneb_status_monitor_poll((monitor), (service), (at), false) == (published), effect)
+
 static void expect_quiet(int fd)
 {
     char c;
@@ -54,8 +58,7 @@ static void expect_offline(deneb_print_service_t *svc)
      * partial first reply must stay hidden until the monitor is live. */
     deneb_backend_status_state_t screen = {0};
     char retained[128] = "";
-    APPLY_SNAPSHOT(screen, frame + 6, retained, 0);
-    assert(screen.connected && screen.has_error);
+    EXPECT_AFTER(APPLY_SNAPSHOT(screen, frame + 6, retained, 0), screen.connected && screen.has_error);
     assert(screen.nozzle_temp_missing && screen.bed_temp_missing);
 }
 
@@ -79,12 +82,10 @@ static void test_reconnect(void)
     expect_offline(&svc);
     const int deadlines[] = {1000, 3000, 7000, 15000, 23000};
     for (unsigned i = 0; i < sizeof(deadlines) / sizeof(deadlines[0]); i++) {
-        assert(!deneb_status_monitor_poll(&monitor, &svc, deadlines[i] - 1, false));
-        assert(opens == i + 1);
+        EXPECT_MONITOR(&monitor, &svc, deadlines[i] - 1, false, opens == i + 1);
         if (i + 1 == sizeof(deadlines) / sizeof(deadlines[0]))
             break;
-        assert(!deneb_status_monitor_poll(&monitor, &svc, deadlines[i], false));
-        assert(!svc.serial_ready);
+        EXPECT_MONITOR(&monitor, &svc, deadlines[i], false, !svc.serial_ready);
     }
 
     int peer = prepare_link();
@@ -92,8 +93,7 @@ static void test_reconnect(void)
     /* Only one request until the first answer: the number may be wrong. */
     assert(svc.serial_ready && deneb_flow_inflight(&svc.flow) == 1);
     report(peer, "ok\nT0:23.5\n");
-    assert(!deneb_status_monitor_poll(&monitor, &svc, 23100, false));
-    assert(deneb_flow_inflight(&svc.flow) == 3);
+    EXPECT_MONITOR(&monitor, &svc, 23100, false, deneb_flow_inflight(&svc.flow) == 3);
     assert(svc.status.head_report_count == 1 && isnan(svc.status.head_report_target));
     expect_offline(&svc);
     report(peer, "B21.0/0.0@0\n");
@@ -110,10 +110,8 @@ static void test_reconnect(void)
     assert(!svc.serial_ready && svc.serial.fd == -1);
     assert(deneb_flow_inflight(&svc.flow) == 0 && svc.status.head_t_cur == 0);
     peer = prepare_link();
-    assert(!deneb_status_monitor_poll(&monitor, &svc, 24299, false));
-    assert(!svc.serial_ready);
-    assert(!deneb_status_monitor_poll(&monitor, &svc, 24300, false));
-    assert(svc.serial_ready);
+    EXPECT_MONITOR(&monitor, &svc, 24299, false, !svc.serial_ready);
+    EXPECT_MONITOR(&monitor, &svc, 24300, false, svc.serial_ready);
     expect_offline(&svc);
     report(peer, "ok\nB:20 /0\n");
     assert(!deneb_status_monitor_poll(&monitor, &svc, 24400, false));
@@ -125,22 +123,18 @@ static void test_reconnect(void)
 
     /* Head-only updates cannot keep a stale bed reading alive. */
     report(peer, "T:24 /0\n");
-    assert(deneb_status_monitor_poll(&monitor, &svc, 29400, false));
-    assert(!svc.serial_ready);
+    EXPECT_MONITOR(&monitor, &svc, 29400, true, !svc.serial_ready);
     expect_offline(&svc);
     close(peer);
     peer = prepare_link();
-    assert(!deneb_status_monitor_poll(&monitor, &svc, 30400, false));
-    assert(svc.serial_ready);
-    assert(!deneb_status_monitor_poll(&monitor, &svc, 30500, true));
-    assert(!svc.serial_ready);
+    EXPECT_MONITOR(&monitor, &svc, 30400, false, svc.serial_ready);
+    EXPECT_SERVICE(&svc, !deneb_status_monitor_poll(&monitor, &svc, 30500, true), !svc.serial_ready);
     expect_offline(&svc);
     close(peer);
 
     peer = prepare_link();
     report(peer, "Error:Thermal runaway\n");
-    assert(deneb_status_monitor_poll(&monitor, &svc, 32500, false));
-    assert(!svc.serial_ready && svc.status.fault);
+    EXPECT_MONITOR(&monitor, &svc, 32500, true, !svc.serial_ready && svc.status.fault);
     expect_fault_snapshot(&svc.status, true, true);
     unsigned before = opens;
     assert(!deneb_status_monitor_poll(&monitor, &svc, 60000, false));
@@ -162,8 +156,7 @@ static void test_controller_identity(void)
     assert(deneb_print_service_poll_motion(&svc) > 0);
     assert(recv(peer, startup, sizeof(startup), MSG_WAITALL) == sizeof(startup));
     report(peer, "FIRMWARE_NAME:Marlin\nok\nok\nok\n");
-    assert(deneb_print_service_poll_motion(&svc) > 0);
-    assert(!strcmp(svc.status.firmware, "Marlin") && !svc.status.pcb_id_valid);
+    EXPECT_MOTION_PROGRESS(&svc, !strcmp(svc.status.firmware, "Marlin") && !svc.status.pcb_id_valid);
     assert(svc.firmware_probe_pending);
     svc.firmware_probe_ticks = 19;
     svc.gcode_queue_active = 1;
@@ -229,8 +222,7 @@ int main(void)
 
     const char report[] = "T:23.5 /0.0 B:21.0 /0.0\n";
     assert(write(wire[1], report, sizeof(report) - 1) == sizeof(report) - 1);
-    assert(deneb_print_service_poll_motion(&svc) > 0);
-    assert(svc.status.head_t_cur == 23.5f && svc.status.bed_t_cur == 21.0f);
+    EXPECT_MOTION_PROGRESS(&svc, svc.status.head_t_cur == 23.5f && svc.status.bed_t_cur == 21.0f);
 
     deneb_flow_clear_inflight(&svc.flow);
     unsigned next = svc.flow.next_sequence;
@@ -243,8 +235,7 @@ int main(void)
 
     const char fault[] = "Error:Thermal runaway\nResend: 0\n";
     assert(write(wire[1], fault, sizeof(fault) - 1) == sizeof(fault) - 1);
-    assert(deneb_print_service_poll_motion(&svc) < 0);
-    assert(svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
+    EXPECT_MOTION_ERROR(&svc, svc.status.fault && svc.status.state == DENEB_PRINT_STATE_ERROR);
     expect_fault_snapshot(&svc.status, false, false);
     deneb_status_t partial = svc.status;
     partial.head_report_count = 0;

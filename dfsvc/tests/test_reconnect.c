@@ -109,8 +109,7 @@ static void reconnect_cycles(void *input, void *output)
     for (int i = 0; i < 256; ++i) {
         char *bridge = fixture_text(48, "deneb/df-bridge/%d", 1000 + i);
         publish_request(output, bridge, CONNECT_SERVICE "@execute|D1");
-        wait_for_retry(input, input, 1, &want, &requested);
-        assert(want && requested);
+        EXPECT_AFTER(wait_for_retry(input, input, 1, &want, &requested), want && requested);
         expect_reply(output, bridge);
 
         check_status_write(DF_STATE_RECONNECTING, "state=reconnecting\n");
@@ -120,8 +119,7 @@ static void reconnect_cycles(void *input, void *output)
             check_status_write(DF_STATE_CONNECTED, "state=connected\n");
 
         publish_request(output, bridge, DISCONNECT_SERVICE "@execute|D1");
-        wait_for_retry(input, input, 1, &want, &requested);
-        assert(!want && !requested);
+        EXPECT_AFTER(wait_for_retry(input, input, 1, &want, &requested), !want && !requested);
         expect_reply(output, bridge);
         check_status_write(DF_STATE_DISCONNECTED, "state=disconnected\n");
         assert(count_fd_entries(false) == baseline);
@@ -258,8 +256,7 @@ int main(void)
         connect_after_failure();
 
         /* Unchanged state after a successful write must skip rewriting. */
-        write_status_file(DF_STATE_CONNECTED, "");
-        assert(g_status_close_count == 3);
+        EXPECT_AFTER(write_status_file(DF_STATE_CONNECTED, ""), g_status_close_count == 3);
 
 #ifdef DENEB_IMAGE_STORAGE
         /* The live link survives cached publications but drops at the

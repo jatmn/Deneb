@@ -20,8 +20,7 @@ static deneb_print_service_t svc;
 static deneb_backend_status_state_t report(void)
 {
     static deneb_backend_status_state_t seen;
-    fake_observe(&svc, &seen, NULL);
-    assert(seen.heat_off_id == svc.status.heat_off_id);
+    EXPECT_AFTER(fake_observe(&svc, &seen, NULL), seen.heat_off_id == svc.status.heat_off_id);
     return seen;
 }
 
@@ -82,8 +81,7 @@ static void expect_off(long long idle, double nozzle, double bed)
     assert(f.target[0] == nozzle && f.target[1] == bed && !report().heat_off_id);
     assert(svc.status.state == DENEB_PRINT_STATE_MANUAL_HEATING);
     size_t from = f.count;
-    run(20 * STEP);
-    assert(!f.target[0] && !f.target[1] && f.count == from + 2);
+    EXPECT_AFTER(run(20 * STEP), !f.target[0] && !f.target[1] && f.count == from + 2);
     assert(!strcmp(f.log[from], "M104 S0") && !strcmp(f.log[from + 1], "M140 S0"));
     assert(svc.status.state == DENEB_PRINT_STATE_IDLE && !svc.status.fault);
     deneb_backend_status_state_t seen = report();
@@ -114,8 +112,7 @@ static void test_targets(void)
     set("M107");
     set("M142 w100");
     /* In one request these are a queue, but still no use of the heat. */
-    set("M106 S100\",\"M142 w50");
-    assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
+    EXPECT_AFTER(set("M106 S100\",\"M142 w50"), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     expect_off(20 * MINUTE + 20 * STEP, 200, 60);
     assert(report().heat_off_id > first);
     fake_stop(&f, &svc);
@@ -137,8 +134,7 @@ static void test_confirmation(void)
         f.lost = trouble[i].lost;
         f.unheard = trouble[i].unheard;
         broken_writes = trouble[i].broken;
-        run(40 * STEP);
-        assert(!f.lost && !f.unheard && !broken_writes);
+        EXPECT_AFTER(run(40 * STEP), !f.lost && !f.unheard && !broken_writes);
         assert(!f.target[0] && !f.target[1] && report().heat_off_id);
         assert(svc.status.state == DENEB_PRINT_STATE_IDLE);
         /* The printer works as before. */
@@ -157,8 +153,7 @@ static void test_confirmation(void)
     assert(svc.status.state == DENEB_PRINT_STATE_ERROR && !svc.status.heat_off_id);
     assert(!strcmp(svc.status.error.category, "serial"));
     unsigned sent = svc.flow.sent_count;
-    run(10 * MINUTE);
-    assert(svc.flow.sent_count == sent && !svc.status.heat_off_id);
+    EXPECT_AFTER(run(10 * MINUTE), svc.flow.sent_count == sent && !svc.status.heat_off_id);
     fake_stop(&f, &svc);
 }
 
@@ -238,10 +233,8 @@ static void test_material(void)
     run(29 * MINUTE);
     material("feed", 210, 210);
     run(29 * MINUTE + 50 * STEP);
-    material("unload", 210, 210);
-    assert(svc.gcode_queue_active);
-    run(30 * STEP);
-    assert(svc.gcode_queue_active && f.target[0] == 210);
+    EXPECT_AFTER(material("unload", 210, 210), svc.gcode_queue_active);
+    EXPECT_AFTER(run(30 * STEP), svc.gcode_queue_active && f.target[0] == 210);
     while (svc.gcode_queue_active)
         run(STEP);
     assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE);
@@ -260,8 +253,7 @@ static void test_material(void)
     from = f.count;
     double fed = f.fed;
     material("load", 210, 210);
-    run(MINUTE);
-    assert(svc.gcode_queue_active && f.target[0] == 210);
+    EXPECT_AFTER(run(MINUTE), svc.gcode_queue_active && f.target[0] == 210);
     while (svc.gcode_queue_active)
         run(STEP);
     assert(svc.status.manual_state == DENEB_MANUAL_COMPLETE && !f.target[0]);
@@ -317,8 +309,7 @@ static void test_job(void)
         run(STEP);
     assert(fake_find(&f, 0, "G1 X20") < f.count && !report().heat_off_id);
     fake_send_ok(&svc, "PAUSE<{}");
-    run(180 * MINUTE);
-    assert(svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[1] == 60);
+    EXPECT_AFTER(run(180 * MINUTE), svc.status.state == DENEB_PRINT_STATE_PAUSED && f.target[1] == 60);
     assert(!report().heat_off_id);
     fake_stop(&f, &svc);
     assert(!unlink(path));

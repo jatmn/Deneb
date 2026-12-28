@@ -73,8 +73,7 @@ static void bounds(lv_obj_t *panel)
     for (uint32_t i = 0; i < lv_obj_get_child_count(panel); ++i) {
         lv_obj_t *obj = lv_obj_get_child(panel, i);
         lv_area_t a;
-        lv_obj_get_coords(obj, &a);
-        assert(a.x1 >= 0 && a.y1 >= 0 && a.x2 < 320 && a.y2 < 240);
+        EXPECT_AFTER(lv_obj_get_coords(obj, &a), a.x1 >= 0 && a.y1 >= 0 && a.x2 < 320 && a.y2 < 240);
         if (!lv_obj_check_type(obj, &lv_button_class)) continue;
         assert(lv_obj_get_width(obj) >= 30 && lv_obj_get_height(obj) >= 30);
         for (uint32_t j = 0; j < i; ++j) {
@@ -118,13 +117,11 @@ int main(void)
     memset(expected, 'W', 32);
     for (int i = 0; i < 33; ++i) tap(panel, "W");
     bounds(panel);
-    tap(panel, LV_SYMBOL_OK);
-    assert(callbacks == 1);
+    EXPECT_AFTER(tap(panel, LV_SYMBOL_OK), callbacks == 1);
 
     panel = open_editor(parent, true);
     for (int i = 0; i < 8; ++i) tap(panel, "");
-    tap(panel, LV_SYMBOL_OK);
-    assert(callbacks == 1);
+    EXPECT_AFTER(tap(panel, LV_SYMBOL_OK), callbacks == 1);
     for (int i = 0; i < 8; ++i) tap(panel, LV_SYMBOL_BACKSPACE);
     for (int i = 0; i < 7; ++i) tap(panel, "x");
     assert(lv_obj_is_disabled(find(panel, LV_SYMBOL_OK)));
@@ -136,18 +133,15 @@ int main(void)
     memset(expected + 8, '&', 55);
     for (int i = 0; i < 56; ++i) tap(panel, "&");
     bounds(panel);
-    tap(panel, LV_SYMBOL_OK);
-    assert(callbacks == 2);
+    EXPECT_AFTER(tap(panel, LV_SYMBOL_OK), callbacks == 2);
     expected[0] = 0;
     panel = open_editor(parent, true);
     tap(panel, "x");
-    tap(panel, LV_SYMBOL_CLOSE);
-    assert(callbacks == 3);
+    EXPECT_AFTER(tap(panel, LV_SYMBOL_CLOSE), callbacks == 3);
     lv_obj_t *owner = lv_obj_create(parent);
     panel = open_editor(owner, true);
     tap(panel, "y");
-    lv_obj_delete(owner);
-    assert(!editor && callbacks == 3 && !lv_obj_get_child_count(parent));
+    EXPECT_AFTER(lv_obj_delete(owner), !editor && callbacks == 3 && !lv_obj_get_child_count(parent));
     fb_driver_deinit();
     lv_deinit();
     return 0;

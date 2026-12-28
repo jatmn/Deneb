@@ -98,8 +98,7 @@ static void test_update_records(int dir)
     /* Without the image's version file nothing is shown or recorded. */
     assert(!unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0));
     assert(deneb_update_notice_read(dir, &n) == 0);
-    assert(deneb_update_notice_check(dir, &n) == 0);
-    assert(exists(dir, DENEB_UPDATE_NOTICE_NAME));
+    EXPECT_RESULT(deneb_update_notice_check(dir, &n), 0, exists(dir, DENEB_UPDATE_NOTICE_NAME));
     expect_booted(dir, "1.1.0");
 
     /* Dismissal removes it for good. */
@@ -380,15 +379,12 @@ static void test_plate(void)
     assert(!strcmp(lv_label_get_text(msg), locale_get("plate.cool")));
     state.bed_temp_cur = 35;
     state.nozzle_temp_missing = true;
-    screen_plate.refresh();
-    assert(lv_obj_has_state(btn, LV_STATE_DISABLED));
+    EXPECT_AFTER(screen_plate.refresh(), lv_obj_has_state(btn, LV_STATE_DISABLED));
     state.nozzle_temp_missing = false;
     state.nozzle_temp_set = 100;
-    screen_plate.refresh();
-    assert(lv_obj_has_state(btn, LV_STATE_DISABLED));
+    EXPECT_AFTER(screen_plate.refresh(), lv_obj_has_state(btn, LV_STATE_DISABLED));
     state.nozzle_temp_set = 0;
-    screen_plate.refresh();
-    assert(!lv_obj_has_state(btn, LV_STATE_DISABLED));
+    EXPECT_AFTER(screen_plate.refresh(), !lv_obj_has_state(btn, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(msg), locale_get("plate.inspect")));
     /* A service that has just started still ends the moves of the last job.
      * It would refuse, also on a tap before the next refresh. */
@@ -396,12 +392,10 @@ static void test_plate(void)
     EXPECT_CLICK(btn, !sends && lv_obj_has_state(btn, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(msg), locale_get("status.wait")));
     state.nozzle_temp_cur = 180;
-    screen_plate.refresh();
-    assert(!strcmp(lv_label_get_text(msg), locale_get("plate.cool")));
+    EXPECT_AFTER(screen_plate.refresh(), !strcmp(lv_label_get_text(msg), locale_get("plate.cool")));
     state.nozzle_temp_cur = 37;
     strcpy(state.current_req, DENEB_PRINT_REQ_IDLE);
-    screen_plate.refresh();
-    assert(!lv_obj_has_state(btn, LV_STATE_DISABLED));
+    EXPECT_AFTER(screen_plate.refresh(), !lv_obj_has_state(btn, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(msg), locale_get("plate.inspect")));
     /* A new service, heater target or loss of status between refresh and tap. */
     state.connected = false;
@@ -429,8 +423,7 @@ static void test_plate(void)
     EXPECT_CLICK(btn, !sends && !plate_screen_poll("plate.title") && pops == 1);
     state.connected = true;
     state.last_update_ms = lv_tick_get();
-    screen_plate.refresh();
-    assert(!lv_obj_has_state(btn, LV_STATE_DISABLED));
+    EXPECT_AFTER(screen_plate.refresh(), !lv_obj_has_state(btn, LV_STATE_DISABLED));
     expected_cmd = "PLATE_CLEAR";
     expected_args = "{\"id\":\"18446744073709551614\"}";
     send_reply(btn, -1, 1, 1);

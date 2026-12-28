@@ -132,8 +132,7 @@ static void hold(void)
     assert(svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_RUNNING);
     /* The controller still answers, so the shown temperature stays live. */
     assert(deneb_print_service_poll_motion(&svc) >= 0); /* the queue had its turn */
-    measured("T0:211/210\n");
-    assert(svc.status.head_t_cur == 211 && svc.status.material_sample_ms);
+    EXPECT_AFTER(measured("T0:211/210\n"), svc.status.head_t_cur == 211 && svc.status.material_sample_ms);
 }
 
 static void drain(void)
@@ -207,8 +206,7 @@ static void check_park(const char *dir)
 
     /* Homing is under way: the nozzle stays cold and Stop still works. */
     sent_lines();
-    assert(!action("set", 210, 0));
-    assert(panel_phase() == DENEB_MATERIAL_PHASE_PARK);
+    EXPECT_RESULT(action("set", 210, 0), 0, panel_phase() == DENEB_MATERIAL_PHASE_PARK);
     assert(!svc.status.head_t_set);
     assert(!deneb_gcode_control_poll(&svc));
     ack(); /* G90 */
@@ -217,8 +215,7 @@ static void check_park(const char *dir)
     const char *sent = sent_lines();
     assert(strstr(sent, "G28 Z") && !strstr(sent, "G28 X") && !strstr(sent, "M104"));
     assert(panel_phase() == DENEB_MATERIAL_PHASE_PARK);
-    cancel(true);
-    assert(!panel_phase());
+    EXPECT_AFTER(cancel(true), !panel_phase());
     sent = sent_lines();
     assert(strstr(sent, "M401") && strstr(sent, "M104 S0") && !strstr(sent, "M104 S210"));
     assert(!strstr(sent, "G28 X"));
@@ -232,8 +229,7 @@ static void check_park(const char *dir)
 
     /* The head stays in front, so another target needs no second homing. */
     assert(!action("set", 220, 210));
-    drain();
-    assert(!strstr(sent_lines(), "G28") && svc.status.head_t_set == 220);
+    EXPECT_AFTER(drain(), !strstr(sent_lines(), "G28") && svc.status.head_t_set == 220);
     heat();
     sent_lines();
 
@@ -272,8 +268,7 @@ static void check_park(const char *dir)
         in_order(sent_lines(), park);
         if (late < 2) {
             assert(!deneb_print_service_poll_motion(&svc));
-            measured(late ? "T0:190/210\n" : "T0:211/210\n");
-            assert(!strstr(sent_lines(), "G1 E"));
+            EXPECT_AFTER(measured(late ? "T0:190/210\n" : "T0:211/210\n"), !strstr(sent_lines(), "G1 E"));
         } else {
             svc.material_parked_ms -= DENEB_STATUS_STALE_MS;
         }
@@ -281,8 +276,7 @@ static void check_park(const char *dir)
             assert(deneb_gcode_control_poll(&svc) < 0 && !strstr(sent_lines(), "G1 E"));
             assert(svc.status.manual_state == DENEB_MANUAL_ERROR);
         } else {
-            drain();
-            assert(strstr(sent_lines(), "G1 E1 F60"));
+            EXPECT_AFTER(drain(), strstr(sent_lines(), "G1 E1 F60"));
         }
     }
 
@@ -358,8 +352,7 @@ static void check_occupied_plate(void)
         assert(!svc.gcode_queue_active && !*sent_lines() && svc.status.head_t_set == 210);
     }
     assert(!action("set", 0, 210));
-    ack();
-    assert(strstr(sent_lines(), "M104 S0") && !svc.status.head_t_set);
+    EXPECT_AFTER(ack(), strstr(sent_lines(), "M104 S0") && !svc.status.head_t_set);
     assert(action("set", 210, 0) < 0 && !*sent_lines());
     svc.plate_restore_failed = false;
 }
@@ -388,8 +381,7 @@ static void check_load_end(void)
         sent_lines();
         if (done) {
             uint64_t id = svc.status.manual_id;
-            assert(!action("finish", 210, 210));
-            assert(svc.status.manual_id == id && !panel_phase());
+            EXPECT_RESULT(action("finish", 210, 210), 0, svc.status.manual_id == id && !panel_phase());
             assert(action("finish", 210, 210) < 0);
         } else {
             svc.material_drain_ms = 1; /* the planned time is over */
@@ -402,8 +394,7 @@ static void check_load_end(void)
         }
         /* The controller wrote this before it read M104 S0. The page that
          * waits for the end must not take the old target for a hot nozzle. */
-        sample("T0:209/210\n");
-        assert(svc.gcode_queue_active && svc.status.head_t_set == 210);
+        EXPECT_AFTER(sample("T0:209/210\n"), svc.gcode_queue_active && svc.status.head_t_set == 210);
         drain();
         const char *sent = sent_lines();
         end[0] = done ? "M401" : "M400";
@@ -534,8 +525,7 @@ int main(int argc, char **argv)
     assert(action("set", 0, 210) < 0 && action("load", 210, 210) < 0);
     hold();
     svc.material_drain_ms = 1; /* the planned time is over */
-    drain();
-    assert(strstr(sent_lines(), "M400"));
+    EXPECT_AFTER(drain(), strstr(sent_lines(), "M400"));
     uint64_t prior = svc.status.manual_id;
     unsigned sent = svc.flow.sent_count;
     assert(submit(retry) < 0);
@@ -561,8 +551,7 @@ int main(int argc, char **argv)
     };
     for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
         set_nozzle(tools, sizes[i][0]);
-        assert(!action("load", 210, 210));
-        assert(!strcmp(svc.gcode_queue[3], sizes[i][1]));
+        EXPECT_RESULT(action("load", 210, 210), 0, !strcmp(svc.gcode_queue[3], sizes[i][1]));
         hold();
         svc.material_drain_ms = 1;
         drain();
@@ -593,8 +582,7 @@ int main(int argc, char **argv)
     assert(deneb_gcode_control_poll(&svc) < 0 && !*sent_lines());
     assert(!svc.gcode_queue_active && svc.status.manual_state == DENEB_MANUAL_ERROR);
     assert(action("set", 0, 190) < 0);
-    assert(!action("set", 0, 210));
-    assert(!svc.status.head_t_set);
+    EXPECT_RESULT(action("set", 0, 210), 0, !svc.status.head_t_set);
     close(wire[0]);
     close(wire[1]);
     char *uci = fixture_text(64, "%s/uci", tools);

@@ -399,6 +399,15 @@ static void reset_fixture(uint64_t start, uint32_t duration,
     prompt_evaluated = false;
 }
 
+#define EXPECT_LOOP(effect) do { \
+    run_main_loop(); \
+    if (!(effect)) { \
+        fprintf(stderr, "%s:%d: after %llu ms, %u polls, %u sleeps, expected %s\n", \
+                __FILE__, __LINE__, (unsigned long long)(now_ms - start_ms), status_polls, sleeps, #effect); \
+        abort(); \
+    } \
+} while (0)
+
 int main(void)
 {
     check_log_header();
@@ -412,8 +421,7 @@ int main(void)
     };
     for (size_t i = 0; i < sizeof(periods) / sizeof(*periods); ++i) {
         reset_fixture(periods[i].start, periods[i].duration, 8, periods[i].cost);
-        run_main_loop();
-        assert(sleeps == periods[i].waits && status_polls == periods[i].polls && conflict_checks == 1);
+        EXPECT_LOOP(sleeps == periods[i].waits && status_polls == periods[i].polls && conflict_checks == 1);
     }
 
     /* Without a ready LVGL timer the conflict deadline can beat the
@@ -421,16 +429,14 @@ int main(void)
     for (int pending = 0; pending <= 1; ++pending) {
         reset_fixture(4000, 1008, LV_NO_TIMER_READY, 5);
         notice_waiting = pending;
-        run_main_loop();
-        assert(status_polls == 21 && conflict_checks == 2 && conflict_prompts == 1);
+        EXPECT_LOOP(status_polls == 21 && conflict_checks == 2 && conflict_prompts == 1);
         assert(prompt_evaluated && !cleared && notice_checks == 1 && notice_prompts == pending);
     }
 
     /* A visible notice gets a dismissal check when no conflict takes priority. */
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
     notice_prompts = 1;
-    run_main_loop();
-    assert(cleared && !notice_checks && !conflict_prompts);
+    EXPECT_LOOP(cleared && !notice_checks && !conflict_prompts);
 
     /* A busy card at startup is tried again a second later, until there is
      * an answer or no attempt is left. */
@@ -443,8 +449,7 @@ int main(void)
         card_retries = cards[i].left;
         card = cards[i].answer;
         card_attempts = 0;
-        run_main_loop();
-        assert(conflict_checks == 2 && card_attempts == cards[i].attempts);
+        EXPECT_LOOP(conflict_checks == 2 && card_attempts == cards[i].attempts);
         assert(card_retries == cards[i].after);
     }
 
@@ -455,20 +460,17 @@ int main(void)
     card = DENEB_SD_UNKNOWN;
     card_attempts = 0;
     card_slow = true;
-    run_main_loop();
-    assert(status_polls == 21 && conflict_checks == 2);
+    EXPECT_LOOP(status_polls == 21 && conflict_checks == 2);
     assert(!card_worker && card_attempts == 1 && card_retries == 4);
     card_slow = false;
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
-    run_main_loop();
-    assert(card_attempts == 2 && card_retries == 3);
+    EXPECT_LOOP(card_attempts == 2 && card_retries == 3);
     card_retries = 0;
 
     /* An open fault page holds back the plate, conflict and notice pages. */
     reset_fixture(4000, 1050, LV_NO_TIMER_READY, 0);
     fault_open = notice_waiting = true;
-    run_main_loop();
-    assert(fault_checks == 2 && !plate_checks && !conflict_checks && !notice_checks);
+    EXPECT_LOOP(fault_checks == 2 && !plate_checks && !conflict_checks && !notice_checks);
     fault_open = false;
 
     /* Setup, factory reset and a running installation keep the screen. */
@@ -477,22 +479,19 @@ int main(void)
         page = kept[i];
         setup_active = i == 0;
         reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
-        run_main_loop();
-        assert(!fault_checks && !plate_checks);
+        EXPECT_LOOP(!fault_checks && !plate_checks);
     }
     /* The Stop question closes once its job is over, before a fault page
      * can cover it. The fault then opens at once. */
     page = "stop.title";
     fault_open = true;
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
-    run_main_loop();
-    assert(stop_checks == 1 && !page && fault_checks == 1 && !notice_checks);
+    EXPECT_LOOP(stop_checks == 1 && !page && fault_checks == 1 && !notice_checks);
     /* So does the mismatch page after an answer from another client. */
     page = "print_conflict.title";
     answered_checks = 0;
     reset_fixture(4000, 50, LV_NO_TIMER_READY, 0);
-    run_main_loop();
-    assert(answered_checks == 1 && !page && fault_checks == 1 && !notice_checks);
+    EXPECT_LOOP(answered_checks == 1 && !page && fault_checks == 1 && !notice_checks);
     fault_open = false;
 
     /* Event-driven mode wakes immediately from poll() on readable touch input. */
@@ -503,8 +502,7 @@ int main(void)
     panel.connected = true;
     startup_sound = true;
     reset_fixture(5000, 50, LV_NO_TIMER_READY, 0);
-    run_main_loop();
-    assert(!startup_sound && !chimes); /* No touch device. */
+    EXPECT_LOOP(!startup_sound && !chimes); /* No touch device. */
     test_touch_fd = pfd[0];
     for (int i = 0; i < 5; ++i) {
         assert(write(pfd[1], "t", 1) == 1);
@@ -514,8 +512,7 @@ int main(void)
         panel.has_error = i == 1;
         notice_waiting = i == 2;
         startup_sound = true;
-        run_main_loop();
-        assert(chimes == (i == 4));
+        EXPECT_LOOP(chimes == (i == 4));
     }
     assert(!startup_sound);
     assert(write(pfd[1], "t", 1) == 1);
@@ -523,16 +520,14 @@ int main(void)
     test_touch_fd = pfd[0];
     test_zmq_fd = -1;
     touch_services = 0;
-    run_main_loop();
-    assert(touch_services == 1 && sleeps == 0);
+    EXPECT_LOOP(touch_services == 1 && sleeps == 0);
     test_touch_fd = -1;
 
     /* Event-driven mode also wakes immediately from poll() on readable ZMQ status fd. */
     assert(write(pfd[1], "z", 1) == 1);
     reset_fixture(6000, 5000, LV_NO_TIMER_READY, 0);
     test_zmq_fd = pfd[0];
-    run_main_loop();
-    assert(status_polls == 2 && sleeps == 0);
+    EXPECT_LOOP(status_polls == 2 && sleeps == 0);
 
     /* First connected report 50 ms after the initial prompt check.
      * Interrupted print, pending conflict, a busy report followed by an
@@ -548,8 +543,7 @@ int main(void)
         chimes = 0;
         size_t size = strlen(reports[i]);
         assert(write(pfd[1], reports[i], size) == (ssize_t)size);
-        run_main_loop();
-        assert(!startup_sound && chimes == (i == 3 || i == 4) && status_polls == size + 1);
+        EXPECT_LOOP(!startup_sound && chimes == (i == 3 || i == 4) && status_polls == size + 1);
         assert(!panel.is_printing && backend_print_start_allowed());
         assert(notice_prompts == (i == 0 || i == 5) && conflict_prompts == (i == 1));
     }
@@ -573,15 +567,12 @@ int main(void)
     uint64_t start = UINT32_MAX - 100;
     statm = "4096 1024 0 0 0 0 0\n";
     reset_fixture(start, 251, 1, 250);
-    run_main_loop();
-    assert(samples == 1 && logged("slow status 250 ms") && logged(NULL));
+    EXPECT_LOOP(samples == 1 && logged("slow status 250 ms") && logged(NULL));
     reset_fixture(start + 300, 251, 1, 250);
-    run_main_loop();
-    assert(samples == 1 && logged(NULL));
+    EXPECT_LOOP(samples == 1 && logged(NULL));
     statm = "4096 1152 0 0 0 0 0\n";
     reset_fixture(start + 60000, 251, 1, 250);
-    run_main_loop();
-    assert(samples == 2 && logged("slow status 250 ms") && logged(NULL));
+    EXPECT_LOOP(samples == 2 && logged("slow status 250 ms") && logged(NULL));
 
     /* Small increases accumulate. A bad sample or a dip must not reset
      * the baseline and turn a return to the previous level into growth. */
@@ -589,8 +580,7 @@ int main(void)
     for (unsigned i = 0; i < 5; ++i) {
         statm = values[i];
         reset_fixture(start + (2 + i) * 60000, 1, 1, 0);
-        run_main_loop();
-        assert(samples == i + 3);
+        EXPECT_LOOP(samples == i + 3);
         assert(i != 2 || logged("RSS grew 1024 KiB to 5120 KiB"));
         assert(logged(NULL));
     }
@@ -604,8 +594,7 @@ int main(void)
     statm = "4096 2048";
     double before = real_ms();
     reset_fixture(start + 7 * 60000, 251, 1, 250);
-    run_main_loop();
-    assert(real_ms() - before < 1000 && samples == 8);
+    EXPECT_LOOP(real_ms() - before < 1000 && samples == 8);
 
     /* Once the logger catches up, the next warnings arrive. A dropped
      * warning still started its minute and moved the RSS baseline. */
@@ -614,8 +603,7 @@ int main(void)
     assert(logged(NULL));
     statm = "4096 2560";
     reset_fixture(start + 8 * 60000, 251, 1, 250);
-    run_main_loop();
-    assert(samples == 9 && logged("RSS grew 2048 KiB to 10240 KiB"));
+    EXPECT_LOOP(samples == 9 && logged("RSS grew 2048 KiB to 10240 KiB"));
     assert(logged("slow status 250 ms") && logged(NULL));
 
     close(log_fd);

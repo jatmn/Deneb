@@ -58,8 +58,7 @@ static void emit(struct input_event *events, size_t *n, int type, int code, int 
 static void report(lv_point_t point, bool down, bool first)
 {
     int raw_x = point.y + TOUCH_MIN_Y, raw_y = point.x, x, y;
-    touch_map_point(raw_x, raw_y, &x, &y);
-    assert(x == point.x && y == point.y);
+    EXPECT_AFTER(touch_map_point(raw_x, raw_y, &x, &y), x == point.x && y == point.y);
 
     struct input_event events[8];
     size_t n = 0;
@@ -92,18 +91,15 @@ static void settle(void)
 static unsigned gesture(lv_point_t from, lv_point_t to, int steps, touch_sound_t *sound)
 {
     submitted = 0;
-    report(from, true, true);
-    assert(submitted == 0);
+    EXPECT_AFTER(report(from, true, true), submitted == 0);
     for (int i = 1; i <= steps; i++) {
         lv_point_t at = {from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps};
-        report(at, true, false);
-        assert(submitted == 0);
+        EXPECT_AFTER(report(at, true, false), submitted == 0);
     }
     report(to, false, false);
     unsigned released = submitted;
     if (released && sound) *sound = sounds[0];
-    settle();
-    assert(submitted == released);
+    EXPECT_AFTER(settle(), submitted == released);
     return released;
 }
 

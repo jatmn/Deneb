@@ -149,8 +149,7 @@ static void test_local_http(void)
     assert(local_api_request("PUT", ACTION, "resume", out, sizeof(out)) == 409);
     assert(strcmp(out, "conflict") == 0);
     assert(local_api_request("GET", STATUS, NULL, out, 1) == 204 && !out[0]);
-    assert(local_api_request("GET", STATUS, NULL, out, 8) == 200);
-    assert(strcmp(out, "1234567") == 0);
+    EXPECT_RESULT(local_api_request("GET", STATUS, NULL, out, 8), 200, strcmp(out, "1234567") == 0);
     assert(local_api_request("GET", STATUS, NULL, out, 8) == -1 && !out[0]);
     assert(local_api_request("GET", STATUS, NULL, out, sizeof(out)) == -1 && !out[0]);
     finish_replies(pid);
@@ -388,8 +387,7 @@ static void test_transfer(void)
         "{\"job_id\":\"fixture\",\"job_name\":\"%0*d.ufp\","
         "\"job_instance_uuid\":\"" JOB_UUID "\",\"download_url\":\"https://fixture.invalid/private\"}",
         JOB_NAME_SIZE - 4, 0);
-    handle_print_request(&ws, message);
-    assert(access("downloaded", F_OK) < 0 && errno == ENOENT);
+    EXPECT_AFTER(handle_print_request(&ws, message), access("downloaded", F_OK) < 0 && errno == ENOENT);
     assert(!setenv("PATH", "/nonexistent", 1) && !unlink("wget"));
     finish_replies(pid);
 }
@@ -507,8 +505,7 @@ static void test_firmware_action(void)
             assert(df_printer_is_idle() == (i < 2));
     }
     assert(!zmq_close(peer) && !zmq_close(pub) && !zmq_ctx_term(ctx));
-    finish_replies(pid);
-    assert((strstr(connection, "\"update_firmware\"") != NULL) == stock);
+    EXPECT_AFTER(finish_replies(pid), (strstr(connection, "\"update_firmware\"") != NULL) == stock);
 }
 
 static void test_action_confirmation(void)
@@ -616,8 +613,7 @@ static void test_job_filename(void)
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         char out[JOB_NAME_SIZE];
-        sanitize_filename(names[i][0], out, sizeof(out));
-        assert(!strcmp(out, names[i][1]));
+        EXPECT_AFTER(sanitize_filename(names[i][0], out, sizeof(out)), !strcmp(out, names[i][1]));
     }
     /* It keeps 127 characters. */
     static const char *const endings[][2] = {

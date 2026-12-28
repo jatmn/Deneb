@@ -50,8 +50,7 @@ int __wrap_system(const char *command)
 #endif
     assert(strstr(command, "/usr/bin/deneb-api digital-factory disconnect "));
     char report[64];
-    read_status(report, sizeof(report));
-    assert(!strcmp(report, "state=disconnecting"));
+    EXPECT_AFTER(read_status(report, sizeof(report)), !strcmp(report, "state=disconnecting"));
     manual_commands++;
     return launch_result;
 }
@@ -96,8 +95,7 @@ static void expect_status(uint32_t at, bool can_connect, bool can_disconnect,
 {
     struct stat calls;
     tick = at;
-    refresh_status();
-    assert(lv_obj_has_state(connect_button, LV_STATE_DISABLED) == !can_connect);
+    EXPECT_AFTER(refresh_status(), lv_obj_has_state(connect_button, LV_STATE_DISABLED) == !can_connect);
     assert(lv_obj_has_state(disconnect_button, LV_STATE_DISABLED) == !can_disconnect);
     assert(strcmp(lv_label_get_text(status_label), label) == 0);
     assert(stat("uci-calls", &calls) == 0 && calls.st_size == lookup_calls);
@@ -120,8 +118,7 @@ static void check_connect_timeout(void)
         assert(df_create());
         refresh_status();
         char report[64];
-        read_status(report, sizeof(report));
-        assert(!strcmp(report, "state=reconnecting"));
+        EXPECT_AFTER(read_status(report, sizeof(report)), !strcmp(report, "state=reconnecting"));
         assert(!strcmp(lv_label_get_text(status_label), "Request unconfirmed"));
         assert(!strcmp(lv_label_get_text(connect_label), "Retry connection"));
         assert(!lv_obj_has_state(connect_button, LV_STATE_DISABLED));
@@ -142,8 +139,7 @@ static void check_connect_timeout(void)
 
     /* A confirmed Disconnect also retires the failed Connect request. */
     send_click(connect_button);
-    refresh_status();
-    assert(!strcmp(lv_label_get_text(status_label), "Request unconfirmed"));
+    EXPECT_AFTER(refresh_status(), !strcmp(lv_label_get_text(status_label), "Request unconfirmed"));
     run_worker = false;
     launch_result = 0;
     send_click(disconnect_button);
@@ -330,8 +326,7 @@ int main(int argc, char **argv)
     send_click(disconnect_button);
     EXPECT_CLICK(confirm_button, manual_commands == 4 && !bridge_is_busy());
     assert(!strcmp(lv_label_get_text(status_label), locale_get("digital_factory.status_disconnect_failed")));
-    refresh_status();
-    assert(!lv_obj_has_state(connect_button, LV_STATE_DISABLED));
+    EXPECT_AFTER(refresh_status(), !lv_obj_has_state(connect_button, LV_STATE_DISABLED));
     assert(strcmp(lv_label_get_text(status_label), pending));
 
     /* No command may start if the marker cannot be written. */
@@ -344,8 +339,7 @@ int main(int argc, char **argv)
     write_file(DF_STATUS_FILE, "state=disconnected\n");
     refresh_status();
     EXPECT_CLICK(connect_button, manual_commands == 5 && !bridge_is_busy());
-    refresh_status();
-    assert(!strcmp(lv_label_get_text(status_label), "Request unconfirmed"));
+    EXPECT_AFTER(refresh_status(), !strcmp(lv_label_get_text(status_label), "Request unconfirmed"));
     assert(!lv_obj_has_state(disconnect_button, LV_STATE_DISABLED));
     assert(unlink("binding") == 0 && access(DF_STATUS_FILE, F_OK) != 0);
 

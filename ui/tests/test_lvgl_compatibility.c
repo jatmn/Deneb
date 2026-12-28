@@ -12,18 +12,15 @@ static void test_memory_paths(void)
     uint32_t size = 0;
 
     lv_fs_make_path_from_buffer(&path, 'A', data, sizeof(data), "bin");
-    assert(lv_fs_get_buffer_from_path(&path, &buffer, &size) == LV_RESULT_OK);
-    assert(buffer == data);
+    EXPECT_RESULT(lv_fs_get_buffer_from_path(&path, &buffer, &size), LV_RESULT_OK, buffer == data);
     assert(size == sizeof(data));
 
     lv_fs_make_path_from_buffer(&path, 'A', data, sizeof(data), NULL);
-    assert(lv_fs_get_buffer_from_path(&path, &buffer, &size) == LV_RESULT_OK);
-    assert(buffer == data);
+    EXPECT_RESULT(lv_fs_get_buffer_from_path(&path, &buffer, &size), LV_RESULT_OK, buffer == data);
     assert(size == sizeof(data));
 
     path = (lv_fs_path_ex_t){.path = "A:123"};
-    assert(lv_fs_get_buffer_from_path(&path, &buffer, &size) == LV_RESULT_INVALID);
-    assert(buffer == NULL);
+    EXPECT_RESULT(lv_fs_get_buffer_from_path(&path, &buffer, &size), LV_RESULT_INVALID, buffer == NULL);
     assert(size == 0);
 }
 

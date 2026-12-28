@@ -76,14 +76,11 @@ int main(void)
     assert(0xffff > first && first > second && second > third && third > 0);
     frames = 0;
     assert(advance(60000) == third && frames == 0);
+    EXPECT_AFTER(press(device, true), pixel == 0xffff);
     press(device, true);
-    assert(pixel == 0xffff);
+    EXPECT_AFTER(press(device, false), !taps);
     press(device, true);
-    press(device, false);
-    assert(!taps);
-    press(device, true);
-    press(device, false);
-    assert(taps == 1);
+    EXPECT_AFTER(press(device, false), taps == 1);
 
     /* A busy or unavailable printer wakes immediately on the next tick
      * and starts a new idle interval before it may dim again. */

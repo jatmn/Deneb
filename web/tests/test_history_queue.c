@@ -98,19 +98,14 @@ static void already_printing(void)
     present = true;
     for (int i = 0; i < 2; ++i) {
         log_status_transition(&printing);
-        log_status_transition(&printing);
-        assert(!pins);
-        log_status_transition(&idle);
-        assert(!pins && !writes && !history_queue_pending());
+        EXPECT_AFTER(log_status_transition(&printing), !pins);
+        EXPECT_AFTER(log_status_transition(&idle), !pins && !writes && !history_queue_pending());
         assert(history_queue_approval_dropped() == 1);
-        backend_zmq_deinit();
-        assert(!history_queue_approval_dropped());
+        EXPECT_AFTER(backend_zmq_deinit(), !history_queue_approval_dropped());
     }
     /* Only a subsequently observed start can pin the current approval. */
-    log_status_transition(&idle);
-    assert(!pins);
-    log_status_transition(&printing);
-    assert(pins == 1);
+    EXPECT_AFTER(log_status_transition(&idle), !pins);
+    EXPECT_AFTER(log_status_transition(&printing), pins == 1);
     backend_zmq_deinit();
     assert(fcntl(last_pin, F_GETFD) < 0);
     present = false;
@@ -139,14 +134,12 @@ static void stalled_writer(deneb_print_history_entry_t *job)
     }
     assert(history_queue_pending() == 16 && history_queue_overflow_dropped() == 1);
     assert(fcntl(pin, F_GETFD) >= 0);
-    history_queue_close();
-    assert(!history_queue_pending() && history_queue_flushing());
+    EXPECT_AFTER(history_queue_close(), !history_queue_pending() && history_queue_flushing());
     assert(fcntl(last_pin, F_GETFD) < 0 && fcntl(pin, F_GETFD) >= 0);
     /* A restarted subscriber cannot displace a stalled writer. */
     history_queue_begin();
     history_queue_finish(job);
-    history_queue_retry(400);
-    assert(history_queue_pending() == 1);
+    EXPECT_AFTER(history_queue_retry(400), history_queue_pending() == 1);
     assert(!pthread_mutex_unlock(&card_gate));
     wait_writer();
     assert(writes == before + 1 && !held && fcntl(pin, F_GETFD) < 0);
@@ -154,8 +147,7 @@ static void stalled_writer(deneb_print_history_entry_t *job)
     result = 0;
     assert(history_queue_pending() == 1);
     history_queue_retry(405);
-    wait_writer();
-    assert(writes == before + 2 && !held && !history_queue_pending());
+    EXPECT_AFTER(wait_writer(), writes == before + 2 && !held && !history_queue_pending());
     history_queue_close();
 }
 
@@ -166,41 +158,34 @@ static void replacement_retry(deneb_print_history_entry_t job)
     history_queue_begin();
     int original = last_pin;
     history_queue_finish(&job);
-    wait_writer();
-    assert(!history_queue_approval_dropped());
+    EXPECT_AFTER(wait_writer(), !history_queue_approval_dropped());
     replace_receipt();
     history_queue_begin();
     int replacement = last_pin;
     job.uuid = "B";
-    history_queue_finish(&job);
-    assert(history_queue_pending() == 2 && original != replacement);
+    EXPECT_AFTER(history_queue_finish(&job), history_queue_pending() == 2 && original != replacement);
     assert(fcntl(original, F_GETFD) >= 0 && fcntl(replacement, F_GETFD) >= 0);
 
     /* Retry with both pins live. Only the replacement's job can be saved. */
     present = true;
     expected_uuid = "B";
     history_queue_retry(500);
-    wait_writer();
-    assert(writes == before && history_queue_pending() == 1);
+    EXPECT_AFTER(wait_writer(), writes == before && history_queue_pending() == 1);
     assert(history_queue_approval_dropped() == 1 && !history_queue_overflow_dropped());
     assert(fcntl(original, F_GETFD) < 0 && fcntl(replacement, F_GETFD) >= 0);
     history_queue_retry(505);
-    wait_writer();
-    assert(writes == before + 1 && !history_queue_pending());
+    EXPECT_AFTER(wait_writer(), writes == before + 1 && !history_queue_pending());
     assert(history_queue_approval_dropped() == 1 && !history_queue_unconfirmed());
     assert(fcntl(replacement, F_GETFD) < 0);
-    history_queue_close();
-    assert(!history_queue_approval_dropped());
+    EXPECT_AFTER(history_queue_close(), !history_queue_approval_dropped());
 
     assert(!pthread_mutex_lock(&card_gate));
     history_queue_begin();
     replace_receipt();
     history_queue_finish(&job);
-    history_queue_close();
-    assert(history_queue_flushing());
+    EXPECT_AFTER(history_queue_close(), history_queue_flushing());
     assert(!pthread_mutex_unlock(&card_gate));
-    wait_writer();
-    assert(writes == before + 1 && !history_queue_approval_dropped());
+    EXPECT_AFTER(wait_writer(), writes == before + 1 && !history_queue_approval_dropped());
 }
 
 int main(void)
@@ -214,18 +199,15 @@ int main(void)
         .source="USB", .started_at=10, .finished_at=15};
     history_queue_begin();
     history_queue_finish(&job);
-    wait_writer();
-    assert(!writes && history_queue_pending() == 1);
+    EXPECT_AFTER(wait_writer(), !writes && history_queue_pending() == 1);
     name[0] = 'X';
     unsigned revision = history_queue_retry(10);
     wait_writer();
     present = true;
     result = -1;
-    history_queue_retry(11);
-    assert(!writes);
+    EXPECT_AFTER(history_queue_retry(11), !writes);
     history_queue_retry(15);
-    wait_writer();
-    assert(writes == 1 && !held && history_queue_pending() == 1);
+    EXPECT_AFTER(wait_writer(), writes == 1 && !held && history_queue_pending() == 1);
     result = 0;
     assert(history_queue_retry(20) == revision);
     wait_writer();
@@ -239,8 +221,7 @@ int main(void)
     history_queue_finish(&job);
     wait_writer();
     assert(history_queue_retry(30) == revision + 2);
-    wait_writer();
-    assert(writes == 3 && !held);
+    EXPECT_AFTER(wait_writer(), writes == 3 && !held);
     assert(history_queue_unconfirmed() && !history_queue_pending());
     history_queue_begin();
     replace_receipt();
@@ -254,8 +235,7 @@ int main(void)
     history_queue_begin();
     history_queue_finish(&job);
     history_queue_close();
-    wait_writer();
-    assert(!history_queue_pending() && !history_queue_unconfirmed());
+    EXPECT_AFTER(wait_writer(), !history_queue_pending() && !history_queue_unconfirmed());
     assert(!history_queue_approval_dropped());
     assert(fcntl(last_pin, F_GETFD) < 0);
     /* No storage available. Each overflow must release one pin, and the
@@ -281,8 +261,7 @@ int main(void)
     assert(!history_queue_pending() && writes == 19);
     assert(history_queue_overflow_dropped() == 2);
     assert(!history_queue_approval_dropped());
-    history_queue_close();
-    assert(!history_queue_overflow_dropped());
+    EXPECT_AFTER(history_queue_close(), !history_queue_overflow_dropped());
     stalled_writer(&job);
     replacement_retry(job);
     assert(!fclose(receipt));

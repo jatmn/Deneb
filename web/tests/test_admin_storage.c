@@ -82,10 +82,8 @@ static void inspect(const char *selection, int expected)
     http_response_t resp;
     api_http_response_init(&resp);
     acquisitions = 0;
-    api_admin_inspect(&req, &resp);
-    assert(resp.admin_action == ADMIN_INSPECT && !acquisitions);
-    stored_files(&resp);
-    assert(acquisitions == 1 && volume < 0 && resp.status_code == expected);
+    EXPECT_AFTER(api_admin_inspect(&req, &resp), resp.admin_action == ADMIN_INSPECT && !acquisitions);
+    EXPECT_AFTER(stored_files(&resp), acquisitions == 1 && volume < 0 && resp.status_code == expected);
     assert(resp.body && !!strstr(resp.body, "nozzle_mm") == (expected == 200));
     free(resp.body);
 }
@@ -94,8 +92,7 @@ static void select_file(http_response_t *resp)
 {
     resp->admin_action = ADMIN_FILES;
     strcpy(resp->file_request, "0");
-    stored_files(resp);
-    assert(resp->status_code == 200);
+    EXPECT_AFTER(stored_files(resp), resp->status_code == 200);
     const char *id = strstr(resp->body, "\"id\":\"");
     assert(id);
     snprintf(resp->file_request, sizeof(resp->file_request), "%.64s\npart.gcode", id + 6);
@@ -167,8 +164,7 @@ static void check_files(void)
         inspect(resp.file_request, attempt == 0 ? 200 : 409);
         resp.queue_lock = open(".", O_DIRECTORY | O_RDONLY);
         assert(resp.queue_lock >= 0);
-        stored_files(&resp);
-        assert(resp.status_code == 409 && !access(path, F_OK) && volume < 0);
+        EXPECT_AFTER(stored_files(&resp), resp.status_code == 409 && !access(path, F_OK) && volume < 0);
         if (attempt > 0) {
             assert(!api_admin_prepare_reprint(resp.file_request, &saved, &resp));
             api_print_job_release_upload(&saved);
@@ -202,10 +198,8 @@ static void check_storage(unsigned blocks, const char *expected)
     api_http_response_init(&resp);
     free_blocks = blocks;
     acquisitions = readings = 0;
-    api_admin_storage_get(&req, &resp);
-    assert(resp.admin_action == ADMIN_STORAGE && !acquisitions);
-    read_storage(&resp);
-    assert(acquisitions == 1 && readings == !lease_result);
+    EXPECT_AFTER(api_admin_storage_get(&req, &resp), resp.admin_action == ADMIN_STORAGE && !acquisitions);
+    EXPECT_AFTER(read_storage(&resp), acquisitions == 1 && readings == !lease_result);
     assert(volume < 0);
     assert(resp.body);
     if (expected)
@@ -242,8 +236,7 @@ static void check_diagnostics(void)
     api_admin_diagnostics_get(&req, &resp);
     assert(resp.admin_action == ADMIN_DIAGNOSTICS && !resp.body && !acquisitions);
     live.flow_sent = 42;
-    read_diagnostics(&resp);
-    assert(resp.status_code == 200 && acquisitions == 1 && volume < 0);
+    EXPECT_AFTER(read_diagnostics(&resp), resp.status_code == 200 && acquisitions == 1 && volume < 0);
     assert(strstr(resp.body, "\"sent\":41,") && strstr(resp.body, "\"log\":[\n\"t1 log_open\"\n]}\n"));
     free(resp.body);
     assert(!unlink(DENEB_SD_LOG_DIR "/" DENEB_SD_LOG_NAME) && !rmdir(DENEB_SD_LOG_DIR));

@@ -792,8 +792,7 @@ static void check_publish(void)
 
     /* Detaching never waits for the drive and always replaces the old name. */
     detaches = 0;
-    usb_media_unpublish();
-    assert(detaches == 1);
+    EXPECT_AFTER(usb_media_unpublish(), detaches == 1);
     atomic_bool cancel = false;
     usb_print_mount_t receipt;
     assert(usb_media_publish(&cancel, &receipt));
@@ -1055,8 +1054,7 @@ static void check_material_import(void)
     assert(!symlink(target, "link.xml") && !symlink("sub", "folder.xml") && !mkfifo("fifo.xml", 0600));
 
     fresh_child(ROOT);
-    read_materials(&reply);
-    assert(reply.status == USB_IMPORT_OK && reply.count == 3);
+    EXPECT_AFTER(read_materials(&reply), reply.status == USB_IMPORT_OK && reply.count == 3);
     /* bad, late, thin, the file link, the folder link and the FIFO. */
     assert(reply.refused == 6);
     const deneb_material_record_t *a = find_record(&reply, GUID_A);
@@ -1118,8 +1116,7 @@ static void check_material_import(void)
     assert(!mkdir("crowd", 0700));
     numbered_files("crowd/%05d", 0, USB_IMPORT_MATERIAL_ENTRIES, 0600, "", 0);
     fresh_child(ROOT);
-    read_materials(&reply);
-    assert(reply.status == USB_IMPORT_OK && reply.refused >= 1);
+    EXPECT_AFTER(read_materials(&reply), reply.status == USB_IMPORT_OK && reply.refused >= 1);
     expect_unmounted(fds, true);
     import_tree = false;
     assert(!close(usb_file) && !chdir(".."));
@@ -1183,8 +1180,7 @@ static void check_material_archives(void)
     zip("materials.umm", "new.xml.fdm_material thin.xml.fdm_material typo.xml.fdm_material "
         "same.xml.fdm_material newer.xml.fdm_material readme.txt");
     fresh_child(ROOT);
-    read_materials(&reply);
-    assert(reply.status == USB_IMPORT_OK && reply.count == 2 && !reply.refused);
+    EXPECT_AFTER(read_materials(&reply), reply.status == USB_IMPORT_OK && reply.count == 2 && !reply.refused);
     const deneb_material_record_t *found = find_record(&reply, GUID_NEW);
     assert(found && found->version == 2 && !strcmp(found->type, "ASA"));
     assert(find_record(&reply, GUID_B)->version == b->version + 1);

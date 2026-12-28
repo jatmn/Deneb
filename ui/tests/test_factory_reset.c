@@ -169,8 +169,7 @@ static void check_disabled(void)
     int depth = screen_mgr_depth();
     button(0, 100);
     button(1, 6100);
-    button(0, 50);
-    assert(screen_mgr_depth() == depth + 1 && !dialog.card);
+    EXPECT_SCREEN(button(0, 50), screen_mgr_depth() == depth + 1 && !dialog.card);
     cancel_disabled_reset();
     /* The steps themselves, built without a controller command, offer no
      * token and refuse the controller step even under the lock. */
@@ -202,8 +201,7 @@ bool deneb_reset_controller_fixture(bool apply)
 
 static void open_reset(uint64_t token)
 {
-    screen_mgr_push(&screen_factory_reset);
-    assert(dialog.card == token && dialog.lock < 0);
+    EXPECT_SCREEN(screen_mgr_push(&screen_factory_reset), dialog.card == token && dialog.lock < 0);
 }
 
 /* Every refusal path leaves the card, SSH, overlay and setup untouched. */
@@ -223,8 +221,7 @@ static void check_no_erase_before_confirmation(void)
     /* The button hold opens the same prompt and confirms nothing. */
     button(0, 100);
     button(1, 6100);
-    button(0, 50);
-    assert(screen_mgr_depth() == depth + 1 && dialog.card == 7 && dialog.lock < 0);
+    EXPECT_SCREEN(button(0, 50), screen_mgr_depth() == depth + 1 && dialog.card == 7 && dialog.lock < 0);
     assert_untouched();
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth);
 }
@@ -238,8 +235,7 @@ static void check_exclusions(void)
     send_click(dialog.cancel);
     int depth = screen_mgr_depth();
     button(1, 6100);
-    button(0, 50);
-    assert(screen_mgr_depth() == depth);
+    EXPECT_SCREEN(button(0, 50), screen_mgr_depth() == depth);
     printing = false;
     stopping = true;
     open_reset(0);
@@ -273,8 +269,7 @@ static void check_exclusions(void)
 static void refused(void (*fail)(void), void (*restore)(void))
 {
     fail();
-    open_reset(0);
-    assert(!strcmp(lv_label_get_text(dialog.status), locale_get("reset.unavailable")));
+    EXPECT_AFTER(open_reset(0), !strcmp(lv_label_get_text(dialog.status), locale_get("reset.unavailable")));
     send_click(dialog.confirm);
     send_click(dialog.cancel);
     restore();

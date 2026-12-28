@@ -31,8 +31,7 @@ int __wrap_deneb_macro_resolve(const char *name, char *path, size_t size)
 static void run(int turns)
 {
     while (turns-- > 0) {
-        fake_turn(&f, &svc, 20);
-        assert(!f.swept);
+        EXPECT_AFTER(fake_turn(&f, &svc, 20), !f.swept);
         for (int i = 0; i < 3; ++i) {
             /* Further out the controller stops with ER206. */
             assert(f.pos[i] >= -50 && f.pos[i] <= end[i] + 50);
@@ -58,8 +57,7 @@ static int command(const char *frame)
     size_t from = f.count;
     (void)fake_send(&svc, frame, reply, sizeof(reply));
     int result = deneb_command_reply_result(reply, strlen(reply));
-    run(30);
-    assert(result >= 0 || f.count == from);
+    EXPECT_AFTER(run(30), result >= 0 || f.count == from);
     assert(!svc.status.fault && svc.status.state != DENEB_PRINT_STATE_ERROR);
     assert(result < 0 || svc.status.manual_state == DENEB_MANUAL_COMPLETE);
     return result;
@@ -233,8 +231,7 @@ static void test_head_homing(void)
         assert(command("GCODE<[\"M84 Z\"]") == 0);
         from = f.count;
         assert(command(frame) == HOMES);
-        HOMED(from, "G28 Z", lines[i]);
-        assert(f.at[2] == 207);
+        EXPECT_AFTER(HOMED(from, "G28 Z", lines[i]), f.at[2] == 207);
         fake_stop(&f, &svc);
     }
     /* The controller lowers the plate for these by itself. */
@@ -356,8 +353,7 @@ static void test_position_lost(void)
     assert(!fake_send(&svc, "GCODE<[\"G91\",\"G1 Z-50 F300\",\"G90\"]", reply, sizeof(reply)));
     fake_turn(&f, &svc, 20);
     assert(!fake_send(&svc, "ABORT<{}", reply, sizeof(reply)));
-    run(60);
-    assert(svc.status.manual_state == DENEB_MANUAL_CANCELLED);
+    EXPECT_AFTER(run(60), svc.status.manual_state == DENEB_MANUAL_CANCELLED);
     from = f.count;
     assert(jog('Z', -1) == HOMES);
     HOMED(from, "G28 Z");
