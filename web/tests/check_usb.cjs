@@ -50,54 +50,55 @@ module.exports = async function checkUsb(root, request, session, until) {
 
     // The preflight has a single literal request. It cannot take a path,
     // run through the save action, or return a file name to the client.
-    const scan = () => send('POST', 'updates');
-    for (const tls of [false, null])
-        assert.equal((await send('POST', 'updates', tls)).status, 403);
-    assert.equal((await save('updates')).status, 400);
-    for (const value of ['updates\n', 'updates\nx', 'updates\0x'])
-        assert.equal((await send('POST', value)).status, 400);
-    assert.equal(fs.existsSync(calls), false);
+    async function preflight(action, suffixes, expected) {
+        for (const tls of [false, null])
+            assert.equal((await send('POST', action, tls)).status, 403);
+        assert.equal((await save(action)).status, 400);
+        for (const suffix of suffixes)
+            assert.equal((await list(action + suffix)).status, 400);
+        assert.equal(fs.existsSync(calls), false);
+        supply(0, JSON.stringify(expected));
+        expect(await list(action), 200, expected);
+        assert.equal(fs.readFileSync(calls, 'utf8'), '--web-usb-' + action + '\n' + action + '\n');
+    }
+    async function refusals(action, unexpected) {
+        supply(2);
+        expect(await action(), 409, {outcome: 'rejected', reason: 'absent'});
+        supply(3);
+        expect(await action(), 409, busy);
+        supply(unexpected);
+        expect(await action(), 503, unknown);
+    }
+    async function stalled(action, competing) {
+        fs.writeFileSync(file('usb-timeout'), '');
+        const stuck = action();
+        await until(() => !fs.existsSync(file('usb-timeout')), 'USB owner did not start');
+        assert.equal((await request(true, '/api/v1/printer')).status, 200);
+        assert.equal((await competing()).status, 503);
+        expect(await stuck, 503, unknown);
+    }
+    const scan = () => list('updates');
     const report = {signed: 1, bad_signature: 2, wrong_board: 3, stock: 4, raw: 5, legacy: 113};
     const text = JSON.stringify(report);
-    supply(0, text);
-    expect(await scan(), 200, report);
-    assert.equal(fs.readFileSync(calls, 'utf8'), '--web-usb-updates\nupdates\n');
+    await preflight('updates', ['\n', '\nx', '\0x'], report);
     for (const bad of [text.slice(0, -1), text + '\0', text.replace('113', '114'),
         text.replace('113', '01'), text.replace('113', '-1'), text.replace('113', '1.0'),
         JSON.stringify({...report, name: 'secret'}), '{"files":[],"more":false}']) {
         supply(0, bad);
         expect(await scan(), 503, unknown);
     }
-    supply(2);
-    expect(await scan(), 409, {outcome: 'rejected', reason: 'absent'});
-    supply(3);
-    expect(await scan(), 409, busy);
-    supply(5);
-    expect(await scan(), 503, unknown);
+    await refusals(scan, 5);
     supply(0, text);
-    fs.writeFileSync(file('usb-timeout'), '');
-    const stuck = scan();
-    await until(() => !fs.existsSync(file('usb-timeout')), 'USB preflight did not start');
-    assert.equal((await request(true, '/api/v1/printer')).status, 200);
-    assert.equal((await scan()).status, 503);
-    expect(await stuck, 503, unknown);
+    await stalled(scan, scan);
     expect(await scan(), 200, report);
 
     // A signed image has exactly one version verdict. Keep the original
     // six-counter action independent, including on a mixed installation.
-    const versions = () => send('POST', 'versions');
+    const versions = () => list('versions');
     fs.unlinkSync(calls);
-    for (const tls of [false, null])
-        assert.equal((await send('POST', 'versions', tls)).status, 403);
-    assert.equal((await save('versions')).status, 400);
-    for (const bad of ['versions\n', 'versions\nfile', 'versions\0x', 'versions '])
-        assert.equal((await send('POST', bad)).status, 400);
-    assert.equal(fs.existsSync(calls), false);
     const counts = {...report, signed: 4, legacy: 110, newer: 1, same: 1, older: 1, unordered: 1};
     const verdicts = JSON.stringify(counts);
-    supply(0, verdicts);
-    expect(await versions(), 200, counts);
-    assert.equal(fs.readFileSync(calls, 'utf8'), '--web-usb-versions\nversions\n');
+    await preflight('versions', ['\n', '\nfile', '\0x', ' '], counts);
     expect(await scan(), 503, unknown);
     for (const signed of [0, 128]) {
         const limit = {signed, bad_signature: 0, wrong_board: 0, stock: 0, raw: 0, legacy: 0,
@@ -113,12 +114,7 @@ module.exports = async function checkUsb(root, request, session, until) {
         supply(0, bad);
         expect(await versions(), 503, unknown);
     }
-    supply(2);
-    expect(await versions(), 409, {outcome: 'rejected', reason: 'absent'});
-    supply(3);
-    expect(await versions(), 409, busy);
-    supply(4);
-    expect(await versions(), 503, unknown);
+    await refusals(versions, 4);
     supply(2, verdicts);
     expect(await versions(), 503, unknown);
     const unranked = {...counts, newer: 0, same: 0, older: 0, unordered: 4};
@@ -159,12 +155,7 @@ module.exports = async function checkUsb(root, request, session, until) {
     fs.unlinkSync(calls);
     supply(0, JSON.stringify(saved));
     fs.writeFileSync(file('usb-partial'), '');
-    fs.writeFileSync(file('usb-timeout'), '');
-    const slow = save(selection);
-    await until(() => !fs.existsSync(file('usb-timeout')), 'USB owner did not start');
-    assert.equal((await request(true, '/api/v1/printer')).status, 200);
-    assert.equal((await list('0\n')).status, 503);
-    expect(await slow, 503, unknown);
+    await stalled(() => save(selection), () => list('0\n'));
     assert.equal(fs.existsSync(file('usb-partial')), false);
     assert.equal(fs.readFileSync(calls, 'utf8'), '--web-usb-save\n' + selection + '\n');
     fs.writeFileSync(file('usb-timeout'), '');

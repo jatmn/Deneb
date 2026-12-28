@@ -112,6 +112,13 @@ static void tick(lv_display_t *display)
     lv_refr_now(display);
 }
 
+static const struct { const char *code, *total, *left; } job_languages[] = {
+    {"en", "Total", "Left"}, {"de", "Gesamt", "Rest"},
+    {"en-1337", "T0t4l", "L3ft"}, {"en-pirate", "Voyage", "To go"},
+    {"fr", "Total", "Reste"}, {"nl", "Totaal", "Nog"},
+    {"zh-Hans", "从开始到完成", "待完成"},
+};
+
 /* Keep the refresh and the public labels from the same frame together. */
 static void expect_status(lv_display_t *display, const char *state, const char *file)
 {
@@ -134,42 +141,32 @@ static bool asking(void)
     return !strcmp(screen_mgr_current_name(), screen_stop.name);
 }
 
-static lv_obj_t *button_with(lv_obj_t *parent, const char *text)
+static lv_obj_t *stop_action(const char *text)
 {
-    for (uint32_t i = 0; i < lv_obj_get_child_count(parent); ++i) {
-        lv_obj_t *child = lv_obj_get_child(parent, (int32_t)i);
-        lv_obj_t *found = lv_obj_check_type(child, &lv_label_class) &&
-                          lv_obj_check_type(parent, &lv_button_class) &&
-                          lv_obj_is_visible(child) &&
-                          !strcmp(lv_label_get_text(child), text) ? parent : button_with(child, text);
-        if (found)
-            return found;
-    }
-    return NULL;
+    lv_obj_t *button = visible_button(text);
+    assert(lv_obj_is_visible(find_label(button, text)));
+    return button;
 }
 
 static void answer(const char *text)
 {
     assert(asking());
-    lv_obj_t *button = button_with(lv_screen_active(), text);
+    lv_obj_t *button = stop_action(text);
     assert(button && !lv_obj_has_state(button, LV_STATE_DISABLED));
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
 }
 
-/* Stop ends nothing before the answer. The question belongs to the job it
- * was asked for and closes with it. */
 /* A pause offers the material, and the three buttons share the row. */
 static void check_pause_buttons(lv_display_t *display)
 {
-    static const char *const languages[] = {"en", "de", "en-1337", "en-pirate", "fr", "nl", "zh-Hans"};
     observed = (printer_state_t){.connected = true, .is_printing = true, .filename = "pause.gcode"};
     tick(display);
     lv_obj_update_layout(lv_screen_active());
     assert(lv_obj_is_hidden(material_btn) && lv_obj_get_width(stop_btn) == 150);
     observed.is_printing = false;
     observed.is_paused = true;
-    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
-        assert(!locale_set(languages[i]));
+    for (size_t i = 0; i < sizeof(job_languages) / sizeof(*job_languages); ++i) {
+        assert(!locale_set(job_languages[i].code));
         screen_mgr_rebuild_stack();
         tick(display);
         lv_obj_update_layout(lv_screen_active());
@@ -236,11 +233,13 @@ static void check_pause_buttons(lv_display_t *display)
     assert(lv_obj_is_hidden(material_btn));
 }
 
+/* Stop ends nothing before the answer. The question belongs to the job it
+ * was asked for and closes with it. */
 static void check_stop_question(lv_display_t *display)
 {
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *stop = button_with(lv_screen_active(), "print.stop");
-    lv_obj_t *back = button_with(lv_screen_active(), "stop.back");
+    lv_obj_t *stop = stop_action("print.stop");
+    lv_obj_t *back = stop_action("stop.back");
     lv_area_t tapped, yes;
     lv_obj_update_layout(lv_screen_active());
     lv_obj_get_coords(stop_btn, &tapped);
@@ -251,26 +250,23 @@ static void check_stop_question(lv_display_t *display)
     answer("stop.back");
     assert(!asking() && !stops);
 
-    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
-    bool printing = observed.is_printing;
-    observed.is_printing = false;
-    assert(stop_screen_close_if_over() && !asking());
-    observed.is_printing = printing;
-    tick(display);
+    printer_state_t printing = observed;
+    for (int fault = 0; fault <= 1; ++fault) {
+        lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
+        if (fault)
+            observed.has_error = true;
+        else
+            observed.is_printing = false;
+        assert(stop_screen_close_if_over() && !asking());
+        observed = printing;
+        tick(display);
+    }
 
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
-    observed.has_error = true;
-    assert(stop_screen_close_if_over() && !asking());
-    observed.has_error = false;
-    tick(display);
-
-    lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
-    char uuid[sizeof(observed.uuid)];
-    memcpy(uuid, observed.uuid, sizeof(uuid));
     strcpy(observed.uuid, "next job");
     answer("print.stop");
     assert(!asking() && !stops);
-    memcpy(observed.uuid, uuid, sizeof(uuid));
+    observed = printing;
     tick(display);
 
     /* A printer that does not answer gets no Stop, and the page stays. */
@@ -279,7 +275,7 @@ static void check_stop_question(lv_display_t *display)
     answer("print.stop");
     lose_link = false;
     assert(asking() && !stop_screen_close_if_over() && !stops);
-    assert(lv_obj_has_state(button_with(lv_screen_active(), "print.stop"), LV_STATE_DISABLED));
+    assert(lv_obj_has_state(stop_action("print.stop"), LV_STATE_DISABLED));
     observed.connected = true;
     tick(display);
     tick(display);
@@ -572,20 +568,14 @@ static void check_fault_poll(lv_display_t *display)
 
 static void check_job_details(lv_display_t *display)
 {
-    static const struct { const char *code, *total, *left; } languages[] = {
-        {"en", "Total", "Left"}, {"de", "Gesamt", "Rest"},
-        {"en-1337", "T0t4l", "L3ft"}, {"en-pirate", "Voyage", "To go"},
-        {"fr", "Total", "Reste"}, {"nl", "Totaal", "Nog"},
-        {"zh-Hans", "从开始到完成", "待完成"},
-    };
     observed.time_total = 2147483647;
     strcpy(observed.job_material, "PETG");
-    for (size_t i = 0; i < sizeof(languages) / sizeof(languages[0]); ++i) {
-        assert(!locale_set(languages[i].code));
+    for (size_t i = 0; i < sizeof(job_languages) / sizeof(job_languages[0]); ++i) {
+        assert(!locale_set(job_languages[i].code));
         screen_mgr_rebuild_stack();
         tick(display);
         lv_obj_t *values[] = {material_label, time_total_label, time_left_label};
-        const char *captions[] = {locale_get("menu.material"), languages[i].total, languages[i].left};
+        const char *captions[] = {locale_get("menu.material"), job_languages[i].total, job_languages[i].left};
         lv_area_t card, previous;
         lv_obj_get_content_coords(lv_obj_get_parent(lv_obj_get_parent(material_label)), &card);
         lv_obj_get_coords(bed_temp_label, &previous);
@@ -782,24 +772,23 @@ int main(void)
     /* The service can be connected before it has opened the controller. */
     observed.has_error = true;
     strcpy(observed.error_key, "controller_unverified");
-    observed.nozzle_temp_missing = observed.bed_temp_missing = true;
-    tick(display);
-    assert_label(nozzle_temp_label, "-- / --");
-    assert_label(bed_temp_label, "-- / --");
-    assert_steady(display);
-    observed.bed_temp_missing = false;
-    tick(display);
-    assert_label(nozzle_temp_label, "-- / --");
-    assert_label(bed_temp_label, "0 / 0 \u00b0C");
-    observed.nozzle_temp_missing = false;
-    observed.bed_temp_missing = true;
-    tick(display);
-    assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
-    assert_label(bed_temp_label, "-- / --");
-    observed.bed_temp_missing = observed.has_error = false;
-    observed.error_key[0] = 0;
-    tick(display);
-    assert_label(bed_temp_label, "0 / 0 \u00b0C");
+    const char *missing = "-- / --";
+    static const struct { bool nozzle, bed; } gaps[] = {
+        {true, true}, {true, false}, {false, true}, {false, false},
+    };
+    for (size_t i = 0; i < sizeof(gaps) / sizeof(*gaps); ++i) {
+        observed.nozzle_temp_missing = gaps[i].nozzle;
+        observed.bed_temp_missing = gaps[i].bed;
+        if (!gaps[i].nozzle && !gaps[i].bed) {
+            observed.has_error = false;
+            observed.error_key[0] = 0;
+        }
+        tick(display);
+        assert_label(nozzle_temp_label, gaps[i].nozzle ? missing : "21 / 0 \u00b0C");
+        assert_label(bed_temp_label, gaps[i].bed ? missing : "0 / 0 \u00b0C");
+        if (!i)
+            assert_steady(display);
+    }
 
 #ifdef DENEB_STATUS_ONLY
     observed.has_error = true;
@@ -815,8 +804,7 @@ int main(void)
     assert_steady(display);
     observed.has_error = false;
     observed.error_key[0] = 0;
-    expect_status(display, NULL, "status.no_file");
-    assert_label(state_label, "status.idle");
+    expect_status(display, "status.idle", "status.no_file");
     assert_label(nozzle_temp_label, "21 / 0 \u00b0C");
 #endif
     observed.is_printing = true;
@@ -1033,8 +1021,7 @@ int main(void)
     reply = DENEB_COMMAND_UNCONFIRMED;
     answer("print.stop");
     assert(!asking() && stops == 1);
-    expect_status(display, NULL, "print.stop - print.unconfirmed");
-    assert_label(state_label, "status.printing");
+    expect_status(display, "status.printing", "print.stop - print.unconfirmed");
     lv_obj_send_event(stop_btn, LV_EVENT_CLICKED, NULL);
     assert(stops == 1);
     observed.last_update_ms++;

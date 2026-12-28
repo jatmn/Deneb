@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 const assert = require('node:assert/strict');
-const { spawn, execFileSync } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
-const {localReply, pollEvery} = require('./service_fixture.cjs');
+const {localReply, pollEvery, startService} = require('./service_fixture.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { socketAddress } = require('./socket_address.cjs');
@@ -14,18 +14,7 @@ const children = [];
 const withinDeadline = pollEvery(10, 4000);
 
 function start(binary, args, cwd, mode) {
-    const child = spawn(binary, args, { cwd, env: { ...process.env, DENEB_HISTORY_TEST_RENAME: mode } });
-    const run = { child, finished: false, output: '', error: '' };
-    child.stdout.setEncoding('utf8').on('data', (chunk) => { run.output += chunk; });
-    child.stderr.setEncoding('utf8').on('data', (chunk) => { run.error += chunk; });
-    run.done = new Promise((resolve, reject) => {
-        child.once('error', reject);
-        child.once('close', (code, signal) => {
-            run.finished = true;
-            resolve({ code, signal });
-        });
-    });
-    run.done.catch(() => {});
+    const run = startService(binary, args, cwd, {...process.env, DENEB_HISTORY_TEST_RENAME: mode}, true);
     children.push(run);
     return run;
 }
@@ -97,12 +86,12 @@ async function main() {
         const append = (first, count = 1, pause = 0, mode = 'normal') =>
             start(writerBinary, [first, count, pause].map(String), root, mode);
         const initial = append(0, 20);
-        assert.equal((await initial.done).code, 0, initial.error);
+        assert.equal((await initial.done).code, 0, initial.log);
         assert.equal(fileMode(historyFile), 0o664 & ~process.umask());
         const writer = append(20, 500, 2);
         let latest = 19;
         let observed = 0;
-        while (!writer.finished) {
+        while (!writer.stopped) {
             const history = (await getJobs(socket)).history;
             const next = id(history.at(-1));
             assert.ok(next >= latest);
@@ -112,7 +101,7 @@ async function main() {
             latest = next;
             await delay(5);
         }
-        assert.equal((await writer.done).code, 0, writer.error);
+        assert.equal((await writer.done).code, 0, writer.log);
         assert.ok(observed > 1, 'API observed atomically published history during writes');
         let contents = fs.readFileSync(historyFile, 'utf8');
         let history = JSON.parse(contents);
@@ -139,7 +128,7 @@ async function main() {
         assert.ok(Buffer.byteLength('[' + records.slice(firstRetained - 1).join(',\n') + ']') > limit);
 
         const migration = append(1400);
-        assert.equal((await migration.done).code, 0, migration.error);
+        assert.equal((await migration.done).code, 0, migration.log);
         assert.equal(fileMode(historyFile), 0o640 & ~process.umask());
         contents = fs.readFileSync(historyFile, 'utf8');
         assert.ok(Buffer.byteLength(contents) <= limit);
@@ -166,7 +155,7 @@ async function main() {
         assert.ok(fs.readFileSync(historyFile + '.tmp').length <= limit);
 
         const retried = append(1401);
-        assert.equal((await retried.done).code, 0, retried.error);
+        assert.equal((await retried.done).code, 0, retried.log);
         assertNewest((await getJobs(socket)).history, 1401);
         assert.deepEqual(fs.readdirSync(directory), ['deneb-print-history.json']);
 
@@ -221,18 +210,18 @@ async function main() {
 
         fs.writeFileSync(historyFile, ' [\n ]\n');
         const empty = append(1406);
-        assert.equal((await empty.done).code, 0, empty.error);
+        assert.equal((await empty.done).code, 0, empty.log);
         assert.deepEqual((await getJobs(socket)).history.map(id), [1406]);
     } finally {
         for (const run of children)
-            if (!run.finished) run.child.kill('SIGKILL');
+            if (!run.stopped) run.child.kill('SIGKILL');
         await Promise.allSettled(children.map((run) => run.done));
         fs.rmSync(root, { recursive: true, force: true });
     }
 }
 
 main().catch((error) => {
-    for (const run of children) process.stderr.write(run.error);
+    for (const run of children) process.stderr.write(run.log);
     console.error(error);
     process.exitCode = 1;
 });

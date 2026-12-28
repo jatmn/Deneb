@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 const assert = require('node:assert/strict');
-const { spawn, execFileSync } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 const { createHash, randomBytes } = require('node:crypto');
 const { once } = require('node:events');
 const fs = require('node:fs');
@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { digestAnswer } = require('./digest_client.cjs');
 const { socketAddress } = require('./socket_address.cjs');
-const {localReply, pollEvery, unusedPort} = require('./service_fixture.cjs');
+const {localReply, pollEvery, unusedPort, startService, stopService} = require('./service_fixture.cjs');
 const { deflateSync } = require('node:zlib');
 
 const [apiBinary, lighttpd, packagedConfig, cmake, unzip] = process.argv.slice(2);
@@ -26,17 +26,8 @@ const children = [];
 
 const withinDeadline = pollEvery(25, DEADLINE_MS);
 
-function startService(binary, args, cwd, env) {
-    const process = spawn(binary, args, { cwd, env, stdio: ['ignore', 'ignore', 'pipe'] });
-    const service = { process, log: '', stopped: false };
-    process.stderr.setEncoding('utf8').on('data', (chunk) => { service.log += chunk; });
-    process.on('error', (error) => { service.log += error.message + '\n'; });
-    service.closed = new Promise((resolve) => {
-        process.on('close', () => {
-            service.stopped = true;
-            resolve();
-        });
-    });
+function launch(binary, args, cwd, env) {
+    const service = startService(binary, args, cwd, env);
     children.push(service);
     return service;
 }
@@ -46,16 +37,7 @@ function apiListening() {
     return children.at(-1).log.includes('deneb-api: listening on ');
 }
 
-async function stopService(service) {
-    if (service.stopped) return;
-    const timer = setTimeout(() => service.process.kill('SIGKILL'), DEADLINE_MS);
-    service.process.kill('SIGTERM');
-    try {
-        await service.closed;
-    } finally {
-        clearTimeout(timer);
-    }
-}
+const stop = service => stopService(service, DEADLINE_MS);
 
 function request(port, pathname, options, onResponse) {
     const req = http.request({
@@ -460,7 +442,7 @@ async function main() {
             .replaceAll('"/var/run/deneb-api.sock"', JSON.stringify(apiSocket));
         fs.writeFileSync(config, isolatedConfig + '\nserver.upload-dirs = (' + JSON.stringify(temp) + ')\n');
 
-        const api = startService(apiBinary, [], root, {
+        const api = launch(apiBinary, [], root, {
             ...process.env,
             PATH: bin + path.delimiter + process.env.PATH,
             DENEB_REAL_UNZIP: unzip,
@@ -468,9 +450,9 @@ async function main() {
             DENEB_DELAY_EXTRACTION: delayExtraction,
             DENEB_EXTRACTION_STARTED: extractionStarted,
             DENEB_RELEASE_EXTRACTION: releaseExtraction
-        }).process;
+        }).child;
         await withinDeadline('deneb-api socket did not start', apiListening);
-        const proxy = startService(lighttpd, ['-D', '-f', config], root).process;
+        const proxy = launch(lighttpd, ['-D', '-f', config], root).child;
         await withinDeadline('lighttpd did not start listening', () => children[1].log.includes('server started'));
         assert.equal((await get(port, STATUS_PATH)).code, 200);
         await withinDeadline('REST client socket did not close', () => sockets.size === 0);
@@ -486,9 +468,9 @@ async function main() {
         assert.ok(active[0] >= baseline[1] + SSE_CLIENTS, 'API accepted four SSE clients');
 
         const owner = fs.statSync(apiSocket).ino;
-        const secondOwner = startService(apiBinary, [], root);
+        const secondOwner = launch(apiBinary, [], root);
         await withinDeadline('A second API owner remained alive', () => secondOwner.stopped);
-        assert.equal(secondOwner.process.exitCode, 1);
+        assert.equal(secondOwner.child.exitCode, 1);
         assert.match(secondOwner.log, /failed to create listen socket/);
         assert.equal(fs.statSync(apiSocket).ino, owner);
 
@@ -783,7 +765,7 @@ async function main() {
         assert.deepEqual(fs.readdirSync(temp).sort(), pendingFiles);
         assert.deepEqual(fs.readdirSync(spool), ['completed.gcode']);
 
-        const restarted = startService(apiBinary, [], root).process;
+        const restarted = launch(apiBinary, [], root).child;
         await withinDeadline('Authenticated deneb-api socket did not start', apiListening);
         const unauthorized = await get(port, '/api/v1/auth/verify');
         assert.equal(unauthorized.code, 401);
@@ -819,7 +801,7 @@ async function main() {
             fs.closeSync(releaseFd);
         }
         for (const socket of sockets) socket.destroy();
-        await Promise.all(children.map(stopService));
+        await Promise.all(children.map(stop));
         fs.rmSync(root, { recursive: true, force: true });
     }
 }
@@ -831,8 +813,8 @@ async function withUploadApi(test) {
     const temp = path.join(root, 'tmp');
     let api;
     async function start(message, env = process.env) {
-        if (api) await stopService(api);
-        api = startService(apiBinary, [], root, env);
+        if (api) await stop(api);
+        api = launch(apiBinary, [], root, env);
         await withinDeadline(message, apiListening);
     }
     try {
@@ -844,7 +826,7 @@ async function withUploadApi(test) {
         throw error;
     } finally {
         for (const socket of sockets) socket.destroy();
-        if (api) await stopService(api);
+        if (api) await stop(api);
         fs.rmSync(root, { recursive: true, force: true });
     }
 }

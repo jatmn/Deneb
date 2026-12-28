@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 'use strict';
 // Host-only server setup and teardown for the image transport tests.
-const { spawn, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
-const {unusedPort} = require('./service_fixture.cjs');
+const {startService, unusedPort} = require('./service_fixture.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -12,25 +12,16 @@ const { setTimeout: delay } = require('node:timers/promises');
 const files = path.resolve(__dirname, '../../image/packages/deneb-web/files');
 
 // Start binary in root and wait until its stderr satisfies ready.
-// The child is added to children so the test can stop it.
-// child.log() returns its stderr so far, for failure reports.
 async function start(root, children, binary, args, ready) {
-    const child = spawn(binary, args, { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] });
-    // Let the caller clean up earlier children if this executable is missing.
-    await once(child, 'spawn');
-    let log = '';
-    let closed = false;
-    child.stderr.setEncoding('utf8').on('data', chunk => { log += chunk; });
-    // 'close' comes after the exit and the last stderr bytes.
-    child.once('close', () => { closed = true; });
-    child.log = () => log;
-    children.push(child);
+    const service = startService(binary, args, root);
+    await once(service.child, 'spawn');
+    children.push(service);
     for (let i = 0; i < 100; ++i) {
-        if (ready(log)) return child;
-        if (closed) break;
+        if (ready(service.log)) return service.child;
+        if (service.stopped) break;
         await delay(20);
     }
-    throw new Error('Server startup failed: ' + log);
+    throw new Error('Server startup failed: ' + service.log);
 }
 
 // Write root/test.conf from configure(port, tlsPort) and start lighttpd on it.
@@ -93,11 +84,11 @@ module.exports = function imageServer(prefix, api, lighttpd, px5g) {
         return test().catch(error => {
             console.error(error);
             // The server logs show what the API and lighttpd saw before the failure.
-            for (const child of children)
-                console.error('--- ' + path.basename(child.spawnfile) + ' stderr\n' + child.log());
+            for (const {child, log} of children)
+                console.error('--- ' + path.basename(child.spawnfile) + ' stderr\n' + log);
             process.exitCode = 1;
         }).finally(async () => {
-            for (const child of children.reverse()) {
+            for (const {child} of children.reverse()) {
                 if (child.exitCode !== null || child.signalCode !== null) continue;
                 const exited = once(child, 'exit');
                 child.kill('SIGTERM');

@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #undef NDEBUG
+#include "fat_fixture.h"
 #include <assert.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -627,17 +628,6 @@ static void check_hidden(int other)
     fat_attributes = 0;
 }
 
-static unsigned open_fds(void)
-{
-    DIR *dir = opendir("/proc/self/fd");
-    assert(dir);
-    unsigned count = 0;
-    while (readdir(dir))
-        ++count;
-    assert(!closedir(dir));
-    return count;
-}
-
 /* Each export or publish runs in a fresh child with the drive present. */
 static void fresh_child(const char *table)
 {
@@ -874,10 +864,6 @@ static void expect_unmounted(unsigned fds, bool mounted)
     assert(!scan_mount && !scan_disk && import_volume == -1 && open_fds() == fds);
 }
 
-static const int mount_failures[] = {
-    USB_IMPORT_NO_DRIVE, USB_IMPORT_NO_DRIVE, USB_IMPORT_NO_DRIVE, USB_IMPORT_BUSY
-};
-
 static void refuse_text(const char *name, struct text_reply *reply, int expected, unsigned fds)
 {
     fresh_child(ROOT);
@@ -885,17 +871,43 @@ static void refuse_text(const char *name, struct text_reply *reply, int expected
     expect_unmounted(fds, true);
 }
 
-/* Neither losing the drive after open nor replacing it during the read
- * may pass along even a prefix of the credentials. */
-static void check_lost_drive(bool *fault, struct text_reply *reply, unsigned fds)
+/* The same drive failures must discard every credential byte or profile,
+ * and release the mount. Keep the loss-before-read and swap-after-read
+ * cases around the four paths that fail while acquiring the mount. */
+static void check_import_failures(unsigned fds, struct text_reply *text,
+                                  usb_material_import_t *materials)
 {
-    fresh_child(ROOT);
-    *fault = true;
-    assert(read_text("wifi.txt", reply) == USB_IMPORT_FAILED && !reply->length);
-    *fault = false;
-    for (size_t i = 0; i < sizeof(reply->data); ++i)
-        assert(!reply->data[i]);
-    expect_unmounted(fds, true);
+    const struct {
+        bool *loss;
+        int mount, expected;
+    } faults[] = {
+        {&unplug_after_open, 0, USB_IMPORT_FAILED},
+        {NULL, 0, USB_IMPORT_NO_DRIVE}, {NULL, 1, USB_IMPORT_NO_DRIVE},
+        {NULL, 2, USB_IMPORT_NO_DRIVE}, {NULL, 3, USB_IMPORT_BUSY},
+        {&swap_after_read, 0, USB_IMPORT_FAILED},
+    };
+    for (size_t i = 0; i < sizeof(faults) / sizeof(*faults); ++i) {
+        bool *loss = faults[i].loss;
+        if (loss) {
+            fresh_child(ROOT);
+            *loss = true;
+        } else {
+            fail_mount(faults[i].mount);
+        }
+        int expected = faults[i].expected;
+        if (text) {
+            assert(read_text("wifi.txt", text) == expected && !text->length);
+            if (loss)
+                for (size_t j = 0; j < sizeof(text->data); ++j)
+                    assert(!text->data[j]);
+        } else {
+            read_materials(materials);
+            assert(materials->status == expected && !materials->count && !materials->refused);
+        }
+        if (loss)
+            *loss = false;
+        expect_unmounted(fds, !faults[i].mount);
+    }
 }
 
 static unsigned open_import_tree(char *dir)
@@ -925,15 +937,7 @@ static void check_text_import(void)
     assert(read_text("eth.txt", &reply) == USB_IMPORT_OK && reply.length == 14);
     expect_unmounted(fds, true);
 
-    check_lost_drive(&unplug_after_open, &reply, fds);
-
-    for (int i = 0; i < 4; ++i) {
-        fail_mount(i);
-        assert(read_text("wifi.txt", &reply) == mount_failures[i] && !reply.length);
-        expect_unmounted(fds, !i);
-    }
-
-    check_lost_drive(&swap_after_read, &reply, fds);
+    check_import_failures(fds, &reply, NULL);
 
     /* Exactly the limit, then one byte more. */
     char big[USB_IMPORT_TEXT_MAX + 1];
@@ -978,9 +982,7 @@ static void check_text_import(void)
     }
 
     /* A file the mount check places elsewhere is refused. */
-    struct stat held;
-    assert(!stat("eth.txt", &held));
-    foreign_ino = held.st_ino;
+    foreign_ino = inode("eth.txt");
     refuse_text("eth.txt", &reply, USB_IMPORT_INVALID, fds);
     foreign_ino = 0;
 
@@ -1080,25 +1082,7 @@ static void check_material_import(void)
     assert(find_record(&reply, GUID_B)->version == 2 && find_record(&reply, GUID_C)->version == 1);
     expect_unmounted(fds, true);
 
-    fresh_child(ROOT);
-    unplug_after_open = true;
-    read_materials(&reply);
-    unplug_after_open = false;
-    assert(reply.status == USB_IMPORT_FAILED && !reply.count && !reply.refused);
-    expect_unmounted(fds, true);
-
-    for (int i = 0; i < 4; ++i) {
-        fail_mount(i);
-        read_materials(&reply);
-        assert(reply.status == mount_failures[i] && !reply.count && !reply.refused);
-        expect_unmounted(fds, !i);
-    }
-    fresh_child(ROOT);
-    swap_after_read = true;
-    read_materials(&reply);
-    swap_after_read = false;
-    assert(reply.status == USB_IMPORT_FAILED && !reply.count && !reply.refused);
-    expect_unmounted(fds, true);
+    check_import_failures(fds, NULL, &reply);
 
     /* Through a real child, then saved by the caller with the drive gone. */
     assert(!unlink("link.xml") && !unlink("folder.xml") && !unlink("fifo.xml") &&
@@ -1300,13 +1284,16 @@ int main(int argc, char **argv)
             usleep(1000);
         return usb_identity_child();
     }
-    /* Children start from the fixture's defaults in the caller's directory. */
+    /* A helper and the parent each start with their own simulated device. */
+    if (argc == 1)
+        check_identity_timeout();
+    FILE *device = tmpfile();
+    assert(device);
+    partition_file = fileno(device);
+    usb_file = open(".", O_RDONLY | O_DIRECTORY);
+    assert(usb_file >= 0);
     if ((argc == 3 && !strcmp(argv[1], "--usb-export")) ||
         (argc == 2 && !strcmp(argv[1], "--usb-publish"))) {
-        FILE *device = tmpfile();
-        assert(device);
-        partition_file = fileno(device);
-        usb_file = open(".", O_RDONLY | O_DIRECTORY);
         writable = argc == 3;
         publishing = !writable;
         if (publishing && !access("stale-mount", F_OK))
@@ -1315,20 +1302,13 @@ int main(int argc, char **argv)
     }
     if ((argc == 3 && !strcmp(argv[1], "--usb-read")) ||
         (argc == 2 && !strcmp(argv[1], "--usb-materials"))) {
-        FILE *device = tmpfile();
-        assert(device);
-        partition_file = fileno(device);
-        usb_file = open(".", O_RDONLY | O_DIRECTORY);
         import_tree = true;
         return argc == 3 ? usb_text_child(argv[2]) : usb_materials_child();
     }
-    check_identity_timeout();
+    assert(argc == 1);
     char path[128];
-    FILE *device = tmpfile(), *other = tmpfile();
-    assert(device && other);
-    partition_file = fileno(device);
-    usb_file = open(".", O_RDONLY | O_DIRECTORY);
-    assert(usb_file >= 0);
+    FILE *other = tmpfile();
+    assert(other);
     assert(disk_sequence() == 100 && !usb_media_id(-1) && !usb_media_id(usb_file));
     check_hidden(fileno(other));
     assert(partition_fd == -1);

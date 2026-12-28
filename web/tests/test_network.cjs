@@ -191,6 +191,25 @@ async function usbFolderRefresh(dir, seen, copies) {
     context.Deneb.api.post = listing;
 }
 
+// Both upload and reprint receipts must survive a blocked or declined
+// confirmation. A confirmation in flight cannot clear a replacement key.
+async function checkAccount(account, name, prompts, slot, key, replacement) {
+    context.Deneb.ui.lastStatus.plate_waiting = true;
+    await account.onclick();
+    context.Deneb.ui.lastStatus.plate_waiting = false;
+    assert.equal(questions.length, prompts);
+    confirmed = false;
+    await account.onclick();
+    assert.equal(questions.at(-1), 'web.files.account_prompt\n' + name);
+    assert.equal(receipts.get(slot), key);
+    confirmed = true;
+    const stale = account.onclick();
+    receipts.set(slot, replacement);
+    await stale;
+    assert.equal(receipts.get(slot), replacement);
+    receipts.set(slot, key);
+}
+
 async function closedUploads() {
     // Reload the production clients while retaining only the browser journal.
     const reload = () => loadScripts(context, 'api', 'network');
@@ -246,20 +265,7 @@ async function closedUploads() {
     queue.pending = [{}];
     await account.onclick();
     queue.pending = [];
-    context.Deneb.ui.lastStatus.plate_waiting = true;
-    await account.onclick();
-    context.Deneb.ui.lastStatus.plate_waiting = false;
-    assert.equal(questions.length, prompts);
-    confirmed = false;
-    await account.onclick();
-    assert.equal(questions.at(-1), 'web.files.account_prompt\n' + file.name);
-    assert.equal(receipts.get(slot), key);
-    confirmed = true;
-    const stale = account.onclick();
-    receipts.set(slot, 'b'.repeat(32));
-    await stale;
-    assert.equal(receipts.get(slot), 'b'.repeat(32));
-    receipts.set(slot, key);
+    await checkAccount(account, file.name, prompts, slot, key, 'b'.repeat(32));
     await account.onclick();
     context.Deneb.network.renderTransfer();
     assert.equal(field('upload-result').textContent, 'web.files.accounted');
@@ -369,76 +375,64 @@ async function run() {
     assert.deepEqual(JSON.parse(await blob.text()), {schema: 2, connected: 0});
 
     const get = context.Deneb.api.get;
-    const diagnostics = field('diag-result');
-    const read = field('diag-read');
-    assert.match(client.controls(), /role="status" id="diag-result"/);
-    assert.equal(field('diag-card').hidden, false);
-    let answer, signal;
-    context.Deneb.api.get = (path, abort) => {
-        assert.equal(path, '/deneb/admin/diagnostics');
-        signal = abort;
-        return new Promise(resolve => { answer = resolve; });
-    };
+    function panelReader(id, route, read) {
+        const result = field(id + '-result'), button = field(id + '-read');
+        assert.match(client.controls(), new RegExp('role="status" id="' + id + '-result"'));
+        assert.equal(field(id + '-card').hidden, false);
+        let answer, signal;
+        context.Deneb.api.get = (path, abort) => {
+            assert.equal(path, '/deneb/admin/' + route);
+            signal = abort;
+            return new Promise(resolve => { answer = resolve; });
+        };
+        async function refresh(data) {
+            const task = read();
+            assert(button.disabled);
+            if (id === 'lan') assert(!field('diag-read').disabled);
+            assert.equal(read(), undefined);
+            assert.equal(result.textContent, 'web.' + id + '.reading');
+            answer(data);
+            await task;
+            assert(!button.disabled);
+            return result.textContent;
+        }
+        async function checkLate(sample, fresh) {
+            const timeout = read();
+            advance(10000);
+            assert(signal.aborted);
+            answer(sample);
+            await timeout;
+            assert.equal(result.textContent, 'web.' + id + '.failed');
+            const stale = read(), late = answer;
+            client.show(false);
+            assert(signal.aborted && field(id + '-card').hidden && !button.disabled);
+            assert.equal(read(), undefined);
+            assert.equal(result.textContent, '');
+            client.show(true);
+            const current = await refresh(fresh);
+            late(sample);
+            await stale;
+            assert.equal(result.textContent, current);
+        }
+        return {refresh, checkLate};
+    }
+    const diagnostics = panelReader('diag', 'diagnostics', () => client.readDiagnostics());
     const sample = {schema: 2, connected: 1, air_manager: 1, nozzle_deci_c: 2051,
         bed_deci_c: null, volume_deci_c: -23, sent: 74, ack: 71, resend: 3, reject: 4};
-    const reading = client.readDiagnostics();
-    assert(read.disabled);
-    assert.equal(client.readDiagnostics(), undefined);
-    answer(sample);
-    await reading;
-    assert.match(diagnostics.textContent, /web\.status\.nozzle · 205\.1 °C\nweb\.status\.bed · —/);
-    assert.match(diagnostics.textContent, /web\.diag\.present\nweb\.diag\.volume · -2\.3 °C/);
-    assert.match(diagnostics.textContent, /sent · 74\n.*ack · 71\n.*resend · 3\n.*reject · 4$/);
-    async function refresh(data) {
-        const task = client.readDiagnostics();
-        assert.equal(diagnostics.textContent, 'web.diag.reading');
-        answer(data);
-        await task;
-        assert(!read.disabled);
-        return diagnostics.textContent;
-    }
-    assert.match(await refresh({...sample, air_manager: 0}), /absent\n.*volume · —/);
-    assert.match(await refresh({schema: 2, connected: 0}), /read_at · [^\n]+\nweb.status.offline$/);
+    const reading = await diagnostics.refresh(sample);
+    assert.match(reading, /web\.status\.nozzle · 205\.1 °C\nweb\.status\.bed · —/);
+    assert.match(reading, /web\.diag\.present\nweb\.diag\.volume · -2\.3 °C/);
+    assert.match(reading, /sent · 74\n.*ack · 71\n.*resend · 3\n.*reject · 4$/);
+    assert.match(await diagnostics.refresh({...sample, air_manager: 0}), /absent\n.*volume · —/);
+    assert.match(await diagnostics.refresh({schema: 2, connected: 0}), /read_at · [^\n]+\nweb.status.offline$/);
     for (const bad of [{schema: 1}, {connected: false}, {nozzle_deci_c: 5001},
         {ack: -1}, {bed_deci_c: '22'}, {volume_deci_c: 1.5}, {resend: 2 ** 31}]) {
-        assert.equal(await refresh({...sample, ...bad}), 'web.diag.failed');
+        assert.equal(await diagnostics.refresh({...sample, ...bad}), 'web.diag.failed');
     }
-    const timeout = client.readDiagnostics();
-    advance(10000);
-    assert(signal.aborted);
-    answer(sample);
-    await timeout;
-    assert.equal(diagnostics.textContent, 'web.diag.failed');
-    const stale = client.readDiagnostics();
-    const late = answer;
-    client.show(false);
-    assert(signal.aborted && field('diag-card').hidden && !read.disabled);
-    assert.equal(diagnostics.textContent, '');
-    assert.equal(client.readDiagnostics(), undefined);
-    client.show(true);
-    const fresh = await refresh({...sample, sent: 91});
-    late(sample);
-    await stale;
-    assert.equal(diagnostics.textContent, fresh);
-    const lan = field('lan-result');
-    const lanButton = field('lan-read');
-    assert.equal(field('lan-card').hidden, false);
-    assert.match(client.controls(), /role="status" id="lan-result"/);
-    context.Deneb.api.get = (path, abort) => {
-        assert.equal(path, '/deneb/admin/activity');
-        signal = abort;
-        return new Promise(resolve => { answer = resolve; });
-    };
-    async function attempts(events) {
-        const task = client.readActivity();
-        assert(lanButton.disabled && !read.disabled);
-        assert.equal(client.readActivity(), undefined);
-        assert.equal(lan.textContent, 'web.lan.reading');
-        answer({events});
-        await task;
-        assert(!lanButton.disabled);
-        return lan.textContent;
-    }
+    await diagnostics.checkLate(sample, {...sample, sent: 91});
+
+    const activity = panelReader('lan', 'activity', () => client.readActivity());
+    const attempts = events => activity.refresh({events});
     const event = {age_seconds: 0, group: 'cluster', method: 'DELETE', denied: false};
     assert.match(await attempts([]), /\nweb.lan.empty$/);
     assert.match(await attempts([event]), /0 s · Cura API DELETE/);
@@ -453,22 +447,7 @@ async function run() {
         [{...event, denied: 'false'}]]) {
         assert.equal(await attempts(bad), 'web.lan.failed');
     }
-    const slow = client.readActivity();
-    advance(10000);
-    assert(signal.aborted);
-    answer({events: [event]});
-    await slow;
-    assert.equal(lan.textContent, 'web.lan.failed');
-    const oldActivity = client.readActivity(), lateActivity = answer;
-    client.show(false);
-    assert(signal.aborted && field('lan-card').hidden && !lanButton.disabled);
-    assert.equal(client.readActivity(), undefined);
-    assert.equal(lan.textContent, '');
-    client.show(true);
-    const current = await attempts([]);
-    lateActivity({events: [event]});
-    await oldActivity;
-    assert.equal(lan.textContent, current);
+    await activity.checkLate({events: [event]}, {events: []});
     context.Deneb.api.get = get;
 
     const file = {name: 'fixture.txt', size: 10, arrayBuffer: async () => Buffer.from('test model')};
@@ -908,20 +887,7 @@ async function run() {
     for (queue of [{}, {current: {}, pending: []}, {current: null, pending: [{}]}])
         await account.onclick();
     queue = {current: null, pending: []};
-    context.Deneb.ui.lastStatus.plate_waiting = true;
-    await account.onclick();
-    context.Deneb.ui.lastStatus.plate_waiting = false;
-    assert.equal(questions.length, prompt);
-    confirmed = false;
-    await account.onclick();
-    assert.equal(questions.at(-1), 'web.files.account_prompt\n' + item.name);
-    assert.equal(receipts.get(slot), issued);
-    confirmed = true;
-    const staleResolution = account.onclick();
-    receipts.set(slot, 'f'.repeat(32));
-    await staleResolution;
-    assert.equal(receipts.get(slot), 'f'.repeat(32));
-    receipts.set(slot, issued);
+    await checkAccount(account, item.name, prompt, slot, issued, 'f'.repeat(32));
     const resolving = account.onclick();
     await account.onclick();
     await resolving;

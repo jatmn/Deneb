@@ -93,20 +93,28 @@ static void *delayed_publish_thread(void *arg)
     return NULL;
 }
 
-static void read_status_contents(char *buf, size_t buf_sz)
+static int check_status_write(int state, const char *expected)
 {
+    write_status_file(state, "");
     FILE *fp = fopen(g_test_status_file, "rb");
-    assert(fp != NULL);
-    size_t n = fread(buf, 1, buf_sz - 1, fp);
-    buf[n] = '\0';
-    assert(fclose(fp) == 0);
+    char report[128] = "";
+    assert(fp && fread(report, 1, sizeof(report), fp) == strlen(expected));
+    assert(!ferror(fp) && !fclose(fp) && !strcmp(report, expected));
+    return g_status_close_count;
+}
+
+static void connect_after_failure(void)
+{
+    int before = g_status_close_count;
+    g_fail_next_status_close = true;
+    assert(check_status_write(DF_STATE_CONNECTED, "") == before + 1);
+    assert(check_status_write(DF_STATE_CONNECTED, "state=connected\n") == before + 2);
 }
 
 static void reconnect_cycles(void *input, void *output)
 {
     unsigned baseline = open_descriptors();
     bool want = false, requested = false;
-    char status[128];
     for (int i = 0; i < 256; ++i) {
         char bridge[48];
         snprintf(bridge, sizeof(bridge), "deneb/df-bridge/%d", 1000 + i);
@@ -115,26 +123,17 @@ static void reconnect_cycles(void *input, void *output)
         assert(want && requested);
         expect_reply(output, bridge);
 
-        write_status_file(DF_STATE_RECONNECTING, "");
-        read_status_contents(status, sizeof(status));
-        assert(!strcmp(status, "state=reconnecting\n"));
-        if (!(i % 16)) {
-            g_fail_next_status_close = true;
-            write_status_file(DF_STATE_CONNECTED, "");
-            read_status_contents(status, sizeof(status));
-            assert(!status[0]);
-        }
-        write_status_file(DF_STATE_CONNECTED, "");
-        read_status_contents(status, sizeof(status));
-        assert(!strcmp(status, "state=connected\n"));
+        check_status_write(DF_STATE_RECONNECTING, "state=reconnecting\n");
+        if (i % 16 == 0)
+            connect_after_failure();
+        else
+            check_status_write(DF_STATE_CONNECTED, "state=connected\n");
 
         publish_request(output, bridge, DISCONNECT_SERVICE "@execute|D1");
         wait_for_retry(input, input, 1, &want, &requested);
         assert(!want && !requested);
         expect_reply(output, bridge);
-        write_status_file(DF_STATE_DISCONNECTED, "");
-        read_status_contents(status, sizeof(status));
-        assert(!strcmp(status, "state=disconnected\n"));
+        check_status_write(DF_STATE_DISCONNECTED, "state=disconnected\n");
         assert(open_descriptors() == baseline);
     }
 }
@@ -197,8 +196,7 @@ int main(void)
     assert(next_connected_wait_ms(1000, 6000, 3500, 1000, DF_STATE_CONNECTED, 1000) == 2500);
     int sv[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
-    ws_client_t idle_ws;
-    memset(&idle_ws, 0, sizeof(idle_ws));
+    ws_client_t idle_ws = {0};
     mbedtls_ssl_init(&idle_ws.ssl);
     idle_ws.net.fd = sv[0];
 
@@ -261,28 +259,13 @@ int main(void)
 
     /* Failed status-file write must not be cached; subsequent publish must retry. */
     {
-        char status_buf[128];
         char directory[] = "./df-status-XXXXXX";
         assert(mkdtemp(directory));
         snprintf(g_test_status_file, sizeof(g_test_status_file), "%s/status", directory);
         g_status_close_count = 0;
 
-        write_status_file(DF_STATE_DISCONNECTED, "");
-        assert(g_status_close_count == 1);
-        read_status_contents(status_buf, sizeof(status_buf));
-        assert(strcmp(status_buf, "state=disconnected\n") == 0);
-
-        g_fail_next_status_close = true;
-        write_status_file(DF_STATE_CONNECTED, "");
-        assert(g_status_close_count == 2);
-        read_status_contents(status_buf, sizeof(status_buf));
-        assert(status_buf[0] == '\0');
-
-        /* Retry for the same state must actually rewrite after the failed close. */
-        write_status_file(DF_STATE_CONNECTED, "");
-        assert(g_status_close_count == 3);
-        read_status_contents(status_buf, sizeof(status_buf));
-        assert(strcmp(status_buf, "state=connected\n") == 0);
+        assert(check_status_write(DF_STATE_DISCONNECTED, "state=disconnected\n") == 1);
+        connect_after_failure();
 
         /* Unchanged state after a successful write must skip rewriting. */
         write_status_file(DF_STATE_CONNECTED, "");

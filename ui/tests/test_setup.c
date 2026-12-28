@@ -402,34 +402,44 @@ static void check_setup_reformat(bool swap)
     assert(card_offer.use == inserted && !confirmations && !setup_complete() && deneb_setup_active());
 }
 
-static void choose_light(bool success)
+typedef struct {
+    lv_obj_t *slider, *on, *off, *label;
+} light_page_t;
+
+static light_page_t open_light(void)
 {
     screen_mgr_push(&screen_frame_lighting);
-    lv_obj_t *page_root = lv_obj_get_child(lv_screen_active(), -1);
-    lv_obj_t *slider = lv_obj_get_child(lv_obj_get_child(page_root, 0), 1);
-    lv_obj_t *on_button = lv_obj_get_child(lv_obj_get_child(page_root, 1), 0);
-    lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(page_root, 2), 0);
+    lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
+    lv_obj_t *buttons = lv_obj_get_child(page, 1);
+    return (light_page_t){
+        .slider = lv_obj_get_child(lv_obj_get_child(page, 0), 1),
+        .on = lv_obj_get_child(buttons, 0),
+        .off = lv_obj_get_child(buttons, 1),
+        .label = lv_obj_get_child(lv_obj_get_child(page, 2), 0),
+    };
+}
+
+static void choose_light(bool success)
+{
+    light_page_t page = open_light();
     light_calls = 0;
-    lv_slider_set_value(slider, 63, LV_ANIM_OFF);
-    lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_send_event(on_button, LV_EVENT_CLICKED, NULL);
+    lv_slider_set_value(page.slider, 63, LV_ANIM_OFF);
+    lv_obj_send_event(page.slider, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_send_event(page.on, LV_EVENT_CLICKED, NULL);
     assert(light_calls == (success ? 1u : 2u));
     assert(!strcmp(light_command[0], "M142 w161")); /* 63% of 255, rounded */
     if (!success)
         assert(!strcmp(light_command[1], "M142 w255")); /* on until it is saved off */
-    assert(lv_slider_get_value(slider) == (success ? 63 : DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS));
-    assert(!strcmp(lv_label_get_text(label), success ? "Saved: on at 63%" : "Save failed"));
+    assert(lv_slider_get_value(page.slider) == (success ? 63 : DENEB_FRAME_LIGHT_DEFAULT_BRIGHTNESS));
+    assert(!strcmp(lv_label_get_text(page.label), success ? "Saved: on at 63%" : "Save failed"));
     screen_mgr_pop();
 }
 
-static void check_light_warning(lv_obj_t *page, const char *text)
+static void check_light_warning(light_page_t page, const char *text)
 {
-    lv_obj_t *actions = lv_obj_get_child(page, 1);
-    for (int i = 0; i < 2; ++i)
-        assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(actions, i), 0),
-                           lv_color_hex(UI_COLOR_BTN)));
-    lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(page, 2), 0);
-    assert(!strcmp(lv_label_get_text(label), text));
+    assert(lv_color_eq(lv_obj_get_style_bg_color(page.on, 0), lv_color_hex(UI_COLOR_BTN)));
+    assert(lv_color_eq(lv_obj_get_style_bg_color(page.off, 0), lv_color_hex(UI_COLOR_BTN)));
+    assert(!strcmp(lv_label_get_text(page.label), text));
 }
 
 static void advance_light_startup(void)
@@ -453,12 +463,9 @@ static void check_restored_settings(const char *nozzle_size, const char *command
     lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(nozzle, -1), 0);
     assert(!strcmp(lv_label_get_text(label), nozzle_size));
     screen_mgr_pop();
-    screen_mgr_push(&screen_frame_lighting);
-    lv_obj_t *light = lv_obj_get_child(lv_screen_active(), -1);
-    lv_obj_t *slider = lv_obj_get_child(lv_obj_get_child(light, 0), 1);
-    assert(lv_slider_get_value(slider) == brightness);
-    label = lv_obj_get_child(lv_obj_get_child(light, 2), 0);
-    assert(!strcmp(lv_label_get_text(label), status));
+    light_page_t light = open_light();
+    assert(lv_slider_get_value(light.slider) == brightness);
+    assert(!strcmp(lv_label_get_text(light.label), status));
     screen_mgr_pop();
 }
 
@@ -486,91 +493,73 @@ void backend_poll(void)
 
 static void test_lost_light_command(void)
 {
-    screen_mgr_push(&screen_frame_lighting);
-    lv_obj_t *page = lv_obj_get_child(lv_screen_active(), -1);
-    lv_obj_t *off = lv_obj_get_child(lv_obj_get_child(page, 1), 1);
-    light_calls = 0;
-    lost_light_call = 1;
-    frame_lighting_schedule_saved_apply();
-    lv_obj_send_event(off, LV_EVENT_CLICKED, NULL);
-    advance_light_startup();
-    assert(light_calls == 1 && !strcmp(light_command[0], "M142 w0"));
-    check_light_warning(page, "Light unknown. Choose On or Off.");
-    screen_mgr_pop();
-    screen_mgr_push(&screen_frame_lighting);
-    page = lv_obj_get_child(lv_screen_active(), -1);
-    check_light_warning(page, "Light unknown. Choose On or Off.");
-    lv_obj_t *slider = lv_obj_get_child(lv_obj_get_child(page, 0), 1);
-    lv_slider_set_value(slider, 40, LV_ANIM_OFF);
-    lv_obj_send_event(slider, LV_EVENT_RELEASED, NULL);
-    deneb_frame_light_state_t saved;
-    assert(light_calls == 1 && !deneb_frame_light_read_saved_state(&saved));
-    assert(saved.enabled && saved.brightness == 63);
-    lost_light_call = 0;
-    lv_slider_set_value(slider, 63, LV_ANIM_OFF);
-    lv_obj_t *on = lv_obj_get_child(lv_obj_get_child(page, 1), 0);
-    lv_obj_send_event(on, LV_EVENT_CLICKED, NULL);
-    assert(light_calls == 2 && !strcmp(light_command[1], "M142 w161"));
-    assert(lv_color_eq(lv_obj_get_style_bg_color(on, 0), lv_color_hex(UI_COLOR_PRIMARY)));
-
-    /* A missing reply to startup restoration must also end its timer. */
-    light_calls = 0;
-    lost_light_call = 1;
-    frame_lighting_schedule_saved_apply();
-    advance_light_startup();
-    assert(light_calls == 1 && !strcmp(light_command[0], "M142 w161"));
-    check_light_warning(page, "Light unknown. Choose On or Off.");
-    lost_light_call = 0;
-    lv_obj_send_event(on, LV_EVENT_CLICKED, NULL);
-    assert(light_calls == 2 && !strcmp(light_command[1], "M142 w161"));
-    assert(lv_color_eq(lv_obj_get_style_bg_color(on, 0), lv_color_hex(UI_COLOR_PRIMARY)));
+    light_page_t page = open_light();
+    /* Lose the manual Off reply, then the startup restoration reply.
+     * In both cases the pending timer must stop until the user acts. */
+    for (int startup = 0; startup <= 1; ++startup) {
+        light_calls = 0;
+        lost_light_call = 1;
+        frame_lighting_schedule_saved_apply();
+        if (!startup)
+            lv_obj_send_event(page.off, LV_EVENT_CLICKED, NULL);
+        advance_light_startup();
+        assert(light_calls == 1 && !strcmp(light_command[0], startup ? "M142 w161" : "M142 w0"));
+        check_light_warning(page, "Light unknown. Choose On or Off.");
+        if (!startup) {
+            screen_mgr_pop();
+            page = open_light();
+            check_light_warning(page, "Light unknown. Choose On or Off.");
+            lv_slider_set_value(page.slider, 40, LV_ANIM_OFF);
+            lv_obj_send_event(page.slider, LV_EVENT_RELEASED, NULL);
+            deneb_frame_light_state_t saved;
+            assert(light_calls == 1 && !deneb_frame_light_read_saved_state(&saved));
+            assert(saved.enabled && saved.brightness == 63);
+            lv_slider_set_value(page.slider, 63, LV_ANIM_OFF);
+        }
+        lost_light_call = 0;
+        lv_obj_send_event(page.on, LV_EVENT_CLICKED, NULL);
+        assert(light_calls == 2 && !strcmp(light_command[1], "M142 w161"));
+        assert(lv_color_eq(lv_obj_get_style_bg_color(page.on, 0), lv_color_hex(UI_COLOR_PRIMARY)));
+    }
     screen_mgr_pop();
 }
 
 static void test_light_recovery(void)
 {
-    screen_mgr_push(&screen_frame_lighting);
-    lv_obj_t *page_root = lv_obj_get_child(lv_screen_active(), -1);
-    lv_obj_t *slider_card = lv_obj_get_child(page_root, 0);
-    lv_obj_t *slider = lv_obj_get_child(slider_card, 1);
-    lv_obj_t *off = lv_obj_get_child(lv_obj_get_child(page_root, 1), 1);
-    lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(page_root, 2), 0);
-    assert(lv_slider_get_value(slider) == 63);
+    light_page_t page = open_light();
+    assert(lv_slider_get_value(page.slider) == 63);
     create_flag("fail-commit");
     light_calls = 0;
-    lv_slider_set_value(slider, 40, LV_ANIM_OFF);
-    lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_send_event(slider, LV_EVENT_RELEASED, NULL);
+    lv_slider_set_value(page.slider, 40, LV_ANIM_OFF);
+    lv_obj_send_event(page.slider, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_send_event(page.slider, LV_EVENT_RELEASED, NULL);
     assert(light_calls == 2 && !strcmp(light_command[0], "M142 w102"));
-    assert(!strcmp(light_command[1], "M142 w161") && lv_slider_get_value(slider) == 63);
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(slider_card, 0)), "Brightness: 63%"));
-    assert(!strcmp(lv_label_get_text(label), "Save failed"));
+    assert(!strcmp(light_command[1], "M142 w161") && lv_slider_get_value(page.slider) == 63);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(lv_obj_get_parent(page.slider), 0)), "Brightness: 63%"));
+    assert(!strcmp(lv_label_get_text(page.label), "Save failed"));
     light_calls = 0;
     reject_light_call = 2;
-    lv_obj_send_event(off, LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(page.off, LV_EVENT_CLICKED, NULL);
     assert(light_calls == 2 && !strcmp(light_command[0], "M142 w0"));
     assert(!strcmp(light_command[1], "M142 w161"));
-    check_light_warning(page_root, "Light unknown. Choose On or Off.");
+    check_light_warning(page, "Light unknown. Choose On or Off.");
     reject_light_call = 0;
     assert(!unlink("fail-commit"));
     light_calls = 0;
-    lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(page_root, 1), 0), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(page.on, LV_EVENT_CLICKED, NULL);
     assert(light_calls == 1 && !strcmp(light_command[0], "M142 w161"));
-    assert(!strcmp(lv_label_get_text(label), "Saved: on at 63%"));
+    assert(!strcmp(lv_label_get_text(page.label), "Saved: on at 63%"));
     screen_mgr_pop();
 
     /* A real commit whose exit status was lost must not be rolled back. */
-    screen_mgr_push(&screen_frame_lighting);
-    page_root = lv_obj_get_child(lv_screen_active(), -1);
-    slider = lv_obj_get_child(lv_obj_get_child(page_root, 0), 1);
-    off = lv_obj_get_child(lv_obj_get_child(page_root, 1), 1);
-    lv_slider_set_value(slider, 47, LV_ANIM_OFF);
+    page = open_light();
+    lv_slider_set_value(page.slider, 47, LV_ANIM_OFF);
     light_calls = 0;
     lose_status = 4; /* section, enabled, brightness, commit */
-    lv_obj_send_event(off, LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(page.off, LV_EVENT_CLICKED, NULL);
     assert(!lose_status && light_calls == 1 && !strcmp(light_command[0], "M142 w0"));
-    check_light_warning(page_root, "Save unconfirmed. Choose On or Off.");
-    assert(lv_slider_get_value(slider) == 63);
+    check_light_warning(page, "Save unconfirmed. Choose On or Off.");
+    assert(lv_slider_get_value(page.slider) == 63);
     deneb_frame_light_state_t saved;
     assert(!deneb_frame_light_read_saved_state(&saved) && !saved.enabled && saved.brightness == 47);
     screen_mgr_pop();
@@ -593,7 +582,7 @@ static void interrupt_retry(mode_t type)
     assert(S_ISREG(st.st_mode) && !(st.st_mode & 07777) && !setup_complete());
 }
 
-static void review_nozzle(lv_obj_t *button, bool confirm)
+static void review_nozzle(lv_obj_t *button, bool confirm, const char *expected)
 {
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
     assert(!strcmp(screen_mgr_current_name(), "confirm.title"));
@@ -603,6 +592,10 @@ static void review_nozzle(lv_obj_t *button, bool confirm)
     assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
     lv_obj_send_event(lv_obj_get_child(page, confirm ? -1 : -2), LV_EVENT_CLICKED, NULL);
     assert(!strcmp(screen_mgr_current_name(), "settings.nozzle_size"));
+    page = lv_obj_get_child(lv_screen_active(), -1);
+    assert(!strcmp(lv_label_get_text(lv_obj_get_child(lv_obj_get_child(page, -1), 0)), expected));
+    if (strcmp(expected, "0.6 mm"))
+        assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
 }
 
 static void check_storage_message(const char *message)
@@ -622,27 +615,29 @@ static void test_setup(void)
     assert(locked >= 0 && !flock(locked, LOCK_EX | LOCK_NB));
     lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
     assert(!strcmp(locale_current(), "en") && !close(locked));
-    const char *failures[] = {"fail-set", "fail-commit", "stall-set", "stall-commit"};
+    const struct {
+        const char *flag, *message;
+        bool committed;
+    } failures[] = {
+        {"fail-set", "Save failed", false}, {"fail-commit", "Save failed", false},
+        {"stall-set", "Save failed", false}, {"stall-commit", "Save unconfirmed", false},
+        /* Commit can reach storage before the command stops responding. */
+        {"stall-after-commit", "Save unconfirmed", true},
+    };
     for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
-        create_flag(failures[i]);
+        create_flag(failures[i].flag);
         alarm(6);
         lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
         alarm(0);
         assert(!strcmp(locale_current(), "en"));
-        const char *message = !strcmp(failures[i], "stall-commit") ? "Save unconfirmed" : "Save failed";
-        assert(!strcmp(lv_label_get_text(lv_obj_get_child(languages, -1)), message));
+        assert(!strcmp(lv_label_get_text(lv_obj_get_child(languages, -1)), failures[i].message));
         assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
-        assert(access("deneb.system.language", F_OK) < 0 && errno == ENOENT);
-        assert(!unlink(failures[i]));
+        if (failures[i].committed)
+            assert(!access("deneb.system.language", F_OK));
+        else
+            assert(access("deneb.system.language", F_OK) < 0 && errno == ENOENT);
+        assert(!unlink(failures[i].flag));
     }
-    /* Commit can reach storage before the command stops responding. */
-    create_flag("stall-after-commit");
-    alarm(6);
-    lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
-    alarm(0);
-    assert(!strcmp(locale_current(), "en") && !access("deneb.system.language", F_OK));
-    assert(!strcmp(lv_label_get_text(lv_obj_get_child(languages, -1)), "Save unconfirmed"));
-    assert(!unlink("stall-after-commit"));
     lv_obj_send_event(lv_obj_get_child(languages, 1), LV_EVENT_CLICKED, NULL);
     assert(!strcmp(locale_current(), "nl"));
     screen_mgr_pop();
@@ -717,29 +712,20 @@ static void test_setup(void)
     lv_obj_t *nozzle = lv_obj_get_child(lv_screen_active(), -1);
     lv_obj_t *button = lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2);
     lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(nozzle, -1), 0);
-    review_nozzle(button, false);
-    assert(!strcmp(lv_label_get_text(label), "0.4 mm"));
-    review_nozzle(button, true);
-    assert(!strcmp(lv_label_get_text(label), "Save failed"));
-    assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
+    review_nozzle(button, false, "0.4 mm");
+    review_nozzle(button, true, "Save failed");
     assert(!unlink("fail-commit"));
     int writer = open(".uci/deneb", O_RDWR | O_CLOEXEC);
     assert(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB));
-    review_nozzle(button, true);
-    assert(!strcmp(lv_label_get_text(label), "Save failed"));
-    assert(access("deneb.system.nozzle_size", F_OK) < 0 && errno == ENOENT);
+    review_nozzle(button, true, "Save failed");
     assert(!close(writer));
-    FILE *shared = fopen(".uci/deneb", "w");
-    assert(shared && fputs("another writer", shared) >= 0 && !fclose(shared));
-    review_nozzle(button, true);
-    assert(!strcmp(lv_label_get_text(label), "Save failed"));
+    write_setting(".uci/deneb", "another writer");
+    review_nozzle(button, true, "Save failed");
     assert(!unlink(".uci/deneb") && !rmdir(".uci"));
-    review_nozzle(button, true);
-    assert(!strcmp(lv_label_get_text(label), "0.6 mm"));
+    review_nozzle(button, true, "0.6 mm");
     /* Another writer changed the setting during review. Do not overwrite it. */
     lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
-    FILE *changed = fopen("deneb.system.nozzle_size", "w");
-    assert(changed && fputs("0.8\n", changed) >= 0 && !fclose(changed));
+    write_setting("deneb.system.nozzle_size", "0.8\n");
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_child(lv_screen_active(), -1), -1),
                       LV_EVENT_CLICKED, NULL);
     char live[8];
@@ -749,7 +735,7 @@ static void test_setup(void)
     screen_mgr_pop();
     screen_mgr_push(&screen_nozzle_size);
     nozzle = lv_obj_get_child(lv_screen_active(), -1);
-    review_nozzle(lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2), true);
+    review_nozzle(lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2), true, "0.6 mm");
     screen_mgr_pop();
     assert(access("deneb.frame_light", F_OK) < 0 && errno == ENOENT);
     assert(access(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY, F_OK) < 0 && errno == ENOENT);

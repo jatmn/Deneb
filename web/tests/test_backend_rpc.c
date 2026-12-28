@@ -1236,36 +1236,52 @@ static const struct {
 };
 #endif
 
+static void *command_peer(const char *url)
+{
+    backend_route.command_url = url;
+    void *peer = zmq_socket(zmq_ctx, ZMQ_REP);
+    int timeout = 2000;
+    assert(peer && zmq_bind(peer, url) == 0);
+    assert(!zmq_setsockopt(peer, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
+    return peer;
+}
+
+static void expect_frame(void *peer, const char *expected)
+{
+    char request[512];
+    int n = zmq_recv(peer, request, sizeof(request), 0);
+    assert(n > 0);
+    if (expected)
+        assert(n == (int)strlen(expected) && !memcmp(request, expected, n));
+}
+
+static void reply_to(void *peer, const char *frame, const char *reply)
+{
+    expect_frame(peer, frame);
+    assert(zmq_send(peer, reply, strlen(reply), 0) == (int)strlen(reply));
+}
+
 static void *serve(void *socket)
 {
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
-        char request[512];
-        int size = zmq_recv(socket, request, sizeof(request), 0);
-        assert(size > 0);
 #ifdef TEST_WEB_BACKEND
-        if (cases[i].expected == DENEB_COMMAND_STALE) {
-            const char frame[] = "ABORT<{\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
-            assert(size == (int)sizeof(frame) - 1 && !memcmp(request, frame, size));
-        }
+    const char *stop = "ABORT<{\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
 #endif
-        assert(zmq_send(socket, cases[i].reply, strlen(cases[i].reply), 0) >= 0);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        const char *frame = "GCODE<[\"M105\"]";
+#ifdef TEST_WEB_BACKEND
+        if (cases[i].expected == DENEB_COMMAND_STALE)
+            frame = stop;
+#endif
+        reply_to(socket, frame, cases[i].reply);
     }
 #ifdef TEST_WEB_BACKEND
     const char *replies[] = {"{\"status\":\"ok\"}", "{\"status\":\"stale\"}",
         "{\"status\":\"ok\",\"nothingStopped\":\"yes\"}", "{\"status\":\"ok\"}"};
-    for (size_t i = 0; i < 4; ++i) {
-        char request[128];
-        const char frame[] = "ABORT<{\"uuid\":\"11111111-2222-4333-8aaa-bbbbbbbbbbbb\"}";
-        int size = zmq_recv(socket, request, sizeof(request), 0);
-        assert(size == (int)sizeof(frame) - 1 && !memcmp(request, frame, size));
-        assert(zmq_send(socket, replies[i], strlen(replies[i]), 0) >= 0);
-    }
+    for (size_t i = 0; i < sizeof(replies) / sizeof(*replies); ++i)
+        reply_to(socket, stop, replies[i]);
 #else
-    for (size_t i = 0; i < sizeof(tracked) / sizeof(tracked[0]); ++i) {
-        char request[128];
-        assert(zmq_recv(socket, request, sizeof(request), 0) > 0);
-        assert(zmq_send(socket, tracked[i].reply, strlen(tracked[i].reply), 0) >= 0);
-    }
+    for (size_t i = 0; i < sizeof(tracked) / sizeof(tracked[0]); ++i)
+        reply_to(socket, NULL, tracked[i].reply);
 #endif
     zmq_close(socket);
     return NULL;
@@ -1278,13 +1294,6 @@ static int send_pending(const deneb_pending_job_file_t *shown, const char *instr
 #else
     return backend_send_pending_instruction(shown, instruction);
 #endif
-}
-
-static void expect_frame(void *peer, const char *expected)
-{
-    char request[128];
-    int n = zmq_recv(peer, request, sizeof(request), 0);
-    assert(n == (int)strlen(expected) && !memcmp(request, expected, n));
 }
 
 static void *serve_cancel(void *peer)
@@ -1307,8 +1316,7 @@ static void *serve_cancel(void *peer)
     for (size_t i = 0; i < sizeof(stops) / sizeof(stops[0]); ++i) {
         const char *reply = i == 4 ? "{\"status\":\"ok\",\"nothingStopped\":\"yes\"}" :
                                      "{\"status\":\"ok\"}";
-        expect_frame(peer, stops[i]);
-        assert(zmq_send(peer, reply, strlen(reply), 0) >= 0);
+        reply_to(peer, stops[i], reply);
     }
 #endif
     return NULL;
@@ -1332,10 +1340,8 @@ static const struct {
 
 static void *serve_moves(void *peer)
 {
-    for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); ++i) {
-        expect_frame(peer, moves[i].frame);
-        assert(zmq_send(peer, moves[i].reply, strlen(moves[i].reply), 0) >= 0);
-    }
+    for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); ++i)
+        reply_to(peer, moves[i].frame, moves[i].reply);
     return NULL;
 }
 
@@ -1343,13 +1349,9 @@ static void *serve_moves(void *peer)
 static void test_move_replies(void)
 {
     pthread_t thread;
-    int timeout = 2000;
     memset(&state, 0, sizeof(state));
     state.connected = true;
-    backend_route.command_url = "inproc://deneb-moves";
-    void *peer = zmq_socket(zmq_ctx, ZMQ_REP);
-    assert(peer && zmq_bind(peer, backend_route.command_url) == 0);
-    assert(!zmq_setsockopt(peer, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
+    void *peer = command_peer("inproc://deneb-moves");
     assert(create_rpc_socket() == 0);
     assert(!pthread_create(&thread, NULL, serve_moves, peer));
     for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); ++i) {
@@ -1392,11 +1394,7 @@ static void test_pending_recovery(void)
     state.plate_id = 0;
     assert(backend_print_start_allowed());
 #endif
-    backend_route.command_url = "inproc://deneb-lost-continue";
-    void *peer = zmq_socket(zmq_ctx, ZMQ_REP);
-    assert(peer && zmq_bind(peer, backend_route.command_url) == 0);
-    int timeout = 2000;
-    assert(!zmq_setsockopt(peer, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
+    void *peer = command_peer("inproc://deneb-lost-continue");
 #ifdef TEST_WEB_BACKEND
     assert(create_rpc_socket() == 0);
 #endif
@@ -1504,11 +1502,7 @@ int main(void)
     assert(mkdtemp(dir) && chdir(dir) == 0);
     zmq_ctx = zmq_ctx_new();
     assert(zmq_ctx);
-    backend_route.command_url = "inproc://deneb-rpc-regression";
-    void *server = zmq_socket(zmq_ctx, ZMQ_REP);
-    int timeout = 2000;
-    zmq_setsockopt(server, ZMQ_RCVTIMEO, &timeout, sizeof(timeout));
-    assert(zmq_bind(server, backend_route.command_url) == 0);
+    void *server = command_peer("inproc://deneb-rpc-regression");
     pthread_t thread;
     assert(pthread_create(&thread, NULL, serve, server) == 0);
 #ifdef TEST_WEB_BACKEND

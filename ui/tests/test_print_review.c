@@ -116,23 +116,7 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
 }
 
 const printer_state_t *backend_get_state(void) { return &observed; }
-int backend_has_abort_print_context(void) { return 0; }
-int backend_has_active_print_context(void) { return 0; }
 int backend_print_start_allowed(void) { return observed.connected && !observed.plate_id; }
-int backend_is_stop_print_inflight(void) { return 0; }
-void backend_poll(void) { forbidden++; }
-int backend_has_stoppable_print_context(void) { return 0; }
-int backend_pause_print(void) { forbidden++; return -1; }
-int backend_resume_print(void) { forbidden++; return -1; }
-int backend_stop_print(void) { forbidden++; return -1; }
-int backend_send_gcode(const char *gcode) { (void)gcode; forbidden++; return -1; }
-int backend_send_gcodes(const char *const *gcodes, size_t count)
-{
-    (void)gcodes;
-    (void)count;
-    forbidden++;
-    return -1;
-}
 /* Deleting asks only whether the print service is idle. The queue must be
  * reserved by then, or a job could be queued after the answer. */
 static unsigned idle_checks;
@@ -146,13 +130,6 @@ int backend_send_command(const char *cmd, const char *args)
     assert(deneb_pending_job_file_lock_empty_default() < 0);
     idle_checks++;
     return service_busy ? -1 : 0;
-}
-int backend_send_pending_instruction(const deneb_pending_job_file_t *shown, const char *instruction)
-{
-    (void)shown;
-    (void)instruction;
-    forbidden++;
-    return -1;
 }
 static int send_result;
 int backend_send_reviewed_job(const char *path, const char *token)
@@ -290,23 +267,23 @@ static uint16_t pixel(const unsigned char *pixels, unsigned x, unsigned y)
     return (uint16_t)(pixels[i] | pixels[i + 1] << 8);
 }
 
-static void expect_none(const buf_t *b)
-{
-    unsigned char *pixels = read_preview(b);
-    assert(!pixels);
-}
-
-static void expect_color(const buf_t *b, unsigned x, unsigned y, uint16_t color)
-{
-    unsigned char *pixels = read_preview(b);
-    assert(pixels && pixel(pixels, x, y) == color);
-    free(pixels);
-}
-
 #define RED565 0xf800
 #define BLUE565 0x001f
 /* The decoder's letterbox color, (10, 10, 26) in RGB565. */
 #define BACKDROP565 0x0843
+
+static void expect_thumbnail(const buf_t *job, int color, bool letterbox)
+{
+    unsigned char *pixels = read_preview(job);
+    assert(!!pixels == (color >= 0));
+    if (pixels) {
+        assert(pixel(pixels, 58, 58) == color);
+        assert(pixel(pixels, 58, 0) == (letterbox ? BACKDROP565 : color));
+        if (!letterbox)
+            assert(pixel(pixels, 0, 0) == color);
+    }
+    free(pixels);
+}
 
 static buf_t header(void)
 {
@@ -320,7 +297,7 @@ static void reject_block(const buf_t *png, unsigned size, long skew, size_t widt
 {
     buf_t b = header();
     put_block(&b, png, size, size, skew, width, "\n");
-    expect_none(&b);
+    expect_thumbnail(&b, -1, false);
     free(b.data);
 }
 
@@ -332,50 +309,46 @@ static void check_reader(void)
     buf_t blue = make_png(16, 16, 0, 0, 255);
     buf_t wide = make_png(200, 100, 255, 0, 0);
 
-    buf_t b = header();
-    put_block(&b, &red, 116, 116, 0, 76, "\n");
-    put_text(&b, "G28\n");
-    expect_color(&b, 58, 58, RED565);
-    free(b.data);
-
-    /* Windows line ends and leading spaces are still a comment header. */
-    b = header();
-    put_text(&b, "  \r\n");
-    put_block(&b, &red, 116, 116, 0, 78, "\r\n");
-    expect_color(&b, 0, 0, RED565);
-    free(b.data);
-
-    /* The candidate closest to 116 x 116 wins, whatever the order. */
-    b = header();
-    put_block(&b, &blue, 16, 16, 0, 78, "\n");
-    put_block(&b, &red, 116, 116, 0, 78, "\n");
-    put_block(&b, &blue, 16, 16, 0, 78, "\n");
-    expect_color(&b, 58, 58, RED565);
-    free(b.data);
-
-    /* A wide preview is letterboxed on the decoder's backdrop. */
-    b = header();
-    put_block(&b, &wide, 200, 100, 0, 78, "\n");
-    expect_color(&b, 58, 0, BACKDROP565);
-    expect_color(&b, 58, 58, RED565);
-    free(b.data);
-
-    /* Other formats are skipped, and a later PNG still counts. */
-    b = header();
-    put_text(&b, "; thumbnail_JPG begin 16x16 8\n; /9j/4AAQ\n; thumbnail_JPG end\n");
-    put_block(&b, &blue, 16, 16, 0, 78, "\n");
-    expect_color(&b, 58, 58, BLUE565);
-    free(b.data);
+    /* Ordinary and Windows comments, competing candidates, letterboxing,
+     * an unsupported JPEG and a nested begin before a complete block. */
+    static const char jpg[] = "; thumbnail_JPG begin 16x16 8\n; /9j/4AAQ\n; thumbnail_JPG end\n";
+    const struct {
+        const char *prefix, *eol, *suffix;
+        const buf_t *image;
+        unsigned w, h, width, color;
+        bool competing;
+    } previews[] = {
+        {"", "\n", "G28\n", &red, 116, 116, 76, RED565, false},
+        {"  \r\n", "\r\n", "", &red, 116, 116, 78, RED565, false},
+        {"", "\n", "", &red, 116, 116, 78, RED565, true},
+        {"", "\n", "", &wide, 200, 100, 78, RED565, false},
+        {jpg, "\n", "", &blue, 16, 16, 78, BLUE565, false},
+        {"; thumbnail begin 16x16 8\n; AAAA\n", "\n", "", &red, 116, 116, 78, RED565, false},
+    };
+    buf_t b;
+    for (size_t i = 0; i < sizeof(previews) / sizeof(*previews); ++i) {
+        b = header();
+        put_text(&b, previews[i].prefix);
+        if (previews[i].competing)
+            put_block(&b, &blue, 16, 16, 0, 78, "\n");
+        put_block(&b, previews[i].image, previews[i].w, previews[i].h, 0, previews[i].width,
+                  previews[i].eol);
+        if (previews[i].competing)
+            put_block(&b, &blue, 16, 16, 0, 78, "\n");
+        put_text(&b, previews[i].suffix);
+        expect_thumbnail(&b, previews[i].color, previews[i].image == &wide);
+        free(b.data);
+    }
 
     /* Files with no preview, or a preview after the first command. */
     b = header();
     put_text(&b, "G28\n");
-    expect_none(&b);
+    expect_thumbnail(&b, -1, false);
     put_block(&b, &red, 116, 116, 0, 78, "\n");
-    expect_none(&b);
+    expect_thumbnail(&b, -1, false);
     free(b.data);
     b = (buf_t){0};
-    expect_none(&b);
+    expect_thumbnail(&b, -1, false);
 
     /* Declared length: too long, too short, not whole base64, too large. */
     long skews[] = { 4, -4, 1, 2 };
@@ -403,66 +376,49 @@ static void check_reader(void)
     for (size_t i = 0; i < sizeof(bad_lines) / sizeof(bad_lines[0]); i++) {
         b = header();
         put_text(&b, bad_lines[i]);
-        expect_none(&b);
+        expect_thumbnail(&b, -1, false);
         free(b.data);
     }
 
     /* A line longer than the reader keeps drops the block around it. */
     reject_block(&red, 116, 0, 600);
 
-    /* Nested begin: only the second, complete block can count. */
-    b = header();
-    put_text(&b, "; thumbnail begin 16x16 8\n; AAAA\n");
-    put_block(&b, &red, 116, 116, 0, 78, "\n");
-    expect_color(&b, 58, 58, RED565);
-    free(b.data);
-
-    /* A NUL byte ends the header. */
-    b = header();
-    put(&b, "\0", 1);
-    put_block(&b, &red, 116, 116, 0, 78, "\n");
-    expect_none(&b);
-    free(b.data);
-
-    /* Only the first megabyte is read, even if it is all comments. */
-    b = header();
-    while (b.size < 1024 * 1024)
-        put_text(&b, "; padding padding padding padding padding padding padding\n");
-    put_block(&b, &red, 116, 116, 0, 78, "\n");
-    expect_none(&b);
-    free(b.data);
-
-    /* At most eight blocks are considered. */
-    b = header();
-    for (int i = 0; i < 8; i++)
-        put_text(&b, "; thumbnail begin 116x116 8\n; AAAAAAAA\n; thumbnail end\n");
-    put_block(&b, &red, 116, 116, 0, 78, "\n");
-    expect_none(&b);
-    free(b.data);
+    /* Even a valid block is ignored past the end of the header, the
+     * first megabyte of comments or the eighth candidate. */
+    enum { NUL_BYTE, MEGABYTE, EIGHT_BLOCKS };
+    for (int limit = NUL_BYTE; limit <= EIGHT_BLOCKS; ++limit) {
+        b = header();
+        if (limit == NUL_BYTE)
+            put(&b, "\0", 1);
+        else if (limit == MEGABYTE) {
+            while (b.size < 1024 * 1024)
+                put_text(&b, "; padding padding padding padding padding padding padding\n");
+        } else {
+            for (int i = 0; i < 8; ++i)
+                put_text(&b, "; thumbnail begin 116x116 8\n; AAAAAAAA\n; thumbnail end\n");
+        }
+        put_block(&b, &red, 116, 116, 0, 78, "\n");
+        expect_thumbnail(&b, -1, false);
+        free(b.data);
+    }
 
     /* PNG layouts the decoder refuses: palette, 16-bit, interlaced,
      * oversized, and a PNG whose image data stops early. */
-    static const unsigned char refused[][3] = { {8, 3, 0}, {16, 2, 0}, {8, 2, 1} };
-    for (size_t i = 0; i < 4; i++) {
-        buf_t png = make_png(116, 116, 255, 0, 0);
-        if (i < 3) {
-            png.data[24] = refused[i][0];
-            png.data[25] = refused[i][1];
-            png.data[28] = refused[i][2];
-        } else {
-            /* 4096 x 4096 RGB exceeds the scanline budget. */
-            png.data[18] = png.data[22] = 0x10;
-            png.data[19] = png.data[23] = 0x00;
-            png.data[16] = png.data[17] = png.data[20] = png.data[21] = 0;
-        }
-        reject_block(&png, 116, 0, 78);
-        free(png.data);
+    static const struct { unsigned offset; unsigned char byte; } damage[] = {
+        {25, 3}, {24, 16}, {28, 1},
+    };
+    for (size_t i = 0; i < sizeof(damage) / sizeof(*damage); ++i) {
+        unsigned char *field = &red.data[damage[i].offset], was = *field;
+        *field = damage[i].byte;
+        reject_block(&red, 116, 0, 78);
+        *field = was;
     }
-    buf_t cut = make_png(116, 116, 255, 0, 0);
-    memmove(cut.data + cut.size - 1024, cut.data + cut.size - 12, 12);
-    cut.size -= 1012;
-    reject_block(&cut, 116, 0, 78);
-    free(cut.data);
+    /* 4096 x 4096 RGB exceeds the scanline budget. */
+    unsigned char original[8];
+    memcpy(original, red.data + 16, sizeof(original));
+    memcpy(red.data + 16, (unsigned char[]){0, 0, 16, 0, 0, 0, 16, 0}, 8);
+    reject_block(&red, 116, 0, 78);
+    memcpy(red.data + 16, original, sizeof(original));
 
     /* Seeded random damage to a valid header. The reader must return
      * either nothing or a whole preview, and never read out of bounds. */
@@ -505,6 +461,9 @@ static void check_reader(void)
     assert(decoded > 0 && decoded < 1500);
     printf("Damaged headers: %u of 1500 still gave a preview\n", decoded);
     free(valid.data);
+    memmove(red.data + red.size - 1024, red.data + red.size - 12, 12);
+    red.size -= 1012;
+    reject_block(&red, 116, 0, 78);
     free(red.data);
     free(blue.data);
     free(wide.data);
@@ -690,31 +649,23 @@ static void check_ended_start(void)
     assert(!shown(starting));
     observed = idle;
 
-    /* A fault that clears before the operator returns. */
-    start_covered();
-    observed.has_error = true;
-    refresh_page();
-    observed.has_error = false;
-    return_to_print(false);
-
-    /* A refusal that the operator acknowledges before returning. */
-    start_covered();
-    observed.has_error = true;
-    observed.file_refusal_id = 7;
-    refresh_page();
-    observed = idle;
-    return_to_print(false);
-
-    /* An older refusal stays on record until the service takes the job. */
-    observed.has_error = true;
-    observed.file_refusal_id = 7;
-    start_covered();
-    refresh_page();
-    assert(names_start());
-    observed.file_refusal_id = 8;
-    refresh_page();
-    observed = idle;
-    return_to_print(false);
+    /* A cleared fault, an acknowledged refusal or a new refusal replacing
+     * one that was already on record when Start was tapped. */
+    static const struct { uint64_t previous, reported; } refusals[] = {{0, 0}, {0, 7}, {7, 8}};
+    for (size_t i = 0; i < sizeof(refusals) / sizeof(*refusals); ++i) {
+        observed.has_error = refusals[i].previous != 0;
+        observed.file_refusal_id = refusals[i].previous;
+        start_covered();
+        if (refusals[i].previous) {
+            refresh_page();
+            assert(names_start());
+        }
+        observed.has_error = true;
+        observed.file_refusal_id = refusals[i].reported;
+        refresh_page();
+        observed = idle;
+        return_to_print(false);
+    }
 
     /* The link drops before any report of the job. The first report after
      * that is of another client's job, which keeps running. */
@@ -801,28 +752,22 @@ static void check_ended_start(void)
         screen_mgr_replace(&screen_print);
     }
 
-    /* The error of an earlier print is not an answer to this start. */
-    observed.has_error = true;
-    start_file("match.gcode");
-    refresh_page();
-    assert(names_start());
-    observed.has_error = false;
-    observed.is_printing = true;
-    refresh_page();
-    assert(!strcmp(screen_mgr_current_name(), "menu.status"));
-    observed = idle;
-    screen_mgr_replace(&screen_print);
-
-    /* It counts again once a report came without it. */
-    observed.has_error = true;
-    start_file("match.gcode");
-    observed.has_error = false;
-    refresh_page();
-    assert(names_start());
-    observed.has_error = true;
-    refresh_page();
-    assert(!shown(starting) && !strcmp(screen_mgr_current_name(), "menu.print"));
-    observed = idle;
+    /* An earlier error counts again only after a report without it. */
+    for (int cleared = 0; cleared <= 1; ++cleared) {
+        observed.has_error = true;
+        start_file("match.gcode");
+        observed.has_error = !cleared;
+        refresh_page();
+        assert(names_start());
+        observed.has_error = cleared;
+        observed.is_printing = !cleared;
+        refresh_page();
+        assert(!strcmp(screen_mgr_current_name(), cleared ? "menu.print" : "menu.status"));
+        assert(!cleared || !shown(starting));
+        observed = idle;
+        if (!cleared)
+            screen_mgr_replace(&screen_print);
+    }
     sent_jobs = sent;
 }
 
@@ -1506,17 +1451,6 @@ int __wrap_flock(int fd, int operation)
 #define BRACKET DENEB_PRINT_JOB_SPOOL_DIR "/Bracket.gcode"
 #define BROKEN DENEB_PRINT_JOB_SPOOL_DIR "/Broken.gcode"
 
-static unsigned open_files(void)
-{
-    unsigned count = 0;
-    DIR *dir = opendir("/proc/self/fd");
-    assert(dir);
-    while (readdir(dir))
-        count++;
-    assert(!closedir(dir));
-    return count;
-}
-
 /* Open the confirmation for a listed job. It must name that job. Only a
  * job whose preview was read can start. */
 static void ask_to_delete(const char *name)
@@ -1564,6 +1498,16 @@ static void open_second_page(void)
     lv_obj_send_event(lv_obj_get_child(lv_obj_get_parent(number), 2), LV_EVENT_CLICKED, NULL);
     wait_for_files();
     assert(file_offset == MAX_FILES && file_count == 1);
+}
+
+static void replace_before_delete(const char *name, const char *path, const char *backup,
+                                  const char *contents)
+{
+    ask_to_delete(name);
+    assert(!rename(path, backup));
+    write_text(path, contents);
+    expect_refusal("print.changed");
+    assert(!access(path, F_OK));
 }
 
 static void check_delete(void)
@@ -1618,15 +1562,8 @@ static void check_delete(void)
     assert(!close(other) && !access(BRACKET, F_OK) && shown("Bracket.gcode"));
 
     /* A replaced file and a replaced card are not what was shown. */
-    ask_to_delete("Bracket.gcode");
-    assert(!rename(BRACKET, "previous"));
-    write_text(BRACKET, "G1 X1\n");
-    expect_refusal("print.changed");
-    assert(!access(BRACKET, F_OK));
-    ask_to_delete("Bracket.gcode");
-    assert(!rename("receipt", "old-receipt"));
-    write_text("receipt", "accepted");
-    expect_refusal("print.changed");
+    replace_before_delete("Bracket.gcode", BRACKET, "previous", "G1 X1\n");
+    replace_before_delete("Bracket.gcode", "receipt", "old-receipt", "accepted");
     assert(!access(BRACKET, F_OK));
 
     /* A card that was not accepted needs more than a look at the card. */
@@ -1649,11 +1586,8 @@ static void check_delete(void)
     press("print.cancel");
     assert(!button("print.start") && button("print.delete") && !access(BROKEN, F_OK));
     click(LV_SYMBOL_LEFT);
-    ask_to_delete("Broken.gcode");
-    assert(!unlink("previous") && !rename(BROKEN, "previous"));
-    write_text(BROKEN, "PK archive");
-    expect_refusal("print.changed");
-    assert(!access(BROKEN, F_OK));
+    assert(!unlink("previous"));
+    replace_before_delete("Broken.gcode", BROKEN, "previous", "PK archive");
     /* The print service still writes its log line about the idle check. */
     ask_to_delete("Broken.gcode");
     atomic_store(&short_lease, card_lock(LOCK_SH));
@@ -1674,7 +1608,7 @@ static void check_delete(void)
      * and the page cannot be left. */
     write_text(BRACKET, "G1 X1\n");
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
-    unsigned files = open_files();
+    unsigned files = open_fds();
     ask_to_delete("Bracket.gcode");
     atomic_store(&hold_sync, true);
     press("print.delete");
@@ -1692,7 +1626,7 @@ static void check_delete(void)
     atomic_store(&hold_sync, false);
     expect_deleted("Bracket.gcode");
     assert(access(BRACKET, F_OK) && !access(KEEP, F_OK) && shown("Keep.gcode"));
-    assert(file_count == 1 && open_files() == files);
+    assert(file_count == 1 && open_fds() == files);
     queue = deneb_pending_job_file_lock_empty_default();
     other = card_lock(LOCK_EX);
     assert(queue >= 0 && !close(queue) && other >= 0 && !close(other));
@@ -1806,16 +1740,14 @@ static void check_pages(const char *dir)
     refresh_files();
     refresh_files();
     assert(shown(locale_get("material.busy")) && !shown(locale_get("print.ready")));
-    open_file("match.gcode");
-    observed.plate_id = 43;
-    click(locale_get("print.start"));
-    assert(shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
-    observed.plate_id = 0;
-    open_file("mismatch.gcode");
-    observed.plate_id = 44;
-    click(locale_get("print.start"));
-    assert(shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
-    observed.plate_id = 0;
+    static const char *const blocked[] = {"match.gcode", "mismatch.gcode"};
+    for (int i = 0; i < 2; ++i) {
+        open_file(blocked[i]);
+        observed.plate_id = 43 + i;
+        click(locale_get("print.start"));
+        assert(shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
+        observed.plate_id = 0;
+    }
 
     /* A hint left behind an open review still follows the printer. */
     refresh_files();
@@ -2028,25 +1960,16 @@ static void check_action_layout(const char *locales)
         assert((!strcmp(locale_get("print.import"), "Save G-code")) == (i == 0));
         lv_obj_t *page = render_review(true, false);
         lv_obj_update_layout(page);
-        const char *actions[] = {"print.start", "print.import"};
-        lv_area_t buttons[2];
-        for (int n = 0; n < 2; ++n) {
-            lv_obj_t *text = find_label(page, locale_get(actions[n]));
-            assert(text);
-            lv_obj_t *button = lv_obj_get_parent(text);
-            lv_obj_get_coords(button, &buttons[n]);
-            assert(buttons[n].x1 >= 0 && buttons[n].x2 < 320 &&
-                   buttons[n].y1 >= UI_HEADER_H && buttons[n].y2 < 240);
-            assert(lv_obj_get_width(text) <= lv_obj_get_content_width(button));
-        }
-        assert(buttons[0].x2 < buttons[1].x1);
+        lv_area_t start = fitted_button(page, "print.start");
+        lv_area_t save = fitted_button(page, "print.import");
+        assert(start.x2 < save.x1);
         /* The advice to leave the drive in is readable at a glance. */
         lv_obj_t *hint = find_label(page, locale_get("print.keep_usb"));
         lv_point_t size;
         lv_area_t line;
         lv_text_get_size(&size, lv_label_get_text(hint), &deneb_font_12, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
         lv_obj_get_coords(hint, &line);
-        assert(size.x <= lv_obj_get_width(hint) && line.y2 < buttons[0].y1);
+        assert(size.x <= lv_obj_get_width(hint) && line.y2 < start.y1);
         /* The last line of the comparison is not cut off. */
         lv_area_t column;
         lv_obj_t *last = find_label(page, locale_get("print_conflict.title"));
