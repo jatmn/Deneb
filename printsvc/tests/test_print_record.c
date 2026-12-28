@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #define _GNU_SOURCE
 #include "../../common/tests/fixture_file.h"
-#include "ipc_zmq.h"
+#include "service_fixture.h"
 #include "print_record.h"
 #include "print_record_tracker.h"
 #include "print_state_rules.h"
@@ -753,8 +753,7 @@ static void test_service_sends_nothing(bool reviewed)
     deneb_backend_status_state_t screen = {0};
     assert(deneb_status_serialize_frame(&svc.status, frame, sizeof(frame)) > 0);
     assert(!strstr(frame, "printInterrupted"));
-    assert(deneb_status_state_apply_json(&screen, NULL, frame + 6, retained,
-                                         sizeof(retained), NULL, 0) == 0);
+    APPLY_SNAPSHOT(screen, frame + 6, retained, 0);
     assert(screen.connected && !screen.print_interrupted_known);
 
     remove_card(&svc.record, false);
@@ -764,16 +763,14 @@ static void test_service_sends_nothing(bool reviewed)
     int size = deneb_status_serialize_frame(&svc.status, frame, sizeof(frame));
     assert(size > 0);
     assert(strstr(frame, "\"printInterrupted\":true,"));
-    assert(deneb_status_state_apply_json(&screen, NULL, frame + 6, retained,
-                                         sizeof(retained), NULL, 0) == 0);
+    APPLY_SNAPSHOT(screen, frame + 6, retained, 0);
     assert(screen.print_interrupted_known && screen.print_interrupted);
     assert(polled_ms > 0 && screen.notice_sample_ms == (uint64_t)polled_ms);
 
     /* One byte short for the optional time still carries the notice. */
     assert(deneb_status_serialize_frame(&svc.status, frame, (size_t)size) > 0);
     assert(!strstr(frame, "noticeSampleMs"));
-    assert(deneb_status_state_apply_json(&screen, NULL, frame + 6, retained,
-                                         sizeof(retained), NULL, 0) == 0);
+    APPLY_SNAPSHOT(screen, frame + 6, retained, 0);
     assert(screen.print_interrupted && !screen.notice_sample_ms);
 
     char reply[256];
@@ -796,8 +793,7 @@ static void test_service_sends_nothing(bool reviewed)
     svc.record.interrupted.updated_at--;
     svc.record.interrupted.history_saved = !svc.record.interrupted.history_saved;
     const char *dismiss = reviewed ? frame : "DISMISS_NOTICE<{}";
-    assert(deneb_printsvc_ipc_handle_frame(&svc, dismiss, reply, sizeof(reply)) == 0);
-    assert(strstr(reply, "ok") && !svc.status.print_interrupted);
+    EXPECT_ACCEPTED(&svc, dismiss, reply, strstr(reply, "ok") && !svc.status.print_interrupted);
     assert(!svc.status.notice_sample_ms);
     assert(deneb_printsvc_ipc_handle_frame(&svc, frame, reply, sizeof(reply)) != 0);
     settle_service(&svc, 17000, 1700001016);
@@ -805,8 +801,7 @@ static void test_service_sends_nothing(bool reviewed)
     assert(deneb_printsvc_ipc_handle_frame(&svc, "DISMISS_NOTICE<{}", reply, sizeof(reply)) != 0);
     assert(deneb_status_serialize_frame(&svc.status, frame, sizeof(frame)) > 0);
     assert(strstr(frame, "\"printInterrupted\":false,"));
-    assert(deneb_status_state_apply_json(&screen, NULL, frame + 6, retained,
-                                         sizeof(retained), NULL, 0) == 0);
+    APPLY_SNAPSHOT(screen, frame + 6, retained, 0);
     assert(screen.print_interrupted_known && !screen.print_interrupted);
 
     assert(svc.flow.sent_count == 0 && svc.status.flow_sent == 0);

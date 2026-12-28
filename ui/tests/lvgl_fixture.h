@@ -110,6 +110,19 @@ static inline void send_click(lv_obj_t *target)
     assert((effect) && "after clicking " #target); \
 } while (0)
 
+/* A render or navigation step can replace every widget on the page.
+ * Diagnose the resulting stack without keeping pointers to the old page. */
+#define EXPECT_SCREEN(action, effect) do { \
+    action; \
+    if (!(effect)) { \
+        const char *page_name = screen_mgr_current_name(); \
+        fprintf(stderr, "%s:%d: after %s on screen %s (depth %d), expected %s\n", \
+                __FILE__, __LINE__, #action, page_name ? page_name : "(unnamed)", \
+                screen_mgr_depth(), #effect); \
+        abort(); \
+    } \
+} while (0)
+
 static inline void tap_enabled(lv_obj_t *button)
 {
     assert(!lv_obj_is_disabled(button));

@@ -552,8 +552,7 @@ static void test_light_recovery(void)
 static void fail_retry(mode_t type)
 {
     fail_sync = type;
-    click(-1, "Try again");
-    assert(!fail_sync && !setup_complete() && deneb_setup_active());
+    EXPECT_SCREEN(click(-1, "Try again"), !fail_sync && !setup_complete() && deneb_setup_active());
 }
 
 static void interrupt_retry(mode_t type)
@@ -648,8 +647,7 @@ static void test_setup(void)
     assert(confirmations == 1 && !setup_complete());
     click(-2, "Back");
     click(-1, "Next");
-    click(-3, "Use as is");
-    assert(confirmations == 2 && !setup_complete());
+    EXPECT_SCREEN(click(-3, "Use as is"), confirmations == 2 && !setup_complete());
     check_message("ready");
     click(-1, "Next");
     check_message("local network");
@@ -658,8 +656,7 @@ static void test_setup(void)
     assert(!setup_complete());
 
     int lock = hold_exclusive(open(DENEB_SETUP_LOCK, O_CREAT | O_RDWR, 0600));
-    click(-1, "Finish");
-    assert(!setup_complete() && deneb_setup_active());
+    EXPECT_SCREEN(click(-1, "Finish"), !setup_complete() && deneb_setup_active());
     check_message("Try again");
     assert(!close(lock));
     fail_retry(S_IFREG);
@@ -671,8 +668,7 @@ static void test_setup(void)
     skip_first_sync = true; /* Fail the sync of the final permissions. */
     fail_retry(S_IFREG);
     fresh_process("--unfinished");
-    click(-1, "Try again");
-    assert(setup_complete() && !deneb_setup_active());
+    EXPECT_SCREEN(click(-1, "Try again"), setup_complete() && !deneb_setup_active());
     assert(screen_mgr_depth() == 2 && !strcmp(screen_mgr_current_name(), "status"));
     fresh_process("--finished"); /* No nozzle or frame-light preference yet. */
     assert(save_setup()); /* idempotent */
@@ -710,8 +706,7 @@ static void test_setup(void)
     screen_mgr_push(&screen_nozzle_size);
     nozzle = lv_obj_get_child(lv_screen_active(), -1);
     review_nozzle(lv_obj_get_child(lv_obj_get_child(nozzle, 1), 2), true, "0.6 mm");
-    screen_mgr_pop();
-    assert(access("deneb.frame_light", F_OK) < 0 && errno == ENOENT);
+    EXPECT_SCREEN(screen_mgr_pop(), access("deneb.frame_light", F_OK) < 0 && errno == ENOENT);
     assert(access(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY, F_OK) < 0 && errno == ENOENT);
     assert(access(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY, F_OK) < 0 && errno == ENOENT);
     choose_light(true);
@@ -730,8 +725,7 @@ static void test_setup(void)
     check_message("microSD");
     click(-1, "Next");
     click(-1, "Next");
-    click(-1, "Finish");
-    assert(setup_complete() && !deneb_setup_active() && deneb_setup_ready());
+    EXPECT_SCREEN(click(-1, "Finish"), setup_complete() && !deneb_setup_active() && deneb_setup_ready());
     assert(!unlink(DENEB_SETUP_DIR "/" SETUP_MARKER));
 }
 
@@ -777,8 +771,7 @@ static void test_invalid_marker(void)
     assert(!stat(path, &st) && st.st_size == 1);
     click(-1, "Next");
     click(-1, "Next");
-    click(-1, "Finish");
-    assert(setup_complete() && !deneb_setup_active() && !deneb_setup_begin());
+    EXPECT_SCREEN(click(-1, "Finish"), setup_complete() && !deneb_setup_active() && !deneb_setup_begin());
     assert(!stat(path, &st) && !st.st_size && (st.st_mode & 07777) == 0600);
     assert(!chmod(path, 0644));
     assert(!setup_complete() && save_setup() && setup_complete());

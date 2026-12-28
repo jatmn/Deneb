@@ -559,29 +559,25 @@ assert.equal(fields['jobs-history'].firstChild.getAttribute('data-i18n'), 'web.j
     context.Deneb.i18n.lang = 'de';
     const ended = '2026-12-14T10:05:00Z';
     const job = {time_elapsed: 60, time_total: 120, progress: 100, source: 'web'};
-    ui.updateJobsPage({history: [
-        {...job, name: 'done.gcode', state: 'completed', finished_at: ended},
-        {...job, name: 'stopped.gcode', state: 'stopped', finished_at: ended},
-        {...job, name: 'error.gcode', state: 'error', finished_at: ''},
-        {...job, name: 'cut.gcode', state: 'interrupted', finished_at: '1970-01-01T00:00:10Z'},
-        {...job, name: 'cold plate.gcode', state: 'bed_timeout', finished_at: ''},
-        {...job, name: 'cold nozzle.gcode', state: 'nozzle_timeout', finished_at: ''},
-        {...job, name: 'pulled drive.gcode', state: 'job_unreadable', finished_at: ''},
-        {...job, name: 'later.gcode', state: 'queued', finished_at: 'tomorrow'}
-    ]});
+    const results = [
+        ['done.gcode', 'completed', ended, 'Abgeschlossen', ' completed'],
+        ['stopped.gcode', 'stopped', ended, 'Gestoppt'],
+        ['error.gcode', 'error', '', 'Fehler', ' error'],
+        ['cut.gcode', 'interrupted', '1970-01-01T00:00:10Z', 'Unterbrochen', ' interrupted'],
+        ['cold plate.gcode', 'bed_timeout', '', 'Gestoppt: Druckbett zu kalt'],
+        ['cold nozzle.gcode', 'nozzle_timeout', '', 'Gestoppt: D\u00fcse zu kalt'],
+        ['pulled drive.gcode', 'job_unreadable', '', 'Gestoppt: Datei nicht lesbar'],
+        ['later.gcode', 'queued', 'tomorrow', 'queued']
+    ];
+    const history = results.map(([name, state, finished_at]) => ({...job, name, state, finished_at}));
+    ui.updateJobsPage({history});
     const list = fields['jobs-history'].firstChild;
     const rows = list.childNodes;
     assert.ok(list.role === 'list' && rows.every(row => row.role === 'listitem'));
-    const result = row => row.childNodes[1].textContent;
+    const expected = results.map(([name, , , text, suffix = '']) => [name, text, 'jobs-item-status' + suffix]);
+    assert.deepEqual(rows.map(row => [row.firstChild.firstChild.textContent,
+        row.childNodes[1].textContent, row.childNodes[1].className]), expected.reverse());
     const meta = row => row.firstChild.childNodes[1].textContent;
-    assert.deepEqual(rows.map(row => row.firstChild.firstChild.textContent),
-        ['later.gcode', 'pulled drive.gcode', 'cold nozzle.gcode', 'cold plate.gcode', 'cut.gcode', 'error.gcode', 'stopped.gcode', 'done.gcode']);
-    assert.deepEqual(rows.map(result), ['queued', 'Gestoppt: Datei nicht lesbar', 'Gestoppt: D\u00fcse zu kalt',
-        'Gestoppt: Druckbett zu kalt', 'Unterbrochen', 'Fehler', 'Gestoppt', 'Abgeschlossen']);
-    assert.deepEqual(rows.map(row => row.childNodes[1].className), ['jobs-item-status',
-        'jobs-item-status', 'jobs-item-status', 'jobs-item-status',
-        'jobs-item-status interrupted', 'jobs-item-status error', 'jobs-item-status',
-        'jobs-item-status completed']);
     const local = new Date(ended).toLocaleString('de', {dateStyle: 'short', timeStyle: 'short'});
     assert.equal(meta(rows[7]), local + ' \u00b7 1m / 2m \u00b7 100% \u00b7 web');
     for (const row of rows.slice(0, 6)) assert.equal(meta(row), '1m / 2m \u00b7 100% \u00b7 web');
@@ -707,13 +703,11 @@ async function checkRecovery(app) {
     context.window.Promise = Promise;
     const commands = [];
     const record = async (path, body) => { commands.push([path, body]); };
-    app.api = {
-        put: record, request: async (method, path, body) => {
-            await record(path, body);
-            return {message: 'OK'};
-        },
-        pollStatus() {}, jog: async (axis, step) => { await record(axis, step); return {message: 'OK'}; }
-    };
+    async function accepted(path, value) {
+        await record(path, value);
+        return {message: 'OK'};
+    }
+    app.api = {put: record, request: (method, path, body) => accepted(path, body), pollStatus() {}, jog: accepted};
     for (const [sensor, value] of [['nozzle', '200'], ['bed', '50']])
         addFields([sensor + '-slider', sensor + '-val'], () => ({value}));
     addFields(['nozzle-result', 'bed-result']);
@@ -774,12 +768,15 @@ async function checkRecovery(app) {
     const blocked = {...held, resume_needs_stop: true, job_run: '6'};
     const reason = app.i18n.t('web.control.resume_blocked_reason');
     const ok = app.api.request;
+    function cancelWith(reply, aborts) {
+        app.api.request = async (method, path, action) => { aborts.push(action); return reply; };
+        return app.cmdAbort();
+    }
     for (const [reply, shown] of [[{message: 'OK'}, reason], [{accepted: true, queue_cleared: false}, reason],
         [{}, app.i18n.t('web.control.resume_blocked')]]) {
         assert.equal(feedbackFor(blocked), app.i18n.t('web.control.resume_blocked'));
         const aborts = [];
-        app.api.request = async (method, path, action) => { aborts.push(action); return reply; };
-        await app.cmdAbort();
+        await cancelWith(reply, aborts);
         assert.deepEqual(aborts, ['abort']);
         assert.equal(feedback.textContent, shown, JSON.stringify(reply));
         assert.ok(fields['resume-print-btn'].disabled && !fields['abort-print-btn'].disabled);
@@ -802,10 +799,7 @@ async function checkRecovery(app) {
         const late = app.cmd('pause');
         ui.updateStatus(blocked);
         const aborts = [];
-        for (const reply of replies) {
-            app.api.request = async (method, path, action) => { aborts.push(action); return reply; };
-            await app.cmdAbort();
-        }
+        for (const reply of replies) await cancelWith(reply, aborts);
         ui.updateStatus(frame);
         const label = JSON.stringify([replies, frame.job_run]);
         assert.equal(feedback.textContent, shown, 'before the Pause reply ' + label);
@@ -863,13 +857,9 @@ async function checkRecovery(app) {
     assert.equal(feedback.textContent, app.i18n.t('web.control.pause_unknown'));
     const superseded = app.cmd('pause');
     const expirePause = expire;
-    let cancelled = false;
-    app.api.request = async (method, path, action) => {
-        cancelled = action === 'abort';
-        return {message: 'OK'};
-    };
-    await app.cmdAbort();
-    assert.ok(cancelled);
+    const cancellations = [];
+    await cancelWith({message: 'OK'}, cancellations);
+    assert.deepEqual(cancellations, ['abort']);
     assert.ok(fields['pause-print-btn'].disabled);
     assert.equal(feedback.textContent, '');
     expirePause();
@@ -2112,6 +2102,8 @@ async function profileRead() {
 }
 profileRead().catch(error => { console.error(error); process.exitCode = 1; });
 
+const answer = (status, data) => ({status, ok: status === 200, json: async () => data});
+
 async function jobsLogin() {
     const location = {protocol: 'https:', hash: '#/jobs'};
     // An offline printer's clock can be months behind the browser.
@@ -2189,7 +2181,7 @@ async function jobsLogin() {
     client.setTimeout = fn => { tick = fn; };
     client.fetch = async () => {
         retries++;
-        return {status: 429, ok: false, json: async () => ({retry_after: 15})};
+        return answer(429, {retry_after: 15});
     };
     password.value = 'test';
     await app.signIn();
@@ -2227,7 +2219,7 @@ async function jobsLogin() {
         assert.equal(url, '/api/v1/deneb/auth');
         assert.equal(options.method, 'POST');
         assert.deepEqual(JSON.parse(options.body), {password: 'test'});
-        return {status: 200, ok: true, json: async () => ({token, expires})};
+        return answer(200, {token, expires});
     };
     location.protocol = 'http:';
     password.value = 'test';
@@ -2243,7 +2235,7 @@ async function jobsLogin() {
     assert.deepEqual(streams, ['/api/v1/deneb/events?token=' + token]);
     client.fetch = async (url, opts) => {
         assert.equal(opts.headers.Authorization, 'Bearer ' + token);
-        return {status: 200, ok: true, json: async () => ({history: ['restored']})};
+        return answer(200, {history: ['restored']});
     };
     assert.deepEqual((await app.api.get('/deneb/print_jobs')).history, ['restored']);
     const previous = app.api.sseSource;
@@ -2252,7 +2244,7 @@ async function jobsLogin() {
         [503, {outcome: 'unknown', message: 'Save unconfirmed'}], [200, {}],
         [200, {token, expires: 0}], [200, {token, expires: 'bad'}]]) {
         elements['pair-code'] = {value: 'fixture'};
-        client.fetch = async () => ({status, ok: status === 200, json: async () => reply});
+        client.fetch = async () => answer(status, reply);
         await app.saveAccess({password: 'updated'}, () => { confirmed = true; });
         assert.equal(confirmed, false);
         assert.equal(errors.at(-1), reply.message || 'web.ssh.unknown');
@@ -2264,7 +2256,7 @@ async function jobsLogin() {
     client.fetch = async (url, options) => {
         assert.equal(url, '/api/v1/deneb/setup');
         assert.equal(options.headers.Authorization, 'Bearer ' + token);
-        return {status: 200, ok: true, json: async () => ({token: replacement, expires})};
+        return answer(200, {token: replacement, expires});
     };
     await app.saveAccess({password: 'updated'});
     assert.equal(stored.get('deneb_token'), replacement);
@@ -2296,11 +2288,10 @@ async function jobsLogin() {
         const requests = [];
         client.fetch = async (url, options) => {
             requests.push([options.method, url]);
-            if (options.method === 'POST') return {status: 503, ok: false,
-                json: async () => ({outcome: 'unknown', message: 'Save unconfirmed'})};
+            if (options.method === 'POST') return answer(503, {outcome: 'unknown', message: 'Save unconfirmed'});
             if (enabled === null) throw Error('offline');
             if (destination === '#/about') location.hash = destination;
-            return {status: 200, ok: true, json: async () => ({auth_enabled: enabled})};
+            return answer(200, {auth_enabled: enabled});
         };
         const count = errors.length;
         await app.setup(true);
@@ -2316,7 +2307,7 @@ async function jobsLogin() {
         assert.equal(url, '/api/v1/deneb/setup');
         assert.equal(options.headers.Authorization, undefined);
         assert.equal(JSON.parse(options.body).pairing_code, '0123456789abcdef');
-        return {status: 200, ok: true, json: async () => ({token, expires})};
+        return answer(200, {token, expires});
     };
     await app.setup(true);
     assert.equal(location.hash, '#/status');
@@ -2346,7 +2337,6 @@ async function passwordMessages() {
     const shown = () => notice.hidden || notice.style.visibility ? [] : [error.textContent];
     const elements = {};
     let reply;
-    const answer = (status, data) => ({status, ok: status === 200, json: async () => data});
     const client = {
         window: {location: {protocol: 'https:', hash: '#/settings'}},
         document: {

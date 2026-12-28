@@ -46,13 +46,11 @@ static void check_release_button(void)
     release_reply("none\n\n200");
     lv_obj_t *page = lv_obj_create(lv_screen_active());
     add_release_button(page);
-    refresh_release();
-    assert(access("release-called", F_OK) < 0 && errno == ENOENT);
+    EXPECT_SCREEN(refresh_release(), access("release-called", F_OK) < 0 && errno == ENOENT);
     EXPECT_CLICK(release_check_button, lv_obj_has_state(release_check_button, LV_STATE_DISABLED));
     for (int i = 0; i < 1000 && atomic_load(&release_state) == RELEASE_CHECKING; ++i)
         usleep(1000);
-    refresh_release();
-    assert(!lv_obj_has_state(release_check_button, LV_STATE_DISABLED));
+    EXPECT_SCREEN(refresh_release(), !lv_obj_has_state(release_check_button, LV_STATE_DISABLED));
     assert(strstr(lv_label_get_text(check_result), "No stable release"));
     struct stat st;
     assert(!stat("release-called", &st) && st.st_size == 1);
@@ -155,17 +153,14 @@ static void check_usb(void)
     requested = true;
     screen_mgr_pop();
     screen_mgr_push(&screen_update);
-    screen_update.refresh();
-    assert(lv_obj_has_state(scan_button, LV_STATE_DISABLED));
+    EXPECT_SCREEN(screen_update.refresh(), lv_obj_has_state(scan_button, LV_STATE_DISABLED));
     scan_usb(NULL);
     assert(!requested && atomic_load(&result) == SCANNING);
     atomic_store(&result, 47);
-    screen_update.refresh();
-    assert(!lv_obj_has_state(scan_button, LV_STATE_DISABLED));
+    EXPECT_SCREEN(screen_update.refresh(), !lv_obj_has_state(scan_button, LV_STATE_DISABLED));
     lv_obj_t *count = label, *scan = scan_button;
     assert(strstr(lv_label_get_text(count), "Insert a USB"));
-    scan_and_wait(scan);
-    assert(strstr(lv_label_get_text(count), "USB install files  1"));
+    EXPECT_SCREEN(scan_and_wait(scan), strstr(lv_label_get_text(count), "USB install files  1"));
     check_update_text();
     assert(!mkdir("other", 0700));
     write_fixture("other/unrelated", "", 0);
@@ -174,12 +169,10 @@ static void check_usb(void)
     const enum root_change changes[] = {REPLACE, REMOVE, APPEAR};
     for (size_t i = 0; i < sizeof(changes) / sizeof(*changes); ++i) {
         atomic_store(&change_usb, changes[i]);
-        scan_and_wait(scan);
-        assert(atomic_load(&change_usb) == UNCHANGED);
+        EXPECT_SCREEN(scan_and_wait(scan), atomic_load(&change_usb) == UNCHANGED);
         assert(!strcmp(lv_label_get_text(count), locale_get("update.incomplete")));
         assert(!lv_obj_has_state(scan, LV_STATE_DISABLED));
-        scan_and_wait(scan);
-        assert(strstr(lv_label_get_text(count), "USB install files  0"));
+        EXPECT_SCREEN(scan_and_wait(scan), strstr(lv_label_get_text(count), "USB install files  0"));
     }
     assert(!unlink("other/unrelated") && !rmdir("other"));
     assert(!rmdir("usb") && !rename("detached", "usb"));
@@ -333,10 +326,9 @@ static bool simulate(enum reset_step step, uint64_t card)
 
 static void attempt_refused(void)
 {
-    tap(dialog.confirm);
-    assert(!dialog.card && dialog.lock < 0 && next_step == SSH_OFF);
+    EXPECT_CLICK(dialog.confirm, !dialog.card && dialog.lock < 0 && next_step == SSH_OFF);
     assert(!access(DENEB_SETUP_DIR "/setup-v1.complete", F_OK));
-    tap(dialog.cancel);
+    send_click(dialog.cancel);
 }
 
 static void hold_and_release(void)
@@ -366,8 +358,7 @@ static void check_button(void)
     assert(screen_mgr_depth() == depth + 1 && dialog.card && !next_step);
     hold_and_release();
     assert(screen_mgr_depth() == depth + 1 && !next_step);
-    tap(dialog.cancel);
-    assert(screen_mgr_depth() == depth && !dialog.card);
+    EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth && !dialog.card);
 }
 
 static void check_refusals(void)
@@ -397,8 +388,7 @@ static void check_refusals(void)
         *blocked[i] = false;
     }
     busy = true;
-    screen_mgr_push(&screen_factory_reset);
-    assert(!dialog.card);
+    EXPECT_SCREEN(screen_mgr_push(&screen_factory_reset), !dialog.card);
     busy = false;
     attempt_refused();
     screen_mgr_push(&screen_factory_reset);
@@ -419,8 +409,7 @@ static void check_refusals(void)
     int upload = deneb_background_action_share(DENEB_SETUP_LOCK);
     assert(upload >= 0);
     attempt_refused();
-    screen_mgr_push(&screen_factory_reset);
-    assert(!dialog.card);
+    EXPECT_SCREEN(screen_mgr_push(&screen_factory_reset), !dialog.card);
     assert(!close(upload));
     attempt_refused();
 }
@@ -433,9 +422,8 @@ static void check_reset_locked(const char *message)
     assert(!strcmp(lv_label_get_text(dialog.status), locale_get(message)));
     int depth = screen_mgr_depth();
     enum reset_step attempted = next_step;
-    tap(dialog.confirm);
-    tap(dialog.cancel);
-    assert(screen_mgr_depth() == depth && next_step == attempted);
+    send_click(dialog.confirm);
+    EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth && next_step == attempted);
     assert(deneb_background_action_share(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0 && errno == EWOULDBLOCK);
 }
@@ -456,8 +444,7 @@ static void check_interrupted_reset(int step)
 {
     fail_at = step;
     screen_mgr_push(&screen_factory_reset);
-    tap(dialog.confirm);
-    assert((int)next_step == step + 1);
+    EXPECT_CLICK(dialog.confirm, (int)next_step == step + 1);
     check_reset_locked("reset.incomplete");
 
     /* Neither another button hold nor rebuilding the prompt may rearm it. */
@@ -516,7 +503,7 @@ void test_image_maintenance(void)
     fail_at = -1;
     hold_and_release();
     assert(dialog.card && !next_step && !access(names[PRINT_FILES], F_OK));
-    tap(dialog.confirm);
+    send_click(dialog.confirm);
     check_reset_locked("reset.restarting");
     simulate_power_cycle();
     assert(next_step == RESTART + 1);

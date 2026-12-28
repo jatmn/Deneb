@@ -381,6 +381,7 @@ static void session_tests(void)
 #define main service_main
 #include "../src/main.c"
 #undef main
+#include "service_fixture.h"
 
 static bool fail_queue, drop_next;
 static unsigned starts, sends;
@@ -480,10 +481,8 @@ int deneb_printsvc_ipc_run(deneb_print_service_t *svc, const volatile sig_atomic
         assert(strstr(frame, "\"denebErrorKey\":\"controller_unverified\"") &&
                strstr(frame, blocked_reason) && strstr(frame, "\"headMissing\":true") &&
                strstr(frame, "\"bedMissing\":true"));
-        assert(deneb_printsvc_ipc_handle_frame(svc, "ABORT<{}", reply, sizeof(reply)) < 0);
-        assert(strstr(reply, blocked_reason) && svc->status.fault);
-        assert(deneb_printsvc_ipc_handle_frame(svc, "JOB<{}", reply, sizeof(reply)) < 0);
-        assert(strstr(reply, blocked_reason) && !svc->job_active);
+        EXPECT_REFUSED(svc, "ABORT<{}", reply, strstr(reply, blocked_reason) && svc->status.fault);
+        EXPECT_REFUSED(svc, "JOB<{}", reply, strstr(reply, blocked_reason) && !svc->job_active);
     } else {
         assert(!svc->status.fault && svc->status.state == DENEB_PRINT_STATE_IDLE);
         /* Every start with a controller first switches the heaters off. */

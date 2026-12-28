@@ -18,7 +18,7 @@ class ClassList extends Set {
 }
 
 class FakeElement {
-  constructor(tag, attrs = {}, text = '') {
+  constructor(tag, { class: className = '', hidden, value = '', href = '', ...attrs } = {}, text = '') {
     this.tagName = tag.toUpperCase();
     this.attributes = new Map();
     this.children = [];
@@ -26,21 +26,16 @@ class FakeElement {
     this.listeners = new Map();
     this.style = {};
     this._text = text;
-    this.className = attrs.class ?? '';
-    this.hidden = false;
+    this.className = className;
+    this.hidden = Boolean(hidden);
     this.disabled = false;
     this.open = false;
-    this.value = '';
-    this.href = '';
+    this.value = value;
+    this.href = href;
     this.src = '';
     this.alt = '';
     this.download = '';
-    for (const [key, value] of Object.entries(attrs)) {
-      if (key === 'class') continue;
-      if (key === 'hidden') this.hidden = Boolean(value);
-      else if (key === 'value' || key === 'href') this[key] = value;
-      else this.setAttribute(key, value);
-    }
+    for (const [key, attr] of Object.entries(attrs)) this.setAttribute(key, attr);
   }
 
   get className() { return [...this.classList].join(' '); }
@@ -86,10 +81,8 @@ class FakeElement {
       preventDefault() { this.defaultPrevented = true; },
       ...event,
     };
-    let cur = this;
-    while (cur) {
-      for (const fn of cur.listeners.get(type) || []) fn(ev);
-      cur = cur.parentNode;
+    for (const node of this.ancestors()) {
+      for (const fn of node.listeners.get(type) || []) fn(ev);
     }
     return ev;
   }
@@ -106,12 +99,12 @@ class FakeElement {
     return attr[2] === undefined ? value !== null : value === attr[2];
   }
 
+  *ancestors() {
+    for (let node = this; node; node = node.parentNode) yield node;
+  }
+
   closest(sel) {
-    let cur = this;
-    while (cur) {
-      if (cur.matches(sel)) return cur;
-      cur = cur.parentNode;
-    }
+    for (const node of this.ancestors()) if (node.matches(sel)) return node;
     return null;
   }
 
@@ -289,11 +282,16 @@ function buildNetForm(body, kind) {
     fields[name].value = value;
     fields[name].dispatch(name === 'encryption' ? 'change' : 'input');
   }
-  function expectDownload(name, value, enabled) {
+  function expectDownload(name, value, enabled, label = name) {
     edit(name, value);
-    assert.equal(dlBtn.disabled, !enabled, name);
+    assert.equal(dlBtn.disabled, !enabled, label);
   }
-  return { presets, fields, copyBtn, dlBtn, output, status, edit, expectDownload };
+  function expectBlocked(name, value) {
+    expectDownload(name, value, false);
+    assert.equal(copyBtn.disabled, true);
+    assert.equal(status.classList.contains('is-error'), true);
+  }
+  return { presets, fields, copyBtn, dlBtn, output, status, edit, expectDownload, expectBlocked };
 }
 
 test('lightbox opens, steps with prev/next and arrow keys, and hides nav for a single visible screen', () => {
@@ -431,20 +429,15 @@ test('builders reject malformed network syntax and firmware parser buffer overru
 
   // An SSID is at most 32 bytes. Count UTF-8 bytes, not UTF-16 units.
   wifi.expectDownload('ssid', 'é'.repeat(16), true); // 32 UTF-8 bytes
-  wifi.edit('ssid', 'é'.repeat(16) + 'x'); // 33 UTF-8 bytes
-  assert.equal(wifi.copyBtn.disabled, true);
-  assert.equal(wifi.dlBtn.disabled, true);
-  assert.equal(wifi.status.classList.contains('is-error'), true);
+  wifi.expectBlocked('ssid', 'é'.repeat(16) + 'x'); // 33 UTF-8 bytes
 
   // Restore valid SSID and verify invalid country code, bad IPv4, bad netmask, bad DNS, bad hostname, bad NTP.
   wifi.fields.ssid.value = 'ValidNet';
   wifi.expectDownload('country', 'U', false);
 
   wifi.fields.country.value = 'US';
-  wifi.fields.encryption.value = 'none';
   wifi.fields.password.value = 'secret';
-  wifi.fields.encryption.dispatch('change');
-  assert.equal(wifi.dlBtn.disabled, true);
+  wifi.expectDownload('encryption', 'none', false);
 
   wifi.fields.password.value = '';
   wifi.expectDownload('encryption', 'psk2', false);
@@ -471,35 +464,33 @@ test('builders reject malformed network syntax and firmware parser buffer overru
 });
 
 test('clipboard writes are serialized so newer configs commit last and edits cancel pending copies', async () => {
-  const written = [];
   const copies = [];
   const clipboard = {
     writeText(text) {
-      written.push(text);
-      return new Promise((resolve, reject) => { copies.push({ resolve, reject }); });
+      return new Promise((resolve, reject) => { copies.push({ text, resolve, reject }); });
     },
   };
   const { eth: f, harness: h } = networkForms(['eth'], { clipboard });
 
   // First copy starts immediately with ip=192.168.1.100.
   f.copyBtn.click();
-  assert.equal(written.length, 1);
-  assert.equal(written[0].includes('ip=192.168.1.100'), true);
+  assert.equal(copies.length, 1);
+  assert.equal(copies[0].text.includes('ip=192.168.1.100'), true);
 
   // Edit field while copy #1 is still in flight -> cancels copy #1.
   f.edit('ip', '192.168.1.101');
 
   // Start copy #2 with ip=192.168.1.101 -> queued until copy #1 settles (never concurrent).
   f.copyBtn.click();
-  assert.equal(written.length, 1);
+  assert.equal(copies.length, 1);
 
   // Settle copy #1 with rejection -> must NOT run execCommand fallback for stale text; dispatches copy #2 instead.
   copies[0].reject(new Error('denied'));
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(h.execCalls.length, 0);
-  assert.equal(written.length, 2);
-  assert.equal(written[1].includes('ip=192.168.1.101'), true);
+  assert.equal(copies.length, 2);
+  assert.equal(copies[1].text.includes('ip=192.168.1.101'), true);
 
   // Resolve copy #2 -> feedback shows Copied ✓ and resets after timer.
   copies[1].resolve();
@@ -514,7 +505,7 @@ test('clipboard writes are serialized so newer configs commit last and edits can
 
   // Verify field edit during a pending copy suppresses fallback AND feedback when the stale write rejects.
   f.copyBtn.click();
-  assert.equal(written.length, 3);
+  assert.equal(copies.length, 3);
   f.presets.full.click();
   copies[2].reject(new Error('denied'));
   await Promise.resolve();
@@ -537,12 +528,9 @@ test('wifi builder blocks blank SSID, omits static-only fields in DHCP mode, and
   const { wifi: f, harness: h } = networkForms(['wifi']);
 
   // Clearing SSID disables export and avoids emitting an invalid config without ssid=.
-  f.edit('ssid', '   ');
-  assert.equal(f.copyBtn.disabled, true);
-  assert.equal(f.dlBtn.disabled, true);
+  f.expectBlocked('ssid', '   ');
   assert.equal(f.output.textContent.includes('password='), false);
   assert.equal(f.status.hidden, false);
-  assert.equal(f.status.classList.contains('is-error'), true);
   assert.equal(f.presets.wpa2.classList.contains('is-active'), false);
   assert.equal(f.presets.wpa2.getAttribute('aria-pressed'), 'false');
 
@@ -590,10 +578,7 @@ test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP li
 
   // Auto + short password infers psk2 -> must be rejected.
   wifi.fields.encryption.value = 'auto';
-  wifi.edit('password', 'short');
-  assert.equal(wifi.copyBtn.disabled, true);
-  assert.equal(wifi.dlBtn.disabled, true);
-  assert.equal(wifi.status.classList.contains('is-error'), true);
+  wifi.expectBlocked('password', 'short');
 
   // Explicit psk also rejects <8 chars and >63 non-hex chars, accepts 64-digit hex PSK.
   wifi.expectDownload('encryption', 'psk', false);
@@ -606,9 +591,7 @@ test('wifi builder enforces WPA/WPA2 PSK format and normalizes tabbed DNS/NTP li
   wifi.edit('encryption', 'wep');
   for (const [key, ok] of [['abcd', false], ['abcde', true], ['abcdefghijklm', true],
                            ['0123456789', true], ['012345678g', false], ['a'.repeat(26), true]]) {
-    wifi.fields.password.value = key;
-    wifi.fields.password.dispatch('input');
-    assert.equal(wifi.dlBtn.disabled, !ok, key);
+    wifi.expectDownload('password', key, ok, key);
   }
 
   // Pasted tabs in DNS and NTP are normalized to single spaces for firmware strtok(" ,;").

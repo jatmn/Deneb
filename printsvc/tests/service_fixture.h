@@ -1,0 +1,39 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#ifndef DENEB_TEST_SERVICE_FIXTURE_H
+#define DENEB_TEST_SERVICE_FIXTURE_H
+
+#include "ipc_zmq.h"
+#include "../../common/tests/fixture_host.h"
+
+/* One service transition. If the call succeeds but the observed state is
+ * wrong, report the printer state and traffic at that point in the script. */
+#define EXPECT_SERVICE(service, call, effect) do { \
+    assert(call); \
+    if (!(effect)) { \
+        const deneb_print_service_t *observed = (service); \
+        fprintf(stderr, "%s:%d: after %s (state %d, active %d, fault %d, sent %u, ack %u), expected %s\n", \
+                __FILE__, __LINE__, #call, (int)observed->status.state, observed->job_active, \
+                observed->status.fault, observed->flow.sent_count, observed->flow.ack_count, #effect); \
+        abort(); \
+    } \
+} while (0)
+
+/* Keep the reply in the caller's buffer. Refusals must be negative. */
+#define EXPECT_ACCEPTED(service, request, reply, effect) \
+    EXPECT_SERVICE(service, \
+        deneb_printsvc_ipc_handle_frame((service), (request), (reply), sizeof(reply)) == 0, effect)
+#define EXPECT_REFUSED(service, request, reply, effect) \
+    EXPECT_SERVICE(service, \
+        deneb_printsvc_ipc_handle_frame((service), (request), (reply), sizeof(reply)) < 0, effect)
+
+/* A standalone status update, including the retained job name. */
+#define APPLY_SNAPSHOT(state, payload, retained, when) \
+    assert(deneb_status_state_apply_json(&(state), NULL, (payload), (retained), \
+                                          sizeof(retained), NULL, (when)) == 0)
+
+#define ROUND_TRIP_STATUS(status, payload, state, retained, when) do { \
+    assert(deneb_status_serialize_payload(&(status), (payload), sizeof(payload)) > 0); \
+    APPLY_SNAPSHOT(state, payload, retained, when); \
+} while (0)
+
+#endif

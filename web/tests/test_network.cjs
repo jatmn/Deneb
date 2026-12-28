@@ -135,6 +135,12 @@ async function usbFolderRefresh(dir, seen, copies) {
     assert.deepEqual(seen.slice(-3), ['0\n' + dir.name, '0\n' + nested, '8\n' + nested]);
     assert.equal(rows.length, 2);
     assert.ok(reload.hidden);
+    function expectReload(message) {
+        assert.equal(result.textContent, message);
+        assert.equal(rows.length, 0);
+        assert.ok(!reload.hidden && !field('usb-up').hidden);
+        assert.equal(active(), reload);
+    }
     const pick = async (target, expected) => {
         const count = copies.length;
         context.document.activeElement = target;
@@ -142,12 +148,9 @@ async function usbFolderRefresh(dir, seen, copies) {
         assert.equal(questions.at(-1), 'web.usb.confirm\n' + nested + '/part9.gcode');
         const selection = drive.repeat(64) + '\n' + nested + '/part9.gcode';
         assert.deepEqual(copies.slice(count), [['/deneb/admin/usb', selection]]);
-        assert.equal(result.textContent, expected);
+        expectReload(expected);
         assert.equal(field('usb-path').textContent, '/' + nested);
-        assert.equal(rows.length, 0);
         assert.ok(field('usb-prev').hidden && field('usb-next').hidden);
-        assert.ok(!reload.hidden && !field('usb-up').hidden);
-        assert.equal(active(), reload);
         // The old row belongs to a closed page and cannot copy again.
         await target.onclick();
         assert.equal(copies.length, count + 1);
@@ -157,14 +160,16 @@ async function usbFolderRefresh(dir, seen, copies) {
         context.document.activeElement = reload;
         await reload.onclick();
         assert.equal(seen.at(-1), '8\n' + nested);
+        if (scan) return expectReload('web.usb.' + scan);
+        assert.equal(rows.length, 2);
+        assert.ok(reload.hidden);
+        assert.equal(active(), rows[0].print);
     };
     await pick(rows[1].print, 'web.usb.saved copy.gcode');
     drive = 'b';
     await refresh();
-    assert.equal(rows.length, 2);
     assert.equal(result.textContent, '9–10');
-    assert.ok(reload.hidden && !field('usb-prev').hidden && field('usb-next').hidden);
-    assert.equal(active(), rows[0].print);
+    assert.ok(!field('usb-prev').hidden && field('usb-next').hidden);
     await decline(rows[1].print, 'web.usb.confirm\n' + nested + '/part9.gcode', copies);
     assert.equal(rows.length, 2);
     copy = async () => { throw Object.assign(new Error(), {rejected: true, reason: 'exists'}); };
@@ -173,18 +178,11 @@ async function usbFolderRefresh(dir, seen, copies) {
     for (const reason of ['changed', 'absent']) {
         scan = reason;
         await refresh();
-        assert.equal(result.textContent, 'web.usb.' + reason);
-        assert.equal(rows.length, 0);
-        assert.ok(!reload.hidden && !field('usb-up').hidden);
-        assert.equal(active(), reload);
     }
     scan = '';
     drive = 'c';
     const count = copies.length;
     await refresh();
-    assert.equal(rows.length, 2);
-    assert.ok(reload.hidden);
-    assert.equal(active(), rows[0].print);
     assert.equal(copies.length, count);
     delete usbList.textContent;
     delete usbList.querySelector;
@@ -197,7 +195,7 @@ async function usbFolderRefresh(dir, seen, copies) {
 
 // Both upload and reprint receipts must survive a blocked or declined
 // confirmation. A confirmation in flight cannot clear a replacement key.
-async function checkAccount(account, name, prompts, slot, key, replacement) {
+async function checkAccount(account, kind, name, prompts, slot, key, replacement) {
     context.Deneb.ui.lastStatus.plate_waiting = true;
     await account.onclick();
     context.Deneb.ui.lastStatus.plate_waiting = false;
@@ -212,6 +210,15 @@ async function checkAccount(account, name, prompts, slot, key, replacement) {
     await stale;
     assert.equal(receipts.get(slot), replacement);
     receipts.set(slot, key);
+    if (kind === 'upload') {
+        await account.onclick();
+        context.Deneb.network.renderTransfer();
+    } else {
+        await clickTwice(account);
+    }
+    assert.equal(receipts.has(slot), false);
+    assert.ok(account.hidden);
+    assert.equal(field(kind + '-result').textContent, 'web.files.accounted');
 }
 
 async function closedUploads() {
@@ -269,12 +276,7 @@ async function closedUploads() {
     queue.pending = [{}];
     await account.onclick();
     queue.pending = [];
-    await checkAccount(account, file.name, prompts, slot, key, 'b'.repeat(32));
-    await account.onclick();
-    context.Deneb.network.renderTransfer();
-    assert.equal(field('upload-result').textContent, 'web.files.accounted');
-    assert.ok(account.hidden);
-    assert.equal(receipts.has(slot), false);
+    await checkAccount(account, 'upload', file.name, prompts, slot, key, 'b'.repeat(32));
     assert.equal(receipts.get(other), 'f'.repeat(32));
     assert.equal(transfers.length, requests);
     assert.equal(issued, 1);
@@ -466,8 +468,8 @@ async function run() {
         assert.equal(client.lastResult, message);
         assert.equal(field('upload-result').textContent, message);
     }
-    function expectNotSent(sent = 0) {
-        checkStopped('web.upload.not_sent', sent);
+    function expectNotSent(sent = 0, message = 'web.upload.not_sent') {
+        checkStopped(message, sent);
         assert.equal(field('upload-file').files[0], file);
     }
     field('upload-file').files = [file];
@@ -508,11 +510,8 @@ async function run() {
     delete context.Deneb.ui.lastStatus.plate_waiting;
     confirmed = false;
     await client.upload();
-    assert.equal(transfers.length, 0);
     // Declining keeps the chosen file and sends nothing.
-    assert.equal(client.transfer, null);
-    assert.equal(client.lastResult, '');
-    assert.equal(field('upload-file').files[0], file);
+    expectNotSent(0, '');
     assert.equal(questions.at(-1), 'web.upload.confirm\nfixture.ufp');
     questions.length = 0;
     // A G-code file larger than free print storage is refused before the
@@ -864,13 +863,9 @@ async function run() {
     for (queue of [{}, {current: {}, pending: []}, {current: null, pending: [{}]}])
         await account.onclick();
     queue = {current: null, pending: []};
-    await checkAccount(account, item.name, prompt, slot, issued, 'f'.repeat(32));
-    await clickTwice(account);
+    await checkAccount(account, 'stored', item.name, prompt, slot, issued, 'f'.repeat(32));
     assert.equal(questions.length, prompt + 2);
-    assert.equal(receipts.has(slot), false);
     assert.equal(prints.length, 5);
-    assert.ok(account.hidden);
-    assert.equal(field('stored-result').textContent, 'web.files.accounted');
     context.Deneb.api.get = getJobs;
     outcome = undefined;
     await list.row.print.onclick();

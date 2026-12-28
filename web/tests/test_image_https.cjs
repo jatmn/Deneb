@@ -95,8 +95,19 @@ function expectStatus(reply, expected, message) {
     return reply;
 }
 
-function expectOutcome(reply, status, outcome) {
-    expectStatus(reply, status);
+// Run in order. A later operation can change the response to an earlier one.
+async function expectEach(status, ...operations) {
+    for (const perform of operations) expectStatus(await perform(), status, String(perform));
+}
+
+function privateResult(reply, status, message) {
+    expectStatus(reply, status, message);
+    assert.match(reply.headers['cache-control'], /no-store/);
+    return JSON.parse(reply.data);
+}
+
+function expectOutcome(reply, status, outcome, message) {
+    expectStatus(reply, status, message);
     assert.equal(JSON.parse(reply.data).outcome, outcome);
 }
 
@@ -278,8 +289,7 @@ touch changed
     const jobs = '/api/v1/deneb/print_jobs';
     const saved = [{name: 'private.gcode', state: 'completed'}];
     fs.writeFileSync(path.join(root, 'tmp/deneb-print-history.json'), JSON.stringify(saved));
-    assert.equal((await request(false, jobs)).status, 403);
-    assert.equal((await request(true, jobs)).status, 403);
+    for (const secure of [false, true]) expectStatus(await request(secure, jobs), 403);
     const body = JSON.stringify({ password: randomBytes(12).toString('hex') });
     for (const url of [setup, auth, '/', '/api/v1/print_job', '/cluster-api/v2/print_jobs'])
         assert.equal((await request(false, url, 'POST', body)).status, 403, url);
@@ -432,29 +442,19 @@ touch changed
     await checkUsbRefusal('versions', 403);
     fs.unlinkSync(versionsMarker);
     await checkUsbRefusal('jobs', 403);
-    expectStatus(await adminText('restart', 'POST', 'prepare'), 403);
     const reserve = () => adminText('upload', 'POST', 'reserve');
-    assert.equal((await reserve()).status, 403);
     const storage = admin + '/storage';
-    assert.equal((await request(true, storage)).status, 403);
     const stored = (value, method = 'POST') => adminText('files', method, value);
-    assert.equal((await stored('0')).status, 403);
     const inspect = (file, secure = true, headers = {}) =>
         request(secure, admin + '/files/inspect', 'POST', file.id + '\n' + file.name,
             { ...web, 'Content-Type': 'text/plain', ...headers });
     const unlisted = {id: '0'.repeat(64), name: 'sample.gcode'};
-    assert.equal((await inspect(unlisted)).status, 403);
     const reprint = (key, file, secure = true) =>
         adminText('reprint', 'POST', key + '\n' + file.id + '\n' + file.name, secure);
-    assert.equal((await reprint('bad', {})).status, 403);
     const decision = (id, action, tls = true) => adminText('conflict', 'PUT', id + '\n' + action, tls);
-    assert.equal((await decision('bad', 'continue')).status, 403);
     const release = (text, secure = true, headers = {}) => adminText('release', 'POST', text, secure, headers);
-    assert.equal((await release('check')).status, 403);
     const ack = (body, headers = {}, secure = true) => adminText('ack-file-refusal', 'POST', body, secure, headers);
-    assert.equal((await ack('1')).status, 403);
     const jog = (method, value) => adminText('jog', method, value);
-    assert.equal((await jog('POST', 'feed')).status, 403);
     function preference(route, field) {
         const file = path.join(root, 'etc/deneb', route);
         const read = async (headers = {}) =>
@@ -464,24 +464,26 @@ touch changed
         return {file, field, read, save};
     }
     const policy = preference('reject-job-warnings', 'reject_job_warnings');
-    assert.equal((await policy.save('on')).status, 403);
     const diagnostics = admin + '/diagnostics';
     const lamp = '/api/v1/printer/led';
     const level = lamp + '/brightness';
     const changeLight = (route, text, headers = {}) => request(true, route, 'PUT', text,
         {...web, 'Content-Type': 'application/json', ...headers});
-    assert.equal((await changeLight(level, '52')).status, 403);
     const wifi = (body, headers = {}, secure = true) => adminText('wifi', 'PUT', body, secure, headers);
     const setupProfile = admin + '/profile';
-    assert.equal((await request(true, setupProfile)).status, 403);
     const fixture = "psk2\nTest ' station\nSynthetic key";
-    assert.equal((await wifi(fixture)).status, 403);
-    assert.equal((await request(true, diagnostics)).status, 403);
     const activity = admin + '/activity';
-    assert.equal((await request(true, activity)).status, 403);
     const changeSSH = (body, headers = {}) => adminText('ssh', 'PUT', body, true, headers);
     const sound = preference('touch-sound', 'touch_sound');
     const password = (body, headers = {}) => adminText('password', 'PUT', body, true, headers);
+    // Before setup every admin operation must be refused, even over HTTPS.
+    await expectEach(403,
+        () => adminText('restart', 'POST', 'prepare'), reserve, () => request(true, storage),
+        () => stored('0'), () => inspect(unlisted), () => reprint('bad', {}),
+        () => decision('bad', 'continue'), () => release('check'), () => ack('1'),
+        () => jog('POST', 'feed'), () => policy.save('on'), () => changeLight(level, '52'),
+        () => request(true, setupProfile), () => wifi(fixture),
+        () => request(true, diagnostics), () => request(true, activity));
     expectStatus(await adminText('password', 'PUT', 'test', false, {'X-Deneb-HTTPS': '1'}), 403);
     const sdFormat = (method, body, secure = true, headers = {}) => adminText('format', method, body, secure, headers);
     const confirmation = '0123456789abcdef0123456789abcdef';
@@ -490,10 +492,8 @@ touch changed
         expectStatus(await sdFormat('PUT', confirmation, secure, headers), status);
     }
     await denyFormat(403);
-    assert.equal((await request(true, admin)).status, 403);
-    assert.equal((await changeSSH('on')).status, 403);
-    assert.equal((await sound.save('on')).status, 403);
-    assert.equal((await password('\ntest example')).status, 403);
+    await expectEach(403, () => request(true, admin), () => changeSSH('on'),
+        () => sound.save('on'), () => password('\ntest example'));
     const open = { auth_required: false };
     assert.equal(await pair(open), 403);
     assert.equal(await pair(JSON.parse(body)), 403);
@@ -603,15 +603,13 @@ touch changed
     assert.equal((await request(true, activity + '?limit=6')).status, 400);
     for (const method of ['PUT', 'POST', 'DELETE'])
         assert.equal((await request(true, activity, method, '', web)).status, 405);
-    assert.equal((await request(false, diagnostics)).status, 403);
-    assert.equal((await request(false, setupProfile)).status, 403);
+    for (const page of [diagnostics, setupProfile]) expectStatus(await request(false, page), 403);
     assert.equal((await request(true, setupProfile + '?file=other')).status, 400);
     const readProfile = async (expected) => {
         const reply = await request(true, setupProfile);
-        assert.equal(reply.status, expected ? 200 : 503, reply.data);
-        assert.match(reply.headers['cache-control'], /no-store/);
-        if (expected) assert.deepEqual(JSON.parse(reply.data), expected);
-        else assert.equal(JSON.parse(reply.data).outcome, 'rejected');
+        const result = privateResult(reply, expected ? 200 : 503, reply.data);
+        if (expected) assert.deepEqual(result, expected);
+        else assert.equal(result.outcome, 'rejected');
     };
     await readProfile({nozzle_mm: '0.4', brand: 'Generic', material: 'PLA', color: 'Generic'});
     const chosen = 'aa55aa55-12ab-43cd-9999-123412340000';
@@ -667,9 +665,7 @@ touch changed
     assert.equal((await jog('POST', 'load')).status, 400);
     assert.equal((await jog('POST', 'feed')).status, 409);
     assert.equal((await jog('PUT', '123')).status, 409);
-    const report = await request(true, diagnostics);
-    assert.match(report.headers['cache-control'], /no-store/);
-    const summary = JSON.parse(report.data);
+    const summary = privateResult(await request(true, diagnostics), 200);
     assert.match(summary.time, /^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}$/);
     assert(summary.deneb && Number.isInteger(summary.uptime_s) && summary.uptime_s > 0);
     assert.deepEqual(summary, {
@@ -689,8 +685,8 @@ touch changed
     assert.equal((await stored('-1')).status, 400);
     assert.deepEqual(JSON.parse((await stored('0')).data), {files: [], more: false});
     assert.equal((await inspect(unlisted, false, {'X-Deneb-HTTPS': '1'})).status, 403);
-    assert.equal((await inspect(unlisted, true, {'Sec-Fetch-Site': 'cross-site'})).status, 403);
-    assert.equal((await inspect(unlisted, true, {'X-Deneb-Request': '0'})).status, 403);
+    for (const headers of [{'Sec-Fetch-Site': 'cross-site'}, {'X-Deneb-Request': '0'}])
+        expectStatus(await inspect(unlisted, true, headers), 403);
     assert.equal((await inspect(unlisted, true, {'Content-Type': 'application/json'})).status, 400);
     assert.equal((await inspect({...unlisted, id: 'A'.repeat(64)})).status, 400);
     for (const name of ['../part.gcode', '.hidden.gcode', 'a.ufp', 'a\0b.gcode', 'a\nb.gcode'])
@@ -706,9 +702,7 @@ touch changed
         const before = room();
         const space = await request(true, storage);
         const after = room();
-        assert.equal(space.status, 200);
-        assert.match(space.headers['cache-control'], /no-store/);
-        const {free_bytes: free} = JSON.parse(space.data);
+        const {free_bytes: free} = privateResult(space, 200);
         assert.ok(Number.isSafeInteger(free), space.data);
         readings.push([before, free, after].join(' '));
         if (free >= Math.min(before, after) && free <= Math.max(before, after)) break;
@@ -766,9 +760,7 @@ touch changed
     assert.equal(listed[0].bytes, Buffer.byteLength(model));
     const inspected = async file => {
         const reply = await inspect(file);
-        assert.equal(reply.status, 200, reply.data);
-        assert.match(reply.headers['cache-control'], /no-store/);
-        return JSON.parse(reply.data);
+        return privateResult(reply, 200, reply.data);
     };
     const unknown = {nozzle_mm: '', material: '', print_time_seconds: 0, bounds: 'unknown'};
     assert.deepEqual(await inspected(listed[0]), {...unknown, print_time_seconds: 12});
@@ -853,8 +845,7 @@ touch changed
     const invalidFile = JSON.parse((await stored('0')).data).files.find(entry => entry.name === 'invalid.gcode');
     assert.equal((await inspected(invalidFile)).bounds, 'outside');
     const blocked = await reprint(receipt, invalidFile);
-    assert.equal(blocked.status, 422, blocked.data);
-    assert.equal(JSON.parse(blocked.data).outcome, 'rejected');
+    expectOutcome(blocked, 422, 'rejected', blocked.data);
     assert.equal(fs.readFileSync(invalid, 'utf8'), ';PRINT.MAX.X:999\n' + model);
     fs.unlinkSync(invalid);
     for (const condition of ['service-busy', 'idle-reply-lost']) {
@@ -1282,11 +1273,8 @@ touch changed
         assert.equal(fs.readFileSync(file, 'utf8'), '0\n');
     }
     await disableAfterRestart(policy);
-    assert.equal((await request(true, diagnostics)).status, 401);
-    assert.equal((await request(true, setupProfile)).status, 401);
-    assert.equal((await inspect(selection)).status, 401);
-    assert.equal((await inspect(selection, true, session)).status, 200);
-    assert.equal((await request(true, setupProfile, 'GET', '', session)).status, 200);
+    await expectEach(401, () => request(true, diagnostics), () => request(true, setupProfile), () => inspect(selection));
+    await expectEach(200, () => inspect(selection, true, session), () => request(true, setupProfile, 'GET', '', session));
     for (const headers of [{}, {Authorization: 'Bearer invalid'}]) {
         const denied = expectStatus(await request(true, jobs, 'GET', '', headers), 401);
         assert.doesNotMatch(denied.data, /private\.gcode/);
@@ -1298,9 +1286,7 @@ touch changed
     assert.doesNotMatch((await request(true, cluster)).data, /private\.gcode/);
     assert.equal((await wifi(fixture, {Authorization: 'Bearer ' + token})).status, 200);
     assert.equal((await request(true, diagnostics, 'GET', '', {Authorization: 'Bearer ' + token})).status, 200);
-    assert.equal((await password('\ntest example')).status, 401);
-    assert.equal((await changeSSH('off')).status, 401);
-    assert.equal((await sound.save('off')).status, 401);
+    await expectEach(401, () => password('\ntest example'), () => changeSSH('off'), () => sound.save('off'));
     await disableAfterRestart(sound);
     await denyFormat(401);
     assert.equal((await sdFormat('PUT', confirmation, true, {Authorization: 'Bearer invalid'})).status, 401);
@@ -1309,9 +1295,9 @@ touch changed
     assert.match(fs.readFileSync(auditFile, 'utf8').slice(-64), /denied settings put/);
     assert.equal((await sdFormat('POST', 'prepare', true, {Authorization: 'Bearer ' + token})).status, 409);
     fs.writeFileSync(path.join(root, 'fail-worker-start'), '');
-    const signedIn = expectStatus(await password('\ntest example', {Authorization: 'Bearer ' + token}), 503);
-    assert.equal(JSON.parse(signedIn.data).outcome, 'rejected');
-    assert.equal(JSON.parse(signedIn.data).pairing_consumed, undefined);
+    const signedIn = JSON.parse(expectStatus(await password('\ntest example', session), 503).data);
+    assert.equal(signedIn.outcome, 'rejected');
+    assert.equal(signedIn.pairing_consumed, undefined);
     assert.equal((await password('\ntest example', {Authorization: 'Bearer ' + token})).status, 200);
     const audit = fs.readFileSync(auditFile, 'utf8');
     assert.match(audit.slice(-64), /routed settings put/);
@@ -1360,8 +1346,8 @@ touch changed
     fs.writeFileSync(path.join(root, 'short-random-read'), '');
     const failedChange = expectStatus(await request(true, setup, 'POST', next, { ...web, ...session }), 503);
     assert.equal(JSON.parse(failedChange.data).token, undefined);
-    assert.equal((await request(true, jobs, 'GET', '', session)).status, 200);
-    assert.equal((await request(true, jobs, 'GET', '', otherSession)).status, 200);
+    for (const current of [session, otherSession])
+        expectStatus(await request(true, jobs, 'GET', '', current), 200);
     assert.equal(event.res.destroyed, false);
     await limited(body, 15); // A refused access change cannot reset the limit.
 

@@ -517,10 +517,8 @@ static void press(const char *key)
 static void second_tap(const char *key)
 {
     lv_obj_t *target = button(key);
-    pass(900);
-    assert(target && lv_obj_has_state(target, LV_STATE_DISABLED));
-    pass(100);
-    assert(!lv_obj_has_state(target, LV_STATE_DISABLED));
+    EXPECT_SCREEN(pass(900), target && lv_obj_has_state(target, LV_STATE_DISABLED));
+    EXPECT_SCREEN(pass(100), !lv_obj_has_state(target, LV_STATE_DISABLED));
 }
 
 static void run_timers(void)
@@ -568,22 +566,19 @@ static void select_during_pause(void)
     /* The page only picks a file. Status has the controls of the print. */
     observed.is_paused = true;
     click("match.gcode");
-    screen_print.refresh();
-    assert(!strcmp(lv_label_get_text(preview_label), "match.gcode"));
+    EXPECT_SCREEN(screen_print.refresh(), !strcmp(lv_label_get_text(preview_label), "match.gcode"));
     const char *const others[] = {"print.pause", "print.resume", "print.stop", "menu.material"};
     for (size_t i = 0; i < sizeof(others) / sizeof(*others); ++i)
         assert(!shown(locale_get(others[i])));
     observed.is_paused = false;
-    screen_print.refresh();
-    assert(!strcmp(selected_path, "usb/match.gcode"));
+    EXPECT_SCREEN(screen_print.refresh(), !strcmp(selected_path, "usb/match.gcode"));
 }
 
 static void open_file(const char *name)
 {
     snprintf(selected_name, sizeof(selected_name), "%s", name);
     snprintf(selected_path, sizeof(selected_path), "usb/%s", name);
-    click(locale_get("print.review"));
-    assert(!strcmp(screen_mgr_current_name(), "print.review"));
+    EXPECT_SCREEN(click(locale_get("print.review")), !strcmp(screen_mgr_current_name(), "print.review"));
 }
 
 static void start_file(const char *name)
@@ -625,15 +620,12 @@ static void check_ended_start(void)
     assert(!locale_format_s(starting, sizeof(starting), "print.starting_fmt", "match.gcode"));
 
     /* Nothing covers it: old state behind a lost link does not count. */
-    refresh_page();
-    assert(shown(starting));
+    EXPECT_SCREEN(refresh_page(), shown(starting));
     observed.has_error = true;
     observed.connected = false;
-    refresh_page();
-    assert(shown(starting));
+    EXPECT_SCREEN(refresh_page(), shown(starting));
     observed.connected = true;
-    refresh_page();
-    assert(!shown(starting));
+    EXPECT_SCREEN(refresh_page(), !shown(starting));
     observed = idle;
 
     /* A cleared fault, an acknowledged refusal or a new refusal replacing
@@ -644,8 +636,7 @@ static void check_ended_start(void)
         observed.file_refusal_id = refusals[i].previous;
         start_covered();
         if (refusals[i].previous) {
-            refresh_page();
-            assert(names_start());
+            EXPECT_SCREEN(refresh_page(), names_start());
         }
         observed.has_error = true;
         observed.file_refusal_id = refusals[i].reported;
@@ -658,8 +649,7 @@ static void check_ended_start(void)
      * that is of another client's job, which keeps running. */
     start_covered();
     observed.connected = false;
-    refresh_page();
-    assert(names_start());
+    EXPECT_SCREEN(refresh_page(), names_start());
     observed.connected = observed.is_printing = true;
     observed.job_run = 5;
     refresh_page();
@@ -705,8 +695,7 @@ static void check_ended_start(void)
         observed.file_refusal_id = i & 2 ? 8 : 0;
         start_file("match.gcode");
         assert(shown(failed));
-        refresh_page();
-        assert(shown(failed));
+        EXPECT_SCREEN(refresh_page(), shown(failed));
         observed.file_refusal_id += refused;
         for (int ms = 0; ms < DENEB_STATUS_STALE_MS; ms += 500)
             refresh_page();
@@ -718,8 +707,7 @@ static void check_ended_start(void)
     /* The page closes before the job ends. */
     start_covered();
     return_to_print(true);
-    screen_mgr_replace(&screen_print);
-    assert(!started.timer);
+    EXPECT_SCREEN(screen_mgr_replace(&screen_print), !started.timer);
 
     /* Nothing covers the page, so the controls of the job take its place. A
      * running job behind a lost link is an old report. */
@@ -729,8 +717,7 @@ static void check_ended_start(void)
         observed.is_printing = !paused;
         observed.is_paused = paused;
         observed.connected = false;
-        refresh_page();
-        assert(names_start());
+        EXPECT_SCREEN(refresh_page(), names_start());
         observed.connected = true;
         refresh_page();
         assert(!strcmp(screen_mgr_current_name(), "menu.status") && screen_mgr_depth() == depth);
@@ -744,8 +731,7 @@ static void check_ended_start(void)
         observed.has_error = true;
         start_file("match.gcode");
         observed.has_error = !cleared;
-        refresh_page();
-        assert(names_start());
+        EXPECT_SCREEN(refresh_page(), names_start());
         observed.has_error = cleared;
         observed.is_printing = !cleared;
         refresh_page();
@@ -785,8 +771,7 @@ static void change_material_first(const char *file, const char *before, const ch
     int depth = screen_mgr_depth();
     unsigned sent = sent_jobs;
     click(locale_get("print.start"));
-    click(locale_get("material.change"));
-    assert(!strcmp(screen_mgr_current_name(), "menu.material"));
+    EXPECT_SCREEN(click(locale_get("material.change")), !strcmp(screen_mgr_current_name(), "menu.material"));
     assert(screen_mgr_depth() == depth + 1 && preview_fd < 0);
     write_text("material", after);
     click(LV_SYMBOL_LEFT);
@@ -798,8 +783,7 @@ static void change_material_first(const char *file, const char *before, const ch
     assert(!lv_obj_has_state(button("print.start"), LV_STATE_DISABLED));
     click(LV_SYMBOL_LEFT);
     write_text("material", before);
-    click(locale_get("print.review"));
-    assert(sent_jobs == sent);
+    EXPECT_SCREEN(click(locale_get("print.review")), sent_jobs == sent);
 }
 
 static const char *older_material(void)
@@ -840,14 +824,12 @@ static void check_drive_of_start(void)
     unsigned before = detached;
     observed.is_printing = true;
     strcpy(observed.current_req, DENEB_PRINT_REQ_PREPARE);
-    refresh_page();
-    assert(!strcmp(screen_mgr_current_name(), "menu.status"));
+    EXPECT_SCREEN(refresh_page(), !strcmp(screen_mgr_current_name(), "menu.status"));
     for (int i = 0; i < 40; ++i)
         refresh_page();
     assert(detached == before);
     strcpy(observed.current_req, DENEB_PRINT_REQ_PRINTING);
-    refresh_page();
-    assert(detached == before + 1 && !hold_timer);
+    EXPECT_SCREEN(refresh_page(), detached == before + 1 && !hold_timer);
     observed = idle;
 
     /* The user leaves first, and no report of the job arrives. */
@@ -857,16 +839,14 @@ static void check_drive_of_start(void)
     for (int ms = 500; ms < DENEB_STATUS_STALE_MS; ms += 500)
         refresh_page();
     assert(detached == before);
-    refresh_page();
-    assert(detached == before + 1 && !hold_timer);
+    EXPECT_SCREEN(refresh_page(), detached == before + 1 && !hold_timer);
 
     /* The page opens again, and Refresh reads the same drive again. */
     start_from_usb();
     before = detached;
     screen_mgr_replace(&screen_status);
     screen_mgr_replace(&screen_print);
-    wait_for_files();
-    assert(!local_files && file_count && !shown(locale_get("update.incomplete")));
+    EXPECT_SCREEN(wait_for_files(), !local_files && file_count && !shown(locale_get("update.incomplete")));
     atomic_store(&removed, true);
     click_and_wait_for_files(LV_SYMBOL_REFRESH);
     assert(!file_count && shown(locale_get("update.incomplete")));
@@ -876,12 +856,10 @@ static void check_drive_of_start(void)
     for (int ms = 0; ms < DENEB_STATUS_STALE_MS; ms += 500)
         refresh_page();
     assert(detached == before && !hold_timer);
-    click_and_wait_for_files(LV_SYMBOL_REFRESH);
-    assert(detached == before + 1 && file_count);
+    EXPECT_SCREEN(click_and_wait_for_files(LV_SYMBOL_REFRESH), detached == before + 1 && file_count);
 
     /* Without a start, the drive goes when the page closes. */
-    screen_mgr_replace(&screen_status);
-    assert(detached == before + 2);
+    EXPECT_SCREEN(screen_mgr_replace(&screen_status), detached == before + 2);
     screen_mgr_replace(&screen_print);
     wait_for_files();
     sent_jobs = sent;
@@ -922,8 +900,7 @@ static void check_folders(const char *pla)
     open_print_files();
     assert(shown("Parts") && !shown("link"));
     click("match.gcode");
-    click_and_wait_for_files("Parts");
-    assert(!selected_path[0] && !shown("match.gcode"));
+    EXPECT_SCREEN(click_and_wait_for_files("Parts"), !selected_path[0] && !shown("match.gcode"));
     click_and_wait_for_files("Blue");
     click("model.ufp");
     click(locale_get("print.review"));
@@ -940,10 +917,8 @@ static void check_folders(const char *pla)
     click(locale_get("print.review"));
     click(locale_get("print.start"));
     assert(sent_jobs == before + 1 && !strcmp(selected_path, "usb/Parts/Blue/match.gcode"));
-    click_and_wait_for_files(LV_SYMBOL_UP);
-    assert(!selected_path[0] && shown("Blue"));
-    click_and_wait_for_files(LV_SYMBOL_UP);
-    assert(shown("Parts") && !shown(LV_SYMBOL_UP));
+    EXPECT_SCREEN(click_and_wait_for_files(LV_SYMBOL_UP), !selected_path[0] && shown("Blue"));
+    EXPECT_SCREEN(click_and_wait_for_files(LV_SYMBOL_UP), shown("Parts") && !shown(LV_SYMBOL_UP));
     screen_mgr_pop();
     assert(!unlink("usb/link") && !unlink("usb/Parts/Blue/match.gcode"));
     assert(!unlink("usb/Parts/Blue/model.ufp") && !rmdir("usb/Parts/Blue") && !rmdir("usb/Parts"));
@@ -1083,8 +1058,7 @@ static void begin_copy(bool pause)
     bool archive = shown("Parts/gear.ufp");
     assert(archive != shown(locale_get("print.start")));
     second_tap("print.import");
-    click(locale_get("print.import"));
-    assert(copying && shown(locale_get("print.importing")));
+    EXPECT_SCREEN(click(locale_get("print.import")), copying && shown(locale_get("print.importing")));
     if (!archive)
         assert(lv_obj_has_state(lv_obj_get_parent(find_label(lv_screen_active(),
                                 locale_get("print.start"))), LV_STATE_DISABLED));
@@ -1153,8 +1127,7 @@ static void check_import(void)
 
     begin_copy(true);
     assert(deneb_pending_job_file_lock_empty_default() < 0);
-    click(LV_SYMBOL_LEFT);
-    assert(atomic_load(&copy.cancel) && shown("gear.ufp"));
+    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), atomic_load(&copy.cancel) && shown("gear.ufp"));
     finish_copy(NULL);
     assert(!strcmp(screen_mgr_current_name(), "menu.print") && access(path, F_OK));
     /* A same-length change after validation must not reach Saved jobs. */
@@ -1202,8 +1175,7 @@ static void check_import(void)
 
     /* The new copy is a saved job, so it can go. The drive keeps its file. */
     copy_and_expect("print.start");
-    press("print.delete");
-    assert(shown("gear.gcode") && shown(locale_get("print.delete_confirm")));
+    EXPECT_SCREEN(press("print.delete"), shown("gear.gcode") && shown(locale_get("print.delete_confirm")));
     press("print.delete");
     for (int i = 0; i < 5000 && strcmp(screen_mgr_current_name(), "menu.print"); ++i)
         run_timers();
@@ -1256,8 +1228,7 @@ static void check_plain_copy(void)
     copy_and_expect("print.space");
     free_blocks = 320;
     /* A stale review token must fail even if the FAT timestamps match. */
-    click(locale_get("print.review"));
-    assert(shown(locale_get("print.keep_usb")));
+    EXPECT_SCREEN(click(locale_get("print.review")), shown(locale_get("print.keep_usb")));
     second_tap("print.start");
     click(LV_SYMBOL_LEFT);
     click(locale_get("print.review"));
@@ -1268,8 +1239,7 @@ static void check_plain_copy(void)
     finish_copy("print.changed");
     assert(access(path, F_OK));
     begin_copy(true);
-    click(locale_get("print.start"));
-    assert(sent_jobs == before && copying);
+    EXPECT_SCREEN(click(locale_get("print.start")), sent_jobs == before && copying);
     click(LV_SYMBOL_LEFT);
     finish_copy(NULL);
     assert(access(path, F_OK));
@@ -1320,11 +1290,9 @@ static void check_saved_jobs(void)
     click_and_wait_for_files(locale_get("print.saved"));
     assert(!*selected_path && !file_count && shown(locale_get("print.local_incomplete")));
     assert(!unlink(LEGACY) && !rename("held", path));
-    click_and_wait_for_files(LV_SYMBOL_REFRESH);
-    assert(!shown(locale_get("print.local_incomplete")));
+    EXPECT_SCREEN(click_and_wait_for_files(LV_SYMBOL_REFRESH), !shown(locale_get("print.local_incomplete")));
     assert(!*selected_path && file_count == 1 && shown("Macro Lens Cap.gcode"));
-    click("Macro Lens Cap.gcode");
-    assert(!strcmp(selected_path, path));
+    EXPECT_SCREEN(click("Macro Lens Cap.gcode"), !strcmp(selected_path, path));
     assert(!rename(path, "previous"));
     write_text(path, "G1 X1\n");
     click(locale_get("print.review"));
@@ -1350,8 +1318,7 @@ static void check_saved_jobs(void)
             assert(!strcmp(lv_label_get_text(status_msg), locale_get("material.busy")));
             observed.connected = true;
         }
-        click(locale_get("print.start"));
-        assert(sent_jobs == before + (step == 4));
+        EXPECT_SCREEN(click(locale_get("print.start")), sent_jobs == before + (step == 4));
         if (step == 3) {
             /* The queue is busy, not the printer. The warning stays. */
             refresh_files();
@@ -1372,8 +1339,7 @@ static void check_saved_jobs(void)
     click(locale_get("print.review"));
     check_unconfirmed_material();
     before += 2;
-    click_and_wait_for_files(LV_SYMBOL_USB);
-    assert(!*selected_path && shown("nozzle.gcode"));
+    EXPECT_SCREEN(click_and_wait_for_files(LV_SYMBOL_USB), !*selected_path && shown("nozzle.gcode"));
     screen_mgr_pop();
     assert(!unlink("receipt") && !unlink("old-receipt") && !unlink("previous"));
     assert(!unlink(DENEB_PRINT_JOB_SPOOL_DIR "/link.gcode"));
@@ -1432,8 +1398,7 @@ static void ask_to_delete(const char *name)
     click(locale_get("print.review"));
     assert(!button("print.start") == !readable && button("print.delete"));
     assert(shown(locale_get("print.unreadable")) == !readable);
-    press("print.delete");
-    assert(!strcmp(screen_mgr_current_name(), "print.delete") && shown(name));
+    EXPECT_SCREEN(press("print.delete"), !strcmp(screen_mgr_current_name(), "print.delete") && shown(name));
     assert(shown(locale_get("print.delete_confirm")) && !button("print.start"));
 }
 
@@ -1445,8 +1410,7 @@ static void expect_refusal(const char *reason)
     for (int i = 0; i < 5000 && !button("print_conflict.close"); ++i)
         run_timers();
     assert(shown(locale_get(reason)) && !button("print.delete") && !button("print.cancel"));
-    press("print_conflict.close");
-    assert(!strcmp(screen_mgr_current_name(), "menu.print"));
+    EXPECT_SCREEN(press("print_conflict.close"), !strcmp(screen_mgr_current_name(), "menu.print"));
     wait_for_files();
 }
 
@@ -1466,8 +1430,7 @@ static void open_second_page(void)
     lv_obj_t *number = find_label(lv_screen_active(), "Page 1");
     assert(number && more_files);
     send_click(lv_obj_get_child(lv_obj_get_parent(number), 2));
-    wait_for_files();
-    assert(file_offset == MAX_FILES && file_count == 1);
+    EXPECT_SCREEN(wait_for_files(), file_offset == MAX_FILES && file_count == 1);
 }
 
 static void replace_before_delete(const char *name, const char *path, const char *backup,
@@ -1494,8 +1457,7 @@ static void check_delete(void)
     click(locale_get("print.review"));
     assert(button("print.start") && button("print.import") && !button("print.delete"));
     click(LV_SYMBOL_LEFT);
-    click_and_wait_for_files(locale_get("print.saved"));
-    assert(file_count == 2);
+    EXPECT_SCREEN(click_and_wait_for_files(locale_get("print.saved")), file_count == 2);
 
     /* Cancel returns to a review that can still start the job. */
     ask_to_delete("Bracket.gcode");
@@ -1508,8 +1470,7 @@ static void check_delete(void)
      * still reads the file. None of them costs the page its file. */
     ask_to_delete("Bracket.gcode");
     write_text(DENEB_PENDING_JOB_PATH, "pending");
-    press("print.delete");
-    assert(shown(locale_get("print.delete_busy")) && idle_checks == checks);
+    EXPECT_SCREEN(press("print.delete"), shown(locale_get("print.delete_busy")) && idle_checks == checks);
     assert(!unlink(DENEB_PENDING_JOB_PATH));
     observed.plate_id = 42;
     press("print.delete");
@@ -1628,11 +1589,9 @@ static void check_delete(void)
 
     /* A rebuilt stack, as after a language change, loses the file. */
     ask_to_delete(file_entries[0].name);
-    screen_mgr_rebuild_stack();
-    assert(shown(locale_get("print.changed")));
+    EXPECT_SCREEN(screen_mgr_rebuild_stack(), shown(locale_get("print.changed")));
     assert(lv_obj_has_state(button("print.delete"), LV_STATE_DISABLED));
-    press("print.cancel");
-    assert(shown(locale_get("print.changed")) && !button("print.delete"));
+    EXPECT_SCREEN(press("print.cancel"), shown(locale_get("print.changed")) && !button("print.delete"));
     click(LV_SYMBOL_LEFT);
     screen_mgr_pop();
 
@@ -1692,20 +1651,16 @@ static void check_pages(const char *dir)
     click(locale_get("print.review"));
     assert(shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
     observed.connected = false;
-    click(locale_get("print.review"));
-    assert(shown(locale_get("material.busy")) && !sent_jobs);
+    EXPECT_SCREEN(click(locale_get("print.review")), shown(locale_get("material.busy")) && !sent_jobs);
     observed.connected = true;
     /* The hint goes with its reason, without another tap. */
-    refresh_files();
-    assert(shown(locale_get("plate.title")) && !shown(locale_get("material.busy")));
+    EXPECT_SCREEN(refresh_files(), shown(locale_get("plate.title")) && !shown(locale_get("material.busy")));
     observed.plate_id = 0;
-    refresh_files();
-    assert(shown(locale_get("print.ready")) && !shown(locale_get("plate.title")));
+    EXPECT_SCREEN(refresh_files(), shown(locale_get("print.ready")) && !shown(locale_get("plate.title")));
     /* Anything else on the line stays. */
     lv_label_set_text(status_msg, locale_get("material.busy"));
     refresh_files();
-    refresh_files();
-    assert(shown(locale_get("material.busy")) && !shown(locale_get("print.ready")));
+    EXPECT_SCREEN(refresh_files(), shown(locale_get("material.busy")) && !shown(locale_get("print.ready")));
     static const char *const blocked[] = {"match.gcode", "mismatch.gcode"};
     for (int i = 0; i < 2; ++i) {
         open_file(blocked[i]);
@@ -1716,19 +1671,16 @@ static void check_pages(const char *dir)
     }
 
     /* A hint left behind an open review still follows the printer. */
-    refresh_files();
-    assert(shown(locale_get("print.ready")));
+    EXPECT_SCREEN(refresh_files(), shown(locale_get("print.ready")));
     open_file("match.gcode");
     observed.plate_id = 45;
     click(LV_SYMBOL_LEFT);
-    refresh_files();
-    assert(shown(locale_get("plate.title")) && !shown(locale_get("print.ready")));
+    EXPECT_SCREEN(refresh_files(), shown(locale_get("plate.title")) && !shown(locale_get("print.ready")));
     observed.plate_id = 0;
 
     /* A matching file with a preview starts straight from the review. */
     select_during_pause();
-    click(locale_get("print.review"));
-    assert(!strcmp(screen_mgr_current_name(), "print.review"));
+    EXPECT_SCREEN(click(locale_get("print.review")), !strcmp(screen_mgr_current_name(), "print.review"));
     assert(picture.data && count_images(lv_screen_active()) == 1);
     assert(!shown(locale_get("print.no_preview")) && !shown(locale_get("print_conflict.title")));
     assert(shown("~1:05:05"));
@@ -1741,10 +1693,8 @@ static void check_pages(const char *dir)
     /* Leave a pending read, then review a file changed before its read.
      * Neither result may appear on the new page. */
     open_file("broken.gcode");
-    advance_ui(100);
-    assert(estimate_requested);
-    click(LV_SYMBOL_LEFT);
-    assert(!estimate_timer);
+    EXPECT_SCREEN(advance_ui(100), estimate_requested);
+    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), !estimate_timer);
     open_file("nozzle.gcode");
     write_text("usb/nozzle.gcode", "G1 X1\n; estimated printing time (normal mode) = 2h\n");
     wait_for_estimate();
@@ -1762,8 +1712,7 @@ static void check_pages(const char *dir)
     lv_obj_get_coords(find_label(lv_screen_active(), "broken.gcode"), &name);
     lv_obj_get_coords(find_label(lv_screen_active(), "~0:04:01"), &time);
     assert(name.x1 >= 0 && name.x2 < time.x1 && time.x2 < 320);
-    click(locale_get("print.start"));
-    assert(sent_jobs == 2);
+    EXPECT_SCREEN(click(locale_get("print.start")), sent_jobs == 2);
 
     /* Material and nozzle differ: Start opens the mismatch page first. */
     open_file("mismatch.gcode");
@@ -1821,16 +1770,14 @@ static void check_pages(const char *dir)
      * The page then offers Cancel only. */
     start_file("mismatch.gcode");
     check_row(locale_get("status.nozzle"), "0.4 mm", "0.8 mm");
-    screen_mgr_rebuild_stack();
-    assert(!strcmp(screen_mgr_current_name(), "print_conflict.title"));
+    EXPECT_SCREEN(screen_mgr_rebuild_stack(), !strcmp(screen_mgr_current_name(), "print_conflict.title"));
     assert(shown(locale_get("print.changed")));
     lv_obj_t *proceed = lv_obj_get_parent(find_label(lv_screen_active(),
                                                      locale_get("print_conflict.continue")));
     assert(lv_obj_has_state(proceed, LV_STATE_DISABLED));
     click(locale_get("print_conflict.cancel"));
     assert(shown(locale_get("print.changed")) && !shown(locale_get("print.start")));
-    click(LV_SYMBOL_LEFT);
-    assert(!strcmp(screen_mgr_current_name(), "menu.print") && sent_jobs == 3);
+    EXPECT_SCREEN(click(LV_SYMBOL_LEFT), !strcmp(screen_mgr_current_name(), "menu.print") && sent_jobs == 3);
 
     screen_mgr_pop();
     check_folders(pla);
@@ -1967,8 +1914,7 @@ int main(int argc, char **argv)
     assert(display && locale_init("en") == 0);
     setup_test_display(display, finish_frame);
     screen_mgr_init();
-    screen_mgr_push(&root);
-    assert(argc == 2);
+    EXPECT_SCREEN(screen_mgr_push(&root), argc == 2);
     check_action_layout(argv[1]);
 
     char dir[] = "print-review-XXXXXX", cwd[PATH_MAX];

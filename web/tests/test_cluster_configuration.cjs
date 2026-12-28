@@ -38,6 +38,8 @@ async function checkPendingActions(socketPath, tmp) {
         '/cluster-api/v1/print_jobs/' + id, 2000, body, status);
     const remove = (id, status) => requestJson(socketPath,
         '/cluster-api/v1/print_jobs/' + id, 2000, null, status, 'DELETE');
+    const state = (verb, status = 200) =>
+        requestJson(socketPath, '/api/v1/print_job/state', 2000, JSON.stringify(verb), status);
     const accepted = () => fs.readFileSync(path.join(tmp, 'accepted-commands'), 'utf8').trim().split('\n');
     const marker = path.join(tmp, 'block-pending-cleanup');
     const file = path.join(tmp, 'tmp', 'deneb-cluster-print-job.json');
@@ -100,31 +102,29 @@ async function checkPendingActions(socketPath, tmp) {
     await remove(guid + '/preview_image', 409);
     assert.equal(fs.readFileSync(file, 'utf8'), original);
     assert.ok(!fs.existsSync(path.join(tmp, 'accepted-commands')));
-    mark(marker);
     const warning = {message: 'Command accepted. Check job status. Do not retry.'};
     const unknown = {message: 'Command unconfirmed. Check job status. Do not retry.'};
-    assert.deepEqual(await action('continue'), warning);
-    assertAbsent(marker);
-    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
-    // Status in the stub remains idle. Repeating Continue must not send another start.
-    assert.deepEqual(await action('continue'), unknown);
-    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
-
+    const refused = path.join(tmp, 'refuse-idle-abort');
+    const pending = () => JSON.parse(fs.readFileSync(file))[0];
+    async function blockedCleanup(verb) {
+        mark(marker);
+        assert.deepEqual(await action(verb), warning);
+        if (verb === 'cancel') fs.unlinkSync(refused); // An idle ABORT would have consumed this flag.
+        assertAbsent(marker);
+        assert.equal(pending().status, 'wait_user_action');
+        // Status in the stub remains idle. Continue must not send another start.
+        assert.deepEqual(await action('continue'), unknown);
+        assert.equal(pending().status, 'wait_user_action');
+    }
+    await blockedCleanup('continue');
     assert.deepEqual(accepted(), ['JOB']);
     queue(2, material);
     assert.deepEqual(await override(), {message: 'OK'});
-    assert.ok(JSON.parse(fs.readFileSync(file))[0].configuration_changes_handled);
+    assert.ok(pending().configuration_changes_handled);
     // Cancel an independent job that has never received Continue.
     queue(3, material);
-    const refused = path.join(tmp, 'refuse-idle-abort');
     mark(refused);
-    mark(marker);
-    assert.deepEqual(await action('cancel'), warning);
-    fs.unlinkSync(refused); // An idle ABORT would have consumed this flag.
-    assertAbsent(marker);
-    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
-    assert.deepEqual(await action('continue'), unknown);
-    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
+    await blockedCleanup('cancel');
     assert.deepEqual(await action('cancel'), unknown);
     assert.deepEqual(accepted(), ['JOB', 'JOB']);
     queue(4, material);
@@ -132,33 +132,33 @@ async function checkPendingActions(socketPath, tmp) {
     assert.deepEqual(await action('continue'), unknown);
     assert.deepEqual(accepted(), ['JOB', 'JOB', 'JOB']);
 
-    queue(5, material);
-    mark(path.join(tmp, 'block-stop-cleanup'));
-    const cancel = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"abort"', 200);
-    assert.match(cancel.message, /Cancel accepted. Queue not cleared/);
-    assert.equal(cancel.accepted, true);
-    assert.equal(cancel.queue_cleared, false);
-    assert.deepEqual(await action('continue'), unknown);
+    async function blockedStop(tracker, verb, message) {
+        queue(tracker, material);
+        mark(path.join(tmp, 'block-stop-cleanup'));
+        const reply = await state(verb);
+        assert.match(reply.message, message);
+        if (verb === 'abort') {
+            assert.equal(reply.accepted, true);
+            assert.equal(reply.queue_cleared, false);
+        }
+        assert.deepEqual(await action('continue'), unknown);
+    }
+    await blockedStop(5, 'abort', /Cancel accepted. Queue not cleared/);
     assert.deepEqual(accepted(), ['JOB', 'JOB', 'JOB', 'ABORT']);
-
-    queue(6, material);
-    mark(path.join(tmp, 'block-stop-cleanup'));
-    const stop = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"stop"', 200);
-    assert.match(stop.message, /Stop accepted. Queue not cleared/);
-    assert.deepEqual(await action('continue'), unknown);
+    await blockedStop(6, 'stop', /Stop accepted. Queue not cleared/);
 
     queue(7, material);
     const lost = path.join(tmp, 'lose-pending-reply');
     mark(lost);
     assert.deepEqual(await action('continue'), unknown);
     assert.deepEqual(await action('continue'), unknown);
-    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
+    assert.equal(pending().status, 'wait_user_action');
     // An unanswered idle check is safe to repeat. The earlier start is not.
     const idleLost = path.join(tmp, 'idle-reply-lost');
     mark(idleLost);
     assert.equal((await action('cancel', 503)).message, 'Failed to cancel print');
     assertAbsent(idleLost);
-    assert.equal(JSON.parse(fs.readFileSync(file))[0].status, 'wait_user_action');
+    assert.equal(pending().status, 'wait_user_action');
     assert.deepEqual(await action('continue'), unknown);
     assert.deepEqual(await action('cancel'), {message: 'OK'});
     assertAbsent(file);
@@ -171,29 +171,26 @@ async function checkPendingActions(socketPath, tmp) {
     assert.deepEqual(await action('continue'), unknown);
     const queued = fs.readFileSync(file);
     const claims = fs.readFileSync(file + '.lock');
+    async function preservesClaim(flag, send) {
+        mark(flag);
+        await send();
+        assertAbsent(flag);
+        assert.deepEqual(fs.readFileSync(file), queued);
+        assert.deepEqual(fs.readFileSync(file + '.lock'), claims);
+    }
     const busy = path.join(tmp, 'service-busy');
-    mark(busy);
-    await action('cancel', 409);
-    assertAbsent(busy);
-    assert.deepEqual(fs.readFileSync(file), queued);
-    assert.deepEqual(fs.readFileSync(file + '.lock'), claims);
+    await preservesClaim(busy, () => action('cancel', 409));
     assert.deepEqual(await action('continue'), unknown);
     const beforeClear = accepted();
     assert.equal(beforeClear.length, 7);
     assert.equal(beforeClear.at(-1), 'JOB');
     // The Web snapshot is idle, but the service may already be preparing
     // the job. A busy service or lost confirmation must preserve the claim.
-    for (const [flag, status] of [['service-busy', 409], ['idle-reply-lost', 503]]) {
-        const check = path.join(tmp, flag);
-        mark(check);
-        await remove(guid, status);
-        assertAbsent(check);
-        assert.deepEqual(fs.readFileSync(file), queued);
-        assert.deepEqual(fs.readFileSync(file + '.lock'), claims);
+    for (const [flag, status] of [[busy, 409], [idleLost, 503]]) {
+        await preservesClaim(flag, () => remove(guid, status));
         assert.deepEqual(accepted(), beforeClear);
     }
-    assert.equal(await requestJson(socketPath, '/cluster-api/v1/print_jobs/' + guid,
-        2000, null, 204, 'DELETE'), '');
+    assert.equal(await remove(guid, 204), '');
     assertAbsent(file);
     assert.equal(fs.statSync(file + '.lock').size, 0);
     assert.deepEqual(accepted(), beforeClear);
@@ -222,8 +219,7 @@ async function checkPendingActions(socketPath, tmp) {
             assert.equal(fs.readFileSync(file, 'utf8'), contents);
         }
         assert.deepEqual(accepted(), beforeClear);
-        const resume = await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"resume"', 200);
-        assert.deepEqual(resume, {message: 'OK'});
+        assert.deepEqual(await state('resume'), {message: 'OK'});
         assert.deepEqual(accepted(), [...beforeClear, 'RESUME']);
         assert.equal(fs.readFileSync(file, 'utf8'), untracked);
 
@@ -232,18 +228,16 @@ async function checkPendingActions(socketPath, tmp) {
         assert.deepEqual(await action('resume'), {message: 'OK'});
 
         // A Pause that comes too early says so on both routes, and works later.
-        const state = (status, verb = 'pause') =>
-            requestJson(socketPath, '/api/v1/print_job/state', 2000, JSON.stringify(verb), status);
         const preparing = path.join(tmp, 'still-preparing');
         const early = {message: 'Pause is not possible yet. The print has to heat the nozzle first.'};
         const sent = accepted();
         mark(preparing);
         assert.deepEqual(await action('pause', 409), early);
-        assert.deepEqual(await state(409), early);
+        assert.deepEqual(await state('pause', 409), early);
         assert.deepEqual(accepted(), sent);
         fs.unlinkSync(preparing);
         assert.deepEqual(await action('pause'), {message: 'OK'});
-        assert.deepEqual(await state(200), {message: 'OK'});
+        assert.deepEqual(await state('pause'), {message: 'OK'});
         assert.deepEqual(accepted(), [...sent, 'PAUSE', 'PAUSE']);
         // So does a Resume that waits for a material change, or for the answer after it.
         const open = {message: 'Resume is not possible yet. Finish the material change on the touchscreen first.'};
@@ -251,7 +245,7 @@ async function checkPendingActions(socketPath, tmp) {
             const waiting = path.join(tmp, reason);
             mark(waiting);
             assert.deepEqual(await action('resume', 409), open);
-            assert.deepEqual(await state(409, 'resume'), open);
+            assert.deepEqual(await state('resume', 409), open);
             fs.unlinkSync(waiting);
         }
         assert.deepEqual(accepted(), [...sent, 'PAUSE', 'PAUSE']);
@@ -259,7 +253,7 @@ async function checkPendingActions(socketPath, tmp) {
         assert.deepEqual(accepted(), [...beforeClear, 'RESUME', 'RESUME']);
         queue(10, material, fallbackGuid);
         assert.deepEqual(await action('cancel'), {message: 'OK'});
-        assert.equal(JSON.parse(fs.readFileSync(file))[0].uuid, fallbackGuid);
+        assert.equal(pending().uuid, fallbackGuid);
         assert.equal(await remove(guid, 204), '');
         assert.deepEqual(accepted(), [...beforeClear, 'RESUME', 'RESUME', 'ABORT', 'ABORT']);
 
@@ -275,18 +269,18 @@ async function checkPendingActions(socketPath, tmp) {
         // Active DELETE is a separate scoped abort, even during Stop cooldown.
         assert.equal(await remove(guid, 204), '');
         assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT']);
-        assert.equal(JSON.parse(fs.readFileSync(file))[0].uuid, fallbackGuid);
+        assert.equal(pending().uuid, fallbackGuid);
         fs.writeFileSync(path.join(tmp, 'replacement-job'), '');
         assert.deepEqual(await action('stop', 200, fallbackGuid), {message: 'OK'});
         assertAbsent(file);
-        await requestJson(socketPath, '/api/v1/print_job/state', 2000, '"stop"', 200);
+        await state('stop');
         assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT', 'ABORT']);
 
         fs.unlinkSync(path.join(tmp, 'replacement-job'));
         queue(11, material);
         mark(lost);
         assert.deepEqual(await action('stop'), unknown);
-        assert.equal(JSON.parse(fs.readFileSync(file))[0].uuid, guid);
+        assert.equal(pending().uuid, guid);
         assert.deepEqual(accepted(), [...beforeStop, 'ABORT', 'ABORT', 'ABORT', 'ABORT']);
     } finally {
         fs.unlinkSync(paused);
@@ -295,7 +289,6 @@ async function checkPendingActions(socketPath, tmp) {
     // A print service that has just started has nothing to stop. The job that waits
     // stays, also if the client still shows the last print. Nobody sees a failure.
     const starting = path.join(tmp, 'service-starting');
-    const state = verb => requestJson(socketPath, '/api/v1/print_job/state', 2000, JSON.stringify(verb), 200);
     const sent = accepted();
     queue(12, material);
     const waiting = fs.readFileSync(file, 'utf8');
@@ -604,10 +597,13 @@ exit 1
         store('config/ultimaker', config + '# restored\n');
         store('uci-calls', '');
         const first = await getPrinter(socketPath);
-        assert.equal(first.friendly_name, 'Original Name');
-        assert.equal(first.uuid, guid);
-        assert.equal(first.configuration[0].print_core_id, '0.4 mm');
-        assert.equal(first.configuration[0].material.guid, pla);
+        function checkConfiguration(printer, name, id, core, material) {
+            assert.equal(printer.friendly_name, name);
+            assert.equal(printer.uuid, id);
+            assert.equal(printer.configuration[0].print_core_id, core);
+            assert.equal(printer.configuration[0].material.guid, material);
+        }
+        checkConfiguration(first, 'Original Name', guid, '0.4 mm', pla);
         assert.equal(first.firmware_update_status, 'update_available');
         assert.equal(calls().length, 6);
 
@@ -659,10 +655,7 @@ exit 1
         await checkMaterial(socketPath, petg, '0.6 mm');
         const replaced = await getPrinter(socketPath);
         assert.equal(calls().length, afterReplacement, 'printer and cluster must share one refresh');
-        assert.equal(replaced.friendly_name, replaced.unique_name);
-        assert.equal(replaced.uuid, fallbackGuid);
-        assert.equal(replaced.configuration[0].print_core_id, '0.6 mm');
-        assert.equal(replaced.configuration[0].material.guid, petg);
+        checkConfiguration(replaced, replaced.unique_name, fallbackGuid, '0.6 mm', petg);
         assert.equal(replaced.configuration[0].material.material, 'PETG');
 
         store('override/ultimaker', 'ultimaker.version.latest=1.0\n');
@@ -671,10 +664,7 @@ exit 1
         assert.equal(overridden.latest_available_firmware, '1.0');
         assert.notEqual(overridden.firmware_version, '1.0');
         assert.equal(overridden.firmware_update_status, 'update_available');
-        assert.equal(overridden.configuration[0].print_core_id, '0.4 mm');
-        assert.equal(overridden.configuration[0].material.guid, pla);
-        assert.equal(overridden.friendly_name, 'Delta on Override');
-        assert.equal(overridden.uuid, fallbackGuid);
+        checkConfiguration(overridden, 'Delta on Override', fallbackGuid, '0.4 mm', pla);
         await checkMaterial(socketPath, pla, '0.4 mm');
 
         const imported = 'AABBCCDD-0123-4567-89AB-0123456789AB';

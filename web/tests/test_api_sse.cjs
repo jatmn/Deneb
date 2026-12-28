@@ -49,24 +49,20 @@ assert.equal(sources.length, 3);
 api.disconnectSSE();
 
 async function testStatusFallback() {
+    function refused(name, value, status, body, check) {
+        context.fetch = async () => ({status, ok: false, json: async () => body});
+        return assert.rejects(api.put('/deneb/admin/' + name, value), check);
+    }
     for (const [status, body, rejected] of [
         [400, {outcome: 'rejected'}, true], [403, {outcome: 'rejected'}, true],
         [503, {message: 'busy', outcome: 'rejected'}, true], [503, {message: 'Settings unavailable'}, false],
         [503, {outcome: 'unknown'}, false], [502, {}, false]
-    ]) {
-        context.fetch = async () => ({status, ok: false, json: async () => body});
-        await assert.rejects(api.put('/deneb/admin/ssh', 'off'), error => error.rejected === rejected);
-    }
-    context.fetch = async () => ({status: 503, ok: false,
-        json: async () => ({outcome: 'rejected', pairing_consumed: true})});
-    await assert.rejects(api.put('/deneb/admin/password', 'fixture'),
+    ]) await refused('ssh', 'off', status, body, error => error.rejected === rejected);
+    await refused('password', 'fixture', 503, {outcome: 'rejected', pairing_consumed: true},
         error => error.rejected && error.pairingConsumed);
-    context.fetch = async () => ({status: 409, ok: false,
-        json: async () => ({message: 'Confirmation expired', outcome: 'expired'})});
-    await assert.rejects(api.put('/deneb/admin/format', '0'.repeat(32)),
+    await refused('format', '0'.repeat(32), 409, {message: 'Confirmation expired', outcome: 'expired'},
         error => !error.rejected && error.outcome === 'expired');
-    context.fetch = async () => ({status: 502, ok: false, json: async () => ({outcome: 7})});
-    await assert.rejects(api.put('/deneb/admin/format', '0'.repeat(32)), error => error.outcome === '');
+    await refused('format', '0'.repeat(32), 502, {outcome: 7}, error => error.outcome === '');
     const updates = [];
     const requests = [];
     api.onStatus(data => updates.push(data.status));
