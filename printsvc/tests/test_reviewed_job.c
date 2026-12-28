@@ -457,8 +457,7 @@ static void check_queued_upload(void)
             assert(!close(fd));
         assert(finish_check() < 0 && !svc.job_active && !svc.flow.sent_count);
         if (busy) {
-            assert(deneb_pending_job_file_has_pending_default());
-            assert(!close(fd));
+            EXPECT_FLAG(deneb_pending_job_file_has_pending_default(), true, !close(fd));
             deneb_print_service_poll_job(&svc);
         }
         assert(deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
@@ -514,8 +513,7 @@ static void check_queued_upload(void)
     assert(!close(fd));
     EXPECT_AFTER(deneb_print_service_poll_job(&svc), deneb_pending_job_file_has_conflict_default());
     fd = deneb_pending_job_file_lock(DENEB_PENDING_JOB_PATH);
-    assert(fd >= 0 && !deneb_pending_job_file_claim(fd, &start));
-    assert(!submit_upload(&upload, start.attempt));
+    EXPECT_FLAG(fd >= 0 && !deneb_pending_job_file_claim(fd, &start), true, !submit_upload(&upload, start.attempt));
     assert(!deneb_pending_job_file_finish_locked(DENEB_PENDING_JOB_PATH, &current, &start));
     assert(!close(fd) && !deneb_pending_job_file_has_conflict_default());
     EXPECT_NEGATIVE(finish_check(), deneb_pending_job_file_state_default() == DENEB_PENDING_JOB_ABSENT);
@@ -701,8 +699,7 @@ static void check_thumbnails(void)
     assert(!finish_check() && svc.job_active && extracts == 2);
     assert(access(staged, F_OK) && errno == ENOENT);
     FILE *f = fopen(active, "rb");
-    assert(f && fread(pixels, 1, sizeof(pixels), f) == 6 && !fclose(f));
-    assert(!memcmp(pixels, "pixels", 6));
+    EXPECT_FLAG(f && fread(pixels, 1, sizeof(pixels), f) == 6 && !fclose(f), true, !memcmp(pixels, "pixels", 6));
     reset_service();
     EXPECT_ACCEPTED(&svc, job, reply, svc.job_check && access(active, F_OK) && errno == ENOENT);
     EXPECT_AFTER(svc.status.head_t_set = 175, finish_check() < 0 && !svc.job_active && extracts == 3);
@@ -714,8 +711,7 @@ static void check_thumbnails(void)
     EXPECT_AFTER(fixture(1), !rename("sample.gcode", "sample.ufp"));
     no_thumbnail = 1;
     EXPECT_AFTER(staged[0] = 0, accepted(job) && svc.job_active && svc.status.time_total == 42);
-    assert(staged[0] && access(staged, F_OK) && errno == ENOENT);
-    assert(access(active, F_OK) && errno == ENOENT);
+    EXPECT_FLAG(staged[0] && access(staged, F_OK) && errno == ENOENT, true, access(active, F_OK) && errno == ENOENT);
     no_thumbnail = 0;
     assert(!unlink("sample.ufp"));
     reset_service();
@@ -764,8 +760,7 @@ static void check_plate(void)
     refuse("PLATE_CLEAR<{\"id\":\"01\"}");
     refuse(job);
     ROUND_TRIP_STATUS(svc.status, payload, state, retained, 42);
-    assert(state.plate_id == svc.status.plate_id && state.plate_id);
-    assert(!state.plate_job_uuid[0]);
+    EXPECT_FLAG(state.plate_id == svc.status.plate_id && state.plate_id, true, !state.plate_job_uuid[0]);
     snprintf(clear, sizeof(clear), "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", state.plate_id);
     svc.status.fault = true;
     refuse(clear);
@@ -882,8 +877,7 @@ static void check_admission(void)
     const char *settings = "etc/deneb";
     const char *setting = "reject-job-warnings";
     assert(!mkdir("tmp", 0700) && !mkdir("etc", 0700) && !mkdir(settings, 0700));
-    svc.job_policy_dir = settings;
-    assert(deneb_set_reject_job_warnings(true) && deneb_reject_job_warnings() == 1);
+    EXPECT_AFTER(svc.job_policy_dir = settings, deneb_set_reject_job_warnings(true) && deneb_reject_job_warnings() == 1);
     put("sample.gcode", "; private\nM104 S175\nG28\nM204 S600\n");
     review_sample(frame);
     hold_deadline = 1;
@@ -915,8 +909,7 @@ static void check_admission(void)
     EXPECT_RESULT(symlinkat("warn", root, setting), 0, deneb_reject_job_warnings() == -1);
     expect_refusal(job, "job policy refused M105 on line 2");
     assert(!unlinkat(root, setting, 0) && !svc.flow.sent_count);
-    assert(!renameat(root, "warn", root, setting));
-    assert(!linkat(root, setting, AT_FDCWD, "alias", 0));
+    EXPECT_RESULT(renameat(root, "warn", root, setting), 0, !linkat(root, setting, AT_FDCWD, "alias", 0));
     refuse(job);
     assert(!unlink("alias") && !unlinkat(root, setting, 0) && !svc.flow.sent_count);
     for (int explicit_off = 0; explicit_off <= 1; ++explicit_off) {
@@ -927,8 +920,7 @@ static void check_admission(void)
         assert(accepted(job) && svc.job_active && strstr(svc.status.job_warning, "M105"));
         reset_service();
     }
-    svc.job_policy_dir = settings;
-    assert(deneb_set_reject_job_warnings(true) && deneb_reject_job_warnings() == 1);
+    EXPECT_AFTER(svc.job_policy_dir = settings, deneb_set_reject_job_warnings(true) && deneb_reject_job_warnings() == 1);
 
     /* Split the first CRLF across 64 KiB reads, then stream two commands. */
     EXPECT_AFTER(put_format("sample.gcode", "w", ";%65534s\r\nG1 X1\r\nG1 X2\r\n", ""), accepted(job) && svc.job_active);
@@ -1047,23 +1039,20 @@ static void check_admission(void)
     n = deneb_status_serialize_frame(&svc.status, status_frame, (size_t)n);
     assert(n > 0 && status_frame[n - 1] == '}' && !strstr(status_frame, "jobWarning"));
     APPLY_SNAPSHOT(state, status_frame + 6, retained, 44);
-    assert(!state.job_warning[0] && state.frame_light_pct == 90);
-    assert(deneb_print_service_poll_job(&svc) >= 0);
+    EXPECT_FLAG(!state.job_warning[0] && state.frame_light_pct == 90, true, deneb_print_service_poll_job(&svc) >= 0);
     assert(svc.job_active && svc.flow.sent_count && svc.job_stream.line_number == 0);
     assert(svc.heater_wait.active && svc.status.bed_t_set == 40 && svc.status.head_t_set == 175);
     EXPECT_RESULT(deneb_gcode_stream_next(&svc.job_stream, line, sizeof(line)), 1, !strcmp(line, "G1 X1"));
     /* A writer after the first preparation command takes the Stop path.
      * Exercise the deferred cleanup, including its final acknowledgement. */
-    int wire[2];
-    assert(!pipe(wire));
+    FIXTURE_PIPE(wire);
     svc.serial.fd = wire[1];
     svc.serial_ready = 1;
     assert(open("sample.gcode", O_WRONLY | O_NONBLOCK) < 0 && errno == EAGAIN);
     assert(deneb_print_service_poll_job(&svc) < 0 && svc.abort_requested);
     assert(svc.status.error.code == DENEB_ERROR_JOB_UNREADABLE && !svc.status.fault);
     assert(!deneb_print_service_poll_job(&svc));
-    assert(!svc.job_active && svc.job_stream.fd < 0 && !svc.heater_wait.active);
-    assert(svc.abort_cleanup_pending);
+    EXPECT_SERVICE(&svc, !svc.job_active && svc.job_stream.fd < 0 && !svc.heater_wait.active, svc.abort_cleanup_pending);
     for (int i = 0; svc.abort_cleanup_pending && i < 32; ++i) {
         uint8_t resend = 0;
         while (deneb_flow_inflight(&svc.flow))

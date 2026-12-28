@@ -51,16 +51,29 @@ reject_missing_phase() {
     reject_native_summary "$1" grep -v "phase=$2 "
 }
 
-# Check one verifier mode or a stock comparison after editing a native record.
-reject_edited_summary() {
-    tool=$1
-    case_name=$2
+# reject_phase CHECK FAULT PHASE EDIT [VERIFIER_FLAGS...]
+# Keep the trailing space in the address so a shorter phase cannot match
+# another snapshot. A single check keeps its own summary and output files.
+reject_phase() {
+    check=$1
+    fault=$2
+    edit="/phase=$3 /$4"
+    shift 4
+    case "$check" in
+        both)
+            reject_native_summary "verify_rejects_$fault" sed "$edit"
+            return
+            ;;
+        verify) tool="$VERIFY" ;;
+        compare)
+            tool="$COMPARE"
+            set -- "$@" "$STOCK_SUMMARY"
+            ;;
+        *) echo "Unknown summary check: $check" >&2; exit 1 ;;
+    esac
+    case_name="${check}_rejects_$fault"
     invalid_summary="$TMP_DIR/$case_name.summary"
-    sed "$3" "$NATIVE_SUMMARY" > "$invalid_summary"
-    shift 3
-    if [ "$tool" = "$COMPARE" ]; then
-        set -- "$@" "$STOCK_SUMMARY"
-    fi
+    sed "$edit" "$NATIVE_SUMMARY" > "$invalid_summary"
     expect_failure "$case_name" sh "$tool" "$@" "$invalid_summary"
 }
 
@@ -241,80 +254,46 @@ reject_missing_phase verify_rejects_missing_physical_safety active-abort-safety
 reject_native_summary verify_rejects_missing_initial_idle \
     sed '/phase=status-initial /s/status=idle/status=printing/; /phase=status-initial /s/status:idle/status:printing/; /phase=printer-initial /s/native_active:false/native_active:true/; /phase=printer-initial /s/native_stop_allowed:false/native_stop_allowed:true/'
 
-reject_edited_summary "$VERIFY" verify_rejects_manual_heat_printing \
-    '/phase=status-heating /s/status=heating/status=printing/' --native --heat
-reject_edited_summary "$COMPARE" compare_rejects_manual_heat_active \
-    '/phase=printer-heating /s/native_active:false/native_active:true/'
+hide_stop='s/native_stop_allowed:true/native_stop_allowed:false/'
+show_stop='s/native_stop_allowed:false/native_stop_allowed:true/'
+reject_phase verify manual_heat_printing status-heating 's/status=heating/status=printing/' --native --heat
+reject_phase compare manual_heat_active printer-heating 's/native_active:false/native_active:true/'
+reject_phase compare missing_one_active_stop printer-cura-job-running "$hide_stop"
+reject_phase verify pause_resume_without_all_axis_home job-safety \
+    's/axes=XYZ required_home=home/axes=job_defined required_home=z_home/' --native --job --pause-resume
 
-reject_edited_summary "$COMPARE" compare_rejects_missing_one_active_stop \
-    '/phase=printer-cura-job-running /s/native_stop_allowed:true/native_stop_allowed:false/'
-
-reject_edited_summary "$VERIFY" verify_rejects_pause_resume_without_all_axis_home \
-    '/phase=job-safety /s/axes=XYZ required_home=home/axes=job_defined required_home=z_home/' --native --job --pause-resume
-
-reject_edited_summary "$COMPARE" compare_rejects_missing_one_inactive_stop \
-    '/phase=printer-job-completed /s/native_stop_allowed:false/native_stop_allowed:true/'
-
-reject_native_summary verify_rejects_completed_flow_debt \
-    sed '/phase=printer-job-completed /s/flow_inflight:0,flow_resend:0/flow_inflight:1,flow_resend:16/'
-
-reject_edited_summary "$VERIFY" verify_rejects_completed_without_z_travel \
-    '/phase=complete-job-position /s/delta_z=96.000/delta_z=0.000/' --native --complete-job
-
-reject_edited_summary "$VERIFY" verify_rejects_service_restart_active_stuck \
-    '/phase=printer-service-restarted /s/native_active:false/native_active:true/' --full
-
-reject_edited_summary "$COMPARE" compare_rejects_missing_local_job '/phase=local-job-start /d'
-
-reject_native_summary verify_rejects_local_job_missing_stop \
-    sed '/phase=local-job-accepted /s/native_stop_allowed=true/native_stop_allowed=false/'
-
+reject_phase compare missing_one_inactive_stop printer-job-completed "$show_stop"
+reject_phase both completed_flow_debt printer-job-completed 's/flow_inflight:0,flow_resend:0/flow_inflight:1,flow_resend:16/'
+reject_phase verify completed_without_z_travel complete-job-position 's/delta_z=96.000/delta_z=0.000/' --native --complete-job
+reject_phase verify service_restart_active_stuck printer-service-restarted 's/native_active:false/native_active:true/' --full
+reject_phase compare missing_local_job local-job-start 'd'
+reject_phase both local_job_missing_stop local-job-accepted 's/native_stop_allowed=true/native_stop_allowed=false/'
 reject_missing_phase verify_rejects_missing_complete_running_status status-complete-job-running
-
 reject_missing_phase verify_rejects_missing_complete_fixture_check complete-job-fixture-check
 
-reject_edited_summary "$COMPARE" compare_rejects_wrong_one_status \
-    '/phase=status-preheat-abort-active /s/status=printing/status=idle/; /phase=status-preheat-abort-active /s/status:printing/status:idle/'
-
+reject_phase compare wrong_one_status status-preheat-abort-active \
+    's/status=printing/status=idle/; /phase=status-preheat-abort-active /s/status:printing/status:idle/'
 reject_missing_phase verify_rejects_missing_active_abort_status status-active-abort-printing
-
-reject_native_summary verify_rejects_active_abort_missing_stop \
-    sed '/phase=printer-active-abort-printing /s/native_stop_allowed:true/native_stop_allowed:false/'
-
+reject_phase both active_abort_missing_stop printer-active-abort-printing "$hide_stop"
 reject_missing_phase verify_rejects_missing_active_abort_requested_status status-active-abort-requested
-
 reject_missing_phase verify_rejects_missing_job_abort_requested_status status-job-abort-requested
-
 reject_missing_phase verify_rejects_missing_cura_job_abort_requested_status status-cura-job-abort-requested
 
-reject_native_summary verify_rejects_cura_job_abort_requested_stop_enabled \
-    sed '/phase=printer-cura-job-abort-requested /s/native_stop_allowed:false/native_stop_allowed:true/'
-
-reject_native_summary verify_rejects_active_abort_draining_idle \
-    sed '/phase=status-active-abort-draining /s/status=aborting/status=idle/; /phase=status-active-abort-draining /s/body=aborting/body=idle/'
-
-reject_native_summary verify_rejects_cura_job_abort_draining_idle_still_active \
-    sed '/phase=status-cura-job-abort-draining /s/status=aborting/status=idle/; /phase=status-cura-job-abort-draining /s/body=aborting/body=idle/'
-
-reject_native_summary verify_rejects_preheat_abort_draining_stop_enabled \
-    sed '/phase=printer-preheat-abort-draining /s/native_stop_allowed:false/native_stop_allowed:true/'
-
-reject_native_summary verify_rejects_active_aborted_stop_stuck \
-    sed '/phase=printer-active-aborted /s/native_stop_allowed:false/native_stop_allowed:true/'
+reject_phase both cura_job_abort_requested_stop_enabled printer-cura-job-abort-requested "$show_stop"
+reject_phase both active_abort_draining_idle status-active-abort-draining \
+    's/status=aborting/status=idle/; /phase=status-active-abort-draining /s/body=aborting/body=idle/'
+reject_phase both cura_job_abort_draining_idle_still_active status-cura-job-abort-draining \
+    's/status=aborting/status=idle/; /phase=status-cura-job-abort-draining /s/body=aborting/body=idle/'
+reject_phase both preheat_abort_draining_stop_enabled printer-preheat-abort-draining "$show_stop"
+reject_phase both active_aborted_stop_stuck printer-active-aborted "$show_stop"
 
 reject_native_summary verify_rejects_non_native_only_route \
     sed 's/native_only_route:true/native_only_route:false/g'
 
-reject_edited_summary "$VERIFY" verify_rejects_missing_client_proof '/phase=client-cura-printers /d' --client-proof
-
-reject_native_summary verify_rejects_boot_sync_json_status \
-    sed '/phase=boot-sync-ready /s/status=idle/status={status:idle,native_only_route:true}/'
-
-reject_edited_summary "$COMPARE" compare_rejects_native_firmware_fallback \
-    '/phase=firmware-proof /s/firmware=Apr_30_2020/firmware=none/'
-
-reject_edited_summary "$VERIFY" verify_rejects_zero_nozzle_temp \
-    '/phase=firmware-proof /s/nozzle_current=32.8/nozzle_current=0.0/' --firmware-proof
+reject_phase verify missing_client_proof client-cura-printers 'd' --client-proof
+reject_phase both boot_sync_json_status boot-sync-ready 's/status=idle/status={status:idle,native_only_route:true}/'
+reject_phase compare native_firmware_fallback firmware-proof 's/firmware=Apr_30_2020/firmware=none/'
+reject_phase verify zero_nozzle_temp firmware-proof 's/nozzle_current=32.8/nozzle_current=0.0/' --firmware-proof
 
 reject_native_summary verify_rejects_returned_stock_driver \
     awk '
@@ -353,8 +332,9 @@ reject_native_summary verify_rejects_missing_native_driver_rss \
 reject_native_summary verify_rejects_zero_throughput \
     sed 's/bytes_per_second=500/bytes_per_second=0/g'
 
-reject_edited_summary "$COMPARE" compare_strict_rejects_lower_throughput \
-    's/bytes_per_second=500/bytes_per_second=400/g' --require-reduction
+slower="$TMP_DIR/compare_strict_rejects_lower_throughput.summary"
+sed 's/bytes_per_second=500/bytes_per_second=400/g' "$NATIVE_SUMMARY" > "$slower"
+expect_failure compare_strict_rejects_lower_throughput sh "$COMPARE" --require-reduction "$STOCK_SUMMARY" "$slower"
 
 fixture_failure() {
     cat "$1" >&2

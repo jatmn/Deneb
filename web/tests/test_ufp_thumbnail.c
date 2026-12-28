@@ -10,8 +10,7 @@ static void check_model_stream(size_t declared, deneb_ufp_model_result_t expecte
     int input[2];
     FILE *output = tmpfile();
     atomic_bool cancelled = false;
-    assert(output && !pipe(input));
-    assert(write(input[1], "data", 4) == 4 && !close(input[1]));
+    EXPECT_FLAG(output && !pipe(input), true, write(input[1], "data", 4) == 4 && !close(input[1]));
     assert(drain_ufp_model(input[0], fileno(output), declared, &cancelled) == expected);
     assert(lseek(fileno(output), 0, SEEK_END) == (declared < 4 ? 0 : 4));
     assert(!close(input[0]) && !fclose(output));

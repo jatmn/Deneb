@@ -304,9 +304,8 @@ int main(void)
     }
     /* As in backend_zmq.c. */
     struct timeval second = {.tv_sec = 1};
-    service = commands[0];
-    assert(!close(commands[1]) &&
-           !setsockopt(service, SOL_SOCKET, SO_RCVTIMEO, &second, sizeof(second)));
+    EXPECT_AFTER(service = commands[0],
+        !close(commands[1]) && !setsockopt(service, SOL_SOCKET, SO_RCVTIMEO, &second, sizeof(second)));
     epoll_fd = checked_fd(epoll_create1(EPOLL_CLOEXEC));
     alarm(20);
 

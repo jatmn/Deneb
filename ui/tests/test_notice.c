@@ -90,8 +90,7 @@ static void test_update_records(int dir)
     /* A touchscreen respawn before dismissal shows it again. */
     memset(&n, 0, sizeof(n));
     expect_update(dir, "1.1.0", &n, "1.0.0");
-    assert(notice_for(dir, "1.1.0", NULL) == 1);
-    assert(notice_for(dir, "1.0.0", NULL) == 0);
+    EXPECT_RESULT(notice_for(dir, "1.1.0", NULL), 1, notice_for(dir, "1.0.0", NULL) == 0);
     /* Without the image's version file nothing is shown or recorded. */
     EXPECT_RESULT(unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0), 0, deneb_update_notice_read(dir, &n) == 0);
     EXPECT_RESULT(deneb_update_notice_check(dir, &n), 0, exists(dir, DENEB_UPDATE_NOTICE_NAME));
@@ -213,8 +212,7 @@ static void test_interrupted_screen(void)
     EXPECT_AFTER(state.connected = true, notice_screen_pending());
 
     lv_obj_t *page = screen_notice.create();
-    assert(screen_notice.name && !strcmp(screen_notice.name, "notice.title"));
-    assert(!screen_notice.show_back);
+    EXPECT_FLAG(screen_notice.name && !strcmp(screen_notice.name, "notice.title"), true, !screen_notice.show_back);
     EXPECT_RESULT(strcmp(body_text(page, 0), "Bracket.gcode"), 0, strstr(body_text(page, 1), "42%"));
     assert(!strcmp(body_text(page, 2), locale_get("notice.interrupted_body")));
 
@@ -312,8 +310,7 @@ static void test_update_screen(int dir)
     notice_screen_check_update();
     EXPECT_AFTER(page = screen_notice.create(), !notice_screen_close_if_cleared());
     EXPECT_RESULT(rename(DENEB_UPDATE_NOTICE_DIR, "offline"), 0, !notice_screen_close_if_cleared());
-    assert(!rename("offline", DENEB_UPDATE_NOTICE_DIR));
-    assert(!deneb_update_notice_dismiss(dir)); /* Same operation as the API. */
+    EXPECT_RESULT(rename("offline", DENEB_UPDATE_NOTICE_DIR), 0, !deneb_update_notice_dismiss(dir)); /* Same operation as the API. */
     assert(notice_screen_close_if_cleared() && !notice_screen_pending());
     assert(pops == 2 && sends == 0);
     close_notice(page);

@@ -252,8 +252,7 @@ static void test_resume_last_reading(bool loses_target)
         resumed += svc.status.state == DENEB_PRINT_STATE_PRINTING;
         stop();
     }
-    assert(cold && unconfirmed && !resumed == loses_target);
-    assert(cold + unconfirmed + resumed == 8 * (LAST + 1));
+    EXPECT_FLAG(cold && unconfirmed && !resumed == loses_target, true, cold + unconfirmed + resumed == 8 * (LAST + 1));
 }
 
 /* A USB drive that is pulled out in the middle of a print. The service has read

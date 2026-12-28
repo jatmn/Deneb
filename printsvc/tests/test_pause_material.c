@@ -234,8 +234,7 @@ static held_t held(void)
 
 static void same(held_t a, held_t b)
 {
-    assert(fabs(a.e - b.e) < 0.001 && a.flow == b.flow && a.limit == b.limit);
-    assert(fabs(a.back - b.back) < 0.001);
+    EXPECT_FLAG(fabs(a.e - b.e) < 0.001 && a.flow == b.flow && a.limit == b.limit, true, fabs(a.back - b.back) < 0.001);
     assert(a.relative == b.relative && a.relative_e == b.relative_e);
 }
 
@@ -502,9 +501,8 @@ static void test_stopped(void)
         RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE, 50);
         for (int i = 0; i < 100; ++i)
             turn(100);
-        assert(!svc.job_active && !svc.gcode_queue_active && !svc.status.fault);
-        assert(svc.status.manual_state == (moment == WAITING ? DENEB_MANUAL_COMPLETE :
-                                                               DENEB_MANUAL_CANCELLED));
+        EXPECT_FLAG(!svc.job_active && !svc.gcode_queue_active && !svc.status.fault, true,
+            svc.status.manual_state == (moment == WAITING ? DENEB_MANUAL_COMPLETE : DENEB_MANUAL_CANCELLED));
         assert(!f.target[0] && !f.target[1] && !reported("changeTarget"));
         assert(fake_find(&f, from, "M401") < f.count);
         no_resume("no active print", -1);
@@ -538,9 +536,8 @@ static void check_fault(const char *detail)
     for (int i = 0; i < 20; ++i)
         turn(100);
     assert(f.fed == fed && !f.target[0]);
-    assert(!svc.job_active && !svc.gcode_queue_active);
-    assert(svc.status.manual_state != DENEB_MANUAL_RUNNING &&
-           svc.status.manual_state != DENEB_MANUAL_CANCELLING);
+    EXPECT_FLAG(!svc.job_active && !svc.gcode_queue_active, true,
+        svc.status.manual_state != DENEB_MANUAL_RUNNING && svc.status.manual_state != DENEB_MANUAL_CANCELLING);
     no_resume("no active print", -1);
     refused(action("set", 215), "busy or faulted");
     end();
@@ -599,8 +596,7 @@ static void test_not_in_front(void)
     RUN_UNTIL(fake_find(&f, from, "G0 X105 Y0 F9000") < f.count, 20);
     f.pos[FAKE_X] = f.goal[FAKE_X] -= 1;
     size_t to = f.count;
-    RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR, 20);
-    assert(fake_find(&f, to, "M104 S230") == f.count);
+    EXPECT_AFTER(RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_ERROR, 20), fake_find(&f, to, "M104 S230") == f.count);
     check_fault("park position not reached");
 }
 
@@ -709,8 +705,7 @@ static void test_cold(void)
         double fed = f.fed;
         RUN_UNTIL(idle_change(), 50);
         broken = false;
-        assert(svc.status.manual_state == DENEB_MANUAL_ERROR && f.fed == fed);
-        assert(svc.status.needs_load == late);
+        EXPECT_FLAG(svc.status.manual_state == DENEB_MANUAL_ERROR && f.fed == fed, true, svc.status.needs_load == late);
         check_ended();
         complete();
     }
@@ -812,8 +807,7 @@ static void test_service_restart(void)
         bool feeding = moment == UNLOADING || moment == LOADING;
         double fed = f.fed;
         f.cut = feeding ? 100 : 0;
-        RUN_UNTIL(!svc.startup_heat_off, 50);
-        assert(fabs(f.fed - fed) == f.cut); /* the rest of the move is dropped */
+        EXPECT_AFTER(RUN_UNTIL(!svc.startup_heat_off, 50), fabs(f.fed - fed) == f.cut); /* the rest of the move is dropped */
         f.cut = 0;
         fed = f.fed;
         assert(!f.target[0] && !f.target[1] && fake_find(&f, from, "M401") < f.count);

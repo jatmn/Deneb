@@ -59,8 +59,7 @@ int main(void)
     int fd = checked_fd(mkstemps(file, 4));
     FILE *output = fdopen(fd, "wb");
     assert(output != NULL);
-    assert(fwrite(rgba16_png, 1, sizeof(rgba16_png), output) == sizeof(rgba16_png));
-    assert(fclose(output) == 0);
+    EXPECT_RESULT(fwrite(rgba16_png, 1, sizeof(rgba16_png), output), sizeof(rgba16_png), fclose(output) == 0);
     char path[sizeof(file) + 2];
     snprintf(path, sizeof(path), "A:%s", file);
     expect_image(path, rgba_bgra);

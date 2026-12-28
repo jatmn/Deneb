@@ -59,8 +59,7 @@ static void test_file_refusal(void)
     assert(acknowledge(id) == 409);
     EXPECT_AFTER(state.has_error = true, acknowledge("18446744073709551616") == 400);
     assert(acknowledge("0") == 400 && acknowledge("01") == 400);
-    assert(acknowledge(" 1") == 400 && acknowledge("9\n") == 400);
-    assert(acknowledge("18446744073709551614") == 409);
+    EXPECT_FLAG(acknowledge(" 1") == 400 && acknowledge("9\n") == 400, true, acknowledge("18446744073709551614") == 409);
     EXPECT_AFTER(state.connected = false, acknowledge(id) == 409);
     state.connected = true;
     EXPECT_AFTER(state.native_active = true, acknowledge(id) == 409 && !calls);

@@ -338,8 +338,7 @@ static void test_level_failed_abort(bool leaving_screen)
     }
     EXPECT_MOTION(active_timer(NULL), level_workflow.state == DENEB_BUILDPLATE_LEVEL_STATE_CANCELLED);
     assert(!level_workflow.moving && !active_timer && level_operation_id == 0);
-    assert(strcmp(level_status_text(), "level.cancelled") == 0);
-    assert(level_workflow.step_count == 0);
+    EXPECT_STRING(level_status_text(), "level.cancelled", level_workflow.step_count == 0);
 }
 
 static void material_start(bool heated)
@@ -846,8 +845,7 @@ static void stop_or_leave(bool leave)
 
 static void expect_cooldown(void)
 {
-    assert(strcmp(sent_gcode, "M104 S0") == 0);
-    assert(!workflow_state.target_sent);
+    EXPECT_STRING(sent_gcode, "M104 S0", !workflow_state.target_sent);
 }
 
 /* Stop reaches the backend after completion. The rejected scoped cancel
@@ -863,8 +861,7 @@ static void test_material_stop_race(int route)
     if (route != LEAVE_BEFORE_COMPLETE) {
         assert(!workflow_state.moving && workflow_state.target_sent);
         assert(workflow_state.accepted_target_temp_c == 190);
-        assert(strcmp(shown_status, "material.stop_unconfirmed") == 0);
-        assert(sent_gcode[0] == '\0');
+        EXPECT_STRING(shown_status, "material.stop_unconfirmed", sent_gcode[0] == '\0');
         stop_or_leave(route == LEAVE_AFTER_COMPLETE);
     }
     expect_cooldown();

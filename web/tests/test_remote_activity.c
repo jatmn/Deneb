@@ -15,8 +15,7 @@ static void check_history(void)
     assert(rows[0].group == LAN_PRINTER && rows[0].denied && !strcmp(rows[0].method, "POST"));
     assert(rows[1].group == LAN_CLUSTER && !rows[1].denied && !strcmp(rows[1].method, "DELETE"));
     assert(rows[2].group == LAN_JOB && !rows[2].denied && !strcmp(rows[2].method, "PUT"));
-    assert(rows[3].group == LAN_SETTINGS && rows[3].denied);
-    assert(rows[4].group == LAN_PRINTER && !rows[4].denied);
+    EXPECT_FLAG(rows[3].group == LAN_SETTINGS && rows[3].denied, true, rows[4].group == LAN_PRINTER && !rows[4].denied);
 
     int fd = open(DENEB_ACTIVITY_PATH, O_WRONLY);
     assert(fd >= 0 && !ftruncate(fd, DENEB_EVENT_SIZE));
@@ -31,8 +30,7 @@ static void check_history(void)
         assert(pwrite(fd, line, DENEB_EVENT_SIZE, 0) == DENEB_EVENT_SIZE);
         assert(deneb_remote_history(rows) == cases[i].count);
     }
-    struct timespec now;
-    assert(!clock_gettime(CLOCK_MONOTONIC, &now));
+    FIXTURE_CLOCK(now, CLOCK_MONOTONIC);
     assert(deneb_remote_history(rows) == 1 && rows[0].age >= now.tv_sec);
     assert(!close(fd));
     assert(!rename(DENEB_ACTIVITY_PATH, "old") && !symlink("../old", DENEB_ACTIVITY_PATH));
@@ -48,8 +46,7 @@ int main(void)
     deneb_remote_attempt("/api/v1/deneb/admin", "GET", false);
     deneb_remote_attempt("/api/v1/deneb/auth", "POST", false);
     deneb_remote_attempt("/cluster-api/v1/materials/", "POST", false);
-    assert(access(DENEB_ACTIVITY_PATH, F_OK) && !deneb_remote_recent());
-    assert(!deneb_remote_history(rows));
+    EXPECT_FLAG(access(DENEB_ACTIVITY_PATH, F_OK) && !deneb_remote_recent(), true, !deneb_remote_history(rows));
     check_history();
 
     for (int i = 0; i < DENEB_EVENT_LIMIT + 1; i++)
@@ -57,8 +54,7 @@ int main(void)
     struct stat st;
     assert(!stat(DENEB_ACTIVITY_PATH, &st) && st.st_size == DENEB_EVENT_SIZE);
     EXPECT_FLAG(deneb_remote_recent(), true, deneb_remote_history(rows) == 1 && rows[0].group == LAN_JOB);
-    assert(!chmod(DENEB_ACTIVITY_PATH, 0644) && !deneb_remote_recent());
-    assert(!deneb_remote_history(rows));
+    EXPECT_FLAG(!chmod(DENEB_ACTIVITY_PATH, 0644) && !deneb_remote_recent(), true, !deneb_remote_history(rows));
     EXPECT_RESULT(chmod(DENEB_ACTIVITY_PATH, 0600), 0, !truncate(DENEB_ACTIVITY_PATH, 7) && !deneb_remote_recent());
     assert(!deneb_remote_history(rows));
     EXPECT_AFTER(deneb_remote_attempt("/cluster-api/v1/print_jobs/", "DELETE", true), deneb_remote_recent());

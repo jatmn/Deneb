@@ -76,8 +76,7 @@ static void check_job(fake_connect_t *f, deneb_print_service_t *svc, const finis
             assert(head.at[0] == x && head.at[1] == y);
         } else {
             assert(fabs(head.at[0] - x) >= 5 && fabs(head.at[1] - y) >= 5);
-            assert(head.at[0] >= 0 && head.at[0] <= 223);
-            assert(head.at[1] >= 0 && head.at[1] <= 220);
+            EXPECT_FLAG(head.at[0] >= 0 && head.at[0] <= 223, true, head.at[1] >= 0 && head.at[1] <= 220);
         }
         /* The plate drops 3 mm before the head crosses the part to go home. */
         for (size_t n = pull + 1; n < home; ++n)
@@ -128,8 +127,7 @@ static void check_stop(double nozzle, double cut, double flow)
         deneb_print_service_t svc;
         put_format(path, "w", "M190 S60\nM109 S%g\nM83\nG1 X90 Y90 Z10 E1500 F9000\n"
                               "M221 S%g\n", nozzle, flow);
-        fake_start(&f, &svc);
-        assert(!fake_send(&svc, "JOB<{\"file\":\"finish.gcode\"}", reply, sizeof(reply)));
+        EXPECT_AFTER(fake_start(&f, &svc), !fake_send(&svc, "JOB<{\"file\":\"finish.gcode\"}", reply, sizeof(reply)));
         for (int i = 0; i < 400 && !svc.finish_cleanup_pending; ++i) {
             fake_turn(&f, &svc, 50);
             fake_heat(&f);

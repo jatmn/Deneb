@@ -7,8 +7,7 @@
 static void check_rejected_locale_path(const char *lang, const char *filename)
 {
     EXPECT_AFTER(put(filename, "{\"menu.status\":\"Unexpected locale\"}"), locale_set(lang) == 0);
-    assert(strcmp(locale_current(), lang) == 0);
-    assert(strcmp(locale_get("menu.status"), "Home") == 0);
+    EXPECT_STRING(locale_current(), lang, strcmp(locale_get("menu.status"), "Home") == 0);
     assert(unlink(filename) == 0);
 }
 
@@ -122,8 +121,7 @@ static void test_overlay(void)
     const char *settings = locale_get("menu.settings");
     char formatted[64];
     assert(locale_format_ss(formatted, sizeof(formatted), "extra.title", "A", "B") == 0);
-    assert(strcmp(formatted, "Extra\nA and B") == 0);
-    assert(strcmp(settings, "Escaped \"quote\" É") == 0);
+    EXPECT_STRING(formatted, "Extra\nA and B", strcmp(settings, "Escaped \"quote\" É") == 0);
     assert(strcmp(locale_get("menu.print"), "Print from USB") == 0);
     test_capacity();
 
@@ -141,8 +139,7 @@ static void test_overlay(void)
     check_rejected_locale_path("nested\\custom", "nested\\custom.json");
     check_rejected_locale_path("nested..custom", "nested..custom.json");
     assert(rmdir("nested") == 0);
-    assert(fchdir(cwd) == 0);
-    assert(close(cwd) == 0);
+    EXPECT_RESULT(fchdir(cwd), 0, close(cwd) == 0);
     assert(rmdir(directory) == 0);
 }
 
@@ -244,8 +241,7 @@ static void check_preview_text(bool english)
         "update.complete", "update.failed", "update.deneb"
     ) {
         const char *text = locale_get(key);
-        assert(*text && strcmp(text, key));
-        assert((!strcmp(text, locale_english(key))) == english);
+        EXPECT_FLAG(*text && strcmp(text, key), true, (!strcmp(text, locale_english(key))) == english);
     }
     /* The log needs the English text whatever language is shown. */
     assert(!strcmp(locale_english("check.timeout"), "Check timed out"));

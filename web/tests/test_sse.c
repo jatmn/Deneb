@@ -28,8 +28,7 @@ int api_print_job_prepare_upload(const char *boundary, const char *upload_path,
 {
     (void)upload;
     (void)resp;
-    assert(strcmp(boundary, "status-fixture") == 0);
-    assert(strcmp(upload_path, UPLOAD_FD_PREFIX "17") == 0);
+    EXPECT_STRING(boundary, "status-fixture", strcmp(upload_path, UPLOAD_FD_PREFIX "17") == 0);
     assert(!atomic_load(cancelled));
     return 0;
 }
@@ -55,8 +54,7 @@ int api_http_serialize_headers(const http_response_t *resp, char *dest, size_t s
 static void test_upload_status_pending(void)
 {
     for (int ready = 0; ready < 2; ready++) {
-        int peer[2];
-        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, peer) == 0);
+        FIXTURE_SOCKET_PAIR(peer, SOCK_STREAM);
         uploads[0] = (upload_t){ .client_fd = peer[0], .temp_fd = -1,
                                  .request = calloc(1, sizeof(upload_request_t)) };
         assert(uploads[0].request);
@@ -133,8 +131,7 @@ static void test_http_wait(void)
     listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
     assert(listen_fd >= 0 && bind(listen_fd, (struct sockaddr *)&addr, len) == 0);
     EXPECT_AFTER(len = sizeof(addr), getsockname(listen_fd, (struct sockaddr *)&addr, &len) == 0);
-    assert(len > sizeof(sa_family_t) + 1 && len <= sizeof(addr));
-    assert(addr.sun_path[0] == '\0');
+    EXPECT_FLAG(len > sizeof(sa_family_t) + 1 && len <= sizeof(addr), true, addr.sun_path[0] == '\0');
     assert(listen(listen_fd, 1) == 0);
     int extra = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
     assert(extra >= 0 && connect(extra, (struct sockaddr *)&addr, len) == 0);
@@ -235,8 +232,7 @@ int main(void)
     for (int i = 0; i < MAX_SSE_CLIENTS; ++i)
         assert(fcntl(peers[i][0], F_GETFD) == -1 && errno == EBADF);
     /* A client that stops reading cannot retain a slot or a partial event. */
-    int slow[2];
-    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, slow) == 0);
+    FIXTURE_SOCKET_PAIR(slow, SOCK_STREAM);
     sse_register_client(slow[0], status_revision);
     char fill[4096] = {0};
     while (write(slow[0], fill, sizeof(fill)) > 0) {}
@@ -247,8 +243,7 @@ int main(void)
     close(slow[1]);
 
     /* A failed snapshot cannot extend a dashboard's last good reading. */
-    int stale[2];
-    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, stale) == 0);
+    FIXTURE_SOCKET_PAIR(stale, SOCK_STREAM);
     sse_register_client(stale[0], status_revision);
     status_event[0] = '\0';
     EXPECT_AFTER(sse_push_status(now + SSE_PUSH_INTERVAL_MS + SSE_KEEPALIVE_MS), sse_client_count == 0);

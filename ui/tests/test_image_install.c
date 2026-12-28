@@ -127,8 +127,7 @@ void usb_media_import_done(int root)
 static void web_scan(bool versions, int code, const char *expected)
 {
     int channel[2], saved = dup(STDOUT_FILENO);
-    assert(saved >= 0 && !pipe(channel));
-    assert(dup2(channel[1], STDOUT_FILENO) >= 0 && !close(channel[1]));
+    EXPECT_FLAG(saved >= 0 && !pipe(channel), true, dup2(channel[1], STDOUT_FILENO) >= 0 && !close(channel[1]));
     assert(usb_web_updates_child(versions) == code && held_root == -1);
     assert(dup2(saved, STDOUT_FILENO) >= 0 && !close(saved));
     char reply[256];

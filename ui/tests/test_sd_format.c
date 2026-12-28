@@ -273,8 +273,7 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
     for (int i = 0; i < 2000 && !in_format; ++i)
         usleep(1000);
     assert(in_format && formats == 1);
-    assert(deneb_background_action_running(LOCK));
-    assert(deneb_background_action_share(LOCK) < 0); /* no job or upload starts */
+    EXPECT_FLAG(deneb_background_action_running(LOCK), true, deneb_background_action_share(LOCK) < 0); /* no job or upload starts */
     int depth = screen_mgr_depth();
     send_click(dialog.cancel);
     assert(screen_mgr_depth() == depth && lv_obj_has_state(dialog.cancel, LV_STATE_DISABLED));

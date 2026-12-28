@@ -192,14 +192,16 @@ assert_native_scope '["web-dfsvc"]' true false false
 run_selector workflow_dispatch
 assert_lanes native shell bootstrap
 assert_native_scope "$all_components" true true true
-if run_selector workflow_dispatch '--bad-ref' >/dev/null 2>&1; then
-    printf 'Accepted invalid BASE_REF starting with dash\n' >&2
-    exit 1
-fi
-if run_selector workflow_dispatch 'bad ref' >/dev/null 2>&1; then
-    printf 'Accepted invalid BASE_REF with whitespace\n' >&2
-    exit 1
-fi
+expect_rejection() {
+    local message=$1
+    shift
+    if "$@" 2>/dev/null; then
+        printf '%s\n' "$message" >&2
+        exit 1
+    fi
+}
+expect_rejection 'Accepted invalid BASE_REF starting with dash' run_selector workflow_dispatch '--bad-ref' >/dev/null
+expect_rejection 'Accepted invalid BASE_REF with whitespace' run_selector workflow_dispatch 'bad ref' >/dev/null
 
 # Exercise the shell blocks from the workflow so the tests track the real gates.
 extract_step_from() {
@@ -368,10 +370,7 @@ check_retarget_edited "$commented_retarget"
 for source in "$retarget_workflow" "$commented_retarget"; do
     for types in '' '    types: [opened, synchronize]' '    types:\n      - opened'; do
         write_pr_types "$source" "$types" "$types_mutant"
-        if check_retarget_edited "$types_mutant" 2>/dev/null; then
-            printf 'Retarget edited check accepted %s from %s\n' "${types:-no types}" "$source" >&2
-            exit 1
-        fi
+        expect_rejection "Retarget edited check accepted ${types:-no types} from $source" check_retarget_edited "$types_mutant"
     done
 done
 # Every spelling of a list with edited must pass the retarget check and fail
@@ -386,10 +385,7 @@ for types in '    types:\n      - opened\n      - "edited"' '    types:\n    - e
     '    types: [opened,\n      edited]' '    types: [opened,\tedited]' "    types: [ 'edited' ]"; do
     write_pr_types "$retarget_workflow" "$types" "$types_mutant"
     check_retarget_edited "$types_mutant"
-    if reject_edited "$types_mutant" 2>/dev/null; then
-        printf 'No-edits check accepted %s\n' "$types" >&2
-        exit 1
-    fi
+    expect_rejection "No-edits check accepted $types" reject_edited "$types_mutant"
 done
 grep -Fq 'if: github.event.changes.base != null' "$retarget_workflow"
 grep -Fq 'uses: ./.github/workflows/image.yml' "$retarget_workflow"
@@ -404,10 +400,7 @@ for component in printsvc ui web-dfsvc; do
     COMPONENT="$component" bash -e "$component_gate"
 done
 for component in printsvcc web ''; do
-    if COMPONENT="$component" bash -e "$component_gate" 2>/dev/null; then
-        printf 'Accepted unsupported native component "%s"\n' "$component" >&2
-        exit 1
-    fi
+    COMPONENT="$component" expect_rejection "Accepted unsupported native component \"$component\"" bash -e "$component_gate"
 done
 printf 'Native build component validation: PASS\n'
 

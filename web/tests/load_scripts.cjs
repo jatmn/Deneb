@@ -13,13 +13,24 @@ module.exports = function loadScripts(browser, ...files) {
     return browser.Deneb;
 };
 
-// Observe the event before timers or promise callbacks can change the page.
-// Return any pending work unchanged. Omit the expectation for assert.ok().
-module.exports.expectNow = function expectNow(event, read, expected, message) {
-    const result = event();
+function checkEffect(event, read, expected, message) {
     const actual = read();
     const where = message ?? 'after ' + event + ', checking ' + read;
     if (arguments.length === 2) assert.ok(actual, where);
     else assert.equal(actual, expected, where);
+}
+
+// Observe the event before timers or promise callbacks can change the page.
+// Return any pending work unchanged. Omit the expectation for assert.ok().
+module.exports.expectNow = function expectNow(event, ...check) {
+    const result = event();
+    checkEffect(event, ...check);
+    return result;
+};
+
+// Keep await at the call site. Another async wrapper would yield again
+// before the caller could inspect the page or use the resolved value.
+module.exports.expectSettled = function expectSettled(result, ...check) {
+    checkEffect('completion', ...check);
     return result;
 };

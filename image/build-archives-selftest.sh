@@ -118,52 +118,31 @@ check_diff() {
     check_patch reaches "$1"
 }
 
-for path in \
-    package/Makefile \
-    package/network/services/hostapd/Makefile \
-    target/linux/ramips/image/mt76x8.mk \
-    target/linux/ramips/dts/mt7628an_onion_omega2p.dts \
-    target/linux/ramips/base-files/etc/board.d/01_leds \
-    target/linux/ramips/mt76x8/base-files/etc/board.d/02_network \
-    target/linux/ramips/patches-6.12/999-new.patch \
-    target/linux/ramips/files/drivers/net/ethernet/ralink/mtk_eth_soc.c \
-    target/linux/ramips/files-6.12/drivers/new.c \
-    target/linux/ramips/config-6.12 \
-    target/linux/ramips/mt76x8/config-6.12
-do
-    write_patch "$tmp/one.patch" "$path"
-    check_patch outside "$path"
-done
-for path in \
-    rules.mk \
-    Makefile \
-    include/kernel-6.12 \
-    scripts/ext-tools.sh \
-    tools/Makefile \
-    toolchain/gcc/common.mk \
-    toolchain/kernel-headers/patches/001-new.patch \
-    config/Config-build.in \
-    target/Config.in \
-    target/linux/Makefile \
-    target/linux/ramips/Makefile \
-    target/linux/ramips/modules.mk \
-    target/linux/ramips/mt76x8/target.mk \
-    target/linux/ramips/mt76x8/profiles/00-default.mk \
-    target/linux/generic/kernel-6.12 \
-    target/linux/generic/pending-6.12/999-new.patch \
-    target/linux/generic/files/drivers/net/phy/new.c \
-    target/linux/generic/image/Makefile \
-    target/linux/generic/config-6.12 \
-    target/linux/ramips/config-6.12/extra \
-    target/linux/ramips/image \
-    package \
-    package/../tools/Makefile \
-    target/linux/ramips/image/../Makefile \
-    ../outside
-do
-    write_patch "$tmp/one.patch" "$path"
-    check_patch reaches "$path"
-done
+# Exercise each path in its own patch. Preserve the literal components,
+# including parent segments, since the classifier sees the raw diff.
+check_paths() {
+    local expected=$1 prefix=$2 path
+    shift 2
+    for path; do
+        write_patch "$tmp/one.patch" "$prefix$path"
+        check_patch "$expected" "$prefix$path"
+    done
+}
+check_paths outside package/ Makefile network/services/hostapd/Makefile
+check_paths outside target/linux/ramips/ \
+    image/mt76x8.mk dts/mt7628an_onion_omega2p.dts \
+    base-files/etc/board.d/01_leds mt76x8/base-files/etc/board.d/02_network \
+    patches-6.12/999-new.patch files/drivers/net/ethernet/ralink/mtk_eth_soc.c \
+    files-6.12/drivers/new.c config-6.12 mt76x8/config-6.12
+
+check_paths reaches '' rules.mk Makefile include/kernel-6.12 scripts/ext-tools.sh tools/Makefile \
+    toolchain/gcc/common.mk toolchain/kernel-headers/patches/001-new.patch config/Config-build.in
+check_paths reaches target/ Config.in linux/Makefile
+check_paths reaches target/linux/ramips/ Makefile modules.mk mt76x8/target.mk mt76x8/profiles/00-default.mk
+check_paths reaches target/linux/generic/ kernel-6.12 pending-6.12/999-new.patch \
+    files/drivers/net/phy/new.c image/Makefile config-6.12
+check_paths reaches target/linux/ramips/ config-6.12/extra image
+check_paths reaches '' package package/../tools/Makefile target/linux/ramips/image/../Makefile ../outside
 # One path that reaches the tools is enough.
 write_patch "$tmp/one.patch" package/Makefile tools/Makefile package/base-files/Makefile
 check_patch reaches "a patch to a package and to tools/"

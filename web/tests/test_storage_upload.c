@@ -571,8 +571,7 @@ static void check_foreign_kept(void)
     fat_card = false;
 
     upload = (api_print_upload_t){ .volume_fd = storage_fd, .spool_fd = -1 };
-    assert(!api_upload_spool_stage(&upload));
-    assert(hidden_uploads(false) == kept + 1); /* The new upload's own folder. */
+    EXPECT_FLAG(api_upload_spool_stage(&upload), false, hidden_uploads(false) == kept + 1); /* The new upload's own folder. */
     EXPECT_AFTER(api_upload_spool_release(&upload), hidden_uploads(false) == kept);
     for (size_t i = 0; i < NAMES; ++i) {
         snprintf(path, sizeof(path), "%s/job", names[i]);

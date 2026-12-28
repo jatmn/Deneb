@@ -392,8 +392,7 @@ static void check_refusals(void)
 
 static void check_reset_locked(const char *message)
 {
-    assert(!dialog.card && dialog.lock >= 0);
-    assert(lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
+    EXPECT_FLAG(!dialog.card && dialog.lock >= 0, true, lv_obj_has_state(dialog.confirm, LV_STATE_DISABLED));
     assert(lv_obj_has_state(dialog.cancel, LV_STATE_DISABLED));
     assert(!strcmp(lv_label_get_text(dialog.status), locale_get(message)));
     int depth = screen_mgr_depth();

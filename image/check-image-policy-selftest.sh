@@ -379,21 +379,10 @@ bash "$key_tool" "$test_key" $'Deneb update key\nRWQ' >/dev/null 2>&1 &&
 echo 'PASS: trusted update key file from a PEM public key, other inputs refused'
 
 manifest="$tmp/clean.manifest"
-cat > "$manifest" <<'EOF'
-base-files - 1
-ubus - 1
-jsonfilter - 1
-lighttpd - 1
-lighttpd-mod-proxy - 1
-lighttpd-mod-mbedtls - 1
-px5g-mbedtls - 1
-libzmq-nc - 1
-deneb-ui - 1
-deneb-dfsvc - 1
-deneb-printsvc - 1
-deneb-web - 1
-deneb-controller-firmware - 1
-deneb-avr - 1
+printf '%s - 1\n' base-files ubus jsonfilter \
+    lighttpd lighttpd-mod-{proxy,mbedtls} px5g-mbedtls libzmq-nc \
+    deneb-{ui,dfsvc,printsvc,web,controller-firmware,avr} > "$manifest"
+cat >> "$manifest" <<'EOF'
 dropbear - 2025.89-r3
 usign - 2025.10.03~c4c72b1b-r1
 hostapd-common - 2025.08.26-r6
@@ -463,7 +452,11 @@ expect_pass() {
     check_pass "$1" bash "$checker" "${profile_args[@]}" --rootfs "$2" --manifest "$3"
 }
 
+# An optional command applies one change to the fixture before the check.
 expect_fail() {
+    if (( $# > 4 )); then
+        "${@:5}"
+    fi
     write_notices "$3" "$4"
     check_rejection "$1" "$2" bash "$checker" "${profile_args[@]}" --rootfs "$3" --manifest "$4"
 }
@@ -493,9 +486,10 @@ web_conf="$preview/etc/deneb/lighttpd.conf"
 sed -i '/"MinProtocol" => "TLSv1.2"/d' "$web_conf"
 expect_fail "TLS 1.3-only dashboard" 'missing "MinProtocol" => "TLSv1.2"' "$preview" "$tmp/interactive.manifest"
 cp "$script_dir/packages/deneb-web/files/preview.conf" "$web_conf"
+append_line() { printf '%s\n' "$2" >> "$1"; }
 reject_appended_line() {
     local file=$1
-    printf '%s\n' "$2" >> "$file"
+    append_line "$file" "$2"
     expect_fail "${@:3}"
     sed -i '$d' "$file"
 }
@@ -510,6 +504,7 @@ install -m0755 "$script_dir/../tools/sample-image-services.sh" "$preview/usr/bin
 expect_fail "sampler outside wired preview" "unexpected manual service sampler" "$preview" "$tmp/interactive.manifest"
 profile_args=(--ethernet-ram)
 wired="$tmp/wired"
+reject_wired() { expect_fail "$1" "$2" "$wired" "$tmp/interactive.manifest" "${@:3}"; }
 cp -a "$preview" "$wired"
 rm "$preview/usr/bin/deneb-sample-services"
 mkdir -p "$wired"/{bin,sbin,lib/preinit,lib/netifd/proto}
@@ -521,7 +516,7 @@ ln -s ../bin/busybox "$wired/sbin/udhcpc"
 ln -s ../init.d/network "$wired/etc/rc.d/S20network"
 preinit="$wired/lib/preinit/00_preinit.conf"
 echo 'pi_preinit_no_failsafe=""' > "$preinit"
-expect_fail "wired preinit router address" "preinit failsafe networking" "$wired" "$tmp/interactive.manifest"
+reject_wired "wired preinit router address" "preinit failsafe networking"
 echo 'pi_preinit_no_failsafe="y"' > "$preinit"
 expect_pass "wired preview with DHCP after preinit" "$wired" "$tmp/interactive.manifest"
 # The installed profile starts the full print service and Web stack.
@@ -530,7 +525,8 @@ installed="$tmp/installed"
 cp -a "$wired" "$installed"
 imf="$tmp/interactive.manifest"
 rc_dir="$installed/etc/rc.d"
-expect_fail "preview as installed" "expected installed print service" "$installed" "$imf"
+reject_installed() { expect_fail "$1" "$2" "$installed" "$imf" "${@:3}"; }
+reject_installed "preview as installed" "expected installed print service"
 rm "$installed"/usr/bin/deneb-{storage-session,sample-services}
 for tool in uci wifi; do cp "$tmp/wpa_clean" "$installed/sbin/$tool"; done
 ln -s ../init.d/deneb-web "$rc_dir/S98deneb-web"
@@ -566,9 +562,9 @@ cp "$script_dir"/../printsvc/macros/*.gcode "$installed$macrodir/"
 (cd "$installed" && printf '/%s\n' etc/init.d/deneb-printsvc usr/bin/deneb-{printsvc,storage-status} \
     etc/deneb/marlindriver/gcode/*.gcode > lib/apk/packages/deneb-printsvc.list)
 installed_verifier="$installed/usr/sbin/deneb-motion-firmware-verify"
-expect_fail "installed without unzip" "missing installed UFP extractor" "$installed" "$imf"
+reject_installed "installed without unzip" "missing installed UFP extractor"
 ln -s ../../bin/busybox "$installed/usr/bin/unzip"
-expect_fail "offline inspection only on installed system" "missing installed controller verifier" "$installed" "$imf"
+reject_installed "offline inspection only on installed system" "missing installed controller verifier"
 cp "$tmp/verify" "$installed_verifier"
 "$installed_verifier" --inspect 3<"$hex" | grep -q '^Offline HEX: 71816 data bytes, 281 pages,'
 sed 's/\r$//' "$hex" > "$tmp/reformatted.hex"
@@ -610,7 +606,7 @@ reject_installed_marker() {
         remove-line) grep -vxF -- "$marker" "$tmp/marker.saved" > "$file" ;;
         *) echo "FAIL: unknown marker action: $action" >&2; exit 1 ;;
     esac
-    expect_fail "$label" "$diagnostic" "$installed" "$imf"
+    reject_installed "$label" "$diagnostic"
     cp "$tmp/marker.saved" "$file"
 }
 # The first-boot controller check: the repository's file, one startup link
@@ -621,29 +617,25 @@ receipt_source="$script_dir/packages/deneb-avr/files/deneb-controller-receipt.in
 receipt_init="$installed/etc/init.d/deneb-controller-receipt"
 receipt_link="$rc_dir/S93deneb-controller-receipt"
 avr_list="$installed/lib/apk/packages/deneb-avr.list"
-expect_fail "installed system without the controller check" "expected the first-boot controller check" "$installed" "$imf"
-install -m0755 "$receipt_source" "$receipt_init"
-expect_fail "controller check that never starts" "$single_link" "$installed" "$imf"
-ln -s "$receipt_target" "$receipt_link"
-expect_fail "controller check missing from its package" "invalid AVR package inventory" "$installed" "$imf"
+receipt_error='expected the first-boot controller check'
+reject_installed "installed system without the controller check" "$receipt_error"
+reject_installed "controller check that never starts" "$single_link" install -m0755 "$receipt_source" "$receipt_init"
+avr_error='invalid AVR package inventory'
+reject_installed "controller check missing from its package" "$avr_error" ln -s "$receipt_target" "$receipt_link"
 printf '%s\n' /usr/sbin/deneb-motion-firmware-verify /etc/init.d/deneb-controller-receipt > "$avr_list"
 expect_pass "installed service filesystem" "$installed" "$imf"
-echo '# changed' >> "$receipt_init"
-expect_fail "changed controller check" "expected the first-boot controller check" "$installed" "$imf"
-install -m0644 "$receipt_source" "$receipt_init"
-expect_fail "controller check that cannot run" "expected the first-boot controller check" "$installed" "$imf"
+reject_installed "changed controller check" "$receipt_error" append_line "$receipt_init" '# changed'
+reject_installed "controller check that cannot run" "$receipt_error" install -m0644 "$receipt_source" "$receipt_init"
 rm "$receipt_init"
 cp "$receipt_source" "$tmp/receipt-elsewhere"
 chmod +x "$tmp/receipt-elsewhere"
-reject_installed_link "$tmp/receipt-elsewhere" "$receipt_init" "linked controller check" "expected the first-boot controller check"
+reject_installed_link "$tmp/receipt-elsewhere" "$receipt_init" "linked controller check" "$receipt_error"
 install -m0755 "$receipt_source" "$receipt_init"
-mv "$receipt_link" "$rc_dir/S95deneb-controller-receipt"
-expect_fail "controller check after the print service" "$single_link" "$installed" "$imf"
+reject_installed "controller check after the print service" "$single_link" mv "$receipt_link" "$rc_dir/S95deneb-controller-receipt"
 mv "$rc_dir/S95deneb-controller-receipt" "$receipt_link"
 reject_installed_link "$receipt_target" "$rc_dir/K10deneb-controller-receipt" "second link to the controller check" "$single_link"
 reject_installed_link "$receipt_target" "$rc_dir/S99deneb-controller-receipt" "later second link to the controller check" "$single_link"
-ln -sf ../init.d/deneb-printsvc "$receipt_link"
-expect_fail "controller check link to another script" "$single_link" "$installed" "$imf"
+reject_installed "controller check link to another script" "$single_link" ln -sf ../init.d/deneb-printsvc "$receipt_link"
 ln -sf "$receipt_target" "$receipt_link"
 # A link under another name would run the check a second time in one boot.
 reject_installed_link "$receipt_target" "$rc_dir/S50first" "second link under another name" "$single_link"
@@ -659,10 +651,10 @@ reject_installed_link ../init.d/deneb-printsvc "$rc_dir/S92print-alias" "print s
     "startup entry does not carry the name of its script: S92print-alias"
 ln -s deneb-printsvc "$installed/etc/init.d/print-alias"
 ln -s ../init.d/print-alias "$rc_dir/S92print-alias"
-expect_fail "print service through a linked script" "startup entry does not lead to a regular script: S92print-alias" "$installed" "$imf"
+reject_installed "print service through a linked script" "startup entry does not lead to a regular script: S92print-alias"
 rm "$installed/etc/init.d/print-alias"
 cp "$installed/etc/init.d/deneb-printsvc" "$installed/etc/init.d/print-alias"
-expect_fail "copy of the print service script" "print service started from another file" "$installed" "$imf"
+reject_installed "copy of the print service script" "print service started from another file"
 rm "$installed/etc/init.d/print-alias" "$rc_dir/S92print-alias"
 reject_installed_link ../init.d/deneb-printsvc "$rc_dir/94deneb-printsvc" "start-up link without S or K" \
     "startup entry does not carry the name of its script: 94deneb-printsvc"
@@ -672,7 +664,7 @@ reject_added_file copy "$installed/etc/init.d/deneb-ui" "$rc_dir/S50deneb-ui" \
     "start-up entry that is a file" "startup entry is not a link: S50deneb-ui" "$installed" "$imf"
 expect_pass "installed start-up links restored" "$installed" "$imf"
 sed -i 's/^START=94$/START=93/' "$installed/etc/init.d/deneb-printsvc"
-expect_fail "print service no later than the controller check" "the controller check must start before the print service" "$installed" "$imf"
+reject_installed "print service no later than the controller check" "the controller check must start before the print service"
 install -m0755 "$script_dir/packages/deneb-printsvc/files/deneb-printsvc-installed.init" "$installed/etc/init.d/deneb-printsvc"
 # The exception is that one file. Any other startup file is still refused.
 reject_added_file line /usr/sbin/deneb-motion-firmware-verify "$installed/etc/rc.local" \
@@ -680,11 +672,9 @@ reject_added_file line /usr/sbin/deneb-motion-firmware-verify "$installed/etc/rc
 reject_added_file copy "$receipt_source" "$installed/etc/init.d/deneb-controller-receipt2" \
     "copy of the controller check under another name" "controller verifier in startup file" "$installed" "$imf"
 expect_pass "installed controller check restored" "$installed" "$imf"
-chmod 0644 "$identity"
-expect_fail "readable pairing file" "private Digital Factory defaults" "$installed" "$imf"
+reject_installed "readable pairing file" "private Digital Factory defaults" chmod 0644 "$identity"
 chmod 0600 "$identity"
-echo "option cluster_id 'fixture'" >> "$identity"
-expect_fail "preconfigured pairing" "private Digital Factory defaults" "$installed" "$imf"
+reject_installed "preconfigured pairing" "private Digital Factory defaults" append_line "$identity" "option cluster_id 'fixture'"
 install -m0600 "$script_dir/packages/deneb-dfsvc/files/ultimaker.config" "$identity"
 # The installed LAN dashboard keeps lighttpd's TLS 1.3-only default.
 web_conf="$installed/etc/deneb/lighttpd.conf"
@@ -698,29 +688,28 @@ notice="$installed/usr/share/deneb/controller-update.rgb565"
 mkdir -p "$tmp/notice"
 cp "$script_dir/packages/deneb-avr/files/controller-update-320x240.png" "$tmp/notice/"
 bash "$script_dir/panel-notice.sh" "$tmp/notice"
-cp "$tmp/repair" "$installed_verifier"
-expect_fail "controller writer without the option" "controller writer in /usr/sbin/deneb-motion-firmware-verify" "$installed" "$imf"
+repair_error='controller writer in /usr/sbin/deneb-motion-firmware-verify'
+reject_installed "controller writer without the option" "$repair_error" cp "$tmp/repair" "$installed_verifier"
 cp "$tmp/verify" "$installed_verifier"
 reject_added_file copy "$tmp/repair" "$installed/usr/lib/helper" \
     "controller writer under another name" "controller writer in /usr/lib/helper" "$installed" "$imf"
 reject_installed_marker add "$installed_verifier" ' or --repair-installed' \
-    "repair operation without the option" "controller writer in /usr/sbin/deneb-motion-firmware-verify"
+    "repair operation without the option" "$repair_error"
 reject_added_file copy "$tmp/notice/controller-update.rgb565" "$notice" \
     "repair notice without the option" "controller repair notice in an image without --controller-repair" "$installed" "$imf"
 profile_args=(--interactive-ram --controller-repair)
 expect_fail "controller repair in RAM" "usage:" "$preview" "$tmp/interactive.manifest"
 profile_args=(--installed-rootfs --controller-repair)
-expect_fail "repair image without the writer" "missing controller repair" "$installed" "$imf"
+reject_installed "repair image without the writer" "missing controller repair"
 cp "$tmp/repair" "$installed_verifier"
-expect_fail "repair image without the notice" "missing panel notice for the controller repair" "$installed" "$imf"
-cp "$tmp/notice/controller-update.rgb565" "$notice"
-expect_fail "repair notice missing from its package" "invalid AVR package inventory" "$installed" "$imf"
+reject_installed "repair image without the notice" "missing panel notice for the controller repair"
+reject_installed "repair notice missing from its package" "$avr_error" cp "$tmp/notice/controller-update.rgb565" "$notice"
 cp "$avr_list" "$tmp/avr.saved"
 echo /usr/share/deneb/controller-update.rgb565 >> "$avr_list"
 expect_pass "controller repair test image" "$installed" "$imf"
 grep -Fq 'NOTE: test image: its first boot can write the motion controller' "$tmp/out.log"
 : > "$installed/etc/deneb/.motion-controller-write.1"
-expect_fail "write attempt in the image" "preinstalled owner state: .motion-controller-write.1" "$installed" "$imf"
+reject_installed "write attempt in the image" "preinstalled owner state: .motion-controller-write.1"
 rm "$installed/etc/deneb/.motion-controller-write.1" "$notice"
 cp "$tmp/avr.saved" "$avr_list"
 cp "$tmp/verify" "$installed_verifier"
@@ -728,9 +717,9 @@ profile_args=(--installed-rootfs)
 expect_pass "installed image without the controller repair" "$installed" "$imf"
 reject_installed_marker add "$installed_verifier" --program-stock "programmer on installed system" "unexpected stock controller programmer"
 mv "$rc_dir/S98deneb-web" "$rc_dir/S91deneb-web"
-expect_fail "Web startup link disagrees with script" "incorrect startup order for deneb-web" "$installed" "$imf"
+reject_installed "Web startup link disagrees with script" "incorrect startup order for deneb-web"
 sed -i 's/^START=98$/START=91/' "$installed/etc/init.d/deneb-web"
-expect_fail "Web before print service" "out-of-order installed service: deneb-web" "$installed" "$imf"
+reject_installed "Web before print service" "out-of-order installed service: deneb-web"
 sed -i 's/^START=91$/START=98/' "$installed/etc/init.d/deneb-web"
 mv "$rc_dir/S91deneb-web" "$rc_dir/S98deneb-web"
 for state in setup-v1.complete card.cid web-auth.conf touch-sound startup-sound .startup-sound.tmp \
@@ -752,7 +741,7 @@ for missing in 'usr/bin/deneb-ui|"schema":2' 'usr/bin/deneb-ui|--usb-export' \
         "installed ${missing%%|*} without ${missing#*|}" "missing installed diagnostics export"
 done
 mv "$installed/www/deneb/assets" "$tmp/diagnostics.assets"
-expect_fail "installed Web UI without assets" "missing installed diagnostics export" "$installed" "$imf"
+reject_installed "installed Web UI without assets" "missing installed diagnostics export"
 mv "$tmp/diagnostics.assets" "$installed/www/deneb/assets"
 expect_pass "installed diagnostics export restored" "$installed" "$imf"
 # Each part of the release check fails the default image on its own.
@@ -806,10 +795,8 @@ cp "$tmp/release.saved" "$asset"
 ui_binary="$installed/usr/bin/deneb-ui"
 reject_installed_marker remove "$ui_binary" --usb-publish \
     "installed UI without the print mount" "missing installed USB print mount"
-touch "$installed/mnt/sda1/unrelated"
-expect_fail "occupied USB mount point" "missing installed USB print mount" "$installed" "$imf"
-rm -r "$installed/mnt/sda1"
-expect_fail "no USB mount point" "missing installed USB print mount" "$installed" "$imf"
+reject_installed "occupied USB mount point" "missing installed USB print mount" touch "$installed/mnt/sda1/unrelated"
+reject_installed "no USB mount point" "missing installed USB print mount" rm -r "$installed/mnt/sda1"
 mkdir "$tmp/usb-target"
 reject_installed_link "$tmp/usb-target" "$installed/mnt/sda1" "linked USB mount point" "missing installed USB print mount"
 mkdir "$installed/mnt/sda1"
@@ -827,14 +814,12 @@ expect_pass "installed USB imports restored" "$installed" "$imf"
 key="$installed/usr/share/deneb/update-key.pub"
 grep -Fxq 'NOTE: image trusts the test-only update key' "$tmp/out.log" ||
     { echo 'FAIL: test-only update key not reported' >&2; exit 1; }
-mv "$installed/usr/bin/usign" "$tmp/usign.saved"
-expect_fail "installed image without usign" "missing update signature verifier" "$installed" "$imf"
+reject_installed "installed image without usign" "missing update signature verifier" mv "$installed/usr/bin/usign" "$tmp/usign.saved"
 reject_installed_link deneb-ui "$installed/usr/bin/usign" "linked usign" "missing update signature verifier"
 mv "$tmp/usign.saved" "$installed/usr/bin/usign"
 grep -v '^usign ' "$imf" > "$tmp/no-usign.manifest"
 expect_fail "manifest without usign" "required package missing from manifest: usign" "$installed" "$tmp/no-usign.manifest"
-rm "$key"
-expect_fail "installed image without the trusted key" "malformed trusted update key" "$installed" "$imf"
+reject_installed "installed image without the trusted key" "malformed trusted update key" rm "$key"
 reject_installed_link ../../../../usr/share/deneb/motion-controller/stock/README.md "$key" \
     "linked trusted key" "malformed trusted update key"
 bad_keys=(
@@ -847,7 +832,7 @@ bad_keys=(
 )
 for bad in "${bad_keys[@]}"; do
     printf '%s\n' "$bad" > "$key"
-    expect_fail "trusted key: ${bad//$'\n'/ | }" "malformed trusted update key" "$installed" "$imf"
+    reject_installed "trusted key: ${bad//$'\n'/ | }" "malformed trusted update key"
 done
 bash "$key_tool" "$test_key" 'Deneb update key' > "$key"
 expect_pass "installed image with a supplied update key" "$installed" "$imf"
@@ -878,7 +863,7 @@ for define in -DDENEB_IMAGE_INSTALL -UDENEB_IMAGE_INSTALL; do
         -o "$tmp/image_install.o" "$script_dir/../common/print/image_install.c"
     cat "$tmp/image_install.o" >> "$installed/usr/bin/deneb-ui"
     if [[ $define == -D* ]]; then
-        expect_fail "deneb-ui with the install executor" "image install executor linked in /usr/bin/deneb-ui" "$installed" "$imf"
+        reject_installed "deneb-ui with the install executor" "image install executor linked in /usr/bin/deneb-ui"
     else
         expect_pass "deneb-ui with the install flow but no executor" "$installed" "$imf"
     fi
@@ -897,8 +882,7 @@ for profile in default DENEB_IMAGE_BOOT DENEB_RAM_PREVIEW; do
 done
 printf 'PASS: install recovery excluded from the default executor and image profiles\n'
 macros=("$installed$macrodir"/*.gcode)
-echo changed >> "${macros[0]}"
-expect_fail "changed installed macro" "missing or changed print macro" "$installed" "$imf"
+reject_installed "changed installed macro" "missing or changed print macro" append_line "${macros[0]}" changed
 profile_args=(--ethernet-ram)
 reject_appended_line "$wired/usr/bin/deneb-sample-services" '# changed' \
     "changed sampler" "missing or changed manual service sampler" "$wired" "$imf"
@@ -907,17 +891,14 @@ reject_appended_line "$preinit" '  pi_preinit_no_failsafe=""' \
 for config in network wireless; do
     sed -i -e "s/option enable_vlan '0'/option enable_vlan '1'/" \
         -e "s/option disabled '1'/option disabled '0'/" "$wired/etc/config/$config"
-    expect_fail "changed wired preview $config" "shipped $config configuration" "$wired" "$tmp/interactive.manifest"
+    reject_wired "changed wired preview $config" "shipped $config configuration"
     cp "$script_dir/files/etc/config/$config" "$wired/etc/config/$config"
 done
-rm "$wired/etc/rc.d/S20network"
-expect_fail "no wired startup" "requires network startup" "$wired" "$tmp/interactive.manifest"
+reject_wired "no wired startup" "requires network startup" rm "$wired/etc/rc.d/S20network"
 ln -s ../init.d/network "$wired/etc/rc.d/S20network"
-chmod -x "$wired/lib/netifd/dhcp.script"
-expect_fail "broken DHCP lease handler" "dependency lib/netifd/dhcp.script" "$wired" "$tmp/interactive.manifest"
+reject_wired "broken DHCP lease handler" "dependency lib/netifd/dhcp.script" chmod -x "$wired/lib/netifd/dhcp.script"
 chmod +x "$wired/lib/netifd/dhcp.script"
-rm "$wired/sbin/udhcpc"
-expect_fail "missing DHCP client" "dependency sbin/udhcpc" "$wired" "$tmp/interactive.manifest"
+reject_wired "missing DHCP client" "dependency sbin/udhcpc" rm "$wired/sbin/udhcpc"
 profile_args=(--interactive-ram)
 reject_added_file empty '' "$preview/home/3D/unrelated" "nonempty storage target" "occupied storage mount point" "$preview" "$imf"
 echo 'deneb-storage-session --use-existing' >> "$inventory"
@@ -931,6 +912,7 @@ cp "$tmp/wpa_clean" "$preview/usr/bin/deneb-printsvc"
 expect_fail "control service on preview" "missing status-only RAM monitor" "$preview" "$manifest"
 profile_args=()
 root="$tmp/rootfs"
+reject_ram() { expect_fail "$1" "$2" "$root" "$manifest" "${@:3}"; }
 
 seed_clean "$root"
 # Early matches must still pass when the package list exceeds a pipe buffer.
@@ -943,40 +925,33 @@ expect_pass "clean rootfs with AVR package inventory" "$root" "$manifest"
 notices="$root/usr/share/doc/deneb"
 reject_notice() {
     local keep_notices=1
-    expect_fail "$1" "$2" "$root" "$manifest"
+    reject_ram "$@"
     keep_notices=0
     write_notices "$root" "$manifest"
 }
-rm "$notices/README.txt"
-reject_notice "missing licence notices" "missing licence notices file /usr/share/doc/deneb/README.txt"
-sed -i '/^ubus /d' "$notices/README.txt"
-reject_notice "package missing from licence notices" "do not list each installed package"
+reject_notice "missing licence notices" "missing licence notices file /usr/share/doc/deneb/README.txt" rm "$notices/README.txt"
+reject_notice "package missing from licence notices" "do not list each installed package" sed -i '/^ubus /d' "$notices/README.txt"
 sed -i 's/^ubus 1 /ubus 2 /' "$notices/README.txt"
 reject_notice "stale package version in licence notices" "do not list each installed package"
-rm "$notices/notices/example-1.0.txt"
-reject_notice "missing notice file" "name a missing file: notices/example-1.0.txt"
+reject_notice "missing notice file" "name a missing file: notices/example-1.0.txt" rm "$notices/notices/example-1.0.txt"
 echo 'No exception.' > "$notices/SOURCE-OFFER.txt"
 reject_notice "offer without the controller exception" "does not route the stock controller"
 
 keep_notices=1
 index="the licence notices index does not link each file once"
 echo 'Copyright 2026 Unlisted' > "$notices/notices/unlisted-1.0.txt"
-expect_fail "notice file without a link" "$index" "$root" "$manifest"
+reject_ram "notice file without a link" "$index"
 echo '<li><a href="notices/unlisted-1.0.txt">notices/unlisted-1.0.txt</a>' >> "$notices/index.html"
 expect_pass "every notice file linked" "$root" "$manifest"
-ln -sf /etc/shadow "$notices/notices/unlisted-1.0.txt"
-expect_fail "notice file that links outside the folder" "$index" "$root" "$manifest"
-rm "$notices/notices/unlisted-1.0.txt" "$notices/index.html"
-expect_fail "missing notices index" "$index" "$root" "$manifest"
+reject_ram "notice file that links outside the folder" "$index" ln -sf /etc/shadow "$notices/notices/unlisted-1.0.txt"
+reject_ram "missing notices index" "$index" rm "$notices/notices/unlisted-1.0.txt" "$notices/index.html"
 keep_notices=0
 ln -sfn ../../doc "$root/usr/share/deneb/www/legal"
-expect_fail "Web link to more than the notices" "the Web pages do not link the licence notices" "$root" "$manifest"
+reject_ram "Web link to more than the notices" "the Web pages do not link the licence notices"
 ln -sfn ../../doc/deneb "$root/usr/share/deneb/www/legal"
-echo /home/3D/ >> "$root/lib/upgrade/keep.d/deneb"
-expect_fail "changed backup paths" "changed Deneb upgrade settings list" "$root" "$manifest"
+reject_ram "changed backup paths" "changed Deneb upgrade settings list" append_line "$root/lib/upgrade/keep.d/deneb" /home/3D/
 seed_clean "$root"
-rm "$root/lib/upgrade/keep.d/base-files-essential"
-expect_fail "no password retention" "upgrade selection missing /etc/shadow" "$root" "$manifest"
+reject_ram "no password retention" "upgrade selection missing /etc/shadow" rm "$root/lib/upgrade/keep.d/base-files-essential"
 seed_clean "$root"
 for helper in ubus jsonfilter; do
     grep -v "^$helper " "$manifest" > "$tmp/missing-helper.manifest"
@@ -985,11 +960,10 @@ done
 reject_added_file copy "$preview/usr/bin/deneb-storage-session" "$root/usr/bin/deneb-storage-session" \
     "storage helper outside preview" "unexpected manual storage helper" "$root" "$manifest"
 verifier="$root/usr/sbin/deneb-motion-firmware-verify"
-cp "$tmp/verify" "$verifier"
-expect_fail "receipt writer in RAM" "unexpected installed controller verifier" "$root" "$manifest"
+reject_ram "receipt writer in RAM" "unexpected installed controller verifier" cp "$tmp/verify" "$verifier"
 cp "$tmp/inspect" "$verifier"
 profile_args=(--avr-probe)
-expect_fail "offline verifier in probe" "missing readback-only controller probe" "$root" "$manifest"
+reject_ram "offline verifier in probe" "missing readback-only controller probe"
 cp "$tmp/probe" "$verifier"
 expect_pass "manual AVR readback" "$root" "$manifest"
 "$verifier" --inspect 3<"$hex" | grep -q '^Offline HEX:'
@@ -1002,7 +976,7 @@ for forbidden in --write-flash --cache-fd --baud --reset --session --inspect --p
     fi
 done
 profile_args=(--avr-program)
-expect_fail "probe in programmer build" "missing pinned stock programmer" "$root" "$manifest"
+reject_ram "probe in programmer build" "missing pinned stock programmer"
 cp "$tmp/program" "$verifier"
 expect_pass "supervised stock programmer" "$root" "$manifest"
 "$verifier" --inspect 3<"$hex" | grep -q '^Offline HEX: 71816 data bytes, 281 pages, exclusive end 0x11900$'
@@ -1022,27 +996,22 @@ for op in --program-stock --recover-stock; do
     [[ $status == 2 && $(<"$tmp/program.err") == "Usage: $verifier --inspect | --probe | --program-stock | --recover-stock" ]] || exit 1
 done
 profile_args=(--avr-probe)
-expect_fail "programmer in probe image" "unexpected stock controller programmer" "$root" "$manifest"
+reject_ram "programmer in probe image" "unexpected stock controller programmer"
 profile_args=()
-expect_fail "programmer in default image" "unexpected stock controller programmer" "$root" "$manifest"
+reject_ram "programmer in default image" "unexpected stock controller programmer"
 profile_args=(--avr-program)
-echo '--write-flash' >> "$verifier"
-expect_fail "unrestricted programmer option" "unrestricted controller access in verifier" "$root" "$manifest"
+reject_ram "unrestricted programmer option" "unrestricted controller access in verifier" append_line "$verifier" '--write-flash'
 cp "$tmp/probe" "$verifier"
 profile_args=()
-expect_fail "probe in normal build" "unexpected controller probe" "$root" "$manifest"
+reject_ram "probe in normal build" "unexpected controller probe"
 cp "$tmp/inspect" "$verifier"
-echo '--write-flash' >> "$verifier"
-expect_fail "programmer option in RAM verifier" 'unrestricted controller access in verifier' "$root" "$manifest"
-cp "$tmp/full" "$verifier"
-expect_fail "full controller programmer" 'missing inspection-only controller verifier' "$root" "$manifest"
+reject_ram "programmer option in RAM verifier" 'unrestricted controller access in verifier' append_line "$verifier" '--write-flash'
+reject_ram "full controller programmer" 'missing inspection-only controller verifier' cp "$tmp/full" "$verifier"
 cp "$tmp/inspect" "$verifier"
 inventory="$root/lib/apk/packages/deneb-avr.list"
-chmod +x "$inventory"
-expect_fail "executable AVR inventory" 'invalid AVR package inventory' "$root" "$manifest"
+reject_ram "executable AVR inventory" "$avr_error" chmod +x "$inventory"
 chmod -x "$inventory"
-echo 'exit 0' >> "$inventory"
-expect_fail "extra AVR inventory content" 'invalid AVR package inventory' "$root" "$manifest"
+reject_ram "extra AVR inventory content" "$avr_error" append_line "$inventory" 'exit 0'
 seed_clean "$root"
 reject_added_file copy "$inventory" "$root/lib/apk/packages/other.list" \
     "verifier in another package list" 'controller verifier in startup file' "$root" "$manifest"
@@ -1052,7 +1021,7 @@ for file in etc/{init.d/test,rc.local,rc.d/S50test,crontabs/root,uci-defaults/fi
             lib/preinit/10_bad lib/functions/test lib/helper.sh lib/netifd/proto/test usr/libexec/helper usr/share/hook.lua; do
     echo /usr/sbin/deneb-motion-firmware-verify > "$root/$file"
     if [[ $file == usr/libexec/* ]]; then chmod +x "$root/$file"; fi
-    expect_fail "verifier in ${file#etc/}" 'controller verifier in startup file' "$root" "$manifest"
+    reject_ram "verifier in ${file#etc/}" 'controller verifier in startup file'
     rm "$root/$file"
 done
 reject_added_file link /usr/sbin/deneb-motion-firmware-verify "$root/etc/rc.d/S50test" \
@@ -1066,16 +1035,12 @@ reject_added_file line '/etc/init.d/deneb-controller-receipt boot' "$root/etc/rc
     'controller check named in a RAM image' 'controller check named in another file' "$root" "$manifest"
 reject_added_file link ../init.d/lighttpd "$root/etc/rc.d/S99lighttpd" \
     'unintended web server' 'unexpected startup link for lighttpd' "$root" "$manifest"
-rm "$root/etc/rc.d/S94deneb-printsvc"
-expect_fail 'missing status reader' 'expected a single startup link for deneb-printsvc' "$root" "$manifest"
+reject_ram 'missing status reader' 'expected a single startup link for deneb-printsvc' rm "$root/etc/rc.d/S94deneb-printsvc"
 
 # Run one mutation in isolation against the default RAM profile.
 reject_in_clean() {
-    local label=$1 pattern=$2
-    shift 2
     seed_clean "$root"
-    "$@"
-    expect_fail "$label" "$pattern" "$root" "$manifest"
+    reject_ram "$@"
 }
 
 reject_in_clean 'unrestricted print service' 'missing status-only RAM monitor' \
@@ -1084,12 +1049,11 @@ reject_in_clean 'missing guided checks' 'missing status-only RAM monitor' \
     sed -i '/ram-check result=/d' "$root/usr/bin/deneb-ui"
 seed_clean "$root"
 echo bad > "$root/usr/share/deneb/motion-controller/stock/cygnus-marlin.hex"
-expect_fail 'modified controller image' 'missing or changed motion-controller/stock/cygnus-marlin.hex' "$root" "$manifest"
+reject_ram 'modified controller image' 'missing or changed motion-controller/stock/cygnus-marlin.hex'
 seed_clean "$root"
 sed '/^deneb-ui /d' "$manifest" > "$tmp/incomplete"
 expect_fail 'missing package' 'required package missing from manifest: deneb-ui' "$root" "$tmp/incomplete"
-mkdir "$root/etc/deneb/tls"
-expect_fail 'baked-in TLS identity' 'preinstalled Web TLS' "$root" "$manifest"
+reject_ram 'baked-in TLS identity' 'preinstalled Web TLS' mkdir "$root/etc/deneb/tls"
 rmdir "$root/etc/deneb/tls"
 # A key parser names the PEM label with no key after it. A key with its
 # body line fails anywhere, also inside a program.
@@ -1101,12 +1065,12 @@ printf -- '%sBEGIN PRIVATE KEY%s\n' "$dash" "$dash" > "$root/usr/share/label-onl
 expect_pass 'key parser library' "$root" "$manifest"
 for label in 'EC PRIVATE KEY' 'PRIVATE KEY' 'OPENSSH PRIVATE KEY'; do
     printf -- '%sBEGIN %s%s\n%s\n' "$dash" "$label" "$dash" "$body" > "$root/usr/share/stray"
-    expect_fail "baked-in $label" 'baked-in private key: /usr/share/stray' "$root" "$manifest"
+    reject_ram "baked-in $label" 'baked-in private key: /usr/share/stray'
 done
 printf -- '%sBEGIN RSA PRIVATE KEY%s\nProc-Type: 4,ENCRYPTED\n' "$dash" "$dash" > "$root/usr/share/stray"
-expect_fail 'baked-in encrypted key' 'baked-in private key: /usr/share/stray' "$root" "$manifest"
+reject_ram 'baked-in encrypted key' 'baked-in private key: /usr/share/stray'
 printf '\177ELF\0%sBEGIN EC PRIVATE KEY%s\r\n%s\n\0' "$dash" "$dash" "$body" > "$root/usr/share/stray"
-expect_fail 'key inside a program' 'baked-in private key: /usr/share/stray' "$root" "$manifest"
+reject_ram 'key inside a program' 'baked-in private key: /usr/share/stray'
 rm "$root/usr/share/stray" "$root/usr/share/label-only" "$root/usr/lib/libkeyparser.so"
 mkdir -p "$root/etc/dropbear"
 reject_added_file empty '' "$root/etc/dropbear/dropbear_ed25519_host_key" \
@@ -1133,7 +1097,7 @@ mv "$tmp/linked-keys" "$tmp/linked-apk/keys"
 reject_added_file link "$tmp/linked-apk" "$root/etc/apk" \
     'linked package manager directory' 'linked package key directory: /etc/apk/keys' "$root" "$manifest"
 echo test > "$root/etc/deneb/lighttpd.conf"
-expect_fail 'replaced HTTPS config' 'changed HTTPS service' "$root" "$manifest"
+reject_ram 'replaced HTTPS config' 'changed HTTPS service'
 reject_in_clean "missing redirect" "missing built-in Web redirect" cp "$tmp/wpa_clean" "$root/usr/sbin/lighttpd"
 reject_in_clean 'absent TLS module' 'missing Web TLS runtime' rm "$root/usr/lib/lighttpd/mod_mbedtls.so"
 seed_clean "$root"
@@ -1173,18 +1137,16 @@ reject_in_clean "empty root password" "does not have a valid non-empty crypt pas
 # Every image must carry the first-boot step for the printer's ID and
 # name as it is in the repository, and no ID of its own.
 seed_clean "$root"
+identity_error='missing or changed first-boot printer ID and name'
 first_boot="$root/etc/uci-defaults/20-deneb-identity"
-echo '# changed' >> "$first_boot"
-expect_fail "changed first-boot ID and name" "missing or changed first-boot printer ID and name" "$root" "$manifest"
-rm "$first_boot"
-expect_fail "no first-boot ID and name" "missing or changed first-boot printer ID and name" "$root" "$manifest"
-ln -s "$script_dir/files/etc/uci-defaults/20-deneb-identity" "$first_boot"
-expect_fail "linked first-boot ID and name" "missing or changed first-boot printer ID and name" "$root" "$manifest"
+reject_ram "changed first-boot ID and name" "$identity_error" append_line "$first_boot" '# changed'
+reject_ram "no first-boot ID and name" "$identity_error" rm "$first_boot"
+reject_ram "linked first-boot ID and name" "$identity_error" ln -s "$script_dir/files/etc/uci-defaults/20-deneb-identity" "$first_boot"
 seed_clean "$root"
 for option in 'ultimaker host_guid' 'deneb guid'; do
     config="$root/etc/config/${option% *}"
     printf "config test\n\toption %s '00000000-0000-0000-0000-021122334455'\n" "${option#* }" > "$config"
-    expect_fail "ID in ${option% *} settings" "printer ID in the image: /etc/config/${option% *}" "$root" "$manifest"
+    reject_ram "ID in ${option% *} settings" "printer ID in the image: /etc/config/${option% *}"
     rm "$config"
 done
 

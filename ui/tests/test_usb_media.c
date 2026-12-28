@@ -863,8 +863,7 @@ static void check_text_import(void)
     put_text("eth.txt", "ip=192.0.2.80\n");
 
     /* Both network files, read whole through a read-only mount. */
-    fresh_child(ROOT);
-    assert(read_text("wifi.txt", &reply) == USB_IMPORT_OK && reply.length == sizeof(wifi) - 1);
+    EXPECT_AFTER(fresh_child(ROOT), read_text("wifi.txt", &reply) == USB_IMPORT_OK && reply.length == sizeof(wifi) - 1);
     assert(!memcmp(reply.data, wifi, reply.length));
     expect_unmounted(fds, true);
     EXPECT_AFTER(fresh_child(ROOT), read_text("eth.txt", &reply) == USB_IMPORT_OK && reply.length == 14);
@@ -935,8 +934,7 @@ static void check_text_import(void)
     assert(usb_import_text("absent.txt", text, sizeof(text), &length) == USB_IMPORT_NO_FILE &&
            !text_pending);
     assert(usb_import_text("../secret", text, sizeof(text), &length) == USB_IMPORT_INVALID);
-    assert(usb_import_text("wifi.txt", text, USB_IMPORT_TEXT_MAX, &length) == USB_IMPORT_FAILED);
-    assert(open_fds() == fds);
+    EXPECT_RESULT(usb_import_text("wifi.txt", text, USB_IMPORT_TEXT_MAX, &length), USB_IMPORT_FAILED, open_fds() == fds);
 
     FOR_EACH_TEXT(file_entry, "wifi.txt", "eth.txt", "limit.txt", "large.txt", "../secret",
                               "outside.txt", "inside.txt", "fifo.txt")

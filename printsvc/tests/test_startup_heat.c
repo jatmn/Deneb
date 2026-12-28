@@ -124,8 +124,7 @@ static void check_ready_and_stop(void)
         fake_turn(&f, &svc, 10);
     for (size_t i = 0; i < sizeof(questions) / sizeof(questions[0]); ++i)
         assert(!fake_send(&svc, questions[i], reply, sizeof(reply)));
-    assert(f.count == from && svc.status.state == DENEB_PRINT_STATE_IDLE);
-    assert(!svc.startup_status_probe_pending);
+    EXPECT_FLAG(f.count == from && svc.status.state == DENEB_PRINT_STATE_IDLE, true, !svc.startup_status_probe_pending);
     assert(!fake_send(&svc, "GCODE<[\"M104 S180\"]", reply, sizeof(reply)));
     for (int i = 0; i < 1000; ++i)
         fake_turn(&f, &svc, 10);

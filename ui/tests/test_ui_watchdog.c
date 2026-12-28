@@ -13,8 +13,7 @@ ssize_t test_sendto(int fd, const void *buf, size_t len, int flags,
 {
     const struct sockaddr_un *addr = (const struct sockaddr_un *)to;
     assert(size == sizeof(*addr) && addr->sun_family == AF_UNIX);
-    assert(!strcmp(addr->sun_path, "/dev/log"));
-    assert((fcntl(fd, F_GETFL) & O_NONBLOCK) && (fcntl(fd, F_GETFD) & FD_CLOEXEC));
+    EXPECT_STRING(addr->sun_path, "/dev/log", (fcntl(fd, F_GETFL) & O_NONBLOCK) && (fcntl(fd, F_GETFD) & FD_CLOEXEC));
     char message[80];
     int length = snprintf(message, sizeof(message), "deneb-ui[%d]: main loop stalled for at least 3 s",
                           (int)getpid());
@@ -62,7 +61,6 @@ int main(void)
     EXPECT_AFTER(ui_watchdog_stop(), wake == -1);
     char buf[2];
     assert(read(notified[0], buf, sizeof(buf)) == 1);
-    close(notified[0]);
-    close(notified[1]);
+    close_fixture_pair(notified);
     return 0;
 }

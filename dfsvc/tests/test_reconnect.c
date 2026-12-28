@@ -176,8 +176,7 @@ int main(void)
     /* Connected loop deadline calculation, idle wait, and ZMQ command wakeup. */
     assert(next_connected_wait_ms(1000, 6000, 11000, 1000, DF_STATE_CONNECTED, 1000) == 5000);
     assert(next_connected_wait_ms(1000, 6000, 3500, 1000, DF_STATE_CONNECTED, 1000) == 2500);
-    int sv[2];
-    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    FIXTURE_SOCKET_PAIR(sv, SOCK_STREAM);
     ws_client_t idle_ws = {0};
     mbedtls_ssl_init(&idle_ws.ssl);
     idle_ws.net.fd = sv[0];
@@ -230,8 +229,7 @@ int main(void)
     expect_reply(output, bridge);
 
     mbedtls_ssl_free(&idle_ws.ssl);
-    close(sv[0]);
-    close(sv[1]);
+    close_fixture_pair(sv);
 
     /* Failed status-file write must not be cached; subsequent publish must retry. */
     {

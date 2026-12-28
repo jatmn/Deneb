@@ -202,8 +202,7 @@ static void check_languages(const char *locales)
         lv_obj_t *name = find_label(top, "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
         lv_obj_t *note = find_label(top, locale_get("network.replace_wifi"));
         lv_obj_t *cancel = find_label(top, locale_get("print.cancel"));
-        assert(name && note && cancel);
-        assert(lv_obj_get_y2(name) < lv_obj_get_y(note));
+        EXPECT_FLAG(name && note && cancel, true, lv_obj_get_y2(name) < lv_obj_get_y(note));
         assert(lv_obj_get_y2(note) < lv_obj_get_y(lv_obj_get_parent(cancel)));
         for (int mode = 2; mode <= 3; mode++) {
             char text[128];

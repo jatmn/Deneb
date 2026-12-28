@@ -81,22 +81,22 @@ wait_for_stock_api_ready "stock-api-ready"
 EOF
 }
 
+# Paths that the audit checks for existence or for unwanted dependencies.
+# Keep source and staged names relative to the fixture being populated.
+placeholder_files() (
+    cd "$1" || exit 1
+    shift
+    touch "$@"
+)
+
 write_valid_package() {
     root="$1"
     mkdir -p "$root/deneb-printsvc-macros"
-    touch "$root/deneb-printsvc" \
-        "$root/deneb-dfsvc" \
-        "$root/digitalfactory.init" \
-        "$root/deneb-printsvc-smoke-verify" \
-        "$root/deneb-printsvc-smoke-compare" \
-        "$root/deneb-printsvc-smoke-selftest" \
-        "$root/deneb-printsvc-cli-selftest" \
-        "$root/deneb-printsvc-init-selftest" \
-        "$root/deneb-printsvc-native-audit" \
-        "$root/deneb-printsvc-native-audit-selftest" \
-        "$root/deneb-printsvc-integration-audit" \
-        "$root/LVGL_LICENSE_TLSF.txt" \
-        "$root/LODEPNG_LICENSE.txt"
+    placeholder_files "$root" deneb-printsvc deneb-dfsvc digitalfactory.init \
+        deneb-printsvc-smoke-verify deneb-printsvc-smoke-compare deneb-printsvc-smoke-selftest \
+        deneb-printsvc-cli-selftest deneb-printsvc-init-selftest \
+        deneb-printsvc-native-audit deneb-printsvc-native-audit-selftest deneb-printsvc-integration-audit \
+        LVGL_LICENSE_TLSF.txt LODEPNG_LICENSE.txt
     write_smoke_tools "$root" ""
     printf '%s\n' '#!/bin/sh' '# DENEB_COORDINATOR_DISABLED' > "$root/deneb-runtime-inventory"
     cat > "$root/manifest.txt" <<'EOF'
@@ -244,15 +244,9 @@ API_SOCK=/var/run/deneb-api.sock
 procd_open_instance web
 EOF
 
-    # These paths only need to exist or be free of disallowed dependencies.
-    touch "$root/web/src/df_bridge.h" "$root/dfsvc/src/main.c" \
-        "$root/ui/src/main.c" "$root/web/src/api_http.c" \
-        "$root/printsvc/init/deneb-printsvc.init" \
-        "$root/web/init/deneb-api.init" "$root/web/init/deneb-mdns.init"
-    touch "$root/ui/src/native_client.c" \
-        "$root/ui/init/deneb-ui.init" \
-        "$root/web/src/native_client.c" \
-        "$root/printsvc/src/native_service.c"
+    placeholder_files "$root" web/src/df_bridge.h dfsvc/src/main.c ui/src/main.c web/src/api_http.c \
+        printsvc/init/deneb-printsvc.init web/init/deneb-api.init web/init/deneb-mdns.init
+    placeholder_files "$root" ui/src/native_client.c ui/init/deneb-ui.init web/src/native_client.c printsvc/src/native_service.c
 }
 
 VALID="$TMP_DIR/valid"

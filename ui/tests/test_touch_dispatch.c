@@ -30,8 +30,7 @@ void touch_sound_submit(touch_sound_t gesture)
 
 int __wrap_open(const char *path, int flags, ...)
 {
-    assert(strcmp(path, TOUCH_DEVICE) == 0);
-    assert(flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+    EXPECT_STRING(path, TOUCH_DEVICE, flags == (O_RDONLY | O_NONBLOCK | O_CLOEXEC));
     assert(device_read >= 0);
     int fd = device_read; /* LVGL's evdev reader owns and closes it. */
     device_read = -1;

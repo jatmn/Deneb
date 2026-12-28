@@ -206,8 +206,7 @@ static void test_delayed_commit(void)
     alarm(8);
     assert(deneb_settings_save("deneb.system.language", "deneb.system.language=nl") ==
            DENEB_SAVE_UNCONFIRMED);
-    delay_exit = false;
-    assert(delayed > 0 && waitpid(delayed, NULL, WNOHANG) == 0);
+    EXPECT_AFTER(delay_exit = false, delayed > 0 && waitpid(delayed, NULL, WNOHANG) == 0);
     assert(deneb_background_action_exclusive(DENEB_SETUP_LOCK) < 0);
     /* A plain UCI writer does not know about Deneb's maintenance lock. */
     int delta = open(".uci/deneb", O_RDWR | O_CLOEXEC);
@@ -438,8 +437,7 @@ static void advance_light_startup(void)
 static void check_restored_settings(const char *nozzle_size, const char *command,
                                     int brightness, const char *status)
 {
-    assert(!deneb_setup_active() && screen_mgr_depth() == 2);
-    assert(!strcmp(screen_mgr_current_name(), "status"));
+    EXPECT_FLAG(!deneb_setup_active() && screen_mgr_depth() == 2, true, !strcmp(screen_mgr_current_name(), "status"));
     assert(!light_calls);
     EXPECT_AFTER(advance_light_startup(), light_calls == 1 && !strcmp(light_command[0], command));
 
@@ -592,8 +590,7 @@ static void check_storage_message(deneb_sd_state_t card, const char *message)
 static void test_setup(void)
 {
     check_message("microSD");
-    click(-2, "Language");
-    assert(deneb_setup_active() && !strcmp(screen_mgr_current_name(), "settings.language"));
+    EXPECT_AFTER(click(-2, "Language"), deneb_setup_active() && !strcmp(screen_mgr_current_name(), "settings.language"));
     lv_obj_t *languages = lv_obj_get_child(lv_screen_active(), -1);
     int locked = hold_exclusive(open(DENEB_SETUP_LOCK, O_CREAT | O_RDWR, 0600));
     EXPECT_CLICK(lv_obj_get_child(languages, 1), !strcmp(locale_current(), "en") && !close(locked));
@@ -755,8 +752,7 @@ static void test_invalid_marker(void)
 
     /* A malformed marker triggers setup. Finish must repair it so the next
      * startup can skip the wizard. Reading alone must leave it untouched. */
-    assert(deneb_setup_begin());
-    assert(!stat(path, &st) && st.st_size == 1);
+    EXPECT_FLAG(deneb_setup_begin(), true, !stat(path, &st) && st.st_size == 1);
     click(-1, "Next");
     click(-1, "Next");
     EXPECT_SCREEN(click(-1, "Finish"), setup_complete() && !deneb_setup_active() && !deneb_setup_begin());

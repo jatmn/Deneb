@@ -135,8 +135,7 @@ int main(void)
     assert(send_frame("GCODE<[\"G28\"]", "maintenance active"));
     assert(send_frame("MACRO<{\"macro\":\"init.gcode\"}", "maintenance active"));
     assert(send_frame("JOB<{\"file\":\"part.gcode\"}", "maintenance active"));
-    assert(send_frame("ABORT<{}", "no active print"));
-    assert(!deneb_background_action_seal(lock));
+    EXPECT_FLAG(send_frame("ABORT<{}", "no active print"), true, !deneb_background_action_seal(lock));
     close(lock); /* Even losing the maintenance owner cannot admit new work. */
     assert(deneb_background_action_exclusive(DENEB_MAINTENANCE_LOCK) < 0);
     assert(send_frame("GCODE<[\"M104 S200\"]", "maintenance active"));
@@ -146,8 +145,7 @@ int main(void)
      * leaves the next bytes buffered, then only a partial line remains. */
     assert(ready());
     const char fault[] = "\nError:Thermal";
-    assert(write(wire[1], fault, sizeof(fault) - 1) == sizeof(fault) - 1);
-    assert(!ready());
+    EXPECT_RESULT(write(wire[1], fault, sizeof(fault) - 1), sizeof(fault) - 1, !ready());
     EXPECT_RESULT(deneb_print_service_poll_motion(&svc), 0, !ready());
     EXPECT_RESULT(deneb_print_service_poll_motion(&svc), 0, !ready());
     const char rest[] = " runaway\n";

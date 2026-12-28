@@ -282,8 +282,7 @@ static void history_tests(const deneb_print_history_entry_t *entry)
     assert(!unlink("alias") && !readers);
     stat_error = true;
     assert(deneb_print_history_read_default_array_or_empty(out, sizeof(out)) == DENEB_HISTORY_UNAVAILABLE);
-    assert(strstr(out, entry->name));
-    assert(deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
+    EXPECT_FLAG(strstr(out, entry->name), true, deneb_print_history_append_entry(DENEB_PRINT_HISTORY_PATH, entry) < 0);
     stat_error = false;
     /* Simulate repeated interrupted writes without assuming ownership of
      * any file the operator already has on the card. */
@@ -489,8 +488,7 @@ static void profile_quota_tests(void)
     put_text(scratch, "wx", "partial");
     for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); ++i) {
         snprintf(path, sizeof(path), "card/" DENEB_MATERIAL_CATALOG_NAME "/%s", others[i]);
-        put_text(path, "wx", "reserved");
-        assert(save_profile(1) < 0); /* A similar prefix alone does not exempt a file. */
+        EXPECT_AFTER(put_text(path, "wx", "reserved"), save_profile(1) < 0); /* A similar prefix alone does not exempt a file. */
         assert(!unlink(path));
     }
     assert(!save_profile(1)); /* Last free entry, even with an interrupted import. */
@@ -605,8 +603,7 @@ int main(void)
     assert(!unlink(RECORD) && !save_profile(2));
     profile_publication_tests();
     EXPECT_AFTER(swap_directory = true, save_profile(7) < 0 && !swap_directory);
-    assert(!rmdir("card/" DENEB_MATERIAL_CATALOG_NAME));
-    assert(!rename("old", "card/" DENEB_MATERIAL_CATALOG_NAME));
+    EXPECT_RESULT(rmdir("card/" DENEB_MATERIAL_CATALOG_NAME), 0, !rename("old", "card/" DENEB_MATERIAL_CATALOG_NAME));
     EXPECT_AFTER(put(RECORD, "foreign"), save_profile(3));
     check_file(RECORD, "foreign");
     assert(!unlink(RECORD) && !rmdir("card/" DENEB_MATERIAL_CATALOG_NAME));

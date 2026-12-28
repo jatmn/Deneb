@@ -1138,8 +1138,7 @@ static void check_import(void)
     assert(reader >= 0 && volume >= 0);
     click(LV_SYMBOL_LEFT);
     EXPECT_SCREEN(finish_copy(NULL), !strcmp(screen_mgr_current_name(), "menu.print") && sent_jobs == before);
-    assert(fcntl(reader, F_GETFD) < 0 && errno == EBADF);
-    assert(fcntl(volume, F_GETFD) < 0 && errno == EBADF);
+    EXPECT_FLAG(fcntl(reader, F_GETFD) < 0 && errno == EBADF, true, fcntl(volume, F_GETFD) < 0 && errno == EBADF);
     assert(!unlink(path));
 
     /* The new copy is a saved job, so it can go. The drive keeps its file. */
@@ -1607,8 +1606,7 @@ static void check_pages(const char *dir)
     for (int i = 0; i < 2; ++i) {
         open_file(blocked[i]);
         observed.plate_id = 43 + i;
-        click(locale_get("print.start"));
-        assert(shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
+        EXPECT_AFTER(click(locale_get("print.start")), shown(locale_get("plate.title")) && !sent_jobs && preview_fd < 0);
         observed.plate_id = 0;
     }
 
