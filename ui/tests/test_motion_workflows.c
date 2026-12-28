@@ -451,8 +451,7 @@ static void test_material_heat(void)
     observed.manual_state = DENEB_MANUAL_RUNNING;
     expect_response(workflow_load_cb, "material.parking");
     observed.nozzle_temp_set = 190;
-    expect_response(workflow_load_cb, "material.heating");
-    assert(workflow_state.moving);
+    EXPECT_AFTER(expect_response(workflow_load_cb, "material.heating"), workflow_state.moving);
     /* With an earlier target still on, the head moves first all the same. */
     observed.material_phase = DENEB_MATERIAL_PHASE_PARK;
     expect_response(workflow_load_cb, "material.parking");
@@ -569,8 +568,7 @@ static void test_material_load_end(bool early, bool stop_too_late)
     observed.material_phase = DENEB_MATERIAL_PHASE_PARK;
     expect_response(workflow_load_cb, "material.parking");
     observed.material_phase = DENEB_MATERIAL_PHASE_NONE;
-    expect_response(workflow_load_cb, "material.moving");
-    assert(material_actions == before);
+    EXPECT_AFTER(expect_response(workflow_load_cb, "material.moving"), material_actions == before);
     observed.material_phase = DENEB_MATERIAL_PHASE_FEED;
     EXPECT_MOTION(workflow_update(), !strcmp(shown_status, "material.load_running"));
     if (early) {
@@ -686,10 +684,9 @@ static void test_material_paused(void)
  * all have to melt. The suggestion is the highest of the three. */
 static void test_material_paused_suggestion(void)
 {
-    static const struct { int old, print, expected; } cases[] = {
+    FOR_FIXTURE_ROWS(i, cases, (static const struct { int old, print, expected; }),
         {0, 190, 205}, {240, 190, 240}, {0, 230, 230}, {240, 230, 240}, {220, 250, 250},
-    };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    ) {
         pause_print();
         observed.change_target = cases[i].print;
         old_temp = cases[i].old;
@@ -789,8 +786,7 @@ static void test_material_ack_requires_token(void)
         material_rc = i ? DENEB_COMMAND_UNCONFIRMED : 0;
         unsigned before = material_actions;
         callbacks[i](NULL);
-        uint64_t request = current_request;
-        assert(workflow_state.moving && workflow_operation_id == request);
+        FIXTURE_RESULT(uint64_t request, current_request, workflow_state.moving && workflow_operation_id == request);
         if (i) { /* a second tap on Load ends the load early */
             EXPECT_AFTER(callbacks[i](NULL), material_actions == before + 1);
         }

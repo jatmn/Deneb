@@ -168,8 +168,7 @@ static const http_request_t request = { .method = "POST", .path = "/api/v1/print
 
 static void expect_reply(int fd, const char *status)
 {
-    char reply[256] = {0};
-    assert(recv(fd, reply, sizeof(reply) - 1, 0) > 0 && !strncmp(reply, "HTTP/1.1 ", 9));
+    FIXTURE_OUTPUT(char reply[256] = {0}, recv(fd, reply, sizeof(reply) - 1, 0) > 0 && !strncmp(reply, "HTTP/1.1 ", 9));
     assert(!status || !strncmp(reply + 9, status, strlen(status)));
     assert(!close(fd));
 }
@@ -228,8 +227,7 @@ static void expect_no_wait(int read)
     int status = send_request("GET /api/v1/printer/status", "");
     int cancel = send_request("PUT /api/v1/print_job/state", "\"abort\"");
     expect_reply(status, "200");
-    expect_reply(cancel, "200");
-    assert(monotonic_ms() - start < 100);
+    EXPECT_AFTER(expect_reply(cancel, "200"), monotonic_ms() - start < 100);
 }
 
 static void *run_api(void *unused)

@@ -166,8 +166,7 @@ static void read_request_frame(int fd, uint8_t *seq_out, uint8_t *body_out, size
 {
     uint8_t hdr[5];
     EXPECT_AFTER(read_exact(fd, hdr, sizeof(hdr)), hdr[0] == 0x1b && hdr[4] == 0x0e);
-    size_t len = ((size_t)hdr[2] << 8) | hdr[3];
-    assert(len >= 1 && len <= 10 + 256);
+    FIXTURE_RESULT(size_t len, ((size_t)hdr[2] << 8) | hdr[3], len >= 1 && len <= 10 + 256);
     uint8_t tail[10 + 256 + 1];
     EXPECT_AFTER(read_exact(fd, tail, len + 1), (checksum(hdr, sizeof(hdr)) ^ checksum(tail, len + 1)) == 0);
     *seq_out = hdr[1];
@@ -560,8 +559,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         expect_request(fd, 1, (uint8_t[]){ 0x01 }, 1);
         EXPECT_WHEN(reset_released_ms >= 0, clock_ms(CLOCK_REALTIME) - reset_released_ms >= 135);
         FIXTURE_OUTPUT(struct termios2 tio, ioctl(fd, TCGETS2, &tio) == 0);
-        unsigned int baud = probe ? 250000 : 115200;
-        assert(tio.c_ispeed == baud && tio.c_ospeed == baud);
+        FIXTURE_RESULT(unsigned int baud, probe ? 250000 : 115200, tio.c_ispeed == baud && tio.c_ospeed == baud);
         expect_request(fd, 2, (uint8_t[]){ 0x01 }, 1);
         reply(fd, 99, (uint8_t[]){ 0x01, 0x00, 8, 'S', 'T', 'K', '5', '0', '0', '_', '2' },
               11, PEER_MATCH);
@@ -746,8 +744,7 @@ static void simulate_bootloader(int fd, sim_mode_t mode, int reset_read_fd,
         int64_t released = read_reset_level(reset_read_fd, '0');
         assert(released - high >= 15 && released - high <= 1000);
         seq = 1;
-        expect_sign_on(fd, &seq, "AVRISP_2", false);
-        assert(clock_ms(CLOCK_REALTIME) - released >= 135);
+        EXPECT_AFTER(expect_sign_on(fd, &seq, "AVRISP_2", false), clock_ms(CLOCK_REALTIME) - released >= 135);
         expect_enter_progmode(fd, &seq);
         expect_signature_reads(fd, &seq, mode == SIM_STOCK_SECOND_IDENTITY ?
                                PEER_WRONG_MODEL : PEER_MATCH);
@@ -781,8 +778,7 @@ static void collect_child(pid_t child, int output_fd, const char *expected, int 
     diagnostic[got] = '\0';
     assert(close(output_fd) == 0);
 
-    int status = 0;
-    assert(waitpid(child, &status, 0) == child);
+    FIXTURE_RESULT(int status, 0, waitpid(child, &status, 0) == child);
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
     bool ok = exact_match ? (strcmp(diagnostic, expected) == 0)
                           : (strstr(diagnostic, expected) != NULL);
@@ -852,8 +848,7 @@ static size_t queued_bytes(int fd)
 /* Leave exactly one byte free so assertion succeeds but release must wait. */
 static size_t prefill_reset_pipe(int reset_pipe[2], uint8_t value)
 {
-    uint8_t fill[4096];
-    memset(fill, value, sizeof(fill));
+    FIXTURE_FILL(uint8_t, fill, 4096, value);
     size_t prefilled = 0;
     for (;;) {
         ssize_t n = write(reset_pipe[1], fill, sizeof(fill));
@@ -1129,8 +1124,7 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
 
     if (attach_reset) {
         if (!expect_session) {
-            char unexpected = 0;
-            assert(read(reset_pipe[0], &unexpected, 1) == 0);
+            FIXTURE_RESULT(char unexpected, 0, read(reset_pipe[0], &unexpected, 1) == 0);
         }
         assert(close(reset_pipe[0]) == 0);
     }
@@ -1139,8 +1133,7 @@ static void run_pty_case_ex(const char *binary, const char *const *extra_args,
     if (master >= 0) {
         struct pollfd pfd = { .fd = master, .events = POLLIN };
         if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
-            char leftover = 0;
-            assert(read(master, &leftover, 1) <= 0);
+            FIXTURE_RESULT(char leftover, 0, read(master, &leftover, 1) <= 0);
         }
         assert(close(master) == 0);
     }
@@ -1271,8 +1264,7 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     assert(symlinkat(".", root, "receipt-dir") == 0);
     run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14);
     EXPECT_RESULT(unlinkat(root, "receipt-dir", 0), 0, mkdirat(root, "receipt-dir", 0700) == 0);
-    const mode_t unsafe[] = { 0720, 0702 };
-    for (size_t i = 0; i < sizeof(unsafe) / sizeof(unsafe[0]); ++i) {
+    FOR_FIXTURE_ROWS(i, unsafe, (const mode_t), 0720, 0702 ) {
         assert(fchmodat(root, "receipt-dir", unsafe[i], 0) == 0);
         run_pty_case(&installed, NULL, SIM_INSTALLED_PREFLIGHT, refused, 14);
     }
@@ -1280,17 +1272,16 @@ static void installed_receipt_tests(const char *binary, const char *hex, const c
     run_pty_case(&installed, NULL, SIM_INSTALLED_FOREIGN_DIR, refused, 14);
     char path[4096];
     fixture_length(path, "%s/receipt-dir/motion-controller-firmware.sha256", dir);
-    static const struct {
+    FOR_FIXTURE_ROWS(i, failures, (static const struct {
         sim_mode_t mode;
         int status;
         const char *message;
-    } failures[] = {
+    }),
         { SIM_INSTALLED_BAD_PADDING, 10, bad_padding },
         { SIM_INSTALLED_BAD_IDENTITY, 5, wrong_signature },
         { SIM_INSTALLED_BAD_LEAVE, 9, bad_reply },
         { SIM_INSTALLED_UART_FAILURE, 15, "Controller UART settings restoration failed\n" },
-    };
-    for (size_t i = 0; i < sizeof(failures) / sizeof(failures[0]); ++i) {
+    ) {
         run_pty_case(&installed, NULL, failures[i].mode, failures[i].message, failures[i].status);
         assert(access(path, F_OK) < 0 && errno == ENOENT);
     }
@@ -1435,20 +1426,19 @@ static void installed_repair_tests(const char *writer, const char *plain,
 
     /* None of these is a confirmed mismatch, or the attempt cannot be
      * recorded. Nothing is written and no attempt is used up. */
-    static const struct {
+    FOR_FIXTURE_ROWS(i, refused, (static const struct {
         repair_faults_t fault;
         const char *fsync_fault;
         int status;
         const char *message;
-    } refused[] = {
+    }),
         { { .changed_read = 400 }, NULL, 19, "Controller readback is not repeatable\n" },
         { { .other_chip = 1 }, NULL, 5, wrong_signature },
         { { .other_chip = 2 }, NULL, 5, wrong_signature },
         { { .silent_session = 2 }, NULL, 6, timeout_message },
         { { 0 }, "file", 21, "Cannot record the controller write attempt\n" },
         { { 0 }, "1", 21, "Cannot record the controller write attempt\n" },
-    };
-    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i) {
+    ) {
         run_repair(binary, write, hex, dir, refused[i].fsync_fault, refused[i].fault,
                    refused[i].message, refused[i].status);
         assert(repair.programs == 0 && repair.leaves == 0 && count_marks(root) == 0);
@@ -1478,10 +1468,10 @@ static void installed_repair_tests(const char *writer, const char *plain,
     assert(memcmp(flash, carried, sizeof(carried)) == 0 && unlink(receipt) == 0);
 
     /* Cut the power, then start again: check, repair if needed, receipt. */
-    static const struct {
+    FOR_FIXTURE_ROWS(i, cuts, (static const struct {
         repair_faults_t fault;
         const char *differs;    /* NULL: the application is complete. */
-    } cuts[] = {
+    }),
         { { .cut_program = 1 }, "Flash mismatch at byte 0x00000\n" },
         { { .cut_read = 2 * REPAIR_PAGES + 1 }, "Flash mismatch at byte 0x00000\n" },
         { { .cut_program = 140 }, "Flash mismatch at byte 0x00000\n" },
@@ -1489,8 +1479,7 @@ static void installed_repair_tests(const char *writer, const char *plain,
         { { .cut_read = 2 * REPAIR_PAGES + 100 }, "Flash mismatch at byte 0x00000\n" },
         { { .cut_program = REPAIR_PAGES + 1 }, "Flash mismatch at byte 0x00080\n" },
         { { .cut_leave = 1 }, NULL },
-    };
-    for (size_t i = 0; i < sizeof(cuts) / sizeof(cuts[0]); ++i) {
+    ) {
         memcpy(flash, other, sizeof(flash));
         run_repair(binary, write, hex, dir, NULL, cuts[i].fault, "", POWER_CUT);
         assert(access(receipt, F_OK) < 0 && errno == ENOENT);
@@ -1747,11 +1736,10 @@ int main(int argc, char **argv)
     expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_PROGRAM_REQUIRED);
 
     /* A receipt for the old image cannot survive either failed write. */
-    static const struct { sim_mode_t mode; const char *message; int code; } failures[] = {
+    FOR_FIXTURE_ROWS(i, failures, (static const struct { sim_mode_t mode; const char *message; int code; }),
         {SIM_WRITE_DISCONNECT_MIDWRITE, "Controller disconnected\n", 7},
         {SIM_WRITE_PROGRAM_FAIL, "Controller flash programming failed\n", 13}
-    };
-    for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
+    ) {
         write_image(cache_path, hash, strlen(hash));
         expect_receipt(image_path, cache_path, hash, DENEB_MOTION_FW_CACHE_MATCH);
         run_socket_session(binary, write_cache_args, image_path, cache_path,

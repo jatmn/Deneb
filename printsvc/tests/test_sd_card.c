@@ -629,8 +629,7 @@ static void check_acceptance(void)
     assert(deneb_sd_acquire_ready(&background) == DENEB_SD_LEASE_UNAVAILABLE);
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     assert(prepare_with_cid('a') == DENEB_SD_READY);
-    const mode_t insecure[] = {0644, 0640, 0604, 0610, 0601, 0666};
-    for (size_t i = 0; i < sizeof(insecure) / sizeof(insecure[0]); ++i) {
+    FOR_FIXTURE_ROWS(i, insecure, (const mode_t), 0644, 0640, 0604, 0610, 0601, 0666) {
         EXPECT_RESULT(chmod(SD_RECEIPT, insecure[i]), 0, deneb_sd_prepare() == DENEB_SD_UNKNOWN);
         assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     }
@@ -800,8 +799,7 @@ static void check_replacement(void)
     identity(CID, 'c');
     token = deneb_sd_offer_replacement();
     EXPECT_AFTER(identity(SD_RECEIPT, 'd'), token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
-    field_t saved;
-    assert(!receipt_field(saved) && saved[0] == 'd');
+    FIXTURE_OUTPUT(field_t saved, !receipt_field(saved) && saved[0] == 'd');
     identity(SD_RECEIPT, 'a');
     token = deneb_sd_offer_replacement();
     EXPECT_AFTER(swap_during_write = 1, token && deneb_sd_accept_replacement(token) == DENEB_SD_UNKNOWN);
@@ -860,9 +858,8 @@ static void check_split_unavailable(void)
     EXPECT_RESULT(deneb_sd_acquire_ready(&lease), DENEB_SD_LEASE_UNAVAILABLE, lease.lock == -1 && lease.volume == -1);
 }
 
-static void *check_pending_marker(void *unused)
+static void *check_pending_marker(void *unused STUB_UNUSED)
 {
-    (void)unused;
     assert(layout_marker(makedev(179, 0)) == MARKER_UNKNOWN);
     return NULL;
 }
@@ -958,9 +955,8 @@ static void check_held_marker(void)
 }
 
 /* Let the card answer soon after its next reader has arrived. */
-static void *answer_late(void *unused)
+static void *answer_late(void *unused STUB_UNUSED)
 {
-    (void)unused;
     assert(await_marker_reader() > 0);
     usleep(100000);
     atomic_store(marker_gate, 0);
@@ -1141,8 +1137,7 @@ static void check_mount(void)
     fat_only = false;
     assert(tried[0] == 5 && tried[1] == 2 && mounted == makedev(179, 2));
     assert(!access(SD_SPOOL, F_OK) && !access(SD_DATA "/deneb-logs", F_OK));
-    field_t saved;
-    assert(!field(AT_FDCWD, SD_DATA "/keep", saved) && !strcmp(saved, "original"));
+    FIXTURE_OUTPUT(field_t saved, !field(AT_FDCWD, SD_DATA "/keep", saved) && !strcmp(saved, "original"));
     assert(!receipt_field(saved) && saved[0] == 'd');
 
     /* Matching geometry alone does not turn a reused card into a split card. */
@@ -1370,8 +1365,7 @@ static deneb_sd_state_t short_scan(int exclusive, uint64_t bytes, int channel)
 static bool format_fixture(void *ctx, format_step_t step, uint64_t diskseq,
                            const deneb_sd_layout_t *layout)
 {
-    model_t *model = ctx;
-    assert((diskseq == 12 || model->blank) && deneb_background_action_running(SD_LOCK));
+    FIXTURE_RESULT(model_t *model, ctx, (diskseq == 12 || model->blank) && deneb_background_action_running(SD_LOCK));
     assert(deneb_sd_acquire(&(deneb_sd_lease_t)DENEB_SD_LEASE_INIT) < 0);
     assert(layout->log_start == 2048 && layout->log_sectors == 2097152);
     assert(layout->data_start == 2099200 && layout->data_sectors == 5713300);
@@ -1594,8 +1588,7 @@ static void check_accept_stall(void)
     int lock = deneb_sd_format_lock();
     EXPECT_FLAG(lock >= 0 && atomic_load(marker_gate) <= 0, true, atomic_exchange(marker_gate, 0) == -1 && !close(lock));
     alarm(0);
-    field_t saved;
-    assert(model.calls == SD_MOUNT_BOTH + 1 && !receipt_field(saved) && saved[0] == 'a');
+    FIXTURE_OUTPUT(field_t saved, model.calls == SD_MOUNT_BOTH + 1 && !receipt_field(saved) && saved[0] == 'a');
     assert(mounted == makedev(179, 2) && logs == makedev(179, 1));
     assert(!unlink(SD_RECEIPT) && !rename(SD_DATA "/deneb-logs", "./log-fs"));
     assert(!rename(SD_DATA, "./data-fs") && !mkdir(SD_DATA, 0700));
@@ -1757,8 +1750,7 @@ static void check_format(void)
     EXPECT_AFTER(identity(CID, 'e'), deneb_sd_log_partition_current(&lease, log_dir));
     assert(!close(log_dir));
     deneb_sd_release(&lease);
-    field_t saved;
-    assert(!receipt_field(saved) && saved[0] == 'e');
+    FIXTURE_OUTPUT(field_t saved, !receipt_field(saved) && saved[0] == 'e');
 
     assert(!rename(SD_DATA, "./former") && !mkdir(SD_DATA, 0700));
     mounted = logs = 0;
@@ -1829,16 +1821,13 @@ static void check_confirmed_format(void)
     assert(access(SD_DATA "/owner.gcode", F_OK) && !access(SD_SPOOL, F_OK));
     assert(!deneb_sd_acquire(&lease));
     deneb_sd_release(&lease);
-    field_t saved;
-    assert(!receipt_field(saved) && saved[0] == 'a');
+    FIXTURE_OUTPUT(field_t saved, !receipt_field(saved) && saved[0] == 'a');
     confirmed_model = NULL;
 }
 
-static int clean(const char *name, const struct stat *st, int type, struct FTW *walk)
+static int clean(const char *name,
+                 const struct stat *st STUB_UNUSED, int type STUB_UNUSED, struct FTW *walk STUB_UNUSED)
 {
-    (void)st;
-    (void)type;
-    (void)walk;
     return remove(name);
 }
 

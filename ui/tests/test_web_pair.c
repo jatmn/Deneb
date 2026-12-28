@@ -222,14 +222,12 @@ int main(int argc, char **argv)
     screen_mgr_pop();
     hold = false;
     STEP_WHILE(2000, access(DENEB_WEB_PAIR_PATH, F_OK), usleep(1000));
-    RUN_STEPS(20, tick());
-    assert(!find_code(lv_screen_active(), other));
+    EXPECT_AFTER(RUN_STEPS(20, tick()), !find_code(lv_screen_active(), other));
     EXPECT_SCREEN(open_code(code), web_pair_consume(code));
     screen_mgr_pop();
 
     /* A failure in any language shows no code, and the next attempt works. */
-    const char *languages[] = {"en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337"};
-    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
+    FOR_FIXTURE_ROWS(i, languages, (const char *), "en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337") {
         assert(!locale_set(languages[i]));
         assert(!strcmp(locale_get("admin.pair"), "Web UI pairing code") == (i == 0));
         screen_mgr_rebuild_stack();

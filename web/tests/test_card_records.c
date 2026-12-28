@@ -348,8 +348,7 @@ static void check_builtin_list(const char *body)
 static void catalog_response_tests(void)
 {
     const http_request_t req = { .method = "GET" };
-    const int results[] = { DENEB_SD_LEASE_READ_ONLY, DENEB_SD_LEASE_UNAVAILABLE, 0 };
-    for (size_t i = 0; i < sizeof(results) / sizeof(results[0]); ++i) {
+    FOR_FIXTURE_ROWS(i, results, (const int), DENEB_SD_LEASE_READ_ONLY, DENEB_SD_LEASE_UNAVAILABLE, 0 ) {
         lease_error = results[i];
         http_response_t resp;
         api_http_response_init(&resp);
@@ -517,10 +516,9 @@ static void profile_publication_tests(void)
     FOR_EACH_TEXT(path, "usb/sub/a.xml", "usb/sub/b.xml", "usb/sub/c.xml")
         put_text(path, "wx", xml);
     /* No card, failure before the second rename, then an uncertain second save. */
-    const struct { int fail_at, imported; bool uncertain; } attempts[] = {
+    FOR_FIXTURE_ROWS(i, attempts, (const struct { int fail_at, imported; bool uncertain; }),
         {0, 0, false}, {4, 2, false}, {5, 1, true}
-    };
-    for (size_t i = 0; i < sizeof(attempts) / sizeof(*attempts); ++i) {
+    ) {
         int count = 0;
         fail_sync = attempts[i].fail_at;
         ready = fail_sync != 0;

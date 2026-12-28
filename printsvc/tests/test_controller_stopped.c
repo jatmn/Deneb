@@ -297,8 +297,7 @@ static void test_stops_and_reports(void)
         int all = turns - TURNS_AFTER;
         size_t count = f.count;
         unsigned reports = f.reports;
-        double end[3];
-        memcpy(end, f.steps, sizeof(end));
+        FIXTURE_COPY(double, end, 3, f.steps);
         memcpy(want, f.log, sizeof(want));
         fake_stop(&f, &svc);
 

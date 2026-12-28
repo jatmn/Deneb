@@ -79,12 +79,11 @@ int main(void)
         EXPECT_AFTER(sample(bad_input, true), !ready());
     }
     /* The same displayed readings can have different CHECK_COLD results. */
-    const char *rounded[] = {
+    FOR_FIXTURE_ROWS(i, rounded, (const char *),
         "T0:49.96/0@0 B49.96/0@0\n",
         "T0:50.04/0@0 B49.96/0@0\n",
         "T0:49.96/0@0 B50.04/0@0\n"
-    };
-    for (size_t i = 0; i < sizeof(rounded) / sizeof(*rounded); i++) {
+    ) {
         char payload[1536];
         sample(rounded[i], true);
         assert(deneb_status_serialize_payload(&svc.status, payload, sizeof(payload)) > 0);

@@ -21,11 +21,9 @@
  * and readback operations use ordinary files under the temporary root. */
 static int acquired, released, checks, stale_at;
 static bool ready = true;
-bool __wrap_deneb_sd_log_partition_current(const deneb_sd_lease_t *lease, int logs)
+bool __wrap_deneb_sd_log_partition_current(const deneb_sd_lease_t *lease STUB_UNUSED, int logs STUB_UNUSED)
 {
     /* This fixture uses one filesystem. test_sd_card covers split media. */
-    (void)lease;
-    (void)logs;
     abort();
 }
 #ifndef DENEB_STORAGE_SESSION
@@ -304,20 +302,16 @@ static void session_tests(void)
     assert(!bytes(orphan) && !unlink(orphan));
     /* A direct append is already visible before even its first sync. */
     off_t length = bytes(CURRENT);
-    expect_probe_failure(1, "log_probe=unconfirmed\n");
-    assert(bytes(CURRENT) == length + probe_size);
+    EXPECT_AFTER(expect_probe_failure(1, "log_probe=unconfirmed\n"), bytes(CURRENT) == length + probe_size);
     replace_log = true;
-    expect_probe_failure(0, "log_probe=unconfirmed\n");
-    assert(!bytes(CURRENT) && !unlink("old.log"));
+    EXPECT_AFTER(expect_probe_failure(0, "log_probe=unconfirmed\n"), !bytes(CURRENT) && !unlink("old.log"));
     EXPECT_AFTER(replace_log = false, !attempt() && !bytes(CURRENT) && !unlink(CURRENT));
     replace_dir = true;
-    expect_probe_failure(0, "log_probe=unconfirmed\n");
-    assert(access(CURRENT, F_OK));
+    EXPECT_AFTER(expect_probe_failure(0, "log_probe=unconfirmed\n"), access(CURRENT, F_OK));
     assert(!rmdir(LOGS) && !rename("old-dir", LOGS));
     replace_dir = false;
     stale_at = checks + 2;
-    expect_probe_failure(0, "log_probe=unconfirmed\n");
-    assert(!ready);
+    EXPECT_AFTER(expect_probe_failure(0, "log_probe=unconfirmed\n"), !ready);
     ready = true;
     EXPECT_AFTER(syncs = 0, attempt() && syncs == 3 && contains(CURRENT, "event=storage_probe"));
     assert(!unlink(CURRENT));
@@ -554,8 +548,7 @@ static void queue_recovery(void)
     /* A rejected packet must leave this same status eligible immediately.
      * A successful retry must restore the usual heartbeat suppression. */
     before = sends;
-    const unsigned expected_sends[] = {1, 2, 3, 3};
-    for (size_t i = 0; i < sizeof(expected_sends) / sizeof(*expected_sends); ++i) {
+    FOR_FIXTURE_ROWS(i, expected_sends, (const unsigned), 1, 2, 3, 3) {
         drop_next = i < 2;
         EXPECT_AFTER(deneb_diagnostics_log_status(&status, 0), !drop_next && sends == before + expected_sends[i]);
     }
@@ -731,8 +724,7 @@ static void session_tests(void)
     assert(contains(CURRENT, "event=log_open"));
     assert(!unlink(CURRENT));
     /* Each event checks its own lease, including lifecycle events. */
-    int before = acquired;
-    assert(attempt() && acquired == before + 3);
+    FIXTURE_RESULT(int before, acquired, attempt() && acquired == before + 3);
     assert(contains(CURRENT, "event=log_close"));
     assert(!unlink(CURRENT));
 }

@@ -107,8 +107,7 @@ static void check_file_sources(void)
     numbered_files(jobs, MAX_FILES, MAX_FILES + 1, 0666, "", 0);
     assert(!scan_device_files(true) && file_count == MAX_FILES && more_files);
     check_slow_page();
-    print_file_entry_t first[MAX_FILES];
-    memcpy(first, file_entries, sizeof(first));
+    FIXTURE_COPY(print_file_entry_t, first, MAX_FILES, file_entries);
     file_offset = MAX_FILES;
     const int types[] = {DT_UNKNOWN, DT_REG};
     for (int i = 0; i < 2; ++i) {

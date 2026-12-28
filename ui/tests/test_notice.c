@@ -77,8 +77,7 @@ static void test_update_records(int dir)
     /* First start after installation or factory reset: silent. */
     memset(&n, 0x5a, sizeof(n));
     expect_update(dir, "1.0.0", &n, NULL);
-    expect_booted(dir, "1.0.0");
-    assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME));
+    EXPECT_AFTER(expect_booted(dir, "1.0.0"), !exists(dir, DENEB_UPDATE_NOTICE_NAME));
     expect_update(dir, "1.0.0", &n, NULL);
 
     /* A newer image shows one notice naming both versions. */
@@ -86,8 +85,7 @@ static void test_update_records(int dir)
     expect_booted(dir, "1.1.0");
     /* A touchscreen respawn before dismissal shows it again. */
     memset(&n, 0, sizeof(n));
-    expect_update(dir, "1.1.0", &n, "1.0.0");
-    assert(notice_for(dir, "1.1.0", NULL) == 1);
+    EXPECT_AFTER(expect_update(dir, "1.1.0", &n, "1.0.0"), notice_for(dir, "1.1.0", NULL) == 1);
     assert(notice_for(dir, "1.0.0", NULL) == 0);
     /* Without the image's version file nothing is shown or recorded. */
     EXPECT_RESULT(unlinkat(dir, DENEB_IMAGE_VERSION_NAME, 0), 0, deneb_update_notice_read(dir, &n) == 0);
@@ -97,8 +95,7 @@ static void test_update_records(int dir)
     /* Dismissal removes it for good. */
     assert(!deneb_update_notice_dismiss(dir) && !exists(dir, DENEB_UPDATE_NOTICE_NAME));
     assert(!deneb_update_notice_dismiss(dir));
-    expect_update(dir, "1.1.0", &n, NULL);
-    assert(notice_for(dir, "1.1.0", &n) == 0);
+    EXPECT_AFTER(expect_update(dir, "1.1.0", &n, NULL), notice_for(dir, "1.1.0", &n) == 0);
 
     /* Factory reset wipes both files: the next start is a first start. */
     assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));
@@ -115,23 +112,20 @@ static void test_update_records(int dir)
     expect_update(dir, "1.2.0", &n, NULL);
     put(dir, DENEB_BOOTED_VERSION_NAME, "deneb-booted-version 1\nversion=0.9");
     expect_update(dir, "1.2.0", &n, NULL);
-    expect_booted(dir, "1.2.0");
-    assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME));
+    EXPECT_AFTER(expect_booted(dir, "1.2.0"), !exists(dir, DENEB_UPDATE_NOTICE_NAME));
 
     /* Staging files are never read, and removed. */
     put(dir, "." DENEB_BOOTED_VERSION_NAME ".tmp",
         "deneb-booted-version 1\nversion=0.1.0\nend=1\n");
     put(dir, "." DENEB_UPDATE_NOTICE_NAME ".tmp",
         "deneb-update-notice 1\nversion=1.2.0\nprevious=0.1.0\nend=1\n");
-    expect_update(dir, "1.2.0", &n, NULL);
-    assert(!exists(dir, "." DENEB_BOOTED_VERSION_NAME ".tmp"));
+    EXPECT_AFTER(expect_update(dir, "1.2.0", &n, NULL), !exists(dir, "." DENEB_BOOTED_VERSION_NAME ".tmp"));
     assert(!exists(dir, "." DENEB_UPDATE_NOTICE_NAME ".tmp"));
 
     /* A notice for another version is stale: removed, never shown. */
     EXPECT_AFTER(put(dir, DENEB_UPDATE_NOTICE_NAME, "deneb-update-notice 1\nversion=1.1.0\nprevious=1.0.0\nend=1\n"),
         notice_for(dir, "1.2.0", &n) == 0);
-    expect_update(dir, "1.2.0", &n, NULL);
-    assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME));
+    EXPECT_AFTER(expect_update(dir, "1.2.0", &n, NULL), !exists(dir, DENEB_UPDATE_NOTICE_NAME));
 
     /* A crash after the notice but before the version record repeats the
      * step with the same result. */
@@ -141,8 +135,7 @@ static void test_update_records(int dir)
     expect_booted(dir, "1.3.0");
 
     /* An undismissed notice gives way to the next update's notice. */
-    expect_update(dir, "1.4.0", &n, "1.3.0");
-    assert(!deneb_update_notice_dismiss(dir));
+    EXPECT_AFTER(expect_update(dir, "1.4.0", &n, "1.3.0"), !deneb_update_notice_dismiss(dir));
 
     /* An invalid version file or an unreadable directory changes nothing. */
     FOR_EACH_TEXT(rejected,
@@ -166,8 +159,7 @@ static void test_update_records(int dir)
     EXPECT_RESULT(mkdirat(dir, DENEB_IMAGE_VERSION_NAME, 0700), 0, deneb_update_notice_check(dir, &n) == 0);
     assert(!unlinkat(dir, DENEB_IMAGE_VERSION_NAME, AT_REMOVEDIR));
     EXPECT_AFTER(running(dir, "9.9.9"), deneb_update_notice_check(-1, &n) == -1);
-    expect_booted(dir, "1.4.0");
-    assert(!exists(dir, DENEB_UPDATE_NOTICE_NAME));
+    EXPECT_AFTER(expect_booted(dir, "1.4.0"), !exists(dir, DENEB_UPDATE_NOTICE_NAME));
 }
 
 static void send_reply(lv_obj_t *button, int rc, unsigned commands, unsigned closed)
@@ -388,8 +380,7 @@ static void test_plate(void)
 
 int main(void)
 {
-    char tmp[] = "notice-XXXXXX";
-    assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_UPDATE_NOTICE_DIR, 0700));
+    FIXTURE_OUTPUT(char tmp[] = "notice-XXXXXX", mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_UPDATE_NOTICE_DIR, 0700));
     int dir = checked_fd(open(DENEB_UPDATE_NOTICE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     test_update_records(dir);
     assert(!unlinkat(dir, DENEB_BOOTED_VERSION_NAME, 0));

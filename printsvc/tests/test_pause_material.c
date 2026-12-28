@@ -315,7 +315,7 @@ static void finish_and_compare(bool reference)
 
 static void test_same_print(void)
 {
-    static const struct { const char *job, *line; } jobs[] = {
+    FOR_FIXTURE_ROWS(j, jobs, (static const struct { const char *job, *line; }),
         /* Relative extrusion, a slower feeder and another flow */
         {HEAT "M83\nM203 E30\nG0 X90 Y90 Z0.2 F9000\nM221 S85\nG1 X100 E5 F1500\nG1 X110 E5\n"
          MORE("."), "G1 X110 E5"},
@@ -330,8 +330,7 @@ static void test_same_print(void)
          MORE("1"), "G1 X1.5 E5"},
         /* Keep this reference for the interrupted changes below. */
         {JOB, "G1 X110 E10"},
-    };
-    for (size_t j = 0; j < sizeof(jobs) / sizeof(*jobs); ++j) {
+    ) {
         for (change_t kind = NO_CHANGE; kind <= ONLY_HEAT; ++kind) {
             start(jobs[j].job);
             park_after(jobs[j].line);
@@ -475,8 +474,7 @@ static void test_cancelled(void)
         refused(cancel(), "manual operation is not active");
         f.cut = 0;
         check_ended();
-        bool moved = moment == UNLOADING || moment == LOADING;
-        assert(svc.status.needs_load == moved);
+        FIXTURE_RESULT(bool moved, moment == UNLOADING || moment == LOADING, svc.status.needs_load == moved);
         assert(!moved || fabs(f.fed - fed) == 100); /* the rest of the move is dropped */
         complete();
     }
@@ -524,8 +522,7 @@ static void check_fault(const char *detail)
         abort();
     }
     double fed = f.fed;
-    RUN_STEPS(20, turn(100));
-    assert(f.fed == fed && !f.target[0]);
+    EXPECT_AFTER(RUN_STEPS(20, turn(100)), f.fed == fed && !f.target[0]);
     EXPECT_FLAG(!svc.job_active && !svc.gcode_queue_active, true,
         svc.status.manual_state != DENEB_MANUAL_RUNNING && svc.status.manual_state != DENEB_MANUAL_CANCELLING);
     no_resume("no active print", -1);
@@ -573,8 +570,7 @@ static void test_no_replay(void)
     double fed = f.fed;
     assert(!cancel());
     fake_answer(&f, "", 'r', f.next);
-    check_fault("cancelled motion resend refused");
-    assert(f.fed == fed);
+    EXPECT_AFTER(check_fault("cancelled motion resend refused"), f.fed == fed);
 }
 
 /* The head did not arrive in front: the nozzle stays cold. */
@@ -623,11 +619,10 @@ static void test_lost_command(void)
  * change works. */
 static void test_gap(void)
 {
-    static const struct { int seconds; bool cold, ends; } gaps[] = {
+    FOR_FIXTURE_ROWS(i, gaps, (static const struct { int seconds; bool cold, ends; }),
         {1, false, false}, {4, false, false}, {8, false, false}, {30, false, false},
         {1, true, true}, {30, true, true}, {100, false, true},
-    };
-    for (size_t i = 0; i < sizeof(gaps) / sizeof(*gaps); ++i) {
+    ) {
         start_parked();
         heat(230);
         f.each = 40; /* the answers come one after the other */
@@ -686,8 +681,7 @@ static void test_cold(void)
             RUN_UNTIL(svc.status.material_phase == DENEB_MATERIAL_PHASE_FEED, 20);
             broken = true;
             f.current[0] = 160;
-            RUN_STEPS(10, turn(1000));
-            assert(!action("finish", 230));
+            EXPECT_AFTER(RUN_STEPS(10, turn(1000)), !action("finish", 230));
         } else {
             svc.status.head_t_cur = 180;
         }
@@ -711,8 +705,7 @@ static void test_not_recorded(void)
         fake_settings(i / 2 ? "" : FAKE_UNREADABLE);
         uint64_t before_id = svc.status.manual_id;
         refused(action(names[i % 2], 230), "material change not recorded in the settings");
-        RUN_STEPS(20, turn(100));
-        assert(svc.status.manual_id == before_id && !svc.status.needs_load);
+        EXPECT_AFTER(RUN_STEPS(20, turn(100)), svc.status.manual_id == before_id && !svc.status.needs_load);
         assert(svc.park.stage == DENEB_PARK_CHANGING && f.target[0] == 230);
         record_change();
         change(RUN_OUT);

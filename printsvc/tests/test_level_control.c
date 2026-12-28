@@ -156,8 +156,7 @@ int main(void)
     EXPECT_RESULT(deneb_flow_handle_response(&svc.flow, "ok", NULL), 1, !deneb_gcode_control_poll(&svc));
     assert(svc.gcode_queue_index == 2 && deneb_flow_has_pending_barrier(&svc.flow));
     EXPECT_RESULT(deneb_gcode_control_poll(&svc), 0, svc.gcode_queue_index == 2);
-    uint64_t first = svc.status.manual_id;
-    assert(step(&svc, 1, first) < 0);
+    FIXTURE_RESULT(uint64_t first, svc.status.manual_id, step(&svc, 1, first) < 0);
     EXPECT_AFTER(cancel(&svc), !svc.gcode_queue_active && svc.abort_cleanup_pending);
     char frame[1536];
     deneb_backend_status_state_t panel = {0};

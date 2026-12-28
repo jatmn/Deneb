@@ -576,16 +576,15 @@ static void test_setup(void)
     lv_obj_t *languages = lv_obj_get_child(lv_screen_active(), -1);
     int locked = hold_exclusive(open(DENEB_SETUP_LOCK, O_CREAT | O_RDWR, 0600));
     EXPECT_CLICK(lv_obj_get_child(languages, 1), !strcmp(locale_current(), "en") && !close(locked));
-    const struct {
+    FOR_FIXTURE_ROWS(i, failures, (const struct {
         const char *flag, *message;
         bool committed;
-    } failures[] = {
+    }),
         {"fail-set", "Save failed", false}, {"fail-commit", "Save failed", false},
         {"stall-set", "Save failed", false}, {"stall-commit", "Save unconfirmed", false},
         /* Commit can reach storage before the command stops responding. */
         {"stall-after-commit", "Save unconfirmed", true},
-    };
-    for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
+    ) {
         create_flag(failures[i].flag);
         alarm(6);
         send_click(lv_obj_get_child(languages, 1));
@@ -606,8 +605,7 @@ static void test_setup(void)
     check_storage_message(DENEB_SD_CHANGED, "Card changed");
     check_storage_message(DENEB_SD_EMPTY, "cannot prepare");
     inserted = 100;
-    check_storage_message(DENEB_SD_CHANGED, "keep its files");
-    assert(!confirmations);
+    EXPECT_AFTER(check_storage_message(DENEB_SD_CHANGED, "keep its files"), !confirmations);
     supported = true;
     click(-1, "Next");
     check_setup_reformat(true);
@@ -617,8 +615,7 @@ static void test_setup(void)
     click(-1, "Next");
     inserted++;
     click(-3, "Use as is");
-    check_message("Card not accepted");
-    assert(confirmations == 1 && !setup_complete());
+    EXPECT_AFTER(check_message("Card not accepted"), confirmations == 1 && !setup_complete());
     click(-2, "Back");
     click(-1, "Next");
     EXPECT_SCREEN(click(-3, "Use as is"), confirmations == 2 && !setup_complete());
@@ -626,8 +623,7 @@ static void test_setup(void)
     click(-1, "Next");
     check_message("local network");
     check_message("Open Web access lets them enable SSH");
-    check_message("Change the default root password (deneb)");
-    assert(!setup_complete());
+    EXPECT_AFTER(check_message("Change the default root password (deneb)"), !setup_complete());
 
     int lock = hold_exclusive(open(DENEB_SETUP_LOCK, O_CREAT | O_RDWR, 0600));
     EXPECT_SCREEN(click(-1, "Finish"), !setup_complete() && deneb_setup_active());
@@ -692,8 +688,7 @@ static void test_setup(void)
     assert(!unlink("deneb.frame_light") && !unlink(DENEB_FRAME_LIGHT_ENABLED_UCI_KEY));
     assert(!unlink(DENEB_FRAME_LIGHT_BRIGHTNESS_UCI_KEY));
     assert(!unlink("deneb.system.nozzle_size") && !unlink("deneb.system.language"));
-    test_image_maintenance();
-    assert(!setup_complete());
+    EXPECT_AFTER(test_image_maintenance(), !setup_complete());
     EXPECT_AFTER(fresh_process("--defaults"), deneb_setup_begin() && deneb_setup_active());
     check_message("microSD");
     click(-1, "Next");
@@ -769,8 +764,7 @@ int main(int argc, char **argv)
         assert(!deneb_main(1, args) && !restart_mode);
         return 0;
     }
-    char tmp[] = "./setup-XXXXXX";
-    assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
+    FIXTURE_OUTPUT(char tmp[] = "./setup-XXXXXX", mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
     create_uci();
     /* Collect the commit elsewhere after a successful set and commit. */
     EXPECT_AFTER(lose_status = 2,

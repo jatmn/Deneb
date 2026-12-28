@@ -265,8 +265,7 @@ static void check_confirm(deneb_sd_state_t result, const char *outcome)
     hold_format = true;
     send_click(dialog.confirm);
     EXPECT_CLICK(dialog.confirm, status_is("format.running"));
-    STEP_WHILE(2000, !in_format, usleep(1000));
-    assert(in_format && formats == 1);
+    EXPECT_AFTER(STEP_WHILE(2000, !in_format, usleep(1000)), in_format && formats == 1);
     EXPECT_FLAG(deneb_background_action_running(LOCK), true, deneb_background_action_share(LOCK) < 0); /* no job or upload starts */
     int depth = screen_mgr_depth();
     EXPECT_CLICK(dialog.cancel, screen_mgr_depth() == depth && lv_obj_has_state(dialog.cancel, LV_STATE_DISABLED));

@@ -174,8 +174,7 @@ static void test_axis_ends(void)
     expect_at(0, 220, 0);
     /* Other parts of a shortened move stay as they are. */
     assert(command("GCODE<[\"G90\",\"G0 X500 Y12.5 Z-1 F1200\"]") == SHORT);
-    expect_at(223, 12.5, 0);
-    assert(f.feed == 1200);
+    EXPECT_AFTER(expect_at(223, 12.5, 0), f.feed == 1200);
     HOMED(0, "G28 X Y Z");
     assert(command("GCODE<[\"G1 Xnan\"]") == REFUSED && command("GCODE<[\"G1 Yinf\"]") == REFUSED);
     assert(jog('X', -1) == 0);
@@ -193,8 +192,7 @@ static void job(const char *lines)
     for (int i = 0; i < 2000 && svc.status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(&f, &svc, 20);
         if (!strcmp(f.log[f.count - 1], "G0 X105 Y0 F9000")) {
-            expect_at(105, 0, 207);
-            assert(!f.swept);
+            EXPECT_AFTER(expect_at(105, 0, 207), !f.swept);
             parked = true;
         }
     }
@@ -257,11 +255,9 @@ static void test_api_position(void)
 {
     EXPECT_AFTER(power_on(), api("{\"z\":10}") == HOMES);
     HOMED(0, "G28 Z");
-    expect_at(100, 120, 10);
-    assert(f.feed == 9000);
+    EXPECT_AFTER(expect_at(100, 120, 10), f.feed == 9000);
     assert(api("{\"x\":105.25,\"y\":12.345,\"z\":100.004,\"speed\":12.5}") == HOMES);
-    expect_at(105.25, 12.345, 100.004);
-    assert(f.feed == 750);
+    EXPECT_AFTER(expect_at(105.25, 12.345, 100.004), f.feed == 750);
     size_t from = f.count;
     assert(api("{\"x\":-0.0,\"y\":219.999,\"z\":0.05}") == 0);
     expect_at(0, 219.999, 0.05);
@@ -567,8 +563,7 @@ static void test_restart_during_move(void)
             EXPECT_WHEN(homed, command(CENTER) == 0);
             assert(!fake_send(&svc, first, reply, sizeof(reply)));
             RUN_STEPS(turns, fake_turn(&f, &svc, 20));
-            bool busy = svc.gcode_queue_active;
-            assert(busy || turns);
+            FIXTURE_RESULT(bool busy, svc.gcode_queue_active, busy || turns);
             fake_restart(&f);
             size_t from = f.count;
             RUN_STEPS(100, fake_turn(&f, &svc, 20));
@@ -653,8 +648,7 @@ static void test_level(void)
     /* After a restart of the controller the next step is refused. */
     fake_restart(&f);
     run(5);
-    size_t from = f.count;
-    assert(!level(DENEB_BUILDPLATE_LEVEL_STEP_3, id) && f.count == from);
+    FIXTURE_RESULT(size_t from, f.count, !level(DENEB_BUILDPLATE_LEVEL_STEP_3, id) && f.count == from);
     assert(level(DENEB_BUILDPLATE_LEVEL_STEP_1, 0));
     HOMED(from, "G28 Z", "G28 X Y");
     /* Left at the plate, the head does not cross it. */

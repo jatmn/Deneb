@@ -161,8 +161,7 @@ static void fake_run(fake_connect_t *f, const char *line, char *report, size_t s
     if ((letter == 'M' && code == 400) || (letter == 'G' && (code == 28 || code == 92)))
         f->last_e = 0; /* they wait until the moves have ended */
     if (letter == 'G' && code <= 1) {
-        double from[4];
-        memcpy(from, f->pos, sizeof(from));
+        FIXTURE_COPY(double, from, 4, f->pos);
         if (fake_word(line, 'F', &value) && value > 0)
             f->feed = value;
         for (int i = FAKE_X; i <= FAKE_E; ++i) {
@@ -485,8 +484,7 @@ static void fake_start(fake_connect_t *f, deneb_print_service_t *svc)
                           .heard_ms = fake_now_ms};
     deneb_print_service_init(svc);
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
-    svc->serial.fd = wire[0];
-    svc->serial_ready = 1;
+    attach_controller(svc, wire[0]);
     f->fd = wire[1];
 }
 
@@ -548,7 +546,7 @@ static int fake_send(deneb_print_service_t *svc, const char *frame, char *reply,
 
 static void fake_send_ok(deneb_print_service_t *svc, const char *frame)
 {
-    FIXTURE_OUTPUT(char reply[256], !fake_send(svc, frame, reply, sizeof(reply)));
+    assert(!send_ipc_frame(svc, frame));
 }
 
 /* Use the same payload and transition code that the touchscreen reads. */

@@ -445,8 +445,7 @@ static void check_lan_heights(void)
         lv_obj_update_layout(list);
         lv_area_t area;
         EXPECT_AFTER(lv_obj_get_coords(list, &area), area.y2 == 231 && lv_obj_get_scroll_bottom(list) <= 0);
-        int row = n ? lv_obj_get_height(lv_obj_get_parent(item)) : 25;
-        assert(row >= 25 && row <= 34);
+        FIXTURE_RESULT(int row, n ? lv_obj_get_height(lv_obj_get_parent(item)) : 25, row >= 25 && row <= 34);
     }
     assert(!unlink(DENEB_ACTIVITY_PATH));
 }
@@ -1311,8 +1310,7 @@ static void check_material_change(void)
     EXPECT_SCREEN(click(locale_get("material.done")), nozzle_saves == 3 && !*nozzle_guid);
     assert(find_label(lv_screen_active(), locale_get("material.loaded")));
     assert(lv_obj_has_state(visible_button(locale_get("material.load_short")), LV_STATE_DISABLED));
-    expect_proposal(210);
-    assert(material_requests == 17);
+    EXPECT_AFTER(expect_proposal(210), material_requests == 17);
 
     /* Nothing else was selected before this load. Done during it only says
      * that something came out: no print starts until a second one, which names
@@ -1861,8 +1859,7 @@ int main(int argc, char **argv)
     settings_hold("1CBFAEB3-1906-4B26-B2E7-6F777A8C197A", "");
     click(locale_get("material.load_change"));
     atomic_store(&hold_selection, false);
-    expect_proposal(245);
-    assert(atomic_load(&selections) == 2 && !material_requests);
+    EXPECT_AFTER(expect_proposal(245), atomic_load(&selections) == 2 && !material_requests);
     EXPECT_AFTER(set_and_park(245), strcmp(screen_mgr_current_name(), screen_material_workflow.name) == 0);
     lv_obj_t *load = visible_button(locale_get("material.load_short"));
     /* Residual heat and the commanded setpoint alone cannot confirm a probe. */
@@ -1897,8 +1894,7 @@ int main(int argc, char **argv)
     /* The short-move page shares the heater and operation guards. */
     settings_hold("98c05714-bf4e-4455-ba27-57d74fe331e4", "");
     click(locale_get("material.move"));
-    expect_proposal(260);
-    assert(material_requests == 3);
+    EXPECT_AFTER(expect_proposal(260), material_requests == 3);
     adjust_material_target(230);
     expect_proposal(230);
     observed.nozzle_temp_cur = 230.0f;
@@ -1928,16 +1924,15 @@ int main(int argc, char **argv)
     expect_proposal(210);
     atomic_store(&hold_selection, false);
     tick_count(1);
-    expect_proposal(210);
-    assert(material_requests == 7);
+    EXPECT_AFTER(expect_proposal(210), material_requests == 7);
     click(LV_SYMBOL_LEFT);
 
     /* An imported material has its own temperature, within what this page can
      * heat to. While Cura saves a profile, the card is only briefly in use. */
-    static const struct {
+    FOR_FIXTURE_ROWS(i, imported, (static const struct {
         const char *selected, *in_nozzle;
         int temp, busy, reads, shown;
-    } imported[] = {
+    }),
         {imported_guid, "", 240, 0, 1, 240}, {imported_guid, "", 285, 0, 1, DENEB_GCODE_MAX_NOZZLE_TEMP_C},
         {imported_guid, "", 150, 0, 1, DENEB_PRINT_MATERIAL_MIN_MOVE_TEMP_C},
         {imported_guid, "", 240, 2, 3, 240}, {imported_guid, "", 240, 9, 5, 210},
@@ -1945,8 +1940,7 @@ int main(int argc, char **argv)
         {pla_guid, imported_guid, 240, 0, 1, 240}, {pla_guid, imported_guid, 200, 0, 1, 210},
         {pla_guid, imported_guid, 240, 2, 3, 240}, {pla_guid, imported_guid, 240, 9, 5, 210},
         {imported_guid, abs_guid, 240, 0, 1, 250},
-    };
-    for (size_t i = 0; i < sizeof(imported) / sizeof(imported[0]); ++i) {
+    ) {
         settings_hold(imported[i].selected, imported[i].in_nozzle);
         imported_temp = imported[i].temp;
         atomic_store(&card_busy, imported[i].busy);
@@ -1961,12 +1955,10 @@ int main(int argc, char **argv)
 
     /* Neither a missing selection, a free-form type nor an imported
      * identity with no stored temperature can pick a built-in preset. */
-    const char *unknown[] = {"", "PETG", "11111111-0000-0000-0000-000000000001"};
-    for (size_t i = 0; i < sizeof(unknown) / sizeof(unknown[0]); ++i) {
+    FOR_FIXTURE_ROWS(i, unknown, (const char *), "", "PETG", "11111111-0000-0000-0000-000000000001") {
         settings_hold(unknown[i], "");
         click(locale_get("material.load_change"));
-        expect_proposal(210);
-        assert(material_requests == 7);
+        EXPECT_AFTER(expect_proposal(210), material_requests == 7);
         if (i + 1 < sizeof(unknown) / sizeof(unknown[0]))
             click(LV_SYMBOL_LEFT);
     }

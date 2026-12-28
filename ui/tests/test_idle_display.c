@@ -79,10 +79,9 @@ int main(void)
 
     /* A busy or unavailable printer wakes immediately on the next tick
      * and starts a new idle interval before it may dim again. */
-    bool *busy[] = {&blocked, &stopping, &status.has_error, &status.is_paused,
+    FOR_FIXTURE_ROWS(i, busy, (bool *), &blocked, &stopping, &status.has_error, &status.is_paused,
                     &status.is_printing, &status.native_active, &status.native_stop_allowed,
-                    &status.nozzle_temp_missing, &status.bed_temp_missing};
-    for (size_t i = 0; i < sizeof(busy) / sizeof(busy[0]); ++i) {
+                    &status.nozzle_temp_missing, &status.bed_temp_missing) {
         assert(advance(60000) == first);
         EXPECT_AFTER(*busy[i] = true, advance(250) == 0xffff);
         assert(advance(180000) == 0xffff);

@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 const assert = require('node:assert/strict');
+const {reportFailure} = require('./service_fixture.cjs');
 const loadScripts = require('./load_scripts.cjs');
-const {expectNow, expectSettled, expectSequence} = loadScripts;
+const {nextTurn, expectNow, expectSettled, expectSequence} = loadScripts;
 const timers = new Map();
 const sources = [];
 let id = 0;
@@ -61,6 +62,7 @@ async function testStatusFallback() {
     await refused('format', '0'.repeat(32), 502, {outcome: 7}, error => error.outcome === '');
     const updates = [];
     const requests = [];
+    const last = () => updates.at(-1);
     api.onStatus(data => updates.push(data.status));
     api.get = path => {
         assert.equal(path, '/printer');
@@ -86,8 +88,7 @@ async function testStatusFallback() {
     const printing = sources.at(-1);
     printing.onmessage({data: '{"status":"printing","connected":true}'});
     expectNow(() => api.pollStatus(), () => requests.length, 0, 'an active status stream owns display updates');
-    printing.onerror();
-    assert.equal(updates.at(-1), 'offline', 'release old data before the fallback request completes');
+    expectNow(() => printing.onerror(), last, 'offline', 'release old data before the fallback request completes');
     expectNow(() => timer(3000), () => requests.length, 1, 'a broken status stream starts REST fallback');
     requests.shift()({status: 'paused'});
     expectSequence(await Promise.resolve(), () => updates, ['idle', 'printing', 'offline', 'printing', 'offline', 'paused']);
@@ -97,14 +98,14 @@ async function testStatusFallback() {
     requests.pop()({status: 'idle'});
     await newer;
     requests.shift()({status: 'paused'});
-    expectSettled(await older, () => updates.at(-1), 'idle', 'an older fallback reply cannot replace a newer one');
+    expectSettled(await older, last, 'idle', 'an older fallback reply cannot replace a newer one');
     api.disconnectSSE();
     api.get = async () => { throw Error('unavailable'); };
-    expectSettled(await api.pollStatus(), () => updates.at(-1), 'offline', 'REST failure must clear previously live status');
+    expectSettled(await api.pollStatus(), last, 'offline', 'REST failure must clear previously live status');
     api.connectSSE();
     const failed = api.pollStatus();
     sources.at(-1).onmessage({data: '{"status":"paused"}'});
-    expectSettled(await failed, () => updates.at(-1), 'paused', 'a late failure cannot override a new stream');
+    expectSettled(await failed, last, 'paused', 'a late failure cannot override a new stream');
     api.disconnectSSE();
 }
 
@@ -141,8 +142,7 @@ async function testSilentLinkLoss() {
     expectNow(() => next.ping(), () => timer(5000), pending, 'a heartbeat alone cannot confirm status');
     next.onmessage({data: '{"status":"paused"}'});
     requests[0].resolve({ok: true, json: async () => ({status: 'idle'})});
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(updates.at(-1).status, 'paused', 'late fallback cannot undo recovery');
+    expectSettled(await nextTurn(), () => updates.at(-1).status, 'paused', 'late fallback cannot undo recovery');
     next.onmessage({data: '{}'});
     expectNow(() => next.ping(), () => next.closed, true, 'a missing snapshot cannot be covered up by heartbeats');
     timer(3000);
@@ -190,8 +190,7 @@ async function testPageRestore() {
     events.visibilitychange({type: 'visibilitychange'});
     old.onmessage({data: '{"status":"idle","connected":true}'});
     polls[1].resolve({ok: true, json: async () => ({status: 'idle', connected: true})});
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(updates.at(-1).connected, false, 'late events cannot revive stale readings');
+    expectSettled(await nextTurn(), () => updates.at(-1).connected, false, 'late events cannot revive stale readings');
     sources.at(-1).onmessage({data: '{"status":"paused","connected":true}'});
     assert.equal(updates.at(-1).status, 'paused');
     assert.ok(polls[2].signal.aborted);
@@ -200,7 +199,4 @@ async function testPageRestore() {
 
 testStatusFallback().then(testSilentLinkLoss).then(testPageRestore).then(() => {
     console.log('SSE client lifecycle and status fallback passed');
-}).catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-});
+}).catch(reportFailure);

@@ -75,8 +75,7 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
         return 0;
     }
     if (op == GPIO_V2_GET_LINE_IOCTL) {
-        struct gpio_v2_line_request *req = data;
-        assert(fd == 3 && req->num_lines == 1 && req->offsets[0] == 18);
+        FIXTURE_RESULT(struct gpio_v2_line_request *req, data, fd == 3 && req->num_lines == 1 && req->offsets[0] == 18);
         assert(req->config.flags == GPIO_V2_LINE_FLAG_OUTPUT && !req->config.num_attrs);
         ++claims;
         if (busy) return -1;
@@ -90,8 +89,7 @@ static int fake_ioctl(int fd, unsigned long op, void *data)
         return 0;
     }
     assert(op == GPIO_V2_LINE_SET_VALUES_IOCTL);
-    struct gpio_v2_line_values *v = data;
-    assert(v->mask == 1 && v->bits <= 1);
+    FIXTURE_RESULT(struct gpio_v2_line_values *v, data, v->mask == 1 && v->bits <= 1);
     if (logging && v->bits != high) {
         assert(edges < (int)(sizeof(edge_at) / sizeof(edge_at[0])));
         edge_at[edges++] = now;
@@ -176,8 +174,7 @@ static void check_late_wake(int64_t delay, int64_t rise, int pulses)
     assert(edges == 2 * pulses && !high && closed == released + 1 && releases == closed);
     assert(now - start <= 80000000 && edge_at[0] == start && edge_at[2] == start + rise);
     for (int i = 0; i < edges; i += 2) {
-        int64_t k = (edge_at[i + 1] - start - on) / period;
-        assert(edge_at[i + 1] == start + k * period + on);
+        FIXTURE_RESULT(int64_t k, (edge_at[i + 1] - start - on) / period, edge_at[i + 1] == start + k * period + on);
         assert(edge_at[i] >= start + k * period && edge_at[i] < edge_at[i + 1]);
         if (i > 2) assert(edge_at[i] == edge_at[i - 1] - on + period);
     }

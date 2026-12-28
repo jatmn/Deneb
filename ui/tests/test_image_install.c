@@ -283,8 +283,7 @@ static void check_copy_failures(void)
     fail_fd = -1;
     assert(file_size(DENEB_INSTALL_FILE) == 0);
     /* A cancelled copy. */
-    atomic_bool cancel = true;
-    assert(image_install_copy(source, fd, &cancel) == IMAGE_INSTALL_COPY_FAILED);
+    FIXTURE_RESULT(atomic_bool cancel, true, image_install_copy(source, fd, &cancel) == IMAGE_INSTALL_COPY_FAILED);
     assert(file_size(DENEB_INSTALL_FILE) == 0);
     /* Free RAM below the file plus the reserve refuses before any write. */
     memory((used + DENEB_INSTALL_RESERVE) / 1024 - 1);
@@ -468,8 +467,7 @@ static void after_copy(void)
 static void rescan_stick(void)
 {
     send_click(scan_button);
-    STEP_WHILE(5000, atomic_load(&result) == SCANNING, usleep(1000));
-    assert(atomic_load(&result) >= 0);
+    EXPECT_AFTER(STEP_WHILE(5000, atomic_load(&result) == SCANNING, usleep(1000)), atomic_load(&result) >= 0);
     screen_update.refresh();
 }
 

@@ -41,8 +41,7 @@ static void check_history(void)
 int main(void)
 {
     deneb_remote_event_t rows[DENEB_ACTIVITY_ROWS];
-    char root[] = "/tmp/deneb-activity-XXXXXX";
-    assert(mkdtemp(root) && !chdir(root) && !mkdir("tmp", 0700));
+    FIXTURE_OUTPUT(char root[] = "/tmp/deneb-activity-XXXXXX", mkdtemp(root) && !chdir(root) && !mkdir("tmp", 0700));
     deneb_remote_attempt("/api/v1/deneb/admin", "GET", false);
     deneb_remote_attempt("/api/v1/deneb/auth", "POST", false);
     deneb_remote_attempt("/cluster-api/v1/materials/", "POST", false);

@@ -62,8 +62,7 @@ enum { PANEL_FRAME_SIZE = 1536 };
 
 static int panel_read(deneb_backend_status_state_t *panel, size_t capacity)
 {
-    char frame[PANEL_FRAME_SIZE];
-    assert(capacity <= sizeof(frame));
+    FIXTURE_OUTPUT(char frame[PANEL_FRAME_SIZE], capacity <= sizeof(frame));
     FIXTURE_RESULT(int n, deneb_status_serialize_frame(&svc.status, frame, capacity), n > 6 && (size_t)n < capacity);
     assert(!strncmp(frame, "10001<", 6) && frame[n - 1] == '}');
     assert(!deneb_status_state_apply_json_span(panel, NULL, frame + 6, n - 6, NULL, 0, NULL, 0));
@@ -382,8 +381,7 @@ static void check_load_end(void)
 int main(int argc, char **argv)
 {
     assert(argc == 2);
-    char tools[] = "/tmp/deneb-material-nozzle-XXXXXX";
-    assert(mkdtemp(tools) && !setenv("PATH", tools, 1));
+    FIXTURE_OUTPUT(char tools[] = "/tmp/deneb-material-nozzle-XXXXXX", mkdtemp(tools) && !setenv("PATH", tools, 1));
     set_nozzle(tools, "0.4");
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, wire));
     deneb_print_service_init(&svc);

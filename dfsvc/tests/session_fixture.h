@@ -167,8 +167,7 @@ static void run_sessions(const char *port, unsigned count)
         assert(!fclose(fixture_stream(saved[i], "w")));
     assert(!symlink("uci", "hostname") && !symlink("uci", "ip") && !symlink("uci", "awk"));
     strcpy(status_path, "status");
-    create_pair_request();
-    assert(pair_request_is_fresh());
+    EXPECT_AFTER(create_pair_request(), pair_request_is_fresh());
     session_ms = 1000;
     sessions_left = count;
     char *args[] = {"deneb-dfsvc", NULL};

@@ -32,16 +32,14 @@ int main(void)
     /* A long poll crosses the clock wrap. An early wake replaces its
      * deadline before touch or status processing can stall. */
     EXPECT_FLAG(stall_due(&state, start, start + INT32_MAX), false, !stall_due(&state, start + 500, start + 9000));
-    uint32_t early = start + 600;
-    assert(!stall_due(&state, early + 2999, early));
+    FIXTURE_RESULT(uint32_t early, start + 600, !stall_due(&state, early + 2999, early));
     EXPECT_FLAG(stall_due(&state, early + 3000, early), true, !stall_due(&state, early + 63000, early));
 
     /* Progress rearms the observer. A second stall shares the minute
      * throttle, including when the cooldown crosses the tick wrap. */
     state = (stall_t){0};
     assert(stall_due(&state, early + 3000, early));
-    uint32_t resumed = early + 4000;
-    assert(!stall_due(&state, resumed, resumed));
+    FIXTURE_RESULT(uint32_t resumed, early + 4000, !stall_due(&state, resumed, resumed));
     EXPECT_FLAG(stall_due(&state, early + 62999, resumed), false, stall_due(&state, early + 63000, resumed));
 
     assert(pipe(notified) == 0);

@@ -87,8 +87,7 @@ static void check_release_button(void)
 static void scan_and_wait(lv_obj_t *scan)
 {
     send_click(scan);
-    STEP_WHILE(1000, atomic_load(&result) == SCANNING, usleep(1000));
-    assert(atomic_load(&result) != SCANNING);
+    EXPECT_AFTER(STEP_WHILE(1000, atomic_load(&result) == SCANNING, usleep(1000)), atomic_load(&result) != SCANNING);
     screen_update.refresh();
 }
 
@@ -146,8 +145,7 @@ static void check_usb(void)
     write_fixture("other/unrelated", "", 0);
     /* Replace the populated root with an empty one, remove it, then
      * recreate it. Each stable rescan should find zero candidates. */
-    const enum root_change changes[] = {REPLACE, REMOVE, APPEAR};
-    for (size_t i = 0; i < sizeof(changes) / sizeof(*changes); ++i) {
+    FOR_FIXTURE_ROWS(i, changes, (const enum root_change), REPLACE, REMOVE, APPEAR) {
         atomic_store(&change_usb, changes[i]);
         EXPECT_SCREEN(scan_and_wait(scan), atomic_load(&change_usb) == UNCHANGED);
         assert(!strcmp(lv_label_get_text(count), locale_get("update.incomplete")));
@@ -199,8 +197,7 @@ static void check_usb_kinds(void)
 
     /* An old package under the new update name. */
     legacy_package("usb/Deneb.deneb");
-    char notes[120];
-    memset(notes, 'n', sizeof(notes));
+    FIXTURE_FILL(char, notes, 120, 'n');
     write_fixture("usb/notes.txt", notes, sizeof(notes));
 
     screen_mgr_push(&screen_update);
@@ -217,11 +214,10 @@ static void check_usb_kinds(void)
     /* A valid signature is named on its own line, above every refused
      * kind, and the text still fits above the button. */
     int every = 6;
-    const enum install_file_kind all[] = {
+    FOR_FIXTURE_ROWS(i, all, (const enum install_file_kind),
         INSTALL_FILE_DENEB_SIGNED_VALID, INSTALL_FILE_DENEB_BAD_SIGNATURE, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT,
         INSTALL_FILE_STOCK_ULTIMAKER, INSTALL_FILE_RAW_OPENWRT, INSTALL_FILE_LEGACY_DENEB_PACKAGE,
-    };
-    for (size_t i = 0; i < sizeof(all) / sizeof(*all); ++i)
+    )
         every |= 1 << all[i] << KIND_SHIFT;
     assert(scan_result_valid(every));
     atomic_store(&result, every);
@@ -347,8 +343,7 @@ static void check_refusals(void)
     static const struct reset_executor fake = {idle_card, simulate};
     executor = &fake;
     check_button();
-    bool *const blocked[] = {&stopping, &disconnected};
-    for (size_t i = 0; i < sizeof(blocked) / sizeof(*blocked); ++i) {
+    FOR_FIXTURE_ROWS(i, blocked, (bool *const), &stopping, &disconnected) {
         screen_mgr_push(&screen_factory_reset);
         *blocked[i] = true;
         attempt_refused();

@@ -4,8 +4,7 @@
 
 static void publish_request(void *socket, const char *source, const char *target)
 {
-    mp_buf_t key = {0};
-    assert(mp_put_u8(&key, 0x83) == 0);
+    FIXTURE_OUTPUT(mp_buf_t key = {0}, mp_put_u8(&key, 0x83) == 0);
     assert(mp_put_str(&key, "action") == 0);
     assert(mp_put_str(&key, "rpc-request") == 0);
     assert(mp_put_str(&key, "source") == 0);

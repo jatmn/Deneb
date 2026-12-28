@@ -108,19 +108,17 @@ static void test_targets(void)
     set("M142 w100");
     /* In one request these are a queue, but still no use of the heat. */
     EXPECT_AFTER(set("M106 S100\",\"M142 w50"), svc.status.manual_state == DENEB_MANUAL_COMPLETE);
-    expect_off(20 * MINUTE + 20 * STEP, 200, 60);
-    assert(report().heat_off_id > first);
+    EXPECT_AFTER(expect_off(20 * MINUTE + 20 * STEP, 200, 60), report().heat_off_id > first);
     fake_stop(&f, &svc);
 }
 
 /* Off means that the controller says so, whatever got lost on the way. */
 static void test_confirmation(void)
 {
-    static const struct { const char *bad; unsigned lost, unheard; int broken; } trouble[] = {
+    FOR_FIXTURE_ROWS(i, trouble, (static const struct { const char *bad; unsigned lost, unheard; int broken; }),
         {"M140 S0", 0, 0, 1}, {"M104 S0", 0, 0, 3}, {"M140 S0", 1, 0, 0}, {"M104 S0", 2, 0, 0},
         {"M140 S0", 0, 1, 0}, {"M104 S0", 0, 1, 0}, {NULL, 5, 0, 0}, {NULL, 0, 6, 0}
-    };
-    for (size_t i = 0; i < sizeof(trouble) / sizeof(trouble[0]); ++i) {
+    ) {
         start();
         set("M104 S200");
         set("M140 S60");
@@ -305,8 +303,7 @@ static void test_job(void)
 
 int main(void)
 {
-    char dir[] = "./manual-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir) && !setenv("PATH", ".", 1));
+    FIXTURE_OUTPUT(char dir[] = "./manual-XXXXXX", mkdtemp(dir) && !chdir(dir) && !setenv("PATH", ".", 1));
     /* The touchscreen has recorded the unload in the settings. */
     fake_settings(DENEB_PRINT_PROFILE_DEFAULT_MATERIAL_GUID);
     test_targets();

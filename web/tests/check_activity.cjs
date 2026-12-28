@@ -37,8 +37,7 @@ module.exports = async function checkActivity(root, request, web, session) {
 
     const before = fs.readFileSync(file);
     for (const headers of [{}, {Authorization: 'Bearer invalid'}]) {
-        const denied = expectStatus(await request(true, url, 'GET', '', headers), 401);
-        assert.doesNotMatch(denied.data, /events|private/);
+        assert.doesNotMatch(expectStatus(await request(true, url, 'GET', '', headers), 401).data, /events|private/);
     }
     assert.deepEqual(await read(), [
         {group: 'settings', method: 'PUT', denied: true},

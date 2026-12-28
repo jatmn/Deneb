@@ -14,8 +14,7 @@ static char expected[64];
 WRAP_HOST_CALL(void, free, void *ptr)
 {
     if (ptr && ptr == editor) {
-        const char zero[sizeof(expected)] = {0};
-        assert(!memcmp(ptr, zero, sizeof(zero)));
+        FIXTURE_OUTPUT(const char zero[sizeof(expected)] = {0}, !memcmp(ptr, zero, sizeof(zero)));
         editor = NULL;
         field = NULL;
     }

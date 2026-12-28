@@ -84,8 +84,7 @@ static void close_primary(const char *other)
 /* Numbered records of `width` bytes, including the newline. */
 static void write_records(const char *path, unsigned int count, size_t width)
 {
-    char line[1024];
-    assert(width > 8 && width <= sizeof(line));
+    FIXTURE_OUTPUT(char line[1024], width > 8 && width <= sizeof(line));
     FILE *file = fixture_stream(path, "w");
     for (unsigned int i = 0; i < count; i++) {
         memset(line, 'x', width - 1);
@@ -133,8 +132,7 @@ static void test_continuous_rotation(const char *path, const char *archive)
         struct stat previous = log_stat(archive);
         assert(active.st_size > 0 && active.st_size <= LIMIT / 2);
         assert(previous.st_size <= LIMIT / 2);
-        off_t total = active.st_size + previous.st_size;
-        assert(total <= LIMIT);
+        FIXTURE_RESULT(off_t total, active.st_size + previous.st_size, total <= LIMIT);
         if (total > high_water)
             high_water = total;
         if (previous.st_ino != previous_inode) {
@@ -214,8 +212,7 @@ static void test_clip_boundaries(void)
     assert(fputc('\n', sparse) != EOF && fclose(sparse) == 0);
     assert(deneb_diagnostics_log_open(custom) == 0);
     deneb_diagnostics_log_close();
-    off_t size = log_stat(custom).st_size;
-    assert(size > 0 && size < LIMIT);
+    FIXTURE_RESULT(off_t size, log_stat(custom).st_size, size > 0 && size < LIMIT);
     assert(!log_stat("primary/oversized.log" PREVIOUS).st_ino);
     remove_log(custom);
 
@@ -241,18 +238,17 @@ static void test_clip_boundaries(void)
 
 static void test_clip_failure(void)
 {
-    static const struct {
+    FOR_FIXTURE_ROWS(i, cases, (static const struct {
         const char *path;
         unsigned int records;
         int fail_at;
         off_t truncate_to;
-    } cases[] = {
+    }),
         { PRIMARY, 1200, 1, -1 },            /* above 1 MiB, nothing moved */
         { PRIMARY, 900, 200, -1 },           /* part of the kept window moved */
         { PRIMARY, 900, 200, 500000 },       /* moved, then shrunk externally */
         { PRIMARY PREVIOUS, 700, 200, -1 },  /* previous generation */
-    };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    ) {
         write_records(cases[i].path, cases[i].records, 1000);
         pwrite_calls = 0;
         pwrite_fail_at = cases[i].fail_at;
@@ -282,8 +278,7 @@ static void test_clip_failure(void)
 
 static void test_oversize_in_place(void)
 {
-    char line[1000];
-    memset(line, 'x', sizeof(line));
+    FIXTURE_FILL(char, line, 1000, 'x');
     line[sizeof(line) - 1] = '\n';
     FILE *legacy = fixture_stream(PRIMARY, "w");
     EXPECT_RANGE(unsigned int, i, 0, 1200, fwrite(line, 1, sizeof(line), legacy) == sizeof(line));
@@ -365,8 +360,7 @@ static void test_copytruncate_and_short_write(void)
 
 static void test_custom_write_failure(void)
 {
-    const char *path = "primary/custom.log";
-    assert(deneb_diagnostics_log_open(path) == 0);
+    FIXTURE_RESULT(const char *path, "primary/custom.log", deneb_diagnostics_log_open(path) == 0);
     struct rlimit saved = limit_writes(0);
     emit_fault(1, "failed custom fault");
     assert(setrlimit(RLIMIT_FSIZE, &saved) == 0);

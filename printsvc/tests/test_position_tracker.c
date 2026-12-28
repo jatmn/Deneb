@@ -148,8 +148,7 @@ static void model_move(const char *line)
         double top = fmin(fmax(m.real[Z], m.real[Z] + to[Z] - m.planned[Z]), TOP);
         m.counted = fmax(m.counted, m.sound[Z] && m.given[Z] && !m.near[Z] ? top : TOP);
     }
-    bool unsettled[4];
-    memcpy(unsettled, m.near, sizeof(unsettled));
+    FIXTURE_COPY(bool, unsettled, 4, m.near);
     float end[4], before[4];
     memcpy(end, m.at, sizeof(end));
     memcpy(before, m.planned, sizeof(before));
@@ -430,7 +429,7 @@ static void test_leftover_filament(void)
  * first line and takes back with the others. All of it starts at E0 and Z1. */
 static void test_feed_and_retract(void)
 {
-    static const struct { const char *lines[5]; double printed; } jobs[] = {
+    FOR_FIXTURE_ROWS(i, jobs, (static const struct { const char *lines[5]; double printed; }),
         {{"G3 X115 Y10 E5", "G2 X105 Y0 I-5 J-5 E0"}, 1},
         {{"G3 X115 Y10 E5", "G3 X105 Y0 Z3 E0"}, 2},   /* exactly two lines */
         {{"G3 X115 Y10 E5", "G3 X105 Y0 Z2.9 E0"}, 0}, /* only one, which feeds nothing */
@@ -440,8 +439,7 @@ static void test_feed_and_retract(void)
         {{"G3 E5", "G2 J-10430.776 E0", "G0 Z4", "G1 E3"}, 4},
         /* All but one line in 62 of the 5 mm went in, so this is no new filament. */
         {{"G3 E5", "G2 J-10 E0", "G0 Z4", "G1 E4.9"}, 1},
-    };
-    for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
+    ) {
         begin(false);
         for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
             run(prepare[p]);
@@ -455,7 +453,7 @@ static void test_feed_and_retract(void)
 /* Filament that returns with a difference, in one spot at Z1. */
 static void test_tiny_amounts(void)
 {
-    static const struct { const char *lines[10]; double highest; } jobs[] = {
+    FOR_FIXTURE_ROWS(i, jobs, (static const struct { const char *lines[10]; double highest; }),
         /* The last micrometer can count, but not the travel after it. */
         {{"G1 X110 E1", "G1 E0", "G92 E0", "G1 E1.001", "G0 Z203"}, 1},
         {{"G1 X110 E1", "G1 E0", "G1 E1.0009", "G0 Z203"}, 1},
@@ -466,8 +464,7 @@ static void test_tiny_amounts(void)
         {{"G1 X110 E1", "M83", "G0 Z203", "G1 E0.0004", "G1 E0.0004", "G1 E0.0004"}, 203},
         {{"G1 X110 E1", "M83", "G0 Z203", "G1 E0.0008", "G1 E-2", "G1 E2.0008"}, 203},
         {{"G1 X110 E1", "M83", "G0 Z203", "G1 X111 E0.0004"}, 203}, /* a thin line */
-    };
-    for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
+    ) {
         begin(false);
         for (size_t p = 0; p < sizeof(prepare) / sizeof(*prepare); p++)
             run(prepare[p]);
@@ -650,7 +647,7 @@ static void test_arcs(void)
 /* What outlives a job. */
 static void test_tracker(void)
 {
-    static const struct { const char *line; bool same_job, next_job; } cases[] = {
+    FOR_FIXTURE_ROWS(i, cases, (static const struct { const char *line; bool same_job, next_job; }),
         {"M900 K1", false, true}, {"M206 X1", false, true}, {"M206 X0 Y0 Z0", true, true},
         {"M206 X", true, true}, {"M206 X1E1", false, true}, {"M502", false, false},
         {"M12001 X1", false, false}, {"M84 E", true, true}, {"M84", false, true},
@@ -661,8 +658,7 @@ static void test_tracker(void)
         {"G0 X-1", false, true}, {"M104 S200", true, true}, {"G1 X1 Y", false, true},
         {"G2 X115 Y10 I0 J10", true, true}, {"G3 X105 Y0 I5 E1", false, true},
         {"G2 X115 I", false, true},
-    };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+    ) {
         t = (deneb_position_tracker_t){0};
         for (int job = 0; job < 2; job++) {
             deneb_position_tracker_start_job(&t);
@@ -670,8 +666,7 @@ static void test_tracker(void)
                 assert(!deneb_position_tracker_trusted(&t));
                 deneb_position_tracker_sent(&t, prepare[p]);
             }
-            bool trusted = !job || cases[i].next_job;
-            assert(deneb_position_tracker_trusted(&t) == trusted);
+            FIXTURE_RESULT(bool trusted, !job || cases[i].next_job, deneb_position_tracker_trusted(&t) == trusted);
             if (!job) {
                 deneb_position_tracker_sent(&t, cases[i].line);
                 assert(deneb_position_tracker_trusted(&t) == cases[i].same_job);

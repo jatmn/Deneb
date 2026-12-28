@@ -196,14 +196,13 @@ static void check_deneb(void)
 
     /* Both the verdict without a report and the reason printed by the host checkers. */
     struct install_file_report report;
-    const struct { const char *fw, *board, *os, *controller, *reason; } wrong[] = {
+    FOR_FIXTURE_ROWS(i, wrong, (const struct { const char *fw, *board, *os, *controller, *reason; }),
         {"ultimaker_um2-connect", "onion,omega2p", "1.10.0", "2022.4.4", "invalid update metadata"},
         {"onion_omega2p", "ultimaker,um2-connect", "1.10.0", "2022.4.4", "printer profile required"},
         {"ultimaker_um2-connect", "ultimaker,um2-connect", "01.2.3", "2022.4.4", "version components"},
         {"ultimaker_um2-connect", "ultimaker,um2-connect", "1.2", "2022.4.4", "version components"},
         {"ultimaker_um2-connect", "ultimaker,um2-connect", "1.10.0", "2022.4.5", "controller package version"},
-    };
-    for (size_t i = 0; i < sizeof(wrong) / sizeof(*wrong); ++i) {
+    ) {
         signed_update(wrong[i].fw, wrong[i].board, wrong[i].os, wrong[i].controller);
         store_and_expect("wrong.deneb", INSTALL_FILE_DENEB_UNVERIFIED, INSTALL_FILE_WRONG_BOARD_OR_LAYOUT);
         assert(strstr(classify_reason("wrong.deneb", &report), wrong[i].reason));
@@ -212,11 +211,10 @@ static void check_deneb(void)
     /* Signed payload damage, each resealed so that only one check fails:
      * header CRC, kernel CRC, the fwtool CRC itself, SquashFS magic,
      * version and size, and a kernel extent past the filesystem. */
-    const struct { size_t offset; bool header, fwtool; } damage[] = {
+    FOR_FIXTURE_ROWS(i, damage, (const struct { size_t offset; bool header, fwtool; }),
         {35, false, true}, {64, true, true}, {0, true, false}, {68, true, true},
         {68 + 28, true, true}, {68 + 44, true, true}, {15, true, true},
-    };
-    for (size_t i = 0; i < sizeof(damage) / sizeof(*damage); ++i) {
+    ) {
         payload("ultimaker_um2-connect");
         if (damage[i].fwtool)
             data[damage[i].offset] ^= damage[i].offset == 15 ? 0x40 : 1;
@@ -297,7 +295,7 @@ static const char *profile_reason(const char *json)
  * quotes and backslashes, member order and extra members are all valid. */
 static void check_profile(void)
 {
-    static const char *const valid[] = {
+    FOR_FIXTURE_ROWS(i, valid, (static const char *const),
         "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\",\"supported_devices\":"
         "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}",
         /* An escaped quote, then spaced members that must still be found. */
@@ -308,14 +306,13 @@ static void check_profile(void)
         "{\"note\":\"dir\\\\\", \"version\":{\"dist\":\"OpenWrt\", \"board\":\"ultimaker_um2-connect\","
         " \"target\":\"ramips/mt76x8\"}, \"supported_devices\":[\"ultimaker,um2-connect\"],"
         " \"compat_version\":\"1.0\", \"metadata_version\":\"1.1\", \"n\": [1, {\"a\": null}]}",
-    };
-    for (size_t i = 0; i < sizeof(valid) / sizeof(*valid); ++i) {
+    ) {
         const char *reason = profile_reason(valid[i]);
         if (reason)
             fprintf(stderr, "profile %zu: %s\n", i, reason);
         assert(!reason);
     }
-    static const char *const refused[] = {
+    FOR_FIXTURE_ROWS(i, refused, (static const char *const),
         /* Required members only inside a string or a nested object. */
         "{\"note\":\"\\\"metadata_version\\\": \\\"1.1\\\"\",\"compat_version\":\"1.0\",\"supported_devices\":"
         "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}",
@@ -332,8 +329,7 @@ static void check_profile(void)
         "{\"metadata_version\":\"1.1\",\"compat_version\":\"1.0\",\"supported_devices\":"
         "[\"ultimaker,um2-connect\"],\"version\":{\"target\":\"ramips/mt76x8\",\"board\":\"ultimaker_um2-connect\"}}{}",
         "[]",
-    };
-    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
+    ) {
         const char *reason = profile_reason(refused[i]);
         if (!reason || strcmp(reason, "printer profile required"))
             fprintf(stderr, "refused profile %zu: %s\n", i, reason ? reason : "accepted");
@@ -420,12 +416,11 @@ static void check_packages(void)
     /* No script, a nested script, a directory, a bad checksum, an old tar
      * without the ustar magic or a member running past the end are not
      * packages Deneb names. */
-    struct { const char *name; char type; size_t size; bool corrupt, v7; } other[] = {
+    FOR_FIXTURE_ROWS(i, other, (struct { const char *name; char type; size_t size; bool corrupt, v7; }),
         {"readme.txt", '0', 10, false, false}, {"dir/update.sh", '0', 10, false, false},
         {"update.sh", '5', 0, false, false}, {"update.sh", '0', 10, true, false},
         {"update.sh", '0', 10, false, true},
-    };
-    for (size_t i = 0; i < sizeof(other) / sizeof(*other); ++i) {
+    ) {
         reset();
         tar_member(other[i].name, other[i].type, other[i].size, false, other[i].corrupt);
         if (other[i].v7) {
@@ -566,15 +561,14 @@ static void check_usign(void)
     fail_fd = -1;
     assert(!close(fd));
     /* A missing program or a missing or malformed key. */
-    const char *const keys[] = {
+    FOR_FIXTURE_ROWS(i, keys, (const char *const),
         "missing.pub",
         "RWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n",
         "untrusted comment: test key\nRWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2t\n",
         "untrusted comment: test key\nRWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\nx",
         "untrusted comment: test key\nUlcxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr\n",
         "untrusted comment: test key\nRWQxMjM0NTY3OGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2t=\n",
-    };
-    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i) {
+    ) {
         if (i)
             write_text("bad.pub", keys[i]);
         struct install_file_usign broken = {"./usign", i ? "bad.pub" : keys[0], false};

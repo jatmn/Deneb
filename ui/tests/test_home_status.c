@@ -138,12 +138,11 @@ int main(void)
     assert(has_text(lv_screen_active(), locale_get("setup.card_ready")));
     assert(!has_text(lv_screen_active(), locale_get("storage.use")));
     assert(!has_text(lv_screen_active(), locale_get("admin.format")));
-    const screen_ops_t *setup[] = {
+    FOR_FIXTURE_ROWS(i, setup, (const screen_ops_t *),
         &screen_setup_welcome_example, &screen_setup_card_example,
         &screen_replace_card_example, &screen_setup_network_example,
         &screen_setup_unsaved_example,
-    };
-    for (size_t i = 0; i < sizeof(setup) / sizeof(setup[0]); ++i) {
+    ) {
         screen_mgr_replace(setup[i]);
         frame();
     }

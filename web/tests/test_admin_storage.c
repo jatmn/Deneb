@@ -208,8 +208,7 @@ static void check_diagnostics(void)
     http_request_t req = { .method = "GET", .image_https = 1 };
     http_response_t resp;
     api_http_response_init(&resp);
-    char root[] = "logs-XXXXXX";
-    assert(mkdtemp(root) && !chdir(root) && !mkdir(DENEB_SD_LOG_DIR, 0700));
+    FIXTURE_OUTPUT(char root[] = "logs-XXXXXX", mkdtemp(root) && !chdir(root) && !mkdir(DENEB_SD_LOG_DIR, 0700));
     FILE *log = fopen(DENEB_SD_LOG_DIR "/" DENEB_SD_LOG_NAME, "w");
     assert(log && fputs(DENEB_SD_LOG_HEADER "ts=\"t1\" event=log_open component=deneb-printsvc\n", log) >= 0);
     assert(!fclose(log));
@@ -243,8 +242,7 @@ int main(void)
     assert(!mkdir(DENEB_PRINT_JOB_SPOOL_NAME, 0755) && !mkdir(LEFTOVER, 0700));
     assert(!close(open(LEFTOVER "/job", O_CREAT | O_WRONLY, 0600)));
     int upload = hold_exclusive(open(DENEB_PRINT_JOB_SPOOL_NAME, O_RDONLY | O_DIRECTORY));
-    check_storage(258, "{\"free_bytes\":0}");
-    assert(!access(LEFTOVER "/job", F_OK) && !close(upload));
+    EXPECT_AFTER(check_storage(258, "{\"free_bytes\":0}"), !access(LEFTOVER "/job", F_OK) && !close(upload));
     check_storage(258, "{\"free_bytes\":8192}");
     assert(access(LEFTOVER, F_OK) && !rmdir(DENEB_PRINT_JOB_SPOOL_NAME));
     assert(!chdir("..") && !rmdir(root));
@@ -259,14 +257,13 @@ int main(void)
     check_storage(258, NULL);
     /* A refused reading names the card's state for the browser, but not a
      * first card, which the upload itself still accepts. */
-    static const struct { deneb_sd_state_t state; const char *reason; } cards[] = {
+    FOR_FIXTURE_ROWS(i, cards, (static const struct { deneb_sd_state_t state; const char *reason; }),
         {DENEB_SD_UNKNOWN, "unavailable"}, {DENEB_SD_MISSING, "missing"},
         {DENEB_SD_TOO_SMALL, "too_small"}, {DENEB_SD_CHANGED, "changed"},
         {DENEB_SD_READ_ONLY, "read_only"}, {DENEB_SD_NO_VOLUME, "no_volume"},
         {DENEB_SD_EMPTY, "unavailable"}, {DENEB_SD_PREPARING, "unavailable"},
         {DENEB_SD_FIRST_USE, NULL}, {DENEB_SD_READY, NULL},
-    };
-    for (size_t i = 0; i < sizeof(cards) / sizeof(cards[0]); ++i) {
+    ) {
         card = cards[i].state;
         reason = cards[i].reason;
         check_storage(258, NULL);

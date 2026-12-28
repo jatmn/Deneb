@@ -155,10 +155,9 @@ static void reset_dir(void)
 /* Start, progress, completion. The record exists only while the job does. */
 static void test_lifecycle(void)
 {
-    static const deneb_print_state_t endings[] = {
+    FOR_FIXTURE_ROWS(i, endings, (static const deneb_print_state_t),
         DENEB_PRINT_STATE_COMPLETE, DENEB_PRINT_STATE_IDLE, DENEB_PRINT_STATE_ERROR,
-    };
-    for (size_t i = 0; i < sizeof(endings) / sizeof(endings[0]); ++i) {
+    ) {
         reset_dir();
         deneb_print_record_tracker_t t;
         deneb_status_t status;

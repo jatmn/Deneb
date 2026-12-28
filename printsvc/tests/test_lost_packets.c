@@ -411,8 +411,7 @@ static void test_shutdown_after_loss(void)
  * receive buffer behind the requests, and it takes all of them when it is done. */
 static void test_fault_in_long_command(void)
 {
-    static const int seconds[] = {1, 3, 10, 30, 60, 90, 200};
-    for (size_t i = 0; i < sizeof(seconds) / sizeof(seconds[0]); ++i) {
+    FOR_FIXTURE_ROWS(i, seconds, (static const int), 1, 3, 10, 30, 60, 90, 200) {
         trouble.takes = seconds[i] * 1000;
         start();
         start_print();
@@ -433,8 +432,7 @@ static void test_fault_in_long_command(void)
 static void check_fault(void (*reach)(void))
 {
     static const size_t flushed[] = {127, 0, 9};
-    static const char *const commands[] = {"M401", "M104 S0", "M140 S0", "M105"};
-    for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i) {
+    FOR_FIXTURE_ROWS(i, commands, (static const char *const), "M401", "M104 S0", "M140 S0", "M105") {
         size_t size = 1;
         for (size_t hit = 0; hit <= size; ++hit) {
             size_t mix = i + hit;
@@ -480,8 +478,7 @@ static void test_fault(void)
     step = 50;
     for (missing = 0; missing < 3; ++missing)
         check_fault(reach_line);
-    static const unsigned numbers[] = {0, 1, 2, 3, 230};
-    for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); ++i) {
+    FOR_FIXTURE_ROWS(i, numbers, (static const unsigned), 0, 1, 2, 3, 230) {
         first = numbers[i];
         for (early = 0; early < 4; ++early)
             check_fault(reach_start);

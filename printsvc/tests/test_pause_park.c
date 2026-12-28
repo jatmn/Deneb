@@ -534,8 +534,7 @@ static void test_every_line(const char *job, int first)
         check_pause(line < first ? 0 : fmaxf(z, top) + 10, 16.5f);
         /* Cool down completely. The head does not move while it stands. */
         int moves = c.move_count;
-        RUN_STEPS(200, step());
-        assert(c.move_count == moves && c.nozzle < 25);
+        EXPECT_AFTER(RUN_STEPS(200, step()), c.move_count == moves && c.nozzle < 25);
         resume_job();
         c.most_filament = c.job[c.job_lines - 1].to[E];
         EXPECT_AFTER(wait_resumed(), c.nozzle >= 200);
@@ -548,8 +547,7 @@ static void test_prime(void)
 {
     for (size_t i = 0; i < deneb_print_profile_nozzle_choice_count(); i++) {
         nozzle_ratio = strtof(deneb_print_profile_nozzle_choice(i)->size, NULL) / 0.4f;
-        test_every_line(PRIMED(""), 1);
-        assert(!strcmp(reference[11].command, "G0 F9000 X90 Y90 Z0.2"));
+        EXPECT_AFTER(test_every_line(PRIMED(""), 1), !strcmp(reference[11].command, "G0 F9000 X90 Y90 Z0.2"));
         assert(reference[3].to[E] == 7.65f && reference[4].to[E] == 8.5f);
         assert(reference[4].to[Z] == 6 && reference[8].to[Y] == 10);
         assert(reference[8].feedrate == 1200 && reference[9].feedrate == 1200);
@@ -572,7 +570,7 @@ static void test_prime(void)
  * Zero: too little room to clear the part, so the head must not leave it. */
 static void test_lift(void)
 {
-    static const struct { const char *job; float z; } cases[] = {
+    FOR_FIXTURE_ROWS(i, cases, (static const struct { const char *job; float z; }),
         {AT_HEIGHT("192"), 202}, {AT_HEIGHT("198"), 205}, {AT_HEIGHT("201.99"), 205},
         {AT_HEIGHT("202"), 205}, {AT_HEIGHT("202.01"), 0}, {AT_HEIGHT("205"), 0},
         {AFTER("G1 X60 Y50 E1 F1500\n"), 40},
@@ -601,8 +599,7 @@ static void test_lift(void)
         {AFTER("G0 Z0.2\nG1 X60 E8.00217 F1500\nG1 E2.00217\nG0 Z203\nM83\nG1 E6\nM82\n"), 10.2f},
         /* The last micrometer is new or not, but the travel after it feeds nothing. */
         {AFTER("G0 Z0.2\nG1 X60 E8 F1500\nG1 E7\nG92 E0\nG1 E1.001\nG0 Z203\nG0 Z5\n"), 10.2f},
-    };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+    ) {
         start_with_reference(cases[i].job);
         print_lines(reference_lines - 5);
         /* A second and third pause at the same height go no higher. */
@@ -671,12 +668,10 @@ static void test_no_target(void)
     start(HEAT "G0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\nM104 S0\nG0 X90\nG0 X100\nG0 X90\n");
     print_lines(3);
     PAUSE_AND_WAIT();
-    check_pause(15, 0);
-    assert(svc.status.resume_needs_stop);
+    EXPECT_AFTER(check_pause(15, 0), svc.status.resume_needs_stop);
     int moves = c.move_count;
     assert(request("RESUME", reply, sizeof(reply)) < 0 && strstr(reply, "Use Stop"));
-    RUN_STEPS(20, step());
-    assert(c.move_count == moves && svc.status.state == DENEB_PRINT_STATE_PAUSED);
+    EXPECT_AFTER(RUN_STEPS(20, step()), c.move_count == moves && svc.status.state == DENEB_PRINT_STATE_PAUSED);
     assert(!request("ABORT", reply, sizeof(reply)));
     RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_IDLE);
     assert(c.move_count == moves && c.stop_count && c.bed_target == 0 && c.released);
@@ -700,12 +695,12 @@ static void hold_after(const char *line)
  * So a pause directly after the arc holds in place, and the next one parks. */
 static void test_skipped_arc(void)
 {
-    static const struct {
+    FOR_FIXTURE_ROWS(i, jobs, (static const struct {
         const char *arc, *then;
         int moves;
         const char *before;
         float z; /* the park height, 0 for 15 */
-    } jobs[] = {
+    }),
         {"G2 X120 Y110 E1.5", "G1 Y110 E2", 1}, {"G3 X120 Y110 R10 E1.5", "G1 Y110 E2", 1},
         {"G3 X105 Y100 I-10 J0 E1.5", "G1 Y110 E2", 1},
         {"G3 X110.04 Y100 I10 E20", "G1 Y110 E2", 1},
@@ -719,8 +714,7 @@ static void test_skipped_arc(void)
         /* The first line of the next arc feeds it, and the others take it back. */
         {"G3 X120 Y110 R10 E5", "G2 X110 Y100 I-5 J-5 E1\nG0 Y110 Z5", 2, "G0 Z50\n", 60},
         {"G3 X110.04 Y100 I10 E5", "G3 X110 Y120 J10 E1\nG0 Y110 Z5", 2, "G0 Z50\n", 60},
-    };
-    for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
+    ) {
         start_with_reference(fixture_text(512,
             "%sG0 X100 Y100 Z5 F9000\nG1 X110 Y100 E1 F1500\n%s%s\n"
             "%s\nG1 Y120 E3\nG1 Y130 E4\n", HEAT, jobs[i].before ? jobs[i].before : "",
@@ -778,14 +772,14 @@ static void test_home_offset(void)
     "G1 Y130 E4\n"
     static const char prepare[] = "G90\nM220 S100\nM221 S100\nM203 E45\nM206 X0 Y0 Z0\nG28 X Y Z\n"
         "G0 X105 Y0 F9000\n";
-    static const struct {
+    FOR_FIXTURE_ROWS(i, jobs, (static const struct {
         bool starts; /* the service, while all three axes have an offset */
         const char *job;
         bool parks;
         const char *lost; /* a line that arrives only when it is sent again */
         int without;      /* the first lines of the preparation */
         const char *manual; /* before the job */
-    } jobs[] = {
+    }),
         {true, "M83\nM82" HOP, true},
         {true, "M83\nM82" HOP, false, .without = 5}, /* up to M206 */
         {false, "M83\nM82" HOP, true},
@@ -805,8 +799,7 @@ static void test_home_offset(void)
         {false, "M83\nM82" HOP, true, .manual = "G1 X50 Y50"},
         {false, "M221 S0\nG1 E-5 F1500" HOP, false}, /* for the rest of this job */
         {false, "M83\nM82" HOP, true},
-    };
-    for (size_t i = 0; i < sizeof(jobs) / sizeof(*jobs); i++) {
+    ) {
         char *job = fixture_text(512, HEAT "%s", jobs[i].job);
         if (i) {
             RUN_UNTIL(svc.status.state == DENEB_PRINT_STATE_COMPLETE && !svc.job_active &&
@@ -855,8 +848,7 @@ static void check_fault(int job_lines)
         /* The stop goes out even if the open command never got a reply. */
         int moves = c.move_count;
         c.lose_reply = c.lose_command = 0;
-        RUN_STEPS(20, step());
-        assert(c.shutdown == 3 && c.move_count == moves);
+        EXPECT_AFTER(RUN_STEPS(20, step()), c.shutdown == 3 && c.move_count == moves);
         assert(c.stop_count == 1 && c.nozzle_target == 0 && c.bed_target == 0);
     }
     assert(c.job_lines == job_lines);
@@ -984,8 +976,7 @@ static void test_parked(void)
             "GCODE<[\"G0 X50\"]", "GCODE<[\"M221 S50\"]"
         )
             assert(deneb_printsvc_ipc_handle_frame(&svc, refused_input, reply, sizeof(reply)) < 0);
-        RUN_STEPS(40, step());
-        assert(c.job_lines == lines && c.move_count == moves);
+        EXPECT_AFTER(RUN_STEPS(40, step()), c.job_lines == lines && c.move_count == moves);
         check_pause(15, 16.5f);
         if (i == 0) {
             c.logical[X] += 0.1f;

@@ -120,10 +120,9 @@ void __wrap_api_http_route(const http_request_t *req, http_response_t *resp)
     resp->prepare_print_upload = 1;
 }
 
-upload_result_t __wrap_api_print_job_commit_upload(api_print_upload_t *upload, http_response_t *resp)
+upload_result_t __wrap_api_print_job_commit_upload(api_print_upload_t *upload STUB_UNUSED,
+                                                   http_response_t *resp STUB_UNUSED)
 {
-    (void)upload;
-    (void)resp;
     assert(0);
 }
 
@@ -595,9 +594,8 @@ int main(void)
     free(response.body);
 #endif
     storage = DENEB_SD_MISSING;
-    const char *paths[] = {CLUSTER_MATERIALS_PATH, CLUSTER_MATERIALS_PATH "/",
-                           CLUSTER_MATERIALS_PATH "/profile"};
-    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
+    FOR_FIXTURE_ROWS(i, paths, (const char *), CLUSTER_MATERIALS_PATH, CLUSTER_MATERIALS_PATH "/",
+                           CLUSTER_MATERIALS_PATH "/profile") {
         http_request_t req = {.method = "POST", .is_multipart = 1, .content_length = 32};
         snprintf(req.path, sizeof(req.path), "%s", paths[i]);
         assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
@@ -676,8 +674,7 @@ int main(void)
     stage(pair);
     snprintf(partial, sizeof(partial), "%s", preparation.upload->request->upload_path);
     collect();
-    expect_status(pair[1], "507 Insufficient Storage");
-    assert(access(partial, F_OK) && errno == ENOENT);
+    EXPECT_AFTER(expect_status(pair[1], "507 Insufficient Storage"), access(partial, F_OK) && errno == ENOENT);
     assert(!rmdir(DENEB_PRINT_JOB_SPOOL_DIR));
 
     /* Disconnect once the worker has staged the file but before collection. */

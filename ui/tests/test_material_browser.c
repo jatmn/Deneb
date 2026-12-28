@@ -279,10 +279,9 @@ static void test_newer_builtin(void)
     }
     assert(!mkdir("profiles", 0700));
 
-    static const struct { int newer, temperature, expected; } cases[] = {
+    FOR_FIXTURE_ROWS(i, cases, (static const struct { int newer, temperature, expected; }),
         {-1, 225, 210}, {0, 225, 210}, {1, 0, 210}, {1, 195, 195}, {9, 230, 230},
-    };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    ) {
         save_builtin(black, choice->version + cases[i].newer, cases[i].temperature);
         expect_builtin_temp(cases[i].expected);
         assert(!unlink(path));
@@ -303,8 +302,7 @@ static void test_newer_builtin(void)
     /* A card that cannot be read now, without another try later */
     int writer = hold_exclusive(open("profiles", O_DIRECTORY | O_RDONLY));
     assert(deneb_print_profile_material_print_temp(black) == 210 && !leases && !close(writer));
-    bool *states[] = {&maintenance, &read_only, &card_ready};
-    for (size_t i = 0; i < sizeof(states) / sizeof(states[0]); ++i) {
+    FOR_FIXTURE_ROWS(i, states, (bool *), &maintenance, &read_only, &card_ready) {
         *states[i] = !*states[i];
         expect_builtin_temp(210);
         *states[i] = !*states[i];
@@ -846,8 +844,7 @@ int main(void)
     FIXTURE_OUTPUT(size_t size, !deneb_material_catalog_build_response(&known, 1, "profiles", &response, &size));
     assert(strstr(response, id) && !strstr(response, "Blue"));
     free(response);
-    test_material_save(&b, &b.entries[last]);
-    assert(!browser_current(&b.entries[last]));
+    EXPECT_AFTER(test_material_save(&b, &b.entries[last]), !browser_current(&b.entries[last]));
     add_material("malformed\"value");
     EXPECT_AFTER(browser_load(&b), b.count == deneb_print_profile_material_choice_count());
     browser_clear(&b);

@@ -144,8 +144,7 @@ static void test_fixture(void)
     assert(memcmp(px5g_digest, fixture_digest, 32) != 0);
 
     /* Lowercase and uppercase nibbles at both ends. */
-    uint8_t edge[32];
-    memset(edge, 0, sizeof(edge));
+    FIXTURE_FILL(uint8_t, edge, 32, 0);
     edge[0] = 0x0a;
     edge[31] = 0xf0;
     EXPECT_AFTER(tls_fingerprint_format(edge, text), strlen(text) == TLS_FINGERPRINT_TEXT_SIZE - 1);
@@ -235,11 +234,10 @@ static void test_synthetic_sequences(void)
     der[1] = 0x82;
     der[2] = 0x01;
     der[3] = 0x28;
-    static const struct { size_t width; tls_fingerprint_result_t result; } widths[] = {
+    FOR_FIXTURE_ROWS(i, widths, (static const struct { size_t width; tls_fingerprint_result_t result; }),
         {64, TLS_FINGERPRINT_OK}, {65, TLS_FINGERPRINT_INVALID},
         {76, TLS_FINGERPRINT_INVALID}, {63, TLS_FINGERPRINT_INVALID},
-    };
-    for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) {
+    ) {
         char *pem = pem_wrapped(der, 4 + 0x128, widths[i].width);
         FIXTURE_OUTPUT(uint8_t digest[32], from_text(pem, digest) == widths[i].result);
         free(pem);
@@ -276,8 +274,7 @@ static void test_malformed(void)
     expect_edit_invalid("zj0EAwIw\nFjEU", "zj0EAwIw\n FjEU");
     expect_edit_invalid("MIIB", "MII B");
     /* Inside the signature the DER shape alone would not notice. */
-    static const char *const foreign[] = {"Us B", "Us\rB", "Us*B", "Us-B", "Us=B", "Us\xc3\x9f"};
-    for (size_t i = 0; i < sizeof(foreign) / sizeof(foreign[0]); i++)
+    FOR_FIXTURE_ROWS(i, foreign, (static const char *const), "Us B", "Us\rB", "Us*B", "Us-B", "Us=B", "Us\xc3\x9f")
         expect_edit_invalid("UscB", foreign[i]);
     /* A short line before the last one, even when the total is aligned. */
     expect_edit_invalid("iTRvEq9q\n", "iTRv\nEq9q\n");
@@ -351,8 +348,7 @@ static void test_read(void)
     /* Empty, at the size limit and one byte over it. */
     write_file("tls/empty.pem", "", 0);
     assert(tls_fingerprint_read("tls", "empty.pem", digest) == TLS_FINGERPRINT_INVALID);
-    static char big[TLS_FINGERPRINT_MAX_FILE + 1];
-    memset(big, 'x', sizeof(big));
+    FIXTURE_FILL(static char, big, TLS_FINGERPRINT_MAX_FILE + 1, 'x');
     memcpy(big, tls_fixture, sizeof(tls_fixture) - 1);
     write_file("tls/limit.pem", big, TLS_FINGERPRINT_MAX_FILE);
     assert(tls_fingerprint_read("tls", "limit.pem", digest) == TLS_FINGERPRINT_OK);

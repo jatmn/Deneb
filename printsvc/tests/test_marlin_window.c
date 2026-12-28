@@ -32,8 +32,7 @@ static deneb_marlin_window_t full_window(void)
     expect_after_record(&w, "ok N2 P15 B3", DENEB_PROBE_M114, "");
     expect_after_record(&w, "ok N1 P15 B3\n", DENEB_PROBE_M114, "N2 M114*37\n");
     expect(&w, DENEB_PROBE_M115, "N3 M115*37\n");
-    expect(&w, DENEB_PROBE_M114, "");
-    assert(w.count == 2);
+    EXPECT_AFTER(expect(&w, DENEB_PROBE_M114, ""), w.count == 2);
     return w;
 }
 
@@ -75,8 +74,7 @@ static void resend(void)
     expect_after_record(&w, "ok", DENEB_PROBE_REPLAY, ""); /* Resend never acknowledges line 2. */
     expect_after_record(&w, "ok N2 P15 B2", DENEB_PROBE_REPLAY, "N3 M115*37\n");
     observe(&w, "Resend: 3");
-    expect_after_record(&w, "ok", DENEB_PROBE_REPLAY, "");
-    assert(w.phase == DENEB_TRACE_CLOSED);
+    EXPECT_AFTER(expect_after_record(&w, "ok", DENEB_PROBE_REPLAY, ""), w.phase == DENEB_TRACE_CLOSED);
 
     w = full_window();
     observe(&w, "Resend: 3");

@@ -52,8 +52,7 @@ static bool sent(const char *command)
 /* Print until the controller has this command. */
 static void until(const char *command)
 {
-    STEP_WHILE(100, !sent(command), fake_turn(&f, &svc, 50));
-    assert(sent(command));
+    EXPECT_AFTER(STEP_WHILE(100, !sent(command), fake_turn(&f, &svc, 50)), sent(command));
 }
 
 /* Print until the job waits for this heater. */
@@ -178,8 +177,7 @@ static void test_pause(bool warm)
     assert(svc.job_active && !svc.status.fault && !sent("G1 X10 Y10"));
     if (warm) {
         f.current[FAKE_BED] = 110;
-        STEP_WHILE(20, !sent("G1 X10 Y10"), fake_turn(&f, &svc, STEP));
-        assert(sent("G1 X10 Y10"));
+        EXPECT_AFTER(STEP_WHILE(20, !sent("G1 X10 Y10"), fake_turn(&f, &svc, STEP)), sent("G1 X10 Y10"));
         stop();
         return;
     }

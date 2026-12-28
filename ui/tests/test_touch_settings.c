@@ -162,8 +162,7 @@ int main(int argc, char **argv)
     open_page("settings.job_warnings");
     EXPECT_SCREEN(wait_readback(0, false), access(WARNINGS, F_OK));
     choose_and_check("job_warnings.reject", 1, false);
-    check_record(1);
-    assert(access(RECORD, F_OK));
+    EXPECT_AFTER(check_record(1), access(RECORD, F_OK));
     screen_mgr_pop();
     open_page("settings.touch_sound");
     EXPECT_SCREEN(INPUT_STEP(hold, false, wait_readback(1, false)), writes == 1);
@@ -211,8 +210,7 @@ int main(int argc, char **argv)
     assert(!unlink(WARNINGS));
     screen_mgr_pop();
 
-    const char *languages[] = {"en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337"};
-    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
+    FOR_FIXTURE_ROWS(i, languages, (const char *), "en", "de", "fr", "nl", "zh-Hans", "en-pirate", "en-1337") {
         assert(!locale_set(languages[i]));
         assert(!strcmp(locale_get("settings.touch_sound"), "Touch sounds") == (i == 0));
         assert(!strcmp(locale_get("settings.startup_sound"), "Startup melody") == (i == 0));

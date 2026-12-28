@@ -318,10 +318,9 @@ int main(int argc, char **argv)
     assert(lock >= 0 && deneb_wifi_forget(saved) == -1 && !close(lock));
     EXPECT_AFTER(put("fail-commit", ""), deneb_wifi_forget(saved) == -1 && !unlink("fail-commit"));
     assert(access("committed-mode", F_OK) && access("reloaded", F_OK));
-    static const struct { const char *radio, *station; bool on; } switches[] = {
+    FOR_FIXTURE_ROWS(i, switches, (static const struct { const char *radio, *station; bool on; }),
         {"0", "0", true}, {"1", "0", false}, {"0", "1", false}, {"00", "0", false}, {"0", "", false}
-    };
-    for (size_t i = 0; i < sizeof(switches) / sizeof(switches[0]); i++) {
+    ) {
         radio_off = switches[i].radio;
         EXPECT_AFTER(station_off = switches[i].station, wifi_setup_is_enabled() == switches[i].on);
     }

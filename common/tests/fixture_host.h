@@ -66,6 +66,14 @@
     } \
 } while (0)
 
+/* One local case table and its loop. The table supplies its own bound.
+ * Parenthesize the element type to allow commas in anonymous records.
+ * Keep qualifiers and storage duration at the call site. */
+#define FIXTURE_ROW_TYPE(...) __VA_ARGS__
+#define FOR_FIXTURE_ROWS(index, table, type, ...) \
+    FIXTURE_ROW_TYPE type table[] = {__VA_ARGS__}; \
+    for (size_t index = 0; index < sizeof(table) / sizeof(*table); ++index)
+
 /* Walk a table of strings once, including any NULL test inputs. */
 #define FOR_EACH_TEXT(value, ...) \
     for (const char *const fixture_inputs[] = {__VA_ARGS__}, *const *fixture_cursor = fixture_inputs, *value; \
@@ -152,6 +160,14 @@
     binding = (operation); \
     CHECK_FIXTURE((check), #binding " from " #operation, #check)
 
+/* Size the fill or copy from the destination buffer. */
+#define FIXTURE_FILL(type, name, size, byte) \
+    type name[size]; \
+    memset(name, byte, sizeof(name))
+#define FIXTURE_COPY(type, name, size, from) \
+    type name[size]; \
+    memcpy(name, from, sizeof(name))
+
 /* For output parameters include the destination type and array bound in
  * failures. Retain automatic storage and do not prefill unread bytes. */
 #define FIXTURE_OUTPUT(destination, check) \
@@ -219,8 +235,7 @@ static inline void prepend_tools(const char *dir, const char *path)
 {
     assert(path);
     size_t size = strlen(dir) + strlen(path) + 2;
-    char *search = malloc(size);
-    assert(search);
+    FIXTURE_RESULT(char *search, malloc(size), search);
     checked_text(search, size, "%s:%s", dir, path);
     assert(!setenv("PATH", search, 1));
     free(search);
@@ -244,15 +259,13 @@ static inline char *enter_workdir(char *dir)
 
 static inline pid_t fixture_fork(void)
 {
-    pid_t pid = fork();
-    assert(pid >= 0);
+    FIXTURE_RESULT(pid_t pid, fork(), pid >= 0);
     return pid;
 }
 
 static inline void expect_child_exit(pid_t pid, int code)
 {
-    int status;
-    assert(waitpid(pid, &status, 0) == pid);
+    FIXTURE_OUTPUT(int status, waitpid(pid, &status, 0) == pid);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == code);
 }
 
@@ -291,15 +304,13 @@ static inline void replace_fixture_fd(int fd, int target)
 
 static inline void *fixture_alloc(size_t size)
 {
-    void *data = malloc(size);
-    assert(data);
+    FIXTURE_RESULT(void *data, malloc(size), data);
     return data;
 }
 
 static inline FILE *fixture_scratch(void)
 {
-    FILE *file = tmpfile();
-    assert(file);
+    FIXTURE_RESULT(FILE *file, tmpfile(), file);
     return file;
 }
 
@@ -312,8 +323,7 @@ static inline int hold_exclusive(int fd)
 
 static inline FILE *fixture_stream(const char *path, const char *mode)
 {
-    FILE *file = fopen(path, mode);
-    assert(file);
+    FIXTURE_RESULT(FILE *file, fopen(path, mode), file);
     return file;
 }
 

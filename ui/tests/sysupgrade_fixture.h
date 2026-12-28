@@ -72,8 +72,7 @@ static size_t payload_profile(const char *json, unsigned filesystem_padding)
     for (int i = 0; i < 4; ++i)
         fs[40 + i] = bytes >> (8 * i);
     put(fs, sizeof(fs));
-    static const unsigned char block[4096];
-    assert(!(filesystem_padding % sizeof(block)));
+    FIXTURE_OUTPUT(static const unsigned char block[4096], !(filesystem_padding % sizeof(block)));
     for (unsigned i = 0; i < filesystem_padding; i += sizeof(block))
         put(block, sizeof(block));
     size_t info = used;

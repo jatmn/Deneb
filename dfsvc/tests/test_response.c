@@ -305,8 +305,7 @@ static void test_transfer_lifetime(void)
         assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_RECEIVING);
         _exit(0); /* No normal shutdown. */
     }
-    expect_child_exit(pid, 0);
-    assert(deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
+    EXPECT_AFTER(expect_child_exit(pid, 0), deneb_df_transfer_read() == DENEB_DF_TRANSFER_NONE);
     int fd = open(DENEB_DF_TRANSFER_FILE, O_WRONLY | O_CLOEXEC);
     FIXTURE_OUTPUT(struct stat st, fd >= 0 && !fstat(fd, &st) && (st.st_mode & 0777) == 0600 && st.st_size == 8);
     assert(!flock(fd, LOCK_EX | LOCK_NB));
@@ -404,8 +403,7 @@ static const char *check_action_status(bool success)
         len = (size_t)captured[2] * 256 + captured[3];
         mask = 4;
     }
-    static char response[256];
-    assert(len < sizeof(response) && capture_size == len + mask + 4);
+    FIXTURE_OUTPUT(static char response[256], len < sizeof(response) && capture_size == len + mask + 4);
     for (size_t j = 0; j < len; ++j)
         response[j] = (char)(captured[mask + 4 + j] ^ captured[mask + j % 4]);
     EXPECT_AFTER(response[len] = 0, strstr(response, success ? "\"status\":\"success\"" : "\"status\":\"failed\""));
@@ -547,8 +545,7 @@ static void test_printer_rename(void)
         strcpy(running_name, "Before");
         capture_size = 0;
         handle_printer_action_request(NULL, &ws, request);
-        check_action_status(i == 0);
-        assert(!strcmp(running_name, i == 0 ? EXPECTED_NAME : "Before"));
+        EXPECT_AFTER(check_action_status(i == 0), !strcmp(running_name, i == 0 ? EXPECTED_NAME : "Before"));
         for (int j = 0; j < 3; ++j) {
             char saved[8] = "";
             FILE *config = fopen(packages[j], "r");

@@ -35,8 +35,7 @@ static void pad_to(FILE *f, long offset)
 {
     long gap = offset - ftell(f);
     while (gap > 0) {
-        int n = gap > 1200 ? 1000 : (int)gap;
-        assert(n >= 2 && fprintf(f, ";%*s\n", n - 2, "") == n);
+        FIXTURE_RESULT(int n, gap > 1200 ? 1000 : (int)gap, n >= 2 && fprintf(f, ";%*s\n", n - 2, "") == n);
         gap -= n;
     }
     assert(ftell(f) == offset);

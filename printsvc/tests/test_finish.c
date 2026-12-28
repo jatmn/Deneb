@@ -17,8 +17,7 @@ typedef struct {
 static size_t print_job(fake_connect_t *f, deneb_print_service_t *svc, const char *last)
 {
     char frame[128], reply[256];
-    fixture_format(frame, "JOB<{\"file\":\"%s\"}", path);
-    assert(!fake_send(svc, frame, reply, sizeof(reply)));
+    EXPECT_AFTER(fixture_format(frame, "JOB<{\"file\":\"%s\"}", path), !fake_send(svc, frame, reply, sizeof(reply)));
     size_t from = f->count;
     for (int i = 0; i < 400 && svc->status.state != DENEB_PRINT_STATE_COMPLETE; ++i) {
         fake_turn(f, svc, 50);
@@ -155,7 +154,7 @@ static void check_stop(double nozzle, double cut, double flow)
 int main(void)
 {
     char *dir = fixture_workdir("./finish");
-    static const finish_case_t cases[] = {
+    FOR_FIXTURE_ROWS(i, cases, (static const finish_case_t),
         {.x = 0, .y = 0},
         {.x = 223, .y = 0, .relative_e = true},
         {.x = 0, .y = 220},
@@ -184,8 +183,7 @@ int main(void)
         /* As Cura ends a file: the nozzle cools before the last moves end. */
         {.x = 110, .y = 105, .nozzle = 205, .after = "M104 S0\n", .kept = true},
         {.x = 110, .y = 105, .nozzle = 215, .after = "M104 S0\n"},
-    };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    )
         check_finish(cases[i]);
     check_next_job();
     for (double flow = 80; flow <= 120; flow += 20) {

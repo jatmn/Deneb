@@ -110,8 +110,7 @@ static FILE *mock_info(const char *path, const char *mode)
 static char *mock_path(const char *path, char *out)
 {
     FIXTURE_OUTPUT(int number, sscanf(path, "/sys/dev/block/8:%d", &number) == 1 && number % 16 == 1);
-    char letter = 'a' + number / 16;
-    assert(letter == disk || letter == second_disk);
+    FIXTURE_RESULT(char letter, 'a' + number / 16, letter == disk || letter == second_disk);
     assert(snprintf(out, PATH_MAX, "%s/block/sd%c/sd%c1", sys_path, letter, letter) < PATH_MAX);
     return out;
 }
@@ -394,8 +393,7 @@ static void resume_identity_reader(pid_t pid)
 
 static void expect_same_reader(pid_t pid, unsigned long long expected)
 {
-    expect_identity(expected);
-    assert(identity_pid == pid);
+    EXPECT_AFTER(expect_identity(expected), identity_pid == pid);
 }
 
 static void check_identity_timeout(void)
@@ -416,8 +414,7 @@ static void check_identity_timeout(void)
         assert(identity_pid == pid && !retired_identity && identity_fd >= 0);
     }
     assert(!waitpid(pid, NULL, WNOHANG) && !unlink("cold-start"));
-    expect_identity(100);
-    assert(identity_pid == pid && late_since < 0);
+    EXPECT_AFTER(expect_identity(100), identity_pid == pid && late_since < 0);
 
     /* Late by 30 ms, and by almost one tick of the firmware page. */
     check_slow_replies(30, 50);
@@ -497,15 +494,13 @@ static void check_identity_timeout(void)
     /* A helper that exits while a request is open fails that lookup at
      * once. An idle one that has gone is replaced within the next lookup. */
     pause_lookup();
-    siginfo_t info = {0};
-    assert(!kill(pid, SIGKILL) && !waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
+    FIXTURE_OUTPUT(siginfo_t info = {0}, !kill(pid, SIGKILL) && !waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
     await_reply(POLLHUP);
     EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
     assert(!identity_pid && !retired_identity);
     expect_identity(101);
     EXPECT_AFTER(pid = identity_pid, pid > 0 && !kill(pid, SIGKILL) && !waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
-    expect_identity(101);
-    assert(identity_pid > 0 && identity_pid != pid && !retired_identity);
+    EXPECT_AFTER(expect_identity(101), identity_pid > 0 && identity_pid != pid && !retired_identity);
 
     /* A second stall never resumes. The lookup stays late until the limit,
      * then fails and kills the helper. A tap meanwhile does not restart
@@ -521,8 +516,7 @@ static void check_identity_timeout(void)
     EXPECT_AFTER(current = 100, usb_media_lookup(&current) == USB_LOOKUP_FAILED && !current && identity_fd < 0);
     assert(!waitid(P_PID, held_pid, &info, WEXITED | WNOWAIT));
     assert(info.si_code == CLD_KILLED && info.si_status == SIGKILL);
-    expect_identity(100);
-    assert(identity_pid != held_pid && retired_identity == held_pid);
+    EXPECT_AFTER(expect_identity(100), identity_pid != held_pid && retired_identity == held_pid);
     /* With both slots occupied, never spawn a third helper. Freeing
      * either slot must allow a new lookup while the other stays held. */
     second_pid = pause_lookup();
@@ -536,12 +530,10 @@ static void check_identity_timeout(void)
     assert(!waitid(P_PID, second_pid, &info, WEXITED | WNOWAIT));
     assert(info.si_code == CLD_KILLED && info.si_status == SIGKILL);
     held_pid = 0;
-    expect_identity(100);
-    assert(retired_identity == second_pid && identity_pid != second_pid);
+    EXPECT_AFTER(expect_identity(100), retired_identity == second_pid && identity_pid != second_pid);
     second_pid = 0;
     assert(!close(open("absent", O_CREAT | O_EXCL | O_WRONLY, 0600)));
-    expect_identity(0);
-    assert(!retired_identity && !unlink("absent"));
+    EXPECT_AFTER(expect_identity(0), !retired_identity && !unlink("absent"));
 
     /* A second drive under an earlier letter is no change for a screen that
      * uses the first one, not with a new helper either. A new search finds
@@ -570,12 +562,11 @@ static void check_identity_timeout(void)
  * fails, or a descriptor that is not on the FAT volume, gives no verdict. */
 static void check_hidden(int other)
 {
-    static const struct { unsigned attributes; int hidden; } entries[] = {
+    FOR_FIXTURE_ROWS(i, entries, (static const struct { unsigned attributes; int hidden; }),
         {ATTR_DIR | ATTR_HIDDEN | ATTR_SYS, 1}, /* System Volume Information */
         {ATTR_HIDDEN, 1}, {ATTR_ARCH | ATTR_HIDDEN, 1}, {ATTR_DIR | ATTR_HIDDEN, 1},
         {ATTR_NONE, 0}, {ATTR_DIR, 0}, {ATTR_ARCH, 0}, {ATTR_ARCH | ATTR_SYS | ATTR_RO, 0},
-    };
-    for (size_t i = 0; i < sizeof(entries) / sizeof(*entries); ++i) {
+    ) {
         EXPECT_AFTER(fat_attributes = entries[i].attributes, usb_media_hidden(usb_file) == entries[i].hidden);
     }
     EXPECT_AFTER(fat_attributes = ATTR_HIDDEN, usb_media_hidden(other) == -1 && usb_media_hidden(-1) == -1);
@@ -635,21 +626,18 @@ static void check_export(void)
 
     /* Writable, flushed while mounted, unmounted before the result. */
     EXPECT_AFTER(fresh_child(ROOT), usb_media_write(summary) == DENEB_EXPORT_SAVED);
-    expect_released();
-    assert(syncs == 1 && !scan_mount && open_fds() == fds);
+    EXPECT_AFTER(expect_released(), syncs == 1 && !scan_mount && open_fds() == fds);
     expect_summary(name);
 
     /* Never replace a file. The failed export still unmounts. */
     assert(!close(open(name, O_CREAT | O_EXCL | O_WRONLY, 0600)));
     EXPECT_AFTER(fresh_child(ROOT), usb_media_write(summary) == DENEB_EXPORT_EXISTS);
-    expect_released();
-    assert(!syncs && !scan_mount && open_fds() == fds && !unlink(name));
+    EXPECT_AFTER(expect_released(), !syncs && !scan_mount && open_fds() == fds && !unlink(name));
 
     /* A drive replaced during the flush is a failure, never a success. */
     fresh_child(ROOT);
     EXPECT_AFTER(swap_at_sync = true, usb_media_write(summary) == DENEB_EXPORT_FAILED);
-    expect_released();
-    assert(syncs == 1 && !scan_mount && open_fds() == fds && !unlink(name));
+    EXPECT_AFTER(expect_released(), syncs == 1 && !scan_mount && open_fds() == fds && !unlink(name));
 
     /* Replaced while mounting, not FAT, absent or already mounted: no
      * file is created and nothing stays mounted. */
@@ -803,16 +791,15 @@ static void refuse_text(const char *name, struct text_reply *reply, int expected
 static void check_import_failures(unsigned fds, struct text_reply *text,
                                   usb_material_import_t *materials)
 {
-    const struct {
+    FOR_FIXTURE_ROWS(i, faults, (const struct {
         bool *loss;
         int mount, expected;
-    } faults[] = {
+    }),
         {&unplug_after_open, 0, USB_IMPORT_FAILED},
         {NULL, 0, USB_IMPORT_NO_DRIVE}, {NULL, 1, USB_IMPORT_NO_DRIVE},
         {NULL, 2, USB_IMPORT_NO_DRIVE}, {NULL, 3, USB_IMPORT_BUSY},
         {&swap_after_read, 0, USB_IMPORT_FAILED},
-    };
-    for (size_t i = 0; i < sizeof(faults) / sizeof(*faults); ++i) {
+    ) {
         bool *loss = faults[i].loss;
         if (loss) {
             fresh_child(ROOT);
@@ -862,8 +849,7 @@ static void check_text_import(void)
     check_import_failures(fds, &reply, NULL);
 
     /* Exactly the limit, then one byte more. */
-    char big[USB_IMPORT_TEXT_MAX + 1];
-    memset(big, '#', sizeof(big));
+    FIXTURE_FILL(char, big, USB_IMPORT_TEXT_MAX + 1, '#');
     put("limit.txt", big, USB_IMPORT_TEXT_MAX);
     put("large.txt", big, sizeof(big));
     fresh_child(ROOT);
@@ -877,8 +863,7 @@ static void check_text_import(void)
     put_text("../secret", "ssid=outside\n");
     assert(!symlink(secret, "outside.txt") && !symlink("wifi.txt", "inside.txt"));
     assert(!mkfifo("fifo.txt", 0600) && !mkdir("folder.txt", 0700));
-    const char *refused[] = {"outside.txt", "inside.txt", "fifo.txt", "folder.txt"};
-    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
+    FOR_FIXTURE_ROWS(i, refused, (const char *), "outside.txt", "inside.txt", "fifo.txt", "folder.txt") {
         refuse_text(refused[i], &reply, USB_IMPORT_INVALID, fds);
     }
     refuse_text("absent.txt", &reply, USB_IMPORT_NO_FILE, fds);
@@ -978,8 +963,7 @@ static void check_material_import(void)
     put_text("notes.txt", "not a profile");
     put_text("bad.xml", "<fdmmaterial><GUID>../bad</GUID><version>1</version></fdmmaterial>");
     /* A GUID beyond the importer's 128 KiB read window is refused. */
-    static char late[132 * 1024];
-    memset(late, ' ', sizeof(late));
+    FIXTURE_FILL(static char, late, 132 * 1024, ' ');
     memcpy(late + 129 * 1024, "<GUID>" GUID_C "</GUID><version>9</version>", 69);
     put("late.xml", late, sizeof(late));
     FIXTURE_OUTPUT(char target[PATH_MAX], getcwd(target, sizeof(target)) && strlen(target) + 32 < sizeof(target));
@@ -1129,8 +1113,7 @@ static void check_material_archives(void)
 
     /* Five failures: a member that is no profile, one that is too large, one that
      * does not match its checksum, a link and a file that is no archive. */
-    static char large[DENEB_MATERIAL_PROFILE_MAX + 1];
-    memset(large, ' ', sizeof(large));
+    FIXTURE_FILL(static char, large, DENEB_MATERIAL_PROFILE_MAX + 1, ' ');
     memcpy(large, "<GUID>" GUID_C "</GUID><version>9</version>", 69);
     put(".parts/large.fdm_material", large, sizeof(large));
     put_text(".parts/bad.fdm_material", "<GUID>../bad</GUID><version>1</version>");
@@ -1201,8 +1184,7 @@ int main(int argc, char **argv)
     char path[128];
     FILE *other = fixture_scratch();
     assert(disk_sequence() == 100 && !usb_media_id(-1) && !usb_media_id(usb_file));
-    check_hidden(fileno(other));
-    assert(partition_fd == -1);
+    EXPECT_AFTER(check_hidden(fileno(other)), partition_fd == -1);
     const char *good = sys_path;
     sys_path = "/sys/devices/platform/host0/target0";
     assert(!disk_sequence() && !usb_media_root("100", path, sizeof(path)));

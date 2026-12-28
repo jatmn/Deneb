@@ -172,11 +172,10 @@ static void check_list(void)
     /* The touchscreen list agrees: a .ufp counts by its saved .gcode
      * name. One folder and seven ordinary names fill exactly one page. */
     char path[160];
-    const char *lens[] = {"usb/Macro Lens Cap.ufp", "usb/Macro Lens Cap.gcode",
+    FOR_FIXTURE_ROWS(i, lens, (const char *), "usb/Macro Lens Cap.ufp", "usb/Macro Lens Cap.gcode",
         "usb/part0.gcode", "usb/part1.gcode", "usb/part2.gcode", "usb/part3.gcode",
         "usb/part4.gcode", "usb/MOVE_BUILDPLATE_DOWN.ufp", "usb/move_buildplate_up.UFP",
-        "usb/home_and_center_head.ufp"};
-    for (size_t i = 0; i < sizeof(lens) / sizeof(*lens); ++i)
+        "usb/home_and_center_head.ufp")
         put(lens[i], "G1 X1\n");
     expect_full_page("\"name\":", false);
     assert(strstr(reply, "\"name\":\"Macro Lens Cap.ufp\"") &&
@@ -197,8 +196,7 @@ static void check_list(void)
     put("usb/Parts/visible.gcode", "G1 X2\n");
     hidden_folder = inode("usb/Parts");
     hidden_file = inode(path);
-    expect_full_page("\"id\":", false);
-    assert(!strstr(reply, "Parts") && !strstr(reply, path + 4));
+    EXPECT_AFTER(expect_full_page("\"id\":", false), !strstr(reply, "Parts") && !strstr(reply, path + 4));
     EXPECT_AFTER(request(LIST, "8\n", 0), !strcmp(reply, "{\"files\":[],\"more\":false}"));
     request(LIST, "0\nParts", 4);
     hidden_folder = hidden_file = 0;
@@ -312,11 +310,10 @@ static void check_save(void)
      * staging folder, an older staging name, jobs published under the old
      * and current staging names, other jobs and the owner's own files. */
     assert(!mkdir(SPOOL, 0755) && !mkdir(SPOOL "/.upload-web123", 0700));
-    const char *kept[] = {SPOOL "/.upload-web123/job", SPOOL "/.upload-abc123",
+    FOR_FIXTURE_ROWS(i, kept, (const char *), SPOOL "/.upload-web123/job", SPOOL "/.upload-abc123",
         SPOOL "/.usb-import", SPOOL "/" DENEB_PRINT_JOB_USB_STAGE_NAME,
         SPOOL "/.usb-import.gcode", SPOOL "/other.gcode",
-        "local/owner.gcode", "local/" DENEB_PRINT_JOB_USB_STAGE_NAME ".gcode"};
-    for (size_t i = 0; i < sizeof(kept) / sizeof(*kept); ++i)
+        "local/owner.gcode", "local/" DENEB_PRINT_JOB_USB_STAGE_NAME ".gcode")
         put(kept[i], "G1 X9\n");
     killed = true; request(SAVE, arg, -1); killed = false;
     char abandoned[256] = "";

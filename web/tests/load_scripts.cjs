@@ -13,6 +13,8 @@ module.exports = function loadScripts(browser, ...files) {
     return browser.Deneb;
 };
 
+module.exports.nextTurn = () => new Promise(resolve => setImmediate(resolve));
+
 function checkEffect(compare, event, read, expected, message) {
     const actual = read();
     const where = message ?? 'after ' + event + ', checking ' + read;

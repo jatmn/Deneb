@@ -74,8 +74,7 @@ ssize_t __wrap_sendto(int fd STUB_UNUSED, const void *buf, size_t len, int flags
 {
     char prefix[32], line[80];
     int tag = snprintf(prefix, sizeof(prefix), "deneb-ui[%d]: ", (int)getpid());
-    int header = 20 + tag;
-    assert(!flags && len > (size_t)header && len - (size_t)header < sizeof(line));
+    FIXTURE_RESULT(int header, 20 + tag, !flags && len > (size_t)header && len - (size_t)header < sizeof(line));
     /* Priority, the 16-byte timestamp logd drops, then the tag. */
     assert(!memcmp(buf, "<28>", 4) && ((const char *)buf)[19] == ' ');
     assert(!memcmp((const char *)buf + 20, prefix, (size_t)tag));
@@ -590,9 +589,9 @@ static void assert_steady(lv_display_t *display)
  * and printsvc errors can share a category without sharing a remedy. */
 static void check_fault_updates(lv_display_t *display)
 {
-    static const struct {
+    FOR_FIXTURE_ROWS(i, reports, (static const struct {
         const char *key, *category, *detail, *heading, *advice;
-    } reports[] = {
+    }),
         {"thermal_fault", "thermal", "Error:EXTRUDER_MAXTEMP_ERROR:0", "ER201  thermal_fault", "error.nozzle"},
         {"thermal_fault", "thermal", "Error: EXTRUDER_MINTEMP_ERROR:0: stopped", "ER201  thermal_fault", "error.nozzle"},
         {"thermal_fault", "thermal", "Error:HEATER_ERROR:0", "ER202  thermal_fault", "error.heater"},
@@ -616,8 +615,7 @@ static void check_fault_updates(lv_display_t *display)
         {"job_unreadable", "storage", "job stream read failed", "job_unreadable", "error.storage"},
         {"marlin_fault", "firmware", "Error:unknown stop", "marlin_fault", "error.firmware"},
         {"", "", "", "status.error", "error.other"},
-    };
-    for (size_t i = 0; i < sizeof(reports) / sizeof(reports[0]); ++i) {
+    ) {
         strcpy(observed.error_key, reports[i].key);
         strcpy(observed.error_category, reports[i].category);
         strcpy(observed.error_detail, reports[i].detail);
@@ -689,10 +687,9 @@ int main(void)
     observed.has_error = true;
     strcpy(observed.error_key, "controller_unverified");
     const char *missing = "-- / --";
-    static const struct { bool nozzle, bed; } gaps[] = {
+    FOR_FIXTURE_ROWS(i, gaps, (static const struct { bool nozzle, bed; }),
         {true, true}, {true, false}, {false, true}, {false, false},
-    };
-    for (size_t i = 0; i < sizeof(gaps) / sizeof(*gaps); ++i) {
+    ) {
         observed.nozzle_temp_missing = gaps[i].nozzle;
         observed.bed_temp_missing = gaps[i].bed;
         if (!gaps[i].nozzle && !gaps[i].bed) {
@@ -732,8 +729,7 @@ int main(void)
     strcpy(observed.filename, "calibration.ufp");
     expect_status(display, "status.printing", "calibration.ufp");
     assert_label(time_left_label, "1:01:06");
-    assert_label(progress_label, "42%");
-    assert(lv_bar_get_value(progress_bar) == 42);
+    EXPECT_AFTER(assert_label(progress_label, "42%"), lv_bar_get_value(progress_bar) == 42);
 #ifdef DENEB_STATUS_ONLY
     assert(!pause_resume_btn && !stop_btn);
     assert(pauses == 0 && resumes == 0 && stops == 0);
@@ -757,8 +753,7 @@ int main(void)
     observed.nozzle_temp_cur = 197.6f;
     observed.time_left--;
     EXPECT_TICK_LABEL(display, nozzle_temp_label, "198 / 205 \u00b0C");
-    assert_label(progress_label, "43%");
-    assert(lv_bar_get_value(progress_bar) == 43);
+    EXPECT_AFTER(assert_label(progress_label, "43%"), lv_bar_get_value(progress_bar) == 43);
     assert_label(time_left_label, "1:01:05");
 
 #ifndef DENEB_STATUS_ONLY
@@ -825,12 +820,10 @@ int main(void)
     observed.cloud_job_id[0] = 0;
 #endif
     assert_label(file_label, "status.no_file");
-    assert_label(progress_label, "0%");
-    assert(lv_bar_get_value(progress_bar) == 0);
+    EXPECT_AFTER(assert_label(progress_label, "0%"), lv_bar_get_value(progress_bar) == 0);
     observed.connected = true;
     expect_status(display, NULL, "calibration.ufp");
-    assert_label(progress_label, "43%");
-    assert(lv_bar_get_value(progress_bar) == 43);
+    EXPECT_AFTER(assert_label(progress_label, "43%"), lv_bar_get_value(progress_bar) == 43);
 
     lv_obj_set_height(file_label, 14);
     memset(observed.filename, 'W', sizeof(observed.filename) - 1);

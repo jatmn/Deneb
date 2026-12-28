@@ -243,8 +243,7 @@ static void test_fault(void)
     static const char fault[] = "Error:Thermal runaway\n";
     char reply[256];
     EXPECT_AFTER(start(0, 210, 60), write(f.fd, fault, sizeof(fault) - 1) == sizeof(fault) - 1);
-    RUN_STEPS(100, fake_turn(&f, &svc, 10));
-    assert(svc.status.fault && svc.startup_heat_off);
+    EXPECT_AFTER(RUN_STEPS(100, fake_turn(&f, &svc, 10)), svc.status.fault && svc.startup_heat_off);
     assert(!f.target[FAKE_NOZZLE] && !f.target[FAKE_BED]);
     assert(fake_send(&svc, "GCODE<[\"M104 S200\"]", reply, sizeof(reply)) < 0);
     assert(!fake_send(&svc, "ABORT<{}", reply, sizeof(reply)));

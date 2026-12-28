@@ -397,15 +397,13 @@ static void disconnect_with_buffered_response(ws_client_t *client)
     void *service = zmq_socket(ctx, ZMQ_PAIR);
     FIXTURE_RESULT(void *bridge, zmq_socket(ctx, ZMQ_PAIR), service && bridge);
     EXPECT_RESULT(zmq_bind(service, "inproc://df-bridge"), 0, !zmq_connect(bridge, "inproc://df-bridge"));
-    int timeout = 1000;
-    assert(!zmq_setsockopt(bridge, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
+    FIXTURE_RESULT(int timeout, 1000, !zmq_setsockopt(bridge, ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
     const char *source = "deneb/df-bridge/123";
     bool want = true, requested = false;
     publish_request(bridge, source, DISCONNECT_SERVICE "@execute|D1");
     assert(ws_wait_readable_or_command(client, service, service, 5000, &want, &requested) == 0);
     assert(!want && !requested);
-    expect_reply(bridge, source);
-    assert(mbedtls_ssl_check_pending(&client->ssl));
+    EXPECT_AFTER(expect_reply(bridge, source), mbedtls_ssl_check_pending(&client->ssl));
     ws_send_close(client);
 
     publish_request(bridge, source, CONNECT_SERVICE "@execute|D1");
@@ -529,8 +527,7 @@ finished: ;
  * parsed in place in a buffer as large as the command's own. */
 static int release_fixture(const char *reply, size_t size, char output[RELEASE_BODY_LIMIT + 4])
 {
-    static char response[RELEASE_HEADER_LIMIT + RELEASE_BODY_LIMIT + 1];
-    assert(size < sizeof(response));
+    FIXTURE_OUTPUT(static char response[RELEASE_HEADER_LIMIT + RELEASE_BODY_LIMIT + 1], size < sizeof(response));
     memcpy(response, reply, size);
     return release_response(response, size, output);
 }
@@ -538,23 +535,22 @@ static int release_fixture(const char *reply, size_t size, char output[RELEASE_B
 static void test_release_framing(void)
 {
     char output[RELEASE_BODY_LIMIT + 4];
-    static const struct {
+    FOR_FIXTURE_ROWS(i, accepted, (static const struct {
         const char *reply, *output;
-    } accepted[] = {
+    }),
         {"HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n12345678901234567890123456789012",
          "12345678901234567890123456789012\n200"},
         {"HTTP/1.1 200 OK\r\nContent-Length:5\r\n\r\n1.2.3", "1.2.3\n200"},
         {"HTTP/1.1 200 OK\r\nContent-Length: \t6 \t\r\n\r\n1.2.3\n", "1.2.3\n\n200"},
         {"HTTP/1.1 200 OK\r\nContent-Encoding: identity\r\nContent-Length: 4\r\n\r\nnone", "none\n200"},
         {"HTTP/1.0 200 Fine\r\nServer: x\r\nContent-Length: 05\r\n\r\n1.2.3", "1.2.3\n200"},
-    };
-    for (size_t i = 0; i < sizeof(accepted) / sizeof(*accepted); ++i) {
+    ) {
         size_t want = strlen(accepted[i].output);
         assert(release_fixture(accepted[i].reply, strlen(accepted[i].reply), output) == (int)want);
         assert(!memcmp(output, accepted[i].output, want));
     }
 
-    static const char *const refused[] = {
+    FOR_FIXTURE_ROWS(i, refused, (static const char *const),
         "",
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n",
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n",
@@ -612,8 +608,7 @@ static void test_release_framing(void)
         "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n1.2.3\n4.5.6",
         "HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n<html>1.2.3</a>",
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n1.2.x",
-    };
-    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
+    ) {
         if (release_fixture(refused[i], strlen(refused[i]), output) >= 0) {
             fprintf(stderr, "accepted release reply %zu\n", i);
             assert(0);
@@ -695,11 +690,9 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < sizeof(budgets) / sizeof(*budgets); ++i) {
         server.confirmation_ms = budgets[i];
         server.version = MBEDTLS_SSL_VERSION_TLS1_3;
-        assert_connection(&server, "localhost", argv[3]);
-        assert(count_fd_entries(false) == initial);
+        EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == initial);
         server.version = MBEDTLS_SSL_VERSION_TLS1_2;
-        assert_connection(&server, "localhost", argv[3]);
-        assert(count_fd_entries(false) == initial);
+        EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == initial);
     }
     server.confirmation_ms = 0;
     assert_connection(&server, "localhost", argv[3]);
@@ -721,18 +714,15 @@ int main(int argc, char **argv)
         server.cycle = i;
         server.version = (i & 1) ? MBEDTLS_SSL_VERSION_TLS1_2 : MBEDTLS_SSL_VERSION_TLS1_3;
         server.unavailable = true;
-        assert_connection(&server, "localhost", argv[3]);
-        assert(count_fd_entries(false) == baseline);
+        EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == baseline);
         server.unavailable = false;
-        assert_connection(&server, "localhost", argv[3]);
-        assert(count_fd_entries(false) == baseline);
+        EXPECT_AFTER(assert_connection(&server, "localhost", argv[3]), count_fd_entries(false) == baseline);
     }
     assert(!chdir(argv[3]) && !chdir("..") && !mkdir("client", 0700) && !chdir("client"));
     server.cert_file = "../trusted/server.crt";
     server.key_file = "../server.key";
     server.sessions = DF_TEST_SESSIONS;
-    assert_connection(&server, "localhost", "../trusted");
-    assert(count_fd_entries(false) == baseline);
+    EXPECT_AFTER(assert_connection(&server, "localhost", "../trusted"), count_fd_entries(false) == baseline);
     mbedtls_psa_crypto_free();
     return 0;
 }

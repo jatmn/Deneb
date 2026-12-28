@@ -73,8 +73,7 @@ static void test_upload_status_pending(void)
 
 static void test_event_wait(void)
 {
-    const uint64_t now = (uint64_t)UINT32_MAX + 1;
-    assert(next_wait_ms(now, -1) == -1);
+    FIXTURE_RESULT(const uint64_t now, (uint64_t)UINT32_MAX + 1, next_wait_ms(now, -1) == -1);
 
     printer_state.connected = true;
     printer_state.last_update_ms = (uint32_t)(now - 100);
@@ -96,8 +95,7 @@ static void test_event_wait(void)
     FIXTURE_OUTPUT(uint64_t notification, read(fd, &notification, sizeof(notification)) == sizeof(notification));
     assert(pthread_join(preparation.thread, NULL) == 0 && preparation.prepared);
 
-    signal_handler(SIGTERM);
-    assert(!running && epoll_wait(epoll_fd, &ready, 1, 0) == 1 && ready.data.fd == fd);
+    EXPECT_AFTER(signal_handler(SIGTERM), !running && epoll_wait(epoll_fd, &ready, 1, 0) == 1 && ready.data.fd == fd);
     assert(close(atomic_exchange(&wake_fd, -1)) == 0);
     running = true;
     preparation.upload = NULL;
@@ -129,8 +127,7 @@ static void test_http_wait(void)
     int extra = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
     assert(extra >= 0 && connect(extra, (struct sockaddr *)&addr, len) == 0);
     handle_accept();
-    char response[128] = {0};
-    assert(read(extra, response, sizeof(response) - 1) > 0);
+    FIXTURE_OUTPUT(char response[128] = {0}, read(extra, response, sizeof(response) - 1) > 0);
     assert(!strcmp(response, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"));
     assert(read(extra, response, sizeof(response)) == 0);
     close(extra);

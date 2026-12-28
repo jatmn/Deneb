@@ -331,8 +331,7 @@ static void check_reader(void)
     expect_thumbnail(&b, -1, false);
 
     /* Declared length: too long, too short, not whole base64, too large. */
-    long skews[] = { 4, -4, 1, 2 };
-    for (size_t i = 0; i < sizeof(skews) / sizeof(skews[0]); i++) {
+    FOR_FIXTURE_ROWS(i, skews, (long), 4, -4, 1, 2 ) {
         reject_block(&red, 116, skews[i], 78);
     }
     FIXTURE_RESULT(buf_t big, make_png(300, 300, 255, 0, 0), big.size > 256 * 1024);
@@ -382,18 +381,16 @@ static void check_reader(void)
 
     /* PNG layouts the decoder refuses: palette, 16-bit, interlaced,
      * oversized, and a PNG whose image data stops early. */
-    static const struct { unsigned offset; unsigned char byte; } damage[] = {
+    FOR_FIXTURE_ROWS(i, damage, (static const struct { unsigned offset; unsigned char byte; }),
         {25, 3}, {24, 16}, {28, 1},
-    };
-    for (size_t i = 0; i < sizeof(damage) / sizeof(*damage); ++i) {
+    ) {
         unsigned char *field = &red.data[damage[i].offset], was = *field;
         *field = damage[i].byte;
         reject_block(&red, 116, 0, 78);
         *field = was;
     }
     /* 4096 x 4096 RGB exceeds the scanline budget. */
-    unsigned char original[8];
-    memcpy(original, red.data + 16, sizeof(original));
+    FIXTURE_COPY(unsigned char, original, 8, red.data + 16);
     memcpy(red.data + 16, (unsigned char[]){0, 0, 16, 0, 0, 0, 16, 0}, 8);
     reject_block(&red, 116, 0, 78);
     memcpy(red.data + 16, original, sizeof(original));
@@ -612,8 +609,7 @@ static void check_ended_start(void)
 
     /* A cleared fault, an acknowledged refusal or a new refusal replacing
      * one that was already on record when Start was tapped. */
-    static const struct { uint64_t previous, reported; } refusals[] = {{0, 0}, {0, 7}, {7, 8}};
-    for (size_t i = 0; i < sizeof(refusals) / sizeof(*refusals); ++i) {
+    FOR_FIXTURE_ROWS(i, refusals, (static const struct { uint64_t previous, reported; }), {0, 0}, {0, 7}, {7, 8}) {
         observed.has_error = refusals[i].previous != 0;
         observed.file_refusal_id = refusals[i].previous;
         start_covered();
@@ -792,8 +788,7 @@ static void check_drive_of_start(void)
     observed.is_printing = true;
     strcpy(observed.current_req, DENEB_PRINT_REQ_PREPARE);
     EXPECT_SCREEN(refresh_page(), !strcmp(screen_mgr_current_name(), "menu.status"));
-    RUN_STEPS(40, refresh_page());
-    assert(detached == before);
+    EXPECT_AFTER(RUN_STEPS(40, refresh_page()), detached == before);
     strcpy(observed.current_req, DENEB_PRINT_REQ_PRINTING);
     EXPECT_SCREEN(refresh_page(), detached == before + 1 && !hold_timer);
     observed = idle;
@@ -1105,8 +1100,7 @@ static void check_import(void)
     /* Back after commit but before LVGL polls keeps the copy and drops
      * both the unpublished review and its volume lease. */
     begin_copy(false);
-    STEP_WHILE(5000, !atomic_load(&copy.done), usleep(1000));
-    assert(atomic_load(&copy.done) && !copy.error);
+    EXPECT_AFTER(STEP_WHILE(5000, !atomic_load(&copy.done), usleep(1000)), atomic_load(&copy.done) && !copy.error);
     int reader = copy.reader, volume = copy.card.volume;
     assert(reader >= 0 && volume >= 0);
     click(LV_SYMBOL_LEFT);
@@ -1352,8 +1346,7 @@ static void replace_before_delete(const char *name, const char *path, const char
 {
     EXPECT_AFTER(ask_to_delete(name), !rename(path, backup));
     write_text(path, contents);
-    expect_refusal("print.changed");
-    assert(!access(path, F_OK));
+    EXPECT_AFTER(expect_refusal("print.changed"), !access(path, F_OK));
 }
 
 static void check_delete(void)
@@ -1430,8 +1423,7 @@ static void check_delete(void)
     ask_to_delete("Broken.gcode");
     EXPECT_AFTER(atomic_store(&short_lease, card_lock(LOCK_SH)), atomic_load(&short_lease) >= 0);
     press("print.delete");
-    expect_deleted("Broken.gcode");
-    assert(atomic_load(&short_lease) < 0);
+    EXPECT_AFTER(expect_deleted("Broken.gcode"), atomic_load(&short_lease) < 0);
     assert(access(BROKEN, F_OK) && !access(BRACKET, F_OK));
 
     /* The card did not confirm the deletion, so never claim success. */
@@ -1458,8 +1450,7 @@ static void check_delete(void)
     send_click(button("print.cancel"));
     EXPECT_CLICK(button("print.delete"), !strcmp(screen_mgr_current_name(), "print.delete"));
     atomic_store(&hold_sync, false);
-    expect_deleted("Bracket.gcode");
-    assert(access(BRACKET, F_OK) && !access(KEEP, F_OK) && shown("Keep.gcode"));
+    EXPECT_AFTER(expect_deleted("Bracket.gcode"), access(BRACKET, F_OK) && !access(KEEP, F_OK) && shown("Keep.gcode"));
     assert(file_count == 1 && open_fds() == files);
     queue = deneb_pending_job_file_lock_empty_default();
     EXPECT_AFTER(other = card_lock(LOCK_EX), queue >= 0 && !close(queue) && other >= 0 && !close(other));
@@ -1486,8 +1477,7 @@ static void check_delete(void)
     strcpy(last, file_entries[0].name);
     ask_to_delete(last);
     press("print.delete");
-    expect_deleted(last);
-    assert(!file_offset && file_count == MAX_FILES && !more_files);
+    EXPECT_AFTER(expect_deleted(last), !file_offset && file_count == MAX_FILES && !more_files);
 
     /* A rebuilt stack, as after a language change, loses the file. */
     ask_to_delete(file_entries[0].name);
@@ -1672,8 +1662,7 @@ static void check_pages(const char *dir)
     check_saved_jobs();
     check_delete();
     check_import();
-    check_plain_copy();
-    assert(forbidden == 0);
+    EXPECT_AFTER(check_plain_copy(), forbidden == 0);
     free(red.data);
     FOR_EACH_TEXT(entry_name, "usb/match.gcode", "usb/mismatch.gcode", "usb/nozzle.gcode",
                                "usb/broken.gcode", "uci", "material", "nozzle", "older", "maintenance.lock")

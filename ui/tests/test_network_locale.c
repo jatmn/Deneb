@@ -529,8 +529,7 @@ int main(void)
     EXPECT_AFTER(start(import_wifi_cb), locale_set("fixture") == 0);
     finish("New Wi-Fi Fixture Network");
     expect_no_uci_call("hostname");
-    expect_no_uci_call("ultimaker");
-    assert(uci_called("commit", "wireless") && uci_called("commit", "network"));
+    EXPECT_AFTER(expect_no_uci_call("ultimaker"), uci_called("commit", "wireless") && uci_called("commit", "network"));
     assert(!strcmp(running_name, "deneb") && !strcmp(shown_hostname, "deneb"));
 
     run_action(import_eth_cb, "New Ethernet 192.0.2.80");
@@ -644,13 +643,12 @@ int main(void)
     run_action(import_wifi_cb, "New missing Wi-Fi file");
 
     /* Every failed read shows its own message, on the touchscreen thread. */
-    static const struct { net_usb_config_result_t result; const char *key; } failures[] = {
+    FOR_FIXTURE_ROWS(i, failures, (static const struct { net_usb_config_result_t result; const char *key; }),
         {NET_USB_CONFIG_NO_USB, NET_NO_USB_KEY},
         {NET_USB_CONFIG_BUSY, "usb.busy"},
         {NET_USB_CONFIG_INVALID, "network.eth_parse_error"},
         {NET_USB_CONFIG_FAILED, "usb.read_failed"},
-    };
-    for (size_t i = 0; i < sizeof(failures) / sizeof(*failures); ++i) {
+    ) {
         worker_usb_result = failures[i].result;
         run_action(import_eth_cb, locale_get(failures[i].key));
     }

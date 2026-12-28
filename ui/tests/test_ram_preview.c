@@ -67,8 +67,7 @@ static void check_failed_wait(int error)
     wait_error = error;
     atomic_store(&delay_reap, true);
     EXPECT_RESULT(usb_child_wait(pid, &pending, NULL), 0, !wait_error && pending == pid);
-    siginfo_t info = {0};
-    assert(!waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
+    FIXTURE_OUTPUT(siginfo_t info = {0}, !waitid(P_PID, pid, &info, WEXITED | WNOWAIT));
     assert(info.si_pid == pid && info.si_code == CLD_KILLED && info.si_status == SIGKILL);
     assert(!usb_child_finished(&pending) && pending == pid);
     atomic_store(&delay_reap, false);
@@ -548,8 +547,7 @@ static void finish_delayed_scan(void)
     EXPECT_SCREEN(screen_print.refresh(), page_message("usb.waiting"));
     atomic_store(&delay_reap, false);
     long long deadline = test_ms() + 5000;
-    POLL_SCREEN(deadline, &screen_print, page_message("usb.waiting"));
-    assert(page_message("update.incomplete"));
+    EXPECT_AFTER(POLL_SCREEN(deadline, &screen_print, page_message("usb.waiting")), page_message("update.incomplete"));
 }
 
 static void refresh_print_with(usb_lookup_t lookup)
@@ -660,8 +658,7 @@ static void check_usb_review(void)
     EXPECT_SCREEN(INPUT_STEP(usb_present, false, screen_print.refresh()), page_message("preview.no_usb"));
     /* The removed disk's reader is still stuck. A new disk must work
      * without waiting for it, and the old reader must stay tracked. */
-    pid_t first_reader = scan.pending;
-    assert(first_reader > 0);
+    FIXTURE_RESULT(pid_t first_reader, scan.pending, first_reader > 0);
     atomic_store(&stalled_pid, first_reader);
     atomic_store(&delay_reap, false);
     ++mount_id;
@@ -672,8 +669,7 @@ static void check_usb_review(void)
      * the older slot should service the queued request automatically. */
     atomic_store(&delay_reap, true);
     tap_and_finish_scan(refresh);
-    pid_t second_reader = scan.pending;
-    assert(second_reader > 0 && second_reader != first_reader);
+    FIXTURE_RESULT(pid_t second_reader, scan.pending, second_reader > 0 && second_reader != first_reader);
     ++mount_id;
     screen_print.refresh();
     EXPECT_CLICK(refresh, !scanning && retry_listing && page_message("usb.waiting"));
@@ -724,8 +720,7 @@ static void check_usb_review(void)
     lv_obj_t *overflow = lv_obj_get_child(root(), 1);
     assert(lv_obj_get_child_count(overflow) == 34 && has_text(overflow, "Page 1"));
     EXPECT_FLAG(has_text(overflow, locale_get("update.incomplete")), false, file_count == MAX_FILES && more_files);
-    print_file_entry_t first[MAX_FILES];
-    memcpy(first, file_entries, sizeof(first));
+    FIXTURE_COPY(print_file_entry_t, first, MAX_FILES, file_entries);
     EXPECT_CLICK(file_buttons[0], selected_idx == 0);
     lv_obj_t *pager = lv_obj_get_child(overflow, -1);
     assert(lv_obj_has_state(lv_obj_get_child(pager, 0), LV_STATE_DISABLED));
@@ -925,15 +920,13 @@ static void check_usb_review(void)
     assert(has_text(status_msg, locale_get("update.incomplete")));
     assert(has_text(list, locale_get("update.incomplete")) && retry_listing);
     refresh_print_with(USB_LOOKUP_READY);
-    expect_test_listing(list);
-    assert(listed_drive == mount_id);
+    EXPECT_AFTER(expect_test_listing(list), listed_drive == mount_id);
     second_drive = 0;
     /* A replacement drive drops it as well: its list appears instead. */
     EXPECT_SCREEN(request_late_review(list, review), retry_review);
     ++mount_id;
     EXPECT_SCREEN(refresh_print_with(USB_LOOKUP_READY), !retry_review && selected_idx == -1 && !scan.name[0]);
-    expect_test_listing(list);
-    assert(page_message("print.select_usb_file"));
+    EXPECT_AFTER(expect_test_listing(list), page_message("print.select_usb_file"));
     /* Refresh withdraws it and reads the list again. */
     request_late_review(list, review);
     EXPECT_CLICK(refresh, !retry_review && retry_listing && !scanning && !kept_drive);
@@ -1021,8 +1014,7 @@ static void check_usb_review(void)
     identity = LATE;
     select_row(7, 1, "menu.print");
     for (int i = 0; i < 8; ++i) {
-        screen_print.refresh();
-        assert(!scanning && !file_count && page_message("update.scanning"));
+        EXPECT_AFTER(screen_print.refresh(), !scanning && !file_count && page_message("update.scanning"));
         assert(!page_message("update.incomplete"));
     }
     /* Lookups that fail say so, and the list still appears without a tap. */
@@ -1230,8 +1222,7 @@ static void check_update_info(void)
      * for any drive again. */
     identity = LATE;
     EXPECT_CLICK(scan, !kept_drive);
-    screen_update.refresh();
-    assert(lv_obj_has_state(scan, LV_STATE_DISABLED) && page_message("update.scanning"));
+    EXPECT_AFTER(screen_update.refresh(), lv_obj_has_state(scan, LV_STATE_DISABLED) && page_message("update.scanning"));
     identity = LOST;
     screen_update.refresh();
     assert(!lv_obj_has_state(scan, LV_STATE_DISABLED) && page_message("update.incomplete"));
@@ -1350,15 +1341,13 @@ int main(int argc, char **argv)
     }
     check_failed_wait(EIO);
     check_failed_wait(ECHILD);
-    const char *names[] = {"x\xc2\xa2", "x\xe2\x82\xac", "x\xf0\x9f\x8c\x9f"};
-    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+    FOR_FIXTURE_ROWS(i, names, (const char *), "x\xc2\xa2", "x\xe2\x82\xac", "x\xf0\x9f\x8c\x9f") {
         FIXTURE_RESULT(size_t length, strlen(names[i]), valid_filename_encoding(names[i], length));
         EXPECT_RANGE(size_t, cut, 2, length, !valid_filename_encoding(names[i], cut));
     }
     assert(argc == 2);
     locale_dir = open(argv[1], O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    char tmp[] = "./preview-XXXXXX";
-    assert(mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
+    FIXTURE_OUTPUT(char tmp[] = "./preview-XXXXXX", mkdtemp(tmp) && !chdir(tmp) && !mkdir(DENEB_SETUP_DIR, 0700));
     EXPECT_AFTER(work_dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), locale_dir >= 0 && work_dir >= 0);
     lv_init();
     deneb_fonts_init();
@@ -1462,8 +1451,7 @@ int main(int argc, char **argv)
     send_click(web);
     EXPECT_AFTER(wait_for_storage(web, locale_get("admin.unknown")), !page_message("admin.clock_unset"));
     select_row(7, -1, "settings.admin");
-    wait_for_storage(web, locale_get("admin.card_missing"));
-    assert(!page_message("admin.unknown"));
+    EXPECT_AFTER(wait_for_storage(web, locale_get("admin.card_missing")), !page_message("admin.unknown"));
     assert(!page_message("admin.clock_unset"));
     check_admin_text();
     assert(!close(locale_dir) && !close(work_dir));

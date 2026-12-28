@@ -43,9 +43,8 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate = PTHREAD_COND_INITIALIZER;
 static pthread_mutex_t retiring = PTHREAD_MUTEX_INITIALIZER;
 
-static void wait_for_retirement(void *unused)
+static void wait_for_retirement(void *unused STUB_UNUSED)
 {
-    (void)unused;
     pthread_mutex_lock(&retiring);
     pthread_mutex_unlock(&retiring);
 }
@@ -235,8 +234,7 @@ static void check_ack_reply(uint64_t id, int expected)
 
 static void acknowledge(uint64_t id, int expected)
 {
-    check_ack_reply(id, expected);
-    assert(!svc.flow.sent_count && !svc.job_active && !svc.job_prepare_stage);
+    EXPECT_AFTER(check_ack_reply(id, expected), !svc.flow.sent_count && !svc.job_active && !svc.job_prepare_stage);
 }
 
 /* The record is written on its own thread. */
@@ -268,8 +266,7 @@ static void check_file_refusal(const char *job)
     char frame[1536], reply[128];
     const char *invalid[] = {"", "0", "01", "-1", "+1", "1 ", " 1", "1<2", "\"1\"",
                              "{}", "18446744073709551616"};
-    uint64_t first = observe().file_refusal_id;
-    assert(first && first == svc.status.error.file_refusal_id);
+    FIXTURE_RESULT(uint64_t first, observe().file_refusal_id, first && first == svc.status.error.file_refusal_id);
     for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
         snprintf(frame, sizeof(frame), "ACK_FILE_REJECT<%s", invalid[i]);
         EXPECT_REFUSED(&svc, frame, reply,
@@ -277,8 +274,7 @@ static void check_file_refusal(const char *job)
     }
     /* An identical rejection, even on the same clock tick, supersedes it. */
     refuse(job);
-    uint64_t id = observe().file_refusal_id;
-    assert(id && id != first);
+    FIXTURE_RESULT(uint64_t id, observe().file_refusal_id, id && id != first);
     acknowledge(first, DENEB_COMMAND_STALE);
     int n = deneb_status_serialize_frame(&svc.status, frame, sizeof(frame));
     assert(n > 0 && strstr(frame, "\"fileRefusalId\":\""));
@@ -716,8 +712,7 @@ static void check_plate(void)
     assert(!mkdir("settings", 0700));
     EXPECT_AFTER(long_fixture("M105\n"), !deneb_printsvc_ipc_handle_frame(&svc, job, reply, sizeof(reply)));
     assert(svc.job_check && !svc.status.plate_id && !finish_check());
-    uint64_t token = svc.status.plate_id;
-    assert(token && !access("settings/plate-occupied", F_OK));
+    FIXTURE_RESULT(uint64_t token, svc.status.plate_id, token && !access("settings/plate-occupied", F_OK));
     snprintf(clear, sizeof(clear), "PLATE_CLEAR<{\"id\":\"%" PRIu64 "\"}", token);
     EXPECT_PAYLOAD(&svc.status, payload, !strstr(payload, "plateId") && !strstr(payload, "plateJobUuid"));
     deneb_status_t completed = svc.status;
@@ -780,8 +775,7 @@ static void check_policy_retry(int deferred)
         assert(!strcmp(svc.status.error.detail, "job policy refused M105 on line 2"));
     }
     assert(published_start_allowed(&svc.status));
-    uint64_t previous = observe().file_refusal_id;
-    assert(previous);
+    FIXTURE_RESULT(uint64_t previous, observe().file_refusal_id, previous);
     deneb_status_t blocked = svc.status;
     EXPECT_AFTER(blocked.fault = 1, !published_start_allowed(&blocked));
     blocked = svc.status;
@@ -841,8 +835,7 @@ static void check_admission(void)
         assert(!svc.heater_wait.active && !svc.job_prepare_stage && !svc.flow.sent_count);
     }
 
-    const char *empty[] = {"", ";TIME:42\n  ;ignored\r\n", "  M117 G11\n"};
-    for (size_t i = 0; i < sizeof(empty) / sizeof(empty[0]); ++i) {
+    FOR_FIXTURE_ROWS(i, empty, (const char *), "", ";TIME:42\n  ;ignored\r\n", "  M117 G11\n") {
         put("sample.gcode", empty[i]);
         EXPECT_AFTER(refuse(job), strstr(svc.status.error.detail, "no commands"));
         assert(!svc.heater_wait.active && !svc.job_prepare_stage && !svc.flow.sent_count);
@@ -869,8 +862,7 @@ static void check_admission(void)
     assert(finish_check() < 0 && !svc.job_active && svc.job_stream.fd < 0);
     assert(!strcmp(svc.status.error.detail, "job policy refused M204 on line 3"));
     assert(!svc.job_prepare_stage && !svc.heater_wait.active && !svc.flow.sent_count);
-    uint64_t refused = observe().file_refusal_id;
-    assert(refused);
+    FIXTURE_RESULT(uint64_t refused, observe().file_refusal_id, refused);
     EXPECT_AFTER(acknowledge(refused, 0), !observe().has_error && !svc.job_active && !svc.heater_wait.active);
     long_fixture("G100\nM401\n");
     expect_refusal(job, "unsupported G-code M401 on line 4");
