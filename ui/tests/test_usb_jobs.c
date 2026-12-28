@@ -4,7 +4,8 @@
 #include "usb_media.h"
 #include "sd_card.h"
 #include "print_job_file.h"
-#include "print_usb_stage.h"
+#include "usb_stage_fixture.h"
+#include "fat_fixture.h"
 #include "pending_job_file.h"
 #include <assert.h>
 #include <dirent.h>
@@ -53,25 +54,9 @@ void deneb_sd_release(deneb_sd_lease_t *lease)
     lease->volume = -1;
 }
 
-/* Change only the FAT flags between requests, leaving the selection's
- * timestamps and contents intact on the host filesystem. */
-static ino_t hidden_file, hidden_folder, unreadable;
-static ino_t inode(const char *path)
-{
-    struct stat st;
-    assert(!stat(path, &st));
-    return st.st_ino;
-}
-
 int usb_media_hidden(int fd)
 {
-    struct stat st;
-    assert(!fstat(fd, &st) && (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
-    if (st.st_ino == unreadable) {
-        errno = EIO;
-        return -1;
-    }
-    return st.st_ino == hidden_file || st.st_ino == hidden_folder;
+    return fat_hidden(fd);
 }
 
 int __wrap_fstatvfs(int fd, struct statvfs *fs)
@@ -94,18 +79,6 @@ int __wrap_fstatvfs(int fd, struct statvfs *fs)
     return 0;
 }
 
-/* One failed lookup of the USB staging file, as a card read error. */
-static bool stage_lookup_fails;
-int __real_fstatat(int fd, const char *name, struct stat *st, int flags);
-int __wrap_fstatat(int fd, const char *name, struct stat *st, int flags)
-{
-    if (stage_lookup_fails && !strcmp(name, DENEB_PRINT_JOB_USB_STAGE_FILE)) {
-        stage_lookup_fails = false;
-        errno = EIO;
-        return -1;
-    }
-    return __real_fstatat(fd, name, st, flags);
-}
 ssize_t __real_write(int fd, const void *buf, size_t n);
 ssize_t __wrap_write(int fd, const void *buf, size_t n)
 {
@@ -114,12 +87,6 @@ ssize_t __wrap_write(int fd, const void *buf, size_t n)
     else if (short_write)
         --n;
     return __real_write(fd, buf, n);
-}
-
-static void put(const char *name, const char *data)
-{
-    FILE *file = fopen(name, "w");
-    assert(file && fputs(data, file) >= 0 && !fclose(file));
 }
 
 #define LIST "--web-usb-list"

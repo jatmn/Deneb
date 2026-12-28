@@ -67,8 +67,7 @@ ssize_t __wrap_getrandom(void *buffer, size_t size, unsigned flags)
 static void tick(void)
 {
     usleep(1000);
-    lv_tick_inc(251);
-    lv_timer_handler();
+    advance_ui(251);
 }
 
 static bool says(const char *key) { return find_label(lv_screen_active(), locale_get(key)) != NULL; }
@@ -190,9 +189,7 @@ int main(int argc, char **argv)
     char dir[] = "web-pair-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
     assert(argc == 2 && !symlink(argv[1], "locales"));
-    lv_init();
-    deneb_fonts_init();
-    lv_display_t *display = lv_display_create(320, 240);
+    lv_display_t *display = create_panel();
     setup_test_display(display, finish_frame);
     assert(!locale_init("en"));
     screen_mgr_init();
@@ -296,9 +293,7 @@ int main(int argc, char **argv)
         check_ended();
         screen_mgr_pop();
     }
-    lv_display_delete(display);
-    locale_deinit();
-    lv_deinit();
+    close_panel(display);
     assert(!unlink("locales") && !chdir("..") && !rmdir(dir));
     return 0;
 }

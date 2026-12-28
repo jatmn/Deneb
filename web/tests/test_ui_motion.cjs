@@ -3,13 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-
-function loadScripts(browser, ...files) {
-    if (!vm.isContext(browser)) vm.createContext(browser);
-    for (const file of files)
-        vm.runInContext(fs.readFileSync(path.join(__dirname, '../www/js', file + '.js'), 'utf8'), browser);
-    return browser.Deneb;
-}
+const loadScripts = require('./load_scripts.cjs');
 
 const context = {};
 const ui = loadScripts(context, 'ui').ui;

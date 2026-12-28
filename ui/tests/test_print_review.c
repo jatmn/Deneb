@@ -6,6 +6,7 @@
 #include "command_format.h"
 #include "pending_job_file.h"
 #include "print_usb_stage.h"
+#include "fat_fixture.h"
 #include "lvgl_fixture.h"
 
 #include <assert.h>
@@ -47,15 +48,6 @@ bool usb_media_print_current(const usb_print_mount_t *receipt, int fd)
 }
 unsigned long long usb_media_id(int fd) { (void)fd; abort(); } /* Never use a private mount here. */
 
-/* The FAT attributes of the simulated stick, by inode. */
-static ino_t hidden_folder, hidden_file, unreadable;
-static ino_t inode(const char *path)
-{
-    struct stat st;
-    assert(!stat(path, &st));
-    return st.st_ino;
-}
-
 int usb_media_hidden(int fd)
 {
     /* Only the stick is FAT. The local and saved lists must never ask. */
@@ -65,13 +57,7 @@ int usb_media_hidden(int fd)
     assert(length > 0 && getcwd(usb, sizeof(usb) - 5) && strcat(usb, "/usb/"));
     path[length] = '\0';
     assert(!strncmp(path, usb, strlen(usb)));
-    struct stat st;
-    assert(!fstat(fd, &st) && (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
-    if (st.st_ino == unreadable) {
-        errno = EIO;
-        return -1;
-    }
-    return st.st_ino == hidden_folder || st.st_ino == hidden_file;
+    return fat_hidden(fd);
 }
 
 /* Substitute only the approved card and its receipt. Listing and review
@@ -357,6 +343,15 @@ static buf_t header(void)
     return b;
 }
 
+/* Each malformed thumbnail starts in a new, otherwise valid header. */
+static void reject_block(const buf_t *png, unsigned size, long skew, size_t width)
+{
+    buf_t b = header();
+    put_block(&b, png, size, size, skew, width, "\n");
+    expect_none(&b);
+    free(b.data);
+}
+
 /* ---- Reader cases ------------------------------------------------------ */
 
 static void check_reader(void)
@@ -413,17 +408,11 @@ static void check_reader(void)
     /* Declared length: too long, too short, not whole base64, too large. */
     long skews[] = { 4, -4, 1, 2 };
     for (size_t i = 0; i < sizeof(skews) / sizeof(skews[0]); i++) {
-        b = header();
-        put_block(&b, &red, 116, 116, skews[i], 78, "\n");
-        expect_none(&b);
-        free(b.data);
+        reject_block(&red, 116, skews[i], 78);
     }
     buf_t big = make_png(300, 300, 255, 0, 0);
     assert(big.size > 256 * 1024);
-    b = header();
-    put_block(&b, &big, 300, 300, 0, 78, "\n");
-    expect_none(&b);
-    free(b.data);
+    reject_block(&big, 300, 0, 78);
     free(big.data);
 
     static const char *const bad_lines[] = {
@@ -447,10 +436,7 @@ static void check_reader(void)
     }
 
     /* A line longer than the reader keeps drops the block around it. */
-    b = header();
-    put_block(&b, &red, 116, 116, 0, 600, "\n");
-    expect_none(&b);
-    free(b.data);
+    reject_block(&red, 116, 0, 600);
 
     /* Nested begin: only the second, complete block can count. */
     b = header();
@@ -497,19 +483,13 @@ static void check_reader(void)
             png.data[19] = png.data[23] = 0x00;
             png.data[16] = png.data[17] = png.data[20] = png.data[21] = 0;
         }
-        b = header();
-        put_block(&b, &png, 116, 116, 0, 78, "\n");
-        expect_none(&b);
-        free(b.data);
+        reject_block(&png, 116, 0, 78);
         free(png.data);
     }
     buf_t cut = make_png(116, 116, 255, 0, 0);
     memmove(cut.data + cut.size - 1024, cut.data + cut.size - 12, 12);
     cut.size -= 1012;
-    b = header();
-    put_block(&b, &cut, 116, 116, 0, 78, "\n");
-    expect_none(&b);
-    free(b.data);
+    reject_block(&cut, 116, 0, 78);
     free(cut.data);
 
     /* Seeded random damage to a valid header. The reader must return
@@ -633,8 +613,7 @@ static void second_tap(const char *key)
 
 static void run_timers(void)
 {
-    lv_tick_inc(100);
-    lv_timer_handler();
+    advance_ui(100);
     usleep(1000);
 }
 
@@ -697,8 +676,7 @@ static void start_file(const char *name)
 
 static void refresh_page(void)
 {
-    lv_tick_inc(500);
-    lv_timer_handler();
+    advance_ui(500);
 }
 
 static char starting[64];
@@ -879,8 +857,7 @@ static void check_ended_start(void)
 static void wait_for_estimate(void)
 {
     for (int i = 0; i < 5000 && estimate_timer; ++i) {
-        lv_tick_inc(100);
-        lv_timer_handler();
+        advance_ui(100);
         usleep(1000);
     }
     assert(!estimate_timer);
@@ -1894,8 +1871,7 @@ static void check_pages(const char *dir)
     /* Leave a pending read, then review a file changed before its read.
      * Neither result may appear on the new page. */
     open_file("broken.gcode");
-    lv_tick_inc(100);
-    lv_timer_handler();
+    advance_ui(100);
     assert(estimate_requested);
     click(LV_SYMBOL_LEFT);
     assert(!estimate_timer);
@@ -2126,9 +2102,7 @@ int main(int argc, char **argv)
 {
     check_reader();
 
-    lv_init();
-    deneb_fonts_init();
-    lv_display_t *display = lv_display_create(320, 240);
+    lv_display_t *display = create_panel();
     assert(display && locale_init("en") == 0);
     setup_test_display(display, finish_frame);
     screen_mgr_init();
@@ -2141,8 +2115,6 @@ int main(int argc, char **argv)
     check_pages(cwd);
     assert(!chdir("..") && !rmdir(dir));
 
-    lv_display_delete(display);
-    locale_deinit();
-    lv_deinit();
+    close_panel(display);
     return 0;
 }

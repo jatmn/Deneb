@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
+const loadScripts = require('./load_scripts.cjs');
 const { Blob } = require('node:buffer');
 
 const fields = Object.create(null);
@@ -19,6 +19,11 @@ class FakeRequest {
     open(method, url) { assert.equal(method, 'POST'); assert.equal(url, '/api/v1/print_job'); }
     setRequestHeader(name, value) { this.headers[name] = value; }
     send(data) { assert.ok(data.file); transfers.push(this); }
+    reply(status, response) {
+        this.status = status;
+        if (arguments.length > 1) this.response = response;
+        this.onload();
+    }
     abort() { this.onabort(); }
 }
 const receipts = new Map(), timers = new Map();
@@ -83,9 +88,7 @@ const context = {
         }
     }
 };
-for (const name of ['ui', 'network'])
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/' + name + '.js'), 'utf8'), context);
-const client = context.Deneb.network;
+const client = loadScripts(context, 'ui', 'network').network;
 
 // A copy attempt drops the rows of a nested second page but keeps its
 // outcome. Refresh offers the same folder page with fresh identities.
@@ -190,10 +193,7 @@ async function usbFolderRefresh(dir, seen, copies) {
 
 async function closedUploads() {
     // Reload the production clients while retaining only the browser journal.
-    const reload = () => {
-        for (const name of ['api', 'network'])
-            vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/' + name + '.js'), 'utf8'), context);
-    };
+    const reload = () => loadScripts(context, 'api', 'network');
     reload();
     location.hash = '#/jobs';
     context.Deneb.api.setToken('fixture');
@@ -215,9 +215,7 @@ async function closedUploads() {
         await context.Deneb.network.upload();
         assert.equal(transfers.length, count + 1);
         const xhr = transfers.at(-1);
-        xhr.status = status;
-        xhr.response = response;
-        xhr.onload();
+        xhr.reply(status, response);
         return xhr.headers['Idempotency-Key'];
     }
     const key = await submit(503, {outcome: 'unknown'});
@@ -359,14 +357,12 @@ async function run() {
     await saving;
     assert.deepEqual(calls, [['/deneb/admin/wifi', 'sae\nTest test\nSynthetic value']]);
     assert.equal(field('wifi-result').textContent, 'web.wifi.saved');
-    reply = {saved: true, reload: false};
-    field('wifi-password').value = 'Synthetic value';
-    await client.save();
-    assert.equal(field('wifi-result').textContent, 'web.wifi.reload');
-    reply = null;
-    field('wifi-password').value = 'Synthetic value';
-    await client.save();
-    assert.equal(field('wifi-result').textContent, 'web.wifi.unconfirmed');
+    for (const [data, result] of [[{saved: true, reload: false}, 'web.wifi.reload'], [null, 'web.wifi.unconfirmed']]) {
+        reply = data;
+        field('wifi-password').value = 'Synthetic value';
+        await client.save();
+        assert.equal(field('wifi-result').textContent, result);
+    }
     await client.download();
     assert.ok(clicked);
     assert.equal(revoked, 'blob:fixture');
@@ -476,6 +472,12 @@ async function run() {
     context.Deneb.api.get = get;
 
     const file = {name: 'fixture.txt', size: 10, arrayBuffer: async () => Buffer.from('test model')};
+    function expectNotSent() {
+        assert.equal(transfers.length, 0);
+        assert.equal(client.transfer, null);
+        assert.equal(field('upload-result').textContent, 'web.upload.not_sent');
+        assert.equal(field('upload-file').value, file.name);
+    }
     field('upload-file').files = [file];
     await client.upload();
     assert.equal(client.lastResult, 'web.upload.invalid');
@@ -494,10 +496,7 @@ async function run() {
     context.Deneb.ui.lastStatus.status = 'printing';
     await checking;
     assert.equal(questions.length, beforeCheck);
-    assert.equal(transfers.length, 0);
-    assert.equal(client.transfer, null);
-    assert.equal(field('upload-result').textContent, 'web.upload.not_sent');
-    assert.equal(field('upload-file').value, file.name);
+    expectNotSent();
     context.Deneb.ui.lastStatus.status = 'idle';
 
     const reserveUpload = client.reserveUpload;
@@ -510,10 +509,7 @@ async function run() {
     confirmed = true;
     await client.upload();
     assert.ok(checked);
-    assert.equal(transfers.length, 0);
-    assert.equal(client.transfer, null);
-    assert.equal(field('upload-result').textContent, 'web.upload.not_sent');
-    assert.equal(field('upload-file').value, file.name);
+    expectNotSent();
     assert.equal(field('upload-file').files[0], file);
     client.reserveUpload = reserveUpload;
     delete context.Deneb.ui.lastStatus.plate_waiting;
@@ -622,9 +618,7 @@ async function run() {
     assert.equal(field('upload-result').textContent, 'web.upload.cancelled');
     assert.equal(field('upload-bytes').textContent, '');
     assert.equal(client.transfer, null);
-    transfers[0].status = 201;
-    transfers[0].response = {uuid: 'late'};
-    transfers[0].onload();
+    transfers[0].reply(201, {uuid: 'late'});
     file.name = 'fixture.gcode';
     await client.upload();
     assert.equal(transfers[1].headers['Idempotency-Key'], first);
@@ -632,8 +626,7 @@ async function run() {
     client.cancel();
     assert.ok(field('upload-cancel').disabled && client.transfer);
     assert.equal(field('upload-result').textContent, 'web.upload.waiting');
-    transfers[1].status = 507;
-    transfers[1].onload();
+    transfers[1].reply(507);
     assert.equal(client.lastResult, 'web.upload.space');
     await client.upload();
     assert.equal(transfers[2].headers['Idempotency-Key'], first);
@@ -651,9 +644,7 @@ async function run() {
     await client.upload();
     assert.equal(transfers[3].headers['Idempotency-Key'], first);
     assert.equal(reserved, 1);
-    transfers[3].status = 201;
-    transfers[3].response = {replayed: true, accepted: true};
-    transfers[3].onload();
+    transfers[3].reply(201, {replayed: true, accepted: true});
     assert.equal(receipts.size, 0);
     assert.equal(client.lastResult, 'web.upload.accepted');
     assert.equal(timers.size, 0);
@@ -667,8 +658,7 @@ async function run() {
     // The printer refused the declared size before publishing this upload.
     await client.upload();
     assert.equal(transfers[5].headers['Idempotency-Key'], transfers[4].headers['Idempotency-Key']);
-    transfers[5].status = 422;
-    transfers[5].onload();
+    transfers[5].reply(422);
     assert.equal(field('upload-result').textContent, 'web.files.bounds_outside');
     assert.equal(receipts.size, 1);
     // A browser that cannot remember the key must not send the file.
@@ -1029,7 +1019,7 @@ async function run() {
             saveSignal.addEventListener('abort', () => reject(Error('timeout')));
         });
     };
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../www/js/api.js'), 'utf8'), context);
+    loadScripts(context, 'api');
     const stalled = usbList.row.print.onclick();
     assert.ok(saveSignal);
     advance(29999);

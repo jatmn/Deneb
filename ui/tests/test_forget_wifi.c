@@ -108,8 +108,7 @@ static void await_result(const char *key)
     const char *done = locale_get(key);
     for (int i = 0; i < 100 && !find_label(lv_screen_active(), done); i++) {
         usleep(10000);
-        lv_tick_inc(210);
-        lv_timer_handler();
+        advance_ui(210);
     }
     assert(find_label(lv_screen_active(), done));
 }
@@ -117,8 +116,7 @@ static void await_result(const char *key)
 static void wait_ms(int ms)
 {
     for (; ms > 0; ms -= 100) {
-        lv_tick_inc(100);
-        lv_timer_handler();
+        advance_ui(100);
     }
 }
 
